@@ -1104,7 +1104,10 @@ defmodule Lynx.TranslationTest do
         """)
 
       assert_raise CompileError,
-                   "second.erl:3: cyclic module call to :first.entry/1 (:first -> :second -> :first)",
+                   """
+                   second.erl:3: cyclic module call to :first.entry/1 (:first -> :second -> :first)
+                       first.erl:3: :second.entry/1\
+                   """,
                    fn ->
                      Translation.new()
                      |> Translation.add({"first.erl", first})

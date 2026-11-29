@@ -19,9 +19,19 @@ def «init/1» (lynxDispatch : Lynx.Dispatcher) (_0 : Lynx.Term) : Lynx.Result L
     pure (Lynx.Term.tuple #[Lynx.Term.atom "ok", vParent])
   | vArg => pure (Lynx.Term.tuple #[Lynx.Term.atom "ok", vArg])
 
+def «handle_call/3» (_0 : Lynx.Term) (_1 : Lynx.Term) (_2 : Lynx.Term) :
+    Except Lynx.Exception Lynx.Term :=
+  pure (Lynx.Term.tuple #[Lynx.Term.atom "reply", _0, _2])
+
+def «handle_cast/2» (_0 : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
+  pure (Lynx.Term.tuple #[Lynx.Term.atom "noreply", _1])
+
+def «handle_info/2» (_0 : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
+  pure (Lynx.Term.tuple #[Lynx.Term.atom "noreply", _1])
+
 def «start/1» (lynxDispatch : Lynx.Dispatcher) (_0 : Lynx.Term) : Lynx.Result Lynx.Term :=
   Lynx.GenServer.start lynxDispatch (Lynx.Term.atom "gen_servers")
-    (fun vlynx_gen_server_argument => «init/1» lynxDispatch vlynx_gen_server_argument) _0
+    { «init/1» := fun vlynx_callback_1 => «init/1» lynxDispatch vlynx_callback_1 } _0
 
 end
 

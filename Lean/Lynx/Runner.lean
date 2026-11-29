@@ -1029,16 +1029,30 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
     let apply := mkIdent (if (← get).pureContext then ``Lynx.Dispatcher.pure else ``Lynx.Dispatcher.call)
     pure (Unhygienic.run `($apply $dispatcher $fn #[$args,*]))
   | "gen_server" => do
-    fields j ["kind", "module", "var", "init", "argument", "span"]
+    fields j ["kind", "module", "callbacks", "argument", "span"]
     let dispatcher ← requireDispatcher "start servers"
     if (← get).pureContext then throw "computations returning Except cannot start servers"
     let module ← term map info false (← field j "module")
-    let var ← param map info (← field j "var")
-    let init ← term map info false (← field j "init")
+    -- Each callback the module defines fills the field named after it, when
+    -- the model uses it. The server calls them directly, with the caller's
+    -- dispatcher.
+    let modeled := getStructureFields (← read) `Lynx.GenServer.Callbacks
+    let callbacks ← (← arr j "callbacks").filterMapM fun callback => do
+      fields callback ["name", "arity", "optional", "vars", "call"]
+      let name := Name.mkSimple s!"{← str callback "name"}/{← (← field callback "arity").getNat?}"
+      unless modeled.contains name do return none
+      let name := mkIdent name
+      let vars ← (← arr callback "vars").mapM (param map info)
+      let call ← term map info false (← field callback "call")
+      let function : TSyntax `term := Unhygienic.run `(fun $vars* => $call)
+      let value ← match (← field callback "optional").getBool? with
+        | .ok true => pure (Unhygienic.run `($(mkIdent ``Option.some) $function))
+        | .ok false => pure function
+        | .error error => throw error
+      pure (some (Unhygienic.run `(Lean.Parser.Term.structInstField| $name:ident := $value)))
     let argument ← term map info false (← field j "argument")
-    -- The server calls its callbacks directly, with the caller's dispatcher.
     let start := mkIdent `Lynx.GenServer.start
-    pure (Unhygienic.run `($start $dispatcher $module (fun $var => $init) $argument))
+    pure (Unhygienic.run `($start $dispatcher $module { $[$callbacks:structInstField],* } $argument))
   | "label" => do
     fields j ["kind", "label", "continuation", "body", "span"]
     let label := mkIdent (Name.mkSimple s!"lynxLabel_{← str j "label"}")
