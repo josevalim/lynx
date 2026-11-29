@@ -45,21 +45,39 @@ differently, so the module is not compared at run time. -/
 @[expose] def initialCall (module : Term) : Term :=
   .tuple #[module, .atom "init", .integer 1]
 
+/-- A timeout action, as `gen_server:handle_timer/5` takes it once the time is
+valid: `none` when OTP exits with `bad_return_value`. Times that start a timer
+are not modeled and do not return. -/
+@[expose] def timer (time : Term) (absolute : Bool) : Option (Except Exception Action) :=
+  match time, absolute with
+  | .atom "infinity", _ => some (.ok .infinity)
+  | .integer 0, false => some (.ok .next)
+  | .integer duration, false => if duration > 0 then some (.error .exhausted) else none
+  | .integer _, true => some (.error .exhausted)
+  | _, _ => none
+
+/-- Whether the options of a timeout action ask for an absolute time, as
+`gen_server:handle_timeout/6` reads them: the last `{abs, Bool}` wins, and
+anything else is invalid. -/
+@[expose] def absolute (current : Bool) : Term → Option Bool
+  | .nil => some current
+  | .cons (.tuple ⟨[.atom "abs", .atom "true"]⟩) rest => absolute true rest
+  | .cons (.tuple ⟨[.atom "abs", .atom "false"]⟩) rest => absolute false rest
+  | _ => none
+
 /-- The action of `{ok, State, Action}`, as `gen_server:handle_action/2` reads
-it: `none` when OTP exits with `bad_return_value`. Timeouts starting a timer
-before the server is started are not modeled and do not return. -/
+it: `none` when OTP exits with `bad_return_value`. -/
 @[expose] def action : Term → Option (Except Exception Action)
   | .tuple ⟨[.atom "continue", _]⟩ => some (.ok .next)
   | .atom "hibernate" | .atom "infinity" => some (.ok .infinity)
   | .integer duration => if duration ≥ 0 then some (.ok (.timeout (.integer duration))) else none
-  | .tuple ⟨[.atom "timeout", time, _]⟩ | .tuple ⟨[.atom "hibernate", time, _]⟩ =>
-    match time with
-    | .atom "infinity" => some (.ok .infinity)
-    | .integer 0 => some (.ok .next)
-    | .integer duration => if duration > 0 then some (.error .exhausted) else none
-    | _ => none
-  | .tuple ⟨[.atom "timeout", _, _, _]⟩ | .tuple ⟨[.atom "hibernate", _, _, _]⟩ =>
-    some (.error .exhausted)
+  | .tuple ⟨[.atom "timeout", time, _]⟩ | .tuple ⟨[.atom "hibernate", time, _]⟩ => timer time false
+  | .tuple ⟨[.atom "timeout", time, _, options]⟩ | .tuple ⟨[.atom "hibernate", time, _, options]⟩ =>
+    -- `listify/1` wraps a single option in a list.
+    let options := match options with
+      | .nil | .cons .. => options
+      | option => .cons option .nil
+    (absolute false options).bind (timer time)
   | _ => none
 
 /-- The server loop, `gen_server:loop/4`. Handling messages is not modeled yet. -/

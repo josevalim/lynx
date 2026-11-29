@@ -82,6 +82,35 @@ theorem ok_hibernate_starts :
       pure started)) = true := by
   decide +kernel
 
+/-- Timeout actions with options start the server unless they start a timer,
+and invalid times or options end it with `bad_return_value`. -/
+theorem timeout_options_start :
+    Concurrent.check (only (.ok (pair (ok (.pid [1])) (ok (.pid [2]))))) 64 (.start {} (do
+      let first ← launch fun _ =>
+        pure (.tuple #[.atom "ok", .nil, .tuple #[.atom "timeout", .atom "infinity", .nil, .nil]])
+      let _ ← shutdown first
+      let second ← launch fun _ =>
+        pure (.tuple #[.atom "ok", .nil, .tuple #[.atom "hibernate", .atom "infinity", .nil,
+          .tuple #[.atom "abs", .atom "true"]]])
+      let _ ← shutdown second
+      pure (pair first second))) = true := by decide +kernel
+
+theorem timeout_options_trapping_are_checked :
+    Concurrent.check (only (.ok (pair
+        (error (pair (.atom "bad_return_value")
+          (.tuple #[.atom "ok", .nil, .tuple #[.atom "timeout", .atom "bad", .nil, .nil]])))
+        (error (pair (.atom "bad_return_value")
+          (.tuple #[.atom "ok", .nil, .tuple #[.atom "timeout", .integer 10, .nil,
+            .cons (.atom "bad") .nil]])))))) 64
+      (.start {} (do
+        let _ ← trap
+        let first ← launch fun _ =>
+          pure (.tuple #[.atom "ok", .nil, .tuple #[.atom "timeout", .atom "bad", .nil, .nil]])
+        let second ← launch fun _ =>
+          pure (.tuple #[.atom "ok", .nil, .tuple #[.atom "timeout", .integer 10, .nil,
+            .cons (.atom "bad") .nil]])
+        pure (pair first second))) = true := by decide +kernel
+
 /-- A throw from `init/1` is its return value. -/
 theorem throw_is_returned :
     Concurrent.check (only (.ok (ok (.pid [1])))) 64 (.start {} (do
