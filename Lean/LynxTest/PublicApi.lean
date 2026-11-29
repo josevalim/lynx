@@ -401,6 +401,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Concurrent.Config.frames",
   "Lynx.Concurrent.Config.keepsTasks",
   "Lynx.Concurrent.Config.outcome",
+  "Lynx.Concurrent.Config.reaches",
   "Lynx.Concurrent.Config.running",
   "Lynx.Concurrent.Config.sameAfter",
   "Lynx.Concurrent.Config.sameView",

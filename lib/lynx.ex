@@ -488,9 +488,21 @@ defmodule Lynx do
     Lynx.reachable (Lynx.apply «law:ensures/1» table depth x) (.ok Lynx.Term.true)
   ```
 
-  `Lynx.reachable_of_witness` proves it from a schedule that `Lynx.Concurrent.witness`
-  finds and `Lynx.Concurrent.Config.follow` checks. Generally speaking, prefer
-  `expects:` unless you want to specifically validate a particular outcome.
+  `Lynx.reachable_of_schedule` proves it from a schedule of the run. For a law
+  without parameters, `lynx_witness` finds the schedule by running the program
+  in Lean's interpreter, so that the kernel only follows it:
+
+  ```lean
+  refine ⟨1, fun depth deep => ?_⟩
+  obtain ⟨depth, rfl⟩ := Nat.exists_eq_add_of_le' deep
+  exact Lynx.reachable_of_schedule
+    (Lynx.apply «law:ensures/0» Erlang.program.fun_table (depth + 1))
+    Lynx.Outcome.isTrue (fun _ _ => 0) (by lynx_witness)
+    fun _ => Lynx.Outcome.eq_of_isTrue
+  ```
+
+  Generally speaking, prefer `expects:` unless you want to specifically
+  validate a particular outcome.
 
   Note the model includes every run OTP can take, but it may include runs OTP
   cannot take. In particular, timers and receive timeouts do not measure

@@ -4,6 +4,10 @@ import Lynx.Modules.Erlang.erlang
 import Lynx.Modules.Erlang.persistent_term
 meta import LynxTest.ProofAudit
 import Lynx
+import Lynx.Runner.Elab
+-- The witness search runs the runtime in the interpreter, which needs its compiled code.
+meta import Lynx.Modules.Erlang.erlang
+meta import Lynx.Modules.Erlang.persistent_term
 import all Lynx.Term
 import all Lynx.Term.DataTypes
 import all Lynx.Term.Compare
@@ -127,11 +131,11 @@ theorem racing_read :
     Concurrent.check (oneOf [undefined, .atom "one"]) 32 (.start {} racingRead) = true := by decide +kernel
 
 theorem racing_read_old : Lynx.reachable racingRead (.ok undefined) :=
-  Lynx.reachable_of_witness racingRead (exactly undefined) 32 (fun _ _ => 0) (by decide +kernel)
+  Lynx.reachable_of_schedule racingRead (exactly undefined) (fun _ _ => 0) (by lynx_witness)
     fun _ => eq_of_exactly
 
 theorem racing_read_new : Lynx.reachable racingRead (.ok (.atom "one")) :=
-  Lynx.reachable_of_witness racingRead (exactly (.atom "one")) 32 (fun _ _ => 0) (by decide +kernel)
+  Lynx.reachable_of_schedule racingRead (exactly (.atom "one")) (fun _ _ => 0) (by lynx_witness)
     fun _ => eq_of_exactly
 
 /-- A process spawned after an update returned reads it. -/
@@ -153,11 +157,11 @@ theorem racing_puts :
     Concurrent.check (oneOf [.atom "one", .atom "two"]) 64 (.start {} racingPuts) = true := by decide +kernel
 
 theorem racing_puts_one : Lynx.reachable racingPuts (.ok (.atom "one")) :=
-  Lynx.reachable_of_witness racingPuts (exactly (.atom "one")) 64 (fun _ _ => 0) (by decide +kernel)
+  Lynx.reachable_of_schedule racingPuts (exactly (.atom "one")) (fun _ _ => 0) (by lynx_witness)
     fun _ => eq_of_exactly
 
 theorem racing_puts_two : Lynx.reachable racingPuts (.ok (.atom "two")) :=
-  Lynx.reachable_of_witness racingPuts (exactly (.atom "two")) 64 (fun _ _ => 0) (by decide +kernel)
+  Lynx.reachable_of_schedule racingPuts (exactly (.atom "two")) (fun _ _ => 0) (by lynx_witness)
     fun _ => eq_of_exactly
 
 /-- A process may be killed while its update is staged, which still becomes
@@ -175,8 +179,8 @@ private def killedWhileStaged : Result := do
 
 theorem killed_while_staged :
     Lynx.reachable killedWhileStaged (.ok (.tuple #[undefined, .atom "one"])) :=
-  Lynx.reachable_of_witness killedWhileStaged (exactly (.tuple #[undefined, .atom "one"])) 64 (fun _ _ => 0)
-    (by decide +kernel) fun _ => eq_of_exactly
+  Lynx.reachable_of_schedule killedWhileStaged (exactly (.tuple #[undefined, .atom "one"])) (fun _ _ => 0)
+    (by lynx_witness) fun _ => eq_of_exactly
 
 /-- `put_new/2` on a missing key stores the value. -/
 theorem put_new_missing :
@@ -196,11 +200,11 @@ theorem racing_erase :
     Concurrent.check (oneOf [undefined, .atom "one"]) 32 (.start {} racingErase) = true := by decide +kernel
 
 theorem racing_erase_old : Lynx.reachable racingErase (.ok (.atom "one")) :=
-  Lynx.reachable_of_witness racingErase (exactly (.atom "one")) 32 (fun _ _ => 0) (by decide +kernel)
+  Lynx.reachable_of_schedule racingErase (exactly (.atom "one")) (fun _ _ => 0) (by lynx_witness)
     fun _ => eq_of_exactly
 
 theorem racing_erase_new : Lynx.reachable racingErase (.ok undefined) :=
-  Lynx.reachable_of_witness racingErase (exactly undefined) 32 (fun _ _ => 0) (by decide +kernel)
+  Lynx.reachable_of_schedule racingErase (exactly undefined) (fun _ _ => 0) (by lynx_witness)
     fun _ => eq_of_exactly
 
 /-- An erase racing another process's update takes turns with it: it erases

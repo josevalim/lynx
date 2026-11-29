@@ -190,22 +190,14 @@ end Counterexample
 section Kernel
 open Lean Meta Elab Tactic
 
-/-- Prove a goal `lhs = true` by kernel evaluation, such as
-`Lynx.Concurrent.check accept depth config = true`. The goal's locals are
-abstracted into an auxiliary theorem whose proof is `Eq.refl true`, so the
-kernel evaluates `lhs` with them free, as it can a law's call depth, or the
-time elapsed when timers are canceled, when evaluation does not need their
-values. The elaborator does not evaluate it, and no axiom is added. -/
-syntax (name := kernelTactic) "lynx_kernel" : tactic
-
-@[tactic kernelTactic] public meta def evalKernel : Tactic := fun _ => do
-  let goal ← getMainGoal
+/-- Prove a goal `lhs = true` by kernel evaluation, as `lynx_kernel` does. -/
+private meta def closeByKernel (goal : MVarId) (tactic : String := "lynx_kernel") : MetaM Unit :=
   goal.withContext do
     let type ← instantiateMVars (← goal.getType)
-    let expected := "lynx_kernel expects a goal `lhs = true`"
+    let expected := s!"{tactic} expects a goal `lhs = true`"
     let some (_, _, rhs) := type.eq? | throwError expected
     unless rhs.isConstOf ``Bool.true do throwError expected
-    if type.hasMVar then throwError "lynx_kernel expects a goal without metavariables"
+    if type.hasMVar then throwError "{tactic} expects a goal without metavariables"
     let locals ← (← getLCtx).foldlM (init := #[]) fun locals decl =>
       return if decl.isImplementationDetail then locals else locals.push decl
     -- Let-bound locals become `let`s of the theorem, so only the others are arguments.
@@ -218,7 +210,66 @@ syntax (name := kernelTactic) "lynx_kernel" : tactic
     let name ← mkAuxDeclName `_lynx_kernel
     addDecl (.thmDecl { name, levelParams, type := closedType, value := closedValue })
     goal.assign (mkAppN (mkConst name (levelParams.map mkLevelParam)) arguments)
-    replaceMainGoal []
+
+/-- Prove a goal `lhs = true` by kernel evaluation, such as
+`Lynx.Concurrent.check accept depth config = true`. The goal's locals are
+abstracted into an auxiliary theorem whose proof is `Eq.refl true`, so the
+kernel evaluates `lhs` with them free, as it can a law's call depth, or the
+time elapsed when timers are canceled, when evaluation does not need their
+values. The elaborator does not evaluate it, and no axiom is added. -/
+syntax (name := kernelTactic) "lynx_kernel" : tactic
+
+@[tactic kernelTactic] public meta def evalKernel : Tactic := fun _ => do
+  closeByKernel (← getMainGoal)
+  replaceMainGoal []
+
+/-- Prove a goal `Lynx.Concurrent.Config.reaches accept schedule config = true`
+for a schedule left to find, as `Lynx.reachable_of_schedule` states it. The
+search runs the program in Lean's interpreter, taking every natural number in
+the configuration, such as a law's call depth, to be zero, and the kernel then
+follows the schedule it finds, as `lynx_kernel` does. Only the kernel's check
+is trusted. The search follows runs of at most the given number of steps,
+1000 by default. It tries every interleaving in turn, so ruling out an outcome
+no run reaches can take long; a smaller bound limits the search. -/
+syntax (name := witnessTactic) "lynx_witness" (ppSpace num)? : tactic
+
+@[tactic witnessTactic] public meta def evalWitness : Tactic := fun stx => do
+  let bound := stx[1].getOptional?.map (·.isNatLit?.getD 0) |>.getD 1000
+  let goal ← getMainGoal
+  goal.withContext do
+    let type ← instantiateMVars (← goal.getType)
+    let expected := "lynx_witness expects a goal `Lynx.Concurrent.Config.reaches accept schedule config = true`"
+    let some (_, reaches, _) := type.eq? | throwError expected
+    let_expr Lynx.Concurrent.Config.reaches result accept schedule config := reaches
+      | throwError expected
+    if schedule.isMVar then
+      let config ← zetaReduce config
+      let naturals ← (collectFVars {} config).fvarIds.filterM fun fvar =>
+        return (← fvar.getType).isConstOf ``Nat
+      -- A search of depth `bound + 1` follows runs of at most `bound` steps.
+      let search := mkApp4 (mkConst ``Lynx.Concurrent.witness) result accept (mkNatLit (bound + 1))
+        (config.replaceFVars (naturals.map mkFVar) (naturals.map fun _ => mkNatLit 0))
+      let search ← instantiateMVars search
+      let fvars := (collectFVars {} search).fvarIds
+      unless fvars.isEmpty do
+        let names ← fvars.mapM (·.getUserName)
+        throwError "lynx_witness runs closed programs, but this one depends on {names.toList}"
+      if search.hasMVar then
+        throwError "lynx_witness runs closed programs, but this one has metavariables"
+      let name ← mkAuxDeclName `_lynx_witness
+      let found ← withoutModifyingEnv do
+        addAndCompile (.defnDecl {
+          name, levelParams := [], type := ← mkAppM ``Option #[← mkAppM ``List #[mkConst ``Nat]]
+          value := search, hints := .opaque, safety := .safe })
+        -- The program is ordinary code, imported for evaluation by the runner.
+        try unsafe evalConst (Option (List Nat)) name (checkMeta := false)
+        catch error => throwError "lynx_witness could not run the program: {error.toMessageData}"
+      let some found := found
+        | throwError "lynx_witness found no run of at most {bound} steps that ends in an accepted outcome"
+      unless ← isDefEq schedule (toExpr found) do
+        throwError "lynx_witness could not assign the schedule"
+    closeByKernel goal "lynx_witness"
+  replaceMainGoal []
 
 end Kernel
 
