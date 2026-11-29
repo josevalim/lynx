@@ -2038,16 +2038,21 @@ defmodule Lynx.CoreToLeanjTest do
 
   defp translate(definitions, translated \\ %{}, purity \\ %{}) do
     callback = fn calls, module, function, arity, span_anno, funs ->
-      if module == :example do
-        :local
-      else
-        callee =
-          case Map.get(purity, {module, function, arity}, :pure) do
-            {_purity, _dispatches} = callee -> callee
-            purity -> {purity, false}
-          end
+      cond do
+        module == :example and Map.has_key?(definitions, {function, arity}) ->
+          :local
 
-        {callee, funs, [{module, function, arity, span_anno} | calls]}
+        module == :example ->
+          {:undefined, funs, calls}
+
+        true ->
+          callee =
+            case Map.get(purity, {module, function, arity}, :pure) do
+              {_purity, _dispatches} = callee -> callee
+              purity -> {purity, false}
+            end
+
+          {callee, funs, [{module, function, arity, span_anno} | calls]}
       end
     end
 
