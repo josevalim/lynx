@@ -328,6 +328,66 @@ defmodule Lynx.CoreToLeanjTest do
     assert message =~ "spawning with arguments"
   end
 
+  test "starting a server passes its init callback as a direct call" do
+    body = start_link([:cerl.c_atom(:other), :cerl.c_var(0)])
+    purity = %{{:other, :init, 1} => :pure, {GenServer, :start_link, 2} => :concurrent}
+
+    assert {:ok,
+            %{
+              {:entry, 1} => %{
+                purity: :concurrent,
+                translation: %{
+                  "body" => %{
+                    "kind" => "gen_server",
+                    "module" => %{"kind" => "atom", "value" => "other"},
+                    "var" => %{"kind" => "var", "name" => "lynx_gen_server_argument"} = var,
+                    "init" => %{
+                      "kind" => "remote_call",
+                      "module" => "Erlang.other",
+                      "name" => "init",
+                      "args" => [var],
+                      "purity" => "pure"
+                    },
+                    "argument" => %{"kind" => "var", "name" => 0}
+                  }
+                }
+              }
+            }, [{GenServer, :start_link, 2, _}, {:other, :init, 1, _}]} =
+             translate(definitions([definition(:entry, body)]), %{}, purity)
+  end
+
+  test "starting a server calls a local init callback locally" do
+    body = start_link([:cerl.c_atom(:example), :cerl.c_nil()])
+    init = {:cerl.c_fname(:init, 1), :cerl.c_fun([:cerl.c_var(0)], :cerl.c_var(0))}
+
+    assert {:ok,
+            %{
+              {:entry, 1} => %{
+                local_calls: [{:init, 1}],
+                translation: %{
+                  "body" => %{
+                    "kind" => "gen_server",
+                    "var" => var,
+                    "init" => %{"kind" => "local_call", "name" => "init", "args" => [var]}
+                  }
+                }
+              }
+            }, _} =
+             translate(definitions([definition(:entry, body), init]), %{}, %{
+               {GenServer, :start_link, 2} => :concurrent
+             })
+  end
+
+  test "starting a server requires a module known at compile time" do
+    body = start_link([:cerl.c_var(0), :cerl.c_nil()])
+    assert {:error, _, message} = translate(definitions([definition(:entry, body)]))
+    assert message =~ "GenServer.start_link/2 expects a module known at compile time"
+
+    body = start_link([:cerl.c_atom(:supervisor), :cerl.c_nil()])
+    assert {:error, _, message} = translate(definitions([definition(:entry, body)]))
+    assert message =~ "starting supervisor servers is not supported"
+  end
+
   test "passes captures explicitly through direct local recursion" do
     loop = :cerl.c_fname(:loop, 1)
     input = :cerl.c_var(:input)
@@ -1983,6 +2043,9 @@ defmodule Lynx.CoreToLeanjTest do
 
   defp computations(%{"kind" => "match"}), do: ["match"]
   defp computations(_), do: []
+
+  defp start_link(args),
+    do: :cerl.c_call(:cerl.c_atom(GenServer), :cerl.c_atom(:start_link), args)
 
   defp definition(name, body), do: {:cerl.c_fname(name, 1), :cerl.c_fun([:cerl.c_var(0)], body)}
   defp call(name), do: :cerl.c_apply(:cerl.c_fname(name, 1), [:cerl.c_var(0)])
