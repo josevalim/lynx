@@ -726,8 +726,9 @@ computation(Core, _State) ->
 
 %% Starts a server of a literal module, see the computation clause for
 %% GenServer.start_link/2. Each callback of the gen_server behaviour the module
-%% defines is translated, and Lean builds the server from them. A required
-%% callback the module does not define is an error. OTP gives the servers of
+%% defines is translated, except those use GenServer injected, and Lean builds
+%% the server from them. OTP calls callbacks only once it needs them, so those
+%% the module does not define are left out, and Lean raises undef for them. OTP gives the servers of
 %% supervisor and supervisor_bridge another initial call, which is not modeled.
 gen_server_start(Core, Module, _Arg, _State)
         when Module =:= supervisor; Module =:= supervisor_bridge ->
@@ -735,9 +736,8 @@ gen_server_start(Core, Module, _Arg, _State)
                              " servers is not supported">>);
 gen_server_start(#c_call{anno = Anno, module = #c_literal{val = Caller},
                          name = #c_literal{val = Name}, args = Args} = Core, Module, Arg, State0) ->
-    Optional = gen_server:behaviour_info(optional_callbacks),
     {Callbacks, State1} = lists:mapfoldl(fun(Callback, Acc) ->
-        gen_server_callback(Core, Module, Callback, lists:member(Callback, Optional), Acc)
+        gen_server_callback(Core, Module, Callback, Acc)
     end, State0, gen_server:behaviour_info(callbacks)),
     {TranslatedModule, State2} = value(#c_literal{anno = Anno, val = Module}, State1),
     {TranslatedArg, State3} = value(Arg, State2),
@@ -751,22 +751,20 @@ gen_server_start(#c_call{anno = Anno, module = #c_literal{val = Caller},
      call_purity(Callee, State4)}.
 
 %% A callback the module defines, as a call to it from fresh variables, or none.
-gen_server_callback(#c_call{anno = Anno} = Core, Module, {Name, Arity}, Optional, State0) ->
+gen_server_callback(#c_call{anno = Anno}, Module, {Name, Arity}, State0) ->
     Vars = [#c_var{anno = Anno, name = list_to_atom("lynx_callback_" ++ integer_to_list(Index))}
             || Index <- lists:seq(1, Arity)],
     Call = #c_call{anno = Anno, module = #c_literal{val = Module},
                    name = #c_literal{val = Name}, args = Vars},
-    case defined(Module, Name, Arity, Anno, State0) of
+    case injected(Module, Name, Arity, State0) orelse defined(Module, Name, Arity, Anno, State0) of
         {true, State1} ->
             {Translated, State2} = remote_computation(Call, State1),
-            {#{~"name" => atom_to_binary(Name), ~"arity" => Arity, ~"optional" => Optional,
+            {#{~"name" => atom_to_binary(Name), ~"arity" => Arity,
                ~"vars" => [variable(Var) || Var <- Vars], ~"call" => Translated}, State2};
-        {false, State1} when Optional ->
-            {none, State1};
-        {false, _} ->
-            gen_server_error(Core, <<(atom_to_binary(Module))/binary,
-                " does not define the gen_server callback ", (atom_to_binary(Name))/binary,
-                "/", (integer_to_binary(Arity))/binary>>)
+        true ->
+            {none, State0};
+        {false, State1} ->
+            {none, State1}
     end.
 
 gen_server_error(Core, Reason) ->
@@ -783,6 +781,21 @@ remote_computation(#c_call{anno = Anno, module = #c_literal{val = Module},
         _ ->
             remote_call(Module, Name, Args, Anno, State0)
     end.
+
+%% Whether use GenServer injected a function of this module, which its
+%% annotations place in GenServer's source. Elixir injects default callbacks
+%% for modules that define none, which the model leaves out. Only this module's
+%% definitions are checked.
+injected(Module, Name, Arity, #state{module = Module, defs = Defs}) ->
+    case Defs of
+        #{{Name, Arity} := {_, #c_fun{anno = Anno}}} ->
+            Source = proplists:get_value(source, 'Elixir.GenServer':module_info(compile)),
+            lists:member({file, Source}, Anno);
+        #{} ->
+            false
+    end;
+injected(_Module, _Name, _Arity, _State) ->
+    false.
 
 %% Whether a module defines a function. The remote callback loads other
 %% modules, and reports functions they do not define as undefined.
