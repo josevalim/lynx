@@ -662,6 +662,20 @@ computation(#c_call{anno = Anno, module = #c_literal{val = erlang},
             core_error(Core, <<"spawning with arguments that are not a list of values "
                                "is not supported">>)
     end;
+%% Elixir: GenServer.start_link(Module, Arg), with a literal Module
+%% Lean: Lynx.GenServer.start dispatcher (atom Module)
+%%         (fun vlynx_gen_server_argument => Module.«init/1» vlynx_gen_server_argument) vArg
+%% The server is modeled rather than translated from OTP, and calls its
+%% callbacks directly instead of through the program table, so they are
+%% translated with the caller. Starting with options is not modeled.
+computation(#c_call{module = #c_literal{val = 'Elixir.GenServer'},
+                    name = #c_literal{val = start_link},
+                    args = [#c_literal{val = Module}, Arg]} = Core, State)
+        when is_atom(Module) ->
+    gen_server_start(Core, Module, Arg, State);
+computation(#c_call{module = #c_literal{val = 'Elixir.GenServer'},
+                    name = #c_literal{val = start_link}, args = [_, _]} = Core, _State) ->
+    gen_server_error(Core, <<"GenServer.start_link/2 expects a module known at compile time">>);
 %% Erlang: P ! M
 %% Lean: as erlang:send(P, M), which the operator is an alias of
 computation(#c_call{module = #c_literal{val = erlang}, name = #c_literal{val = '!'} = Name,
@@ -709,6 +723,31 @@ computation(Value, State0) when is_record(Value, c_literal); is_record(Value, c_
     {node(~"return", cerl:get_ann(Value), #{~"values" => [Translated]}), State1};
 computation(Core, _State) ->
     unsupported(Core).
+
+%% Starts a server of a literal module, see the computation clause for
+%% GenServer.start_link/2. OTP gives the servers of supervisor and
+%% supervisor_bridge another initial call, which is not modeled.
+gen_server_start(Core, Module, _Arg, _State)
+        when Module =:= supervisor; Module =:= supervisor_bridge ->
+    gen_server_error(Core, <<"starting ", (atom_to_binary(Module))/binary,
+                             " servers is not supported">>);
+gen_server_start(#c_call{anno = Anno, module = #c_literal{val = Caller},
+                         name = #c_literal{val = Name}, args = Args}, Module, Arg, State0) ->
+    Var = #c_var{anno = Anno, name = lynx_gen_server_argument},
+    {Init, State1} = remote_computation(#c_call{anno = Anno, module = #c_literal{val = Module},
+        name = #c_literal{val = init}, args = [Var]}, State0),
+    {TranslatedModule, State2} = value(#c_literal{anno = Anno, val = Module}, State1),
+    {TranslatedArg, State3} = value(Arg, State2),
+    {Context, Callback} = State3#state.remote,
+    {Callee, Funs, NewContext} =
+        Callback(Context, Caller, Name, length(Args), Anno, State3#state.funs),
+    State4 = State3#state{funs = Funs, remote = {NewContext, Callback}},
+    {node(~"gen_server", Anno, #{~"module" => TranslatedModule, ~"var" => variable(Var),
+                                 ~"init" => Init, ~"argument" => TranslatedArg}),
+     call_purity(Callee, State4)}.
+
+gen_server_error(Core, Reason) ->
+    core_error(Core, Reason).
 
 %% Calls with a literal module and function, to builtins, other modules, or
 %% this module.

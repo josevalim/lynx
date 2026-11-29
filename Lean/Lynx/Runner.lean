@@ -698,7 +698,7 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
     return id
   let info ← span map j parent
   let kind ← str j "kind"
-  if pattern && kind ∈ ["local_call", "remote_call", "fun_call", "bind", "return", "raise", "raise_dynamic", "reraise", "nonzero_width", "orelse", "andalso", "in", "match", "receive", "try", "stacktrace", "label", "jump"] then
+  if pattern && kind ∈ ["local_call", "remote_call", "fun_call", "gen_server", "bind", "return", "raise", "raise_dynamic", "reraise", "nonzero_width", "orelse", "andalso", "in", "match", "receive", "try", "stacktrace", "label", "jump"] then
     throw s!"{kind} is not valid in patterns"
   let result ← match kind with
   | "$type" => do
@@ -1028,6 +1028,17 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
     let dispatcher ← requireDispatcher "call function values"
     let apply := mkIdent (if (← get).pureContext then ``Lynx.Dispatcher.pure else ``Lynx.Dispatcher.call)
     pure (Unhygienic.run `($apply $dispatcher $fn #[$args,*]))
+  | "gen_server" => do
+    fields j ["kind", "module", "var", "init", "argument", "span"]
+    let dispatcher ← requireDispatcher "start servers"
+    if (← get).pureContext then throw "computations returning Except cannot start servers"
+    let module ← term map info false (← field j "module")
+    let var ← param map info (← field j "var")
+    let init ← term map info false (← field j "init")
+    let argument ← term map info false (← field j "argument")
+    -- The server calls its callbacks directly, with the caller's dispatcher.
+    let start := mkIdent `Lynx.GenServer.start
+    pure (Unhygienic.run `($start $dispatcher $module (fun $var => $init) $argument))
   | "label" => do
     fields j ["kind", "label", "continuation", "body", "span"]
     let label := mkIdent (Name.mkSimple s!"lynxLabel_{← str j "label"}")
