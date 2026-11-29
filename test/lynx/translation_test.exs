@@ -1088,6 +1088,50 @@ defmodule Lynx.TranslationTest do
       end
     end
 
+    test "rejects calls by module name to functions the module does not export" do
+      caller =
+        cerl("""
+        -module(caller).
+        -export([entry/1]).
+        entry(X) -> other:hidden(X).
+        """)
+
+      other =
+        cerl("""
+        -module(other).
+        -export([visible/1]).
+        visible(X) -> hidden(X).
+        hidden(X) -> X.
+        """)
+
+      assert_raise CompileError, "caller.erl:3: undefined function :other.hidden/1", fn ->
+        Translation.new()
+        |> Translation.add({"caller.erl", caller})
+        |> Translation.add({"other.erl", other})
+        |> Translation.translate(:caller, [{:entry, 1}])
+      end
+    end
+
+    test "passes servers only the callbacks their module exports" do
+      server =
+        cerl("""
+        -module(server).
+        -export([start/1, init/1]).
+        start(X) -> 'Elixir.GenServer':start_link(server, X).
+        init(X) -> {ok, X}.
+        handle_info(_, S) -> {stop, private, S}.
+        """)
+
+      [%{"contents" => contents}] =
+        Translation.new()
+        |> Translation.add({"server.erl", server})
+        |> Translation.translate(:server, [{:start, 1}])
+        |> Translation.assemble()
+
+      assert [%{"body" => %{"kind" => "gen_server", "callbacks" => [%{"name" => "init"}]}}] =
+               for(%{"name" => "start"} = definition <- contents, do: definition)
+    end
+
     test "rejects cycles between modules during translation" do
       first =
         cerl("""

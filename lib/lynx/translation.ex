@@ -318,8 +318,11 @@ defmodule Lynx.Translation do
 
         {purity, translation.funs, translation}
 
+      # Calls by module name reach only exported functions, as in OTP.
       :error when module == caller ->
-        :local
+        if exported?(translation.modules[caller], function, arity),
+          do: :local,
+          else: {:undefined, translation.funs, translation}
 
       :error ->
         translate_remote(translation, module, function, arity, span_anno)
@@ -348,7 +351,7 @@ defmodule Lynx.Translation do
 
     {target, translation} = fetch_module!(translation, module, location)
 
-    if Map.has_key?(target.definitions, {function, arity}) do
+    if exported?(target, function, arity) do
       translate_defined(translation, module, function, arity, location)
     else
       {:undefined, translation.funs, translation}
@@ -508,6 +511,7 @@ defmodule Lynx.Translation do
       definitions ->
         %{
           definitions: definitions,
+          exports: MapSet.new(:cerl.module_exports(core), &:cerl.var_name/1),
           protocol: :lynx_core_to_leanj.called_protocol(core),
           translations: %{},
           literals: %{},
@@ -516,6 +520,9 @@ defmodule Lynx.Translation do
         }
     end
   end
+
+  defp exported?(%{exports: exports}, function, arity),
+    do: MapSet.member?(exports, {function, arity})
 
   defp validate_function!(target, module, function, arity, location) do
     if not Map.has_key?(target.definitions, {function, arity}) do

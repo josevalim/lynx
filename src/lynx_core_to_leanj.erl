@@ -797,15 +797,16 @@ injected(Module, Name, Arity, #state{module = Module, defs = Defs}) ->
 injected(_Module, _Name, _Arity, _State) ->
     false.
 
-%% Whether a module defines a function. The remote callback loads other
-%% modules, and reports functions they do not define as undefined.
-defined(Module, Name, Arity, _Anno, #state{module = Module, defs = Defs} = State) ->
-    {maps:is_key({Name, Arity}, Defs), State};
+%% Whether a module exports a function, which OTP requires to call it by
+%% name. The remote callback loads other modules, and reports functions they
+%% do not export as undefined.
 defined(Module, Name, Arity, Anno, State) ->
     {Context, Callback} = State#state.remote,
     case Callback(Context, Module, Name, Arity, Anno, State#state.funs) of
         {undefined, Funs, NewContext} ->
             {false, State#state{funs = Funs, remote = {NewContext, Callback}}};
+        local ->
+            {true, State};
         {_Callee, Funs, NewContext} ->
             {true, State#state{funs = Funs, remote = {NewContext, Callback}}}
     end.
