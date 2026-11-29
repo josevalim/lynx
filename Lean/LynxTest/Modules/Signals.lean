@@ -4,6 +4,9 @@ import Lynx.Modules.Erlang.erlang
 import Lynx.Modules.Erlang.lists
 meta import LynxTest.ProofAudit
 import Lynx
+import Lynx.Runner.Elab
+-- The witness search runs the runtime in the interpreter, which needs its compiled code.
+meta import Lynx.Modules.Erlang.erlang
 import all Lynx.Term
 import all Lynx.Term.DataTypes
 import all Lynx.Term.Compare
@@ -544,7 +547,7 @@ private def aliveThenNoproc : Result := do
 /-- `is_process_alive/1` may reply `true` without signaling its target, leaving
 a monitor parked for it, which then finds the target gone. -/
 theorem alive_may_leave_monitor_parked : Lynx.reachable aliveThenNoproc (.ok Term.true) :=
-  Lynx.reachable_of_witness aliveThenNoproc Lynx.Outcome.isTrue 64 (fun _ _ => 0) (by decide +kernel)
+  Lynx.reachable_of_schedule aliveThenNoproc Lynx.Outcome.isTrue (fun _ _ => 0) (by lynx_witness)
     fun _ => Lynx.Outcome.eq_of_isTrue
 
 /-- A child that sends the root `kill`. -/

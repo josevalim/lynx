@@ -77,10 +77,10 @@ defmodule SelfKillProofsTest do
       refine ⟨2, fun depth deep => ?_⟩
       obtain ⟨depth, rfl⟩ := Nat.exists_eq_add_of_le' deep
       -- Find a run, and check it in the kernel.
-      exact Lynx.reachable_of_witness
+      exact Lynx.reachable_of_schedule
         (Lynx.apply «self_signal_may_survive:ensures/0» Erlang.program.fun_table (depth + 2))
-        Lynx.Outcome.isTrue 64 (fun _ _ => 0)
-        (by lynx_kernel)
+        Lynx.Outcome.isTrue (fun _ _ => 0)
+        (by lynx_witness)
         fun _ => Lynx.Outcome.eq_of_isTrue
       """
 
@@ -89,10 +89,10 @@ defmodule SelfKillProofsTest do
       proof: ~LEAN"""
       refine ⟨2, fun depth deep => ?_⟩
       obtain ⟨depth, rfl⟩ := Nat.exists_eq_add_of_le' deep
-      exact Lynx.reachable_of_witness
+      exact Lynx.reachable_of_schedule
         (Lynx.apply «self_signal_may_exit:ensures/0» Erlang.program.fun_table (depth + 2))
-        Lynx.Outcome.isTrue 64 (fun _ _ => 0)
-        (by lynx_kernel)
+        Lynx.Outcome.isTrue (fun _ _ => 0)
+        (by lynx_witness)
         fun _ => Lynx.Outcome.eq_of_isTrue
       """
   end

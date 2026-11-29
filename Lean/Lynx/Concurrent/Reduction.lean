@@ -121,8 +121,16 @@ at that position. -/
       | some (_, next) => next.follow rest
       | none => none
 
+/-- Whether following a schedule ends without steps, in an accepted outcome. -/
+@[expose] def Config.reaches (accept : Outcome α → Bool) (schedule : List Nat) (config : Config α) :
+    Bool :=
+  match config.follow schedule with
+  | some last => last.successors.isEmpty && accept last.outcome
+  | none => false
+
 /-- A schedule of a run that ends in an accepted outcome, searching every run
-up to a depth. `Config.follow` checks what it finds (`reachable_of_witness`). -/
+up to a depth. The search is not trusted: `Config.reaches` checks what it
+finds (`reachable_of_schedule`). -/
 @[expose] def witness (accept : Outcome α → Bool) : Nat → Config α → Option (List Nat)
   | 0, _ => none
   | depth + 1, config =>
