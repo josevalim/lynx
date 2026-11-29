@@ -230,8 +230,6 @@ defmodule Lynx.TranslationTest do
       cerl(~S"""
       -module(example).
       -export([allowed/1, identity_ensures/1]).
-      -law #{name => {identity_law, [value]}, requires => allowed, ensures => identity_ensures}.
-      -proof <<"rfl">>.
       identity_ensures(X) -> identity(X) == X.
       allowed(_) -> true.
       identity(X) -> X.
@@ -240,14 +238,17 @@ defmodule Lynx.TranslationTest do
     translation =
       Translation.new()
       |> Translation.add({"example.erl", core})
-      |> Translation.translate(:example, [{:identity_law, 1}])
-
-    assert {:law, _} = translation.modules.example.definitions[{:identity_law, 1}]
+      |> Translation.verify(:example, [
+        %{
+          name: {:identity_law, [:value]},
+          requires: :allowed,
+          ensures: :identity_ensures,
+          proof: "rfl"
+        }
+      ])
 
     assert Enum.sort(Map.keys(translation.modules.example.translations)) ==
              [{:allowed, 1}, {:identity, 1}, {:identity_ensures, 1}]
-
-    assert Map.keys(translation.modules.example.laws) == [{:identity_law, 1}]
 
     assert [
              %{
@@ -268,7 +269,7 @@ defmodule Lynx.TranslationTest do
                    "params" => ["value"],
                    "requires" => "allowed",
                    "ensures" => "identity_ensures",
-                   "proof" => %{"source" => "rfl", "indentation" => 0, "span" => [5]},
+                   "proof" => %{"source" => "rfl", "indentation" => 0, "span" => []},
                    "requires_purity" => "pure",
                    "ensures_purity" => "pure"
                  } = law
@@ -279,100 +280,70 @@ defmodule Lynx.TranslationTest do
     refute Map.has_key?(law, "table")
   end
 
-  test "raises CompileError with source annotations for invalid law attributes" do
+  test "translates laws in the given order with their proofs" do
     core =
       cerl(~S"""
       -module(example).
-      -law #{name => {entry, [x]}, ensures => expected}.
-      -other value.
-      -export([expected/1]).
-      expected(_) -> true.
-      """)
-
-    assert_raise CompileError, "example.erl:2: proof must immediately follow law", fn ->
-      Translation.new() |> Translation.add({"example.erl", core})
-    end
-  end
-
-  test "raises CompileError at a non-binary proof attribute" do
-    core =
-      cerl(~S"""
-      -module(example).
-      -law #{name => {entry, [x]}, ensures => expected}.
-      -proof "rfl".
-      -export([expected/1]).
-      expected(_) -> true.
-      """)
-
-    assert_raise CompileError, "example.erl:3: proof must be a binary", fn ->
-      Translation.new() |> Translation.add({"example.erl", core})
-    end
-  end
-
-  test "translates a law with omitted requires" do
-    core =
-      cerl(~S"""
-      -module(example).
-      -law #{name => {entry, [x]}, ensures => expected}.
-      -proof <<"rfl">>.
-      -export([expected/1]).
-      expected(_) -> true.
-      """)
-
-    translation =
-      Translation.new()
-      |> Translation.add({"example.erl", core})
-      |> Translation.translate(:example, [{:entry, 1}])
-
-    assert [%{"contents" => [%{"name" => "expected"}]}, %{"contents" => [law]}] =
-             Translation.assemble(translation)
-
-    assert law == %{
-             "kind" => "theorem",
-             "name" => "entry",
-             "params" => ["x"],
-             "ensures" => "expected",
-             "proof" => %{"source" => "rfl", "indentation" => 0, "span" => [4]},
-             "ensures_purity" => "pure",
-             "span" => [2, 2]
-           }
-  end
-
-  test "verify selects all declared laws and skips unrelated exports" do
-    core =
-      cerl(~S"""
-      -module(example).
-      -export([unused/1]).
-      -law #{name => {first, [x]}, ensures => expected}.
-      -proof <<"rfl">>.
-      -law #{name => {second, [y]}, ensures => expected}.
-      -proof <<"rfl">>.
+      -export([expected/1, unused/1]).
       expected(_) -> true.
       unused(X) -> {unsupported, X}.
       """)
 
+    proof = %Lynx.Lean{source: "rfl\n", file: "proofs.exs", indentation: 4, span: {7, 9}}
+
     translation =
-      Translation.new() |> Translation.add({"example.erl", core}) |> Translation.verify(:example)
+      Translation.new()
+      |> Translation.add({"example.erl", core})
+      |> Translation.verify(:example, [
+        %{name: {:second, [:y]}, ensures: :expected, proof: proof},
+        %{name: {:first, [:x]}, requires: :expected, ensures: :expected, proof: "rfl"}
+      ])
 
     assert Map.keys(translation.modules.example.translations) == [{:expected, 1}]
-    assert %{{:first, 1} => %{}, {:second, 1} => %{}} = translation.modules.example.laws
 
-    selected =
+    assert [
+             %{"contents" => [%{"name" => "expected"}]},
+             %{
+               "contents" => [
+                 %{
+                   "kind" => "theorem",
+                   "name" => "second",
+                   "params" => ["y"],
+                   "ensures" => "expected",
+                   "proof" => %{
+                     "source" => "rfl\n",
+                     "file" => "proofs.exs",
+                     "indentation" => 4,
+                     "span" => [7, 9]
+                   },
+                   "ensures_purity" => "pure",
+                   "span" => []
+                 },
+                 %{"name" => "first", "requires" => "expected", "ensures" => "expected"}
+               ]
+             }
+           ] = Translation.assemble(translation)
+  end
+
+  test "rejects reaches over code that is not concurrent" do
+    core =
+      cerl(~S"""
+      -module(example).
+      -export([two/0]).
+      two() -> 1 + 1 == 2.
+      """)
+
+    translation =
       Translation.new()
       |> Translation.add({"example.erl", core})
-      |> Translation.verify(:example, [{:second, 1}])
+      |> Translation.verify(:example, [%{name: {:two, []}, reaches: :two, proof: "rfl"}])
 
-    assert Map.keys(selected.modules.example.translations) == [{:expected, 1}]
-    assert Map.keys(selected.modules.example.laws) == [{:second, 1}]
-
-    assert_raise CompileError, ~r/does not declare law/, fn ->
-      Translation.new()
-      |> Translation.add({"example.erl", core})
-      |> Translation.verify(:example, [{:unused, 1}])
+    assert_raise CompileError, ~r/uses reaches, which requires concurrent code/, fn ->
+      Translation.assemble(translation)
     end
   end
 
-  test "verify raises when a module declares no laws" do
+  test "verify raises with undefined predicates" do
     core =
       cerl("""
       -module(example).
@@ -383,16 +354,32 @@ defmodule Lynx.TranslationTest do
     translation = Translation.new() |> Translation.add({"example.erl", core})
 
     error =
-      assert_raise CompileError, ~r/module :example declares no laws/, fn ->
-        Translation.verify(translation, :example)
+      assert_raise CompileError, ~r"undefined function :example.missing/0", fn ->
+        Translation.verify(translation, :example, [
+          %{name: {:law, []}, ensures: :missing, proof: "rfl"}
+        ])
       end
 
     assert error.file == "example.erl"
+  end
 
-    assert [%{"contents" => [_]}] =
-             translation
-             |> Translation.translate(:example, [{:truth, 0}])
-             |> Translation.assemble()
+  test "ignores law attributes" do
+    core =
+      cerl(~S"""
+      -module(example).
+      -law #{name => {entry, [x]}, ensures => expected}.
+      -proof "rfl".
+      -export([expected/1]).
+      expected(_) -> true.
+      """)
+
+    translation =
+      Translation.new()
+      |> Translation.add({"example.erl", core})
+      |> Translation.translate(:example, [{:expected, 1}])
+
+    assert translation.modules.example.laws == []
+    assert [%{"module" => "Erlang.example"}] = Translation.assemble(translation)
   end
 
   test "keeps explicit apply when its argument list is dynamic" do
@@ -1184,8 +1171,6 @@ defmodule Lynx.TranslationTest do
         cerl("""
         -module(cached_dependent).
         -export([ensures/0]).
-        -law \#{name => {law, []}, ensures => ensures}.
-        -proof ~"rfl".
         ensures() -> cached_source:value().
         """)
 
@@ -1208,7 +1193,9 @@ defmodule Lynx.TranslationTest do
         |> Translation.add({"source.erl", source})
         |> Translation.add({"dependent.erl", dependent})
         |> Translation.add({"unrelated.erl", unrelated})
-        |> Translation.verify(:cached_dependent)
+        |> Translation.verify(:cached_dependent, [
+          %{name: {:law, []}, ensures: :ensures, proof: "rfl"}
+        ])
         |> Translation.translate(:cached_unrelated, [{:value, 0}])
         |> Translation.assemble()
       end

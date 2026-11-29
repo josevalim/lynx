@@ -1135,7 +1135,7 @@ defmodule Lynx.CoreToLeanjTest do
     roots = [{:empty, 0}, {:pair, 1}, {:bound, 1}, {:empty_bound, 0}, {:matched, 1}]
     callback = fn _, _, _, _, _, _ -> flunk("unexpected remote call") end
 
-    assert {:ok, functions, %{}, %{}, %{}, []} =
+    assert {:ok, functions, %{}, %{}, []} =
              core_translate(:core_try, :lynx_core_to_leanj.to_definitions(core), roots, callback)
 
     by_name =
@@ -1485,49 +1485,6 @@ defmodule Lynx.CoreToLeanjTest do
     refute Map.has_key?(body, "dispatches")
   end
 
-  test "extracts paired law attributes and calls their ordinary predicate helpers" do
-    core =
-      :cerl.c_module(
-        :cerl.c_atom(:example),
-        [],
-        [
-          {:cerl.c_atom(:law),
-           :cerl.ann_abstract([10], [
-             %{name: {:entry, [:x]}, requires: :requirement, ensures: :expected}
-           ])},
-          {:cerl.c_atom(:proof), :cerl.ann_abstract([11], ["rfl"])}
-        ],
-        [definition(:requirement, :cerl.c_atom(true)), definition(:expected, :cerl.c_atom(true))]
-      )
-
-    definitions = :lynx_core_to_leanj.to_definitions(core)
-    assert {:law, _} = definitions[{:entry, 1}]
-    assert {:function, _} = definitions[{:requirement, 1}]
-    assert {laws, functions} = translate_law(definitions)
-    assert Enum.sort(Map.keys(functions)) == [{:expected, 1}, {:requirement, 1}]
-
-    assert %{
-             "kind" => "theorem",
-             "name" => "entry",
-             "span" => [10],
-             "params" => ["x"],
-             "requires" => "requirement",
-             "ensures" => "expected",
-             "proof" => %{"source" => "rfl", "indentation" => 0, "span" => [12]}
-           } == laws[{:entry, 1}]
-  end
-
-  test "uses the law's explicit span instead of the Core attribute's annotations" do
-    for {span, expected} <- [{40, [40]}, {{40, 9}, [40, 9]}] do
-      definitions =
-        law_core(%{name: {:entry, [:x]}, ensures: :expected, span: span})
-        |> :lynx_core_to_leanj.to_definitions()
-
-      assert {laws, _functions} = translate_law(definitions)
-      assert %{"span" => ^expected, "proof" => %{"span" => [12]}} = laws[{:entry, 1}]
-    end
-  end
-
   describe "to_definition" do
     test "extracts ordinary functions and ignores unrelated attributes" do
       defs = [definition(:entry, :cerl.c_atom(true))]
@@ -1536,167 +1493,20 @@ defmodule Lynx.CoreToLeanjTest do
       assert %{{:entry, 1} => {:function, ^fun}} = :lynx_core_to_leanj.to_definitions(core)
     end
 
-    test "extracts a law with optional requires and a binary proof" do
-      core = law_core(%{name: {:entry, [:x]}, ensures: :expected}, ["exact hé"])
-
-      assert %{
-               {:entry, 1} => {:law, law},
-               {:expected, 1} => {:function, _}
-             } = :lynx_core_to_leanj.to_definitions(core)
-
-      assert law == %{
-               name: {:entry, [:x]},
-               ensures: :expected,
-               anno: [10],
-               proof: %{"source" => "exact hé", "indentation" => 0, "span" => [12]}
-             }
-    end
-
-    test "extracts multiple paired laws with binary proofs" do
-      law = %{name: {:entry, [:x]}, requires: :requirement, ensures: :expected}
-      core = law_core(law, ["rfl"])
-
-      attrs =
-        :cerl.module_attrs(core) ++
-          [
-            attribute(:law, [%{name: {:second, [:b, :a]}, ensures: :expected}], [14]),
-            attribute(:proof, ["rfl"], [{15, 8}])
-          ]
-
-      core = core(attrs, :cerl.module_defs(core))
-
-      assert %{
-               {:entry, 1} =>
-                 {:law,
-                  %{
-                    requires: :requirement,
-                    proof: %{"source" => "rfl", "indentation" => 0, "span" => [12]}
-                  }},
-               {:second, 2} => {:law, %{name: {:second, [:b, :a]}, proof: %{"span" => [16]}}}
-             } = :lynx_core_to_leanj.to_definitions(core)
-    end
-
-    test "reports missing or misplaced proofs at the offending attribute" do
-      law = attribute(:law, [%{name: {:entry, [:x]}, ensures: :expected}], [10])
-      proof = attribute(:proof, ["rfl"], [11])
-      other = attribute(:other, [:value], [12])
-
-      for attrs <- [[law], [law, other, proof]] do
-        assert {:error, [10], "proof must immediately follow law"} ==
-                 :lynx_core_to_leanj.to_definitions(core(attrs))
-      end
-
-      assert {:error, [11], "proof without preceding law"} ==
-               :lynx_core_to_leanj.to_definitions(core([proof]))
-    end
-
-    test "reports malformed law descriptors with their original annotations" do
-      anno = [{:file, ~c"law.erl"}, {10, 2}]
-      reason = "law must contain name {atom, parameters} and ensures function name"
-
-      for law <- [
-            %{},
-            %{name: {:entry, [:x]}},
-            %{name: {:entry, -1}, ensures: :expected},
-            %{name: {:entry, 1}, ensures: :expected},
-            %{name: {"entry", [:x]}, ensures: :expected},
-            %{name: {:entry, [:x]}, ensures: "expected"}
-          ] do
-        core = core([attribute(:law, [law], anno), attribute(:proof, ["rfl"], [11])])
-        assert {:error, ^anno, ^reason} = :lynx_core_to_leanj.to_definitions(core)
-      end
-    end
-
-    test "requires unique atom parameter names" do
-      for {params, reason} <- [
-            {["x"], "law parameters must be atoms"},
-            {[:x, :x], "law parameters must be unique"}
-          ] do
-        assert {:error, [10], ^reason} =
-                 :lynx_core_to_leanj.to_definitions(
-                   law_core(%{name: {:entry, params}, ensures: :expected})
-                 )
-      end
-    end
-
-    test "validates requires names" do
-      law = %{name: {:entry, [:x]}, ensures: :expected, requires: "requirement"}
-
-      assert {:error, [10], "law requires must be a function name"} =
-               :lynx_core_to_leanj.to_definitions(law_core(law))
-    end
-
-    test "reports invalid law spans at the Core attribute" do
-      law = %{name: {:entry, [:x]}, ensures: :expected, span: {40, 0}}
-
-      assert {:error, [10], "law span must be a line or {line, column}"} =
-               :lynx_core_to_leanj.to_definitions(law_core(law))
-    end
-
-    test "extracts embedded proof metadata with tuple and integer spans" do
-      for {span, expected} <- [{{12, 9}, [12, 9]}, {12, [12]}] do
-        law = %{
-          name: {:entry, [:x]},
-          ensures: :expected,
-          proof: %{source: "rfl", indentation: 4, span: span}
-        }
-
-        core = core([attribute(:law, [law], [10])])
-
-        assert %{
-                 {:entry, 1} =>
-                   {:law, %{proof: %{"source" => "rfl", "indentation" => 4, "span" => ^expected}}}
-               } =
-                 :lynx_core_to_leanj.to_definitions(core)
-      end
-    end
-
-    test "reports invalid embedded proof metadata at the law attribute" do
-      for {extra, reason} <- [
-            {%{source: ~c"rfl"},
-             "embedded proof requires a binary, nonnegative indentation and span"},
-            {%{indentation: -1},
-             "embedded proof requires a binary, nonnegative indentation and span"},
-            {%{span: {12, 0}}, "embedded proof span must be a line or {line, column}"}
-          ] do
-        law = %{
-          name: {:entry, [:x]},
-          ensures: :expected,
-          proof: Map.merge(%{source: "rfl", indentation: 0, span: 12}, extra)
-        }
-
-        assert {:error, [10], ^reason} =
-                 :lynx_core_to_leanj.to_definitions(core([attribute(:law, [law], [10])]))
-      end
-    end
-
-    test "rejects embedded proof metadata at the law root" do
-      law = %{name: {:entry, [:x]}, ensures: :expected, proof: "rfl", indentation: 0, span: 12}
-
-      assert {:error, [10], "embedded proof requires a binary, nonnegative indentation and span"} =
-               :lynx_core_to_leanj.to_definitions(core([attribute(:law, [law], [10])]))
-    end
-
-    test "requires binary proofs and reports errors at the proof attribute" do
-      for proof <- [~c"rfl", [:not_text], [42]] do
-        assert {:error, [11], "proof must be a binary"} ==
-                 :lynx_core_to_leanj.to_definitions(
-                   law_core(%{name: {:entry, [:x]}, ensures: :expected}, proof)
-                 )
-      end
-    end
-
-    test "a law replaces an ordinary function with the same name and arity" do
-      original = law_core(%{name: {:entry, [:x]}, ensures: :expected})
+    test "ignores law and proof attributes" do
+      defs = [definition(:expected, :cerl.c_atom(true))]
+      [{_, fun}] = defs
 
       core =
         core(
-          :cerl.module_attrs(original),
-          [definition(:entry, :cerl.c_atom(true)) | :cerl.module_defs(original)]
+          [
+            attribute(:law, [%{name: {:entry, [:x]}, ensures: :expected}], [10]),
+            attribute(:proof, ["rfl"], [11])
+          ],
+          defs
         )
 
-      assert %{{:entry, 1} => {:law, %{ensures: :expected}}} =
-               :lynx_core_to_leanj.to_definitions(core)
+      assert %{{:expected, 1} => {:function, fun}} == :lynx_core_to_leanj.to_definitions(core)
     end
   end
 
@@ -1946,7 +1756,7 @@ defmodule Lynx.CoreToLeanjTest do
           else: {{:pure, false}, funs, [{module, function, arity} | calls]}
       end
 
-      assert {:ok, functions, _, _, _, calls} =
+      assert {:ok, functions, _, _, calls} =
                core_translate(
                  Lynx.Support.Depth.List,
                  definitions,
@@ -2010,7 +1820,7 @@ defmodule Lynx.CoreToLeanjTest do
           else: {{:pure, false}, funs, [{module, function, arity} | calls]}
       end
 
-      assert {:ok, functions, _, _, _, calls} =
+      assert {:ok, functions, _, _, calls} =
                core_translate(
                  Lynx.Support.Depth.List,
                  definitions,
@@ -2060,25 +1870,6 @@ defmodule Lynx.CoreToLeanjTest do
     assert reason =~ "unsupported"
   end
 
-  test "reports functions replaced by a law of the same name and arity" do
-    law = fn name ->
-      %{{name, 1} => {:law, %{name: {name, [:x]}, ensures: :expected, anno: [10], proof: "rfl"}}}
-    end
-
-    reason = "cannot call helper/1, which is a law; rename the law or the function"
-    apply = :cerl.ann_c_apply([7], :cerl.c_fname(:helper, 1), [:cerl.c_var(0)])
-    value = :cerl.ann_c_fname([7], :helper, 1)
-
-    for body <- [apply, value] do
-      defs = Map.merge(definitions([definition(:entry, body)]), law.(:helper))
-      assert {:error, [7], ^reason} = translate(defs)
-    end
-
-    defs = Map.put(law.(:entry), {:expected, 1}, {:law, %{}})
-    reason = "cannot call expected/1, which is a law; rename the law or the function"
-    assert {:error, [10], ^reason} = translate(defs)
-  end
-
   test "dynamic targets join the function table" do
     body =
       :cerl.c_call(:cerl.c_atom(:erlang), :cerl.c_atom(:apply), [
@@ -2089,7 +1880,7 @@ defmodule Lynx.CoreToLeanjTest do
 
     callback = fn _, _, _, _, _, funs -> {{:pure, true}, funs, []} end
 
-    assert {:ok, _, _, _, funs, _} =
+    assert {:ok, _, _, funs, _} =
              core_translate(
                :example,
                definitions([definition(:entry, body)]),
@@ -2108,32 +1899,8 @@ defmodule Lynx.CoreToLeanjTest do
            } = funs
   end
 
-  test "translates laws without a requires helper" do
-    definitions =
-      :lynx_core_to_leanj.to_definitions(law_core(%{name: {:entry, [:x]}, ensures: :expected}))
-
-    assert {%{{:entry, 1} => law}, functions} = translate_law(definitions)
-    assert Map.keys(functions) == [{:expected, 1}]
-
-    assert law == %{
-             "kind" => "theorem",
-             "name" => "entry",
-             "params" => ["x"],
-             "span" => [10],
-             "ensures" => "expected",
-             "proof" => %{"source" => "rfl", "indentation" => 0, "span" => [12]}
-           }
-  end
-
-  defp core(attrs, defs \\ []), do: :cerl.c_module(:cerl.c_atom(:example), [], attrs, defs)
+  defp core(attrs, defs), do: :cerl.c_module(:cerl.c_atom(:example), [], attrs, defs)
   defp attribute(name, value, anno), do: {:cerl.c_atom(name), :cerl.ann_abstract(anno, value)}
-
-  defp law_core(law, proof \\ ["rfl"]) do
-    core(
-      [attribute(:law, [law], [10]), attribute(:proof, proof, [11])],
-      [definition(:requirement, :cerl.c_atom(true)), definition(:expected, :cerl.c_atom(true))]
-    )
-  end
 
   defp translate(definitions, translated \\ %{}, purity \\ %{}) do
     callback = fn calls, module, function, arity, span_anno, funs ->
@@ -2151,7 +1918,7 @@ defmodule Lynx.CoreToLeanjTest do
     end
 
     case core_translate(:example, definitions, [{:entry, 1}], callback, translated) do
-      {:ok, functions, _literals, _laws, _funs, calls} -> {:ok, functions, calls}
+      {:ok, functions, _literals, _funs, calls} -> {:ok, functions, calls}
       {:error, _, _} = error -> error
     end
   end
@@ -2180,15 +1947,6 @@ defmodule Lynx.CoreToLeanjTest do
     )
   end
 
-  defp translate_law(definitions) do
-    callback = fn _, _, _, _, _, _ -> :local end
-
-    assert {:ok, functions, %{}, laws, %{}, []} =
-             core_translate(:example, definitions, [{:entry, 1}], callback)
-
-    {laws, functions}
-  end
-
   defp beam_core(beam) do
     {:ok, {module, [debug_info: {:debug_info_v1, backend, data}]}} =
       :beam_lib.chunks(beam, [:debug_info])
@@ -2204,7 +1962,7 @@ defmodule Lynx.CoreToLeanjTest do
     definitions = protocol_definitions(:code.which(protocol))
     callback = fn calls, _, _, _, _, funs -> {{:pure, false}, funs, calls} end
 
-    assert {:ok, functions, _, _, _, _} =
+    assert {:ok, functions, _, _, _} =
              core_translate(protocol, definitions, roots, callback)
 
     functions

@@ -10,8 +10,8 @@
 %% function selects the implementation module with impl_for!/1 and calls it
 %% directly, so dispatch reduces like any other match. Improper lists are
 %% lists too, but both sides raise for them.
--law #{name => {size_list, [list]}, requires => size_list_requires, ensures => size_list_ensures}.
--proof ~"""
+-law #{name => {size_list, [list]}, requires => size_list_requires, ensures => size_list_ensures,
+       proof => ~"""
 cases h : Erlang.erlang.«length/1» list with
 | error => simp [«size_list_requires/1», h] at requires
 | ok length =>
@@ -21,41 +21,41 @@ cases h : Erlang.erlang.«length/1» list with
       Elixir.Lynx.Support.Size.«impl_for!/1», Elixir.Lynx.Support.Size.«impl_for/1»,
       Elixir.Lynx.Support.Size.List.«size/1», Erlang.erlang.«=:=/2», h]
   all_goals simp [Erlang.erlang.«length/1»] at h
-""".
+"""}.
 
 %% Structs dispatch to their own implementation, not the one for maps.
--law #{name => {size_struct, []}, ensures => size_struct_ensures}.
--proof ~"""
+-law #{name => {size_struct, []}, ensures => size_struct_ensures,
+       proof => ~"""
 simp [«size_struct_ensures/0», «size/1», Elixir.Lynx.Support.Size.«size/1»,
   Elixir.Lynx.Support.Size.«impl_for!/1», Elixir.Lynx.Support.Size.«impl_for/1»,
   Elixir.Lynx.Support.Size.Lynx.Support.Point.«size/1», Erlang.erlang.«=:=/2»,
   Lynx.Term.getMapKeys]
-""".
+"""}.
 
 %% Values without an implementation raise Protocol.UndefinedError.
--law #{name => {size_undefined, [value]}, requires => size_undefined_requires, ensures => size_undefined_ensures}.
--proof ~"""
+-law #{name => {size_undefined, [value]}, requires => size_undefined_requires, ensures => size_undefined_ensures,
+       proof => ~"""
 cases value <;> simp [«size_undefined_requires/1», Erlang.erlang.«is_float/1»] at requires
 simp [«size_undefined_ensures/1», «size/1», Elixir.Lynx.Support.Size.«size/1»,
   Elixir.Lynx.Support.Size.«impl_for!/1», Elixir.Lynx.Support.Size.«impl_for/1»,
   Lynx.Exception.classTerm, Lynx.Exception.reason, Lynx.Term.getMapKeys,
   Lynx.Term.compareExact_atoms, Erlang.erlang.«=:=/2»]
-""".
+"""}.
 
 %% Protocols falling back to Any dispatch values without an implementation there.
--law #{name => {describe_fallback, [value]}, requires => describe_fallback_requires, ensures => describe_fallback_ensures}.
--proof ~"""
+-law #{name => {describe_fallback, [value]}, requires => describe_fallback_requires, ensures => describe_fallback_ensures,
+       proof => ~"""
 cases value <;> simp [«describe_fallback_requires/1», Erlang.erlang.«is_integer/1»] at requires
 simp [«describe_fallback_ensures/1», «describe/2», Elixir.Lynx.Support.Describe.«describe/2»,
   Elixir.Lynx.Support.Describe.«impl_for!/1», Elixir.Lynx.Support.Describe.«impl_for/1»,
   Elixir.Lynx.Support.Describe.Any.«describe/2», Erlang.erlang.«=:=/2»]
-""".
+"""}.
 
 %% Lists call the protocol for their elements, which dispatches through a
 %% local copy of the protocol's dispatch, so they recurse without calling
 %% back into the protocol module.
--law #{name => {depth_nested, [value]}, requires => depth_nested_requires, ensures => depth_nested_ensures}.
--proof ~"""
+-law #{name => {depth_nested, [value]}, requires => depth_nested_requires, ensures => depth_nested_ensures,
+       proof => ~"""
 cases value <;> simp [«depth_nested_requires/1», Erlang.erlang.«is_integer/1»] at requires
 simp [«depth_nested_ensures/1», «depth/1», Elixir.Lynx.Support.Depth.«depth/1»,
   Elixir.Lynx.Support.Depth.«impl_for!/1», Elixir.Lynx.Support.Depth.«impl_for/1»,
@@ -65,7 +65,7 @@ simp [«depth_nested_ensures/1», «depth/1», Elixir.Lynx.Support.Depth.«depth
   Elixir.Lynx.Support.Depth.List.«Lynx.Support.Depth.impl_for/1»,
   Elixir.Lynx.Support.Depth.Integer.«depth/1», Erlang.erlang.«max/2», Erlang.erlang.«=:=/2»]
 decide
-""".
+"""}.
 
 size(Data) -> 'Elixir.Lynx.Support.Size':size(Data).
 describe(Data, Prefix) -> 'Elixir.Lynx.Support.Describe':describe(Data, Prefix).

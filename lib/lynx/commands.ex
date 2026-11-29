@@ -65,7 +65,7 @@ defmodule Lynx.Commands do
       It is written only when every module verifies.
 
   """
-  @spec verify!(String.t(), [map()], keyword()) :: [Lynx.Laws.report()]
+  @spec verify!(String.t(), [map()], keyword()) :: [Lynx.report()]
   def verify!(project_dir, files, opts \\ []) when is_list(files) and is_list(opts) do
     options =
       opts
@@ -137,7 +137,7 @@ defmodule Lynx.Commands do
     |> Enum.map(&decode_verify!/1)
   end
 
-  @spec decode_verify!(map()) :: Lynx.Laws.report()
+  @spec decode_verify!(map()) :: Lynx.report()
   defp decode_verify!(%{
          "status" => status,
          "file" => file,

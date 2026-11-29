@@ -38,7 +38,7 @@ started or ask your coding agent to run `mix help Lynx`.
 ## Features
 
   * **Laws written in Elixir or Erlang** - use `Lynx.Case` to verify laws
-    alongside your ExUnit tests, or `Lynx.Laws` to control when they are verified
+    alongside your ExUnit tests, or `Lynx.verify/3` to control when they are verified
 
   * **Kernel-checked proofs** - each law becomes a Lean theorem, with
     `requires:` as its hypothesis and `expects:` as its goal, and proofs
@@ -150,27 +150,13 @@ mix test --only laws
 
 ### Erlang
 
-Lynx can also verify laws written in Erlang.
-
-Each `-law` attribute names ordinary predicate functions. A separate
-binary `-proof` attribute must immediately follow its law:
+Lynx can also verify laws about Erlang modules. Laws name ordinary
+predicate functions of the module:
 
 ```erlang
 -module(sum_proofs).
 -export([sum/1, sum_empty_ensures/0,
          sum_append_requires/2, sum_append_ensures/2]).
-
--law #{name => {sum_empty, []}, ensures => sum_empty_ensures}.
--proof ~"""
-(SAME PROOF AS ABOVE)
-""".
-
--law #{name => {sum_append, [l, r]},
-       requires => sum_append_requires,
-       ensures => sum_append_ensures}.
--proof ~"""
-(SAME PROOF AS ABOVE)
-""".
 
 sum([]) -> 0;
 sum([X | Xs]) -> X + sum(Xs).
@@ -184,13 +170,37 @@ is_integer_list([]) -> true;
 is_integer_list(_) -> false.
 ```
 
+Then give the laws and their proofs to `Lynx.verify/3`:
+
+```elixir
+import Lynx.Lean
+
+Lynx.verify(:sum_proofs, [
+  %{
+    name: {:sum_empty, []},
+    ensures: :sum_empty_ensures,
+    proof: ~LEAN"""
+    (SAME PROOF AS ABOVE)
+    """
+  },
+  %{
+    name: {:sum_append, [:l, :r]},
+    requires: :sum_append_requires,
+    ensures: :sum_append_ensures,
+    proof: ~LEAN"""
+    (SAME PROOF AS ABOVE)
+    """
+  }
+])
+```
+
 The proof placeholders refer to the proofs above, with the generated Elixir
 predicate names replaced by their Erlang equivalents.
 
 The argument names in `name` become Lean theorem parameters. The predicate
-helpers receive those arguments in order and remain callable from Erlang.
+functions receive those arguments in order and remain callable from Erlang.
 `ensures` is required, while `requires` may be omitted for an unconditional
-law. Then call `Lynx.Laws.verify([:sum_proofs])` to validate the proofs.
+law. Proofs may also be given as plain binaries, such as from Erlang.
 
 ## Installation
 

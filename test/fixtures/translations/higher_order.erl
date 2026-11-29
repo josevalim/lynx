@@ -5,8 +5,8 @@
 %% restricted to the listed functions, which the proof resolves through the
 %% program's function table.
 -law #{name => {map_returns_list, [list, callback]},
-       requires => map_returns_list_requires, ensures => map_returns_list_ensures}.
--proof ~"""
+       requires => map_returns_list_requires, ensures => map_returns_list_ensures,
+       proof => ~"""
 have valid : «proper_list/1» list = .ok Lynx.Term.true ∧
     (callback = .function false "higher_order" "-map_returns_list_requires/2-fun-0-" 1 #[] ∨ callback = .function false "higher_order" "-map_returns_list_requires/2-fun-1-" 1 #[]) := by
   cases proper : «proper_list/1» list <;>
@@ -29,7 +29,7 @@ have maps : ∀ input, «proper_list/1» input = .ok Lynx.Term.true →
   | case3 => simp_all [«proper_list/1»]
 obtain ⟨out, returned, list⟩ := maps list valid.1
 simp [«map_returns_list_ensures/2», returned, list]
-""".
+"""}.
 
 map([], _F) -> [];
 map([Head | Tail], F) -> [F(Head) | map(Tail, F)].

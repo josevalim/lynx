@@ -47,9 +47,9 @@ defmodule Lynx do
       as it leverages ExUnit's runner and conveniences. See `Lynx.Case`
       for more information
 
-    * via `Lynx.Laws` and module attributes - the recommended API for Erlang
-      users and those who want to control when the laws are verified.
-      See `Lynx.Laws` to get started
+    * via `Lynx.verify/3` - the recommended API for Erlang users and those
+      who want to control when the laws are verified. Laws are given as data,
+      naming the predicate functions to prove and their Lean proofs
 
   ## Writing proofs
 
@@ -563,10 +563,197 @@ defmodule Lynx do
   which is not a rejection. Replacing `simp` or `decide` with explicit rewrites
   where heavy computation happens usually avoids it.
 
-  If you are using Erlang or `Lynx.Laws` directly, pass the file to write with
+  If you are using `Lynx.verify/3` directly, pass the file to write with
   the `:export` option:
 
-      Lynx.Laws.verify([Sum], export: "tmp/export/sum.ndjson")
+      Lynx.verify(:sum, laws, export: "tmp/export/sum.ndjson")
 
   """
+  @lean_dir Path.expand("../Lean", __DIR__)
+
+  @typedoc "A law to verify. See `verify/3`."
+  @type law :: %{
+          required(:name) => {atom(), [atom()]},
+          optional(:requires) => atom(),
+          optional(:ensures) => atom(),
+          optional(:reaches) => atom(),
+          required(:proof) => String.t() | Lynx.Lean.t()
+        }
+
+  @typedoc "A verification diagnostic, with source location when available."
+  @type diagnostic :: %{
+          optional(:line) => pos_integer(),
+          optional(:column) => pos_integer(),
+          file: String.t(),
+          module: String.t(),
+          declaration: String.t() | nil,
+          severity: :error | :warning | :information,
+          message: String.t()
+        }
+
+  @typedoc "The verification result for a translated module."
+  @type report :: %{
+          status: :ok | :error | :skipped,
+          file: String.t(),
+          module: String.t(),
+          time_ms: non_neg_integer(),
+          cached: boolean(),
+          theorems: [%{name: String.t(), time_ms: non_neg_integer()}],
+          diagnostics: [diagnostic()]
+        }
+
+  @doc """
+  Verifies the given `laws` about functions of `module`.
+
+  This is useful for verifying laws about Erlang modules, or when you want to
+  control when laws are verified. For ExUnit integration, see `Lynx.Case`.
+
+  `module` is either a module available on the code path or the BEAM binary
+  of a module compiled in memory. It must be compiled with debug info.
+
+  Each law is a map with the following keys:
+
+    * `:name` (required) — `{law_name, argument_names}`, where the argument
+      names become the Lean theorem parameters.
+
+    * `:ensures` — the name of the predicate function of `module` to prove.
+      It must return exactly `true` whenever the precondition holds.
+
+    * `:reaches` — instead of `:ensures`, the name of a predicate function over
+      concurrent code that returns exactly `true` in some run, whenever the
+      precondition holds in every run. See "Existential quantification of
+      concurrent programs" below.
+
+    * `:requires` (optional) — the name of the precondition function of
+      `module`. Omit it for an unconditional law.
+
+    * `:proof` (required) — the Lean tactic proof, as a binary or as a
+      `Lynx.Lean` value, usually built with `~LEAN`. Diagnostics point to the
+      file and position of a `Lynx.Lean` value, and to the module's file
+      for binaries.
+
+  The predicate functions receive the law's arguments in order. They remain
+  ordinary functions of the module, so export them, or otherwise keep them from
+  being removed as unused. Laws are verified together and in order, so a proof
+  may use the laws before it. For example, given this Erlang module:
+
+  ```erlang
+  -module(sum).
+  -export([sum/1, sum_empty_ensures/0]).
+
+  sum([]) -> 0;
+  sum([X | Xs]) -> X + sum(Xs).
+
+  sum_empty_ensures() -> sum([]) == 0.
+  ```
+
+  its law is verified with:
+
+      import Lynx.Lean
+
+      Lynx.verify(:sum, [
+        %{
+          name: {:sum_empty, []},
+          ensures: :sum_empty_ensures,
+          proof: ~LEAN"simp [«sum_empty_ensures/0», «sum/1», Erlang.erlang.«==/2»]"
+        }
+      ])
+
+  The laws and proofs, together with every module they depend on, are verified
+  within a single Lean execution. Returns one report per translated module, in
+  dependency order, including dependencies.
+
+  A report's `:status` is `:ok` when verification succeeds, `:error` when it fails,
+  or `:skipped` when a dependency failed. Lean verification failures are returned
+  as reports with `:diagnostics`; they do not raise. Check that every report has
+  `status: :ok` to establish successful verification.
+
+  Reports also include the source `:file`, translated `:module` name, `:time_ms`,
+  and whether a cached result was used (`:cached`). See `t:report/0` and
+  `t:diagnostic/0` for the complete structure.
+
+  `:theorems` lists each law's name (including its arity) and elaboration time in
+  milliseconds. Laws elaborate in parallel, so each time is measured from the start
+  of the law until its proof is checked, while other laws elaborate alongside it.
+  Cached and skipped modules have an empty list.
+
+  ## Options
+
+  Pass `termination_suffixes: %{{module, function, arity} => lean_source}` to attach
+  a `Lynx.Lean` termination suffix to a translated function. The suffix does not
+  change the function's embedding (see "Embedding levels model"). Targets must be
+  translated by the laws being verified; annotations do not add translation roots.
+  A value of `{lean_source, recur: true}` also attaches the suffix to the functions
+  mutually recursive with the target that have no suffix of their own, as with
+  `Lynx.Case.termination_suffix/3`.
+
+  Pass `cutoffs: [{module, function, arity}]` to leave selected functions
+  untranslated. Calls to these functions raise `Lynx.Exception.exhausted`, which
+  no handler catches; successful-return proofs must show they are unreachable.
+  No return values or Erlang exceptions are assumed for a cutoff.
+
+  Pass `dynamic: [{module, function, arity}]` to declare the functions that calls
+  by name may reach, as with `Lynx.Case.dynamic/1`.
+
+  Pass `prelude: dir` to verify the Lean modules in a directory before the
+  translated definitions, as with `Lynx.Case.prelude/1`.
+
+  Pass `postlude: dir` to verify the Lean modules in a directory after the
+  translated definitions and before the laws, as with `Lynx.Case.postlude/1`.
+  Relative directories are expanded against the current working directory.
+
+  Pass `options: [name: value]` to set Lean options, such as `maxHeartbeats` or
+  `maxRecDepth`, at the top of every translated module. Names are passed to
+  Lean as given. Proofs remain kernel-checked.
+
+  Pass `debug_dir: dir` to write the Lean source of every translated module to
+  `dir` by module path, such as `dir/Erlang/json.lean`, when a module does not
+  verify. Also pass `debug: :lean` to write them even when every module verifies.
+  The sources show the translated code, which is useful when writing proofs.
+  Pass `debug: :olean` to also write the compiled files of every verified module
+  next to its source, such as `dir/Erlang/json.olean`. Adding `dir` to `LEAN_PATH`
+  then lets Lean tools, such as profilers, load the translated modules by name.
+
+  Pass `export: path` to write the elaborated declarations of the translated modules,
+  with their dependencies, in Lean's export format. Check them with Lean's kernel and
+  the independent checkers bundled with Lean using `lake check --from-export`, as
+  described in "Independent kernel checks". Exporting bypasses the verification
+  cache, and the export is written only when every module verifies.
+
+  Pass `cache: false` to verify every module without the persistent cache, or
+  `cache: dir` to cache in another directory.
+
+  Raises on invalid laws and translation failures, including unsupported code,
+  and on failures to run Lean or read its response.
+  """
+  @spec verify(module() | binary(), [law()], keyword()) :: [report()]
+  def verify(module, laws, opts \\ []) when is_list(laws) and is_list(opts) do
+    # Cached modules are not elaborated, so exports always verify from scratch.
+    opts = if opts[:export], do: Keyword.put(opts, :cache, false), else: opts
+    translation = Lynx.Translation.new(opts)
+
+    {name, translation} =
+      case module do
+        module when is_atom(module) ->
+          {module, translation}
+
+        beam when is_binary(beam) ->
+          {:ok, {name, _}} = :beam_lib.chunks(beam, [])
+          {name, Lynx.Translation.add(translation, beam)}
+      end
+
+    if laws == [] do
+      raise ArgumentError, "no laws given for #{inspect(name)}"
+    end
+
+    files =
+      translation
+      |> Lynx.Translation.verify(name, laws)
+      |> Lynx.Translation.assemble()
+
+    opts =
+      Keyword.take(opts, [:options, :export, :debug_dir, :debug, :cache, :prelude, :postlude])
+
+    Lynx.Commands.verify!(@lean_dir, files, opts)
+  end
 end

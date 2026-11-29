@@ -45,19 +45,7 @@ defmodule Lynx.Case do
     quote do
       Lynx.Case.__register__(__MODULE__)
 
-      import Lynx.Case,
-        only: [
-          law: 2,
-          laws: 2,
-          laws: 3,
-          postlude: 1,
-          termination_suffix: 2,
-          termination_suffix: 3,
-          cutoff: 1,
-          dynamic: 1,
-          prelude: 1
-        ]
-
+      import Lynx.Case
       import Lynx.Lean, only: [sigil_LEAN: 2]
     end
   end
@@ -79,48 +67,181 @@ defmodule Lynx.Case do
     end
 
     Module.put_attribute(module, :compile, :debug_info)
-    Lynx.Laws.__register__(module)
   end
 
   @doc """
   Defines a callable law and includes it in the current laws group.
 
-  The must be explicitly declared in a `laws/2` block.
+  The law must be declared in a `laws/2` block. The first argument is a local
+  function declaration, such as `checked(x)` or `sum_empty`. Arguments must be
+  distinct named variables: patterns, literals, and `_` are not accepted. Those
+  names become the Lean theorem parameters.
 
   ## Options
 
-    * `:requires` (optional) — the precondition expression. Defaults to `true`.
-    * `:expects` — the expression to prove.
-    * `:reaches` — instead of `:expects`, an expression over concurrent code
-      that some run of Lynx's model makes true (`Lynx.reachable`). See
-      "Existential quantification of concurrent programs" in `Lynx`.
-    * `:proof` (optional) — a `Lynx.Lean` value. Defaults to `rfl`.
+    * `:requires` (optional) — an Elixir expression describing the precondition.
+      It must evaluate to exactly `true` for the expected expression to be
+      evaluated. Defaults to `true`.
+
+    * `:expects` — the Elixir expression to prove. It must evaluate to
+      exactly `true` whenever the precondition holds.
+
+    * `:reaches` — instead of `:expects`, an Elixir expression over concurrent
+      code that evaluates to exactly `true` in some run, whenever the
+      precondition holds in every run. It shows an outcome is possible in Lynx's
+      model, such as each branch of a race, and is stated through `Lynx.reachable`.
+      The model may take runs OTP cannot, such as timers firing in orders
+      elapsed time would rule out, so check the run it relies on. Each law
+      proves a single run, so use one law per outcome. See "Existential
+      quantification of concurrent programs" in `Lynx`.
+
+    * `:proof` (optional) — a `Lynx.Lean` value containing the Lean tactic proof,
+      usually built with `~LEAN`. Both inline and heredoc sigils are accepted.
+      Defaults to `rfl`, which only proves goals that hold by definitional equality.
+
+  The expressions become the private predicate functions `name:requires/n` and
+  `name:ensures/n`, which proofs refer to as `«name:requires/n»` and
+  `«name:ensures/n»`.
 
   ## Executable definition
 
   Besides defining a law, `law/2` also defines a public function that you can
   invoke passing Elixir values. Elixir will then validate said values against the
-  given `:requires`, the given `:expects`, and return true when both predicates
-  succeed, otherwise it will raise. This is useful to provide counter examples.
+  given `:requires`, the given `:expects` or `:reaches`, and return true when
+  both predicates succeed, otherwise it will raise. This is useful to provide
+  counter examples.
   """
   defmacro law(call, opts) do
-    {name, definition} = Lynx.Laws.__law__(__CALLER__, call, opts)
+    {law, definition} = law_definition(__CALLER__, call, opts)
 
     quote do
-      Lynx.Case.__law__(__MODULE__, unquote(Macro.escape(name)))
+      Lynx.Case.__law__(__MODULE__, unquote(law))
       unquote(definition)
     end
   end
 
   @doc false
-  def __law__(module, name) do
+  def __law__(module, law) do
     case Module.get_attribute(module, :lynx_laws) do
       nil ->
         raise ArgumentError, "law must be defined inside a laws group"
 
       group_laws ->
-        Module.put_attribute(module, :lynx_laws, [name | group_laws])
+        Module.put_attribute(module, :lynx_laws, [law | group_laws])
     end
+  end
+
+  defp law_definition(env, call, opts) do
+    {name, args} =
+      case Macro.decompose_call(call) do
+        {name, args} -> {name, args}
+        _ -> compile_error!(env, "law must be a local function call")
+      end
+
+    params =
+      Enum.map(args, fn
+        {name, _, context} when is_atom(name) and name != :_ and is_atom(context) -> name
+        _ -> compile_error!(env, "law arguments must be named variables")
+      end)
+
+    if Enum.uniq(params) != params do
+      compile_error!(env, "law arguments must be unique")
+    end
+
+    if not Keyword.keyword?(opts) do
+      compile_error!(env, "law options must be a keyword list")
+    end
+
+    for key <- Keyword.keys(opts), key not in [:requires, :expects, :reaches, :proof] do
+      compile_error!(env, "unknown law option #{inspect(key)}")
+    end
+
+    {expects, reaches?} =
+      case {Keyword.fetch(opts, :expects), Keyword.fetch(opts, :reaches)} do
+        {{:ok, expression}, :error} ->
+          {expression, false}
+
+        {:error, {:ok, expression}} ->
+          {expression, true}
+
+        {{:ok, _}, {:ok, _}} ->
+          compile_error!(env, "law accepts only one of :expects and :reaches")
+
+        {:error, :error} ->
+          compile_error!(env, "law requires the :expects or :reaches option to be given")
+      end
+
+    proof =
+      Keyword.get_lazy(opts, :proof, fn ->
+        Macro.escape(%Lynx.Lean{source: "rfl", file: env.file, indentation: 0, span: env.line})
+      end)
+
+    requires_name = :"#{name}:requires"
+    ensures_name = :"#{name}:ensures"
+    requires = Keyword.get(opts, :requires, true)
+
+    law = %{name: {name, params}}
+
+    law =
+      if reaches?,
+        do: Map.put(law, :reaches, ensures_name),
+        else: Map.put(law, :ensures, ensures_name)
+
+    law =
+      if Keyword.has_key?(opts, :requires),
+        do: Map.put(law, :requires, requires_name),
+        else: law
+
+    law =
+      quote do
+        %{
+          unquote_splicing(Macro.escape(Map.to_list(law))),
+          proof: Lynx.Case.__proof__(unquote(proof))
+        }
+      end
+
+    helper_args =
+      Enum.map(args, &Macro.update_meta(&1, fn meta -> Keyword.put(meta, :generated, true) end))
+
+    requires_message = "law #{name}/#{length(args)} requires returned "
+    expects_key = if reaches?, do: "reaches", else: "expects"
+    expects_message = "law #{name}/#{length(args)} #{expects_key} returned "
+
+    body =
+      quote generated: true do
+        case unquote(requires_name)(unquote_splicing(args)) do
+          true ->
+            case unquote(ensures_name)(unquote_splicing(args)) do
+              true -> true
+              value -> raise RuntimeError, unquote(expects_message) <> inspect(value)
+            end
+
+          value ->
+            raise ArgumentError, unquote(requires_message) <> inspect(value)
+        end
+      end
+
+    definition =
+      quote do
+        unquote(
+          quote generated: true do
+            defp unquote(requires_name)(unquote_splicing(helper_args)), do: unquote(requires)
+            defp unquote(ensures_name)(unquote_splicing(helper_args)), do: unquote(expects)
+          end
+        )
+
+        def unquote(name)(unquote_splicing(args)), do: unquote(body)
+      end
+
+    {law, definition}
+  end
+
+  @doc false
+  def __proof__(%Lynx.Lean{} = proof), do: proof
+  def __proof__(_proof), do: raise(ArgumentError, "proof must be a Lynx.Lean value")
+
+  defp compile_error!(env, description) do
+    raise CompileError, file: env.file, line: env.line, description: description
   end
 
   @doc """
@@ -411,7 +532,7 @@ defmodule Lynx.Case do
           Lynx.Case.__verify__(
             __MODULE__,
             unquote(name),
-            unquote(group_laws),
+            unquote(Macro.escape(group_laws)),
             unquote(Macro.escape(translation)),
             unquote(Macro.escape(options))
           )
