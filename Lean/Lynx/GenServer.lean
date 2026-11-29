@@ -8,7 +8,7 @@ public section
 /-! Generic servers started by `GenServer.start_link/2` with a module known at
 compile time.
 The translator replaces each call with `Lynx.GenServer.start`, passing the
-module's `init/1` as a Lean function, so the server calls its callbacks
+callbacks the module defines as Lean functions, so the server calls them
 directly instead of through the program table.
 
 The starter and the server take the steps OTP's `proc_lib:start_link/5` and
@@ -22,10 +22,16 @@ namespace Lynx.GenServer
 
 open Lynx Erlang.erlang
 
-/-- A started server: its callback module, the process that started it, and
-the state `init/1` returned. -/
+/-- The callbacks of a server's module the model uses. The translator passes
+those the module defines, and fills the fields this structure has. -/
+structure Callbacks where
+  «init/1» : Term → Result
+
+/-- A started server: its callback module and callbacks, the process that
+started it, and the state `init/1` returned. -/
 structure Server where
   module : Term
+  callbacks : Callbacks
   parent : PID
   state : Term
 
@@ -94,17 +100,17 @@ it: `none` when OTP exits with `bad_return_value`. -/
   «send/2» dispatcher (.pid starter) (.tuple #[.atom kind, tag, value])
 
 /-- Act on what `init/1` returned, as `gen_server:init_it/6` does. -/
-@[expose] def initialized (dispatcher : Dispatcher) (module : Term) (starter self : PID)
-    (tag returned : Term) : Result := do
+@[expose] def initialized (dispatcher : Dispatcher) (module : Term) (callbacks : Callbacks)
+    (starter self : PID) (tag returned : Term) : Result := do
   match returned with
   | .tuple ⟨[.atom "ok", state]⟩ =>
     let _ ← reply dispatcher starter tag "ack" (.tuple #[.atom "ok", .pid self])
-    serve ⟨module, starter, state⟩ .infinity
+    serve ⟨module, callbacks, starter, state⟩ .infinity
   | .tuple ⟨[.atom "ok", state, returnedAction]⟩ =>
     match action returnedAction with
     | some (.ok started) =>
       let _ ← reply dispatcher starter tag "ack" (.tuple #[.atom "ok", .pid self])
-      serve ⟨module, starter, state⟩ started
+      serve ⟨module, callbacks, starter, state⟩ started
     | some (.error exception) => .error exception
     | none => .error (.exit (.tuple #[.atom "bad_return_value", returned]))
   | .tuple ⟨[.atom "stop", reason]⟩ => .error (.exit reason)
@@ -116,12 +122,13 @@ it: `none` when OTP exits with `bad_return_value`. -/
 /-- The server process, from `proc_lib:init_p/5` to `gen_server:init_it/6`. A
 throw from `init/1` is its return value. Other exceptions end the server, as
 `proc_lib:exit_p/3` does, with the reason of an uncaught exception. -/
-@[expose] def server (dispatcher : Dispatcher) (module : Term) (init : Term → Result)
+@[expose] def server (dispatcher : Dispatcher) (module : Term) (callbacks : Callbacks)
     (argument : Term) (starter : PID) (tag parent ancestors : Term) : Result :=
   .get fun env => .set { env with pdict := [(.atom "$initial_call", initialCall module),
     (.atom "$ancestors", .cons parent ancestors)] } <|
-  Result.tryWith (init argument) (initialized dispatcher module starter env.currentPid tag) fun
-    | .throw returned => initialized dispatcher module starter env.currentPid tag returned
+  Result.tryWith (callbacks.«init/1» argument)
+    (initialized dispatcher module callbacks starter env.currentPid tag) fun
+    | .throw returned => initialized dispatcher module callbacks starter env.currentPid tag returned
     | .error reason => .error (.exit (.tuple #[reason, .nil]))
     | exception => .error exception
 
@@ -173,7 +180,7 @@ message is OTP's tagged one, which the starter always consumes. -/
 /-- Start a server linked to the caller, as `GenServer.start_link/2` does, and
 return `{ok, Pid}`, `ignore`, or `{error, Reason}`. The starter allocates the
 tag, then the monitor's reference as it spawns the server. -/
-@[expose] def start (dispatcher : Dispatcher) (module : Term) (init : Term → Result)
+@[expose] def start (dispatcher : Dispatcher) (module : Term) (callbacks : Callbacks)
     (argument : Term) : Result :=
   .get fun env =>
   let starter := env.currentPid
@@ -185,7 +192,7 @@ tag, then the monitor's reference as it spawns the server. -/
     | .tuple ⟨[.atom "registered_name", name]⟩ => name
     | _ => .pid starter
   .schedule { link := true, monitor := true }
-    (server dispatcher module init argument starter (.reference tagId) parent
+    (server dispatcher module callbacks argument starter (.reference tagId) parent
       (ancestors env.pdict)) fun child =>
     .receive .infinity (fun _ => answer tagId monitor child) fun
       | some (.ack value) => do

@@ -328,7 +328,7 @@ defmodule Lynx.CoreToLeanjTest do
     assert message =~ "spawning with arguments"
   end
 
-  test "starting a server passes its init callback as a direct call" do
+  test "starting a server passes the callbacks the module defines as direct calls" do
     body = start_link([:cerl.c_atom(:other), :cerl.c_var(0)])
     purity = %{{:other, :init, 1} => :pure, {GenServer, :start_link, 2} => :concurrent}
 
@@ -340,42 +340,68 @@ defmodule Lynx.CoreToLeanjTest do
                   "body" => %{
                     "kind" => "gen_server",
                     "module" => %{"kind" => "atom", "value" => "other"},
-                    "var" => %{"kind" => "var", "name" => "lynx_gen_server_argument"} = var,
-                    "init" => %{
-                      "kind" => "remote_call",
-                      "module" => "Erlang.other",
-                      "name" => "init",
-                      "args" => [var],
-                      "purity" => "pure"
-                    },
+                    "callbacks" => [
+                      %{
+                        "name" => "init",
+                        "arity" => 1,
+                        "optional" => false,
+                        "vars" => [%{"kind" => "var", "name" => "lynx_callback_1"} = var],
+                        "call" => %{
+                          "kind" => "remote_call",
+                          "module" => "Erlang.other",
+                          "name" => "init",
+                          "args" => [var],
+                          "purity" => "pure"
+                        }
+                      },
+                      %{"name" => "handle_call", "arity" => 3, "optional" => false}
+                      | _
+                    ],
                     "argument" => %{"kind" => "var", "name" => 0}
                   }
                 }
               }
-            }, [{GenServer, :start_link, 2, _}, {:other, :init, 1, _}]} =
-             translate(definitions([definition(:entry, body)]), %{}, purity)
+            }, calls} = translate(definitions([definition(:entry, body)]), %{}, purity)
+
+    assert {GenServer, :start_link, 2, []} in calls
+    assert {:other, :init, 1, []} in calls
   end
 
-  test "starting a server calls a local init callback locally" do
+  test "starting a server of this module passes the callbacks it defines" do
     body = start_link([:cerl.c_atom(:example), :cerl.c_nil()])
-    init = {:cerl.c_fname(:init, 1), :cerl.c_fun([:cerl.c_var(0)], :cerl.c_var(0))}
+
+    callbacks =
+      for {name, arity} <- [init: 1, handle_call: 3, handle_cast: 2, handle_info: 2] do
+        vars = for index <- 1..arity, do: :cerl.c_var(index)
+        {:cerl.c_fname(name, arity), :cerl.c_fun(vars, :cerl.c_atom(:ok))}
+      end
 
     assert {:ok,
             %{
               {:entry, 1} => %{
-                local_calls: [{:init, 1}],
                 translation: %{
                   "body" => %{
                     "kind" => "gen_server",
-                    "var" => var,
-                    "init" => %{"kind" => "local_call", "name" => "init", "args" => [var]}
+                    "callbacks" => [
+                      %{"name" => "init", "call" => %{"kind" => "local_call", "args" => [_]}},
+                      %{"name" => "handle_call", "optional" => false},
+                      %{"name" => "handle_cast", "optional" => false},
+                      %{"name" => "handle_info", "optional" => true}
+                    ]
                   }
                 }
               }
             }, _} =
-             translate(definitions([definition(:entry, body), init]), %{}, %{
+             translate(definitions([definition(:entry, body) | callbacks]), %{}, %{
                {GenServer, :start_link, 2} => :concurrent
              })
+  end
+
+  test "starting a server requires the callbacks the behaviour requires" do
+    body = start_link([:cerl.c_atom(:example), :cerl.c_nil()])
+    init = {:cerl.c_fname(:init, 1), :cerl.c_fun([:cerl.c_var(1)], :cerl.c_atom(:ok))}
+    assert {:error, _, message} = translate(definitions([definition(:entry, body), init]))
+    assert message =~ "example does not define the gen_server callback handle_call/3"
   end
 
   test "starting a server requires a module known at compile time" do

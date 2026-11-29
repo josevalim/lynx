@@ -347,8 +347,15 @@ defmodule Lynx.Translation do
     end
 
     {target, translation} = fetch_module!(translation, module, location)
-    validate_function!(target, module, function, arity, location)
 
+    if Map.has_key?(target.definitions, {function, arity}) do
+      translate_defined(translation, module, function, arity, location)
+    else
+      {:undefined, translation.funs, translation}
+    end
+  end
+
+  defp translate_defined(translation, module, function, arity, location) do
     if module in translation.stack do
       cycle = Enum.map_join(Enum.reverse([module | translation.stack]), " -> ", &inspect/1)
 
@@ -360,12 +367,27 @@ defmodule Lynx.Translation do
               ]
     end
 
-    translation = translate(translation, module, [{function, arity}])
+    translation =
+      try do
+        translate(translation, module, [{function, arity}])
+      rescue
+        error in CompileError ->
+          reraise called_from(error, module, function, arity, location.()), __STACKTRACE__
+      end
 
     %{purity: purity, dispatches: dispatches} =
       translation.modules[module].translations[{function, arity}]
 
     {{purity, dispatches}, translation.funs, translation}
+  end
+
+  # Errors in dependencies list the remote calls that reached them, innermost
+  # first, as stack traces do.
+  defp called_from(%CompileError{description: description} = error, module, function, arity, at) do
+    call =
+      "#{Path.relative_to_cwd(at[:file])}:#{at[:line]}: #{Exception.format_mfa(module, function, arity)}"
+
+    %{error | description: description <> "\n    " <> call}
   end
 
   defp source_location(annotations, default_file) do

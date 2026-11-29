@@ -725,26 +725,49 @@ computation(Core, _State) ->
     unsupported(Core).
 
 %% Starts a server of a literal module, see the computation clause for
-%% GenServer.start_link/2. OTP gives the servers of supervisor and
-%% supervisor_bridge another initial call, which is not modeled.
+%% GenServer.start_link/2. Each callback of the gen_server behaviour the module
+%% defines is translated, and Lean builds the server from them. A required
+%% callback the module does not define is an error. OTP gives the servers of
+%% supervisor and supervisor_bridge another initial call, which is not modeled.
 gen_server_start(Core, Module, _Arg, _State)
         when Module =:= supervisor; Module =:= supervisor_bridge ->
     gen_server_error(Core, <<"starting ", (atom_to_binary(Module))/binary,
                              " servers is not supported">>);
 gen_server_start(#c_call{anno = Anno, module = #c_literal{val = Caller},
-                         name = #c_literal{val = Name}, args = Args}, Module, Arg, State0) ->
-    Var = #c_var{anno = Anno, name = lynx_gen_server_argument},
-    {Init, State1} = remote_computation(#c_call{anno = Anno, module = #c_literal{val = Module},
-        name = #c_literal{val = init}, args = [Var]}, State0),
+                         name = #c_literal{val = Name}, args = Args} = Core, Module, Arg, State0) ->
+    Optional = gen_server:behaviour_info(optional_callbacks),
+    {Callbacks, State1} = lists:mapfoldl(fun(Callback, Acc) ->
+        gen_server_callback(Core, Module, Callback, lists:member(Callback, Optional), Acc)
+    end, State0, gen_server:behaviour_info(callbacks)),
     {TranslatedModule, State2} = value(#c_literal{anno = Anno, val = Module}, State1),
     {TranslatedArg, State3} = value(Arg, State2),
     {Context, Callback} = State3#state.remote,
     {Callee, Funs, NewContext} =
         Callback(Context, Caller, Name, length(Args), Anno, State3#state.funs),
     State4 = State3#state{funs = Funs, remote = {NewContext, Callback}},
-    {node(~"gen_server", Anno, #{~"module" => TranslatedModule, ~"var" => variable(Var),
-                                 ~"init" => Init, ~"argument" => TranslatedArg}),
+    {node(~"gen_server", Anno, #{~"module" => TranslatedModule,
+                                 ~"callbacks" => [C || C <- Callbacks, C =/= none],
+                                 ~"argument" => TranslatedArg}),
      call_purity(Callee, State4)}.
+
+%% A callback the module defines, as a call to it from fresh variables, or none.
+gen_server_callback(#c_call{anno = Anno} = Core, Module, {Name, Arity}, Optional, State0) ->
+    Vars = [#c_var{anno = Anno, name = list_to_atom("lynx_callback_" ++ integer_to_list(Index))}
+            || Index <- lists:seq(1, Arity)],
+    Call = #c_call{anno = Anno, module = #c_literal{val = Module},
+                   name = #c_literal{val = Name}, args = Vars},
+    case defined(Module, Name, Arity, Anno, State0) of
+        {true, State1} ->
+            {Translated, State2} = remote_computation(Call, State1),
+            {#{~"name" => atom_to_binary(Name), ~"arity" => Arity, ~"optional" => Optional,
+               ~"vars" => [variable(Var) || Var <- Vars], ~"call" => Translated}, State2};
+        {false, State1} when Optional ->
+            {none, State1};
+        {false, _} ->
+            gen_server_error(Core, <<(atom_to_binary(Module))/binary,
+                " does not define the gen_server callback ", (atom_to_binary(Name))/binary,
+                "/", (integer_to_binary(Arity))/binary>>)
+    end.
 
 gen_server_error(Core, Reason) ->
     core_error(Core, Reason).
@@ -761,10 +784,27 @@ remote_computation(#c_call{anno = Anno, module = #c_literal{val = Module},
             remote_call(Module, Name, Args, Anno, State0)
     end.
 
+%% Whether a module defines a function. The remote callback loads other
+%% modules, and reports functions they do not define as undefined.
+defined(Module, Name, Arity, _Anno, #state{module = Module, defs = Defs} = State) ->
+    {maps:is_key({Name, Arity}, Defs), State};
+defined(Module, Name, Arity, Anno, State) ->
+    {Context, Callback} = State#state.remote,
+    case Callback(Context, Module, Name, Arity, Anno, State#state.funs) of
+        {undefined, Funs, NewContext} ->
+            {false, State#state{funs = Funs, remote = {NewContext, Callback}}};
+        {_Callee, Funs, NewContext} ->
+            {true, State#state{funs = Funs, remote = {NewContext, Callback}}}
+    end.
+
 remote_call(Module, Name, Args, Anno, State0) ->
     Arity = length(Args),
     {Context, Callback} = State0#state.remote,
     case Callback(Context, Module, Name, Arity, Anno, State0#state.funs) of
+        {undefined, _, _} ->
+            core_error(#c_call{anno = Anno, module = #c_literal{val = Module},
+                               name = #c_literal{val = Name}, args = Args},
+                <<"undefined function ", ('Elixir.Exception':format_mfa(Module, Name, Arity))/binary>>);
         local when Module =:= State0#state.module ->
             expression(#c_apply{anno = Anno, op = #c_var{name = {Name, Arity}}, args = Args},
                 State0);

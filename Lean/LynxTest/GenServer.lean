@@ -25,7 +25,7 @@ private def module : Term := .atom "server"
 
 /-- Start a server whose `init/1` is `init`. -/
 private def launch (init : Term → Result) : Result :=
-  GenServer.start dispatcher module init .nil
+  GenServer.start dispatcher module { «init/1» := init } .nil
 
 private def trap : Result := «process_flag/2» dispatcher (.atom "trap_exit") (.atom "true")
 
