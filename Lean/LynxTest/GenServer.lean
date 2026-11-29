@@ -25,7 +25,7 @@ private def module : Term := .atom "server"
 
 /-- Start a server whose `init/1` is `init`. -/
 private def launch (init : Term → Result) : Result :=
-  GenServer.start dispatcher module { «init/1» := init } .nil
+  GenServer.start dispatcher module { «init/1» := some init } .nil
 
 private def trap : Result := «process_flag/2» dispatcher (.atom "trap_exit") (.atom "true")
 
@@ -162,6 +162,15 @@ theorem raise_trapping_is_returned :
       (.start {} (do
         let _ ← trap
         let started ← launch fun _ => .error (.error (.atom "boom"))
+        let left ← poll
+        pure (pair started left))) = true := by decide +kernel
+
+/-- A module without `init/1` fails to start with `undef`. -/
+theorem undefined_init_trapping_is_returned :
+    Concurrent.check (only (.ok (pair (error (pair (.atom "undef") .nil)) (.atom "timeout")))) 64
+      (.start {} (do
+        let _ ← trap
+        let started ← GenServer.start dispatcher module {} .nil
         let left ← poll
         pure (pair started left))) = true := by decide +kernel
 

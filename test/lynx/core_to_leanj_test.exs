@@ -344,7 +344,6 @@ defmodule Lynx.CoreToLeanjTest do
                       %{
                         "name" => "init",
                         "arity" => 1,
-                        "optional" => false,
                         "vars" => [%{"kind" => "var", "name" => "lynx_callback_1"} = var],
                         "call" => %{
                           "kind" => "remote_call",
@@ -354,7 +353,7 @@ defmodule Lynx.CoreToLeanjTest do
                           "purity" => "pure"
                         }
                       },
-                      %{"name" => "handle_call", "arity" => 3, "optional" => false}
+                      %{"name" => "handle_call", "arity" => 3}
                       | _
                     ],
                     "argument" => %{"kind" => "var", "name" => 0}
@@ -384,9 +383,9 @@ defmodule Lynx.CoreToLeanjTest do
                     "kind" => "gen_server",
                     "callbacks" => [
                       %{"name" => "init", "call" => %{"kind" => "local_call", "args" => [_]}},
-                      %{"name" => "handle_call", "optional" => false},
-                      %{"name" => "handle_cast", "optional" => false},
-                      %{"name" => "handle_info", "optional" => true}
+                      %{"name" => "handle_call"},
+                      %{"name" => "handle_cast"},
+                      %{"name" => "handle_info"}
                     ]
                   }
                 }
@@ -397,11 +396,60 @@ defmodule Lynx.CoreToLeanjTest do
              })
   end
 
-  test "starting a server requires the callbacks the behaviour requires" do
+  test "starting a server drops the callbacks use GenServer injected" do
     body = start_link([:cerl.c_atom(:example), :cerl.c_nil()])
-    init = {:cerl.c_fname(:init, 1), :cerl.c_fun([:cerl.c_var(1)], :cerl.c_atom(:ok))}
-    assert {:error, _, message} = translate(definitions([definition(:entry, body), init]))
-    assert message =~ "example does not define the gen_server callback handle_call/3"
+    injected = [{:file, GenServer.module_info(:compile)[:source]}]
+
+    callbacks =
+      for {name, arity, anno} <- [
+            {:init, 1, []},
+            {:handle_call, 3, injected},
+            {:handle_cast, 2, []},
+            {:handle_info, 2, injected},
+            {:terminate, 2, []}
+          ] do
+        vars = for index <- 1..arity, do: :cerl.c_var(index)
+        {:cerl.c_fname(name, arity), :cerl.ann_c_fun(anno, vars, :cerl.c_atom(:ok))}
+      end
+
+    assert {:ok,
+            %{
+              {:entry, 1} => %{
+                translation: %{
+                  "body" => %{
+                    "kind" => "gen_server",
+                    "callbacks" => [
+                      %{"name" => "init"},
+                      %{"name" => "handle_cast"},
+                      %{"name" => "terminate"}
+                    ]
+                  }
+                }
+              }
+            }, _} =
+             translate(definitions([definition(:entry, body) | callbacks]), %{}, %{
+               {GenServer, :start_link, 2} => :concurrent
+             })
+  end
+
+  test "starting a server leaves out the callbacks the module does not define" do
+    body = start_link([:cerl.c_atom(:example), :cerl.c_nil()])
+
+    cast =
+      {:cerl.c_fname(:handle_cast, 2),
+       :cerl.c_fun([:cerl.c_var(1), :cerl.c_var(2)], :cerl.c_atom(:ok))}
+
+    assert {:ok,
+            %{
+              {:entry, 1} => %{
+                translation: %{
+                  "body" => %{"kind" => "gen_server", "callbacks" => [%{"name" => "handle_cast"}]}
+                }
+              }
+            }, _} =
+             translate(definitions([definition(:entry, body), cast]), %{}, %{
+               {GenServer, :start_link, 2} => :concurrent
+             })
   end
 
   test "starting a server requires a module known at compile time" do

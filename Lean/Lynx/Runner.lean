@@ -1034,21 +1034,17 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
     if (← get).pureContext then throw "computations returning Except cannot start servers"
     let module ← term map info false (← field j "module")
     -- Each callback the module defines fills the field named after it, when
-    -- the model uses it. The server calls them directly, with the caller's
+    -- the model uses it; the others are missing. The server calls them directly, with the caller's
     -- dispatcher.
     let modeled := getStructureFields (← read) `Lynx.GenServer.Callbacks
     let callbacks ← (← arr j "callbacks").filterMapM fun callback => do
-      fields callback ["name", "arity", "optional", "vars", "call"]
+      fields callback ["name", "arity", "vars", "call"]
       let name := Name.mkSimple s!"{← str callback "name"}/{← (← field callback "arity").getNat?}"
       unless modeled.contains name do return none
       let name := mkIdent name
       let vars ← (← arr callback "vars").mapM (param map info)
       let call ← term map info false (← field callback "call")
-      let function : TSyntax `term := Unhygienic.run `(fun $vars* => $call)
-      let value ← match (← field callback "optional").getBool? with
-        | .ok true => pure (Unhygienic.run `($(mkIdent ``Option.some) $function))
-        | .ok false => pure function
-        | .error error => throw error
+      let value : TSyntax `term := Unhygienic.run `($(mkIdent ``Option.some) (fun $vars* => $call))
       pure (some (Unhygienic.run `(Lean.Parser.Term.structInstField| $name:ident := $value)))
     let argument ← term map info false (← field j "argument")
     let start := mkIdent `Lynx.GenServer.start

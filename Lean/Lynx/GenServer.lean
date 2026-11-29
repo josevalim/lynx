@@ -22,10 +22,18 @@ namespace Lynx.GenServer
 
 open Lynx Erlang.erlang
 
-/-- The callbacks of a server's module the model uses. The translator passes
-those the module defines, and fills the fields this structure has. -/
+/-- The callbacks of a server's module the model uses, or `none` when the
+module does not define them. The translator passes those the module defines,
+and fills the fields this structure has. -/
 structure Callbacks where
-  «init/1» : Term → Result
+  «init/1» : Option (Term → Result) := none
+
+/-- Call a callback the module may not define: as in OTP, calling one it does
+not define raises `undef`. -/
+@[expose] def callback {α : Type 1} (function : Option α) (apply : α → Result) : Result :=
+  match function with
+  | some function => apply function
+  | none => .error (.error (.atom "undef"))
 
 /-- A started server: its callback module and callbacks, the process that
 started it, and the state `init/1` returned. -/
@@ -126,7 +134,7 @@ throw from `init/1` is its return value. Other exceptions end the server, as
     (argument : Term) (starter : PID) (tag parent ancestors : Term) : Result :=
   .get fun env => .set { env with pdict := [(.atom "$initial_call", initialCall module),
     (.atom "$ancestors", .cons parent ancestors)] } <|
-  Result.tryWith (callbacks.«init/1» argument)
+  Result.tryWith (callback callbacks.«init/1» (· argument))
     (initialized dispatcher module callbacks starter env.currentPid tag) fun
     | .throw returned => initialized dispatcher module callbacks starter env.currentPid tag returned
     | .error reason => .error (.exit (.tuple #[reason, .nil]))

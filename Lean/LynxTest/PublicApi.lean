@@ -753,6 +753,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.GenServer.ancestors",
   "Lynx.GenServer.answer",
   "Lynx.GenServer.awaitDown",
+  "Lynx.GenServer.callback",
   "Lynx.GenServer.flushExit",
   "Lynx.GenServer.initialCall",
   "Lynx.GenServer.initialized",
