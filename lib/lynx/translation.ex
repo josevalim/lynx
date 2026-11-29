@@ -295,24 +295,6 @@ defmodule Lynx.Translation do
   defp remote_call(
          %__MODULE__{stack: [caller | _]} = translation,
          module,
-         :start_link,
-         arity,
-         _,
-         funs
-       )
-       when (module == GenServer and arity in [2, 3]) or (module == :gen_server and arity == 3) do
-    translation =
-      update_in(%{translation | funs: funs}.external_calls[caller], fn
-        nil -> MapSet.new([:erlang])
-        set -> MapSet.put(set, :erlang)
-      end)
-
-    {{:concurrent, false}, translation.funs, translation}
-  end
-
-  defp remote_call(
-         %__MODULE__{stack: [caller | _]} = translation,
-         module,
          function,
          arity,
          span_anno,
