@@ -14,9 +14,10 @@ directly instead of through the program table.
 The starter and the server take the steps OTP's `proc_lib:start_link/5` and
 `gen_server:init_it/6` take (OTP 30), from the same process operations, except
 that neither has steps of its own to read or update its environment, as other
-processes cannot observe them. Logging is not modeled: crash reports have no effect. Only `init/1` is modeled
-so far: once started, a server that receives a message, times out, or
-continues does not return. -/
+processes cannot observe them. Logging is not modeled: crash reports have no effect, and neither does
+`format_status`, which OTP only calls for them. Started servers handle
+messages with `handle_info/2` and end with `terminate/2`; calls, casts,
+continues, and system messages are not modeled yet and do not return. -/
 
 namespace Lynx.GenServer
 
@@ -27,6 +28,8 @@ module does not define them. The translator passes those the module defines,
 and fills the fields this structure has. -/
 structure Callbacks where
   «init/1» : Option (Term → Result) := none
+  «handle_info/2» : Option (Term → Term → Result) := none
+  «terminate/2» : Option (Term → Term → Result) := none
 
 /-- Call a callback the module may not define: as in OTP, calling one it does
 not define raises `undef`. -/
@@ -36,11 +39,12 @@ not define raises `undef`. -/
   | none => .error (.error (.atom "undef"))
 
 /-- A started server: its callback module and callbacks, the process that
-started it, and the state `init/1` returned. -/
+started it, its own PID, and its state. -/
 structure Server where
   module : Term
   callbacks : Callbacks
   parent : PID
+  self : PID
   state : Term
 
 /-- What a server does once started, from the action `init/1` returned. -/
@@ -48,10 +52,12 @@ inductive Action where
   /-- Wait for a message, also after `hibernate`, which changes nothing a
   process observes. -/
   | infinity
-  /-- Wait for a message, or time out after the given duration. -/
+  /-- Wait for a message, or handle `timeout` after the given duration. -/
   | timeout (duration : Term)
-  /-- Call `handle_continue/2` or `handle_info/2` at once. -/
-  | next
+  /-- Call `handle_continue/2` at once. -/
+  | continue (continuation : Term)
+  /-- Handle a message at once, as a timeout of `0` does. -/
+  | message (message : Term)
 
 /-- `$initial_call`, as `proc_lib:trans_init/3` computes it for `gen_server`.
 The translator rejects `supervisor` and `supervisor_bridge`, which OTP names
@@ -62,10 +68,11 @@ differently, so the module is not compared at run time. -/
 /-- A timeout action, as `gen_server:handle_timer/5` takes it once the time is
 valid: `none` when OTP exits with `bad_return_value`. Times that start a timer
 are not modeled and do not return. -/
-@[expose] def timer (time : Term) (absolute : Bool) : Option (Except Exception Action) :=
+@[expose] def timer (time message : Term) (absolute : Bool) :
+    Option (Except Exception Action) :=
   match time, absolute with
   | .atom "infinity", _ => some (.ok .infinity)
-  | .integer 0, false => some (.ok .next)
+  | .integer 0, false => some (.ok (.message message))
   | .integer duration, false => if duration > 0 then some (.error .exhausted) else none
   | .integer _, true => some (.error .exhausted)
   | _, _ => none
@@ -82,24 +89,99 @@ anything else is invalid. -/
 /-- The action of `{ok, State, Action}`, as `gen_server:handle_action/2` reads
 it: `none` when OTP exits with `bad_return_value`. -/
 @[expose] def action : Term → Option (Except Exception Action)
-  | .tuple ⟨[.atom "continue", _]⟩ => some (.ok .next)
+  | .tuple ⟨[.atom "continue", continuation]⟩ => some (.ok (.continue continuation))
   | .atom "hibernate" | .atom "infinity" => some (.ok .infinity)
   | .integer duration => if duration ≥ 0 then some (.ok (.timeout (.integer duration))) else none
-  | .tuple ⟨[.atom "timeout", time, _]⟩ | .tuple ⟨[.atom "hibernate", time, _]⟩ => timer time false
-  | .tuple ⟨[.atom "timeout", time, _, options]⟩ | .tuple ⟨[.atom "hibernate", time, _, options]⟩ =>
+  | .tuple ⟨[.atom "timeout", time, message]⟩ | .tuple ⟨[.atom "hibernate", time, message]⟩ =>
+    timer time message false
+  | .tuple ⟨[.atom "timeout", time, message, options]⟩
+  | .tuple ⟨[.atom "hibernate", time, message, options]⟩ =>
     -- `listify/1` wraps a single option in a list.
     let options := match options with
       | .nil | .cons .. => options
       | option => .cons option .nil
-    (absolute false options).bind (timer time)
+    (absolute false options).bind (timer time message)
   | _ => none
 
-/-- The server loop, `gen_server:loop/4`. Handling messages is not modeled yet. -/
-@[expose] def serve (_server : Server) : Action → Result
-  | .infinity => .receive .infinity (fun _ message => some message) fun _ => .error .exhausted
-  | .timeout duration =>
-    Result.receiveWith duration (fun _ message => some message) fun _ => .error .exhausted
-  | .next => .error .exhausted
+/-- End the server, as `gen_server:terminate/9` does: call `terminate/2`, when
+the module defines it, with the reason, or with `{Reason, Stacktrace}` for
+errors, then exit with the exception, or with the one `terminate/2` raised.
+A throw from `terminate/2` is its return value, which is ignored. With
+`stacktrace`, OTP first reads the server's stack trace with
+`process_info(self(), current_stacktrace)`, which is a request. -/
+@[expose] def terminate (dispatcher : Dispatcher) (server : Server) (state : Term)
+    (exception : Exception) (stacktrace : Bool) : Result := do
+  if stacktrace then
+    let _ ← «process_info/2» dispatcher (.pid server.self) (.atom "registered_name")
+  match server.callbacks.«terminate/2» with
+  | none => .error exception
+  | some terminate =>
+    let reason := match exception with
+      | .error reason => .tuple #[reason, .nil]
+      | exception => exception.reason
+    Result.tryWith (terminate reason state) (fun _ => .error exception) fun
+      | .throw _ => .error exception
+      | raised => .error raised
+
+/-- Act on what `handle_info/2` returned, as `gen_server:handle_common_reply/5`
+does, continuing with `next`. A bad return or action ends the server with the
+state before the message. -/
+@[expose] def replied (dispatcher : Dispatcher) (server : Server)
+    (next : Server → Action → Result) (returned : Term) : Result :=
+  match returned with
+  | .tuple ⟨[.atom "noreply", state]⟩ => next { server with state } .infinity
+  | .tuple ⟨[.atom "noreply", state, returnedAction]⟩ =>
+    match action returnedAction with
+    | some (.ok started) => next { server with state } started
+    | some (.error exception) => .error exception
+    | none => terminate dispatcher server server.state
+        (.exit (.tuple #[.atom "bad_return_value", returned])) true
+  | .tuple ⟨[.atom "stop", reason, state]⟩ =>
+    terminate dispatcher { server with state } state (.exit reason) true
+  | returned => terminate dispatcher server server.state
+      (.exit (.tuple #[.atom "bad_return_value", returned])) true
+
+/-- Handle a message, as `gen_server:decode_msg/6` and `gen_server:handle_msg/3`
+do, continuing with `next`. An `EXIT` message from the parent, which arrives
+when the server traps exits, ends it with its reason. Other messages go to
+`handle_info/2`; a server that does not define it keeps its state. A throw is
+the callback's return value, and other exceptions end the server. System
+messages, calls, and casts are not modeled yet and do not return. -/
+@[expose] def handle (dispatcher : Dispatcher) (server : Server)
+    (next : Server → Action → Result) (message : Term) : Result :=
+  let info : Result :=
+    match server.callbacks.«handle_info/2» with
+    | none => next server .infinity
+    | some handleInfo =>
+      Result.tryWith (handleInfo message server.state) (replied dispatcher server next) fun
+        | .throw returned => replied dispatcher server next returned
+        | exception => terminate dispatcher server server.state exception false
+  match message with
+  | .tuple ⟨[.atom "system", _, _]⟩ => .error .exhausted
+  | .tuple ⟨[.atom "EXIT", .pid source, reason]⟩ =>
+    if Concurrent.Kernel.pidEq source server.parent then
+      terminate dispatcher server server.state (.exit reason) true
+    else info
+  | .tuple ⟨[.atom "$gen_call", _, _]⟩ | .tuple ⟨[.atom "$gen_cast", _]⟩ => .error .exhausted
+  | _ => info
+
+/-- The server loop, `gen_server:loop/4`. Each message handled takes the
+dispatcher one level down, as receives in translated code do. A timeout
+handles the message `timeout`. Continues are not modeled yet and do not
+return. -/
+@[expose] def serve (dispatcher : Dispatcher) (server : Server) (action : Action) : Result :=
+  match dispatcher with
+  | ⟨_, _, _, some inner⟩ =>
+    match action with
+    | .infinity => .receive .infinity (fun _ message => some message) fun
+        | some message => handle dispatcher server (serve inner) message
+        | none => .error .exhausted
+    | .timeout duration => Result.receiveWith duration (fun _ message => some message) fun
+        | some message => handle dispatcher server (serve inner) message
+        | none => handle dispatcher server (serve inner) (.atom "timeout")
+    | .message message => handle dispatcher server (serve inner) message
+    | .continue _ => .error .exhausted
+  | _ => .error .exhausted
 
 /-- Send `{Kind, Tag, Return}` to the starter, as `proc_lib:init_ack/2` and
 `proc_lib:init_fail/3` do. -/
@@ -113,12 +195,12 @@ it: `none` when OTP exits with `bad_return_value`. -/
   match returned with
   | .tuple ⟨[.atom "ok", state]⟩ =>
     let _ ← reply dispatcher starter tag "ack" (.tuple #[.atom "ok", .pid self])
-    serve ⟨module, callbacks, starter, state⟩ .infinity
+    serve dispatcher ⟨module, callbacks, starter, self, state⟩ .infinity
   | .tuple ⟨[.atom "ok", state, returnedAction]⟩ =>
     match action returnedAction with
     | some (.ok started) =>
       let _ ← reply dispatcher starter tag "ack" (.tuple #[.atom "ok", .pid self])
-      serve ⟨module, callbacks, starter, state⟩ started
+      serve dispatcher ⟨module, callbacks, starter, self, state⟩ started
     | some (.error exception) => .error exception
     | none => .error (.exit (.tuple #[.atom "bad_return_value", returned]))
   | .tuple ⟨[.atom "stop", reason]⟩ => .error (.exit reason)

@@ -205,12 +205,203 @@ theorem init_sees_process_dictionary :
         let _ ← shutdown (pair .nil (.pid [1]))
         pure started)) = true := by decide +kernel
 
-/-- A message the server receives is not modeled yet. -/
-theorem message_is_exhausted :
-    Concurrent.check (only (.error .exhausted)) 64 (.start {} (do
-      let started ← launch fun _ => pure (ok .nil)
-      match started with
-      | .tuple ⟨[_, server]⟩ => «send/2» dispatcher server (.atom "hello")
-      | _ => pure .nil)) = true := by decide +kernel
+/-! Handling messages with `handle_info/2`, and ending with `terminate/2`. -/
+
+/-- A dispatcher deep enough for a server to handle a few messages, one level
+each, and wait for the next one. -/
+private def deep : Dispatcher := Dispatcher.ofTable [] 4
+
+/-- Start a server with the given callbacks. -/
+private def serve (callbacks : GenServer.Callbacks) (argument : Term := .nil) : Result :=
+  GenServer.start deep module callbacks argument
+
+private def root : Term := .pid []
+
+/-- Send the root a message, then return `value`. -/
+private def tell (message value : Term) : Result := do
+  let _ ← «send/2» deep root message
+  pure value
+
+/-- `init/1` keeps its argument as the state. -/
+private def keep (argument : Term) : Result := pure (ok argument)
+
+/-- `handle_info/2` reports each message and its state to the root, then
+returns what `returned` makes of the message and state. -/
+private def report (returned : Term → Term → Term) (message state : Term) : Result :=
+  tell (pair message state) (returned message state)
+
+private def noreply (state : Term) : Term := .tuple #[.atom "noreply", state]
+private def stop (reason state : Term) : Term := .tuple #[.atom "stop", reason, state]
+
+/-- `terminate/2` reports its reason and state to the root. -/
+private def reportTerminate (reason state : Term) : Result :=
+  tell (.tuple #[.atom "terminate", reason, state]) (.atom "ok")
+
+private def sendTo (started message : Term) : Result :=
+  match started with
+  | .tuple ⟨[_, server]⟩ => «send/2» deep server message
+  | _ => pure .nil
+
+/-- Each message reaches `handle_info/2` with the state the previous one left. -/
+theorem info_updates_state :
+    Concurrent.check (only (.ok (pair (pair (.atom "first") (.integer 0))
+        (pair (.atom "second") (.atom "first"))))) 64 (.start {} (do
+      let started ← serve
+        { «init/1» := some keep
+          «handle_info/2» := some (report fun message _ => noreply message) }
+        (.integer 0)
+      let _ ← sendTo started (.atom "first")
+      let _ ← sendTo started (.atom "second")
+      let first ← receiveAny
+      let second ← receiveAny
+      let _ ← shutdown started
+      pure (pair first second))) = true := by decide +kernel
+
+/-- A server that does not define `handle_info/2` keeps its state, and keeps
+running. -/
+theorem info_undefined_keeps_running :
+    Concurrent.check (only .deadlock) 64 (.start {} (do
+      let started ← serve { «init/1» := some keep }
+      sendTo started (.atom "hello"))) = true := by decide +kernel
+
+/-- A throw from `handle_info/2` is its return value. -/
+theorem info_throw_is_returned :
+    Concurrent.check (only (.ok (pair (.atom "second") (.atom "first")))) 64 (.start {} (do
+      let started ← serve
+        { «init/1» := some keep
+          «handle_info/2» := some fun message state => do
+              let _ ← tell (pair message state) .nil
+              .error (.throw (noreply message)) }
+      let _ ← sendTo started (.atom "first")
+      let _ ← sendTo started (.atom "second")
+      let _ ← receiveAny
+      let second ← receiveAny
+      let _ ← shutdown started
+      pure second)) = true := by decide +kernel
+
+/-- `{stop, Reason, State}` calls `terminate/2` with the new state, then ends
+the server with the reason, which the link spares when it is `normal`. -/
+theorem info_stop_terminates :
+    Concurrent.check (only (.ok (pair (pair (.atom "bye") .nil)
+        (.tuple #[.atom "terminate", .atom "normal", .atom "done"])))) 64 (.start {} (do
+      let started ← serve
+        { «init/1» := some keep
+          «handle_info/2» := some (report fun _ _ => stop (.atom "normal") (.atom "done"))
+          «terminate/2» := some reportTerminate }
+      let _ ← sendTo started (.atom "bye")
+      let handled ← receiveAny
+      let terminated ← receiveAny
+      pure (pair handled terminated))) = true := by decide +kernel
+
+/-- Other reasons take a starter trapping exits a message, after
+`terminate/2` ran. -/
+theorem info_stop_exits_linked :
+    Concurrent.check (only (.ok (pair (.tuple #[.atom "terminate", .atom "boom", .nil])
+        (.tuple #[.atom "EXIT", .pid [1], .atom "boom"])))) 64 (.start {} (do
+      let _ ← trap
+      let started ← serve
+        { «init/1» := some keep
+          «handle_info/2» := some (fun _ state => pure (stop (.atom "boom") state))
+          «terminate/2» := some reportTerminate }
+      let _ ← sendTo started (.atom "bye")
+      let terminated ← receiveAny
+      let exited ← receiveAny
+      pure (pair terminated exited))) = true := by decide +kernel
+
+/-- An error from `handle_info/2` reaches `terminate/2` with an empty stack
+trace, and ends the server as an uncaught error would. -/
+theorem info_raise_terminates :
+    Concurrent.check (only (.ok (pair (.tuple #[.atom "terminate", pair (.atom "boom") .nil, .nil])
+        (.tuple #[.atom "EXIT", .pid [1], pair (.atom "boom") .nil])))) 64 (.start {} (do
+      let _ ← trap
+      let started ← serve
+        { «init/1» := some keep
+          «handle_info/2» := some (fun _ _ => .error (.error (.atom "boom")))
+          «terminate/2» := some reportTerminate }
+      let _ ← sendTo started (.atom "bye")
+      let terminated ← receiveAny
+      let exited ← receiveAny
+      pure (pair terminated exited))) = true := by decide +kernel
+
+/-- Other returns, and invalid actions, end the server with `bad_return_value`
+and the state before the message. -/
+theorem info_bad_return_terminates :
+    Concurrent.check (only (.ok (pair (.tuple #[.atom "terminate",
+          pair (.atom "bad_return_value") (.atom "nope"), .atom "kept"])
+        (.tuple #[.atom "EXIT", .pid [1], pair (.atom "bad_return_value") (.atom "nope")])))) 64
+      (.start {} (do
+        let _ ← trap
+        let started ← serve
+          { «init/1» := some keep
+            «handle_info/2» := some (fun _ _ => pure (.atom "nope"))
+            «terminate/2» := some reportTerminate } (.atom "kept")
+        let _ ← sendTo started (.atom "bye")
+        let terminated ← receiveAny
+        let exited ← receiveAny
+        pure (pair terminated exited))) = true := by decide +kernel
+
+/-- What `terminate/2` raises replaces the reason, and a throw from it is
+ignored. -/
+theorem terminate_raise_replaces_reason :
+    Concurrent.check (only (.ok (.tuple #[.atom "EXIT", .pid [1], .atom "other"]))) 64
+      (.start {} (do
+        let _ ← trap
+        let started ← serve
+          { «init/1» := some keep
+            «handle_info/2» := some (fun _ state => pure (stop (.atom "boom") state))
+            «terminate/2» := some (fun _ _ => .error (.exit (.atom "other"))) }
+        let _ ← sendTo started (.atom "bye")
+        receiveAny)) = true := by decide +kernel
+
+theorem terminate_throw_is_ignored :
+    Concurrent.check (only (.ok (.tuple #[.atom "EXIT", .pid [1], .atom "boom"]))) 64
+      (.start {} (do
+        let _ ← trap
+        let started ← serve
+          { «init/1» := some keep
+            «handle_info/2» := some (fun _ state => pure (stop (.atom "boom") state))
+            «terminate/2» := some (fun _ _ => .error (.throw (.atom "other"))) }
+        let _ ← sendTo started (.atom "bye")
+        receiveAny)) = true := by decide +kernel
+
+/-- A timeout of `0` handles `timeout` at once when no message is queued, and
+`{timeout, 0, Message}` handles the message. -/
+theorem init_timeout_zero_handles_timeout :
+    Concurrent.check (only (.ok (pair (.atom "timeout") .nil))) 64 (.start {} (do
+      let started ← serve
+        { «init/1» := some (fun state => pure (.tuple #[.atom "ok", state, .integer 0]))
+          «handle_info/2» := some (report fun _ state => noreply state) }
+      let handled ← receiveAny
+      let _ ← shutdown started
+      pure handled)) = true := by decide +kernel
+
+theorem init_timeout_message_is_handled :
+    Concurrent.check (only (.ok (pair (.atom "ping") .nil))) 64 (.start {} (do
+      let started ← serve
+        { «init/1» := some (fun state =>
+              pure (.tuple #[.atom "ok", state, .tuple #[.atom "timeout", .integer 0, .atom "ping"]]))
+          «handle_info/2» := some (report fun _ state => noreply state) }
+      let handled ← receiveAny
+      let _ ← shutdown started
+      pure handled)) = true := by decide +kernel
+
+/-- A server trapping exits ends with its parent's reason, calling
+`terminate/2`, once its parent's `EXIT` message arrives. The root traps exits
+and starts a parent, which starts the server and exits with `bye`. -/
+private def parentOf : Term.FunTable := [
+  { module := "test", name := "parent", arity := 0, entry := .effectful fun _ _ _ => do
+      let _ ← GenServer.start deep module {
+        «init/1» := some fun state => do
+          let _ ← «process_flag/2» deep (.atom "trap_exit") (.atom "true")
+          pure (ok state),
+        «terminate/2» := some reportTerminate } .nil
+      .error (.exit (.atom "bye")) }]
+
+theorem parent_exit_terminates :
+    Concurrent.check (only (.ok (.tuple #[.atom "terminate", .atom "bye", .nil]))) 64
+      (.start {} (do
+        let _ ← trap
+        let _ ← «spawn/1» (Dispatcher.ofTable parentOf 1) (.function false "test" "parent" 0 #[])
+        receiveAny)) = true := by decide +kernel
 
 end LynxTest.GenServer
