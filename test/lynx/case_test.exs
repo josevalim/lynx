@@ -361,7 +361,139 @@ defmodule Lynx.CaseTest do
     assert File.read!(Path.join(path, "Elixir/Lynx/CaseTest/LawFailure/laws.lean")) =~ "sum_bar/2"
   end
 
+  describe "law evaluation" do
+    test "laws return true or raise with the invalid predicate value" do
+      defmodule Callable do
+        use ExUnit.Case, register: false
+        use Lynx.Case
+
+        laws "callable" do
+          law checked(x), requires: x, expects: true
+          law expected(x), expects: x
+          law pair(a, b), requires: a, expects: b
+          law reached(x), reaches: x
+        end
+      end
+
+      assert Callable.checked(true)
+      assert Callable.expected(true)
+      assert Callable.pair(true, true)
+      assert Callable.reached(true)
+
+      for {function, args, exception, message} <- [
+            {:pair, [false, true], ArgumentError, "law pair/2 requires returned false"},
+            {:pair, [true, false], RuntimeError, "law pair/2 expects returned false"},
+            {:checked, [false], ArgumentError, "law checked/1 requires returned false"},
+            {:checked, [:invalid], ArgumentError, "law checked/1 requires returned :invalid"},
+            {:expected, [false], RuntimeError, "law expected/1 expects returned false"},
+            {:expected, [42], RuntimeError, "law expected/1 expects returned 42"},
+            {:reached, [false], RuntimeError, "law reached/1 reaches returned false"}
+          ] do
+        assert_raise exception, message, fn -> apply(Callable, function, args) end
+      end
+    end
+
+    test "a failed precondition does not evaluate the expected expression" do
+      defmodule Precondition do
+        use ExUnit.Case, register: false
+        use Lynx.Case
+
+        laws "precondition" do
+          law checked, requires: false, expects: send(self(), :evaluated)
+        end
+      end
+
+      assert_raise ArgumentError, fn -> Precondition.checked() end
+      refute_received :evaluated
+    end
+
+    test "keeps predicate helpers private and persists no law attributes" do
+      defmodule Reflection do
+        use ExUnit.Case, register: false
+        use Lynx.Case
+
+        laws "reflection" do
+          law checked(x), requires: x, expects: true
+          law pair(a, b), requires: a, expects: b
+        end
+      end
+
+      functions = Reflection.__info__(:functions)
+      assert {:checked, 1} in functions and {:pair, 2} in functions
+      refute {:"checked:requires", 1} in functions
+      refute {:"pair:ensures", 2} in functions
+      refute Keyword.has_key?(Reflection.__info__(:attributes), :law)
+    end
+  end
+
   describe "errors" do
+    test "requires local calls with unique named variable arguments" do
+      for {call, reason} <- [
+            {quote(do: Other.checked(x)), "law must be a local function call"},
+            {quote(do: checked(1)), "law arguments must be named variables"},
+            {quote(do: checked({x, y})), "law arguments must be named variables"},
+            {quote(do: checked(_)), "law arguments must be named variables"},
+            {quote(do: checked(x, x)), "law arguments must be unique"}
+          ] do
+        error =
+          assert_raise CompileError, fn ->
+            Code.eval_quoted(
+              quote do
+                defmodule InvalidArguments do
+                  use ExUnit.Case, register: false
+                  use Lynx.Case
+
+                  laws "invalid" do
+                    law unquote(call), expects: true
+                  end
+                end
+              end
+            )
+          end
+
+        assert %CompileError{description: ^reason} = error
+      end
+    end
+
+    test "requires an expectation and a Lean proof value" do
+      for {options, reason} <- [
+            {:invalid, "law options must be a keyword list"},
+            {[requires: true], "law requires the :expects or :reaches option to be given"},
+            {[expects: true, reaches: true], "law accepts only one of :expects and :reaches"},
+            {quote(do: [expects: true, proof: ~LEAN"rfl"x]),
+             "~LEAN requires a literal string without modifiers"}
+          ] do
+        error =
+          assert_raise CompileError, fn ->
+            Code.eval_quoted(
+              quote do
+                defmodule InvalidOptions do
+                  use ExUnit.Case, register: false
+                  use Lynx.Case
+
+                  laws "invalid" do
+                    law checked, unquote(options)
+                  end
+                end
+              end
+            )
+          end
+
+        assert %CompileError{description: ^reason} = error
+      end
+
+      assert_raise ArgumentError, "proof must be a Lynx.Lean value", fn ->
+        defmodule InvalidProof do
+          use ExUnit.Case, register: false
+          use Lynx.Case
+
+          laws "invalid" do
+            law checked, expects: true, proof: "rfl"
+          end
+        end
+      end
+    end
+
     test "rejects laws outside a group" do
       assert_raise ArgumentError, "law must be defined inside a laws group", fn ->
         defmodule Ungrouped do

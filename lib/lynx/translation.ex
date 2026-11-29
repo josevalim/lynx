@@ -91,34 +91,111 @@ defmodule Lynx.Translation do
     put_in(translation.modules[name], module)
   end
 
-  @doc "Translates selected laws (or all laws) and their reachable helpers."
-  def verify(%__MODULE__{} = translation, name, laws \\ :all) when is_atom(name) do
-    {module, translation} = fetch_module!(translation, name, fn -> [] end)
+  @doc """
+  Translates the given laws of a module and their reachable helpers.
 
-    laws =
-      if laws == :all do
-        for {name, {:law, _}} <- module.definitions, do: name
-      else
-        for law <- laws do
-          case module.definitions do
-            %{^law => {:law, _}} ->
-              law
+  Each law is a map with `:name` (`{name, params}`), exactly one of `:ensures`
+  and `:reaches` (the predicate function name), an optional `:requires`
+  (the precondition function name), and `:proof` (a binary or `Lynx.Lean`).
+  Laws keep their order, so proofs may use the laws before them.
+  """
+  def verify(%__MODULE__{} = translation, name, laws) when is_atom(name) and is_list(laws) do
+    laws = Enum.map(laws, &law!/1)
 
-            _ ->
-              raise CompileError,
-                file: module.file,
-                description: "#{inspect(name)} does not declare law #{inspect(law)}"
-          end
-        end
+    Enum.reduce(laws, MapSet.new(), fn {{law, arity} = key, _}, seen ->
+      if key in seen do
+        raise ArgumentError, "law #{law}/#{arity} is given more than once"
       end
 
-    if laws == [] do
-      raise CompileError,
-        file: module.file,
-        description: "module #{inspect(name)} declares no laws"
+      MapSet.put(seen, key)
+    end)
+
+    helpers =
+      for {{_, arity}, law} <- laws,
+          key <- ["requires", "ensures"],
+          Map.has_key?(law, key),
+          uniq: true,
+          do: {String.to_atom(law[key]), arity}
+
+    translation = translate(translation, name, helpers)
+    put_in(translation.modules[name].laws, laws)
+  end
+
+  defp law!(%{name: {name, params}} = law) when is_atom(name) and is_list(params) do
+    for key <- Map.keys(law), key not in [:name, :requires, :ensures, :reaches, :proof] do
+      raise ArgumentError, "unknown law key #{inspect(key)} in #{inspect(law)}"
     end
 
-    translate(translation, name, laws)
+    if not Enum.all?(params, &is_atom/1) or Enum.uniq(params) != params do
+      raise ArgumentError, "law parameters must be unique atoms, got: #{inspect(params)}"
+    end
+
+    {ensures, reaches} =
+      case law do
+        %{ensures: _, reaches: _} ->
+          raise ArgumentError, "law #{name} accepts only one of :ensures and :reaches"
+
+        %{ensures: ensures} when is_atom(ensures) ->
+          {ensures, %{}}
+
+        %{reaches: reaches} when is_atom(reaches) ->
+          {reaches, %{"reaches" => true}}
+
+        %{} ->
+          raise ArgumentError, "law #{name} requires an :ensures or :reaches function name"
+      end
+
+    requires =
+      case law do
+        %{requires: requires} when is_atom(requires) ->
+          %{"requires" => Atom.to_string(requires)}
+
+        %{requires: other} ->
+          raise ArgumentError,
+                "law #{name} :requires must be a function name, got: #{inspect(other)}"
+
+        %{} ->
+          %{}
+      end
+
+    proof =
+      case law do
+        %{proof: %Lynx.Lean{} = proof} ->
+          %{
+            "source" => proof.source,
+            "file" => proof.file,
+            "indentation" => proof.indentation,
+            "span" =>
+              case proof.span do
+                {line, column} -> [line, column]
+                line -> [line]
+              end
+          }
+
+        %{proof: proof} when is_binary(proof) ->
+          %{"source" => proof, "indentation" => 0, "span" => []}
+
+        %{} ->
+          raise ArgumentError, "law #{name} requires a :proof, as a binary or Lynx.Lean value"
+      end
+
+    theorem =
+      Map.merge(requires, reaches)
+      |> Map.merge(%{
+        "kind" => "theorem",
+        "name" => Atom.to_string(name),
+        "params" => Enum.map(params, &Atom.to_string/1),
+        "ensures" => Atom.to_string(ensures),
+        "proof" => proof,
+        "span" => []
+      })
+
+    {{name, length(params)}, theorem}
+  end
+
+  defp law!(law) do
+    raise ArgumentError,
+          "law must be a map with :name as {name, params}, got: #{inspect(law)}"
   end
 
   @doc "Translates the requested functions and their local and remote callees."
@@ -163,13 +240,8 @@ defmodule Lynx.Translation do
            context,
            dispatch
          ) do
-      {:ok, functions, literals, laws, funs, translation} ->
-        updated = %{
-          module
-          | translations: propagate_purity(functions),
-            literals: literals,
-            laws: Map.merge(module.laws, laws)
-        }
+      {:ok, functions, literals, funs, translation} ->
+        updated = %{module | translations: propagate_purity(functions), literals: literals}
 
         %{
           translation
@@ -398,7 +470,7 @@ defmodule Lynx.Translation do
           protocol: :lynx_core_to_leanj.called_protocol(core),
           translations: %{},
           literals: %{},
-          laws: %{},
+          laws: [],
           file: file
         }
     end
@@ -534,7 +606,7 @@ defmodule Lynx.Translation do
       laws =
         Enum.flat_map(names, fn [name] ->
           case Map.fetch!(modules, name) do
-            %{laws: laws} when map_size(laws) == 0 ->
+            %{laws: []} ->
               []
 
             module ->
@@ -628,12 +700,10 @@ defmodule Lynx.Translation do
     end
   end
 
-  # Proof strings can reference preceding theorems, so laws keep source order.
+  # Proof strings can reference preceding theorems, so laws keep their given order.
   # The helpers' purity selects how the runner states and proves each law.
   defp assemble_laws(%{laws: laws, translations: translations}, table?) do
-    laws
-    |> Enum.sort_by(fn {name, law} -> {List.wrap(law["span"]), name} end)
-    |> Enum.map(fn {{_, arity}, law} ->
+    Enum.map(laws, fn {{_, arity}, law} ->
       law =
         for key <- ["requires", "ensures"], Map.has_key?(law, key), reduce: law do
           law ->
@@ -647,8 +717,8 @@ defmodule Lynx.Translation do
       if law["reaches"] == true and law["ensures_purity"] != "concurrent" do
         raise CompileError,
           description:
-            "law #{law["name"]} uses :reaches, which requires concurrent code, " <>
-              "but its expectation is #{law["ensures_purity"]}; use :expects instead"
+            "law #{law["name"]} uses reaches, which requires concurrent code, " <>
+              "but its expectation is #{law["ensures_purity"]}"
       end
 
       if table?, do: Map.put(law, "table", "Erlang.program.fun_table"), else: law

@@ -60,7 +60,8 @@ prelude imports an input file or postlude, when a postlude imports laws, or when
 is named like an input file or a runtime module. A module whose header imports a module
 that cannot be loaded fails alone, and the files importing it are skipped.
 Theorem nodes contain name, named params, an optional requires helper, an ensures helper,
-and a proof object. Helpers are ordinary translated computations called with the theorem's
+and a proof object, with an optional file where its source was written, which defaults to
+the module's. Helpers are ordinary translated computations called with the theorem's
 parameters. Each helper carries its level, which selects how it is stated to return true.
 Helpers returning `Except` are stated directly as `= .ok true`. Other helpers are stated
 through `Lynx.sequential`, except concurrent ones, which are stated through
@@ -1417,8 +1418,12 @@ private partial def locateProof (map proofMap : FileMap) (start : Position)
   return stx.setInfo info
 
 private def leanProof (map : FileMap) (parent : Span) (name : Name) (j : Json) : DecodeM (TSyntax `term × Span) := do
-  fields j ["source", "indentation", "span"]
+  fields j ["source", "file", "indentation", "span"]
+  -- Proofs given apart from their module name the file they were written in.
   let info ← span map j parent
+  let info ← match field j "file" with
+    | .ok _ => pure { info with fileName := some (← str j "file") }
+    | .error _ => pure info
   let indentation ← (← field j "indentation").getNat?
   let input := "by\n" ++ (← str j "source")
   let ctx := Parser.mkInputContext input "<proof>" (normalizeLineEndings := false)
@@ -1437,7 +1442,7 @@ private def leanProof (map : FileMap) (parent : Span) (name : Name) (j : Json) :
       | .unknown => Location.unknown
       | .line _ => .line p.line
       | .column _ => .column p
-    modify fun s => { s with diagnostics := s.diagnostics.push ⟨name, toString error, location, none⟩ }
+    modify fun s => { s with diagnostics := s.diagnostics.push ⟨name, toString error, location, info.fileName⟩ }
   if !parsed.allErrors.isEmpty then return (⟨.missing⟩, info)
   return (⟨← locateProof map ctx.fileMap start indentation info parsed.stxStack.back⟩, info)
 

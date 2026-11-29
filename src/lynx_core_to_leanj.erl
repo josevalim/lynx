@@ -21,7 +21,7 @@
 %% of recursive definitions can be given termination measures. dispatch holds
 %% the protocol an implementation calls, whose dispatch it copies, see
 %% local_dispatch/3.
--record(state, {module, name, defs, translated, laws = #{}, funs = #{}, dispatch = none,
+-record(state, {module, name, defs, translated, funs = #{}, dispatch = none,
                 local_calls = #{}, purity = pure, dispatches = false, remote, next_var = 0,
                 anonymous = 0, local_roots = #{},
                 labels = #{},
@@ -36,11 +36,11 @@ module_name(Module) ->
     end.
 
 -spec to_definitions(cerl:c_module()) ->
-    #{{atom(), arity()} => {function, cerl:c_fun()} | {law, map()}} |
+    #{{atom(), arity()} => {function, cerl:c_fun()}} |
     {error, list(), binary()}.
 to_definitions(#c_module{name = #c_literal{val = Module}, defs = Defs, attrs = Attrs}) ->
     try
-        Definitions = definitions(Defs ++ Attrs, #{}),
+        Definitions = definitions(Defs, #{}),
         case [Key || {#c_literal{val = '__protocol__'} = Key, _} <- Attrs] of
             [] -> Definitions;
             _ -> protocol_definitions(Module, Definitions)
@@ -51,64 +51,8 @@ to_definitions(#c_module{name = #c_literal{val = Module}, defs = Defs, attrs = A
 
 definitions([{#c_var{name = Name}, #c_fun{} = Fun} | Rest], Definitions) ->
     definitions(Rest, Definitions#{Name => {function, Fun}});
-definitions([{#c_literal{val = law}, #c_literal{val = [#{proof := _}]} = LawNode} | Rest], Definitions) ->
-    {Name, Law} = law(LawNode, embedded_proof(LawNode)),
-    definitions(Rest, Definitions#{Name => {law, Law}});
-definitions([{#c_literal{val = law}, LawNode},
-             {#c_literal{val = proof}, ProofNode} | Rest], Definitions) ->
-    {Name, Law} = law(LawNode, attribute_proof(ProofNode)),
-    definitions(Rest, Definitions#{Name => {law, Law}});
-definitions([{#c_literal{val = law}, Core} | _], _) ->
-    core_error(Core, ~"proof must immediately follow law");
-definitions([{#c_literal{val = proof}, Core} | _], _) ->
-    core_error(Core, ~"proof without preceding law");
 definitions([_ | Rest], Definitions) -> definitions(Rest, Definitions);
 definitions([], Definitions) -> Definitions.
-
-law(#c_literal{val = [#{name := {Name, Params}, ensures := Ensures} = Law]} = Core, Proof)
-        when is_atom(Name), is_list(Params), is_atom(Ensures) ->
-    case lists:all(fun erlang:is_atom/1, Params) of
-        true -> ok;
-        false -> core_error(Core, ~"law parameters must be atoms")
-    end,
-    case length(lists:usort(Params)) =:= length(Params) of
-        true -> ok;
-        false -> core_error(Core, ~"law parameters must be unique")
-    end,
-    Arity = length(Params),
-    case maps:find(requires, Law) of
-        error -> ok;
-        {ok, Requires} when is_atom(Requires) -> ok;
-        _ -> core_error(Core, ~"law requires must be a function name")
-    end,
-    Anno = case maps:find(span, Law) of
-        error -> cerl:get_ann(Core);
-        {ok, Span} ->
-            case span([Span]) of
-                [] -> core_error(Core, ~"law span must be a line or {line, column}");
-                _ -> [Span | cerl:get_ann(Core)]
-            end
-    end,
-    {{Name, Arity}, Law#{anno => Anno, proof => Proof}};
-law(Core, _) -> core_error(Core, ~"law must contain name {atom, parameters} and ensures function name").
-
-embedded_proof(#c_literal{val = [#{proof := #{source := Proof, indentation := Indentation, span := Span}}]} = Core)
-        when is_binary(Proof), is_integer(Indentation), Indentation >= 0 ->
-    case span([Span]) of
-        [] -> core_error(Core, ~"embedded proof span must be a line or {line, column}");
-        ProofSpan -> #{~"source" => Proof, ~"indentation" => Indentation, ~"span" => ProofSpan}
-    end;
-embedded_proof(Core) ->
-    core_error(Core, ~"embedded proof requires a binary, nonnegative indentation and span").
-
-attribute_proof(#c_literal{val = [Proof]} = Core) when is_binary(Proof) ->
-    %% Erlang multiline strings begin on the line after the proof attribute.
-    ProofSpan = case span(cerl:get_ann(Core)) of
-        [Line | _] -> [Line + 1];
-        [] -> []
-    end,
-    #{~"source" => Proof, ~"indentation" => 0, ~"span" => ProofSpan};
-attribute_proof(Core) -> core_error(Core, ~"proof must be a binary").
 
 %% Consolidated protocols dispatch through tuples of function values, which
 %% proofs could only follow through the program's function table. Instead,
@@ -347,8 +291,7 @@ purity_rank(apply) -> 1;
 purity_rank(sequential) -> 2;
 purity_rank(concurrent) -> 3.
 
-%% Translate the requested functions and laws, plus their reachable local callees.
-%% Laws are returned separately from definitions, keyed by name.
+%% Translate the requested functions, plus their reachable local callees.
 %% The supplied maps contain this module's definitions, its literal pool, and the
 %% program-wide function registry.
 %% Suffixed functions have user termination suffixes, which refer to Core's parameter names.
@@ -359,12 +302,12 @@ purity_rank(concurrent) -> 3.
 %% Unsupported constructs return their annotations and pretty-printed Core as a UTF-8 binary.
 %% Dispatch is `none`, or the protocol the module implements and calls, its
 %% definitions, and those of its functions that are cut off.
--spec translate(module(), #{{atom(), arity()} => {function | cutoff, cerl:c_fun()} | {law, map()}}, [{atom(), arity()}], map(),
+-spec translate(module(), #{{atom(), arity()} => {function | cutoff, cerl:c_fun()}}, [{atom(), arity()}], map(),
                 #{term() => binary()}, map(), [{atom(), arity()}], [mfa()],
                 {term(), fun((term(), module(), atom(), arity(), list(), map()) ->
                     {{purity(), boolean()}, map(), term()} | local)},
                 none | {module(), map(), [{atom(), arity()}]}) ->
-    {ok, map(), map(), map(), map(), term()} | {error, list(), binary()}.
+    {ok, map(), map(), map(), term()} | {error, list(), binary()}.
 translate(Module, Definitions, Names, Translated, Literals, Funs, Suffixed, Dynamic, Remote, Dispatch) ->
     try
         State = #state{
@@ -382,32 +325,19 @@ translate(Module, Definitions, Names, Translated, Literals, Funs, Suffixed, Dyna
         #state{
           translated = NewTranslated,
           literals = NewLiterals,
-          laws = Laws,
           funs = NewFuns,
           remote = {NewContext, _Callback}
         } = lists:foldl(fun translate_def/2, State, Names),
 
-        {ok, NewTranslated, NewLiterals, Laws, NewFuns, NewContext}
+        {ok, NewTranslated, NewLiterals, NewFuns, NewContext}
     catch
         throw:{error, Core, Reason} -> {error, cerl:get_ann(Core), Reason}
     end.
 
-translate_def(Name, #state{translated = Translated, laws = Laws} = State) ->
-    case maps:is_key(Name, Translated) orelse maps:is_key(Name, Laws) of
+translate_def(Name, #state{translated = Translated} = State) ->
+    case maps:is_key(Name, Translated) of
         true -> State;
         false -> translate_def(Name, definition(Name, State), State)
-    end.
-
-%% A law replaces the function with its name and arity, which Lynx.Case defines
-%% to check the law at runtime, so translated code cannot reach that function.
-callee(Core, {Function, Arity} = Name, #state{defs = Definitions} = State) ->
-    case Definitions of
-        #{Name := {law, _}} ->
-            core_error(Core, iolist_to_binary(io_lib:format(
-                "cannot call ~ts/~B, which is a law; rename the law or the function",
-                [atom_to_binary(Function, utf8), Arity])));
-        #{} ->
-            translate_def(Name, State)
     end.
 
 definition(Name, #state{defs = Definitions, dispatch = Dispatch}) ->
@@ -432,24 +362,7 @@ translate_def(Name, {function, #c_fun{anno = Anno, vars = Vars0, body = Body0}},
             end
     end;
 translate_def(Name, {cutoff, #c_fun{anno = Anno, vars = Vars}}, State) ->
-    translate_definition(Name, Anno, Vars, cutoff, State);
-translate_def(Name, {law, #{name := {_, Params}, anno := Anno, ensures := Ensures, proof := Proof} = Law}, State0) ->
-    {_, Arity} = Name,
-    {Requirement, State1} = case maps:find(requires, Law) of
-        error -> {#{}, State0};
-        {ok, Helper} -> {#{~"requires" => atom_to_binary(Helper, utf8)},
-                         callee(cerl:ann_c_atom(Anno, Helper), {Helper, Arity}, State0)}
-    end,
-    State2 = callee(cerl:ann_c_atom(Anno, Ensures), {Ensures, Arity}, State1),
-    Fields = case maps:find(reaches, Law) of
-        {ok, true} -> Requirement#{~"reaches" => true};
-        error -> Requirement
-    end,
-    Theorem = node(~"theorem", Anno, Fields#{
-        ~"name" => function_name(Name), ~"params" => [atom_to_binary(Param, utf8) || Param <- Params],
-        ~"ensures" => atom_to_binary(Ensures, utf8), ~"proof" => Proof
-    }),
-    State2#state{laws = (State2#state.laws)#{Name => Theorem}}.
+    translate_definition(Name, Anno, Vars, cutoff, State).
 
 %% Core names parameters _0, _1, ... and binds them again in every clause of the
 %% body's case, as in case <_0, _1> of <[H | T], Acc> -> ... When every clause binds
@@ -1187,7 +1100,7 @@ computation_apply(#c_apply{anno = Anno, op = #c_var{name = Name}, args = Args} =
         true -> unsupported(Core);
         false ->
             {TranslatedArgs, State1} = lists:mapfoldl(fun value/2, State0, Args),
-            State2 = callee(Core, Name, State1),
+            State2 = translate_def(Name, State1),
             Calls = case State2#state.name of
                 Name -> State2#state.local_calls;
                 _ -> (State2#state.local_calls)#{Name => true}
@@ -1852,14 +1765,14 @@ external_function_value(Module, Function, Arity, Anno, State0) ->
             function_node(Key, Entry, true, Anno, State2)
     end.
 
-named_function_value(#c_var{anno = Anno, name = {Function, Arity} = Name} = Core, State0) ->
+named_function_value(#c_var{anno = Anno, name = {Function, Arity} = Name}, State0) ->
     Key = {State0#state.module, Function, Arity},
     case maps:find(Key, State0#state.funs) of
         {ok, Entry} -> function_node(Key, Entry, false, Anno, State0);
         error ->
             Entry = #{module => State0#state.module, name => Name, arity => Arity, captures => []},
             State1 = State0#state{funs = (State0#state.funs)#{Key => Entry}},
-            State2 = callee(Core, Name, State1),
+            State2 = translate_def(Name, State1),
             function_node(Key, Entry, false, Anno, State2)
     end.
 

@@ -9,23 +9,7 @@ defmodule Lynx.Fixtures.Regenerate do
       source = "../test/fixtures/translations/#{Path.basename(fixture)}"
       {module, core} = core(fixture, source)
 
-      exports =
-        core
-        |> :cerl.module_exports()
-        |> Enum.map(&:cerl.var_name/1)
-        |> Kernel.--([{:module_info, 0}, {:module_info, 1}])
-
-      laws =
-        for {key, value} <- :cerl.module_attrs(core),
-            :cerl.atom_val(key) == :law,
-            %{name: {name, params}} <- :cerl.concrete(value),
-            do: {name, length(params)}
-
-      files =
-        Lynx.Translation.new()
-        |> Lynx.Translation.add({source, core})
-        |> Lynx.Translation.translate(module, exports ++ laws)
-        |> Lynx.Translation.assemble()
+      files = Lynx.Support.Fixtures.translate(source, module, core)
 
       write(
         Path.rootname(fixture) <> ".json",

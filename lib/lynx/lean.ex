@@ -2,8 +2,9 @@ defmodule Lynx.Lean do
   @moduledoc """
   Lean source with its original file, span, and indentation.
 
-  Import this module to use `~LEAN`. `Lynx.Laws` and `Lynx.Case` import it
-  automatically. The resulting value can be stored in variables or attributes.
+  Import this module to use `~LEAN`. `Lynx.Case` imports it
+  automatically. The resulting value can be stored in variables or attributes,
+  and given as the proof of a law to `Lynx.verify/3`.
   """
 
   @type t :: %__MODULE__{
