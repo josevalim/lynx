@@ -653,13 +653,13 @@ defmodule Lynx do
     * `:requires` (optional) — the name of the precondition function of
       `module`. Omit it for an unconditional law.
 
-    * `:config` and `:bound` (optional) — instead of calling the `:ensures` or
-      `:reaches` function directly, run servers and clients and pass it the
-      law's arguments followed by their pids, as `Lynx.Case.server_law/2`
-      does. `:config` is `%{servers: %{name => {module, arg}}, clients: %{role
-      => {module, arg}}}`, where arguments may contain the law's variables, and
-      `:bound` is `[moves: k, instances: n]`. The law proves the function
-      `name:root/n`, which Lynx adds to `module`.
+    * `:config` and `:bound` (optional) — set these fields for server laws,
+      which checks runs betweens clients and servers.
+      `:config` is `%{servers: %{name => {module, arg}}, clients: %{role
+      => {module, arg}}}`, where arguments may contain the law's variables.
+      `:bound` is `[moves: k, instances: n]`, for `n` clients of each role
+      taking at most `k` steps each. See `Lynx.Case.server_law/2` for more
+      information.
 
     * `:proof` (required) — the Lean tactic proof, as a binary or as a
       `Lynx.Lean` value, usually built with `~LEAN`. Diagnostics point to the

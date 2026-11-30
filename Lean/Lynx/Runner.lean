@@ -1743,11 +1743,46 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
   | _ => throw s!"unsupported command kind '{kind}'"
   return withSpan info.info result
 
+/-- A server law runs its servers and client roles, then its ensures function:
+the run is a definition named after the law, `name:server`, which the
+theorem states in place of the ensures function. -/
+private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
+  let .ok server := field j "server" | return none
+  fields server ["servers", "roles", "moves", "instances", "module", "dispatches"]
+  let name ← str j "name"
+  let var (name : Json) : Json := Json.mkObj [("kind", "var"), ("name", name), ("span", Json.arr #[])]
+  let params := (← arr j "params").map var
+  -- Law variables are never named `config`, which binds the pids.
+  let config := var (toJson "config")
+  let ensuresPurity ← str j "ensures_purity"
+  let call := Json.mkObj [("kind", "remote_call"), ("module", ← field server "module"),
+    ("name", ← field j "ensures"), ("args", Json.arr (params.push config)),
+    ("purity", toJson ensuresPurity), ("span", Json.arr #[])]
+  let call := match field j "ensures_dispatches" with
+    | .ok dispatches => call.setObjVal! "dispatches" dispatches
+    | .error _ => call
+  let root := Json.mkObj [("kind", "servers_root"), ("servers", ← field server "servers"),
+    ("roles", ← field server "roles"), ("moves", ← field server "moves"),
+    ("instances", ← field server "instances"), ("span", Json.arr #[])]
+  let body := Json.mkObj [("kind", "bind"), ("vars", Json.arr #[config]), ("computation", root),
+    ("body", call), ("span", Json.arr #[])]
+  let definition := Json.mkObj [("kind", "def"), ("name", toJson s!"{name}:server"),
+    ("params", Json.arr params), ("body", body), ("purity", "concurrent"), ("span", Json.arr #[])]
+  let definition := match field server "dispatches" with
+    | .ok dispatches => definition.setObjVal! "dispatches" dispatches
+    | .error _ => definition
+  let statement := ((j.setObjVal! "ensures" (toJson s!"{name}:server")).setObjVal! "ensures_purity"
+    "concurrent")
+  let statement := match statement with
+    | .obj fields => Json.obj (fields.erase "server" |>.erase "ensures_dispatches")
+    | other => other
+  return some (definition, statement)
+
 /-- Table metadata also gives kernel-checked application equations for every
 entry, so proofs can simplify dynamic calls through the program's dispatcher
 without inspecting the table or duplicating callback implementations. Pure
 entries preserve the call depth; others run with one level less. -/
-private def commands (map : FileMap) (j : Json) : DecodeM (Array (TSyntax `command)) := do
+private def declarationCommands (map : FileMap) (j : Json) : DecodeM (Array (TSyntax `command)) := do
   let errors := (← get).diagnostics.size
   let declaration ← command map j
   if (← get).diagnostics.size != errors then return #[]
@@ -1836,6 +1871,14 @@ private def commands (map : FileMap) (j : Json) : DecodeM (Array (TSyntax `comma
     | _ =>
       result := result.push (lemma "call" effectfulCall body ``Lynx.Dispatcher.call_effectful)
   return result
+
+private def commands (map : FileMap) (j : Json) : DecodeM (Array (TSyntax `command)) := do
+  let some (definition, statement) ← serverLaw j | declarationCommands map j
+  -- The run is a definition of the laws file, which only its law calls.
+  let key := s!"{← str definition "name"}/{(← arr definition "params").size}"
+  modify fun s => { s with purities := s.purities.insert key "concurrent" }
+  let run ← declarationCommands map definition
+  return run ++ (← declarationCommands map statement)
 
 private def diagnostic (file moduleName severity message : String)
     (location : Location := .unknown) (declarationName : Option Name := none) : Json :=
