@@ -221,6 +221,36 @@ theorem erase_takes_turns :
         let _ ← receiveAny
         pure (.tuple #[erased, value]))) = true := by decide +kernel
 
+/-- A process that stages an update is scheduled out, which sends its parked
+monitor signal before the update is visible: a process that kills the monitored
+process once it sees the update cannot make the monitor find it dead. -/
+private def killsOnceSet : Result :=
+  persistent_term.«get/2» (Dispatcher.ofTable [] 1) (.atom "k") .nil |>.bind fun
+    | .nil => .ok .nil
+    | _ => «exit/2» (Dispatcher.ofTable [] 1) (.pid [1]) (.atom "kill")
+
+private def stagingTable : Term.FunTable := [
+  { module := "test", name := "waits", arity := 0, entry := .effectful fun _ _ _ => receiveAny },
+  { module := "test", name := "kills", arity := 0, entry := .effectful fun _ _ _ => killsOnceSet }]
+
+private def staging : Dispatcher := Dispatcher.ofTable stagingTable 1
+
+theorem staging_sends_parked_monitor :
+    Concurrent.check (fun outcome => match outcome with
+        | .ok (.tuple ⟨[.atom "DOWN", _, _, _, .atom "noproc"]⟩) => false
+        | _ => true) 64
+      (.start {} (do
+        let child ← «spawn/1» staging (.function false "test" "waits" 0 #[])
+        let _ ← «spawn/1» staging (.function false "test" "kills" 0 #[])
+        let _ ← «monitor/2» staging (.atom "process") child
+        let _ ← persistent_term.«put/2» staging (.atom "k") (.atom "v")
+        .receive .finite (fun _ message => some message) fun
+          | some message => .ok message
+          | none => do
+            let _ ← «exit/2» staging child (.atom "kill")
+            .ok (.atom "timeout"))) = true := by
+  decide +kernel
+
 end LynxTest.Modules.PersistentTerm
 
 run_cmd LynxTest.ProofAudit.checkModule `LynxTest.Modules.PersistentTerm

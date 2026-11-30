@@ -542,6 +542,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Concurrent.ProcessState.unlinks",
   "Lynx.Concurrent.ProcessState.weight",
   "Lynx.Concurrent.RaceFree",
+  "Lynx.Concurrent.Request.observesParked",
   "Lynx.Concurrent.Run",
   "Lynx.Concurrent.Signal",
   "Lynx.Concurrent.Signal.aliasMessage",
