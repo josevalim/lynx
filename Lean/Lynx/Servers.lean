@@ -120,28 +120,16 @@ def reachable (servers clients : Nat) (computation : Result) : Prop :=
     last.successors = [] ∧ settled servers clients last = true
 
 /-- Exploring every run of a law establishes that each ends settled, as
-`Lynx.concurrent_of_check` does for outcomes. Prove `checked` by evaluation
-for an unknown elapsed time, with a depth bounding the steps of each run. -/
+`Lynx.concurrent_of_check` does for outcomes. Prove `checked` by evaluation,
+with a depth bounding the steps of each run (`Concurrent.Checked`). -/
 theorem concurrent_of_check (computation : Result) (servers clients depth : Nat)
-    (checked : ∀ elapsed,
-      Concurrent.check (settled servers clients) depth (.start {} computation elapsed) = true) :
+    (checked : Concurrent.Checked (settled servers clients) depth computation) :
     concurrent servers clients computation :=
-  fun elapsed _ _ run stuck => Concurrent.check_sound (checked elapsed) run stuck
-
-/-- Exploring every run of a law for one elapsed time establishes that each
-ends settled when no run cancels a timer yet to fire, as
-`Lynx.concurrent_of_uncanceled_check` does for outcomes. `checked` is closed,
-so `lynx_native` can evaluate it. -/
-theorem concurrent_of_uncanceled_check (computation : Result) (servers clients depth : Nat)
-    (checked : Concurrent.check (fun last => settled servers clients last && last.uncanceled) depth
-      (.start {} computation fun _ _ => 0) = true) :
-    concurrent servers clients computation :=
-  fun _ _ _ run stuck => Concurrent.check_sound_uncanceled (accept := settled servers clients)
-    (fun config => by
+  fun _ _ _ run stuck => checked.sound (fun config => by
       cases config with
       | start => rfl
       | running state tasks finished exhausted => cases finished <;> cases exhausted <;> rfl)
-    checked run stuck
+    run stuck
 
 /-- A run that follows a schedule ends settled, as `Lynx.reachable_of_schedule`
 does for outcomes. Prove `found` with `lynx_witness`. -/

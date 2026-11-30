@@ -26,8 +26,8 @@ run_cmd do
   LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.check_sound
   LynxTest.ProofAudit.checkModule `Lynx.Concurrent.Elapsed
   LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.check_sound_uncanceled
-  LynxTest.ProofAudit.checkDeclaration ``Lynx.concurrent_of_uncanceled_check
-  LynxTest.ProofAudit.checkDeclaration ``Lynx.Servers.concurrent_of_uncanceled_check
+  LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Checked.sound
+  LynxTest.ProofAudit.checkDeclaration ``Lynx.concurrent_of_check
   LynxTest.ProofAudit.checkModule `Lynx.Servers
   LynxTest.ProofAudit.checkDeclaration ``Lynx.Servers.concurrent_of_check
   LynxTest.ProofAudit.checkDeclaration ``Lynx.Servers.reachable_of_schedule

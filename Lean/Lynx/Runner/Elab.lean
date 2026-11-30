@@ -129,6 +129,12 @@ namespace Lynx.Concurrent
 section Counterexample
 open Lean Meta Elab Tactic
 
+/-- Whether the goal is `Lynx.Concurrent.Checked accept depth computation`,
+which each evaluation tactic proves its own way. -/
+private meta def checkedGoal : TacticM Bool := do
+  let type ← instantiateMVars (← getMainTarget)
+  return type.isAppOf `Lynx.Concurrent.Checked
+
 /-- Fail with a run that `Lynx.Concurrent.check` rejects, when there is one,
 and otherwise leave the goal unchanged for a tactic such as `cbv` to prove. The
 goal must be `Lynx.Concurrent.check accept depth config = true` for a program
@@ -139,9 +145,9 @@ which finds a failing run much faster than the kernel evaluates `check`. It
 is only a diagnostic: the kernel never relies on it. -/
 syntax (name := counterexampleTactic) "lynx_counterexample" : tactic
 
-@[tactic counterexampleTactic] public meta def evalCounterexample : Tactic := fun _ => do
+private meta def searchCounterexample : TacticM Unit := do
   let goal ← instantiateMVars (← getMainTarget)
-  let expected := "lynx_counterexample expects a goal `Lynx.Concurrent.check accept depth config = true`"
+  let expected := "lynx_counterexample expects a goal `Lynx.Concurrent.check accept depth config = true` or `Lynx.Concurrent.Checked accept depth computation`"
   let some (_, check, _) := goal.eq? | throwError expected
   -- Laws hold from some call depth on, so the search runs at the smallest
   -- depth, taking every natural number in the check to be zero.
@@ -185,6 +191,16 @@ syntax (name := counterexampleTactic) "lynx_counterexample" : tactic
       if names.isEmpty then throwError message
       throwError "{message}\nwhere {", ".intercalate names.toList}"
 
+@[tactic counterexampleTactic] public meta def evalCounterexample : Tactic := fun _ => do
+  -- A `Checked` goal is searched as checked for every elapsed time, and left as it is.
+  if ← checkedGoal then
+    let saved ← saveState
+    try
+      evalTactic (← `(tactic| refine Lynx.Concurrent.Checked.everyElapsed fun _ => ?_))
+      (← getMainGoal).withContext searchCounterexample
+    finally saved.restore
+  else searchCounterexample
+
 end Counterexample
 
 section Kernel
@@ -212,7 +228,8 @@ private meta def closeByKernel (goal : MVarId) (tactic : String := "lynx_kernel"
     goal.assign (mkAppN (mkConst name (levelParams.map mkLevelParam)) arguments)
 
 /-- Prove a goal `lhs = true` by kernel evaluation, such as
-`Lynx.Concurrent.check accept depth config = true`. The goal's locals are
+`Lynx.Concurrent.check accept depth config = true`, or a goal
+`Lynx.Concurrent.Checked accept depth computation` for every elapsed time. The goal's locals are
 abstracted into an auxiliary theorem whose proof is `Eq.refl true`, so the
 kernel evaluates `lhs` with them free, as it can a law's call depth, or the
 time elapsed when timers are canceled, when evaluation does not need their
@@ -220,6 +237,9 @@ values. The elaborator does not evaluate it, and no axiom is added. -/
 syntax (name := kernelTactic) "lynx_kernel" : tactic
 
 @[tactic kernelTactic] public meta def evalKernel : Tactic := fun _ => do
+  -- Checking for every elapsed time leaves it unknown.
+  if ← checkedGoal then
+    evalTactic (← `(tactic| refine Lynx.Concurrent.Checked.everyElapsed fun _ => ?_))
   closeByKernel (← getMainGoal)
   replaceMainGoal []
 
@@ -227,14 +247,19 @@ syntax (name := kernelTactic) "lynx_kernel" : tactic
 `native_decide` does, typically two orders of magnitude faster than `lynx_kernel`.
 The proof trusts Lean's compiler instead of its kernel: it depends on an axiom
 `native_decide` adds stating `lhs = true`, which a law only accepts when it
-allows native evaluation. The compiled code includes every `implemented_by` and
+trusts native evaluation (`trust: :native`). The compiled code includes every `implemented_by` and
 `extern` replacement the evaluation reaches, which the proof then trusts too.
-The goal must not depend on any variable, such as a law's input or the time
-elapsed before timers are canceled; `Lynx.concurrent_of_uncanceled_check`
-states checks this way. -/
+The goal must not depend on any variable, such as a law's input. A goal
+`Lynx.Concurrent.Checked accept depth computation`, as `Lynx.concurrent_of_check`
+takes, is proven for one elapsed time (`Checked.uncanceled`), which fails when a
+run cancels a timer yet to fire. -/
 syntax (name := nativeTactic) "lynx_native" : tactic
 
 @[tactic nativeTactic] public meta def evalNative : Tactic := fun _ => do
+  -- Compiled code checks for one elapsed time, rejecting runs that cancel a
+  -- timer yet to fire.
+  if ← checkedGoal then
+    evalTactic (← `(tactic| refine Lynx.Concurrent.Checked.uncanceled ?_))
   let goal ← getMainGoal
   goal.withContext do
     let type ← instantiateMVars (← goal.getType)

@@ -129,7 +129,7 @@ example (computation : Lynx.Result) (depth : Nat)
     (checked : ∀ elapsed,
       Lynx.Concurrent.check (Lynx.Outcome.isTrue ·.outcome) depth (.start {} computation elapsed) = true) :
     Lynx.concurrent computation (.ok Lynx.Term.true) :=
-  Lynx.concurrent_of_check computation _ depth checked fun _ => Lynx.Outcome.eq_of_isTrue
+  Lynx.concurrent_of_check computation _ depth (.everyElapsed checked) fun _ => Lynx.Outcome.eq_of_isTrue
 
 -- No run goes on forever.
 example : WellFounded fun next first : Lynx.Concurrent.Config Lynx.Term =>
@@ -408,6 +408,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Concurrent.Answer.shape",
   "Lynx.Concurrent.Answer.suspended",
   "Lynx.Concurrent.Answer.wait",
+  "Lynx.Concurrent.Checked",
   "Lynx.Concurrent.Config",
   "Lynx.Concurrent.Config.TimerCanceled",
   "Lynx.Concurrent.Config.advance",

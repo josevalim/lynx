@@ -19,7 +19,7 @@ defmodule Lynx.ServersTest do
       refine ⟨8, ?_⟩
       exact Lynx.Servers.concurrent_of_check
         (Lynx.apply «lockers_finish:server/0» [] 8) 1 2 256
-        (fun _ => by lynx_kernel)
+        (by lynx_kernel)
       """
     )
 
@@ -27,10 +27,10 @@ defmodule Lynx.ServersTest do
       config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {Locker, nil}}},
       bound: [moves: 1, instances: 2],
       expects: length(config.clients.lockers) == 2,
-      native: true,
+      trust: :native,
       proof: ~LEAN"""
       refine ⟨8, ?_⟩
-      exact Lynx.Servers.concurrent_of_uncanceled_check
+      exact Lynx.Servers.concurrent_of_check
         (Lynx.apply «lockers_finish_natively:server/0» [] 8) 1 2 256 (by lynx_native)
       """
     )
