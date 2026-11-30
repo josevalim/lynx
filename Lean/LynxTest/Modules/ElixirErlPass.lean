@@ -9,10 +9,7 @@ namespace LynxTest.Modules.ElixirErlPass
 open Lynx Erlang.elixir_erl_pass
 
 private def access (value : Term) : Except Exception Term :=
-  «no_parens_remote/2» (Dispatcher.ofTable [] 1) value (.atom "field")
-
-private def zero : Term.FunTable := [
-  { module := "Elixir.Config", name := "field", arity := 0, entry := .pure fun _ _ => .ok (.integer 0) }]
+  «no_parens_remote/2» value (.atom "field")
 
 /-- `nil`, booleans, and other values that are not atoms or maps are not maps. -/
 theorem not_maps :
@@ -29,14 +26,8 @@ theorem missing_key :
     access (.map [(.atom "other", .nil)]) = .ok (.tuple #[.atom "error",
       .tuple #[.atom "badkey", .atom "field", .map [(.atom "other", .nil)]]]) := rfl
 
-/-- Other atoms call the module's function of no arguments, which returns only
-when the program can reach it. -/
-theorem atom_calls :
-    «no_parens_remote/2» (Dispatcher.ofTable zero 1) (.atom "Elixir.Config") (.atom "field") =
-      (.ok (.tuple #[.atom "ok", .integer 0]) : Except Exception Term) ∧
-    access (.atom "Elixir.Config") = .error .exhausted := by
-  repeat' apply And.intro
-  all_goals rfl
+/-- Other atoms make a deprecated call, which does not return. -/
+theorem atom_calls : access (.atom "Elixir.Config") = .error .exhausted := rfl
 
 theorem parens_field_value : «parens_map_field/2» (.atom "field") (.integer 1) = .ok (.integer 1) := rfl
 
