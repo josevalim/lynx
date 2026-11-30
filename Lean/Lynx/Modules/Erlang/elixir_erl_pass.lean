@@ -12,15 +12,12 @@ namespace Erlang.elixir_erl_pass
 
 open Lynx
 
-/-- `value.field` when `value` is not a map with the key: values that are not
-atoms return the error to raise, `{badmap, Value}` or, for a map, `{badkey,
-Key, Map}`. Other atoms call `Module.field()`, a deprecated call, which is not
-modeled and does not return, so that field access stays pure. -/
+/-- `value.field` when `value` is not a map with the key: the error to raise,
+`{badkey, Key, Map}` for a map, and `{badmap, Value}` otherwise. Atoms are not
+maps either, as future Elixir versions treat them, rather than calling the
+deprecated `Module.field()`. -/
 @[expose] def «no_parens_remote/2» (value key : Term) : Except Exception Term :=
   match value with
-  | .atom "nil" | .atom "false" | .atom "true" =>
-    .ok (.tuple #[.atom "error", .tuple #[.atom "badmap", value]])
-  | .atom _ => .error .exhausted
   | .map _ => .ok (.tuple #[.atom "error", .tuple #[.atom "badkey", key, value]])
   | _ => .ok (.tuple #[.atom "error", .tuple #[.atom "badmap", value]])
 

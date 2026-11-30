@@ -26,8 +26,10 @@ theorem missing_key :
     access (.map [(.atom "other", .nil)]) = .ok (.tuple #[.atom "error",
       .tuple #[.atom "badkey", .atom "field", .map [(.atom "other", .nil)]]]) := rfl
 
-/-- Other atoms make a deprecated call, which does not return. -/
-theorem atom_calls : access (.atom "Elixir.Config") = .error .exhausted := rfl
+/-- Other atoms are not maps either. -/
+theorem atom_not_map :
+    access (.atom "Elixir.Config") =
+      .ok (.tuple #[.atom "error", .tuple #[.atom "badmap", .atom "Elixir.Config"]]) := rfl
 
 theorem parens_field_value : «parens_map_field/2» (.atom "field") (.integer 1) = .ok (.integer 1) := rfl
 
