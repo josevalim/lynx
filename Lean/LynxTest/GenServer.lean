@@ -66,19 +66,19 @@ private def pair (first second : Term) : Term := .tuple #[first, second]
 /-- A started server replies `{ok, Pid}`, and the starter's mailbox is left
 as it was. A server left running keeps the run from ending. -/
 theorem ok_starts :
-    Concurrent.check (only (.ok (pair (ok (.pid [1])) (.atom "timeout")))) 64 (.start {} (do
+    Concurrent.check (only (.ok (pair (ok (.pid [1])) (.atom "timeout"))) ·.outcome) 64 (.start {} (do
       let started ← launch fun _ => pure (ok .nil)
       let left ← poll
       let _ ← shutdown started
       pure (pair started left))) = true := by decide +kernel
 
 theorem ok_keeps_running :
-    Concurrent.check (only .deadlock) 64 (.start {} (do
+    Concurrent.check (only .deadlock ·.outcome) 64 (.start {} (do
       launch fun _ => pure (ok .nil))) = true := by decide +kernel
 
 /-- A valid action starts the server, too. -/
 theorem ok_hibernate_starts :
-    Concurrent.check (only (.ok (ok (.pid [1])))) 64 (.start {} (do
+    Concurrent.check (only (.ok (ok (.pid [1]))) ·.outcome) 64 (.start {} (do
       let started ← launch fun _ => pure (.tuple #[.atom "ok", .nil, .atom "hibernate"])
       let _ ← shutdown started
       pure started)) = true := by
@@ -87,7 +87,7 @@ theorem ok_hibernate_starts :
 /-- Timeout actions with options start the server unless they start a timer,
 and invalid times or options end it with `bad_return_value`. -/
 theorem timeout_options_start :
-    Concurrent.check (only (.ok (pair (ok (.pid [1])) (ok (.pid [2]))))) 64 (.start {} (do
+    Concurrent.check (only (.ok (pair (ok (.pid [1])) (ok (.pid [2])))) ·.outcome) 64 (.start {} (do
       let first ← launch fun _ =>
         pure (.tuple #[.atom "ok", .nil, .tuple #[.atom "timeout", .atom "infinity", .nil, .nil]])
       let _ ← shutdown first
@@ -103,7 +103,7 @@ theorem timeout_options_trapping_are_checked :
           (.tuple #[.atom "ok", .nil, .tuple #[.atom "timeout", .atom "bad", .nil, .nil]])))
         (error (pair (.atom "bad_return_value")
           (.tuple #[.atom "ok", .nil, .tuple #[.atom "timeout", .integer 10, .nil,
-            .cons (.atom "bad") .nil]])))))) 64
+            .cons (.atom "bad") .nil]]))))) ·.outcome) 64
       (.start {} (do
         let _ ← trap
         let first ← launch fun _ =>
@@ -115,7 +115,7 @@ theorem timeout_options_trapping_are_checked :
 
 /-- A throw from `init/1` is its return value. -/
 theorem throw_is_returned :
-    Concurrent.check (only (.ok (ok (.pid [1])))) 64 (.start {} (do
+    Concurrent.check (only (.ok (ok (.pid [1]))) ·.outcome) 64 (.start {} (do
       let started ← launch fun _ => .error (.throw (ok .nil))
       let _ ← shutdown started
       pure started)) = true := by decide +kernel
@@ -124,20 +124,20 @@ theorem throw_is_returned :
 spares the starter, and leave no `EXIT` or `DOWN` message, even when the
 starter traps exits. -/
 theorem ignore_is_returned :
-    Concurrent.check (only (.ok (pair (.atom "ignore") (.atom "timeout")))) 64 (.start {} (do
+    Concurrent.check (only (.ok (pair (.atom "ignore") (.atom "timeout"))) ·.outcome) 64 (.start {} (do
       let started ← launch fun _ => pure (.atom "ignore")
       let left ← poll
       pure (pair started left))) = true := by decide +kernel
 
 theorem ignore_trapping_leaves_no_message :
-    Concurrent.check (only (.ok (pair (.atom "ignore") (.atom "timeout")))) 64 (.start {} (do
+    Concurrent.check (only (.ok (pair (.atom "ignore") (.atom "timeout"))) ·.outcome) 64 (.start {} (do
       let _ ← trap
       let started ← launch fun _ => pure (.atom "ignore")
       let left ← poll
       pure (pair started left))) = true := by decide +kernel
 
 theorem error_trapping_is_returned :
-    Concurrent.check (only (.ok (pair (error (.atom "no")) (.atom "timeout")))) 64 (.start {} (do
+    Concurrent.check (only (.ok (pair (error (.atom "no")) (.atom "timeout"))) ·.outcome) 64 (.start {} (do
       let _ ← trap
       let started ← launch fun _ => pure (error (.atom "no"))
       let left ← poll
@@ -146,13 +146,13 @@ theorem error_trapping_is_returned :
 /-- `{stop, Reason}` ends the server with that reason, and the link takes the
 starter down with it. -/
 theorem stop_kills_starter :
-    Concurrent.check (only (.error (.exit (.atom "no")))) 64 (.start {} (do
+    Concurrent.check (only (.error (.exit (.atom "no"))) ·.outcome) 64 (.start {} (do
       launch fun _ => pure (.tuple #[.atom "stop", .atom "no"]))) = true := by decide +kernel
 
 /-- A starter trapping exits gets `{error, Reason}`, and its `EXIT` and `DOWN`
 messages are consumed. -/
 theorem stop_trapping_is_returned :
-    Concurrent.check (only (.ok (pair (error (.atom "no")) (.atom "timeout")))) 64 (.start {} (do
+    Concurrent.check (only (.ok (pair (error (.atom "no")) (.atom "timeout"))) ·.outcome) 64 (.start {} (do
       let _ ← trap
       let started ← launch fun _ => pure (.tuple #[.atom "stop", .atom "no"])
       let left ← poll
@@ -160,7 +160,7 @@ theorem stop_trapping_is_returned :
 
 /-- An error raised by `init/1` ends the server as an uncaught one would. -/
 theorem raise_trapping_is_returned :
-    Concurrent.check (only (.ok (pair (error (pair (.atom "boom") .nil)) (.atom "timeout")))) 64
+    Concurrent.check (only (.ok (pair (error (pair (.atom "boom") .nil)) (.atom "timeout"))) ·.outcome) 64
       (.start {} (do
         let _ ← trap
         let started ← launch fun _ => .error (.error (.atom "boom"))
@@ -169,7 +169,7 @@ theorem raise_trapping_is_returned :
 
 /-- A module without `init/1` fails to start with `undef`. -/
 theorem undefined_init_trapping_is_returned :
-    Concurrent.check (only (.ok (pair (error (pair (.atom "undef") .nil)) (.atom "timeout")))) 64
+    Concurrent.check (only (.ok (pair (error (pair (.atom "undef") .nil)) (.atom "timeout"))) ·.outcome) 64
       (.start {} (do
         let _ ← trap
         let started ← GenServer.start dispatcher module {} .nil
@@ -179,14 +179,14 @@ theorem undefined_init_trapping_is_returned :
 /-- Other returns end the server with `bad_return_value`, as do invalid
 actions. -/
 theorem bad_return_trapping_is_returned :
-    Concurrent.check (only (.ok (error (pair (.atom "bad_return_value") (.atom "nope"))))) 64
+    Concurrent.check (only (.ok (error (pair (.atom "bad_return_value") (.atom "nope")))) ·.outcome) 64
       (.start {} (do
         let _ ← trap
         launch fun _ => pure (.atom "nope"))) = true := by decide +kernel
 
 theorem bad_action_trapping_is_returned :
     Concurrent.check (only (.ok (error (pair (.atom "bad_return_value")
-        (.tuple #[.atom "ok", .nil, .integer (-1)]))))) 64
+        (.tuple #[.atom "ok", .nil, .integer (-1)])))) ·.outcome) 64
       (.start {} (do
         let _ ← trap
         launch fun _ => pure (.tuple #[.atom "ok", .nil, .integer (-1)]))) = true := by
@@ -197,7 +197,7 @@ in its process dictionary. -/
 theorem init_sees_process_dictionary :
     Concurrent.check (only (.ok (.cons (pair (.atom "$initial_call")
         (.tuple #[module, .atom "init", .integer 1])) (.cons (pair (.atom "$ancestors")
-        (.cons (.pid []) .nil)) .nil))))
+        (.cons (.pid []) .nil)) .nil))) ·.outcome)
       64 (.start {} (do
         let _ ← launch fun _ => do
           let dictionary ← «get/0» dispatcher
@@ -247,7 +247,7 @@ private def sendTo (started message : Term) : Result :=
 /-- Each message reaches `handle_info/2` with the state the previous one left. -/
 theorem info_updates_state :
     Concurrent.check (only (.ok (pair (pair (.atom "first") (.integer 0))
-        (pair (.atom "second") (.atom "first"))))) 64 (.start {} (do
+        (pair (.atom "second") (.atom "first")))) ·.outcome) 64 (.start {} (do
       let started ← serve
         { «init/1» := some keep
           «handle_info/2» := some (report fun message _ => noreply message) }
@@ -262,13 +262,13 @@ theorem info_updates_state :
 /-- A server that does not define `handle_info/2` keeps its state, and keeps
 running. -/
 theorem info_undefined_keeps_running :
-    Concurrent.check (only .deadlock) 64 (.start {} (do
+    Concurrent.check (only .deadlock ·.outcome) 64 (.start {} (do
       let started ← serve { «init/1» := some keep }
       sendTo started (.atom "hello"))) = true := by decide +kernel
 
 /-- A throw from `handle_info/2` is its return value. -/
 theorem info_throw_is_returned :
-    Concurrent.check (only (.ok (pair (.atom "second") (.atom "first")))) 64 (.start {} (do
+    Concurrent.check (only (.ok (pair (.atom "second") (.atom "first"))) ·.outcome) 64 (.start {} (do
       let started ← serve
         { «init/1» := some keep
           «handle_info/2» := some fun message state => do
@@ -285,7 +285,7 @@ theorem info_throw_is_returned :
 the server with the reason, which the link spares when it is `normal`. -/
 theorem info_stop_terminates :
     Concurrent.check (only (.ok (pair (pair (.atom "bye") .nil)
-        (.tuple #[.atom "terminate", .atom "normal", .atom "done"])))) 64 (.start {} (do
+        (.tuple #[.atom "terminate", .atom "normal", .atom "done"]))) ·.outcome) 64 (.start {} (do
       let started ← serve
         { «init/1» := some keep
           «handle_info/2» := some (report fun _ _ => stop (.atom "normal") (.atom "done"))
@@ -299,7 +299,7 @@ theorem info_stop_terminates :
 `terminate/2` ran. -/
 theorem info_stop_exits_linked :
     Concurrent.check (only (.ok (pair (.tuple #[.atom "terminate", .atom "boom", .nil])
-        (.tuple #[.atom "EXIT", .pid [1], .atom "boom"])))) 64 (.start {} (do
+        (.tuple #[.atom "EXIT", .pid [1], .atom "boom"]))) ·.outcome) 64 (.start {} (do
       let _ ← trap
       let started ← serve
         { «init/1» := some keep
@@ -314,7 +314,7 @@ theorem info_stop_exits_linked :
 trace, and ends the server as an uncaught error would. -/
 theorem info_raise_terminates :
     Concurrent.check (only (.ok (pair (.tuple #[.atom "terminate", pair (.atom "boom") .nil, .nil])
-        (.tuple #[.atom "EXIT", .pid [1], pair (.atom "boom") .nil])))) 64 (.start {} (do
+        (.tuple #[.atom "EXIT", .pid [1], pair (.atom "boom") .nil]))) ·.outcome) 64 (.start {} (do
       let _ ← trap
       let started ← serve
         { «init/1» := some keep
@@ -330,7 +330,7 @@ and the state before the message. -/
 theorem info_bad_return_terminates :
     Concurrent.check (only (.ok (pair (.tuple #[.atom "terminate",
           pair (.atom "bad_return_value") (.atom "nope"), .atom "kept"])
-        (.tuple #[.atom "EXIT", .pid [1], pair (.atom "bad_return_value") (.atom "nope")])))) 64
+        (.tuple #[.atom "EXIT", .pid [1], pair (.atom "bad_return_value") (.atom "nope")]))) ·.outcome) 64
       (.start {} (do
         let _ ← trap
         let started ← serve
@@ -345,7 +345,7 @@ theorem info_bad_return_terminates :
 /-- What `terminate/2` raises replaces the reason, and a throw from it is
 ignored. -/
 theorem terminate_raise_replaces_reason :
-    Concurrent.check (only (.ok (.tuple #[.atom "EXIT", .pid [1], .atom "other"]))) 64
+    Concurrent.check (only (.ok (.tuple #[.atom "EXIT", .pid [1], .atom "other"])) ·.outcome) 64
       (.start {} (do
         let _ ← trap
         let started ← serve
@@ -356,7 +356,7 @@ theorem terminate_raise_replaces_reason :
         receiveAny)) = true := by decide +kernel
 
 theorem terminate_throw_is_ignored :
-    Concurrent.check (only (.ok (.tuple #[.atom "EXIT", .pid [1], .atom "boom"]))) 64
+    Concurrent.check (only (.ok (.tuple #[.atom "EXIT", .pid [1], .atom "boom"])) ·.outcome) 64
       (.start {} (do
         let _ ← trap
         let started ← serve
@@ -369,7 +369,7 @@ theorem terminate_throw_is_ignored :
 /-- A timeout of `0` handles `timeout` at once when no message is queued, and
 `{timeout, 0, Message}` handles the message. -/
 theorem init_timeout_zero_handles_timeout :
-    Concurrent.check (only (.ok (pair (.atom "timeout") .nil))) 64 (.start {} (do
+    Concurrent.check (only (.ok (pair (.atom "timeout") .nil)) ·.outcome) 64 (.start {} (do
       let started ← serve
         { «init/1» := some (fun state => pure (.tuple #[.atom "ok", state, .integer 0]))
           «handle_info/2» := some (report fun _ state => noreply state) }
@@ -378,7 +378,7 @@ theorem init_timeout_zero_handles_timeout :
       pure handled)) = true := by decide +kernel
 
 theorem init_timeout_message_is_handled :
-    Concurrent.check (only (.ok (pair (.atom "ping") .nil))) 64 (.start {} (do
+    Concurrent.check (only (.ok (pair (.atom "ping") .nil)) ·.outcome) 64 (.start {} (do
       let started ← serve
         { «init/1» := some (fun state =>
               pure (.tuple #[.atom "ok", state, .tuple #[.atom "timeout", .integer 0, .atom "ping"]]))
@@ -400,7 +400,7 @@ private def parentOf : Term.FunTable := [
       .error (.exit (.atom "bye")) }]
 
 theorem parent_exit_terminates :
-    Concurrent.check (only (.ok (.tuple #[.atom "terminate", .atom "bye", .nil]))) 64
+    Concurrent.check (only (.ok (.tuple #[.atom "terminate", .atom "bye", .nil])) ·.outcome) 64
       (.start {} (do
         let _ ← trap
         let _ ← «spawn/1» (Dispatcher.ofTable parentOf 1) (.function false "test" "parent" 0 #[])
@@ -434,16 +434,16 @@ private def callExit (reason : Term) : Outcome Term := .error (.exit reason)
 
 /-- A call gets the reply of `handle_call/3`, with or without a timeout. -/
 theorem call_replies :
-    Concurrent.check (only (.ok (ok (pair (.atom "got") (.atom "hi"))))) 64 (.start {} (do
+    Concurrent.check (only (.ok (ok (pair (.atom "got") (.atom "hi")))) ·.outcome) 64 (.start {} (do
       let started ← serve answering
       let reply ← call started (.atom "hi") (.atom "infinity")
       let _ ← shutdown started
       pure reply)) = true := by decide +kernel
 
 theorem call_with_timeout_replies_or_times_out :
-    Concurrent.check (fun outcome =>
+    Concurrent.check ((fun outcome =>
       only (.ok (pair (ok (pair (.atom "got") (.atom "hi"))) (.atom "timeout"))) outcome ||
-      only (callExit (.atom "timeout")) outcome) 64
+      only (callExit (.atom "timeout")) outcome) ·.outcome) 64
       (.start {} (do
         let started ← serve answering
         let reply ← call started (.atom "hi") (.integer 100)
@@ -454,7 +454,7 @@ theorem call_with_timeout_replies_or_times_out :
 
 /-- A reply can come later, from another callback. -/
 theorem call_replies_later :
-    Concurrent.check (only (.ok (ok (.atom "late")))) 64 (.start {} (do
+    Concurrent.check (only (.ok (ok (.atom "late"))) ·.outcome) 64 (.start {} (do
       let started ← serve { answering with
         «handle_call/3» := some fun _ caller _ => do
           let _ ← «send/2» deep (.pid [1]) (.atom "reply")
@@ -466,7 +466,7 @@ theorem call_replies_later :
 /-- `{stop, Reason, Reply, State}` replies after `terminate/2` ran. -/
 theorem call_stop_replies_after_terminate :
     Concurrent.check (only (.ok (pair (ok (.atom "reply"))
-        (.tuple #[.atom "terminate", .atom "bye", .nil])))) 64 (.start {} (do
+        (.tuple #[.atom "terminate", .atom "bye", .nil]))) ·.outcome) 64 (.start {} (do
       let _ ← trap
       let started ← serve answering
       let reply ← call started (.atom "stop") (.atom "infinity")
@@ -477,21 +477,21 @@ theorem call_stop_replies_after_terminate :
 /-- Calling a server that ended exits with `noproc`, and calling oneself with
 `calling_self`. -/
 theorem call_dead_is_noproc :
-    Concurrent.check (only (callExit (.atom "noproc"))) 64
+    Concurrent.check (only (callExit (.atom "noproc")) ·.outcome) 64
       (.start {} (do
         let started ← serve answering
         let _ ← shutdown started
         call started (.atom "x") (.atom "infinity"))) = true := by decide +kernel
 
 theorem call_self_is_calling_self :
-    Concurrent.check (only (callExit (.atom "calling_self"))) 64
+    Concurrent.check (only (callExit (.atom "calling_self")) ·.outcome) 64
       (.start {} (GenServer.genCall deep (.pid []) (.atom "$gen_call") (.atom "x") (.integer 10))) =
       true := by decide +kernel
 
 /-- Registered names and distribution are not modeled, so calls to names do
 not return, while `{Pid, node()}` names `Pid`. -/
 private def exhausts (server : Term) : Bool :=
-  Concurrent.check (only (.error .exhausted)) 64
+  Concurrent.check (only (.error .exhausted) ·.outcome) 64
     (.start {} (GenServer.genCall deep server (.atom "$gen_call") (.atom "x") (.integer 10)))
 
 theorem call_names_are_exhausted :
@@ -501,7 +501,7 @@ theorem call_names_are_exhausted :
       .tuple #[.atom "nobody", .atom "other@host"]].all exhausts = true := by decide +kernel
 
 theorem call_pid_on_this_node :
-    Concurrent.check (only (callExit (.atom "calling_self"))) 64
+    Concurrent.check (only (callExit (.atom "calling_self")) ·.outcome) 64
       (.start {} (GenServer.genCall deep (.tuple #[.pid [], .atom "nonode@nohost"])
         (.atom "$gen_call") (.atom "x") (.integer 10))) = true := by decide +kernel
 
@@ -510,7 +510,7 @@ and so do servers that are not processes or names. Timeouts past 2^32 - 1
 pass the guard, and raise `timeout_value` once the request was sent. -/
 theorem call_invalid_arguments :
     Concurrent.check (only (.ok (GenServer.list [.atom "function_clause", .atom "function_clause",
-        .atom "timeout_value"]))) 64 (.start {} (do
+        .atom "timeout_value"])) ·.outcome) 64 (.start {} (do
       let first ← Result.tryWith
         (GenServer.genCall deep (.atom "nobody") (.atom "$gen_call") (.atom "x") (.integer (-1)))
         pure fun exception => pure exception.reason
@@ -534,7 +534,7 @@ theorem elixir_call_wraps_exits :
     Concurrent.check (only (.ok (GenServer.list [pair (.atom "got") (.atom "hi"),
         wrapped (.pid []) (.integer 10) (.atom "calling_self"),
         .atom "function_clause",
-        wrapped (.pid [1]) (.atom "infinity") (.atom "noproc")]))) 64 (.start {} (do
+        wrapped (.pid [1]) (.atom "infinity") (.atom "noproc")])) ·.outcome) 64 (.start {} (do
       let attempt (server timeout : Term) : Result :=
         Result.tryWith (Elixir.GenServer.«call/3» deep server (.atom "hi") timeout) pure
           fun exception => pure exception.reason
@@ -552,19 +552,19 @@ theorem elixir_call_wraps_exits :
 theorem elixir_call_names_are_exhausted :
     [.atom "nobody", .tuple #[.atom "global", .atom "nobody"],
         .tuple #[.atom "nobody", .atom "other@host"]].all (fun server =>
-      Concurrent.check (only (.error .exhausted)) 64
+      Concurrent.check (only (.error .exhausted) ·.outcome) 64
         (.start {} (Elixir.GenServer.«call/2» deep server (.atom "x")))) = true := by decide +kernel
 
 /-- Casts to names do not return. -/
 theorem cast_names_are_exhausted :
     [.atom "nobody", .tuple #[.atom "global", .atom "nobody"],
         .tuple #[.atom "nobody", .atom "other@host"]].all (fun server =>
-      Concurrent.check (only (.error .exhausted)) 64
+      Concurrent.check (only (.error .exhausted) ·.outcome) 64
         (.start {} (Erlang.gen_server.«cast/2» deep server (.atom "x")))) = true := by decide +kernel
 
 /-- A cast reaches `handle_cast/2`. -/
 theorem cast_is_handled :
-    Concurrent.check (only (.ok (pair (.atom "ok") (pair (.atom "cast") (.atom "c"))))) 64
+    Concurrent.check (only (.ok (pair (.atom "ok") (pair (.atom "cast") (.atom "c")))) ·.outcome) 64
       (.start {} (do
         let started ← serve answering
         let sent ← match started with
@@ -577,7 +577,7 @@ theorem cast_is_handled :
 /-- A server without `handle_call/3` or `handle_cast/2` ends with `undef` when
 one arrives. -/
 theorem call_undefined_is_undef :
-    Concurrent.check (only (.ok (pair (.atom "EXIT") (pair (.atom "undef") .nil)))) 64
+    Concurrent.check (only (.ok (pair (.atom "EXIT") (pair (.atom "undef") .nil))) ·.outcome) 64
       (.start {} (do
         let _ ← trap
         let started ← serve { «init/1» := some keep }
@@ -588,7 +588,7 @@ theorem call_undefined_is_undef :
         | other => pure other)) = true := by decide +kernel
 
 theorem cast_undefined_is_undef :
-    Concurrent.check (only (.ok (.tuple #[.atom "EXIT", .pid [1], pair (.atom "undef") .nil]))) 64
+    Concurrent.check (only (.ok (.tuple #[.atom "EXIT", .pid [1], pair (.atom "undef") .nil])) ·.outcome) 64
       (.start {} (do
         let _ ← trap
         let started ← serve { «init/1» := some keep }
@@ -600,7 +600,7 @@ theorem cast_undefined_is_undef :
 /-- A call whose caller is not `{To, Tag}` ends the server with
 `function_clause`, without calling `terminate/2`. -/
 theorem call_bad_caller_is_function_clause :
-    Concurrent.check (only (.ok (.tuple #[.atom "EXIT", .pid [1], pair (.atom "function_clause") .nil])))
+    Concurrent.check (only (.ok (.tuple #[.atom "EXIT", .pid [1], pair (.atom "function_clause") .nil])) ·.outcome)
       64 (.start {} (do
         let _ ← trap
         let started ← serve answering
@@ -615,7 +615,7 @@ private def continueWith (continuation state : Term) : Term :=
 /-- A continue from `init/1` runs `handle_continue/2` once the server started,
 before any message. -/
 theorem init_continue_runs :
-    Concurrent.check (only (.ok (pair (pair (.atom "go") .nil) (pair (.atom "hello") .nil)))) 64
+    Concurrent.check (only (.ok (pair (pair (.atom "go") .nil) (pair (.atom "hello") .nil))) ·.outcome) 64
       (.start {} (do
         let started ← serve
           { «init/1» := some fun state =>
@@ -633,7 +633,7 @@ state it returned. -/
 theorem info_continue_runs_before_next_message :
     Concurrent.check (only (.ok (.cons (pair (.atom "first") .nil)
         (.cons (pair (.atom "again") (.atom "first")) (.cons (pair (.atom "second") (.atom "again"))
-        .nil))))) 64
+        .nil)))) ·.outcome) 64
       (.start {} (do
         let started ← serve
           { «init/1» := some keep
@@ -653,7 +653,7 @@ theorem info_continue_runs_before_next_message :
 it continues, calling `terminate/2`. -/
 theorem continue_undefined_is_undef :
     Concurrent.check (only (.ok (pair (.tuple #[.atom "terminate", pair (.atom "undef") .nil, .nil])
-        (.tuple #[.atom "EXIT", .pid [1], pair (.atom "undef") .nil])))) 64
+        (.tuple #[.atom "EXIT", .pid [1], pair (.atom "undef") .nil]))) ·.outcome) 64
       (.start {} (do
         let _ ← trap
         let _ ← serve
@@ -667,7 +667,7 @@ theorem continue_undefined_is_undef :
 /-- `handle_continue/2` may stop the server. -/
 theorem continue_stop_terminates :
     Concurrent.check (only (.ok (pair (.tuple #[.atom "terminate", .atom "done", .atom "go"])
-        (.tuple #[.atom "EXIT", .pid [1], .atom "done"])))) 64
+        (.tuple #[.atom "EXIT", .pid [1], .atom "done"]))) ·.outcome) 64
       (.start {} (do
         let _ ← trap
         let _ ← serve
@@ -684,7 +684,7 @@ theorem continue_stop_terminates :
 even when the continue stops the server. -/
 theorem call_continue_replies_first :
     Concurrent.check (only (.ok (pair (ok (.atom "done"))
-        (.tuple #[.atom "terminate", .atom "bye", .atom "continued"])))) 64 (.start {} (do
+        (.tuple #[.atom "terminate", .atom "bye", .atom "continued"]))) ·.outcome) 64 (.start {} (do
       let started ← serve
         { «init/1» := some keep
           «handle_call/3» := some fun _ _ state =>
@@ -704,7 +704,7 @@ theorem call_continue_replies_first :
 theorem continue_bad_return_terminates :
     Concurrent.check (only (.ok (pair (.tuple #[.atom "terminate",
           pair (.atom "bad_return_value") (.atom "nope"), .atom "kept"])
-        (.tuple #[.atom "EXIT", .pid [1], pair (.atom "bad_return_value") (.atom "nope")])))) 64
+        (.tuple #[.atom "EXIT", .pid [1], pair (.atom "bad_return_value") (.atom "nope")]))) ·.outcome) 64
       (.start {} (do
         let _ ← trap
         let _ ← serve
@@ -730,7 +730,7 @@ private def stopArguments (server reason : Term) : Term :=
 server ended, and a `normal` reason leaves the caller and its mailbox alone. -/
 theorem stop_terminates :
     Concurrent.check (only (.ok (.tuple #[.atom "ok",
-        .tuple #[.atom "terminate", .atom "normal", .atom "kept"], .atom "timeout"]))) 64
+        .tuple #[.atom "terminate", .atom "normal", .atom "kept"], .atom "timeout"])) ·.outcome) 64
       (.start {} (do
         let started ← serve { «init/1» := some keep, «terminate/2» := some reportTerminate }
           (.atom "kept")
@@ -742,7 +742,7 @@ theorem stop_terminates :
 /-- Other reasons reach the caller through the link, as an `EXIT` message
 when it traps exits. -/
 theorem stop_reason_exits_linked :
-    Concurrent.check (only (.ok (pair (.atom "ok") (.tuple #[.atom "EXIT", .pid [1], .atom "bye"]))))
+    Concurrent.check (only (.ok (pair (.atom "ok") (.tuple #[.atom "EXIT", .pid [1], .atom "bye"]))) ·.outcome)
       64 (.start {} (do
         let _ ← trap
         let started ← serve { «init/1» := some keep }
@@ -751,7 +751,7 @@ theorem stop_reason_exits_linked :
         pure (pair stopped exited))) = true := by decide +kernel
 
 theorem stop_reason_kills_linked :
-    Concurrent.check (only (.error (.exit (.atom "bye")))) 64 (.start {} (do
+    Concurrent.check (only (.error (.exit (.atom "bye"))) ·.outcome) 64 (.start {} (do
       let started ← serve { «init/1» := some keep }
       Elixir.GenServer.«stop/2» deep (serverOf started) (.atom "bye"))) = true := by
   decide +kernel
@@ -760,7 +760,7 @@ theorem stop_reason_kills_linked :
 the stop exit with it. -/
 theorem stop_other_reason_exits :
     Concurrent.check (only (.error (.exit (pair (.atom "other") (stopArguments (.pid [1])
-        (.atom "normal")))))) 64
+        (.atom "normal"))))) ·.outcome) 64
       (.start {} (do
         let _ ← trap
         let started ← serve
@@ -771,7 +771,7 @@ theorem stop_other_reason_exits :
 stopping oneself raises `calling_self`. -/
 theorem stop_dead_is_noproc :
     Concurrent.check (only (.ok (pair (.tuple #[.atom "EXIT", .atom "noproc"])
-        (.tuple #[.atom "EXIT", pair (.atom "noproc") (stopArguments (.pid [1]) (.atom "normal"))]))))
+        (.tuple #[.atom "EXIT", pair (.atom "noproc") (stopArguments (.pid [1]) (.atom "normal"))]))) ·.outcome)
       64 (.start {} (do
         let _ ← trap
         let started ← serve { «init/1» := some keep }
@@ -787,7 +787,7 @@ theorem stop_self_is_calling_self :
     Concurrent.check (only (.ok (pair
         (.tuple #[.atom "EXIT", pair (.atom "calling_self") (.tuple #[.atom "sys", .atom "terminate",
           GenServer.list [root, .atom "normal", .atom "infinity"]])])
-        (.tuple #[.atom "EXIT", pair (.atom "calling_self") (stopArguments root (.atom "normal"))]))))
+        (.tuple #[.atom "EXIT", pair (.atom "calling_self") (stopArguments root (.atom "normal"))]))) ·.outcome)
       64 (.start {} (do
         let erlang ← Result.tryWith (Erlang.gen_server.«stop/1» deep root) pure
           (fun exception => pure (GenServer.caught exception))
@@ -812,7 +812,7 @@ private def fakeServer : Term.FunTable := [
 theorem stop_other_reply_is_try_clause :
     Concurrent.check (only (.ok (pair
         (.tuple #[.atom "EXIT", pair (pair (.atom "try_clause") (.atom "notok")) .nil])
-        (.tuple #[.atom "DOWN", .reference [1], .atom "process", .pid [1], .atom "normal"])))) 64
+        (.tuple #[.atom "DOWN", .reference [1], .atom "process", .pid [1], .atom "normal"]))) ·.outcome) 64
       (.start {} (do
         let fake ← «spawn/1» (Dispatcher.ofTable fakeServer 1) (.function false "test" "fake" 0 #[])
         let stopped ← Result.tryWith (Elixir.GenServer.«stop/1» deep fake) pure
@@ -825,7 +825,7 @@ monitored the server. -/
 theorem stop_invalid_timeout_is_function_clause :
     Concurrent.check (only (.ok (pair
         (.tuple #[.atom "EXIT", pair (.atom "function_clause") .nil])
-        (.tuple #[.atom "DOWN", .reference [3], .atom "process", .pid [1], .atom "killed"])))) 64
+        (.tuple #[.atom "DOWN", .reference [3], .atom "process", .pid [1], .atom "killed"]))) ·.outcome) 64
       (.start {} (do
         let started ← serve { «init/1» := some keep }
         let stopped ← Result.tryWith

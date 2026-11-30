@@ -180,12 +180,25 @@ private def showOutcome : Outcome Term → String
   | .error exception => showException exception
   | .deadlock => "deadlocks"
 
-/-- Describe the first run that `check` rejects, if any, with one line per
-observable step. -/
-def report (accept : Outcome Term → Bool) (depth : Nat) (config : Config Term) : Option String :=
+/-- Describe how a configuration without steps ends: the outcome once every
+process ended, and otherwise the root's result, if it ended, and the processes
+left. -/
+private def showFinal (config : Config Term) : String :=
+  match config, config.outcome with
+  | .running _ tasks finished false, .deadlock =>
+      let left := ", ".intercalate (tasks.map fun (processId, _) => showPid processId)
+      match finished with
+      | some (.ok value) => s!"returns {showTerm value} but leaves {left} blocked"
+      | some (.error exception) => s!"{showException exception} but leaves {left} blocked"
+      | none => s!"leaves {left} blocked"
+  | _, outcome => showOutcome outcome
+
+/-- Describe the first run that `check` rejects, if any, with one line
+per observable step. -/
+def report (accept : Config Term → Bool) (depth : Nat) (config : Config Term) : Option String :=
   (counterexample accept depth config).map fun (events, failure) =>
     let header := match failure with
-      | .rejected outcome => s!"Found a schedule where the program {showOutcome outcome}:"
+      | .rejected last => s!"Found a schedule where the program {showFinal last}:"
       | .unfinished => s!"Found a schedule that takes more than {depth} steps; increase the depth:"
     let steps := events.filterMap showEvent
     let numbered := (List.range steps.length).zip steps |>.map fun (index, step) =>

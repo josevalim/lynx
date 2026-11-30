@@ -127,7 +127,7 @@ example : Lynx.Result → Lynx.Environment → List Lynx.ScheduleChoice →
 -- Concurrent laws hold for every run, and checking proves them.
 example (computation : Lynx.Result) (depth : Nat)
     (checked : ∀ elapsed,
-      Lynx.Concurrent.check Lynx.Outcome.isTrue depth (.start {} computation elapsed) = true) :
+      Lynx.Concurrent.check (Lynx.Outcome.isTrue ·.outcome) depth (.start {} computation elapsed) = true) :
     Lynx.concurrent computation (.ok Lynx.Term.true) :=
   Lynx.concurrent_of_check computation _ depth checked fun _ => Lynx.Outcome.eq_of_isTrue
 
@@ -884,13 +884,14 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Servers.Server.mk",
   "Lynx.Servers.Server.module",
   "Lynx.Servers.Server.name",
-  "Lynx.Servers.awaitClients",
-  "Lynx.Servers.down",
+  "Lynx.Servers.concurrent",
+  "Lynx.Servers.idle",
+  "Lynx.Servers.reachable",
   "Lynx.Servers.root",
+  "Lynx.Servers.settled",
   "Lynx.Servers.spawnRole",
   "Lynx.Servers.spawnRoles",
   "Lynx.Servers.startServers",
-  "Lynx.Servers.stopServers",
   "Lynx.SpawnOptions",
   "Lynx.SpawnOptions.link",
   "Lynx.SpawnOptions.mk",

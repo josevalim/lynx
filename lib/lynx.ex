@@ -654,7 +654,7 @@ defmodule Lynx do
       `module`. Omit it for an unconditional law.
 
     * `:config` and `:bound` (optional) — set these fields for server laws,
-      which checks runs betweens clients and servers.
+      which check runs between clients and servers.
       `:config` is `%{servers: %{name => {module, arg}}, clients: %{role
       => {module, arg}}}`, where arguments may contain the law's variables.
       `:bound` is `[moves: k, instances: n]`, for `n` clients of each role

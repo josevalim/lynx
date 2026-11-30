@@ -87,32 +87,32 @@ private theorem eq_of_exactly {expected : Term} {outcome : Outcome Term}
 
 /-- An update is visible to its process once it returns. -/
 theorem put_then_get :
-    Concurrent.check (only (.ok (.atom "one"))) 32 (.start {} (do
+    Concurrent.check (only (.ok (.atom "one")) ·.outcome) 32 (.start {} (do
       let _ ← persistent_term.«put/2» dispatcher key (.atom "one")
       persistent_term.«get/1» dispatcher key)) = true := by decide +kernel
 
 theorem get_missing_raises :
-    Concurrent.check (only (.error (.error (.atom "badarg")))) 32 (.start {} (persistent_term.«get/1» dispatcher key)) = true := by
+    Concurrent.check (only (.error (.error (.atom "badarg"))) ·.outcome) 32 (.start {} (persistent_term.«get/1» dispatcher key)) = true := by
   decide +kernel
 
 theorem get_missing_default :
-    Concurrent.check (only (.ok undefined)) 32 (.start {} (read dispatcher)) = true := by decide +kernel
+    Concurrent.check (only (.ok undefined) ·.outcome) 32 (.start {} (read dispatcher)) = true := by decide +kernel
 
 /-- `put_new/2` raises when another value is stored, and returns `ok` for the same one. -/
 theorem put_new_other_raises :
-    Concurrent.check (only (.error (.error (.atom "badarg")))) 32 (.start {} (do
+    Concurrent.check (only (.error (.error (.atom "badarg"))) ·.outcome) 32 (.start {} (do
       let _ ← persistent_term.«put/2» dispatcher key (.atom "one")
       persistent_term.«put_new/2» dispatcher key (.atom "two"))) = true := by decide +kernel
 
 theorem put_new_same :
-    Concurrent.check (only (.ok (.tuple #[.atom "ok", .atom "one"]))) 32 (.start {} (do
+    Concurrent.check (only (.ok (.tuple #[.atom "ok", .atom "one"])) ·.outcome) 32 (.start {} (do
       let _ ← persistent_term.«put/2» dispatcher key (.atom "one")
       let stored ← persistent_term.«put_new/2» dispatcher key (.atom "one")
       let value ← persistent_term.«get/1» dispatcher key
       pure (.tuple #[stored, value]))) = true := by decide +kernel
 
 theorem erase_reports :
-    Concurrent.check (only (.ok (.tuple #[.atom "true", undefined, .atom "false"]))) 32 (.start {} (do
+    Concurrent.check (only (.ok (.tuple #[.atom "true", undefined, .atom "false"])) ·.outcome) 32 (.start {} (do
       let _ ← persistent_term.«put/2» dispatcher key (.atom "one")
       let erased ← persistent_term.«erase/1» dispatcher key
       let value ← read dispatcher
@@ -128,7 +128,7 @@ private def racingRead : Result := do
   receiveAny
 
 theorem racing_read :
-    Concurrent.check (oneOf [undefined, .atom "one"]) 32 (.start {} racingRead) = true := by decide +kernel
+    Concurrent.check (oneOf [undefined, .atom "one"] ·.outcome) 32 (.start {} racingRead) = true := by decide +kernel
 
 theorem racing_read_old : Lynx.reachable racingRead (.ok undefined) :=
   Lynx.reachable_of_schedule racingRead (exactly undefined) (fun _ _ => 0) (by lynx_witness)
@@ -140,7 +140,7 @@ theorem racing_read_new : Lynx.reachable racingRead (.ok (.atom "one")) :=
 
 /-- A process spawned after an update returned reads it. -/
 theorem read_after_put :
-    Concurrent.check (only (.ok (.atom "one"))) 32 (.start {} (do
+    Concurrent.check (only (.ok (.atom "one")) ·.outcome) 32 (.start {} (do
       let _ ← persistent_term.«put/2» dispatcher key (.atom "one")
       let _ ← «spawn/1» dispatcher reads
       receiveAny)) = true := by decide +kernel
@@ -154,7 +154,7 @@ private def racingPuts : Result := do
   persistent_term.«get/1» dispatcher key
 
 theorem racing_puts :
-    Concurrent.check (oneOf [.atom "one", .atom "two"]) 64 (.start {} racingPuts) = true := by decide +kernel
+    Concurrent.check (oneOf [.atom "one", .atom "two"] ·.outcome) 64 (.start {} racingPuts) = true := by decide +kernel
 
 theorem racing_puts_one : Lynx.reachable racingPuts (.ok (.atom "one")) :=
   Lynx.reachable_of_schedule racingPuts (exactly (.atom "one")) (fun _ _ => 0) (by lynx_witness)
@@ -184,7 +184,7 @@ theorem killed_while_staged :
 
 /-- `put_new/2` on a missing key stores the value. -/
 theorem put_new_missing :
-    Concurrent.check (only (.ok (.tuple #[.atom "ok", .atom "one"]))) 32 (.start {} (do
+    Concurrent.check (only (.ok (.tuple #[.atom "ok", .atom "one"])) ·.outcome) 32 (.start {} (do
       let stored ← persistent_term.«put_new/2» dispatcher key (.atom "one")
       let value ← persistent_term.«get/1» dispatcher key
       pure (.tuple #[stored, value]))) = true := by decide +kernel
@@ -197,7 +197,7 @@ private def racingErase : Result := do
   receiveAny
 
 theorem racing_erase :
-    Concurrent.check (oneOf [undefined, .atom "one"]) 32 (.start {} racingErase) = true := by decide +kernel
+    Concurrent.check (oneOf [undefined, .atom "one"] ·.outcome) 32 (.start {} racingErase) = true := by decide +kernel
 
 theorem racing_erase_old : Lynx.reachable racingErase (.ok (.atom "one")) :=
   Lynx.reachable_of_schedule racingErase (exactly (.atom "one")) (fun _ _ => 0) (by lynx_witness)
@@ -213,7 +213,7 @@ read finds nothing or the update. Erasing never returns before an update it
 saw is visible. -/
 theorem erase_takes_turns :
     Concurrent.check (oneOf [.tuple #[.atom "false", .atom "one"], .tuple #[.atom "false", undefined],
-      .tuple #[.atom "true", undefined]]) 64
+      .tuple #[.atom "true", undefined]] ·.outcome) 64
       (.start {} (do
         let _ ← «spawn/1» dispatcher storesOne
         let erased ← persistent_term.«erase/1» dispatcher key
@@ -236,9 +236,9 @@ private def stagingTable : Term.FunTable := [
 private def staging : Dispatcher := Dispatcher.ofTable stagingTable 1
 
 theorem staging_sends_parked_monitor :
-    Concurrent.check (fun outcome => match outcome with
+    Concurrent.check ((fun outcome => match outcome with
         | .ok (.tuple ⟨[.atom "DOWN", _, _, _, .atom "noproc"]⟩) => false
-        | _ => true) 64
+        | _ => true) ·.outcome) 64
       (.start {} (do
         let child ← «spawn/1» staging (.function false "test" "waits" 0 #[])
         let _ ← «spawn/1» staging (.function false "test" "kills" 0 #[])

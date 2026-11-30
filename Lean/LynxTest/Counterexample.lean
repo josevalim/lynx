@@ -50,12 +50,12 @@ error: Found a schedule where the program returns timeout:
   5. <0.1> exits with normal
 -/
 #guard_msgs in
-example : Concurrent.check hello 32 (.start {} race) = true := by
+example : Concurrent.check (hello ·.outcome) 32 (.start {} race) = true := by
   lynx_counterexample
   cbv
 
 /-- Without a counterexample, the goal is left for the kernel to prove. -/
-example : Concurrent.check answered 32 (.start {} race) = true := by
+example : Concurrent.check (answered ·.outcome) 32 (.start {} race) = true := by
   lynx_counterexample
   cbv
 
@@ -65,7 +65,7 @@ error: Found a schedule that takes more than 4 steps; increase the depth:
   2. <0> times out waiting for a message
 -/
 #guard_msgs in
-example : Concurrent.check answered 4 (.start {} race) = true := by
+example : Concurrent.check (answered ·.outcome) 4 (.start {} race) = true := by
   lynx_counterexample
   cbv
 
@@ -85,20 +85,20 @@ error: Found a schedule where the program returns timeout:
 where depth = 0
 -/
 #guard_msgs in
-example (depth : Nat) : Concurrent.check hello 32 (.start {} (deep (depth + 1))) = true := by
+example (depth : Nat) : Concurrent.check (hello ·.outcome) 32 (.start {} (deep (depth + 1))) = true := by
   lynx_counterexample
   sorry
 
 /-- Kernel evaluation proves a check, with the call depth and the time elapsed
 when timers are canceled free. -/
 example (depth : Nat) (elapsed : PID → Nat → Nat) :
-    Concurrent.check answered 32 (.start {} (deep (depth + 1)) elapsed) = true := by
+    Concurrent.check (answered ·.outcome) 32 (.start {} (deep (depth + 1)) elapsed) = true := by
   lynx_kernel
 
 /-- Let-bound locals are unfolded in the auxiliary theorem rather than passed to it. -/
 example (depth : Nat) (elapsed : PID → Nat → Nat) :
     let calls := depth + 1
-    Concurrent.check answered 32 (.start {} (deep calls) elapsed) = true := by
+    Concurrent.check (answered ·.outcome) 32 (.start {} (deep calls) elapsed) = true := by
   intro calls
   lynx_kernel
 
@@ -119,7 +119,7 @@ example : (match Erlang.erlang.«=:=/2» (.map [(.atom "b", .integer 2), (.atom 
 /-- error: lynx_counterexample runs closed programs, but this one depends on [message] -/
 #guard_msgs in
 example (message : Term) :
-    Concurrent.check hello 32 (.start {} (pure message : Result)) = true := by
+    Concurrent.check (hello ·.outcome) 32 (.start {} (pure message : Result)) = true := by
   lynx_counterexample
   sorry
 

@@ -52,7 +52,7 @@ private def startTick : Result := do
 
 /-- A timer delivers its message, whatever the schedule. -/
 theorem timer_delivers :
-    Concurrent.check (oneOf [tick]) 32 (.start {} (do
+    Concurrent.check (oneOf [tick] ·.outcome) 32 (.start {} (do
       let _ ← startTick
       receiveAny)) = true := by cbv
 
@@ -69,37 +69,38 @@ private def cancelThenWait : Result := do
 never arrives, or it expired, so its message arrives, whatever time elapsed
 before canceling it. Evaluation never needs the milliseconds left. -/
 theorem cancel_stops_or_message_arrives (elapsed : PID → Nat → Nat) :
-    Concurrent.check (fun
+    Concurrent.check ((fun
       | .ok (.tuple ⟨[.atom "false", .atom "tick"]⟩) => true
       | .ok (.tuple ⟨[.integer _, .atom "timeout"]⟩) => true
-      | _ => false) 64 (.start {} cancelThenWait elapsed) = true := by cbv
+      | _ => false) ·.outcome) 64 (.start {} cancelThenWait elapsed) = true := by cbv
 
 /-- The milliseconds left are the duration less the time elapsed. -/
 theorem cancel_reports_time_left :
-    Concurrent.check (oneOf [.tuple #[.atom "false", tick], .tuple #[.integer 6, .atom "timeout"]])
+    Concurrent.check (oneOf [.tuple #[.atom "false", tick], .tuple #[.integer 6, .atom "timeout"]] ·.outcome)
       64 (.start {} cancelThenWait fun _ _ => 4) = true := by cbv
 
 /-- No time may be left, when the timer is about to expire. -/
 theorem cancel_reports_no_time_left :
-    Concurrent.check (oneOf [.tuple #[.atom "false", tick], .tuple #[.integer 0, .atom "timeout"]])
+    Concurrent.check (oneOf [.tuple #[.atom "false", tick], .tuple #[.integer 0, .atom "timeout"]] ·.outcome)
       64 (.start {} cancelThenWait fun _ _ => 10) = true := by cbv
 
 /-- Replying `false` does not mean the message arrived: it may still be on its
 way, so waiting with a timeout may miss it. -/
 theorem cancel_false_before_delivery :
     (match Concurrent.counterexample (oneOf [.tuple #[.atom "false", tick],
-        .tuple #[.integer 10, .atom "timeout"]]) 64 (.start {} (do
+        .tuple #[.integer 10, .atom "timeout"]] ·.outcome) 64 (.start {} (do
           let timer ← startTick
           let canceled ← «cancel_timer/1» dispatcher timer
           let message ← receiveOrTimeout
           .ok (.tuple #[canceled, message]))) with
-      | some (_, .rejected (.ok result)) =>
-          Term.equalExact (Term.fuel result (.tuple #[.atom "false", .atom "timeout"])) result (.tuple #[.atom "false", .atom "timeout"])
+      | some (_, .rejected last) => (match last.outcome with
+        | .ok result => Term.equalExact (Term.fuel result (.tuple #[.atom "false", .atom "timeout"])) result (.tuple #[.atom "false", .atom "timeout"])
+        | _ => false)
       | _ => false) = true := by cbv
 
 /-- A timer can only be canceled once. -/
 theorem cancel_twice :
-    Concurrent.check (oneOf [.atom "false"]) 32 (.start {} (do
+    Concurrent.check (oneOf [.atom "false"] ·.outcome) 32 (.start {} (do
       let timer ← startTick
       let _ ← «cancel_timer/1» dispatcher timer
       «cancel_timer/1» dispatcher timer)) = true := by cbv
@@ -107,7 +108,7 @@ theorem cancel_twice :
 /-- Timers of a process that exited report `false`, as OTP cancels them, whether
 it exited before or after the timer started. -/
 theorem cancel_after_destination_exits :
-    Concurrent.check (oneOf [.atom "false"]) 32 (.start {} (do
+    Concurrent.check (oneOf [.atom "false"] ·.outcome) 32 (.start {} (do
       let spawned ← «spawn_monitor/1» dispatcher returns
       let _ ← receiveAny
       match spawned with
@@ -117,7 +118,7 @@ theorem cancel_after_destination_exits :
       | _ => .ok .nil)) = true := by cbv
 
 theorem cancel_after_destination_exits_later :
-    Concurrent.check (oneOf [.atom "false"]) 32 (.start {} (do
+    Concurrent.check (oneOf [.atom "false"] ·.outcome) 32 (.start {} (do
       let spawned ← «spawn_monitor/1» dispatcher waits
       match spawned with
       | .tuple ⟨[pid, _]⟩ => do
@@ -144,7 +145,7 @@ theorem send_after_negative_time :
 /-- Relative times are the default, and the last `abs` option wins; absolute
 times are not modeled. -/
 theorem send_after_options :
-    Concurrent.check (oneOf [tick]) 32 (.start {} (do
+    Concurrent.check (oneOf [tick] ·.outcome) 32 (.start {} (do
       let self ← «self/0» dispatcher
       let options := Term.list [.tuple #[.atom "abs", .atom "true"], .tuple #[.atom "abs", .atom "false"]]
       let _ ← «send_after/4» dispatcher (.integer 10) self tick options

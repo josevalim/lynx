@@ -72,12 +72,12 @@ private def down (reference : List Nat) (processId : PID) (reason : Term) : Term
 
 /-- A monitor reports how the process ended, whatever the schedule. -/
 theorem monitor_reports_normal_exit :
-    Concurrent.check (only (.ok (down [1] [1] (.atom "normal")))) 32 (.start {} (do
+    Concurrent.check (only (.ok (down [1] [1] (.atom "normal"))) ·.outcome) 32 (.start {} (do
       let _ ← «spawn_monitor/1» dispatcher returns
       receiveAny)) = true := by decide +kernel
 
 theorem monitor_reports_raised_reason :
-    Concurrent.check (only (.ok (down [1] [1] (.tuple #[.atom "boom", .nil])))) 32 (.start {} (do
+    Concurrent.check (only (.ok (down [1] [1] (.tuple #[.atom "boom", .nil]))) ·.outcome) 32 (.start {} (do
       let _ ← «spawn_monitor/1» dispatcher raises
       receiveAny)) = true := by decide +kernel
 
@@ -107,7 +107,7 @@ theorem demonitor_flushes_oldest_monitor_message :
 /-- An active monitor has not delivered its `DOWN` message, so flushing it
 leaves the mailbox alone, even messages of the same shape. -/
 theorem demonitor_active_does_not_flush :
-    Concurrent.check (only (.ok (.tuple #[.atom "other", .reference [1], .nil, .nil, .nil])))
+    Concurrent.check (only (.ok (.tuple #[.atom "other", .reference [1], .nil, .nil, .nil])) ·.outcome)
       32 (.start {} (do
         let child ← «spawn/1» dispatcher waits
         let reference ← «monitor/2» dispatcher (.atom "process") child
@@ -120,19 +120,19 @@ theorem demonitor_active_does_not_flush :
 
 /-- A linked process that raises takes its linked parent down with its reason. -/
 theorem linked_crash_kills_parent :
-    Concurrent.check (only (.error (.exit (.tuple #[.atom "boom", .nil])))) 32 (.start {} (do
+    Concurrent.check (only (.error (.exit (.tuple #[.atom "boom", .nil]))) ·.outcome) 32 (.start {} (do
       let _ ← «spawn_link/1» dispatcher raises
       receiveAny)) = true := by decide +kernel
 
 /-- A normal exit does not affect linked processes. -/
 theorem linked_normal_exit_is_ignored :
-    Concurrent.check (only (.ok (.atom "done"))) 32 (.start {} (do
+    Concurrent.check (only (.ok (.atom "done")) ·.outcome) 32 (.start {} (do
       let _ ← «spawn_link/1» dispatcher returns
       pure (.atom "done"))) = true := by decide +kernel
 
 /-- Trapping exits turns the signal into a message. -/
 theorem trapped_exit_is_a_message :
-    Concurrent.check (only (.ok (.tuple #[.atom "EXIT", .pid [1], .tuple #[.atom "boom", .nil]])))
+    Concurrent.check (only (.ok (.tuple #[.atom "EXIT", .pid [1], .tuple #[.atom "boom", .nil]])) ·.outcome)
       32 (.start {} (do
         let _ ← «process_flag/2» dispatcher (.atom "trap_exit") (.atom "true")
         let _ ← «spawn_link/1» dispatcher raises
@@ -151,7 +151,7 @@ theorem killed_root_keeps_environment :
 
 /-- `kill` cannot be trapped, and monitors report it as `killed`. -/
 theorem kill_cannot_be_trapped :
-    Concurrent.check (only (.ok (down [1] [1] (.atom "killed")))) 32 (.start {} (do
+    Concurrent.check (only (.ok (down [1] [1] (.atom "killed"))) ·.outcome) 32 (.start {} (do
       let child ← «spawn_monitor/1» dispatcher waits
       match child with
       | .tuple ⟨[pid, _]⟩ =>
@@ -162,7 +162,7 @@ theorem kill_cannot_be_trapped :
 /-- Exit signals with reason `normal` are ignored by processes that do not trap
 exits, so the child keeps waiting until it is told to stop. -/
 theorem normal_exit_signal_is_ignored :
-    Concurrent.check (only (.ok (down [1] [1] (.atom "normal")))) 32 (.start {} (do
+    Concurrent.check (only (.ok (down [1] [1] (.atom "normal"))) ·.outcome) 32 (.start {} (do
       let child ← «spawn_monitor/1» dispatcher waits
       match child with
       | .tuple ⟨[pid, _]⟩ =>
@@ -174,14 +174,14 @@ theorem normal_exit_signal_is_ignored :
 /-- With `exit/2`, a process sending itself `normal` ends at once with it,
 unless it traps exits. -/
 theorem exit_self_normal_ends :
-    Concurrent.check (only (.error (.exit (.atom "normal")))) 32 (.start {} (do
+    Concurrent.check (only (.error (.exit (.atom "normal"))) ·.outcome) 32 (.start {} (do
       let me ← «self/0» dispatcher
       let _ ← «exit/2» dispatcher me (.atom "normal")
       pure (.atom "survived"))) = true := by decide +kernel
 
 /-- With `exit/2`, a process sending itself `kill` ends at once, even trapping exits. -/
 theorem exit_self_kill_ends_trapping :
-    Concurrent.check (only (.error (.exit (.atom "killed")))) 32 (.start {} (do
+    Concurrent.check (only (.error (.exit (.atom "killed"))) ·.outcome) 32 (.start {} (do
       let _ ← «process_flag/2» dispatcher (.atom "trap_exit") (.atom "true")
       let me ← «self/0» dispatcher
       let _ ← «exit/2» dispatcher me (.atom "kill")
@@ -190,7 +190,7 @@ theorem exit_self_kill_ends_trapping :
 /-- A child ending on its own `exit/2` signal never reports that it survived:
 its trapping parent gets its reason. -/
 theorem exit_self_ends_before_returning :
-    Concurrent.check (only (.ok (.tuple #[.atom "EXIT", .pid [1], .atom "alma"]))) 32 (.start {} (do
+    Concurrent.check (only (.ok (.tuple #[.atom "EXIT", .pid [1], .atom "alma"])) ·.outcome) 32 (.start {} (do
       let _ ← «process_flag/2» dispatcher (.atom "trap_exit") (.atom "true")
       let _ ← «spawn_link/1» suicidal suicides
       receiveAny)) = true := by decide +kernel
@@ -203,7 +203,7 @@ private def either (first second : Outcome Term) (actual : Outcome Term) : Bool 
 by then: as an `EXIT` message if it handled it before clearing `trap_exit`, and
 exiting otherwise. -/
 theorem exit_self_trapped_is_handled_later :
-    Concurrent.check (either (.ok (.tuple #[.atom "EXIT", .pid [], .atom "alma"])) (.error (.exit (.atom "alma"))))
+    Concurrent.check (either (.ok (.tuple #[.atom "EXIT", .pid [], .atom "alma"])) (.error (.exit (.atom "alma"))) ·.outcome)
       32 (.start {} (do
         let _ ← «process_flag/2» dispatcher (.atom "trap_exit") (.atom "true")
         let me ← «self/0» dispatcher
@@ -213,7 +213,7 @@ theorem exit_self_trapped_is_handled_later :
 
 /-- A process handles its own `exit_signal/2` signal later: it may return before. -/
 theorem exit_signal_self_is_handled_later :
-    Concurrent.check (either (.ok (.atom "survived")) (.error (.exit (.atom "alma")))) 32 (.start {} (do
+    Concurrent.check (either (.ok (.atom "survived")) (.error (.exit (.atom "alma"))) ·.outcome) 32 (.start {} (do
       let me ← «self/0» dispatcher
       let _ ← «exit_signal/2» dispatcher me (.atom "alma")
       pure (.atom "survived"))) = true := by decide +kernel
@@ -221,23 +221,23 @@ theorem exit_signal_self_is_handled_later :
 /-- A `receive … after 0` handles everything queued first, so a process sending
 itself `exit_signal/2` never times out. -/
 theorem exit_signal_self_ends_before_timeout :
-    Concurrent.check (only (.error (.exit (.atom "alma")))) 32 (.start {} (do
+    Concurrent.check (only (.error (.exit (.atom "alma"))) ·.outcome) 32 (.start {} (do
       let me ← «self/0» dispatcher
       let _ ← «exit_signal/2» dispatcher me (.atom "alma")
       poll)) = true := by decide +kernel
 
 /-- Exit signals to aliases are not modeled. -/
 theorem exit_alias_is_exhausted :
-    Concurrent.check (only (.error .exhausted)) 32 (.start {} (do
+    Concurrent.check (only (.error .exhausted) ·.outcome) 32 (.start {} (do
       let _ ← «exit/2» dispatcher (.reference [0]) (.atom "alma")
       pure .nil)) = true ∧
-    Concurrent.check (only (.error .exhausted)) 32 (.start {} (do
+    Concurrent.check (only (.error .exhausted) ·.outcome) 32 (.start {} (do
       let _ ← «exit_signal/2» dispatcher (.reference [0]) (.atom "alma")
       pure .nil)) = true := by decide +kernel
 
 /-- `exit_signal/2` sends other processes the signals `exit/2` does. -/
 theorem exit_signal_to_others :
-    Concurrent.check (only (.ok (down [1] [1] (.atom "normal")))) 32 (.start {} (do
+    Concurrent.check (only (.ok (down [1] [1] (.atom "normal"))) ·.outcome) 32 (.start {} (do
       let child ← «spawn_monitor/1» dispatcher waits
       match child with
       | .tuple ⟨[pid, _]⟩ =>
@@ -245,7 +245,7 @@ theorem exit_signal_to_others :
         let _ ← «send/2» dispatcher pid (.atom "stop")
         receiveAny
       | _ => pure .nil)) = true ∧
-    Concurrent.check (only (.ok (down [1] [1] (.atom "killed")))) 32 (.start {} (do
+    Concurrent.check (only (.ok (down [1] [1] (.atom "killed"))) ·.outcome) 32 (.start {} (do
       let child ← «spawn_monitor/1» dispatcher waits
       match child with
       | .tuple ⟨[pid, _]⟩ =>
@@ -255,7 +255,7 @@ theorem exit_signal_to_others :
 
 /-- An alias delivers to its owner until the monitor ends. -/
 theorem alias_ends_with_demonitor :
-    Concurrent.check (only (.ok (.tuple #[.atom "hello", .atom "timeout"]))) 32 (.start {} (do
+    Concurrent.check (only (.ok (.tuple #[.atom "hello", .atom "timeout"])) ·.outcome) 32 (.start {} (do
       let child ← «spawn/1» dispatcher waits
       let alias ← «monitor/3» dispatcher (.atom "process") child
         (.cons (.tuple #[.atom "alias", .atom "demonitor"]) .nil)
@@ -286,7 +286,7 @@ theorem liveness :
 `noproc` when it exits first. -/
 theorem parked_monitor_sent_while_waiting :
     Concurrent.check (either (.ok (down [1] [1] (.tuple #[.atom "boom", .nil])))
-      (.ok (down [1] [1] (.atom "noproc")))) 32 (.start {} (do
+      (.ok (down [1] [1] (.atom "noproc"))) ·.outcome) 32 (.start {} (do
         let child ← «spawn/1» dispatcher raises
         let _ ← «monitor/2» dispatcher (.atom "process") child
         receiveAny)) = true := by decide +kernel
@@ -308,27 +308,27 @@ private def monitorsRaising (observe : Term → Result) : Result := do
 /-- The monitor signal may be sent before a poll right after the monitor, so
 its `DOWN` may already be there, or not. -/
 theorem parked_monitor_before_poll :
-    Concurrent.check (downOr (· matches .atom "timeout")) 32 (.start {} (monitorsRaising fun _ => poll)) = true ∧
-    Concurrent.check (only (.ok (.atom "timeout"))) 32 (.start {} (monitorsRaising fun _ => poll)) = false := by
+    Concurrent.check (downOr (· matches .atom "timeout") ·.outcome) 32 (.start {} (monitorsRaising fun _ => poll)) = true ∧
+    Concurrent.check (only (.ok (.atom "timeout")) ·.outcome) 32 (.start {} (monitorsRaising fun _ => poll)) = false := by
   constructor <;> decide +kernel
 
 /-- Removing the monitor reports whether it was still active, which it may no
 longer be once its `DOWN` arrived. -/
 theorem parked_monitor_before_demonitor :
-    Concurrent.check (fun outcome => only (.ok (.atom "true")) outcome || only (.ok (.atom "false")) outcome) 32
+    Concurrent.check ((fun outcome => only (.ok (.atom "true")) outcome || only (.ok (.atom "false")) outcome) ·.outcome) 32
       (.start {} (monitorsRaising fun reference =>
         «demonitor/2» dispatcher reference (.cons (.atom "info") .nil))) = true ∧
-    Concurrent.check (only (.ok (.atom "true"))) 32
+    Concurrent.check (only (.ok (.atom "true")) ·.outcome) 32
       (.start {} (monitorsRaising fun reference =>
         «demonitor/2» dispatcher reference (.cons (.atom "info") .nil))) = false := by
   constructor <;> decide +kernel
 
 /-- A message a process sends itself after a monitor may arrive after its `DOWN`. -/
 theorem parked_monitor_before_self_send :
-    Concurrent.check (downOr (· matches .atom "x")) 32 (.start {} (monitorsRaising fun _ => do
+    Concurrent.check (downOr (· matches .atom "x") ·.outcome) 32 (.start {} (monitorsRaising fun _ => do
       let _ ← «send/2» dispatcher (.pid []) (.atom "x")
       receiveAny)) = true ∧
-    Concurrent.check (only (.ok (.atom "x"))) 32 (.start {} (monitorsRaising fun _ => do
+    Concurrent.check (only (.ok (.atom "x")) ·.outcome) 32 (.start {} (monitorsRaising fun _ => do
       let _ ← «send/2» dispatcher (.pid []) (.atom "x")
       receiveAny)) = false := by
   constructor <;> decide +kernel
@@ -336,19 +336,19 @@ theorem parked_monitor_before_self_send :
 /-- A process may find a monitored process dead after the monitor reached it,
 so the `DOWN` reports the reason, or before, so it reports `noproc`. -/
 theorem parked_monitor_before_liveness :
-    Concurrent.check (fun (outcome : Outcome Term) => match outcome with
+    Concurrent.check ((fun (outcome : Outcome Term) => match outcome with
         | .ok (.tuple ⟨[.atom "false", .tuple ⟨[.atom "DOWN", _, _, _, reason]⟩]⟩) =>
             only (.ok (.tuple #[.atom "boom", .nil])) (.ok reason) || only (.ok (.atom "noproc")) (.ok reason)
         | .ok (.tuple ⟨[.atom "true", _]⟩) => true
-        | _ => false) 32
+        | _ => false) ·.outcome) 32
       (.start {} (monitorsRaising fun _ => do
         let alive ← «is_process_alive/1» dispatcher (.pid [1])
         let down ← receiveAny
         pure (.tuple #[alive, down]))) = true ∧
-    Concurrent.check (fun (outcome : Outcome Term) => match outcome with
+    Concurrent.check ((fun (outcome : Outcome Term) => match outcome with
         | .ok (.tuple ⟨[.atom "false", .tuple ⟨[.atom "DOWN", _, _, _, .atom "noproc"]⟩]⟩) => true
         | .ok (.tuple ⟨[.atom "true", _]⟩) => true
-        | _ => false) 32
+        | _ => false) ·.outcome) 32
       (.start {} (monitorsRaising fun _ => do
         let alive ← «is_process_alive/1» dispatcher (.pid [1])
         let down ← receiveAny
@@ -404,7 +404,7 @@ private def receiveWithin : Result :=
 /-- A positive timeout starts once the process handled what was queued, so a
 message queued before the receive is received. -/
 theorem receive_takes_queued_message :
-    Concurrent.check (only (.ok (.atom "hello"))) 32 (.start {} (do
+    Concurrent.check (only (.ok (.atom "hello")) ·.outcome) 32 (.start {} (do
       let me ← «self/0» dispatcher
       let _ ← «send/2» dispatcher me (.atom "hello")
       receiveWithin)) = true := by decide +kernel
@@ -421,15 +421,16 @@ private def relinks : Result := do
 
 theorem relink_acts_on_queued_exit :
     Concurrent.check (either (.ok (.tuple #[.atom "EXIT", .pid [1], .atom "noproc"]))
-      (.ok (.tuple #[.atom "EXIT", .pid [1], .tuple #[.atom "boom", .nil]]))) 64 (.start {} relinks) = true := by
+      (.ok (.tuple #[.atom "EXIT", .pid [1], .tuple #[.atom "boom", .nil]])) ·.outcome) 64 (.start {} relinks) = true := by
   decide +kernel
 
 theorem relink_may_receive_crash :
-    (match Concurrent.counterexample (only (.ok (.tuple #[.atom "EXIT", .pid [1], .atom "noproc"]))) 64
+    (match Concurrent.counterexample (only (.ok (.tuple #[.atom "EXIT", .pid [1], .atom "noproc"])) ·.outcome) 64
         (.start {} relinks) with
-      | some (_, .rejected (.ok result)) =>
-          Term.equalExact (Term.fuel result (.tuple #[.atom "EXIT", .pid [1], .tuple #[.atom "boom", .nil]])) result
+      | some (_, .rejected last) => (match last.outcome with
+        | .ok result => Term.equalExact (Term.fuel result (.tuple #[.atom "EXIT", .pid [1], .tuple #[.atom "boom", .nil]])) result
             (.tuple #[.atom "EXIT", .pid [1], .tuple #[.atom "boom", .nil]])
+        | _ => false)
       | _ => false) = true := by decide +kernel
 
 /-- Linking again after unlinking keeps the new link when the acknowledgement of
@@ -446,7 +447,7 @@ private def relinksBeforeAck : Result := do
   receiveAny
 
 theorem stale_unlink_ack_keeps_new_link :
-    Concurrent.check (only (.ok (.tuple #[.atom "EXIT", .pid [1], .atom "killed"]))) 64
+    Concurrent.check (only (.ok (.tuple #[.atom "EXIT", .pid [1], .atom "killed"])) ·.outcome) 64
       (.start {} relinksBeforeAck) = true := by
   decide +kernel
 
@@ -518,8 +519,10 @@ private def fanOut : Result := do
 walks them in an undefined order (`erl_rbtree.h`), and other processes run in
 between: the root may get its `EXIT` after `[1]` got its own and told it. -/
 theorem link_exits_in_any_order :
-    (match Concurrent.counterexample (only (.ok (.atom "found"))) 128 (.start {} fanOut) with
-      | some (_, .rejected (.ok (.atom "early"))) => true
+    (match Concurrent.counterexample (only (.ok (.atom "found")) ·.outcome) 128 (.start {} fanOut) with
+      | some (_, .rejected last) => (match last.outcome with
+        | .ok (.atom "early") => true
+        | _ => false)
       | _ => false) = true := by decide +kernel
 
 /-- `[3]` links to `[1]` and forwards the reason of its `EXIT` to `[2]`. -/
@@ -554,9 +557,9 @@ private def answers : Result := do
 processes run in between (`erts_proc_sig_handle_exit`): `[2]`'s link may be
 answered with `noproc` after `[3]` got its own answer and forwarded it. -/
 theorem queued_requests_answered_one_at_a_time :
-    (match Concurrent.counterexample (fun
+    (match Concurrent.counterexample ((fun
         | .ok (.tuple ⟨[.atom "early", .tuple ⟨[.atom "hi", .atom "noproc"]⟩]⟩) => false
-        | _ => true) 128 (.start {} answers) with
+        | _ => true) ·.outcome) 128 (.start {} answers) with
       | some (_, .rejected _) => true
       | _ => false) = true := by decide +kernel
 
@@ -569,7 +572,7 @@ private def linksBack : Result := do
 once its watcher handled the `DOWN` of a `normal` exit, it handled the link
 exit too: trapping exits afterwards receives no `EXIT`. -/
 theorem trap_exit_after_normal_down :
-    Concurrent.check (only (.ok (.tuple #[.atom "false", .atom "timeout"]))) 64 (.start {} (do
+    Concurrent.check (only (.ok (.tuple #[.atom "false", .atom "timeout"])) ·.outcome) 64 (.start {} (do
       let table := Dispatcher.ofTable [
         { module := "test", name := "links", arity := 0, entry := .effectful fun _ _ _ => linksBack }] 1
       let _ ← «spawn_monitor/1» table (.function false "test" "links" 0 #[])
@@ -582,9 +585,9 @@ theorem trap_exit_after_normal_down :
 raises `noproc`: OTP may still hold the link, but finds no exiting process
 before it looks at its links. -/
 theorem relink_after_applied_exit_raises_noproc :
-    Concurrent.check (fun
+    Concurrent.check ((fun
         | .ok (.atom "true") | .error (.error (.atom "noproc")) => true
-        | _ => false) 64 (.start {} (do
+        | _ => false) ·.outcome) 64 (.start {} (do
       let table := Dispatcher.ofTable [
         { module := "test", name := "links", arity := 0, entry := .effectful fun _ _ _ => linksBack }] 1
       let child ← «spawn/1» table (.function false "test" "links" 0 #[])
@@ -596,16 +599,18 @@ process may see it gone, time out a receive, and only then trap exits, still
 to receive its `EXIT`. A `normal` link exit applied when sent cannot tell, so
 trapping exits then stops with `exhausted` rather than lose that reply. -/
 theorem trap_exit_after_seeing_link_gone_is_exhausted :
-    (match Concurrent.counterexample (fun (outcome : Outcome Term) => match outcome with
+    (match Concurrent.counterexample ((fun (outcome : Outcome Term) => match outcome with
         | .error .exhausted => false
-        | _ => true) 64 (.start {} (do
+        | _ => true) ·.outcome) 64 (.start {} (do
       let child ← «spawn_link/1» dispatcher returns
       let alive ← «is_process_alive/1» dispatcher child
       let _ ← poll
       let _ ← «process_flag/2» dispatcher (.atom "trap_exit") (.atom "true")
       let late ← poll
       pure (Term.tuple #[alive, late]))) with
-      | some (_, .rejected (.error .exhausted)) => true
+      | some (_, .rejected last) => (match last.outcome with
+        | .error .exhausted => true
+        | _ => false)
       | _ => false) = true := by decide +kernel
 
 /-- Whether a monitored child was alive, and its `DOWN` then found it gone. -/
@@ -632,18 +637,20 @@ private def killsRoot : Dispatcher := Dispatcher.ofTable [
 /-- `process_info/2` finds a dead process without handling what is queued, so
 the root may see its killer gone and return before handling the `kill`. -/
 theorem process_info_of_dead_does_not_flush :
-    (match Concurrent.counterexample (fun (outcome : Outcome Term) => match outcome with
+    (match Concurrent.counterexample ((fun (outcome : Outcome Term) => match outcome with
         | .ok (.atom "undefined") => false
-        | _ => true) 64 (.start {} (do
+        | _ => true) ·.outcome) 64 (.start {} (do
       let killer ← «spawn/1» killsRoot (.function false "test" "kills" 0 #[])
       «process_info/2» killsRoot killer (.atom "registered_name"))) with
-      | some (_, .rejected (.ok (.atom "undefined"))) => true
+      | some (_, .rejected last) => (match last.outcome with
+        | .ok (.atom "undefined") => true
+        | _ => false)
       | _ => false) = true := by decide +kernel
 
 /-- `process_info/2` signals a target with signals queued, which handles them
 first: after a `kill` is queued at it, it is always `undefined`. -/
 theorem process_info_after_kill_is_undefined :
-    Concurrent.check (only (.ok (.atom "undefined"))) 64 (.start {} (do
+    Concurrent.check (only (.ok (.atom "undefined")) ·.outcome) 64 (.start {} (do
       let child ← «spawn/1» dispatcher waits
       let _ ← «exit/2» dispatcher child (.atom "kill")
       «process_info/2» dispatcher child (.atom "registered_name"))) = true := by decide +kernel

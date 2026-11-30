@@ -85,11 +85,13 @@ steps of each run, and an `accept` that only accepts the outcome, such as
 `Lynx.Outcome.isTrue`. -/
 public theorem concurrent_of_check (computation : Result α) (accept : Outcome α → Bool)
     (depth : Nat)
-    (checked : ∀ elapsed, Concurrent.check accept depth (.start {} computation elapsed) = true)
+    (checked : ∀ elapsed,
+      Concurrent.check (accept ·.outcome) depth (.start {} computation elapsed) = true)
     {outcome : Outcome α} (accepted : ∀ result, accept result = true → result = outcome) :
     concurrent computation outcome :=
-  fun elapsed _ _ result run final =>
-    accepted result (Concurrent.check_sound (checked elapsed) run final)
+  fun elapsed _ _ result run final => accepted result (by
+    rw [← final.outcome_eq]
+    exact Concurrent.check_sound (checked elapsed) run final.successors_eq_nil)
 
 /-- Some run of a computation from a fresh runtime ends with the outcome, for
 some time elapsed before timers are canceled. Laws with `reaches:` are stated
@@ -104,7 +106,7 @@ public def reachable (computation : Result α) (outcome : Outcome α) : Prop :=
 kernel only follows it. -/
 public theorem reachable_of_schedule (computation : Result α) (accept : Outcome α → Bool)
     (elapsed : PID → Nat → Nat) {schedule : List Nat}
-    (found : (Concurrent.Config.start {} computation elapsed).reaches accept schedule = true)
+    (found : (Concurrent.Config.start {} computation elapsed).reaches (accept ·.outcome) schedule = true)
     {outcome : Outcome α} (accepted : ∀ result, accept result = true → result = outcome) :
     reachable computation outcome := by
   unfold Concurrent.Config.reaches at found
