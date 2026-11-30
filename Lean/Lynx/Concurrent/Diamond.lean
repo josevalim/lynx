@@ -583,7 +583,9 @@ private theorem Config.Within.step {config next : Config α} {event : Event} (so
       simp only [Prod.mk.injEq] at same
       obtain ⟨-, rfl⟩ := same
       exact (sorted.phases phase).normalize
-    · cases parked : (state.process processId).parked with
+    · split at unparked
+      case isFalse => cases unparked
+      cases parked : (state.process processId).parked with
       | none => simp [parked] at unparked
       | some _ =>
         simp only [parked, Option.map_some, Option.some.injEq, Prod.mk.injEq] at unparked
@@ -863,7 +865,9 @@ private theorem Config.Normalized.step {config next : Config α} {event : Event}
       simp only [Prod.mk.injEq] at same
       obtain ⟨-, rfl⟩ := same
       exact State.normalize_normalize (sorted.phases phase).1
-    · cases parked : (state.process processId).parked with
+    · split at unparked
+      case isFalse => cases unparked
+      cases parked : (state.process processId).parked with
       | none => simp [parked] at unparked
       | some _ =>
         simp only [parked, Option.map_some, Option.some.injEq, Prod.mk.injEq] at unparked
@@ -1121,6 +1125,20 @@ private theorem State.record_of_phase {state next : State} {processId : PID}
   · rename_i process found; exact ⟨process, found⟩
   · simp at phase
 
+
+
+private theorem mem_of_lookup {β : Type _} {processId : PID} {value : β} :
+    ∀ {entries : List (PID × β)}, Kernel.lookup processId entries = some value → (processId, value) ∈ entries
+  | [], found => by simp [Kernel.lookup_eq] at found
+  | (key, value') :: rest, found => by
+      by_cases same : processId = key
+      · subst same
+        simp only [Kernel.lookup_eq, List.lookup_cons, beq_self_eq_true, Option.some.injEq] at found
+        subst found; simp
+      · have differ : (processId == key) = false := by simp [same]
+        simp only [Kernel.lookup_eq, List.lookup_cons, differ] at found
+        exact List.mem_cons_of_mem _ (mem_of_lookup (by simpa [Kernel.lookup_eq] using found))
+
 /-- The step with a key is a step. -/
 private theorem Config.step_of_stepOf {config next : Config α} {key : Key} {event : Event}
     (found : config.stepOf key = some (event, next)) : Step config event next := by
@@ -1166,17 +1184,16 @@ private theorem Config.step_of_stepOf {config next : Config α} {key : Key} {eve
     simp only [State.phases, Kernel.append_eq, Kernel.filterMap_eq, List.mem_append, List.mem_filterMap]
     exact .inr (by simp [phase])
   | .running state tasks finished false, .unpark processId =>
-    simp only [Config.stepOf, Option.map_eq_some_iff, Prod.mk.injEq] at found
+    simp only [Config.stepOf, Option.bind_eq_some_iff] at found
+    obtain ⟨task, lookup, found⟩ := found
+    split at found
+    case isFalse => cases found
+    rename_i waiting
+    simp only [Option.map_eq_some_iff, Prod.mk.injEq] at found
     obtain ⟨parked, found, rfl, rfl⟩ := found
-    have record : ∃ process, state.record processId = some process := by
-      cases record : state.record processId with
-      | none => simp [State.process, record] at found
-      | some process => exact ⟨process, rfl⟩
-    obtain ⟨process, record⟩ := record
-    obtain ⟨record', mem⟩ := State.mem_processes_of_record record
     simp only [Step, Config.successors, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
       List.mem_append, List.mem_filterMap]
-    exact .inl (.inl (.inr ⟨(processId, record'), mem, by simp [found]⟩))
+    exact .inl (.inl (.inr ⟨(processId, task), mem_of_lookup lookup, by simp [waiting, found]⟩))
   | .running state tasks finished false, .fire reference =>
     simp only [Config.stepOf, Option.map_eq_some_iff, Prod.mk.injEq] at found
     obtain ⟨timer, found, rfl, rfl⟩ := found
@@ -1307,7 +1324,9 @@ private theorem Config.FinishesOnce.step {config next : Config α} {event : Even
       simp only [Prod.mk.injEq] at same
       obtain ⟨-, rfl⟩ := same
       exact once
-    · cases parked : (state.process processId).parked with
+    · split at unparked
+      case isFalse => cases unparked
+      cases parked : (state.process processId).parked with
       | none => simp [parked] at unparked
       | some _ =>
         simp only [parked, Option.map_some, Option.some.injEq, Prod.mk.injEq] at unparked
@@ -1375,9 +1394,19 @@ private theorem Config.stepOf_keeps {state : State} {tasks : List (PID × Task �
     {key : Key} {event : Event} {next : Config α} (owner : key.owner = none)
     (found : (Config.running state tasks finished false).stepOf key = some (event, next)) :
     ∃ state', next = .running state' tasks finished false := by
-  cases key <;> simp only [Key.owner, reduceCtorEq] at owner <;>
-    simp only [Config.stepOf, Option.map_eq_some_iff, Prod.mk.injEq] at found <;>
-    obtain ⟨_, _, -, rfl⟩ := found <;> exact ⟨_, rfl⟩
+  cases key <;> simp only [Key.owner, reduceCtorEq] at owner
+  case unpark processId =>
+    simp only [Config.stepOf, Option.bind_eq_some_iff] at found
+    obtain ⟨_, _, found⟩ := found
+    split at found
+    · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at found
+      obtain ⟨_, _, -, rfl⟩ := found
+      exact ⟨_, rfl⟩
+    · cases found
+  all_goals
+    simp only [Config.stepOf, Option.map_eq_some_iff, Prod.mk.injEq] at found
+    obtain ⟨_, _, -, rfl⟩ := found
+    exact ⟨_, rfl⟩
 
 /-- How handling a signal changes its process, given what it reads and the process's task. -/
 private def handleChange (processId : PID) (view : Option Term × Option Term) (task : Task α) : List (PID × Task α) :=
@@ -1756,18 +1785,6 @@ private theorem handleChange_keep {processId : PID} {exits : Option Term} :
   funext task
   obtain ⟨_, _, wait⟩ := task
   cases wait <;> rfl
-
-private theorem mem_of_lookup {β : Type _} {processId : PID} {value : β} :
-    ∀ {entries : List (PID × β)}, Kernel.lookup processId entries = some value → (processId, value) ∈ entries
-  | [], found => by simp [Kernel.lookup_eq] at found
-  | (key, value') :: rest, found => by
-      by_cases same : processId = key
-      · subst same
-        simp only [Kernel.lookup_eq, List.lookup_cons, beq_self_eq_true, Option.some.injEq] at found
-        subst found; simp
-      · have differ : (processId == key) = false := by simp [same]
-        simp only [Kernel.lookup_eq, List.lookup_cons, differ] at found
-        exact List.mem_cons_of_mem _ (mem_of_lookup (by simpa [Kernel.lookup_eq] using found))
 
 private theorem lookup_eq_none_of_missing {β : Type _} {key : PID} :
     ∀ {entries : List (PID × β)}, (∀ entry ∈ entries, entry.1 ≠ key) → entries.lookup key = none

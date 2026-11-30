@@ -633,6 +633,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Concurrent.Task.ownView",
   "Lynx.Concurrent.Task.root",
   "Lynx.Concurrent.Task.transitions",
+  "Lynx.Concurrent.Task.unparks",
   "Lynx.Concurrent.Task.wait",
   "Lynx.Concurrent.Task.β",
   "Lynx.Concurrent.Terminal",

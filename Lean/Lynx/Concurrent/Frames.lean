@@ -3942,26 +3942,6 @@ private theorem State.phase_agree {state other : State} {processId : PID} {frame
             | rfl
             | exact sends _ keepsParked live fun entry mem => found.1 ▸ List.mem_cons_of_mem _ mem
 
-/-- Sending a parked monitor signal is enabled alike and has the same effect at
-a state agreeing on what its frames read. -/
-private theorem State.unpark_agree {state other : State} {processId target : PID} {reference : List Nat}
-    (parked : (state.process processId).parked = some (target, reference))
-    (agree : Agree ((processId, Field.parked, Field.parked) ::
-      state.enqueueFrames processId target (.monitor reference)) state other) :
-    (other.process processId).parked = (state.process processId).parked ∧
-      other.unparkEffect processId = state.unparkEffect processId := by
-  have same := agree.get (entry := (processId, Field.parked, Field.parked)) List.mem_cons_self .parked
-    (by dsimp only [Part.bit]; decide)
-  simp only [ProcessState.get] at same
-  refine ⟨same, State.unparkEffect_congr same fun target' reference' found => ?_⟩
-  rw [parked] at found; simp only [Option.some.injEq, Prod.mk.injEq] at found
-  obtain ⟨rfl, rfl⟩ := found
-  obtain ⟨entry, mem, sameTarget, read⟩ := enqueueFrames_live state processId target (.monitor reference)
-  have alive := agree.alive (List.mem_cons_of_mem _ mem) read
-  rw [sameTarget] at alive
-  refine (State.alive_modify _ _ _ _ ?_).trans (alive.trans (State.alive_modify _ _ _ _ ?_).symm) <;>
-    intro process <;> rfl
-
 /-- Firing a timer is enabled alike and has the same effect at a state with the
 same timers agreeing on what its frames read. -/
 private theorem State.fire_agree {state other : State} {timer : Timer}
@@ -5191,15 +5171,13 @@ private theorem State.phaseEffect_clean {state : State} {tasks : List (PID × Ta
               rw [found] at found'; cases found'
               exact here fun last => outside ⟨rfl, last⟩
 
-/-- Normalizing after a confined unparking changes no record. -/
+/-- Normalizing after a confined unparking changes no record: no unparking is
+confined, as whether it is enabled depends on its process's task. -/
 private theorem State.unparkEffect_clean {state : State} {tasks : List (PID × Task α)}
     {finished : Option (Except Exception α)} {processId : PID}
-    (sorted : state.Sorted) (normalized : state.normalize = state)
     (confined : Config.confined (.running state tasks finished false) (.unpark processId) = true) :
     CleanOutside ((state.unparkEffect processId).apply state) (fun _ => False) := by
-  simp only [Config.confined, Bool.and_eq_true] at confined
-  exact CleanOutside.unpark (fun _ _ _ found => Clean.of_normalized sorted normalized found) (by simp)
-    confined.1 confined.2
+  simp [Config.confined] at confined
 
 /-- Normalizing after firing a timer changes no record. -/
 private theorem State.fireEffect_clean {state : State} (timer : Timer) (sorted : state.Sorted)
@@ -5582,10 +5560,7 @@ private theorem Config.stepOf_effect {state : State} {tasks : List (PID × Task 
     simp only [Config.stepOf, Option.map_eq_some_iff, Prod.mk.injEq] at step
     obtain ⟨raw, phase, -, rfl⟩ := step
     exact ⟨raw, _, _, Realizes.phase phase, within.phase phase, rfl⟩
-  | unpark processId =>
-    simp only [Config.stepOf, Option.map_eq_some_iff, Prod.mk.injEq] at step
-    obtain ⟨-, -, -, rfl⟩ := step
-    exact ⟨_, _, _, Realizes.unpark state processId, within.unpark processId, rfl⟩
+  | unpark processId => simp [Config.confined] at confined
   | fire reference =>
     simp only [Config.stepOf, Option.map_eq_some_iff, Prod.mk.injEq] at step
     obtain ⟨timer, found, -, rfl⟩ := step
@@ -6482,7 +6457,7 @@ private theorem Config.clean {state : State} {tasks : List (PID × Task α)}
     exact (State.phaseEffect_clean sorted normalized confined).weaken fun other inside => by
       obtain ⟨rfl, last⟩ := inside; exact State.wholeOf_lastPhase found last
   | unpark processId =>
-    exact (State.unparkEffect_clean sorted normalized confined).weaken fun _ inside => inside.elim
+    exact (State.unparkEffect_clean confined).weaken fun _ inside => inside.elim
   | fire reference =>
     simp only [Config.effectOf]
     split
@@ -7487,17 +7462,7 @@ private theorem Config.keeps_after {elapsed : PID → Nat → Nat} {state state'
       | some raw' => exact ⟨raw', rfl⟩
     refine ⟨Event.phase processId, raw', by simp [Config.stepOf, phase'], ?_, within'.phase phase', rfl⟩
     simp only [Config.effectOf]; rw [← effect]; exact Realizes.phase phase'
-  | unpark processId =>
-    simp only [Config.frames] at found
-    split at found
-    · rename_i target reference parked
-      simp only [Option.some.injEq, Prod.mk.injEq] at found
-      rw [← found.1] at agree
-      obtain ⟨parked', effect⟩ := State.unpark_agree parked agree
-      refine ⟨Event.unpark processId, state'.unpark processId, by simp [Config.stepOf, parked', parked], ?_,
-        within'.unpark processId, rfl⟩
-      simp only [Config.effectOf]; rw [← effect]; exact Realizes.unpark state' processId
-    · simp at found
+  | unpark processId => simp [Config.confined] at confined
   | fire reference =>
     simp only [Config.frames] at found
     split at found

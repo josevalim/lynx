@@ -764,7 +764,9 @@ private theorem running_acc :
       have := state.weight_phases phase
       have := next'.weight_normalize
       exact ih _ (equal ▸ .right _ (by omega)) _ _ _ rfl
-    · cases parked : (state.process processId).parked with
+    · split at unparked
+      case isFalse => cases unparked
+      cases parked : (state.process processId).parked with
       | none => simp [parked] at unparked
       | some _ =>
         simp only [parked, Option.map_some, Option.some.injEq, Prod.mk.injEq] at unparked

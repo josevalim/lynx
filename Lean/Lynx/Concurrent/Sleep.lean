@@ -70,6 +70,34 @@ private theorem splitAt_of_mem {processId : PID} :
       simp only [splitAt, beq_iff_eq, differ, ↓reduceIte, splitAt_of_mem (List.pairwise_cons.mp distinct).2 mem',
         Option.map_some]
 
+private theorem lookup_of_pairwise_mem {processId : PID} :
+    ∀ {tasks : List (PID × Task α)} {task : Task α},
+      tasks.Pairwise (fun entry entry' => entry.1 ≠ entry'.1) →
+      (processId, task) ∈ tasks → Kernel.lookup processId tasks = some task
+  | [], _, _, mem => by simp at mem
+  | (other, task') :: rest, task, distinct, mem => by
+    rcases List.mem_cons.mp mem with same | mem'
+    · simp only [Prod.mk.injEq] at same
+      obtain ⟨rfl, rfl⟩ := same
+      simp [Kernel.lookup_eq]
+    · have differ : other ≠ processId := List.rel_of_pairwise_cons distinct mem'
+      have rest' := lookup_of_pairwise_mem (List.pairwise_cons.mp distinct).2 mem'
+      have ne : (processId == other) = false := by simp [Ne.symm differ]
+      simp only [Kernel.lookup_eq] at rest' ⊢
+      simp only [List.lookup_cons, ne, rest']
+
+private theorem mem_of_lookup {β : Type _} {processId : PID} {value : β} :
+    ∀ {entries : List (PID × β)}, Kernel.lookup processId entries = some value → (processId, value) ∈ entries
+  | [], found => by simp [Kernel.lookup_eq] at found
+  | (key, value') :: rest, found => by
+      by_cases same : processId = key
+      · subst same
+        simp only [Kernel.lookup_eq, List.lookup_cons, beq_self_eq_true, Option.some.injEq] at found
+        subst found; simp
+      · have differ : (processId == key) = false := by simp [same]
+        simp only [Kernel.lookup_eq, List.lookup_cons, differ] at found
+        exact List.mem_cons_of_mem _ (mem_of_lookup (by simpa [Kernel.lookup_eq] using found))
+
 private theorem firstOfEach_unseen :
     ∀ {seen : List (List Nat)} {timers : List Timer} {timer : Timer}, timer ∈ firstOfEach seen timers →
       timer.reference ∉ seen
@@ -114,7 +142,7 @@ private theorem Config.stepOf_of_tagged {state : State} {tasks : List (PID × Ta
   simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
     List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.mk.injEq] at mem
   rcases mem with ((((⟨⟨before, ⟨processId, task⟩, after⟩, split, own | handle⟩ | ⟨⟨processId, _⟩, -, link | phase⟩) |
-    ⟨⟨processId, _⟩, -, unpark⟩) | ⟨timer, firing, rfl, rfl, rfl, -⟩) | ⟨update, staged, rfl, rfl, rfl, -⟩)
+    ⟨⟨processId, task⟩, mem, unpark⟩) | ⟨timer, firing, rfl, rfl, rfl, -⟩) | ⟨update, staged, rfl, rfl, rfl, -⟩)
   · obtain ⟨transition, mem, rfl, rfl, rfl, -⟩ := own
     simp [Config.stepOf, splitAt_of_mem pairwise split, head?_of_length mem (Task.own_length ..)]
   · obtain ⟨transition, mem, rfl, rfl, rfl, -⟩ := handle
@@ -129,9 +157,15 @@ private theorem Config.stepOf_of_tagged {state : State} {tasks : List (PID × Ta
       obtain ⟨rfl, rfl, rfl, -⟩ := phase
       simp [Config.stepOf, found]
     · simp at phase
-  · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
+  · split at unpark
+    case isFalse => cases unpark
+    rename_i waiting
+    simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
     obtain ⟨_, parked, rfl, rfl, rfl, -⟩ := unpark
-    simp [Config.stepOf, parked]
+    have lookup := lookup_of_pairwise_mem pairwise mem
+    simp only [Kernel.lookup_eq] at lookup
+    simp only at waiting
+    simp [Config.stepOf, Kernel.lookup_eq, lookup, waiting, parked]
   · have found := find?_firstOfEach (seen := []) (timers := state.timers) firing
     simp only [Config.stepOf, State.firing, found, Option.map_some]
   · simp only [Option.mem_toList] at staged
@@ -147,7 +181,7 @@ private theorem Config.tagged_of_step {state : State} {tasks : List (PID × Task
   simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
     List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.mk.injEq]
   rcases step with ((((⟨⟨before, ⟨processId, task⟩, after⟩, split, transition, mem, rfl, rfl⟩ |
-    ⟨⟨processId, record⟩, mem, phased, phases, rfl, rfl⟩) | ⟨⟨processId, record⟩, mem, unpark⟩) |
+    ⟨⟨processId, record⟩, mem, phased, phases, rfl, rfl⟩) | ⟨⟨processId, task⟩, mem, unpark⟩) |
     ⟨timer, firing, rfl, rfl⟩) | ⟨update, staged, rfl, rfl⟩)
   · simp only [Task.transitions, Kernel.append_eq, List.mem_append] at mem
     rcases mem with own | handle
@@ -161,9 +195,12 @@ private theorem Config.tagged_of_step {state : State} {tasks : List (PID × Task
         simp only [List.mem_singleton] at found; subst found
         exact ⟨.phase processId, state.dropsDown processId, .inl (.inl (.inl (.inr ⟨_, mem, .inr (by simp [found'])⟩)))⟩
       · simp at found
-  · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
+  · split at unpark
+    case isFalse => cases unpark
+    rename_i waiting
+    simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
     obtain ⟨parked, found, rfl, rfl⟩ := unpark
-    exact ⟨.unpark processId, false, .inl (.inl (.inr ⟨_, mem, by simp [found]⟩))⟩
+    exact ⟨.unpark processId, false, .inl (.inl (.inr ⟨_, mem, by simp [waiting, found]⟩))⟩
   · exact ⟨_, _, .inl (.inr ⟨timer, firing, rfl, rfl, rfl, rfl⟩)⟩
   · exact ⟨_, _, .inr ⟨update, staged, rfl, rfl, rfl, rfl⟩⟩
 
@@ -198,15 +235,14 @@ private theorem Config.tagged_of_stepOf {state : State} {tasks : List (PID × Ta
     obtain ⟨record', mem⟩ := State.mem_processes_of_record record
     exact ⟨state.dropsDown processId, .inl (.inl (.inl (.inr ⟨(processId, record'), mem, .inr (by simp [phase])⟩)))⟩
   | unpark processId =>
-    simp only [Config.stepOf, Option.map_eq_some_iff, Prod.mk.injEq] at found
+    simp only [Config.stepOf, Option.bind_eq_some_iff] at found
+    obtain ⟨task, lookup, found⟩ := found
+    split at found
+    case isFalse => cases found
+    rename_i waiting
+    simp only [Option.map_eq_some_iff, Prod.mk.injEq] at found
     obtain ⟨parked, found, rfl, rfl⟩ := found
-    have record : ∃ process, state.record processId = some process := by
-      cases record : state.record processId with
-      | none => simp [State.process, record] at found
-      | some process => exact ⟨process, rfl⟩
-    obtain ⟨process, record⟩ := record
-    obtain ⟨record', mem⟩ := State.mem_processes_of_record record
-    exact ⟨false, .inl (.inl (.inr ⟨(processId, record'), mem, by simp [found]⟩))⟩
+    exact ⟨false, .inl (.inl (.inr ⟨(processId, task), mem_of_lookup lookup, by simp [waiting, found]⟩))⟩
   | fire reference =>
     simp only [Config.stepOf, Option.map_eq_some_iff, Prod.mk.injEq] at found
     obtain ⟨timer, found, rfl, rfl⟩ := found
@@ -1231,8 +1267,7 @@ private theorem Config.Fresh.step {elapsed : PID → Nat → Nat} {config next :
       exact fresh.keep (((Realizes.phase phase).keepsLive (State.phaseEffect_steady _ _ (actor := fun _ => False))).trans
         (State.keepsLive_normalize (within.phase phase).1)) fun _ _ inside => inside.elim id id
     | unpark processId =>
-      simp only [Config.stepOf, Option.map_eq_some_iff, Prod.mk.injEq] at found
-      obtain ⟨-, -, -, rfl⟩ := found
+      obtain ⟨-, -, -, rfl⟩ := Config.stepOf_unpark found
       exact fresh.keep (((Realizes.unpark state processId).keepsLive
         (State.unparkEffect_steady _ _ (actor := fun _ => False))).trans
         (State.keepsLive_normalize (within.unpark processId).1)) fun _ _ inside => inside.elim id id
