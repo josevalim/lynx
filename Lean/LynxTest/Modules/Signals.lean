@@ -281,6 +281,80 @@ theorem liveness :
       pure (Term.tuple #[alive, missing, name, gone])) =
       .ok (.tuple #[.atom "true", .atom "false", .nil, .atom "undefined"]) := by cbv
 
+/-- A monitor signal parked while its process runs is sent once it waits: the
+`DOWN` reports the reason when the target handles the monitor first, and
+`noproc` when it exits first. -/
+theorem parked_monitor_sent_while_waiting :
+    Concurrent.check (either (.ok (down [1] [1] (.tuple #[.atom "boom", .nil])))
+      (.ok (down [1] [1] (.atom "noproc")))) 32 (.start {} (do
+        let child ← «spawn/1» dispatcher raises
+        let _ ← «monitor/2» dispatcher (.atom "process") child
+        receiveAny)) = true := by decide +kernel
+
+/-- What a process observes of a child that raises right after it monitors it:
+`DOWN` with the reason or `noproc`, or `other` when it observes something else
+first. -/
+private def downOr (other : Term → Bool) : Outcome Term → Bool
+  | .ok (.tuple ⟨[.atom "DOWN", _, .atom "process", _, reason]⟩) =>
+      only (.ok (.tuple #[.atom "boom", .nil])) (.ok reason) || only (.ok (.atom "noproc")) (.ok reason)
+  | .ok value => other value
+  | _ => false
+
+private def monitorsRaising (observe : Term → Result) : Result := do
+  let child ← «spawn/1» dispatcher raises
+  let reference ← «monitor/2» dispatcher (.atom "process") child
+  observe reference
+
+/-- The monitor signal may be sent before a poll right after the monitor, so
+its `DOWN` may already be there, or not. -/
+theorem parked_monitor_before_poll :
+    Concurrent.check (downOr (· matches .atom "timeout")) 32 (.start {} (monitorsRaising fun _ => poll)) = true ∧
+    Concurrent.check (only (.ok (.atom "timeout"))) 32 (.start {} (monitorsRaising fun _ => poll)) = false := by
+  constructor <;> decide +kernel
+
+/-- Removing the monitor reports whether it was still active, which it may no
+longer be once its `DOWN` arrived. -/
+theorem parked_monitor_before_demonitor :
+    Concurrent.check (fun outcome => only (.ok (.atom "true")) outcome || only (.ok (.atom "false")) outcome) 32
+      (.start {} (monitorsRaising fun reference =>
+        «demonitor/2» dispatcher reference (.cons (.atom "info") .nil))) = true ∧
+    Concurrent.check (only (.ok (.atom "true"))) 32
+      (.start {} (monitorsRaising fun reference =>
+        «demonitor/2» dispatcher reference (.cons (.atom "info") .nil))) = false := by
+  constructor <;> decide +kernel
+
+/-- A message a process sends itself after a monitor may arrive after its `DOWN`. -/
+theorem parked_monitor_before_self_send :
+    Concurrent.check (downOr (· matches .atom "x")) 32 (.start {} (monitorsRaising fun _ => do
+      let _ ← «send/2» dispatcher (.pid []) (.atom "x")
+      receiveAny)) = true ∧
+    Concurrent.check (only (.ok (.atom "x"))) 32 (.start {} (monitorsRaising fun _ => do
+      let _ ← «send/2» dispatcher (.pid []) (.atom "x")
+      receiveAny)) = false := by
+  constructor <;> decide +kernel
+
+/-- A process may find a monitored process dead after the monitor reached it,
+so the `DOWN` reports the reason, or before, so it reports `noproc`. -/
+theorem parked_monitor_before_liveness :
+    Concurrent.check (fun (outcome : Outcome Term) => match outcome with
+        | .ok (.tuple ⟨[.atom "false", .tuple ⟨[.atom "DOWN", _, _, _, reason]⟩]⟩) =>
+            only (.ok (.tuple #[.atom "boom", .nil])) (.ok reason) || only (.ok (.atom "noproc")) (.ok reason)
+        | .ok (.tuple ⟨[.atom "true", _]⟩) => true
+        | _ => false) 32
+      (.start {} (monitorsRaising fun _ => do
+        let alive ← «is_process_alive/1» dispatcher (.pid [1])
+        let down ← receiveAny
+        pure (.tuple #[alive, down]))) = true ∧
+    Concurrent.check (fun (outcome : Outcome Term) => match outcome with
+        | .ok (.tuple ⟨[.atom "false", .tuple ⟨[.atom "DOWN", _, _, _, .atom "noproc"]⟩]⟩) => true
+        | .ok (.tuple ⟨[.atom "true", _]⟩) => true
+        | _ => false) 32
+      (.start {} (monitorsRaising fun _ => do
+        let alive ← «is_process_alive/1» dispatcher (.pid [1])
+        let down ← receiveAny
+        pure (.tuple #[alive, down]))) = false := by
+  constructor <;> decide +kernel
+
 /-- A stack trace with one entry. -/
 private def trace (entry : Array Term) : Term := .cons (.tuple entry) .nil
 

@@ -200,11 +200,13 @@ term update is visible, which no other step can stage again for it, handling a s
                   state.dropsDown processId)]
               | none => []))
           state.processes))
-        (Kernel.filterMap (fun (processId, _) =>
-          (state.process processId).parked.map fun _ =>
-            (Key.unpark processId, Event.unpark processId,
-              .running (state.unpark processId).normalize tasks finished false, false))
-          state.processes))
+        (Kernel.filterMap (fun (processId, task) =>
+          if task.unparks state processId then
+            (state.process processId).parked.map fun _ =>
+              (Key.unpark processId, Event.unpark processId,
+                .running (state.unpark processId).normalize tasks finished false, false)
+          else none)
+          tasks))
         (Kernel.map (fun timer =>
           (Key.fire timer.reference, Event.fire timer.reference,
             .running (state.fire timer).normalize tasks finished false, false)) state.firing))
@@ -237,13 +239,29 @@ term update is visible, which no other step can stage again for it, handling a s
   | .running state tasks finished false, .phase processId =>
       (state.phase processId).map fun next => (Event.phase processId, .running next.normalize tasks finished false)
   | .running state tasks finished false, .unpark processId =>
-      (state.process processId).parked.map fun _ =>
-        (Event.unpark processId, .running (state.unpark processId).normalize tasks finished false)
+      (Kernel.lookup processId tasks).bind fun task =>
+        if task.unparks state processId then
+          (state.process processId).parked.map fun _ =>
+            (Event.unpark processId, .running (state.unpark processId).normalize tasks finished false)
+        else none
   | .running state tasks finished false, .fire reference =>
       (Kernel.find? (·.reference == reference) state.firing).map fun timer =>
         (Event.fire reference, .running (state.fire timer).normalize tasks finished false)
   | .running state tasks finished false, .commit =>
       state.persistent.staged.map fun update => (Event.commit update.owner, .running state.commit.normalize tasks finished false)
+
+/-- The unparking step with a key: the process has a parked monitor signal,
+which it sends. -/
+theorem Config.stepOf_unpark {state : State} {tasks : List (PID × Task α)}
+    {finished : Option (Except Exception α)} {processId : PID} {event : Event} {next : Config α}
+    (found : (Config.running state tasks finished false).stepOf (.unpark processId) = some (event, next)) :
+    ∃ parked, (state.process processId).parked = some parked ∧ Event.unpark processId = event ∧
+      Config.running (state.unpark processId).normalize tasks finished false = next := by
+  simp only [Config.stepOf, Option.bind_eq_some_iff] at found
+  obtain ⟨task, -, found⟩ := found
+  split at found
+  · simpa only [Option.map_eq_some_iff, Prod.mk.injEq] using found
+  · cases found
 
 /-! ### What a process continues with -/
 
@@ -668,7 +686,7 @@ Other steps are compared by evaluating them. -/
             !state.inertEntry source { source := processId, signal := .down reference (.atom "noproc") }
         | _ => true
       | _ => false
-  | .running state _ _ false, .unpark processId => state.alive processId && state.parkedMonitored processId
+  | .running _ _ _ false, .unpark _ => false
   | .running _ _ _ false, .fire _ => true
   | .running _ _ _ false, .commit => true
   | _, _ => false

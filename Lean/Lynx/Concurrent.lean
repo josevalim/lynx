@@ -35,7 +35,11 @@ links in any order and `DOWN` messages to its watchers in order, one at a time,
 then answers the requests still queued, one at a time. Monitor signals wait, as OTP's scheduler parks them,
 until their sender is scheduled out or signals the same process again, except
 by `is_process_alive/1` and `process_info/2`, which OTP may answer without a
-signal. A
+signal. A sender is only scheduled out here, with no signal to handle, before a
+step that may observe the signal's effect (`Task.unparks`): waiting, receiving
+with nothing matching, signaling itself, or a request that reads other
+processes or shared state. Its other steps cannot observe it, and what other
+processes observe reaches it only through such a step. A
 parked monitor signal of a process that ends, or of a monitor it removes, is
 dropped: its target would only remove the monitor again, and a `DOWN` it
 answers with only reaches a process that drops it.
@@ -1006,6 +1010,32 @@ value it resumes with if it was waiting for it, and the reason it exits with, if
     List (Transition α) :=
   Kernel.append (task.own state processId) (task.handle state processId)
 
+/-- Whether a parked monitor signal of a process may be sent before its next
+step: it has no signal to handle, and its next step may observe the signal's
+effect. That is waiting (for a reply, a marker, or its own exit signal),
+receiving with no handled message matching (with any timeout), signaling
+itself, or a request that reads other processes, shared state, or how its own
+links acted, such as `is_process_alive/1`, `link/1`, persistent terms, or
+`process_flag/2`. OTP sends a parked monitor signal when its process is
+scheduled out, or signals the same process again. Being scheduled out before
+its other steps is not modeled: environment reads and writes, sends to other
+processes, spawns, `monitor/2`, `unlink/1`, timers for others, and resuming
+once its own persistent term update is visible. What the signal changes
+reaches the process only through a step that may send it, which can always be
+taken first. -/
+@[expose] def Task.unparks (state : State) (processId : PID) (task : Task α) : Bool :=
+  (state.process processId).queue.isEmpty && (task.wait.isSome || match task.computation with
+    | .receive _ select _ =>
+        (selectMessage (select (state.view processId)) (state.process processId).mailbox).isNone
+    | .send target _ _ => target == processId
+    | .request query _ => match query with
+      | .monitor .. | .unlink _ | .persistentAwait => false
+      | .exit target .. => target == processId
+      | .sendAlias alias _ => alias.dropLast == processId
+      | .startTimer destination .. => destination == processId
+      | _ => true
+    | _ => false)
+
 /-- Whether a computation starts with a process request, which hands it to the scheduler. -/
 @[expose] def isRequest : Result α → Bool
   | Result.schedule .. | .send .. | .receive .. | .request .. => true
@@ -1082,10 +1112,12 @@ from has none. -/
           Kernel.map (fun next => (.phase processId, .running next.normalize tasks finished false))
             (state.phases processId))
           state.processes))
-        (Kernel.filterMap (fun (processId, _) =>
-          (state.process processId).parked.map fun _ =>
-            (.unpark processId, .running (state.unpark processId).normalize tasks finished false))
-          state.processes))
+        (Kernel.filterMap (fun (processId, task) =>
+          if task.unparks state processId then
+            (state.process processId).parked.map fun _ =>
+              (.unpark processId, .running (state.unpark processId).normalize tasks finished false)
+          else none)
+          tasks))
         (Kernel.map (fun timer =>
           (.fire timer.reference, .running (state.fire timer).normalize tasks finished false)) state.firing))
         (Kernel.map (fun update => (.commit update.owner, .running state.commit.normalize tasks finished false))
