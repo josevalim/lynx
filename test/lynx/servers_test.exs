@@ -8,7 +8,7 @@ defmodule Lynx.ServersTest do
     server_law(lockers_finish,
       config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {Locker, nil}}},
       bound: [moves: 1, instances: 2],
-      expects: match?(%{clients: %{lockers: [_, _]}}, config),
+      expects: length(config.clients.lockers) == 2,
       proof: ~LEAN"""
       refine ⟨8, fun depth deep => ?_⟩
       obtain ⟨depth, rfl⟩ := Nat.exists_eq_add_of_le' deep

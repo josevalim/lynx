@@ -11,6 +11,7 @@ public import Lynx.Modules.Erlang.erts_internal
 public import Lynx.Modules.Erlang.math
 public import Lynx.Modules.Erlang.sets
 public import Lynx.Modules.Erlang.persistent_term
+public import Lynx.Modules.Erlang.elixir_erl_pass
 public import Lynx.Modules.Erlang.gen_server
 public import Lynx.Modules.Elixir.GenServer
 public import Lynx.Servers.Client
@@ -227,6 +228,8 @@ private def expectedDeclarations : Array String := #[
   "Erlang.binary.«match/3»",
   "Erlang.binary.«split/2»",
   "Erlang.binary.«split/3»",
+  "Erlang.elixir_erl_pass.«no_parens_remote/2»",
+  "Erlang.elixir_erl_pass.«parens_map_field/2»",
   "Erlang.erlang.«*/2»",
   "Erlang.erlang.«++/2»",
   "Erlang.erlang.«+/1»",

@@ -168,6 +168,8 @@
   "+/1": {"pure": true},
   "++/2": {"pure": true},
   "*/2": {"pure": true}},
+ "elixir_erl_pass":
+ {"parens_map_field/2": {"pure": true}, "no_parens_remote/2": {"pure": false}},
  "binary":
  {"split/3": {"pure": true},
   "split/2": {"pure": true},
