@@ -751,6 +751,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.GenServer.Callbacks.mk",
   "Lynx.GenServer.Callbacks.«handle_call/3»",
   "Lynx.GenServer.Callbacks.«handle_cast/2»",
+  "Lynx.GenServer.Callbacks.«handle_continue/2»",
   "Lynx.GenServer.Callbacks.«handle_info/2»",
   "Lynx.GenServer.Callbacks.«init/1»",
   "Lynx.GenServer.Callbacks.«terminate/2»",
