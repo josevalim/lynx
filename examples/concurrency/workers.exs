@@ -29,11 +29,10 @@ defmodule WorkersProofsTest do
       proof: ~LEAN"""
       -- Spawning a worker calls its function one level down, and each of the
       -- parent's two nested receives runs one level further down.
-      refine ⟨2, fun depth deep => ?_⟩
-      obtain ⟨depth, rfl⟩ := Nat.exists_eq_add_of_le' deep
+      refine ⟨2, ?_⟩
       -- Evaluate every interleaving: the workers report in either order.
       exact Lynx.concurrent_of_check
-        (Lynx.apply «sum_workers_is_three:ensures/0» Erlang.program.fun_table (depth + 2))
+        (Lynx.apply «sum_workers_is_three:ensures/0» Erlang.program.fun_table 2)
         Lynx.Outcome.isTrue 64
         (fun _ => by lynx_kernel)
         fun _ => Lynx.Outcome.eq_of_isTrue

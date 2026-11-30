@@ -72,11 +72,15 @@ states instead that every run, or with `reaches: true` some run, of its
 servers and clients settles (`Lynx.Servers.concurrent`, or
 `Lynx.Servers.reachable`): the expectation is
 called with the pids of the servers and clients, and the run is a definition,
-`name:server`. An absent requires helper
+`name:server`. A theorem with `native: true` may prove `lhs = true` goals by
+compiled evaluation (`lynx_native`), whose axioms its audit then accepts, and
+cannot be exported. An absent requires helper
 means no assumption. Helpers that are not pure
 are called through `Lynx.apply helper table depth`, which passes them the dispatcher of the
 program's function table up to a call depth; an optional table names it, and it defaults
-to empty. Their statements hold from some depth on: `∃ bound, ∀ depth, bound ≤ depth → …`.
+to empty. Their statements hold from some depth on: `∃ bound, ∀ depth, bound ≤ depth → …`,
+except concurrent expectations, which hold at some depth: `∃ depth, …`. A run that needs
+more depth ends `exhausted`, which handlers do not catch and no accepted outcome is.
 Proofs are elaborated against these statements as given.
 Levels are `pure`, `apply`, `sequential`, and `concurrent`. Definitions, mutual groups,
 table entries, remote calls, and theorem helpers state their purity (`pure`, `sequential`, or
@@ -171,6 +175,8 @@ private structure DecodeState where
   spans : Array Span := #[]
   diagnostics : Array ProofDiagnostic := #[]
   theorems : Array (Name × Span) := #[]
+  /-- Theorems whose proofs may evaluate in compiled code (`native`). -/
+  nativeTheorems : Array Name := #[]
   /-- The source of each theorem's proof, rendered verbatim. -/
   proofSources : Array (Name × String) := #[]
   patternExtractions : Array PatternExtraction := #[]
@@ -1624,7 +1630,7 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
   | "theorem" => do
     fields j ["kind", "name", "params", "requires", "ensures", "proof", "span",
       "table", "requires_purity", "requires_dispatches", "ensures_purity",
-      "ensures_dispatches", "reaches", "servers", "clients"]
+      "ensures_dispatches", "reaches", "servers", "clients", "native"]
     let params ← (← arr j "params").mapM fun p => do
       pure (mkIdent (Name.mkSimple (← p.getStr?)))
     let arity := params.size
@@ -1666,6 +1672,11 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
     modify fun s => { s with
       theorems := s.theorems.push (name.getId, proofInfo)
       proofSources := s.proofSources.push (name.getId, source) }
+    match field j "native" with
+    | .ok value =>
+      unless (← value.getBool?) do throw "native must be true when present"
+      modify fun s => { s with nativeTheorems := s.nativeTheorems.push name.getId }
+    | .error _ => pure ()
     let ok := mkIdent ``Lynx.Outcome.ok
     let run := mkIdent ``Lynx.sequential
     let everyRun := mkIdent ``Lynx.concurrent
@@ -1683,6 +1694,10 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
       if level == "pure" then statement
       else Unhygienic.run `(∃ $bound:ident : $natType, ∀ $depth:ident : $natType,
         $bound ≤ $depth → $statement)
+    -- A concurrent expectation holds at some depth: a run that needs more ends
+    -- `exhausted`, which no law accepts, so depth only bounds how far runs go.
+    let someDepth (statement : TSyntax `term) : TSyntax `term :=
+      Unhygienic.run `(∃ $depth:ident : $natType, $statement)
     let direct (computation : TSyntax `term) : TSyntax `term :=
       Unhygienic.run `($computation = $exceptOk $trueTerm)
     let runs (computation : TSyntax `term) : TSyntax `term :=
@@ -1707,12 +1722,12 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
         let servers := Syntax.mkNumLit (toString (← count.getNat?))
         let clients := Syntax.mkNumLit (toString (← (← field j "clients").getNat?))
         let statement := if reaches then mkIdent `Lynx.Servers.reachable else mkIdent `Lynx.Servers.concurrent
-        pure (eventually ensuresPurity (Unhygienic.run `($statement $servers $clients $ensures)))
+        pure (someDepth (Unhygienic.run `($statement $servers $clients $ensures)))
       | .error _ => pure <| match ensuresPurity with
         | "pure" | "apply" => eventually ensuresPurity (direct ensures)
         | "concurrent" =>
-          if reaches then eventually ensuresPurity (Unhygienic.run `($someRun $ensures ($ok $trueTerm)))
-          else eventually ensuresPurity (everyRunEnds ensures)
+          if reaches then someDepth (Unhygienic.run `($someRun $ensures ($ok $trueTerm)))
+          else someDepth (everyRunEnds ensures)
         | _ => eventually ensuresPurity (runs ensures)
     pure (Unhygienic.run `(theorem $name $binders:bracketedBinder* : $goal := $proof))
   | "def" => do
@@ -1975,7 +1990,7 @@ private def comparisonDescription (type : Expr) : MetaM (Option String) := do
     return some s!"  expected: {← Meta.ppExpr expected}\n  got:      {← Meta.ppExpr actual}"
 
 /-- Describe the comparison inside a law's quantifiers: every depth from some
-bound on. -/
+bound on, or some depth. -/
 private partial def lawComparison (type : Expr) : MetaM (Option String) := do
   if type.isAppOfArity ``Exists 2 then
     Meta.lambdaTelescope type.appArg! fun _ body => lawComparison body
@@ -2077,6 +2092,7 @@ structure DecodedFile where
   private spans : Array Span
   private proofDiagnostics : Array ProofDiagnostic
   private theorems : Array (Name × Span)
+  private nativeTheorems : Array Name
   private proofSources : Array (Name × String)
   private reexportImports : Bool
   /-- The source of a prelude or postlude file, which is elaborated as written. -/
@@ -2239,7 +2255,7 @@ private def decodeFile (files : Array Json) (entry : Json) (env : Lean.Environme
         #[visibility] ++ options ++ #[start] ++ sectionCommands ++ #[stop], state, reexportImports)
     let commands := commands.map fun command => ⟨eraseScopes command.raw⟩
     return ⟨file, moduleName, imports, map, commands, key,
-      state.spans, state.diagnostics, state.theorems, state.proofSources,
+      state.spans, state.diagnostics, state.theorems, state.nativeTheorems, state.proofSources,
       reexportImports, source?⟩
   catch err => throw (IO.userError s!"{file}: {err}")
 
@@ -2553,10 +2569,20 @@ private def unimportable (entry : Json) (error : IO.Error) : Verified :=
       ("diagnostics", .arr #[diagnostic file module "error" error.toString])]
     source? := none, module? := none, artifacts := {} }
 
+/-- Whether an axiom is one `native_decide` adds for the closed `lhs = true` it
+evaluated in compiled code, which a law that allows native evaluation trusts. -/
+private def nativeAxiom (name : Name) : CoreM Bool := do
+  let components := name.components.map (·.toString)
+  let some index := components.idxOf? "_native" | return false
+  unless components[index + 1]? == some "native_decide" do return false
+  let some (.axiomInfo info) := (← getEnv).find? name | return false
+  let some (_, _, rhs) := info.type.eq? | return false
+  return rhs.isConstOf ``Bool.true && ((← getEnv).getModuleIdxFor? name).isNone
+
 /-- Verify a file against the results of the files it imports, reusing only successfully
 audited module artifacts. -/
 private def verifyFile (files : Array Json) (entry : Json) (options : Array (TSyntax `command))
-    (runtime : Runtime) (cacheDirectory temporary : System.FilePath) (checkSource : Bool)
+    (runtime : Runtime) (cacheDirectory temporary : System.FilePath) (checkSource exporting : Bool)
     (importing : Std.Mutex Unit) (imported : Array (String × Verified)) : IO Verified := do
   let started ← IO.monoMsNow
   let moduleString ← IO.ofExcept (str entry "module")
@@ -2599,6 +2625,14 @@ private def verifyFile (files : Array Json) (entry : Json) (options : Array (TSy
   let mut fileFailed := !file.proofDiagnostics.isEmpty
   let mut module? := none
   diagnostics := diagnostics ++ parsingDiagnostics file
+  -- An export is checked by other checkers, which cannot run compiled code.
+  if exporting then
+    for (name, info) in file.theorems do
+      if file.nativeTheorems.contains name then
+        fileFailed := true
+        diagnostics := diagnostics.push (diagnostic file.fileName file.moduleName "error"
+          "laws that allow native evaluation cannot be exported, as only Lean's compiler checks them"
+          info.location (some name))
   if checkSource && file.source?.isNone then
     if let some message ← checkRendered file source env then
       fileFailed := true
@@ -2632,10 +2666,14 @@ private def verifyFile (files : Array Json) (entry : Json) (options : Array (TSy
           let mut errors := #[]
           let namespaceId ← IO.ofExcept <| (identifier file.moduleName).run (← getEnv) |>.run' {}
           for (name, info) in file.theorems do
+            let native := file.nativeTheorems.contains name
             for axiomName in ← collectAxioms (namespaceId.getId ++ name) do
-              unless #[``propext, ``Classical.choice, ``Quot.sound].contains axiomName do
+              unless #[``propext, ``Classical.choice, ``Quot.sound].contains axiomName ||
+                  native && (← nativeAxiom axiomName) do
+                let hint := if !native && (← nativeAxiom axiomName) then
+                    "; allow native evaluation in the law with `native: true`" else ""
                 errors := errors.push (diagnostic file.fileName file.moduleName "error"
-                  s!"unexpected axiom: {axiomName}" info.location (some name))
+                  s!"unexpected axiom: {axiomName}{hint}" info.location (some name))
           return errors
         let errors ← (audit.run' { fileName := file.fileName, fileMap := file.fileMap }
           { env := state.env }).toIO (fun _ => IO.userError "law axiom audit failed")
@@ -2677,7 +2715,7 @@ private def verify (files : Array Json) (options : Array (TSyntax `command)) (ru
         fun results => do
           let imported ← (dependencies.zip results.toArray).mapM fun ((module, _), result) =>
             return (module, ← IO.ofExcept result)
-          verifyFile files entry options runtime cacheDirectory temporary checkSource importing
+          verifyFile files entry options runtime cacheDirectory temporary checkSource export?.isSome importing
             imported
       tasks := tasks.push (← IO.ofExcept (str entry "module"), task)
     -- Invalid input fails the request, once every file has stopped verifying.

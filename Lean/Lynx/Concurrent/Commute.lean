@@ -85,7 +85,7 @@ attribute [local instance high] Kernel.pidBEq
   identicalLists (fun record record' => record.1 == record'.1 && record.2.identical record'.2)
     first.processes second.processes &&
   identicalLists Timer.identical first.timers second.timers &&
-  first.persistent.identical second.persistent
+  first.persistent.identical second.persistent && first.timerCanceled == second.timerCanceled
 
 /-! ### Keys -/
 

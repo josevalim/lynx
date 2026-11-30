@@ -99,6 +99,11 @@ defmodule Lynx.Case do
       usually built with `~LEAN`. Both inline and heredoc sigils are accepted.
       Defaults to `rfl`, which only proves goals that hold by definitional equality.
 
+    * `:native` (optional) — when `true`, the proof may evaluate in compiled
+      code, as `lynx_native` does, so Lean's compiler checks it rather than its
+      kernel alone. Such laws cannot be exported. See "Proving concurrent laws"
+      in `Lynx`. Defaults to `false`.
+
   The expressions become the private predicate functions `name:requires/n` and
   `name:ensures/n`, which proofs refer to as `«name:requires/n»` and
   `«name:ensures/n»`.
@@ -140,6 +145,7 @@ defmodule Lynx.Case do
     requires = Keyword.get(opts, :requires, true)
 
     law = %{name: {name, Enum.map(params, &Lynx.var/1)}}
+    law = if Keyword.get(opts, :native, false), do: Map.put(law, :native, true), else: law
 
     law =
       if reaches?,
@@ -222,8 +228,13 @@ defmodule Lynx.Case do
       compile_error!(env, "law options must be a keyword list")
     end
 
-    for key <- Keyword.keys(opts), key not in [:requires, :expects, :reaches, :proof | extra] do
+    for key <- Keyword.keys(opts),
+        key not in [:requires, :expects, :reaches, :proof, :native | extra] do
       compile_error!(env, "unknown law option #{inspect(key)}")
+    end
+
+    if Keyword.get(opts, :native, false) not in [true, false] do
+      compile_error!(env, "law option :native must be true or false")
     end
 
     {expects, reaches?} =
@@ -284,7 +295,7 @@ defmodule Lynx.Case do
       evaluated when the module compiles, so it cannot use the law's arguments.
       Both options are validated when the laws group verifies.
 
-    * `:requires`, `:expects`, `:reaches`, and `:proof` — as in `law/2`. Both
+    * `:requires`, `:expects`, `:reaches`, `:proof`, and `:native` — as in `law/2`. Both
       `expects` and `reaches` can also access a variable named `config`,
       containing the pids of the servers and of each role's clients, as
       `%{servers: %{name => pid}, clients: %{role => [pid]}}`. The translated
@@ -305,11 +316,9 @@ defmodule Lynx.Case do
   does, as `Lynx.reachable` does:
 
   ```lean
-  ∃ bound : Nat, ∀ depth : Nat, bound ≤ depth →
-    Lynx.Servers.concurrent 1 2 (Lynx.apply «name:server/0» [] depth)
+  ∃ depth : Nat, Lynx.Servers.concurrent 1 2 (Lynx.apply «name:server/0» [] depth)
 
-  ∃ bound : Nat, ∀ depth : Nat, bound ≤ depth →
-    Lynx.Servers.reachable 1 2 (Lynx.apply «name:server/0» [] depth)
+  ∃ depth : Nat, Lynx.Servers.reachable 1 2 (Lynx.apply «name:server/0» [] depth)
   ```
 
   They are proven as concurrent laws are, with `Lynx.Servers.concurrent_of_check`
@@ -318,18 +327,26 @@ defmodule Lynx.Case do
   shows the processes left by a run that does not settle:
 
   ```lean
-  refine ⟨8, fun depth deep => ?_⟩
-  obtain ⟨depth, rfl⟩ := Nat.exists_eq_add_of_le' deep
+  refine ⟨8, ?_⟩
   exact Lynx.Servers.concurrent_of_check
-    (Lynx.apply «name:server/0» [] (depth + 8)) 1 2 256
+    (Lynx.apply «name:server/0» [] 8) 1 2 256
     (fun _ => by lynx_counterexample; lynx_kernel)
   ```
 
+  With `native: true`, `Lynx.Servers.concurrent_of_uncanceled_check` checks the
+  runs for one elapsed time with `lynx_native`, for laws whose runs never cancel
+  a timer yet to fire:
+
   ```lean
-  refine ⟨8, fun depth deep => ?_⟩
-  obtain ⟨depth, rfl⟩ := Nat.exists_eq_add_of_le' deep
+  refine ⟨8, ?_⟩
+  exact Lynx.Servers.concurrent_of_uncanceled_check
+    (Lynx.apply «name:server/0» [] 8) 1 2 256 (by lynx_native)
+  ```
+
+  ```lean
+  refine ⟨8, ?_⟩
   exact Lynx.Servers.reachable_of_schedule
-    (Lynx.apply «name:server/0» [] (depth + 8)) 1 2 (fun _ _ => 0) (by lynx_witness)
+    (Lynx.apply «name:server/0» [] 8) 1 2 (fun _ _ => 0) (by lynx_witness)
   ```
 
   Like `law/2`, it also defines a public function `name/n`, although the
@@ -371,6 +388,7 @@ defmodule Lynx.Case do
       "server law #{name}/#{length(args)} cannot be evaluated: server laws are only verified by Lynx"
 
     law = %{name: {name, Enum.map(params, &Lynx.var/1)}, config: config_name}
+    law = if Keyword.get(opts, :native, false), do: Map.put(law, :native, true), else: law
 
     law =
       if reaches?,

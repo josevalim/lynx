@@ -26,6 +26,8 @@ private structure Effect where
   records : List (PID × (Option ProcessState → Option ProcessState)) := []
   timers : Option (List Timer → List Timer) := none
   persistent : Option (PersistentTerms → PersistentTerms) := none
+  /-- Whether it cancels a timer yet to fire, whose reply reads the time elapsed. -/
+  timerCanceled : Bool := false
 
 /-- The first change of a process in a list of changes. -/
 private def changeOf : List (PID × (Option ProcessState → Option ProcessState)) → PID →
@@ -61,7 +63,8 @@ private def Effect.apply (effect : Effect) (state : State) : State :=
       changed.put processId (effect.record processId (state.record processId)))
     { state with
       timers := (effect.timers.getD id) state.timers
-      persistent := (effect.persistent.getD id) state.persistent }
+      persistent := (effect.persistent.getD id) state.persistent
+      timerCanceled := effect.timerCanceled || state.timerCanceled }
 
 private theorem foldl_put_record (change : PID → Option ProcessState) (processId : PID) :
     ∀ (processes : List PID) (start : State),
@@ -99,6 +102,7 @@ private def Effect.andThen (first second : Effect) : Effect where
     | some change, some change' => some (change' ∘ change)
     | some change, none => some change
     | none, change' => change'
+  timerCanceled := first.timerCanceled || second.timerCanceled
 
 private theorem changeOf_append (first second : List (PID × (Option ProcessState → Option ProcessState)))
     (outer : PID → Option ProcessState → Option ProcessState) (processId : PID)
@@ -458,20 +462,23 @@ private structure Realizes (effect : Effect) (before after : State) : Prop where
   timers : after.timers = (effect.timers.getD id) before.timers
   elapsed : after.elapsed = before.elapsed
   persistent : after.persistent = (effect.persistent.getD id) before.persistent
+  timerCanceled : after.timerCanceled = (effect.timerCanceled || before.timerCanceled)
 
 private theorem Realizes.refl (state : State) : Realizes {} state state :=
-  ⟨fun _ => rfl, rfl, rfl, rfl⟩
+  ⟨fun _ => rfl, rfl, rfl, rfl, rfl⟩
 
 private theorem Realizes.andThen {first second : Effect} {before middle after : State}
     (one : Realizes first before middle) (two : Realizes second middle after) :
     Realizes (first.andThen second) before after :=
   ⟨fun processId => by rw [two.record, one.record, Effect.record_andThen]; rfl,
     by rw [two.timers, one.timers, Effect.timers_andThen]; rfl, two.elapsed.trans one.elapsed,
-    by rw [two.persistent, one.persistent, Effect.persistent_andThen]; rfl⟩
+    by rw [two.persistent, one.persistent, Effect.persistent_andThen]; rfl,
+    by rw [two.timerCanceled, one.timerCanceled]; simp only [Effect.andThen]
+       cases first.timerCanceled <;> cases second.timerCanceled <;> rfl⟩
 
 private theorem Realizes.modify (state : State) (processId : PID) (change : ProcessState → ProcessState) :
     Realizes (Effect.modify processId change) state (state.modify processId change) := by
-  refine ⟨fun other => ?_, ?_, ?_, ?_⟩
+  refine ⟨fun other => ?_, ?_, ?_, ?_, ?_⟩
   · rw [Effect.record_modify]
     unfold State.modify
     split
@@ -484,6 +491,7 @@ private theorem Realizes.modify (state : State) (processId : PID) (change : Proc
       by_cases same : other = processId
       · subst same; simp [missing]
       · simp [same]
+  · unfold State.modify; split <;> rfl
   · unfold State.modify; split <;> rfl
   · unfold State.modify; split <;> rfl
   · unfold State.modify; split <;> rfl
@@ -502,14 +510,23 @@ private def Effect.retime (change : List Timer → List Timer) : Effect := { tim
 
 private theorem Realizes.retime (state : State) (change : List Timer → List Timer) :
     Realizes (Effect.retime change) state { state with timers := change state.timers } :=
-  ⟨fun _ => rfl, rfl, rfl, rfl⟩
+  ⟨fun _ => rfl, rfl, rfl, rfl, rfl⟩
+
+/-- Canceling a timer yet to fire: changing the timers, whose reply reads the time elapsed. -/
+private def Effect.cancelTimer (change : List Timer → List Timer) : Effect :=
+  { timers := some change, timerCanceled := true }
+
+private theorem Realizes.cancelTimer (state : State) (change : List Timer → List Timer) :
+    Realizes (Effect.cancelTimer change) state
+      { state with timers := change state.timers, timerCanceled := true } :=
+  ⟨fun _ => rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Changing only the persistent terms. -/
 private def Effect.reshare (change : PersistentTerms → PersistentTerms) : Effect := { persistent := some change }
 
 private theorem Realizes.reshare (state : State) (change : PersistentTerms → PersistentTerms) :
     Realizes (Effect.reshare change) state { state with persistent := change state.persistent } :=
-  ⟨fun _ => rfl, rfl, rfl, rfl⟩
+  ⟨fun _ => rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Queue a signal at a record. -/
 private def queueAt (source : PID) (signal : Signal) (process : ProcessState) : ProcessState :=
@@ -684,7 +701,7 @@ private def Effect.put (processId : PID) (process : ProcessState) : Effect :=
 
 private theorem Realizes.put (state : State) (processId : PID) (process : ProcessState) :
     Realizes (Effect.put processId process) state (state.set processId process) := by
-  refine ⟨fun other => ?_, rfl, rfl, rfl⟩
+  refine ⟨fun other => ?_, rfl, rfl, rfl, rfl⟩
   rw [State.record_set]
   by_cases same : other = processId
   · subst same; simp [Effect.put, Effect.record, changeOf]
@@ -864,7 +881,7 @@ private def State.requestEffect (state : State) (processId : PID) : Request → 
   | .cancelTimer reference =>
       match Kernel.find? (·.reference == reference) state.timers with
       | some _ =>
-          (Effect.retime (Kernel.filter (·.reference != reference))).andThen
+          (Effect.cancelTimer (Kernel.filter (·.reference != reference))).andThen
             (.modify processId fun process => { process with cancels := process.cancels + 1 })
       | none => {}
   | .persistentGet _ | .persistentAwait => {}
@@ -940,7 +957,7 @@ private theorem Realizes.request (state : State) (processId : PID) (next : Term 
     simp only [State.requestEffect, State.request]
     cases found : Kernel.find? (·.reference == reference) state.timers with
     | none => exact Realizes.refl _
-    | some timer => exact (Realizes.retime _ _).andThen (Realizes.modify _ _ _)
+    | some timer => exact (Realizes.cancelTimer _ _).andThen (Realizes.modify _ _ _)
   | persistentGet _ | persistentAwait =>
     simp only [State.requestEffect, State.request]
     repeat' split
@@ -1209,7 +1226,7 @@ private theorem Realizes.fire (state : State) (timer : Timer) :
 private def State.commitEffect (state : State) : Effect := .reshare fun _ => state.commit.persistent
 
 private theorem Realizes.commit (state : State) : Realizes state.commitEffect state state.commit := by
-  refine ⟨fun _ => ?_, ?_, ?_, rfl⟩ <;> unfold State.commit <;> split <;> rfl
+  refine ⟨fun _ => ?_, ?_, ?_, rfl, ?_⟩ <;> unfold State.commit <;> split <;> rfl
 
 /-- Committing reads only the persistent terms. -/
 private theorem State.commitEffect_congr {state other : State} (table : other.persistent.table = state.persistent.table)
@@ -1243,7 +1260,7 @@ private def Task.ownEffect (state : State) (processId : PID) : Task α → Effec
 
 private theorem Realizes.remove (state : State) (processId : PID) :
     Realizes { records := [(processId, fun _ => none)] } state (state.remove processId) := by
-  refine ⟨fun other => ?_, rfl, rfl, rfl⟩
+  refine ⟨fun other => ?_, rfl, rfl, rfl, rfl⟩
   rw [State.record_remove]
   by_cases same : other = processId
   · subst same; simp [Effect.record, changeOf]
@@ -2119,12 +2136,15 @@ private theorem Effect.InFrames.of_record {effect effect' : Effect} {frames : Li
 private theorem Effect.record_retime (change : List Timer → List Timer) (processId : PID) :
     (Effect.retime change).record processId = id := rfl
 
+private theorem Effect.record_cancelTimer (change : List Timer → List Timer) (processId : PID) :
+    (Effect.cancelTimer change).record processId = id := rfl
+
 private theorem Effect.InFrames.cancelTimerStep (state : State) (processId : PID) (change : List Timer → List Timer) :
-    ((Effect.retime change).andThen (.modify processId fun process => { process with cancels := process.cancels + 1 })).InFrames
+    ((Effect.cancelTimer change).andThen (.modify processId fun process => { process with cancels := process.cancels + 1 })).InFrames
       [(processId, Field.cancels, Field.cancels)] state :=
   (Effect.InFrames.single (state := state) (change := fun process => { process with cancels := process.cancels + 1 })
     (fun _ => by framed_update) ⟨11, by decide, .inl (by decide)⟩ (by decide)).of_record
-    fun processId => by rw [Effect.record_andThen, Effect.record_retime]; rfl
+    fun processId => by rw [Effect.record_andThen, Effect.record_cancelTimer]; rfl
 
 private theorem Effect.InFrames.startTimerStep (state : State) (processId destination : PID) (retime : Effect)
     (untimed : ∀ processId, retime.record processId = id) :
@@ -2537,7 +2557,8 @@ private theorem Effect.InFrames.handle {state : State} {tasks : List (PID × Tas
           simp only [State.handleEffect, normal, Bool.true_and]
           refine Effect.InFrames.andThen_quiet ?_ (restFramed _ _) (by quiet_frames) (by quiet_frames)
           split
-          · exact Effect.InFrames.single (fun _ => by framed_update) ⟨14, by decide, .inr (by decide)⟩ (by decide)
+          · rename_i contains; clear contains restFramed confined found queue popped
+            exact Effect.InFrames.single (fun _ => by framed_update) ⟨14, by decide, .inr (by decide)⟩ (by decide)
           · exact Effect.InFrames.empty _ _
     | _ => simp at confined
 
@@ -4186,6 +4207,9 @@ private theorem Effect.KeepsAlive.modify {processId : PID} {change : ProcessStat
 private theorem Effect.KeepsAlive.retime (change : List Timer → List Timer) : (Effect.retime change).KeepsAlive :=
   fun _ _ => rfl
 
+private theorem Effect.KeepsAlive.cancelTimer (change : List Timer → List Timer) : (Effect.cancelTimer change).KeepsAlive :=
+  fun _ _ => rfl
+
 private theorem Effect.KeepsAlive.gone {effect : Effect} (keeps : effect.KeepsAlive) (state : State) :
     (effect.apply state).gone = state.gone := by
   funext processId
@@ -4638,6 +4662,13 @@ private theorem CleanOutside.retime {state : State} {except : PID → Prop} (cha
   rw [Effect.record_apply, Effect.record_retime] at found
   exact clean processId outside process found
 
+private theorem CleanOutside.cancelTimer {state : State} {except : PID → Prop} (change : List Timer → List Timer)
+    (clean : CleanOutside state except) : CleanOutside ((Effect.cancelTimer change).apply state) except := by
+  intro processId outside process found
+  rw [(Effect.KeepsAlive.cancelTimer change).gone]
+  rw [Effect.record_apply, Effect.record_cancelTimer] at found
+  exact clean processId outside process found
+
 /-- Changing a record by an effect or by `State.modify` gives the same records. -/
 private theorem Effect.apply_modify_record (state : State) (processId other : PID) (change : ProcessState → ProcessState) :
     ((Effect.modify processId change).apply state).record other = (state.modify processId change).record other :=
@@ -4757,10 +4788,10 @@ private theorem Task.ownEffect_clean {state : State} {tasks : List (PID × Task 
     | cancelTimer reference =>
       simp only [Task.ownEffect, State.requestEffect]
       split
-      · refine CleanOutside.andThen (CleanOutside.modify (fun _ => rfl) (CleanOutside.retime _ clean)
+      · refine CleanOutside.andThen (CleanOutside.modify (fun _ => rfl) (CleanOutside.cancelTimer _ clean)
           fun _ process' found' => ?_)
-        rw [Effect.record_apply, Effect.record_retime, found] at found'; cases found'
-        rw [(Effect.KeepsAlive.retime _).gone]
+        rw [Effect.record_apply, Effect.record_cancelTimer, found] at found'; cases found'
+        rw [(Effect.KeepsAlive.cancelTimer _).gone]
         exact (clean processId (by simp) process found).neutral live live rfl rfl rfl rfl rfl fun _ mem => .inl mem
       · simpa [Effect.apply_empty] using clean
     | alive target =>
@@ -5843,6 +5874,11 @@ private theorem NoNewLinks.recordless {effect : Effect} (records : effect.record
   rw [Effect.record_apply, Effect.record_recordless records] at found
   exact ⟨process', found, mem⟩
 
+private theorem NoNewLinks.cancelTimer (state : State) (change : List Timer → List Timer) :
+    NoNewLinks state ((Effect.cancelTimer change).apply state) := fun processId process found => by
+  rw [Effect.record_apply, Effect.record_cancelTimer] at found
+  exact NoNewLinks.refl state processId process found
+
 private theorem NoNewLinks.retime (state : State) (change : List Timer → List Timer) :
     NoNewLinks state ((Effect.retime change).apply state) := fun processId process found => by
   rw [Effect.record_apply, Effect.record_retime] at found
@@ -6005,7 +6041,7 @@ private theorem Config.noNewLinks {state : State} {tasks : List (PID × Task α)
         | cancelTimer =>
           simp only [Task.ownEffect, State.requestEffect]
           split
-          · exact NoNewLinks.andThen (NoNewLinks.retime _ _) (NoNewLinks.modify _ _ fun _ _ mem _ => mem)
+          · exact NoNewLinks.andThen (NoNewLinks.cancelTimer _ _) (NoNewLinks.modify _ _ fun _ _ mem _ => mem)
           · exact NoNewLinks.empty state
         | alive target =>
           simp only [Task.ownEffect, State.requestEffect]
@@ -6786,7 +6822,8 @@ private theorem State.record_normalize' {state : State} (sorted : state.Sorted) 
 already normalized with fewer processes gone, is normalizing the other. -/
 private theorem State.normalize_absorbs {state other : State} (sorted : state.Sorted) (sorted' : other.Sorted)
     (timers : other.timers = state.timers) (elapsed : other.elapsed = state.elapsed)
-    (shared : other.persistent = state.persistent) (gone : other.gone = state.gone)
+    (shared : other.persistent = state.persistent) (timerCanceled : other.timerCanceled = state.timerCanceled)
+    (gone : other.gone = state.gone)
     (records : ∀ processId, other.record processId = state.record processId ∨
       ∃ fewer : PID → Bool, (∀ processId, fewer processId → state.gone processId) ∧
         other.record processId = ((state.record processId).map (normRecord fewer processId)).filter (!·.finished)) :
@@ -6808,7 +6845,7 @@ private theorem State.normalize_absorbs {state other : State} (sorted : state.So
   have processes : other.normalize.processes = state.normalize.processes :=
     Sorted.ext (Sorted.normalize sorted') (Sorted.normalize sorted) fun processId => by
       have := same processId; simpa [State.record, Kernel.lookup_eq] using this
-  exact State.ext processes timers shared elapsed
+  exact State.ext processes timers shared elapsed (by simpa [State.normalize] using timerCanceled)
 
 /-! ### Assembling: effects keep records sorted, and revive no process -/
 
@@ -6935,7 +6972,7 @@ private theorem Config.noRevive {state : State} {tasks : List (PID × Task α)}
         | cancelTimer =>
           simp only [Task.ownEffect, State.requestEffect]
           split
-          · exact (Effect.KeepsAlive.retime _).andThen (by keeps_alive)
+          · exact (Effect.KeepsAlive.cancelTimer _).andThen (by keeps_alive)
           · exact Effect.KeepsAlive.empty
         | alive target =>
           simp only [Task.ownEffect, State.requestEffect]
@@ -7010,6 +7047,8 @@ private theorem Effect.Unshared.modify (processId : PID) (change : ProcessState 
     (Effect.modify processId change).Unshared := rfl
 
 private theorem Effect.Unshared.retime (change : List Timer → List Timer) : (Effect.retime change).Unshared := rfl
+
+private theorem Effect.Unshared.cancelTimer (change : List Timer → List Timer) : (Effect.cancelTimer change).Unshared := rfl
 
 private theorem Effect.Unshared.put (processId : PID) (process : ProcessState) : (Effect.put processId process).Unshared :=
   rfl
@@ -7145,7 +7184,7 @@ private theorem Config.unshared {state : State} {tasks : List (PID × Task α)}
         | cancelTimer =>
           simp only [Task.ownEffect, State.requestEffect]
           split
-          · exact (Effect.Unshared.retime _).andThen (Effect.Unshared.modify _ _)
+          · exact (Effect.Unshared.cancelTimer _).andThen (Effect.Unshared.modify _ _)
           · exact Effect.Unshared.empty
         | alive target =>
           simp only [Task.ownEffect, State.requestEffect]
@@ -7550,6 +7589,21 @@ private theorem Effect.apply_elapsed (effect : Effect) (state : State) :
   unfold Effect.apply
   rw [kept]
 
+private theorem Effect.apply_timerCanceled (effect : Effect) (state : State) :
+    (effect.apply state).timerCanceled = (effect.timerCanceled || state.timerCanceled) := by
+  have kept : ∀ (pids : List PID) (start : State), (pids.foldl (fun changed processId =>
+      changed.put processId (effect.record processId (state.record processId))) start).timerCanceled =
+        start.timerCanceled := by
+    intro pids
+    induction pids with
+    | nil => intro _; rfl
+    | cons head rest ih =>
+      intro start
+      rw [List.foldl_cons, ih]
+      cases effect.record head (state.record head) <;> rfl
+  unfold Effect.apply
+  rw [kept]
+
 /-- A step apart from a first one, taken after it, normalized, reaches both
 effects applied in order, normalized. -/
 private theorem State.normalize_after {state raw raw' : State} {first second : Effect} {frames frames' : List Frame}
@@ -7588,7 +7642,7 @@ private theorem State.normalize_after {state raw raw' : State} {first second : E
       cases (second.apply (first.apply state)).record processId with
       | none => rfl
       | some process => exact State.liveOf_normalized
-  refine State.normalize_absorbs (Effect.apply_sorted _ (Effect.apply_sorted _ sorted)) sortedRaw' ?_ ?_ ?_ ?_ records
+  refine State.normalize_absorbs (Effect.apply_sorted _ (Effect.apply_sorted _ sorted)) sortedRaw' ?_ ?_ ?_ ?_ ?_ records
   · rw [realizes'.timers, Effect.apply_timers, Effect.apply_timers]
     show (second.timers.getD id) raw.timers = _
     rw [realizes.timers]
@@ -7597,6 +7651,9 @@ private theorem State.normalize_after {state raw raw' : State} {first second : E
   · rw [realizes'.persistent, Effect.apply_shared, Effect.apply_shared]
     show (second.persistent.getD id) raw.persistent = _
     rw [realizes.persistent]
+  · rw [realizes'.timerCanceled, Effect.apply_timerCanceled, Effect.apply_timerCanceled]
+    show (second.timerCanceled || raw.timerCanceled) = _
+    rw [realizes.timerCanceled]
   · funext processId
     simp only [State.gone, State.alive]
     have := live processId
@@ -7886,7 +7943,7 @@ private theorem Config.commutes_of_apart {elapsed : PID → Nat → Nat} {state 
       (fun processId => (apart_of_framesApart apartFrames processId).2) processId).symm
   have states : (second.apply (first.apply state)).normalize = (first.apply (second.apply state)).normalize := by
     refine State.normalize_absorbs (Effect.apply_sorted _ (Effect.apply_sorted _ within.1))
-      (Effect.apply_sorted _ (Effect.apply_sorted _ within.1)) ?_ ?_ ?_ ?_ fun processId => .inl (records processId)
+      (Effect.apply_sorted _ (Effect.apply_sorted _ within.1)) ?_ ?_ ?_ ?_ ?_ fun processId => .inl (records processId)
     · simp only [Effect.apply_timers]
       cases timed : timers
       · rw [((Config.timersFramed confined (timed ▸ found)).1 rfl).getD]; rfl
@@ -7902,6 +7959,8 @@ private theorem Config.commutes_of_apart {elapsed : PID → Nat → Nat} {state 
         · have two : second.persistent.getD id = id := unshared'.getD
           rw [two]; rfl
         · exact ((apart_of_framesApart apartFrames clock).1 stagedBit writes (.inr writes')).elim
+    · simp only [Effect.apply_timerCanceled]
+      cases first.timerCanceled <;> cases second.timerCanceled <;> rfl
     · funext processId
       simp only [State.gone, State.alive, records]
   rw [one, two, states]
@@ -7933,5 +7992,77 @@ private theorem Config.commutes_of_commutesAfter {elapsed : PID → Nat → Nat}
       view view' same
     subst equal
     exact ⟨_, _, _, rfl, rfl⟩
+
+/-! ### Canceling timers yet to fire -/
+
+private theorem Realizes.keepsTimerCanceled {effect : Effect} {before after : State} (realizes : Realizes effect before after)
+    (timerCanceled : before.timerCanceled = true) : after.timerCanceled = true := by
+  rw [realizes.timerCanceled, timerCanceled, Bool.or_true]
+
+/-- Whether a run canceled a timer yet to fire, whose reply depends on the
+time elapsed, or did not return, which ends it without a state. -/
+@[expose] def Config.TimerCanceled : Config α → Prop
+  | .start .. => False
+  | .running state _ _ false => state.timerCanceled = true
+  | .running _ _ _ true => True
+
+/-- Once a run cancelsTimer the time elapsed, it stays timerCanceled. -/
+theorem Config.TimerCanceled.step {config next : Config α} {event : Event} (timerCanceled : config.TimerCanceled)
+    (step : Step config event next) : next.TimerCanceled := by
+  cases config with
+  | start => exact timerCanceled.elim
+  | running state tasks finished exhausted =>
+    cases exhausted
+    case true => simp [Step, Config.successors] at step
+    have timerCanceled : state.timerCanceled = true := timerCanceled
+    simp only [Step, Config.successors, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
+      List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.exists, Option.mem_toList] at step
+    rcases step with (((⟨before, processId, task, after, -, transition, possible, same⟩ |
+      ⟨processId, process, -, phased⟩) | ⟨processId, process, -, unparked⟩) | ⟨timer, -, fired⟩) |
+      ⟨update, -, -, rfl⟩
+    · simp only [Prod.mk.injEq] at same
+      obtain ⟨-, rfl⟩ := same
+      have : transition.state.timerCanceled = true := by
+        simp only [Task.transitions, Kernel.append_eq, List.mem_append] at possible
+        rcases possible with possible | possible
+        · exact (Realizes.own possible).keepsTimerCanceled timerCanceled
+        · exact (Realizes.handleStep possible).keepsTimerCanceled timerCanceled
+      unfold Transition.apply
+      split
+      · trivial
+      · exact this
+    · obtain ⟨next', phase, same⟩ := phased
+      simp only [Prod.mk.injEq] at same
+      obtain ⟨-, rfl⟩ := same
+      show next'.normalize.timerCanceled = true
+      simp only [State.phases, Kernel.append_eq, Kernel.filterMap_eq, List.mem_append, List.mem_filterMap] at phase
+      rcases phase with ⟨target, -, linked⟩ | phased
+      · unfold State.linkPhase at linked
+        split at linked
+        · rename_i process found
+          split at linked
+          · split at linked
+            · simp only [Option.some.injEq] at linked; subst linked
+              exact (Realizes.linkExit (state.set _ _) _ _ _).keepsTimerCanceled timerCanceled
+            · simp at linked
+          · simp at linked
+        · simp at linked
+      · split at phased
+        · rename_i next phase
+          simp only [List.mem_singleton] at phased; subst phased
+          exact (Realizes.phase phase).keepsTimerCanceled timerCanceled
+        · simp at phased
+    · split at unparked
+      case isFalse => cases unparked
+      cases parked : (state.process processId).parked with
+      | none => simp [parked] at unparked
+      | some _ =>
+        simp only [parked, Option.map_some, Option.some.injEq, Prod.mk.injEq] at unparked
+        obtain ⟨-, rfl⟩ := unparked
+        exact (Realizes.unpark _ _).keepsTimerCanceled timerCanceled
+    · simp only [Prod.mk.injEq] at fired
+      obtain ⟨-, rfl⟩ := fired
+      exact (Realizes.fire _ _).keepsTimerCanceled timerCanceled
+    · exact (Realizes.commit _).keepsTimerCanceled timerCanceled
 
 end Lynx.Concurrent

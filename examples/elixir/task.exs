@@ -134,11 +134,10 @@ defmodule TaskProofsTest do
         cases x <;> simp [«double_in_task_doubles:requires/1», Erlang.erlang.«is_integer/1»] at requires ⊢
       -- The task is spawned, receives its work, and applies its function
       -- through :erlang.apply/2, each one level down.
-      refine ⟨4, fun depth deep => ?_⟩
-      obtain ⟨depth, rfl⟩ := Nat.exists_eq_add_of_le' deep
+      refine ⟨4, ?_⟩
       -- Evaluate every interleaving; only the final comparison depends on n.
       exact Lynx.concurrent_of_check
-        (Lynx.apply «double_in_task_doubles:ensures/1» Erlang.program.fun_table (depth + 4) (.integer n))
+        (Lynx.apply «double_in_task_doubles:ensures/1» Erlang.program.fun_table 4 (.integer n))
         Lynx.Outcome.isTrue 300
         (fun _ => by cbv)
         fun _ => Lynx.Outcome.eq_of_isTrue
@@ -152,13 +151,12 @@ defmodule TaskProofsTest do
         cases x <;> simp [«double_or_timeout_doubles:requires/1», Erlang.erlang.«is_integer/1»] at requires ⊢
       -- The task is spawned, receives its work, and applies its function
       -- through :erlang.apply/2, each one level down.
-      refine ⟨4, fun depth deep => ?_⟩
-      obtain ⟨depth, rfl⟩ := Nat.exists_eq_add_of_le' deep
+      refine ⟨4, ?_⟩
       -- The timeout may expire before or after the reply arrives. When the
       -- reply wins, the owner compares n * 2 with itself, which cbv decides
       -- with TaskProof.compare_int_self.
       exact Lynx.concurrent_of_check
-        (Lynx.apply «double_or_timeout_doubles:ensures/1» Erlang.program.fun_table (depth + 4) (.integer n))
+        (Lynx.apply «double_or_timeout_doubles:ensures/1» Erlang.program.fun_table 4 (.integer n))
         Lynx.Outcome.isTrue 300
         (fun _ => by cbv)
         fun _ => Lynx.Outcome.eq_of_isTrue
@@ -174,12 +172,11 @@ defmodule TaskProofsTest do
       proof: ~LEAN"""
       -- The task is spawned, receives its work, and applies its function
       -- through :erlang.apply/2, each one level down.
-      refine ⟨4, fun depth deep => ?_⟩
-      obtain ⟨depth, rfl⟩ := Nat.exists_eq_add_of_le' deep
+      refine ⟨4, ?_⟩
       -- lynx_counterexample reports a failing schedule quickly, before the
       -- kernel evaluates every interleaving.
       exact Lynx.concurrent_of_check
-        (Lynx.apply «ignore_drains_reply:ensures/0» Erlang.program.fun_table (depth + 4))
+        (Lynx.apply «ignore_drains_reply:ensures/0» Erlang.program.fun_table 4)
         Lynx.Outcome.isTrue 300
         (fun _ => by lynx_counterexample; lynx_kernel)
         fun _ => Lynx.Outcome.eq_of_isTrue
@@ -210,10 +207,9 @@ defmodule TaskProofsTest do
       proof: ~LEAN"""
       -- The task is spawned, receives its work, and applies its function
       -- through :erlang.apply/2, each one level down.
-      refine ⟨4, fun depth deep => ?_⟩
-      obtain ⟨depth, rfl⟩ := Nat.exists_eq_add_of_le' deep
+      refine ⟨4, ?_⟩
       exact Lynx.concurrent_of_check
-        (Lynx.apply «await_drains_reply:ensures/0» Erlang.program.fun_table (depth + 4))
+        (Lynx.apply «await_drains_reply:ensures/0» Erlang.program.fun_table 4)
         Lynx.Outcome.isTrue 300
         (fun _ => by lynx_counterexample; lynx_kernel)
         fun _ => Lynx.Outcome.eq_of_isTrue
@@ -264,10 +260,9 @@ defmodule TaskProofsTest do
       proof: ~LEAN"""
       -- Each task is spawned, receives its work, and applies its function
       -- through :erlang.apply/2, each one level down.
-      refine ⟨4, fun depth deep => ?_⟩
-      obtain ⟨depth, rfl⟩ := Nat.exists_eq_add_of_le' deep
+      refine ⟨4, ?_⟩
       exact Lynx.concurrent_of_check
-        (Lynx.apply «await_many_drains_replies:ensures/0» Erlang.program.fun_table (depth + 4))
+        (Lynx.apply «await_many_drains_replies:ensures/0» Erlang.program.fun_table 4)
         Lynx.Outcome.isTrue 600
         (fun _ => by lynx_counterexample; lynx_kernel)
         fun _ => Lynx.Outcome.eq_of_isTrue

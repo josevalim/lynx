@@ -5,6 +5,7 @@ import Lynx.Concurrent.Termination
 import Lynx.Concurrent.Confluence
 import Lynx.Term
 import Lynx.Servers
+import Lynx.Concurrent.Elapsed
 
 /-! Axiom audits of the concurrent model, of `checkSleep`'s soundness proof,
 of `check`'s, which rests on it, of laws over servers, of
@@ -23,6 +24,10 @@ run_cmd do
   LynxTest.ProofAudit.checkModule `Lynx.Concurrent.Confluence
   LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.checkSleep_sound
   LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.check_sound
+  LynxTest.ProofAudit.checkModule `Lynx.Concurrent.Elapsed
+  LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.check_sound_uncanceled
+  LynxTest.ProofAudit.checkDeclaration ``Lynx.concurrent_of_uncanceled_check
+  LynxTest.ProofAudit.checkDeclaration ``Lynx.Servers.concurrent_of_uncanceled_check
   LynxTest.ProofAudit.checkModule `Lynx.Servers
   LynxTest.ProofAudit.checkDeclaration ``Lynx.Servers.concurrent_of_check
   LynxTest.ProofAudit.checkDeclaration ``Lynx.Servers.reachable_of_schedule

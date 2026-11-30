@@ -161,9 +161,16 @@ defmodule Lynx do
       ```lean
       (requires : ∃ bound : Nat, ∀ depth : Nat, bound ≤ depth →
         Lynx.concurrent (Lynx.apply «law:requires/1» table depth x) (.ok Lynx.Term.true)) :
-      ∃ bound : Nat, ∀ depth : Nat, bound ≤ depth →
+      ∃ depth : Nat,
         Lynx.concurrent (Lynx.apply «law:ensures/1» table depth x) (.ok Lynx.Term.true)
       ```
+
+      The expectation holds at some depth rather than at every depth from a
+      bound: a run that needs more depth than it has ends with
+      `Lynx.Exception.exhausted`, which no handler catches and no law accepts,
+      so a depth at which every run succeeds is one where no run ran out. The
+      precondition is still assumed at every depth from a bound, so a concurrent
+      law cannot discharge another law's concurrent precondition.
 
   Both `Lynx.sequential` and `Lynx.concurrent` start from a fresh runtime:
   a single process, with an empty process dictionary, and an empty mailbox.
@@ -407,40 +414,60 @@ defmodule Lynx do
   order of steps that commute, so its cost grows with the races of the
   program rather than with every interleaving.
 
-  When the evaluation does not need to inspect the law's inputs, as for a law
-  without parameters, prove the check with `lynx_kernel`. It evaluates the
-  check in Lean's kernel, typically an order of magnitude faster than `cbv`,
-  with the call depth and the time elapsed before timers are canceled left
-  unknown:
+  Concurrent programs have two sources of symbolic values:
+
+    * the law's parameters, if it has any
+    * the time left that `:erlang.cancel_timer/1` reports, which depends on
+      the time elapsed
+
+  When the evaluation does not need to inspect those values, you can prove
+  the check with `lynx_kernel`. It evaluates the check in Lean's kernel,
+  typically an order of magnitude faster than `cbv`:
 
   ```lean
-  refine ⟨4, fun depth deep => ?_⟩
-  obtain ⟨depth, rfl⟩ := Nat.exists_eq_add_of_le' deep
+  refine ⟨4, ?_⟩
   exact Lynx.concurrent_of_check
-    (Lynx.apply «law:ensures/0» Erlang.program.fun_table (depth + 4))
+    (Lynx.apply «law:ensures/0» Erlang.program.fun_table 4)
     Lynx.Outcome.isTrue 300 (fun _ => by lynx_counterexample; lynx_kernel)
     fun _ => Lynx.Outcome.eq_of_isTrue
   ```
 
-  The kernel cannot decide what depends on an unknown value, so when the
-  processes compare a symbolic input, evaluate with `cbv`. For example,
+  For speed while developing a law, you may replace `Lynx.concurrent_of_check`
+  and `lynx_kernel` with `Lynx.concurrent_of_uncanceled_check` and
+  `lynx_native`, which evaluates the check in compiled code instead, typically
+  two orders of magnitude faster. It needs a check without symbolic values: the
+  law has no parameters, or the proof makes them concrete first, and
+  `Lynx.concurrent_of_uncanceled_check` checks the runs for one elapsed time,
+  which covers every elapsed time as long as no run cancels a timer yet to
+  fire. Laws must explicitly pass `native: true` to enable such tactics:
+
+  ```lean
+  refine ⟨4, ?_⟩
+  exact Lynx.concurrent_of_uncanceled_check
+    (Lynx.apply «law:ensures/0» Erlang.program.fun_table 4)
+    Lynx.Outcome.isTrue 300 (by lynx_native) fun _ => Lynx.Outcome.eq_of_isTrue
+  ```
+
+  Such a proof trusts Lean's compiler, not only its kernel, including any
+  `implemented_by` or `extern` replacement the evaluation reaches and the
+  law cannot be exported. Switch back to `lynx_kernel` and drop `native: true`
+  once the law holds.
+
+  When symbolic values are inspected, evaluate with `cbv`. For example,
   for a law over an integer `x` that is only carried by messages and arithmetic:
 
   ```lean
   obtain ⟨n, rfl⟩ : ∃ n, x = .integer n := by
     cases x <;> simp [«law:requires/1», Erlang.erlang.«is_integer/1»] at requires ⊢
-  refine ⟨1, fun depth deep => ?_⟩
-  obtain ⟨depth, rfl⟩ := Nat.exists_eq_add_of_le' deep
+  refine ⟨1, ?_⟩
   exact Lynx.concurrent_of_check
-    (Lynx.apply «law:ensures/1» Erlang.program.fun_table (depth + 1) (.integer n))
+    (Lynx.apply «law:ensures/1» Erlang.program.fun_table 1 (.integer n))
     Lynx.Outcome.isTrue 300 (fun _ => by cbv)
     fun _ => Lynx.Outcome.eq_of_isTrue
   ```
 
   `Lynx.Outcome.isTrue` accepts the outcome the law expects, and `cbv`
   evaluates the check for an unknown time elapsed before timers are canceled.
-  Programs that only compare the time left `:erlang.cancel_timer/1` reports
-  with `false` evaluate without knowing it.
 
   A few things to keep in mind:
 
@@ -448,11 +475,10 @@ defmodule Lynx do
       so evaluation can select the program's branches. Evaluation covers every
       `n` at once only when no branch the processes take depends on its value.
 
-    * Writing the depth as `depth + 1` lets evaluation take the level the spawned
-      function consumes, and the level the receive of its reply consumes, whatever
-      the remaining depth. A minimum is required for proofs. Evaluation takes
-      longer as the bound grows, so choose the smallest bound that covers the
-      program.
+    * The depth bounds the calls along each run: here, the level the spawned
+      function consumes, and the level the receive of its reply consumes. A run
+      that needs more ends `exhausted`, and the check rejects it. Choose the
+      smallest depth that covers the program.
 
     * Evaluation stops at comparisons it cannot decide and does not explore
       the runs after them, so the proof does not close. Give `cbv` a lemma
@@ -463,14 +489,13 @@ defmodule Lynx do
       the signals already queued are handled, so a law about `Task.await/2`
       with a timeout must allow both outcomes.
 
-  When a check of a closed program fails, such as a law without parameters,
-  `lynx_counterexample` explains why. Run it before evaluating the check, as in
-  `(by lynx_counterexample; cbv)`: it runs the program in Lean's interpreter
-  and fails with a run the check rejects, one step per line, or with one that
-  takes more steps than the depth. Otherwise it leaves the goal for `lynx_kernel`
-  or `cbv`. It proves nothing itself. Traces show the first process as `<0>` and
-  its first child as `<0.1>`, and references as their allocating process followed
-  by a count, as in `#Ref<0.1>`.
+  When a check of a closed program fails, `lynx_counterexample` explains why.
+  Run it before evaluating the check, as in `(by lynx_counterexample; cbv)`:
+  it runs the program in Lean's interpreter and fails with a run the check
+  rejects, one step per line, or with one that takes more steps than the depth.
+  Otherwise it leaves the goal for `lynx_kernel` or `cbv`. It proves nothing
+  itself. Traces show the first process as `<0>` and its first child as `<0.1>`, and
+  references as their allocating process followed by a count, as in `#Ref<0.1>`.
 
   See `examples/elixir/task.exs` for laws about `Task.async/1`,
   `Task.await/2`, and `Task.ignore/1`, which link and monitor, so they are
@@ -484,7 +509,7 @@ defmodule Lynx do
   instead of `Lynx.concurrent`:
 
   ```lean
-  ∃ bound : Nat, ∀ depth : Nat, bound ≤ depth →
+  ∃ depth : Nat,
     Lynx.reachable (Lynx.apply «law:ensures/1» table depth x) (.ok Lynx.Term.true)
   ```
 
@@ -493,10 +518,9 @@ defmodule Lynx do
   in Lean's interpreter, so that the kernel only follows it:
 
   ```lean
-  refine ⟨1, fun depth deep => ?_⟩
-  obtain ⟨depth, rfl⟩ := Nat.exists_eq_add_of_le' deep
+  refine ⟨1, ?_⟩
   exact Lynx.reachable_of_schedule
-    (Lynx.apply «law:ensures/0» Erlang.program.fun_table (depth + 1))
+    (Lynx.apply «law:ensures/0» Erlang.program.fun_table 1)
     Lynx.Outcome.isTrue (fun _ _ => 0) (by lynx_witness)
     fun _ => Lynx.Outcome.eq_of_isTrue
   ```
@@ -504,8 +528,8 @@ defmodule Lynx do
   Generally speaking, prefer `expects:` unless you want to specifically
   validate a particular outcome.
 
-  Note the model includes every run OTP can take, but it may include runs OTP
-  cannot take. In particular, timers and receive timeouts do not measure
+  Note the model includes every run Erlang/OTP can take, but it may include
+  runs Erlang/OTP cannot take. In particular, timers and receive timeouts do not measure
   wall-clock time, so they may fire in orders elapsed time would rule out (see
   "Limitations"). This makes `expects:` laws cover every run OTP can take, but
   `reaches:` shows an outcome is possible in the model, not necessarily in OTP.
@@ -559,7 +583,8 @@ defmodule Lynx do
 
   An export contains the translated modules and every declaration they depend
   on. Exporting bypasses the verification cache, and an export is written only
-  when every module verifies. Check an export with Lean's kernel and every
+  when every module verifies. Laws with `native: true` cannot be exported, as
+  only Lean's compiler checks their evaluation. Check an export with Lean's kernel and every
   bundled checker:
 
   ```shell
@@ -591,6 +616,7 @@ defmodule Lynx do
           optional(:reaches) => atom(),
           optional(:config) => map(),
           optional(:bound) => keyword(),
+          optional(:native) => boolean(),
           required(:proof) => String.t() | Lynx.Lean.t()
         }
 
@@ -665,6 +691,9 @@ defmodule Lynx do
       `Lynx.Lean` value, usually built with `~LEAN`. Diagnostics point to the
       file and position of a `Lynx.Lean` value, and to the module's file
       for binaries.
+
+    * `:native` (optional) — `true` to let the proof evaluate in compiled code,
+      as `lynx_native` does. See `Lynx.Case.law/2`.
 
   The predicate functions receive the law's arguments in order. They remain
   ordinary functions of the module, so export them, or otherwise keep them from

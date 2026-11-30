@@ -1925,10 +1925,11 @@ private theorem PersistentTerms.eq_of_identical {first second : PersistentTerms}
 private theorem State.eq_of_identical {first second : State} (same : first.identical second = true)
     (elapsed : first.elapsed = second.elapsed) : first = second := by
   simp only [State.identical, Bool.and_eq_true] at same
-  obtain ⟨⟨same, timed⟩, persistent⟩ := same
+  obtain ⟨⟨⟨same, timed⟩, persistent⟩, timerCanceled⟩ := same
   refine State.ext (eq_of_identicalLists (same := fun record record' : PID × ProcessState =>
       record.1 == record'.1 && record.2.identical record'.2) (fun {record record'} equal => ?_) same)
     (eq_of_identicalLists Timer.eq_of_identical timed) (PersistentTerms.eq_of_identical persistent) elapsed
+    (by simpa using timerCanceled)
   obtain ⟨key, value⟩ := record
   obtain ⟨key', value'⟩ := record'
   simp only [Bool.and_eq_true, beq_iff_eq] at equal

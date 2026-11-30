@@ -65,6 +65,32 @@ defmodule Lynx.RunnerTest do
   end
 
   @tag :tmp_dir
+  test "accepts native evaluation only in laws that allow it, which are not exported",
+       %{tmp_dir: tmp_dir} do
+    proof = "exact (fun (_ : (1 + 1 == 2) = true) => rfl) (by lynx_native)"
+
+    files = fn law ->
+      [file(@literal_erl, "Elixir.Native", [definition("ensures", success()), law])]
+    end
+
+    assert [%{status: :error, diagnostics: [%{message: "unexpected axiom: " <> _}]}] =
+             Lynx.Commands.verify!(@lean_dir, files.(theorem("law", proof)))
+
+    native = Map.put(theorem("law", proof), "native", true)
+    assert [%{status: :ok}] = Lynx.Commands.verify!(@lean_dir, files.(native))
+
+    path = Path.join(tmp_dir, "export.ndjson")
+
+    assert [
+             %{
+               status: :error,
+               diagnostics: [%{message: "laws that allow native evaluation" <> _}]
+             }
+           ] =
+             Lynx.Commands.verify!(@lean_dir, files.(native), export: path)
+  end
+
+  @tag :tmp_dir
   test "writes compiled modules next to their sources in olean mode", %{tmp_dir: tmp_dir} do
     files = [file(@literal_erl, "Elixir.Debugged", [definition("value", success())])]
 
