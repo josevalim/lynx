@@ -7,7 +7,7 @@ public section
 
 /-! Generic servers started by `GenServer.start_link/2` with a module known at
 compile time, and the calls and casts that reach them.
-The translator replaces each call with `Lynx.GenServer.start`, passing the
+The translator replaces each call with `Lynx.Servers.GenServer.start`, passing the
 callbacks the module defines as Lean functions, so the server calls them
 directly instead of through the program table.
 
@@ -21,7 +21,7 @@ other messages with `handle_info/2`, and continues with `handle_continue/2`,
 and end with `terminate/2`, also when stopped; other system messages are not
 modeled and do not return. -/
 
-namespace Lynx.GenServer
+namespace Lynx.Servers.GenServer
 
 open Lynx Erlang.erlang
 
@@ -548,4 +548,4 @@ it carries when it is another one. A reply other than `ok` raises
         list [.pid process, reason, .atom "infinity"]]]))
     | exception => .error exception
 
-end Lynx.GenServer
+end Lynx.Servers.GenServer

@@ -5,7 +5,8 @@ public import Lynx.Modules.Erlang.erlang.Process
 public import Lynx.Modules.Erlang.erlang.Exceptions
 public import Lynx.Modules.Erlang.erlang.Conversions
 public import Lynx.Modules.Erlang.erlang.Hashing
-public import Lynx.GenServer
+public import Lynx.Servers.GenServer
+public import Lynx.Servers
 
 public section
 

@@ -346,6 +346,25 @@ private def withContinuation (name : TSyntax `ident) (body next : TSyntax `term)
         ($nextName : $unitType → $resultType) => $bodyName $nextName)
       (fun $name => $body) (fun (_ : $unitType) => $next))
 
+/-- The callbacks a server or client module defines, as an instance of the
+callbacks structure `callbacksType`. Each callback fills the field named after
+it, when the model uses it; the others are missing. Processes call them
+directly, with the caller's dispatcher. -/
+private def behaviourCallbacks (map : FileMap) (info : Span) (callbacksType : Name)
+    (callbacks : Array Json) (decode : Json → DecodeM (TSyntax `term)) :
+    DecodeM (TSyntax `term) := do
+  let modeled := getStructureFields (← read) callbacksType
+  let callbacks ← callbacks.filterMapM fun callback => do
+    fields callback ["name", "arity", "vars", "call"]
+    let name := Name.mkSimple s!"{← str callback "name"}/{← (← field callback "arity").getNat?}"
+    unless modeled.contains name do return none
+    let name := mkIdent name
+    let vars ← (← arr callback "vars").mapM (param map info)
+    let call ← decode (← field callback "call")
+    let value : TSyntax `term := Unhygienic.run `($(mkIdent ``Option.some) (fun $vars* => $call))
+    pure (some (Unhygienic.run `(Lean.Parser.Term.structInstField| $name:ident := $value)))
+  pure (Unhygienic.run `({ $[$callbacks:structInstField],* }))
+
 private partial def catchAllPattern (j : Json) : Except String Bool := do
   match ← str j "kind" with
   | "var" | "wildcard" => return true
@@ -699,7 +718,7 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
     return id
   let info ← span map j parent
   let kind ← str j "kind"
-  if pattern && kind ∈ ["local_call", "remote_call", "fun_call", "gen_server", "bind", "return", "raise", "raise_dynamic", "reraise", "nonzero_width", "orelse", "andalso", "in", "match", "receive", "try", "stacktrace", "label", "jump"] then
+  if pattern && kind ∈ ["local_call", "remote_call", "fun_call", "gen_server", "servers_root", "bind", "return", "raise", "raise_dynamic", "reraise", "nonzero_width", "orelse", "andalso", "in", "match", "receive", "try", "stacktrace", "label", "jump"] then
     throw s!"{kind} is not valid in patterns"
   let result ← match kind with
   | "$type" => do
@@ -1034,22 +1053,36 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
     let dispatcher ← requireDispatcher "start servers"
     if (← get).pureContext then throw "computations returning Except cannot start servers"
     let module ← term map info false (← field j "module")
-    -- Each callback the module defines fills the field named after it, when
-    -- the model uses it; the others are missing. The server calls them directly, with the caller's
-    -- dispatcher.
-    let modeled := getStructureFields (← read) `Lynx.GenServer.Callbacks
-    let callbacks ← (← arr j "callbacks").filterMapM fun callback => do
-      fields callback ["name", "arity", "vars", "call"]
-      let name := Name.mkSimple s!"{← str callback "name"}/{← (← field callback "arity").getNat?}"
-      unless modeled.contains name do return none
-      let name := mkIdent name
-      let vars ← (← arr callback "vars").mapM (param map info)
-      let call ← term map info false (← field callback "call")
-      let value : TSyntax `term := Unhygienic.run `($(mkIdent ``Option.some) (fun $vars* => $call))
-      pure (some (Unhygienic.run `(Lean.Parser.Term.structInstField| $name:ident := $value)))
+    let callbacks ← behaviourCallbacks map info `Lynx.Servers.GenServer.Callbacks
+      (← arr j "callbacks") (term map info false)
     let argument ← term map info false (← field j "argument")
-    let start := mkIdent `Lynx.GenServer.start
-    pure (Unhygienic.run `($start $dispatcher $module { $[$callbacks:structInstField],* } $argument))
+    let start := mkIdent `Lynx.Servers.GenServer.start
+    pure (Unhygienic.run `($start $dispatcher $module $callbacks $argument))
+  | "servers_root" => do
+    fields j ["kind", "servers", "roles", "moves", "instances", "span"]
+    let dispatcher ← requireDispatcher "run servers"
+    if (← get).pureContext then throw "computations returning Except cannot run servers"
+    let servers ← (← arr j "servers").mapM fun server => do
+      fields server ["name", "module", "callbacks", "argument"]
+      let name ← term map info false (← field server "name")
+      let module ← term map info false (← field server "module")
+      let callbacks ← behaviourCallbacks map info `Lynx.Servers.GenServer.Callbacks
+        (← arr server "callbacks") (term map info false)
+      let argument ← term map info false (← field server "argument")
+      let server := mkIdent `Lynx.Servers.Server.mk
+      pure (Unhygienic.run `($server $name $module $callbacks $argument))
+    let roles ← (← arr j "roles").mapM fun role => do
+      fields role ["name", "callbacks", "argument"]
+      let name ← term map info false (← field role "name")
+      let callbacks ← behaviourCallbacks map info `Lynx.Servers.Client.Callbacks
+        (← arr role "callbacks") (term map info false)
+      let argument ← term map info false (← field role "argument")
+      let role := mkIdent `Lynx.Servers.Role.mk
+      pure (Unhygienic.run `($role $name $callbacks $argument))
+    let moves := Syntax.mkNumLit (toString (← (← field j "moves").getNat?))
+    let instances := Syntax.mkNumLit (toString (← (← field j "instances").getNat?))
+    let root := mkIdent `Lynx.Servers.root
+    pure (Unhygienic.run `($root $dispatcher [$servers,*] [$roles,*] $moves $instances))
   | "label" => do
     fields j ["kind", "label", "continuation", "body", "span"]
     let label := mkIdent (Name.mkSimple s!"lynxLabel_{← str j "label"}")

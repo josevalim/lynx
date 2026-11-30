@@ -11,7 +11,7 @@ which the client calls directly instead of through the program table.
 A client calls `init/2` once, then `step/1` up to its budget of moves, and
 exits with reason `normal` once they are used. -/
 
-namespace Lynx.Client
+namespace Lynx.Servers.Client
 
 open Lynx
 
@@ -42,4 +42,4 @@ and its budget of moves. A module that does not define a callback raises
   let state ← init servers argument
   loop callbacks state moves
 
-end Lynx.Client
+end Lynx.Servers.Client

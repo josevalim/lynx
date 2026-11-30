@@ -19,7 +19,7 @@ import all Init.Data.Ord.String
 trapping exits. -/
 
 namespace LynxTest.GenServer
-open Lynx Erlang.erlang
+open Lynx Lynx.Servers Erlang.erlang
 
 private def dispatcher : Dispatcher := Dispatcher.ofTable [] 1
 

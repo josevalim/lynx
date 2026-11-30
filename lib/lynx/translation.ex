@@ -114,13 +114,38 @@ defmodule Lynx.Translation do
   def verify(%__MODULE__{} = translation, name, laws) when is_atom(name) and is_list(laws) do
     laws = Enum.map(laws, &law!/1)
 
-    Enum.reduce(laws, MapSet.new(), fn {{law, arity} = key, _}, seen ->
+    Enum.reduce(laws, MapSet.new(), fn {{law, arity} = key, _, _}, seen ->
       if key in seen do
         raise ArgumentError, "law #{law}/#{arity} is given more than once"
       end
 
       MapSet.put(seen, key)
     end)
+
+    # Server laws run their configuration through a root function, which is
+    # added to the module and proven in place of the law's ensures function.
+    {module, translation} = fetch_module!(translation, name, fn -> [] end)
+
+    definitions =
+      for {_, _, roots} <- laws, {key, root, ensures} <- roots, into: module.definitions do
+        if Map.has_key?(module.definitions, key) do
+          {function, arity} = key
+          raise ArgumentError, "#{inspect(name)} already defines #{function}/#{arity}"
+        end
+
+        if not Map.has_key?(module.definitions, ensures) do
+          {function, arity} = ensures
+
+          raise ArgumentError,
+                "#{inspect(name)} does not define #{function}/#{arity}, which receives " <>
+                  "the law's arguments and the pids of its servers and clients"
+        end
+
+        {key, {:function, root}}
+      end
+
+    translation = put_in(translation.modules[name].definitions, definitions)
+    laws = for {key, theorem, _} <- laws, do: {key, theorem}
 
     helpers =
       for {{_, arity}, law} <- laws,
@@ -134,7 +159,8 @@ defmodule Lynx.Translation do
   end
 
   defp law!(%{name: {name, params}} = law) when is_atom(name) and is_list(params) do
-    for key <- Map.keys(law), key not in [:name, :requires, :ensures, :reaches, :proof] do
+    for key <- Map.keys(law),
+        key not in [:name, :requires, :ensures, :reaches, :proof, :config, :bound] do
       raise ArgumentError, "unknown law key #{inspect(key)} in #{inspect(law)}"
     end
 
@@ -194,6 +220,21 @@ defmodule Lynx.Translation do
           raise ArgumentError, "law #{name} requires a :proof, as a binary or Lynx.Lean value"
       end
 
+    {ensures, roots} =
+      case law do
+        %{config: config} ->
+          root = :"#{name}:root"
+
+          core = server_root!(name, names, config, law[:bound], ensures)
+          {root, [{{root, length(names)}, core, {ensures, length(names) + 1}}]}
+
+        %{bound: _} ->
+          raise ArgumentError, "law #{name} accepts :bound only with :config"
+
+        %{} ->
+          {ensures, []}
+      end
+
     theorem =
       Map.merge(requires, reaches)
       |> Map.merge(%{
@@ -205,12 +246,119 @@ defmodule Lynx.Translation do
         "span" => []
       })
 
-    {{name, length(params)}, theorem}
+    {{name, length(params)}, theorem, roots}
   end
 
   defp law!(law) do
     raise ArgumentError,
           "law must be a map with :name as {name, params}, got: #{inspect(law)}"
+  end
+
+  # The root function of a server law, in Core: it runs the configuration with
+  # Lynx.Servers.root/4 and passes the law's variables and the pids it returns
+  # to the ensures function.
+  defp server_root!(name, names, config, bound, ensures) do
+    {servers, roles} =
+      case config do
+        %{servers: servers, clients: clients} = config
+        when map_size(config) == 2 and is_map(servers) and is_map(clients) ->
+          {servers, clients}
+
+        _ ->
+          raise ArgumentError,
+                "law #{name} :config must be a map with :servers and :clients maps, " <>
+                  "got: #{inspect(config)}"
+      end
+
+    {moves, instances} =
+      case bound do
+        [moves: moves, instances: instances]
+        when is_integer(moves) and moves >= 0 and is_integer(instances) and instances >= 0 ->
+          {moves, instances}
+
+        _ ->
+          raise ArgumentError,
+                "law #{name} :bound must be [moves: k, instances: n] with non-negative " <>
+                  "integers, got: #{inspect(bound)}"
+      end
+
+    vars =
+      Map.new(Enum.with_index(names), fn {var, index} -> {var, :cerl.c_var(:"_#{index}")} end)
+
+    entries = fn entries, kind ->
+      for {entry, spec} <- Enum.sort(entries) do
+        case spec do
+          {module, arg} when is_atom(entry) and is_atom(module) ->
+            :cerl.c_tuple_skel([
+              :cerl.c_atom(entry),
+              :cerl.c_atom(module),
+              config_core!(name, arg, vars)
+            ])
+
+          _ ->
+            raise ArgumentError,
+                  "law #{name} #{kind} must map names to {module, argument}, got: " <>
+                    inspect({entry, spec})
+        end
+      end
+      |> :cerl.make_list()
+    end
+
+    params = for var <- names, do: vars[var]
+    pids = :cerl.c_var(:_config)
+
+    root =
+      :cerl.c_call(:cerl.c_atom(Lynx.Servers), :cerl.c_atom(:root), [
+        entries.(servers, "servers"),
+        entries.(roles, "clients"),
+        :cerl.c_int(moves),
+        :cerl.c_int(instances)
+      ])
+
+    body =
+      :cerl.c_let(
+        [pids],
+        root,
+        :cerl.c_apply(:cerl.c_fname(ensures, length(names) + 1), params ++ [pids])
+      )
+
+    :cerl.c_fun(params, body)
+  end
+
+  # A configuration argument as Core, with each law variable in place of its
+  # Lynx.Var.
+  defp config_core!(name, %Lynx.Var{name: var} = value, vars) do
+    case vars do
+      %{^var => core} ->
+        core
+
+      %{} ->
+        raise ArgumentError, "law #{name} :config uses an unknown variable: #{inspect(value)}"
+    end
+  end
+
+  defp config_core!(name, tuple, vars) when is_tuple(tuple),
+    do:
+      tuple |> Tuple.to_list() |> Enum.map(&config_core!(name, &1, vars)) |> :cerl.c_tuple_skel()
+
+  defp config_core!(name, [head | tail], vars),
+    do: :cerl.c_cons_skel(config_core!(name, head, vars), config_core!(name, tail, vars))
+
+  defp config_core!(name, map, vars) when is_map(map) and not is_struct(map, Lynx.Var) do
+    pairs =
+      for {key, value} <- Enum.sort(map) do
+        :cerl.c_map_pair(config_core!(name, key, vars), config_core!(name, value, vars))
+      end
+
+    :cerl.c_map(pairs)
+  end
+
+  defp config_core!(name, value, _vars) do
+    if :cerl.is_literal_term(value) do
+      :cerl.abstract(value)
+    else
+      raise ArgumentError, "law #{name} :config must contain only data, got: #{inspect(value)}"
+    end
   end
 
   @doc "Translates the requested functions and their local and remote callees."
@@ -288,16 +436,18 @@ defmodule Lynx.Translation do
 
   defp local_dispatch(translation, _module), do: {:none, translation}
 
-  # GenServer.start_link/2 is replaced by Lynx.GenServer.start, which the
-  # runtime module of erlang exports, so its callers import that module.
+  # GenServer.start_link/2 and the root of server laws are replaced by
+  # Lynx.Servers.GenServer.start and Lynx.Servers.root, which the runtime module
+  # of erlang exports, so their callers import that module.
   defp remote_call(
          %__MODULE__{stack: [caller | _]} = translation,
-         GenServer,
-         :start_link,
-         2,
+         module,
+         function,
+         arity,
          _,
          funs
-       ) do
+       )
+       when {module, function, arity} in [{GenServer, :start_link, 2}, {Lynx.Servers, :root, 4}] do
     translation =
       update_in(%{translation | funs: funs}.external_calls[caller], fn
         nil -> MapSet.new([:erlang])
@@ -335,7 +485,9 @@ defmodule Lynx.Translation do
 
       # Calls by module name reach only exported functions, as in OTP.
       :error when module == caller ->
-        if exported?(translation.modules[caller], function, arity),
+        data = translation.modules[caller]
+
+        if exported?(data, function, arity) and not injected?(data, function, arity, span_anno),
           do: :local,
           else: {:undefined, translation.funs, translation}
 
@@ -366,7 +518,7 @@ defmodule Lynx.Translation do
 
     {target, translation} = fetch_module!(translation, module, location)
 
-    if exported?(target, function, arity) do
+    if exported?(target, function, arity) and not injected?(target, function, arity, span_anno) do
       translate_defined(translation, module, function, arity, location)
     else
       {:undefined, translation.funs, translation}
@@ -533,6 +685,18 @@ defmodule Lynx.Translation do
           laws: [],
           file: file
         }
+    end
+  end
+
+  # Whether a callback the translator looks up was injected by `use Using`,
+  # which places the function in Using's source. The translator then leaves it
+  # out, as if the module did not define it.
+  defp injected?(data, function, arity, span_anno) do
+    with {:lynx_injected_by, using} <- List.keyfind(span_anno, :lynx_injected_by, 0),
+         %{{^function, ^arity} => {_, core}} <- data.definitions do
+      {:file, using.module_info(:compile)[:source]} in :cerl.get_ann(core)
+    else
+      _ -> false
     end
   end
 

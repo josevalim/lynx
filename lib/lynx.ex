@@ -589,6 +589,8 @@ defmodule Lynx do
           optional(:requires) => atom(),
           optional(:ensures) => atom(),
           optional(:reaches) => atom(),
+          optional(:config) => map(),
+          optional(:bound) => keyword(),
           required(:proof) => String.t() | Lynx.Lean.t()
         }
 
@@ -650,6 +652,14 @@ defmodule Lynx do
 
     * `:requires` (optional) — the name of the precondition function of
       `module`. Omit it for an unconditional law.
+
+    * `:config` and `:bound` (optional) — instead of calling the `:ensures` or
+      `:reaches` function directly, run servers and clients and pass it the
+      law's arguments followed by their pids, as `Lynx.Case.server_law/2`
+      does. `:config` is `%{servers: %{name => {module, arg}}, clients: %{role
+      => {module, arg}}}`, where arguments may contain the law's variables, and
+      `:bound` is `[moves: k, instances: n]`. The law proves the function
+      `name:root/n`, which Lynx adds to `module`.
 
     * `:proof` (required) — the Lean tactic proof, as a binary or as a
       `Lynx.Lean` value, usually built with `~LEAN`. Diagnostics point to the

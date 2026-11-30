@@ -30,7 +30,7 @@ def «handle_info/2» (_0 : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.Exception 
   pure (Lynx.Term.tuple #[Lynx.Term.atom "noreply", _1])
 
 def «start/1» (lynxDispatch : Lynx.Dispatcher) (_0 : Lynx.Term) : Lynx.Result Lynx.Term :=
-  Lynx.GenServer.start lynxDispatch (Lynx.Term.atom "gen_servers")
+  Lynx.Servers.GenServer.start lynxDispatch (Lynx.Term.atom "gen_servers")
     { «init/1» := Option.some (fun vlynx_callback_1 => «init/1» lynxDispatch vlynx_callback_1),
       «handle_call/3» :=
         Option.some

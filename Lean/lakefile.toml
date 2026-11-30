@@ -5,7 +5,7 @@ testDriver = "LynxTest"
 
 [[lean_lib]]
 name = "Lynx"
-globs = ["Lynx", "Lynx.Client", "Lynx.Modules.+"]
+globs = ["Lynx", "Lynx.Modules.+"]
 
 [[lean_lib]]
 name = "LynxTest"
