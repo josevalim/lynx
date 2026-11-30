@@ -42,6 +42,7 @@ public def main : IO Unit := do
     { module := `Lynx.Modules.Erlang.sets },
     { module := `Lynx.Modules.Erlang.erts_internal },
     { module := `Lynx.Modules.Erlang.persistent_term },
+    { module := `Lynx.Modules.Erlang.elixir_erl_pass },
     { module := `Lynx.Modules.Erlang.gen_server },
     { module := `Lynx.Modules.Elixir.GenServer }]
     {} (loadExts := true)

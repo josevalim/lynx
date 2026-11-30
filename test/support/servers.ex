@@ -7,8 +7,7 @@ defmodule Lynx.Support.Lock do
 
   def handle_call(:lock, from, %{holder: nil} = state), do: {:reply, :ok, %{state | holder: from}}
 
-  def handle_call(:lock, from, %{waiting: waiting} = state),
-    do: {:noreply, %{state | waiting: waiting ++ [from]}}
+  def handle_call(:lock, from, state), do: {:noreply, %{state | waiting: state.waiting ++ [from]}}
 
   def handle_call(:unlock, _from, %{waiting: []} = state),
     do: {:reply, :ok, %{state | holder: nil}}

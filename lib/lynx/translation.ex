@@ -50,6 +50,7 @@ defmodule Lynx.Translation do
     {GenServer, :stop, 3} => {:concurrent, false},
     {:erlang, :apply, 2} => {:pure, true},
     {:erlang, :apply, 3} => {:pure, true},
+    {:elixir_erl_pass, :no_parens_remote, 2} => {:pure, true},
     {:erlang, :make_fun, 3} => {:pure, true},
     {:maps, :filter, 2} => {:pure, true},
     {:maps, :fold, 3} => {:pure, true},
