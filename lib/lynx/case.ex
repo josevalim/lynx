@@ -278,17 +278,21 @@ defmodule Lynx.Case do
       may only pass along, as client and server arguments.
 
     * `:bound` (required) — `[moves: k, instances: n]`, the number of steps
-      each client takes at most and the number of clients of each role.
+      each client takes at most and the number of clients of each role. It is
+      evaluated when the module compiles, so it cannot use the law's arguments.
+      Both options are validated when the laws group verifies.
 
-    * `:requires`, `:expects`, `:reaches`, and `:proof` — as in `law/2`. The
-      expected expression may also use `config`: the pids of the servers and
-      of each role's clients, as
-      `%{servers: %{name => pid}, clients: %{role => [pid]}}`.
+    * `:requires`, `:expects`, `:reaches`, and `:proof` — as in `law/2`. Both
+      `expects` and `reaches` can also access a variable named `config`,
+      containing the pids of the servers and of each role's clients, as
+      `%{servers: %{name => pid}, clients: %{role => [pid]}}`. The translated
+      arities of `expects` and `reaches` are increased by one.
 
-  The expressions become the predicate functions `name:requires/n` and
-  `name:ensures/n+1`, which receives `config` last, and the law proves the
-  function `name:root/n`, which runs the configuration. Unlike `law/2`, it
-  defines no executable function.
+  The law states that, in every run of the configuration within the bound,
+  the clients end and the expected expression holds. Proofs refer to a run
+  of the configuration as `«name:server/n»`. Like `law/2`, it also defines
+  a public function `name/n`, although the function currentl]y raises instead
+  of emulating a run.
   """
   defmacro server_law(call, opts) do
     {law, definition} = server_law_definition(__CALLER__, call, opts)
@@ -312,27 +316,20 @@ defmodule Lynx.Case do
         compile_error!(env, "server law requires the :config option to be given")
       end)
 
+    # The bound is validated with the configuration, as the law is encoded.
     bound =
-      case Keyword.fetch(opts, :bound) do
-        {:ok, [moves: moves, instances: instances] = bound}
-        when is_integer(moves) and moves >= 0 and is_integer(instances) and instances >= 0 ->
-          bound
-
-        {:ok, _} ->
-          compile_error!(
-            env,
-            "server law :bound must be [moves: k, instances: n] with non-negative integers"
-          )
-
-        :error ->
-          compile_error!(env, "server law requires the :bound option to be given")
-      end
+      Keyword.get_lazy(opts, :bound, fn ->
+        compile_error!(env, "server law requires the :bound option to be given")
+      end)
 
     requires_name = :"#{name}:requires"
     ensures_name = :"#{name}:ensures"
     config_name = :"#{name}:config"
 
-    law = %{name: {name, Enum.map(params, &Lynx.var/1)}, config: config_name, bound: bound}
+    executable_message =
+      "server law #{name}/#{length(args)} cannot be evaluated: server laws are only verified by Lynx"
+
+    law = %{name: {name, Enum.map(params, &Lynx.var/1)}, config: config_name}
 
     law =
       if reaches?,
@@ -348,6 +345,7 @@ defmodule Lynx.Case do
       quote do
         %{
           unquote_splicing(Macro.escape(Map.to_list(law))),
+          bound: unquote(bound),
           proof: Lynx.Case.__proof__(unquote(proof))
         }
       end
@@ -379,6 +377,10 @@ defmodule Lynx.Case do
 
         @doc false
         def unquote(config_name)(unquote_splicing(helper_args)), do: unquote(config)
+
+        def unquote(name)(unquote_splicing(helper_args)) do
+          raise RuntimeError, unquote(executable_message)
+        end
       end
 
     {law, definition}

@@ -122,39 +122,30 @@ defmodule Lynx.Translation do
       MapSet.put(seen, key)
     end)
 
-    # Server laws run their configuration through a root function, which is
-    # added to the module and proven in place of the law's ensures function.
-    {module, translation} = fetch_module!(translation, name, fn -> [] end)
-
-    definitions =
-      for {_, _, roots} <- laws, {key, root, ensures} <- roots, into: module.definitions do
-        if Map.has_key?(module.definitions, key) do
-          {function, arity} = key
-          raise ArgumentError, "#{inspect(name)} already defines #{function}/#{arity}"
-        end
-
-        if not Map.has_key?(module.definitions, ensures) do
-          {function, arity} = ensures
-
-          raise ArgumentError,
-                "#{inspect(name)} does not define #{function}/#{arity}, which receives " <>
-                  "the law's arguments and the pids of its servers and clients"
-        end
-
-        {key, {:function, root}}
-      end
-
-    translation = put_in(translation.modules[name].definitions, definitions)
-    laws = for {key, theorem, _} <- laws, do: {key, theorem}
-
+    # The ensures function of a server law also receives the pids.
     helpers =
-      for {{_, arity}, law} <- laws,
+      for {{_, arity}, law, server} <- laws,
           key <- ["requires", "ensures"],
           Map.has_key?(law, key),
           uniq: true,
-          do: {String.to_atom(law[key]), arity}
+          do:
+            {String.to_atom(law[key]),
+             if(key == "ensures" and server, do: arity + 1, else: arity)}
 
     translation = translate(translation, name, helpers)
+
+    # Server laws carry their servers and client roles, encoded in the module's
+    # translation context.
+    {laws, translation} =
+      Enum.map_reduce(laws, translation, fn
+        {key, theorem, nil}, translation ->
+          {{key, theorem}, translation}
+
+        {key, theorem, server}, translation ->
+          {encoded, translation} = server_law!(translation, name, theorem["name"], server)
+          {{key, Map.put(theorem, "server", encoded)}, translation}
+      end)
+
     put_in(translation.modules[name].laws, laws)
   end
 
@@ -220,19 +211,11 @@ defmodule Lynx.Translation do
           raise ArgumentError, "law #{name} requires a :proof, as a binary or Lynx.Lean value"
       end
 
-    {ensures, roots} =
+    server =
       case law do
-        %{config: config} ->
-          root = :"#{name}:root"
-
-          core = server_root!(name, names, config, law[:bound], ensures)
-          {root, [{{root, length(names)}, core, {ensures, length(names) + 1}}]}
-
-        %{bound: _} ->
-          raise ArgumentError, "law #{name} accepts :bound only with :config"
-
-        %{} ->
-          {ensures, []}
+        %{config: config} -> server_config!(name, names, config, law[:bound])
+        %{bound: _} -> raise ArgumentError, "law #{name} accepts :bound only with :config"
+        %{} -> nil
       end
 
     theorem =
@@ -246,7 +229,7 @@ defmodule Lynx.Translation do
         "span" => []
       })
 
-    {{name, length(params)}, theorem, roots}
+    {{name, length(params)}, theorem, server}
   end
 
   defp law!(law) do
@@ -254,10 +237,14 @@ defmodule Lynx.Translation do
           "law must be a map with :name as {name, params}, got: #{inspect(law)}"
   end
 
-  # The root function of a server law, in Core: it runs the configuration with
-  # Lynx.Servers.root/4 and passes the law's variables and the pids it returns
-  # to the ensures function.
-  defp server_root!(name, names, config, bound, ensures) do
+  # The servers and client roles of a server law as {name, module, argument} in
+  # name order, with arguments as Core whose law variables are its parameters.
+  defp server_config!(name, names, config, bound) do
+    # The pids of the servers and clients are passed to ensures as `config`.
+    if :config in names do
+      raise ArgumentError, "law #{name} runs servers, so no variable may be named config"
+    end
+
     {servers, roles} =
       case config do
         %{servers: servers, clients: clients} = config
@@ -282,18 +269,13 @@ defmodule Lynx.Translation do
                   "integers, got: #{inspect(bound)}"
       end
 
-    vars =
-      Map.new(Enum.with_index(names), fn {var, index} -> {var, :cerl.c_var(:"_#{index}")} end)
+    vars = Map.new(names, fn var -> {var, :cerl.c_var(var)} end)
 
     entries = fn entries, kind ->
       for {entry, spec} <- Enum.sort(entries) do
         case spec do
           {module, arg} when is_atom(entry) and is_atom(module) ->
-            :cerl.c_tuple_skel([
-              :cerl.c_atom(entry),
-              :cerl.c_atom(module),
-              config_core!(name, arg, vars)
-            ])
+            {entry, module, config_core!(name, arg, vars)}
 
           _ ->
             raise ArgumentError,
@@ -301,28 +283,57 @@ defmodule Lynx.Translation do
                     inspect({entry, spec})
         end
       end
-      |> :cerl.make_list()
     end
 
-    params = for var <- names, do: vars[var]
-    pids = :cerl.c_var(:_config)
+    %{
+      servers: entries.(servers, "servers"),
+      roles: entries.(roles, "clients"),
+      moves: moves,
+      instances: instances
+    }
+  end
 
-    root =
-      :cerl.c_call(:cerl.c_atom(Lynx.Servers), :cerl.c_atom(:root), [
-        entries.(servers, "servers"),
-        entries.(roles, "clients"),
-        :cerl.c_int(moves),
-        :cerl.c_int(instances)
-      ])
+  # Encodes the servers and client roles of a server law, translating the
+  # callbacks of their modules, which must be other modules than the law's.
+  defp server_law!(%__MODULE__{stack: stack} = translation, name, law, server) do
+    for {_, module, _} <- server.servers ++ server.roles, module == name do
+      raise ArgumentError,
+            "law #{law} runs #{inspect(module)}, the module of the law, which must define " <>
+              "its servers and clients in other modules"
+    end
 
-    body =
-      :cerl.c_let(
-        [pids],
-        root,
-        :cerl.c_apply(:cerl.c_fname(ensures, length(names) + 1), params ++ [pids])
-      )
+    case :lynx_core_to_leanj.server_law(
+           name,
+           server.servers,
+           server.roles,
+           %{},
+           translation.funs,
+           {%{translation | stack: [name | stack]}, &remote_call/6}
+         ) do
+      {:ok, servers, roles, dispatches, funs, translation} ->
+        # Pooled literals are defined where the law's file uses them.
+        translation = %{translation | stack: stack, funs: funs}
 
-    :cerl.c_fun(params, body)
+        # The run of the servers is in the runtime module of erlang.
+        translation =
+          update_in(translation.external_calls[name], &MapSet.put(&1 || MapSet.new(), :erlang))
+
+        encoded = %{
+          "servers" => servers,
+          "roles" => roles,
+          "moves" => server.moves,
+          "instances" => server.instances,
+          "module" => :lynx_core_to_leanj.module_name(name)
+        }
+
+        encoded = if dispatches, do: Map.put(encoded, "dispatches", true), else: encoded
+
+        {encoded, translation}
+
+      {:error, anno, reason} ->
+        raise CompileError,
+              source_location(anno, translation.modules[name].file) ++ [description: reason]
+    end
   end
 
   # A configuration argument as Core, with each law variable in place of its
@@ -436,9 +447,8 @@ defmodule Lynx.Translation do
 
   defp local_dispatch(translation, _module), do: {:none, translation}
 
-  # GenServer.start_link/2 and the root of server laws are replaced by
-  # Lynx.Servers.GenServer.start and Lynx.Servers.root, which the runtime module
-  # of erlang exports, so their callers import that module.
+  # GenServer.start_link/2 is replaced by Lynx.Servers.GenServer.start, which
+  # the runtime module of erlang exports, so its callers import that module.
   defp remote_call(
          %__MODULE__{stack: [caller | _]} = translation,
          module,
@@ -447,7 +457,7 @@ defmodule Lynx.Translation do
          _,
          funs
        )
-       when {module, function, arity} in [{GenServer, :start_link, 2}, {Lynx.Servers, :root, 4}] do
+       when {module, function, arity} == {GenServer, :start_link, 2} do
     translation =
       update_in(%{translation | funs: funs}.external_calls[caller], fn
         nil -> MapSet.new([:erlang])
@@ -487,7 +497,7 @@ defmodule Lynx.Translation do
       :error when module == caller ->
         data = translation.modules[caller]
 
-        if exported?(data, function, arity) and not injected?(data, function, arity, span_anno),
+        if exported?(data, function, arity),
           do: :local,
           else: {:undefined, translation.funs, translation}
 
@@ -518,7 +528,7 @@ defmodule Lynx.Translation do
 
     {target, translation} = fetch_module!(translation, module, location)
 
-    if exported?(target, function, arity) and not injected?(target, function, arity, span_anno) do
+    if exported?(target, function, arity) do
       translate_defined(translation, module, function, arity, location)
     else
       {:undefined, translation.funs, translation}
@@ -676,27 +686,29 @@ defmodule Lynx.Translation do
         raise CompileError, source_location(span_anno, file) ++ [description: reason]
 
       definitions ->
+        # The gen_server callbacks that `use GenServer` injects, which its
+        # source holds, are left out: the model gives modules that do not
+        # define them OTP's defaults.
+        source = {:file, GenServer.module_info(:compile)[:source]}
+        callbacks = MapSet.new(:gen_server.behaviour_info(:callbacks))
+
+        injected =
+          for {key, {_, fun}} <- definitions,
+              key in callbacks and source in :cerl.get_ann(fun),
+              into: MapSet.new(),
+              do: key
+
+        exports = MapSet.new(:cerl.module_exports(core), &:cerl.var_name/1)
+
         %{
           definitions: definitions,
-          exports: MapSet.new(:cerl.module_exports(core), &:cerl.var_name/1),
+          exports: MapSet.difference(exports, injected),
           protocol: :lynx_core_to_leanj.called_protocol(core),
           translations: %{},
           literals: %{},
           laws: [],
           file: file
         }
-    end
-  end
-
-  # Whether a callback the translator looks up was injected by `use Using`,
-  # which places the function in Using's source. The translator then leaves it
-  # out, as if the module did not define it.
-  defp injected?(data, function, arity, span_anno) do
-    with {:lynx_injected_by, using} <- List.keyfind(span_anno, :lynx_injected_by, 0),
-         %{{^function, ^arity} => {_, core}} <- data.definitions do
-      {:file, using.module_info(:compile)[:source]} in :cerl.get_ann(core)
-    else
-      _ -> false
     end
   end
 
@@ -848,8 +860,12 @@ defmodule Lynx.Translation do
                 "contents" => contents
               }
 
+              # Server laws also call the callbacks of their servers and clients.
               dispatches? =
-                Enum.any?(contents, &(&1["requires_dispatches"] || &1["ensures_dispatches"]))
+                Enum.any?(contents, fn law ->
+                  law["requires_dispatches"] || law["ensures_dispatches"] ||
+                    get_in(law, ["server", "dispatches"])
+                end)
 
               [with_dispatcher_purity(file, dispatches?, dispatcher_purity)]
           end
@@ -934,14 +950,16 @@ defmodule Lynx.Translation do
       law =
         for key <- ["requires", "ensures"], Map.has_key?(law, key), reduce: law do
           law ->
+            # The ensures function of a server law also receives the pids.
+            arity = if key == "ensures" and law["server"], do: arity + 1, else: arity
             helper = translations[{String.to_existing_atom(law[key]), arity}]
             law = Map.put(law, key <> "_purity", Atom.to_string(helper.purity))
             if helper.dispatches, do: Map.put(law, key <> "_dispatches", true), else: law
         end
 
       # Some run reaching an outcome only differs from every run reaching it
-      # for concurrent code.
-      if law["reaches"] == true and law["ensures_purity"] != "concurrent" do
+      # for concurrent code, which a server law always runs.
+      if law["reaches"] == true and law["ensures_purity"] != "concurrent" and !law["server"] do
         raise CompileError,
           description:
             "law #{law["name"]} uses reaches, which requires concurrent code, " <>
