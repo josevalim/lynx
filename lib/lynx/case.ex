@@ -338,6 +338,9 @@ defmodule Lynx.Case do
   runs for one elapsed time in compiled code, for laws whose runs never cancel
   a timer yet to fire.
 
+  `reaches:` laws are proven with `Lynx.Servers.reachable_of_schedule`, from a
+  schedule `lynx_witness` finds:
+
   ```lean
   refine ⟨8, ?_⟩
   exact Lynx.Servers.reachable_of_schedule

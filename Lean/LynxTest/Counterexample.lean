@@ -54,6 +54,31 @@ example : Concurrent.check (hello ·.outcome) 32 (.start {} race) = true := by
   lynx_counterexample
   cbv
 
+/--
+error: Found a schedule where the program returns timeout:
+  1. <0> spawns <0.1>
+  2. <0> times out waiting for a message
+  3. <0> exits with normal
+  4. <0.1> sends hello to <0>
+  5. <0.1> exits with normal
+where elapsed = fun _ _ => 0
+-/
+#guard_msgs in
+example : Concurrent.Checked (hello ·.outcome) 32 race := by
+  lynx_counterexample
+  lynx_kernel
+
+/-- Locals a tactic introduced are in the search's context. -/
+example : ∀ elapsed, Concurrent.check (answered ·.outcome) 32 (.start {} race elapsed) = true := by
+  intro elapsed
+  lynx_counterexample
+  lynx_kernel
+
+/-- Without a counterexample, a `Checked` goal is left as it is. -/
+example : Concurrent.Checked (answered ·.outcome) 32 race := by
+  lynx_counterexample
+  lynx_kernel
+
 /-- Without a counterexample, the goal is left for the kernel to prove. -/
 example : Concurrent.check (answered ·.outcome) 32 (.start {} race) = true := by
   lynx_counterexample

@@ -461,7 +461,8 @@ defmodule Lynx.CaseTest do
             {[requires: true], "law requires the :expects or :reaches option to be given"},
             {[expects: true, reaches: true], "law accepts only one of :expects and :reaches"},
             {quote(do: [expects: true, proof: ~LEAN"rfl"x]),
-             "~LEAN requires a literal string without modifiers"}
+             "~LEAN requires a literal string without modifiers"},
+            {[expects: true, trust: :compiler], "law option :trust must be :kernel or :native"}
           ] do
         error =
           assert_raise CompileError, fn ->
