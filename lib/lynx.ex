@@ -585,7 +585,7 @@ defmodule Lynx do
 
   @typedoc "A law to verify. See `verify/3`."
   @type law :: %{
-          required(:name) => {atom(), [atom()]},
+          required(:name) => {atom(), [Lynx.Var.t()]},
           optional(:requires) => atom(),
           optional(:ensures) => atom(),
           optional(:reaches) => atom(),
@@ -615,6 +615,18 @@ defmodule Lynx do
         }
 
   @doc """
+  Returns the symbolic variable `name` of a law.
+
+  Pass variables as the arguments of a law given to `verify/3`:
+
+      %{name: {:sum_append, [Lynx.var(:l), Lynx.var(:r)]}, ...}
+
+  Each variable becomes a parameter of the Lean theorem, named `name`.
+  """
+  @spec var(atom()) :: Lynx.Var.t()
+  def var(name) when is_atom(name), do: %Lynx.Var{name: name}
+
+  @doc """
   Verifies the given `laws` about functions of `module`.
 
   This is useful for verifying laws about Erlang modules, or when you want to
@@ -625,8 +637,8 @@ defmodule Lynx do
 
   Each law is a map with the following keys:
 
-    * `:name` (required) — `{law_name, argument_names}`, where the argument
-      names become the Lean theorem parameters.
+    * `:name` (required) — `{law_name, arguments}`, where the arguments are
+      variables built with `var/1`, which become the Lean theorem parameters.
 
     * `:ensures` — the name of the predicate function of `module` to prove.
       It must return exactly `true` whenever the precondition holds.

@@ -2,12 +2,14 @@ defmodule Lynx.Support.Fixtures do
   @moduledoc false
 
   # Translation fixtures declare their laws in `-law` attributes, each holding
-  # a law in the shape `Lynx.verify/3` takes. The translator ignores them.
+  # a law in the shape `Lynx.verify/3` takes, with atoms naming its variables.
+  # The translator ignores them.
   def laws(core) do
     for {key, value} <- :cerl.module_attrs(core),
         :cerl.atom_val(key) == :law,
         law <- :cerl.concrete(value),
-        do: law
+        do:
+          Map.update!(law, :name, fn {name, params} -> {name, Enum.map(params, &Lynx.var/1)} end)
   end
 
   # Translates the exported functions and the laws of a fixture.

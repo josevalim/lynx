@@ -105,9 +105,10 @@ defmodule Lynx.Translation do
   @doc """
   Translates the given laws of a module and their reachable helpers.
 
-  Each law is a map with `:name` (`{name, params}`), exactly one of `:ensures`
-  and `:reaches` (the predicate function name), an optional `:requires`
-  (the precondition function name), and `:proof` (a binary or `Lynx.Lean`).
+  Each law is a map with `:name` (`{name, vars}`, with `Lynx.Var` arguments),
+  exactly one of `:ensures` and `:reaches` (the predicate function name), an
+  optional `:requires` (the precondition function name), and `:proof` (a binary
+  or `Lynx.Lean`).
   Laws keep their order, so proofs may use the laws before them.
   """
   def verify(%__MODULE__{} = translation, name, laws) when is_atom(name) and is_list(laws) do
@@ -137,8 +138,11 @@ defmodule Lynx.Translation do
       raise ArgumentError, "unknown law key #{inspect(key)} in #{inspect(law)}"
     end
 
-    if not Enum.all?(params, &is_atom/1) or Enum.uniq(params) != params do
-      raise ArgumentError, "law parameters must be unique atoms, got: #{inspect(params)}"
+    names = for %Lynx.Var{name: name} when is_atom(name) <- params, do: name
+
+    if length(names) != length(params) or Enum.uniq(names) != names do
+      raise ArgumentError,
+            "law parameters must be variables with unique names, got: #{inspect(params)}"
     end
 
     {ensures, reaches} =
@@ -195,7 +199,7 @@ defmodule Lynx.Translation do
       |> Map.merge(%{
         "kind" => "theorem",
         "name" => Atom.to_string(name),
-        "params" => Enum.map(params, &Atom.to_string/1),
+        "params" => Enum.map(names, &Atom.to_string/1),
         "ensures" => Atom.to_string(ensures),
         "proof" => proof,
         "span" => []

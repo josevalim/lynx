@@ -180,7 +180,7 @@ defmodule Lynx.Case do
     ensures_name = :"#{name}:ensures"
     requires = Keyword.get(opts, :requires, true)
 
-    law = %{name: {name, params}}
+    law = %{name: {name, Enum.map(params, &Lynx.var/1)}}
 
     law =
       if reaches?,
