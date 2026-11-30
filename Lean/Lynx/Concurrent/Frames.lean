@@ -317,6 +317,11 @@ private theorem Framed.comm {reads writes reads' writes' : Mask} {base : Process
 private def readsOf (frames : List Frame) (processId : PID) : Mask :=
   fun bit => frames.any fun entry => entry.1 == processId && entry.2.1.testBit bit
 
+/-- Frames whose first entry reads a field of a record read it. -/
+private theorem readsOf_head (rest : List Frame) (processId : PID) (reads writes bit : Nat)
+    (set : reads.testBit bit = true) : readsOf ((processId, reads, writes) :: rest) processId bit = true := by
+  simp [readsOf, set]
+
 /-- The fields a step writes of a process's record, over all its frames. -/
 private def writesOf (frames : List Frame) (processId : PID) : Mask :=
   fun bit => frames.any fun entry => entry.1 == processId && entry.2.2.testBit bit
@@ -785,12 +790,14 @@ private theorem Realizes.allocate (state : State) (processId : PID) :
   Realizes.modify _ _ _
 
 /-- Stage a persistent term update. -/
-private def stageEffect (processId : PID) (key : Term) (value : Option Term) : Effect :=
-  .reshare fun shared => { shared with staged := some { owner := processId, key, value } }
+private def stageEffect (state : State) (processId : PID) (key : Term) (value : Option Term) : Effect :=
+  (state.unparkEffect processId).andThen
+    (.reshare fun shared => { shared with staged := some { owner := processId, key, value } })
 
 private theorem Realizes.stage (state : State) (processId : PID) (key : Term) (value : Option Term) :
-    Realizes (stageEffect processId key value) state { state with persistent.staged := some { owner := processId, key, value } } :=
-  Realizes.reshare state _
+    Realizes (stageEffect state processId key value) state
+      { state.unpark processId with persistent.staged := some { owner := processId, key, value } } :=
+  (Realizes.unpark state processId).andThen (Realizes.reshare _ _)
 
 /-- The effect of `State.request`. -/
 private def State.requestEffect (state : State) (processId : PID) : Request → Effect
@@ -866,12 +873,12 @@ private def State.requestEffect (state : State) (processId : PID) : Request → 
       match state.persistent.lookup key with
       | some stored =>
           if Term.equalExact (Term.fuel value stored) value stored then {}
-          else if new then {} else stageEffect processId key (some value)
-      | none => stageEffect processId key (some value)
+          else if new then {} else stageEffect state processId key (some value)
+      | none => stageEffect state processId key (some value)
   | .persistentErase key =>
       if state.persistent.staged.isSome then {} else
       match state.persistent.lookup key with
-      | some _ => stageEffect processId key none
+      | some _ => stageEffect state processId key none
       | none => {}
 
 private theorem Realizes.request (state : State) (processId : PID) (next : Term → Result β) (query : Request) :
@@ -963,10 +970,12 @@ private theorem Realizes.request (state : State) (processId : PID) (next : Term 
 
 /-- A persistent term request changes neither records nor timers. -/
 private theorem State.requestEffect_recordless (state : State) (processId : PID) {query : Request}
-    (persistent : (query matches .persistentGet _ | .persistentPut .. | .persistentErase _ | .persistentAwait) = true) :
+    (persistent : (query matches .persistentGet _ | .persistentPut .. | .persistentErase _ | .persistentAwait) = true)
+    (unparked : (query matches .persistentPut .. | .persistentErase _) = true →
+      (state.process processId).parked = none) :
     (state.requestEffect processId query).records = [] ∧ (state.requestEffect processId query).timers = none := by
-  cases query <;> simp at persistent <;> refine ⟨?_, ?_⟩ <;> simp only [State.requestEffect] <;>
-    (repeat' split) <;> rfl
+  cases query <;> simp at persistent <;> simp at unparked <;> refine ⟨?_, ?_⟩ <;>
+    simp only [State.requestEffect, stageEffect, State.unparkEffect, unparked] <;> (repeat' split) <;> rfl
 
 /-- The effect of `State.spawnWith`: the parent's record changes and the child's starts. -/
 private def State.spawnEffect (state : State) (processId : PID) (options : SpawnOptions) : Effect :=
@@ -3328,18 +3337,18 @@ private theorem Task.ownView_agree {state other : State} {tasks : List (PID × T
     cases query with
     | persistentGet key =>
       simp only [Task.ownFrames, State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found
-      have table := shared.1 (by rw [← found.1]; decide)
+      have table := shared.1 (by rw [← found.1]; exact readsOf_head _ _ _ _ _ (by decide))
       simp only [Task.ownView, State.request, PersistentTerms.lookup, table, Answer.shape]
     | persistentPut | persistentErase =>
       simp only [Task.ownFrames, State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found
-      have table := shared.1 (by rw [← found.1]; decide)
-      have staged := shared.2 (by rw [← found.1]; decide)
+      have table := shared.1 (by rw [← found.1]; exact readsOf_head _ _ _ _ _ (by decide))
+      have staged := shared.2 (by rw [← found.1]; exact readsOf_head _ _ _ _ _ (by decide))
       simp only [Task.ownView, State.request, PersistentTerms.lookup, State.stage, table, staged]
       repeat' split
       all_goals rfl
     | persistentAwait =>
       simp only [Task.ownFrames, State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found
-      have staged := shared.2 (by rw [← found.1]; decide)
+      have staged := shared.2 (by rw [← found.1]; exact readsOf_head _ _ _ _ _ (by decide))
       simp only [Task.ownView, State.request, staged]
       repeat' split
       all_goals rfl
@@ -3651,9 +3660,14 @@ private theorem Task.ownEffect_agree {state other : State} {tasks : List (PID ×
     | persistentGet | persistentAwait => rfl
     | persistentPut | persistentErase =>
       simp only [Task.ownFrames, State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found
-      have table := shared.1 (by rw [← found.1]; decide)
-      have staged := shared.2 (by rw [← found.1]; decide)
-      simp only [Task.ownEffect, State.requestEffect, PersistentTerms.lookup, table, staged]
+      have table := shared.1 (by rw [← found.1]; exact readsOf_head _ _ _ _ _ (by decide))
+      have staged := shared.2 (by rw [← found.1]; exact readsOf_head _ _ _ _ _ (by decide))
+      have unparked : (state.process processId).parked = none := by simp at confined; exact confined.2
+      have parked := agree.get (entry := (processId, Field.parked, 0)) (by rw [← found.1]; simp) .parked
+        (by dsimp only [Part.bit]; decide)
+      simp only [ProcessState.get] at parked
+      simp only [Task.ownEffect, State.requestEffect, PersistentTerms.lookup, table, staged, stageEffect,
+        State.unparkEffect, parked, unparked]
     | monitor target alias =>
       simp only [Task.ownFrames, State.requestFrames] at found
       simp only [Task.ownEffect, State.requestEffect, State.allocate]
@@ -4732,7 +4746,7 @@ private theorem Task.ownEffect_clean {state : State} {tasks : List (PID × Task 
     cases query with
     | persistentGet | persistentPut | persistentErase | persistentAwait =>
       simp only [Task.ownEffect]
-      exact CleanOutside.recordless (State.requestEffect_recordless state processId rfl).1 sorted normalized
+      exact CleanOutside.recordless (State.requestEffect_recordless state processId rfl (fun _ => by simp_all [Config.confined, Task.ownFrames])).1 sorted normalized
     | demonitor reference flush =>
       simp only [Kernel.any_eq, Bool.not_eq_true', List.any_eq_false, Bool.not_eq_true] at confined
       simp only [Task.ownEffect, State.requestEffect]
@@ -5390,7 +5404,7 @@ private theorem Effect.InFrames.own {state : State} {tasks : List (PID × Task �
       cases query with
       | persistentGet | persistentPut | persistentErase | persistentAwait =>
         simp only [Task.ownEffect]
-        exact Effect.InFrames.recordless (State.requestEffect_recordless state processId rfl).1
+        exact Effect.InFrames.recordless (State.requestEffect_recordless state processId rfl (fun _ => by simp_all [Config.confined, Task.ownFrames])).1
       | demonitor reference flush =>
         simp only [Task.ownEffect, State.requestEffect, Task.ownFrames, State.requestFrames,
           Option.some.injEq, Prod.mk.injEq] at found ⊢
@@ -5690,7 +5704,9 @@ private theorem Config.headSafe {state : State} {tasks : List (PID × Task α)}
       cases query with
       | persistentGet | persistentPut | persistentErase | persistentAwait =>
         simp only [State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.1]
-        exact HeadSafe.quiet fun entry mem => by simp only [List.mem_singleton] at mem; subst mem; decide
+        exact HeadSafe.quiet fun entry mem => by
+          simp only [List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at mem
+          rcases mem with rfl | rfl <;> dsimp only <;> exact ⟨by decide, by decide⟩
       | monitor target alias =>
         simp only [State.requestFrames] at found
         split at found
@@ -5975,7 +5991,7 @@ private theorem Config.noNewLinks {state : State} {tasks : List (PID × Task α)
         cases query with
         | persistentGet | persistentPut | persistentErase | persistentAwait =>
           simp only [Task.ownEffect]
-          exact NoNewLinks.recordless (State.requestEffect_recordless state processId rfl).1 state
+          exact NoNewLinks.recordless (State.requestEffect_recordless state processId rfl (fun _ => by simp_all [Config.confined, Task.ownFrames])).1 state
         | monitor target alias =>
           simp only [Task.ownEffect, State.requestEffect, State.allocate]
           refine NoNewLinks.andThen (NoNewLinks.modify state _ fun _ _ mem _ => mem) ?_
@@ -6226,7 +6242,7 @@ private theorem Config.timersFramed {state : State} {tasks : List (PID × Task �
       cases query with
       | persistentGet | persistentPut | persistentErase | persistentAwait =>
         simp only [State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.2]
-        exact TimersFramed.untimed (State.requestEffect_recordless state processId rfl).2
+        exact TimersFramed.untimed (State.requestEffect_recordless state processId rfl (fun _ => by simp_all [Config.confined, Task.ownFrames])).2
       | startTimer destination message duration =>
         simp only [State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.1, ← found.2]
         simp only [Task.ownEffect, State.requestEffect, State.allocate]
@@ -6906,7 +6922,7 @@ private theorem Config.noRevive {state : State} {tasks : List (PID × Task α)}
         refine Effect.KeepsAlive.noRevive ?_
         cases query with
         | persistentGet | persistentPut | persistentErase | persistentAwait =>
-          exact Effect.KeepsAlive.recordless (State.requestEffect_recordless state processId rfl).1
+          exact Effect.KeepsAlive.recordless (State.requestEffect_recordless state processId rfl (fun _ => by simp_all [Config.confined, Task.ownFrames])).1
         | monitor target alias =>
           simp only [Task.ownEffect, State.requestEffect, State.allocate]
           exact Effect.KeepsAlive.andThen (by keeps_alive) (Effect.KeepsAlive.ite _ Effect.KeepsAlive.empty
@@ -7059,9 +7075,20 @@ private theorem Effect.Unshared.framed {effect : Effect} (unshared : effect.Unsh
   ⟨fun _ _ => by rw [unshared.getD]; rfl, fun _ _ => by rw [unshared.getD]; rfl, .inl unshared⟩
 
 /-- Staging writes only the staged update. -/
-private theorem stageEffect_framed (processId : PID) (key : Term) (value : Option Term) {frames : List Frame}
-    (writes : writesOf frames clock stagedBit = true) : SharedFramed (stageEffect processId key value) frames :=
-  ⟨fun _ _ => rfl, (fun none => by rw [writes] at none; cases none), .inr writes⟩
+private theorem stageEffect_framed (state : State) (processId : PID) (key : Term) (value : Option Term)
+    {frames : List Frame} (writes : writesOf frames clock stagedBit = true) :
+    SharedFramed (stageEffect state processId key value) frames := by
+  have persistent : (stageEffect state processId key value).persistent =
+      some fun shared => { shared with staged := some { owner := processId, key, value } } := by
+    simp only [stageEffect, Effect.andThen, show (state.unparkEffect processId).persistent = none from
+      State.unparkEffect_unshared state processId]
+    rfl
+  exact ⟨fun _ _ => by rw [persistent]; rfl, (fun none => by rw [writes] at none; cases none), .inr writes⟩
+
+/-- Frames whose first entry writes a field of a record write it. -/
+private theorem writesOf_head (rest : List Frame) (processId : PID) (reads writes bit : Nat)
+    (set : writes.testBit bit = true) : writesOf ((processId, reads, writes) :: rest) processId bit = true := by
+  simp [writesOf, set]
 
 /-- Whether a process's computation is a persistent term request. -/
 private def Task.persistent (task : Task α) : Bool :=
@@ -7204,16 +7231,18 @@ private theorem Config.sharedFramed {state : State} {tasks : List (PID × Task �
         exact Effect.Unshared.empty.framed frames
       · simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, State.requestFrames,
           Option.some.injEq, Prod.mk.injEq] at found
-        have writes : writesOf frames clock stagedBit = true := by rw [← found.1]; decide
+        have writes : writesOf frames clock stagedBit = true := by
+          rw [← found.1]; exact writesOf_head _ _ _ _ _ (by decide)
         simp only [Config.effectOf, lookup, Task.ownEffect, State.requestEffect]
         repeat' split
-        all_goals first | exact Effect.Unshared.empty.framed frames | exact stageEffect_framed _ _ _ writes
+        all_goals first | exact Effect.Unshared.empty.framed frames | exact stageEffect_framed _ _ _ _ writes
       · simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, State.requestFrames,
           Option.some.injEq, Prod.mk.injEq] at found
-        have writes : writesOf frames clock stagedBit = true := by rw [← found.1]; decide
+        have writes : writesOf frames clock stagedBit = true := by
+          rw [← found.1]; exact writesOf_head _ _ _ _ _ (by decide)
         simp only [Config.effectOf, lookup, Task.ownEffect, State.requestEffect]
         repeat' split
-        all_goals first | exact Effect.Unshared.empty.framed frames | exact stageEffect_framed _ _ _ writes
+        all_goals first | exact Effect.Unshared.empty.framed frames | exact stageEffect_framed _ _ _ _ writes
       · simp only [Config.effectOf, lookup, Task.ownEffect, State.requestEffect]
         exact Effect.Unshared.empty.framed frames
     | _ => simp [Task.persistent] at persistent
@@ -7440,8 +7469,8 @@ private theorem Config.keeps_after {elapsed : PID → Nat → Nat} {state state'
   cases key with
   | commit =>
     simp only [Config.frames, Option.some.injEq, Prod.mk.injEq] at found
-    have table := shared.1 (by rw [← found.1]; decide)
-    have staged := shared.2 (by rw [← found.1]; decide)
+    have table := shared.1 (by rw [← found.1]; exact readsOf_head _ _ _ _ _ (by decide))
+    have staged := shared.2 (by rw [← found.1]; exact readsOf_head _ _ _ _ _ (by decide))
     simp only [Config.stepOf, Option.map_eq_some_iff, Prod.mk.injEq] at step
     obtain ⟨update, staging, -, -⟩ := step
     refine ⟨Event.commit update.owner, state'.commit, by simp [Config.stepOf, staged, staging], ?_,

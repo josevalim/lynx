@@ -601,11 +601,13 @@ inductive Answer (β : Type) : Type 1 where
     terms.table).map (·.2)
 
 /-- Stage a persistent term update, which holds the update permission until
-it is visible, and continue once it is. -/
+it is visible, and continue once it is. The process is scheduled out until
+then, which sends its parked monitor signal (`suspend_updater` in
+erl_bif_persistent.c). -/
 @[expose] def State.stage (state : State) (processId : PID) (key : Term) (value : Option Term)
     (next : Term → Result β) (reply : Term) : Answer β :=
   .continue (.request .persistentAwait fun _ => next reply)
-    { state with persistent.staged := some { owner := processId, key, value } }
+    { state.unpark processId with persistent.staged := some { owner := processId, key, value } }
 
 /-- Make the staged persistent term update visible, releasing the update permission. -/
 @[expose] def State.commit (state : State) : State :=
@@ -1010,30 +1012,41 @@ value it resumes with if it was waiting for it, and the reason it exits with, if
     List (Transition α) :=
   Kernel.append (task.own state processId) (task.handle state processId)
 
+/-- Whether a process's request may observe a monitor signal it parked, so that
+it may be sent first. Requests fall in three groups:
+- signals to other processes (`exit/2`, messages to aliases, timers), which
+  cannot tell when the monitor signal reached its target, and send it first
+  when they go to the same target;
+- changes to the process's own monitors and links that read nothing else
+  (`monitor/2`, which sends a parked signal itself, and `unlink/1`), and
+  waiting for its own persistent term update;
+- everything else, which reads other processes (`is_process_alive/1`,
+  `process_info/2`, `link/1`), shared state (persistent terms, timers), or
+  what the process's monitors and links did (`demonitor/2`, `process_flag/2`). -/
+@[expose] def Request.observesParked (processId : PID) : Request → Bool
+  | .exit target .. | .startTimer target .. => target == processId
+  | .sendAlias alias _ => alias.dropLast == processId
+  | .monitor .. | .unlink _ | .persistentAwait => false
+  | _ => true
+
 /-- Whether a parked monitor signal of a process may be sent before its next
 step: it has no signal to handle, and its next step may observe the signal's
 effect. That is waiting (for a reply, a marker, or its own exit signal),
 receiving with no handled message matching (with any timeout), signaling
-itself, or a request that reads other processes, shared state, or how its own
-links acted, such as `is_process_alive/1`, `link/1`, persistent terms, or
-`process_flag/2`. OTP sends a parked monitor signal when its process is
-scheduled out, or signals the same process again. Being scheduled out before
-its other steps is not modeled: environment reads and writes, sends to other
-processes, spawns, `monitor/2`, `unlink/1`, timers for others, and resuming
-once its own persistent term update is visible. What the signal changes
-reaches the process only through a step that may send it, which can always be
-taken first. -/
+itself, or a request that observes it (`Request.observesParked`). OTP sends a
+parked monitor signal when its process is scheduled out, or signals the same
+process again. Being scheduled out before its other steps is not modeled:
+environment reads and writes, sends to other processes, spawns, and requests
+that cannot observe it. What the signal changes reaches the process only
+through a step that may send it, which can always be taken first. Staging a
+persistent term update schedules the process out, and sends it then
+(`State.stage`). -/
 @[expose] def Task.unparks (state : State) (processId : PID) (task : Task α) : Bool :=
   (state.process processId).queue.isEmpty && (task.wait.isSome || match task.computation with
     | .receive _ select _ =>
         (selectMessage (select (state.view processId)) (state.process processId).mailbox).isNone
     | .send target _ _ => target == processId
-    | .request query _ => match query with
-      | .monitor .. | .unlink _ | .persistentAwait => false
-      | .exit target .. => target == processId
-      | .sendAlias alias _ => alias.dropLast == processId
-      | .startTimer destination .. => destination == processId
-      | _ => true
+    | .request query _ => Request.observesParked processId query
     | _ => false)
 
 /-- Whether a computation starts with a process request, which hands it to the scheduler. -/

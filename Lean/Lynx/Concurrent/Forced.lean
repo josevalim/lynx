@@ -592,7 +592,11 @@ private theorem request (changed : state.Changes processId related state') (unse
   | persistentPut | persistentErase | persistentAwait =>
     simp only [State.request, State.stage, changed.persistent, changed.staged_eq]
     repeat' split
-    all_goals first | trivial | exact ⟨rfl, changed⟩ | exact ⟨rfl, changed.stage _⟩
+    all_goals first
+      | trivial
+      | exact ⟨rfl, changed⟩
+      | exact ⟨rfl, changed.stage _⟩
+      | exact ⟨rfl, (changed.unpark unseen other).stage _⟩
 
 
 private theorem exitSignal (changed : state.Changes processId related state') {target : PID}
@@ -2102,7 +2106,11 @@ private theorem requestSelf
   | persistentPut | persistentErase | persistentAwait =>
     simp only [State.request, State.stage, changed.persistent, changed.staged_eq]
     repeat' split
-    all_goals first | trivial | exact ⟨rfl, changed⟩ | exact ⟨rfl, changed.stage _⟩
+    all_goals first
+      | trivial
+      | exact ⟨rfl, changed⟩
+      | exact ⟨rfl, changed.stage _⟩
+      | exact ⟨rfl, (changed.unpark unseen _).stage _⟩
 
 /-- A process spawns a child, after handling its oldest signal changed its queue, mailbox and links. -/
 private theorem spawnSelf
@@ -2497,7 +2505,7 @@ private theorem State.linkExit_persistent (state : State) (processId target : PI
 update of its own. -/
 private theorem State.requestEffect_staged (state : State) (processId : PID) (query : Request) :
     (state.requestEffect processId query).Unshared ∨
-      ∃ key value, state.requestEffect processId query = stageEffect processId key value := by
+      ∃ key value, state.requestEffect processId query = stageEffect state processId key value := by
   cases query
   case persistentPut | persistentErase =>
     simp only [State.requestEffect]
@@ -2518,7 +2526,7 @@ private theorem State.requestEffect_staged (state : State) (processId : PID) (qu
 stages an update of its own. -/
 private theorem Task.ownEffect_staged (state : State) (processId : PID) (task : Task α) :
     (task.ownEffect state processId).Unshared ∨
-      ∃ key value, task.ownEffect state processId = stageEffect processId key value := by
+      ∃ key value, task.ownEffect state processId = stageEffect state processId key value := by
   obtain ⟨computation, finish, wait⟩ := task
   cases wait with
   | some => exact .inl Effect.Unshared.empty
@@ -2533,15 +2541,17 @@ private theorem Task.ownEffect_staged (state : State) (processId : PID) (task : 
 of another process, stages no update the process owns that was not staged. -/
 private theorem staged_of_effect {effect : Effect} {before after : State} {processId other : PID}
     (realizes : Realizes effect before after)
-    (effects : effect.Unshared ∨ ∃ key value, effect = stageEffect other key value) (differ : other ≠ processId)
+    (effects : effect.Unshared ∨ ∃ base key value, effect = stageEffect base other key value)
+    (differ : other ≠ processId)
     {update : Update} (staged : after.normalize.persistent.staged = some update) (owned : update.owner = processId) :
     before.persistent.staged = some update := by
   have staged : after.persistent.staged = some update := staged
   have persistent := realizes.persistent
-  rcases effects with unshared | ⟨key, value, rfl⟩
+  rcases effects with unshared | ⟨base, key, value, rfl⟩
   · rw [unshared.getD] at persistent; rw [persistent] at staged; exact staged
   · rw [persistent] at staged
-    simp only [stageEffect, Effect.reshare, Option.getD_some, Option.some.injEq] at staged
+    simp only [stageEffect, Effect.andThen, show (base.unparkEffect other).persistent = none from
+      State.unparkEffect_unshared base other, Effect.reshare, Option.getD_some, Option.some.injEq] at staged
     subst staged; exact absurd owned differ
 
 /-- No step but a process's own stages a persistent term update that the
@@ -2562,7 +2572,8 @@ private theorem Config.stepOf_staged {state raw : State} {tasks tasks₁ : List 
       simp at staged
     · simp only [Config.running.injEq] at next
       obtain ⟨rfl, -⟩ := next
-      exact staged_of_effect (Realizes.own (List.mem_of_head? head)) (Task.ownEffect_staged _ _ _) differ staged owned
+      exact staged_of_effect (Realizes.own (List.mem_of_head? head))
+        ((Task.ownEffect_staged _ _ _).imp id fun ⟨key, value, equal⟩ => ⟨_, key, value, equal⟩) differ staged owned
   | handle other =>
     obtain ⟨task, transition, -, head, next⟩ := Config.stepOf_handle step
     rw [Task.handle_not_exhausted (List.mem_of_head? head)] at next
@@ -2725,7 +2736,7 @@ private theorem Config.forced_own_other {elapsed : PID → Nat → Nat} {config 
     simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
     rw [show state.normalize = (state.set processId (id process)).normalize by rw [id, State.set_self sorted found]]
     refine Config.forced_other (key := .own processId) reachable lookup found live ⟨rfl, rfl, rfl⟩ (hidden_keeps process)
-      (renormalize_of_clean (change := id) clean) owner (by simp_all [Task.unparks]) step' ?_
+      (renormalize_of_clean (change := id) clean) owner (by simp_all [Task.unparks, Request.observesParked]) step' ?_
     intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ keeps₁ live₁ _
     obtain ⟨record, view, -, -⟩ := later within found₁ live₁ keeps₁
     have tagged := Config.tagged_own_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1 lookup₁
@@ -2750,7 +2761,7 @@ private theorem Config.forced_own_other {elapsed : PID → Nat → Nat} {config 
     refine Config.forced_other (key := .own processId) reachable lookup found live ⟨rfl, rfl, rfl⟩
       (hidden_store process updated) (normRecord_any live (fun entry mem inert' gone' =>
         inert_any (process := process) (process' := storeChange updated process) (cleaned.1 entry mem)
-          inert' gone') cleaned.2 fun monitor mem => clean_monitors clean live monitor mem) owner (by simp_all [Task.unparks]) step' ?_
+          inert' gone') cleaned.2 fun monitor mem => clean_monitors clean live monitor mem) owner (by simp_all [Task.unparks, Request.observesParked]) step' ?_
     intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ keeps₁ live₁ _
     obtain ⟨record, -, -, counter₁⟩ := later within found₁ live₁ keeps₁
     have tagged := Config.tagged_own_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1 lookup₁
@@ -2830,7 +2841,7 @@ private theorem Config.forced_own_other {elapsed : PID → Nat → Nat} {config 
       simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
       rw [show state.normalize = (state.set processId (id process)).normalize by rw [id, State.set_self sorted found]]
       refine Config.forced_other (key := .own processId) reachable lookup found live ⟨rfl, rfl, rfl⟩
-        (hidden_keeps process) (renormalize_of_clean (change := id) clean) owner (by simp_all [Task.unparks]) step' ?_
+        (hidden_keeps process) (renormalize_of_clean (change := id) clean) owner (by simp_all [Task.unparks, Request.observesParked]) step' ?_
       intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ keeps₁ live₁ kept
       obtain ⟨record, -, -, -⟩ := later within found₁ live₁ keeps₁
       have free : ∀ update, raw.normalize.persistent.staged = some update → update.owner ≠ processId :=
@@ -3284,7 +3295,7 @@ private theorem Config.forced_handle_other {elapsed : PID → Nat → Nat} {conf
     simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
     refine Config.forced_other (key := .handle processId) (task' := resumeTask (resumedBy task entry) task) reachable
       lookup found live ⟨heads, rfl, rfl, rfl, rfl, rfl⟩ ((hidden_pop notLink).viewed process)
-      (renormalize_of_clean (normRecord_popped clean live (by simp [popChange]) (fun _ => rfl) rfl (fun monitor mem => clean_monitors clean live monitor mem) live)) owner (by simp_all [Task.unparks]) step' ?_
+      (renormalize_of_clean (normRecord_popped clean live (by simp [popChange]) (fun _ => rfl) rfl (fun monitor mem => clean_monitors clean live monitor mem) live)) owner (by simp_all [Task.unparks, Request.observesParked]) step' ?_
     intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ ⟨heads₁, viewed₁⟩ live₁ _
     obtain ⟨record, rest₁, queue₁⟩ := State.normalize_heads within.1 found₁ live₁ heads₁ (kept _ _)
     have processOf₁ : raw.normalize.process processId = normRecord raw.gone processId process₁ := by
@@ -3308,7 +3319,7 @@ private theorem Config.forced_handle_other {elapsed : PID → Nat → Nat} {conf
     refine Config.forced_other (key := .handle processId) (task' := task) reachable lookup found live
       ⟨heads, rfl, rfl, rfl, rfl, rfl⟩ ((hidden_message (by simp) message).viewed process)
       (renormalize_of_clean (normRecord_popped clean live (by simp [messageChange]) (fun _ => rfl) rfl (fun monitor mem => clean_monitors clean live monitor mem) live))
-      owner (by simp_all [Task.unparks]) step' ?_
+      owner (by simp_all [Task.unparks, Request.observesParked]) step' ?_
     intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ ⟨heads₁, viewed₁⟩ live₁ _
     obtain ⟨record, rest₁, queue₁⟩ := State.normalize_heads within.1 found₁ live₁ heads₁ (by simp [inert])
     have processOf₁ : raw.normalize.process processId = normRecord raw.gone processId process₁ := by
@@ -3340,7 +3351,7 @@ private theorem Config.forced_handle_other {elapsed : PID → Nat → Nat} {conf
       (renormalize_of_clean (normRecord_popped clean live (by unfold aliasChange; split <;> rfl)
         (fun _ => by unfold aliasChange; split <;> rfl) (by unfold aliasChange; split <;> rfl)
         (fun monitor mem => clean_monitors clean live monitor (by unfold aliasChange at mem; split at mem <;> exact mem))
-        (liveChange _ live))) owner (by simp_all [Task.unparks]) step' ?_
+        (liveChange _ live))) owner (by simp_all [Task.unparks, Request.observesParked]) step' ?_
     intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ ⟨heads₁, viewed₁⟩ live₁ _
     have kept : inert raw.gone processId process₁ ⟨source, .aliasMessage alias message⟩ = false := by
       obtain ⟨-, -, refCounter, monitoring, aliases⟩ := viewed₁
@@ -3372,7 +3383,7 @@ private theorem Config.forced_handle_other {elapsed : PID → Nat → Nat} {conf
     refine Config.forced_other (key := .handle processId) (task' := task) reachable lookup found live
       ⟨heads, rfl, rfl, rfl, rfl, rfl⟩ ((hidden_monitor (by simp) reference source).viewed process)
       (renormalize_of_clean (normRecord_popped clean live rfl (fun _ => rfl) rfl (fun monitor mem => ?_) live))
-      owner (by simp_all [Task.unparks]) step' ?_
+      owner (by simp_all [Task.unparks, Request.observesParked]) step' ?_
     · simp only [monitorChange, Kernel.append_eq, List.mem_append, List.mem_singleton] at mem
       rcases mem with old | rfl
       · exact clean_monitors clean live monitor old
@@ -3406,7 +3417,7 @@ private theorem Config.forced_handle_other {elapsed : PID → Nat → Nat} {conf
     simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
     refine Config.forced_other (key := .handle processId) (task' := task) (ok := Queued ⟨source, .unlinkAck id⟩)
       reachable lookup found live ⟨heads, fun _ signal => by cases signal; exact bound⟩
-      (hidden_ack_queued source id) (normRecord_ack_clean clean live) owner (by simp_all [Task.unparks]) step' ?_
+      (hidden_ack_queued source id) (normRecord_ack_clean clean live) owner (by simp_all [Task.unparks, Request.observesParked]) step' ?_
     intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ ⟨heads₁, bound₁⟩ live₁ _
     have kept : inert raw.gone processId process₁ ⟨source, .unlinkAck id⟩ = false := by simp [inert]
     obtain ⟨record, rest₁, queue₁⟩ := State.normalize_heads within.1 found₁ live₁ heads₁ kept
@@ -4012,7 +4023,7 @@ private theorem request (distinct : state.Distinct) (processId : PID) {β : Type
   have allocated := distinct.allocated processId
   cases query with
   | persistentGet _ | persistentPut _ _ _ | persistentErase _ | persistentAwait =>
-    exact State.request_persistent_of (fun _ => distinct) (by rfl)
+    exact State.request_persistent_of (fun _ => distinct) (fun _ => distinct.unpark processId) (by rfl)
   | monitor target alias =>
     simp only [State.request]
     generalize state.allocate processId = pair at allocated ⊢
@@ -4434,7 +4445,7 @@ private theorem request (unborn : state.Unborn) (processId : PID) {β : Type} (n
     fun unborn keeps => unborn.modify fun process => ⟨(keeps process).1, fun live => (keeps process).2 ▸ live⟩
   cases query with
   | persistentGet _ | persistentPut _ _ _ | persistentErase _ | persistentAwait =>
-    exact State.request_persistent_of (fun _ => unborn) (by rfl)
+    exact State.request_persistent_of (fun _ => unborn) (fun _ => unborn.unpark processId) (by rfl)
   | monitor target alias =>
     simp only [State.request]
     generalize state.allocate processId = pair at allocated ⊢
@@ -5064,7 +5075,7 @@ private theorem request (covers : state.Covers watcher reference count) (shape :
   have fresh := covers.allocated_fresh shape found live
   cases query with
   | persistentGet _ | persistentPut _ _ _ | persistentErase _ | persistentAwait =>
-    exact State.request_persistent_of (fun _ => covers) (by rfl)
+    exact State.request_persistent_of (fun _ => covers) (fun _ => covers.unpark processId) (by rfl)
   | monitor target alias =>
     simp only [State.request]
     split

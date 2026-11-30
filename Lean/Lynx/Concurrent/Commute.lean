@@ -486,9 +486,10 @@ receiver is live, as a live receiver keeps every signal. -/
       some ([(processId, Field.refCounter, Field.refCounter), (destination, Field.live, 0)], true)
   | .cancelTimer _ => some ([(processId, Field.cancels, Field.cancels)], true)
   -- Persistent terms are fields of `clock`: lookups read the table, updates
-  -- read it and stage, and waiting reads what is staged.
+  -- read it and stage, sending a parked monitor signal, and waiting reads what is staged.
   | .persistentGet _ => some ([(clock, Field.table, 0)], false)
-  | .persistentPut .. | .persistentErase _ => some ([(clock, Field.table ||| Field.staged, Field.staged)], false)
+  | .persistentPut .. | .persistentErase _ =>
+      some ([(clock, Field.table ||| Field.staged, Field.staged), (processId, Field.parked, 0)], false)
   | .persistentAwait => some ([(clock, Field.staged, 0)], false)
 
 /-- Every field of a record. -/
@@ -665,7 +666,9 @@ Other steps are compared by evaluating them. -/
                 state.inertEntry alias.dropLast { source := processId, signal := .aliasMessage alias message })
             | .cancelTimer _ => true
             | .alive _ | .processInfo _ => true
-            | .persistentGet _ | .persistentPut .. | .persistentErase _ | .persistentAwait => true
+            | .persistentGet _ | .persistentAwait => true
+            -- An update that stages sends a parked monitor signal.
+            | .persistentPut .. | .persistentErase _ => process.parked.isNone
             | _ => false
           | Result.schedule .. => false
       | _ => false

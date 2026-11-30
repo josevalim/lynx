@@ -426,29 +426,38 @@ macro_rules
       | exact ((State.Within.allocate ‹_› _).unpark _).modify _ _
       | exact (State.Within.allocate ‹_› _).timers _
       | exact (State.Within.timers ‹_› _).modify _ _
-      | exact State.Within.staged ‹_› _)
+      | exact State.Within.staged ‹_› _
+      | exact State.Within.unpark ‹_› _
+      | exact State.Within.staged (State.Within.unpark ‹_› _) _)
 
 /-- The state an answer leaves, or `suspended` while the requester is suspended. -/
 private def Answer.state (suspended : State) : Answer β → State
   | .reply _ state | .wait _ state | .continue _ state => state
   | .suspended => suspended
 
-/-- A persistent term request leaves every record and timer as it is. -/
+/-- A persistent term request leaves every record and timer as it is, except
+that one staging an update sends its process's parked monitor signal. -/
 private theorem State.request_persistent (state : State) (processId : PID) (next : Term → Result β)
     (query : Request)
     (persistent : (query matches .persistentGet _ | .persistentPut .. | .persistentErase _ | .persistentAwait) = true) :
-    ∃ staged, (state.request processId next query).state state = { state with persistent.staged := staged } := by
+    ∃ staged, (state.request processId next query).state state = { state with persistent.staged := staged } ∨
+      (state.request processId next query).state state =
+        { state.unpark processId with persistent.staged := staged } := by
   generalize answered : state.request processId next query = answer
   cases query <;> simp at persistent <;> simp only [State.request, State.stage] at answered <;>
-    (repeat' split at answered) <;> subst answered <;> first | exact ⟨_, rfl⟩ | exact ⟨state.persistent.staged, rfl⟩
+    (repeat' split at answered) <;> subst answered <;>
+    first | exact ⟨_, .inl rfl⟩ | exact ⟨state.persistent.staged, .inl rfl⟩ | exact ⟨_, .inr rfl⟩
 
-/-- What a persistent term request leaves holds when it holds whatever is staged. -/
+/-- What a persistent term request leaves holds when it holds whatever is staged,
+also after sending the parked monitor signal. -/
 private theorem State.request_persistent_of {state : State} {processId : PID} {next : Term → Result β}
     {query : Request} {holds : State → Prop} (keeps : ∀ staged, holds { state with persistent.staged := staged })
+    (unparked : ∀ staged, holds { state.unpark processId with persistent.staged := staged })
     (persistent : (query matches .persistentGet _ | .persistentPut .. | .persistentErase _ | .persistentAwait) = true) :
     holds ((state.request processId next query).state state) := by
-  obtain ⟨staged, equal⟩ := State.request_persistent state processId next query persistent
-  rw [equal]; exact keeps staged
+  obtain ⟨staged, equal | equal⟩ := State.request_persistent state processId next query persistent
+  · rw [equal]; exact keeps staged
+  · rw [equal]; exact unparked staged
 
 private theorem State.Within.request {state : State} (sorted : state.Within elapsed) (processId : PID)
     (next : Term → Result β) (query : Request) :
