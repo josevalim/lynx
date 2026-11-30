@@ -1,6 +1,8 @@
 module
 
 import Lynx.Modules.Erlang.erlang
+import Lynx.Modules.Erlang.gen_server
+import Lynx.Modules.Elixir.GenServer
 import Lynx
 import all Lynx.Term
 import all Lynx.Term.DataTypes
@@ -402,6 +404,207 @@ theorem parent_exit_terminates :
       (.start {} (do
         let _ ← trap
         let _ ← «spawn/1» (Dispatcher.ofTable parentOf 1) (.function false "test" "parent" 0 #[])
+        receiveAny)) = true := by decide +kernel
+
+/-! Calls with `handle_call/3`, and casts with `handle_cast/2`. -/
+
+/-- A server whose calls `stop` after replying, or never reply with
+`noreply`, while `handle_info/2` replies to the caller kept as the state, and other requests get
+`{got, Request}`. Casts are reported to
+the root. -/
+private def answering : GenServer.Callbacks :=
+  { «init/1» := some keep
+    «handle_call/3» := some fun request _ state => pure (match request with
+      | .atom "stop" => .tuple #[.atom "stop", .atom "bye", .atom "reply", state]
+      | .atom "noreply" => noreply state
+      | request => .tuple #[.atom "reply", pair (.atom "got") request, state])
+    «handle_cast/2» := some fun request state => tell (pair (.atom "cast") request) (noreply state)
+    «handle_info/2» := some fun message state => do
+      let _ ← GenServer.respond deep state (.atom "late")
+      pure (noreply message)
+    «terminate/2» := some reportTerminate }
+
+/-- Call a started server as `gen:call/4` does, returning `{ok, Reply}`. -/
+private def call (started request timeout : Term) : Result :=
+  match started with
+  | .tuple ⟨[_, server]⟩ => GenServer.genCall deep server (.atom "$gen_call") request timeout
+  | _ => pure .nil
+
+private def callExit (reason : Term) : Outcome Term := .error (.exit reason)
+
+/-- A call gets the reply of `handle_call/3`, with or without a timeout. -/
+theorem call_replies :
+    Concurrent.check (only (.ok (ok (pair (.atom "got") (.atom "hi"))))) 64 (.start {} (do
+      let started ← serve answering
+      let reply ← call started (.atom "hi") (.atom "infinity")
+      let _ ← shutdown started
+      pure reply)) = true := by decide +kernel
+
+theorem call_with_timeout_replies_or_times_out :
+    Concurrent.check (fun outcome =>
+      only (.ok (pair (ok (pair (.atom "got") (.atom "hi"))) (.atom "timeout"))) outcome ||
+      only (callExit (.atom "timeout")) outcome) 64
+      (.start {} (do
+        let started ← serve answering
+        let reply ← call started (.atom "hi") (.integer 100)
+        -- A reply after the timeout is dropped, as it goes to the alias.
+        let left ← poll
+        let _ ← shutdown started
+        pure (pair reply left))) = true := by decide +kernel
+
+/-- A reply can come later, from another callback. -/
+theorem call_replies_later :
+    Concurrent.check (only (.ok (ok (.atom "late")))) 64 (.start {} (do
+      let started ← serve { answering with
+        «handle_call/3» := some fun _ caller _ => do
+          let _ ← «send/2» deep (.pid [1]) (.atom "reply")
+          pure (noreply caller) }
+      let reply ← call started (.atom "later") (.atom "infinity")
+      let _ ← shutdown started
+      pure reply)) = true := by decide +kernel
+
+/-- `{stop, Reason, Reply, State}` replies after `terminate/2` ran. -/
+theorem call_stop_replies_after_terminate :
+    Concurrent.check (only (.ok (pair (ok (.atom "reply"))
+        (.tuple #[.atom "terminate", .atom "bye", .nil])))) 64 (.start {} (do
+      let _ ← trap
+      let started ← serve answering
+      let reply ← call started (.atom "stop") (.atom "infinity")
+      let terminated ← receiveAny
+      let _ ← receiveAny
+      pure (pair reply terminated))) = true := by decide +kernel
+
+/-- Calling a server that ended exits with `noproc`, and calling oneself with
+`calling_self`. -/
+theorem call_dead_is_noproc :
+    Concurrent.check (only (callExit (.atom "noproc"))) 64
+      (.start {} (do
+        let started ← serve answering
+        let _ ← shutdown started
+        call started (.atom "x") (.atom "infinity"))) = true := by decide +kernel
+
+theorem call_self_is_calling_self :
+    Concurrent.check (only (callExit (.atom "calling_self"))) 64
+      (.start {} (GenServer.genCall deep (.pid []) (.atom "$gen_call") (.atom "x") (.integer 10))) =
+      true := by decide +kernel
+
+/-- Registered names and distribution are not modeled, so calls to names do
+not return, while `{Pid, node()}` names `Pid`. -/
+private def exhausts (server : Term) : Bool :=
+  Concurrent.check (only (.error .exhausted)) 64
+    (.start {} (GenServer.genCall deep server (.atom "$gen_call") (.atom "x") (.integer 10)))
+
+theorem call_names_are_exhausted :
+    [.atom "nobody", .tuple #[.atom "global", .atom "nobody"],
+      .tuple #[.atom "via", .atom "registry", .atom "nobody"],
+      .tuple #[.atom "nobody", .atom "nonode@nohost"],
+      .tuple #[.atom "nobody", .atom "other@host"]].all exhausts = true := by decide +kernel
+
+theorem call_pid_on_this_node :
+    Concurrent.check (only (callExit (.atom "calling_self"))) 64
+      (.start {} (GenServer.genCall deep (.tuple #[.pid [], .atom "nonode@nohost"])
+        (.atom "$gen_call") (.atom "x") (.integer 10))) = true := by decide +kernel
+
+/-- Invalid timeouts raise `function_clause` before the process is looked up,
+and so do servers that are not processes or names. Timeouts past 2^32 - 1
+pass the guard, and raise `timeout_value` once the request was sent. -/
+theorem call_invalid_arguments :
+    Concurrent.check (only (.ok (GenServer.list [.atom "function_clause", .atom "function_clause",
+        .atom "timeout_value"]))) 64 (.start {} (do
+      let first ← Result.tryWith
+        (GenServer.genCall deep (.atom "nobody") (.atom "$gen_call") (.atom "x") (.integer (-1)))
+        pure fun exception => pure exception.reason
+      let second ← Result.tryWith
+        (GenServer.genCall deep (.tuple #[.atom "x", .integer 1]) (.atom "$gen_call") (.atom "x")
+          (.integer 10))
+        pure fun exception => pure exception.reason
+      let started ← serve answering
+      let third ← Result.tryWith (call started (.atom "hi") (.integer 4294967296))
+        pure fun exception => pure exception.reason
+      let _ ← shutdown started
+      pure (GenServer.list [first, second, third]))) = true := by decide +kernel
+
+/-- `GenServer.call/3` returns the reply, and wraps how the call exited with
+`{GenServer, call, [Server, Request, Timeout]}`. Invalid timeouts raise
+`function_clause`, and names do not return. -/
+theorem elixir_call_wraps_exits :
+    let wrapped (server timeout reason : Term) : Term :=
+      pair reason (.tuple #[.atom "Elixir.GenServer", .atom "call",
+        GenServer.list [server, .atom "hi", timeout]])
+    Concurrent.check (only (.ok (GenServer.list [pair (.atom "got") (.atom "hi"),
+        wrapped (.pid []) (.integer 10) (.atom "calling_self"),
+        .atom "function_clause",
+        wrapped (.pid [1]) (.atom "infinity") (.atom "noproc")]))) 64 (.start {} (do
+      let attempt (server timeout : Term) : Result :=
+        Result.tryWith (Elixir.GenServer.«call/3» deep server (.atom "hi") timeout) pure
+          fun exception => pure exception.reason
+      let started ← serve answering
+      let server := match started with
+        | .tuple ⟨[_, server]⟩ => server
+        | _ => .nil
+      let replied ← attempt server (.atom "infinity")
+      let itself ← attempt (.pid []) (.integer 10)
+      let invalid ← attempt server (.atom "never")
+      let _ ← shutdown started
+      let dead ← attempt server (.atom "infinity")
+      pure (GenServer.list [replied, itself, invalid, dead]))) = true := by decide +kernel
+
+theorem elixir_call_names_are_exhausted :
+    [.atom "nobody", .tuple #[.atom "global", .atom "nobody"],
+        .tuple #[.atom "nobody", .atom "other@host"]].all (fun server =>
+      Concurrent.check (only (.error .exhausted)) 64
+        (.start {} (Elixir.GenServer.«call/2» deep server (.atom "x")))) = true := by decide +kernel
+
+/-- Casts to names do not return. -/
+theorem cast_names_are_exhausted :
+    [.atom "nobody", .tuple #[.atom "global", .atom "nobody"],
+        .tuple #[.atom "nobody", .atom "other@host"]].all (fun server =>
+      Concurrent.check (only (.error .exhausted)) 64
+        (.start {} (Erlang.gen_server.«cast/2» deep server (.atom "x")))) = true := by decide +kernel
+
+/-- A cast reaches `handle_cast/2`. -/
+theorem cast_is_handled :
+    Concurrent.check (only (.ok (pair (.atom "ok") (pair (.atom "cast") (.atom "c"))))) 64
+      (.start {} (do
+        let started ← serve answering
+        let sent ← match started with
+          | .tuple ⟨[_, server]⟩ => Erlang.gen_server.«cast/2» deep server (.atom "c")
+          | _ => pure .nil
+        let cast ← receiveAny
+        let _ ← shutdown started
+        pure (pair sent cast))) = true := by decide +kernel
+
+/-- A server without `handle_call/3` or `handle_cast/2` ends with `undef` when
+one arrives. -/
+theorem call_undefined_is_undef :
+    Concurrent.check (only (.ok (pair (.atom "EXIT") (pair (.atom "undef") .nil)))) 64
+      (.start {} (do
+        let _ ← trap
+        let started ← serve { «init/1» := some keep }
+        let _ ← Result.tryWith (call started (.atom "x") (.atom "infinity")) pure fun _ => pure .nil
+        let exited ← receiveAny
+        match exited with
+        | .tuple ⟨[tag, _, reason]⟩ => pure (pair tag reason)
+        | other => pure other)) = true := by decide +kernel
+
+theorem cast_undefined_is_undef :
+    Concurrent.check (only (.ok (.tuple #[.atom "EXIT", .pid [1], pair (.atom "undef") .nil]))) 64
+      (.start {} (do
+        let _ ← trap
+        let started ← serve { «init/1» := some keep }
+        let _ ← match started with
+          | .tuple ⟨[_, server]⟩ => Erlang.gen_server.«cast/2» deep server (.atom "c")
+          | _ => pure .nil
+        receiveAny)) = true := by decide +kernel
+
+/-- A call whose caller is not `{To, Tag}` ends the server with
+`function_clause`, without calling `terminate/2`. -/
+theorem call_bad_caller_is_function_clause :
+    Concurrent.check (only (.ok (.tuple #[.atom "EXIT", .pid [1], pair (.atom "function_clause") .nil])))
+      64 (.start {} (do
+        let _ ← trap
+        let started ← serve answering
+        let _ ← sendTo started (.tuple #[.atom "$gen_call", .atom "bad", .atom "hi"])
         receiveAny)) = true := by decide +kernel
 
 end LynxTest.GenServer

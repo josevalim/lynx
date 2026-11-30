@@ -106,8 +106,9 @@ Each file's definitions live in its module namespace.
 Module names arrive qualified by the producer, such as `Erlang.foo` or `Elixir.Foo`;
 functions acquire `/arity` here.
 Imports name other input modules or compiled Lean modules loaded from disk.
-Erlang imports without a distinct input file resolve to Lynx.Modules.Erlang.* runtime modules.
-Runtime module identities differ from their Erlang.* declaration namespaces.
+Erlang and Elixir imports without a distinct input file resolve to Lynx.Modules.Erlang.* and
+Lynx.Modules.Elixir.* runtime modules.
+Runtime module identities differ from their Erlang.* and Elixir.* declaration namespaces.
 Verification elaborates decoded syntax directly. Rendering pretty-prints that syntax as Lean source. -/
 namespace Lynx.Runner
 open Lean
@@ -2049,7 +2050,7 @@ private def inputImports (files : Array Json) (entry : Json) (env : Lean.Environ
   let moduleName ← str entry "module"
   (← arr entry "imports").mapM fun j => do
     let name ← j.getStr?
-    let name := if name.startsWith "Erlang." &&
+    let name := if (name.startsWith "Erlang." || name.startsWith "Elixir.") &&
         (name == moduleName || !files.any (fun file => (str file "module").toOption == some name)) then
       "Lynx.Modules." ++ name
       else name
@@ -2689,7 +2690,7 @@ private def requestFiles (j : Json) (env : Lean.Environment) : IO (Array Json) :
   let postludes ← directory "postlude_dir"
   for module in preludes ++ postludes do
     if known.contains module.name || (env.getModuleIdx? module.name).isSome ||
-        module.name.getRoot == `Erlang then
+        module.name.getRoot == `Erlang || module.name.getRoot == `Elixir then
       throw (IO.userError s!"{module.path}: module {module.name} is already defined")
     known := known.insert module.name
   let mut lawModules : NameSet := {}
