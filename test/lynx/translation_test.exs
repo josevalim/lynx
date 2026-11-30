@@ -240,7 +240,7 @@ defmodule Lynx.TranslationTest do
       |> Translation.add({"example.erl", core})
       |> Translation.verify(:example, [
         %{
-          name: {:identity_law, [:value]},
+          name: {:identity_law, [Lynx.var(:value)]},
           requires: :allowed,
           ensures: :identity_ensures,
           proof: "rfl"
@@ -295,8 +295,8 @@ defmodule Lynx.TranslationTest do
       Translation.new()
       |> Translation.add({"example.erl", core})
       |> Translation.verify(:example, [
-        %{name: {:second, [:y]}, ensures: :expected, proof: proof},
-        %{name: {:first, [:x]}, requires: :expected, ensures: :expected, proof: "rfl"}
+        %{name: {:second, [Lynx.var(:y)]}, ensures: :expected, proof: proof},
+        %{name: {:first, [Lynx.var(:x)]}, requires: :expected, ensures: :expected, proof: "rfl"}
       ])
 
     assert Map.keys(translation.modules.example.translations) == [{:expected, 1}]

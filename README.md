@@ -184,7 +184,7 @@ Lynx.verify(:sum_proofs, [
     """
   },
   %{
-    name: {:sum_append, [:l, :r]},
+    name: {:sum_append, [Lynx.var(:l), Lynx.var(:r)]},
     requires: :sum_append_requires,
     ensures: :sum_append_ensures,
     proof: ~LEAN"""
@@ -197,7 +197,7 @@ Lynx.verify(:sum_proofs, [
 The proof placeholders refer to the proofs above, with the generated Elixir
 predicate names replaced by their Erlang equivalents.
 
-The argument names in `name` become Lean theorem parameters. The predicate
+The variables in `name`, built with `Lynx.var/1`, become Lean theorem parameters. The predicate
 functions receive those arguments in order and remain callable from Erlang.
 `ensures` is required, while `requires` may be omitted for an unconditional
 law. Proofs may also be given as plain binaries, such as from Erlang.

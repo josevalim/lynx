@@ -61,7 +61,7 @@ defmodule LynxTest do
 
       laws = [
         %{
-          name: {:stops, [:value]},
+          name: {:stops, [Lynx.var(:value)]},
           requires: :stops_requires,
           ensures: :stops_ensures,
           proof: ~LEAN"""
@@ -120,26 +120,29 @@ defmodule LynxTest do
       for {laws, message} <- [
             {[], "no laws given for LynxTest.Invalid"},
             {[:truth], "law must be a map with :name as {name, params}, got: :truth"},
-            {[%{name: {:law, [:x]}, ensures: :truth}],
+            {[%{name: {:law, [Lynx.var(:x)]}, ensures: :truth}],
              "law law requires a :proof, as a binary or Lynx.Lean value"},
-            {[%{name: {:law, [:x]}, proof: "rfl"}],
+            {[%{name: {:law, [Lynx.var(:x)]}, proof: "rfl"}],
              "law law requires an :ensures or :reaches function name"},
-            {[%{name: {:law, [:x]}, ensures: :truth, reaches: :truth, proof: "rfl"}],
+            {[%{name: {:law, [Lynx.var(:x)]}, ensures: :truth, reaches: :truth, proof: "rfl"}],
              "law law accepts only one of :ensures and :reaches"},
-            {[%{name: {:law, [:x, :x]}, ensures: :truth, proof: "rfl"}],
-             "law parameters must be unique atoms, got: [:x, :x]"},
-            {[%{name: {:law, [:x]}, ensures: :truth, proof: "rfl", expects: :truth}],
+            {[%{name: {:law, [Lynx.var(:x), Lynx.var(:x)]}, ensures: :truth, proof: "rfl"}],
+             "law parameters must be variables with unique names, got: " <>
+               "[%Lynx.Var{name: :x}, %Lynx.Var{name: :x}]"},
+            {[%{name: {:law, [:x]}, ensures: :truth, proof: "rfl"}],
+             "law parameters must be variables with unique names, got: [:x]"},
+            {[%{name: {:law, [Lynx.var(:x)]}, ensures: :truth, proof: "rfl", expects: :truth}],
              ~r/unknown law key :expects/},
             {[
-               %{name: {:law, [:x]}, ensures: :truth, proof: "rfl"},
-               %{name: {:law, [:y]}, ensures: :truth, proof: "rfl"}
+               %{name: {:law, [Lynx.var(:x)]}, ensures: :truth, proof: "rfl"},
+               %{name: {:law, [Lynx.var(:y)]}, ensures: :truth, proof: "rfl"}
              ], "law law/1 is given more than once"}
           ] do
         assert_raise ArgumentError, message, fn -> Lynx.verify(binary, laws) end
       end
 
       assert_raise CompileError, ~r"undefined function LynxTest.Invalid.missing/1", fn ->
-        Lynx.verify(binary, [%{name: {:law, [:x]}, ensures: :missing, proof: "rfl"}])
+        Lynx.verify(binary, [%{name: {:law, [Lynx.var(:x)]}, ensures: :missing, proof: "rfl"}])
       end
     end
   end
