@@ -4,7 +4,7 @@ public import Lynx.GenServer
 
 public section
 
-/-! Calls and casts to generic servers, as Elixir's `GenServer` implements
+/-! Calls, casts, and stops of generic servers, as Elixir's `GenServer` implements
 them on top of OTP's `gen`. Starting servers is modeled by
 `Lynx.GenServer.start`, which the translator calls for
 `GenServer.start_link/2`. -/
@@ -48,5 +48,43 @@ returning `ok`. Registered names and distribution are not modeled, so casts to
 names do not return. -/
 @[expose] def «cast/2» (dispatcher : Dispatcher) (server request : Term) : Result :=
   GenServer.cast dispatcher server request
+
+/-- Stop a server and wait for it to end, as `GenServer.stop/3` does,
+returning `ok`: a server stopping itself exits with `calling_self`, and exits
+of `proc_lib:stop/3` are wrapped as
+`{Reason, {GenServer, stop, [Server, Reason, Timeout]}}`. Invalid timeouts
+raise `function_clause` once `proc_lib:stop/3` monitored the server. Finite
+timeouts are not modeled: `proc_lib:stop/3` measures the time left with the monotonic
+clock. They do not return, nor do registered names and distribution. -/
+@[expose] def «stop/3» (dispatcher : Dispatcher) (server reason timeout : Term) : Result :=
+  let wrap (exited : Term) : Exception :=
+    .exit (.tuple #[exited, .tuple #[.atom "Elixir.GenServer", .atom "stop",
+      GenServer.list [server, reason, timeout]]])
+  -- `proc_lib:stop/3` monitors before `gen:call/4` rejects the timeout.
+  let invalid : Result := do
+    let _ ← Erlang.erlang.«monitor/2» dispatcher (.atom "process") server
+    .error (.error (.atom "function_clause"))
+  match server with
+  | .pid pid => .get fun env =>
+    if Concurrent.Kernel.pidEq pid env.currentPid then .error (wrap (.atom "calling_self")) else
+    match timeout with
+    | .atom "infinity" =>
+      Result.tryWith (GenServer.procStop dispatcher pid reason) .ok fun
+        | .exit exited => .error (wrap exited)
+        | exception => .error exception
+    | .integer duration =>
+      if duration ≥ 0 then .error .exhausted else invalid
+    | _ => invalid
+  | .atom _ | .tuple ⟨[.atom "global", _]⟩ | .tuple ⟨[.atom "via", _, _]⟩ => .error .exhausted
+  | .tuple ⟨[.atom _, .atom _]⟩ => .error .exhausted
+  | _ => .error (.error (.atom "function_clause"))
+
+/-- Stop a server with an infinite timeout, as `GenServer.stop/2` does. -/
+@[expose] def «stop/2» (dispatcher : Dispatcher) (server reason : Term) : Result :=
+  «stop/3» dispatcher server reason (.atom "infinity")
+
+/-- Stop a server with reason `normal`, as `GenServer.stop/1` does. -/
+@[expose] def «stop/1» (dispatcher : Dispatcher) (server : Term) : Result :=
+  «stop/3» dispatcher server (.atom "normal") (.atom "infinity")
 
 end Elixir.GenServer

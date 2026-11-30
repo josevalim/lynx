@@ -18,8 +18,8 @@ processes cannot observe them. Logging is not modeled: crash reports have no
 effect, and neither does `format_status`, which OTP only calls for them.
 Started servers handle calls with `handle_call/3`, casts with `handle_cast/2`,
 other messages with `handle_info/2`, and continues with `handle_continue/2`,
-and end with `terminate/2`; system messages are not modeled yet and do not
-return. -/
+and end with `terminate/2`, also when stopped; other system messages are not
+modeled and do not return. -/
 
 namespace Lynx.GenServer
 
@@ -209,8 +209,10 @@ do, continuing with `next`. An `EXIT` message from the parent, which arrives
 when the server traps exits, ends it with its reason. Calls go to
 `handle_call/3`, casts to `handle_cast/2`, and other messages to
 `handle_info/2`; a server that does not define `handle_info/2` keeps its
-state, while the other callbacks raise `undef`. System messages are not
-modeled yet and do not return. -/
+state, while the other callbacks raise `undef`. The system message
+`{terminate, Reason}`, which `sys:terminate/3` sends, replies `ok` and ends the
+server with the reason; other system messages are not modeled and do not
+return. -/
 @[expose] def handle (dispatcher : Dispatcher) (server : Server)
     (next : Server → Action → Result) (message : Term) : Result :=
   let info : Result :=
@@ -219,6 +221,10 @@ modeled yet and do not return. -/
     | some handleInfo =>
       run dispatcher server (handleInfo message server.state) (replied dispatcher server next)
   match message with
+  | .tuple ⟨[.atom "system", caller, .tuple ⟨[.atom "terminate", reason]⟩]⟩ => do
+    -- `sys:handle_system_msg/8` replies, then `gen_server:system_terminate/4`.
+    let _ ← respond dispatcher caller (.atom "ok")
+    terminate dispatcher server server.state (.exit reason) true
   | .tuple ⟨[.atom "system", _, _]⟩ => .error .exhausted
   | .tuple ⟨[.atom "EXIT", .pid source, reason]⟩ =>
     if Concurrent.Kernel.pidEq source server.parent then
@@ -499,5 +505,47 @@ or an exit with `{Reason, {gen_server, call, Arguments}}`. -/
   Result.tryWith call answer fun
     | .exhausted => .error .exhausted
     | exception => answer (caught exception)
+
+/-- Stop a process and wait for it to end, as `proc_lib:stop/3` does with an
+infinite timeout, returning `ok`: it asks the process to end with `reason`
+with `sys:terminate/3`, then waits for its `DOWN` message, raising the reason
+it carries when it is another one. A reply other than `ok` raises
+`{try_clause, Reply}`. A process that does not exist raises `noproc`, and other exits of the request are raised as
+`{Reason, {sys, terminate, [Pid, StopReason, infinity]}}`. -/
+@[expose] def procStop (dispatcher : Dispatcher) (process : PID) (reason : Term) : Result := do
+  let monitor ← «monitor/2» dispatcher (.atom "process") (.pid process)
+  let reference := match monitor with
+    | .reference reference => reference
+    | _ => []
+  let flush := list [.atom "flush"]
+  let await : Result :=
+    .receive .infinity (fun _ message => match message with
+        | .tuple ⟨[.atom "DOWN", .reference found, _, _, exited]⟩ =>
+          if Concurrent.Kernel.pidEq found reference then some exited else none
+        | _ => none) fun
+      | some exited =>
+        if Term.equalExact (Term.fuel exited reason) exited reason then pure (.atom "ok")
+        else .error (.exit exited)
+      | none => .error .exhausted
+  let request := Term.tuple #[.atom "terminate", reason]
+  -- `try sys:terminate(...) of ok -> ...`: other replies raise `try_clause`,
+  -- leaving the monitor.
+  Result.tryWith (genCall dispatcher (.pid process) (.atom "system") request (.atom "infinity"))
+    (fun
+      | .tuple ⟨[.atom "ok", .atom "ok"]⟩ => await
+      | .tuple ⟨[_, reply]⟩ => .error (.error (.tuple #[.atom "try_clause", reply]))
+      | returned => .error (.error (.tuple #[.atom "try_clause", returned]))) fun
+    | .exit (.atom "noproc") => do
+      let _ ← «demonitor/2» dispatcher monitor flush
+      .error (.exit (.atom "noproc"))
+    | .exit (.atom "timeout") => do
+      let _ ← «demonitor/2» dispatcher monitor flush
+      .error (.exit (.atom "timeout"))
+    | .exit exited =>
+      if Term.equalExact (Term.fuel exited reason) exited reason then await else do
+      let _ ← «demonitor/2» dispatcher monitor flush
+      .error (.exit (.tuple #[exited, .tuple #[.atom "sys", .atom "terminate",
+        list [.pid process, reason, .atom "infinity"]]]))
+    | exception => .error exception
 
 end Lynx.GenServer

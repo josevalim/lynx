@@ -43,7 +43,9 @@
   "keymember/3": {"pure": true},
   "keyfind/3": {"pure": true}},
  "gen_server":
- {"cast/2": {"pure": false},
+ {"stop/3": {"pure": false},
+  "stop/1": {"pure": false},
+  "cast/2": {"pure": false},
   "call/3": {"pure": false},
   "call/2": {"pure": false}},
  "erts_internal":
@@ -174,6 +176,9 @@
   "last/1": {"pure": true},
   "encode_unsigned/1": {"pure": true}},
  "Elixir.GenServer":
- {"cast/2": {"pure": false},
+ {"stop/3": {"pure": false},
+  "stop/2": {"pure": false},
+  "stop/1": {"pure": false},
+  "cast/2": {"pure": false},
   "call/3": {"pure": false},
   "call/2": {"pure": false}}}

@@ -716,4 +716,123 @@ theorem continue_bad_return_terminates :
         let exited ← receiveAny
         pure (pair terminated exited))) = true := by decide +kernel
 
+/-! Stopping servers. -/
+
+private def serverOf (started : Term) : Term :=
+  match started with
+  | .tuple ⟨[_, server]⟩ => server
+  | _ => .nil
+
+private def stopArguments (server reason : Term) : Term :=
+  .tuple #[.atom "Elixir.GenServer", .atom "stop", GenServer.list [server, reason, .atom "infinity"]]
+
+/-- Stopping calls `terminate/2` with the reason and returns `ok` once the
+server ended, and a `normal` reason leaves the caller and its mailbox alone. -/
+theorem stop_terminates :
+    Concurrent.check (only (.ok (.tuple #[.atom "ok",
+        .tuple #[.atom "terminate", .atom "normal", .atom "kept"], .atom "timeout"]))) 64
+      (.start {} (do
+        let started ← serve { «init/1» := some keep, «terminate/2» := some reportTerminate }
+          (.atom "kept")
+        let stopped ← Elixir.GenServer.«stop/1» deep (serverOf started)
+        let terminated ← receiveAny
+        let left ← poll
+        pure (.tuple #[stopped, terminated, left]))) = true := by decide +kernel
+
+/-- Other reasons reach the caller through the link, as an `EXIT` message
+when it traps exits. -/
+theorem stop_reason_exits_linked :
+    Concurrent.check (only (.ok (pair (.atom "ok") (.tuple #[.atom "EXIT", .pid [1], .atom "bye"]))))
+      64 (.start {} (do
+        let _ ← trap
+        let started ← serve { «init/1» := some keep }
+        let stopped ← Elixir.GenServer.«stop/2» deep (serverOf started) (.atom "bye")
+        let exited ← receiveAny
+        pure (pair stopped exited))) = true := by decide +kernel
+
+theorem stop_reason_kills_linked :
+    Concurrent.check (only (.error (.exit (.atom "bye")))) 64 (.start {} (do
+      let started ← serve { «init/1» := some keep }
+      Elixir.GenServer.«stop/2» deep (serverOf started) (.atom "bye"))) = true := by
+  decide +kernel
+
+/-- A server that ends with another reason, here from `terminate/2`, makes
+the stop exit with it. -/
+theorem stop_other_reason_exits :
+    Concurrent.check (only (.error (.exit (pair (.atom "other") (stopArguments (.pid [1])
+        (.atom "normal")))))) 64
+      (.start {} (do
+        let _ ← trap
+        let started ← serve
+          { «init/1» := some keep, «terminate/2» := some fun _ _ => .error (.exit (.atom "other")) }
+        Elixir.GenServer.«stop/1» deep (serverOf started))) = true := by decide +kernel
+
+/-- Stopping a server that ended raises `noproc`, which Elixir wraps, and
+stopping oneself raises `calling_self`. -/
+theorem stop_dead_is_noproc :
+    Concurrent.check (only (.ok (pair (.tuple #[.atom "EXIT", .atom "noproc"])
+        (.tuple #[.atom "EXIT", pair (.atom "noproc") (stopArguments (.pid [1]) (.atom "normal"))]))))
+      64 (.start {} (do
+        let _ ← trap
+        let started ← serve { «init/1» := some keep }
+        let _ ← Elixir.GenServer.«stop/1» deep (serverOf started)
+        let _ ← receiveAny
+        let erlang ← Result.tryWith (Erlang.gen_server.«stop/1» deep (serverOf started)) pure
+          (fun exception => pure (GenServer.caught exception))
+        let elixir ← Result.tryWith (Elixir.GenServer.«stop/1» deep (serverOf started)) pure
+          (fun exception => pure (GenServer.caught exception))
+        pure (pair erlang elixir))) = true := by decide +kernel
+
+theorem stop_self_is_calling_self :
+    Concurrent.check (only (.ok (pair
+        (.tuple #[.atom "EXIT", pair (.atom "calling_self") (.tuple #[.atom "sys", .atom "terminate",
+          GenServer.list [root, .atom "normal", .atom "infinity"]])])
+        (.tuple #[.atom "EXIT", pair (.atom "calling_self") (stopArguments root (.atom "normal"))]))))
+      64 (.start {} (do
+        let erlang ← Result.tryWith (Erlang.gen_server.«stop/1» deep root) pure
+          (fun exception => pure (GenServer.caught exception))
+        let elixir ← Result.tryWith (Elixir.GenServer.«stop/1» deep root) pure
+          (fun exception => pure (GenServer.caught exception))
+        pure (pair erlang elixir))) = true := by decide +kernel
+
+/-- A process that answers `sys:terminate/3` with something other than `ok`
+makes the stop raise `try_clause`, leaving its monitor, whose `DOWN` arrives
+later. -/
+private def fakeServer : Term.FunTable := [
+  { module := "test", name := "fake", arity := 0, entry := .effectful fun _ _ _ =>
+      .receive .infinity (fun _ message => match message with
+          | .tuple ⟨[.atom "system", .tuple ⟨[caller, tag]⟩, .tuple ⟨[.atom "terminate", reason]⟩]⟩ =>
+            some (caller, tag, reason)
+          | _ => none) fun
+        | some (caller, tag, reason) => do
+          let _ ← «send/2» deep caller (pair tag (.atom "notok"))
+          .error (.exit reason)
+        | none => pure .nil }]
+
+theorem stop_other_reply_is_try_clause :
+    Concurrent.check (only (.ok (pair
+        (.tuple #[.atom "EXIT", pair (pair (.atom "try_clause") (.atom "notok")) .nil])
+        (.tuple #[.atom "DOWN", .reference [1], .atom "process", .pid [1], .atom "normal"])))) 64
+      (.start {} (do
+        let fake ← «spawn/1» (Dispatcher.ofTable fakeServer 1) (.function false "test" "fake" 0 #[])
+        let stopped ← Result.tryWith (Elixir.GenServer.«stop/1» deep fake) pure
+          (fun exception => pure (GenServer.caught exception))
+        let down ← receiveAny
+        pure (pair stopped down))) = true := by decide +kernel
+
+/-- An invalid timeout raises `function_clause` once `proc_lib:stop/3`
+monitored the server. -/
+theorem stop_invalid_timeout_is_function_clause :
+    Concurrent.check (only (.ok (pair
+        (.tuple #[.atom "EXIT", pair (.atom "function_clause") .nil])
+        (.tuple #[.atom "DOWN", .reference [3], .atom "process", .pid [1], .atom "killed"])))) 64
+      (.start {} (do
+        let started ← serve { «init/1» := some keep }
+        let stopped ← Result.tryWith
+          (Elixir.GenServer.«stop/3» deep (serverOf started) (.atom "normal") (.atom "foo")) pure
+          (fun exception => pure (GenServer.caught exception))
+        let _ ← shutdown started
+        let down ← receiveAny
+        pure (pair stopped down))) = true := by decide +kernel
+
 end LynxTest.GenServer
