@@ -768,18 +768,8 @@ defmodule Lynx.Case do
   end
 
   # Server laws evaluate their configuration with their variables.
-  defp server_config(module, %{config: config, name: {name, vars}} = law) when is_atom(config) do
-    %{law | config: apply(module, config, vars)}
-  rescue
-    error ->
-      reraise ArgumentError,
-              [
-                message:
-                  "server law #{name}/#{length(vars)} :config raised, its variables may " <>
-                    "only be passed along: " <> Exception.message(error)
-              ],
-              __STACKTRACE__
-  end
+  defp server_config(module, %{config: config, name: {_, vars}} = law) when is_atom(config),
+    do: %{law | config: apply(module, config, vars)}
 
   defp server_config(_module, law), do: law
 
