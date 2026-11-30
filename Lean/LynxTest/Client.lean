@@ -1,7 +1,7 @@
 module
 
 import Lynx.Modules.Erlang.erlang
-import Lynx.Client
+import Lynx.Servers.Client
 import Lynx
 import all Lynx.Term
 import all Lynx.Term.DataTypes
@@ -17,7 +17,7 @@ import all Init.Data.Ord.String
 the budget of moves, exiting `normal` once it is used. -/
 
 namespace LynxTest.Client
-open Lynx Erlang.erlang
+open Lynx Lynx.Servers Erlang.erlang
 
 /-- Accept exactly one outcome, for proofs over every schedule. -/
 private def only (expected : Outcome Term) (actual : Outcome Term) : Bool :=

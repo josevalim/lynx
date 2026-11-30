@@ -1,17 +1,17 @@
 module
 
-public import Lynx.GenServer
+public import Lynx.Servers.GenServer
 
 public section
 
 /-! Calls, casts, and stops of generic servers, as OTP 30's `gen_server` implements
-them. Starting servers is modeled by `Lynx.GenServer.start`, which the
+them. Starting servers is modeled by `Lynx.Servers.GenServer.start`, which the
 translator calls for `GenServer.start_link/2`. Registered names and
 distribution are not modeled, so calls and casts to names do not return. -/
 
 namespace Erlang.gen_server
 
-open Lynx
+open Lynx Lynx.Servers
 
 /-- Call a server and wait for its reply, as `gen_server:call/3` does. -/
 @[expose] def «call/3» (dispatcher : Dispatcher) (server request timeout : Term) : Result :=

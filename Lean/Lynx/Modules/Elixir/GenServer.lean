@@ -1,17 +1,17 @@
 module
 
-public import Lynx.GenServer
+public import Lynx.Servers.GenServer
 
 public section
 
 /-! Calls, casts, and stops of generic servers, as Elixir's `GenServer` implements
 them on top of OTP's `gen`. Starting servers is modeled by
-`Lynx.GenServer.start`, which the translator calls for
+`Lynx.Servers.GenServer.start`, which the translator calls for
 `GenServer.start_link/2`. -/
 
 namespace Elixir.GenServer
 
-open Lynx
+open Lynx Lynx.Servers
 
 /-- Call a server and wait for its reply, as `GenServer.call/3` does: invalid
 timeouts raise `function_clause`, servers are found as `GenServer.whereis/1`

@@ -132,49 +132,8 @@ defmodule Lynx.Case do
   end
 
   defp law_definition(env, call, opts) do
-    {name, args} =
-      case Macro.decompose_call(call) do
-        {name, args} -> {name, args}
-        _ -> compile_error!(env, "law must be a local function call")
-      end
-
-    params =
-      Enum.map(args, fn
-        {name, _, context} when is_atom(name) and name != :_ and is_atom(context) -> name
-        _ -> compile_error!(env, "law arguments must be named variables")
-      end)
-
-    if Enum.uniq(params) != params do
-      compile_error!(env, "law arguments must be unique")
-    end
-
-    if not Keyword.keyword?(opts) do
-      compile_error!(env, "law options must be a keyword list")
-    end
-
-    for key <- Keyword.keys(opts), key not in [:requires, :expects, :reaches, :proof] do
-      compile_error!(env, "unknown law option #{inspect(key)}")
-    end
-
-    {expects, reaches?} =
-      case {Keyword.fetch(opts, :expects), Keyword.fetch(opts, :reaches)} do
-        {{:ok, expression}, :error} ->
-          {expression, false}
-
-        {:error, {:ok, expression}} ->
-          {expression, true}
-
-        {{:ok, _}, {:ok, _}} ->
-          compile_error!(env, "law accepts only one of :expects and :reaches")
-
-        {:error, :error} ->
-          compile_error!(env, "law requires the :expects or :reaches option to be given")
-      end
-
-    proof =
-      Keyword.get_lazy(opts, :proof, fn ->
-        Macro.escape(%Lynx.Lean{source: "rfl", file: env.file, indentation: 0, span: env.line})
-      end)
+    {name, args, params} = law_call(env, call)
+    {expects, reaches?, proof} = law_options(env, opts, [])
 
     requires_name = :"#{name}:requires"
     ensures_name = :"#{name}:ensures"
@@ -231,6 +190,195 @@ defmodule Lynx.Case do
         )
 
         def unquote(name)(unquote_splicing(args)), do: unquote(body)
+      end
+
+    {law, definition}
+  end
+
+  # The name, arguments, and parameter names of a law's declaration.
+  defp law_call(env, call) do
+    {name, args} =
+      case Macro.decompose_call(call) do
+        {name, args} -> {name, args}
+        _ -> compile_error!(env, "law must be a local function call")
+      end
+
+    params =
+      Enum.map(args, fn
+        {name, _, context} when is_atom(name) and name != :_ and is_atom(context) -> name
+        _ -> compile_error!(env, "law arguments must be named variables")
+      end)
+
+    if Enum.uniq(params) != params do
+      compile_error!(env, "law arguments must be unique")
+    end
+
+    {name, args, params}
+  end
+
+  # The expected expression, whether it is reached, and the proof of a law.
+  defp law_options(env, opts, extra) do
+    if not Keyword.keyword?(opts) do
+      compile_error!(env, "law options must be a keyword list")
+    end
+
+    for key <- Keyword.keys(opts), key not in [:requires, :expects, :reaches, :proof | extra] do
+      compile_error!(env, "unknown law option #{inspect(key)}")
+    end
+
+    {expects, reaches?} =
+      case {Keyword.fetch(opts, :expects), Keyword.fetch(opts, :reaches)} do
+        {{:ok, expression}, :error} ->
+          {expression, false}
+
+        {:error, {:ok, expression}} ->
+          {expression, true}
+
+        {{:ok, _}, {:ok, _}} ->
+          compile_error!(env, "law accepts only one of :expects and :reaches")
+
+        {:error, :error} ->
+          compile_error!(env, "law requires the :expects or :reaches option to be given")
+      end
+
+    proof =
+      Keyword.get_lazy(opts, :proof, fn ->
+        Macro.escape(%Lynx.Lean{source: "rfl", file: env.file, indentation: 0, span: env.line})
+      end)
+
+    {expects, reaches?, proof}
+  end
+
+  @doc """
+  Defines a law over servers and includes it in the current laws group.
+
+      server_law exclusive(n),
+        requires: is_integer(n) and n >= 0,
+        config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {Locker, n}}},
+        bound: [moves: 3, instances: 2],
+        expects: is_map(config),
+        proof: ~LEAN"..."
+
+  The law runs the servers and clients of its configuration. `:config` maps
+  each server's name to its `GenServer` module and the argument of its
+  `c:GenServer.init/1`, and each client role's name to its `Lynx.Client`
+  module and the argument of each instance's `c:Lynx.Client.init/2`. Each
+  server is started, linked, in the order of its name. Then `instances` clients
+  of each role run, each taking up to `moves` steps, and the run ends once
+  every client ends, with the servers killed. Clients receive the pids of the
+  servers by name.
+
+  A run fails when a server crashes, when a client ends with any other reason
+  than `:normal`, or when a client never ends.
+
+  ## Options
+
+    * `:config` (required) — the configuration. It is evaluated when the laws
+      group verifies, with each law argument bound to a `Lynx.Var`, which it
+      may only pass along, as client and server arguments.
+
+    * `:bound` (required) — `[moves: k, instances: n]`, the number of steps
+      each client takes at most and the number of clients of each role.
+
+    * `:requires`, `:expects`, `:reaches`, and `:proof` — as in `law/2`. The
+      expected expression may also use `config`: the pids of the servers and
+      of each role's clients, as
+      `%{servers: %{name => pid}, clients: %{role => [pid]}}`.
+
+  The expressions become the predicate functions `name:requires/n` and
+  `name:ensures/n+1`, which receives `config` last, and the law proves the
+  function `name:root/n`, which runs the configuration. Unlike `law/2`, it
+  defines no executable function.
+  """
+  defmacro server_law(call, opts) do
+    {law, definition} = server_law_definition(__CALLER__, call, opts)
+
+    quote do
+      Lynx.Case.__law__(__MODULE__, unquote(law))
+      unquote(definition)
+    end
+  end
+
+  defp server_law_definition(env, call, opts) do
+    {name, args, params} = law_call(env, call)
+    {expects, reaches?, proof} = law_options(env, opts, [:config, :bound])
+
+    if :config in params do
+      compile_error!(env, "server law arguments cannot be named config")
+    end
+
+    config =
+      Keyword.get_lazy(opts, :config, fn ->
+        compile_error!(env, "server law requires the :config option to be given")
+      end)
+
+    bound =
+      case Keyword.fetch(opts, :bound) do
+        {:ok, [moves: moves, instances: instances] = bound}
+        when is_integer(moves) and moves >= 0 and is_integer(instances) and instances >= 0 ->
+          bound
+
+        {:ok, _} ->
+          compile_error!(
+            env,
+            "server law :bound must be [moves: k, instances: n] with non-negative integers"
+          )
+
+        :error ->
+          compile_error!(env, "server law requires the :bound option to be given")
+      end
+
+    requires_name = :"#{name}:requires"
+    ensures_name = :"#{name}:ensures"
+    config_name = :"#{name}:config"
+
+    law = %{name: {name, Enum.map(params, &Lynx.var/1)}, config: config_name, bound: bound}
+
+    law =
+      if reaches?,
+        do: Map.put(law, :reaches, ensures_name),
+        else: Map.put(law, :ensures, ensures_name)
+
+    law =
+      if Keyword.has_key?(opts, :requires),
+        do: Map.put(law, :requires, requires_name),
+        else: law
+
+    law =
+      quote do
+        %{
+          unquote_splicing(Macro.escape(Map.to_list(law))),
+          proof: Lynx.Case.__proof__(unquote(proof))
+        }
+      end
+
+    helper_args =
+      Enum.map(args, &Macro.update_meta(&1, fn meta -> Keyword.put(meta, :generated, true) end))
+
+    # The helpers are only called from the law's root, which verification adds,
+    # so they are public to be compiled.
+    requires =
+      if Keyword.has_key?(opts, :requires) do
+        quote generated: true do
+          @doc false
+          def unquote(requires_name)(unquote_splicing(helper_args)),
+            do: unquote(Keyword.fetch!(opts, :requires))
+        end
+      end
+
+    definition =
+      quote generated: true do
+        unquote(requires)
+
+        @doc false
+        def unquote(ensures_name)(
+              unquote_splicing(helper_args),
+              unquote({:config, [generated: true], nil})
+            ),
+            do: unquote(expects)
+
+        @doc false
+        def unquote(config_name)(unquote_splicing(helper_args)), do: unquote(config)
       end
 
     {law, definition}
@@ -619,6 +767,22 @@ defmodule Lynx.Case do
     end
   end
 
+  # Server laws evaluate their configuration with their variables.
+  defp server_config(module, %{config: config, name: {name, vars}} = law) when is_atom(config) do
+    %{law | config: apply(module, config, vars)}
+  rescue
+    error ->
+      reraise ArgumentError,
+              [
+                message:
+                  "server law #{name}/#{length(vars)} :config raised, its variables may " <>
+                    "only be passed along: " <> Exception.message(error)
+              ],
+              __STACKTRACE__
+  end
+
+  defp server_config(_module, law), do: law
+
   @doc false
   def __after_compile__(env, beam) do
     # ExUnit compiles .exs modules in memory, so there is no BEAM on the code path.
@@ -656,7 +820,7 @@ defmodule Lynx.Case do
     files =
       Lynx.Translation.new(translation)
       |> Lynx.Translation.add(Lynx.Bytecode.fetch!(module))
-      |> Lynx.Translation.verify(module, laws)
+      |> Lynx.Translation.verify(module, Enum.map(laws, &server_config(module, &1)))
       |> Lynx.Translation.assemble()
 
     signatures =

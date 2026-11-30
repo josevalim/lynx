@@ -23,5 +23,6 @@ import LynxTest.Modules.Timers
 import LynxTest.Modules.PersistentTerm
 import LynxTest.GenServer
 import LynxTest.Client
+import LynxTest.Servers
 import LynxTest.Counterexample
 import LynxTest.Purity

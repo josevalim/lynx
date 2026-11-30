@@ -325,6 +325,147 @@ defmodule Lynx.TranslationTest do
            ] = Translation.assemble(translation)
   end
 
+  describe "server laws" do
+    setup do
+      server =
+        cerl("""
+        -module(server).
+        -export([init/1]).
+        init(X) -> {ok, X}.
+        """)
+
+      client =
+        cerl("""
+        -module(client).
+        -export([init/2, step/1]).
+        init(_, X) -> X.
+        step(X) -> {ok, X}.
+        """)
+
+      laws =
+        cerl("""
+        -module(laws).
+        -export([ensures/2]).
+        ensures(_, Config) -> is_map(Config).
+        """)
+
+      translation =
+        Translation.new()
+        |> Translation.add({"server.erl", server})
+        |> Translation.add({"client.erl", client})
+        |> Translation.add({"laws.erl", laws})
+
+      law = %{
+        name: {:law, [Lynx.var(:n)]},
+        ensures: :ensures,
+        config: %{
+          servers: %{counter: {:server, Lynx.var(:n)}},
+          clients: %{callers: {:client, {Lynx.var(:n), [1]}}}
+        },
+        bound: [moves: 2, instances: 3],
+        proof: "sorry"
+      }
+
+      %{translation: translation, law: law}
+    end
+
+    test "prove a root that runs their configuration", %{translation: translation, law: law} do
+      files = translation |> Translation.verify(:laws, [law]) |> Translation.assemble()
+
+      assert [%{"name" => "law", "params" => ["n"], "ensures" => "law:root"}] =
+               for(
+                 %{"contents" => contents} <- files,
+                 %{"kind" => "theorem"} = theorem <- contents,
+                 do: theorem
+               )
+
+      assert [%{"params" => [param], "body" => %{"kind" => "bind"} = body}] =
+               for(
+                 %{"module" => "Erlang.laws", "contents" => contents} <- files,
+                 %{"name" => "law:root"} = definition <- contents,
+                 do: definition
+               )
+
+      assert %{
+               "computation" => %{
+                 "kind" => "servers_root",
+                 "servers" => [
+                   %{
+                     "name" => %{"kind" => "atom", "value" => "counter"},
+                     "module" => %{"kind" => "atom", "value" => "server"},
+                     "callbacks" => [%{"name" => "init", "arity" => 1}],
+                     "argument" => ^param
+                   }
+                 ],
+                 "roles" => [
+                   %{
+                     "name" => %{"kind" => "atom", "value" => "callers"},
+                     "callbacks" => [
+                       %{"name" => "step", "arity" => 1},
+                       %{"name" => "init", "arity" => 2}
+                     ],
+                     "argument" => %{"kind" => "tuple", "elements" => [^param, _]}
+                   }
+                 ],
+                 "moves" => 2,
+                 "instances" => 3
+               }
+             } = body
+    end
+
+    test "reject modules that already define the root", %{law: law} do
+      laws =
+        cerl("""
+        -module(laws).
+        -export([ensures/2, 'law:root'/1]).
+        ensures(_, Config) -> is_map(Config).
+        'law:root'(X) -> X.
+        """)
+
+      translation = Translation.add(Translation.new(), {"laws.erl", laws})
+
+      assert_raise ArgumentError, ":laws already defines law:root/1", fn ->
+        Translation.verify(translation, :laws, [law])
+      end
+    end
+
+    test "reject invalid configurations", %{translation: translation, law: law} do
+      for {law, message} <- [
+            {%{law | config: %{servers: %{}}},
+             "law law :config must be a map with :servers and :clients maps, " <>
+               "got: %{servers: %{}}"},
+            {%{law | bound: [moves: 1]},
+             "law law :bound must be [moves: k, instances: n] with non-negative integers, " <>
+               "got: [moves: 1]"},
+            {%{law | config: %{law.config | servers: %{counter: {:server, Lynx.var(:m)}}}},
+             "law law :config uses an unknown variable: %Lynx.Var{name: :m}"},
+            {%{law | config: %{law.config | servers: %{counter: {:server, self()}}}},
+             "law law :config must contain only data, got: #{inspect(self())}"},
+            {%{law | config: %{law.config | servers: %{counter: :server}}},
+             "law law servers must map names to {module, argument}, got: {:counter, :server}"},
+            {%{law | config: %{law.config | servers: %{counter: {Lynx.var(:n), nil}}}},
+             "law law servers must map names to {module, argument}, got: " <>
+               "{:counter, {%Lynx.Var{name: :n}, nil}}"},
+            {Map.delete(law, :config), "law law accepts :bound only with :config"},
+            {%{law | ensures: :missing},
+             ":laws does not define missing/2, which receives the law's arguments " <>
+               "and the pids of its servers and clients"},
+            {%{
+               law
+               | name: {:ensures, []},
+                 config: %{servers: %{}, clients: %{}},
+                 ensures: :ensures
+             },
+             ":laws does not define ensures/1, which receives the law's arguments " <>
+               "and the pids of its servers and clients"}
+          ] do
+        assert_raise ArgumentError, message, fn ->
+          Translation.verify(translation, :laws, [law])
+        end
+      end
+    end
+  end
+
   test "rejects reaches over code that is not concurrent" do
     core =
       cerl(~S"""
@@ -1130,6 +1271,47 @@ defmodule Lynx.TranslationTest do
 
       assert [%{"body" => %{"kind" => "gen_server", "callbacks" => [%{"name" => "init"}]}}] =
                for(%{"name" => "start"} = definition <- contents, do: definition)
+    end
+
+    test "leaves out the callbacks use GenServer injected, in any module" do
+      starter =
+        cerl("""
+        -module(starter).
+        -export([start/1]).
+        start(X) -> 'Elixir.GenServer':start_link(server, X).
+        """)
+
+      # Elixir places injected callbacks in GenServer's source.
+      server =
+        cerl("""
+        -module(server).
+        -export([init/1, handle_call/3, handle_info/2]).
+        init(X) -> {ok, X}.
+        handle_info(_, S) -> {noreply, S}.
+        -file("#{GenServer.module_info(:compile)[:source]}", 1).
+        handle_call(_, _, S) -> {reply, ok, S}.
+        """)
+
+      files =
+        Translation.new()
+        |> Translation.add({"starter.erl", starter})
+        |> Translation.add({"server.erl", server})
+        |> Translation.translate(:starter, [{:start, 1}])
+        |> Translation.assemble()
+
+      assert [
+               %{
+                 "body" => %{
+                   "kind" => "gen_server",
+                   "callbacks" => [%{"name" => "init"}, %{"name" => "handle_info"}]
+                 }
+               }
+             ] =
+               for(
+                 %{"module" => "Erlang.starter", "contents" => contents} <- files,
+                 %{"name" => "start"} = definition <- contents,
+                 do: definition
+               )
     end
 
     test "rejects cycles between modules during translation" do
