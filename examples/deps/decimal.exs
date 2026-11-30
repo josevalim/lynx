@@ -49,7 +49,6 @@ defmodule DecimalProofsTest do
     cutoff &Decimal.integer_decimal_digit_count/1
     cutoff &ArgumentError.exception/1
     cutoff &Kernel.inspect/1
-    cutoff &:elixir_erl_pass.no_parens_remote/2
     termination_suffix &Decimal.compare/2, @compare_fixpoint
 
     law integer_round_trip(integer),
