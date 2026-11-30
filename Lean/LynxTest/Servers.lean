@@ -5,6 +5,9 @@ import Lynx.Modules.Erlang.gen_server
 import Lynx
 import Lynx.Runner.Elab
 import Lynx.Servers
+meta import Lynx.Servers
+meta import Lynx.Modules.Erlang.gen_server
+meta import Lynx.Modules.Erlang.erlang
 import all Lynx.Term
 import all Lynx.Term.DataTypes
 import all Lynx.Term.Compare
@@ -184,5 +187,9 @@ example : Lynx.Servers.concurrent 1 2 (root counter caller 1 2) :=
 /-- And some run settles: here, always taking the first step. -/
 example : Lynx.Servers.reachable 1 1 (root counter caller 1 1) :=
   Lynx.Servers.reachable_of_schedule _ 1 1 (fun _ _ => 0) (schedule := List.replicate 23 0) (by decide +kernel)
+
+/-- Checking runs for one elapsed time in compiled code proves the law too. -/
+example : Lynx.Servers.concurrent 1 2 (root counter caller 1 2) :=
+  Lynx.Servers.concurrent_of_uncanceled_check _ 1 2 128 (by lynx_native)
 
 end LynxTest.Servers

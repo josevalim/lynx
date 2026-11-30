@@ -11,6 +11,7 @@ public import Lynx.Term.Order
 public import Lynx.Concurrent.Trace
 public import Lynx.Concurrent.Termination
 public import Lynx.Concurrent.Reduction
+public import Lynx.Concurrent.Elapsed
 public import Lynx.Concurrent.Confluence
 
 namespace Lynx
@@ -92,6 +93,21 @@ public theorem concurrent_of_check (computation : Result α) (accept : Outcome �
   fun elapsed _ _ result run final => accepted result (by
     rw [← final.outcome_eq]
     exact Concurrent.check_sound (checked elapsed) run final.successors_eq_nil)
+
+/-- Exploring the runs of a closed program for one elapsed time establishes
+its outcome when no run cancels a timer yet to fire, whose reply depends on the
+time elapsed (`Concurrent.check_sound_uncanceled`). Unlike `concurrent_of_check`,
+`checked` is closed, so `lynx_native` can evaluate it. -/
+public theorem concurrent_of_uncanceled_check (computation : Result α) (accept : Outcome α → Bool)
+    (depth : Nat)
+    (checked : Concurrent.check (fun last => accept last.outcome && last.uncanceled) depth
+      (.start {} computation fun _ _ => 0) = true)
+    {outcome : Outcome α} (accepted : ∀ result, accept result = true → result = outcome) :
+    concurrent computation outcome :=
+  fun _ _ _ result run final => accepted result (by
+    rw [← final.outcome_eq]
+    exact Concurrent.check_sound_uncanceled (accept := (accept ·.outcome))
+      (fun config => by rw [Concurrent.Config.outcome_withElapsed]) checked run final.successors_eq_nil)
 
 /-- Some run of a computation from a fresh runtime ends with the outcome, for
 some time elapsed before timers are canceled. Laws with `reaches:` are stated

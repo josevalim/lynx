@@ -184,6 +184,9 @@ deriving Repr
   timers it canceled before. Elapsed time is not modeled: a run starts with any
   of these, and nothing changes them. -/
   elapsed : PID → Nat → Nat := fun _ _ => 0
+  /-- Whether a process canceled a timer yet to fire, whose reply depends on the
+  time elapsed. -/
+  timerCanceled : Bool := false
 
 /-- Whether one PID comes before another, comparing their paths. -/
 @[expose] def pidBefore : PID → PID → Bool
@@ -718,7 +721,8 @@ erl_bif_persistent.c). -/
       | some timer =>
           let process := state.process processId
           .reply (.integer (timer.duration - state.elapsed processId process.cancels))
-            ({ state with timers := Kernel.filter (·.reference != reference) state.timers }.modify
+            ({ state with timers := Kernel.filter (·.reference != reference) state.timers
+                          timerCanceled := true }.modify
               processId fun process => { process with cancels := process.cancels + 1 })
       | none => .reply (.atom "false") state
   | .persistentGet key =>

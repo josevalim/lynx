@@ -530,6 +530,10 @@ private theorem Effect.Steady.retime (change : List Timer → List Timer) {actor
     (Effect.retime change).Steady actor :=
   fun _ _ process none => ⟨process, rfl, none, rfl⟩
 
+private theorem Effect.Steady.cancelTimer (change : List Timer → List Timer) {actor : PID → Prop} :
+    (Effect.cancelTimer change).Steady actor :=
+  fun _ _ process none => ⟨process, rfl, none, rfl⟩
+
 private theorem Effect.Steady.put {processId : PID} {process : ProcessState} {actor : PID → Prop}
     (inside : actor processId) : (Effect.put processId process).Steady actor := by
   intro other outside process' none
@@ -641,7 +645,7 @@ private theorem State.requestEffect_steady (state : State) (processId : PID) (qu
   · exact State.sendEffect_steady _ _ _ _
   · exact allocated.andThen (Effect.Steady.ite _ (Effect.Steady.retime _) Effect.Steady.empty)
   · split
-    · exact (Effect.Steady.retime _).andThen (by steady_modify)
+    · exact (Effect.Steady.cancelTimer _).andThen (by steady_modify)
     · exact Effect.Steady.empty
   all_goals
     repeat' split

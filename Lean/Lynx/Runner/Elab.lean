@@ -223,6 +223,35 @@ syntax (name := kernelTactic) "lynx_kernel" : tactic
   closeByKernel (← getMainGoal)
   replaceMainGoal []
 
+/-- Prove a closed goal `lhs = true` by evaluating `lhs` in compiled code, as
+`native_decide` does, typically two orders of magnitude faster than `lynx_kernel`.
+The proof trusts Lean's compiler instead of its kernel: it depends on an axiom
+`native_decide` adds stating `lhs = true`, which a law only accepts when it
+allows native evaluation. The compiled code includes every `implemented_by` and
+`extern` replacement the evaluation reaches, which the proof then trusts too.
+The goal must not depend on any variable, such as a law's input or the time
+elapsed before timers are canceled; `Lynx.concurrent_of_uncanceled_check`
+states checks this way. -/
+syntax (name := nativeTactic) "lynx_native" : tactic
+
+@[tactic nativeTactic] public meta def evalNative : Tactic := fun _ => do
+  let goal ← getMainGoal
+  goal.withContext do
+    let type ← instantiateMVars (← goal.getType)
+    let expected := "lynx_native expects a goal `lhs = true`"
+    let some (_, _, rhs) := type.eq? | throwError expected
+    unless rhs.isConstOf ``Bool.true do throwError expected
+    if type.hasMVar then throwError "lynx_native expects a goal without metavariables"
+    let fvars := (collectFVars {} type).fvarIds
+    unless fvars.isEmpty do
+      let names ← fvars.mapM (·.getUserName)
+      throwError "lynx_native evaluates closed goals, but this one depends on {names.toList}"
+  try evalTactic (← `(tactic| native_decide))
+  catch error =>
+    throwError "{error.toMessageData}\nA check of runs for one elapsed time fails when a run cancels a \
+      timer yet to fire, whose reply reads the time elapsed: prove it with `lynx_kernel` instead. \
+      `lynx_counterexample` shows a failing run."
+
 /-- Prove a goal `Lynx.Concurrent.Config.reaches accept schedule config = true`
 for a schedule left to find, as `Lynx.reachable_of_schedule` states it. The
 search runs the program in Lean's interpreter, taking every natural number in

@@ -56,9 +56,11 @@ defmodule ServerProofsTest do
       proof: ~LEAN"""
       -- The root receives once per element, and so does the server it spawns
       -- one level down.
-      refine ⟨ServerProof.len xs + 1, fun depth deep => ?_⟩
-      obtain ⟨depth, rfl⟩ := Nat.exists_eq_add_of_le' deep
-      rw [← Nat.add_assoc]
+      suffices every : ∀ depth, Lynx.concurrent
+          (Lynx.apply «double_all_doubles:ensures/1» Erlang.program.fun_table
+            (depth + ServerProof.len xs + 1) xs) (.ok Lynx.Term.true) from
+        ⟨_, every 0⟩
+      intro depth
       open Lynx Lynx.Concurrent ServerProof in
       · have serve_talks : ∀ (d : Dispatcher) (xs : Term), («serve/2» d (.pid []) xs).Talks talk [1] := by
           intro d xs
