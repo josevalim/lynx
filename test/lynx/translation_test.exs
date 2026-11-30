@@ -459,6 +459,44 @@ defmodule Lynx.TranslationTest do
                for(%{"module" => "Erlang.laws.laws"} = file <- files, do: file)
     end
 
+    test "reject expectations that are concurrent", %{law: law} do
+      server =
+        cerl("""
+        -module(server).
+        -export([init/1]).
+        init(X) -> {ok, X}.
+        """)
+
+      laws =
+        cerl("""
+        -module(laws).
+        -export([ensures/2]).
+        ensures(_, \#{servers := \#{counter := Pid}}) -> Pid ! hello, true.
+        """)
+
+      law = %{law | config: %{servers: %{counter: {:server, Lynx.var(:n)}}, clients: %{}}}
+
+      translation =
+        Translation.new()
+        |> Translation.add({"server.erl", server})
+        |> Translation.add({"laws.erl", laws})
+        |> Translation.verify(:laws, [law])
+
+      assert_raise CompileError, ~r/runs servers, so its expectation may only depend on/, fn ->
+        Translation.assemble(translation)
+      end
+
+      reaches = law |> Map.delete(:ensures) |> Map.put(:reaches, :ensures)
+
+      assert_raise CompileError, ~r/runs servers, so its expectation may only depend on/, fn ->
+        Translation.new()
+        |> Translation.add({"server.erl", server})
+        |> Translation.add({"laws.erl", laws})
+        |> Translation.verify(:laws, [reaches])
+        |> Translation.assemble()
+      end
+    end
+
     test "reject a variable named config", %{translation: translation, law: law} do
       law = %{law | name: {:law, [Lynx.var(:config)]}}
 

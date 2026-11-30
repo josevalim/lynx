@@ -36,7 +36,7 @@ private def servers : Term := .map [(.atom "lock", .pid [7])]
 /-- Run a client in the root process. -/
 private def runs (expected : Outcome Term) (callbacks : Client.Callbacks) (moves : Nat)
     (argument : Term := .nil) : Bool :=
-  Concurrent.check (only expected) 32 (.start {} (Client.run callbacks servers argument moves))
+  Concurrent.check (only expected ·.outcome) 32 (.start {} (Client.run callbacks servers argument moves))
 
 /-- A client starting at `0`, which counts its moves and stops with `done` on
 its third. -/
@@ -122,7 +122,7 @@ private def receiveAny : Result :=
 
 theorem spawned_client_moves_then_exits :
     Concurrent.check (only (.ok (.tuple #[.integer 0, .integer 1,
-        .tuple #[.atom "DOWN", .reference [1], .atom "process", .pid [1], .atom "normal"]])))
+        .tuple #[.atom "DOWN", .reference [1], .atom "process", .pid [1], .atom "normal"]])) ·.outcome)
       64 (.start {} (do
         let _ ← «spawn_monitor/1» (Dispatcher.ofTable table 1)
           (.function false "test" "client" 0 #[])

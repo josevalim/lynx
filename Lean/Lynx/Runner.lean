@@ -67,7 +67,12 @@ Helpers returning `Except` are stated directly as `= .ok true`. Other helpers ar
 through `Lynx.sequential`, except concurrent ones, which are stated through
 `Lynx.concurrent`: every run of the helper ends with `ok true`. A theorem with
 `reaches: true` states instead that some run of its concurrent ensures helper
-ends with `ok true` (`Lynx.reachable`). An absent requires helper
+ends with `ok true` (`Lynx.reachable`). A theorem with a `server` object
+states instead that every run, or with `reaches: true` some run, of its
+servers and clients settles (`Lynx.Servers.concurrent`, or
+`Lynx.Servers.reachable`): the expectation is
+called with the pids of the servers and clients, and the run is a definition,
+`name:server`. An absent requires helper
 means no assumption. Helpers that are not pure
 are called through `Lynx.apply helper table depth`, which passes them the dispatcher of the
 program's function table up to a call depth; an optional table names it, and it defaults
@@ -1059,7 +1064,7 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
     let start := mkIdent `Lynx.Servers.GenServer.start
     pure (Unhygienic.run `($start $dispatcher $module $callbacks $argument))
   | "servers_root" => do
-    fields j ["kind", "servers", "roles", "moves", "instances", "span"]
+    fields j ["kind", "servers", "roles", "moves", "instances", "var", "body", "span"]
     let dispatcher ← requireDispatcher "run servers"
     if (← get).pureContext then throw "computations returning Except cannot run servers"
     let servers ← (← arr j "servers").mapM fun server => do
@@ -1081,8 +1086,12 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
       pure (Unhygienic.run `($role $name $callbacks $argument))
     let moves := Syntax.mkNumLit (toString (← (← field j "moves").getNat?))
     let instances := Syntax.mkNumLit (toString (← (← field j "instances").getNat?))
+    -- The expectation receives the pids of the servers and clients.
+    let var ← param map info (← field j "var")
+    let body ← term map info false (← field j "body")
     let root := mkIdent `Lynx.Servers.root
-    pure (Unhygienic.run `($root $dispatcher [$servers,*] [$roles,*] $moves $instances))
+    pure (Unhygienic.run `($root $dispatcher [$servers,*] [$roles,*] $moves $instances
+      (fun $var:ident => $body)))
   | "label" => do
     fields j ["kind", "label", "continuation", "body", "span"]
     let label := mkIdent (Name.mkSimple s!"lynxLabel_{← str j "label"}")
@@ -1615,7 +1624,7 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
   | "theorem" => do
     fields j ["kind", "name", "params", "requires", "ensures", "proof", "span",
       "table", "requires_purity", "requires_dispatches", "ensures_purity",
-      "ensures_dispatches", "reaches"]
+      "ensures_dispatches", "reaches", "servers", "clients"]
     let params ← (← arr j "params").mapM fun p => do
       pure (mkIdent (Name.mkSimple (← p.getStr?)))
     let arity := params.size
@@ -1692,12 +1701,19 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
         binders.push (Unhygienic.run `(bracketedBinder| ($hypothesis : $statement)))
     -- A direct expectation implies it holds when run, in every run. An
     -- expectation that some run reaches is stated through `Lynx.reachable`.
-    let goal := match ensuresPurity with
-      | "pure" | "apply" => eventually ensuresPurity (direct ensures)
-      | "concurrent" =>
-        if reaches then eventually ensuresPurity (Unhygienic.run `($someRun $ensures ($ok $trueTerm)))
-        else eventually ensuresPurity (everyRunEnds ensures)
-      | _ => eventually ensuresPurity (runs ensures)
+    -- A law over servers states that its runs settle (`Lynx.Servers.concurrent`).
+    let goal ← match field j "servers" with
+      | .ok count => do
+        let servers := Syntax.mkNumLit (toString (← count.getNat?))
+        let clients := Syntax.mkNumLit (toString (← (← field j "clients").getNat?))
+        let statement := if reaches then mkIdent `Lynx.Servers.reachable else mkIdent `Lynx.Servers.concurrent
+        pure (eventually ensuresPurity (Unhygienic.run `($statement $servers $clients $ensures)))
+      | .error _ => pure <| match ensuresPurity with
+        | "pure" | "apply" => eventually ensuresPurity (direct ensures)
+        | "concurrent" =>
+          if reaches then eventually ensuresPurity (Unhygienic.run `($someRun $ensures ($ok $trueTerm)))
+          else eventually ensuresPurity (everyRunEnds ensures)
+        | _ => eventually ensuresPurity (runs ensures)
     pure (Unhygienic.run `(theorem $name $binders:bracketedBinder* : $goal := $proof))
   | "def" => do
     fields j ["kind", "name", "params", "body", "purity", "dispatches", "span",
@@ -1743,9 +1759,9 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
   | _ => throw s!"unsupported command kind '{kind}'"
   return withSpan info.info result
 
-/-- A server law runs its servers and client roles, then its ensures function:
-the run is a definition named after the law, `name:server`, which the
-theorem states in place of the ensures function. -/
+/-- A server law runs its servers and client roles, and its ensures function
+of their pids: the run is a definition named after the law, `name:server`,
+whose runs the theorem states settle in place of the ensures function. -/
 private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
   let .ok server := field j "server" | return none
   fields server ["servers", "roles", "moves", "instances", "module", "dispatches"]
@@ -1761,18 +1777,21 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
   let call := match field j "ensures_dispatches" with
     | .ok dispatches => call.setObjVal! "dispatches" dispatches
     | .error _ => call
-  let root := Json.mkObj [("kind", "servers_root"), ("servers", ← field server "servers"),
-    ("roles", ← field server "roles"), ("moves", ← field server "moves"),
-    ("instances", ← field server "instances"), ("span", Json.arr #[])]
-  let body := Json.mkObj [("kind", "bind"), ("vars", Json.arr #[config]), ("computation", root),
-    ("body", call), ("span", Json.arr #[])]
+  let servers ← arr server "servers"
+  let roles ← arr server "roles"
+  let instances ← (← field server "instances").getNat?
+  let body := Json.mkObj [("kind", "servers_root"), ("servers", Json.arr servers),
+    ("roles", Json.arr roles), ("moves", ← field server "moves"),
+    ("instances", toJson instances), ("var", config), ("body", call),
+    ("span", Json.arr #[])]
   let definition := Json.mkObj [("kind", "def"), ("name", toJson s!"{name}:server"),
     ("params", Json.arr params), ("body", body), ("purity", "concurrent"), ("span", Json.arr #[])]
   let definition := match field server "dispatches" with
     | .ok dispatches => definition.setObjVal! "dispatches" dispatches
     | .error _ => definition
-  let statement := ((j.setObjVal! "ensures" (toJson s!"{name}:server")).setObjVal! "ensures_purity"
-    "concurrent")
+  let statement := (((j.setObjVal! "ensures" (toJson s!"{name}:server")).setObjVal! "ensures_purity"
+    "concurrent").setObjVal! "servers" (toJson servers.size)).setObjVal! "clients"
+    (toJson (roles.size * instances))
   let statement := match statement with
     | .obj fields => Json.obj (fields.erase "server" |>.erase "ensures_dispatches")
     | other => other

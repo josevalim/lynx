@@ -6395,18 +6395,19 @@ private theorem Config.mem_steps {config : Config α} {key : Key} {event : Event
 
 /-- `checkSleep` covers every run from a configuration a run reaches whose
 first step is not asleep. -/
-private theorem checkSleep_reaches {elapsed : PID → Nat → Nat} {accept : Outcome α → Bool} :
-    ∀ {depth : Nat} {sleep : List Key} {first last : Config α} {events : List Event} {outcome : Outcome α},
+private theorem checkSleep_reaches {elapsed : PID → Nat → Nat} {accept : Config α → Bool} :
+    ∀ {depth : Nat} {sleep : List Key} {first last : Config α} {events : List Event},
       first.Ready elapsed → checkSleep accept depth sleep first = true → Run first events last →
-      Terminal last outcome →
+      last.successors = [] →
       (∀ key ∈ sleep, ∃ event next, first.stepOf key = some (event, next)) →
       (∀ key ∈ sleep, ∀ event next, first.stepOf key = some (event, next) → ¬Reaches next last) →
-      accept outcome = true := by
+      accept last = true := by
   intro depth
   induction depth with
-  | zero => intro _ _ _ _ _ _ checked; simp [checkSleep] at checked
+  | zero => intro _ _ _ _ _ checked; simp [checkSleep] at checked
   | succ depth ih =>
-    intro sleep first last events outcome ready checked run terminal awake asleep
+    intro sleep first last events ready checked run stuck awake asleep
+    have terminal : Terminal last last.outcome := .stuck stuck
     unfold checkSleep at checked
     simp only [Bool.and_eq_true] at checked
     obtain ⟨distinctTasks, checked⟩ := checked
@@ -6415,13 +6416,13 @@ private theorem checkSleep_reaches {elapsed : PID → Nat → Nat} {accept : Out
       rename_i none
       cases run with
       | refl =>
-        simp only [terminal.successors_eq_nil, terminal.outcome_eq] at checked
+        simp only [stuck] at checked
         exact checked
       | step step rest =>
         split at checked
         · rename_i empty; simp [Step, empty] at step
         · simp only [Kernel.all_eq, List.all_eq_true] at checked
-          exact ih (ready.step step) (checked _ step) rest terminal (by simp) (by simp)
+          exact ih (ready.step step) (checked _ step) rest stuck (by simp) (by simp)
     · rename_i tagged nonempty
       cases run with
       | refl =>
@@ -6455,7 +6456,7 @@ private theorem checkSleep_reaches {elapsed : PID → Nat → Nat} {accept : Out
           · exact ⟨_, _, after, id⟩
           · exact ⟨_, _, after, Reaches.step (Config.step_of_stepOf
               ((ready.step (Config.step_of_stepOf step₀)).1.stepOf forced'))⟩
-        refine ih (ready.step (Config.step_of_stepOf found')) checked run' terminal
+        refine ih (ready.step (Config.step_of_stepOf found')) checked run' stuck
           (fun key' slept => ?_) (fun key' slept event'' next'' step'' reaches => ?_)
         · obtain ⟨event₀, next₀, step₀⟩ := awake key' slept
           obtain ⟨event'', next'', step'', -⟩ := after key' slept event₀ next₀ step₀
@@ -6475,7 +6476,7 @@ private theorem checkSleep_reaches {elapsed : PID → Nat → Nat} {accept : Out
           obtain ⟨forced, mem⟩ := Config.mem_steps.mp mem
           exact ready.1.stepOf mem
         obtain ⟨key, forced, mem⟩ := Config.tagged_of_step step
-        refine explore_sound (goal := accept outcome = true)
+        refine explore_sound (goal := accept last = true)
           (fun key event next mem sleep' visited stays reaches asleep' => ?_)
           (fun key event next mem key' stays event' next' after reaches => ?_)
           (fun key event event' next next' mem mem' => ?_)
@@ -6483,7 +6484,7 @@ private theorem checkSleep_reaches {elapsed : PID → Nat → Nat} {accept : Out
           ⟨key, _, _, Config.mem_steps.mpr ⟨forced, mem⟩, _, rest⟩ checked
         · obtain ⟨events', run'⟩ := reaches
           have step := tagged' _ _ _ mem
-          refine ih (ready.step (Config.step_of_stepOf step)) visited run' terminal (fun key' slept => ?_) asleep'
+          refine ih (ready.step (Config.step_of_stepOf step)) visited run' stuck (fun key' slept => ?_) asleep'
           obtain ⟨-, -, -, event₃, last', after, -⟩ :=
             Config.stays ready.1.1 distinctTasks tagged' step (stays key' slept)
           exact ⟨event₃, last', after⟩
@@ -6503,13 +6504,14 @@ private theorem checkSleep_reaches {elapsed : PID → Nat → Nat} {accept : Out
           simp only [Option.some.injEq, Prod.mk.injEq] at one
           exact one.2.symm
 
-/-- Every run of a computation that `checkSleep` accepts ends in an accepted outcome. -/
-theorem checkSleep_sound {accept : Outcome α → Bool} {depth : Nat} {env : Environment}
+/-- Every run of a computation that `checkSleep` accepts ends in an accepted
+configuration. -/
+theorem checkSleep_sound {accept : Config α → Bool} {depth : Nat} {env : Environment}
     {computation : Result α} {elapsed : PID → Nat → Nat} {last : Config α} {events : List Event}
-    {outcome : Outcome α} (checked : checkSleep accept depth [] (.start env computation elapsed) = true)
-    (run : Run (.start env computation elapsed) events last) (terminal : Terminal last outcome) :
-    accept outcome = true :=
+    (checked : checkSleep accept depth [] (.start env computation elapsed) = true)
+    (run : Run (.start env computation elapsed) events last) (stuck : last.successors = []) :
+    accept last = true :=
   checkSleep_reaches (elapsed := elapsed) (first := .start env computation elapsed)
-    ⟨⟨⟨rfl, trivial, trivial⟩, trivial⟩, trivial, trivial⟩ checked run terminal (by simp) (by simp)
+    ⟨⟨⟨rfl, trivial, trivial⟩, trivial⟩, trivial, trivial⟩ checked run stuck (by simp) (by simp)
 
 end Lynx.Concurrent

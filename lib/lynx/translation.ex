@@ -966,6 +966,14 @@ defmodule Lynx.Translation do
               "but its expectation is #{law["ensures_purity"]}"
       end
 
+      # A server law checks its expectation of the pids before the clients run.
+      if law["server"] && law["ensures_purity"] == "concurrent" do
+        raise CompileError,
+          description:
+            "law #{law["name"]} runs servers, so its expectation may only depend on " <>
+              "their pids, but it is concurrent"
+      end
+
       if table?, do: Map.put(law, "table", "Erlang.program.fun_table"), else: law
     end)
   end

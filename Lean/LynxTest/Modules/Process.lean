@@ -416,10 +416,11 @@ theorem two_senders_every_run {events : List Concurrent.Event} {last : Concurren
     (terminal : Concurrent.Terminal last outcome) :
     outcome = .ok (.tuple #[.atom "left", .atom "right"]) ∨
     outcome = .ok (.tuple #[.atom "right", .atom "left"]) := by
-  have checked := Concurrent.check_sound (accept := fun
+  have checked := Concurrent.check_sound (accept := fun last => match last.outcome with
       | .ok (.tuple ⟨[.atom "left", .atom "right"]⟩) => true
       | .ok (.tuple ⟨[.atom "right", .atom "left"]⟩) => true
-      | _ => false) (depth := 32) (by decide +kernel) run terminal
+      | _ => false) (depth := 32) (by decide +kernel) run terminal.successors_eq_nil
+  rw [terminal.outcome_eq] at checked
   split at checked
   · exact .inl rfl
   · exact .inr rfl
@@ -427,9 +428,9 @@ theorem two_senders_every_run {events : List Concurrent.Event} {last : Concurren
 
 /-- Exploration reaches both delivery orders, so a single order is not provable. -/
 theorem two_senders_check_rejects_one_order :
-    Concurrent.check (fun
+    Concurrent.check ((fun
       | .ok (.tuple ⟨[.atom "left", .atom "right"]⟩) => true
-      | _ => false) 32 (.start {} twoSenders) = false := by decide +kernel
+      | _ => false) ·.outcome) 32 (.start {} twoSenders) = false := by decide +kernel
 
 /-- A deadlocked computation cannot have a successful return. -/
 theorem deadlock_cannot_accept (computation : Result) (env final : Environment)

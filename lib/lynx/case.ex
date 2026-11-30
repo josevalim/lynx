@@ -264,12 +264,14 @@ defmodule Lynx.Case do
   `c:GenServer.init/1`, and each client role's name to its `Lynx.Client`
   module and the argument of each instance's `c:Lynx.Client.init/2`. Each
   server is started, linked, in the order of its name. Then `instances` clients
-  of each role run, each taking up to `moves` steps, and the run ends once
-  every client ends, with the servers killed. Clients receive the pids of the
-  servers by name.
+  of each role start, linked, each taking up to `moves` steps. Clients receive
+  the pids of the servers by name. The run ends once nothing is left to do.
 
-  A run fails when a server crashes, when a client ends with any other reason
-  than `:normal`, or when a client never ends.
+  A run fails when a server does not start or crashes, when a client ends with
+  any other reason than `:normal`, when a client never ends, or when any other
+  process is left, such as one a server spawned. A server crash is noticed
+  through the server's link to the root, so a server that unlinks from its
+  parent, as found in `:"$ancestors"`, and then crashes, does not fail the run.
 
   ## Options
 
@@ -286,13 +288,52 @@ defmodule Lynx.Case do
       `expects` and `reaches` can also access a variable named `config`,
       containing the pids of the servers and of each role's clients, as
       `%{servers: %{name => pid}, clients: %{role => [pid]}}`. The translated
-      arities of `expects` and `reaches` are increased by one.
+      arities of `expects` and `reaches` are increased by one. They are
+      evaluated once every client is spawned, while the clients run, so they
+      may not send or receive messages.
 
-  The law states that, in every run of the configuration within the bound,
-  the clients end and the expected expression holds. Proofs refer to a run
-  of the configuration as `«name:server/n»`. Like `law/2`, it also defines
-  a public function `name/n`, although the function currentl]y raises instead
-  of emulating a run.
+  ## Proofs
+
+  The law runs under a root process, `«name:server/n»`, which starts the
+  servers and clients, checks the expectation of their pids, and then waits
+  forever. Its runs never end with an outcome, so the law is stated over the
+  configurations they end in, those without steps: a run settles
+  (`Lynx.Servers.settled`) when its root is still waiting, after spawning every
+  server and client, and only servers are left. With `servers` servers and
+  `clients` clients in total, an `expects:` law states that every run settles,
+  as `Lynx.concurrent` does of outcomes, and a `reaches:` law that some run
+  does, as `Lynx.reachable` does:
+
+  ```lean
+  ∃ bound : Nat, ∀ depth : Nat, bound ≤ depth →
+    Lynx.Servers.concurrent 1 2 (Lynx.apply «name:server/0» [] depth)
+
+  ∃ bound : Nat, ∀ depth : Nat, bound ≤ depth →
+    Lynx.Servers.reachable 1 2 (Lynx.apply «name:server/0» [] depth)
+  ```
+
+  They are proven as concurrent laws are, with `Lynx.Servers.concurrent_of_check`
+  and `Lynx.Servers.reachable_of_schedule`, which accept the configurations
+  `Lynx.Servers.settled` does rather than an outcome. `lynx_counterexample`
+  shows the processes left by a run that does not settle:
+
+  ```lean
+  refine ⟨8, fun depth deep => ?_⟩
+  obtain ⟨depth, rfl⟩ := Nat.exists_eq_add_of_le' deep
+  exact Lynx.Servers.concurrent_of_check
+    (Lynx.apply «name:server/0» [] (depth + 8)) 1 2 256
+    (fun _ => by lynx_counterexample; lynx_kernel)
+  ```
+
+  ```lean
+  refine ⟨8, fun depth deep => ?_⟩
+  obtain ⟨depth, rfl⟩ := Nat.exists_eq_add_of_le' deep
+  exact Lynx.Servers.reachable_of_schedule
+    (Lynx.apply «name:server/0» [] (depth + 8)) 1 2 (fun _ _ => 0) (by lynx_witness)
+  ```
+
+  Like `law/2`, it also defines a public function `name/n`, although the
+  function currently raises instead of emulating a run.
   """
   defmacro server_law(call, opts) do
     {law, definition} = server_law_definition(__CALLER__, call, opts)

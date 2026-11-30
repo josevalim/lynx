@@ -772,16 +772,17 @@ the steps followed before it asleep, keeping only those that stay asleep after i
       else visit (Kernel.filter (stays key next) (Kernel.append sleep done)) next &&
         explore visit stays sleep (Kernel.append done [key]) rest
 
-/-- Whether every run ends in an accepted outcome, following at most `depth`
-steps along each run, where runs taking a step asleep first are covered elsewhere. -/
-@[expose] def checkSleep (accept : Outcome α → Bool) : Nat → List Key → Config α → Bool
+/-- Whether every run ends in an accepted configuration, following at most
+`depth` steps along each run, where runs taking a step asleep first are covered
+elsewhere. -/
+@[expose] def checkSleep (accept : Config α → Bool) : Nat → List Key → Config α → Bool
   | 0, _, _ => false
   | depth + 1, sleep, config =>
       -- The steps of a process are named by its key only while it has one task.
       config.distinctTasks && match config.taggedSteps with
       | [] =>
           match config.successors with
-          | [] => accept config.outcome
+          | [] => accept config
           | successors => Kernel.all successors fun (_, next) => checkSleep accept depth [] next
       | tagged =>
           -- The first forced step.
