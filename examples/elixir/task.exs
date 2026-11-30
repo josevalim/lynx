@@ -126,9 +126,6 @@ defmodule TaskProofsTest do
     cutoff &Task.invalid_owner_error/1
     cutoff &ArgumentError.exception/1
 
-    # Tasks are maps, so task.pid never reports a non-map.
-    cutoff &:elixir_erl_pass.no_parens_remote/2
-
     law double_in_task_doubles(x),
       requires: is_integer(x),
       expects: double_in_task(x) == x * 2,
@@ -203,9 +200,6 @@ defmodule TaskProofsTest do
     cutoff &Task.invalid_owner_error/1
     cutoff &ArgumentError.exception/1
 
-    # Tasks are maps, so task.pid never reports a non-map.
-    cutoff &:elixir_erl_pass.no_parens_remote/2
-
     # Task.await/2 must not leave the reply in the mailbox when it times out.
     # On Elixir main (9636fee) with OTP 29.1.2 this fails: the reply may arrive
     # at the alias after the timeout and before demonitor/2 deactivates it,
@@ -239,9 +233,6 @@ defmodule TaskProofsTest do
     # The owner awaits its own tasks, so it never reports another owner.
     cutoff &Task.invalid_owner_error/1
     cutoff &ArgumentError.exception/1
-
-    # Tasks are maps, so task.pid never reports a non-map.
-    cutoff &:elixir_erl_pass.no_parens_remote/2
 
     # Only lists of tasks are enumerated, so other enumerables are
     # unreachable: I/O streams, and those counting through ranges or folding
