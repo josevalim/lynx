@@ -236,7 +236,7 @@ Mix.install([{:lynx, "~> 0.2"}],
 For agentic usage, you can ask your agent to run `mix help Lynx` and get all
 instructions to get started.
 
-## Getting started with proofs
+## Getting started with laws
 
 A law states a property, `expects:`, that must hold for every input satisfying
 its assumptions, `requires:`. Several kinds of properties are straightforward
@@ -252,13 +252,9 @@ to state and often catch real bugs. Here are some examples:
     serializing and parsing, or compressing and decompressing:
     `expects: decode(encode(term)) == {:ok, term}`.
 
-  * **Oracle** - the function agrees with a simpler, obviously correct
+  * **Equivalence** - the function agrees with a simpler, obviously correct
     implementation, such as an optimized version against a naive one, or a
     rewrite against the code it replaces: `expects: fast_sort(list) == naive_sort(list)`.
-
-  * **Invariants** - some aspect of the input is preserved, or some structure
-    of the output always holds, such as sorting preserving the length of a
-    list: `expects: length(sort(list)) == length(list)`.
 
   * **Idempotence** - applying a function twice is the same as applying it
     once, as with normalization and formatting: `expects: normalize(normalize(x)) == normalize(x)`.
