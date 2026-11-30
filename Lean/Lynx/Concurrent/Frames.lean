@@ -4746,7 +4746,7 @@ private theorem Task.ownEffect_clean {state : State} {tasks : List (PID × Task 
     cases query with
     | persistentGet | persistentPut | persistentErase | persistentAwait =>
       simp only [Task.ownEffect]
-      exact CleanOutside.recordless (State.requestEffect_recordless state processId rfl (fun _ => by simp_all [Config.confined, Task.ownFrames])).1 sorted normalized
+      exact CleanOutside.recordless (State.requestEffect_recordless state processId rfl (fun _ => by simp_all)).1 sorted normalized
     | demonitor reference flush =>
       simp only [Kernel.any_eq, Bool.not_eq_true', List.any_eq_false, Bool.not_eq_true] at confined
       simp only [Task.ownEffect, State.requestEffect]
@@ -5404,7 +5404,7 @@ private theorem Effect.InFrames.own {state : State} {tasks : List (PID × Task �
       cases query with
       | persistentGet | persistentPut | persistentErase | persistentAwait =>
         simp only [Task.ownEffect]
-        exact Effect.InFrames.recordless (State.requestEffect_recordless state processId rfl (fun _ => by simp_all [Config.confined, Task.ownFrames])).1
+        exact Effect.InFrames.recordless (State.requestEffect_recordless state processId rfl (fun _ => by simp_all)).1
       | demonitor reference flush =>
         simp only [Task.ownEffect, State.requestEffect, Task.ownFrames, State.requestFrames,
           Option.some.injEq, Prod.mk.injEq] at found ⊢
@@ -5705,7 +5705,7 @@ private theorem Config.headSafe {state : State} {tasks : List (PID × Task α)}
       | persistentGet | persistentPut | persistentErase | persistentAwait =>
         simp only [State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.1]
         exact HeadSafe.quiet fun entry mem => by
-          simp only [List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at mem
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
           rcases mem with rfl | rfl <;> dsimp only <;> exact ⟨by decide, by decide⟩
       | monitor target alias =>
         simp only [State.requestFrames] at found
@@ -5991,7 +5991,7 @@ private theorem Config.noNewLinks {state : State} {tasks : List (PID × Task α)
         cases query with
         | persistentGet | persistentPut | persistentErase | persistentAwait =>
           simp only [Task.ownEffect]
-          exact NoNewLinks.recordless (State.requestEffect_recordless state processId rfl (fun _ => by simp_all [Config.confined, Task.ownFrames])).1 state
+          exact NoNewLinks.recordless (State.requestEffect_recordless state processId rfl (fun _ => by simp_all)).1 state
         | monitor target alias =>
           simp only [Task.ownEffect, State.requestEffect, State.allocate]
           refine NoNewLinks.andThen (NoNewLinks.modify state _ fun _ _ mem _ => mem) ?_
@@ -6242,7 +6242,7 @@ private theorem Config.timersFramed {state : State} {tasks : List (PID × Task �
       cases query with
       | persistentGet | persistentPut | persistentErase | persistentAwait =>
         simp only [State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.2]
-        exact TimersFramed.untimed (State.requestEffect_recordless state processId rfl (fun _ => by simp_all [Config.confined, Task.ownFrames])).2
+        exact TimersFramed.untimed (State.requestEffect_recordless state processId rfl (fun _ => by simp_all)).2
       | startTimer destination message duration =>
         simp only [State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.1, ← found.2]
         simp only [Task.ownEffect, State.requestEffect, State.allocate]
@@ -6922,7 +6922,7 @@ private theorem Config.noRevive {state : State} {tasks : List (PID × Task α)}
         refine Effect.KeepsAlive.noRevive ?_
         cases query with
         | persistentGet | persistentPut | persistentErase | persistentAwait =>
-          exact Effect.KeepsAlive.recordless (State.requestEffect_recordless state processId rfl (fun _ => by simp_all [Config.confined, Task.ownFrames])).1
+          exact Effect.KeepsAlive.recordless (State.requestEffect_recordless state processId rfl (fun _ => by simp_all)).1
         | monitor target alias =>
           simp only [Task.ownEffect, State.requestEffect, State.allocate]
           exact Effect.KeepsAlive.andThen (by keeps_alive) (Effect.KeepsAlive.ite _ Effect.KeepsAlive.empty

@@ -2736,7 +2736,7 @@ private theorem Config.forced_own_other {elapsed : PID → Nat → Nat} {config 
     simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
     rw [show state.normalize = (state.set processId (id process)).normalize by rw [id, State.set_self sorted found]]
     refine Config.forced_other (key := .own processId) reachable lookup found live ⟨rfl, rfl, rfl⟩ (hidden_keeps process)
-      (renormalize_of_clean (change := id) clean) owner (by simp_all [Task.unparks, Request.observesParked]) step' ?_
+      (renormalize_of_clean (change := id) clean) owner (by simp_all [Task.unparks]) step' ?_
     intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ keeps₁ live₁ _
     obtain ⟨record, view, -, -⟩ := later within found₁ live₁ keeps₁
     have tagged := Config.tagged_own_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1 lookup₁
@@ -2761,7 +2761,7 @@ private theorem Config.forced_own_other {elapsed : PID → Nat → Nat} {config 
     refine Config.forced_other (key := .own processId) reachable lookup found live ⟨rfl, rfl, rfl⟩
       (hidden_store process updated) (normRecord_any live (fun entry mem inert' gone' =>
         inert_any (process := process) (process' := storeChange updated process) (cleaned.1 entry mem)
-          inert' gone') cleaned.2 fun monitor mem => clean_monitors clean live monitor mem) owner (by simp_all [Task.unparks, Request.observesParked]) step' ?_
+          inert' gone') cleaned.2 fun monitor mem => clean_monitors clean live monitor mem) owner (by simp_all [Task.unparks]) step' ?_
     intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ keeps₁ live₁ _
     obtain ⟨record, -, -, counter₁⟩ := later within found₁ live₁ keeps₁
     have tagged := Config.tagged_own_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1 lookup₁
