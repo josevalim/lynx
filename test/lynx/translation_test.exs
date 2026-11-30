@@ -536,7 +536,9 @@ defmodule Lynx.TranslationTest do
                "{:counter, {%Lynx.Var{name: :n}, nil}}"},
             {Map.delete(law, :config), "law law accepts :bound only with :config"},
             {Map.delete(law, :bound),
-             "law law :bound must be [moves: k, instances: n] with non-negative integers, got: nil"}
+             "law law :bound must be [moves: k, instances: n] with non-negative integers, got: nil"},
+            {Map.put(law, :trust, :compiler),
+             "law law :trust must be :kernel or :native, got: :compiler"}
           ] do
         assert_raise ArgumentError, message, fn ->
           Translation.verify(translation, :laws, [law])

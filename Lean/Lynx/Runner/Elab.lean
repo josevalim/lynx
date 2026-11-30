@@ -137,7 +137,9 @@ private meta def checkedGoal : TacticM Bool := do
 
 /-- Fail with a run that `Lynx.Concurrent.check` rejects, when there is one,
 and otherwise leave the goal unchanged for a tactic such as `cbv` to prove. The
-goal must be `Lynx.Concurrent.check accept depth config = true` for a program
+goal must be `Lynx.Concurrent.check accept depth config = true`, or
+`Lynx.Concurrent.Checked accept depth computation`, searched as checked for
+every elapsed time, for a program
 returning a term, closed except for natural numbers, such as a law's call depth,
 which the search takes to be zero, and the time elapsed when timers are canceled,
 which it takes to be none and then enough for every canceled timer to have none left. The search runs the program in Lean's interpreter,
@@ -185,9 +187,9 @@ private meta def searchCounterexample : TacticM Unit := do
       try unsafe evalConst (Option String) name (checkMeta := false)
       catch error => throwError "lynx_counterexample could not run the program: {error.toMessageData}"
     if let some message := found then
-      let mut names ← naturals.mapM fun fvar => return s!"{← fvar.getUserName} = 0"
+      let mut names ← naturals.mapM fun fvar => return s!"{(← fvar.getUserName).eraseMacroScopes} = 0"
       names := names ++ (← elapsed.mapM fun fvar =>
-        return s!"{← fvar.getUserName} = fun _ _ => {milliseconds}")
+        return s!"{(← fvar.getUserName).eraseMacroScopes} = fun _ _ => {milliseconds}")
       if names.isEmpty then throwError message
       throwError "{message}\nwhere {", ".intercalate names.toList}"
 
@@ -196,10 +198,11 @@ private meta def searchCounterexample : TacticM Unit := do
   if ← checkedGoal then
     let saved ← saveState
     try
-      evalTactic (← `(tactic| refine Lynx.Concurrent.Checked.everyElapsed fun _ => ?_))
+      let elapsed := mkIdent `elapsed
+      evalTactic (← `(tactic| refine Lynx.Concurrent.Checked.everyElapsed fun $elapsed => ?_))
       (← getMainGoal).withContext searchCounterexample
     finally saved.restore
-  else searchCounterexample
+  else (← getMainGoal).withContext searchCounterexample
 
 end Counterexample
 
