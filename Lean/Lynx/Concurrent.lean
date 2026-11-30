@@ -39,7 +39,8 @@ signal. A sender is only scheduled out here, with no signal to handle, before a
 step that may observe the signal's effect (`Task.unparks`): waiting, receiving
 with nothing matching, signaling itself, or a request that reads other
 processes or shared state. Its other steps cannot observe it, and what other
-processes observe reaches it only through such a step. A
+processes observe reaches it only through such a step. Staging a persistent
+term update also schedules it out, sending the signal then (`State.stage`). A
 parked monitor signal of a process that ends, or of a monitor it removes, is
 dropped: its target would only remove the monitor again, and a `DOWN` it
 answers with only reaches a process that drops it.
@@ -1015,11 +1016,13 @@ value it resumes with if it was waiting for it, and the reason it exits with, if
 /-- Whether a process's request may observe a monitor signal it parked, so that
 it may be sent first. Requests fall in three groups:
 - signals to other processes (`exit/2`, messages to aliases, timers), which
-  cannot tell when the monitor signal reached its target, and send it first
-  when they go to the same target;
+  cannot tell when the monitor signal reached its target (a signal to that
+  target through `State.send` sends it first); one to the process itself may
+  observe it;
 - changes to the process's own monitors and links that read nothing else
   (`monitor/2`, which sends a parked signal itself, and `unlink/1`), and
-  waiting for its own persistent term update;
+  waiting for its own persistent term update, which follows staging it, so
+  nothing is parked;
 - everything else, which reads other processes (`is_process_alive/1`,
   `process_info/2`, `link/1`), shared state (persistent terms, timers), or
   what the process's monitors and links did (`demonitor/2`, `process_flag/2`). -/
