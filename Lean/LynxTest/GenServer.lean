@@ -607,4 +607,113 @@ theorem call_bad_caller_is_function_clause :
         let _ ← sendTo started (.tuple #[.atom "$gen_call", .atom "bad", .atom "hi"])
         receiveAny)) = true := by decide +kernel
 
+/-! Continues with `handle_continue/2`. -/
+
+private def continueWith (continuation state : Term) : Term :=
+  .tuple #[.atom "noreply", state, .tuple #[.atom "continue", continuation]]
+
+/-- A continue from `init/1` runs `handle_continue/2` once the server started,
+before any message. -/
+theorem init_continue_runs :
+    Concurrent.check (only (.ok (pair (pair (.atom "go") .nil) (pair (.atom "hello") .nil)))) 64
+      (.start {} (do
+        let started ← serve
+          { «init/1» := some fun state =>
+              pure (.tuple #[.atom "ok", state, .tuple #[.atom "continue", .atom "go"]])
+            «handle_continue/2» := some (report fun _ state => noreply state)
+            «handle_info/2» := some (report fun _ state => noreply state) }
+        let _ ← sendTo started (.atom "hello")
+        let first ← receiveAny
+        let second ← receiveAny
+        let _ ← shutdown started
+        pure (pair first second))) = true := by decide +kernel
+
+/-- A continue from `handle_info/2` runs before the next message, with the
+state it returned. -/
+theorem info_continue_runs_before_next_message :
+    Concurrent.check (only (.ok (.cons (pair (.atom "first") .nil)
+        (.cons (pair (.atom "again") (.atom "first")) (.cons (pair (.atom "second") (.atom "again"))
+        .nil))))) 64
+      (.start {} (do
+        let started ← serve
+          { «init/1» := some keep
+            «handle_info/2» := some (report fun message _ => match message with
+              | .atom "first" => continueWith (.atom "again") message
+              | _ => noreply message)
+            «handle_continue/2» := some (report fun message _ => noreply message) }
+        let _ ← sendTo started (.atom "first")
+        let _ ← sendTo started (.atom "second")
+        let first ← receiveAny
+        let second ← receiveAny
+        let third ← receiveAny
+        let _ ← shutdown started
+        pure (.cons first (.cons second (.cons third .nil))))) = true := by decide +kernel
+
+/-- A module that does not define `handle_continue/2` ends with `undef` when
+it continues, calling `terminate/2`. -/
+theorem continue_undefined_is_undef :
+    Concurrent.check (only (.ok (pair (.tuple #[.atom "terminate", pair (.atom "undef") .nil, .nil])
+        (.tuple #[.atom "EXIT", .pid [1], pair (.atom "undef") .nil])))) 64
+      (.start {} (do
+        let _ ← trap
+        let _ ← serve
+          { «init/1» := some fun state =>
+              pure (.tuple #[.atom "ok", state, .tuple #[.atom "continue", .atom "go"]])
+            «terminate/2» := some reportTerminate }
+        let terminated ← receiveAny
+        let exited ← receiveAny
+        pure (pair terminated exited))) = true := by decide +kernel
+
+/-- `handle_continue/2` may stop the server. -/
+theorem continue_stop_terminates :
+    Concurrent.check (only (.ok (pair (.tuple #[.atom "terminate", .atom "done", .atom "go"])
+        (.tuple #[.atom "EXIT", .pid [1], .atom "done"])))) 64
+      (.start {} (do
+        let _ ← trap
+        let _ ← serve
+          { «init/1» := some fun state =>
+              pure (.tuple #[.atom "ok", state, .tuple #[.atom "continue", .atom "go"]])
+            «handle_continue/2» := some fun continuation _ =>
+              pure (stop (.atom "done") continuation)
+            «terminate/2» := some reportTerminate }
+        let terminated ← receiveAny
+        let exited ← receiveAny
+        pure (pair terminated exited))) = true := by decide +kernel
+
+/-- A call that continues gets its reply before `handle_continue/2` runs,
+even when the continue stops the server. -/
+theorem call_continue_replies_first :
+    Concurrent.check (only (.ok (pair (ok (.atom "done"))
+        (.tuple #[.atom "terminate", .atom "bye", .atom "continued"])))) 64 (.start {} (do
+      let started ← serve
+        { «init/1» := some keep
+          «handle_call/3» := some fun _ _ state =>
+            pure (.tuple #[.atom "reply", .atom "done", state, .tuple #[.atom "continue", .atom "go"]])
+          «handle_continue/2» := some fun _ _ => pure (stop (.atom "bye") (.atom "continued"))
+          «terminate/2» := some reportTerminate }
+      match started with
+      | .tuple ⟨[_, server]⟩ => do
+        let _ ← «unlink/1» deep server
+        let reply ← GenServer.genCall deep server (.atom "$gen_call") (.atom "hi") (.atom "infinity")
+        let terminated ← receiveAny
+        pure (pair reply terminated)
+      | _ => pure .nil)) = true := by decide +kernel
+
+/-- A bad return from `handle_continue/2` ends the server with
+`bad_return_value` and the state before the continue. -/
+theorem continue_bad_return_terminates :
+    Concurrent.check (only (.ok (pair (.tuple #[.atom "terminate",
+          pair (.atom "bad_return_value") (.atom "nope"), .atom "kept"])
+        (.tuple #[.atom "EXIT", .pid [1], pair (.atom "bad_return_value") (.atom "nope")])))) 64
+      (.start {} (do
+        let _ ← trap
+        let _ ← serve
+          { «init/1» := some fun state =>
+              pure (.tuple #[.atom "ok", state, .tuple #[.atom "continue", .atom "go"]])
+            «handle_continue/2» := some fun _ _ => pure (.atom "nope")
+            «terminate/2» := some reportTerminate } (.atom "kept")
+        let terminated ← receiveAny
+        let exited ← receiveAny
+        pure (pair terminated exited))) = true := by decide +kernel
+
 end LynxTest.GenServer

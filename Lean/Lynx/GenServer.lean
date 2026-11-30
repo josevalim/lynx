@@ -15,11 +15,11 @@ The starter and the server take the steps OTP's `proc_lib:start_link/5` and
 `gen_server:init_it/6` take (OTP 30), from the same process operations, except
 that neither has steps of its own to read or update its environment, as other
 processes cannot observe them. Logging is not modeled: crash reports have no
-effect, and neither does
-`format_status`, which OTP only calls for them. Started servers handle
-calls with `handle_call/3`, casts with `handle_cast/2`, and other messages with
-`handle_info/2`, and end with `terminate/2`; continues and system messages are
-not modeled yet and do not return. -/
+effect, and neither does `format_status`, which OTP only calls for them.
+Started servers handle calls with `handle_call/3`, casts with `handle_cast/2`,
+other messages with `handle_info/2`, and continues with `handle_continue/2`,
+and end with `terminate/2`; system messages are not modeled yet and do not
+return. -/
 
 namespace Lynx.GenServer
 
@@ -33,6 +33,7 @@ structure Callbacks where
   «handle_call/3» : Option (Term → Term → Term → Result) := none
   «handle_cast/2» : Option (Term → Term → Result) := none
   «handle_info/2» : Option (Term → Term → Result) := none
+  «handle_continue/2» : Option (Term → Term → Result) := none
   «terminate/2» : Option (Term → Term → Result) := none
 
 /-- Call a callback the module may not define: as in OTP, calling one it does
@@ -128,10 +129,10 @@ A throw from `terminate/2` is its return value, which is ignored. With
       | .throw _ => .error exception
       | raised => .error raised
 
-/-- Act on what `handle_cast/2` or `handle_info/2` returned, as
-`gen_server:handle_common_reply/5`
-does, continuing with `next`. A bad return or action ends the server with the
-state before the message. -/
+/-- Act on what `handle_cast/2`, `handle_info/2`, or `handle_continue/2`
+returned, as `gen_server:handle_common_reply/5` does, continuing with `next`. A
+bad return or action ends the server with the state before the message or
+continue. -/
 @[expose] def replied (dispatcher : Dispatcher) (server : Server)
     (next : Server → Action → Result) (returned : Term) : Result :=
   match returned with
@@ -232,10 +233,11 @@ modeled yet and do not return. -/
       (replied dispatcher server next)
   | _ => info
 
-/-- The server loop, `gen_server:loop/4`. Each message handled takes the
-dispatcher one level down, as receives in translated code do. A timeout
-handles the message `timeout`. Continues are not modeled yet and do not
-return. -/
+/-- The server loop, `gen_server:loop/4`. Each message handled, and each
+continue, takes the dispatcher one level down, as receives in translated code
+do. A timeout handles the message `timeout`. A continue calls
+`handle_continue/2` at once, which raises `undef` when the module does not
+define it, and its return is handled as `handle_info/2`'s is. -/
 @[expose] def serve (dispatcher : Dispatcher) (server : Server) (action : Action) : Result :=
   match dispatcher with
   | ⟨_, _, _, some inner⟩ =>
@@ -247,7 +249,10 @@ return. -/
         | some message => handle dispatcher server (serve inner) message
         | none => handle dispatcher server (serve inner) (.atom "timeout")
     | .message message => handle dispatcher server (serve inner) message
-    | .continue _ => .error .exhausted
+    | .continue continuation =>
+      run dispatcher server
+        (callback server.callbacks.«handle_continue/2» (· continuation server.state))
+        (replied dispatcher server (serve inner))
   | _ => .error .exhausted
 
 /-- Send `{Kind, Tag, Return}` to the starter, as `proc_lib:init_ack/2` and
