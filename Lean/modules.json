@@ -42,6 +42,10 @@
   "member/2": {"pure": true},
   "keymember/3": {"pure": true},
   "keyfind/3": {"pure": true}},
+ "gen_server":
+ {"cast/2": {"pure": false},
+  "call/3": {"pure": false},
+  "call/2": {"pure": false}},
  "erts_internal":
  {"mc_refill/1": {"pure": true}, "mc_iterator/1": {"pure": true}},
  "erlang":
@@ -168,4 +172,8 @@
   "match/3": {"pure": true},
   "match/2": {"pure": true},
   "last/1": {"pure": true},
-  "encode_unsigned/1": {"pure": true}}}
+  "encode_unsigned/1": {"pure": true}},
+ "Elixir.GenServer":
+ {"cast/2": {"pure": false},
+  "call/3": {"pure": false},
+  "call/2": {"pure": false}}}

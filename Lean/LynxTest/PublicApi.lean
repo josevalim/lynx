@@ -11,6 +11,8 @@ public import Lynx.Modules.Erlang.erts_internal
 public import Lynx.Modules.Erlang.math
 public import Lynx.Modules.Erlang.sets
 public import Lynx.Modules.Erlang.persistent_term
+public import Lynx.Modules.Erlang.gen_server
+public import Lynx.Modules.Elixir.GenServer
 
 -- Keep constructor and table adapter signatures part of the API check.
 private def bitstringConstructor : (bytes : ByteArray) → (lastBits : Fin 8) →
@@ -212,6 +214,9 @@ namespace LynxTest.PublicApi
 open Lean Elab Command
 
 private def expectedDeclarations : Array String := #[
+  "Elixir.GenServer.«call/2»",
+  "Elixir.GenServer.«call/3»",
+  "Elixir.GenServer.«cast/2»",
   "Erlang.binary.«encode_unsigned/1»",
   "Erlang.binary.«last/1»",
   "Erlang.binary.«match/2»",
@@ -337,6 +342,9 @@ private def expectedDeclarations : Array String := #[
   "Erlang.erlang.«xor/2»",
   "Erlang.erts_internal.«mc_iterator/1»",
   "Erlang.erts_internal.«mc_refill/1»",
+  "Erlang.gen_server.«call/2»",
+  "Erlang.gen_server.«call/3»",
+  "Erlang.gen_server.«cast/2»",
   "Erlang.lists.«keyfind/3»",
   "Erlang.lists.«keymember/3»",
   "Erlang.lists.«member/2»",
@@ -736,8 +744,13 @@ private def expectedDeclarations : Array String := #[
   "Lynx.GenServer.Action.infinity",
   "Lynx.GenServer.Action.message",
   "Lynx.GenServer.Action.timeout",
+  "Lynx.GenServer.Answer",
+  "Lynx.GenServer.Answer.down",
+  "Lynx.GenServer.Answer.reply",
   "Lynx.GenServer.Callbacks",
   "Lynx.GenServer.Callbacks.mk",
+  "Lynx.GenServer.Callbacks.«handle_call/3»",
+  "Lynx.GenServer.Callbacks.«handle_cast/2»",
   "Lynx.GenServer.Callbacks.«handle_info/2»",
   "Lynx.GenServer.Callbacks.«init/1»",
   "Lynx.GenServer.Callbacks.«terminate/2»",
@@ -757,13 +770,24 @@ private def expectedDeclarations : Array String := #[
   "Lynx.GenServer.ancestors",
   "Lynx.GenServer.answer",
   "Lynx.GenServer.awaitDown",
+  "Lynx.GenServer.callAnswer",
+  "Lynx.GenServer.callCaught",
   "Lynx.GenServer.callback",
+  "Lynx.GenServer.called",
+  "Lynx.GenServer.cast",
+  "Lynx.GenServer.caught",
+  "Lynx.GenServer.doCall",
+  "Lynx.GenServer.doForProc",
   "Lynx.GenServer.flushExit",
+  "Lynx.GenServer.genCall",
   "Lynx.GenServer.handle",
   "Lynx.GenServer.initialCall",
   "Lynx.GenServer.initialized",
+  "Lynx.GenServer.list",
   "Lynx.GenServer.replied",
   "Lynx.GenServer.reply",
+  "Lynx.GenServer.respond",
+  "Lynx.GenServer.run",
   "Lynx.GenServer.serve",
   "Lynx.GenServer.server",
   "Lynx.GenServer.start",

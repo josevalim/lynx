@@ -2,7 +2,7 @@ module
 
 import Lean
 
-/-! Emit the public Erlang runtime functions.
+/-! Emit the public Erlang and Elixir runtime functions.
 Run from Lean/: lake env lean --run ExportModules.lean > modules.json
 Pure functions return `Except Exception Term`; the others return `Result`.
 -/
@@ -18,7 +18,10 @@ private def manifest (env : Environment) : Json := Id.run do
   let exports := env.setExporting true
   let mut modules : Std.TreeMap String (List (String × Json)) := {}
   for (name, info) in env.constants.toList do
-    unless name.getPrefix.getPrefix == `Erlang &&
+    -- Erlang modules are `Erlang.module`, and Elixir ones keep their full name.
+    let module := name.getPrefix
+    let erlang := module.getPrefix == `Erlang
+    unless (erlang || module.getRoot == `Elixir) &&
         (exports.find? name).isSome && !isMarkedMeta env name do continue
     unless info matches .defnInfo _ do continue
     let function := name.getString!
@@ -26,7 +29,7 @@ private def manifest (env : Environment) : Json := Id.run do
     unless (function.splitOn "/").getLast!.toNat?.isSome do continue
     let pure := returnsExcept info.type
     let entry := (function, Json.mkObj [("pure", toJson pure)])
-    let moduleName := name.getPrefix.getString!
+    let moduleName := if erlang then module.getString! else module.toString
     modules := modules.insert moduleName (entry :: modules.getD moduleName [])
   return Json.mkObj <| modules.toList.map fun (name, functions) =>
     (name, Json.mkObj (functions.mergeSort (fun a b => a.1 < b.1)))
@@ -38,6 +41,8 @@ public def main : IO Unit := do
     { module := `Lynx.Modules.Erlang.maps }, { module := `Lynx.Modules.Erlang.math },
     { module := `Lynx.Modules.Erlang.sets },
     { module := `Lynx.Modules.Erlang.erts_internal },
-    { module := `Lynx.Modules.Erlang.persistent_term }]
+    { module := `Lynx.Modules.Erlang.persistent_term },
+    { module := `Lynx.Modules.Erlang.gen_server },
+    { module := `Lynx.Modules.Elixir.GenServer }]
     {} (loadExts := true)
   IO.println (manifest env).pretty
