@@ -151,7 +151,7 @@ defmodule Lynx.Translation do
 
   defp law!(%{name: {name, params}} = law) when is_atom(name) and is_list(params) do
     for key <- Map.keys(law),
-        key not in [:name, :requires, :ensures, :reaches, :proof, :config, :bound, :native] do
+        key not in [:name, :requires, :ensures, :reaches, :proof, :config, :bound, :trust] do
       raise ArgumentError, "unknown law key #{inspect(key)} in #{inspect(law)}"
     end
 
@@ -218,16 +218,17 @@ defmodule Lynx.Translation do
         %{} -> nil
       end
 
-    native =
+    trust =
       case law do
-        %{native: true} ->
-          %{"native" => true}
+        %{trust: :native} ->
+          %{"trust" => "native"}
 
-        %{native: false} ->
+        %{trust: :kernel} ->
           %{}
 
-        %{native: other} ->
-          raise ArgumentError, "law #{name} :native must be a boolean, got: #{inspect(other)}"
+        %{trust: other} ->
+          raise ArgumentError,
+                "law #{name} :trust must be :kernel or :native, got: #{inspect(other)}"
 
         %{} ->
           %{}
@@ -235,7 +236,7 @@ defmodule Lynx.Translation do
 
     theorem =
       Map.merge(requires, reaches)
-      |> Map.merge(native)
+      |> Map.merge(trust)
       |> Map.merge(%{
         "kind" => "theorem",
         "name" => Atom.to_string(name),

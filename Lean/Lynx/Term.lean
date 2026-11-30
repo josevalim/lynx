@@ -81,33 +81,18 @@ public theorem concurrent_of_invariant (computation : Result α)
     terminal last result (run.invariant preserved (initial elapsed)) final
 
 /-- Exploring every run of a closed program establishes its outcome. Prove
-`checked` by evaluation for an unknown elapsed time, with a depth bounding the
-steps of each run, and an `accept` that only accepts the outcome, such as
-`Lynx.Outcome.isTrue`. -/
+`checked` by evaluation, with a depth bounding the steps of each run, and an
+`accept` that only accepts the outcome, such as `Lynx.Outcome.isTrue`: with
+`lynx_kernel` or `Concurrent.Checked.everyElapsed` for an unknown time elapsed,
+or with `lynx_native` for one (`Concurrent.Checked`). -/
 public theorem concurrent_of_check (computation : Result α) (accept : Outcome α → Bool)
-    (depth : Nat)
-    (checked : ∀ elapsed,
-      Concurrent.check (accept ·.outcome) depth (.start {} computation elapsed) = true)
-    {outcome : Outcome α} (accepted : ∀ result, accept result = true → result = outcome) :
-    concurrent computation outcome :=
-  fun elapsed _ _ result run final => accepted result (by
-    rw [← final.outcome_eq]
-    exact Concurrent.check_sound (checked elapsed) run final.successors_eq_nil)
-
-/-- Exploring the runs of a closed program for one elapsed time establishes
-its outcome when no run cancels a timer yet to fire, whose reply depends on the
-time elapsed (`Concurrent.check_sound_uncanceled`). Unlike `concurrent_of_check`,
-`checked` is closed, so `lynx_native` can evaluate it. -/
-public theorem concurrent_of_uncanceled_check (computation : Result α) (accept : Outcome α → Bool)
-    (depth : Nat)
-    (checked : Concurrent.check (fun last => accept last.outcome && last.uncanceled) depth
-      (.start {} computation fun _ _ => 0) = true)
+    (depth : Nat) (checked : Concurrent.Checked (accept ·.outcome) depth computation)
     {outcome : Outcome α} (accepted : ∀ result, accept result = true → result = outcome) :
     concurrent computation outcome :=
   fun _ _ _ result run final => accepted result (by
     rw [← final.outcome_eq]
-    exact Concurrent.check_sound_uncanceled (accept := (accept ·.outcome))
-      (fun config => by rw [Concurrent.Config.outcome_withElapsed]) checked run final.successors_eq_nil)
+    exact checked.sound (fun config => by rw [Concurrent.Config.outcome_withElapsed]) run
+      final.successors_eq_nil)
 
 /-- Some run of a computation from a fresh runtime ends with the outcome, for
 some time elapsed before timers are canceled. Laws with `reaches:` are stated

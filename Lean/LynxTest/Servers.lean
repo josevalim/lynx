@@ -182,7 +182,7 @@ theorem server_stopping_normally_settles :
 
 /-- Settled runs prove the law over every run. -/
 example : Lynx.Servers.concurrent 1 2 (root counter caller 1 2) :=
-  Lynx.Servers.concurrent_of_check _ 1 2 128 fun _ => by lynx_kernel
+  Lynx.Servers.concurrent_of_check _ 1 2 128 (by lynx_counterexample; lynx_kernel)
 
 /-- And some run settles: here, always taking the first step. -/
 example : Lynx.Servers.reachable 1 1 (root counter caller 1 1) :=
@@ -190,6 +190,6 @@ example : Lynx.Servers.reachable 1 1 (root counter caller 1 1) :=
 
 /-- Checking runs for one elapsed time in compiled code proves the law too. -/
 example : Lynx.Servers.concurrent 1 2 (root counter caller 1 2) :=
-  Lynx.Servers.concurrent_of_uncanceled_check _ 1 2 128 (by lynx_native)
+  Lynx.Servers.concurrent_of_check _ 1 2 128 (by lynx_native)
 
 end LynxTest.Servers

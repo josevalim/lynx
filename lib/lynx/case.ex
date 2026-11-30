@@ -99,10 +99,11 @@ defmodule Lynx.Case do
       usually built with `~LEAN`. Both inline and heredoc sigils are accepted.
       Defaults to `rfl`, which only proves goals that hold by definitional equality.
 
-    * `:native` (optional) — when `true`, the proof may evaluate in compiled
-      code, as `lynx_native` does, so Lean's compiler checks it rather than its
-      kernel alone. Such laws cannot be exported. See "Proving concurrent laws"
-      in `Lynx`. Defaults to `false`.
+    * `:trust` (optional) — what checks the proof: `:kernel`, Lean's kernel
+      alone, the default, or `:native`, which also accepts the axioms compiled
+      evaluation adds, as `lynx_native` does, so Lean's compiler checks those
+      evaluations. Laws trusting `:native` cannot be exported. See "Proving
+      concurrent laws" in `Lynx`.
 
   The expressions become the private predicate functions `name:requires/n` and
   `name:ensures/n`, which proofs refer to as `«name:requires/n»` and
@@ -145,7 +146,7 @@ defmodule Lynx.Case do
     requires = Keyword.get(opts, :requires, true)
 
     law = %{name: {name, Enum.map(params, &Lynx.var/1)}}
-    law = if Keyword.get(opts, :native, false), do: Map.put(law, :native, true), else: law
+    law = Map.put(law, :trust, Keyword.get(opts, :trust, :kernel))
 
     law =
       if reaches?,
@@ -229,12 +230,12 @@ defmodule Lynx.Case do
     end
 
     for key <- Keyword.keys(opts),
-        key not in [:requires, :expects, :reaches, :proof, :native | extra] do
+        key not in [:requires, :expects, :reaches, :proof, :trust | extra] do
       compile_error!(env, "unknown law option #{inspect(key)}")
     end
 
-    if Keyword.get(opts, :native, false) not in [true, false] do
-      compile_error!(env, "law option :native must be true or false")
+    if Keyword.get(opts, :trust, :kernel) not in [:kernel, :native] do
+      compile_error!(env, "law option :trust must be :kernel or :native")
     end
 
     {expects, reaches?} =
@@ -295,7 +296,7 @@ defmodule Lynx.Case do
       evaluated when the module compiles, so it cannot use the law's arguments.
       Both options are validated when the laws group verifies.
 
-    * `:requires`, `:expects`, `:reaches`, `:proof`, and `:native` — as in `law/2`. Both
+    * `:requires`, `:expects`, `:reaches`, `:proof`, and `:trust` — as in `law/2`. Both
       `expects` and `reaches` can also access a variable named `config`,
       containing the pids of the servers and of each role's clients, as
       `%{servers: %{name => pid}, clients: %{role => [pid]}}`. The translated
@@ -330,18 +331,12 @@ defmodule Lynx.Case do
   refine ⟨8, ?_⟩
   exact Lynx.Servers.concurrent_of_check
     (Lynx.apply «name:server/0» [] 8) 1 2 256
-    (fun _ => by lynx_counterexample; lynx_kernel)
+    (by lynx_counterexample; lynx_kernel)
   ```
 
-  With `native: true`, `Lynx.Servers.concurrent_of_uncanceled_check` checks the
-  runs for one elapsed time with `lynx_native`, for laws whose runs never cancel
-  a timer yet to fire:
-
-  ```lean
-  refine ⟨8, ?_⟩
-  exact Lynx.Servers.concurrent_of_uncanceled_check
-    (Lynx.apply «name:server/0» [] 8) 1 2 256 (by lynx_native)
-  ```
+  With `trust: :native`, `lynx_native` in place of `lynx_kernel` checks the
+  runs for one elapsed time in compiled code, for laws whose runs never cancel
+  a timer yet to fire.
 
   ```lean
   refine ⟨8, ?_⟩
@@ -388,7 +383,7 @@ defmodule Lynx.Case do
       "server law #{name}/#{length(args)} cannot be evaluated: server laws are only verified by Lynx"
 
     law = %{name: {name, Enum.map(params, &Lynx.var/1)}, config: config_name}
-    law = if Keyword.get(opts, :native, false), do: Map.put(law, :native, true), else: law
+    law = Map.put(law, :trust, Keyword.get(opts, :trust, :kernel))
 
     law =
       if reaches?,

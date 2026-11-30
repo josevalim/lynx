@@ -567,4 +567,24 @@ theorem check_sound_uncanceled {accept : Config α → Bool} {depth : Nat} {env 
           simp [Config.uncanceled, this] at accepted
         · simp [Config.uncanceled] at accepted
 
+/-- Every run of a closed program ends in an accepted configuration, as `check`
+establishes it: for every time elapsed before timers are canceled, as
+`lynx_kernel` and `cbv` prove it, or for one, when no run cancels a timer yet
+to fire (`check_sound_uncanceled`), as `lynx_native` proves it. -/
+inductive Checked (accept : Config α → Bool) (depth : Nat) (computation : Result α) : Prop where
+  | everyElapsed (checked : ∀ elapsed, check accept depth (.start {} computation elapsed) = true)
+  | uncanceled (checked : check (fun last => accept last && last.uncanceled) depth
+      (.start {} computation fun _ _ => 0) = true)
+
+/-- Every run of a checked program that ends does so in an accepted configuration. -/
+theorem Checked.sound {accept : Config α → Bool} {depth : Nat} {computation : Result α}
+    {elapsed : PID → Nat → Nat} {events : List Event} {last : Config α}
+    (checked : Checked accept depth computation)
+    (ignores : ∀ config : Config α, accept (config.withElapsed fun _ _ => 0) = accept config)
+    (run : Run (.start {} computation elapsed) events last) (stuck : last.successors = []) :
+    accept last = true := by
+  cases checked with
+  | everyElapsed checked => exact check_sound (checked elapsed) run stuck
+  | uncanceled checked => exact check_sound_uncanceled ignores checked run stuck
+
 end Lynx.Concurrent

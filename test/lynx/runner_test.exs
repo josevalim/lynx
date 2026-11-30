@@ -65,7 +65,7 @@ defmodule Lynx.RunnerTest do
   end
 
   @tag :tmp_dir
-  test "accepts native evaluation only in laws that allow it, which are not exported",
+  test "accepts native evaluation only in laws that trust it, which are not exported",
        %{tmp_dir: tmp_dir} do
     proof = "exact (fun (_ : (1 + 1 == 2) = true) => rfl) (by lynx_native)"
 
@@ -76,7 +76,7 @@ defmodule Lynx.RunnerTest do
     assert [%{status: :error, diagnostics: [%{message: "unexpected axiom: " <> _}]}] =
              Lynx.Commands.verify!(@lean_dir, files.(theorem("law", proof)))
 
-    native = Map.put(theorem("law", proof), "native", true)
+    native = Map.put(theorem("law", proof), "trust", "native")
     assert [%{status: :ok}] = Lynx.Commands.verify!(@lean_dir, files.(native))
 
     path = Path.join(tmp_dir, "export.ndjson")
@@ -84,7 +84,7 @@ defmodule Lynx.RunnerTest do
     assert [
              %{
                status: :error,
-               diagnostics: [%{message: "laws that allow native evaluation" <> _}]
+               diagnostics: [%{message: "laws that trust native evaluation" <> _}]
              }
            ] =
              Lynx.Commands.verify!(@lean_dir, files.(native), export: path)

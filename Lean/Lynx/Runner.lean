@@ -72,9 +72,9 @@ states instead that every run, or with `reaches: true` some run, of its
 servers and clients settles (`Lynx.Servers.concurrent`, or
 `Lynx.Servers.reachable`): the expectation is
 called with the pids of the servers and clients, and the run is a definition,
-`name:server`. A theorem with `native: true` may prove `lhs = true` goals by
+`name:server`. A theorem with `trust: "native"` may prove `lhs = true` goals by
 compiled evaluation (`lynx_native`), whose axioms its audit then accepts, and
-cannot be exported. An absent requires helper
+cannot be exported; `"kernel"`, the default, accepts only the kernel's. An absent requires helper
 means no assumption. Helpers that are not pure
 are called through `Lynx.apply helper table depth`, which passes them the dispatcher of the
 program's function table up to a call depth; an optional table names it, and it defaults
@@ -175,7 +175,7 @@ private structure DecodeState where
   spans : Array Span := #[]
   diagnostics : Array ProofDiagnostic := #[]
   theorems : Array (Name × Span) := #[]
-  /-- Theorems whose proofs may evaluate in compiled code (`native`). -/
+  /-- Theorems that trust compiled evaluation (`trust: native`). -/
   nativeTheorems : Array Name := #[]
   /-- The source of each theorem's proof, rendered verbatim. -/
   proofSources : Array (Name × String) := #[]
@@ -1630,7 +1630,7 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
   | "theorem" => do
     fields j ["kind", "name", "params", "requires", "ensures", "proof", "span",
       "table", "requires_purity", "requires_dispatches", "ensures_purity",
-      "ensures_dispatches", "reaches", "servers", "clients", "native"]
+      "ensures_dispatches", "reaches", "servers", "clients", "trust"]
     let params ← (← arr j "params").mapM fun p => do
       pure (mkIdent (Name.mkSimple (← p.getStr?)))
     let arity := params.size
@@ -1672,10 +1672,11 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
     modify fun s => { s with
       theorems := s.theorems.push (name.getId, proofInfo)
       proofSources := s.proofSources.push (name.getId, source) }
-    match field j "native" with
-    | .ok value =>
-      unless (← value.getBool?) do throw "native must be true when present"
-      modify fun s => { s with nativeTheorems := s.nativeTheorems.push name.getId }
+    match field j "trust" with
+    | .ok value => match ← value.getStr? with
+      | "native" => modify fun s => { s with nativeTheorems := s.nativeTheorems.push name.getId }
+      | "kernel" => pure ()
+      | other => throw s!"unsupported trust '{other}'"
     | .error _ => pure ()
     let ok := mkIdent ``Lynx.Outcome.ok
     let run := mkIdent ``Lynx.sequential
@@ -2570,7 +2571,7 @@ private def unimportable (entry : Json) (error : IO.Error) : Verified :=
     source? := none, module? := none, artifacts := {} }
 
 /-- Whether an axiom is one `native_decide` adds for the closed `lhs = true` it
-evaluated in compiled code, which a law that allows native evaluation trusts. -/
+evaluated in compiled code, which a law that trusts native evaluation accepts. -/
 private def nativeAxiom (name : Name) : CoreM Bool := do
   let components := name.components.map (·.toString)
   let some index := components.idxOf? "_native" | return false
@@ -2631,7 +2632,7 @@ private def verifyFile (files : Array Json) (entry : Json) (options : Array (TSy
       if file.nativeTheorems.contains name then
         fileFailed := true
         diagnostics := diagnostics.push (diagnostic file.fileName file.moduleName "error"
-          "laws that allow native evaluation cannot be exported, as only Lean's compiler checks them"
+          "laws that trust native evaluation cannot be exported, as only Lean's compiler checks it"
           info.location (some name))
   if checkSource && file.source?.isNone then
     if let some message ← checkRendered file source env then
@@ -2671,7 +2672,7 @@ private def verifyFile (files : Array Json) (entry : Json) (options : Array (TSy
               unless #[``propext, ``Classical.choice, ``Quot.sound].contains axiomName ||
                   native && (← nativeAxiom axiomName) do
                 let hint := if !native && (← nativeAxiom axiomName) then
-                    "; allow native evaluation in the law with `native: true`" else ""
+                    "; accept compiled evaluation in the law with `trust: :native`" else ""
                 errors := errors.push (diagnostic file.fileName file.moduleName "error"
                   s!"unexpected axiom: {axiomName}{hint}" info.location (some name))
           return errors
