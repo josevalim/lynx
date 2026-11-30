@@ -13,6 +13,7 @@ public import Lynx.Modules.Erlang.sets
 public import Lynx.Modules.Erlang.persistent_term
 public import Lynx.Modules.Erlang.gen_server
 public import Lynx.Modules.Elixir.GenServer
+public import Lynx.Client
 
 -- Keep constructor and table adapter signatures part of the API check.
 private def bitstringConstructor : (bytes : ByteArray) → (lastBits : Fin 8) →
@@ -392,6 +393,12 @@ private def expectedDeclarations : Array String := #[
   "Erlang.sets.«size/1»",
   "Erlang.sets.«subtract/2»",
   "Erlang.sets.«union/2»",
+  "Lynx.Client.Callbacks",
+  "Lynx.Client.Callbacks.mk",
+  "Lynx.Client.Callbacks.«init/2»",
+  "Lynx.Client.Callbacks.«step/1»",
+  "Lynx.Client.loop",
+  "Lynx.Client.run",
   "Lynx.Concurrent.Answer",
   "Lynx.Concurrent.Answer.Shape",
   "Lynx.Concurrent.Answer.Shape.continue",

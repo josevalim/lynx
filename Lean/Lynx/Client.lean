@@ -1,0 +1,45 @@
+module
+
+public import Lynx.Term
+
+public section
+
+/-! Clients of the servers a law runs, modules of the `Lynx.Client` behaviour.
+The translator passes the callbacks the module defines as Lean functions,
+which the client calls directly instead of through the program table.
+
+A client calls `init/2` once, then `step/1` up to its budget of moves, and
+exits with reason `normal` once they are used. -/
+
+namespace Lynx.Client
+
+open Lynx
+
+/-- The callbacks of a client's module the model uses, or `none` when the
+module does not define them. The translator passes those the module defines,
+and fills the fields this structure has. -/
+structure Callbacks where
+  «init/2» : Option (Term → Term → Result) := none
+  «step/1» : Option (Term → Result) := none
+
+/-- Take up to `moves` steps from `state`. A step returning `{stop, Reason, _}`
+exits with its reason, and any other return than `{ok, State}` exits with
+`{bad_return_value, Return}`. -/
+@[expose] def loop (callbacks : Callbacks) (state : Term) : Nat → Result
+  | 0 => .error (.exit (.atom "normal"))
+  | moves + 1 => do
+    let some step := callbacks.«step/1» | .error (.error (.atom "undef"))
+    match ← step state with
+    | .tuple ⟨[.atom "ok", state]⟩ => loop callbacks state moves
+    | .tuple ⟨[.atom "stop", reason, _]⟩ => .error (.exit reason)
+    | returned => .error (.exit (.tuple #[.atom "bad_return_value", returned]))
+
+/-- Run a client in the calling process, from the servers' map, its argument
+and its budget of moves. A module that does not define a callback raises
+`undef` once it is called. -/
+@[expose] def run (callbacks : Callbacks) (servers argument : Term) (moves : Nat) : Result := do
+  let some init := callbacks.«init/2» | .error (.error (.atom "undef"))
+  let state ← init servers argument
+  loop callbacks state moves
+
+end Lynx.Client
