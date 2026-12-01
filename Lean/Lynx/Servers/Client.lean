@@ -56,7 +56,7 @@ so a law whose checks read the states does not settle in that run, unless it
 published one earlier with `update`. -/
 @[expose] def exit (publishing : Publishing) (state reason : Term) : Result :=
   match publishing with
-  | .last => .get fun env => .set { env with recorded := some state } (.error (.exit reason))
+  | .last => .request (.record state) fun _ => .error (.exit reason)
   | _ => .error (.exit reason)
 
 /-- Take up to `moves` steps from `state`, then exit with reason `normal`. A

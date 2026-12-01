@@ -923,6 +923,7 @@ private def State.requestEffect (state : State) (processId : PID) : Request → 
       | some _ => stageEffect state processId key none
       | none => {}
   | .publish published _ => .publish processId published
+  | .record recorded => .modify processId fun process => { process with recorded := some recorded }
 
 private theorem Realizes.request (state : State) (processId : PID) (next : Term → Result β) (query : Request) :
     Realizes (state.requestEffect processId query) state ((state.request processId next query).state state) := by
@@ -1013,6 +1014,9 @@ private theorem Realizes.request (state : State) (processId : PID) (next : Term 
   | publish published observe =>
     simp only [State.requestEffect, State.request, Answer.state]
     exact Realizes.publish _ _ _
+  | record recorded =>
+    simp only [State.requestEffect, State.request, Answer.state]
+    exact Realizes.modify _ _ _
 
 /-- A persistent term request changes neither records nor timers. -/
 private theorem State.requestEffect_recordless (state : State) (processId : PID) {query : Request}

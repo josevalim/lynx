@@ -770,6 +770,8 @@ erl_bif_persistent.c). -/
       .reply (match check with
         | some check => check.run state.published
         | none => .atom "ok") state
+  | .record recorded =>
+      .reply (.atom "ok") (state.modify processId fun process => { process with recorded := some recorded })
 
 /-- The runtime of a single process continuing from its environment, with the
 time elapsed when timers are canceled. -/
@@ -1063,15 +1065,16 @@ it may be sent first. Requests fall in three groups:
   observe it;
 - changes to the process's own monitors and links that read nothing else
   (`monitor/2`, which sends a parked signal itself, and `unlink/1`), and
-  waiting for its own persistent term update, which follows staging it, so
-  nothing is parked;
+  waiting for its own persistent term update, which follows staging it, and
+  recording its state for a law, which no process observes, so nothing is
+  parked;
 - everything else, which reads other processes (`is_process_alive/1`,
   `process_info/2`, `link/1`), shared state (persistent terms, timers), or
   what the process's monitors and links did (`demonitor/2`, `process_flag/2`). -/
 @[expose] def Request.observesParked (processId : PID) : Request → Bool
   | .exit target .. | .startTimer target .. => target == processId
   | .sendAlias alias _ => alias.dropLast == processId
-  | .monitor .. | .unlink _ | .persistentAwait => false
+  | .monitor .. | .unlink _ | .persistentAwait | .record _ => false
   | _ => true
 
 /-- Whether a parked monitor signal of a process may be sent before its next

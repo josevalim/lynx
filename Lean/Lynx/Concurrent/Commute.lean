@@ -172,8 +172,9 @@ timing out before a timer's message, removing a monitor, trapping exits, or endi
 /-- The steps of a running configuration, each with its key and whether every
 run can take it first, the forced steps: a process reading or replacing its
 environment without allocating references, which could make a queued signal
-inert, receiving a message already handled, or resuming once its persistent
-term update is visible, which no other step can stage again for it, handling a signal that
+inert, recording its state (`Request.record`), receiving a message already
+handled, or resuming once its persistent term update is visible, which no
+other step can stage again for it, handling a signal that
 `Task.forcedHead` accepts, or sending a `DOWN` its watcher drops. -/
 @[expose] def Config.taggedSteps : Config α → List (Key × Event × Config α × Bool)
   | .start .. => []
@@ -184,7 +185,8 @@ term update is visible, which no other step can stage again for it, handling a s
           Kernel.append
             (Kernel.map (fun transition => (Key.own processId, transition.event,
               transition.apply before after finished false,
-              (transition.event matches .internal _ | .receive .. | .request _ .persistentAwait (some _)) &&
+              (transition.event matches .internal _ | .receive .. | .request _ .persistentAwait (some _) |
+                .request _ (.record _) (some _)) &&
                 (transition.state.process processId).refCounter == (state.process processId).refCounter))
               (task.own state processId))
             (Kernel.map (fun transition => (Key.handle processId, transition.event,
@@ -501,6 +503,8 @@ receiver is live, as a live receiver keeps every signal. -/
   -- process's, which only its evaluation tells apart.
   | .publish _ none => some ([(processId, 0, Field.published)], false)
   | .publish _ (some _) => none
+  -- Recording is taken alone, so its frames are never compared.
+  | .record _ => none
 
 /-- Every field of a record. -/
 @[expose] def Field.all : Nat := 131071
@@ -669,7 +673,8 @@ Other steps are compared by evaluating them. -/
           | .error .exhausted => false
           | .ok _ | .error _ => state.leavesOthers processId
           | .send .. => true
-          -- A matching receive is forced, as reading or replacing the environment are.
+          -- A matching receive is forced, as reading or replacing the environment, and
+          -- recording, are.
           | .get _ | .set .. => false
           | .receive _ select _ => (selectMessage (select (state.view processId)) process.mailbox).isNone
           | .request query _ => match query with

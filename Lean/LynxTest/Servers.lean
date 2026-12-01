@@ -312,6 +312,17 @@ theorem returned_publishes_recorded :
         fun _ => idle)) = true := by
   decide +kernel
 
+/-- A process records its state with `Request.record`, as servers and clients
+do, and publishes it as it returns. -/
+theorem record_request_publishes :
+    Concurrent.check (fun (last : Concurrent.Config Term) => match last with
+        | .running state _ none false => match publishedOf [1] state.published with
+          | some (.integer 5) => true
+          | _ => false
+        | _ => false) 16
+      (.start {} (.schedule {} (.request (.record (.integer 5)) fun _ => .ok .nil) fun _ => idle)) = true := by
+  decide +kernel
+
 /-- A process publishes the state it recorded as it raises, as a client
 exiting does. -/
 theorem raised_publishes_recorded :

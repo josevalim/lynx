@@ -94,7 +94,8 @@ private def execute (root : PID) (env : Environment) (config : Config α) (curre
       match choose config current preferred choices with
       | (_, none) => (config.outcome, env)
       | (choices, some ⟨(event, next), _⟩) =>
-          let (preferred, choices) := if event matches .internal _ then (.current, choices)
+          -- Steps other processes cannot observe take no choice.
+          let (preferred, choices) := if event matches .internal _ | .request _ (.record _) _ then (.current, choices)
             else schedule choices
           execute root (track root env next) next ((owner event).getD current) preferred choices
 termination_by config
