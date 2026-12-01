@@ -793,6 +793,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Request.persistentPut",
   "Lynx.Request.processInfo",
   "Lynx.Request.publish",
+  "Lynx.Request.record",
   "Lynx.Request.sendAlias",
   "Lynx.Request.startTimer",
   "Lynx.Request.trapExit",

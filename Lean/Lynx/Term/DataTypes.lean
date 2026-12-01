@@ -230,6 +230,11 @@ inductive Request where
   replies what the check gives of them, and otherwise `ok`. Only the library
   publishes, for laws over servers. -/
   | publish (published : Term) (check : Option Check)
+  /-- Keep a state in the requester's environment (`Environment.recorded`) for
+  a law's checks to read at the end of a run, replying `ok`. No other process
+  reads it, so every run takes the step alone. Only the library records, for
+  laws over servers. -/
+  | record (recorded : Term)
 deriving Repr
 
 /-- A resumable process computation. Bind stores continuations so scheduling

@@ -626,6 +626,9 @@ private theorem request (changed : state.Changes processId related state') (unse
     simp only [State.request]
     refine ⟨?_, changed.publish other published⟩
     simp only [State.publish, changed.samePublished]
+  | record recorded =>
+    simp only [State.request]
+    exact ⟨rfl, changed.modify differ _⟩
 
 
 private theorem exitSignal (changed : state.Changes processId related state') {target : PID}
@@ -1471,6 +1474,17 @@ private theorem receiveChange_normRecord {gone : PID → Bool} {processId : PID}
   rw [normRecord_live (show (receiveChange remaining process).exiting = none from live), normRecord_live live]
   rfl
 
+/-- Recording a state. -/
+private def recordChange (recorded : Term) (process : ProcessState) : ProcessState :=
+  { process with recorded := some recorded }
+
+private theorem recordChange_normRecord {gone : PID → Bool} {processId : PID} {process : ProcessState}
+    (live : process.exiting = none) (recorded : Term) :
+    normRecord gone processId (recordChange recorded process) =
+      recordChange recorded (normRecord gone processId process) := by
+  rw [normRecord_live (show (recordChange recorded process).exiting = none from live), normRecord_live live]
+  rfl
+
 /-- Records that keep a mailbox, a dictionary, a recorded state and a reference counter. -/
 private def Keeps (process : ProcessState) (other : ProcessState) : Prop :=
   other.mailbox = process.mailbox ∧ other.pdict = process.pdict ∧ other.recorded = process.recorded ∧
@@ -1485,6 +1499,23 @@ private theorem hidden_receive (process : ProcessState) (remaining : List Term) 
     Hidden (Keeps process) (receiveChange remaining) :=
   ⟨fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ _ _ => .rfl, fun _ keeps => ⟨keeps, rfl⟩,
     fun _ keeps => ⟨keeps, rfl⟩, fun keeps => ⟨keeps, rfl⟩⟩
+
+private theorem hidden_record (process : ProcessState) (recorded : Term) :
+    Hidden (Keeps process) (recordChange recorded) :=
+  ⟨fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ _ _ => .rfl, fun _ keeps => ⟨keeps, rfl⟩,
+    fun _ keeps => ⟨keeps, rfl⟩, fun keeps => ⟨keeps, rfl⟩⟩
+
+private theorem normRecord_record {gone : PID → Bool} {processId : PID} {process : ProcessState}
+    (live : process.exiting = none) (recorded : Term) :
+    normRecord gone processId (recordChange recorded (normRecord gone processId process)) =
+      normRecord gone processId (recordChange recorded process) := by
+  have live₁ : (recordChange recorded (normRecord gone processId process)).exiting = none := by
+    rw [normRecord_live live]; exact live
+  rw [normRecord_live live₁, normRecord_live (show (recordChange recorded process).exiting = none from live)]
+  have same : ∀ other : ProcessState, inert gone processId (recordChange recorded other) = inert gone processId other :=
+    fun _ => rfl
+  rw [same, same, funext (inert_normRecord (gone := gone) (processId := processId) live), normRecord_live live]
+  simp [recordChange, Kernel.filter_eq, List.filter_filter]
 
 private theorem hidden_keeps (process : ProcessState) : Hidden (Keeps process) id :=
   ⟨fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ _ _ => .rfl, fun _ keeps => ⟨keeps, rfl⟩,
@@ -2160,6 +2191,9 @@ private theorem requestSelf
     simp only [State.request]
     refine ⟨?_, changed.publish processId published⟩
     simp only [State.publish, changed.samePublished]
+  | record recorded =>
+    simp only [State.request]
+    exact ⟨rfl, changed.queue_modify _ (fun _ => ⟨rfl, rfl⟩) (fun _ _ => rfl)⟩
 
 /-- A process spawns a child, after handling its oldest signal changed its queue, mailbox and links. -/
 private theorem spawnSelf
@@ -2397,10 +2431,10 @@ end State.Changes
 
 /-! ### Which tagged steps are forced -/
 
-/-- Whether an event is reading or replacing the environment, receiving, or
-resuming after a persistent term update. -/
+/-- Whether an event is reading or replacing the environment, recording a
+state, receiving, or resuming after a persistent term update. -/
 private def Event.local : Event → Bool
-  | .internal _ | .receive .. | .request _ .persistentAwait (some _) => true
+  | .internal _ | .receive .. | .request _ .persistentAwait (some _) | .request _ (.record _) (some _) => true
   | _ => false
 
 private theorem Config.forced_own {state : State} {tasks : List (PID × Task α)}
@@ -2880,6 +2914,31 @@ private theorem Config.forced_own_other {elapsed : PID → Nat → Nat} {config 
     simp [Event.local] at isLocal
   | request query next₀ =>
     cases query
+    case record recorded =>
+      -- Recording changes only the process's own record, which no other step reads.
+      simp only [Task.own, State.request, List.head?_cons, Option.some.injEq] at head; subst head
+      simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
+      rw [show (state.modify processId fun process => { process with recorded := some recorded }) =
+        state.set processId (recordChange recorded process) from State.modify_found found _]
+      refine Config.forced_other (key := .own processId) reachable lookup found live ⟨rfl, rfl, rfl, rfl⟩
+        (hidden_record process recorded)
+        (renormalize_of_clean (by rw [recordChange_normRecord live, clean])) owner
+        (by simp_all [Task.unparks, Request.observesParked]) step' ?_
+      intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ keeps₁ live₁ _
+      obtain ⟨record, -, -, -⟩ := later within found₁ live₁ keeps₁
+      have tagged := Config.tagged_own_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1 lookup₁
+        (transition := Transition.mk (.request processId (.record recorded) (some (.atom "ok")))
+          (raw.normalize.modify processId fun process => { process with recorded := some recorded })
+          [(processId, ⟨next₀ (.atom "ok"), finish, none⟩)] none false)
+        (by simp [Task.own, State.request]) rfl (by
+          simp only [State.process, State.modify_found record, State.record_set, ↓reduceIte, Option.getD_some,
+            record])
+      simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none] at tagged
+      rw [show (raw.normalize.modify processId fun process => { process with recorded := some recorded }) =
+        raw.normalize.set processId (recordChange recorded (normRecord raw.gone processId process₁)) from
+        State.modify_found record _] at tagged
+      exact .inl ⟨_, tagged, by rw [recordChange, normRecord_live live₁]; exact live₁,
+        normRecord_record live₁ recorded⟩
     case persistentAwait =>
       -- Resuming once the process's update is visible: no other step stages one it owns again.
       have enabled : ∀ update, state.persistent.staged = some update → update.owner ≠ processId := by
@@ -3843,6 +3902,32 @@ private theorem Config.forced_own_handle {elapsed : PID → Nat → Nat} {config
     simp [Event.local] at isLocal
   | request query next₀ =>
     cases query
+    case record recorded =>
+      simp only [Task.own, State.request, List.head?_cons, Option.some.injEq] at head; subst head
+      simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
+      have recordedChange : { process with recorded := some recorded } =
+          ownChange (fun dict => (dict.1, some recorded)) id id process := by simp [ownChange]
+      rw [show (state.modify processId fun process => { process with recorded := some recorded }) =
+        state.set processId { process with recorded := some recorded } from State.modify_found found _,
+        recordedChange, State.normalize_set_clean (process' := ownChange (fun dict => (dict.1, some recorded)) id id process)
+          sorted normalized found live live (cleanOwn _ _)]
+      refine Config.own_handle_square (computation := next₀ (.atom "ok")) (pdict := fun dict => (dict.1, some recorded))
+        (mailbox := id) reachable lookup rfl found ownChange_true trivial step' ?_
+      intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ ok₁ live₁ _
+      obtain ⟨record, -, -, -⟩ := later within found₁ live₁ ok₁
+      have tagged := Config.tagged_own_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1 lookup₁
+        (transition := Transition.mk (.request processId (.record recorded) (some (.atom "ok")))
+          (raw.normalize.modify processId fun process => { process with recorded := some recorded })
+          [(processId, ⟨next₀ (.atom "ok"), finish, none⟩)] none false)
+        (by simp [Task.own, State.request]) rfl (by
+          simp only [State.process, State.modify_found record, State.record_set, ↓reduceIte, Option.getD_some,
+            record])
+      simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none] at tagged
+      rw [show (raw.normalize.modify processId fun process => { process with recorded := some recorded }) =
+        raw.normalize.set processId (ownChange (fun dict => (dict.1, some recorded)) id id
+          (normRecord raw.gone processId process₁))
+        by rw [State.modify_found record]; congr 1] at tagged
+      exact ⟨_, tagged⟩
     case persistentAwait =>
       -- Resuming once the process's update is visible: no other step stages one it owns again.
       have enabled : ∀ update, state.persistent.staged = some update → update.owner ≠ processId := by
@@ -4088,6 +4173,7 @@ private theorem request (distinct : state.Distinct) (processId : PID) {β : Type
   | persistentGet _ | persistentPut _ _ _ | persistentErase _ | persistentAwait =>
     exact State.request_persistent_of (fun _ => distinct) (fun _ => distinct.unpark processId) (by rfl)
   | publish => exact distinct
+  | record => exact distinct.modify fun _ _ nodup => nodup
   | monitor target alias =>
     simp only [State.request]
     generalize state.allocate processId = pair at allocated ⊢
@@ -4518,6 +4604,7 @@ private theorem request (unborn : state.Unborn) (processId : PID) {β : Type} (n
   | persistentGet _ | persistentPut _ _ _ | persistentErase _ | persistentAwait =>
     exact State.request_persistent_of (fun _ => unborn) (fun _ => unborn.unpark processId) (by rfl)
   | publish => exact unborn
+  | record => exact keep unborn fun _ => ⟨rfl, rfl⟩
   | monitor target alias =>
     simp only [State.request]
     generalize state.allocate processId = pair at allocated ⊢
@@ -5156,6 +5243,7 @@ private theorem request (covers : state.Covers watcher reference count) (shape :
   | persistentGet _ | persistentPut _ _ _ | persistentErase _ | persistentAwait =>
     exact State.request_persistent_of (fun _ => covers) (fun _ => covers.unpark processId) (by rfl)
   | publish => exact covers
+  | record => exact covers.modify fun _ live => ⟨live, fun covered => covered⟩
   | monitor target alias =>
     simp only [State.request]
     split

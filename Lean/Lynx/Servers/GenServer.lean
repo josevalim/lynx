@@ -61,7 +61,7 @@ continues. -/
 @[expose] def observed (callbacks : Callbacks) (state : Term) (next : Result) : Result :=
   match callbacks.always with
   | none =>
-    if callbacks.publishes then .get fun env => .set { env with recorded := some state } next
+    if callbacks.publishes then .request (.record state) fun _ => next
     else next
   | some always => .request (.publish state (some ⟨always⟩)) fun
     | .atom "true" => next
