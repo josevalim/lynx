@@ -59,6 +59,7 @@ attribute [local instance high] Kernel.pidBEq
   identicalLists Entry.identical first.queue second.queue &&
     Term.identicalList first.mailbox second.mailbox &&
     Term.identicalEntries first.pdict second.pdict &&
+    optionIdentical Term.identical first.recorded second.recorded &&
     first.refCounter == second.refCounter && first.children == second.children &&
     first.links == second.links && first.monitors == second.monitors &&
     first.monitoring == second.monitoring && first.aliases == second.aliases &&
@@ -309,7 +310,8 @@ inductive OwnView where
 
 @[expose] def environmentIdentical (first second : Environment) : Bool :=
   first.currentPid == second.currentPid && first.refCounter == second.refCounter &&
-    Term.identicalEntries first.pdict second.pdict
+    Term.identicalEntries first.pdict second.pdict &&
+    optionIdentical Term.identical first.recorded second.recorded
 
 @[expose] def OwnView.identical : OwnView → OwnView → Bool
   | .none, .none => true

@@ -691,11 +691,12 @@ defmodule Lynx do
       => {module, arg}}}`, where arguments may contain the law's variables.
       `:bound` is `[moves: k, instances: n]`, for `n` clients of each role
       taking at most `k` steps each. Their `:ensures` or `:reaches` receives
-      the published states, at the end of a run. They may also set
-      `:invariants`, a list of server names and the names of properties of
-      their states, `:always`, instead of `:ensures` and `:reaches`, the name
-      of a property of the published states, and `:publishes`, whether the
-      servers and clients publish their states, which `:always` implies.
+      the final states of the servers and clients, at the end of a run. They
+      may also set `:invariants`, a list of server names and the names of
+      properties of their states, `:always`, instead of `:ensures` and
+      `:reaches`, the name of a property of the published states, and
+      `:publishes`, whether the servers and clients keep their states for
+      the law's properties, which `:always` implies.
       Without publishing, `:ensures` and `:reaches` receive `[]`. See
       `Lynx.Case.server_law/2` for more information.
 

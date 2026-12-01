@@ -72,8 +72,8 @@ states instead that every run, or with a reaches helper some run, of its
 servers and clients settles (`Lynx.Servers.concurrent`, or
 `Lynx.Servers.reachable`) and meets its checks, given in an `accept` object
 with the names of its servers and roles, its instances, whether it publishes,
-and its `checks`, the expectation or `always` helper, called with the states
-published at the end (`Lynx.Servers.expected`). The run is a definition,
+and its `checks`, the expectation or `always` helper, called with the final
+states (`Lynx.Servers.expected`). The run is a definition,
 `name:server`. A server of a law may also have an `invariant`, the `name` of
 a helper of the law's variables and its state, which its loop checks
 (`GenServer.Callbacks.invariant`), and the law an
@@ -1749,7 +1749,7 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
         let servers := Syntax.mkNumLit (toString (← count.getNat?))
         let clients := Syntax.mkNumLit (toString (← (← field j "clients").getNat?))
         let statement := if reaches then mkIdent `Lynx.Servers.reachable else mkIdent `Lynx.Servers.concurrent
-        -- The law's checks of the states published at the end of a run.
+        -- The law's checks of the final states of a run.
         let accept ← field j "accept"
         fields accept ["servers", "roles", "instances", "publishes", "checks"]
         let names (key : String) : DecodeM (TSyntax `term) := do
@@ -1875,7 +1875,7 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
     | .ok dispatches => definition.setObjVal! "dispatches" dispatches
     | .error _ => definition
   -- The theorem states that every run, or with `reaches` some run, of the
-  -- servers settles, meeting the law's checks of the published states: its
+  -- servers settles, meeting the law's checks of the final states: its
   -- expectation, or its always property, which also holds at the end.
   let statement := match j with
     | .obj fields => Json.obj (fields.erase "server" |>.erase kind)

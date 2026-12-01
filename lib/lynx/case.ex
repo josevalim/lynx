@@ -300,26 +300,27 @@ defmodule Lynx.Case do
 
     * `:requires`, `:expects`, `:reaches`, `:proof`, and `:trust` — as in
       `law/2`. `:expects` and `:reaches` are evaluated at the end of a run,
-      once it settled, and may read `states`, the states the servers and
-      clients published last, each with its pid, in spawn order:
+      once it settled, and may read `states`, the final states of the servers
+      and clients, each with its pid, in spawn order:
 
           %{servers: %{lock: [{pid, state}]}, clients: %{lockers: [{pid, state}, ...]}}
 
-      Every server publishes each state its callbacks return, where
-      invariants are checked, and every client the state it exits with, once
-      its moves are used or `c:Lynx.Client.step/1` stops it, and a process's
-      last published state stays once it exits. So at the end, `states` holds
-      every server's current state and every client's last one: for a
-      server, the state its last finished callback returned. A client that
-      exits in the middle of a step, as `exit(:normal)` does, publishes no
-      state, and the run fails, unless it published one earlier with
-      `Lynx.Client.update/1`, which `states` then holds.
-      Publishing adds steps to every run, so it only happens in laws whose
-      property reads `states`, and the root then also checks that the servers
-      and clients are its first children, failing with `{:lynx_pids, pids}`
-      otherwise, as when a server spawns a process in `c:GenServer.init/1`. The translated arities of `expects` and
-      `reaches` are increased by one. Like invariants, they may only depend on
-      `states` and the law's arguments.
+      Every server records each state its callbacks return, where invariants
+      are checked, which no other process sees, and every client publishes
+      the state it exits with, once its moves are used or
+      `c:Lynx.Client.step/1` stops it. So at the end, `states` holds every
+      server's current state, the state its last finished callback returned,
+      and every client's last one. A client that exits in the middle of a
+      step, as `exit(:normal)` does, publishes no state, and the run fails,
+      unless it published one earlier with `Lynx.Client.update/1`, which
+      `states` then holds. Recording adds steps that every run takes alone,
+      and publishing steps that interleave with the others, so they only
+      happen in laws whose property reads `states`, and the root then also
+      checks that the servers and clients are its first children, failing
+      with `{:lynx_pids, pids}` otherwise, as when a server spawns a process
+      in `c:GenServer.init/1`. The translated arities of
+      `expects` and `reaches` are increased by one. Like invariants, they may
+      only depend on `states` and the law's arguments.
 
     * `:invariants` — a keyword list from server names to a property of
       that server's own state, which it reads as `state`:
@@ -360,7 +361,7 @@ defmodule Lynx.Case do
   without steps: a run settles (`Lynx.Servers.settled`) when its root is still
   waiting, after spawning every server and client, every server, and only
   them, is left, and the law's expectation, or its always property, holds of
-  the published states (`Lynx.Servers.expected`). With `servers` servers and
+  the final states (`Lynx.Servers.expected`). With `servers` servers and
   `clients` clients in total, an `expects:` or `always:` law states that every
   run settles, as `Lynx.concurrent` does of outcomes, and a `reaches:` law
   that some run does, as `Lynx.reachable` does:

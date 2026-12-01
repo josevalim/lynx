@@ -64,10 +64,10 @@ private def root (server : GenServer.Callbacks) (client : Client.Callbacks)
     [⟨.atom "callers", client, .nil⟩] moves instances false
 
 /-- Accept any published states. -/
-private def anything : List (PID × Term) → Bool := fun _ => true
+private def anything : Concurrent.State → Bool := fun _ => true
 
 /-- Accept the states of a counter and its callers when `check` holds of them. -/
-private def counterStates (instances : Nat) (check : Term → Bool) : List (PID × Term) → Bool :=
+private def counterStates (instances : Nat) (check : Term → Bool) : Concurrent.State → Bool :=
   expected [.atom "counter"] [.atom "callers"] instances true
     [fun states => .ok (.atom (if check states then "true" else "false"))]
 
