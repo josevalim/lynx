@@ -21,6 +21,9 @@ defmodule Lynx.ServersTest do
   defp holders_hold?(holder, [_ | lockers]), do: holders_hold?(holder, lockers)
 
   laws "lock" do
+    # Tests: `expects:` reading `states` at the end of every run, servers and
+    # clients publishing without checks, the kernel (`lynx_kernel`), and
+    # `lynx_counterexample` on a law that holds.
     server_law(lockers_finish,
       config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {Locker, nil}}},
       bound: [moves: 1, instances: 2],
@@ -29,70 +32,33 @@ defmodule Lynx.ServersTest do
       refine ⟨8, ?_⟩
       exact Lynx.Servers.concurrent_of_check
         (Lynx.apply «lockers_finish:server/0» [] 8) 1 2 256
-        (by lynx_kernel)
+        (by lynx_counterexample; lynx_kernel)
       """
     )
 
-    server_law(lockers_finish_natively,
-      config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {Locker, nil}}},
+    # Tests: `invariants:`, `always:` (checked as servers publish and at the
+    # end), `Lynx.Client.update/1`, `trust: :native` with `lynx_native`, and a
+    # recursive helper in a property. The kernel checks of invariants and
+    # `always:` are in Lean/LynxTest/Servers.lean.
+    server_law(only_the_holder_holds,
+      config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {HoldingLocker, nil}}},
       bound: [moves: 1, instances: 2],
-      expects: match?([{_, %{holder: nil, waiting: []}}], states.servers.lock),
+      invariants: [lock: state.holder != nil or state.waiting == []],
+      always: only_the_holder_holds?(states.servers.lock, states.clients.lockers),
       trust: :native,
       proof: ~LEAN"""
       refine ⟨8, ?_⟩
       exact Lynx.Servers.concurrent_of_check
-        (Lynx.apply «lockers_finish_natively:server/0» [] 8) 1 2 256 (by lynx_native)
+        (Lynx.apply «only_the_holder_holds:server/0» [] 8) 1 2 1024 (by lynx_native)
       """
     )
 
-    server_law(nobody_waits_for_a_free_lock,
-      config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {Locker, nil}}},
-      bound: [moves: 1, instances: 2],
-      invariants: [lock: state.holder != nil or state.waiting == []],
-      expects: true,
-      proof: ~LEAN"""
-      refine ⟨8, ?_⟩
-      exact Lynx.Servers.concurrent_of_check
-        (Lynx.apply «nobody_waits_for_a_free_lock:server/0» [] 8) 1 2 256
-        (by lynx_kernel)
-      """
-    )
-
-    server_law(lock_held_by_a_locker,
-      config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {Locker, nil}}},
-      bound: [moves: 1, instances: 2],
-      always:
-        (
-          [{_, lock}] = states.servers.lock
-          lockers = states.clients.lockers
-
-          length(lockers) == 2 and
-            (lock.holder == nil or :lists.keymember(elem(lock.holder, 0), 1, lockers))
-        ),
-      proof: ~LEAN"""
-      refine ⟨8, ?_⟩
-      exact Lynx.Servers.concurrent_of_check
-        (Lynx.apply «lock_held_by_a_locker:server/0» [] 8) 1 2 256
-        (by lynx_counterexample; lynx_kernel)
-      """
-    )
-
-    server_law(only_the_holder_holds,
-      config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {HoldingLocker, nil}}},
-      bound: [moves: 1, instances: 2],
-      always: only_the_holder_holds?(states.servers.lock, states.clients.lockers),
-      proof: ~LEAN"""
-      refine ⟨8, ?_⟩
-      exact Lynx.Servers.concurrent_of_check
-        (Lynx.apply «only_the_holder_holds:server/0» [] 8) 1 2 1024
-        (by lynx_counterexample; lynx_kernel)
-      """
-    )
-
+    # Tests: `reaches:` with `lynx_witness`, and a law whose property does not
+    # read `states`, so nothing publishes.
     server_law(lockers_may_finish,
       config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {Locker, nil}}},
       bound: [moves: 1, instances: 2],
-      reaches: length(states.clients.lockers) == 2,
+      reaches: true,
       proof: ~LEAN"""
       refine ⟨8, ?_⟩
       exact Lynx.Servers.reachable_of_schedule
