@@ -538,7 +538,7 @@ private theorem Realizes.cancelTimer (state : State) (change : List Timer → Li
 /-- Publishing a state: changing only the published states. -/
 private def Effect.publish (processId : PID) (published : Term) : Effect :=
   { published := some fun states =>
-      Kernel.insertPublished processId published (Kernel.filter (·.1 != processId) states) }
+      insertRecord processId published states }
 
 private theorem Realizes.publish (state : State) (processId : PID) (published : Term) :
     Realizes (Effect.publish processId published) state (state.publish processId published) :=
@@ -3465,6 +3465,10 @@ private theorem Task.ownView_agree {state other : State} {tasks : List (PID × T
         rw [alive]
         split <;> simp [Answer.shape]
     | sendAlias alias message => rfl
+    | publish published check =>
+      cases check with
+      | none => rfl
+      | some => simp at confined
     | _ => simp at confined
   | _ => first | rfl | simp at confined
 
@@ -3820,6 +3824,10 @@ private theorem Task.ownEffect_agree {state other : State} {tasks : List (PID ×
     | sendAlias alias message =>
       simp only [Task.ownFrames, State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found
       exact State.sendEffect_agree agree fun entry mem => found.1 ▸ mem
+    | publish published check =>
+      cases check with
+      | none => rfl
+      | some => simp at confined
     | _ => simp at confined
   | _ => simp at confined
 
@@ -4899,6 +4907,10 @@ private theorem Task.ownEffect_clean {state : State} {tasks : List (PID × Task 
       simp only [Task.ownEffect, State.requestEffect, State.allocate]
       refine CleanOutside.andThen ?_
       exact CleanOutside.retimeIf _ _ allocated
+    | publish published check =>
+      cases check with
+      | none => exact clean
+      | some => simp at confined
     | _ => simp at confined
 
 /-- A change neutral to inertness applied to a live process keeps a state clean. -/
@@ -5529,6 +5541,10 @@ private theorem Effect.InFrames.own {state : State} {tasks : List (PID × Task �
           Option.some.injEq, Prod.mk.injEq] at found ⊢
         rw [← found.1]
         exact Effect.InFrames.send state processId _ _
+      | publish published check =>
+        cases check with
+        | none => exact fun _ => .inl rfl
+        | some => simp at confined
       | _ => simp at confined
 
 /-! ### Assembling: steps by their effects -/
@@ -5805,6 +5821,12 @@ private theorem Config.headSafe {state : State} {tasks : List (PID × Task α)}
       | sendAlias =>
         simp only [State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.1]
         exact sendFrames_headSafe _ _ _ _ _
+      | publish published check =>
+        cases check with
+        | none =>
+          simp only [State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.1]
+          exact HeadSafe.cons (by quiet_entry) empty
+        | some => simp at confined
       | _ => simp at confined
     | _ => simp at confined
   | handle processId =>
@@ -6085,6 +6107,10 @@ private theorem Config.noNewLinks {state : State} {tasks : List (PID × Task α)
             · exact NoNewLinks.enqueue _ _ _ _ _ (by simp)
             · exact NoNewLinks.empty state
         | sendAlias => exact NoNewLinks.send _ _ _ _ _ (by simp)
+        | publish published check =>
+          cases check with
+          | none => exact NoNewLinks.recordless rfl state
+          | some => simp at confined
         | _ => simp at confined
       | _ => simp at confined
     · exact NoNewLinks.empty state
@@ -6359,6 +6385,12 @@ private theorem Config.timersFramed {state : State} {tasks : List (PID × Task �
       | sendAlias =>
         simp only [State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.2]
         exact TimersFramed.untimed (State.sendEffect_untimed _ _ _ _)
+      | publish published check =>
+        cases check with
+        | none =>
+          simp only [State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.2]
+          exact TimersFramed.untimed rfl
+        | some => simp at confined
       | _ => simp at confined
     | _ => simp at confined
   | handle processId =>
@@ -7012,6 +7044,10 @@ private theorem Config.noRevive {state : State} {tasks : List (PID × Task α)}
           exact Effect.KeepsAlive.ite _ Effect.KeepsAlive.empty (Effect.KeepsAlive.ite _
             (State.enqueueEffect_keepsAlive _ _ _ _) Effect.KeepsAlive.empty)
         | sendAlias => exact State.sendEffect_keepsAlive _ _ _ _
+        | publish published check =>
+          cases check with
+          | none => exact fun _ _ => rfl
+          | some => simp at confined
         | _ => simp at confined
       | _ => simp at confined
     · exact Effect.KeepsAlive.empty.noRevive
@@ -7224,6 +7260,10 @@ private theorem Config.unshared {state : State} {tasks : List (PID × Task α)}
           exact Effect.Unshared.ite _ Effect.Unshared.empty (Effect.Unshared.ite _
             (State.enqueueEffect_unshared _ _ _ _) Effect.Unshared.empty)
         | sendAlias => exact State.sendEffect_unshared _ _ _ _
+        | publish published check =>
+          cases check with
+          | none => exact rfl
+          | some => simp at confined
         | _ => simp at confined
       | _ => simp at confined
     · exact Effect.Unshared.empty
@@ -7347,10 +7387,19 @@ private theorem stageEffect_unpublished (state : State) (processId : PID) (key :
     (stageEffect state processId key value).Unpublished :=
   (State.unparkEffect_unpublished _ _).andThen (Effect.Unpublished.reshare _)
 
-/-- Confined steps leave the published states, as publishing is not confined. -/
+/-- Whether a process's computation publishes its state without a check, a
+confined step. -/
+private def Task.publishes (task : Task α) : Bool :=
+  task.wait.isNone && match task.computation with
+    | .request (.publish _ none) _ => true
+    | _ => false
+
+/-- Confined steps other than publishing leave the published states. -/
 private theorem Config.unpublished {state : State} {tasks : List (PID × Task α)}
     {finished : Option (Except Exception α)} {key : Key}
-    (confined : Config.confined (.running state tasks finished false) key = true) :
+    (confined : Config.confined (.running state tasks finished false) key = true)
+    (plain : ∀ processId task, key = .own processId → Kernel.lookup processId tasks = some task →
+      task.publishes = false) :
     ((Config.running state tasks finished false).effectOf key).Unpublished := by
   cases key with
   | commit => exact Effect.Unpublished.reshare _
@@ -7405,6 +7454,12 @@ private theorem Config.unpublished {state : State} {tasks : List (PID × Task α
           exact Effect.Unpublished.ite _ Effect.Unpublished.empty (Effect.Unpublished.ite _
             (State.enqueueEffect_unpublished _ _ _ _) Effect.Unpublished.empty)
         | sendAlias => exact State.sendEffect_unpublished _ _ _ _
+        | publish published check =>
+          cases check with
+          | none =>
+            have := plain processId _ rfl lookup
+            simp [Task.publishes] at this
+          | some => simp at confined
         | _ => simp at confined
       | _ => simp at confined
     · exact Effect.Unpublished.empty
@@ -7499,6 +7554,48 @@ private theorem Config.sharedFramed {state : State} {tasks : List (PID × Task �
     cases equal : task.persistent
     · rfl
     · exact (persistent ⟨processId, task, same, lookup, equal⟩).elim
+
+/-- The bit of a process's published state in frames (`Field.published`). -/
+private def publishedBit : Nat := 19
+
+/-- What a step does to the published states, by its frames: nothing, or
+replacing the state of a process whose published state its frames write. -/
+private def PublishedFramed (effect : Effect) (frames : List Frame) : Prop :=
+  effect.Unpublished ∨ ∃ processId published,
+    effect.published = some (insertRecord processId published) ∧ writesOf frames processId publishedBit = true
+
+/-- Confined steps publish only the state of a process whose published state
+their frames write. -/
+private theorem Config.publishedFramed {state : State} {tasks : List (PID × Task α)}
+    {finished : Option (Except Exception α)} {key : Key} {frames : List Frame} {timers : Bool}
+    (confined : Config.confined (.running state tasks finished false) key = true)
+    (found : (Config.running state tasks finished false).frames key = some (frames, timers)) :
+    PublishedFramed ((Config.running state tasks finished false).effectOf key) frames := by
+  by_cases publishes : ∃ processId task, key = .own processId ∧ Kernel.lookup processId tasks = some task ∧
+      task.publishes = true
+  · obtain ⟨processId, ⟨computation, finish, wait⟩, rfl, lookup, publishes⟩ := publishes
+    cases wait with
+    | some => simp [Task.publishes] at publishes
+    | none =>
+    cases computation with
+    | request query next =>
+      cases query with
+      | publish published check =>
+        cases check with
+        | none =>
+          simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, State.requestFrames,
+            Option.some.injEq, Prod.mk.injEq] at found
+          refine .inr ⟨processId, published, ?_, ?_⟩
+          · simp only [Config.effectOf, lookup, Task.ownEffect, State.requestEffect, Effect.publish]
+          · rw [← found.1]
+            exact writesOf_head _ _ _ _ _ (by decide)
+        | some => simp [Task.publishes] at publishes
+      | _ => simp [Task.publishes] at publishes
+    | _ => simp [Task.publishes] at publishes
+  · refine .inl (Config.unpublished confined fun processId task same lookup => ?_)
+    cases equal : task.publishes
+    · rfl
+    · exact (publishes ⟨processId, task, same, lookup, equal⟩).elim
 
 /-! ### Assembling: the other step, after one apart -/
 
@@ -7638,7 +7735,7 @@ private theorem Config.own_after {elapsed : PID → Nat → Nat} {state state' :
   have identical : (task.ownView state processId).identical (task.ownView state' processId) = true := by
     rw [view]; exact OwnView.identical_refl _
   obtain ⟨transition', head', shape⟩ :=
-    (Task.own_shape identical (within.2.trans within'.2.symm)).head head
+    (Task.own_shape identical (within.2.1.trans within'.2.1.symm)).head head
   have exhausted : transition'.exhausted = false := by
     rw [← shape.2.2]; exact Config.own_not_exhausted confined lookup head
   obtain ⟨before, after, split⟩ := splitAt_of_lookup lookup'
@@ -8190,10 +8287,16 @@ private theorem Config.commutes_of_apart {elapsed : PID → Nat → Nat} {state 
     · simp only [Effect.apply_timerCanceled]
       cases first.timerCanceled <;> cases second.timerCanceled <;> rfl
     · simp only [Effect.apply_published]
-      -- Confined steps never publish.
-      have one : first.published.getD id = id := (Config.unpublished confined).getD
-      have two : second.published.getD id = id := (Config.unpublished confined').getD
-      rw [one, two]
+      -- Two steps apart publish the states of distinct processes, if any.
+      rcases Config.publishedFramed confined found with none | ⟨processId, published, equal, writes⟩
+      · rw [none.getD]; rfl
+      · rcases Config.publishedFramed confined' found' with none' | ⟨processId', published', equal', writes'⟩
+        · rw [none'.getD]; rfl
+        · have differ : processId ≠ processId' := by
+            intro same; subst same
+            exact (apart_of_framesApart apartFrames processId).1 publishedBit writes (.inr writes')
+          rw [equal, equal']
+          exact (Lynx.Concurrent.Sorted.insertRecord_comm within.2.2 differ published published').symm
     · funext processId
       simp only [State.gone, State.alive, records]
   rw [one, two, states]
