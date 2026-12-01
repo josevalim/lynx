@@ -301,6 +301,32 @@ theorem always_violation_fails :
     Concurrent.check (settled 1 2 anything) 1024 (.start {} (publishing (· == ·) 1 2)) = false := by
   decide +kernel
 
+/-- In a law without an `always` property, the checks read at the end the
+state each client exits with: after two moves, the counter counted every bump
+the caller counted. -/
+theorem checks_read_last_states :
+    Concurrent.check (settled 1 1 (counterStates 1 fun states =>
+        match compareCounts (· == ·) states with
+        | .ok (.atom "true") => true
+        | _ => false))
+      1024 (.start {} (Lynx.Servers.root deep [⟨.atom "counter", .atom "counter", counter, .integer 0⟩]
+        [⟨.atom "callers", counting, .nil⟩] 2 1 true)) = true := by
+  decide +kernel
+
+/-- A client that publishes its last state publishes none when it exits with
+reason `normal` in the middle of a step, as `exit(normal)` does, so a law
+whose checks read the states does not settle, though the root is left waiting
+with only the server, as in a run that settles. -/
+theorem exit_in_step_does_not_settle :
+    Concurrent.check (fun last => leaves [[], [1]] last && !settled 1 1 (counterStates 1 fun _ => true) last)
+      128 (.start {} (Lynx.Servers.root deep [⟨.atom "counter", .atom "counter", counter, .integer 0⟩]
+        [⟨.atom "callers",
+          { «init/2» := some fun _ _ => pure (.integer 0)
+            «step/1» := some fun
+              | .integer 0 => pure (ok (.integer 1))
+              | _ => .error (.exit (.atom "normal")) }, .nil⟩] 3 1 true)) = true := by
+  decide +kernel
+
 /-- A counter and its counting clients, under a property that never holds. -/
 private def never (moves : Nat) : Result :=
   Lynx.Servers.root deep [⟨.atom "counter", .atom "counter", counter, .integer 0⟩]

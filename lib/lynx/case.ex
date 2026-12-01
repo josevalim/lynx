@@ -306,11 +306,14 @@ defmodule Lynx.Case do
           %{servers: %{lock: [{pid, state}]}, clients: %{lockers: [{pid, state}, ...]}}
 
       Every server publishes each state its callbacks return, where
-      invariants are checked, and every client the states
-      `c:Lynx.Client.init/2` and `c:Lynx.Client.step/1` return, and a
-      process's last published state stays once it exits. So at the end,
-      `states` holds every server's current state and every client's last
-      one: for a server, the state its last finished callback returned.
+      invariants are checked, and every client the state it exits with, once
+      its moves are used or `c:Lynx.Client.step/1` stops it, and a process's
+      last published state stays once it exits. So at the end, `states` holds
+      every server's current state and every client's last one: for a
+      server, the state its last finished callback returned. A client that
+      exits in the middle of a step, as `exit(:normal)` does, publishes no
+      state, and the run fails, unless it published one earlier with
+      `Lynx.Client.update/1`, which `states` then holds.
       Publishing adds steps to every run, so it only happens in laws whose
       property reads `states`, and the root then also checks that the servers
       and clients are its first children, failing with `{:lynx_pids, pids}`
