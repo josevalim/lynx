@@ -5,8 +5,8 @@ defmodule Lynx.ServersTest do
   alias Lynx.Support.{ChoosingLocker, HoldingLocker, Lock, Locker}
 
   test "server laws are not evaluated on the BEAM" do
-    assert_raise RuntimeError, ~r"server law lockers_finish/0 cannot be evaluated", fn ->
-      lockers_finish()
+    assert_raise RuntimeError, ~r"server law lockers_finish/1 cannot be evaluated", fn ->
+      lockers_finish(nil)
     end
   end
 
@@ -23,23 +23,25 @@ defmodule Lynx.ServersTest do
   laws "lock" do
     # Tests: `expects:` reading `states` at the end of every run, servers and
     # clients publishing without checks, `Lynx.Client.choices/1` (the lock
-    # ends free whichever way each client chooses), the kernel (`lynx_kernel`), and
-    # `lynx_counterexample` on a law that holds.
-    server_law(lockers_finish,
-      config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {ChoosingLocker, nil}}},
+    # ends free whichever way each client chooses), and the kernel
+    # (`lynx_kernel`) leaving unknown a law argument the clients receive but
+    # never read.
+    server_law(lockers_finish(argument),
+      config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {ChoosingLocker, argument}}},
       bound: [moves: 1, instances: 2],
       expects: match?([{_, %{holder: nil, waiting: []}}], states.servers.lock),
       proof: ~LEAN"""
       refine ⟨8, ?_⟩
       exact Lynx.Servers.concurrent_of_check
-        (Lynx.apply «lockers_finish:server/0» [] 8) 1 2 256
-        (by lynx_counterexample; lynx_kernel)
+        (Lynx.apply «lockers_finish:server/1» [] 8 argument) 1 2 256
+        (by lynx_kernel)
       """
     )
 
     # Tests: `invariants:`, `always:` (checked as servers publish and at the
-    # end), `Lynx.Client.update/1`, `trust: :native` with `lynx_native`, and a
-    # recursive helper in a property. The kernel checks of invariants and
+    # end), `Lynx.Client.update/1`, `trust: :native` with `lynx_native`,
+    # `lynx_counterexample` on a law that holds, and a recursive helper in a
+    # property. The kernel checks of invariants and
     # `always:` are in Lean/LynxTest/Servers.lean.
     server_law(only_the_holder_holds,
       config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {HoldingLocker, nil}}},
@@ -50,7 +52,8 @@ defmodule Lynx.ServersTest do
       proof: ~LEAN"""
       refine ⟨8, ?_⟩
       exact Lynx.Servers.concurrent_of_check
-        (Lynx.apply «only_the_holder_holds:server/0» [] 8) 1 2 1024 (by lynx_native)
+        (Lynx.apply «only_the_holder_holds:server/0» [] 8) 1 2 1024
+        (by lynx_counterexample; lynx_native)
       """
     )
 
@@ -70,16 +73,20 @@ defmodule Lynx.ServersTest do
     )
 
     # Tests: `reaches:` with `lynx_witness`, a law whose property does not
-    # read `states`, so nothing publishes, and `Lynx.Client.choose/1` on a range.
-    server_law(lockers_may_finish,
-      config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {Locker, nil}}},
+    # read `states`, so nothing publishes, `Lynx.Client.choose/1` on a range,
+    # and a law argument the clients branch on, which the proof takes from
+    # `requires:` case by case.
+    server_law(lockers_may_finish(most),
+      requires: most in [1, 2],
+      config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {Locker, most}}},
       bound: [moves: 1, instances: 2],
       reaches: true,
       proof: ~LEAN"""
-      refine ⟨8, ?_⟩
-      exact Lynx.Servers.reachable_of_schedule
-        (Lynx.apply «lockers_may_finish:server/0» [] 8) 1 2 (fun _ _ => 0)
-        (by lynx_witness)
+      have : most = .integer 1 ∨ most = .integer 2 := by
+        simpa [«lockers_may_finish:requires/1», Lynx.Term.true, Classical.or_iff_not_imp_left]
+          using requires
+      rcases this with rfl | rfl <;>
+        exact ⟨8, Lynx.Servers.reachable_of_schedule _ 1 2 (fun _ _ => 0) (by lynx_witness)⟩
       """
     )
   end
