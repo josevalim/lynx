@@ -614,6 +614,12 @@ private theorem State.terminateEffect_steady (state : State) (processId : PID) (
     simp [none]
   · exact Effect.Steady.empty
 
+private theorem State.endEffect_steady (state : State) (processId : PID) (reason : Term)
+    {actor : PID → Prop} (inside : actor processId) : (state.endEffect processId reason).Steady actor :=
+  fun other outside process live => by
+    simp only [State.endEffect, Effect.record_andThen, Effect.record_publishRecorded, Function.id_comp]
+    exact State.terminateEffect_steady state processId reason inside other outside process live
+
 private theorem State.requestEffect_steady (state : State) (processId : PID) (query : Request)
     {actor : PID → Prop} : (state.requestEffect processId query).Steady actor := by
   have allocated : (allocateEffect processId).Steady actor := by unfold allocateEffect; steady_modify
@@ -735,14 +741,14 @@ private theorem Task.ownEffect_steady {state : State} {processId : PID} {task : 
           (∀ options child next, computation ≠ .schedule options child next) →
           (Task.ownEffect state processId ⟨computation, finish, none⟩).Steady fun _ => False) :=
       fun steady => ⟨steady.mono fun _ => False.elim, fun _ _ => steady⟩
-    have ends : ∀ reason, transition.tasks = [] → (state.terminateEffect processId reason).Steady
+    have ends : ∀ reason, transition.tasks = [] → (state.endEffect processId reason).Steady
         (fun other => other = processId ∨ other = Kernel.append processId [(state.process processId).children + 1]) ∧
         ((∃ task', (processId, task') ∈ transition.tasks) →
           (∀ options child next, computation ≠ .schedule options child next) →
-          (state.terminateEffect processId reason).Steady fun _ => False) :=
-      fun reason none => ⟨State.terminateEffect_steady _ _ _ (.inl rfl), fun ⟨_, inside⟩ => by simp [none] at inside⟩
+          (state.endEffect processId reason).Steady fun _ => False) :=
+      fun reason none => ⟨State.endEffect_steady _ _ _ (.inl rfl), fun ⟨_, inside⟩ => by simp [none] at inside⟩
     cases computation with
-    | ok => simp [Task.own, Task.ended] at mem; subst mem; exact ends _ rfl
+    | ok => simp [Task.own, Task.returned, Task.ended] at mem; subst mem; exact ends _ rfl
     | error exception =>
       cases exception
       case exhausted =>
@@ -750,7 +756,7 @@ private theorem Task.ownEffect_steady {state : State} {processId : PID} {task : 
         refine ⟨fun other outside process live => ?_, fun ⟨_, inside⟩ => by simp at inside⟩
         have differ : other ≠ processId := fun same => outside (.inl same)
         exact ⟨process, by simp [Task.ownEffect, Effect.record, changeOf, Ne.symm differ], live, rfl⟩
-      all_goals (simp [Task.own, Task.ended] at mem; subst mem; exact ends _ rfl)
+      all_goals (simp [Task.own, Task.returned, Task.ended] at mem; subst mem; exact ends _ rfl)
     | schedule options child next =>
       exact ⟨State.spawnEffect_steady _ _ _ (.inl rfl) (.inr rfl),
         fun _ spawns => absurd rfl (spawns options child next)⟩
@@ -1093,8 +1099,8 @@ private theorem Task.own_pairwise {state : State} {processId : PID} {task : Task
       simp only [Task.own] at mem
       split at mem <;> simp only [List.mem_singleton, List.not_mem_nil] at mem <;> subst mem <;> simp
     | error exception =>
-      cases exception <;> simp only [Task.own, List.mem_singleton] at mem <;> subst mem <;> simp [Task.ended]
-    | _ => simp only [Task.own, List.mem_singleton] at mem; subst mem; simp [Task.ended]
+      cases exception <;> simp only [Task.own, List.mem_singleton] at mem <;> subst mem <;> simp [Task.returned, Task.ended]
+    | _ => simp only [Task.own, List.mem_singleton] at mem; subst mem; simp [Task.returned, Task.ended]
 
 private theorem Task.handle_pids {state : State} {processId : PID} {task : Task α} {transition : Transition α}
     (mem : transition ∈ task.handle state processId) :

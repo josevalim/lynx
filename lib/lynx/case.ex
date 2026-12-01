@@ -306,21 +306,21 @@ defmodule Lynx.Case do
           %{servers: %{lock: [{pid, state}]}, clients: %{lockers: [{pid, state}, ...]}}
 
       Every server records each state its callbacks return, where invariants
-      are checked, which no other process sees, and every client publishes
-      the state it exits with, once its moves are used or
-      `c:Lynx.Client.step/1` stops it. So at the end, `states` holds every
+      are checked, and every client the state it exits with, once its moves
+      are used or `c:Lynx.Client.step/1` stops it, which no other process
+      sees until the client ends. So at the end, `states` holds every
       server's current state, the state its last finished callback returned,
       and every client's last one. A client that exits in the middle of a
-      step, as `exit(:normal)` does, publishes no state, and the run fails,
-      unless it published one earlier with `Lynx.Client.update/1`, which
-      `states` then holds. Recording adds steps that every run takes alone,
-      and publishing steps that interleave with the others, so they only
-      happen in laws whose property reads `states`, and the root then also
-      checks that the servers and clients are its first children, failing
-      with `{:lynx_pids, pids}` otherwise, as when a server spawns a process
-      in `c:GenServer.init/1`. The translated arities of
-      `expects` and `reaches` are increased by one. Like invariants, they may
-      only depend on `states` and the law's arguments.
+      step, as `exit(:normal)` does, or that an exit signal ends, leaves no
+      state, and the run fails, unless it published one earlier with
+      `Lynx.Client.update/1`, which `states` then holds. Recording adds steps
+      that every run takes alone, so it only happens in laws whose property
+      reads `states`, and the root then also checks that the servers and
+      clients are its first children, failing with `{:lynx_pids, pids}`
+      otherwise, as when a server spawns a process in `c:GenServer.init/1`.
+      The translated arities of `expects` and `reaches` are increased by one.
+      Like invariants, they may only depend on `states` and the law's
+      arguments.
 
     * `:invariants` — a keyword list from server names to a property of
       that server's own state, which it reads as `state`:

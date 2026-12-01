@@ -239,6 +239,14 @@ private theorem publish (changed : state.Changes processId related state') (othe
   ⟨changed.others, changed.related, changed.sameTimers, changed.sameElapsed, changed.samePersistent,
     changed.sameTimerCanceled, by simp only [State.publish, changed.samePublished]⟩
 
+/-- Publishing a recorded state, in both. -/
+private theorem publishRecorded (changed : state.Changes processId related state') (other : PID)
+    (recorded : Option Term) :
+    (state.publishRecorded other recorded).Changes processId related (state'.publishRecorded other recorded) := by
+  cases recorded
+  · exact changed
+  · exact changed.publish _ _
+
 private theorem table_eq (changed : state.Changes processId related state') : state'.persistent.table = state.persistent.table :=
   congrArg PersistentTerms.table changed.samePersistent
 
@@ -750,6 +758,16 @@ private theorem ended (changed : state.Changes processId related state') (unseen
       (Task.ended finish event state' other reason result) :=
   ⟨rfl, rfl, rfl, rfl, changed.terminate unseen differ reason⟩
 
+private theorem returned (changed : state.Changes processId related state') (unseen : Unnoticed related)
+    {other : PID} (differ : other ≠ processId) {γ : Type}
+    (finish : Except Exception γ → Option (Except Exception α)) (event : Event) (reason : Term)
+    (result : Except Exception γ) :
+    Transition.Changes processId related (Task.returned finish event state other reason result)
+      (Task.returned finish event state' other reason result) := by
+  simp only [Task.returned, Task.ended]
+  rw [changed.process_other differ]
+  exact ⟨rfl, rfl, rfl, rfl, (changed.terminate unseen differ reason).publishRecorded _ _⟩
+
 private theorem own (changed : state.Changes processId related state') (unseen : Unnoticed related)
     {other : PID} (differ : other ≠ processId) (task : Task α)
     (fresh : Kernel.append other [(state.process other).children + 1] ≠ processId) :
@@ -760,11 +778,11 @@ private theorem own (changed : state.Changes processId related state') (unseen :
   | none =>
   have view : state'.view other = state.view other := by simp only [State.view, changed.process_other differ]
   cases computation with
-  | ok value => exact .some (changed.ended unseen differ _ _ _ _)
+  | ok value => exact .some (changed.returned unseen differ _ _ _ _)
   | error exception =>
     cases exception with
     | exhausted => exact .some ⟨rfl, rfl, rfl, rfl, changed.remove differ⟩
-    | _ => exact .some (changed.ended unseen differ _ _ _ _)
+    | _ => exact .some (changed.returned unseen differ _ _ _ _)
   | get next =>
     simp only [Task.own, view, List.head?_cons]
     exact .some ⟨rfl, rfl, rfl, rfl, changed⟩
@@ -850,8 +868,8 @@ private theorem Task.own_pids {state : State} {processId : PID} {task : Task α}
       simp only [Task.own] at mem
       split at mem <;> simp only [List.mem_singleton, List.not_mem_nil] at mem <;> subst mem <;> simp
     | error exception =>
-      cases exception <;> simp only [Task.own, List.mem_singleton] at mem <;> subst mem <;> simp [Task.ended]
-    | _ => simp only [Task.own, List.mem_singleton] at mem; subst mem; simp [Task.ended]
+      cases exception <;> simp only [Task.own, List.mem_singleton] at mem <;> subst mem <;> simp [Task.returned, Task.ended]
+    | _ => simp only [Task.own, List.mem_singleton] at mem; subst mem; simp [Task.returned, Task.ended]
 
 /-- A process's own step, by its task. -/
 private theorem Config.stepOf_own_of {state : State} {tasks : List (PID × Task α)}
@@ -2187,6 +2205,12 @@ private theorem spawnSelf
   · exact linked
   · exact started
 
+/-- Normalizing does not read the published states. -/
+private theorem _root_.Lynx.Concurrent.State.normalize_publishRecorded (state : State) (processId : PID)
+    (recorded : Option Term) :
+    (state.publishRecorded processId recorded).normalize = state.normalize.publishRecorded processId recorded := by
+  cases recorded <;> rfl
+
 /-- The process ends, after handling its oldest signal changed its queue,
 mailbox and links in a way ending forgets. -/
 private theorem terminateQueue
@@ -2270,8 +2294,8 @@ private theorem ownSelf
       transition'.finished = transition.finished ∧ transition'.exhausted = transition.exhausted ∧
       ((transition.state.Changed processId (Same (Queued entry) (queueChange queue mailbox links)) transition'.state ∧
           ∃ task₁ more, transition.tasks = (processId, task₁) :: more) ∨
-        (∃ reason, transition.state = state.terminate processId reason ∧
-          transition'.state = state'.terminate processId reason) ∨
+        (∃ reason recorded, transition.state = (state.terminate processId reason).publishRecorded processId recorded ∧
+          transition'.state = (state'.terminate processId reason).publishRecorded processId recorded) ∨
         transition.exhausted = true) := by
   rcases changed.records with ⟨missing, -⟩ | ⟨first, second, found', found'', queued, rfl⟩
   · rw [found] at missing; cases missing
@@ -2288,12 +2312,14 @@ private theorem ownSelf
   cases computation with
   | ok value =>
     simp only [Task.own, List.head?_cons, Option.some.injEq] at head; subst head
-    exact ⟨_, rfl, rfl, rfl, rfl, rfl, .inr (.inl ⟨_, rfl, rfl⟩)⟩
+    exact ⟨_, rfl, rfl, rfl, rfl, rfl, .inr (.inl ⟨_, _, rfl, by
+      simp only [Task.returned, Task.ended, processOf, processOf', queueChange]⟩)⟩
   | error exception =>
     cases exception <;> simp only [Task.own, List.head?_cons, Option.some.injEq] at head <;> subst head <;>
       first
         | exact ⟨_, rfl, rfl, rfl, rfl, rfl, .inr (.inr rfl)⟩
-        | exact ⟨_, rfl, rfl, rfl, rfl, rfl, .inr (.inl ⟨_, rfl, rfl⟩)⟩
+        | exact ⟨_, rfl, rfl, rfl, rfl, rfl, .inr (.inl ⟨_, _, rfl, by
+            simp only [Task.returned, Task.ended, processOf, processOf', queueChange]⟩)⟩
   | get next =>
     simp only [Task.own, List.head?_cons, Option.some.injEq] at head; subst head
     exact ⟨Transition.mk (.internal processId) state' [(processId, ⟨next (state.view processId), finish, none⟩)]
@@ -2477,7 +2503,7 @@ macro_rules
       | exact Effect.Unshared.empty | exact Effect.Unshared.modify _ _ | exact Effect.Unshared.put _ _
       | exact Effect.Unshared.retime _ | exact State.sendEffect_unshared _ _ _ _
       | exact State.enqueueEffect_unshared _ _ _ _ | exact State.unparkEffect_unshared _ _
-      | exact State.terminateEffect_unshared _ _ _ | rfl
+      | exact State.endEffect_unshared _ _ _ | rfl
       | (refine Effect.Unshared.andThen ?_ ?_ <;> unshared)
       | (split <;> unshared))
 
@@ -2565,7 +2591,7 @@ private theorem Task.ownEffect_staged (state : State) (processId : PID) (task : 
   | none =>
   cases computation with
   | request query next => exact State.requestEffect_staged state processId query
-  | error exception => cases exception <;> exact .inl (by first | rfl | exact State.terminateEffect_unshared _ _ _)
+  | error exception => cases exception <;> exact .inl (by first | rfl | exact State.endEffect_unshared _ _ _)
   | schedule => exact .inl (State.spawnEffect_unshared _ _ _)
   | _ => exact .inl (by simp only [Task.ownEffect]; unshared)
 
@@ -2842,10 +2868,10 @@ private theorem Config.forced_own_other {elapsed : PID → Nat → Nat} {config 
         normRecord_receive live₁ remaining⟩
   | ok value =>
     simp only [Task.own, List.head?_cons, Option.some.injEq] at head; subst head
-    simp [Event.local, Task.ended] at isLocal
+    simp [Event.local, Task.returned, Task.ended] at isLocal
   | error exception =>
     cases exception <;> simp only [Task.own, List.head?_cons, Option.some.injEq] at head <;> subst head <;>
-      simp [Event.local, Task.ended] at isLocal
+      simp [Event.local, Task.returned, Task.ended] at isLocal
   | schedule options child next₀ =>
     simp only [Task.own, List.head?_cons, Option.some.injEq] at head; subst head
     simp [Event.local] at isLocal
@@ -3805,10 +3831,10 @@ private theorem Config.forced_own_handle {elapsed : PID → Nat → Nat} {config
       exact ⟨_, tagged⟩
   | ok value =>
     simp only [Task.own, List.head?_cons, Option.some.injEq] at head; subst head
-    simp [Event.local, Task.ended] at isLocal
+    simp [Event.local, Task.returned, Task.ended] at isLocal
   | error exception =>
     cases exception <;> simp only [Task.own, List.head?_cons, Option.some.injEq] at head <;> subst head <;>
-      simp [Event.local, Task.ended] at isLocal
+      simp [Event.local, Task.returned, Task.ended] at isLocal
   | schedule options child next₀ =>
     simp only [Task.own, List.head?_cons, Option.some.injEq] at head; subst head
     simp [Event.local] at isLocal
@@ -4227,10 +4253,14 @@ private theorem Task.own_distinct {state : State} {processId : PID} {task : Task
   | none =>
   cases computation with
   | ok value =>
-    simp only [Task.own, List.mem_singleton] at mem; subst mem; exact distinct.terminate _ _
+    simp only [Task.own, List.mem_singleton] at mem; subst mem
+    simp only [Task.returned, Task.ended]; cases (state.process processId).recorded <;> exact distinct.terminate _ _
   | error exception =>
     cases exception <;> simp only [Task.own, List.mem_singleton] at mem <;> subst mem <;>
-      first | exact distinct.terminate _ _ | exact distinct.remove _
+      first
+        | exact distinct.remove _
+        | (simp only [Task.returned, Task.ended]
+           cases (state.process processId).recorded <;> exact distinct.terminate _ _)
   | get next => simp only [Task.own, List.mem_singleton] at mem; subst mem; exact distinct
   | set updated next =>
     simp only [Task.own, List.mem_singleton] at mem; subst mem; exact distinct.modify fun _ _ nodup => nodup
@@ -4790,10 +4820,14 @@ private theorem Task.own_unborn {state : State} {processId : PID} {task : Task �
   | none =>
   cases computation with
   | ok value =>
-    simp only [Task.own, List.mem_singleton] at mem; subst mem; exact unborn.terminate found _
+    simp only [Task.own, List.mem_singleton] at mem; subst mem
+    simp only [Task.returned, Task.ended]; cases (state.process processId).recorded <;> exact unborn.terminate found _
   | error exception =>
     cases exception <;> simp only [Task.own, List.mem_singleton] at mem <;> subst mem <;>
-      first | exact unborn.terminate found _ | exact unborn.remove _
+      first
+        | exact unborn.remove _
+        | (simp only [Task.returned, Task.ended]
+           cases (state.process processId).recorded <;> exact unborn.terminate found _)
   | get next => simp only [Task.own, List.mem_singleton] at mem; subst mem; exact unborn
   | set updated next =>
     simp only [Task.own, List.mem_singleton] at mem; subst mem; exact unborn.keep fun _ => ⟨rfl, rfl⟩
@@ -5291,10 +5325,14 @@ private theorem Task.own_covers {state : State} {processId watcher : PID} {refer
   | none =>
   cases computation with
   | ok value =>
-    simp only [Task.own, List.mem_singleton] at mem; subst mem; exact covers.terminate found _
+    simp only [Task.own, List.mem_singleton] at mem; subst mem
+    simp only [Task.returned, Task.ended]; cases (state.process processId).recorded <;> exact covers.terminate found _
   | error exception =>
     cases exception <;> simp only [Task.own, List.mem_singleton] at mem <;> subst mem <;>
-      first | exact covers.terminate found _ | exact covers.remove _
+      first
+        | exact covers.remove _
+        | (simp only [Task.returned, Task.ended]
+           cases (state.process processId).recorded <;> exact covers.terminate found _)
   | get next => simp only [Task.own, List.mem_singleton] at mem; subst mem; exact covers
   | set updated next =>
     simp only [Task.own, List.mem_singleton] at mem; subst mem
@@ -5515,7 +5553,7 @@ private theorem Config.handle_own_square {elapsed : PID → Nat → Nat} {state 
     rw [stepped]
     simp only [exhausted, ↓reduceIte, State.cleared (sortedOwn'.2.1.trans sortedOwn.2.1.symm)]
   simp only [exhausted, Bool.false_eq_true, ↓reduceIte] at stepped step' ⊢
-  rcases related with ⟨changedRaw, task₁, more, continues⟩ | ⟨reason, ended, ended'⟩ | exhausted'
+  rcases related with ⟨changedRaw, task₁, more, continues⟩ | ⟨reason, recorded, ended, ended'⟩ | exhausted'
   · right
     have reachableMiddle := reachable.step (Config.step_of_stepOf step')
     have lookupMiddle : Kernel.lookup processId (rewriteTask processId (fun _ => transition.tasks) tasks) =
@@ -5539,11 +5577,13 @@ private theorem Config.handle_own_square {elapsed : PID → Nat → Nat} {state 
     exact ⟨.handle processId, event'', _, transition.event, mem, stepped⟩
   · left
     refine ⟨transition.event, ?_⟩
-    rw [stepped, ended, ended']
-    have sortedEnded := ended ▸ sortedOwn
-    have sortedEnded' := ended' ▸ sortedOwn'
-    rw [State.Changes.terminateQueue changed change requests exitLinks reason within.1 within'.1 sortedEnded.1
-      sortedEnded'.1]
+    rw [stepped, ended, ended', State.normalize_publishRecorded, State.normalize_publishRecorded]
+    have sortedEnded : (state.terminate processId reason).Sorted := by
+      have := (ended ▸ sortedOwn).1; cases recorded <;> exact this
+    have sortedEnded' : ((state.set processId (change' process)).terminate processId reason).Sorted := by
+      have := (ended' ▸ sortedOwn').1; cases recorded <;> exact this
+    rw [State.Changes.terminateQueue changed change requests exitLinks reason within.1 within'.1 sortedEnded
+      sortedEnded']
   · exact absurd exhausted' exhausted
 
 private theorem messageChange_queue (message : Term) :

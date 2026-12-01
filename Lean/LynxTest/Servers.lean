@@ -301,6 +301,42 @@ theorem always_violation_fails :
     Concurrent.check (settled 1 2 anything) 1024 (.start {} (publishing (· == ·) 1 2)) = false := by
   decide +kernel
 
+/-- A process publishes the state it recorded as it returns. -/
+theorem returned_publishes_recorded :
+    Concurrent.check (fun (last : Concurrent.Config Term) => match last with
+        | .running state _ none false => match publishedOf [1] state.published with
+          | some (.integer 5) => true
+          | _ => false
+        | _ => false) 16
+      (.start {} (.schedule {} (.get fun env => .set { env with recorded := some (.integer 5) } (.ok .nil))
+        fun _ => idle)) = true := by
+  decide +kernel
+
+/-- A process publishes the state it recorded as it raises, as a client
+exiting does. -/
+theorem raised_publishes_recorded :
+    Concurrent.check (fun (last : Concurrent.Config Term) => match last with
+        | .running state _ none false => match publishedOf [1] state.published with
+          | some (.integer 5) => true
+          | _ => false
+        | _ => false) 16
+      (.start {} (.schedule {} (.get fun env => .set { env with recorded := some (.integer 5) }
+        (.error (.exit (.atom "normal")))) fun _ => idle)) = true := by
+  decide +kernel
+
+/-- A process an exit signal ends publishes nothing, even after recording a
+state: otherwise recording, a step every run takes alone, would race with the
+signal. -/
+theorem killed_publishes_nothing :
+    Concurrent.check (fun (last : Concurrent.Config Term) => match last with
+        | .running state _ none false => (publishedOf [1] state.published).isNone
+        | _ => false) 32
+      (.start {} (.schedule {} (.get fun env => .set { env with recorded := some (.integer 5) } idle)
+        fun child => do
+          let _ ← «exit/2» deep (.pid child) (.atom "kill")
+          idle)) = true := by
+  decide +kernel
+
 /-- In a law without an `always` property, the checks read at the end the
 state each client exits with: after two moves, the counter counted every bump
 the caller counted. -/

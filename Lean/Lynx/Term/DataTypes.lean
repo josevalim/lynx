@@ -127,8 +127,9 @@ structure Environment where
   refCounter : Nat := 0
   /-- Process dictionary of the process running the current computation. -/
   pdict : List (Term × Term) := []
-  /-- The state a server of a law keeps for the law's checks to read at the
-  end of a run, out of reach of Erlang code. -/
+  /-- The state a process of a law keeps for the law's checks to read at the
+  end of a run, out of reach of Erlang code. A process publishes it as it
+  returns or raises. -/
   recorded : Option Term := none
 deriving Repr, Inhabited
 

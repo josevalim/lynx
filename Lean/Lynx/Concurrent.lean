@@ -114,8 +114,9 @@ structure ProcessState where
   /-- Messages handled, which `receive` scans. -/
   mailbox : List Term := []
   pdict : List (Term × Term) := []
-  /-- The state a server of a law keeps for the law's checks, as its
-  environment (`Environment.recorded`). -/
+  /-- The state a process of a law keeps for the law's checks, as its
+  environment (`Environment.recorded`), published as it returns or raises
+  (`Task.returned`). -/
   recorded : Option Term := none
   /-- Number of references the process allocated, forgotten once it ends. -/
   refCounter : Nat := 0
@@ -885,12 +886,28 @@ structure Transition (α : Type) : Type 1 where
   /-- The process did not return, so the run's outcome is `Exception.exhausted`. -/
   exhausted : Bool := false
 
+/-- Publish the state a process recorded (`ProcessState.recorded`), if any. -/
+@[expose] def State.publishRecorded (state : State) (processId : PID) (recorded : Option Term) : State :=
+  match recorded with
+  | some recorded => state.publish processId recorded
+  | none => state
+
 /-- A process ends with a reason, which reaches the run's outcome when it is
 the root. -/
 @[expose] def Task.ended {γ : Type} (finish : Except Exception γ → Option (Except Exception α))
     (event : Event) (state : State) (processId : PID) (reason : Term) (result : Except Exception γ) :
     Transition α :=
   { event, state := state.terminate processId reason, tasks := [], finished := finish result }
+
+/-- A process returns or raises, ending with a reason (`Task.ended`). The state
+it recorded is published as it ends, as its record does not outlive it. A
+process an exit signal ends publishes nothing: its own steps, such as
+recording a state, could otherwise race with the signal. -/
+@[expose] def Task.returned {γ : Type} (finish : Except Exception γ → Option (Except Exception α))
+    (event : Event) (state : State) (processId : PID) (reason : Term) (result : Except Exception γ) :
+    Transition α :=
+  { Task.ended finish event state processId reason result with
+    state := (state.terminate processId reason).publishRecorded processId (state.process processId).recorded }
 
 /-- The steps of a process itself: none while blocked, waiting or suspended, one
 otherwise. A receive without a match and with a timeout steps by timing out,
@@ -909,9 +926,9 @@ expires, as sending to a process does not observe whether its timer expired. -/
     | .error .exhausted =>
         [{ event := .exit processId (.atom "exhausted"), state := state.remove processId
            tasks := [], exhausted := true }]
-    | .ok value => [Task.ended finish (.exit processId (.atom "normal")) state processId
+    | .ok value => [Task.returned finish (.exit processId (.atom "normal")) state processId
         (.atom "normal") (.ok value)]
-    | .error exception => [Task.ended finish (.exit processId (exitReason exception)) state processId
+    | .error exception => [Task.returned finish (.exit processId (exitReason exception)) state processId
         (exitReason exception) (.error exception)]
     | .get next => [proceed (.internal processId) state (next view)]
     | .set updated next => [proceed (.internal processId) (state.store processId updated) next]

@@ -292,6 +292,15 @@ private theorem Task.retime_ended {γ : Type} (finish : Except Exception γ → 
       (Task.ended finish event state processId reason result).retime elapsed := by
   simp only [Task.ended, State.retime_terminate]; rfl
 
+private theorem Task.retime_returned {γ : Type} (finish : Except Exception γ → Option (Except Exception α))
+    (event : Event) (state : State) (elapsed : PID → Nat → Nat) (processId : PID) (reason : Term)
+    (result : Except Exception γ) :
+    Task.returned finish event (state.retime elapsed) processId reason result =
+      (Task.returned finish event state processId reason result).retime elapsed := by
+  simp only [Task.returned, Task.ended, State.retime_terminate]
+  rw [show (state.retime elapsed).process processId = state.process processId from rfl]
+  cases (state.process processId).recorded <;> rfl
+
 private theorem Task.retime_own (state : State) (elapsed : PID → Nat → Nat) (processId : PID) (task : Task α)
     (quiet : task.cancelsTimer state = false) :
     task.own (state.retime elapsed) processId = (task.own state processId).map (Transition.retime elapsed) := by
@@ -300,9 +309,9 @@ private theorem Task.retime_own (state : State) (elapsed : PID → Nat → Nat) 
   | some => rfl
   | none =>
     cases computation with
-    | ok value => simp only [Task.own, Task.retime_ended, List.map_cons, List.map_nil]
+    | ok value => simp only [Task.own, Task.retime_returned, List.map_cons, List.map_nil]
     | error exception =>
-      cases exception <;> simp only [Task.own, Task.retime_ended, List.map_cons, List.map_nil] <;> rfl
+      cases exception <;> simp only [Task.own, Task.retime_returned, List.map_cons, List.map_nil] <;> rfl
     | get next => rfl
     | set updated next => simp only [Task.own, State.retime_store, List.map_cons, List.map_nil]; rfl
     | schedule options child next =>
