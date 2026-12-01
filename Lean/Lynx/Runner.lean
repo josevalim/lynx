@@ -76,7 +76,7 @@ helper instead of ensures and reaches, and the run is a definition,
 `name:server`. A server of a law may also have an `invariant`, the `name` of
 a helper of the law's variables and its state, which its loop checks
 (`GenServer.Callbacks.invariant`), and the law an
-`always` helper of the law's variables, the pids and the published states,
+`always` helper of the law's variables and the published states,
 which every server checks (`Lynx.Servers.root`). Its statement is unchanged. A theorem with `trust: "native"` may prove `lhs = true` goals by
 compiled evaluation (`lynx_native`), whose axioms its audit then accepts, and
 cannot be exported; `"kernel"`, the default, accepts only the kernel's. An absent requires helper
@@ -1117,14 +1117,13 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
         pure (Unhygienic.run `($(mkIdent ``Option.some) (fun $var:ident => $body)))
       | .error _ => pure (Unhygienic.run `($(mkIdent ``Option.none)))
     let root := mkIdent `Lynx.Servers.root
-    -- An always property receives the pids and the published states.
+    -- An always property receives the published states.
     let property ← match field j "always" with
       | .ok always => do
-        fields always ["config", "state", "body"]
-        let config ← param map info (← field always "config")
-        let state ← param map info (← field always "state")
+        fields always ["var", "body"]
+        let states ← param map info (← field always "var")
         let body ← term map info false (← field always "body")
-        pure (Unhygienic.run `($(mkIdent ``Option.some) (fun $config:ident $state:ident => $body)))
+        pure (Unhygienic.run `($(mkIdent ``Option.some) (fun $states:ident => $body)))
       | .error _ => pure (Unhygienic.run `($(mkIdent ``Option.none)))
     pure (Unhygienic.run `($root $dispatcher [$servers,*] [$roles,*] $moves $instances
       $expects $property))
@@ -1815,8 +1814,9 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
   let name ← str j "name"
   let var (name : Json) : Json := Json.mkObj [("kind", "var"), ("name", name), ("span", Json.arr #[])]
   let params := (← arr j "params").map var
-  -- Law variables are never named `config`, which binds the pids, nor, in
-  -- laws with invariants, `state`, which binds the state they read.
+  -- Law variables are never named `config`, which binds the pids, `state`,
+  -- which binds the state an invariant reads, or `states`, which binds the
+  -- published states.
   let config := var (toJson "config")
   -- The law's expectation of the pids, under `ensures` or `reaches`, which an
   -- always law has none of.
@@ -1850,14 +1850,13 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
   let body := match call with
     | some call => (body.setObjVal! "var" config).setObjVal! "body" call
     | none => body
-  -- An always property is called with the law's variables, the pids and the
-  -- published states.
+  -- An always property is called with the law's variables and the published
+  -- states.
   let body ← match field j "always" with
     | .ok always => do
-      let state := var (toJson "state")
-      let property ← callOf always ((params.push config).push state)
-      pure (body.setObjVal! "always"
-        (Json.mkObj [("config", config), ("state", state), ("body", property)]))
+      let states := var (toJson "states")
+      let property ← callOf always (params.push states)
+      pure (body.setObjVal! "always" (Json.mkObj [("var", states), ("body", property)]))
     | .error _ => pure body
   let definition := Json.mkObj [("kind", "def"), ("name", toJson s!"{name}:server"),
     ("params", Json.arr params), ("body", body), ("purity", "concurrent"), ("span", Json.arr #[])]
