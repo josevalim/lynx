@@ -33,7 +33,17 @@ defmodule Lynx.Client do
 
   Return `{:ok, state}` to continue with the new state, or
   `{:stop, reason, state}` to exit with `reason`. Any other return exits with
-  `{:bad_return_value, value}`.
+  `{:bad_return_value, value}`. In a law, stopping is never a failure, whatever
+  the reason, while raising or any other return fails the law.
+
+  A law runs every client for all its moves. A client that may stop earlier
+  says so, which a law then checks along with every other choice:
+
+      choices do
+        :work -> {:ok, work(state)}
+        :quit -> {:stop, :normal, state}
+        :crash -> {:stop, :crashed, state}
+      end
   """
   @callback step(state :: term()) ::
               {:ok, state :: term()} | {:stop, reason :: term(), state :: term()}
@@ -53,9 +63,7 @@ defmodule Lynx.Client do
   It is meant for `c:step/1`. Servers evaluate `:always` properties only when
   they publish, so a state that a later update replaces before any server
   callback is never seen. A law publishes the update even when its property
-  does not read the states, so in a law whose `:expects` or `:reaches` read
-  them, it is the client's last state if the client exits in the middle of a
-  step. Outside a law, it returns the state.
+  does not read the states. Outside a law, it returns the state.
   """
   @spec update(state) :: state when state: term()
   def update(state), do: state

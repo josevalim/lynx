@@ -279,13 +279,18 @@ defmodule Lynx.Case do
   `c:GenServer.init/1`, and each client role's name to its `Lynx.Client`
   module and the argument of each instance's `c:Lynx.Client.init/2`. Each
   server is started, linked, in the order of its name. Then `instances` clients
-  of each role start, linked, each taking up to `moves` steps. Clients receive
-  the pids of the servers by name. The run ends once nothing is left to do.
+  of each role start, not linked, each taking `moves` steps, unless it stops
+  earlier by returning `{:stop, reason, state}`. Clients receive the pids
+  of the servers by name. Once nothing is left to do, the run also ends.
 
   A run fails when a server does not start or exits, for any reason and
-  whether or not it is still linked to the root, when a client ends with any
-  other reason than `:normal`, when a client never ends, or when any other
-  process is left, such as one a server spawned.
+  whether or not it is still linked to the root, when a client fails, raising
+  or returning something other than `{:ok, state}` or `{:stop, reason, state}`,
+  exiting in the middle of a step, as `exit(:normal)` does, or ended by an
+  exit signal, when a client never ends, or when any other process is left,
+  such as one a server spawned. A client that stops does not fail, whatever
+  its reason, which the processes linked to it or monitoring it still see, so
+  a law can check how servers react to clients ending in every way.
 
   ## Options
 
@@ -294,7 +299,7 @@ defmodule Lynx.Case do
       may only pass along, as client and server arguments.
 
     * `:bound` (required) — `[moves: k, instances: n]`, the number of steps
-      each client takes at most and the number of clients of each role. It is
+      each client takes unless it stops, and the number of clients of each role. It is
       evaluated when the module compiles, so it cannot use the law's arguments.
       Both options are validated when the laws group verifies.
 
@@ -310,14 +315,13 @@ defmodule Lynx.Case do
       are used or `c:Lynx.Client.step/1` stops it, which no other process
       sees until the client ends. So at the end, `states` holds every
       server's current state, the state its last finished callback returned,
-      and every client's last one. A client that exits in the middle of a
-      step, as `exit(:normal)` does, or that an exit signal ends, leaves no
-      state, and the run fails, unless it published one earlier with
-      `Lynx.Client.update/1`, which `states` then holds. Recording adds steps
-      that every run takes alone, so it only happens in laws whose property
-      reads `states`, and the root then also checks that the servers and
-      clients are its first children, failing with `{:lynx_pids, pids}`
-      otherwise, as when a server spawns a process in `c:GenServer.init/1`.
+      and every client's last one. Recording adds steps that every run takes
+      alone, so servers only record in laws whose property reads `states`,
+      while clients always do, as the run checks that they ended without
+      failing. In laws whose property reads `states`, the root then also
+      checks that the servers and clients are its first children, failing
+      with `{:lynx_pids, pids}` otherwise, as when a server spawns a process
+      in `c:GenServer.init/1`.
       The translated arities of `expects` and `reaches` are increased by one.
       Like invariants, they may only depend on `states` and the law's
       arguments.
