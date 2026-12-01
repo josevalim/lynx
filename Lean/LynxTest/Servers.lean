@@ -257,15 +257,16 @@ private def counting : Client.Callbacks :=
         pure (ok (.tuple #[servers, .integer (n + 1)]))
       | _ => pure (ok state) }
 
-/-- The sum of the clients' counts. -/
+/-- The sum of the clients' counts, from their `{Pid, State}` pairs. -/
 private def counted : Term → Int
-  | .cons (.tuple ⟨[_, .integer n]⟩) rest => n + counted rest
+  | .cons (.tuple ⟨[_, .tuple ⟨[_, .integer n]⟩]⟩) rest => n + counted rest
   | _ => 0
 
 /-- An `always` property comparing the counter's count with the sum of the
 clients' counts. -/
-private def compareCounts (compare : Int → Int → Bool) (_config : Term) : Term → Result
-  | .map [(.atom "servers", .map [(_, .integer total)]), (.atom "clients", .map [(_, clients)])] =>
+private def compareCounts (compare : Int → Int → Bool) : Term → Result
+  | .map [(.atom "servers", .map [(_, .cons (.tuple ⟨[.pid [1], .integer total]⟩) .nil)]),
+      (.atom "clients", .map [(_, clients)])] =>
     pure (.atom (if compare total (counted clients) then "true" else "false"))
   | _ => pure (.atom "malformed")
 
@@ -294,7 +295,7 @@ theorem always_waits_for_every_state :
     Concurrent.check (settled 1 1) 256
       (.start {} (Lynx.Servers.root deep [⟨.atom "counter", .atom "counter", counter, .integer 0⟩]
         [⟨.atom "callers", counting, .nil⟩] 0 1 none
-        (some fun _ _ => pure (.atom "false")))) = true := by
+        (some fun _ => pure (.atom "false")))) = true := by
   decide +kernel
 
 /-- A server checks its invariant before the `always` property. -/
@@ -302,7 +303,7 @@ theorem invariant_before_always :
     Concurrent.check (rootEnds (.error (.exit (.tuple #[.atom "lynx_invariant", .atom "false"])))) 1024
       (.start {} (Lynx.Servers.root deep [⟨.atom "counter", .atom "counter", bounded 1, .integer 0⟩]
         [⟨.atom "callers", counting, .nil⟩] 1 1 none
-        (some fun _ _ => pure (.atom "false")))) = true := by
+        (some fun _ => pure (.atom "false")))) = true := by
   decide +kernel
 
 /-- Settled runs prove the law over every run. -/

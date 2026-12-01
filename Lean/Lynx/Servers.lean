@@ -68,8 +68,8 @@ pids. -/
     let spawned ← spawnRoles servers moves instances publishes roles
     .ok ((role.name, pids) :: spawned)
 
-/-! An `always` property reads the pids of the servers and clients, and the
-states each of them published last. -/
+/-! An `always` property reads the states the servers and clients published
+last, with their pids. -/
 
 /-- The state a process published, from a list of `{Pid, State}`. -/
 @[expose] def publishedOf (process : PID) : Term → Option Term
@@ -77,54 +77,57 @@ states each of them published last. -/
     if Concurrent.Kernel.pidEq found process then some state else publishedOf process rest
   | _ => none
 
-/-- The states the processes of a list of pids published. -/
-@[expose] def publishedList (published : Term) : Term → Option Term
-  | .nil => some .nil
-  | .cons (.pid process) rest => do
+/-- The states the processes of a list of pids published, as a list of
+`{Pid, State}`. -/
+@[expose] def publishedPairs (published : Term) : List PID → Option Term
+  | [] => some .nil
+  | process :: rest => do
     let state ← publishedOf process published
-    let states ← publishedList published rest
-    some (.cons state states)
-  | _ => none
+    let pairs ← publishedPairs published rest
+    some (.cons (.tuple #[.pid process, state]) pairs)
 
-/-- Replace each value of a map's entries by what `states` gives for it. -/
-@[expose] def publishedEntries (states : Term → Option Term) :
-    List (Term × Term) → Option (List (Term × Term))
+/-- The states each server or role's processes published, by name. -/
+@[expose] def publishedRoles (published : Term) : List (Term × List PID) →
+    Option (List (Term × Term))
   | [] => some []
-  | (key, value) :: rest => do
-    let state ← states value
-    let entries ← publishedEntries states rest
-    some ((key, state) :: entries)
+  | (name, pids) :: rest => do
+    let pairs ← publishedPairs published pids
+    let roles ← publishedRoles published rest
+    some ((name, pairs) :: roles)
 
-/-- The states published by the processes of the pids,
-`#{servers => #{Name => Pid}, clients => #{Role => [Pid]}}`, in the same shape,
-or `none` while some client has not published. Servers publish when they
-start, before any client is spawned. -/
-@[expose] def publishedStates (config published : Term) : Option Term :=
-  match config with
-  | .map [(.atom "servers", .map servers), (.atom "clients", .map clients)] => do
-    let servers ← publishedEntries (fun
-      | .pid process => publishedOf process published
-      | _ => none) servers
-    let clients ← publishedEntries (publishedList published) clients
-    some (.map [(.atom "servers", .map servers), (.atom "clients", .map clients)])
-  | _ => none
+/-- The states the servers and clients published, as
+`#{servers => #{Name => [{Pid, State}]}, clients => #{Role => [{Pid, State}]}}`,
+given their pids by name, or `none` while some client has not published.
+Servers publish when they start, before any client is spawned. -/
+@[expose] def publishedStates (servers clients : List (Term × List PID)) (published : Term) :
+    Option Term := do
+  let servers ← publishedRoles published servers
+  let clients ← publishedRoles published clients
+  some (.map [(.atom "servers", .map servers), (.atom "clients", .map clients)])
 
-/-- A server's check of an `always` property of the pids and states: it holds
+/-- A server's check of an `always` property of the published states: it holds
 until every client published. -/
-@[expose] def always (property : Term → Term → Result) (config published : Term) : Result :=
-  match publishedStates config published with
-  | some state => property config state
+@[expose] def always (property : Term → Result) (servers clients : List (Term × List PID))
+    (published : Term) : Result :=
+  match publishedStates servers clients published with
+  | some states => property states
   | none => .ok (.atom "true")
 
-/-- The pids of the processes the root will start: the servers are its first
-children, in order, and the clients follow, role by role. -/
-@[expose] def pidsOf (servers : List Server) (roles : List Role) (instances : Nat) : Term :=
-  let count := servers.length
-  let serverPids := (servers.zipIdx 1).map fun (server, index) => (server.name, Term.pid [index])
-  let clientPids := (roles.zipIdx 0).map fun (role, index) => (role.name,
-    GenServer.list ((List.range instances).map fun copy =>
-      Term.pid [count + index * instances + copy + 1]))
-  .map [(.atom "servers", .map serverPids), (.atom "clients", .map clientPids)]
+/-- The pids of the servers the root will start, its first children, in
+order, by name. -/
+@[expose] def serverPids (servers : List Server) : List (Term × List PID) :=
+  (servers.zipIdx 1).map fun (server, index) => (server.name, [[index]])
+
+/-- The pids of the clients the root will start after `count` servers, role by
+role, by name. -/
+@[expose] def clientPids (count : Nat) (roles : List Role) (instances : Nat) :
+    List (Term × List PID) :=
+  (roles.zipIdx 0).map fun (role, index) => (role.name,
+    (List.range instances).map fun copy => [count + index * instances + copy + 1])
+
+/-- Every pid of a list by name, as an Erlang list. -/
+@[expose] def pidList (pids : List (Term × List PID)) : Term :=
+  GenServer.list (Concurrent.Kernel.flatMap (fun (_, pids) => Concurrent.Kernel.map Term.pid pids) pids)
 
 /-- Wait for nothing, forever. -/
 @[expose] def idle : Result :=
@@ -139,19 +142,21 @@ unless the expectation does not hold, which it returns instead. It is linked to 
 server and client, so a server that crashes, or a client that ends with any
 reason other than `normal`, kills it.
 
-With an `always` property, of the pids and of the states in the same shape,
-every server and client publishes its states. Each server publishes the state
-its callbacks return, then evaluates the property, ending with
+With an `always` property of the published states (`publishedStates`), every
+server and client publishes its states. Each server publishes the state its
+callbacks return, then evaluates the property, ending with
 `{lynx_always, Value}` when it is not `true` (`GenServer.observed`), once every
 client published. The property is given the pids the root will start
-(`pidsOf`), which the root checks once it started them. -/
+(`serverPids`, `clientPids`), which the root checks once it started them. -/
 @[expose] def root (dispatcher : Dispatcher) (servers : List Server) (roles : List Role)
     (moves instances : Nat) (expects : Option (Term → Result))
-    (property : Option (Term → Term → Result) := none) : Result := do
-  let pids := pidsOf servers roles instances
+    (property : Option (Term → Result) := none) : Result := do
+  let serverPids := serverPids servers
+  let clientPids := clientPids servers.length roles instances
   let servers := match property with
     | some property => Concurrent.Kernel.map (fun server =>
-        { server with callbacks := { server.callbacks with always := some (always property pids) } })
+        { server with callbacks := { server.callbacks with
+            always := some (always property serverPids clientPids) } })
         servers
     | none => servers
   let started ← startServers dispatcher servers
@@ -161,7 +166,10 @@ client published. The property is given the pids the root will start
     (.atom "clients", .map (Concurrent.Kernel.map (fun (name, pids) =>
       (name, GenServer.list (Concurrent.Kernel.map Term.pid pids))) spawned))]
   -- The property was given the pids the root predicted.
-  if property.isSome && !Term.equalExact (Term.fuel config pids) config pids then
+  let started := GenServer.list (Concurrent.Kernel.map (·.2) started)
+  let expected := Term.tuple #[pidList serverPids, pidList clientPids]
+  let actual := Term.tuple #[started, pidList spawned]
+  if property.isSome && !Term.equalExact (Term.fuel actual expected) actual expected then
     .error (.error (.tuple #[.atom "lynx_pids", config]))
   else
   match expects with

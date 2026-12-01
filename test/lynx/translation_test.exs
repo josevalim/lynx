@@ -584,9 +584,8 @@ defmodule Lynx.TranslationTest do
       laws =
         cerl("""
         -module(laws).
-        -export([ensures/2, always/3]).
-        ensures(_, _) -> true.
-        always(N, Config, State) -> is_map(Config) andalso is_map(State) andalso N =/= nil.
+        -export([always/2]).
+        always(N, States) -> is_map(States) andalso N =/= nil.
         """)
 
       law = law |> Map.delete(:ensures) |> Map.put(:always, :always)
@@ -612,9 +611,8 @@ defmodule Lynx.TranslationTest do
       sequential =
         cerl("""
         -module(laws).
-        -export([ensures/2, always/3]).
-        ensures(_, _) -> true.
-        always(_, _, State) -> put(last, State), true.
+        -export([always/2]).
+        always(_, States) -> put(last, States), true.
         """)
 
       assert_raise CompileError, ~r/:always property may only .* but it is sequential$/, fn ->
@@ -633,6 +631,8 @@ defmodule Lynx.TranslationTest do
       for {law, message} <- [
             {%{law | name: {:law, [Lynx.var(:n), Lynx.var(:state)]}},
              "law law runs servers, so no variable may be named state"},
+            {%{law | name: {:law, [Lynx.var(:n), Lynx.var(:states)]}},
+             "law law runs servers, so no variable may be named states"},
             {Map.put(law, :reaches, :ensures),
              "law law accepts only one of :ensures, :reaches, and :always"},
             {Map.put(law, :ensures, :ensures),

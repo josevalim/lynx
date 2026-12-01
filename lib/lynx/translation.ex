@@ -116,7 +116,7 @@ defmodule Lynx.Translation do
   or `Lynx.Lean`). Laws over servers also have `:config`, `:bound`,
   optional `:invariants`, a list of `{server name, function name}`, each a
   property of that server's state checked by its loop. Their `:always`
-  property reads the pids and the published states.
+  property reads the published states.
   Laws keep their order, so proofs may use the laws before them.
   """
   def verify(%__MODULE__{} = translation, name, laws) when is_atom(name) and is_list(laws) do
@@ -162,9 +162,8 @@ defmodule Lynx.Translation do
   end
 
   # The expectation of a server law also receives the pids, and its always
-  # property the pids and the published states.
+  # property the published states.
   defp helper_arity("requires", arity, _server?), do: arity
-  defp helper_arity("always", arity, _server?), do: arity + 2
   defp helper_arity(_key, arity, server?), do: if(server?, do: arity + 1, else: arity)
 
   defp law!(%{name: {name, params}} = law) when is_atom(name) and is_list(params) do
@@ -314,8 +313,9 @@ defmodule Lynx.Translation do
   # name order, with arguments as Core whose law variables are its parameters.
   defp server_config!(name, names, config, bound) do
     # The pids of the servers and clients are passed to ensures as `config`,
-    # and the states of servers to invariants and always as `state`.
-    for var <- [:config, :state], var in names do
+    # a server's state to its invariant as `state`, and the published states
+    # to always as `states`.
+    for var <- [:config, :state, :states], var in names do
       raise ArgumentError, "law #{name} runs servers, so no variable may be named #{var}"
     end
 
@@ -1079,7 +1079,7 @@ defmodule Lynx.Translation do
           raise CompileError,
             description:
               "law #{law["name"]} checks servers' states, so its :always property may " <>
-                "only depend on the pids, the states and the law's arguments, but it is " <>
+                "only depend on the states and the law's arguments, but it is " <>
                 purity
 
         %{} ->

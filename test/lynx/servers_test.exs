@@ -52,9 +52,13 @@ defmodule Lynx.ServersTest do
       config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {Locker, nil}}},
       bound: [moves: 1, instances: 2],
       always:
-        length(state.clients.lockers) == 2 and
-          (state.servers.lock.holder == nil or
-             :lists.member(elem(state.servers.lock.holder, 0), config.clients.lockers)),
+        (
+          [{_, lock}] = states.servers.lock
+          lockers = states.clients.lockers
+
+          length(lockers) == 2 and
+            (lock.holder == nil or :lists.keymember(elem(lock.holder, 0), 1, lockers))
+        ),
       proof: ~LEAN"""
       refine ⟨8, ?_⟩
       exact Lynx.Servers.concurrent_of_check

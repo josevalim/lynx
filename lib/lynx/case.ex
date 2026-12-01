@@ -325,11 +325,13 @@ defmodule Lynx.Case do
       own state, invariants add no steps to the runs.
 
     * `:always` — a property that holds at every point of every run, in
-      place of `:expects` and `:reaches`. It reads `config`, as `:expects`
-      does, and `state`, the states the servers and clients published last,
-      in the same shape: `%{servers: %{name => state}, clients: %{role =>
-      [state]}}`. Every server publishes each state its callbacks return,
-      where invariants are checked, and every client the states
+      place of `:expects` and `:reaches`. It reads `states`, the states the
+      servers and clients published last, each with its pid, in spawn order:
+
+          %{servers: %{lock: [{pid, state}]}, clients: %{lockers: [{pid, state}, ...]}}
+
+      Every server publishes each state its callbacks return, where
+      invariants are checked, and every client the states
       `c:Lynx.Client.init/2` and `c:Lynx.Client.step/1` return, and a
       process's last published state stays once it exits. The property is
       evaluated each time a server publishes, before it replies, once every
@@ -339,10 +341,10 @@ defmodule Lynx.Case do
       `c:Lynx.Client.init/2`, and a law whose servers handle nothing once
       every client started holds whatever the property. When it is not
       `true`, the server exits with `{:lynx_always, value}`, and a property
-      that raises ends the server as a crash does, which both fail the
-      run. The law states that every run settles. Like invariants, the property may only depend on what it
-      reads and the law's arguments. Publishing adds steps to every run, so
-      laws without `:always` do not publish.
+      that raises ends the server as a crash does, which both fail the run.
+      The law states that every run settles. Like invariants, the property
+      may only depend on what it reads and the law's arguments. Publishing
+      adds steps to every run, so laws without `:always` do not publish.
 
   ## Proofs
 
@@ -422,7 +424,7 @@ defmodule Lynx.Case do
     {expects, reaches?, proof} =
       law_options(env, opts, [:config, :bound, :invariants], always == nil)
 
-    for param <- [:config, :state], param in params do
+    for param <- [:config, :state, :states], param in params do
       compile_error!(env, "server law arguments cannot be named #{param}")
     end
 
@@ -524,8 +526,7 @@ defmodule Lynx.Case do
           @doc false
           def unquote(always_name)(
                 unquote_splicing(helper_args),
-                unquote({:config, [generated: true], nil}),
-                unquote({:state, [generated: true], nil})
+                unquote({:states, [generated: true], nil})
               ),
               do: unquote(always)
         end
