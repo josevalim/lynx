@@ -175,14 +175,15 @@ private def Part.bit : Part → Nat
   | .eagerExits => 14 | .exiting => 15
 
 private def Part.type : Part → Type
-  | .mailbox => List Term | .pdict => List (Term × Term) | .refCounter | .children | .cancels | .unlinks => Nat
+  | .mailbox => List Term | .pdict => List (Term × Term) × Option Term | .refCounter | .children | .cancels | .unlinks => Nat
   | .links => List (PID × Option Nat) | .monitors | .monitoring => List (List Nat × PID)
   | .aliases => List (List Nat) | .trapExit => Bool | .parked => Option (PID × List Nat)
   | .eagerExits => List PID | .exiting => Option Exiting
 
 /-- A field of a record. -/
 private def ProcessState.get (process : ProcessState) : (part : Part) → part.type
-  | .mailbox => process.mailbox | .pdict => process.pdict | .refCounter => process.refCounter
+  | .mailbox => process.mailbox | .pdict => (process.pdict, process.recorded)
+  | .refCounter => process.refCounter
   | .children => process.children | .links => process.links | .monitors => process.monitors
   | .monitoring => process.monitoring | .aliases => process.aliases | .trapExit => process.trapExit
   | .cancels => process.cancels | .unlinks => process.unlinks | .parked => process.parked
@@ -191,7 +192,8 @@ private def ProcessState.get (process : ProcessState) : (part : Part) → part.t
 private theorem ProcessState.ext_get {first second : ProcessState} (queue : first.queue = second.queue)
     (same : ∀ part, first.get part = second.get part) : first = second := by
   cases first; cases second
-  have := same .mailbox; have := same .pdict; have := same .refCounter; have := same .children
+  have := same .mailbox; have := congrArg Prod.fst (same .pdict); have := congrArg Prod.snd (same .pdict)
+  have := same .refCounter; have := same .children
   have := same .links; have := same .monitors; have := same .monitoring; have := same .aliases
   have := same .trapExit; have := same .cancels; have := same .unlinks; have := same .parked
   have := same .eagerExits; have := same .exiting
@@ -1276,7 +1278,10 @@ private def Task.ownEffect (state : State) (processId : PID) : Task α → Effec
     | .error exception => state.terminateEffect processId (exitReason exception)
     | .get _ => {}
     | .set updated _ => .modify processId fun process =>
-        { process with pdict := updated.pdict, refCounter := max process.refCounter updated.refCounter }
+        { process with
+          pdict := updated.pdict
+          recorded := updated.recorded
+          refCounter := max process.refCounter updated.refCounter }
     | Result.schedule options _ _ => state.spawnEffect processId options
     | .send destination message _ => state.sendEffect processId destination (.message message)
     | .receive _ select _ =>
@@ -3215,12 +3220,13 @@ private theorem Term.identical_refl (term : Term) : term.identical term = true :
 private theorem OwnView.identical_refl (view : OwnView) : view.identical view = true := by
   cases view with
   | env env =>
-    simp [OwnView.identical, environmentIdentical, Term.identicalEntries_refl _ fun key value _ =>
-      ⟨Term.identical_refl key, Term.identical_refl value⟩]
+    cases recorded : env.recorded <;>
+    simp [OwnView.identical, environmentIdentical, recorded, optionIdentical, Term.identical_refl,
+      Term.identicalEntries_refl _ fun key value _ => ⟨Term.identical_refl key, Term.identical_refl value⟩]
   | receive env message timesOut =>
     simp only [OwnView.identical, environmentIdentical, beq_self_eq_true, Bool.true_and, Bool.and_true,
       Term.identicalEntries_refl _ fun key value _ => ⟨Term.identical_refl key, Term.identical_refl value⟩]
-    cases message <;> simp [optionIdentical, Term.identical_refl]
+    cases env.recorded <;> cases message <;> simp [optionIdentical, Term.identical_refl]
   | answer shape =>
     cases shape with
     | reply value => simp [OwnView.identical, Answer.Shape.identical, Term.identical_refl]
@@ -3364,7 +3370,8 @@ private theorem Task.ownView_agree {state other : State} {tasks : List (PID × T
         have sameCounter := agree.get inside .refCounter refCounter
         have sameMailbox := agree.get inside .mailbox mailbox
         simp only [ProcessState.get] at samePdict sameCounter sameMailbox
-        exact ⟨by simp [State.view, samePdict, sameCounter], sameMailbox⟩
+        obtain ⟨samePdict, sameRecorded⟩ := Prod.ext_iff.mp samePdict
+        exact ⟨by simp [State.view, sameCounter]; exact ⟨samePdict, sameRecorded⟩, sameMailbox⟩
       cases timeout with
       | infinity =>
         simp only [Option.some.injEq, Prod.mk.injEq] at found
@@ -3698,7 +3705,8 @@ private theorem Task.ownEffect_agree {state other : State} {tasks : List (PID ×
         have sameCounter := agree.get inside .refCounter refCounter
         have sameMailbox := agree.get inside .mailbox mailbox
         simp only [ProcessState.get] at samePdict sameCounter sameMailbox
-        exact ⟨by simp [State.view, samePdict, sameCounter], sameMailbox⟩
+        obtain ⟨samePdict, sameRecorded⟩ := Prod.ext_iff.mp samePdict
+        exact ⟨by simp [State.view, sameCounter]; exact ⟨samePdict, sameRecorded⟩, sameMailbox⟩
       have same : other.view processId = state.view processId ∧
           (other.process processId).mailbox = (state.process processId).mailbox := by
         cases timeout <;> simp only [Option.some.injEq, Prod.mk.injEq] at found <;>

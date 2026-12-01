@@ -40,8 +40,8 @@ structure Callbacks where
   /-- Not a callback: a law's `always` property, giving `true` when it holds of
   every published state (`holds`). -/
   always : Option (List (PID × Term) → Term) := none
-  /-- Not a callback: whether the server publishes its states for a law
-  without an `always` property, whose expectation reads them (`holds`). -/
+  /-- Not a callback: whether the server records its states for a law without
+  an `always` property, whose checks read them at the end (`holds`). -/
   publishes : Bool := false
 
 /-- Call a callback the module may not define: as in OTP, calling one it does
@@ -54,11 +54,15 @@ not define raises `undef`. -/
 /-- Check the law's `always` property: publish the state, which the property
 then checks of every published state, `{Pid, State}` in PID order, continuing
 with `next` when it is `true`, and otherwise ending the server at once with
-`{lynx_always, Value}`. Without one, a server that `publishes` publishes the
-state and continues. -/
+`{lynx_always, Value}`. Without one, a server that `publishes` records the
+state in its environment (`Environment.recorded`), out of reach of other
+processes and of Erlang code, for the law's checks to read at the end, and
+continues. -/
 @[expose] def observed (callbacks : Callbacks) (state : Term) (next : Result) : Result :=
   match callbacks.always with
-  | none => if callbacks.publishes then .request (.publish state none) fun _ => next else next
+  | none =>
+    if callbacks.publishes then .get fun env => .set { env with recorded := some state } next
+    else next
   | some always => .request (.publish state (some ⟨always⟩)) fun
     | .atom "true" => next
     -- A property that does not return does not let the run return either.

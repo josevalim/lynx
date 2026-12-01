@@ -688,10 +688,11 @@ private theorem ProcessState.eq_of_identical {first second : ProcessState} (same
     first = second := by
   cases first; cases second
   simp only [ProcessState.identical, Bool.and_eq_true, beq_iff_eq] at same
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨queue, mailbox⟩, pdict⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩,
-    rfl⟩, rfl⟩, exiting⟩ := same
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨queue, mailbox⟩, pdict⟩, recorded⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩,
+    rfl⟩, rfl⟩, rfl⟩, exiting⟩ := same
   rw [eq_of_identicalLists Entry.eq_of_identical queue, Term.eq_of_identicalList mailbox,
-    Term.eq_of_identicalEntries pdict, eq_of_optionIdentical Exiting.eq_of_identical exiting]
+    Term.eq_of_identicalEntries pdict, eq_of_optionIdentical Term.eq_of_identical recorded,
+    eq_of_optionIdentical Exiting.eq_of_identical exiting]
 
 private theorem Timer.eq_of_identical {first second : Timer} (same : first.identical second = true) :
     first = second := by
@@ -931,11 +932,11 @@ private def Transition.Shapes : List (Transition α) → List (Transition α) �
 
 private theorem Environment.eq_of_identical {first second : Environment}
     (same : environmentIdentical first second = true) : first = second := by
-  obtain ⟨pid, counter, pdict⟩ := first
-  obtain ⟨pid', counter', pdict'⟩ := second
+  obtain ⟨pid, counter, pdict, recorded⟩ := first
+  obtain ⟨pid', counter', pdict', recorded'⟩ := second
   simp only [environmentIdentical, Bool.and_eq_true, beq_iff_eq] at same
-  obtain ⟨⟨rfl, rfl⟩, same⟩ := same
-  rw [Term.eq_of_identicalEntries same]
+  obtain ⟨⟨⟨rfl, rfl⟩, same⟩, same'⟩ := same
+  rw [Term.eq_of_identicalEntries same, eq_of_optionIdentical Term.eq_of_identical same']
 
 private theorem selectMessage_value {select : Term → Option β} :
     ∀ {mailbox : List Term} {message : Term} {value : β} {rest : List Term},

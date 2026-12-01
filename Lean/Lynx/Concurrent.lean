@@ -114,6 +114,9 @@ structure ProcessState where
   /-- Messages handled, which `receive` scans. -/
   mailbox : List Term := []
   pdict : List (Term × Term) := []
+  /-- The state a server of a law keeps for the law's checks, as its
+  environment (`Environment.recorded`). -/
+  recorded : Option Term := none
   /-- Number of references the process allocated, forgotten once it ends. -/
   refCounter : Nat := 0
   /-- Number of processes the process spawned. -/
@@ -279,13 +282,17 @@ published. -/
 /-- What the process observes when it runs, including in receive guards. -/
 @[expose] def State.view (state : State) (processId : PID) : Environment :=
   let process := state.process processId
-  { currentPid := processId, refCounter := process.refCounter, pdict := process.pdict }
+  { currentPid := processId, refCounter := process.refCounter, pdict := process.pdict
+    recorded := process.recorded }
 
 /-- Keep what the process left in its environment. Its identity is not stored,
 and its reference counter never goes back, so references stay unique. -/
 @[expose] def State.store (state : State) (processId : PID) (env : Environment) : State :=
   state.modify processId fun process =>
-    { process with pdict := env.pdict, refCounter := max process.refCounter env.refCounter }
+    { process with
+      pdict := env.pdict
+      recorded := env.recorded
+      refCounter := max process.refCounter env.refCounter }
 
 /-- Append a handled message to a mailbox. -/
 @[expose] def State.append (state : State) (processId : PID) (message : Term) : State :=
@@ -767,7 +774,8 @@ erl_bif_persistent.c). -/
 time elapsed when timers are canceled. -/
 @[expose] def State.initial (env : Environment) (elapsed : PID → Nat → Nat := fun _ _ => 0) :
     State :=
-  { processes := [(env.currentPid, { pdict := env.pdict, refCounter := env.refCounter })], elapsed }
+  { processes := [(env.currentPid, { pdict := env.pdict, recorded := env.recorded, refCounter := env.refCounter })],
+    elapsed }
 
 /-- Spawn a child, linking or monitoring it in the same step. The link replaces
 any entry the parent has for the child's PID, which only a program naming that
