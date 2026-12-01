@@ -343,8 +343,11 @@ defmodule Lynx.Case do
       state that appears and disappears between two server callbacks, nor
       what servers do while a client is still in `c:Lynx.Client.init/2`. When
       a server finds it is not `true`, the server exits with
-      `{:lynx_always, value}`, and a property that raises ends the server as
-      a crash does, which both fail the run.
+      `{:lynx_always, value}`, which fails the run: when it raises, `value`
+      is `{:lynx_raised, reason}`, with the reason the exception would exit
+      with, and when it applies a function value that needs a process, as one
+      that sends does, `:lynx_impure`. A property that does not return within
+      the depth exhausts the run.
 
   ## Proofs
 

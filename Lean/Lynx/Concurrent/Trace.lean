@@ -114,9 +114,9 @@ private def showRequest (processId : PID) (reply : Option Term) : Request → St
       match reply with
       | some reply => s!"{showPid processId} reads whether {showPid target} is alive: {showTerm reply}"
       | none => s!"{showPid processId} reads whether {showPid target} is alive"
-  | .publish published observe =>
+  | .publish published check =>
       s!"{showPid processId} publishes its state {showTerm published}" ++
-        if observe then ", checking the law's properties" else ""
+        if check.isSome then ", checking the law's properties" else ""
   | .sendAlias alias message =>
       s!"{showPid processId} sends {showTerm message} to alias {showReference alias}"
   | .startTimer destination message _ =>

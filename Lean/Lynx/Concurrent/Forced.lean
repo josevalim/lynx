@@ -614,10 +614,10 @@ private theorem request (changed : state.Changes processId related state') (unse
       | exact ⟨rfl, changed⟩
       | exact ⟨rfl, changed.stage _⟩
       | exact ⟨rfl, (changed.unpark unseen other).stage _⟩
-  | publish published observe =>
+  | publish published check =>
     simp only [State.request]
     refine ⟨?_, changed.publish other published⟩
-    simp only [State.observe, State.publish, changed.samePublished]
+    simp only [State.publish, changed.samePublished]
 
 
 private theorem exitSignal (changed : state.Changes processId related state') {target : PID}
@@ -2135,10 +2135,10 @@ private theorem requestSelf
       | exact ⟨rfl, changed⟩
       | exact ⟨rfl, changed.stage _⟩
       | exact ⟨rfl, (changed.unpark unseen _).stage _⟩
-  | publish published observe =>
+  | publish published check =>
     simp only [State.request]
     refine ⟨?_, changed.publish processId published⟩
-    simp only [State.observe, State.publish, changed.samePublished]
+    simp only [State.publish, changed.samePublished]
 
 /-- A process spawns a child, after handling its oldest signal changed its queue, mailbox and links. -/
 private theorem spawnSelf

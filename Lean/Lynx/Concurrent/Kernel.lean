@@ -38,6 +38,10 @@ universe u v
     (l : List β) : α :=
   @List.rec β (fun _ => α → α) id (fun head _ rest acc => rest (f acc head)) l init
 
+@[expose] noncomputable def foldr {α : Type u} {β : Type v} (f : α → β → β) (init : β)
+    (l : List α) : β :=
+  @List.rec α (fun _ => β) init (fun head _ rest => f head rest) l
+
 @[expose] noncomputable def lookup {α : Type u} {β : Type v} [BEq α] (key : α)
     (l : List (α × β)) : Option β :=
   @List.rec (α × β) (fun _ => Option β) none
@@ -104,6 +108,11 @@ universe u v
   funext α β f init l; induction l generalizing init with
   | nil => rfl
   | cons head tail ih => rw [List.foldl, ← ih]; rfl
+
+@[csimp, simp] theorem foldr_eq : @foldr = @List.foldr := by
+  funext α β f init l; induction l with
+  | nil => rfl
+  | cons head tail ih => rw [List.foldr, ← ih]; rfl
 
 @[csimp, simp] theorem lookup_eq : @lookup = @List.lookup := by
   funext α β _ key l; induction l with

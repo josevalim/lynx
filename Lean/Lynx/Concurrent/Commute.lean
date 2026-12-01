@@ -495,9 +495,9 @@ receiver is live, as a live receiver keeps every signal. -/
   | .persistentPut .. | .persistentErase _ =>
       some ([(clock, Field.table ||| Field.staged, Field.staged), (processId, Field.parked, 0)], false)
   | .persistentAwait => some ([(clock, Field.staged, 0)], false)
-  -- Published states are a field of `clock`, which observing reads.
-  | .publish _ observe =>
-      some ([(clock, if observe then Field.published else 0, Field.published)], false)
+  -- Published states are a field of `clock`, which a check reads.
+  | .publish _ check =>
+      some ([(clock, if check.isSome then Field.published else 0, Field.published)], false)
 
 /-- Every field of a record. -/
 @[expose] def Field.all : Nat := 131071

@@ -30,11 +30,11 @@ structure Callbacks where
 that runs it, so it publishes even in laws whose properties do not read the
 states, which adds a step, compared with others by evaluating them. -/
 @[expose] def update (state : Term) : Result :=
-  .request (.publish state false) fun _ => .ok state
+  .request (.publish state none) fun _ => .ok state
 
 /-- Publish a state, when `publishes`, then continue. -/
 @[expose] def publish (publishes : Bool) (state : Term) (next : Result) : Result :=
-  if publishes then .request (.publish state false) fun _ => next else next
+  if publishes then .request (.publish state none) fun _ => next else next
 
 /-- Take up to `moves` steps from `state`. A step returning `{stop, Reason, State}`
 publishes its state and exits with its reason, and any other return than

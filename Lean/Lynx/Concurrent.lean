@@ -271,28 +271,6 @@ state does not depend on the order in which processes published. -/
   { state with published :=
       Kernel.insertPublished processId published (Kernel.filter (·.1 != processId) state.published) }
 
-/-- A list of published states as a list of `{Pid, State}`. -/
-@[expose] def observeList : List (PID × Term) → Term
-  | [] => .nil
-  | (processId, published) :: rest => .cons (.tuple #[.pid processId, published]) (observeList rest)
-
-/-- `observeList`, by `List.rec` for the kernel. -/
-@[expose] noncomputable def Kernel.observeList (states : List (PID × Term)) : Term :=
-  @List.rec (PID × Term) (fun _ => Term) .nil
-    (fun entry _ rest => .cons (.tuple #[.pid entry.1, entry.2]) rest) states
-
-@[csimp] theorem Kernel.observeList_eq : @Kernel.observeList = @Lynx.Concurrent.observeList := by
-  funext states
-  induction states with
-  | nil => rfl
-  | cons entry rest ih =>
-    obtain ⟨other, value⟩ := entry
-    show Term.cons _ (Kernel.observeList rest) = _
-    rw [ih]; rfl
-
-/-- The published states, as a list of `{Pid, State}`. -/
-@[expose] def State.observe (state : State) : Term := Kernel.observeList state.published
-
 /-- Replace the record of a process, keeping the records in PID order, so the
 state does not depend on the order in which processes were created. -/
 @[expose] def insertRecord (processId : PID) (process : ProcessState)
@@ -809,9 +787,11 @@ erl_bif_persistent.c). -/
       match state.persistent.staged with
       | some update => if update.owner == processId then .suspended else .reply (.atom "ok") state
       | none => .reply (.atom "ok") state
-  | .publish published observe =>
+  | .publish published check =>
       let state := state.publish processId published
-      .reply (if observe then state.observe else .atom "ok") state
+      .reply (match check with
+        | some check => check.run state.published
+        | none => .atom "ok") state
 
 /-- The runtime of a single process continuing from its environment, with the
 time elapsed when timers are canceled. -/
