@@ -14,7 +14,7 @@ defmodule Lynx.ServersTest do
     server_law(lockers_finish,
       config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {Locker, nil}}},
       bound: [moves: 1, instances: 2],
-      expects: length(config.clients.lockers) == 2,
+      expects: match?([{_, %{holder: nil, waiting: []}}], states.servers.lock),
       proof: ~LEAN"""
       refine ⟨8, ?_⟩
       exact Lynx.Servers.concurrent_of_check
@@ -26,7 +26,7 @@ defmodule Lynx.ServersTest do
     server_law(lockers_finish_natively,
       config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {Locker, nil}}},
       bound: [moves: 1, instances: 2],
-      expects: length(config.clients.lockers) == 2,
+      expects: match?([{_, %{holder: nil, waiting: []}}], states.servers.lock),
       trust: :native,
       proof: ~LEAN"""
       refine ⟨8, ?_⟩
@@ -70,7 +70,7 @@ defmodule Lynx.ServersTest do
     server_law(lockers_may_finish,
       config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {Locker, nil}}},
       bound: [moves: 1, instances: 2],
-      reaches: length(config.clients.lockers) == 2,
+      reaches: length(states.clients.lockers) == 2,
       proof: ~LEAN"""
       refine ⟨8, ?_⟩
       exact Lynx.Servers.reachable_of_schedule

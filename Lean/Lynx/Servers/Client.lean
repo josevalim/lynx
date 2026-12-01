@@ -9,8 +9,8 @@ The translator passes the callbacks the module defines as Lean functions,
 which the client calls directly instead of through the program table.
 
 A client calls `init/2` once, then `step/1` up to its budget of moves, and
-exits with reason `normal` once they are used. In a law with an `always`
-property, it publishes each state `init/2` and `step/1` return, for the
+exits with reason `normal` once they are used. In a law whose property reads
+the states, it publishes each state `init/2` and `step/1` return, for the
 property to read. -/
 
 namespace Lynx.Servers.Client

@@ -548,6 +548,39 @@ defmodule Lynx.CaseTest do
       assert %CompileError{description: "server law arguments cannot be named state"} = error
     end
 
+    test "binds states only for properties that read them" do
+      defmodule HiddenStates do
+        defmacro states, do: quote(do: var!(states))
+      end
+
+      # The expectation does not mention `states`, so nothing publishes and a
+      # macro reading them cannot see them.
+      diagnostics =
+        ExUnit.CaptureIO.capture_io(:stderr, fn ->
+          assert_raise CompileError, fn ->
+            Code.eval_quoted(
+              quote do
+                defmodule InvalidHiddenStates do
+                  use ExUnit.Case, register: false
+                  use Lynx.Case
+                  require HiddenStates
+
+                  laws "invalid" do
+                    server_law(checked,
+                      config: %{},
+                      bound: [moves: 1, instances: 1],
+                      expects: HiddenStates.states() == []
+                    )
+                  end
+                end
+              end
+            )
+          end
+        end)
+
+      assert diagnostics =~ ~s(undefined variable "states")
+    end
+
     test "rejects laws outside a group" do
       assert_raise ArgumentError, "law must be defined inside a laws group", fn ->
         defmodule Ungrouped do

@@ -57,14 +57,26 @@ private def caller : Client.Callbacks :=
         pure (ok servers)
       | _ => pure (ok servers) }
 
-/-- A root with one counter server and one role, whose expectation holds of
-any pids. -/
+/-- A root with one counter server and one role, which publishes nothing. -/
 private def root (server : GenServer.Callbacks) (client : Client.Callbacks)
     (moves instances : Nat) : Result :=
   Lynx.Servers.root deep [⟨.atom "counter", .atom "counter", server, .integer 0⟩]
-    [⟨.atom "callers", client, .nil⟩] moves instances (some fun _ => pure (.atom "true"))
+    [⟨.atom "callers", client, .nil⟩] moves instances false
 
-private def pids (ids : List PID) : Term := GenServer.list (ids.map Term.pid)
+/-- Accept any published states. -/
+private def anything : Term → Bool := fun _ => true
+
+/-- Accept the states of a counter and its callers when `check` holds of them. -/
+private def counterStates (instances : Nat) (check : Term → Bool) : Term → Bool :=
+  expected [.atom "counter"] [.atom "callers"] instances true
+    [fun states => .ok (.atom (if check states then "true" else "false"))]
+
+private def same (expected actual : Term) : Bool :=
+  Term.equalExact (Term.fuel expected actual) expected actual
+
+/-- A list of `{Pid, State}`. -/
+private def pairs (entries : List (PID × Term)) : Term :=
+  GenServer.list (entries.map fun (pid, state) => .tuple #[.pid pid, state])
 
 /-- Accept runs whose root ended with exactly one result. -/
 private def rootEnds (expected : Outcome Term) : Concurrent.Config Term → Bool
@@ -78,22 +90,22 @@ private def leaves (expected : List PID) : Concurrent.Config Term → Bool
       tasks.length == expected.length && expected.all fun pid => tasks.any (·.1 == pid)
   | _ => false
 
-/-- The expectation receives the pids of the servers and of each role's
-clients, and every run then settles once the clients used their moves. -/
-theorem root_passes_pids :
-    Concurrent.check (settled 1 2) 128
-      (.start {} (Lynx.Servers.root deep [⟨.atom "counter", .atom "counter", counter, .integer 0⟩]
-        [⟨.atom "callers", caller, .nil⟩] 1 2 <| some fun config =>
-          pure (if Term.equalExact (Term.fuel config config) config
-              (.map [(.atom "servers", .map [(.atom "counter", .pid [1])]),
-                (.atom "clients", .map [(.atom "callers", pids [[2], [3]])])])
-            then .atom "true" else .atom "false"))) = true := by decide +kernel
+/-- At the end of every run, the checks read the states the servers and
+clients published last, with their pids: the counter counted both bumps, and
+the callers kept the servers' map. -/
+theorem checks_read_final_states :
+    Concurrent.check (settled 1 2 (counterStates 2 (same (.map [
+        (.atom "servers", .map [(.atom "counter", pairs [([1], .integer 2)])]),
+        (.atom "clients", .map [(.atom "callers",
+          pairs [([2], .map [(.atom "counter", .pid [1])]), ([3], .map [(.atom "counter", .pid [1])])])])]))))
+      128 (.start {} (Lynx.Servers.root deep [⟨.atom "counter", .atom "counter", counter, .integer 0⟩]
+        [⟨.atom "callers", caller, .nil⟩] 1 2 true)) = true := by decide +kernel
 
-/-- An expectation that does not hold ends the root with its result. -/
-theorem false_expectation_fails :
-    Concurrent.check (rootEnds (.ok (.atom "false"))) 64
+/-- A check that does not hold at the end keeps every run from settling. -/
+theorem false_check_fails :
+    Concurrent.check (fun last => !settled 1 1 (counterStates 1 fun _ => false) last) 64
       (.start {} (Lynx.Servers.root deep [⟨.atom "counter", .atom "counter", counter, .integer 0⟩]
-        [⟨.atom "callers", caller, .nil⟩] 1 1 (some fun _ => pure (.atom "false")))) = true := by
+        [⟨.atom "callers", caller, .nil⟩] 1 1 true)) = true := by
   decide +kernel
 
 /-- A client that crashes kills the root through its link. -/
@@ -115,7 +127,7 @@ theorem blocked_client_is_left :
 /-- A server whose `init/1` never returns leaves the root starting it, so the
 run does not settle. -/
 theorem blocked_init_does_not_settle :
-    Concurrent.check (fun last => !settled 1 1 last) 64
+    Concurrent.check (fun last => !settled 1 1 anything last) 64
       (.start {} (root
         { «init/1» := some fun _ =>
             Result.receive .infinity (fun _ _ => (none : Option Unit)) fun _ => pure (ok .nil) }
@@ -139,22 +151,23 @@ theorem ignored_server_fails :
 /-- Servers start in order and roles are spawned in order, so pids follow the
 configuration. -/
 theorem roots_start_in_order :
-    Concurrent.check (settled 2 2) 128
+    Concurrent.check (settled 2 2 (expected [.atom "first", .atom "second"] [.atom "a", .atom "b"] 1 true
+        [fun states => .ok (.atom (if same states (.map [
+          (.atom "servers", .map [(.atom "first", pairs [([1], .integer 0)]),
+            (.atom "second", pairs [([2], .integer 0)])]),
+          (.atom "clients", .map [(.atom "a", pairs [([3], .nil)]), (.atom "b", pairs [([4], .nil)])])])
+          then "true" else "false"))])) 128
       (.start {} (Lynx.Servers.root deep
         [⟨.atom "first", .atom "counter", counter, .integer 0⟩,
          ⟨.atom "second", .atom "counter", counter, .integer 0⟩]
         [⟨.atom "a", { «init/2» := some fun _ _ => pure .nil }, .nil⟩,
-         ⟨.atom "b", { «init/2» := some fun _ _ => pure .nil }, .nil⟩] 0 1 <| some fun config =>
-          pure (if Term.equalExact (Term.fuel config config) config
-              (.map [(.atom "servers", .map [(.atom "first", .pid [1]), (.atom "second", .pid [2])]),
-                (.atom "clients", .map [(.atom "a", pids [[3]]), (.atom "b", pids [[4]])])])
-            then .atom "true" else .atom "false"))) = true := by
+         ⟨.atom "b", { «init/2» := some fun _ _ => pure .nil }, .nil⟩] 0 1 true)) = true := by
   decide +kernel
 
 /-- A client that stops with `normal` before its moves are used settles as one
 that used them; any other reason kills the root. -/
 theorem stop_normal_settles :
-    Concurrent.check (settled 1 1) 64
+    Concurrent.check (settled 1 1 anything) 64
       (.start {} (root counter
         { «init/2» := some fun _ _ => pure .nil
           «step/1» := some fun state => pure (.tuple #[.atom "stop", .atom "normal", state]) }
@@ -172,7 +185,7 @@ theorem stop_reason_fails :
 /-- A server that stops normally does not kill the root, but every server
 must run until the end, so the run does not settle. -/
 theorem server_stopping_normally_fails :
-    Concurrent.check (fun last => !settled 1 1 last) 64
+    Concurrent.check (fun last => !settled 1 1 anything last) 64
       (.start {} (root
         { counter with
           «handle_call/3» := some fun _ _ count =>
@@ -189,7 +202,7 @@ private def bounded (limit : Int) : GenServer.Callbacks :=
 
 /-- Two callers bump the count to 2, which stays below 3, so the run settles. -/
 theorem invariant_holds_settles :
-    Concurrent.check (settled 1 2) 128 (.start {} (root (bounded 3) caller 1 2)) = true := by
+    Concurrent.check (settled 1 2 anything) 128 (.start {} (root (bounded 3) caller 1 2)) = true := by
   decide +kernel
 
 /-- The second bump returns a count of 2, so the counter exits with
@@ -202,7 +215,7 @@ theorem invariant_violation_fails :
 /-- The state `init/1` returns is checked too, before the server is started,
 so the run does not settle. -/
 theorem invariant_checks_init :
-    Concurrent.check (fun last => !settled 1 1 last) 64
+    Concurrent.check (fun last => !settled 1 1 anything last) 64
       (.start {} (root (bounded 0) caller 1 1)) = true := by
   decide +kernel
 
@@ -238,7 +251,7 @@ theorem invariant_violation_skips_terminate :
 kill the root, and the casting client ends normally, but the run does not
 settle without the server. -/
 theorem unlinked_server_crash_fails :
-    Concurrent.check (fun last => !settled 1 1 last) 64
+    Concurrent.check (fun last => !settled 1 1 anything last) 64
       (.start {} (root
         { counter with «handle_cast/2» := some fun _ _ => do
             let _ ← «unlink/1» deep (.pid [])
@@ -272,50 +285,55 @@ private def compareCounts (compare : Int → Int → Bool) : Term → Result
 
 private def publishing (compare : Int → Int → Bool) (moves instances : Nat) : Result :=
   Lynx.Servers.root deep [⟨.atom "counter", .atom "counter", counter, .integer 0⟩]
-    [⟨.atom "callers", counting, .nil⟩] moves instances none
+    [⟨.atom "callers", counting, .nil⟩] moves instances false
     (some (compareCounts compare))
 
 /-- The counter replies after it publishes its count, so it never counts fewer
 bumps than the clients published, and every run settles. -/
 theorem always_holds_settles :
-    Concurrent.check (settled 1 2) 1024 (.start {} (publishing (· ≥ ·) 1 2)) = true := by
+    Concurrent.check (settled 1 2 anything) 1024 (.start {} (publishing (· ≥ ·) 1 2)) = true := by
   decide +kernel
 
 /-- The counter publishes its count before the client that bumped it does, so
 they differ in between, and the counter exits with `{lynx_always, false}` in
 the runs where both clients published first. -/
 theorem always_violation_fails :
-    Concurrent.check (settled 1 2) 1024 (.start {} (publishing (· == ·) 1 2)) = false := by
+    Concurrent.check (settled 1 2 anything) 1024 (.start {} (publishing (· == ·) 1 2)) = false := by
   decide +kernel
 
-/-- The property is only evaluated when a server publishes once every client
-published: without moves, the counter publishes only when it starts, so even a
-property that never holds is never evaluated. -/
+/-- A counter and its counting clients, under a property that never holds. -/
+private def never (moves : Nat) : Result :=
+  Lynx.Servers.root deep [⟨.atom "counter", .atom "counter", counter, .integer 0⟩]
+    [⟨.atom "callers", counting, .nil⟩] moves 1 false (some fun _ => pure (.atom "false"))
+
+/-- The servers only evaluate the property when they publish once every client
+published: without moves, the counter publishes only when it starts, so it
+never evaluates even a property that never holds. The law's checks at the end
+evaluate it too, so no run settles. -/
 theorem always_waits_for_every_state :
-    Concurrent.check (settled 1 1) 256
-      (.start {} (Lynx.Servers.root deep [⟨.atom "counter", .atom "counter", counter, .integer 0⟩]
-        [⟨.atom "callers", counting, .nil⟩] 0 1 none
-        (some fun _ => pure (.atom "false")))) = true := by
-  decide +kernel
+    Concurrent.check (settled 1 1 anything) 256 (.start {} (never 0)) = true ∧
+    Concurrent.check (fun last => !settled 1 1 (counterStates 1 fun _ => false) last) 256
+      (.start {} (never 0)) = true := by
+  constructor <;> decide +kernel
 
 /-- A server checks its invariant before the `always` property. -/
 theorem invariant_before_always :
     Concurrent.check (rootEnds (.error (.exit (.tuple #[.atom "lynx_invariant", .atom "false"])))) 1024
       (.start {} (Lynx.Servers.root deep [⟨.atom "counter", .atom "counter", bounded 1, .integer 0⟩]
-        [⟨.atom "callers", counting, .nil⟩] 1 1 none
+        [⟨.atom "callers", counting, .nil⟩] 1 1 false
         (some fun _ => pure (.atom "false")))) = true := by
   decide +kernel
 
 /-- Settled runs prove the law over every run. -/
-example : Lynx.Servers.concurrent 1 2 (root counter caller 1 2) :=
+example : Lynx.Servers.concurrent 1 2 anything (root counter caller 1 2) :=
   Lynx.Servers.concurrent_of_check _ 1 2 128 (by lynx_counterexample; lynx_kernel)
 
 /-- And some run settles: here, always taking the first step. -/
-example : Lynx.Servers.reachable 1 1 (root counter caller 1 1) :=
+example : Lynx.Servers.reachable 1 1 anything (root counter caller 1 1) :=
   Lynx.Servers.reachable_of_schedule _ 1 1 (fun _ _ => 0) (schedule := List.replicate 23 0) (by decide +kernel)
 
 /-- Checking runs for one elapsed time in compiled code proves the law too. -/
-example : Lynx.Servers.concurrent 1 2 (root counter caller 1 2) :=
+example : Lynx.Servers.concurrent 1 2 anything (root counter caller 1 2) :=
   Lynx.Servers.concurrent_of_check _ 1 2 128 (by lynx_native)
 
 end LynxTest.Servers

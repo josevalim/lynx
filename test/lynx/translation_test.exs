@@ -332,7 +332,7 @@ defmodule Lynx.TranslationTest do
         cerl("""
         -module(laws).
         -export([ensures/2]).
-        ensures(_, Config) -> is_map(Config).
+        ensures(_, States) -> is_map(States).
         """)
 
       translation =
@@ -405,12 +405,16 @@ defmodule Lynx.TranslationTest do
     end
 
     test "reach outcomes of their runs", %{translation: translation, law: law} do
-      law = law |> Map.delete(:ensures) |> Map.put(:reaches, :ensures)
+      law =
+        law |> Map.delete(:ensures) |> Map.put(:reaches, :ensures) |> Map.put(:publishes, true)
+
       files = translation |> Translation.verify(:laws, [law]) |> Translation.assemble()
 
       assert [
-               %{"reaches" => %{"name" => "ensures", "purity" => "pure"}, "server" => %{}} =
-                 theorem
+               %{
+                 "reaches" => %{"name" => "ensures", "purity" => "pure"},
+                 "server" => %{"publishes" => true}
+               } = theorem
              ] =
                for(
                  %{"contents" => contents} <- files,
@@ -433,7 +437,7 @@ defmodule Lynx.TranslationTest do
         cerl("""
         -module(laws).
         -export([ensures/2]).
-        ensures(_, Config) -> is_map(Config).
+        ensures(_, States) -> is_map(States).
         """)
 
       law = %{law | config: %{servers: %{counter: {:server, Lynx.var(:n)}}, clients: %{}}}
@@ -461,7 +465,7 @@ defmodule Lynx.TranslationTest do
         cerl("""
         -module(laws).
         -export([ensures/2]).
-        ensures(_, \#{servers := \#{counter := Pid}}) -> Pid ! hello, true.
+        ensures(_, \#{servers := \#{counter := [{Pid, _}]}}) -> Pid ! hello, true.
         """)
 
       law = %{law | config: %{servers: %{counter: {:server, Lynx.var(:n)}}, clients: %{}}}
@@ -670,14 +674,16 @@ defmodule Lynx.TranslationTest do
       end
     end
 
-    test "reject a variable named config", %{translation: translation, law: law} do
-      law = %{law | name: {:law, [Lynx.var(:config)]}}
+    test "reject variables named state or states", %{translation: translation, law: law} do
+      for var <- [:state, :states] do
+        law = %{law | name: {:law, [Lynx.var(var)]}}
 
-      assert_raise ArgumentError,
-                   "law law runs servers, so no variable may be named config",
-                   fn ->
-                     Translation.verify(translation, :laws, [law])
-                   end
+        assert_raise ArgumentError,
+                     "law law runs servers, so no variable may be named #{var}",
+                     fn ->
+                       Translation.verify(translation, :laws, [law])
+                     end
+      end
     end
 
     test "reject servers and clients in the law's module", %{translation: translation, law: law} do
@@ -711,7 +717,9 @@ defmodule Lynx.TranslationTest do
             {Map.delete(law, :bound),
              "law law :bound must be [moves: k, instances: n] with non-negative integers, got: nil"},
             {Map.put(law, :trust, :compiler),
-             "law law :trust must be :kernel or :native, got: :compiler"}
+             "law law :trust must be :kernel or :native, got: :compiler"},
+            {Map.put(law, :publishes, :yes),
+             "law law :publishes must be a boolean with :config, got: :yes"}
           ] do
         assert_raise ArgumentError, message, fn ->
           Translation.verify(translation, :laws, [law])
