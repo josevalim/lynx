@@ -413,13 +413,17 @@ private theorem Config.Talking.step {talk : PID → PID → Prop} (single : Sing
       · rename_i notExhausted
         have facts : transition.state.Calm ∧ transition.state.Within elapsed ∧
             ∀ entry ∈ transition.tasks, entry.2.wait = none ∧ entry.2.computation.Talks talk entry.1 := by
-          rcases possible with possible | possible
+          rcases possible with (possible | possible) | possible
           · obtain ⟨calm, newTasks⟩ := Task.own_talks single quiet alive waits talksTask possible
             exact ⟨calm (by simpa using notExhausted), within.own possible, fun entry mem => (newTasks entry mem).2⟩
           · obtain ⟨-, calm, newTasks⟩ := Task.handle_talks quiet waits possible
             refine ⟨calm, within.handleStep possible, ?_⟩
             rw [newTasks]
             simpa using ⟨waits, talksTask⟩
+          · -- Processes that only talk make no request, so they do not choose.
+            obtain ⟨_, _, _, choosing, -⟩ := Task.mem_choices possible
+            rw [waits] at choosing
+            cases choosing
         obtain ⟨calm, within', newTasks⟩ := facts
         refine ⟨calm.normalize within'.1, fun entry mem' => ?_⟩
         simp only [Kernel.append_eq, List.mem_append] at mem'
@@ -509,6 +513,11 @@ private theorem Config.unforced {talk : PID → PID → Prop} {elapsed : PID →
         rw [processOf] at queue
         obtain ⟨⟨message, signal⟩, notClock⟩ := (quiet.2 _ _ found).2.2.2.2.2.2 entry (by rw [queue]; simp)
         simp [Task.forcedHead, signal, notClock] at flag
+  | choose processId index =>
+    obtain ⟨task, _, _, _, lookup, choosing, -⟩ := Config.stepOf_choose step
+    obtain ⟨waits, -⟩ := talks _ (mem_of_lookup lookup)
+    rw [waits] at choosing
+    cases choosing
   | phase processId =>
     simp only [Config.stepOf, Option.map_eq_some_iff] at step
     obtain ⟨_, phase, -⟩ := step

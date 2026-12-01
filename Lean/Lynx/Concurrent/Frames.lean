@@ -924,6 +924,7 @@ private def State.requestEffect (state : State) (processId : PID) : Request → 
       | none => {}
   | .publish published _ => .publish processId published
   | .record recorded => .modify processId fun process => { process with recorded := some recorded }
+  | .choose _ => {}
 
 private theorem Realizes.request (state : State) (processId : PID) (next : Term → Result β) (query : Request) :
     Realizes (state.requestEffect processId query) state ((state.request processId next query).state state) := by
@@ -1017,6 +1018,9 @@ private theorem Realizes.request (state : State) (processId : PID) (next : Term 
   | record recorded =>
     simp only [State.requestEffect, State.request, Answer.state]
     exact Realizes.modify _ _ _
+  | choose domain =>
+    simp only [State.requestEffect, State.request, Answer.state]
+    exact Realizes.refl _
 
 /-- A persistent term request changes neither records nor timers. -/
 private theorem State.requestEffect_recordless (state : State) (processId : PID) {query : Request}
@@ -3275,7 +3279,8 @@ private theorem OwnView.identical_refl (view : OwnView) : view.identical view = 
   | answer shape =>
     cases shape with
     | reply value => simp [OwnView.identical, Answer.Shape.identical, Term.identical_refl]
-    | wait waiting => cases waiting <;> simp [OwnView.identical, Answer.Shape.identical, Wait.identical, Term.identical_refl]
+    | wait waiting => cases waiting <;> simp [OwnView.identical, Answer.Shape.identical, Wait.identical, Term.identical_refl,
+        Term.identicalList_refl _ fun term _ => Term.identical_refl term]
     | «continue» | suspended => rfl
   | _ => simp [OwnView.identical]
 
@@ -5698,6 +5703,7 @@ private theorem Config.stepOf_effect {state : State} {tasks : List (PID × Task 
     ∃ raw tasks' finished', Realizes ((Config.running state tasks finished false).effectOf key) state raw ∧
       raw.Within elapsed ∧ next = .running raw.normalize tasks' finished' false := by
   cases key with
+  | choose => simp [Config.confined] at confined
   | commit =>
     simp only [Config.stepOf, Option.map_eq_some_iff, Prod.mk.injEq] at step
     obtain ⟨update, -, -, rfl⟩ := step
@@ -5812,6 +5818,7 @@ private theorem Config.headSafe {state : State} {tasks : List (PID × Task α)}
     (found : (Config.running state tasks finished false).frames key = some (frames, timers)) :
     HeadSafe frames state := by
   cases key with
+  | choose => simp [Config.confined] at confined
   | commit =>
     simp only [Config.frames, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.1]
     exact HeadSafe.quiet fun entry mem => by simp only [List.mem_singleton] at mem; subst mem; decide
@@ -6131,6 +6138,7 @@ private theorem Config.noNewLinks {state : State} {tasks : List (PID × Task α)
     (confined : Config.confined (.running state tasks finished false) key = true) :
     NoNewLinks state (((Config.running state tasks finished false).effectOf key).apply state) := by
   cases key with
+  | choose => simp [Config.confined] at confined
   | commit => exact NoNewLinks.recordless rfl state
   | own processId =>
     simp only [Config.effectOf]
@@ -6361,6 +6369,7 @@ private theorem Config.timersFramed {state : State} {tasks : List (PID × Task �
     (found : (Config.running state tasks finished false).frames key = some (frames, timed)) :
     TimersFramed ((Config.running state tasks finished false).effectOf key) frames timed := by
   cases key with
+  | choose => simp [Config.confined] at confined
   | commit =>
     simp only [Config.frames, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.2]
     exact TimersFramed.untimed rfl
@@ -6612,6 +6621,7 @@ private theorem Config.clean {state : State} {tasks : List (PID × Task α)}
     (found : (Config.running state tasks finished false).frames key = some (frames, timers)) :
     CleanOutside (((Config.running state tasks finished false).effectOf key).apply state) (WholeOf frames) := by
   cases key with
+  | choose => simp [Config.confined] at confined
   | commit => exact CleanOutside.recordless rfl sorted normalized
   | own processId =>
     simp only [Config.frames, Option.bind_eq_some_iff] at found
@@ -6675,6 +6685,7 @@ private theorem Config.inFrames {state : State} {tasks : List (PID × Task α)}
     (found : (Config.running state tasks finished false).frames key = some (frames, timers)) :
     ((Config.running state tasks finished false).effectOf key).InFrames frames state := by
   cases key with
+  | choose => simp [Config.confined] at confined
   | commit => exact Effect.InFrames.recordless rfl
   | own processId =>
     simp only [Config.frames, Option.bind_eq_some_iff] at found
@@ -7089,6 +7100,7 @@ private theorem Config.noRevive {state : State} {tasks : List (PID × Task α)}
     (confined : Config.confined (.running state tasks finished false) key = true) :
     ((Config.running state tasks finished false).effectOf key).NoRevive := by
   cases key with
+  | choose => simp [Config.confined] at confined
   | commit => exact (Effect.KeepsAlive.recordless rfl).noRevive
   | own processId =>
     simp only [Config.effectOf]
@@ -7310,6 +7322,7 @@ private theorem Config.unshared {state : State} {tasks : List (PID × Task α)}
       task.persistent = false) :
     ((Config.running state tasks finished false).effectOf key).Unshared := by
   cases key with
+  | choose => simp [Config.confined] at confined
   | commit => exact absurd rfl notCommit
   | own processId =>
     simp only [Config.effectOf]
@@ -7505,6 +7518,7 @@ private theorem Config.unpublished {state : State} {tasks : List (PID × Task α
       task.publishes = false) :
     ((Config.running state tasks finished false).effectOf key).Unpublished := by
   cases key with
+  | choose => simp [Config.confined] at confined
   | commit => exact Effect.Unpublished.reshare _
   | own processId =>
     simp only [Config.effectOf]
@@ -7775,6 +7789,7 @@ private theorem Config.lookup_after {state : State} {tasks : List (PID × Task �
     ∃ state' tasks' finished', next = .running state' tasks' finished' false ∧
       Kernel.lookup processId tasks' = some task := by
   cases key with
+  | choose => simp [Config.confined] at confined
   | commit =>
     simp only [Config.stepOf, Option.map_eq_some_iff, Prod.mk.injEq] at step
     obtain ⟨_, -, -, rfl⟩ := step
@@ -7942,6 +7957,7 @@ private theorem Config.keeps_after {elapsed : PID → Nat → Nat} {state state'
       raw'.Within elapsed ∧
       (Config.running state tasks finished false).sameView (.running state' tasks' finished' false) key = true := by
   cases key with
+  | choose => simp [Config.confined] at confined
   | commit =>
     simp only [Config.frames, Option.some.injEq, Prod.mk.injEq] at found
     have table := shared.1 (by rw [← found.1]; exact readsOf_head _ _ _ _ _ (by decide))
@@ -8233,6 +8249,7 @@ private theorem Config.step_after {elapsed : PID → Nat → Nat} {state : State
     rw [untimed] at found
     exact Config.timers_after confined found realizes
   cases other with
+  | choose => simp [Config.confined] at confined'
   | own processId =>
     obtain ⟨task, transition, lookup, head, -⟩ := Config.stepOf_own step'
     have notOwn : key ≠ .own processId := fun same => by subst same; simp [Key.owner, Key.isOwn] at owners
@@ -8318,6 +8335,15 @@ private theorem Config.step_after {elapsed : PID → Nat → Nat} {state : State
     exact ⟨event₃, raw₃, tasks₁, finished₁, step₃, realizes₃, within₃, view⟩
   | link => simp [Config.confined] at confined'
 
+/-- Choices are never confined. -/
+private theorem Config.chooser_of_confined {config : Config α} {key : Key} (confined : config.confined key = true) :
+    key.chooser = none := by
+  cases key with
+  | choose =>
+    match config with
+    | .start .. | .running _ _ _ true | .running _ _ _ false => simp [Config.confined] at confined
+  | _ => rfl
+
 /-- Two steps whose frames decide that they commute, at a reachable
 configuration, reach the same configuration in either order. -/
 private theorem Config.commutes_of_apart {elapsed : PID → Nat → Nat} {state : State} {tasks : List (PID × Task α)}
@@ -8360,7 +8386,8 @@ private theorem Config.commutes_of_apart {elapsed : PID → Nat → Nat} {state 
     Config.step_after within normalized owners' fresh' confined' confined found' found notBoth'
       (framesApart_symm apartFrames) step' realizes' rawWithin' step
   obtain ⟨tasks', finished', state₁, state₂, equal, equal'⟩ :=
-    Config.processes_of_fallback within once owners fresh fresh' distinct step step' step₃ step₄ view view'
+    Config.processes_of_fallback within once owners (Config.chooser_of_confined confined)
+      (Config.chooser_of_confined confined') fresh fresh' distinct step step' step₃ step₄ view view'
   simp only [Config.running.injEq] at equal equal'
   obtain ⟨-, rfl, rfl, -⟩ := equal
   obtain ⟨-, rfl, rfl, -⟩ := equal'
@@ -8441,7 +8468,7 @@ private theorem Config.commutes_of_commutesAfter {elapsed : PID → Nat → Nat}
     (step' : (Config.running state tasks finished false).stepOf other = some (event', next')) :
     ∃ event₃ event₄ last, next.stepOf other = some (event₃, last) ∧ next'.stepOf key = some (event₄, last) := by
   simp only [Config.commutesAfter, Bool.and_eq_true, Bool.or_eq_true] at commutes
-  obtain ⟨⟨⟨⟨owners, fresh⟩, fresh'⟩, distinct⟩, apart | evaluated⟩ := commutes
+  obtain ⟨⟨⟨⟨⟨⟨owners, alone⟩, alone'⟩, fresh⟩, fresh'⟩, distinct⟩, apart | evaluated⟩ := commutes
   · exact Config.commutes_of_apart within normalized once owners fresh fresh' distinct apart step step'
   · cases after : next.stepOf other with
     | none => simp [after] at evaluated
@@ -8453,8 +8480,8 @@ private theorem Config.commutes_of_commutesAfter {elapsed : PID → Nat → Nat}
     obtain ⟨event₄, last'⟩ := fourth
     simp only [after, after', Bool.and_eq_true] at evaluated
     obtain ⟨⟨view, view'⟩, same⟩ := evaluated
-    have equal := Config.commutes_of_fallback within once owners fresh fresh' distinct step step' after after'
-      view view' same
+    have equal := Config.commutes_of_fallback within once owners (Option.isNone_iff_eq_none.mp alone)
+      (Option.isNone_iff_eq_none.mp alone') fresh fresh' distinct step step' after after' view view' same
     subst equal
     exact ⟨_, _, _, rfl, rfl⟩
 
@@ -8489,9 +8516,10 @@ theorem Config.TimerCanceled.step {config next : Config α} {event : Event} (tim
       obtain ⟨-, rfl⟩ := same
       have : transition.state.timerCanceled = true := by
         simp only [Task.transitions, Kernel.append_eq, List.mem_append] at possible
-        rcases possible with possible | possible
+        rcases possible with (possible | possible) | possible
         · exact (Realizes.own possible).keepsTimerCanceled timerCanceled
         · exact (Realizes.handleStep possible).keepsTimerCanceled timerCanceled
+        · rw [Task.choices_state possible]; exact timerCanceled
       unfold Transition.apply
       split
       · trivial

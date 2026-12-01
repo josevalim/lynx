@@ -6,8 +6,11 @@ import all Lynx.Concurrent.Frames
 import all Lynx.Concurrent.Sleep
 
 /-! Forced steps: every run can take a forced step first, as every other step
-commutes with it or absorbs it. With the sleep sets of `Lynx.Concurrent.Sleep`,
-this proves that `checkSleep` covers every run (`checkSleep_sound`). -/
+commutes with it or absorbs it. Choices: every run reaching a terminal
+configuration takes one of the choices of a process choosing first
+(`chosen_first`), as choosing changes no state. With the sleep sets of
+`Lynx.Concurrent.Sleep`, this proves that `checkSleep` covers every run
+(`checkSleep_sound`). -/
 
 public section
 
@@ -629,6 +632,7 @@ private theorem request (changed : state.Changes processId related state') (unse
   | record recorded =>
     simp only [State.request]
     exact ⟨rfl, changed.modify differ _⟩
+  | choose => exact ⟨rfl, changed⟩
 
 
 private theorem exitSignal (changed : state.Changes processId related state') {target : PID}
@@ -885,6 +889,24 @@ private theorem Config.stepOf_own_of {state : State} {tasks : List (PID × Task 
   obtain ⟨before, after, split⟩ := splitAt_of_lookup lookup
   simp [Config.stepOf, split, head, Transition.apply, rewriteTask_of_splitAt split]
 
+/-- Choosing, by the process's task. -/
+private theorem Config.stepOf_choose_of {state : State} {tasks : List (PID × Task α)}
+    {finished : Option (Except Exception α)} {processId : PID} {index : Nat} {task : Task α} {domain : List Term}
+    {resume : Term → Result task.β} {value : Term}
+    (lookup : Kernel.lookup processId tasks = some task) (waiting : task.wait = some (.choose domain, resume))
+    (chosen : domain[index]? = some value) :
+    (Config.running state tasks finished false).stepOf (.choose processId index) =
+      some (.request processId (.choose domain) (some value), .running state.normalize
+        (rewriteTask processId (fun _ => [(processId, ⟨resume value, task.finish, none⟩)]) tasks) finished false) := by
+  obtain ⟨before, after, split⟩ := splitAt_of_lookup lookup
+  obtain ⟨computation, finish, wait⟩ := task
+  simp only at waiting resume ⊢
+  subst waiting
+  simp only [Config.stepOf, split, Option.bind_some, Task.choices, Kernel.map_eq,
+    List.getElem?_map, chosen, Option.map_some, Transition.apply, Kernel.append_eq, rewriteTask_of_splitAt split,
+    List.append_assoc]
+  rfl
+
 /-- Handling a signal, by the process's task. -/
 private theorem Config.stepOf_handle_of {state : State} {tasks : List (PID × Task α)}
     {finished : Option (Except Exception α)} {processId : PID} {task : Task α} {transition : Transition α}
@@ -1023,6 +1045,16 @@ private theorem Config.step_changed {state state' : State} {tasks : List (PID ×
       (within.handleStep (List.mem_of_head? head)) (fun _ head' => within'.handleStep (List.mem_of_head? head'))
     rw [← event']
     exact ⟨_, Config.stepOf_handle_of (tasks' differ found) head', result⟩
+  | choose other index =>
+    have differ : other ≠ processId := fun same => owner (by simp [Key.owner, same])
+    obtain ⟨task, domain, resume, value, found, waiting, chosen, rfl, rfl⟩ := Config.stepOf_choose step
+    refine ⟨_, Config.stepOf_choose_of (tasks' differ found) waiting chosen,
+      .inr ⟨state, state', _, finished, changed, within, within', ?_, rfl, ?_⟩⟩
+    · exact lookup_rewriteTask (Ne.symm differ) (fun _ entry mem => by
+        simp only [List.mem_singleton] at mem; subst mem; exact differ) tasks
+    · rw [rewriteTask_comm (Ne.symm differ) (fun _ entry mem => by
+        simp only [List.mem_singleton] at mem; subst mem; exact Ne.symm differ) (fun _ entry mem => by
+        simp only [List.mem_singleton] at mem; subst mem; exact differ)]
   | phase other =>
     by_cases same : other = processId
     · subst same; exact (quiet (target := other) (.inl rfl)).elim
@@ -2194,6 +2226,7 @@ private theorem requestSelf
   | record recorded =>
     simp only [State.request]
     exact ⟨rfl, changed.queue_modify _ (fun _ => ⟨rfl, rfl⟩) (fun _ _ => rfl)⟩
+  | choose => exact ⟨rfl, changed⟩
 
 /-- A process spawns a child, after handling its oldest signal changed its queue, mailbox and links. -/
 private theorem spawnSelf
@@ -2432,9 +2465,10 @@ end State.Changes
 /-! ### Which tagged steps are forced -/
 
 /-- Whether an event is reading or replacing the environment, recording a
-state, receiving, or resuming after a persistent term update. -/
+state, receiving, resuming after a persistent term update, or starting to choose. -/
 private def Event.local : Event → Bool
-  | .internal _ | .receive .. | .request _ .persistentAwait (some _) | .request _ (.record _) (some _) => true
+  | .internal _ | .receive .. | .request _ .persistentAwait (some _) | .request _ (.record _) (some _)
+  | .request _ (.choose _) none => true
   | _ => false
 
 private theorem Config.forced_own {state : State} {tasks : List (PID × Task α)}
@@ -2445,8 +2479,9 @@ private theorem Config.forced_own {state : State} {tasks : List (PID × Task α)
     forced = (transition.event.local &&
       (transition.state.process processId).refCounter == (state.process processId).refCounter) := by
   simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
-    List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.mk.injEq] at mem
-  rcases mem with ((((⟨⟨before, ⟨other, task'⟩, after⟩, split, own | handle⟩ | ⟨⟨other, _⟩, -, link | phase⟩) |
+    Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.mk.injEq] at mem
+  rcases mem with ((((⟨⟨before, ⟨other, task'⟩, after⟩, split, (own | choose) | handle⟩ |
+    ⟨⟨other, _⟩, -, link | phase⟩) |
     ⟨⟨other, _⟩, -, unpark⟩) | ⟨timer, firing, key, -⟩) | ⟨update, -, key, -⟩)
   · obtain ⟨transition', mem, key, -, -, rfl⟩ := own
     cases key
@@ -2456,6 +2491,7 @@ private theorem Config.forced_own {state : State} {tasks : List (PID × Task α)
     rw [head?_of_length mem (Task.own_length ..)] at head
     cases head
     cases transition.event <;> rfl
+  · obtain ⟨_, -, key, -⟩ := choose; cases key
   · obtain ⟨transition, -, key, -⟩ := handle; cases key
   · obtain ⟨target, -, found⟩ := link
     simp only [Option.map_eq_some_iff, Prod.mk.injEq] at found
@@ -2479,10 +2515,12 @@ private theorem Config.forced_handle {state : State} {tasks : List (PID × Task 
       | entry :: _ => task.forcedHead state processId entry
       | [] => false := by
   simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
-    List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.mk.injEq] at mem
-  rcases mem with ((((⟨⟨before, ⟨other, task'⟩, after⟩, split, own | handle⟩ | ⟨⟨other, _⟩, -, link | phase⟩) |
+    Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.mk.injEq] at mem
+  rcases mem with ((((⟨⟨before, ⟨other, task'⟩, after⟩, split, (own | choose) | handle⟩ |
+    ⟨⟨other, _⟩, -, link | phase⟩) |
     ⟨⟨other, _⟩, -, unpark⟩) | ⟨timer, firing, key, -⟩) | ⟨update, -, key, -⟩)
   · obtain ⟨transition, -, key, -⟩ := own; cases key
+  · obtain ⟨_, -, key, -⟩ := choose; cases key
   · obtain ⟨transition, -, key, -, -, rfl⟩ := handle
     cases key
     have found := lookup_of_splitAt (splitAt_of_mem pairwise split)
@@ -2507,10 +2545,12 @@ private theorem Config.forced_phase {state : State} {tasks : List (PID × Task �
     (mem : (Key.phase processId, event, next, forced) ∈ (Config.running state tasks finished false).taggedSteps) :
     forced = state.dropsDown processId := by
   simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
-    List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.mk.injEq] at mem
-  rcases mem with ((((⟨⟨before, ⟨other, task'⟩, after⟩, split, own | handle⟩ | ⟨⟨other, _⟩, -, link | phase⟩) |
+    Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.mk.injEq] at mem
+  rcases mem with ((((⟨⟨before, ⟨other, task'⟩, after⟩, split, (own | choose) | handle⟩ |
+    ⟨⟨other, _⟩, -, link | phase⟩) |
     ⟨⟨other, _⟩, -, unpark⟩) | ⟨timer, firing, key, -⟩) | ⟨update, -, key, -⟩)
   · obtain ⟨transition, -, key, -⟩ := own; cases key
+  · obtain ⟨_, -, key, -⟩ := choose; cases key
   · obtain ⟨transition, -, key, -⟩ := handle; cases key
   · obtain ⟨target, -, found⟩ := link
     simp only [Option.map_eq_some_iff, Prod.mk.injEq] at found
@@ -2701,6 +2741,11 @@ private theorem Config.stepOf_staged {state raw : State} {tasks tasks₁ : List 
     simp only [Config.stepOf, Option.map_eq_some_iff, Prod.mk.injEq, Config.running.injEq] at step
     obtain ⟨committed, found, -, rfl, -⟩ := step
     simp [State.normalize, State.commit, found] at staged
+  | choose other index =>
+    obtain ⟨task, domain, resume, value, -, -, -, -, after⟩ := Config.stepOf_choose step
+    simp only [Config.running.injEq] at after
+    obtain ⟨rfl, -⟩ := after
+    simpa only [State.normalize_persistent] using staged
 
 /-- A forced step of a live process, changing only its record and its task,
 against a step of another key: the other step absorbs it, or the forced step
@@ -2967,6 +3012,26 @@ private theorem Config.forced_own_other {elapsed : PID → Nat → Nat} {config 
         (transition := Transition.mk (.request processId .persistentAwait (some (.atom "ok"))) raw.normalize
           [(processId, ⟨next₀ (.atom "ok"), finish, none⟩)] none false)
         (by simp only [Task.own, reply raw.normalize free, List.head?_cons]) rfl rfl
+      simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none] at tagged
+      rw [show raw.normalize.normalize =
+          (raw.normalize.set processId (id (normRecord raw.gone processId process₁))).normalize
+        by rw [id, State.set_self (Sorted.normalize within.1) record]] at tagged
+      exact .inl ⟨_, tagged, by rw [id, normRecord_live live₁]; exact live₁,
+        normRecord_normRecord (fun _ gone => gone) _ _⟩
+    case choose domain =>
+      -- Starting to choose changes only the process's task, which no other step reads.
+      simp only [Task.own, State.request, List.head?_cons, Option.some.injEq] at head; subst head
+      simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
+      rw [show state.normalize = (state.set processId (id process)).normalize by rw [id, State.set_self sorted found]]
+      refine Config.forced_other (key := .own processId) reachable lookup found live ⟨rfl, rfl, rfl, rfl⟩
+        (hidden_keeps process) (renormalize_of_clean (change := id) clean) owner
+        (by simp_all [Task.unparks, Request.observesParked]) step' ?_
+      intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ keeps₁ live₁ _
+      obtain ⟨record, -, -, -⟩ := later within found₁ live₁ keeps₁
+      have tagged := Config.tagged_own_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1 lookup₁
+        (transition := Transition.mk (.request processId (.choose domain) none) raw.normalize
+          [(processId, ⟨.request (.choose domain) next₀, finish, some (.choose domain, next₀)⟩)] none false)
+        (by simp only [Task.own, State.request, List.head?_cons]) rfl rfl
       simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none] at tagged
       rw [show raw.normalize.normalize =
           (raw.normalize.set processId (id (normRecord raw.gone processId process₁))).normalize
@@ -3328,8 +3393,7 @@ private theorem Task.own_of_blocked {state : State} {processId : PID} {task : Ta
   rcases task with ⟨computation, finish, _ | wait⟩
   · cases computation with
     | receive timeout select next =>
-      cases timeout <;> simp only [Task.blocked, Option.isSome_none, Bool.false_or, Option.isNone_iff_eq_none,
-        reduceCtorEq] at blocked
+      cases timeout <;> simp only [Task.blocked, Option.isNone_iff_eq_none, reduceCtorEq] at blocked
       simp [Task.own, blocked]
     | _ => simp [Task.blocked] at blocked
   · rfl
@@ -3584,12 +3648,19 @@ private theorem rewriteTask_again {processId : PID} (first : Task α) (entries :
       · subst same; simp [rewriteTask]
       · simp [rewriteTask, same, rewriteTask_again first entries rest]
 
-/-- A process's forced own step, a change of its own fields, against handling
+/-- Handling a signal resumes nothing that waits for a value to choose, as nothing that does not wait. -/
+private theorem State.handle_choosing (state : State) (processId : PID) (domain : List Term) (entry : Entry) :
+    state.handle processId (some (.choose domain)) entry = state.handle processId none entry := by
+  obtain ⟨source, signal⟩ := entry
+  cases signal <;> rfl
+
+/-- A process's forced own step, a change of its own fields, possibly starting
+to wait for a value to choose (`wait'`), against handling
 its oldest signal: handling absorbs it when it ends the process, and the forced
 step closes the square otherwise. -/
 private theorem Config.own_handle_square {elapsed : PID → Nat → Nat} {state : State} {tasks : List (PID × Task α)}
     {finished : Option (Except Exception α)} {processId : PID} {process : ProcessState} {task : Task α}
-    {computation : Result task.β} {pdict : List (Term × Term) × Option Term → List (Term × Term) × Option Term} {mailbox : List Term → List Term}
+    {computation : Result task.β} {wait' : Option (Wait × (Term → Result task.β))} {pdict : List (Term × Term) × Option Term → List (Term × Term) × Option Term} {mailbox : List Term → List Term}
     {ok : List Term → Prop} {event' : Event} {middle : Config α}
     (reachable : (Config.running state tasks finished false).Reachable elapsed)
     (lookup : Kernel.lookup processId tasks = some task) (waiting : task.wait = none)
@@ -3605,19 +3676,20 @@ private theorem Config.own_handle_square {elapsed : PID → Nat → Nat} {state 
         state.persistent.staged = some update) →
       ∃ event'', (Key.own processId, event'', .running (raw.normalize.set processId
           (ownChange pdict id mailbox (normRecord raw.gone processId process₁))).normalize
-          (rewriteTask processId (fun _ => [(processId, ⟨computation, task.finish, none⟩)]) tasks₁) finished₁ false, true) ∈
-          (Config.running raw.normalize tasks₁ finished₁ false).taggedSteps) :
+          (rewriteTask processId (fun _ => [(processId, ⟨computation, task.finish, wait'⟩)]) tasks₁) finished₁ false, true) ∈
+          (Config.running raw.normalize tasks₁ finished₁ false).taggedSteps)
+    (resumesNothing : wait' = none ∨ ∃ domain next, wait' = some (.choose domain, next) := by exact .inl rfl) :
     (∃ absorbed, (Config.running (state.set processId (ownChange pdict id mailbox process))
-        (rewriteTask processId (fun _ => [(processId, ⟨computation, task.finish, none⟩)]) tasks) finished false).stepOf
+        (rewriteTask processId (fun _ => [(processId, ⟨computation, task.finish, wait'⟩)]) tasks) finished false).stepOf
         (.handle processId) = some (absorbed, middle)) ∨
       ∃ key'' event'' last other, (key'', event'', last, true) ∈ middle.taggedSteps ∧
         (Config.running (state.set processId (ownChange pdict id mailbox process))
-          (rewriteTask processId (fun _ => [(processId, ⟨computation, task.finish, none⟩)]) tasks) finished false).stepOf
+          (rewriteTask processId (fun _ => [(processId, ⟨computation, task.finish, wait'⟩)]) tasks) finished false).stepOf
           (.handle processId) = some (other, last) := by
   have sorted := reachable.1.1.1
   have within := reachable.1.1
   let change := ownChange pdict id mailbox
-  let task' : Task α := ⟨computation, task.finish, none⟩
+  let task' : Task α := ⟨computation, task.finish, wait'⟩
   have changed : state.Changed processId (Same (OwnOk ok (process.pdict, process.recorded) process.refCounter) change)
       (state.set processId (change process)) :=
     ⟨fun other differ => by rw [State.record_set, ite_eq_right differ],
@@ -3676,7 +3748,8 @@ private theorem Config.own_handle_square {elapsed : PID → Nat → Nat} {state 
     subst head
     have headN : (task'.handle (state.set processId (change process)) processId).head? =
         some (Task.ended task'.finish (.handle processId entry) handled' processId reason (.error (.exit reason))) := by
-      simp [Task.handle, processOf', queue', hT', task']
+      rcases resumesNothing with rfl | ⟨domain, next, rfl⟩ <;>
+        simp [Task.handle, processOf', queue', State.handle_choosing, hT', task']
     left
     refine ⟨Event.handle processId entry, ?_⟩
     rw [handleN _ headN]
@@ -3688,7 +3761,8 @@ private theorem Config.own_handle_square {elapsed : PID → Nat → Nat} {state 
     subst head
     have headN : (task'.handle (state.set processId (change process)) processId).head? =
         some { event := .handle processId entry, state := handled', tasks := [(processId, task')] } := by
-      simp [Task.handle, processOf', queue', hT', task']
+      rcases resumesNothing with rfl | ⟨domain, next, rfl⟩ <;>
+        simp [Task.handle, processOf', queue', State.handle_choosing, hT', task']
     right
     simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none, rewriteTask_same lookup] at step' ⊢
     have reachableMiddle := reachable.step (Config.step_of_stepOf step')
@@ -3963,6 +4037,26 @@ private theorem Config.forced_own_handle {elapsed : PID → Nat → Nat} {config
         by rw [show ownChange id id id (normRecord raw.gone processId process₁) =
             normRecord raw.gone processId process₁ from rfl, State.set_self (Sorted.normalize within.1) record]] at tagged
       exact ⟨_, tagged⟩
+    case choose domain =>
+      simp only [Task.own, State.request, List.head?_cons, Option.some.injEq] at head; subst head
+      simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
+      rw [show state.normalize = state.set processId (ownChange id id id process) by
+        rw [normalized]; exact (State.set_self sorted found).symm]
+      refine Config.own_handle_square (computation := .request (.choose domain) next₀)
+        (wait' := some (.choose domain, next₀)) (pdict := id) (mailbox := id)
+        reachable lookup rfl found ownChange_true trivial step' ?_ (.inr ⟨_, _, rfl⟩)
+      intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ ok₁ live₁ _
+      obtain ⟨record, -, -, -⟩ := later within found₁ live₁ ok₁
+      have tagged := Config.tagged_own_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1 lookup₁
+        (transition := Transition.mk (.request processId (.choose domain) none) raw.normalize
+          [(processId, ⟨.request (.choose domain) next₀, finish, some (.choose domain, next₀)⟩)] none false)
+        (by simp only [Task.own, State.request, List.head?_cons]) rfl rfl
+      simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none] at tagged
+      rw [show raw.normalize.normalize = (raw.normalize.set processId
+          (ownChange id id id (normRecord raw.gone processId process₁))).normalize
+        by rw [show ownChange id id id (normRecord raw.gone processId process₁) =
+            normRecord raw.gone processId process₁ from rfl, State.set_self (Sorted.normalize within.1) record]] at tagged
+      exact ⟨_, tagged⟩
     all_goals
       simp only [Task.own] at head
       split at head <;> simp only [List.head?_cons, List.head?_nil, Option.some.injEq, reduceCtorEq] at head <;>
@@ -4174,6 +4268,7 @@ private theorem request (distinct : state.Distinct) (processId : PID) {β : Type
     exact State.request_persistent_of (fun _ => distinct) (fun _ => distinct.unpark processId) (by rfl)
   | publish => exact distinct
   | record => exact distinct.modify fun _ _ nodup => nodup
+  | choose => exact distinct
   | monitor target alias =>
     simp only [State.request]
     generalize state.allocate processId = pair at allocated ⊢
@@ -4605,6 +4700,7 @@ private theorem request (unborn : state.Unborn) (processId : PID) {β : Type} (n
     exact State.request_persistent_of (fun _ => unborn) (fun _ => unborn.unpark processId) (by rfl)
   | publish => exact unborn
   | record => exact keep unborn fun _ => ⟨rfl, rfl⟩
+  | choose => exact unborn
   | monitor target alias =>
     simp only [State.request]
     generalize state.allocate processId = pair at allocated ⊢
@@ -4692,9 +4788,10 @@ private theorem Config.Distinct.step {elapsed : PID → Nat → Nat} {config nex
       obtain ⟨-, rfl⟩ := same
       simp only [Task.transitions, Kernel.append_eq, List.mem_append] at possible
       have kept : transition.state.Distinct ∧ transition.state.Within elapsed := by
-        rcases possible with possible | possible
+        rcases possible with (possible | possible) | possible
         · exact ⟨Task.own_distinct distinct possible, within.own possible⟩
         · exact ⟨Task.handle_distinct distinct possible, within.handleStep possible⟩
+        · rw [Task.choices_state possible]; exact ⟨distinct, within⟩
       unfold Transition.apply
       split
       · intro processId process found
@@ -5007,9 +5104,10 @@ private theorem Config.Unborn.step {elapsed : PID → Nat → Nat} {config next 
         reachable.2.2.1 (processId, task) (by rw [eq_of_mem_splits split]; simp)
       simp only [Task.transitions, Kernel.append_eq, List.mem_append] at possible
       have kept : transition.state.Unborn ∧ transition.state.Within elapsed := by
-        rcases possible with possible | possible
+        rcases possible with (possible | possible) | possible
         · exact ⟨Task.own_unborn unborn alive possible, within.own possible⟩
         · exact ⟨Task.handle_unborn unborn possible, within.handleStep possible⟩
+        · rw [Task.choices_state possible]; exact ⟨unborn, within⟩
       unfold Transition.apply
       split
       · intro parent process found
@@ -5244,6 +5342,7 @@ private theorem request (covers : state.Covers watcher reference count) (shape :
     exact State.request_persistent_of (fun _ => covers) (fun _ => covers.unpark processId) (by rfl)
   | publish => exact covers
   | record => exact covers.modify fun _ live => ⟨live, fun covered => covered⟩
+  | choose => exact covers
   | monitor target alias =>
     simp only [State.request]
     split
@@ -5528,6 +5627,11 @@ private theorem Config.covers_step {elapsed : PID → Nat → Nat} {state : Stat
     simp only [Config.stepOf, Option.map_eq_some_iff, Prod.mk.injEq, Config.running.injEq] at step
     obtain ⟨update, -, -, rfl, -⟩ := step
     exact covers.commit.normalize within.commit.1
+  | choose processId index =>
+    obtain ⟨task, domain, resume, value, -, -, -, -, after⟩ := Config.stepOf_choose step
+    simp only [Config.running.injEq] at after
+    rw [after.1]
+    exact covers.normalize within.1
 
 private theorem QueueChange.hidden {queue : List Entry → List Entry} {mailbox : List Term → List Term}
     {links : List (PID × Option Nat) → List (PID × Option Nat)} {entry : Entry} (change : QueueChange queue mailbox links)
@@ -6052,9 +6156,112 @@ private theorem Config.forced_handle_own {elapsed : PID → Nat → Nat} {config
       rw [← ackChange_eq, ← ackChange_eq]
       exact normRecord_ack_kept live₁ heads₁
   | reply value =>
-    simp [Task.forcedHead, notInert, running] at flagged
+    simp [Task.forcedHead, notInert, Task.waits, running] at flagged
   | flush =>
-    simp [Task.forcedHead, notInert, running] at flagged
+    simp [Task.forcedHead, notInert, Task.waits, running] at flagged
+  | _ => simp [Task.forcedHead, notInert, notBlocked] at flagged
+
+/-- A process choosing takes no step of its own. -/
+private theorem Config.own_not_choosing {config : Config α} {processId : PID} {index : Nat}
+    {event event' : Event} {next middle : Config α}
+    (step : config.stepOf (.own processId) = some (event, next))
+    (step' : config.stepOf (.choose processId index) = some (event', middle)) : False := by
+  match config with
+  | .start .. | .running _ _ _ true => simp [Config.stepOf] at step
+  | .running state tasks finished false =>
+  obtain ⟨task, transition, lookup, head, -⟩ := Config.stepOf_own step
+  obtain ⟨task', domain, resume, value, lookup', waiting, -⟩ := Config.stepOf_choose step'
+  rw [lookup] at lookup'; cases lookup'
+  obtain ⟨computation, finish, wait⟩ := task
+  simp only at waiting
+  rw [waiting] at head
+  simp [Task.own] at head
+
+/-- A process choosing handles a forced signal, a message from a process or an
+acknowledgement of an unlink, without reading what it continues with, so the
+signal stays forced after any choice, which it does not change. -/
+private theorem Config.forced_handle_choose {elapsed : PID → Nat → Nat} {config : Config α} {processId : PID}
+    {index : Nat} {event event' : Event} {next middle : Config α} (reachable : config.Reachable elapsed)
+    (forced : (Key.handle processId, event, next, true) ∈ config.taggedSteps)
+    (step' : config.stepOf (.choose processId index) = some (event', middle)) :
+    ∃ key'' event'' last other, (key'', event'', last, true) ∈ middle.taggedSteps ∧
+      next.stepOf (.choose processId index) = some (other, last) := by
+  obtain ⟨state, tasks, finished, rfl⟩ := Config.Reachable.running forced
+  have step := reachable.stepOf forced
+  obtain ⟨task, transition, lookup, head, -⟩ := Config.stepOf_handle step
+  have flagged := Config.forced_handle reachable.2.1 lookup forced
+  rw [Config.stepOf_handle_of (finished := finished) lookup head] at step
+  simp only [Option.some.injEq, Prod.mk.injEq] at step
+  obtain ⟨rfl, rfl⟩ := step
+  have reachable' := reachable.step (Config.step_of_stepOf step')
+  obtain ⟨task₀, domain, resume, value, lookup₀, waiting, chosen, rfl, rfl⟩ := Config.stepOf_choose step'
+  rw [lookup] at lookup₀; cases lookup₀
+  have sorted := reachable.1.1.1
+  have normalized : state.normalize = state := reachable.1.2.1
+  have alive := reachable.2.2.1 _ (mem_of_lookup lookup)
+  obtain ⟨process, found, live⟩ := State.alive_iff.mp alive
+  have clean := (Clean.of_normalized sorted normalized found).1
+  have cleaned := clean_live clean live
+  have processOf : state.process processId = process := by simp [State.process, found]
+  rw [processOf] at flagged
+  let chose : Task α := ⟨resume value, task.finish, none⟩
+  have lookup' : Kernel.lookup processId (rewriteTask processId (fun _ => [(processId, chose)]) tasks) = some chose :=
+    lookup_rewriteTask_self lookup
+  have pairwise' : (rewriteTask processId (fun _ => [(processId, chose)]) tasks).Pairwise
+      fun entry entry' => entry.1 ≠ entry'.1 := by
+    have fresh := reachable'.2; rw [normalized] at fresh; exact fresh.1
+  rw [normalized] at reachable' ⊢
+  cases queue : process.queue with
+  | nil => simp [queue] at flagged
+  | cons entry rest =>
+  simp only [queue] at flagged
+  have notInert : state.inertEntry processId entry = false := by
+    rw [State.inertEntry_eq, processOf]
+    exact cleaned.1 entry (by simp [queue])
+  have notBlocked : task.blocked state processId = false := by
+    simp [Task.blocked, waiting]
+  have queue' : (state.process processId).queue = entry :: rest := by rw [processOf, queue]
+  -- Handling the signal, then choosing, reaches what choosing, then handling it, does.
+  have square : ∀ handled : State, handled.Sorted →
+      (∀ task' : Task α, task'.handle state processId = [Transition.mk (.handle processId entry) handled
+        [(processId, task')] none false]) →
+      chose.forcedHead state processId entry = true →
+      ∃ key'' event'' last other, (key'', event'', last, true) ∈
+          (Config.running state (rewriteTask processId (fun _ => [(processId, chose)]) tasks) finished false).taggedSteps ∧
+        (if (Transition.mk (.handle processId entry) handled [(processId, task)] none false : Transition α).exhausted then
+            Config.running { elapsed := handled.elapsed } [] none true
+          else .running handled.normalize (rewriteTask processId (fun _ => [(processId, task)]) tasks)
+            (none.orElse fun _ => finished) false).stepOf (.choose processId index) = some (other, last) := by
+    intro handled handledSorted handles flag
+    have tagged := Config.tagged_handle_forced (finished := finished) pairwise' lookup' queue'
+      (transition := Transition.mk (.handle processId entry) handled [(processId, chose)] none false)
+      (by rw [handles]; rfl) flag
+    simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none, rewriteTask_again] at tagged ⊢
+    refine ⟨_, _, _, .request processId (.choose domain) (some value), tagged, ?_⟩
+    rw [rewriteTask_same lookup, Config.stepOf_choose_of lookup waiting chosen,
+      State.normalize_normalize handledSorted]
+  obtain ⟨source, signal⟩ := entry
+  cases signal with
+  | message message =>
+    have fromProcess : (source != clock) = true := by simpa [Task.forcedHead, notInert, notBlocked] using flagged
+    rw [Task.handle_message sorted found queue] at head
+    simp only [List.head?_cons, Option.some.injEq] at head
+    subst head
+    exact square _ (((show state.Within elapsed from reachable.1.1).set _ _).1)
+      (fun _ => Task.handle_message sorted found queue)
+      (by simp [Task.forcedHead, fromProcess])
+  | unlinkAck id =>
+    have bound : id ≤ process.unlinks := by simpa [Task.forcedHead, notInert, processOf] using flagged
+    rw [Task.handle_ack sorted found queue] at head
+    simp only [List.head?_cons, Option.some.injEq] at head
+    subst head
+    exact square _ (((show state.Within elapsed from reachable.1.1).set _ _).1)
+      (fun _ => Task.handle_ack sorted found queue)
+      (by simp [Task.forcedHead, processOf, bound])
+  | reply value =>
+    simp [Task.forcedHead, notInert, Task.waits, waiting] at flagged
+  | flush =>
+    simp [Task.forcedHead, notInert, Task.waits, waiting] at flagged
   | _ => simp [Task.forcedHead, notInert, notBlocked] at flagged
 
 /-- Only own steps, handling and phases are forced. -/
@@ -6067,10 +6274,12 @@ private theorem Config.forced_keys {config : Config α} {key : Key} {event : Eve
   | .running _ _ _ true => simp [Config.taggedSteps] at forced
   | .running state tasks finished false =>
   simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
-    List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.mk.injEq] at forced
-  rcases forced with ((((⟨⟨before, ⟨other, task⟩, after⟩, split, own | handle⟩ | ⟨⟨other, _⟩, -, link | phase⟩) |
+    Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.mk.injEq] at forced
+  rcases forced with ((((⟨⟨before, ⟨other, task⟩, after⟩, split, (own | choose) | handle⟩ |
+    ⟨⟨other, _⟩, -, link | phase⟩) |
     ⟨⟨other, _⟩, -, unpark⟩) | ⟨timer, firing, key, -, -, flag⟩) | ⟨update, -, key, -, -, flag⟩)
   · obtain ⟨transition, -, rfl, -⟩ := own; exact .inl ⟨_, rfl⟩
+  · obtain ⟨_, -, -, -, -, flag⟩ := choose; cases flag
   · obtain ⟨transition, -, rfl, -⟩ := handle; exact .inr (.inl ⟨_, rfl⟩)
   · obtain ⟨target, -, found⟩ := link
     simp only [Option.map_eq_some_iff, Prod.mk.injEq] at found
@@ -6382,6 +6591,7 @@ private theorem Config.forced_phase_square {elapsed : PID → Nat → Nat} {conf
     cases key' <;> simp only [Key.owner, Option.some.injEq, reduceCtorEq] at owned <;> subst owned
     · obtain ⟨_, _, found, -⟩ := Config.stepOf_own step'; rw [missing] at found; cases found
     · obtain ⟨_, _, found, -⟩ := Config.stepOf_handle step'; rw [missing] at found; cases found
+    · obtain ⟨_, _, _, _, found, -⟩ := Config.stepOf_choose step'; rw [missing] at found; cases found
   have spawns : ∀ {other : PID} {other' : Task α}, Kernel.lookup other tasks = some other' → other ≠ processId →
       Kernel.append other [(state.process other).children + 1] ≠ processId := by
     intro other other' found _ same
@@ -6509,16 +6719,24 @@ private theorem Config.forced_square {elapsed : PID → Nat → Nat} {config : C
   rcases Config.forced_keys forced with ⟨processId, rfl⟩ | ⟨processId, rfl⟩ | ⟨processId, rfl⟩
   · by_cases handling : key' = .handle processId
     · subst handling; exact Config.forced_own_handle reachable forced step'
-    · refine Config.forced_own_other reachable forced step' fun owner => ?_
-      cases key' <;> simp only [Key.owner, Option.some.injEq, reduceCtorEq] at owner <;> subst owner
-      · exact differ rfl
-      · exact handling rfl
+    · by_cases choosing : ∃ index, key' = .choose processId index
+      · obtain ⟨index, rfl⟩ := choosing
+        exact (Config.own_not_choosing (reachable.stepOf forced) step').elim
+      · refine Config.forced_own_other reachable forced step' fun owner => ?_
+        cases key' <;> simp only [Key.owner, Option.some.injEq, reduceCtorEq] at owner <;> subst owner
+        · exact differ rfl
+        · exact handling rfl
+        · exact choosing ⟨_, rfl⟩
   · by_cases owning : key' = .own processId
     · subst owning; exact Config.forced_handle_own reachable distinct forced step'
-    · refine Config.forced_handle_other reachable forced step' fun owner => ?_
-      cases key' <;> simp only [Key.owner, Option.some.injEq, reduceCtorEq] at owner <;> subst owner
-      · exact owning rfl
-      · exact differ rfl
+    · by_cases choosing : ∃ index, key' = .choose processId index
+      · obtain ⟨index, rfl⟩ := choosing
+        exact .inr (Config.forced_handle_choose reachable forced step')
+      · refine Config.forced_handle_other reachable forced step' fun owner => ?_
+        cases key' <;> simp only [Key.owner, Option.some.injEq, reduceCtorEq] at owner <;> subst owner
+        · exact owning rfl
+        · exact differ rfl
+        · exact choosing ⟨_, rfl⟩
   · exact Config.forced_phase_square reachable unborn forced step' differ
 
 /-- What every configuration a run reaches satisfies, with links with distinct
@@ -6559,6 +6777,267 @@ private theorem forced_first {elapsed : PID → Nat → Nat} {outcome : Outcome 
       · exact Reaches.step (Config.step_of_stepOf after)
           (ih (ready.step step) forcedNext terminal)
 
+/-! ### Choices against other steps
+
+A process choosing changes no state, so every other step commutes with each
+of its choices, or ends the process, which then reaches what it reaches after
+any choice. -/
+
+private theorem unnoticed_eq : Unnoticed (fun first second : Option ProcessState => first = second) where
+  live rel := by subst rel; rfl
+  trapExit rel := by subst rel; rfl
+  parked rel := by subst rel; rfl
+  links rel := by subst rel; exact fun _ _ => Iff.rfl
+  push _ rel _ := by subst rel; rfl
+  eagerExit _ rel _ := by subst rel; rfl
+  unpark rel _ := by subst rel; exact ⟨rfl, fun _ => rfl⟩
+
+private theorem State.Changes.self (state : State) (processId : PID) :
+    state.Changes processId (fun first second => first = second) state :=
+  ⟨fun _ _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+private theorem State.Changes.eq_self {state state' : State} {processId : PID} (sorted : state.Sorted)
+    (sorted' : state'.Sorted) (changed : state.Changes processId (fun first second => first = second) state') :
+    state' = state :=
+  State.ext_records sorted sorted' (fun other => by
+      by_cases same : other = processId
+      · subst same; exact changed.related.symm
+      · exact changed.others other same)
+    changed.sameTimers changed.sameElapsed changed.samePersistent changed.sameTimerCanceled changed.samePublished
+
+private theorem State.handle_resumes_none (state : State) (processId : PID) (entry : Entry) :
+    (state.handle processId none entry).2.1 = none := by
+  obtain ⟨source, signal⟩ := entry
+  cases signal <;> simp only [State.handle] <;> (repeat' split) <;> rfl
+
+/-- Handling a signal of a process waiting for a value to choose reads only that
+it does not wait for a signal, and keeps it waiting or ends it. -/
+private theorem Task.handle_choosing (state : State) (processId : PID) (task : Task α) {domain : List Term}
+    {resume : Term → Result task.β} (waiting : task.wait = some (.choose domain, resume)) (computation : Result task.β) :
+    Task.handle state processId ⟨computation, task.finish, none⟩ = (task.handle state processId).map fun transition =>
+      { transition with tasks := transition.tasks.map fun entry => (entry.1, ⟨computation, task.finish, none⟩) } := by
+  obtain ⟨computation₀, finish, wait⟩ := task
+  simp only at waiting resume computation ⊢
+  subst waiting
+  simp only [Task.handle, Option.map_some, Option.map_none]
+  split
+  · rfl
+  · rename_i entry rest _
+    rw [State.handle_choosing]
+    have resumed := State.handle_resumes_none (state.set processId { state.process processId with queue := rest })
+      processId entry
+    generalize (State.set _ _ _).handle _ none _ = result at resumed ⊢
+    obtain ⟨handled, resumed', exits⟩ := result
+    simp only at resumed; subst resumed
+    cases exits <;> simp [Task.ended]
+
+/-- Handling a signal of a process waiting for a value to choose ends it, or keeps it as it is. -/
+private theorem Task.handle_unwaiting {state : State} {processId : PID} {task : Task α} {transition : Transition α}
+    {domain : List Term} {resume : Term → Result task.β}
+    (mem : transition ∈ task.handle state processId) (waiting : task.wait = some (.choose domain, resume)) :
+    transition.tasks = [] ∨ (transition.tasks = [(processId, task)] ∧ transition.finished = none) := by
+  obtain ⟨computation, finish, wait⟩ := task
+  simp only at waiting resume; subst waiting
+  simp only [Task.handle, Option.map_some] at mem
+  split at mem
+  · simp at mem
+  · rename_i entry rest _
+    rw [State.handle_choosing] at mem
+    have resumed := State.handle_resumes_none (state.set processId { state.process processId with queue := rest })
+      processId entry
+    generalize (State.set _ _ _).handle _ none _ = result at resumed mem
+    obtain ⟨handled, resumed', exits⟩ := result
+    simp only at resumed; subst resumed
+    cases exits with
+    | some reason => simp only [List.mem_singleton] at mem; subst mem; exact .inl rfl
+    | none => simp only [List.mem_singleton] at mem; subst mem; exact .inr ⟨rfl, rfl⟩
+
+/-- Handling a signal of a process choosing, and choosing, in either order. -/
+private theorem Config.handle_choose {elapsed : PID → Nat → Nat} {state : State} {tasks : List (PID × Task α)}
+    {finished : Option (Except Exception α)} {processId : PID} {index : Nat}
+    {event event' : Event} {chosen middle : Config α}
+    (reachable : (Config.running state tasks finished false).Reachable elapsed)
+    (step : (Config.running state tasks finished false).stepOf (.choose processId index) = some (event, chosen))
+    (step' : (Config.running state tasks finished false).stepOf (.handle processId) = some (event', middle)) :
+    (∃ absorbed, chosen.stepOf (.handle processId) = some (absorbed, middle)) ∨
+      ∃ event₁ event₂ last, middle.stepOf (.choose processId index) = some (event₁, last) ∧
+        chosen.stepOf (.handle processId) = some (event₂, last) := by
+  have normalized : state.normalize = state := reachable.1.2.1
+  have within : state.Within elapsed := reachable.1.1
+  obtain ⟨task, domain, resume, value, lookup, waiting, at', rfl, rfl⟩ := Config.stepOf_choose step
+  obtain ⟨task₀, transition, lookup₀, head, after⟩ := Config.stepOf_handle step'
+  rw [lookup] at lookup₀; cases lookup₀
+  have handled := within.handleStep (List.mem_of_head? head)
+  have notExhausted := Task.handle_not_exhausted (List.mem_of_head? head)
+  rw [notExhausted] at after
+  simp only [Bool.false_eq_true, ↓reduceIte] at after
+  subst after
+  rw [normalized]
+  have head' : (Task.handle state processId ⟨resume value, task.finish, none⟩).head? =
+      some { transition with tasks := transition.tasks.map fun entry => (entry.1, ⟨resume value, task.finish, none⟩) } := by
+    rw [Task.handle_choosing _ _ _ waiting, List.head?_map, head]; rfl
+  have lookup' : Kernel.lookup processId (rewriteTask processId (fun _ => [(processId, ⟨resume value, task.finish, none⟩)]) tasks) =
+      some ⟨resume value, task.finish, none⟩ := lookup_rewriteTask_self lookup
+  rw [Config.stepOf_handle_of (finished := finished) lookup' head']
+  simp only [notExhausted, Bool.false_eq_true, ↓reduceIte, rewriteTask_again]
+  -- The signal ends the process, or keeps it as it is.
+  rcases Task.handle_unwaiting (List.mem_of_head? head) waiting with ended | ⟨kept, unfinished⟩
+  · left
+    exact ⟨transition.event, by simp [ended]⟩
+  · right
+    refine ⟨.request processId (.choose domain) (some value), transition.event,
+      .running transition.state.normalize
+        (rewriteTask processId (fun _ => [(processId, ⟨resume value, task.finish, none⟩)]) tasks) finished false, ?_, ?_⟩
+    · simp only [kept, unfinished, rewriteTask_same lookup, Option.orElse_none]
+      rw [Config.stepOf_choose_of lookup waiting at', State.normalize_normalize handled.1]
+    · simp only [kept, unfinished, List.map_cons, List.map_nil, Option.orElse_none]
+
+/-- Another process steps apart from a process choosing, which keeps its task. -/
+private theorem Config.choose_other {elapsed : PID → Nat → Nat} {state : State} {tasks : List (PID × Task α)}
+    {finished : Option (Except Exception α)} {processId : PID} {index : Nat} {key' : Key}
+    {event event' : Event} {chosen middle : Config α}
+    (reachable : (Config.running state tasks finished false).Reachable elapsed)
+    (owner : key'.owner ≠ some processId)
+    (step : (Config.running state tasks finished false).stepOf (.choose processId index) = some (event, chosen))
+    (step' : (Config.running state tasks finished false).stepOf key' = some (event', middle)) :
+    (∃ absorbed, chosen.stepOf key' = some (absorbed, middle)) ∨
+      ∃ event₁ event₂ last state' tasks' finished', middle = .running state' tasks' finished' false ∧
+        Kernel.lookup processId tasks' = Kernel.lookup processId tasks ∧
+        middle.stepOf (.choose processId index) = some (event₁, last) ∧ chosen.stepOf key' = some (event₂, last) := by
+  obtain ⟨⟨within, normalized, -⟩, fresh⟩ := reachable
+  have normalized : state.normalize = state := normalized
+  have within : state.Within elapsed := within
+  obtain ⟨task, domain, resume, value, lookup, waiting, at', rfl, rfl⟩ := Config.stepOf_choose step
+  have alive := fresh.2.1 _ (mem_of_lookup lookup)
+  obtain ⟨process, found, live⟩ := State.alive_iff.mp alive
+  rw [normalized]
+  obtain ⟨next', stepped, same | ⟨raw, raw', tasks₁, finished₁, changedRaw, withinRaw, withinRaw', lookupAfter,
+      rfl, rfl⟩⟩ := Config.step_changed (task' := ⟨resume value, task.finish, none⟩) within within
+      (State.Changes.self state processId) unnoticed_eq
+      (fun found differ => fresh.child found lookup) (fun {target} same => by
+        rcases same with rfl | rfl <;>
+          simp [Config.stepOf, State.phase, State.linkPhase, found, live] at step') owner
+      (fun found' => by
+        rw [lookup] at found'; cases found'
+        simp [Task.unparks, waiting]) step'
+  · subst same
+    exact .inl ⟨event', stepped⟩
+  · right
+    have equal := State.Changes.eq_self withinRaw.1 withinRaw'.1 changedRaw
+    subst equal
+    refine ⟨_, event', _, _, tasks₁, finished₁, rfl, lookupAfter,
+      Config.stepOf_choose_of (lookupAfter ▸ lookup) waiting at', ?_⟩
+    rw [stepped, State.normalize_normalize withinRaw.1]
+
+/-- Every step but a choice of the same process commutes with a choice, or
+absorbs it by ending the process. -/
+private theorem Config.choose_square {elapsed : PID → Nat → Nat} {state : State} {tasks : List (PID × Task α)}
+    {finished : Option (Except Exception α)} {processId : PID} {index : Nat} {key' : Key}
+    {event event' : Event} {chosen middle : Config α}
+    (reachable : (Config.running state tasks finished false).Reachable elapsed)
+    (other : key'.chooser ≠ some processId)
+    (step : (Config.running state tasks finished false).stepOf (.choose processId index) = some (event, chosen))
+    (step' : (Config.running state tasks finished false).stepOf key' = some (event', middle)) :
+    (∃ absorbed, chosen.stepOf key' = some (absorbed, middle)) ∨
+      ∃ event₁ event₂ last state' tasks' finished', middle = .running state' tasks' finished' false ∧
+        Kernel.lookup processId tasks' = Kernel.lookup processId tasks ∧
+        middle.stepOf (.choose processId index) = some (event₁, last) ∧ chosen.stepOf key' = some (event₂, last) := by
+  by_cases handling : key' = .handle processId
+  · subst handling
+    rcases Config.handle_choose reachable step step' with absorbed | ⟨event₁, event₂, last, after, after'⟩
+    · exact .inl absorbed
+    · obtain ⟨task₀, transition, lookup, head, rfl⟩ := Config.stepOf_handle step'
+      obtain ⟨task, domain, resume, value, lookup', waiting, -⟩ := Config.stepOf_choose step
+      rw [lookup] at lookup'; cases lookup'
+      rw [Task.handle_not_exhausted (List.mem_of_head? head)] at after ⊢
+      rcases Task.handle_unwaiting (List.mem_of_head? head) waiting with ended | ⟨kept, -⟩
+      · simp only [Bool.false_eq_true, ↓reduceIte, ended] at after
+        obtain ⟨_, _, _, _, lookupGone, -⟩ := Config.stepOf_choose after
+        have pairwise := reachable.2.1
+        rw [lookup_rewriteTask_remove pairwise] at lookupGone
+        cases lookupGone
+      · exact .inr ⟨event₁, event₂, last, _, _, _, rfl, by rw [kept, rewriteTask_same lookup], after, after'⟩
+  · by_cases owning : key' = .own processId
+    · subst owning
+      exact (Config.own_not_choosing step' step).elim
+    · refine Config.choose_other reachable (fun owned => ?_) step step'
+      cases key' <;> simp only [Key.owner, Key.chooser, Option.some.injEq, reduceCtorEq] at owned other <;>
+        subst owned
+      · exact owning rfl
+      · exact handling rfl
+      · exact other rfl
+
+/-- A process choosing at one configuration chooses the same at another where it has the same task. -/
+private theorem Config.choose_of_lookup {state state' : State} {tasks tasks' : List (PID × Task α)}
+    {finished finished' : Option (Except Exception α)} {processId : PID} {index index' : Nat}
+    {event event' : Event} {next next' : Config α}
+    (step : (Config.running state tasks finished false).stepOf (.choose processId index) = some (event, next))
+    (same : Kernel.lookup processId tasks' = Kernel.lookup processId tasks)
+    (step' : (Config.running state' tasks' finished' false).stepOf (.choose processId index') = some (event', next')) :
+    ∃ event'' next'', (Config.running state tasks finished false).stepOf (.choose processId index') =
+      some (event'', next'') := by
+  obtain ⟨task, domain, resume, value, lookup, waiting, -⟩ := Config.stepOf_choose step
+  obtain ⟨task', domain', resume', value', lookup', waiting', at', -⟩ := Config.stepOf_choose step'
+  rw [same, lookup] at lookup'; cases lookup'
+  rw [waiting] at waiting'
+  simp only [Option.some.injEq, Prod.mk.injEq, Wait.choose.injEq] at waiting'
+  obtain ⟨rfl, -⟩ := waiting'
+  exact ⟨_, _, Config.stepOf_choose_of lookup waiting at'⟩
+
+/-- Every run reaching a terminal configuration takes one of the choices of a process choosing first. -/
+private theorem chosen_first {elapsed : PID → Nat → Nat} {outcome : Outcome α} :
+    ∀ {first last : Config α} {events : List Event}, Run first events last →
+    ∀ {processId : PID} {index : Nat} {event : Event} {next : Config α}, first.Ready elapsed →
+      first.stepOf (.choose processId index) = some (event, next) → Terminal last outcome →
+      ∃ index' event' next', first.stepOf (.choose processId index') = some (event', next') ∧ Reaches next' last := by
+  intro first last events run
+  induction run with
+  | refl =>
+    intro processId index event next ready step terminal
+    have step := Config.step_of_stepOf step
+    simp [Step, terminal.successors_eq_nil] at step
+  | step step rest ih =>
+    rename_i first event' middle events last
+    intro processId index event next ready chose terminal
+    obtain ⟨state, tasks, finished, rfl⟩ : ∃ state tasks finished, first = .running state tasks finished false := by
+      match first, chose with
+      | .running state tasks finished false, _ => exact ⟨state, tasks, finished, rfl⟩
+    obtain ⟨key', forced', mem'⟩ := Config.tagged_of_step step
+    have step' := ready.1.stepOf mem'
+    by_cases chooses : key'.chooser = some processId
+    · obtain ⟨index', rfl⟩ : ∃ index', key' = .choose processId index' := by
+        cases key' <;> simp only [Key.chooser, Option.some.injEq, reduceCtorEq] at chooses
+        subst chooses; exact ⟨_, rfl⟩
+      exact ⟨index', _, _, step', _, rest⟩
+    · rcases Config.choose_square ready.1 chooses chose step' with ⟨absorbed, after⟩ |
+        ⟨event₁, event₂, last', state', tasks', finished', rfl, same, after, -⟩
+      · exact ⟨index, event, next, chose, Reaches.step (Config.step_of_stepOf after) ⟨_, rest⟩⟩
+      · obtain ⟨index', event₃, next₃, chose₃, reaches⟩ := ih (ready.step step) after terminal
+        obtain ⟨event₄, next₄, chose₄⟩ := Config.choose_of_lookup chose same chose₃
+        refine ⟨index', event₄, next₄, chose₄, ?_⟩
+        rcases Config.choose_square ready.1 chooses chose₄ step' with ⟨absorbed, after₄⟩ |
+          ⟨event₅, event₆, last₅, -, -, -, -, -, after₅, after₆⟩
+        · exact Reaches.step (Config.step_of_stepOf after₄) ⟨_, rest⟩
+        · rw [chose₃] at after₅
+          simp only [Option.some.injEq, Prod.mk.injEq] at after₅
+          obtain ⟨-, rfl⟩ := after₅
+          exact Reaches.step (Config.step_of_stepOf after₆) reaches
+
+/-- A step that stays asleep after another is one of the steps explored. -/
+private theorem Config.staysAfter_mem {config : Config α} {steps : List (Key × Event × Config α)} {key other : Key}
+    {next : Config α} (stays : config.staysAfter steps key next other = true) :
+    ∃ event next', (other, event, next') ∈ steps := by
+  simp only [Config.staysAfter] at stays
+  split at stays
+  · rename_i found event next' equal
+    have mem := List.mem_of_find?_eq_some (by simpa [Kernel.find?_eq] using equal)
+    have same : found = other := by
+      have := List.find?_some (by simpa [Kernel.find?_eq] using equal)
+      exact eq_of_beq this
+    subst same
+    exact ⟨_, _, mem⟩
+  · simp at stays
+
 /-! ### Soundness -/
 
 private theorem Config.mem_steps {config : Config α} {key : Key} {event : Event} {next : Config α} :
@@ -6577,12 +7056,13 @@ private theorem checkSleep_reaches {elapsed : PID → Nat → Nat} {accept : Con
       last.successors = [] →
       (∀ key ∈ sleep, ∃ event next, first.stepOf key = some (event, next)) →
       (∀ key ∈ sleep, ∀ event next, first.stepOf key = some (event, next) → ¬Reaches next last) →
+      (∀ key ∈ sleep, key.chooser = none) →
       accept last = true := by
   intro depth
   induction depth with
   | zero => intro _ _ _ _ _ checked; simp [checkSleep] at checked
   | succ depth ih =>
-    intro sleep first last events ready checked run stuck awake asleep
+    intro sleep first last events ready checked run stuck awake asleep unchosen
     have terminal : Terminal last last.outcome := .stuck stuck
     unfold checkSleep at checked
     simp only [Bool.and_eq_true] at checked
@@ -6598,7 +7078,7 @@ private theorem checkSleep_reaches {elapsed : PID → Nat → Nat} {accept : Con
         split at checked
         · rename_i empty; simp [Step, empty] at step
         · simp only [Kernel.all_eq, List.all_eq_true] at checked
-          exact ih (ready.step step) (checked _ step) rest stuck (by simp) (by simp)
+          exact ih (ready.step step) (checked _ step) rest stuck (by simp) (by simp) (by simp)
     · rename_i tagged nonempty
       cases run with
       | refl =>
@@ -6633,7 +7113,7 @@ private theorem checkSleep_reaches {elapsed : PID → Nat → Nat} {accept : Con
           · exact ⟨_, _, after, Reaches.step (Config.step_of_stepOf
               ((ready.step (Config.step_of_stepOf step₀)).1.stepOf forced'))⟩
         refine ih (ready.step (Config.step_of_stepOf found')) checked run' stuck
-          (fun key' slept => ?_) (fun key' slept event'' next'' step'' reaches => ?_)
+          (fun key' slept => ?_) (fun key' slept event'' next'' step'' reaches => ?_) unchosen
         · obtain ⟨event₀, next₀, step₀⟩ := awake key' slept
           obtain ⟨event'', next'', step'', -⟩ := after key' slept event₀ next₀ step₀
           exact ⟨event'', next'', step''⟩
@@ -6643,42 +7123,95 @@ private theorem checkSleep_reaches {elapsed : PID → Nat → Nat} {accept : Con
           simp only [Option.some.injEq, Prod.mk.injEq] at step''
           obtain ⟨-, rfl⟩ := step''
           exact asleep key' slept event₀ next₀ step₀ (back reaches)
-      · -- Follow every step not asleep.
-        have tagged' : ∀ key event next, (key, event, next) ∈
-            Kernel.map (fun step => (step.1, step.2.1, step.2.2.1))
-              (Config.running state tasks finished false).taggedSteps →
-            (Config.running state tasks finished false).stepOf key = some (event, next) := by
-          intro key event next mem
-          obtain ⟨forced, mem⟩ := Config.mem_steps.mp mem
-          exact ready.1.stepOf mem
-        obtain ⟨key, forced, mem⟩ := Config.tagged_of_step step
-        refine explore_sound (goal := accept last = true)
-          (fun key event next mem sleep' visited stays reaches asleep' => ?_)
-          (fun key event next mem key' stays event' next' after reaches => ?_)
-          (fun key event event' next next' mem mem' => ?_)
-          (fun key slept event next mem => asleep key slept event next (tagged' _ _ _ mem))
-          ⟨key, _, _, Config.mem_steps.mpr ⟨forced, mem⟩, _, rest⟩ checked
-        · obtain ⟨events', run'⟩ := reaches
-          have step := tagged' _ _ _ mem
-          refine ih (ready.step (Config.step_of_stepOf step)) visited run' stuck (fun key' slept => ?_) asleep'
-          obtain ⟨-, -, -, event₃, last', after, -⟩ :=
-            Config.stays ready.1.1 distinctTasks tagged' step (stays key' slept)
-          exact ⟨event₃, last', after⟩
-        · have step := tagged' _ _ _ mem
-          obtain ⟨event₀, next₀, step₀, event₃, last', after', back⟩ :=
-            Config.stays ready.1.1 distinctTasks tagged' step stays
-          rw [after'] at after
-          simp only [Option.some.injEq, Prod.mk.injEq] at after
-          obtain ⟨-, rfl⟩ := after
-          obtain ⟨forced₀, mem₀⟩ := Config.tagged_of_stepOf step₀
-          refine ⟨event₀, next₀, Config.mem_steps.mpr ⟨forced₀, mem₀⟩, ?_⟩
-          rcases back with same | ⟨event₄, back⟩
-          · rw [← same]; exact reaches
-          · exact Reaches.step (Config.step_of_stepOf back) reaches
-        · have one := tagged' _ _ _ mem
-          rw [tagged' _ _ _ mem'] at one
-          simp only [Option.some.injEq, Prod.mk.injEq] at one
-          exact one.2.symm
+      · split at checked
+        · -- The choices of a process choosing, each taken alone, keeping the same steps asleep.
+          rename_i key event next forced found
+          have mem := List.mem_of_find?_eq_some (by simpa [Kernel.find?_eq] using found)
+          have isChooser : key.chooser.isSome = true := by
+            have := List.find?_some (by simpa [Kernel.find?_eq] using found)
+            simpa using this
+          obtain ⟨processId, index, rfl⟩ : ∃ processId index, key = .choose processId index := by
+            cases key <;> simp only [Key.chooser, Option.isSome_none, Bool.false_eq_true] at isChooser
+            exact ⟨_, _, rfl⟩
+          obtain ⟨index', event', next', chose, reaches⟩ :=
+            chosen_first (.step step rest) ready (ready.1.stepOf mem) terminal
+          obtain ⟨forced', mem'⟩ := Config.tagged_of_stepOf chose
+          have visited : checkSleep accept depth sleep next' = true := by
+            simp only [Kernel.all_eq, List.all_eq_true, Bool.or_eq_true, bne_iff_ne, ne_eq] at checked
+            rcases checked _ mem' with differ | visited
+            · exact (differ (by simp [Key.chooser])).elim
+            · exact visited
+          obtain ⟨events', run'⟩ := reaches
+          -- A step asleep before the choice reaches after it only what it reached before.
+          have after : ∀ key' ∈ sleep, ∀ event₀ next₀,
+              (Config.running state tasks finished false).stepOf key' = some (event₀, next₀) →
+              ∃ event'' next'', next'.stepOf key' = some (event'', next'') ∧
+                (Reaches next'' last → Reaches next₀ last) := by
+            intro key' slept event₀ next₀ step₀
+            have other : key'.chooser ≠ some processId := by rw [unchosen key' slept]; simp
+            rcases Config.choose_square ready.1 other chose step₀ with ⟨absorbed, after⟩ |
+                ⟨event₁, event₂, last', -, -, -, -, -, after₁, after₂⟩
+            · exact ⟨_, _, after, id⟩
+            · exact ⟨_, _, after₂, Reaches.step (Config.step_of_stepOf after₁)⟩
+          refine ih (ready.step (Config.step_of_stepOf chose)) visited run' stuck
+            (fun key' slept => ?_) (fun key' slept event'' next'' step'' reaches => ?_) unchosen
+          · obtain ⟨event₀, next₀, step₀⟩ := awake key' slept
+            obtain ⟨event'', next'', step'', -⟩ := after key' slept event₀ next₀ step₀
+            exact ⟨event'', next'', step''⟩
+          · obtain ⟨event₀, next₀, step₀⟩ := awake key' slept
+            obtain ⟨event₁, next₁, step₁, back⟩ := after key' slept event₀ next₀ step₀
+            rw [step₁] at step''
+            simp only [Option.some.injEq, Prod.mk.injEq] at step''
+            obtain ⟨-, rfl⟩ := step''
+            exact asleep key' slept event₀ next₀ step₀ (back reaches)
+        · -- Follow every step not asleep.
+          rename_i noChooser
+          have unchosen' : ∀ key event next forced, (key, event, next, forced) ∈
+              (Config.running state tasks finished false).taggedSteps → key.chooser = none := by
+            intro key event next forced mem
+            have none : ∀ key event next forced, (key, event, next, forced) ∈
+                (Config.running state tasks finished false).taggedSteps → key.chooser = none := by
+              simpa [Kernel.find?_eq] using noChooser
+            exact none key event next forced mem
+          have tagged' : ∀ key event next, (key, event, next) ∈
+              Kernel.map (fun step => (step.1, step.2.1, step.2.2.1))
+                (Config.running state tasks finished false).taggedSteps →
+              (Config.running state tasks finished false).stepOf key = some (event, next) := by
+            intro key event next mem
+            obtain ⟨forced, mem⟩ := Config.mem_steps.mp mem
+            exact ready.1.stepOf mem
+          obtain ⟨key, forced, mem⟩ := Config.tagged_of_step step
+          refine explore_sound (goal := accept last = true)
+            (fun key event next mem sleep' visited stays reaches asleep' => ?_)
+            (fun key event next mem key' stays event' next' after reaches => ?_)
+            (fun key event event' next next' mem mem' => ?_)
+            (fun key slept event next mem => asleep key slept event next (tagged' _ _ _ mem))
+            ⟨key, _, _, Config.mem_steps.mpr ⟨forced, mem⟩, _, rest⟩ checked
+          · obtain ⟨events', run'⟩ := reaches
+            have step := tagged' _ _ _ mem
+            refine ih (ready.step (Config.step_of_stepOf step)) visited run' stuck (fun key' slept => ?_) asleep'
+              (fun key' slept => ?_)
+            · obtain ⟨-, -, -, event₃, last', after, -⟩ :=
+                Config.stays ready.1.1 distinctTasks tagged' step (stays key' slept)
+              exact ⟨event₃, last', after⟩
+            · obtain ⟨_, _, mem⟩ := Config.staysAfter_mem (stays key' slept)
+              obtain ⟨_, mem⟩ := Config.mem_steps.mp mem
+              exact unchosen' _ _ _ _ mem
+          · have step := tagged' _ _ _ mem
+            obtain ⟨event₀, next₀, step₀, event₃, last', after', back⟩ :=
+              Config.stays ready.1.1 distinctTasks tagged' step stays
+            rw [after'] at after
+            simp only [Option.some.injEq, Prod.mk.injEq] at after
+            obtain ⟨-, rfl⟩ := after
+            obtain ⟨forced₀, mem₀⟩ := Config.tagged_of_stepOf step₀
+            refine ⟨event₀, next₀, Config.mem_steps.mpr ⟨forced₀, mem₀⟩, ?_⟩
+            rcases back with same | ⟨event₄, back⟩
+            · rw [← same]; exact reaches
+            · exact Reaches.step (Config.step_of_stepOf back) reaches
+          · have one := tagged' _ _ _ mem
+            rw [tagged' _ _ _ mem'] at one
+            simp only [Option.some.injEq, Prod.mk.injEq] at one
+            exact one.2.symm
 
 /-- Every run of a computation that `checkSleep` accepts ends in an accepted
 configuration. -/
@@ -6688,6 +7221,6 @@ theorem checkSleep_sound {accept : Config α → Bool} {depth : Nat} {env : Envi
     (run : Run (.start env computation elapsed) events last) (stuck : last.successors = []) :
     accept last = true :=
   checkSleep_reaches (elapsed := elapsed) (first := .start env computation elapsed)
-    ⟨⟨⟨rfl, trivial, trivial⟩, trivial⟩, trivial, trivial⟩ checked run stuck (by simp) (by simp)
+    ⟨⟨⟨rfl, trivial, trivial⟩, trivial⟩, trivial, trivial⟩ checked run stuck (by simp) (by simp) (by simp)
 
 end Lynx.Concurrent

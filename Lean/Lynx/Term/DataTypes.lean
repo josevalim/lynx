@@ -235,6 +235,12 @@ inductive Request where
   reads it, so every run takes the step alone. Only the library records, for
   laws over servers. -/
   | record (recorded : Term)
+  /-- Continue with any value of a domain. The requester waits for the value
+  (`Wait.choose`), and continuing with each one is a step of its own
+  (`Task.choices`), so that exploration follows every one. A domain without
+  values never continues. Only the library chooses, for laws over servers
+  (`Lynx.Servers.Client.choose`). -/
+  | choose (domain : List Term)
 deriving Repr
 
 /-- A resumable process computation. Bind stores continuations so scheduling

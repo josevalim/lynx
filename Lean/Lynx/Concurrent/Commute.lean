@@ -94,8 +94,9 @@ attribute [local instance high] Kernel.pidBEq
 
 /-- Which step of a configuration: a process's own step, its handling of the
 oldest signal it queued, a phase of a process that ended signaling one of its
-links or else its next phase, a parked monitor signal sent, a timer firing, or
-the staged persistent term update becoming visible. -/
+links or else its next phase, a parked monitor signal sent, a timer firing,
+the staged persistent term update becoming visible, or a process choosing the
+value at a position of its domain. -/
 inductive Key where
   | own (processId : PID)
   | handle (processId : PID)
@@ -104,6 +105,7 @@ inductive Key where
   | unpark (processId : PID)
   | fire (reference : List Nat)
   | commit
+  | choose (processId : PID) (index : Nat)
 
 /-- Compare keys in evaluation. -/
 @[expose] def Key.beq : Key → Key → Bool
@@ -112,6 +114,7 @@ inductive Key where
   | .link processId target, .link processId' target' => processId == processId' && target == target'
   | .fire reference, .fire reference' => reference == reference'
   | .commit, .commit => true
+  | .choose processId index, .choose processId' index' => processId == processId' && index == index'
   | _, _ => false
 
 instance : BEq Key := ⟨Key.beq⟩
@@ -126,22 +129,32 @@ instance : LawfulBEq Key where
 
 instance : DecidableEq Key := fun first second => decidable_of_iff (first == second) beq_iff_eq
 
-/-- Whether a key is a process's own step. -/
+/-- Whether a key is a process's own step, choosing included. -/
 @[expose] def Key.isOwn : Key → Bool
-  | .own _ => true
+  | .own _ | .choose .. => true
   | _ => false
 
 /-- The process whose computation a step replaces, if any. -/
 @[expose] def Key.owner : Key → Option PID
-  | .own processId | .handle processId => some processId
+  | .own processId | .handle processId | .choose processId _ => some processId
+  | _ => none
+
+/-- The process choosing a value, if the key is one of its choices. -/
+@[expose] def Key.chooser : Key → Option PID
+  | .choose processId _ => some processId
   | _ => none
 
 /-! ### Steps by key -/
 
 /-- Whether a process takes no step of its own before it handles a signal: it
-waits for a reply, or receives without a timeout and nothing it handled matches. -/
+waits for a reply, or receives without a timeout and nothing it handled matches.
+A process waiting for a value to choose is not blocked: its choices are its
+own steps. -/
 @[expose] def Task.blocked (state : State) (processId : PID) (task : Task α) : Bool :=
-  task.wait.isSome || match task.computation with
+  match task.wait with
+  | some (.choose _, _) => false
+  | some _ => true
+  | none => match task.computation with
     | .receive .infinity select _ =>
         (selectMessage (select (state.view processId)) (state.process processId).mailbox).isNone
     | _ => false
@@ -159,7 +172,7 @@ timing out before a timer's message, removing a monitor, trapping exits, or endi
     | .message _ => entry.source != clock || task.blocked state processId
     | .aliasMessage .. | .monitor _ => task.blocked state processId
     | .unlinkAck id => decide (id ≤ (state.process processId).unlinks)
-    | .reply _ | .flush => task.wait.isSome
+    | .reply _ | .flush => task.waits
     | _ => false
 
 /-- Whether a process that ended sends next a `DOWN` its watcher drops. -/
@@ -169,26 +182,61 @@ timing out before a timer's message, removing a monitor, trapping exits, or endi
       !state.keepEntry watcher (state.process watcher) { source := processId, signal := .down reference reason }
   | _ => false
 
+/-- A process's own step, with its key and whether every run can take it first
+(`Config.taggedSteps`), or the steps choosing each value of its domain. A
+process waiting for a value to choose takes no other step of its own, so
+matching what it waits for once lists both, as `Task.ownTagged_eq` shows. -/
+@[expose] def Task.ownTagged (state : State) (processId : PID) (before after : List (PID × Task α))
+    (finished : Option (Except Exception α)) (task : Task α) : List (Key × Event × Config α × Bool) :=
+  match task.wait with
+  | some (.choose _, _) =>
+      Kernel.map (fun (transition, index) => (Key.choose processId index, transition.event,
+        transition.apply before after finished false, false)) (Kernel.zipIdx (task.choices state processId))
+  | some _ => []
+  | none =>
+      Kernel.map (fun transition => (Key.own processId, transition.event,
+        transition.apply before after finished false,
+        (transition.event matches .internal _ | .receive .. | .request _ .persistentAwait (some _) |
+          .request _ (.record _) (some _) | .request _ (.choose _) none) &&
+          (transition.state.process processId).refCounter == (state.process processId).refCounter))
+        (task.own state processId)
+
+theorem Task.ownTagged_eq (state : State) (processId : PID) (before after : List (PID × Task α))
+    (finished : Option (Except Exception α)) (task : Task α) :
+    Task.ownTagged state processId before after finished task =
+      Kernel.append
+        (Kernel.map (fun transition => (Key.own processId, transition.event,
+          transition.apply before after finished false,
+          (transition.event matches .internal _ | .receive .. | .request _ .persistentAwait (some _) |
+            .request _ (.record _) (some _) | .request _ (.choose _) none) &&
+            (transition.state.process processId).refCounter == (state.process processId).refCounter))
+          (task.own state processId))
+        (Kernel.map (fun (transition, index) => (Key.choose processId index, transition.event,
+          transition.apply before after finished false, false)) (Kernel.zipIdx (task.choices state processId))) := by
+  obtain ⟨computation, finish, wait⟩ := task
+  cases wait with
+  | none => simp [Task.ownTagged, Task.choices]
+  | some pair =>
+    obtain ⟨wait, next⟩ := pair
+    cases wait <;> simp [Task.ownTagged, Task.own, Task.choices]
+
 /-- The steps of a running configuration, each with its key and whether every
 run can take it first, the forced steps: a process reading or replacing its
 environment without allocating references, which could make a queued signal
-inert, recording its state (`Request.record`), receiving a message already
+inert, recording its state (`Request.record`), starting to choose a value
+(`Request.choose`), receiving a message already
 handled, or resuming once its persistent term update is visible, which no
 other step can stage again for it, handling a signal that
-`Task.forcedHead` accepts, or sending a `DOWN` its watcher drops. -/
+`Task.forcedHead` accepts, or sending a `DOWN` its watcher drops. A process
+choosing has a step for each value it may choose (`Task.choices`), none of
+them forced, and `checkSleep` takes them alone. -/
 @[expose] def Config.taggedSteps : Config α → List (Key × Event × Config α × Bool)
   | .start .. => []
   | .running _ _ _ true => []
   | .running state tasks finished false =>
       Kernel.append (Kernel.append (Kernel.append (Kernel.append
         (Kernel.flatMap (fun (before, (processId, task), after) =>
-          Kernel.append
-            (Kernel.map (fun transition => (Key.own processId, transition.event,
-              transition.apply before after finished false,
-              (transition.event matches .internal _ | .receive .. | .request _ .persistentAwait (some _) |
-                .request _ (.record _) (some _)) &&
-                (transition.state.process processId).refCounter == (state.process processId).refCounter))
-              (task.own state processId))
+          Kernel.append (Task.ownTagged state processId before after finished task)
             (Kernel.map (fun transition => (Key.handle processId, transition.event,
               transition.apply before after finished false,
               match (state.process processId).queue with
@@ -254,6 +302,10 @@ other step can stage again for it, handling a signal that
         (Event.fire reference, .running (state.fire timer).normalize tasks finished false)
   | .running state tasks finished false, .commit =>
       state.persistent.staged.map fun update => (Event.commit update.owner, .running state.commit.normalize tasks finished false)
+  | .running state tasks finished false, .choose processId index =>
+      (splitAt processId tasks).bind fun (before, task, after) =>
+        (task.choices state processId)[index]?.map fun transition =>
+          (transition.event, transition.apply before after finished false)
 
 /-- The unparking step with a key: the process has a parked monitor signal,
 which it sends. -/
@@ -288,6 +340,7 @@ inductive Answer.Shape where
   | .flush value, .flush value' => value.identical value'
   | .reply source, .reply source' => source == source'
   | .exit, .exit => true
+  | .choose domain, .choose domain' => Term.identicalList domain domain'
   | _, _ => false
 
 @[expose] def Answer.Shape.identical : Answer.Shape → Answer.Shape → Bool
@@ -505,6 +558,8 @@ receiver is live, as a live receiver keeps every signal. -/
   | .publish _ (some _) => none
   -- Recording is taken alone, so its frames are never compared.
   | .record _ => none
+  -- Choosing steps on its own (`Task.choices`).
+  | .choose _ => none
 
 /-- Every field of a record. -/
 @[expose] def Field.all : Nat := 131071
@@ -745,10 +800,12 @@ on. Each process has one task, so this holds of every configuration. -/
 /-- Whether two steps of different processes commute at a configuration, given
 the configurations each leads to: they touch apart, or each can follow the
 other, neither changes what the other's process continues with, and both
-orders reach the same configuration. -/
+orders reach the same configuration. Choices are taken alone, so they are
+never compared. -/
 @[expose] def Config.commutesAfter (config : Config α) (key : Key) (next : Config α) (other : Key)
     (next' : Config α) : Bool :=
   !(key.owner.isSome && key.owner == other.owner && key.isOwn == other.isOwn) &&
+  key.chooser.isNone && other.chooser.isNone &&
   config.spawnsFresh key && config.spawnsFresh other && config.distinctTasks &&
   (config.apart key other ||
     match next.stepOf other, next'.stepOf key with
@@ -757,7 +814,7 @@ orders reach the same configuration. -/
     | _, _ => false)
 
 /-- Whether a step, leading to a configuration, leaves every process's
-computation as it is: it is not a process's own step, nor handling a signal by
+computation as it is: it is not a process's own step or choice, nor handling a signal by
 a process that waits, which may resume it, or that ends handling it. -/
 @[expose] def Config.keepsTasks : Config α → Key → Config α → Bool
   | .running _ tasks _ _, .handle processId, .running _ tasks' _ _ =>
@@ -765,7 +822,7 @@ a process that waits, which may resume it, or that ends handling it. -/
       | some task => task.wait.isNone && (Kernel.lookup processId tasks').isSome
       | none => false
   | _, .handle _, _ => false
-  | _, .own _, _ => false
+  | _, .own _, _ | _, .choose .., _ => false
   | _, _, _ => true
 
 /-- Whether a step `other` explored before stays asleep after `key`: they
@@ -796,7 +853,9 @@ the steps followed before it asleep, keeping only those that stay asleep after i
 
 /-- Whether every run ends in an accepted configuration, following at most
 `depth` steps along each run, where runs taking a step asleep first are covered
-elsewhere. -/
+elsewhere. A forced step is taken alone, and otherwise so are the choices of a
+process choosing: every run takes one of them, or ends the process, which
+reaches what ending it after any choice does, as choosing changes no state. -/
 @[expose] def checkSleep (accept : Config α → Bool) : Nat → List Key → Config α → Bool
   | 0, _, _ => false
   | depth + 1, sleep, config =>
@@ -811,7 +870,13 @@ elsewhere. -/
           match Kernel.find? (·.2.2.2) tagged with
           | some (_, _, next, _) => checkSleep accept depth sleep next
           | none =>
-              let steps := Kernel.map (fun (key, event, next, _) => (key, event, next)) tagged
-              explore (checkSleep accept depth) (config.staysAfter steps) sleep [] steps
+              -- The choices of the first process choosing, each taken alone.
+              match Kernel.find? (·.1.chooser.isSome) tagged with
+              | some (key, _, _, _) =>
+                  Kernel.all tagged fun (key', _, next, _) =>
+                    key'.chooser != key.chooser || checkSleep accept depth sleep next
+              | none =>
+                  let steps := Kernel.map (fun (key, event, next, _) => (key, event, next)) tagged
+                  explore (checkSleep accept depth) (config.staysAfter steps) sleep [] steps
 
 end Lynx.Concurrent

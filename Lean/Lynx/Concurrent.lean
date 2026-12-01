@@ -600,11 +600,13 @@ the order in which processes started them. -/
       else head :: insertTimer timer rest
 
 /-- What a process waits for inside a request: a marker behind the signals
-queued before it, a reply from a process, or the exit signal it sent itself. -/
+queued before it, a reply from a process, the exit signal it sent itself, or
+which value of a domain it continues with (`Task.choices`). -/
 inductive Wait where
   | flush (reply : Term)
   | reply (source : PID)
   | exit
+  | choose (domain : List Term)
 deriving Repr
 
 /-- How a request is answered: at once, by waiting, or by continuing with a
@@ -772,6 +774,8 @@ erl_bif_persistent.c). -/
         | none => .atom "ok") state
   | .record recorded =>
       .reply (.atom "ok") (state.modify processId fun process => { process with recorded := some recorded })
+  -- The process then continues with each value as a step of its own (`Task.choices`).
+  | .choose domain => .wait (.choose domain) state
 
 /-- The runtime of a single process continuing from its environment, with the
 time elapsed when timers are canceled. -/
@@ -832,7 +836,8 @@ Returns the message, the selector's bindings, and the remaining mailbox. -/
 /-- A live process. The root returns the run's value; spawned children return
 terms nobody observes. `finish` reports how a result reaches the run's outcome.
 A process inside a request that waits has no steps of its own until a signal
-it handles resumes it. -/
+it handles resumes it, or, waiting for a value to choose, until it continues
+with one (`Task.choices`). -/
 structure Task (α : Type) : Type 1 where
   {β : Type}
   computation : Result β
@@ -861,7 +866,8 @@ inductive Event where
   return, with its exit reason. -/
   | exit (processId : PID) (reason : Term) : Event
   /-- The scheduler answers a request about other processes, or the process
-  starts waiting (`reply` is `none`). -/
+  starts waiting (`reply` is `none`), or continues with the value it chose
+  (`Request.choose`). -/
   | request (processId : PID) (query : Request) (reply : Option Term) : Event
   /-- A process handles the oldest signal of its queue. -/
   | handle (receiver : PID) (entry : Entry) : Event
@@ -911,8 +917,9 @@ recording a state, could otherwise race with the signal. -/
   { Task.ended finish event state processId reason result with
     state := (state.terminate processId reason).publishRecorded processId (state.process processId).recorded }
 
-/-- The steps of a process itself: none while blocked, waiting or suspended, one
-otherwise. A receive without a match and with a timeout steps by timing out,
+/-- The steps of a process itself: none while blocked, waiting, including for
+the value it chooses (`Task.choices`), or suspended, one otherwise. A receive
+without a match and with a timeout steps by timing out,
 only with nothing left to handle (`State.awaitedEntry`), which it handles
 first. A positive timeout starts once the process waits after handling its
 queue, and what is queued after it starts can be taken as queued after it
@@ -1052,10 +1059,27 @@ value it resumes with if it was waiting for it, and the reason it exits with, if
           [{ event, state := handled, tasks := [(processId, ⟨next value, finish, none⟩)] }]
       | _, _ => [{ event, state := handled, tasks := [(processId, task)] }]
 
-/-- Every step of a process: its own, and handling its oldest signal. -/
+/-- The steps of a process choosing a value (`Request.choose`), one for each
+value of the domain, in order. Choosing changes no state. They are read from
+what the process waits for, which evaluating its computation is not needed for. -/
+@[expose] def Task.choices (state : State) (processId : PID) : Task α → List (Transition α)
+  | ⟨_, finish, some (.choose domain, next)⟩ =>
+      Kernel.map (fun value => { event := .request processId (.choose domain) (some value), state
+                                 tasks := [(processId, ⟨next value, finish, none⟩)] }) domain
+  | _ => []
+
+/-- Whether a process waits for a signal: for anything but the value it chooses. -/
+@[expose] def Task.waits (task : Task α) : Bool :=
+  match task.wait with
+  | some (.choose _, _) => false
+  | some _ => true
+  | none => false
+
+/-- Every step of a process: its own, handling its oldest signal, and choosing a value. -/
 @[expose] def Task.transitions (state : State) (processId : PID) (task : Task α) :
     List (Transition α) :=
-  Kernel.append (task.own state processId) (task.handle state processId)
+  Kernel.append (Kernel.append (task.own state processId) (task.handle state processId))
+    (task.choices state processId)
 
 /-- Whether a process's request may observe a monitor signal it parked, so that
 it may be sent first. Requests fall in three groups:
@@ -1066,20 +1090,21 @@ it may be sent first. Requests fall in three groups:
 - changes to the process's own monitors and links that read nothing else
   (`monitor/2`, which sends a parked signal itself, and `unlink/1`), and
   waiting for its own persistent term update, which follows staging it, and
-  recording its state for a law, which no process observes, so nothing is
-  parked;
+  recording its state for a law or choosing a value, which no process
+  observes, so nothing is parked;
 - everything else, which reads other processes (`is_process_alive/1`,
   `process_info/2`, `link/1`), shared state (persistent terms, timers), or
   what the process's monitors and links did (`demonitor/2`, `process_flag/2`). -/
 @[expose] def Request.observesParked (processId : PID) : Request → Bool
   | .exit target .. | .startTimer target .. => target == processId
   | .sendAlias alias _ => alias.dropLast == processId
-  | .monitor .. | .unlink _ | .persistentAwait | .record _ => false
+  | .monitor .. | .unlink _ | .persistentAwait | .record _ | .choose _ => false
   | _ => true
 
 /-- Whether a parked monitor signal of a process may be sent before its next
 step: it has no signal to handle, and its next step may observe the signal's
-effect. That is waiting (for a reply, a marker, or its own exit signal),
+effect. That is waiting (for a reply, a marker, or its own exit signal, not
+for the value it chooses, which observes nothing),
 receiving with no handled message matching (with any timeout), signaling
 itself, or a request that observes it (`Request.observesParked`). OTP sends a
 parked monitor signal when its process is scheduled out, or signals the same
@@ -1090,12 +1115,15 @@ through a step that may send it, which can always be taken first. Staging a
 persistent term update schedules the process out, and sends it then
 (`State.stage`). -/
 @[expose] def Task.unparks (state : State) (processId : PID) (task : Task α) : Bool :=
-  (state.process processId).queue.isEmpty && (task.wait.isSome || match task.computation with
-    | .receive _ select _ =>
-        (selectMessage (select (state.view processId)) (state.process processId).mailbox).isNone
-    | .send target _ _ => target == processId
-    | .request query _ => Request.observesParked processId query
-    | _ => false)
+  (state.process processId).queue.isEmpty && match task.wait with
+    | some (.choose _, _) => false
+    | some _ => true
+    | none => match task.computation with
+      | .receive _ select _ =>
+          (selectMessage (select (state.view processId)) (state.process processId).mailbox).isNone
+      | .send target _ _ => target == processId
+      | .request query _ => Request.observesParked processId query
+      | _ => false
 
 /-- Whether a computation starts with a process request, which hands it to the scheduler. -/
 @[expose] def isRequest : Result α → Bool
