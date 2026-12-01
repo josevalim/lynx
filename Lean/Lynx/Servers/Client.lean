@@ -9,7 +9,9 @@ The translator passes the callbacks the module defines as Lean functions,
 which the client calls directly instead of through the program table.
 
 A client calls `init/2` once, then `step/1` up to its budget of moves, and
-exits with reason `normal` once they are used. -/
+exits with reason `normal` once they are used. In a law with an `always`
+property, it publishes each state `init/2` and `step/1` return, for the
+property to read. -/
 
 namespace Lynx.Servers.Client
 
@@ -22,24 +24,29 @@ structure Callbacks where
   «init/2» : Option (Term → Term → Result) := none
   «step/1» : Option (Term → Result) := none
 
-/-- Take up to `moves` steps from `state`. A step returning `{stop, Reason, _}`
-exits with its reason, and any other return than `{ok, State}` exits with
-`{bad_return_value, Return}`. -/
-@[expose] def loop (callbacks : Callbacks) (state : Term) : Nat → Result
+/-- Publish a state, when `publishes`, then continue. -/
+@[expose] def publish (publishes : Bool) (state : Term) (next : Result) : Result :=
+  if publishes then .request (.publish state false) fun _ => next else next
+
+/-- Take up to `moves` steps from `state`. A step returning `{stop, Reason, State}`
+publishes its state and exits with its reason, and any other return than
+`{ok, State}` exits with `{bad_return_value, Return}`. -/
+@[expose] def loop (callbacks : Callbacks) (publishes : Bool) (state : Term) : Nat → Result
   | 0 => .error (.exit (.atom "normal"))
   | moves + 1 => do
     let some step := callbacks.«step/1» | .error (.error (.atom "undef"))
     match ← step state with
-    | .tuple ⟨[.atom "ok", state]⟩ => loop callbacks state moves
-    | .tuple ⟨[.atom "stop", reason, _]⟩ => .error (.exit reason)
+    | .tuple ⟨[.atom "ok", state]⟩ => publish publishes state (loop callbacks publishes state moves)
+    | .tuple ⟨[.atom "stop", reason, state]⟩ => publish publishes state (.error (.exit reason))
     | returned => .error (.exit (.tuple #[.atom "bad_return_value", returned]))
 
 /-- Run a client in the calling process, from the servers' map, its argument
-and its budget of moves. A module that does not define a callback raises
-`undef` once it is called. -/
-@[expose] def run (callbacks : Callbacks) (servers argument : Term) (moves : Nat) : Result := do
+and its budget of moves, publishing its states when `publishes`. A module that
+does not define a callback raises `undef` once it is called. -/
+@[expose] def run (callbacks : Callbacks) (servers argument : Term) (moves : Nat)
+    (publishes : Bool := false) : Result := do
   let some init := callbacks.«init/2» | .error (.error (.atom "undef"))
   let state ← init servers argument
-  loop callbacks state moves
+  publish publishes state (loop callbacks publishes state moves)
 
 end Lynx.Servers.Client

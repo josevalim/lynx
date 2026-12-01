@@ -1925,15 +1925,21 @@ private theorem PersistentTerms.eq_of_identical {first second : PersistentTerms}
 private theorem State.eq_of_identical {first second : State} (same : first.identical second = true)
     (elapsed : first.elapsed = second.elapsed) : first = second := by
   simp only [State.identical, Bool.and_eq_true] at same
-  obtain ⟨⟨⟨same, timed⟩, persistent⟩, timerCanceled⟩ := same
+  obtain ⟨⟨⟨⟨same, timed⟩, persistent⟩, timerCanceled⟩, published⟩ := same
   refine State.ext (eq_of_identicalLists (same := fun record record' : PID × ProcessState =>
       record.1 == record'.1 && record.2.identical record'.2) (fun {record record'} equal => ?_) same)
     (eq_of_identicalLists Timer.eq_of_identical timed) (PersistentTerms.eq_of_identical persistent) elapsed
     (by simpa using timerCanceled)
-  obtain ⟨key, value⟩ := record
-  obtain ⟨key', value'⟩ := record'
-  simp only [Bool.and_eq_true, beq_iff_eq] at equal
-  rw [equal.1, ProcessState.eq_of_identical equal.2]
+    (eq_of_identicalLists (same := fun entry entry' : PID × Term =>
+      entry.1 == entry'.1 && entry.2.identical entry'.2) (fun {entry entry'} equal => ?_) published)
+  · obtain ⟨key, value⟩ := record
+    obtain ⟨key', value'⟩ := record'
+    simp only [Bool.and_eq_true, beq_iff_eq] at equal
+    rw [equal.1, ProcessState.eq_of_identical equal.2]
+  · obtain ⟨key, value⟩ := entry
+    obtain ⟨key', value'⟩ := entry'
+    simp only [Bool.and_eq_true, beq_iff_eq] at equal
+    rw [equal.1, Term.eq_of_identical equal.2]
 
 /-- The owners of two keys that `Config.commutesAfter` lets commute. -/
 private theorem Key.owners_differ {processId other : PID}

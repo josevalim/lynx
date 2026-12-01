@@ -224,7 +224,7 @@ defmodule Lynx.Case do
   end
 
   # The expected expression, whether it is reached, and the proof of a law.
-  defp law_options(env, opts, extra) do
+  defp law_options(env, opts, extra, expected? \\ true) do
     if not Keyword.keyword?(opts) do
       compile_error!(env, "law options must be a keyword list")
     end
@@ -248,6 +248,9 @@ defmodule Lynx.Case do
 
         {{:ok, _}, {:ok, _}} ->
           compile_error!(env, "law accepts only one of :expects and :reaches")
+
+        {:error, :error} when not expected? ->
+          {nil, false}
 
         {:error, :error} ->
           compile_error!(env, "law requires the :expects or :reaches option to be given")
@@ -321,6 +324,26 @@ defmodule Lynx.Case do
       alongside the law's `:expects` or `:reaches`. As each server checks its
       own state, invariants add no steps to the runs.
 
+    * `:always` — a property that holds at every point of every run, in
+      place of `:expects` and `:reaches`. It reads `config`, as `:expects`
+      does, and `state`, the states the servers and clients published last,
+      in the same shape: `%{servers: %{name => state}, clients: %{role =>
+      [state]}}`. Every server publishes each state its callbacks return,
+      where invariants are checked, and every client the states
+      `c:Lynx.Client.init/2` and `c:Lynx.Client.step/1` return, and a
+      process's last published state stays once it exits. The property is
+      evaluated each time a server publishes, before it replies, once every
+      client published. So it never sees a client state that appears and
+      disappears between two server callbacks, nor those published after the
+      last server callback, nor what servers do while a client is still in
+      `c:Lynx.Client.init/2`, and a law whose servers handle nothing once
+      every client started holds whatever the property. When it is not
+      `true`, the server exits with `{:lynx_always, value}`, and a property
+      that raises ends the server as a crash does, which both fail the
+      run. The law states that every run settles. Like invariants, the property may only depend on what it
+      reads and the law's arguments. Publishing adds steps to every run, so
+      laws without `:always` do not publish.
+
   ## Proofs
 
   The law runs under a root process, `«name:server/n»`, which starts the
@@ -379,7 +402,25 @@ defmodule Lynx.Case do
   defp server_law_definition(env, call, opts) do
     {name, args, params} = law_call(env, call)
 
-    {expects, reaches?, proof} = law_options(env, opts, [:config, :bound, :invariants])
+    if not Keyword.keyword?(opts) do
+      compile_error!(env, "law options must be a keyword list")
+    end
+
+    # A law states one property, which may be always.
+    {always, opts} =
+      if Keyword.has_key?(opts, :always) do
+        if Keyword.has_key?(opts, :expects) or Keyword.has_key?(opts, :reaches) do
+          compile_error!(env, "law accepts only one of :always, :expects, and :reaches")
+        end
+
+        {always, opts} = Keyword.pop_first(opts, :always)
+        {{:ok, always}, opts}
+      else
+        {nil, opts}
+      end
+
+    {expects, reaches?, proof} =
+      law_options(env, opts, [:config, :bound, :invariants], always == nil)
 
     for param <- [:config, :state], param in params do
       compile_error!(env, "server law arguments cannot be named #{param}")
@@ -427,10 +468,15 @@ defmodule Lynx.Case do
           Map.put(law, :invariants, for({server, helper, _} <- invariants, do: {server, helper})),
         else: law
 
+    always_name = :"#{name}:always"
+    law = if always, do: Map.put(law, :always, always_name), else: law
+
     law =
-      if reaches?,
-        do: Map.put(law, :reaches, ensures_name),
-        else: Map.put(law, :ensures, ensures_name)
+      cond do
+        always -> law
+        reaches? -> Map.put(law, :reaches, ensures_name)
+        true -> Map.put(law, :ensures, ensures_name)
+      end
 
     law =
       if Keyword.has_key?(opts, :requires),
@@ -472,17 +518,38 @@ defmodule Lynx.Case do
         end
       end
 
+    always =
+      with {:ok, always} <- always do
+        quote generated: true do
+          @doc false
+          def unquote(always_name)(
+                unquote_splicing(helper_args),
+                unquote({:config, [generated: true], nil}),
+                unquote({:state, [generated: true], nil})
+              ),
+              do: unquote(always)
+        end
+      end
+
+    # An always law has no expectation.
+    ensures =
+      if always == nil do
+        quote generated: true do
+          @doc false
+          def unquote(ensures_name)(
+                unquote_splicing(helper_args),
+                unquote({:config, [generated: true], nil})
+              ),
+              do: unquote(expects)
+        end
+      end
+
     definition =
       quote generated: true do
         unquote(requires)
         unquote_splicing(invariants)
-
-        @doc false
-        def unquote(ensures_name)(
-              unquote_splicing(helper_args),
-              unquote({:config, [generated: true], nil})
-            ),
-            do: unquote(expects)
+        unquote(always)
+        unquote(ensures)
 
         @doc false
         def unquote(config_name)(unquote_splicing(helper_args)), do: unquote(config)

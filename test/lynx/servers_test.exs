@@ -48,6 +48,21 @@ defmodule Lynx.ServersTest do
       """
     )
 
+    server_law(lock_held_by_a_locker,
+      config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {Locker, nil}}},
+      bound: [moves: 1, instances: 2],
+      always:
+        length(state.clients.lockers) == 2 and
+          (state.servers.lock.holder == nil or
+             :lists.member(elem(state.servers.lock.holder, 0), config.clients.lockers)),
+      proof: ~LEAN"""
+      refine ⟨8, ?_⟩
+      exact Lynx.Servers.concurrent_of_check
+        (Lynx.apply «lock_held_by_a_locker:server/0» [] 8) 1 2 256
+        (by lynx_counterexample; lynx_kernel)
+      """
+    )
+
     server_law(lockers_may_finish,
       config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {Locker, nil}}},
       bound: [moves: 1, instances: 2],

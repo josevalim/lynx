@@ -85,7 +85,9 @@ attribute [local instance high] Kernel.pidBEq
   identicalLists (fun record record' => record.1 == record'.1 && record.2.identical record'.2)
     first.processes second.processes &&
   identicalLists Timer.identical first.timers second.timers &&
-  first.persistent.identical second.persistent && first.timerCanceled == second.timerCanceled
+  first.persistent.identical second.persistent && first.timerCanceled == second.timerCanceled &&
+  identicalLists (fun entry entry' => entry.1 == entry'.1 && entry.2.identical entry'.2)
+    first.published second.published
 
 /-! ### Keys -/
 
@@ -409,6 +411,8 @@ namespace Field
 @[expose] def table : Nat := 131072
 /-- The staged persistent term update, a field of `clock`. -/
 @[expose] def staged : Nat := 262144
+/-- The published states, a field of `clock`. -/
+@[expose] def published : Nat := 524288
 end Field
 
 /-- A process, and the fields of its record a step reads and writes. -/
@@ -491,6 +495,9 @@ receiver is live, as a live receiver keeps every signal. -/
   | .persistentPut .. | .persistentErase _ =>
       some ([(clock, Field.table ||| Field.staged, Field.staged), (processId, Field.parked, 0)], false)
   | .persistentAwait => some ([(clock, Field.staged, 0)], false)
+  -- Published states are a field of `clock`, which observing reads.
+  | .publish _ observe =>
+      some ([(clock, if observe then Field.published else 0, Field.published)], false)
 
 /-- Every field of a record. -/
 @[expose] def Field.all : Nat := 131071

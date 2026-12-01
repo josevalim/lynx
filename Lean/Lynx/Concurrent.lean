@@ -187,6 +187,9 @@ deriving Repr
   /-- Whether a process canceled a timer yet to fire, whose reply depends on the
   time elapsed. -/
   timerCanceled : Bool := false
+  /-- The states processes published for a law's properties, in the order of
+  their PIDs, kept once the processes end. -/
+  published : List (PID × Term) := []
 
 /-- Whether one PID comes before another, comparing their paths. -/
 @[expose] def pidBefore : PID → PID → Bool
@@ -232,6 +235,63 @@ deriving Repr
     show cond (Kernel.pidBefore processId other) _ (_ :: Kernel.insertSorted processId process rest) = _
     rw [ih, Kernel.pidBefore_eq]
     cases before : Lynx.Concurrent.pidBefore processId other <;> simp [Lynx.Concurrent.insertSorted, before]
+
+/-- Insert a published state in PID order. -/
+@[expose] def insertPublished (processId : PID) (published : Term) :
+    List (PID × Term) → List (PID × Term)
+  | [] => [(processId, published)]
+  | (other, value) :: rest =>
+      if pidBefore processId other then (processId, published) :: (other, value) :: rest
+      else (other, value) :: insertPublished processId published rest
+
+/-- `insertPublished`, by `List.rec` for the kernel. -/
+@[expose] noncomputable def Kernel.insertPublished (processId : PID) (published : Term)
+    (states : List (PID × Term)) : List (PID × Term) :=
+  @List.rec (PID × Term) (fun _ => List (PID × Term)) [(processId, published)]
+    (fun entry rest inserted =>
+      cond (Kernel.pidBefore processId entry.1) ((processId, published) :: entry :: rest)
+        (entry :: inserted))
+    states
+
+@[csimp] theorem Kernel.insertPublished_eq :
+    @Kernel.insertPublished = @Lynx.Concurrent.insertPublished := by
+  funext processId published states
+  induction states with
+  | nil => rfl
+  | cons entry rest ih =>
+    obtain ⟨other, value⟩ := entry
+    show cond (Kernel.pidBefore processId other) _ (_ :: Kernel.insertPublished processId published rest) = _
+    rw [ih, Kernel.pidBefore_eq]
+    cases before : Lynx.Concurrent.pidBefore processId other <;>
+      simp [Lynx.Concurrent.insertPublished, before]
+
+/-- Replace the state a process published, keeping them in PID order, so the
+state does not depend on the order in which processes published. -/
+@[expose] def State.publish (state : State) (processId : PID) (published : Term) : State :=
+  { state with published :=
+      Kernel.insertPublished processId published (Kernel.filter (·.1 != processId) state.published) }
+
+/-- A list of published states as a list of `{Pid, State}`. -/
+@[expose] def observeList : List (PID × Term) → Term
+  | [] => .nil
+  | (processId, published) :: rest => .cons (.tuple #[.pid processId, published]) (observeList rest)
+
+/-- `observeList`, by `List.rec` for the kernel. -/
+@[expose] noncomputable def Kernel.observeList (states : List (PID × Term)) : Term :=
+  @List.rec (PID × Term) (fun _ => Term) .nil
+    (fun entry _ rest => .cons (.tuple #[.pid entry.1, entry.2]) rest) states
+
+@[csimp] theorem Kernel.observeList_eq : @Kernel.observeList = @Lynx.Concurrent.observeList := by
+  funext states
+  induction states with
+  | nil => rfl
+  | cons entry rest ih =>
+    obtain ⟨other, value⟩ := entry
+    show Term.cons _ (Kernel.observeList rest) = _
+    rw [ih]; rfl
+
+/-- The published states, as a list of `{Pid, State}`. -/
+@[expose] def State.observe (state : State) : Term := Kernel.observeList state.published
 
 /-- Replace the record of a process, keeping the records in PID order, so the
 state does not depend on the order in which processes were created. -/
@@ -749,6 +809,9 @@ erl_bif_persistent.c). -/
       match state.persistent.staged with
       | some update => if update.owner == processId then .suspended else .reply (.atom "ok") state
       | none => .reply (.atom "ok") state
+  | .publish published observe =>
+      let state := state.publish processId published
+      .reply (if observe then state.observe else .atom "ok") state
 
 /-- The runtime of a single process continuing from its environment, with the
 time elapsed when timers are canceled. -/

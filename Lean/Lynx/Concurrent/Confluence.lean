@@ -168,7 +168,7 @@ public theorem ProcessState.Quiet.normalizeRecord {process : ProcessState} (quie
 /-- Normalizing keeps a state whose records are quiet. -/
 public theorem State.normalize_of_quiet {state : State} (quiet : ∀ entry ∈ state.processes, entry.2.Quiet) :
     state.normalize = state := by
-  refine State.ext ?_ rfl rfl rfl rfl
+  refine State.ext ?_ rfl rfl rfl rfl rfl
   simp only [State.normalize_eq, Kernel.map_eq, Kernel.filter_eq]
   have mapped : state.processes.map (fun record => (record.1,
       state.normalizeRecord record.1 record.2)) = state.processes := by
@@ -586,7 +586,7 @@ private theorem State.Quiet.terminate_normalize {state : State} (sorted : state.
   obtain ⟨ended, ⟨reason', exiting, empty⟩, equal⟩ := quiet.terminate_eq found reason
   have sorted' : (state.terminate processId reason).Sorted := (State.Within.terminate ⟨sorted, rfl⟩ _ _).1
   have removedSorted : (state.remove processId).Sorted := (State.Within.remove ⟨sorted, rfl⟩ _).1
-  refine State.ext_records removedSorted (Sorted.normalize sorted') (fun other => ?_) ?_ ?_ ?_ ?_
+  refine State.ext_records removedSorted (Sorted.normalize sorted') (fun other => ?_) ?_ ?_ ?_ ?_ ?_
   · rw [State.record_normalize' sorted', equal, State.record_set, State.record_remove]
     split
     · simp [normRecord, exiting, empty, Option.filter, ProcessState.finished, Kernel.filter_eq]
@@ -598,6 +598,7 @@ private theorem State.Quiet.terminate_normalize {state : State} (sorted : state.
         have quiet' := quiet.2 _ _ record
         simp [quiet'.normRecord, Option.filter, ProcessState.finished, quiet'.1]
   · simp [State.normalize_eq, equal, State.set, State.remove, quiet.1]
+  · simp [State.normalize_eq, equal, State.set, State.remove]
   · simp [State.normalize_eq, equal, State.set, State.remove]
   · simp [State.normalize_eq, equal, State.set, State.remove]
   · simp [State.normalize_eq, equal, State.set, State.remove]
@@ -719,7 +720,7 @@ private theorem State.remove_set {state : State} (sorted : state.Sorted) (proces
     (state.set processId process).remove processId = state.remove processId := by
   have sorted' : (state.set processId process).Sorted := Lynx.Concurrent.Sorted.insertRecord sorted processId _
   refine State.ext_records (State.Within.remove ⟨sorted, rfl⟩ _).1 (State.Within.remove ⟨sorted', rfl⟩ _).1
-    (fun other => ?_) rfl rfl rfl rfl
+    (fun other => ?_) rfl rfl rfl rfl rfl
   rw [State.record_remove, State.record_remove, State.record_set]
   split <;> rfl
 
