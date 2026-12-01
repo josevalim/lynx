@@ -431,6 +431,124 @@ theorem invariant_before_always :
         (some fun _ => pure (.atom "false")))) = true := by
   decide +kernel
 
+/-! ### Choices -/
+
+/-- Choose a value of a domain, as a client does. -/
+private def chooseFrom (domain : List Term) : Result := .request (.choose domain) .ok
+
+private def receiveAny : Result :=
+  .receive .infinity (fun _ message => some message) fun
+    | some message => .ok message
+    | none => .ok .nil
+
+/-- Receive a queued message, or `timeout` when there is none. -/
+private def poll : Result :=
+  .receive .immediate (fun _ message => some message) fun
+    | some message => .ok message
+    | none => .ok (.atom "timeout")
+
+/-- Accept the runs whose root returns one of these values. -/
+private def oneOf (values : List Term) (last : Concurrent.Config Term) : Bool :=
+  match last.outcome with
+  | .ok value => values.any fun expected => Term.equalExact (Term.fuel expected value) expected value
+  | _ => false
+
+private def pairOf (first second : Int) : Term := .tuple #[.integer first, .integer second]
+
+/-- Exploration follows every value a process chooses. -/
+theorem choose_follows_every_value :
+    Concurrent.check (oneOf [.integer 1, .integer 2, .integer 3]) 8
+      (.start {} (chooseFrom [.integer 1, .integer 2, .integer 3])) = true := by
+  decide +kernel
+
+theorem choose_reaches_every_value :
+    Concurrent.check (oneOf [.integer 1, .integer 2]) 8
+      (.start {} (chooseFrom [.integer 1, .integer 2, .integer 3])) = false := by
+  decide +kernel
+
+/-- A child chooses a value and sends it, while its parent chooses one too:
+taking each process's choices alone still reaches every pair. -/
+private def choosingPair : Result :=
+  .get fun env => .schedule {} (do
+      let value ← chooseFrom [.integer 1, .integer 2]
+      .send env.currentPid value (.ok .nil))
+    fun _ => do
+      let chosen ← chooseFrom [.integer 1, .integer 2]
+      let received ← receiveAny
+      .ok (.tuple #[received, chosen])
+
+theorem choices_combine :
+    Concurrent.check (oneOf [pairOf 1 1, pairOf 1 2, pairOf 2 1, pairOf 2 2]) 32 (.start {} choosingPair) = true := by
+  decide +kernel
+
+theorem choices_reach_every_pair :
+    Concurrent.check (oneOf [pairOf 1 1, pairOf 1 2, pairOf 2 1]) 32 (.start {} choosingPair) = false := by
+  decide +kernel
+
+/-- A process killed while it chooses sends nothing, and otherwise sends
+what it chose. -/
+private def killedChooser : Result :=
+  .get fun env => .schedule {} (do
+      let value ← chooseFrom [.atom "a", .atom "b"]
+      .send env.currentPid value (.ok .nil))
+    fun child => do
+      let _ ← «exit/2» deep (.pid child) (.atom "kill")
+      poll
+
+theorem killed_chooser :
+    Concurrent.check (oneOf [.atom "a", .atom "b", .atom "timeout"]) 32 (.start {} killedChooser) = true := by
+  decide +kernel
+
+theorem killed_chooser_may_send_each :
+    (Concurrent.check (oneOf [.atom "a", .atom "timeout"]) 32 (.start {} killedChooser) ||
+      Concurrent.check (oneOf [.atom "b", .atom "timeout"]) 32 (.start {} killedChooser) ||
+      Concurrent.check (oneOf [.atom "a", .atom "b"]) 32 (.start {} killedChooser)) = false := by
+  decide +kernel
+
+/-- A chooser trapping exits keeps choosing when an exit signal reaches it, and
+receives it as a message. -/
+private def trappingChooser : Result :=
+  .get fun env => .schedule {} (do
+      let _ ← «process_flag/2» deep (.atom "trap_exit") (.atom "true")
+      .send env.currentPid (.atom "ready") (do
+        let value ← chooseFrom [.atom "a", .atom "b"]
+        let signal ← receiveAny
+        .send env.currentPid (.tuple #[value, signal]) (.ok .nil)))
+    fun child => do
+      let _ ← receiveAny
+      let _ ← «exit/2» deep (.pid child) (.atom "boom")
+      receiveAny
+
+private def exitFrom (value : String) : Term :=
+  .tuple #[.atom value, .tuple #[.atom "EXIT", .pid [], .atom "boom"]]
+
+theorem trapping_chooser_keeps_choosing :
+    Concurrent.check (oneOf [exitFrom "a", exitFrom "b"]) 64 (.start {} trappingChooser) = true := by
+  decide +kernel
+
+theorem trapping_chooser_reaches_every_value :
+    Concurrent.check (oneOf [exitFrom "a"]) 64 (.start {} trappingChooser) = false := by
+  decide +kernel
+
+/-- A message reaching a chooser is handled before or after it chooses. -/
+private def messagedChooser : Result :=
+  .get fun env => .schedule {} (do
+      let value ← chooseFrom [.atom "a", .atom "b"]
+      let message ← receiveAny
+      .send env.currentPid (.tuple #[value, message]) (.ok .nil))
+    fun child => .send child (.atom "hi") receiveAny
+
+theorem messaged_chooser :
+    Concurrent.check (oneOf [.tuple #[.atom "a", .atom "hi"], .tuple #[.atom "b", .atom "hi"]]) 32
+      (.start {} messagedChooser) = true := by
+  decide +kernel
+
+/-- Choosing from no value never continues: the run deadlocks. `Lynx.Client.choose/1`
+raises instead before choosing. -/
+theorem choose_nothing_deadlocks :
+    Concurrent.check (·.outcome matches .deadlock) 8 (.start {} (chooseFrom [])) = true := by
+  decide +kernel
+
 /-- Settled runs prove the law over every run. -/
 example : Lynx.Servers.concurrent 1 2 anything (root counter caller 1 2) :=
   Lynx.Servers.concurrent_of_check _ 1 2 128 (by lynx_counterexample; lynx_kernel)

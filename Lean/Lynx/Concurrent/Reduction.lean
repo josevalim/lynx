@@ -84,8 +84,15 @@ step; keep them in sync. -/
           | some (_, event, next, _) =>
               (counterexampleSleep accept depth sleep next).map fun (events, failure) => (event :: events, failure)
           | none =>
-              let steps := Kernel.map (fun (key, event, next, _) => (key, event, next)) tagged
-              exploreFailure (counterexampleSleep accept depth) (config.staysAfter steps) sleep [] steps
+              match Kernel.find? (·.1.chooser.isSome) tagged with
+              | some (key, _, _, _) =>
+                  tagged.findSome? fun (key', event, next, _) =>
+                    if key'.chooser != key.chooser then none
+                    else (counterexampleSleep accept depth sleep next).map fun (events, failure) =>
+                      (event :: events, failure)
+              | none =>
+                  let steps := Kernel.map (fun (key, event, next, _) => (key, event, next)) tagged
+                  exploreFailure (counterexampleSleep accept depth) (config.staysAfter steps) sleep [] steps
 
 /-- The first run that `check` rejects, as the events of its steps and how it
 fails. Evaluating it is a fast way to find why a check fails. -/

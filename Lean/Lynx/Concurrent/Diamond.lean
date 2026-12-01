@@ -581,6 +581,27 @@ private theorem State.Within.handleStep {state : State} (sorted : state.Within e
     · simp only [List.mem_singleton] at mem; subst mem; exact handled.ended _ _ _ _ _
     · split at mem <;> simp only [List.mem_singleton] at mem <;> subst mem <;> exact handled
 
+/-- A choice continues the process with a value of its domain, leaving the state as it is. -/
+private theorem Task.mem_choices {state : State} {processId : PID} {task : Task α} {transition : Transition α}
+    (mem : transition ∈ task.choices state processId) :
+    ∃ (domain : List Term) (next : Term → Result task.β) (value : Term),
+      task.wait = some (.choose domain, next) ∧ value ∈ domain ∧
+      transition = { event := .request processId (.choose domain) (some value), state
+                     tasks := [(processId, ⟨next value, task.finish, none⟩)] } := by
+  obtain ⟨computation, finish, wait⟩ := task
+  cases wait with
+  | none => simp [Task.choices] at mem
+  | some pair =>
+    obtain ⟨wait, next⟩ := pair
+    cases wait <;> simp only [Task.choices, List.not_mem_nil] at mem
+    simp only [Kernel.map_eq, List.mem_map] at mem
+    obtain ⟨value, inside, rfl⟩ := mem
+    exact ⟨_, _, value, rfl, inside, rfl⟩
+
+private theorem Task.choices_state {state : State} {processId : PID} {task : Task α} {transition : Transition α}
+    (mem : transition ∈ task.choices state processId) : transition.state = state := by
+  obtain ⟨_, _, _, _, _, rfl⟩ := Task.mem_choices mem; rfl
+
 /-- A configuration whose records are sorted. -/
 private def Config.Within (elapsed : PID → Nat → Nat) : Config α → Prop
   | .start _ _ elapsed' => elapsed' = elapsed
@@ -618,9 +639,10 @@ private theorem Config.Within.step {config next : Config α} {event : Event} (so
       obtain ⟨-, rfl⟩ := same
       have : transition.state.Within elapsed := by
         simp only [Task.transitions, Kernel.append_eq, List.mem_append] at possible
-        rcases possible with possible | possible
+        rcases possible with (possible | possible) | possible
         · exact sorted.own possible
         · exact sorted.handleStep possible
+        · rw [Task.choices_state possible]; exact sorted
       unfold Transition.apply
       split
       · exact ⟨.nil, this.2.1, .nil⟩
@@ -901,9 +923,10 @@ private theorem Config.Normalized.step {config next : Config α} {event : Event}
       obtain ⟨-, rfl⟩ := same
       have : transition.state.Within elapsed := by
         simp only [Task.transitions, Kernel.append_eq, List.mem_append] at possible
-        rcases possible with possible | possible
+        rcases possible with (possible | possible) | possible
         · exact sorted.own possible
         · exact sorted.handleStep possible
+        · rw [Task.choices_state possible]; exact sorted
       unfold Transition.apply
       split
       · trivial
@@ -978,7 +1001,7 @@ private theorem State.request_continue {state state' answered answered' : State}
 
 private theorem Wait.eq_of_identical {first second : Wait} (same : first.identical second = true) : first = second := by
   cases first <;> cases second <;> simp only [Wait.identical, beq_iff_eq, Bool.false_eq_true] at same <;>
-    first | rfl | rw [Term.eq_of_identical same] | rw [same]
+    first | rfl | rw [Term.eq_of_identical same] | rw [same] | rw [Term.eq_of_identicalList same]
 
 /-- A process's own step leaves the same processes and outcome in two states
 where it reads the same. -/
@@ -1200,7 +1223,7 @@ private theorem Config.step_of_stepOf {config next : Config α} {key : Key} {eve
     refine .inl (.inl (.inl (.inl ⟨(before, (processId, task), after), by rw [splitAt_eq split]; exact mem_splits,
       transition, ?_, rfl⟩)))
     simp only [Task.transitions, Kernel.append_eq, List.mem_append]
-    exact .inl (List.mem_of_head? head)
+    exact .inl (.inl (List.mem_of_head? head))
   | .running state tasks finished false, .handle processId =>
     simp only [Config.stepOf, Option.bind_eq_some_iff, Option.map_eq_some_iff, Prod.mk.injEq] at found
     obtain ⟨⟨before, task, after⟩, split, transition, head, rfl, rfl⟩ := found
@@ -1209,7 +1232,7 @@ private theorem Config.step_of_stepOf {config next : Config α} {key : Key} {eve
     refine .inl (.inl (.inl (.inl ⟨(before, (processId, task), after), by rw [splitAt_eq split]; exact mem_splits,
       transition, ?_, rfl⟩)))
     simp only [Task.transitions, Kernel.append_eq, List.mem_append]
-    exact .inr (List.mem_of_head? head)
+    exact .inl (.inr (List.mem_of_head? head))
   | .running state tasks finished false, .link processId target =>
     simp only [Config.stepOf, Option.map_eq_some_iff, Prod.mk.injEq] at found
     obtain ⟨next', phase, rfl, rfl⟩ := found
@@ -1256,6 +1279,15 @@ private theorem Config.step_of_stepOf {config next : Config α} {key : Key} {eve
     obtain ⟨rfl, rfl⟩ := equal
     simp only [Step, Config.successors, Kernel.append_eq, Kernel.map_eq, List.mem_append, List.mem_map]
     exact .inr ⟨update, by simp [staged], rfl⟩
+  | .running state tasks finished false, .choose processId index =>
+    simp only [Config.stepOf, Option.bind_eq_some_iff, Option.map_eq_some_iff, Prod.mk.injEq] at found
+    obtain ⟨⟨before, task, after⟩, split, transition, chosen, rfl, rfl⟩ := found
+    simp only [Step, Config.successors, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, List.mem_append,
+      List.mem_flatMap, List.mem_map]
+    refine .inl (.inl (.inl (.inl ⟨(before, (processId, task), after), by rw [splitAt_eq split]; exact mem_splits,
+      transition, ?_, rfl⟩)))
+    simp only [Task.transitions, Kernel.append_eq, List.mem_append]
+    exact .inr (List.mem_of_getElem? chosen)
 
 /-! ### At most one process finishes the run -/
 
@@ -1318,6 +1350,13 @@ private theorem Task.handle_keeps {state : State} {processId : PID} {task : Task
       · exact ⟨rfl, finishes⟩
       · exact ⟨rfl, finishes⟩
 
+private theorem Task.choices_keeps {state : State} {processId : PID} {task : Task α} {transition : Transition α}
+    (mem : transition ∈ task.choices state processId) : transition.Keeps processId task := by
+  obtain ⟨_, _, _, _, _, rfl⟩ := Task.mem_choices mem
+  intro entry inside finishes
+  simp only [List.mem_singleton] at inside; subst inside
+  exact ⟨rfl, finishes⟩
+
 /-- Every step keeps at most one process able to finish the run. -/
 private theorem Config.FinishesOnce.step {config next : Config α} {event : Event} (once : config.FinishesOnce)
     (step : Step config event next) : next.FinishesOnce := by
@@ -1345,9 +1384,10 @@ private theorem Config.FinishesOnce.step {config next : Config α} {event : Even
       obtain ⟨-, rfl⟩ := same
       have keeps : transition.Keeps processId task := by
         simp only [Task.transitions, Kernel.append_eq, List.mem_append] at possible
-        rcases possible with possible | possible
+        rcases possible with (possible | possible) | possible
         · exact Task.own_keeps possible
         · exact Task.handle_keeps possible
+        · exact Task.choices_keeps possible
       have split := eq_of_mem_splits split
       unfold Transition.apply
       split
@@ -1421,6 +1461,30 @@ private theorem Config.stepOf_own {state : State} {tasks : List (PID × Task α)
   obtain ⟨⟨before, task, after⟩, split, transition, head, -, rfl⟩ := found
   refine ⟨task, transition, lookup_of_splitAt split, head, ?_⟩
   simp only [Transition.apply, Kernel.append_eq, rewriteTask_of_splitAt split, List.append_assoc]
+
+/-- What choosing does, by key: the process continues with the value at the
+position, and the state is only normalized. -/
+private theorem Config.stepOf_choose {state : State} {tasks : List (PID × Task α)}
+    {finished : Option (Except Exception α)} {processId : PID} {index : Nat} {event : Event} {next : Config α}
+    (found : (Config.running state tasks finished false).stepOf (.choose processId index) = some (event, next)) :
+    ∃ (task : Task α) (domain : List Term) (resume : Term → Result task.β) (value : Term),
+      Kernel.lookup processId tasks = some task ∧ task.wait = some (.choose domain, resume) ∧
+      domain[index]? = some value ∧ event = .request processId (.choose domain) (some value) ∧
+      next = .running state.normalize
+        (rewriteTask processId (fun _ => [(processId, ⟨resume value, task.finish, none⟩)]) tasks) finished false := by
+  simp only [Config.stepOf, Option.bind_eq_some_iff, Option.map_eq_some_iff, Prod.mk.injEq] at found
+  obtain ⟨⟨before, task, after⟩, split, transition, chosen, rfl, rfl⟩ := found
+  obtain ⟨computation, finish, wait⟩ := task
+  cases wait with
+  | none => simp [Task.choices] at chosen
+  | some pair =>
+    obtain ⟨wait, resume⟩ := pair
+    cases wait <;> simp only [Task.choices, List.getElem?_nil, reduceCtorEq] at chosen
+    rename_i domain
+    simp only [Kernel.map_eq, List.getElem?_map, Option.map_eq_some_iff] at chosen
+    obtain ⟨value, at', rfl⟩ := chosen
+    refine ⟨_, domain, resume, value, lookup_of_splitAt split, rfl, at', rfl, ?_⟩
+    simp only [Transition.apply, Kernel.append_eq, rewriteTask_of_splitAt split, List.append_assoc]; rfl
 
 /-- What handling a signal does, by key. -/
 private theorem Config.stepOf_handle {state : State} {tasks : List (PID × Task α)} {finished : Option (Except Exception α)}
@@ -1991,6 +2055,7 @@ private theorem Config.processes_own {state : State} {tasks : List (PID × Task 
     {next next' last last' : Config α}
     (within : state.Within elapsed) (once : (Config.running state tasks finished false).FinishesOnce)
     (owners : (!((some processId).isSome && some processId == other.owner && true == other.isOwn)) = true)
+    (alone : other.chooser = none)
     (fresh : (Config.running state tasks finished false).spawnsFresh (.own processId) = true)
     (fresh' : (Config.running state tasks finished false).spawnsFresh other = true)
     (distinct : (Config.running state tasks finished false).distinctTasks = true)
@@ -2012,6 +2077,7 @@ private theorem Config.processes_own {state : State} {tasks : List (PID × Task 
   have elapsed₁ : state.elapsed = state₁.elapsed := within.2.1.trans within₁.2.1.symm
   have pairwise := distinct_of_distinctTasks distinct
   cases other with
+  | choose => simp [Key.chooser] at alone
   | own other =>
     have differ : processId ≠ other := Key.owners_differ owners
     obtain ⟨task', transition', lookup', waiting', head', exhausted', changes'⟩ := Config.own_step step' after'
@@ -2114,6 +2180,7 @@ private theorem Config.processes_of_fallback {state : State} {tasks : List (PID 
     {next next' last last' : Config α}
     (within : state.Within elapsed) (once : (Config.running state tasks finished false).FinishesOnce)
     (owners : (!(key.owner.isSome && key.owner == other.owner && key.isOwn == other.isOwn)) = true)
+    (alone : key.chooser = none) (alone' : other.chooser = none)
     (fresh : (Config.running state tasks finished false).spawnsFresh key = true)
     (fresh' : (Config.running state tasks finished false).spawnsFresh other = true)
     (distinct : (Config.running state tasks finished false).distinctTasks = true)
@@ -2135,11 +2202,11 @@ private theorem Config.processes_of_fallback {state : State} {tasks : List (PID 
     swap ⟨state₁, state₂, first, second⟩
   cases key with
   | own processId =>
-    exact Config.processes_own within once owners fresh fresh' distinct step step' after after' view view'
+    exact Config.processes_own within once owners alone' fresh fresh' distinct step step' after after' view view'
   | handle processId =>
     cases other with
     | own other =>
-      exact swapped (Config.processes_own within once (by simp [Key.owner, Key.isOwn]) fresh' fresh distinct
+      exact swapped (Config.processes_own within once (by simp [Key.owner, Key.isOwn]) alone fresh' fresh distinct
         step' step after' after view' view)
     | handle other =>
       have differ : processId ≠ other := by
@@ -2167,6 +2234,8 @@ private theorem Config.processes_of_fallback {state : State} {tasks : List (PID 
       obtain ⟨rfl, rfl, rfl, -⟩ := equal₂
       obtain ⟨task, read, lookup, -, changes, changes₂⟩ := Config.changes_handle_transfer step after' view
       exact Config.changes_comm_keeps changes keeps' keeps₁ changes₂
+    | choose => simp [Key.chooser] at alone'
+  | choose => simp [Key.chooser] at alone
   | link _ _ | phase _ | unpark _ | fire _ | commit =>
     have keeps := Config.changes_keeps rfl step
     obtain ⟨_, _, _, rfl⟩ := Config.running_of_stepOf after'
@@ -2177,7 +2246,7 @@ private theorem Config.processes_of_fallback {state : State} {tasks : List (PID 
     obtain ⟨rfl, rfl, rfl, -⟩ := equal₁
     cases other with
     | own other =>
-      exact swapped (Config.processes_own within once (by simp [Key.owner]) fresh' fresh distinct
+      exact swapped (Config.processes_own within once (by simp [Key.owner]) alone fresh' fresh distinct
         step' step after' after view' view)
     | handle other =>
       obtain ⟨task, read, lookup, -, changes', changes₁⟩ := Config.changes_handle_transfer step' after view'
@@ -2186,6 +2255,7 @@ private theorem Config.processes_of_fallback {state : State} {tasks : List (PID 
       have keeps' := Config.changes_keeps rfl step'
       have keeps₁ := Config.changes_keeps rfl after
       exact Config.changes_comm_none keeps keeps' keeps₁ keeps₂
+    | choose => simp [Key.chooser] at alone'
 
 /-- Two steps that the evaluated comparison of `Config.commutesAfter` accepts
 reach the same configuration in either order. -/
@@ -2194,6 +2264,7 @@ private theorem Config.commutes_of_fallback {state : State} {tasks : List (PID �
     {next next' last last' : Config α}
     (within : state.Within elapsed) (once : (Config.running state tasks finished false).FinishesOnce)
     (owners : (!(key.owner.isSome && key.owner == other.owner && key.isOwn == other.isOwn)) = true)
+    (alone : key.chooser = none) (alone' : other.chooser = none)
     (fresh : (Config.running state tasks finished false).spawnsFresh key = true)
     (fresh' : (Config.running state tasks finished false).spawnsFresh other = true)
     (distinct : (Config.running state tasks finished false).distinctTasks = true)
@@ -2204,7 +2275,7 @@ private theorem Config.commutes_of_fallback {state : State} {tasks : List (PID �
     (view' : (Config.running state tasks finished false).sameView next other = true)
     (same : last.sameAfter last' = true) : last = last' := by
   obtain ⟨tasks', finished', state₁, state₂, rfl, rfl⟩ :=
-    Config.processes_of_fallback within once owners fresh fresh' distinct step step' after after' view view'
+    Config.processes_of_fallback within once owners alone alone' fresh fresh' distinct step step' after after' view view'
   have within₁ : state₁.Within elapsed := Config.Within.step (Config.Within.step (config :=
     .running state tasks finished false) within (Config.step_of_stepOf step)) (Config.step_of_stepOf after)
   have within₂ : state₂.Within elapsed := Config.Within.step (Config.Within.step (config :=

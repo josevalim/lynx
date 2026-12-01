@@ -8,7 +8,8 @@ public import Lynx.Concurrent.Termination
 `Lynx.Concurrent.Config.successors`: signals are handled and persistent term updates
 become visible as soon as they can, the scheduler choices select which process
 steps next, and when no process can
-step otherwise, a positive timeout expires or the oldest timer fires. So every
+step otherwise, a positive timeout expires or the oldest timer fires. A
+process choosing continues with the first value of its domain. So every
 execution is a `Lynx.Concurrent.Run`, and it ends because runs do. -/
 
 namespace Lynx.Term.Runner
@@ -94,8 +95,10 @@ private def execute (root : PID) (env : Environment) (config : Config α) (curre
       match choose config current preferred choices with
       | (_, none) => (config.outcome, env)
       | (choices, some ⟨(event, next), _⟩) =>
-          -- Steps other processes cannot observe take no choice.
-          let (preferred, choices) := if event matches .internal _ | .request _ (.record _) _ then (.current, choices)
+          -- Steps other processes cannot observe take no choice. A process
+          -- choosing continues with the first value of its domain.
+          let (preferred, choices) := if event matches .internal _ | .request _ (.record _) _ |
+              .request _ (.choose _) _ then (.current, choices)
             else schedule choices
           execute root (track root env next) next ((owner event).getD current) preferred choices
 termination_by config

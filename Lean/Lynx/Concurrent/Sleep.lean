@@ -140,11 +140,14 @@ private theorem Config.stepOf_of_tagged {state : State} {tasks : List (PID × Ta
     (mem : (key, event, next, forced) ∈ (Config.running state tasks finished false).taggedSteps) :
     (Config.running state tasks finished false).stepOf key = some (event, next) := by
   simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
-    List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.mk.injEq] at mem
-  rcases mem with ((((⟨⟨before, ⟨processId, task⟩, after⟩, split, own | handle⟩ | ⟨⟨processId, _⟩, -, link | phase⟩) |
-    ⟨⟨processId, task⟩, mem, unpark⟩) | ⟨timer, firing, rfl, rfl, rfl, -⟩) | ⟨update, staged, rfl, rfl, rfl, -⟩)
+    Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.mk.injEq] at mem
+  rcases mem with ((((⟨⟨before, ⟨processId, task⟩, after⟩, split, (own | choose) | handle⟩ |
+    ⟨⟨processId, _⟩, -, link | phase⟩) | ⟨⟨processId, task⟩, mem, unpark⟩) | ⟨timer, firing, rfl, rfl, rfl, -⟩) |
+    ⟨update, staged, rfl, rfl, rfl, -⟩)
   · obtain ⟨transition, mem, rfl, rfl, rfl, -⟩ := own
     simp [Config.stepOf, splitAt_of_mem pairwise split, head?_of_length mem (Task.own_length ..)]
+  · obtain ⟨⟨transition, index⟩, mem, rfl, rfl, rfl, -⟩ := choose
+    simp [Config.stepOf, splitAt_of_mem pairwise split, List.mem_zipIdx_iff_getElem?.mp mem]
   · obtain ⟨transition, mem, rfl, rfl, rfl, -⟩ := handle
     simp [Config.stepOf, splitAt_of_mem pairwise split, head?_of_length mem (Task.handle_length ..)]
   · obtain ⟨target, -, found⟩ := link
@@ -179,14 +182,17 @@ private theorem Config.tagged_of_step {state : State} {tasks : List (PID × Task
   simp only [Step, Config.successors, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
     List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.mk.injEq] at step
   simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
-    List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.mk.injEq]
+    Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.mk.injEq]
   rcases step with ((((⟨⟨before, ⟨processId, task⟩, after⟩, split, transition, mem, rfl, rfl⟩ |
     ⟨⟨processId, record⟩, mem, phased, phases, rfl, rfl⟩) | ⟨⟨processId, task⟩, mem, unpark⟩) |
     ⟨timer, firing, rfl, rfl⟩) | ⟨update, staged, rfl, rfl⟩)
   · simp only [Task.transitions, Kernel.append_eq, List.mem_append] at mem
-    rcases mem with own | handle
-    · exact ⟨_, _, .inl (.inl (.inl (.inl ⟨_, split, .inl ⟨transition, own, rfl, rfl, rfl, rfl⟩⟩)))⟩
+    rcases mem with (own | handle) | choose
+    · exact ⟨_, _, .inl (.inl (.inl (.inl ⟨_, split, .inl (.inl ⟨transition, own, rfl, rfl, rfl, rfl⟩)⟩)))⟩
     · exact ⟨_, _, .inl (.inl (.inl (.inl ⟨_, split, .inr ⟨transition, handle, rfl, rfl, rfl, rfl⟩⟩)))⟩
+    · obtain ⟨index, chosen⟩ := List.mem_iff_getElem?.mp choose
+      exact ⟨_, _, .inl (.inl (.inl (.inl ⟨_, split, .inl (.inr ⟨(transition, index),
+        List.mem_zipIdx_iff_getElem?.mpr chosen, rfl, rfl, rfl, rfl⟩)⟩)))⟩
   · simp only [State.phases, Kernel.append_eq, Kernel.filterMap_eq, List.mem_append, List.mem_filterMap] at phases
     rcases phases with ⟨target, linked, found⟩ | found
     · exact ⟨.link processId target, false, .inl (.inl (.inl (.inr ⟨_, mem, .inl ⟨target, linked, by simp [found]⟩⟩)))⟩
@@ -210,18 +216,26 @@ private theorem Config.tagged_of_stepOf {state : State} {tasks : List (PID × Ta
     (found : (Config.running state tasks finished false).stepOf key = some (event, next)) :
     ∃ forced, (key, event, next, forced) ∈ (Config.running state tasks finished false).taggedSteps := by
   simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
-    List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.mk.injEq]
+    Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.mk.injEq]
   cases key with
   | own processId =>
     simp only [Config.stepOf, Option.bind_eq_some_iff, Option.map_eq_some_iff, Prod.mk.injEq] at found
     obtain ⟨⟨before, task, after⟩, split, transition, head, rfl, rfl⟩ := found
     have split' : (before, (processId, task), after) ∈ splits tasks := by rw [splitAt_eq split]; exact mem_splits
-    exact ⟨_, .inl (.inl (.inl (.inl ⟨_, split', .inl ⟨transition, List.mem_of_head? head, rfl, rfl, rfl, rfl⟩⟩)))⟩
+    exact ⟨_, .inl (.inl (.inl (.inl ⟨_, split', .inl (.inl ⟨transition, List.mem_of_head? head, rfl, rfl, rfl,
+      rfl⟩)⟩)))⟩
   | handle processId =>
     simp only [Config.stepOf, Option.bind_eq_some_iff, Option.map_eq_some_iff, Prod.mk.injEq] at found
     obtain ⟨⟨before, task, after⟩, split, transition, head, rfl, rfl⟩ := found
     have split' : (before, (processId, task), after) ∈ splits tasks := by rw [splitAt_eq split]; exact mem_splits
-    exact ⟨_, .inl (.inl (.inl (.inl ⟨_, split', .inr ⟨transition, List.mem_of_head? head, rfl, rfl, rfl, rfl⟩⟩)))⟩
+    exact ⟨_, .inl (.inl (.inl (.inl ⟨_, split', .inr ⟨transition, List.mem_of_head? head, rfl, rfl, rfl,
+      rfl⟩⟩)))⟩
+  | choose processId index =>
+    simp only [Config.stepOf, Option.bind_eq_some_iff, Option.map_eq_some_iff, Prod.mk.injEq] at found
+    obtain ⟨⟨before, task, after⟩, split, transition, chosen, rfl, rfl⟩ := found
+    have split' : (before, (processId, task), after) ∈ splits tasks := by rw [splitAt_eq split]; exact mem_splits
+    exact ⟨_, .inl (.inl (.inl (.inl ⟨_, split', .inl (.inr ⟨(transition, index),
+      List.mem_zipIdx_iff_getElem?.mpr chosen, rfl, rfl, rfl, rfl⟩)⟩)))⟩
   | link processId target =>
     simp only [Config.stepOf, Option.map_eq_some_iff, Prod.mk.injEq] at found
     obtain ⟨next', phase, rfl, rfl⟩ := found
@@ -267,7 +281,7 @@ private theorem Config.next_of_keepsTasks {state : State} {tasks : List (PID × 
     (step : (Config.running state tasks finished false).stepOf key = some (event, next)) :
     ∃ state', next = .running state' tasks finished false := by
   cases key with
-  | own => simp [Config.keepsTasks] at keeps
+  | own | choose => simp [Config.keepsTasks] at keeps
   | handle processId =>
     obtain ⟨task, view, lookup, -, state', task', lookup', rfl⟩ := Config.changes_handle step
     simp only [handleTaskChange] at lookup'
@@ -349,6 +363,15 @@ private theorem Config.absorbs {elapsed : PID → Nat → Nat} {state : State} {
   | link | phase | unpark | fire | commit =>
     obtain ⟨state₂, rfl⟩ := Config.changes_keeps rfl step'
     obtain ⟨state₃, rfl⟩ := Config.changes_keeps rfl after
+    exact finish rfl rfl
+  | choose processId index =>
+    obtain ⟨task, domain, resume, value, lookup, waiting, chosen, -, rfl⟩ := Config.stepOf_choose step'
+    obtain ⟨task₁, domain₁, resume₁, value₁, lookup₁, waiting₁, chosen₁, -, rfl⟩ := Config.stepOf_choose after
+    rw [lookup] at lookup₁; simp only [Option.some.injEq] at lookup₁; subst lookup₁
+    rw [waiting] at waiting₁
+    simp only [Option.some.injEq, Prod.mk.injEq, Wait.choose.injEq] at waiting₁
+    obtain ⟨rfl, rfl⟩ := waiting₁
+    rw [chosen] at chosen₁; simp only [Option.some.injEq] at chosen₁; subst chosen₁
     exact finish rfl rfl
 
 /-! ### Steps that stay asleep -/
@@ -1188,6 +1211,28 @@ private theorem TasksFresh.own {elapsed : PID → Nat → Nat} {state : State} {
       rw [same]
       exact State.alive_iff.mpr ⟨started, atChild, liveChild⟩
 
+/-- Choosing keeps the tasks fresh. -/
+private theorem TasksFresh.choose {elapsed : PID → Nat → Nat} {state : State} {tasks : List (PID × Task α)}
+    {processId : PID} {task task' : Task α} (within : state.Within elapsed)
+    (fresh : TasksFresh state tasks) (lookup : Kernel.lookup processId tasks = some task) :
+    TasksFresh state.normalize (rewriteTask processId (fun _ => [(processId, task')]) tasks) := by
+  obtain ⟨before, after, split⟩ := splitAt_of_lookup lookup
+  rw [rewriteTask_of_splitAt split]
+  rw [splitAt_eq split] at fresh
+  have normal := State.keepsLive_normalize within.1
+  have mine : (processId, task) ∈ before ++ (processId, task) :: after := by simp
+  obtain ⟨process, found, live⟩ := State.alive_iff.mp (fresh.2.1 _ mine)
+  refine TasksFresh.replace fresh (fun entry inside => ?_) (List.pairwise_singleton _ _)
+    (normal.mono fun _ inside => inside.elim) (fun entry inside _ => ?_) (fun entry inside same => ?_)
+  · simp only [List.mem_singleton] at inside; subst inside; exact .inl rfl
+  · obtain ⟨process', found', live', children⟩ := normal processId id process found live
+    rw [State.process_of_record found', children, State.process_of_record found]
+    refine ⟨State.alive_iff.mpr ⟨process', found', live'⟩, Nat.le_refl _, fun entry' inside' same' => ?_⟩
+    simp only [List.mem_singleton] at inside'; subst inside'
+    exact (append_ne_self _ _ same'.symm).elim
+  · simp only [List.mem_singleton] at inside; subst inside
+    exact (append_ne_self _ _ same.symm).elim
+
 /-- Handling a signal keeps the tasks fresh. -/
 private theorem TasksFresh.handle {elapsed : PID → Nat → Nat} {state : State} {tasks : List (PID × Task α)}
     {processId : PID} {task : Task α} {transition : Transition α} (within : state.Within elapsed)
@@ -1262,6 +1307,9 @@ private theorem Config.Fresh.step {elapsed : PID → Nat → Nat} {config next :
       split
       · exact TasksFresh.nil _
       · exact TasksFresh.handle within fresh lookup head
+    | choose processId index =>
+      obtain ⟨task, -, resume, value, lookup, -, -, -, rfl⟩ := Config.stepOf_choose found
+      exact TasksFresh.choose within fresh lookup
     | link processId target =>
       simp only [Config.stepOf, Option.map_eq_some_iff, Prod.mk.injEq] at found
       obtain ⟨phased, phase, -, rfl⟩ := found

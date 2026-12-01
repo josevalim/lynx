@@ -57,6 +57,11 @@ universe u v
     List β :=
   @List.rec α (fun _ => List β) [] (fun head _ rest => append (f head) rest) l
 
+/-- Each element with its position, as `List.zipIdx` pairs them. -/
+@[expose] noncomputable def zipIdx {α : Type u} (l : List α) (start : Nat := 0) : List (α × Nat) :=
+  @List.rec α (fun _ => Nat → List (α × Nat)) (fun _ => []) (fun head _ rest index => (head, index) :: rest (index + 1))
+    l start
+
 @[csimp] theorem append_eq_append : @append = @List.append := by
   funext α first second; induction first with
   | nil => rfl
@@ -141,6 +146,11 @@ universe u v
   | cons head tail ih =>
     rw [List.flatMap_cons, ← ih]
     show append (f head) (flatMap f tail) = _; rw [append_eq]
+
+@[csimp, simp] theorem zipIdx_eq : @zipIdx = @List.zipIdx := by
+  funext α l start; induction l generalizing start with
+  | nil => rfl
+  | cons head tail ih => simp only [List.zipIdx_cons, ← ih]; rfl
 
 /-- Equality of PIDs and references, by `List.rec` and `Nat.beq`. -/
 @[expose] noncomputable def pidEq (first second : List Nat) : Bool :=

@@ -696,6 +696,16 @@ private theorem replaces_acc {below : γ → γ → Prop} :
           exact this replacement smaller
         · exact restIh next' replaces'
 
+private theorem choices_below {state : State} {processId : PID} {task : Task α} {transition : Transition α}
+    (possible : transition ∈ task.choices state processId) :
+    ∀ item ∈ transition.tasks, Below (entry item) (entry (processId, task)) := by
+  unfold Task.choices at possible
+  split at possible
+  · simp only [Kernel.map_eq, List.mem_map] at possible
+    obtain ⟨value, -, rfl⟩ := possible
+    simp only [List.mem_singleton, forall_eq, entry]; exact .step .request
+  · simp at possible
+
 /-- The processes' computations, and the weight of the state. -/
 private def measure (state : State) (tasks : List (PID × Task α)) :
     List (Σ β, Result β × Bool) × Nat :=
@@ -712,7 +722,7 @@ private theorem process_step {state : State} {tasks before after : List (PID × 
       (measure state tasks) := by
   simp only [Task.transitions, Kernel.append_eq, List.mem_append] at possible
   have normalized := transition.state.weight_normalize
-  rcases possible with possible | possible
+  rcases possible with (possible | possible) | possible
   · exact .left _ _ ⟨before.map entry, entry (processId, task), after.map entry,
       transition.tasks.map entry, by simp [split], by simp, fun new mem => by
         simp only [List.mem_map] at mem
@@ -728,6 +738,11 @@ private theorem process_step {state : State} {tasks before after : List (PID × 
           simp only [List.mem_map] at mem
           obtain ⟨item, mem, rfl⟩ := mem
           exact below item mem⟩
+  · exact .left _ _ ⟨before.map entry, entry (processId, task), after.map entry,
+      transition.tasks.map entry, by simp [split], by simp, fun new mem => by
+        simp only [List.mem_map] at mem
+        obtain ⟨item, mem, rfl⟩ := mem
+        exact choices_below possible item mem⟩
 
 private theorem exhausted_acc (state : State) (tasks : List (PID × Task α)) (finished : Option (Except Exception α)) :
     Acc (fun next first => ∃ event, Step first event next) (Config.running state tasks finished true) :=

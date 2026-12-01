@@ -348,12 +348,22 @@ private theorem Task.retime_handle (state : State) (elapsed : PID → Nat → Na
       obtain ⟨computation, finish, wait⟩ := task
       cases resumed <;> cases wait <;> rfl
 
+private theorem Task.retime_choices (state : State) (elapsed : PID → Nat → Nat) (processId : PID)
+    (task : Task α) :
+    task.choices (state.retime elapsed) processId = (task.choices state processId).map (Transition.retime elapsed) := by
+  obtain ⟨computation, finish, wait⟩ := task
+  cases wait with
+  | none => simp [Task.choices]
+  | some pair =>
+    obtain ⟨wait, next⟩ := pair
+    cases wait <;> simp [Task.choices, Kernel.map_eq, Transition.retime, Function.comp_def]
+
 private theorem Task.retime_transitions (state : State) (elapsed : PID → Nat → Nat) (processId : PID)
     (task : Task α) (quiet : task.cancelsTimer state = false) :
     task.transitions (state.retime elapsed) processId =
       (task.transitions state processId).map (Transition.retime elapsed) := by
   simp only [Task.transitions, Kernel.append_eq, List.map_append, Task.retime_own _ _ _ _ quiet,
-    Task.retime_handle]
+    Task.retime_handle, Task.retime_choices]
 
 /-! ### Steps of configurations -/
 
@@ -477,7 +487,7 @@ private theorem Config.timerCanceled_of_cancelsTimer {config : Config α}
         after), ?_, transition, ?_, rfl⟩)))
       · rw [split]; exact mem_splits
       · simp only [Task.transitions, Kernel.append_eq, List.mem_append, Task.own, State.request, found]
-        exact .inl (by simp [transition])
+        exact .inl (.inl (by simp [transition]))
     · show transition.state.normalize.timerCanceled = true
       simp only [transition, State.modify]
       split <;> rfl
