@@ -575,8 +575,7 @@ defmodule Lynx.RunnerTest do
       "kind" => "theorem",
       "name" => name,
       "params" => [],
-      "ensures" => "ensures",
-      "ensures_purity" => purity,
+      "ensures" => %{"name" => "ensures", "purity" => purity},
       "span" => [4, 1],
       "proof" => %{"source" => proof, "indentation" => 0, "span" => [4, 15]}
     }
@@ -783,8 +782,7 @@ defmodule Lynx.RunnerDiagnosticsTest do
           ] do
         law =
           Map.merge(theorem("law", "fail \"deliberate failure\"", "sequential"), %{
-            "requires" => "requires",
-            "requires_purity" => "sequential"
+            "requires" => %{"name" => "requires", "purity" => "sequential"}
           })
 
         file(@literal_erl, "Elixir.#{name}", [
@@ -928,8 +926,7 @@ defmodule Lynx.RunnerDiagnosticsTest do
           "kind" => "theorem",
           "name" => name,
           "params" => [],
-          "ensures" => "ensures",
-          "ensures_purity" => "sequential",
+          "ensures" => %{"name" => "ensures", "purity" => "sequential"},
           "span" => [],
           "proof" => %{"source" => proof, "indentation" => 4, "span" => span}
         }
@@ -1053,8 +1050,7 @@ defmodule Lynx.RunnerDiagnosticsTest do
           "kind" => "theorem",
           "name" => name,
           "params" => [],
-          "ensures" => "ensures",
-          "ensures_purity" => "sequential",
+          "ensures" => %{"name" => "ensures", "purity" => "sequential"},
           "span" => [],
           "proof" => %{"source" => "exact )", "indentation" => 4, "span" => span}
         }
@@ -1164,8 +1160,7 @@ defmodule Lynx.RunnerDiagnosticsTest do
       "kind" => "theorem",
       "name" => name,
       "params" => [],
-      "ensures" => "ensures",
-      "ensures_purity" => purity,
+      "ensures" => %{"name" => "ensures", "purity" => purity},
       "span" => [4, 1],
       "proof" => %{"source" => proof, "indentation" => 0, "span" => [4, 15]}
     }

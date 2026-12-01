@@ -617,8 +617,10 @@ defmodule Lynx do
           optional(:requires) => atom(),
           optional(:ensures) => atom(),
           optional(:reaches) => atom(),
+          optional(:always) => atom(),
           optional(:config) => map(),
           optional(:bound) => keyword(),
+          optional(:invariants) => [{atom(), atom()}],
           optional(:trust) => :kernel | :native,
           required(:proof) => String.t() | Lynx.Lean.t()
         }
@@ -687,8 +689,11 @@ defmodule Lynx do
       `:config` is `%{servers: %{name => {module, arg}}, clients: %{role
       => {module, arg}}}`, where arguments may contain the law's variables.
       `:bound` is `[moves: k, instances: n]`, for `n` clients of each role
-      taking at most `k` steps each. See `Lynx.Case.server_law/2` for more
-      information.
+      taking at most `k` steps each. They may also set `:invariants`, a list
+      of server names and the names of properties of their states, and
+      `:always`, instead of `:ensures` and `:reaches`, the name of a property
+      of the pids and of every published state. See `Lynx.Case.server_law/2`
+      for more information.
 
     * `:proof` (required) — the Lean tactic proof, as a binary or as a
       `Lynx.Lean` value, usually built with `~LEAN`. Diagnostics point to the

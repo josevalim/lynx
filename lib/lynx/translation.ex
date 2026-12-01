@@ -13,6 +13,10 @@ defmodule Lynx.Translation do
   # Runtime functions that are not pure use the process environment, except
   # those that make process requests. Those receiving the dispatcher, to call
   # function values or read their information, are otherwise pure.
+  # The helpers a theorem calls, each as `%{"name" => name}`, to which
+  # assembling adds its purity and whether it dispatches.
+  @helper_keys ["requires", "ensures", "reaches", "always"]
+
   @runtime_purity %{
     {:erlang, :spawn, 1} => {:concurrent, false},
     {:erlang, :spawn_link, 1} => {:concurrent, false},
@@ -106,11 +110,13 @@ defmodule Lynx.Translation do
   Translates the given laws of a module and their reachable helpers.
 
   Each law is a map with `:name` (`{name, vars}`, with `Lynx.Var` arguments),
-  exactly one of `:ensures` and `:reaches` (the predicate function name), an
+  exactly one of `:ensures`, `:reaches`, and `:always` (the predicate function
+  name, where `:always` is only for laws over servers), an
   optional `:requires` (the precondition function name), and `:proof` (a binary
-  or `Lynx.Lean`). Laws over servers also have `:config`, `:bound`, and
+  or `Lynx.Lean`). Laws over servers also have `:config`, `:bound`,
   optional `:invariants`, a list of `{server name, function name}`, each a
-  property of that server's state checked by its loop.
+  property of that server's state checked by its loop. Their `:always`
+  property reads the pids and the published states.
   Laws keep their order, so proofs may use the laws before them.
   """
   def verify(%__MODULE__{} = translation, name, laws) when is_atom(name) and is_list(laws) do
@@ -124,16 +130,12 @@ defmodule Lynx.Translation do
       MapSet.put(seen, key)
     end)
 
-    # The ensures function of a server law also receives the pids, and its
-    # invariants the state of a server.
     helpers =
       for {{_, arity}, law, server} <- laws,
-          key <- ["requires", "ensures"],
-          Map.has_key?(law, key),
+          key <- @helper_keys,
+          %{"name" => helper} <- [law[key]],
           uniq: true,
-          do:
-            {String.to_atom(law[key]),
-             if(key == "ensures" and server, do: arity + 1, else: arity)}
+          do: {String.to_atom(helper), helper_arity(key, arity, server != nil)}
 
     invariants =
       for {{_, arity}, _, %{invariants: invariants}} <- laws,
@@ -159,9 +161,15 @@ defmodule Lynx.Translation do
     put_in(translation.modules[name].laws, laws)
   end
 
+  # The expectation of a server law also receives the pids, and its always
+  # property the pids and the published states.
+  defp helper_arity("requires", arity, _server?), do: arity
+  defp helper_arity("always", arity, _server?), do: arity + 2
+  defp helper_arity(_key, arity, server?), do: if(server?, do: arity + 1, else: arity)
+
   defp law!(%{name: {name, params}} = law) when is_atom(name) and is_list(params) do
     for key <- Map.keys(law),
-        key not in ~w(name requires ensures reaches invariants proof config bound trust)a do
+        key not in ~w(name requires ensures reaches invariants always proof config bound trust)a do
       raise ArgumentError, "unknown law key #{inspect(key)} in #{inspect(law)}"
     end
 
@@ -172,25 +180,28 @@ defmodule Lynx.Translation do
             "law parameters must be variables with unique names, got: #{inspect(params)}"
     end
 
-    {ensures, reaches} =
-      case law do
-        %{ensures: _, reaches: _} ->
-          raise ArgumentError, "law #{name} accepts only one of :ensures and :reaches"
+    # What the law states, as the name of its helper under its kind.
+    {kind, helper} =
+      case Map.to_list(Map.take(law, [:ensures, :reaches, :always])) do
+        [{kind, helper}] when is_atom(helper) ->
+          {kind, helper}
 
-        %{ensures: ensures} when is_atom(ensures) ->
-          {ensures, %{}}
+        [{kind, other}] ->
+          raise ArgumentError,
+                "law #{name} :#{kind} must be a function name, got: #{inspect(other)}"
 
-        %{reaches: reaches} when is_atom(reaches) ->
-          {reaches, %{"reaches" => true}}
+        [] ->
+          raise ArgumentError,
+                "law #{name} requires an :ensures, :reaches, or :always function name"
 
-        %{} ->
-          raise ArgumentError, "law #{name} requires an :ensures or :reaches function name"
+        _ ->
+          raise ArgumentError, "law #{name} accepts only one of :ensures, :reaches, and :always"
       end
 
     requires =
       case law do
         %{requires: requires} when is_atom(requires) ->
-          %{"requires" => Atom.to_string(requires)}
+          %{"requires" => %{"name" => Atom.to_string(requires)}}
 
         %{requires: other} ->
           raise ArgumentError,
@@ -259,6 +270,11 @@ defmodule Lynx.Translation do
           server
       end
 
+    if kind == :always and server == nil do
+      raise ArgumentError,
+            "law #{name} :always requires :config, as only laws over servers check it"
+    end
+
     trust =
       case law do
         %{trust: :native} ->
@@ -276,13 +292,12 @@ defmodule Lynx.Translation do
       end
 
     theorem =
-      Map.merge(requires, reaches)
-      |> Map.merge(trust)
+      Map.merge(requires, trust)
       |> Map.merge(%{
         "kind" => "theorem",
         "name" => Atom.to_string(name),
         "params" => Enum.map(names, &Atom.to_string/1),
-        "ensures" => Atom.to_string(ensures),
+        Atom.to_string(kind) => %{"name" => Atom.to_string(helper)},
         "proof" => proof,
         "span" => []
       })
@@ -299,7 +314,7 @@ defmodule Lynx.Translation do
   # name order, with arguments as Core whose law variables are its parameters.
   defp server_config!(name, names, config, bound) do
     # The pids of the servers and clients are passed to ensures as `config`,
-    # and the states of servers to invariants as `state`.
+    # and the states of servers to invariants and always as `state`.
     for var <- [:config, :state], var in names do
       raise ArgumentError, "law #{name} runs servers, so no variable may be named #{var}"
     end
@@ -936,7 +951,7 @@ defmodule Lynx.Translation do
               # Server laws also call the callbacks of their servers and clients.
               dispatches? =
                 Enum.any?(contents, fn law ->
-                  law["requires_dispatches"] || law["ensures_dispatches"] ||
+                  Enum.any?(@helper_keys, &get_in(law, [&1, "dispatches"])) ||
                     get_in(law, ["server", "dispatches"]) ||
                     Enum.any?(get_in(law, ["server", "servers"]) || [], fn server ->
                       get_in(server, ["invariant", "dispatches"])
@@ -1024,30 +1039,51 @@ defmodule Lynx.Translation do
   defp assemble_laws(%{laws: laws, translations: translations}, table?) do
     Enum.map(laws, fn {{_, arity}, law} ->
       law =
-        for key <- ["requires", "ensures"], Map.has_key?(law, key), reduce: law do
+        for key <- @helper_keys, Map.has_key?(law, key), reduce: law do
           law ->
-            # The ensures function of a server law also receives the pids.
-            arity = if key == "ensures" and law["server"], do: arity + 1, else: arity
-            helper = translations[{String.to_existing_atom(law[key]), arity}]
-            law = Map.put(law, key <> "_purity", Atom.to_string(helper.purity))
-            if helper.dispatches, do: Map.put(law, key <> "_dispatches", true), else: law
+            arity = helper_arity(key, arity, law["server"] != nil)
+            Map.update!(law, key, &with_helper_purity(&1, translations, arity))
         end
 
       # Some run reaching an outcome only differs from every run reaching it
       # for concurrent code, which a server law always runs.
-      if law["reaches"] == true and law["ensures_purity"] != "concurrent" and !law["server"] do
-        raise CompileError,
-          description:
-            "law #{law["name"]} uses reaches, which requires concurrent code, " <>
-              "but its expectation is #{law["ensures_purity"]}"
+      case law do
+        %{"reaches" => %{"purity" => purity}}
+        when purity != "concurrent" and
+               not is_map_key(law, "server") ->
+          raise CompileError,
+            description:
+              "law #{law["name"]} uses reaches, which requires concurrent code, " <>
+                "but its expectation is #{purity}"
+
+        %{} ->
+          :ok
       end
 
       # A server law checks its expectation of the pids before the clients run.
-      if law["server"] && law["ensures_purity"] == "concurrent" do
+      if law["server"] &&
+           "concurrent" in [
+             get_in(law, ["ensures", "purity"]),
+             get_in(law, ["reaches", "purity"])
+           ] do
         raise CompileError,
           description:
             "law #{law["name"]} runs servers, so its expectation may only depend on " <>
               "their pids, but it is concurrent"
+      end
+
+      # Servers check the always property within one step, so it may not read
+      # or change their processes, as sequential and concurrent code do.
+      case law do
+        %{"always" => %{"purity" => purity}} when purity in ["sequential", "concurrent"] ->
+          raise CompileError,
+            description:
+              "law #{law["name"]} checks servers' states, so its :always property may " <>
+                "only depend on the pids, the states and the law's arguments, but it is " <>
+                purity
+
+        %{} ->
+          :ok
       end
 
       # A server checks its state within one step, so its invariant may not
@@ -1058,22 +1094,16 @@ defmodule Lynx.Translation do
             servers =
               for server <- servers do
                 case server do
-                  %{"invariant" => %{"name" => invariant} = entry} ->
-                    helper = translations[{String.to_existing_atom(invariant), arity + 1}]
-                    purity = Atom.to_string(helper.purity)
+                  %{"invariant" => entry} ->
+                    entry = with_helper_purity(entry, translations, arity + 1)
 
-                    if purity in ["sequential", "concurrent"] do
+                    if entry["purity"] in ["sequential", "concurrent"] do
                       raise CompileError,
                         description:
                           "law #{law["name"]} checks servers' states, so its invariant " <>
-                            "#{invariant} may only depend on a state and the law's arguments, " <>
-                            "but it is #{purity}"
+                            "#{entry["name"]} may only depend on a state and the law's " <>
+                            "arguments, but it is #{entry["purity"]}"
                     end
-
-                    entry = Map.put(entry, "purity", purity)
-
-                    entry =
-                      if helper.dispatches, do: Map.put(entry, "dispatches", true), else: entry
 
                     Map.put(server, "invariant", entry)
 
@@ -1090,6 +1120,13 @@ defmodule Lynx.Translation do
 
       if table?, do: Map.put(law, "table", "Erlang.program.fun_table"), else: law
     end)
+  end
+
+  # A helper's purity, and whether it dispatches.
+  defp with_helper_purity(%{"name" => name} = entry, translations, arity) do
+    helper = translations[{String.to_existing_atom(name), arity}]
+    entry = Map.put(entry, "purity", Atom.to_string(helper.purity))
+    if helper.dispatches, do: Map.put(entry, "dispatches", true), else: entry
   end
 
   defp declaration_location(functions, name) do

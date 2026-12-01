@@ -214,6 +214,12 @@ inductive Request where
   | persistentErase (key : Term)
   /-- Wait until the requester's staged persistent update is visible. Replies `ok`. -/
   | persistentAwait
+  /-- Publish the requester's state for a law's properties, replacing what it
+  published before. No process observes published states except through
+  `observe`, which replies every published state as a list of `{Pid, State}`
+  in PID order; otherwise it replies `ok`. Only the library publishes, for laws
+  over servers. -/
+  | publish (published : Term) (observe : Bool)
 deriving Repr
 
 /-- A resumable process computation. Bind stores continuations so scheduling

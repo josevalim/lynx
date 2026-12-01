@@ -59,22 +59,25 @@ request order. Requests fail when these modules import each other in a cycle, wh
 prelude imports an input file or postlude, when a postlude imports laws, or when a module
 is named like an input file or a runtime module. A module whose header imports a module
 that cannot be loaded fails alone, and the files importing it are skipped.
-Theorem nodes contain name, named params, an optional requires helper, an ensures helper,
-and a proof object, with an optional file where its source was written, which defaults to
+Theorem nodes contain name, named params, an optional requires helper, an ensures or a
+reaches helper, and a proof object, with an optional file where its source was written, which defaults to
 the module's. Helpers are ordinary translated computations called with the theorem's
 parameters. Each helper carries its level, which selects how it is stated to return true.
 Helpers returning `Except` are stated directly as `= .ok true`. Other helpers are stated
 through `Lynx.sequential`, except concurrent ones, which are stated through
 `Lynx.concurrent`: every run of the helper ends with `ok true`. A theorem with
-`reaches: true` states instead that some run of its concurrent ensures helper
+a reaches helper states instead that some run of it, which is concurrent,
 ends with `ok true` (`Lynx.reachable`). A theorem with a `server` object
-states instead that every run, or with `reaches: true` some run, of its
+states instead that every run, or with a reaches helper some run, of its
 servers and clients settles (`Lynx.Servers.concurrent`, or
 `Lynx.Servers.reachable`): the expectation is
-called with the pids of the servers and clients, and the run is a definition,
+called with the pids of the servers and clients, or is none with an `always`
+helper instead of ensures and reaches, and the run is a definition,
 `name:server`. A server of a law may also have an `invariant`, the `name` of
 a helper of the law's variables and its state, which its loop checks
-(`GenServer.Callbacks.invariant`). Its statement is unchanged. A theorem with `trust: "native"` may prove `lhs = true` goals by
+(`GenServer.Callbacks.invariant`), and the law an
+`always` helper of the law's variables, the pids and the published states,
+which every server checks (`Lynx.Servers.root`). Its statement is unchanged. A theorem with `trust: "native"` may prove `lhs = true` goals by
 compiled evaluation (`lynx_native`), whose axioms its audit then accepts, and
 cannot be exported; `"kernel"`, the default, accepts only the kernel's. An absent requires helper
 means no assumption. Helpers that are not pure
@@ -89,8 +92,8 @@ table entries, remote calls, and theorem helpers state their purity (`pure`, `se
 `concurrent`) apart from calls to function values, and a `dispatches` flag, which is `true`
 when present, if they make such calls. Their level is then also at least the file's
 `dispatcher_purity`: the purity of calls to function values in the program, which is `apply`
-when every entry of its table returns `Except`. Theorems name these `requires_purity`,
-`requires_dispatches`, `ensures_purity`, and `ensures_dispatches`.
+when every entry of its table returns `Except`. Theorems give each helper as an object with
+its `name`, `purity`, and `dispatches` flag.
 Pure definitions return `Except Lynx.Exception Lynx.Term`, including those that may not
 return: translation cutoffs and partial fixed points raise `Lynx.Exception.exhausted`.
 Definitions at the `apply` level also return `Except`, but call function values through a
@@ -1074,7 +1077,7 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
     let start := mkIdent `Lynx.Servers.GenServer.start
     pure (Unhygienic.run `($start $dispatcher $module $callbacks $argument))
   | "servers_root" => do
-    fields j ["kind", "servers", "roles", "moves", "instances", "var", "body", "span"]
+    fields j ["kind", "servers", "roles", "moves", "instances", "var", "body", "always", "span"]
     let dispatcher ← requireDispatcher "run servers"
     if (← get).pureContext then throw "computations returning Except cannot run servers"
     let servers ← (← arr j "servers").mapM fun server => do
@@ -1106,12 +1109,25 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
       pure (Unhygienic.run `($role $name $callbacks $argument))
     let moves := Syntax.mkNumLit (toString (← (← field j "moves").getNat?))
     let instances := Syntax.mkNumLit (toString (← (← field j "instances").getNat?))
-    -- The expectation receives the pids of the servers and clients.
-    let var ← param map info (← field j "var")
-    let body ← term map info false (← field j "body")
+    -- The expectation, if any, receives the pids of the servers and clients.
+    let expects ← match field j "body" with
+      | .ok body => do
+        let var ← param map info (← field j "var")
+        let body ← term map info false body
+        pure (Unhygienic.run `($(mkIdent ``Option.some) (fun $var:ident => $body)))
+      | .error _ => pure (Unhygienic.run `($(mkIdent ``Option.none)))
     let root := mkIdent `Lynx.Servers.root
+    -- An always property receives the pids and the published states.
+    let property ← match field j "always" with
+      | .ok always => do
+        fields always ["config", "state", "body"]
+        let config ← param map info (← field always "config")
+        let state ← param map info (← field always "state")
+        let body ← term map info false (← field always "body")
+        pure (Unhygienic.run `($(mkIdent ``Option.some) (fun $config:ident $state:ident => $body)))
+      | .error _ => pure (Unhygienic.run `($(mkIdent ``Option.none)))
     pure (Unhygienic.run `($root $dispatcher [$servers,*] [$roles,*] $moves $instances
-      (fun $var:ident => $body)))
+      $expects $property))
   | "label" => do
     fields j ["kind", "label", "continuation", "body", "span"]
     let label := mkIdent (Name.mkSimple s!"lynxLabel_{← str j "label"}")
@@ -1642,9 +1658,8 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
       command map decl info
     pure (Unhygienic.run `(mutual $decls:command* end))
   | "theorem" => do
-    fields j ["kind", "name", "params", "requires", "ensures", "proof", "span",
-      "table", "requires_purity", "requires_dispatches", "ensures_purity",
-      "ensures_dispatches", "reaches", "servers", "clients", "trust"]
+    fields j ["kind", "name", "params", "requires", "ensures", "reaches", "proof", "span",
+      "table", "servers", "clients", "trust"]
     let params ← (← arr j "params").mapM fun p => do
       pure (mkIdent (Name.mkSimple (← p.getStr?)))
     let arity := params.size
@@ -1667,18 +1682,20 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
     let helper (callee : Ident) (level : String) : TSyntax `term :=
       if level == "pure" then Unhygienic.run `($callee $args*)
       else Unhygienic.run `($apply $callee $table $depth $args*)
+    -- Each helper is `{name, purity, dispatches}`.
+    let helperOf (value : Json) : DecodeM (TSyntax `term × String) := do
+      fields value ["name", "purity", "dispatches"]
+      let level ← level value "purity" "dispatches"
+      pure (helper (functionName (← str value "name") arity) level, level)
     let requirement ← match field j "requires" with
       | .error _ => pure none
-      | .ok value => do
-        let level ← level j "requires_purity" "requires_dispatches"
-        pure (some (helper (functionName (← value.getStr?) arity) level, level))
-    let ensuresPurity ← level j "ensures_purity" "ensures_dispatches"
-    let ensures := helper (functionName (← str j "ensures") arity) ensuresPurity
-    let reaches ← match field j "reaches" with
-      | .error _ => pure false
-      | .ok value => do
-        unless (← value.getBool?) do throw "reaches must be true when present"
-        pure true
+      | .ok value => some <$> helperOf value
+    -- The expectation, which every run, or with `reaches` some run, meets.
+    let reaches ← match field j "ensures", field j "reaches" with
+      | .ok _, .error _ => pure false
+      | .error _, .ok _ => pure true
+      | _, _ => throw "theorems take exactly one of ensures and reaches"
+    let (ensures, ensuresPurity) ← helperOf (← field j (if reaches then "reaches" else "ensures"))
     if reaches && ensuresPurity != "concurrent" then
       throw "reaches requires a concurrent expectation"
     let (proof, proofInfo) ← leanProof map info name.getId (← field j "proof")
@@ -1801,44 +1818,61 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
   -- Law variables are never named `config`, which binds the pids, nor, in
   -- laws with invariants, `state`, which binds the state they read.
   let config := var (toJson "config")
-  let ensuresPurity ← str j "ensures_purity"
-  let call := Json.mkObj [("kind", "remote_call"), ("module", ← field server "module"),
-    ("name", ← field j "ensures"), ("args", Json.arr (params.push config)),
-    ("purity", toJson ensuresPurity), ("span", Json.arr #[])]
-  let call := match field j "ensures_dispatches" with
-    | .ok dispatches => call.setObjVal! "dispatches" dispatches
-    | .error _ => call
+  -- The law's expectation of the pids, under `ensures` or `reaches`, which an
+  -- always law has none of.
+  let kind := if (field j "reaches").isOk then "reaches"
+    else if (field j "ensures").isOk then "ensures" else "always"
+  -- A call of a helper, `{name, purity, dispatches}`, of the law's module.
+  let module ← field server "module"
+  let callOf (helper : Json) (args : Array Json) : Except String Json := do
+    fields helper ["name", "purity", "dispatches"]
+    let call := Json.mkObj [("kind", "remote_call"), ("module", module),
+      ("name", ← field helper "name"), ("args", Json.arr args),
+      ("purity", ← field helper "purity"), ("span", Json.arr #[])]
+    pure <| match field helper "dispatches" with
+      | .ok dispatches => call.setObjVal! "dispatches" dispatches
+      | .error _ => call
+  let call ← if kind == "always" then pure none else
+    some <$> callOf (← field j kind) (params.push config)
   let servers ← arr server "servers"
   -- A server's invariant is checked by its loop, called with the law's
   -- variables and the server's state.
   let servers ← servers.mapM fun target => do
     let .ok invariant := field target "invariant" | pure target
-    fields invariant ["name", "purity", "dispatches"]
     let state := var (toJson "state")
-    let call := Json.mkObj [("kind", "remote_call"), ("module", ← field server "module"),
-      ("name", ← field invariant "name"), ("args", Json.arr (params.push state)),
-      ("purity", ← field invariant "purity"), ("span", Json.arr #[])]
-    let call := match field invariant "dispatches" with
-      | .ok dispatches => call.setObjVal! "dispatches" dispatches
-      | .error _ => call
+    let call ← callOf invariant (params.push state)
     pure (target.setObjVal! "invariant" (Json.mkObj [("var", state), ("body", call)]))
   let roles ← arr server "roles"
   let instances ← (← field server "instances").getNat?
   let body := Json.mkObj [("kind", "servers_root"), ("servers", Json.arr servers),
     ("roles", Json.arr roles), ("moves", ← field server "moves"),
-    ("instances", toJson instances), ("var", config), ("body", call),
-    ("span", Json.arr #[])]
+    ("instances", toJson instances), ("span", Json.arr #[])]
+  let body := match call with
+    | some call => (body.setObjVal! "var" config).setObjVal! "body" call
+    | none => body
+  -- An always property is called with the law's variables, the pids and the
+  -- published states.
+  let body ← match field j "always" with
+    | .ok always => do
+      let state := var (toJson "state")
+      let property ← callOf always ((params.push config).push state)
+      pure (body.setObjVal! "always"
+        (Json.mkObj [("config", config), ("state", state), ("body", property)]))
+    | .error _ => pure body
   let definition := Json.mkObj [("kind", "def"), ("name", toJson s!"{name}:server"),
     ("params", Json.arr params), ("body", body), ("purity", "concurrent"), ("span", Json.arr #[])]
   let definition := match field server "dispatches" with
     | .ok dispatches => definition.setObjVal! "dispatches" dispatches
     | .error _ => definition
-  let statement := (((j.setObjVal! "ensures" (toJson s!"{name}:server")).setObjVal! "ensures_purity"
-    "concurrent").setObjVal! "servers" (toJson servers.size)).setObjVal! "clients"
-    (toJson (roles.size * instances))
-  let statement := match statement with
-    | .obj fields => Json.obj (fields.erase "server" |>.erase "ensures_dispatches")
+  -- The theorem states that every run, or with `reaches` some run, of the
+  -- servers settles.
+  let statement := match j with
+    | .obj fields => Json.obj (fields.erase "server" |>.erase kind)
     | other => other
+  let stated := if kind == "reaches" then "reaches" else "ensures"
+  let statement := ((statement.setObjVal! stated (Json.mkObj [("name", toJson s!"{name}:server"),
+    ("purity", "concurrent")])).setObjVal! "servers" (toJson servers.size)).setObjVal!
+    "clients" (toJson (roles.size * instances))
   return some (definition, statement)
 
 /-- Table metadata also gives kernel-checked application equations for every

@@ -37,6 +37,9 @@ structure Callbacks where
   «terminate/2» : Option (Term → Term → Result) := none
   /-- Not a callback: a law's invariant of the server's state (`holds`). -/
   invariant : Option (Term → Result) := none
+  /-- Not a callback: a law's `always` property, of every published state
+  (`holds`). -/
+  always : Option (Term → Result) := none
 
 /-- Call a callback the module may not define: as in OTP, calling one it does
 not define raises `undef`. -/
@@ -45,17 +48,30 @@ not define raises `undef`. -/
   | some function => apply function
   | none => .error (.error (.atom "undef"))
 
+/-- Check the law's `always` property: publish the state, then evaluate the
+property of every published state, `{Pid, State}` in PID order, continuing
+with `next` when it is `true`, and otherwise ending the server at once with
+`{lynx_always, Value}`. -/
+@[expose] def observed (callbacks : Callbacks) (state : Term) (next : Result) : Result :=
+  match callbacks.always with
+  | none => next
+  | some always => .request (.publish state true) fun published => do
+    match ← always published with
+    | .atom "true" => next
+    | value => .error (.exit (.tuple #[.atom "lynx_always", value]))
+
 /-- Continue with `next` when the state a callback returned satisfies the
 law's invariant of the server (`Callbacks.invariant`), and otherwise end the
 server at once with `{lynx_invariant, Value}`, where `Value` is what the
 invariant returned, without calling `terminate/2`. An invariant that raises
-ends the server with its exception. A server without one continues. -/
+ends the server with its exception. The state is then checked by the law's
+`always` property (`observed`). A server without either continues. -/
 @[expose] def holds (callbacks : Callbacks) (state : Term) (next : Result) : Result :=
   match callbacks.invariant with
-  | none => next
+  | none => observed callbacks state next
   | some invariant => do
     match ← invariant state with
-    | .atom "true" => next
+    | .atom "true" => observed callbacks state next
     | value => .error (.exit (.tuple #[.atom "lynx_invariant", value]))
 
 /-- A started server: its callback module and callbacks, the process that

@@ -267,11 +267,9 @@ defmodule Lynx.TranslationTest do
                    "kind" => "theorem",
                    "name" => "identity_law",
                    "params" => ["value"],
-                   "requires" => "allowed",
-                   "ensures" => "identity_ensures",
-                   "proof" => %{"source" => "rfl", "indentation" => 0, "span" => []},
-                   "requires_purity" => "pure",
-                   "ensures_purity" => "pure"
+                   "requires" => %{"name" => "allowed", "purity" => "pure"},
+                   "ensures" => %{"name" => "identity_ensures", "purity" => "pure"},
+                   "proof" => %{"source" => "rfl", "indentation" => 0, "span" => []}
                  } = law
                ]
              }
@@ -309,17 +307,20 @@ defmodule Lynx.TranslationTest do
                    "kind" => "theorem",
                    "name" => "second",
                    "params" => ["y"],
-                   "ensures" => "expected",
+                   "ensures" => %{"name" => "expected", "purity" => "pure"},
                    "proof" => %{
                      "source" => "rfl\n",
                      "file" => "proofs.exs",
                      "indentation" => 4,
                      "span" => [7, 9]
                    },
-                   "ensures_purity" => "pure",
                    "span" => []
                  },
-                 %{"name" => "first", "requires" => "expected", "ensures" => "expected"}
+                 %{
+                   "name" => "first",
+                   "requires" => %{"name" => "expected"},
+                   "ensures" => %{"name" => "expected"}
+                 }
                ]
              }
            ] = Translation.assemble(translation)
@@ -367,8 +368,7 @@ defmodule Lynx.TranslationTest do
                %{
                  "name" => "law",
                  "params" => ["n"],
-                 "ensures" => "ensures",
-                 "ensures_purity" => "pure",
+                 "ensures" => %{"name" => "ensures", "purity" => "pure"},
                  "server" => %{
                    "module" => "Erlang.laws",
                    "servers" => [
@@ -408,12 +408,17 @@ defmodule Lynx.TranslationTest do
       law = law |> Map.delete(:ensures) |> Map.put(:reaches, :ensures)
       files = translation |> Translation.verify(:laws, [law]) |> Translation.assemble()
 
-      assert [%{"reaches" => true, "server" => %{}}] =
+      assert [
+               %{"reaches" => %{"name" => "ensures", "purity" => "pure"}, "server" => %{}} =
+                 theorem
+             ] =
                for(
                  %{"contents" => contents} <- files,
                  %{"kind" => "theorem"} = law <- contents,
                  do: law
                )
+
+      refute Map.has_key?(theorem, "ensures")
     end
 
     test "declare callbacks that call function values", %{law: law} do
@@ -571,6 +576,74 @@ defmodule Lynx.TranslationTest do
           |> Translation.add({"laws.erl", laws})
           |> Translation.verify(:laws, [law])
           |> Translation.assemble()
+        end
+      end
+    end
+
+    test "check always properties of the published states", %{law: law} do
+      laws =
+        cerl("""
+        -module(laws).
+        -export([ensures/2, always/3]).
+        ensures(_, _) -> true.
+        always(N, Config, State) -> is_map(Config) andalso is_map(State) andalso N =/= nil.
+        """)
+
+      law = law |> Map.delete(:ensures) |> Map.put(:always, :always)
+
+      files =
+        Translation.new()
+        |> Translation.add({"server.erl", server_core()})
+        |> Translation.add({"client.erl", client_core()})
+        |> Translation.add({"laws.erl", laws})
+        |> Translation.verify(:laws, [law])
+        |> Translation.assemble()
+
+      assert [%{"always" => %{"name" => "always", "purity" => "pure"}, "server" => %{}} = theorem] =
+               for(
+                 %{"contents" => contents} <- files,
+                 %{"kind" => "theorem"} = law <- contents,
+                 do: law
+               )
+
+      # An always law has no expectation.
+      refute Map.has_key?(theorem, "ensures")
+
+      sequential =
+        cerl("""
+        -module(laws).
+        -export([ensures/2, always/3]).
+        ensures(_, _) -> true.
+        always(_, _, State) -> put(last, State), true.
+        """)
+
+      assert_raise CompileError, ~r/:always property may only .* but it is sequential$/, fn ->
+        Translation.new()
+        |> Translation.add({"server.erl", server_core()})
+        |> Translation.add({"client.erl", client_core()})
+        |> Translation.add({"laws.erl", sequential})
+        |> Translation.verify(:laws, [law])
+        |> Translation.assemble()
+      end
+    end
+
+    test "reject invalid always properties", %{translation: translation, law: law} do
+      law = law |> Map.delete(:ensures) |> Map.put(:always, :always)
+
+      for {law, message} <- [
+            {%{law | name: {:law, [Lynx.var(:n), Lynx.var(:state)]}},
+             "law law runs servers, so no variable may be named state"},
+            {Map.put(law, :reaches, :ensures),
+             "law law accepts only one of :ensures, :reaches, and :always"},
+            {Map.put(law, :ensures, :ensures),
+             "law law accepts only one of :ensures, :reaches, and :always"},
+            {%{law | always: "always"},
+             ~s(law law :always must be a function name, got: "always")},
+            {Map.drop(law, [:config, :bound]),
+             "law law :always requires :config, as only laws over servers check it"}
+          ] do
+        assert_raise ArgumentError, message, fn ->
+          Translation.verify(translation, :laws, [law])
         end
       end
     end
