@@ -20,4 +20,11 @@ law over servers (`Lynx.Servers.Client.choose`): every value is explored. -/
     _root_.Lynx.Result :=
   _root_.Lynx.Servers.Client.choose enumerable
 
+/-- Continue with the index of any available clause of `Lynx.Client.choices/1`,
+as `Lynx.Client.__choices__/1` does in a law over servers
+(`Lynx.Servers.Client.choices`): every clause is explored. -/
+@[expose] def «__choices__/1» (_dispatcher : _root_.Lynx.Dispatcher) (available : _root_.Lynx.Term) :
+    _root_.Lynx.Result :=
+  _root_.Lynx.Servers.Client.choices available
+
 end Elixir.Lynx.Client

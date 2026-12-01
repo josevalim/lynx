@@ -20,15 +20,21 @@ end
 
 defmodule Lynx.Support.Locker do
   @moduledoc false
-  # Takes and releases the lock on each move.
-  @behaviour Lynx.Client
+  # Takes and releases the lock once or twice on each move.
+  use Lynx.Client
 
   def init(%{lock: lock}, _arg), do: lock
 
   def step(lock) do
+    times = choose(1..2)
+    lock_once(lock)
+    if times == 2, do: lock_once(lock)
+    {:ok, lock}
+  end
+
+  defp lock_once(lock) do
     :ok = GenServer.call(lock, :lock, :infinity)
     :ok = GenServer.call(lock, :unlock, :infinity)
-    {:ok, lock}
   end
 end
 
@@ -36,7 +42,7 @@ defmodule Lynx.Support.HoldingLocker do
   @moduledoc false
   # Takes and releases the lock on each move, publishing whether it holds it
   # once it does, and before it asks to release it.
-  @behaviour Lynx.Client
+  use Lynx.Client
 
   def init(%{lock: lock}, _arg), do: %{lock: lock, holding: false}
 
@@ -51,19 +57,25 @@ end
 
 defmodule Lynx.Support.ChoosingLocker do
   @moduledoc false
-  # On each move, takes and releases the lock, or skips it, counting how
-  # many times it took it.
-  @behaviour Lynx.Client
+  # On each move, skips the lock, or takes and releases it, counting how
+  # many times it took it. It takes it at most once: its last clause never
+  # holds within a move, and raises if a law ever runs it.
+  use Lynx.Client
 
   def init(%{lock: lock}, _arg), do: %{lock: lock, locks: 0}
 
   def step(%{lock: lock, locks: locks} = state) do
-    if Lynx.Client.choose([false, true]) do
-      :ok = GenServer.call(lock, :lock, :infinity)
-      :ok = GenServer.call(lock, :unlock, :infinity)
-      {:ok, %{state | locks: locks + 1}}
-    else
-      {:ok, state}
+    choices do
+      :skip ->
+        {:ok, state}
+
+      :lock when locks == 0 ->
+        :ok = GenServer.call(lock, :lock, :infinity)
+        :ok = GenServer.call(lock, :unlock, :infinity)
+        {:ok, %{state | locks: locks + 1}}
+
+      :again when locks > 0 ->
+        :erlang.error(:condition_does_not_hold)
     end
   end
 end
