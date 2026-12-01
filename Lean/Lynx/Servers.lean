@@ -7,7 +7,7 @@ public import Lynx.Concurrent.Reduction
 public section
 
 /-! The root process of a law over servers. It starts the servers and the
-clients against them, then waits forever, linked to all of them, so that a run
+clients against them, then waits forever, linked to the servers, so that a run
 holds only the servers' and the clients' own steps. The law holds of a run that
 ends with the root waiting and every server, and only them, left (`settled`). The translator
 passes each server's and client's callbacks as Lean functions. -/
@@ -47,14 +47,14 @@ run with `{badmatch, Return}`. -/
       .ok ((server.name, pid) :: started)
     | returned => .error (.error (.tuple #[.atom "badmatch", returned]))
 
-/-- Spawn `count` instances of a role, linked to the root, returning their
+/-- Spawn `count` instances of a role, not linked to the root, returning their
 pids. They publish their states as `publishing` says. -/
 @[expose] def spawnRole (role : Role) (servers : Term) (moves : Nat)
     (publishing : Client.Publishing) :
     Nat → Result (List PID)
   | 0 => .ok []
   | count + 1 =>
-    .schedule { link := true } (Client.run role.callbacks servers role.argument moves publishing)
+    .schedule {} (Client.run role.callbacks servers role.argument moves publishing)
       fun pid => do
         let pids ← spawnRole role servers moves publishing count
         .ok (pid :: pids)
@@ -94,6 +94,20 @@ last, with their pids. -/
     some (Concurrent.Kernel.map (fun (name, pairs) => (name, pairs.getD .nil)) found)
   else none
 
+/-- The state a client published, unmarked: the one it recorded as it ended
+without failing (`Client.done`), or one it published as it ran
+(`Client.running`). -/
+@[expose] def clientState : Term → Term
+  | .tuple ⟨[.atom "lynx_done", state]⟩ => state
+  | .tuple ⟨[.atom "lynx_running", state]⟩ => state
+  | state => state
+
+/-- Whether a client ended without failing (`Client.done`), by what it
+published last, the state it recorded as it ended. -/
+@[expose] def ended : Option Term → Bool
+  | some (.tuple ⟨[.atom "lynx_done", _]⟩) => true
+  | _ => false
+
 /-- The states of the servers and clients, as
 `#{servers => #{Name => [{Pid, State}]}, clients => #{Role => [{Pid, State}]}}`,
 given their pids by name and the state of each process, or `none` while some
@@ -101,7 +115,7 @@ has none. -/
 @[expose] def statesOf (stateOf : PID → Option Term) (servers clients : List (Term × List PID)) :
     Option Term := do
   let servers ← roleStates stateOf servers
-  let clients ← roleStates stateOf clients
+  let clients ← roleStates (fun pid => (stateOf pid).map clientState) clients
   some (.map [(.atom "servers", .map servers), (.atom "clients", .map clients)])
 
 /-- The states the servers and clients published (`statesOf`), or `none`
@@ -175,15 +189,16 @@ records nor publishes them. A check meets it when it is `true`. -/
 
 /-- Run a law's servers and clients: start the servers, then `instances`
 clients of each role, each taking up to `moves` steps. The root then waits
-forever while the servers and clients run. It is linked to every server and
-client, so a server that crashes, or a client that ends with any reason other
-than `normal`, kills it.
+forever while the servers and clients run. It is linked to every server, so a
+server that crashes kills it. It is not linked to the clients: every client
+records the state it ends with as it ends without failing (`Client.exit`),
+which it publishes as it ends, so a run whose client failed does not settle,
+and the processes linked to a client or monitoring it see how it ended.
 
-When `publishes`, every server records its states (`GenServer.observed`), and
-every client the state it exits with (`Client.exit`), which it publishes as it
-ends, for the law's checks to read at the end (`expected`).
+When `publishes`, every server records its states (`GenServer.observed`), for
+the law's checks to read at the end (`expected`), with the clients'.
 With an `always` property of the published states (`publishedStates`), every
-client publishes each of its states instead, and each server publishes the
+client also publishes each of its states, and each server publishes the
 state its callbacks return, which the scheduler checks as it answers the
 publish, once every client published (`verdict`); the server ends with
 `{lynx_always, Value}` when it is not `true` (`GenServer.observed`). Checks
@@ -200,8 +215,9 @@ root checks once it started them, failing with `{lynx_pids, Pids}`. -/
           always := property.map fun property => always property serverPids clientPids
           publishes } }) servers
   let started ← startServers dispatcher servers
-  -- Clients publish their last state, or each one for an `always` property.
-  let publishing := if property.isSome then .each else if publishes then .last else .none
+  -- Clients record the state they end with, and publish each one for an
+  -- `always` property.
+  let publishing := if property.isSome then .each else .none
   let spawned ← spawnRoles (.map started) moves instances publishing roles
   -- The checks were given the pids the root predicted.
   let actual := Term.tuple #[GenServer.list (Concurrent.Kernel.map (·.2) started), pidList spawned]
@@ -214,18 +230,22 @@ root checks once it started them, failing with `{lynx_pids, Pids}`. -/
 as the law expects: its root spawned them all and is still waiting, and the
 other processes left are exactly the servers, the root's first children, and
 `accept` holds of the final state (`expected`), whose time elapsed it does
-not read. So every server started
-and is still running, whether or not it stayed linked to the root, every
-client ended with reason `normal`, and the law's checks held at the end. -/
+not read, and every client ended without failing, as it recorded
+(`Client.done`). So every server started and is still running, whether or not
+it stayed linked to the root, no client failed, and the law's checks held at
+the end. -/
 @[expose] def settled (servers clients : Nat) (accept : Concurrent.State → Bool) :
     Concurrent.Config Term → Bool
   | .running state tasks none false =>
       (state.process []).children == servers + clients && accept { state with elapsed := fun _ _ => 0 } &&
       Concurrent.Kernel.foldl (fun count _ => count + 1) 0 tasks == servers + 1 &&
-      Concurrent.Kernel.all tasks fun
+      Concurrent.Kernel.all tasks (fun
         | ([], _) => true
         | ([index], _) => 1 ≤ index && index ≤ servers
-        | _ => false
+        | _ => false) &&
+      -- Every client ended without failing, as it recorded.
+      Concurrent.Kernel.all (List.range clients) fun client =>
+        ended (publishedOf [servers + client + 1] state.published)
   | _ => false
 
 /-- Every run of a law over `servers` servers and `clients` clients, from a

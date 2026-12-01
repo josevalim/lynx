@@ -57,9 +57,9 @@ end
 
 defmodule Lynx.Support.ChoosingLocker do
   @moduledoc false
-  # On each move, skips the lock, or takes and releases it, counting how
-  # many times it took it. It takes it at most once: its last clause never
-  # holds within a move, and raises if a law ever runs it.
+  # On each move, skips the lock, takes and releases it, or stops with
+  # `:crashed`, counting how many times it took it. It takes it at most once: its third clause
+  # never holds within a move, and raises if a law ever runs it.
   use Lynx.Client
 
   def init(%{lock: lock}, _arg), do: %{lock: lock, locks: 0}
@@ -76,6 +76,9 @@ defmodule Lynx.Support.ChoosingLocker do
 
       :again when locks > 0 ->
         :erlang.error(:condition_does_not_hold)
+
+      :crash ->
+        {:stop, :crashed, state}
     end
   end
 end

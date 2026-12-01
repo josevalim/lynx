@@ -108,9 +108,10 @@ theorem false_check_fails :
         [⟨.atom "callers", caller, .nil⟩] 1 1 true)) = true := by
   decide +kernel
 
-/-- A client that crashes kills the root through its link. -/
+/-- A client that crashes records no state as it ends, so the run does not
+settle, though the root is left waiting with only the server. -/
 theorem client_crash_fails :
-    Concurrent.check (rootEnds (.error (.exit (.tuple #[.atom "badarg", .nil])))) 64
+    Concurrent.check (fun last => leaves [[], [1]] last && !settled 1 1 anything last) 64
       (.start {} (root counter
         { «init/2» := some fun _ _ => pure .nil
           «step/1» := some fun _ => .error (.error (.atom "badarg")) } 1 1)) = true := by
@@ -165,7 +166,7 @@ theorem roots_start_in_order :
   decide +kernel
 
 /-- A client that stops with `normal` before its moves are used settles as one
-that used them; any other reason kills the root. -/
+that used them. -/
 theorem stop_normal_settles :
     Concurrent.check (settled 1 1 anything) 64
       (.start {} (root counter
@@ -174,11 +175,23 @@ theorem stop_normal_settles :
         3 1)) = true := by
   decide +kernel
 
-theorem stop_reason_fails :
-    Concurrent.check (rootEnds (.error (.exit (.atom "done")))) 64
+/-- A client that stops with another reason settles too: stopping is not a
+failure, whatever the reason. -/
+theorem stop_reason_settles :
+    Concurrent.check (settled 1 2 anything) 256
       (.start {} (root counter
         { «init/2» := some fun _ _ => pure .nil
           «step/1» := some fun state => pure (.tuple #[.atom "stop", .atom "done", state]) }
+        3 2)) = true := by
+  decide +kernel
+
+/-- A client that raises fails the law: the run does not settle, though the
+root is left waiting with only the server. -/
+theorem raising_client_fails :
+    Concurrent.check (fun last => leaves [[], [1]] last && !settled 1 1 anything last) 64
+      (.start {} (root counter
+        { «init/2» := some fun _ _ => pure .nil
+          «step/1» := some fun _ => .error (.error (.atom "boom")) }
         3 1)) = true := by
   decide +kernel
 
@@ -360,18 +373,43 @@ theorem checks_read_last_states :
         [⟨.atom "callers", counting, .nil⟩] 2 1 true)) = true := by
   decide +kernel
 
-/-- A client that publishes its last state publishes none when it exits with
-reason `normal` in the middle of a step, as `exit(normal)` does, so a law
-whose checks read the states does not settle, though the root is left waiting
+/-- A client that exits with reason `normal` in the middle of a step, as
+`exit(normal)` does, records no state, even after publishing one with
+`Client.update`, so the run does not settle, though the root is left waiting
 with only the server, as in a run that settles. -/
 theorem exit_in_step_does_not_settle :
-    Concurrent.check (fun last => leaves [[], [1]] last && !settled 1 1 (counterStates 1 fun _ => true) last)
-      128 (.start {} (Lynx.Servers.root deep [⟨.atom "counter", .atom "counter", counter, .integer 0⟩]
+    Concurrent.check (fun last => leaves [[], [1]] last && !settled 1 1 anything last)
+      128 (.start {} (root counter
+          { «init/2» := some fun _ _ => pure (.integer 0)
+            «step/1» := some fun
+              | .integer 0 => pure (ok (.integer 1))
+              | state => do
+                let _ ← Client.update state
+                .error (.exit (.atom "normal")) } 3 1)) = true := by
+  decide +kernel
+
+/-- A client cannot pass for one that ended without failing by publishing the
+mark of one (`Client.done`) before it raises. -/
+theorem published_mark_does_not_settle :
+    Concurrent.check (fun last => leaves [[], [1]] last && !settled 1 1 anything last)
+      128 (.start {} (root counter
+          { «init/2» := some fun _ _ => pure .nil
+            «step/1» := some fun _ => do
+              let _ ← Client.update (Client.done .nil)
+              .error (.error (.atom "boom")) } 1 1)) = true := by
+  decide +kernel
+
+/-- In a law with an `always` property, a client that raises after publishing
+its states does not settle either. -/
+theorem always_raising_client_does_not_settle :
+    Concurrent.check (fun last => leaves [[], [1]] last && !settled 1 1 anything last)
+      256 (.start {} (Lynx.Servers.root deep [⟨.atom "counter", .atom "counter", counter, .integer 0⟩]
         [⟨.atom "callers",
           { «init/2» := some fun _ _ => pure (.integer 0)
             «step/1» := some fun
               | .integer 0 => pure (ok (.integer 1))
-              | _ => .error (.exit (.atom "normal")) }, .nil⟩] 3 1 true)) = true := by
+              | _ => .error (.error (.atom "boom")) }, .nil⟩] 3 1 false
+        (some fun _ => pure (.atom "true")))) = true := by
   decide +kernel
 
 /-- A counter and its counting clients, under a property that never holds. -/
@@ -549,13 +587,75 @@ theorem choose_nothing_deadlocks :
     Concurrent.check (·.outcome matches .deadlock) 8 (.start {} (chooseFrom [])) = true := by
   decide +kernel
 
+/-! ### Clients that stop -/
+
+/-- A client that waits for a message before it starts, then stops with `reason`. -/
+private def waitingStopper (reason : Term) : Client.Callbacks :=
+  { «init/2» := some fun _ _ => do let _ ← receiveAny; pure .nil
+    «step/1» := some fun state => pure (.tuple #[.atom "stop", reason, state]) }
+
+/-- A client its parent monitors stops with `crashed`: the monitor sees the
+reason. -/
+private def monitoredStopper : Result :=
+  .schedule { monitor := true }
+    (Client.run (waitingStopper (.atom "crashed")) .nil .nil 1)
+    fun client => .send client (.atom "go") receiveAny
+
+private def downWith (reason : Term) (last : Concurrent.Config Term) : Bool :=
+  match last.outcome with
+  | .ok (.tuple ⟨[.atom "DOWN", _, .atom "process", _, seen]⟩) =>
+      Term.equalExact (Term.fuel reason seen) reason seen
+  | _ => false
+
+theorem stop_reason_is_seen :
+    Concurrent.check (downWith (.atom "crashed")) 64 (.start {} monitoredStopper) = true := by
+  decide +kernel
+
+/-- A process linked to a client, which does not trap exits, ends with the
+reason the client stops with, and survives it stopping with `normal`. -/
+private def linkedStopper (reason : Term) : Result :=
+  .schedule { link := true, monitor := true }
+    (Client.run (waitingStopper reason) .nil .nil 1)
+    fun client => .send client (.atom "go") receiveAny
+
+theorem linked_sees_stop_reason :
+    Concurrent.check (·.outcome matches .error (.exit (.atom "crashed"))) 64
+      (.start {} (linkedStopper (.atom "crashed"))) = true ∧
+    Concurrent.check (downWith (.atom "normal")) 64 (.start {} (linkedStopper (.atom "normal"))) = true := by
+  constructor <;> decide +kernel
+
+/-- A client that stops with `kill` sends its link a `kill` exit signal it can
+trap, as any reason a process ends with, and unlike `exit/2` with `kill`. -/
+private def killingStopper : Result :=
+  .get fun env => .schedule {} (Client.run (waitingStopper (.atom "kill")) .nil .nil 1) fun client =>
+    .schedule {} (do
+        let _ ← «process_flag/2» deep (.atom "trap_exit") (.atom "true")
+        let _ ← «link/1» deep (.pid client)
+        .send client (.atom "go") (do
+          let exit ← receiveAny
+          .send env.currentPid exit (.ok .nil)))
+      fun _ => receiveAny
+
+theorem stop_kill_is_trapped :
+    Concurrent.check (oneOf [.tuple #[.atom "EXIT", .pid [1], .atom "kill"]]) 64 (.start {} killingStopper) = true := by
+  decide +kernel
+
+/-- A client that returns something else from a step fails the law: the run
+does not settle, though the root is left waiting with only the server. -/
+theorem bad_return_fails :
+    Concurrent.check (fun last => leaves [[], [1]] last && !settled 1 1 anything last) 64
+      (.start {} (root counter
+        { «init/2» := some fun _ _ => pure .nil
+          «step/1» := some fun _ => pure (.atom "weird") } 1 1)) = true := by
+  decide +kernel
+
 /-- Settled runs prove the law over every run. -/
 example : Lynx.Servers.concurrent 1 2 anything (root counter caller 1 2) :=
   Lynx.Servers.concurrent_of_check _ 1 2 128 (by lynx_counterexample; lynx_kernel)
 
 /-- And some run settles: here, always taking the first step. -/
 example : Lynx.Servers.reachable 1 1 anything (root counter caller 1 1) :=
-  Lynx.Servers.reachable_of_schedule _ 1 1 (fun _ _ => 0) (schedule := List.replicate 23 0) (by decide +kernel)
+  Lynx.Servers.reachable_of_schedule _ 1 1 (fun _ _ => 0) (schedule := List.replicate 24 0) (by decide +kernel)
 
 /-- Checking runs for one elapsed time in compiled code proves the law too. -/
 example : Lynx.Servers.concurrent 1 2 anything (root counter caller 1 2) :=
