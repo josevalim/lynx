@@ -56,4 +56,27 @@ defmodule Lynx.Client do
   """
   @spec update(state) :: state when state: term()
   def update(state), do: state
+
+  @doc """
+  Chooses a value of a list, or of a range of step 1 that is not empty.
+
+  In a law, the exploration follows every value, so a law holds whichever
+  value a client chooses. Outside a law, it returns a random value, as
+  `Enum.random/1` does. An empty list raises `Enum.EmptyError`.
+
+      def step(state) do
+        amount = Lynx.Client.choose(1..3)
+        :ok = GenServer.call(state.counter, {:add, amount})
+        {:ok, state}
+      end
+
+  Each value is a run of its own, so the number of runs grows with the size
+  of every list or range a client chooses from.
+  """
+  @spec choose(list() | Range.t()) :: term()
+  def choose(enumerable)
+      when is_list(enumerable)
+      when is_struct(enumerable, Range) and enumerable.step === 1 and
+             enumerable.last >= enumerable.first,
+      do: Enum.random(enumerable)
 end

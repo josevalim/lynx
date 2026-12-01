@@ -48,3 +48,22 @@ defmodule Lynx.Support.HoldingLocker do
     {:ok, state}
   end
 end
+
+defmodule Lynx.Support.ChoosingLocker do
+  @moduledoc false
+  # On each move, takes and releases the lock, or skips it, counting how
+  # many times it took it.
+  @behaviour Lynx.Client
+
+  def init(%{lock: lock}, _arg), do: %{lock: lock, locks: 0}
+
+  def step(%{lock: lock, locks: locks} = state) do
+    if Lynx.Client.choose([false, true]) do
+      :ok = GenServer.call(lock, :lock, :infinity)
+      :ok = GenServer.call(lock, :unlock, :infinity)
+      {:ok, %{state | locks: locks + 1}}
+    else
+      {:ok, state}
+    end
+  end
+end
