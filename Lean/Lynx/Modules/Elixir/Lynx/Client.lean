@@ -1,0 +1,17 @@
+module
+
+public import Lynx.Servers.Client
+
+public section
+
+/-! The functions of `Lynx.Client` that clients call from their callbacks. -/
+
+namespace Elixir.Lynx.Client
+
+/-- Publish the client's state in the middle of a step, and return it, as
+`Lynx.Client.update/1` does in a law over servers (`Lynx.Servers.Client.update`). -/
+@[expose] def «update/1» (_dispatcher : _root_.Lynx.Dispatcher) (state : _root_.Lynx.Term) :
+    _root_.Lynx.Result :=
+  _root_.Lynx.Servers.Client.update state
+
+end Elixir.Lynx.Client

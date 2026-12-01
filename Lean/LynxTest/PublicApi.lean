@@ -14,6 +14,7 @@ public import Lynx.Modules.Erlang.persistent_term
 public import Lynx.Modules.Erlang.elixir_erl_pass
 public import Lynx.Modules.Erlang.gen_server
 public import Lynx.Modules.Elixir.GenServer
+public import Lynx.Modules.Elixir.Lynx.Client
 public import Lynx.Servers.Client
 
 -- Keep constructor and table adapter signatures part of the API check.
@@ -222,6 +223,7 @@ private def expectedDeclarations : Array String := #[
   "Elixir.GenServer.«stop/1»",
   "Elixir.GenServer.«stop/2»",
   "Elixir.GenServer.«stop/3»",
+  "Elixir.Lynx.Client.«update/1»",
   "Erlang.binary.«encode_unsigned/1»",
   "Erlang.binary.«last/1»",
   "Erlang.binary.«match/2»",
@@ -832,6 +834,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Servers.Client.loop",
   "Lynx.Servers.Client.publish",
   "Lynx.Servers.Client.run",
+  "Lynx.Servers.Client.update",
   "Lynx.Servers.GenServer.Action",
   "Lynx.Servers.GenServer.Action.continue",
   "Lynx.Servers.GenServer.Action.infinity",
