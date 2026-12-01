@@ -71,47 +71,54 @@ pids. -/
 /-! An `always` property reads the states the servers and clients published
 last, with their pids. -/
 
-/-- The state a process published, from a list of `{Pid, State}`. -/
-@[expose] def publishedOf (process : PID) : Term → Option Term
-  | .cons (.tuple ⟨[.pid found, state]⟩) rest =>
-    if Concurrent.Kernel.pidEq found process then some state else publishedOf process rest
-  | _ => none
+/-- The state a process published. -/
+@[expose] def publishedOf (process : PID) (published : List (PID × Term)) : Option Term :=
+  (Concurrent.Kernel.find? (fun entry => Concurrent.Kernel.pidEq entry.1 process) published).map (·.2)
 
 /-- The states the processes of a list of pids published, as a list of
-`{Pid, State}`. -/
-@[expose] def publishedPairs (published : Term) : List PID → Option Term
-  | [] => some .nil
-  | process :: rest => do
-    let state ← publishedOf process published
-    let pairs ← publishedPairs published rest
-    some (.cons (.tuple #[.pid process, state]) pairs)
+`{Pid, State}`, or `none` while some has not published. -/
+@[expose] def publishedPairs (published : List (PID × Term)) (pids : List PID) : Option Term :=
+  let found := Concurrent.Kernel.map (fun pid => (pid, publishedOf pid published)) pids
+  if Concurrent.Kernel.all found (·.2.isSome) then
+    some (Concurrent.Kernel.foldr (fun (pid, state) pairs =>
+      Term.cons (.tuple #[.pid pid, state.getD .nil]) pairs) .nil found)
+  else none
 
 /-- The states each server or role's processes published, by name. -/
-@[expose] def publishedRoles (published : Term) : List (Term × List PID) →
-    Option (List (Term × Term))
-  | [] => some []
-  | (name, pids) :: rest => do
-    let pairs ← publishedPairs published pids
-    let roles ← publishedRoles published rest
-    some ((name, pairs) :: roles)
+@[expose] def publishedRoles (published : List (PID × Term)) (roles : List (Term × List PID)) :
+    Option (List (Term × Term)) :=
+  let found := Concurrent.Kernel.map (fun (name, pids) => (name, publishedPairs published pids)) roles
+  if Concurrent.Kernel.all found (·.2.isSome) then
+    some (Concurrent.Kernel.map (fun (name, pairs) => (name, pairs.getD .nil)) found)
+  else none
 
 /-- The states the servers and clients published, as
 `#{servers => #{Name => [{Pid, State}]}, clients => #{Role => [{Pid, State}]}}`,
 given their pids by name, or `none` while some client has not published.
 Servers publish when they start, before any client is spawned. -/
-@[expose] def publishedStates (servers clients : List (Term × List PID)) (published : Term) :
-    Option Term := do
+@[expose] def publishedStates (servers clients : List (Term × List PID))
+    (published : List (PID × Term)) : Option Term := do
   let servers ← publishedRoles published servers
   let clients ← publishedRoles published clients
   some (.map [(.atom "servers", .map servers), (.atom "clients", .map clients)])
 
+/-- What a property gives, as a term: its value, `{lynx_raised, Reason}` when
+it raises, with the reason the exception would exit with, or `lynx_exhausted`
+when it does not return. A property only returns or raises at once, unless a
+function value it applies needs a process, which gives `lynx_impure`. -/
+@[expose] def verdict : Result → Term
+  | .ok value => value
+  | .error .exhausted => .atom "lynx_exhausted"
+  | .error exception => .tuple #[.atom "lynx_raised", Concurrent.exitReason exception]
+  | _ => .atom "lynx_impure"
+
 /-- A server's check of an `always` property of the published states: it holds
 until every client published. -/
 @[expose] def always (property : Term → Result) (servers clients : List (Term × List PID))
-    (published : Term) : Result :=
+    (published : List (PID × Term)) : Term :=
   match publishedStates servers clients published with
-  | some states => property states
-  | none => .ok (.atom "true")
+  | some states => verdict (property states)
+  | none => .atom "true"
 
 /-- The pids of the servers the root will start, its first children, in
 order, by name. -/
@@ -130,7 +137,7 @@ servers and clients published last (`publishedStates`), given the names of
 its servers and roles, or of `[]` for a law whose checks do not read them,
 which publishes nothing. A check meets it when it is `true`. -/
 @[expose] def expected (servers roles : List Term) (instances : Nat) (publishes : Bool)
-    (checks : List (Term → Except Exception Term)) (published : Term) : Bool :=
+    (checks : List (Term → Except Exception Term)) (published : List (PID × Term)) : Bool :=
   let states := if publishes then
       publishedStates (serverPids servers) (clientPids servers.length roles instances) published
     else some .nil
@@ -157,9 +164,9 @@ than `normal`, kills it.
 When `publishes`, every server and client publishes its states, for the law's
 checks to read (`expected`). With an `always` property of the published
 states (`publishedStates`), which publishes too, each server publishes the
-state its callbacks return, then evaluates the property, ending with
-`{lynx_always, Value}` when it is not `true` (`GenServer.observed`), once every
-client published. Checks are given the pids the root will start
+state its callbacks return, which the scheduler checks as it answers the
+publish, once every client published (`verdict`); the server ends with
+`{lynx_always, Value}` when it is not `true` (`GenServer.observed`). Checks are given the pids the root will start
 (`serverPids`, `clientPids`), which the root checks once it started them,
 failing with `{lynx_pids, Pids}`. -/
 @[expose] def root (dispatcher : Dispatcher) (servers : List Server) (roles : List Role)
@@ -187,10 +194,10 @@ other processes left are exactly the servers, the root's first children, and
 `accept` holds of the published states (`expected`). So every server started
 and is still running, whether or not it stayed linked to the root, every
 client ended with reason `normal`, and the law's checks held at the end. -/
-@[expose] def settled (servers clients : Nat) (accept : Term → Bool) :
+@[expose] def settled (servers clients : Nat) (accept : List (PID × Term) → Bool) :
     Concurrent.Config Term → Bool
   | .running state tasks none false =>
-      (state.process []).children == servers + clients && accept state.observe &&
+      (state.process []).children == servers + clients && accept state.published &&
       Concurrent.Kernel.foldl (fun count _ => count + 1) 0 tasks == servers + 1 &&
       Concurrent.Kernel.all tasks fun
         | ([], _) => true
@@ -201,14 +208,16 @@ client ended with reason `normal`, and the law's checks held at the end. -/
 /-- Every run of a law over `servers` servers and `clients` clients, from a
 fresh runtime, ends settled (`Lynx.Servers.settled`), as `Lynx.concurrent`
 states it of outcomes. -/
-def concurrent (servers clients : Nat) (accept : Term → Bool) (computation : Result) : Prop :=
+def concurrent (servers clients : Nat) (accept : List (PID × Term) → Bool) (computation : Result) :
+    Prop :=
   ∀ elapsed events last, Concurrent.Run (.start {} computation elapsed) events last →
     last.successors = [] → settled servers clients accept last = true
 
 /-- Some run of a law over `servers` servers and `clients` clients, from a
 fresh runtime, ends settled (`Lynx.Servers.settled`), for some time elapsed
 before timers are canceled, as `Lynx.reachable` states it of outcomes. -/
-def reachable (servers clients : Nat) (accept : Term → Bool) (computation : Result) : Prop :=
+def reachable (servers clients : Nat) (accept : List (PID × Term) → Bool) (computation : Result) :
+    Prop :=
   ∃ elapsed events last, Concurrent.Run (.start {} computation elapsed) events last ∧
     last.successors = [] ∧ settled servers clients accept last = true
 
@@ -216,7 +225,7 @@ def reachable (servers clients : Nat) (accept : Term → Bool) (computation : Re
 `Lynx.concurrent_of_check` does for outcomes. Prove `checked` by evaluation,
 with a depth bounding the steps of each run (`Concurrent.Checked`). -/
 theorem concurrent_of_check (computation : Result) (servers clients depth : Nat)
-    {accept : Term → Bool} (checked : Concurrent.Checked (settled servers clients accept) depth computation) :
+    {accept : List (PID × Term) → Bool} (checked : Concurrent.Checked (settled servers clients accept) depth computation) :
     concurrent servers clients accept computation :=
   fun _ _ _ run stuck => checked.sound (fun config => by
       cases config with
@@ -227,7 +236,7 @@ theorem concurrent_of_check (computation : Result) (servers clients depth : Nat)
 /-- A run that follows a schedule ends settled, as `Lynx.reachable_of_schedule`
 does for outcomes. Prove `found` with `lynx_witness`. -/
 theorem reachable_of_schedule (computation : Result) (servers clients : Nat)
-    (elapsed : PID → Nat → Nat) {accept : Term → Bool} {schedule : List Nat}
+    (elapsed : PID → Nat → Nat) {accept : List (PID × Term) → Bool} {schedule : List Nat}
     (found : (Concurrent.Config.start {} computation elapsed).reaches (settled servers clients accept)
       schedule = true) :
     reachable servers clients accept computation := by

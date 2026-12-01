@@ -37,9 +37,9 @@ structure Callbacks where
   «terminate/2» : Option (Term → Term → Result) := none
   /-- Not a callback: a law's invariant of the server's state (`holds`). -/
   invariant : Option (Term → Result) := none
-  /-- Not a callback: a law's `always` property, of every published state
-  (`holds`). -/
-  always : Option (Term → Result) := none
+  /-- Not a callback: a law's `always` property, giving `true` when it holds of
+  every published state (`holds`). -/
+  always : Option (List (PID × Term) → Term) := none
   /-- Not a callback: whether the server publishes its states for a law
   without an `always` property, whose expectation reads them (`holds`). -/
   publishes : Bool := false
@@ -51,17 +51,18 @@ not define raises `undef`. -/
   | some function => apply function
   | none => .error (.error (.atom "undef"))
 
-/-- Check the law's `always` property: publish the state, then evaluate the
-property of every published state, `{Pid, State}` in PID order, continuing
+/-- Check the law's `always` property: publish the state, which the property
+then checks of every published state, `{Pid, State}` in PID order, continuing
 with `next` when it is `true`, and otherwise ending the server at once with
 `{lynx_always, Value}`. Without one, a server that `publishes` publishes the
 state and continues. -/
 @[expose] def observed (callbacks : Callbacks) (state : Term) (next : Result) : Result :=
   match callbacks.always with
-  | none => if callbacks.publishes then .request (.publish state false) fun _ => next else next
-  | some always => .request (.publish state true) fun published => do
-    match ← always published with
+  | none => if callbacks.publishes then .request (.publish state none) fun _ => next else next
+  | some always => .request (.publish state (some ⟨always⟩)) fun
     | .atom "true" => next
+    -- A property that does not return does not let the run return either.
+    | .atom "lynx_exhausted" => .error .exhausted
     | value => .error (.exit (.tuple #[.atom "lynx_always", value]))
 
 /-- Continue with `next` when the state a callback returned satisfies the

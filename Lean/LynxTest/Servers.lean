@@ -64,10 +64,10 @@ private def root (server : GenServer.Callbacks) (client : Client.Callbacks)
     [⟨.atom "callers", client, .nil⟩] moves instances false
 
 /-- Accept any published states. -/
-private def anything : Term → Bool := fun _ => true
+private def anything : List (PID × Term) → Bool := fun _ => true
 
 /-- Accept the states of a counter and its callers when `check` holds of them. -/
-private def counterStates (instances : Nat) (check : Term → Bool) : Term → Bool :=
+private def counterStates (instances : Nat) (check : Term → Bool) : List (PID × Term) → Bool :=
   expected [.atom "counter"] [.atom "callers"] instances true
     [fun states => .ok (.atom (if check states then "true" else "false"))]
 
@@ -338,6 +338,17 @@ theorem update_publishes_first :
     Concurrent.check (settled 1 2 anything) 1024 (.start {} (announced (· ≤ ·))) = true ∧
     Concurrent.check (settled 1 2 anything) 1024 (.start {} (announced (· ≥ ·))) = false := by
   constructor <;> decide +kernel
+
+/-- A property that raises ends the server with `{lynx_always, {lynx_raised,
+Reason}}`, with the reason the error would exit with, in some run, and the
+root then exits with it. -/
+theorem always_raising_fails :
+    Concurrent.check (fun last => !rootEnds (.error (.exit (.tuple #[.atom "lynx_always",
+        .tuple #[.atom "lynx_raised", .tuple #[.atom "badarg", .nil]]]))) last) 1024
+      (.start {} (Lynx.Servers.root deep [⟨.atom "counter", .atom "counter", counter, .integer 0⟩]
+        [⟨.atom "callers", counting, .nil⟩] 1 1 false
+        (some fun _ => .error (.error (.atom "badarg"))))) = false := by
+  decide +kernel
 
 /-- A server checks its invariant before the `always` property. -/
 theorem invariant_before_always :
