@@ -16,6 +16,7 @@ public import Lynx.Modules.Erlang.gen_server
 public import Lynx.Modules.Elixir.GenServer
 public import Lynx.Modules.Elixir.Lynx.Client
 public import Lynx.Servers.Client
+public import Lynx.Servers.Unbounded
 
 -- Keep constructor and table adapter signatures part of the API check.
 private def bitstringConstructor : (bytes : ByteArray) → (lastBits : Fin 8) →
@@ -560,6 +561,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Concurrent.ProcessState.unlinks",
   "Lynx.Concurrent.ProcessState.weight",
   "Lynx.Concurrent.RaceFree",
+  "Lynx.Concurrent.RecordOk",
   "Lynx.Concurrent.Request.observesParked",
   "Lynx.Concurrent.Run",
   "Lynx.Concurrent.Signal",
@@ -577,7 +579,9 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Concurrent.Signal.unlinkAck",
   "Lynx.Concurrent.Signal.weight",
   "Lynx.Concurrent.Single",
+  "Lynx.Concurrent.StartsAs",
   "Lynx.Concurrent.State",
+  "Lynx.Concurrent.State.Publishes",
   "Lynx.Concurrent.State.Quiet",
   "Lynx.Concurrent.State.alive",
   "Lynx.Concurrent.State.allocate",
@@ -806,12 +810,16 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Request.record",
   "Lynx.Request.sendAlias",
   "Lynx.Request.startTimer",
+  "Lynx.Request.states",
   "Lynx.Request.trapExit",
   "Lynx.Request.unlink",
   "Lynx.Result",
+  "Lynx.Result.Childless",
   "Lynx.Result.IsPure",
   "Lynx.Result.IsReadOnly",
+  "Lynx.Result.Publishes",
   "Lynx.Result.Talks",
+  "Lynx.Result.Yields",
   "Lynx.Result.andAlso",
   "Lynx.Result.bind",
   "Lynx.Result.error",
@@ -870,6 +878,8 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Servers.GenServer.Answer",
   "Lynx.Servers.GenServer.Answer.down",
   "Lynx.Servers.GenServer.Answer.reply",
+  "Lynx.Servers.GenServer.CallOnly",
+  "Lynx.Servers.GenServer.CallReturn",
   "Lynx.Servers.GenServer.Callbacks",
   "Lynx.Servers.GenServer.Callbacks.always",
   "Lynx.Servers.GenServer.Callbacks.invariant",
@@ -881,6 +891,9 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Servers.GenServer.Callbacks.«handle_info/2»",
   "Lynx.Servers.GenServer.Callbacks.«init/1»",
   "Lynx.Servers.GenServer.Callbacks.«terminate/2»",
+  "Lynx.Servers.GenServer.InfoReturn",
+  "Lynx.Servers.GenServer.InitReturn",
+  "Lynx.Servers.GenServer.Keeps",
   "Lynx.Servers.GenServer.Server",
   "Lynx.Servers.GenServer.Server.callbacks",
   "Lynx.Servers.GenServer.Server.mk",
@@ -942,6 +955,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Servers.expected",
   "Lynx.Servers.finalState",
   "Lynx.Servers.idle",
+  "Lynx.Servers.lawCallbacks",
   "Lynx.Servers.pidList",
   "Lynx.Servers.publishedOf",
   "Lynx.Servers.publishedStates",
@@ -949,6 +963,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Servers.roleStates",
   "Lynx.Servers.root",
   "Lynx.Servers.serverPids",
+  "Lynx.Servers.serversOk",
   "Lynx.Servers.settled",
   "Lynx.Servers.spawnRole",
   "Lynx.Servers.spawnRoles",
