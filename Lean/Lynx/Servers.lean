@@ -143,7 +143,8 @@ role, by name. -/
 
 /-- The state of a process at the end of a run: the one it recorded, as a
 server of a law without an `always` property does (`GenServer.observed`), or
-otherwise the one it published last. -/
+otherwise the one it published last, which for a process that returned or
+raised is the one it recorded, as a client does (`Client.exit`). -/
 @[expose] def finalState (state : Concurrent.State) (process : PID) : Option Term :=
   match (state.process process).recorded with
   | some recorded => some recorded
@@ -179,8 +180,8 @@ client, so a server that crashes, or a client that ends with any reason other
 than `normal`, kills it.
 
 When `publishes`, every server records its states (`GenServer.observed`), and
-every client publishes the state it exits with, for the law's checks to read
-at the end (`expected`).
+every client the state it exits with (`Client.exit`), which it publishes as it
+ends, for the law's checks to read at the end (`expected`).
 With an `always` property of the published states (`publishedStates`), every
 client publishes each of its states instead, and each server publishes the
 state its callbacks return, which the scheduler checks as it answers the

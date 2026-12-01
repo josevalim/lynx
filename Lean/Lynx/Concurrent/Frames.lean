@@ -1268,14 +1268,41 @@ private theorem State.commitEffect_congr {state other : State} (table : other.pe
     · exact PersistentTerms.ext table staged
   simp only [State.commitEffect, shared]
 
+/-- Publishing the state a process recorded, if any. -/
+private def Effect.publishRecorded (processId : PID) : Option Term → Effect
+  | some recorded => Effect.publish processId recorded
+  | none => {}
+
+private theorem Realizes.publishRecorded (state : State) (processId : PID) (recorded : Option Term) :
+    Realizes (Effect.publishRecorded processId recorded) state (state.publishRecorded processId recorded) := by
+  cases recorded
+  · exact Realizes.refl _
+  · exact Realizes.publish _ _ _
+
+/-- The effect of a process ending: terminating it, then publishing the state
+it recorded. -/
+private def State.endEffect (state : State) (processId : PID) (reason : Term) : Effect :=
+  (state.terminateEffect processId reason).andThen
+    (Effect.publishRecorded processId (state.process processId).recorded)
+
+/-- Publishing what a process recorded changes no record. -/
+private theorem Effect.record_publishRecorded (processId other : PID) (recorded : Option Term) :
+    (Effect.publishRecorded processId recorded).record other = id := by
+  cases recorded <;> rfl
+
+private theorem Realizes.ended {γ : Type} (finish : Except Exception γ → Option (Except Exception α))
+    (event : Event) (state : State) (processId : PID) (reason : Term) (result : Except Exception γ) :
+    Realizes (state.endEffect processId reason) state (Task.returned finish event state processId reason result).state :=
+  (Realizes.terminate _ _ _).andThen (Realizes.publishRecorded _ _ _)
+
 /-- The effect of a process's own step, given its computation. -/
 private def Task.ownEffect (state : State) (processId : PID) : Task α → Effect
   | ⟨_, _, some _⟩ => {}
   | ⟨computation, _, none⟩ =>
     match computation with
     | .error .exhausted => { records := [(processId, fun _ => none)] }
-    | .ok _ => state.terminateEffect processId (.atom "normal")
-    | .error exception => state.terminateEffect processId (exitReason exception)
+    | .ok _ => state.endEffect processId (.atom "normal")
+    | .error exception => state.endEffect processId (exitReason exception)
     | .get _ => {}
     | .set updated _ => .modify processId fun process =>
         { process with
@@ -1308,10 +1335,10 @@ private theorem Realizes.own {state : State} {processId : PID} {task : Task α} 
     cases computation with
     | ok =>
       simp only [Task.own, List.mem_singleton] at mem; subst mem
-      exact Realizes.terminate _ _ _
+      exact Realizes.ended _ _ _ _ _ _
     | error exception =>
       cases exception <;> simp only [Task.own, List.mem_singleton] at mem <;> subst mem <;>
-        first | exact Realizes.remove _ _ | exact Realizes.terminate _ _ _
+        first | exact Realizes.remove _ _ | exact Realizes.ended _ _ _ _ _ _
     | get =>
       simp only [Task.own, List.mem_singleton] at mem; subst mem
       exact Realizes.refl _
@@ -2674,6 +2701,13 @@ private theorem Effect.InFrames.eagerExits (processId : PID) (reason : Term) (st
 private theorem all_testBit {bit : Nat} (lower : bit < 17) : Field.all.testBit bit = true := by
   rw [show Field.all = 2 ^ 17 - 1 from rfl, Nat.testBit_two_pow_sub_one]; simpa using lower
 
+/-- A process ending writes every field of its record. -/
+private theorem ended_of_all {bit : Nat} (set : Field.all.testBit bit = true) : Field.ended.testBit bit = true := by
+  rw [show Field.ended = Field.all ||| Field.published by decide, Nat.testBit_or, set, Bool.true_or]
+
+private theorem ended_testBit {bit : Nat} (lower : bit < 17) : Field.ended.testBit bit = true :=
+  ended_of_all (all_testBit lower)
+
 /-- Frames writing all of one record, then frames reading and changing no queue, are well formed. -/
 private theorem WellFramed.allThen {processId : PID} {frames : List Frame} {state : State}
     (quiet : ∀ entry ∈ frames, entry.2.1.testBit headBit = false ∧ entry.2.1.testBit tailBit = false ∧
@@ -2715,7 +2749,7 @@ private def eagerFrame (state : State) (processId target : PID) : Frame :=
     Field.links ||| Field.eagerExits, Field.links ||| Field.eagerExits)
 
 private theorem endFrames_eq (state : State) (processId : PID) :
-    (state.endFrames processId).1 = (processId, Field.all, Field.all) ::
+    (state.endFrames processId).1 = (processId, Field.all, Field.ended) ::
       Kernel.filterMap (fun (target, unlinking) =>
         if unlinking.isNone then some (eagerFrame state processId target) else none)
         (state.process processId).links := rfl
@@ -3132,13 +3166,13 @@ private theorem Effect.InFrames.terminateStep (state : State) (processId : PID) 
   case covered =>
     rw [endFrames_eq]
     intro entry mem bit
-    have head : (processId, Field.all, Field.all) ∈ (processId, Field.all, Field.all) ::
+    have head : (processId, Field.all, Field.ended) ∈ (processId, Field.all, Field.ended) ::
         Kernel.filterMap (fun (target, unlinking) =>
           if unlinking.isNone then some (eagerFrame state processId target) else none)
           (state.process processId).links := List.mem_cons_self
     rcases List.mem_append.mp mem with mem | mem
     · simp only [List.mem_singleton] at mem; subst mem
-      exact ⟨fun set => ⟨_, head, rfl, set⟩, fun set => ⟨_, head, rfl, set⟩⟩
+      exact ⟨fun set => ⟨_, head, rfl, set⟩, fun set => ⟨_, head, rfl, ended_of_all set⟩⟩
     · obtain ⟨target, inside, mem⟩ := List.mem_flatMap.mp mem
       simp only [eagerFrames, List.mem_cons, List.not_mem_nil, or_false] at mem
       rcases mem with mem | mem <;> subst mem
@@ -3146,12 +3180,12 @@ private theorem Effect.InFrames.terminateStep (state : State) (processId : PID) 
           intro mask equal set; subst equal
           have : bit = 15 := by mask_bits
           subst this; decide
-        exact ⟨fun set => ⟨_, head, rfl, exiting rfl set⟩, fun set => ⟨_, head, rfl, exiting rfl set⟩⟩
+        exact ⟨fun set => ⟨_, head, rfl, exiting rfl set⟩, fun set => ⟨_, head, rfl, ended_of_all (exiting rfl set)⟩⟩
       · have linked : (target, none) ∈ (state.process processId).links := by
           rcases mem_eagerTargets inside with none | linked
           · simp at none
           · exact linked
-        have entry' := List.mem_cons_of_mem (processId, Field.all, Field.all) (eagerFrame_mem linked)
+        have entry' := List.mem_cons_of_mem (processId, Field.all, Field.ended) (eagerFrame_mem linked)
         obtain ⟨-, -, -, bits⟩ := eagerFrame_bits state processId target
         refine ⟨fun set => ⟨_, entry', rfl, (bits bit).1 ?_⟩, fun set => ⟨_, entry', rfl, (bits bit).2 ?_⟩⟩ <;>
           (dsimp only at set; mask_bits)
@@ -3159,12 +3193,12 @@ private theorem Effect.InFrames.terminateStep (state : State) (processId : PID) 
     rw [endFrames_eq]
     intro other
     have allOf : other = processId →
-        ∀ bit, bit < 17 → writesOf ((processId, Field.all, Field.all) :: Kernel.filterMap
+        ∀ bit, bit < 17 → writesOf ((processId, Field.all, Field.ended) :: Kernel.filterMap
           (fun (target, unlinking) => if unlinking.isNone then some (eagerFrame state processId target) else none)
           (state.process processId).links) other bit := by
       intro same bit lower
       simp only [writesOf, List.any_cons, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq]
-      exact .inl ⟨same.symm, all_testBit lower⟩
+      exact .inl ⟨same.symm, ended_testBit lower⟩
     refine ⟨fun read => ?_, fun process found notAll => ⟨fun read => ?_, fun written => ?_⟩⟩
     · simp only [readsOf, List.any_cons, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, List.any_eq_true] at read ⊢
       rcases read with ⟨same, -⟩ | ⟨entry, mem, same, set⟩
@@ -3184,6 +3218,13 @@ private theorem Effect.InFrames.terminateStep (state : State) (processId : PID) 
       · exact (notAll (allOf same.symm)).elim
       · obtain ⟨target, rfl⟩ := mem_eagerFrame mem
         rw [(eagerFrame_bits state processId target).2.1] at set; simp at set
+
+/-- A process ending, publishing what it recorded, is within its frames. -/
+private theorem Effect.InFrames.endStep (state : State) (processId : PID) (reason : Term)
+    (alive : state.alive processId = true) :
+    (state.endEffect processId reason).InFrames (state.endFrames processId).1 state := fun other => by
+  simp only [State.endEffect, Effect.record_andThen, Effect.record_publishRecorded, Function.id_comp]
+  exact Effect.InFrames.terminateStep state processId reason alive other
 
 /-! ### Views alike -/
 
@@ -3669,12 +3710,16 @@ private theorem Task.ownEffect_agree {state other : State} {tasks : List (PID ×
   have head : ∀ {reads writes : Nat} {rest : List Frame}, frames = (processId, reads, writes) :: rest →
       (processId, reads, writes) ∈ frames := fun equal => equal ▸ List.mem_cons_self
   have ending : ∀ reason, state.endFrames processId = (frames, timers) →
-      other.terminateEffect processId reason = state.terminateEffect processId reason := by
+      other.endEffect processId reason = state.endEffect processId reason := by
     intro reason equal
-    have inside : (processId, Field.all, Field.all) ∈ frames := by
+    have inside : (processId, Field.all, Field.ended) ∈ frames := by
       rw [show frames = (state.endFrames processId).1 by rw [equal], endFrames_eq]; exact List.mem_cons_self
-    exact State.terminateEffect_congr (agree.process inside rfl) (timedTo equal) fun target linked differ =>
-      eager equal target reason linked differ
+    have same := agree.process inside rfl
+    simp only [State.endEffect]
+    rw [State.terminateEffect_congr same (timedTo equal) fun target linked differ =>
+      eager equal target reason linked differ]
+    simp only at same
+    rw [same]
   cases computation with
   | ok =>
     simp only [Task.ownFrames, Option.some.injEq] at found
@@ -4324,6 +4369,21 @@ private theorem CleanOutside.andThen {first second : Effect} {state : State} {ex
   rw [Effect.apply_andThen_record] at found
   rw [Effect.apply_andThen_gone]
   exact clean processId outside process found
+
+/-- Cleanliness depends only on the records. -/
+private theorem CleanOutside.ofRecords {state state' : State} {except : PID → Prop}
+    (same : ∀ processId, state'.record processId = state.record processId) (clean : CleanOutside state except) :
+    CleanOutside state' except := by
+  have gone : state'.gone = state.gone := by funext processId; simp only [State.gone, State.alive, same]
+  intro processId outside process found
+  rw [gone]; rw [same] at found; exact clean processId outside process found
+
+/-- A process ending changes the records as terminating it does. -/
+private theorem State.endEffect_record (state : State) (processId : PID) (reason : Term) (other : PID) :
+    ((state.endEffect processId reason).apply state).record other =
+      ((state.terminateEffect processId reason).apply state).record other := by
+  simp only [State.endEffect, Effect.record_apply, Effect.record_andThen, Effect.record_publishRecorded,
+    Function.id_comp]
 
 /-- Changing one record, keeping every process alive or gone, keeps the others
 clean, and that one when the change is clean. -/
@@ -5453,14 +5513,14 @@ private theorem Effect.InFrames.own {state : State} {tasks : List (PID × Task �
     | ok =>
       simp only [Task.ownEffect, Task.ownFrames, Option.some.injEq] at found ⊢
       have := congrArg Prod.fst found; simp only at this; rw [← this]
-      exact Effect.InFrames.terminateStep state processId _ alive
+      exact Effect.InFrames.endStep state processId _ alive
     | error exception =>
       cases exception with
       | exhausted => simp at confined
       | _ =>
         simp only [Task.ownEffect, Task.ownFrames, Option.some.injEq] at found ⊢
         have := congrArg Prod.fst found; simp only at this; rw [← this]
-        exact Effect.InFrames.terminateStep state processId _ alive
+        exact Effect.InFrames.endStep state processId _ alive
     | get | set => simp at confined
     | schedule => simp at confined
     | send destination message =>
@@ -5587,7 +5647,7 @@ private theorem Task.own_exhausted {state : State} {processId : PID} {task : Tas
     cases computation with
     | error exception =>
       cases exception <;> simp only [Task.own, List.mem_singleton] at mem <;> subst mem <;>
-        simp [Task.ended] at exhausted
+        simp [Task.returned, Task.ended] at exhausted
       exact ⟨rfl, rfl⟩
     | receive timeout select next =>
       simp only [Task.own] at mem
@@ -5599,7 +5659,7 @@ private theorem Task.own_exhausted {state : State} {processId : PID} {task : Tas
     | request query next =>
       simp only [Task.own] at mem
       split at mem <;> simp only [List.mem_singleton, List.not_mem_nil] at mem <;> subst mem <;> simp at exhausted
-    | _ => simp only [Task.own, List.mem_singleton, Task.ended] at mem <;> subst mem <;> simp at exhausted
+    | _ => simp only [Task.own, List.mem_singleton, Task.returned, Task.ended] at mem <;> subst mem <;> simp at exhausted
 
 /-- Handling a signal never steps to exhaustion. -/
 private theorem Task.handle_not_exhausted {state : State} {processId : PID} {task : Task α} {transition : Transition α}
@@ -6044,6 +6104,16 @@ private theorem NoNewLinks.terminate {state : State} {processId : PID} (reason :
   · erw [chainEffect_eagerExit processId reason _ _ (by simp [State.alive, State.record_set])]
     exact NoNewLinks.eagerChain _ _ _ _
 
+private theorem Effect.publishRecorded_records (processId : PID) (recorded : Option Term) :
+    (Effect.publishRecorded processId recorded).records = [] := by
+  cases recorded <;> rfl
+
+private theorem NoNewLinks.ended {state : State} {processId : PID} (reason : Term)
+    (alive : state.alive processId = true) :
+    NoNewLinks state ((state.endEffect processId reason).apply state) :=
+  NoNewLinks.andThen (NoNewLinks.terminate reason alive)
+    (NoNewLinks.recordless (Effect.publishRecorded_records _ _) _)
+
 private theorem NoNewLinks.ite {state : State} {first second : Effect} (condition : Prop) [Decidable condition]
     (one : NoNewLinks state (first.apply state)) (two : NoNewLinks state (second.apply state)) :
     NoNewLinks state ((if condition then first else second).apply state) := by
@@ -6069,11 +6139,11 @@ private theorem Config.noNewLinks {state : State} {tasks : List (PID × Task α)
       simp only [Config.confined, lookup, Bool.and_eq_true] at confined
       obtain ⟨⟨alive, -⟩, confined⟩ := confined
       cases computation with
-      | ok => exact NoNewLinks.terminate _ alive
+      | ok => exact NoNewLinks.ended _ alive
       | error exception =>
         cases exception with
         | exhausted => simp at confined
-        | _ => exact NoNewLinks.terminate _ alive
+        | _ => exact NoNewLinks.ended _ alive
       | send => exact NoNewLinks.send _ _ _ _ _ (by simp)
       | receive =>
         simp only [Task.ownEffect]
@@ -6302,19 +6372,22 @@ private theorem Config.timersFramed {state : State} {tasks : List (PID × Task �
     | none =>
     simp only [Config.confined, lookup, Bool.and_eq_true] at confined
     have ending : ∀ reason, (state.endFrames processId) = (frames, timed) →
-        TimersFramed (state.terminateEffect processId reason) frames timed := by
+        TimersFramed (state.endEffect processId reason) frames timed := by
       intro reason equal
       have flag : timed = Kernel.any state.timers (·.destination == processId) := (congrArg Prod.snd equal).symm
       have alive := confined.1.1
-      unfold State.terminateEffect
+      have recorded : (Effect.publishRecorded processId (state.process processId).recorded).Untimed := by
+        cases (state.process processId).recorded <;> rfl
+      unfold State.endEffect State.terminateEffect
       dsimp only
       erw [chainEffect_eagerExit processId reason _ _ (by simp [State.alive, State.record_set])]
       refine ⟨fun none => ?_, fun timers other any => ?_⟩
       · rw [flag] at none
-        refine (Effect.Untimed.andThen (Effect.Untimed.andThen ?_ (Effect.Untimed.put _ _)) (eagerChain_untimed _ _ _))
+        refine Effect.Untimed.andThen (Effect.Untimed.andThen (Effect.Untimed.andThen ?_ (Effect.Untimed.put _ _))
+          (eagerChain_untimed _ _ _)) recorded
         rw [ite_eq_right (by rw [none]; exact Bool.false_ne_true)]; exact Effect.Untimed.empty
-      · rw [Effect.timers_andThen, Effect.timers_andThen, (eagerChain_untimed _ _ _).getD,
-          (Effect.Untimed.put _ _).getD] at any
+      · rw [Effect.timers_andThen, Effect.timers_andThen, Effect.timers_andThen, recorded.getD,
+          (eagerChain_untimed _ _ _).getD, (Effect.Untimed.put _ _).getD] at any
         simp only [Function.comp, id] at any
         split at any
         · exact .inl (any_filter_of any)
@@ -6489,6 +6562,10 @@ private theorem WholeOf.of_mem {frames : List Frame} {processId : PID}
     (mem : (processId, Field.all, Field.all) ∈ frames) : WholeOf frames processId := fun bit lower =>
   List.any_eq_true.mpr ⟨_, mem, by simp [all_testBit lower]⟩
 
+private theorem WholeOf.of_ended {frames : List Frame} {processId : PID}
+    (mem : (processId, Field.all, Field.ended) ∈ frames) : WholeOf frames processId := fun bit lower =>
+  List.any_eq_true.mpr ⟨_, mem, by simp [ended_testBit lower]⟩
+
 private theorem CleanOutside.weaken {state : State} {except except' : PID → Prop} (clean : CleanOutside state except)
     (more : ∀ processId, except processId → except' processId) : CleanOutside state except' :=
   fun processId outside => clean processId fun inside => outside (more processId inside)
@@ -6545,12 +6622,13 @@ private theorem Config.clean {state : State} {tasks : List (PID × Task α)}
     simp only [Bool.and_eq_true] at confined'
     have ending : ∀ (reason : Term), state.leavesOthers processId = true →
         (state.endFrames processId) = (frames, timers) →
-        CleanOutside ((state.terminateEffect processId reason).apply state) (WholeOf frames) := by
+        CleanOutside ((state.endEffect processId reason).apply state) (WholeOf frames) := by
       intro reason leaves equal
-      refine (State.terminateEffect_clean reason sorted normalized confined'.1.1 leaves).weaken fun other same => ?_
+      refine (CleanOutside.ofRecords (State.endEffect_record _ _ _)
+        (State.terminateEffect_clean reason sorted normalized confined'.1.1 leaves)).weaken fun other same => ?_
       subst same
       have frames' : frames = (state.endFrames other).1 := by rw [equal]
-      exact WholeOf.of_mem (by rw [frames', endFrames_eq]; exact List.mem_cons_self)
+      exact WholeOf.of_ended (by rw [frames', endFrames_eq]; exact List.mem_cons_self)
     have other : (∀ value, computation ≠ .ok value) → (∀ exception, computation ≠ .error exception) →
         CleanOutside ((Task.ownEffect state processId ⟨computation, finish, none⟩).apply state) (WholeOf frames) :=
       fun continues raises => (Task.ownEffect_clean sorted normalized confined lookup continues raises).weaken
@@ -6716,10 +6794,10 @@ private theorem Config.timersTo_after {state : State} {tasks : List (PID × Task
     · rcases framed.2 state.timers processId after with before | ⟨entry, mem, same, read⟩
       · rw [none] at before; simp at before
       · exfalso
-        have whole : (processId, Field.all, Field.all) ∈ (state.endFrames processId).1 := by
+        have whole : (processId, Field.all, Field.ended) ∈ (state.endFrames processId).1 := by
           rw [endFrames_eq]; exact List.mem_cons_self
         have := (apart_of_framesApart apart processId).2 liveBit
-          (List.any_eq_true.mpr ⟨_, whole, by simp [all_testBit (show liveBit < 17 by decide)]⟩)
+          (List.any_eq_true.mpr ⟨_, whole, by simp [ended_testBit (show liveBit < 17 by decide)]⟩)
           (List.any_eq_true.mpr ⟨entry, mem, by simp [same, read]⟩)
         exact this
 
@@ -6990,6 +7068,11 @@ private theorem State.terminateEffect_noRevive (state : State) (processId : PID)
         simp [Effect.put, Effect.record, changeOf, Ne.symm same]
       rw [this] at live; exact live
 
+private theorem State.endEffect_noRevive (state : State) (processId : PID) (reason : Term) :
+    (state.endEffect processId reason).NoRevive :=
+  (State.terminateEffect_noRevive state processId reason).andThen fun other record live => by
+    rw [Effect.record_publishRecorded] at live; exact live
+
 /-- A record change keeping whether the process ended keeps every process alive or gone. -/
 local syntax "keeps_alive" : tactic
 macro_rules
@@ -7013,11 +7096,11 @@ private theorem Config.noRevive {state : State} {tasks : List (PID × Task α)}
       | none =>
       simp only [Config.confined, lookup, Bool.and_eq_true] at confined
       cases computation with
-      | ok => exact State.terminateEffect_noRevive _ _ _
+      | ok => exact State.endEffect_noRevive _ _ _
       | error exception =>
         cases exception with
         | exhausted => simp at confined
-        | _ => exact State.terminateEffect_noRevive _ _ _
+        | _ => exact State.endEffect_noRevive _ _ _
       | send => exact (State.sendEffect_keepsAlive _ _ _ _).noRevive
       | receive =>
         simp only [Task.ownEffect]
@@ -7174,6 +7257,11 @@ private theorem State.terminateEffect_unshared (state : State) (processId : PID)
   exact ((Effect.Unshared.ite _ (Effect.Unshared.retime _) Effect.Unshared.empty).andThen
     (Effect.Unshared.put _ _)).andThen (eagerChain_unshared _ _ _)
 
+private theorem State.endEffect_unshared (state : State) (processId : PID) (reason : Term) :
+    (state.endEffect processId reason).Unshared :=
+  (State.terminateEffect_unshared state processId reason).andThen (by
+    cases (state.process processId).recorded <;> rfl)
+
 /-- What a step does to the persistent terms, by its frames: it keeps the
 table and the staged update when it does not write them, and changes them only
 when it writes the staged update. -/
@@ -7229,11 +7317,11 @@ private theorem Config.unshared {state : State} {tasks : List (PID × Task α)}
       | none =>
       simp only [Config.confined, lookup, Bool.and_eq_true] at confined
       cases computation with
-      | ok => exact State.terminateEffect_unshared _ _ _
+      | ok => exact State.endEffect_unshared _ _ _
       | error exception =>
         cases exception with
         | exhausted => simp at confined
-        | _ => exact State.terminateEffect_unshared _ _ _
+        | _ => exact State.endEffect_unshared _ _ _
       | send => exact State.sendEffect_unshared _ _ _ _
       | receive =>
         simp only [Task.ownEffect]
@@ -7395,11 +7483,14 @@ private theorem stageEffect_unpublished (state : State) (processId : PID) (key :
     (stageEffect state processId key value).Unpublished :=
   (State.unparkEffect_unpublished _ _).andThen (Effect.Unpublished.reshare _)
 
-/-- Whether a process's computation publishes its state without a check, a
-confined step. -/
+/-- Whether a process's computation publishes its state without a check, or
+ends, publishing the state it recorded, confined steps. -/
 private def Task.publishes (task : Task α) : Bool :=
   task.wait.isNone && match task.computation with
     | .request (.publish _ none) _ => true
+    | .ok _ => true
+    | .error .exhausted => false
+    | .error _ => true
     | _ => false
 
 /-- Confined steps other than publishing leave the published states. -/
@@ -7421,11 +7512,11 @@ private theorem Config.unpublished {state : State} {tasks : List (PID × Task α
       | none =>
       simp only [Config.confined, lookup, Bool.and_eq_true] at confined
       cases computation with
-      | ok => exact State.terminateEffect_unpublished _ _ _
+      | ok => have := plain processId _ rfl lookup; simp [Task.publishes] at this
       | error exception =>
         cases exception with
         | exhausted => simp at confined
-        | _ => exact State.terminateEffect_unpublished _ _ _
+        | _ => have := plain processId _ rfl lookup; simp [Task.publishes] at this
       | send => exact State.sendEffect_unpublished _ _ _ _
       | receive =>
         simp only [Task.ownEffect]
@@ -7572,6 +7663,19 @@ private def PublishedFramed (effect : Effect) (frames : List Frame) : Prop :=
   effect.Unpublished ∨ ∃ processId published,
     effect.published = some (insertRecord processId published) ∧ writesOf frames processId publishedBit = true
 
+/-- A process ending publishes only what it recorded, which its frames write. -/
+private theorem State.endEffect_publishedFramed (state : State) (processId : PID) (reason : Term) :
+    PublishedFramed (state.endEffect processId reason) (state.endFrames processId).1 := by
+  have none : (state.terminateEffect processId reason).published = none :=
+    State.terminateEffect_unpublished state processId reason
+  unfold State.endEffect
+  cases (state.process processId).recorded with
+  | none => exact .inl ((State.terminateEffect_unpublished state processId reason).andThen Effect.Unpublished.empty)
+  | some recorded =>
+    refine .inr ⟨processId, recorded, ?_, ?_⟩
+    · simp only [Effect.andThen, none, Effect.publishRecorded, Effect.publish]
+    · rw [endFrames_eq]; exact writesOf_head _ _ _ _ _ (by decide)
+
 /-- Confined steps publish only the state of a process whose published state
 their frames write. -/
 private theorem Config.publishedFramed {state : State} {tasks : List (PID × Task α)}
@@ -7599,6 +7703,19 @@ private theorem Config.publishedFramed {state : State} {tasks : List (PID × Tas
             exact writesOf_head _ _ _ _ _ (by decide)
         | some => simp [Task.publishes] at publishes
       | _ => simp [Task.publishes] at publishes
+    | ok =>
+      simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, Option.some.injEq] at found
+      simp only [Config.effectOf, lookup, Task.ownEffect]
+      rw [show frames = (state.endFrames processId).1 by rw [found]]
+      exact State.endEffect_publishedFramed _ _ _
+    | error exception =>
+      cases exception with
+      | exhausted => simp [Task.publishes] at publishes
+      | _ =>
+        simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, Option.some.injEq] at found
+        simp only [Config.effectOf, lookup, Task.ownEffect]
+        rw [show frames = (state.endFrames processId).1 by rw [found]]
+        exact State.endEffect_publishedFramed _ _ _
     | _ => simp [Task.publishes] at publishes
   · refine .inl (Config.unpublished confined fun processId task same lookup => ?_)
     cases equal : task.publishes
@@ -8159,7 +8276,7 @@ private theorem Config.step_after {elapsed : PID → Nat → Nat} {state : State
         have notEnding : state.endFrames processId ≠ (frames, timers) := fun ending => by
           have written : writesOf frames processId headBit = true := by
             rw [show frames = (state.endFrames processId).1 by rw [ending], endFrames_eq]
-            exact List.any_eq_true.mpr ⟨_, List.mem_cons_self, by simp [all_testBit (show headBit < 17 by decide)]⟩
+            exact List.any_eq_true.mpr ⟨_, List.mem_cons_self, by simp [ended_testBit (show headBit < 17 by decide)]⟩
           exact (apart_of_framesApart apartFrames processId).1 headBit written (.inl handleRead)
         obtain ⟨computation, finish, wait⟩ := ownTask
         have waiting : wait = none := Task.own_waiting ownHead

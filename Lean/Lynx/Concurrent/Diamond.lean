@@ -525,6 +525,15 @@ private theorem State.Within.ended {state : State} (sorted : state.Within elapse
     (reason : Term) (result : Except Exception γ) :
     (Task.ended finish event state processId reason result).state.Within elapsed := sorted.terminate _ _
 
+private theorem State.Within.returned {state : State} (sorted : state.Within elapsed) {γ : Type}
+    (finish : Except Exception γ → Option (Except Exception α)) (event : Event) (processId : PID)
+    (reason : Term) (result : Except Exception γ) :
+    (Task.returned finish event state processId reason result).state.Within elapsed := by
+  simp only [Task.returned, Task.ended, State.publishRecorded]
+  split
+  · exact (sorted.terminate _ _).publish _ _
+  · exact sorted.terminate _ _
+
 private theorem State.Within.own {state : State} (sorted : state.Within elapsed) {processId : PID} {task : Task α}
     {transition : Transition α} (mem : transition ∈ task.own state processId) : transition.state.Within elapsed := by
   obtain ⟨computation, finish, wait⟩ := task
@@ -533,10 +542,10 @@ private theorem State.Within.own {state : State} (sorted : state.Within elapsed)
   | none =>
     cases computation with
     | ok =>
-      simp only [Task.own, List.mem_singleton] at mem; subst mem; exact sorted.ended _ _ _ _ _
+      simp only [Task.own, List.mem_singleton] at mem; subst mem; exact sorted.returned _ _ _ _ _
     | error exception =>
       cases exception <;> simp only [Task.own, List.mem_singleton] at mem <;> subst mem <;>
-        first | exact sorted.remove _ | exact sorted.ended _ _ _ _ _
+        first | exact sorted.remove _ | exact sorted.returned _ _ _ _ _
     | get | send =>
       simp only [Task.own, List.mem_singleton] at mem; subst mem
       first | exact sorted | exact sorted.send _ _ _
@@ -982,8 +991,8 @@ private theorem Task.own_shape {state state' : State} {processId : PID} {task : 
   | some => simp [Task.own, Transition.Shapes]
   | none =>
     cases computation with
-    | ok => simp [Task.own, Task.ended, Transition.Shape, Transition.Shapes]
-    | error exception => cases exception <;> simp [Task.own, Task.ended, Transition.Shape, Transition.Shapes]
+    | ok => simp [Task.own, Task.returned, Task.ended, Transition.Shape, Transition.Shapes]
+    | error exception => cases exception <;> simp [Task.own, Task.returned, Task.ended, Transition.Shape, Transition.Shapes]
     | get next =>
       simp only [Task.ownView, OwnView.identical] at view
       simp [Task.own, Transition.Shape, Transition.Shapes, Environment.eq_of_identical view]
@@ -1271,9 +1280,9 @@ private theorem Task.own_keeps {state : State} {processId : PID} {task : Task α
   | some => simp [Task.own] at mem
   | none =>
     cases computation with
-    | ok => simp [Task.own, Task.ended] at mem; subst mem; simp at inside
+    | ok => simp [Task.own, Task.returned, Task.ended] at mem; subst mem; simp at inside
     | error exception =>
-      cases exception <;> simp [Task.own, Task.ended] at mem <;> subst mem <;> simp at inside
+      cases exception <;> simp [Task.own, Task.returned, Task.ended] at mem <;> subst mem <;> simp at inside
     | get | set | send =>
       simp only [Task.own, List.mem_singleton] at mem; subst mem
       simp only [List.mem_singleton] at inside; subst inside
@@ -1548,9 +1557,9 @@ private theorem Task.own_pids {state : State} {processId : PID} {task : Task α}
   | some => simp [Task.own] at mem
   | none =>
     cases computation with
-    | ok => simp [Task.own, Task.ended] at mem; subst mem; simp at inside
+    | ok => simp [Task.own, Task.returned, Task.ended] at mem; subst mem; simp at inside
     | error exception =>
-      cases exception <;> simp [Task.own, Task.ended] at mem <;> subst mem <;> simp at inside
+      cases exception <;> simp [Task.own, Task.returned, Task.ended] at mem <;> subst mem <;> simp at inside
     | get | set | send =>
       simp only [Task.own, List.mem_singleton] at mem; subst mem
       simp only [List.mem_singleton] at inside; subst inside; exact .inl rfl
@@ -1578,9 +1587,9 @@ private theorem Task.own_finished {state : State} {processId : PID} {task : Task
   | some => simp [Task.own] at mem
   | none =>
     cases computation with
-    | ok => simp [Task.own, Task.ended] at mem; subst mem; exact ⟨rfl, _, finished⟩
+    | ok => simp [Task.own, Task.returned, Task.ended] at mem; subst mem; exact ⟨rfl, _, finished⟩
     | error exception =>
-      cases exception <;> simp [Task.own, Task.ended] at mem <;> subst mem <;>
+      cases exception <;> simp [Task.own, Task.returned, Task.ended] at mem <;> subst mem <;>
         first | exact ⟨rfl, _, finished⟩ | simp at finished
     | get | set | send | schedule =>
       simp only [Task.own, List.mem_singleton] at mem; subst mem; simp at finished

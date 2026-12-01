@@ -321,13 +321,18 @@ private theorem Task.own_talks {talk : PID → PID → Prop} (single : Single ta
   cases talks with
   | ok =>
     simp only [Task.own, List.mem_singleton] at mem; subst mem
-    exact ⟨fun _ => quiet.terminate found _, by simp [Task.ended]⟩
+    exact ⟨fun _ => by
+      simp only [Task.returned, Task.ended]
+      cases (state.process processId).recorded <;> exact quiet.terminate found _, by simp [Task.returned, Task.ended]⟩
   | error =>
     rename_i exception
     cases exception <;> simp only [Task.own, List.mem_singleton] at mem <;> subst mem <;>
       first
         | exact ⟨fun exhausted => by simp at exhausted, by simp⟩
-        | exact ⟨fun _ => quiet.terminate found _, by simp [Task.ended]⟩
+        | exact ⟨fun _ => by
+            simp only [Task.returned, Task.ended]
+            cases (state.process processId).recorded <;> exact quiet.terminate found _,
+          by simp [Task.returned, Task.ended]⟩
   | get next =>
     simp only [Task.own, List.mem_singleton] at mem; subst mem
     refine ⟨fun _ => quiet.calm, ?_⟩
@@ -534,7 +539,7 @@ private theorem State.Quiet.sendFrames {state : State} (quiet : state.Quiet) (so
 
 /-- What a quiet process ending reads and writes: only its record. -/
 private theorem State.Quiet.endFrames {state : State} (quiet : state.Quiet) (processId : PID) :
-    state.endFrames processId = ([(processId, Field.all, Field.all)], false) := by
+    state.endFrames processId = ([(processId, Field.all, Field.ended)], false) := by
   have links : (state.process processId).links = [] := by
     cases found : state.record processId with
     | none => simp [State.process, found]
@@ -634,7 +639,7 @@ private theorem Config.ends_confined (sorted : state.Sorted) (quiet : state.Quie
     (ends : (∃ value, computation = .ok value) ∨ ∃ exception, computation = .error exception ∧ exception ≠ .exhausted) :
     (Config.running state tasks finished false).confined (.own processId) = true ∧
       (Config.running state tasks finished false).frames (.own processId) =
-        some ([(processId, Field.all, Field.all)], false) := by
+        some ([(processId, Field.all, Field.ended)], false) := by
   rcases ends with ⟨value, rfl⟩ | ⟨exception, rfl, notExhausted⟩
   · simp only [Config.confined, Config.frames, lookup]
     simp [alive, State.parkedMonitored, quiet.process, Task.ownFrames, quiet.endFrames, quiet.leavesOthers sorted]
@@ -746,7 +751,7 @@ private theorem Task.ends {β : Type} {computation : Result β} {finish : Except
     (ends : (∃ value, computation = .ok value) ∨ ∃ exception, computation = .error exception ∧ exception ≠ .exhausted) :
     ∃ event reason result, ∀ state : State,
       ((⟨computation, finish, none⟩ : Task α).own state processId).head? =
-        some (Task.ended finish event state processId reason result) := by
+        some (Task.returned finish event state processId reason result) := by
   rcases ends with ⟨value, rfl⟩ | ⟨exception, rfl, notExhausted⟩
   · exact ⟨_, _, _, fun _ => rfl⟩
   · cases exception
@@ -777,9 +782,12 @@ private theorem Config.send_end_meet {talk : PID → PID → Prop} (single : Sin
           [(sender, ⟨continuation, finish, none⟩)] none false) := fun _ => rfl
   rw [Config.stepOf_own_of lookup (sends state)] at step
   rw [Config.stepOf_own_of lookup' (ending state)] at step'
-  simp only [Option.some.injEq, Prod.mk.injEq, Task.ended, Bool.false_eq_true, ↓reduceIte] at step step'
+  simp only [Option.some.injEq, Prod.mk.injEq, Task.returned, Task.ended, Bool.false_eq_true, ↓reduceIte]
+    at step step'
   obtain ⟨-, rfl⟩ := step
   obtain ⟨-, rfl⟩ := step'
+  have recordedOf : (state.process receiver).recorded = receiverProcess.recorded := by
+    simp [State.process, foundReceiver]
   -- After the send, the receiver ends; after it ends, the message is dropped.
   have sent := quiet.send_live (source := sender) (message := message) foundReceiver
   have quietSent : (state.send sender receiver (.message message)).Quiet := quiet.send (single.2 _ _ allowed)
@@ -809,14 +817,26 @@ private theorem Config.send_end_meet {talk : PID → PID → Prop} (single : Sin
   have afterSend := Config.stepOf_own_of (finished := none.orElse fun _ => finished) tasksSent
     (ending (state.set receiver { receiverProcess with queue := Kernel.append receiverProcess.queue [⟨sender, .message message⟩] }).normalize)
   have afterEnd := Config.stepOf_own_of (finished := (finish' result).orElse fun _ => finished) tasksEnded
-    (sends (state.terminate receiver reason).normalize)
-  simp only [Task.ended, Bool.false_eq_true, ↓reduceIte] at afterSend afterEnd
-  rw [normalizedSent, endedSent] at afterSend
-  rw [ended, quietRemoved.send_missing missing, quietRemoved.normalize_eq sortedRemoved] at afterEnd
+    (sends ((state.terminate receiver reason).publishRecorded receiver (state.process receiver).recorded).normalize)
+  simp only [Task.returned, Task.ended, Bool.false_eq_true, ↓reduceIte] at afterSend afterEnd
+  have recordedSent : ((state.set receiver { receiverProcess with
+      queue := Kernel.append receiverProcess.queue [⟨sender, .message message⟩] }).normalize.process receiver).recorded =
+      receiverProcess.recorded := by
+    rw [normalizedSent]; simp [State.process, State.record_set]
+  rw [recordedSent, State.normalize_publishRecorded, normalizedSent, endedSent] at afterSend
+  have quietPublished : ((state.remove receiver).publishRecorded receiver receiverProcess.recorded).Quiet := by
+    cases receiverProcess.recorded <;> exact quietRemoved
+  have missingPublished :
+      ((state.remove receiver).publishRecorded receiver receiverProcess.recorded).record receiver = none := by
+    cases receiverProcess.recorded <;> exact missing
+  have sortedPublished : ((state.remove receiver).publishRecorded receiver receiverProcess.recorded).Sorted := by
+    cases receiverProcess.recorded <;> exact sortedRemoved
+  rw [recordedOf, State.normalize_publishRecorded, ended, quietPublished.send_missing missingPublished,
+    quietPublished.normalize_eq sortedPublished] at afterEnd
   rw [sent, normalizedSent]
   refine ⟨_, .inr ⟨_, Config.step_of_stepOf afterSend⟩, .inr ⟨.send sender receiver message,
     Config.step_of_stepOf (key := .own sender) ?_⟩⟩
-  rw [ended, afterEnd, rewriteTask_comm differ (fun _ entry mem => by
+  rw [recordedOf, State.normalize_publishRecorded, ended, afterEnd, rewriteTask_comm differ (fun _ entry mem => by
       simp only [List.mem_singleton] at mem; subst mem; exact differ) (fun _ entry mem => by simp at mem)]
   simp
 

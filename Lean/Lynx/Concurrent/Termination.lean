@@ -574,7 +574,7 @@ private theorem own_below {state : State} {processId : PID} {task : Task α} {tr
     | ok | error =>
       intro item mem
       simp only [Task.own] at possible
-      (try split at possible) <;> simp_all [Task.ended]
+      (try split at possible) <;> simp_all [Task.returned, Task.ended]
     | get | set | send =>
       simp only [Task.own, List.mem_singleton] at possible; subst possible
       simp only [List.mem_singleton, forall_eq, entry]; exact .step (by constructor)

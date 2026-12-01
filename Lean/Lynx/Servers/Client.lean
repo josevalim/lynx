@@ -47,13 +47,16 @@ inductive Publishing where
   | .each => .request (.publish state none) fun _ => next
   | _ => next
 
-/-- Publish the state a client exits with when it publishes its last one, then
-exit with `reason`. A client that exits in the middle of a step, as
-`exit(normal)` does, publishes no state, so a law whose checks read the states
-does not settle in that run, unless it published one earlier with `update`. -/
+/-- Record the state a client exits with when it publishes its last one, then
+exit with `reason`. Recording is a step of the client alone, and a process
+publishes the state it recorded as it ends (`Concurrent.Task.returned`), so
+the client's last state takes no step that interleaves with others. A client
+that exits in the middle of a step, as `exit(normal)` does, records no state,
+so a law whose checks read the states does not settle in that run, unless it
+published one earlier with `update`. -/
 @[expose] def exit (publishing : Publishing) (state reason : Term) : Result :=
   match publishing with
-  | .last => .request (.publish state none) fun _ => .error (.exit reason)
+  | .last => .get fun env => .set { env with recorded := some state } (.error (.exit reason))
   | _ => .error (.exit reason)
 
 /-- Take up to `moves` steps from `state`, then exit with reason `normal`. A
