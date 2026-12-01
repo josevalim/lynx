@@ -179,4 +179,29 @@ theorem choose_improper_list :
     Concurrent.check (only (.error (.error (.atom "badarg"))) ·.outcome) 8
       (.start {} (Client.choose (.cons (.integer 1) (.integer 2)))) = true := by decide +kernel
 
+private def clause (name : String) (index : Int) (condition : Term) : Term :=
+  .tuple #[.atom name, .integer index, condition]
+
+private def clauses : Term :=
+  .cons (clause "skip" 0 (.atom "true")) (.cons (clause "lock" 1 (.integer 1))
+    (.cons (clause "never" 2 (.atom "false")) (.cons (clause "nothing" 3 (.atom "nil")) .nil)))
+
+/-- `choices` continues with the index of any clause whose condition holds, as
+`false` and `nil` do not, and raises `Enum.EmptyError` without one. -/
+theorem choices_index :
+    Concurrent.check (oneOf [.integer 0, .integer 1] ·.outcome) 8 (.start {} (Client.choices clauses)) = true := by
+  decide +kernel
+
+theorem choices_reaches_every_index :
+    Concurrent.check (oneOf [.integer 0] ·.outcome) 8 (.start {} (Client.choices clauses)) = false := by
+  decide +kernel
+
+theorem choices_reaches_first_index :
+    Concurrent.check (oneOf [.integer 1] ·.outcome) 8 (.start {} (Client.choices clauses)) = false := by
+  decide +kernel
+
+theorem choices_none_available :
+    Concurrent.check (only (.error (.error Client.emptyError)) ·.outcome) 8
+      (.start {} (Client.choices (.cons (clause "never" 0 (.atom "false")) .nil))) = true := by decide +kernel
+
 end LynxTest.Client

@@ -22,8 +22,8 @@ defmodule Lynx.ServersTest do
 
   laws "lock" do
     # Tests: `expects:` reading `states` at the end of every run, servers and
-    # clients publishing without checks, `Lynx.Client.choose/1` (the lock ends
-    # free whichever way each client chooses), the kernel (`lynx_kernel`), and
+    # clients publishing without checks, `Lynx.Client.choices/1` (the lock
+    # ends free whichever way each client chooses), the kernel (`lynx_kernel`), and
     # `lynx_counterexample` on a law that holds.
     server_law(lockers_finish,
       config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {ChoosingLocker, nil}}},
@@ -54,9 +54,9 @@ defmodule Lynx.ServersTest do
       """
     )
 
-    # Tests: `Lynx.Client.choose/1` exploring every value: each locker chooses
-    # to skip first, so reaching a run where the second one took the lock
-    # needs its other choice.
+    # Tests: `Lynx.Client.choices/1` exploring every clause: each locker's
+    # first clause skips, so reaching a run where the second one took the lock
+    # needs its other clause.
     server_law(lockers_may_lock,
       config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {ChoosingLocker, nil}}},
       bound: [moves: 1, instances: 2],
@@ -69,8 +69,8 @@ defmodule Lynx.ServersTest do
       """
     )
 
-    # Tests: `reaches:` with `lynx_witness`, and a law whose property does not
-    # read `states`, so nothing publishes.
+    # Tests: `reaches:` with `lynx_witness`, a law whose property does not
+    # read `states`, so nothing publishes, and `Lynx.Client.choose/1` on a range.
     server_law(lockers_may_finish,
       config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {Locker, nil}}},
       bound: [moves: 1, instances: 2],

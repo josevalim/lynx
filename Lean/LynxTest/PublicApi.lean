@@ -223,6 +223,7 @@ private def expectedDeclarations : Array String := #[
   "Elixir.GenServer.«stop/1»",
   "Elixir.GenServer.«stop/2»",
   "Elixir.GenServer.«stop/3»",
+  "Elixir.Lynx.Client.«__choices__/1»",
   "Elixir.Lynx.Client.«choose/1»",
   "Elixir.Lynx.Client.«update/1»",
   "Erlang.binary.«encode_unsigned/1»",
@@ -849,6 +850,8 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Servers.Client.Publishing.each",
   "Lynx.Servers.Client.Publishing.last",
   "Lynx.Servers.Client.Publishing.none",
+  "Lynx.Servers.Client.choices",
+  "Lynx.Servers.Client.choices.available",
   "Lynx.Servers.Client.choose",
   "Lynx.Servers.Client.domainOf",
   "Lynx.Servers.Client.domainOf.elements",
@@ -1111,7 +1114,12 @@ private def actualDeclarations : MetaM (Array String) := do
     | none => pure none
     | some moduleIdx =>
         let moduleName := env.header.moduleNames[moduleIdx.toNat]!.toString
-        let isGenerated := (← Lean.isAutoDeclOrPrivate_Internal name) ||
+        -- Functions named after Erlang and Elixir ones, such as `«__choices__/1»`,
+        -- are public even when their names start with `_`.
+        let erlangFunction := match name with
+          | .str _ last => last.contains '/'
+          | _ => false
+        let isGenerated := !erlangFunction && (← Lean.isAutoDeclOrPrivate_Internal name) ||
           Lean.isRecCore env name || Lean.Meta.isInstanceCore env name.getPrefix
         if (moduleName == "Lynx" || moduleName.startsWith "Lynx.") &&
             (env.find? name).isSome && !isMarkedMeta env name &&

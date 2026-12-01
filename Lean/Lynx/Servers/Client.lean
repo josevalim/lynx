@@ -71,6 +71,25 @@ exploration follows every value (`Request.choose`), and an empty list raises
   | .ok domain => .request (.choose domain) .ok
   | .error exception => .error exception
 
+/-- Continue with the index of any clause of `Lynx.Client.choices/1` whose
+condition holds, as `false` and `nil` do not, as `Lynx.Client.__choices__/1`
+does: the macro cases on the index, so the bodies of the clauses stay inline.
+Only the lists of `{Name, Index, Condition}` tuples the macro builds are
+modeled. -/
+@[expose] def choices (clauses : Term) : Result := do
+  match ← choose (← Result.ofExcept (available clauses)) with
+  | .tuple ⟨[_, index]⟩ => pure index
+  | _ => .error (.error (.atom "badarg"))
+where
+  /-- The clauses whose condition holds, as `{Name, Index}` pairs. -/
+  available : Term → Except Exception Term
+    | .nil => .ok .nil
+    | .cons (.tuple ⟨[name, index, condition]⟩) rest =>
+        (available rest).map fun more => match condition with
+          | .atom "false" | .atom "nil" => more
+          | _ => .cons (.tuple #[name, index]) more
+    | _ => .error .exhausted
+
 /-- Which states a client publishes: none, in a law whose checks do not read
 them; only the last, as it exits, in a law whose checks read them only at the
 end of a run; or each state `init/2` and `step/1` return, in a law with an
