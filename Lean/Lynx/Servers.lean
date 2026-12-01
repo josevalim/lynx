@@ -48,24 +48,26 @@ run with `{badmatch, Return}`. -/
     | returned => .error (.error (.tuple #[.atom "badmatch", returned]))
 
 /-- Spawn `count` instances of a role, linked to the root, returning their
-pids. They publish their states when `publishes`. -/
-@[expose] def spawnRole (role : Role) (servers : Term) (moves : Nat) (publishes : Bool) :
+pids. They publish their states as `publishing` says. -/
+@[expose] def spawnRole (role : Role) (servers : Term) (moves : Nat)
+    (publishing : Client.Publishing) :
     Nat → Result (List PID)
   | 0 => .ok []
   | count + 1 =>
-    .schedule { link := true } (Client.run role.callbacks servers role.argument moves publishes)
+    .schedule { link := true } (Client.run role.callbacks servers role.argument moves publishing)
       fun pid => do
-        let pids ← spawnRole role servers moves publishes count
+        let pids ← spawnRole role servers moves publishing count
         .ok (pid :: pids)
 
 /-- Spawn the instances of every role, returning each role's name with its
 pids. -/
-@[expose] def spawnRoles (servers : Term) (moves instances : Nat) (publishes : Bool) : List Role →
+@[expose] def spawnRoles (servers : Term) (moves instances : Nat) (publishing : Client.Publishing) :
+    List Role →
     Result (List (Term × List PID))
   | [] => .ok []
   | role :: roles => do
-    let pids ← spawnRole role servers moves publishes instances
-    let spawned ← spawnRoles servers moves instances publishes roles
+    let pids ← spawnRole role servers moves publishing instances
+    let spawned ← spawnRoles servers moves instances publishing roles
     .ok ((role.name, pids) :: spawned)
 
 /-! An `always` property reads the states the servers and clients published
@@ -161,14 +163,15 @@ forever while the servers and clients run. It is linked to every server and
 client, so a server that crashes, or a client that ends with any reason other
 than `normal`, kills it.
 
-When `publishes`, every server and client publishes its states, for the law's
-checks to read (`expected`). With an `always` property of the published
-states (`publishedStates`), which publishes too, each server publishes the
+When `publishes`, every server publishes its states, and every client the
+state it exits with, for the law's checks to read at the end (`expected`).
+With an `always` property of the published states (`publishedStates`), every
+client publishes each of its states instead, and each server publishes the
 state its callbacks return, which the scheduler checks as it answers the
 publish, once every client published (`verdict`); the server ends with
-`{lynx_always, Value}` when it is not `true` (`GenServer.observed`). Checks are given the pids the root will start
-(`serverPids`, `clientPids`), which the root checks once it started them,
-failing with `{lynx_pids, Pids}`. -/
+`{lynx_always, Value}` when it is not `true` (`GenServer.observed`). Checks
+are given the pids the root will start (`serverPids`, `clientPids`), which the
+root checks once it started them, failing with `{lynx_pids, Pids}`. -/
 @[expose] def root (dispatcher : Dispatcher) (servers : List Server) (roles : List Role)
     (moves instances : Nat) (publishes : Bool)
     (property : Option (Term → Result) := none) : Result := do
@@ -180,7 +183,9 @@ failing with `{lynx_pids, Pids}`. -/
           always := property.map fun property => always property serverPids clientPids
           publishes } }) servers
   let started ← startServers dispatcher servers
-  let spawned ← spawnRoles (.map started) moves instances publishes roles
+  -- Clients publish their last state, or each one for an `always` property.
+  let publishing := if property.isSome then .each else if publishes then .last else .none
+  let spawned ← spawnRoles (.map started) moves instances publishing roles
   -- The checks were given the pids the root predicted.
   let actual := Term.tuple #[GenServer.list (Concurrent.Kernel.map (·.2) started), pidList spawned]
   let expected := Term.tuple #[pidList serverPids, pidList clientPids]
