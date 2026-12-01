@@ -53,11 +53,11 @@ private theorem pidBefore_total : ∀ {first second : PID}, first ≠ second →
 
 /-! ### Sorted records -/
 
-/-- Records in strictly increasing PID order, hence with distinct PIDs. -/
-private def Sorted (records : List (PID × ProcessState)) : Prop :=
+/-- Entries in strictly increasing PID order, hence with distinct PIDs. -/
+private def Sorted {β : Type} (records : List (PID × β)) : Prop :=
   records.Pairwise fun first second => pidBefore first.1 second.1 = true
 
-private theorem lookup_eq_none_of_before {processId : PID} {records : List (PID × ProcessState)}
+private theorem lookup_eq_none_of_before {β : Type} {processId : PID} {records : List (PID × β)}
     (sorted : Sorted records) (before : ∀ record ∈ records, pidBefore processId record.1 = true) :
     records.lookup processId = none := by
   induction records with
@@ -73,7 +73,7 @@ private theorem lookup_eq_none_of_before {processId : PID} {records : List (PID 
     exact ih (List.Pairwise.of_cons sorted) fun record mem => before record (by simp [mem])
 
 /-- Sorted records with the same record for every process are the same. -/
-private theorem Sorted.ext {first second : List (PID × ProcessState)} (sorted : Sorted first)
+private theorem Sorted.ext {β : Type} {first second : List (PID × β)} (sorted : Sorted first)
     (sorted' : Sorted second) (same : ∀ processId, first.lookup processId = second.lookup processId) :
     first = second := by
   induction first generalizing second with
@@ -123,8 +123,8 @@ private theorem Sorted.ext {first second : List (PID × ProcessState)} (sorted :
 
 /-! ### Records of a state -/
 
-private theorem lookup_insertSorted (processId : PID) (process : ProcessState) :
-    ∀ (records : List (PID × ProcessState)) (other : PID), (records.lookup processId = none) →
+private theorem lookup_insertSorted {β : Type} (processId : PID) (process : β) :
+    ∀ (records : List (PID × β)) (other : PID), (records.lookup processId = none) →
       (insertSorted processId process records).lookup other =
         if other = processId then some process else records.lookup other
   | [], other, _ => by by_cases equal : other = processId <;> simp [insertSorted, equal]
@@ -171,6 +171,14 @@ private theorem lookup_filter_ne {β : Type} (processId other : PID) (records : 
       · have differ : (other == key) = false := by simp [equal]
         simp [differ]
 
+/-- An entry after another's is replaced. -/
+private theorem lookup_insertRecord {β : Type} (processId other : PID) (process : β) (records : List (PID × β)) :
+    (insertRecord processId process records).lookup other =
+      if other = processId then some process else records.lookup other := by
+  simp only [insertRecord, Kernel.insertSorted_eq, Kernel.filter_eq]
+  rw [lookup_insertSorted _ _ _ _ (by rw [lookup_filter_ne]; simp), lookup_filter_ne]
+  by_cases equal : other = processId <;> simp [equal]
+
 /-- The record of a process after another's is replaced. -/
 private theorem State.record_set (state : State) (processId other : PID) (process : ProcessState) :
     (state.set processId process).record other =
@@ -184,12 +192,12 @@ private theorem State.record_remove (state : State) (processId other : PID) :
     (state.remove processId).record other = if other = processId then none else state.record other := by
   simp only [State.remove, State.record, Kernel.lookup_eq, Kernel.filter_eq, lookup_filter_ne]
 
-private theorem Sorted.filter {records : List (PID × ProcessState)} (sorted : Sorted records)
-    (keep : PID × ProcessState → Bool) : Sorted (records.filter keep) :=
+private theorem Sorted.filter {β : Type} {records : List (PID × β)} (sorted : Sorted records)
+    (keep : PID × β → Bool) : Sorted (records.filter keep) :=
   List.Pairwise.filter keep sorted
 
-private theorem mem_insertSorted {processId : PID} {process : ProcessState} {record : PID × ProcessState} :
-    ∀ {records : List (PID × ProcessState)}, record ∈ insertSorted processId process records →
+private theorem mem_insertSorted {β : Type} {processId : PID} {process : β} {record : PID × β} :
+    ∀ {records : List (PID × β)}, record ∈ insertSorted processId process records →
       record = (processId, process) ∨ record ∈ records
   | [], mem => by simpa [insertSorted] using mem
   | head :: rest, mem => by
@@ -203,8 +211,8 @@ private theorem mem_insertSorted {processId : PID} {process : ProcessState} {rec
           · exact .inl rfl
           · exact .inr (by simp [mem])
 
-private theorem Sorted.insertSorted {records : List (PID × ProcessState)} (sorted : Sorted records)
-    (processId : PID) (process : ProcessState) (missing : ∀ record ∈ records, record.1 ≠ processId) :
+private theorem Sorted.insertSorted {β : Type} {records : List (PID × β)} (sorted : Sorted records)
+    (processId : PID) (process : β) (missing : ∀ record ∈ records, record.1 ≠ processId) :
     Sorted (insertSorted processId process records) := by
   induction records with
   | nil => simp [Sorted, Lynx.Concurrent.insertSorted]
@@ -231,12 +239,27 @@ private theorem Sorted.insertSorted {records : List (PID × ProcessState)} (sort
       · exact before
       · exact above.1 record mem
 
-private theorem Sorted.insertRecord {records : List (PID × ProcessState)} (sorted : Sorted records)
-    (processId : PID) (process : ProcessState) : Sorted (insertRecord processId process records) := by
+private theorem Sorted.insertRecord {β : Type} {records : List (PID × β)} (sorted : Sorted records)
+    (processId : PID) (process : β) : Sorted (insertRecord processId process records) := by
   simp only [Lynx.Concurrent.insertRecord, Kernel.insertSorted_eq, Kernel.filter_eq]
   exact (sorted.filter _).insertSorted _ _ fun record mem => by
     have := (List.mem_filter.mp mem).2
     simpa using this
+
+/-- Replacing the entries of two processes in sorted entries, in either order. -/
+private theorem Sorted.insertRecord_comm {β : Type} {records : List (PID × β)} (sorted : Sorted records)
+    {processId other : PID} (differ : processId ≠ other) (process process' : β) :
+    Lynx.Concurrent.insertRecord processId process (Lynx.Concurrent.insertRecord other process' records) =
+      Lynx.Concurrent.insertRecord other process' (Lynx.Concurrent.insertRecord processId process records) :=
+  Sorted.ext (Sorted.insertRecord (Sorted.insertRecord sorted _ _) _ _)
+    (Sorted.insertRecord (Sorted.insertRecord sorted _ _) _ _)
+    fun key => by
+      simp only [lookup_insertRecord]
+      by_cases one : key = processId
+      · subst one; simp [differ]
+      · by_cases two : key = other
+        · subst two; simp [one]
+        · simp [one, two]
 
 /-- Normalization keeps the records sorted. -/
 private theorem Sorted.normalize {state : State} (sorted : Sorted state.processes) : Sorted state.normalize.processes := by
@@ -254,7 +277,7 @@ variable {elapsed : PID → Nat → Nat}
 /-- A state whose records are sorted, with the time elapsed when timers are
 canceled, which no step changes. -/
 private def State.Within (elapsed : PID → Nat → Nat) (state : State) : Prop :=
-  state.Sorted ∧ state.elapsed = elapsed
+  state.Sorted ∧ state.elapsed = elapsed ∧ Lynx.Concurrent.Sorted state.published
 
 private theorem State.Within.set {state : State} (sorted : state.Within elapsed) (processId : PID) (process : ProcessState) :
     (state.set processId process).Within elapsed :=
@@ -278,6 +301,10 @@ private theorem State.Within.timers {state : State} (sorted : state.Within elaps
 
 private theorem State.Within.staged {state : State} (sorted : state.Within elapsed) (staged : Option Update) :
     ({ state with persistent.staged := staged } : State).Within elapsed := sorted
+
+private theorem State.Within.publish {state : State} (sorted : state.Within elapsed) (processId : PID)
+    (published : Term) : (state.publish processId published).Within elapsed :=
+  ⟨sorted.1, sorted.2.1, Lynx.Concurrent.Sorted.insertRecord sorted.2.2 processId published⟩
 
 private theorem State.Within.commit {state : State} (sorted : state.Within elapsed) : state.commit.Within elapsed := by
   unfold State.commit; split
@@ -428,7 +455,8 @@ macro_rules
       | exact (State.Within.timers ‹_› _).modify _ _
       | exact State.Within.staged ‹_› _
       | exact State.Within.unpark ‹_› _
-      | exact State.Within.staged (State.Within.unpark ‹_› _) _)
+      | exact State.Within.staged (State.Within.unpark ‹_› _) _
+      | exact State.Within.publish ‹_› _ _)
 
 /-- The state an answer leaves, or `suspended` while the requester is suspended. -/
 private def Answer.state (suspended : State) : Answer β → State
@@ -551,7 +579,7 @@ private def Config.Within (elapsed : PID → Nat → Nat) : Config α → Prop
 
 private theorem State.Within.initial (env : Environment) (elapsed : PID → Nat → Nat) :
     (State.initial env elapsed).Within elapsed :=
-  ⟨by simp [State.Sorted, State.initial, Lynx.Concurrent.Sorted], rfl⟩
+  ⟨by simp [State.Sorted, State.initial, Lynx.Concurrent.Sorted], rfl, by simp [State.initial, Lynx.Concurrent.Sorted]⟩
 
 /-- Every step keeps the records sorted. -/
 private theorem Config.Within.step {config next : Config α} {event : Event} (sorted : config.Within elapsed)
@@ -586,7 +614,7 @@ private theorem Config.Within.step {config next : Config α} {event : Event} (so
         · exact sorted.handleStep possible
       unfold Transition.apply
       split
-      · exact ⟨.nil, this.2⟩
+      · exact ⟨.nil, this.2.1, .nil⟩
       · exact this.normalize
     · obtain ⟨next', phase, same⟩ := phased
       simp only [Prod.mk.injEq] at same
@@ -1968,10 +1996,10 @@ private theorem Config.processes_own {state : State} {tasks : List (PID × Task 
   obtain ⟨state₂, tasks₂, finished₂, rfl⟩ := Config.running_of_stepOf after'
   have within₂ : state₂.Within elapsed :=
     Config.Within.step (config := .running state tasks finished false) within (Config.step_of_stepOf step')
-  have elapsed₂ : state.elapsed = state₂.elapsed := within.2.trans within₂.2.symm
+  have elapsed₂ : state.elapsed = state₂.elapsed := within.2.1.trans within₂.2.1.symm
   have within₁ : state₁.Within elapsed :=
     Config.Within.step (config := .running state tasks finished false) within (Config.step_of_stepOf step)
-  have elapsed₁ : state.elapsed = state₁.elapsed := within.2.trans within₁.2.symm
+  have elapsed₁ : state.elapsed = state₁.elapsed := within.2.1.trans within₁.2.1.symm
   have pairwise := distinct_of_distinctTasks distinct
   cases other with
   | own other =>
@@ -2172,6 +2200,6 @@ private theorem Config.commutes_of_fallback {state : State} {tasks : List (PID �
   have within₂ : state₂.Within elapsed := Config.Within.step (Config.Within.step (config :=
     .running state tasks finished false) within (Config.step_of_stepOf step')) (Config.step_of_stepOf after')
   simp only [Config.sameAfter, Bool.and_eq_true] at same
-  rw [State.eq_of_identical same.2 (within₁.2.trans within₂.2.symm)]
+  rw [State.eq_of_identical same.2 (within₁.2.1.trans within₂.2.1.symm)]
 
 end Lynx.Concurrent

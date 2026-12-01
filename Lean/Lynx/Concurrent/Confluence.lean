@@ -579,13 +579,21 @@ private theorem State.Quiet.normalize_eq {state : State} (sorted : state.Sorted)
   State.normalize_of_quiet fun _ mem =>
     quiet.2 _ _ (by simpa [State.record, Kernel.lookup_eq] using Sorted.lookup_of_mem sorted mem)
 
+/-- Sorted records, with no published states, for the lemmas about steps that
+keep the records sorted and do not touch the published states. -/
+private theorem State.Sorted.within {state : State} (sorted : state.Sorted) :
+    ({ state with published := [] } : State).Within state.elapsed :=
+  ⟨sorted, rfl, .nil⟩
+
 /-- A quiet process ending, normalized, only removes its record. -/
-private theorem State.Quiet.terminate_normalize {state : State} (sorted : state.Sorted) (quiet : state.Quiet)
+private theorem State.Quiet.terminate_normalize {elapsed : PID → Nat → Nat} {state : State}
+    (within : state.Within elapsed) (quiet : state.Quiet)
     {processId : PID} {process : ProcessState} (found : state.record processId = some process) (reason : Term) :
     (state.terminate processId reason).normalize = state.remove processId := by
+  have sorted := within.1
   obtain ⟨ended, ⟨reason', exiting, empty⟩, equal⟩ := quiet.terminate_eq found reason
-  have sorted' : (state.terminate processId reason).Sorted := (State.Within.terminate ⟨sorted, rfl⟩ _ _).1
-  have removedSorted : (state.remove processId).Sorted := (State.Within.remove ⟨sorted, rfl⟩ _).1
+  have sorted' : (state.terminate processId reason).Sorted := (State.Within.terminate within _ _).1
+  have removedSorted : (state.remove processId).Sorted := (State.Within.remove sorted.within _).1
   refine State.ext_records removedSorted (Sorted.normalize sorted') (fun other => ?_) ?_ ?_ ?_ ?_ ?_
   · rw [State.record_normalize' sorted', equal, State.record_set, State.record_remove]
     split
@@ -679,7 +687,7 @@ private theorem Config.exhausted_meet {elapsed : PID → Nat → Nat} {state : S
   split
   · left
     rw [canonical (show (state.remove processId).elapsed = transition.state.elapsed from
-      within.2.trans within'.2.symm)]
+      within.2.1.trans within'.2.1.symm)]
   · right
     have kept : Kernel.lookup processId (rewriteTask other (fun _ => transition.tasks) tasks) =
         some ⟨(.error .exhausted : Result β), finish, none⟩ := by
@@ -692,7 +700,7 @@ private theorem Config.exhausted_meet {elapsed : PID → Nat → Nat} {state : S
       (finished := transition.finished.orElse fun _ => finished) kept (exhausts _)
     simp only [↓reduceIte] at after
     rw [canonical (show (transition.state.normalize.remove processId).elapsed = (state.remove processId).elapsed from
-      within'.2.trans within.2.symm)] at after
+      within'.2.1.trans within.2.1.symm)] at after
     exact ⟨_, .inl rfl, .inr ⟨_, Config.step_of_stepOf after⟩⟩
 
 private theorem State.Quiet.send_live {state : State} (quiet : state.Quiet) {source target : PID}
@@ -719,7 +727,7 @@ private theorem State.Quiet.send_missing {state : State} (quiet : state.Quiet) {
 private theorem State.remove_set {state : State} (sorted : state.Sorted) (processId : PID) (process : ProcessState) :
     (state.set processId process).remove processId = state.remove processId := by
   have sorted' : (state.set processId process).Sorted := Lynx.Concurrent.Sorted.insertRecord sorted processId _
-  refine State.ext_records (State.Within.remove ⟨sorted, rfl⟩ _).1 (State.Within.remove ⟨sorted', rfl⟩ _).1
+  refine State.ext_records (State.Within.remove sorted.within _).1 (State.Within.remove sorted'.within _).1
     (fun other => ?_) rfl rfl rfl rfl rfl
   rw [State.record_remove, State.record_remove, State.record_set]
   split <;> rfl
@@ -781,13 +789,14 @@ private theorem Config.send_end_meet {talk : PID → PID → Prop} (single : Sin
   have foundQueued : (state.send sender receiver (.message message)).record receiver =
       some { receiverProcess with queue := Kernel.append receiverProcess.queue [⟨sender, .message message⟩] } := by
     rw [sent, State.record_set, ite_eq_left rfl]
-  have ended := quiet.terminate_normalize sorted foundReceiver reason
-  have endedSent := quietSent.terminate_normalize sortedSent foundQueued reason
+  have ended := quiet.terminate_normalize within foundReceiver reason
+  have endedSent := quietSent.terminate_normalize (within.send sender receiver (.message message)) foundQueued
+    reason
   rw [sent, State.remove_set sorted] at endedSent
   rw [sent] at normalizedSent
   have missing : (state.remove receiver).record receiver = none := by simp [State.record_remove]
   have quietRemoved := quiet.remove receiver
-  have sortedRemoved : (state.remove receiver).Sorted := (State.Within.remove ⟨sorted, rfl⟩ _).1
+  have sortedRemoved : (state.remove receiver).Sorted := (State.Within.remove sorted.within _).1
   have tasksSent : Kernel.lookup receiver (rewriteTask sender (fun _ => [(sender, ⟨continuation, finish, none⟩)]) tasks) =
       some ⟨computation, finish', none⟩ := by
     rw [lookup_rewriteTask (Ne.symm differ) (fun _ entry mem => by

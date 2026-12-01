@@ -197,9 +197,9 @@ deriving Repr
   | _, [] => false
   | first :: rest, first' :: rest' => first < first' || (first == first' && pidBefore rest rest')
 
-/-- Insert a record in PID order. -/
-@[expose] def insertSorted (processId : PID) (process : ProcessState) :
-    List (PID × ProcessState) → List (PID × ProcessState)
+/-- Insert an entry in PID order. -/
+@[expose] def insertSorted {β : Type} (processId : PID) (process : β) :
+    List (PID × β) → List (PID × β)
   | [] => [(processId, process)]
   | (other, record) :: rest =>
       if pidBefore processId other then (processId, process) :: (other, record) :: rest
@@ -219,15 +219,15 @@ deriving Repr
   | cons head rest ih => cases second <;> simp [Kernel.pidBefore, Lynx.Concurrent.pidBefore, ← ih]
 
 /-- `insertSorted`, by `List.rec` for the kernel. -/
-@[expose] noncomputable def Kernel.insertSorted (processId : PID) (process : ProcessState)
-    (records : List (PID × ProcessState)) : List (PID × ProcessState) :=
-  @List.rec (PID × ProcessState) (fun _ => List (PID × ProcessState)) [(processId, process)]
+@[expose] noncomputable def Kernel.insertSorted {β : Type} (processId : PID) (process : β)
+    (records : List (PID × β)) : List (PID × β) :=
+  @List.rec (PID × β) (fun _ => List (PID × β)) [(processId, process)]
     (fun record rest inserted =>
       cond (Kernel.pidBefore processId record.1) ((processId, process) :: record :: rest) (record :: inserted))
     records
 
 @[csimp] theorem Kernel.insertSorted_eq : @Kernel.insertSorted = @Lynx.Concurrent.insertSorted := by
-  funext processId process records
+  funext β processId process records
   induction records with
   | nil => rfl
   | cons record rest ih =>
@@ -236,46 +236,16 @@ deriving Repr
     rw [ih, Kernel.pidBefore_eq]
     cases before : Lynx.Concurrent.pidBefore processId other <;> simp [Lynx.Concurrent.insertSorted, before]
 
-/-- Insert a published state in PID order. -/
-@[expose] def insertPublished (processId : PID) (published : Term) :
-    List (PID × Term) → List (PID × Term)
-  | [] => [(processId, published)]
-  | (other, value) :: rest =>
-      if pidBefore processId other then (processId, published) :: (other, value) :: rest
-      else (other, value) :: insertPublished processId published rest
-
-/-- `insertPublished`, by `List.rec` for the kernel. -/
-@[expose] noncomputable def Kernel.insertPublished (processId : PID) (published : Term)
-    (states : List (PID × Term)) : List (PID × Term) :=
-  @List.rec (PID × Term) (fun _ => List (PID × Term)) [(processId, published)]
-    (fun entry rest inserted =>
-      cond (Kernel.pidBefore processId entry.1) ((processId, published) :: entry :: rest)
-        (entry :: inserted))
-    states
-
-@[csimp] theorem Kernel.insertPublished_eq :
-    @Kernel.insertPublished = @Lynx.Concurrent.insertPublished := by
-  funext processId published states
-  induction states with
-  | nil => rfl
-  | cons entry rest ih =>
-    obtain ⟨other, value⟩ := entry
-    show cond (Kernel.pidBefore processId other) _ (_ :: Kernel.insertPublished processId published rest) = _
-    rw [ih, Kernel.pidBefore_eq]
-    cases before : Lynx.Concurrent.pidBefore processId other <;>
-      simp [Lynx.Concurrent.insertPublished, before]
-
-/-- Replace the state a process published, keeping them in PID order, so the
-state does not depend on the order in which processes published. -/
-@[expose] def State.publish (state : State) (processId : PID) (published : Term) : State :=
-  { state with published :=
-      Kernel.insertPublished processId published (Kernel.filter (·.1 != processId) state.published) }
-
-/-- Replace the record of a process, keeping the records in PID order, so the
-state does not depend on the order in which processes were created. -/
-@[expose] def insertRecord (processId : PID) (process : ProcessState)
-    (records : List (PID × ProcessState)) : List (PID × ProcessState) :=
+/-- Replace the entry of a process, keeping the entries in PID order, so the
+state does not depend on the order in which processes were created or
+published. -/
+@[expose] def insertRecord {β : Type} (processId : PID) (process : β)
+    (records : List (PID × β)) : List (PID × β) :=
   Kernel.insertSorted processId process (Kernel.filter (·.1 != processId) records)
+
+/-- Replace the state a process published. -/
+@[expose] def State.publish (state : State) (processId : PID) (published : Term) : State :=
+  { state with published := insertRecord processId published state.published }
 
 /-- The record of a process, if it is alive or still ending. -/
 @[expose] def State.record (state : State) (processId : PID) : Option ProcessState :=

@@ -5509,7 +5509,7 @@ private theorem Config.handle_own_square {elapsed : PID → Nat → Nat} {state 
   · left
     refine ⟨transition.event, ?_⟩
     rw [stepped]
-    simp only [exhausted, ↓reduceIte, State.cleared (sortedOwn'.2.trans sortedOwn.2.symm)]
+    simp only [exhausted, ↓reduceIte, State.cleared (sortedOwn'.2.1.trans sortedOwn.2.1.symm)]
   simp only [exhausted, Bool.false_eq_true, ↓reduceIte] at stepped step' ⊢
   rcases related with ⟨changedRaw, task₁, more, continues⟩ | ⟨reason, ended, ended'⟩ | exhausted'
   · right

@@ -411,7 +411,7 @@ namespace Field
 @[expose] def table : Nat := 131072
 /-- The staged persistent term update, a field of `clock`. -/
 @[expose] def staged : Nat := 262144
-/-- The published states, a field of `clock`. -/
+/-- The state a process published, which outlives its record. -/
 @[expose] def published : Nat := 524288
 end Field
 
@@ -495,9 +495,10 @@ receiver is live, as a live receiver keeps every signal. -/
   | .persistentPut .. | .persistentErase _ =>
       some ([(clock, Field.table ||| Field.staged, Field.staged), (processId, Field.parked, 0)], false)
   | .persistentAwait => some ([(clock, Field.staged, 0)], false)
-  -- Published states are a field of `clock`, which a check reads.
-  | .publish _ check =>
-      some ([(clock, if check.isSome then Field.published else 0, Field.published)], false)
+  -- A publish writes the process's published state; a check reads every
+  -- process's, which only its evaluation tells apart.
+  | .publish _ none => some ([(processId, 0, Field.published)], false)
+  | .publish _ (some _) => none
 
 /-- Every field of a record. -/
 @[expose] def Field.all : Nat := 131071
@@ -676,6 +677,8 @@ Other steps are compared by evaluating them. -/
             | .persistentGet _ | .persistentAwait => true
             -- An update that stages sends a parked monitor signal.
             | .persistentPut .. | .persistentErase _ => process.parked.isNone
+            -- Publishing writes only the process's published state.
+            | .publish _ none => true
             | _ => false
           | Result.schedule .. => false
       | _ => false

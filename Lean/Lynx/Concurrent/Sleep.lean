@@ -317,9 +317,9 @@ private theorem Config.absorbs {elapsed : PID → Nat → Nat} {state : State} {
     intro first second tasks' finished' exhausted equal equal'
     subst equal equal'
     simp only [Config.sameAfter, Bool.and_eq_true] at same
-    rw [State.eq_of_identical same.2 (within₃.2.trans within'.2.symm)]
+    rw [State.eq_of_identical same.2 (within₃.2.1.trans within'.2.1.symm)]
   obtain ⟨state₁, rfl⟩ := Config.next_of_keepsTasks distinct keeps step
-  have elapsed₁ : state.elapsed = state₁.elapsed := within.2.trans withinNext.2.symm
+  have elapsed₁ : state.elapsed = state₁.elapsed := within.2.1.trans withinNext.2.1.symm
   cases other with
   | own processId =>
     obtain ⟨task, transition, lookup, head, equal⟩ := Config.stepOf_own step'
