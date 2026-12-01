@@ -20,16 +20,17 @@ end
 
 defmodule Lynx.Support.Locker do
   @moduledoc false
-  # Takes and releases the lock once or twice on each move.
+  # Takes and releases the lock on each move once, or once or twice by
+  # choice when its argument is 2.
   use Lynx.Client
 
-  def init(%{lock: lock}, _arg), do: lock
+  def init(%{lock: lock}, most), do: {lock, most}
 
-  def step(lock) do
-    times = choose(1..2)
+  def step({lock, most} = state) do
+    times = if most == 2, do: choose(1..2), else: 1
     lock_once(lock)
     if times == 2, do: lock_once(lock)
-    {:ok, lock}
+    {:ok, state}
   end
 
   defp lock_once(lock) do
