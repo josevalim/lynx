@@ -2,13 +2,23 @@ defmodule Lynx.ServersTest do
   use ExUnit.Case, async: true
   use Lynx.Case
 
-  alias Lynx.Support.{Lock, Locker}
+  alias Lynx.Support.{HoldingLocker, Lock, Locker}
 
   test "server laws are not evaluated on the BEAM" do
     assert_raise RuntimeError, ~r"server law lockers_finish/0 cannot be evaluated", fn ->
       lockers_finish()
     end
   end
+
+  # Every locker that published that it holds the lock is the lock's holder.
+  def only_the_holder_holds?([{_, lock}], lockers), do: holders_hold?(lock.holder, lockers)
+
+  defp holders_hold?(_holder, []), do: true
+
+  defp holders_hold?(holder, [{pid, %{holding: true}} | lockers]),
+    do: holder != nil and elem(holder, 0) == pid and holders_hold?(holder, lockers)
+
+  defp holders_hold?(holder, [_ | lockers]), do: holders_hold?(holder, lockers)
 
   laws "lock" do
     server_law(lockers_finish,
@@ -63,6 +73,18 @@ defmodule Lynx.ServersTest do
       refine ⟨8, ?_⟩
       exact Lynx.Servers.concurrent_of_check
         (Lynx.apply «lock_held_by_a_locker:server/0» [] 8) 1 2 256
+        (by lynx_counterexample; lynx_kernel)
+      """
+    )
+
+    server_law(only_the_holder_holds,
+      config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {HoldingLocker, nil}}},
+      bound: [moves: 1, instances: 2],
+      always: only_the_holder_holds?(states.servers.lock, states.clients.lockers),
+      proof: ~LEAN"""
+      refine ⟨8, ?_⟩
+      exact Lynx.Servers.concurrent_of_check
+        (Lynx.apply «only_the_holder_holds:server/0» [] 8) 1 2 1024
         (by lynx_counterexample; lynx_kernel)
       """
     )

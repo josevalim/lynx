@@ -11,7 +11,8 @@ which the client calls directly instead of through the program table.
 A client calls `init/2` once, then `step/1` up to its budget of moves, and
 exits with reason `normal` once they are used. In a law whose property reads
 the states, it publishes each state `init/2` and `step/1` return, for the
-property to read. -/
+property to read, and it can publish one in the middle of a step with
+`Lynx.Client.update/1` (`update`), in every law. -/
 
 namespace Lynx.Servers.Client
 
@@ -23,6 +24,13 @@ and fills the fields this structure has. -/
 structure Callbacks where
   «init/2» : Option (Term → Term → Result) := none
   «step/1» : Option (Term → Result) := none
+
+/-- Publish the client's state in the middle of a step, and return it, as
+`Lynx.Client.update/1` does. A client module is translated once for every law
+that runs it, so it publishes even in laws whose properties do not read the
+states, which adds a step, compared with others by evaluating them. -/
+@[expose] def update (state : Term) : Result :=
+  .request (.publish state false) fun _ => .ok state
 
 /-- Publish a state, when `publishes`, then continue. -/
 @[expose] def publish (publishes : Bool) (state : Term) (next : Result) : Result :=

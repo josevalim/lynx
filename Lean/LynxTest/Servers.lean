@@ -316,6 +316,29 @@ theorem always_waits_for_every_state :
       (.start {} (never 0)) = true := by
   constructor <;> decide +kernel
 
+/-- Clients that publish their new count with `Client.update` before they
+bump the counter. -/
+private def announcing : Client.Callbacks :=
+  { «init/2» := some fun servers _ => pure (.tuple #[servers, .integer 0])
+    «step/1» := some fun state => do
+      match state with
+      | .tuple ⟨[servers@(.map [(_, server)]), .integer n]⟩ =>
+        let state ← Client.update (.tuple #[servers, .integer (n + 1)])
+        let _ ← Erlang.gen_server.«call/3» deep server (.atom "bump") (.atom "infinity")
+        pure (ok state)
+      | _ => pure (ok state) }
+
+private def announced (compare : Int → Int → Bool) : Result :=
+  Lynx.Servers.root deep [⟨.atom "counter", .atom "counter", counter, .integer 0⟩]
+    [⟨.atom "callers", announcing, .nil⟩] 1 2 false (some (compareCounts compare))
+
+/-- Clients that update their state before they bump the counter never count
+fewer bumps than the counter did, but they do count more in between. -/
+theorem update_publishes_first :
+    Concurrent.check (settled 1 2 anything) 1024 (.start {} (announced (· ≤ ·))) = true ∧
+    Concurrent.check (settled 1 2 anything) 1024 (.start {} (announced (· ≥ ·))) = false := by
+  constructor <;> decide +kernel
+
 /-- A server checks its invariant before the `always` property. -/
 theorem invariant_before_always :
     Concurrent.check (rootEnds (.error (.exit (.tuple #[.atom "lynx_invariant", .atom "false"])))) 1024

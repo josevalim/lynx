@@ -31,3 +31,20 @@ defmodule Lynx.Support.Locker do
     {:ok, lock}
   end
 end
+
+defmodule Lynx.Support.HoldingLocker do
+  @moduledoc false
+  # Takes and releases the lock on each move, publishing whether it holds it
+  # once it does, and before it asks to release it.
+  @behaviour Lynx.Client
+
+  def init(%{lock: lock}, _arg), do: %{lock: lock, holding: false}
+
+  def step(%{lock: lock} = state) do
+    :ok = GenServer.call(lock, :lock, :infinity)
+    _ = Lynx.Client.update(%{state | holding: true})
+    state = Lynx.Client.update(%{state | holding: false})
+    :ok = GenServer.call(lock, :unlock, :infinity)
+    {:ok, state}
+  end
+end
