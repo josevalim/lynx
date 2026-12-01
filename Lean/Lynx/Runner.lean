@@ -72,7 +72,9 @@ states instead that every run, or with `reaches: true` some run, of its
 servers and clients settles (`Lynx.Servers.concurrent`, or
 `Lynx.Servers.reachable`): the expectation is
 called with the pids of the servers and clients, and the run is a definition,
-`name:server`. A theorem with `trust: "native"` may prove `lhs = true` goals by
+`name:server`. A server of a law may also have an `invariant`, the `name` of
+a helper of the law's variables and its state, which its loop checks
+(`GenServer.Callbacks.invariant`). Its statement is unchanged. A theorem with `trust: "native"` may prove `lhs = true` goals by
 compiled evaluation (`lynx_native`), whose axioms its audit then accepts, and
 cannot be exported; `"kernel"`, the default, accepts only the kernel's. An absent requires helper
 means no assumption. Helpers that are not pure
@@ -362,7 +364,8 @@ callbacks structure `callbacksType`. Each callback fills the field named after
 it, when the model uses it; the others are missing. Processes call them
 directly, with the caller's dispatcher. -/
 private def behaviourCallbacks (map : FileMap) (info : Span) (callbacksType : Name)
-    (callbacks : Array Json) (decode : Json → DecodeM (TSyntax `term)) :
+    (callbacks : Array Json) (decode : Json → DecodeM (TSyntax `term))
+    (extra : Array (TSyntax `Lean.Parser.Term.structInstField) := #[]) :
     DecodeM (TSyntax `term) := do
   let modeled := getStructureFields (← read) callbacksType
   let callbacks ← callbacks.filterMapM fun callback => do
@@ -374,6 +377,7 @@ private def behaviourCallbacks (map : FileMap) (info : Span) (callbacksType : Na
     let call ← decode (← field callback "call")
     let value : TSyntax `term := Unhygienic.run `($(mkIdent ``Option.some) (fun $vars* => $call))
     pure (some (Unhygienic.run `(Lean.Parser.Term.structInstField| $name:ident := $value)))
+  let callbacks := callbacks ++ extra
   pure (Unhygienic.run `({ $[$callbacks:structInstField],* }))
 
 private partial def catchAllPattern (j : Json) : Except String Bool := do
@@ -1074,11 +1078,21 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
     let dispatcher ← requireDispatcher "run servers"
     if (← get).pureContext then throw "computations returning Except cannot run servers"
     let servers ← (← arr j "servers").mapM fun server => do
-      fields server ["name", "module", "callbacks", "argument"]
+      fields server ["name", "module", "callbacks", "argument", "invariant"]
       let name ← term map info false (← field server "name")
       let module ← term map info false (← field server "module")
+      -- The law's invariant of this server's state, which its loop checks.
+      let invariant ← match field server "invariant" with
+        | .ok invariant => do
+          fields invariant ["var", "body"]
+          let var ← param map info (← field invariant "var")
+          let body ← term map info false (← field invariant "body")
+          let value : TSyntax `term :=
+            Unhygienic.run `($(mkIdent ``Option.some) (fun $var:ident => $body))
+          pure #[Unhygienic.run `(Lean.Parser.Term.structInstField| invariant := $value)]
+        | .error _ => pure #[]
       let callbacks ← behaviourCallbacks map info `Lynx.Servers.GenServer.Callbacks
-        (← arr server "callbacks") (term map info false)
+        (← arr server "callbacks") (term map info false) invariant
       let argument ← term map info false (← field server "argument")
       let server := mkIdent `Lynx.Servers.Server.mk
       pure (Unhygienic.run `($server $name $module $callbacks $argument))
@@ -1784,7 +1798,8 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
   let name ← str j "name"
   let var (name : Json) : Json := Json.mkObj [("kind", "var"), ("name", name), ("span", Json.arr #[])]
   let params := (← arr j "params").map var
-  -- Law variables are never named `config`, which binds the pids.
+  -- Law variables are never named `config`, which binds the pids, nor, in
+  -- laws with invariants, `state`, which binds the state they read.
   let config := var (toJson "config")
   let ensuresPurity ← str j "ensures_purity"
   let call := Json.mkObj [("kind", "remote_call"), ("module", ← field server "module"),
@@ -1794,6 +1809,19 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
     | .ok dispatches => call.setObjVal! "dispatches" dispatches
     | .error _ => call
   let servers ← arr server "servers"
+  -- A server's invariant is checked by its loop, called with the law's
+  -- variables and the server's state.
+  let servers ← servers.mapM fun target => do
+    let .ok invariant := field target "invariant" | pure target
+    fields invariant ["name", "purity", "dispatches"]
+    let state := var (toJson "state")
+    let call := Json.mkObj [("kind", "remote_call"), ("module", ← field server "module"),
+      ("name", ← field invariant "name"), ("args", Json.arr (params.push state)),
+      ("purity", ← field invariant "purity"), ("span", Json.arr #[])]
+    let call := match field invariant "dispatches" with
+      | .ok dispatches => call.setObjVal! "dispatches" dispatches
+      | .error _ => call
+    pure (target.setObjVal! "invariant" (Json.mkObj [("var", state), ("body", call)]))
   let roles ← arr server "roles"
   let instances ← (← field server "instances").getNat?
   let body := Json.mkObj [("kind", "servers_root"), ("servers", Json.arr servers),

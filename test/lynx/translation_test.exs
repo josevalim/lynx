@@ -327,21 +327,6 @@ defmodule Lynx.TranslationTest do
 
   describe "server laws" do
     setup do
-      server =
-        cerl("""
-        -module(server).
-        -export([init/1]).
-        init(X) -> {ok, X}.
-        """)
-
-      client =
-        cerl("""
-        -module(client).
-        -export([init/2, step/1]).
-        init(_, X) -> X.
-        step(X) -> {ok, X}.
-        """)
-
       laws =
         cerl("""
         -module(laws).
@@ -351,8 +336,8 @@ defmodule Lynx.TranslationTest do
 
       translation =
         Translation.new()
-        |> Translation.add({"server.erl", server})
-        |> Translation.add({"client.erl", client})
+        |> Translation.add({"server.erl", server_core()})
+        |> Translation.add({"client.erl", client_core()})
         |> Translation.add({"laws.erl", laws})
 
       law = %{
@@ -494,6 +479,121 @@ defmodule Lynx.TranslationTest do
         |> Translation.add({"laws.erl", laws})
         |> Translation.verify(:laws, [reaches])
         |> Translation.assemble()
+      end
+    end
+
+    test "check invariants of servers' states", %{law: law} do
+      laws =
+        cerl("""
+        -module(laws).
+        -export([ensures/2, invariant/2]).
+        ensures(_, _) -> true.
+        invariant(N, State) -> State =:= N.
+        """)
+
+      law = Map.put(law, :invariants, counter: :invariant)
+
+      files =
+        Translation.new()
+        |> Translation.add({"server.erl", server_core()})
+        |> Translation.add({"client.erl", client_core()})
+        |> Translation.add({"laws.erl", laws})
+        |> Translation.verify(:laws, [law])
+        |> Translation.assemble()
+
+      assert [
+               %{
+                 "server" => %{
+                   "servers" => [
+                     %{"invariant" => %{"name" => "invariant", "purity" => "pure"}}
+                   ]
+                 }
+               }
+             ] =
+               for(
+                 %{"contents" => contents} <- files,
+                 %{"kind" => "theorem"} = law <- contents,
+                 do: law
+               )
+
+      # Each invariant is encoded with its server, which run in name order.
+      servers = %{b: {:server, nil}, a: {:server, nil}}
+      law = %{law | config: %{law.config | servers: servers}, invariants: [b: :invariant]}
+
+      files =
+        Translation.new()
+        |> Translation.add({"server.erl", server_core()})
+        |> Translation.add({"client.erl", client_core()})
+        |> Translation.add({"laws.erl", laws})
+        |> Translation.verify(:laws, [law])
+        |> Translation.assemble()
+
+      assert [
+               %{
+                 "server" => %{
+                   "servers" => [
+                     %{"name" => a} = first,
+                     %{"name" => b, "invariant" => %{"name" => "invariant"}}
+                   ]
+                 }
+               }
+             ] =
+               for(
+                 %{"contents" => contents} <- files,
+                 %{"kind" => "theorem"} = law <- contents,
+                 do: law
+               )
+
+      assert {%{"value" => "a"}, %{"value" => "b"}} = {a, b}
+      refute Map.has_key?(first, "invariant")
+
+      concurrent =
+        cerl("""
+        -module(laws).
+        -export([ensures/2, invariant/2]).
+        ensures(_, _) -> true.
+        invariant(_, State) -> self() ! State, true.
+        """)
+
+      sequential =
+        cerl("""
+        -module(laws).
+        -export([ensures/2, invariant/2]).
+        ensures(_, _) -> true.
+        invariant(_, State) -> put(last, State), true.
+        """)
+
+      for {laws, purity} <- [{concurrent, "concurrent"}, {sequential, "sequential"}] do
+        assert_raise CompileError, ~r/invariant invariant may only .* but it is #{purity}$/, fn ->
+          Translation.new()
+          |> Translation.add({"server.erl", server_core()})
+          |> Translation.add({"client.erl", client_core()})
+          |> Translation.add({"laws.erl", laws})
+          |> Translation.verify(:laws, [law])
+          |> Translation.assemble()
+        end
+      end
+    end
+
+    test "reject invalid invariants", %{translation: translation, law: law} do
+      law = Map.put(law, :invariants, counter: :invariant)
+
+      for {law, message} <- [
+            {%{law | invariants: [other: :invariant]},
+             "law law :invariants must map servers its :config runs to function names, " <>
+               "got: {:other, :invariant}"},
+            {%{law | invariants: [callers: :invariant]},
+             "law law :invariants must map servers its :config runs to function names, " <>
+               "got: {:callers, :invariant}"},
+            {%{law | name: {:law, [Lynx.var(:n), Lynx.var(:state)]}},
+             "law law runs servers, so no variable may be named state"},
+            {Map.drop(law, [:config, :bound]),
+             "law law :invariants must map servers its :config runs to function names, " <>
+               "got: [counter: :invariant]"}
+          ] do
+        assert_raise ArgumentError, message, fn ->
+          Translation.verify(translation, :laws, [law])
+        end
       end
     end
 
@@ -1593,6 +1693,23 @@ defmodule Lynx.TranslationTest do
     path = String.to_charlist(directory)
     assert :code.add_patha(path) == true
     on_exit(fn -> :code.del_path(path) end)
+  end
+
+  defp server_core do
+    cerl("""
+    -module(server).
+    -export([init/1]).
+    init(X) -> {ok, X}.
+    """)
+  end
+
+  defp client_core do
+    cerl("""
+    -module(client).
+    -export([init/2, step/1]).
+    init(_, X) -> X.
+    step(X) -> {ok, X}.
+    """)
   end
 
   defp cerl(source) do

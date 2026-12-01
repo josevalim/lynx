@@ -108,7 +108,9 @@ defmodule Lynx.Translation do
   Each law is a map with `:name` (`{name, vars}`, with `Lynx.Var` arguments),
   exactly one of `:ensures` and `:reaches` (the predicate function name), an
   optional `:requires` (the precondition function name), and `:proof` (a binary
-  or `Lynx.Lean`).
+  or `Lynx.Lean`). Laws over servers also have `:config`, `:bound`, and
+  optional `:invariants`, a list of `{server name, function name}`, each a
+  property of that server's state checked by its loop.
   Laws keep their order, so proofs may use the laws before them.
   """
   def verify(%__MODULE__{} = translation, name, laws) when is_atom(name) and is_list(laws) do
@@ -122,7 +124,8 @@ defmodule Lynx.Translation do
       MapSet.put(seen, key)
     end)
 
-    # The ensures function of a server law also receives the pids.
+    # The ensures function of a server law also receives the pids, and its
+    # invariants the state of a server.
     helpers =
       for {{_, arity}, law, server} <- laws,
           key <- ["requires", "ensures"],
@@ -131,6 +134,13 @@ defmodule Lynx.Translation do
           do:
             {String.to_atom(law[key]),
              if(key == "ensures" and server, do: arity + 1, else: arity)}
+
+    invariants =
+      for {{_, arity}, _, %{invariants: invariants}} <- laws,
+          {_, invariant} <- invariants,
+          do: {invariant, arity + 1}
+
+    helpers = Enum.uniq(helpers ++ invariants)
 
     translation = translate(translation, name, helpers)
 
@@ -151,7 +161,7 @@ defmodule Lynx.Translation do
 
   defp law!(%{name: {name, params}} = law) when is_atom(name) and is_list(params) do
     for key <- Map.keys(law),
-        key not in [:name, :requires, :ensures, :reaches, :proof, :config, :bound, :trust] do
+        key not in ~w(name requires ensures reaches invariants proof config bound trust)a do
       raise ArgumentError, "unknown law key #{inspect(key)} in #{inspect(law)}"
     end
 
@@ -218,6 +228,37 @@ defmodule Lynx.Translation do
         %{} -> nil
       end
 
+    # Each invariant is checked by the loop of the server it names, so it is
+    # encoded with that server.
+    server =
+      case law do
+        %{invariants: invariants} when is_list(invariants) and server != nil ->
+          invariants =
+            for entry <- invariants, into: %{} do
+              case entry do
+                {target, invariant}
+                when is_atom(target) and is_atom(invariant) and
+                       is_map_key(server.names, target) ->
+                  {target, invariant}
+
+                _ ->
+                  raise ArgumentError,
+                        "law #{name} :invariants must map servers its :config runs to " <>
+                          "function names, got: #{inspect(entry)}"
+              end
+            end
+
+          %{server | invariants: invariants}
+
+        %{invariants: other} ->
+          raise ArgumentError,
+                "law #{name} :invariants must map servers its :config runs to function " <>
+                  "names, got: #{inspect(other)}"
+
+        %{} ->
+          server
+      end
+
     trust =
       case law do
         %{trust: :native} ->
@@ -257,9 +298,10 @@ defmodule Lynx.Translation do
   # The servers and client roles of a server law as {name, module, argument} in
   # name order, with arguments as Core whose law variables are its parameters.
   defp server_config!(name, names, config, bound) do
-    # The pids of the servers and clients are passed to ensures as `config`.
-    if :config in names do
-      raise ArgumentError, "law #{name} runs servers, so no variable may be named config"
+    # The pids of the servers and clients are passed to ensures as `config`,
+    # and the states of servers to invariants as `state`.
+    for var <- [:config, :state], var in names do
+      raise ArgumentError, "law #{name} runs servers, so no variable may be named #{var}"
     end
 
     {servers, roles} =
@@ -305,6 +347,8 @@ defmodule Lynx.Translation do
     %{
       servers: entries.(servers, "servers"),
       roles: entries.(roles, "clients"),
+      names: Map.new(servers, fn {entry, _} -> {entry, true} end),
+      invariants: %{},
       moves: moves,
       instances: instances
     }
@@ -327,7 +371,19 @@ defmodule Lynx.Translation do
            translation.funs,
            {%{translation | stack: [name | stack]}, &remote_call/6}
          ) do
-      {:ok, servers, roles, dispatches, funs, translation} ->
+      {:ok, encoded_servers, roles, dispatches, funs, translation} ->
+        # Each invariant is encoded with the server whose loop checks it.
+        servers =
+          for {{entry, _, _}, encoded} <- Enum.zip(server.servers, encoded_servers) do
+            case server.invariants do
+              %{^entry => invariant} ->
+                Map.put(encoded, "invariant", %{"name" => Atom.to_string(invariant)})
+
+              %{} ->
+                encoded
+            end
+          end
+
         # Pooled literals are defined where the law's file uses them.
         translation = %{translation | stack: stack, funs: funs}
 
@@ -881,7 +937,10 @@ defmodule Lynx.Translation do
               dispatches? =
                 Enum.any?(contents, fn law ->
                   law["requires_dispatches"] || law["ensures_dispatches"] ||
-                    get_in(law, ["server", "dispatches"])
+                    get_in(law, ["server", "dispatches"]) ||
+                    Enum.any?(get_in(law, ["server", "servers"]) || [], fn server ->
+                      get_in(server, ["invariant", "dispatches"])
+                    end)
                 end)
 
               [with_dispatcher_purity(file, dispatches?, dispatcher_purity)]
@@ -990,6 +1049,44 @@ defmodule Lynx.Translation do
             "law #{law["name"]} runs servers, so its expectation may only depend on " <>
               "their pids, but it is concurrent"
       end
+
+      # A server checks its state within one step, so its invariant may not
+      # read or change the server's process, as sequential and concurrent code do.
+      law =
+        case law do
+          %{"server" => %{"servers" => servers}} ->
+            servers =
+              for server <- servers do
+                case server do
+                  %{"invariant" => %{"name" => invariant} = entry} ->
+                    helper = translations[{String.to_existing_atom(invariant), arity + 1}]
+                    purity = Atom.to_string(helper.purity)
+
+                    if purity in ["sequential", "concurrent"] do
+                      raise CompileError,
+                        description:
+                          "law #{law["name"]} checks servers' states, so its invariant " <>
+                            "#{invariant} may only depend on a state and the law's arguments, " <>
+                            "but it is #{purity}"
+                    end
+
+                    entry = Map.put(entry, "purity", purity)
+
+                    entry =
+                      if helper.dispatches, do: Map.put(entry, "dispatches", true), else: entry
+
+                    Map.put(server, "invariant", entry)
+
+                  %{} ->
+                    server
+                end
+              end
+
+            put_in(law, ["server", "servers"], servers)
+
+          %{} ->
+            law
+        end
 
       if table?, do: Map.put(law, "table", "Erlang.program.fun_table"), else: law
     end)

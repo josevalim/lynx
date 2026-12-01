@@ -495,6 +495,59 @@ defmodule Lynx.CaseTest do
       end
     end
 
+    test "requires invariants to map server names to properties" do
+      for {options, reason} <- [
+            {quote(do: [invariants: true]),
+             "server law :invariants must be a keyword list from server names to properties"},
+            {quote(do: [invariants: [lock: true, lock: false]]),
+             "server law :invariants must be a keyword list from server names to properties"},
+            {quote(do: [always: true]), "unknown law option :always"}
+          ] do
+        options =
+          quote(do: [config: %{}, bound: [moves: 1, instances: 1], expects: true]) ++ options
+
+        error =
+          assert_raise CompileError, fn ->
+            Code.eval_quoted(
+              quote do
+                defmodule InvalidInvariants do
+                  use ExUnit.Case, register: false
+                  use Lynx.Case
+
+                  laws "invalid" do
+                    server_law(checked, unquote(options))
+                  end
+                end
+              end
+            )
+          end
+
+        assert %CompileError{description: ^reason} = error
+      end
+
+      error =
+        assert_raise CompileError, fn ->
+          Code.eval_quoted(
+            quote do
+              defmodule InvalidStateArgument do
+                use ExUnit.Case, register: false
+                use Lynx.Case
+
+                laws "invalid" do
+                  server_law(checked(state),
+                    config: %{},
+                    bound: [moves: 1, instances: 1],
+                    expects: true
+                  )
+                end
+              end
+            end
+          )
+        end
+
+      assert %CompileError{description: "server law arguments cannot be named state"} = error
+    end
+
     test "rejects laws outside a group" do
       assert_raise ArgumentError, "law must be defined inside a laws group", fn ->
         defmodule Ungrouped do

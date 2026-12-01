@@ -9,7 +9,7 @@ public section
 /-! The root process of a law over servers. It starts the servers and the
 clients against them, then waits forever, linked to all of them, so that a run
 holds only the servers' and the clients' own steps. The law holds of a run that
-ends with the root waiting and only servers left (`settled`). The translator
+ends with the root waiting and every server, and only them, left (`settled`). The translator
 passes each server's and client's callbacks as Lean functions. -/
 
 namespace Lynx.Servers
@@ -93,13 +93,15 @@ reason other than `normal`, kills it. -/
   | result => .ok result
 
 /-- Whether a run of a law with `servers` servers and `clients` clients ended
-as the law expects: its root spawned them all and is still waiting, and every
-other process left is a server, the root's first children. So every server
-started and none crashed, the expectation held, and every client ended with
-reason `normal`. -/
+as the law expects: its root spawned them all and is still waiting, and the
+other processes left are exactly the servers, the root's first children. So
+every server started and is still running, whether or not it stayed linked to
+the root, the expectation held, and every client ended with reason `normal`. -/
 @[expose] def settled (servers clients : Nat) : Concurrent.Config Term → Bool
   | .running state tasks none false =>
-      (state.process []).children == servers + clients && Concurrent.Kernel.all tasks fun
+      (state.process []).children == servers + clients &&
+      Concurrent.Kernel.foldl (fun count _ => count + 1) 0 tasks == servers + 1 &&
+      Concurrent.Kernel.all tasks fun
         | ([], _) => true
         | ([index], _) => 1 ≤ index && index ≤ servers
         | _ => false

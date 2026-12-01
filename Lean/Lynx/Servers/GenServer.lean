@@ -35,6 +35,8 @@ structure Callbacks where
   «handle_info/2» : Option (Term → Term → Result) := none
   «handle_continue/2» : Option (Term → Term → Result) := none
   «terminate/2» : Option (Term → Term → Result) := none
+  /-- Not a callback: a law's invariant of the server's state (`holds`). -/
+  invariant : Option (Term → Result) := none
 
 /-- Call a callback the module may not define: as in OTP, calling one it does
 not define raises `undef`. -/
@@ -42,6 +44,19 @@ not define raises `undef`. -/
   match function with
   | some function => apply function
   | none => .error (.error (.atom "undef"))
+
+/-- Continue with `next` when the state a callback returned satisfies the
+law's invariant of the server (`Callbacks.invariant`), and otherwise end the
+server at once with `{lynx_invariant, Value}`, where `Value` is what the
+invariant returned, without calling `terminate/2`. An invariant that raises
+ends the server with its exception. A server without one continues. -/
+@[expose] def holds (callbacks : Callbacks) (state : Term) (next : Result) : Result :=
+  match callbacks.invariant with
+  | none => next
+  | some invariant => do
+    match ← invariant state with
+    | .atom "true" => next
+    | value => .error (.exit (.tuple #[.atom "lynx_invariant", value]))
 
 /-- A started server: its callback module and callbacks, the process that
 started it, its own PID, and its state. -/
@@ -132,19 +147,21 @@ A throw from `terminate/2` is its return value, which is ignored. With
 /-- Act on what `handle_cast/2`, `handle_info/2`, or `handle_continue/2`
 returned, as `gen_server:handle_common_reply/5` does, continuing with `next`. A
 bad return or action ends the server with the state before the message or
-continue. -/
+continue. A returned state is first checked with `holds`. -/
 @[expose] def replied (dispatcher : Dispatcher) (server : Server)
     (next : Server → Action → Result) (returned : Term) : Result :=
   match returned with
-  | .tuple ⟨[.atom "noreply", state]⟩ => next { server with state } .infinity
+  | .tuple ⟨[.atom "noreply", state]⟩ =>
+    holds server.callbacks state (next { server with state } .infinity)
   | .tuple ⟨[.atom "noreply", state, returnedAction]⟩ =>
     match action returnedAction with
-    | some (.ok started) => next { server with state } started
+    | some (.ok started) => holds server.callbacks state (next { server with state } started)
     | some (.error exception) => .error exception
     | none => terminate dispatcher server server.state
         (.exit (.tuple #[.atom "bad_return_value", returned])) true
   | .tuple ⟨[.atom "stop", reason, state]⟩ =>
-    terminate dispatcher { server with state } state (.exit reason) true
+    holds server.callbacks state
+      (terminate dispatcher { server with state } state (.exit reason) true)
   | returned => terminate dispatcher server server.state
       (.exit (.tuple #[.atom "bad_return_value", returned])) true
 
@@ -170,22 +187,23 @@ Callers that are not `{To, Tag}` raise `function_clause`. -/
 /-- Act on what `handle_call/3` returned, as `gen_server:handle_msg/3` does,
 continuing with `next`. `{stop, Reason, Reply, State}` replies once
 `terminate/2` ran, before the server exits. Returns without a reply are
-handled as `handle_info/2` returns are. -/
+handled as `handle_info/2` returns are. A returned state is first checked with
+`holds`, before the reply. -/
 @[expose] def called (dispatcher : Dispatcher) (server : Server)
     (next : Server → Action → Result) (caller returned : Term) : Result :=
   match returned with
-  | .tuple ⟨[.atom "reply", reply, state]⟩ => do
+  | .tuple ⟨[.atom "reply", reply, state]⟩ => holds server.callbacks state do
     let _ ← respond dispatcher caller reply
     next { server with state } .infinity
   | .tuple ⟨[.atom "reply", reply, state, returnedAction]⟩ =>
     match action returnedAction with
-    | some (.ok started) => do
+    | some (.ok started) => holds server.callbacks state do
       let _ ← respond dispatcher caller reply
       next { server with state } started
     | some (.error exception) => .error exception
     | none => terminate dispatcher server server.state
         (.exit (.tuple #[.atom "bad_return_value", returned])) true
-  | .tuple ⟨[.atom "stop", reason, reply, state]⟩ =>
+  | .tuple ⟨[.atom "stop", reason, reply, state]⟩ => holds server.callbacks state <|
     -- `try terminate(...) after reply(From, Reply) end`.
     Result.tryWith (terminate dispatcher { server with state } state (.exit reason) true)
       (fun value => do
@@ -267,16 +285,17 @@ define it, and its return is handled as `handle_info/2`'s is. -/
     (value : Term) : Result :=
   «send/2» dispatcher (.pid starter) (.tuple #[.atom kind, tag, value])
 
-/-- Act on what `init/1` returned, as `gen_server:init_it/6` does. -/
+/-- Act on what `init/1` returned, as `gen_server:init_it/6` does. A returned
+state is first checked with `holds`, before the starter is answered. -/
 @[expose] def initialized (dispatcher : Dispatcher) (module : Term) (callbacks : Callbacks)
     (starter self : PID) (tag returned : Term) : Result := do
   match returned with
-  | .tuple ⟨[.atom "ok", state]⟩ =>
+  | .tuple ⟨[.atom "ok", state]⟩ => holds callbacks state do
     let _ ← reply dispatcher starter tag "ack" (.tuple #[.atom "ok", .pid self])
     serve dispatcher ⟨module, callbacks, starter, self, state⟩ .infinity
   | .tuple ⟨[.atom "ok", state, returnedAction]⟩ =>
     match action returnedAction with
-    | some (.ok started) =>
+    | some (.ok started) => holds callbacks state do
       let _ ← reply dispatcher starter tag "ack" (.tuple #[.atom "ok", .pid self])
       serve dispatcher ⟨module, callbacks, starter, self, state⟩ started
     | some (.error exception) => .error exception
