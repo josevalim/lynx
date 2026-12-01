@@ -70,9 +70,10 @@ a reaches helper states instead that some run of it, which is concurrent,
 ends with `ok true` (`Lynx.reachable`). A theorem with a `server` object
 states instead that every run, or with a reaches helper some run, of its
 servers and clients settles (`Lynx.Servers.concurrent`, or
-`Lynx.Servers.reachable`): the expectation is
-called with the pids of the servers and clients, or is none with an `always`
-helper instead of ensures and reaches, and the run is a definition,
+`Lynx.Servers.reachable`) and meets its checks, given in an `accept` object
+with the names of its servers and roles, its instances, whether it publishes,
+and its `checks`, the expectation or `always` helper, called with the states
+published at the end (`Lynx.Servers.expected`). The run is a definition,
 `name:server`. A server of a law may also have an `invariant`, the `name` of
 a helper of the law's variables and its state, which its loop checks
 (`GenServer.Callbacks.invariant`), and the law an
@@ -1077,7 +1078,7 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
     let start := mkIdent `Lynx.Servers.GenServer.start
     pure (Unhygienic.run `($start $dispatcher $module $callbacks $argument))
   | "servers_root" => do
-    fields j ["kind", "servers", "roles", "moves", "instances", "var", "body", "always", "span"]
+    fields j ["kind", "servers", "roles", "moves", "instances", "publishes", "always", "span"]
     let dispatcher ← requireDispatcher "run servers"
     if (← get).pureContext then throw "computations returning Except cannot run servers"
     let servers ← (← arr j "servers").mapM fun server => do
@@ -1109,13 +1110,8 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
       pure (Unhygienic.run `($role $name $callbacks $argument))
     let moves := Syntax.mkNumLit (toString (← (← field j "moves").getNat?))
     let instances := Syntax.mkNumLit (toString (← (← field j "instances").getNat?))
-    -- The expectation, if any, receives the pids of the servers and clients.
-    let expects ← match field j "body" with
-      | .ok body => do
-        let var ← param map info (← field j "var")
-        let body ← term map info false body
-        pure (Unhygienic.run `($(mkIdent ``Option.some) (fun $var:ident => $body)))
-      | .error _ => pure (Unhygienic.run `($(mkIdent ``Option.none)))
+    -- Whether the servers and clients publish their states for the law's checks.
+    let publishes := mkIdent (if ← (← field j "publishes").getBool? then ``true else ``false)
     let root := mkIdent `Lynx.Servers.root
     -- An always property receives the published states.
     let property ← match field j "always" with
@@ -1126,7 +1122,7 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
         pure (Unhygienic.run `($(mkIdent ``Option.some) (fun $states:ident => $body)))
       | .error _ => pure (Unhygienic.run `($(mkIdent ``Option.none)))
     pure (Unhygienic.run `($root $dispatcher [$servers,*] [$roles,*] $moves $instances
-      $expects $property))
+      $publishes $property))
   | "label" => do
     fields j ["kind", "label", "continuation", "body", "span"]
     let label := mkIdent (Name.mkSimple s!"lynxLabel_{← str j "label"}")
@@ -1658,7 +1654,7 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
     pure (Unhygienic.run `(mutual $decls:command* end))
   | "theorem" => do
     fields j ["kind", "name", "params", "requires", "ensures", "reaches", "proof", "span",
-      "table", "servers", "clients", "trust"]
+      "table", "servers", "clients", "accept", "trust"]
     let params ← (← arr j "params").mapM fun p => do
       pure (mkIdent (Name.mkSimple (← p.getStr?)))
     let arity := params.size
@@ -1753,7 +1749,28 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
         let servers := Syntax.mkNumLit (toString (← count.getNat?))
         let clients := Syntax.mkNumLit (toString (← (← field j "clients").getNat?))
         let statement := if reaches then mkIdent `Lynx.Servers.reachable else mkIdent `Lynx.Servers.concurrent
-        pure (someDepth (Unhygienic.run `($statement $servers $clients $ensures)))
+        -- The law's checks of the states published at the end of a run.
+        let accept ← field j "accept"
+        fields accept ["servers", "roles", "instances", "publishes", "checks"]
+        let names (key : String) : DecodeM (TSyntax `term) := do
+          let names ← (← arr accept key).mapM (term map info false)
+          pure (Unhygienic.run `([$names,*]))
+        let states := mkIdent `states
+        let checks ← (← arr accept "checks").mapM fun check => do
+          fields check ["name", "purity", "dispatches"]
+          let level ← level check "purity" "dispatches"
+          unless returnsExcept level do
+            throw "the checks of a law over servers may only return Except"
+          let callee := functionName (← str check "name") (arity + 1)
+          let call : TSyntax `term := if level == "pure" then Unhygienic.run `($callee $args* $states)
+            else Unhygienic.run `($apply $callee $table $depth $args* $states)
+          pure (Unhygienic.run `(fun $states:ident => $call))
+        let instances := Syntax.mkNumLit (toString (← (← field accept "instances").getNat?))
+        let publishes := mkIdent (if ← (← field accept "publishes").getBool? then ``true else ``false)
+        let accept : TSyntax `term := Unhygienic.run
+          `($(mkIdent `Lynx.Servers.expected) $(← names "servers") $(← names "roles") $instances
+            $publishes [$checks,*])
+        pure (someDepth (Unhygienic.run `($statement $servers $clients $accept $ensures)))
       | .error _ => pure <| match ensuresPurity with
         | "pure" | "apply" => eventually ensuresPurity (direct ensures)
         | "concurrent" =>
@@ -1805,21 +1822,17 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
   | _ => throw s!"unsupported command kind '{kind}'"
   return withSpan info.info result
 
-/-- A server law runs its servers and client roles, and its ensures function
-of their pids: the run is a definition named after the law, `name:server`,
-whose runs the theorem states settle in place of the ensures function. -/
+/-- A server law runs its servers and client roles: the run is a definition
+named after the law, `name:server`, whose runs the theorem states settle,
+meeting the law's expectation or `always` property at the end. -/
 private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
   let .ok server := field j "server" | return none
-  fields server ["servers", "roles", "moves", "instances", "module", "dispatches"]
+  fields server ["servers", "roles", "moves", "instances", "module", "dispatches", "publishes"]
   let name ← str j "name"
   let var (name : Json) : Json := Json.mkObj [("kind", "var"), ("name", name), ("span", Json.arr #[])]
   let params := (← arr j "params").map var
-  -- Law variables are never named `config`, which binds the pids, `state`,
-  -- which binds the state an invariant reads, or `states`, which binds the
-  -- published states.
-  let config := var (toJson "config")
-  -- The law's expectation of the pids, under `ensures` or `reaches`, which an
-  -- always law has none of.
+  -- Law variables are never named `state`, which binds the state an invariant
+  -- reads, or `states`, which binds the published states.
   let kind := if (field j "reaches").isOk then "reaches"
     else if (field j "ensures").isOk then "ensures" else "always"
   -- A call of a helper, `{name, purity, dispatches}`, of the law's module.
@@ -1832,8 +1845,6 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
     pure <| match field helper "dispatches" with
       | .ok dispatches => call.setObjVal! "dispatches" dispatches
       | .error _ => call
-  let call ← if kind == "always" then pure none else
-    some <$> callOf (← field j kind) (params.push config)
   let servers ← arr server "servers"
   -- A server's invariant is checked by its loop, called with the law's
   -- variables and the server's state.
@@ -1844,14 +1855,14 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
     pure (target.setObjVal! "invariant" (Json.mkObj [("var", state), ("body", call)]))
   let roles ← arr server "roles"
   let instances ← (← field server "instances").getNat?
+  let publishes ← match field server "publishes" with
+    | .ok publishes => publishes.getBool?
+    | .error _ => pure false
   let body := Json.mkObj [("kind", "servers_root"), ("servers", Json.arr servers),
     ("roles", Json.arr roles), ("moves", ← field server "moves"),
-    ("instances", toJson instances), ("span", Json.arr #[])]
-  let body := match call with
-    | some call => (body.setObjVal! "var" config).setObjVal! "body" call
-    | none => body
-  -- An always property is called with the law's variables and the published
-  -- states.
+    ("instances", toJson instances), ("publishes", toJson publishes), ("span", Json.arr #[])]
+  -- An always property is called by the servers with the law's variables and
+  -- the published states.
   let body ← match field j "always" with
     | .ok always => do
       let states := var (toJson "states")
@@ -1864,14 +1875,20 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
     | .ok dispatches => definition.setObjVal! "dispatches" dispatches
     | .error _ => definition
   -- The theorem states that every run, or with `reaches` some run, of the
-  -- servers settles.
+  -- servers settles, meeting the law's checks of the published states: its
+  -- expectation, or its always property, which also holds at the end.
   let statement := match j with
     | .obj fields => Json.obj (fields.erase "server" |>.erase kind)
     | other => other
   let stated := if kind == "reaches" then "reaches" else "ensures"
-  let statement := ((statement.setObjVal! stated (Json.mkObj [("name", toJson s!"{name}:server"),
+  let names (entries : Array Json) : Except String (Array Json) :=
+    entries.mapM (field · "name")
+  let accept := Json.mkObj [("servers", Json.arr (← names servers)),
+    ("roles", Json.arr (← names roles)), ("instances", toJson instances),
+    ("publishes", toJson (publishes || kind == "always")), ("checks", Json.arr #[← field j kind])]
+  let statement := (((statement.setObjVal! stated (Json.mkObj [("name", toJson s!"{name}:server"),
     ("purity", "concurrent")])).setObjVal! "servers" (toJson servers.size)).setObjVal!
-    "clients" (toJson (roles.size * instances))
+    "clients" (toJson (roles.size * instances))).setObjVal! "accept" accept
   return some (definition, statement)
 
 /-- Table metadata also gives kernel-checked application equations for every

@@ -40,6 +40,9 @@ structure Callbacks where
   /-- Not a callback: a law's `always` property, of every published state
   (`holds`). -/
   always : Option (Term → Result) := none
+  /-- Not a callback: whether the server publishes its states for a law
+  without an `always` property, whose expectation reads them (`holds`). -/
+  publishes : Bool := false
 
 /-- Call a callback the module may not define: as in OTP, calling one it does
 not define raises `undef`. -/
@@ -51,10 +54,11 @@ not define raises `undef`. -/
 /-- Check the law's `always` property: publish the state, then evaluate the
 property of every published state, `{Pid, State}` in PID order, continuing
 with `next` when it is `true`, and otherwise ending the server at once with
-`{lynx_always, Value}`. -/
+`{lynx_always, Value}`. Without one, a server that `publishes` publishes the
+state and continues. -/
 @[expose] def observed (callbacks : Callbacks) (state : Term) (next : Result) : Result :=
   match callbacks.always with
-  | none => next
+  | none => if callbacks.publishes then .request (.publish state false) fun _ => next else next
   | some always => .request (.publish state true) fun published => do
     match ← always published with
     | .atom "true" => next

@@ -67,6 +67,10 @@ private partial def showTerm : Term → String
   | .pid pid => showPid pid
   | .tuple elements => "{" ++ ", ".intercalate (elements.toList.map showTerm) ++ "}"
   | .map pairs =>
+      -- An update puts its entry first, ahead of the one it replaces.
+      let pairs := pairs.foldl (fun (kept : List (Term × Term)) (key, value) =>
+        if kept.any fun (other, _) => Term.equalExact (Term.fuel key other) key other then kept
+        else kept ++ [(key, value)]) []
       "#{" ++ ", ".intercalate (pairs.map fun (key, value) => s!"{showTerm key} => {showTerm value}") ++ "}"
   | .nil => "[]"
   | .cons head tail =>
@@ -185,15 +189,19 @@ private def showOutcome : Outcome Term → String
 
 /-- Describe how a configuration without steps ends: the outcome once every
 process ended, and otherwise the root's result, if it ended, and the processes
-left. -/
+left, with the states processes published last, if any. -/
 private def showFinal (config : Config Term) : String :=
   match config, config.outcome with
-  | .running _ tasks finished false, .deadlock =>
+  | .running state tasks finished false, .deadlock =>
       let left := ", ".intercalate (tasks.map fun (processId, _) => showPid processId)
-      match finished with
-      | some (.ok value) => s!"returns {showTerm value} but leaves {left} blocked"
-      | some (.error exception) => s!"{showException exception} but leaves {left} blocked"
-      | none => s!"leaves {left} blocked"
+      let ending := match finished with
+        | some (.ok value) => s!"returns {showTerm value} but leaves {left} blocked"
+        | some (.error exception) => s!"{showException exception} but leaves {left} blocked"
+        | none => s!"leaves {left} blocked"
+      if state.published.isEmpty then ending else
+      let published := ", ".intercalate (state.published.map fun (processId, published) =>
+        s!"{showPid processId} => {showTerm published}")
+      s!"{ending}, with these states published last, which the law's checks read: {published}"
   | _, outcome => showOutcome outcome
 
 /-- Describe the first run that `check` rejects, if any, with one line

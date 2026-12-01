@@ -168,7 +168,7 @@ defmodule Lynx.Translation do
 
   defp law!(%{name: {name, params}} = law) when is_atom(name) and is_list(params) do
     for key <- Map.keys(law),
-        key not in ~w(name requires ensures reaches invariants always proof config bound trust)a do
+        key not in ~w(name requires ensures reaches invariants always publishes proof config bound trust)a do
       raise ArgumentError, "unknown law key #{inspect(key)} in #{inspect(law)}"
     end
 
@@ -269,6 +269,19 @@ defmodule Lynx.Translation do
           server
       end
 
+    server =
+      case law do
+        %{publishes: publishes} when is_boolean(publishes) and server != nil ->
+          Map.put(server, :publishes, publishes)
+
+        %{publishes: other} ->
+          raise ArgumentError,
+                "law #{name} :publishes must be a boolean with :config, got: #{inspect(other)}"
+
+        %{} ->
+          server
+      end
+
     if kind == :always and server == nil do
       raise ArgumentError,
             "law #{name} :always requires :config, as only laws over servers check it"
@@ -312,10 +325,9 @@ defmodule Lynx.Translation do
   # The servers and client roles of a server law as {name, module, argument} in
   # name order, with arguments as Core whose law variables are its parameters.
   defp server_config!(name, names, config, bound) do
-    # The pids of the servers and clients are passed to ensures as `config`,
-    # a server's state to its invariant as `state`, and the published states
-    # to always as `states`.
-    for var <- [:config, :state, :states], var in names do
+    # A server's state is passed to its invariant as `state`, and the
+    # published states to the expectation and always as `states`.
+    for var <- [:state, :states], var in names do
       raise ArgumentError, "law #{name} runs servers, so no variable may be named #{var}"
     end
 
@@ -415,6 +427,7 @@ defmodule Lynx.Translation do
         }
 
         encoded = if dispatches, do: Map.put(encoded, "dispatches", true), else: encoded
+        encoded = if server[:publishes], do: Map.put(encoded, "publishes", true), else: encoded
 
         {encoded, translation}
 
@@ -1060,16 +1073,14 @@ defmodule Lynx.Translation do
           :ok
       end
 
-      # A server law checks its expectation of the pids before the clients run.
-      if law["server"] &&
-           "concurrent" in [
-             get_in(law, ["ensures", "purity"]),
-             get_in(law, ["reaches", "purity"])
-           ] do
+      # A server law checks its expectation of the states at the end of a run.
+      for key <- ["ensures", "reaches"],
+          purity = get_in(law, [key, "purity"]),
+          law["server"] && purity in ["sequential", "concurrent"] do
         raise CompileError,
           description:
             "law #{law["name"]} runs servers, so its expectation may only depend on " <>
-              "their pids, but it is concurrent"
+              "the states and the law's arguments, but it is #{purity}"
       end
 
       # Servers check the always property within one step, so it may not read

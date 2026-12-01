@@ -271,7 +271,7 @@ defmodule Lynx.Case do
         requires: is_integer(n) and n >= 0,
         config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {Locker, n}}},
         bound: [moves: 3, instances: 2],
-        expects: is_map(config),
+        expects: length(states.clients.lockers) == 2,
         proof: ~LEAN"..."
 
   The law runs the servers and clients of its configuration. `:config` maps
@@ -298,13 +298,25 @@ defmodule Lynx.Case do
       evaluated when the module compiles, so it cannot use the law's arguments.
       Both options are validated when the laws group verifies.
 
-    * `:requires`, `:expects`, `:reaches`, `:proof`, and `:trust` — as in `law/2`. Both
-      `expects` and `reaches` can also access a variable named `config`,
-      containing the pids of the servers and of each role's clients, as
-      `%{servers: %{name => pid}, clients: %{role => [pid]}}`. The translated
-      arities of `expects` and `reaches` are increased by one. They are
-      evaluated once every client is spawned, while the clients run, so they
-      may not send or receive messages.
+    * `:requires`, `:expects`, `:reaches`, `:proof`, and `:trust` — as in
+      `law/2`. `:expects` and `:reaches` are evaluated at the end of a run,
+      once it settled, and may read `states`, the states the servers and
+      clients published last, each with its pid, in spawn order:
+
+          %{servers: %{lock: [{pid, state}]}, clients: %{lockers: [{pid, state}, ...]}}
+
+      Every server publishes each state its callbacks return, where
+      invariants are checked, and every client the states
+      `c:Lynx.Client.init/2` and `c:Lynx.Client.step/1` return, and a
+      process's last published state stays once it exits. So at the end,
+      `states` holds every server's current state and every client's last
+      one: for a server, the state its last finished callback returned.
+      Publishing adds steps to every run, so it only happens in laws whose
+      property reads `states`, and the root then also checks that the servers
+      and clients are its first children, failing with `{:lynx_pids, pids}`
+      otherwise, as when a server spawns a process in `c:GenServer.init/1`. The translated arities of `expects` and
+      `reaches` are increased by one. Like invariants, they may only depend on
+      `states` and the law's arguments.
 
     * `:invariants` — a keyword list from server names to a property of
       that server's own state, which it reads as `state`:
@@ -324,44 +336,35 @@ defmodule Lynx.Case do
       alongside the law's `:expects` or `:reaches`. As each server checks its
       own state, invariants add no steps to the runs.
 
-    * `:always` — a property that holds at every point of every run, in
-      place of `:expects` and `:reaches`. It reads `states`, the states the
-      servers and clients published last, each with its pid, in spawn order:
-
-          %{servers: %{lock: [{pid, state}]}, clients: %{lockers: [{pid, state}, ...]}}
-
-      Every server publishes each state its callbacks return, where
-      invariants are checked, and every client the states
-      `c:Lynx.Client.init/2` and `c:Lynx.Client.step/1` return, and a
-      process's last published state stays once it exits. The property is
-      evaluated each time a server publishes, before it replies, once every
-      client published. So it never sees a client state that appears and
-      disappears between two server callbacks, nor those published after the
-      last server callback, nor what servers do while a client is still in
-      `c:Lynx.Client.init/2`, and a law whose servers handle nothing once
-      every client started holds whatever the property. When it is not
-      `true`, the server exits with `{:lynx_always, value}`, and a property
-      that raises ends the server as a crash does, which both fail the run.
-      The law states that every run settles. Like invariants, the property
-      may only depend on what it reads and the law's arguments. Publishing
-      adds steps to every run, so laws without `:always` do not publish.
+    * `:always` — a property of `states` that holds at every point of every
+      run, in place of `:expects` and `:reaches`. It is evaluated each time a
+      server publishes, before it replies, once every client published, and
+      at the end of the run, as `:expects` is. So it never sees a client
+      state that appears and disappears between two server callbacks, nor
+      what servers do while a client is still in `c:Lynx.Client.init/2`. When
+      a server finds it is not `true`, the server exits with
+      `{:lynx_always, value}`, and a property that raises ends the server as
+      a crash does, which both fail the run.
 
   ## Proofs
 
   The law runs under a root process, `«name:server/n»`, which starts the
-  servers and clients, checks the expectation of their pids, and then waits
-  forever. Its runs never end with an outcome, so the law is stated over the
-  configurations they end in, those without steps: a run settles
-  (`Lynx.Servers.settled`) when its root is still waiting, after spawning every
-  server and client, and every server, and only them, is left. With `servers` servers and
-  `clients` clients in total, an `expects:` law states that every run settles,
-  as `Lynx.concurrent` does of outcomes, and a `reaches:` law that some run
-  does, as `Lynx.reachable` does:
+  servers and clients, and then waits forever. Its runs never end with an
+  outcome, so the law is stated over the configurations they end in, those
+  without steps: a run settles (`Lynx.Servers.settled`) when its root is still
+  waiting, after spawning every server and client, every server, and only
+  them, is left, and the law's expectation, or its always property, holds of
+  the published states (`Lynx.Servers.expected`). With `servers` servers and
+  `clients` clients in total, an `expects:` or `always:` law states that every
+  run settles, as `Lynx.concurrent` does of outcomes, and a `reaches:` law
+  that some run does, as `Lynx.reachable` does:
 
   ```lean
-  ∃ depth : Nat, Lynx.Servers.concurrent 1 2 (Lynx.apply «name:server/0» [] depth)
+  ∃ depth : Nat, Lynx.Servers.concurrent 1 2 (Lynx.Servers.expected ...)
+    (Lynx.apply «name:server/0» [] depth)
 
-  ∃ depth : Nat, Lynx.Servers.reachable 1 2 (Lynx.apply «name:server/0» [] depth)
+  ∃ depth : Nat, Lynx.Servers.reachable 1 2 (Lynx.Servers.expected ...)
+    (Lynx.apply «name:server/0» [] depth)
   ```
 
   They are proven as concurrent laws are, with `Lynx.Servers.concurrent_of_check`
@@ -380,7 +383,9 @@ defmodule Lynx.Case do
   runs for one elapsed time in compiled code, for laws whose runs never cancel
   a timer yet to fire.
 
-  `reaches:` laws are proven with `Lynx.Servers.reachable_of_schedule`, from a
+  The checks the law states of a settled run come from its statement, so
+  proofs do not repeat them. `reaches:` laws are proven with
+  `Lynx.Servers.reachable_of_schedule`, from a
   schedule `lynx_witness` finds:
 
   ```lean
@@ -424,7 +429,7 @@ defmodule Lynx.Case do
     {expects, reaches?, proof} =
       law_options(env, opts, [:config, :bound, :invariants], always == nil)
 
-    for param <- [:config, :state, :states], param in params do
+    for param <- [:state, :states], param in params do
       compile_error!(env, "server law arguments cannot be named #{param}")
     end
 
@@ -472,6 +477,11 @@ defmodule Lynx.Case do
 
     always_name = :"#{name}:always"
     law = if always, do: Map.put(law, :always, always_name), else: law
+
+    # Servers and clients publish their states only for a property that reads them.
+    property = with {:ok, always} <- always, do: always, else: (_ -> expects)
+    law_publishes? = always != nil or reads_states?(property)
+    law = Map.put(law, :publishes, law_publishes?)
 
     law =
       cond do
@@ -532,16 +542,20 @@ defmodule Lynx.Case do
         end
       end
 
+    # An expectation that does not read `states` is given `[]`, so the states
+    # are bound out of reach, and a macro reading them fails to compile.
+    states =
+      if law_publishes?,
+        do: {:states, [generated: true], nil},
+        else: Macro.unique_var(:states, __MODULE__)
+
     # An always law has no expectation.
     ensures =
       if always == nil do
         quote generated: true do
           @doc false
-          def unquote(ensures_name)(
-                unquote_splicing(helper_args),
-                unquote({:config, [generated: true], nil})
-              ),
-              do: unquote(expects)
+          def unquote(ensures_name)(unquote_splicing(helper_args), unquote(states)),
+            do: unquote(expects)
         end
       end
 
@@ -561,6 +575,17 @@ defmodule Lynx.Case do
       end
 
     {law, definition}
+  end
+
+  # Whether an expression reads the `states` variable.
+  defp reads_states?(expression) do
+    {_, found?} =
+      Macro.prewalk(expression, false, fn
+        {:states, _, context} = ast, _found? when is_atom(context) -> {ast, true}
+        ast, found? -> {ast, found?}
+      end)
+
+    found?
   end
 
   @doc false
