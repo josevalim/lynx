@@ -279,11 +279,10 @@ defmodule Lynx.Case do
   of each role start, linked, each taking up to `moves` steps. Clients receive
   the pids of the servers by name. The run ends once nothing is left to do.
 
-  A run fails when a server does not start or crashes, when a client ends with
-  any other reason than `:normal`, when a client never ends, or when any other
-  process is left, such as one a server spawned. A server crash is noticed
-  through the server's link to the root, so a server that unlinks from its
-  parent, as found in `:"$ancestors"`, and then crashes, does not fail the run.
+  A run fails when a server does not start or exits, for any reason and
+  whether or not it is still linked to the root, when a client ends with any
+  other reason than `:normal`, when a client never ends, or when any other
+  process is left, such as one a server spawned.
 
   ## Options
 
@@ -304,6 +303,24 @@ defmodule Lynx.Case do
       evaluated once every client is spawned, while the clients run, so they
       may not send or receive messages.
 
+    * `:invariants` — a keyword list from server names to a property of
+      that server's own state, which it reads as `state`:
+
+          invariants: [lock: state.holder != nil or state.waiting == []]
+
+      Each property may also read the law's arguments, and nothing else: it
+      may not use the server's process, as `self/0`, `make_ref/0`, or the
+      process dictionary do, nor send or receive messages. The server's loop
+      checks it of the state `c:GenServer.init/1` returns, and of every state
+      a callback returns, before the loop sends the callback's reply or stops
+      (replies sent with `GenServer.reply/2` go out during the callback). When
+      the property is not `true`, the server exits at once with
+      `{:lynx_invariant, value}`, without calling `c:GenServer.terminate/2`,
+      and a property that raises ends the server as a crash does. Either
+      fails the run, as a failed assertion would, so invariants are checked
+      alongside the law's `:expects` or `:reaches`. As each server checks its
+      own state, invariants add no steps to the runs.
+
   ## Proofs
 
   The law runs under a root process, `«name:server/n»`, which starts the
@@ -311,7 +328,7 @@ defmodule Lynx.Case do
   forever. Its runs never end with an outcome, so the law is stated over the
   configurations they end in, those without steps: a run settles
   (`Lynx.Servers.settled`) when its root is still waiting, after spawning every
-  server and client, and only servers are left. With `servers` servers and
+  server and client, and every server, and only them, is left. With `servers` servers and
   `clients` clients in total, an `expects:` law states that every run settles,
   as `Lynx.concurrent` does of outcomes, and a `reaches:` law that some run
   does, as `Lynx.reachable` does:
@@ -361,10 +378,22 @@ defmodule Lynx.Case do
 
   defp server_law_definition(env, call, opts) do
     {name, args, params} = law_call(env, call)
-    {expects, reaches?, proof} = law_options(env, opts, [:config, :bound])
 
-    if :config in params do
-      compile_error!(env, "server law arguments cannot be named config")
+    {expects, reaches?, proof} = law_options(env, opts, [:config, :bound, :invariants])
+
+    for param <- [:config, :state], param in params do
+      compile_error!(env, "server law arguments cannot be named #{param}")
+    end
+
+    # Each invariant reads a server's state as `state`, validated against the
+    # configuration as the law is encoded.
+    invariants = Keyword.get(opts, :invariants, [])
+
+    if not (Keyword.keyword?(invariants) and invariants == Enum.uniq_by(invariants, &elem(&1, 0))) do
+      compile_error!(
+        env,
+        "server law :invariants must be a keyword list from server names to properties"
+      )
     end
 
     config =
@@ -385,8 +414,18 @@ defmodule Lynx.Case do
     executable_message =
       "server law #{name}/#{length(args)} cannot be evaluated: server laws are only verified by Lynx"
 
+    invariants =
+      for {server, expression} <- invariants,
+          do: {server, :"#{name}:invariant:#{server}", expression}
+
     law = %{name: {name, Enum.map(params, &Lynx.var/1)}, config: config_name}
     law = Map.put(law, :trust, Keyword.get(opts, :trust, :kernel))
+
+    law =
+      if invariants != [],
+        do:
+          Map.put(law, :invariants, for({server, helper, _} <- invariants, do: {server, helper})),
+        else: law
 
     law =
       if reaches?,
@@ -421,9 +460,22 @@ defmodule Lynx.Case do
         end
       end
 
+    invariants =
+      for {_server, helper, expression} <- invariants do
+        quote generated: true do
+          @doc false
+          def unquote(helper)(
+                unquote_splicing(helper_args),
+                unquote({:state, [generated: true], nil})
+              ),
+              do: unquote(expression)
+        end
+      end
+
     definition =
       quote generated: true do
         unquote(requires)
+        unquote_splicing(invariants)
 
         @doc false
         def unquote(ensures_name)(

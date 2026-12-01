@@ -169,15 +169,81 @@ theorem stop_reason_fails :
         3 1)) = true := by
   decide +kernel
 
-/-- A server that stops normally does not kill the root, and the run settles
-without it. -/
-theorem server_stopping_normally_settles :
-    Concurrent.check (settled 1 1) 64
+/-- A server that stops normally does not kill the root, but every server
+must run until the end, so the run does not settle. -/
+theorem server_stopping_normally_fails :
+    Concurrent.check (fun last => !settled 1 1 last) 64
       (.start {} (root
         { counter with
           «handle_call/3» := some fun _ _ count =>
             pure (.tuple #[.atom "stop", .atom "normal", .atom "ok", count]) }
         caller 1 1)) = true := by
+  decide +kernel
+
+/-- A counter whose loop checks the invariant that its count stays below
+`limit`. -/
+private def bounded (limit : Int) : GenServer.Callbacks :=
+  { counter with invariant := some fun count => pure (match count with
+      | .integer n => if n < limit then .atom "true" else .atom "false"
+      | _ => .atom "false") }
+
+/-- Two callers bump the count to 2, which stays below 3, so the run settles. -/
+theorem invariant_holds_settles :
+    Concurrent.check (settled 1 2) 128 (.start {} (root (bounded 3) caller 1 2)) = true := by
+  decide +kernel
+
+/-- The second bump returns a count of 2, so the counter exits with
+`{lynx_invariant, false}`, which kills the root through the link. -/
+theorem invariant_violation_fails :
+    Concurrent.check (rootEnds (.error (.exit (.tuple #[.atom "lynx_invariant", .atom "false"])))) 128
+      (.start {} (root (bounded 2) caller 1 2)) = true := by
+  decide +kernel
+
+/-- The state `init/1` returns is checked too, before the server is started,
+so the run does not settle. -/
+theorem invariant_checks_init :
+    Concurrent.check (fun last => !settled 1 1 last) 64
+      (.start {} (root (bounded 0) caller 1 1)) = true := by
+  decide +kernel
+
+/-- A client that casts `bump` to the counter on each move. -/
+private def caster : Client.Callbacks :=
+  { «init/2» := some fun servers _ => pure servers
+    «step/1» := some fun servers => do
+      match servers with
+      | .map [(_, server)] =>
+        let _ ← Erlang.gen_server.«cast/2» deep server (.atom "bump")
+        pure (ok servers)
+      | _ => pure (ok servers) }
+
+/-- A cast stops the counter with an incremented count, which the invariant
+rejects with `nope`. The server exits with `{lynx_invariant, nope}`, carrying what
+the invariant returned, and does not call `terminate/2`, which would exit with
+`terminated`. -/
+theorem invariant_violation_skips_terminate :
+    Concurrent.check (rootEnds (.error (.exit (.tuple #[.atom "lynx_invariant", .atom "nope"])))) 128
+      (.start {} (root
+        { «init/1» := some fun count => pure (ok count)
+          «handle_cast/2» := some fun _ count => pure (match count with
+            | .integer n => .tuple #[.atom "stop", .atom "normal", .integer (n + 1)]
+            | _ => .tuple #[.atom "noreply", count])
+          «terminate/2» := some fun _ _ => .error (.exit (.atom "terminated"))
+          invariant := some fun count => pure (match count with
+            | .integer 0 => .atom "true"
+            | _ => .atom "nope") }
+        caster 1 1)) = true := by
+  decide +kernel
+
+/-- A server that unlinks from the root before it crashes on a cast does not
+kill the root, and the casting client ends normally, but the run does not
+settle without the server. -/
+theorem unlinked_server_crash_fails :
+    Concurrent.check (fun last => !settled 1 1 last) 64
+      (.start {} (root
+        { counter with «handle_cast/2» := some fun _ _ => do
+            let _ ← «unlink/1» deep (.pid [])
+            .error (.error (.atom "badarg")) }
+        caster 1 1)) = true := by
   decide +kernel
 
 /-- Settled runs prove the law over every run. -/

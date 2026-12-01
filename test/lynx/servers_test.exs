@@ -35,6 +35,19 @@ defmodule Lynx.ServersTest do
       """
     )
 
+    server_law(nobody_waits_for_a_free_lock,
+      config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {Locker, nil}}},
+      bound: [moves: 1, instances: 2],
+      invariants: [lock: state.holder != nil or state.waiting == []],
+      expects: true,
+      proof: ~LEAN"""
+      refine ⟨8, ?_⟩
+      exact Lynx.Servers.concurrent_of_check
+        (Lynx.apply «nobody_waits_for_a_free_lock:server/0» [] 8) 1 2 256
+        (by lynx_kernel)
+      """
+    )
+
     server_law(lockers_may_finish,
       config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {Locker, nil}}},
       bound: [moves: 1, instances: 2],
