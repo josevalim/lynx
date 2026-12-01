@@ -32,6 +32,45 @@ states, which adds a step. -/
 @[expose] def update (state : Term) : Result :=
   .request (.publish state none) fun _ => .ok state
 
+/-- The values `Lynx.Client.choose/1` chooses from: a list's elements, or the
+integers of a range of step 1 that is not empty. Other terms fail its guard,
+raising `function_clause`; an improper list raises `badarg`, as `length/1`
+does in `Enum.random/1`. A range whose fields are not integers passes the
+guard by term order, and is not modeled. -/
+@[expose] def domainOf : Term → Except Exception (List Term)
+  | .nil => .ok []
+  | .cons head tail => (elements tail).map (head :: ·)
+  | .map entries =>
+      match Term.mapLookup entries (.atom "__struct__"), Term.mapLookup entries (.atom "first"),
+        Term.mapLookup entries (.atom "last"), Term.mapLookup entries (.atom "step") with
+      | some (.atom "Elixir.Range"), some (.integer first), some (.integer last), some (.integer 1) =>
+          if first ≤ last then
+            .ok (@Nat.rec (fun _ => Int → List Term) (fun _ => [])
+              (fun _ rest value => .integer value :: rest (value + 1)) (last - first + 1).toNat first)
+          else .error (.error (.atom "function_clause"))
+      | some (.atom "Elixir.Range"), some _, some _, some (.integer 1) => .error .exhausted
+      | _, _, _, _ => .error (.error (.atom "function_clause"))
+  | _ => .error (.error (.atom "function_clause"))
+where
+  elements : Term → Except Exception (List Term)
+    | .nil => .ok []
+    | .cons head tail => (elements tail).map (head :: ·)
+    | _ => .error (.error (.atom "badarg"))
+
+/-- The exception `Enum.random/1` raises for an empty enumerable, `Enum.EmptyError`. -/
+@[expose] def emptyError : Term :=
+  .map [(.atom "__exception__", .atom "true"), (.atom "__struct__", .atom "Elixir.Enum.EmptyError"),
+    (.atom "message", .bitstring "empty error".toUTF8 0 (Term.Bitstring.valid_aligned _))]
+
+/-- Continue with any value of a list or range, as `Lynx.Client.choose/1` does:
+exploration follows every value (`Request.choose`), and an empty list raises
+`Enum.EmptyError`, as `Enum.random/1` does on the BEAM. -/
+@[expose] def choose (enumerable : Term) : Result :=
+  match domainOf enumerable with
+  | .ok [] => .error (.error emptyError)
+  | .ok domain => .request (.choose domain) .ok
+  | .error exception => .error exception
+
 /-- Which states a client publishes: none, in a law whose checks do not read
 them; only the last, as it exits, in a law whose checks read them only at the
 end of a run; or each state `init/2` and `step/1` return, in a law with an

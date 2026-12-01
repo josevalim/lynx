@@ -2,7 +2,7 @@ defmodule Lynx.ServersTest do
   use ExUnit.Case, async: true
   use Lynx.Case
 
-  alias Lynx.Support.{HoldingLocker, Lock, Locker}
+  alias Lynx.Support.{ChoosingLocker, HoldingLocker, Lock, Locker}
 
   test "server laws are not evaluated on the BEAM" do
     assert_raise RuntimeError, ~r"server law lockers_finish/0 cannot be evaluated", fn ->
@@ -22,10 +22,11 @@ defmodule Lynx.ServersTest do
 
   laws "lock" do
     # Tests: `expects:` reading `states` at the end of every run, servers and
-    # clients publishing without checks, the kernel (`lynx_kernel`), and
+    # clients publishing without checks, `Lynx.Client.choose/1` (the lock ends
+    # free whichever way each client chooses), the kernel (`lynx_kernel`), and
     # `lynx_counterexample` on a law that holds.
     server_law(lockers_finish,
-      config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {Locker, nil}}},
+      config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {ChoosingLocker, nil}}},
       bound: [moves: 1, instances: 2],
       expects: match?([{_, %{holder: nil, waiting: []}}], states.servers.lock),
       proof: ~LEAN"""
@@ -50,6 +51,21 @@ defmodule Lynx.ServersTest do
       refine ⟨8, ?_⟩
       exact Lynx.Servers.concurrent_of_check
         (Lynx.apply «only_the_holder_holds:server/0» [] 8) 1 2 1024 (by lynx_native)
+      """
+    )
+
+    # Tests: `Lynx.Client.choose/1` exploring every value: each locker chooses
+    # to skip first, so reaching a run where the second one took the lock
+    # needs its other choice.
+    server_law(lockers_may_lock,
+      config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {ChoosingLocker, nil}}},
+      bound: [moves: 1, instances: 2],
+      reaches: match?([_, {_, %{locks: 1}}], states.clients.lockers),
+      proof: ~LEAN"""
+      refine ⟨8, ?_⟩
+      exact Lynx.Servers.reachable_of_schedule
+        (Lynx.apply «lockers_may_lock:server/0» [] 8) 1 2 (fun _ _ => 0)
+        (by lynx_witness)
       """
     )
 

@@ -177,7 +177,8 @@
   "match/2": {"pure": true},
   "last/1": {"pure": true},
   "encode_unsigned/1": {"pure": true}},
- "Elixir.Lynx.Client": {"update/1": {"pure": false}},
+ "Elixir.Lynx.Client":
+ {"update/1": {"pure": false}, "choose/1": {"pure": false}},
  "Elixir.GenServer":
  {"stop/3": {"pure": false},
   "stop/2": {"pure": false},

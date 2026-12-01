@@ -131,4 +131,52 @@ theorem spawned_client_moves_then_exits :
         let down ← receiveAny
         pure (.tuple #[first, second, down]))) = true := by decide +kernel
 
+/-! ### Choosing values -/
+
+private def range (first last step : Int) : Term :=
+  .map [(.atom "__struct__", .atom "Elixir.Range"), (.atom "first", .integer first), (.atom "last", .integer last),
+    (.atom "step", .integer step)]
+
+/-- Accept the runs that return one of these values. -/
+private def oneOf (values : List Term) (outcome : Outcome Term) : Bool :=
+  match outcome with
+  | .ok value => values.any fun expected => Term.equalExact (Term.fuel expected value) expected value
+  | _ => false
+
+/-- A range's values are explored. -/
+theorem choose_range :
+    Concurrent.check (oneOf [.integer 1, .integer 2, .integer 3] ·.outcome) 8
+      (.start {} (Client.choose (range 1 3 1))) = true := by decide +kernel
+
+theorem choose_range_reaches_every_value :
+    Concurrent.check (oneOf [.integer 1, .integer 2] ·.outcome) 8
+      (.start {} (Client.choose (range 1 3 1))) = false := by decide +kernel
+
+/-- A range is found by its fields, in any order, as a struct updated by key is. -/
+theorem choose_range_fields_in_any_order :
+    Concurrent.check (oneOf [.integer 1, .integer 2] ·.outcome) 8
+      (.start {} (Client.choose (.map [(.atom "__struct__", .atom "Elixir.Range"), (.atom "step", .integer 1),
+        (.atom "last", .integer 2), (.atom "first", .integer 1)]))) = true := by decide +kernel
+
+/-- Lists, of any terms, are chosen from. -/
+theorem choose_list :
+    Concurrent.check (oneOf [.atom "a", .integer 1] ·.outcome) 8
+      (.start {} (Client.choose (.cons (.atom "a") (.cons (.integer 1) .nil)))) = true := by decide +kernel
+
+/-- Ranges of other steps, empty ranges, and other terms fail the guard. -/
+theorem choose_guard :
+    [range 3 1 (-1), range 1 5 2, range 1 0 1, .map [(.atom "a", .integer 1)], .integer 1].all
+      (fun term => Concurrent.check (only (.error (.error (.atom "function_clause"))) ·.outcome) 8
+        (.start {} (Client.choose term))) = true := by decide +kernel
+
+/-- An empty list raises `Enum.EmptyError`, as `Enum.random/1` does. -/
+theorem choose_empty_list :
+    Concurrent.check (only (.error (.error Client.emptyError)) ·.outcome) 8
+      (.start {} (Client.choose .nil)) = true := by decide +kernel
+
+/-- An improper list raises `badarg`, as `length/1` does in `Enum.random/1`. -/
+theorem choose_improper_list :
+    Concurrent.check (only (.error (.error (.atom "badarg"))) ·.outcome) 8
+      (.start {} (Client.choose (.cons (.integer 1) (.integer 2)))) = true := by decide +kernel
+
 end LynxTest.Client

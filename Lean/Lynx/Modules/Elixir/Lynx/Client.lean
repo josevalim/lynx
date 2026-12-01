@@ -14,4 +14,10 @@ namespace Elixir.Lynx.Client
     _root_.Lynx.Result :=
   _root_.Lynx.Servers.Client.update state
 
+/-- Continue with any value of a list or range, as `Lynx.Client.choose/1` does in a
+law over servers (`Lynx.Servers.Client.choose`): every value is explored. -/
+@[expose] def «choose/1» (_dispatcher : _root_.Lynx.Dispatcher) (enumerable : _root_.Lynx.Term) :
+    _root_.Lynx.Result :=
+  _root_.Lynx.Servers.Client.choose enumerable
+
 end Elixir.Lynx.Client
