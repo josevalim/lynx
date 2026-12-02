@@ -36,9 +36,7 @@ private theorem counter_keeps (invariants : List (Term → Prop)) (index : Nat)
     (found : invariants[index]? = some Counted) :
     GenServer.Keeps (.ofRecords (serversOk invariants)) [index + 1] counter Counted where
   allowed _ holds := serversOk_self found holds
-  timeouts := trivial
-  replies _ _ _ := trivial
-  acks _ _ _ := ⟨trivial, trivial⟩
+  replies _ _ _ _ _ := trivial
   checks _ found := by cases found
   call handleCall found request caller state holds received := by
     simp only [counter, Option.some.injEq] at found
@@ -90,9 +88,7 @@ private theorem sink_keeps (invariants : List (Term → Prop)) (index : Nat)
     (found : invariants[index]? = some Integers) :
     GenServer.Keeps (.ofRecords (serversOk invariants)) [index + 1] sink Integers where
   allowed _ holds := serversOk_self found holds
-  timeouts := trivial
-  replies _ _ _ := trivial
-  acks _ _ _ := ⟨trivial, trivial⟩
+  replies _ _ _ _ _ := trivial
   checks _ found := by cases found
   call handleCall found request caller state holds received := by
     simp only [sink, Option.some.injEq] at found
@@ -155,8 +151,8 @@ private theorem checkedCounter_keeps (invariants : List (Term → Prop)) (index 
     (found : invariants[index]? = some Counted) :
     GenServer.Keeps (.ofRecords (serversOk invariants)) [index + 1] checkedCounter Counted :=
   match counter_keeps invariants index found with
-  | ⟨allowed, timeouts, replies, acks, _, call, cast, info, continued, terminate⟩ =>
-    ⟨allowed, timeouts, replies, acks, fun check found state => by
+  | ⟨allowed, replies, _, call, cast, info, continued, terminate⟩ =>
+    ⟨allowed, replies, fun check found state => by
       simp only [checkedCounter, Option.some.injEq] at found
       subst found
       exact .ok, call, cast, info, continued, terminate⟩
@@ -245,9 +241,7 @@ private def lockAllowed : Allowed where
 
 private theorem lock_keeps : GenServer.Keeps lockAllowed [0 + 1] lock Locked where
   allowed _ holds := serversOk_self (index := 0) rfl holds
-  timeouts _ _ _ same := by simp at same
-  replies _ _ _ _ _ _ same := by simp at same
-  acks _ _ _ := ⟨fun _ _ _ same => by simp at same, fun _ _ _ same => by simp at same⟩
+  replies _ _ _ _ _ _ _ _ same := by simp at same
   checks _ found := by cases found
   call handleCall found request caller state holds received := by
     simp only [lock, Option.some.injEq] at found
@@ -271,7 +265,7 @@ private theorem lock_keeps : GenServer.Keeps lockAllowed [0 + 1] lock Locked whe
       obtain ⟨rfl, rfl⟩ := same
       obtain ⟨first, others⟩ := froms
       refine (GenServer.respond_yields (ok := lockAllowed) _ _ _
-        fun _ _ _ _ _ same => by simp at same).bind fun _ _ => ?_
+        fun _ _ _ _ _ _ _ same => by simp at same).bind fun _ _ => ?_
       exact .ok ⟨trivial, next, rest, rfl, fun same => absurd same (notNil first), .inr first, others⟩
     · exact .ok ⟨trivial, .atom "nil", .nil, rfl, fun _ => rfl, .inl rfl, trivial⟩
     · exact .ok ⟨⟨holder, waiting, rfl, empty, held, froms⟩, trivial⟩
@@ -319,6 +313,7 @@ theorem lock_waits_on_holders (dispatcher : Dispatcher) (moves instances : Nat)
         subst found
         exact ⟨Locked, lock_keeps, .ok ⟨.atom "nil", .nil, rfl, fun _ => rfl, .inl rfl, trivial⟩⟩
       | _ + 1 => simp at found)
+    (fun _ _ => ⟨fun _ _ _ same => by simp at same, fun _ _ _ same => by simp at same⟩)
     (fun role inside index above started publishing => by
       simp only [List.mem_singleton] at inside
       subst inside

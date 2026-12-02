@@ -211,9 +211,7 @@ theorem lock_keeps (d : Dispatcher) :
         «handle_call/3» := some fun request caller state => Elixir.Lock.«handle_call/3» d request caller state }
       Locked where
   allowed _ holds := serversOk_self (index := 0) rfl holds
-  timeouts _ _ _ same := by cases same
-  replies _ _ _ _ _ _ same := by simp at same
-  acks _ _ _ := ⟨fun _ _ _ same => by simp at same, fun _ _ _ same => by simp at same⟩
+  replies _ _ _ _ _ _ _ _ same := by simp at same
   checks _ found := by cases found
   call _ found request caller state holds received := by
     simp only [Option.some.injEq] at found
