@@ -165,8 +165,49 @@ length divisible by their unit; sized segments may consume an unaligned input. -
 @[expose] public def append (left right : Term) : Except Exception Term :=
   match left, right with
   | .bitstring a ab _, .bitstring b bb _ =>
-      .ok (ofBits (toBits a ab ++ toBits b bb))
+      if ab = 0 ∧ bb = 0 then
+        .ok (.bitstring (a ++ b) 0 (valid_aligned _))
+      else
+        .ok (ofBits (toBits a ab ++ toBits b bb))
   | _, _ => .error (.error (.atom "badarg"))
+
+private theorem toBits_append_aligned (left right : ByteArray) :
+    toBits (left ++ right) 0 = toBits left 0 ++ toBits right 0 := by
+  have aligned (bytes : ByteArray) : bitSize bytes 0 = bytes.size * 8 := by
+    simpa only [toBits, List.length_map, List.length_range] using toBits_length_aligned bytes
+  simp only [toBits, aligned, ByteArray.size_append, Nat.add_mul, List.range_add,
+    List.map_append, List.map_map]
+  congr 1
+  · apply List.map_congr_left
+    intro i member
+    have bound := List.mem_range.mp member
+    have index : i / 8 < left.size := by omega
+    have joined : i / 8 < (left ++ right).size := by rw [ByteArray.size_append]; omega
+    rw [getElem!_pos (left ++ right) (i / 8) joined, getElem!_pos left (i / 8) index,
+      ByteArray.getElem_append_left index]
+  · apply List.map_congr_left
+    intro i member
+    have bound := List.mem_range.mp member
+    have index : i / 8 < right.size := by omega
+    have joined : left.size + i / 8 < (left ++ right).size := by rw [ByteArray.size_append]; omega
+    simp only [Function.comp_apply, show (left.size * 8 + i) / 8 = left.size + i / 8 by omega,
+      show (left.size * 8 + i) % 8 = i % 8 by omega]
+    rw [getElem!_pos (left ++ right) (left.size + i / 8) joined, getElem!_pos right (i / 8) index,
+      ByteArray.getElem_append_right (by omega)]
+    simp
+
+/-- Packed append agrees with the transmission-order bit specification for every term. -/
+public theorem append_eq_bitwise (left right : Term) :
+    append left right =
+      match left, right with
+      | .bitstring a ab _, .bitstring b bb _ => .ok (ofBits (toBits a ab ++ toBits b bb))
+      | _, _ => .error (.error (.atom "badarg")) := by
+  cases left <;> cases right <;> try rfl
+  rename_i a ab av b bb bv
+  by_cases aligned : ab = 0 ∧ bb = 0
+  · obtain ⟨rfl, rfl⟩ := aligned
+    simp only [append, and_self, ↓reduceIte, ← toBits_append_aligned, ofBits_toBits_aligned]
+  · simp only [append, aligned, ↓reduceIte]
 
 /-- A well-sized integer field constructs exactly its low transmission bits. -/
 public theorem integerSegment_bits (value : Int) (width : Nat) :
@@ -180,6 +221,6 @@ public theorem binarySegment_bits (bits : List Bool) :
 
 public theorem append_bits (left right : List Bool) :
     append (ofBits left) (ofBits right) = .ok (ofBits (left ++ right)) := by
-  simp [append, ofBits, pack_toBits]
+  simp [append_eq_bitwise, ofBits, pack_toBits]
 
 end Lynx.Term.Bitstring

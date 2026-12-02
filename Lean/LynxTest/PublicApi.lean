@@ -41,6 +41,14 @@ private theorem alignedBitView (bytes : ByteArray) :
       .bitstring bytes 0 (Lynx.Term.Bitstring.valid_aligned bytes) :=
   Lynx.Term.Bitstring.ofBits_toBits_aligned bytes
 
+private theorem appendBitwise (left right : Lynx.Term) :
+    Lynx.Term.Bitstring.append left right =
+      match left, right with
+      | .bitstring a ab _, .bitstring b bb _ =>
+        .ok (Lynx.Term.Bitstring.ofBits (Lynx.Term.Bitstring.toBits a ab ++ Lynx.Term.Bitstring.toBits b bb))
+      | _, _ => .error (.error (.atom "badarg")) :=
+  Lynx.Term.Bitstring.append_eq_bitwise left right
+
 private theorem utf8ConstructionRoundTrip (value : Nat) (tail : List Bool)
     (bounded : value ≤ 0x10ffff) (scalar : value < 0xd800 ∨ 0xdfff < value) :
     ∃ encoded : List Bool,

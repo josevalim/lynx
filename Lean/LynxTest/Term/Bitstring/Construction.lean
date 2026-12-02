@@ -63,7 +63,12 @@ theorem concatenation_preserves_bits (left right : List Bool) :
   cases hr : Term.Bitstring.ofBits right <;> try { simp [Term.Bitstring.ofBits] at hr }
   simp only [hl] at l
   simp only [hr] at r
-  simp [Term.Bitstring.append, l, r]
+  simp [Term.Bitstring.append_eq_bitwise, l, r]
+
+theorem aligned_concatenation_reduces_to_bytes (left right : ByteArray) :
+    Term.Bitstring.append (.bitstring left 0 (Term.Bitstring.valid_aligned _))
+        (.bitstring right 0 (Term.Bitstring.valid_aligned _)) =
+      .ok (.bitstring (left ++ right) 0 (Term.Bitstring.valid_aligned _)) := rfl
 
 theorem integer_segment_preserves_bits (value : Int) (width unit : Nat) (little : Bool)
     (positive : 1 ≤ unit) (bounded : unit ≤ 256) :
