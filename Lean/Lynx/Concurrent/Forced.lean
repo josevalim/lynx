@@ -4985,6 +4985,11 @@ private theorem handle (present : state.Present processId) (other : PID) (waitin
     simp only [State.handle]
     repeat' split
     all_goals first
+      | with_reducible exact present
+      | with_reducible exact present.modify _ _
+      | with_reducible exact present.send _ _ _
+      | with_reducible exact (present.modify _ _).send _ _ _
+      | with_reducible exact (present.modify _ _).modify _ _
       | exact present
       | exact present.modify _ _
       | exact present.send _ _ _
