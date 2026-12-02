@@ -52,10 +52,10 @@ defmodule Base64ProofsTest do
             cases value <;> simp_all
           have encodeChecked : (List.range 64).all (fun n => returnsInteger
               (Erlang.erlang.«element/2» (.integer (n+1)) encodeTable) (symbol n)) = true := by
-            decide
+            decide +kernel
           have decodeChecked : (List.range 64).all (fun n => returnsInteger
               (Erlang.erlang.«element/2» (.integer (symbol n+1)) decodeTable) n) = true := by
-            decide
+            decide +kernel
           have encodeLookup (n : Nat) (bound : n<64) :
               Erlang.erlang.«element/2» (.integer (n+1)) encodeTable = .ok (.integer (symbol n)) :=
             returnsInteger_ok _ _ ((List.all_eq_true.mp encodeChecked) n (List.mem_range.mpr bound))
