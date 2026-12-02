@@ -194,34 +194,21 @@ defmodule Lynx.ServersTest do
         intro state
         cases state <;> simp [«counter_counts:invariant:counter/1», Erlang.erlang.«is_integer/1»,
           Lynx.Except.andAlso, Lynx.Term.true]
-      refine Lynx.Servers.invariably_root _ _ _ _ _ _ _ _ rfl
-        (fun _ invariant found => ⟨invariant, found, fun _ holds => holds⟩)
-        fun index server invariant found found' => ?_
-      match index with
-      | 0 =>
-        simp only [List.getElem?_cons_zero, Option.some.injEq] at found found'
-        subst found found'
-        refine ⟨⟨fun state holds => ?_, fun _ _ _ _ _ => trivial,
-          fun _ found => (by cases found), fun call found request caller state holds _ => ?_,
-          fun _ found => (by cases found), fun _ found => (by cases found), fun _ found => (by cases found),
-          fun _ found => (by cases found)⟩, ?_⟩
-        · intro index invariant found same
-          simp only [List.cons.injEq, and_true] at same
-          cases index with
-          | zero => simp only [List.getElem?_cons_zero, Option.some.injEq] at found; subst found; exact holds
-          | succ => simp at found
-        · simp only [Option.some.injEq] at found
-          subst found
-          obtain ⟨count, nonnegative, rfl⟩ := (counted state).mp holds
-          dsimp only
-          unfold Elixir.Lynx.ServersTest.Counter.«handle_call/3»
-          split
-          · simp only [Erlang.erlang.«+/2», Lynx.Result.ofExcept, bind, Except.bind, pure, Except.pure]
-            refine .ok ⟨trivial, ?_⟩
-            exact (counted _).mpr ⟨count + 1, by omega, rfl⟩
-          · exact .error fun _ found => by cases found
-        · exact .ok ((counted _).mpr ⟨0, by omega, rfl⟩)
-      | _ + 1 => simp at found
+      refine Lynx.Servers.invariably_of_allowed _ _ _ _ _ _ _ (.ofRecords (Lynx.Servers.serversOk _))
+        (fun _ _ => id) (.single (invariant := fun state => «counter_counts:invariant:counter/1» state = _)
+          { allowed := fun _ holds => Lynx.Servers.serversOk_self (index := 0) rfl holds
+            replies := fun _ _ _ _ _ => trivial
+            call := fun _ found request caller state holds _ => ?_ } (.ok ?_))
+        (fun _ _ => ⟨trivial, trivial⟩) .any
+      · cases found
+        obtain ⟨count, nonnegative, rfl⟩ := (counted state).mp holds
+        dsimp only
+        unfold Elixir.Lynx.ServersTest.Counter.«handle_call/3»
+        split
+        · simp only [Erlang.erlang.«+/2», Lynx.Result.ofExcept, bind, Except.bind, pure, Except.pure]
+          exact .ok ⟨trivial, (counted _).mpr ⟨count + 1, by omega, rfl⟩⟩
+        · exact .error fun _ found => by cases found
+      · exact (counted _).mpr ⟨0, by omega, rfl⟩
       """
   end
 end

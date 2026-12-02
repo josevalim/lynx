@@ -37,7 +37,6 @@ private theorem counter_keeps (invariants : List (Term → Prop)) (index : Nat)
     GenServer.Keeps (.ofRecords (serversOk invariants)) [index + 1] counter Counted where
   allowed _ holds := serversOk_self found holds
   replies _ _ _ _ _ := trivial
-  checks _ found := by cases found
   call handleCall found request caller state holds received := by
     simp only [counter, Option.some.injEq] at found
     subst found
@@ -48,10 +47,6 @@ private theorem counter_keeps (invariants : List (Term → Prop)) (index : Nat)
       cases same
       exact ⟨trivial, count + 1, by omega, rfl⟩
     · exact ⟨⟨count, nonnegative, rfl⟩, trivial⟩
-  cast _ found := by cases found
-  info _ found := by cases found
-  continued _ found := by cases found
-  terminate _ found := by cases found
 
 /-- However many clients run, whatever they do, and however many steps they
 take, the counter only records nonnegative counts. -/
@@ -89,7 +84,6 @@ private theorem sink_keeps (invariants : List (Term → Prop)) (index : Nat)
     GenServer.Keeps (.ofRecords (serversOk invariants)) [index + 1] sink Integers where
   allowed _ holds := serversOk_self found holds
   replies _ _ _ _ _ := trivial
-  checks _ found := by cases found
   call handleCall found request caller state holds received := by
     simp only [sink, Option.some.injEq] at found
     subst found
@@ -97,10 +91,6 @@ private theorem sink_keeps (invariants : List (Term → Prop)) (index : Nat)
     split
     · exact ⟨trivial, holds⟩
     · exact ⟨holds, trivial⟩
-  cast _ found := by cases found
-  info _ found := by cases found
-  continued _ found := by cases found
-  terminate _ found := by cases found
 
 private def deep : Dispatcher := Dispatcher.ofTable [] 4
 
@@ -242,7 +232,6 @@ private def lockAllowed : Allowed where
 private theorem lock_keeps : GenServer.Keeps lockAllowed [0 + 1] lock Locked where
   allowed _ holds := serversOk_self (index := 0) rfl holds
   replies _ _ _ _ _ _ _ _ same := by simp at same
-  checks _ found := by cases found
   call handleCall found request caller state holds received := by
     simp only [lock, Option.some.injEq] at found
     subst found
@@ -269,10 +258,6 @@ private theorem lock_keeps : GenServer.Keeps lockAllowed [0 + 1] lock Locked whe
       exact .ok ⟨trivial, next, rest, rfl, fun same => absurd same (notNil first), .inr first, others⟩
     · exact .ok ⟨trivial, .atom "nil", .nil, rfl, fun _ => rfl, .inl rfl, trivial⟩
     · exact .ok ⟨⟨holder, waiting, rfl, empty, held, froms⟩, trivial⟩
-  cast _ found := by cases found
-  info _ found := by cases found
-  continued _ found := by cases found
-  terminate _ found := by cases found
 
 
 private def lockServer : Server := ⟨.atom "lock", .atom "lock", lock, .nil⟩
@@ -306,34 +291,19 @@ theorem lock_waits_on_holders (dispatcher : Dispatcher) (moves instances : Nat)
       elapsed) events (.running state tasks finished exhausted)) :
     ∀ recorded, (state.process [1]).recorded = some recorded → Locked recorded := by
   have good := root_records dispatcher _ _ moves instances true none lockAllowed
-    (fun index server found => by
-      match index with
-      | 0 =>
-        simp only [List.getElem?_cons_zero, Option.some.injEq] at found
-        subst found
-        exact ⟨Locked, lock_keeps, .ok ⟨.atom "nil", .nil, rfl, fun _ => rfl, .inl rfl, trivial⟩⟩
-      | _ + 1 => simp at found)
+    (.single lock_keeps (.ok ⟨.atom "nil", .nil, rfl, fun _ => rfl, .inl rfl, trivial⟩))
     (fun _ _ => ⟨fun _ _ _ same => by simp at same, fun _ _ _ same => by simp at same⟩)
-    (fun role inside index above started publishing => by
+    (ClientsPublish.of_code fun role inside _ => by
       simp only [List.mem_singleton] at inside
       subst inside
-      refine Client.run_publishes _ _ _ _ _ (fun recorded index' invariant found same => ?_)
-        (fun _ found => ?_) (fun _ found servers => ?_)
-      · have bound : index' < 1 := (List.getElem?_eq_some_iff.mp found).1
-        simp only [List.cons.injEq, and_true] at same
-        simp at above
-        omega
-      · simp only [locker, Option.some.injEq] at found
-        subst found
-        exact .ok
-      · simp only [locker, Option.some.injEq] at found
-        subst found
-        dsimp only
-        split
-        · refine Result.Publishes.bind' ?_ fun _ => Result.Publishes.bind' ?_ fun _ => .ok
-          · exact GenServer.call_publishes _ _ _ _ _ fun _ _ => call_called
-          · exact GenServer.call_publishes _ _ _ _ _ fun _ _ => call_called
-        · exact .ok) run
+      refine ⟨fun _ found _ => by cases found; exact .ok, fun _ found servers => ?_⟩
+      cases found
+      dsimp only
+      split
+      · refine Result.Publishes.bind' ?_ fun _ => Result.Publishes.bind' ?_ fun _ => .ok
+        · exact GenServer.call_publishes _ _ _ _ _ fun _ _ => call_called
+        · exact GenServer.call_publishes _ _ _ _ _ fun _ _ => call_called
+      · exact .ok) run
   intro recorded found
   exact good.recorded found 0 Locked rfl rfl
 
@@ -372,8 +342,6 @@ private theorem adder_unasked {caller : Term} (asked : GenServer.Asked adderAllo
 private theorem adder_keeps : GenServer.Keeps adderAllowed [0 + 1] adder Counted where
   allowed _ holds := serversOk_self (index := 0) rfl holds
   replies _ _ _ _ asked := absurd asked adder_unasked
-  checks _ found := by cases found
-  call _ found := by cases found
   cast handleCast found request state holds received := by
     simp only [adder, Option.some.injEq] at found
     subst found
@@ -383,9 +351,6 @@ private theorem adder_keeps : GenServer.Keeps adderAllowed [0 + 1] adder Counted
     · subst same
       exact .ok ⟨count + added, by omega, rfl⟩
     all_goals simp at same
-  info _ found := by cases found
-  continued _ found := by cases found
-  terminate _ found := by cases found
 
 private def adderServer : Server := ⟨.atom "adder", .atom "adder", adder, .integer 0⟩
 
@@ -409,33 +374,18 @@ theorem adder_records_counts (dispatcher : Dispatcher) (moves instances : Nat)
       instances true) elapsed) events (.running state tasks finished exhausted)) :
     ∀ recorded, (state.process [1]).recorded = some recorded → Counted recorded := by
   have good := root_records dispatcher _ _ moves instances true none adderAllowed
-    (fun index server found => by
-      match index with
-      | 0 =>
-        simp only [List.getElem?_cons_zero, Option.some.injEq] at found
-        subst found
-        exact ⟨Counted, adder_keeps, .ok ⟨0, by omega, rfl⟩⟩
-      | _ + 1 => simp at found)
+    (.single adder_keeps (.ok ⟨0, by omega, rfl⟩))
     (fun _ _ => ⟨fun same => by simp at same, fun same => by simp at same⟩)
-    (fun role inside index above started publishing => by
+    (ClientsPublish.of_code fun role inside _ => by
       simp only [List.mem_singleton] at inside
       subst inside
-      refine Client.run_publishes _ _ _ _ _ (fun recorded index' invariant found same => ?_)
-        (fun _ found => ?_) (fun _ found servers => ?_)
-      · have bound : index' < 1 := (List.getElem?_eq_some_iff.mp found).1
-        simp only [List.cons.injEq, and_true] at same
-        simp at above
-        omega
-      · simp only [incrementer, Option.some.injEq] at found
-        subst found
-        exact .ok
-      · simp only [incrementer, Option.some.injEq] at found
-        subst found
-        dsimp only
-        split
-        · exact Result.Publishes.bind' (GenServer.cast_publishes _ _ _ fun _ _ _ => .inl ⟨1, by omega, rfl⟩)
-            fun _ => .ok
-        · exact .ok) run
+      refine ⟨fun _ found _ => by cases found; exact .ok, fun _ found servers => ?_⟩
+      cases found
+      dsimp only
+      split
+      · exact Result.Publishes.bind' (GenServer.cast_publishes _ _ _ fun _ _ _ => .inl ⟨1, by omega, rfl⟩)
+          fun _ => .ok
+      · exact .ok) run
   intro recorded found
   exact good.recorded found 0 Counted rfl rfl
 

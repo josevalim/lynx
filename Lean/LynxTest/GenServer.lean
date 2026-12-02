@@ -463,6 +463,36 @@ theorem call_replies_later :
       let _ ← shutdown started
       pure reply)) = true := by decide +kernel
 
+/-- `GenServer.reply/2` and `gen_server:reply/2` reply later through the
+call's alias. -/
+theorem reply_replies_later :
+    [Elixir.GenServer.«reply/2», Erlang.gen_server.«reply/2»].all (fun reply =>
+      Concurrent.check (only (.ok (ok (.atom "late"))) ·.outcome) 64 (.start {} (do
+        let started ← serve { answering with
+          «handle_call/3» := some fun _ caller _ => do
+            let _ ← «send/2» deep (.pid [1]) (.atom "reply")
+            pure (noreply caller)
+          «handle_info/2» := some fun _ caller => do
+            let _ ← reply deep caller (.atom "late")
+            pure (noreply caller) }
+        let reply ← call started (.atom "later") (.atom "infinity")
+        let _ ← shutdown started
+        pure reply))) = true := by decide +kernel
+
+/-- Replying to a caller that is not `{To, Tag}` raises `function_clause`,
+and errors sending to `To` are ignored, as `gen:reply/2` does. -/
+theorem reply_checks_callers :
+    Concurrent.check (only (.ok (GenServer.list [.atom "function_clause", .atom "ok",
+        pair (.atom "tag") (.atom "hi")])) ·.outcome) 64 (.start {} (do
+      let attempt (caller : Term) : Result :=
+        Result.tryWith (Erlang.gen_server.«reply/2» deep caller (.atom "hi")) pure
+          fun exception => pure exception.reason
+      let bad ← attempt (.atom "nobody")
+      let ignored ← attempt (pair (.atom "notapid") (.atom "tag"))
+      let _ ← attempt (pair (.pid []) (.atom "tag"))
+      let received ← receiveAny
+      pure (GenServer.list [bad, ignored, received]))) = true := by decide +kernel
+
 /-- `{stop, Reason, Reply, State}` replies after `terminate/2` ran. -/
 theorem call_stop_replies_after_terminate :
     Concurrent.check (only (.ok (pair (ok (.atom "reply"))

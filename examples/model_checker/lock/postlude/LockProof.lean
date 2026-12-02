@@ -41,18 +41,6 @@ def lockAllowed : Allowed where
   exits _ _ _ _ _ _ same := by simp at same
   downs _ _ _ _ _ _ _ same := by simp at same
 
-/-- `maps:update/3` of a key the map holds adds its new binding. -/
-private theorem update_found {key value : Term} {entries : List (Term × Term)} {found : Term}
-    (lookup : Term.getMapKeys [key] (.map entries) = [found]) :
-    Erlang.maps.«update/3» key value (.map entries) = .ok (.map ((key, value) :: entries)) := by
-  simp only [Term.getMapKeys, Erlang.maps.«update/3»] at lookup ⊢
-  split
-  · rfl
-  · rename_i none
-    simp only [Option.isSome_iff_ne_none, ne_eq, Decidable.not_not] at none
-    simp only [List.mapM_cons, none] at lookup
-    simp at lookup
-
 /-! The lock's keys, looked up after `maps:update/3` added bindings. -/
 
 private theorem holder_holder (value : Term) (entries : List (Term × Term)) :
@@ -74,20 +62,6 @@ private theorem Froms.append {caller : Term} (from' : IsFrom caller) : ∀ {wait
     obtain ⟨appended, same, froms⟩ := Froms.append from' (waiting := rest) tail
     exact ⟨.cons _ appended, by simp only [Erlang.erlang.«++/2», same]; rfl, head, froms⟩
 
-/-- `GenServer.reply/2` sends `{Tag, Reply}` and throws nothing. -/
-private theorem reply_yields {ok : Allowed} {self : PID} {throwing : Term → Prop} (d : Dispatcher)
-    (caller reply : Term)
-    (replies : ∀ target tag, ok.receives target (.tuple #[tag, reply])) :
-    Result.Yields ok self (fun _ => True) throwing (Elixir.GenServer.«reply/2» d caller reply) := by
-  unfold Elixir.GenServer.«reply/2» Erlang.gen.«reply/2»
-  split
-  · exact (GenServer.send_yields _ _ _ fun _ => replies _ _).bind fun _ _ => .ok trivial
-  · exact (GenServer.send_yields _ _ _ fun _ => replies _ _).bind fun _ _ => .ok trivial
-  · exact (Result.Yields.tryWith (returns := fun _ => True) (throwing := fun _ => True)
-      ((GenServer.send_yields _ _ _ fun _ => replies _ _).bind fun _ _ => .ok trivial)
-      (fun _ _ => .ok trivial) fun _ _ => .ok trivial)
-  · exact .error fun _ found => by cases found
-
 /-- The lock's `handle_call/3` keeps it `Locked`, given that the call names
 a `{Pid, Tag}` caller, and sends only replies. -/
 theorem handleCall_locked (d : Dispatcher) (request caller state : Term) (holds : Locked state)
@@ -107,14 +81,14 @@ theorem handleCall_locked (d : Dispatcher) (request caller state : Term) (holds 
     · rename_i same
       simp only [List.cons.injEq, and_true] at same
       subst same
-      simp only [Erlang.erlang.«is_map/1», update_found holderOf, Result.ofExcept_ok, Result.guard_eq,
+      simp only [Erlang.erlang.«is_map/1», Erlang.maps.update_of_getMapKeys holderOf, Result.ofExcept_ok, Result.guard_eq,
         Result.tryWith_ok, Term.true, Result.ok_bind, pure]
       exact .ok ⟨trivial, _, caller, waiting, rfl, holder_holder .., (waiting_holder ..).trans waitingOf,
         fun same => absurd same (notNil from'), .inr from', froms⟩
     · rename_i unlocked
       have held : IsFrom holder := held.resolve_left fun same => unlocked (by rw [same])
       obtain ⟨appended, append, appendedFroms⟩ := froms.append from'
-      simp only [waitingOf, append, Erlang.erlang.«is_map/1», update_found waitingOf, Result.ofExcept_ok, Result.guard_eq,
+      simp only [waitingOf, append, Erlang.erlang.«is_map/1», Erlang.maps.update_of_getMapKeys waitingOf, Result.ofExcept_ok, Result.guard_eq,
         Result.tryWith_ok, Term.true, Result.ok_bind, pure]
       exact .ok ⟨⟨_, holder, appended, rfl, (holder_waiting ..).trans holderOf, waiting_waiting ..,
         fun same => absurd same (notNil held), .inr held, appendedFroms⟩, trivial⟩
@@ -127,7 +101,7 @@ theorem handleCall_locked (d : Dispatcher) (request caller state : Term) (holds 
         · rename_i same
           simp only [List.cons.injEq, and_true] at same
           subst same
-          simp only [Erlang.erlang.«is_map/1», update_found holderOf, Result.ofExcept_ok, Result.guard_eq,
+          simp only [Erlang.erlang.«is_map/1», Erlang.maps.update_of_getMapKeys holderOf, Result.ofExcept_ok, Result.guard_eq,
             Result.tryWith_ok, Term.true, Result.ok_bind, pure]
           exact .ok ⟨trivial, _, .atom "nil", .nil, rfl, holder_holder .., (waiting_holder ..).trans waitingOf,
             fun _ => rfl, .inl rfl, trivial⟩
@@ -137,8 +111,8 @@ theorem handleCall_locked (d : Dispatcher) (request caller state : Term) (holds 
             subst same
             rename_i next rest _
             obtain ⟨first, others⟩ := froms
-            refine (reply_yields _ _ _ fun _ _ _ _ _ same => by simp at same).bind fun _ _ => ?_
-            simp only [Erlang.erlang.«is_map/1», update_found holderOf, update_found ((waiting_holder ..).trans waitingOf),
+            refine (GenServer.respond_yields _ _ _ fun _ _ _ _ _ _ _ same => by simp at same).bind fun _ _ => ?_
+            simp only [Erlang.erlang.«is_map/1», Erlang.maps.update_of_getMapKeys holderOf, Erlang.maps.update_of_getMapKeys ((waiting_holder ..).trans waitingOf),
               Result.ofExcept_ok, Result.guard_eq, Result.tryWith_ok, Term.true, Result.ok_bind, pure]
             exact .ok ⟨trivial, _, next, rest, rfl, (holder_waiting ..).trans (holder_holder ..),
               waiting_waiting .., fun same => absurd same (notNil first), .inr first, others⟩
@@ -212,15 +186,9 @@ theorem lock_keeps (d : Dispatcher) :
       Locked where
   allowed _ holds := serversOk_self (index := 0) rfl holds
   replies _ _ _ _ _ _ _ _ same := by simp at same
-  checks _ found := by cases found
   call _ found request caller state holds received := by
-    simp only [Option.some.injEq] at found
-    subst found
+    cases found
     exact handleCall_locked _ _ _ _ holds received
-  cast _ found := by cases found
-  info _ found := by cases found
-  continued _ found := by cases found
-  terminate _ found := by cases found
 
 /-- The lock's `init/1` starts it `Locked`. -/
 theorem lock_init : GenServer.InitReturn Locked (lockAllowed.receives [1])

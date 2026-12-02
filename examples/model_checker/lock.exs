@@ -186,36 +186,14 @@ defmodule LockProofsTest do
       proof: ~LEAN"""
       intro depth moves instances
       refine Lynx.Servers.invariably_of_allowed _ _ _ _ _ _ _ lockAllowed
-        (fun pid state holds index invariant found same => ?_) (fun index server found => ?_)
+        (fun _ _ => Lynx.Servers.serversOk_mono (by exact ⟨fun _ => locked_holds _, trivial⟩))
+        (.single (lock_keeps _) (.ok lock_init))
         (fun _ _ => ⟨fun _ _ _ same => by simp at same, fun _ _ _ same => by simp at same⟩)
-        (fun role inside index above started publishing => ?_)
-      · match index with
-        | 0 =>
-          simp only [List.getElem?_cons_zero, Option.some.injEq] at found
-          subst found
-          exact locked_holds _ (holds 0 Locked rfl same)
-        | _ + 1 => simp at found
-      · match index with
-        | 0 =>
-          simp only [List.getElem?_cons_zero, Option.some.injEq] at found
-          subst found
-          exact ⟨Locked, lock_keeps _, .ok lock_init⟩
-        | _ + 1 => simp at found
-      · simp only [List.mem_singleton] at inside
-        subst inside
-        refine Lynx.Servers.Client.run_publishes _ _ _ _ _ (fun recorded index' invariant found same => ?_)
-          (fun _ found => ?_) (fun _ found state => ?_)
-        · have bound : index' < 1 := (List.getElem?_eq_some_iff.mp found).1
-          simp only [List.cons.injEq, and_true] at same
-          simp at above
-          omega
-        · simp only [Option.some.injEq] at found
-          subst found
-          dsimp only
-          cases Elixir.Locker.«init/2» _ _ <;> first | exact .ok | exact .error
-        · simp only [Option.some.injEq] at found
-          subst found
-          exact locker_publishes _ _
+        (.of_code fun role inside _ => ?_)
+      simp only [List.mem_singleton] at inside
+      subst inside
+      exact ⟨fun _ found _ => by cases found; exact .ofExcept _,
+        fun _ found _ => by cases found; exact locker_publishes _ _⟩
       """
   end
 end

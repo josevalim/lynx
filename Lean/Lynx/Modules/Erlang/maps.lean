@@ -219,6 +219,19 @@ theorem get_after_put (m k v : Term)
   cases found : entries.find? (fun entry => decide (Term.compareExact (Term.fuel k entry.1) k entry.1 = .eq)) <;>
     simp_all [«update/3», «put/3»]
 
+/-- Updating a key that a map pattern matched, as translated code matches
+`%{key: value}`, adds its new binding. -/
+theorem update_of_getMapKeys {key value found : Term} {entries : List (Term × Term)}
+    (matched : Term.getMapKeys [key] (.map entries) = [found]) :
+    «update/3» key value (.map entries) = .ok (.map ((key, value) :: entries)) := by
+  simp only [Term.getMapKeys, «update/3»] at matched ⊢
+  split
+  · rfl
+  · rename_i none
+    simp only [Option.isSome_iff_ne_none, ne_eq, Decidable.not_not] at none
+    simp only [List.mapM_cons, none] at matched
+    simp at matched
+
 /-- A missing key raises badkey. -/
 @[simp] theorem update_missing (entries : List (Term × Term)) (k v : Term)
     (missing : «get/2» k (.map entries) = .error (.error (.tuple #[.atom "badkey", k]))) :
