@@ -45,6 +45,6 @@ defmodule Lynx.Integration.CaseTest do
       refute Map.has_key?(test.tags, :laws)
     end
 
-    assert is_binary(Lynx.Bytecode.fetch!(__MODULE__))
+    assert is_binary(Lynx.Recorder.fetch!(__MODULE__))
   end
 end
