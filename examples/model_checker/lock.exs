@@ -6,7 +6,10 @@
 # each, the lock ends free whichever way each locker chooses, and a locker
 # that publishes that it holds the lock is its holder. Two more laws find a
 # run where the second locker takes the lock, and a run that finishes for
-# each number of times the lockers may lock.
+# each number of times the lockers may lock. The last law holds for any
+# number of lockers, each taking any number of moves: rather than exploring
+# runs, its proof shows that every callback keeps the lock's invariant, and
+# that the lockers only call the lock.
 #
 # The translation reads the debug information of the server and client
 # modules, so they are compiled to disk first: modules defined in a script
@@ -39,6 +42,8 @@ defmodule LockProofsTest do
   defp holders_hold?(holder, [_ | lockers]), do: holders_hold?(holder, lockers)
 
   laws "lock" do
+    postlude "lock/postlude"
+
     # The lock ends free whichever way each locker chooses, for any argument
     # the lockers receive but never read: the kernel leaves it unknown.
     server_law lockers_finish(argument),
@@ -94,6 +99,50 @@ defmodule LockProofsTest do
           using requires
       rcases this with rfl | rfl <;>
         exact ⟨8, Lynx.Servers.reachable_of_schedule _ 1 2 (fun _ _ => 0) (by lynx_witness)⟩
+      """
+
+    # Nobody waits for the lock unless someone holds it, however many lockers
+    # run, however many moves each takes, and however many times each may
+    # lock on a move. The lock keeps a stronger invariant, `Locked`
+    # (lock/postlude/LockProof.lean): its holder and those waiting are
+    # callers, `{Pid, Tag}`, which holds because every call names its caller,
+    # as the lockers' code shows.
+    server_law queues_only_while_held(most),
+      config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {Locker, most}}},
+      bound: :infinity,
+      invariants: [lock: state.holder != nil or state.waiting == []],
+      proof: ~LEAN"""
+      intro depth moves instances
+      refine Lynx.Servers.invariably_of_allowed _ _ _ _ _ _ _ lockAllowed
+        (fun pid state holds index invariant found same => ?_) (fun index server found => ?_)
+        (fun role inside index above started publishing => ?_)
+      · match index with
+        | 0 =>
+          simp only [List.getElem?_cons_zero, Option.some.injEq] at found
+          subst found
+          exact locked_holds _ (holds 0 Locked rfl same)
+        | _ + 1 => simp at found
+      · match index with
+        | 0 =>
+          simp only [List.getElem?_cons_zero, Option.some.injEq] at found
+          subst found
+          exact ⟨Locked, lock_keeps _, .ok lock_init⟩
+        | _ + 1 => simp at found
+      · simp only [List.mem_singleton] at inside
+        subst inside
+        refine Lynx.Servers.Client.run_publishes _ _ _ _ _ (fun recorded index' invariant found same => ?_)
+          (fun _ found => ?_) (fun _ found state => ?_)
+        · have bound : index' < 1 := (List.getElem?_eq_some_iff.mp found).1
+          simp only [List.cons.injEq, and_true] at same
+          simp at above
+          omega
+        · simp only [Option.some.injEq] at found
+          subst found
+          dsimp only
+          cases Elixir.Locker.«init/2» _ _ <;> first | exact .ok | exact .error
+        · simp only [Option.some.injEq] at found
+          subst found
+          exact locker_publishes _ _
       """
   end
 end
