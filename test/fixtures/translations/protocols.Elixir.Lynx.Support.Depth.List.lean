@@ -27,7 +27,8 @@ def «Lynx.Support.Depth.impl_for!/1» (_0 : Lynx.Term) : Except Lynx.Exception 
       Except.error
         (Lynx.Exception.error
           (Lynx.Term.map
-            [(Lynx.Term.atom "description", Lynx.Term.bitstring ⟨#[]⟩ 0 (by decide)),
+            [(Lynx.Term.atom "description",
+                Lynx.Term.bitstring ⟨#[]⟩ 0 (Lynx.Term.Bitstring.valid_aligned _)),
               (Lynx.Term.atom "value", _0),
               (Lynx.Term.atom "protocol", Lynx.Term.atom "Elixir.Lynx.Support.Depth"),
               (Lynx.Term.atom "__exception__", Lynx.Term.atom "true"),

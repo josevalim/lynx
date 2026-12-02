@@ -190,7 +190,7 @@ def «names/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
           (Except.ok
             (Lynx.Term.isMember _0
               [Lynx.Term.atom "ok", Lynx.Term.atom "error",
-                Lynx.Term.bitstring ⟨#[120]⟩ 0 (by decide)]))
+                Lynx.Term.bitstring ⟨#[120]⟩ 0 (Lynx.Term.Bitstring.valid_aligned _)]))
           (fun _ => pure (Lynx.Term.atom "yes")) lynxMatchNext)
     (fun (_ : Unit) =>
       match _0 with

@@ -1,7 +1,7 @@
 -module(literal).
 -export([integers/0, floats/0, bitstrings/0, atoms/0, empty_list/0, tuples/0, computed_tuples/1, maps/0, computed_maps/2,
          table/0, table_lookup/1, pooled_list/0, pooled_map/0, pooled_binary/0,
-         pooled_nested/0]).
+         pooled_nested/0, long_binaries/0]).
 
 -define(TABLE, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
                 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31}).
@@ -31,3 +31,10 @@ pooled_binary() ->
       24, 25, 26, 27, 28, 29, 30, 31, 32>>.
 %% Only the outermost literal is pooled; its elements stay inline.
 pooled_nested() -> {nested, ?TABLE}.
+%% Long binaries elaborate without deciding their validity in the elaborator.
+long_binaries() ->
+    {<<"Range.new/2 and first..last default to a step of -1 when last < first. Use "
+       "Range.new(first, last, -1) or first..last//-1, or pass 1 if that was your intention">>,
+     <<"Range.new/2 and first..last default to a step of -1 when last < first. Use "
+       "Range.new(first, last, -1) or first..last//-1, or pass 1 if that was your intention",
+       1:1>>}.

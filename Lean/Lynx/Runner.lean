@@ -918,8 +918,14 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
     if pattern then
       if lastBits == 0 then pure (Unhygienic.run `($ctor ⟨⟨[$bytes,*]⟩⟩ 0 _))
       else pure (Unhygienic.run `($ctor ⟨⟨[$bytes,*]⟩⟩ ⟨$last, _⟩ _))
+    -- Deciding validity in the elaborator walks the whole array and exceeds its
+    -- recursion depth on long literals: whole bytes are valid by a lemma, and
+    -- the kernel decides the others.
+    else if lastBits == 0 then
+      let valid := mkIdent ``Lynx.Term.Bitstring.valid_aligned
+      pure (Unhygienic.run `($ctor ⟨#[$bytes,*]⟩ 0 ($valid _)))
     else
-      pure (Unhygienic.run `($ctor ⟨#[$bytes,*]⟩ $last (by decide)))
+      pure (Unhygienic.run `($ctor ⟨#[$bytes,*]⟩ $last (by decide +kernel)))
   | "bitstring_constructor" => do
     fields j ["kind", "segments", "span"]
     if pattern then throw "bitstring construction is not a pattern"
@@ -973,7 +979,8 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
           let build := mkIdent ``Lynx.Term.Bitstring.integerSegment
           pure (Unhygienic.run `($build $value $size $unit $little))
       pure (withSpan si.info body)
-    let empty := Unhygienic.run `(Lynx.Term.bitstring ⟨#[]⟩ 0 (by decide))
+    let empty := Unhygienic.run
+      `(Lynx.Term.bitstring ⟨#[]⟩ 0 ($(mkIdent ``Lynx.Term.Bitstring.valid_aligned) _))
     let ok := mkIdent ``Except.ok
     let append := mkIdent ``Lynx.Term.Bitstring.append
     let bind := mkIdent ``Except.bind

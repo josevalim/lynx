@@ -168,9 +168,7 @@ defmodule NimblePoolProofsTest do
   defp distinct?([]), do: true
   defp distinct?([id | ids]), do: not :lists.member(id, ids) and distinct?(ids)
 
-  # Range.new/2 holds a string too long to elaborate within Lean's default
-  # recursion depth.
-  laws "NimblePool", options: [maxRecDepth: 4096] do
+  laws "NimblePool" do
     # The pool calls its worker's callbacks by name, and checks which ones
     # it exports.
     dynamic &Resource.init_worker/1
