@@ -644,12 +644,27 @@ open Lynx Lynx.Concurrent
 
 variable {ok : Allowed} {self : PID}
 
+private theorem publishChanged_publishes {published : Term} {next : Result}
+    (records : ∀ state, ok self state) (rest : Result.Publishes ok self none next) :
+    Result.Publishes ok self none (publishChanged published next) := by
+  have fresh : ∀ env : Environment, Result.Publishes ok self none
+      (.set { env with recorded := some published } (.request (.publish published none) fun _ => next)) :=
+    fun _ => .set (fun _ _ => records _)
+      (.request (fun _ _ => records _) (fun _ _ sent => by cases sent) fun _ => rest)
+  refine .get fun env _ _ => ?_
+  dsimp only
+  split
+  · split
+    · exact rest
+    · exact fresh env
+  · exact fresh env
+
 private theorem publish_publishes {publishing : Publishing} {state : Term} {next : Result}
     (records : ∀ state, ok self state) (rest : Result.Publishes ok self none next) :
     Result.Publishes ok self none (publish publishing state next) := by
   unfold publish
   split
-  · exact .request (fun _ _ => records _) (fun _ _ sent => by cases sent) fun _ => rest
+  · exact publishChanged_publishes records rest
   · exact rest
 
 private theorem exit_publishes (state reason : Term) (records : ∀ state, ok self state) :

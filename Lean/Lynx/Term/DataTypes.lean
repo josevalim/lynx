@@ -177,7 +177,8 @@ structure Environment where
   pdict : List (Term × Term) := []
   /-- The state a process of a law keeps for the law's checks to read at the
   end of a run, out of reach of Erlang code. A process publishes it as it
-  returns or raises. -/
+  returns or raises. A client of a law also keeps there the state it published
+  last, so that it publishes only states that change it. -/
   recorded : Option Term := none
 deriving Repr, Inhabited
 

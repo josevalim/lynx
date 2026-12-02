@@ -63,7 +63,8 @@ defmodule Lynx.Client do
   It is meant for `c:step/1`. Servers evaluate `:always` properties only when
   they publish, so a state that a later update replaces before any server
   callback is never seen. A law publishes the update even when its property
-  does not read the states. Outside a law, it returns the state.
+  does not read the states, unless the client published that state last.
+  Only clients may call it. Outside a law, it returns the state.
   """
   @spec update(state) :: state when state: term()
   def update(state), do: state

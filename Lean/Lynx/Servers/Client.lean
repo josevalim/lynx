@@ -31,12 +31,27 @@ client still running, so that no state a client publishes is taken for one it
 ended with (`done`). -/
 @[expose] def running (state : Term) : Term := .tuple #[.atom "lynx_running", state]
 
-/-- Publish the client's state in the middle of a step (`running`), and return
-it, as `Lynx.Client.update/1` does. A client module is translated once for
-every law that runs it, so it publishes even in laws whose properties do not
-read the states, which adds a step. -/
+/-- Publish a state, then continue, unless it is exactly the state the client
+published last. A client keeps what it published last as its recorded state
+(`Environment.recorded`), which it replaces with the state it ends with
+(`exit`), and which is published as it ends anyway. Publishing the same state
+again would change nothing other processes see, yet add a step that
+interleaves with theirs, while reading and replacing the environment are steps
+every run takes alone. -/
+@[expose] def publishChanged (published : Term) (next : Result) : Result :=
+  .get fun env =>
+    let fresh := .set { env with recorded := some published }
+      (.request (.publish published none) fun _ => next)
+    match env.recorded with
+    | some last => if Term.equalExact (Term.fuel last published) last published then next else fresh
+    | none => fresh
+
+/-- Publish the client's state in the middle of a step (`running`), unless it
+published it last, and return it, as `Lynx.Client.update/1` does. A client
+module is translated once for every law that runs it, so it publishes even in
+laws whose properties do not read the states, which adds a step. -/
 @[expose] def update (state : Term) : Result :=
-  .request (.publish (running state) none) fun _ => .ok state
+  publishChanged (running state) (.ok state)
 
 /-- The values `Lynx.Client.choose/1` chooses from: a list's elements, or the
 integers of a range of step 1 that is not empty. Other terms fail its guard,
@@ -103,10 +118,11 @@ inductive Publishing where
   | none
   | each
 
-/-- Publish a state when the client publishes each one, then continue. -/
+/-- Publish a state when the client publishes each one, unless it published it
+last, then continue. -/
 @[expose] def publish (publishing : Publishing) (state : Term) (next : Result) : Result :=
   match publishing with
-  | .each => .request (.publish (running state) none) fun _ => next
+  | .each => publishChanged (running state) next
   | _ => next
 
 /-- What a client records as it ends without failing: its state, marked as
@@ -121,7 +137,7 @@ processes linked to it or monitoring it see. Recording is a step of the client
 alone, and a process publishes the state it recorded as it ends
 (`Concurrent.Task.returned`), so it takes no step that interleaves with
 others. A client that raises, returns something else from a step, or exits in
-the middle of one, records nothing, so its run does not settle. -/
+the middle of one, records no `done` state, so its run does not settle. -/
 @[expose] def exit (state reason : Term) : Result :=
   .request (.record (done state)) fun _ => .error (.exit reason)
 
