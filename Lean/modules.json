@@ -45,6 +45,7 @@
  "gen_server":
  {"stop/3": {"pure": false},
   "stop/1": {"pure": false},
+  "reply/2": {"pure": false},
   "cast/2": {"pure": false},
   "call/3": {"pure": false},
   "call/2": {"pure": false}},
@@ -185,6 +186,7 @@
  {"stop/3": {"pure": false},
   "stop/2": {"pure": false},
   "stop/1": {"pure": false},
+  "reply/2": {"pure": false},
   "cast/2": {"pure": false},
   "call/3": {"pure": false},
   "call/2": {"pure": false}}}

@@ -4,7 +4,7 @@ public import Lynx.Servers.GenServer
 
 public section
 
-/-! Calls, casts, and stops of generic servers, as Elixir's `GenServer` implements
+/-! Calls, casts, replies, and stops of generic servers, as Elixir's `GenServer` implements
 them on top of OTP's `gen`. Starting servers is modeled by
 `Lynx.Servers.GenServer.start`, which the translator calls for
 `GenServer.start_link/2`. -/
@@ -48,6 +48,11 @@ returning `ok`. Registered names and distribution are not modeled, so casts to
 names do not return. -/
 @[expose] def «cast/2» (dispatcher : Dispatcher) (server request : Term) : Result :=
   GenServer.cast dispatcher server request
+
+/-- Reply to a caller, as `GenServer.reply/2` does through `gen:reply/2`
+(`Lynx.Servers.GenServer.respond`), returning `ok`. -/
+@[expose] def «reply/2» (dispatcher : Dispatcher) (client reply : Term) : Result :=
+  GenServer.respond dispatcher client reply
 
 /-- Stop a server and wait for it to end, as `GenServer.stop/3` does,
 returning `ok`: a server stopping itself exits with `calling_self`, and exits

@@ -244,6 +244,13 @@ namespace Lynx.Concurrent
 
 attribute [local instance high] Kernel.pidBEq
 
+/-- Pure code publishes nothing. -/
+theorem _root_.Lynx.Result.Publishes.ofExcept {ok : Allowed} {self : PID} {count : Option Nat} {β : Type}
+    (reply : Except Exception β) : Result.Publishes ok self count (Result.ofExcept reply) := by
+  cases reply
+  · exact .error
+  · exact .ok
+
 /-- `Result.Publishes.bind`, through the monad's `bind`. -/
 theorem _root_.Lynx.Result.Publishes.bind' {ok : Allowed} {self : PID} {β γ : Type}
     {code : Result β} {next : β → Result γ} (first : Result.Publishes ok self none code)

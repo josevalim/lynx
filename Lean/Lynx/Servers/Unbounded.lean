@@ -60,31 +60,38 @@ every callback returns, or throws, a state that keeps it, from a state that
 does, given that `ok` allows the server to receive the message it handles.
 The server itself replies `{Tag, Reply}` to the callers it was asked by, which
 `ok` must allow any process to receive; its starter receives its answer as it
-starts (`Acks`). -/
+starts (`Acks`). The callbacks a server does not define, nor a law invariant
+it does not have, need no proof: their fields default to dismissing them. -/
 structure Keeps (ok : Allowed) (self : PID) (callbacks : Callbacks) (invariant : Term → Prop) :
     Prop where
   allowed : ∀ state, invariant state → ok self state
   /-- The server replies `{Tag, Reply}` to the callers `{To, Tag}` it was asked by. -/
   replies : ∀ to tag reply target, Asked ok self (.tuple #[to, tag]) → ok.receives target (.tuple #[tag, reply])
-  checks : ∀ check, callbacks.invariant = some check → ∀ state, Result.Publishes ok self none (check state)
+  checks : ∀ check, callbacks.invariant = some check → ∀ state, Result.Publishes ok self none (check state) := by
+    intro _ found; cases found
   call : ∀ handleCall, callbacks.«handle_call/3» = some handleCall → ∀ request caller state, invariant state →
     ok.receives self (.tuple #[.atom "$gen_call", caller, request]) →
     Result.Yields ok self (CallReturn invariant (ok.receives self)) (CallReturn invariant (ok.receives self))
-      (handleCall request caller state)
+      (handleCall request caller state) := by
+    intro _ found; cases found
   cast : ∀ handleCast, callbacks.«handle_cast/2» = some handleCast → ∀ request state, invariant state →
     ok.receives self (.tuple #[.atom "$gen_cast", request]) →
     Result.Yields ok self (InfoReturn invariant (ok.receives self)) (InfoReturn invariant (ok.receives self))
-      (handleCast request state)
+      (handleCast request state) := by
+    intro _ found; cases found
   info : ∀ handleInfo, callbacks.«handle_info/2» = some handleInfo → ∀ message state, invariant state →
     ok.receives self message →
     Result.Yields ok self (InfoReturn invariant (ok.receives self)) (InfoReturn invariant (ok.receives self))
-      (handleInfo message state)
+      (handleInfo message state) := by
+    intro _ found; cases found
   continued : ∀ handleContinue, callbacks.«handle_continue/2» = some handleContinue → ∀ continuation state,
     invariant state →
     Result.Yields ok self (InfoReturn invariant (ok.receives self)) (InfoReturn invariant (ok.receives self))
-      (handleContinue continuation state)
+      (handleContinue continuation state) := by
+    intro _ found; cases found
   terminate : ∀ terminate, callbacks.«terminate/2» = some terminate → ∀ reason state,
-    Result.Publishes ok self none (terminate reason state)
+    Result.Publishes ok self none (terminate reason state) := by
+    intro _ found; cases found
 
 /-- `send/2` publishes nothing, sends only a message `ok` allows any process
 to receive, and throws nothing. -/
@@ -754,6 +761,83 @@ whatever it publishes as it runs. -/
   ∀ role ∈ roles, ∀ index, servers < index → ∀ started publishing,
     Result.Publishes ok [index] none (Client.run role.callbacks started role.argument moves publishing)
 
+/-- The callbacks of a law's only server keep an invariant, which `init/1`
+establishes. -/
+theorem ServersKeep.single {server : Server} {invariant : Term → Prop}
+    (keeps : GenServer.Keeps ok [1] server.callbacks invariant)
+    (init : Result.Yields ok [1] (GenServer.InitReturn invariant (ok.receives [1]))
+      (GenServer.InitReturn invariant (ok.receives [1])) (GenServer.callback server.callbacks.«init/1» (· server.argument))) :
+    ServersKeep ok [server] := fun index _ found => by
+  match index with
+  | 0 =>
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at found
+    subst found
+    exact ⟨invariant, keeps, init⟩
+  | _ + 1 => simp at found
+
+/-- Invariants, server by server, each implying the other list's. -/
+@[expose] def Stronger : List (Term → Prop) → List (Term → Prop) → Prop
+  | [], [] => True
+  | stronger :: strong, invariant :: invariants =>
+    (∀ state, stronger state → invariant state) ∧ Stronger strong invariants
+  | _, _ => False
+
+private theorem Stronger.found : ∀ {strong invariants : List (Term → Prop)}, Stronger strong invariants →
+    ∀ {index : Nat} {invariant : Term → Prop}, invariants[index]? = some invariant →
+      ∃ stronger, strong[index]? = some stronger ∧ ∀ state, stronger state → invariant state
+  | [], [], _, _, _, found => by simp at found
+  | _ :: _, _ :: _, implies, 0, _, found => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at found ⊢
+    subst found
+    exact ⟨_, rfl, implies.1⟩
+  | _ :: _, _ :: _, implies, _ + 1, _, found => by
+    simpa using Stronger.found implies.2 (by simpa using found)
+  | [], _ :: _, implies, _, _, _ => absurd implies id
+  | _ :: _, [], implies, _, _, _ => absurd implies id
+
+/-- What `serversOk` allows of stronger invariants, server by server
+(`Stronger`), it allows of the invariants they imply. -/
+theorem serversOk_mono {strong invariants : List (Term → Prop)} (implies : Stronger strong invariants)
+    {pid : PID} {state : Term} (holds : serversOk strong pid state) : serversOk invariants pid state := by
+  intro index invariant found same
+  obtain ⟨stronger, found', implied⟩ := implies.found found
+  exact implied state (holds index stronger found' same)
+
+/-- The clients of a law publish only what `ok` allows, when `ok` allows
+servers to record only what their invariants hold of, and lets any other
+process record anything (`serversOk`), and every role's `init/2` and
+`step/1` publish only what `ok` allows, whatever process runs them. -/
+theorem ClientsPublish.of_code {invariants : List (Term → Prop)} {servers : Nat} {roles : List Role}
+    {moves : Nat}
+    (code : ∀ role ∈ roles, ∀ self,
+      (∀ found, role.callbacks.«init/2» = some found → ∀ started,
+        Result.Publishes ok self none (found started role.argument)) ∧
+      (∀ found, role.callbacks.«step/1» = some found → ∀ state, Result.Publishes ok self none (found state)))
+    (records : ok.records = serversOk invariants := by rfl) (length : invariants.length ≤ servers := by simp) :
+    ClientsPublish ok servers roles moves := by
+  intro role inside index above started publishing
+  refine Client.run_publishes _ _ _ _ _ (fun state => ?_)
+    (fun found same => (code role inside [index]).1 found same started) (code role inside [index]).2
+  show ok.records [index] state
+  rw [records]
+  intro index' invariant found same
+  have bound : index' < invariants.length := (List.getElem?_eq_some_iff.mp found).1
+  simp only [List.cons.injEq, and_true] at same
+  omega
+
+/-- The clients of a law publish only what `.ofRecords (serversOk invariants)`
+allows, whatever their code: it lets servers record only what their
+invariants hold of, any other process record anything, and any process
+receive anything. -/
+theorem ClientsPublish.any {invariants : List (Term → Prop)} {servers : Nat} {roles : List Role} {moves : Nat}
+    (length : invariants.length ≤ servers := by simp) :
+    ClientsPublish (.ofRecords (serversOk invariants)) servers roles moves := by
+  intro _ _ index above _ _
+  refine Result.Publishes.of_any (fun suffix state index' invariant found same => ?_) (fun _ _ => trivial) _ _
+  have bound : index' < invariants.length := (List.getElem?_eq_some_iff.mp found).1
+  simp only [List.nil_append, List.cons_append, List.cons.injEq] at same
+  omega
+
 private theorem root_publishes (dispatcher : Dispatcher) (servers : List Server) (roles : List Role)
     (moves instances : Nat) (publishes : Bool) (property : Option (Term → Result)) (ok : Allowed)
     (keeps : ServersKeep ok servers) (acks : GenServer.Acks ok []) (clients : ClientsPublish ok servers.length roles moves) :
@@ -870,9 +954,6 @@ theorem invariably_root (dispatcher : Dispatcher) (servers : List Server) (roles
     exact implied state (holds index stronger found' same)
   · have bound : index < strong.length := by rw [length]; exact (List.getElem?_eq_some_iff.mp found).1
     exact ⟨_, keeps index server _ found (List.getElem?_eq_getElem bound)⟩
-  · refine Result.Publishes.of_any (fun suffix state index' invariant found same => ?_) (fun _ _ => trivial) _ _
-    have bound : index' < strong.length := (List.getElem?_eq_some_iff.mp found).1
-    simp only [List.nil_append, List.cons_append, List.cons.injEq] at same
-    omega
+  · exact ClientsPublish.any (by rw [length]; exact Nat.le_refl _) _ ‹_› index above _ _
 
 end Lynx.Servers

@@ -330,7 +330,13 @@ defmodule Lynx.Case do
       clients' code must send only allowed messages
       (`Lynx.Servers.GenServer.Keeps`, `Lynx.Servers.ClientsPublish`), and
       the root must be allowed to receive the servers' answers as they start
-      (`Lynx.Servers.GenServer.Acks`).
+      (`Lynx.Servers.GenServer.Acks`). `Keeps` needs no proof for callbacks
+      the server does not define, `Lynx.Servers.ServersKeep.single` covers a
+      law's only server, `Lynx.Servers.ClientsPublish.of_code` reduces the
+      clients to their callbacks, or `Lynx.Servers.ClientsPublish.any` to
+      nothing when every process may receive anything, and
+      `Lynx.Servers.serversOk_mono` derives the law's invariants from stronger
+      ones. examples/model_checker/lock.exs proves such a law.
 
     * `:requires`, `:expects`, `:reaches`, `:proof`, and `:trust` — as in
       `law/2`. `:expects` and `:reaches` are evaluated at the end of a run,
