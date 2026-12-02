@@ -9,6 +9,7 @@ defmodule Lynx.Translation do
             external_calls: %{},
             builtin_modules: %{},
             exports?: false,
+            cut: %{},
             stack: []
 
   # Runtime functions that are not pure use the process environment, except
@@ -463,9 +464,12 @@ defmodule Lynx.Translation do
         # Pooled literals are defined where the law's file uses them.
         translation = %{translation | stack: stack, funs: funs}
 
-        # The run of the servers is in the runtime module of erlang.
+        # The run of the servers is in the runtime module of erlang, which is
+        # imported even when erlang has no file.
         translation =
           update_in(translation.external_calls[name], &MapSet.put(&1 || MapSet.new(), :erlang))
+
+        translation = put_in(translation.builtin_modules[:erlang], true)
 
         encoded = %{
           "servers" => servers,
@@ -628,6 +632,9 @@ defmodule Lynx.Translation do
         set -> MapSet.put(set, :erlang)
       end)
 
+    # The runtime module of erlang is imported even when erlang has no file.
+    translation = put_in(translation.builtin_modules[:erlang], true)
+
     {{:concurrent, false}, translation.funs, translation}
   end
 
@@ -640,18 +647,26 @@ defmodule Lynx.Translation do
          funs
        ) do
     translation = %{translation | funs: funs}
+    bif = lean_bif(module, function, arity)
+
+    # Cut off functions are defined in a file of their own for each module,
+    # which imports nothing, so calling one imports only that file.
+    dependency =
+      if bif == :error and cut?(translation, module, function, arity),
+        do: {:cutoffs, module},
+        else: module
 
     translation =
       if module == caller do
         translation
       else
         update_in(translation.external_calls[caller], fn
-          nil -> MapSet.new([module])
-          set -> MapSet.put(set, module)
+          nil -> MapSet.new([dependency])
+          set -> MapSet.put(set, dependency)
         end)
       end
 
-    case lean_bif(module, function, arity) do
+    case bif do
       {:ok, purity} ->
         translation = put_in(translation.builtin_modules[module], true)
 
@@ -701,10 +716,45 @@ defmodule Lynx.Translation do
 
     {target, translation} = fetch_module!(translation, module, location)
 
-    if exported?(target, function, arity) do
-      translate_defined(translation, module, function, arity, location)
+    cond do
+      not exported?(target, function, arity) ->
+        {:undefined, translation.funs, translation}
+
+      cut?(translation, module, function, arity) ->
+        translation = define_cutoff(translation, module, function, arity)
+        {{:pure, false}, translation.funs, translation}
+
+      true ->
+        translate_defined(translation, module, function, arity, location)
+    end
+  end
+
+  # A cut off function is defined without translating its module, which may
+  # be the caller's own caller: it does not return, whatever its arguments.
+  # Its module may be being translated, which then replaces its translations,
+  # so the definition is kept apart until the program is assembled.
+  defp define_cutoff(translation, module, function, arity) do
+    if Map.has_key?(translation.cut, {module, function, arity}) do
+      translation
     else
-      {:undefined, translation.funs, translation}
+      definition = %{
+        "kind" => "def",
+        "name" => Atom.to_string(function),
+        "params" =>
+          for(index <- 0..(arity - 1)//1, do: %{"kind" => "var", "name" => index, "span" => []}),
+        "body" => %{"kind" => "cutoff", "span" => []},
+        "span" => []
+      }
+
+      entry = %{
+        translation: definition,
+        local_calls: [],
+        size_calls: [],
+        purity: :pure,
+        dispatches: false
+      }
+
+      put_in(translation.cut[{module, function, arity}], entry)
     end
   end
 
@@ -787,9 +837,10 @@ defmodule Lynx.Translation do
     module in translation.cutoffs or {module, function, arity} in translation.cutoffs
   end
 
-  # Preloaded modules have no BEAM, so the functions cut off from them are defined to
-  # raise. Their bodies are then cut off like those of any other function. A preloaded
-  # module cut off as a whole has all of its exports cut off, except those built into Lean.
+  # Preloaded modules have no BEAM to translate, so programs reach only the
+  # functions cut off from them, which are defined apart from their modules.
+  # Their data exports just those: every export, except those built into Lean,
+  # when the module is cut off as a whole.
   defp cutoff_module(translation, module) do
     functions =
       if module in translation.cutoffs do
@@ -800,15 +851,10 @@ defmodule Lynx.Translation do
         translation.cutoffs
       end
 
-    definitions =
-      for {^module, function, arity} <- Enum.sort(functions) do
-        params = for index <- 1..arity//1, do: :cerl.c_var(:"_#{index}")
-        body = :cerl.c_call(:cerl.c_atom(:erlang), :cerl.c_atom(:error), [:cerl.c_atom(:cutoff)])
-        {:cerl.c_fname(function, arity), :cerl.c_fun(params, body)}
-      end
+    exports =
+      for {^module, function, arity} <- Enum.sort(functions), do: :cerl.c_fname(function, arity)
 
-    exports = for {name, _} <- definitions, do: name
-    core = :cerl.c_module(:cerl.c_atom(module), exports, definitions)
+    core = :cerl.c_module(:cerl.c_atom(module), exports, [])
     module_data("preloaded", core) |> Map.put(:preloaded, true)
   end
 
@@ -941,9 +987,16 @@ defmodule Lynx.Translation do
           termination_suffixes: suffixes,
           funs: funs,
           external_calls: external_calls,
-          builtin_modules: builtin_modules
+          builtin_modules: builtin_modules,
+          cut: cut
         } = translation
       ) do
+    # Cut off functions other modules called join their modules' translations.
+    modules =
+      Enum.reduce(cut, modules, fn {{module, function, arity}, entry}, modules ->
+        update_in(modules[module].translations, &Map.put_new(&1, {function, arity}, entry))
+      end)
+
     # Targets of `recur: true` suffixes share them with their recursive group.
     {modules, recursive} =
       Enum.reduce(suffixes, {modules, %{}}, fn {{module, function, arity}, suffix},
@@ -956,16 +1009,19 @@ defmodule Lynx.Translation do
 
         path = [module, :translations, {function, arity}, :translation]
 
-        if get_in(modules, path ++ ["kind"]) != "def" do
-          line =
-            case suffix.span do
-              {line, _} -> line
-              line -> line
-            end
-
+        # A cut off function does not return, so it has nothing to terminate.
+        if cut?(translation, module, function, arity) do
           raise CompileError,
             file: suffix.file,
-            line: line,
+            line: suffix_line(suffix),
+            description:
+              "cannot attach termination suffix to #{Exception.format_mfa(module, function, arity)}: function is cut off"
+        end
+
+        if get_in(modules, path ++ ["kind"]) != "def" do
+          raise CompileError,
+            file: suffix.file,
+            line: suffix_line(suffix),
             description:
               "cannot attach termination suffix to #{Exception.format_mfa(module, function, arity)}: function is not translated"
         end
@@ -992,40 +1048,64 @@ defmodule Lynx.Translation do
       end)
 
     dispatcher_purity = dispatcher_purity(modules, funs)
+    {cutoffs, files_modules} = split_cutoffs(modules)
     graph = :digraph.new()
 
     try do
-      for {name, _} <- modules, do: :digraph.add_vertex(graph, [name])
+      for {name, _} <- files_modules, do: :digraph.add_vertex(graph, [name])
 
       for {name, dependencies} <- external_calls,
           dependency <- dependencies,
-          Map.has_key?(modules, dependency) do
+          Map.has_key?(files_modules, dependency) do
         :digraph.add_edge(graph, [dependency], [name])
       end
 
       names = topsort(graph)
 
-      files =
-        Enum.map(names, fn [name] ->
-          module = Map.fetch!(modules, name)
-          imports = Map.get(external_calls, name, MapSet.new())
-          imports = if builtin_modules[name], do: MapSet.put(imports, name), else: imports
-
-          file = %{
-            "module" => :lynx_core_to_leanj.module_name(name),
-            "file" => module.file,
-            "imports" =>
-              imports
-              |> Enum.sort()
-              |> Enum.map(&:lynx_core_to_leanj.module_name/1),
-            "contents" => assemble_module(module.translations, Map.get(recursive, name, []))
+      # The cut off functions of each module, which import nothing, come first.
+      cutoffs_files =
+        for {name, defined} <- Enum.sort(cutoffs) do
+          %{
+            "module" => cutoffs_module(name),
+            "file" => modules[name].file,
+            "imports" => [],
+            "contents" => defined
           }
+        end
 
-          dispatches? =
-            Enum.any?(module.translations, fn {_, definition} -> definition.dispatches end)
+      files =
+        cutoffs_files ++
+          Enum.map(names, fn [name] ->
+            module = Map.fetch!(files_modules, name)
 
-          with_dispatcher_purity(file, dispatches?, dispatcher_purity)
-        end)
+            # Modules holding only cut off functions have no file, so calls that
+            # name them, such as to callbacks they do not define, import nothing.
+            # A module calling its own cut off functions imports them too.
+            own =
+              if Enum.any?(translation.modules[name].translations, &cutoff?/1),
+                do: [{:cutoffs, name}],
+                else: []
+
+            imports =
+              for dependency <- Enum.concat(Map.get(external_calls, name, MapSet.new()), own),
+                  importable?(dependency, files_modules, cutoffs, modules, builtin_modules),
+                  into: MapSet.new(),
+                  do: dependency
+
+            imports = if builtin_modules[name], do: MapSet.put(imports, name), else: imports
+
+            file = %{
+              "module" => :lynx_core_to_leanj.module_name(name),
+              "file" => module.file,
+              "imports" => imports |> Enum.map(&import_name/1) |> Enum.sort(),
+              "contents" => assemble_module(module.translations, Map.get(recursive, name, []))
+            }
+
+            dispatches? =
+              Enum.any?(module.translations, fn {_, definition} -> definition.dispatches end)
+
+            with_dispatcher_purity(file, dispatches?, dispatcher_purity)
+          end)
 
       # Programs asking which functions a module exports need the table to list
       # them, even when they make no function values.
@@ -1056,6 +1136,7 @@ defmodule Lynx.Translation do
       # unqualified names as before.
       laws =
         Enum.flat_map(names, fn [name] ->
+          # Law helpers may be cut off, so they are found among every translation.
           case Map.fetch!(modules, name) do
             %{laws: []} ->
               []
@@ -1068,7 +1149,9 @@ defmodule Lynx.Translation do
               file = %{
                 "module" => module_name <> ".laws",
                 "file" => module.file,
-                "imports" => [module_name | Enum.map(program, & &1["module"])],
+                "imports" =>
+                  if(Map.has_key?(cutoffs, name), do: [cutoffs_module(name)], else: []) ++
+                    [module_name | Enum.map(program, & &1["module"])],
                 "contents" => contents
               }
 
@@ -1131,6 +1214,59 @@ defmodule Lynx.Translation do
     do: Map.put(file, "dispatcher_purity", Atom.to_string(purity))
 
   defp join_purity(left, right), do: :lynx_core_to_leanj.join_purity(left, right)
+
+  defp suffix_line(%Lynx.Lean{span: {line, _}}), do: line
+  defp suffix_line(%Lynx.Lean{span: line}), do: line
+
+  # Cut off functions do not return, whatever their arguments, so they call
+  # nothing and need no imports. Each module's are defined, by their qualified
+  # names, in a file of their own, which only their callers import, so calling
+  # one never makes two modules import each other. Modules left without
+  # functions or laws have no file.
+  defp split_cutoffs(modules) do
+    Enum.reduce(modules, {%{}, %{}}, fn {name, module}, {cutoffs, kept} ->
+      {cut, rest} = Map.split_with(module.translations, &cutoff?/1)
+
+      cutoffs =
+        if cut == %{} do
+          cutoffs
+        else
+          defined =
+            for key <- Enum.sort(Map.keys(cut)) do
+              [key]
+              |> emit_group(cut)
+              |> Map.put("module", :lynx_core_to_leanj.module_name(name))
+            end
+
+          Map.put(cutoffs, name, defined)
+        end
+
+      if rest == %{} and cut != %{} and module.laws == [] do
+        {cutoffs, kept}
+      else
+        {cutoffs, Map.put(kept, name, %{module | translations: rest})}
+      end
+    end)
+  end
+
+  defp cutoff?({_, entry}),
+    do: match?(%{"kind" => "def", "body" => %{"kind" => "cutoff"}}, entry.translation)
+
+  # Elixir aliases cannot start with an underscore, so no module's name differs
+  # from its cut off functions' module only by case, which some file systems ignore.
+  defp cutoffs_module(name), do: :lynx_core_to_leanj.module_name(name) <> "._cutoffs"
+
+  # Files import modules that have a file, or that only the runtime defines.
+  defp importable?({:cutoffs, name}, _files_modules, cutoffs, _modules, _builtin),
+    do: Map.has_key?(cutoffs, name)
+
+  defp importable?(name, files_modules, _cutoffs, modules, builtin_modules) do
+    Map.has_key?(files_modules, name) or Map.has_key?(builtin_modules, name) or
+      not Map.has_key?(modules, name)
+  end
+
+  defp import_name({:cutoffs, name}), do: cutoffs_module(name)
+  defp import_name(name), do: :lynx_core_to_leanj.module_name(name)
 
   defp assemble_module(functions, recursive) do
     graph = :digraph.new()

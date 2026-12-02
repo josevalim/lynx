@@ -1288,6 +1288,15 @@ computation_apply(#c_apply{anno = Anno, op = #c_var{name = Name}, args = Args} =
         true when Args =:= [] ->
             {node(~"jump", Anno, #{~"label" => function_name(Name)}), State0};
         true -> unsupported(Core);
+        false when is_map_key(Name, State0#state.defs),
+                   element(1, map_get(Name, State0#state.defs)) =:= cutoff ->
+            %% Cut off functions are defined in a file of their own, by their
+            %% qualified names, and do not return.
+            {TranslatedArgs, State1} = lists:mapfoldl(fun value/2, State0, Args),
+            State2 = translate_def(Name, State1),
+            {FunctionName, _} = Name,
+            {remote_call_node(module_name(State2#state.module), atom_to_binary(FunctionName, utf8),
+                              TranslatedArgs, {pure, false}, Anno), State2};
         false ->
             {TranslatedArgs, State1} = lists:mapfoldl(fun value/2, State0, Args),
             State2 = translate_def(Name, State1),
