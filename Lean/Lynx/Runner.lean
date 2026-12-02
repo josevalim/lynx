@@ -108,8 +108,15 @@ Original source files are not read.
 Definitions may carry a termination_suffix object with Lean source, file, indentation,
 and span. It is parsed as the declaration's termination clause before elaboration;
 suffix diagnostics retain the supplied origin, even when it differs from the module file.
+A termination_suffix of `{"depth": true}` instead runs a definition that receives the
+dispatcher one level down, as receives do, so its recursive calls terminate. The runner
+also elaborates definitions that receive the dispatcher and have no termination_suffix
+this way when Lean cannot show that they terminate, reports them as information, and
+records their indices as `bounded` in the cache's `result.json`, to render them.
 Function values carry the module, name, and arity the compiler gave their function.
-Function tables carry entry metadata: module, name, body, captures, args, purity, and span.
+Function tables carry entry metadata: module, name, body, captures, args, purity, and span,
+and `exported` when the program lists its module's exports. Exports the program does not
+translate have only module, name, arity, and `exported`, and do not return when called.
 The decoder builds typed callables, which receive the dispatcher unless they are pure.
 Each entry also generates checked application equations through
 `Lynx.Dispatcher.ofTable`. Pure entries preserve the call depth; other entries run
@@ -1375,7 +1382,7 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
     let error := mkIdent ``Lynx.Result.error
     let exhausted := mkIdent ``Lynx.Exception.exhausted
     pure (Unhygienic.run `(match $outer:term with
-      | $dispatcherMk _ _ _ ($someId $dispatcherId:ident) => $computation
+      | $dispatcherMk _ _ _ ($someId $dispatcherId:ident) _ => $computation
       | _ => $error $exhausted))
   | "match" => do
     fields j ["kind", "expressions", "cases", "span"]
@@ -1593,7 +1600,8 @@ the adapter's first parameter; `dispatcher` instead substitutes a given one into
 the body, for stating its application equations. -/
 private def tableEntry (map : FileMap) (info : Span) (entry : Json)
     (dispatcher : TSyntax `term := ⟨dispatcherId.raw⟩) : DecodeM TableEntry := do
-  fields entry ["module", "name", "body", "captures", "args", "purity", "dispatches", "span"]
+  fields entry ["module", "name", "body", "captures", "args", "purity", "dispatches", "span",
+    "exported"]
   let entryInfo ← span map entry info
   let captureIds ← (← arr entry "captures").mapM (param map entryInfo)
   let argumentIds ← (← arr entry "args").mapM (param map entryInfo)
@@ -1623,7 +1631,10 @@ private def tableEntry (map : FileMap) (info : Span) (entry : Json)
 by arity, then name, then module. -/
 private def tableEntries (j : Json) : DecodeM (Array Json) := do
   let keyed ← (← arr j "entries").mapM fun entry => do
-    return ((← arr entry "args").size, ← str entry "name", ← str entry "module", entry)
+    let arity ← match field entry "arity" with
+      | .ok arity => arity.getNat?
+      | .error _ => pure (← arr entry "args").size
+    return (arity, ← str entry "name", ← str entry "module", entry)
   let sorted := keyed.qsort fun (arity, name, module, _) (arity', name', module', _) =>
     ((compare arity arity').then ((compare name name').then (compare module module'))).isLT
   return sorted.map (·.2.2.2)
@@ -1638,16 +1649,30 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
     let name ← identifier (← str j "name")
     unless name.getId.getPrefix == .anonymous do throw "table name must be unqualified"
     let funDef := mkIdent ``Lynx.Term.FunDef.mk
-    let entries ← (← tableEntries j).mapM fun entry => do
-      let entry ← tableEntry map info entry
-      let ctor := mkIdent (match entry.level with
-        | "pure" => ``Lynx.Term.FunEntry.pure
-        | "apply" => ``Lynx.Term.FunEntry.apply
-        | _ => ``Lynx.Term.FunEntry.effectful)
-      let module := Syntax.mkStrLit entry.module
-      let name := Syntax.mkStrLit entry.name
-      let arity := Syntax.mkNumLit (toString entry.arguments.size)
-      pure (Unhygienic.run `($funDef $module $name $arity ($ctor $(entry.adapter))))
+    let entries ← (← tableEntries j).mapM fun json => do
+      let exported := (← (field json "exported").toOption.mapM (·.getBool?)) == some true
+      let flag := mkIdent (if exported then ``Bool.true else ``Bool.false)
+      let define (module name arity entry : TSyntax `term) : TSyntax `term :=
+        Unhygienic.run `($funDef $module $name $arity $entry $flag)
+      -- Exports the program does not translate have no body, and do not return.
+      if (field json "body").isOk then
+        let entry ← tableEntry map info json
+        let ctor := mkIdent (match entry.level with
+          | "pure" => ``Lynx.Term.FunEntry.pure
+          | "apply" => ``Lynx.Term.FunEntry.apply
+          | _ => ``Lynx.Term.FunEntry.effectful)
+        let module := Syntax.mkStrLit entry.module
+        let name := Syntax.mkStrLit entry.name
+        let arity := Syntax.mkNumLit (toString entry.arguments.size)
+        pure (define module name arity (Unhygienic.run `($ctor $(entry.adapter))))
+      else
+        fields json ["module", "name", "arity", "exported"]
+        let module := Syntax.mkStrLit (← str json "module")
+        let name := Syntax.mkStrLit (← str json "name")
+        let arity := Syntax.mkNumLit (toString (← (← field json "arity").getNat?))
+        let pureCtor := mkIdent ``Lynx.Term.FunEntry.pure
+        let cutoff := mkIdent ``Lynx.Except.cutoff
+        pure (define module name arity (Unhygienic.run `($pureCtor fun _ _ => $cutoff)))
     let body := Unhygienic.run `([$entries,*])
     let tableType := mkIdent ``Lynx.Term.FunTable
     pure (Unhygienic.run `(def $name : $tableType := $body))
@@ -1829,6 +1854,22 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
     let binders := if level == "pure" then binders
       else #[Unhygienic.run `(bracketedBinder| ($dispatcherId : $dispatcherType))] ++ binders
     let body ← withPurity level <| term map info false (← field j "body")
+    -- A function bounded by the depth runs one level down, as receives do, so its
+    -- recursive calls receive a smaller dispatcher.
+    let depth := match field j "termination_suffix" with
+      | .ok annotation => match field annotation "depth" with
+        | .ok (.bool true) => true
+        | _ => false
+      | .error _ => false
+    let body ← if !depth then pure body else do
+      if level == "pure" then throw "only functions that receive a dispatcher can be bounded by the depth"
+      let dispatcherMk := mkIdent ``Lynx.Dispatcher.mk
+      let someId := mkIdent ``Option.some
+      let error := mkIdent (if returnsExcept level then ``Except.error else ``Lynx.Result.error)
+      let exhausted := mkIdent ``Lynx.Exception.exhausted
+      pure (Unhygienic.run `(match $dispatcherId:ident with
+        | $dispatcherMk _ _ _ ($someId $dispatcherId:ident) _ => $body
+        | _ => $error $exhausted))
     let declaration := Unhygienic.run `(def $name $binders:bracketedBinder* : $resultType := $body)
     -- A simple definition has a declValSimple containing :=, body, suffix, and where.
     let attach (suffix : Syntax) : TSyntax `command :=
@@ -1836,8 +1877,8 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
       let value := definition[3].setArg 2 suffix
       ⟨declaration.raw.setArg 1 (definition.setArg 3 value)⟩
     match field j "termination_suffix", field j "measure" with
-    | .ok annotation, _ =>
-      pure (attach (← leanSuffix map info name.getId annotation))
+    | .ok _, _ => if depth then pure declaration else
+      pure (attach (← leanSuffix map info name.getId (← field j "termination_suffix")))
     | .error _, .ok coordinates =>
       -- Lexicographic coordinates are constants or a parameter's size plus an offset.
       let coordinates ← (← coordinates.getArr?).mapM fun coordinate => do
@@ -1996,6 +2037,8 @@ private def declarationCommands (map : FileMap) (j : Json) : DecodeM (Array (TSy
   result := result.push (withSpan info.info (Unhygienic.run `(private theorem $sorted :
     $sortedTable $table = true := by decide +kernel)))
   for index in [:entries.size] do
+    -- Exports the program does not translate have no equations.
+    unless (field entries[index]! "body").isOk do continue
     let level ← level entries[index]! "purity" "dispatches"
     -- Entries that dispatch further run with the dispatcher one level down.
     let outer : TSyntax `term := if level == "pure" then ⟨depth.raw⟩
@@ -2048,6 +2091,30 @@ private def declarationCommands (map : FileMap) (j : Json) : DecodeM (Array (TSy
     | _ =>
       result := result.push (lemma "call" effectfulCall body ``Lynx.Dispatcher.call_effectful)
   return result
+
+/-- A definition, or a group of mutually recursive ones, that receives the
+dispatcher and has no termination suffix, bounded by the call depth: each runs
+one level down, as receives do, so recursion through them terminates. The runner
+elaborates it when Lean cannot show that the definition terminates. -/
+private def boundedCommand (map : FileMap) (j : Json) : DecodeM (Option (TSyntax `command)) := do
+  let defs ← match (← str j "kind") with
+    | "def" => pure #[j]
+    | "mutual" => arr j "defs"
+    | _ => return none
+  -- A group's definitions share the purity the group states.
+  if (← level j "purity" "dispatches") == "pure" then return none
+  let mut bounded := #[]
+  for definition in defs do
+    if (field definition "termination_suffix").isOk then return none
+    bounded := bounded.push (definition.setObjVal! "termination_suffix"
+      (Json.mkObj [("depth", true)]))
+  let errors := (← get).diagnostics.size
+  let literals := (← get).pendingLiterals
+  let command ← command map (if (← str j "kind") == "def" then bounded[0]!
+    else j.setObjVal! "defs" (toJson bounded))
+  -- Its literals and diagnostics are those of the definition it bounds.
+  modify fun s => { s with pendingLiterals := literals, diagnostics := s.diagnostics.extract 0 errors }
+  return some command
 
 private def commands (map : FileMap) (j : Json) : DecodeM (Array (TSyntax `command)) := do
   let some (definition, statement) ← serverLaw j | declarationCommands map j
@@ -2170,20 +2237,48 @@ private partial def finishedAt (tree : Language.SnapshotTree) : BaseIO (Task Nat
     BaseIO.bindTask child.task finishedAt (sync := true)
   BaseIO.mapTasks (fun _ => IO.monoMsNow) children.toList (sync := true)
 
+/-- Whether a message reports that Lean could not show a definition terminates. -/
+private def terminationFailure (message : Message) : IO Bool := do
+  if message.severity != .error then return false
+  let text ← message.data.toString
+  return text.startsWith "fail to show termination" ||
+    text.startsWith "Could not find a decreasing measure"
+
 /-- Elaborate the commands of a file. A law's time spans from its command until its proof and
 kernel check finish, while other proofs elaborate alongside it. -/
 private def elaborateFile (env : Lean.Environment) (file : String) (map : FileMap)
     (commands : Array (TSyntax `command)) (theoremNames : Array Name)
-    : IO (Elab.Command.State × Array (Message × Option Name) × Array Json) := do
-  let action : Elab.Command.CommandElabM (Array (Message × Option Name) × Array Json) := do
+    (alternatives : Array (Option (TSyntax `command)) := #[])
+    : IO (Elab.Command.State × Array (Message × Option Name) × Array Json × Array Nat) := do
+  let action : Elab.Command.CommandElabM
+      (Array (Message × Option Name) × Array Json × Array Nat) := do
     let mut pending := #[]
-    for cmd in commands do
+    let mut bounded := #[]
+    for h : index in [:commands.size] do
+      let cmd := commands[index]
       let names := declarationNames cmd.raw
       let declarationName := if names.size == 1 then names[0]? else none
       let law := declarationName.filter theoremNames.contains
       let qualified := law.map ((← getCurrNamespace) ++ ·)
       let started ← IO.monoMsNow
+      let saved ← get
       Elab.Command.elabCommandTopLevel cmd
+      -- Definitions Lean cannot show to terminate are bounded by the call depth instead.
+      if let some (some alternative) := alternatives[index]? then
+        -- Each command starts with its own messages.
+        let added := (← get).messages.toList
+
+        if ← added.anyM fun message => (terminationFailure message : IO Bool) then
+          set saved
+          Elab.Command.elabCommandTopLevel alternative
+          let listed := names.toList.map (·.toString)
+          let subject := match listed.reverse with
+            | [] => "these definitions terminate"
+            | [one] => s!"{one} terminates"
+            | last :: rest => s!"{", ".intercalate rest.reverse} and {last} terminate"
+          logInfoAt cmd m!"Lean cannot show that {subject}, so each call takes one level \
+            of the call depth, as receives do"
+          bounded := bounded.push index
       -- Proofs and kernel checks elaborating in the background report through snapshot tasks.
       -- Take them out of the state, which later commands would otherwise wait on and report again.
       let tasks := (← get).snapshotTasks
@@ -2218,11 +2313,11 @@ private def elaborateFile (env : Lean.Environment) (file : String) (map : FileMa
               pure { msg with data := m!"{explanation}\n\n{msg.data}" }
           | _, _ => pure msg
         messages := messages.push (msg, declarationName)
-    return (messages, theorems)
-  let ((messages, theorems), state) ← (action.run { fileName := file, fileMap := map, snap? := none, cancelTk? := none }).run
+    return (messages, theorems, bounded)
+  let ((messages, theorems, bounded), state) ← (action.run { fileName := file, fileMap := map, snap? := none, cancelTk? := none }).run
     (Elab.Command.mkState env {} elabOptions) |>.toIO
       (fun _ => IO.userError "runner elaboration failed")
-  return (state, messages, theorems)
+  return (state, messages, theorems, bounded)
 
 /-- One input file, decoded directly to Lean commands without elaboration. -/
 structure DecodedFile where
@@ -2231,6 +2326,11 @@ structure DecodedFile where
   imports : Array String
   fileMap : FileMap
   commands : Array (TSyntax `command)
+  /-- For each command, the definition bounded by the call depth to use when Lean
+  cannot show that it terminates. -/
+  private alternatives : Array (Option (TSyntax `command))
+  /-- The indices of the commands elaborated bounded by the call depth. -/
+  private bounded : Array Nat
   private cacheKey : Option String
   private spans : Array Span
   private proofDiagnostics : Array ProofDiagnostic
@@ -2240,6 +2340,14 @@ structure DecodedFile where
   private reexportImports : Bool
   /-- The source of a prelude or postlude file, which is elaborated as written. -/
   private source? : Option String
+
+/-- The commands as elaborated, with definitions Lean cannot show to terminate
+bounded by the call depth. -/
+private def DecodedFile.elaborated (file : DecodedFile) : Array (TSyntax `command) :=
+  file.bounded.foldl (init := file.commands) fun commands index =>
+    match file.alternatives[index]? with
+    | some (some alternative) => commands.set! index alternative
+    | _ => commands
 
 /-- Immutable runtime imports, reused without retaining translated declarations. -/
 private structure Runtime where
@@ -2348,7 +2456,7 @@ private def decodeFile (files : Array Json) (entry : Json) (env : Lean.Environme
     let source? := (str entry "source").toOption
     -- Prelude and postlude files are elaborated from their own source.
     let map := if source?.isSome then FileMap.ofString "" else sourceMap entry
-    let (moduleName, imports, commands, state, reexportImports) ← IO.ofExcept do
+    let (moduleName, imports, commands, state, reexportImports, alternatives) ← IO.ofExcept do
       fields entry ["file", "module", "imports", "contents", "cache_key", "source",
         "dispatcher_purity"]
       let dispatcherPurity ← match field entry "dispatcher_purity" with
@@ -2373,12 +2481,17 @@ private def decodeFile (files : Array Json) (entry : Json) (env : Lean.Environme
           let key := s!"{← str definition "name"}/{(← arr definition "params").size}"
           let level ← resolveLevel dispatcherPurity definition "purity" "dispatches"
           purities := purities.insert key level
-      let (commands, state) ← contents.mapM (commands map) |>.run env |>.run
+      let decode : DecodeM (Array (Array (TSyntax `command)) × Array (Option (TSyntax `command))) := do
+        let decoded ← contents.mapM (commands map)
+        let bounded ← contents.mapM (boundedCommand map)
+        pure (decoded, bounded)
+      let ((commands, bounded), state) ← decode |>.run env |>.run
         { purities, dispatcherPurity }
       -- Generated Core may contain unused match alternatives. Scope the
       -- option to generated declarations, restoring diagnostics for laws.
       let ignoreUnused := mkIdent `match.ignoreUnusedAlts
       let mut sectionCommands : Array (TSyntax `command) := #[]
+      let mut alternatives : Array (Option (TSyntax `command)) := #[]
       let mut generatedSection := false
       for i in [:contents.size] do
         let generated := (← str contents[i]! "kind") != "theorem"
@@ -2389,15 +2502,23 @@ private def decodeFile (files : Array Json) (entry : Json) (env : Lean.Environme
           else
             sectionCommands := sectionCommands.push (Unhygienic.run `(end))
           generatedSection := generated
+        alternatives := alternatives ++ Array.replicate (sectionCommands.size - alternatives.size) none
+        -- A definition's own command comes last, after the literals it hoists.
+        alternatives := alternatives ++ Array.replicate (commands[i]!.size - 1) none
+        if !commands[i]!.isEmpty then alternatives := alternatives.push bounded[i]!
         sectionCommands := sectionCommands ++ commands[i]!
       if generatedSection then sectionCommands := sectionCommands.push (Unhygienic.run `(end))
       let visibility := Unhygienic.run `(@[expose] public section)
       let start := Unhygienic.run `(namespace $namespaceId)
       let stop := Unhygienic.run `(end $namespaceId)
+      let prefixSize := 1 + options.size + 1
       pure (namespaceId.getId.toString, imports,
-        #[visibility] ++ options ++ #[start] ++ sectionCommands ++ #[stop], state, reexportImports)
+        #[visibility] ++ options ++ #[start] ++ sectionCommands ++ #[stop], state, reexportImports,
+        Array.replicate prefixSize none ++ alternatives ++
+          Array.replicate (sectionCommands.size - alternatives.size + 1) none)
     let commands := commands.map fun command => ⟨eraseScopes command.raw⟩
-    return ⟨file, moduleName, imports, map, commands, key,
+    let alternatives := alternatives.map (·.map fun command => ⟨eraseScopes command.raw⟩)
+    return ⟨file, moduleName, imports, map, commands, alternatives, #[], key,
       state.spans, state.diagnostics, state.theorems, state.nativeTheorems, state.proofSources,
       reexportImports, source?⟩
   catch err => throw (IO.userError s!"{file}: {err}")
@@ -2451,7 +2572,7 @@ private def renderSource (file : DecodedFile) (source : String) : IO String := d
 private def renderFile (file : DecodedFile) (env : Lean.Environment) : IO String := do
   if let some source := file.source? then return ← renderSource file source
   let action : CoreM String := do
-    let commands ← file.commands.mapM fun cmd => do
+    let commands ← file.elaborated.mapM fun cmd => do
       let some (index, cmd) := withProofPlaceholder file cmd
         | return (← PrettyPrinter.ppCommand cmd).pretty 100
       return insertProofSource (file.proofSources[index]!.2)
@@ -2514,9 +2635,9 @@ private def checkRendered (file : DecodedFile) (source : String) (env : Lean.Env
   if let some error := messages.toList.find? (·.severity == .error) then
     let position := s!"{error.pos.line}:{error.pos.column + 1}"
     return some s!"rendered source does not parse at {position}: {← error.data.toString}"
-  if parsed.size != file.commands.size then
-    return some s!"rendered source has {parsed.size} commands, expected {file.commands.size}"
-  for (expected, actual) in file.commands.zip parsed do
+  if parsed.size != file.elaborated.size then
+    return some s!"rendered source has {parsed.size} commands, expected {file.elaborated.size}"
+  for (expected, actual) in file.elaborated.zip parsed do
     if let some (expected, actual) := syntaxDifference expected.raw actual then
       return some s!"rendered source parses differently: expected\n{expected}\nbut got\n{actual}"
   return none
@@ -2538,6 +2659,15 @@ private def cachedArtifacts (directory : System.FilePath) : ImportArtifacts :=
   let path := directory / "module.olean"
   .ofArrays #[#[path, path.withExtension "olean.server", path.withExtension "olean.private"],
     #[path.withExtension "ir.sig", path.withExtension "ir"]]
+
+/-- The indices of the commands a cached file elaborated bounded by the call depth. -/
+private def cachedBounded (directory : System.FilePath) : IO (Array Nat) := do
+  try
+    let metadata ← IO.ofExcept <| Json.parse (← IO.FS.readFile (directory / "result.json"))
+    match field metadata "bounded" with
+    | .ok bounded => IO.ofExcept (fromJson? bounded)
+    | .error _ => return #[]
+  catch _ => return #[]
 
 private def cachedDiagnostics (directory : System.FilePath) : IO (Option (Array Json)) := do
   try
@@ -2564,7 +2694,7 @@ private def runtimeFingerprint : IO UInt64 := do
 
 /-- Publish complete, successfully audited entries atomically on the cache filesystem. -/
 private def writeCached (directory : System.FilePath) (env : Lean.Environment)
-    (diagnostics : Array Json) : IO Unit := do
+    (diagnostics : Array Json) (bounded : Array Nat) : IO Unit := do
   let parent := directory.parent.getD directory
   IO.FS.createDirAll parent
   let temporary := parent / s!".tmp-{hash (← IO.getRandomBytes 16)}"
@@ -2572,7 +2702,8 @@ private def writeCached (directory : System.FilePath) (env : Lean.Environment)
   try
     writeModule env (temporary / "module.olean")
     IO.FS.writeFile (temporary / "result.json")
-      (Json.mkObj [("version", toJson ("1" : String)), ("diagnostics", .arr diagnostics)]).compress
+      (Json.mkObj [("version", toJson ("1" : String)), ("diagnostics", .arr diagnostics),
+        ("bounded", toJson bounded)]).compress
     if (← cachedDiagnostics directory).isSome then return
     if ← directory.pathExists then
       if (← cachedDiagnostics directory).isSome then return
@@ -2615,7 +2746,7 @@ already loaded. Its proofs elaborate in parallel; their diagnostics are reported
 they finish. -/
 private def elaborateSource (env : Lean.Environment) (file : DecodedFile) (source : String) :
     IO (Elab.Command.State × Array (Message × Option Name) × Array Json) := do
-  let (initial, _, _) ← elaborateFile env file.fileName file.fileMap #[] #[]
+  let (initial, _, _, _) ← elaborateFile env file.fileName file.fileMap #[] #[]
   let mut messages : Array (Message × Option Name) := #[]
   let (input, header, parserState, headerMessages) ← sourceHeader file.fileName source
   for message in headerMessages.toList do
@@ -2781,8 +2912,8 @@ private def verifyFile (files : Array Json) (entry : Json) (options : Array (TSy
   unless missingImport do
     try env ← importing.atomically (importFile runtime imports artifacts)
     catch error => return unimportable entry error
-  let file ← decodeFile files entry env options
-  let source ← renderFile file env
+  let mut file ← decodeFile files entry env options
+  let mut source ← renderFile file env
   let sourceModule ← IO.ofExcept <| (identifier file.moduleName).run runtime.env |>.run' {}
   let mut fileFailed := !file.proofDiagnostics.isEmpty
   let mut module? := none
@@ -2807,13 +2938,18 @@ private def verifyFile (files : Array Json) (entry : Json) (options : Array (TSy
     if let some saved ← if fileFailed || key.isNone then pure none else cachedDiagnostics directory then
       diagnostics := saved
       cacheHit := true
+      file := { file with bounded := ← cachedBounded directory }
     else
       let main := env.setMainModule mainModule
-      let (state, messages, timings) ← match file.source? with
+      let (state, messages, timings, bounded) ← match file.source? with
         | none =>
           elaborateFile main file.fileName file.fileMap file.commands (file.theorems.map Prod.fst)
-        | some source => elaborateSource main file source
+            file.alternatives
+        | some written => do
+          let (state, messages, timings) ← elaborateSource main file written
+          pure (state, messages, timings, #[])
       theorems := timings
+      file := { file with bounded }
       for (msg, declarationName) in messages do
         if msg.severity == .error then fileFailed := true
         let (origin, location) := if file.source?.isNone then
@@ -2843,13 +2979,21 @@ private def verifyFile (files : Array Json) (entry : Json) (options : Array (TSy
         diagnostics := diagnostics ++ errors
       unless fileFailed do
         if key.isSome then
-          writeCached directory state.env diagnostics
+          writeCached directory state.env diagnostics file.bounded
         else
           IO.FS.createDirAll directory
           writeModule state.env (directory / "module.olean")
     unless fileFailed do
       artifacts := artifacts.insert mainModule (cachedArtifacts directory)
       module? := some mainModule
+  -- Sources show the definitions as elaborated, bounded by the call depth where Lean
+  -- could not show that they terminate.
+  unless file.bounded.isEmpty do
+    source ← renderFile file env
+    if checkSource && file.source?.isNone then
+      if let some message ← checkRendered file source env then
+        fileFailed := true
+        diagnostics := diagnostics.push (diagnostic file.fileName file.moduleName "error" message)
   let elapsed := (← IO.monoMsNow) - started
   let status := if missingImport then "skipped" else if fileFailed then "error" else "ok"
   return {
@@ -2909,7 +3053,10 @@ private def verify (files : Array Json) (options : Array (TSyntax `command)) (ru
             try
               let env ← importFile runtime imports artifacts
               let file ← decodeFile files entry env options
-              let source ← renderFile file env
+              let bounded ← match file.cacheKey with
+                | some key => cachedBounded (cacheDirectory / key)
+                | none => pure #[]
+              let source ← renderFile { file with bounded } env
               let module ← IO.ofExcept <| (identifier file.moduleName).run runtime.env |>.run' {}
               sources := sources.push (module.getId, source)
             catch _ => pure ()

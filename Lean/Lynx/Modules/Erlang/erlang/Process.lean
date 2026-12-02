@@ -20,6 +20,26 @@ namespace Lynx.Term
   | .tuple ⟨[.atom "tag", _]⟩ :: _ => .error .exhausted
   | _ :: _ => .error (.error (.atom "badarg"))
 
+/-- Checks `send/3` options. `noconnect` and `nosuspend` only change sends to
+other nodes and to busy ports, which are not modeled, so they change nothing.
+Priority messages are not modeled and do not return, unless another option
+is invalid, which OTP rejects first. -/
+@[expose] def sendOptions : List Term → Except Exception Unit
+  | [] => .ok ()
+  | .atom "noconnect" :: rest => sendOptions rest
+  | .atom "nosuspend" :: rest => sendOptions rest
+  | .atom "priority" :: rest => (sendOptions rest).bind fun _ => .error .exhausted
+  | _ :: _ => .error (.error (.atom "badarg"))
+
+/-- Sending to a destination other than a pid or an alias. Registered names
+and `{Name, Node}` deliver, reply, or raise depending on what is registered and
+connected, which is not modeled, so they do not return. Other terms raise
+`badarg`. -/
+@[expose] def sendElsewhere {α : Type} : Term → Result α
+  | .atom _ => .error .exhausted
+  | .tuple ⟨[.atom _, .atom _]⟩ => .error .exhausted
+  | _ => .error (.error (.atom "badarg"))
+
 /-- Whether to flush a `DOWN` message and whether to report if the monitor was
 found. -/
 @[expose] def demonitorOptions : List Term → Option (Bool × Bool)
@@ -111,7 +131,19 @@ even to self or a dead PID. -/
   match destination with
   | .pid pid => .send pid message (.ok message)
   | .reference alias => .request (.sendAlias alias message) .ok
-  | _ => .error (.error (.atom "badarg"))
+  | _ => Term.sendElsewhere destination
+
+/-- Send as `send/2` does, replying `ok`, after checking the options with
+`Lynx.Term.sendOptions`. -/
+@[expose] def «send/3» (_ : Dispatcher) (destination message options : Term) : Result :=
+  match (Term.properList? options).map Term.sendOptions with
+  | none => .error (.error (.atom "badarg"))
+  | some (.error exception) => .error exception
+  | some (.ok _) =>
+    match destination with
+    | .pid pid => .send pid message (.ok (.atom "ok"))
+    | .reference alias => .request (.sendAlias alias message) fun _ => .ok (.atom "ok")
+    | _ => Term.sendElsewhere destination
 
 /-- Spawn a zero-arity function value linked to the caller, in the same step. -/
 @[expose] def «spawn_link/1» (dispatcher : Dispatcher) (child : Term) : Result :=

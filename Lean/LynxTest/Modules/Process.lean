@@ -136,6 +136,46 @@ theorem send_rejects_non_pid :
 theorem send_to_missing_pid :
     Lynx.sequential («send/2» noFunctions (.pid [99]) (.integer 7)) = .ok (.integer 7) := by cbv
 
+/-- `send/3` sends as `send/2` does and returns `ok`, whatever local options it is
+given, as `noconnect` and `nosuspend` only change sends to other nodes and to
+ports. -/
+theorem send_with_options_to_self :
+    Lynx.sequential (leaving («send/3» noFunctions (.pid []) (.integer 7)
+      (list [.atom "noconnect", .atom "nosuspend"]))) =
+      .ok (.tuple #[.atom "ok", list [.integer 7]]) := by cbv
+
+/-- Registered names and `{Name, Node}` depend on what is registered and
+connected, which is not modeled. -/
+theorem send_to_names :
+    («send/2» noFunctions (.atom "logger") .nil,
+      «send/2» noFunctions (.tuple #[.atom "logger", .atom "nonode@nohost"]) .nil,
+      «send/3» noFunctions (.atom "logger") .nil .nil,
+      «send/3» noFunctions (.tuple #[.atom "logger", .atom "other@host"]) .nil
+        (list [.atom "noconnect"]),
+      «send/2» noFunctions (.tuple #[.atom "logger", .integer 1]) .nil) =
+      (.error .exhausted, .error .exhausted, .error .exhausted, .error .exhausted,
+        .error (.error (.atom "badarg"))) := by cbv
+
+theorem send_with_options_to_missing_pid :
+    Lynx.sequential («send/3» noFunctions (.pid [99]) (.integer 7) (list [.atom "noconnect"])) =
+      .ok (.atom "ok") := by cbv
+
+/-- Options must be a proper list of known atoms, which OTP checks before the
+destination. Priority messages are not modeled, unless another option is invalid. -/
+theorem send_options_rejected :
+    («send/3» noFunctions (.pid []) .nil (.cons (.atom "noconnect") (.atom "nosuspend")),
+      «send/3» noFunctions (.pid []) .nil (list [.atom "noconnect", .atom "unknown"]),
+      «send/3» noFunctions (.integer 1) .nil (list [.atom "noconnect"]),
+      «send/3» noFunctions (.integer 1) .nil (list [.atom "unknown"]),
+      «send/3» noFunctions (.pid []) .nil (list [.atom "priority", .atom "unknown"]),
+      «send/3» noFunctions (.pid []) .nil (.cons (.atom "priority") (.atom "noconnect")),
+      «send/3» noFunctions (.integer 1) .nil (list [.atom "priority"]),
+      «send/3» noFunctions (.pid []) .nil (list [.atom "priority"])) =
+      (.error (.error (.atom "badarg")), .error (.error (.atom "badarg")),
+        .error (.error (.atom "badarg")), .error (.error (.atom "badarg")),
+        .error (.error (.atom "badarg")), .error (.error (.atom "badarg")), .error .exhausted,
+        .error .exhausted) := by cbv
+
 /-- A dictionary update must not erase pending messages. -/
 theorem dictionary_preserves_mailbox :
     Lynx.sequential (do

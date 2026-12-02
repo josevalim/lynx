@@ -17,27 +17,32 @@ def fun_table : Lynx.Term.FunTable :=
       (Lynx.Term.FunEntry.pure fun captures args =>
         match (captures).toList, (args).toList with
         | [], [] => Erlang.functions.«zero/0»
-        | _, _ => Except.error (Lynx.Exception.error (Lynx.Term.atom "badarg"))),
+        | _, _ => Except.error (Lynx.Exception.error (Lynx.Term.atom "badarg")))
+      Bool.false,
     Lynx.Term.FunDef.mk "functions" "-make/1-fun-0-" 1
       (Lynx.Term.FunEntry.pure fun captures args =>
         match (captures).toList, (args).toList with
         | [vcap1], [varg1] => Erlang.functions.«-make/1-fun-0-/2» vcap1 varg1
-        | _, _ => Except.error (Lynx.Exception.error (Lynx.Term.atom "badarg"))),
+        | _, _ => Except.error (Lynx.Exception.error (Lynx.Term.atom "badarg")))
+      Bool.false,
     Lynx.Term.FunDef.mk "functions" "-make_store/1-fun-0-" 1
       (Lynx.Term.FunEntry.effectful fun lynxDispatch => fun captures args =>
         match (captures).toList, (args).toList with
         | [vcap1], [varg1] => Erlang.functions.«-make_store/1-fun-0-/2» lynxDispatch vcap1 varg1
-        | _, _ => Lynx.Result.error (Lynx.Exception.error (Lynx.Term.atom "badarg"))),
+        | _, _ => Lynx.Result.error (Lynx.Exception.error (Lynx.Term.atom "badarg")))
+      Bool.false,
     Lynx.Term.FunDef.mk "functions" "inc" 1
       (Lynx.Term.FunEntry.pure fun captures args =>
         match (captures).toList, (args).toList with
         | [], [varg1] => Erlang.functions.«inc/1» varg1
-        | _, _ => Except.error (Lynx.Exception.error (Lynx.Term.atom "badarg"))),
+        | _, _ => Except.error (Lynx.Exception.error (Lynx.Term.atom "badarg")))
+      Bool.false,
     Lynx.Term.FunDef.mk "functions" "remember" 1
       (Lynx.Term.FunEntry.effectful fun lynxDispatch => fun captures args =>
         match (captures).toList, (args).toList with
         | [], [varg1] => Erlang.functions.«remember/1» lynxDispatch varg1
-        | _, _ => Lynx.Result.error (Lynx.Exception.error (Lynx.Term.atom "badarg")))]
+        | _, _ => Lynx.Result.error (Lynx.Exception.error (Lynx.Term.atom "badarg")))
+      Bool.false]
 
 private theorem fun_table.sorted : Lynx.Dispatcher.sorted fun_table = true := by decide +kernel
 

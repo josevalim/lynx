@@ -289,7 +289,7 @@ do. A timeout handles the message `timeout`. A continue calls
 define it, and its return is handled as `handle_info/2`'s is. -/
 @[expose] def serve (dispatcher : Dispatcher) (server : Server) (action : Action) : Result :=
   match dispatcher with
-  | ⟨_, _, _, some inner⟩ =>
+  | ⟨_, _, _, some inner, _⟩ =>
     match action with
     | .infinity => .receive .infinity (fun _ message => some message) fun
         | some message => handle dispatcher server (serve inner) message

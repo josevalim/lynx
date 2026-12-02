@@ -4,14 +4,9 @@
 # example runs with `elixir` and installs Lynx from this checkout.
 # Checked against Decimal 3.2.0, Elixir 1.21.0-dev, Erlang/OTP 29.1.2.
 # These proofs depend on implementation details; rerun after Decimal upgrades.
-lynx = Path.expand("../..", __DIR__)
-
-# Lynx builds its Lean library with the toolchain selected for the project
-# directory. Mix.install/2 has none, so pin the checkout's toolchain.
-System.put_env("ELAN_TOOLCHAIN", String.trim(File.read!(Path.join(lynx, "lean-toolchain"))))
 
 Mix.install([
-  {:lynx, path: lynx},
+  {:lynx, path: Path.expand("../..", __DIR__)},
   {:decimal, "3.2.0"}
 ])
 

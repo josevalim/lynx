@@ -8,6 +8,7 @@ defmodule Lynx.Translation do
             funs: %{},
             external_calls: %{},
             builtin_modules: %{},
+            exports?: false,
             stack: []
 
   # Runtime functions that are not pure use the process environment, except
@@ -22,6 +23,7 @@ defmodule Lynx.Translation do
     {:erlang, :spawn_link, 1} => {:concurrent, false},
     {:erlang, :spawn_monitor, 1} => {:concurrent, false},
     {:erlang, :send, 2} => {:concurrent, false},
+    {:erlang, :send, 3} => {:concurrent, false},
     {:erlang, :monitor, 2} => {:concurrent, false},
     {:erlang, :monitor, 3} => {:concurrent, false},
     {:erlang, :demonitor, 1} => {:concurrent, false},
@@ -60,6 +62,8 @@ defmodule Lynx.Translation do
     {:erlang, :apply, 2} => {:pure, true},
     {:erlang, :apply, 3} => {:pure, true},
     {:erlang, :make_fun, 3} => {:pure, true},
+    {:erlang, :function_exported, 3} => {:pure, true},
+    {:erlang, :module_loaded, 1} => {:pure, true},
     {:maps, :filter, 2} => {:pure, true},
     {:maps, :fold, 3} => {:pure, true},
     {:maps, :intersect_with, 3} => {:pure, true},
@@ -651,6 +655,15 @@ defmodule Lynx.Translation do
       {:ok, purity} ->
         translation = put_in(translation.builtin_modules[module], true)
 
+        # Asking which functions a module exports needs the program to list them.
+        translation =
+          if {module, function, arity} in [
+               {:erlang, :function_exported, 3},
+               {:erlang, :module_loaded, 1}
+             ],
+             do: %{translation | exports?: true},
+             else: translation
+
         {purity, translation.funs, translation}
 
       # Calls by module name reach only exported functions, as in OTP.
@@ -894,6 +907,8 @@ defmodule Lynx.Translation do
         %{
           definitions: definitions,
           exports: MapSet.difference(exports, injected),
+          # What the module exports on the BEAM, which programs may ask about.
+          beam_exports: exports,
           protocol: :lynx_core_to_leanj.called_protocol(core),
           translations: %{},
           literals: %{},
@@ -920,13 +935,15 @@ defmodule Lynx.Translation do
   The runner adds the group's prelude and postlude modules to their imports and
   computes the cache keys.
   """
-  def assemble(%__MODULE__{
-        modules: modules,
-        termination_suffixes: suffixes,
-        funs: funs,
-        external_calls: external_calls,
-        builtin_modules: builtin_modules
-      }) do
+  def assemble(
+        %__MODULE__{
+          modules: modules,
+          termination_suffixes: suffixes,
+          funs: funs,
+          external_calls: external_calls,
+          builtin_modules: builtin_modules
+        } = translation
+      ) do
     # Targets of `recur: true` suffixes share them with their recursive group.
     {modules, recursive} =
       Enum.reduce(suffixes, {modules, %{}}, fn {{module, function, arity}, suffix},
@@ -1010,11 +1027,15 @@ defmodule Lynx.Translation do
           with_dispatcher_purity(file, dispatches?, dispatcher_purity)
         end)
 
+      # Programs asking which functions a module exports need the table to list
+      # them, even when they make no function values.
+      exports = exports(translation)
+
       program =
-        if map_size(funs) == 0 do
+        if map_size(funs) == 0 and exports == [] do
           []
         else
-          entries = :lynx_core_to_leanj.fun_table(funs, modules)
+          entries = :lynx_core_to_leanj.fun_table(funs, modules, exports)
 
           program = %{
             "module" => "Erlang.program",
@@ -1288,6 +1309,29 @@ defmodule Lynx.Translation do
           %{"kind" => "mutual", "span" => span, "defs" => defs},
           {purity, dispatches}
         )
+    end
+  end
+
+  # Programs that ask which functions a module exports list the exports of the
+  # modules their calls by name reach: those of the dynamic targets.
+  defp exports(%__MODULE__{exports?: false}), do: []
+
+  # They are those of the translated modules, which always export
+  # module_info/0,1. Modules built into the runtime, which have no BEAM to
+  # translate, export what the running system does.
+  defp exports(%__MODULE__{dynamic: dynamic, modules: modules}) do
+    for module <- Enum.uniq(for {module, _, _} <- dynamic, do: module),
+        {function, arity} <- module_exports(modules, module),
+        do: {module, function, arity}
+  end
+
+  defp module_exports(modules, module) do
+    case modules do
+      %{^module => %{beam_exports: exports}} ->
+        MapSet.union(exports, MapSet.new(module_info: 0, module_info: 1))
+
+      %{} ->
+        module.module_info(:exports)
     end
   end
 

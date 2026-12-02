@@ -1,7 +1,7 @@
 -module(lynx_core_to_leanj).
 
 -export([module_name/1, to_definitions/1, called_protocol/1, translate/10, server_law/6,
-         fun_table/2, join_purity/2, with_purity/2]).
+         fun_table/3, join_purity/2, with_purity/2]).
 
 %% Purity levels, ordered by what running a definition requires: `pure` needs
 %% nothing, `apply` needs a dispatcher to call function values, `sequential`
@@ -245,14 +245,24 @@ dispatch_copy(LocalName, {Protocol, Local, Originals, Definitions, Cut}) ->
             Node
     end, Fun)}.
 
--spec fun_table(map(), map()) -> [map()].
-fun_table(Funs, Modules) ->
+%% Exports lists the functions the program's modules export, when it asks
+%% which ones they do. Those without a table entry get one without a body.
+-spec fun_table(map(), map(), [mfa()]) -> [map()].
+fun_table(Funs, Modules, Exports) ->
     Entries = [begin
         #{Module := #{translations := #{Name := Translated}}} = Modules,
         #{translation := Definition} = Translated,
         {Key, Module, Fun, Definition, purity_of(Translated)}
     end || Key := #{module := Module, name := Name} = Fun <- Funs],
-    [fun_entry(Entry) || Entry <- lists:sort(Entries)].
+    Exported = sets:from_list(Exports, [{version, 2}]),
+    [exported_entry(fun_entry(Entry), sets:is_element(Key, Exported))
+     || {Key, _, _, _, _} = Entry <- lists:sort(Entries)] ++
+    [#{~"module" => atom_to_binary(Module, utf8), ~"name" => atom_to_binary(Name, utf8),
+       ~"arity" => Arity, ~"exported" => true}
+     || {Module, Name, Arity} = Key <- lists:usort(Exports), not is_map_key(Key, Funs)].
+
+exported_entry(Entry, true) -> Entry#{~"exported" => true};
+exported_entry(Entry, false) -> Entry.
 
 %% Entries are sorted and named by the module, name, and arity the compiler
 %% gave their function, which function values carry.
@@ -641,6 +651,25 @@ computation(#c_call{anno = Anno, module = #c_literal{val = erlang},
         Next
     end, State0, State0#state.dynamic),
     remote_computation(Core, State1);
+%% Erlang: erlang:function_exported(M, F, A) or erlang:module_loaded(M), with literals
+%% Lean: true or false
+%% Programs run as releases do, with every module loaded, so the modules they
+%% name are loaded when they exist, and export what they export now. Calls with
+%% computed arguments ask the program's table, which lists the exports of the
+%% modules of the dynamic targets.
+computation(#c_call{anno = Anno, module = #c_literal{val = erlang},
+                    name = #c_literal{val = Name}, args = Args} = Core, State)
+        when (Name =:= function_exported andalso length(Args) =:= 3) orelse
+             (Name =:= module_loaded andalso length(Args) =:= 1) ->
+    case [Value || #c_literal{val = Value} <- Args] of
+        Values when length(Values) =:= length(Args) ->
+            case loaded_answer(Name, Values) of
+                {ok, Answer} -> expression(#c_literal{anno = Anno, val = Answer}, State);
+                error -> remote_computation(Core, State)
+            end;
+        _ ->
+            remote_computation(Core, State)
+    end;
 %% Erlang: spawn(M, F, [A1, ..., An]), with literal M and F
 %% Lean: Erlang.erlang.«spawn/1» applied to a function value calling M:F(A1, ..., An)
 %% The arguments are values, so they are evaluated by the caller, as in Erlang.
@@ -809,6 +838,46 @@ intercepted_purity(#c_call{anno = Anno, module = #c_literal{val = Caller},
     {Callee, Funs, NewContext} =
         Callback(Context, Caller, Name, length(Args), Anno, State0#state.funs),
     call_purity(Callee, State0#state{funs = Funs, remote = {NewContext, Callback}}).
+
+%% What a release answers when a module is named by a literal: a module is
+%% loaded when its BEAM exists, and exports what the BEAM does, as the exports
+%% the program's table lists. Modules are not loaded to answer. Arguments the
+%% BIF rejects are left to the runtime.
+loaded_answer(module_loaded, [Module]) when is_atom(Module) ->
+    {ok, beam_exports(Module) =/= error};
+loaded_answer(function_exported, [Module, Function, Arity])
+        when is_atom(Module), is_atom(Function), is_integer(Arity),
+             Arity >= -(1 bsl 59), Arity < 1 bsl 59 ->
+    %% OTP reduces arities to 32 bits.
+    case beam_exports(Module) of
+        {ok, Exports} -> {ok, lists:member({Function, Arity band 16#FFFFFFFF}, Exports)};
+        error -> {ok, false}
+    end;
+loaded_answer(_, _) ->
+    error.
+
+%% The exports of a module's BEAM: on the code path, recorded by Lynx.Recorder
+%% for modules compiled in memory, or those of the modules built into the runtime.
+beam_exports(Module) ->
+    case code:which(Module) of
+        preloaded ->
+            {ok, Module:module_info(exports)};
+        File when is_list(File), File =/= [] ->
+            chunk_exports(File);
+        _ ->
+            try 'Elixir.Lynx.Recorder':fetch(Module) of
+                {ok, Beam} -> chunk_exports(Beam);
+                error -> error
+            catch
+                exit:_ -> error
+            end
+    end.
+
+chunk_exports(Beam) ->
+    case beam_lib:chunks(Beam, [exports]) of
+        {ok, {_, [{exports, Exports}]}} -> {ok, Exports};
+        _ -> error
+    end.
 
 %% Calls with a literal module and function, to builtins, other modules, or
 %% this module.
@@ -1184,7 +1253,7 @@ unique_function_name(Base, Index, Arity, Definitions) ->
 %% A closure calling an enclosing local function also needs that function's
 %% captured environment, even when those variables are absent from its syntax.
 local_captures(Fun, State, Ignored) ->
-    Free = cerl_trees:free_variables(Fun) ++ pattern_size_variables(Fun),
+    Free = cerl_trees:free_variables(Fun) ++ pattern_used_variables(Fun),
     Indirect = lists:append([Captures || Name <- Free,
         not lists:member(Name, Ignored),
         {ok, {_, _, Captures}} <- [maps:find(Name, State#state.local_funs)]]),
@@ -1192,11 +1261,14 @@ local_captures(Fun, State, Ignored) ->
                         [V || #c_var{name = V} <- Indirect]),
     [#c_var{name = V} || V <- Names].
 
-%% cerl_trees:free_variables/1 omits variables used as sizes in bitstring
-%% patterns, such as N in <<X:N>>. Those bound outside the function are captures.
-pattern_size_variables(Fun) ->
+%% cerl_trees:free_variables/1 omits variables patterns use rather than bind:
+%% sizes in bitstring patterns, such as N in <<X:N>>, and keys in map patterns,
+%% such as K in #{K := V}. Those bound outside the function are captures.
+pattern_used_variables(Fun) ->
     {Sizes, Bound} = cerl_trees:fold(fun
         (#c_bitstr{size = #c_var{name = Name}}, {Sizes, Bound}) -> {[Name | Sizes], Bound};
+        (#c_map_pair{op = #c_literal{val = exact}, key = #c_var{name = Name}}, {Sizes, Bound}) ->
+            {[Name | Sizes], Bound};
         (#c_fun{vars = Vars}, {Sizes, Bound}) -> {Sizes, var_names(Vars) ++ Bound};
         (#c_let{vars = Vars}, {Sizes, Bound}) -> {Sizes, var_names(Vars) ++ Bound};
         (#c_try{vars = Vars, evars = EVars}, {Sizes, Bound}) ->

@@ -103,7 +103,36 @@ theorem send_yields (dispatcher : Dispatcher) (destination message : Term) {thro
   · exact .send (allowed _) (.ok trivial)
   · exact .request (fun _ states => by cases states) (fun _ _ sent => by obtain ⟨-, rfl⟩ := sent; exact allowed _)
       fun _ => .ok trivial
+  · unfold Term.sendElsewhere
+    split <;> exact .error fun _ found => by cases found
+
+/-- Checking `send/3` options never throws. -/
+private theorem sendOptions_not_throw (options : List Term) (value : Term) :
+    Term.sendOptions options ≠ .error (.throw value) := by
+  fun_induction Term.sendOptions options with
+  | case4 rest ih =>
+    cases h : Term.sendOptions rest <;> simp_all [Except.bind]
+  | _ => simp_all
+
+/-- `send/3` publishes, sends, and throws as `send/2` does. -/
+theorem send3_yields (dispatcher : Dispatcher) (destination message options : Term)
+    {throwing : Term → Prop} (allowed : ∀ target, ok.receives target message) :
+    Result.Yields ok self (fun _ => True) throwing («send/3» dispatcher destination message options) := by
+  unfold «send/3»
+  split
   · exact .error fun _ found => by cases found
+  · rename_i checked
+    exact .error fun value found => by
+      cases found
+      simp only [Option.map_eq_some_iff] at checked
+      obtain ⟨_, _, thrown⟩ := checked
+      exact absurd thrown (sendOptions_not_throw _ value)
+  · split
+    · exact .send (allowed _) (.ok trivial)
+    · exact .request (fun _ states => by cases states)
+        (fun _ _ sent => by obtain ⟨-, rfl⟩ := sent; exact allowed _) fun _ => .ok trivial
+    · unfold Term.sendElsewhere
+      split <;> exact .error fun _ found => by cases found
 
 private theorem send_publishes (dispatcher : Dispatcher) (destination message : Term)
     (allowed : ∀ target, ok.receives target message) :
@@ -354,8 +383,8 @@ theorem serve_publishes {callbacks : Callbacks} {invariant : Term → Prop}
     (times : ∀ duration, action = .timeout duration → ok.receives self (.atom "timeout")) :
     Result.Publishes ok self none (serve dispatcher server action) := by
   match dispatcher with
-  | ⟨_, _, _, none⟩ => unfold serve; exact .error
-  | ⟨pure, call, resolve, some inner⟩ =>
+  | ⟨_, _, _, none, _⟩ => unfold serve; exact .error
+  | ⟨pure, call, resolve, some inner, exports⟩ =>
     unfold serve
     have rest : ∀ (server' : Server) action, server'.callbacks = callbacks → invariant server'.state →
         Delivers ok self action → Result.Publishes ok self none (serve inner server' action) :=

@@ -17,12 +17,14 @@ def fun_table : Lynx.Term.FunTable :=
       (Lynx.Term.FunEntry.pure fun captures args =>
         match (captures).toList, (args).toList with
         | [], [varg1] => Erlang.higher_order.«-map_returns_list_requires/2-fun-0-/1» varg1
-        | _, _ => Except.error (Lynx.Exception.error (Lynx.Term.atom "badarg"))),
+        | _, _ => Except.error (Lynx.Exception.error (Lynx.Term.atom "badarg")))
+      Bool.false,
     Lynx.Term.FunDef.mk "higher_order" "-map_returns_list_requires/2-fun-1-" 1
       (Lynx.Term.FunEntry.pure fun captures args =>
         match (captures).toList, (args).toList with
         | [], [varg1] => Erlang.higher_order.«-map_returns_list_requires/2-fun-1-/1» varg1
-        | _, _ => Except.error (Lynx.Exception.error (Lynx.Term.atom "badarg")))]
+        | _, _ => Except.error (Lynx.Exception.error (Lynx.Term.atom "badarg")))
+      Bool.false]
 
 private theorem fun_table.sorted : Lynx.Dispatcher.sorted fun_table = true := by decide +kernel
 

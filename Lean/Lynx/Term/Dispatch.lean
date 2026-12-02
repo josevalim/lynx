@@ -65,8 +65,8 @@ private theorem sorted_tail {first : FunDef} {rest : FunTable} (sorted : sorted 
 lookups this way evaluates the table's order once, instead of comparing each
 key with the entries before it. -/
 theorem find_of_sorted {table : FunTable} {index : Nat} {module name : String} {arity : Nat}
-    {entry : FunEntry} (sorted : sorted table = true)
-    (found : table[index]? = some ⟨module, name, arity, entry⟩) :
+    {entry : FunEntry} {exported : Bool} (sorted : sorted table = true)
+    (found : table[index]? = some ⟨module, name, arity, entry, exported⟩) :
     find table module name arity = some entry := by
   induction table generalizing index with
   | nil => simp at found
@@ -109,6 +109,14 @@ arity matches the arguments. -/
     if (find table module name arity).isSome then some (.function true module name arity #[]) else none
   | _, _ => none
 
+/-- Whether `Module` exports `Name/Arity`, for the modules whose exports the
+table lists, which always include `module_info/0`, or `none` for other modules. -/
+@[expose] def exported (table : FunTable) (module name : String) (arity : Nat) : Option Bool :=
+  let exports (name : String) (arity : Nat) : Bool :=
+    table.any fun def_ => def_.exported && def_.arity == arity && def_.name == name &&
+      def_.module == module
+  if exports "module_info" 0 then some (exports name arity) else none
+
 /-- Dispatch one call. Entries that dispatch further receive `inner`, and do not
 return without one. Pure entries consume no call depth. A pure caller reaches
 effectful entries only in programs without any, as translation makes the dynamic
@@ -137,6 +145,7 @@ calls of other programs effectful, so they do not return there either. -/
       | none => .error .exhausted
   resolve := named table
   inner := inner
+  exports := exported table
 
 /-- Dispatch through an immutable program table. The depth bounds nested calls
 through entries that dispatch further, including in spawned children, and

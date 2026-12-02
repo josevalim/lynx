@@ -66,7 +66,7 @@ defmodule ServerProofsTest do
           intro d xs
           induction d, xs using «serve/2».induct with
           | case1 => simp [«serve/2»]; exact .ok
-          | case2 _ rest _ _ _ _ ih =>
+          | case2 _ rest _ _ _ _ _ ih =>
             rw [«serve/2»]
             simp only [Result.receiveWith, ReceiveTimeout.ofTerm, Result.ok_bind]
             refine .receive fun reply => ?_
@@ -80,9 +80,9 @@ defmodule ServerProofsTest do
                 simp only [Result.ofExcept, Result.ok_bind, Erlang.erlang.«send/2», Result.send_bind]
                 exact .send (.inr ⟨rfl, rfl⟩) ih
           | case3 d _ _ deeper =>
-            rcases d with ⟨_, _, _, _ | inner⟩
+            rcases d with ⟨_, _, _, _ | inner, _⟩
             · simp [«serve/2»]; exact .error
-            · exact absurd rfl (deeper _ _ _ inner)
+            · exact absurd rfl (deeper _ _ _ inner _)
           | case4 => simp [«serve/2»]; exact .error
         have request_talks : ∀ (d : Dispatcher) (xs : Term) (next : Term → Result)
               (talks : ∀ value, (next value).Talks talk []),
@@ -105,7 +105,7 @@ defmodule ServerProofsTest do
           intro d xs next talks
           induction d, xs using «collect/1».induct generalizing next with
           | case1 => simpa [«collect/1»] using talks _
-          | case2 _ rest _ _ _ _ ih =>
+          | case2 _ rest _ _ _ _ _ ih =>
             rw [«collect/1»]
             simp only [Result.receiveWith, ReceiveTimeout.ofTerm, Result.ok_bind, Result.receive_bind]
             refine .receive fun reply => ?_
@@ -115,9 +115,9 @@ defmodule ServerProofsTest do
               simp only [bind_assoc, Result.pure_eq_ok, Result.ok_bind]
               exact ih _ fun _ => talks _
           | case3 d _ _ deeper =>
-            rcases d with ⟨_, _, _, _ | inner⟩
+            rcases d with ⟨_, _, _, _ | inner, _⟩
             · simp [«collect/1»]; exact .error
-            · exact absurd rfl (deeper _ _ _ inner)
+            · exact absurd rfl (deeper _ _ _ inner _)
           | case4 _ _ notNil notCons =>
             rw [«collect/1»]
             · simp only [Result.error_bind]; exact .error

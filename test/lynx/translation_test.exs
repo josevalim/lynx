@@ -1445,6 +1445,77 @@ defmodule Lynx.TranslationTest do
              ] = Translation.assemble(translation)
     end
 
+    test "closures capture variables used as keys in map patterns" do
+      core =
+        cerl("""
+        -module(example).
+        -export([entry/1]).
+        entry(Key) -> fun(\#{Key := Value}) -> Value end.
+        """)
+
+      translation =
+        Translation.new()
+        |> Translation.add({"example.erl", core})
+        |> Translation.translate(:example, [{:entry, 1}])
+
+      assert [%{captures: [_key]}] = Map.values(translation.funs)
+    end
+
+    # The module is translated but never loaded, so its exports come from its code.
+    test "lists the exports of dynamic modules once the program asks for them" do
+      {:ok, :lynx_exported_target, binary} =
+        :compile.forms(
+          [
+            {:attribute, 1, :module, :lynx_exported_target},
+            {:attribute, 1, :export, [called: 0, other: 1]},
+            {:function, 1, :called, 0, [{:clause, 1, [], [], [{:atom, 1, :ok}]}]},
+            {:function, 1, :other, 1, [{:clause, 1, [{:var, 1, :X}], [], [{:var, 1, :X}]}]}
+          ],
+          [:binary, :debug_info]
+        )
+
+      table = fn source ->
+        Translation.new(dynamic: [{:lynx_exported_target, :called, 0}])
+        |> Translation.add({"example.erl", cerl(source)})
+        |> Translation.add(binary)
+        |> Translation.translate(:example, [{:entry, 1}])
+        |> Translation.assemble()
+        |> List.last()
+        |> then(fn %{"contents" => [%{"entries" => entries}]} -> entries end)
+        |> Enum.map(&{&1["name"], &1["arity"] || length(&1["args"]), &1["exported"]})
+        |> Enum.sort()
+      end
+
+      assert table.("""
+             -module(example).
+             -export([entry/1]).
+             entry(M) -> apply(M, called, []).
+             """) == [{"called", 0, nil}]
+
+      assert table.("""
+             -module(example).
+             -export([entry/1]).
+             entry(M) -> {erlang:function_exported(M, other, 1), apply(M, called, [])}.
+             """) == [
+               {"called", 0, true},
+               {"module_info", 0, true},
+               {"module_info", 1, true},
+               {"other", 1, true}
+             ]
+
+      # Without function values, the table lists only the exports.
+      assert table.("""
+             -module(example).
+             -export([entry/1]).
+             entry(M) -> erlang:module_loaded(M).
+             """) == [
+               {"called", 0, true},
+               {"module_info", 0, true},
+               {"module_info", 1, true},
+               {"other", 1, true}
+             ]
+    end
+
     test "rejects cutoffs that are neither modules nor functions" do
       assert_raise ArgumentError,
                    "cutoffs must be modules or {module, function, arity}, got: {:erlang, :abs}",
