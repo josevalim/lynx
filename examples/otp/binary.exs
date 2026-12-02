@@ -52,19 +52,42 @@ defmodule BinaryProofsTest do
             cases computation <;> simp [returnsInteger] at returned
             rename_i value
             cases value <;> simp_all
-          have encodeUpper : (List.range 256).all (fun n => returnsInteger
-              (Erlang.erlang.«element/2» (.integer (n+1)) encodeTable) (hexValue false n)) = true := by decide
-          have encodeLower : (List.range 256).all (fun n => returnsInteger
-              (Erlang.erlang.«element/2» (.integer (n+257)) encodeTable) (hexValue true n)) = true := by decide
+          -- The encoding table's entries, checked in one pass each: looking entries up one by
+          -- one would take the kernel time proportional to their positions.
+          let encodeList : List Lynx.Term := match encodeTable with
+            | .tuple entries => entries.toList
+            | _ => []
+          have encodeTuple : encodeTable = .tuple encodeList.toArray := rfl
+          have encodeLength : encodeList.length = 512 := by decide +kernel
+          have encodeUpper : (((encodeList.drop 0).take 256).zipIdx.all fun (entry, n) =>
+              returnsInteger (.ok entry) (hexValue false n)) = true := by decide +kernel
+          have encodeLower : (((encodeList.drop 256).take 256).zipIdx.all fun (entry, n) =>
+              returnsInteger (.ok entry) (hexValue true n)) = true := by decide +kernel
+          have encodeAt (start : Nat) (lower : Bool) (n : Nat) (bound : n<256) (inside : start+256 ≤ 512)
+              (checked : (((encodeList.drop start).take 256).zipIdx.all fun (entry, n) =>
+                returnsInteger (.ok entry) (hexValue lower n)) = true)
+              (index : Int) (atIndex : index = (n:Int)+(start:Int)+1) :
+              Erlang.erlang.«element/2» (.integer index) encodeTable = .ok (.integer (hexValue lower n)) := by
+            have size : start+n<encodeList.length := by omega
+            have mem : (encodeList[start+n], n) ∈ ((encodeList.drop start).take 256).zipIdx := by
+              rw [List.mk_mem_zipIdx_iff_getElem?, List.getElem?_take_of_lt bound, List.getElem?_drop,
+                List.getElem?_eq_getElem size]
+            have returned := returnsInteger_ok _ _ (List.all_eq_true.mp checked _ mem)
+            rw [encodeTuple]
+            simp only [Erlang.erlang.«element/2»]
+            have positive : 1 ≤ index := by omega
+            simp only [positive, ↓reduceIte]
+            rw [show index.toNat - 1 = start+n by omega, List.getElem?_toArray, List.getElem?_eq_getElem size]
+            exact returned
           have decodeUpper : (List.range 16).all (fun n => returnsInteger
-              (Erlang.erlang.«element/2» (.integer (digit false n)) decodeTable) n) = true := by decide
+              (Erlang.erlang.«element/2» (.integer (digit false n)) decodeTable) n) = true := by decide +kernel
           have decodeLower : (List.range 16).all (fun n => returnsInteger
-              (Erlang.erlang.«element/2» (.integer (digit true n)) decodeTable) n) = true := by decide
+              (Erlang.erlang.«element/2» (.integer (digit true n)) decodeTable) n) = true := by decide +kernel
           have encodeLookup (lower : Bool) (n : Nat) (bound : n<256) :
               Erlang.erlang.«element/2» (.integer ((n:Int)+offset lower)) encodeTable = .ok (.integer (hexValue lower n)) := by
             cases lower
-            · exact returnsInteger_ok _ _ (List.all_eq_true.mp encodeUpper n (List.mem_range.mpr bound))
-            · exact returnsInteger_ok _ _ (List.all_eq_true.mp encodeLower n (List.mem_range.mpr bound))
+            · exact encodeAt 0 false n bound (by omega) encodeUpper _ (by simp [offset])
+            · exact encodeAt 256 true n bound (by omega) encodeLower _ (by simp [offset]; omega)
           have decodeLookup (lower : Bool) (n : Nat) (bound : n<16) :
               Erlang.erlang.«element/2» (.integer (digit lower n)) decodeTable = .ok (.integer n) := by
             cases lower
