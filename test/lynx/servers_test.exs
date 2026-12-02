@@ -182,20 +182,25 @@ defmodule Lynx.ServersTest do
 
   laws "counter" do
     # Tests: `bound: :infinity`, proven for any number of clients, each taking
-    # any number of steps, and any call depth.
-    server_law counter_counts,
-      config: %{servers: %{counter: {Counter, 0}}, clients: %{bumpers: {Bumper, nil}}},
+    # any number of steps, and any call depth, from any start `requires:`
+    # admits.
+    server_law counter_counts(start),
+      requires: is_integer(start) and start >= 0,
+      config: %{servers: %{counter: {Counter, start}}, clients: %{bumpers: {Bumper, nil}}},
       bound: :infinity,
       invariants: [counter: is_integer(state) and state >= 0],
       proof: ~LEAN"""
       intro depth moves instances
-      have counted : ∀ state, «counter_counts:invariant:counter/1» state = .ok Lynx.Term.true ↔
+      have counted : ∀ state, «counter_counts:invariant:counter/2» start state = .ok Lynx.Term.true ↔
           ∃ count : Int, 0 ≤ count ∧ state = .integer count := by
         intro state
-        cases state <;> simp [«counter_counts:invariant:counter/1», Erlang.erlang.«is_integer/1»,
+        cases state <;> simp [«counter_counts:invariant:counter/2», Erlang.erlang.«is_integer/1»,
+          Lynx.Except.andAlso, Lynx.Term.true]
+      have started : ∃ count : Int, 0 ≤ count ∧ start = .integer count := by
+        cases start <;> simp_all [«counter_counts:requires/1», Erlang.erlang.«is_integer/1»,
           Lynx.Except.andAlso, Lynx.Term.true]
       refine Lynx.Servers.invariably_of_allowed _ _ _ _ _ _ _ (.ofRecords (Lynx.Servers.serversOk _))
-        (fun _ _ => id) (.single (invariant := fun state => «counter_counts:invariant:counter/1» state = _)
+        (fun _ _ => id) (.single (invariant := fun state => «counter_counts:invariant:counter/2» start state = _)
           { allowed := fun _ holds => Lynx.Servers.serversOk_self (index := 0) rfl holds
             replies := fun _ _ _ _ _ => trivial
             call := fun _ found request caller state holds _ => ?_ } (.ok ?_))
@@ -208,7 +213,7 @@ defmodule Lynx.ServersTest do
         · simp only [Erlang.erlang.«+/2», Lynx.Result.ofExcept, bind, Except.bind, pure, Except.pure]
           exact .ok ⟨trivial, (counted _).mpr ⟨count + 1, by omega, rfl⟩⟩
         · exact .error fun _ found => by cases found
-      · exact (counted _).mpr ⟨0, by omega, rfl⟩
+      · exact (counted _).mpr started
       """
   end
 end
