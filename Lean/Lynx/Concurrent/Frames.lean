@@ -6045,11 +6045,14 @@ private theorem NoNewLinks.enqueue (state other : State) (source target : PID) (
   unfold State.enqueueEffect State.fallbackEffect
   repeat' split
   all_goals first
-    | exact queued _ _ _ notLink
-    | exact queued _ _ _ (by simp)
-    | exact NoNewLinks.empty state
+    | with_reducible exact NoNewLinks.empty state
+    | with_reducible exact queued _ _ _ notLink
+    | with_reducible exact queued _ _ _ (by simp)
     | exact absurd rfl notLink
     | (exact NoNewLinks.modify state _ fun process entry mem _ => mem)
+    | exact NoNewLinks.empty state
+    | exact queued _ _ _ notLink
+    | exact queued _ _ _ (by simp)
 
 private theorem NoNewLinks.unpark (state other : State) (processId : PID) :
     NoNewLinks state ((other.unparkEffect processId).apply state) := by
@@ -6064,6 +6067,8 @@ private theorem NoNewLinks.send (state other : State) (source target : PID) (sig
   unfold State.sendEffect
   repeat' split
   all_goals first
+    | with_reducible exact NoNewLinks.enqueue _ _ _ _ _ notLink
+    | with_reducible exact NoNewLinks.andThen (NoNewLinks.unpark _ _ _) (NoNewLinks.enqueue _ _ _ _ _ notLink)
     | exact NoNewLinks.andThen (NoNewLinks.unpark _ _ _) (NoNewLinks.enqueue _ _ _ _ _ notLink)
     | exact NoNewLinks.enqueue _ _ _ _ _ notLink
 
@@ -6248,7 +6253,7 @@ private theorem Config.noNewLinks {state : State} {tasks : List (PID × Task α)
           refine NoNewLinks.andThen (NoNewLinks.modify state _ fun _ _ mem _ => List.mem_of_mem_drop mem) ?_
           obtain ⟨source, signal⟩ := entry
           cases signal <;> simp only [State.answerEffect] <;>
-            first | exact NoNewLinks.send _ _ _ _ _ (by simp) | exact NoNewLinks.empty _
+            first | exact NoNewLinks.empty _ | exact NoNewLinks.send _ _ _ _ _ (by simp)
         · exact NoNewLinks.empty state
     · exact NoNewLinks.empty state
   | unpark processId => exact NoNewLinks.unpark state state processId
@@ -6540,7 +6545,7 @@ private theorem Config.timersFramed {state : State} {tasks : List (PID × Task �
           refine (Effect.Untimed.modify _ _).andThen ?_
           obtain ⟨source, signal⟩ := entry
           cases signal <;> simp only [State.answerEffect] <;>
-            first | exact State.sendEffect_untimed _ _ _ _ | exact Effect.Untimed.empty
+            first | exact Effect.Untimed.empty | exact State.sendEffect_untimed _ _ _ _
         · exact Effect.Untimed.empty
     · exact Effect.Untimed.empty
   | unpark processId =>
@@ -7197,7 +7202,7 @@ private theorem Config.noRevive {state : State} {tasks : List (PID × Task α)}
           refine Effect.KeepsAlive.andThen (by keeps_alive) ?_
           obtain ⟨source, signal⟩ := entry
           cases signal <;> simp only [State.answerEffect] <;>
-            first | exact State.sendEffect_keepsAlive _ _ _ _ | exact Effect.KeepsAlive.empty
+            first | exact Effect.KeepsAlive.empty | exact State.sendEffect_keepsAlive _ _ _ _
         · exact Effect.KeepsAlive.empty
     · exact Effect.KeepsAlive.empty
   | unpark processId => exact (State.unparkEffect_keepsAlive _ _).noRevive
@@ -7416,7 +7421,7 @@ private theorem Config.unshared {state : State} {tasks : List (PID × Task α)}
           refine (Effect.Unshared.modify _ _).andThen ?_
           obtain ⟨source, signal⟩ := entry
           cases signal <;> simp only [State.answerEffect] <;>
-            first | exact State.sendEffect_unshared _ _ _ _ | exact Effect.Unshared.empty
+            first | exact Effect.Unshared.empty | exact State.sendEffect_unshared _ _ _ _
         · exact Effect.Unshared.empty
     · exact Effect.Unshared.empty
   | unpark processId => exact State.unparkEffect_unshared _ _
@@ -7616,7 +7621,7 @@ private theorem Config.unpublished {state : State} {tasks : List (PID × Task α
           refine (Effect.Unpublished.modify _ _).andThen ?_
           obtain ⟨source, signal⟩ := entry
           cases signal <;> simp only [State.answerEffect] <;>
-            first | exact State.sendEffect_unpublished _ _ _ _ | exact Effect.Unpublished.empty
+            first | exact Effect.Unpublished.empty | exact State.sendEffect_unpublished _ _ _ _
         · exact Effect.Unpublished.empty
     · exact Effect.Unpublished.empty
   | unpark processId => exact State.unparkEffect_unpublished _ _
