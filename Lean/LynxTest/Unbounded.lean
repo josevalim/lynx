@@ -337,6 +337,108 @@ theorem lock_waits_on_holders (dispatcher : Dispatcher) (moves instances : Nat)
   intro recorded found
   exact good.recorded found 0 Locked rfl rfl
 
+/-! ### Casts, whose server's invariant needs what clients cast -/
+
+/-- An adder, which adds every integer it is cast to its count. -/
+private def adder : GenServer.Callbacks :=
+  { «init/1» := some fun count => pure (ok count)
+    «handle_cast/2» := some fun request count => pure (match request, count with
+      | .integer added, .integer n => .tuple #[.atom "noreply", .integer (n + added)]
+      | _, _ => .tuple #[.atom "noreply", count]) }
+
+/-- The messages the adder receives: casts of nonnegative integers, and the
+exit and monitor signals every process may receive. Calls are not among
+them: a call tagged `'$gen_cast'` would be answered with what looks like a
+cast of any reply. -/
+private def Adds (message : Term) : Prop :=
+  (∃ added : Int, 0 ≤ added ∧ message = .tuple #[.atom "$gen_cast", .integer added]) ∨
+  (∃ source reason, message = .tuple #[.atom "EXIT", .pid source, reason]) ∨
+  (∃ reference source reason,
+    message = .tuple #[.atom "DOWN", .reference reference, .atom "process", .pid source, reason])
+
+/-- What a law over the adder allows: it records only nonnegative counts, and
+receives only what `Adds` holds of. -/
+private def adderAllowed : Allowed where
+  records := serversOk [Counted]
+  receives target message := target = [1] → Adds message
+  exits _ source reason _ := .inr (.inl ⟨source, reason, rfl⟩)
+  downs _ reference source reason _ := .inr (.inr ⟨reference, source, reason, rfl⟩)
+
+/-- Nobody asks the adder anything, as it receives no calls. -/
+private theorem adder_unasked {caller : Term} (asked : GenServer.Asked adderAllowed [0 + 1] caller) : False := by
+  rcases asked with ⟨_, adds⟩ | ⟨_, adds⟩ <;>
+    rcases adds rfl with ⟨_, _, same⟩ | ⟨_, _, same⟩ | ⟨_, _, _, same⟩ <;> simp at same
+
+private theorem adder_keeps : GenServer.Keeps adderAllowed [0 + 1] adder Counted where
+  allowed _ holds := serversOk_self (index := 0) rfl holds
+  replies _ _ _ _ asked := absurd asked adder_unasked
+  checks _ found := by cases found
+  call _ found := by cases found
+  cast handleCast found request state holds received := by
+    simp only [adder, Option.some.injEq] at found
+    subst found
+    obtain ⟨count, counted, rfl⟩ := holds
+    rcases received rfl with ⟨added, nonnegative, same⟩ | ⟨_, _, same⟩ | ⟨_, _, _, same⟩ <;>
+      simp only [Term.tuple.injEq, Array.mk.injEq, List.cons.injEq, Term.atom.injEq, and_true, true_and] at same
+    · subst same
+      exact .ok ⟨count + added, by omega, rfl⟩
+    all_goals simp at same
+  info _ found := by cases found
+  continued _ found := by cases found
+  terminate _ found := by cases found
+
+private def adderServer : Server := ⟨.atom "adder", .atom "adder", adder, .integer 0⟩
+
+/-- Incrementers, which cast `1` to the adder on each move. -/
+private def incrementer : Client.Callbacks :=
+  { «init/2» := some fun servers _ => pure servers
+    «step/1» := some fun servers => do
+      match servers with
+      | .map [(_, server)] =>
+        let _ ← Erlang.gen_server.«cast/2» deep server (.integer 1)
+        pure (ok servers)
+      | _ => pure (ok servers) }
+
+/-- However many clients run, and however many times each casts, the adder
+only records nonnegative counts. This holds because every cast adds a
+nonnegative integer, which the clients' code shows. -/
+theorem adder_records_counts (dispatcher : Dispatcher) (moves instances : Nat)
+    {elapsed : PID → Nat → Nat} {events : List Event} {state : State}
+    {tasks : List (PID × Concurrent.Task Term)} {finished : Option (Except Exception Term)} {exhausted : Bool}
+    (run : Run (.start {} (root dispatcher [adderServer] [⟨.atom "incrementers", incrementer, .nil⟩] moves
+      instances true) elapsed) events (.running state tasks finished exhausted)) :
+    ∀ recorded, (state.process [1]).recorded = some recorded → Counted recorded := by
+  have good := root_records dispatcher _ _ moves instances true none adderAllowed
+    (fun index server found => by
+      match index with
+      | 0 =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at found
+        subst found
+        exact ⟨Counted, adder_keeps, .ok ⟨0, by omega, rfl⟩⟩
+      | _ + 1 => simp at found)
+    (fun _ _ => ⟨fun same => by simp at same, fun same => by simp at same⟩)
+    (fun role inside index above started publishing => by
+      simp only [List.mem_singleton] at inside
+      subst inside
+      refine Client.run_publishes _ _ _ _ _ (fun recorded index' invariant found same => ?_)
+        (fun _ found => ?_) (fun _ found servers => ?_)
+      · have bound : index' < 1 := (List.getElem?_eq_some_iff.mp found).1
+        simp only [List.cons.injEq, and_true] at same
+        simp at above
+        omega
+      · simp only [incrementer, Option.some.injEq] at found
+        subst found
+        exact .ok
+      · simp only [incrementer, Option.some.injEq] at found
+        subst found
+        dsimp only
+        split
+        · exact Result.Publishes.bind' (GenServer.cast_publishes _ _ _ fun _ _ _ => .inl ⟨1, by omega, rfl⟩)
+            fun _ => .ok
+        · exact .ok) run
+  intro recorded found
+  exact good.recorded found 0 Counted rfl rfl
+
 end LynxTest.Unbounded
 
 /-! Axiom audits of the runs that publish only what their code allows, of

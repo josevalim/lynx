@@ -588,6 +588,18 @@ theorem elixirCall_publishes (dispatcher : Dispatcher) (server request timeout :
       quiet
   all_goals exact .error
 
+/-- A cast to a server, as `GenServer.cast/2` and `gen_server:cast/2` make it,
+publishes only what `ok` allows, when `ok` allows the server's pid, and only
+it, to receive `{'$gen_cast', Request}`. -/
+theorem cast_publishes (dispatcher : Dispatcher) (server request : Term)
+    (allowed : ∀ pid, server = .pid pid → ok.receives pid (.tuple #[.atom "$gen_cast", request])) :
+    Result.Publishes ok self none (cast dispatcher server request) := by
+  unfold cast
+  split
+  all_goals first
+    | exact .error
+    | exact .send (allowed _ rfl) .ok
+
 end Lynx.Servers.GenServer
 
 namespace Lynx.Servers.Client
