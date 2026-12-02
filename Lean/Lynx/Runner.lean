@@ -1810,12 +1810,19 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
           if invariant.isNull then return Unhygienic.run `(fun _ => True)
           fields invariant ["name", "purity", "dispatches"]
           let level ← level invariant "purity" "dispatches"
-          unless returnsExcept level do
-            throw "the invariants of a law over any number of clients may only return Except"
           let callee := functionName (← str invariant "name") (arity + 1)
-          let call : TSyntax `term := if level == "pure" then Unhygienic.run `($callee $args* $state)
-            else Unhygienic.run `($apply $callee $table $depth $args* $state)
-          pure (Unhygienic.run `(fun $state:ident => $call = $exceptOk $trueTerm))
+          if level == "pure" then
+            return Unhygienic.run `(fun $state:ident => $callee $args* $state = $exceptOk $trueTerm)
+          -- An invariant applying function values holds of a state when it returns
+          -- `true` at some call depth of its own, whatever depth the servers run
+          -- at, as applying a function value that dispatches further takes one
+          -- level. As with the checks of bounded laws, it returns `Result` only
+          -- when it may apply a function value of the program that needs a
+          -- process, and then holds when it returns `true` at once.
+          let invariantDepth := fresh "invariantDepth"
+          let holds := mkIdent (if returnsExcept level then ``Except.ok else ``Lynx.Result.ok)
+          pure (Unhygienic.run `(fun $state:ident => ∃ $invariantDepth:ident : $natType,
+            $apply $callee $table $invariantDepth $args* $state = $holds $trueTerm))
         let server := functionName (← str unbounded "server") (arity + 2)
         let invariably := mkIdent `Lynx.Servers.invariably
         pure (Unhygienic.run `(∀ $depth:ident : $natType, ∀ $moves:ident $instances:ident : $termType,
@@ -1834,11 +1841,15 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
         let checks ← (← arr accept "checks").mapM fun check => do
           fields check ["name", "purity", "dispatches"]
           let level ← level check "purity" "dispatches"
-          unless returnsExcept level do
-            throw "the checks of a law over servers may only return Except"
           let callee := functionName (← str check "name") (arity + 1)
           let call : TSyntax `term := if level == "pure" then Unhygienic.run `($callee $args* $states)
             else Unhygienic.run `($apply $callee $table $depth $args* $states)
+          -- The translator rejects checks that need a process themselves, so a check
+          -- returns `Result` only when it may apply a function value of the program
+          -- that does. Such a check holds when it returns `true` at once, as an
+          -- `always` property does (`Lynx.Servers.verdict`).
+          let call : TSyntax `term := if returnsExcept level then call
+            else Unhygienic.run `(Except.ok ($(mkIdent `Lynx.Servers.verdict) $call))
           pure (Unhygienic.run `(fun $states:ident => $call))
         let instances := Syntax.mkNumLit (toString (← (← field accept "instances").getNat?))
         let publishes := mkIdent (if ← (← field accept "publishes").getBool? then ``true else ``false)

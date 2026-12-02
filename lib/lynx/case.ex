@@ -318,9 +318,14 @@ defmodule Lynx.Case do
             Lynx.Servers.invariably [invariant, ...]
               (Lynx.apply «name:server/n» table depth args moves instances)
 
-      with each invariant a `fun state => ... = Except.ok Lynx.Term.true`, or
-      `fun _ => True` for servers without one, in the order of their names,
-      and `table` the program's function table, if any.
+      with each pure invariant a `fun state => ... = Except.ok Lynx.Term.true`,
+      or `fun _ => True` for servers without one, in the order of their
+      names, and `table` the program's function table, if any. Applying a
+      function value that dispatches further takes a level of call depth, so
+      an invariant that applies function values holds at a depth of its own,
+      `fun state => ∃ invariantDepth, Lynx.apply ... table invariantDepth
+      args state = ok Lynx.Term.true`, with `Lynx.Result.ok` when a function
+      value of the program may need a process.
       `Lynx.Servers.invariably_root` proves it from callbacks that keep
       stronger invariants, which imply the law's (`Lynx.Servers.GenServer.Keeps`),
       and an `init/1` that establishes them, whatever the clients do. An
@@ -361,7 +366,10 @@ defmodule Lynx.Case do
       in `c:GenServer.init/1`.
       The translated arities of `expects` and `reaches` are increased by one.
       Like invariants, they may only depend on `states` and the law's
-      arguments.
+      arguments. They may apply function values, as `Enum` functions do, and
+      a run meets them only when they return `true` without raising,
+      exhausting the depth, or applying a function value that needs a
+      process.
 
     * `:invariants` — a keyword list from server names to a property of
       that server's own state, which it reads as `state`:

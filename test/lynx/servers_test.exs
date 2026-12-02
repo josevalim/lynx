@@ -21,10 +21,23 @@ defmodule Lynx.ServersTest.Bumper do
   end
 end
 
+defmodule Lynx.ServersTest.CallingBumper do
+  # Bumps the counter through a function value on each move.
+  use Lynx.Recorder
+  use Lynx.Client
+
+  def init(%{counter: counter}, _arg), do: counter
+
+  def step(counter) do
+    :lists.foreach(fn message -> GenServer.call(counter, message, :infinity) end, [:bump])
+    {:ok, counter}
+  end
+end
+
 defmodule Lynx.ServersTest.ChoosingBumper do
-  # On each move, skips the counter, bumps it, or stops with `:done`,
-  # counting its bumps. It bumps at most once: its third clause never holds
-  # within a move, and raises if a law ever runs it.
+  # On each move, skips the counter, bumps it through a function value, or
+  # stops with `:done`, counting its bumps. It bumps at most once: its third
+  # clause never holds within a move, and raises if a law ever runs it.
   use Lynx.Recorder
   use Lynx.Client
 
@@ -36,7 +49,7 @@ defmodule Lynx.ServersTest.ChoosingBumper do
         {:ok, state}
 
       :bump when bumps == 0 ->
-        _ = GenServer.call(counter, :bump, :infinity)
+        :lists.foreach(fn message -> GenServer.call(counter, message, :infinity) end, [:bump])
         {:ok, %{state | bumps: bumps + 1}}
 
       :again when bumps > 0 ->
@@ -83,7 +96,14 @@ defmodule Lynx.ServersTest do
   use ExUnit.Case, async: true
   use Lynx.Case
 
-  alias Lynx.ServersTest.{Bumper, ChoosingBumper, Counter, CountingBumper, SeeingBumper}
+  alias Lynx.ServersTest.{
+    Bumper,
+    CallingBumper,
+    ChoosingBumper,
+    Counter,
+    CountingBumper,
+    SeeingBumper
+  }
 
   test "server laws are not evaluated on the BEAM" do
     assert_raise RuntimeError, ~r"server law bumps_count/1 cannot be evaluated", fn ->
@@ -91,11 +111,11 @@ defmodule Lynx.ServersTest do
     end
   end
 
-  # The counter's count is the number of bumps its clients made.
-  def counted?([{_, count}], bumpers), do: count == bumps(bumpers)
-
-  defp bumps([]), do: 0
-  defp bumps([{_, %{bumps: bumps}} | bumpers]), do: bumps + bumps(bumpers)
+  # The counter's count is the number of bumps its clients made, counted by
+  # applying a function value of a program whose function values may call
+  # the counter.
+  def counted?([{_, count}], bumpers),
+    do: count == :lists.foldl(fn {_, %{bumps: bumps}}, sum -> bumps + sum end, 0, bumpers)
 
   # Every count a client was given, and has not forgotten, is below the
   # counter's.
@@ -113,7 +133,7 @@ defmodule Lynx.ServersTest do
     # Tests: `expects:` reading `states` at the end of every run, servers and
     # clients publishing without checks, `Lynx.Client.choices/1` (the count
     # matches the bumps whichever way each client chooses, including
-    # stopping), a recursive helper in a property, and the kernel
+    # stopping), a check applying function values, and the kernel
     # (`lynx_kernel`) leaving unknown a law argument the clients receive but
     # never read.
     server_law bumps_count(argument),
@@ -126,12 +146,12 @@ defmodule Lynx.ServersTest do
       proof: ~LEAN"""
       refine ⟨8, ?_⟩
       exact Lynx.Servers.concurrent_of_check
-        (Lynx.apply «bumps_count:server/1» [] 8 argument) 1 2 256
+        (Lynx.apply «bumps_count:server/1» Erlang.program.fun_table 8 argument) 1 2 256
         (by lynx_kernel)
       """
 
     # Tests: `invariants:`, `always:` (checked as servers publish and at the
-    # end), `Lynx.Client.update/1`, `trust: :native` with `lynx_native`, and
+    # end) with a recursive helper, `Lynx.Client.update/1`, `trust: :native` with `lynx_native`, and
     # `lynx_counterexample` on a law that holds. Clients forget the count
     # they were given before they finish, so only checks during runs could
     # catch a counter that forgets to count a bump. The kernel checks of
@@ -145,7 +165,7 @@ defmodule Lynx.ServersTest do
       proof: ~LEAN"""
       refine ⟨8, ?_⟩
       exact Lynx.Servers.concurrent_of_check
-        (Lynx.apply «clients_see_behind:server/0» [] 8) 1 2 1024
+        (Lynx.apply «clients_see_behind:server/0» Erlang.program.fun_table 8) 1 2 1024
         (by lynx_counterexample; lynx_native)
       """
 
@@ -159,7 +179,7 @@ defmodule Lynx.ServersTest do
       proof: ~LEAN"""
       refine ⟨8, ?_⟩
       exact Lynx.Servers.reachable_of_schedule
-        (Lynx.apply «bumpers_may_bump:server/0» [] 8) 1 2 (fun _ _ => 0)
+        (Lynx.apply «bumpers_may_bump:server/0» Erlang.program.fun_table 8) 1 2 (fun _ _ => 0)
         (by lynx_witness)
       """
 
@@ -214,6 +234,62 @@ defmodule Lynx.ServersTest do
           exact .ok ⟨trivial, (counted _).mpr ⟨count + 1, by omega, rfl⟩⟩
         · exact .error fun _ found => by cases found
       · exact (counted _).mpr started
+      """
+
+    # Tests: an invariant applying a function value that applies another, in
+    # a program whose function values may call the counter, so it holds only
+    # from a call depth of its own.
+    server_law counter_stays_integer(start),
+      requires: is_integer(start),
+      config: %{servers: %{counter: {Counter, start}}, clients: %{bumpers: {CallingBumper, nil}}},
+      bound: :infinity,
+      invariants: [counter: :lists.all(fn x -> :lists.all(&is_integer/1, [x]) end, [state])],
+      proof: ~LEAN"""
+      have integer : ∀ n : Int, ∃ d : Nat, Lynx.apply «counter_stays_integer:invariant:counter/2»
+          Erlang.program.fun_table d start (.integer n) = Lynx.Result.ok Lynx.Term.true :=
+        fun n => ⟨2, by rfl⟩
+      have other : ∀ (state : Lynx.Term) (d : Nat), (∀ n : Int, state ≠ .integer n) →
+          Lynx.apply «counter_stays_integer:invariant:counter/2» Erlang.program.fun_table d start
+            state ≠ Lynx.Result.ok Lynx.Term.true := by
+        intro state d notInteger
+        cases d with
+        | zero => intro holds; cases holds
+        | succ d =>
+          cases state <;> first
+            | exact absurd rfl (notInteger _)
+            | simp [«counter_stays_integer:invariant:counter/2», Erlang.lists.«all/2»,
+                «-counter_stays_integer:invariant:counter/2-fun-0-/1», «erlang:is_integer/1»,
+                Erlang.erlang.«is_function/2», Erlang.erlang.«is_integer/1», Lynx.Result.ofExcept,
+                Lynx.Result.tryWith, Lynx.Result.handle, Lynx.Result.bind]
+      have integers : ∀ state, (∃ d : Nat, Lynx.apply «counter_stays_integer:invariant:counter/2»
+          Erlang.program.fun_table d start state = Lynx.Result.ok Lynx.Term.true) ↔
+          ∃ n : Int, state = .integer n := by
+        intro state
+        refine ⟨fun ⟨d, holds⟩ => ?_, fun ⟨n, same⟩ => same ▸ integer n⟩
+        cases state <;> first
+          | exact ⟨_, rfl⟩
+          | exact absurd holds (other _ d fun _ same => by cases same)
+      have started : ∃ n : Int, start = .integer n := by
+        cases start <;> simp_all [«counter_stays_integer:requires/1», Erlang.erlang.«is_integer/1»,
+          Lynx.Term.true]
+      intro depth moves instances
+      refine Lynx.Servers.invariably_of_allowed _ _ _ _ _ _ _ (.ofRecords (Lynx.Servers.serversOk _))
+        (fun _ _ => id) (.single (invariant := fun state => ∃ d : Nat,
+            Lynx.apply «counter_stays_integer:invariant:counter/2» Erlang.program.fun_table d start
+              state = _)
+          { allowed := fun _ holds => Lynx.Servers.serversOk_self (index := 0) rfl holds
+            replies := fun _ _ _ _ _ => trivial
+            call := fun _ found request caller state holds _ => ?_ } (.ok ?_))
+        (fun _ _ => ⟨trivial, trivial⟩) .any
+      · cases found
+        obtain ⟨n, rfl⟩ := (integers state).mp holds
+        dsimp only
+        unfold Elixir.Lynx.ServersTest.Counter.«handle_call/3»
+        split
+        · simp only [Erlang.erlang.«+/2», Lynx.Result.ofExcept, bind, Except.bind, pure, Except.pure]
+          exact .ok ⟨trivial, (integers _).mpr ⟨n + 1, rfl⟩⟩
+        · exact .error fun _ found => by cases found
+      · exact (integers _).mpr started
       """
   end
 end
