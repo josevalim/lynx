@@ -199,7 +199,7 @@ also receives messages for the caller until the monitor ends. -/
 /-- End a monitor and its alias. -/
 @[expose] def «demonitor/1» (_ : Dispatcher) (reference : Term) : Result :=
   match reference with
-  | .reference id => .request (.demonitor id false) fun _ => .ok (.atom "true")
+  | .reference id => .request (.demonitor id false false) .ok
   | _ => .error (.error (.atom "badarg"))
 
 /-- End a monitor and its alias. When the monitor was no longer active, `flush`
@@ -208,7 +208,7 @@ its `DOWN` message. `info` returns whether the monitor was still active. -/
 @[expose] def «demonitor/2» (_ : Dispatcher) (reference options : Term) : Result :=
   match reference, (Term.properList? options).bind Term.demonitorOptions with
   | .reference id, some (flush, info) =>
-      .request (.demonitor id flush) fun found => .ok (if info = true then found else .atom "true")
+      .request (.demonitor id flush info) .ok
   | _, _ => .error (.error (.atom "badarg"))
 
 /-- Send `message` once a timer of `time` milliseconds fires, replying the

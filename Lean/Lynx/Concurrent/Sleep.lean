@@ -649,7 +649,10 @@ private theorem State.requestEffect_steady (state : State) (processId : PID) (qu
   cases query <;> simp only [State.requestEffect]
   · exact allocated.andThen (Effect.Steady.ite _ Effect.Steady.empty
       ((State.unparkEffect_steady _ _).andThen (by steady_modify)))
-  · steady_modify
+  · rename_i reference flush info
+    refine Effect.Steady.modify fun process none => ?_
+    obtain ⟨-, -, -, children, -, exiting, -⟩ := ProcessState.demonitor_keeps reference flush info process
+    exact ⟨exiting.trans none, children⟩
   · repeat' split
     all_goals first
       | exact Effect.Steady.empty
@@ -724,9 +727,10 @@ private theorem State.handleEffect_steady (state : State) (processId : PID) (ent
     · steady_modify
     · exact Effect.Steady.empty
   · steady_modify
-  · refine (Effect.Steady.ite _ (by steady_modify) Effect.Steady.empty).andThen
-      (Effect.Steady.ite _ ((by steady_modify : Effect.Steady _ _).andThen ?_) Effect.Steady.empty)
-    unfold appendEffect; steady_modify
+  · rename_i reference reason
+    refine Effect.Steady.modify fun process none => ?_
+    obtain ⟨-, -, -, children, -, exiting, -⟩ := ProcessState.down_keeps source reference reason process
+    exact ⟨exiting.trans none, children⟩
   · exact State.sendEffect_steady _ _ _ _
   · exact Effect.Steady.empty
   · exact Effect.Steady.empty

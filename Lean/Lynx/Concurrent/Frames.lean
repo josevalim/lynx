@@ -851,14 +851,7 @@ private def State.requestEffect (state : State) (processId : PID) : Request → 
             monitoring := Kernel.append process.monitoring [(reference, target)]
             aliases := if alias then Kernel.append process.aliases [reference] else process.aliases
             parked := some (target, reference) }))
-  | .demonitor reference _ =>
-      .modify processId fun process =>
-        { process with
-          monitoring := Kernel.filter (·.1 != reference) process.monitoring
-          aliases := Kernel.erase process.aliases reference
-          parked := match process.parked with
-            | some (_, parked) => if parked == reference then none else process.parked
-            | none => none }
+  | .demonitor reference flush info => .modify processId (·.demonitor reference flush info)
   | .link target =>
       if target = processId then {} else
       let process := state.process processId
@@ -934,9 +927,10 @@ private theorem Realizes.request (state : State) (processId : PID) (next : Term 
     split
     · exact (Realizes.allocate _ _).andThen (Realizes.refl _)
     · exact (Realizes.allocate _ _).andThen ((Realizes.unpark _ _).andThen (Realizes.modify _ _ _))
-  | demonitor reference flush =>
+  | demonitor reference flush info =>
     simp only [State.requestEffect, State.request]
-    split <;> exact Realizes.modify _ _ _
+    repeat' split
+    all_goals exact Realizes.modify _ _ _
   | link target =>
     simp only [State.requestEffect, State.request]
     by_cases self : target = processId
@@ -1137,16 +1131,7 @@ private def State.handleEffect (state : State) (processId : PID) (entry : Entry)
       else {}
   | .monitor reference =>
       .modify processId fun process => { process with monitors := Kernel.append process.monitors [(reference, source)] }
-  | .down reference reason =>
-      let cleared : Effect := if isNormal reason && Kernel.contains process.eagerExits source then
-          .modify processId fun process => { process with eagerExits := Kernel.filter (· != source) process.eagerExits }
-        else {}
-      cleared.andThen (if Kernel.any process.monitoring (·.1 == reference) then
-        (Effect.modify processId fun process =>
-          { process with monitoring := Kernel.filter (·.1 != reference) process.monitoring
-                         aliases := Kernel.erase process.aliases reference }).andThen
-          (appendEffect processId (.tuple #[.atom "DOWN", .reference reference, .atom "process", .pid source, reason]))
-        else {})
+  | .down reference reason => .modify processId (·.down source reference reason)
   | .isAlive => state.sendEffect processId source (.reply (.atom "true"))
   | .reply _ | .flush => {}
 
@@ -1169,21 +1154,7 @@ private theorem Realizes.handle (state : State) (processId : PID) (waiting : Opt
     · exact Realizes.modify _ _ _
     · exact Realizes.refl _
   · exact Realizes.modify _ _ _
-  · rename_i reference reason
-    have cleared : Realizes (if isNormal reason && Kernel.contains (state.process processId).eagerExits source then
-          Effect.modify processId fun process => { process with eagerExits := Kernel.filter (· != source) process.eagerExits }
-        else {}) state (if isNormal reason && Kernel.contains (state.process processId).eagerExits source then
-          state.modify processId fun process =>
-            { process with eagerExits := Kernel.filter (· != source) process.eagerExits }
-        else state) := by
-      split
-      · exact Realizes.modify _ _ _
-      · exact Realizes.refl _
-    by_cases active : Kernel.any (state.process processId).monitoring (·.1 == reference) = true
-    · simp only [active, ↓reduceIte]
-      exact cleared.andThen ((Realizes.modify _ _ _).andThen (Realizes.append _ _ _))
-    · simp only [active, Bool.false_eq_true, ↓reduceIte]
-      exact cleared.andThen (Realizes.refl _)
+  · exact Realizes.modify _ _ _
   · exact Realizes.send _ _ _ _
   · split <;> exact Realizes.refl _
   · split <;> exact Realizes.refl _
@@ -1607,6 +1578,49 @@ macro_rules
         | (simp (config := { decide := true }) [bitsOf, tailBit, headBit] at read)
         | (simp (config := { decide := true }) [bitsOf, headBit] at written)
         | simp)
+
+/-- Handling a `DOWN` reads and writes the monitors and their aliases, and the
+eager link exits for a `normal` one, and writes the mailbox. -/
+private theorem Framed.down (source : PID) (reference : List Nat) (reason : Term) (base : ProcessState) :
+    Framed (bitsOf (Field.monitoring ||| Field.aliases ||| (if isNormal reason then Field.eagerExits else 0)))
+      (bitsOf (Field.monitoring ||| Field.aliases ||| (if isNormal reason then Field.eagerExits else 0) |||
+        Field.mailbox)) base (·.down source reference reason) := by
+  have reads : ∀ {process : ProcessState}, process.Same
+      (bitsOf (Field.monitoring ||| Field.aliases ||| (if isNormal reason then Field.eagerExits else 0))) base →
+      process.monitoring = base.monitoring ∧ process.aliases = base.aliases ∧
+        (isNormal reason = true → process.eagerExits = base.eagerExits) := by
+    intro process same
+    refine ⟨same.2.2 .monitoring (by cases isNormal reason <;> decide),
+      same.2.2 .aliases (by cases isNormal reason <;> decide), fun normal => ?_⟩
+    exact same.2.2 .eagerExits (by simp only [normal, ↓reduceIte]; decide)
+  refine ⟨fun process _ part none => ?_, fun process process' same same' part written equal => ?_,
+    ⟨0, [], by decide, fun _ => rfl, fun _ => rfl, fun process _ => ?_⟩,
+    fun read => ?_, fun read => ?_, fun written => ?_, fun _ process _ => ?_⟩
+  · cases normal : isNormal reason <;> simp only [normal, ↓reduceIte] at none <;>
+      unfold ProcessState.down <;> simp only [normal, Bool.false_and, Bool.true_and, Bool.false_eq_true,
+        ↓reduceIte] <;> (repeat' split) <;>
+      cases part <;> first | rfl | (simp (config := { decide := true }) at none; done)
+  · obtain ⟨monitoring, aliases, eager⟩ := reads same
+    obtain ⟨monitoring', aliases', eager'⟩ := reads same'
+    have sameMonitoring : process.monitoring = process'.monitoring := monitoring.trans monitoring'.symm
+    have sameAliases : process.aliases = process'.aliases := aliases.trans aliases'.symm
+    cases normal : isNormal reason
+    · simp only [normal, ↓reduceIte] at written
+      unfold ProcessState.down
+      simp only [normal, Bool.false_and, Bool.false_eq_true, ↓reduceIte, sameMonitoring]
+      cases part <;> simp only [ProcessState.get] at equal ⊢ <;> split <;> (try simp_all) <;> rfl
+    · simp only [normal, ↓reduceIte] at written
+      have sameEager : process.eagerExits = process'.eagerExits := (eager normal).trans (eager' normal).symm
+      unfold ProcessState.down
+      simp only [normal, Bool.true_and, sameMonitoring, sameEager]
+      cases part <;> simp only [ProcessState.get] at equal ⊢ <;> (repeat' split) <;> (try simp_all) <;> rfl
+  · unfold ProcessState.down; dsimp only; (repeat' split) <;> simp
+  all_goals first
+    | (by_cases normal : isNormal reason = true <;>
+        simp (config := { decide := true }) [normal, bitsOf, tailBit, headBit] at read; done)
+    | (by_cases normal : isNormal reason = true <;>
+        simp (config := { decide := true }) [normal, bitsOf, headBit] at written; done)
+    | (unfold ProcessState.down; dsimp only; (repeat' split) <;> rfl)
 
 private example (base : ProcessState) :
     Framed (bitsOf 0) (bitsOf Field.parked) base (fun process => { process with parked := none }) := by
@@ -2183,17 +2197,42 @@ private theorem Effect.InFrames.receiveStep (state : State) (processId : PID) (r
     (fun read => by simp [bitsOf, quiet.2] at read) (fun read => by simp [bitsOf, quiet.1] at read)
     (fun written => by simp [bitsOf] at written; contradiction)
 
-private theorem Effect.InFrames.demonitorStep (state : State) (processId : PID) (reference : List Nat) :
-    (Effect.modify processId fun process =>
-      { process with
-        monitoring := Kernel.filter (·.1 != reference) process.monitoring
-        aliases := Kernel.erase process.aliases reference
-        parked := match process.parked with
-          | some (_, parked) => if parked == reference then none else process.parked
-          | none => none }).InFrames
+/-- A demonitor of an active monitor that does not tell whether its `DOWN` was
+handled only ends the monitor: it reads and writes the monitors, their
+aliases and the parked monitor signal. -/
+private theorem Framed.demonitor (reference : List Nat) (base : ProcessState)
+    (active : Kernel.any base.monitoring (·.1 == reference) = true) :
+    Framed (bitsOf (Field.monitoring ||| Field.aliases ||| Field.parked))
+      (bitsOf (Field.monitoring ||| Field.aliases ||| Field.parked)) base (·.demonitor reference true false) := by
+  have equal : ∀ process : ProcessState, process.Same (bitsOf (Field.monitoring ||| Field.aliases ||| Field.parked))
+      base → process.demonitor reference true false = process.endMonitor reference := fun process same => by
+    have monitoring : process.monitoring = base.monitoring := same.2.2 .monitoring (by decide)
+    simp only [ProcessState.demonitor, Bool.not_false, Bool.and_self, ↓reduceIte, monitoring, active,
+      Bool.not_true, Bool.and_false, Bool.false_eq_true]
+  have framed : Framed (bitsOf (Field.monitoring ||| Field.aliases ||| Field.parked))
+      (bitsOf (Field.monitoring ||| Field.aliases ||| Field.parked)) base (·.endMonitor reference) := by
+    unfold ProcessState.endMonitor; framed_update
+  obtain ⟨keeps, depends, ⟨dropped, added, few, head, tail, queue⟩, tailHead, headQueue, writesHead, live⟩ := framed
+  exact ⟨fun process same part none => by
+      dsimp only; rw [equal process same]; exact keeps process same part none,
+    fun process process' same same' part written sameField => by
+      dsimp only; rw [equal process same, equal process' same']
+      exact depends process process' same same' part written sameField,
+    ⟨dropped, added, few, head, tail, fun process same => by
+      dsimp only; rw [equal process same]; exact queue process same⟩,
+    tailHead, headQueue, writesHead, fun none process same => by
+      dsimp only; rw [equal process same]; exact live none process same⟩
+
+private theorem Effect.InFrames.demonitorStep (state : State) (processId : PID) (reference : List Nat)
+    (active : ∀ process, state.record processId = some process →
+      Kernel.any process.monitoring (·.1 == reference) = true) :
+    (Effect.modify processId (·.demonitor reference true false)).InFrames
       [(processId, Field.monitoring ||| Field.aliases ||| Field.parked,
         Field.monitoring ||| Field.aliases ||| Field.parked)] state :=
-  Effect.InFrames.single (fun _ => by framed_update) ⟨8, by decide, .inl (by decide)⟩ (by decide)
+  Effect.InFrames.modify (List.mem_singleton.mpr rfl) ⟨8, by decide, .inl (by decide)⟩ fun process found =>
+    (Framed.demonitor reference process (active process found)).widen (fun _ read => read) (fun _ written => written)
+      (List.mem_singleton.mpr rfl) fun entry mem _ => by
+        simp only [List.mem_singleton] at mem; subst mem; dsimp only; decide
 
 /-- Effects changing records alike are within the same frames. -/
 private theorem Effect.InFrames.of_record {effect effect' : Effect} {frames : List Frame} {state : State}
@@ -2589,44 +2628,24 @@ private theorem Effect.InFrames.handle {state : State} {tasks : List (PID × Tas
       rw [Task.handleEffect_of_continues queue (by simp only [State.handle]; try split <;> rfl)]
       simp only [Option.some.injEq, Prod.mk.injEq] at found
       rw [← found.1]
-      have restFramed : ∀ (state' : State) (monitored : Bool),
-          (if monitored then
-            (Effect.modify processId fun process =>
-              { process with monitoring := Kernel.filter (·.1 != reference) process.monitoring
-                             aliases := Kernel.erase process.aliases reference }).andThen
-              (appendEffect processId (.tuple #[.atom "DOWN", .reference reference, .atom "process", .pid source, reason]))
-            else {}).InFrames ([(processId, Field.monitoring ||| Field.aliases, Field.monitoring ||| Field.aliases)] ++
-              [(processId, 0, Field.mailbox)]) state' := by
-        intro state' monitored
-        split
-        · exact Effect.InFrames.andThen_quiet
-            (Effect.InFrames.single (fun _ => by framed_update) ⟨8, by decide, .inr (by decide)⟩ (by decide))
-            (Effect.InFrames.single (fun _ => by framed_update) ⟨2, by decide, .inr (by decide)⟩ (by decide))
-            (by quiet_frames) (by quiet_frames)
-        · exact Effect.InFrames.empty _ _
       cases normal : isNormal reason
       · simp only [normal, Bool.false_eq_true, ↓reduceIte, Nat.or_zero] at found ⊢
-        apply Effect.InFrames.cover (Effect.InFrames.handleWith queue (frames := [] ++
-          ([(processId, Field.monitoring ||| Field.aliases, Field.monitoring ||| Field.aliases)] ++
-            [(processId, 0, Field.mailbox)])) ?inner (by quiet_frames))
-        · exact Covered.single (by covered_single)
-        · exact WellFramed.handle queue (by decide)
-        case inner =>
-          simp only [State.handleEffect, normal, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
-          exact Effect.InFrames.andThen_quiet (Effect.InFrames.empty _ _) (restFramed _ _) (by quiet_frames) (by quiet_frames)
+        refine (Effect.InFrames.handleWith queue (frames := [(processId, Field.monitoring ||| Field.aliases,
+            Field.monitoring ||| Field.aliases ||| Field.mailbox)]) ?_
+          (by intro entry mem; simp only [List.mem_singleton] at mem; subst mem; dsimp only; decide)).cover
+          (Covered.single (by covered_single)) (WellFramed.handle queue (by decide))
+        simp only [State.handleEffect]
+        exact Effect.InFrames.single (fun base => by simpa [normal] using Framed.down source reference reason base)
+          ⟨8, by decide, .inr (by decide)⟩ (by decide)
       · simp only [normal, ↓reduceIte] at found ⊢
-        apply Effect.InFrames.cover (Effect.InFrames.handleWith queue (frames := [(processId, Field.eagerExits, Field.eagerExits)] ++
-          ([(processId, Field.monitoring ||| Field.aliases, Field.monitoring ||| Field.aliases)] ++
-            [(processId, 0, Field.mailbox)])) ?inner (by quiet_frames))
-        · exact Covered.single (by covered_single)
-        · exact WellFramed.handle queue (by decide)
-        case inner =>
-          simp only [State.handleEffect, normal, Bool.true_and]
-          refine Effect.InFrames.andThen_quiet ?_ (restFramed _ _) (by quiet_frames) (by quiet_frames)
-          split
-          · rename_i contains; clear contains restFramed confined found queue popped
-            exact Effect.InFrames.single (fun _ => by framed_update) ⟨14, by decide, .inr (by decide)⟩ (by decide)
-          · exact Effect.InFrames.empty _ _
+        refine (Effect.InFrames.handleWith queue (frames := [(processId,
+            Field.monitoring ||| Field.aliases ||| Field.eagerExits,
+            Field.monitoring ||| Field.aliases ||| Field.eagerExits ||| Field.mailbox)]) ?_
+          (by intro entry mem; simp only [List.mem_singleton] at mem; subst mem; dsimp only; decide)).cover
+          (Covered.single (by covered_single)) (WellFramed.handle queue (by decide))
+        simp only [State.handleEffect]
+        exact Effect.InFrames.single (fun base => by simpa [normal] using Framed.down source reference reason base)
+          ⟨8, by decide, .inr (by decide)⟩ (by decide)
     | _ => simp at confined
 
 /-! ### Frames of a process ending -/
@@ -3467,12 +3486,11 @@ private theorem Task.ownView_agree {state other : State} {tasks : List (PID × T
           exact counter found.1.symm (by decide)
       simp only [Task.ownView, State.request, State.allocate, same]
       split <;> rfl
-    | demonitor reference flush =>
-      simp only [Task.ownFrames, State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found
-      have same := agree.get (head found.1.symm) .monitoring (by dsimp only [Part.bit]; decide)
-      simp only [ProcessState.get] at same
-      simp only [Task.ownView, State.request, same]
-      split <;> simp [Answer.shape]
+    | demonitor reference flush info =>
+      -- A confined demonitor does not tell whether the `DOWN` was handled.
+      have quiet : (flush && !info) = true := by
+        simp only [Bool.and_eq_true] at confined; simp only [Bool.and_eq_true]; exact confined.2.1.1
+      simp only [Task.ownView, State.request, quiet, Bool.true_or, ↓reduceIte, Answer.shape]
     | startTimer destination message duration =>
       simp only [Task.ownFrames, State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found
       have same := counter found.1.symm (by decide)
@@ -4727,6 +4745,18 @@ private theorem Clean.allocate {gone : PID → Bool} {processId : PID} {process 
     exact Bool.and_eq_true_iff.mpr ⟨Bool.and_eq_true_iff.mpr ⟨allocated alias carries own, held⟩, rest⟩
   | _ => simpa only [inert] using inside
 
+/-- What a demonitor of an active monitor that does not tell whether its
+`DOWN` was handled leaves. -/
+private theorem ProcessState.demonitor_quiet (reference : List Nat) (process : ProcessState)
+    (active : Kernel.any process.monitoring (·.1 == reference) = true) :
+    let ended := process.demonitor reference true false
+    ended.queue = process.queue ∧ ended.refCounter = process.refCounter ∧ ended.links = process.links ∧
+      ended.monitors = process.monitors ∧ ended.exiting = process.exiting ∧
+      ended.monitoring = Kernel.filter (·.1 != reference) process.monitoring ∧
+      ended.aliases = Kernel.erase process.aliases reference := by
+  simp only [ProcessState.demonitor, Bool.not_false, Bool.and_self, ↓reduceIte, active, ProcessState.endMonitor,
+    Bool.not_true, Bool.and_false, Bool.false_eq_true, and_self]
+
 /-- Removing a monitor and alias keeps a live record clean when no queued signal carries its reference. -/
 private theorem Clean.demonitor {gone : PID → Bool} {processId : PID} {process process' : ProcessState}
     {reference : List Nat} (clean : Clean gone processId process) (live : process.exiting = none)
@@ -4890,13 +4920,22 @@ private theorem Task.ownEffect_clean {state : State} {tasks : List (PID × Task 
     | persistentGet | persistentPut | persistentErase | persistentAwait =>
       simp only [Task.ownEffect]
       exact CleanOutside.recordless (State.requestEffect_recordless state processId rfl (fun _ => by simp_all)).1 sorted normalized
-    | demonitor reference flush =>
+    | demonitor reference flush info =>
+      cases flush <;> cases info <;>
+        simp only [Bool.false_and, Bool.not_true, Bool.and_false, Bool.false_eq_true] at confined
+      simp only [Bool.true_and, Bool.not_false, Bool.and_eq_true] at confined
+      obtain ⟨active, confined⟩ := confined
       simp only [Kernel.any_eq, Bool.not_eq_true', List.any_eq_false, Bool.not_eq_true] at confined
       simp only [Task.ownEffect, State.requestEffect]
-      refine CleanOutside.modify (fun _ => rfl) clean fun _ process' found' => ?_
+      obtain ⟨queue, refCounter, links, monitors, exiting, monitoring, aliases⟩ :=
+        ProcessState.demonitor_quiet reference process (same ▸ active)
+      refine CleanOutside.modify (fun process => by
+          rw [(ProcessState.demonitor_keeps reference true false process).2.2.2.2.2.1])
+        clean fun _ process' found' => ?_
       rw [found] at found'; cases found'
-      exact (clean processId (by simp) process found).demonitor (reference := reference) live live rfl rfl rfl rfl rfl
-        (fun entry mem => by have := confined entry (same ▸ mem); simpa using this) rfl
+      exact (clean processId (by simp) process found).demonitor (reference := reference) live (exiting.trans live)
+        queue refCounter links monitoring aliases
+        (fun entry mem => by have := confined entry (same ▸ mem); simpa using this) monitors
     | cancelTimer reference =>
       simp only [Task.ownEffect, State.requestEffect]
       split
@@ -5080,42 +5119,20 @@ private theorem Task.handleEffect_clean {state : State} {tasks : List (PID × Ta
     | down reference reason =>
       simp only [Kernel.any_eq, Bool.not_eq_true', List.any_eq_false, Bool.not_eq_true] at confined
       simp only [State.handleEffect]
-      refine CleanOutside.andThen ?_
-      -- Clearing an eager exit keeps the queue, the record live, and the state clean.
-      have cleared : ∀ (condition : Prop) [Decidable condition],
-          CleanOutside ((if condition then Effect.modify processId fun process =>
-            { process with eagerExits := Kernel.filter (· != source) process.eagerExits } else {}).apply
-              ((Effect.modify processId pop).apply state)) (fun _ => False) ∧
-          ((if condition then Effect.modify processId fun process =>
-            { process with eagerExits := Kernel.filter (· != source) process.eagerExits } else {}).apply
-              ((Effect.modify processId pop).apply state)).alive processId = true ∧
-          (((if condition then Effect.modify processId fun process =>
-            { process with eagerExits := Kernel.filter (· != source) process.eagerExits } else {}).apply
-              ((Effect.modify processId pop).apply state)).process processId).queue = rest := by
-        intro condition _
-        have queuePopped : (((Effect.modify processId pop).apply state).process processId).queue = rest := by
-          rw [State.process, recordPopped]
-          show (process.queue.drop 1) = rest
-          rw [← same, queue]; rfl
-        split
-        · refine ⟨CleanOutside.neutral popped alivePopped fun _ => ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_, ?_⟩
-          · rw [Effect.apply_modify_alive]
-            refine (State.alive_modify _ processId processId _ ?_).trans alivePopped
-            intro process; rfl
-          · rw [Effect.apply_modify_process]
-            refine (State.process_modify_keeps (get := (·.queue)) ?_).trans queuePopped
-            intro process; rfl
-        · rw [Effect.apply_empty]; exact ⟨popped, alivePopped, queuePopped⟩
-      obtain ⟨clean', alive', queue'⟩ := cleared ((isNormal reason && Kernel.contains
-        ((state.set processId { state.process processId with queue := rest }).process processId).eagerExits source) = true)
+      refine CleanOutside.modify (fun process => by unfold ProcessState.down; dsimp only; (repeat' split) <;> rfl)
+        popped fun _ process' found' => ?_
+      rw [recordPopped] at found'; cases found'
+      have cleanPopped := popped processId (by simp) _ recordPopped
+      have fresh : ∀ entry ∈ process.queue.drop 1, entry.carries reference = false := fun entry mem => by
+        rw [← same, queue] at mem; simpa using confined entry mem
+      unfold ProcessState.down
+      dsimp only
       split
-      · refine CleanOutside.andThen ?_
-        refine neutralAppend _ _ (CleanOutside.demonitor clean' alive' fun entry mem => ?_) ?_
-        · rw [queue'] at mem; simpa using confined entry mem
-        · rw [Effect.apply_modify_alive]
-          refine (State.alive_modify _ processId processId _ ?_).trans alive'
-          intro process; rfl
-      · rw [Effect.apply_empty]; exact clean'
+      · exact cleanPopped.demonitor (reference := reference) live (by split <;> exact live)
+          (by split <;> rfl) (by split <;> rfl) (by split <;> rfl) (by split <;> rfl) (by split <;> rfl) fresh
+          (by split <;> rfl)
+      · exact cleanPopped.neutral live (by split <;> exact live) (by split <;> rfl) (by split <;> rfl)
+          (by split <;> rfl) (by split <;> rfl) (by split <;> rfl) fun monitor mem => .inl (by split at mem <;> exact mem)
     | _ => simp [Signal.handledConfined] at kind
 
 /-- The signals a process that ended still answers. -/
@@ -5552,11 +5569,15 @@ private theorem Effect.InFrames.own {state : State} {tasks : List (PID × Task �
       | persistentGet | persistentPut | persistentErase | persistentAwait =>
         simp only [Task.ownEffect]
         exact Effect.InFrames.recordless (State.requestEffect_recordless state processId rfl (fun _ => by simp_all)).1
-      | demonitor reference flush =>
+      | demonitor reference flush info =>
+        cases flush <;> cases info <;>
+          simp only [Bool.false_and, Bool.not_true, Bool.and_false, Bool.false_eq_true] at confined
         simp only [Task.ownEffect, State.requestEffect, Task.ownFrames, State.requestFrames,
           Option.some.injEq, Prod.mk.injEq] at found ⊢
         rw [← found.1]
-        exact Effect.InFrames.demonitorStep state processId reference
+        simp only [Bool.true_and, Bool.not_false, Bool.and_eq_true] at confined
+        exact Effect.InFrames.demonitorStep state processId reference fun process record => by
+          simpa [State.process, record] using confined.2.1
       | monitor target alias =>
         simp only [Task.ownEffect, Task.ownFrames, State.requestFrames] at found ⊢
         by_cases self : target = processId
@@ -6178,7 +6199,9 @@ private theorem Config.noNewLinks {state : State} {tasks : List (PID × Task α)
           split
           · exact NoNewLinks.empty _
           · exact NoNewLinks.andThen (NoNewLinks.unpark _ _ _) (NoNewLinks.modify _ _ fun _ _ mem _ => mem)
-        | demonitor => exact NoNewLinks.modify state _ fun _ _ mem _ => mem
+        | demonitor reference flush info =>
+          exact NoNewLinks.modify state _ fun process _ mem _ =>
+            (ProcessState.demonitor_keeps reference flush info process).1 _ mem
         | startTimer =>
           simp only [Task.ownEffect, State.requestEffect, State.allocate]
           exact NoNewLinks.andThen (NoNewLinks.modify state _ fun _ _ mem _ => mem) (NoNewLinks.retimeIf _ _ _)
@@ -6238,9 +6261,7 @@ private theorem Config.noNewLinks {state : State} {tasks : List (PID × Task α)
         | monitor => exact keeps _ _ _ fun _ => rfl
         | down reference reason =>
           simp only [State.handleEffect]
-          exact NoNewLinks.andThen (NoNewLinks.ite _ (keeps _ _ _ fun _ => rfl) (NoNewLinks.empty _))
-            (NoNewLinks.ite _ (NoNewLinks.andThen (keeps _ _ _ fun _ => rfl) (keeps _ _ _ fun _ => rfl))
-              (NoNewLinks.empty _))
+          exact keeps _ _ _ fun process => (ProcessState.down_keeps _ reference reason process).1
         | _ => simp [Signal.handledConfined] at kind
     · exact NoNewLinks.empty state
   | phase processId =>
@@ -7137,7 +7158,9 @@ private theorem Config.noRevive {state : State} {tasks : List (PID × Task α)}
           simp only [Task.ownEffect, State.requestEffect, State.allocate]
           exact Effect.KeepsAlive.andThen (by keeps_alive) (Effect.KeepsAlive.ite _ Effect.KeepsAlive.empty
             ((State.unparkEffect_keepsAlive _ _).andThen (by keeps_alive)))
-        | demonitor => keeps_alive
+        | demonitor reference flush info =>
+          exact Effect.KeepsAlive.modify fun process => by
+            rw [(ProcessState.demonitor_keeps reference flush info process).2.2.2.2.2.1]
         | startTimer =>
           simp only [Task.ownEffect, State.requestEffect, State.allocate]
           exact Effect.KeepsAlive.andThen (by keeps_alive)
@@ -7183,11 +7206,10 @@ private theorem Config.noRevive {state : State} {tasks : List (PID × Task α)}
           simp only [State.handleEffect]
           exact Effect.KeepsAlive.ite _ (by keeps_alive) Effect.KeepsAlive.empty
         | monitor => keeps_alive
-        | down =>
+        | down reference reason =>
           simp only [State.handleEffect]
-          exact (Effect.KeepsAlive.ite _ (by keeps_alive) Effect.KeepsAlive.empty).andThen
-            (Effect.KeepsAlive.ite _ (Effect.KeepsAlive.andThen (by keeps_alive) (by keeps_alive))
-              Effect.KeepsAlive.empty)
+          exact Effect.KeepsAlive.modify (processId := processId) (change := (·.down source reference reason))
+            fun process => by rw [(ProcessState.down_keeps source reference reason process).2.2.2.2.2.1]
         | _ => simp [Signal.handledConfined] at kind
     · exact Effect.KeepsAlive.empty
   | phase processId =>
@@ -7406,9 +7428,7 @@ private theorem Config.unshared {state : State} {tasks : List (PID × Task α)}
         | monitor => exact Effect.Unshared.modify _ _
         | down =>
           simp only [State.handleEffect]
-          exact (Effect.Unshared.ite _ (Effect.Unshared.modify _ _) Effect.Unshared.empty).andThen
-            (Effect.Unshared.ite _ ((Effect.Unshared.modify _ _).andThen (Effect.Unshared.modify _ _))
-              Effect.Unshared.empty)
+          exact Effect.Unshared.modify _ _
         | _ => simp [Signal.handledConfined] at kind
     · exact Effect.Unshared.empty
   | phase processId =>
@@ -7606,9 +7626,7 @@ private theorem Config.unpublished {state : State} {tasks : List (PID × Task α
         | monitor => exact Effect.Unpublished.modify _ _
         | down =>
           simp only [State.handleEffect]
-          exact (Effect.Unpublished.ite _ (Effect.Unpublished.modify _ _) Effect.Unpublished.empty).andThen
-            (Effect.Unpublished.ite _ ((Effect.Unpublished.modify _ _).andThen (Effect.Unpublished.modify _ _))
-              Effect.Unpublished.empty)
+          exact Effect.Unpublished.modify _ _
         | _ => simp [Signal.handledConfined] at kind
     · exact Effect.Unpublished.empty
   | phase processId =>

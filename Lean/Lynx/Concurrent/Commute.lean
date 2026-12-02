@@ -733,7 +733,10 @@ Other steps are compared by evaluating them. -/
           | .get _ | .set .. => false
           | .receive _ select _ => (selectMessage (select (state.view processId)) process.mailbox).isNone
           | .request query _ => match query with
-            | .demonitor reference _ => !Kernel.any process.queue (·.carries reference)
+            -- Only a demonitor of an active monitor that does not tell whether its
+            -- `DOWN` was handled leaves the mailbox and queue as they are.
+            | .demonitor reference flush info => flush && !info &&
+                Kernel.any process.monitoring (·.1 == reference) && !Kernel.any process.queue (·.carries reference)
             | .monitor .. | .startTimer .. =>
                 !Kernel.any process.queue (·.carries (Kernel.append processId [process.refCounter + 1]))
             -- A message to an alias its receiver no longer holds is dropped once queued.

@@ -269,7 +269,7 @@ private theorem State.retime_handle (processId : PID) (waiting : Option Wait) (e
       ((state.handle processId waiting entry).1.retime elapsed, (state.handle processId waiting entry).2) := by
   unfold State.handle
   simp only [State.process_retime, State.retime_exitSignal, State.retime_modify, State.retime_append,
-    State.retime_send]
+    State.retime_send, State.down]
   (repeat' split) <;> simp_all [State.retime_modify, State.retime_append, State.retime_send] <;> rfl
 
 end

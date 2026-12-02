@@ -96,7 +96,7 @@ private def showRequest (processId : PID) (reply : Option Term) : Request → St
   | .monitor target alias =>
       let kind := if alias then "monitors with an alias" else "monitors"
       s!"{showPid processId} {kind} {showPid target}, getting {showReply reply}"
-  | .demonitor reference flush =>
+  | .demonitor reference flush _ =>
       let how := if flush then "demonitors and flushes" else "demonitors"
       match reply with
       | some (.atom "true") => s!"{showPid processId} {how} {showReference reference}, which was active"
