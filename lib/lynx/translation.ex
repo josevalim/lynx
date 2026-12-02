@@ -85,12 +85,27 @@ defmodule Lynx.Translation do
 
   defp lean_bif(_, _, _), do: :error
 
+  # Cutoffs are functions, as {module, function, arity}, or whole modules,
+  # whose functions built into Lean stay built in.
   def new(opts \\ []) do
     cutoffs = MapSet.new(Keyword.get(opts, :cutoffs, []))
 
-    for {module, function, arity} <- cutoffs, lean_bif(module, function, arity) != :error do
-      raise ArgumentError,
-            "cannot cut off #{Exception.format_mfa(module, function, arity)}, which is built into Lean"
+    for cutoff <- cutoffs do
+      case cutoff do
+        {module, function, arity}
+        when is_atom(module) and is_atom(function) and is_integer(arity) ->
+          if lean_bif(module, function, arity) != :error do
+            raise ArgumentError,
+                  "cannot cut off #{Exception.format_mfa(module, function, arity)}, which is built into Lean"
+          end
+
+        module when is_atom(module) ->
+          :ok
+
+        _ ->
+          raise ArgumentError,
+                "cutoffs must be modules or {module, function, arity}, got: #{inspect(cutoff)}"
+      end
     end
 
     %__MODULE__{
@@ -506,14 +521,25 @@ defmodule Lynx.Translation do
   @doc "Translates the requested functions and their local and remote callees."
   def translate(%__MODULE__{stack: stack} = translation, name, names) do
     {module, translation} = fetch_module!(translation, name, fn -> [] end)
-    {dispatch, translation} = local_dispatch(translation, module)
 
     for {function, arity} <- names do
       validate_function!(module, name, function, arity, fn -> [file: module.file] end)
     end
 
+    # Every function of a cut off module is cut off, so none reaches the
+    # protocol it implements.
+    cut_module? = name in translation.cutoffs
+
+    {dispatch, translation} =
+      if cut_module?, do: {:none, translation}, else: local_dispatch(translation, module)
+
+    cutoffs =
+      if cut_module?,
+        do: for({function, arity} <- Map.keys(module.definitions), do: {name, function, arity}),
+        else: translation.cutoffs
+
     definitions =
-      Enum.reduce(translation.cutoffs, module.definitions, fn
+      Enum.reduce(cutoffs, module.definitions, fn
         {^name, function, arity}, definitions ->
           validate_function!(module, name, function, arity, fn -> [file: module.file] end)
 
@@ -566,7 +592,10 @@ defmodule Lynx.Translation do
   # through it, so they call local copies of its dispatch instead. Cut off
   # functions of the protocol are not copied, so calling them reaches the cutoff.
   defp local_dispatch(translation, %{protocol: {protocol, calls}} = module) do
-    cut = for {^protocol, function, arity} <- translation.cutoffs, do: {function, arity}
+    cut =
+      if protocol in translation.cutoffs,
+        do: calls,
+        else: for({^protocol, function, arity} <- translation.cutoffs, do: {function, arity})
 
     if calls -- cut == [] do
       {:none, translation}
@@ -648,7 +677,7 @@ defmodule Lynx.Translation do
 
     # Preloaded modules have no BEAM to translate, so their functions must be built into Lean,
     # unless they are cut off.
-    if {module, function, arity} not in translation.cutoffs and preloaded?(translation, module) do
+    if not cut?(translation, module, function, arity) and preloaded?(translation, module) do
       raise CompileError,
             location.() ++
               [
@@ -741,11 +770,25 @@ defmodule Lynx.Translation do
     end
   end
 
+  defp cut?(translation, module, function, arity) do
+    module in translation.cutoffs or {module, function, arity} in translation.cutoffs
+  end
+
   # Preloaded modules have no BEAM, so the functions cut off from them are defined to
-  # raise. Their bodies are then cut off like those of any other function.
+  # raise. Their bodies are then cut off like those of any other function. A preloaded
+  # module cut off as a whole has all of its exports cut off, except those built into Lean.
   defp cutoff_module(translation, module) do
+    functions =
+      if module in translation.cutoffs do
+        for {function, arity} <- module.module_info(:exports),
+            lean_bif(module, function, arity) == :error,
+            do: {module, function, arity}
+      else
+        translation.cutoffs
+      end
+
     definitions =
-      for {^module, function, arity} <- Enum.sort(translation.cutoffs) do
+      for {^module, function, arity} <- Enum.sort(functions) do
         params = for index <- 1..arity//1, do: :cerl.c_var(:"_#{index}")
         body = :cerl.c_call(:cerl.c_atom(:erlang), :cerl.c_atom(:error), [:cerl.c_atom(:cutoff)])
         {:cerl.c_fname(function, arity), :cerl.c_fun(params, body)}

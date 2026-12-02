@@ -330,9 +330,15 @@ defmodule Lynx do
       formatting. Lynx replaces the function before traversing its body or
       dependencies. It raises `Lynx.Exception.exhausted`, which no handler
       catches, so a proof of a successful result must establish that the
-      cutoff is never reached. A cutoff does not assume a return value or an
-      Erlang exception. Keep reachable behavior translated and prove the actual
-      implementation.
+      cutoff is never reached. Use `cutoff Module` to cut off every function of
+      a module.
+
+    * Protocols dispatch on their argument, so calling one, such as `Enum`
+      calling `Enumerable`, reaches every implementation it was consolidated
+      with, including those for I/O streams or ranges that may not translate
+      or terminate. Use `cutoff_impls Enumerable, except: [List, Map]` to cut
+      off the implementations the property's inputs never reach, or cut off
+      the protocol function itself when no input reaches the protocol.
 
     * Use `termination_suffix &Module.function/arity, ~LEAN"..."` inside a group
       when Lean cannot infer termination of a translated recursive function.
@@ -766,10 +772,10 @@ defmodule Lynx do
   mutually recursive with the target that have no suffix of their own, as with
   `Lynx.Case.termination_suffix/3`.
 
-  Pass `cutoffs: [{module, function, arity}]` to leave selected functions
-  untranslated. Calls to these functions raise `Lynx.Exception.exhausted`, which
-  no handler catches; successful-return proofs must show they are unreachable.
-  No return values or Erlang exceptions are assumed for a cutoff.
+  Pass `cutoffs: [{module, function, arity} | module]` to leave selected functions,
+  or every function of selected modules, untranslated. Calls to these functions
+  raise `Lynx.Exception.exhausted`, which no handler catches. Successful-return
+  proofs must show they are unreachable.
 
   Pass `dynamic: [{module, function, arity}]` to declare the functions that calls
   by name may reach, as with `Lynx.Case.dynamic/1`.

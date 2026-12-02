@@ -846,9 +846,10 @@ defmodule Lynx.Case do
     do: raise(ArgumentError, "#{kind} expects a directory path, got: #{inspect(dir)}")
 
   @doc """
-  Leaves a function untranslated in this laws group.
+  Leaves a function, or every function of a module, untranslated in this laws group.
 
       cutoff &Float.invalid_precision_message/1
+      cutoff Enumerable.File.Stream
 
   The function's body becomes `Lynx.Except.cutoff`, which raises
   `Lynx.Exception.exhausted`: not a return value or an Erlang exception, and
@@ -858,14 +859,84 @@ defmodule Lynx.Case do
   paths. The function is embedded as a pure function (see the embedding levels in
   `Lynx`).
 
-  Functions built into Lean cannot be cut off.
+  Functions built into Lean cannot be cut off. Cutting off a module leaves
+  its functions built into Lean in place.
   """
   defmacro cutoff(target) do
-    mfa = mfa!(target, "cutoff", __CALLER__)
+    case Macro.expand(target, __CALLER__) do
+      module when is_atom(module) ->
+        quote do
+          Lynx.Case.__declare__(__MODULE__, :lynx_cutoffs, Code.ensure_compiled!(unquote(module)))
+        end
+
+      {:&, _, _} ->
+        mfa = mfa!(target, "cutoff", __CALLER__)
+
+        quote do
+          Lynx.Case.__declare__(__MODULE__, :lynx_cutoffs, unquote(Macro.escape(mfa)))
+        end
+
+      _ ->
+        raise ArgumentError, "cutoff expects a module or &Module.function/arity"
+    end
+  end
+
+  @doc """
+  Cuts off every implementation of a protocol in this laws group, except
+  those for the given types.
+
+      cutoff_impls Enumerable, except: [List, Map]
+
+  Protocols dispatch on their argument, so a call to one reaches every
+  implementation it was consolidated with. This cuts off all implementations,
+  except a few chosen ones.
+
+  The protocol must be consolidated, and the types must have implementations.
+  """
+  defmacro cutoff_impls(protocol, opts \\ []) do
+    protocol = Macro.expand(protocol, __CALLER__)
+    opts = Macro.expand(opts, __CALLER__)
+
+    except =
+      case opts do
+        [] -> []
+        [except: types] when is_list(types) -> Enum.map(types, &Macro.expand(&1, __CALLER__))
+        _ -> raise ArgumentError, "cutoff_impls expects a protocol and except: [Type, ...]"
+      end
 
     quote do
-      Lynx.Case.__declare__(__MODULE__, :lynx_cutoffs, unquote(Macro.escape(mfa)))
+      Lynx.Case.__cutoff_impls__(__MODULE__, unquote(protocol), unquote(except))
     end
+  end
+
+  @doc false
+  def __cutoff_impls__(module, protocol, except) do
+    if Module.get_attribute(module, :lynx_cutoffs) == nil do
+      raise ArgumentError, "cutoff_impls must be defined inside a laws group"
+    end
+
+    types =
+      with true <- is_atom(protocol) and Code.ensure_loaded?(protocol),
+           true <- function_exported?(protocol, :__protocol__, 1),
+           {:consolidated, types} <- protocol.__protocol__(:impls) do
+        types
+      else
+        :not_consolidated ->
+          raise ArgumentError, "cutoff_impls expects #{inspect(protocol)} to be consolidated"
+
+        _ ->
+          raise ArgumentError, "cutoff_impls expects a protocol, got: #{inspect(protocol)}"
+      end
+
+    for type <- except, type not in types do
+      raise ArgumentError, "#{inspect(protocol)} has no implementation for #{inspect(type)}"
+    end
+
+    for type <- types, type not in except do
+      __declare__(module, :lynx_cutoffs, Module.concat(protocol, type))
+    end
+
+    :ok
   end
 
   @doc """
