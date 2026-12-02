@@ -1147,7 +1147,7 @@ defmodule Lynx.Translation do
               contents = assemble_laws(module, program != [])
 
               file = %{
-                "module" => module_name <> ".laws",
+                "module" => module_name <> "._laws",
                 "file" => module.file,
                 "imports" =>
                   if(Map.has_key?(cutoffs, name), do: [cutoffs_module(name)], else: []) ++

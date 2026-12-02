@@ -9,7 +9,7 @@ meta import Erlang.program
 
 @[expose] public section
 
-namespace Erlang.higher_order.laws
+namespace Erlang.higher_order._laws
 
 theorem «map_returns_list/2» (list : Lynx.Term) (callback : Lynx.Term)
     (requires : «map_returns_list_requires/2» list callback = Except.ok Lynx.Term.true) :
@@ -41,4 +41,4 @@ theorem «map_returns_list/2» (list : Lynx.Term) (callback : Lynx.Term)
   obtain ⟨out, returned, list⟩ := maps list valid.1
   simp [«map_returns_list_ensures/2», returned, list]
 
-end Erlang.higher_order.laws
+end Erlang.higher_order._laws

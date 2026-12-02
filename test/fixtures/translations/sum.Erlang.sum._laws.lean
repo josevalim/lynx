@@ -7,7 +7,7 @@ meta import Erlang.sum
 
 @[expose] public section
 
-namespace Erlang.sum.laws
+namespace Erlang.sum._laws
 
 theorem «sum_empty/0» : «sum_empty_ensures/0» = Except.ok Lynx.Term.true := by
   simp [«sum_empty_ensures/0», «sum/1», Erlang.lists.«sum/1», Erlang.lists.«sum/2», Erlang.erlang.«==/2»]
@@ -20,4 +20,4 @@ theorem «sum_singleton/1» (x : Lynx.Term)
 theorem «sum_empty_again/0» : «sum_empty_ensures/0» = Except.ok Lynx.Term.true := by
   exact «sum_empty/0»
 
-end Erlang.sum.laws
+end Erlang.sum._laws
