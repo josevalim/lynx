@@ -897,6 +897,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Servers.Client.exit",
   "Lynx.Servers.Client.loop",
   "Lynx.Servers.Client.publish",
+  "Lynx.Servers.Client.publishChanged",
   "Lynx.Servers.Client.run",
   "Lynx.Servers.Client.running",
   "Lynx.Servers.Client.update",
