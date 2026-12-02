@@ -1077,11 +1077,11 @@ def «zero_generator/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
   «-zero_generator/1-lc$^0/1-/1» _0
 
 def «binary_comprehension/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term := do
-  let _1 ← pure (Lynx.Term.bitstring ⟨#[]⟩ 0 (by decide))
+  let _1 ← pure (Lynx.Term.bitstring ⟨#[]⟩ 0 (Lynx.Term.Bitstring.valid_aligned _))
   «-binary_comprehension/1-lbc$^0/2-/2» _0 _1
 
 def «binary_to_binary/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term := do
-  let _1 ← pure (Lynx.Term.bitstring ⟨#[]⟩ 0 (by decide))
+  let _1 ← pure (Lynx.Term.bitstring ⟨#[]⟩ 0 (Lynx.Term.Bitstring.valid_aligned _))
   «-binary_to_binary/1-lbc$^0/2-/2» _0 _1
 
 def «binary_nested/2» (_0 : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=

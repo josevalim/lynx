@@ -12,7 +12,7 @@ section
 set_option «match».ignoreUnusedAlts true
 
 def «empty/0» : Except Lynx.Exception Lynx.Term :=
-  pure (Lynx.Term.bitstring ⟨#[]⟩ 0 (by decide))
+  pure (Lynx.Term.bitstring ⟨#[]⟩ 0 (Lynx.Term.Bitstring.valid_aligned _))
 
 def «integer_default/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
   Lynx.Term.Bitstring.integerSegment _0 (Lynx.Term.integer 8) 1 Bool.false
