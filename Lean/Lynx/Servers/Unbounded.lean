@@ -38,14 +38,13 @@ continues or stops with. -/
   InfoReturn invariant returned ∧ CallOnly invariant returned
 
 /-- Callbacks that keep `invariant` of a server's state, which `ok` allows as
-recorded, for a server without a law's invariant or `always` property: every
-callback publishes only what `ok` allows, and returns, or throws, a state
-that keeps it, from a state that does. -/
+recorded: every callback, and the law's invariant of the server's state if
+any (`Callbacks.invariant`), publishes only what `ok` allows, and every
+callback returns, or throws, a state that keeps it, from a state that does. -/
 structure Keeps (ok : PID → Term → Prop) (self : PID) (callbacks : Callbacks) (invariant : Term → Prop) :
     Prop where
   allowed : ∀ state, invariant state → ok self state
-  noInvariant : callbacks.invariant = none
-  noAlways : callbacks.always = none
+  checks : ∀ check, callbacks.invariant = some check → ∀ state, Result.Publishes ok self none (check state)
   call : ∀ handleCall, callbacks.«handle_call/3» = some handleCall → ∀ request caller state, invariant state →
     Result.Yields ok self (CallReturn invariant) (CallReturn invariant) (handleCall request caller state)
   cast : ∀ handleCast, callbacks.«handle_cast/2» = some handleCast → ∀ request state, invariant state →
@@ -111,18 +110,40 @@ private theorem terminate_publishes {callbacks : Callbacks} {invariant : Term �
         fun exception _ => ?_).publishes
       split <;> exact .error fun _ _ => trivial
 
+/-- The callbacks a law starts a server with keep what its own callbacks keep,
+whatever its `always` property and whether it records its states. -/
+theorem Keeps.law {callbacks : Callbacks} {invariant : Term → Prop} (keeps : Keeps ok self callbacks invariant)
+    (always : Option (List (PID × Term) → Term)) (publishes : Bool) :
+    Keeps ok self { callbacks with always, publishes } invariant :=
+  match keeps with
+  | ⟨allowed, checks, call, cast, info, continued, terminate⟩ =>
+    ⟨allowed, checks, call, cast, info, continued, terminate⟩
+
+private theorem observed_publishes {callbacks : Callbacks} {invariant : Term → Prop}
+    (keeps : Keeps ok self callbacks invariant) {state : Term} (holding : invariant state) {next : Result}
+    (rest : Result.Publishes ok self none next) : Result.Publishes ok self none (observed callbacks state next) := by
+  unfold observed
+  split
+  · split
+    · exact .request (fun _ found => by cases found; exact Keeps.allowed keeps _ holding) fun _ => rest
+    · exact rest
+  · exact .request (fun _ found => by cases found; exact Keeps.allowed keeps _ holding) fun reply => by
+      split
+      · exact rest
+      · exact .error
+      · exact .error
+
 private theorem holds_publishes {callbacks : Callbacks} {invariant : Term → Prop}
     (keeps : Keeps ok self callbacks invariant) {state : Term} (holding : invariant state) {next : Result}
     (rest : Result.Publishes ok self none next) : Result.Publishes ok self none (holds callbacks state next) := by
   unfold holds
-  rw [Keeps.noInvariant keeps]
-  dsimp only
-  unfold observed
-  rw [Keeps.noAlways keeps]
-  dsimp only
   split
-  · exact .request (fun _ found => by cases found; exact Keeps.allowed keeps _ holding) fun _ => rest
-  · exact rest
+  · exact observed_publishes keeps holding rest
+  · rename_i check found
+    refine (Keeps.checks keeps _ found state).bind' fun value => ?_
+    split
+    · exact observed_publishes keeps holding rest
+    · exact .error
 
 private theorem replied_publishes {callbacks : Callbacks} {invariant : Term → Prop}
     (keeps : Keeps ok self callbacks invariant) (dispatcher : Dispatcher) {server : Server}
@@ -439,21 +460,16 @@ Other processes, as the clients and what the servers spawn, may record anything.
 @[expose] def serversOk (invariants : List (Term → Prop)) (pid : PID) (state : Term) : Prop :=
   ∀ index invariant, invariants[index]? = some invariant → pid = [index + 1] → invariant state
 
-/-- The callbacks a law's root starts a server with, without an `always` property. -/
-@[expose] def lawCallbacks (server : Server) (publishes : Bool) : GenServer.Callbacks :=
-  { server.callbacks with always := none, publishes }
-
 private theorem root_publishes (dispatcher : Dispatcher) (servers : List Server) (roles : List Role)
-    (moves instances : Nat) (publishes : Bool) (invariants : List (Term → Prop))
-    (length : invariants.length = servers.length)
+    (moves instances : Nat) (publishes : Bool) (property : Option (Term → Result))
+    (invariants : List (Term → Prop)) (length : invariants.length = servers.length)
     (keeps : ∀ index server invariant, servers[index]? = some server → invariants[index]? = some invariant →
-      GenServer.Keeps (serversOk invariants) [index + 1] (lawCallbacks server publishes) invariant ∧
+      GenServer.Keeps (serversOk invariants) [index + 1] server.callbacks invariant ∧
       Result.Yields (serversOk invariants) [index + 1] (GenServer.InitReturn invariant)
         (GenServer.InitReturn invariant) (GenServer.callback server.callbacks.«init/1» (· server.argument))) :
     Result.Publishes (serversOk invariants) [] (some 0)
-      (root dispatcher servers roles moves instances publishes) := by
+      (root dispatcher servers roles moves instances publishes property) := by
   unfold root
-  simp only [Option.isSome_none, Bool.or_false, Option.map_none]
   refine startServers_publishes dispatcher _ 0 (fun index server found tag parent ancestors => ?_) fun started => ?_
   · simp only [Concurrent.Kernel.map_eq, List.getElem?_map, Option.map_eq_some_iff] at found
     obtain ⟨original, found, rfl⟩ := found
@@ -463,7 +479,9 @@ private theorem root_publishes (dispatcher : Dispatcher) (servers : List Server)
       ⟨_, List.getElem?_eq_getElem bound⟩
     obtain ⟨kept, init⟩ := keeps index original invariant found foundInvariant
     simp only [List.nil_append, Nat.zero_add]
-    exact GenServer.server_publishes kept dispatcher _ _ init _ _ _ _
+    refine GenServer.server_publishes (invariant := invariant) ?_ dispatcher _ _ ?_ _ _ _ _
+    · exact GenServer.Keeps.law kept _ _
+    · exact init
   · simp only [Concurrent.Kernel.map_eq, List.length_map, Nat.zero_add]
     refine spawnRoles_publishes (base := servers.length) _ _ _ _ (fun role index above => ?_) roles _ (Nat.le_refl _)
       fun spawned => ?_
@@ -492,41 +510,75 @@ private theorem spawnRoles_starts (servers : Term) (moves instances : Nat) (publ
     | succ count => exact .run (fun _ found => by cases found) (fun _ _ found => by cases found)
 
 private theorem root_starts (dispatcher : Dispatcher) (servers : List Server) (roles : List Role)
-    (moves instances : Nat) (publishes : Bool) :
-    StartsAs [] (root dispatcher servers roles moves instances publishes) := by
+    (moves instances : Nat) (publishes : Bool) (property : Option (Term → Result)) :
+    StartsAs [] (root dispatcher servers roles moves instances publishes property) := by
   unfold root
-  simp only [Option.isSome_none, Bool.or_false, Option.map_none]
   cases servers with
   | nil =>
     refine spawnRoles_starts _ _ _ _ roles fun value => ?_
     constructor
-    · intro continuation found; split at found <;> cases found
-    · intro env continuation found; split at found <;> cases found
+    · intro continuation found; dsimp only at found; split at found <;> cases found
+    · intro env continuation found; dsimp only at found; split at found <;> cases found
   | cons server servers =>
     simp only [Concurrent.Kernel.map_eq, List.map_cons]
     unfold startServers GenServer.start
     refine .get fun env pid => .set (by simpa using pid) (.run (fun _ found => by cases found)
       (fun _ _ found => by cases found))
 
-/-- In every run of a law's root whose servers record their states, without
-an `always` property, every server records and publishes only states its
-invariant holds of, for any number of clients, moves and call depth, when its
-callbacks keep the invariant and `init/1` establishes it. Servers with a law's
-invariant of their state (`GenServer.Callbacks.invariant`) are not covered
-yet (`GenServer.Keeps`). -/
+/-- In every run of a law's root whose servers record or publish their states,
+with or without an `always` property, every server records and publishes only
+states its invariant holds of, for any number of clients, moves and call
+depth, when its callbacks keep the invariant (`GenServer.Keeps`), and
+`init/1` establishes it. -/
 theorem root_records (dispatcher : Dispatcher) (servers : List Server) (roles : List Role)
-    (moves instances : Nat) (invariants : List (Term → Prop))
+    (moves instances : Nat) (property : Option (Term → Result)) (invariants : List (Term → Prop))
     (length : invariants.length = servers.length)
     (keeps : ∀ index server invariant, servers[index]? = some server → invariants[index]? = some invariant →
-      GenServer.Keeps (serversOk invariants) [index + 1] (lawCallbacks server true) invariant ∧
+      GenServer.Keeps (serversOk invariants) [index + 1] server.callbacks invariant ∧
       Result.Yields (serversOk invariants) [index + 1] (GenServer.InitReturn invariant)
         (GenServer.InitReturn invariant) (GenServer.callback server.callbacks.«init/1» (· server.argument)))
     {elapsed : PID → Nat → Nat} {events : List Event} {state : State} {tasks : List (PID × Concurrent.Task Term)}
     {finished : Option (Except Exception Term)} {exhausted : Bool}
-    (run : Run (.start {} (root dispatcher servers roles moves instances true) elapsed) events
+    (run : Run (.start {} (root dispatcher servers roles moves instances true property) elapsed) events
       (.running state tasks finished exhausted)) :
     state.Publishes (serversOk invariants) :=
-  Run.publishes (root_publishes dispatcher servers roles moves instances true invariants length keeps)
-    (root_starts dispatcher servers roles moves instances true) (fun _ found => by cases found) run
+  Run.publishes (root_publishes dispatcher servers roles moves instances true property invariants length keeps)
+    (root_starts dispatcher servers roles moves instances true property) (fun _ found => by cases found) run
+
+/-- A count a law's root takes from a term, as the moves and instances of a law
+over any number of them: the integer, or `0`. -/
+@[expose] def count : Term → Nat
+  | .integer count => count.toNat
+  | _ => 0
+
+/-- Every run of a computation from a fresh runtime keeps every state the
+servers record or publish within their invariants (`serversOk`), as a law
+over any number of clients and moves states it. -/
+@[expose] def invariably (invariants : List (Term → Prop)) (computation : Result) : Prop :=
+  ∀ elapsed events state tasks finished exhausted,
+    Run (.start {} computation elapsed) events (.running state tasks finished exhausted) →
+      state.Publishes (serversOk invariants)
+
+/-- A law's root, whose servers record their states, keeps them within their
+invariants for any number of clients and moves, when each server's callbacks
+keep a stronger invariant (`root_records`) that `init/1` establishes. -/
+theorem invariably_root (dispatcher : Dispatcher) (servers : List Server) (roles : List Role)
+    (moves instances : Nat) (property : Option (Term → Result)) (invariants strong : List (Term → Prop))
+    (length : strong.length = servers.length)
+    (implies : ∀ (index : Nat) (invariant : Term → Prop), invariants[index]? = some invariant →
+      ∃ stronger : Term → Prop, strong[index]? = some stronger ∧ ∀ state, stronger state → invariant state)
+    (keeps : ∀ index server invariant, servers[index]? = some server → strong[index]? = some invariant →
+      GenServer.Keeps (serversOk strong) [index + 1] server.callbacks invariant ∧
+      Result.Yields (serversOk strong) [index + 1] (GenServer.InitReturn invariant)
+        (GenServer.InitReturn invariant) (GenServer.callback server.callbacks.«init/1» (· server.argument))) :
+    invariably invariants (root dispatcher servers roles moves instances true property) := by
+  intro _ _ _ _ _ _ run
+  have good := root_records dispatcher servers roles moves instances property strong length keeps run
+  have weaker : ∀ pid state, serversOk strong pid state → serversOk invariants pid state := by
+    intro pid state holds index invariant found same
+    obtain ⟨stronger, found', implied⟩ := implies index invariant found
+    exact implied state (holds index stronger found' same)
+  exact ⟨fun pid state mem => weaker _ _ (good.1 pid state mem),
+    fun pid process mem state found => weaker _ _ (good.2 pid process mem state found)⟩
 
 end Lynx.Servers

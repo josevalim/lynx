@@ -303,6 +303,25 @@ defmodule Lynx.Case do
       evaluated when the module compiles, so it cannot use the law's arguments.
       Both options are validated when the laws group verifies.
 
+      With the literal `bound: :infinity`, the law is over any number of
+      clients of each role, each taking any number of steps, and any call
+      depth, and states only its `:invariants`, which it requires, and which
+      may not read or change processes: in every run, every state each server
+      holds satisfies its invariant. The servers record their states instead
+      of checking them, and the proof is an induction over runs rather than an
+      exploration of them. It states
+
+          ∀ depth : Nat, ∀ moves instances : Lynx.Term,
+            Lynx.Servers.invariably [invariant, ...]
+              (Lynx.apply «name:server/n» table depth args moves instances)
+
+      with each invariant a `fun state => ... = Except.ok Lynx.Term.true`, or
+      `fun _ => True` for servers without one, in the order of their names,
+      and `table` the program's function table, if any.
+      `Lynx.Servers.invariably_root` proves it from callbacks that keep
+      stronger invariants, which imply the law's (`Lynx.Servers.GenServer.Keeps`),
+      and an `init/1` that establishes them.
+
     * `:requires`, `:expects`, `:reaches`, `:proof`, and `:trust` — as in
       `law/2`. `:expects` and `:reaches` are evaluated at the end of a run,
       once it settled, and may read `states`, the final states of the servers
@@ -437,10 +456,27 @@ defmodule Lynx.Case do
         {nil, opts}
       end
 
-    {expects, reaches?, proof} =
-      law_options(env, opts, [:config, :bound, :invariants], always == nil)
+    # A law over any number of clients and moves states only its invariants.
+    # Its bound is the literal `:infinity`, which decides what the law defines.
+    unbounded? = Keyword.get(opts, :bound) == :infinity
 
-    for param <- [:state, :states], param in params do
+    {expects, reaches?, proof} =
+      law_options(env, opts, [:config, :bound, :invariants], always == nil and not unbounded?)
+
+    if unbounded? and
+         (always != nil or Enum.any?([:expects, :reaches], &Keyword.has_key?(opts, &1))) do
+      compile_error!(
+        env,
+        "server law with bound: :infinity states only its :invariants, " <>
+          "so it accepts no :always, :expects, or :reaches"
+      )
+    end
+
+    if unbounded? and Keyword.get(opts, :invariants, []) == [] do
+      compile_error!(env, "server law with bound: :infinity requires :invariants")
+    end
+
+    for param <- [:state, :states, :lynx_moves, :lynx_instances], param in params do
       compile_error!(env, "server law arguments cannot be named #{param}")
     end
 
@@ -496,7 +532,7 @@ defmodule Lynx.Case do
 
     law =
       cond do
-        always -> law
+        always || unbounded? -> law
         reaches? -> Map.put(law, :reaches, ensures_name)
         true -> Map.put(law, :ensures, ensures_name)
       end
@@ -560,9 +596,10 @@ defmodule Lynx.Case do
         do: {:states, [generated: true], nil},
         else: Macro.unique_var(:states, __MODULE__)
 
-    # An always law has no expectation.
+    # An always law, and a law over any number of clients and moves, have no
+    # expectation.
     ensures =
-      if always == nil do
+      if always == nil and not unbounded? do
         quote generated: true do
           @doc false
           def unquote(ensures_name)(unquote_splicing(helper_args), unquote(states)),

@@ -116,7 +116,8 @@ defmodule Lynx.Translation do
   exactly one of `:ensures`, `:reaches`, and `:always` (the predicate function
   name, where `:always` is only for laws over servers), an
   optional `:requires` (the precondition function name), and `:proof` (a binary
-  or `Lynx.Lean`). Laws over servers also have `:config`, `:bound`,
+  or `Lynx.Lean`). Laws over servers also have `:config`, `:bound` (`[moves: k,
+  instances: n]`, or `:infinity` for a law stating only its invariants),
   optional `:invariants`, a list of `{server name, function name}`, each a
   property of that server's state checked by its loop. Their `:always`
   property reads the published states.
@@ -183,6 +184,8 @@ defmodule Lynx.Translation do
     end
 
     # What the law states, as the name of its helper under its kind.
+    unbounded? = law[:bound] == :infinity
+
     {kind, helper} =
       case Map.to_list(Map.take(law, [:ensures, :reaches, :always])) do
         [{kind, helper}] when is_atom(helper) ->
@@ -191,6 +194,9 @@ defmodule Lynx.Translation do
         [{kind, other}] ->
           raise ArgumentError,
                 "law #{name} :#{kind} must be a function name, got: #{inspect(other)}"
+
+        [] when unbounded? ->
+          {nil, nil}
 
         [] ->
           raise ArgumentError,
@@ -285,6 +291,16 @@ defmodule Lynx.Translation do
           server
       end
 
+    if kind != nil and law[:bound] == :infinity do
+      raise ArgumentError,
+            "law #{name} with bound :infinity states only its :invariants, " <>
+              "so it accepts no :#{kind}"
+    end
+
+    if law[:bound] == :infinity and map_size(server.invariants) == 0 do
+      raise ArgumentError, "law #{name} with bound :infinity requires :invariants"
+    end
+
     if kind == :always and server == nil do
       raise ArgumentError,
             "law #{name} :always requires :config, as only laws over servers check it"
@@ -312,10 +328,14 @@ defmodule Lynx.Translation do
         "kind" => "theorem",
         "name" => Atom.to_string(name),
         "params" => Enum.map(names, &Atom.to_string/1),
-        Atom.to_string(kind) => %{"name" => Atom.to_string(helper)},
         "proof" => proof,
         "span" => []
       })
+
+    theorem =
+      if kind,
+        do: Map.put(theorem, Atom.to_string(kind), %{"name" => Atom.to_string(helper)}),
+        else: theorem
 
     {{name, length(params)}, theorem, server}
   end
@@ -329,8 +349,10 @@ defmodule Lynx.Translation do
   # name order, with arguments as Core whose law variables are its parameters.
   defp server_config!(name, names, config, bound) do
     # A server's state is passed to its invariant as `state`, and the
-    # published states to the expectation and always as `states`.
-    for var <- [:state, :states], var in names do
+    # published states to the expectation and always as `states`. A law over
+    # any number of clients and moves takes them as `lynx_moves` and
+    # `lynx_instances`.
+    for var <- [:state, :states, :lynx_moves, :lynx_instances], var in names do
       raise ArgumentError, "law #{name} runs servers, so no variable may be named #{var}"
     end
 
@@ -348,6 +370,9 @@ defmodule Lynx.Translation do
 
     {moves, instances} =
       case bound do
+        :infinity ->
+          {"infinity", "infinity"}
+
         [moves: moves, instances: instances]
         when is_integer(moves) and moves >= 0 and is_integer(instances) and instances >= 0 ->
           {moves, instances}
@@ -355,7 +380,7 @@ defmodule Lynx.Translation do
         _ ->
           raise ArgumentError,
                 "law #{name} :bound must be [moves: k, instances: n] with non-negative " <>
-                  "integers, got: #{inspect(bound)}"
+                  "integers, or :infinity, got: #{inspect(bound)}"
       end
 
     vars = Map.new(names, fn var -> {var, :cerl.c_var(var)} end)

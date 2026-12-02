@@ -546,6 +546,40 @@ defmodule Lynx.CaseTest do
         end
 
       assert %CompileError{description: "server law arguments cannot be named state"} = error
+
+      # A law over any number of clients and moves states only its invariants.
+      for {options, reason} <- [
+            {quote(do: [invariants: [lock: true], expects: true]),
+             "server law with bound: :infinity states only its :invariants, " <>
+               "so it accepts no :always, :expects, or :reaches"},
+            {quote(do: [invariants: [lock: true], reaches: true]),
+             "server law with bound: :infinity states only its :invariants, " <>
+               "so it accepts no :always, :expects, or :reaches"},
+            {quote(do: [invariants: [lock: true], always: true]),
+             "server law with bound: :infinity states only its :invariants, " <>
+               "so it accepts no :always, :expects, or :reaches"},
+            {quote(do: []), "server law with bound: :infinity requires :invariants"}
+          ] do
+        options = quote(do: [config: %{}, bound: :infinity]) ++ options
+
+        error =
+          assert_raise CompileError, fn ->
+            Code.eval_quoted(
+              quote do
+                defmodule InvalidUnbounded do
+                  use ExUnit.Case, register: false
+                  use Lynx.Case
+
+                  laws "invalid" do
+                    server_law(checked, unquote(options))
+                  end
+                end
+              end
+            )
+          end
+
+        assert %CompileError{description: ^reason} = error
+      end
     end
 
     test "binds states only for properties that read them" do
