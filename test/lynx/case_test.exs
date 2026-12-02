@@ -515,7 +515,7 @@ defmodule Lynx.CaseTest do
                   use Lynx.Case
 
                   laws "invalid" do
-                    server_law(checked, unquote(options))
+                    server_law checked, unquote(options)
                   end
                 end
               end
@@ -534,11 +534,10 @@ defmodule Lynx.CaseTest do
                 use Lynx.Case
 
                 laws "invalid" do
-                  server_law(checked(state),
+                  server_law checked(state),
                     config: %{},
                     bound: [moves: 1, instances: 1],
                     expects: true
-                  )
                 end
               end
             end
@@ -571,7 +570,7 @@ defmodule Lynx.CaseTest do
                   use Lynx.Case
 
                   laws "invalid" do
-                    server_law(checked, unquote(options))
+                    server_law checked, unquote(options)
                   end
                 end
               end
@@ -600,11 +599,10 @@ defmodule Lynx.CaseTest do
                   require HiddenStates
 
                   laws "invalid" do
-                    server_law(checked,
+                    server_law checked,
                       config: %{},
                       bound: [moves: 1, instances: 1],
                       expects: HiddenStates.states() == []
-                    )
                   end
                 end
               end
