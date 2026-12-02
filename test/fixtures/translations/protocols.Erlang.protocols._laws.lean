@@ -7,7 +7,7 @@ meta import Erlang.protocols
 
 @[expose] public section
 
-namespace Erlang.protocols.laws
+namespace Erlang.protocols._laws
 
 theorem «size_list/1» (list : Lynx.Term)
     (requires : «size_list_requires/1» list = Except.ok Lynx.Term.true) :
@@ -58,4 +58,4 @@ theorem «depth_nested/1» (value : Lynx.Term)
     Elixir.Lynx.Support.Depth.Integer.«depth/1», Erlang.erlang.«max/2», Erlang.erlang.«=:=/2»]
   decide
 
-end Erlang.protocols.laws
+end Erlang.protocols._laws

@@ -31,11 +31,11 @@ defmodule LynxTest do
                  time_ms: time,
                  cached: cached
                },
-               %{status: :ok, diagnostics: [], module: "Elixir.LynxTest.Laws.laws", file: file}
+               %{status: :ok, diagnostics: [], module: "Elixir.LynxTest.Laws._laws", file: file}
              ] = Lynx.verify(binary, laws, debug_dir: tmp_dir, debug: :lean)
 
       source = File.read!(Path.join(tmp_dir, "Elixir/LynxTest/Laws.lean"))
-      laws = File.read!(Path.join(tmp_dir, "Elixir/LynxTest/Laws/laws.lean"))
+      laws = File.read!(Path.join(tmp_dir, "Elixir/LynxTest/Laws/_laws.lean"))
 
       assert file == __ENV__.file
       assert is_integer(time) and time >= 0

@@ -570,7 +570,7 @@ defmodule Lynx do
   ```shell
   cd tmp/JsonProofsTest/laws-json-round-trip
   LEAN_PATH=$PWD:$LYNX/Lean/.lake/build/lib/lean ELAN_TOOLCHAIN=$(cat $LYNX/lean-toolchain) \\
-    leanprof elab --heartbeats Elixir/JsonProofsTest/laws.lean
+    leanprof elab --heartbeats Elixir/JsonProofsTest/_laws.lean
   ```
 
   where `$LYNX` is the absolute path to Lynx, such as your project's `deps/lynx`. Any

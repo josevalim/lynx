@@ -370,7 +370,7 @@ defmodule Lynx.RunnerTest do
     # Laws come last, whatever their input order, and import every postlude, while
     # translated files import every prelude.
     files = [
-      file(@literal_erl, "Elixir.Ordered.laws", [
+      file(@literal_erl, "Elixir.Ordered._laws", [
         definition("ensures", success()),
         theorem("law", "have := shared; finish")
       ]),
@@ -383,7 +383,7 @@ defmodule Lynx.RunnerTest do
              %{status: :ok, module: "Elixir.Ordered"},
              %{status: :ok, module: "Zeta.Later"},
              %{status: :ok, module: "Shared"},
-             %{status: :ok, module: "Elixir.Ordered.laws", diagnostics: []}
+             %{status: :ok, module: "Elixir.Ordered._laws", diagnostics: []}
            ] = Lynx.Commands.verify!(@lean_dir, files, prelude: prelude, postlude: postlude)
   end
 
@@ -429,16 +429,16 @@ defmodule Lynx.RunnerTest do
     end
 
     laws = [
-      file(@literal_erl, "Elixir.Named.laws", [
+      file(@literal_erl, "Elixir.Named._laws", [
         definition("ensures", success()),
         theorem("law", "rfl")
       ])
     ]
 
     late =
-      write_modules(tmp_dir, "late", %{"Late.lean" => header <> "import Elixir.Named.laws\n"})
+      write_modules(tmp_dir, "late", %{"Late.lean" => header <> "import Elixir.Named._laws\n"})
 
-    assert_raise RuntimeError, ~r/postludes cannot import Elixir.Named.laws/, fn ->
+    assert_raise RuntimeError, ~r/postludes cannot import Elixir.Named._laws/, fn ->
       Lynx.Commands.verify!(@lean_dir, laws, postlude: late)
     end
   end
@@ -477,7 +477,7 @@ defmodule Lynx.RunnerTest do
 
     files = [
       file(@literal_erl, "Elixir.Keyed", [definition("value", success())]),
-      file(@literal_erl, "Elixir.Keyed.laws", [
+      file(@literal_erl, "Elixir.Keyed._laws", [
         definition("ensures", success()),
         theorem("law", "rfl")
       ])
@@ -499,7 +499,7 @@ defmodule Lynx.RunnerTest do
              %{module: "Elixir.Keyed", cached: true},
              %{module: "Edited", cached: false},
              %{module: "Stable", cached: true},
-             %{module: "Elixir.Keyed.laws", cached: false}
+             %{module: "Elixir.Keyed._laws", cached: false}
            ] = verify.(write.("True.intro"))
 
     assert Enum.all?(verify.(write.("True.intro")), & &1.cached)

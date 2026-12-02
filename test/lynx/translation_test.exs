@@ -260,7 +260,7 @@ defmodule Lynx.TranslationTest do
                ]
              },
              %{
-               "module" => "Erlang.example.laws",
+               "module" => "Erlang.example._laws",
                "imports" => ["Erlang.example"],
                "contents" => [
                  %{
@@ -450,7 +450,7 @@ defmodule Lynx.TranslationTest do
         |> Translation.assemble()
 
       assert [%{"dispatcher_purity" => _, "contents" => [%{"server" => %{"dispatches" => true}}]}] =
-               for(%{"module" => "Erlang.laws.laws"} = file <- files, do: file)
+               for(%{"module" => "Erlang.laws._laws"} = file <- files, do: file)
     end
 
     test "reject expectations that are concurrent", %{law: law} do
@@ -1643,7 +1643,7 @@ defmodule Lynx.TranslationTest do
                },
                %{"module" => "Erlang.example", "contents" => [%{"name" => "ensures"}]},
                %{
-                 "module" => "Erlang.example.laws",
+                 "module" => "Erlang.example._laws",
                  "imports" => ["Erlang.example._cutoffs", "Erlang.example"],
                  "contents" => [%{"requires" => %{"name" => "allowed", "purity" => "pure"}}]
                }
