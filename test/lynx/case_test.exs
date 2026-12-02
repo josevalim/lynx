@@ -64,6 +64,49 @@ defmodule Lynx.CaseTest do
     refute output =~ "CompileError"
   end
 
+  test "cutoff_impls cuts off the implementations a protocol call does not reach" do
+    defmodule CutoffImpls do
+      use ExUnit.Case, register: false
+      use Lynx.Case
+
+      def unique(list) when is_list(list), do: Enum.uniq(list)
+
+      laws "uncut" do
+        law uncut, expects: unique([]) == []
+      end
+
+      laws "cut" do
+        cutoff_impls Enumerable, except: [List]
+        cutoff &Enum.reduce_range/5
+
+        law unique_lists(value),
+          requires: value == [],
+          expects: unique(value) == [],
+          proof: ~LEAN"""
+          have actual : value = .nil := by
+            simpa [«unique_lists:requires/1», Erlang.erlang.«==/2»] using requires
+          subst value
+          exact ⟨0, fun _ _ => by
+            simp [«unique_lists:ensures/1», «unique/1», Elixir.Enum.«uniq/1»,
+              Elixir.Enum.«uniq_by/2», Elixir.Enum.«uniq_list/3»,
+              Erlang.erlang.«is_list/1»,
+              Erlang.erlang.«==/2»]⟩
+          """
+      end
+    end
+
+    output =
+      capture_io(fn ->
+        send(self(), {:cutoff_impls_results, ExUnit.run([CutoffImpls])})
+      end)
+
+    assert_receive {:cutoff_impls_results, results}
+    assert results == %{failures: 1, skipped: 0, total: 2, excluded: 0}, output
+    assert output =~ "laws uncut"
+    assert output =~ "Enumerable.File.Stream.reduce/3"
+    refute output =~ "laws cut"
+  end
+
   test "reports translation failures" do
     defmodule TranslationFailure do
       use ExUnit.Case, register: false
@@ -633,6 +676,55 @@ defmodule Lynx.CaseTest do
           end
 
           law ungrouped, expects: true
+        end
+      end
+    end
+
+    test "rejects cutoffs of missing modules" do
+      assert_raise ArgumentError, ~r/could not load module Missing.Module/, fn ->
+        defmodule MissingCutoff do
+          use ExUnit.Case, register: false
+          use Lynx.Case
+
+          laws "group" do
+            cutoff Missing.Module
+            law grouped, expects: true
+          end
+        end
+      end
+    end
+
+    test "rejects invalid cutoff_impls" do
+      assert_raise ArgumentError, "cutoff_impls expects a protocol, got: Enum", fn ->
+        defmodule NotProtocol do
+          use ExUnit.Case, register: false
+          use Lynx.Case
+
+          laws "group" do
+            cutoff_impls Enum
+            law grouped, expects: true
+          end
+        end
+      end
+
+      assert_raise ArgumentError, "cutoff_impls must be defined inside a laws group", fn ->
+        defmodule UngroupedImpls do
+          use ExUnit.Case, register: false
+          use Lynx.Case
+
+          cutoff_impls Enumerable, except: [List]
+        end
+      end
+
+      assert_raise ArgumentError, "Enumerable has no implementation for Integer", fn ->
+        defmodule UnknownImpl do
+          use ExUnit.Case, register: false
+          use Lynx.Case
+
+          laws "group" do
+            cutoff_impls Enumerable, except: [List, Integer]
+            law grouped, expects: true
+          end
         end
       end
     end

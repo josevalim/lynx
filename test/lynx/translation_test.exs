@@ -1402,6 +1402,82 @@ defmodule Lynx.TranslationTest do
       end
     end
 
+    test "cuts off every function of cut-off modules without traversing them" do
+      entry =
+        cerl("""
+        -module(example).
+        -export([entry/1]).
+        entry(X) -> {dependency:first(X), dependency:second(X), prim_file:get_cwd(X)}.
+        """)
+
+      dependency =
+        cerl("""
+        -module(dependency).
+        -export([first/1, second/1]).
+        first(X) -> erlang:phash(X, 8).
+        second(X) -> helper(X).
+        helper(X) -> erlang:phash(X, 8).
+        """)
+
+      translation =
+        Translation.new(cutoffs: [:dependency, :prim_file])
+        |> Translation.add({"example.erl", entry})
+        |> Translation.add({"dependency.erl", dependency})
+        |> Translation.translate(:example, [{:entry, 1}])
+
+      assert Map.keys(translation.modules.dependency.translations) == [first: 1, second: 1]
+      # Preloaded modules have no BEAM, so their exports are cut off.
+      assert Map.keys(translation.modules.prim_file.translations) == [get_cwd: 1]
+
+      assert [
+               %{
+                 "module" => "Erlang.dependency",
+                 "contents" => [
+                   %{"name" => "first", "body" => %{"kind" => "cutoff"}},
+                   %{"name" => "second", "body" => %{"kind" => "cutoff"}}
+                 ]
+               },
+               %{
+                 "module" => "Erlang.prim_file",
+                 "contents" => [%{"name" => "get_cwd", "body" => %{"kind" => "cutoff"}}]
+               },
+               %{"module" => "Erlang.example"}
+             ] = Translation.assemble(translation)
+    end
+
+    test "rejects cutoffs that are neither modules nor functions" do
+      assert_raise ArgumentError,
+                   "cutoffs must be modules or {module, function, arity}, got: {:erlang, :abs}",
+                   fn -> Translation.new(cutoffs: [{:erlang, :abs}]) end
+    end
+
+    test "cutting off a module keeps its functions built into Lean" do
+      core =
+        cerl("""
+        -module(example).
+        -export([entry/1]).
+        entry(X) -> {erlang:abs(X), erlang:system_info(X)}.
+        """)
+
+      translation =
+        Translation.new(cutoffs: [:erlang])
+        |> Translation.add({"example.erl", core})
+        |> Translation.translate(:example, [{:entry, 1}])
+
+      assert Map.keys(translation.modules.erlang.translations) == [{:system_info, 1}]
+
+      assert [
+               %{
+                 "module" => "Erlang.erlang",
+                 "imports" => ["Erlang.erlang"],
+                 "contents" => [
+                   %{"name" => "system_info", "params" => [_], "body" => %{"kind" => "cutoff"}}
+                 ]
+               },
+               %{"module" => "Erlang.example", "imports" => ["Erlang.erlang"]}
+             ] = Translation.assemble(translation)
+    end
+
     test "raises on unsupported binary segments" do
       # No source syntax yields an unknown segment type, so rewrite the Core.
       unknown_type = fn node ->
