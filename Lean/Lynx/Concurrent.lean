@@ -345,22 +345,20 @@ if it is this monitor's, is never sent. -/
       | some (_, parked) => if parked == reference then none else process.parked
       | none => none }
 
-/-- Whether a queued signal is a message of the shape of a monitor's `DOWN`. -/
-@[expose] def isMonitorEntry (reference : List Nat) (entry : Entry) : Bool :=
+/-- Whether a queued signal delivers a message of the shape of a monitor's
+`DOWN` once handled: a message, or a message to one of the record's aliases. -/
+@[expose] def isMonitorEntry (reference : List Nat) (aliases : List (List Nat)) (entry : Entry) : Bool :=
   match entry.signal with
   | .message message => isMonitorMessage reference message
+  | .aliasMessage alias message => Kernel.contains aliases alias && isMonitorMessage reference message
   | _ => false
 
-/-- Remove the oldest queued message of the shape of a monitor's `DOWN`. -/
-@[expose] def removeMonitorEntry (reference : List Nat) : List Entry → List Entry
+/-- Remove the oldest queued signal delivering a message of the shape of a
+monitor's `DOWN` (`isMonitorEntry`). -/
+@[expose] def removeMonitorEntry (reference : List Nat) (aliases : List (List Nat)) : List Entry → List Entry
   | [] => []
-  | entry :: rest => if isMonitorEntry reference entry then rest
-      else entry :: removeMonitorEntry reference rest
-
-/-- Whether a record has a message of the shape of a monitor's `DOWN`, handled
-or queued, which a flush would take. -/
-@[expose] def ProcessState.hasMonitorMessage (reference : List Nat) (process : ProcessState) : Bool :=
-  Kernel.any process.mailbox (isMonitorMessage reference) || Kernel.any process.queue (isMonitorEntry reference)
+  | entry :: rest => if isMonitorEntry reference aliases entry then rest
+      else entry :: removeMonitorEntry reference aliases rest
 
 /-- A record without the oldest message of the shape of a monitor's `DOWN`: the
 first in its mailbox, or else the first queued, as a flush that handles the
@@ -368,7 +366,7 @@ queue first takes. -/
 @[expose] def ProcessState.flushMonitor (reference : List Nat) (process : ProcessState) : ProcessState :=
   if Kernel.any process.mailbox (isMonitorMessage reference) then
     { process with mailbox := removeMonitorMessage reference process.mailbox }
-  else { process with queue := removeMonitorEntry reference process.queue }
+  else { process with queue := removeMonitorEntry reference process.aliases process.queue }
 
 /-- A record that handled a `DOWN` of `source`'s for one of its monitors: a
 `normal` one follows its sender's link exits, so a link exit it applied when
@@ -393,10 +391,10 @@ delivering the message. -/
   state.modify processId (·.down source reference reason)
 
 /-- A record that ended a monitor. A queued `DOWN` does nothing once the
-monitor ends, and with `flush` and without `info` a handled one is flushed. -/
-@[expose] def ProcessState.demonitor (reference : List Nat) (flush info : Bool) (process : ProcessState) :
+monitor ends, and with `flush` a handled one is flushed. -/
+@[expose] def ProcessState.demonitor (reference : List Nat) (flush _info : Bool) (process : ProcessState) :
     ProcessState :=
-  if flush && !info && !Kernel.any process.monitoring (·.1 == reference) then
+  if flush && !Kernel.any process.monitoring (·.1 == reference) then
     (process.endMonitor reference).flushMonitor reference
   else process.endMonitor reference
 
@@ -418,8 +416,8 @@ theorem ProcessState.down_keeps (source : PID) (reference : List Nat) (reason : 
       (process.down source reference reason).trapExit = process.trapExit := by
   unfold ProcessState.down; dsimp only; (repeat' split) <;> exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-private theorem mem_removeMonitorEntry {reference : List Nat} {entry : Entry} :
-    ∀ {queue : List Entry}, entry ∈ removeMonitorEntry reference queue → entry ∈ queue
+private theorem mem_removeMonitorEntry {reference : List Nat} {aliases : List (List Nat)} {entry : Entry} :
+    ∀ {queue : List Entry}, entry ∈ removeMonitorEntry reference aliases queue → entry ∈ queue
   | [], mem => by simp [removeMonitorEntry] at mem
   | first :: rest, mem => by
     unfold removeMonitorEntry at mem
@@ -464,7 +462,7 @@ theorem ProcessState.demonitor_mailbox (reference : List Nat) (flush info : Bool
     (∀ message ∈ (process.demonitor reference flush info).mailbox, message ∈ process.mailbox) ∧
       (process.demonitor reference flush info).recorded = process.recorded := by
   unfold ProcessState.demonitor ProcessState.flushMonitor ProcessState.endMonitor
-  by_cases quiet : (flush && !info && !Kernel.any process.monitoring (·.1 == reference)) = true
+  by_cases quiet : (flush && !Kernel.any process.monitoring (·.1 == reference)) = true
   · by_cases held : Kernel.any process.mailbox (isMonitorMessage reference) = true
     · simp only [quiet, held, ↓reduceIte]
       exact ⟨fun _ mem => mem_removeMonitorMessage mem, trivial⟩
@@ -821,19 +819,17 @@ erl_bif_persistent.c). -/
   | .demonitor reference flush info =>
       -- The target only sends a `DOWN` that this process drops, so no signal is
       -- needed. An inactive monitor may have delivered its `DOWN`
-      -- (`ProcessState.demonitor`). A reply that tells whether the monitor was
-      -- active, or a `DOWN` left in the mailbox, tells whether the `DOWN` was
-      -- handled, which OTP may do at any time once it is queued: that race is
-      -- not modeled.
+      -- (`ProcessState.demonitor`). While the monitor's `DOWN` is queued, OTP may
+      -- handle it at any time, which a reply telling whether the monitor was
+      -- active, or a `DOWN` left in the mailbox without `flush`, tells: that race
+      -- is not modeled.
       let process := state.process processId
+      let active := Kernel.any process.monitoring (·.1 == reference)
       let state' := state.modify processId (·.demonitor reference flush info)
-      if flush && !info then .reply (.atom "true") state'
-      else if process.downQueued reference ||
-          !Kernel.any process.monitoring (·.1 == reference) && process.hasMonitorMessage reference then
+      if (info || !flush) && process.downQueued reference then
         .continue (.error (Exception.exhaustedBy
           "a demonitor that tells whether its monitor's DOWN was handled, while it may be, is not modeled")) state'
-      else .reply (.atom (if !info || Kernel.any process.monitoring (·.1 == reference) then "true" else "false"))
-        state'
+      else .reply (.atom (if info && !active then "false" else "true")) state'
   | .link target =>
       if target = processId then .reply (.atom "true") state else
       let process := state.process processId
