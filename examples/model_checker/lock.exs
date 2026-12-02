@@ -115,6 +115,7 @@ defmodule LockProofsTest do
       intro depth moves instances
       refine Lynx.Servers.invariably_of_allowed _ _ _ _ _ _ _ lockAllowed
         (fun pid state holds index invariant found same => ?_) (fun index server found => ?_)
+        (fun _ _ => ⟨fun _ _ _ same => by simp at same, fun _ _ _ same => by simp at same⟩)
         (fun role inside index above started publishing => ?_)
       · match index with
         | 0 =>

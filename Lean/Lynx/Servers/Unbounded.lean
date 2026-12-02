@@ -19,9 +19,17 @@ open Lynx Lynx.Concurrent Erlang.erlang
 variable {ok : Allowed} {self : PID}
 
 /-- An action whose message, if it handles one at once, `delivered` holds of,
-as of every message the server handles. -/
+as of every message the server handles, and whose timeout, if it sets one,
+delivers `timeout`. -/
 @[expose] def ActionDelivers (delivered : Term → Prop) (returned : Term) : Prop :=
-  ∀ message, action returned = some (.ok (.message message)) → delivered message
+  (∀ message, action returned = some (.ok (.message message)) → delivered message) ∧
+  (∀ duration, action returned = some (.ok (.timeout duration)) → delivered (.atom "timeout"))
+
+/-- A caller the server was asked by, in a message `ok` allows it to receive:
+a call, or a system request to terminate, which the server replies to. -/
+@[expose] def Asked (ok : Allowed) (self : PID) (caller : Term) : Prop :=
+  (∃ request, ok.receives self (.tuple #[.atom "$gen_call", caller, request])) ∨
+  (∃ reason, ok.receives self (.tuple #[.atom "system", caller, .tuple #[.atom "terminate", reason]]))
 
 /-- A return of `handle_cast/2`, `handle_info/2` or `handle_continue/2` that
 keeps `invariant` of any state it continues or stops with, and whose action
@@ -50,18 +58,14 @@ recorded: every callback, and the law's invariant of the server's state if
 any (`Callbacks.invariant`), publishes and sends only what `ok` allows, and
 every callback returns, or throws, a state that keeps it, from a state that
 does, given that `ok` allows the server to receive the message it handles.
-The server itself sends replies, `{Tag, Reply}`, and answers to its starter,
-which `ok` must allow every process to receive, as it handles `timeout`. -/
+The server itself replies `{Tag, Reply}` to the callers it was asked by, which
+`ok` must allow any process to receive; its starter receives its answer as it
+starts (`Acks`). -/
 structure Keeps (ok : Allowed) (self : PID) (callbacks : Callbacks) (invariant : Term → Prop) :
     Prop where
   allowed : ∀ state, invariant state → ok self state
-  /-- The server handles `timeout` as a message once a timeout expires. -/
-  timeouts : ok.receives self (.atom "timeout")
-  /-- The server replies `{Tag, Reply}` to its callers. -/
-  replies : ∀ target tag reply, ok.receives target (.tuple #[tag, reply])
-  /-- The server answers its starter `{ack, Tag, Return}` or `{nack, Tag, Return}`. -/
-  acks : ∀ target tag returned, ok.receives target (.tuple #[.atom "ack", tag, returned]) ∧
-    ok.receives target (.tuple #[.atom "nack", tag, returned])
+  /-- The server replies `{Tag, Reply}` to the callers `{To, Tag}` it was asked by. -/
+  replies : ∀ to tag reply target, Asked ok self (.tuple #[to, tag]) → ok.receives target (.tuple #[tag, reply])
   checks : ∀ check, callbacks.invariant = some check → ∀ state, Result.Publishes ok self none (check state)
   call : ∀ handleCall, callbacks.«handle_call/3» = some handleCall → ∀ request caller state, invariant state →
     ok.receives self (.tuple #[.atom "$gen_call", caller, request]) →
@@ -101,25 +105,25 @@ private theorem send_publishes (dispatcher : Dispatcher) (destination message : 
 
 /-- Replying to a caller, as a server's loop and `GenServer.reply/2` do,
 publishes only what `ok` allows, and throws nothing, when `ok` allows any
-process to receive the reply `{Tag, Reply}`. -/
+process to receive the reply `{Tag, Reply}` to a caller `{To, Tag}`. -/
 theorem respond_yields (dispatcher : Dispatcher) (caller reply : Term) {throwing : Term → Prop}
-    (replies : ∀ target tag, ok.receives target (.tuple #[tag, reply])) :
+    (replies : ∀ to tag, caller = .tuple #[to, tag] → ∀ target, ok.receives target (.tuple #[tag, reply])) :
     Result.Yields ok self (fun _ => True) throwing (respond dispatcher caller reply) := by
   unfold respond
   split
   · dsimp only
     split
-    · exact (send_yields _ _ _ fun _ => replies _ _).bind fun _ _ => .ok trivial
+    · exact (send_yields _ _ _ fun _ => replies _ _ rfl _).bind fun _ _ => .ok trivial
     · unfold Result.tryWith
       refine Result.Yields.bind (returns := fun _ => True) (Result.Yields.handle (throwing := fun _ => True) ?_
         fun _ _ => .ok trivial) fun reply _ => ?_
-      · exact (send_yields _ _ _ fun _ => replies _ _).bind fun _ _ => .ok trivial
+      · exact (send_yields _ _ _ fun _ => replies _ _ rfl _).bind fun _ _ => .ok trivial
       · cases reply <;> exact .ok trivial
   · exact .error fun _ found => by cases found
 
 /-- Replying to a caller publishes only what `ok` allows (`respond_yields`). -/
 theorem respond_publishes (dispatcher : Dispatcher) (caller reply : Term)
-    (replies : ∀ target tag, ok.receives target (.tuple #[tag, reply])) :
+    (replies : ∀ to tag, caller = .tuple #[to, tag] → ∀ target, ok.receives target (.tuple #[tag, reply])) :
     Result.Publishes ok self none (respond dispatcher caller reply) :=
   (respond_yields (throwing := fun _ => True) dispatcher caller reply replies).publishes
 
@@ -164,8 +168,8 @@ theorem Keeps.law {callbacks : Callbacks} {invariant : Term → Prop} (keeps : K
     (always : Option (List (PID × Term) → Term)) (publishes : Bool) :
     Keeps ok self { callbacks with always, publishes } invariant :=
   match keeps with
-  | ⟨allowed, timeouts, replies, acks, checks, call, cast, info, continued, terminate⟩ =>
-    ⟨allowed, timeouts, replies, acks, checks, call, cast, info, continued, terminate⟩
+  | ⟨allowed, replies, checks, call, cast, info, continued, terminate⟩ =>
+    ⟨allowed, replies, checks, call, cast, info, continued, terminate⟩
 
 private theorem observed_publishes {callbacks : Callbacks} {invariant : Term → Prop}
     (keeps : Keeps ok self callbacks invariant) {state : Term} (holding : invariant state) {next : Result}
@@ -198,13 +202,21 @@ private theorem holds_publishes {callbacks : Callbacks} {invariant : Term → Pr
 /-- A server's next action, which handles only a message `ok` allows it to receive. -/
 private def Delivers (ok : Allowed) (self : PID) : Action → Prop
   | .message message => ok.receives self message
+  | .timeout _ => ok.receives self (.atom "timeout")
   | _ => True
 
 private theorem delivers_of_action {action' : Term} {started : Action} (delivers : ActionDelivers (ok.receives self) action')
     (found : action action' = some (.ok started)) : Delivers ok self started := by
   cases started with
-  | message message => exact delivers message found
+  | message message => exact delivers.1 message found
+  | timeout duration => exact delivers.2 duration found
   | _ => trivial
+
+/-- Replies to a caller the server was asked by are allowed. -/
+private theorem asked_replies {callbacks : Callbacks} {invariant : Term → Prop}
+    (keeps : Keeps ok self callbacks invariant) {caller : Term} (asked : Asked ok self caller) (reply : Term) :
+    ∀ to tag, caller = .tuple #[to, tag] → ∀ target, ok.receives target (.tuple #[tag, reply]) :=
+  fun to tag same target => Keeps.replies keeps to tag reply target (same ▸ asked)
 
 private theorem replied_publishes {callbacks : Callbacks} {invariant : Term → Prop}
     (keeps : Keeps ok self callbacks invariant) (dispatcher : Dispatcher) {server : Server}
@@ -231,18 +243,19 @@ private theorem called_publishes {callbacks : Callbacks} {invariant : Term → P
     (same : server.callbacks = callbacks) {next : Server → Action → Result}
     (rest : ∀ state action, invariant state → Delivers ok self action →
       Result.Publishes ok self none (next { server with state } action))
-    (caller : Term) {returned : Term} (holding : CallReturn invariant (ok.receives self) returned) :
+    (caller : Term) (asked : Asked ok self caller) {returned : Term}
+    (holding : CallReturn invariant (ok.receives self) returned) :
     Result.Publishes ok self none (called dispatcher server next caller returned) := by
   obtain ⟨info, call⟩ := holding
   unfold called
   split
   · rw [same] at *
-    exact holds_publishes keeps call ((respond_publishes _ _ _ fun _ _ => Keeps.replies keeps _ _ _).bind' fun _ => rest _ _ call trivial)
+    exact holds_publishes keeps call ((respond_publishes _ _ _ (asked_replies keeps asked _)).bind' fun _ => rest _ _ call trivial)
   · obtain ⟨call, delivers⟩ := call
     split
     · rename_i started found
       subst same
-      exact holds_publishes keeps call ((respond_publishes _ _ _ fun _ _ => Keeps.replies keeps _ _ _).bind' fun _ =>
+      exact holds_publishes keeps call ((respond_publishes _ _ _ (asked_replies keeps asked _)).bind' fun _ =>
         rest _ _ call (delivers_of_action delivers found))
     · exact .error
     · exact terminate_publishes keeps dispatcher same _ _ _
@@ -251,8 +264,8 @@ private theorem called_publishes {callbacks : Callbacks} {invariant : Term → P
     exact (Result.Yields.tryWith (returns := fun _ => True) (throwing := fun _ => True)
       (returns' := fun _ => True) (throwing' := fun _ => True)
       (Result.Yields.of_publishes (terminate_publishes keeps dispatcher rfl _ _ _))
-      (fun _ _ => Result.Yields.of_publishes ((respond_publishes _ _ _ fun _ _ => Keeps.replies keeps _ _ _).bind' fun _ => .ok))
-      fun _ _ => Result.Yields.of_publishes ((respond_publishes _ _ _ fun _ _ => Keeps.replies keeps _ _ _).bind' fun _ => .error)).publishes
+      (fun _ _ => Result.Yields.of_publishes ((respond_publishes _ _ _ (asked_replies keeps asked _)).bind' fun _ => .ok))
+      fun _ _ => Result.Yields.of_publishes ((respond_publishes _ _ _ (asked_replies keeps asked _)).bind' fun _ => .error)).publishes
   · exact replied_publishes keeps dispatcher same rest info
 
 private theorem run_publishes {callbacks : Callbacks} {invariant : Term → Prop}
@@ -300,13 +313,13 @@ private theorem handle_publishes {callbacks : Callbacks} {invariant : Term → P
   unfold handle
   dsimp only
   split
-  · exact (respond_publishes _ _ _ fun _ _ => Keeps.replies keeps _ _ _).bind' fun _ => terminate_publishes keeps dispatcher same _ _ _
+  · exact (respond_publishes _ _ _ (asked_replies keeps (.inr ⟨_, delivered⟩) _)).bind' fun _ => terminate_publishes keeps dispatcher same _ _ _
   · exact .error
   · split
     · exact terminate_publishes keeps dispatcher same _ _ _
     · exact info
   · refine run_publishes keeps dispatcher same (callback_yields fun handleCall found => ?_)
-      fun _ returned => called_publishes keeps dispatcher same restWith _ returned
+      fun _ returned => called_publishes keeps dispatcher same restWith _ (.inl ⟨_, delivered⟩) returned
     rw [same] at found
     exact Keeps.call keeps _ found _ _ _ holding delivered
   · refine run_publishes keeps dispatcher same (callback_yields fun handleCast found => ?_)
@@ -325,11 +338,13 @@ private theorem received_message {message : Term}
 
 /-- The server loop publishes only what `ok` allows, from a state that keeps
 the invariant its callbacks keep, with an action that handles only a message
-`ok` allows the server to receive. -/
+`ok` allows the server to receive, and that sets a timeout only if `ok`
+allows it to receive `timeout`. -/
 theorem serve_publishes {callbacks : Callbacks} {invariant : Term → Prop}
     (keeps : Keeps ok self callbacks invariant) (dispatcher : Dispatcher) (server : Server)
     (same : server.callbacks = callbacks) (holding : invariant server.state) (action : Action)
-    (delivers : ∀ message, action = .message message → ok.receives self message) :
+    (delivers : ∀ message, action = .message message → ok.receives self message)
+    (times : ∀ duration, action = .timeout duration → ok.receives self (.atom "timeout")) :
     Result.Publishes ok self none (serve dispatcher server action) := by
   match dispatcher with
   | ⟨_, _, _, none⟩ => unfold serve; exact .error
@@ -338,7 +353,7 @@ theorem serve_publishes {callbacks : Callbacks} {invariant : Term → Prop}
     have rest : ∀ (server' : Server) action, server'.callbacks = callbacks → invariant server'.state →
         Delivers ok self action → Result.Publishes ok self none (serve inner server' action) :=
       fun server' action same' holding' delivers' => serve_publishes keeps inner server' same' holding' action
-        fun message found => by subst found; exact delivers'
+        (fun message found => by subst found; exact delivers') fun duration found => by subst found; exact delivers'
     split
     · exact .receive fun reply received => by
         split
@@ -350,7 +365,7 @@ theorem serve_publishes {callbacks : Callbacks} {invariant : Term → Prop}
         repeat (first | exact .ok | exact .error | split)
       · split
         · exact handle_publishes keeps _ same holding rest (received_message received)
-        · exact handle_publishes keeps _ same holding rest (Keeps.timeouts keeps)
+        · exact handle_publishes keeps _ same holding rest (times _ rfl)
     · exact handle_publishes keeps _ same holding rest (delivers _ rfl)
     · refine run_publishes keeps _ same (callback_yields fun handleContinue found => ?_)
         fun _ returned => replied_publishes keeps _ same
@@ -420,6 +435,12 @@ private theorem start_publishes (dispatcher : Dispatcher) (module : Term) (callb
     · simp only [bind_assoc]
       exact (flushExit_childless _ _).andThen fun _ => rest _
 
+/-- What `ok` allows a server's starter to receive: its answers,
+`{ack, Tag, Return}` and `{nack, Tag, Return}`. -/
+@[expose] def Acks (ok : Allowed) (starter : PID) : Prop :=
+  ∀ tag returned, ok.receives starter (.tuple #[.atom "ack", tag, returned]) ∧
+    ok.receives starter (.tuple #[.atom "nack", tag, returned])
+
 /-- A return of `init/1` that keeps `invariant` of any state it starts with. -/
 @[expose] def InitReturn (invariant delivered : Term → Prop) : Term → Prop
   | .tuple ⟨[.atom "ok", state]⟩ => invariant state
@@ -428,47 +449,49 @@ private theorem start_publishes (dispatcher : Dispatcher) (module : Term) (callb
 
 private theorem initialized_publishes {callbacks : Callbacks} {invariant : Term → Prop}
     (keeps : Keeps ok self callbacks invariant) (dispatcher : Dispatcher) (module : Term) (starter self' : PID)
-    (tag : Term) {returned : Term} (holding : InitReturn invariant (ok.receives self) returned) :
+    (tag : Term) (acks : Acks ok starter) {returned : Term}
+    (holding : InitReturn invariant (ok.receives self) returned) :
     Result.Publishes ok self none (initialized dispatcher module callbacks starter self' tag returned) := by
-  have replies : ∀ (starter : PID) (tag : Term) (kind : String) (value : Term), kind = "ack" ∨ kind = "nack" →
+  have replies : ∀ (tag : Term) (kind : String) (value : Term), kind = "ack" ∨ kind = "nack" →
       Result.Publishes ok self none (reply dispatcher starter tag kind value) := by
-    intro _ _ kind _ known
-    unfold reply
+    intro _ kind _ known
     rcases known with rfl | rfl
-    · exact send_publishes _ _ _ fun _ => (Keeps.acks keeps _ _ _).1
-    · exact send_publishes _ _ _ fun _ => (Keeps.acks keeps _ _ _).2
+    · exact .send (acks _ _).1 .ok
+    · exact .send (acks _ _).2 .ok
   unfold initialized
   split
   · have holding : invariant _ := holding
-    exact holds_publishes keeps holding ((replies _ _ _ _ (by simp)).bind' fun _ =>
-      serve_publishes keeps dispatcher _ rfl holding _ fun _ found => by cases found)
+    exact holds_publishes keeps holding ((replies _ _ _ (by simp)).bind' fun _ =>
+      serve_publishes keeps dispatcher _ rfl holding _ (fun _ found => by cases found) fun _ found => by cases found)
   · obtain ⟨holding, delivers⟩ := holding
     split
     · rename_i started found
-      exact holds_publishes keeps holding ((replies _ _ _ _ (by simp)).bind' fun _ =>
-        serve_publishes keeps dispatcher _ rfl holding _ fun message same => by
-          subst same; exact delivers_of_action delivers found)
+      exact holds_publishes keeps holding ((replies _ _ _ (by simp)).bind' fun _ =>
+        serve_publishes keeps dispatcher _ rfl holding _
+          (fun message same => by subst same; exact delivers_of_action delivers found)
+          fun duration same => by subst same; exact delivers_of_action delivers found)
     · exact .error
     · exact .error
   all_goals first
     | exact .error
-    | exact (replies _ _ _ _ (by simp)).bind' fun _ => .error
+    | exact (replies _ _ _ (by simp)).bind' fun _ => .error
 
 /-- A server process publishes only what `ok` allows, when its callbacks keep
-an invariant that `init/1` establishes. -/
+an invariant that `init/1` establishes, and `ok` allows its starter to receive
+its answer. -/
 theorem server_publishes {callbacks : Callbacks} {invariant : Term → Prop}
     (keeps : Keeps ok self callbacks invariant) (dispatcher : Dispatcher) (module argument : Term)
     (init : Result.Yields ok self (InitReturn invariant (ok.receives self)) (InitReturn invariant (ok.receives self))
       (callback callbacks.«init/1» (· argument)))
-    (starter : PID) (tag parent ancestors : Term) :
+    (starter : PID) (acks : Acks ok starter) (tag parent ancestors : Term) :
     Result.Publishes ok self none (server dispatcher module callbacks argument starter tag parent ancestors) := by
   unfold server
   refine .get fun env pid recorded => .set recorded ?_
   refine (Result.Yields.tryWith (returns' := fun _ => True) (throwing' := fun _ => True) init
-    (fun _ returned => Result.Yields.of_publishes (initialized_publishes keeps _ _ _ _ _ returned))
+    (fun _ returned => Result.Yields.of_publishes (initialized_publishes keeps _ _ _ _ _ acks returned))
     fun exception thrown => ?_).publishes
   split
-  · exact Result.Yields.of_publishes (initialized_publishes keeps _ _ _ _ _ (thrown _ rfl))
+  · exact Result.Yields.of_publishes (initialized_publishes keeps _ _ _ _ _ acks (thrown _ rfl))
   · exact .error fun _ _ => trivial
   · exact .error fun _ _ => trivial
 
@@ -721,7 +744,7 @@ whatever it publishes as it runs. -/
 
 private theorem root_publishes (dispatcher : Dispatcher) (servers : List Server) (roles : List Role)
     (moves instances : Nat) (publishes : Bool) (property : Option (Term → Result)) (ok : Allowed)
-    (keeps : ServersKeep ok servers) (clients : ClientsPublish ok servers.length roles moves) :
+    (keeps : ServersKeep ok servers) (acks : GenServer.Acks ok []) (clients : ClientsPublish ok servers.length roles moves) :
     Result.Publishes ok [] (some 0) (root dispatcher servers roles moves instances publishes property) := by
   unfold root
   refine startServers_publishes dispatcher _ 0 (fun index server found tag parent ancestors => ?_) fun started => ?_
@@ -729,7 +752,7 @@ private theorem root_publishes (dispatcher : Dispatcher) (servers : List Server)
     obtain ⟨original, found, rfl⟩ := found
     obtain ⟨invariant, kept, init⟩ := keeps index original found
     simp only [List.nil_append, Nat.zero_add]
-    refine GenServer.server_publishes (invariant := invariant) ?_ dispatcher _ _ ?_ _ _ _ _
+    refine GenServer.server_publishes (invariant := invariant) ?_ dispatcher _ _ ?_ _ acks _ _ _
     · exact GenServer.Keeps.law kept _ _
     · exact init
   · simp only [Concurrent.Kernel.map_eq, List.length_map, Nat.zero_add]
@@ -773,17 +796,18 @@ private theorem root_starts (dispatcher : Dispatcher) (servers : List Server) (r
 
 /-- In every run of a law's root, every process records and publishes only what
 `ok` allows, and receives only messages it allows, when the callbacks of its
-servers keep invariants that `ok` allows of them (`ServersKeep`), and its
-clients' code publishes only what `ok` allows (`ClientsPublish`). -/
+servers keep invariants that `ok` allows of them (`ServersKeep`), `ok` allows
+the root to receive the servers' answers as they start (`GenServer.Acks`),
+and its clients' code publishes only what `ok` allows (`ClientsPublish`). -/
 theorem root_records (dispatcher : Dispatcher) (servers : List Server) (roles : List Role)
     (moves instances : Nat) (publishes : Bool) (property : Option (Term → Result)) (ok : Allowed)
-    (keeps : ServersKeep ok servers) (clients : ClientsPublish ok servers.length roles moves)
+    (keeps : ServersKeep ok servers) (acks : GenServer.Acks ok []) (clients : ClientsPublish ok servers.length roles moves)
     {elapsed : PID → Nat → Nat} {events : List Event} {state : State} {tasks : List (PID × Concurrent.Task Term)}
     {finished : Option (Except Exception Term)} {exhausted : Bool}
     (run : Run (.start {} (root dispatcher servers roles moves instances publishes property) elapsed) events
       (.running state tasks finished exhausted)) :
     state.Publishes ok :=
-  Run.publishes (root_publishes dispatcher servers roles moves instances publishes property ok keeps clients)
+  Run.publishes (root_publishes dispatcher servers roles moves instances publishes property ok keeps acks clients)
     (root_starts dispatcher servers roles moves instances publishes property) (fun _ found => by cases found) run
 
 /-- A count a law's root takes from a term, as the moves and instances of a law
@@ -802,14 +826,14 @@ over any number of clients and moves states it. -/
 
 /-- A law's root, whose servers record their states, keeps them within their
 invariants for any number of clients and moves, when what `ok` allows of the
-servers implies their invariants, and their callbacks and the clients' code
-keep to what `ok` allows (`root_records`). -/
+servers implies their invariants, and the servers, their answers to the root
+and the clients' code keep to what `ok` allows (`root_records`). -/
 theorem invariably_of_allowed (dispatcher : Dispatcher) (servers : List Server) (roles : List Role)
     (moves instances : Nat) (property : Option (Term → Result)) (invariants : List (Term → Prop)) (ok : Allowed)
     (implies : ∀ pid state, ok pid state → serversOk invariants pid state)
-    (keeps : ServersKeep ok servers) (clients : ClientsPublish ok servers.length roles moves) :
+    (keeps : ServersKeep ok servers) (acks : GenServer.Acks ok []) (clients : ClientsPublish ok servers.length roles moves) :
     invariably invariants (root dispatcher servers roles moves instances true property) :=
-  fun _ _ _ _ _ _ run => (root_records dispatcher servers roles moves instances true property ok keeps clients
+  fun _ _ _ _ _ _ run => (root_records dispatcher servers roles moves instances true property ok keeps acks clients
     run).weaken implies fun _ _ _ => trivial
 
 /-- A law's root, whose servers record their states, keeps them within their
@@ -829,7 +853,7 @@ theorem invariably_root (dispatcher : Dispatcher) (servers : List Server) (roles
   refine invariably_of_allowed dispatcher servers roles moves instances property invariants
     (.ofRecords (serversOk strong))
     (fun pid state holds index invariant found same => ?_) (fun index server found => ?_)
-    (fun role _ index above _ _ => ?_)
+    (fun _ _ => ⟨trivial, trivial⟩) (fun role _ index above _ _ => ?_)
   · obtain ⟨stronger, found', implied⟩ := implies index invariant found
     exact implied state (holds index stronger found' same)
   · have bound : index < strong.length := by rw [length]; exact (List.getElem?_eq_some_iff.mp found).1

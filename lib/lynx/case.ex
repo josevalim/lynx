@@ -325,9 +325,11 @@ defmodule Lynx.Case do
       lock's holder being a caller, is proven with
       `Lynx.Servers.invariably_of_allowed`, from what every process may
       record and receive (`Lynx.Concurrent.Allowed`): the servers' callbacks
-      may then assume the messages they handle are allowed, and the servers'
-      and clients' code must send only allowed messages
-      (`Lynx.Servers.GenServer.Keeps`, `Lynx.Servers.ClientsPublish`).
+      may then assume the messages they handle are allowed, the servers' and
+      clients' code must send only allowed messages
+      (`Lynx.Servers.GenServer.Keeps`, `Lynx.Servers.ClientsPublish`), and
+      the root must be allowed to receive the servers' answers as they start
+      (`Lynx.Servers.GenServer.Acks`).
 
     * `:requires`, `:expects`, `:reaches`, `:proof`, and `:trust` — as in
       `law/2`. `:expects` and `:reaches` are evaluated at the end of a run,
