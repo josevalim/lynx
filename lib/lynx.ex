@@ -666,8 +666,10 @@ defmodule Lynx do
   This is useful for verifying laws about Erlang modules, or when you want to
   control when laws are verified. For ExUnit integration, see `Lynx.Case`.
 
-  `module` is either a module available on the code path or the BEAM binary
-  of a module compiled in memory. It must be compiled with debug info.
+  `module` is either a module available on the code path, a module compiled
+  in memory whose bytecode `Lynx.Recorder` recorded, or the BEAM binary of a
+  module compiled in memory. It must be compiled with debug info. The modules
+  its laws reach are found the same way.
 
   Each law is a map with the following keys:
 

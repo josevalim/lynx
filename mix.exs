@@ -58,6 +58,7 @@ defmodule Lynx.MixProject do
         "examples/concurrency",
         "examples/elixir",
         "examples/deps",
+        "examples/model_checker",
         "lean-toolchain",
         ".formatter.exs",
         "mix.exs",

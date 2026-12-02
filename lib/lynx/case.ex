@@ -58,9 +58,10 @@ defmodule Lynx.Case do
 
     ExUnit.plural_rule("laws", "laws")
 
-    # Retain bytecode before ExUnit's callback makes async tests runnable.
+    # ExUnit compiles .exs modules in memory, so there is no BEAM on the code path.
+    # Record bytecode before ExUnit's callback makes async tests runnable.
     callbacks = Module.delete_attribute(module, :after_compile)
-    Module.put_attribute(module, :after_compile, __MODULE__)
+    Module.put_attribute(module, :after_compile, Lynx.Recorder)
 
     for callback <- Enum.reverse(callbacks) do
       Module.put_attribute(module, :after_compile, callback)
@@ -1035,13 +1036,6 @@ defmodule Lynx.Case do
   defp server_config(_module, law), do: law
 
   @doc false
-  def __after_compile__(env, beam) do
-    # ExUnit compiles .exs modules in memory, so there is no BEAM on the code path.
-    # Recompiling a module replaces its retained binary.
-    Lynx.Bytecode.put(env.module, beam)
-  end
-
-  @doc false
   def __verify__(module, name, laws, translation, options) do
     export =
       case System.get_env("LYNX_EXPORT") do
@@ -1070,7 +1064,7 @@ defmodule Lynx.Case do
 
     files =
       Lynx.Translation.new(translation)
-      |> Lynx.Translation.add(Lynx.Bytecode.fetch!(module))
+      |> Lynx.Translation.add(Lynx.Recorder.fetch!(module))
       |> Lynx.Translation.verify(module, Enum.map(laws, &server_config(module, &1)))
       |> Lynx.Translation.assemble()
 

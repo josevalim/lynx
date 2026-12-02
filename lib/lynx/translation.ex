@@ -757,6 +757,23 @@ defmodule Lynx.Translation do
   defp load_module!(module, location) do
     beam =
       case :code.which(module) do
+        # Modules compiled in memory, as in scripts, have no BEAM file.
+        [] ->
+          case Lynx.Recorder.fetch(module) do
+            {:ok, beam} ->
+              beam
+
+            :error ->
+              raise CompileError,
+                    location.() ++
+                      [
+                        description:
+                          "#{inspect(module)} was compiled in memory without a BEAM file; " <>
+                            "add `use Lynx.Recorder` to it, and compile it while the :lynx " <>
+                            "application runs"
+                      ]
+          end
+
         path when is_list(path) ->
           path
 

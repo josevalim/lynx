@@ -1641,6 +1641,54 @@ defmodule Lynx.TranslationTest do
                    end
     end
 
+    test "translates modules compiled in memory from their recorded bytecode" do
+      Code.compile_string("""
+      defmodule Lynx.TranslationTest.Recorded do
+        use Lynx.Recorder
+        def double(x), do: x * 2
+      end
+      """)
+
+      assert :code.which(Lynx.TranslationTest.Recorded) == []
+
+      caller =
+        cerl("""
+        -module(recorded_caller).
+        -export([entry/1]).
+        entry(X) -> 'Elixir.Lynx.TranslationTest.Recorded':double(X).
+        """)
+
+      assert %Translation{} =
+               Translation.new()
+               |> Translation.add({"caller.erl", caller})
+               |> Translation.translate(:recorded_caller, [{:entry, 1}])
+    end
+
+    test "asks modules compiled in memory to use Lynx.Recorder" do
+      Code.compile_string("""
+      defmodule Lynx.TranslationTest.Unrecorded do
+        def double(x), do: x * 2
+      end
+      """)
+
+      caller =
+        cerl("""
+        -module(unrecorded_caller).
+        -export([entry/1]).
+        entry(X) -> 'Elixir.Lynx.TranslationTest.Unrecorded':double(X).
+        """)
+
+      assert_raise CompileError,
+                   "caller.erl:3: Lynx.TranslationTest.Unrecorded was compiled in memory " <>
+                     "without a BEAM file; add `use Lynx.Recorder` to it, and compile it " <>
+                     "while the :lynx application runs",
+                   fn ->
+                     Translation.new()
+                     |> Translation.add({"caller.erl", caller})
+                     |> Translation.translate(:unrecorded_caller, [{:entry, 1}])
+                   end
+    end
+
     test "uses the file directive for unknown remote module errors" do
       core =
         cerl("""
