@@ -781,7 +781,9 @@ defmodule Lynx do
   Pass `cutoffs: [{module, function, arity} | module]` to leave selected functions,
   or every function of selected modules, untranslated. Calls to these functions
   raise `Lynx.Exception.exhausted`, which no handler catches. Successful-return
-  proofs must show they are unreachable.
+  proofs must show they are unreachable. The cut off functions of each module are
+  defined in a module of their own, named after it with `._cutoffs`, which only
+  the modules that call them import.
 
   Pass `dynamic: [{module, function, arity}]` to declare the functions that calls
   by name may reach, as with `Lynx.Case.dynamic/1`.

@@ -105,6 +105,8 @@ A proof object contains tactic source, nonnegative indentation, and a span locat
 the first character of that source. The producer handles host delimiters and line offsets. Proof syntax keeps
 its own source ranges, mapped to the supplied host locations using a synthetic file map.
 Original source files are not read.
+Definitions may carry a `module`, whose namespace they are declared in instead of their
+file's. The producer defines cut off functions this way, in a file for each module.
 Definitions may carry a termination_suffix object with Lean source, file, indentation,
 and span. It is parsed as the declaration's termination clause before elaboration;
 suffix diagnostics retain the supplied origin, even when it differs from the module file.
@@ -124,7 +126,7 @@ with the dispatcher one level down. Receives also run one level down, from the
 dispatcher's `inner` level, and do not return once the depth is exhausted.
 Files are elaborated in the supplied dependency order against their declared imports.
 Verified files are exported to temporary modules for importing by later files.
-Each file's definitions live in its module namespace.
+Each file's definitions live in its module namespace, unless they name another module.
 Module names arrive qualified by the producer, such as `Erlang.foo` or `Elixir.Foo`;
 functions acquire `/arity` here.
 Imports name other input modules or compiled Lean modules loaded from disk.
@@ -1842,9 +1844,15 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
     pure (Unhygienic.run `(theorem $name $binders:bracketedBinder* : $goal := $proof))
   | "def" => do
     fields j ["kind", "name", "params", "body", "purity", "dispatches", "span",
-      "termination_suffix", "measure"]
+      "termination_suffix", "measure", "module"]
     let params ← (← arr j "params").mapM (param map info)
     let name := functionName (← str j "name") params.size
+    -- Definitions of another module, as cut off functions are, keep its namespace.
+    let name ← match field j "module" with
+      | .error _ => pure name
+      | .ok module => do
+        let namespaceId ← identifier (← module.getStr?)
+        pure (mkIdent (`_root_ ++ namespaceId.getId ++ name.getId))
     let termType := mkIdent ``Lynx.Term
     let level ← level j "purity" "dispatches"
     let resultType ← withPurity level (resultTypeOf termType)

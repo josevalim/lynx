@@ -2014,6 +2014,34 @@ defmodule Lynx.CoreToLeanjTest do
     assert reason =~ "unsupported"
   end
 
+  test "calls to a module's own cut off functions name them by module" do
+    {:c_fun, _, vars, _} = entry = :cerl.c_fun([:cerl.c_var(0)], call(:helper))
+
+    definitions = %{
+      {:entry, 1} => {:function, entry},
+      {:helper, 1} => {:cutoff, :cerl.c_fun(vars, :cerl.c_var(0))}
+    }
+
+    callback = fn calls, _, _, _, _, funs -> {{:pure, false}, funs, calls} end
+
+    assert {:ok, %{{:entry, 1} => entry, {:helper, 1} => helper}, _, _, _} =
+             core_translate(:example, definitions, [{:entry, 1}], callback)
+
+    assert %{
+             local_calls: [],
+             translation: %{
+               "body" => %{
+                 "kind" => "remote_call",
+                 "module" => "Erlang.example",
+                 "name" => "helper",
+                 "purity" => "pure"
+               }
+             }
+           } = entry
+
+    assert %{translation: %{"body" => %{"kind" => "cutoff"}}} = helper
+  end
+
   test "dynamic targets join the function table" do
     body =
       :cerl.c_call(:cerl.c_atom(:erlang), :cerl.c_atom(:apply), [

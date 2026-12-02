@@ -1365,6 +1365,8 @@ defmodule Lynx.TranslationTest do
                    end
     end
 
+    # Cutting off a function of a preloaded module, or all of it, which keeps its
+    # functions built into Lean, defines what the program reaches apart.
     test "defines cut-off functions of preloaded modules as cutoffs" do
       core =
         cerl("""
@@ -1374,26 +1376,38 @@ defmodule Lynx.TranslationTest do
         capture() -> fun erlang:system_info/1.
         """)
 
-      translation =
-        Translation.new(cutoffs: [{:erlang, :system_info, 1}])
-        |> Translation.add({"example.erl", core})
-        |> Translation.translate(:example, [{:entry, 1}, {:capture, 0}])
+      for cutoffs <- [[{:erlang, :system_info, 1}], [:erlang]] do
+        translation =
+          Translation.new(cutoffs: cutoffs)
+          |> Translation.add({"example.erl", core})
+          |> Translation.translate(:example, [{:entry, 1}, {:capture, 0}])
 
-      assert Map.keys(translation.modules.erlang.translations) == [{:system_info, 1}]
-      assert Map.keys(translation.funs) == [{:erlang, :system_info, 1}]
+        assert Map.keys(translation.cut) == [{:erlang, :system_info, 1}]
+        assert Map.keys(translation.funs) == [{:erlang, :system_info, 1}]
 
-      # The translated module also imports the functions built into Lean.
-      assert [
-               %{
-                 "module" => "Erlang.erlang",
-                 "imports" => ["Erlang.erlang"],
-                 "contents" => [
-                   %{"name" => "system_info", "params" => [_], "body" => %{"kind" => "cutoff"}}
-                 ]
-               },
-               %{"module" => "Erlang.example", "imports" => ["Erlang.erlang"]},
-               %{"module" => "Erlang.program"}
-             ] = Translation.assemble(translation)
+        # Cut off functions are defined in a file of their own for their module,
+        # in its namespace, which the example imports beside the functions built
+        # into Lean.
+        assert [
+                 %{
+                   "module" => "Erlang.erlang._cutoffs",
+                   "imports" => [],
+                   "contents" => [
+                     %{
+                       "module" => "Erlang.erlang",
+                       "name" => "system_info",
+                       "params" => [_],
+                       "body" => %{"kind" => "cutoff"}
+                     }
+                   ]
+                 },
+                 %{
+                   "module" => "Erlang.example",
+                   "imports" => ["Erlang.erlang", "Erlang.erlang._cutoffs"]
+                 },
+                 %{"module" => "Erlang.program"}
+               ] = Translation.assemble(translation)
+      end
     end
 
     test "does not cut off functions built into Lean" do
@@ -1425,23 +1439,43 @@ defmodule Lynx.TranslationTest do
         |> Translation.add({"dependency.erl", dependency})
         |> Translation.translate(:example, [{:entry, 1}])
 
-      assert Map.keys(translation.modules.dependency.translations) == [first: 1, second: 1]
-      # Preloaded modules have no BEAM, so their exports are cut off.
-      assert Map.keys(translation.modules.prim_file.translations) == [get_cwd: 1]
+      # Neither module is translated: their functions are defined as cut off.
+      assert Map.keys(translation.modules.dependency.translations) == []
 
+      assert Enum.sort(Map.keys(translation.cut)) ==
+               [{:dependency, :first, 1}, {:dependency, :second, 1}, {:prim_file, :get_cwd, 1}]
+
+      # Modules holding only cut off functions have no file of their own.
       assert [
                %{
-                 "module" => "Erlang.dependency",
+                 "module" => "Erlang.dependency._cutoffs",
                  "contents" => [
-                   %{"name" => "first", "body" => %{"kind" => "cutoff"}},
-                   %{"name" => "second", "body" => %{"kind" => "cutoff"}}
+                   %{
+                     "module" => "Erlang.dependency",
+                     "name" => "first",
+                     "body" => %{"kind" => "cutoff"}
+                   },
+                   %{
+                     "module" => "Erlang.dependency",
+                     "name" => "second",
+                     "body" => %{"kind" => "cutoff"}
+                   }
                  ]
                },
                %{
-                 "module" => "Erlang.prim_file",
-                 "contents" => [%{"name" => "get_cwd", "body" => %{"kind" => "cutoff"}}]
+                 "module" => "Erlang.prim_file._cutoffs",
+                 "contents" => [
+                   %{
+                     "module" => "Erlang.prim_file",
+                     "name" => "get_cwd",
+                     "body" => %{"kind" => "cutoff"}
+                   }
+                 ]
                },
-               %{"module" => "Erlang.example"}
+               %{
+                 "module" => "Erlang.example",
+                 "imports" => ["Erlang.dependency._cutoffs", "Erlang.prim_file._cutoffs"]
+               }
              ] = Translation.assemble(translation)
     end
 
@@ -1522,31 +1556,159 @@ defmodule Lynx.TranslationTest do
                    fn -> Translation.new(cutoffs: [{:erlang, :abs}]) end
     end
 
-    test "cutting off a module keeps its functions built into Lean" do
-      core =
+    # A module calls and captures its own cut off function, and calls a module
+    # that calls back another of its cut off functions while it is translated.
+    test "modules using cut off functions import them, apart from their modules" do
+      example =
         cerl("""
         -module(example).
-        -export([entry/1]).
-        entry(X) -> {erlang:abs(X), erlang:system_info(X)}.
+        -export([entry/1, helper/1, describe/1]).
+        entry(X) -> {helper(X), fun helper/1, dependency:wrap(X)}.
+        helper(X) -> X.
+        describe(X) -> X.
         """)
 
-      translation =
-        Translation.new(cutoffs: [:erlang])
-        |> Translation.add({"example.erl", core})
-        |> Translation.translate(:example, [{:entry, 1}])
+      dependency =
+        cerl("""
+        -module(dependency).
+        -export([wrap/1]).
+        wrap(X) -> {example:describe(X)}.
+        """)
 
-      assert Map.keys(translation.modules.erlang.translations) == [{:system_info, 1}]
+      files =
+        Translation.new(cutoffs: [{:example, :helper, 1}, {:example, :describe, 1}])
+        |> Translation.add({"example.erl", example})
+        |> Translation.add({"dependency.erl", dependency})
+        |> Translation.translate(:example, [{:entry, 1}])
+        |> Translation.assemble()
 
       assert [
                %{
-                 "module" => "Erlang.erlang",
-                 "imports" => ["Erlang.erlang"],
+                 "module" => "Erlang.example._cutoffs",
+                 "imports" => [],
                  "contents" => [
-                   %{"name" => "system_info", "params" => [_], "body" => %{"kind" => "cutoff"}}
+                   %{"module" => "Erlang.example", "name" => "describe"},
+                   %{"module" => "Erlang.example", "name" => "helper"}
                  ]
                },
-               %{"module" => "Erlang.example", "imports" => ["Erlang.erlang"]}
-             ] = Translation.assemble(translation)
+               %{"module" => "Erlang.dependency", "imports" => ["Erlang.example._cutoffs"]},
+               %{
+                 "module" => "Erlang.example",
+                 "imports" => ["Erlang.dependency", "Erlang.example._cutoffs"],
+                 "contents" => [%{"name" => "entry"}]
+               },
+               %{
+                 "module" => "Erlang.program",
+                 "imports" => [
+                   "Erlang.example._cutoffs",
+                   "Erlang.dependency",
+                   "Erlang.example"
+                 ],
+                 "contents" => [%{"kind" => "fun_table", "entries" => [entry]}]
+               }
+             ] = files
+
+      assert %{
+               "module" => "example",
+               "name" => "helper",
+               "body" => %{
+                 "kind" => "remote_call",
+                 "module" => "Erlang.example",
+                 "name" => "helper"
+               }
+             } = entry
+    end
+
+    test "laws may call cut off helpers" do
+      core =
+        cerl(~S"""
+        -module(example).
+        -export([allowed/1, ensures/1]).
+        ensures(X) -> X == X.
+        allowed(_) -> true.
+        """)
+
+      files =
+        Translation.new(cutoffs: [{:example, :allowed, 1}])
+        |> Translation.add({"example.erl", core})
+        |> Translation.verify(:example, [
+          %{name: {:law, [Lynx.var(:value)]}, requires: :allowed, ensures: :ensures, proof: "rfl"}
+        ])
+        |> Translation.assemble()
+
+      assert [
+               %{
+                 "module" => "Erlang.example._cutoffs",
+                 "contents" => [%{"module" => "Erlang.example", "name" => "allowed"}]
+               },
+               %{"module" => "Erlang.example", "contents" => [%{"name" => "ensures"}]},
+               %{
+                 "module" => "Erlang.example.laws",
+                 "imports" => ["Erlang.example._cutoffs", "Erlang.example"],
+                 "contents" => [%{"requires" => %{"name" => "allowed", "purity" => "pure"}}]
+               }
+             ] = files
+    end
+
+    test "modules holding only cut off functions are not imported" do
+      caller =
+        cerl("""
+        -module(caller).
+        -export([entry/1]).
+        entry(X) -> 'Elixir.GenServer':start_link(server, X).
+        """)
+
+      server =
+        cerl("""
+        -module(server).
+        -export([init/1, handle_call/3]).
+        init(X) -> {ok, X}.
+        handle_call(_, _, X) -> {reply, X, X}.
+        """)
+
+      files =
+        Translation.new(cutoffs: [{:server, :init, 1}, {:server, :handle_call, 3}])
+        |> Translation.add({"caller.erl", caller})
+        |> Translation.add({"server.erl", server})
+        |> Translation.translate(:caller, [{:entry, 1}])
+        |> Translation.assemble()
+
+      assert [
+               %{"module" => "Erlang.server._cutoffs"},
+               %{"module" => "Erlang.caller", "imports" => imports}
+             ] =
+               files
+
+      refute "Erlang.server" in imports
+    end
+
+    test "rejects termination suffixes on cut off functions" do
+      core =
+        cerl("""
+        -module(example).
+        -export([entry/1, helper/1]).
+        entry(X) -> helper(X).
+        helper(X) -> X.
+        """)
+
+      suffix = %Lynx.Lean{
+        source: "partial_fixpoint",
+        file: "example.exs",
+        span: 3,
+        indentation: 0
+      }
+
+      translation =
+        Translation.new(
+          cutoffs: [{:example, :helper, 1}],
+          termination_suffixes: %{{:example, :helper, 1} => {suffix, recur: true}}
+        )
+        |> Translation.add({"example.erl", core})
+        |> Translation.translate(:example, [{:entry, 1}])
+
+      assert_raise CompileError, ~r/:example.helper\/1: function is cut off/, fn ->
+        Translation.assemble(translation)
+      end
     end
 
     test "raises on unsupported binary segments" do

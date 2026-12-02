@@ -258,6 +258,41 @@ defmodule Lynx.RunnerTest do
            }
   end
 
+  @tag :tmp_dir
+  test "declares definitions in the namespace of the module they name", %{tmp_dir: tmp_dir} do
+    cutoff =
+      definition("helper", %{"kind" => "cutoff", "span" => []})
+      |> Map.put("module", "Elixir.Owner")
+
+    files = [
+      file(@literal_erl, "Elixir.Owner._cutoffs", [cutoff]),
+      # The owner and other modules call it by its qualified name.
+      file(@literal_erl, "Elixir.Owner", [definition("value", call("Elixir.Owner", "helper"))], [
+        "Elixir.Owner._cutoffs"
+      ]),
+      file(
+        @literal_erl,
+        "Elixir.Caller",
+        [definition("value", call("Elixir.Owner", "helper"))],
+        ["Elixir.Owner._cutoffs"]
+      )
+    ]
+
+    assert [
+             %{status: :ok, diagnostics: []},
+             %{status: :ok, diagnostics: []},
+             %{status: :ok, diagnostics: []}
+           ] =
+             Lynx.Commands.verify!(@lean_dir, files,
+               debug_dir: tmp_dir,
+               debug: :lean,
+               check_source: true
+             )
+
+    assert File.read!(Path.join(tmp_dir, "Elixir/Owner/_cutoffs.lean")) =~
+             "def _root_.Elixir.Owner.«helper/0»"
+  end
+
   test "function table purity metadata is checked rather than trusted" do
     %{"files" => files} = JSON.decode!(File.read!(Path.join(@translations_dir, "functions.json")))
     [source_file, table_file] = files

@@ -858,13 +858,12 @@ defmodule Lynx.Case do
       cutoff &Float.invalid_precision_message/1
       cutoff Enumerable.File.Stream
 
-  The function's body becomes `Lynx.Except.cutoff`, which raises
-  `Lynx.Exception.exhausted`: not a return value or an Erlang exception, and
-  no handler catches it. A successful-return proof must establish that the
-  cutoff is never reached. This supports proofs whose unreachable error paths
-  depend on libraries outside the model but it makes no claim about executing those
-  paths. The function is embedded as a pure function (see the embedding levels in
-  `Lynx`).
+  The function's body raises `Lynx.Exception.exhausted`, which cannot be caught
+  and causes a proof failure.
+  
+  A successful-return proof must establish that the cutoff is never reached.
+  This supports proofs whose unreachable error paths depend on libraries outside
+  the model but it makes no claim about executing those paths.
 
   Functions built into Lean cannot be cut off. Cutting off a module leaves
   its functions built into Lean in place.
