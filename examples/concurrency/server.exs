@@ -136,7 +136,7 @@ defmodule ServerProofsTest do
           intro elapsed
           simp [Lynx.apply_eq, «double_all_doubles:ensures/1», «double_all/1»,
             Erlang.erlang.«self/0», Erlang.erlang.«spawn/1», get, getThe, MonadStateOf.get,
-            Config.advance, Config.successors, splits, Task.transitions, Task.own, Task.handle, isRequest, State.spawnWith,
+            Config.advance, Config.successors, splits, Task.transitions, Task.own, Task.choices, Task.handle, isRequest, State.spawnWith,
             State.initial, State.process, Task.root, Transition.apply, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq,
             Kernel.filterMap_eq, State.record, Kernel.lookup_eq,
             Erlang.program.«Elixir.ServerProofsTest:-double_all/1-fun-0-/0».call, «-double_all/1-fun-0-/2»]
@@ -151,7 +151,7 @@ defmodule ServerProofsTest do
             | 0, _ | 1, _ | 2, _ =>
               simp [Lynx.apply_eq, «double_all_doubles:ensures/1», «double_all/1»,
                 Erlang.erlang.«self/0», Erlang.erlang.«spawn/1», get, getThe, MonadStateOf.get,
-                Config.advance, Config.successors, splits, Task.transitions, Task.own, Task.handle, isRequest,
+                Config.advance, Config.successors, splits, Task.transitions, Task.own, Task.choices, Task.handle, isRequest,
                 State.spawnWith, State.initial, State.process, Task.root, Transition.apply, Kernel.append_eq,
                 Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq, State.record, Kernel.lookup_eq, State.phases,
                 State.exitLinks, State.phase, State.firing, firstOfEach]
@@ -220,7 +220,7 @@ defmodule ServerProofsTest do
           intro elapsed K n rest shape
           rw [«collect/1».eq_def _ (.cons (.integer n) _), «serve/2».eq_def _ _ (.cons (.integer n) _)]
           rcases shape with rfl | ⟨y, rest', rfl⟩ <;>
-          simp (maxDischargeDepth := 4) [Config.advance, Config.successors, splits, Task.transitions, Task.own, Task.handle, Task.child,
+          simp (maxDischargeDepth := 4) [Config.advance, Config.successors, splits, Task.transitions, Task.own, Task.choices, Task.handle, Task.child,
             Result.receiveWith, ReceiveTimeout.ofTerm, State.view, State.process, State.record, Kernel.lookup_eq,
             List.lookup, root_server, requests, selectMessage,
             Erlang.erlang.«send/2», Transition.apply, State.handle, State.append, State.modify, State.set, insertRecord, Kernel.insertSorted_eq,
