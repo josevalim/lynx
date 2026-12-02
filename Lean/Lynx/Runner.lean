@@ -1108,8 +1108,17 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
       let argument ← term map info false (← field role "argument")
       let role := mkIdent `Lynx.Servers.Role.mk
       pure (Unhygienic.run `($role $name $callbacks $argument))
-    let moves := Syntax.mkNumLit (toString (← (← field j "moves").getNat?))
-    let instances := Syntax.mkNumLit (toString (← (← field j "instances").getNat?))
+    -- A law over any number of moves and instances takes them as variables.
+    let count (key : String) : DecodeM (TSyntax `term) := do
+      let value ← field j key
+      match value.getNat? with
+      | .ok count => pure ⟨Syntax.mkNumLit (toString count)⟩
+      | .error _ => do
+        unless (← str value "kind") == "var" do throw s!"servers_root {key} must be a count or a variable"
+        let counted ← term map info false value
+        pure (Unhygienic.run `($(mkIdent `Lynx.Servers.count) $counted))
+    let moves ← count "moves"
+    let instances ← count "instances"
     -- Whether the servers and clients publish their states for the law's checks.
     let publishes := mkIdent (if ← (← field j "publishes").getBool? then ``true else ``false)
     let root := mkIdent `Lynx.Servers.root
@@ -1654,7 +1663,7 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
     pure (Unhygienic.run `(mutual $decls:command* end))
   | "theorem" => do
     fields j ["kind", "name", "params", "requires", "ensures", "reaches", "proof", "span",
-      "table", "servers", "clients", "accept", "trust"]
+      "table", "servers", "clients", "accept", "trust", "unbounded"]
     let params ← (← arr j "params").mapM fun p => do
       pure (mkIdent (Name.mkSimple (← p.getStr?)))
     let arity := params.size
@@ -1686,11 +1695,17 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
       | .error _ => pure none
       | .ok value => some <$> helperOf value
     -- The expectation, which every run, or with `reaches` some run, meets.
+    -- A law over any number of clients and moves states its servers'
+    -- invariants instead (`unbounded`).
+    let unbounded := (field j "unbounded").isOk
     let reaches ← match field j "ensures", field j "reaches" with
       | .ok _, .error _ => pure false
       | .error _, .ok _ => pure true
-      | _, _ => throw "theorems take exactly one of ensures and reaches"
-    let (ensures, ensuresPurity) ← helperOf (← field j (if reaches then "reaches" else "ensures"))
+      | .error _, .error _ =>
+        if unbounded then pure false else throw "theorems take exactly one of ensures and reaches"
+      | .ok _, .ok _ => throw "theorems take exactly one of ensures and reaches"
+    let (ensures, ensuresPurity) ← if unbounded then pure (Unhygienic.run `(True), "pure")
+      else helperOf (← field j (if reaches then "reaches" else "ensures"))
     if reaches && ensuresPurity != "concurrent" then
       throw "reaches requires a concurrent expectation"
     let (proof, proofInfo) ← leanProof map info name.getId (← field j "proof")
@@ -1744,8 +1759,30 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
     -- A direct expectation implies it holds when run, in every run. An
     -- expectation that some run reaches is stated through `Lynx.reachable`.
     -- A law over servers states that its runs settle (`Lynx.Servers.concurrent`).
-    let goal ← match field j "servers" with
-      | .ok count => do
+    let goal ← match field j "unbounded", field j "servers" with
+      | .ok unbounded, _ => do
+        -- A law over any number of clients and moves states that every run,
+        -- for every call depth, keeps each server's states within its
+        -- invariant, a pure helper given the law's variables and the state.
+        fields unbounded ["server", "invariants"]
+        let state := fresh "state"
+        let moves := fresh "moves"
+        let instances := fresh "instances"
+        let invariants ← (← arr unbounded "invariants").mapM fun invariant => do
+          if invariant.isNull then return Unhygienic.run `(fun _ => True)
+          fields invariant ["name", "purity", "dispatches"]
+          let level ← level invariant "purity" "dispatches"
+          unless returnsExcept level do
+            throw "the invariants of a law over any number of clients may only return Except"
+          let callee := functionName (← str invariant "name") (arity + 1)
+          let call : TSyntax `term := if level == "pure" then Unhygienic.run `($callee $args* $state)
+            else Unhygienic.run `($apply $callee $table $depth $args* $state)
+          pure (Unhygienic.run `(fun $state:ident => $call = $exceptOk $trueTerm))
+        let server := functionName (← str unbounded "server") (arity + 2)
+        let invariably := mkIdent `Lynx.Servers.invariably
+        pure (Unhygienic.run `(∀ $depth:ident : $natType, ∀ $moves:ident $instances:ident : $termType,
+          $invariably [$invariants,*] ($apply $server $table $depth $args* $moves $instances)))
+      | _, .ok count => do
         let servers := Syntax.mkNumLit (toString (← count.getNat?))
         let clients := Syntax.mkNumLit (toString (← (← field j "clients").getNat?))
         let statement := if reaches then mkIdent `Lynx.Servers.reachable else mkIdent `Lynx.Servers.concurrent
@@ -1771,7 +1808,7 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
           `($(mkIdent `Lynx.Servers.expected) $(← names "servers") $(← names "roles") $instances
             $publishes [$checks,*])
         pure (someDepth (Unhygienic.run `($statement $servers $clients $accept $ensures)))
-      | .error _ => pure <| match ensuresPurity with
+      | _, .error _ => pure <| match ensuresPurity with
         | "pure" | "apply" => eventually ensuresPurity (direct ensures)
         | "concurrent" =>
           if reaches then someDepth (Unhygienic.run `($someRun $ensures ($ok $trueTerm)))
@@ -1846,27 +1883,47 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
       | .ok dispatches => call.setObjVal! "dispatches" dispatches
       | .error _ => call
   let servers ← arr server "servers"
+  -- A law over any number of clients and moves takes them as two more
+  -- variables, which the statement quantifies. Its servers record each state
+  -- they hold, and the statement says each satisfies the server's invariant,
+  -- which the servers then do not check as they run.
+  let infinite (key : String) : Bool :=
+    (field server key).toOption.bind (·.getStr?.toOption) == some "infinity"
+  let unbounded := infinite "moves"
+  unless unbounded == infinite "instances" do
+    throw "a law's moves and instances must both be bounded or both be infinity"
+  let invariants := servers.map fun target => (field target "invariant").toOption
+  let lawParams := params
+  let params := if unbounded then params ++ #[var (toJson "lynx_moves"), var (toJson "lynx_instances")]
+    else params
   -- A server's invariant is checked by its loop, called with the law's
   -- variables and the server's state.
   let servers ← servers.mapM fun target => do
     let .ok invariant := field target "invariant" | pure target
+    if unbounded then return match target with
+      | .obj entries => .obj (entries.erase "invariant")
+      | other => other
     let state := var (toJson "state")
-    let call ← callOf invariant (params.push state)
+    let call ← callOf invariant (lawParams.push state)
     pure (target.setObjVal! "invariant" (Json.mkObj [("var", state), ("body", call)]))
   let roles ← arr server "roles"
-  let instances ← (← field server "instances").getNat?
+  let count (key : String) : Except String Json := do
+    if unbounded then return var (toJson s!"lynx_{key}")
+    pure (toJson (← (← field server key).getNat?))
+  let instances ← count "instances"
   let publishes ← match field server "publishes" with
     | .ok publishes => publishes.getBool?
     | .error _ => pure false
+  let publishes := publishes || unbounded
   let body := Json.mkObj [("kind", "servers_root"), ("servers", Json.arr servers),
-    ("roles", Json.arr roles), ("moves", ← field server "moves"),
-    ("instances", toJson instances), ("publishes", toJson publishes), ("span", Json.arr #[])]
+    ("roles", Json.arr roles), ("moves", ← count "moves"),
+    ("instances", instances), ("publishes", toJson publishes), ("span", Json.arr #[])]
   -- An always property is called by the servers with the law's variables and
   -- the published states.
   let body ← match field j "always" with
     | .ok always => do
       let states := var (toJson "states")
-      let property ← callOf always (params.push states)
+      let property ← callOf always (lawParams.push states)
       pure (body.setObjVal! "always" (Json.mkObj [("var", states), ("body", property)]))
     | .error _ => pure body
   let definition := Json.mkObj [("kind", "def"), ("name", toJson s!"{name}:server"),
@@ -1883,6 +1940,13 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
   let stated := if kind == "reaches" then "reaches" else "ensures"
   let names (entries : Array Json) : Except String (Array Json) :=
     entries.mapM (field · "name")
+  if unbounded then
+    -- The statement names the server's run, and each server's invariant.
+    let invariants := invariants.map fun invariant => invariant.getD Json.null
+    let statement := statement.setObjVal! "unbounded" (Json.mkObj [("server", toJson s!"{name}:server"),
+      ("invariants", Json.arr invariants)])
+    return some (definition, statement)
+  let instances ← (← field server "instances").getNat?
   let accept := Json.mkObj [("servers", Json.arr (← names servers)),
     ("roles", Json.arr (← names roles)), ("instances", toJson instances),
     ("publishes", toJson (publishes || kind == "always")), ("checks", Json.arr #[← field j kind])]

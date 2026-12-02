@@ -701,7 +701,11 @@ defmodule Lynx.TranslationTest do
                "got: %{servers: %{}}"},
             {%{law | bound: [moves: 1]},
              "law law :bound must be [moves: k, instances: n] with non-negative integers, " <>
-               "got: [moves: 1]"},
+               "or :infinity, got: [moves: 1]"},
+            {%{law | bound: :infinity},
+             "law law with bound :infinity states only its :invariants, so it accepts no :ensures"},
+            {Map.delete(%{law | bound: :infinity}, :ensures),
+             "law law with bound :infinity requires :invariants"},
             {%{law | config: %{law.config | servers: %{counter: {:server, Lynx.var(:m)}}}},
              "law law :config uses an unknown variable: %Lynx.Var{name: :m}"},
             {%{law | config: %{law.config | servers: %{counter: {:server, self()}}}},
@@ -715,7 +719,8 @@ defmodule Lynx.TranslationTest do
                "{:counter, {%Lynx.Var{name: :n}, nil}}"},
             {Map.delete(law, :config), "law law accepts :bound only with :config"},
             {Map.delete(law, :bound),
-             "law law :bound must be [moves: k, instances: n] with non-negative integers, got: nil"},
+             "law law :bound must be [moves: k, instances: n] with non-negative integers, " <>
+               "or :infinity, got: nil"},
             {Map.put(law, :trust, :compiler),
              "law law :trust must be :kernel or :native, got: :compiler"},
             {Map.put(law, :publishes, :yes),

@@ -44,13 +44,12 @@ private def counter : GenServer.Callbacks :=
 private def counterServer : Server := ⟨.atom "counter", .atom "counter", counter, .integer 0⟩
 
 private theorem counter_keeps (invariants : List (Term → Prop)) (index : Nat)
-    (found : invariants[index]? = some Counted) (publishes : Bool) :
-    GenServer.Keeps (serversOk invariants) [index + 1] (lawCallbacks counterServer publishes) Counted where
+    (found : invariants[index]? = some Counted) :
+    GenServer.Keeps (serversOk invariants) [index + 1] counter Counted where
   allowed _ holds := serversOk_self found holds
-  noInvariant := rfl
-  noAlways := rfl
+  checks _ found := by cases found
   call handleCall found request caller state holds := by
-    simp only [lawCallbacks, counterServer, counter, Option.some.injEq] at found
+    simp only [counter, Option.some.injEq] at found
     subst found
     obtain ⟨count, nonnegative, rfl⟩ := holds
     refine .ok ?_
@@ -72,14 +71,14 @@ theorem counter_records_counts (dispatcher : Dispatcher) (client : Client.Callba
     (run : Run (.start {} (root dispatcher [counterServer] [⟨.atom "callers", client, .nil⟩] moves instances true)
       elapsed) events (.running state tasks finished exhausted)) :
     ∀ recorded, (state.process [1]).recorded = some recorded → Counted recorded := by
-  have good := root_records dispatcher _ _ moves instances [Counted] rfl
+  have good := root_records dispatcher _ _ moves instances none [Counted] rfl
     (fun index server invariant found found' => by
       cases index with
       | succ => simp at found
       | zero =>
         simp only [List.getElem?_cons_zero, Option.some.injEq] at found found'
         subst found found'
-        exact ⟨counter_keeps _ 0 rfl true, .ok ⟨0, by omega, rfl⟩⟩) run
+        exact ⟨counter_keeps _ 0 rfl, .ok ⟨0, by omega, rfl⟩⟩) run
   intro recorded found
   exact good.recorded found 0 Counted rfl rfl
 
@@ -95,13 +94,12 @@ private def sink : GenServer.Callbacks :=
 private def sinkServer : Server := ⟨.atom "sink", .atom "sink", sink, .nil⟩
 
 private theorem sink_keeps (invariants : List (Term → Prop)) (index : Nat)
-    (found : invariants[index]? = some Integers) (publishes : Bool) :
-    GenServer.Keeps (serversOk invariants) [index + 1] (lawCallbacks sinkServer publishes) Integers where
+    (found : invariants[index]? = some Integers) :
+    GenServer.Keeps (serversOk invariants) [index + 1] sink Integers where
   allowed _ holds := serversOk_self found holds
-  noInvariant := rfl
-  noAlways := rfl
+  checks _ found := by cases found
   call handleCall found request caller state holds := by
-    simp only [lawCallbacks, sinkServer, sink, Option.some.injEq] at found
+    simp only [sink, Option.some.injEq] at found
     subst found
     refine .ok ?_
     split
@@ -135,20 +133,62 @@ theorem relays_keep_both (dispatcher : Dispatcher) (moves instances : Nat)
       moves instances true) elapsed) events (.running state tasks finished exhausted)) :
     (∀ recorded, (state.process [1]).recorded = some recorded → Counted recorded) ∧
     ∀ recorded, (state.process [2]).recorded = some recorded → Integers recorded := by
-  have good := root_records dispatcher _ _ moves instances [Counted, Integers] rfl
+  have good := root_records dispatcher _ _ moves instances none [Counted, Integers] rfl
     (fun index server invariant found found' => by
       match index with
       | 0 =>
         simp only [List.getElem?_cons_zero, Option.some.injEq] at found found'
         subst found found'
-        exact ⟨counter_keeps _ 0 rfl true, .ok ⟨0, by omega, rfl⟩⟩
+        exact ⟨counter_keeps _ 0 rfl, .ok ⟨0, by omega, rfl⟩⟩
       | 1 =>
         simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at found found'
         subst found found'
-        exact ⟨sink_keeps _ 1 rfl true, .ok trivial⟩
+        exact ⟨sink_keeps _ 1 rfl, .ok trivial⟩
       | _ + 2 => simp at found) run
   exact ⟨fun recorded found => good.recorded found 0 Counted rfl rfl,
     fun recorded found => good.recorded found 1 Integers rfl rfl⟩
+
+/-! ### Law checks -/
+
+/-- The counter with a law's invariant of its state, which holds of any count. -/
+private def checkedCounter : GenServer.Callbacks :=
+  { counter with invariant := some fun _ => pure (.atom "true") }
+
+private theorem checkedCounter_keeps (invariants : List (Term → Prop)) (index : Nat)
+    (found : invariants[index]? = some Counted) :
+    GenServer.Keeps (serversOk invariants) [index + 1] checkedCounter Counted :=
+  match counter_keeps invariants index found with
+  | ⟨allowed, _, call, cast, info, continued, terminate⟩ =>
+    ⟨allowed, fun check found state => by
+      simp only [checkedCounter, Option.some.injEq] at found
+      subst found
+      exact .ok, call, cast, info, continued, terminate⟩
+
+/-- With a law's invariant of the counter and an `always` property, which the
+servers check as they publish, the servers still only publish states their
+invariants hold of. -/
+theorem checked_relays_keep_both (dispatcher : Dispatcher) (moves instances : Nat)
+    {elapsed : PID → Nat → Nat} {events : List Event} {state : State}
+    {tasks : List (PID × Concurrent.Task Term)} {finished : Option (Except Exception Term)} {exhausted : Bool}
+    (run : Run (.start {} (root dispatcher [⟨.atom "counter", .atom "counter", checkedCounter, .integer 0⟩,
+      sinkServer] [⟨.atom "relays", relay, .nil⟩] moves instances true (some fun _ => pure (.atom "true"))) elapsed)
+      events (.running state tasks finished exhausted)) :
+    (∀ published, ([1], published) ∈ state.published → Counted published) ∧
+    ∀ published, ([2], published) ∈ state.published → Integers published := by
+  have good := root_records dispatcher _ _ moves instances _ [Counted, Integers] rfl
+    (fun index server invariant found found' => by
+      match index with
+      | 0 =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at found found'
+        subst found found'
+        exact ⟨checkedCounter_keeps _ 0 rfl, .ok ⟨0, by omega, rfl⟩⟩
+      | 1 =>
+        simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at found found'
+        subst found found'
+        exact ⟨sink_keeps _ 1 rfl, .ok trivial⟩
+      | _ + 2 => simp at found) run
+  exact ⟨fun published mem => good.1 _ _ mem 0 Counted rfl rfl,
+    fun published mem => good.1 _ _ mem 1 Integers rfl rfl⟩
 
 end LynxTest.Unbounded
 

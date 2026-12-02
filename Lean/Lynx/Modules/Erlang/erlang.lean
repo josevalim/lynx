@@ -7,6 +7,7 @@ public import Lynx.Modules.Erlang.erlang.Conversions
 public import Lynx.Modules.Erlang.erlang.Hashing
 public import Lynx.Servers.GenServer
 public import Lynx.Servers
+public import Lynx.Servers.Unbounded
 
 public section
 

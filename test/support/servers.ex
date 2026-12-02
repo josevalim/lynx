@@ -83,3 +83,26 @@ defmodule Lynx.Support.ChoosingLocker do
     end
   end
 end
+
+defmodule Lynx.Support.Counter do
+  @moduledoc false
+  # Replies to each bump with its count, and increments it.
+  use GenServer
+
+  def init(count), do: {:ok, count}
+
+  def handle_call(:bump, _from, count), do: {:reply, count, count + 1}
+end
+
+defmodule Lynx.Support.Bumper do
+  @moduledoc false
+  # Bumps the counter on each move.
+  use Lynx.Client
+
+  def init(%{counter: counter}, _arg), do: counter
+
+  def step(counter) do
+    _ = GenServer.call(counter, :bump, :infinity)
+    {:ok, counter}
+  end
+end
