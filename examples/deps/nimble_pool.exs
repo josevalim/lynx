@@ -56,11 +56,12 @@ defmodule Resource do
 end
 
 defmodule Borrower do
-  # On each move, checks a worker out and returns it, breaks it, closes it,
-  # or exits while holding it, which cancels the checkout, and catches its
-  # own exit. It publishes the worker it holds once it gets it, and that it
-  # holds none before it gives it back. Or it checks a worker out from a
-  # process of its own that is killed while holding it, and waits for it.
+  # On each move, checks a worker out, publishes that it holds it and then
+  # that it holds none, and chooses to return it, break it, close it, or exit
+  # while holding it, which cancels the checkout, catching its own exit. Or it
+  # checks a worker out from a process of its own that is killed while holding
+  # it, and waits for it. Choosing once it holds a worker explores the
+  # checkout once for every way to give it back.
   use Lynx.Recorder
   use Lynx.Client
 
@@ -68,25 +69,38 @@ defmodule Borrower do
 
   def step(%{pool: pool} = state) do
     choices do
-      :return ->
-        borrow(state, fn -> {:ok, :ok} end)
+      :borrow ->
+        try do
+          NimblePool.checkout!(
+            pool,
+            :checkout,
+            fn _from, id ->
+              _ = Lynx.Client.update(%{state | holding: id})
+              _ = Lynx.Client.update(state)
 
-      :break ->
-        borrow(state, fn -> {:ok, :broken} end)
-
-      :close ->
-        borrow(state, fn -> {:ok, :close} end)
-
-      :cancel ->
-        borrow(state, fn -> exit(:cancelled) end)
+              case choose([:ok, :broken, :close, :cancel]) do
+                :cancel -> exit(:cancelled)
+                checkin -> {:ok, checkin}
+              end
+            end,
+            :infinity
+          )
+        catch
+          :exit, :cancelled -> :ok
+        end
 
       :kill ->
         {pid, ref} =
           spawn_monitor(fn ->
-            NimblePool.checkout!(pool, :checkout, fn _, _ ->
-              Process.exit(self(), :kill)
-              Process.sleep(:infinity)
-            end, :infinity)
+            NimblePool.checkout!(
+              pool,
+              :checkout,
+              fn _, _ ->
+                Process.exit(self(), :kill)
+                Process.sleep(:infinity)
+              end,
+              :infinity
+            )
           end)
 
         receive do
@@ -95,21 +109,6 @@ defmodule Borrower do
     end
 
     {:ok, state}
-  end
-
-  defp borrow(%{pool: pool} = state, give_back) do
-    NimblePool.checkout!(
-      pool,
-      :checkout,
-      fn _from, id ->
-        _ = Lynx.Client.update(%{state | holding: id})
-        _ = Lynx.Client.update(state)
-        give_back.()
-      end,
-      :infinity
-    )
-  catch
-    :exit, :cancelled -> :ok
   end
 end
 
@@ -229,7 +228,7 @@ defmodule NimblePoolProofsTest do
       refine ⟨16, ?_⟩
       exact Lynx.Servers.concurrent_of_check
         (Lynx.apply «lazy_checkouts_are_exclusive:server/0» Erlang.program.fun_table 16) 1 2 4096
-        (by lynx_counterexample; lynx_native)
+        (by first | lynx_native | lynx_counterexample)
       """
 
     server_law eager_checkouts_are_exclusive,
@@ -245,7 +244,7 @@ defmodule NimblePoolProofsTest do
       refine ⟨16, ?_⟩
       exact Lynx.Servers.concurrent_of_check
         (Lynx.apply «eager_checkouts_are_exclusive:server/0» Erlang.program.fun_table 16) 1 2 4096
-        (by lynx_counterexample; lynx_native)
+        (by first | lynx_native | lynx_counterexample)
       """
 
     # Every borrower finishes, and the pool ends drained?/2.
@@ -261,7 +260,7 @@ defmodule NimblePoolProofsTest do
       refine ⟨16, ?_⟩
       exact Lynx.Servers.concurrent_of_check
         (Lynx.apply «lazy_borrowers_finish:server/0» Erlang.program.fun_table 16) 1 2 4096
-        (by lynx_counterexample; lynx_native)
+        (by first | lynx_native | lynx_counterexample)
       """
 
     server_law eager_borrowers_finish,
@@ -276,7 +275,7 @@ defmodule NimblePoolProofsTest do
       refine ⟨16, ?_⟩
       exact Lynx.Servers.concurrent_of_check
         (Lynx.apply «eager_borrowers_finish:server/0» Erlang.program.fun_table 16) 1 2 4096
-        (by lynx_counterexample; lynx_native)
+        (by first | lynx_native | lynx_counterexample)
       """
   end
 end
