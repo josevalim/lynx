@@ -2,99 +2,107 @@ defmodule Lynx.ServersTest do
   use ExUnit.Case, async: true
   use Lynx.Case
 
-  alias Lynx.Support.{Bumper, ChoosingLocker, Counter, HoldingLocker, Lock, Locker}
+  alias Lynx.Support.{Bumper, ChoosingBumper, Counter, CountingBumper, SeeingBumper}
 
   test "server laws are not evaluated on the BEAM" do
-    assert_raise RuntimeError, ~r"server law lockers_finish/1 cannot be evaluated", fn ->
-      lockers_finish(nil)
+    assert_raise RuntimeError, ~r"server law bumps_count/1 cannot be evaluated", fn ->
+      bumps_count(nil)
     end
   end
 
-  # Every locker that published that it holds the lock is the lock's holder.
-  def only_the_holder_holds?([{_, lock}], lockers), do: holders_hold?(lock.holder, lockers)
+  # The counter's count is the number of bumps its clients made.
+  def counted?([{_, count}], bumpers), do: count == bumps(bumpers)
 
-  defp holders_hold?(_holder, []), do: true
+  defp bumps([]), do: 0
+  defp bumps([{_, %{bumps: bumps}} | bumpers]), do: bumps + bumps(bumpers)
 
-  defp holders_hold?(holder, [{pid, %{holding: true}} | lockers]),
-    do: holder != nil and elem(holder, 0) == pid and holders_hold?(holder, lockers)
+  # Every count a client was given, and has not forgotten, is below the
+  # counter's.
+  def behind?([{_, count}], bumpers), do: seen_below?(count, bumpers)
 
-  defp holders_hold?(holder, [_ | lockers]), do: holders_hold?(holder, lockers)
+  defp seen_below?(_count, []), do: true
+  defp seen_below?(count, [{_, %{seen: nil}} | bumpers]), do: seen_below?(count, bumpers)
 
-  laws "lock" do
+  defp seen_below?(count, [{_, %{seen: seen}} | bumpers]),
+    do: seen < count and seen_below?(count, bumpers)
+
+  # Servers that defer their replies with `GenServer.reply/2` are verified in
+  # examples/model_checker/lock.exs, too costly to run here.
+  laws "bounded" do
     # Tests: `expects:` reading `states` at the end of every run, servers and
-    # clients publishing without checks, `Lynx.Client.choices/1` (the lock
-    # ends free whichever way each client chooses), and the kernel
+    # clients publishing without checks, `Lynx.Client.choices/1` (the count
+    # matches the bumps whichever way each client chooses, including
+    # stopping), a recursive helper in a property, and the kernel
     # (`lynx_kernel`) leaving unknown a law argument the clients receive but
     # never read.
-    server_law(lockers_finish(argument),
-      config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {ChoosingLocker, argument}}},
+    server_law bumps_count(argument),
+      config: %{
+        servers: %{counter: {Counter, 0}},
+        clients: %{bumpers: {ChoosingBumper, argument}}
+      },
       bound: [moves: 1, instances: 2],
-      expects: match?([{_, %{holder: nil, waiting: []}}], states.servers.lock),
+      expects: counted?(states.servers.counter, states.clients.bumpers),
       proof: ~LEAN"""
       refine ⟨8, ?_⟩
       exact Lynx.Servers.concurrent_of_check
-        (Lynx.apply «lockers_finish:server/1» [] 8 argument) 1 2 256
+        (Lynx.apply «bumps_count:server/1» [] 8 argument) 1 2 256
         (by lynx_kernel)
       """
-    )
 
     # Tests: `invariants:`, `always:` (checked as servers publish and at the
-    # end), `Lynx.Client.update/1`, `trust: :native` with `lynx_native`,
-    # `lynx_counterexample` on a law that holds, and a recursive helper in a
-    # property. The kernel checks of invariants and
-    # `always:` are in Lean/LynxTest/Servers.lean.
-    server_law(only_the_holder_holds,
-      config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {HoldingLocker, nil}}},
+    # end), `Lynx.Client.update/1`, `trust: :native` with `lynx_native`, and
+    # `lynx_counterexample` on a law that holds. Clients forget the count
+    # they were given before they finish, so only checks during runs could
+    # catch a counter that forgets to count a bump. The kernel checks of
+    # invariants and `always:` are in Lean/LynxTest/Servers.lean.
+    server_law clients_see_behind,
+      config: %{servers: %{counter: {Counter, 0}}, clients: %{bumpers: {SeeingBumper, nil}}},
       bound: [moves: 1, instances: 2],
-      invariants: [lock: state.holder != nil or state.waiting == []],
-      always: only_the_holder_holds?(states.servers.lock, states.clients.lockers),
+      invariants: [counter: is_integer(state) and state >= 0],
+      always: behind?(states.servers.counter, states.clients.bumpers),
       trust: :native,
       proof: ~LEAN"""
       refine ⟨8, ?_⟩
       exact Lynx.Servers.concurrent_of_check
-        (Lynx.apply «only_the_holder_holds:server/0» [] 8) 1 2 1024
+        (Lynx.apply «clients_see_behind:server/0» [] 8) 1 2 1024
         (by lynx_counterexample; lynx_native)
       """
-    )
 
-    # Tests: `Lynx.Client.choices/1` exploring every clause: each locker's
-    # first clause skips, so reaching a run where the second one took the lock
-    # needs its other clause.
-    server_law(lockers_may_lock,
-      config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {ChoosingLocker, nil}}},
+    # Tests: `reaches:` with `lynx_witness` and `Lynx.Client.choices/1`
+    # exploring every clause: each client's first clause skips, so reaching a
+    # run where the second one bumped needs its other clause.
+    server_law bumpers_may_bump,
+      config: %{servers: %{counter: {Counter, 0}}, clients: %{bumpers: {ChoosingBumper, nil}}},
       bound: [moves: 1, instances: 2],
-      reaches: match?([_, {_, %{locks: 1}}], states.clients.lockers),
+      reaches: match?([_, {_, %{bumps: 1}}], states.clients.bumpers),
       proof: ~LEAN"""
       refine ⟨8, ?_⟩
       exact Lynx.Servers.reachable_of_schedule
-        (Lynx.apply «lockers_may_lock:server/0» [] 8) 1 2 (fun _ _ => 0)
+        (Lynx.apply «bumpers_may_bump:server/0» [] 8) 1 2 (fun _ _ => 0)
         (by lynx_witness)
       """
-    )
 
-    # Tests: `reaches:` with `lynx_witness`, a law whose property does not
-    # read `states`, so nothing publishes, `Lynx.Client.choose/1` on a range,
-    # and a law argument the clients branch on, which the proof takes from
-    # `requires:` case by case.
-    server_law(lockers_may_finish(most),
+    # Tests: a law whose property does not read `states`, so nothing
+    # publishes, `Lynx.Client.choose/1` on a range, and a law argument the
+    # clients branch on, which the proof takes from `requires:` case by case.
+    server_law bumpers_may_finish(most),
       requires: most in [1, 2],
-      config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {Locker, most}}},
+      config: %{servers: %{counter: {Counter, 0}}, clients: %{bumpers: {CountingBumper, most}}},
       bound: [moves: 1, instances: 2],
       reaches: true,
       proof: ~LEAN"""
       have : most = .integer 1 ∨ most = .integer 2 := by
-        simpa [«lockers_may_finish:requires/1», Lynx.Term.true, Classical.or_iff_not_imp_left]
+        simpa [«bumpers_may_finish:requires/1», Lynx.Term.true, Classical.or_iff_not_imp_left]
           using requires
       rcases this with rfl | rfl <;>
         exact ⟨8, Lynx.Servers.reachable_of_schedule _ 1 2 (fun _ _ => 0) (by lynx_witness)⟩
       """
-    )
   end
 
   laws "counter" do
     # Tests: `bound: :infinity`, proven for any number of clients, each taking
     # any number of steps, and any call depth.
-    server_law(counter_counts,
+    server_law counter_counts,
       config: %{servers: %{counter: {Counter, 0}}, clients: %{bumpers: {Bumper, nil}}},
       bound: :infinity,
       invariants: [counter: is_integer(state) and state >= 0],
@@ -134,6 +142,5 @@ defmodule Lynx.ServersTest do
         · exact .ok ((counted _).mpr ⟨0, by omega, rfl⟩)
       | _ + 1 => simp at found
       """
-    )
   end
 end
