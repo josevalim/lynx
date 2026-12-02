@@ -31,16 +31,60 @@ def moduleDeclarations (moduleName : Name) : Elab.Command.CommandElabM (Array Na
   let moduleIdx := env.getModuleIdx? moduleName
   unless moduleName == env.mainModule || moduleIdx.isSome do
     throwError "unknown audit module: {moduleName}"
-  let names := env.constants.toList.filterMap fun (name, _) =>
-    -- Kernel caches can retain auxiliary declarations from rolled-back tactic branches.
-    if (env.find? name).isSome && env.getModuleIdxFor? name == moduleIdx then some name else none
+  -- An imported module lists its declarations; the current one's are those of no module.
+  let candidates := match moduleIdx with
+    | some idx => env.header.moduleData[idx.toNat]!.constNames
+    | none => env.constants.toList.toArray.filterMap fun (entry : Name × ConstantInfo) =>
+        if (env.getModuleIdxFor? entry.1).isNone then some entry.1 else none
+  -- Kernel caches can retain auxiliary declarations from rolled-back tactic branches.
+  let names := candidates.filter fun name => (env.find? name).isSome
   if names.isEmpty then throwError "audit module has no declarations: {moduleName}"
-  return names.toArray
+  return names
+
+/-- The axioms a declaration of a module uses, including through its transitive
+dependencies, remembering each declaration's, so that the module's
+declarations sharing dependencies walk them once. Declarations of other
+modules are left to `collectAxioms`. -/
+private partial def axiomsOf (moduleIdx : Option ModuleIdx) (name : Name) :
+    StateT (NameMap NameSet) Elab.Command.CommandElabM NameSet := do
+  if let some axioms := (← get).find? name then return axioms
+  -- Inductive types and their constructors refer to each other.
+  modify (·.insert name {})
+  let env ← getEnv
+  let axioms ← if env.getModuleIdxFor? name != moduleIdx then
+      pure ((← collectAxioms name).foldl (·.insert ·) {})
+    else
+      match (env.setExporting false).find? name with
+      | none => pure {}
+      | some info => do
+        let mut axioms : NameSet := if info matches .axiomInfo _ then ({} : NameSet).insert name else {}
+        let mut used := info.type.getUsedConstants
+        if let some value := info.value? (allowOpaque := true) then used := used ++ value.getUsedConstants
+        if let .inductInfo type := info then used := used ++ type.ctors.toArray
+        for dependency in used do
+          for axiomName in ← axiomsOf moduleIdx dependency do
+            axioms := axioms.insert axiomName
+        pure axioms
+  modify (·.insert name axioms)
+  return axioms
 
 /-- Audit a whole module with the same axiom policy as a single declaration. -/
 def checkModule (moduleName : Name) (allowed : Array Name := standardAxioms) : Elab.Command.CommandElabM Unit := do
-  for name in ← moduleDeclarations moduleName do
-    checkDeclaration name allowed
+  let names ← moduleDeclarations moduleName
+  let env ← getEnv
+  let moduleIdx := env.getModuleIdx? moduleName
+  -- A `module` file without `import all` sees the theorems and unexposed definitions
+  -- of the module as axioms; their axioms were precomputed as the module was exported.
+  let walked := match moduleIdx with
+    | some idx => !env.header.isModule || env.header.modules[idx.toNat]!.importAll
+    | none => true
+  unless walked do
+    for name in names do checkDeclaration name allowed
+    return
+  let _ ← (names.forM fun name => do
+    for axiomName in ← axiomsOf moduleIdx name do
+      unless allowed.contains axiomName do
+        throwError "unexpected axiom in {name}: {axiomName}").run {}
 
 /-- Reject reuse of forbidden declarations, including reuse through helper definitions. -/
 def checkNoDependencies (name : Name) (forbidden : Array Name) : Elab.Command.CommandElabM Unit := do
