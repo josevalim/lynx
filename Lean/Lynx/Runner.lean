@@ -2700,6 +2700,9 @@ private structure Verified where
   module? : Option Name
   /-- Compiled artifacts of the module, when it verified, and of every module it imports. -/
   artifacts : NameMap ImportArtifacts
+  /-- The imports of a file found in the cache, which was neither imported nor decoded,
+  to render its source only if it is needed. -/
+  cachedImports? : Option (Array Import) := none
 
 /-- A file whose imports cannot be loaded, such as a header naming a module that does not
 exist, fails alone, so the files that do not import it still verify. -/
@@ -2755,6 +2758,22 @@ private def verifyFile (files : Array Json) (entry : Json) (options : Array (TSy
       imports := imports.push { module := moduleName, isExported := reexport }
   if ← IO.ofExcept (hasLaws entry) then
     imports := imports ++ lawImports imports
+  -- A file found in the cache needs neither importing nor decoding: its key covers its
+  -- entry and the keys of the files it imports.
+  if !missingImport && !checkSource && !exporting then
+    if let some key := (str entry "cache_key").toOption then
+      if let some saved ← cachedDiagnostics (cacheDirectory / key) then
+        let namespaceId ← IO.ofExcept <| (identifier moduleString).run runtime.env |>.run' {}
+        let moduleName := namespaceId.getId.toString
+        let mainModule := (← IO.ofExcept <| (identifier moduleName).run runtime.env |>.run' {}).getId
+        return {
+          report := Json.mkObj [
+            ("status", toJson "ok"), ("file", toJson origin), ("module", toJson moduleName),
+            ("time_ms", toJson ((← IO.monoMsNow) - started)),
+            ("cached", toJson true), ("theorems", .arr #[]), ("diagnostics", .arr saved)]
+          source? := none, module? := some mainModule
+          artifacts := artifacts.insert mainModule (cachedArtifacts (cacheDirectory / key))
+          cachedImports? := some imports }
   -- Syntax extensions are available only after importing this file's declared
   -- dependencies. Never decode all proofs against the bare runtime up front.
   -- Lean imports one module set at a time, so files take turns importing.
@@ -2880,7 +2899,22 @@ private def verify (files : Array Json) (options : Array (TSyntax `command)) (ru
         exportModules path exported artifacts temporary
     if let some debug := debug? then
       if debug.always || exported.size != files.size then
-        writeSources debug.dir (results.filterMap (·.source?))
+        -- Files found in the cache are rendered only now that their sources are needed.
+        let mut sources := #[]
+        for (entry, verified) in files.zip results do
+          match verified.source?, verified.cachedImports? with
+          | some source, _ => sources := sources.push source
+          | none, some imports =>
+            -- A cached file whose artifacts were since removed is left without a source.
+            try
+              let env ← importFile runtime imports artifacts
+              let file ← decodeFile files entry env options
+              let source ← renderFile file env
+              let module ← IO.ofExcept <| (identifier file.moduleName).run runtime.env |>.run' {}
+              sources := sources.push (module.getId, source)
+            catch _ => pure ()
+          | none, none => pure ()
+        writeSources debug.dir sources
       if debug.mode matches .olean then
         layoutArtifacts debug.dir exported artifacts
 
