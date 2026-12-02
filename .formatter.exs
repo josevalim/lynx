@@ -2,6 +2,7 @@
 locals_without_parens = [
   law: 2,
   laws: 2,
+  server_law: 2,
   termination_suffix: 2,
   cutoff: 1,
   prelude: 1,

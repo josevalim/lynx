@@ -112,7 +112,8 @@ defmodule Lynx.ServersTest do
       | 0 =>
         simp only [List.getElem?_cons_zero, Option.some.injEq] at found found'
         subst found found'
-        refine ⟨⟨fun state holds => ?_, fun _ found => (by cases found), fun call found request caller state holds => ?_,
+        refine ⟨⟨fun state holds => ?_, trivial, fun _ _ _ => trivial, fun _ _ _ => ⟨trivial, trivial⟩,
+          fun _ found => (by cases found), fun call found request caller state holds _ => ?_,
           fun _ found => (by cases found), fun _ found => (by cases found), fun _ found => (by cases found),
           fun _ found => (by cases found)⟩, ?_⟩
         · intro index invariant found same
