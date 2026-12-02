@@ -82,15 +82,22 @@ structure Keeps (ok : Allowed) (self : PID) (callbacks : Callbacks) (invariant :
   terminate : ∀ terminate, callbacks.«terminate/2» = some terminate → ∀ reason state,
     Result.Publishes ok self none (terminate reason state)
 
-private theorem send_publishes (dispatcher : Dispatcher) (destination message : Term)
+/-- `send/2` publishes nothing, sends only a message `ok` allows any process
+to receive, and throws nothing. -/
+theorem send_yields (dispatcher : Dispatcher) (destination message : Term) {throwing : Term → Prop}
     (allowed : ∀ target, ok.receives target message) :
-    Result.Publishes ok self none («send/2» dispatcher destination message) := by
+    Result.Yields ok self (fun _ => True) throwing («send/2» dispatcher destination message) := by
   unfold «send/2»
   split
-  · exact .send (allowed _) .ok
+  · exact .send (allowed _) (.ok trivial)
   · exact .request (fun _ states => by cases states) (fun _ _ sent => by obtain ⟨-, rfl⟩ := sent; exact allowed _)
-      fun _ => .ok
-  · exact .error
+      fun _ => .ok trivial
+  · exact .error fun _ found => by cases found
+
+private theorem send_publishes (dispatcher : Dispatcher) (destination message : Term)
+    (allowed : ∀ target, ok.receives target message) :
+    Result.Publishes ok self none («send/2» dispatcher destination message) :=
+  (send_yields (throwing := fun _ => True) dispatcher destination message allowed).publishes
 
 /-- Replying to a caller, as a server's loop and `GenServer.reply/2` do,
 publishes only what `ok` allows, and throws nothing, when `ok` allows any
@@ -102,25 +109,11 @@ theorem respond_yields (dispatcher : Dispatcher) (caller reply : Term) {throwing
   split
   · dsimp only
     split
-    · refine Result.Yields.bind (returns := fun _ => True) ?_ fun _ _ => .ok trivial
-      unfold «send/2»
-      repeat' split
-      all_goals first
-        | exact .send (replies _ _) (.ok trivial)
-        | exact .request (fun _ states => by cases states)
-            (fun _ _ sent => by obtain ⟨-, rfl⟩ := sent; exact replies _ _) fun _ => .ok trivial
-        | (refine .error ?_; intro _ found; cases found)
+    · exact (send_yields _ _ _ fun _ => replies _ _).bind fun _ _ => .ok trivial
     · unfold Result.tryWith
       refine Result.Yields.bind (returns := fun _ => True) (Result.Yields.handle (throwing := fun _ => True) ?_
         fun _ _ => .ok trivial) fun reply _ => ?_
-      · refine Result.Yields.bind (returns := fun _ => True) ?_ fun _ _ => .ok trivial
-        unfold «send/2»
-        repeat' split
-        all_goals first
-          | exact .send (replies _ _) (.ok trivial)
-          | exact .request (fun _ states => by cases states)
-              (fun _ _ sent => by obtain ⟨-, rfl⟩ := sent; exact replies _ _) fun _ => .ok trivial
-          | exact .error fun _ _ => trivial
+      · exact (send_yields _ _ _ fun _ => replies _ _).bind fun _ _ => .ok trivial
       · cases reply <;> exact .ok trivial
   · exact .error fun _ found => by cases found
 
@@ -697,6 +690,17 @@ child in the order of the configuration, only states its invariant holds of.
 Other processes, as the clients and what the servers spawn, may record anything. -/
 @[expose] def serversOk (invariants : List (Term → Prop)) (pid : PID) (state : Term) : Prop :=
   ∀ index invariant, invariants[index]? = some invariant → pid = [index + 1] → invariant state
+
+/-- A server whose invariant is the one at its index holds of what it records. -/
+theorem serversOk_self {invariants : List (Term → Prop)} {index : Nat} {invariant : Term → Prop}
+    (found : invariants[index]? = some invariant) {state : Term} (holds : invariant state) :
+    serversOk invariants [index + 1] state := by
+  intro index' invariant' found' same
+  simp only [List.cons.injEq, and_true, Nat.add_right_cancel_iff] at same
+  subst same
+  rw [found] at found'
+  cases found'
+  exact holds
 
 /-- The callbacks of every server of a law keep an invariant, which `init/1`
 establishes, under what `ok` allows of the server's PID, the root's child in

@@ -21,17 +21,6 @@ private def Integers : Term → Prop
   | .cons (.integer _) rest => Integers rest
   | _ => False
 
-/-- A server whose invariant is the one at its index holds of what it records. -/
-private theorem serversOk_self {invariants : List (Term → Prop)} {index : Nat} {invariant : Term → Prop}
-    (found : invariants[index]? = some invariant) {state : Term} (holds : invariant state) :
-    serversOk invariants [index + 1] state := by
-  intro index' invariant' found' same
-  simp only [List.cons.injEq, and_true, Nat.add_right_cancel_iff] at same
-  subst same
-  rw [found] at found'
-  cases found'
-  exact holds
-
 /-! ### One server -/
 
 /-- A counter, which replies to `bump` with its count and increments it. -/
