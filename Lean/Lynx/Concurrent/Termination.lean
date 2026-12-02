@@ -299,22 +299,9 @@ theorem State.weight_handle (state : State) (processId : PID) (waiting : Option 
       fun _ => ⟨rfl, rfl, rfl⟩
     simp only [State.handle, Signal.weight]; omega
   | down reference reason =>
-    have cleared := same (fun process => { process with eagerExits := Kernel.filter (· != source) process.eagerExits })
-      fun _ => ⟨rfl, rfl, rfl⟩
-    have removed := fun (base : State) => base.weight_modify_same processId (fun process => { process with
-        monitoring := Kernel.filter (·.1 != reference) process.monitoring
-        aliases := Kernel.erase process.aliases reference }) fun _ => ⟨rfl, rfl, rfl⟩
-    have appended := fun (base : State) => State.weight_append (base.modify processId fun process => { process with
-        monitoring := Kernel.filter (·.1 != reference) process.monitoring
-        aliases := Kernel.erase process.aliases reference }) processId
-      (.tuple #[.atom "DOWN", .reference reference, .atom "process", .pid source, reason])
-    have := removed state
-    have := appended state
-    have := removed (state.modify processId fun process =>
-      { process with eagerExits := Kernel.filter (· != source) process.eagerExits })
-    have := appended (state.modify processId fun process =>
-      { process with eagerExits := Kernel.filter (· != source) process.eagerExits })
-    simp only [State.handle, Signal.weight]; (repeat' split) <;> (try dsimp only) <;> omega
+    have := same (·.down source reference reason) fun process => by
+      unfold ProcessState.down; dsimp only; split <;> (try split) <;> exact ⟨rfl, rfl, rfl⟩
+    simp only [State.handle, State.down, Signal.weight]; omega
   | isAlive =>
     have := state.weight_send processId source (.reply (.atom "true"))
     simp only [State.handle, Signal.weight] at *; omega
@@ -478,8 +465,8 @@ private inductive Follows : (Σ β, Result β) → (Σ β, Result β) → Prop w
       Follows ⟨β, .request .persistentAwait fun _ => next reply⟩ ⟨β, .request query next⟩
 
 /-- What follows a request does not depend on the request. -/
-private theorem Follows.request_any {item : Σ β, Result β} {query query' : Request} {next : Term → Result β}
-    (staging : query ≠ .persistentAwait) (follows : Follows item ⟨β, .request query' next⟩) :
+private theorem Follows.request_any {item : Σ β, Result β} {query : Request} {next : Term → Result β}
+    (staging : query ≠ .persistentAwait) (follows : Follows item ⟨β, .request (.alive []) next⟩) :
     Follows item ⟨β, .request query next⟩ := by
   cases follows with
   | request => exact .request
@@ -516,9 +503,9 @@ process continues with its request's continuation. -/
 private inductive Below : (Σ β, Result β × Bool) → (Σ β, Result β × Bool) → Prop where
   | step {β β' : Type} {next : Result β'} {current : Result β} {waiting : Bool}
       (follows : Follows ⟨β', next⟩ ⟨β, current⟩) : Below ⟨β', (next, false)⟩ ⟨β, (current, waiting)⟩
-  | waits {β : Type} {query query' : Request} {next : Term → Result β} {current : Result β}
+  | waits {β : Type} {query : Request} {next : Term → Result β} {current : Result β}
       (request : current = .request query next) (staging : query ≠ .persistentAwait) :
-      Below ⟨β, (.request query' next, true)⟩ ⟨β, (current, false)⟩
+      Below ⟨β, (.request (.alive []) next, true)⟩ ⟨β, (current, false)⟩
 
 private theorem below_acc : ∀ (β : Type) (computation : Result β), Acc Follows ⟨β, computation⟩ →
     ∀ waiting, Acc Below ⟨β, (computation, waiting)⟩ := by
@@ -538,7 +525,7 @@ private theorem below_acc : ∀ (β : Type) (computation : Result β), Acc Follo
     · refine ⟨_, fun other below' => ?_⟩
       cases below' with
       | step follows => exact below follows false
-      | @waits _ query query' next _ request staging =>
+      | @waits _ query next _ request staging =>
         subst request
         exact ⟨_, fun other below' => by
           cases below' with
@@ -559,7 +546,10 @@ private theorem request_continue {state answered : State} {processId : PID} {nex
   cases query <;> simp only [State.request, State.stage] at continued <;> (repeat' split at continued) <;>
     first
       | (simp only [Answer.continue.injEq] at continued; obtain ⟨rfl, -⟩ := continued
-         first | exact .requestReceive | exact .requestError | exact .requestAwait (by simp))
+         first
+           | exact .requestReceive
+           | exact .requestError
+           | exact .requestAwait (by simp))
       | simp at continued
 
 /-- What a step of a process itself leaves follows it. -/

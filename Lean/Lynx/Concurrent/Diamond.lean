@@ -332,6 +332,10 @@ private theorem State.Within.append {state : State} (sorted : state.Within elaps
 private theorem State.Within.store {state : State} (sorted : state.Within elapsed) (processId : PID) (env : Environment) :
     (state.store processId env).Within elapsed := sorted.modify _ _
 
+private theorem State.Within.down {state : State} (sorted : state.Within elapsed) (processId source : PID)
+    (reference : List Nat) (reason : Term) : (state.down processId source reference reason).Within elapsed :=
+  sorted.modify _ _
+
 private theorem State.Within.fallback {state : State} (sorted : state.Within elapsed) (source target : PID) (signal : Signal) :
     (state.fallback source target signal).Within elapsed := by
   unfold State.fallback; repeat sorted_step
@@ -456,7 +460,8 @@ macro_rules
       | exact State.Within.staged ‹_› _
       | exact State.Within.unpark ‹_› _
       | exact State.Within.staged (State.Within.unpark ‹_› _) _
-      | exact State.Within.publish ‹_› _ _)
+      | exact State.Within.publish ‹_› _ _
+)
 
 /-- The state an answer leaves, or `suspended` while the requester is suspended. -/
 private def Answer.state (suspended : State) : Answer β → State
@@ -508,14 +513,7 @@ private theorem State.Within.handle {state : State} (sorted : state.Within elaps
   · dsimp only; split <;> sorted_exact
   · dsimp only; split <;> sorted_exact
   · exact sorted.modify _ _
-  · rename_i reference reason _
-    dsimp only
-    have cleared : (if isNormal reason && Kernel.contains (state.process processId).eagerExits entry.source then
-        state.modify processId fun process => { process with
-          eagerExits := Kernel.filter (· != entry.source) process.eagerExits } else state).Within elapsed := by
-      split <;> sorted_exact
-    generalize (if isNormal reason && _ then _ else state) = cleared' at cleared
-    split <;> sorted_exact
+  · exact sorted.down _ _ _ _
   · exact sorted.send _ _ _
   · dsimp only; split <;> sorted_exact
   · dsimp only; split <;> sorted_exact

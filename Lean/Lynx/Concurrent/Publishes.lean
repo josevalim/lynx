@@ -494,6 +494,30 @@ private theorem State.Kept.linkExit {ok : Allowed} {base : State} {except : PID 
   · exact good.modify' fun _ => ⟨rfl, rfl, rfl, rfl⟩
   · exact good.send _ _ _ trivial
 
+private theorem RecordOk.down {ok : Allowed} {processId : PID} {process : ProcessState}
+    (good : RecordOk ok processId process) (source : PID) (reference : List Nat) (reason : Term) :
+    RecordOk ok processId (process.down source reference reason) := by
+  have queue := (ProcessState.down_keeps source reference reason process).1
+  have recorded : (process.down source reference reason).recorded = process.recorded := by
+    unfold ProcessState.down; dsimp only; (repeat' split) <;> rfl
+  refine ⟨fun state found => good.1 state (recorded ▸ found), fun entry mem => good.2.1 entry (queue ▸ mem),
+    fun message mem => ?_⟩
+  · unfold ProcessState.down at mem; dsimp only at mem
+    split at mem
+    · simp only [Kernel.append_eq, List.mem_append, List.mem_singleton] at mem
+      rcases mem with mem | rfl
+      · exact good.2.2 _ (by split at mem <;> exact mem)
+      · exact ok.downs _ _ _ _
+    · exact good.2.2 _ (by split at mem <;> exact mem)
+
+private theorem RecordOk.demonitor {ok : Allowed} {processId : PID} {process : ProcessState}
+    (good : RecordOk ok processId process) (reference : List Nat) (flush info : Bool) :
+    RecordOk ok processId (process.demonitor reference flush info) := by
+  have queue := (ProcessState.demonitor_keeps reference flush info process).1
+  obtain ⟨mailbox, recorded⟩ := ProcessState.demonitor_mailbox reference flush info process
+  exact ⟨fun state found => good.1 state (recorded ▸ found), fun entry mem => good.2.1 entry (queue entry mem),
+    fun message mem => good.2.2 message (mailbox message mem)⟩
+
 private theorem State.Kept.append {ok : Allowed} {base : State} {except : PID → Prop} {state : State} (good : state.Kept ok base except)
     (processId : PID) {message : Term} (allowed : ok.receives processId message) :
     (state.append processId message).Kept ok base except :=
@@ -707,17 +731,8 @@ private theorem State.Kept.handle {ok : Allowed} {base : State} {except : PID �
   case h_3 => exact good.exitSignal _ _ _ _ _
   case h_8 =>
     rename_i reference reason _
-    have removed : State.Kept (if isNormal reason && Kernel.contains (state.process processId).eagerExits entry.source then
-        state.modify processId fun process =>
-          { process with eagerExits := Kernel.filter (· != entry.source) process.eagerExits }
-      else state) ok base except := by
-      split
-      · exact good.modify' fun _ => ⟨rfl, rfl, rfl, rfl⟩
-      · exact good
-    split
-    · refine State.Kept.append ?_ _ (ok.downs _ _ _ _)
-      exact removed.modify' fun _ => ⟨rfl, rfl, rfl, rfl⟩
-    · exact removed
+    exact good.modify (fun process record => record.down _ reference reason)
+      fun process => (ProcessState.down_keeps _ reference reason process).2.2.2.1
   all_goals publishes
 
 private theorem State.Kept.fire {ok : Allowed} {base : State} {except : PID → Prop} {state : State} (good : state.Kept ok base except)
@@ -780,13 +795,14 @@ private theorem State.Kept.request {ok : Allowed} {base : State} {except : PID �
       fun _ => rfl
   | sendAlias alias message =>
     exact good.send _ _ _ (sends _ _ ⟨rfl, rfl⟩)
-  | demonitor reference flush =>
+  | demonitor reference flush info =>
+    have ended : (state.modify processId (·.demonitor reference flush info)).Kept ok base except :=
+      good.modify (fun process record => record.demonitor reference flush info)
+        fun process => (ProcessState.demonitor_keeps reference flush info process).2.2.2.1
     unfold State.request
     dsimp only
-    split
-    · refine ⟨?_, .receive fun reply _ => code _⟩
-      publishes
-    · publishes
+    repeat' split
+    all_goals first | exact ended | exact ⟨ended, .error⟩
   | trapExit enabled =>
     unfold State.request
     dsimp only

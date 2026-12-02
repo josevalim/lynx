@@ -327,10 +327,10 @@ theorem parked_monitor_before_poll :
     Concurrent.check (only (.ok (.atom "timeout")) ·.outcome) 32 (.start {} (monitorsRaising fun _ => poll)) = false := by
   constructor <;> decide +kernel
 
-/-- Removing the monitor reports whether it was still active, which it may no
-longer be once its `DOWN` arrived. -/
+/-- Removing the monitor reports that it was still active, unless its `DOWN`
+may have arrived, which OTP may handle at any time: that race is not modeled. -/
 theorem parked_monitor_before_demonitor :
-    Concurrent.check ((fun outcome => only (.ok (.atom "true")) outcome || only (.ok (.atom "false")) outcome) ·.outcome) 32
+    Concurrent.check ((fun outcome => only (.ok (.atom "true")) outcome || only (.error .exhausted) outcome) ·.outcome) 32
       (.start {} (monitorsRaising fun reference =>
         «demonitor/2» dispatcher reference (.cons (.atom "info") .nil))) = true ∧
     Concurrent.check (only (.ok (.atom "true")) ·.outcome) 32

@@ -223,9 +223,9 @@ inductive Request where
   makes the reference a destination for the requester until the monitor ends. -/
   | monitor (target : PID) (alias : Bool)
   /-- End a monitor. Flushing an inactive monitor removes the oldest
-  `{_, Reference, _, _, _}` message from the mailbox. Replies whether the
-  monitor was active. -/
-  | demonitor (reference : List Nat) (flush : Bool)
+  `{_, Reference, _, _, _}` message from the mailbox. With `info`, replies
+  whether the monitor was active, and otherwise `true`. -/
+  | demonitor (reference : List Nat) (flush info : Bool)
   /-- Link to a process. Replies `true`, or `noproc` when the process does not
   exist and the requester does not trap exits. -/
   | link (target : PID)

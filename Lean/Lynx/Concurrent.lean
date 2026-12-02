@@ -328,6 +328,169 @@ and its reference counter never goes back, so references stay unique. -/
   | .tuple ⟨[_, .reference found, _, _, _]⟩ => found == reference
   | _ => false
 
+/-- Remove the oldest message of the shape of a monitor's `DOWN`,
+`{_, Reference, _, _, _}`, from a process's mailbox, as flushing does. -/
+@[expose] def removeMonitorMessage (reference : List Nat) : List Term → List Term
+  | [] => []
+  | message :: rest => if isMonitorMessage reference message then rest
+      else message :: removeMonitorMessage reference rest
+
+/-- A record without a monitor: its alias ends, and its parked monitor signal,
+if it is this monitor's, is never sent. -/
+@[expose] def ProcessState.endMonitor (reference : List Nat) (process : ProcessState) : ProcessState :=
+  { process with
+    monitoring := Kernel.filter (·.1 != reference) process.monitoring
+    aliases := Kernel.erase process.aliases reference
+    parked := match process.parked with
+      | some (_, parked) => if parked == reference then none else process.parked
+      | none => none }
+
+/-- Whether a queued signal is a message of the shape of a monitor's `DOWN`. -/
+@[expose] def isMonitorEntry (reference : List Nat) (entry : Entry) : Bool :=
+  match entry.signal with
+  | .message message => isMonitorMessage reference message
+  | _ => false
+
+/-- Remove the oldest queued message of the shape of a monitor's `DOWN`. -/
+@[expose] def removeMonitorEntry (reference : List Nat) : List Entry → List Entry
+  | [] => []
+  | entry :: rest => if isMonitorEntry reference entry then rest
+      else entry :: removeMonitorEntry reference rest
+
+/-- Whether a record has a message of the shape of a monitor's `DOWN`, handled
+or queued, which a flush would take. -/
+@[expose] def ProcessState.hasMonitorMessage (reference : List Nat) (process : ProcessState) : Bool :=
+  Kernel.any process.mailbox (isMonitorMessage reference) || Kernel.any process.queue (isMonitorEntry reference)
+
+/-- A record without the oldest message of the shape of a monitor's `DOWN`: the
+first in its mailbox, or else the first queued, as a flush that handles the
+queue first takes. -/
+@[expose] def ProcessState.flushMonitor (reference : List Nat) (process : ProcessState) : ProcessState :=
+  if Kernel.any process.mailbox (isMonitorMessage reference) then
+    { process with mailbox := removeMonitorMessage reference process.mailbox }
+  else { process with queue := removeMonitorEntry reference process.queue }
+
+/-- A record that handled a `DOWN` of `source`'s for one of its monitors: a
+`normal` one follows its sender's link exits, so a link exit it applied when
+sent would have been handled, and an active monitor ends with its alias,
+delivering the message. -/
+@[expose] def ProcessState.down (source : PID) (reference : List Nat) (reason : Term) (process : ProcessState) :
+    ProcessState :=
+  let cleared := if isNormal reason && Kernel.contains process.eagerExits source then
+      { process with eagerExits := Kernel.filter (· != source) process.eagerExits }
+    else process
+  if Kernel.any process.monitoring (·.1 == reference) then
+    { cleared with
+      monitoring := Kernel.filter (·.1 != reference) cleared.monitoring
+      aliases := Kernel.erase cleared.aliases reference
+      mailbox := Kernel.append cleared.mailbox
+        [.tuple #[.atom "DOWN", .reference reference, .atom "process", .pid source, reason]] }
+  else cleared
+
+/-- A process handles a `DOWN` (`ProcessState.down`). -/
+@[expose] def State.down (state : State) (processId source : PID) (reference : List Nat) (reason : Term) :
+    State :=
+  state.modify processId (·.down source reference reason)
+
+/-- A record that ended a monitor. A queued `DOWN` does nothing once the
+monitor ends, and with `flush` and without `info` a handled one is flushed. -/
+@[expose] def ProcessState.demonitor (reference : List Nat) (flush info : Bool) (process : ProcessState) :
+    ProcessState :=
+  if flush && !info && !Kernel.any process.monitoring (·.1 == reference) then
+    (process.endMonitor reference).flushMonitor reference
+  else process.endMonitor reference
+
+/-- Whether a record has its monitor's `DOWN` queued. -/
+@[expose] def ProcessState.downQueued (reference : List Nat) (process : ProcessState) : Bool :=
+  Kernel.any process.queue fun entry => match entry.signal with
+    | .down down _ => down == reference
+    | _ => false
+
+/-- Handling a `DOWN` changes no queue, links, monitors, children, references
+or ending. -/
+theorem ProcessState.down_keeps (source : PID) (reference : List Nat) (reason : Term) (process : ProcessState) :
+    (process.down source reference reason).queue = process.queue ∧
+      (process.down source reference reason).links = process.links ∧
+      (process.down source reference reason).monitors = process.monitors ∧
+      (process.down source reference reason).children = process.children ∧
+      (process.down source reference reason).refCounter = process.refCounter ∧
+      (process.down source reference reason).exiting = process.exiting ∧
+      (process.down source reference reason).trapExit = process.trapExit := by
+  unfold ProcessState.down; dsimp only; (repeat' split) <;> exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+private theorem mem_removeMonitorEntry {reference : List Nat} {entry : Entry} :
+    ∀ {queue : List Entry}, entry ∈ removeMonitorEntry reference queue → entry ∈ queue
+  | [], mem => by simp [removeMonitorEntry] at mem
+  | first :: rest, mem => by
+    unfold removeMonitorEntry at mem
+    split at mem
+    · exact List.mem_cons_of_mem _ mem
+    · rcases List.mem_cons.mp mem with same | inside
+      · exact same ▸ List.mem_cons_self
+      · exact List.mem_cons_of_mem _ (mem_removeMonitorEntry inside)
+
+/-- A demonitor at most handles the next signal, a `DOWN`, and flushes a
+message, and otherwise changes no links, monitors, children, references or
+ending. -/
+theorem ProcessState.demonitor_keeps (reference : List Nat) (flush info : Bool) (process : ProcessState) :
+    (∀ entry ∈ (process.demonitor reference flush info).queue, entry ∈ process.queue) ∧
+      (process.demonitor reference flush info).links = process.links ∧
+      (process.demonitor reference flush info).monitors = process.monitors ∧
+      (process.demonitor reference flush info).children = process.children ∧
+      (process.demonitor reference flush info).refCounter = process.refCounter ∧
+      (process.demonitor reference flush info).exiting = process.exiting ∧
+      (process.demonitor reference flush info).trapExit = process.trapExit := by
+  unfold ProcessState.demonitor ProcessState.endMonitor ProcessState.flushMonitor
+  dsimp only
+  split
+  · split
+    · exact ⟨fun _ mem => mem, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    · exact ⟨fun _ mem => mem_removeMonitorEntry mem, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  · exact ⟨fun _ mem => mem, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+private theorem mem_removeMonitorMessage {reference : List Nat} {message : Term} :
+    ∀ {messages : List Term}, message ∈ removeMonitorMessage reference messages → message ∈ messages
+  | [], mem => by simp [removeMonitorMessage] at mem
+  | first :: rest, mem => by
+    unfold removeMonitorMessage at mem
+    split at mem
+    · exact List.mem_cons_of_mem _ mem
+    · rcases List.mem_cons.mp mem with same | inside
+      · exact same ▸ List.mem_cons_self
+      · exact List.mem_cons_of_mem _ (mem_removeMonitorMessage inside)
+
+/-- A demonitor at most flushes a message, and keeps what the process recorded. -/
+theorem ProcessState.demonitor_mailbox (reference : List Nat) (flush info : Bool) (process : ProcessState) :
+    (∀ message ∈ (process.demonitor reference flush info).mailbox, message ∈ process.mailbox) ∧
+      (process.demonitor reference flush info).recorded = process.recorded := by
+  unfold ProcessState.demonitor ProcessState.flushMonitor ProcessState.endMonitor
+  by_cases quiet : (flush && !info && !Kernel.any process.monitoring (·.1 == reference)) = true
+  · by_cases held : Kernel.any process.mailbox (isMonitorMessage reference) = true
+    · simp only [quiet, held, ↓reduceIte]
+      exact ⟨fun _ mem => mem_removeMonitorMessage mem, trivial⟩
+    · simp only [quiet, held, ↓reduceIte, Bool.false_eq_true]
+      exact ⟨fun _ mem => mem, trivial⟩
+  · simp only [quiet, ↓reduceIte, Bool.false_eq_true]
+    exact ⟨fun _ mem => mem, trivial⟩
+
+/-- A demonitor removes its monitor and keeps the others. -/
+theorem ProcessState.demonitor_monitoring (reference : List Nat) (flush info : Bool) (process : ProcessState) :
+    (process.demonitor reference flush info).monitoring = Kernel.filter (·.1 != reference) process.monitoring := by
+  unfold ProcessState.demonitor ProcessState.flushMonitor
+  split
+  · split <;> rfl
+  · rfl
+
+/-- Handling a `DOWN` removes its monitor, if active, and keeps the others. -/
+theorem ProcessState.down_monitoring (source : PID) (reference : List Nat) (reason : Term) (process : ProcessState) :
+    (process.down source reference reason).monitoring = process.monitoring ∨
+      (process.down source reference reason).monitoring = Kernel.filter (·.1 != reference) process.monitoring := by
+  unfold ProcessState.down
+  dsimp only
+  split
+  · right; split <;> rfl
+  · left; split <;> rfl
+
 /-- Whether a process can never be alive again: it ended, or never existed. -/
 @[expose] def State.gone (state : State) (processId : PID) : Bool := !state.alive processId
 
@@ -655,22 +818,22 @@ erl_bif_persistent.c). -/
           aliases := if alias then Kernel.append process.aliases [reference] else process.aliases
           parked := some (target, reference) }
       .reply (.reference reference) state
-  | .demonitor reference flush =>
+  | .demonitor reference flush info =>
       -- The target only sends a `DOWN` that this process drops, so no signal is
-      -- needed. An inactive monitor may have delivered its `DOWN`; flushing it
-      -- receives one message of its shape, handling the queue first.
-      let active := Kernel.any (state.process processId).monitoring (·.1 == reference)
-      let state := state.modify processId fun process =>
-        { process with
-          monitoring := Kernel.filter (·.1 != reference) process.monitoring
-          aliases := Kernel.erase process.aliases reference
-          parked := match process.parked with
-            | some (_, parked) => if parked == reference then none else process.parked
-            | none => none }
-      if flush && !active then
-        .continue (.receive .immediate (fun _ message =>
-          if isMonitorMessage reference message then some () else none) fun _ => next (.atom "false")) state
-      else .reply (.atom (if active then "true" else "false")) state
+      -- needed. An inactive monitor may have delivered its `DOWN`
+      -- (`ProcessState.demonitor`). A reply that tells whether the monitor was
+      -- active, or a `DOWN` left in the mailbox, tells whether the `DOWN` was
+      -- handled, which OTP may do at any time once it is queued: that race is
+      -- not modeled.
+      let process := state.process processId
+      let state' := state.modify processId (·.demonitor reference flush info)
+      if flush && !info then .reply (.atom "true") state'
+      else if process.downQueued reference ||
+          !Kernel.any process.monitoring (·.1 == reference) && process.hasMonitorMessage reference then
+        .continue (.error (Exception.exhaustedBy
+          "a demonitor that tells whether its monitor's DOWN was handled, while it may be, is not modeled")) state'
+      else .reply (.atom (if !info || Kernel.any process.monitoring (·.1 == reference) then "true" else "false"))
+        state'
   | .link target =>
       if target = processId then .reply (.atom "true") state else
       let process := state.process processId
@@ -1019,19 +1182,7 @@ value it resumes with if it was waiting for it, and the reason it exits with, if
   | .monitor reference =>
       (state.modify processId fun process =>
         { process with monitors := Kernel.append process.monitors [(reference, source)] }, none, none)
-  | .down reference reason =>
-      -- A `normal` `DOWN` follows its sender's link exits, so a link exit it
-      -- applied when sent would have been handled.
-      let state := if isNormal reason && Kernel.contains process.eagerExits source then
-          state.modify processId fun process =>
-            { process with eagerExits := Kernel.filter (· != source) process.eagerExits }
-        else state
-      if Kernel.any process.monitoring (·.1 == reference) then
-        ((state.modify processId fun process =>
-          { process with monitoring := Kernel.filter (·.1 != reference) process.monitoring
-                         aliases := Kernel.erase process.aliases reference }).append processId
-          (.tuple #[.atom "DOWN", .reference reference, .atom "process", .pid source, reason]), none, none)
-      else (state, none, none)
+  | .down reference reason => (state.down processId source reference reason, none, none)
   | .isAlive => (state.send processId source (.reply (.atom "true")), none, none)
   | .reply value =>
       match waiting with
