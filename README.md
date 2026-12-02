@@ -33,7 +33,7 @@ started or ask your coding agent to run `mix help Lynx`.
 > can be automated by coding agents, but defining the underlying properties and
 > valid inputs is very likely to benefit from developer guidance.
 >
-> See the ["Getting started with proofs"](#getting-started-with-proofs) section below.
+> See the ["Getting started with laws"](#getting-started-with-laws) section below.
 
 ## Features
 
