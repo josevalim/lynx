@@ -415,9 +415,8 @@ private theorem toBits_bytes (bytes : List UInt8) :
 /-- Appending byte-aligned binaries concatenates their bytes. -/
 public theorem append_bytes (left right : List UInt8) :
     append (.bitstring ⟨left.toArray⟩ 0 (valid_aligned _)) (.bitstring ⟨right.toArray⟩ 0 (valid_aligned _)) =
-      .ok (.bitstring ⟨(left ++ right).toArray⟩ 0 (valid_aligned _)) := by
-  simp only [append]
-  rw [← ofBits_toBits_aligned, toBits_append, toBits_bytes left]
+      .ok (.bitstring ⟨(left ++ right).toArray⟩ 0 (valid_aligned _)) :=
+  rfl
 
 private theorem integerBits_byte_fin : ∀ n : Fin 256,
     integerBits (n.val : Int) 8 Bool.false =
