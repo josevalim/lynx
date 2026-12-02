@@ -474,10 +474,12 @@ translate_definition(Name, Anno, Vars, Definition, State0) ->
                           translated = (State0#state.translated)#{Name => pending}},
     {Def, State2} = case Definition of
         cutoff ->
+            {Function, Arity} = Name,
+            Cutoff = 'Elixir.Exception':format_mfa(State1#state.module, Function, Arity),
             {node(~"def", Anno, #{
                 ~"name" => function_name(Name),
                 ~"params" => [variable(Var) || Var <- Vars],
-                ~"body" => node(~"cutoff", Anno, #{})
+                ~"body" => node(~"cutoff", Anno, #{~"function" => Cutoff})
             }), State1};
         {function, Body} ->
             {Translated, Next} = expression(Body, State1),

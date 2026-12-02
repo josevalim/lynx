@@ -178,11 +178,11 @@ private meta def searchCounterexample : TacticM Unit := do
     if check.hasMVar then
       throwError "lynx_counterexample runs closed programs, but this one has metavariables"
     let name ← mkAuxDeclName `_lynx_counterexample
-    let report := mkApp3 (mkConst ``Lynx.Concurrent.report) accept depth config
+    let report := mkApp3 (mkConst ``Lynx.Concurrent.reportWithReasons) accept depth config
     let found ← withoutModifyingEnv do
       addAndCompile (.defnDecl {
         name, levelParams := [], type := ← mkAppM ``Option #[mkConst ``String], value := report
-        hints := .opaque, safety := .safe })
+        hints := .opaque, safety := .unsafe })
       -- The program is ordinary code, imported for evaluation by the runner.
       try unsafe evalConst (Option String) name (checkMeta := false)
       catch error => throwError "lynx_counterexample could not run the program: {error.toMessageData}"

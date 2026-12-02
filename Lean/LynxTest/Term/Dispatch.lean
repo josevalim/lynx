@@ -218,7 +218,7 @@ theorem make_fun_resolves_by_name :
 `module_info/0`, which it does not, alongside a function `test` does not export. -/
 private def exporting : Term.FunTable := [
   { module := "test", name := "-f/1-fun-0-", arity := 0, entry := .pure fun _ _ => .ok .nil },
-  { module := "test", name := "module_info", arity := 0, entry := .pure fun _ _ => Except.cutoff,
+  { module := "test", name := "module_info", arity := 0, entry := .pure fun _ _ => Except.cutoff "test:module_info/0",
     exported := true },
   { module := "test", name := "f", arity := 1, entry := .pure fun _ _ => .ok .nil, exported := true }]
 

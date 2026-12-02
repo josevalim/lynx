@@ -37,7 +37,10 @@ def moduleDeclarations (moduleName : Name) : Elab.Command.CommandElabM (Array Na
     | none => env.constants.toList.toArray.filterMap fun (entry : Name × ConstantInfo) =>
         if (env.getModuleIdxFor? entry.1).isNone then some entry.1 else none
   -- Kernel caches can retain auxiliary declarations from rolled-back tactic branches.
-  let names := candidates.filter fun name => (env.find? name).isSome
+  -- Unsafe declarations only implement compiled code, which no proof can reach.
+  let names := candidates.filter fun name => match env.find? name with
+    | some info => !info.isUnsafe
+    | none => false
   if names.isEmpty then throwError "audit module has no declarations: {moduleName}"
   return names
 

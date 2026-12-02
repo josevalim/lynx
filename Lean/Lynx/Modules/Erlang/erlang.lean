@@ -34,7 +34,8 @@ other functions do not return. -/
   | .atom _, .atom _, some decoded =>
     match dispatcher.resolve module name decoded.length with
     | some function => Dispatch.dispatch dispatcher function decoded.toArray
-    | none => throw .exhausted
+    | none => throw (Exception.exhaustedBy
+        "a call by name reached a function the program neither captures nor declares with dynamic")
   | _, _, _ => throw (.error (.atom "badarg"))
 
 /-- The function `fun Module:Name/Arity`. Like `apply/3`, it reaches the function
@@ -45,7 +46,8 @@ values the program creates, and does not return for others. -/
   | .atom _, .atom _, .integer (.ofNat arity) =>
     match dispatcher.resolve module name arity with
     | some function => pure function
-    | none => throw .exhausted
+    | none => throw (Exception.exhaustedBy
+        "make_fun/3 named a function the program neither captures nor declares with dynamic")
   | _, _, _ => throw (.error (.atom "badarg"))
 
 /-- Whether `Module` exports `Name/Arity`. Programs run as releases do, with
@@ -61,7 +63,8 @@ must be small integers, those of 60 bits, which OTP reduces to 32 bits, so
     if arity < -2 ^ 59 || arity ≥ 2 ^ 59 then throw (.error (.atom "badarg")) else
     match dispatcher.exports module name (arity % 2 ^ 32).toNat with
     | some exported => pure (if exported then Term.true else Term.false)
-    | none => throw .exhausted
+    | none => throw (Exception.exhaustedBy
+        "function_exported/3 or module_loaded/1 asked about a module none of whose functions is declared with dynamic")
   | _, _, _ => throw (.error (.atom "badarg"))
 
 /-- Whether `Module` is loaded: true for the modules whose exports the program
@@ -73,7 +76,8 @@ so asking about them does not return. -/
   | .atom module =>
     match dispatcher.exports module "module_info" 0 with
     | some _ => pure Term.true
-    | none => throw .exhausted
+    | none => throw (Exception.exhaustedBy
+        "function_exported/3 or module_loaded/1 asked about a module none of whose functions is declared with dynamic")
   | _ => throw (.error (.atom "badarg"))
 
 /-- The `{Module, Name, Arity}` the compiler gave a function value, which the value

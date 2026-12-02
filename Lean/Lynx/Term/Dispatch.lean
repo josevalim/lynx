@@ -129,8 +129,12 @@ calls of other programs effectful, so they do not return there either. -/
     | .ok (.apply body, captures) =>
       match inner with
       | some inner => body inner captures arguments
-      | none => .error .exhausted
-    | .ok (.effectful _, _) => .error .exhausted
+      | none => .error
+        (Exception.exhaustedBy
+          "the depth ran out, as each receive and each call of a function value takes one level; prove the law at a larger depth")
+    | .ok (.effectful _, _) => .error
+      (Exception.exhaustedBy
+        "a pure computation called a function value that is not pure")
   call function arguments :=
     match lookup table function arguments with
     | .error exception => .error exception
@@ -138,11 +142,15 @@ calls of other programs effectful, so they do not return there either. -/
     | .ok (.apply body, captures) =>
       match inner with
       | some inner => Result.ofExcept (body inner captures arguments)
-      | none => .error .exhausted
+      | none => .error
+        (Exception.exhaustedBy
+          "the depth ran out, as each receive and each call of a function value takes one level; prove the law at a larger depth")
     | .ok (.effectful body, captures) =>
       match inner with
       | some inner => body inner captures arguments
-      | none => .error .exhausted
+      | none => .error
+        (Exception.exhaustedBy
+          "the depth ran out, as each receive and each call of a function value takes one level; prove the law at a larger depth")
   resolve := named table
   inner := inner
   exports := exported table

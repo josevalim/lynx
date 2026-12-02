@@ -59,16 +59,17 @@ exception, so it propagates without reaching the handler. -/
   | .error .exhausted => true
   | _ => false
 
-private def cutoffImpl : Except Exception α :=
-  let _ : Unit := panic! "Lynx: reached a translation cutoff"
-  .error .exhausted
+private def cutoffImpl (function : String) : Except Exception α :=
+  .error (Exception.exhaustedBy s!"cut off {function}")
 
-/-- A translation cutoff does not return. Compiled code reports reaching
-untranslated code with a panic, and then does not return either, as proofs that
+/-- A translation cutoff of `function` does not return. Compiled code records
+reaching it for reports, and then does not return either, as proofs that
 evaluate compiled code (`lynx_native`) rely on. -/
-@[expose, implemented_by cutoffImpl] def cutoff : Except Exception α := .error .exhausted
+@[expose, implemented_by cutoffImpl]
+def cutoff (_function : String) : Except Exception α := .error .exhausted
 
-@[simp] theorem cutoff_eq : (cutoff : Except Exception α) = .error .exhausted := rfl
+@[simp] theorem cutoff_eq (function : String) :
+    (cutoff function : Except Exception α) = .error .exhausted := rfl
 
 /-- Erlang `orelse`, or Elixir's strict `or` when `badbool`. The right operand is
 selected only after the left one returns `false`; other values raise `badarg`,

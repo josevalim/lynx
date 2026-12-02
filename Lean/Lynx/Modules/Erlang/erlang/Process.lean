@@ -15,9 +15,12 @@ namespace Lynx.Term
 @[expose] def monitorAlias : List Term → Except Exception Bool
   | [] => .ok Bool.false
   | .tuple ⟨[.atom "alias", .atom "demonitor"]⟩ :: rest => (monitorAlias rest).map fun _ => Bool.true
-  | .tuple ⟨[.atom "alias", .atom "explicit_unalias"]⟩ :: _ => .error .exhausted
-  | .tuple ⟨[.atom "alias", .atom "reply_demonitor"]⟩ :: _ => .error .exhausted
-  | .tuple ⟨[.atom "tag", _]⟩ :: _ => .error .exhausted
+  | .tuple ⟨[.atom "alias", .atom "explicit_unalias"]⟩ :: _ =>
+    .error (Exception.exhaustedBy "monitor aliases other than demonitor are not modeled")
+  | .tuple ⟨[.atom "alias", .atom "reply_demonitor"]⟩ :: _ =>
+    .error (Exception.exhaustedBy "monitor aliases other than demonitor are not modeled")
+  | .tuple ⟨[.atom "tag", _]⟩ :: _ =>
+    .error (Exception.exhaustedBy "monitor tags are not modeled")
   | _ :: _ => .error (.error (.atom "badarg"))
 
 /-- Checks `send/3` options. `noconnect` and `nosuspend` only change sends to
@@ -28,7 +31,10 @@ is invalid, which OTP rejects first. -/
   | [] => .ok ()
   | .atom "noconnect" :: rest => sendOptions rest
   | .atom "nosuspend" :: rest => sendOptions rest
-  | .atom "priority" :: rest => (sendOptions rest).bind fun _ => .error .exhausted
+  | .atom "priority" :: rest =>
+    (sendOptions rest).bind fun _ => .error
+      (Exception.exhaustedBy
+        "priority messages are not modeled")
   | _ :: _ => .error (.error (.atom "badarg"))
 
 /-- Sending to a destination other than a pid or an alias. Registered names
@@ -36,8 +42,10 @@ and `{Name, Node}` deliver, reply, or raise depending on what is registered and
 connected, which is not modeled, so they do not return. Other terms raise
 `badarg`. -/
 @[expose] def sendElsewhere {α : Type} : Term → Result α
-  | .atom _ => .error .exhausted
-  | .tuple ⟨[.atom _, .atom _]⟩ => .error .exhausted
+  | .atom _ => .error (Exception.exhaustedBy "processes registered by name are not modeled")
+  | .tuple ⟨[.atom _, .atom _]⟩ => .error
+    (Exception.exhaustedBy
+      "processes registered by name are not modeled")
   | _ => .error (.error (.atom "badarg"))
 
 /-- Whether to flush a `DOWN` message and whether to report if the monitor was
@@ -67,9 +75,12 @@ names do not return. -/
       if duration < 0 || duration ≥ 2 ^ 63 then .error (.error (.atom "badarg")) else
       match destination with
       | .pid target =>
-          if duration > 4294967295 then .error .exhausted else
+          if duration > 4294967295 then
+            .error
+              (Exception.exhaustedBy
+                "timers longer than 2^32 - 1 milliseconds are not modeled") else
           .request (.startTimer target message duration.toNat) .ok
-      | .atom _ => .error .exhausted
+      | .atom _ => .error (Exception.exhaustedBy "processes registered by name are not modeled")
       | _ => .error (.error (.atom "badarg"))
   | _ => .error (.error (.atom "badarg"))
 
@@ -169,7 +180,9 @@ Registered names are not modeled and do not return. -/
 @[expose] def «monitor/2» (_ : Dispatcher) (kind target : Term) : Result :=
   match kind, target with
   | .atom "process", .pid pid => .request (.monitor pid false) .ok
-  | .atom "process", .atom _ => .error .exhausted
+  | .atom "process", .atom _ => .error
+    (Exception.exhaustedBy
+      "processes registered by name are not modeled")
   | _, _ => .error (.error (.atom "badarg"))
 
 /-- Monitor a process with options. With `{alias, demonitor}`, the reference
@@ -177,7 +190,9 @@ also receives messages for the caller until the monitor ends. -/
 @[expose] def «monitor/3» (_ : Dispatcher) (kind target options : Term) : Result :=
   match kind, target, (Term.properList? options).map Term.monitorAlias with
   | .atom "process", .pid pid, some (.ok alias) => .request (.monitor pid alias) .ok
-  | .atom "process", .atom _, some (.ok _) => .error .exhausted
+  | .atom "process", .atom _, some (.ok _) => .error
+    (Exception.exhaustedBy
+      "processes registered by name are not modeled")
   | _, _, some (.error .exhausted) => .error .exhausted
   | _, _, _ => .error (.error (.atom "badarg"))
 
@@ -206,7 +221,7 @@ scheduler's choices. -/
 @[expose] def «send_after/4» (_ : Dispatcher) (time destination message options : Term) : Result :=
   match (Term.properList? options).bind (Term.timerAbsolute Bool.false) with
   | some false => Term.sendAfter time destination message
-  | some true => .error .exhausted
+  | some true => .error (Exception.exhaustedBy "absolute timers are not modeled")
   | none => .error (.error (.atom "badarg"))
 
 /-- Cancel a timer, replying the milliseconds left, any number up to its
@@ -241,7 +256,7 @@ signals to aliases are not modeled and do not return. -/
 @[expose] def «exit/2» (_ : Dispatcher) (target reason : Term) : Result :=
   match target with
   | .pid pid => .request (.exit pid reason true) .ok
-  | .reference _ => .error .exhausted
+  | .reference _ => .error (Exception.exhaustedBy "exit signals to aliases are not modeled")
   | _ => .error (.error (.atom "badarg"))
 
 /-- Send an exit signal, as `exit/2` does, except that a process sending itself
@@ -250,7 +265,7 @@ not modeled and do not return. -/
 @[expose] def «exit_signal/2» (_ : Dispatcher) (target reason : Term) : Result :=
   match target with
   | .pid pid => .request (.exit pid reason false) .ok
-  | .reference _ => .error .exhausted
+  | .reference _ => .error (Exception.exhaustedBy "exit signals to aliases are not modeled")
   | _ => .error (.error (.atom "badarg"))
 
 /-- Set whether exit signals arrive as `EXIT` messages, returning the previous
@@ -260,7 +275,7 @@ value. Other flags are not modeled and do not return. -/
   | .atom "trap_exit", .atom "true" => .request (.trapExit true) .ok
   | .atom "trap_exit", .atom "false" => .request (.trapExit false) .ok
   | .atom "trap_exit", _ => .error (.error (.atom "badarg"))
-  | _, _ => .error .exhausted
+  | _, _ => .error (Exception.exhaustedBy "process flags other than trap_exit are not modeled")
 
 @[expose] def «is_process_alive/1» (_ : Dispatcher) (target : Term) : Result :=
   match target with
@@ -275,7 +290,8 @@ registered names, so it is `[]` for live processes. Other items do not return. -
       .ok (match alive with
         | .atom "true" => .nil
         | _ => .atom "undefined")
-  | .pid _, _ => .error .exhausted
+  | .pid _, _ =>
+    .error (Exception.exhaustedBy "process_info/2 items other than registered_name are not modeled")
   | _, _ => .error (.error (.atom "badarg"))
 
 /-- Return all process-dictionary bindings. Their order is unspecified by Erlang.erlang. -/

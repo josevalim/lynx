@@ -148,6 +148,44 @@ example (message : Term) :
   lynx_counterexample
   sorry
 
+/-- Calling a function value at depth 0 does not return; reports say why. -/
+private def shallow : Result := do
+  let self ← «self/0» dispatcher
+  (Dispatcher.ofTable functions 0).call (.function false "test" "greet" 0 #[self]) #[]
+
+/--
+error: Found a schedule where the program does not return:
+Runs explored did not return because:
+  - the depth ran out, as each receive and each call of a function value takes one level; prove the law at a larger depth
+-/
+#guard_msgs in
+example : Concurrent.check (hello ·.outcome) 32 (.start {} shallow) = true := by
+  lynx_counterexample
+  cbv
+
+-- Each search records its reasons again.
+/--
+error: Found a schedule where the program does not return:
+Runs explored did not return because:
+  - the depth ran out, as each receive and each call of a function value takes one level; prove the law at a larger depth
+-/
+#guard_msgs in
+example : Concurrent.check (hello ·.outcome) 32 (.start {} shallow) = true := by
+  lynx_counterexample
+  cbv
+
+-- Reports name the cut off functions runs reach.
+/--
+error: Found a schedule where the program does not return:
+Runs explored did not return because:
+  - cut off Kernel.inspect/1
+-/
+#guard_msgs in
+example : Concurrent.check (hello ·.outcome) 32
+    (.start {} (.get fun _ => Result.ofExcept (Except.cutoff "Kernel.inspect/1"))) = true := by
+  lynx_counterexample
+  cbv
+
 end LynxTest.Counterexample
 
 -- The theorems lynx_kernel adds use only the standard axioms.

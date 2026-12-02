@@ -25,7 +25,10 @@ def «plain/0» (lynxDispatch : Lynx.Dispatcher) : Lynx.Result Lynx.Term :=
           match lynxReceived with
           | _0 => pure _0
         | Option.none => pure (Lynx.Term.atom "true"))
-  | _ => Lynx.Result.error Lynx.Exception.exhausted
+  | _ =>
+    Lynx.Result.error
+      (Lynx.Exception.exhaustedBy
+        "the depth ran out, as each receive and each call of a function value takes one level; prove the law at a larger depth")
 
 def «selective/1» (lynxDispatch : Lynx.Dispatcher) (_0 : Lynx.Term) : Lynx.Result Lynx.Term :=
   match lynxDispatch with
@@ -53,7 +56,10 @@ def «selective/1» (lynxDispatch : Lynx.Dispatcher) (_0 : Lynx.Term) : Lynx.Res
           | Sum.inl vX => pure vX
           | Sum.inr () => pure (Lynx.Term.atom "done")
         | Option.none => pure (Lynx.Term.atom "true"))
-  | _ => Lynx.Result.error Lynx.Exception.exhausted
+  | _ =>
+    Lynx.Result.error
+      (Lynx.Exception.exhaustedBy
+        "the depth ran out, as each receive and each call of a function value takes one level; prove the law at a larger depth")
 
 def «guarded/1» (lynxDispatch : Lynx.Dispatcher) (_0 : Lynx.Term) : Lynx.Result Lynx.Term :=
   match lynxDispatch with
@@ -128,7 +134,10 @@ def «guarded/1» (lynxDispatch : Lynx.Dispatcher) (_0 : Lynx.Term) : Lynx.Resul
             pure (Lynx.Term.tuple #[Lynx.Term.atom "fallback", vX])
           | Sum.inr (Sum.inr (Sum.inr ())) => pure (Lynx.Term.atom "done")
         | Option.none => pure (Lynx.Term.atom "true"))
-  | _ => Lynx.Result.error Lynx.Exception.exhausted
+  | _ =>
+    Lynx.Result.error
+      (Lynx.Exception.exhaustedBy
+        "the depth ran out, as each receive and each call of a function value takes one level; prove the law at a larger depth")
 
 def «self_guard/0» (lynxDispatch : Lynx.Dispatcher) : Lynx.Result Lynx.Term :=
   match lynxDispatch with
@@ -159,7 +168,10 @@ def «self_guard/0» (lynxDispatch : Lynx.Dispatcher) : Lynx.Result Lynx.Term :=
           match lynxReceived with
           | vX => pure vX
         | Option.none => pure (Lynx.Term.atom "true"))
-  | _ => Lynx.Result.error Lynx.Exception.exhausted
+  | _ =>
+    Lynx.Result.error
+      (Lynx.Exception.exhaustedBy
+        "the depth ran out, as each receive and each call of a function value takes one level; prove the law at a larger depth")
 
 def «poll/0» (lynxDispatch : Lynx.Dispatcher) : Lynx.Result Lynx.Term :=
   match lynxDispatch with
@@ -176,7 +188,10 @@ def «poll/0» (lynxDispatch : Lynx.Dispatcher) : Lynx.Result Lynx.Term :=
           match lynxReceived with
           | vX => pure vX
         | Option.none => pure (Lynx.Term.atom "timeout"))
-  | _ => Lynx.Result.error Lynx.Exception.exhausted
+  | _ =>
+    Lynx.Result.error
+      (Lynx.Exception.exhaustedBy
+        "the depth ran out, as each receive and each call of a function value takes one level; prove the law at a larger depth")
 
 def «timed/1» (lynxDispatch : Lynx.Dispatcher) (_0 : Lynx.Term) : Lynx.Result Lynx.Term :=
   match lynxDispatch with
@@ -193,7 +208,10 @@ def «timed/1» (lynxDispatch : Lynx.Dispatcher) (_0 : Lynx.Term) : Lynx.Result 
           match lynxReceived with
           | vX => pure vX
         | Option.none => pure (Lynx.Term.atom "timeout"))
-  | _ => Lynx.Result.error Lynx.Exception.exhausted
+  | _ =>
+    Lynx.Result.error
+      (Lynx.Exception.exhaustedBy
+        "the depth ran out, as each receive and each call of a function value takes one level; prove the law at a larger depth")
 
 def «sleep/1» (lynxDispatch : Lynx.Dispatcher) (_0 : Lynx.Term) : Lynx.Result Lynx.Term :=
   match lynxDispatch with
@@ -203,7 +221,10 @@ def «sleep/1» (lynxDispatch : Lynx.Dispatcher) (_0 : Lynx.Term) : Lynx.Result 
       (fun
         | Option.some lynxReceived => nomatch lynxReceived
         | Option.none => pure (Lynx.Term.atom "done"))
-  | _ => Lynx.Result.error Lynx.Exception.exhausted
+  | _ =>
+    Lynx.Result.error
+      (Lynx.Exception.exhaustedBy
+        "the depth ran out, as each receive and each call of a function value takes one level; prove the law at a larger depth")
 
 def «computed/1» (lynxDispatch : Lynx.Dispatcher) (_0 : Lynx.Term) : Lynx.Result Lynx.Term := do
   let _2 ← Lynx.Result.ofExcept (Erlang.erlang.«+/2» _0 (Lynx.Term.integer 1))
@@ -219,7 +240,10 @@ def «computed/1» (lynxDispatch : Lynx.Dispatcher) (_0 : Lynx.Term) : Lynx.Resu
             match lynxReceived with
             | _3 => pure _3
           | Option.none => pure (Lynx.Term.atom "timeout"))
-    | _ => Lynx.Result.error Lynx.Exception.exhausted)
+    | _ =>
+      Lynx.Result.error
+        (Lynx.Exception.exhaustedBy
+          "the depth ran out, as each receive and each call of a function value takes one level; prove the law at a larger depth"))
 
 def «nested/0» (lynxDispatch : Lynx.Dispatcher) : Lynx.Result Lynx.Term :=
   match lynxDispatch with
@@ -259,10 +283,16 @@ def «nested/0» (lynxDispatch : Lynx.Dispatcher) : Lynx.Result Lynx.Term :=
                     match lynxReceived with
                     | () => pure (Lynx.Term.atom "yes")
                   | Option.none => pure (Lynx.Term.atom "no"))
-            | _ => Lynx.Result.error Lynx.Exception.exhausted
+            | _ =>
+              Lynx.Result.error
+                (Lynx.Exception.exhaustedBy
+                  "the depth ran out, as each receive and each call of a function value takes one level; prove the law at a larger depth")
           | Sum.inr () => pure (Lynx.Term.atom "no")
         | Option.none => pure (Lynx.Term.atom "true"))
-  | _ => Lynx.Result.error Lynx.Exception.exhausted
+  | _ =>
+    Lynx.Result.error
+      (Lynx.Exception.exhaustedBy
+        "the depth ran out, as each receive and each call of a function value takes one level; prove the law at a larger depth")
 
 def «bindings/0» (lynxDispatch : Lynx.Dispatcher) : Lynx.Result Lynx.Term :=
   match lynxDispatch with
@@ -286,7 +316,10 @@ def «bindings/0» (lynxDispatch : Lynx.Dispatcher) : Lynx.Result Lynx.Term :=
           | Sum.inl (vX, vY) => pure (Lynx.Term.tuple #[vX, vY])
           | Sum.inr () => pure (Lynx.Term.atom "done")
         | Option.none => pure (Lynx.Term.atom "true"))
-  | _ => Lynx.Result.error Lynx.Exception.exhausted
+  | _ =>
+    Lynx.Result.error
+      (Lynx.Exception.exhaustedBy
+        "the depth ran out, as each receive and each call of a function value takes one level; prove the law at a larger depth")
 
 def «repeated/0» (lynxDispatch : Lynx.Dispatcher) : Lynx.Result Lynx.Term :=
   match lynxDispatch with
@@ -308,7 +341,10 @@ def «repeated/0» (lynxDispatch : Lynx.Dispatcher) : Lynx.Result Lynx.Term :=
           match lynxReceived with
           | vX => pure vX
         | Option.none => pure (Lynx.Term.atom "timeout"))
-  | _ => Lynx.Result.error Lynx.Exception.exhausted
+  | _ =>
+    Lynx.Result.error
+      (Lynx.Exception.exhaustedBy
+        "the depth ran out, as each receive and each call of a function value takes one level; prove the law at a larger depth")
 
 def «alias/0» (lynxDispatch : Lynx.Dispatcher) : Lynx.Result Lynx.Term :=
   match lynxDispatch with
@@ -327,7 +363,10 @@ def «alias/0» (lynxDispatch : Lynx.Dispatcher) : Lynx.Result Lynx.Term :=
           match lynxReceived with
           | (vPair, (vX, vY)) => pure (Lynx.Term.tuple #[vPair, vX, vY])
         | Option.none => pure (Lynx.Term.atom "true"))
-  | _ => Lynx.Result.error Lynx.Exception.exhausted
+  | _ =>
+    Lynx.Result.error
+      (Lynx.Exception.exhaustedBy
+        "the depth ran out, as each receive and each call of a function value takes one level; prove the law at a larger depth")
 
 def «lists/0» (lynxDispatch : Lynx.Dispatcher) : Lynx.Result Lynx.Term :=
   match lynxDispatch with
@@ -345,7 +384,10 @@ def «lists/0» (lynxDispatch : Lynx.Dispatcher) : Lynx.Result Lynx.Term :=
           match lynxReceived with
           | (vRest, (vX, vY)) => pure (Lynx.Term.tuple #[vX, vY, vRest])
         | Option.none => pure (Lynx.Term.atom "timeout"))
-  | _ => Lynx.Result.error Lynx.Exception.exhausted
+  | _ =>
+    Lynx.Result.error
+      (Lynx.Exception.exhaustedBy
+        "the depth ran out, as each receive and each call of a function value takes one level; prove the law at a larger depth")
 
 def «alternatives/0» (lynxDispatch : Lynx.Dispatcher) : Lynx.Result Lynx.Term :=
   match lynxDispatch with
@@ -373,7 +415,10 @@ def «alternatives/0» (lynxDispatch : Lynx.Dispatcher) : Lynx.Result Lynx.Term 
           match lynxReceived with
           | vX => pure vX
         | Option.none => pure (Lynx.Term.atom "timeout"))
-  | _ => Lynx.Result.error Lynx.Exception.exhausted
+  | _ =>
+    Lynx.Result.error
+      (Lynx.Exception.exhaustedBy
+        "the depth ran out, as each receive and each call of a function value takes one level; prove the law at a larger depth")
 
 def «sequence/0» (lynxDispatch : Lynx.Dispatcher) : Lynx.Result Lynx.Term := do
   let _ ←
@@ -384,7 +429,10 @@ def «sequence/0» (lynxDispatch : Lynx.Dispatcher) : Lynx.Result Lynx.Term := d
           (fun
             | Option.some lynxReceived => nomatch lynxReceived
             | Option.none => pure (Lynx.Term.atom "ok"))
-      | _ => Lynx.Result.error Lynx.Exception.exhausted)
+      | _ =>
+        Lynx.Result.error
+          (Lynx.Exception.exhaustedBy
+            "the depth ran out, as each receive and each call of a function value takes one level; prove the law at a larger depth"))
   (match lynxDispatch with
     | Lynx.Dispatcher.mk _ _ _ (Option.some lynxDispatch) _ =>
       Lynx.Result.receiveWith (Lynx.Term.integer 0)
@@ -392,7 +440,10 @@ def «sequence/0» (lynxDispatch : Lynx.Dispatcher) : Lynx.Result Lynx.Term := d
         (fun
           | Option.some lynxReceived => nomatch lynxReceived
           | Option.none => pure (Lynx.Term.atom "done"))
-    | _ => Lynx.Result.error Lynx.Exception.exhausted)
+    | _ =>
+      Lynx.Result.error
+        (Lynx.Exception.exhaustedBy
+          "the depth ran out, as each receive and each call of a function value takes one level; prove the law at a larger depth"))
 
 end
 
