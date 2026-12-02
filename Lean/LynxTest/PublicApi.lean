@@ -161,8 +161,8 @@ example (computation : Lynx.Result α) (pure : Lynx.Result.IsPure computation) :
 -- Table entries apply through the dispatcher, consuming depth unless pure.
 -- A sorted table finds the entry at each index, and the kernel decides its order.
 private def dispatchTable : Lynx.Term.FunTable :=
-  [⟨"a", "f", 1, .pure fun _ _ => .ok .nil⟩, ⟨"b", "f", 1, .pure fun _ _ => .ok .nil⟩,
-    ⟨"a", "f", 2, .pure fun _ _ => .ok .nil⟩]
+  [⟨"a", "f", 1, .pure fun _ _ => .ok .nil, false⟩, ⟨"b", "f", 1, .pure fun _ _ => .ok .nil, false⟩,
+    ⟨"a", "f", 2, .pure fun _ _ => .ok .nil, false⟩]
 
 example : Lynx.Dispatcher.find dispatchTable "a" "f" 2 = some (.pure fun _ _ => .ok .nil) :=
   Lynx.Dispatcher.find_of_sorted (index := 2) (by decide +kernel) rfl
@@ -289,6 +289,7 @@ private def expectedDeclarations : Array String := #[
   "Erlang.erlang.«float_to_binary/2»",
   "Erlang.erlang.«floor/1»",
   "Erlang.erlang.«fun_info_mfa/1»",
+  "Erlang.erlang.«function_exported/3»",
   "Erlang.erlang.«get/0»",
   "Erlang.erlang.«get/1»",
   "Erlang.erlang.«get_keys/0»",
@@ -323,6 +324,7 @@ private def expectedDeclarations : Array String := #[
   "Erlang.erlang.«map_size/1»",
   "Erlang.erlang.«max/2»",
   "Erlang.erlang.«min/2»",
+  "Erlang.erlang.«module_loaded/1»",
   "Erlang.erlang.«monitor/2»",
   "Erlang.erlang.«monitor/3»",
   "Erlang.erlang.«node/0»",
@@ -339,6 +341,7 @@ private def expectedDeclarations : Array String := #[
   "Erlang.erlang.«round/1»",
   "Erlang.erlang.«self/0»",
   "Erlang.erlang.«send/2»",
+  "Erlang.erlang.«send/3»",
   "Erlang.erlang.«send_after/3»",
   "Erlang.erlang.«send_after/4»",
   "Erlang.erlang.«setelement/3»",
@@ -393,6 +396,8 @@ private def expectedDeclarations : Array String := #[
   "Erlang.persistent_term.«put/2»",
   "Erlang.persistent_term.«put_new/2»",
   "Erlang.sets.elements?",
+  "Erlang.sets.«add_element/2»",
+  "Erlang.sets.«del_element/2»",
   "Erlang.sets.«from_list/1»",
   "Erlang.sets.«from_list/2»",
   "Erlang.sets.«intersection/2»",
@@ -757,6 +762,8 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Dispatcher.badarity",
   "Lynx.Dispatcher.badfun",
   "Lynx.Dispatcher.call",
+  "Lynx.Dispatcher.exported",
+  "Lynx.Dispatcher.exports",
   "Lynx.Dispatcher.find",
   "Lynx.Dispatcher.inner",
   "Lynx.Dispatcher.lookup",
@@ -1064,6 +1071,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Term.FunDef",
   "Lynx.Term.FunDef.arity",
   "Lynx.Term.FunDef.entry",
+  "Lynx.Term.FunDef.exported",
   "Lynx.Term.FunDef.mk",
   "Lynx.Term.FunDef.module",
   "Lynx.Term.FunDef.name",
@@ -1112,6 +1120,8 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Term.properList?",
   "Lynx.Term.reference",
   "Lynx.Term.sendAfter",
+  "Lynx.Term.sendElsewhere",
+  "Lynx.Term.sendOptions",
   "Lynx.Term.timerAbsolute",
   "Lynx.Term.true",
   "Lynx.Term.tuple",

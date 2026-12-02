@@ -37,6 +37,19 @@ open Lynx
   | .map entries => .ok (if (Term.mapLookup entries element).isSome then Term.true else Term.false)
   | _ => .error .exhausted
 
+/-- Version 2 sets add an element as a map puts a key, whatever the map holds. -/
+@[expose] def «add_element/2» (element set : Term) : Except Exception Term :=
+  match set with
+  | .map entries => .ok (.map ((element, .nil) :: entries))
+  | _ => .error .exhausted
+
+/-- Version 2 sets delete an element as `maps:remove/2` removes a key. -/
+@[expose] def «del_element/2» (element set : Term) : Except Exception Term :=
+  match set with
+  | .map entries =>
+    .ok (.map (entries.filter fun entry => !Term.equalExact (Term.fuel element entry.1) element entry.1))
+  | _ => .error .exhausted
+
 /-- The number of distinct keys, as `map_size/1` counts them. -/
 @[expose] def «size/1» (set : Term) : Except Exception Term :=
   match set with

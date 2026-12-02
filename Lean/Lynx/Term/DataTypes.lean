@@ -688,6 +688,9 @@ public structure Dispatcher where
   /-- The dispatcher one call depth down, which receives run with, or `none`
   once the depth is exhausted. Recursion through a receive decreases it. -/
   inner : Option Dispatcher := none
+  /-- Whether `Module` exports `Name/Arity`, for the modules whose exports the
+  program lists, or `none` for other modules. -/
+  exports : String → String → Nat → Option Bool := fun _ _ _ => none
 
 end Lynx
 
@@ -709,6 +712,10 @@ public structure FunDef where
   name : String
   arity : Nat
   entry : FunEntry
+  /-- Whether its module exports it, in programs that list the exports of
+  modules, which they do when they ask which functions a module exports.
+  Exports the program does not translate do not return when called. -/
+  exported : Bool := false
 
 /-- The program's functions, sorted by their names. -/
 public abbrev FunTable := List FunDef

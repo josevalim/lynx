@@ -673,12 +673,19 @@ defmodule Lynx.Case do
   the function diverges raise `Lynx.Exception.exhausted`.
   Raises if the target function is not translated by the group's laws.
 
-  Pass `recur: true` to also attach the suffix to the functions mutually
-  recursive with the target that have no suffix of their own. Lean requires
-  every function in a mutually recursive group to be a partial fixpoint once
-  one of them is:
+  When functions call each other in a cycle, such as `a/1` calling `b/1` and
+  `b/1` calling `a/1`, Lean proves their termination together, so they must
+  all use the same kind of suffix. With `recur: true`, the suffix also applies
+  to every function in the target's cycle that has no suffix of its own,
+  instead of declaring it for each one:
 
       termination_suffix &Module.Types.Descr.unfold/1, ~LEAN"partial_fixpoint", recur: true
+
+  Functions that are not pure, as those that use their process or call function
+  values, cannot be partial fixed points. They need no suffix: when Lean cannot show that they terminate, each
+  call to them takes one level of the law's depth, as receives do, and calls
+  beyond it raise `Lynx.Exception.exhausted`. Lynx reports which functions it
+  bounds this way.
 
   A function with `partial_fixpoint` also gets a `fixpoint_induct` principle,
   which proves properties of every successful return without a termination
@@ -952,6 +959,13 @@ defmodule Lynx.Case do
   `Lynx.Exception.exhausted`, like a `cutoff`, so a successful-return proof must
   establish that they are not reached. Declared functions are translated with
   the program.
+
+  The modules given to this function are also used to answer `:erlang.module_loaded/1`
+  or `function_exported?/3`. If the arguments to the function are statically known,
+  they are resolved during translation, against the modules available to the system
+  translating the law, otherwise Lynx will look into the dynamic modules. A listed
+  module that does not export the function answers `false`. If the module is not
+  listed, it raises `Lynx.Exception.exhausted`.
   """
   defmacro dynamic(target) do
     mfa = mfa!(target, "dynamic", __CALLER__)

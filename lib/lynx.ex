@@ -243,19 +243,22 @@ defmodule Lynx do
     * Erlang's `sets` are only modeled as version 2 sets, which are maps from
       their elements to `[]`. `sets:new/0,1` and `sets:from_list/1,2` always
       create version 2 sets, ignoring any version given in their options.
-      `union/2`, `intersection/2`, `subtract/2`, `is_subset/2`, and
-      `is_element/2` operate on those maps directly, and do not return for
-      version 1 sets or maps holding other values.
+      The remaining functions do not return for version 1 sets or maps holding
+      other values.
 
-    * All functions must terminate. Those who cannot be inferred automatically
-      to terminate must declare how to do so via `Lynx.Case.termination_suffix/3`
+    * All functions must terminate. Pure functions Lean cannot show to
+      terminate must declare how to do so via `Lynx.Case.termination_suffix/3`.
+      Other functions, which use their process or call function values, are
+      bounded by the law's depth instead: each call takes one level, as
+      receives do, and Lynx reports which functions it bounds this way.
 
     * Function references and calls that name their module and function at
       compile time, such as `&Foo.bar/1`, `fun foo:bar/1`, and `Foo.bar(x)`,
       are translated directly. Dynamic references and calls, such as
       `&mod.bar/1`, `mod.bar(x)`, and `apply(mod, fun, args)`, only reach the
       functions the program captures by name and those declared with
-      `Lynx.Case.dynamic/1`
+      `Lynx.Case.dynamic/1`. Dynamic references are also used to answer
+      `:erlang.module_loaded/1` and `:erlang.function_exported?/3`.
 
     * Laws cannot quantify over arbitrary functions, only over the functions
       the program defines. See "Anonymous functions" below.
@@ -351,7 +354,10 @@ defmodule Lynx do
       returns, use its `fixpoint_induct` principle with
       `Lynx.Except.admissible_returnsN` instead (see `Lynx.Case.termination_suffix/2`).
       The suffix alone does not prove totality, and does not change the
-      function's purity.
+      function's purity. Functions that are not pure, as those that use their
+      process or call function values, cannot be partial fixed points, and need
+      no suffix: when Lean cannot show that they terminate, their recursion is
+      bounded by the law's depth.
 
     * Inspect the generated Lean before writing the proof. BEAM compilation
       can inline helpers or replace arithmetic with bit operations. Prove

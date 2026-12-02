@@ -488,7 +488,7 @@ theorem reply_checks_callers :
         Result.tryWith (Erlang.gen_server.«reply/2» deep caller (.atom "hi")) pure
           fun exception => pure exception.reason
       let bad ← attempt (.atom "nobody")
-      let ignored ← attempt (pair (.atom "notapid") (.atom "tag"))
+      let ignored ← attempt (pair (.integer 1) (.atom "tag"))
       let _ ← attempt (pair (.pid []) (.atom "tag"))
       let received ← receiveAny
       pure (GenServer.list [bad, ignored, received]))) = true := by decide +kernel

@@ -214,6 +214,55 @@ theorem make_fun_resolves_by_name :
       (.integer (-1)) : Except Exception Term) = .error (.error (.atom "badarg")) := by
   refine ⟨?_, ?_, ?_⟩ <;> cbv
 
+/-- A table listing the exports of `test`: `f/1`, which the program calls, and
+`module_info/0`, which it does not, alongside a function `test` does not export. -/
+private def exporting : Term.FunTable := [
+  { module := "test", name := "-f/1-fun-0-", arity := 0, entry := .pure fun _ _ => .ok .nil },
+  { module := "test", name := "module_info", arity := 0, entry := .pure fun _ _ => Except.cutoff,
+    exported := true },
+  { module := "test", name := "f", arity := 1, entry := .pure fun _ _ => .ok .nil, exported := true }]
+
+private def exported (module name arity : Term) : Except Exception Term :=
+  Erlang.erlang.«function_exported/3» (Dispatcher.ofTable exporting 1) module name arity
+
+private def loaded (module : Term) : Except Exception Term :=
+  Erlang.erlang.«module_loaded/1» (Dispatcher.ofTable exporting 1) module
+
+/-- Modules whose exports the table lists are loaded, and export only those.
+Arities are reduced to 32 bits, as in OTP. Other modules are unknown, and
+arities must be small integers. -/
+theorem exports_by_table :
+    (exported (.atom "test") (.atom "f") (.integer 1),
+      exported (.atom "test") (.atom "module_info") (.integer 0),
+      exported (.atom "test") (.atom "-f/1-fun-0-") (.integer 0),
+      exported (.atom "test") (.atom "f") (.integer 300),
+      exported (.atom "test") (.atom "f") (.integer (-1)),
+      exported (.atom "test") (.atom "f") (.integer (2 ^ 32 + 1)),
+      exported (.atom "test") (.atom "f") (.integer (1 - 2 ^ 32)),
+      exported (.atom "other") (.atom "f") (.integer 1),
+      exported (.atom "test") (.atom "f") (.integer (2 ^ 59)),
+      exported (.atom "test") (.integer 1) (.integer 1)) =
+      (.ok Term.true, .ok Term.true, .ok Term.false, .ok Term.false, .ok Term.false,
+        .ok Term.true, .ok Term.true, .error .exhausted, .error (.error (.atom "badarg")), .error (.error (.atom "badarg"))) := by
+  cbv
+
+/-- Exports the program does not translate are function values, as
+`make_fun/3` always gives in OTP, but calling them does not return. -/
+theorem untranslated_exports_do_not_return :
+    (Erlang.erlang.«make_fun/3» (Dispatcher.ofTable exporting 1) (.atom "test")
+        (.atom "module_info") (.integer 0) : Except Exception Term) =
+      .ok (.function true "test" "module_info" 0 #[]) ∧
+    (Dispatcher.ofTable exporting 1).pure (.function true "test" "module_info" 0 #[]) #[] =
+      .error .exhausted ∧
+    (Erlang.erlang.«apply/3» (Dispatcher.ofTable exporting 1) (.atom "test")
+        (.atom "module_info") .nil : Except Exception Term) = .error .exhausted := by
+  refine ⟨?_, ?_, ?_⟩ <;> cbv
+
+theorem loaded_by_table :
+    (loaded (.atom "test"), loaded (.atom "other"), loaded (.integer 1)) =
+      (.ok Term.true, .error .exhausted, .error (.error (.atom "badarg"))) := by
+  cbv
+
 end LynxTest.Term.Dispatch
 
 run_cmd do

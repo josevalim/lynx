@@ -267,6 +267,21 @@ theorem alias_ends_with_demonitor :
       let _ ← «send/2» dispatcher child (.atom "stop")
       pure (.tuple #[first, second]))) = true := by decide +kernel
 
+/-- `send/3` delivers to an alias as `send/2` does, replying `ok`. -/
+theorem alias_receives_send_with_options :
+    Concurrent.check (only (.ok (.tuple #[.atom "ok", .atom "hello", .atom "timeout"])) ·.outcome) 32
+      (.start {} (do
+        let child ← «spawn/1» dispatcher waits
+        let alias ← «monitor/3» dispatcher (.atom "process") child
+          (.cons (.tuple #[.atom "alias", .atom "demonitor"]) .nil)
+        let sent ← «send/3» dispatcher alias (.atom "hello") (.cons (.atom "noconnect") .nil)
+        let first ← receiveAny
+        let _ ← «demonitor/1» dispatcher alias
+        let _ ← «send/3» dispatcher alias (.atom "again") .nil
+        let second ← poll
+        let _ ← «send/2» dispatcher child (.atom "stop")
+        pure (.tuple #[sent, first, second]))) = true := by decide +kernel
+
 /-- Linking to a process that does not exist raises `noproc`. -/
 theorem link_to_missing_process :
     Lynx.sequential («link/1» dispatcher (.pid [99])) = .error (.error (.atom "noproc")) := by

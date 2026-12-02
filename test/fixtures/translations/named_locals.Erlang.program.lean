@@ -17,12 +17,14 @@ def fun_table : Lynx.Term.FunTable :=
       (Lynx.Term.FunEntry.pure fun captures args =>
         match (captures).toList, (args).toList with
         | [], [] => Erlang.named_locals.«-self_reference/0-fun-0-/0»
-        | _, _ => Except.error (Lynx.Exception.error (Lynx.Term.atom "badarg"))),
+        | _, _ => Except.error (Lynx.Exception.error (Lynx.Term.atom "badarg")))
+      Bool.false,
     Lynx.Term.FunDef.mk "named_locals" "-named/2-fun-0-" 1
       (Lynx.Term.FunEntry.apply fun lynxDispatch => fun captures args =>
         match (captures).toList, (args).toList with
         | [vcap1], [varg1] => Erlang.named_locals.«-named/2-fun-0-/2» lynxDispatch vcap1 varg1
-        | _, _ => Except.error (Lynx.Exception.error (Lynx.Term.atom "badarg")))]
+        | _, _ => Except.error (Lynx.Exception.error (Lynx.Term.atom "badarg")))
+      Bool.false]
 
 private theorem fun_table.sorted : Lynx.Dispatcher.sorted fun_table = true := by decide +kernel
 

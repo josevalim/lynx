@@ -190,6 +190,83 @@ defmodule Lynx.CaseTest do
     end)
   end
 
+  test "bounds by the depth the recursion Lean cannot show terminates" do
+    defmodule DepthSuffix do
+      use ExUnit.Case, register: false
+      use Lynx.Case
+
+      # Recursion on an integer is not structural, and sending rules out
+      # partial fixpoints, so each call takes one level of the depth.
+      def countdown(count) when count > 0 do
+        send(self(), count)
+        countdown(count - 1)
+      end
+
+      def countdown(_count), do: :ok
+
+      # Mutually recursive functions are bounded together.
+      def ping(count) when count > 0 do
+        send(self(), count)
+        pong(count - 1)
+      end
+
+      def ping(_count), do: :ok
+
+      def pong(count), do: ping(count)
+
+      def received do
+        receive do
+          first ->
+            receive do
+              second -> [first, second]
+            end
+        end
+      end
+
+      def sent(count) do
+        :ok = countdown(count)
+        received()
+      end
+
+      laws "depth" do
+        law sends_in_order,
+          expects: sent(2) == [2, 1],
+          proof: ~LEAN"""
+          -- The three nested calls to countdown/1 take one level each, and the
+          -- two nested receives after them take two.
+          refine ⟨3, ?_⟩
+          exact Lynx.concurrent_of_check
+            (Lynx.apply «sends_in_order:ensures/0» [] 3)
+            Lynx.Outcome.isTrue 16
+            (by lynx_kernel)
+            fun _ => Lynx.Outcome.eq_of_isTrue
+          """
+
+        law pings,
+          expects: ping(1) == :ok,
+          proof: ~LEAN"""
+          -- ping/1, pong/1, and ping/1 again, one level each.
+          refine ⟨3, ?_⟩
+          exact Lynx.concurrent_of_check
+            (Lynx.apply «pings:ensures/0» [] 3)
+            Lynx.Outcome.isTrue 16
+            (by lynx_kernel)
+            fun _ => Lynx.Outcome.eq_of_isTrue
+          """
+      end
+    end
+
+    output =
+      capture_io(fn ->
+        send(self(), {:depth_results, ExUnit.run([DepthSuffix])})
+      end)
+
+    assert_receive {:depth_results, results}
+    assert results == %{failures: 0, skipped: 0, total: 1, excluded: 0}, output
+    assert output =~ "Lean cannot show that «countdown/1» terminates"
+    assert output =~ ~r/Lean cannot show that «p[io]ng\/1» and «p[io]ng\/1» terminate/
+  end
+
   test "recursive suffixes extend to their mutually recursive group" do
     defmodule RecursiveSuffix do
       use ExUnit.Case, register: false

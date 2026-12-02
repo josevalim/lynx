@@ -48,6 +48,34 @@ values the program creates, and does not return for others. -/
     | none => throw .exhausted
   | _, _, _ => throw (.error (.atom "badarg"))
 
+/-- Whether `Module` exports `Name/Arity`. Programs run as releases do, with
+every module loaded, and list the exports of the modules their calls by name
+reach, those of the targets a law declares with `dynamic`, when they ask. Lean
+cannot tell for other modules, so asking about them does not return. Arities
+must be small integers, those of 60 bits, which OTP reduces to 32 bits, so
+`2 ^ 32 + 1` asks about arity 1. -/
+@[expose] def «function_exported/3» {m : Type → Type u} [Monad m] [MonadExceptOf Exception m]
+    (dispatcher : Dispatcher) (module name arity : Term) : m Term :=
+  match module, name, arity with
+  | .atom module, .atom name, .integer arity =>
+    if arity < -2 ^ 59 || arity ≥ 2 ^ 59 then throw (.error (.atom "badarg")) else
+    match dispatcher.exports module name (arity % 2 ^ 32).toNat with
+    | some exported => pure (if exported then Term.true else Term.false)
+    | none => throw .exhausted
+  | _, _, _ => throw (.error (.atom "badarg"))
+
+/-- Whether `Module` is loaded: true for the modules whose exports the program
+lists, as `function_exported/3` describes. Lean cannot tell for other modules,
+so asking about them does not return. -/
+@[expose] def «module_loaded/1» {m : Type → Type u} [Monad m] [MonadExceptOf Exception m]
+    (dispatcher : Dispatcher) (module : Term) : m Term :=
+  match module with
+  | .atom module =>
+    match dispatcher.exports module "module_info" 0 with
+    | some _ => pure Term.true
+    | none => throw .exhausted
+  | _ => throw (.error (.atom "badarg"))
+
 /-- The `{Module, Name, Arity}` the compiler gave a function value, which the value
 carries. -/
 @[expose] def «fun_info_mfa/1» (function : Term) : Except Exception Term :=

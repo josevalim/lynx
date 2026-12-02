@@ -2043,6 +2043,72 @@ defmodule Lynx.CoreToLeanjTest do
            } = funs
   end
 
+  test "decides whether literal modules are loaded and export functions" do
+    literal = fn name, args ->
+      :cerl.c_call(:cerl.c_atom(:erlang), :cerl.c_atom(name), Enum.map(args, &:cerl.abstract/1))
+    end
+
+    for {name, args, answer} <- [
+          {:function_exported, [:lists, :reverse, 1], "true"},
+          {:function_exported, [:lists, :reverse, 300], "false"},
+          {:function_exported, [:lists, :reverse, Bitwise.bsl(1, 32) + 1], "true"},
+          {:function_exported, [:lynx_missing_module, :f, 0], "false"},
+          {:module_loaded, [:lists], "true"},
+          {:module_loaded, [:lynx_missing_module], "false"}
+        ] do
+      assert {:ok, %{{:entry, 1} => %{translation: %{"body" => translated}}}, []} =
+               translate(definitions([definition(:entry, literal.(name, args))]))
+
+      assert %{"kind" => "return", "values" => [%{"kind" => "atom", "value" => ^answer}]} =
+               translated
+    end
+  end
+
+  test "leaves literal calls the built-ins reject to the runtime" do
+    for {name, args} <- [
+          {:function_exported, [:lists, :reverse, Bitwise.bsl(1, 60)]},
+          {:function_exported, [:lists, 1, 1]},
+          {:module_loaded, [1]}
+        ] do
+      body =
+        :cerl.c_call(:cerl.c_atom(:erlang), :cerl.c_atom(name), Enum.map(args, &:cerl.abstract/1))
+
+      assert {:ok, %{{:entry, 1} => %{translation: %{"body" => translated}}}, [_]} =
+               translate(definitions([definition(:entry, body)]))
+
+      name = Atom.to_string(name)
+      assert %{"kind" => "remote_call", "module" => "Erlang.erlang", "name" => ^name} = translated
+    end
+  end
+
+  test "asks the program which functions computed modules export" do
+    body =
+      :cerl.c_call(:cerl.c_atom(:erlang), :cerl.c_atom(:function_exported), [
+        :cerl.c_var(0),
+        :cerl.c_atom(:f),
+        :cerl.c_int(1)
+      ])
+
+    assert {:ok, %{{:entry, 1} => %{translation: %{"body" => translated}}}, calls} =
+             translate(definitions([definition(:entry, body)]))
+
+    assert %{"kind" => "remote_call", "module" => "Erlang.erlang", "name" => "function_exported"} =
+             translated
+
+    assert [{:erlang, :function_exported, 3, _}] = calls
+  end
+
+  test "function tables list the exports they are given" do
+    assert [
+             %{"module" => "lists", "name" => "reverse", "arity" => 1, "exported" => true},
+             %{"module" => "lists", "name" => "reverse", "arity" => 2, "exported" => true}
+           ] =
+             :lynx_core_to_leanj.fun_table(%{}, %{}, [
+               {:lists, :reverse, 2},
+               {:lists, :reverse, 1}
+             ])
+  end
+
   defp core(attrs, defs), do: :cerl.c_module(:cerl.c_atom(:example), [], attrs, defs)
   defp attribute(name, value, anno), do: {:cerl.c_atom(name), :cerl.ann_abstract(anno, value)}
 
