@@ -182,8 +182,8 @@ defmodule Lynx.ServersTest do
 
   laws "counter" do
     # Tests: `bound: :infinity`, proven for any number of clients, each taking
-    # any number of steps, and any call depth, from any start `requires:`
-    # admits.
+    # any number of steps, and any call depth, from any start that
+    # `requires:` admits.
     server_law counter_counts(start),
       requires: is_integer(start) and start >= 0,
       config: %{servers: %{counter: {Counter, start}}, clients: %{bumpers: {Bumper, nil}}},

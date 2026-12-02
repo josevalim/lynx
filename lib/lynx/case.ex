@@ -306,12 +306,13 @@ defmodule Lynx.Case do
 
       With the literal `bound: :infinity`, the law is over any number of
       clients of each role, each taking any number of steps, and any call
-      depth, and states only its `:invariants`, which it requires, and which
+      depth, and states only its `:invariants`, which must be given, and which
       may not read or change processes: in every run, every state each server
-      holds satisfies its invariant, for the law's arguments that its
+      holds satisfies its invariant, for all arguments of the law that its
       `:requires` admits. The servers record their states instead of checking
       them, and the proof is an induction over runs rather than an
-      exploration of them. It states, after the `requires` hypothesis if any,
+      exploration of them. Given the law's arguments and its `requires`
+      hypothesis, if any, it states
 
           ∀ depth : Nat, ∀ moves instances : Lynx.Term,
             Lynx.Servers.invariably [invariant, ...]
