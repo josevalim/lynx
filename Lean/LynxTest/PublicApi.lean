@@ -572,7 +572,6 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Concurrent.ProcessState.exiting",
   "Lynx.Concurrent.ProcessState.finished",
   "Lynx.Concurrent.ProcessState.flushMonitor",
-  "Lynx.Concurrent.ProcessState.hasMonitorMessage",
   "Lynx.Concurrent.ProcessState.identical",
   "Lynx.Concurrent.ProcessState.links",
   "Lynx.Concurrent.ProcessState.mailbox",

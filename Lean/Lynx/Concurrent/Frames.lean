@@ -3490,7 +3490,10 @@ private theorem Task.ownView_agree {state other : State} {tasks : List (PID × T
       -- A confined demonitor does not tell whether the `DOWN` was handled.
       have quiet : (flush && !info) = true := by
         simp only [Bool.and_eq_true] at confined; simp only [Bool.and_eq_true]; exact confined.2.1.1
-      simp only [Task.ownView, State.request, quiet, Bool.true_or, ↓reduceIte, Answer.shape]
+      simp only [Bool.and_eq_true, Bool.not_eq_true'] at quiet
+      obtain ⟨rfl, rfl⟩ := quiet
+      simp only [Task.ownView, State.request, Bool.or_false, Bool.not_true, Bool.false_and, Bool.false_eq_true,
+        ↓reduceIte, Answer.shape]
     | startTimer destination message duration =>
       simp only [Task.ownFrames, State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found
       have same := counter found.1.symm (by decide)

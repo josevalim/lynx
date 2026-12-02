@@ -2098,7 +2098,6 @@ private def DemonitorCommutes (entry : Entry) (queue : List Entry → List Entry
     (links : List (PID × Option Nat) → List (PID × Option Nat)) (process : ProcessState) (reference : List Nat)
     (flush info : Bool) : Prop :=
   (queueChange queue mailbox links process).downQueued reference = process.downQueued reference ∧
-  (queueChange queue mailbox links process).hasMonitorMessage reference = process.hasMonitorMessage reference ∧
   (queueChange queue mailbox links process).demonitor reference flush info =
     queueChange queue mailbox links (process.demonitor reference flush info) ∧
   Queued entry (process.demonitor reference flush info)
@@ -2115,9 +2114,9 @@ private theorem removeMonitorMessage_append {reference : List Nat} {message : Te
     · simp only [found, Bool.false_eq_true, ↓reduceIte, false_or, removeMonitorMessage_append (messages := rest)]
       split <;> (try split) <;> simp
 
-private theorem removeMonitorEntry_cons {reference : List Nat} {entry : Entry} {rest : List Entry}
-    (other : isMonitorEntry reference entry = false) :
-    removeMonitorEntry reference (entry :: rest) = entry :: removeMonitorEntry reference rest := by
+private theorem removeMonitorEntry_cons {reference : List Nat} {aliases : List (List Nat)} {entry : Entry}
+    {rest : List Entry} (other : isMonitorEntry reference aliases entry = false) :
+    removeMonitorEntry reference aliases (entry :: rest) = entry :: removeMonitorEntry reference aliases rest := by
   simp [removeMonitorEntry, other]
 
 /-- Handling a message, a demonitor that does not take it reads and changes
@@ -2125,7 +2124,7 @@ the same. -/
 private theorem DemonitorCommutes.message {source : PID} {message : Term} {process : ProcessState}
     {rest : List Entry} (queue : process.queue = ⟨source, .message message⟩ :: rest)
     (reference : List Nat) (flush info : Bool)
-    (keeps : ¬(flush = true ∧ info = false ∧ Kernel.any process.monitoring (·.1 == reference) = false ∧
+    (keeps : ¬(flush = true ∧ Kernel.any process.monitoring (·.1 == reference) = false ∧
       Kernel.any process.mailbox (isMonitorMessage reference) = false ∧ isMonitorMessage reference message = true)) :
     DemonitorCommutes ⟨source, .message message⟩ List.tail (fun messages => Kernel.append messages [message]) id
       process reference flush info := by
@@ -2134,22 +2133,21 @@ private theorem DemonitorCommutes.message {source : PID} {message : Term} {proce
   simp only at queue keeps
   subst queue
   -- A flush that finds nothing handled does not take the message.
-  have other : (flush && !info && !Kernel.any monitoring (·.1 == reference)) = true →
+  have other : (flush && !Kernel.any monitoring (·.1 == reference)) = true →
       Kernel.any mailbox (isMonitorMessage reference) = false → isMonitorMessage reference message = false := by
     intro quiet held
     simp only [Bool.and_eq_true, Bool.not_eq_true'] at quiet
     cases matching : isMonitorMessage reference message
     · rfl
-    · exact absurd ⟨quiet.1.1, by simpa using quiet.1.2, quiet.2, held, matching⟩ keeps
-  have cons : (flush && !info && !Kernel.any monitoring (·.1 == reference)) = true →
+    · exact absurd ⟨quiet.1, quiet.2, held, matching⟩ keeps
+  have cons : ∀ aliases, (flush && !Kernel.any monitoring (·.1 == reference)) = true →
       Kernel.any mailbox (isMonitorMessage reference) = false →
-      removeMonitorEntry reference (⟨source, .message message⟩ :: rest) =
-        ⟨source, .message message⟩ :: removeMonitorEntry reference rest := fun quiet held =>
+      removeMonitorEntry reference aliases (⟨source, .message message⟩ :: rest) =
+        ⟨source, .message message⟩ :: removeMonitorEntry reference aliases rest := fun _ quiet held =>
     removeMonitorEntry_cons (by simp [isMonitorEntry, other quiet held])
-  refine ⟨?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_⟩
   · simp [ProcessState.downQueued, queueChange]
-  · simp [ProcessState.hasMonitorMessage, queueChange, isMonitorEntry, Bool.or_comm, Bool.or_left_comm]
-  · by_cases quiet : (flush && !info && !Kernel.any monitoring (·.1 == reference)) = true
+  · by_cases quiet : (flush && !Kernel.any monitoring (·.1 == reference)) = true
     · by_cases held : Kernel.any mailbox (isMonitorMessage reference) = true
       · have held' : Kernel.any (Kernel.append mailbox [message]) (isMonitorMessage reference) = true := by
           simp only [Kernel.any_eq, Kernel.append_eq, List.any_append] at held ⊢; simp [held]
@@ -2162,27 +2160,28 @@ private theorem DemonitorCommutes.message {source : PID} {message : Term} {proce
           simp only [Kernel.any_eq, Kernel.append_eq, List.any_append] at notHeld ⊢
           simp [notHeld, otherMessage]
         simp only [ProcessState.demonitor, ProcessState.flushMonitor, ProcessState.endMonitor, queueChange,
-          quiet, held', notHeld, ↓reduceIte, Bool.false_eq_true, cons quiet notHeld, List.tail_cons]
+          quiet, held', notHeld, ↓reduceIte, Bool.false_eq_true, cons _ quiet notHeld, List.tail_cons]
     · simp only [ProcessState.demonitor, ProcessState.endMonitor, queueChange, quiet, Bool.false_eq_true,
         ↓reduceIte]
   · refine ⟨?_, fun _ same => by cases same⟩
-    by_cases quiet : (flush && !info && !Kernel.any monitoring (·.1 == reference)) = true
+    by_cases quiet : (flush && !Kernel.any monitoring (·.1 == reference)) = true
     · by_cases held : Kernel.any mailbox (isMonitorMessage reference) = true
       · simp only [ProcessState.demonitor, ProcessState.flushMonitor, ProcessState.endMonitor, quiet, held,
           ↓reduceIte]
         exact ⟨_, rfl⟩
       · have notHeld : Kernel.any mailbox (isMonitorMessage reference) = false := by simpa using held
         simp only [ProcessState.demonitor, ProcessState.flushMonitor, ProcessState.endMonitor, quiet, notHeld,
-          ↓reduceIte, Bool.false_eq_true, cons quiet notHeld]
+          ↓reduceIte, Bool.false_eq_true, cons _ quiet notHeld]
         exact ⟨_, rfl⟩
     · simp only [ProcessState.demonitor, ProcessState.endMonitor, quiet, Bool.false_eq_true, ↓reduceIte]
       exact ⟨_, rfl⟩
 
-/-- Handling a signal that is neither a message nor a `DOWN`, which changes at
-most the links, a demonitor reads and changes the same. -/
+/-- Handling a signal that delivers no message and is not a `DOWN`, which
+changes at most the links, a demonitor reads and changes the same. -/
 private theorem DemonitorCommutes.quiet {entry : Entry} {links : List (PID × Option Nat) → List (PID × Option Nat)}
     {process : ProcessState} {rest : List Entry} (queue : process.queue = entry :: rest)
-    (notMessage : ∀ message, entry.signal ≠ .message message) (notDown : ∀ down reason, entry.signal ≠ .down down reason)
+    (other : ∀ reference aliases, isMonitorEntry reference aliases entry = false)
+    (notDown : ∀ down reason, entry.signal ≠ .down down reason)
     (unlinks : ∀ id, entry.signal = .unlinkAck id → id ≤ process.unlinks)
     (reference : List Nat) (flush info : Bool) :
     DemonitorCommutes entry List.tail _root_.id links process reference flush info := by
@@ -2191,21 +2190,16 @@ private theorem DemonitorCommutes.quiet {entry : Entry} {links : List (PID × Op
     cancels, unlinks₀, parked, eagerExits, exiting⟩ := process
   simp only at queue unlinks
   subst queue
-  have other : isMonitorEntry reference ⟨source, signal⟩ = false := by
-    cases signal with
-    | message message => exact absurd rfl (notMessage message)
-    | _ => rfl
   have notDown' : (match signal with | .down down _ => down == reference | _ => false) = false := by
     cases signal with
     | down down reason => exact absurd rfl (notDown down reason)
     | _ => rfl
-  have cons : removeMonitorEntry reference (⟨source, signal⟩ :: rest) =
-      ⟨source, signal⟩ :: removeMonitorEntry reference rest := removeMonitorEntry_cons other
-  refine ⟨?_, ?_, ?_, ?_⟩
+  have cons : ∀ aliases, removeMonitorEntry reference aliases (⟨source, signal⟩ :: rest) =
+      ⟨source, signal⟩ :: removeMonitorEntry reference aliases rest := fun aliases =>
+    removeMonitorEntry_cons (other reference aliases)
+  refine ⟨?_, ?_, ?_⟩
   · simp [ProcessState.downQueued, queueChange, notDown']
-  · simp only [ProcessState.hasMonitorMessage, queueChange, Kernel.any_eq, List.any_cons, other, Bool.false_or,
-      List.tail_cons, _root_.id]
-  · by_cases quiet : (flush && !info && !Kernel.any monitoring (·.1 == reference)) = true
+  · by_cases quiet : (flush && !Kernel.any monitoring (·.1 == reference)) = true
     · by_cases held : Kernel.any mailbox (isMonitorMessage reference) = true
       · simp only [ProcessState.demonitor, ProcessState.flushMonitor, ProcessState.endMonitor, queueChange,
           _root_.id, quiet, held, ↓reduceIte]
@@ -2214,7 +2208,7 @@ private theorem DemonitorCommutes.quiet {entry : Entry} {links : List (PID × Op
     · simp only [ProcessState.demonitor, ProcessState.endMonitor, queueChange, _root_.id, quiet, Bool.false_eq_true,
         ↓reduceIte]
   · refine ⟨?_, fun id same => ?_⟩
-    · by_cases quiet : (flush && !info && !Kernel.any monitoring (·.1 == reference)) = true
+    · by_cases quiet : (flush && !Kernel.any monitoring (·.1 == reference)) = true
       · by_cases held : Kernel.any mailbox (isMonitorMessage reference) = true
         · simp only [ProcessState.demonitor, ProcessState.flushMonitor, ProcessState.endMonitor, quiet, held,
             ↓reduceIte]
@@ -2268,13 +2262,13 @@ private theorem requestSelf
     · exact ⟨rfl, allocated⟩
     · exact ⟨rfl, (allocated.unpark unseen processId).queue_modify _ (fun _ => ⟨rfl, rfl⟩) (fun _ _ => rfl)⟩
   | demonitor reference flush info =>
-    obtain ⟨downs, messages, commutes, queuedAfter⟩ := demonitors reference flush info rfl
+    obtain ⟨downs, commutes, queuedAfter⟩ := demonitors reference flush info rfl
     have monitoring : (queueChange queue mailbox links process).monitoring = process.monitoring := rfl
     have related : (state.modify processId (·.demonitor reference flush info)).Changed processId
         (Same (Queued entry) (queueChange queue mailbox links)) (state'.modify processId (·.demonitor reference flush info)) := by
       rw [State.modify_found found, State.modify_found found'']
       exact changed.setRelated ⟨queuedAfter, commutes⟩
-    simp only [State.request, processOf, processOf', downs, messages, monitoring]
+    simp only [State.request, processOf, processOf', downs, monitoring]
     repeat' split
     all_goals exact ⟨rfl, related⟩
   | link target =>
@@ -6135,18 +6129,25 @@ private theorem lookup_unacked_self {source : PID} {id : Nat} :
       have := lookup_unacked_self (source := source) (id := id) nodup.2 (by simpa [Kernel.lookup_eq] using found)
       simpa [Kernel.lookup_eq, Kernel.filter_eq] using this
 
-/-- The step of a demonitor that does not tell whether its monitor's `DOWN` was handled. -/
-private theorem Task.own_demonitor_flush {state : State} {processId : PID} {task : Task α}
-    {reference : List Nat} {next : Term → Result task.β}
-    (computation : task.computation = .request (.demonitor reference true false) next) (running : task.wait = none) :
+/-- The step of a demonitor. -/
+private theorem Task.own_demonitor {state : State} {processId : PID} {task : Task α}
+    {reference : List Nat} {flush info : Bool} {next : Term → Result task.β}
+    (computation : task.computation = .request (.demonitor reference flush info) next) (running : task.wait = none) :
     task.own state processId =
-      [{ event := .request processId (.demonitor reference true false) (some (.atom "true"))
-         state := state.modify processId (·.demonitor reference true false)
-         tasks := [(processId, ⟨next (.atom "true"), task.finish, none⟩)] }] := by
+      let process := state.process processId
+      let exhausted := (info || !flush) && process.downQueued reference
+      let reply := Term.atom (if info && !Kernel.any process.monitoring (·.1 == reference) then "false" else "true")
+      [{ event := .request processId (.demonitor reference flush info) (if exhausted then none else some reply)
+         state := state.modify processId (·.demonitor reference flush info)
+         tasks := [(processId, ⟨if exhausted then .error (Exception.exhaustedBy
+            "a demonitor that tells whether its monitor's DOWN was handled, while it may be, is not modeled")
+            else next reply, task.finish, none⟩)] }] := by
   obtain ⟨computation₀, finish, wait⟩ := task
   simp only at computation running next ⊢
   subst computation running
-  simp [Task.own, State.request]
+  by_cases exhausted : ((info || !flush) && (state.process processId).downQueued reference) = true
+  · simp only [Task.own, State.request, exhausted, ↓reduceIte]
+  · simp only [Task.own, State.request, exhausted, ↓reduceIte, Bool.false_eq_true]
 
 /-- A forced handling of the oldest signal against the process's own step. -/
 private theorem Config.forced_handle_own {elapsed : PID → Nat → Nat} {config : Config α} {processId : PID}
@@ -6207,20 +6208,20 @@ private theorem Config.forced_handle_own {elapsed : PID → Nat → Nat} {config
       normalized found live live (normRecord_popped clean live (by simp [messageChange]) (fun _ => rfl) rfl (fun monitor mem => clean_monitors clean live monitor mem) live),
       changed]
     -- A flush that finds nothing handled takes the message, whether handled or queued.
-    by_cases absorbing : ∃ (reference : List Nat) (next' : Term → Result task.β),
-        task.computation = .request (.demonitor reference true false) next' ∧
+    by_cases absorbing : ∃ (reference : List Nat) (info : Bool) (next' : Term → Result task.β),
+        task.computation = .request (.demonitor reference true info) next' ∧
         Kernel.any process.monitoring (·.1 == reference) = false ∧
         Kernel.any process.mailbox (isMonitorMessage reference) = false ∧ isMonitorMessage reference message = true
-    · obtain ⟨reference, next', computation, inactive, empty, matching⟩ := absorbing
+    · obtain ⟨reference, info, next', computation, inactive, empty, matching⟩ := absorbing
       left
       obtain ⟨task₀, transition, lookup₀, head₀, rfl⟩ := Config.stepOf_own step'
       rw [lookup] at lookup₀; cases lookup₀
-      rw [Task.own_demonitor_flush computation running] at head₀
+      rw [Task.own_demonitor computation running] at head₀
       simp only [List.head?_cons, Option.some.injEq] at head₀
       subst head₀
       -- Handling the message first, the flush takes it from the mailbox, and otherwise from the queue.
       have same : (queueChange List.tail (fun messages => Kernel.append messages [message]) id process).demonitor
-          reference true false = process.demonitor reference true false := by
+          reference true info = process.demonitor reference true info := by
         obtain ⟨queue₀, mailbox, pdict, recorded, refCounter, children, links, monitors, monitoring, aliases,
           trapExit, cancels, unlinks, parked, eagerExits, exiting⟩ := process
         simp only at queue inactive empty
@@ -6232,21 +6233,29 @@ private theorem Config.forced_handle_own {elapsed : PID → Nat → Nat} {config
           Kernel.append_eq, State.Changes.removeMonitorMessage_append, removeMonitorEntry, isMonitorEntry, matching]
         simp only [Kernel.any_eq] at empty
         simp [empty, matching]
-      refine ⟨.request processId (.demonitor reference true false) (some (.atom "true")), ?_⟩
-      rw [Config.stepOf_own_of (state := state.set processId _) (finished := finished) lookup
-        (by rw [Task.own_demonitor_flush computation running]; rfl)]
+      have processOf : state.process processId = process := by simp [State.process, found]
       have recordChanged : (state.set processId
           (queueChange List.tail (fun messages => Kernel.append messages [message]) id process)).record processId =
           some (queueChange List.tail (fun messages => Kernel.append messages [message]) id process) := by
         rw [State.record_set]; simp
-      simp only [Bool.false_eq_true, ↓reduceIte, State.modify_found found, State.modify_found recordChanged,
+      have processOf' : (state.set processId
+          (queueChange List.tail (fun messages => Kernel.append messages [message]) id process)).process processId =
+          queueChange List.tail (fun messages => Kernel.append messages [message]) id process := by
+        simp only [State.process, recordChanged, Option.getD_some]
+      have downs : (queueChange List.tail (fun messages => Kernel.append messages [message]) id process).downQueued
+          reference = process.downQueued reference := by
+        simp [ProcessState.downQueued, queueChange, queue]
+      rw [Config.stepOf_own_of (state := state.set processId _) (finished := finished) lookup
+        (by rw [Task.own_demonitor computation running]; rfl)]
+      simp only [processOf, processOf', downs, State.modify_found found, State.modify_found recordChanged,
         State.set_set sorted, same]
+      exact ⟨_, rfl⟩
     refine Config.handle_own_square reachable lookup found queue (fun _ signal => by cases signal)
       (messageChange_queue message) ?_ ?_
       (fun _ => rfl) (fun _ _ => rfl) (fun _ => rfl) ?_ ?_ step'
       (fun reference flush info next' computation => State.Changes.DemonitorCommutes.message queue reference flush info
-        fun ⟨flushed, uninformed, inactive, empty, matching⟩ => by
-          subst flushed uninformed; exact absorbing ⟨reference, next', computation, inactive, empty, matching⟩) ?_
+        fun ⟨flushed, inactive, empty, matching⟩ => by
+          subst flushed; exact absorbing ⟨reference, info, next', computation, inactive, empty, matching⟩) ?_
     · intro rest' other link
       simp only [List.tail_cons, List.mem_cons]
       constructor
@@ -6291,7 +6300,7 @@ private theorem Config.forced_handle_own {elapsed : PID → Nat → Nat} {config
     have nodup : (process.links.map (·.1)).Nodup := distinct _ _ found
     refine Config.handle_own_square reachable lookup found queue (fun _ signal => by cases signal; exact bound)
       (ackLinks_queue source id) ?_ ?_ ?_ ?_ ?_ ?_ (fun _ selected _ => selected) step'
-      (fun reference flush info _ _ => State.Changes.DemonitorCommutes.quiet queue (fun _ same => by cases same)
+      (fun reference flush info _ _ => State.Changes.DemonitorCommutes.quiet queue (fun _ _ => rfl)
         (fun _ _ same => by cases same) (fun _ same => by cases same; exact bound) reference flush info) ?_
     · intro rest' other link
       simp only [List.tail_cons, List.mem_cons]
