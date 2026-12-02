@@ -260,6 +260,11 @@ private def level (j : Json) (key dispatchesKey : String) : DecodeM String := do
 /-- Pure computations and those that only call function values return `Except`. -/
 private def returnsExcept (level : String) : Bool := level == "pure" || level == "apply"
 
+/-- Why receives and definitions bounded by the depth do not return without it. -/
+private def depthReason : String :=
+  "the depth ran out, as each receive and each call of a function value takes one level; " ++
+    "prove the law at a larger depth"
+
 /-- The parameter through which definitions receive their dispatcher. -/
 private def dispatcherId : Ident := mkIdent `lynxDispatch
 
@@ -793,9 +798,11 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
     let ctor := mkIdent ``Lynx.Term.float
     pure (Unhygienic.run `($ctor ⟨$sign, $exponent, $fraction⟩))
   | "cutoff" => do
-    fields j ["kind", "span"]
+    fields j ["kind", "span", "function"]
     unless !pattern do throw "translation cutoff is only valid in computations"
-    embedPure ⟨(mkIdent ``Lynx.Except.cutoff).raw⟩
+    -- The function cut off, as reports name it.
+    let function := (str j "function").toOption.getD "a function"
+    embedPure (Unhygienic.run `($(mkIdent ``Lynx.Except.cutoff) $(Syntax.mkStrLit function)))
   | "atom" => do
     fields j ["kind", "value", "span"]
     let literal : TSyntax `term := ⟨Syntax.mkStrLit (← str j "value")⟩
@@ -1382,7 +1389,8 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
     modify fun s => { s with dispatcher := some outer }
     let dispatcherMk := mkIdent ``Lynx.Dispatcher.mk
     let error := mkIdent ``Lynx.Result.error
-    let exhausted := mkIdent ``Lynx.Exception.exhausted
+    let exhausted : TSyntax `term := Unhygienic.run
+      `($(mkIdent ``Lynx.Exception.exhaustedBy) $(Syntax.mkStrLit depthReason))
     pure (Unhygienic.run `(match $outer:term with
       | $dispatcherMk _ _ _ ($someId $dispatcherId:ident) _ => $computation
       | _ => $error $exhausted))
@@ -1673,8 +1681,11 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
         let name := Syntax.mkStrLit (← str json "name")
         let arity := Syntax.mkNumLit (toString (← (← field json "arity").getNat?))
         let pureCtor := mkIdent ``Lynx.Term.FunEntry.pure
-        let cutoff := mkIdent ``Lynx.Except.cutoff
-        pure (define module name arity (Unhygienic.run `($pureCtor fun _ _ => $cutoff)))
+        let exhaustedBy := mkIdent ``Lynx.Exception.exhaustedBy
+        let reason := Syntax.mkStrLit
+          s!"{← str json "module"}:{← str json "name"}/{arity.getNat}, which the program does not translate, was called"
+        pure (define module name arity
+          (Unhygienic.run `($pureCtor fun _ _ => Except.error ($exhaustedBy $reason))))
     let body := Unhygienic.run `([$entries,*])
     let tableType := mkIdent ``Lynx.Term.FunTable
     pure (Unhygienic.run `(def $name : $tableType := $body))
@@ -1874,7 +1885,8 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
       let dispatcherMk := mkIdent ``Lynx.Dispatcher.mk
       let someId := mkIdent ``Option.some
       let error := mkIdent (if returnsExcept level then ``Except.error else ``Lynx.Result.error)
-      let exhausted := mkIdent ``Lynx.Exception.exhausted
+      let exhausted : TSyntax `term := Unhygienic.run
+        `($(mkIdent ``Lynx.Exception.exhaustedBy) $(Syntax.mkStrLit depthReason))
       pure (Unhygienic.run `(match $dispatcherId:ident with
         | $dispatcherMk _ _ _ ($someId $dispatcherId:ident) _ => $body
         | _ => $error $exhausted))

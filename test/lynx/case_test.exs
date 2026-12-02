@@ -478,7 +478,9 @@ defmodule Lynx.CaseTest do
            ]
 
     assert File.read!(Path.join(path, "Elixir/Function.lean")) =~ "identity/1"
-    assert File.read!(Path.join(path, "Elixir/Lynx/CaseTest/LawFailure/_laws.lean")) =~ "sum_bar/2"
+
+    assert File.read!(Path.join(path, "Elixir/Lynx/CaseTest/LawFailure/_laws.lean")) =~
+             "sum_bar/2"
   end
 
   describe "law evaluation" do

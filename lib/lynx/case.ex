@@ -860,7 +860,7 @@ defmodule Lynx.Case do
 
   The function's body raises `Lynx.Exception.exhausted`, which cannot be caught
   and causes a proof failure.
-  
+
   A successful-return proof must establish that the cutoff is never reached.
   This supports proofs whose unreachable error paths depend on libraries outside
   the model but it makes no claim about executing those paths.

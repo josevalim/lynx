@@ -94,6 +94,54 @@ namespace Exception
 /-- Stack frames are not recorded by the runtime model. -/
 @[expose] def stacktrace (_ : Exception) : Term := .nil
 
+/-- Why computations stopped without returning, as compiled code records them
+for reports, by the thread that evaluates them, as searches running at the same
+time each run on their own. Proofs never read them. -/
+private initialize exhaustionReasons : IO.Ref (List (UInt64 × Array String)) ← IO.mkRef []
+
+/-- The reasons a thread recorded. -/
+private def threadReasons (thread : UInt64) (threads : List (UInt64 × Array String)) :
+    Array String :=
+  (threads.find? (·.1 == thread)).map (·.2) |>.getD #[]
+
+/-- Record a reason for a thread, once. -/
+private def recordReason (thread : UInt64) (reason : String)
+    (threads : List (UInt64 × Array String)) : List (UInt64 × Array String) :=
+  let reasons := threadReasons thread threads
+  if reasons.contains reason then threads
+  else (thread, reasons.push reason) :: threads.filter (·.1 != thread)
+
+-- The value comes from the IO action, so compiled code keeps its effect, and it
+-- is never extracted or inlined, so every evaluation records again.
+@[never_extract, noinline]
+private unsafe def exhaustedByImpl (reason : String) : Exception :=
+  unsafeBaseIO do
+    let thread ← IO.getTID
+    exhaustionReasons.modify (recordReason thread reason)
+    pure .exhausted
+
+/-- `exhausted`, for the given reason, which compiled code records for reports,
+such as the counterexamples `lynx_counterexample` finds. Proofs see `exhausted`. -/
+@[expose, never_extract, implemented_by exhaustedByImpl]
+def exhaustedBy (_reason : String) : Exception := .exhausted
+
+@[simp] theorem exhaustedBy_eq (reason : String) : exhaustedBy reason = .exhausted := rfl
+
+/-- Forget the reasons this thread recorded, and return `value`, which compiled
+code evaluates with to order the evaluation after forgetting. -/
+@[noinline] def forgetReasons {α : Type} (value : α) : BaseIO α := do
+  let thread ← IO.getTID
+  exhaustionReasons.modify fun threads => threads.filter (·.1 != thread)
+  pure value
+
+/-- The reasons this thread recorded once `value` is evaluated, which compiled
+code passes to order the read after the evaluation that records them. Reading
+its address, which is never 0, keeps compiled code from dropping the evaluation. -/
+@[noinline] unsafe def reasonsAfter {α : Type u} (value : α) : BaseIO (Array String) := do
+  let thread ← IO.getTID
+  if ptrAddrUnsafe value == 0 then pure #[] else
+    return threadReasons thread (← exhaustionReasons.get)
+
 end Exception
 
 /-- Scheduler decisions, consumed after each step of a process other than an

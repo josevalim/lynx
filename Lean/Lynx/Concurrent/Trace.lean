@@ -206,16 +206,42 @@ private def showFinal (config : Config Term) : String :=
       s!"{ending}, with these states published last, which the law's checks read: {published}"
   | _, outcome => showOutcome outcome
 
-/-- Describe the first run that `check` rejects, if any, with one line
-per observable step. -/
-def report (accept : Config Term → Bool) (depth : Nat) (config : Config Term) : Option String :=
-  (counterexample accept depth config).map fun (events, failure) =>
+/-- Whether a failing run ends because something did not return: its outcome,
+or a process that exited from it. -/
+private def stopped (events : List Event) : Failure Term → Bool
+  | .rejected last =>
+    (match last.outcome with | .error .exhausted => true | _ => false) ||
+      events.any fun | .exit _ (.atom "exhausted") => true | _ => false
+  | .unfinished => false
+
+/-- Describe a failing run, with one line per observable step, and, when it did
+not return, why the runs the search explored did not, if it knows. -/
+private def describe (depth : Nat) (found : Option (List Event × Failure Term))
+    (reasons : Array String) : Option String :=
+  found.map fun (events, failure) =>
     let header := match failure with
       | .rejected last => s!"Found a schedule where the program {showFinal last}:"
       | .unfinished => s!"Found a schedule that takes more than {depth} steps; increase the depth:"
     let steps := events.filterMap showEvent
     let numbered := (List.range steps.length).zip steps |>.map fun (index, step) =>
       s!"  {index + 1}. {step}"
-    "\n".intercalate (header :: numbered)
+    let because := if reasons.isEmpty || !stopped events failure then [] else
+      "Runs explored did not return because:" :: reasons.toList.map (s!"  - {·}")
+    "\n".intercalate (header :: numbered ++ because)
+
+/-- Describe the first run that `check` rejects, if any, with one line
+per observable step. -/
+def report (accept : Config Term → Bool) (depth : Nat) (config : Config Term) : Option String :=
+  describe depth (counterexample accept depth config) #[]
+
+/-- `report`, also saying why the runs the search explored did not return, as
+compiled code records with `Exception.exhaustedBy`. -/
+unsafe def reportWithReasons (accept : Config Term → Bool) (depth : Nat) (config : Config Term) :
+    Option String :=
+  unsafeBaseIO do
+    let depth ← Exception.forgetReasons depth
+    let found := counterexample accept depth config
+    let reasons ← Exception.reasonsAfter found
+    pure (describe depth found reasons)
 
 end Lynx.Concurrent

@@ -34,8 +34,10 @@ and distribution are not modeled, so calls to names do not return. -/
         | .exit reason => .error (.exit (.tuple #[reason, .tuple #[.atom "Elixir.GenServer",
             .atom "call", GenServer.list [server, request, timeout]]]))
         | exception => .error exception
-  | .atom _ | .tuple ⟨[.atom "global", _]⟩ | .tuple ⟨[.atom "via", _, _]⟩ => .error .exhausted
-  | .tuple ⟨[.atom _, .atom _]⟩ => .error .exhausted
+  | .atom _ | .tuple ⟨[.atom "global", _]⟩ | .tuple ⟨[.atom "via", _, _]⟩ =>
+      .error (Exception.exhaustedBy "processes registered by name are not modeled")
+  | .tuple ⟨[.atom _, .atom _]⟩ =>
+      .error (Exception.exhaustedBy "processes registered by name are not modeled")
   | _ => .error (.error (.atom "function_clause"))
 
 /-- Call a server with the default timeout of 5 seconds, as
@@ -78,10 +80,14 @@ clock. They do not return, nor do registered names and distribution. -/
         | .exit exited => .error (wrap exited)
         | exception => .error exception
     | .integer duration =>
-      if duration ≥ 0 then .error .exhausted else invalid
+      if duration ≥ 0 then .error
+        (Exception.exhaustedBy
+          "stop timeouts other than infinity are not modeled") else invalid
     | _ => invalid
-  | .atom _ | .tuple ⟨[.atom "global", _]⟩ | .tuple ⟨[.atom "via", _, _]⟩ => .error .exhausted
-  | .tuple ⟨[.atom _, .atom _]⟩ => .error .exhausted
+  | .atom _ | .tuple ⟨[.atom "global", _]⟩ | .tuple ⟨[.atom "via", _, _]⟩ =>
+      .error (Exception.exhaustedBy "processes registered by name are not modeled")
+  | .tuple ⟨[.atom _, .atom _]⟩ =>
+      .error (Exception.exhaustedBy "processes registered by name are not modeled")
   | _ => .error (.error (.atom "function_clause"))
 
 /-- Stop a server with an infinite timeout, as `GenServer.stop/2` does. -/

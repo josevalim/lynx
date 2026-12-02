@@ -118,8 +118,10 @@ are not modeled and do not return. -/
   match time, absolute with
   | .atom "infinity", _ => some (.ok .infinity)
   | .integer 0, false => some (.ok (.message message))
-  | .integer duration, false => if duration > 0 then some (.error .exhausted) else none
-  | .integer _, true => some (.error .exhausted)
+  | .integer duration, false => if duration > 0 then some (.error (Exception.exhaustedBy
+      "gen_server timeouts other than 0 and infinity are not modeled")) else none
+  | .integer _, true => some (.error (Exception.exhaustedBy
+      "gen_server timeouts other than 0 and infinity are not modeled"))
   | _, _ => none
 
 /-- Whether the options of a timeout action ask for an absolute time, as
@@ -268,7 +270,9 @@ return. -/
     -- `sys:handle_system_msg/8` replies, then `gen_server:system_terminate/4`.
     let _ ← respond dispatcher caller (.atom "ok")
     terminate dispatcher server server.state (.exit reason) true
-  | .tuple ⟨[.atom "system", _, _]⟩ => .error .exhausted
+  | .tuple ⟨[.atom "system", _, _]⟩ => .error
+    (Exception.exhaustedBy
+      "system messages are not modeled")
   | .tuple ⟨[.atom "EXIT", .pid source, reason]⟩ =>
     if Concurrent.Kernel.pidEq source server.parent then
       terminate dispatcher server server.state (.exit reason) true
@@ -302,7 +306,9 @@ define it, and its return is handled as `handle_info/2`'s is. -/
       run dispatcher server
         (callback server.callbacks.«handle_continue/2» (· continuation server.state))
         (replied dispatcher server (serve inner))
-  | _ => .error .exhausted
+  | _ => .error
+    (Exception.exhaustedBy
+      "the depth ran out, as each receive and each call of a function value takes one level; prove the law at a larger depth")
 
 /-- Send `{Kind, Tag, Return}` to the starter, as `proc_lib:init_ack/2` and
 `proc_lib:init_fail/3` do. -/
@@ -495,11 +501,17 @@ call ends. Registered names and distribution are not modeled, so names do not
 return; `{Name, node()}` names `Name` on this node. -/
 @[expose] def doForProc : Term → Except Exception PID
   | .pid pid => .ok pid
-  | .atom _ => .error .exhausted
-  | .tuple ⟨[.atom "global", _]⟩ => .error .exhausted
-  | .tuple ⟨[.atom "via", _, _]⟩ => .error .exhausted
+  | .atom _ => .error (Exception.exhaustedBy "processes registered by name are not modeled")
+  | .tuple ⟨[.atom "global", _]⟩ => .error
+    (Exception.exhaustedBy
+      "processes registered by name are not modeled")
+  | .tuple ⟨[.atom "via", _, _]⟩ => .error
+    (Exception.exhaustedBy
+      "processes registered by name are not modeled")
   | .tuple ⟨[name, .atom "nonode@nohost"]⟩ => doForProc name
-  | .tuple ⟨[_, .atom _]⟩ => .error .exhausted
+  | .tuple ⟨[_, .atom _]⟩ => .error
+    (Exception.exhaustedBy
+      "processes registered by name are not modeled")
   | _ => .error (.error (.atom "function_clause"))
 
 /-- Call a process and wait for its reply, returning `{ok, Reply}`, as
@@ -521,8 +533,12 @@ return. -/
 are not modeled, so casts to names do not return. -/
 @[expose] def cast (dispatcher : Dispatcher) (server request : Term) : Result :=
   match server with
-  | .tuple ⟨[.atom "global", _]⟩ | .tuple ⟨[.atom "via", _, _]⟩ => .error .exhausted
-  | .tuple ⟨[.atom _, .atom _]⟩ | .atom _ => .error .exhausted
+  | .tuple ⟨[.atom "global", _]⟩ | .tuple ⟨[.atom "via", _, _]⟩ => .error
+    (Exception.exhaustedBy
+      "processes registered by name are not modeled")
+  | .tuple ⟨[.atom _, .atom _]⟩ | .atom _ => .error
+    (Exception.exhaustedBy
+      "processes registered by name are not modeled")
   | .pid pid => do
     let _ ← «send/2» dispatcher (.pid pid) (.tuple #[.atom "$gen_cast", request])
     pure (.atom "ok")

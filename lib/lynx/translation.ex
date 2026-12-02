@@ -742,7 +742,11 @@ defmodule Lynx.Translation do
         "name" => Atom.to_string(function),
         "params" =>
           for(index <- 0..(arity - 1)//1, do: %{"kind" => "var", "name" => index, "span" => []}),
-        "body" => %{"kind" => "cutoff", "span" => []},
+        "body" => %{
+          "kind" => "cutoff",
+          "function" => Exception.format_mfa(module, function, arity),
+          "span" => []
+        },
         "span" => []
       }
 

@@ -35,53 +35,53 @@ open Lynx
 @[expose] def «is_element/2» (element set : Term) : Except Exception Term :=
   match set with
   | .map entries => .ok (if (Term.mapLookup entries element).isSome then Term.true else Term.false)
-  | _ => .error .exhausted
+  | _ => .error (Exception.exhaustedBy "version 1 sets are not modeled")
 
 /-- Version 2 sets add an element as a map puts a key, whatever the map holds. -/
 @[expose] def «add_element/2» (element set : Term) : Except Exception Term :=
   match set with
   | .map entries => .ok (.map ((element, .nil) :: entries))
-  | _ => .error .exhausted
+  | _ => .error (Exception.exhaustedBy "version 1 sets are not modeled")
 
 /-- Version 2 sets delete an element as `maps:remove/2` removes a key. -/
 @[expose] def «del_element/2» (element set : Term) : Except Exception Term :=
   match set with
   | .map entries =>
     .ok (.map (entries.filter fun entry => !Term.equalExact (Term.fuel element entry.1) element entry.1))
-  | _ => .error .exhausted
+  | _ => .error (Exception.exhaustedBy "version 1 sets are not modeled")
 
 /-- The number of distinct keys, as `map_size/1` counts them. -/
 @[expose] def «size/1» (set : Term) : Except Exception Term :=
   match set with
   | .map entries => .ok (.integer
       ((entries.map Prod.fst).eraseDupsBy (fun a b => Term.equalExact (Term.fuel a b) a b)).length)
-  | _ => .error .exhausted
+  | _ => .error (Exception.exhaustedBy "version 1 sets are not modeled")
 
 @[expose] def «union/2» (left right : Term) : Except Exception Term :=
   match elements? left, elements? right with
   | some l, some r => .ok (.map (r ++ l))
-  | _, _ => .error .exhausted
+  | _, _ => .error (Exception.exhaustedBy "version 1 sets are not modeled")
 
 @[expose] def «intersection/2» (left right : Term) : Except Exception Term :=
   match elements? left, elements? right with
   | some l, some r =>
     .ok (.map (((Term.mapEntries l).filter fun entry => (Term.mapLookup r entry.1).isSome).map
       fun entry => (entry.1, .nil)))
-  | _, _ => .error .exhausted
+  | _, _ => .error (Exception.exhaustedBy "version 1 sets are not modeled")
 
 @[expose] def «subtract/2» (left right : Term) : Except Exception Term :=
   match elements? left, elements? right with
   | some l, some r =>
     .ok (.map (((Term.mapEntries l).filter fun entry => !(Term.mapLookup r entry.1).isSome).map
       fun entry => (entry.1, .nil)))
-  | _, _ => .error .exhausted
+  | _, _ => .error (Exception.exhaustedBy "version 1 sets are not modeled")
 
 @[expose] def «is_subset/2» (left right : Term) : Except Exception Term :=
   match left, right with
   | .map l, .map r =>
     .ok (if (Term.mapEntries l).all (fun entry => (Term.mapLookup r entry.1).isSome) then Term.true
       else Term.false)
-  | _, _ => .error .exhausted
+  | _, _ => .error (Exception.exhaustedBy "version 1 sets are not modeled")
 
 private theorem lookup_filter (es : List (Term × Term))
     (distinct : es.Pairwise (fun a b => Term.compareExact (Term.fuel a.1 b.1) a.1 b.1 ≠ .eq))

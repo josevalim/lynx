@@ -156,7 +156,7 @@ theorem walk_returns : «walk/1» .nil = .ok .nil := by
   rw [«walk/1»]; rfl
 
 -- A cutoff does not return, and no handler catches it.
-private def «cutoff/1» (_0 : Term) : Except Exception Term := Except.cutoff
+private def «cutoff/1» (_0 : Term) : Except Exception Term := Except.cutoff "cutoff/1"
 
 private def «succeeds/1» (_0 : Term) : Except Exception Term :=
   Except.tryWith («cutoff/1» _0) (fun value => .ok value) (fun _ => pure (Term.atom "caught"))
