@@ -320,7 +320,14 @@ defmodule Lynx.Case do
       and `table` the program's function table, if any.
       `Lynx.Servers.invariably_root` proves it from callbacks that keep
       stronger invariants, which imply the law's (`Lynx.Servers.GenServer.Keeps`),
-      and an `init/1` that establishes them.
+      and an `init/1` that establishes them, whatever the clients do. An
+      invariant that holds only because of what the clients send, such as a
+      lock's holder being a caller, is proven with
+      `Lynx.Servers.invariably_of_allowed`, from what every process may
+      record and receive (`Lynx.Concurrent.Allowed`): the servers' callbacks
+      may then assume the messages they handle are allowed, and the servers'
+      and clients' code must send only allowed messages
+      (`Lynx.Servers.GenServer.Keeps`, `Lynx.Servers.ClientsPublish`).
 
     * `:requires`, `:expects`, `:reaches`, `:proof`, and `:trust` — as in
       `law/2`. `:expects` and `:reaches` are evaluated at the end of a run,

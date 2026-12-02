@@ -45,10 +45,13 @@ private def counterServer : Server := ⟨.atom "counter", .atom "counter", count
 
 private theorem counter_keeps (invariants : List (Term → Prop)) (index : Nat)
     (found : invariants[index]? = some Counted) :
-    GenServer.Keeps (serversOk invariants) [index + 1] counter Counted where
+    GenServer.Keeps (.ofRecords (serversOk invariants)) [index + 1] counter Counted where
   allowed _ holds := serversOk_self found holds
+  timeouts := trivial
+  replies _ _ _ := trivial
+  acks _ _ _ := ⟨trivial, trivial⟩
   checks _ found := by cases found
-  call handleCall found request caller state holds := by
+  call handleCall found request caller state holds received := by
     simp only [counter, Option.some.injEq] at found
     subst found
     obtain ⟨count, nonnegative, rfl⟩ := holds
@@ -71,14 +74,15 @@ theorem counter_records_counts (dispatcher : Dispatcher) (client : Client.Callba
     (run : Run (.start {} (root dispatcher [counterServer] [⟨.atom "callers", client, .nil⟩] moves instances true)
       elapsed) events (.running state tasks finished exhausted)) :
     ∀ recorded, (state.process [1]).recorded = some recorded → Counted recorded := by
-  have good := root_records dispatcher _ _ moves instances none [Counted] rfl
+  have good := invariably_root dispatcher _ _ moves instances none [Counted] [Counted] rfl
+    (fun _ invariant found => ⟨invariant, found, fun _ holds => holds⟩)
     (fun index server invariant found found' => by
       cases index with
       | succ => simp at found
       | zero =>
         simp only [List.getElem?_cons_zero, Option.some.injEq] at found found'
         subst found found'
-        exact ⟨counter_keeps _ 0 rfl, .ok ⟨0, by omega, rfl⟩⟩) run
+        exact ⟨counter_keeps _ 0 rfl, .ok ⟨0, by omega, rfl⟩⟩) _ _ _ _ _ _ run
   intro recorded found
   exact good.recorded found 0 Counted rfl rfl
 
@@ -95,10 +99,13 @@ private def sinkServer : Server := ⟨.atom "sink", .atom "sink", sink, .nil⟩
 
 private theorem sink_keeps (invariants : List (Term → Prop)) (index : Nat)
     (found : invariants[index]? = some Integers) :
-    GenServer.Keeps (serversOk invariants) [index + 1] sink Integers where
+    GenServer.Keeps (.ofRecords (serversOk invariants)) [index + 1] sink Integers where
   allowed _ holds := serversOk_self found holds
+  timeouts := trivial
+  replies _ _ _ := trivial
+  acks _ _ _ := ⟨trivial, trivial⟩
   checks _ found := by cases found
-  call handleCall found request caller state holds := by
+  call handleCall found request caller state holds received := by
     simp only [sink, Option.some.injEq] at found
     subst found
     refine .ok ?_
@@ -133,7 +140,8 @@ theorem relays_keep_both (dispatcher : Dispatcher) (moves instances : Nat)
       moves instances true) elapsed) events (.running state tasks finished exhausted)) :
     (∀ recorded, (state.process [1]).recorded = some recorded → Counted recorded) ∧
     ∀ recorded, (state.process [2]).recorded = some recorded → Integers recorded := by
-  have good := root_records dispatcher _ _ moves instances none [Counted, Integers] rfl
+  have good := invariably_root dispatcher _ _ moves instances none [Counted, Integers] [Counted, Integers] rfl
+    (fun _ invariant found => ⟨invariant, found, fun _ holds => holds⟩)
     (fun index server invariant found found' => by
       match index with
       | 0 =>
@@ -144,7 +152,7 @@ theorem relays_keep_both (dispatcher : Dispatcher) (moves instances : Nat)
         simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at found found'
         subst found found'
         exact ⟨sink_keeps _ 1 rfl, .ok trivial⟩
-      | _ + 2 => simp at found) run
+      | _ + 2 => simp at found) _ _ _ _ _ _ run
   exact ⟨fun recorded found => good.recorded found 0 Counted rfl rfl,
     fun recorded found => good.recorded found 1 Integers rfl rfl⟩
 
@@ -156,10 +164,10 @@ private def checkedCounter : GenServer.Callbacks :=
 
 private theorem checkedCounter_keeps (invariants : List (Term → Prop)) (index : Nat)
     (found : invariants[index]? = some Counted) :
-    GenServer.Keeps (serversOk invariants) [index + 1] checkedCounter Counted :=
+    GenServer.Keeps (.ofRecords (serversOk invariants)) [index + 1] checkedCounter Counted :=
   match counter_keeps invariants index found with
-  | ⟨allowed, _, call, cast, info, continued, terminate⟩ =>
-    ⟨allowed, fun check found state => by
+  | ⟨allowed, timeouts, replies, acks, _, call, cast, info, continued, terminate⟩ =>
+    ⟨allowed, timeouts, replies, acks, fun check found state => by
       simp only [checkedCounter, Option.some.injEq] at found
       subst found
       exact .ok, call, cast, info, continued, terminate⟩
@@ -175,7 +183,8 @@ theorem checked_relays_keep_both (dispatcher : Dispatcher) (moves instances : Na
       events (.running state tasks finished exhausted)) :
     (∀ published, ([1], published) ∈ state.published → Counted published) ∧
     ∀ published, ([2], published) ∈ state.published → Integers published := by
-  have good := root_records dispatcher _ _ moves instances _ [Counted, Integers] rfl
+  have good := invariably_root dispatcher _ _ moves instances _ [Counted, Integers] [Counted, Integers] rfl
+    (fun _ invariant found => ⟨invariant, found, fun _ holds => holds⟩)
     (fun index server invariant found found' => by
       match index with
       | 0 =>
@@ -186,9 +195,163 @@ theorem checked_relays_keep_both (dispatcher : Dispatcher) (moves instances : Na
         simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at found found'
         subst found found'
         exact ⟨sink_keeps _ 1 rfl, .ok trivial⟩
-      | _ + 2 => simp at found) run
+      | _ + 2 => simp at found) _ _ _ _ _ _ run
   exact ⟨fun published mem => good.1 _ _ mem 0 Counted rfl rfl,
     fun published mem => good.1 _ _ mem 1 Integers rfl rfl⟩
+
+
+/-! ### A lock, whose invariant needs what clients send -/
+
+/-- A caller as `gen_server` names it, `{Pid, Tag}`. -/
+private def IsFrom (caller : Term) : Prop := ∃ pid tag, caller = .tuple #[.pid pid, tag]
+
+/-- A list of callers. -/
+private def Froms : Term → Prop
+  | .nil => True
+  | .cons caller rest => IsFrom caller ∧ Froms rest
+  | _ => False
+
+/-- Append a caller to a list. -/
+private def snoc (caller : Term) : Term → Term
+  | .cons head rest => .cons head (snoc caller rest)
+  | _ => .cons caller .nil
+
+private theorem Froms.snoc {caller : Term} (from' : IsFrom caller) : ∀ {waiting : Term}, Froms waiting →
+    Froms (snoc caller waiting)
+  | .nil, _ => ⟨from', trivial⟩
+  | .cons _ rest, ⟨head, tail⟩ => ⟨head, Froms.snoc from' (waiting := rest) tail⟩
+
+/-- A lock, `{Holder, Waiting}`, granted to one caller at a time, in the order they ask for it. -/
+private def lock : GenServer.Callbacks :=
+  { «init/1» := some fun _ => pure (ok (.tuple #[.atom "nil", .nil]))
+    «handle_call/3» := some fun request caller state => match request, state with
+      | .atom "lock", .tuple ⟨[.atom "nil", waiting]⟩ =>
+        pure (.tuple #[.atom "reply", .atom "ok", .tuple #[caller, waiting]])
+      | .atom "lock", .tuple ⟨[holder, waiting]⟩ =>
+        pure (.tuple #[.atom "noreply", .tuple #[holder, snoc caller waiting]])
+      | .atom "unlock", .tuple ⟨[_, .cons next rest]⟩ => do
+        let _ ← GenServer.respond deep next (.atom "ok")
+        pure (.tuple #[.atom "reply", .atom "ok", .tuple #[next, rest]])
+      | .atom "unlock", .tuple ⟨[_, _]⟩ =>
+        pure (.tuple #[.atom "reply", .atom "ok", .tuple #[.atom "nil", .nil]])
+      | _, _ => pure (.tuple #[.atom "noreply", state]) }
+
+/-- The lock's state: nobody waits unless someone holds it, and the holder and
+those waiting are callers. -/
+private def Locked (state : Term) : Prop :=
+  ∃ holder waiting, state = .tuple #[holder, waiting] ∧ (holder = .atom "nil" → waiting = .nil) ∧
+    (holder = .atom "nil" ∨ IsFrom holder) ∧ Froms waiting
+
+/-- A call, as only `gen_server` makes them, names its caller. -/
+private def Called (message : Term) : Prop :=
+  ∀ caller request, message = .tuple #[.atom "$gen_call", caller, request] → IsFrom caller
+
+/-- What a law over the lock allows: the lock records only `Locked` states,
+and receives only calls that name their callers. -/
+private def lockAllowed : Allowed where
+  records := serversOk [Locked]
+  receives target message := target = [1] → Called message
+  exits _ _ _ _ _ _ same := by simp at same
+  downs _ _ _ _ _ _ _ same := by simp at same
+
+private theorem lock_keeps : GenServer.Keeps lockAllowed [0 + 1] lock Locked where
+  allowed _ holds := serversOk_self (index := 0) rfl holds
+  timeouts _ _ _ same := by simp at same
+  replies _ _ _ _ _ _ same := by simp at same
+  acks _ _ _ := ⟨fun _ _ _ same => by simp at same, fun _ _ _ same => by simp at same⟩
+  checks _ found := by cases found
+  call handleCall found request caller state holds received := by
+    simp only [lock, Option.some.injEq] at found
+    subst found
+    have from' : IsFrom caller := received rfl caller request rfl
+    obtain ⟨holder, waiting, rfl, empty, held, froms⟩ := holds
+    have notNil : ∀ {caller}, IsFrom caller → caller ≠ .atom "nil" := by
+      rintro _ ⟨_, _, rfl⟩ same; cases same
+    dsimp only
+    split
+    · rename_i same
+      simp only [Term.tuple.injEq, Array.mk.injEq, List.cons.injEq, and_true] at same
+      obtain ⟨rfl, rfl⟩ := same
+      exact .ok ⟨trivial, caller, _, rfl, fun same => absurd same (notNil from'), .inr from', froms⟩
+    · rename_i holder' waiting' unlocked same
+      simp only [Term.tuple.injEq, Array.mk.injEq, List.cons.injEq, and_true] at same
+      obtain ⟨rfl, rfl⟩ := same
+      exact .ok ⟨⟨holder, _, rfl, fun same => absurd same unlocked, held, froms.snoc from'⟩, trivial⟩
+    · rename_i next rest same
+      simp only [Term.tuple.injEq, Array.mk.injEq, List.cons.injEq, and_true] at same
+      obtain ⟨rfl, rfl⟩ := same
+      obtain ⟨first, others⟩ := froms
+      refine (GenServer.respond_yields (ok := lockAllowed) _ _ _
+        fun _ _ _ _ _ same => by simp at same).bind fun _ _ => ?_
+      exact .ok ⟨trivial, next, rest, rfl, fun same => absurd same (notNil first), .inr first, others⟩
+    · exact .ok ⟨trivial, .atom "nil", .nil, rfl, fun _ => rfl, .inl rfl, trivial⟩
+    · exact .ok ⟨⟨holder, waiting, rfl, empty, held, froms⟩, trivial⟩
+  cast _ found := by cases found
+  info _ found := by cases found
+  continued _ found := by cases found
+  terminate _ found := by cases found
+
+
+private def lockServer : Server := ⟨.atom "lock", .atom "lock", lock, .nil⟩
+
+/-- Lockers, which take and release the lock on each move. -/
+private def locker : Client.Callbacks :=
+  { «init/2» := some fun servers _ => pure servers
+    «step/1» := some fun servers => do
+      match servers with
+      | .map [(_, server)] =>
+        let _ ← Erlang.gen_server.«call/3» deep server (.atom "lock") (.atom "infinity")
+        let _ ← Erlang.gen_server.«call/3» deep server (.atom "unlock") (.atom "infinity")
+        pure (ok servers)
+      | _ => pure (ok servers) }
+
+/-- A call a process makes names the process as its caller. -/
+private theorem call_called {self target : PID} {tag request : Term} :
+    lockAllowed.receives target (.tuple #[.atom "$gen_call", .tuple #[.pid self, tag], request]) := by
+  intro _ caller request' same
+  simp only [Term.tuple.injEq, List.cons.injEq, Array.mk.injEq, and_true, true_and] at same
+  exact ⟨self, tag, same.1.symm⟩
+
+/-- However many lockers run, and however many times each takes the lock,
+nobody waits for the lock unless someone holds it: the lock only records
+`Locked` states. This holds because every call names its caller, which the
+lockers' code shows: an invariant of the server that depends on its clients. -/
+theorem lock_waits_on_holders (dispatcher : Dispatcher) (moves instances : Nat)
+    {elapsed : PID → Nat → Nat} {events : List Event} {state : State}
+    {tasks : List (PID × Concurrent.Task Term)} {finished : Option (Except Exception Term)} {exhausted : Bool}
+    (run : Run (.start {} (root dispatcher [lockServer] [⟨.atom "lockers", locker, .nil⟩] moves instances true)
+      elapsed) events (.running state tasks finished exhausted)) :
+    ∀ recorded, (state.process [1]).recorded = some recorded → Locked recorded := by
+  have good := root_records dispatcher _ _ moves instances true none lockAllowed
+    (fun index server found => by
+      match index with
+      | 0 =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at found
+        subst found
+        exact ⟨Locked, lock_keeps, .ok ⟨.atom "nil", .nil, rfl, fun _ => rfl, .inl rfl, trivial⟩⟩
+      | _ + 1 => simp at found)
+    (fun role inside index above started publishing => by
+      simp only [List.mem_singleton] at inside
+      subst inside
+      refine Client.run_publishes _ _ _ _ _ (fun recorded index' invariant found same => ?_)
+        (fun _ found => ?_) (fun _ found servers => ?_)
+      · have bound : index' < 1 := (List.getElem?_eq_some_iff.mp found).1
+        simp only [List.cons.injEq, and_true] at same
+        simp at above
+        omega
+      · simp only [locker, Option.some.injEq] at found
+        subst found
+        exact .ok
+      · simp only [locker, Option.some.injEq] at found
+        subst found
+        dsimp only
+        split
+        · refine Result.Publishes.bind' ?_ fun _ => Result.Publishes.bind' ?_ fun _ => .ok
+          · exact GenServer.call_publishes _ _ _ _ _ fun _ _ => call_called
+          · exact GenServer.call_publishes _ _ _ _ _ fun _ _ => call_called
+        · exact .ok) run
+  intro recorded found
+  exact good.recorded found 0 Locked rfl rfl
 
 end LynxTest.Unbounded
 
