@@ -184,7 +184,9 @@
   "match/3": {"pure": true},
   "match/2": {"pure": true},
   "last/1": {"pure": true},
-  "encode_unsigned/1": {"pure": true}},
+  "encode_unsigned/1": {"pure": true},
+  "copy/2": {"pure": true},
+  "copy/1": {"pure": true}},
  "Elixir.Lynx.Client":
  {"update/1": {"pure": false},
   "choose/1": {"pure": false},

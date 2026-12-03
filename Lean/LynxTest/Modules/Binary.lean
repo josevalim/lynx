@@ -73,6 +73,25 @@ private meta def matchCases : List ((Term × Term × Term) × Except Exception T
 #guard same (Erlang.binary.«last/1» (bin "ab]")) (.ok (.integer 93))
 #guard same (Erlang.binary.«last/1» (bin "")) badarg
 
+private meta def copyCases : List ((Term × Term) × Except Exception Term) := [
+  ((bin "ab", .integer 3), .ok (bin "ababab")),
+  ((bin "ab", .integer 0), .ok (bin "")),
+  ((bin "", .integer 5), .ok (bin "")),
+  ((bin "", .integer (2 ^ 64 - 1)), .ok (bin "")),
+  ((bin "", .integer (2 ^ 64)), badarg),
+  ((bin "ab", .integer (-1)), badarg),
+  ((bin "ab", .atom "a"), badarg),
+  ((.bitstring ⟨#[32]⟩ 3 (by decide), .integer 2), badarg),
+  ((.atom "a", .integer 1), badarg),
+  ((bin "ab", .integer (2 ^ 60)), .error (.error (.atom "system_limit")))]
+
+#guard copyCases.all fun ((subject, count), expected) =>
+  same (Erlang.binary.«copy/2» subject count) expected
+
+#guard same (Erlang.binary.«copy/1» (bin "ab")) (.ok (bin "ab"))
+#guard same (Erlang.binary.«copy/1» (bin "")) (.ok (bin ""))
+#guard same (Erlang.binary.«copy/1» (.atom "a")) badarg
+
 end LynxTest.Modules.Binary
 
 run_cmd do
