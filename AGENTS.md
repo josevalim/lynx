@@ -52,6 +52,21 @@ If a proof needs to unfold a public operation, deliberately expose its body with
 `import all` is reserved for intentional dependencies within the implementation
 and for proof audits that inspect private declarations in test modules.
 
+### Erlang functions
+
+Model every Erlang function, and every change to one, from OTP's source (check
+sibling directories named `otp`), not its documentation, and validate it by reference
+testing against the BEAM before committing: write a throwaway script that runs the
+same inputs through `erl` and through the Lean model (`lake env lean` on a file that
+evaluates it), and compare every result, including errors. Generate the inputs:
+edge cases (signs, zeros, small and big integer boundaries, unaligned bitstrings,
+improper lists, empty and large maps, atom keys) as well as random ones.
+
+When OTP's behavior is a bug, search OTP's issues and pull requests first, and
+consider reporting it upstream. Model the intended behavior, cite the issue or
+pull request in the docstring and tests, and tell the user about bugs that are
+not yet reported.
+
 ### Concurrency
 
 Processes are modeled by the labelled transition system in `Lynx/Concurrent.lean`
@@ -63,11 +78,10 @@ proves it covers every run: steps apart by their frames commute
 (`Config.commutes_of_apart`), and every other step commutes with or absorbs a
 forced step (`Config.forced_square`). Programs without races are proven from one
 run (`Lynx/Concurrent/Confluence.lean`). Parity with OTP's behaviour is
-fundamental: every run OTP can take must be a run of the model, and every reply
-one OTP can give. Precision may be traded for proof performance, never parity.
+fundamental. Precision may be traded for proof performance, never parity.
 So a new process BIF, or a change to one, goes through every layer:
 
-1. Model OTP from its source (`../otp`), not its documentation, including the
+1. Model OTP from its source, not its documentation, including the
    corner cases (dead targets, self-targets, exit signals racing the request,
    `false` replies). Each reply must be one OTP can give, and every reply OTP can
    give must be reachable in some run.
@@ -146,6 +160,7 @@ instead of `mix run`. Run `lake test` from `Lean/` to
 check runtime proofs and axiom audits.
 
 **Proof performance is more important than executable runtime performance.**
-This priority concerns Lean's implementation and proof infrastructure; integration examples may take time to verify.
+This priority concerns Lean's implementation and proof infrastructure.
+Integration examples may take time to verify.
 
 **DO NOT ADD CO-AUTHORED TO ANY OF THE COMMITS. Use ASSISTED-BY attribution instead.**
