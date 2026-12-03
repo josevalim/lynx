@@ -200,7 +200,13 @@ The goal may also be that of a law over any number of clients and moves,
 with or without those variables introduced, as the runner states it. The
 search then runs the law's root at small bounds, growing them for up to 30
 seconds, and fails with the shortest schedule at its bounds in which a server
-records a state its invariant rejects, or else with the bounds it explored.
+records a state its invariant rejects. When it finds none, it delivers each
+message a server received to each state it waited in, for up to 30 seconds
+more, and fails with a message that breaks an invariant from a state that
+satisfies it. Both were seen in runs of the law, so no invariant proves it with
+`Lynx.Servers.invariably_root` or `Lynx.Servers.invariably_of_receives`: the
+law fails at larger bounds, or holds only because of the order clients send
+in. Otherwise it fails with what it explored and what may remain to prove.
 It needs the law's other arguments to be closed, so it searches laws without
 arguments. -/
 syntax (name := counterexampleTactic) "lynx_counterexample" : tactic
