@@ -4,10 +4,20 @@ public import Lynx.Term
 
 public section
 
-/-! Internal BIFs emitted by the Erlang compiler. -/
+/-! Internal BIFs emitted by the Erlang compiler or called by OTP's libraries. -/
 
 namespace Erlang.erts_internal
 open Lynx
+
+/-- Compares terms in exact term order, which `maps:iterator/2` uses to order
+keys: every integer before every float, and `-0.0` before `0.0`. OTP 29
+compares maps of up to 32 keys with atom keys in the order it stores them,
+where atoms are sorted by atom index; this follows term order instead. -/
+@[expose] def «cmp_term/2» (a b : Term) : Except Exception Term :=
+  .ok (.integer (match Term.compareExact (Term.fuel a b) a b with
+    | .lt => -1
+    | .eq => 0
+    | .gt => 1))
 
 /-- Starts a map generator in a comprehension. The iterator is returned fully
 expanded as nested `{Key, Value, Next}` tuples ending in `none`, in the

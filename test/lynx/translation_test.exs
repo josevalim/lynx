@@ -1259,6 +1259,34 @@ defmodule Lynx.TranslationTest do
     assert %{"kind" => "remote_call", "module" => "Erlang.lists", "name" => "reverse"} = call
   end
 
+  test "orders map keys with erts_internal:cmp_term/2" do
+    caller =
+      cerl("""
+      -module(caller).
+      -export([ordered/1]).
+      ordered(Map) -> maps:iterator(Map, ordered).
+      """)
+
+    assert [
+             %{"module" => "Erlang.lists"},
+             %{
+               "module" => "Erlang.maps",
+               "imports" => [
+                 "Erlang.erlang",
+                 "Erlang.erts_internal",
+                 "Erlang.lists",
+                 "Erlang.maps"
+               ]
+             },
+             %{"module" => "Erlang.caller", "imports" => ["Erlang.maps"]},
+             %{"module" => "Erlang.program"}
+           ] =
+             Translation.new()
+             |> Translation.add({"caller.erl", caller})
+             |> Translation.translate(:caller, [{:ordered, 1}])
+             |> Translation.assemble()
+  end
+
   @tag :tmp_dir
   test "loads modules from code path", %{tmp_dir: tmp_dir} do
     {_beam, source} =

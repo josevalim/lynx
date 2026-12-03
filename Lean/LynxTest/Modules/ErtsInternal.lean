@@ -7,6 +7,21 @@ import Lynx
 namespace LynxTest.Modules.ErtsInternal
 open Lynx
 
+/-- Exact term order puts every integer before every float, and `-0.0` before `0.0`. -/
+theorem cmp_term_exact_order :
+    Erlang.erts_internal.«cmp_term/2» (.integer 1) (.integer 2) = .ok (.integer (-1)) ∧
+    Erlang.erts_internal.«cmp_term/2» (.integer 1) (.integer 1) = .ok (.integer 0) ∧
+    Erlang.erts_internal.«cmp_term/2» (.integer 2) (.float ⟨false, 1023, 0⟩) = .ok (.integer (-1)) ∧
+    Erlang.erts_internal.«cmp_term/2» (.float ⟨true, 0, 0⟩) (.float ⟨false, 0, 0⟩) =
+      .ok (.integer (-1)) := by
+  refine ⟨rfl, rfl, rfl, rfl⟩
+
+/-- Distinct floats compare numerically. -/
+theorem cmp_term_floats :
+    Erlang.erts_internal.«cmp_term/2» (.float ⟨false, 1023, 2251799813685248⟩)
+      (.float ⟨false, 1024, 1125899906842624⟩) = .ok (.integer (-1)) := by
+  cbv
+
 private def a : Term := .atom "a"
 
 /-- Map generators start from a fully expanded iterator; other terms yield `[]`,
