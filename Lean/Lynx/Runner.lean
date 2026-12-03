@@ -2,6 +2,7 @@ module
 
 import Lynx
 import Lynx.Runner.Elab
+import Lynx.Runner.Native
 import Lean
 import Std.Sync.Mutex
 
@@ -2353,7 +2354,12 @@ private def terminationFailure (message : Message) : IO Bool := do
     text.startsWith "Could not find a decreasing measure"
 
 /-- Elaborate the commands of a file. A law's time spans from its command until its proof and
-kernel check finish, while other proofs elaborate alongside it. -/
+kernel check finish, while other proofs elaborate alongside it.
+
+Laws are elaborated after the declarations that follow them, up to a command that is not a
+declaration, such as `end`, so that `lynx_native` compiles and evaluates their checks in the
+environment before them (`Lynx.Concurrent.nativeEnvironments`), where no law is still
+elaborating, and the laws of a file check in parallel. -/
 private def elaborateFile (env : Lean.Environment) (file : String) (map : FileMap)
     (commands : Array (TSyntax `command)) (theoremNames : Array Name)
     (alternatives : Array (Option (TSyntax `command)) := #[])
@@ -2362,12 +2368,27 @@ private def elaborateFile (env : Lean.Environment) (file : String) (map : FileMa
       (Array (Message × Option Name) × Array Json × Array Nat) := do
     let mut pending := #[]
     let mut bounded := #[]
-    for h : index in [:commands.size] do
-      let cmd := commands[index]
+    let lawName? := fun (cmd : TSyntax `command) =>
+      let names := declarationNames cmd.raw
+      (if names.size == 1 then names[0]? else none).filter theoremNames.contains
+    -- Laws wait for the declarations after them, up to a command that is not one, such as `end`.
+    let (order, deferred) := commands.zipIdx.foldl (init := (#[], #[])) fun (order, deferred) (cmd, index) =>
+      if (lawName? cmd).isSome then (order, deferred.push index)
+      else if cmd.raw.getKind == ``Lean.Parser.Command.declaration then (order.push index, deferred)
+      else (order ++ deferred |>.push index, #[])
+    let module := (← getEnv).mainModule
+    -- The environment before the laws elaborating, once one is.
+    let mut before := none
+    for index in order ++ deferred do
+      let some cmd := commands[index]? | continue
+      if (lawName? cmd).isNone then before := none
+      else if before.isNone then before := some (← getEnv)
       let names := declarationNames cmd.raw
       let declarationName := if names.size == 1 then names[0]? else none
       let law := declarationName.filter theoremNames.contains
       let qualified := law.map ((← getCurrNamespace) ++ ·)
+      if let (some name, some env) := (qualified, before) then
+        Lynx.Concurrent.nativeEnvironments.modify (·.insert (module, name) env)
       let started ← IO.monoMsNow
       let saved ← get
       Elab.Command.elabCommandTopLevel cmd
@@ -2397,11 +2418,13 @@ private def elaborateFile (env : Lean.Environment) (file : String) (map : FileMa
               BaseIO.bindTask task.task finishedAt (sync := true)
             pure (some (← BaseIO.mapTasks (fun _ => IO.monoMsNow) trees.toList (sync := true)))
         | none => pure none
-      pending := pending.push ((← get).messages.toList, tasks, declarationName, law, qualified,
+      pending := pending.push (index, (← get).messages.toList, tasks, declarationName, law, qualified,
         started, finished)
+    -- Report in the order of the commands.
     let mut messages := #[]
     let mut theorems := #[]
-    for (commandMessages, tasks, declarationName, law, qualified, started, finished) in pending do
+    for (_, commandMessages, tasks, declarationName, law, qualified, started, finished) in
+        pending.qsort (·.1 < ·.1) do
       let mut commandMessages := commandMessages
       for task in tasks do
         for snapshot in task.get.getAll do
@@ -2421,10 +2444,14 @@ private def elaborateFile (env : Lean.Environment) (file : String) (map : FileMa
               pure { msg with data := m!"{explanation}\n\n{msg.data}" }
           | _, _ => pure msg
         messages := messages.push (msg, declarationName)
-    return (messages, theorems, bounded)
-  let ((messages, theorems, bounded), state) ← (action.run { fileName := file, fileMap := map, snap? := none, cancelTk? := none }).run
-    (Elab.Command.mkState env {} elabOptions) |>.toIO
-      (fun _ => IO.userError "runner elaboration failed")
+    return (messages, theorems, bounded.qsort (· < ·))
+  let ((messages, theorems, bounded), state) ← try
+      (action.run { fileName := file, fileMap := map, snap? := none, cancelTk? := none }).run
+        (Elab.Command.mkState env {} elabOptions) |>.toIO
+          (fun _ => IO.userError "runner elaboration failed")
+    finally
+      -- Every proof has finished, or failed.
+      Lynx.Concurrent.nativeEnvironments.modify (·.filter fun (module, _) _ => module != env.mainModule)
   return (state, messages, theorems, bounded)
 
 /-- One input file, decoded directly to Lean commands without elaboration. -/
