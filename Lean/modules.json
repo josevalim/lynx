@@ -152,6 +152,7 @@
   "binary_part/3": {"pure": true},
   "binary_part/2": {"pure": true},
   "band/2": {"pure": true},
+  "atom_to_list/1": {"pure": true},
   "atom_to_binary/2": {"pure": true},
   "atom_to_binary/1": {"pure": true},
   "apply/3": {"pure": false},
