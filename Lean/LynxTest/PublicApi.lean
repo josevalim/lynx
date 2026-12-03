@@ -2,6 +2,7 @@ module
 
 meta import Lean
 public import Lynx.Runner
+public import Lynx.Runner.Native
 public import Lynx
 public import Lynx.Modules.Erlang.erlang
 public import Lynx.Modules.Erlang.binary
@@ -827,6 +828,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Concurrent.isMonitorMessage",
   "Lynx.Concurrent.isNormal",
   "Lynx.Concurrent.isRequest",
+  "Lynx.Concurrent.nativeEnvironments",
   "Lynx.Concurrent.optionIdentical",
   "Lynx.Concurrent.pidBefore",
   "Lynx.Concurrent.queueWeight",

@@ -1,6 +1,7 @@
 module
 
 public meta import Lean
+public meta import Lynx.Runner.Native
 public import Lynx.Term.Bitstring.Matching
 public import Lynx.Term.Except
 public import Lynx.Concurrent.Trace
@@ -234,16 +235,30 @@ private meta def closeByKernel (goal : MVarId) (tactic : String := "lynx_kernel"
 in compiled code and asserting the result with an axiom, but evaluating it in a
 task of its own: Lean counts heartbeats by thread, so a long evaluation would
 otherwise exhaust those of the declaration that states the law, failing it
-later at an unrelated step. -/
-private meta def closeByNative (goal : MVarId) : MetaM Unit := goal.withContext do
+later at an unrelated step.
+
+The check is compiled and evaluated in the environment `nativeEnvironments`
+holds for the law, when it has every constant `lhs` uses. Compiling and
+evaluating read the module's compiled code, which waits for every declaration
+elaborating before it, so in the law's own environment each law would wait
+for the checks of the laws before it. -/
+private meta def closeByNative (goal : MVarId) (law? : Option Name) : MetaM Unit := goal.withContext do
   let type ← instantiateMVars (← goal.getType)
   let some (_, lhs, _) := type.eq? | throwError "lynx_native expects a goal `lhs = true`"
   let levels := (collectLevelParams {} type).params.toList
+  let module := (← getEnv).mainModule
+  let environments ← nativeEnvironments.get
+  let base := law?.bind (fun law => environments[(module, law)]?) |>.filter fun base =>
+    lhs.getUsedConstants.all base.contains
   let isTrue ← withoutModifyingEnv do
+    if let some base := base then setEnv base
     let name ← mkAuxDeclName `_native.lynx_native.decl
     try
-      -- Evaluating `lhs` once the task runs, not as a closed term the compiler
-      -- extracts and `evalConst` computes on this thread.
+      -- Checking and compiling the declaration here rather than in the
+      -- background, as `native_decide` does, so that their errors are caught
+      -- below instead of failing `evalConst` or getting lost. And evaluating
+      -- `lhs` once the task runs, not as a closed term the compiler extracts
+      -- and `evalConst` computes on this thread.
       withOptions (fun options => (Elab.async.set options false).setBool `compiler.extract_closed false) do
         addAndCompile (.defnDecl {
           name, levelParams := levels, type := ← mkArrow (mkConst ``Nat) (mkConst ``Bool)
@@ -315,7 +330,7 @@ syntax (name := nativeTactic) "lynx_native" : tactic
     unless fvars.isEmpty do
       let names ← fvars.mapM (·.getUserName)
       throwError "lynx_native evaluates closed goals, but this one depends on {names.toList}"
-  try closeByNative (← getMainGoal)
+  try closeByNative (← getMainGoal) (← Term.getDeclName?)
   catch error =>
     throwError "{error.toMessageData}\nA check of runs for one elapsed time fails when a run cancels a \
       timer yet to fire, whose reply reads the time elapsed: prove it with `lynx_kernel` instead. \
