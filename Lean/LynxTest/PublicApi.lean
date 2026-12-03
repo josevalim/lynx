@@ -236,6 +236,8 @@ private def expectedDeclarations : Array String := #[
   "Elixir.Lynx.Client.«__choices__/1»",
   "Elixir.Lynx.Client.«choose/1»",
   "Elixir.Lynx.Client.«update/1»",
+  "Erlang.binary.«copy/1»",
+  "Erlang.binary.«copy/2»",
   "Erlang.binary.«encode_unsigned/1»",
   "Erlang.binary.«last/1»",
   "Erlang.binary.«match/2»",
