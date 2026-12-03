@@ -988,6 +988,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Servers.GenServer.Asked",
   "Lynx.Servers.GenServer.CallOnly",
   "Lynx.Servers.GenServer.CallReturn",
+  "Lynx.Servers.GenServer.CallTag",
   "Lynx.Servers.GenServer.Callbacks",
   "Lynx.Servers.GenServer.Callbacks.always",
   "Lynx.Servers.GenServer.Callbacks.invariant",

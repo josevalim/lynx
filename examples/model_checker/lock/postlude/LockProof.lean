@@ -146,9 +146,9 @@ private theorem call_called {self target : PID} {tag request : Term} :
 private theorem lockOnce_publishes {self : PID} (d : Dispatcher) (lock : Term) :
     Result.Publishes lockAllowed self none (Elixir.Locker.«lock_once/1» d lock) := by
   unfold Elixir.Locker.«lock_once/1»
-  refine (GenServer.elixirCall_publishes _ _ _ _ fun _ _ => call_called).bind' fun _ => ?_
+  refine (GenServer.elixirCall_publishes _ _ _ _ fun _ _ _ _ => call_called).bind' fun _ => ?_
   split
-  · refine (GenServer.elixirCall_publishes _ _ _ _ fun _ _ => call_called).bind' fun _ => ?_
+  · refine (GenServer.elixirCall_publishes _ _ _ _ fun _ _ _ _ => call_called).bind' fun _ => ?_
     split
     · exact .ok
     · exact .error
