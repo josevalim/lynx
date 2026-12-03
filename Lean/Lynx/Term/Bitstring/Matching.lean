@@ -418,6 +418,96 @@ private theorem toBits_bytes (bytes : List UInt8) :
   have whole := toBits_append bytes []
   rwa [List.append_nil, empty, List.append_nil] at whole
 
+private def littleShift (width i : Nat) : Nat :=
+  i / 8 * 8 + (min 8 (width - i / 8 * 8) - 1 - i % 8)
+
+private def littleWeight (width : Nat) (entry : Bool × Nat) : Nat :=
+  if entry.1 then 2 ^ littleShift width entry.2 else 0
+
+private theorem decodeLittle_sum (bits : List Bool) :
+    decodeInteger bits Bool.true = (bits.zipIdx.map (littleWeight bits.length)).sum := by
+  have fold (entries : List (Bool × Nat)) (acc : Nat) :
+      entries.foldl (fun value (bit, i) =>
+        if bit then value + 2 ^ littleShift bits.length i else value) acc =
+        acc + (entries.map (littleWeight bits.length)).sum := by
+    induction entries generalizing acc with
+    | nil => simp
+    | cons entry entries ih =>
+      obtain ⟨bit, index⟩ := entry
+      cases bit <;> simp [littleWeight, ih, Nat.add_assoc]
+  simpa only [decodeInteger, ↓reduceIte, littleShift, Nat.zero_add] using fold bits.zipIdx 0
+
+private theorem sum_scaled (bytes : List Nat) :
+    (bytes.map (256 * ·)).sum = 256 * bytes.sum := by
+  induction bytes with
+  | nil => rfl
+  | cons digit rest ih => simp [ih, Nat.mul_add]
+
+private theorem decodeLittle_prependByte (head tail : List Bool) (width : head.length = 8) :
+    decodeInteger (head ++ tail) Bool.true =
+      decodeInteger head Bool.true + 256 * decodeInteger tail Bool.true := by
+  have firstWeights : head.zipIdx.map (littleWeight (8 + tail.length)) =
+      head.zipIdx.map (littleWeight 8) := by
+    apply List.map_congr_left
+    intro entry member
+    have valid := List.mem_zipIdx_iff_getElem?.mp member
+    obtain ⟨inside, _⟩ := List.getElem?_eq_some_iff.mp valid
+    have first : entry.2 / 8 = 0 := by omega
+    simp [littleWeight, littleShift, first, Nat.min_eq_left (show 8 ≤ 8 + tail.length by omega)]
+  have remainingWeights : (tail.zipIdx 8).map (littleWeight (8 + tail.length)) =
+      (tail.zipIdx.map (littleWeight tail.length)).map (256 * ·) := by
+    rw [List.zipIdx_eq_map_add, List.map_map, List.map_map]
+    apply List.map_congr_left
+    intro entry _
+    obtain ⟨bit, i⟩ := entry
+    have offset : (8 + i) / 8 * 8 = 8 + i / 8 * 8 := by omega
+    have position : (8 + i) % 8 = i % 8 := by omega
+    have shift : littleShift (8 + tail.length) (8 + i) = 8 + littleShift tail.length i := by
+      unfold littleShift
+      rw [offset, position]
+      have remaining : 8 + tail.length - (8 + i / 8 * 8) = tail.length - i / 8 * 8 := by omega
+      rw [remaining, Nat.add_assoc]
+    cases bit <;> simp [littleWeight, shift, Nat.pow_add]
+  simp only [decodeLittle_sum, List.zipIdx_append, List.map_append, List.sum_append,
+    List.length_append, width, Nat.zero_add]
+  rw [firstWeights, remainingWeights, sum_scaled]
+
+private theorem decodeLittle_byte_fin : ∀ n : Fin 256,
+    decodeInteger ((List.range 8).map fun i => (UInt8.ofNat n.val).toBitVec.getMsbD i)
+      Bool.true = n.val := by
+  decide +kernel
+
+private theorem decodeLittle_bytes (bytes : List UInt8) :
+    decodeInteger (toBits ⟨bytes.toArray⟩ 0) Bool.true =
+      bytes.foldr (fun byte rest => byte.toNat + 256 * rest) 0 := by
+  induction bytes with
+  | nil => rfl
+  | cons byte rest ih =>
+    rw [toBits_cons, decodeLittle_prependByte _ _ (by simp), ih]
+    have first := decodeLittle_byte_fin ⟨byte.toNat, byte.toNat_lt⟩
+    simpa using first
+
+/-- A byte-aligned little-endian field reads its bytes and preserves the suffix. -/
+public theorem matchInteger_little_bytes (head rest : List UInt8)
+    (valid : Valid ⟨(head ++ rest).toArray⟩ 0) (width : Int) (exact : head.length * 8 = width) :
+    matchInteger (.bitstring ⟨(head ++ rest).toArray⟩ 0 valid) (.integer width) 1
+        Bool.false Bool.true =
+      some (.integer ((head.foldr (fun byte value => byte.toNat + 256 * value) 0 : Nat) : Int),
+        .bitstring ⟨rest.toArray⟩ 0 (valid_aligned _)) := by
+  let headBits := toBits ⟨head.toArray⟩ 0
+  let tailBits := toBits ⟨rest.toArray⟩ 0
+  have length : (headBits.length : Int) = width := by
+    simp only [headBits, toBits_length_aligned, size_list]
+    omega
+  have split : matchInteger (ofBits (headBits ++ tailBits)) (.integer width) 1
+      Bool.false Bool.true = some (.integer (decodeInteger headBits Bool.true), ofBits tailBits) := by
+    simp only [← length, matchInteger, ofBits, pack_toBits]
+    simp
+  have joined : headBits ++ tailBits = toBits ⟨(head ++ rest).toArray⟩ 0 := by
+    rw [toBits_append, ← toBits_bytes head]
+  rw [joined, ofBits_toBits_aligned] at split
+  simpa only [headBits, tailBits, decodeLittle_bytes, ofBits_toBits_aligned] using split
+
 /-- Appending byte-aligned binaries concatenates their bytes. -/
 public theorem append_bytes (left right : List UInt8) :
     append (.bitstring ⟨left.toArray⟩ 0 (valid_aligned _)) (.bitstring ⟨right.toArray⟩ 0 (valid_aligned _)) =

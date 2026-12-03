@@ -89,6 +89,15 @@ private theorem extractBigEndian (value fieldWidth tailWidth : Nat) :
           Lynx.Term.Bitstring.ofBits (Lynx.Term.Bitstring.integerBits value tailWidth false)) :=
   Lynx.Term.Bitstring.matchInteger_big value fieldWidth tailWidth
 
+private theorem extractLittleEndian (head tail : List UInt8) (width : Int)
+    (exactWidth : head.length * 8 = width) :
+    Lynx.Term.Bitstring.matchInteger
+        (.bitstring ⟨(head ++ tail).toArray⟩ 0 (Lynx.Term.Bitstring.valid_aligned _))
+        (.integer width) 1 false true =
+      some (.integer ((head.foldr (fun b rest => b.toNat + 256 * rest) 0 : Nat) : Int),
+        .bitstring ⟨tail.toArray⟩ 0 (Lynx.Term.Bitstring.valid_aligned _)) :=
+  Lynx.Term.Bitstring.matchInteger_little_bytes head tail _ width exactWidth
+
 private theorem binary64Encoding (value : Lynx.Term.FiniteFloat) :
     ∃ encoded : Nat,
       Lynx.Term.Bitstring.floatSegment (.float value) 64 false =
