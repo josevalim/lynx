@@ -326,6 +326,7 @@ defmodule Lynx.Case do
       `fun state => ∃ invariantDepth, Lynx.apply ... table invariantDepth
       args state = ok Lynx.Term.true`, with `Lynx.Result.ok` when a function
       value of the program may need a process.
+
       `Lynx.Servers.invariably_root` proves it from callbacks that keep
       stronger invariants, which imply the law's (`Lynx.Servers.GenServer.Keeps`),
       and an `init/1` that establishes them, whatever the clients do. An
@@ -350,10 +351,19 @@ defmodule Lynx.Case do
       examples/model_checker/lock.exs proves such a law.
       `Lynx.Servers.invariably_of_allowed` proves it from any
       `Lynx.Concurrent.Allowed`, what every process may record and receive.
+
       When the proof of a law without arguments fails,
       `first | (proof) | lynx_counterexample` explains why: it runs the law's
       root at small bounds and fails with a schedule in which a server records
-      a state its invariant rejects, when it finds one.
+      a state its invariant rejects, when it finds one. Otherwise it delivers
+      the messages each server received to the states it waited in, and fails
+      with one that breaks an invariant from a state that satisfies it. Both
+      were seen in runs of the law, so neither theorem proves it with any
+      invariant: the law fails at larger bounds, or holds only because of the
+      order in which clients send, which these theorems cannot show. When it
+      finds neither, it lists what may remain: the proof itself, a state no
+      run reached that a stronger invariant must exclude, a message no run
+      sent that the proof must handle or restrict, and larger bounds.
 
     * `:requires`, `:expects`, `:reaches`, `:proof`, and `:trust` — as in
       `law/2`. `:expects` and `:reaches` are evaluated at the end of a run,

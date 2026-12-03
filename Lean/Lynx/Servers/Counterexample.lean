@@ -63,6 +63,69 @@ private def brokenAt (checks : List Check) (state : State) (events : List Event)
       else none
     | none => none
 
+/-- What a search saw of a server: the states it waited for a message in,
+with the messages it received before, oldest first, and a configuration where
+it waits, latest first, and the messages it received, each with those it
+received before. -/
+private structure Seen where
+  states : List (Term × List Term × Config Term) := []
+  messages : List (Term × List Term) := []
+  stateCount : Nat := 0
+  messageCount : Nat := 0
+
+/-- How many states and messages of each server a search keeps. -/
+private def seenCap : Nat := 200
+
+/-- The messages a process received, oldest first, from a run's events, latest first. -/
+private def received (pid : PID) (events : List Event) : List Term :=
+  (events.filterMap fun
+    | .receive receiver message => if receiver == pid then some message else none
+    | _ => none).reverse
+
+/-- Whether a server's latest step in a run's events, but reading its
+environment, starts a turn of its loop (`Request.iterate`). -/
+private def turning (pid : PID) : List Event → Bool
+  | [] => false
+  | .request processId query _ :: rest =>
+    if processId == pid then query matches .iterate .. else turning pid rest
+  | .receive processId _ :: rest | .send processId _ _ :: rest | .exit processId _ :: rest
+  | .spawn processId _ :: rest => if processId == pid then false else turning pid rest
+  | _ :: rest => turning pid rest
+
+/-- Whether a server waits for a message in its loop, with none queued or in
+its mailbox, rather than in a receive of a callback. -/
+private def waiting (state : State) (tasks : List (PID × Concurrent.Task Term)) (events : List Event)
+    (pid : PID) : Bool :=
+  match tasks.lookup pid with
+  | some ⟨.receive .., _, none, _⟩ =>
+    (state.process pid).queue.isEmpty && (state.process pid).mailbox.isEmpty && turning pid events
+  | _ => false
+
+/-- What a server shows at a configuration a run reached: the state it waits
+in, and the message it just received. -/
+private def seeAt (config : Config Term) (events : List Event) (check : Check) (seen : Seen) : Seen :=
+  match config with
+  | .running state tasks _ _ =>
+    let pid := [check.index + 1]
+    -- Only states the invariant holds of are instances of what a proof must show.
+    let seen := match (state.process pid).recorded with
+      | some current =>
+        if seen.stateCount < seenCap && check.holds current == some true && waiting state tasks events pid &&
+            !seen.states.any (fun (known, _, _) => Term.same known current) then
+          { seen with states := (current, received pid events, config) :: seen.states,
+                      stateCount := seen.stateCount + 1 }
+        else seen
+      | none => seen
+    match events with
+    | .receive receiver message :: earlier =>
+      if receiver == pid && seen.messageCount < seenCap &&
+          !seen.messages.any (fun (known, _) => Term.same known message) then
+        { seen with messages := (message, received pid earlier) :: seen.messages,
+                    messageCount := seen.messageCount + 1 }
+      else seen
+    | _ => seen
+  | .start .. => seen
+
 /-- How a search ended: with a broken invariant, or after visiting every
 configuration, with whether a run canceled a timer yet to fire, or stopped
 early, with the configurations it visited. -/
@@ -71,7 +134,8 @@ private inductive Searched where
   | done (visited : Nat) (canceled : Bool)
   | stopped (visited : Nat) (reason : String)
 
-/-- Milliseconds since `started`, read again at each level of a search. -/
+/-- Milliseconds since `started`, read again each time it is given another
+`_level`, so that it is not computed once. -/
 @[noinline] private unsafe def elapsedSince (started : Nat) (_level : Nat) : Nat :=
   unsafeBaseIO do return (← IO.monoMsNow) - started
 
@@ -111,23 +175,25 @@ few steps as these runs allow. It stops once `deadline` milliseconds passed
 since `started`, or after visiting `cap` configurations. -/
 private unsafe def search (checks : List Check) (limit started deadline cap : Nat)
     (frontier : List (Config Term × Hist × List Event)) (steps : Nat) (visited : Std.HashSet (MemoKey Term))
-    (canceled : Bool) : Searched :=
+    (canceled : Bool) (seen : List Seen) : Searched × List Seen :=
   let canceled := canceled || frontier.any fun (config, _, _) => match config with
     | .running state .. => state.timerCanceled
     | .start .. => false
-  if frontier.isEmpty then .done visited.size canceled
-  else if elapsedSince started steps > deadline then .stopped visited.size "it ran out of time"
-  else if visited.size > cap then .stopped visited.size "it visited too many configurations"
-  else
-    let found := frontier.findSome? fun (config, _, events) => match config with
-      | .running state .. => brokenAt checks state events
-      | .start .. => none
-    match found with
-    | some broken => .broken broken
-    | none =>
-      if steps ≥ limit then .done visited.size canceled else
+  let seen := frontier.foldl (init := seen) fun seen (config, _, events) =>
+    (checks.zip seen).map fun (check, seen) => seeAt config events check seen
+  let found := frontier.findSome? fun (config, _, events) => match config with
+    | .running state .. => brokenAt checks state events
+    | .start .. => none
+  match found with
+  | some broken => (.broken broken, seen)
+  | none =>
+    if frontier.isEmpty then (.done visited.size canceled, seen)
+    else if elapsedSince started steps > deadline then (.stopped visited.size "it ran out of time", seen)
+    else if visited.size > cap then (.stopped visited.size "it visited too many configurations", seen)
+    else
+      if steps ≥ limit then (.done visited.size canceled, seen) else
       let (next, visited) := expand frontier visited
-      search checks limit started deadline cap next (steps + 1) visited canceled
+      search checks limit started deadline cap next (steps + 1) visited canceled seen
 
 /-- A count of something, with its noun in the singular or plural. -/
 private def counted (count : Nat) (singular plural : String) : String :=
@@ -156,41 +222,206 @@ private def bounds : List (Nat × Nat) := [(1, 1), (2, 1), (1, 2), (2, 2), (3, 1
 a timer yet to fire, enough for every canceled timer to have none left. -/
 private def elapsedTimes : List Nat := [0, 4294967295]
 
+/-- Explore a law's root at each bound in turn, and at each time elapsed it
+needs, until a server records a state its invariant rejects, or the search
+stops. Returns how the broken state is reported, if any, the bounds explored,
+with their configurations, why the search stopped early, if it did, and what
+it saw of each server. -/
+private unsafe def explore (checks : List Check) (law : Nat → Nat → Result) (limit started budget cap : Nat) :
+    List (Nat × Nat) → Array String → List Seen → Option String × Array String × Option String × List Seen
+  | [], explored, seen => (none, explored, none, seen)
+  | (instances, moves) :: rest, explored, seen =>
+    let rec times : List Nat → Nat → List Seen → Option Broken × Nat × Option String × List Seen
+      | [], visited, seen => (none, visited, none, seen)
+      | elapsed :: later, visited, seen =>
+        let config : Config Term := .start {} (law moves instances) fun _ _ => elapsed
+        match search checks limit started budget cap [(config, [], [])] 0 {} false seen with
+        | (.broken broken, seen) => (some broken, visited, none, seen)
+        | (.done count canceled, seen) =>
+          if canceled then times later (visited + count) seen else (none, visited + count, none, seen)
+        | (.stopped count reason, seen) => (none, visited + count, some reason, seen)
+    match times elapsedTimes 0 seen with
+    | (some broken, _, _, seen) => (some (describeBroken broken instances moves), explored, none, seen)
+    | (none, visited, stopped, seen) =>
+      let explored := explored.push
+        s!"  * {describeBounds instances moves}: {counted visited "configuration" "configurations"}"
+      match stopped with
+      | some reason => (none, explored, some reason, seen)
+      | none => explore checks law limit started budget cap rest explored seen
+
+/-- Deliver a message to a server's mailbox at a configuration where it waits. -/
+private def deliver (config : Config Term) (pid : PID) (message : Term) : Config Term :=
+  match config with
+  | .running state tasks finished exhausted =>
+    .running (state.modify pid fun process => { process with mailbox := process.mailbox ++ [message] })
+      tasks finished exhausted
+  | config => config
+
+/-- What a server does with a message delivered to it, run alone: records a
+state, keeps its state, as it ends or starts its next turn without recording
+one, or cannot go on alone, as when it calls another process. -/
+private inductive Handled where
+  | records (state : Term)
+  | keeps
+  | blocked
+
+/-- Run a server alone until it records a state, ends, or starts its next
+turn, taking at most `fuel` steps. -/
+private def runAlone (pid : PID) : Nat → Config Term → Handled
+  | 0, _ => .blocked
+  | fuel + 1, config =>
+    match (config.stepOf (.own pid)).orElse fun _ => config.stepOf (.handle pid) with
+    | some (.request processId query _, next) =>
+      if processId == pid then match query with
+        | .record recorded => .records recorded
+        | .iterate .. => .keeps
+        | _ => runAlone pid fuel next
+      else runAlone pid fuel next
+    | some (.exit processId _, next) => if processId == pid then .keeps else runAlone pid fuel next
+    | some (_, next) => runAlone pid fuel next
+    | none => .blocked
+
+/-- A state a server waited in, a message it received in a run, and the state
+it records handling it there, which its invariant rejects. -/
+private structure Step where
+  state : Term
+  before : List Term
+  message : Term
+  earlier : List Term
+  result : Term
+
+/-- How many pairs of states and messages step 2 tries for each server. -/
+private def pairCap : Nat := 10000
+
+/-- What delivering messages to a server found: the steps that break its
+invariant, latest first, how many pairs it tried, how many could not be told,
+and whether it stopped early. -/
+private structure Delivered where
+  steps : List Step := []
+  tried : Nat := 0
+  unknown : Nat := 0
+  stopped : Bool := false
+
+/-- Deliver each message a server received to each state it waited in, at
+most `pairCap` pairs, until `deadline` milliseconds passed since `started`. -/
+private unsafe def stepFrom (check : Check) (seen : Seen) (started deadline : Nat) : Delivered :=
+  let pid := [check.index + 1]
+  let pairs := (seen.states.reverse.flatMap fun state => seen.messages.reverse.map (state, ·)).take pairCap
+  pairs.foldl (init := {}) fun delivered ((state, before, config), (message, earlier)) =>
+    if delivered.stopped then delivered
+    else if elapsedSince started delivered.tried > deadline then { delivered with stopped := true }
+    else
+      let delivered := { delivered with tried := delivered.tried + 1 }
+      match runAlone pid 1000 (deliver config pid message) with
+      | .records result =>
+        if check.holds result == some false then
+          { delivered with steps := ⟨state, before, message, earlier, result⟩ :: delivered.steps }
+        else delivered
+      | .keeps => delivered
+      | .blocked => { delivered with unknown := delivered.unknown + 1 }
+
+/-- The kind of a message a server handles: a call, a cast, or another message. -/
+private def kind : Term → String
+  | .tuple ⟨[.atom "$gen_call", _, _]⟩ => "call"
+  | .tuple ⟨[.atom "$gen_cast", _]⟩ => "cast"
+  | _ => "message"
+
+/-- Messages, numbered, oldest first. -/
+private def numberedMessages (messages : List Term) : List String :=
+  (List.range messages.length).zip messages |>.map fun (index, message) => s!"    {index + 1}. {showTerm message}"
+
+/-- How a step that breaks a server's invariant is reported. -/
+private def describeStep (name : String) (step : Step) : List String :=
+  let held := if step.before.isEmpty then [s!"  {name} holds {showTerm step.state} before receiving any message."]
+    else s!"  {name} holds {showTerm step.state} after receiving:" :: numberedMessages step.before
+  let then_ := if step.earlier.isEmpty then
+      [s!"  Then it receives {showTerm step.message}, which it received first in a run,"]
+    else s!"  Then it receives {showTerm step.message}, which it received in a run after:" ::
+      numberedMessages step.earlier
+  held ++ then_ ++ [s!"  and holds {showTerm step.result}, which breaks its invariant."]
+
+/-- How the steps that break a server's invariant are reported, the first of
+each kind of message in full. -/
+private def describeSteps (name : String) (steps : List Step) : List String :=
+  let kinds := steps.foldl (fun kinds step => if kinds.contains (kind step.message) then kinds
+    else kinds ++ [kind step.message]) []
+  kinds.flatMap fun kind' =>
+    match steps.filter (kind ·.message == kind') with
+    | [] => []
+    | first :: rest =>
+      let more := match rest.length with
+        | 0 => []
+        | 1 => [s!"  (1 more pair of a state and a {kind'} breaks it.)"]
+        | count => [s!"  ({count} more pairs of a state and a {kind'} break it.)"]
+      describeStep name first ++ more
+
 /-- Search the runs of a law's root, `law moves instances`, at growing bounds,
 for a state a server records that its invariant rejects, each run taking at
 most `limit` steps, and the search stopping after `budget` milliseconds or
-`cap` configurations. `invariants` are the servers' invariants, by their
-index and name, telling whether they hold of a state, or `none` when they
-cannot tell. Describes the first broken state found, the shortest at its
-bounds, or else what was explored. -/
+`cap` configurations. When it finds none, deliver each message a server
+received to each state it waited in, satisfying its invariant, for at most
+`budget` milliseconds more, for a step that breaks its invariant. `invariants`
+are the servers' invariants, by their index and name, telling whether they
+hold of a state, or `none` when they cannot tell. Describes what it found, or
+else what was explored. -/
 unsafe def findBrokenInvariant (invariants : List (Nat × String × (Term → Option Bool)))
     (law : Nat → Nat → Result) (limit budget cap : Nat) : String :=
   let checks := invariants.map fun (index, name, holds) => (⟨index, name, holds⟩ : Check)
-  unsafeBaseIO do
-    let started ← IO.monoMsNow
-    let mut explored := #[]
-    let mut stopped := none
-    for (instances, moves) in bounds do
-      if stopped.isSome then break
-      let mut visited := 0
-      let mut canceled := true
-      for elapsed in elapsedTimes do
-        if !canceled then break
-        let config : Config Term := .start {} (law moves instances) fun _ _ => elapsed
-        match search checks limit started budget cap [(config, [], [])] 0 {} false with
-        | .broken broken => return describeBroken broken instances moves
-        | .done count canceledHere =>
-          visited := visited + count
-          canceled := canceledHere
-        | .stopped count reason =>
-          visited := visited + count
-          stopped := some reason
-          break
-      explored := explored.push s!"  * {describeBounds instances moves}: {counted visited "configuration" "configurations"}"
-    let ending := match stopped with
-      | some reason => [s!"The search stopped there, as {reason}."]
+  let started := elapsedSince 0 limit
+  match explore checks law limit started budget cap bounds #[] (checks.map fun _ => {}) with
+  | (some found, _, _, _) => found
+  | (none, explored, stopped, seen) =>
+    let largest := (bounds.take explored.size).getLast?.map (fun (instances, moves) => describeBounds instances moves)
+      |>.getD "none"
+    let searched := explored.toList ++ match stopped with
+      | some reason => [s!"The search of runs stopped there, as {reason}."]
       | none => []
-    return "\n".intercalate ("lynx_counterexample found no run where a server records a state that breaks \
-      its invariant, exploring the law with:" :: explored.toList ++ ending)
+    let delivered := (checks.zip seen).map fun (check, seen) =>
+      (check, seen, stepFrom check seen started (2 * budget))
+    let broken := delivered.filter fun (_, _, delivered) => !delivered.steps.isEmpty
+    if !broken.isEmpty then
+      "\n".intercalate (broken.flatMap (fun (check, _, delivered) =>
+          s!"{check.name}'s invariant is not inductive: handling a message from a state that satisfies it \
+            breaks it." :: describeSteps check.name delivered.steps.reverse) ++
+        ["The state was reached and the message was sent in runs of the law, so no invariant proves the \
+            law with Lynx.Servers.invariably_root or Lynx.Servers.invariably_of_receives, which consider \
+            each server alone. Either:",
+          s!"  * the law fails in a run with more clients or moves than the bounds explored, which went \
+            up to {largest}, in which the state meets the message,",
+          "  * or the law holds only because of the order in which clients send their messages, which a \
+            proof must show of the clients and servers together.",
+          "No run where a server records a state that breaks its invariant was found, exploring the \
+            law with:"] ++ searched)
+    else
+      let summary := delivered.map fun (check, seen, delivered) =>
+        let pairs := seen.stateCount * seen.messageCount
+        let tried := if delivered.tried == pairs then counted pairs "pair" "pairs"
+          else s!"{delivered.tried} of the {counted pairs "pair" "pairs"}"
+        let unknown := if delivered.unknown == 0 then "" else s!", except {counted delivered.unknown "pair" "pairs"} \
+          where it waited for another process"
+        s!"  * {check.name} keeps its invariant handling each of the {counted seen.messageCount "message" "messages"} \
+          it received in each of the {counted seen.stateCount "state" "states"} it waited in ({tried}){unknown}."
+      let unknown := delivered.any fun (_, _, delivered) => delivered.unknown != 0
+      let partial_ := stopped.isSome || delivered.any fun (check, seen, delivered) =>
+        delivered.tried < seen.stateCount * seen.messageCount
+      let remains :=
+        ["So the invariants look inductive over the messages the clients send. What may remain:",
+          "  * the proof: Lynx.Servers.invariably_root with these invariants, showing that each server's \
+            init/1 establishes its invariant and that each of its callbacks keeps it, from any state that \
+            satisfies it and for any message (Lynx.Servers.GenServer.Keeps),",
+          "  * a state no run reached that satisfies an invariant, from which a callback breaks it: then \
+            prove a stronger invariant that excludes such states and implies the law's,",
+          "  * a message no run sent at these bounds, from which a callback may break an invariant: the proof \
+            must handle it too, or restrict what the server receives with Lynx.Servers.invariably_of_receives when the \
+            clients never send it,"] ++
+        (if unknown then ["  * the pairs where a server waited for another process, which were not checked,"]
+          else []) ++
+        (if partial_ then ["  * the runs and pairs the search did not reach before it stopped,"] else []) ++
+        [s!"  * or the law fails in a run with more clients or moves than the bounds explored, which went up \
+            to {largest}."]
+      "\n".intercalate ("lynx_counterexample found no run where a server records a state that breaks \
+        its invariant, exploring the law with:" :: searched ++
+        ["Delivering the messages each server received in runs of the law to the states it waited in:"] ++
+        summary ++ remains)
 
 end Lynx.Servers
