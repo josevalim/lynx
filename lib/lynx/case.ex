@@ -432,7 +432,7 @@ defmodule Lynx.Case do
   refine ⟨8, ?_⟩
   exact Lynx.Servers.concurrent_of_check
     (Lynx.apply «name:server/0» [] 8) 1 2 256
-    (by lynx_counterexample; lynx_kernel)
+    (by first | lynx_kernel | lynx_counterexample)
   ```
 
   With `trust: :native`, `lynx_native` in place of `lynx_kernel` checks the

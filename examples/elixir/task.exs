@@ -173,12 +173,11 @@ defmodule TaskProofsTest do
       -- The task is spawned, receives its work, and applies its function
       -- through :erlang.apply/2, each one level down.
       refine ⟨4, ?_⟩
-      -- lynx_counterexample reports a failing schedule quickly, before the
-      -- kernel evaluates every interleaving.
+      -- Should the check fail, lynx_counterexample reports a failing schedule.
       exact Lynx.concurrent_of_check
         (Lynx.apply «ignore_drains_reply:ensures/0» Erlang.program.fun_table 4)
         Lynx.Outcome.isTrue 300
-        (by lynx_counterexample; lynx_kernel)
+        (by first | lynx_kernel | lynx_counterexample)
         fun _ => Lynx.Outcome.eq_of_isTrue
       """
   end
@@ -211,7 +210,7 @@ defmodule TaskProofsTest do
       exact Lynx.concurrent_of_check
         (Lynx.apply «await_drains_reply:ensures/0» Erlang.program.fun_table 4)
         Lynx.Outcome.isTrue 300
-        (by lynx_counterexample; lynx_kernel)
+        (by first | lynx_kernel | lynx_counterexample)
         fun _ => Lynx.Outcome.eq_of_isTrue
       """
   end
@@ -264,7 +263,7 @@ defmodule TaskProofsTest do
       exact Lynx.concurrent_of_check
         (Lynx.apply «await_many_drains_replies:ensures/0» Erlang.program.fun_table 4)
         Lynx.Outcome.isTrue 600
-        (by lynx_counterexample; lynx_kernel)
+        (by first | lynx_kernel | lynx_counterexample)
         fun _ => Lynx.Outcome.eq_of_isTrue
       """
   end

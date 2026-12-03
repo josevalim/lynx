@@ -131,7 +131,7 @@ defmodule LockProofsTest do
 
     # The lock is held whenever someone waits for it, and only its holder
     # says it holds it, checked as the lock publishes and at the end.
-    # `lynx_counterexample` first looks for a run breaking the law natively.
+    # Should the check fail, `lynx_counterexample` shows a run breaking the law.
     server_law only_the_holder_holds,
       config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {HoldingLocker, nil}}},
       bound: [moves: 1, instances: 2],
@@ -142,7 +142,7 @@ defmodule LockProofsTest do
       refine ⟨8, ?_⟩
       exact Lynx.Servers.concurrent_of_check
         (Lynx.apply «only_the_holder_holds:server/0» [] 8) 1 2 1024
-        (by lynx_counterexample; lynx_native)
+        (by first | lynx_native | lynx_counterexample)
       """
 
     # Each locker first chooses to skip, so reaching a run where the second
