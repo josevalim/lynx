@@ -394,6 +394,7 @@ private def expectedDeclarations : Array String := #[
   "Erlang.erlang.«tuple_to_list/1»",
   "Erlang.erlang.«unlink/1»",
   "Erlang.erlang.«xor/2»",
+  "Erlang.erts_internal.«cmp_term/2»",
   "Erlang.erts_internal.«mc_iterator/1»",
   "Erlang.erts_internal.«mc_refill/1»",
   "Erlang.gen_server.«call/2»",
