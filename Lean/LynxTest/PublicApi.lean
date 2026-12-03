@@ -2,20 +2,10 @@ module
 
 meta import Lean
 public import Lynx.Runner
+public import Lynx.Runner.Command
 public import Lynx.Runner.Native
 public import Lynx
-public import Lynx.Modules.Erlang.erlang
-public import Lynx.Modules.Erlang.binary
-public import Lynx.Modules.Erlang.lists
-public import Lynx.Modules.Erlang.maps
-public import Lynx.Modules.Erlang.erts_internal
-public import Lynx.Modules.Erlang.math
-public import Lynx.Modules.Erlang.sets
-public import Lynx.Modules.Erlang.persistent_term
-public import Lynx.Modules.Erlang.elixir_erl_pass
-public import Lynx.Modules.Erlang.gen_server
-public import Lynx.Modules.Elixir.GenServer
-public import Lynx.Modules.Elixir.Lynx.Client
+public import Lynx.Modules
 public import Lynx.Servers.Client
 public import Lynx.Servers.Unbounded
 
@@ -955,6 +945,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Result.toExcept",
   "Lynx.Result.toExceptRead",
   "Lynx.Result.tryWith",
+  "Lynx.Runner.serve",
   "Lynx.ScheduleChoice",
   "Lynx.ScheduleChoice.current",
   "Lynx.ScheduleChoice.swap",
@@ -1279,6 +1270,21 @@ private def actualDeclarations : MetaM (Array String) := do
 
 private def lines (items : Array String) : String :=
   String.intercalate "\n" items.toList
+
+-- The runner links `Lynx.Modules`, so it has to import every model.
+run_cmd do
+  let files ← System.FilePath.walkDir ("Lynx" / "Modules")
+  let models := files.filterMap fun file =>
+    if file.extension == some "lean" then
+      some <| (file.withExtension "").components.foldl Name.str .anonymous
+    else none
+  if models.isEmpty then throwError "no models found under Lynx/Modules"
+  let env ← getEnv
+  let some index := env.getModuleIdx? `Lynx.Modules | throwError "Lynx.Modules is not imported"
+  let imported := env.header.moduleData[index.toNat]!.imports.map (·.module)
+  let missing := models.filter (!imported.contains ·)
+  unless missing.isEmpty do
+    throwError "Lynx.Modules does not import {missing.toList}"
 
 run_cmd do
   let declarations ← liftTermElabM actualDeclarations
