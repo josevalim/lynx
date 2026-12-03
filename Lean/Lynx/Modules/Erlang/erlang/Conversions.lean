@@ -1,6 +1,7 @@
 module
 
 public import Lynx.Term
+import Lynx.Term.Bitstring.Construction
 
 namespace Erlang.erlang
 open Lynx
@@ -25,6 +26,62 @@ public def «iolist_to_binary/1» (value : Term) : Except Exception Term :=
   match iodataBytes value with
   | some bytes => .ok (.bitstring bytes 0 (Term.Bitstring.valid_aligned bytes))
   | none => .error (.error (.atom "badarg"))
+
+/-- The number of bytes `iolist_to_binary/1` would return. Like binary
+construction, it does not model OTP's `system_limit` for obscene sizes. -/
+public def «iolist_size/1» (value : Term) : Except Exception Term :=
+  match iodataBytes value with
+  | some bytes => .ok (.integer bytes.size)
+  | none => .error (.error (.atom "badarg"))
+
+-- As `iodataBytes`, but any bitstring is an element or a tail.
+private def bitstringList : Term → Option Term
+  | .nil => some (.bitstring ⟨#[]⟩ 0 (Term.Bitstring.valid_aligned _))
+  | .bitstring bytes last valid => some (.bitstring bytes last valid)
+  | .cons head tail => do
+    let first ← match head with
+      | .integer byte =>
+        if 0 ≤ byte ∧ byte ≤ 255 then
+          some (.bitstring ⟨#[UInt8.ofNat byte.toNat]⟩ 0 (Term.Bitstring.valid_aligned _))
+        else none
+      | _ => bitstringList head
+    let rest ← bitstringList tail
+    (Term.Bitstring.append first rest).toOption
+  | _ => none
+
+/-- Concatenate a list of bytes, bitstrings and such lists, with an optional
+bitstring tail. Unlike `iolist_to_binary/1`, the argument must be a list. Like
+binary construction, it does not model the maximum binary size. -/
+public def «list_to_bitstring/1» (value : Term) : Except Exception Term :=
+  match value with
+  | .nil | .cons _ _ =>
+    match bitstringList value with
+    | some bitstring => .ok bitstring
+    | none => .error (.error (.atom "badarg"))
+  | _ => .error (.error (.atom "badarg"))
+
+/-- An OTP digit: `0-9`, then upper-case letters. -/
+private def radixDigit (digit : Nat) : UInt8 :=
+  UInt8.ofNat (if digit < 10 then 48 + digit else 55 + digit)
+
+/-- The digits of `value` in `base`, most significant first, before `digits`.
+`fuel` bounds the number of digits. -/
+private def radixBytes (base : Nat) : Nat → Nat → List UInt8 → List UInt8
+  | 0, _, digits => digits
+  | fuel + 1, value, digits =>
+    let digits := radixDigit (value % base) :: digits
+    if value < base then digits else radixBytes base fuel (value / base) digits
+
+/-- An integer in a base from 2 to 36, with upper-case letter digits and a
+leading `-` when negative. -/
+public def «integer_to_binary/2» : Term → Term → Except Exception Term
+  | .integer value, .integer base =>
+    if 2 ≤ base ∧ base ≤ 36 then
+      let digits := radixBytes base.toNat (value.natAbs + 1) value.natAbs []
+      let bytes := if value < 0 then 45 :: digits else digits
+      .ok (.bitstring ⟨bytes.toArray⟩ 0 (Term.Bitstring.valid_aligned _))
+    else .error (.error (.atom "badarg"))
+  | _, _ => .error (.error (.atom "badarg"))
 
 /-- The Unicode code points in an atom's name. -/
 @[expose] public def «atom_to_list/1» : Term → Except Exception Term
@@ -145,14 +202,78 @@ private def splitSign : List UInt8 → Bool × List UInt8
   | 43 :: rest => (false, rest)
   | bytes => (false, bytes)
 
-/-- An optionally signed decimal integer, without whitespace or underscores. -/
+/-- A decimal integer as OTP reads it from bytes: an optional sign, then digits.
+OTP 29 reads more than 17 significant digits in segments of 17 bytes and wrongly
+accepts a segment that starts with a sign, as in
+`<<"12345678901234567+1234567890123456">>`. This follows the fix that rejects
+them (erlang/otp#11946, erlang/otp#12225). Like arithmetic, it does not model
+OTP's `system_limit` for integers too large to represent. -/
+private def integerText (bytes : List UInt8) : Option Int :=
+  let (negative, digits) := splitSign bytes
+  (digitsValue digits).map fun value => if negative then -(value : Int) else value
+
+/-- An optionally signed decimal integer, without whitespace or underscores.
+Like arithmetic, it does not model OTP's `system_limit` for integers too large
+to represent. -/
 public def «binary_to_integer/1» : Term → Except Exception Term
   | .bitstring bytes 0 _ =>
-    let (negative, digits) := splitSign bytes.toList
-    match digitsValue digits with
-    | some value => .ok (.integer (if negative then -(value : Int) else value))
+    match integerText bytes.toList with
+    | some value => .ok (.integer value)
     | none => .error (.error (.atom "badarg"))
   | _ => .error (.error (.atom "badarg"))
+
+/-- The character in a list element. OTP's `erts_internal:list_to_integer/2`
+reads the low byte of any small integer, so `[305]` reads as `"1"`; this
+follows the intended behaviour, where only a byte is a character. -/
+private def listChar : Term → Option UInt8
+  | .integer value => if 0 ≤ value ∧ value ≤ 255 then some (UInt8.ofNat value.toNat) else none
+  | _ => none
+
+/-- Skip leading `0` characters, counting them. -/
+private def skipZeros (count : Nat) : Term → Nat × Term
+  | .cons head tail =>
+    if listChar head == some 48 then skipZeros (count + 1) tail else (count, .cons head tail)
+  | rest => (count, rest)
+
+/-- Read decimal digits until 18 are read, returning their count, value and
+the rest of the list. -/
+private def readDigits (count value : Nat) : Term → Nat × Nat × Term
+  | .cons head tail =>
+    match listChar head with
+    | some char =>
+      if count ≤ 17 ∧ isDigit char then readDigits (count + 1) (value * 10 + (char.toNat - 48)) tail
+      else (count, value, .cons head tail)
+    | none => (count, value, .cons head tail)
+  | rest => (count, value, rest)
+
+/-- OTP's `list_to_integer/1`: `erts_internal:list_to_integer/2` reads an
+optional sign, zeros and up to 17 digits from the list. With more digits, the
+list is converted by `list_to_binary/1` and read as `binary_to_integer/1`
+reads it. -/
+private def listInteger (list : Term) : Option Int :=
+  let (negative, rest) := match list with
+    | .cons (.integer 45) tail => (true, tail)
+    | .cons (.integer 43) tail => (false, tail)
+    | rest => (false, rest)
+  let (zeros, rest) := skipZeros 0 rest
+  match rest with
+  | .cons _ _ =>
+    let (count, value, rest) := readDigits 0 0 rest
+    if count = 0 then none
+    else if 17 < count then iodataBytes list >>= fun bytes => integerText bytes.toList
+    else match rest with
+      | .nil => some (if negative then -(value : Int) else value)
+      | _ => none
+  | .nil => if zeros = 0 then none else some 0
+  | _ => none
+
+/-- An optionally signed decimal integer from a list of characters. A list of
+more than 17 digits may also contain binaries and nested lists after them, as in
+OTP. It does not model OTP's `system_limit` for integers too large to represent. -/
+public def «list_to_integer/1» (value : Term) : Except Exception Term :=
+  match listInteger value with
+  | some value => .ok (.integer value)
+  | none => .error (.error (.atom "badarg"))
 
 /-! The bytes of `ByteArray.toList`, defined by an index loop, are those of its array. -/
 
@@ -276,8 +397,8 @@ private theorem repr_bytes (m : Nat) : (Nat.repr m).toByteArray = (decimalBytes 
 /-- `binary_to_integer/1` reads back the decimal text of `integer_to_binary/1`. -/
 public theorem binary_to_integer_integer_to_binary (n : Int) :
     («integer_to_binary/1» (.integer n) >>= «binary_to_integer/1») = .ok (.integer n) := by
-  simp only [«integer_to_binary/1», Except.ok_bind, «binary_to_integer/1», String.toUTF8_eq_toByteArray,
-    Int.toString_eq_repr, Int.repr_eq_ite]
+  simp only [«integer_to_binary/1», Except.ok_bind, «binary_to_integer/1», integerText,
+    String.toUTF8_eq_toByteArray, Int.toString_eq_repr, Int.repr_eq_ite]
   by_cases nonneg : 0 ≤ n
   · have bytes : n.toNat.repr.toByteArray.toList = decimalBytes n.toNat := by
       rw [repr_bytes, toList_eq_data, List.toList_data_toByteArray]

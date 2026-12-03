@@ -3,6 +3,7 @@ module
 import Lynx.Modules.Erlang.erlang
 meta import Lynx.Modules.Erlang.erlang
 meta import LynxTest.ProofAudit
+meta import Lynx.Term.Bitstring.Construction
 
 namespace LynxTest.Modules.Conversions
 open Lynx
@@ -182,6 +183,161 @@ theorem list_to_tuple_elements :
       .error (.error (.atom "badarg")) ∧
     Erlang.erlang.«list_to_tuple/1» (.atom "a") = .error (.error (.atom "badarg")) := by
   refine ⟨rfl, rfl, rfl, rfl⟩
+
+/-! `list_to_integer/1`, `binary_to_integer/1`, `integer_to_binary/2`, `iolist_size/1` and
+`list_to_bitstring/1`, checked against Erlang/OTP 29.1.2 on a 64-bit system, except
+for two OTP bugs where the cases expect `badarg`: OTP accepts a sign at the start of each
+17-byte segment of a long number (erlang/otp#11946, fixed by erlang/otp#12225), and
+`list_to_integer/1` reads the low byte of each small integer, so `[305]` reads as `1`. -/
+
+private meta def codes (values : List Int) (tail : Term) : Term :=
+  values.foldr (fun value rest => .cons (.integer value) rest) tail
+
+private meta def bits (values : List Nat) (last : Nat) : Term :=
+  if last = 0 then .bitstring ⟨(values.map UInt8.ofNat).toArray⟩ 0 (Term.Bitstring.valid_aligned _)
+  else Term.Bitstring.ofBits ((Term.Bitstring.toBits ⟨(values.map UInt8.ofNat).toArray⟩ 0).take
+    ((values.length - 1) * 8 + last))
+
+-- Results as Erlang prints them with `~w`.
+private meta def erlang : Except Exception Term → String
+  | .ok (.integer value) => toString value
+  | .ok (.bitstring bytes last _) =>
+    let values := bytes.toList.map (·.toNat)
+    let whole := if last = 0 then values else values.dropLast
+    let tail := if last = 0 then [] else
+      [s!"{(values.getLast!) / 2 ^ (8 - last.val)}:{last.val}"]
+    "<<" ++ ",".intercalate (whole.map toString ++ tail) ++ ">>"
+  | .error (.error (.atom error)) => error
+  | _ => "invalid"
+
+private meta def listIntegerCases : List (Term × String) := [
+  ((codes [49,50,51] .nil), "123"),
+  ((codes [45,49,50,51] .nil), "-123"),
+  ((codes [43,49,50,51] .nil), "123"),
+  ((codes [45,48] .nil), "0"),
+  ((codes [43,48] .nil), "0"),
+  ((codes [48,48,48] .nil), "0"),
+  ((codes [48] .nil), "0"),
+  (.nil, "badarg"),
+  ((codes [45] .nil), "badarg"),
+  ((codes [43] .nil), "badarg"),
+  ((codes [43,45,49] .nil), "badarg"),
+  ((codes [45,45,49] .nil), "badarg"),
+  ((codes [32,49] .nil), "badarg"),
+  ((codes [49,32] .nil), "badarg"),
+  ((codes [49,95,48] .nil), "badarg"),
+  ((codes [48,120,49,48] .nil), "badarg"),
+  ((codes [305] .nil), "badarg"),
+  ((codes [304,53] .nil), "badarg"),
+  ((codes [49,-207] .nil), "badarg"),
+  ((codes [49,50] (.atom "x")), "badarg"),
+  ((codes [49] (bits [50] 0)), "badarg"),
+  ((codes [48,48] (.atom "x")), "badarg"),
+  ((codes [48] (.cons (.atom "a") .nil)), "badarg"),
+  ((.cons (.atom "a") .nil), "badarg"),
+  ((codes [49] (.cons (.atom "a") .nil)), "badarg"),
+  ((codes [1180591620717411303424] .nil), "badarg"),
+  ((codes [49,1180591620717411303424] .nil), "badarg"),
+  ((codes [576460752303423537] .nil), "badarg"),
+  ((codes [-576460752303422415] .nil), "badarg"),
+  ((codes [57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57] .nil), "99999999999999999"),
+  ((codes [57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57] .nil), "999999999999999999"),
+  ((codes [45,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57] .nil), "-999999999999999999"),
+  ((codes [48,48,48,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57] .nil), "999999999999999999"),
+  ((codes [305,305,305,305,305,305,305,305,305,305,305,305,305,305,305,305,305,305] .nil), "badarg"),
+  ((codes [57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,305] .nil), "badarg"),
+  ((codes [57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57] (.cons (bits [53] 0) .nil)), "9999999999999999995"),
+  ((codes [57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57] (bits [53] 0)), "9999999999999999995"),
+  ((codes [57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57] (.cons (codes [53] .nil) .nil)), "9999999999999999995"),
+  ((.cons (codes [49] .nil) (codes [57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57] .nil)), "badarg"),
+  ((codes [57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,43,53] .nil), "badarg"),
+  ((codes [49,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,43,53] .nil), "badarg"),
+  ((codes [49,49,50,51,52,53,54,55,56,57,48,49,50,51,52,53,54,55,43,49,50,51,52,53,54,55,56,57,48,49,50,51,52,53,54] .nil), "badarg"),
+  ((codes [49,50,51,52,53,54,55,56,57,48,49,50,51,52,53,54,55,43,49,50,51,52,53,54,55,56,57,48,49,50,51,52,53,54] .nil), "badarg"),
+  ((codes [45,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,49] .nil), "-1"),
+  ((.cons (bits [49] 0) .nil), "badarg"),
+  ((bits [49] 0), "badarg"),
+  ((.atom "a"), "badarg"),
+  ((.integer (12)), "badarg")]
+#guard listIntegerCases.all fun (input, expected) =>
+  erlang (Erlang.erlang.«list_to_integer/1» input) == expected
+
+private meta def binaryIntegerCases : List (Term × String) := [
+  ((bits [49,50,51] 0), "123"),
+  ((bits [45,49,50,51] 0), "-123"),
+  ((bits [43,48] 0), "0"),
+  ((bits [] 0), "badarg"),
+  ((bits [45] 0), "badarg"),
+  ((bits [49,32] 0), "badarg"),
+  ((bits [49,46,48] 0), "badarg"),
+  ((bits [57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57] 0), "99999999999999999"),
+  ((bits [57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57] 0), "999999999999999999"),
+  ((bits [45,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57] 0), "-999999999999999999999999999999"),
+  ((bits [49,50,51,52,53,54,55,56,57,48,49,50,51,52,53,54,55,43,49,50,51,52,53,54,55,56,57,48,49,50,51,52,53,54] 0), "badarg"),
+  ((bits [49,50,51,52,53,54,55,56,57,48,49,50,51,52,53,54,55,45,49,50,51,52,53,54,55,56,57,48,49,50,51,52,53,54] 0), "badarg"),
+  ((bits [43,49,50,51,52,53,54,55,56,57,48,49,50,51,52,53,54,49,50,51,52,53,54,55,56,57,48,49,50,51,52,53,54,55] 0), "123456789012345612345678901234567"),
+  ((bits [45,43,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57] 0), "badarg"),
+  ((bits [45,43,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57] 0), "badarg"),
+  ((bits [49,49,50,51,52,53,54,55,56,57,48,49,50,51,52,53,54,55,43,49,50,51,52,53,54,55,56,57,48,49,50,51,52,53,54] 0), "badarg"),
+  ((bits [57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,120] 0), "badarg"),
+  ((bits [48,48,48,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,57,120] 0), "badarg"),
+  ((bits [45,49,50,51,52,53,54,55,56,57,48,49,50,51,52,53,54,55,45,49,50,51,52,53,54,55,56,57,48,49,50,51,52,53,54] 0), "badarg")]
+#guard binaryIntegerCases.all fun (input, expected) =>
+  erlang (Erlang.erlang.«binary_to_integer/1» input) == expected
+
+private meta def radixCases : List ((Term × Term) × String) := [
+  (((.integer (255)), (.integer (16))), "<<70,70>>"),
+  (((.integer (-255)), (.integer (16))), "<<45,70,70>>"),
+  (((.integer (0)), (.integer (2))), "<<48>>"),
+  (((.integer (35)), (.integer (36))), "<<90>>"),
+  (((.integer (-35)), (.integer (36))), "<<45,90>>"),
+  (((.integer (1)), (.integer (1))), "badarg"),
+  (((.integer (1)), (.integer (37))), "badarg"),
+  (((.integer (1)), (.atom "a")), "badarg"),
+  (((.atom "a"), (.integer (10))), "badarg"),
+  (((.integer (1180591620717411303424)), (.integer (36))), "<<54,88,53,75,88,84,86,85,87,73,76,85,75,71>>"),
+  (((.integer (-1180591620717411303424)), (.integer (2))), "<<45,49,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48>>"),
+  (((.integer (1)), (.integer (1180591620717411303424))), "badarg"),
+  (((.integer (123456789)), (.integer (10))), "<<49,50,51,52,53,54,55,56,57>>"),
+  (((.integer (1295)), (.integer (36))), "<<90,90>>")]
+#guard radixCases.all fun ((value, base), expected) =>
+  erlang (Erlang.erlang.«integer_to_binary/2» value base) == expected
+
+private meta def iolistSizeCases : List (Term × String) := [
+  ((bits [1,2] 0), "2"),
+  ((codes [1] (.cons (bits [2,3] 0) (bits [4] 0))), "4"),
+  ((codes [1] (.integer (2))), "badarg"),
+  ((bits [32] 3), "badarg"),
+  ((.cons (bits [32] 3) .nil), "badarg"),
+  ((.integer (256)), "badarg"),
+  ((codes [256] .nil), "badarg"),
+  ((codes [-1] .nil), "badarg"),
+  ((.atom "a"), "badarg"),
+  (.nil, "0"),
+  ((.cons .nil (.cons (.cons .nil .nil) .nil)), "0"),
+  ((.cons (codes [1] (.cons (codes [2] .nil) .nil)) (.cons (bits [] 0) (bits [3,4,5] 0))), "5"),
+  ((.cons (.atom "a") .nil), "badarg")]
+#guard iolistSizeCases.all fun (input, expected) =>
+  erlang (Erlang.erlang.«iolist_size/1» input) == expected
+
+private meta def bitstringListCases : List (Term × String) := [
+  ((.cons (bits [32] 3) (codes [1] (.cons (.cons (bits [16] 5) .nil) (bits [192] 2)))), "<<32,34,3:2>>"),
+  ((bits [32] 3), "badarg"),
+  ((codes [1] (.integer (2))), "badarg"),
+  ((codes [256] .nil), "badarg"),
+  (.nil, "<<>>"),
+  ((.atom "a"), "badarg"),
+  ((.cons (bits [] 0) (bits [128] 1)), "<<1:1>>"),
+  ((codes [1] (bits [] 0)), "<<1>>"),
+  ((.cons (bits [128] 1) .nil), "<<1:1>>"),
+  ((.cons (.cons (bits [128] 1) .nil) .nil), "<<1:1>>"),
+  ((.cons (bits [128] 1) (.cons (bits [2] 7) .nil)), "<<129>>"),
+  ((codes [1,2,3] .nil), "<<1,2,3>>"),
+  ((codes [-1] .nil), "badarg"),
+  ((.cons .nil (.cons (bits [160] 3) (.cons (.cons (.cons (bits [128] 2) .nil) .nil) .nil))), "<<22:5>>"),
+  ((.cons (.atom "a") .nil), "badarg")]
+#guard bitstringListCases.all fun (input, expected) =>
+  erlang (Erlang.erlang.«list_to_bitstring/1» input) == expected
 
 /-- Decimal text produced by `integer_to_binary/1` reads back as the same integer. -/
 theorem integer_binary_round_trip (n : Int) :
