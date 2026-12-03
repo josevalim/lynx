@@ -673,15 +673,120 @@ defmodule Lynx do
   def var(name) when is_atom(name), do: %Lynx.Var{name: name}
 
   @doc """
+  Translates the given functions, and the functions they call, to Lean, and
+  writes the Lean source of every translated module to `path`.
+
+      Lynx.translate([{:lists, :sum, 1}], "lean")
+
+  This is useful for inspecting the translated definitions and their imports
+  before writing laws about them.
+
+  `mfas` is a list of `{module, function, arity}` tuples. Modules must be
+  available on the code path. For modules defined in scripts and tests, use
+  `Lynx.Recorder` to record the module. All modules must be compiled with
+  `:debug_info`.
+
+  The translated modules are elaborated by Lean, without laws, and their sources
+  are written to `path` by module path, such as `path/Erlang/json.lean`, whether
+  they elaborate or not.
+
+  A report's `:status` is `:ok` when verification succeeds, `:error` when it fails,
+  or `:skipped` when a dependency failed. Lean verification failures are returned
+  as reports with `:diagnostics`. They do not raise. Check that every report has
+  `status: :ok` to establish successful translation.
+
+  Raises on translation failures, including unsupported code, and on failures
+  to run Lean or read its response.
+
+  ## Options
+
+    * `:termination_suffixes` - a map of `{module, function, arity}` to a
+      `Lynx.Lean` termination suffix, attached to a translated function. The
+      suffix does not change the function's embedding (see "Embedding levels
+      model"). Targets must be translated; annotations do not add translation
+      roots. A value of `{lean_source, opts}` takes the options of
+      `Lynx.Case.termination_suffix/3`.
+
+    * `:cutoffs` - a list of `{module, function, arity}` or modules to leave
+      untranslated, selected functions or every function of selected modules.
+      Calls to these functions raise `Lynx.Exception.exhausted`, which no handler
+      catches. Successful-return proofs must show they are unreachable. The cut
+      off functions of each module are defined in a module of their own, named
+      after it with `._cutoffs`, which only the modules that call them import.
+
+    * `:dynamic` - a list of `{module, function, arity}` that calls by name may
+      reach, as with `Lynx.Case.dynamic/1`.
+
+    * `:prelude` - a directory of Lean modules verified before the translated
+      definitions, as with `Lynx.Case.prelude/1`.
+
+    * `:postlude` - a directory of Lean modules verified after the translated
+      definitions and before laws, as with `Lynx.Case.postlude/1`. Relative
+      directories are expanded against the current working directory.
+
+    * `:options` - a keyword list of Lean options, such as `maxHeartbeats` or
+      `maxRecDepth`, set at the top of every translated module. Names are passed
+      to Lean as given. Proofs remain kernel-checked.
+
+    * `:cache` - set to `false` to verify every module without the persistent
+      cache, or to a directory to cache there instead.
+
+  """
+  @spec translate([mfa()], Path.t(), keyword()) :: [report()]
+  def translate(mfas, path, opts \\ [])
+      when is_list(mfas) and is_binary(path) and is_list(opts) do
+    if mfas == [] do
+      raise ArgumentError, "no functions given to translate"
+    end
+
+    translation =
+      Enum.reduce(mfas, Lynx.Translation.new(opts), fn
+        {module, function, arity}, translation
+        when is_atom(module) and is_atom(function) and is_integer(arity) and arity >= 0 ->
+          Lynx.Translation.translate(translation, module, [{function, arity}])
+
+        other, _translation ->
+          raise ArgumentError, "expected {module, function, arity}, got: #{inspect(other)}"
+      end)
+
+    files = Lynx.Translation.assemble(translation)
+    opts = Keyword.take(opts, [:options, :cache, :prelude, :postlude])
+    Lynx.Commands.verify!(@lean_dir, files, opts ++ [debug_dir: path, debug: :lean])
+  end
+
+  @doc """
   Verifies the given `laws` about functions of `module`.
 
   This is useful for verifying laws about Erlang modules, or when you want to
   control when laws are verified. For ExUnit integration, see `Lynx.Case`.
 
-  `module` is either a module available on the code path, a module compiled
-  in memory whose bytecode `Lynx.Recorder` recorded, or the BEAM binary of a
-  module compiled in memory. It must be compiled with debug info. The modules
-  its laws reach are found the same way.
+  `module` is either a module available on the code path or the BEAM binary of a
+  module compiled in memory. For modules defined in scripts and tests, use
+  `Lynx.Recorder` to record the module. All modules must be compiled with
+  `:debug_info`. The modules reached by laws are found the same way.
+
+  The laws and proofs, together with every module they depend on, are verified
+  within a single Lean execution.
+
+  It returns one report per translated module, in dependency order, including
+  dependencies. Raises on invalid laws and translation failures, including
+  unsupported code, and on failures to run Lean or read its response.
+
+  A report's `:status` is `:ok` when verification succeeds, `:error` when it fails,
+  or `:skipped` when a dependency failed. Lean verification failures are returned
+  as reports with `:diagnostics`. They do not raise. Check that every report has
+  `status: :ok` to establish successful verification.
+
+  Reports also include the source `:file`, translated `:module` name, `:time_ms`,
+  and whether a cached result was used (`:cached`). See `t:report/0` and
+  `t:diagnostic/0` for the complete structure.
+
+  `:theorems` lists each law's name (including its arity) and elaboration time in
+  milliseconds. Laws elaborate in parallel, so each time is measured from the start
+  of the law until its proof is checked, while other laws elaborate alongside it.
+  Cached and skipped modules have an empty list.
+
+  ## Laws
 
   Each law is a map with the following keys:
 
@@ -750,72 +855,27 @@ defmodule Lynx do
         }
       ])
 
-  The laws and proofs, together with every module they depend on, are verified
-  within a single Lean execution. Returns one report per translated module, in
-  dependency order, including dependencies.
-
-  A report's `:status` is `:ok` when verification succeeds, `:error` when it fails,
-  or `:skipped` when a dependency failed. Lean verification failures are returned
-  as reports with `:diagnostics`; they do not raise. Check that every report has
-  `status: :ok` to establish successful verification.
-
-  Reports also include the source `:file`, translated `:module` name, `:time_ms`,
-  and whether a cached result was used (`:cached`). See `t:report/0` and
-  `t:diagnostic/0` for the complete structure.
-
-  `:theorems` lists each law's name (including its arity) and elaboration time in
-  milliseconds. Laws elaborate in parallel, so each time is measured from the start
-  of the law until its proof is checked, while other laws elaborate alongside it.
-  Cached and skipped modules have an empty list.
-
   ## Options
 
-  Pass `termination_suffixes: %{{module, function, arity} => lean_source}` to attach
-  a `Lynx.Lean` termination suffix to a translated function. The suffix does not
-  change the function's embedding (see "Embedding levels model"). Targets must be
-  translated by the laws being verified; annotations do not add translation roots.
-  A value of `{lean_source, opts}` takes the options of `Lynx.Case.termination_suffix/3`.
+    * `:debug_dir` - a directory where the Lean source of every translated module
+      is written by module path, such as `dir/Erlang/json.lean`, when a module does
+      not verify. The sources show the translated code, which is useful when
+      writing proofs.
 
-  Pass `cutoffs: [{module, function, arity} | module]` to leave selected functions,
-  or every function of selected modules, untranslated. Calls to these functions
-  raise `Lynx.Exception.exhausted`, which no handler catches. Successful-return
-  proofs must show they are unreachable. The cut off functions of each module are
-  defined in a module of their own, named after it with `._cutoffs`, which only
-  the modules that call them import.
+    * `:debug` - set to `:lean` to write the sources to `:debug_dir` even when
+      every module verifies. Set to `:olean` to also write the compiled files of
+      every verified module next to its source, such as `dir/Erlang/json.olean`.
+      Adding the directory to `LEAN_PATH` then lets Lean tools, such as profilers,
+      load the translated modules by name.
 
-  Pass `dynamic: [{module, function, arity}]` to declare the functions that calls
-  by name may reach, as with `Lynx.Case.dynamic/1`.
+    * `:export` - a path where the elaborated declarations of the translated
+      modules, with their dependencies, are written in Lean's export format. Check
+      them with Lean's kernel and the independent checkers bundled with Lean using
+      `lake check --from-export`, as described in "Independent kernel checks".
+      Exporting bypasses the verification cache, and the export is written only
+      when every module verifies.
 
-  Pass `prelude: dir` to verify the Lean modules in a directory before the
-  translated definitions, as with `Lynx.Case.prelude/1`.
-
-  Pass `postlude: dir` to verify the Lean modules in a directory after the
-  translated definitions and before the laws, as with `Lynx.Case.postlude/1`.
-  Relative directories are expanded against the current working directory.
-
-  Pass `options: [name: value]` to set Lean options, such as `maxHeartbeats` or
-  `maxRecDepth`, at the top of every translated module. Names are passed to
-  Lean as given. Proofs remain kernel-checked.
-
-  Pass `debug_dir: dir` to write the Lean source of every translated module to
-  `dir` by module path, such as `dir/Erlang/json.lean`, when a module does not
-  verify. Also pass `debug: :lean` to write them even when every module verifies.
-  The sources show the translated code, which is useful when writing proofs.
-  Pass `debug: :olean` to also write the compiled files of every verified module
-  next to its source, such as `dir/Erlang/json.olean`. Adding `dir` to `LEAN_PATH`
-  then lets Lean tools, such as profilers, load the translated modules by name.
-
-  Pass `export: path` to write the elaborated declarations of the translated modules,
-  with their dependencies, in Lean's export format. Check them with Lean's kernel and
-  the independent checkers bundled with Lean using `lake check --from-export`, as
-  described in "Independent kernel checks". Exporting bypasses the verification
-  cache, and the export is written only when every module verifies.
-
-  Pass `cache: false` to verify every module without the persistent cache, or
-  `cache: dir` to cache in another directory.
-
-  Raises on invalid laws and translation failures, including unsupported code,
-  and on failures to run Lean or read its response.
+  And all other options from `translate/3`.
   """
   @spec verify(module() | binary(), [law()], keyword()) :: [report()]
   def verify(module, laws, opts \\ []) when is_list(laws) and is_list(opts) do
