@@ -804,6 +804,92 @@ erl_bif_persistent.c). -/
           | none => rest } }
   | none => state
 
+/-- The process a process monitors with a reference, if any. -/
+@[expose] def ProcessState.monitorTarget (process : ProcessState) (reference : List Nat) : Option PID :=
+  (Kernel.find? (·.1 == reference) process.monitoring).map (·.2)
+
+/-- Whether a signal starts the monitor with a reference. -/
+@[expose] def Signal.starts (reference : List Nat) : Signal → Bool
+  | .monitor reference' => reference' == reference
+  | _ => false
+
+/-- A live target forgets a monitor its watcher ended: the monitor, or the
+signal that would start it, if the target has not handled it yet. In OTP, the
+demonitor signal follows the monitor signal, so the target ends without the
+monitor either way, and a monitor only ever sends a `DOWN` the watcher drops. A
+target that ended already turned its monitors into `DOWN`s, and answers a
+monitor signal with one, both of which the watcher drops, as OTP ignores a
+demonitor signal to a process that ended. -/
+@[expose] def ProcessState.forget (reference : List Nat) (process : ProcessState) : ProcessState :=
+  match process.exiting with
+  | none =>
+      { process with
+        queue := Kernel.filter (fun entry => !entry.signal.starts reference) process.queue
+        monitors := Kernel.filter (·.1 != reference) process.monitors }
+  | some _ => process
+
+theorem ProcessState.forget_live {process : ProcessState} (live : process.exiting = none) (reference : List Nat) :
+    process.forget reference = { process with
+      queue := Kernel.filter (fun entry => !entry.signal.starts reference) process.queue
+      monitors := Kernel.filter (·.1 != reference) process.monitors } := by
+  unfold ProcessState.forget; rw [live]
+
+theorem ProcessState.forget_ended {process : ProcessState} {exiting : Exiting} (ended : process.exiting = some exiting)
+    (reference : List Nat) : process.forget reference = process := by
+  unfold ProcessState.forget; rw [ended]
+
+/-- Forgetting a monitor as a record update. -/
+theorem ProcessState.forget_eq (reference : List Nat) (process : ProcessState) :
+    process.forget reference = { process with
+      queue := if process.exiting.isNone then Kernel.filter (fun entry => !entry.signal.starts reference) process.queue
+        else process.queue
+      monitors := if process.exiting.isNone then Kernel.filter (·.1 != reference) process.monitors
+        else process.monitors } := by
+  unfold ProcessState.forget
+  split <;> rename_i exiting <;> simp only [exiting, Option.isNone_none, Option.isNone_some, ↓reduceIte,
+    Bool.false_eq_true]
+  rw [← exiting]
+
+/-- Forgetting a monitor only drops queued signals and monitors. -/
+theorem ProcessState.forget_keeps (reference : List Nat) (process : ProcessState) :
+    (∀ entry ∈ (process.forget reference).queue, entry ∈ process.queue) ∧
+      (process.forget reference).exiting = process.exiting ∧ (process.forget reference).links = process.links ∧
+      (process.forget reference).children = process.children ∧
+      (process.forget reference).monitoring = process.monitoring ∧
+      (process.forget reference).refCounter = process.refCounter ∧
+      (process.forget reference).trapExit = process.trapExit ∧ (process.forget reference).parked = process.parked := by
+  cases exiting : process.exiting with
+  | none =>
+    rw [ProcessState.forget_live exiting]
+    refine ⟨fun entry mem => ?_, exiting.symm ▸ rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    simp only [Kernel.filter_eq, List.mem_filter] at mem
+    exact mem.1
+  | some _ =>
+    rw [ProcessState.forget_ended exiting]
+    exact ⟨fun _ mem => mem, exiting, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- The target of a monitor forgets it, once its watcher demonitors it. -/
+@[expose] def State.forgetMonitor (state : State) (watcher : PID) (target : Option PID) (reference : List Nat) :
+    State :=
+  match target with
+  | some target => if target == watcher then state else state.modify target (·.forget reference)
+  | none => state
+
+/-- What holds of a state, and of it with any record forgetting a monitor,
+holds after a target forgets a monitor. -/
+theorem State.forgetMonitor_cases {holds : State → Prop} {state : State} (watcher : PID)
+    (target : Option PID) (reference : List Nat) (base : holds state)
+    (modified : ∀ target, holds (state.modify target (·.forget reference))) :
+    holds (state.forgetMonitor watcher target reference) := by
+  unfold State.forgetMonitor
+  cases target with
+  | none => exact base
+  | some target =>
+    dsimp only
+    split
+    · exact base
+    · exact modified target
+
 /-- Answer a request from a process. -/
 @[expose] def State.request (state : State) (processId : PID) (next : Term → Result β) :
     Request → Answer β
@@ -818,14 +904,19 @@ erl_bif_persistent.c). -/
       .reply (.reference reference) state
   | .demonitor reference flush info =>
       -- The target only sends a `DOWN` that this process drops, so no signal is
-      -- needed. An inactive monitor may have delivered its `DOWN`
+      -- needed, and the target forgets the monitor at once
+      -- (`ProcessState.forget`), as it would once OTP's demonitor signal
+      -- reaches it: until then it only reads its monitors as it exits, to send
+      -- `DOWN`s this process drops. A parked monitor signal is never sent. An
+      -- inactive monitor may have delivered its `DOWN`
       -- (`ProcessState.demonitor`). While the monitor's `DOWN` is queued, OTP may
       -- handle it at any time, which a reply telling whether the monitor was
       -- active, or a `DOWN` left in the mailbox without `flush`, tells: that race
       -- is not modeled.
       let process := state.process processId
       let active := Kernel.any process.monitoring (·.1 == reference)
-      let state' := state.modify processId (·.demonitor reference flush info)
+      let state' := (state.modify processId (·.demonitor reference flush info)).forgetMonitor processId
+        (process.monitorTarget reference) reference
       if (info || !flush) && process.downQueued reference then
         .continue (.error (Exception.exhaustedBy
           "a demonitor that tells whether its monitor's DOWN was handled, while it may be, is not modeled")) state'

@@ -527,7 +527,15 @@ private theorem enqueue (changed : state.Changed processId related state') (unse
 
 end State.Changed
 
-
+/-- Forgetting the monitor a process's own demonitor ends at its target keeps a
+relation between the target's records, when the target is the process the
+relation is about. -/
+private def Forgets {α : Type} (related : Option ProcessState → Option ProcessState → Prop) (state : State)
+    (processId other : PID) (task : Task α) : Prop :=
+  ∀ reference flush info (next : Term → Result task.β),
+    task.computation = .request (.demonitor reference flush info) next →
+    (state.process other).monitorTarget reference = some processId → ∀ {first second}, related first second →
+      related (first.map (·.forget reference)) (second.map (·.forget reference))
 
 /-- Two answers to a request that agree but for a process's record. -/
 private def Answer.Changes {β : Type} (processId : PID) (related : Option ProcessState → Option ProcessState → Prop) :
@@ -543,8 +551,32 @@ namespace State.Changes
 
 variable {processId : PID} {related : Option ProcessState → Option ProcessState → Prop} {state state' : State}
 
+/-- A target forgetting a monitor, in both, where forgetting it keeps the relation
+when the target is the process. -/
+private theorem forgetMonitor (changed : state.Changes processId related state') (watcher : PID)
+    (target : Option PID) (reference : List Nat)
+    (forgets : target = some processId → watcher ≠ processId → ∀ {first second}, related first second →
+      related (first.map (·.forget reference)) (second.map (·.forget reference))) :
+    (state.forgetMonitor watcher target reference).Changes processId related
+      (state'.forgetMonitor watcher target reference) := by
+  unfold State.forgetMonitor
+  cases target with
+  | none => exact changed
+  | some target =>
+    dsimp only
+    split
+    · exact changed
+    · rename_i differ
+      by_cases same : target = processId
+      · subst same
+        exact changed.modifyRelated (forgets rfl (fun same => differ (by simp [same])) changed.related)
+      · exact changed.modify same _
+
 private theorem request (changed : state.Changes processId related state') (unseen : Unnoticed related)
-    {other : PID} (differ : other ≠ processId) {β : Type} (next : Term → Result β) (query : Request) :
+    {other : PID} (differ : other ≠ processId) {β : Type} (next : Term → Result β) (query : Request)
+    (forgets : ∀ reference flush info, query = .demonitor reference flush info →
+      (state.process other).monitorTarget reference = some processId → ∀ {first second}, related first second →
+        related (first.map (·.forget reference)) (second.map (·.forget reference))) :
     Answer.Changes processId related (state.request other next query) (state'.request other next query) := by
   cases query with
   | monitor target alias =>
@@ -555,9 +587,10 @@ private theorem request (changed : state.Changes processId related state') (unse
     · exact ⟨rfl, allocated⟩
     · exact ⟨rfl, (allocated.unpark unseen other).modify differ _⟩
   | demonitor reference flush info =>
+    have forgets := forgets reference flush info rfl
     simp only [State.request, changed.process_other differ]
     repeat' split
-    all_goals exact ⟨rfl, changed.modify differ _⟩
+    all_goals exact ⟨rfl, (changed.modify differ _).forgetMonitor _ _ _ fun same _ => forgets same⟩
   | link target =>
     simp only [State.request, changed.process_other differ, changed.alive unseen]
     split
@@ -635,7 +668,6 @@ private theorem request (changed : state.Changes processId related state') (unse
     exact ⟨rfl, changed.modify differ _⟩
   | choose => exact ⟨rfl, changed⟩
   | iterate => exact ⟨rfl, changed⟩
-
 
 private theorem exitSignal (changed : state.Changes processId related state') {target : PID}
     (differ : target ≠ processId) (source : PID) (reason : Term) (linked normalKills : Bool) :
@@ -774,7 +806,8 @@ private theorem returned (changed : state.Changes processId related state') (uns
 
 private theorem own (changed : state.Changes processId related state') (unseen : Unnoticed related)
     {other : PID} (differ : other ≠ processId) (task : Task α)
-    (fresh : Kernel.append other [(state.process other).children + 1] ≠ processId) :
+    (fresh : Kernel.append other [(state.process other).children + 1] ≠ processId)
+    (forgets : Forgets related state processId other task) :
     Option.Rel (Transition.Changes processId related) (task.own state other).head? (task.own state' other).head? := by
   obtain ⟨computation, finish, wait, loop⟩ := task
   cases wait with
@@ -814,7 +847,8 @@ private theorem own (changed : state.Changes processId related state') (unseen :
         · exact .some ⟨rfl, rfl, rfl, rfl, changed⟩
   | request query next =>
     simp only [Task.own]
-    have answered := changed.request unseen differ next query
+    have answered := changed.request unseen differ next query fun reference flush info same =>
+      forgets reference flush info next (by rw [same])
     revert answered
     generalize state.request other next query = answer
     generalize state'.request other next query = answer'
@@ -981,6 +1015,8 @@ private theorem Config.step_changed {state state' : State} {tasks : List (PID ×
     (quiet : ∀ {target : PID}, key = .phase processId ∨ key = .link processId target → False)
     (owner : key.owner ≠ some processId)
     (busy : ∀ {task : Task α}, Kernel.lookup processId tasks = some task → task.unparks state processId = false)
+    (forgets : ∀ {other : PID} {task : Task α}, key = .own other → Kernel.lookup other tasks = some task →
+      Forgets related state processId other task)
     (step : (Config.running state tasks finished false).stepOf key = some (event, next)) :
     ∃ next', (Config.running state' (rewriteTask processId (fun _ => [(processId, task')]) tasks) finished false).stepOf
         key = some (event, next') ∧
@@ -1026,7 +1062,7 @@ private theorem Config.step_changed {state state' : State} {tasks : List (PID ×
         rcases Task.own_pids (List.mem_of_head? head) entry inside with same | child
         · rw [same]; exact differ
         · rw [child]; exact spawns found differ)
-      (changed.own unseen differ other' (spawns found differ)) head
+      (changed.own unseen differ other' (spawns found differ) (forgets rfl found)) head
       (within.own (List.mem_of_head? head)) (fun _ head' => within'.own (List.mem_of_head? head'))
     rw [← event']
     exact ⟨_, Config.stepOf_own_of (tasks' differ found) head', result⟩
@@ -1241,6 +1277,30 @@ private def ChangedAs (processId : PID) (ok : ProcessState → Prop) (change : P
     (process process' : ProcessState) : Prop :=
   ok process ∧ process.exiting = none ∧ process'.exiting = none ∧
     ∀ gone, normRecord gone processId process' = normRecord gone processId (change process)
+
+/-- Forgetting a monitor commutes with normalizing a live record, which drops
+only queued signals inert whatever the queue and monitors hold. -/
+private theorem normRecord_forget {gone : PID → Bool} {processId : PID} {process : ProcessState}
+    (live : process.exiting = none) (reference : List Nat) :
+    normRecord gone processId (process.forget reference) = (normRecord gone processId process).forget reference := by
+  rw [normRecord_live ((ProcessState.forget_keeps reference process).2.1.trans live), normRecord_live live]
+  simp only [ProcessState.forget_eq, live, inert, Option.isNone_none, ↓reduceIte, Kernel.filter_eq,
+    List.filter_filter, Bool.and_comm]
+
+/-- Records related by a change stay related as both forget a monitor, when
+forgetting it keeps `ok` and commutes with the change. -/
+private theorem ChangedAs.forget {processId : PID} {ok : ProcessState → Prop} {change : ProcessState → ProcessState}
+    {reference : List Nat} (exiting : ∀ {process}, ok process → (change process).exiting = process.exiting)
+    (keeps : ∀ process, ok process → ok (process.forget reference) ∧
+      change (process.forget reference) = (change process).forget reference)
+    {first second : ProcessState} (related : ChangedAs processId ok change first second) :
+    ChangedAs processId ok change (first.forget reference) (second.forget reference) := by
+  obtain ⟨ok', live, live', same⟩ := related
+  obtain ⟨ok'', commutes⟩ := keeps first ok'
+  refine ⟨ok'', (ProcessState.forget_keeps reference first).2.1.trans live,
+    (ProcessState.forget_keeps reference second).2.1.trans live', fun gone => ?_⟩
+  rw [normRecord_forget live', same gone, commutes,
+    normRecord_forget ((exiting ok').trans live)]
 
 private theorem mem_normRecord_link {gone : PID → Bool} {processId : PID} {process : ProcessState}
     (live : process.exiting = none) {entry : Entry} (link : entry.signal = .link) :
@@ -1518,6 +1578,11 @@ private theorem recordChange_normRecord {gone : PID → Bool} {processId : PID} 
 private def Keeps (process : ProcessState) (other : ProcessState) : Prop :=
   other.mailbox = process.mailbox ∧ other.pdict = process.pdict ∧ other.recorded = process.recorded ∧
     other.refCounter = process.refCounter
+
+/-- Forgetting a monitor keeps what a process's own step reads. -/
+private theorem Keeps.forget {base process : ProcessState} (keeps : Keeps base process) (reference : List Nat) :
+    Keeps base (process.forget reference) := by
+  rw [ProcessState.forget_eq]; exact keeps
 
 private theorem hidden_store (process : ProcessState) (env : Environment) :
     Hidden (Keeps process) (storeChange env) :=
@@ -2269,9 +2334,11 @@ private theorem requestSelf
         (Same (Queued entry) (queueChange queue mailbox links)) (state'.modify processId (·.demonitor reference flush info)) := by
       rw [State.modify_found found, State.modify_found found'']
       exact changed.setRelated ⟨queuedAfter, commutes⟩
+    have forgotten := State.Changes.forgetMonitor related processId (process.monitorTarget reference) reference
+      fun _ differ => absurd rfl differ
     simp only [State.request, processOf, processOf', downs, monitoring]
     repeat' split
-    all_goals exact ⟨rfl, related⟩
+    all_goals exact ⟨rfl, forgotten⟩
   | link target =>
     simp only [State.request, processOf, processOf', changed.alive unseen, queueChange]
     by_cases self : target = processId
@@ -2798,6 +2865,11 @@ private theorem State.requestEffect_staged (state : State) (processId : PID) (qu
     refine .inl ?_
     simp only [State.requestEffect, State.allocate]
     exact (Effect.Unshared.modify _ _).andThen (Effect.Unshared.ite _ (Effect.Unshared.retime _) Effect.Unshared.empty)
+  case demonitor =>
+    refine .inl ?_
+    simp only [State.requestEffect]
+    exact (Effect.Unshared.modify _ _).andThen
+      (forgetEffect_cases Effect.Unshared.empty (fun _ => Effect.Unshared.modify _ _) _ _)
   all_goals (refine .inl ?_; simp only [State.requestEffect]; unshared)
 
 /-- A process's own step leaves the persistent terms as they are, unless it
@@ -2908,6 +2980,12 @@ private theorem Config.forced_other {elapsed : PID → Nat → Nat} {state : Sta
       normRecord gone processId (change process))
     (owner : key'.owner ≠ some processId) (busy : task.unparks state processId = false)
     (step' : (Config.running state tasks finished false).stepOf key' = some (event', middle))
+    -- Another process's demonitor targeting the process makes it forget the monitor.
+    (forgets : ∀ {other : PID} {task'' : Task α}, key' = .own other → Kernel.lookup other tasks = some task'' →
+      ∀ reference flush info (next : Term → Result task''.β),
+        task''.computation = .request (.demonitor reference flush info) next →
+        (state.process other).monitorTarget reference = some processId → ∀ process, ok process →
+          ok (process.forget reference) ∧ change (process.forget reference) = (change process).forget reference)
     (atMiddle : ∀ (raw : State) (tasks₁ : List (PID × Task α)) (finished₁ : Option (Except Exception α))
       (process₁ : ProcessState), raw.Within elapsed →
       (Config.running raw.normalize tasks₁ finished₁ false).Reachable elapsed →
@@ -2938,7 +3016,10 @@ private theorem Config.forced_other {elapsed : PID → Nat → Nat} {state : Sta
       (fun found differ => fresh.child found lookup) (fun {target} same => by
         rcases same with rfl | rfl <;>
           simp [Config.stepOf, State.phase, State.linkPhase, found, live] at step') owner
-      (fun found' => by rw [lookup] at found'; cases found'; exact busy) step'
+      (fun found' => by rw [lookup] at found'; cases found'; exact busy)
+      (fun same found' reference flush info next computation target => rel_map fun related =>
+        ChangedAs.forget hidden.exiting (forgets same found' reference flush info next computation target) related)
+      step'
   · subst same
     exact .inl ⟨event', stepped⟩
   · have reachableMiddle := reachable₀.step (Config.step_of_stepOf step')
@@ -3019,7 +3100,7 @@ private theorem Config.forced_own_other {elapsed : PID → Nat → Nat} {config 
     simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
     rw [show state.normalize = (state.set processId (id process)).normalize by rw [id, State.set_self sorted found]]
     refine Config.forced_other (key := .own processId) reachable lookup found live ⟨rfl, rfl, rfl, rfl⟩ (hidden_keeps process)
-      (renormalize_of_clean (change := id) clean) owner (by simp_all [Task.unparks]) step' ?_
+      (renormalize_of_clean (change := id) clean) owner (by simp_all [Task.unparks]) step' (fun _ _ reference _ _ _ _ _ _ keeps => ⟨keeps.forget reference, by simp only [ProcessState.forget_eq, id]⟩) ?_
     intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ keeps₁ live₁ _
     obtain ⟨record, view, -, -⟩ := later within found₁ live₁ keeps₁
     have tagged := Config.tagged_own_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1 lookup₁
@@ -3044,7 +3125,7 @@ private theorem Config.forced_own_other {elapsed : PID → Nat → Nat} {config 
     refine Config.forced_other (key := .own processId) reachable lookup found live ⟨rfl, rfl, rfl, rfl⟩
       (hidden_store process updated) (normRecord_any live (fun entry mem inert' gone' =>
         inert_any (process := process) (process' := storeChange updated process) (cleaned.1 entry mem)
-          inert' gone') cleaned.2 fun monitor mem => clean_monitors clean live monitor mem) owner (by simp_all [Task.unparks]) step' ?_
+          inert' gone') cleaned.2 fun monitor mem => clean_monitors clean live monitor mem) owner (by simp_all [Task.unparks]) step' (fun _ _ reference _ _ _ _ _ _ keeps => ⟨keeps.forget reference, by simp only [ProcessState.forget_eq, storeChange]⟩) ?_
     intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ keeps₁ live₁ _
     obtain ⟨record, -, -, counter₁⟩ := later within found₁ live₁ keeps₁
     have tagged := Config.tagged_own_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1 lookup₁
@@ -3075,7 +3156,7 @@ private theorem Config.forced_own_other {elapsed : PID → Nat → Nat} {config 
         state.set processId (receiveChange remaining process) from State.modify_found found _]
       refine Config.forced_other (key := .own processId) reachable lookup found live ⟨rfl, rfl, rfl, rfl⟩
         (hidden_receive process remaining)
-        (renormalize_of_clean (by rw [receiveChange_normRecord live, clean])) owner (by cases timeout <;> simp [Task.unparks, mailbox, selected]) step' ?_
+        (renormalize_of_clean (by rw [receiveChange_normRecord live, clean])) owner (by cases timeout <;> simp [Task.unparks, mailbox, selected]) step' (fun _ _ reference _ _ _ _ _ _ keeps => ⟨keeps.forget reference, by simp only [ProcessState.forget_eq, receiveChange]⟩) ?_
       intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ keeps₁ live₁ _
       obtain ⟨record, view, mailbox₁, counter₁⟩ := later within found₁ live₁ keeps₁
       have tagged := Config.tagged_own_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1 lookup₁
@@ -3114,7 +3195,7 @@ private theorem Config.forced_own_other {elapsed : PID → Nat → Nat} {config 
       refine Config.forced_other (key := .own processId) reachable lookup found live ⟨rfl, rfl, rfl, rfl⟩
         (hidden_record process recorded)
         (renormalize_of_clean (by rw [recordChange_normRecord live, clean])) owner
-        (by simp_all [Task.unparks, Request.observesParked]) step' ?_
+        (by simp_all [Task.unparks, Request.observesParked]) step' (fun _ _ reference _ _ _ _ _ _ keeps => ⟨keeps.forget reference, by simp only [ProcessState.forget_eq, recordChange]⟩) ?_
       intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ keeps₁ live₁ _
       obtain ⟨record, -, -, -⟩ := later within found₁ live₁ keeps₁
       have tagged := Config.tagged_own_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1 lookup₁
@@ -3149,7 +3230,7 @@ private theorem Config.forced_own_other {elapsed : PID → Nat → Nat} {config 
       simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
       rw [show state.normalize = (state.set processId (id process)).normalize by rw [id, State.set_self sorted found]]
       refine Config.forced_other (key := .own processId) reachable lookup found live ⟨rfl, rfl, rfl, rfl⟩
-        (hidden_keeps process) (renormalize_of_clean (change := id) clean) owner (by simp_all [Task.unparks, Request.observesParked]) step' ?_
+        (hidden_keeps process) (renormalize_of_clean (change := id) clean) owner (by simp_all [Task.unparks, Request.observesParked]) step' (fun _ _ reference _ _ _ _ _ _ keeps => ⟨keeps.forget reference, by simp only [ProcessState.forget_eq, id]⟩) ?_
       intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ keeps₁ live₁ kept
       obtain ⟨record, -, -, -⟩ := later within found₁ live₁ keeps₁
       have free : ∀ update, raw.normalize.persistent.staged = some update → update.owner ≠ processId :=
@@ -3171,7 +3252,7 @@ private theorem Config.forced_own_other {elapsed : PID → Nat → Nat} {config 
       rw [show state.normalize = (state.set processId (id process)).normalize by rw [id, State.set_self sorted found]]
       refine Config.forced_other (key := .own processId) reachable lookup found live ⟨rfl, rfl, rfl, rfl⟩
         (hidden_keeps process) (renormalize_of_clean (change := id) clean) owner
-        (by simp_all [Task.unparks, Request.observesParked]) step' ?_
+        (by simp_all [Task.unparks, Request.observesParked]) step' (fun _ _ reference _ _ _ _ _ _ keeps => ⟨keeps.forget reference, by simp only [ProcessState.forget_eq, id]⟩) ?_
       intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ keeps₁ live₁ _
       obtain ⟨record, -, -, -⟩ := later within found₁ live₁ keeps₁
       have tagged := Config.tagged_own_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1 lookup₁
@@ -3191,7 +3272,7 @@ private theorem Config.forced_own_other {elapsed : PID → Nat → Nat} {config 
       rw [show state.normalize = (state.set processId (id process)).normalize by rw [id, State.set_self sorted found]]
       refine Config.forced_other (key := .own processId) reachable lookup found live ⟨rfl, rfl, rfl, rfl⟩
         (hidden_keeps process) (renormalize_of_clean (change := id) clean) owner
-        (by simp_all [Task.unparks, Request.observesParked]) step' ?_
+        (by simp_all [Task.unparks, Request.observesParked]) step' (fun _ _ reference _ _ _ _ _ _ keeps => ⟨keeps.forget reference, by simp only [ProcessState.forget_eq, id]⟩) ?_
       intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ keeps₁ live₁ _
       obtain ⟨record, -, -, -⟩ := later within found₁ live₁ keeps₁
       have tagged := Config.tagged_own_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1 lookup₁
@@ -3466,6 +3547,67 @@ private theorem hidden_alias {entry : Entry} (notLink : entry.signal ≠ .link) 
 private def monitorChange (reference : List Nat) (source : PID) (process : ProcessState) : ProcessState :=
   { process with queue := process.queue.tail, monitors := Kernel.append process.monitors [(reference, source)] }
 
+/-- Replacing a live record of a normalized state by one normalizing keeps as it
+is leaves the state normalized. -/
+private theorem State.normalize_set_clean {state : State} {processId : PID} {process process' : ProcessState}
+    (sorted : state.Sorted) (normalized : state.normalize = state) (found : state.record processId = some process)
+    (live : process.exiting = none) (live' : process'.exiting = none)
+    (clean : normRecord state.gone processId process' = process') :
+    (state.set processId process').normalize = state.set processId process' := by
+  have sorted' : (state.set processId process').Sorted := Sorted.insertRecord sorted _ _
+  have gone : (state.set processId process').gone = state.gone := by
+    funext other
+    simp only [State.gone, State.alive, State.record_set]
+    by_cases same : other = processId
+    · subst same; simp [found, live, live']
+    · simp [same]
+  refine State.ext_records sorted' (Sorted.normalize sorted') (fun other => ?_) rfl rfl rfl rfl rfl
+  rw [State.record_normalize' sorted', gone, State.record_set]
+  by_cases same : other = processId
+  · subst same
+    simp [clean, Option.filter, ProcessState.finished_live live']
+  · simp only [same, ↓reduceIte]
+    conv => rhs; rw [← normalized]
+    rw [State.record_normalize' sorted]
+
+/-- The step of a demonitor. -/
+private theorem Task.own_demonitor {state : State} {processId : PID} {task : Task α}
+    {reference : List Nat} {flush info : Bool} {next : Term → Result task.β}
+    (computation : task.computation = .request (.demonitor reference flush info) next) (running : task.wait = none) :
+    task.own state processId =
+      let process := state.process processId
+      let exhausted := (info || !flush) && process.downQueued reference
+      let reply := Term.atom (if info && !Kernel.any process.monitoring (·.1 == reference) then "false" else "true")
+      [{ event := .request processId (.demonitor reference flush info) (if exhausted then none else some reply)
+         state := (state.modify processId (·.demonitor reference flush info)).forgetMonitor processId
+           ((state.process processId).monitorTarget reference) reference
+         tasks := [(processId, ⟨if exhausted then .error (Exception.exhaustedBy
+            "a demonitor that tells whether its monitor's DOWN was handled, while it may be, is not modeled")
+            else next reply, task.finish, none, task.loop⟩)] }] := by
+  obtain ⟨computation₀, finish, wait, loop⟩ := task
+  simp only at computation running next ⊢
+  subst computation running
+  by_cases exhausted : ((info || !flush) && (state.process processId).downQueued reference) = true
+  · simp only [Task.own, Loop.continue, State.request, exhausted, ↓reduceIte]
+  · simp only [Task.own, Loop.continue, State.request, exhausted, ↓reduceIte, Bool.false_eq_true]
+
+/-- Handling a monitor signal and then forgetting the monitor forgets it as if
+the signal had not been handled. -/
+private theorem monitorChange_forget {process : ProcessState} {source : PID} {reference : List Nat}
+    {rest : List Entry} (queue : process.queue = ⟨source, .monitor reference⟩ :: rest) (live : process.exiting = none) :
+    (monitorChange reference source process).forget reference = process.forget reference := by
+  rw [ProcessState.forget_live (process := monitorChange reference source process) live, ProcessState.forget_live live]
+  simp [monitorChange, queue, Kernel.filter_eq, Kernel.append_eq, Signal.starts, List.filter_append]
+
+/-- Handling a monitor signal commutes with forgetting another monitor. -/
+private theorem monitorChange_forget_other {process : ProcessState} {source : PID} {reference other : List Nat}
+    {rest : List Entry} (queue : process.queue = ⟨source, .monitor reference⟩ :: rest) (differ : reference ≠ other) :
+    monitorChange reference source (process.forget other) = (monitorChange reference source process).forget other := by
+  have kept : (reference == other) = false := by simp [differ]
+  cases exiting : process.exiting <;>
+    simp [ProcessState.forget_eq, monitorChange, queue, Kernel.filter_eq, Kernel.append_eq, Signal.starts,
+      List.filter_append, exiting, kept, bne]
+
 private theorem Task.handle_monitor {state : State} {processId : PID} {task : Task α} {process : ProcessState}
     {source : PID} {reference : List Nat} {rest : List Entry} (sorted : state.Sorted)
     (found : state.record processId = some process)
@@ -3521,6 +3663,53 @@ holds the same monitors and aliases. -/
 private def Viewed (base process : ProcessState) : Prop :=
   process.mailbox = base.mailbox ∧ process.pdict = base.pdict ∧ process.refCounter = base.refCounter ∧
     process.monitoring = base.monitoring ∧ process.aliases = base.aliases ∧ process.recorded = base.recorded
+
+/-- Forgetting a monitor keeps the oldest signal, when it does not start the
+monitor, and handling it commutes with forgetting. -/
+private theorem Heads.forget {entry : Entry} {process : ProcessState} (heads : Heads entry process)
+    {reference : List Nat} (kept : entry.signal.starts reference = false) :
+    Heads entry (process.forget reference) ∧ popChange (process.forget reference) = (popChange process).forget reference := by
+  obtain ⟨rest, queue⟩ := heads
+  constructor
+  · cases exiting : process.exiting
+    · exact ⟨Kernel.filter (fun entry => !entry.signal.starts reference) rest,
+        by simp [ProcessState.forget_eq, queue, Kernel.filter_eq, kept, exiting]⟩
+    · exact ⟨rest, by simp [ProcessState.forget_eq, queue, exiting]⟩
+  · cases exiting : process.exiting <;>
+      simp [ProcessState.forget_eq, popChange, queue, Kernel.filter_eq, kept, exiting]
+
+private theorem messageChange_forget {entry : Entry} {process : ProcessState} (heads : Heads entry process)
+    {reference : List Nat} (kept : entry.signal.starts reference = false) (message : Term) :
+    messageChange message (process.forget reference) = (messageChange message process).forget reference := by
+  obtain ⟨rest, queue⟩ := heads
+  cases exiting : process.exiting <;>
+    simp [ProcessState.forget_eq, messageChange, queue, Kernel.filter_eq, kept, exiting]
+
+private theorem aliasChange_forget {entry : Entry} {process : ProcessState} (heads : Heads entry process)
+    {reference : List Nat} (kept : entry.signal.starts reference = false) (alias : List Nat) (message : Term) :
+    aliasChange alias message (process.forget reference) = (aliasChange alias message process).forget reference := by
+  unfold aliasChange
+  have aliases : (process.forget reference).aliases = process.aliases := by rw [ProcessState.forget_eq]
+  rw [aliases]
+  split
+  · exact messageChange_forget heads kept message
+  · exact (heads.forget kept).2
+
+private theorem ackChange_forget {entry : Entry} {process : ProcessState} (heads : Heads entry process)
+    {reference : List Nat} (kept : entry.signal.starts reference = false) (source : PID) (id : Nat) :
+    ackChange source id (process.forget reference) = (ackChange source id process).forget reference := by
+  unfold ackChange
+  rw [(ProcessState.forget_keeps reference process).2.2.1]
+  split
+  · obtain ⟨rest, queue⟩ := heads
+    cases exiting : process.exiting <;>
+      simp [ProcessState.forget_eq, ackedChange, queue, Kernel.filter_eq, kept, exiting]
+  · exact (heads.forget kept).2
+
+/-- Forgetting a monitor keeps what a process sees. -/
+private theorem Viewed.forget {base process : ProcessState} (viewed : Viewed base process) (reference : List Nat) :
+    Viewed base (process.forget reference) := by
+  rw [ProcessState.forget_eq]; exact viewed
 
 /-- What other processes change in a record keeps what its process sees. -/
 private theorem Hidden.viewed {ok : ProcessState → Prop} {change : ProcessState → ProcessState}
@@ -3636,6 +3825,8 @@ private theorem Config.forced_handle_other {elapsed : PID → Nat → Nat} {conf
     have notLink : entry.signal ≠ .link := fun link => by rw [link] at quiet; cases quiet
     have kept : ∀ gone process', inert gone processId process' entry = false := fun _ _ => by
       obtain ⟨source, signal⟩ := entry; cases signal <;> simp_all [inert]
+    have popKept : ∀ reference, entry.signal.starts reference = false := fun _ => by
+      obtain ⟨_, signal⟩ := entry; cases signal <;> simp_all [Signal.starts]
     have handled := Task.handle_quiet (task := task) found queue quiet
     rw [handled] at head
     simp only [List.head?_cons, Option.some.injEq] at head
@@ -3643,7 +3834,7 @@ private theorem Config.forced_handle_other {elapsed : PID → Nat → Nat} {conf
     simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
     refine Config.forced_other (key := .handle processId) (task' := resumeTask (resumedBy task entry) task) reachable
       lookup found live ⟨heads, rfl, rfl, rfl, rfl, rfl, rfl⟩ ((hidden_pop notLink).viewed process)
-      (renormalize_of_clean (normRecord_popped clean live (by simp [popChange]) (fun _ => rfl) rfl (fun monitor mem => clean_monitors clean live monitor mem) live)) owner (by simp_all [Task.unparks, Request.observesParked]) step' ?_
+      (renormalize_of_clean (normRecord_popped clean live (by simp [popChange]) (fun _ => rfl) rfl (fun monitor mem => clean_monitors clean live monitor mem) live)) owner (by simp_all [Task.unparks, Request.observesParked]) step' (fun _ _ reference _ _ _ _ _ _ ok => ⟨⟨(ok.1.forget (popKept reference)).1, ok.2.forget reference⟩, (ok.1.forget (popKept reference)).2⟩) ?_
     intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ ⟨heads₁, viewed₁⟩ live₁ _
     obtain ⟨record, rest₁, queue₁⟩ := State.normalize_heads within.1 found₁ live₁ heads₁ (kept _ _)
     have processOf₁ : raw.normalize.process processId = normRecord raw.gone processId process₁ := by
@@ -3667,7 +3858,7 @@ private theorem Config.forced_handle_other {elapsed : PID → Nat → Nat} {conf
     refine Config.forced_other (key := .handle processId) (task' := task) reachable lookup found live
       ⟨heads, rfl, rfl, rfl, rfl, rfl, rfl⟩ ((hidden_message (by simp) message).viewed process)
       (renormalize_of_clean (normRecord_popped clean live (by simp [messageChange]) (fun _ => rfl) rfl (fun monitor mem => clean_monitors clean live monitor mem) live))
-      owner (by simp_all [Task.unparks, Request.observesParked]) step' ?_
+      owner (by simp_all [Task.unparks, Request.observesParked]) step' (fun _ _ reference _ _ _ _ _ _ ok => ⟨⟨(ok.1.forget (reference := reference) rfl).1, ok.2.forget reference⟩, messageChange_forget ok.1 rfl _⟩) ?_
     intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ ⟨heads₁, viewed₁⟩ live₁ _
     obtain ⟨record, rest₁, queue₁⟩ := State.normalize_heads within.1 found₁ live₁ heads₁ (by simp [inert])
     have processOf₁ : raw.normalize.process processId = normRecord raw.gone processId process₁ := by
@@ -3699,7 +3890,7 @@ private theorem Config.forced_handle_other {elapsed : PID → Nat → Nat} {conf
       (renormalize_of_clean (normRecord_popped clean live (by unfold aliasChange; split <;> rfl)
         (fun _ => by unfold aliasChange; split <;> rfl) (by unfold aliasChange; split <;> rfl)
         (fun monitor mem => clean_monitors clean live monitor (by unfold aliasChange at mem; split at mem <;> exact mem))
-        (liveChange _ live))) owner (by simp_all [Task.unparks, Request.observesParked]) step' ?_
+        (liveChange _ live))) owner (by simp_all [Task.unparks, Request.observesParked]) step' (fun _ _ reference _ _ _ _ _ _ ok => ⟨⟨(ok.1.forget (reference := reference) rfl).1, ok.2.forget reference⟩, aliasChange_forget ok.1 rfl _ _⟩) ?_
     intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ ⟨heads₁, viewed₁⟩ live₁ _
     have kept : inert raw.gone processId process₁ ⟨source, .aliasMessage alias message⟩ = false := by
       obtain ⟨-, -, refCounter, monitoring, aliases, -⟩ := viewed₁
@@ -3728,14 +3919,80 @@ private theorem Config.forced_handle_other {elapsed : PID → Nat → Nat} {conf
     simp only [List.head?_cons, Option.some.injEq] at head
     subst head
     simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
-    refine Config.forced_other (key := .handle processId) (task' := task) reachable lookup found live
-      ⟨heads, rfl, rfl, rfl, rfl, rfl, rfl⟩ ((hidden_monitor (by simp) reference source).viewed process)
-      (renormalize_of_clean (normRecord_popped clean live rfl (fun _ => rfl) rfl (fun monitor mem => ?_) live))
-      owner (by simp_all [Task.unparks, Request.observesParked]) step' ?_
-    · simp only [monitorChange, Kernel.append_eq, List.mem_append, List.mem_singleton] at mem
+    have cleanChange : normRecord state.gone processId (monitorChange reference source process) =
+        monitorChange reference source process := by
+      refine normRecord_popped clean live rfl (fun _ => rfl) rfl (fun monitor mem => ?_) live
+      simp only [monitorChange, Kernel.append_eq, List.mem_append, List.mem_singleton] at mem
       rcases mem with old | rfl
       · exact clean_monitors clean live monitor old
       · exact notGone
+    -- The watcher's demonitor drops the monitor signal, or the monitor once handled, alike.
+    by_cases absorbs : ∃ (other : PID) (task₀ : Task α) (flush info : Bool) (next₀ : Term → Result task₀.β),
+        key' = .own other ∧ Kernel.lookup other tasks = some task₀ ∧
+        task₀.computation = .request (.demonitor reference flush info) next₀ ∧
+        (state.process other).monitorTarget reference = some processId
+    · obtain ⟨other, task₀, flush, info, next₀, rfl, lookup₀, computation, target⟩ := absorbs
+      left
+      have differ : other ≠ processId := fun same => owner (by simp [Key.owner, same])
+      obtain ⟨task₁, transition, lookup₁, head₀, rfl⟩ := Config.stepOf_own step'
+      rw [lookup₀] at lookup₁; cases lookup₁
+      have running : task₀.wait = none := by
+        obtain ⟨computation₀, finish₀, wait₀, loop₀⟩ := task₀
+        cases wait₀ with
+        | none => rfl
+        | some => simp [Task.own] at head₀
+      rw [Task.own_demonitor computation running] at head₀
+      simp only [List.head?_cons, Option.some.injEq] at head₀
+      subst head₀
+      have live' : (monitorChange reference source process).exiting = none := live
+      have normalized : state.normalize = state := reachable.1.2.1
+      rw [rewriteTask_same lookup, State.normalize_set_clean sorted normalized found live live' cleanChange]
+      have processOf' : (state.set processId (monitorChange reference source process)).process other =
+          state.process other := by
+        simp [State.process, State.record_set, differ]
+      rw [Config.stepOf_own_of (state := state.set processId _) (finished := finished) lookup₀
+        (by rw [Task.own_demonitor computation running]; rfl)]
+      simp only [processOf', target]
+      -- Either way, the target ends without the signal and without the monitor.
+      have otherFound : ∃ watcher, state.record other = some watcher := by
+        cases found' : state.record other with
+        | some watcher => exact ⟨watcher, rfl⟩
+        | none => simp [State.process, found', ProcessState.monitorTarget, Kernel.find?] at target
+      obtain ⟨watcher, foundWatcher⟩ := otherFound
+      have equal : ((state.set processId (monitorChange reference source process)).modify other
+            (·.demonitor reference flush info)).forgetMonitor other (some processId) reference =
+          (state.modify other (·.demonitor reference flush info)).forgetMonitor other (some processId) reference := by
+        have notSelf : (processId == other) = false := by simp [Ne.symm differ]
+        simp only [State.forgetMonitor, notSelf, Bool.false_eq_true, ↓reduceIte]
+        rw [State.modify_found (state := state.set processId _) (process := watcher)
+            (by simp [State.record_set, differ, foundWatcher]),
+          State.modify_found (state := (state.set processId _).set other _)
+            (process := monitorChange reference source process) (by simp [State.record_set, Ne.symm differ]),
+          State.modify_found foundWatcher,
+          State.modify_found (state := state.set other _) (process := process)
+            (by simp [State.record_set, Ne.symm differ, found])]
+        refine (State.ext_records (Sorted.insertRecord (Sorted.insertRecord sorted _ _) _ _)
+          (Sorted.insertRecord (Sorted.insertRecord (Sorted.insertRecord sorted _ _) _ _) _ _) (fun third => ?_)
+          rfl rfl rfl rfl rfl)
+        simp only [State.record_set]
+        by_cases atTarget : third = processId
+        · subst atTarget; simp [monitorChange_forget queue live]
+        · simp only [atTarget, ↓reduceIte]
+      rw [equal]
+      exact ⟨_, rfl⟩
+    refine Config.forced_other (key := .handle processId) (task' := task) reachable lookup found live
+      ⟨heads, rfl, rfl, rfl, rfl, rfl, rfl⟩ ((hidden_monitor (by simp) reference source).viewed process)
+      (renormalize_of_clean cleanChange)
+      owner (by simp_all [Task.unparks, Request.observesParked]) step'
+      (fun same found' other flush info next computation target process ok => by
+        by_cases sameReference : other = reference
+        · subst sameReference
+          exact absurd ⟨_, _, flush, info, next, same, found', computation, target⟩ absorbs
+        · obtain ⟨⟨rest', queue'⟩, viewed'⟩ := ok
+          have kept : (Signal.monitor reference).starts other = false := by
+            simp [Signal.starts, Ne.symm sameReference]
+          exact ⟨⟨(Heads.forget ⟨rest', queue'⟩ kept).1, viewed'.forget other⟩,
+            monitorChange_forget_other queue' (Ne.symm sameReference)⟩) ?_
     intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ ⟨heads₁, viewed₁⟩ live₁ _
     cases goneSource : raw.gone source
     · have kept : inert raw.gone processId process₁ ⟨source, .monitor reference⟩ = false := by
@@ -3765,7 +4022,7 @@ private theorem Config.forced_handle_other {elapsed : PID → Nat → Nat} {conf
     simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
     refine Config.forced_other (key := .handle processId) (task' := task) (ok := Queued ⟨source, .unlinkAck id⟩)
       reachable lookup found live ⟨heads, fun _ signal => by cases signal; exact bound⟩
-      (hidden_ack_queued source id) (normRecord_ack_clean clean live) owner (by simp_all [Task.unparks, Request.observesParked]) step' ?_
+      (hidden_ack_queued source id) (normRecord_ack_clean clean live) owner (by simp_all [Task.unparks, Request.observesParked]) step' (fun _ _ reference _ _ _ _ _ _ ok => ⟨⟨(ok.1.forget (reference := reference) rfl).1, by rw [ProcessState.forget_eq]; exact ok.2⟩, ackChange_forget ok.1 rfl _ _⟩) ?_
     intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ ⟨heads₁, bound₁⟩ live₁ _
     have kept : inert raw.gone processId process₁ ⟨source, .unlinkAck id⟩ = false := by simp [inert]
     obtain ⟨record, rest₁, queue₁⟩ := State.normalize_heads within.1 found₁ live₁ heads₁ kept
@@ -3955,29 +4212,6 @@ private theorem Config.own_handle_square {elapsed : PID → Nat → Nat} {state 
     rw [handleN _ headN]
     simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none, rewriteTask_again]
     rfl
-
-/-- Replacing a live record of a normalized state by one normalizing keeps as it
-is leaves the state normalized. -/
-private theorem State.normalize_set_clean {state : State} {processId : PID} {process process' : ProcessState}
-    (sorted : state.Sorted) (normalized : state.normalize = state) (found : state.record processId = some process)
-    (live : process.exiting = none) (live' : process'.exiting = none)
-    (clean : normRecord state.gone processId process' = process') :
-    (state.set processId process').normalize = state.set processId process' := by
-  have sorted' : (state.set processId process').Sorted := Sorted.insertRecord sorted _ _
-  have gone : (state.set processId process').gone = state.gone := by
-    funext other
-    simp only [State.gone, State.alive, State.record_set]
-    by_cases same : other = processId
-    · subst same; simp [found, live, live']
-    · simp [same]
-  refine State.ext_records sorted' (Sorted.normalize sorted') (fun other => ?_) rfl rfl rfl rfl rfl
-  rw [State.record_normalize' sorted', gone, State.record_set]
-  by_cases same : other = processId
-  · subst same
-    simp [clean, Option.filter, ProcessState.finished_live live']
-  · simp only [same, ↓reduceIte]
-    conv => rhs; rw [← normalized]
-    rw [State.record_normalize' sorted]
 
 /-- Selecting a message from a mailbox, or leaving it as it is without one. -/
 private def selectFrom {β : Type} (select : Term → Option β) (messages : List Term) : List Term :=
@@ -4472,7 +4706,10 @@ private theorem request (distinct : state.Distinct) (processId : PID) {β : Type
       rw [(ProcessState.demonitor_keeps reference flush info process).2.1]; exact nodup
     simp only [State.request]
     repeat' split
-    all_goals exact distinct.modify fun process _ nodup => keeps process nodup
+    all_goals
+      exact State.forgetMonitor_cases _ _ _ (distinct.modify fun process _ nodup => keeps process nodup)
+        fun _ => (distinct.modify fun process _ nodup => keeps process nodup).modify fun process _ nodup => by
+          rw [(ProcessState.forget_keeps _ process).2.2.1]; exact nodup
   | link target =>
     simp only [State.request]
     repeat' split
@@ -4907,9 +5144,12 @@ private theorem request (unborn : state.Unborn) (processId : PID) {β : Type} (n
   | demonitor reference flush info =>
     simp only [State.request]
     repeat' split
-    all_goals exact keep unborn fun process =>
-      ⟨(ProcessState.demonitor_keeps reference flush info process).2.2.2.1,
-        (ProcessState.demonitor_keeps reference flush info process).2.2.2.2.2.1⟩
+    all_goals
+      have demonitored := keep (processId := processId) unborn fun process =>
+        ⟨(ProcessState.demonitor_keeps reference flush info process).2.2.2.1,
+          (ProcessState.demonitor_keeps reference flush info process).2.2.2.2.2.1⟩
+      exact State.forgetMonitor_cases _ _ _ demonitored fun _ => keep demonitored fun process =>
+        ⟨(ProcessState.forget_keeps _ process).2.2.2.1, (ProcessState.forget_keeps _ process).2.1⟩
   | link target =>
     simp only [State.request]
     repeat' split
@@ -5557,9 +5797,15 @@ private theorem request (covers : state.Covers watcher reference count) (shape :
       obtain ⟨-, -, -, -, refCounter, exiting, -⟩ := ProcessState.demonitor_keeps reference' flush info process
       refine ⟨exiting ▸ live, fun ⟨counted, unmonitored⟩ => ⟨refCounter ▸ counted, ?_⟩⟩
       rw [ProcessState.demonitor_monitoring]; exact any_filter_false unmonitored
+    have forgets : ∀ reference'', Keeps reference count (·.forget reference'') := fun reference'' process live => by
+      obtain ⟨-, exiting, -, -, monitoring, refCounter, -⟩ := ProcessState.forget_keeps reference'' process
+      dsimp only at live ⊢
+      rw [exiting] at live
+      refine ⟨live, fun ⟨counted, unmonitored⟩ => ⟨by rw [refCounter]; exact counted, ?_⟩⟩
+      rw [monitoring]; exact unmonitored
     simp only [State.request]
     repeat' split
-    all_goals exact covers.modify keeps
+    all_goals exact State.forgetMonitor_cases _ _ _ (covers.modify keeps) fun _ => (covers.modify keeps).modify (forgets _)
   | link target =>
     simp only [State.request]
     repeat' split
@@ -6175,26 +6421,6 @@ private theorem lookup_unacked_self {source : PID} {id : Nat} :
       simp only [List.filter_cons, unacked', ↓reduceIte, List.lookup_cons, differ]
       have := lookup_unacked_self (source := source) (id := id) nodup.2 (by simpa [Kernel.lookup_eq] using found)
       simpa [Kernel.lookup_eq, Kernel.filter_eq] using this
-
-/-- The step of a demonitor. -/
-private theorem Task.own_demonitor {state : State} {processId : PID} {task : Task α}
-    {reference : List Nat} {flush info : Bool} {next : Term → Result task.β}
-    (computation : task.computation = .request (.demonitor reference flush info) next) (running : task.wait = none) :
-    task.own state processId =
-      let process := state.process processId
-      let exhausted := (info || !flush) && process.downQueued reference
-      let reply := Term.atom (if info && !Kernel.any process.monitoring (·.1 == reference) then "false" else "true")
-      [{ event := .request processId (.demonitor reference flush info) (if exhausted then none else some reply)
-         state := state.modify processId (·.demonitor reference flush info)
-         tasks := [(processId, ⟨if exhausted then .error (Exception.exhaustedBy
-            "a demonitor that tells whether its monitor's DOWN was handled, while it may be, is not modeled")
-            else next reply, task.finish, none, task.loop⟩)] }] := by
-  obtain ⟨computation₀, finish, wait, loop⟩ := task
-  simp only at computation running next ⊢
-  subst computation running
-  by_cases exhausted : ((info || !flush) && (state.process processId).downQueued reference) = true
-  · simp only [Task.own, Loop.continue, State.request, exhausted, ↓reduceIte]
-  · simp only [Task.own, Loop.continue, State.request, exhausted, ↓reduceIte, Bool.false_eq_true]
 
 /-- A forced handling of the oldest signal against the process's own step. -/
 private theorem Config.forced_handle_own {elapsed : PID → Nat → Nat} {config : Config α} {processId : PID}
@@ -6882,7 +7108,19 @@ private theorem Config.forced_phase_square {elapsed : PID → Nat → Nat} {conf
   obtain ⟨next', stepped, same | ⟨raw, raw', tasks₁, finished₁, changedRaw, withinRaw, withinRaw', lookup₁,
       rfl, rfl⟩⟩ := Config.step_changed (task' := ⟨(.error .exhausted : Result Unit), fun _ => none, none, .top⟩)
     within ((within.set _ _).normalize) changed unseen spawns quiet owner
-      (fun found => by rw [missing] at found; cases found) step'
+      (fun found => by rw [missing] at found; cases found)
+      -- A process that ended forgets no monitor.
+      (fun _ _ => by
+        intro reference _ _ _ _ _ first second related
+        obtain ⟨rfl, rfl⟩ := related
+        show _ = some process ∧ _ = after
+        refine ⟨by rw [Option.map_some, ProcessState.forget_ended ended], ?_⟩
+        cases found : after with
+        | none => rfl
+        | some record =>
+          obtain ⟨rfl, -⟩ := endedAfter _ found
+          rw [Option.map_some, ProcessState.forget_ended (exiting := ⟨reason, [], rest⟩) (by simp [popDown, ended])])
+      step'
   · rw [rewriteTask_missing missing] at stepped
     subst same
     exact .inl ⟨event', by rw [← popped] at stepped; exact stepped⟩
@@ -7198,7 +7436,9 @@ private theorem Config.choose_other {elapsed : PID → Nat → Nat} {state : Sta
           simp [Config.stepOf, State.phase, State.linkPhase, found, live] at step') owner
       (fun found' => by
         rw [lookup] at found'; cases found'
-        simp [Task.unparks, waiting]) step'
+        simp [Task.unparks, waiting])
+      (fun _ _ => by intro _ _ _ _ _ _ first second same; subst same; rfl)
+      step'
   · subst same
     exact .inl ⟨event', stepped⟩
   · right

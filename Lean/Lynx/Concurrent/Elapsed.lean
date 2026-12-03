@@ -239,6 +239,14 @@ private theorem State.retime_stage (processId : PID) (key : Term) (value : Optio
   rw [State.retime_unpark]
   rfl
 
+private theorem State.retime_forgetMonitor (watcher : PID) (target : Option PID) (reference : List Nat) :
+    (state.retime elapsed).forgetMonitor watcher target reference =
+      (state.forgetMonitor watcher target reference).retime elapsed := by
+  unfold State.forgetMonitor
+  cases target with
+  | none => rfl
+  | some target => dsimp only; split <;> first | rfl | exact State.retime_modify (state := state) (elapsed := elapsed) _ _
+
 private theorem State.retime_request (processId : PID) (next : Term → Result β) (query : Request)
     (quiet : requestCancelsTimer state query = false) :
     (state.retime elapsed).request processId next query =
@@ -249,7 +257,7 @@ private theorem State.retime_request (processId : PID) (next : Term → Result �
     simp only [State.request, State.timers_retime, quiet]
     rfl
   case demonitor reference flush info =>
-    simp only [State.request, State.retime_modify, State.process_retime]
+    simp only [State.request, State.retime_modify, State.retime_forgetMonitor, State.process_retime]
     split <;> rfl
   all_goals
     simp only [State.request, State.retime_modify, State.retime_send, State.retime_enqueue,

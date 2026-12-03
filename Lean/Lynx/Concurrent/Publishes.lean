@@ -550,6 +550,14 @@ private theorem RecordOk.demonitor {ok : Allowed} {processId : PID} {process : P
   exact ⟨fun state found => good.1 state (recorded ▸ found), fun entry mem => good.2.1 entry (queue entry mem),
     fun message mem => good.2.2 message (mailbox message mem)⟩
 
+private theorem RecordOk.forget {ok : Allowed} {processId : PID} {process : ProcessState}
+    (good : RecordOk ok processId process) (reference : List Nat) :
+    RecordOk ok processId (process.forget reference) := by
+  have queue := (ProcessState.forget_keeps reference process).1
+  rw [ProcessState.forget_eq] at queue ⊢
+  exact ⟨fun state found => good.1 state found, fun entry mem => good.2.1 entry (queue entry mem),
+    fun message mem => good.2.2 message mem⟩
+
 private theorem State.Kept.append {ok : Allowed} {base : State} {except : PID → Prop} {state : State} (good : state.Kept ok base except)
     (processId : PID) {message : Term} (allowed : ok.receives processId message) :
     (state.append processId message).Kept ok base except :=
@@ -829,9 +837,15 @@ private theorem State.Kept.request {ok : Allowed} {base : State} {except : PID �
   | sendAlias alias message =>
     exact good.send _ _ _ (sends _ _ ⟨rfl, rfl⟩)
   | demonitor reference flush info =>
-    have ended : (state.modify processId (·.demonitor reference flush info)).Kept ok base except :=
+    have demonitored : (state.modify processId (·.demonitor reference flush info)).Kept ok base except :=
       good.modify (fun process record => record.demonitor reference flush info)
         fun process => (ProcessState.demonitor_keeps reference flush info process).2.2.2.1
+    -- The target forgets the monitor.
+    have ended : ((state.modify processId (·.demonitor reference flush info)).forgetMonitor processId
+        ((state.process processId).monitorTarget reference) reference).Kept ok base except :=
+      State.forgetMonitor_cases (holds := (·.Kept ok base except)) _ _ _ demonitored fun _ =>
+        demonitored.modify (fun process record => record.forget reference)
+          fun process => (ProcessState.forget_keeps reference process).2.2.2.1
     unfold State.request
     dsimp only
     repeat' split
