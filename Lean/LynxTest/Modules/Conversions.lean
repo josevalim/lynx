@@ -167,6 +167,15 @@ theorem tuple_to_list_elements :
     Erlang.erlang.«tuple_to_list/1» .nil = .error (.error (.atom "badarg")) := by
   refine ⟨rfl, rfl, rfl⟩
 
+theorem list_to_tuple_elements :
+    Erlang.erlang.«list_to_tuple/1» (.cons (.atom "a") (.cons (.tuple #[.integer 1]) .nil)) =
+      .ok (.tuple #[.atom "a", .tuple #[.integer 1]]) ∧
+    Erlang.erlang.«list_to_tuple/1» .nil = .ok (.tuple #[]) ∧
+    Erlang.erlang.«list_to_tuple/1» (.cons (.atom "a") (.integer 1)) =
+      .error (.error (.atom "badarg")) ∧
+    Erlang.erlang.«list_to_tuple/1» (.atom "a") = .error (.error (.atom "badarg")) := by
+  refine ⟨rfl, rfl, rfl, rfl⟩
+
 /-- Decimal text produced by `integer_to_binary/1` reads back as the same integer. -/
 theorem integer_binary_round_trip (n : Int) :
     (Erlang.erlang.«integer_to_binary/1» (.integer n) >>= Erlang.erlang.«binary_to_integer/1») =

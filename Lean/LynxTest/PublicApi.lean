@@ -325,6 +325,7 @@ private def expectedDeclarations : Array String := #[
   "Erlang.erlang.«is_tuple/1»",
   "Erlang.erlang.«length/1»",
   "Erlang.erlang.«link/1»",
+  "Erlang.erlang.«list_to_tuple/1»",
   "Erlang.erlang.«make_fun/3»",
   "Erlang.erlang.«make_ref/0»",
   "Erlang.erlang.«make_tuple/2»",

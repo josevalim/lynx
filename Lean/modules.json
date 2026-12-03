@@ -93,6 +93,7 @@
   "make_tuple/2": {"pure": true},
   "make_ref/0": {"pure": false},
   "make_fun/3": {"pure": false},
+  "list_to_tuple/1": {"pure": true},
   "link/1": {"pure": false},
   "length/1": {"pure": true},
   "is_tuple/1": {"pure": true},
