@@ -390,8 +390,8 @@ defmodule Lynx do
   interleaving of a program's processes: a `Lynx.Concurrent.Step` advances one
   process, has a process handle the oldest signal of its queue, takes a step of
   a process that ended, sends a parked monitor signal, or fires a timer, and a
-  `Lynx.Concurrent.Run` records consecutive steps. As in OTP, a signal joins its
-  receiver's queue when it is sent, and the receiver handles its queue in order,
+  `Lynx.Concurrent.Run` records consecutive steps. As in Erlang/OTP, a signal joins
+  its receiver's queue when it is sent, and the receiver handles its queue in order,
   against its state at that time.
 
   A law is proven in one of three ways:
@@ -440,14 +440,16 @@ defmodule Lynx do
   refine ⟨4, ?_⟩
   exact Lynx.concurrent_of_check
     (Lynx.apply «law:ensures/0» Erlang.program.fun_table 4)
-    Lynx.Outcome.isTrue 300 (by lynx_counterexample; lynx_kernel)
+    Lynx.Outcome.isTrue 300 (by first | lynx_kernel | lynx_counterexample)
     fun _ => Lynx.Outcome.eq_of_isTrue
   ```
 
-  `Lynx.concurrent_of_check` takes the check as `Lynx.Concurrent.Checked`,
-  which holds when the check succeeds for every elapsed time, as `lynx_kernel`
-  proves it, or for one, rejecting runs that cancel a timer yet to fire, which
-  covers every elapsed time (`Lynx.Concurrent.check_sound_uncanceled`).
+
+  When a check of a closed program fails, `lynx_counterexample` explains why.
+  We use `(by first | lynx_kernel | lynx_counterexample)` so we get an explanation
+  whenever a check fails. Traces show the first process as `<0>` and its first
+  child as `<0.1>`, and references as their allocating process followed by a count,
+  as in `#Ref<0.1>`. It proves nothing itself.
 
   For speed while developing a law, you may replace `lynx_kernel` with
   `lynx_native`, which evaluates the check in compiled code instead, for one
@@ -503,14 +505,6 @@ defmodule Lynx do
     * Receive timeouts with a positive duration may expire at any step once
       the signals already queued are handled, so a law about `Task.await/2`
       with a timeout must allow both outcomes.
-
-  When a check of a closed program fails, `lynx_counterexample` explains why.
-  Run it before evaluating the check, as in `(by lynx_counterexample; cbv)`:
-  it runs the program in Lean's interpreter and fails with a run the check
-  rejects, one step per line, or with one that takes more steps than the depth.
-  Otherwise it leaves the goal for `lynx_kernel` or `cbv`. It proves nothing
-  itself. Traces show the first process as `<0>` and its first child as `<0.1>`, and
-  references as their allocating process followed by a count, as in `#Ref<0.1>`.
 
   See `examples/elixir/task.exs` for laws about `Task.async/1`,
   `Task.await/2`, and `Task.ignore/1`, which link and monitor, so they are
