@@ -535,7 +535,7 @@ private def Forgets {α : Type} (related : Option ProcessState → Option Proces
   ∀ reference flush info (next : Term → Result task.β),
     task.computation = .request (.demonitor reference flush info) next →
     (state.process other).monitorTarget reference = some processId → ∀ {first second}, related first second →
-      related (first.map (·.forget reference)) (second.map (·.forget reference))
+      related (first.map (·.forgetFrom other reference)) (second.map (·.forgetFrom other reference))
 
 /-- Two answers to a request that agree but for a process's record. -/
 private def Answer.Changes {β : Type} (processId : PID) (related : Option ProcessState → Option ProcessState → Prop) :
@@ -556,7 +556,7 @@ when the target is the process. -/
 private theorem forgetMonitor (changed : state.Changes processId related state') (watcher : PID)
     (target : Option PID) (reference : List Nat)
     (forgets : target = some processId → watcher ≠ processId → ∀ {first second}, related first second →
-      related (first.map (·.forget reference)) (second.map (·.forget reference))) :
+      related (first.map (·.forgetFrom watcher reference)) (second.map (·.forgetFrom watcher reference))) :
     (state.forgetMonitor watcher target reference).Changes processId related
       (state'.forgetMonitor watcher target reference) := by
   unfold State.forgetMonitor
@@ -576,7 +576,7 @@ private theorem request (changed : state.Changes processId related state') (unse
     {other : PID} (differ : other ≠ processId) {β : Type} (next : Term → Result β) (query : Request)
     (forgets : ∀ reference flush info, query = .demonitor reference flush info →
       (state.process other).monitorTarget reference = some processId → ∀ {first second}, related first second →
-        related (first.map (·.forget reference)) (second.map (·.forget reference))) :
+        related (first.map (·.forgetFrom other reference)) (second.map (·.forgetFrom other reference))) :
     Answer.Changes processId related (state.request other next query) (state'.request other next query) := by
   cases query with
   | monitor target alias =>
@@ -2869,7 +2869,7 @@ private theorem State.requestEffect_staged (state : State) (processId : PID) (qu
     refine .inl ?_
     simp only [State.requestEffect]
     exact (Effect.Unshared.modify _ _).andThen
-      (forgetEffect_cases Effect.Unshared.empty (fun _ => Effect.Unshared.modify _ _) _ _)
+      (forgetEffect_cases Effect.Unshared.empty (fun _ => Effect.Unshared.modify _ _) _)
   all_goals (refine .inl ?_; simp only [State.requestEffect]; unshared)
 
 /-- A process's own step leaves the persistent terms as they are, unless it
@@ -3017,8 +3017,10 @@ private theorem Config.forced_other {elapsed : PID → Nat → Nat} {state : Sta
         rcases same with rfl | rfl <;>
           simp [Config.stepOf, State.phase, State.linkPhase, found, live] at step') owner
       (fun found' => by rw [lookup] at found'; cases found'; exact busy)
-      (fun same found' reference flush info next computation target => rel_map fun related =>
-        ChangedAs.forget hidden.exiting (forgets same found' reference flush info next computation target) related)
+      (fun same found' reference flush info next computation target => rel_map fun related => by
+        rw [ProcessState.forgetFrom_live related.2.1, ProcessState.forgetFrom_live related.2.2.1]
+        exact ChangedAs.forget hidden.exiting (forgets same found' reference flush info next computation target)
+          related)
       step'
   · subst same
     exact .inl ⟨event', stepped⟩
@@ -3976,7 +3978,10 @@ private theorem Config.forced_handle_other {elapsed : PID → Nat → Nat} {conf
           rfl rfl rfl rfl rfl)
         simp only [State.record_set]
         by_cases atTarget : third = processId
-        · subst atTarget; simp [monitorChange_forget queue live]
+        · subst atTarget
+          have live' : (monitorChange reference source process).exiting = none := live
+          simp [ProcessState.forgetFrom_live live, ProcessState.forgetFrom_live live',
+            monitorChange_forget queue live]
         · simp only [atTarget, ↓reduceIte]
       rw [equal]
       exact ⟨_, rfl⟩
@@ -4709,7 +4714,7 @@ private theorem request (distinct : state.Distinct) (processId : PID) {β : Type
     all_goals
       exact State.forgetMonitor_cases _ _ _ (distinct.modify fun process _ nodup => keeps process nodup)
         fun _ => (distinct.modify fun process _ nodup => keeps process nodup).modify fun process _ nodup => by
-          rw [(ProcessState.forget_keeps _ process).2.2.1]; exact nodup
+          rw [(ProcessState.forgetFrom_keeps _ _ process).2.2.1]; exact nodup
   | link target =>
     simp only [State.request]
     repeat' split
@@ -5148,8 +5153,8 @@ private theorem request (unborn : state.Unborn) (processId : PID) {β : Type} (n
       have demonitored := keep (processId := processId) unborn fun process =>
         ⟨(ProcessState.demonitor_keeps reference flush info process).2.2.2.1,
           (ProcessState.demonitor_keeps reference flush info process).2.2.2.2.2.1⟩
-      exact State.forgetMonitor_cases _ _ _ demonitored fun _ => keep demonitored fun process =>
-        ⟨(ProcessState.forget_keeps _ process).2.2.2.1, (ProcessState.forget_keeps _ process).2.1⟩
+      exact State.forgetMonitor_cases _ _ _ demonitored fun _ => demonitored.modify fun process =>
+        ⟨(ProcessState.forgetFrom_keeps _ _ process).2.2.2.1, (ProcessState.forgetFrom_exiting_none _ _ process).mp⟩
   | link target =>
     simp only [State.request]
     repeat' split
@@ -5797,10 +5802,11 @@ private theorem request (covers : state.Covers watcher reference count) (shape :
       obtain ⟨-, -, -, -, refCounter, exiting, -⟩ := ProcessState.demonitor_keeps reference' flush info process
       refine ⟨exiting ▸ live, fun ⟨counted, unmonitored⟩ => ⟨refCounter ▸ counted, ?_⟩⟩
       rw [ProcessState.demonitor_monitoring]; exact any_filter_false unmonitored
-    have forgets : ∀ reference'', Keeps reference count (·.forget reference'') := fun reference'' process live => by
-      obtain ⟨-, exiting, -, -, monitoring, refCounter, -⟩ := ProcessState.forget_keeps reference'' process
+    have forgets : ∀ reference'', Keeps reference count (·.forgetFrom processId reference'') :=
+        fun reference'' process live => by
+      obtain ⟨-, -, -, -, monitoring, refCounter, -⟩ := ProcessState.forgetFrom_keeps processId reference'' process
       dsimp only at live ⊢
-      rw [exiting] at live
+      rw [ProcessState.forgetFrom_exiting_none] at live
       refine ⟨live, fun ⟨counted, unmonitored⟩ => ⟨by rw [refCounter]; exact counted, ?_⟩⟩
       rw [monitoring]; exact unmonitored
     simp only [State.request]
@@ -7031,55 +7037,49 @@ private theorem Config.forced_phase_square {elapsed : PID → Nat → Nat} {conf
     · have := congrArg (·.record other) normalized
       simp only [State.record_normalize' within.1] at this
       exact this
-  -- Steps of other keys neither read nor change the record.
-  let after : Option ProcessState := (some (popDown process)).filter (!·.finished)
+  -- Steps of other keys do not change the record, but for the `DOWN`s after
+  -- the one the phase sends, which a watcher demonitoring forgets.
+  let withDowns : List (List Nat × PID) → ProcessState := fun downs =>
+    { process with exiting := some ⟨reason, [], downs⟩ }
+  have processDowns : withDowns ((reference, watcher) :: rest) = process := by
+    simp only [withDowns, ← ended]
   let related : Option ProcessState → Option ProcessState → Prop := fun first second =>
-    first = some process ∧ second = after
-  have endedAfter : ∀ record, after = some record → record = popDown process ∧ record.finished = false := by
-    intro record found
-    simp only [after, Option.filter] at found
-    split at found
-    · rename_i kept; cases found; exact ⟨rfl, by simpa using kept⟩
-    · cases found
-  have emptied : after = none → process.queue = [] := by
-    intro missing
-    simp only [after, Option.filter] at missing
-    split at missing
-    · cases missing
-    · rename_i done
-      simp only [Bool.not_eq_true', ProcessState.finished, popDown, ended, Option.map_some,
-        List.tail_cons] at done
-      cases rest with
-      | nil => simpa using done
-      | cons => simp at done
+    ∃ downs, first = some (withDowns ((reference, watcher) :: downs)) ∧
+      (second = some (withDowns downs) ∨ second = none ∧ (withDowns downs).finished = true)
+  have emptied : ∀ downs, (withDowns downs).finished = true → process.queue = [] := by
+    intro downs done
+    simp only [withDowns, ProcessState.finished] at done
+    split at done
+    · simpa using done
+    · cases done
   have unseen : Unnoticed related := {
     live := by
-      rintro _ _ ⟨rfl, rfl⟩
-      cases found : after with
-      | none => simp [liveRecord, ended]
-      | some record => obtain ⟨rfl, -⟩ := endedAfter _ found; simp [liveRecord, popDown, ended]
+      rintro _ _ ⟨downs, rfl, rfl | ⟨rfl, -⟩⟩ <;> simp [liveRecord, withDowns]
     trapExit := by
-      rintro _ _ ⟨rfl, rfl⟩
-      cases found : after with
-      | none => simp [trapped]
-      | some record => obtain ⟨rfl, -⟩ := endedAfter _ found; rfl
+      rintro _ _ ⟨downs, rfl, rfl | ⟨rfl, -⟩⟩
+      · rfl
+      · simp [withDowns, trapped]
     parked := by
-      rintro _ _ ⟨rfl, rfl⟩
-      cases found : after with
-      | none => simp [parked]
-      | some record => obtain ⟨rfl, -⟩ := endedAfter _ found; rfl
+      rintro _ _ ⟨downs, rfl, rfl | ⟨rfl, -⟩⟩
+      · rfl
+      · simp [withDowns, parked]
     links := by
-      rintro _ _ ⟨rfl, rfl⟩ entry -
-      cases found : after with
-      | none => simp [emptied found]
-      | some record => obtain ⟨rfl, -⟩ := endedAfter _ found; rfl
-    push := by rintro _ _ entry ⟨rfl, rfl⟩ live; simp [liveRecord, ended] at live
-    eagerExit := by rintro _ _ source ⟨rfl, rfl⟩ live; simp [liveRecord, ended] at live
-    unpark := by rintro _ _ ⟨rfl, rfl⟩ unparked; simp [parked] at unparked }
+      rintro _ _ ⟨downs, rfl, rfl | ⟨rfl, done⟩⟩ entry -
+      · rfl
+      · simp [withDowns, emptied downs done]
+    push := by rintro _ _ entry ⟨downs, rfl, -⟩ live; simp [liveRecord, withDowns] at live
+    eagerExit := by rintro _ _ source ⟨downs, rfl, -⟩ live; simp [liveRecord, withDowns] at live
+    unpark := by rintro _ _ ⟨downs, rfl, -⟩ unparked; simp [withDowns, parked] at unparked }
   have changed : state.Changes processId related (state.set processId (popDown process)).normalize := by
-    refine ⟨fun other differ => ?_, ⟨record, ?_⟩, rfl, rfl, rfl, rfl, rfl⟩
+    refine ⟨fun other differ => ?_, ⟨rest, by rw [record, processDowns], ?_⟩, rfl, rfl, rfl, rfl, rfl⟩
     · rw [records₀, ite_eq_right differ]
-    · rw [records₀, ite_eq_left rfl]
+    · rw [records₀, ite_eq_left rfl, ← processDowns]
+      simp only [Option.filter]
+      split
+      · exact .inl rfl
+      · rename_i done
+        have finished : (popDown (withDowns ((reference, watcher) :: rest))).finished = true := by simpa using done
+        exact .inr ⟨rfl, finished⟩
   have missing : Kernel.lookup processId tasks = none := by
     cases found : Kernel.lookup processId tasks with
     | none => rfl
@@ -7109,42 +7109,59 @@ private theorem Config.forced_phase_square {elapsed : PID → Nat → Nat} {conf
       rfl, rfl⟩⟩ := Config.step_changed (task' := ⟨(.error .exhausted : Result Unit), fun _ => none, none, .top⟩)
     within ((within.set _ _).normalize) changed unseen spawns quiet owner
       (fun found => by rw [missing] at found; cases found)
-      -- A process that ended forgets no monitor.
-      (fun _ _ => by
-        intro reference _ _ _ _ _ first second related
-        obtain ⟨rfl, rfl⟩ := related
-        show _ = some process ∧ _ = after
-        refine ⟨by rw [Option.map_some, ProcessState.forget_ended ended], ?_⟩
-        cases found : after with
-        | none => rfl
-        | some record =>
-          obtain ⟨rfl, -⟩ := endedAfter _ found
-          rw [Option.map_some, ProcessState.forget_ended (exiting := ⟨reason, [], rest⟩) (by simp [popDown, ended])])
+      -- A watcher demonitoring forgets a `DOWN` after the one the phase sends, as
+      -- the watcher of that one does not monitor its reference.
+      (fun {other} _ _ _ => by
+        rintro reference' _ _ _ _ target first second ⟨downs, rfl, second'⟩
+        let kept := fun down : List Nat × PID => !(down.1 == reference' && down.2 == other)
+        have head : kept (reference, watcher) = true := by
+          cases same : (reference == reference' && watcher == other)
+          · show (!(reference == reference' && watcher == other)) = true
+            rw [same]; rfl
+          · exfalso
+            simp only [Bool.and_eq_true, beq_iff_eq] at same
+            obtain ⟨rfl, rfl⟩ := same
+            simp only [ProcessState.monitorTarget, Option.map_eq_some_iff] at target
+            obtain ⟨entry, found, -⟩ := target
+            rw [Kernel.find?_eq, watcherOf] at found
+            have holds := List.find?_some found
+            have absent := unmonitored
+            simp only [watcherOf, Kernel.any_eq, List.any_eq_false] at absent
+            exact absent _ (List.mem_of_find?_eq_some found) holds
+        have forgotten : ∀ downs', (withDowns downs').forgetFrom other reference' = withDowns (Kernel.filter kept downs') :=
+          fun _ => rfl
+        refine ⟨Kernel.filter kept downs, ?_, ?_⟩
+        · simp only [Option.map_some, forgotten, Kernel.filter_eq, List.filter_cons, head, ↓reduceIte]
+        · rcases second' with rfl | ⟨rfl, done⟩
+          · exact .inl (by simp only [Option.map_some, forgotten])
+          · refine .inr ⟨rfl, ?_⟩
+            have empty : downs = [] := by
+              simp only [withDowns, ProcessState.finished] at done
+              split at done <;> simp_all
+            subst empty
+            exact done)
       step'
   · rw [rewriteTask_missing missing] at stepped
     subst same
     exact .inl ⟨event', by rw [← popped] at stepped; exact stepped⟩
   rw [rewriteTask_missing missing, rewriteTask_missing (lookup₁.trans missing), ← popped] at stepped
   have goneRaw : raw'.gone = raw.gone := changedRaw.gone unseen
-  obtain ⟨othersRaw, ⟨foundRaw, foundRaw'⟩, timersRaw, elapsedRaw, sharedRaw, canceledRaw, publishedRaw⟩ := changedRaw
+  obtain ⟨othersRaw, ⟨downs, foundRaw, foundRaw'⟩, timersRaw, elapsedRaw, sharedRaw, canceledRaw, publishedRaw⟩ :=
+    changedRaw
+  -- The record the phase pops, which may have forgotten `DOWN`s after the one it sends.
+  let current := withDowns ((reference, watcher) :: downs)
+  have endedCurrent : current.exiting = some ⟨reason, [], (reference, watcher) :: downs⟩ := rfl
   have normalizedRecords : ∀ other, other ≠ processId → raw'.normalize.record other = raw.normalize.record other := by
     intro other differ'
     rw [State.record_normalize' withinRaw'.1, State.record_normalize' withinRaw.1, goneRaw, othersRaw other differ']
   -- What normalizing after the other step leaves of the record after the phase.
   have afterRaw : raw'.normalize.record processId =
-      (some (normRecord raw.gone processId (popDown process))).filter (!·.finished) := by
-    rw [State.record_normalize' withinRaw'.1, goneRaw, foundRaw']
-    cases found : after with
-    | none =>
-      simp only [after, Option.filter] at found
-      split at found
-      · cases found
-      · rename_i done
-        have done' : (popDown process).finished = true := by simpa using done
-        simp [Option.filter, finished_normRecord done']
-    | some record =>
-      obtain ⟨rfl, -⟩ := endedAfter _ found
-      rfl
+      (some (normRecord raw.gone processId (popDown current))).filter (!·.finished) := by
+    rw [State.record_normalize' withinRaw'.1, goneRaw]
+    rcases foundRaw' with found | ⟨found, done⟩ <;> rw [found]
+    · rfl
+    · have done' : (popDown current).finished = true := done
+      simp [Option.filter, finished_normRecord done']
   cases watcherGone : raw.gone watcher with
   | true =>
     -- The watcher ended: normalizing drops the `DOWN` from the record either way.
@@ -7156,22 +7173,22 @@ private theorem Config.forced_phase_square {elapsed : PID → Nat → Nat} {conf
     by_cases same : other = processId
     · subst same
       rw [afterRaw, State.record_normalize' withinRaw.1, foundRaw, Option.map_some,
-        normRecord_popDown_gone ended rfl watcherGone]
+        normRecord_popDown_gone endedCurrent rfl watcherGone]
     · exact normalizedRecords other same
   | false =>
     -- The watcher still drops the `DOWN`, so the phase stays forced after the other step.
     have sortedMiddle : raw.normalize.Sorted := Sorted.normalize withinRaw.1
     have goneMiddle : raw.normalize.gone = raw.gone := funext (State.gone_normalize withinRaw.1)
-    let kept := normRecord raw.gone processId process
+    let kept := normRecord raw.gone processId current
     have keptEnded : kept.exiting =
-        some ⟨reason, [], (reference, watcher) :: Kernel.filter (fun down => !raw.gone down.2) rest⟩ := by
-      simp [kept, normRecord, ended, Kernel.filter_eq, watcherGone]
+        some ⟨reason, [], (reference, watcher) :: Kernel.filter (fun down => !raw.gone down.2) downs⟩ := by
+      simp [kept, normRecord, endedCurrent, Kernel.filter_eq, watcherGone]
     have foundMiddle : raw.normalize.record processId = some kept := by
       rw [State.record_normalize' withinRaw.1, foundRaw, Option.map_some]
       have going : kept.finished = false := by simp [ProcessState.finished, keptEnded]
       show (some kept).filter (fun record => !record.finished) = some kept
       simp [Option.filter, going]
-    have parkedMiddle : kept.parked = none := by simp [kept, normRecord, ended]
+    have parkedMiddle : kept.parked = none := by simp [kept, normRecord, endedCurrent]
     obtain ⟨watcherMiddle, foundWatcherMiddle, liveWatcherMiddle⟩ := State.alive_iff.mp
       (show raw.normalize.alive watcher = true by
         rw [State.alive_normalize withinRaw.1]; simpa [State.gone] using watcherGone)
@@ -7209,8 +7226,8 @@ private theorem Config.forced_phase_square {elapsed : PID → Nat → Nat} {conf
         rw [goneP]
         simp [State.gone, State.alive, State.record_set, popDown, keptEnded]
       · simpa [State.gone, State.alive, State.record_set, same] using middle
-    have keptPop : popDown kept = normRecord raw.gone processId (popDown process) :=
-      (normRecord_popDown_kept ended rfl watcherGone).symm
+    have keptPop : popDown kept = normRecord raw.gone processId (popDown current) :=
+      (normRecord_popDown_kept endedCurrent rfl watcherGone).symm
     refine State.ext_records (Sorted.normalize sortedPopped) (Sorted.normalize withinRaw'.1) (fun other => ?_)
       (by simp [State.normalize_eq, State.set, timersRaw]) (by simp [State.normalize_eq, State.set, elapsedRaw])
       (by simpa [State.normalize_eq, State.set] using sharedRaw)

@@ -817,9 +817,7 @@ erl_bif_persistent.c). -/
 signal that would start it, if the target has not handled it yet. In OTP, the
 demonitor signal follows the monitor signal, so the target ends without the
 monitor either way, and a monitor only ever sends a `DOWN` the watcher drops. A
-target that ended already turned its monitors into `DOWN`s, and answers a
-monitor signal with one, both of which the watcher drops, as OTP ignores a
-demonitor signal to a process that ended. -/
+record that ended is left as it is (`forgetFrom` handles it). -/
 @[expose] def ProcessState.forget (reference : List Nat) (process : ProcessState) : ProcessState :=
   match process.exiting with
   | none =>
@@ -868,18 +866,62 @@ theorem ProcessState.forget_keeps (reference : List Nat) (process : ProcessState
     rw [ProcessState.forget_ended exiting]
     exact ⟨fun _ mem => mem, exiting, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
+/-- A target forgets a monitor its watcher ended: a live target as `forget`
+does, and a target that ended forgets the `DOWN` it would send for it, which
+the watcher would drop. -/
+@[expose] def ProcessState.forgetFrom (watcher : PID) (reference : List Nat) (process : ProcessState) :
+    ProcessState :=
+  match process.exiting with
+  | none => process.forget reference
+  | some exiting =>
+      { process with exiting := some { exiting with
+          downs := Kernel.filter (fun down => !(down.1 == reference && down.2 == watcher)) exiting.downs } }
+
+theorem ProcessState.forgetFrom_live {process : ProcessState} (live : process.exiting = none) (watcher : PID)
+    (reference : List Nat) : process.forgetFrom watcher reference = process.forget reference := by
+  unfold ProcessState.forgetFrom; rw [live]
+
+/-- Forgetting a monitor only drops queued signals, monitors and `DOWN`s to send. -/
+theorem ProcessState.forgetFrom_keeps (watcher : PID) (reference : List Nat) (process : ProcessState) :
+    (∀ entry ∈ (process.forgetFrom watcher reference).queue, entry ∈ process.queue) ∧
+      (process.forgetFrom watcher reference).exiting.isSome = process.exiting.isSome ∧
+      (process.forgetFrom watcher reference).links = process.links ∧
+      (process.forgetFrom watcher reference).children = process.children ∧
+      (process.forgetFrom watcher reference).monitoring = process.monitoring ∧
+      (process.forgetFrom watcher reference).refCounter = process.refCounter ∧
+      (process.forgetFrom watcher reference).trapExit = process.trapExit ∧
+      (process.forgetFrom watcher reference).parked = process.parked ∧
+      (process.forgetFrom watcher reference).mailbox = process.mailbox ∧
+      (process.forgetFrom watcher reference).recorded = process.recorded := by
+  cases exiting : process.exiting with
+  | none =>
+    rw [ProcessState.forgetFrom_live exiting, ProcessState.forget_live exiting]
+    refine ⟨fun entry mem => ?_, by simp [exiting], rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    simp only [Kernel.filter_eq, List.mem_filter] at mem
+    exact mem.1
+  | some _ =>
+    unfold ProcessState.forgetFrom; rw [exiting]
+    exact ⟨fun _ mem => mem, by simp, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+theorem ProcessState.forgetFrom_exiting_none (watcher : PID) (reference : List Nat) (process : ProcessState) :
+    (process.forgetFrom watcher reference).exiting = none ↔ process.exiting = none := by
+  unfold ProcessState.forgetFrom
+  split <;> rename_i exiting
+  · rw [ProcessState.forget_live exiting]
+  · simp [exiting]
+
 /-- The target of a monitor forgets it, once its watcher demonitors it. -/
 @[expose] def State.forgetMonitor (state : State) (watcher : PID) (target : Option PID) (reference : List Nat) :
     State :=
   match target with
-  | some target => if target == watcher then state else state.modify target (·.forget reference)
+  | some target => if target == watcher then state else state.modify target (·.forgetFrom watcher reference)
   | none => state
 
 /-- What holds of a state, and of it with any record forgetting a monitor,
 holds after a target forgets a monitor. -/
 theorem State.forgetMonitor_cases {holds : State → Prop} {state : State} (watcher : PID)
     (target : Option PID) (reference : List Nat) (base : holds state)
-    (modified : ∀ target, holds (state.modify target (·.forget reference))) :
+    (modified : ∀ target, holds (state.modify target (·.forgetFrom watcher reference))) :
     holds (state.forgetMonitor watcher target reference) := by
   unfold State.forgetMonitor
   cases target with
@@ -905,9 +947,10 @@ theorem State.forgetMonitor_cases {holds : State → Prop} {state : State} (watc
   | .demonitor reference flush info =>
       -- The target only sends a `DOWN` that this process drops, so no signal is
       -- needed, and the target forgets the monitor at once
-      -- (`ProcessState.forget`), as it would once OTP's demonitor signal
-      -- reaches it: until then it only reads its monitors as it exits, to send
-      -- `DOWN`s this process drops. A parked monitor signal is never sent. An
+      -- (`ProcessState.forgetFrom`), as it would once OTP's demonitor signal
+      -- reaches it: a live target the monitor, or the signal starting it, and a
+      -- target that ended the `DOWN` it would send, which this process drops. A
+      -- parked monitor signal is never sent. An
       -- inactive monitor may have delivered its `DOWN`
       -- (`ProcessState.demonitor`). While the monitor's `DOWN` is queued, OTP may
       -- handle it at any time, which a reply telling whether the monitor was

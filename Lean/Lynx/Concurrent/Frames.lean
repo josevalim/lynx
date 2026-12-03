@@ -842,19 +842,19 @@ private theorem Realizes.stage (state : State) (processId : PID) (key : Term) (v
   (Realizes.unpark state processId).andThen (Realizes.reshare _ _)
 
 /-- A target forgetting a monitor. -/
-private abbrev forgetChange (reference : List Nat) (process : ProcessState) : ProcessState :=
-  process.forget reference
+private abbrev forgetChange (watcher : PID) (reference : List Nat) (process : ProcessState) : ProcessState :=
+  process.forgetFrom watcher reference
 
 /-- The effect of a target forgetting a monitor (`State.forgetMonitor`). -/
 private def forgetEffect (watcher : PID) (target : Option PID) (reference : List Nat) : Effect :=
   match target with
-  | some target => if target == watcher then {} else .modify target (forgetChange reference)
+  | some target => if target == watcher then {} else .modify target (forgetChange watcher reference)
   | none => {}
 
 /-- What holds of the empty effect, and of a target forgetting a monitor, holds
 of `forgetEffect`. -/
-private theorem forgetEffect_cases {holds : Effect → Prop} (empty : holds {})
-    (forget : ∀ target, holds (.modify target (forgetChange reference))) (watcher : PID) (target : Option PID) :
+private theorem forgetEffect_cases {holds : Effect → Prop} {watcher : PID} (empty : holds {})
+    (forget : ∀ target, holds (.modify target (forgetChange watcher reference))) (target : Option PID) :
     holds (forgetEffect watcher target reference) := by
   unfold forgetEffect
   cases target with
@@ -6167,7 +6167,7 @@ private theorem Config.noNewLinks {state : State} {tasks : List (PID × Task α)
               (ProcessState.demonitor_keeps reference flush info process).1 _ mem)
             (forgetEffect_cases (holds := fun effect => ∀ state, NoNewLinks state (effect.apply state))
               NoNewLinks.empty (fun _ state => NoNewLinks.modify state _ fun process _ mem _ =>
-                (ProcessState.forget_keeps _ process).1 _ mem) _ _ _)
+                (ProcessState.forgetFrom_keeps _ _ process).1 _ mem) _ _)
         | startTimer =>
           simp only [Task.ownEffect, State.requestEffect, State.allocate]
           exact NoNewLinks.andThen (NoNewLinks.modify state _ fun _ _ mem _ => mem) (NoNewLinks.retimeIf _ _ _)
@@ -6454,7 +6454,7 @@ private theorem Config.timersFramed {state : State} {tasks : List (PID × Task �
             ⟨Result.request (.demonitor reference flush info) next, finish, none, loop⟩).Untimed := by
           simp only [Task.ownEffect, State.requestEffect]
           exact (Effect.Untimed.modify _ _).andThen
-            (forgetEffect_cases Effect.Untimed.empty (fun _ => Effect.Untimed.modify _ _) _ _)
+            (forgetEffect_cases Effect.Untimed.empty (fun _ => Effect.Untimed.modify _ _) _)
         simp only [State.requestFrames] at found
         split at found
         · split at found <;> simp only [Option.some.injEq, Prod.mk.injEq] at found <;> rw [← found.2] <;>
@@ -7137,7 +7137,7 @@ private theorem Config.noRevive {state : State} {tasks : List (PID × Task α)}
           exact (Effect.KeepsAlive.modify fun process => by
               rw [(ProcessState.demonitor_keeps reference flush info process).2.2.2.2.2.1]).andThen
             (forgetEffect_cases Effect.KeepsAlive.empty (fun _ => Effect.KeepsAlive.modify fun process => by
-              rw [(ProcessState.forget_keeps _ process).2.1]) _ _)
+              rw [(ProcessState.forgetFrom_keeps _ _ process).2.1]) _)
         | startTimer =>
           simp only [Task.ownEffect, State.requestEffect, State.allocate]
           exact Effect.KeepsAlive.andThen (by keeps_alive)
@@ -7360,7 +7360,7 @@ private theorem Config.unshared {state : State} {tasks : List (PID × Task α)}
             ((State.unparkEffect_unshared _ _).andThen (Effect.Unshared.modify _ _)))
         | demonitor =>
           exact (Effect.Unshared.modify _ _).andThen
-            (forgetEffect_cases Effect.Unshared.empty (fun _ => Effect.Unshared.modify _ _) _ _)
+            (forgetEffect_cases Effect.Unshared.empty (fun _ => Effect.Unshared.modify _ _) _)
         | startTimer =>
           simp only [Task.ownEffect, State.requestEffect, State.allocate]
           exact (Effect.Unshared.modify _ _).andThen
@@ -7558,7 +7558,7 @@ private theorem Config.unpublished {state : State} {tasks : List (PID × Task α
             ((State.unparkEffect_unpublished _ _).andThen (Effect.Unpublished.modify _ _)))
         | demonitor =>
           exact (Effect.Unpublished.modify _ _).andThen
-            (forgetEffect_cases Effect.Unpublished.empty (fun _ => Effect.Unpublished.modify _ _) _ _)
+            (forgetEffect_cases Effect.Unpublished.empty (fun _ => Effect.Unpublished.modify _ _) _)
         | startTimer =>
           simp only [Task.ownEffect, State.requestEffect, State.allocate]
           exact (Effect.Unpublished.modify _ _).andThen

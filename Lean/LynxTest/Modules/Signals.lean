@@ -136,6 +136,17 @@ theorem demonitor_forgets_at_target :
       let _ ← «demonitor/2» dispatcher reference (.cons (.atom "flush") .nil)
       receiveAny)) = true := by decide +kernel
 
+/-- A target exiting while its watcher demonitors it with `flush` sends the
+watcher no `DOWN`, whichever comes first. -/
+theorem demonitor_while_target_exits :
+    Concurrent.check (only (.ok (.atom "timeout")) ·.outcome) 64 (.start {} (do
+      let child ← «spawn/1» dispatcher waits
+      let reference ← «monitor/2» dispatcher (.atom "process") child
+      let _ ← «send/2» dispatcher child (.atom "stop")
+      let _ ← «demonitor/2» dispatcher reference (.cons (.atom "flush") .nil)
+      poll)) = true := by
+  decide +kernel
+
 /-- Without the demonitor, the child keeps the monitor of a watcher still alive
 once it handled its signal. -/
 theorem monitor_kept_at_target :
