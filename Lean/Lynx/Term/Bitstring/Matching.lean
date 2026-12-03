@@ -252,10 +252,16 @@ consume exactly the remaining bits. -/
 @[expose] public def matchBinary (input size : Term) (unit : Nat) : Option (Term × Term) :=
   match input, size with
   | .bitstring bytes last _, .integer size =>
-    let bits := toBits bytes last
     let width := size.toNat * unit
-    if 0 ≤ size ∧ 1 ≤ unit ∧ unit ≤ 256 ∧ width ≤ bits.length then
-      some (ofBits (bits.take width), ofBits (bits.drop width))
+    if 0 ≤ size ∧ 1 ≤ unit ∧ unit ≤ 256 ∧ width ≤ bitSize bytes last then
+      if last = 0 ∧ width % 8 = 0 then
+        let count := width / 8
+        let octets := bytes.data.toList
+        some (.bitstring ⟨(octets.take count).toArray⟩ 0 (valid_aligned _),
+          .bitstring ⟨(octets.drop count).toArray⟩ 0 (valid_aligned _))
+      else
+        let bits := toBits bytes last
+        some (ofBits (bits.take width), ofBits (bits.drop width))
     else none
   | _, _ => none
 
@@ -600,11 +606,59 @@ private theorem matchInteger_sizeOf {input size value rest : Term} {unit : Nat} 
     omega
   · contradiction
 
+/-- Packed matching agrees with extracting and repacking the meaningful bits. -/
+public theorem matchBinary_eq_bitwise (input size : Term) (unit : Nat) :
+    matchBinary input size unit =
+      match input, size with
+      | .bitstring bytes last _, .integer size =>
+        let bits := toBits bytes last
+        let width := size.toNat * unit
+        if 0 ≤ size ∧ 1 ≤ unit ∧ unit ≤ 256 ∧ width ≤ bits.length then
+          some (ofBits (bits.take width), ofBits (bits.drop width))
+        else none
+      | _, _ => none := by
+  cases input <;> cases size <;> try rfl
+  rename_i bytes last _ size
+  simp only [matchBinary, toBits_length]
+  split
+  · rename_i bounds
+    split
+    · rename_i aligned
+      obtain ⟨rfl, divisible⟩ := aligned
+      rcases bytes with ⟨⟨data⟩⟩
+      let count := size.toNat * unit / 8
+      let head : ByteArray := ⟨(data.take count).toArray⟩
+      let tail : ByteArray := ⟨(data.drop count).toArray⟩
+      have joined : toBits ⟨data.toArray⟩ 0 = toBits head 0 ++ toBits tail 0 := by
+        have equation := toBits_append (data.take count) (data.drop count)
+        rw [List.take_append_drop, ← toBits_bytes (data.take count)] at equation
+        exact equation
+      have fits : size.toNat * unit ≤ data.length * 8 := by
+        have bound := bounds.2.2.2
+        rw [← toBits_length, toBits_length_aligned] at bound
+        exact bound
+      have countFits : count ≤ data.length := by
+        dsimp [count]
+        omega
+      have length : (toBits head 0).length = size.toNat * unit := by
+        rw [toBits_length_aligned]
+        change (data.take count).length * 8 = _
+        rw [List.length_take, Nat.min_eq_left countFits]
+        dsimp [count]
+        omega
+      change some (.bitstring head 0 _, .bitstring tail 0 _) =
+        some (ofBits ((toBits ⟨data.toArray⟩ 0).take (size.toNat * unit)),
+          ofBits ((toBits ⟨data.toArray⟩ 0).drop (size.toNat * unit)))
+      rw [joined, List.take_left' length, List.drop_left' length,
+        ofBits_toBits_aligned, ofBits_toBits_aligned]
+    · rfl
+  · rfl
+
 private theorem matchBinary_sizeOf {input size value rest : Term} {unit : Nat}
     (matched : matchBinary input size unit = some (value, rest)) :
     ∃ width : Int, size = .integer width ∧ 0 ≤ width ∧ 1 ≤ unit ∧
       sizeOf rest + width.toNat * unit = sizeOf input := by
-  unfold matchBinary at matched
+  rw [matchBinary_eq_bitwise] at matched
   split at matched
   · rename_i bytes last _ width
     dsimp only at matched
