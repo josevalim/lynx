@@ -285,20 +285,34 @@ the network (sockets) or I/O (ports).
 
 ## Using it with coding agents
 
-The growing interest in formally verifying our programs is largely driven by AI and coding agents. Lynx embraces this trend, and we recommend the following approach:
+The growing interest in formally verifying our programs is largely driven by AI and
+coding agents. Lynx embraces this trend, and we recommend the following approach:
 
-  * Defining properties: You can use coding agents to help you explore and define properties, but we strongly recommend a human-in-the-loop approach, where you carefully review and validate each law. Luckily, laws are written in plain Erlang/Elixir, so you can leverage your existing knowledge to understand them.
+  * Defining properties: You can use coding agents to help you explore and define properties,
+    but we strongly recommend a human-in-the-loop approach, where you carefully review and
+    validate each law. Luckily, laws are written in plain Erlang/Elixir, so you can leverage
+    your existing knowledge to understand them.
 
-  * Writing proofs: For the proofs themselves, you can delegate the work to coding agents. Unless there is a soundness bug in Lean's kernel, in our translation process, or in our model of the Erlang runtime, a coding agent cannot produce a valid proof of a false law (more precisely, Lynx rejects every axiom other than Lean's standard `propext`, `Classical.choice`, and `Quot.sound`, so proofs cannot be completed with `sorry`, `native_decide`, or new axioms). This makes proof writing particularly well suited for automation. Simply ask your coding agent to run `mix help Lynx` after installing Lynx, and you are good to go. Lynx can also check your proofs against multiple kernels.
+  * Writing proofs: For the proofs themselves, you can delegate the work to coding agents.
+    Unless there is a soundness bug in Lean's kernel, in our translation process, or in our
+    model of the Erlang runtime, a coding agent cannot produce a valid proof of a false law
+    (more precisely, Lynx rejects every axiom other than Lean's standard `propext`,
+    `Classical.choice`, and `Quot.sound`, so proofs cannot be completed with `sorry` or new axioms).
+    This makes proof writing particularly well suited for automation. Simply ask your coding
+    agent to run `mix help Lynx` after installing Lynx, and you are good to go. Lynx can also
+    check your proofs against multiple kernels.
 
-In other words, humans are responsible for specifying what correctness means, while coding agents can take care of proving it.
+In other words, humans are responsible for specifying what correctness means, while coding
+agents can take care of proving it.
 
 ## Disclaimer
 
 The Elixir code, the translation layer, and the overall design of the Erlang
-runtime in Lean were done with full human design and review. Proofs, which are
-validated by Lean's kernel, and the deserialization layer in Lean were
-produced by coding agents with limited review.
+runtime in Lean were done with full human design and review.
+
+The transition system used for concurrent programs, modelled after Erlang/OTP,
+and the proofs themselves, which are validated by Lean's kernel, were produced
+by coding agents with human design guidance but limited human review.
 
 ## Contributing
 
