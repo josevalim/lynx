@@ -36,6 +36,19 @@ private theorem bitViewRoundTrip (bits : List Bool) :
       bits.length false = bits :=
   Lynx.Term.Bitstring.integerBits_decodeInteger bits
 
+private theorem matchBinaryBitwise (input size : Lynx.Term) (unit : Nat) :
+    Lynx.Term.Bitstring.matchBinary input size unit =
+      match input, size with
+      | .bitstring bytes last _, .integer size =>
+        let bits := Lynx.Term.Bitstring.toBits bytes last
+        let width := size.toNat * unit
+        if 0 ≤ size ∧ 1 ≤ unit ∧ unit ≤ 256 ∧ width ≤ bits.length then
+          some (Lynx.Term.Bitstring.ofBits (bits.take width),
+            Lynx.Term.Bitstring.ofBits (bits.drop width))
+        else none
+      | _, _ => none :=
+  Lynx.Term.Bitstring.matchBinary_eq_bitwise input size unit
+
 private theorem alignedBitView (bytes : ByteArray) :
     Lynx.Term.Bitstring.ofBits (Lynx.Term.Bitstring.toBits bytes 0) =
       .bitstring bytes 0 (Lynx.Term.Bitstring.valid_aligned bytes) :=
