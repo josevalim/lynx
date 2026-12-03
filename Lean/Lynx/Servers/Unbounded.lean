@@ -851,6 +851,74 @@ Other processes may carry anything. -/
   ∀ index invariant, invariants[index]? = some invariant → pid = [index + 1] →
     GenServer.Carries (receives pid) invariant argument
 
+/-- What a law allows its processes, given each server's invariant and the
+messages it receives, by predicates in the order of the configuration. Each
+server, the root's child, records only states its invariant holds of
+(`serversOk`), and receives only messages its predicate holds of, besides
+what any process may receive:
+* the `EXIT` and `DOWN` messages the runtime sends any process;
+* the replies `{Tag, Reply}` a server sends the callers `{To, Tag}` that its
+  predicate lets it be asked by, in a call or a request to terminate, as
+  `GenServer.Keeps.replies` needs (`serversAllowed_replies`). Any process may
+  receive them, whoever `To` is, as a reply only names its receiver.
+Other processes may record and receive anything.
+
+A reply tagged `'$gen_cast'` is a cast to its receiver. So when a predicate
+lets its server be asked by callers with any tag, as the clients' calls need
+(`GenServer.call_publishes`), every process may receive any `{Tag, Reply}`,
+and no server's invariant may depend on what it is cast. -/
+@[expose] def serversAllowed (invariants receives : List (Term → Prop)) : Allowed :=
+  let message := fun (pid : PID) (message : Term) =>
+    ((∃ source reason, message = .tuple #[.atom "EXIT", .pid source, reason]) ∨
+      (∃ reference source reason,
+        message = .tuple #[.atom "DOWN", .reference reference, .atom "process", .pid source, reason])) ∨
+    (∃ (index : Nat) (receive : Term → Prop) (to tag reply : Term), receives[index]? = some receive ∧
+      message = .tuple #[tag, reply] ∧
+      ((∃ request, receive (.tuple #[.atom "$gen_call", .tuple #[to, tag], request])) ∨
+        ∃ reason, receive (.tuple #[.atom "system", .tuple #[to, tag], .tuple #[.atom "terminate", reason]]))) ∨
+    ∀ index receive, receives[index]? = some receive → pid = [index + 1] → receive message
+  { records := serversOk invariants
+    receives := message
+    exits _ source reason := .inl (.inl ⟨source, reason, rfl⟩)
+    downs _ reference source reason := .inl (.inr ⟨reference, source, reason, rfl⟩)
+    iterates := serversCarry invariants message }
+
+/-- A message every server's predicate holds of, when it is the receiver, is
+one `serversAllowed` allows. -/
+theorem serversAllowed_receives {invariants receives : List (Term → Prop)} {target : PID} {message : Term}
+    (each : ∀ index receive, receives[index]? = some receive → target = [index + 1] → receive message) :
+    (serversAllowed invariants receives).receives target message :=
+  .inr (.inr each)
+
+/-- A call a server is allowed to receive is one its predicate holds of. -/
+theorem serversAllowed_call {invariants receives : List (Term → Prop)} {index : Nat} {receive : Term → Prop}
+    (found : receives[index]? = some receive) {caller request : Term}
+    (received : (serversAllowed invariants receives).receives [index + 1]
+      (.tuple #[.atom "$gen_call", caller, request])) :
+    receive (.tuple #[.atom "$gen_call", caller, request]) := by
+  rcases received with (⟨_, _, same⟩ | ⟨_, _, _, same⟩) | ⟨_, _, _, _, _, _, same, _⟩ | each
+  · simp at same
+  · simp at same
+  · simp at same
+  · exact each index receive found rfl
+
+/-- `serversAllowed` lets any process receive the replies a server sends the
+callers it was asked by (`GenServer.Keeps.replies`). -/
+theorem serversAllowed_replies {invariants receives : List (Term → Prop)} {index : Nat} {receive : Term → Prop}
+    (found : receives[index]? = some receive) :
+    ∀ to tag reply target, GenServer.Asked (serversAllowed invariants receives) [index + 1] (.tuple #[to, tag]) →
+      (serversAllowed invariants receives).receives target (.tuple #[tag, reply]) := by
+  intro to tag reply target asked
+  refine .inr (.inl ⟨index, receive, to, tag, reply, found, rfl, ?_⟩)
+  rcases asked with ⟨request, received⟩ | ⟨reason, received⟩
+  · exact .inl ⟨request, serversAllowed_call found received⟩
+  · refine .inr ⟨reason, ?_⟩
+    rcases received with (⟨_, _, same⟩ | ⟨_, _, _, same⟩) | ⟨_, _, _, _, _, _, same, _⟩ | each
+    · simp at same
+    · simp at same
+    · simp at same
+    · exact each index receive found rfl
+
 /-- A server of a law that carries what `serversCarry` allows carries exactly
 what its invariant, the one at its index, allows. -/
 theorem serversCarry_carries {invariants : List (Term → Prop)} {index : Nat} {invariant : Term → Prop}
@@ -1107,5 +1175,74 @@ theorem invariably_root (dispatcher : Dispatcher) (servers : List Server) (roles
     obtain ⟨kept, init⟩ := keeps index server _ found (List.getElem?_eq_getElem bound)
     exact ⟨_, kept, serversCarry_carries (List.getElem?_eq_getElem bound), init⟩
   · exact ClientsPublish.any (by rw [length]; exact Nat.le_refl _) _ ‹_› index above _ _
+
+/-- A law's root, whose servers record their states, keeps them within their
+invariants for any number of clients and moves, when each server receives only
+messages a predicate holds of, in the order of the configuration, besides the
+runtime's and the replies of servers (`serversAllowed`), and: each server's
+callbacks keep a stronger invariant, which `init/1` establishes, given the
+messages it handles are allowed; and the clients' `init/2` and `step/1`
+send only allowed messages, whatever process runs them. Its invariant may then
+depend on what the clients send, as a lock's holder being a caller. `receives`
+has a predicate per server: one past them would restrict a client's messages. -/
+theorem invariably_of_receives (dispatcher : Dispatcher) (servers : List Server) (roles : List Role)
+    (moves instances : Nat) (property : Option (Term → Result)) (invariants strong receives : List (Term → Prop))
+    (length : strong.length = servers.length) (implies : Stronger strong invariants)
+    (keeps : ∀ index server invariant, servers[index]? = some server → strong[index]? = some invariant →
+      GenServer.Keeps (serversAllowed strong receives) [index + 1] server.callbacks invariant ∧
+      Result.Yields (serversAllowed strong receives) [index + 1]
+        (GenServer.InitReturn invariant ((serversAllowed strong receives).receives [index + 1]))
+        (GenServer.InitReturn invariant ((serversAllowed strong receives).receives [index + 1]))
+        (GenServer.callback server.callbacks.«init/1» (· server.argument)))
+    (clients : ∀ role ∈ roles, ∀ self,
+      (∀ found, role.callbacks.«init/2» = some found → ∀ started,
+        Result.Publishes (serversAllowed strong receives) self none (found started role.argument)) ∧
+      (∀ found, role.callbacks.«step/1» = some found → ∀ state,
+        Result.Publishes (serversAllowed strong receives) self none (found state))) :
+    invariably invariants (root dispatcher servers roles moves instances true property) := by
+  refine invariably_of_allowed dispatcher servers roles moves instances property invariants
+    (serversAllowed strong receives) (fun _ _ holds => serversOk_mono implies holds)
+    (fun index server found => ?_) (fun _ _ => ⟨?_, ?_⟩)
+    (ClientsPublish.of_code clients rfl (fun _ _ carried => carried) (Nat.le_of_eq length))
+  · have bound : index < strong.length := by rw [length]; exact (List.getElem?_eq_some_iff.mp found).1
+    obtain ⟨kept, init⟩ := keeps index server _ found (List.getElem?_eq_getElem bound)
+    exact ⟨_, kept, serversCarry_carries (List.getElem?_eq_getElem bound), init⟩
+  all_goals exact serversAllowed_receives fun _ _ _ same => by simp at same
+
+
+/-- A message a law's only server's predicate holds of is one `serversAllowed`
+allows any process. -/
+theorem serversAllowed_single {invariants : List (Term → Prop)} {receive : Term → Prop} {target : PID}
+    {message : Term} (holds : receive message) : (serversAllowed invariants [receive]).receives target message :=
+  serversAllowed_receives fun index _ found _ => by
+    match index, found with
+    | 0, found =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at found
+      subst found
+      exact holds
+
+/-- `invariably_of_receives` for a law's only server, with its stronger
+invariant `strong` and the messages it receives, `receive`. -/
+theorem invariably_of_receives_single (dispatcher : Dispatcher) (server : Server) (roles : List Role)
+    (moves instances : Nat) (property : Option (Term → Result)) (invariant strong receive : Term → Prop)
+    (implies : ∀ state, strong state → invariant state)
+    (keeps : GenServer.Keeps (serversAllowed [strong] [receive]) [1] server.callbacks strong)
+    (init : Result.Yields (serversAllowed [strong] [receive]) [1]
+      (GenServer.InitReturn strong ((serversAllowed [strong] [receive]).receives [1]))
+      (GenServer.InitReturn strong ((serversAllowed [strong] [receive]).receives [1]))
+      (GenServer.callback server.callbacks.«init/1» (· server.argument)))
+    (clients : ∀ role ∈ roles, ∀ self,
+      (∀ found, role.callbacks.«init/2» = some found → ∀ started,
+        Result.Publishes (serversAllowed [strong] [receive]) self none (found started role.argument)) ∧
+      (∀ found, role.callbacks.«step/1» = some found → ∀ state,
+        Result.Publishes (serversAllowed [strong] [receive]) self none (found state))) :
+    invariably [invariant] (root dispatcher [server] roles moves instances true property) :=
+  invariably_of_receives dispatcher [server] roles moves instances property [invariant] [strong] [receive] rfl
+    ⟨implies, trivial⟩ (fun index _ _ found found' => by
+      match index, found, found' with
+      | 0, found, found' =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at found found'
+        subst found found'
+        exact ⟨keeps, init⟩) clients
 
 end Lynx.Servers

@@ -34,13 +34,8 @@ def Called (message : Term) : Prop :=
   ∀ caller request, message = .tuple #[.atom "$gen_call", caller, request] → IsFrom caller
 
 /-- What a law over the lock allows: the lock records only `Locked` states,
-and receives only calls that name their callers. -/
-def lockAllowed : Allowed where
-  records := serversOk [Locked]
-  receives target message := target = [1] → Called message
-  exits _ _ _ _ _ _ same := by simp at same
-  downs _ _ _ _ _ _ _ same := by simp at same
-  iterates := serversCarry [Locked] fun target message => target = [1] → Called message
+and is called only by callers `{Pid, Tag}` (`serversAllowed`). -/
+abbrev lockAllowed : Allowed := serversAllowed [Locked] [Called]
 
 /-! The lock's keys, looked up after `maps:update/3` replaced their bindings. -/
 
@@ -74,7 +69,7 @@ theorem handleCall_locked (d : Dispatcher) (request caller state : Term) (holds 
     Result.Yields lockAllowed [1] (GenServer.CallReturn Locked (lockAllowed.receives [1]))
       (GenServer.CallReturn Locked (lockAllowed.receives [1]))
       (Elixir.Lock.«handle_call/3» d request caller state) := by
-  have from' : IsFrom caller := received rfl caller request rfl
+  have from' : IsFrom caller := serversAllowed_call (index := 0) rfl received caller request rfl
   obtain ⟨entries, holder, waiting, rfl, holderOf, waitingOf, empty, held, froms⟩ := holds
   unfold Elixir.Lock.«handle_call/3»
   dsimp only
@@ -116,7 +111,8 @@ theorem handleCall_locked (d : Dispatcher) (request caller state : Term) (holds 
             subst same
             rename_i next rest _
             obtain ⟨first, others⟩ := froms
-            refine (GenServer.respond_yields _ _ _ fun _ _ _ _ _ _ _ same => by simp at same).bind fun _ _ => ?_
+            refine (GenServer.respond_yields _ _ _ fun _ _ _ _ =>
+              serversAllowed_single fun _ _ same => by simp at same).bind fun _ _ => ?_
             simp only [Erlang.erlang.«is_map/1», Erlang.maps.update_of_getMapKeys holderOf, Erlang.maps.update_of_getMapKeys ((waiting_holder ..).trans waitingOf),
               Result.ofExcept_ok, Result.guard_eq, Result.tryWith_ok, Term.true, Result.ok_bind, pure]
             exact .ok ⟨trivial, _, next, rest, rfl, (holder_waiting ..).trans (holder_holder ..),
@@ -142,7 +138,7 @@ theorem locked_holds {state : Term} (most : Term) (holds : Locked state) :
 /-- A call a process makes names the process as its caller. -/
 private theorem call_called {self target : PID} {tag request : Term} :
     lockAllowed.receives target (.tuple #[.atom "$gen_call", .tuple #[.pid self, tag], request]) := by
-  intro _ caller request' same
+  refine serversAllowed_single fun caller request' same => ?_
   simp only [Term.tuple.injEq, List.cons.injEq, Array.mk.injEq, and_true, true_and] at same
   exact ⟨self, tag, same.1.symm⟩
 
@@ -191,7 +187,7 @@ theorem lock_keeps (d : Dispatcher) :
         «handle_call/3» := some fun request caller state => Elixir.Lock.«handle_call/3» d request caller state }
       Locked where
   allowed _ holds := serversOk_self (index := 0) rfl holds
-  replies _ _ _ _ _ _ _ _ same := by simp at same
+  replies := serversAllowed_replies (index := 0) rfl
   call _ found request caller state holds received := by
     cases found
     exact handleCall_locked _ _ _ _ holds received
