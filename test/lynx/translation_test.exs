@@ -1306,6 +1306,36 @@ defmodule Lynx.TranslationTest do
   end
 
   describe "errors" do
+    test "rejects chunk_clauses below 2" do
+      core =
+        cerl("""
+        -module(example).
+        -export([count/1]).
+        count(0) -> 0;
+        count(N) -> count(N - 1).
+        """)
+
+      suffix = %Lynx.Lean{
+        source: "partial_fixpoint",
+        file: "example.exs",
+        span: 3,
+        indentation: 0
+      }
+
+      assert_raise CompileError,
+                   "example.exs:3: expected :chunk_clauses to be an integer of at least 2, got: 1",
+                   fn ->
+                     Translation.new(
+                       termination_suffixes: %{
+                         {:example, :count, 1} => {suffix, chunk_clauses: 1}
+                       }
+                     )
+                     |> Translation.add({"example.erl", core})
+                     |> Translation.translate(:example, [{:count, 1}])
+                     |> Translation.assemble()
+                   end
+    end
+
     @tag :tmp_dir
     test "reports missing debug information at the caller", %{tmp_dir: tmp_dir} do
       write_beam(

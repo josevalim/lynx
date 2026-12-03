@@ -12,6 +12,19 @@ defmodule Lynx.Support.Fixtures do
           Map.update!(law, :name, fn {name, params} -> {name, Enum.map(params, &Lynx.var/1)} end)
   end
 
+  # Translation fixtures declare termination suffixes in `-termination_suffix`
+  # attributes, each a map with the `function` as `{name, arity}`, its Lean
+  # `source`, and the options of `Lynx.Case.termination_suffix/3`.
+  def termination_suffixes(source, module, core) do
+    for {key, value} <- :cerl.module_attrs(core),
+        :cerl.atom_val(key) == :termination_suffix,
+        %{function: {name, arity}, source: lean} = suffix <- :cerl.concrete(value),
+        into: %{} do
+      lean = %Lynx.Lean{source: lean, file: source, span: 1, indentation: 0}
+      {{module, name, arity}, {lean, suffix |> Map.drop([:function, :source]) |> Enum.sort()}}
+    end
+  end
+
   # Translates the exported functions and the laws of a fixture.
   def translate(source, module, core) do
     exports =
@@ -21,7 +34,7 @@ defmodule Lynx.Support.Fixtures do
       |> Kernel.--([{:module_info, 0}, {:module_info, 1}])
 
     translation =
-      Lynx.Translation.new()
+      Lynx.Translation.new(termination_suffixes: termination_suffixes(source, module, core))
       |> Lynx.Translation.add({source, core})
       |> Lynx.Translation.translate(module, exports)
 

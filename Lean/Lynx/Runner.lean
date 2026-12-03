@@ -110,6 +110,9 @@ file's. The producer defines cut off functions this way, in a file for each modu
 Definitions may carry a termination_suffix object with Lean source, file, indentation,
 and span. It is parsed as the declaration's termination clause before elaboration;
 suffix diagnostics retain the supplied origin, even when it differs from the module file.
+Its optional `chunk_clauses`, at least 2, splits each match of the definition with more
+alternatives into a chain of matches of at most that many, each ending with one that
+matches the rest, as `partial_fixpoint` proves monotonicity by splitting matches.
 A termination_suffix of `{"depth": true}` instead runs a definition that receives the
 dispatcher one level down, as receives do, so its recursive calls terminate. The runner
 also elaborates definitions that receive the dispatcher and have no termination_suffix
@@ -210,8 +213,30 @@ private structure DecodeState where
   purities : Std.HashMap String String := {}
   /-- The purity of calls to function values in this program, if the file makes any. -/
   dispatcherPurity : Option String := none
+  /-- The most alternatives a `match` of the definition being decoded may have,
+  from its termination suffix's `chunk_clauses`. -/
+  chunkClauses : Option Nat := none
 
 private abbrev DecodeM := ReaderT Lean.Environment (StateT DecodeState (Except String))
+
+/-- A `match` of the alternatives, split into a chain of matches of at most
+`chunkClauses` alternatives, each ending with one that matches the rest. Lean's
+`partial_fixpoint` proves monotonicity by splitting matches, which large flat
+ones make too costly. The chained alternatives rebind variable discriminants
+to their own names, as `wildcards` give them. -/
+private def chunkedMatch (exprs wildcards : Array (TSyntax `term))
+    (cases : Array (TSyntax ``Lean.Parser.Term.matchAlt)) : DecodeM (TSyntax `term) := do
+  let size := (← get).chunkClauses.getD cases.size
+  let mut stop := cases.size
+  let mut start := if stop > size then stop - size else 0
+  let mut result := Unhygienic.run `(match $[$exprs:term],* with $(cases.extract start stop):matchAlt*)
+  while start > 0 do
+    stop := start
+    start := if stop > size - 1 then stop - (size - 1) else 0
+    let group := (cases.extract start stop).push
+      (Unhygienic.run `(Lean.Parser.Term.matchAltExpr| | $wildcards,* => $result))
+    result := Unhygienic.run `(match $[$exprs:term],* with $group:matchAlt*)
+  return result
 
 /-- Pure computations return `Except`, and the others `Result`. -/
 private def contextual (pureName resultName : Name) : DecodeM Ident := do
@@ -1485,9 +1510,15 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
     -- Fallthrough alternatives rebind variable discriminants to their own names.
     -- Lean generalizes a matched parameter, and the remaining clauses refer to
     -- it again; with a wildcard, termination goals would lose that they are equal.
+    -- A variable matched more than once is rebound only at its first position.
+    let varName (i : Nat) : Option Json := do
+      let e ← exprJson[i]?
+      if (str e "kind").toOption == some "var" then (field e "name").toOption else none
     let wildcards : Array (TSyntax `term) := exprs.mapIdx fun i expr =>
-      if (exprJson[i]? >>= fun e => (str e "kind").toOption) == some "var" then expr
-      else Unhygienic.run `(_)
+      match varName i with
+      | some name =>
+        if (List.range i).any (varName · == some name) then Unhygienic.run `(_) else expr
+      | none => Unhygienic.run `(_)
     if nests.contains true then
       let fallback := mkIdent `lynxMatchNext
       let guardCall ← contextual ``Lynx.Except.guard ``Lynx.Result.guard
@@ -1540,10 +1571,10 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
           unless catchAll || stop > clauses.size do
             group := group.push (Unhygienic.run `(Lean.Parser.Term.matchAltExpr|
               | $wildcards,* => $result))
-          result := Unhygienic.run `(match $[$exprs:term],* with $group:matchAlt*)
+          result ← chunkedMatch exprs wildcards group
           stop := start
       return withSpan info.info result
-    pure (Unhygienic.run `(match $[$exprs:term],* with $cases:matchAlt*))
+    chunkedMatch exprs wildcards cases
   | _ => throw s!"unsupported {if pattern then "pattern" else "term"} kind '{kind}'"
   return withSpan info.info result
 
@@ -1605,7 +1636,7 @@ private def leanProof (map : FileMap) (parent : Span) (name : Name) (j : Json) :
 
 /-- Parse a termination suffix and retain the source location of every syntax node. -/
 private def leanSuffix (map : FileMap) (parent : Span) (name : Name) (j : Json) : DecodeM Syntax := do
-  fields j ["source", "file", "indentation", "span"]
+  fields j ["source", "file", "indentation", "span", "chunk_clauses"]
   let info := { (← span map j parent) with fileName := some (← str j "file") }
   let indentation ← (← field j "indentation").getNat?
   let source ← str j "source"
@@ -1919,7 +1950,17 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
     let dispatcherType := mkIdent ``Lynx.Dispatcher
     let binders := if level == "pure" then binders
       else #[Unhygienic.run `(bracketedBinder| ($dispatcherId : $dispatcherType))] ++ binders
+    let chunkClauses ← match field j "termination_suffix" with
+      | .ok annotation => match field annotation "chunk_clauses" with
+        | .ok size => do
+          let size ← size.getNat?
+          if size < 2 then throw "chunk_clauses must be at least 2"
+          pure (some size)
+        | .error _ => pure none
+      | .error _ => pure none
+    modify fun s => { s with chunkClauses }
     let body ← withPurity level <| term map info false (← field j "body")
+    modify fun s => { s with chunkClauses := none }
     -- A function bounded by the depth runs one level down, as receives do, so its
     -- recursive calls receive a smaller dispatcher.
     let depth := match field j "termination_suffix" with

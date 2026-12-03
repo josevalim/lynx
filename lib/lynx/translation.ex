@@ -1007,8 +1007,8 @@ defmodule Lynx.Translation do
                                                {modules, recursive} ->
         {%Lynx.Lean{} = suffix, opts} =
           case suffix do
-            {suffix, opts} -> {suffix, Keyword.validate!(opts, recur: false)}
-            suffix -> {suffix, [recur: false]}
+            {suffix, opts} -> {suffix, Keyword.validate!(opts, recur: false, chunk_clauses: nil)}
+            suffix -> {suffix, [recur: false, chunk_clauses: nil]}
           end
 
         path = [module, :translations, {function, arity}, :translation]
@@ -1040,6 +1040,22 @@ defmodule Lynx.Translation do
             end,
           "indentation" => suffix.indentation
         }
+
+        json =
+          case opts[:chunk_clauses] do
+            nil ->
+              json
+
+            size when is_integer(size) and size >= 2 ->
+              Map.put(json, "chunk_clauses", size)
+
+            other ->
+              raise CompileError,
+                file: suffix.file,
+                line: suffix_line(suffix),
+                description:
+                  "expected :chunk_clauses to be an integer of at least 2, got: #{inspect(other)}"
+          end
 
         modules = update_in(modules, path, &Map.put(&1, "termination_suffix", json))
 
