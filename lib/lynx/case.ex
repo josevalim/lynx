@@ -350,6 +350,10 @@ defmodule Lynx.Case do
       examples/model_checker/lock.exs proves such a law.
       `Lynx.Servers.invariably_of_allowed` proves it from any
       `Lynx.Concurrent.Allowed`, what every process may record and receive.
+      When the proof of a law without arguments fails,
+      `first | (proof) | lynx_counterexample` explains why: it runs the law's
+      root at small bounds and fails with a schedule in which a server records
+      a state its invariant rejects, when it finds one.
 
     * `:requires`, `:expects`, `:reaches`, `:proof`, and `:trust` — as in
       `law/2`. `:expects` and `:reaches` are evaluated at the end of a run,

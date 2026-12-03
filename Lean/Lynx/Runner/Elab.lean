@@ -5,6 +5,7 @@ public meta import Lynx.Runner.Native
 public import Lynx.Term.Bitstring.Matching
 public import Lynx.Term.Except
 public import Lynx.Concurrent.Trace
+public import Lynx.Servers.Counterexample
 
 /-! Elaborators and simplification procedures for translated programs and their proofs.
 
@@ -192,7 +193,16 @@ returning a term, closed except for natural numbers, such as a law's call depth,
 which the search takes to be zero, and the time elapsed when timers are canceled,
 which it takes to be none and then enough for every canceled timer to have none left. The search runs the program in Lean's interpreter,
 which finds a failing run much faster than the kernel evaluates `check`. It
-is only a diagnostic: the kernel never relies on it. -/
+is only a diagnostic: the kernel never relies on it.
+
+The goal may also be that of a law over any number of clients and moves,
+`∀ depth moves instances, Lynx.Servers.invariably [invariant, ...] computation`,
+with or without those variables introduced, as the runner states it. The
+search then runs the law's root at small bounds, growing them for up to 30
+seconds, and fails with the shortest schedule at its bounds in which a server
+records a state its invariant rejects, or else with the bounds it explored.
+It needs the law's other arguments to be closed, so it searches laws without
+arguments. -/
 syntax (name := counterexampleTactic) "lynx_counterexample" : tactic
 
 private meta def searchCounterexample : TacticM Unit := do
@@ -235,7 +245,89 @@ private meta def searchCounterexample : TacticM Unit := do
       if names.isEmpty then throwError message
       throwError "{message}\nwhere {", ".intercalate names.toList}"
 
+/-- The call depth the search of a law over any number of clients and moves
+runs its servers and invariants at. -/
+private meta def unboundedDepth : Nat := 16
+
+/-- The name of a law's server, from its invariant's helper
+`«law:invariant:server/n»`. -/
+private meta def invariantServer (helper : Expr) : Option String := do
+  let .str _ name := helper.getAppFn.constName? |>.getD .anonymous | none
+  let parts := name.splitOn ":invariant:"
+  guard (parts.length ≥ 2)
+  let server := parts.getLast!
+  let pieces := server.splitOn "/"
+  guard (pieces.length ≥ 2)
+  return "/".intercalate pieces.dropLast
+
+/-- A law's invariant of a server, `fun state => ...` as the runner states it,
+as a check of states, with the server's name, or `none` for a server without one. -/
+private meta def invariantCheck (invariant : Expr) : MetaM (Option (String × Expr)) :=
+  lambdaTelescope invariant fun states holds => do
+    let holds ← whnfR holds
+    if holds.isConstOf ``True then return none
+    let unsupported : MetaM (Option (String × Expr)) :=
+      throwError "lynx_counterexample does not recognize the invariant{indentExpr invariant}"
+    -- An invariant that may apply function values holds at some depth of its own.
+    let holds ← match_expr holds with
+      | Exists _ body => pure (body.beta #[mkNatLit unboundedDepth])
+      | _ => pure holds
+    let some (_, value, expected) := holds.eq? | unsupported
+    let helper := if value.isAppOf ``Lynx.apply then value.getAppArgs[1]! else value
+    let some name := invariantServer helper | unsupported
+    let check := if expected.isAppOf ``Lynx.Result.ok then ``Lynx.Servers.holdsResult
+      else ``Lynx.Servers.holdsExcept
+    return some (name, ← mkLambdaFVars states (mkApp (mkConst check) value))
+
+/-- `lynx_counterexample` for a law over any number of clients and moves,
+`∀ depth moves instances, Lynx.Servers.invariably [invariant, ...] computation`:
+search its runs at small bounds for a state a server records that breaks its
+invariant. -/
+private meta def searchUnbounded : TacticM Unit := do
+  let goal ← getMainGoal
+  goal.withContext do
+  let type ← instantiateMVars (← goal.getType)
+  forallTelescope type fun _ body => do
+    let_expr Lynx.Servers.invariably invariants computation := body
+      | throwError "lynx_counterexample expects a goal `Lynx.Servers.invariably invariants computation`"
+    let arguments := computation.getAppArgs
+    unless computation.isAppOf ``Lynx.apply && arguments.size ≥ 6 do
+      throwError "lynx_counterexample expects the computation of a law's root{indentExpr computation}"
+    let depth := arguments[3]!
+    let moves := arguments[arguments.size - 2]!
+    let instances := arguments[arguments.size - 1]!
+    unless moves.isFVar && instances.isFVar do
+      throwError "lynx_counterexample expects the law's moves and instances as variables, as the runner states them"
+    let some (_, invariants) := invariants.listLit?.map fun (type, items) => (type, items.toArray)
+      | throwError "lynx_counterexample expects a list of invariants{indentExpr invariants}"
+    let mut checks := #[]
+    for h : index in [:invariants.size] do
+      if let some (name, holds) ← invariantCheck invariants[index] then
+        checks := checks.push (← mkAppM ``Prod.mk #[mkNatLit index, ← mkAppM ``Prod.mk #[mkStrLit name, holds]])
+    let law ← withLocalDeclD `moves (mkConst ``Nat) fun moves' => withLocalDeclD `instances (mkConst ``Nat)
+        fun instances' => do
+      let integer (count : Expr) := mkApp (mkConst ``Lynx.Term.integer) (mkApp (mkConst ``Int.ofNat) count)
+      let replaced := [(depth, mkNatLit unboundedDepth), (moves, integer moves'), (instances, integer instances')]
+        |>.filter (·.1.isFVar)
+      let body := computation.replaceFVars (replaced.map (·.1)).toArray (replaced.map (·.2)).toArray
+      mkLambdaFVars #[moves', instances'] body
+    let fvars := (collectFVars {} law).fvarIds
+    unless fvars.isEmpty do
+      let names ← fvars.mapM (·.getUserName)
+      throwError "lynx_counterexample runs closed programs, but this law depends on {names.toList}"
+    let search := mkApp5 (mkConst ``Lynx.Servers.findBrokenInvariant)
+      (← mkListLit (← mkAppM ``Prod #[mkConst ``Nat, ← mkAppM ``Prod #[mkConst ``String,
+        ← mkArrow (mkConst ``Lynx.Term) (← mkAppM ``Option #[mkConst ``Bool])]]) checks.toList) law
+      (mkNatLit 1000) (mkNatLit 30000) (mkNatLit 1000000)
+    let report ← unsafe evaluateApart String "lynx_counterexample" "search" (← Term.getDeclName?)
+      `_lynx_counterexample (mkConst ``String) search (safety := .unsafe)
+    throwError report
+
 @[tactic counterexampleTactic] public meta def evalCounterexample : Tactic := fun _ => do
+  -- A law over any number of clients and moves is searched at small bounds.
+  let target ← instantiateMVars (← getMainTarget)
+  if ← forallTelescope target fun _ body => return body.isAppOf ``Lynx.Servers.invariably then
+    return ← searchUnbounded
   -- A `Checked` goal is searched as checked for every elapsed time, and left as it is.
   if ← checkedGoal then
     let saved ← saveState
