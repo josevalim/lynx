@@ -229,7 +229,9 @@ handled, or resuming once its persistent term update is visible, which no
 other step can stage again for it, handling a signal that
 `Task.forcedHead` accepts, or sending a `DOWN` its watcher drops. A process
 choosing has a step for each value it may choose (`Task.choices`), none of
-them forced, and `checkSleep` takes them alone. -/
+them forced, and `checkSleep` takes them alone.
+`Config.taggedChunks` (`Lynx/Concurrent/Memo.lean`) splits a copy of them in
+chunks for compiled checks, which stop at the first forced one. -/
 @[expose] def Config.taggedSteps : Config α → List (Key × Event × Config α × Bool)
   | .start .. => []
   | .running _ _ _ true => []

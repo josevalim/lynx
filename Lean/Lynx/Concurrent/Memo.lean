@@ -1183,6 +1183,107 @@ def higher {σ : Type _} (visit : σ → Bool × Nat × σ) : Nat × σ → Bool
     let result := visit state
     (result.1, max height result.2.1, result.2.2)
 
+/-- The first forced step among the steps already computed and those of the
+chunks in turn, computing chunks only until one has it; or else all the steps. -/
+def firstForced : List (Unit → List (Key × Event × Config α × Bool)) → List (Key × Event × Config α × Bool) →
+    (Key × Event × Config α × Bool) ⊕ List (Key × Event × Config α × Bool)
+  | [], done => .inr done
+  | chunk :: rest, done =>
+    let steps := chunk ()
+    match Kernel.find? (·.2.2.2) steps with
+    | some step => .inl step
+    | none => firstForced rest (Kernel.append done steps)
+
+/-- The steps of a configuration, `Config.taggedSteps`, in chunks: each
+process's own steps and its handling of a signal, then the others. A copy of
+`Config.taggedSteps`, which `Config.taggedChunks_flatten` keeps in step. -/
+def Config.taggedChunks : Config α → List (Unit → List (Key × Event × Config α × Bool))
+  | .start .. => []
+  | .running _ _ _ true => []
+  | .running state tasks finished false =>
+    Kernel.append
+      (Kernel.map (fun (split : List (PID × Task α) × (PID × Task α) × List (PID × Task α)) =>
+        let (before, (processId, task), after) := split
+        fun (_ : Unit) => (Kernel.append (Task.ownTagged state processId before after finished task)
+          (Kernel.map (fun transition => (Key.handle processId, transition.event,
+            transition.apply before after finished false,
+            match (state.process processId).queue with
+            | entry :: _ => task.forcedHead state processId entry
+            | [] => false)) (task.handle state processId)) : List (Key × Event × Config α × Bool)))
+        (splits tasks))
+      [fun (_ : Unit) => Kernel.append (Kernel.append (Kernel.append
+        (Kernel.flatMap (fun (processId, _) =>
+          Kernel.append
+            (Kernel.filterMap (fun target => (state.linkPhase processId target).map fun next =>
+              (Key.link processId target, Event.phase processId, .running next.normalize tasks finished false, false))
+              (state.exitLinks processId))
+            (match state.phase processId with
+              | some next => [(Key.phase processId, Event.phase processId, .running next.normalize tasks finished false,
+                  state.dropsDown processId)]
+              | none => []))
+          state.processes)
+        (Kernel.filterMap (fun (processId, task) =>
+          if task.unparks state processId then
+            (state.process processId).parked.map fun _ =>
+              (Key.unpark processId, Event.unpark processId,
+                .running (state.unpark processId).normalize tasks finished false, false)
+          else none)
+          tasks))
+        (Kernel.map (fun timer =>
+          (Key.fire timer.reference, Event.fire timer.reference,
+            .running (state.fire timer).normalize tasks finished false, false)) state.firing))
+        (Kernel.map (fun update => (Key.commit, Event.commit update.owner,
+          .running state.commit.normalize tasks finished false, false)) state.persistent.staged.toList)]
+
+/-- The first forced step of a configuration, computing its steps only up to
+the chunk that holds it (`Config.taggedChunks`), or else all its steps
+(`Config.forcedOrSteps_eq`). -/
+def Config.forcedOrSteps (config : Config α) :
+    (Key × Event × Config α × Bool) ⊕ List (Key × Event × Config α × Bool) :=
+  firstForced config.taggedChunks []
+
+private theorem firstForced_eq :
+    ∀ (chunks : List (Unit → List (Key × Event × Config α × Bool))) (done : List (Key × Event × Config α × Bool)),
+      Kernel.find? (·.2.2.2) done = none →
+      firstForced chunks done =
+        match Kernel.find? (·.2.2.2) (done ++ chunks.flatMap (· ())) with
+        | some step => .inl step
+        | none => .inr (done ++ chunks.flatMap (· ()))
+  | [], done, quiet => by simp only [Kernel.find?_eq] at quiet; simp [firstForced, quiet]
+  | chunk :: rest, done, quiet => by
+    simp only [firstForced]
+    have split : done ++ (chunk :: rest).flatMap (· ()) = (done ++ chunk ()) ++ rest.flatMap (· ()) := by
+      simp [List.flatMap_cons, List.append_assoc]
+    rw [split]
+    generalize found : Kernel.find? (·.2.2.2) (chunk ()) = step
+    cases step with
+    | some step =>
+      simp only [Kernel.find?_eq] at found quiet ⊢
+      simp [List.find?_append, quiet, found]
+    | none =>
+      rw [firstForced_eq rest (Kernel.append done (chunk ())) (by
+        simp only [Kernel.find?_eq, Kernel.append_eq] at found quiet ⊢
+        simp [List.find?_append, quiet, found]), Kernel.append_eq]
+
+private theorem Config.taggedChunks_flatten (config : Config α) :
+    config.taggedChunks.flatMap (· ()) = config.taggedSteps := by
+  match config with
+  | .start .. => rfl
+  | .running _ _ _ true => rfl
+  | .running state tasks finished false =>
+    simp only [Config.taggedChunks, Config.taggedSteps, Kernel.append_eq, Kernel.map_eq, Kernel.flatMap_eq,
+      List.flatMap_append, List.flatMap_map, List.flatMap_cons, List.flatMap_nil, List.append_nil,
+      List.append_assoc]
+    rfl
+
+private theorem Config.forcedOrSteps_eq (config : Config α) :
+    config.forcedOrSteps =
+      match Kernel.find? (·.2.2.2) config.taggedSteps with
+      | some step => .inl step
+      | none => .inr config.taggedSteps := by
+  rw [Config.forcedOrSteps, firstForced_eq _ [] (by simp [Kernel.find?_eq]), List.nil_append,
+    Config.taggedChunks_flatten]
+
 /-- `checkSleep` from a configuration a check reached, keeping the
 configurations it checked and returning the height it needed: one more than
 the highest of the configurations it checked after a step (one when it
@@ -1207,15 +1308,14 @@ def checkCore [DecidableEq α] [Hashable α] (accept : Config α → Bool) :
     | none =>
     let histOf := fun key event => hist.step state tasks key event
     -- The height the steps checked needed.
-    let result : Bool × Nat × Visited α := match (Config.running state tasks finished exhausted).taggedSteps with
-      | [] =>
+    -- A forced step is taken alone, without computing the steps after it.
+    let result : Bool × Nat × Visited α := match (Config.running state tasks finished exhausted).forcedOrSteps with
+      | .inl (key, event, next, _) => checkCore accept depth sleep next (histOf key event) visited
+      | .inr [] =>
         match (Config.running state tasks finished exhausted).successors with
         | [] => (accept (.running state tasks finished exhausted), 0, visited)
         | _ => (false, 0, visited)
-      | tagged =>
-        match Kernel.find? (fun (step : Key × Event × Config α × Bool) => step.2.2.2) tagged with
-        | some (key, event, next, _) => checkCore accept depth sleep next (histOf key event) visited
-        | none =>
+      | .inr tagged =>
           match Kernel.find? (fun (step : Key × Event × Config α × Bool) => step.1.chooser.isSome) tagged with
           | some (key, _, _, _) =>
             allMemo (fun (step : Key × Event × Config α × Bool) acc =>
@@ -1432,9 +1532,11 @@ private theorem checkCore_sound [DecidableEq α] [Hashable α] {accept : Config 
         height ≤ depth ∧ Inv accept elapsed roots v' := by
       unfold checkSleep
       simp only [distinct, Bool.true_and]
+      rw [Config.forcedOrSteps_eq] at heq
       generalize hT : (Config.running state tasks finished exhausted).taggedSteps = tagged at heq ⊢
       cases tagged with
       | nil =>
+        simp only [Kernel.find?_eq, List.find?_nil] at heq
         generalize (Config.running state tasks finished exhausted).successors = successors at heq ⊢
         cases successors with
         | nil =>
