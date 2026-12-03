@@ -1151,7 +1151,8 @@ private theorem Config.eq_of_memoKey [Hashable α] {elapsed : PID → Nat → Na
 
 /-! ### Checking -/
 
-/-- The configurations checked, by key, with the steps asleep and the depth they were checked with. -/
+/-- The configurations checked, by key, with the steps asleep and the height
+their check needed. -/
 abbrev Visited (α : Type) [DecidableEq α] [Hashable α] := Std.HashMap (MemoKey α) (List Key × Nat)
 
 /-- Visit each item in turn, threading a state, until a visit fails. -/
@@ -1174,42 +1175,60 @@ def exploreMemo {σ : Type _} (visit : List Key → Config α → Hist → σ �
       | (true, state) => exploreMemo visit stays histOf sleep (Kernel.append done [key]) rest state
       | (false, state) => (false, state)
 
+/-- A visit returning a height, keeping the highest one so far. The pair is
+taken apart before the visit, so that the visit holds the only reference to
+its state and updates it in place. -/
+def higher {σ : Type _} (visit : σ → Bool × Nat × σ) : Nat × σ → Bool × Nat × σ
+  | (height, state) =>
+    let result := visit state
+    (result.1, max height result.2.1, result.2.2)
+
 /-- `checkSleep` from a configuration a check reached, keeping the
-configurations it checked: one checked before with fewer steps asleep and at
-most this depth is not checked again. -/
+configurations it checked and returning the height it needed: one more than
+the highest of the configurations it checked after a step (one when it
+checked none). As `checkSleep` accepts with any greater depth
+what it accepts with a lesser one, a configuration checked before with fewer
+steps asleep and a height within this depth is not checked again. Storing the
+height rather than the depth left lets a configuration checked near the end of
+a run be reused near its start. -/
 def checkCore [DecidableEq α] [Hashable α] (accept : Config α → Bool) :
-    Nat → List Key → Config α → Hist → Visited α → Bool × Visited α
-  | 0, _, _, _, visited => (false, visited)
-  | _ + 1, _, .start .., _, visited => (false, visited)
+    Nat → List Key → Config α → Hist → Visited α → Bool × Nat × Visited α
+  | 0, _, _, _, visited => (false, 0, visited)
+  | _ + 1, _, .start .., _, visited => (false, 0, visited)
   | depth + 1, sleep, .running state tasks finished exhausted, hist, visited =>
-    if !(Config.running state tasks finished exhausted).distinctTasks then (false, visited) else
+    if !(Config.running state tasks finished exhausted).distinctTasks then (false, 0, visited) else
     let key := MemoKey.of state tasks hist finished exhausted
     let hit := match visited[key]? with
-      | some (sleep', depth') => decide (depth' ≤ depth + 1) && sleep'.all (Kernel.contains sleep ·)
-      | none => false
-    if hit then (true, visited) else
+      | some (sleep', height) =>
+        if decide (height ≤ depth + 1) && sleep'.all (Kernel.contains sleep ·) then some height else none
+      | none => none
+    match hit with
+    | some height => (true, height, visited)
+    | none =>
     let histOf := fun key event => hist.step state tasks key event
-    let result := match (Config.running state tasks finished exhausted).taggedSteps with
+    -- The height the steps checked needed.
+    let result : Bool × Nat × Visited α := match (Config.running state tasks finished exhausted).taggedSteps with
       | [] =>
         match (Config.running state tasks finished exhausted).successors with
-        | [] => (accept (.running state tasks finished exhausted), visited)
-        | _ => (false, visited)
+        | [] => (accept (.running state tasks finished exhausted), 0, visited)
+        | _ => (false, 0, visited)
       | tagged =>
         match Kernel.find? (fun (step : Key × Event × Config α × Bool) => step.2.2.2) tagged with
         | some (key, event, next, _) => checkCore accept depth sleep next (histOf key event) visited
         | none =>
           match Kernel.find? (fun (step : Key × Event × Config α × Bool) => step.1.chooser.isSome) tagged with
           | some (key, _, _, _) =>
-            allMemo (fun (step : Key × Event × Config α × Bool) visited =>
-              if step.1.chooser != key.chooser then (true, visited)
-              else checkCore accept depth sleep step.2.2.1 (histOf step.1 step.2.1) visited) tagged visited
+            allMemo (fun (step : Key × Event × Config α × Bool) acc =>
+              if step.1.chooser != key.chooser then (true, acc)
+              else higher (checkCore accept depth sleep step.2.2.1 (histOf step.1 step.2.1)) acc) tagged
+              (0, visited)
           | none =>
             let steps := Kernel.map (fun (step : Key × Event × Config α × Bool) => (step.1, step.2.1, step.2.2.1)) tagged
-            exploreMemo (checkCore accept depth) ((Config.running state tasks finished exhausted).staysAfter steps)
-              histOf sleep [] steps visited
+            exploreMemo (fun asleep next hist => higher (checkCore accept depth asleep next hist))
+              ((Config.running state tasks finished exhausted).staysAfter steps) histOf sleep [] steps (0, visited)
     match result with
-    | (true, visited) => (true, visited.insert key (sleep, depth + 1))
-    | (false, visited) => (false, visited)
+    | (true, height, visited) => (true, height + 1, visited.insert key (sleep, height + 1))
+    | (false, _, visited) => (false, 0, visited)
 
 /-- Whether every run ends in an accepted configuration, as `checkSleep`
 checks it, skipping configurations already checked (`check_of_checkMemo`). -/
@@ -1224,11 +1243,15 @@ public def checkMemo [DecidableEq α] [Hashable α] (accept : Config α → Bool
 
 /-! ### Soundness -/
 
-private theorem allMemo_sound {β σ : Type _} {visit : β → σ → Bool × σ} {P : β → Prop} {Q : σ → Prop} :
-    ∀ {items : List β} {state : σ},
-      (∀ item ∈ items, ∀ state, Q state → (visit item state).1 = true → P item ∧ Q (visit item state).2) →
-      Q state → (allMemo visit items state).1 = true → (∀ item ∈ items, P item) ∧ Q (allMemo visit items state).2
-  | [], _, _, holds, _ => ⟨by simp, holds⟩
+private theorem allMemo_sound {β σ : Type _} {visit : β → Nat × σ → Bool × Nat × σ} {P : Nat → β → Prop}
+    {Q : Nat × σ → Prop} (mono : ∀ {n m : Nat} {item : β}, n ≤ m → P n item → P m item) :
+    ∀ {items : List β} {state : Nat × σ},
+      (∀ item ∈ items, ∀ state, Q state → (visit item state).1 = true →
+        P (visit item state).2.1 item ∧ state.1 ≤ (visit item state).2.1 ∧ Q (visit item state).2) →
+      Q state → (allMemo visit items state).1 = true →
+      (∀ item ∈ items, P (allMemo visit items state).2.1 item) ∧ state.1 ≤ (allMemo visit items state).2.1 ∧
+        Q (allMemo visit items state).2
+  | [], _, _, holds, _ => ⟨by simp, Nat.le_refl _, holds⟩
   | item :: rest, state, each, holds, checked => by
     simp only [allMemo] at checked ⊢
     generalize visited : visit item state = result at checked ⊢
@@ -1238,28 +1261,34 @@ private theorem allMemo_sound {β σ : Type _} {visit : β → σ → Bool × σ
     | true =>
       have first := each item (by simp) state holds (by rw [visited])
       rw [visited] at first
-      have rest' := allMemo_sound (items := rest) (fun item mem => each item (by simp [mem])) first.2 checked
+      have rest' := allMemo_sound @mono (items := rest) (fun item mem => each item (by simp [mem])) first.2.2 checked
       exact ⟨fun item mem => by
         rcases List.mem_cons.mp mem with rfl | mem
-        · exact first.1
-        · exact rest'.1 item mem, rest'.2⟩
+        · exact mono rest'.2.1 first.1
+        · exact rest'.1 item mem, Nat.le_trans first.2.1 rest'.2.1, rest'.2.2⟩
 
-private theorem exploreMemo_sound {σ : Type _} {visit : List Key → Config α → Hist → σ → Bool × σ}
-    {check : List Key → Config α → Bool} {stays : Key → Config α → Key → Bool} {histOf : Key → Event → Hist}
-    {sleep : List Key} {Q : σ → Prop} :
-    ∀ {steps : List (Key × Event × Config α)} {done : List Key} {state : σ},
+private theorem exploreMemo_sound {σ : Type _} {visit : List Key → Config α → Hist → Nat × σ → Bool × Nat × σ}
+    {check : Nat → List Key → Config α → Bool} {stays : Key → Config α → Key → Bool} {histOf : Key → Event → Hist}
+    {sleep : List Key} {Q : Nat × σ → Prop}
+    (mono : ∀ {n m : Nat} {asleep : List Key} {config : Config α}, n ≤ m → check n asleep config = true →
+      check m asleep config = true) :
+    ∀ {steps : List (Key × Event × Config α)} {done : List Key} {state : Nat × σ},
       (∀ step ∈ steps, ∀ asleep state, Q state → (visit asleep step.2.2 (histOf step.1 step.2.1) state).1 = true →
-        check asleep step.2.2 = true ∧ Q (visit asleep step.2.2 (histOf step.1 step.2.1) state).2) →
+        check (visit asleep step.2.2 (histOf step.1 step.2.1) state).2.1 asleep step.2.2 = true ∧
+          state.1 ≤ (visit asleep step.2.2 (histOf step.1 step.2.1) state).2.1 ∧
+          Q (visit asleep step.2.2 (histOf step.1 step.2.1) state).2) →
       Q state → (exploreMemo visit stays histOf sleep done steps state).1 = true →
-      explore check stays sleep done steps = true ∧ Q (exploreMemo visit stays histOf sleep done steps state).2
-  | [], _, _, _, holds, _ => ⟨rfl, holds⟩
+      explore (check (exploreMemo visit stays histOf sleep done steps state).2.1) stays sleep done steps = true ∧
+        state.1 ≤ (exploreMemo visit stays histOf sleep done steps state).2.1 ∧
+        Q (exploreMemo visit stays histOf sleep done steps state).2
+  | [], _, _, _, holds, _ => ⟨rfl, Nat.le_refl _, holds⟩
   | (key, event, next) :: rest, done, state, each, holds, checked => by
     simp only [exploreMemo] at checked ⊢
     simp only [explore]
     split
     · rename_i asleep
       simp only [asleep, ite_true] at checked ⊢
-      exact exploreMemo_sound (fun step mem => each step (by simp [mem])) holds checked
+      exact exploreMemo_sound @mono (fun step mem => each step (by simp [mem])) holds checked
     · rename_i awake
       simp only [awake, Bool.false_eq_true, ite_false] at checked ⊢
       generalize visited : visit (Kernel.filter (stays key next) (Kernel.append sleep done)) next
@@ -1270,29 +1299,30 @@ private theorem exploreMemo_sound {σ : Type _} {visit : List Key → Config α 
       | true =>
         have first := each (key, event, next) (by simp) _ state holds (by simp only; rw [visited])
         simp only [visited] at first
-        have rest' := exploreMemo_sound (steps := rest) (fun step mem => each step (by simp [mem])) first.2 checked
-        refine ⟨?_, rest'.2⟩
+        have rest' := exploreMemo_sound @mono (steps := rest) (fun step mem => each step (by simp [mem])) first.2.2
+          checked
+        refine ⟨?_, Nat.le_trans first.2.1 rest'.2.1, rest'.2.2⟩
         simp only [Bool.and_eq_true]
-        exact ⟨first.1, rest'.1⟩
+        exact ⟨mono rest'.2.1 first.1, rest'.1⟩
 
 /-- Every configuration checked, as the visited configurations record it. -/
 private def Inv (accept : Config α → Bool) (elapsed : PID → Nat → Nat) (roots : List (PID × Task α))
     [DecidableEq α] [Hashable α] (visited : Visited α) : Prop :=
-  ∀ key sleep depth, visited[key]? = some (sleep, depth) → ∀ (config : Config α) hist,
+  ∀ key sleep height, visited[key]? = some (sleep, height) → ∀ (config : Config α) hist,
     config.Within elapsed → config.distinctTasks = true → Explained elapsed roots config.tasks hist →
-    config.memoKey hist = some key → checkSleep accept depth sleep config = true
+    config.memoKey hist = some key → checkSleep accept height sleep config = true
 
 private theorem Inv.empty [DecidableEq α] [Hashable α] {accept : Config α → Bool} {elapsed : PID → Nat → Nat}
     {roots : List (PID × Task α)} : Inv accept elapsed roots ({} : Visited α) := by
-  intro key sleep depth found; simp at found
+  intro key sleep height found; simp at found
 
 private theorem Inv.insert [DecidableEq α] [Hashable α] {accept : Config α → Bool} {elapsed : PID → Nat → Nat}
     {roots : List (PID × Task α)} {visited : Visited α} {config : Config α} {hist : Hist} {key : MemoKey α}
-    {sleep : List Key} {depth : Nat} (inv : Inv accept elapsed roots visited) (within : config.Within elapsed)
+    {sleep : List Key} {height : Nat} (inv : Inv accept elapsed roots visited) (within : config.Within elapsed)
     (explained : Explained elapsed roots config.tasks hist) (found : config.memoKey hist = some key)
-    (checked : checkSleep accept depth sleep config = true) :
-    Inv accept elapsed roots (visited.insert key (sleep, depth)) := by
-  intro key' sleep' depth' found' config' hist' within' distinct' explained' found''
+    (checked : checkSleep accept height sleep config = true) :
+    Inv accept elapsed roots (visited.insert key (sleep, height)) := by
+  intro key' sleep' height' found' config' hist' within' distinct' explained' found''
   rw [Std.HashMap.getElem?_insert] at found'
   split at found'
   · rename_i same
@@ -1302,7 +1332,7 @@ private theorem Inv.insert [DecidableEq α] [Hashable α] {accept : Config α �
     obtain ⟨rfl, rfl⟩ := found'
     rw [← Config.eq_of_memoKey within within' explained explained' found found'']
     exact checked
-  · exact inv key' sleep' depth' found' config' hist' within' distinct' explained' found''
+  · exact inv key' sleep' height' found' config' hist' within' distinct' explained' found''
 
 /-- The steps of a check are steps of the configuration, keeping its records sorted. -/
 private theorem Config.within_of_tagged {elapsed : PID → Nat → Nat} {state : State} {tasks : List (PID × Task α)}
@@ -1320,20 +1350,36 @@ private theorem bne_pid (a b : Option PID) : @bne _ (@instBEqOption _ Kernel.pid
   show (!Kernel.pidEq x y) = (!(x == y))
   rw [Kernel.pidEq_eq_stdEq]; rfl
 
+/-- `higher` keeps a check's height within the depth and at least the height so far. -/
+private theorem higher_sound {σ : Type _} {f : σ → Bool × Nat × σ} {P : Nat → Prop} {Q : σ → Prop}
+    {depth : Nat} {state : Nat × σ}
+    (mono : ∀ {n m : Nat}, n ≤ m → P n → P m) (bounded : state.1 ≤ depth)
+    (sound : (f state.2).1 = true → (f state.2).2.1 ≤ depth ∧ P (f state.2).2.1 ∧ Q (f state.2).2.2)
+    (checked : (higher f state).1 = true) :
+    P (higher f state).2.1 ∧ state.1 ≤ (higher f state).2.1 ∧
+      ((higher f state).2.1 ≤ depth ∧ Q (higher f state).2.2) := by
+  obtain ⟨height, state⟩ := state
+  have := sound checked
+  exact ⟨mono (Nat.le_max_right _ _) this.2.1, Nat.le_max_left _ _, Nat.max_le.mpr ⟨bounded, this.1⟩, this.2.2⟩
+
 private theorem checkCore_sound [DecidableEq α] [Hashable α] {accept : Config α → Bool}
     {elapsed : PID → Nat → Nat} {roots : List (PID × Task α)} :
     ∀ (depth : Nat) (sleep : List Key) (config : Config α) (hist : Hist) (visited : Visited α),
       Inv accept elapsed roots visited → config.Within elapsed →
       (config.distinctTasks = true → Explained elapsed roots config.tasks hist) →
       (checkCore accept depth sleep config hist visited).1 = true →
-      checkSleep accept depth sleep config = true ∧
-        Inv accept elapsed roots (checkCore accept depth sleep config hist visited).2
+      (checkCore accept depth sleep config hist visited).2.1 ≤ depth ∧
+        checkSleep accept (checkCore accept depth sleep config hist visited).2.1 sleep config = true ∧
+        Inv accept elapsed roots (checkCore accept depth sleep config hist visited).2.2
   | 0, _, _, _, _, _, _, _, checked => by simp [checkCore] at checked
   | _ + 1, _, .start .., _, _, _, _, _, checked => by simp [checkCore] at checked
   | depth + 1, sleep, .running state tasks finished exhausted, hist, visited, inv, within, explains, checked => by
     have ih := fun sleep config hist visited inv within explains checked =>
       checkCore_sound (accept := accept) (elapsed := elapsed) (roots := roots) depth sleep config hist visited
         inv within explains checked
+    have mono : ∀ {n m : Nat} {asleep : List Key} {config : Config α}, n ≤ m →
+        checkSleep accept n asleep config = true → checkSleep accept m asleep config = true :=
+      fun le => checkSleep_mono _ _ _ _ _ le (fun _ mem => mem)
     cases distinct : (Config.running state tasks finished exhausted).distinctTasks
     case false => simp [checkCore, distinct] at checked
     have explained := explains distinct
@@ -1343,24 +1389,29 @@ private theorem checkCore_sound [DecidableEq α] [Hashable α] {accept : Config 
     simp only [checkCore, distinct, Bool.not_true, Bool.false_eq_true, ite_false] at checked ⊢
     generalize MemoKey.of state tasks hist finished exhausted = key at checked keyed ⊢
     generalize hitDef : (match visited[key]? with
-      | some (sleep', depth') => decide (depth' ≤ depth + 1) && sleep'.all (Kernel.contains sleep ·)
-      | none => false) = hit at checked ⊢
+      | some (sleep', height) =>
+        if decide (height ≤ depth + 1) && sleep'.all (Kernel.contains sleep ·) then some height else none
+      | none => none) = hit at checked ⊢
     cases hit
-    case true =>
-      -- Checked before, with fewer steps asleep and at most this depth.
-      simp only [ite_true] at checked ⊢
-      refine ⟨?_, inv⟩
+    case some height =>
+      -- Checked before, with fewer steps asleep and a height within this depth.
+      simp only at checked ⊢
       split at hitDef
-      · rename_i sleep' depth' found
-        simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hitDef
-        have before := inv key sleep' depth' found _ hist within distinct explained keyed
-        exact checkSleep_mono depth' (depth + 1) sleep' sleep _ hitDef.1
-          (fun k mem => List.contains_iff_mem.mp (by simpa [Kernel.contains_eq] using hitDef.2 k mem)) before
+      · rename_i sleep' height' found
+        split at hitDef
+        · rename_i fits
+          simp only [Option.some.injEq] at hitDef
+          subst hitDef
+          simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at fits
+          have before := inv key sleep' height' found _ hist within distinct explained keyed
+          exact ⟨fits.1, checkSleep_mono height' height' sleep' sleep _ (Nat.le_refl _)
+            (fun k mem => List.contains_iff_mem.mp (by simpa [Kernel.contains_eq] using fits.2 k mem)) before, inv⟩
+        · simp at hitDef
       · simp at hitDef
-    simp only [Bool.false_eq_true, ite_false] at checked ⊢
+    simp only at checked ⊢
     split at checked
     case h_2 => simp at checked
-    rename_i v' heq
+    rename_i height v' heq
     simp only
     have tagged_mem : ∀ {tagged : List (Key × Event × Config α × Bool)} {step : Key × Event × Config α × Bool},
         (Config.running state tasks finished exhausted).taggedSteps = tagged → step ∈ tagged →
@@ -1377,8 +1428,8 @@ private theorem checkCore_sound [DecidableEq α] [Hashable α] {accept : Config 
       have within' : (Config.running state tasks finished false).Within elapsed := within
       exact ⟨Config.within_of_tagged within' pairwise mem, fun distinctNext =>
         Explained.step explained within.2.1 pairwise mem distinctNext⟩
-    have body : checkSleep accept (depth + 1) sleep (.running state tasks finished exhausted) = true ∧
-        Inv accept elapsed roots v' := by
+    have body : checkSleep accept (height + 1) sleep (.running state tasks finished exhausted) = true ∧
+        height ≤ depth ∧ Inv accept elapsed roots v' := by
       unfold checkSleep
       simp only [distinct, Bool.true_and]
       generalize hT : (Config.running state tasks finished exhausted).taggedSteps = tagged at heq ⊢
@@ -1388,8 +1439,8 @@ private theorem checkCore_sound [DecidableEq α] [Hashable α] {accept : Config 
         cases successors with
         | nil =>
           simp only [Prod.mk.injEq] at heq
-          obtain ⟨accepted, rfl⟩ := heq
-          exact ⟨accepted, inv⟩
+          obtain ⟨accepted, rfl, rfl⟩ := heq
+          exact ⟨accepted, Nat.zero_le _, inv⟩
         | cons _ _ => simp at heq
       | cons first rest =>
         simp only at heq ⊢
@@ -1405,7 +1456,7 @@ private theorem checkCore_sound [DecidableEq α] [Hashable α] {accept : Config 
           obtain ⟨within', explains'⟩ := next_ok mem
           have := ih sleep next _ visited inv within' explains' (by rw [heq])
           rw [heq] at this
-          exact this
+          exact ⟨this.2.1, this.1, this.2.2⟩
         | none =>
           simp only at heq ⊢
           generalize hC : Kernel.find? (fun (step : Key × Event × Config α × Bool) => step.1.chooser.isSome)
@@ -1414,25 +1465,30 @@ private theorem checkCore_sound [DecidableEq α] [Hashable α] {accept : Config 
           | some step =>
             obtain ⟨key', event', next', forced'⟩ := step
             simp only at heq ⊢
-            have sound := allMemo_sound (Q := Inv accept elapsed roots)
-              (P := fun step : Key × Event × Config α × Bool =>
-                (step.1.chooser != key'.chooser || checkSleep accept depth sleep step.2.2.1) = true)
-              (items := first :: rest) (state := visited) (visit := fun step visited =>
-                if (step.1.chooser != key'.chooser) = true then (true, visited)
-                else checkCore accept depth sleep step.2.2.1 (hist.step state tasks step.1 step.2.1) visited)
+            have sound := allMemo_sound (Q := fun state => state.1 ≤ depth ∧ Inv accept elapsed roots state.2)
+              (P := fun height (step : Key × Event × Config α × Bool) =>
+                (step.1.chooser != key'.chooser || checkSleep accept height sleep step.2.2.1) = true)
+              (items := first :: rest) (state := (0, visited)) (visit := fun step acc =>
+                if (step.1.chooser != key'.chooser) = true then (true, acc)
+                else higher (checkCore accept depth sleep step.2.2.1 (hist.step state tasks step.1 step.2.1)) acc)
+              (fun le checked => by
+                simp only [Bool.or_eq_true] at checked ⊢
+                exact checked.imp id (mono le))
               (by
-                intro step mem visited inv checked
+                intro step mem state' holds checked
                 obtain ⟨key'', event, next, forced⟩ := step
                 by_cases differ : (key''.chooser != key'.chooser) = true
                 · simp only [differ, ite_true] at checked ⊢
-                  exact ⟨by simp, inv⟩
+                  exact ⟨by simp, Nat.le_refl _, holds⟩
                 · simp only [differ, Bool.false_eq_true, ite_false, Bool.false_or] at checked ⊢
                   obtain ⟨-, mem⟩ := tagged_mem hT mem
                   obtain ⟨within', explains'⟩ := next_ok mem
-                  exact ih sleep next _ visited inv within' explains' checked)
-              inv (by rw [heq])
+                  exact higher_sound (P := fun height => checkSleep accept height sleep next = true)
+                    (Q := Inv accept elapsed roots) (fun le => mono le) holds.1
+                    (fun checked => ih sleep next _ state'.2 holds.2 within' explains' checked) checked)
+              ⟨Nat.zero_le _, inv⟩ (by rw [heq])
             rw [heq] at sound
-            refine ⟨?_, sound.2⟩
+            refine ⟨?_, sound.2.2⟩
             simp only [Kernel.all_eq, List.all_eq_true]
             intro step mem
             obtain ⟨key'', event, next, forced⟩ := step
@@ -1443,24 +1499,29 @@ private theorem checkCore_sound [DecidableEq α] [Hashable α] {accept : Config 
             have steps : Kernel.map (fun (step : Key × Event × Config α × Bool) => (step.1, step.2.1, step.2.2.1))
                 (first :: rest) = Kernel.map (fun (key, event, next, _) => (key, event, next)) (first :: rest) := rfl
             rw [steps] at heq
-            have sound := exploreMemo_sound (Q := Inv accept elapsed roots) (check := checkSleep accept depth)
-              (visit := checkCore accept depth) (histOf := fun key event => hist.step state tasks key event)
+            have sound := exploreMemo_sound (Q := fun state => state.1 ≤ depth ∧ Inv accept elapsed roots state.2)
+              (check := checkSleep accept)
+              (visit := fun asleep next hist => higher (checkCore accept depth asleep next hist))
+              (histOf := fun key event => hist.step state tasks key event)
               (steps := Kernel.map (fun (key, event, next, _) => (key, event, next)) (first :: rest))
-              (done := []) (state := visited) (sleep := sleep)
+              (done := []) (state := (0, visited)) (sleep := sleep)
               (stays := (Config.running state tasks finished exhausted).staysAfter
                 (Kernel.map (fun (key, event, next, _) => (key, event, next)) (first :: rest)))
+              @mono
               (by
-                intro step mem asleep visited inv checked
+                intro step mem asleep state' holds checked
                 obtain ⟨key'', event, next⟩ := step
                 simp only [Kernel.map_eq, List.mem_map, Prod.mk.injEq] at mem
                 obtain ⟨⟨key₀, event₀, next₀, forced⟩, mem, rfl, rfl, rfl⟩ := mem
                 obtain ⟨-, mem⟩ := tagged_mem hT mem
                 obtain ⟨within', explains'⟩ := next_ok mem
-                exact ih asleep next₀ _ visited inv within' explains' checked)
-              inv (by rw [heq])
+                exact higher_sound (P := fun height => checkSleep accept height asleep next₀ = true)
+                  (Q := Inv accept elapsed roots) (fun le => mono le) holds.1
+                  (fun checked => ih asleep next₀ _ state'.2 holds.2 within' explains' checked) checked)
+              ⟨Nat.zero_le _, inv⟩ (by rw [heq])
             rw [heq] at sound
-            exact sound
-    exact ⟨body.1, Inv.insert body.2 within explained keyed body.1⟩
+            exact ⟨sound.1, sound.2.2⟩
+    exact ⟨Nat.succ_le_succ body.2.1, body.1, Inv.insert body.2.2 within explained keyed body.1⟩
 
 private theorem checkSleep_of_checkMemo_within [DecidableEq α] [Hashable α] {accept : Config α → Bool}
     {elapsed : PID → Nat → Nat} :
@@ -1482,8 +1543,9 @@ private theorem checkSleep_of_checkMemo_within [DecidableEq α] [Hashable α] {a
       exact checkSleep_of_checkMemo_within (Config.Within.step within step') (checked step mem)
   | depth + 1, .running state tasks finished exhausted, within, checked => by
     simp only [checkMemo] at checked
-    exact (checkCore_sound (roots := tasks) (depth + 1) [] _ _ _ Inv.empty within
-      (fun distinct => Explained.initial (distinct_of_distinctTasks distinct)) checked).1
+    have sound := checkCore_sound (roots := tasks) (depth + 1) [] _ _ _ Inv.empty within
+      (fun distinct => Explained.initial (distinct_of_distinctTasks distinct)) checked
+    exact checkSleep_mono _ _ _ _ _ sound.1 (fun _ mem => mem) sound.2.1
 
 /-- `checkMemo` accepts only programs `check` accepts. -/
 public theorem check_of_checkMemo [DecidableEq α] [Hashable α] {accept : Config α → Bool} {depth : Nat}
