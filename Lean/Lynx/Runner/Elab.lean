@@ -255,7 +255,8 @@ trusts native evaluation (`trust: :native`). The compiled code includes every `i
 The goal must not depend on any variable, such as a law's input. A goal
 `Lynx.Concurrent.Checked accept depth computation`, as `Lynx.concurrent_of_check`
 takes, is proven for one elapsed time (`Checked.uncanceled`), which fails when a
-run cancels a timer yet to fire. -/
+run cancels a timer yet to fire, skipping configurations already checked
+(`Lynx.Concurrent.checkMemo`). -/
 syntax (name := nativeTactic) "lynx_native" : tactic
 
 @[tactic nativeTactic] public meta def evalNative : Tactic := fun _ => do
@@ -263,6 +264,10 @@ syntax (name := nativeTactic) "lynx_native" : tactic
   -- timer yet to fire.
   if ← checkedGoal then
     evalTactic (← `(tactic| refine Lynx.Concurrent.Checked.uncanceled ?_))
+    -- Skip configurations already checked (`Lynx.Concurrent.checkMemo`), when
+    -- results can be compared and hashed, and otherwise check every run.
+    evalTactic (← `(tactic|
+      first | refine Lynx.Concurrent.check_of_checkMemoTerm ?_ | refine Lynx.Concurrent.check_of_checkMemo ?_ | skip))
   let goal ← getMainGoal
   goal.withContext do
     let type ← instantiateMVars (← goal.getType)
