@@ -222,21 +222,16 @@ private def Called (message : Term) : Prop :=
   ∀ caller request, message = .tuple #[.atom "$gen_call", caller, request] → IsFrom caller
 
 /-- What a law over the lock allows: the lock records only `Locked` states,
-and receives only calls that name their callers. -/
-private def lockAllowed : Allowed where
-  records := serversOk [Locked]
-  receives target message := target = [1] → Called message
-  exits _ _ _ _ _ _ same := by simp at same
-  downs _ _ _ _ _ _ _ same := by simp at same
-  iterates := serversCarry [Locked] fun target message => target = [1] → Called message
+and is called only by callers `{Pid, Tag}` (`serversAllowed`). -/
+private abbrev lockAllowed : Allowed := serversAllowed [Locked] [Called]
 
 private theorem lock_keeps : GenServer.Keeps lockAllowed [0 + 1] lock Locked where
   allowed _ holds := serversOk_self (index := 0) rfl holds
-  replies _ _ _ _ _ _ _ _ same := by simp at same
+  replies := serversAllowed_replies (index := 0) rfl
   call handleCall found request caller state holds received := by
     simp only [lock, Option.some.injEq] at found
     subst found
-    have from' : IsFrom caller := received rfl caller request rfl
+    have from' : IsFrom caller := serversAllowed_call (index := 0) rfl received caller request rfl
     obtain ⟨holder, waiting, rfl, empty, held, froms⟩ := holds
     have notNil : ∀ {caller}, IsFrom caller → caller ≠ .atom "nil" := by
       rintro _ ⟨_, _, rfl⟩ same; cases same
@@ -255,7 +250,7 @@ private theorem lock_keeps : GenServer.Keeps lockAllowed [0 + 1] lock Locked whe
       obtain ⟨rfl, rfl⟩ := same
       obtain ⟨first, others⟩ := froms
       refine (GenServer.respond_yields (ok := lockAllowed) _ _ _
-        fun _ _ _ _ _ _ _ same => by simp at same).bind fun _ _ => ?_
+        fun _ _ _ _ => serversAllowed_single fun _ _ same => by simp at same).bind fun _ _ => ?_
       exact .ok ⟨trivial, next, rest, rfl, fun same => absurd same (notNil first), .inr first, others⟩
     · exact .ok ⟨trivial, .atom "nil", .nil, rfl, fun _ => rfl, .inl rfl, trivial⟩
     · exact .ok ⟨⟨holder, waiting, rfl, empty, held, froms⟩, trivial⟩
@@ -277,7 +272,7 @@ private def locker : Client.Callbacks :=
 /-- A call a process makes names the process as its caller. -/
 private theorem call_called {self target : PID} {tag request : Term} :
     lockAllowed.receives target (.tuple #[.atom "$gen_call", .tuple #[.pid self, tag], request]) := by
-  intro _ caller request' same
+  refine serversAllowed_single fun caller request' same => ?_
   simp only [Term.tuple.injEq, List.cons.injEq, Array.mk.injEq, and_true, true_and] at same
   exact ⟨self, tag, same.1.symm⟩
 
@@ -285,16 +280,10 @@ private theorem call_called {self target : PID} {tag request : Term} :
 nobody waits for the lock unless someone holds it: the lock only records
 `Locked` states. This holds because every call names its caller, which the
 lockers' code shows: an invariant of the server that depends on its clients. -/
-theorem lock_waits_on_holders (dispatcher : Dispatcher) (moves instances : Nat)
-    {elapsed : PID → Nat → Nat} {events : List Event} {state : State}
-    {tasks : List (PID × Concurrent.Task Term)} {finished : Option (Except Exception Term)} {exhausted : Bool}
-    (run : Run (.start {} (root dispatcher [lockServer] [⟨.atom "lockers", locker, .nil⟩] moves instances true)
-      elapsed) events (.running state tasks finished exhausted)) :
-    ∀ recorded, (state.process [1]).recorded = some recorded → Locked recorded := by
-  have good := root_records dispatcher _ _ moves instances true none lockAllowed
-    (.single lock_keeps (serversCarry_carries (index := 0) rfl) (.ok ⟨.atom "nil", .nil, rfl, fun _ => rfl, .inl rfl, trivial⟩))
-    (fun _ _ => ⟨fun _ _ _ same => by simp at same, fun _ _ _ same => by simp at same⟩)
-    (ClientsPublish.of_code fun role inside _ => by
+theorem lock_invariably (dispatcher : Dispatcher) (moves instances : Nat) :
+    invariably [Locked] (root dispatcher [lockServer] [⟨.atom "lockers", locker, .nil⟩] moves instances true) :=
+  invariably_of_receives_single dispatcher _ _ moves instances none Locked Locked Called (fun _ holds => holds)
+    lock_keeps (.ok ⟨.atom "nil", .nil, rfl, fun _ => rfl, .inl rfl, trivial⟩) fun role inside _ => by
       simp only [List.mem_singleton] at inside
       subst inside
       refine ⟨fun _ found _ => by cases found; exact .ok, fun _ found servers => ?_⟩
@@ -304,9 +293,16 @@ theorem lock_waits_on_holders (dispatcher : Dispatcher) (moves instances : Nat)
       · refine Result.Publishes.bind' ?_ fun _ => Result.Publishes.bind' ?_ fun _ => .ok
         · exact GenServer.call_publishes _ _ _ _ _ fun _ _ => call_called
         · exact GenServer.call_publishes _ _ _ _ _ fun _ _ => call_called
-      · exact .ok) run
-  intro recorded found
-  exact good.recorded found 0 Locked rfl rfl
+      · exact .ok
+
+/-- In every run, the lock only records `Locked` states. -/
+theorem lock_waits_on_holders (dispatcher : Dispatcher) (moves instances : Nat)
+    {elapsed : PID → Nat → Nat} {events : List Event} {state : State}
+    {tasks : List (PID × Concurrent.Task Term)} {finished : Option (Except Exception Term)} {exhausted : Bool}
+    (run : Run (.start {} (root dispatcher [lockServer] [⟨.atom "lockers", locker, .nil⟩] moves instances true)
+      elapsed) events (.running state tasks finished exhausted)) :
+    ∀ recorded, (state.process [1]).recorded = some recorded → Locked recorded := fun _ found =>
+  (lock_invariably dispatcher moves instances _ _ _ _ _ _ run).recorded found 0 Locked rfl rfl
 
 /-! ### Casts, whose server's invariant needs what clients cast -/
 
@@ -390,6 +386,57 @@ theorem adder_records_counts (dispatcher : Dispatcher) (moves instances : Nat)
       · exact .ok) run
   intro recorded found
   exact good.recorded found 0 Counted rfl rfl
+
+/-! ### Casts, by what the law allows its server to receive -/
+
+/-- The casts the adder receives: nonnegative integers. -/
+private def Casts (message : Term) : Prop :=
+  ∃ added : Int, 0 ≤ added ∧ message = .tuple #[.atom "$gen_cast", .integer added]
+
+/-- A cast the adder is allowed to receive adds a nonnegative integer: its
+predicate allows no call, so no reply to a caller can look like a cast. -/
+private theorem casts_received {request : Term}
+    (received : (serversAllowed [Counted] [Casts]).receives [0 + 1] (.tuple #[.atom "$gen_cast", request])) :
+    Casts (.tuple #[.atom "$gen_cast", request]) := by
+  rcases received with (⟨_, _, same⟩ | ⟨_, _, _, same⟩) | ⟨index, receive, _, _, _, found, _, calls⟩ | each
+  · simp at same
+  · simp at same
+  · match index, found with
+    | 0, found =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at found
+      subst found
+      rcases calls with ⟨_, _, _, same⟩ | ⟨_, _, _, same⟩ <;> simp at same
+  · exact each 0 Casts rfl rfl
+
+private theorem adder_keeps_casts : GenServer.Keeps (serversAllowed [Counted] [Casts]) [0 + 1] adder Counted where
+  allowed _ holds := serversOk_self (index := 0) rfl holds
+  replies := serversAllowed_replies (index := 0) rfl
+  cast handleCast found request state holds received := by
+    simp only [adder, Option.some.injEq] at found
+    subst found
+    obtain ⟨count, counted, rfl⟩ := holds
+    obtain ⟨added, nonnegative, same⟩ := casts_received received
+    simp only [Term.tuple.injEq, Array.mk.injEq, List.cons.injEq, and_true, true_and] at same
+    subst same
+    exact .ok ⟨count + added, by omega, rfl⟩
+
+/-- However many clients run, and however many times each casts, the adder
+only records nonnegative counts, stated as a law over any number of clients
+and moves, and proven from the casts it receives. -/
+theorem adder_invariably (dispatcher : Dispatcher) (moves instances : Nat) :
+    invariably [Counted]
+      (root dispatcher [adderServer] [⟨.atom "incrementers", incrementer, .nil⟩] moves instances true) :=
+  invariably_of_receives_single dispatcher _ _ moves instances none Counted Counted Casts (fun _ holds => holds)
+    adder_keeps_casts (.ok ⟨0, by omega, rfl⟩) fun role inside _ => by
+      simp only [List.mem_singleton] at inside
+      subst inside
+      refine ⟨fun _ found _ => by cases found; exact .ok, fun _ found servers => ?_⟩
+      cases found
+      dsimp only
+      split
+      · exact Result.Publishes.bind' (GenServer.cast_publishes _ _ _ fun _ _ =>
+          serversAllowed_single ⟨1, by omega, rfl⟩) fun _ => .ok
+      · exact .ok
 
 end LynxTest.Unbounded
 

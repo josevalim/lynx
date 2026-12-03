@@ -185,11 +185,8 @@ defmodule LockProofsTest do
       invariants: [lock: state.holder != nil or state.waiting == []],
       proof: ~LEAN"""
       intro depth moves instances
-      refine Lynx.Servers.invariably_of_allowed _ _ _ _ _ _ _ lockAllowed
-        (fun _ _ => Lynx.Servers.serversOk_mono (by exact ⟨fun _ => locked_holds _, trivial⟩))
-        (.single (lock_keeps _) (Lynx.Servers.serversCarry_carries (index := 0) rfl) (.ok lock_init))
-        (fun _ _ => ⟨fun _ _ _ same => by simp at same, fun _ _ _ same => by simp at same⟩)
-        (.of_code fun role inside _ => ?_)
+      refine Lynx.Servers.invariably_of_receives_single _ _ _ _ _ _ _ Locked Called
+        (fun _ => locked_holds _) (lock_keeps _) (.ok lock_init) fun role inside _ => ?_
       simp only [List.mem_singleton] at inside
       subst inside
       exact ⟨fun _ found _ => by cases found; exact .ofExcept _,

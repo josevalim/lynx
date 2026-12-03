@@ -1079,6 +1079,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Servers.roleStates",
   "Lynx.Servers.root",
   "Lynx.Servers.serverPids",
+  "Lynx.Servers.serversAllowed",
   "Lynx.Servers.serversCarry",
   "Lynx.Servers.serversOk",
   "Lynx.Servers.settled",

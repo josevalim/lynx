@@ -331,19 +331,25 @@ defmodule Lynx.Case do
       and an `init/1` that establishes them, whatever the clients do. An
       invariant that holds only because of what the clients send, such as a
       lock's holder being a caller, is proven with
-      `Lynx.Servers.invariably_of_allowed`, from what every process may
-      record and receive (`Lynx.Concurrent.Allowed`): the servers' callbacks
-      may then assume the messages they handle are allowed, the servers' and
-      clients' code must send only allowed messages
-      (`Lynx.Servers.GenServer.Keeps`, `Lynx.Servers.ClientsPublish`), and
-      the root must be allowed to receive the servers' answers as they start
-      (`Lynx.Servers.GenServer.Acks`). `Keeps` needs no proof for callbacks
-      the server does not define, `Lynx.Servers.ServersKeep.single` covers a
-      law's only server, `Lynx.Servers.ClientsPublish.of_code` reduces the
-      clients to their callbacks, or `Lynx.Servers.ClientsPublish.any` to
-      nothing when every process may receive anything, and
-      `Lynx.Servers.serversOk_mono` derives the law's invariants from stronger
-      ones. examples/model_checker/lock.exs proves such a law.
+      `Lynx.Servers.invariably_of_receives`, or
+      `Lynx.Servers.invariably_of_receives_single` for a law's only server,
+      from stronger invariants and a predicate per server on the messages it
+      receives (`Lynx.Servers.serversAllowed`): the servers' callbacks may
+      assume the messages they handle are ones their predicate holds of, the
+      runtime's `EXIT` and `DOWN` messages, or replies to the callers servers
+      may be asked by, and the servers' callbacks and the clients'
+      `c:Lynx.Client.init/2` and `c:Lynx.Client.step/1` must send only
+      allowed messages. `Lynx.Servers.serversAllowed_call` reads a call's
+      predicate, `Lynx.Servers.serversAllowed_replies` proves the replies
+      `Lynx.Servers.GenServer.Keeps` needs, and
+      `Lynx.Servers.serversAllowed_receives` proves a message allowed.
+      `Keeps` needs no proof for callbacks the server does not define. As
+      clients' calls are allowed whatever their tag, a law whose clients
+      call a server allows any reply, `{:"$gen_cast", _}` included, so its
+      invariants cannot depend on what servers are cast.
+      examples/model_checker/lock.exs proves such a law.
+      `Lynx.Servers.invariably_of_allowed` proves it from any
+      `Lynx.Concurrent.Allowed`, what every process may record and receive.
 
     * `:requires`, `:expects`, `:reaches`, `:proof`, and `:trust` — as in
       `law/2`. `:expects` and `:reaches` are evaluated at the end of a run,
