@@ -512,14 +512,14 @@ receiver is live, as a live receiver keeps every signal. -/
       some ((processId, fields, fields) :: unpark, false)
   | .demonitor reference .. =>
       let fields := Field.monitoring ||| Field.aliases ||| Field.parked
-      -- The target forgets the monitor, or the queued signal starting it
-      -- (`State.forgetMonitor`).
+      -- The target forgets the monitor, the queued signal starting it, or, once
+      -- it ended, the `DOWN` it would send for it (`State.forgetMonitor`).
       let queue := Field.queueHead ||| Field.queueTail
       match (state.process processId).monitorTarget reference with
       | some target =>
           if target == processId then some ([(processId, fields, fields)], false)
           else some ([(processId, fields, fields),
-            (target, Field.monitors ||| queue ||| Field.exiting, Field.monitors ||| queue)], false)
+            (target, Field.monitors ||| queue ||| Field.exiting, Field.monitors ||| queue ||| Field.exiting)], false)
       | none => some ([(processId, fields, fields)], false)
   | .link target =>
       if target == processId then some ([], false) else
