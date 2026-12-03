@@ -11,6 +11,10 @@
 * Add `Lynx.Recorder` to translate modules compiled in memory, such as those defined in scripts
 * Add `cutoff Module` and `cutoff_impls Protocol, except: [...]`
 * Add `trust: :native` to laws and the `lynx_native` tactic, to check concurrent laws in compiled code
+* `lynx_native` skips configurations it already checked, such as those runs reach by taking
+  steps in different orders (`Lynx.Concurrent.checkMemo`, proven to accept only what
+  `Lynx.Concurrent.check` accepts). A configuration is identified by its records and, for each
+  process, the inputs its computation took in since it started
 * Find witnesses for `reaches:` laws outside the kernel with `lynx_witness`
 * `lynx_counterexample` runs in the goal's context and lists why the runs it explored did not return,
   such as the depth running out, cut off functions, or features that are not modeled
