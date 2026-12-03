@@ -1411,7 +1411,7 @@ map keys always use the exact child equality. -/
   | .nil, .nil => true
   | .cons a as, .cons b bs => eq a b && eq as bs
   | .bitstring a ab _, .bitstring b bb _ =>
-    equalLists (· == ·) (Bitstring.toBits a ab) (Bitstring.toBits b bb)
+    ab == bb && a.data.toList == b.data.toList
   | _, _ => false
 
 private theorem compareLex_length {cmp : α → α → Ordering} :
@@ -1423,13 +1423,28 @@ private theorem compareLex_length {cmp : α → α → Ordering} :
     simp only [List.compareLex_cons_cons, Ordering.then_eq_eq] at h
     simp [compareLex_length h.2]
 
+private theorem packedBitstringEq_iff (a b : ByteArray) (ab bb : Fin 8)
+    (av : Bitstring.Valid a ab) (bv : Bitstring.Valid b bb) :
+    (ab = bb ∧ a.data.toList = b.data.toList) ↔
+      List.compareLex Ord.compare (Bitstring.toBits a ab) (Bitstring.toBits b bb) = .eq := by
+  constructor
+  · rintro ⟨rfl, equal⟩
+    have same : a = b := by
+      cases a
+      cases b
+      simp_all
+    subst b
+    exact Std.ReflCmp.compare_self
+  · intro equal
+    obtain ⟨rfl, rfl⟩ := Bitstring.eq_of_toBits_eq av bv (Std.LawfulEqCmp.eq_of_compare equal)
+    exact ⟨rfl, rfl⟩
+
 /-- An equality step decides what a comparison step returning `.eq` decides,
 when the child equalities decide what the child comparisons do. -/
 private theorem equalStep_iff (exact : Bool) {eq exactEq : Term → Term → Bool} {cmp exactCmp : Term → Term → Ordering}
     [Std.TransCmp cmp] [Std.TransCmp exactCmp]
     (agree : ∀ x y, eq x y = true ↔ cmp x y = .eq) (exactAgree : ∀ x y, exactEq x y = true ↔ exactCmp x y = .eq)
     (a b : Term) : equalStep exact eq exactEq a b = true ↔ compareStep exact cmp exactCmp a b = .eq := by
-  have bits : ∀ x y : Bool, (x == y) = true ↔ Ord.compare x y = .eq := by decide
   cases a <;> cases b <;> cases exact <;>
     simp only [equalStep, compareStep, Bool.and_eq_true, beq_iff_eq, reduceCtorEq, Bool.false_eq_true,
       ite_true, ite_false, Bool.not_false, Bool.not_true, Bool.true_and, Bool.false_and,
@@ -1438,7 +1453,7 @@ private theorem equalStep_iff (exact : Bool) {eq exactEq : Term → Term → Boo
       identityCompare_pid_eq_iff, identityCompare_reference_eq_iff, Prod.mk.injEq] <;> try trivial
   all_goals first
     | exact equalMaps_iff_compare (cmp := exactCmp) _ _ cmp exactAgree agree _ _
-    | exact equalLists_iff bits _ _
+    | exact packedBitstringEq_iff _ _ _ _ ‹Bitstring.Valid _ _› ‹Bitstring.Valid _ _›
     | exact ⟨fun same => ⟨by simpa using compareLex_length same, same⟩, And.right⟩
 
 end Lynx.Term.Compare

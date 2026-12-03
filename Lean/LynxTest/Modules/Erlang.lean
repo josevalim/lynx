@@ -326,6 +326,14 @@ theorem bitstring_comparison :
       (.map [(Term.Bitstring.ofBits [true], .integer 42)]) = .ok Term.true := by
   repeat' first | apply And.intro | rfl
 
+theorem bitstring_exact_equality_reduces_on_packed_storage
+    (left right : ByteArray) (leftBits rightBits : Fin 8)
+    (leftValid : Term.Bitstring.Valid left leftBits)
+    (rightValid : Term.Bitstring.Valid right rightBits) :
+    «=:=/2» (.bitstring left leftBits leftValid) (.bitstring right rightBits rightValid) =
+      .ok (if leftBits == rightBits && left.data.toList == right.data.toList
+        then Term.true else Term.false) := rfl
+
 theorem empty_bitstring_has_zero_lastBits (bits : Fin 8)
     (valid : Term.Bitstring.Valid ⟨#[]⟩ bits) :
     bits = 0 ∧
