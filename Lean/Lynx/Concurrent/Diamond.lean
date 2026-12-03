@@ -534,7 +534,7 @@ private theorem State.Within.returned {state : State} (sorted : state.Within ela
 
 private theorem State.Within.own {state : State} (sorted : state.Within elapsed) {processId : PID} {task : Task α}
     {transition : Transition α} (mem : transition ∈ task.own state processId) : transition.state.Within elapsed := by
-  obtain ⟨computation, finish, wait⟩ := task
+  obtain ⟨computation, finish, wait, loop⟩ := task
   cases wait with
   | some => simp [Task.own] at mem
   | none =>
@@ -585,8 +585,8 @@ private theorem Task.mem_choices {state : State} {processId : PID} {task : Task 
     ∃ (domain : List Term) (next : Term → Result task.β) (value : Term),
       task.wait = some (.choose domain, next) ∧ value ∈ domain ∧
       transition = { event := .request processId (.choose domain) (some value), state
-                     tasks := [(processId, ⟨next value, task.finish, none⟩)] } := by
-  obtain ⟨computation, finish, wait⟩ := task
+                     tasks := [(processId, ⟨next value, task.finish, none, task.loop⟩)] } := by
+  obtain ⟨computation, finish, wait, loop⟩ := task
   cases wait with
   | none => simp [Task.choices] at mem
   | some pair =>
@@ -1007,7 +1007,7 @@ private theorem Task.own_shape {state state' : State} {processId : PID} {task : 
     (view : (task.ownView state processId).identical (task.ownView state' processId) = true)
     (elapsed : state.elapsed = state'.elapsed) :
     Transition.Shapes (task.own state processId) (task.own state' processId) := by
-  obtain ⟨computation, finish, wait⟩ := task
+  obtain ⟨computation, finish, wait, loop⟩ := task
   cases wait with
   | some => simp [Task.own, Transition.Shapes]
   | none =>
@@ -1304,7 +1304,7 @@ private def Transition.Keeps (processId : PID) (task : Task α) (transition : Tr
 
 private theorem Task.own_keeps {state : State} {processId : PID} {task : Task α} {transition : Transition α}
     (mem : transition ∈ task.own state processId) : transition.Keeps processId task := by
-  obtain ⟨computation, finish, wait⟩ := task
+  obtain ⟨computation, finish, wait, loop⟩ := task
   intro entry inside finishes
   cases wait with
   | some => simp [Task.own] at mem
@@ -1329,7 +1329,7 @@ private theorem Task.own_keeps {state : State} {processId : PID} {task : Task α
         simp only [List.mem_singleton] at inside <;> subst inside <;> exact ⟨rfl, finishes⟩
     | request =>
       simp only [Task.own] at mem
-      split at mem <;> simp only [List.mem_singleton, List.not_mem_nil] at mem <;> subst mem <;>
+      (repeat' split at mem) <;> simp only [List.mem_singleton, List.not_mem_nil] at mem <;> subst mem <;>
         simp only [List.mem_singleton] at inside <;> subst inside <;> exact ⟨rfl, finishes⟩
 
 private theorem Task.handle_keeps {state : State} {processId : PID} {task : Task α} {transition : Transition α}
@@ -1469,10 +1469,10 @@ private theorem Config.stepOf_choose {state : State} {tasks : List (PID × Task 
       Kernel.lookup processId tasks = some task ∧ task.wait = some (.choose domain, resume) ∧
       domain[index]? = some value ∧ event = .request processId (.choose domain) (some value) ∧
       next = .running state.normalize
-        (rewriteTask processId (fun _ => [(processId, ⟨resume value, task.finish, none⟩)]) tasks) finished false := by
+        (rewriteTask processId (fun _ => [(processId, ⟨resume value, task.finish, none, task.loop⟩)]) tasks) finished false := by
   simp only [Config.stepOf, Option.bind_eq_some_iff, Option.map_eq_some_iff, Prod.mk.injEq] at found
   obtain ⟨⟨before, task, after⟩, split, transition, chosen, rfl, rfl⟩ := found
-  obtain ⟨computation, finish, wait⟩ := task
+  obtain ⟨computation, finish, wait, loop⟩ := task
   cases wait with
   | none => simp [Task.choices] at chosen
   | some pair =>
@@ -1523,7 +1523,7 @@ private def handleChange (processId : PID) (view : Option Term × Option Term) (
   | some _ => []
   | none =>
     match view.2, task with
-    | some value, ⟨_, finish, some (_, next)⟩ => [(processId, ⟨next value, finish, none⟩)]
+    | some value, ⟨_, finish, some (_, next), loop⟩ => [(processId, ⟨next value, finish, none, loop⟩)]
     | _, _ => [(processId, task)]
 
 /-- The run's result handling a signal leaves, given what it reads and the process's task. -/
@@ -1546,7 +1546,7 @@ private theorem Task.handle_change {state : State} {processId : PID} {task : Tas
     obtain ⟨_, resumed, exits⟩ := result
     dsimp only at mem ⊢
     refine ⟨(exits, resumed), rfl, ?_⟩
-    obtain ⟨computation, finish, wait⟩ := task
+    obtain ⟨computation, finish, wait, loop⟩ := task
     cases exits with
     | some reason =>
       simp only [List.mem_singleton] at mem; subst mem
@@ -1613,7 +1613,7 @@ private theorem Task.own_pids {state : State} {processId : PID} {task : Task α}
     ∀ entry ∈ transition.tasks, entry.1 = processId ∨
       entry.1 = Kernel.append processId [(state.process processId).children + 1] ∧
         ∃ options child next, task.computation = .schedule options child next := by
-  obtain ⟨computation, finish, wait⟩ := task
+  obtain ⟨computation, finish, wait, loop⟩ := task
   intro entry inside
   cases wait with
   | some => simp [Task.own] at mem
@@ -1637,14 +1637,14 @@ private theorem Task.own_pids {state : State} {processId : PID} {task : Task α}
         simp only [List.mem_singleton] at inside <;> subst inside <;> exact .inl rfl
     | request =>
       simp only [Task.own] at mem
-      split at mem <;> simp only [List.mem_singleton, List.not_mem_nil] at mem <;> subst mem <;>
+      (repeat' split at mem) <;> simp only [List.mem_singleton, List.not_mem_nil] at mem <;> subst mem <;>
         simp only [List.mem_singleton] at inside <;> subst inside <;> exact .inl rfl
 
 /-- A process's own step that finishes the run ends the process. -/
 private theorem Task.own_finished {state : State} {processId : PID} {task : Task α} {transition : Transition α}
     (mem : transition ∈ task.own state processId) (finished : transition.finished.isSome = true) :
     transition.tasks = [] ∧ task.Finishes := by
-  obtain ⟨computation, finish, wait⟩ := task
+  obtain ⟨computation, finish, wait, loop⟩ := task
   cases wait with
   | some => simp [Task.own] at mem
   | none =>
@@ -1661,7 +1661,8 @@ private theorem Task.own_finished {state : State} {processId : PID} {task : Task
         simp at finished
     | request =>
       simp only [Task.own] at mem
-      split at mem <;> simp only [List.mem_singleton, List.not_mem_nil] at mem <;> subst mem <;> simp at finished
+      (repeat' split at mem) <;> simp only [List.mem_singleton, List.not_mem_nil] at mem <;> subst mem <;>
+        simp at finished
 
 /-! ### Steps as changes of the processes -/
 
@@ -1993,7 +1994,7 @@ private theorem Config.own_missing {state : State} {tasks : List (PID × Task α
   intro entry mem same
   rcases Task.own_pids (List.mem_of_head? head) entry mem with mine | ⟨child, options, spawned, next, schedule⟩
   · exact differ (mine.symm.trans same)
-  · obtain ⟨computation, finish, wait⟩ := task
+  · obtain ⟨computation, finish, wait, loop⟩ := task
     simp only at waiting schedule
     rw [waiting, schedule] at lookup
     simp only [Config.spawnsFresh, lookup, Kernel.any_eq, Bool.not_eq_eq_eq_not, Bool.not_true,

@@ -31,10 +31,16 @@ structure Allowed where
   exits : ∀ target source reason, receives target (.tuple #[.atom "EXIT", .pid source, reason])
   downs : ∀ target reference source reason,
     receives target (.tuple #[.atom "DOWN", .reference reference, .atom "process", .pid source, reason])
+  /-- What a process may carry from one turn of its loop to the next
+  (`Request.iterate`): its loop's turns publish only what is allowed from any
+  of it. -/
+  iterates : PID → Term → Prop := fun _ _ => True
 
-/-- Allowing processes to record states, and to receive any message. -/
-@[expose] def Allowed.ofRecords (records : PID → Term → Prop) : Allowed :=
-  ⟨records, fun _ _ => True, fun _ _ _ => trivial, fun _ _ _ _ => trivial⟩
+/-- Allowing processes to record states, to receive any message, and to carry
+what `iterates` allows between turns of their loops. -/
+@[expose] def Allowed.ofRecords (records : PID → Term → Prop) (iterates : PID → Term → Prop := fun _ _ => True) :
+    Allowed :=
+  ⟨records, fun _ _ => True, fun _ _ _ => trivial, fun _ _ _ _ => trivial, iterates⟩
 
 instance Allowed.instCoeFun : CoeFun Allowed (fun _ => PID → Term → Prop) := ⟨Allowed.records⟩
 
@@ -59,7 +65,8 @@ the replies it gets, and whose receives may assume the messages they select
 are ones `ok` allows `self` to receive, keeping in its environment only such
 a recorded state, and spawning code that does the same as its child. With a
 `count` of the children the process spawned so far, its next child is the
-one after them; without one, it may be any child. -/
+one after them; without one, it may be any child. A loop only starts without
+one, as its turns spawn children whatever count they start from. -/
 inductive _root_.Lynx.Result.Publishes (ok : Allowed) :
     (self : PID) → (count : Option Nat) → {β : Type} → Result β → Prop where
   | ok {self : PID} {count : Option Nat} {β : Type} {value : β} : Result.Publishes ok self count (.ok value)
@@ -81,29 +88,42 @@ inductive _root_.Lynx.Result.Publishes (ok : Allowed) :
       Result.Publishes ok self count (.receive timeout select continuation)
   | request (states : ∀ state, query.states state → ok self state)
       (messages : ∀ target message, query.messages target message → ok.receives target message)
+      (unlooped : ∀ fuel argument, query ≠ .iterate fuel argument)
       (next : ∀ reply, Result.Publishes ok self count (continuation reply)) :
       Result.Publishes ok self count (.request query continuation)
+  /-- A turn of a loop carries what `ok` allows, and the loop goes on from
+  anything it allows: once the loop starts, its later turns go on with the
+  continuation of the first. A loop is reused whatever children it spawned. -/
+  | iterate (unknown : count = none) (carried : ok.iterates self argument)
+      (next : ∀ (remaining : Nat) argument', ok.iterates self argument' →
+        Result.Publishes ok self none (continuation (.tuple #[.integer remaining, argument']))) :
+      Result.Publishes ok self count (.request (.iterate fuel argument) continuation)
 
 /-- Any code publishes only what `ok` allows, when it allows anything of the
 process and every process it may spawn, the PIDs extending its own. -/
 theorem _root_.Lynx.Result.Publishes.of_any {ok : Allowed} {self : PID}
     (any : ∀ suffix state, ok (self ++ suffix) state) (receives : ∀ target message, ok.receives target message)
-    {β : Type} (count : Option Nat) (code : Result β) :
-    Result.Publishes ok self count code := by
-  induction code generalizing self count with
+    (iterates : ∀ suffix argument, ok.iterates (self ++ suffix) argument)
+    {β : Type} (code : Result β) :
+    Result.Publishes ok self none code := by
+  induction code generalizing self with
   | ok => exact .ok
   | error => exact .error
-  | get _ ih => exact .get fun env _ _ => ih env any count
+  | get _ ih => exact .get fun env _ _ => ih env any iterates
   | set env _ ih =>
-    exact .set (fun state _ => by simpa using any [] state) (ih any count)
+    exact .set (fun state _ => by simpa using any [] state) (ih any iterates)
   | schedule options spawned continuation ihSpawned ih =>
-    exact .schedule (fun index _ => ihSpawned (fun suffix state => by simpa using any (index :: suffix) state) none)
-      fun pid => ih pid any _
-  | send _ _ _ ih => exact .send (receives _ _) (ih any count)
-  | receive _ _ _ ih => exact .receive fun reply _ => ih reply any count
-  | request _ _ ih =>
-    exact .request (fun state _ => by simpa using any [] state) (fun _ _ _ => receives _ _)
-      fun reply => ih reply any count
+    exact .schedule (fun index _ => ihSpawned (fun suffix state => by simpa using any (index :: suffix) state)
+        fun suffix argument => by simpa using iterates (index :: suffix) argument)
+      fun pid => ih pid any iterates
+  | send _ _ _ ih => exact .send (receives _ _) (ih any iterates)
+  | receive _ _ _ ih => exact .receive fun reply _ => ih reply any iterates
+  | request query _ ih =>
+    cases query
+    case iterate => exact .iterate rfl (by simpa using iterates [] _) fun _ _ _ => ih _ any iterates
+    all_goals
+      exact .request (fun state _ => by simpa using any [] state) (fun _ _ _ => receives _ _)
+        (fun _ _ same => by cases same) fun reply => ih reply any iterates
 
 /-- Binding code that publishes only what `ok` allows to continuations that do. -/
 theorem _root_.Lynx.Result.Publishes.bind {ok : Allowed} {self : PID} {β γ : Type}
@@ -121,7 +141,10 @@ theorem _root_.Lynx.Result.Publishes.bind {ok : Allowed} {self : PID} {β γ : T
     exact .schedule child fun pid => ih pid rest rfl
   | send sent _ ih => exact .send sent (ih rest unknown)
   | receive _ ih => exact .receive fun reply received => ih reply received rest unknown
-  | request states messages _ ih => exact .request states messages fun reply => ih reply rest unknown
+  | request states messages unlooped _ ih =>
+    exact .request states messages unlooped fun reply => ih reply rest unknown
+  | iterate isNone carried _ ih =>
+    exact .iterate isNone carried fun remaining argument allowed => ih remaining argument allowed rest rfl
 
 /-- Code that publishes only what `ok` allows (`Result.Publishes`), returning
 only values `returns` holds of and throwing only values `throwing` holds of. -/
@@ -148,8 +171,13 @@ inductive _root_.Lynx.Result.Yields (ok : Allowed) :
       Result.Yields ok self returns throwing (.receive timeout select continuation)
   | request (states : ∀ state, query.states state → ok self state)
       (messages : ∀ target message, query.messages target message → ok.receives target message)
+      (unlooped : ∀ fuel argument, query ≠ .iterate fuel argument)
       (next : ∀ reply, Result.Yields ok self returns throwing (continuation reply)) :
       Result.Yields ok self returns throwing (.request query continuation)
+  | iterate (carried : ok.iterates self argument)
+      (next : ∀ (remaining : Nat) argument', ok.iterates self argument' →
+        Result.Yields ok self returns throwing (continuation (.tuple #[.integer remaining, argument']))) :
+      Result.Yields ok self returns throwing (.request (.iterate fuel argument) continuation)
 
 end Lynx.Concurrent
 
@@ -169,7 +197,8 @@ theorem publishes {β : Type} {returns : β → Prop} {throwing : Term → Prop}
   | schedule child _ ih => exact .schedule (fun index _ => child index) ih
   | send sent _ ih => exact .send sent ih
   | receive _ ih => exact .receive ih
-  | request states messages _ ih => exact .request states messages ih
+  | request states messages unlooped _ ih => exact .request states messages unlooped ih
+  | iterate carried _ ih => exact .iterate rfl carried ih
 
 theorem of_publishes {β : Type} {code : Result β} (publishes : Result.Publishes ok self none code) :
     Result.Yields ok self (fun _ => True) (fun _ => True) code := by
@@ -184,7 +213,8 @@ theorem of_publishes {β : Type} {code : Result β} (publishes : Result.Publishe
     exact .schedule (fun index => child index fun _ found => by cases found) fun pid => ih pid rfl
   | send sent _ ih => exact .send sent (ih unknown)
   | receive _ ih => exact .receive fun reply received => ih reply received unknown
-  | request states messages _ ih => exact .request states messages fun reply => ih reply unknown
+  | request states messages unlooped _ ih => exact .request states messages unlooped fun reply => ih reply unknown
+  | iterate _ carried _ ih => exact .iterate carried fun remaining argument allowed => ih remaining argument allowed rfl
 
 theorem bind {β γ : Type} {returns : β → Prop} {returns' : γ → Prop} {throwing : Term → Prop}
     {code : Result β} {next : β → Result γ} (first : Result.Yields ok self returns throwing code)
@@ -198,7 +228,8 @@ theorem bind {β γ : Type} {returns : β → Prop} {returns' : γ → Prop} {th
   | schedule child _ ih => exact .schedule child fun pid => ih pid rest
   | send sent _ ih => exact .send sent (ih rest)
   | receive _ ih => exact .receive fun reply received => ih reply received rest
-  | request states messages _ ih => exact .request states messages fun reply => ih reply rest
+  | request states messages unlooped _ ih => exact .request states messages unlooped fun reply => ih reply rest
+  | iterate carried _ ih => exact .iterate carried fun remaining argument allowed => ih remaining argument allowed rest
 
 /-- Handling the exceptions of code with a handler. -/
 theorem handle {β : Type} {returns : β → Prop} {throwing throwing' : Term → Prop}
@@ -218,7 +249,8 @@ theorem handle {β : Type} {returns : β → Prop} {throwing throwing' : Term �
   | schedule child _ ih => exact .schedule child fun pid => ih pid handled
   | send sent _ ih => exact .send sent (ih handled)
   | receive _ ih => exact .receive fun reply received => ih reply received handled
-  | request states messages _ ih => exact .request states messages fun reply => ih reply handled
+  | request states messages unlooped _ ih => exact .request states messages unlooped fun reply => ih reply handled
+  | iterate carried _ ih => exact .iterate carried fun remaining argument allowed => ih remaining argument allowed handled
 
 theorem tryWith {β γ : Type} {returns : β → Prop} {returns' : γ → Prop} {throwing throwing' : Term → Prop}
     {code : Result β} {next : β → Result γ} {handler : Exception → Result γ}
@@ -764,7 +796,8 @@ private theorem State.Kept.stage {ok : Allowed} {base : State} {except : PID →
     (state.stage processId key value next reply).Kept ok base except processId count := by
   unfold State.stage
   exact ⟨(good.unpark processId).withPersistent _,
-    .request (fun _ states => by cases states) (fun _ _ sent => by cases sent) fun _ => code _⟩
+    .request (fun _ states => by cases states) (fun _ _ sent => by cases sent) (fun _ _ same => by cases same)
+      fun _ => code _⟩
 
 private theorem mem_insertTimer {timer timer' : Timer} {timers : List Timer}
     (mem : timer' ∈ insertTimer timer timers) : timer' = timer ∨ timer' ∈ timers := by
@@ -925,12 +958,20 @@ theorem State.Publishes.weaken {ok ok' : Allowed} {state : State} (good : state.
   revert this
   cases entry.signal <;> first | exact receives _ _ | exact fun _ => trivial
 
-/-- A task whose code, and whatever it waits to continue with, publishes only
-what `ok` allows, having spawned `count` children if known. -/
+/-- A loop whose turns publish only what `ok` allows, whatever children they
+start from. -/
+private def Loop.Publishes {β : Type} (ok : Allowed) (processId : PID) : Loop β → Prop
+  | .turns _ body => ∀ (remaining : Nat) argument, ok.iterates processId argument →
+      Result.Publishes ok processId none (body (.tuple #[.integer remaining, argument]))
+  | _ => True
+
+/-- A task whose code, whatever it waits to continue with, and its loop's
+turns, publish only what `ok` allows, having spawned `count` children if known. -/
 private def Task.Publishes {α : Type} (ok : Allowed) (processId : PID) (count : Option Nat) (task : Task α) :
     Prop :=
   Result.Publishes ok processId count task.computation ∧
-    ∀ wait next, task.wait = some (wait, next) → ∀ reply, Result.Publishes ok processId count (next reply)
+    (∀ wait next, task.wait = some (wait, next) → ∀ reply, Result.Publishes ok processId count (next reply)) ∧
+    Loop.Publishes ok processId task.loop
 
 /-- A task that publishes only what `ok` allows, with as many children as its
 record says, if it counts them. -/
@@ -1058,13 +1099,44 @@ private theorem Transition.publishes_proceed {α β : Type} {ok : Allowed} {stat
     (sorted : state.Sorted) {processId : PID} {count : Option Nat}
     (counted : ∀ spawned, count = some spawned → (state.process processId).children = spawned)
     (kept : next.Kept ok state fun _ => False) (event : Event) {code : Result β}
-    (publishes : Result.Publishes ok processId count code) (finish : Except Exception β → Option (Except Exception α)) :
+    (publishes : Result.Publishes ok processId count code) (finish : Except Exception β → Option (Except Exception α))
+    {loop : Loop β} (looped : Loop.Publishes ok processId loop) :
     Transition.Publishes ok state processId
-      ({ event, state := next, tasks := [(processId, ⟨code, finish, none⟩)] } : Transition α) := by
+      ({ event, state := next, tasks := [(processId, ⟨code, finish, none, loop⟩)] } : Transition α) := by
   refine ⟨fun _ => False, fun _ excepted => excepted.elim, kept, ?_⟩
   simp only [List.mem_singleton]
   rintro entry rfl
-  exact ⟨count, ⟨publishes, by simp⟩, counted_of_steady sorted kept.2 id counted⟩
+  exact ⟨count, ⟨publishes, by simp, looped⟩, counted_of_steady sorted kept.2 id counted⟩
+
+/-- A request other than `Request.iterate` continues with its continuation and
+leaves the loop as it is. -/
+private theorem continue_unlooped {β : Type} {loop : Loop β} {query : Request} {next : Term → Result β}
+    {value : Term} (unlooped : ∀ fuel argument, query ≠ .iterate fuel argument) :
+    loop.continue query next value = (next value, loop) := by
+  cases query
+  case iterate fuel argument => exact absurd rfl (unlooped fuel argument)
+  all_goals rfl
+
+/-- What a process continues with once a turn of its loop starts publishes only
+what `ok` allows, as do its loop's later turns. -/
+private theorem continue_iterate_publishes {β : Type} {ok : Allowed} {processId : PID} {loop : Loop β}
+    {fuel : Nat} {argument value : Term} {next : Term → Result β} (carried : ok.iterates processId argument)
+    (code : ∀ (remaining : Nat) argument', ok.iterates processId argument' →
+      Result.Publishes ok processId none (next (.tuple #[.integer remaining, argument'])))
+    (looped : Loop.Publishes ok processId loop) :
+    Result.Publishes ok processId none (loop.continue (.iterate fuel argument) next value).1 ∧
+      Loop.Publishes ok processId (loop.continue (.iterate fuel argument) next value).2 := by
+  cases loop with
+  | top => exact ⟨code _ _ carried, code⟩
+  | turns remaining body =>
+    cases remaining with
+    | zero => exact ⟨.error, looped⟩
+    | succ remaining => exact ⟨looped _ _ carried, looped⟩
+  | within remaining =>
+    rcases remaining with _ | _ | remaining
+    · exact ⟨code _ _ carried, trivial⟩
+    · exact ⟨.error, trivial⟩
+    · exact ⟨code _ _ carried, trivial⟩
 
 private theorem Task.publishes_own {α : Type} {ok : Allowed} {state : State} (good : state.Publishes ok)
     (sorted : state.Sorted) {processId : PID} {task : Task α} {count : Option Nat}
@@ -1072,12 +1144,12 @@ private theorem Task.publishes_own {α : Type} {ok : Allowed} {state : State} (g
     (counted : ∀ spawned, count = some spawned → (state.process processId).children = spawned)
     {transition : Transition α} (mem : transition ∈ task.own state processId) :
     transition.Publishes ok state processId := by
-  obtain ⟨computation, finish, wait⟩ := task
+  obtain ⟨computation, finish, wait, loop⟩ := task
   cases wait with
   | some => simp [Task.own] at mem
   | none =>
-  obtain ⟨code, -⟩ := code
-  simp only at code
+  obtain ⟨code, -, looped⟩ := code
+  simp only at code looped
   have steady := State.Kept.refl good fun _ => False
   cases code with
   | ok =>
@@ -1092,10 +1164,10 @@ private theorem Task.publishes_own {α : Type} {ok : Allowed} {state : State} (g
             (State.Kept.refl good _).remove _, by simp⟩
   | get next =>
     simp only [Task.own, List.mem_singleton] at mem; subst mem
-    exact Transition.publishes_proceed sorted counted steady _ (next (state.view processId) rfl (steady.process processId).1) _
+    exact Transition.publishes_proceed sorted counted steady _ (next (state.view processId) rfl (steady.process processId).1) _ looped
   | set recorded next =>
     simp only [Task.own, List.mem_singleton] at mem; subst mem
-    exact Transition.publishes_proceed sorted counted (steady.store recorded) _ next _
+    exact Transition.publishes_proceed sorted counted (steady.store recorded) _ next _ looped
   | schedule child next =>
     simp only [Task.own, List.mem_singleton] at mem; subst mem
     let childPid := Kernel.append processId [(state.process processId).children + 1]
@@ -1103,26 +1175,26 @@ private theorem Task.publishes_own {α : Type} {ok : Allowed} {state : State} (g
       (State.Kept.refl good _).spawnWith processId _ (.inl rfl) (.inr rfl), ?_⟩
     simp only [List.mem_cons, List.mem_nil_iff, or_false]
     rintro entry (rfl | rfl)
-    · refine ⟨count.map (· + 1), ⟨next _, by simp⟩, fun spawned found process mem => ?_⟩
+    · refine ⟨count.map (· + 1), ⟨next _, by simp, looped⟩, fun spawned found process mem => ?_⟩
       rw [spawnWith_children good processId _ mem]
       cases count with
       | none => cases found
       | some count =>
         simp only [Option.map_some, Option.some.injEq] at found
         rw [counted _ rfl, found]
-    · refine ⟨none, ⟨?_, by simp [Task.child]⟩, fun _ found => by cases found⟩
+    · refine ⟨none, ⟨?_, by simp [Task.child], by cases loop <;> trivial⟩, fun _ found => by cases found⟩
       simp only [State.spawnWith, Task.child, Kernel.append_eq]
       exact child _ fun spawned found => by rw [counted _ found]
   | send sent next =>
     simp only [Task.own, List.mem_singleton] at mem; subst mem
-    exact Transition.publishes_proceed sorted counted (steady.send _ _ _ sent) _ next _
+    exact Transition.publishes_proceed sorted counted (steady.send _ _ _ sent) _ next _ looped
   | receive next =>
     simp only [Task.own] at mem
     split at mem
     · rename_i message value remaining selected
       simp only [List.mem_singleton] at mem; subst mem
       obtain ⟨inside, matched, kept⟩ := selectMessage_mem selected
-      refine Transition.publishes_proceed sorted counted ?_ _ (next _ fun value' same => ?_) _
+      refine Transition.publishes_proceed sorted counted ?_ _ (next _ fun value' same => ?_) _ looped
       · exact steady.modifyProcess fun record => record.sub (.inl rfl) (fun _ mem => mem) fun _ mem => kept _ mem
       · cases same
         exact ⟨state.view processId, message, rfl, (steady.process processId).2.2 _ inside, matched⟩
@@ -1131,8 +1203,14 @@ private theorem Task.publishes_own {α : Type} {ok : Allowed} {state : State} (g
       · split at mem
         · simp at mem
         · simp only [List.mem_singleton] at mem; subst mem
-          exact Transition.publishes_proceed sorted counted steady _ (next _ fun _ found => by cases found) _
-  | request states messages next =>
+          exact Transition.publishes_proceed sorted counted steady _ (next _ fun _ found => by cases found) _ looped
+  | iterate unknown carried next =>
+    rename_i argument _ _
+    subst unknown
+    simp only [Task.own, State.request, List.mem_singleton] at mem; subst mem
+    obtain ⟨published, looped'⟩ := continue_iterate_publishes (value := argument) carried next looped
+    exact Transition.publishes_proceed sorted counted steady _ published _ looped'
+  | request states messages unlooped next =>
     rename_i query continuation
     have answered := steady.request (processId := processId) (next := continuation) (query := query) states messages
       next
@@ -1141,18 +1219,19 @@ private theorem Task.publishes_own {α : Type} {ok : Allowed} {state : State} (g
     · rename_i value state' answer
       rw [answer] at answered
       simp only [List.mem_singleton] at mem; subst mem
-      exact Transition.publishes_proceed sorted counted answered _ (next _) _
+      rw [continue_unlooped unlooped]
+      exact Transition.publishes_proceed sorted counted answered _ (next value) _ looped
     · rename_i computation' state' answer
       rw [answer] at answered
       simp only [List.mem_singleton] at mem; subst mem
-      exact Transition.publishes_proceed sorted counted answered.1 _ answered.2 _
+      exact Transition.publishes_proceed sorted counted answered.1 _ answered.2 _ looped
     · rename_i wait state' answer
       rw [answer] at answered
       simp only [List.mem_singleton] at mem; subst mem
       refine ⟨fun _ => False, fun _ excepted => excepted.elim, answered, ?_⟩
       simp only [List.mem_singleton]
       rintro entry rfl
-      refine ⟨count, ⟨.request states messages next, ?_⟩, counted_of_steady sorted answered.2 id counted⟩
+      refine ⟨count, ⟨.request states messages unlooped next, ?_, looped⟩, counted_of_steady sorted answered.2 id counted⟩
       simp only [Option.some.injEq, Prod.mk.injEq]
       rintro _ _ ⟨rfl, rfl⟩
       exact next
@@ -1184,7 +1263,7 @@ private theorem Task.publishes_handle {α : Type} {ok : Allowed} {state : State}
         refine ⟨fun _ => False, fun _ excepted => excepted.elim, handled _, ?_⟩
         simp only [List.mem_singleton]
         rintro entry rfl
-        exact ⟨count, ⟨code.2 _ _ rfl _, by simp⟩, counted_of_steady sorted (handled fun _ => False).2 id counted⟩
+        exact ⟨count, ⟨code.2.1 _ _ rfl _, by simp, code.2.2⟩, counted_of_steady sorted (handled fun _ => False).2 id counted⟩
       · simp only [List.mem_singleton] at mem; subst mem
         refine ⟨fun _ => False, fun _ excepted => excepted.elim, handled _, ?_⟩
         simp only [List.mem_singleton]
@@ -1201,7 +1280,7 @@ private theorem Task.publishes_choices {α : Type} {ok : Allowed} {state : State
   split at mem
   · simp only [Kernel.map_eq, List.mem_map] at mem
     obtain ⟨value, -, rfl⟩ := mem
-    exact Transition.publishes_proceed sorted counted (State.Kept.refl good _) _ (code.2 _ _ rfl value) _
+    exact Transition.publishes_proceed sorted counted (State.Kept.refl good _) _ (code.2.1 _ _ rfl value) _ code.2.2
   · simp at mem
 
 private theorem Task.publishes_transitions {α : Type} {ok : Allowed} {state : State}
@@ -1273,6 +1352,7 @@ private theorem Config.publishes_step {α : Type} {ok : Allowed} {elapsed : PID 
       | get => exact absurd rfl (notGet _)
       | set => exact absurd rfl (notSet _ _)
       | ok | error => simp [isRequest] at step
+      | iterate unknown => cases unknown
       | schedule | send | receive | request =>
         simp only [isRequest, ite_true, List.mem_singleton, Prod.mk.injEq] at step
         obtain ⟨-, rfl⟩ := step
@@ -1282,7 +1362,8 @@ private theorem Config.publishes_step {α : Type} {ok : Allowed} {elapsed : PID 
           exact ⟨recorded, fun _ mem => (by cases mem), fun _ mem => (by cases mem)⟩
         · simp only [List.mem_singleton]
           rintro entry rfl
-          refine ⟨some 0, ⟨by constructor <;> assumption, by simp [Task.root]⟩, fun spawned found process mem => ?_⟩
+          refine ⟨some 0, ⟨by constructor <;> assumption, by simp [Task.root], trivial⟩,
+            fun spawned found process mem => ?_⟩
           simp only [State.initial, List.mem_singleton, Prod.mk.injEq] at mem
           obtain ⟨-, rfl⟩ := mem
           cases found; rfl
@@ -1375,6 +1456,7 @@ inductive _root_.Lynx.Result.Childless (ok : Allowed) (self : PID) : {β : Type}
       Result.Childless ok self (.receive timeout select continuation)
   | request (states : ∀ state, query.states state → ok self state)
       (messages : ∀ target message, query.messages target message → ok.receives target message)
+      (unlooped : ∀ fuel argument, query ≠ .iterate fuel argument)
       (next : ∀ reply, Result.Childless ok self (continuation reply)) :
       Result.Childless ok self (.request query continuation)
 
@@ -1398,7 +1480,7 @@ theorem andThen {β γ : Type} {code : Result β} (childless : Result.Childless 
   | set recorded _ ih => exact .set recorded (ih rest)
   | send sent _ ih => exact .send sent (ih rest)
   | receive _ ih => exact .receive fun reply received => ih reply received rest
-  | request states messages _ ih => exact .request states messages fun reply => ih reply rest
+  | request states messages unlooped _ ih => exact .request states messages unlooped fun reply => ih reply rest
 
 theorem bind {β γ : Type} {code : Result β} (childless : Result.Childless ok self code)
     {next : β → Result γ} (rest : ∀ value, Result.Childless ok self (next value)) :
@@ -1410,6 +1492,6 @@ theorem bind {β γ : Type} {code : Result β} (childless : Result.Childless ok 
   | set recorded _ ih => exact .set recorded (ih rest)
   | send sent _ ih => exact .send sent (ih rest)
   | receive _ ih => exact .receive fun reply received => ih reply received rest
-  | request states messages _ ih => exact .request states messages fun reply => ih reply rest
+  | request states messages unlooped _ ih => exact .request states messages unlooped fun reply => ih reply rest
 
 end Lynx.Result.Childless

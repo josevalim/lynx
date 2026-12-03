@@ -179,24 +179,35 @@ inductive Input where
   | wait (wait : Wait)
   | answer (processId : PID) (state : StateKey)
   | child
+  /-- The first turn of a process's loop, which starts it (`Loop.top`). -/
+  | start (remaining : Nat) (argument : Term)
+  /-- A later turn of a process's loop, which goes on from its body whatever
+  happened since the turn before. -/
+  | turn (remaining : Nat) (argument : Term)
 deriving DecidableEq, Hashable
 
 /-- The task a task becomes as it takes in an input. -/
 def Task.replay (elapsed : PID → Nat → Nat) : Task α → Input → Task α
-  | ⟨.get next, finish, none⟩, .env view => ⟨next view, finish, none⟩
-  | ⟨.set _ next, finish, none⟩, .next => ⟨next, finish, none⟩
-  | ⟨.send _ _ next, finish, none⟩, .next => ⟨next, finish, none⟩
-  | ⟨.schedule _ _ next, finish, none⟩, .spawn child => ⟨next child, finish, none⟩
-  | ⟨.schedule _ child _, _, none⟩, .child => Task.child child
-  | ⟨.receive _ select next, finish, none⟩, .receive view message => ⟨next (select view message), finish, none⟩
-  | ⟨.receive _ _ next, finish, none⟩, .timeout => ⟨next none, finish, none⟩
-  | ⟨.request _ next, finish, none⟩, .reply value => ⟨next value, finish, none⟩
-  | ⟨.request query next, finish, none⟩, .wait wait => ⟨.request query next, finish, some (wait, next)⟩
-  | ⟨.request query next, finish, none⟩, .answer processId key =>
+  | ⟨.get next, finish, none, loop⟩, .env view => ⟨next view, finish, none, loop⟩
+  | ⟨.set _ next, finish, none, loop⟩, .next => ⟨next, finish, none, loop⟩
+  | ⟨.send _ _ next, finish, none, loop⟩, .next => ⟨next, finish, none, loop⟩
+  | ⟨.schedule _ _ next, finish, none, loop⟩, .spawn child => ⟨next child, finish, none, loop⟩
+  | ⟨.schedule _ child _, _, none, loop⟩, .child => Task.child child loop.child
+  | ⟨.receive _ select next, finish, none, loop⟩, .receive view message =>
+      ⟨next (select view message), finish, none, loop⟩
+  | ⟨.receive _ _ next, finish, none, loop⟩, .timeout => ⟨next none, finish, none, loop⟩
+  | ⟨.request query next, finish, none, loop⟩, .reply value =>
+      ⟨(loop.continue query next value).1, finish, none, (loop.continue query next value).2⟩
+  | ⟨.request query next, finish, none, loop⟩, .wait wait => ⟨.request query next, finish, some (wait, next), loop⟩
+  | ⟨.request query next, finish, none, loop⟩, .answer processId key =>
       match (key.state elapsed).request processId next query with
-      | .continue computation _ => ⟨computation, finish, none⟩
-      | _ => ⟨.request query next, finish, none⟩
-  | ⟨_, finish, some (_, next)⟩, .reply value => ⟨next value, finish, none⟩
+      | .continue computation _ => ⟨computation, finish, none, loop⟩
+      | _ => ⟨.request query next, finish, none, loop⟩
+  | ⟨_, finish, some (_, next), loop⟩, .reply value => ⟨next value, finish, none, loop⟩
+  | ⟨.request (.iterate _ _) next, finish, none, .top⟩, .start remaining argument =>
+      ⟨next (.tuple #[.integer remaining, argument]), finish, none, .turns remaining next⟩
+  | ⟨_, finish, _, .turns _ body⟩, .turn remaining argument =>
+      ⟨body (.tuple #[.integer remaining, argument]), finish, none, .turns remaining body⟩
   | task, _ => task
 
 theorem selectMessage_select {select : Term → Option β} :
@@ -212,9 +223,17 @@ theorem selectMessage_select {select : Term → Option β} :
       simp at eq; obtain ⟨rfl, rfl, -⟩ := eq
       exact selectMessage_select inner
 
+/-- What a process takes in as its request returns a value: a turn of its loop,
+when the request starts one, or the value. -/
+def Loop.input (loop : Loop β) (query : Request) (value : Term) : Input :=
+  match query, loop with
+  | .iterate fuel argument, .top => .start fuel argument
+  | .iterate _ argument, .turns (remaining + 1) _ => .turn remaining argument
+  | _, _ => .reply value
+
 /-- What a process takes in at its own step. -/
 def Task.ownInput (state : State) (processId : PID) : Task α → Input
-  | ⟨computation, _, _⟩ =>
+  | ⟨computation, _, _, loop⟩ =>
     match computation with
     | .get _ => .env (state.view processId)
     | .schedule options _ _ => .spawn (state.spawnWith processId options).1
@@ -224,7 +243,7 @@ def Task.ownInput (state : State) (processId : PID) : Task α → Input
         | none => .timeout
     | .request query next =>
         match state.request processId next query with
-        | .reply value _ => .reply value
+        | .reply value _ => loop.input query value
         | .wait wait _ => .wait wait
         | .continue _ _ => .answer processId state.key
         | .suspended => .next
@@ -239,7 +258,7 @@ theorem Task.own_replay {state : State} {processId : PID} {task : Task α} {tran
       (entry.1 ≠ processId ∧ transition.event = .spawn processId entry.1 ∧
         entry.2 = task.replay state.elapsed .child) := by
   intro entry member
-  rcases task with ⟨computation, finish, wait⟩
+  rcases task with ⟨computation, finish, wait, loop⟩
   cases wait with
   | some w => simp [Task.own] at mem
   | none =>
@@ -286,7 +305,18 @@ theorem Task.own_replay {state : State} {processId : PID} {task : Task α} {tran
     split at mem
     · rename_i value state' answer
       simp at mem; subst mem; simp at member; subst member
-      left; exact ⟨rfl, by simp [Task.ownInput, answer, Task.replay]⟩
+      left; refine ⟨rfl, ?_⟩
+      simp only [Task.ownInput, answer]
+      cases query
+      case iterate fuel argument =>
+        simp only [State.request, Answer.reply.injEq] at answer
+        obtain ⟨rfl, -⟩ := answer
+        rcases loop with _ | ⟨_ | remaining, body⟩ | remaining
+        · rfl
+        · rfl
+        · rfl
+        · rcases remaining with _ | _ | remaining <;> rfl
+      all_goals rfl
     · rename_i computation state' answer
       simp at mem; subst mem; simp at member; subst member
       left; exact ⟨rfl, by simp [Task.ownInput, answer, Task.replay, State.key_state]⟩
@@ -307,6 +337,16 @@ def Task.handleInput (state : State) (processId : PID) (task : Task α) : Option
     | (_, some value, none), some _ => some (.reply value)
     | _, _ => none
 
+/-- What a process takes in as it handles a signal is the value it resumes with. -/
+theorem handleInput_reply {state : State} {processId : PID} {task : Task α} {input : Input}
+    (found : task.handleInput state processId = some input) : ∃ value, input = .reply value := by
+  simp only [Task.handleInput] at found
+  split at found
+  · cases found
+  · split at found
+    · cases found; exact ⟨_, rfl⟩
+    · cases found
+
 /-- Handling a signal leaves the process as its task replays what it took in. -/
 theorem Task.handle_replay {state : State} {processId : PID} {task : Task α} {transition : Transition α}
     (mem : transition ∈ task.handle state processId) :
@@ -325,7 +365,7 @@ theorem Task.handle_replay {state : State} {processId : PID} {task : Task α} {t
     | some reason =>
       simp [Task.ended] at mem; subst mem; simp at member
     | none =>
-      rcases task with ⟨computation, finish, wait⟩
+      rcases task with ⟨computation, finish, wait, loop⟩
       cases resumed with
       | none =>
         simp at mem; subst mem; simp at member; subst member
@@ -343,7 +383,7 @@ theorem Task.choices_replay {state : State} {processId : PID} {task : Task α} {
     (mem : transition ∈ task.choices state processId) :
     ∃ domain value, transition.event = .request processId (.choose domain) (some value) ∧
       transition.tasks = [(processId, task.replay state.elapsed (.reply value))] := by
-  rcases task with ⟨computation, finish, wait⟩
+  rcases task with ⟨computation, finish, wait, loop⟩
   rcases wait with _ | ⟨wait, next⟩
   · simp [Task.choices] at mem
   · cases wait with
@@ -453,17 +493,121 @@ abbrev Hist := List (PID × PID × List Input × UInt64)
 def replayAll (elapsed : PID → Nat → Nat) (root : Task α) (inputs : List Input) : Task α :=
   inputs.foldr (fun input task => task.replay elapsed input) root
 
+/-- Whether a task is in the turns of its loop. -/
+private def Task.Looping (task : Task α) : Prop := ∃ remaining body, task.loop = .turns remaining body
+
+/-- The inputs from the turn that started a process's loop, since the process
+was spawned: those before its latest later turn, or from its first turn. -/
+def anchorOf : List Input → Option (List Input)
+  | [] => none
+  | .child :: _ => none
+  | .turn .. :: rest => some rest
+  | inputs@(.start .. :: _) => some inputs
+  | _ :: rest => anchorOf rest
+
+/-- A process's inputs after it takes in one more, the latest first: a later
+turn of its loop forgets those since its first turn, as it goes on from the
+loop's body whatever they were. -/
+def pushInput (input : Input) (inputs : List Input) : List Input :=
+  match input with
+  | .turn .. => input :: (anchorOf inputs).getD inputs
+  | _ => input :: inputs
+
+/-- The hash of a process's inputs after it takes in one more, which depends
+only on its inputs (`pushInput`). -/
+def pushDigest (origin : PID) (digest : UInt64) (input : Input) : UInt64 :=
+  match input with
+  | .turn .. => mixHash (hash origin) (hash input)
+  | _ => mixHash digest (hash input)
+
+/-- Once a process's loop started, its task is in the turns of its loop, and
+every later turn goes on from the inputs up to its first turn as from the task. -/
+private def Anchored (elapsed : PID → Nat → Nat) (root : Task α) (inputs : List Input) (task : Task α) : Prop :=
+  ∀ anchor, anchorOf inputs = some anchor → task.Looping ∧ ∀ remaining argument,
+    (replayAll elapsed root anchor).replay elapsed (.turn remaining argument) =
+      task.replay elapsed (.turn remaining argument)
+
+/-- A later turn of a task in the turns of its loop goes on from its body. -/
+private theorem replay_turn (elapsed : PID → Nat → Nat) {β : Type} {computation : Result β}
+    {finish : Except Exception β → Option (Except Exception α)} {wait : Option (Wait × (Term → Result β))}
+    {remaining₀ : Nat} {body : Term → Result β} (remaining : Nat) (argument : Term) :
+    Task.replay elapsed ⟨computation, finish, wait, .turns remaining₀ body⟩ (.turn remaining argument) =
+      ⟨body (.tuple #[.integer remaining, argument]), finish, none, .turns remaining body⟩ := by
+  cases computation <;> cases wait <;> rfl
+
+/-- A later turn of a task that is not in the turns of its loop does nothing. -/
+private theorem replay_turn_other (elapsed : PID → Nat → Nat) {task : Task α}
+    (other : ∀ remaining body, task.loop ≠ .turns remaining body) (remaining : Nat) (argument : Term) :
+    task.replay elapsed (.turn remaining argument) = task := by
+  rcases task with ⟨computation, finish, wait, loop⟩
+  cases loop with
+  | turns remaining₀ body => exact absurd rfl (other remaining₀ body)
+  | top => cases computation <;> cases wait <;> rfl
+  | within => cases computation <;> cases wait <;> rfl
+
+/-- A later turn goes on from the loop's body, whatever turn came before. -/
+private theorem replay_turn_turn (elapsed : PID → Nat → Nat) (task : Task α) (remaining remaining' : Nat)
+    (argument argument' : Term) :
+    (task.replay elapsed (.turn remaining argument)).replay elapsed (.turn remaining' argument') =
+      task.replay elapsed (.turn remaining' argument') := by
+  rcases task with ⟨computation, finish, wait, loop⟩
+  cases loop with
+  | turns remaining₀ body => rw [replay_turn, replay_turn, replay_turn]
+  | top =>
+    rw [replay_turn_other (task := ⟨computation, finish, wait, .top⟩) elapsed (by intro _ _ same; cases same)]
+  | within =>
+    rw [replay_turn_other (task := ⟨computation, finish, wait, .within _⟩) elapsed (by intro _ _ same; cases same)]
+
+/-- Other inputs than a spawn's keep a task in the turns of its loop, with
+the same body and end. -/
+private theorem replay_keeps_loop (elapsed : PID → Nat → Nat) {β : Type} {computation : Result β}
+    {finish : Except Exception β → Option (Except Exception α)} {wait : Option (Wait × (Term → Result β))}
+    {remaining₀ : Nat} {body : Term → Result β} {input : Input} (notChild : input ≠ .child) :
+    ∃ computation' wait' remaining',
+      Task.replay elapsed ⟨computation, finish, wait, .turns remaining₀ body⟩ input =
+        ⟨computation', finish, wait', .turns remaining' body⟩ := by
+  cases input
+  case child => exact absurd rfl notChild
+  all_goals
+    cases computation <;> cases wait <;>
+      first
+        | exact ⟨_, _, _, rfl⟩
+        | skip
+  all_goals
+    rename_i query next
+    first
+      | (cases query <;> first | exact ⟨_, _, _, rfl⟩ | (rcases remaining₀ with _ | _ <;> exact ⟨_, _, _, rfl⟩))
+      | (simp only [Task.replay]; split <;> exact ⟨_, _, _, rfl⟩)
+
+/-- Other inputs than a spawn's keep a task in the turns of its loop, with
+the same body to go on from. -/
+private theorem replay_looping (elapsed : PID → Nat → Nat) {task : Task α} (looping : task.Looping)
+    {input : Input} (notChild : input ≠ .child) :
+    (task.replay elapsed input).Looping ∧ ∀ remaining argument,
+      (task.replay elapsed input).replay elapsed (.turn remaining argument) =
+        task.replay elapsed (.turn remaining argument) := by
+  rcases task with ⟨computation, finish, wait, loop⟩
+  cases loop with
+  | top => obtain ⟨_, _, same⟩ := looping; cases same
+  | within => obtain ⟨_, _, same⟩ := looping; cases same
+  | turns remaining₀ body =>
+  obtain ⟨computation', wait', remaining', replayed⟩ := replay_keeps_loop elapsed
+    (computation := computation) (finish := finish) (wait := wait) (remaining₀ := remaining₀) (body := body) notChild
+  rw [replayed]
+  exact ⟨⟨_, _, rfl⟩, fun _ _ => by rw [replay_turn, replay_turn]⟩
+
 /-- Every task is its first task replaying the inputs its history holds. -/
 def Explained (elapsed : PID → Nat → Nat) (roots : List (PID × Task α)) (tasks : List (PID × Task α))
     (hist : Hist) : Prop :=
   ∀ entry ∈ tasks, ∃ origin inputs digest root, hist.lookup entry.1 = some (origin, inputs, digest) ∧
-    roots.lookup origin = some root ∧ replayAll elapsed root inputs = entry.2
+    roots.lookup origin = some root ∧ replayAll elapsed root inputs = entry.2 ∧
+    Anchored elapsed root inputs entry.2
 
 /-- A process takes in one more input. -/
 def Hist.extend (hist : Hist) (processId : PID) (input : Input) : Hist :=
   match hist.lookup processId with
   | some (origin, inputs, digest) =>
-    (processId, origin, input :: inputs, mixHash digest (hash input)) :: hist.filter (·.1 != processId)
+    (processId, origin, pushInput input inputs, pushDigest origin digest input) :: hist.filter (·.1 != processId)
   | none => hist
 
 /-- The histories after a step of a configuration, from its key and event. -/
@@ -520,7 +664,7 @@ theorem Explained.initial {elapsed : PID → Nat → Nat} {tasks : List (PID × 
     (distinct : tasks.Pairwise fun entry entry' => entry.1 ≠ entry'.1) :
     Explained elapsed tasks tasks (Hist.initial tasks) := by
   intro entry mem
-  refine ⟨entry.1, [], hash entry.1, entry.2, ?_, lookup_of_mem distinct mem, rfl⟩
+  refine ⟨entry.1, [], hash entry.1, entry.2, ?_, lookup_of_mem distinct mem, rfl, fun _ found => by cases found⟩
   have distinct' : (Hist.initial tasks).Pairwise fun entry entry' => entry.1 ≠ entry'.1 := by
     simp only [Hist.initial, List.pairwise_map]; exact distinct
   exact lookup_of_mem distinct' (List.mem_map.mpr ⟨entry, mem, rfl⟩)
@@ -531,8 +675,73 @@ private theorem replayAll_cons (elapsed : PID → Nat → Nat) (root : Task α) 
 
 private theorem lookup_extend_self {hist : Hist} {processId origin : PID} {inputs : List Input} {digest : UInt64}
     {input : Input} (found : hist.lookup processId = some (origin, inputs, digest)) :
-    (hist.extend processId input).lookup processId = some (origin, input :: inputs, mixHash digest (hash input)) := by
+    (hist.extend processId input).lookup processId =
+      some (origin, pushInput input inputs, pushDigest origin digest input) := by
   simp [Hist.extend, found]
+
+/-- Taking in one more input keeps a task explained by its history. -/
+private theorem push_explained {elapsed : PID → Nat → Nat} {root task : Task α} {inputs : List Input}
+    {input : Input} (replayed : replayAll elapsed root inputs = task) (anchored : Anchored elapsed root inputs task)
+    (notChild : input ≠ .child)
+    (started : ∀ remaining argument, input = .start remaining argument → (task.replay elapsed input).Looping)
+    (turning : ∀ remaining argument, input = .turn remaining argument → task.Looping) :
+    replayAll elapsed root (pushInput input inputs) = task.replay elapsed input ∧
+      Anchored elapsed root (pushInput input inputs) (task.replay elapsed input) := by
+  cases input
+  case child => exact absurd rfl notChild
+  case turn remaining argument =>
+    have looping := turning _ _ rfl
+    have looping' := (replay_looping elapsed looping (input := .turn remaining argument) (by intro h; cases h)).1
+    cases found : anchorOf inputs with
+    | none =>
+      simp only [pushInput, found, Option.getD_none]
+      refine ⟨by rw [replayAll_cons, replayed], fun anchor same => ?_⟩
+      simp only [anchorOf, Option.some.injEq] at same
+      subst same
+      exact ⟨looping', fun _ _ => by rw [replayed, replay_turn_turn]⟩
+    | some anchor =>
+      obtain ⟨-, agree⟩ := anchored anchor found
+      simp only [pushInput, found, Option.getD_some]
+      refine ⟨by rw [replayAll_cons, agree], fun anchor' same => ?_⟩
+      simp only [anchorOf, Option.some.injEq] at same
+      subst same
+      exact ⟨looping', fun _ _ => by rw [agree, replay_turn_turn]⟩
+  case start remaining argument =>
+    refine ⟨by simp only [pushInput]; rw [replayAll_cons, replayed], fun anchor same => ?_⟩
+    simp only [pushInput, anchorOf, Option.some.injEq] at same
+    subst same
+    exact ⟨started _ _ rfl, fun _ _ => by rw [replayAll_cons, replayed]⟩
+  all_goals
+    refine ⟨by simp only [pushInput]; rw [replayAll_cons, replayed], fun anchor same => ?_⟩
+    simp only [pushInput, anchorOf] at same
+    obtain ⟨looping, agree⟩ := anchored anchor same
+    obtain ⟨looping', agree'⟩ := replay_looping elapsed looping notChild
+    exact ⟨looping', fun _ _ => by rw [agree, agree']⟩
+
+/-- What a process takes in at its own step is no spawn's, starts its loop
+only from its first turn, and goes on with it only in its turns. -/
+private theorem ownInput_valid (elapsed : PID → Nat → Nat) {state : State} {processId : PID} {task : Task α}
+    (idle : task.wait = none) :
+    task.ownInput state processId ≠ .child ∧
+      (∀ remaining argument, task.ownInput state processId = .start remaining argument →
+        (task.replay elapsed (.start remaining argument)).Looping) ∧
+      (∀ remaining argument, task.ownInput state processId = .turn remaining argument → task.Looping) := by
+  rcases task with ⟨computation, finish, wait, loop⟩
+  simp only at idle; subst idle
+  cases computation
+  case request query next =>
+    simp only [Task.ownInput]
+    split
+    · cases query
+      case iterate fuel argument =>
+        rcases loop with _ | ⟨_ | remaining, body⟩ | remaining <;>
+          simp [Loop.input, Task.replay, Task.Looping]
+      all_goals simp [Loop.input]
+    all_goals simp
+  case receive =>
+    simp only [Task.ownInput]
+    split <;> simp
+  all_goals simp [Task.ownInput]
 
 private theorem lookup_filter_other (hist : Hist) {processId other : PID} (differ : other ≠ processId) :
     (hist.filter (·.1 != processId)).lookup other = hist.lookup other := by
@@ -600,7 +809,7 @@ private theorem Task.own_spawn {state : State} {processId parent child : PID} {t
     {transition : Transition α} (mem : transition ∈ task.own state processId)
     (spawned : transition.event = .spawn parent child) :
     child ≠ processId ∧ ∃ childTask, (child, childTask) ∈ transition.tasks := by
-  rcases task with ⟨computation, finish, wait⟩
+  rcases task with ⟨computation, finish, wait, loop⟩
   cases wait with
   | some w => simp [Task.own] at mem
   | none =>
@@ -609,7 +818,7 @@ private theorem Task.own_spawn {state : State} {processId parent child : PID} {t
     simp [Task.own] at mem; subst mem
     simp only [Event.spawn.injEq] at spawned
     obtain ⟨-, rfl⟩ := spawned
-    exact ⟨by simp [State.spawnWith], Task.child body, by simp⟩
+    exact ⟨by simp [State.spawnWith], Task.child body loop.child, by simp⟩
   | receive timeout select next =>
     simp only [Task.own] at mem
     split at mem
@@ -646,7 +855,7 @@ theorem Explained.step {elapsed : PID → Nat → Nat} {roots : List (PID × Tas
     subst shape
     have found : (before ++ (processId, task) :: after).lookup processId = some task :=
       lookup_of_mem distinct (by simp)
-    obtain ⟨origin, inputs, digest, root, history, rooted, replayed⟩ := explained (processId, task) (by simp)
+    obtain ⟨origin, inputs, digest, root, history, rooted, replayed, anchored⟩ := explained (processId, task) (by simp)
     have others : ∀ other ∈ before ++ after, other.1 ≠ processId := by
       intro other mem same
       rcases List.mem_append.mp mem with mem | mem
@@ -668,8 +877,17 @@ theorem Explained.step {elapsed : PID → Nat → Nat} {roots : List (PID × Tas
       · exact lookup_extend_other _ _ (others other mem)
     · intro entry member
       rcases replay entry member with ⟨same, replayedEntry⟩ | ⟨differ, spawned, replayedEntry⟩
-      · refine ⟨origin, task.ownInput state processId :: inputs,
-          mixHash digest (hash (task.ownInput state processId)), root, ?_, rooted, ?_⟩
+      · have idle : task.wait = none := by
+          rcases task with ⟨_, _, wait, _⟩
+          cases wait
+          · rfl
+          · simp [Task.own] at possible
+        obtain ⟨notChild, started, turning⟩ :=
+          ownInput_valid elapsed (state := state) (processId := processId) idle
+        obtain ⟨replayed', anchored'⟩ := push_explained replayed anchored notChild
+          (fun remaining argument same => by rw [same]; exact started remaining argument same) turning
+        refine ⟨origin, pushInput (task.ownInput state processId) inputs,
+          pushDigest origin digest (task.ownInput state processId), root, ?_, rooted, ?_, ?_⟩
         · rw [same]
           split
           · rename_i child origin' inputs' digest' spawned' history'
@@ -678,8 +896,10 @@ theorem Explained.step {elapsed : PID → Nat → Nat} {roots : List (PID × Tas
             simp only [List.lookup_cons, this]
             exact lookup_extend_self history
           · exact lookup_extend_self history
-        · rw [replayAll_cons, replayed, replayedEntry, within]
-      · refine ⟨origin, .child :: inputs, mixHash digest (hash Input.child), root, ?_, rooted, ?_⟩
+        · rw [replayed', replayedEntry, within]
+        · rw [replayedEntry, within]; exact anchored'
+      · refine ⟨origin, .child :: inputs, mixHash digest (hash Input.child), root, ?_, rooted, ?_,
+          fun _ found => by cases found⟩
         · rw [spawned, history]; simp
         · rw [replayAll_cons, replayed, replayedEntry, within]
   · obtain ⟨⟨transition, index⟩, possible, rfl, rfl, rfl, -⟩ := choose
@@ -689,7 +909,7 @@ theorem Explained.step {elapsed : PID → Nat → Nat} {roots : List (PID × Tas
       exact List.mem_of_getElem? this
     have shape := eq_of_mem_splits split
     subst shape
-    obtain ⟨origin, inputs, digest, root, history, rooted, replayed⟩ := explained (processId, task) (by simp)
+    obtain ⟨origin, inputs, digest, root, history, rooted, replayed, anchored⟩ := explained (processId, task) (by simp)
     have others : ∀ other ∈ before ++ after, other.1 ≠ processId := by
       intro other mem same
       rcases List.mem_append.mp mem with mem | mem
@@ -703,16 +923,17 @@ theorem Explained.step {elapsed : PID → Nat → Nat} {roots : List (PID × Tas
       rw [tasks] at member
       simp only [List.mem_singleton] at member
       subst member
-      exact ⟨origin, .reply value :: inputs, mixHash digest (hash (Input.reply value)), root,
-        lookup_extend_self history, rooted,
-        by rw [replayAll_cons, replayed, within]⟩
+      obtain ⟨replayed', anchored'⟩ := push_explained (input := .reply value) replayed anchored
+        (by intro h; cases h) (fun _ _ h => by cases h) (fun _ _ h => by cases h)
+      exact ⟨origin, _, _, root, lookup_extend_self history, rooted, by rw [replayed', within],
+        by rw [within]; exact anchored'⟩
   · obtain ⟨transition, possible, rfl, rfl, rfl, -⟩ := handle
     simp only at possible distinctNext ⊢
     have shape := eq_of_mem_splits split
     subst shape
     have found : (before ++ (processId, task) :: after).lookup processId = some task :=
       lookup_of_mem distinct (by simp)
-    obtain ⟨origin, inputs, digest, root, history, rooted, replayed⟩ := explained (processId, task) (by simp)
+    obtain ⟨origin, inputs, digest, root, history, rooted, replayed, anchored⟩ := explained (processId, task) (by simp)
     have others : ∀ other ∈ before ++ after, other.1 ≠ processId := by
       intro other mem same
       rcases List.mem_append.mp mem with mem | mem
@@ -727,16 +948,19 @@ theorem Explained.step {elapsed : PID → Nat → Nat} {roots : List (PID × Tas
       · intro entry member
         obtain ⟨same, replayedEntry⟩ := replay entry member
         rw [input] at replayedEntry
-        exact ⟨origin, inputs, digest, root, by rw [same]; exact history, rooted, by rw [replayed, replayedEntry]; rfl⟩
+        exact ⟨origin, inputs, digest, root, by rw [same]; exact history, rooted, by rw [replayed, replayedEntry]; rfl,
+          by rw [replayedEntry]; exact anchored⟩
     | some input' =>
       apply Explained.apply explained
       · intro other mem; exact lookup_extend_other _ _ (others other mem)
       · intro entry member
         obtain ⟨same, replayedEntry⟩ := replay entry member
         rw [input] at replayedEntry
-        exact ⟨origin, input' :: inputs, mixHash digest (hash input'), root,
-          by rw [same]; exact lookup_extend_self history, rooted,
-          by rw [replayAll_cons, replayed, replayedEntry, within]; rfl⟩
+        obtain ⟨value, rfl⟩ := handleInput_reply input
+        obtain ⟨replayed', anchored'⟩ := push_explained (input := .reply value) replayed anchored
+          (by intro h; cases h) (fun _ _ h => by cases h) (fun _ _ h => by cases h)
+        exact ⟨origin, _, _, root, by rw [same]; exact lookup_extend_self history, rooted,
+          by rw [replayed', replayedEntry, within]; rfl, by rw [replayedEntry, within]; exact anchored'⟩
   · obtain ⟨target, -, found⟩ := link
     simp only [Option.map_eq_some_iff, Prod.mk.injEq] at found
     obtain ⟨_, -, rfl, rfl, rfl, -⟩ := found
@@ -887,8 +1111,8 @@ private theorem tasks_eq_of_key {elapsed : PID → Nat → Nat} {roots : List (P
   | (p, t) :: rest, (p', t') :: rest', explained, explained', same => by
     simp only [List.map_cons, List.cons.injEq, Prod.mk.injEq] at same
     obtain ⟨⟨rfl, lookups⟩, same⟩ := same
-    obtain ⟨o, l, d, r, found, rooted, replayed⟩ := explained (p, t) (by simp)
-    obtain ⟨o', l', d', r', found', rooted', replayed'⟩ := explained' (p, t') (by simp)
+    obtain ⟨o, l, d, r, found, rooted, replayed, -⟩ := explained (p, t) (by simp)
+    obtain ⟨o', l', d', r', found', rooted', replayed', -⟩ := explained' (p, t') (by simp)
     rw [lookups, found'] at found
     simp only [Option.some.injEq, Prod.mk.injEq] at found
     obtain ⟨rfl, rfl, rfl⟩ := found

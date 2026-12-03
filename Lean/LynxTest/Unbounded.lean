@@ -34,7 +34,7 @@ private def counterServer : Server := ⟨.atom "counter", .atom "counter", count
 
 private theorem counter_keeps (invariants : List (Term → Prop)) (index : Nat)
     (found : invariants[index]? = some Counted) :
-    GenServer.Keeps (.ofRecords (serversOk invariants)) [index + 1] counter Counted where
+    GenServer.Keeps (.ofRecords (serversOk invariants) (serversCarry invariants)) [index + 1] counter Counted where
   allowed _ holds := serversOk_self found holds
   replies _ _ _ _ _ := trivial
   call handleCall found request caller state holds received := by
@@ -81,7 +81,7 @@ private def sinkServer : Server := ⟨.atom "sink", .atom "sink", sink, .nil⟩
 
 private theorem sink_keeps (invariants : List (Term → Prop)) (index : Nat)
     (found : invariants[index]? = some Integers) :
-    GenServer.Keeps (.ofRecords (serversOk invariants)) [index + 1] sink Integers where
+    GenServer.Keeps (.ofRecords (serversOk invariants) (serversCarry invariants)) [index + 1] sink Integers where
   allowed _ holds := serversOk_self found holds
   replies _ _ _ _ _ := trivial
   call handleCall found request caller state holds received := by
@@ -139,7 +139,7 @@ private def checkedCounter : GenServer.Callbacks :=
 
 private theorem checkedCounter_keeps (invariants : List (Term → Prop)) (index : Nat)
     (found : invariants[index]? = some Counted) :
-    GenServer.Keeps (.ofRecords (serversOk invariants)) [index + 1] checkedCounter Counted :=
+    GenServer.Keeps (.ofRecords (serversOk invariants) (serversCarry invariants)) [index + 1] checkedCounter Counted :=
   match counter_keeps invariants index found with
   | ⟨allowed, replies, _, call, cast, info, continued, terminate⟩ =>
     ⟨allowed, replies, fun check found state => by
@@ -228,6 +228,7 @@ private def lockAllowed : Allowed where
   receives target message := target = [1] → Called message
   exits _ _ _ _ _ _ same := by simp at same
   downs _ _ _ _ _ _ _ same := by simp at same
+  iterates := serversCarry [Locked] fun target message => target = [1] → Called message
 
 private theorem lock_keeps : GenServer.Keeps lockAllowed [0 + 1] lock Locked where
   allowed _ holds := serversOk_self (index := 0) rfl holds
@@ -291,7 +292,7 @@ theorem lock_waits_on_holders (dispatcher : Dispatcher) (moves instances : Nat)
       elapsed) events (.running state tasks finished exhausted)) :
     ∀ recorded, (state.process [1]).recorded = some recorded → Locked recorded := by
   have good := root_records dispatcher _ _ moves instances true none lockAllowed
-    (.single lock_keeps (.ok ⟨.atom "nil", .nil, rfl, fun _ => rfl, .inl rfl, trivial⟩))
+    (.single lock_keeps (serversCarry_carries (index := 0) rfl) (.ok ⟨.atom "nil", .nil, rfl, fun _ => rfl, .inl rfl, trivial⟩))
     (fun _ _ => ⟨fun _ _ _ same => by simp at same, fun _ _ _ same => by simp at same⟩)
     (ClientsPublish.of_code fun role inside _ => by
       simp only [List.mem_singleton] at inside
@@ -333,6 +334,7 @@ private def adderAllowed : Allowed where
   receives target message := target = [1] → Adds message
   exits _ source reason _ := .inr (.inl ⟨source, reason, rfl⟩)
   downs _ reference source reason _ := .inr (.inr ⟨reference, source, reason, rfl⟩)
+  iterates := serversCarry [Counted] fun target message => target = [1] → Adds message
 
 /-- Nobody asks the adder anything, as it receives no calls. -/
 private theorem adder_unasked {caller : Term} (asked : GenServer.Asked adderAllowed [0 + 1] caller) : False := by
@@ -374,7 +376,7 @@ theorem adder_records_counts (dispatcher : Dispatcher) (moves instances : Nat)
       instances true) elapsed) events (.running state tasks finished exhausted)) :
     ∀ recorded, (state.process [1]).recorded = some recorded → Counted recorded := by
   have good := root_records dispatcher _ _ moves instances true none adderAllowed
-    (.single adder_keeps (.ok ⟨0, by omega, rfl⟩))
+    (.single adder_keeps (serversCarry_carries (index := 0) rfl) (.ok ⟨0, by omega, rfl⟩))
     (fun _ _ => ⟨fun same => by simp at same, fun same => by simp at same⟩)
     (ClientsPublish.of_code fun role inside _ => by
       simp only [List.mem_singleton] at inside

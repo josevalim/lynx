@@ -137,15 +137,39 @@ configuration. -/
   | some last => last.successors.isEmpty && accept last
   | none => false
 
+/-- The position among a configuration's successors of the first own or
+handle step that every run can take first (`Config.taggedSteps`): successors
+list each process's own steps, then its handle steps, then its choices. -/
+@[expose] def forcedIndex (state : State) (finished : Option (Except Exception α)) :
+    Nat → List (List (PID × Task α) × (PID × Task α) × List (PID × Task α)) → Option Nat
+  | _, [] => none
+  | offset, (before, (processId, task), after) :: rest =>
+    match (Task.ownTagged state processId before after finished task).findIdx? (·.2.2.2) with
+    | some index => some (offset + index)
+    | none =>
+      let forcedHandle := match (state.process processId).queue with
+        | entry :: _ => task.forcedHead state processId entry
+        | [] => false
+      if forcedHandle && !(task.handle state processId).isEmpty then
+        some (offset + (task.own state processId).length)
+      else forcedIndex state finished (offset + (task.transitions state processId).length) rest
+
 /-- A schedule of a run that ends in an accepted configuration, searching
-every run up to a depth. The search is not trusted: `Config.reaches` checks
-what it finds (`reachable_of_schedule`). -/
+every run up to a depth, and taking alone a step every run can take first.
+The search is not trusted: `Config.reaches` checks what it finds
+(`reachable_of_schedule`). -/
 @[expose] def witness (accept : Config α → Bool) : Nat → Config α → Option (List Nat)
   | 0, _ => none
   | depth + 1, config =>
       match config.successors with
       | [] => if accept config then some [] else none
-      | successors => witnessFrom (witness accept depth) 0 successors
+      | successors =>
+        let forced := match config with
+          | .running state tasks finished false => forcedIndex state finished 0 (splits tasks)
+          | _ => none
+        match forced.bind fun index => successors[index]?.map (index, ·.2) with
+        | some (index, next) => (witness accept depth next).map (index :: ·)
+        | none => witnessFrom (witness accept depth) 0 successors
 where
   /-- The first successor, by position, from which `search` finds a schedule. -/
   witnessFrom (search : Config α → Option (List Nat)) :

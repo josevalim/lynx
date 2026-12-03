@@ -2913,12 +2913,14 @@ private def unimportable (entry : Json) (error : IO.Error) : Verified :=
       ("diagnostics", .arr #[diagnostic file module "error" error.toString])]
     source? := none, module? := none, artifacts := {} }
 
-/-- Whether an axiom is one `native_decide` adds for the closed `lhs = true` it
-evaluated in compiled code, which a law that trusts native evaluation accepts. -/
+/-- Whether an axiom is one `native_decide` or `lynx_native` adds for the
+closed `lhs = true` it evaluated in compiled code, which a law that trusts
+native evaluation accepts. -/
 private def nativeAxiom (name : Name) : CoreM Bool := do
   let components := name.components.map (·.toString)
   let some index := components.idxOf? "_native" | return false
-  unless components[index + 1]? == some "native_decide" do return false
+  unless components[index + 1]? == some "native_decide" || components[index + 1]? == some "lynx_native" do
+    return false
   let some (.axiomInfo info) := (← getEnv).find? name | return false
   let some (_, _, rhs) := info.type.eq? | return false
   return rhs.isConstOf ``Bool.true && ((← getEnv).getModuleIdxFor? name).isNone

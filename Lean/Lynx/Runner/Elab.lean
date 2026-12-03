@@ -230,6 +230,42 @@ private meta def closeByKernel (goal : MVarId) (tactic : String := "lynx_kernel"
     addDecl (.thmDecl { name, levelParams, type := closedType, value := closedValue })
     goal.assign (mkAppN (mkConst name (levelParams.map mkLevelParam)) arguments)
 
+/-- Close a closed goal `lhs = true` as `native_decide` does, evaluating `lhs`
+in compiled code and asserting the result with an axiom, but evaluating it in a
+task of its own: Lean counts heartbeats by thread, so a long evaluation would
+otherwise exhaust those of the declaration that states the law, failing it
+later at an unrelated step. -/
+private meta def closeByNative (goal : MVarId) : MetaM Unit := goal.withContext do
+  let type ← instantiateMVars (← goal.getType)
+  let some (_, lhs, _) := type.eq? | throwError "lynx_native expects a goal `lhs = true`"
+  let levels := (collectLevelParams {} type).params.toList
+  let isTrue ← withoutModifyingEnv do
+    let name ← mkAuxDeclName `_native.lynx_native.decl
+    try
+      -- Evaluating `lhs` once the task runs, not as a closed term the compiler
+      -- extracts and `evalConst` computes on this thread.
+      withOptions (fun options => (Elab.async.set options false).setBool `compiler.extract_closed false) do
+        addAndCompile (.defnDecl {
+          name, levelParams := levels, type := ← mkArrow (mkConst ``Nat) (mkConst ``Bool)
+          value := mkLambda `_ .default (mkConst ``Nat) lhs, hints := .abbrev, safety := .safe })
+    catch error => throwError "lynx_native failed to compile the check: {error.toMessageData}"
+    let check ← try unsafe evalConst (Nat → Bool) name (checkMeta := false)
+      catch error => throwError "lynx_native could not run the check: {error.toMessageData}"
+    -- An argument only the task knows keeps the call from running before it.
+    let task ← IO.asTask (prio := .dedicated) (do return check (← IO.getNumHeartbeats))
+    -- Waiting on the task without running it on this thread.
+    while !(← IO.hasFinished task) do
+      IO.sleep 10
+      Core.checkInterrupted
+    match task.get with
+    | .ok value => pure value
+    | .error error => throwError "lynx_native could not run the check: {error}"
+  unless isTrue do
+    throwError "lynx_native evaluated that the check{indentExpr lhs}\nis false"
+  let axiomName ← mkAuxDeclName `_native.lynx_native.ax
+  addDecl (.axiomDecl { name := axiomName, levelParams := levels, type, isUnsafe := false })
+  goal.assign (mkConst axiomName (levels.map mkLevelParam))
+
 /-- Prove a goal `lhs = true` by kernel evaluation, such as
 `Lynx.Concurrent.check accept depth config = true`, or a goal
 `Lynx.Concurrent.Checked accept depth computation` for every elapsed time. The goal's locals are
@@ -249,7 +285,7 @@ syntax (name := kernelTactic) "lynx_kernel" : tactic
 /-- Prove a closed goal `lhs = true` by evaluating `lhs` in compiled code, as
 `native_decide` does, typically two orders of magnitude faster than `lynx_kernel`.
 The proof trusts Lean's compiler instead of its kernel: it depends on an axiom
-`native_decide` adds stating `lhs = true`, which a law only accepts when it
+`lynx_native` adds stating `lhs = true`, as `native_decide` does, which a law only accepts when it
 trusts native evaluation (`trust: :native`). The compiled code includes every `implemented_by` and
 `extern` replacement the evaluation reaches, which the proof then trusts too.
 The goal must not depend on any variable, such as a law's input. A goal
@@ -279,7 +315,7 @@ syntax (name := nativeTactic) "lynx_native" : tactic
     unless fvars.isEmpty do
       let names ← fvars.mapM (·.getUserName)
       throwError "lynx_native evaluates closed goals, but this one depends on {names.toList}"
-  try evalTactic (← `(tactic| native_decide))
+  try closeByNative (← getMainGoal)
   catch error =>
     throwError "{error.toMessageData}\nA check of runs for one elapsed time fails when a run cancels a \
       timer yet to fire, whose reply reads the time elapsed: prove it with `lynx_kernel` instead. \
