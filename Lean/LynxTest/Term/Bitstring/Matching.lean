@@ -19,14 +19,23 @@ theorem binary_consumes_exact_width (input : List Bool) (width unit : Nat)
     Term.Bitstring.matchBinary (Term.Bitstring.ofBits input) (.integer width) unit =
       some (Term.Bitstring.ofBits (input.take (width * unit)),
         Term.Bitstring.ofBits (input.drop (width * unit))) := by
-  simp [Term.Bitstring.matchBinary, Term.Bitstring.ofBits, Term.Bitstring.pack_toBits,
+  simp [Term.Bitstring.matchBinary_eq_bitwise, Term.Bitstring.ofBits, Term.Bitstring.pack_toBits,
     positive, bounded, enough]
 
 theorem short_binary_input (input : List Bool) (width unit : Nat)
     (short : input.length < width * unit) :
     Term.Bitstring.matchBinary (Term.Bitstring.ofBits input) (.integer width) unit = none := by
-  simp [Term.Bitstring.matchBinary, Term.Bitstring.ofBits, Term.Bitstring.pack_toBits,
+  simp [Term.Bitstring.matchBinary_eq_bitwise, Term.Bitstring.ofBits, Term.Bitstring.pack_toBits,
     Nat.not_le_of_gt short]
+
+/-- The head and suffix remain byte arrays even when their contents are symbolic. -/
+theorem binary_match_splits_packed_bytes (first : UInt8) (rest : List UInt8) :
+    Term.Bitstring.matchBinary
+        (.bitstring ⟨(first :: rest).toArray⟩ 0 (Term.Bitstring.valid_aligned _)) (.integer 1) 8 =
+      some (.bitstring ⟨#[first]⟩ 0 (Term.Bitstring.valid_aligned _),
+        .bitstring ⟨rest.toArray⟩ 0 (Term.Bitstring.valid_aligned _)) := by
+  have fits : 8 ≤ (rest.length + 1) * 8 := by omega
+  simp [Term.Bitstring.matchBinary, Term.Bitstring.bitSize, ByteArray.size, fits]
 
 -- Extraction preserves the remainder for every value, width, unit, and endian.
 theorem integer_consumes_exact_width (input : List Bool) (width unit : Nat)

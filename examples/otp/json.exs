@@ -1540,7 +1540,7 @@ defmodule JsonProofsTest do
           unfold «unexpected/8»
           have rest : matchBinary (.bitstring bytes 0 (valid_aligned _)) (.integer 0) 8 =
               some (ofBits [], .bitstring bytes 0 (valid_aligned _)) := by
-            simp [matchBinary, ofBits_toBits_aligned]
+            simp [matchBinary_eq_bitwise, ofBits_toBits_aligned]
           have whole : matchTail (.bitstring bytes 0 (valid_aligned _)) (.atom "all") 8 = true :=
               by
             simp only [matchTail, bitSize]

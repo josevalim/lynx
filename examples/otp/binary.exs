@@ -296,7 +296,7 @@ defmodule BinaryProofsTest do
             simp only [wire, List.flatMap_append]
           have matchPrefix (head tail : List Bool) (count : Nat) (length : head.length=count*64) :
               matchBinary (ofBits (head++tail)) (.integer count) 64=some (ofBits head, ofBits tail) := by
-            simp only [matchBinary, ofBits]
+            simp only [matchBinary_eq_bitwise, ofBits]
             rw [pack_toBits]
             simp [←length]
           have sourceSize (ns : List (Fin 16)) :
