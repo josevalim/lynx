@@ -127,6 +127,53 @@ end Lynx.Term.Bitstring
 
 namespace Lynx.Concurrent
 
+section Evaluation
+open Lean Meta
+
+/-- Compile a closed value of type `type` and evaluate it in compiled code, in
+a task of its own: Lean counts heartbeats by thread, so a long evaluation would
+otherwise exhaust those of the declaration that states the law, failing it
+later at an unrelated step.
+
+The value is compiled and evaluated in the environment `nativeEnvironments`
+holds for the law, when it has every constant the value uses. Compiling and
+evaluating read the module's compiled code, which waits for every declaration
+elaborating before it, so in the law's own environment each law would wait
+for the evaluations of the laws before it. -/
+private meta unsafe def evaluateApart (α : Type) (tactic subject : String) (law? : Option Name) (auxName : Name)
+    (type value : Expr) (levels : List Name := []) (safety := DefinitionSafety.safe) : MetaM α := do
+  let module := (← getEnv).mainModule
+  let environments ← nativeEnvironments.get
+  let base := law?.bind (fun law => environments[(module, law)]?) |>.filter fun base =>
+    value.getUsedConstants.all base.contains
+  withoutModifyingEnv do
+    if let some base := base then setEnv base
+    let name ← mkAuxDeclName auxName
+    try
+      -- Checking and compiling the declaration here rather than in the
+      -- background, as `native_decide` does, so that their errors are caught
+      -- below instead of failing `evalConst` or getting lost. And evaluating
+      -- the value once the task runs, not as a closed term the compiler
+      -- extracts and `evalConst` computes on this thread.
+      withOptions (fun options => (Elab.async.set options false).setBool `compiler.extract_closed false) do
+        addAndCompile (.defnDecl {
+          name, levelParams := levels, type := ← mkArrow (mkConst ``Nat) type
+          value := mkLambda `_ .default (mkConst ``Nat) value, hints := .abbrev, safety })
+    catch error => throwError "{tactic} failed to compile the {subject}: {error.toMessageData}"
+    let run ← try evalConst (Nat → α) name (checkMeta := false)
+      catch error => throwError "{tactic} could not run the {subject}: {error.toMessageData}"
+    -- An argument only the task knows keeps the call from running before it.
+    let task ← IO.asTask (prio := .dedicated) (do return run (← IO.getNumHeartbeats))
+    -- Waiting on the task without running it on this thread.
+    while !(← IO.hasFinished task) do
+      IO.sleep 10
+      Core.checkInterrupted
+    match task.get with
+    | .ok value => pure value
+    | .error error => throwError "{tactic} could not run the {subject}: {error}"
+
+end Evaluation
+
 section Counterexample
 open Lean Meta Elab Tactic
 
@@ -178,15 +225,9 @@ private meta def searchCounterexample : TacticM Unit := do
       throwError "lynx_counterexample runs closed programs, but this one depends on {names.toList}"
     if check.hasMVar then
       throwError "lynx_counterexample runs closed programs, but this one has metavariables"
-    let name ← mkAuxDeclName `_lynx_counterexample
     let report := mkApp3 (mkConst ``Lynx.Concurrent.reportWithReasons) accept depth config
-    let found ← withoutModifyingEnv do
-      addAndCompile (.defnDecl {
-        name, levelParams := [], type := ← mkAppM ``Option #[mkConst ``String], value := report
-        hints := .opaque, safety := .unsafe })
-      -- The program is ordinary code, imported for evaluation by the runner.
-      try unsafe evalConst (Option String) name (checkMeta := false)
-      catch error => throwError "lynx_counterexample could not run the program: {error.toMessageData}"
+    let found ← unsafe evaluateApart (Option String) "lynx_counterexample" "program" (← Term.getDeclName?)
+      `_lynx_counterexample (← mkAppM ``Option #[mkConst ``String]) report (safety := .unsafe)
     if let some message := found then
       let mut names ← naturals.mapM fun fvar => return s!"{(← fvar.getUserName).eraseMacroScopes} = 0"
       names := names ++ (← elapsed.mapM fun fvar =>
@@ -232,49 +273,13 @@ private meta def closeByKernel (goal : MVarId) (tactic : String := "lynx_kernel"
     goal.assign (mkAppN (mkConst name (levelParams.map mkLevelParam)) arguments)
 
 /-- Close a closed goal `lhs = true` as `native_decide` does, evaluating `lhs`
-in compiled code and asserting the result with an axiom, but evaluating it in a
-task of its own: Lean counts heartbeats by thread, so a long evaluation would
-otherwise exhaust those of the declaration that states the law, failing it
-later at an unrelated step.
-
-The check is compiled and evaluated in the environment `nativeEnvironments`
-holds for the law, when it has every constant `lhs` uses. Compiling and
-evaluating read the module's compiled code, which waits for every declaration
-elaborating before it, so in the law's own environment each law would wait
-for the checks of the laws before it. -/
+in compiled code (`evaluateApart`) and asserting the result with an axiom. -/
 private meta def closeByNative (goal : MVarId) (law? : Option Name) : MetaM Unit := goal.withContext do
   let type ← instantiateMVars (← goal.getType)
   let some (_, lhs, _) := type.eq? | throwError "lynx_native expects a goal `lhs = true`"
   let levels := (collectLevelParams {} type).params.toList
-  let module := (← getEnv).mainModule
-  let environments ← nativeEnvironments.get
-  let base := law?.bind (fun law => environments[(module, law)]?) |>.filter fun base =>
-    lhs.getUsedConstants.all base.contains
-  let isTrue ← withoutModifyingEnv do
-    if let some base := base then setEnv base
-    let name ← mkAuxDeclName `_native.lynx_native.decl
-    try
-      -- Checking and compiling the declaration here rather than in the
-      -- background, as `native_decide` does, so that their errors are caught
-      -- below instead of failing `evalConst` or getting lost. And evaluating
-      -- `lhs` once the task runs, not as a closed term the compiler extracts
-      -- and `evalConst` computes on this thread.
-      withOptions (fun options => (Elab.async.set options false).setBool `compiler.extract_closed false) do
-        addAndCompile (.defnDecl {
-          name, levelParams := levels, type := ← mkArrow (mkConst ``Nat) (mkConst ``Bool)
-          value := mkLambda `_ .default (mkConst ``Nat) lhs, hints := .abbrev, safety := .safe })
-    catch error => throwError "lynx_native failed to compile the check: {error.toMessageData}"
-    let check ← try unsafe evalConst (Nat → Bool) name (checkMeta := false)
-      catch error => throwError "lynx_native could not run the check: {error.toMessageData}"
-    -- An argument only the task knows keeps the call from running before it.
-    let task ← IO.asTask (prio := .dedicated) (do return check (← IO.getNumHeartbeats))
-    -- Waiting on the task without running it on this thread.
-    while !(← IO.hasFinished task) do
-      IO.sleep 10
-      Core.checkInterrupted
-    match task.get with
-    | .ok value => pure value
-    | .error error => throwError "lynx_native could not run the check: {error}"
+  let isTrue ← unsafe evaluateApart Bool "lynx_native" "check" law? `_native.lynx_native.decl
+    (mkConst ``Bool) lhs levels
   unless isTrue do
     throwError "lynx_native evaluated that the check{indentExpr lhs}\nis false"
   let axiomName ← mkAuxDeclName `_native.lynx_native.ax
@@ -369,14 +374,8 @@ syntax (name := witnessTactic) "lynx_witness" (ppSpace num)? : tactic
         throwError "lynx_witness runs closed programs, but this one depends on {names.toList}"
       if search.hasMVar then
         throwError "lynx_witness runs closed programs, but this one has metavariables"
-      let name ← mkAuxDeclName `_lynx_witness
-      let found ← withoutModifyingEnv do
-        addAndCompile (.defnDecl {
-          name, levelParams := [], type := ← mkAppM ``Option #[← mkAppM ``List #[mkConst ``Nat]]
-          value := search, hints := .opaque, safety := .safe })
-        -- The program is ordinary code, imported for evaluation by the runner.
-        try unsafe evalConst (Option (List Nat)) name (checkMeta := false)
-        catch error => throwError "lynx_witness could not run the program: {error.toMessageData}"
+      let found ← unsafe evaluateApart (Option (List Nat)) "lynx_witness" "program" (← Term.getDeclName?)
+        `_lynx_witness (← mkAppM ``Option #[← mkAppM ``List #[mkConst ``Nat]]) search
       let some found := found
         | throwError "lynx_witness found no run of at most {bound} steps that ends in an accepted outcome"
       unless ← isDefEq schedule (toExpr found) do
