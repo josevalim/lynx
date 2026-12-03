@@ -4,6 +4,7 @@ meta import Lean
 public import Lynx.Runner
 public import Lynx.Runner.Command
 public import Lynx.Runner.Native
+public import Lynx.Servers.Counterexample
 public import Lynx
 public import Lynx.Modules
 public import Lynx.Servers.Client
@@ -1071,6 +1072,9 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Servers.ended",
   "Lynx.Servers.expected",
   "Lynx.Servers.finalState",
+  "Lynx.Servers.findBrokenInvariant",
+  "Lynx.Servers.holdsExcept",
+  "Lynx.Servers.holdsResult",
   "Lynx.Servers.idle",
   "Lynx.Servers.invariably",
   "Lynx.Servers.pidList",

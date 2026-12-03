@@ -1870,6 +1870,8 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
         -- A law over any number of clients and moves states that every run,
         -- for every call depth, keeps each server's states within its
         -- invariant, a pure helper given the law's variables and the state.
+        -- `lynx_counterexample` reads these invariants as they are stated here
+        -- (`invariantCheck` in `Lynx/Runner/Elab.lean`): keep them in step.
         fields unbounded ["server", "invariants"]
         let state := fresh "state"
         let moves := fresh "moves"
