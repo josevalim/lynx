@@ -650,7 +650,10 @@ private theorem State.requestEffect_steady (state : State) (processId : PID) (qu
   · exact allocated.andThen (Effect.Steady.ite _ Effect.Steady.empty
       ((State.unparkEffect_steady _ _).andThen (by steady_modify)))
   · rename_i reference flush info
-    refine Effect.Steady.modify fun process none => ?_
+    refine Effect.Steady.andThen (Effect.Steady.modify fun process none => ?_)
+      (forgetEffect_cases (holds := fun effect => effect.Steady actor) Effect.Steady.empty
+        (fun _ => Effect.Steady.modify fun process none =>
+          ⟨(ProcessState.forget_keeps _ process).2.1.trans none, (ProcessState.forget_keeps _ process).2.2.2.1⟩) _ _)
     obtain ⟨-, -, -, children, -, exiting, -⟩ := ProcessState.demonitor_keeps reference flush info process
     exact ⟨exiting.trans none, children⟩
   · repeat' split

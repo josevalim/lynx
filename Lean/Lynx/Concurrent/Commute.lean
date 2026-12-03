@@ -510,9 +510,17 @@ receiver is live, as a live receiver keeps every signal. -/
         | some (parked, reference) => state.enqueueFrames processId parked (.monitor reference)
         | none => []
       some ((processId, fields, fields) :: unpark, false)
-  | .demonitor .. =>
+  | .demonitor reference .. =>
       let fields := Field.monitoring ||| Field.aliases ||| Field.parked
-      some ([(processId, fields, fields)], false)
+      -- The target forgets the monitor, or the queued signal starting it
+      -- (`State.forgetMonitor`).
+      let queue := Field.queueHead ||| Field.queueTail
+      match (state.process processId).monitorTarget reference with
+      | some target =>
+          if target == processId then some ([(processId, fields, fields)], false)
+          else some ([(processId, fields, fields),
+            (target, Field.monitors ||| queue ||| Field.exiting, Field.monitors ||| queue)], false)
+      | none => some ([(processId, fields, fields)], false)
   | .link target =>
       if target == processId then some ([], false) else
       let process := state.process processId
@@ -735,10 +743,9 @@ Other steps are compared by evaluating them. -/
           | .get _ | .set .. => false
           | .receive _ select _ => (selectMessage (select (state.view processId)) process.mailbox).isNone
           | .request query _ => match query with
-            -- Only a demonitor of an active monitor that does not tell whether its
-            -- `DOWN` was handled leaves the mailbox and queue as they are.
-            | .demonitor reference flush info => flush && !info &&
-                Kernel.any process.monitoring (·.1 == reference) && !Kernel.any process.queue (·.carries reference)
+            -- A demonitor changes its target's record, as the target forgets the
+            -- monitor (`State.forgetMonitor`), so it is compared by evaluating it.
+            | .demonitor .. => false
             | .monitor .. | .startTimer .. =>
                 !Kernel.any process.queue (·.carries (Kernel.append processId [process.refCounter + 1]))
             -- A message to an alias its receiver no longer holds is dropped once queued.

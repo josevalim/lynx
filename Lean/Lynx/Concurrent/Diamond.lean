@@ -441,6 +441,10 @@ private theorem State.Within.spawnWith {state : State} (sorted : state.Within el
     · exact ((sorted.set _ _).set _ _)
 
 
+private theorem State.Within.forgetMonitor {state : State} (sorted : state.Within elapsed) (watcher : PID)
+    (target : Option PID) (reference : List Nat) : (state.forgetMonitor watcher target reference).Within elapsed := by
+  unfold State.forgetMonitor; (repeat' split) <;> first | exact sorted | exact sorted.modify _ _
+
 /-- Close a goal that an operation keeps the records sorted with one of the
 shapes the operations of `State.request` and `State.handle` take. -/
 local syntax "sorted_exact" : tactic
@@ -461,6 +465,7 @@ macro_rules
       | exact State.Within.unpark ‹_› _
       | exact State.Within.staged (State.Within.unpark ‹_› _) _
       | exact State.Within.publish ‹_› _ _
+      | exact (State.Within.modify ‹_› _ _).forgetMonitor _ _ _
 )
 
 /-- The state an answer leaves, or `suspended` while the requester is suspended. -/

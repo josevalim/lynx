@@ -38,7 +38,10 @@ private def functions : Term.FunTable := [
   { module := "test", name := "raises", arity := 0, entry := .effectful fun _ _ _ =>
       .error (.error (.atom "boom")) },
   { module := "test", name := "returns", arity := 0, entry := .effectful fun _ _ _ => .ok .nil },
-  { module := "test", name := "waits", arity := 0, entry := .effectful fun _ _ _ => receiveAny }]
+  { module := "test", name := "waits", arity := 0, entry := .effectful fun _ _ _ => receiveAny },
+  { module := "test", name := "waitsTwice", arity := 0, entry := .effectful fun _ _ _ => do
+      let _ ← receiveAny
+      receiveAny }]
 
 private def dispatcher : Dispatcher := Dispatcher.ofTable functions 1
 
@@ -56,6 +59,7 @@ private def suicidal : Dispatcher := Dispatcher.ofTable [
 private def returns : Term := .function false "test" "returns" 0 #[]
 private def raises : Term := .function false "test" "raises" 0 #[]
 private def waits : Term := .function false "test" "waits" 0 #[]
+private def waitsTwice : Term := .function false "test" "waitsTwice" 0 #[]
 
 /-- Accept exactly one outcome, for proofs over every schedule. -/
 private def only (expected : Outcome Term) (actual : Outcome Term) : Bool :=
@@ -117,6 +121,31 @@ theorem demonitor_active_does_not_flush :
         let message ← poll
         let _ ← «send/2» dispatcher child (.atom "stop")
         pure message)) = true := by decide +kernel
+
+/-- A demonitor makes its target forget the monitor, whether the target handled
+the monitor signal before the demonitor or not, as the demonitor signal that
+follows it does in OTP. The watcher stays alive, so it is not its exit that
+ends the monitor. -/
+theorem demonitor_forgets_at_target :
+    Concurrent.check (fun (last : Concurrent.Config Term) => match last with
+        | .running state _ _ _ => (state.process [1]).monitors.isEmpty
+        | _ => false) 64 (.start {} (do
+      let child ← «spawn/1» dispatcher waitsTwice
+      let reference ← «monitor/2» dispatcher (.atom "process") child
+      let _ ← «send/2» dispatcher child (.atom "go")
+      let _ ← «demonitor/2» dispatcher reference (.cons (.atom "flush") .nil)
+      receiveAny)) = true := by decide +kernel
+
+/-- Without the demonitor, the child keeps the monitor of a watcher still alive
+once it handled its signal. -/
+theorem monitor_kept_at_target :
+    Concurrent.check (fun (last : Concurrent.Config Term) => match last with
+        | .running state _ _ _ => !(state.process [1]).monitors.isEmpty
+        | _ => false) 64 (.start {} (do
+      let child ← «spawn/1» dispatcher waitsTwice
+      let reference ← «monitor/2» dispatcher (.atom "process") child
+      let _ ← «send/2» dispatcher child (.atom "go")
+      receiveAny)) = true := by decide +kernel
 
 /-- A linked process that raises takes its linked parent down with its reason. -/
 theorem linked_crash_kills_parent :
