@@ -45,6 +45,15 @@ public def «iolist_to_binary/1» (value : Term) : Except Exception Term :=
 @[expose] public def «atom_to_binary/1» (atom : Term) : Except Exception Term :=
   «atom_to_binary/2» atom (.atom "utf8")
 
+/-- Convert a proper list to a tuple, preserving its element order.
+OTP accepts at most `2^24 - 1` elements and otherwise raises badarg. -/
+@[expose] public def «list_to_tuple/1» (value : Term) : Except Exception Term :=
+  match value.properList? with
+  | some elements =>
+    let tuple := elements.toArray
+    if tuple.size < 2 ^ 24 then .ok (.tuple tuple) else .error (.error (.atom "badarg"))
+  | none => .error (.error (.atom "badarg"))
+
 /-- The elements of a tuple, in order. -/
 @[expose] public def «tuple_to_list/1» : Term → Except Exception Term
   | .tuple elements => .ok (Term.list elements.toList)
