@@ -604,10 +604,10 @@ local macro_rules
     | split))
 
 /-- Calling a local process, as `gen:do_call/4` does, publishes only what `ok`
-allows, when `ok` allows any process to receive the call, which names the
-caller by its pid. -/
+allows, when `ok` allows the process to receive the call, which names the
+caller by its pid and a tag `doCall` makes (`CallTag`). -/
 theorem doCall_publishes (dispatcher : Dispatcher) (server : PID) (label request timeout : Term)
-    (allowed : ∀ target tag, ok.receives target (.tuple #[label, .tuple #[.pid self, tag], request])) :
+    (allowed : ∀ tag, CallTag tag → ok.receives server (.tuple #[label, .tuple #[.pid self, tag], request])) :
     Result.Publishes ok self none (doCall dispatcher server label request timeout) := by
   unfold doCall
   refine .get fun env pid _ => ?_
@@ -616,26 +616,25 @@ theorem doCall_publishes (dispatcher : Dispatcher) (server : PID) (label request
   · split
     · refine Result.Publishes.bind' ?_ fun monitor => ?_
       · unfold «monitor/2»; quiet
-      · refine Result.Publishes.bind' (send_publishes _ _ _ fun target => by rw [pid]; exact allowed _ _)
-          fun _ => ?_
+      · refine Result.Publishes.bind' (.send (by rw [pid]; exact allowed _ trivial) .ok) fun _ => ?_
         refine .receive fun _ _ => ?_
         unfold «demonitor/2»
         quiet
     · refine Result.Publishes.bind' ?_ fun monitor => ?_
       · unfold «monitor/3»; quiet
-      · refine Result.Publishes.bind' (send_publishes _ _ _ fun target => by rw [pid]; exact allowed _ _)
-          fun _ => ?_
+      · refine Result.Publishes.bind' (.send (by rw [pid]; exact allowed _ trivial) .ok) fun _ => ?_
         unfold Result.receiveWith
         refine Result.Publishes.bind' ?_ fun _ => .receive fun _ _ => ?_
         · unfold ReceiveTimeout.ofTerm; quiet
         · unfold «demonitor/2»; quiet
 
 /-- A call to a server, as `gen_server:call/2,3` make it, publishes only what
-`ok` allows, when `ok` allows any process to receive the call, which names the
-caller by its pid. -/
+`ok` allows, when `ok` allows the process the server names (`doForProc`) to
+receive the call, which names the caller by its pid and a tag `doCall` makes
+(`CallTag`). -/
 theorem call_publishes (dispatcher : Dispatcher) (server request timeout : Term) (arguments : List Term)
-    (allowed : ∀ target tag,
-      ok.receives target (.tuple #[.atom "$gen_call", .tuple #[.pid self, tag], request])) :
+    (allowed : ∀ pid tag, doForProc server = .ok pid → CallTag tag →
+      ok.receives pid (.tuple #[.atom "$gen_call", .tuple #[.pid self, tag], request])) :
     Result.Publishes ok self none
       (callCaught (genCall dispatcher server (.atom "$gen_call") request timeout) arguments) := by
   unfold callCaught
@@ -647,7 +646,8 @@ theorem call_publishes (dispatcher : Dispatcher) (server request timeout : Term)
     dsimp only
     refine publishes_ite .error ?_
     split
-    · exact doCall_publishes _ _ _ _ _ allowed
+    · rename_i pid found
+      exact doCall_publishes _ _ _ _ _ fun tag called => allowed pid tag found called
     · exact .error
   · refine Result.Yields.of_publishes ?_
     quiet
@@ -657,11 +657,11 @@ theorem call_publishes (dispatcher : Dispatcher) (server request timeout : Term)
     · quiet
 
 /-- A call to a server, as Elixir's `GenServer.call/2,3` make it, publishes
-only what `ok` allows, when `ok` allows any process to receive the call, which
-names the caller by its pid. -/
+only what `ok` allows, when `ok` allows the server's pid to receive the call,
+which names the caller by its pid and a tag `doCall` makes (`CallTag`). -/
 theorem elixirCall_publishes (dispatcher : Dispatcher) (server request timeout : Term)
-    (allowed : ∀ target tag,
-      ok.receives target (.tuple #[.atom "$gen_call", .tuple #[.pid self, tag], request])) :
+    (allowed : ∀ pid tag, server = .pid pid → CallTag tag →
+      ok.receives pid (.tuple #[.atom "$gen_call", .tuple #[.pid self, tag], request])) :
     Result.Publishes ok self none (Elixir.GenServer.«call/3» dispatcher server request timeout) := by
   unfold Elixir.GenServer.«call/3»
   dsimp only
@@ -669,7 +669,8 @@ theorem elixirCall_publishes (dispatcher : Dispatcher) (server request timeout :
   split
   · refine (Result.Yields.tryWith (returns := fun _ => True) (throwing := fun _ => True)
       (returns' := fun _ => True) (throwing' := fun _ => True)
-      (Result.Yields.of_publishes (doCall_publishes _ _ _ _ _ allowed)) (fun _ _ => ?_) fun _ _ => ?_).publishes
+      (Result.Yields.of_publishes (doCall_publishes _ _ _ _ _ fun tag called => allowed _ tag rfl called))
+      (fun _ _ => ?_) fun _ _ => ?_).publishes
     · refine Result.Yields.of_publishes ?_
       quiet
     · refine Result.Yields.of_publishes ?_
@@ -863,10 +864,12 @@ what any process may receive:
   receive them, whoever `To` is, as a reply only names its receiver.
 Other processes may record and receive anything.
 
-A reply tagged `'$gen_cast'` is a cast to its receiver. So when a predicate
-lets its server be asked by callers with any tag, as the clients' calls need
-(`GenServer.call_publishes`), every process may receive any `{Tag, Reply}`,
-and no server's invariant may depend on what it is cast. -/
+A reply tagged `'$gen_cast'` is a cast to its receiver. So a predicate that
+lets its server be asked by callers with any tag lets every process receive
+any `{Tag, Reply}`, and no server's invariant may then depend on what it is
+cast. When every server's predicate only allows callers with the tags calls
+make (`GenServer.CallTag`), as clients' calls meet (`GenServer.call_publishes`),
+in calls and requests to terminate, no reply looks like a cast. -/
 @[expose] def serversAllowed (invariants receives : List (Term → Prop)) : Allowed :=
   let message := fun (pid : PID) (message : Term) =>
     ((∃ source reason, message = .tuple #[.atom "EXIT", .pid source, reason]) ∨

@@ -343,10 +343,10 @@ defmodule Lynx.Case do
       predicate, `Lynx.Servers.serversAllowed_replies` proves the replies
       `Lynx.Servers.GenServer.Keeps` needs, and
       `Lynx.Servers.serversAllowed_receives` proves a message allowed.
-      `Keeps` needs no proof for callbacks the server does not define. As
-      clients' calls are allowed whatever their tag, a law whose clients
-      call a server allows any reply, `{:"$gen_cast", _}` included, so its
-      invariants cannot depend on what servers are cast.
+      `Keeps` needs no proof for callbacks the server does not define. A
+      reply tagged `:"$gen_cast"` is a cast, so a predicate that lets callers
+      use any tag allows any cast, unless every server's predicate only
+      allows the tags calls make (`Lynx.Servers.GenServer.CallTag`).
       examples/model_checker/lock.exs proves such a law.
       `Lynx.Servers.invariably_of_allowed` proves it from any
       `Lynx.Concurrent.Allowed`, what every process may record and receive.

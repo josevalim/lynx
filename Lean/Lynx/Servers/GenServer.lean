@@ -492,8 +492,11 @@ inductive Answer where
 
 /-- Call a local process, as `gen:do_call/4` does, returning `{ok, Reply}`. A
 call without a timeout tags its request with the monitor's reference. A call
-with one tags it with an alias of the monitor, so a reply after the timeout is
-dropped, and takes a reply that arrived as the monitor ended. -/
+with one tags it with an alias of the monitor, `[alias | Reference]`, so a
+reply after the timeout is dropped, and takes a reply that arrived as the
+monitor ended. The tag is built from the reference `monitor/2` or `monitor/3`
+returns, so
+proofs see its shape (`CallTag`). -/
 @[expose] def doCall (dispatcher : Dispatcher) (server : PID) (label request timeout : Term) :
     Result :=
   .get fun env =>
@@ -506,9 +509,10 @@ dropped, and takes a reply that arrived as the monitor ended. -/
     let reference := match monitor with
       | .reference reference => reference
       | _ => []
+    let tag := Term.reference reference
     let _ ← «send/2» dispatcher (.pid server)
-      (.tuple #[label, .tuple #[caller, monitor], request])
-    .receive .infinity (fun _ => callAnswer monitor reference) fun
+      (.tuple #[label, .tuple #[caller, tag], request])
+    .receive .infinity (fun _ => callAnswer tag reference) fun
       | some (.reply reply) => do
         let _ ← «demonitor/2» dispatcher monitor flush
         pure (.tuple #[.atom "ok", reply])
@@ -520,7 +524,7 @@ dropped, and takes a reply that arrived as the monitor ended. -/
     let reference := match monitor with
       | .reference reference => reference
       | _ => []
-    let tag := Term.cons (.atom "alias") monitor
+    let tag := Term.cons (.atom "alias") (.reference reference)
     -- `erlang:send/3` with `[noconnect]` sends as `!` does to a local process.
     let _ ← «send/2» dispatcher (.pid server) (.tuple #[label, .tuple #[caller, tag], request])
     Result.receiveWith timeout (fun _ => callAnswer tag reference) fun
@@ -537,6 +541,13 @@ dropped, and takes a reply that arrived as the monitor ended. -/
             | _ => none) fun
           | some reply => pure (.tuple #[.atom "ok", reply])
           | none => .error (.exit (.atom "timeout"))
+
+/-- A tag `doCall` names its caller with: a monitor's reference, or an alias of
+it, `[alias | Reference]`. -/
+@[expose] def CallTag : Term → Prop
+  | .reference _ => True
+  | .cons (.atom "alias") (.reference _) => True
+  | _ => False
 
 /-- The process a call reaches, as `gen:do_for_proc/2` finds it, or how the
 call ends. Registered names and distribution are not modeled, so names do not

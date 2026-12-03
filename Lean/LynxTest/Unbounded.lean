@@ -291,8 +291,8 @@ theorem lock_invariably (dispatcher : Dispatcher) (moves instances : Nat) :
       dsimp only
       split
       · refine Result.Publishes.bind' ?_ fun _ => Result.Publishes.bind' ?_ fun _ => .ok
-        · exact GenServer.call_publishes _ _ _ _ _ fun _ _ => call_called
-        · exact GenServer.call_publishes _ _ _ _ _ fun _ _ => call_called
+        · exact GenServer.call_publishes _ _ _ _ _ fun _ _ _ _ => call_called
+        · exact GenServer.call_publishes _ _ _ _ _ fun _ _ _ _ => call_called
       · exact .ok
 
 /-- In every run, the lock only records `Locked` states. -/
@@ -436,6 +436,98 @@ theorem adder_invariably (dispatcher : Dispatcher) (moves instances : Nat) :
       split
       · exact Result.Publishes.bind' (GenServer.cast_publishes _ _ _ fun _ _ =>
           serversAllowed_single ⟨1, by omega, rfl⟩) fun _ => .ok
+      · exact .ok
+
+/-! ### Calls and casts, by what the law allows its server to receive -/
+
+/-- A tally, which replies to calls with its count and adds every integer it
+is cast to it. -/
+private def tally : GenServer.Callbacks :=
+  { «init/1» := some fun count => pure (ok count)
+    «handle_call/3» := some fun _ _ count => pure (.tuple #[.atom "reply", count, count])
+    «handle_cast/2» := some fun request count => pure (match request, count with
+      | .integer added, .integer n => .tuple #[.atom "noreply", .integer (n + added)]
+      | _, _ => .tuple #[.atom "noreply", count]) }
+
+/-- What the tally receives: casts of nonnegative integers, and calls from
+callers that `gen_server` names, whose tags are references, so that no reply
+to them looks like a cast. -/
+private def Tallied (message : Term) : Prop :=
+  (∃ added : Int, 0 ≤ added ∧ message = .tuple #[.atom "$gen_cast", .integer added]) ∨
+  ∃ pid tag request, GenServer.CallTag tag ∧
+    message = .tuple #[.atom "$gen_call", .tuple #[.pid pid, tag], request]
+
+/-- A cast the tally is allowed to receive adds a nonnegative integer, though
+it is called: replies are tagged by references, never `'$gen_cast'`. -/
+private theorem tallied_cast {request : Term}
+    (received : (serversAllowed [Counted] [Tallied]).receives [0 + 1] (.tuple #[.atom "$gen_cast", request])) :
+    ∃ added : Int, 0 ≤ added ∧ request = .integer added := by
+  rcases received with (⟨_, _, same⟩ | ⟨_, _, _, same⟩) | ⟨index, receive, _, tag, _, found, same, calls⟩ | each
+  · simp at same
+  · simp at same
+  · match index, found with
+    | 0, found =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at found
+      subst found
+      simp only [Term.tuple.injEq, Array.mk.injEq, List.cons.injEq, and_true] at same
+      obtain ⟨rfl, -⟩ := same
+      rcases calls with ⟨_, (⟨_, _, same⟩ | ⟨_, _, _, called, same⟩)⟩ | ⟨_, (⟨_, _, same⟩ | ⟨_, _, _, called, same⟩)⟩
+      · simp at same
+      · simp only [Term.tuple.injEq, Array.mk.injEq, List.cons.injEq, and_true, true_and] at same
+        obtain ⟨⟨-, rfl⟩, -⟩ := same
+        exact absurd called id
+      · simp at same
+      · simp at same
+  · rcases each 0 Tallied rfl rfl with ⟨added, nonnegative, same⟩ | ⟨_, _, _, _, same⟩
+    · simp only [Term.tuple.injEq, Array.mk.injEq, List.cons.injEq, and_true, true_and] at same
+      exact ⟨added, nonnegative, same⟩
+    · simp at same
+
+private theorem tally_keeps : GenServer.Keeps (serversAllowed [Counted] [Tallied]) [0 + 1] tally Counted where
+  allowed _ holds := serversOk_self (index := 0) rfl holds
+  replies := serversAllowed_replies (index := 0) rfl
+  call handleCall found request caller state holds received := by
+    simp only [tally, Option.some.injEq] at found
+    subst found
+    exact .ok ⟨trivial, holds⟩
+  cast handleCast found request state holds received := by
+    simp only [tally, Option.some.injEq] at found
+    subst found
+    obtain ⟨count, counted, rfl⟩ := holds
+    obtain ⟨added, nonnegative, rfl⟩ := tallied_cast received
+    exact .ok ⟨count + added, by omega, rfl⟩
+
+private def tallyServer : Server := ⟨.atom "tally", .atom "tally", tally, .integer 0⟩
+
+/-- Tallies, which ask the tally for its count, then cast it `1`, on each move. -/
+private def tallier : Client.Callbacks :=
+  { «init/2» := some fun servers _ => pure servers
+    «step/1» := some fun servers => do
+      match servers with
+      | .map [(_, server)] =>
+        let _ ← Erlang.gen_server.«call/3» deep server (.atom "get") (.atom "infinity")
+        let _ ← Erlang.gen_server.«cast/2» deep server (.integer 1)
+        pure (ok servers)
+      | _ => pure (ok servers) }
+
+/-- However many clients run, and however many times each calls and casts the
+tally, it only records nonnegative counts: its invariant depends on what it
+is cast, though it is also called. -/
+theorem tally_invariably (dispatcher : Dispatcher) (moves instances : Nat) :
+    invariably [Counted]
+      (root dispatcher [tallyServer] [⟨.atom "talliers", tallier, .nil⟩] moves instances true) :=
+  invariably_of_receives_single dispatcher _ _ moves instances none Counted Counted Tallied (fun _ holds => holds)
+    tally_keeps (.ok ⟨0, by omega, rfl⟩) fun role inside self => by
+      simp only [List.mem_singleton] at inside
+      subst inside
+      refine ⟨fun _ found _ => by cases found; exact .ok, fun _ found servers => ?_⟩
+      cases found
+      dsimp only
+      split
+      · refine Result.Publishes.bind' ?_ fun _ => Result.Publishes.bind' ?_ fun _ => .ok
+        · exact GenServer.call_publishes _ _ _ _ _ fun _ tag _ called =>
+            serversAllowed_single (.inr ⟨self, tag, _, called, rfl⟩)
+        · exact GenServer.cast_publishes _ _ _ fun _ _ => serversAllowed_single (.inl ⟨1, by omega, rfl⟩)
       · exact .ok
 
 end LynxTest.Unbounded
