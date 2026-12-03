@@ -26,6 +26,11 @@ public def «iolist_to_binary/1» (value : Term) : Except Exception Term :=
   | some bytes => .ok (.bitstring bytes 0 (Term.Bitstring.valid_aligned bytes))
   | none => .error (.error (.atom "badarg"))
 
+/-- The Unicode code points in an atom's name. -/
+@[expose] public def «atom_to_list/1» : Term → Except Exception Term
+  | .atom name => .ok (Term.list (name.toList.map fun c => .integer c.toNat))
+  | _ => .error (.error (.atom "badarg"))
+
 /-- Decimal formatting of an arbitrary Erlang integer. -/
 @[expose] public def «integer_to_binary/1» : Term → Except Exception Term
   | .integer value => .ok (.bitstring (toString value).toUTF8 0 (Term.Bitstring.valid_aligned _))

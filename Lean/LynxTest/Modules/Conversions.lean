@@ -110,6 +110,13 @@ private meta def shortCases : List (String × String) := [
 #guard shortCases.all fun (input, expected) =>
   rendered (Erlang.erlang.«binary_to_float/1» (binary input)) == expected
 
+theorem atom_to_list_codepoints :
+    Erlang.erlang.«atom_to_list/1» (.atom "aλ🙂") =
+      .ok (Lynx.Term.list [.integer 97, .integer 955, .integer 128578]) ∧
+    Erlang.erlang.«atom_to_list/1» (.atom "") = .ok .nil ∧
+    Erlang.erlang.«atom_to_list/1» (.integer 1) = .error (.error (.atom "badarg")) := by
+  refine ⟨rfl, rfl, rfl⟩
+
 #guard rendered (Erlang.erlang.«atom_to_binary/2» (.atom "héllo") (.atom "utf8")) == "héllo"
 #guard rendered (Erlang.erlang.«atom_to_binary/2» (.atom "café") (.atom "latin1")) == "caf\xe9"
 #guard rendered (Erlang.erlang.«atom_to_binary/2» (.atom "π") (.atom "latin1")) == "badarg"
