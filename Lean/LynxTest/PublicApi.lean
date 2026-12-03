@@ -266,6 +266,7 @@ private def expectedDeclarations : Array String := #[
   "Erlang.erlang.«apply/3»",
   "Erlang.erlang.«atom_to_binary/1»",
   "Erlang.erlang.«atom_to_binary/2»",
+  "Erlang.erlang.«atom_to_list/1»",
   "Erlang.erlang.«band/2»",
   "Erlang.erlang.«binary_part/2»",
   "Erlang.erlang.«binary_part/3»",
