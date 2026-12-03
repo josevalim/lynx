@@ -83,4 +83,13 @@ theorem getMapKeys_single (key : Term) (entries : List (Term × Term)) :
   cases found : entries.find? (fun entry => decide (compareExact (fuel key entry.1) key entry.1 = .eq)) <;>
     simp [found]
 
+/-- Matching a single key after binding a key, as `maps:put/3` and
+`maps:update/3` do, finds the new value for that key and the old binding for
+any other. -/
+theorem getMapKeys_mapPut (query key value : Term) (entries : List (Term × Term)) :
+    getMapKeys [query] (.map (mapPut key value entries)) =
+      if compareExact (fuel query key) query key = .eq then [value] else getMapKeys [query] (.map entries) := by
+  rw [getMapKeys_single, getMapKeys_single, mapLookup_mapPut]
+  split <;> rfl
+
 end Lynx.Term

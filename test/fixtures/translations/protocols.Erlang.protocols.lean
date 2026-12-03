@@ -46,8 +46,8 @@ def «size_struct_ensures/0» : Except Lynx.Exception Lynx.Term := do
   let _0 ←
     «size/1»
         (Lynx.Term.map
-          [(Lynx.Term.atom "__struct__", Lynx.Term.atom "Elixir.Lynx.Support.Point"),
-            (Lynx.Term.atom "y", Lynx.Term.integer 2), (Lynx.Term.atom "x", Lynx.Term.integer 1)])
+          [(Lynx.Term.atom "x", Lynx.Term.integer 1), (Lynx.Term.atom "y", Lynx.Term.integer 2),
+            (Lynx.Term.atom "__struct__", Lynx.Term.atom "Elixir.Lynx.Support.Point")])
   Erlang.erlang.«=:=/2» _0 (Lynx.Term.integer 2)
 
 def «size_undefined_ensures/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=

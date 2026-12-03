@@ -18,11 +18,11 @@ theorem get_after_put (m k v : Term)
     (Erlang.maps.«put/3» k v m >>= Erlang.maps.«get/2» k) = .ok v := by
   exact Erlang.maps.get_after_put m k v hm
 
-theorem merge_associative (a b c : Term)
+theorem merge_associative (a b c key : Term)
     (ha : ∃ entries, a = .map entries) (hb : ∃ entries, b = .map entries) (hc : ∃ entries, c = .map entries) :
-    (Erlang.maps.«merge/2» a b >>= fun ab => Erlang.maps.«merge/2» ab c) =
-    (Erlang.maps.«merge/2» b c >>= Erlang.maps.«merge/2» a) := by
-  exact Erlang.maps.merge_associative a b c ha hb hc
+    ((Erlang.maps.«merge/2» a b >>= fun ab => Erlang.maps.«merge/2» ab c) >>= Erlang.maps.«get/2» key) =
+    ((Erlang.maps.«merge/2» b c >>= Erlang.maps.«merge/2» a) >>= Erlang.maps.«get/2» key) := by
+  exact Erlang.maps.merge_associative a b c key ha hb hc
 
 private def a : Term := .atom "a"
 private def b : Term := .atom "b"
@@ -46,14 +46,19 @@ theorem numeric_key_types_are_distinct :
       .error (.error (.tuple #[.atom "badkey", .float floatOne])) := by
   exact ⟨rfl, rfl⟩
 
+/-- A key's new binding replaces its old one in place, and new keys follow. -/
 theorem put_overwrites :
-    (Erlang.maps.«put/3» a one (Term.map []) >>= Erlang.maps.«put/3» a two) = .ok (.map [(a, two), (a, one)]) := by
+    (Erlang.maps.«put/3» a one (Term.map []) >>= Erlang.maps.«put/3» a two) = .ok (.map [(a, two)]) ∧
+    (Erlang.maps.«put/3» a one (.map [(a, two), (b, two)]) >>= Erlang.maps.«put/3» a two) =
+      .ok (.map [(a, two), (b, two)]) ∧
+    Erlang.maps.«put/3» a one (.map [(b, two)]) = .ok (.map [(b, two), (a, one)]) := by
   repeat' first | apply And.intro | rfl
 
 theorem merge_bindings :
-    Erlang.maps.«merge/2» (.map [(a, one)]) (.map [(b, two)]) = .ok (.map [(b, two), (a, one)]) ∧
-    Erlang.maps.«merge/2» (.map [(a, one)]) (.map [(a, two)]) = .ok (.map [(a, two), (a, one)]) ∧
-    Erlang.maps.«merge/2» (.map [(a, two)]) (.map [(a, one)]) = .ok (.map [(a, one), (a, two)]) := by
+    Erlang.maps.«merge/2» (.map [(a, one)]) (.map [(b, two)]) = .ok (.map [(a, one), (b, two)]) ∧
+    Erlang.maps.«merge/2» (.map [(a, one)]) (.map [(a, two)]) = .ok (.map [(a, two)]) ∧
+    Erlang.maps.«merge/2» (.map [(a, two)]) (.map [(a, one)]) = .ok (.map [(a, one)]) ∧
+    Erlang.maps.«merge/2» (.map [(b, two)]) (.map [(a, one), (a, two)]) = .ok (.map [(b, two), (a, one)]) := by
   repeat' first | apply And.intro | rfl
 
 /-- Only nonmaps raise badmap, preserving the offending argument. -/
@@ -67,7 +72,7 @@ theorem bad_maps : ∀ bad ∈ [one, .nil, .tuple #[]],
   rcases h with rfl | rfl | rfl <;> simp [Erlang.maps.«get/2», Erlang.maps.«put/3», Erlang.maps.«merge/2», one]
 
 theorem update_existing :
-    Erlang.maps.«update/3» a two (.map [(a, one)]) = .ok (.map [(a, two), (a, one)]) := rfl
+    Erlang.maps.«update/3» a two (.map [(a, one)]) = .ok (.map [(a, two)]) := rfl
 
 theorem update_missing (key value : Term) :
     Erlang.maps.«update/3» key value (.map []) =
@@ -79,7 +84,7 @@ theorem update_numeric_keys :
 
 theorem mixed_same_key :
     (Erlang.maps.«put/3» a one (.map []) >>= Erlang.maps.«update/3» a two) =
-      .ok (.map [(a, two), (a, one)]) ∧
+      .ok (.map [(a, two)]) ∧
     (Erlang.maps.«update/3» a one (.map []) >>= Erlang.maps.«put/3» a two) =
       .error (.error (.tuple #[.atom "badkey", a])) := ⟨rfl, rfl⟩
 
@@ -166,7 +171,7 @@ theorem singleton_iteration (key value : Term) :
 /-- Pair lists simplify, so maps built from literal pairs reduce. -/
 theorem from_literal_pairs (key value : Term) :
     Erlang.maps.«from_list/1» (Term.list [.tuple #[key, value]]) = .ok (.map [(key, value)]) := by
-  simp [Erlang.maps.«from_list/1», Term.pairList?]
+  simp [Erlang.maps.«from_list/1», Term.pairList?, Term.mapPutAll, Term.mapPut]
 
 /-- Maps with bindings differ from the empty map and from atoms. -/
 theorem nonempty_map_equality (key value : Term) :
@@ -191,7 +196,7 @@ theorem combine_inputs :
     mergeWith combiner one (Term.map []) = .error (.error (.tuple #[.atom "badmap", one])) ∧
     intersectWith combiner (Term.map []) one = .error (.error (.tuple #[.atom "badmap", one])) := by
   refine ⟨?_, ?_, rfl, rfl, rfl⟩ <;> simp [mergeWith, intersectWith, Erlang.maps.«merge_with/3»,
-    Erlang.maps.«intersect_with/3», combiner, List.reduceOption, Term.mapLookup]
+    Erlang.maps.«intersect_with/3», combiner, List.reduceOption, Term.mapLookup, Term.mapPutAll]
 
 end LynxTest.Modules.Maps
 

@@ -321,8 +321,7 @@ registered names, so it is `[]` for live processes. Other items do not return. -
   let env ← get
   let previous := (env.pdict.findSome? fun (stored, value) =>
     if Term.equalExact (Term.fuel key stored) key stored then some value else none).getD (.atom "undefined")
-  set { env with pdict := (key, value) :: env.pdict.filter fun entry =>
-    !Term.equalExact (Term.fuel key entry.1) key entry.1 }
+  set { env with pdict := Term.mapPut key value env.pdict }
   .ok previous
 
 /-- Return all process-dictionary bindings and clear the dictionary. -/

@@ -41,12 +41,13 @@ def «maps/0» : Except Lynx.Exception Lynx.Term :=
     (Lynx.Term.list
       [Lynx.Term.map [],
         Lynx.Term.map
-          [(Lynx.Term.atom "a", Lynx.Term.integer 1),
-            (Lynx.Term.integer 1, Lynx.Term.map [(Lynx.Term.atom "b", Lynx.Term.integer 2)])]])
+          [(Lynx.Term.integer 1, Lynx.Term.map [(Lynx.Term.atom "b", Lynx.Term.integer 2)]),
+            (Lynx.Term.atom "a", Lynx.Term.integer 1)]])
 
 def «computed_maps/2» (_0 : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.Exception Lynx.Term := do
-  let _2 ← pure (Lynx.Term.map [(_0, _1), (_0, Lynx.Term.integer 1)])
-  pure (Lynx.Term.map [(_0, _2), (Lynx.Term.atom "a", Lynx.Term.integer 1)])
+  let _2 ← pure (Lynx.Term.map (Lynx.Term.mapPutAll [] [(_0, Lynx.Term.integer 1), (_0, _1)]))
+  pure
+      (Lynx.Term.map (Lynx.Term.mapPutAll [] [(Lynx.Term.atom "a", Lynx.Term.integer 1), (_0, _2)]))
 
 def «floats/0» : Except Lynx.Exception Lynx.Term :=
   pure
@@ -60,9 +61,9 @@ def «floats/0» : Except Lynx.Exception Lynx.Term :=
           #[Lynx.Term.atom "nested",
             Lynx.Term.list [Lynx.Term.float ⟨Bool.false, 1023, 2251799813685248⟩]],
         Lynx.Term.map
-          [(Lynx.Term.float ⟨Bool.false, 1023, 0⟩,
-              Lynx.Term.float ⟨Bool.false, 1019, 2702159776422298⟩),
-            (Lynx.Term.integer 1, Lynx.Term.atom "integer")]])
+          [(Lynx.Term.integer 1, Lynx.Term.atom "integer"),
+            (Lynx.Term.float ⟨Bool.false, 1023, 0⟩,
+              Lynx.Term.float ⟨Bool.false, 1019, 2702159776422298⟩)]])
 
 def «bitstrings/0» : Except Lynx.Exception Lynx.Term :=
   pure
@@ -104,19 +105,18 @@ def «pooled_list/0» : Except Lynx.Exception Lynx.Term :=
 
 def lynx_literal_pzlvkmdt : Lynx.Term :=
   Lynx.Term.map
-    [(Lynx.Term.atom "nested",
+    [(Lynx.Term.integer 1, Lynx.Term.integer 1), (Lynx.Term.integer 2, Lynx.Term.integer 2),
+      (Lynx.Term.integer 3, Lynx.Term.integer 3), (Lynx.Term.integer 4, Lynx.Term.integer 4),
+      (Lynx.Term.integer 5, Lynx.Term.integer 5), (Lynx.Term.integer 6, Lynx.Term.integer 6),
+      (Lynx.Term.integer 7, Lynx.Term.integer 7), (Lynx.Term.integer 8, Lynx.Term.integer 8),
+      (Lynx.Term.atom "nested",
         Lynx.Term.map
-          [(Lynx.Term.integer 15, Lynx.Term.integer 15),
-            (Lynx.Term.integer 14, Lynx.Term.integer 14),
-            (Lynx.Term.integer 13, Lynx.Term.integer 13),
-            (Lynx.Term.integer 12, Lynx.Term.integer 12),
+          [(Lynx.Term.integer 9, Lynx.Term.integer 9), (Lynx.Term.integer 10, Lynx.Term.integer 10),
             (Lynx.Term.integer 11, Lynx.Term.integer 11),
-            (Lynx.Term.integer 10, Lynx.Term.integer 10),
-            (Lynx.Term.integer 9, Lynx.Term.integer 9)]),
-      (Lynx.Term.integer 8, Lynx.Term.integer 8), (Lynx.Term.integer 7, Lynx.Term.integer 7),
-      (Lynx.Term.integer 6, Lynx.Term.integer 6), (Lynx.Term.integer 5, Lynx.Term.integer 5),
-      (Lynx.Term.integer 4, Lynx.Term.integer 4), (Lynx.Term.integer 3, Lynx.Term.integer 3),
-      (Lynx.Term.integer 2, Lynx.Term.integer 2), (Lynx.Term.integer 1, Lynx.Term.integer 1)]
+            (Lynx.Term.integer 12, Lynx.Term.integer 12),
+            (Lynx.Term.integer 13, Lynx.Term.integer 13),
+            (Lynx.Term.integer 14, Lynx.Term.integer 14),
+            (Lynx.Term.integer 15, Lynx.Term.integer 15)])]
 
 def «pooled_map/0» : Except Lynx.Exception Lynx.Term :=
   pure lynx_literal_pzlvkmdt

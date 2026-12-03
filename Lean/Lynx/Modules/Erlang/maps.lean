@@ -17,16 +17,18 @@ open Lynx
     | none => .error (.error (.tuple #[.atom "badkey", key]))
   | _ => .error (.error (.tuple #[.atom "badmap", input]))
 
+/-- The key's binding replaces its old one in place (`Term.mapPut`), so the
+same keys put in the same order into the same map give equal terms. -/
 @[expose] def «put/3» (key value input : Term) : Except Exception Term :=
   match input with
-  | .map entries => .ok (.map ((key, value) :: entries))
+  | .map entries => .ok (.map (Term.mapPut key value entries))
   | _ => .error (.error (.tuple #[.atom "badmap", input]))
 
 @[expose] def «update/3» (key value input : Term) : Except Exception Term :=
   match input with
   | .map entries =>
     if (entries.find? fun entry => Term.equalExact (Term.fuel key entry.1) key entry.1).isSome then
-      .ok (.map ((key, value) :: entries))
+      .ok (.map (Term.mapPut key value entries))
     else
       .error (.error (.tuple #[.atom "badkey", key]))
   | _ => .error (.error (.tuple #[.atom "badmap", input]))
@@ -110,7 +112,7 @@ the order `to_list/1` returns them. The BEAM's iterator representation is opaque
 
 @[expose] def «from_keys/2» (keys value : Term) : Except Exception Term :=
   match Term.properList? keys with
-  | some keys => .ok (.map (keys.map (·, value)))
+  | some keys => .ok (.map (Term.mapPutAll [] (keys.map (·, value))))
   | none => .error (.error (.atom "badarg"))
 
 /-- Combine the values of keys in both maps with `Combiner(Key, Value1, Value2)`,
@@ -123,7 +125,7 @@ keeping the other bindings of either map. The order of the calls is unspecified.
       match Term.mapLookup l entry.1 with
       | some value => (entry.1, ·) <$> Dispatch.dispatch dispatcher combiner #[entry.1, value, entry.2]
       | none => pure entry
-    pure (.map (combined ++ l))
+    pure (.map (Term.mapPutAll l combined.reverse))
   | .function _ _ _ 3 _, .map _, _ => throw (.error (.tuple #[.atom "badmap", right]))
   | .function _ _ _ 3 _, _, _ => throw (.error (.tuple #[.atom "badmap", left]))
   | _, _, _ => throw (.error (.atom "badarg"))
@@ -149,17 +151,21 @@ dropping keys in only one of them. The order of the calls is unspecified. -/
 iterators of `iterator/1` are filtered in the order `to_list/1` returns them. -/
 @[expose] def «filter/2» {m : Type → Type u} [Monad m] [MonadExceptOf Exception m] [Dispatch m]
     (dispatcher : Dispatcher) (predicate input : Term) : m Term :=
-  let keep (pairs : List (Term × Term)) : m Term := do
+  let kept (pairs : List (Term × Term)) : m (List (Term × Term)) := do
     let kept ← pairs.mapM fun entry => do
       match ← Dispatch.dispatch dispatcher predicate #[entry.1, entry.2] with
       | .atom "true" => pure (some entry)
       | .atom "false" => pure none
       | other => throw (.error (.tuple #[.atom "case_clause", other]))
-    pure (.map kept.reduceOption)
+    pure kept.reduceOption
+  -- The bindings of a map are distinct; those of an iterator are put in turn,
+  -- as OTP builds the result with `maps:from_list/1`.
+  let keep (pairs : List (Term × Term)) : m Term := do
+    pure (.map (Term.mapPutAll [] (← kept pairs)))
   match predicate with
   | .function _ _ _ 2 _ =>
     match input with
-    | .map entries => keep (Term.mapEntries entries)
+    | .map entries => do pure (.map (← kept (Term.mapEntries entries)))
     | .atom "none" => pure (.map [])
     | .tuple ⟨[key, value, rest]⟩ =>
       match Term.pairList? rest with
@@ -171,15 +177,17 @@ iterators of `iterator/1` are filtered in the order `to_list/1` returns them. -/
       | none => throw (.error (.tuple #[.atom "badmap", input]))
   | _ => throw (.error (.atom "badarg"))
 
-/-- Later pairs take precedence, so they shadow earlier ones. -/
+/-- Later pairs take precedence (`Term.mapPutAll`). -/
 @[expose] def «from_list/1» (list : Term) : Except Exception Term :=
   match Term.pairList? list with
-  | some entries => .ok (.map entries.reverse)
+  | some entries => .ok (.map (Term.mapPutAll [] entries))
   | none => .error (.error (.atom "badarg"))
 
+/-- The right map's bindings are put into the left map, the first binding of
+each key last, so it takes precedence as lookups do. -/
 @[expose] def «merge/2» (left right : Term) : Except Exception Term :=
   match left, right with
-  | .map a, .map b => .ok (.map (b ++ a))
+  | .map a, .map b => .ok (.map (Term.mapPutAll a b.reverse))
   | .map _, _ => .error (.error (.tuple #[.atom "badmap", right]))
   | _, _ => .error (.error (.tuple #[.atom "badmap", left]))
 
@@ -190,8 +198,9 @@ theorem get_merge (key : Term) (left right : List (Term × Term)) :
       match «get/2» key (.map right) with
       | .error _ => «get/2» key (.map left)
       | result => result := by
-  simp only [«merge/2», Except.ok_bind, «get/2», Term.equalExact_eq_decide, List.find?_append, Option.map_or]
-  cases (right.find? fun e => decide (Term.compareExact (Term.fuel key e.1) key e.1 = .eq)).map Prod.snd <;> rfl
+  simp only [«merge/2», Except.ok_bind, «get/2», ← Term.mapLookup.eq_1, Term.mapLookup_mapPutAll_reverse,
+    Term.mapLookup_append]
+  cases Term.mapLookup right key <;> rfl
 
 /-- Maps with identical lookup results are semantically equal. -/
 theorem compare_eq_of_get (left right : List (Term × Term))
@@ -208,7 +217,8 @@ theorem get_after_put (m k v : Term)
     (hm : ∃ entries, m = .map entries) :
     («put/3» k v m >>= «get/2» k) = .ok v := by
   obtain ⟨entries, rfl⟩ := hm
-  simp [«put/3», «get/2»]
+  simp only [«put/3», «get/2», Except.ok_bind, ← Term.mapLookup.eq_1, Term.mapLookup_mapPut]
+  simp [Std.ReflCmp.compare_self (cmp := Term.compareExact (Term.fuel k k))]
 
 /-- Updating a present key has the same result as putting it. -/
 @[simp] theorem update_eq_put_of_get (m k v old : Term)
@@ -220,10 +230,10 @@ theorem get_after_put (m k v : Term)
     simp_all [«update/3», «put/3»]
 
 /-- Updating a key that a map pattern matched, as translated code matches
-`%{key: value}`, adds its new binding. -/
+`%{key: value}`, replaces its binding in place. -/
 theorem update_of_getMapKeys {key value found : Term} {entries : List (Term × Term)}
     (matched : Term.getMapKeys [key] (.map entries) = [found]) :
-    «update/3» key value (.map entries) = .ok (.map ((key, value) :: entries)) := by
+    «update/3» key value (.map entries) = .ok (.map (Term.mapPut key value entries)) := by
   simp only [Term.getMapKeys, «update/3»] at matched ⊢
   split
   · rfl
@@ -251,7 +261,7 @@ theorem get_after_update (m k v old : Term) (present : «get/2» k m = .ok old) 
 theorem get_after_put_other (entries : List (Term × Term)) (key other value : Term)
     (distinct : Term.compareExact (Term.fuel other key) other key ≠ .eq) :
     («put/3» key value (.map entries) >>= «get/2» other) = «get/2» other (.map entries) := by
-  simp [«put/3», «get/2», distinct]
+  simp only [«put/3», «get/2», Except.ok_bind, ← Term.mapLookup.eq_1, Term.mapLookup_mapPut, distinct, ite_false]
 
 /-- Updating a present key preserves lookup at distinct keys. -/
 theorem get_after_update_other (entries : List (Term × Term)) (key other value old : Term)
@@ -261,17 +271,18 @@ theorem get_after_update_other (entries : List (Term × Term)) (key other value 
   rw [update_eq_put_of_get (.map entries) key value old present]
   exact get_after_put_other entries key other value distinct
 
-/-- Right-biased map merge is associative. -/
-theorem merge_associative (a b c : Term)
+/-- Right-biased map merge is associative: both groupings bind every key alike. -/
+theorem merge_associative (a b c key : Term)
     (ha : ∃ entries, a = .map entries)
     (hb : ∃ entries, b = .map entries)
     (hc : ∃ entries, c = .map entries) :
-    («merge/2» a b >>= fun ab => «merge/2» ab c) =
-      («merge/2» b c >>= «merge/2» a) := by
+    ((«merge/2» a b >>= fun ab => «merge/2» ab c) >>= «get/2» key) =
+      ((«merge/2» b c >>= «merge/2» a) >>= «get/2» key) := by
   obtain ⟨left, rfl⟩ := ha
   obtain ⟨middle, rfl⟩ := hb
   obtain ⟨right, rfl⟩ := hc
-  simp [«merge/2»]
+  simp only [«merge/2», Except.ok_bind, «get/2», ← Term.mapLookup.eq_1, Term.mapLookup_mapPutAll_reverse,
+    Term.mapLookup_append, Option.or_assoc]
 
 private theorem mapM_ok {α β : Type} (f : α → Except Exception β) (h : α → β) :
     ∀ xs : List α, (∀ x ∈ xs, f x = .ok (h x)) → xs.mapM f = .ok (xs.map h)
@@ -339,7 +350,7 @@ theorem merge_with_lookup (dispatcher : Dispatcher) (external : Bool) (module na
     cases hl : Term.mapLookup l e.1 with
     | none => simp [hl, H]
     | some v => simp only [hl, H, calls e me v hl]; rfl)
-  refine ⟨_, ?_, fun q => lookup_append_map _ l H q⟩
+  refine ⟨_, ?_, fun q => (Term.mapLookup_mapPutAll_reverse l _ q).trans (lookup_append_map _ l H q)⟩
   simp only [«merge_with/3», Dispatch.dispatch]
   rw [run]
   rfl

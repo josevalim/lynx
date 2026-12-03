@@ -26,7 +26,7 @@ open Lynx
 
 @[expose] def «from_list/1» (list : Term) : Except Exception Term :=
   match Term.properList? list with
-  | some elements => .ok (.map (elements.map (·, .nil)))
+  | some elements => .ok (.map (Term.mapPutAll [] (elements.map (·, .nil))))
   | none => .error (.error (.atom "badarg"))
 
 /-- The options are ignored, so the set is a version 2 set. -/
@@ -40,7 +40,7 @@ open Lynx
 /-- Version 2 sets add an element as a map puts a key, whatever the map holds. -/
 @[expose] def «add_element/2» (element set : Term) : Except Exception Term :=
   match set with
-  | .map entries => .ok (.map ((element, .nil) :: entries))
+  | .map entries => .ok (.map (Term.mapPut element .nil entries))
   | _ => .error (Exception.exhaustedBy "version 1 sets are not modeled")
 
 /-- Version 2 sets delete an element as `maps:remove/2` removes a key. -/
@@ -59,7 +59,7 @@ open Lynx
 
 @[expose] def «union/2» (left right : Term) : Except Exception Term :=
   match elements? left, elements? right with
-  | some l, some r => .ok (.map (r ++ l))
+  | some l, some r => .ok (.map (Term.mapPutAll l r.reverse))
   | _, _ => .error (Exception.exhaustedBy "version 1 sets are not modeled")
 
 @[expose] def «intersection/2» (left right : Term) : Except Exception Term :=
@@ -164,14 +164,14 @@ theorem union_member (left right : Term) (l r : List (Term × Term))
         ((Term.mapLookup l element).isSome || (Term.mapLookup r element).isSome) := by
   have setL := (elements_iff l).mp (eq_of_elements hl ▸ hl)
   have setR := (elements_iff r).mp (eq_of_elements hr ▸ hr)
-  refine ⟨r ++ l, by simp [«union/2», hl, hr], (elements_iff _).mpr fun key value found => ?_,
-    fun element => ?_⟩
-  · simp only [Term.mapLookup, List.find?_append, Option.map_or] at found
-    cases hit : r.find? (fun entry => decide (Term.compareExact (Term.fuel key entry.1) key entry.1 = .eq)) with
-    | none => exact setL key value (by simpa [Term.mapLookup, hit] using found)
-    | some entry => exact setR key value (by simpa [Term.mapLookup, hit] using found)
-  · simp only [Term.mapLookup, List.find?_append, Option.map_or]
-    cases (r.find? fun entry => decide (Term.compareExact (Term.fuel element entry.1) element entry.1 = .eq)) <;> simp [Bool.or_comm]
+  refine ⟨Term.mapPutAll l r.reverse, by simp [«union/2», hl, hr],
+    (elements_iff _).mpr fun key value found => ?_, fun element => ?_⟩
+  · rw [Term.mapLookup_mapPutAll, List.reverse_reverse] at found
+    cases hit : Term.mapLookup r key with
+    | none => exact setL key value (by simpa [hit] using found)
+    | some old => exact setR key value (by simpa [hit] using found)
+  · rw [Term.mapLookup_mapPutAll, List.reverse_reverse]
+    cases Term.mapLookup r element <;> cases Term.mapLookup l element <;> rfl
 
 /-- An element belongs to an intersection when it belongs to both sets. -/
 theorem intersection_member (left right : Term) (l r : List (Term × Term))
@@ -205,21 +205,24 @@ theorem from_list_elements (elements : List Term) :
       elements? (.map entries) = some entries ∧
       ∀ element, (Term.mapLookup entries element).isSome ↔
         ∃ x ∈ elements, Term.compareExact (Term.fuel element x) element x = .eq := by
-  refine ⟨elements.map (·, .nil), by simp [«from_list/1»], ?_, fun element => ?_⟩
-  · have values : ∀ entry ∈ Term.mapEntries (elements.map (·, Term.nil)), entry.2 = .nil := by
+  refine ⟨Term.mapPutAll [] (elements.map (·, .nil)), by simp [«from_list/1»], ?_, fun element => ?_⟩
+  · have values : ∀ entry ∈ Term.mapEntries (Term.mapPutAll [] (elements.map (·, Term.nil))), entry.2 = .nil := by
       intro entry member
-      have := Term.mem_of_mem_mapEntries member
-      simp at this
-      obtain ⟨x, -, rfl⟩ := this
-      rfl
-    have all : (Term.mapEntries (elements.map (·, Term.nil))).all (fun entry => entry.2 matches .nil) := by
+      rcases Term.mem_mapPutAll (Term.mem_of_mem_mapEntries member) with old | ⟨pair, added, same⟩
+      · simp at old
+      · simp only [List.mem_map] at added
+        obtain ⟨x, -, rfl⟩ := added
+        exact same
+    have all : (Term.mapEntries (Term.mapPutAll [] (elements.map (·, Term.nil)))).all
+        (fun entry => entry.2 matches .nil) := by
       rw [List.all_eq_true]
       intro entry member
       rw [values entry member]
     simp only [elements?]
     exact ite_eq_left all
-  · rw [Term.mapLookup_isSome]
-    simp only [List.mem_map]
+  · rw [Term.mapLookup_mapPutAll, show Term.mapLookup [] element = none from rfl, Option.or_none,
+      Term.mapLookup_isSome]
+    simp only [List.mem_reverse, List.mem_map]
     constructor
     · rintro ⟨_, ⟨x, member, rfl⟩, same⟩
       exact ⟨x, member, same⟩

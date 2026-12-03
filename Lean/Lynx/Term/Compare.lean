@@ -1768,6 +1768,149 @@ theorem mapLookup_filter (entries : List (Term × Term)) (key query : Term) :
         · simp [hit, mapLookup, found] at ih ⊢
           exact ih
 
+/-- Bind a key in a map's entries, as `maps:put/3` does: in place of the key's
+first binding, keeping the key bound there, or after every binding when it has
+none. Entries that bind each key once keep doing so, in the order their keys
+were first bound, so maps that bind the same keys in the same order are equal
+terms, whatever order their values changed in. -/
+@[expose] def mapPut (key value : Term) : List (Term × Term) → List (Term × Term)
+  | [] => [(key, value)]
+  | entry :: rest =>
+    if equalExact (fuel key entry.1) key entry.1 then (entry.1, value) :: rest
+    else entry :: mapPut key value rest
+
+/-- Binding a key changes the lookup of that key alone. -/
+@[simp] theorem mapLookup_mapPut (entries : List (Term × Term)) (key value query : Term) :
+    mapLookup (mapPut key value entries) query =
+      if compareExact (fuel query key) query key = .eq then some value else mapLookup entries query := by
+  induction entries with
+  | nil => by_cases same : compareExact (fuel query key) query key = .eq <;> simp [mapPut, mapLookup, same]
+  | cons entry rest ih =>
+    by_cases hit : compareExact (fuel key entry.1) key entry.1 = .eq
+    · by_cases same : compareExact (fuel query key) query key = .eq
+      · have found : compareExact (fuel query entry.1) query entry.1 = .eq :=
+          Std.TransCmp.eq_trans (cmp := exactOrder) same hit
+        simp [mapPut, mapLookup, equalExact_eq_decide, hit, same, found]
+      · have miss : compareExact (fuel query entry.1) query entry.1 ≠ .eq := fun h =>
+          same (Std.TransCmp.eq_trans (cmp := exactOrder) h (Std.OrientedCmp.eq_symm (cmp := exactOrder) hit))
+        simp [mapPut, mapLookup, equalExact_eq_decide, hit, same, miss]
+    · simp only [mapPut, equalExact_eq_decide, hit, decide_false, Bool.false_eq_true, ite_false]
+      by_cases same : compareExact (fuel query key) query key = .eq
+      · have miss : compareExact (fuel query entry.1) query entry.1 ≠ .eq := fun h =>
+          hit (Std.TransCmp.eq_trans (cmp := exactOrder) (Std.OrientedCmp.eq_symm (cmp := exactOrder) same) h)
+        simp only [same, ite_true] at ih ⊢
+        simpa [mapLookup, miss] using ih
+      · simp only [same, ite_false] at ih ⊢
+        by_cases found : compareExact (fuel query entry.1) query entry.1 = .eq
+        · simp [mapLookup, found]
+        · simpa [mapLookup, found] using ih
+
+/-- Bind each pair in turn (`mapPut`), so later pairs take precedence. Maps
+built from pairs this way bind each key once. -/
+@[expose] def mapPutAll (entries : List (Term × Term)) (pairs : List (Term × Term)) : List (Term × Term) :=
+  pairs.foldl (fun entries pair => mapPut pair.1 pair.2 entries) entries
+
+/-- Lookups in appended entries find the first part's binding first. -/
+theorem mapLookup_append (first second : List (Term × Term)) (key : Term) :
+    mapLookup (first ++ second) key = (mapLookup first key).or (mapLookup second key) := by
+  simp only [mapLookup, List.find?_append]
+  cases first.find? (fun entry => equalExact (fuel key entry.1) key entry.1) <;> rfl
+
+/-- Binding pairs in turn finds the last pair of a key, or the old binding. -/
+theorem mapLookup_mapPutAll (entries pairs : List (Term × Term)) (key : Term) :
+    mapLookup (mapPutAll entries pairs) key = (mapLookup pairs.reverse key).or (mapLookup entries key) := by
+  induction pairs generalizing entries with
+  | nil => rfl
+  | cons pair rest ih =>
+    simp only [mapPutAll, List.foldl_cons] at ih ⊢
+    rw [ih, mapLookup_mapPut, List.reverse_cons, mapLookup_append]
+    by_cases same : compareExact (fuel key pair.1) key pair.1 = .eq <;>
+      simp [mapLookup, equalExact_eq_decide, same, Option.or_assoc]
+
+/-- A binding after binding a key is an old binding or binds the new value. -/
+theorem mem_mapPut {entry : Term × Term} {key value : Term} {entries : List (Term × Term)}
+    (member : entry ∈ mapPut key value entries) : entry.2 = value ∨ entry ∈ entries := by
+  induction entries with
+  | nil =>
+    simp only [mapPut, List.mem_singleton] at member
+    exact .inl (by rw [member])
+  | cons head rest ih =>
+    simp only [mapPut] at member
+    split at member
+    · simp only [List.mem_cons] at member
+      rcases member with same | member
+      · exact .inl (by rw [same])
+      · exact .inr (List.mem_cons_of_mem _ member)
+    · simp only [List.mem_cons] at member
+      rcases member with same | member
+      · exact .inr (same ▸ List.mem_cons_self)
+      · rcases ih member with same | member
+        · exact .inl same
+        · exact .inr (List.mem_cons_of_mem _ member)
+
+/-- A binding after binding pairs is an old binding or binds a pair's value. -/
+theorem mem_mapPutAll {entry : Term × Term} {entries pairs : List (Term × Term)}
+    (member : entry ∈ mapPutAll entries pairs) : entry ∈ entries ∨ ∃ pair ∈ pairs, entry.2 = pair.2 := by
+  induction pairs generalizing entries with
+  | nil => exact .inl member
+  | cons pair rest ih =>
+    rcases ih member with old | ⟨added, mem, same⟩
+    · rcases mem_mapPut old with same | old
+      · exact .inr ⟨pair, List.mem_cons_self, same⟩
+      · exact .inl old
+    · exact .inr ⟨added, List.mem_cons_of_mem _ mem, same⟩
+
+private theorem keysDistinct_cons (entry : Term × Term) (rest : List (Term × Term)) :
+    keysDistinct (entry :: rest) = true ↔
+      (∀ other ∈ rest, compareExact (fuel entry.1 other.1) entry.1 other.1 ≠ .eq) ∧ keysDistinct rest = true := by
+  simp [keysDistinct, equalExact_eq_decide]
+
+/-- Binding pairs in reverse order looks them up as entries in front, so the
+first pair of a key takes precedence. -/
+theorem mapLookup_mapPutAll_reverse (entries pairs : List (Term × Term)) (key : Term) :
+    mapLookup (mapPutAll entries pairs.reverse) key = mapLookup (pairs ++ entries) key := by
+  rw [mapLookup_mapPutAll, List.reverse_reverse, mapLookup_append]
+
+private theorem apart_mapPut (other key value : Term) (entries : List (Term × Term))
+    (apart : compareExact (fuel other key) other key ≠ .eq)
+    (all : ∀ entry ∈ entries, compareExact (fuel other entry.1) other entry.1 ≠ .eq) :
+    ∀ entry ∈ mapPut key value entries, compareExact (fuel other entry.1) other entry.1 ≠ .eq := by
+  induction entries with
+  | nil => simpa [mapPut] using apart
+  | cons entry rest ih =>
+    have head := all entry (by simp)
+    have tail := ih fun e member => all e (by simp [member])
+    by_cases hit : compareExact (fuel key entry.1) key entry.1 = .eq
+    · simp only [mapPut, equalExact_eq_decide, hit, decide_true, ite_true, List.forall_mem_cons]
+      exact ⟨head, fun e member => all e (by simp [member])⟩
+    · simp only [mapPut, equalExact_eq_decide, hit, decide_false, Bool.false_eq_true, ite_false,
+        List.forall_mem_cons]
+      exact ⟨head, tail⟩
+
+/-- Binding a key keeps the keys of entries distinct. -/
+theorem keysDistinct_mapPut (key value : Term) (entries : List (Term × Term))
+    (distinct : keysDistinct entries = true) : keysDistinct (mapPut key value entries) = true := by
+  induction entries with
+  | nil => rfl
+  | cons entry rest ih =>
+    rw [keysDistinct_cons] at distinct
+    by_cases hit : compareExact (fuel key entry.1) key entry.1 = .eq
+    · simp only [mapPut, equalExact_eq_decide, hit, decide_true, ite_true]
+      rw [keysDistinct_cons]
+      exact ⟨distinct.1, distinct.2⟩
+    · simp only [mapPut, equalExact_eq_decide, hit, decide_false, Bool.false_eq_true, ite_false]
+      rw [keysDistinct_cons]
+      exact ⟨apart_mapPut entry.1 key value rest
+        (fun same => hit (Std.OrientedCmp.eq_symm (cmp := exactOrder) same)) distinct.1, ih distinct.2⟩
+
+/-- Binding pairs in turn keeps the keys of entries distinct, so maps built
+from pairs this way bind each key once. -/
+theorem keysDistinct_mapPutAll (entries pairs : List (Term × Term)) (distinct : keysDistinct entries = true) :
+    keysDistinct (mapPutAll entries pairs) = true := by
+  induction pairs generalizing entries with
+  | nil => exact distinct
+  | cons pair rest ih => exact ih _ (keysDistinct_mapPut pair.1 pair.2 entries distinct)
+
 /-- Whether a term is exactly equal to one of the candidates, as a Boolean atom.
 Guards test membership in sets of literals as chains of `=:=` comparisons. -/
 @[expose] def isMember (value : Term) : List Term → Term

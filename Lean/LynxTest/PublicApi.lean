@@ -1131,6 +1131,8 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Term.mapEntries",
   "Lynx.Term.mapEnumeration",
   "Lynx.Term.mapLookup",
+  "Lynx.Term.mapPut",
+  "Lynx.Term.mapPutAll",
   "Lynx.Term.monitorAlias",
   "Lynx.Term.nesting",
   "Lynx.Term.nestingEntries",

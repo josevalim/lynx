@@ -48,6 +48,19 @@ Changes to the translation and to the Lean runtime may break existing proofs:
 * `Lynx.Dispatcher` has a new `exports` field and `Lynx.FunDef` a new `exported` field,
   so proofs matching on or building them need the extra field
 * Missing `gen_server` callbacks raise `undef` when called, as in OTP
+* Maps built by translated code and the runtime bind each key once. `maps:put/3`,
+  `maps:update/3` and `sets:add_element/2` replace a key's binding in place
+  (`Lynx.Term.mapPut`) instead of shadowing it with a new binding in front, and
+  `maps:merge/2`, `maps:from_list/1`, `maps:from_keys/2`, `maps:merge_with/3`, `maps:filter/2`
+  on iterators, `sets:from_list/1`, `sets:union/2` and map literals whose keys are not
+  distinct constants put their bindings in turn (`Lynx.Term.mapPutAll`). Map literals keep
+  their entries in the order Core builds them, the reverse of the order they had before, and
+  the process dictionary keeps keys where they were first put. Proofs that state a map's
+  entries, such as a struct built by translated code, list them in that order, and proofs that
+  expect `.map ((key, value) :: entries)` see `.map (Term.mapPut key value entries)`;
+  `Term.mapLookup_mapPut`, `Term.mapLookup_mapPutAll`, `Term.getMapKeys_mapPut` and
+  `Term.keysDistinct_mapPutAll` describe them. `Erlang.maps.merge_associative` now states that
+  both groupings look up every key alike
 * Changes to the concurrency model (`Task`, `State`, `Request`, frames, and forced steps)
   may break proofs that unfold its definitions
 

@@ -563,7 +563,7 @@ theorem process_dictionary_numeric_types_are_distinct :
       let float ← «get/1» noFunctions (.float floatOne)
       Result.ok (Term.tuple #[integer, float])) {} =
       (.ok (Term.tuple #[.atom "integer", .atom "float"]), { pdict :=
-            [(.float floatOne, .atom "float"), (.integer 1, .atom "integer")] }) := by
+            [(.integer 1, .atom "integer"), (.float floatOne, .atom "float")] }) := by
   rfl
 
 theorem process_dictionary_queries :
@@ -619,7 +619,10 @@ theorem «is_function/2_mismatch» :
 
 theorem «map_get/2_after_put» (entries : List (Term × Term)) (key value : Term) :
     (Erlang.maps.«put/3» key value (.map entries) >>= «map_get/2» key) = .ok value := by
-  simp [Erlang.maps.«put/3», «map_get/2»]
+  have lookup := Term.mapLookup_mapPut entries key value key
+  simp only [Std.ReflCmp.compare_self, ite_true, Term.mapLookup, Option.map_eq_some_iff] at lookup
+  obtain ⟨entry, found, rfl⟩ := lookup
+  simp only [Erlang.maps.«put/3», Except.ok_bind, «map_get/2», found]
 
 theorem «map_size/1_shadowed_and_exact_keys» :
     «map_size/1» (.map [(.integer 1, .nil), (.integer 1, .atom "new"),

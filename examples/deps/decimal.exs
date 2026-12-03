@@ -71,9 +71,9 @@ defmodule DecimalProofsTest do
         simp [«integer_compare:requires/2», Erlang.erlang.«is_integer/1»] at requires
       rename_i a b
       have created (n : Int) : Elixir.Decimal.«new/1» (.integer n) = .ok (.map [
-          (.atom "coef", .integer (if n < 0 then -n else n)),
+          (.atom "__struct__", .atom "Elixir.Decimal"), (.atom "exp", .integer 0),
           (.atom "sign", .integer (if n < 0 then -1 else 1)),
-          (.atom "exp", .integer 0), (.atom "__struct__", .atom "Elixir.Decimal")]) := by
+          (.atom "coef", .integer (if n < 0 then -n else n))]) := by
         by_cases negative : n < 0 <;>
           simp [Elixir.Decimal.«new/1», Erlang.erlang.«</2», Int.compare_eq_lt,
             Erlang.erlang.«abs/1», Lynx.Term.getMapKeys, negative] <;> omega
@@ -105,8 +105,8 @@ defmodule DecimalProofsTest do
       proof: ~LEAN"""
       have created (s c e : Int) (sign : s = 1 ∨ s = -1) (nonneg : 0 ≤ c) :
           Elixir.Decimal.«new/3» (.integer s) (.integer c) (.integer e) = .ok (.map [
-            (.atom "exp", .integer e), (.atom "coef", .integer c), (.atom "sign", .integer s),
-            (.atom "__struct__", .atom "Elixir.Decimal")]) := by
+            (.atom "__struct__", .atom "Elixir.Decimal"), (.atom "sign", .integer s),
+            (.atom "coef", .integer c), (.atom "exp", .integer e)]) := by
         rcases sign with rfl | rfl <;>
           simp [Elixir.Decimal.«new/3», Erlang.erlang.«=:=/2», Erlang.erlang.«is_integer/1»,
             Erlang.erlang.«>=/2», Int.isGE_compare, nonneg]
