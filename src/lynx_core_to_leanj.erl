@@ -1,6 +1,6 @@
 -module(lynx_core_to_leanj).
 
--export([module_name/1, to_definitions/1, called_protocol/1, translate/10, server_law/6,
+-export([module_name/1, to_definitions/1, called_protocol/1, translate/11, server_law/6,
          fun_table/3, join_purity/2, with_purity/2]).
 
 %% Purity levels, ordered by what running a definition requires: `pure` needs
@@ -20,8 +20,9 @@
 %% smaller than; size_calls records what each local call passes, so groups
 %% of recursive definitions can be given termination measures. dispatch holds
 %% the protocol an implementation calls, whose dispatch it copies, see
-%% local_dispatch/3.
--record(state, {module, name, defs, translated, funs = #{}, dispatch = none,
+%% local_dispatch/3. copies holds the modules whose functions this module
+%% calls through a module cycle, which it copies, see local_copies/1.
+-record(state, {module, name, defs, translated, funs = #{}, dispatch = none, copies = #{},
                 local_calls = #{}, purity = pure, dispatches = false, remote, next_var = 0,
                 anonymous = 0, local_roots = #{},
                 labels = #{},
@@ -245,6 +246,45 @@ dispatch_copy(LocalName, {Protocol, Local, Originals, Definitions, Cut}) ->
             Node
     end, Fun)}.
 
+%% A module whose function this module calls while that module's own
+%% translation reaches this one would import this module's translation and be
+%% imported by it, which Lean rejects. Instead, this module translates local
+%% copies of the other module's functions, named after it as in Enum.reduce.
+%% The copies call each other locally, other modules directly, and this
+%% module's functions locally, so the recursion stays within one module.
+%% Functions of the copied module that are cut off are not copied, and calls
+%% to them stay calls to that module's cutoffs, which import nothing.
+local_copies(Copies) ->
+    maps:from_list([{Module, local_copy(Module, Definitions, Cut)} || {Module, Definitions, Cut} <- Copies]).
+
+local_copy(Module, Definitions, Cut) ->
+    Prefix = case atom_to_binary(Module) of
+        <<"Elixir.", Rest/binary>> -> Rest;
+        Name -> Name
+    end,
+    Local = maps:from_list([{Function, {binary_to_atom(<<Prefix/binary, ".", (atom_to_binary(Name))/binary>>), Arity}}
+                            || {Name, Arity} = Function := {function, _} <- Definitions,
+                               not lists:member(Function, Cut)]),
+    {Local, #{LocalName => Function || Function := LocalName <- Local}, Definitions, {Module, Cut}}.
+
+%% The local copy of a function of another module, calling the other copies.
+module_copy(LocalName, {Local, Originals, Definitions, {Module, Cut}}) ->
+    #{LocalName := Function} = Originals,
+    #{Function := {function, Fun}} = Definitions,
+    {function, cerl_trees:map(fun
+        (#c_var{name = {_, _} = Name} = Var) when is_map_key(Name, Local) ->
+            Var#c_var{name = map_get(Name, Local)};
+        (#c_apply{anno = Anno, op = #c_var{name = {Name, Arity} = Called}, args = Args} = Node) ->
+            case lists:member(Called, Cut) of
+                true when length(Args) =:= Arity ->
+                    cerl:ann_c_call(Anno, cerl:ann_c_atom(Anno, Module), cerl:ann_c_atom(Anno, Name), Args);
+                _ ->
+                    Node
+            end;
+        (Node) ->
+            Node
+    end, Fun)}.
+
 %% Exports lists the functions the program's modules export, when it asks
 %% which ones they do. Those without a table entry get one without a body.
 -spec fun_table(map(), map(), [mfa()]) -> [map()].
@@ -311,19 +351,24 @@ purity_rank(concurrent) -> 3.
 %% Local purity is propagated by Lynx.Translation.
 %% Unsupported constructs return their annotations and pretty-printed Core as a UTF-8 binary.
 %% Dispatch is `none`, or the protocol the module implements and calls, its
-%% definitions, and those of its functions that are cut off.
+%% definitions, and those of its functions that are cut off. Copies lists the
+%% modules whose functions this module copies, with their definitions and cut
+%% off functions, see local_copies/1.
 -spec translate(module(), #{{atom(), arity()} => {function | cutoff, cerl:c_fun()}}, [{atom(), arity()}], map(),
                 #{term() => binary()}, map(), [{atom(), arity()}], [mfa()],
                 {term(), fun((term(), module(), atom(), arity(), list(), map()) ->
                     {{purity(), boolean()}, map(), term()} | local)},
-                none | {module(), map(), [{atom(), arity()}]}) ->
+                none | {module(), map(), [{atom(), arity()}]},
+                [{module(), map(), [{atom(), arity()}]}]) ->
     {ok, map(), map(), map(), term()} | {error, list(), binary()}.
-translate(Module, Definitions, Names, Translated, Literals, Funs, Suffixed, Dynamic, Remote, Dispatch) ->
+translate(Module, Definitions, Names, Translated, Literals, Funs, Suffixed, Dynamic, Remote, Dispatch,
+          Copies) ->
     try
         State = #state{
           module = Module,
           defs = Definitions,
           dispatch = local_dispatch(Dispatch),
+          copies = local_copies(Copies),
           translated = Translated,
           literals = Literals,
           funs = Funs,
@@ -350,10 +395,14 @@ translate_def(Name, #state{translated = Translated} = State) ->
         false -> translate_def(Name, definition(Name, State), State)
     end.
 
-definition(Name, #state{defs = Definitions, dispatch = Dispatch}) ->
+definition(Name, #state{defs = Definitions, dispatch = Dispatch, copies = Copies}) ->
     case Definitions of
         #{Name := Definition} -> Definition;
-        #{} -> dispatch_copy(Name, Dispatch)
+        #{} ->
+            case [Copy || {_, Originals, _, _} = Copy <- maps:values(Copies), is_map_key(Name, Originals)] of
+                [Copy] -> module_copy(Name, Copy);
+                [] -> dispatch_copy(Name, Dispatch)
+            end
     end.
 
 translate_def(Name, {function, #c_fun{anno = Anno, vars = Vars0, body = Body0}}, State) ->
@@ -886,8 +935,10 @@ chunk_exports(Beam) ->
 remote_computation(#c_call{anno = Anno, module = #c_literal{val = Module},
                            name = #c_literal{val = Name}, args = Args}, State0) ->
     Arity = length(Args),
-    case State0#state.dispatch of
-        {Module, #{{Name, Arity} := Local}, _, _, _} ->
+    case {State0#state.dispatch, State0#state.copies} of
+        {{Module, #{{Name, Arity} := Local}, _, _, _}, _} ->
+            expression(#c_apply{anno = Anno, op = #c_var{name = Local}, args = Args}, State0);
+        {_, #{Module := {#{{Name, Arity} := Local}, _, _, _}}} ->
             expression(#c_apply{anno = Anno, op = #c_var{name = Local}, args = Args}, State0);
         _ ->
             remote_call(Module, Name, Args, Anno, State0)

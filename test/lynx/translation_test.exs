@@ -1922,12 +1922,45 @@ defmodule Lynx.TranslationTest do
                |> Translation.assemble()
     end
 
-    test "rejects cycles between modules during translation" do
+    test "copies functions of a module reached through a module cycle" do
+      outer =
+        cerl("""
+        -module(outer).
+        -export([entry/1, leaf/1]).
+        entry(X) -> inner:middle(X).
+        leaf(X) -> helper(X) + 1.
+        helper(X) -> X.
+        """)
+
+      inner =
+        cerl("""
+        -module(inner).
+        -export([middle/1]).
+        middle(X) -> outer:leaf(X).
+        """)
+
+      files =
+        Translation.new()
+        |> Translation.add({"outer.erl", outer})
+        |> Translation.add({"inner.erl", inner})
+        |> Translation.translate(:outer, [{:entry, 1}])
+        |> Translation.assemble()
+
+      modules = Map.new(files, &{&1["module"], &1})
+      assert modules["Erlang.outer"]["imports"] == ["Erlang.inner"]
+      refute "Erlang.outer" in modules["Erlang.inner"]["imports"]
+
+      assert Enum.map(modules["Erlang.inner"]["contents"], & &1["name"]) ==
+               ["outer.helper", "outer.leaf", "middle"]
+    end
+
+    test "copies recursion between modules into one module" do
       first =
         cerl("""
         -module(first).
         -export([entry/1]).
-        entry(X) -> second:entry(X).
+        entry([]) -> done;
+        entry([_ | T]) -> second:entry(T).
         """)
 
       second =
@@ -1937,17 +1970,52 @@ defmodule Lynx.TranslationTest do
         entry(X) -> first:entry(X).
         """)
 
-      assert_raise CompileError,
-                   """
-                   second.erl:3: cyclic module call to :first.entry/1 (:first -> :second -> :first)
-                       first.erl:3: :second.entry/1\
-                   """,
-                   fn ->
-                     Translation.new()
-                     |> Translation.add({"first.erl", first})
-                     |> Translation.add({"second.erl", second})
-                     |> Translation.translate(:first, [{:entry, 1}])
-                   end
+      files =
+        Translation.new()
+        |> Translation.add({"first.erl", first})
+        |> Translation.add({"second.erl", second})
+        |> Translation.translate(:first, [{:entry, 1}])
+        |> Translation.assemble()
+
+      modules = Map.new(files, &{&1["module"], &1})
+      assert modules["Erlang.first"]["imports"] == ["Erlang.second"]
+
+      assert [%{"kind" => "mutual", "defs" => defs}] = modules["Erlang.second"]["contents"]
+      assert defs |> Enum.map(& &1["name"]) |> Enum.sort() == ["entry", "first.entry"]
+    end
+
+    test "keeps calls to cut off functions of a module reached through a cycle" do
+      outer =
+        cerl("""
+        -module(outer).
+        -export([entry/1, leaf/1, cut/1]).
+        entry(X) -> inner:middle(X).
+        leaf(X) -> cut(X).
+        cut(X) -> X.
+        """)
+
+      inner =
+        cerl("""
+        -module(inner).
+        -export([middle/1]).
+        middle(X) -> outer:leaf(X).
+        """)
+
+      files =
+        Translation.new(cutoffs: [{:outer, :cut, 1}])
+        |> Translation.add({"outer.erl", outer})
+        |> Translation.add({"inner.erl", inner})
+        |> Translation.translate(:outer, [{:entry, 1}])
+        |> Translation.assemble()
+
+      modules = Map.new(files, &{&1["module"], &1})
+      assert "Erlang.outer._cutoffs" in modules["Erlang.inner"]["imports"]
+      refute "Erlang.outer" in modules["Erlang.inner"]["imports"]
+
+      assert Enum.map(modules["Erlang.inner"]["contents"], & &1["name"]) == [
+               "outer.leaf",
+               "middle"
+             ]
     end
 
     test "translates modules compiled in memory from their recorded bytecode" do

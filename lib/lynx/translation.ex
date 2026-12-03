@@ -527,7 +527,23 @@ defmodule Lynx.Translation do
   end
 
   @doc "Translates the requested functions and their local and remote callees."
-  def translate(%__MODULE__{stack: stack} = translation, name, names) do
+  def translate(%__MODULE__{} = translation, name, names),
+    do: translate(translation, name, names, [])
+
+  # A call from this module to a module whose translation reaches it is a
+  # module cycle: the translation restarts with local copies of the other
+  # module's functions, see local_copies/1 in lynx_core_to_leanj.
+  defp translate(translation, name, names, copied) do
+    try do
+      translate_module(translation, name, names, copied)
+    catch
+      :throw, {:lynx_cycle, ^name, module} ->
+        if module in copied, do: raise("cycle through copied module #{inspect(module)}")
+        translate(translation, name, names, [module | copied])
+    end
+  end
+
+  defp translate_module(%__MODULE__{stack: stack} = translation, name, names, copied) do
     {module, translation} = fetch_module!(translation, name, fn -> [] end)
 
     for {function, arity} <- names do
@@ -567,6 +583,18 @@ defmodule Lynx.Translation do
       for {^name, function, arity} <- Map.keys(translation.termination_suffixes),
           do: {function, arity}
 
+    {copies, translation} =
+      Enum.map_reduce(copied, translation, fn other, translation ->
+        {data, translation} = fetch_module!(translation, other, fn -> [file: module.file] end)
+
+        cut =
+          if other in translation.cutoffs,
+            do: Map.keys(data.definitions),
+            else: for({^other, function, arity} <- translation.cutoffs, do: {function, arity})
+
+        {{other, data.definitions, cut}, translation}
+      end)
+
     case :lynx_core_to_leanj.translate(
            name,
            definitions,
@@ -577,7 +605,8 @@ defmodule Lynx.Translation do
            suffixed,
            translation.dynamic,
            context,
-           dispatch
+           dispatch,
+           copies
          ) do
       {:ok, functions, literals, funs, translation} ->
         updated = %{module | translations: propagate_purity(functions), literals: literals}
@@ -762,16 +791,16 @@ defmodule Lynx.Translation do
     end
   end
 
-  defp translate_defined(translation, module, function, arity, location) do
+  defp translate_defined(
+         %__MODULE__{stack: [caller | _]} = translation,
+         module,
+         function,
+         arity,
+         location
+       ) do
+    # The caller restarts with copies of the module's functions.
     if module in translation.stack do
-      cycle = Enum.map_join(Enum.reverse([module | translation.stack]), " -> ", &inspect/1)
-
-      raise CompileError,
-            location.() ++
-              [
-                description:
-                  "cyclic module call to #{Exception.format_mfa(module, function, arity)} (#{cycle})"
-              ]
+      throw({:lynx_cycle, caller, module})
     end
 
     translation =

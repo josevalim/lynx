@@ -2192,7 +2192,8 @@ defmodule Lynx.CoreToLeanjTest do
       [],
       dynamic,
       {[], callback},
-      dispatch
+      dispatch,
+      []
     )
   end
 
