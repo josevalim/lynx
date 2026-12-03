@@ -105,7 +105,9 @@ inductive Json where
 abbrev bin (s : List UInt8) : Term := .bitstring ⟨s.toArray⟩ 0 (Term.Bitstring.valid_aligned _)
 
 mutual
-/-- The Erlang term of a value. -/
+/-- The Erlang term of a value. An object binds its keys as the decoder's
+`maps:from_list/1` does, from its fields in reverse, so the first field of a
+key takes precedence. -/
 @[expose] def Json.term : Json → Term
   | .int n => .integer n
   | .float f => .float f
@@ -113,7 +115,7 @@ mutual
   | .null => .atom "null"
   | .str s _ => bin s
   | .arr l => Json.terms l
-  | .obj fields => .map (Json.fieldTerms fields)
+  | .obj fields => .map (Term.mapPutAll [] (Json.fieldTerms fields).reverse)
 /-- The Erlang list of values. -/
 @[expose] def Json.terms : List Json → Term
   | [] => .nil

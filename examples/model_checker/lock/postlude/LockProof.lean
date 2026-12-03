@@ -41,18 +41,22 @@ def lockAllowed : Allowed where
   exits _ _ _ _ _ _ same := by simp at same
   downs _ _ _ _ _ _ _ same := by simp at same
 
-/-! The lock's keys, looked up after `maps:update/3` added bindings. -/
+/-! The lock's keys, looked up after `maps:update/3` replaced their bindings. -/
 
 private theorem holder_holder (value : Term) (entries : List (Term × Term)) :
-    Term.getMapKeys [.atom "holder"] (.map ((.atom "holder", value) :: entries)) = [value] := rfl
+    Term.getMapKeys [.atom "holder"] (.map (Term.mapPut (.atom "holder") value entries)) = [value] := by
+  rw [Term.getMapKeys_mapPut]; rfl
 private theorem waiting_waiting (value : Term) (entries : List (Term × Term)) :
-    Term.getMapKeys [.atom "waiting"] (.map ((.atom "waiting", value) :: entries)) = [value] := rfl
+    Term.getMapKeys [.atom "waiting"] (.map (Term.mapPut (.atom "waiting") value entries)) = [value] := by
+  rw [Term.getMapKeys_mapPut]; rfl
 private theorem waiting_holder (value : Term) (entries : List (Term × Term)) :
-    Term.getMapKeys [.atom "waiting"] (.map ((.atom "holder", value) :: entries)) =
-      Term.getMapKeys [.atom "waiting"] (.map entries) := rfl
+    Term.getMapKeys [.atom "waiting"] (.map (Term.mapPut (.atom "holder") value entries)) =
+      Term.getMapKeys [.atom "waiting"] (.map entries) := by
+  rw [Term.getMapKeys_mapPut]; rfl
 private theorem holder_waiting (value : Term) (entries : List (Term × Term)) :
-    Term.getMapKeys [.atom "holder"] (.map ((.atom "waiting", value) :: entries)) =
-      Term.getMapKeys [.atom "holder"] (.map entries) := rfl
+    Term.getMapKeys [.atom "holder"] (.map (Term.mapPut (.atom "waiting") value entries)) =
+      Term.getMapKeys [.atom "holder"] (.map entries) := by
+  rw [Term.getMapKeys_mapPut]; rfl
 
 /-- Appending a caller to callers gives callers. -/
 private theorem Froms.append {caller : Term} (from' : IsFrom caller) : ∀ {waiting : Term}, Froms waiting →
@@ -192,7 +196,7 @@ theorem lock_keeps (d : Dispatcher) :
 
 /-- The lock's `init/1` starts it `Locked`. -/
 theorem lock_init : GenServer.InitReturn Locked (lockAllowed.receives [1])
-    (.tuple #[.atom "ok", .map [(.atom "holder", .atom "nil"), (.atom "waiting", .nil)]]) :=
+    (.tuple #[.atom "ok", .map [(.atom "waiting", .nil), (.atom "holder", .atom "nil")]]) :=
   ⟨_, .atom "nil", .nil, rfl, rfl, rfl, fun _ => rfl, .inl rfl, trivial⟩
 
 end Elixir.LockProofsTest

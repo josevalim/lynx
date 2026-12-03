@@ -2561,7 +2561,7 @@ defmodule JsonProofsTest do
 
         have from_list_pairs : ∀ pairs : List (Term × Term),
             Erlang.maps.«from_list/1» (Term.list (pairs.map fun p => .tuple #[p.1, p.2])) =
-              .ok (.map pairs.reverse) := by
+              .ok (.map (Term.mapPutAll [] pairs)) := by
           intro pairs
           have collected : Term.pairList? (Term.list (pairs.map fun p => .tuple #[p.1, p.2])) =
               some pairs := by
@@ -2684,7 +2684,7 @@ defmodule JsonProofsTest do
               («continue/7» (Dispatcher.ofTable Erlang.program.fun_table depth) (bin rest) (bin (pre
                   ++ (Json.fieldsText fs ++ rest)))
                   (.integer (pre.length + (Json.fieldsText fs).length)) old stack options
-                  (.map (done ++ (key, value) :: Json.fieldTerms fs))) := by
+                  (.map (Term.mapPutAll [] (done ++ (key, value) :: Json.fieldTerms fs).reverse))) := by
           intro fs
           induction fs with
           | nil =>
@@ -2693,7 +2693,7 @@ defmodule JsonProofsTest do
             simp only [List.cons_append, List.nil_append]
             rw [object_push_close]
             have collected := from_list_pairs ((done ++ [(key, value)]).reverse)
-            simp only [List.map_reverse, List.reverse_reverse, List.map_cons,
+            simp only [List.map_reverse, List.map_cons,
               List.reverse_append, List.reverse_cons, List.reverse_nil,
               List.nil_append, List.singleton_append] at collected
             simp [collected, Json.fieldTerms]
@@ -2887,7 +2887,7 @@ defmodule JsonProofsTest do
             · rw [show Json.text (.obj []) = [123, 125] from rfl]
               simp only [List.cons_append, List.nil_append]
               rw [value_brace, object_start_close]
-              simp [Json.term, Json.fieldTerms, Int.add_assoc]
+              simp [Json.term, Json.fieldTerms, Int.add_assoc, Term.mapPutAll]
             · rw [show Json.text (.obj ((k, v) :: fs)) =
                 123 :: 34 :: (escapeText k.1 ++ 34 :: 58 :: (v.text ++ Json.fieldsText fs)) from rfl]
               simp only [List.cons_append, List.append_assoc]
@@ -3169,6 +3169,7 @@ defmodule JsonProofsTest do
             | obj bindings =>
               apply Term.map_compareExact_eq_of_lookup
               intro q
+              rw [Term.mapLookup_mapPutAll_reverse, List.append_nil]
               have related := ih _ bindings q
               rw [Term.mapLookup_mapEntries] at related
               exact related

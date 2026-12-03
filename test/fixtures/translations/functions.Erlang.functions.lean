@@ -43,7 +43,7 @@ def «references/0» (lynxDispatch : Lynx.Dispatcher) : Lynx.Result Lynx.Term :=
   let vSecond ← Erlang.erlang.«make_ref/0» lynxDispatch
   let _5 ← Lynx.Result.ofExcept (Erlang.erlang.«is_reference/1» vFirst)
   let _4 ← Lynx.Result.ofExcept (Erlang.erlang.«=:=/2» vFirst vSecond)
-  let _3 ← pure (Lynx.Term.map [(vFirst, vSecond)])
+  let _3 ← pure (Lynx.Term.map (Lynx.Term.mapPutAll [] [(vFirst, vSecond)]))
   pure (Lynx.Term.tuple #[_5, _4, _3])
 
 def «calls_by_name/2» (lynxDispatch : Lynx.Dispatcher) (_0 : Lynx.Term) (_1 : Lynx.Term) :

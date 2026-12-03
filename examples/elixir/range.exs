@@ -197,8 +197,8 @@ defmodule RangeProofsTest do
       expects: split_contract(first, last, step, cut, index),
       proof: ~LEAN"""
       let range (f l s : Int) : Lynx.Term := .map [
-        (.atom "step", .integer s), (.atom "last", .integer l),
-        (.atom "first", .integer f), (.atom "__struct__", .atom "Elixir.Range")]
+        (.atom "__struct__", .atom "Elixir.Range"), (.atom "first", .integer f),
+        (.atom "last", .integer l), (.atom "step", .integer s)]
       let count (f l s : Int) := if (0 < s ∧ l < f) ∨ (s < 0 ∧ f < l) then 0
         else (l - f).tdiv s + 1
       have keys (f l s : Int) : Lynx.Term.getMapKeys
@@ -441,8 +441,8 @@ defmodule RangeProofsTest do
       expects: shift_contract(first, last, step, left, right, point),
       proof: ~LEAN"""
       let range (f l s : Int) : Lynx.Term := .map [
-        (.atom "step",.integer s),(.atom "last",.integer l),
-        (.atom "first",.integer f),(.atom "__struct__",.atom "Elixir.Range")]
+        (.atom "__struct__",.atom "Elixir.Range"),(.atom "first",.integer f),
+        (.atom "last",.integer l),(.atom "step",.integer s)]
       let count (f l s : Int) := if (0<s ∧ l<f) ∨ (s<0 ∧ f<l) then 0 else (l-f).tdiv s+1
       have keys (f l s : Int) : Lynx.Term.getMapKeys
           [.atom "__struct__",.atom "first",.atom "last",.atom "step"] (range f l s) =

@@ -14,9 +14,9 @@ private def set (elements : List Term) : Term := .map (elements.map (·, .nil))
 theorem membership :
     Erlang.sets.«is_element/2» a (set [a, b]) = .ok Term.true ∧
     Erlang.sets.«is_element/2» a (set [b]) = .ok Term.false ∧
-    Erlang.sets.«union/2» (set [a]) (set [b]) = .ok (.map [(b, .nil), (a, .nil)]) := by
+    Erlang.sets.«union/2» (set [a]) (set [b]) = .ok (.map [(a, .nil), (b, .nil)]) := by
   refine ⟨?_, ?_, ?_⟩ <;> simp [set, a, b, Erlang.sets.«is_element/2», Erlang.sets.«union/2»,
-    Erlang.sets.elements?, Term.mapLookup]
+    Erlang.sets.elements?, Term.mapLookup, Term.mapPutAll, Term.mapPut]
 
 /-- Adding and deleting elements put and remove keys, so an added element is
 deleted however many times it was added. -/
@@ -26,7 +26,7 @@ theorem add_and_delete :
     (Erlang.sets.«del_element/2» a (set [b])) = .ok (set [b]) ∧
     Erlang.sets.«add_element/2» a (.tuple #[.atom "set"]) = .error .exhausted := by
   refine ⟨?_, ?_, ?_, rfl⟩ <;> simp [set, a, b, Erlang.sets.«add_element/2», Erlang.sets.«del_element/2»,
-    Erlang.sets.«is_element/2», Term.mapLookup, Term.equalExact, Term.compareExact]
+    Erlang.sets.«is_element/2», Term.mapPut, Term.mapLookup]
 
 /-- Sizes count shadowed elements once. -/
 theorem size :

@@ -441,12 +441,30 @@ private def patternMatches (patterns : Array PatternExtraction)
       Unhygienic.run `(match ($lookup) with | $pat => $branch | _ => $fallback)
   return branch
 
-/-- Source locations do not affect literal-key identity. -/
+/-- Source locations, and whether a literal is pooled, do not affect
+literal-key identity. -/
 private partial def withoutSpans : Json → Json
   | .arr values => .arr (values.map withoutSpans)
   | .obj fields => Json.mkObj (fields.toArray.toList.filterMap fun (key, value) =>
-      if key == "span" then none else some (key, withoutSpans value))
+      if key == "span" || key == "pooled" then none else some (key, withoutSpans value))
   | value => value
+
+/-- Whether a ground term is written alike exactly when it is equal to
+another: atoms, integers, floats, literal bitstrings (whole bytes and the bits
+of the last), `[]`, and tuples and lists of them. Maps may be written with
+their entries in any order. -/
+private partial def canonicalKey (key : Json) : Bool :=
+  match key.getObjValAs? String "kind" with
+  | .ok "atom" | .ok "integer" | .ok "float" | .ok "nil" | .ok "bitstring" => true
+  | .ok "tuple" =>
+    match key.getObjValAs? (Array Json) "elements" with
+    | .ok elements => elements.all canonicalKey
+    | .error _ => false
+  | .ok "cons" =>
+    match key.getObjVal? "head", key.getObjVal? "tail" with
+    | .ok head, .ok tail => canonicalKey head && canonicalKey tail
+    | _, _ => false
+  | _ => false
 
 private def literalMapKeys? (pattern : Json) : Except String (Option (Array Json)) := do
   unless (← str pattern "kind") == "map" do return none
@@ -1051,16 +1069,27 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
       let (values, nested) ← withExtractions (values.mapM (term map info true))
       addExtraction lookup (Unhygienic.run `([$values,*])) false nested
       return input
-    let entries ← (← arr j "entries").mapM fun entry => do
+    let jsonEntries ← arr j "entries"
+    let entries ← jsonEntries.mapM fun entry => do
       fields entry ["key", "value", "span"]
       let ei ← span map entry info
       let key ← term map ei false (← field entry "key")
       let value ← term map ei false (← field entry "value")
       pure (withSpan ei.info (Unhygienic.run `(($key, $value))))
-    -- Core entries are in construction order; Term.map lookup takes the first binding.
-    let entries := entries.reverse
+    -- Maps bind each key once, in the order keys were first bound, as
+    -- `maps:put/3` builds them. Core entries are in construction order, so
+    -- distinct ground keys, whose terms are equal exactly when they are
+    -- written alike, are kept in that order; other keys are put in turn,
+    -- later entries taking precedence.
+    let keys ← jsonEntries.mapM fun entry => return withoutSpans (← field entry "key")
+    let simple := keys.all canonicalKey
+    let written := (keys.map (·.compress)).qsort (· < ·)
+    let distinct := (List.range (written.size - 1)).all fun i => written[i]! != written[i + 1]!
     let ctor := mkIdent ``Lynx.Term.map
-    pure (Unhygienic.run `($ctor [$entries,*]))
+    if simple && distinct then pure (Unhygienic.run `($ctor [$entries,*]))
+    else
+      let putAll := mkIdent ``Lynx.Term.mapPutAll
+      pure (Unhygienic.run `($ctor ($putAll [] [$entries,*])))
   | "local_call" | "remote_call" => do
     fields j (if kind == "local_call" then ["kind", "name", "args", "span"]
       else ["kind", "module", "name", "args", "purity", "dispatches", "span"])
