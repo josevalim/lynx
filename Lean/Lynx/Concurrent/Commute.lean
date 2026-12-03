@@ -843,7 +843,9 @@ a process that waits, which may resume it, or that ends handling it. -/
 
 /-- Whether a step `other` explored before stays asleep after `key`: they
 commute, or `other` absorbs `key`, reaching after it what it reaches alone,
-which needs `key` to leave every computation as it is. -/
+which needs `key` to leave every computation as it is.
+`Config.staysAfterDistinct` (`Lynx/Concurrent/Memo.lean`) is a copy for compiled
+checks, which check that tasks are distinct once per configuration. -/
 @[expose] def Config.staysAfter (config : Config α) (steps : List (Key × Event × Config α)) (key : Key)
     (next : Config α) (other : Key) : Bool :=
   match Kernel.find? (·.1 == other) steps with

@@ -1284,6 +1284,42 @@ private theorem Config.forcedOrSteps_eq (config : Config α) :
   rw [Config.forcedOrSteps, firstForced_eq _ [] (by simp [Kernel.find?_eq]), List.nil_append,
     Config.taggedChunks_flatten]
 
+/-- A copy of `Config.commutesAfter` without its `distinctTasks` conjunct, which
+`checkCore` checks once for the configuration instead of for every pair of
+steps. `Config.staysAfterDistinct_eq` keeps it in step. -/
+def Config.commutesAfterDistinct (config : Config α) (key : Key) (next : Config α) (other : Key)
+    (next' : Config α) : Bool :=
+  !(key.owner.isSome && @BEq.beq _ (@instBEqOption _ Kernel.pidBEq) key.owner other.owner &&
+    key.isOwn == other.isOwn) &&
+  key.chooser.isNone && other.chooser.isNone &&
+  config.spawnsFresh key && config.spawnsFresh other &&
+  (config.apart key other ||
+    match next.stepOf other, next'.stepOf key with
+    | some (_, last), some (_, last') =>
+        config.sameView next' key && config.sameView next other && last.sameAfter last'
+    | _, _ => false)
+
+/-- A copy of `Config.staysAfter` for configurations whose tasks are distinct,
+which `Config.staysAfterDistinct_eq` keeps in step. -/
+def Config.staysAfterDistinct (config : Config α) (steps : List (Key × Event × Config α)) (key : Key)
+    (next : Config α) (other : Key) : Bool :=
+  match Kernel.find? (·.1 == other) steps with
+  | some (_, _, next') =>
+      config.commutesAfterDistinct key next other next' || config.keepsTasks key next &&
+      match next.stepOf other with
+      | some (_, last) =>
+          config.sameView next other && last.sameAfter next'
+      | none => false
+  | none => false
+
+private theorem Config.staysAfterDistinct_eq {config : Config α} (distinct : config.distinctTasks = true)
+    (steps : List (Key × Event × Config α)) :
+    config.staysAfterDistinct steps = config.staysAfter steps := by
+  funext key next other
+  simp only [Config.staysAfterDistinct, Config.staysAfter, Config.commutesAfterDistinct, Config.commutesAfter,
+    distinct, Bool.and_true]
+  rfl
+
 /-- `checkSleep` from a configuration a check reached, keeping the
 configurations it checked and returning the height it needed: one more than
 the highest of the configurations it checked after a step (one when it
@@ -1325,7 +1361,8 @@ def checkCore [DecidableEq α] [Hashable α] (accept : Config α → Bool) :
           | none =>
             let steps := Kernel.map (fun (step : Key × Event × Config α × Bool) => (step.1, step.2.1, step.2.2.1)) tagged
             exploreMemo (fun asleep next hist => higher (checkCore accept depth asleep next hist))
-              ((Config.running state tasks finished exhausted).staysAfter steps) histOf sleep [] steps (0, visited)
+              ((Config.running state tasks finished exhausted).staysAfterDistinct steps) histOf sleep [] steps
+              (0, visited)
     match result with
     | (true, height, visited) => (true, height + 1, visited.insert key (sleep, height + 1))
     | (false, _, visited) => (false, 0, visited)
@@ -1600,7 +1637,7 @@ private theorem checkCore_sound [DecidableEq α] [Hashable α] {accept : Config 
             simp only at heq ⊢
             have steps : Kernel.map (fun (step : Key × Event × Config α × Bool) => (step.1, step.2.1, step.2.2.1))
                 (first :: rest) = Kernel.map (fun (key, event, next, _) => (key, event, next)) (first :: rest) := rfl
-            rw [steps] at heq
+            rw [steps, Config.staysAfterDistinct_eq distinct] at heq
             have sound := exploreMemo_sound (Q := fun state => state.1 ≤ depth ∧ Inv accept elapsed roots state.2)
               (check := checkSleep accept)
               (visit := fun asleep next hist => higher (checkCore accept depth asleep next hist))
