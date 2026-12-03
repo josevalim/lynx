@@ -3,6 +3,44 @@ defmodule LynxTest do
 
   import Lynx.Lean, only: [sigil_LEAN: 2]
 
+  describe "translate/3" do
+    @tag :tmp_dir
+    test "translates functions and their callees without laws", %{tmp_dir: tmp_dir} do
+      defmodule Translated do
+        use Lynx.Recorder
+
+        def total(list), do: :lists.sum(list) + helper()
+        def unused, do: make_ref()
+
+        defp helper, do: 1
+      end
+
+      assert [
+               %{status: :ok, module: "Erlang.lists", theorems: []},
+               %{status: :ok, module: "Elixir.LynxTest.Translated", theorems: [], file: file}
+             ] = Lynx.translate([{Translated, :total, 1}], tmp_dir)
+
+      assert file == __ENV__.file
+      assert File.exists?(Path.join(tmp_dir, "Erlang/lists.lean"))
+
+      source = File.read!(Path.join(tmp_dir, "Elixir/LynxTest/Translated.lean"))
+      assert source =~ "public import Erlang.lists"
+      assert source =~ "def «total/1»"
+      assert source =~ "def «helper/0»"
+      refute source =~ "unused"
+    end
+
+    test "rejects invalid functions" do
+      assert_raise ArgumentError, "no functions given to translate", fn ->
+        Lynx.translate([], "lean")
+      end
+
+      assert_raise ArgumentError, "expected {module, function, arity}, got: :lists", fn ->
+        Lynx.translate([:lists], "lean")
+      end
+    end
+  end
+
   describe "verify/3" do
     @tag :tmp_dir
     test "verifies laws about a module compiled in memory", %{tmp_dir: tmp_dir} do
