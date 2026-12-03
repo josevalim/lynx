@@ -28,7 +28,7 @@ private theorem head?_of_length {items : List γ} {item : γ} (mem : item ∈ it
 
 private theorem Task.own_length (state : State) (processId : PID) (task : Task α) :
     (task.own state processId).length ≤ 1 := by
-  obtain ⟨computation, finish, wait⟩ := task
+  obtain ⟨computation, finish, wait, loop⟩ := task
   cases wait with
   | some => simp [Task.own]
   | none =>
@@ -40,7 +40,7 @@ private theorem Task.own_length (state : State) (processId : PID) (task : Task �
         · simp
         · split <;> simp
     case request query next =>
-      split <;> simp
+      (repeat' split) <;> simp
     case error exception => cases exception <;> simp
     all_goals simp
 
@@ -758,16 +758,16 @@ private theorem Task.ownEffect_steady {state : State} {processId : PID} {task : 
       ((∃ task', (processId, task') ∈ transition.tasks) →
         (∀ options child next, task.computation ≠ .schedule options child next) →
         (task.ownEffect state processId).Steady fun _ => False) := by
-  obtain ⟨computation, finish, wait⟩ := task
+  obtain ⟨computation, finish, wait, loop⟩ := task
   cases wait with
   | some => simp [Task.own] at mem
   | none =>
-    have all : (Task.ownEffect state processId ⟨computation, finish, none⟩).Steady (fun _ => False) →
-        (Task.ownEffect state processId ⟨computation, finish, none⟩).Steady
+    have all : (Task.ownEffect state processId ⟨computation, finish, none, loop⟩).Steady (fun _ => False) →
+        (Task.ownEffect state processId ⟨computation, finish, none, loop⟩).Steady
           (fun other => other = processId ∨ other = Kernel.append processId [(state.process processId).children + 1]) ∧
         ((∃ task', (processId, task') ∈ transition.tasks) →
           (∀ options child next, computation ≠ .schedule options child next) →
-          (Task.ownEffect state processId ⟨computation, finish, none⟩).Steady fun _ => False) :=
+          (Task.ownEffect state processId ⟨computation, finish, none, loop⟩).Steady fun _ => False) :=
       fun steady => ⟨steady.mono fun _ => False.elim, fun _ _ => steady⟩
     have ends : ∀ reason, transition.tasks = [] → (state.endEffect processId reason).Steady
         (fun other => other = processId ∨ other = Kernel.append processId [(state.process processId).children + 1]) ∧
@@ -1111,7 +1111,7 @@ private theorem TasksFresh.not_exiting {state : State} {tasks : List (PID × Tas
 private theorem Task.own_pairwise {state : State} {processId : PID} {task : Task α} {transition : Transition α}
     (mem : transition ∈ task.own state processId) :
     transition.tasks.Pairwise fun entry entry' => entry.1 ≠ entry'.1 := by
-  obtain ⟨computation, finish, wait⟩ := task
+  obtain ⟨computation, finish, wait, loop⟩ := task
   cases wait with
   | some => simp [Task.own] at mem
   | none =>
@@ -1125,7 +1125,7 @@ private theorem Task.own_pairwise {state : State} {processId : PID} {task : Task
       all_goals (simp only [List.mem_singleton, List.not_mem_nil] at mem; try (subst mem; simp))
     | request =>
       simp only [Task.own] at mem
-      split at mem <;> simp only [List.mem_singleton, List.not_mem_nil] at mem <;> subst mem <;> simp
+      (repeat' split at mem) <;> simp only [List.mem_singleton, List.not_mem_nil] at mem <;> subst mem <;> simp
     | error exception =>
       cases exception <;> simp only [Task.own, List.mem_singleton] at mem <;> subst mem <;> simp [Task.returned, Task.ended]
     | _ => simp only [Task.own, List.mem_singleton] at mem; subst mem; simp [Task.returned, Task.ended]
@@ -1171,7 +1171,7 @@ private theorem TasksFresh.own {elapsed : PID → Nat → Nat} {state : State} {
     intro options child next computes
     have effect : task.ownEffect state processId = state.spawnEffect processId options := by
       have waiting := Task.own_waiting head
-      obtain ⟨computation, finish, wait⟩ := task
+      obtain ⟨computation, finish, wait, loop⟩ := task
       simp only at computes waiting
       subst waiting
       simp only [Task.ownEffect, computes]

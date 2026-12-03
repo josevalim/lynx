@@ -119,6 +119,7 @@ private def showRequest (processId : PID) (reply : Option Term) : Request → St
         if check.isSome then ", checking the law's properties" else ""
   | .record recorded => s!"{showPid processId} records its state {showTerm recorded}"
   | .choose _ => s!"{showPid processId} chooses {showReply reply}"
+  | .iterate _ argument => s!"{showPid processId} starts a turn of its loop with {showTerm argument}"
   | .sendAlias alias message =>
       s!"{showPid processId} sends {showTerm message} to alias {showReference alias}"
   | .startTimer destination message _ =>
@@ -164,7 +165,7 @@ private def showHandle (receiver : PID) (entry : Entry) : String :=
 /-- One step of a run, or `none` for environment accesses, recorded states,
 and a process starting to choose, which other processes cannot observe. -/
 private def showEvent : Event → Option String
-  | .internal _ | .request _ (.record _) _ | .request _ (.choose _) none => none
+  | .internal _ | .request _ (.record _) _ | .request _ (.choose _) none | .request _ (.iterate ..) _ => none
   | .spawn parent child => some s!"{showPid parent} spawns {showPid child}"
   | .send sender receiver message =>
       some s!"{showPid sender} sends {showTerm message} to {showPid receiver}"

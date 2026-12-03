@@ -315,7 +315,7 @@ private theorem Task.own_talks {talk : PID → PID → Prop} (single : Single ta
       ∀ entry ∈ transition.tasks, entry.1 = processId ∧ entry.2.wait = none ∧
         entry.2.computation.Talks talk entry.1 := by
   obtain ⟨process, found, -⟩ := State.alive_iff.mp alive
-  obtain ⟨computation, finish, wait⟩ := task
+  obtain ⟨computation, finish, wait, loop⟩ := task
   simp only at waits talks
   subst waits
   cases talks with
@@ -377,7 +377,7 @@ private theorem Task.handle_talks {state : State} {processId : PID} {task : Task
       ⟨live, links, monitors, monitoring, parked, eager, fun entry mem =>
         queued entry (by rw [queue]; exact List.mem_cons_of_mem _ mem)⟩
     simp only [State.handle] at mem
-    obtain ⟨computation, finish, wait⟩ := task
+    obtain ⟨computation, finish, wait, loop⟩ := task
     simp only at waits; subst waits
     simp only [List.mem_singleton] at mem; subst mem
     refine ⟨rfl, State.Quiet.calm ?_, rfl⟩
@@ -475,7 +475,7 @@ private theorem Config.unforced {talk : PID → PID → Prop} {elapsed : PID →
     have flag := Config.forced_own pairwise lookup head mem
     obtain ⟨waits, talksTask⟩ := talks _ (mem_of_lookup lookup)
     refine ⟨processId, task, rfl, lookup, waits, ?_⟩
-    obtain ⟨computation, finish, wait⟩ := task
+    obtain ⟨computation, finish, wait, loop⟩ := task
     simp only at waits talksTask ⊢
     subst waits
     cases talksTask with
@@ -630,9 +630,9 @@ variable {state : State} {tasks : List (PID × Task α)} {finished : Option (Exc
 
 /-- A quiet process's send is confined, within the frames of a send. -/
 private theorem Config.sends_confined (quiet : state.Quiet) {processId target : PID} {message : Term} {β : Type}
-    {next : Result β} {finish : Except Exception β → Option (Except Exception α)}
+    {next : Result β} {finish : Except Exception β → Option (Except Exception α)} {loop : Loop β}
     (alive : state.alive processId = true)
-    (lookup : Kernel.lookup processId tasks = some ⟨.send target message next, finish, none⟩) :
+    (lookup : Kernel.lookup processId tasks = some ⟨.send target message next, finish, none, loop⟩) :
     (Config.running state tasks finished false).confined (.own processId) = true ∧
       (Config.running state tasks finished false).frames (.own processId) =
         some ([(processId, Field.parked, 0),
@@ -642,9 +642,9 @@ private theorem Config.sends_confined (quiet : state.Quiet) {processId target : 
 
 /-- A quiet process ending is confined, within the frames of its own record. -/
 private theorem Config.ends_confined (sorted : state.Sorted) (quiet : state.Quiet) {processId : PID} {β : Type}
-    {computation : Result β} {finish : Except Exception β → Option (Except Exception α)}
+    {computation : Result β} {finish : Except Exception β → Option (Except Exception α)} {loop : Loop β}
     (alive : state.alive processId = true)
-    (lookup : Kernel.lookup processId tasks = some ⟨computation, finish, none⟩)
+    (lookup : Kernel.lookup processId tasks = some ⟨computation, finish, none, loop⟩)
     (ends : (∃ value, computation = .ok value) ∨ ∃ exception, computation = .error exception ∧ exception ≠ .exhausted) :
     (Config.running state tasks finished false).confined (.own processId) = true ∧
       (Config.running state tasks finished false).frames (.own processId) =
@@ -677,9 +677,10 @@ private theorem Meet.symm {first second : Config α} (meet : Meet first second) 
 before it leaves the same. -/
 private theorem Config.exhausted_meet {elapsed : PID → Nat → Nat} {state : State} {tasks : List (PID × Task α)}
     {finished : Option (Except Exception α)} {processId other : PID} {task' : Task α} {β : Type}
-    {finish : Except Exception β → Option (Except Exception α)} {event event' : Event} {next next' : Config α}
+    {finish : Except Exception β → Option (Except Exception α)} {loop : Loop β} {event event' : Event}
+    {next next' : Config α}
     (ready : (Config.running state tasks finished false).Ready elapsed) (differ : processId ≠ other)
-    (lookup : Kernel.lookup processId tasks = some ⟨(.error .exhausted : Result β), finish, none⟩)
+    (lookup : Kernel.lookup processId tasks = some ⟨(.error .exhausted : Result β), finish, none, loop⟩)
     (lookup' : Kernel.lookup other tasks = some task')
     (step : (Config.running state tasks finished false).stepOf (.own processId) = some (event, next))
     (step' : (Config.running state tasks finished false).stepOf (.own other) = some (event', next')) :
@@ -689,7 +690,7 @@ private theorem Config.exhausted_meet {elapsed : PID → Nat → Nat} {state : S
       ({ elapsed := first.elapsed } : State) = { elapsed := second.elapsed } := by
     intro first second same; rw [same]
   have exhausts : ∀ state' : State,
-      ((⟨(.error .exhausted : Result β), finish, none⟩ : Task α).own state' processId).head? =
+      ((⟨(.error .exhausted : Result β), finish, none, loop⟩ : Task α).own state' processId).head? =
         some (Transition.mk (.exit processId (.atom "exhausted")) (state'.remove processId) [] none true) :=
     fun _ => rfl
   rw [Config.stepOf_own_of lookup (exhausts state)] at step
@@ -704,7 +705,7 @@ private theorem Config.exhausted_meet {elapsed : PID → Nat → Nat} {state : S
       within.2.1.trans within'.2.1.symm)]
   · right
     have kept : Kernel.lookup processId (rewriteTask other (fun _ => transition.tasks) tasks) =
-        some ⟨(.error .exhausted : Result β), finish, none⟩ := by
+        some ⟨(.error .exhausted : Result β), finish, none, loop⟩ := by
       rw [lookup_rewriteTask differ (fun _ entry mem => by
         rcases Task.own_pids (List.mem_of_head? head) entry mem with same | child
         · rw [same]; exact Ne.symm differ
@@ -756,10 +757,10 @@ private theorem State.Quiet.remove {state : State} (quiet : state.Quiet) (proces
 
 /-- A process that ends, with how it ends and the event of its end. -/
 private theorem Task.ends {β : Type} {computation : Result β} {finish : Except Exception β → Option (Except Exception α)}
-    {processId : PID}
+    {loop : Loop β} {processId : PID}
     (ends : (∃ value, computation = .ok value) ∨ ∃ exception, computation = .error exception ∧ exception ≠ .exhausted) :
     ∃ event reason result, ∀ state : State,
-      ((⟨computation, finish, none⟩ : Task α).own state processId).head? =
+      ((⟨computation, finish, none, loop⟩ : Task α).own state processId).head? =
         some (Task.returned finish event state processId reason result) := by
   rcases ends with ⟨value, rfl⟩ | ⟨exception, rfl, notExhausted⟩
   · exact ⟨_, _, _, fun _ => rfl⟩
@@ -772,11 +773,11 @@ private theorem Config.send_end_meet {talk : PID → PID → Prop} (single : Sin
     {state : State} {tasks : List (PID × Task α)} {finished : Option (Except Exception α)} {sender receiver : PID}
     {β γ : Type} {message : Term} {continuation : Result β} {finish : Except Exception β → Option (Except Exception α)}
     {computation : Result γ} {finish' : Except Exception γ → Option (Except Exception α)}
-    {event event' : Event} {next next' : Config α}
+    {loop : Loop β} {loop' : Loop γ} {event event' : Event} {next next' : Config α}
     (ready : (Config.running state tasks finished false).Ready elapsed) (quiet : state.Quiet)
     (allowed : talk sender receiver) (differ : sender ≠ receiver)
-    (lookup : Kernel.lookup sender tasks = some ⟨.send receiver message continuation, finish, none⟩)
-    (lookup' : Kernel.lookup receiver tasks = some ⟨computation, finish', none⟩)
+    (lookup : Kernel.lookup sender tasks = some ⟨.send receiver message continuation, finish, none, loop⟩)
+    (lookup' : Kernel.lookup receiver tasks = some ⟨computation, finish', none, loop'⟩)
     (ends : (∃ value, computation = .ok value) ∨ ∃ exception, computation = .error exception ∧ exception ≠ .exhausted)
     (step : (Config.running state tasks finished false).stepOf (.own sender) = some (event, next))
     (step' : (Config.running state tasks finished false).stepOf (.own receiver) = some (event', next')) :
@@ -784,11 +785,11 @@ private theorem Config.send_end_meet {talk : PID → PID → Prop} (single : Sin
   obtain ⟨⟨within, -, -⟩, fresh⟩ := ready.1
   have sorted := within.1
   obtain ⟨receiverProcess, foundReceiver, -⟩ := State.alive_iff.mp (fresh.2.1 _ (mem_of_lookup lookup'))
-  obtain ⟨endEvent, reason, result, ending⟩ := Task.ends (finish := finish') (processId := receiver) ends
+  obtain ⟨endEvent, reason, result, ending⟩ := Task.ends (finish := finish') (loop := loop') (processId := receiver) ends
   have sends : ∀ state' : State,
-      ((⟨.send receiver message continuation, finish, none⟩ : Task α).own state' sender).head? =
+      ((⟨.send receiver message continuation, finish, none, loop⟩ : Task α).own state' sender).head? =
         some (Transition.mk (.send sender receiver message) (state'.send sender receiver (.message message))
-          [(sender, ⟨continuation, finish, none⟩)] none false) := fun _ => rfl
+          [(sender, ⟨continuation, finish, none, loop⟩)] none false) := fun _ => rfl
   rw [Config.stepOf_own_of lookup (sends state)] at step
   rw [Config.stepOf_own_of lookup' (ending state)] at step'
   simp only [Option.some.injEq, Prod.mk.injEq, Task.returned, Task.ended, Bool.false_eq_true, ↓reduceIte]
@@ -814,13 +815,13 @@ private theorem Config.send_end_meet {talk : PID → PID → Prop} (single : Sin
   have missing : (state.remove receiver).record receiver = none := by simp [State.record_remove]
   have quietRemoved := quiet.remove receiver
   have sortedRemoved : (state.remove receiver).Sorted := (State.Within.remove sorted.within _).1
-  have tasksSent : Kernel.lookup receiver (rewriteTask sender (fun _ => [(sender, ⟨continuation, finish, none⟩)]) tasks) =
-      some ⟨computation, finish', none⟩ := by
+  have tasksSent : Kernel.lookup receiver (rewriteTask sender (fun _ => [(sender, ⟨continuation, finish, none, loop⟩)]) tasks) =
+      some ⟨computation, finish', none, loop'⟩ := by
     rw [lookup_rewriteTask (Ne.symm differ) (fun _ entry mem => by
       simp only [List.mem_singleton] at mem; subst mem; exact differ)]
     exact lookup'
   have tasksEnded : Kernel.lookup sender (rewriteTask receiver (fun _ => []) tasks) =
-      some ⟨.send receiver message continuation, finish, none⟩ := by
+      some ⟨.send receiver message continuation, finish, none, loop⟩ := by
     rw [lookup_rewriteTask differ (fun _ entry mem => by simp at mem)]
     exact lookup
   have afterSend := Config.stepOf_own_of (finished := none.orElse fun _ => finished) tasksSent
@@ -877,7 +878,7 @@ private theorem Config.unforced_meet {talk : PID → PID → Prop} (single : Sin
   have spawns : ∀ {processId : PID} {task : Task α}, Kernel.lookup processId tasks = some task →
       task.computation.Unforced → (Config.running state tasks finished false).spawnsFresh (.own processId) = true := by
     intro processId task lookup unforced
-    obtain ⟨computation, finish, wait⟩ := task
+    obtain ⟨computation, finish, wait, loop⟩ := task
     simp only [Config.spawnsFresh, lookup]
     cases computation <;> simp_all [Result.Unforced]
   -- Steps whose frames are apart meet after one step each.
@@ -893,8 +894,8 @@ private theorem Config.unforced_meet {talk : PID → PID → Prop} (single : Sin
     obtain ⟨_, _, last, after, after'⟩ := Config.commutes_of_apart within normalized once (owners (Ne.symm differ))
       (spawns lookup' unforced') (spawns lookup unforced) distinct apart step' step
     exact ⟨last, .inr ⟨_, Config.step_of_stepOf after'⟩, .inr ⟨_, Config.step_of_stepOf after⟩⟩
-  obtain ⟨computation, finish, wait⟩ := task
-  obtain ⟨computation', finish', wait'⟩ := task'
+  obtain ⟨computation, finish, wait, loop⟩ := task
+  obtain ⟨computation', finish', wait', loop'⟩ := task'
   simp only at waits waits' unforced unforced' talksTask talksTask'
   subst waits waits'
   -- A process that does not return ends the run either way.

@@ -935,6 +935,7 @@ erl_bif_persistent.c). -/
       .reply (.atom "ok") (state.modify processId fun process => { process with recorded := some recorded })
   -- The process then continues with each value as a step of its own (`Task.choices`).
   | .choose domain => .wait (.choose domain) state
+  | .iterate _ argument => .reply argument state
 
 /-- The runtime of a single process continuing from its environment, with the
 time elapsed when timers are canceled. -/
@@ -992,6 +993,17 @@ Returns the message, the selector's bindings, and the remaining mailbox. -/
 
 /-! ### Steps -/
 
+/-- The loop a process repeats (`Request.iterate`). A process may start one
+(`top`); once started, each turn continues with the loop's first continuation,
+counting the turns left down (`turns`), which a check compares as data. A
+process spawned while another loops continues each turn with its request's
+continuation (`within`), so that runs still end however processes spawn while
+looping. -/
+inductive Loop (β : Type) : Type 1 where
+  | top
+  | turns (remaining : Nat) (body : Term → Result β)
+  | within (remaining : Option Nat)
+
 /-- A live process. The root returns the run's value; spawned children return
 terms nobody observes. `finish` reports how a result reaches the run's outcome.
 A process inside a request that waits has no steps of its own until a signal
@@ -1002,12 +1014,40 @@ structure Task (α : Type) : Type 1 where
   computation : Result β
   finish : Except Exception β → Option (Except Exception α)
   wait : Option (Wait × (Term → Result β)) := none
+  /-- The loop the process repeats, as `Request.iterate` starts and continues it. -/
+  loop : Loop β := .top
 
 /-- The process that started the run. -/
-@[expose] def Task.root (computation : Result α) : Task α := ⟨computation, some, none⟩
+@[expose] def Task.root (computation : Result α) : Task α := ⟨computation, some, none, .top⟩
 
-/-- A spawned process, whose result is discarded. -/
-@[expose] def Task.child (computation : Result Term) : Task α := ⟨computation, fun _ => none, none⟩
+/-- A spawned process, whose result is discarded, and which may start a loop
+unless its parent loops. -/
+@[expose] def Task.child (computation : Result Term) (loop : Loop Term := .top) : Task α :=
+  ⟨computation, fun _ => none, none, loop⟩
+
+/-- What a process continues with once a request returns a value: its
+continuation, or for `Request.iterate`, its loop's next turn, with
+`{Remaining, Argument}`, counting turns down, until a turn past the last ends
+it as exhausted. A process spawned in a loop continues with its continuation
+each turn, counting turns as well. -/
+@[expose] def Loop.continue (loop : Loop β) (query : Request) (next : Term → Result β) (value : Term) :
+    Result β × Loop β :=
+  match query with
+  | .iterate fuel argument =>
+    let turn (remaining : Nat) : Term := .tuple #[.integer remaining, argument]
+    match loop with
+    | .top => (next (turn fuel), .turns fuel next)
+    | .turns (remaining + 1) body => (body (turn remaining), .turns remaining body)
+    | .turns 0 body => (.error .exhausted, .turns 0 body)
+    | .within none => (next (turn fuel), .within (some fuel))
+    | .within (some (remaining + 1)) => (next (turn remaining), .within (some remaining))
+    | .within (some 0) => (.error .exhausted, .within (some 0))
+  | _ => (next value, loop)
+
+/-- The loop state of a process spawned by a process in a loop state. -/
+@[expose] def Loop.child : Loop β → Loop Term
+  | .top => .top
+  | _ => .within none
 
 /-- What a step does, as observed in a trace. -/
 inductive Event where
@@ -1084,12 +1124,12 @@ first. A positive timeout starts once the process waits after handling its
 queue, and what is queued after it starts can be taken as queued after it
 expires, as sending to a process does not observe whether its timer expired. -/
 @[expose] def Task.own (state : State) (processId : PID) : Task α → List (Transition α)
-  | ⟨_, _, some _⟩ => []
-  | ⟨computation, finish, none⟩ =>
+  | ⟨_, _, some _, _⟩ => []
+  | ⟨computation, finish, none, loop⟩ =>
     let view := state.view processId
     let process := state.process processId
     let proceed (event : Event) (state : State) (next : Result _) : Transition α :=
-      { event, state, tasks := [(processId, ⟨next, finish, none⟩)] }
+      { event, state, tasks := [(processId, ⟨next, finish, none, loop⟩)] }
     match computation with
     | .error .exhausted =>
         [{ event := .exit processId (.atom "exhausted"), state := state.remove processId
@@ -1103,7 +1143,7 @@ expires, as sending to a process does not observe whether its timer expired. -/
     | Result.schedule options child next =>
         let (childPid, spawned) := state.spawnWith processId options
         [{ event := .spawn processId childPid, state := spawned
-           tasks := [(processId, ⟨next childPid, finish, none⟩), (childPid, Task.child child)] }]
+           tasks := [(processId, ⟨next childPid, finish, none, loop⟩), (childPid, Task.child child loop.child)] }]
     | .send destination message next =>
         [proceed (.send processId destination message) (state.send processId destination (.message message))
           next]
@@ -1120,11 +1160,14 @@ expires, as sending to a process does not observe whether its timer expired. -/
             | _ => if Kernel.any process.queue (state.awaitedEntry processId) then [] else [timedOut]
     | .request query next =>
         match state.request processId next query with
-        | .reply value state => [proceed (.request processId query (some value)) state (next value)]
+        | .reply value state =>
+            let continued := loop.continue query next value
+            [{ event := .request processId query (some value), state,
+               tasks := [(processId, ⟨continued.1, finish, none, continued.2⟩)] }]
         | .continue computation state => [proceed (.request processId query none) state computation]
         | .wait wait state =>
             [{ event := .request processId query none, state
-               tasks := [(processId, ⟨computation, finish, some (wait, next)⟩)] }]
+               tasks := [(processId, ⟨computation, finish, some (wait, next), loop⟩)] }]
         | .suspended => []
 
 /-- How a process acts on an exit signal: the state, and the reason it exits
@@ -1202,17 +1245,17 @@ value it resumes with if it was waiting for it, and the reason it exits with, if
     | some reason => [Task.ended task.finish event handled processId reason (.error (.exit reason))]
     | none =>
       match resumed, task with
-      | some value, ⟨_, finish, some (_, next)⟩ =>
-          [{ event, state := handled, tasks := [(processId, ⟨next value, finish, none⟩)] }]
+      | some value, ⟨_, finish, some (_, next), loop⟩ =>
+          [{ event, state := handled, tasks := [(processId, ⟨next value, finish, none, loop⟩)] }]
       | _, _ => [{ event, state := handled, tasks := [(processId, task)] }]
 
 /-- The steps of a process choosing a value (`Request.choose`), one for each
 value of the domain, in order. Choosing changes no state. They are read from
 what the process waits for, which evaluating its computation is not needed for. -/
 @[expose] def Task.choices (state : State) (processId : PID) : Task α → List (Transition α)
-  | ⟨_, finish, some (.choose domain, next)⟩ =>
+  | ⟨_, finish, some (.choose domain, next), loop⟩ =>
       Kernel.map (fun value => { event := .request processId (.choose domain) (some value), state
-                                 tasks := [(processId, ⟨next value, finish, none⟩)] }) domain
+                                 tasks := [(processId, ⟨next value, finish, none, loop⟩)] }) domain
   | _ => []
 
 /-- Whether a process waits for a signal: for anything but the value it chooses. -/
@@ -1245,7 +1288,7 @@ it may be sent first. Requests fall in three groups:
 @[expose] def Request.observesParked (processId : PID) : Request → Bool
   | .exit target .. | .startTimer target .. => target == processId
   | .sendAlias alias _ => alias.dropLast == processId
-  | .monitor .. | .unlink _ | .persistentAwait | .record _ | .choose _ => false
+  | .monitor .. | .unlink _ | .persistentAwait | .record _ | .choose _ | .iterate .. => false
   | _ => true
 
 /-- Whether a parked monitor signal of a process may be sent before its next

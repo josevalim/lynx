@@ -197,7 +197,7 @@ matching what it waits for once lists both, as `Task.ownTagged_eq` shows. -/
       Kernel.map (fun transition => (Key.own processId, transition.event,
         transition.apply before after finished false,
         (transition.event matches .internal _ | .receive .. | .request _ .persistentAwait (some _) |
-          .request _ (.record _) (some _) | .request _ (.choose _) none) &&
+          .request _ (.record _) (some _) | .request _ (.choose _) none | .request _ (.iterate ..) (some _)) &&
           (transition.state.process processId).refCounter == (state.process processId).refCounter))
         (task.own state processId)
 
@@ -208,12 +208,12 @@ theorem Task.ownTagged_eq (state : State) (processId : PID) (before after : List
         (Kernel.map (fun transition => (Key.own processId, transition.event,
           transition.apply before after finished false,
           (transition.event matches .internal _ | .receive .. | .request _ .persistentAwait (some _) |
-            .request _ (.record _) (some _) | .request _ (.choose _) none) &&
+            .request _ (.record _) (some _) | .request _ (.choose _) none | .request _ (.iterate ..) (some _)) &&
             (transition.state.process processId).refCounter == (state.process processId).refCounter))
           (task.own state processId))
         (Kernel.map (fun (transition, index) => (Key.choose processId index, transition.event,
           transition.apply before after finished false, false)) (Kernel.zipIdx (task.choices state processId))) := by
-  obtain ⟨computation, finish, wait⟩ := task
+  obtain ⟨computation, finish, wait, loop⟩ := task
   cases wait with
   | none => simp [Task.ownTagged, Task.choices]
   | some pair =>
@@ -380,8 +380,8 @@ inductive OwnView where
 
 /-- What a process's own step reads from the state to continue. -/
 @[expose] def Task.ownView (state : State) (processId : PID) : Task α → OwnView
-  | ⟨_, _, some _⟩ => .none
-  | ⟨computation, _, none⟩ =>
+  | ⟨_, _, some _, _⟩ => .none
+  | ⟨computation, _, none, _⟩ =>
     match computation with
     | .get _ => .env (state.view processId)
     | Result.schedule .. => .child (Kernel.append processId [(state.process processId).children + 1])
@@ -560,6 +560,8 @@ receiver is live, as a live receiver keeps every signal. -/
   | .record _ => none
   -- Choosing steps on its own (`Task.choices`).
   | .choose _ => none
+  -- Starting a loop's turn is taken alone, so its frames are never compared.
+  | .iterate .. => none
 
 /-- Every field of a record. -/
 @[expose] def Field.all : Nat := 131071
@@ -587,8 +589,8 @@ such a step is not confined (`Config.confined`). -/
 
 /-- The frames of a process's own step, `none` when it does not return. -/
 @[expose] def Task.ownFrames (state : State) (processId : PID) : Task α → Option (List Frame × Bool)
-  | ⟨_, _, some _⟩ => some ([], false)
-  | ⟨computation, _, none⟩ =>
+  | ⟨_, _, some _, _⟩ => some ([], false)
+  | ⟨computation, _, none, _⟩ =>
     let view := Field.pdict ||| Field.refCounter
     match computation with
     | .get _ => some ([(processId, view, 0)], false)
@@ -722,7 +724,7 @@ Other steps are compared by evaluating them. -/
 @[expose] def Config.confined : Config α → Key → Bool
   | .running state tasks _ false, .own processId =>
       match Kernel.lookup processId tasks with
-      | some ⟨computation, _, none⟩ =>
+      | some ⟨computation, _, none, _⟩ =>
           let process := state.process processId
           state.alive processId && state.parkedMonitored processId && match computation with
           | .error .exhausted => false
@@ -787,7 +789,7 @@ holds of every step. -/
 @[expose] def Config.spawnsFresh : Config α → Key → Bool
   | .running state tasks _ _, .own processId =>
       match Kernel.lookup processId tasks with
-      | some ⟨Result.schedule .., _, none⟩ =>
+      | some ⟨Result.schedule .., _, none, _⟩ =>
           let child := Kernel.append processId [(state.process processId).children + 1]
           !Kernel.any tasks (·.1 == child)
       | _ => true

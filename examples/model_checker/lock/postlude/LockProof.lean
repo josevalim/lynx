@@ -40,6 +40,7 @@ def lockAllowed : Allowed where
   receives target message := target = [1] → Called message
   exits _ _ _ _ _ _ same := by simp at same
   downs _ _ _ _ _ _ _ same := by simp at same
+  iterates := serversCarry [Locked] fun target message => target = [1] → Called message
 
 /-! The lock's keys, looked up after `maps:update/3` replaced their bindings. -/
 
@@ -171,7 +172,8 @@ theorem locker_publishes {self : PID} (d : Dispatcher) (state : Term) :
         · unfold Elixir.Lynx.Client.«choose/1» Client.choose
           split
           · exact .error
-          · exact .request (fun _ states => by cases states) (fun _ _ sent => by cases sent) fun _ => .ok
+          · exact .request (fun _ states => by cases states) (fun _ _ sent => by cases sent)
+              (fun _ _ same => by cases same) fun _ => .ok
           · exact .error
         · exact .error
     · refine Result.Publishes.bind' ?_ fun _ => ?_

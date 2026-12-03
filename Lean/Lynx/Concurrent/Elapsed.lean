@@ -285,7 +285,7 @@ private def Transition.retime (elapsed : PID → Nat → Nat) (transition : Tran
 
 /-- Whether the next step of a process of its own cancels a timer yet to fire. -/
 private def Task.cancelsTimer (state : State) : Task α → Bool
-  | ⟨.request query _, _, none⟩ => requestCancelsTimer state query
+  | ⟨.request query _, _, none, _⟩ => requestCancelsTimer state query
   | _ => false
 
 private theorem Task.retime_ended {γ : Type} (finish : Except Exception γ → Option (Except Exception α))
@@ -307,7 +307,7 @@ private theorem Task.retime_returned {γ : Type} (finish : Except Exception γ �
 private theorem Task.retime_own (state : State) (elapsed : PID → Nat → Nat) (processId : PID) (task : Task α)
     (quiet : task.cancelsTimer state = false) :
     task.own (state.retime elapsed) processId = (task.own state processId).map (Transition.retime elapsed) := by
-  obtain ⟨computation, finish, wait⟩ := task
+  obtain ⟨computation, finish, wait, loop⟩ := task
   cases wait with
   | some => rfl
   | none =>
@@ -348,13 +348,13 @@ private theorem Task.retime_handle (state : State) (elapsed : PID → Nat → Na
     cases exits with
     | some reason => simp only [Task.retime_ended, List.map_cons, List.map_nil]
     | none =>
-      obtain ⟨computation, finish, wait⟩ := task
+      obtain ⟨computation, finish, wait, loop⟩ := task
       cases resumed <;> cases wait <;> rfl
 
 private theorem Task.retime_choices (state : State) (elapsed : PID → Nat → Nat) (processId : PID)
     (task : Task α) :
     task.choices (state.retime elapsed) processId = (task.choices state processId).map (Transition.retime elapsed) := by
-  obtain ⟨computation, finish, wait⟩ := task
+  obtain ⟨computation, finish, wait, loop⟩ := task
   cases wait with
   | none => simp [Task.choices]
   | some pair =>
@@ -463,7 +463,7 @@ private theorem Config.timerCanceled_of_cancelsTimer {config : Config α}
     case true => simp [Config.cancelsTimer] at cancelsTimer
     simp only [Config.cancelsTimer, Kernel.any_eq, List.any_eq_true] at cancelsTimer
     obtain ⟨⟨processId, task⟩, inside, cancelsTimer⟩ := cancelsTimer
-    obtain ⟨computation, finish, wait⟩ := task
+    obtain ⟨computation, finish, wait, loop⟩ := task
     cases wait
     case some => simp [Task.cancelsTimer] at cancelsTimer
     cases computation
@@ -482,15 +482,15 @@ private theorem Config.timerCanceled_of_cancelsTimer {config : Config α}
                              timerCanceled := true }.modify processId fun process =>
         { process with cancels := process.cancels + 1 })
       tasks := [(processId, ⟨next (.integer (timer.duration - state.elapsed processId
-        (state.process processId).cancels)), finish, none⟩)] }
+        (state.process processId).cancels)), finish, none, loop⟩)] }
     refine ⟨transition.event, transition.apply before after finished false, ?_, ?_⟩
     · simp only [Step, Config.successors, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, List.mem_append,
         List.mem_flatMap, List.mem_map]
-      refine .inl (.inl (.inl (.inl ⟨(before, (processId, ⟨.request (.cancelTimer reference) next, finish, none⟩),
+      refine .inl (.inl (.inl (.inl ⟨(before, (processId, ⟨.request (.cancelTimer reference) next, finish, none, loop⟩),
         after), ?_, transition, ?_, rfl⟩)))
       · rw [split]; exact mem_splits
       · simp only [Task.transitions, Kernel.append_eq, List.mem_append, Task.own, State.request, found]
-        exact .inl (.inl (by simp [transition]))
+        exact .inl (.inl (by simp [transition, Loop.continue]))
     · show transition.state.normalize.timerCanceled = true
       simp only [transition, State.modify]
       split <;> rfl

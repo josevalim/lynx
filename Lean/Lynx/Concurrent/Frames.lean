@@ -918,6 +918,7 @@ private def State.requestEffect (state : State) (processId : PID) : Request → 
   | .publish published _ => .publish processId published
   | .record recorded => .modify processId fun process => { process with recorded := some recorded }
   | .choose _ => {}
+  | .iterate .. => {}
 
 private theorem Realizes.request (state : State) (processId : PID) (next : Term → Result β) (query : Request) :
     Realizes (state.requestEffect processId query) state ((state.request processId next query).state state) := by
@@ -1013,6 +1014,9 @@ private theorem Realizes.request (state : State) (processId : PID) (next : Term 
     simp only [State.requestEffect, State.request, Answer.state]
     exact Realizes.modify _ _ _
   | choose domain =>
+    simp only [State.requestEffect, State.request, Answer.state]
+    exact Realizes.refl _
+  | iterate fuel argument =>
     simp only [State.requestEffect, State.request, Answer.state]
     exact Realizes.refl _
 
@@ -1276,8 +1280,8 @@ private theorem Realizes.ended {γ : Type} (finish : Except Exception γ → Opt
 
 /-- The effect of a process's own step, given its computation. -/
 private def Task.ownEffect (state : State) (processId : PID) : Task α → Effect
-  | ⟨_, _, some _⟩ => {}
-  | ⟨computation, _, none⟩ =>
+  | ⟨_, _, some _, _⟩ => {}
+  | ⟨computation, _, none, _⟩ =>
     match computation with
     | .error .exhausted => { records := [(processId, fun _ => none)] }
     | .ok _ => state.endEffect processId (.atom "normal")
@@ -1307,7 +1311,7 @@ private theorem Realizes.remove (state : State) (processId : PID) :
 private theorem Realizes.own {state : State} {processId : PID} {task : Task α} {transition : Transition α}
     (mem : transition ∈ task.own state processId) :
     Realizes (task.ownEffect state processId) state transition.state := by
-  obtain ⟨computation, finish, wait⟩ := task
+  obtain ⟨computation, finish, wait, loop⟩ := task
   cases wait with
   | some => simp [Task.own] at mem
   | none =>
@@ -3413,7 +3417,7 @@ private theorem Task.ownView_agree {state other : State} {tasks : List (PID × T
       Kernel.any (other.process processId).queue (other.awaitedEntry processId) =
         Kernel.any (state.process processId).queue (state.awaitedEntry processId)) :
     task.ownView other processId = task.ownView state processId := by
-  obtain ⟨computation, finish, wait⟩ := task
+  obtain ⟨computation, finish, wait, loop⟩ := task
   cases wait with
   | some => rfl
   | none =>
@@ -3732,7 +3736,7 @@ private theorem Task.ownEffect_agree {state other : State} {tasks : List (PID ×
       (target, none) ∈ (state.process processId).links → target ≠ processId →
       other.eagerLink processId target reason = state.eagerLink processId target reason) :
     task.ownEffect other processId = task.ownEffect state processId := by
-  obtain ⟨computation, finish, wait⟩ := task
+  obtain ⟨computation, finish, wait, loop⟩ := task
   cases wait with
   | some => rfl
   | none =>
@@ -4893,7 +4897,7 @@ private theorem Task.ownEffect_clean {state : State} {tasks : List (PID × Task 
     (continues : ∀ value, task.computation ≠ .ok value) (raises : ∀ exception, task.computation ≠ .error exception) :
     CleanOutside ((task.ownEffect state processId).apply state) (fun _ => False) := by
   have clean : CleanOutside state (fun _ => False) := fun _ _ _ found => Clean.of_normalized sorted normalized found
-  obtain ⟨computation, finish, wait⟩ := task
+  obtain ⟨computation, finish, wait, loop⟩ := task
   cases wait with
   | some => simpa [Task.ownEffect, Effect.apply_empty] using clean
   | none =>
@@ -5533,7 +5537,7 @@ private theorem Effect.InFrames.own {state : State} {tasks : List (PID × Task �
     (confined : Config.confined (.running state tasks finished false) (.own processId) = true)
     (found : task.ownFrames state processId = some (frames, timers)) :
     (task.ownEffect state processId).InFrames frames state := by
-  obtain ⟨computation, finish, wait⟩ := task
+  obtain ⟨computation, finish, wait, loop⟩ := task
   cases wait with
   | some => simp only [Task.ownEffect]; exact Effect.InFrames.empty _ _
   | none =>
@@ -5673,7 +5677,7 @@ private def Config.effectOf : Config α → Key → Effect
 private theorem Task.own_exhausted {state : State} {processId : PID} {task : Task α} {transition : Transition α}
     (mem : transition ∈ task.own state processId) (exhausted : transition.exhausted = true) :
     task.wait = none ∧ task.computation = .error .exhausted := by
-  obtain ⟨computation, finish, wait⟩ := task
+  obtain ⟨computation, finish, wait, loop⟩ := task
   cases wait with
   | some => simp [Task.own] at mem
   | none =>
@@ -5691,7 +5695,7 @@ private theorem Task.own_exhausted {state : State} {processId : PID} {task : Tas
         · split at mem <;> simp_all
     | request query next =>
       simp only [Task.own] at mem
-      split at mem <;> simp only [List.mem_singleton, List.not_mem_nil] at mem <;> subst mem <;> simp at exhausted
+      (repeat' split at mem) <;> simp only [List.mem_singleton, List.not_mem_nil] at mem <;> subst mem <;> simp at exhausted
     | _ => simp only [Task.own, List.mem_singleton, Task.returned, Task.ended] at mem <;> subst mem <;> simp at exhausted
 
 /-- Handling a signal never steps to exhaustion. -/
@@ -5712,7 +5716,7 @@ private theorem Config.own_not_exhausted {state : State} {tasks : List (PID × T
     transition.exhausted = false := by
   cases exhausted : transition.exhausted
   · rfl
-  obtain ⟨computation, finish, wait⟩ := task
+  obtain ⟨computation, finish, wait, loop⟩ := task
   obtain ⟨waits, computes⟩ := Task.own_exhausted (List.mem_of_head? head) exhausted
   simp only at waits computes
   simp only [Config.confined, lookup, waits, computes, Bool.and_false, Bool.false_eq_true] at confined
@@ -5849,7 +5853,7 @@ private theorem Config.headSafe {state : State} {tasks : List (PID × Task α)}
   | own processId =>
     simp only [Config.frames, Option.bind_eq_some_iff] at found
     obtain ⟨task, lookup, found⟩ := found
-    obtain ⟨computation, finish, wait⟩ := task
+    obtain ⟨computation, finish, wait, loop⟩ := task
     cases wait with
     | some => simp only [Task.ownFrames, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.1]; intro _ mem; simp at mem
     | none =>
@@ -6173,7 +6177,7 @@ private theorem Config.noNewLinks {state : State} {tasks : List (PID × Task α)
     simp only [Config.effectOf]
     split
     · rename_i task lookup
-      obtain ⟨computation, finish, wait⟩ := task
+      obtain ⟨computation, finish, wait, loop⟩ := task
       cases wait with
       | some => exact NoNewLinks.empty state
       | none =>
@@ -6406,7 +6410,7 @@ private theorem Config.timersFramed {state : State} {tasks : List (PID × Task �
     simp only [Config.frames, Option.bind_eq_some_iff] at found
     obtain ⟨task, lookup, found⟩ := found
     simp only [Config.effectOf, lookup]
-    obtain ⟨computation, finish, wait⟩ := task
+    obtain ⟨computation, finish, wait, loop⟩ := task
     cases wait with
     | some =>
       simp only [Task.ownFrames, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.2]
@@ -6445,7 +6449,7 @@ private theorem Config.timersFramed {state : State} {tasks : List (PID × Task �
       exact TimersFramed.untimed (State.sendEffect_untimed _ _ _ _)
     | receive timeout select next =>
       simp only [Task.ownFrames] at found
-      have untimed : (Task.ownEffect state processId ⟨Result.receive timeout select next, finish, none⟩).Untimed := by
+      have untimed : (Task.ownEffect state processId ⟨Result.receive timeout select next, finish, none, loop⟩).Untimed := by
         simp only [Task.ownEffect]; split <;> first | exact Effect.Untimed.modify _ _ | exact Effect.Untimed.empty
       repeat' split at found
       all_goals (simp only [Option.some.injEq, Prod.mk.injEq] at found; rw [← found.2]; exact TimersFramed.untimed untimed)
@@ -6480,7 +6484,7 @@ private theorem Config.timersFramed {state : State} {tasks : List (PID × Task �
         · exact .inl any
       | monitor target alias =>
         simp only [State.requestFrames] at found
-        have untimed : (Task.ownEffect state processId ⟨Result.request (.monitor target alias) next, finish, none⟩).Untimed := by
+        have untimed : (Task.ownEffect state processId ⟨Result.request (.monitor target alias) next, finish, none, loop⟩).Untimed := by
           simp only [Task.ownEffect, State.requestEffect, State.allocate]
           refine (Effect.Untimed.modify _ _).andThen (Effect.Untimed.ite _ Effect.Untimed.empty ?_)
           exact (State.unparkEffect_untimed _ _).andThen (Effect.Untimed.modify _ _)
@@ -6491,7 +6495,7 @@ private theorem Config.timersFramed {state : State} {tasks : List (PID × Task �
         exact TimersFramed.untimed (Effect.Untimed.modify _ _)
       | alive target =>
         simp only [State.requestFrames] at found
-        have untimed : (Task.ownEffect state processId ⟨Result.request (.alive target) next, finish, none⟩).Untimed := by
+        have untimed : (Task.ownEffect state processId ⟨Result.request (.alive target) next, finish, none, loop⟩).Untimed := by
           simp only [Task.ownEffect, State.requestEffect]
           exact Effect.Untimed.ite _ Effect.Untimed.empty
             (Effect.Untimed.ite _ (State.enqueueEffect_untimed _ _ _ _) (State.enqueueEffect_untimed _ _ _ _))
@@ -6499,7 +6503,7 @@ private theorem Config.timersFramed {state : State} {tasks : List (PID × Task �
         all_goals (simp only [Option.some.injEq, Prod.mk.injEq] at found; rw [← found.2]; exact TimersFramed.untimed untimed)
       | processInfo target =>
         simp only [State.requestFrames] at found
-        have untimed : (Task.ownEffect state processId ⟨Result.request (.processInfo target) next, finish, none⟩).Untimed := by
+        have untimed : (Task.ownEffect state processId ⟨Result.request (.processInfo target) next, finish, none, loop⟩).Untimed := by
           simp only [Task.ownEffect, State.requestEffect]
           exact Effect.Untimed.ite _ Effect.Untimed.empty
             (Effect.Untimed.ite _ (State.enqueueEffect_untimed _ _ _ _) Effect.Untimed.empty)
@@ -6658,7 +6662,7 @@ private theorem Config.clean {state : State} {tasks : List (PID × Task α)}
     simp only [Config.effectOf, lookup]
     have confined' := confined
     simp only [Config.confined, lookup] at confined'
-    obtain ⟨computation, finish, wait⟩ := task
+    obtain ⟨computation, finish, wait, loop⟩ := task
     cases wait with
     | some => simp at confined'
     | none =>
@@ -6673,7 +6677,7 @@ private theorem Config.clean {state : State} {tasks : List (PID × Task α)}
       have frames' : frames = (state.endFrames other).1 := by rw [equal]
       exact WholeOf.of_ended (by rw [frames', endFrames_eq]; exact List.mem_cons_self)
     have other : (∀ value, computation ≠ .ok value) → (∀ exception, computation ≠ .error exception) →
-        CleanOutside ((Task.ownEffect state processId ⟨computation, finish, none⟩).apply state) (WholeOf frames) :=
+        CleanOutside ((Task.ownEffect state processId ⟨computation, finish, none, loop⟩).apply state) (WholeOf frames) :=
       fun continues raises => (Task.ownEffect_clean sorted normalized confined lookup continues raises).weaken
         fun _ inside => inside.elim
     cases computation with
@@ -6723,7 +6727,7 @@ private theorem Config.inFrames {state : State} {tasks : List (PID × Task α)}
     have alive : state.alive processId = true := by
       have confined' := confined
       simp only [Config.confined, lookup] at confined'
-      obtain ⟨computation, finish, wait⟩ := task
+      obtain ⟨computation, finish, wait, loop⟩ := task
       cases wait with
       | some => simp at confined'
       | none => simp only [Bool.and_eq_true] at confined'; exact confined'.1.1
@@ -7135,7 +7139,7 @@ private theorem Config.noRevive {state : State} {tasks : List (PID × Task α)}
     simp only [Config.effectOf]
     split
     · rename_i task lookup
-      obtain ⟨computation, finish, wait⟩ := task
+      obtain ⟨computation, finish, wait, loop⟩ := task
       cases wait with
       | some => exact Effect.KeepsAlive.empty.noRevive
       | none =>
@@ -7358,7 +7362,7 @@ private theorem Config.unshared {state : State} {tasks : List (PID × Task α)}
     simp only [Config.effectOf]
     split
     · rename_i task lookup
-      obtain ⟨computation, finish, wait⟩ := task
+      obtain ⟨computation, finish, wait, loop⟩ := task
       cases wait with
       | some => exact Effect.Unshared.empty
       | none =>
@@ -7552,7 +7556,7 @@ private theorem Config.unpublished {state : State} {tasks : List (PID × Task α
     simp only [Config.effectOf]
     split
     · rename_i task lookup
-      obtain ⟨computation, finish, wait⟩ := task
+      obtain ⟨computation, finish, wait, loop⟩ := task
       cases wait with
       | some => exact Effect.Unpublished.empty
       | none =>
@@ -7800,7 +7804,7 @@ private theorem rewriteTask_same {processId : PID} {task : Task α} :
 
 private theorem Task.own_waiting {state : State} {processId : PID} {task : Task α} {transition : Transition α}
     (head : (task.own state processId).head? = some transition) : task.wait = none := by
-  obtain ⟨computation, finish, wait⟩ := task
+  obtain ⟨computation, finish, wait, loop⟩ := task
   cases wait with
   | none => rfl
   | some => simp [Task.own] at head
@@ -7898,7 +7902,7 @@ private theorem Config.own_after {elapsed : PID → Nat → Nat} {state state' :
       rw [same] at queue; rw [same'] at alive'
       have alive : state.alive processId = true := by
         simp only [Config.confined, lookup] at confined
-        obtain ⟨computation, finish, wait⟩ := task
+        obtain ⟨computation, finish, wait, loop⟩ := task
         cases wait <;> simp_all
       rw [State.awaited_of_normalized within'.1 normalized' (alive'.trans alive),
         State.awaited_of_normalized within.1 normalized alive, queue]
@@ -8162,7 +8166,7 @@ private theorem Task.own_single {state : State} {processId : PID} {task : Task �
     (raises : ∀ exception, task.computation ≠ .error exception)
     (spawns : ∀ options child next, task.computation ≠ .schedule options child next) :
     ∃ task', transition.tasks = [(processId, task')] := by
-  obtain ⟨computation, finish, wait⟩ := task
+  obtain ⟨computation, finish, wait, loop⟩ := task
   cases wait with
   | some => simp [Task.own] at mem
   | none =>
@@ -8182,7 +8186,7 @@ private theorem Task.own_single {state : State} {processId : PID} {task : Task �
           · simp only [List.mem_singleton] at mem; subst mem; exact ⟨_, rfl⟩
     | request =>
       simp only [Task.own] at mem
-      split at mem <;> simp only [List.mem_singleton, List.not_mem_nil] at mem <;> subst mem <;> exact ⟨_, rfl⟩
+      (repeat' split at mem) <;> simp only [List.mem_singleton, List.not_mem_nil] at mem <;> subst mem <;> exact ⟨_, rfl⟩
     | _ => simp only [Task.own, List.mem_singleton] at mem; subst mem; exact ⟨_, rfl⟩
 
 private theorem lookup_rewriteTask_self {processId : PID} {task : Task α} :

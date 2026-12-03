@@ -290,6 +290,13 @@ inductive Request where
   values never continues. Only the library chooses, for laws over servers
   (`Lynx.Servers.Client.choose`). -/
   | choose (domain : List Term)
+  /-- Start a turn of the loop the requester repeats. The first one makes its
+  continuation the loop (`Lynx.Concurrent.Task.loop`), and every turn continues
+  it with `{Remaining, Argument}`, from `fuel` down to `0`, so the loop takes
+  `fuel + 1` turns; a turn past the last ends the requester as exhausted. Each turn thus starts
+  from data a check can compare, and loops end. Only the library iterates, for
+  the loops of clients and servers in laws over servers. -/
+  | iterate (fuel : Nat) (argument : Term)
 deriving Repr
 
 /-- A resumable process computation. Bind stores continuations so scheduling

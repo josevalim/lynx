@@ -14,7 +14,10 @@
 * `lynx_native` skips configurations it already checked, such as those runs reach by taking
   steps in different orders (`Lynx.Concurrent.checkMemo`, proven to accept only what
   `Lynx.Concurrent.check` accepts). A configuration is identified by its records and, for each
-  process, the inputs its computation took in since it started
+  process, the inputs its computation took in since it started, or since the turn of its loop
+  for clients and servers, which loop with `Lynx.Request.iterate`
+* `lynx_native` evaluates in a thread of its own, so long checks no longer exhaust the
+  heartbeats of the law's declaration
 * Find witnesses for `reaches:` laws outside the kernel with `lynx_witness`
 * `lynx_counterexample` runs in the goal's context and lists why the runs it explored did not return,
   such as the depth running out, cut off functions, or features that are not modeled

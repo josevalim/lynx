@@ -98,7 +98,7 @@ private def execute (root : PID) (env : Environment) (config : Config α) (curre
           -- Steps other processes cannot observe take no choice. A process
           -- choosing continues with the first value of its domain.
           let (preferred, choices) := if event matches .internal _ | .request _ (.record _) _ |
-              .request _ (.choose _) _ then (.current, choices)
+              .request _ (.choose _) _ | .request _ (.iterate ..) _ then (.current, choices)
             else schedule choices
           execute root (track root env next) next ((owner event).getD current) preferred choices
 termination_by config

@@ -286,27 +286,69 @@ return. -/
       (replied dispatcher server next)
   | _ => info
 
-/-- The server loop, `gen_server:loop/4`. Each message handled, and each
-continue, takes the dispatcher one level down, as receives in translated code
-do. A timeout handles the message `timeout`. A continue calls
-`handle_continue/2` at once, which raises `undef` when the module does not
-define it, and its return is handled as `handle_info/2`'s is. -/
+/-- What the server loop does next, as a term: `infinity`, `{timeout, Duration}`,
+`{continue, Continuation}` or `{message, Message}`. -/
+@[expose] def Action.toTerm : Action → Term
+  | .infinity => .atom "infinity"
+  | .timeout duration => .tuple #[.atom "timeout", duration]
+  | .continue continuation => .tuple #[.atom "continue", continuation]
+  | .message received => .tuple #[.atom "message", received]
+
+/-- The action a term from `Action.toTerm` stands for. -/
+@[expose] def Action.ofTerm : Term → Option Action
+  | .atom "infinity" => some .infinity
+  | .tuple ⟨[.atom "timeout", duration]⟩ => some (.timeout duration)
+  | .tuple ⟨[.atom "continue", continuation]⟩ => some (.continue continuation)
+  | .tuple ⟨[.atom "message", received]⟩ => some (.message received)
+  | _ => none
+
+/-- The depth of a dispatcher: how many receives it runs down to. -/
+@[expose] def depth : Dispatcher → Nat
+  | ⟨_, _, _, some inner, _⟩ => depth inner + 1
+  | _ => 0
+
+/-- One action of the server loop, `gen_server:loop/4`, continuing with `next`.
+A timeout handles the message `timeout`. A continue calls `handle_continue/2`
+at once, which raises `undef` when the module does not define it, and its
+return is handled as `handle_info/2`'s is. -/
+@[expose] def act (dispatcher : Dispatcher) (server : Server) (next : Server → Action → Result) :
+    Action → Result
+  | .infinity => .receive .infinity (fun _ message => some message) fun
+      | some received => handle dispatcher server next received
+      | none => .error .exhausted
+  | .timeout duration => Result.receiveWith duration (fun _ message => some message) fun
+      | some received => handle dispatcher server next received
+      | none => handle dispatcher server next (.atom "timeout")
+  | .message message => handle dispatcher server next message
+  | .continue continuation =>
+    run dispatcher server
+      (callback server.callbacks.«handle_continue/2» (· continuation server.state))
+      (replied dispatcher server next)
+
+/-- A turn of the server loop, given `{Remaining, {State, Action}}`: act, and
+start the next turn with the state and action the server continues with. Each
+turn starts with `Request.iterate`, so that a check compares servers between
+messages by their states. The loop is bounded by `bound` turns, which `serve`
+makes enough for its fuel. -/
+@[expose] def turn (dispatcher : Dispatcher) (server : Server) : Nat → Term → Result
+  | 0, _ => .error .exhausted
+  | bound + 1, .tuple ⟨[_, .tuple ⟨[state, action]⟩]⟩ =>
+    match Action.ofTerm action with
+    | some action =>
+      act dispatcher { server with state } (fun server action =>
+        .request (.iterate 0 (.tuple #[server.state, action.toTerm])) (turn dispatcher server bound)) action
+    | none => .error .exhausted
+  | _ + 1, _ => .error .exhausted
+
+/-- The server loop, `gen_server:loop/4`, as turns of a loop (`turn`). Each
+callback runs with the dispatcher the loop started with, and the loop handles
+as many messages, and continues as many times, as the dispatcher's depth, as
+receives in translated code would. -/
 @[expose] def serve (dispatcher : Dispatcher) (server : Server) (action : Action) : Result :=
-  match dispatcher with
-  | ⟨_, _, _, some inner, _⟩ =>
-    match action with
-    | .infinity => .receive .infinity (fun _ message => some message) fun
-        | some message => handle dispatcher server (serve inner) message
-        | none => .error .exhausted
-    | .timeout duration => Result.receiveWith duration (fun _ message => some message) fun
-        | some message => handle dispatcher server (serve inner) message
-        | none => handle dispatcher server (serve inner) (.atom "timeout")
-    | .message message => handle dispatcher server (serve inner) message
-    | .continue continuation =>
-      run dispatcher server
-        (callback server.callbacks.«handle_continue/2» (· continuation server.state))
-        (replied dispatcher server (serve inner))
-  | _ => .error
+  match depth dispatcher with
+  | fuel + 1 =>
+    .request (.iterate fuel (.tuple #[server.state, action.toTerm])) (turn dispatcher server (fuel + 1))
+  | 0 => .error
     (Exception.exhaustedBy
       "the depth ran out, as each receive and each call of a function value takes one level; prove the law at a larger depth")
 

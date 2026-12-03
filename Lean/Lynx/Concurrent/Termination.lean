@@ -532,11 +532,40 @@ private theorem below_acc : ∀ (β : Type) (computation : Result β), Acc Follo
           | step follows => exact below (Follows.request_any (query := query) staging follows) false⟩
     · exact waitingAcc
 
-/-- A process's computation, and whether it waits. -/
-private def entry (item : PID × Task α) : Σ β, Result β × Bool :=
-  ⟨item.2.β, match item.2.wait with
+/-- How far a process's loop is: one it may start is above every count of
+turns left, each turn lowers the count, and a process spawned in a loop is
+below every count. -/
+private def Loop.rank : Loop β → Nat × Nat
+  | .top => (1, 0)
+  | .turns remaining _ => (0, remaining + 1)
+  | .within _ => (0, 0)
+
+private abbrev rank (task : Task α) : Nat × Nat := task.loop.rank
+
+/-- A process's loop, its computation, and whether it waits. -/
+private def entry (item : PID × Task α) : (Nat × Nat) × Σ β, Result β × Bool :=
+  (rank item.2, ⟨item.2.β, match item.2.wait with
     | none => (item.2.computation, false)
-    | some (_, next) => (.request (.alive []) next, true)⟩
+    | some (_, next) => (.request (.alive []) next, true)⟩)
+
+/-- A process below another: with fewer turns of its loop left, or as many and
+what follows its computation. -/
+private abbrev Down : (Nat × Nat) × (Σ β, Result β × Bool) → (Nat × Nat) × (Σ β, Result β × Bool) → Prop :=
+  Prod.Lex (Prod.Lex (· < ·) (· < ·)) Below
+
+/-- A process with its loop as far as another, below it. -/
+private theorem down_of_below {task task' : Task α} {processId processId' : PID}
+    (same : rank task = rank task') (below : Below (entry (processId, task)).2 (entry (processId', task')).2) :
+    Down (entry (processId, task)) (entry (processId', task')) := by
+  unfold entry at *
+  rw [same]
+  exact Prod.Lex.right _ below
+
+/-- A process with fewer turns of its loop left than another, below it. -/
+private theorem down_of_rank {task task' : Task α} {processId processId' : PID}
+    (lower : Prod.Lex (· < ·) (· < ·) (rank task) (rank task')) :
+    Down (entry (processId, task)) (entry (processId', task')) :=
+  Prod.Lex.left _ _ lower
 
 /-- A request continuing with a computation continues with what follows it. -/
 private theorem request_continue {state answered : State} {processId : PID} {next : Term → Result β}
@@ -552,11 +581,34 @@ private theorem request_continue {state answered : State} {processId : PID} {nex
            | exact .requestAwait (by simp))
       | simp at continued
 
+/-- A process continuing once its request returns a value is below it: with
+its continuation, or a turn of its loop, which lowers the loop's count or follows
+the request. -/
+private theorem continue_down {processId : PID} {loop : Loop β} {query : Request} {next : Term → Result β}
+    {value : Term} {finish : Except Exception β → Option (Except Exception α)} :
+    Down (entry (processId, (⟨(loop.continue query next value).1, finish, none, (loop.continue query next value).2⟩ : Task α)))
+      (entry (processId, (⟨.request query next, finish, none, loop⟩ : Task α))) := by
+  cases query
+  case iterate fuel argument =>
+    cases loop with
+    | top => exact down_of_rank (by simp only [rank, Loop.continue, Loop.rank]; exact .left _ _ (by omega))
+    | turns remaining body =>
+      cases remaining with
+      | zero => exact down_of_below (by rfl) (by simp only [entry, Loop.continue]; exact Below.step .requestError)
+      | succ remaining =>
+        exact down_of_rank (by simp only [rank, Loop.continue, Loop.rank]; exact .right _ (by omega))
+    | within remaining =>
+      rcases remaining with _ | _ | remaining
+      · exact down_of_below (by rfl) (by simp only [entry, Loop.continue]; exact Below.step .request)
+      · exact down_of_below (by rfl) (by simp only [entry, Loop.continue]; exact Below.step .requestError)
+      · exact down_of_below (by rfl) (by simp only [entry, Loop.continue]; exact Below.step .request)
+  all_goals exact down_of_below (by rfl) (by simp only [entry, Loop.continue]; exact Below.step .request)
+
 /-- What a step of a process itself leaves follows it. -/
 private theorem own_below {state : State} {processId : PID} {task : Task α} {transition : Transition α}
     (possible : transition ∈ task.own state processId) :
-    ∀ item ∈ transition.tasks, Below (entry item) (entry (processId, task)) := by
-  obtain ⟨computation, finish, wait⟩ := task
+    ∀ item ∈ transition.tasks, Down (entry item) (entry (processId, task)) := by
+  obtain ⟨computation, finish, wait, loop⟩ := task
   cases wait with
   | some => simp [Task.own] at possible
   | none =>
@@ -565,32 +617,47 @@ private theorem own_below {state : State} {processId : PID} {task : Task α} {tr
       intro item mem
       simp only [Task.own] at possible
       (try split at possible) <;> simp_all [Task.returned, Task.ended]
-    | get | set | send =>
+    | get =>
       simp only [Task.own, List.mem_singleton] at possible; subst possible
-      simp only [List.mem_singleton, forall_eq, entry]; exact .step (by constructor)
+      simp only [List.mem_singleton, forall_eq]; refine down_of_below (by rfl) ?_; simp only [entry]; exact Below.step .get
+    | set =>
+      simp only [Task.own, List.mem_singleton] at possible; subst possible
+      simp only [List.mem_singleton, forall_eq]; refine down_of_below (by rfl) ?_; simp only [entry]; exact Below.step .set
+    | send =>
+      simp only [Task.own, List.mem_singleton] at possible; subst possible
+      simp only [List.mem_singleton, forall_eq]; refine down_of_below (by rfl) ?_; simp only [entry]; exact Below.step .send
     | schedule options child next =>
       simp only [Task.own, List.mem_singleton] at possible; subst possible
-      simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, entry, Task.child]
-      exact ⟨.step .spawned, .step .child⟩
+      simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
+      refine ⟨down_of_below (by rfl) (by simp only [entry]; exact Below.step .spawned), ?_⟩
+      cases loop
+      · exact down_of_below (by rfl) (by simp only [entry, Task.child]; exact Below.step .child)
+      · exact down_of_rank (by simp only [rank, Task.child, Loop.child, Loop.rank]; exact .right _ (by omega))
+      · exact down_of_below (by rfl) (by simp only [entry, Task.child]; exact Below.step .child)
     | receive timeout select next =>
       simp only [Task.own] at possible
       split at possible
       · simp only [List.mem_singleton] at possible; subst possible
-        simp only [List.mem_singleton, forall_eq, entry]; exact .step .receive
+        simp only [List.mem_singleton, forall_eq]; refine down_of_below (by rfl) ?_; simp only [entry]; exact Below.step .receive
       · split at possible <;> (try split at possible) <;> simp only [List.mem_singleton, List.not_mem_nil] at possible <;>
-          subst possible <;> simp only [List.mem_singleton, forall_eq, entry] <;> exact .step .receive
+          subst possible <;> simp only [List.mem_singleton, forall_eq] <;>
+          exact down_of_below (by rfl) (by simp only [entry]; exact Below.step .receive)
     | request query next =>
       simp only [Task.own] at possible
       split at possible
       · simp only [List.mem_singleton] at possible; subst possible
-        simp only [List.mem_singleton, forall_eq, entry]; exact .step .request
+        simp only [List.mem_singleton, forall_eq]
+        exact continue_down
       · rename_i computation answered continued
         simp only [List.mem_singleton] at possible; subst possible
-        simp only [List.mem_singleton, forall_eq, entry]; exact .step (request_continue continued)
+        simp only [List.mem_singleton, forall_eq]
+        exact down_of_below (by rfl) (by simp only [entry]; exact Below.step (request_continue continued))
       · rename_i waiting answered waited
         simp only [List.mem_singleton] at possible; subst possible
-        simp only [List.mem_singleton, forall_eq, entry]
-        refine .waits rfl ?_
+        simp only [List.mem_singleton, forall_eq]
+        refine down_of_below (by rfl) ?_
+        simp only [entry]
+        refine Below.waits rfl ?_
         rintro rfl
         simp only [State.request] at waited
         repeat' split at waited
@@ -601,7 +668,7 @@ private theorem own_below {state : State} {processId : PID} {task : Task α} {tr
 private theorem handle_tasks {state : State} {processId : PID} {task : Task α} {transition : Transition α}
     (possible : transition ∈ task.handle state processId) :
     (transition.tasks = [(processId, task)] ∧ transition.state.weight < state.weight) ∨
-      (∀ item ∈ transition.tasks, Below (entry item) (entry (processId, task))) := by
+      (∀ item ∈ transition.tasks, Down (entry item) (entry (processId, task))) := by
   simp only [Task.handle] at possible
   split at possible
   · simp at possible
@@ -622,7 +689,7 @@ private theorem handle_tasks {state : State} {processId : PID} {task : Task α} 
     · split at possible
       · rename_i value _ finish wait next
         simp only [List.mem_singleton] at possible; subst possible
-        exact .inr (by simp only [List.mem_singleton, forall_eq, entry]; exact .step .request)
+        exact .inr (by simp only [List.mem_singleton, forall_eq]; refine down_of_below (by rfl) ?_; simp only [entry]; exact Below.step .request)
       · simp only [List.mem_singleton] at possible; subst possible
         refine .inl ⟨rfl, ?_⟩
         dsimp only
@@ -688,21 +755,22 @@ private theorem replaces_acc {below : γ → γ → Prop} :
 
 private theorem choices_below {state : State} {processId : PID} {task : Task α} {transition : Transition α}
     (possible : transition ∈ task.choices state processId) :
-    ∀ item ∈ transition.tasks, Below (entry item) (entry (processId, task)) := by
+    ∀ item ∈ transition.tasks, Down (entry item) (entry (processId, task)) := by
   unfold Task.choices at possible
   split at possible
   · simp only [Kernel.map_eq, List.mem_map] at possible
     obtain ⟨value, -, rfl⟩ := possible
-    simp only [List.mem_singleton, forall_eq, entry]; exact .step .request
+    simp only [List.mem_singleton, forall_eq]; refine down_of_below (by rfl) ?_; simp only [entry]; exact Below.step .request
   · simp at possible
 
 /-- The processes' computations, and the weight of the state. -/
 private def measure (state : State) (tasks : List (PID × Task α)) :
-    List (Σ β, Result β × Bool) × Nat :=
+    List ((Nat × Nat) × Σ β, Result β × Bool) × Nat :=
   (tasks.map entry, state.weight)
 
-private abbrev Lower : List (Σ β, Result β × Bool) × Nat → List (Σ β, Result β × Bool) × Nat → Prop :=
-  Prod.Lex (Replaces Below) (· < ·)
+private abbrev Lower : List ((Nat × Nat) × Σ β, Result β × Bool) × Nat →
+    List ((Nat × Nat) × Σ β, Result β × Bool) × Nat → Prop :=
+  Prod.Lex (Replaces Down) (· < ·)
 
 /-- A step of a process replaces it by what follows it, or keeps it and lowers the weight. -/
 private theorem process_step {state : State} {tasks before after : List (PID × Task α)}
@@ -745,8 +813,9 @@ private theorem running_acc :
   cases exhausted
   case true => exact exhausted_acc state tasks finished
   have accessible : Acc Lower (measure state tasks) :=
-    Prod.lexAccessible (replaces_acc _ fun (item : Σ β, Result β × Bool) _ =>
-        below_acc item.1 item.2.1 (follows_acc _) item.2.2)
+    Prod.lexAccessible (replaces_acc _ fun (item : (Nat × Nat) × Σ β, Result β × Bool) _ =>
+        Prod.lexAccessible (Prod.lexAccessible (Nat.lt_wfRel.wf.apply _) (fun _ => Nat.lt_wfRel.wf.apply _) _)
+          (fun inner => below_acc inner.1 inner.2.1 (follows_acc _) inner.2.2) _)
       (fun _ => Nat.lt_wfRel.wf.apply _) _
   generalize equal : measure state tasks = current at accessible
   induction accessible generalizing state tasks finished with

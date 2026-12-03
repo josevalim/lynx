@@ -130,14 +130,14 @@ defmodule ServerProofsTest do
               [([], ⟨«request/2» (Dispatcher.ofTable Erlang.program.fun_table (depth + len xs + 1)) (.pid [1]) xs >>=
                   fun _ => «collect/1» (Dispatcher.ofTable Erlang.program.fun_table (depth + len xs + 1)) xs >>=
                     fun collected => Result.ofExcept («double/1» xs) >>=
-                      fun expected => Result.ofExcept (Erlang.erlang.«==/2» collected expected), some, none⟩),
+                      fun expected => Result.ofExcept (Erlang.erlang.«==/2» collected expected), some, none, .top⟩),
                ([1], Task.child («serve/2» (Dispatcher.ofTable Erlang.program.fun_table (depth + len xs)) (.pid []) xs))]
               none false := by
           intro elapsed
           simp [Lynx.apply_eq, «double_all_doubles:ensures/1», «double_all/1»,
             Erlang.erlang.«self/0», Erlang.erlang.«spawn/1», get, getThe, MonadStateOf.get,
             Config.advance, Config.successors, splits, Task.transitions, Task.own, Task.choices, Task.handle, isRequest, State.spawnWith,
-            State.initial, State.process, Task.root, Transition.apply, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq,
+            State.initial, State.process, Task.root, Loop.child, Transition.apply, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq,
             Kernel.filterMap_eq, State.record, Kernel.lookup_eq,
             Erlang.program.«Elixir.ServerProofsTest:-double_all/1-fun-0-/0».call, «-double_all/1-fun-0-/2»]
           rw [State.normalize_of_quiet (by simp [State.set, insertRecord, Kernel.insertSorted_eq, insertSorted, Kernel.filter_eq, pidBefore,
@@ -152,7 +152,7 @@ defmodule ServerProofsTest do
               simp [Lynx.apply_eq, «double_all_doubles:ensures/1», «double_all/1»,
                 Erlang.erlang.«self/0», Erlang.erlang.«spawn/1», get, getThe, MonadStateOf.get,
                 Config.advance, Config.successors, splits, Task.transitions, Task.own, Task.choices, Task.handle, isRequest,
-                State.spawnWith, State.initial, State.process, Task.root, Transition.apply, Kernel.append_eq,
+                State.spawnWith, State.initial, State.process, Task.root, Loop.child, Transition.apply, Kernel.append_eq,
                 Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq, State.record, Kernel.lookup_eq, State.phases,
                 State.exitLinks, State.phase, State.firing, firstOfEach]
           · obtain ⟨events, run⟩ := Config.run_advance 3 (Config.start {} (Lynx.apply «double_all_doubles:ensures/1»
@@ -174,9 +174,9 @@ defmodule ServerProofsTest do
             (valid : «is_integer_list/1» ys = .ok (.atom "true")) (sent : List Entry) (messages : Messages sent),
             (Config.running { processes := [([], { children := 1 }), ([1], { queue := sent })], elapsed }
               [([], ⟨«request/2» (Dispatcher.ofTable Erlang.program.fun_table (depth + len xs + 1)) (.pid [1]) ys >>= R,
-                some, none⟩), ([1], server)] none false).advance (len ys) =
+                some, none, .top⟩), ([1], server)] none false).advance (len ys) =
             .running { processes := [([], { children := 1 }), ([1], { queue := sent ++ requests ys })], elapsed }
-              [([], ⟨R (.atom "ok"), some, none⟩), ([1], server)] none false := by
+              [([], ⟨R (.atom "ok"), some, none, .top⟩), ([1], server)] none false := by
           intro elapsed R server ys valid sent messages
           induction ys using «request/2».induct generalizing sent with
           | case1 => simp [«request/2», len, requests]
@@ -187,11 +187,11 @@ defmodule ServerProofsTest do
             rw [show len (.cons x rest) = 1 + len rest by simp [len]; omega, Config.advance_add]
             have step : (Config.running { processes := [([], { children := 1 }), ([1], { queue := sent })], elapsed }
                 [([], ⟨«request/2» (Dispatcher.ofTable Erlang.program.fun_table (depth + len xs + 1)) (.pid [1])
-                  (.cons x rest) >>= R, some, none⟩), ([1], server)] none false).advance 1 =
+                  (.cons x rest) >>= R, some, none, .top⟩), ([1], server)] none false).advance 1 =
                 .running { processes := [([], { children := 1 }),
                   ([1], { queue := sent ++ [⟨[], .message (.tuple #[.atom "request", x])⟩] })], elapsed }
                   [([], ⟨«request/2» (Dispatcher.ofTable Erlang.program.fun_table (depth + len xs + 1)) (.pid [1]) rest >>= R,
-                    some, none⟩), ([1], server)] none false := by
+                    some, none, .top⟩), ([1], server)] none false := by
               rw [«request/2»]
               simp [root_server, Config.advance, Config.successors, splits, Task.transitions, Task.own,
                 Erlang.erlang.«send/2», Transition.apply, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, State.send,
@@ -207,13 +207,13 @@ defmodule ServerProofsTest do
             (shape : rest = .nil ∨ ∃ y rest', rest = .cons y rest'),
             (Config.running { processes := [([], { children := 1 }), ([1], { queue := requests (.cons (.integer n) rest) })], elapsed }
               [([], ⟨«collect/1» (Dispatcher.ofTable Erlang.program.fun_table
-                  (depth + len (.cons (.integer n) rest) + 1)) (.cons (.integer n) rest) >>= K, some, none⟩),
+                  (depth + len (.cons (.integer n) rest) + 1)) (.cons (.integer n) rest) >>= K, some, none, .top⟩),
                ([1], Task.child («serve/2» (Dispatcher.ofTable Erlang.program.fun_table
                   (depth + len (.cons (.integer n) rest))) (.pid []) (.cons (.integer n) rest)))]
               none false).advance 5 =
             .running { processes := [([], { children := 1 }), ([1], { queue := requests rest })], elapsed }
               [([], ⟨«collect/1» (Dispatcher.ofTable Erlang.program.fun_table (depth + len rest + 1)) rest >>=
-                  fun r => K (.cons (.integer (n * 2)) r), some, none⟩),
+                  fun r => K (.cons (.integer (n * 2)) r), some, none, .top⟩),
                ([1], Task.child («serve/2» (Dispatcher.ofTable Erlang.program.fun_table (depth + len rest))
                   (.pid []) rest))]
               none false := by
@@ -232,11 +232,11 @@ defmodule ServerProofsTest do
         have replies_phase : ∀ elapsed (K : Term → Result) (zs : Term)
             (valid : «is_integer_list/1» zs = .ok (.atom "true")),
             (Config.running { processes := [([], { children := 1 }), ([1], { queue := requests zs })], elapsed }
-              [([], ⟨«collect/1» (Dispatcher.ofTable Erlang.program.fun_table (depth + len zs + 1)) zs >>= K, some, none⟩),
+              [([], ⟨«collect/1» (Dispatcher.ofTable Erlang.program.fun_table (depth + len zs + 1)) zs >>= K, some, none, .top⟩),
                ([1], Task.child («serve/2» (Dispatcher.ofTable Erlang.program.fun_table (depth + len zs)) (.pid []) zs))]
               none false).advance (5 * len zs) =
             .running { processes := [([], { children := 1 }), ([1], {})], elapsed }
-              [([], ⟨K (doubled zs), some, none⟩),
+              [([], ⟨K (doubled zs), some, none, .top⟩),
                ([1], Task.child («serve/2» (Dispatcher.ofTable Erlang.program.fun_table depth) (.pid []) .nil))]
               none false := by
           intro elapsed K zs valid
