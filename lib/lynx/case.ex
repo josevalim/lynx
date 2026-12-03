@@ -689,6 +689,14 @@ defmodule Lynx.Case do
 
       termination_suffix &Module.Types.Descr.unfold/1, ~LEAN"partial_fixpoint", recur: true
 
+  `partial_fixpoint` proves monotonicity by splitting the function's matches,
+  which takes too long for a match of many clauses, such as one per literal
+  argument. With `chunk_clauses: n`, every match of the function with more
+  than `n` clauses becomes a chain of matches of at most `n` clauses, each
+  ending with one that matches the rest:
+
+      termination_suffix &Decimal.pow10/1, ~LEAN"partial_fixpoint", chunk_clauses: 8
+
   Functions that are not pure, as those that use their process or call function
   values, cannot be partial fixed points. They need no suffix: when Lean cannot show that they terminate, each
   call to them takes one level of the law's depth, as receives do, and calls
@@ -737,7 +745,7 @@ defmodule Lynx.Case do
 
   @doc false
   def __termination_suffix__(module, {target, name, arity} = mfa, %Lynx.Lean{} = source, opts) do
-    opts = Keyword.validate!(opts, recur: false)
+    opts = Keyword.validate!(opts, recur: false, chunk_clauses: nil)
 
     case Module.get_attribute(module, :lynx_termination_suffixes) do
       nil ->
