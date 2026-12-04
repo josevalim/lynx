@@ -6,6 +6,7 @@ public import Lynx.Term.Bitstring.Matching
 public import Lynx.Term.Except
 public import Lynx.Concurrent.Trace
 public import Lynx.Servers.Counterexample
+public import Lynx.Runner.Equivariant
 
 /-! Elaborators and simplification procedures for translated programs and their proofs.
 

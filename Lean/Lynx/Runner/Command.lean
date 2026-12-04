@@ -218,6 +218,9 @@ private structure DecodeState where
   /-- The most alternatives a `match` of the definition being decoded may have,
   from its termination suffix's `chunk_clauses`. -/
   chunkClauses : Option Nat := none
+  /-- Whether to prove each definition equivariant (`lynx_equivariant`), as
+  translations for laws over any number of moves do. -/
+  equivariant : Bool := false
 
 private abbrev DecodeM := ReaderT Lean.Environment (StateT DecodeState (Except String))
 
@@ -2114,6 +2117,67 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
     "clients" (toJson (roles.size * instances))).setObjVal! "accept" accept
   return some (definition, statement)
 
+/-- The termination suffix of a definition the decoder built. -/
+private def suffixOf (declaration : Syntax) : Syntax :=
+  declaration[1][3][2]
+
+/-- That a definition, or each of a mutual group, is equivariant
+(`Lynx.Concurrent.Equivariant`), proven by `lynx_equivariant` with the
+definition's own termination, so recursive calls use the theorem itself. -/
+private def equivariantCommand (map : FileMap) (j : Json) (declaration : TSyntax `command) (withSuffix := true) :
+    DecodeM (Option (TSyntax `command)) := do
+  let info ← span map j
+  let (defs, suffixes) ← match (← str j "kind") with
+    | "def" => pure (#[j], #[suffixOf declaration.raw])
+    | "mutual" => do
+      let decls := declaration.raw[1].getArgs
+      pure (← arr j "defs", decls.map suffixOf)
+    | _ => return none
+  let rho := mkIdent `ρ
+  let owner := mkIdent `owner
+  let renamingType := mkIdent ``Lynx.Concurrent.Renaming
+  let pidType := mkIdent ``Lynx.PID
+  let termType := mkIdent ``Lynx.Term
+  let dispatcherType := mkIdent ``Lynx.Dispatcher
+  let rename := mkIdent ``Lynx.Term.rename
+  let equivariantDispatcher := mkIdent ``Lynx.Dispatcher.Equivariant
+  let dispatcherEquivariant := mkIdent `lynxEquivariant
+  let mut theorems := #[]
+  for (definition, suffix) in defs.zip suffixes do
+    -- Definitions of another module, as cut off functions, are not proven.
+    if (field definition "module").isOk then return none
+    let params ← (← arr definition "params").mapM (param map info)
+    let name := functionName (← str definition "name") params.size
+    let level ← level definition "purity" "dispatches"
+    let effectful := !returnsExcept level
+    let pure := level == "pure"
+    let mut binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder) :=
+      #[Unhygienic.run `(bracketedBinder| ($rho : $renamingType))]
+    if effectful then binders := binders.push (Unhygienic.run `(bracketedBinder| ($owner : $pidType)))
+    if !pure then binders := binders.push (Unhygienic.run `(bracketedBinder| ($dispatcherId : $dispatcherType)))
+    binders := binders ++ params.map fun p => Unhygienic.run `(bracketedBinder| ($p : $termType))
+    if !pure then
+      binders := binders.push (Unhygienic.run
+        `(bracketedBinder| ($dispatcherEquivariant : $equivariantDispatcher $rho $dispatcherId)))
+    let renamed := params.map fun p => (Unhygienic.run `(($rename $rho $p)) : TSyntax `term)
+    let leading : Array (TSyntax `term) := if pure then #[] else #[dispatcherId]
+    let original : TSyntax `term := Unhygienic.run `($name $(leading ++ params.map (⟨·.raw⟩))*)
+    let other : TSyntax `term := Unhygienic.run `($name $(leading ++ renamed)*)
+    let goal : TSyntax `term := if effectful then
+        Unhygienic.run `($(mkIdent ``Lynx.Concurrent.Equivariant.Rel) $rho $owner $original $other)
+      else Unhygienic.run `($(mkIdent ``Lynx.Concurrent.Equivariant.XRel) $rho $original $other)
+    let lemma := mkIdent (name.getId ++ `equivariant)
+    let theorem_ : TSyntax `command := Unhygienic.run
+      `(theorem $lemma $binders:bracketedBinder* : $goal := by lynx_equivariant)
+    -- The same termination as the definition's, unless it fell back to the
+    -- call depth, by which the theorem then recurses structurally too.
+    let definition := theorem_.raw[1]
+    let value := if withSuffix then definition[3].setArg 2 suffix else definition[3]
+    theorems := theorems.push (⟨theorem_.raw.setArg 1 (definition.setArg 3 value)⟩ : TSyntax `command)
+  let result : TSyntax `command := if theorems.size == 1 then theorems[0]!
+    else Unhygienic.run `(mutual $theorems:command* end)
+  return some ⟨withSpan info.info result⟩
+
 /-- Table metadata also gives kernel-checked application equations for every
 entry, so proofs can simplify dynamic calls through the program's dispatcher
 without inspecting the table or duplicating callback implementations. Pure
@@ -2558,7 +2622,7 @@ private def sourceMap (entry : Json) : FileMap :=
 private def inputImports (files : Array Json) (entry : Json) (env : Lean.Environment) :
     Except String (Array String) := do
   let moduleName ← str entry "module"
-  (← arr entry "imports").mapM fun j => do
+  let imports ← (← arr entry "imports").mapM fun j => do
     let name ← j.getStr?
     let name := if (name.startsWith "Erlang." || name.startsWith "Elixir.") &&
         (name == moduleName || !files.any (fun file => (str file "module").toOption == some name)) then
@@ -2566,6 +2630,10 @@ private def inputImports (files : Array Json) (entry : Json) (env : Lean.Environ
       else name
     let id ← (identifier name).run env |>.run' {}
     return id.getId.toString
+  -- Proofs of equivariance use the built-ins' lemmas.
+  if (field entry "equivariant").toOption == some (.bool true) then
+    return imports.push "Lynx.Runner.Equivariant.Builtins"
+  return imports
 
 /-- Lean options set at the top of every translated module. -/
 private def optionCommands (j : Json) : Except String (Array (TSyntax `command)) := do
@@ -2606,7 +2674,8 @@ private def decodeFile (files : Array Json) (entry : Json) (env : Lean.Environme
     let map := if source?.isSome then FileMap.ofString "" else sourceMap entry
     let (moduleName, imports, commands, state, reexportImports, alternatives) ← IO.ofExcept do
       fields entry ["file", "module", "imports", "contents", "cache_key", "source",
-        "dispatcher_purity"]
+        "dispatcher_purity", "equivariant"]
+      let equivariant := (field entry "equivariant").toOption == some (.bool true)
       let dispatcherPurity ← match field entry "dispatcher_purity" with
         | .error _ => pure none
         | .ok value => do
@@ -2629,12 +2698,21 @@ private def decodeFile (files : Array Json) (entry : Json) (env : Lean.Environme
           let key := s!"{← str definition "name"}/{(← arr definition "params").size}"
           let level ← resolveLevel dispatcherPurity definition "purity" "dispatches"
           purities := purities.insert key level
-      let decode : DecodeM (Array (Array (TSyntax `command)) × Array (Option (TSyntax `command))) := do
+      let decode : DecodeM (Array (Array (TSyntax `command)) × Array (Option (TSyntax `command)) ×
+          Array (Option (TSyntax `command × TSyntax `command))) := do
         let decoded ← contents.mapM (commands map)
         let bounded ← contents.mapM (boundedCommand map)
-        pure (decoded, bounded)
-      let ((commands, bounded), state) ← decode |>.run env |>.run
-        { purities, dispatcherPurity }
+        -- Each definition proven equivariant, after it, for laws over any number
+        -- of moves, with an alternative for definitions bounded by the depth.
+        let proofs ← (contents.zip decoded).mapM fun (content, commands) => do
+          unless equivariant do return none
+          let some declaration := commands.back? | return none
+          let some proof ← equivariantCommand map content declaration | return none
+          let some unbounded ← equivariantCommand map content declaration (withSuffix := false) | return none
+          return some (proof, unbounded)
+        pure (decoded, bounded, proofs)
+      let ((commands, bounded, proofs), state) ← decode |>.run env |>.run
+        { purities, dispatcherPurity, equivariant }
       -- Generated Core may contain unused match alternatives. Scope the
       -- option to generated declarations, restoring diagnostics for laws.
       let ignoreUnused := mkIdent `match.ignoreUnusedAlts
@@ -2655,6 +2733,9 @@ private def decodeFile (files : Array Json) (entry : Json) (env : Lean.Environme
         alternatives := alternatives ++ Array.replicate (commands[i]!.size - 1) none
         if !commands[i]!.isEmpty then alternatives := alternatives.push bounded[i]!
         sectionCommands := sectionCommands ++ commands[i]!
+        if let some (proof, unbounded) := proofs[i]! then
+          sectionCommands := sectionCommands.push proof
+          alternatives := alternatives.push (if bounded[i]!.isSome then some unbounded else none)
       if generatedSection then sectionCommands := sectionCommands.push (Unhygienic.run `(end))
       let visibility := Unhygienic.run `(@[expose] public section)
       let start := Unhygienic.run `(namespace $namespaceId)

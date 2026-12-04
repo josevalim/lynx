@@ -1362,6 +1362,14 @@ def RequestRenamed : Request → Request → Prop
       published' = published.rename ρ ∧ Option.Rel ρ.CheckRenamed check check'
   | query, query' => query' = ρ.request query
 
+/-- A request other than publishing is related to its renaming. -/
+theorem requestRenamed_of_eq {query query' : Request} (unpublished : ∀ published check, query ≠ .publish published check)
+    (same : query' = ρ.request query) : ρ.RequestRenamed query query' := by
+  subst same
+  cases query with
+  | publish published check => exact absurd rfl (unpublished published check)
+  | _ => rfl
+
 end Renaming
 
 /-- Computations of a process that take the same steps up to renaming: from

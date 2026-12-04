@@ -10,6 +10,8 @@ public import Lynx.Modules
 public import Lynx.Servers.Client
 public import Lynx.Servers.Unbounded
 public import Lynx.Concurrent.Rename
+public import Lynx.Concurrent.Equivariant
+public import Lynx.Runner.Equivariant
 
 -- Keep constructor and table adapter signatures part of the API check.
 private def bitstringConstructor : (bytes : ByteArray) → (lastBits : Fin 8) →
@@ -478,6 +480,13 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Concurrent.Config.running",
   "Lynx.Concurrent.Config.start",
   "Lynx.Concurrent.Config.successors",
+  "Lynx.Concurrent.Equivariant.Rel",
+  "Lynx.Concurrent.Equivariant.Renames",
+  "Lynx.Concurrent.Equivariant.Renames.rename",
+  "Lynx.Concurrent.Equivariant.TRel",
+  "Lynx.Concurrent.Equivariant.XRel",
+  "Lynx.Concurrent.Equivariant.renameArray",
+  "Lynx.Concurrent.Equivariant.rex",
   "Lynx.Concurrent.Event",
   "Lynx.Concurrent.MemoHint",
   "Lynx.Concurrent.MemoHint.explore",
@@ -508,6 +517,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Dispatch.dispatch",
   "Lynx.Dispatch.mk",
   "Lynx.Dispatcher",
+  "Lynx.Dispatcher.Equivariant",
   "Lynx.Dispatcher.badarity",
   "Lynx.Dispatcher.badfun",
   "Lynx.Dispatcher.call",
@@ -948,7 +958,7 @@ public declarations outside it, which proofs are about, and those the docs and
 the runner name. Proofs that unfold the model may still name counted ones. -/
 private def kernelNamespace : String := "Lynx.Concurrent."
 
-private def expectedKernelCount : Nat := 495
+private def expectedKernelCount : Nat := 503
 
 private def sorted (items : List String) : Array String :=
   (items.mergeSort (fun left right => left < right)).toArray

@@ -316,6 +316,53 @@ defmodule Lynx.RunnerTest do
              "def _root_.Elixir.Owner.«helper/0»"
   end
 
+  @tag :tmp_dir
+  test "proves translated functions equivariant when the file asks", %{tmp_dir: tmp_dir} do
+    # Structural and well-founded recursion, in mutual groups: each theorem
+    # recurses as its definition does.
+    %{"files" => [file]} = JSON.decode!(File.read!(Path.join(@translations_dir, "mutual.json")))
+    file = Map.put(file, "equivariant", true)
+
+    assert [%{status: :ok, diagnostics: []}] =
+             Lynx.Commands.verify!(@lean_dir, [file], debug_dir: tmp_dir, debug: :lean)
+
+    source = File.read!(Path.join(tmp_dir, "Erlang/mutual.lean"))
+    assert source =~ "theorem «odd/1».equivariant"
+    assert source =~ "theorem «inner/6».equivariant"
+    # The definitions' and the theorems' termination measures.
+    assert length(String.split(source, "termination_by")) == 7
+  end
+
+  @tag :tmp_dir
+  test "proves marked translations equivariant through their built-ins", %{tmp_dir: tmp_dir} do
+    core =
+      cerl("""
+      -module(marked_calls).
+      -export([entry/2]).
+      entry(Pid, Map) when is_map(Map) ->
+          Pid ! {self(), maps:get(key, Map)},
+          case Pid == self() of
+              true -> [Pid | maps:put(key, Pid, Map)];
+              false -> lists_append([Pid], [Map])
+          end.
+      lists_append(Left, Right) -> Left ++ Right.
+      """)
+
+    files =
+      Lynx.Translation.new(marked: true)
+      |> Lynx.Translation.add({"marked_calls.erl", core})
+      |> Lynx.Translation.translate(:marked_calls, [{:entry, 2}])
+      |> Lynx.Translation.assemble()
+
+    assert Enum.all?(files, &(&1["equivariant"] == true or &1["module"] == "Erlang.program"))
+
+    results = Lynx.Commands.verify!(@lean_dir, files, debug_dir: tmp_dir, debug: :lean)
+    assert Enum.all?(results, &match?(%{status: :ok, diagnostics: []}, &1))
+
+    source = File.read!(Path.join(tmp_dir, "Erlang/marked_calls.lean"))
+    assert source =~ "theorem «entry/2».equivariant"
+  end
+
   test "function table purity metadata is checked rather than trusted" do
     %{"files" => files} = JSON.decode!(File.read!(Path.join(@translations_dir, "functions.json")))
     [source_file, table_file] = files
@@ -596,6 +643,33 @@ defmodule Lynx.RunnerTest do
         assert error.message =~ message
       end
     end
+  end
+
+  defp cerl(source) do
+    forms =
+      {String.to_charlist(source), {1, 1}}
+      |> Stream.unfold(fn {chars, line} ->
+        result =
+          case :erl_scan.tokens([], chars, line) do
+            {:more, continuation} -> :erl_scan.tokens(continuation, :eof, line)
+            done -> done
+          end
+
+        case result do
+          {:done, {:eof, _}, _} ->
+            nil
+
+          {:done, {:ok, tokens, next_line}, rest} ->
+            assert {:ok, form} = :erl_parse.parse_form(tokens)
+            {form, {rest, next_line}}
+        end
+      end)
+      |> Enum.to_list()
+
+    assert {:ok, _module, core, _warnings} =
+             :compile.forms(forms, [:to_core, :return_errors, :return_warnings])
+
+    core
   end
 
   defp definition(name, body, purity \\ "pure") do
