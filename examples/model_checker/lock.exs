@@ -126,7 +126,7 @@ defmodule LockProofsTest do
       refine ⟨8, ?_⟩
       exact Lynx.Servers.concurrent_of_check
         (Lynx.apply «lockers_finish:server/1» [] 8 argument) 1 2 256
-        (by lynx_kernel)
+        (by lynx_check)
       """
 
     # The lock is held whenever someone waits for it, and only its holder
@@ -142,7 +142,7 @@ defmodule LockProofsTest do
       refine ⟨8, ?_⟩
       exact Lynx.Servers.concurrent_of_check
         (Lynx.apply «only_the_holder_holds:server/0» [] 8) 1 2 1024
-        (by first | lynx_native | lynx_counterexample)
+        (by first | lynx_check | lynx_counterexample)
       """
 
     # Each locker first chooses to skip, so reaching a run where the second

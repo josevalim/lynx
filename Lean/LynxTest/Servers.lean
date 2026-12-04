@@ -651,7 +651,7 @@ theorem bad_return_fails :
 
 /-- Settled runs prove the law over every run. -/
 example : Lynx.Servers.concurrent 1 2 anything (root counter caller 1 2) :=
-  Lynx.Servers.concurrent_of_check _ 1 2 128 (by lynx_counterexample; lynx_kernel)
+  Lynx.Servers.concurrent_of_check _ 1 2 128 (by lynx_counterexample; lynx_check_kernel)
 
 /-- And some run settles: here, always taking the first step. -/
 example : Lynx.Servers.reachable 1 1 anything (root counter caller 1 1) :=
@@ -659,6 +659,6 @@ example : Lynx.Servers.reachable 1 1 anything (root counter caller 1 1) :=
 
 /-- Checking runs for one elapsed time in compiled code proves the law too. -/
 example : Lynx.Servers.concurrent 1 2 anything (root counter caller 1 2) :=
-  Lynx.Servers.concurrent_of_check _ 1 2 128 (by lynx_native)
+  Lynx.Servers.concurrent_of_check _ 1 2 128 (by lynx_check_native)
 
 end LynxTest.Servers

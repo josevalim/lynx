@@ -353,8 +353,8 @@ end Counterexample
 section Kernel
 open Lean Meta Elab Tactic
 
-/-- Prove a goal `lhs = true` by kernel evaluation, as `lynx_kernel` does. -/
-private meta def closeByKernel (goal : MVarId) (tactic : String := "lynx_kernel") : MetaM Unit :=
+/-- Prove a goal `lhs = true` by kernel evaluation, as `lynx_check_kernel` does. -/
+private meta def closeByKernel (goal : MVarId) (tactic : String := "lynx_check_kernel") : MetaM Unit :=
   goal.withContext do
     let type ← instantiateMVars (← goal.getType)
     let expected := s!"{tactic} expects a goal `lhs = true`"
@@ -370,7 +370,7 @@ private meta def closeByKernel (goal : MVarId) (tactic : String := "lynx_kernel"
     let closedValue ← mkLambdaFVars locals
       (mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.true))
     let levelParams := (collectLevelParams {} closedType).params.toList
-    let name ← mkAuxDeclName `_lynx_kernel
+    let name ← mkAuxDeclName `_lynx_check_kernel
     addDecl (.thmDecl { name, levelParams, type := closedType, value := closedValue })
     goal.assign (mkAppN (mkConst name (levelParams.map mkLevelParam)) arguments)
 
@@ -378,13 +378,13 @@ private meta def closeByKernel (goal : MVarId) (tactic : String := "lynx_kernel"
 in compiled code (`evaluateApart`) and asserting the result with an axiom. -/
 private meta def closeByNative (goal : MVarId) (law? : Option Name) : MetaM Unit := goal.withContext do
   let type ← instantiateMVars (← goal.getType)
-  let some (_, lhs, _) := type.eq? | throwError "lynx_native expects a goal `lhs = true`"
+  let some (_, lhs, _) := type.eq? | throwError "lynx_check_native expects a goal `lhs = true`"
   let levels := (collectLevelParams {} type).params.toList
-  let isTrue ← unsafe evaluateApart Bool "lynx_native" "check" law? `_native.lynx_native.decl
+  let isTrue ← unsafe evaluateApart Bool "lynx_check_native" "check" law? `_native.lynx_check_native.decl
     (mkConst ``Bool) lhs levels
   unless isTrue do
-    throwError "lynx_native evaluated that the check{indentExpr lhs}\nis false"
-  let axiomName ← mkAuxDeclName `_native.lynx_native.ax
+    throwError "lynx_check_native evaluated that the check{indentExpr lhs}\nis false"
+  let axiomName ← mkAuxDeclName `_native.lynx_check_native.ax
   addDecl (.axiomDecl { name := axiomName, levelParams := levels, type, isUnsafe := false })
   goal.assign (mkConst axiomName (levels.map mkLevelParam))
 
@@ -435,12 +435,11 @@ private meta def kernelHints (accept depth config : Expr) : TacticM Expr := do
     let none := mkLambda `_ .default (mkConst ``Lynx.PID) (mkLambda `_ .default (mkConst ``Nat) (mkNatLit 0))
     let closed := closed.replaceFVars (elapsed.map mkFVar) (elapsed.map fun _ => none)
     if closed.hasFVar || closed.hasMVar then return fallback
-    let codes ← unsafe evaluateApart (List Nat) "lynx_kernel" "hints" (← Term.getDeclName?) `_lynx_kernel_hints
+    let codes ← unsafe evaluateApart (List Nat) "lynx_check_kernel" "hints" (← Term.getDeclName?) `_lynx_check_kernel_hints
       (← mkAppM ``List #[mkConst ``Nat]) closed (safety := .unsafe)
-    let codes := codes.toArray
-    return (decodeHints codes 0).1
+    return (decodeHints codes.toArray 0).1
   catch error =>
-    logWarning m!"lynx_kernel checks every configuration, as it could not compute which to skip: \
+    logWarning m!"lynx_check_kernel checks every configuration, as it could not compute which to skip: \
       {error.toMessageData}"
     return fallback
 
@@ -471,7 +470,7 @@ values. The elaborator does not evaluate it, and no axiom is added. A check of
 a program returning a term is checked as `Lynx.Concurrent.checkGuidedTerm`
 checks it, skipping the configurations compiled code found it checked already,
 when the goal is closed but for the time elapsed. -/
-syntax (name := kernelTactic) "lynx_kernel" : tactic
+syntax (name := kernelTactic) "lynx_check_kernel" : tactic
 
 @[tactic kernelTactic] public meta def evalKernel : Tactic := fun _ => do
   -- Checking for every elapsed time leaves it unknown.
@@ -482,9 +481,9 @@ syntax (name := kernelTactic) "lynx_kernel" : tactic
   replaceMainGoal []
 
 /-- Prove a closed goal `lhs = true` by evaluating `lhs` in compiled code, as
-`native_decide` does, typically two orders of magnitude faster than `lynx_kernel`.
+`native_decide` does, typically two orders of magnitude faster than `lynx_check_kernel`.
 The proof trusts Lean's compiler instead of its kernel: it depends on an axiom
-`lynx_native` adds stating `lhs = true`, as `native_decide` does, which a law only accepts when it
+`lynx_check_native` adds stating `lhs = true`, as `native_decide` does, which a law only accepts when it
 trusts native evaluation (`trust: :native`). The compiled code includes every `implemented_by` and
 `extern` replacement the evaluation reaches, which the proof then trusts too.
 The goal must not depend on any variable, such as a law's input. A goal
@@ -492,7 +491,7 @@ The goal must not depend on any variable, such as a law's input. A goal
 takes, is proven for one elapsed time (`Checked.uncanceled`), which fails when a
 run cancels a timer yet to fire, skipping configurations already checked
 (`Lynx.Concurrent.checkMemo`). -/
-syntax (name := nativeTactic) "lynx_native" : tactic
+syntax (name := nativeTactic) "lynx_check_native" : tactic
 
 @[tactic nativeTactic] public meta def evalNative : Tactic := fun _ => do
   -- Compiled code checks for one elapsed time, rejecting runs that cancel a
@@ -506,25 +505,38 @@ syntax (name := nativeTactic) "lynx_native" : tactic
   let goal ← getMainGoal
   goal.withContext do
     let type ← instantiateMVars (← goal.getType)
-    let expected := "lynx_native expects a goal `lhs = true`"
+    let expected := "lynx_check_native expects a goal `lhs = true`"
     let some (_, _, rhs) := type.eq? | throwError expected
     unless rhs.isConstOf ``Bool.true do throwError expected
-    if type.hasMVar then throwError "lynx_native expects a goal without metavariables"
+    if type.hasMVar then throwError "lynx_check_native expects a goal without metavariables"
     let fvars := (collectFVars {} type).fvarIds
     unless fvars.isEmpty do
       let names ← fvars.mapM (·.getUserName)
-      throwError "lynx_native evaluates closed goals, but this one depends on {names.toList}"
+      throwError "lynx_check_native evaluates closed goals, but this one depends on {names.toList}"
   try closeByNative (← getMainGoal) (← Term.getDeclName?)
   catch error =>
     throwError "{error.toMessageData}\nA check of runs for one elapsed time fails when a run cancels a \
-      timer yet to fire, whose reply reads the time elapsed: prove it with `lynx_kernel` instead. \
+      timer yet to fire, whose reply reads the time elapsed: prove it with `lynx_check_kernel` instead. \
       `lynx_counterexample` shows a failing run."
+
+/-- Check a law as it trusts: in compiled code (`lynx_check_native`) when it
+trusts native evaluation (`trust: :native`), and otherwise in the kernel
+(`lynx_check_kernel`). The runner tells it which laws trust native evaluation
+(`Lynx.Concurrent.nativeTrusted`), so outside the runner, such as in a source
+it wrote for debugging, it checks in the kernel. -/
+syntax (name := checkTactic) "lynx_check" : tactic
+
+@[tactic checkTactic] public meta def evalCheck : Tactic := fun _ => do
+  let trusted ← nativeTrusted.get
+  let module := (← getEnv).mainModule
+  let native := (← Term.getDeclName?).any fun law => trusted.contains (module, law)
+  if native then evalNative (← `(tactic| lynx_check_native)) else evalKernel (← `(tactic| lynx_check_kernel))
 
 /-- Prove a goal `Lynx.Concurrent.Config.reaches accept schedule config = true`
 for a schedule left to find, as `Lynx.reachable_of_schedule` states it. The
 search runs the program in Lean's interpreter, taking every natural number in
 the configuration, such as a law's call depth, to be zero, and the kernel then
-follows the schedule it finds, as `lynx_kernel` does. Only the kernel's check
+follows the schedule it finds, as `lynx_check_kernel` does. Only the kernel's check
 is trusted. The search follows runs of at most the given number of steps,
 1000 by default. It tries every interleaving in turn, so ruling out an outcome
 no run reaches can take long; a smaller bound limits the search. -/

@@ -177,7 +177,7 @@ defmodule TaskProofsTest do
       exact Lynx.concurrent_of_check
         (Lynx.apply «ignore_drains_reply:ensures/0» Erlang.program.fun_table 4)
         Lynx.Outcome.isTrue 300
-        (by first | lynx_kernel | lynx_counterexample)
+        (by first | lynx_check | lynx_counterexample)
         fun _ => Lynx.Outcome.eq_of_isTrue
       """
   end
@@ -210,7 +210,7 @@ defmodule TaskProofsTest do
       exact Lynx.concurrent_of_check
         (Lynx.apply «await_drains_reply:ensures/0» Erlang.program.fun_table 4)
         Lynx.Outcome.isTrue 300
-        (by first | lynx_kernel | lynx_counterexample)
+        (by first | lynx_check | lynx_counterexample)
         fun _ => Lynx.Outcome.eq_of_isTrue
       """
   end
@@ -263,7 +263,7 @@ defmodule TaskProofsTest do
       exact Lynx.concurrent_of_check
         (Lynx.apply «await_many_drains_replies:ensures/0» Erlang.program.fun_table 4)
         Lynx.Outcome.isTrue 600
-        (by first | lynx_kernel | lynx_counterexample)
+        (by first | lynx_check | lynx_counterexample)
         fun _ => Lynx.Outcome.eq_of_isTrue
       """
   end

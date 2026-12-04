@@ -80,8 +80,8 @@ private def skipped (config : Config Term) : Nat × Nat :=
 #guard let (done, hinted) := skipped (.start {} three fun _ _ => 0); hinted > 0 && done == hinted
 
 #guard_msgs in
-/-- `lynx_kernel` checks with the hints compiled code computes, without warnings. -/
-theorem senders_return : check accept 60 (.start {} three fun _ _ => 0) = true := by lynx_kernel
+/-- `lynx_check_kernel` checks with the hints compiled code computes, without warnings. -/
+theorem senders_return : check accept 60 (.start {} three fun _ _ => 0) = true := by lynx_check_kernel
 
 /-- Children that send `ok` once the root canceled a timer yet to fire, whose
 reply depends on the time elapsed. -/
@@ -103,8 +103,34 @@ private def canceling : Result := do
 #guard let (done, hinted) := skipped (.start {} canceling fun _ _ => 0); done == hinted
 
 #guard_msgs in
-/-- `lynx_kernel` checks for every time elapsed. -/
-theorem canceling_returns : Checked accept 60 canceling := by lynx_kernel
+/-- `lynx_check_kernel` checks for every time elapsed. -/
+theorem canceling_returns : Checked accept 60 canceling := by lynx_check_kernel
+
+/-- Accepts no run. -/
+private def never (_ : Config Term) : Bool := false
+
+/-- Accepts runs returning `ok`, which some runs of `canceling` do not. -/
+private def returnsOk (config : Config Term) : Bool := config.outcome matches .ok (.atom "ok")
+
+/-- Whether plain, memoized and guided checks agree. -/
+private def agree (accepts : Config Term → Bool) (computation : Result) : Bool :=
+  let config := Config.start {} computation fun _ _ => 0
+  let checked := check accepts 60 config
+  checkMemo accepts 60 config == checked && checkGuided accepts 60 (memoHints accepts 60 config) config == checked
+
+-- Plain, memoized and guided checks accept and reject the same programs.
+#guard [two, three, canceling].all fun program => [accept, never, returnsOk].all fun accepts => agree accepts program
+#guard !check never 60 (.start {} three fun _ _ => 0) && !check returnsOk 60 (.start {} canceling fun _ _ => 0)
+
+/-- Both tactics prove the same laws, in the kernel and in compiled code. -/
+theorem senders_return_native : check accept 60 (.start {} three fun _ _ => 0) = true := by lynx_check_native
+theorem two_return : check accept 60 (.start {} two fun _ _ => 0) = true := by lynx_check_kernel
+theorem two_return_native : check accept 60 (.start {} two fun _ _ => 0) = true := by lynx_check_native
+
+-- Compiled code checks for one elapsed time, so it rejects runs canceling a
+-- timer yet to fire (`Checked.uncanceled`), which the kernel checks for every
+-- elapsed time (`canceling_returns`).
+#guard !check (fun last => accept last && last.uncanceled) 60 (.start {} canceling fun _ _ => 0)
 
 -- Wrong hints never skip a configuration not saved.
 example : checkGuided accept 60 (.save 0 [.hit 0, .hit 7, .save 3 [.hit 3]]) (.start {} two fun _ _ => 0) = true := by

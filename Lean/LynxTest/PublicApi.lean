@@ -978,6 +978,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Concurrent.memoHints",
   "Lynx.Concurrent.memoHintsTerm",
   "Lynx.Concurrent.nativeEnvironments",
+  "Lynx.Concurrent.nativeTrusted",
   "Lynx.Concurrent.optionIdentical",
   "Lynx.Concurrent.pidBefore",
   "Lynx.Concurrent.pushDigest",

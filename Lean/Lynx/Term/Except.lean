@@ -64,7 +64,7 @@ private def cutoffImpl (function : String) : Except Exception α :=
 
 /-- A translation cutoff of `function` does not return. Compiled code records
 reaching it for reports, and then does not return either, as proofs that
-evaluate compiled code (`lynx_native`) rely on. -/
+evaluate compiled code (`lynx_check_native`) rely on. -/
 @[expose, implemented_by cutoffImpl]
 def cutoff (_function : String) : Except Exception α := .error .exhausted
 

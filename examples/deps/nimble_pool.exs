@@ -1,4 +1,4 @@
-# LYNX_DEBUG=lean LYNX_CACHE=0 elixir examples/deps/nimble_pool.exs
+# LYNX_DEBUG=lean LYNX_CACHE=0 elixir examples/deps/nimble_pool.exs [--trust kernel]
 # Laws of NimblePool over every interleaving of callers that check workers
 # out and return them, break them, close them, or exit or die while holding
 # them, for lazy and eager pools.
@@ -12,6 +12,11 @@
 # see the schedules. eager_checkouts_are_exclusive fails there too, only
 # because 1.1.0 ignores the pool state handle_cancelled/2 returns, which
 # 1.2.0 keeps.
+#
+# The laws are checked in compiled code (`trust: :native`), as they explore
+# thousands of runs. With `--trust kernel`, Lean's kernel checks those it can,
+# in a minute or two each: the exclusive laws enumerate maps, whose order the
+# kernel cannot evaluate, so they are always checked in compiled code.
 
 Mix.install([
   {:lynx, path: Path.expand("../..", __DIR__)},
@@ -115,6 +120,18 @@ end
 defmodule NimblePoolProofsTest do
   use ExUnit.Case, async: true
   use Lynx.Case
+  # Checking the laws in the kernel takes minutes.
+  @moduletag timeout: :infinity
+
+  # What checks the laws the kernel can check, from `--trust kernel`, and
+  # otherwise compiled code.
+  {options, _} = OptionParser.parse!(System.argv(), strict: [trust: :string])
+
+  @trust (case Keyword.get(options, :trust, "native") do
+            "native" -> :native
+            "kernel" -> :kernel
+            other -> raise ArgumentError, "--trust must be native or kernel, got: #{other}"
+          end)
 
   # The pool holds no more workers than its size, idle or checked out, nor
   # the same worker twice, and its Resource pool state counts those checked
@@ -228,7 +245,7 @@ defmodule NimblePoolProofsTest do
       refine ⟨16, ?_⟩
       exact Lynx.Servers.concurrent_of_check
         (Lynx.apply «lazy_checkouts_are_exclusive:server/0» Erlang.program.fun_table 16) 1 2 4096
-        (by first | lynx_native | lynx_counterexample)
+        (by first | lynx_check | lynx_counterexample)
       """
 
     server_law eager_checkouts_are_exclusive,
@@ -244,7 +261,7 @@ defmodule NimblePoolProofsTest do
       refine ⟨16, ?_⟩
       exact Lynx.Servers.concurrent_of_check
         (Lynx.apply «eager_checkouts_are_exclusive:server/0» Erlang.program.fun_table 16) 1 2 4096
-        (by first | lynx_native | lynx_counterexample)
+        (by first | lynx_check | lynx_counterexample)
       """
 
     # Every borrower finishes, and the pool ends drained?/2.
@@ -255,12 +272,12 @@ defmodule NimblePoolProofsTest do
       },
       bound: [moves: 1, instances: 2],
       expects: drained?(states.servers.pool, 1),
-      trust: :native,
+      trust: @trust,
       proof: ~LEAN"""
       refine ⟨16, ?_⟩
       exact Lynx.Servers.concurrent_of_check
         (Lynx.apply «lazy_borrowers_finish:server/0» Erlang.program.fun_table 16) 1 2 4096
-        (by first | lynx_native | lynx_counterexample)
+        (by first | lynx_check | lynx_counterexample)
       """
 
     server_law eager_borrowers_finish,
@@ -270,12 +287,12 @@ defmodule NimblePoolProofsTest do
       },
       bound: [moves: 1, instances: 2],
       expects: drained?(states.servers.pool, 1),
-      trust: :native,
+      trust: @trust,
       proof: ~LEAN"""
       refine ⟨16, ?_⟩
       exact Lynx.Servers.concurrent_of_check
         (Lynx.apply «eager_borrowers_finish:server/0» Erlang.program.fun_table 16) 1 2 4096
-        (by first | lynx_native | lynx_counterexample)
+        (by first | lynx_check | lynx_counterexample)
       """
   end
 end
