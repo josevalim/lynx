@@ -102,7 +102,7 @@ contexts:
       scope: keyword.other.lean4
     - match: '[λ∀∃Π∑]'
       scope: keyword.other.lean4
-    - match: '{{ident_start}}(simp_all|simp_arith|simpa|simp|dsimp|exacts|exact|apply|refine''|refine|intros|intro|rintro|rcases|cases|obtain|induction|rename_i|constructor|omega|native_decide|decide|rwa|rw|rewrite|unfold|norm_num|nlinarith|linarith|contradiction|assumption|trivial|specialize|subst|congr|ext|funext|case|all_goals|any_goals|repeat|try|cbv|rfl|exfalso|absurd|injection|generalize|revert|conv|aesop|grind|positivity|field_simp|push_neg|by_cases|by_contra|lynx_kernel|lynx_counterexample){{ident_end}}'
+    - match: '{{ident_start}}(simp_all|simp_arith|simpa|simp|dsimp|exacts|exact|apply|refine''|refine|intros|intro|rintro|rcases|cases|obtain|induction|rename_i|constructor|omega|native_decide|decide|rwa|rw|rewrite|unfold|norm_num|nlinarith|linarith|contradiction|assumption|trivial|specialize|subst|congr|ext|funext|case|all_goals|any_goals|repeat|try|cbv|rfl|exfalso|absurd|injection|generalize|revert|conv|aesop|grind|positivity|field_simp|push_neg|by_cases|by_contra|lynx_check_kernel|lynx_check_native|lynx_check|lynx_counterexample){{ident_end}}'
       scope: keyword.other.tactic.lean4
     - match: '(?<![\p{L}\p{N}_''!?])(true|false|True|False){{ident_end}}'
       scope: constant.language.lean4

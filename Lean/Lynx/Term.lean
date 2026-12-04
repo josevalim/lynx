@@ -84,8 +84,8 @@ public theorem concurrent_of_invariant (computation : Result α)
 /-- Exploring every run of a closed program establishes its outcome. Prove
 `checked` by evaluation, with a depth bounding the steps of each run, and an
 `accept` that only accepts the outcome, such as `Lynx.Outcome.isTrue`: with
-`lynx_kernel` or `Concurrent.Checked.everyElapsed` for an unknown time elapsed,
-or with `lynx_native` for one (`Concurrent.Checked`). -/
+`lynx_check_kernel` or `Concurrent.Checked.everyElapsed` for an unknown time elapsed,
+or with `lynx_check_native` for one (`Concurrent.Checked`). -/
 public theorem concurrent_of_check (computation : Result α) (accept : Outcome α → Bool)
     (depth : Nat) (checked : Concurrent.Checked (accept ·.outcome) depth computation)
     {outcome : Outcome α} (accepted : ∀ result, accept result = true → result = outcome) :

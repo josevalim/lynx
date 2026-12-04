@@ -54,7 +54,7 @@ defmodule SelfKillProofsTest do
       exact Lynx.concurrent_of_check
         (Lynx.apply «self_kill_is_final:ensures/0» Erlang.program.fun_table 2)
         Lynx.Outcome.isTrue 64
-        (by lynx_kernel)
+        (by lynx_check)
         fun _ => Lynx.Outcome.eq_of_isTrue
       """
 
@@ -65,7 +65,7 @@ defmodule SelfKillProofsTest do
       exact Lynx.concurrent_of_check
         (Lynx.apply «self_signal_is_either:ensures/0» Erlang.program.fun_table 2)
         Lynx.Outcome.isTrue 64
-        (by lynx_kernel)
+        (by lynx_check)
         fun _ => Lynx.Outcome.eq_of_isTrue
       """
 

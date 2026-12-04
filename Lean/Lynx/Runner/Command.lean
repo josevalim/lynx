@@ -80,7 +80,7 @@ a helper of the law's variables and its state, which its loop checks
 (`GenServer.Callbacks.invariant`), and the law an
 `always` helper of the law's variables and the published states,
 which every server checks (`Lynx.Servers.root`). Its statement is unchanged. A theorem with `trust: "native"` may prove `lhs = true` goals by
-compiled evaluation (`lynx_native`), whose axioms its audit then accepts, and
+compiled evaluation (`lynx_check_native`), whose axioms its audit then accepts, and
 cannot be exported; `"kernel"`, the default, accepts only the kernel's. An absent requires helper
 means no assumption. Helpers that are not pure
 are called through `Lynx.apply helper table depth`, which passes them the dispatcher of the
@@ -2363,12 +2363,12 @@ private def terminationFailure (message : Message) : IO Bool := do
 kernel check finish, while other proofs elaborate alongside it.
 
 Laws are elaborated after the declarations that follow them, up to a command that is not a
-declaration, such as `end`, so that `lynx_native` compiles and evaluates their checks in the
+declaration, such as `end`, so that `lynx_check_native` compiles and evaluates their checks in the
 environment before them (`Lynx.Concurrent.nativeEnvironments`), where no law is still
 elaborating, and the laws of a file check in parallel. -/
 private def elaborateFile (env : Lean.Environment) (file : String) (map : FileMap)
     (commands : Array (TSyntax `command)) (theoremNames : Array Name)
-    (alternatives : Array (Option (TSyntax `command)) := #[])
+    (alternatives : Array (Option (TSyntax `command)) := #[]) (nativeTheorems : Array Name := #[])
     : IO (Elab.Command.State × Array (Message × Option Name) × Array Json × Array Nat) := do
   let action : Elab.Command.CommandElabM
       (Array (Message × Option Name) × Array Json × Array Nat) := do
@@ -2395,6 +2395,9 @@ private def elaborateFile (env : Lean.Environment) (file : String) (map : FileMa
       let qualified := law.map ((← getCurrNamespace) ++ ·)
       if let (some name, some env) := (qualified, before) then
         Lynx.Concurrent.nativeEnvironments.modify (·.insert (module, name) env)
+      if let (some law, some name) := (law, qualified) then
+        if nativeTheorems.contains law then
+          Lynx.Concurrent.nativeTrusted.modify (·.insert (module, name))
       let started ← IO.monoMsNow
       let saved ← get
       Elab.Command.elabCommandTopLevel cmd
@@ -2458,6 +2461,7 @@ private def elaborateFile (env : Lean.Environment) (file : String) (map : FileMa
     finally
       -- Every proof has finished, or failed.
       Lynx.Concurrent.nativeEnvironments.modify (·.filter fun (module, _) _ => module != env.mainModule)
+      Lynx.Concurrent.nativeTrusted.modify (·.filter fun (module, _) => module != env.mainModule)
   return (state, messages, theorems, bounded)
 
 /-- One input file, decoded directly to Lean commands without elaboration. -/
@@ -2987,13 +2991,13 @@ private def unimportable (entry : Json) (error : IO.Error) : Verified :=
       ("diagnostics", .arr #[diagnostic file module "error" error.toString])]
     source? := none, module? := none, artifacts := {} }
 
-/-- Whether an axiom is one `native_decide` or `lynx_native` adds for the
+/-- Whether an axiom is one `native_decide` or `lynx_check_native` adds for the
 closed `lhs = true` it evaluated in compiled code, which a law that trusts
 native evaluation accepts. -/
 private def nativeAxiom (name : Name) : CoreM Bool := do
   let components := name.components.map (·.toString)
   let some index := components.idxOf? "_native" | return false
-  unless components[index + 1]? == some "native_decide" || components[index + 1]? == some "lynx_native" do
+  unless components[index + 1]? == some "native_decide" || components[index + 1]? == some "lynx_check_native" do
     return false
   let some (.axiomInfo info) := (← getEnv).find? name | return false
   let some (_, _, rhs) := info.type.eq? | return false
@@ -3087,7 +3091,7 @@ private def verifyFile (files : Array Json) (entry : Json) (options : Array (TSy
       let (state, messages, timings, bounded) ← match file.source? with
         | none =>
           elaborateFile main file.fileName file.fileMap file.commands (file.theorems.map Prod.fst)
-            file.alternatives
+            file.alternatives file.nativeTheorems
         | some written => do
           let (state, messages, timings) ← elaborateSource main file written
           pure (state, messages, timings, #[])

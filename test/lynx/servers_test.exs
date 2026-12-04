@@ -134,7 +134,7 @@ defmodule Lynx.ServersTest do
     # clients publishing without checks, `Lynx.Client.choices/1` (the count
     # matches the bumps whichever way each client chooses, including
     # stopping), a check applying function values, and the kernel
-    # (`lynx_kernel`) leaving unknown a law argument the clients receive but
+    # (`lynx_check_kernel`) leaving unknown a law argument the clients receive but
     # never read.
     server_law bumps_count(argument),
       config: %{
@@ -147,11 +147,11 @@ defmodule Lynx.ServersTest do
       refine ⟨8, ?_⟩
       exact Lynx.Servers.concurrent_of_check
         (Lynx.apply «bumps_count:server/1» Erlang.program.fun_table 8 argument) 1 2 256
-        (by lynx_kernel)
+        (by lynx_check_kernel)
       """
 
     # Tests: `invariants:`, `always:` (checked as servers publish and at the
-    # end) with a recursive helper, `Lynx.Client.update/1`, `trust: :native` with `lynx_native`, and
+    # end) with a recursive helper, `Lynx.Client.update/1`, `trust: :native` with `lynx_check_native`, and
     # `lynx_counterexample` on a law that holds. Clients forget the count
     # they were given before they finish, so only checks during runs could
     # catch a counter that forgets to count a bump. The kernel checks of
@@ -166,7 +166,7 @@ defmodule Lynx.ServersTest do
       refine ⟨8, ?_⟩
       exact Lynx.Servers.concurrent_of_check
         (Lynx.apply «clients_see_behind:server/0» Erlang.program.fun_table 8) 1 2 1024
-        (by lynx_counterexample; lynx_native)
+        (by lynx_counterexample; lynx_check_native)
       """
 
     # Tests: `reaches:` with `lynx_witness` and `Lynx.Client.choices/1`

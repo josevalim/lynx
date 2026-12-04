@@ -433,42 +433,34 @@ defmodule Lynx do
       the time elapsed
 
   When the evaluation does not need to inspect those values, you can prove
-  the check with `lynx_kernel`. It evaluates the check in Lean's kernel,
+  the check with `lynx_check`. It evaluates the check in Lean's kernel,
   typically an order of magnitude faster than `cbv`:
 
   ```lean
   refine ⟨4, ?_⟩
   exact Lynx.concurrent_of_check
     (Lynx.apply «law:ensures/0» Erlang.program.fun_table 4)
-    Lynx.Outcome.isTrue 300 (by first | lynx_kernel | lynx_counterexample)
+    Lynx.Outcome.isTrue 300 (by first | lynx_check | lynx_counterexample)
     fun _ => Lynx.Outcome.eq_of_isTrue
   ```
 
-
   When a check of a closed program fails, `lynx_counterexample` explains why.
-  We use `(by first | lynx_kernel | lynx_counterexample)` so we get an explanation
+  We use `(by first | lynx_check | lynx_counterexample)` so we get an explanation
   whenever a check fails. Traces show the first process as `<0>` and its first
   child as `<0.1>`, and references as their allocating process followed by a count,
   as in `#Ref<0.1>`. It proves nothing itself.
 
-  For speed while developing a law, you may replace `lynx_kernel` with
-  `lynx_native`, which evaluates the check in compiled code instead, for one
+  A law with `trust: :native` is checked in compiled code instead, for one
   elapsed time, typically two orders of magnitude faster. It needs a check
   without symbolic values: the law has no parameters, or the proof makes them
-  concrete first, and no run cancels a timer yet to fire. Laws must explicitly
-  pass `trust: :native` to accept such proofs:
+  concrete first, and no run cancels a timer yet to fire. Such a proof trusts
+  Lean's compiler, not only its kernel, including any `implemented_by` or
+  `extern` replacement the evaluation reaches, and the law cannot be exported.
+  Drop `trust: :native` once the law holds, to check it in the kernel.
 
-  ```lean
-  refine ⟨4, ?_⟩
-  exact Lynx.concurrent_of_check
-    (Lynx.apply «law:ensures/0» Erlang.program.fun_table 4)
-    Lynx.Outcome.isTrue 300 (by lynx_native) fun _ => Lynx.Outcome.eq_of_isTrue
-  ```
-
-  Such a proof trusts Lean's compiler, not only its kernel, including any
-  `implemented_by` or `extern` replacement the evaluation reaches and the
-  law cannot be exported. Switch back to `lynx_kernel` and drop `trust: :native`
-  once the law holds.
+  Internally, `lynx_check` dispatches to either `lynx_check_kernel` or
+  `lynx_check_native` based on the trust mode. You may instead invoke those
+  tactics directly.
 
   When symbolic values are inspected, evaluate with `cbv`. For example,
   for a law over an integer `x` that is only carried by messages and arithmetic:
@@ -819,7 +811,7 @@ defmodule Lynx do
       for binaries.
 
     * `:trust` (optional) — `:kernel`, the default, or `:native` to also
-      accept the axioms of compiled evaluation, as `lynx_native` adds. See
+      accept the axioms of compiled evaluation, as `lynx_check` adds for such laws. See
       `Lynx.Case.law/2`.
 
   The predicate functions receive the law's arguments in order. They remain

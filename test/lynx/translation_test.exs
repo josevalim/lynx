@@ -766,6 +766,8 @@ defmodule Lynx.TranslationTest do
                "or :infinity, got: [moves: 1]"},
             {%{law | bound: :infinity},
              "law law with bound :infinity states only its :invariants, so it accepts no :ensures"},
+            {Map.delete(law, :ensures),
+             "law law requires an :ensures, :reaches, or :always function name"},
             {Map.delete(%{law | bound: :infinity}, :ensures),
              "law law with bound :infinity requires :invariants"},
             {%{law | config: %{law.config | servers: %{counter: {:server, Lynx.var(:m)}}}},

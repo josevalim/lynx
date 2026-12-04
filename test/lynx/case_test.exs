@@ -238,7 +238,7 @@ defmodule Lynx.CaseTest do
           exact Lynx.concurrent_of_check
             (Lynx.apply «sends_in_order:ensures/0» [] 3)
             Lynx.Outcome.isTrue 16
-            (by lynx_kernel)
+            (by lynx_check_kernel)
             fun _ => Lynx.Outcome.eq_of_isTrue
           """
 
@@ -250,7 +250,7 @@ defmodule Lynx.CaseTest do
           exact Lynx.concurrent_of_check
             (Lynx.apply «pings:ensures/0» [] 3)
             Lynx.Outcome.isTrue 16
-            (by lynx_kernel)
+            (by lynx_check_kernel)
             fun _ => Lynx.Outcome.eq_of_isTrue
           """
       end
@@ -583,8 +583,7 @@ defmodule Lynx.CaseTest do
             {[requires: true], "law requires the :expects or :reaches option to be given"},
             {[expects: true, reaches: true], "law accepts only one of :expects and :reaches"},
             {quote(do: [expects: true, proof: ~LEAN"rfl"x]),
-             "~LEAN requires a literal string without modifiers"},
-            {[expects: true, trust: :compiler], "law option :trust must be :kernel or :native"}
+             "~LEAN requires a literal string without modifiers"}
           ] do
         error =
           assert_raise CompileError, fn ->
@@ -667,40 +666,38 @@ defmodule Lynx.CaseTest do
         end
 
       assert %CompileError{description: "server law arguments cannot be named state"} = error
+    end
 
-      # A law over any number of clients and moves states only its invariants.
-      for {options, reason} <- [
-            {quote(do: [invariants: [lock: true], expects: true]),
-             "server law with bound: :infinity states only its :invariants, " <>
-               "so it accepts no :always, :expects, or :reaches"},
-            {quote(do: [invariants: [lock: true], reaches: true]),
-             "server law with bound: :infinity states only its :invariants, " <>
-               "so it accepts no :always, :expects, or :reaches"},
-            {quote(do: [invariants: [lock: true], always: true]),
-             "server law with bound: :infinity states only its :invariants, " <>
-               "so it accepts no :always, :expects, or :reaches"},
-            {quote(do: []), "server law with bound: :infinity requires :invariants"}
-          ] do
-        options = quote(do: [config: %{}, bound: :infinity]) ++ options
+    test "evaluates options that are data in the module body, as the group verifies them" do
+      defmodule AttributeOptions do
+        use ExUnit.Case, register: false
+        use Lynx.Case
 
-        error =
-          assert_raise CompileError, fn ->
-            Code.eval_quoted(
-              quote do
-                defmodule InvalidUnbounded do
-                  use ExUnit.Case, register: false
-                  use Lynx.Case
+        @trust :compiler
+        @bound :infinity
 
-                  laws "invalid" do
-                    server_law checked, unquote(options)
-                  end
-                end
-              end
-            )
-          end
+        laws "trust" do
+          law checked, expects: true, trust: @trust
+        end
 
-        assert %CompileError{description: ^reason} = error
+        laws "bound" do
+          server_law unbounded,
+            config: %{servers: %{}, clients: %{}},
+            bound: @bound,
+            expects: true
+        end
       end
+
+      assert_raise ArgumentError,
+                   "law checked :trust must be :kernel or :native, got: :compiler",
+                   fn ->
+                     AttributeOptions."laws trust"(%{})
+                   end
+
+      assert_raise ArgumentError,
+                   "law unbounded with bound :infinity states only its :invariants, " <>
+                     "so it accepts no :ensures",
+                   fn -> AttributeOptions."laws bound"(%{}) end
     end
 
     test "binds states only for properties that read them" do

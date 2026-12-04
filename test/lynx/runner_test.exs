@@ -67,7 +67,7 @@ defmodule Lynx.RunnerTest do
   @tag :tmp_dir
   test "accepts native evaluation only in laws that trust it, which are not exported",
        %{tmp_dir: tmp_dir} do
-    proof = "exact (fun (_ : (1 + 1 == 2) = true) => rfl) (by lynx_native)"
+    proof = "exact (fun (_ : (1 + 1 == 2) = true) => rfl) (by lynx_check_native)"
 
     files = fn law ->
       [file(@literal_erl, "Elixir.Native", [definition("ensures", success()), law])]
@@ -88,6 +88,29 @@ defmodule Lynx.RunnerTest do
              }
            ] =
              Lynx.Commands.verify!(@lean_dir, files.(native), export: path)
+  end
+
+  test "checks in compiled code with lynx_check only the laws that trust it" do
+    # The kernel cannot evaluate String.hash, which compiled code computes.
+    proof =
+      ~S{exact (fun (_ : (String.hash "a" == String.hash "a") = true) => rfl) (by lynx_check)}
+
+    files = fn law ->
+      [file(@literal_erl, "Elixir.Checked", [definition("ensures", success()), law])]
+    end
+
+    # Checked in the kernel, which fails, rather than in compiled code, which
+    # the law would reject for its axiom.
+    assert [
+             %{
+               status: :error,
+               diagnostics: [%{message: "(kernel) declaration type mismatch" <> _} | _]
+             }
+           ] =
+             Lynx.Commands.verify!(@lean_dir, files.(theorem("law", proof)))
+
+    native = Map.put(theorem("law", proof), "trust", "native")
+    assert [%{status: :ok}] = Lynx.Commands.verify!(@lean_dir, files.(native))
   end
 
   @tag :tmp_dir

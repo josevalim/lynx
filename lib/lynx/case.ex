@@ -102,9 +102,10 @@ defmodule Lynx.Case do
 
     * `:trust` (optional) — what checks the proof: `:kernel`, Lean's kernel
       alone, the default, or `:native`, which also accepts the axioms compiled
-      evaluation adds, as `lynx_native` does, so Lean's compiler checks those
-      evaluations. Laws trusting `:native` cannot be exported. See "Proving
-      concurrent laws" in `Lynx`.
+      evaluation adds, as `lynx_check` does for such laws, so Lean's compiler
+      checks those evaluations. It is evaluated when the module compiles, so it
+      may be a module attribute. Laws trusting `:native` cannot be exported. See
+      "Proving concurrent laws" in `Lynx`.
 
   The expressions become the private predicate functions `name:requires/n` and
   `name:ensures/n`, which proofs refer to as `«name:requires/n»` and
@@ -119,10 +120,16 @@ defmodule Lynx.Case do
   counter examples.
   """
   defmacro law(call, opts) do
-    {law, definition} = law_definition(__CALLER__, call, opts)
+    {law, data, definition} = law_definition(__CALLER__, call, opts)
+    law_quote(law, data, definition)
+  end
 
+  # The law, with its options that are data evaluated in the module body, as
+  # module attributes and other expressions may be.
+  defp law_quote(law, data, definition) do
     quote do
-      Lynx.Case.__law__(__MODULE__, unquote(law))
+      @__law_opts__ unquote(data)
+      Lynx.Case.__law__(__MODULE__, Map.merge(unquote(law), Map.new(@__law_opts__)))
       unquote(definition)
     end
   end
@@ -147,7 +154,6 @@ defmodule Lynx.Case do
     requires = Keyword.get(opts, :requires, true)
 
     law = %{name: {name, Enum.map(params, &Lynx.var/1)}}
-    law = Map.put(law, :trust, Keyword.get(opts, :trust, :kernel))
 
     law =
       if reaches?,
@@ -200,7 +206,7 @@ defmodule Lynx.Case do
         def unquote(name)(unquote_splicing(args)), do: unquote(body)
       end
 
-    {law, definition}
+    {law, Keyword.take(opts, [:trust]), definition}
   end
 
   # The name, arguments, and parameter names of a law's declaration.
@@ -233,10 +239,6 @@ defmodule Lynx.Case do
     for key <- Keyword.keys(opts),
         key not in [:requires, :expects, :reaches, :proof, :trust | extra] do
       compile_error!(env, "unknown law option #{inspect(key)}")
-    end
-
-    if Keyword.get(opts, :trust, :kernel) not in [:kernel, :native] do
-      compile_error!(env, "law option :trust must be :kernel or :native")
     end
 
     {expects, reaches?} =
@@ -304,7 +306,7 @@ defmodule Lynx.Case do
       evaluated when the module compiles, so it cannot use the law's arguments.
       Both options are validated when the laws group verifies.
 
-      With the literal `bound: :infinity`, the law is over any number of
+      With `bound: :infinity`, the law is over any number of
       clients of each role, each taking any number of steps, and any call
       depth, and states only its `:invariants`, which must be given, and which
       may not read or change processes: in every run, every state each server
@@ -452,12 +454,11 @@ defmodule Lynx.Case do
   refine ⟨8, ?_⟩
   exact Lynx.Servers.concurrent_of_check
     (Lynx.apply «name:server/0» [] 8) 1 2 256
-    (by first | lynx_kernel | lynx_counterexample)
+    (by first | lynx_check | lynx_counterexample)
   ```
 
-  With `trust: :native`, `lynx_native` in place of `lynx_kernel` checks the
-  runs for one elapsed time in compiled code, for laws whose runs never cancel
-  a timer yet to fire.
+  With `trust: :native`, `lynx_check` checks the runs for one elapsed time in
+  compiled code, for laws whose runs never cancel a timer yet to fire.
 
   The checks the law states of a settled run come from its statement, so
   proofs do not repeat them. `reaches:` laws are proven with
@@ -474,12 +475,8 @@ defmodule Lynx.Case do
   function currently raises instead of emulating a run.
   """
   defmacro server_law(call, opts) do
-    {law, definition} = server_law_definition(__CALLER__, call, opts)
-
-    quote do
-      Lynx.Case.__law__(__MODULE__, unquote(law))
-      unquote(definition)
-    end
+    {law, data, definition} = server_law_definition(__CALLER__, call, opts)
+    law_quote(law, data, definition)
   end
 
   defp server_law_definition(env, call, opts) do
@@ -502,25 +499,9 @@ defmodule Lynx.Case do
         {nil, opts}
       end
 
-    # A law over any number of clients and moves states only its invariants.
-    # Its bound is the literal `:infinity`, which decides what the law defines.
-    unbounded? = Keyword.get(opts, :bound) == :infinity
-
-    {expects, reaches?, proof} =
-      law_options(env, opts, [:config, :bound, :invariants], always == nil and not unbounded?)
-
-    if unbounded? and
-         (always != nil or Enum.any?([:expects, :reaches], &Keyword.has_key?(opts, &1))) do
-      compile_error!(
-        env,
-        "server law with bound: :infinity states only its :invariants, " <>
-          "so it accepts no :always, :expects, or :reaches"
-      )
-    end
-
-    if unbounded? and Keyword.get(opts, :invariants, []) == [] do
-      compile_error!(env, "server law with bound: :infinity requires :invariants")
-    end
+    # Whether a law states a property depends on its bound, which is evaluated
+    # in the module body, so the translator checks it.
+    {expects, reaches?, proof} = law_options(env, opts, [:config, :bound, :invariants], false)
 
     for param <- [:state, :states, :lynx_moves, :lynx_instances], param in params do
       compile_error!(env, "server law arguments cannot be named #{param}")
@@ -543,10 +524,9 @@ defmodule Lynx.Case do
       end)
 
     # The bound is validated with the configuration, as the law is encoded.
-    bound =
-      Keyword.get_lazy(opts, :bound, fn ->
-        compile_error!(env, "server law requires the :bound option to be given")
-      end)
+    if not Keyword.has_key?(opts, :bound) do
+      compile_error!(env, "server law requires the :bound option to be given")
+    end
 
     requires_name = :"#{name}:requires"
     ensures_name = :"#{name}:ensures"
@@ -560,7 +540,6 @@ defmodule Lynx.Case do
           do: {server, :"#{name}:invariant:#{server}", expression}
 
     law = %{name: {name, Enum.map(params, &Lynx.var/1)}, config: config_name}
-    law = Map.put(law, :trust, Keyword.get(opts, :trust, :kernel))
 
     law =
       if invariants != [],
@@ -578,7 +557,7 @@ defmodule Lynx.Case do
 
     law =
       cond do
-        always || unbounded? -> law
+        expects == nil -> law
         reaches? -> Map.put(law, :reaches, ensures_name)
         true -> Map.put(law, :ensures, ensures_name)
       end
@@ -592,7 +571,6 @@ defmodule Lynx.Case do
       quote do
         %{
           unquote_splicing(Macro.escape(Map.to_list(law))),
-          bound: unquote(bound),
           proof: Lynx.Case.__proof__(unquote(proof))
         }
       end
@@ -642,10 +620,9 @@ defmodule Lynx.Case do
         do: {:states, [generated: true], nil},
         else: Macro.unique_var(:states, __MODULE__)
 
-    # An always law, and a law over any number of clients and moves, have no
-    # expectation.
+    # The expectation of a law that gives `:expects` or `:reaches`.
     ensures =
-      if always == nil and not unbounded? do
+      if expects != nil do
         quote generated: true do
           @doc false
           def unquote(ensures_name)(unquote_splicing(helper_args), unquote(states)),
@@ -668,7 +645,7 @@ defmodule Lynx.Case do
         end
       end
 
-    {law, definition}
+    {law, Keyword.take(opts, [:trust, :bound]), definition}
   end
 
   # Whether an expression reads the `states` variable.
