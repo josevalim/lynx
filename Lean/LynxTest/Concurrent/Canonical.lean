@@ -21,6 +21,8 @@ same key, and keys merge configurations that differ only by their names. -/
 namespace LynxTest.Concurrent.Canonical
 open Lynx Lynx.Concurrent Lynx.Concurrent.Canonical Erlang.erlang
 
+attribute [local instance] Lynx.Term.decEqWritten Lynx.Term.hashableWritten
+
 private def receiveAny : Result :=
   .receive .infinity (fun _ message => some message) fun
     | some message => .ok message

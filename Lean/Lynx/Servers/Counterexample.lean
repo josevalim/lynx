@@ -13,6 +13,9 @@ public section
 
 namespace Lynx.Servers
 
+-- Memoization compares and hashes terms as written.
+attribute [local instance] Lynx.Term.decEqWritten Lynx.Term.hashableWritten
+
 open Lynx Lynx.Concurrent
 
 /-- Whether an invariant holds of a state, as it returned `true`, or `none`

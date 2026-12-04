@@ -18,6 +18,9 @@ above a counter by one, as allocation does. -/
 
 namespace Lynx.Concurrent.Canonical
 
+-- Memoization compares and hashes terms as written.
+attribute [local instance] Lynx.Term.decEqWritten Lynx.Term.hashableWritten
+
 open Lynx
 
 /-- How a traversal renames the names of a configuration: pids, references, and
@@ -144,6 +147,7 @@ def input : Input → m Input
   | .spawn child => return .spawn (← names.pid child)
   | .start _ argument => return .start 0 (← term names argument)
   | .turn _ argument => return .turn 0 (← term names argument)
+  | .canceled pid count duration => return .canceled (← names.pid pid) count duration
   | other => return other
 
 /-- An exception, renamed. -/
