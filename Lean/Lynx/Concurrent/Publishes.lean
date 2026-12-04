@@ -95,8 +95,8 @@ inductive _root_.Lynx.Result.Publishes (ok : Allowed) :
   anything it allows: once the loop starts, its later turns go on with the
   continuation of the first. A loop is reused whatever children it spawned. -/
   | iterate (unknown : count = none) (carried : ok.iterates self argument)
-      (next : ∀ (remaining : Nat) argument', ok.iterates self argument' →
-        Result.Publishes ok self none (continuation (.tuple #[.integer remaining, argument']))) :
+      (next : ∀ argument', ok.iterates self argument' →
+        Result.Publishes ok self none (continuation argument')) :
       Result.Publishes ok self count (.request (.iterate fuel argument) continuation)
 
 /-- Any code publishes only what `ok` allows, when it allows anything of the
@@ -120,7 +120,7 @@ theorem _root_.Lynx.Result.Publishes.of_any {ok : Allowed} {self : PID}
   | receive _ _ _ ih => exact .receive fun reply _ => ih reply any iterates
   | request query _ ih =>
     cases query
-    case iterate => exact .iterate rfl (by simpa using iterates [] _) fun _ _ _ => ih _ any iterates
+    case iterate => exact .iterate rfl (by simpa using iterates [] _) fun _ _ => ih _ any iterates
     all_goals
       exact .request (fun state _ => by simpa using any [] state) (fun _ _ _ => receives _ _)
         (fun _ _ same => by cases same) fun reply => ih reply any iterates
@@ -144,7 +144,7 @@ theorem _root_.Lynx.Result.Publishes.bind {ok : Allowed} {self : PID} {β γ : T
   | request states messages unlooped _ ih =>
     exact .request states messages unlooped fun reply => ih reply rest unknown
   | iterate isNone carried _ ih =>
-    exact .iterate isNone carried fun remaining argument allowed => ih remaining argument allowed rest rfl
+    exact .iterate isNone carried fun argument allowed => ih argument allowed rest rfl
 
 /-- Code that publishes only what `ok` allows (`Result.Publishes`), returning
 only values `returns` holds of and throwing only values `throwing` holds of. -/
@@ -175,8 +175,8 @@ inductive _root_.Lynx.Result.Yields (ok : Allowed) :
       (next : ∀ reply, Result.Yields ok self returns throwing (continuation reply)) :
       Result.Yields ok self returns throwing (.request query continuation)
   | iterate (carried : ok.iterates self argument)
-      (next : ∀ (remaining : Nat) argument', ok.iterates self argument' →
-        Result.Yields ok self returns throwing (continuation (.tuple #[.integer remaining, argument']))) :
+      (next : ∀ argument', ok.iterates self argument' →
+        Result.Yields ok self returns throwing (continuation argument')) :
       Result.Yields ok self returns throwing (.request (.iterate fuel argument) continuation)
 
 end Lynx.Concurrent
@@ -214,7 +214,7 @@ theorem of_publishes {β : Type} {code : Result β} (publishes : Result.Publishe
   | send sent _ ih => exact .send sent (ih unknown)
   | receive _ ih => exact .receive fun reply received => ih reply received unknown
   | request states messages unlooped _ ih => exact .request states messages unlooped fun reply => ih reply unknown
-  | iterate _ carried _ ih => exact .iterate carried fun remaining argument allowed => ih remaining argument allowed rfl
+  | iterate _ carried _ ih => exact .iterate carried fun argument allowed => ih argument allowed rfl
 
 theorem bind {β γ : Type} {returns : β → Prop} {returns' : γ → Prop} {throwing : Term → Prop}
     {code : Result β} {next : β → Result γ} (first : Result.Yields ok self returns throwing code)
@@ -229,7 +229,7 @@ theorem bind {β γ : Type} {returns : β → Prop} {returns' : γ → Prop} {th
   | send sent _ ih => exact .send sent (ih rest)
   | receive _ ih => exact .receive fun reply received => ih reply received rest
   | request states messages unlooped _ ih => exact .request states messages unlooped fun reply => ih reply rest
-  | iterate carried _ ih => exact .iterate carried fun remaining argument allowed => ih remaining argument allowed rest
+  | iterate carried _ ih => exact .iterate carried fun argument allowed => ih argument allowed rest
 
 /-- Handling the exceptions of code with a handler. -/
 theorem handle {β : Type} {returns : β → Prop} {throwing throwing' : Term → Prop}
@@ -250,7 +250,7 @@ theorem handle {β : Type} {returns : β → Prop} {throwing throwing' : Term �
   | send sent _ ih => exact .send sent (ih handled)
   | receive _ ih => exact .receive fun reply received => ih reply received handled
   | request states messages unlooped _ ih => exact .request states messages unlooped fun reply => ih reply handled
-  | iterate carried _ ih => exact .iterate carried fun remaining argument allowed => ih remaining argument allowed handled
+  | iterate carried _ ih => exact .iterate carried fun argument allowed => ih argument allowed handled
 
 theorem tryWith {β γ : Type} {returns : β → Prop} {returns' : γ → Prop} {throwing throwing' : Term → Prop}
     {code : Result β} {next : β → Result γ} {handler : Exception → Result γ}
@@ -974,8 +974,8 @@ theorem State.Publishes.weaken {ok ok' : Allowed} {state : State} (good : state.
 /-- A loop whose turns publish only what `ok` allows, whatever children they
 start from. -/
 private def Loop.Publishes {β : Type} (ok : Allowed) (processId : PID) : Loop β → Prop
-  | .turns _ body => ∀ (remaining : Nat) argument, ok.iterates processId argument →
-      Result.Publishes ok processId none (body (.tuple #[.integer remaining, argument]))
+  | .turns _ body => ∀ argument, ok.iterates processId argument →
+      Result.Publishes ok processId none (body argument)
   | _ => True
 
 /-- A task whose code, whatever it waits to continue with, and its loop's
@@ -1134,22 +1134,22 @@ private theorem continue_unlooped {β : Type} {loop : Loop β} {query : Request}
 what `ok` allows, as do its loop's later turns. -/
 private theorem continue_iterate_publishes {β : Type} {ok : Allowed} {processId : PID} {loop : Loop β}
     {fuel : Nat} {argument value : Term} {next : Term → Result β} (carried : ok.iterates processId argument)
-    (code : ∀ (remaining : Nat) argument', ok.iterates processId argument' →
-      Result.Publishes ok processId none (next (.tuple #[.integer remaining, argument'])))
+    (code : ∀ argument', ok.iterates processId argument' →
+      Result.Publishes ok processId none (next argument'))
     (looped : Loop.Publishes ok processId loop) :
     Result.Publishes ok processId none (loop.continue (.iterate fuel argument) next value).1 ∧
       Loop.Publishes ok processId (loop.continue (.iterate fuel argument) next value).2 := by
   cases loop with
-  | top => exact ⟨code _ _ carried, code⟩
+  | top => exact ⟨code _ carried, code⟩
   | turns remaining body =>
     cases remaining with
     | zero => exact ⟨.error, looped⟩
-    | succ remaining => exact ⟨looped _ _ carried, looped⟩
+    | succ remaining => exact ⟨looped _ carried, looped⟩
   | within remaining =>
     rcases remaining with _ | _ | remaining
-    · exact ⟨code _ _ carried, trivial⟩
+    · exact ⟨code _ carried, trivial⟩
     · exact ⟨.error, trivial⟩
-    · exact ⟨code _ _ carried, trivial⟩
+    · exact ⟨code _ carried, trivial⟩
 
 private theorem Task.publishes_own {α : Type} {ok : Allowed} {state : State} (good : state.Publishes ok)
     (sorted : state.Sorted) {processId : PID} {task : Task α} {count : Option Nat}

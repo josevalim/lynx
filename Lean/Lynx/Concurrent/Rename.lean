@@ -2029,20 +2029,18 @@ theorem continue_rename {β β' : Type} {related : β → β' → Prop} {owner :
   | iterate fuel argument =>
     have same : query' = .iterate fuel (argument.rename ρ) := queries
     subst same
-    have turn : ∀ remaining : Nat, (Term.tuple #[.integer remaining, argument]).rename ρ =
-        .tuple #[.integer remaining, argument.rename ρ] := fun _ => by simp
     cases loops with
-    | top => exact ⟨by simpa [Loop.continue, turn] using nexts (.tuple #[.integer fuel, argument]), .turns _ nexts⟩
+    | top => exact ⟨by simpa [Loop.continue] using nexts argument, .turns _ nexts⟩
     | turns remaining bodies =>
       cases remaining with
       | zero => exact ⟨.error .exhausted, .turns _ bodies⟩
       | succ remaining =>
-        exact ⟨by simpa [Loop.continue, turn] using bodies (.tuple #[.integer remaining, argument]), .turns _ bodies⟩
+        exact ⟨by simpa [Loop.continue] using bodies argument, .turns _ bodies⟩
     | within remaining =>
       rcases remaining with _ | _ | remaining
-      · exact ⟨by simpa [Loop.continue, turn] using nexts (.tuple #[.integer fuel, argument]), .within _⟩
+      · exact ⟨by simpa [Loop.continue] using nexts argument, .within _⟩
       · exact ⟨.error .exhausted, .within _⟩
-      · exact ⟨by simpa [Loop.continue, turn] using nexts (.tuple #[.integer remaining, argument]), .within _⟩
+      · exact ⟨by simpa [Loop.continue] using nexts argument, .within _⟩
   | publish published check =>
     cases query' with
     | publish => exact ⟨nexts value, loops⟩
