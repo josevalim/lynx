@@ -9,9 +9,12 @@ import all Lynx.Concurrent.Sleep
 follows, but skips a configuration it has already checked with fewer steps
 asleep, as configurations that converge by different orders of steps are
 common (a `DOWN` handled before or after a `demonitor`, two clients served in
-either order). It runs in compiled code (`lynx_native`), as it keeps the
-configurations it checked in a hash map, and accepts only what `check`
-accepts (`check_of_checkMemo`).
+either order). One exploration (`checkWith`) serves compiled code and the
+kernel, keeping the configurations it checked in a store: compiled code keeps
+them in a hash map (`checkMemo`, which `lynx_native` uses), and the kernel,
+which cannot hash, where hints computed by compiled code say (`checkGuided`,
+which `lynx_kernel` uses). Both accept only what `check` accepts
+(`check_of_checkMemo`, `check_of_checkGuided`), whatever the hints.
 
 A configuration holds each process's computation as a Lean function, which
 cannot be compared. A computation is however determined by what it took in
@@ -24,7 +27,7 @@ namespace Lynx.Term
 
 mutual
 /-- Whether two terms are the same term, as written. -/
-def same : Term → Term → Bool
+@[expose] public def same : Term → Term → Bool
   | .integer a, .integer b => a == b
   | .float a, .float b => decide (a = b)
   | .atom a, .atom b => a == b
@@ -38,18 +41,18 @@ def same : Term → Term → Bool
   | .cons h t, .cons h' t' => same h h' && same t t'
   | .bitstring b l _, .bitstring b' l' _ => b.data == b'.data && l == l'
   | _, _ => Bool.false
-def sameList : List Term → List Term → Bool
+@[expose] public def sameList : List Term → List Term → Bool
   | [], [] => Bool.true
   | x :: xs, y :: ys => same x y && sameList xs ys
   | _, _ => Bool.false
-def samePairs : List (Term × Term) → List (Term × Term) → Bool
+@[expose] public def samePairs : List (Term × Term) → List (Term × Term) → Bool
   | [], [] => Bool.true
   | (x, x') :: xs, (y, y') :: ys => same x y && same x' y' && samePairs xs ys
   | _, _ => Bool.false
 end
 
 mutual
-theorem eq_of_same (a b : Term) (h : same a b = Bool.true) : a = b := by
+public theorem eq_of_same (a b : Term) (h : same a b = Bool.true) : a = b := by
   cases a <;> cases b <;> simp only [same, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h <;>
     (try simp only [Bool.false_eq_true] at h)
   case integer.integer => rw [h]
@@ -71,13 +74,13 @@ theorem eq_of_same (a b : Term) (h : same a b = Bool.true) : a = b := by
     rcases b with ⟨b⟩; rcases b' with ⟨b'⟩
     obtain ⟨rfl, rfl⟩ := h
     rfl
-theorem eq_of_sameList : (a b : List Term) → sameList a b = Bool.true → a = b
+public theorem eq_of_sameList : (a b : List Term) → sameList a b = Bool.true → a = b
   | [], [], _ => rfl
   | x :: xs, y :: ys, h => by
     simp only [sameList, Bool.and_eq_true] at h
     rw [eq_of_same x y h.1, eq_of_sameList xs ys h.2]
   | [], _ :: _, h | _ :: _, [], h => by simp [sameList] at h
-theorem eq_of_samePairs : (a b : List (Term × Term)) → samePairs a b = Bool.true → a = b
+public theorem eq_of_samePairs : (a b : List (Term × Term)) → samePairs a b = Bool.true → a = b
   | [], [], _ => rfl
   | (x, x') :: xs, (y, y') :: ys, h => by
     simp only [samePairs, Bool.and_eq_true] at h
@@ -86,28 +89,29 @@ theorem eq_of_samePairs : (a b : List (Term × Term)) → samePairs a b = Bool.t
 end
 
 mutual
-theorem same_refl (a : Term) : same a a = Bool.true := by
+public theorem same_refl (a : Term) : same a a = Bool.true := by
   cases a <;> simp only [same, Bool.and_eq_true, beq_self_eq_true, decide_true, and_self, true_and]
   case function e m n r c => rcases c with ⟨c⟩; exact sameList_refl c
   case tuple a => rcases a with ⟨a⟩; exact sameList_refl a
   case map a => exact samePairs_refl a
   case cons x t => exact ⟨same_refl x, same_refl t⟩
-theorem sameList_refl : (a : List Term) → sameList a a = Bool.true
+public theorem sameList_refl : (a : List Term) → sameList a a = Bool.true
   | [] => rfl
   | x :: xs => by simp only [sameList, Bool.and_eq_true]; exact ⟨same_refl x, sameList_refl xs⟩
-theorem samePairs_refl : (a : List (Term × Term)) → samePairs a a = Bool.true
+public theorem samePairs_refl : (a : List (Term × Term)) → samePairs a a = Bool.true
   | [] => rfl
   | (x, x') :: xs => by
     simp only [samePairs, Bool.and_eq_true]; exact ⟨⟨same_refl x, same_refl x'⟩, samePairs_refl xs⟩
 end
 
-/-- Terms compared as written, for memoizing configurations. -/
-instance instDecidableEq : DecidableEq Term := fun a b =>
+/-- Terms compared as written, for memoizing configurations. Not an instance
+outside memoization, where terms compare as Erlang does (`1 == 1.0`). -/
+@[expose, instance_reducible] public def decEqWritten : DecidableEq Term := fun a b =>
   if h : same a b = Bool.true then isTrue (eq_of_same a b h)
   else isFalse fun e => h (e ▸ same_refl a)
 
 /-- A hash of a term as written, for memoizing configurations. -/
-partial def hashTerm : Term → UInt64
+public partial def hashTerm : Term → UInt64
   | .integer n => mixHash 1 (hash n)
   | .float f => mixHash 2 (mixHash (hash f.negative) (mixHash (hash f.exponent.val) (hash f.fraction.val)))
   | .atom a => mixHash 3 (hash a)
@@ -120,22 +124,262 @@ partial def hashTerm : Term → UInt64
   | .cons x xs => mixHash 10 (mixHash (hashTerm x) (hashTerm xs))
   | .bitstring b l _ => mixHash 11 (mixHash (hash b) (hash l.val))
 
-instance instHashable : Hashable Term := ⟨hashTerm⟩
+/-- Terms hashed as written, for memoizing configurations, which
+`decEqWritten` compares. -/
+@[expose, instance_reducible] public def hashableWritten : Hashable Term := ⟨hashTerm⟩
 
 end Lynx.Term
 
+attribute [local instance] Lynx.Term.decEqWritten Lynx.Term.hashableWritten
+
 namespace Lynx.Concurrent
 
-deriving instance DecidableEq for Exception
-deriving instance DecidableEq for Environment
-deriving instance DecidableEq for Wait
-deriving instance DecidableEq for Signal
-deriving instance DecidableEq for Entry
-deriving instance DecidableEq for Exiting
-deriving instance DecidableEq for ProcessState
-deriving instance DecidableEq for Timer
-deriving instance DecidableEq for Update
-deriving instance DecidableEq for PersistentTerms
+/-! ### Equality
+
+Configurations compared field by field with Boolean equalities, which the
+kernel evaluates without building proofs, unlike derived `DecidableEq`
+instances. Each gives the instance its type decides equality with. -/
+
+namespace Same
+
+/-- Options compared by their values. -/
+@[expose] public def option (eq : β → β → Bool) : Option β → Option β → Bool
+  | none, none => true
+  | some a, some b => eq a b
+  | _, _ => false
+
+public theorem eq_of_option {eq : β → β → Bool} (h : ∀ a b, eq a b = true → a = b) :
+    ∀ (x y : Option β), option eq x y = true → x = y
+  | none, none, _ => rfl
+  | some a, some b, same => by simp only [option] at same; rw [h a b same]
+  | none, some _, same | some _, none, same => by simp [option] at same
+
+public theorem option_refl {eq : β → β → Bool} (h : ∀ a, eq a a = true) : ∀ x : Option β, option eq x x = true
+  | none => rfl
+  | some a => h a
+
+/-- Pairs compared by their parts. -/
+@[expose] public def pair (eq₁ : β → β → Bool) (eq₂ : γ → γ → Bool) (x y : β × γ) : Bool := eq₁ x.1 y.1 && eq₂ x.2 y.2
+
+public theorem eq_of_pair {eq₁ : β → β → Bool} {eq₂ : γ → γ → Bool} (h₁ : ∀ a b, eq₁ a b = true → a = b)
+    (h₂ : ∀ a b, eq₂ a b = true → a = b) : ∀ (x y : β × γ), pair eq₁ eq₂ x y = true → x = y
+  | (a, b), (c, d), same => by
+    simp only [pair, Bool.and_eq_true] at same; rw [h₁ _ _ same.1, h₂ _ _ same.2]
+
+public theorem pair_refl {eq₁ : β → β → Bool} {eq₂ : γ → γ → Bool} (h₁ : ∀ a, eq₁ a a = true)
+    (h₂ : ∀ a, eq₂ a a = true) : ∀ x : β × γ, pair eq₁ eq₂ x x = true
+  | (a, b) => by simp [pair, h₁ a, h₂ b]
+
+/-- Lists compared element by element. -/
+@[expose] public def list (eq : β → β → Bool) : List β → List β → Bool
+  | [], [] => true
+  | x :: xs, y :: ys => eq x y && list eq xs ys
+  | _, _ => false
+
+public theorem eq_of_list {eq : β → β → Bool} (h : ∀ a b, eq a b = true → a = b) :
+    ∀ (xs ys : List β), list eq xs ys = true → xs = ys
+  | [], [], _ => rfl
+  | x :: xs, y :: ys, same => by
+    simp only [list, Bool.and_eq_true] at same; rw [h _ _ same.1, eq_of_list h _ _ same.2]
+  | [], _ :: _, same | _ :: _, [], same => by simp [list] at same
+
+public theorem list_refl {eq : β → β → Bool} (h : ∀ a, eq a a = true) : ∀ xs : List β, list eq xs xs = true
+  | [] => rfl
+  | x :: xs => by simp [list, h x, list_refl h xs]
+
+/-- PIDs and references. -/
+public abbrev pid : List Nat → List Nat → Bool := Kernel.pidEq
+
+public theorem eq_of_pid : ∀ a b : List Nat, pid a b = true → a = b := fun a b same => (Kernel.pidEq_iff a b).1 same
+
+public theorem pid_refl : ∀ a : List Nat, pid a a = true := fun a => (Kernel.pidEq_iff a a).2 rfl
+public theorem eq_of_nat : ∀ a b : Nat, (a == b) = true → a = b := fun _ _ same => by simpa using same
+public theorem eq_of_bool : ∀ a b : Bool, (a == b) = true → a = b := fun _ _ same => by simpa using same
+
+@[expose] public def exception : Exception → Exception → Bool
+  | .error a, .error b | .throw a, .throw b | .exit a, .exit b => Term.same a b
+  | .exhausted, .exhausted => true
+  | _, _ => false
+
+public theorem eq_of_exception : ∀ a b : Exception, exception a b = true → a = b
+  | .error a, .error b, same | .throw a, .throw b, same | .exit a, .exit b, same => by
+    simp only [exception] at same; rw [Term.eq_of_same a b same]
+  | .exhausted, .exhausted, _ => rfl
+  | .error _, .throw _, same | .error _, .exit _, same | .error _, .exhausted, same
+  | .throw _, .error _, same | .throw _, .exit _, same | .throw _, .exhausted, same
+  | .exit _, .error _, same | .exit _, .throw _, same | .exit _, .exhausted, same
+  | .exhausted, .error _, same | .exhausted, .throw _, same | .exhausted, .exit _, same => by
+    simp [exception] at same
+
+@[expose] public def environment (a b : Environment) : Bool :=
+  pid a.currentPid b.currentPid && a.refCounter == b.refCounter && Term.samePairs a.pdict b.pdict &&
+    option Term.same a.recorded b.recorded
+
+public theorem eq_of_environment : ∀ a b : Environment, environment a b = true → a = b
+  | ⟨p, c, d, r⟩, ⟨p', c', d', r'⟩, same => by
+    simp only [environment, Bool.and_eq_true] at same
+    obtain ⟨⟨⟨hp, hc⟩, hd⟩, hr⟩ := same
+    rw [eq_of_pid _ _ hp, eq_of_nat _ _ hc, Term.eq_of_samePairs _ _ hd, eq_of_option Term.eq_of_same _ _ hr]
+
+@[expose] public def wait : Wait → Wait → Bool
+  | .flush a, .flush b => Term.same a b
+  | .reply a, .reply b => pid a b
+  | .exit, .exit => true
+  | .choose a, .choose b => Term.sameList a b
+  | _, _ => false
+
+public theorem eq_of_wait : ∀ a b : Wait, wait a b = true → a = b := by
+  intro a b same
+  cases a <;> cases b <;> simp only [wait, Bool.false_eq_true] at same ⊢
+  · rw [Term.eq_of_same _ _ same]
+  · rw [eq_of_pid _ _ same]
+  · rw [Term.eq_of_sameList _ _ same]
+
+@[expose] public def signal : Signal → Signal → Bool
+  | .message a, .message b => Term.same a b
+  | .aliasMessage a m, .aliasMessage b n => pid a b && Term.same m n
+  | .exit r l k, .exit r' l' k' => Term.same r r' && l == l' && k == k'
+  | .link, .link => true
+  | .unlink a, .unlink b => a == b
+  | .unlinkAck a, .unlinkAck b => a == b
+  | .monitor a, .monitor b => pid a b
+  | .down a r, .down b r' => pid a b && Term.same r r'
+  | .isAlive, .isAlive => true
+  | .reply a, .reply b => Term.same a b
+  | .flush, .flush => true
+  | _, _ => false
+
+public theorem eq_of_signal : ∀ a b : Signal, signal a b = true → a = b := by
+  intro a b same
+  cases a <;> cases b <;> simp only [signal, Bool.false_eq_true, Bool.and_eq_true] at same ⊢
+  · rw [Term.eq_of_same _ _ same]
+  · rw [eq_of_pid _ _ same.1, Term.eq_of_same _ _ same.2]
+  · rw [Term.eq_of_same _ _ same.1.1, eq_of_bool _ _ same.1.2, eq_of_bool _ _ same.2]
+  · rw [eq_of_nat _ _ same]
+  · rw [eq_of_nat _ _ same]
+  · rw [eq_of_pid _ _ same]
+  · rw [eq_of_pid _ _ same.1, Term.eq_of_same _ _ same.2]
+  · rw [Term.eq_of_same _ _ same]
+
+@[expose] public def entry (a b : Entry) : Bool := pid a.source b.source && signal a.signal b.signal
+
+public theorem eq_of_entry : ∀ a b : Entry, entry a b = true → a = b
+  | ⟨s, g⟩, ⟨s', g'⟩, same => by
+    simp only [entry, Bool.and_eq_true] at same; rw [eq_of_pid _ _ same.1, eq_of_signal _ _ same.2]
+
+@[expose] public def exiting (a b : Exiting) : Bool :=
+  Term.same a.reason b.reason && list pid a.links b.links && list (pair pid pid) a.downs b.downs
+
+public theorem eq_of_exiting : ∀ a b : Exiting, exiting a b = true → a = b
+  | ⟨r, l, d⟩, ⟨r', l', d'⟩, same => by
+    simp only [exiting, Bool.and_eq_true] at same
+    obtain ⟨⟨hr, hl⟩, hd⟩ := same
+    rw [Term.eq_of_same _ _ hr, eq_of_list eq_of_pid _ _ hl, eq_of_list (eq_of_pair eq_of_pid eq_of_pid) _ _ hd]
+
+@[expose] public def process (a b : ProcessState) : Bool :=
+  list entry a.queue b.queue && Term.sameList a.mailbox b.mailbox && Term.samePairs a.pdict b.pdict &&
+    option Term.same a.recorded b.recorded && a.refCounter == b.refCounter && a.children == b.children &&
+    list (pair pid (option (· == ·))) a.links b.links && list (pair pid pid) a.monitors b.monitors &&
+    list (pair pid pid) a.monitoring b.monitoring && list pid a.aliases b.aliases && a.trapExit == b.trapExit &&
+    a.cancels == b.cancels && a.unlinks == b.unlinks && option (pair pid pid) a.parked b.parked &&
+    list pid a.eagerExits b.eagerExits && option exiting a.exiting b.exiting
+
+public theorem eq_of_process : ∀ a b : ProcessState, process a b = true → a = b
+  | ⟨q, m, d, r, c, n, l, mo, mi, al, tr, ca, un, pa, ea, ex⟩,
+    ⟨q', m', d', r', c', n', l', mo', mi', al', tr', ca', un', pa', ea', ex'⟩, same => by
+    simp only [process, Bool.and_eq_true] at same
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hq, hm⟩, hd⟩, hr⟩, hc⟩, hn⟩, hl⟩, hmo⟩, hmi⟩, hal⟩, htr⟩, hca⟩, hun⟩, hpa⟩, hea⟩, hex⟩ :=
+      same
+    rw [eq_of_list eq_of_entry _ _ hq, Term.eq_of_sameList _ _ hm, Term.eq_of_samePairs _ _ hd,
+      eq_of_option Term.eq_of_same _ _ hr, eq_of_nat _ _ hc, eq_of_nat _ _ hn,
+      eq_of_list (eq_of_pair eq_of_pid (eq_of_option eq_of_nat)) _ _ hl,
+      eq_of_list (eq_of_pair eq_of_pid eq_of_pid) _ _ hmo, eq_of_list (eq_of_pair eq_of_pid eq_of_pid) _ _ hmi,
+      eq_of_list eq_of_pid _ _ hal, eq_of_bool _ _ htr, eq_of_nat _ _ hca, eq_of_nat _ _ hun,
+      eq_of_option (eq_of_pair eq_of_pid eq_of_pid) _ _ hpa, eq_of_list eq_of_pid _ _ hea,
+      eq_of_option eq_of_exiting _ _ hex]
+
+@[expose] public def timer (a b : Timer) : Bool :=
+  pid a.reference b.reference && pid a.destination b.destination && Term.same a.message b.message &&
+    a.duration == b.duration
+
+public theorem eq_of_timer : ∀ a b : Timer, timer a b = true → a = b
+  | ⟨r, d, m, n⟩, ⟨r', d', m', n'⟩, same => by
+    simp only [timer, Bool.and_eq_true] at same
+    obtain ⟨⟨⟨hr, hd⟩, hm⟩, hn⟩ := same
+    rw [eq_of_pid _ _ hr, eq_of_pid _ _ hd, Term.eq_of_same _ _ hm, eq_of_nat _ _ hn]
+
+@[expose] public def update (a b : Update) : Bool :=
+  pid a.owner b.owner && Term.same a.key b.key && option Term.same a.value b.value
+
+public theorem eq_of_update : ∀ a b : Update, update a b = true → a = b
+  | ⟨o, k, v⟩, ⟨o', k', v'⟩, same => by
+    simp only [update, Bool.and_eq_true] at same
+    obtain ⟨⟨ho, hk⟩, hv⟩ := same
+    rw [eq_of_pid _ _ ho, Term.eq_of_same _ _ hk, eq_of_option Term.eq_of_same _ _ hv]
+
+@[expose] public def persistent (a b : PersistentTerms) : Bool :=
+  Term.samePairs a.table b.table && option update a.staged b.staged
+
+public theorem eq_of_persistent : ∀ a b : PersistentTerms, persistent a b = true → a = b
+  | ⟨t, s⟩, ⟨t', s'⟩, same => by
+    simp only [persistent, Bool.and_eq_true] at same
+    rw [Term.eq_of_samePairs _ _ same.1, eq_of_option eq_of_update _ _ same.2]
+
+public theorem exception_refl : ∀ a : Exception, exception a a = true
+  | .error a | .throw a | .exit a => Term.same_refl a
+  | .exhausted => rfl
+
+public theorem environment_refl (a : Environment) : environment a a = true := by
+  simp [environment, pid_refl, Term.samePairs_refl, option_refl Term.same_refl]
+
+public theorem wait_refl : ∀ a : Wait, wait a a = true
+  | .flush a => Term.same_refl a
+  | .reply a => pid_refl a
+  | .exit => rfl
+  | .choose a => Term.sameList_refl a
+
+public theorem signal_refl : ∀ a : Signal, signal a a = true := by
+  intro a; cases a <;> simp [signal, pid_refl, Term.same_refl]
+
+public theorem entry_refl (a : Entry) : entry a a = true := by simp [entry, pid_refl, signal_refl]
+
+public theorem exiting_refl (a : Exiting) : exiting a a = true := by
+  simp [exiting, Term.same_refl, list_refl pid_refl, list_refl (pair_refl pid_refl pid_refl)]
+
+public theorem process_refl (a : ProcessState) : process a a = true := by
+  simp [process, list_refl entry_refl, Term.sameList_refl, Term.samePairs_refl, option_refl Term.same_refl,
+    list_refl (pair_refl pid_refl (option_refl (fun n : Nat => beq_self_eq_true n))),
+    list_refl (pair_refl pid_refl pid_refl), list_refl pid_refl, option_refl (pair_refl pid_refl pid_refl),
+    option_refl exiting_refl]
+
+public theorem timer_refl (a : Timer) : timer a a = true := by simp [timer, pid_refl, Term.same_refl]
+
+public theorem update_refl (a : Update) : update a a = true := by
+  simp [update, pid_refl, Term.same_refl, option_refl Term.same_refl]
+
+public theorem persistent_refl (a : PersistentTerms) : persistent a a = true := by
+  simp [persistent, Term.samePairs_refl, option_refl update_refl]
+
+/-- The instance deciding equality with a Boolean equality. -/
+@[expose, reducible] public def decEqOf (eq : β → β → Bool) (sound : ∀ a b, eq a b = true → a = b) (refl : ∀ a, eq a a = true) :
+    DecidableEq β := fun a b =>
+  if h : eq a b = true then isTrue (sound a b h) else isFalse fun e => h (e ▸ refl a)
+
+end Same
+
+public instance : DecidableEq Exception := Same.decEqOf Same.exception Same.eq_of_exception Same.exception_refl
+public instance : DecidableEq Environment := Same.decEqOf Same.environment Same.eq_of_environment Same.environment_refl
+public instance : DecidableEq Wait := Same.decEqOf Same.wait Same.eq_of_wait Same.wait_refl
+public instance : DecidableEq Signal := Same.decEqOf Same.signal Same.eq_of_signal Same.signal_refl
+public instance : DecidableEq Entry := Same.decEqOf Same.entry Same.eq_of_entry Same.entry_refl
+public instance : DecidableEq Exiting := Same.decEqOf Same.exiting Same.eq_of_exiting Same.exiting_refl
+public instance : DecidableEq ProcessState := Same.decEqOf Same.process Same.eq_of_process Same.process_refl
+public instance : DecidableEq Timer := Same.decEqOf Same.timer Same.eq_of_timer Same.timer_refl
+public instance : DecidableEq Update := Same.decEqOf Same.update Same.eq_of_update Same.update_refl
+public instance : DecidableEq PersistentTerms := Same.decEqOf Same.persistent Same.eq_of_persistent Same.persistent_refl
+
+public section
+
 deriving instance Hashable for Exception
 deriving instance Hashable for Environment
 deriving instance Hashable for Wait
@@ -147,18 +391,42 @@ deriving instance Hashable for Timer
 deriving instance Hashable for Update
 deriving instance Hashable for PersistentTerms
 
+end
+
 /-- The records, timers, persistent terms and published states of a runtime:
 everything but the time elapsed, which no step changes. -/
-structure StateKey where
+public structure StateKey where
   processes : List (PID × ProcessState)
   timers : List Timer
   persistent : PersistentTerms
   timerCanceled : Bool
   published : List (PID × Term)
-deriving DecidableEq, Hashable
+deriving Hashable
+
+namespace Same
+
+@[expose] public def stateKey (a b : StateKey) : Bool :=
+  list (pair pid process) a.processes b.processes && list timer a.timers b.timers &&
+    persistent a.persistent b.persistent && a.timerCanceled == b.timerCanceled &&
+    list (pair pid Term.same) a.published b.published
+
+public theorem eq_of_stateKey : ∀ a b : StateKey, stateKey a b = true → a = b
+  | ⟨p, t, s, c, u⟩, ⟨p', t', s', c', u'⟩, same => by
+    simp only [stateKey, Bool.and_eq_true] at same
+    obtain ⟨⟨⟨⟨hp, ht⟩, hs⟩, hc⟩, hu⟩ := same
+    rw [eq_of_list (eq_of_pair eq_of_pid eq_of_process) _ _ hp, eq_of_list eq_of_timer _ _ ht,
+      eq_of_persistent _ _ hs, eq_of_bool _ _ hc, eq_of_list (eq_of_pair eq_of_pid Term.eq_of_same) _ _ hu]
+
+public theorem stateKey_refl (a : StateKey) : stateKey a a = true := by
+  simp [stateKey, list_refl (pair_refl pid_refl process_refl), list_refl timer_refl, persistent_refl,
+    list_refl (pair_refl pid_refl Term.same_refl)]
+
+end Same
+
+public instance : DecidableEq StateKey := Same.decEqOf Same.stateKey Same.eq_of_stateKey Same.stateKey_refl
 
 /-- A state without the time elapsed. -/
-def State.key (state : State) : StateKey :=
+@[expose] public def State.key (state : State) : StateKey :=
   ⟨state.processes, state.timers, state.persistent, state.timerCanceled, state.published⟩
 
 /-- The state of a key, with the time elapsed. -/
@@ -169,7 +437,7 @@ def StateKey.state (key : StateKey) (elapsed : PID → Nat → Nat) : State :=
 theorem State.key_state (state : State) : state.key.state state.elapsed = state := rfl
 
 /-- What a process's computation takes in at a step. -/
-inductive Input where
+public inductive Input where
   | env (view : Environment)
   | next
   | spawn (child : PID)
@@ -184,7 +452,46 @@ inductive Input where
   /-- A later turn of a process's loop, which goes on from its body whatever
   happened since the turn before. -/
   | turn (remaining : Nat) (argument : Term)
-deriving DecidableEq, Hashable
+  /-- The reply to canceling a timer yet to fire, the milliseconds left, kept
+  as what it is computed from, as the time elapsed is unknown to the kernel:
+  the process, how many timers it canceled before, and the timer's duration. -/
+  | canceled (processId : PID) (count duration : Nat)
+deriving Hashable
+
+namespace Same
+
+@[expose] public def input : Input → Input → Bool
+  | .env a, .env b => environment a b
+  | .next, .next | .timeout, .timeout | .child, .child => true
+  | .spawn a, .spawn b => pid a b
+  | .receive a m, .receive b n => environment a b && Term.same m n
+  | .reply a, .reply b => Term.same a b
+  | .wait a, .wait b => wait a b
+  | .answer p s, .answer q s' => pid p q && stateKey s s'
+  | .start n a, .start m b | .turn n a, .turn m b => n == m && Term.same a b
+  | .canceled p c d, .canceled q c' d' => pid p q && c == c' && d == d'
+  | _, _ => false
+
+public theorem eq_of_input : ∀ a b : Input, input a b = true → a = b := by
+  intro a b same
+  cases a <;> cases b <;> simp only [input, Bool.false_eq_true, Bool.and_eq_true] at same ⊢
+  · rw [eq_of_environment _ _ same]
+  · rw [eq_of_pid _ _ same]
+  · rw [eq_of_environment _ _ same.1, Term.eq_of_same _ _ same.2]
+  · rw [Term.eq_of_same _ _ same]
+  · rw [eq_of_wait _ _ same]
+  · rw [eq_of_pid _ _ same.1, eq_of_stateKey _ _ same.2]
+  · rw [eq_of_nat _ _ same.1, Term.eq_of_same _ _ same.2]
+  · rw [eq_of_nat _ _ same.1, Term.eq_of_same _ _ same.2]
+  · rw [eq_of_pid _ _ same.1.1, eq_of_nat _ _ same.1.2, eq_of_nat _ _ same.2]
+
+public theorem input_refl : ∀ a : Input, input a a = true := by
+  intro a
+  cases a <;> simp [input, environment_refl, pid_refl, Term.same_refl, wait_refl, stateKey_refl]
+
+end Same
+
+public instance : DecidableEq Input := Same.decEqOf Same.input Same.eq_of_input Same.input_refl
 
 /-- The task a task becomes as it takes in an input. -/
 def Task.replay (elapsed : PID → Nat → Nat) : Task α → Input → Task α
@@ -197,6 +504,9 @@ def Task.replay (elapsed : PID → Nat → Nat) : Task α → Input → Task α
       ⟨next (select view message), finish, none, loop⟩
   | ⟨.receive _ _ next, finish, none, loop⟩, .timeout => ⟨next none, finish, none, loop⟩
   | ⟨.request query next, finish, none, loop⟩, .reply value =>
+      ⟨(loop.continue query next value).1, finish, none, (loop.continue query next value).2⟩
+  | ⟨.request query next, finish, none, loop⟩, .canceled processId count duration =>
+      let value := .integer ((duration : Int) - (elapsed processId count : Int))
       ⟨(loop.continue query next value).1, finish, none, (loop.continue query next value).2⟩
   | ⟨.request query next, finish, none, loop⟩, .wait wait => ⟨.request query next, finish, some (wait, next), loop⟩
   | ⟨.request query next, finish, none, loop⟩, .answer processId key =>
@@ -225,14 +535,14 @@ theorem selectMessage_select {select : Term → Option β} :
 
 /-- What a process takes in as its request returns a value: a turn of its loop,
 when the request starts one, or the value. -/
-def Loop.input (loop : Loop β) (query : Request) (value : Term) : Input :=
+@[expose] public def Loop.input (loop : Loop β) (query : Request) (value : Term) : Input :=
   match query, loop with
   | .iterate fuel argument, .top => .start fuel argument
   | .iterate _ argument, .turns (remaining + 1) _ => .turn remaining argument
   | _, _ => .reply value
 
 /-- What a process takes in at its own step. -/
-def Task.ownInput (state : State) (processId : PID) : Task α → Input
+@[expose] public def Task.ownInput (state : State) (processId : PID) : Task α → Input
   | ⟨computation, _, _, loop⟩ =>
     match computation with
     | .get _ => .env (state.view processId)
@@ -243,7 +553,13 @@ def Task.ownInput (state : State) (processId : PID) : Task α → Input
         | none => .timeout
     | .request query next =>
         match state.request processId next query with
-        | .reply value _ => loop.input query value
+        | .reply value _ =>
+          match query with
+          | .cancelTimer reference =>
+            match Kernel.find? (fun timer => @BEq.beq _ Kernel.pidBEq timer.reference reference) state.timers with
+            | some timer => .canceled processId (state.process processId).cancels timer.duration
+            | none => loop.input query value
+          | _ => loop.input query value
         | .wait wait _ => .wait wait
         | .continue _ _ => .answer processId state.key
         | .suspended => .next
@@ -316,6 +632,14 @@ theorem Task.own_replay {state : State} {processId : PID} {task : Task α} {tran
         · rfl
         · rfl
         · rcases remaining with _ | _ | remaining <;> rfl
+      case cancelTimer reference =>
+        simp only
+        split
+        · rename_i timer found
+          simp only [State.request, found, Answer.reply.injEq] at answer
+          obtain ⟨rfl, -⟩ := answer
+          rfl
+        · rfl
       all_goals rfl
     · rename_i computation state' answer
       simp at mem; subst mem; simp at member; subst member
@@ -327,7 +651,7 @@ theorem Task.own_replay {state : State} {processId : PID} {task : Task α} {tran
 
 /-- What a process takes in as it handles its oldest signal: the value it
 resumes with, if any. -/
-def Task.handleInput (state : State) (processId : PID) (task : Task α) : Option Input :=
+@[expose] public def Task.handleInput (state : State) (processId : PID) (task : Task α) : Option Input :=
   let process := state.process processId
   match process.queue with
   | [] => none
@@ -392,7 +716,6 @@ theorem Task.choices_replay {state : State} {processId : PID} {task : Task α} {
       obtain ⟨value, -, rfl⟩ := mem
       exact ⟨domain, value, rfl, by simp [Task.replay]⟩
     | _ => simp [Task.choices] at mem
-
 
 /-- Exploring with more steps asleep visits fewer steps, each with more asleep. -/
 private theorem explore_mono {visit visit' : List Key → Config α → Bool}
@@ -482,23 +805,22 @@ theorem checkSleep_mono {accept : Config α → Bool} :
           exact explore_mono (fun s s' c sub h => ih s' s c sub h) _ sleep' sleep [] [] sub
             (by simpa using sub) h
 
-
 /-! ### Histories -/
 
 /-- For each process, the process whose first task its computation started
 from, the inputs it took in since, the latest first, and their hash. -/
-abbrev Hist := List (PID × PID × List Input × UInt64)
+public abbrev Hist := List (PID × PID × List Input × UInt64)
 
 /-- The task a first task becomes as it takes in inputs, the latest first. -/
 def replayAll (elapsed : PID → Nat → Nat) (root : Task α) (inputs : List Input) : Task α :=
   inputs.foldr (fun input task => task.replay elapsed input) root
 
 /-- Whether a task is in the turns of its loop. -/
-private def Task.Looping (task : Task α) : Prop := ∃ remaining body, task.loop = .turns remaining body
+def Task.Looping (task : Task α) : Prop := ∃ remaining body, task.loop = .turns remaining body
 
 /-- The inputs from the turn that started a process's loop, since the process
 was spawned: those before its latest later turn, or from its first turn. -/
-def anchorOf : List Input → Option (List Input)
+@[expose] public def anchorOf : List Input → Option (List Input)
   | [] => none
   | .child :: _ => none
   | .turn .. :: rest => some rest
@@ -508,21 +830,21 @@ def anchorOf : List Input → Option (List Input)
 /-- A process's inputs after it takes in one more, the latest first: a later
 turn of its loop forgets those since its first turn, as it goes on from the
 loop's body whatever they were. -/
-def pushInput (input : Input) (inputs : List Input) : List Input :=
+@[expose] public def pushInput (input : Input) (inputs : List Input) : List Input :=
   match input with
   | .turn .. => input :: (anchorOf inputs).getD inputs
   | _ => input :: inputs
 
 /-- The hash of a process's inputs after it takes in one more, which depends
 only on its inputs (`pushInput`). -/
-def pushDigest (origin : PID) (digest : UInt64) (input : Input) : UInt64 :=
+@[expose] public def pushDigest (origin : PID) (digest : UInt64) (input : Input) : UInt64 :=
   match input with
   | .turn .. => mixHash (hash origin) (hash input)
   | _ => mixHash digest (hash input)
 
 /-- Once a process's loop started, its task is in the turns of its loop, and
 every later turn goes on from the inputs up to its first turn as from the task. -/
-private def Anchored (elapsed : PID → Nat → Nat) (root : Task α) (inputs : List Input) (task : Task α) : Prop :=
+def Anchored (elapsed : PID → Nat → Nat) (root : Task α) (inputs : List Input) (task : Task α) : Prop :=
   ∀ anchor, anchorOf inputs = some anchor → task.Looping ∧ ∀ remaining argument,
     (replayAll elapsed root anchor).replay elapsed (.turn remaining argument) =
       task.replay elapsed (.turn remaining argument)
@@ -604,14 +926,14 @@ def Explained (elapsed : PID → Nat → Nat) (roots : List (PID × Task α)) (t
     Anchored elapsed root inputs entry.2
 
 /-- A process takes in one more input. -/
-def Hist.extend (hist : Hist) (processId : PID) (input : Input) : Hist :=
+@[expose] public def Hist.extend (hist : Hist) (processId : PID) (input : Input) : Hist :=
   match hist.lookup processId with
   | some (origin, inputs, digest) =>
     (processId, origin, pushInput input inputs, pushDigest origin digest input) :: hist.filter (·.1 != processId)
   | none => hist
 
 /-- The histories after a step of a configuration, from its key and event. -/
-def Hist.step (hist : Hist) (state : State) (tasks : List (PID × Task α)) (key : Key)
+@[expose] public def Hist.step (hist : Hist) (state : State) (tasks : List (PID × Task α)) (key : Key)
     (event : Event) : Hist :=
   match key with
   | .own processId =>
@@ -637,7 +959,7 @@ def Hist.step (hist : Hist) (state : State) (tasks : List (PID × Task α)) (key
   | _ => hist
 
 /-- The histories of tasks that are their own first tasks. -/
-def Hist.initial (tasks : List (PID × Task α)) : Hist :=
+@[expose] public def Hist.initial (tasks : List (PID × Task α)) : Hist :=
   tasks.map fun entry => (entry.1, entry.1, [], hash entry.1)
 
 /-- The tasks of a configuration. -/
@@ -736,6 +1058,9 @@ private theorem ownInput_valid (elapsed : PID → Nat → Nat) {state : State} {
       case iterate fuel argument =>
         rcases loop with _ | ⟨_ | remaining, body⟩ | remaining <;>
           simp [Loop.input, Task.replay, Task.Looping]
+      case cancelTimer reference =>
+        simp only
+        split <;> simp [Loop.input]
       all_goals simp [Loop.input]
     all_goals simp
   case receive =>
@@ -764,7 +1089,6 @@ private theorem lookup_extend_other (hist : Hist) {processId other : PID} (input
   unfold Hist.extend; split
   · simp only [List.lookup_cons, this]; exact lookup_filter_other hist differ
   · rfl
-
 
 /-- A transition keeps the tasks around it, so they stay explained by histories
 that keep theirs, and its own tasks are explained by the new histories. -/
@@ -802,7 +1126,6 @@ private theorem apart_of_apply {before after : List (PID × Task α)} {transitio
   rcases List.mem_append.mp mem with mem | mem
   · exact (List.pairwise_append.mp (List.pairwise_append.mp pairwise).1).2.2 other mem entry mem'
   · exact fun same => (List.pairwise_append.mp pairwise).2.2 entry (List.mem_append_right _ mem') other mem same.symm
-
 
 /-- A process's own step that spawns a process leaves the child a task of its own. -/
 private theorem Task.own_spawn {state : State} {processId parent child : PID} {task : Task α}
@@ -978,13 +1301,12 @@ theorem Explained.step {elapsed : PID → Nat → Nat} {roots : List (PID × Tas
   · exact explained
   · exact explained
 
-
 /-! ### Keys -/
 
 /-- What identifies a configuration among those a check reaches: its records
 and, for each process, the inputs its computation took in, with their hash,
 computed once. -/
-structure MemoKey (α : Type) where
+public structure MemoKey (α : Type) where
   digest : UInt64
   state : StateKey
   tasks : List (PID × Option (PID × List Input × UInt64))
@@ -992,7 +1314,7 @@ structure MemoKey (α : Type) where
   exhausted : Bool
 
 /-- Results compared as written, for memoizing configurations. -/
-instance instDecidableEqExcept [DecidableEq ε] [DecidableEq α] : DecidableEq (Except ε α)
+public instance instDecidableEqExcept [DecidableEq ε] [DecidableEq α] : DecidableEq (Except ε α)
   | .ok x, .ok y => if h : x = y then isTrue (h ▸ rfl) else isFalse (by intro e; cases e; exact h rfl)
   | .error x, .error y => if h : x = y then isTrue (h ▸ rfl) else isFalse (by intro e; cases e; exact h rfl)
   | .ok _, .error _ => isFalse (by intro e; cases e)
@@ -1000,7 +1322,7 @@ instance instDecidableEqExcept [DecidableEq ε] [DecidableEq α] : DecidableEq (
 
 /-- Inputs compared by pointer first, as histories a check reaches share their
 oldest inputs. -/
-def inputsEq : (xs ys : List Input) → {result : Bool // result = decide (xs = ys)}
+@[expose] public def inputsEq : (xs ys : List Input) → {result : Bool // result = decide (xs = ys)}
   | [], [] => ⟨true, by simp⟩
   | [], _ :: _ => ⟨false, by simp⟩
   | _ :: _, [] => ⟨false, by simp⟩
@@ -1011,7 +1333,7 @@ def inputsEq : (xs ys : List Input) → {result : Bool // result = decide (xs = 
 
 /-- Records compared by pointer first, as configurations a check reaches share
 the records of processes that did not step. -/
-def recordsEq : (xs ys : List (PID × ProcessState)) → {result : Bool // result = decide (xs = ys)}
+@[expose] public def recordsEq : (xs ys : List (PID × ProcessState)) → {result : Bool // result = decide (xs = ys)}
   | [], [] => ⟨true, by simp⟩
   | [], _ :: _ => ⟨false, by simp⟩
   | _ :: _, [] => ⟨false, by simp⟩
@@ -1020,65 +1342,131 @@ def recordsEq : (xs ys : List (PID × ProcessState)) → {result : Bool // resul
         withPtrEq xs ys (fun _ => (recordsEq xs ys).1) (fun same => by rw [(recordsEq xs ys).2]; simp [same]),
       by simp only [withPtrEq, (recordsEq xs ys).2, List.cons.injEq, Bool.decide_and]⟩
 
-/-- The histories of two keys' tasks, compared by their hashes first. -/
-def taskEq (a b : PID × Option (PID × List Input × UInt64)) : Bool :=
+instance : Hashable (MemoKey α) := ⟨MemoKey.digest⟩
+
+/-- What a key says of its configuration (`MemoKey.content`). -/
+abbrev MemoContent (α : Type) :=
+  StateKey × List (PID × Option (PID × List Input)) × Option (Except Exception α) × Bool
+
+/-- What a key says of its configuration: its parts, without the hashes, which
+the kernel cannot compute. -/
+def MemoKey.content (key : MemoKey α) : MemoContent α :=
+  (key.state, key.tasks.map (fun task => (task.1, task.2.map fun history => (history.1, history.2.1))),
+    key.finished, key.exhausted)
+
+/-- Whether two keys' tasks have the same histories, without their hashes. -/
+@[expose] public def taskContentEq (a b : PID × Option (PID × List Input × UInt64)) : Bool :=
   decide (a.1 = b.1) &&
     match a.2, b.2 with
-    | some (origin, inputs, digest), some (origin', inputs', digest') =>
-      decide (digest = digest') && decide (origin = origin') && (inputsEq inputs inputs').1
+    | some (origin, inputs, _), some (origin', inputs', _) => decide (origin = origin') && (inputsEq inputs inputs').1
     | none, none => true
     | _, _ => false
 
-theorem taskEq_eq (a b : PID × Option (PID × List Input × UInt64)) : taskEq a b = decide (a = b) := by
-  obtain ⟨p, o⟩ := a; obtain ⟨p', o'⟩ := b
-  unfold taskEq
-  cases o with
-  | none => cases o' <;> simp
-  | some entry =>
-    cases o' with
-    | none => simp
-    | some entry' =>
-      obtain ⟨origin, inputs, digest⟩ := entry
-      obtain ⟨origin', inputs', digest'⟩ := entry'
-      simp only [(inputsEq inputs inputs').2]
-      by_cases e1 : p = p' <;> by_cases e2 : digest = digest' <;> by_cases e3 : origin = origin' <;>
-        by_cases e4 : inputs = inputs' <;> simp [e1, e2, e3, e4]
-
-/-- Lists compared element by element with a comparison that decides equality. -/
-def listEqBy (eq : β → β → Bool) : List β → List β → Bool
-  | [], [] => true
-  | x :: xs, y :: ys => eq x y && listEqBy eq xs ys
-  | _, _ => false
-
-theorem listEqBy_eq [DecidableEq β] {eq : β → β → Bool} (decides : ∀ a b, eq a b = decide (a = b)) :
-    ∀ xs ys : List β, listEqBy eq xs ys = decide (xs = ys)
-  | [], [] => rfl
-  | [], _ :: _ => rfl
-  | _ :: _, [] => rfl
-  | x :: xs, y :: ys => by simp [listEqBy, decides, listEqBy_eq decides xs ys]
-
-/-- Keys compared by their hash first, which tells most apart, then by the parts
-they do not share. -/
-def MemoKey.same [DecidableEq α] (a b : MemoKey α) : Bool :=
-  decide (a.digest = b.digest) && (recordsEq a.state.processes b.state.processes).1 &&
+/-- Keys compared by their contents, without their hashes, so that the kernel
+can compare them. -/
+@[expose] public def MemoKey.sameContent [DecidableEq α] (a b : MemoKey α) : Bool :=
+  (recordsEq a.state.processes b.state.processes).1 &&
     decide (a.state.timers = b.state.timers) && decide (a.state.persistent = b.state.persistent) &&
     decide (a.state.timerCanceled = b.state.timerCanceled) && decide (a.state.published = b.state.published) &&
-    listEqBy taskEq a.tasks b.tasks && decide (a.finished = b.finished) && decide (a.exhausted = b.exhausted)
+    Same.list taskContentEq a.tasks b.tasks && decide (a.finished = b.finished) && decide (a.exhausted = b.exhausted)
 
-instance [DecidableEq α] : DecidableEq (MemoKey α) := fun a b =>
-  decidable_of_iff (MemoKey.same a b = true) (by
-    obtain ⟨d, ⟨p, t, s, c, u⟩, k, f, e⟩ := a
-    obtain ⟨d', ⟨p', t', s', c', u'⟩, k', f', e'⟩ := b
-    simp only [MemoKey.same, (recordsEq p p').2, listEqBy_eq taskEq_eq, Bool.and_eq_true,
-      decide_eq_true_eq, MemoKey.mk.injEq, StateKey.mk.injEq, and_assoc])
+private theorem taskContent_eq {a b : PID × Option (PID × List Input × UInt64)} (same : taskContentEq a b = true) :
+    (a.1, a.2.map fun history => (history.1, history.2.1)) = (b.1, b.2.map fun history => (history.1, history.2.1)) := by
+  obtain ⟨p, o⟩ := a; obtain ⟨p', o'⟩ := b
+  unfold taskContentEq at same
+  cases o with
+  | none => cases o' <;> simp_all
+  | some entry =>
+    cases o' with
+    | none => simp at same
+    | some entry' =>
+      obtain ⟨origin, inputs, _⟩ := entry
+      obtain ⟨origin', inputs', _⟩ := entry'
+      simp only [(inputsEq inputs inputs').2, Bool.and_eq_true, decide_eq_true_eq] at same
+      obtain ⟨rfl, rfl, rfl⟩ := same
+      rfl
 
-instance : Hashable (MemoKey α) := ⟨MemoKey.digest⟩
+private theorem tasksContent_eq : ∀ {a b : List (PID × Option (PID × List Input × UInt64))},
+    Same.list taskContentEq a b = true →
+      a.map (fun task => (task.1, task.2.map fun history => (history.1, history.2.1))) =
+        b.map (fun task => (task.1, task.2.map fun history => (history.1, history.2.1)))
+  | [], [], _ => rfl
+  | [], _ :: _, same | _ :: _, [], same => by simp [Same.list] at same
+  | x :: xs, y :: ys, same => by
+    simp only [Same.list, Bool.and_eq_true] at same
+    simp only [List.map_cons, taskContent_eq same.1, tasksContent_eq same.2]
+
+private theorem taskContentEq_of_eq {a b : PID × Option (PID × List Input × UInt64)}
+    (same : (a.1, a.2.map fun history => (history.1, history.2.1)) =
+      (b.1, b.2.map fun history => (history.1, history.2.1))) : taskContentEq a b = true := by
+  obtain ⟨p, o⟩ := a; obtain ⟨p', o'⟩ := b
+  simp only [Prod.mk.injEq] at same
+  obtain ⟨rfl, histories⟩ := same
+  unfold taskContentEq
+  cases o with
+  | none => cases o' <;> simp_all
+  | some entry =>
+    cases o' with
+    | none => simp at histories
+    | some entry' =>
+      obtain ⟨origin, inputs, _⟩ := entry
+      obtain ⟨origin', inputs', _⟩ := entry'
+      simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at histories
+      obtain ⟨rfl, rfl⟩ := histories
+      simp [(inputsEq inputs inputs).2]
+
+private theorem tasksContentEq_of_eq : ∀ {a b : List (PID × Option (PID × List Input × UInt64))},
+    a.map (fun task => (task.1, task.2.map fun history => (history.1, history.2.1))) =
+        b.map (fun task => (task.1, task.2.map fun history => (history.1, history.2.1))) →
+      Same.list taskContentEq a b = true
+  | [], [], _ => rfl
+  | [], _ :: _, same | _ :: _, [], same => by simp at same
+  | x :: xs, y :: ys, same => by
+    simp only [List.map_cons, List.cons.injEq] at same
+    simp only [Same.list, taskContentEq_of_eq same.1, tasksContentEq_of_eq same.2, Bool.and_self]
+
+theorem MemoKey.content_eq_of_sameContent [DecidableEq α] {a b : MemoKey α} (same : a.sameContent b = true) :
+    a.content = b.content := by
+  obtain ⟨d, ⟨p, t, s, c, u⟩, k, f, e⟩ := a
+  obtain ⟨d', ⟨p', t', s', c', u'⟩, k', f', e'⟩ := b
+  simp only [MemoKey.sameContent, (recordsEq p p').2, Bool.and_eq_true, decide_eq_true_eq] at same
+  obtain ⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, rfl⟩, tasks⟩, rfl⟩, rfl⟩ := same
+  simp only [MemoKey.content, tasksContent_eq tasks]
+
+theorem MemoKey.sameContent_of_content_eq [DecidableEq α] {a b : MemoKey α} (same : a.content = b.content) :
+    a.sameContent b = true := by
+  obtain ⟨d, ⟨p, t, s, c, u⟩, k, f, e⟩ := a
+  obtain ⟨d', ⟨p', t', s', c', u'⟩, k', f', e'⟩ := b
+  simp only [MemoKey.content, Prod.mk.injEq, StateKey.mk.injEq] at same
+  obtain ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, tasks, rfl, rfl⟩ := same
+  simp [MemoKey.sameContent, (recordsEq p p).2, tasksContentEq_of_eq tasks]
+
+/-- Keys compared by their hash first, which tells most apart, then by what
+they say of their configurations: equivalent keys are those of the same
+configuration (`Config.eq_of_content`). -/
+instance [DecidableEq α] : BEq (MemoKey α) := ⟨fun a b => a.digest == b.digest && a.sameContent b⟩
+
+private theorem MemoKey.beq_iff [DecidableEq α] {a b : MemoKey α} :
+    (a == b) = true ↔ a.digest = b.digest ∧ a.content = b.content := by
+  show (a.digest == b.digest && a.sameContent b) = true ↔ _
+  simp only [Bool.and_eq_true, beq_iff_eq]
+  exact and_congr Iff.rfl ⟨MemoKey.content_eq_of_sameContent, MemoKey.sameContent_of_content_eq⟩
+
+instance [DecidableEq α] : EquivBEq (MemoKey α) where
+  rfl := MemoKey.beq_iff.2 ⟨rfl, rfl⟩
+  symm same := by
+    obtain ⟨d, c⟩ := MemoKey.beq_iff.1 same
+    exact MemoKey.beq_iff.2 ⟨d.symm, c.symm⟩
+  trans same same' := by
+    obtain ⟨d, c⟩ := MemoKey.beq_iff.1 same
+    obtain ⟨d', c'⟩ := MemoKey.beq_iff.1 same'
+    exact MemoKey.beq_iff.2 ⟨d.trans d', c.trans c'⟩
 
 instance [DecidableEq α] : LawfulHashable (MemoKey α) where
-  hash_eq _ _ same := by rw [eq_of_beq same]
+  hash_eq _ _ same := (MemoKey.beq_iff.1 same).1
 
 /-- The key of a configuration's parts. -/
-def MemoKey.of [Hashable α] (state : State) (tasks : List (PID × Task α)) (hist : Hist)
+@[expose] public def MemoKey.of [Hashable α] (state : State) (tasks : List (PID × Task α)) (hist : Hist)
     (finished : Option (Except Exception α)) (exhausted : Bool) : MemoKey α :=
   let state := state.key
   let tasks := tasks.map fun entry => (entry.1, hist.lookup entry.1)
@@ -1099,11 +1487,11 @@ def Config.memoKey [Hashable α] (hist : Hist) : Config α → Option (MemoKey �
   | .running state tasks finished exhausted => some (MemoKey.of state tasks hist finished exhausted)
   | .start .. => none
 
-private theorem tasks_eq_of_key {elapsed : PID → Nat → Nat} {roots : List (PID × Task α)} {hist hist' : Hist} :
+private theorem tasks_eq_of_content {elapsed : PID → Nat → Nat} {roots : List (PID × Task α)} {hist hist' : Hist} :
     ∀ {tasks tasks' : List (PID × Task α)}, Explained elapsed roots tasks hist →
       Explained elapsed roots tasks' hist' →
-      tasks.map (fun entry => (entry.1, hist.lookup entry.1)) =
-        tasks'.map (fun entry => (entry.1, hist'.lookup entry.1)) →
+      tasks.map (fun entry => (entry.1, (hist.lookup entry.1).map fun history => (history.1, history.2.1))) =
+        tasks'.map (fun entry => (entry.1, (hist'.lookup entry.1).map fun history => (history.1, history.2.1))) →
       tasks = tasks'
   | [], [], _, _, _ => rfl
   | [], _ :: _, _, _, same => by simp at same
@@ -1113,23 +1501,24 @@ private theorem tasks_eq_of_key {elapsed : PID → Nat → Nat} {roots : List (P
     obtain ⟨⟨rfl, lookups⟩, same⟩ := same
     obtain ⟨o, l, d, r, found, rooted, replayed, -⟩ := explained (p, t) (by simp)
     obtain ⟨o', l', d', r', found', rooted', replayed', -⟩ := explained' (p, t') (by simp)
-    rw [lookups, found'] at found
-    simp only [Option.some.injEq, Prod.mk.injEq] at found
-    obtain ⟨rfl, rfl, rfl⟩ := found
+    rw [found, found'] at lookups
+    simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at lookups
+    obtain ⟨rfl, rfl⟩ := lookups
     rw [rooted'] at rooted
     simp only [Option.some.injEq] at rooted
     subst rooted
-    have tasks := tasks_eq_of_key (fun e mem => explained e (by simp [mem]))
+    have tasks := tasks_eq_of_content (fun e mem => explained e (by simp [mem]))
       (fun e mem => explained' e (by simp [mem])) same
     simp only at replayed replayed'
     rw [← replayed, ← replayed', tasks]
 
-/-- Configurations a check reaches with the same key are the same. -/
-private theorem Config.eq_of_memoKey [Hashable α] {elapsed : PID → Nat → Nat} {roots : List (PID × Task α)}
-    {config config' : Config α} {hist hist' : Hist} {key : MemoKey α}
+/-- Configurations a check reaches whose keys say the same of them are the same. -/
+private theorem Config.eq_of_content [Hashable α] {elapsed : PID → Nat → Nat} {roots : List (PID × Task α)}
+    {config config' : Config α} {hist hist' : Hist} {key key' : MemoKey α}
     (within : config.Within elapsed) (within' : config'.Within elapsed)
     (explained : Explained elapsed roots config.tasks hist) (explained' : Explained elapsed roots config'.tasks hist')
-    (found : config.memoKey hist = some key) (found' : config'.memoKey hist' = some key) : config = config' := by
+    (found : config.memoKey hist = some key) (found' : config'.memoKey hist' = some key')
+    (same : key.content = key'.content) : config = config' := by
   cases config with
   | start => simp [Config.memoKey] at found
   | running state tasks finished exhausted =>
@@ -1137,26 +1526,328 @@ private theorem Config.eq_of_memoKey [Hashable α] {elapsed : PID → Nat → Na
   | start => simp [Config.memoKey] at found'
   | running state' tasks' finished' exhausted' =>
   simp only [Config.memoKey, MemoKey.of, Option.some.injEq] at found found'
-  subst found
-  simp only [MemoKey.mk.injEq] at found'
-  obtain ⟨-, stateKey, tasksKey, rfl, rfl⟩ := found'
+  subst found found'
+  simp only [MemoKey.content, Prod.mk.injEq, List.map_map] at same
+  obtain ⟨stateKey, tasksKey, rfl, rfl⟩ := same
   have states : state = state' := by
     have elapsed : state.elapsed = state'.elapsed := within.2.1.trans within'.2.1.symm
     simp only [State.key, StateKey.mk.injEq] at stateKey
     obtain ⟨processes, timers, persistent, canceled, published⟩ := stateKey
-    exact State.ext processes.symm timers.symm persistent.symm elapsed canceled.symm published.symm
+    exact State.ext processes timers persistent elapsed canceled published
   subst states
   simp only [Config.tasks] at explained explained'
-  rw [tasks_eq_of_key explained explained' tasksKey.symm]
+  rw [tasks_eq_of_content explained explained' tasksKey]
 
 /-! ### Checking -/
 
-/-- The configurations checked, by key, with the steps asleep and the height
-their check needed. -/
-abbrev Visited (α : Type) [DecidableEq α] [Hashable α] := Std.HashMap (MemoKey α) (List Key × Nat)
+/-- What a check in the kernel does with a configuration it reaches, as a
+check in compiled code found: check it, check it and save it at `id` for
+later ones to skip, or skip it as checked at `id`. Hints form a tree, as the
+configurations a check reaches do: each configuration checked has the hints of
+the configurations it checks after it, in order, and those without one are
+checked. A configuration is skipped only when it is the one saved, so hints
+never make a check accept more. -/
+public inductive MemoHint where
+  | explore (children : List MemoHint)
+  | save (id : Nat) (children : List MemoHint)
+  | hit (id : Nat)
+
+public instance : Inhabited MemoHint := ⟨.explore []⟩
+
+/-- The hints of the configurations a configuration checks after it. -/
+@[expose] public def MemoHint.children : MemoHint → List MemoHint
+  | .explore children | .save _ children => children
+  | .hit _ => []
+
+/-- The hint of the next configuration checked, of those left. -/
+@[expose] public def MemoHint.next (hints : List MemoHint) : MemoHint := hints.headD (.explore [])
+
+/-- How a check keeps the configurations it checked, by key, with the steps
+asleep and the height their check needed. `lookup` finds an entry that `fits`,
+where the configuration's hint says, or else gives a ticket to `record` the
+key's entry with once checked, and `reset` forgets every entry. Compiled code
+keeps them in a hash map, ignoring hints (`Memo.native`), and the kernel where
+hints computed by compiled code say (`Memo.guided`), as it cannot hash. -/
+public structure Store (α : Type) (σ : Type) where
+  lookup : MemoHint → MemoKey α → (List Key × Nat → Bool) → σ → Option (List Key × Nat) × Option Nat × σ
+  record : Option Nat → MemoKey α → List Key × Nat → σ → σ
+  reset : σ → σ
+
+/-- A store whose entries, as `Valid holds` says, are those `holds` accepts:
+`holds` depends only on what keys say of their configurations. -/
+structure Store.Lawful (store : Store α σ) (Valid : (MemoContent α → List Key × Nat → Prop) → σ → Prop) :
+    Prop where
+  lookup_some : ∀ {holds hint key fits s entry ticket s'}, Valid holds s →
+    store.lookup hint key fits s = (some entry, ticket, s') →
+      holds key.content entry ∧ fits entry = true ∧ Valid holds s'
+  lookup_none : ∀ {holds hint key fits s ticket s'}, Valid holds s →
+    store.lookup hint key fits s = (none, ticket, s') → Valid holds s'
+  record : ∀ {holds ticket key entry s}, Valid holds s → holds key.content entry →
+    Valid holds (store.record ticket key entry s)
+  reset : ∀ holds s, Valid holds (store.reset s)
+
+/-- What a check in compiled code did with a configuration it reached:
+start checking it as the `node`th one it checked, finish checking the last one
+it started, skip it as checked as the `node`th, or skip it where the kernel
+cannot (`Memo.native`). -/
+inductive Visit where
+  | miss (node : Nat)
+  | done
+  | hit (node : Nat)
+  | unhinted
+
+namespace Memo
+
+/-- A store in compiled code: a hash map, and, when `tracing`, what the check
+did with each configuration it reached, to give the kernel hints. -/
+structure Native (α : Type) [DecidableEq α] [Hashable α] where
+  tracing : Bool := false
+  visited : Std.HashMap (MemoKey α) (List Key × Nat × Nat) := {}
+  nodes : Nat := 0
+  trace : Array Visit := #[]
+
+/-- Note what the check did, when tracing. -/
+def Native.note [DecidableEq α] [Hashable α] (s : Native α) (visit : Visit) : Native α :=
+  if s.tracing then { s with trace := s.trace.push visit } else s
+
+@[simp] theorem Native.note_visited [DecidableEq α] [Hashable α] (s : Native α) (visit : Visit) :
+    (s.note visit).visited = s.visited := by
+  unfold Native.note; split <;> rfl
+
+/-- A configuration checked as the next node. -/
+def Native.miss [DecidableEq α] [Hashable α] (s : Native α) : Option (List Key × Nat) × Option Nat × Native α :=
+  (none, some s.nodes, { s with nodes := s.nodes + 1 }.note (.miss s.nodes))
+
+/-- Configurations checked, in a hash map. The kernel is told to skip a
+configuration only while no process canceled a timer yet to fire: the reply
+depends on the time elapsed, which a kernel proof leaves unknown, so a
+configuration holding it cannot be compared there. -/
+def native [DecidableEq α] [Hashable α] : Store α (Native α) where
+  lookup _ key fits s := match s.visited[key]? with
+    | some (sleep, height, node) =>
+      if fits (sleep, height) then
+        (some (sleep, height), none, s.note (if key.state.timerCanceled then .unhinted else .hit node))
+      else s.miss
+    | none => s.miss
+  record ticket key entry s := match ticket with
+    | some node => { s with visited := s.visited.insert key (entry.1, entry.2, node) }.note .done
+    | none => s
+  reset s := { s with visited := {} }
+
+/-- Hints without the trailing ones that only check, as missing hints check. -/
+def trimmed (hints : List MemoHint) : List MemoHint :=
+  (hints.reverse.dropWhile fun | .explore [] => true | _ => false).reverse
+
+/-- The hints of a check's trace, from the configuration at `index`, and the
+index after them: configurations skipped later are saved, at the ids `ids`
+gives them. -/
+partial def hintsAt (ids : Std.HashMap Nat Nat) (trace : Array Visit) (index : Nat) : MemoHint × Nat :=
+  match trace[index]? with
+  | some (.miss node) =>
+    let (children, index) := childrenAt ids trace (index + 1) #[]
+    let children := trimmed children.toList
+    -- The configuration's check finishes after those it checks.
+    let index := match trace[index]? with
+      | some .done => index + 1
+      | _ => index
+    (match ids[node]? with
+      | some id => .save id children
+      | none => .explore children, index)
+  | some (.hit node) => (.hit (ids.getD node 0), index + 1)
+  | some .unhinted => (.explore [], index + 1)
+  | _ => (.explore [], index)
+where
+  /-- The hints of the configurations checked from `index` until the check
+  that started them finishes. -/
+  childrenAt (ids : Std.HashMap Nat Nat) (trace : Array Visit) (index : Nat) (done : Array MemoHint) :
+      Array MemoHint × Nat :=
+    match trace[index]? with
+    | some (.miss _) | some (.hit _) | some .unhinted =>
+      let (hint, index) := hintsAt ids trace index
+      childrenAt ids trace index (done.push hint)
+    | _ => (done, index)
+
+/-- The hints of a check's trace: configurations skipped later are saved, at
+ids in the order they are first skipped. -/
+def hintsOf (trace : Array Visit) : MemoHint :=
+  let ids := trace.foldl (init := (∅ : Std.HashMap Nat Nat)) fun ids visit => match visit with
+    | .hit node => if ids.contains node then ids else ids.insert node ids.size
+    | _ => ids
+  (hintsAt ids trace 0).1
+
+/-- Values at natural numbers, in a tree by their binary digits, which the
+kernel reaches without comparing anything. -/
+public inductive Slots (β : Type) where
+  | empty
+  | node (value : Option β) (odd even : Slots β)
+
+/-- The value at a number. -/
+@[expose] public def Slots.get : Slots β → Nat → Option β
+  | .empty, _ => none
+  | .node value odd even, index =>
+    if index = 0 then value
+    else if index % 2 = 1 then odd.get (index / 2) else even.get (index / 2 - 1)
+
+/-- Sets the value at a number, descending at most `fuel` nodes. -/
+@[expose] public def Slots.setWithin (value : β) : Nat → Slots β → Nat → Slots β
+  | 0, slots, _ => slots
+  | fuel + 1, slots, index =>
+    let (here, odd, even) := match slots with
+      | .empty => (none, Slots.empty, Slots.empty)
+      | .node here odd even => (here, odd, even)
+    if index = 0 then .node (some value) odd even
+    else if index % 2 = 1 then .node here (setWithin value fuel odd (index / 2)) even
+    else .node here odd (setWithin value fuel even (index / 2 - 1))
+
+/-- Sets the value at a number. -/
+@[expose] public def Slots.set (slots : Slots β) (index : Nat) (value : β) : Slots β := Slots.setWithin value (index + 1) slots index
+
+theorem Slots.get_setWithin {value found : β} : ∀ {fuel : Nat} {slots : Slots β} {index other : Nat},
+    index < fuel → (Slots.setWithin value fuel slots index).get other = some found →
+      found = value ∨ slots.get other = some found
+  | 0, _, _, _, lt, _ => absurd lt (Nat.not_lt_zero _)
+  | fuel + 1, slots, index, other, lt, got => by
+    have parts : ∃ here odd even, (match slots with
+        | .empty => (none, Slots.empty, Slots.empty)
+        | .node here odd even => (here, odd, even)) = (here, odd, even) ∧
+        ∀ n, slots.get n = (Slots.node here odd even).get n := by
+      cases slots with
+      | empty => exact ⟨none, .empty, .empty, rfl, fun n => by
+          simp only [Slots.get]; split <;> (try split) <;> rfl⟩
+      | node here odd even => exact ⟨here, odd, even, rfl, fun _ => rfl⟩
+    obtain ⟨here, odd, even, split, same⟩ := parts
+    simp only [Slots.setWithin, split] at got
+    rw [same]
+    by_cases i0 : index = 0
+    · simp only [i0, ↓reduceIte, Slots.get] at got ⊢
+      by_cases o0 : other = 0
+      · subst o0; simp only [↓reduceIte, Option.some.injEq] at got; exact .inl got.symm
+      · simp only [o0, ↓reduceIte] at got ⊢; exact .inr got
+    · by_cases i1 : index % 2 = 1
+      · simp only [i0, i1, ↓reduceIte, Slots.get] at got ⊢
+        by_cases o0 : other = 0
+        · subst o0; simp only [↓reduceIte] at got ⊢; exact .inr got
+        · by_cases o1 : other % 2 = 1
+          · simp only [o0, o1, ↓reduceIte] at got ⊢
+            exact Slots.get_setWithin (by omega) got
+          · simp only [o0, o1, ↓reduceIte] at got ⊢; exact .inr got
+      · simp only [i0, i1, ↓reduceIte, Slots.get] at got ⊢
+        by_cases o0 : other = 0
+        · subst o0; simp only [↓reduceIte] at got ⊢; exact .inr got
+        · by_cases o1 : other % 2 = 1
+          · simp only [o0, o1, ↓reduceIte] at got ⊢; exact .inr got
+          · simp only [o0, o1, ↓reduceIte] at got ⊢
+            exact Slots.get_setWithin (by omega) got
+
+theorem Slots.get_set {slots : Slots β} {index other : Nat} {value found : β}
+    (got : (slots.set index value).get other = some found) : found = value ∨ slots.get other = some found :=
+  Slots.get_setWithin (Nat.lt_succ_self index) got
+
+/-- A store in the kernel: the configurations saved, by id. -/
+public abbrev Guided (α : Type) := Slots (MemoKey α × List Key × Nat)
+
+/-- Configurations checked, where hints say. A configuration only checked
+leaves the store untouched, and one is skipped only when it says the same as
+the one saved, compared without hashing. -/
+@[expose] public def guided [DecidableEq α] : Store α (Guided α) where
+  lookup hint key fits s := match hint with
+    | .explore _ => (none, none, s)
+    | .save id _ => (none, some id, s)
+    | .hit id => match s.get id with
+      | some (key', sleep, height) =>
+        if key.sameContent key' && fits (sleep, height) then (some (sleep, height), none, s) else (none, none, s)
+      | none => (none, none, s)
+  record ticket key entry s := match ticket with
+    | some id => s.set id (key, entry.1, entry.2)
+    | none => s
+  reset _ := .empty
+
+theorem native_lawful [DecidableEq α] [Hashable α] :
+    (native (α := α)).Lawful fun holds s => ∀ (key : MemoKey α) sleep height node,
+      s.visited[key]? = some (sleep, height, node) → holds key.content (sleep, height) where
+  lookup_some {holds hint key fits s entry ticket s'} valid looked := by
+    simp only [native, Native.miss] at looked
+    split at looked
+    · rename_i sleep height node found
+      split at looked
+      · rename_i fits'
+        simp only [Prod.mk.injEq, Option.some.injEq] at looked
+        obtain ⟨rfl, -, rfl⟩ := looked
+        exact ⟨valid key sleep height node found, fits', by simpa using valid⟩
+      · simp at looked
+    · simp at looked
+  lookup_none {holds hint key fits s ticket s'} valid looked := by
+    simp only [native, Native.miss] at looked
+    split at looked
+    · split at looked
+      · simp at looked
+      · simp only [Prod.mk.injEq] at looked; obtain ⟨-, -, rfl⟩ := looked; simpa using valid
+    · simp only [Prod.mk.injEq] at looked; obtain ⟨-, -, rfl⟩ := looked; simpa using valid
+  record {holds ticket key entry s} valid holds' := by
+    cases ticket with
+    | none => exact valid
+    | some node =>
+      intro key' sleep height node' found
+      simp only [native, Native.note_visited] at found
+      rw [Std.HashMap.getElem?_insert] at found
+      split at found
+      · rename_i same
+        simp only [Option.some.injEq, Prod.mk.injEq] at found
+        obtain ⟨rfl, rfl, -⟩ := found
+        rw [← (MemoKey.beq_iff.1 same).2]
+        exact holds'
+      · exact valid key' sleep height node' found
+  reset holds s := by
+    intro key sleep height node found
+    simp only [native, Std.HashMap.getElem?_empty, reduceCtorEq] at found
+
+theorem guided_lawful [DecidableEq α] :
+    (guided (α := α)).Lawful fun holds s => ∀ id (key : MemoKey α) sleep height,
+      s.get id = some (key, sleep, height) → holds key.content (sleep, height) where
+  lookup_some {holds hint key fits s entry ticket s'} valid looked := by
+    cases hint with
+    | explore => simp [guided] at looked
+    | save id => simp [guided] at looked
+    | hit id =>
+      simp only [guided] at looked
+      cases found : s.get id with
+      | none => simp [found] at looked
+      | some saved =>
+        obtain ⟨key', sleep, height⟩ := saved
+        simp only [found] at looked
+        split at looked
+        · rename_i same
+          simp only [Bool.and_eq_true] at same
+          simp only [Prod.mk.injEq, Option.some.injEq] at looked
+          obtain ⟨rfl, -, rfl⟩ := looked
+          refine ⟨?_, same.2, valid⟩
+          rw [MemoKey.content_eq_of_sameContent same.1]
+          exact valid id key' sleep height found
+        · simp at looked
+  lookup_none {holds hint key fits s ticket s'} valid looked := by
+    simp only [guided] at looked
+    split at looked <;> (try split at looked) <;> (try split at looked) <;>
+      simp only [Prod.mk.injEq, reduceCtorEq, false_and] at looked <;>
+      (obtain ⟨-, -, rfl⟩ := looked) <;> exact valid
+  record {holds ticket key entry s} valid holds' := by
+    cases ticket with
+    | none => exact valid
+    | some slot =>
+      intro id key' sleep height found
+      simp only [guided] at found
+      rcases Slots.get_set found with same | found
+      · simp only [Prod.mk.injEq] at same
+        obtain ⟨rfl, rfl, rfl⟩ := same
+        exact holds'
+      · exact valid id key' sleep height found
+  reset holds s := by
+    intro id key sleep height found
+    simp only [guided, Slots.get, reduceCtorEq] at found
+
+end Memo
 
 /-- Visit each item in turn, threading a state, until a visit fails. -/
-def allMemo {β σ : Type _} (visit : β → σ → Bool × σ) : List β → σ → Bool × σ
+@[expose] public def allMemo {β σ : Type _} (visit : β → σ → Bool × σ) : List β → σ → Bool × σ
   | [], state => (true, state)
   | item :: rest, state =>
     match visit item state with
@@ -1164,7 +1855,7 @@ def allMemo {β σ : Type _} (visit : β → σ → Bool × σ) : List β → σ
     | (false, state) => (false, state)
 
 /-- `explore`, threading a state through the visits. -/
-def exploreMemo {σ : Type _} (visit : List Key → Config α → Hist → σ → Bool × σ)
+@[expose] public def exploreMemo {σ : Type _} (visit : List Key → Config α → Hist → σ → Bool × σ)
     (stays : Key → Config α → Key → Bool) (histOf : Key → Event → Hist) (sleep : List Key) :
     List Key → List (Key × Event × Config α) → σ → Bool × σ
   | _, [], state => (true, state)
@@ -1178,14 +1869,14 @@ def exploreMemo {σ : Type _} (visit : List Key → Config α → Hist → σ �
 /-- A visit returning a height, keeping the highest one so far. The pair is
 taken apart before the visit, so that the visit holds the only reference to
 its state and updates it in place. -/
-def higher {σ : Type _} (visit : σ → Bool × Nat × σ) : Nat × σ → Bool × Nat × σ
+@[expose] public def higher {σ : Type _} (visit : σ → Bool × Nat × σ) : Nat × σ → Bool × Nat × σ
   | (height, state) =>
     let result := visit state
     (result.1, max height result.2.1, result.2.2)
 
 /-- The first forced step among the steps already computed and those of the
 chunks in turn, computing chunks only until one has it; or else all the steps. -/
-def firstForced : List (Unit → List (Key × Event × Config α × Bool)) → List (Key × Event × Config α × Bool) →
+@[expose] public def firstForced : List (Unit → List (Key × Event × Config α × Bool)) → List (Key × Event × Config α × Bool) →
     (Key × Event × Config α × Bool) ⊕ List (Key × Event × Config α × Bool)
   | [], done => .inr done
   | chunk :: rest, done =>
@@ -1197,7 +1888,7 @@ def firstForced : List (Unit → List (Key × Event × Config α × Bool)) → L
 /-- The steps of a configuration, `Config.taggedSteps`, in chunks: each
 process's own steps and its handling of a signal, then the others. A copy of
 `Config.taggedSteps`, which `Config.taggedChunks_flatten` keeps in step. -/
-def Config.taggedChunks : Config α → List (Unit → List (Key × Event × Config α × Bool))
+@[expose] public def Config.taggedChunks : Config α → List (Unit → List (Key × Event × Config α × Bool))
   | .start .. => []
   | .running _ _ _ true => []
   | .running state tasks finished false =>
@@ -1238,7 +1929,7 @@ def Config.taggedChunks : Config α → List (Unit → List (Key × Event × Con
 /-- The first forced step of a configuration, computing its steps only up to
 the chunk that holds it (`Config.taggedChunks`), or else all its steps
 (`Config.forcedOrSteps_eq`). -/
-def Config.forcedOrSteps (config : Config α) :
+@[expose] public def Config.forcedOrSteps (config : Config α) :
     (Key × Event × Config α × Bool) ⊕ List (Key × Event × Config α × Bool) :=
   firstForced config.taggedChunks []
 
@@ -1287,7 +1978,7 @@ private theorem Config.forcedOrSteps_eq (config : Config α) :
 /-- A copy of `Config.commutesAfter` without its `distinctTasks` conjunct, which
 `checkCore` checks once for the configuration instead of for every pair of
 steps. `Config.staysAfterDistinct_eq` keeps it in step. -/
-def Config.commutesAfterDistinct (config : Config α) (key : Key) (next : Config α) (other : Key)
+@[expose] public def Config.commutesAfterDistinct (config : Config α) (key : Key) (next : Config α) (other : Key)
     (next' : Config α) : Bool :=
   !(key.owner.isSome && @BEq.beq _ (@instBEqOption _ Kernel.pidBEq) key.owner other.owner &&
     key.isOwn == other.isOwn) &&
@@ -1301,7 +1992,7 @@ def Config.commutesAfterDistinct (config : Config α) (key : Key) (next : Config
 
 /-- A copy of `Config.staysAfter` for configurations whose tasks are distinct,
 which `Config.staysAfterDistinct_eq` keeps in step. -/
-def Config.staysAfterDistinct (config : Config α) (steps : List (Key × Event × Config α)) (key : Key)
+@[expose] public def Config.staysAfterDistinct (config : Config α) (steps : List (Key × Event × Config α)) (key : Key)
     (next : Config α) (other : Key) : Bool :=
   match Kernel.find? (·.1 == other) steps with
   | some (_, _, next') =>
@@ -1320,63 +2011,99 @@ private theorem Config.staysAfterDistinct_eq {config : Config α} (distinct : co
     distinct, Bool.and_true]
   rfl
 
-/-- `checkSleep` from a configuration a check reached, keeping the
-configurations it checked and returning the height it needed: one more than
-the highest of the configurations it checked after a step (one when it
-checked none). As `checkSleep` accepts with any greater depth
+/-- Whether a configuration checked before with steps asleep and a height can
+be skipped now, with steps asleep and a depth: with fewer asleep, and a height
+within the depth. -/
+@[expose] public def fits (depth : Nat) (sleep : List Key) (entry : List Key × Nat) : Bool :=
+  decide (entry.2 ≤ depth) && Kernel.all entry.1 (Kernel.contains sleep ·)
+
+/-- A check of the next configuration with the next of the hints left,
+threading the hints left alongside the store. -/
+@[expose] public def withHint (check : MemoHint → σ → Bool × Nat × σ) : List MemoHint × σ → Bool × Nat × (List MemoHint × σ)
+  | (hints, visited) =>
+    let result := check (MemoHint.next hints) visited
+    (result.1, result.2.1, (hints.drop 1, result.2.2))
+
+/-- `checkSleep` from a configuration a check reached, as its hint says,
+keeping the configurations it checked in a store and returning the height it
+needed: one more than the highest of the configurations it checked after a
+step (one when it checked none). As `checkSleep` accepts with any greater depth
 what it accepts with a lesser one, a configuration checked before with fewer
 steps asleep and a height within this depth is not checked again. Storing the
 height rather than the depth left lets a configuration checked near the end of
 a run be reused near its start. -/
-def checkCore [DecidableEq α] [Hashable α] (accept : Config α → Bool) :
-    Nat → List Key → Config α → Hist → Visited α → Bool × Nat × Visited α
-  | 0, _, _, _, visited => (false, 0, visited)
-  | _ + 1, _, .start .., _, visited => (false, 0, visited)
-  | depth + 1, sleep, .running state tasks finished exhausted, hist, visited =>
+@[expose] public def checkCore [DecidableEq α] [Hashable α] (store : Store α σ) (accept : Config α → Bool) :
+    Nat → List Key → Config α → Hist → MemoHint → σ → Bool × Nat × σ
+  | 0, _, _, _, _, visited => (false, 0, visited)
+  | _ + 1, _, .start .., _, _, visited => (false, 0, visited)
+  | depth + 1, sleep, .running state tasks finished exhausted, hist, hint, visited =>
     if !(Config.running state tasks finished exhausted).distinctTasks then (false, 0, visited) else
     let key := MemoKey.of state tasks hist finished exhausted
-    let hit := match visited[key]? with
-      | some (sleep', height) =>
-        if decide (height ≤ depth + 1) && sleep'.all (Kernel.contains sleep ·) then some height else none
-      | none => none
-    match hit with
-    | some height => (true, height, visited)
-    | none =>
+    match store.lookup hint key (fits (depth + 1) sleep) visited with
+    | (some entry, _, visited) => (true, entry.2, visited)
+    | (none, ticket, visited) =>
     let histOf := fun key event => hist.step state tasks key event
     -- The height the steps checked needed.
     -- A forced step is taken alone, without computing the steps after it.
-    let result : Bool × Nat × Visited α := match (Config.running state tasks finished exhausted).forcedOrSteps with
-      | .inl (key, event, next, _) => checkCore accept depth sleep next (histOf key event) visited
+    let result : Bool × Nat × σ := match (Config.running state tasks finished exhausted).forcedOrSteps with
+      | .inl (key, event, next, _) =>
+        checkCore store accept depth sleep next (histOf key event) (MemoHint.next hint.children) visited
       | .inr [] =>
         match (Config.running state tasks finished exhausted).successors with
         | [] => (accept (.running state tasks finished exhausted), 0, visited)
         | _ => (false, 0, visited)
       | .inr tagged =>
-          match Kernel.find? (fun (step : Key × Event × Config α × Bool) => step.1.chooser.isSome) tagged with
+          let result := match Kernel.find? (fun (step : Key × Event × Config α × Bool) => step.1.chooser.isSome) tagged with
           | some (key, _, _, _) =>
             allMemo (fun (step : Key × Event × Config α × Bool) acc =>
               if step.1.chooser != key.chooser then (true, acc)
-              else higher (checkCore accept depth sleep step.2.2.1 (histOf step.1 step.2.1)) acc) tagged
-              (0, visited)
+              else higher (withHint (checkCore store accept depth sleep step.2.2.1 (histOf step.1 step.2.1))) acc)
+              tagged (0, hint.children, visited)
           | none =>
             let steps := Kernel.map (fun (step : Key × Event × Config α × Bool) => (step.1, step.2.1, step.2.2.1)) tagged
-            exploreMemo (fun asleep next hist => higher (checkCore accept depth asleep next hist))
+            exploreMemo (fun asleep next hist => higher (withHint (checkCore store accept depth asleep next hist)))
               ((Config.running state tasks finished exhausted).staysAfterDistinct steps) histOf sleep [] steps
-              (0, visited)
+              (0, hint.children, visited)
+          (result.1, result.2.1, result.2.2.2)
     match result with
-    | (true, height, visited) => (true, height + 1, visited.insert key (sleep, height + 1))
+    | (true, height, visited) => (true, height + 1, store.record ticket key (sleep, height + 1) visited)
     | (false, _, visited) => (false, 0, visited)
+
+/-- `checkSleep` from the start of a run, keeping the configurations checked
+in a store, forgotten for each running configuration it starts from, as their
+histories start there. -/
+@[expose] public def checkWith [DecidableEq α] [Hashable α] (store : Store α σ) (accept : Config α → Bool) :
+    Nat → Config α → MemoHint → σ → Bool × σ
+  | 0, _, _, visited => (false, visited)
+  | depth + 1, .start env computation elapsed, hint, visited =>
+    match (Config.start env computation elapsed).successors with
+    | [] => (accept (.start env computation elapsed), visited)
+    | successors => allMemo (fun (step : Event × Config α) visited => checkWith store accept depth step.2 hint visited)
+        successors visited
+  | depth + 1, .running state tasks finished exhausted, hint, visited =>
+    let result := checkCore store accept (depth + 1) [] (.running state tasks finished exhausted)
+      (Hist.initial tasks) hint (store.reset visited)
+    (result.1, result.2.2)
 
 /-- Whether every run ends in an accepted configuration, as `checkSleep`
 checks it, skipping configurations already checked (`check_of_checkMemo`). -/
-public def checkMemo [DecidableEq α] [Hashable α] (accept : Config α → Bool) : Nat → Config α → Bool
-  | 0, _ => false
-  | depth + 1, .start env computation elapsed =>
-    match (Config.start env computation elapsed).successors with
-    | [] => accept (.start env computation elapsed)
-    | successors => Kernel.all successors fun (_, next) => checkMemo accept depth next
-  | depth + 1, .running state tasks finished exhausted =>
-    (checkCore accept (depth + 1) [] (.running state tasks finished exhausted) (Hist.initial tasks) {}).1
+public def checkMemo [DecidableEq α] [Hashable α] (accept : Config α → Bool) (depth : Nat) (config : Config α) :
+    Bool :=
+  (checkWith Memo.native accept depth config (.explore []) {}).1
+
+/-- The hints for the kernel to check what `checkMemo` checks, skipping the
+same configurations (`checkGuided`). -/
+public def memoHints [DecidableEq α] [Hashable α] (accept : Config α → Bool) (depth : Nat) (config : Config α) :
+    MemoHint :=
+  Memo.hintsOf (checkWith Memo.native accept depth config (.explore []) { tracing := true }).2.trace
+
+/-- `checkMemo` for the kernel, which cannot hash: it skips a configuration
+where the hints say, when it is the one saved (`check_of_checkGuided`). Wrong
+hints never make it accept what `check` rejects, but may make it check more,
+or compare configurations the kernel cannot evaluate. -/
+@[expose] public def checkGuided [DecidableEq α] [Hashable α] (accept : Config α → Bool) (depth : Nat) (hints : MemoHint)
+    (config : Config α) : Bool :=
+  (checkWith Memo.guided accept depth config hints .empty).1
 
 /-! ### Soundness -/
 
@@ -1442,34 +2169,23 @@ private theorem exploreMemo_sound {σ : Type _} {visit : List Key → Config α 
         simp only [Bool.and_eq_true]
         exact ⟨mono rest'.2.1 first.1, rest'.1⟩
 
-/-- Every configuration checked, as the visited configurations record it. -/
-private def Inv (accept : Config α → Bool) (elapsed : PID → Nat → Nat) (roots : List (PID × Task α))
-    [DecidableEq α] [Hashable α] (visited : Visited α) : Prop :=
-  ∀ key sleep height, visited[key]? = some (sleep, height) → ∀ (config : Config α) hist,
-    config.Within elapsed → config.distinctTasks = true → Explained elapsed roots config.tasks hist →
-    config.memoKey hist = some key → checkSleep accept height sleep config = true
+/-- What an entry of a store says: every configuration a check reaches whose
+key says the same was checked, with its steps asleep and height. -/
+private def Holds (accept : Config α → Bool) (elapsed : PID → Nat → Nat) (roots : List (PID × Task α))
+    [Hashable α] (content : MemoContent α) (entry : List Key × Nat) : Prop :=
+  ∀ (config : Config α) hist key, config.Within elapsed → config.distinctTasks = true →
+    Explained elapsed roots config.tasks hist → config.memoKey hist = some key → key.content = content →
+    checkSleep accept entry.2 entry.1 config = true
 
-private theorem Inv.empty [DecidableEq α] [Hashable α] {accept : Config α → Bool} {elapsed : PID → Nat → Nat}
-    {roots : List (PID × Task α)} : Inv accept elapsed roots ({} : Visited α) := by
-  intro key sleep height found; simp at found
-
-private theorem Inv.insert [DecidableEq α] [Hashable α] {accept : Config α → Bool} {elapsed : PID → Nat → Nat}
-    {roots : List (PID × Task α)} {visited : Visited α} {config : Config α} {hist : Hist} {key : MemoKey α}
-    {sleep : List Key} {height : Nat} (inv : Inv accept elapsed roots visited) (within : config.Within elapsed)
+private theorem holds_of_checked [Hashable α] {accept : Config α → Bool} {elapsed : PID → Nat → Nat}
+    {roots : List (PID × Task α)} {config : Config α} {hist : Hist} {key : MemoKey α}
+    {sleep : List Key} {height : Nat} (within : config.Within elapsed)
     (explained : Explained elapsed roots config.tasks hist) (found : config.memoKey hist = some key)
     (checked : checkSleep accept height sleep config = true) :
-    Inv accept elapsed roots (visited.insert key (sleep, height)) := by
-  intro key' sleep' height' found' config' hist' within' distinct' explained' found''
-  rw [Std.HashMap.getElem?_insert] at found'
-  split at found'
-  · rename_i same
-    have same : key = key' := eq_of_beq same
-    subst same
-    simp only [Option.some.injEq, Prod.mk.injEq] at found'
-    obtain ⟨rfl, rfl⟩ := found'
-    rw [← Config.eq_of_memoKey within within' explained explained' found found'']
-    exact checked
-  · exact inv key' sleep' height' found' config' hist' within' distinct' explained' found''
+    Holds accept elapsed roots key.content (sleep, height) := by
+  intro config' hist' key' within' _ explained' found' same
+  rw [← Config.eq_of_content within within' explained explained' found found' same.symm]
+  exact checked
 
 /-- The steps of a check are steps of the configuration, keeping its records sorted. -/
 private theorem Config.within_of_tagged {elapsed : PID → Nat → Nat} {state : State} {tasks : List (PID × Task α)}
@@ -1499,21 +2215,41 @@ private theorem higher_sound {σ : Type _} {f : σ → Bool × Nat × σ} {P : N
   have := sound checked
   exact ⟨mono (Nat.le_max_right _ _) this.2.1, Nat.le_max_left _ _, Nat.max_le.mpr ⟨bounded, this.1⟩, this.2.2⟩
 
-private theorem checkCore_sound [DecidableEq α] [Hashable α] {accept : Config α → Bool}
-    {elapsed : PID → Nat → Nat} {roots : List (PID × Task α)} :
-    ∀ (depth : Nat) (sleep : List Key) (config : Config α) (hist : Hist) (visited : Visited α),
-      Inv accept elapsed roots visited → config.Within elapsed →
+private theorem checkCore_sound [DecidableEq α] [Hashable α] {store : Store α σ}
+    {Valid : (MemoContent α → List Key × Nat → Prop) → σ → Prop} (lawful : store.Lawful Valid)
+    {accept : Config α → Bool} {elapsed : PID → Nat → Nat} {roots : List (PID × Task α)} :
+    ∀ (depth : Nat) (sleep : List Key) (config : Config α) (hist : Hist) (hint : MemoHint) (visited : σ),
+      Valid (Holds accept elapsed roots) visited → config.Within elapsed →
       (config.distinctTasks = true → Explained elapsed roots config.tasks hist) →
-      (checkCore accept depth sleep config hist visited).1 = true →
-      (checkCore accept depth sleep config hist visited).2.1 ≤ depth ∧
-        checkSleep accept (checkCore accept depth sleep config hist visited).2.1 sleep config = true ∧
-        Inv accept elapsed roots (checkCore accept depth sleep config hist visited).2.2
-  | 0, _, _, _, _, _, _, _, checked => by simp [checkCore] at checked
-  | _ + 1, _, .start .., _, _, _, _, _, checked => by simp [checkCore] at checked
-  | depth + 1, sleep, .running state tasks finished exhausted, hist, visited, inv, within, explains, checked => by
-    have ih := fun sleep config hist visited inv within explains checked =>
-      checkCore_sound (accept := accept) (elapsed := elapsed) (roots := roots) depth sleep config hist visited
-        inv within explains checked
+      (checkCore store accept depth sleep config hist hint visited).1 = true →
+      (checkCore store accept depth sleep config hist hint visited).2.1 ≤ depth ∧
+        checkSleep accept (checkCore store accept depth sleep config hist hint visited).2.1 sleep config = true ∧
+        Valid (Holds accept elapsed roots) (checkCore store accept depth sleep config hist hint visited).2.2
+  | 0, _, _, _, _, _, _, _, _, checked => by simp [checkCore] at checked
+  | _ + 1, _, .start .., _, _, _, _, _, _, checked => by simp [checkCore] at checked
+  | depth + 1, sleep, .running state tasks finished exhausted, hist, hint, visited, inv, within, explains,
+      checked => by
+    have ih := fun sleep config hist hint visited inv within explains checked =>
+      checkCore_sound lawful (accept := accept) (elapsed := elapsed) (roots := roots) depth sleep config hist hint
+        visited inv within explains checked
+    -- A check of the next configuration with the next hint keeps what `ih` gives.
+    have hinted : ∀ (asleep : List Key) (next : Config α) (hist' : Hist) (n : Nat) (hints : List MemoHint) (s : σ),
+        next.Within elapsed → (next.distinctTasks = true → Explained elapsed roots next.tasks hist') →
+        n ≤ depth ∧ Valid (Holds accept elapsed roots) s →
+        (higher (withHint (checkCore store accept depth asleep next hist')) (n, hints, s)).1 = true →
+        checkSleep accept (higher (withHint (checkCore store accept depth asleep next hist')) (n, hints, s)).2.1
+            asleep next = true ∧
+          n ≤ (higher (withHint (checkCore store accept depth asleep next hist')) (n, hints, s)).2.1 ∧
+          ((higher (withHint (checkCore store accept depth asleep next hist')) (n, hints, s)).2.1 ≤ depth ∧
+            Valid (Holds accept elapsed roots) (higher (withHint (checkCore store accept depth asleep next hist'))
+              (n, hints, s)).2.2.2) := by
+      intro asleep next hist' n hints s within' explains' holds checked
+      exact higher_sound (P := fun height => checkSleep accept height asleep next = true)
+        (Q := fun (s : List MemoHint × σ) => Valid (Holds accept elapsed roots) s.2)
+        (state := (n, hints, s)) (fun le => checkSleep_mono _ _ _ _ _ le (fun _ mem => mem)) holds.1
+        (fun checked => by
+          simp only [withHint] at checked ⊢
+          exact ih asleep next hist' _ s holds.2 within' explains' checked) checked
     have mono : ∀ {n m : Nat} {asleep : List Key} {config : Config α}, n ≤ m →
         checkSleep accept n asleep config = true → checkSleep accept m asleep config = true :=
       fun le => checkSleep_mono _ _ _ _ _ le (fun _ mem => mem)
@@ -1525,26 +2261,19 @@ private theorem checkCore_sound [DecidableEq α] [Hashable α] {accept : Config 
         some (MemoKey.of state tasks hist finished exhausted) := rfl
     simp only [checkCore, distinct, Bool.not_true, Bool.false_eq_true, ite_false] at checked ⊢
     generalize MemoKey.of state tasks hist finished exhausted = key at checked keyed ⊢
-    generalize hitDef : (match visited[key]? with
-      | some (sleep', height) =>
-        if decide (height ≤ depth + 1) && sleep'.all (Kernel.contains sleep ·) then some height else none
-      | none => none) = hit at checked ⊢
+    generalize found : store.lookup hint key (fits (depth + 1) sleep) visited = looked at checked ⊢
+    obtain ⟨hit, ticket, visited'⟩ := looked
     cases hit
-    case some height =>
+    case some entry =>
       -- Checked before, with fewer steps asleep and a height within this depth.
-      simp only at checked ⊢
-      split at hitDef
-      · rename_i sleep' height' found
-        split at hitDef
-        · rename_i fits
-          simp only [Option.some.injEq] at hitDef
-          subst hitDef
-          simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at fits
-          have before := inv key sleep' height' found _ hist within distinct explained keyed
-          exact ⟨fits.1, checkSleep_mono height' height' sleep' sleep _ (Nat.le_refl _)
-            (fun k mem => List.contains_iff_mem.mp (by simpa [Kernel.contains_eq] using fits.2 k mem)) before, inv⟩
-        · simp at hitDef
-      · simp at hitDef
+      obtain ⟨holds, fitted, valid⟩ := lawful.lookup_some inv found
+      obtain ⟨sleep', height'⟩ := entry
+      simp only [fits, Kernel.all_eq, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at fitted
+      have before := holds _ hist key within distinct explained keyed rfl
+      exact ⟨fitted.1, checkSleep_mono height' height' sleep' sleep _ (Nat.le_refl _)
+        (fun k mem => List.contains_iff_mem.mp (by simpa [Kernel.contains_eq] using fitted.2 k mem)) before, valid⟩
+    have inv := lawful.lookup_none inv found
+    clear found
     simp only at checked ⊢
     split at checked
     case h_2 => simp at checked
@@ -1566,7 +2295,7 @@ private theorem checkCore_sound [DecidableEq α] [Hashable α] {accept : Config 
       exact ⟨Config.within_of_tagged within' pairwise mem, fun distinctNext =>
         Explained.step explained within.2.1 pairwise mem distinctNext⟩
     have body : checkSleep accept (height + 1) sleep (.running state tasks finished exhausted) = true ∧
-        height ≤ depth ∧ Inv accept elapsed roots v' := by
+        height ≤ depth ∧ Valid (Holds accept elapsed roots) v' := by
       unfold checkSleep
       simp only [distinct, Bool.true_and]
       rw [Config.forcedOrSteps_eq] at heq
@@ -1593,7 +2322,7 @@ private theorem checkCore_sound [DecidableEq α] [Hashable α] {accept : Config 
             List.mem_of_find?_eq_some (by simpa only [Kernel.find?_eq] using hF)
           obtain ⟨-, mem⟩ := tagged_mem hT mem
           obtain ⟨within', explains'⟩ := next_ok mem
-          have := ih sleep next _ visited inv within' explains' (by rw [heq])
+          have := ih sleep next _ _ visited' inv within' explains' (by rw [heq])
           rw [heq] at this
           exact ⟨this.2.1, this.1, this.2.2⟩
         | none =>
@@ -1603,30 +2332,32 @@ private theorem checkCore_sound [DecidableEq α] [Hashable α] {accept : Config 
           cases chooser with
           | some step =>
             obtain ⟨key', event', next', forced'⟩ := step
-            simp only at heq ⊢
-            have sound := allMemo_sound (Q := fun state => state.1 ≤ depth ∧ Inv accept elapsed roots state.2)
+            simp only [Prod.mk.injEq] at heq ⊢
+            obtain ⟨accepted, rfl, rfl⟩ := heq
+            have sound := allMemo_sound
+              (Q := fun state => state.1 ≤ depth ∧ Valid (Holds accept elapsed roots) state.2.2)
               (P := fun height (step : Key × Event × Config α × Bool) =>
                 (step.1.chooser != key'.chooser || checkSleep accept height sleep step.2.2.1) = true)
-              (items := first :: rest) (state := (0, visited)) (visit := fun step acc =>
+              (items := first :: rest) (state := (0, hint.children, visited')) (visit := fun step acc =>
                 if (step.1.chooser != key'.chooser) = true then (true, acc)
-                else higher (checkCore accept depth sleep step.2.2.1 (hist.step state tasks step.1 step.2.1)) acc)
+                else higher (withHint (checkCore store accept depth sleep step.2.2.1
+                  (hist.step state tasks step.1 step.2.1))) acc)
               (fun le checked => by
                 simp only [Bool.or_eq_true] at checked ⊢
                 exact checked.imp id (mono le))
               (by
                 intro step mem state' holds checked
                 obtain ⟨key'', event, next, forced⟩ := step
+                obtain ⟨n, hints, s⟩ := state'
                 by_cases differ : (key''.chooser != key'.chooser) = true
                 · simp only [differ, ite_true] at checked ⊢
                   exact ⟨by simp, Nat.le_refl _, holds⟩
                 · simp only [differ, Bool.false_eq_true, ite_false, Bool.false_or] at checked ⊢
                   obtain ⟨-, mem⟩ := tagged_mem hT mem
                   obtain ⟨within', explains'⟩ := next_ok mem
-                  exact higher_sound (P := fun height => checkSleep accept height sleep next = true)
-                    (Q := Inv accept elapsed roots) (fun le => mono le) holds.1
-                    (fun checked => ih sleep next _ state'.2 holds.2 within' explains' checked) checked)
-              ⟨Nat.zero_le _, inv⟩ (by rw [heq])
-            rw [heq] at sound
+                  have := hinted sleep next _ n hints s within' explains' holds checked
+                  exact ⟨this.1, this.2.1, this.2.2⟩)
+              ⟨Nat.zero_le _, inv⟩ accepted
             refine ⟨?_, sound.2.2⟩
             simp only [Kernel.all_eq, List.all_eq_true]
             intro step mem
@@ -1638,51 +2369,74 @@ private theorem checkCore_sound [DecidableEq α] [Hashable α] {accept : Config 
             have steps : Kernel.map (fun (step : Key × Event × Config α × Bool) => (step.1, step.2.1, step.2.2.1))
                 (first :: rest) = Kernel.map (fun (key, event, next, _) => (key, event, next)) (first :: rest) := rfl
             rw [steps, Config.staysAfterDistinct_eq distinct] at heq
-            have sound := exploreMemo_sound (Q := fun state => state.1 ≤ depth ∧ Inv accept elapsed roots state.2)
+            simp only [Prod.mk.injEq] at heq
+            obtain ⟨accepted, rfl, rfl⟩ := heq
+            have sound := exploreMemo_sound
+              (Q := fun state => state.1 ≤ depth ∧ Valid (Holds accept elapsed roots) state.2.2)
               (check := checkSleep accept)
-              (visit := fun asleep next hist => higher (checkCore accept depth asleep next hist))
+              (visit := fun asleep next hist => higher (withHint (checkCore store accept depth asleep next hist)))
               (histOf := fun key event => hist.step state tasks key event)
               (steps := Kernel.map (fun (key, event, next, _) => (key, event, next)) (first :: rest))
-              (done := []) (state := (0, visited)) (sleep := sleep)
+              (done := []) (state := (0, hint.children, visited')) (sleep := sleep)
               (stays := (Config.running state tasks finished exhausted).staysAfter
                 (Kernel.map (fun (key, event, next, _) => (key, event, next)) (first :: rest)))
               @mono
               (by
                 intro step mem asleep state' holds checked
                 obtain ⟨key'', event, next⟩ := step
+                obtain ⟨n, hints, s⟩ := state'
                 simp only [Kernel.map_eq, List.mem_map, Prod.mk.injEq] at mem
                 obtain ⟨⟨key₀, event₀, next₀, forced⟩, mem, rfl, rfl, rfl⟩ := mem
                 obtain ⟨-, mem⟩ := tagged_mem hT mem
                 obtain ⟨within', explains'⟩ := next_ok mem
-                exact higher_sound (P := fun height => checkSleep accept height asleep next₀ = true)
-                  (Q := Inv accept elapsed roots) (fun le => mono le) holds.1
-                  (fun checked => ih asleep next₀ _ state'.2 holds.2 within' explains' checked) checked)
-              ⟨Nat.zero_le _, inv⟩ (by rw [heq])
-            rw [heq] at sound
+                have := hinted asleep next₀ _ n hints s within' explains' holds checked
+                exact ⟨this.1, this.2.1, this.2.2⟩)
+              ⟨Nat.zero_le _, inv⟩ accepted
             exact ⟨sound.1, sound.2.2⟩
-    exact ⟨Nat.succ_le_succ body.2.1, body.1, Inv.insert body.2.2 within explained keyed body.1⟩
+    exact ⟨Nat.succ_le_succ body.2.1, body.1,
+      lawful.record body.2.2 (holds_of_checked within explained keyed body.1)⟩
 
-private theorem checkSleep_of_checkMemo_within [DecidableEq α] [Hashable α] {accept : Config α → Bool}
-    {elapsed : PID → Nat → Nat} :
-    ∀ {depth : Nat} {config : Config α}, config.Within elapsed → checkMemo accept depth config = true →
-      checkSleep accept depth [] config = true
-  | 0, _, _, checked => by simp [checkMemo] at checked
-  | depth + 1, .start env computation elapsed', within, checked => by
+/-- Every item a visit of all accepted, the visit accepts. -/
+private theorem allMemo_all {β σ : Type _} {visit : β → σ → Bool × σ} {P : β → Prop}
+    (each : ∀ item s, (visit item s).1 = true → P item) :
+    ∀ {items : List β} {s : σ}, (allMemo visit items s).1 = true → ∀ item ∈ items, P item
+  | [], _, _, _, mem => by simp at mem
+  | item :: rest, s, checked, item', mem => by
+    simp only [allMemo] at checked
+    generalize visited : visit item s = result at checked
+    obtain ⟨ok, s'⟩ := result
+    cases ok with
+    | false => simp at checked
+    | true =>
+      rcases List.mem_cons.mp mem with rfl | mem
+      · exact each item' s (by rw [visited])
+      · exact allMemo_all each checked item' mem
+
+private theorem checkWith_sound [DecidableEq α] [Hashable α] {store : Store α σ}
+    {Valid : (MemoContent α → List Key × Nat → Prop) → σ → Prop} (lawful : store.Lawful Valid)
+    {accept : Config α → Bool} {elapsed : PID → Nat → Nat} :
+    ∀ {depth : Nat} {config : Config α} {hint : MemoHint} {visited : σ}, config.Within elapsed →
+      (checkWith store accept depth config hint visited).1 = true → checkSleep accept depth [] config = true
+  | 0, _, _, _, _, checked => by simp [checkWith] at checked
+  | depth + 1, .start env computation elapsed', hint, visited, within, checked => by
     unfold checkSleep
-    simp only [checkMemo] at checked
+    simp only [checkWith] at checked
     simp only [Config.distinctTasks, Config.taggedSteps, Bool.true_and]
     generalize hS : (Config.start env computation elapsed').successors = successors at checked ⊢
     cases successors with
     | nil => exact checked
     | cons first rest =>
-      simp only [Kernel.all_eq, List.all_eq_true] at checked ⊢
+      simp only [Kernel.all_eq, List.all_eq_true]
       intro step mem
       have step' : Step (Config.start env computation elapsed') step.1 step.2 := by
         show (step.1, step.2) ∈ _; rw [hS]; exact mem
-      exact checkSleep_of_checkMemo_within (Config.Within.step within step') (checked step mem)
-  | depth + 1, .running state tasks finished exhausted, within, checked => by
-    simp only [checkMemo] at checked
-    have sound := checkCore_sound (roots := tasks) (depth + 1) [] _ _ _ Inv.empty within
+      exact allMemo_all (P := fun step => Step (Config.start env computation elapsed') step.1 step.2 →
+          checkSleep accept depth [] step.2 = true)
+        (fun step s checked step' => checkWith_sound lawful (Config.Within.step within step') checked)
+        checked step mem step'
+  | depth + 1, .running state tasks finished exhausted, hint, visited, within, checked => by
+    simp only [checkWith] at checked
+    have sound := checkCore_sound lawful (roots := tasks) (depth + 1) [] _ _ _ _ (lawful.reset _ visited) within
       (fun distinct => Explained.initial (distinct_of_distinctTasks distinct)) checked
     exact checkSleep_mono _ _ _ _ _ sound.1 (fun _ mem => mem) sound.2.1
 
@@ -1691,7 +2445,14 @@ public theorem check_of_checkMemo [DecidableEq α] [Hashable α] {accept : Confi
     {env : Environment} {computation : Result α} {elapsed : PID → Nat → Nat}
     (checked : checkMemo accept depth (.start env computation elapsed) = true) :
     check accept depth (.start env computation elapsed) = true :=
-  checkSleep_of_checkMemo_within (elapsed := elapsed) rfl checked
+  checkWith_sound Memo.native_lawful (elapsed := elapsed) rfl checked
+
+/-- `checkGuided` accepts only programs `check` accepts, whatever the hints. -/
+public theorem check_of_checkGuided [DecidableEq α] [Hashable α] {accept : Config α → Bool} {depth : Nat}
+    {hints : MemoHint} {env : Environment} {computation : Result α} {elapsed : PID → Nat → Nat}
+    (checked : checkGuided accept depth hints (.start env computation elapsed) = true) :
+    check accept depth (.start env computation elapsed) = true :=
+  checkWith_sound Memo.guided_lawful (elapsed := elapsed) rfl checked
 
 /-- `checkMemo` for programs returning terms, compiled with Lynx, so that a
 check that calls it runs compiled code rather than a copy specialized where it
@@ -1706,4 +2467,34 @@ public theorem check_of_checkMemoTerm {accept : Config Term → Bool} {depth : N
     check accept depth (.start env computation elapsed) = true :=
   check_of_checkMemo checked
 
+/-- `memoHints` for programs returning terms, compiled with Lynx. -/
+public def memoHintsTerm (accept : Config Term → Bool) (depth : Nat) (config : Config Term) : MemoHint :=
+  memoHints accept depth config
+
+/-- Hints as numbers, in preorder, which code that does not know `MemoHint`
+can read: `0, n` to explore with `n` hints after, `1, id, n` to save at `id`
+with `n` hints after, and `2, id` to skip as saved at `id`. -/
+partial def MemoHint.codes : MemoHint → Array Nat → Array Nat
+  | .explore children, codes => children.foldl (fun codes child => child.codes codes) (codes.push 0 |>.push children.length)
+  | .save id children, codes =>
+    children.foldl (fun codes child => child.codes codes) (codes.push 1 |>.push id |>.push children.length)
+  | .hit id, codes => codes.push 2 |>.push id
+
+/-- `memoHintsTerm` as numbers (`MemoHint.codes`). -/
+public def memoHintCodesTerm (accept : Config Term → Bool) (depth : Nat) (config : Config Term) : List Nat :=
+  ((memoHintsTerm accept depth config).codes #[]).toList
+
+/-- `checkGuided` for programs returning terms. -/
+@[expose] public def checkGuidedTerm (accept : Config Term → Bool) (depth : Nat) (hints : MemoHint)
+    (config : Config Term) : Bool :=
+  checkGuided accept depth hints config
+
+/-- `checkGuidedTerm` accepts only programs `check` accepts, whatever the hints. -/
+public theorem check_of_checkGuidedTerm {accept : Config Term → Bool} {depth : Nat} {hints : MemoHint}
+    {env : Environment} {computation : Result Term} {elapsed : PID → Nat → Nat}
+    (checked : checkGuidedTerm accept depth hints (.start env computation elapsed) = true) :
+    check accept depth (.start env computation elapsed) = true :=
+  check_of_checkGuided checked
+
 end Lynx.Concurrent
+
