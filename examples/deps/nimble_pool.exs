@@ -271,7 +271,7 @@ defmodule NimblePoolProofsTest do
         clients: %{borrowers: {Borrower, nil}}
       },
       bound: [moves: 1, instances: 2],
-      expects: drained?(states.servers.pool, 1),
+      ensures: drained?(states.servers.pool, 1),
       trust: @trust,
       proof: ~LEAN"""
       refine ⟨16, ?_⟩
@@ -286,7 +286,7 @@ defmodule NimblePoolProofsTest do
         clients: %{borrowers: {Borrower, nil}}
       },
       bound: [moves: 1, instances: 2],
-      expects: drained?(states.servers.pool, 1),
+      ensures: drained?(states.servers.pool, 1),
       trust: @trust,
       proof: ~LEAN"""
       refine ⟨16, ?_⟩

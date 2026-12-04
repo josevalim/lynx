@@ -48,7 +48,7 @@ defmodule DecimalProofsTest do
 
     law integer_round_trip(integer),
       requires: is_integer(integer),
-      expects: Decimal.to_integer(Decimal.new(integer)) === integer,
+      ensures: Decimal.to_integer(Decimal.new(integer)) === integer,
       proof: ~LEAN"""
       cases integer <;> simp [«integer_round_trip:requires/1», Erlang.erlang.«is_integer/1»] at requires
       rename_i n
@@ -64,7 +64,7 @@ defmodule DecimalProofsTest do
 
     law integer_compare(left, right),
       requires: is_integer(left) and is_integer(right),
-      expects:
+      ensures:
         Decimal.compare(Decimal.new(left), Decimal.new(right)) === integer_order(left, right),
       proof: ~LEAN"""
       cases left <;> cases right <;>
@@ -99,7 +99,7 @@ defmodule DecimalProofsTest do
       requires:
         is_integer(coef1) and coef1 >= 0 and is_integer(coef2) and coef2 >= 0 and
           is_integer(exp) and sign1 in [1, -1] and sign2 in [1, -1],
-      expects:
+      ensures:
         Decimal.compare(Decimal.new(sign1, coef1, exp), Decimal.new(sign2, coef2, exp)) ===
           integer_order(sign1 * coef1, sign2 * coef2),
       proof: ~LEAN"""
