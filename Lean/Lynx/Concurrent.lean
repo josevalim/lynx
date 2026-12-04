@@ -752,12 +752,24 @@ theorem State.normalize_eq (state : State) : state.normalize =
 
 /-! ### Requests -/
 
-/-- Add a timer in the order of the references, so the timers do not depend on
-the order in which processes started them. -/
+/-- The order of references: by the PID of the process that allocated them
+(`pidBefore`), then by their count. It never compares a reference's count with
+a child's number, so renaming references and children apart keeps it. -/
+@[expose] def refBefore : List Nat → List Nat → Bool
+  | [], _ :: _ => true
+  | _, [] => false
+  | [count], [count'] => count < count'
+  | [_], _ :: _ :: _ => true
+  | _ :: _ :: _, [_] => false
+  | first :: rest@(_ :: _), first' :: rest'@(_ :: _) =>
+      first < first' || (first == first' && refBefore rest rest')
+
+/-- Add a timer in the order of the references (`refBefore`), so the timers do
+not depend on the order in which processes started them. -/
 @[expose] def insertTimer (timer : Timer) : List Timer → List Timer
   | [] => [timer]
   | head :: rest =>
-      if pidBefore timer.reference head.reference then timer :: head :: rest
+      if refBefore timer.reference head.reference then timer :: head :: rest
       else head :: insertTimer timer rest
 
 /-- What a process waits for inside a request: a marker behind the signals

@@ -6,10 +6,12 @@ import Lynx.Concurrent.Confluence
 import Lynx.Term
 import Lynx.Servers
 import Lynx.Concurrent.Elapsed
+import Lynx.Concurrent.Rename
 
 /-! Axiom audits of the concurrent model, of `checkSleep`'s soundness proof,
 of `check`'s, which rests on it, of laws over servers, of
-programs without races, and of reaching an outcome by following a schedule. -/
+programs without races, of reaching an outcome by following a schedule, and of
+runs of configurations that differ by a renaming of names. -/
 
 run_cmd do
   LynxTest.ProofAudit.checkModule `Lynx.Concurrent
@@ -35,3 +37,6 @@ run_cmd do
   LynxTest.ProofAudit.checkDeclaration ``Lynx.Servers.reachable_of_schedule
   LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.RaceFree.of_talks
   LynxTest.ProofAudit.checkDeclaration ``Lynx.reachable_of_schedule
+  LynxTest.ProofAudit.checkModule `Lynx.Concurrent.Rename
+  LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Renaming.run_rename
+  LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Renaming.run_unrename
