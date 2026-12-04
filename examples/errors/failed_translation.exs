@@ -10,7 +10,7 @@ defmodule FailedTranslationTest do
 
   laws "failed translation" do
     law load_nif_succeeds,
-      expects: load_native_code() == :ok,
+      ensures: load_native_code() == :ok,
       proof: ~LEAN"rfl"
   end
 end

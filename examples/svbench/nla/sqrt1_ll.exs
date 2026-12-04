@@ -32,7 +32,7 @@ defmodule SVBench.Sqrt1LLTest do
 
     law sqrt1_ll(n),
       requires: is_integer(n),
-      expects: main(n),
+      ensures: main(n),
       proof: ~LEAN"""
       have step (n a : Int) :
           «loop/4» (.integer n) (.integer a) (.integer ((a + 1) * (a + 1))) (.integer (2 * a + 1)) =

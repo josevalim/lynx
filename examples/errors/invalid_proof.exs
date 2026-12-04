@@ -6,9 +6,9 @@ defmodule InvalidProofTest do
   use Lynx.Case
 
   laws "invalid proof" do
-    # The expectation is true, but the Lean proof has an unclosed parenthesis.
+    # The postcondition is true, but the Lean proof has an unclosed parenthesis.
     law true_is_true,
-      expects: true,
+      ensures: true,
       proof: ~LEAN"exact ("
   end
 end

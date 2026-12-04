@@ -167,8 +167,8 @@ raised is the one it recorded, as a client does (`Client.exit`). -/
 /-- Whether a run that settled meets a law's checks, each of the states of the
 servers and clients at its end (`finalState`), given the names of its servers
 and roles, or of `[]` for a law whose checks do not read them, which neither
-records nor publishes them. A check meets it when it is `true`. -/
-@[expose] def expected (servers roles : List Term) (instances : Nat) (publishes : Bool)
+records nor publishes them. A check is met when it returns `true`. -/
+@[expose] def meets (servers roles : List Term) (instances : Nat) (publishes : Bool)
     (checks : List (Term → Except Exception Term)) (state : Concurrent.State) : Bool :=
   let states := if publishes then
       statesOf (finalState state) (serverPids servers) (clientPids servers.length roles instances)
@@ -196,7 +196,7 @@ which it publishes as it ends, so a run whose client failed does not settle,
 and the processes linked to a client or monitoring it see how it ended.
 
 When `publishes`, every server records its states (`GenServer.observed`), for
-the law's checks to read at the end (`expected`), with the clients'.
+the law's checks to read at the end (`meets`), with the clients'.
 With an `always` property of the published states (`publishedStates`), every
 client also publishes each of its states, and each server publishes the
 state its callbacks return, which the scheduler checks as it answers the
@@ -227,9 +227,9 @@ root checks once it started them, failing with `{lynx_pids, Pids}`. -/
   else idle
 
 /-- Whether a run of a law with `servers` servers and `clients` clients ended
-as the law expects: its root spawned them all and is still waiting, and the
+as the law states: its root spawned them all and is still waiting, and the
 other processes left are exactly the servers, the root's first children, and
-`accept` holds of the final state (`expected`), whose time elapsed it does
+`accept` holds of the final state (`meets`), whose time elapsed it does
 not read, and every client ended without failing, as it recorded
 (`Client.done`). So every server started and is still running, whether or not
 it stayed linked to the root, no client failed, and the law's checks held at

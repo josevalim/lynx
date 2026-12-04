@@ -41,7 +41,7 @@ started or ask your coding agent to run `mix help Lynx`.
     alongside your ExUnit tests, or `Lynx.verify/3` to control when they are verified
 
   * **Kernel-checked proofs** - each law becomes a Lean theorem, with
-    `requires:` as its hypothesis and `expects:` as its goal, and proofs
+    `requires:` as its hypothesis and `ensures:` as its goal, and proofs
     may not rely on `sorry` or untrusted axioms
 
   * **Whole-program translation** - your compiled code is translated together
@@ -63,7 +63,7 @@ started or ask your coding agent to run `mix help Lynx`.
     that commute are explored only once. `lynx_counterexample` prints a failing
     run of a concurrent program, one step per line. It is also possible to validate
     a given outcome in a concurrent program is possible within one of its executions
-    (instead of all of its executions) by using `reaches:` instead of `expects:`
+    (instead of all of its executions) by using `reaches:` instead of `ensures:`
 
   * **Profiling** - `LYNX_DEBUG=lean` reports the time each module and law takes
     to verify, and translated sources can be profiled with Lean's built-in profiler
@@ -91,14 +91,14 @@ defmodule SumProofsTest do
 
   laws "sum" do
     law sum_empty,
-      expects: sum([]) == 0,
+      ensures: sum([]) == 0,
       proof: ~LEAN"""
       simp [«sum_empty:ensures/0», «sum/1», Erlang.erlang.«==/2»]
       """
 
     law sum_append(l, r),
       requires: is_integer_list(l) and is_integer_list(r),
-      expects: sum(l) + sum(r) == sum(l ++ r),
+      ensures: sum(l) + sum(r) == sum(l ++ r),
       proof: ~LEAN"""
       have sums (input : Lynx.Term)
           (valid : «is_integer_list/1» input = .ok Lynx.Term.true) :
@@ -135,7 +135,7 @@ defmodule SumProofsTest do
 end
 ```
 
-`requires:` states the input assumptions and `expects:` must evaluate to `true`
+`requires:` states the input assumptions and `ensures:` must evaluate to `true`
 under those assumptions. Each `laws` block registers one ExUnit test and Lynx
 verifies all its laws together. The `~LEAN` sigils contain the proofs checked
 by Lean. Laws also remain callable from ordinary tests, which can be used for
@@ -238,26 +238,26 @@ instructions to get started.
 
 ## Getting started with laws
 
-A law states a property, `expects:`, that must hold for every input satisfying
+A law states a property, `ensures:`, that must hold for every input satisfying
 its assumptions, `requires:`. Several kinds of properties are straightforward
 to state and often catch real bugs. Here are some examples:
 
   * **Totality** - the function returns for every valid input, without raising
-    or looping forever. Since a law can only prove its expectation when the
-    computation returns, any `expects:` law doubles as a proof of totality for
+    or looping forever. Since a law can only prove its postcondition when the
+    computation returns, any `ensures:` law doubles as a proof of totality for
     every input satisfying its `requires:`. The simplest one checks the result's
-    shape: `expects: is_binary(encode(term))`.
+    shape: `ensures: is_binary(encode(term))`.
 
   * **Roundtrip** - one function undoes another, as with encoding and decoding,
     serializing and parsing, or compressing and decompressing:
-    `expects: decode(encode(term)) == {:ok, term}`.
+    `ensures: decode(encode(term)) == {:ok, term}`.
 
   * **Equivalence** - the function agrees with a simpler, obviously correct
     implementation, such as an optimized version against a naive one, or a
-    rewrite against the code it replaces: `expects: fast_sort(list) == naive_sort(list)`.
+    rewrite against the code it replaces: `ensures: fast_sort(list) == naive_sort(list)`.
 
   * **Idempotence** - applying a function twice is the same as applying it
-    once, as with normalization and formatting: `expects: normalize(normalize(x)) == normalize(x)`.
+    once, as with normalization and formatting: `ensures: normalize(normalize(x)) == normalize(x)`.
 
   * **Algebraic laws** - the function interacts predictably with other
     operations, such as the `sum(l) + sum(r) == sum(l ++ r)` law in the
@@ -275,7 +275,7 @@ be accepted, even though it is incorrect!
 It is important to state each law with care, as it states both the
 required inputs and expected outcomes. Assumptions that are too strong
 make a law hold vacuously, while missing assumptions make it false, and
-therefore unprovable, so review `requires:` as carefully as `expects:`.
+therefore unprovable, so review `requires:` as carefully as `ensures:`.
 
 Finally, because Lynx translates your Erlang/Elixir program to Lean, it relies
 on whole program analysis. It supports both sequential and concurrent features

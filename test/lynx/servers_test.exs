@@ -130,7 +130,7 @@ defmodule Lynx.ServersTest do
   # Servers that defer their replies with `GenServer.reply/2` are verified in
   # examples/model_checker/lock.exs, too costly to run here.
   laws "bounded" do
-    # Tests: `expects:` reading `states` at the end of every run, servers and
+    # Tests: `ensures:` reading `states` at the end of every run, servers and
     # clients publishing without checks, `Lynx.Client.choices/1` (the count
     # matches the bumps whichever way each client chooses, including
     # stopping), a check applying function values, and the kernel
@@ -142,7 +142,7 @@ defmodule Lynx.ServersTest do
         clients: %{bumpers: {ChoosingBumper, argument}}
       },
       bound: [moves: 1, instances: 2],
-      expects: counted?(states.servers.counter, states.clients.bumpers),
+      ensures: counted?(states.servers.counter, states.clients.bumpers),
       proof: ~LEAN"""
       refine ⟨8, ?_⟩
       exact Lynx.Servers.concurrent_of_check

@@ -34,7 +34,7 @@ defmodule SVBench.Lcm2Test do
 
     law lcm2(a, b),
       requires: is_integer(a) and is_integer(b) and a >= 1 and b >= 1,
-      expects: main(a, b),
+      ensures: main(a, b),
       proof: ~LEAN"""
       cases a <;> cases b <;> simp [«lcm2:requires/2», Erlang.erlang.«is_integer/1»] at requires
       rename_i a b

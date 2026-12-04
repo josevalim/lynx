@@ -39,7 +39,7 @@ defmodule SVBench.CohencuLLTest do
 
     law cohencu_ll(a),
       requires: is_integer(a),
-      expects: main(a),
+      ensures: main(a),
       proof: ~LEAN"""
       have step (a n : Int) :
           «loop/5» (.integer a) (.integer n) (.integer (n * n * n))

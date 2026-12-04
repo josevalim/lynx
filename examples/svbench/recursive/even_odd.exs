@@ -26,7 +26,7 @@ defmodule SVBench.EvenOddTest do
 
     law evenodd01_1(n),
       requires: is_integer(n) and n >= 0,
-      expects: odd?(n) == rem(n, 2),
+      ensures: odd?(n) == rem(n, 2),
       proof: ~LEAN"""
       have parity (k : Nat) :
           «odd?/1» (.integer k) = .ok (.integer (k % 2)) ∧

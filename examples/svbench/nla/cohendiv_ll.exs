@@ -49,7 +49,7 @@ defmodule SVBench.CohendivLlTest do
 
     law cohendiv_ll(x, y),
       requires: is_integer(x) and is_integer(y) and y >= 1,
-      expects: main(x, y),
+      ensures: main(x, y),
       proof: ~LEAN"""
       have double (k : Nat) : ∀ q r y a : Int, (r - y * a).toNat ≤ k → 1 ≤ y → 1 ≤ a →
           y * a ≤ r → ∃ a', «double/6» (.integer (q * y + r)) (.integer y) (.integer q)

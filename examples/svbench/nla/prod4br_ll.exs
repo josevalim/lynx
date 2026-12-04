@@ -40,7 +40,7 @@ defmodule SVBench.Prod4brLlTest do
 
     law prod4br_ll(x, y),
       requires: is_integer(x) and is_integer(y) and y >= 0,
-      expects: main(x, y),
+      ensures: main(x, y),
       proof: ~LEAN"""
       have parity (a : Int) : 2 * a.tdiv 2 + a.tmod 2 = a ∧ (0 ≤ a → 0 ≤ a.tmod 2 ∧ a.tmod 2 < 2) ∧
           (a ≤ 0 → -2 < a.tmod 2 ∧ a.tmod 2 ≤ 0) := by

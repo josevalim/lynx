@@ -37,7 +37,7 @@ defmodule ArrayProofsTest do
     # Check the shared model once for readback, growth, and last-write-wins.
     law set_obeys_update_contract(index, first, last, array),
       requires: can_set(index, first, array),
-      expects: update_contract(index, first, last, array),
+      ensures: update_contract(index, first, last, array),
       proof: ~LEAN"""
       set_option maxRecDepth 2048 in
         let pack (n z : Int) (fixed default : Lynx.Term) (cache : Array Lynx.Term)

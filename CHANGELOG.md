@@ -4,15 +4,15 @@
 
 ### Enhancements
 
-* Add `server_law` to check GenServers together with the clients that use them. A law starts servers and roles of clients (`Lynx.Client`), and states `expects:` or `reaches:` of their final states, `always:` properties of the states they publish along a run, and `invariants:` of each server's state. Bounded laws explore every run of a number of clients of each role, each taking a number of steps, where clients may choose non-deterministically and laws may quantify over their arguments. Unbounded laws (`bound: :infinity`) state invariants for any number of clients and steps, proven by induction with `Lynx.Servers.invariably_root`, or with `Lynx.Servers.invariably_of_receives` when they hold because of the messages servers receive.
+* Add `server_law` to check GenServers together with the clients that use them. A law starts servers and roles of clients (`Lynx.Client`), and states `ensures:` or `reaches:` of their final states, `always:` properties of the states they publish along a run, and `invariants:` of each server's state. Bounded laws explore every run of a number of clients of each role, each taking a number of steps, where clients may choose non-deterministically and laws may quantify over their arguments. Unbounded laws (`bound: :infinity`) state invariants for any number of clients and steps, proven by induction with `Lynx.Servers.invariably_root`, or with `Lynx.Servers.invariably_of_receives` when they hold because of the messages servers receive.
 * Add `Lynx.verify/3` and `Lynx.var/1`, a data centric API for verifying laws
 * Add `Lynx.translate/3`, which translates functions and their callees to Lean without laws and
   writes the source of every translated module to a directory
 * Add `Lynx.Recorder` to translate modules compiled in memory, such as those defined in scripts
 * Add `cutoff Module` and `cutoff_impls Protocol, except: [...]`
 * Add `chunk_clauses: n` to termination suffixes, which splits matches of many clauses into chains of at most `n`, so that `partial_fixpoint` proves them within its heartbeats
-* Add `trust: :native` to laws and the `lynx_native` tactic, to check concurrent laws in compiled code
-* `lynx_native` skips configurations it already checked, such as those runs reach by taking steps in different orders
+* Add `trust: :native` to laws and the `lynx_check` tactic, which checks concurrent laws in compiled code when they trust it (`lynx_check_native`) and otherwise in Lean's kernel (`lynx_check_kernel`)
+* `lynx_check` skips configurations it already checked, such as those runs reach by taking steps in different orders, in compiled code and in the kernel
 * `lynx_counterexample` runs in the goal's context and lists why the runs it explored did not return, such as the depth running out, cut off functions, or features that are not modeled
 * Automatically bound by call depth the definitions that send messages or call function values when Lean cannot prove they terminate, and report them as information
 * Model `GenServer` and `gen_server` starts, calls, casts, replies, stops, and callbacks
@@ -26,8 +26,10 @@
 
 Changes to the translation and to the Lean runtime may break existing proofs:
 
+* `law` takes `ensures:` instead of `expects:`, pairing with `requires:` as preconditions and postconditions are named elsewhere, and as `Lynx.verify/3` names them
 * `Lynx.Laws` was removed in favor of `Lynx.verify/3`
-* Concurrent expectations are stated at some call depth (`∃ depth, …`) instead of at every depth from a bound (`∃ bound, ∀ depth, bound ≤ depth → …`), since a run that runs out of depth ends `exhausted`, which no law accepts. Proofs pick a fixed depth, as in `refine ⟨2, ?_⟩` followed by `Lynx.apply f fun_table 2`, instead of `refine ⟨2, fun depth deep => ?_⟩` and `depth + 2`. Preconditions are still assumed at every depth from a bound, so a concurrent law can no longer discharge another law's concurrent precondition
+* `lynx_kernel` was renamed `lynx_check_kernel`. Proofs use `lynx_check`, which checks in the kernel or in compiled code as the law trusts
+* Concurrent `ensures:` and `reaches:` properties are stated at some call depth (`∃ depth, …`) instead of at every depth from a bound (`∃ bound, ∀ depth, bound ≤ depth → …`), since a run that runs out of depth ends `exhausted`, which no law accepts. Proofs pick a fixed depth, as in `refine ⟨2, ?_⟩` followed by `Lynx.apply f fun_table 2`, instead of `refine ⟨2, fun depth deep => ?_⟩` and `depth + 2`. Preconditions are still assumed at every depth from a bound, so a concurrent law can no longer discharge another law's concurrent precondition
 * `Lynx.reachable_of_witness` was replaced by `Lynx.reachable_of_schedule`, which takes the schedule
 * `Lynx.concurrent_of_check` takes a `Lynx.Concurrent.Checked`, such as `.everyElapsed checked`, and `Lynx.Concurrent.check` predicates receive the final configuration
 * Calls by module name, including `__MODULE__.f()`, reach only exported functions, as in Erlang/OTP. Calls to unexported functions raise `undef`

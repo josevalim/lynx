@@ -69,7 +69,7 @@ defmodule IntegerProofsTest do
 
     law digits_round_trip(integer, base),
       requires: is_integer(integer) and is_integer(base) and base >= 2,
-      expects: Integer.undigits(Integer.digits(integer, base), base) === integer,
+      ensures: Integer.undigits(Integer.digits(integer, base), base) === integer,
       proof: ~LEAN"""
       cases integer <;> simp [«digits_round_trip:requires/2»,
         Erlang.erlang.«is_integer/1»] at requires
@@ -141,7 +141,7 @@ defmodule IntegerProofsTest do
   laws "Integer division" do
     law signed_division_contract(dividend, divisor),
       requires: is_integer(dividend) and is_integer(divisor) and divisor !== 0,
-      expects: division_contract(dividend, divisor),
+      ensures: division_contract(dividend, divisor),
       proof: ~LEAN"""
       cases dividend <;> simp [«signed_division_contract:requires/2»,
         Erlang.erlang.«is_integer/1»] at requires
@@ -203,7 +203,7 @@ defmodule IntegerProofsTest do
 
     law zero_divisor_raises_badarith(dividend),
       requires: is_integer(dividend),
-      expects: zero_divisor_raises(dividend),
+      ensures: zero_divisor_raises(dividend),
       proof: ~LEAN"""
       cases dividend <;> simp [«zero_divisor_raises_badarith:requires/1»,
         Erlang.erlang.«is_integer/1»] at requires
@@ -243,7 +243,7 @@ defmodule IntegerProofsTest do
 
     law gcd_characterization(left, right, divisor),
       requires: is_integer(left) and is_integer(right) and is_integer(divisor),
-      expects: gcd_contract(left, right, divisor),
+      ensures: gcd_contract(left, right, divisor),
       proof: ~LEAN"""
       have model (a b : Nat) :
           Elixir.Integer.«gcd_positive/2» (.integer a) (.integer b) =
@@ -292,7 +292,7 @@ defmodule IntegerProofsTest do
 
     law popcount_total_and_bounded(integer),
       requires: is_integer(integer) and integer >= 0,
-      expects: popcount_in_bounds(Integer.popcount(integer), integer),
+      ensures: popcount_in_bounds(Integer.popcount(integer), integer),
       proof: ~LEAN"""
       -- Each byte's entry in the popcount table is at most the byte, and zero only for zero.
       have table : ∀ n : Nat, n < 256 →
@@ -354,7 +354,7 @@ defmodule IntegerProofsTest do
 
     law parity_is_complementary(integer),
       requires: is_integer(integer),
-      expects: Integer.is_even(integer) === not Integer.is_odd(integer),
+      ensures: Integer.is_even(integer) === not Integer.is_odd(integer),
       proof: ~LEAN"""
       cases integer <;> simp [«parity_is_complementary:requires/1»,
         Erlang.erlang.«is_integer/1»] at requires

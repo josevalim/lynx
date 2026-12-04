@@ -217,7 +217,8 @@ defmodule Lynx.Translation do
     put_in(translation.modules[name].laws, laws)
   end
 
-  # The expectation of a server law also receives the pids, and its always
+  # The ensures or reaches property of a server law also receives the pids,
+  # and its always
   # property the published states.
   defp helper_arity("requires", arity, _server?), do: arity
   defp helper_arity(_key, arity, server?), do: if(server?, do: arity + 1, else: arity)
@@ -401,7 +402,8 @@ defmodule Lynx.Translation do
   # name order, with arguments as Core whose law variables are its parameters.
   defp server_config!(name, names, config, bound) do
     # A server's state is passed to its invariant as `state`, and the
-    # published states to the expectation and always as `states`. A law over
+    # published states to the ensures or reaches property and always as
+    # `states`. A law over
     # any number of clients and moves takes them as `lynx_moves` and
     # `lynx_instances`.
     for var <- [:state, :states, :lynx_moves, :lynx_instances], var in names do
@@ -1371,19 +1373,21 @@ defmodule Lynx.Translation do
           raise CompileError,
             description:
               "law #{law["name"]} uses reaches, which requires concurrent code, " <>
-                "but its expectation is #{purity}"
+                "but its reaches property is #{purity}"
 
         %{} ->
           :ok
       end
 
-      # A server law checks its expectation of the states at the end of a run.
+      # A server law checks its ensures or reaches property of the states at
+      # the end of a run.
       for key <- ["ensures", "reaches"],
           purity = get_in(law, [key, "purity"]),
           law["server"] && purity in ["sequential", "concurrent"] do
         raise CompileError,
           description:
-            "law #{law["name"]} runs servers, so its expectation may only depend on " <>
+            "law #{law["name"]} runs servers, so its ensures or reaches property " <>
+              "may only depend on " <>
               "the states and the law's arguments, but it is #{purity}"
       end
 

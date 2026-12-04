@@ -759,7 +759,7 @@ defmodule Lynx.RunnerDiagnosticsTest do
     assert %{line: 7, message: "Tactic `decide` proved" <> _} = third
   end
 
-  test "reports expected and actual values for expects" do
+  test "reports expected and actual values for ensures" do
     receive_body = fn timeout ->
       %{
         "kind" => "receive",
@@ -820,7 +820,7 @@ defmodule Lynx.RunnerDiagnosticsTest do
       assert report.status == :error
       assert [diagnostic] = Enum.filter(report.diagnostics, &(&1.severity == :error))
       assert diagnostic.declaration == "law/0"
-      assert diagnostic.message =~ "Expectation (definitionally reduced):"
+      assert diagnostic.message =~ "Ensures (definitionally reduced):"
       assert [expected, got] = String.split(diagnostic.message, "got:      ", parts: 2)
       assert expected =~ "Outcome.ok"
       assert expected =~ ~s(Term.atom "true")
@@ -857,14 +857,14 @@ defmodule Lynx.RunnerDiagnosticsTest do
       assert [diagnostic] = report.diagnostics
       assert diagnostic.message =~ "deliberate failure"
 
-      assert [expectation, requirement] =
+      assert [ensures, requirement] =
                String.split(
                  diagnostic.message,
                  "Requires (definitionally reduced):",
                  parts: 2
                )
 
-      assert expectation =~ ~s(Term.atom "false")
+      assert ensures =~ ~s(Term.atom "false")
       assert [expected, got] = String.split(requirement, "got:      ", parts: 2)
       assert expected =~ ~s(Term.atom "true")
       assert got =~ ~s(Term.atom "#{actual}")
@@ -998,7 +998,7 @@ defmodule Lynx.RunnerDiagnosticsTest do
              Lynx.Commands.verify!(@lean_dir, files)
 
     for diagnostic <- diagnostics do
-      assert diagnostic.message =~ "Expectation (definitionally reduced):"
+      assert diagnostic.message =~ "Ensures (definitionally reduced):"
       assert diagnostic.message =~ "expected:"
       assert diagnostic.message =~ "got:"
       assert diagnostic.message =~ ~s(Term.atom "true")

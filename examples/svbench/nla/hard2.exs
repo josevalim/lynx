@@ -45,7 +45,7 @@ defmodule SVBench.Hard2Test do
 
     law hard2(a),
       requires: is_integer(a),
-      expects: main(a),
+      ensures: main(a),
       proof: ~LEAN"""
       have pos : ∀ n : Nat, (0 : Int) < 2 ^ n := fun n => by
         induction n with

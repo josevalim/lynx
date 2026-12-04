@@ -25,7 +25,7 @@ defmodule WorkersProofsTest do
 
   laws "workers" do
     law sum_workers_is_three,
-      expects: sum_workers() == 3,
+      ensures: sum_workers() == 3,
       proof: ~LEAN"""
       -- Spawning a worker calls its function one level down, and each of the
       -- parent's two nested receives runs one level further down.

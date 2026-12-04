@@ -36,7 +36,7 @@ defmodule SVBench.BresenhamLlTest do
 
     law bresenham_ll(xx, yy),
       requires: is_integer(xx) and is_integer(yy),
-      expects: main(xx, yy),
+      ensures: main(xx, yy),
       proof: ~LEAN"""
       have loop (xx yy : Int) (k : Nat) : ∀ x y v : Int, (xx + 1 - x).toNat ≤ k →
           (x ≤ xx + 1 ∨ y = 0) → 2 * (yy * x) - 2 * (xx * y) - xx + 2 * yy - v = 0 →

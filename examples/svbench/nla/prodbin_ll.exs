@@ -35,7 +35,7 @@ defmodule SVBench.ProdbinLlTest do
 
     law prodbin_ll(a, b),
       requires: is_integer(a) and is_integer(b) and b >= 0,
-      expects: main(a, b),
+      ensures: main(a, b),
       proof: ~LEAN"""
       have loop (a b : Int) (k : Nat) : ∀ x y z : Int, y.toNat ≤ k → 0 ≤ y →
           z + x * y = a * b → «loop/5» (.integer a) (.integer b) (.integer x) (.integer y)

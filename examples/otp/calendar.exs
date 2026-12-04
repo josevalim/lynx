@@ -29,7 +29,7 @@ defmodule CalendarProofsTest do
   laws "calendar" do
     law seconds_to_daystime_roundtrips(seconds),
       requires: is_integer(seconds),
-      expects: daystime_roundtrips(seconds),
+      ensures: daystime_roundtrips(seconds),
       proof: ~LEAN"""
       cases seconds <;> simp [«seconds_to_daystime_roundtrips:requires/1»,
         Erlang.erlang.«is_integer/1»] at requires
@@ -79,7 +79,7 @@ defmodule CalendarProofsTest do
 
     law seconds_to_time_roundtrips(hour, minute, second),
       requires: valid_time({hour, minute, second}),
-      expects:
+      ensures:
         :calendar.seconds_to_time(:calendar.time_to_seconds({hour, minute, second})) ===
           {hour, minute, second},
       proof: ~LEAN"""
@@ -116,7 +116,7 @@ defmodule CalendarProofsTest do
 
     law is_leap_year_cycle(year),
       requires: valid_year(year),
-      expects: :calendar.is_leap_year(year + 400) === :calendar.is_leap_year(year),
+      ensures: :calendar.is_leap_year(year + 400) === :calendar.is_leap_year(year),
       proof: ~LEAN"""
       cases year <;> simp [«is_leap_year_cycle:requires/1», «valid_year/1»,
         Erlang.erlang.«is_integer/1»] at requires
@@ -136,7 +136,7 @@ defmodule CalendarProofsTest do
 
     law date_to_gregorian_days_cycle(year),
       requires: valid_year(year),
-      expects:
+      ensures:
         :calendar.date_to_gregorian_days({year + 400, 1, 1}) ===
           :calendar.date_to_gregorian_days({year, 1, 1}) + 146_097,
       proof: ~LEAN"""
@@ -182,7 +182,7 @@ defmodule CalendarProofsTest do
   laws "Gregorian day round trip", options: [maxHeartbeats: 500_000] do
     law gregorian_days_roundtrip(days),
       requires: is_integer(days),
-      expects: gregorian_days_contract(days),
+      ensures: gregorian_days_contract(days),
       proof: ~LEAN"""
       let rawEra (n : Int) := if 0 ≤ n-60 then (n-60).tdiv 146097 else (n-60-146097+1).tdiv 146097
       let rawD (n : Int) := n-60-rawEra n*146097
@@ -468,7 +468,7 @@ defmodule CalendarProofsTest do
 
     law iso_week_number_valid_date(date),
       requires: :calendar.valid_date(date),
-      expects: is_tuple(:calendar.iso_week_number(date)),
+      ensures: is_tuple(:calendar.iso_week_number(date)),
       proof: ~LEAN"""
       have modulo (n d : Int) (positive : 0 < d) :
           ∃ r, Erlang.calendar.«mod/2» (.integer n) (.integer d) = .ok (.integer r) := by

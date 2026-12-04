@@ -32,7 +32,7 @@ defmodule SVBench.HanoiTest do
 
     law rec_hanoi01(n),
       requires: is_integer(n) and n >= 1,
-      expects: hanoi(n) == apply_hanoi(n, 1, 3, 2),
+      ensures: hanoi(n) == apply_hanoi(n, 1, 3, 2),
       proof: ~LEAN"""
       have hanoi (k : Nat) :
           «hanoi/1» (.integer ((k : Int) + 1)) = .ok (.integer (2 ^ (k + 1) - 1)) := by
@@ -66,7 +66,7 @@ defmodule SVBench.HanoiTest do
 
     law rec_hanoi02_2(n),
       requires: is_integer(n) and n >= 1,
-      expects: hanoi(n) >= 0,
+      ensures: hanoi(n) >= 0,
       proof: ~LEAN"""
       have hanoi (k : Nat) :
           «hanoi/1» (.integer ((k : Int) + 1)) = .ok (.integer (2 ^ (k + 1) - 1)) := by
@@ -91,7 +91,7 @@ defmodule SVBench.HanoiTest do
 
     law rec_hanoi03_2(n),
       requires: is_integer(n) and n >= 1,
-      expects: hanoi(n) >= n,
+      ensures: hanoi(n) >= n,
       proof: ~LEAN"""
       have hanoi (k : Nat) :
           «hanoi/1» (.integer ((k : Int) + 1)) = .ok (.integer (2 ^ (k + 1) - 1)) := by

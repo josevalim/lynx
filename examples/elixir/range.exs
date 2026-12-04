@@ -31,7 +31,7 @@ defmodule RangeProofsTest do
 
     law extended_gcd_obeys_bezout(left, right),
       requires: is_integer(left) and is_integer(right),
-      expects: bezout_contract(left, right, Integer.extended_gcd(left, right)),
+      ensures: bezout_contract(left, right, Integer.extended_gcd(left, right)),
       proof: ~LEAN"""
       have leftPositive (b : Int) (positive : 0 < b) :
           Elixir.Integer.«extended_gcd/2» (.integer 0) (.integer b) =
@@ -194,7 +194,7 @@ defmodule RangeProofsTest do
       requires:
         is_integer(first) and is_integer(last) and is_integer(step) and step != 0 and
           is_integer(cut) and is_integer(index) and index >= 0,
-      expects: split_contract(first, last, step, cut, index),
+      ensures: split_contract(first, last, step, cut, index),
       proof: ~LEAN"""
       let range (f l s : Int) : Lynx.Term := .map [
         (.atom "__struct__", .atom "Elixir.Range"), (.atom "first", .integer f),
@@ -438,7 +438,7 @@ defmodule RangeProofsTest do
       requires:
         valid_range(first, last, step) and is_integer(left) and is_integer(right) and
           is_integer(point),
-      expects: shift_contract(first, last, step, left, right, point),
+      ensures: shift_contract(first, last, step, left, right, point),
       proof: ~LEAN"""
       let range (f l s : Int) : Lynx.Term := .map [
         (.atom "__struct__",.atom "Elixir.Range"),(.atom "first",.integer f),

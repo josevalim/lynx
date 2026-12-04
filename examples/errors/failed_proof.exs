@@ -6,9 +6,9 @@ defmodule FailedProofTest do
   use Lynx.Case
 
   laws "failed proof" do
-    # This false expectation cannot be proved by reflexivity.
+    # This false postcondition cannot be proved by reflexivity.
     law false_is_true,
-      expects: false,
+      ensures: false,
       proof: ~LEAN"rfl"
   end
 end

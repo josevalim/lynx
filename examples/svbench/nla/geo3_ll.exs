@@ -33,7 +33,7 @@ defmodule SVBench.Geo3LLTest do
 
     law geo3_ll(z, a, k),
       requires: is_integer(z) and is_integer(a) and is_integer(k),
-      expects: main(z, a, k),
+      ensures: main(z, a, k),
       proof: ~LEAN"""
       have step (z a k az x y c : Int) (invariant : z * x - x + a - az * y = 0) :
           «loop/7» (.integer z) (.integer a) (.integer k) (.integer az) (.integer x) (.integer y)

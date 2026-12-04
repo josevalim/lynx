@@ -10,14 +10,14 @@ defmodule ReverseProofsTest do
 
   laws "reverse" do
     law reverse_empty(acc),
-      expects: reverse([], acc) === acc,
+      ensures: reverse([], acc) === acc,
       proof: ~LEAN"""
       simp [«reverse_empty:ensures/1», «reverse/2», Erlang.erlang.«=:=/2»]
       """
 
     law reverse_list(list, acc),
       requires: proper_list(list) and proper_list(acc),
-      expects: proper_list(reverse(list, acc)),
+      ensures: proper_list(reverse(list, acc)),
       proof: ~LEAN"""
       have reverses (input acc : Lynx.Term)
           (valid : «proper_list/1» input = .ok Lynx.Term.true)

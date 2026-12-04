@@ -73,8 +73,8 @@ states instead that every run, or with a reaches helper some run, of its
 servers and clients settles (`Lynx.Servers.concurrent`, or
 `Lynx.Servers.reachable`) and meets its checks, given in an `accept` object
 with the names of its servers and roles, its instances, whether it publishes,
-and its `checks`, the expectation or `always` helper, called with the final
-states (`Lynx.Servers.expected`). The run is a definition,
+and its `checks`, the `ensures`, `reaches`, or `always` helper, called with the
+final states (`Lynx.Servers.meets`). The run is a definition,
 `name:server`. A server of a law may also have an `invariant`, the `name` of
 a helper of the law's variables and its state, which its loop checks
 (`GenServer.Callbacks.invariant`), and the law an
@@ -86,8 +86,9 @@ means no assumption. Helpers that are not pure
 are called through `Lynx.apply helper table depth`, which passes them the dispatcher of the
 program's function table up to a call depth; an optional table names it, and it defaults
 to empty. Their statements hold from some depth on: `∃ bound, ∀ depth, bound ≤ depth → …`,
-except concurrent expectations, which hold at some depth: `∃ depth, …`. A run that needs
-more depth ends `exhausted`, which handlers do not catch and no accepted outcome is.
+except concurrent `ensures` and `reaches` properties, which hold at some depth:
+`∃ depth, …`. A run that needs more depth ends `exhausted`, which handlers do not
+catch and no accepted outcome is.
 Proofs are elaborated against these statements as given.
 Levels are `pure`, `apply`, `sequential`, and `concurrent`. Definitions, mutual groups,
 table entries, remote calls, and theorem helpers state their purity (`pure`, `sequential`, or
@@ -1804,7 +1805,7 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
     let requirement ← match field j "requires" with
       | .error _ => pure none
       | .ok value => some <$> helperOf value
-    -- The expectation, which every run, or with `reaches` some run, meets.
+    -- The postcondition, which every run meets, or with `reaches` the property some run meets.
     -- A law over any number of clients and moves states its servers'
     -- invariants instead (`unbounded`).
     let unbounded := (field j "unbounded").isOk
@@ -1817,7 +1818,7 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
     let (ensures, ensuresPurity) ← if unbounded then pure (Unhygienic.run `(True), "pure")
       else helperOf (← field j (if reaches then "reaches" else "ensures"))
     if reaches && ensuresPurity != "concurrent" then
-      throw "reaches requires a concurrent expectation"
+      throw "reaches requires a concurrent property"
     let (proof, proofInfo) ← leanProof map info name.getId (← field j "proof")
     let source ← str (← field j "proof") "source"
     modify fun s => { s with
@@ -1846,8 +1847,9 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
       if level == "pure" then statement
       else Unhygienic.run `(∃ $bound:ident : $natType, ∀ $depth:ident : $natType,
         $bound ≤ $depth → $statement)
-    -- A concurrent expectation holds at some depth: a run that needs more ends
-    -- `exhausted`, which no law accepts, so depth only bounds how far runs go.
+    -- A concurrent `ensures` or `reaches` property holds at some depth: a run
+    -- that needs more ends `exhausted`, which no law accepts, so depth only
+    -- bounds how far runs go.
     let someDepth (statement : TSyntax `term) : TSyntax `term :=
       Unhygienic.run `(∃ $depth:ident : $natType, $statement)
     let direct (computation : TSyntax `term) : TSyntax `term :=
@@ -1866,8 +1868,8 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
           | "sequential" => eventually level (runs requires)
           | _ => eventually level (direct requires)
         binders.push (Unhygienic.run `(bracketedBinder| ($hypothesis : $statement)))
-    -- A direct expectation implies it holds when run, in every run. An
-    -- expectation that some run reaches is stated through `Lynx.reachable`.
+    -- A direct postcondition implies it holds when run, in every run. A
+    -- property that some run reaches is stated through `Lynx.reachable`.
     -- A law over servers states that its runs settle (`Lynx.Servers.concurrent`).
     let goal ← match field j "unbounded", field j "servers" with
       | .ok unbounded, _ => do
@@ -1928,7 +1930,7 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
         let instances := Syntax.mkNumLit (toString (← (← field accept "instances").getNat?))
         let publishes := mkIdent (if ← (← field accept "publishes").getBool? then ``true else ``false)
         let accept : TSyntax `term := Unhygienic.run
-          `($(mkIdent `Lynx.Servers.expected) $(← names "servers") $(← names "roles") $instances
+          `($(mkIdent `Lynx.Servers.meets) $(← names "servers") $(← names "roles") $instances
             $publishes [$checks,*])
         pure (someDepth (Unhygienic.run `($statement $servers $clients $accept $ensures)))
       | _, .error _ => pure <| match ensuresPurity with
@@ -2017,7 +2019,7 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
 
 /-- A server law runs its servers and client roles: the run is a definition
 named after the law, `name:server`, whose runs the theorem states settle,
-meeting the law's expectation or `always` property at the end. -/
+meeting the law's `ensures`, `reaches`, or `always` property at the end. -/
 private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
   let .ok server := field j "server" | return none
   fields server ["servers", "roles", "moves", "instances", "module", "dispatches", "publishes"]
@@ -2089,7 +2091,8 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
     | .error _ => definition
   -- The theorem states that every run, or with `reaches` some run, of the
   -- servers settles, meeting the law's checks of the final states: its
-  -- expectation, or its always property, which also holds at the end.
+  -- `ensures` or `reaches` property, or its `always` property, which also
+  -- holds at the end.
   let statement := match j with
     | .obj fields => Json.obj (fields.erase "server" |>.erase kind)
     | other => other
@@ -2329,8 +2332,8 @@ private def lawFailureDetails (name : Name) : Elab.Command.CommandElabM (Option 
     let some (.thmInfo info) := (← getEnv).find? name | return none
     Elab.Command.liftTermElabM do
       Meta.forallTelescopeReducing info.type fun binders type => do
-        let some expectation ← lawComparison type | return none
-        let mut details := s!"Expectation (definitionally reduced):\n{expectation}"
+        let some ensures ← lawComparison type | return none
+        let mut details := s!"Ensures (definitionally reduced):\n{ensures}"
         for binder in binders do
           let declaration ← binder.fvarId!.getDecl
           if declaration.userName == `requires then

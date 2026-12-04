@@ -46,7 +46,7 @@ defmodule SVBench.HardLlTest do
 
     law hard_ll(a, b),
       requires: is_integer(a) and is_integer(b) and b >= 1,
-      expects: main(a, b),
+      ensures: main(a, b),
       proof: ~LEAN"""
       have pos : ∀ n : Nat, (0 : Int) < 2 ^ n := fun n => by
         induction n with

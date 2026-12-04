@@ -17,7 +17,7 @@ defmodule BinaryProofsTest do
 
     law hex_roundtrip(bytes, mode),
       requires: is_binary(bytes) and (mode === :uppercase or mode === :lowercase),
-      expects: hex_contract(bytes, mode),
+      ensures: hex_contract(bytes, mode),
       proof: ~LEAN"""
       open Lynx.Term.Bitstring in
         set_option maxRecDepth 16384 in

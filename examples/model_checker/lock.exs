@@ -121,7 +121,7 @@ defmodule LockProofsTest do
     server_law lockers_finish(argument),
       config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {ChoosingLocker, argument}}},
       bound: [moves: 1, instances: 2],
-      expects: match?([{_, %{holder: nil, waiting: []}}], states.servers.lock),
+      ensures: match?([{_, %{holder: nil, waiting: []}}], states.servers.lock),
       proof: ~LEAN"""
       refine ⟨8, ?_⟩
       exact Lynx.Servers.concurrent_of_check

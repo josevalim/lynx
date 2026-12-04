@@ -21,7 +21,7 @@ defmodule SVBench.McCarthy91Test do
 
     law mccarthy91_2(x),
       requires: is_integer(x),
-      expects: f91(x) == 91 or (x > 101 and f91(x) == x - 10),
+      ensures: f91(x) == 91 or (x > 101 and f91(x) == x - 10),
       proof: ~LEAN"""
       have f91 (k : Nat) : ∀ n : Int, 101 - n ≤ k →
           «f91/1» (.integer n) = .ok (.integer (if 100 < n then n - 10 else 91)) := by
@@ -51,7 +51,7 @@ defmodule SVBench.McCarthy91Test do
 
     law sat_mccarthy91(x),
       requires: is_integer(x),
-      expects: x > 101 or f91(x) == 91,
+      ensures: x > 101 or f91(x) == 91,
       proof: ~LEAN"""
       have f91 (k : Nat) : ∀ n : Int, 101 - n ≤ k →
           «f91/1» (.integer n) = .ok (.integer (if 100 < n then n - 10 else 91)) := by
