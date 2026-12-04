@@ -205,6 +205,68 @@ defmodule Lynx.TranslationTest do
            ] = files
   end
 
+  test "marks calls to built-ins observing pids or references" do
+    caller =
+      cerl("""
+      -module(caller).
+      -export([entry/2]).
+      entry(X, Y) -> {X < Y, X == Y, maps:keys(X), erlang:phash2(Y), z_dependency:entry(X)}.
+      """)
+
+    dependency =
+      cerl("""
+      -module(z_dependency).
+      -export([entry/1]).
+      entry(X) -> X > 0.
+      """)
+
+    translate = fn opts ->
+      Translation.new(opts)
+      |> Translation.add({"caller.erl", caller})
+      |> Translation.add({"dependency.erl", dependency})
+      |> Translation.translate(:caller, [{:entry, 2}])
+      |> Translation.assemble()
+      |> Enum.reduce(MapSet.new(), &MapSet.union(remote_calls(&1), &2))
+    end
+
+    # Marked calls reach the built-ins' marked variants, in every module.
+    assert translate.(marked: true) ==
+             MapSet.new([
+               {"Erlang.erlang", "<", true},
+               {"Erlang.erlang", "==", false},
+               {"Erlang.maps", "keys", true},
+               {"Erlang.erlang", "phash2", true},
+               {"Erlang.z_dependency", "entry", false},
+               {"Erlang.erlang", ">", true}
+             ])
+
+    # Nothing is marked by default.
+    refute Enum.any?(translate.([]), &elem(&1, 2))
+
+    assert_raise ArgumentError, ~r/marked must be a boolean/, fn ->
+      Translation.new(marked: [{:erlang, :<, 2}])
+    end
+  end
+
+  defp remote_calls(%{"kind" => "remote_call", "module" => module, "name" => name} = call),
+    do:
+      MapSet.put(
+        remote_calls(Map.delete(call, "kind")),
+        {module, name, Map.get(call, "marked", false)}
+      )
+
+  defp remote_calls(%{} = node),
+    do:
+      node
+      |> Map.values()
+      |> Enum.map(&remote_calls/1)
+      |> Enum.reduce(MapSet.new(), &MapSet.union/2)
+
+  defp remote_calls(nodes) when is_list(nodes),
+    do: nodes |> Enum.map(&remote_calls/1) |> Enum.reduce(MapSet.new(), &MapSet.union/2)
+
+  defp remote_calls(_), do: MapSet.new()
+
   test "imports runtime functions without requiring their Core definitions" do
     core =
       cerl("""

@@ -1,6 +1,7 @@
 module
 
 public import Lynx.Term
+public import Lynx.Term.Marked
 public import Lynx.Term.Bitstring
 
 public section
@@ -307,14 +308,30 @@ theorem «band/2_mask» (value : Int) (bits : Nat) (nonnegative : 0 ≤ value) :
 @[expose] def «</2» (left right : Term) : Except Exception Term :=
   .ok (if (Term.compare (Term.fuel left right) left right).isLT then Term.true else Term.false)
 
+/-- `</2`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
+@[expose] def «</2_marked» (left right : Term) : Except Exception Term :=
+  Lynx.Term.Marked.unobserved [left, right] fun _ => «</2» left right
+
 @[expose] def «>/2» (left right : Term) : Except Exception Term :=
   .ok (if (Term.compare (Term.fuel left right) left right).isGT then Term.true else Term.false)
+
+/-- `>/2`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
+@[expose] def «>/2_marked» (left right : Term) : Except Exception Term :=
+  Lynx.Term.Marked.unobserved [left, right] fun _ => «>/2» left right
 
 @[expose] def «=</2» (left right : Term) : Except Exception Term :=
   .ok (if (Term.compare (Term.fuel left right) left right).isLE then Term.true else Term.false)
 
+/-- `=</2`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
+@[expose] def «=</2_marked» (left right : Term) : Except Exception Term :=
+  Lynx.Term.Marked.unobserved [left, right] fun _ => «=</2» left right
+
 @[expose] def «>=/2» (left right : Term) : Except Exception Term :=
   .ok (if (Term.compare (Term.fuel left right) left right).isGE then Term.true else Term.false)
+
+/-- `>=/2`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
+@[expose] def «>=/2_marked» (left right : Term) : Except Exception Term :=
+  Lynx.Term.Marked.unobserved [left, right] fun _ => «>=/2» left right
 
 @[simp] theorem «>=/2_integers» (x y : Int) :
     «>=/2» (.integer x) (.integer y) = .ok (if y ≤ x then Term.true else Term.false) := by
@@ -510,8 +527,16 @@ end Order
 @[expose] def «min/2» (left right : Term) : Except Exception Term :=
   .ok (if (Term.compare (Term.fuel left right) left right).isLE then left else right)
 
+/-- `min/2`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
+@[expose] def «min/2_marked» (left right : Term) : Except Exception Term :=
+  Lynx.Term.Marked.unobserved [left, right] fun _ => «min/2» left right
+
 @[expose] def «max/2» (left right : Term) : Except Exception Term :=
   .ok (if (Term.compare (Term.fuel left right) left right).isGE then left else right)
+
+/-- `max/2`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
+@[expose] def «max/2_marked» (left right : Term) : Except Exception Term :=
+  Lynx.Term.Marked.unobserved [left, right] fun _ => «max/2» left right
 
 /-- The runtime models a local node with distribution disabled. -/
 @[expose] def «node/0» : Except Exception Term := .ok (.atom "nonode@nohost")

@@ -5,6 +5,7 @@ import Lean
 /-! Emit the public Erlang and Elixir runtime functions.
 Run from Lean/: lake env lean --run ExportModules.lean > modules.json
 Pure functions return `Except Exception Term`; the others return `Result`.
+Functions with a `_marked` variant are marked.
 -/
 
 open Lean
@@ -28,7 +29,11 @@ private def manifest (env : Environment) : Json := Id.run do
     -- Only Erlang functions carry an arity; supporting declarations do not.
     unless (function.splitOn "/").getLast!.toNat?.isSome do continue
     let pure := returnsExcept info.type
-    let entry := (function, Json.mkObj [("pure", toJson pure)])
+    -- Built-ins observing pids or references beyond equality have a marked
+    -- variant, which code reached by laws over any number of moves calls.
+    let marked := (exports.find? (module.str (function ++ "_marked"))).isSome
+    let fields := [("pure", toJson pure)] ++ (if marked then [("marked", toJson true)] else [])
+    let entry := (function, Json.mkObj fields)
     let moduleName := if erlang then module.getString! else module.toString
     modules := modules.insert moduleName (entry :: modules.getD moduleName [])
   return Json.mkObj <| modules.toList.map fun (name, functions) =>

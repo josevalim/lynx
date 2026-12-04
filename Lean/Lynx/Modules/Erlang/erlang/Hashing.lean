@@ -1,6 +1,7 @@
 module
 
 public import Lynx.Term
+public import Lynx.Term.Marked
 
 public section
 
@@ -206,12 +207,20 @@ private def hash2 (term : Term) : UInt32 := hashTerm 0 term
 def «phash2/1» (term : Term) : Except Exception Term :=
   .ok (.integer (hash2 term &&& (2 ^ 27 - 1)).toNat)
 
+/-- `phash2/1`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
+@[expose] def «phash2/1_marked» (term : Term) : Except Exception Term :=
+  Lynx.Term.Marked.unobserved [term] fun _ => «phash2/1» term
+
 /-- `erlang:phash2/2`: the portable hash in `[0, Range)`, for `Range` in `[1, 2^32]`. -/
 def «phash2/2» (term range : Term) : Except Exception Term :=
   match range with
   | .integer (.ofNat (n + 1)) =>
     if n + 1 ≤ 2 ^ 32 then .ok (.integer ((hash2 term).toNat % (n + 1))) else .error (.error (.atom "badarg"))
   | _ => .error (.error (.atom "badarg"))
+
+/-- `phash2/2`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
+@[expose] def «phash2/2_marked» (term range : Term) : Except Exception Term :=
+  Lynx.Term.Marked.unobserved [term] fun _ => «phash2/2» term range
 
 /-- `phash2/1` always returns an integer in `[0, 2^27)`. -/
 theorem phash2_range (term : Term) :

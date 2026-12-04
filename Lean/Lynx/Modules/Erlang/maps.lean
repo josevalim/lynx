@@ -1,6 +1,7 @@
 module
 
 public import Lynx.Term
+public import Lynx.Term.Marked
 
 public section
 
@@ -38,6 +39,10 @@ same keys put in the same order into the same map give equal terms. -/
   | .map entries => .ok (Term.list ((Term.mapEntries entries).map fun entry => .tuple #[entry.1, entry.2]))
   | input => .error (.error (.tuple #[.atom "badmap", input]))
 
+/-- `to_list/1`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
+@[expose] def «to_list/1_marked» (input : Term) : Except Exception Term :=
+  Lynx.Term.Marked.unobserved [input] fun _ => «to_list/1» input
+
 /-- Fold over the visible bindings in the order `to_list/1` returns them.
 Iterators fold over their remaining bindings. -/
 @[expose] def «fold/3» {m : Type → Type u} [Monad m] [MonadExceptOf Exception m] [Dispatch m]
@@ -59,11 +64,20 @@ Iterators fold over their remaining bindings. -/
       | none => throw (.error (.tuple #[.atom "badmap", input]))
   | _ => throw (.error (.atom "badarg"))
 
+/-- `fold/3`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
+@[expose] def «fold/3_marked» {m : Type → Type u} [Monad m] [MonadExceptOf Exception m] [Dispatch m]
+    (dispatcher : Dispatcher) (function init input : Term) : m Term :=
+  Lynx.Term.Marked.unobservedM [input] fun _ => «fold/3» dispatcher function init input
+
 /-- An iterator over the visible bindings, as a list of `{Key, Value}` pairs in
 the order `to_list/1` returns them. The BEAM's iterator representation is opaque. -/
 @[expose] def «iterator/1» : Term → Except Exception Term
   | .map entries => .ok (Term.list ((Term.mapEntries entries).map fun entry => .tuple #[entry.1, entry.2]))
   | input => .error (.error (.tuple #[.atom "badmap", input]))
+
+/-- `iterator/1`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
+@[expose] def «iterator/1_marked» (input : Term) : Except Exception Term :=
+  Lynx.Term.Marked.unobserved [input] fun _ => «iterator/1» input
 
 /-- The next binding of an iterator as `{Key, Value, Next}`, or `none`. -/
 @[expose] def «next/1» : Term → Except Exception Term
@@ -90,10 +104,18 @@ the order `to_list/1` returns them. The BEAM's iterator representation is opaque
   | .map entries => .ok (Term.list ((Term.mapEntries entries).map Prod.fst))
   | input => .error (.error (.tuple #[.atom "badmap", input]))
 
+/-- `keys/1`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
+@[expose] def «keys/1_marked» (input : Term) : Except Exception Term :=
+  Lynx.Term.Marked.unobserved [input] fun _ => «keys/1» input
+
 /-- The visible values, in the order `to_list/1` returns them. -/
 @[expose] def «values/1» : Term → Except Exception Term
   | .map entries => .ok (Term.list ((Term.mapEntries entries).map Prod.snd))
   | input => .error (.error (.tuple #[.atom "badmap", input]))
+
+/-- `values/1`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
+@[expose] def «values/1_marked» (input : Term) : Except Exception Term :=
+  Lynx.Term.Marked.unobserved [input] fun _ => «values/1» input
 
 /-- Every binding of the key is removed, including shadowed ones. -/
 @[expose] def «remove/2» (key input : Term) : Except Exception Term :=
@@ -130,6 +152,11 @@ keeping the other bindings of either map. The order of the calls is unspecified.
   | .function _ _ _ 3 _, _, _ => throw (.error (.tuple #[.atom "badmap", left]))
   | _, _, _ => throw (.error (.atom "badarg"))
 
+/-- `merge_with/3`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
+@[expose] def «merge_with/3_marked» {m : Type → Type u} [Monad m] [MonadExceptOf Exception m] [Dispatch m]
+    (dispatcher : Dispatcher) (combiner left right : Term) : m Term :=
+  Lynx.Term.Marked.unobservedM [left, right] fun _ => «merge_with/3» dispatcher combiner left right
+
 /-- Combine the values of keys in both maps with `Combiner(Key, Value1, Value2)`,
 dropping keys in only one of them. The order of the calls is unspecified. -/
 @[expose] def «intersect_with/3» {m : Type → Type u} [Monad m] [MonadExceptOf Exception m] [Dispatch m]
@@ -146,6 +173,11 @@ dropping keys in only one of them. The order of the calls is unspecified. -/
   | .function _ _ _ 3 _, .map _, _ => throw (.error (.tuple #[.atom "badmap", right]))
   | .function _ _ _ 3 _, _, _ => throw (.error (.tuple #[.atom "badmap", left]))
   | _, _, _ => throw (.error (.atom "badarg"))
+
+/-- `intersect_with/3`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
+@[expose] def «intersect_with/3_marked» {m : Type → Type u} [Monad m] [MonadExceptOf Exception m] [Dispatch m]
+    (dispatcher : Dispatcher) (combiner left right : Term) : m Term :=
+  Lynx.Term.Marked.unobservedM [left, right] fun _ => «intersect_with/3» dispatcher combiner left right
 
 /-- Keep the bindings for which `Pred(Key, Value)` returns `true`. Maps and the
 iterators of `iterator/1` are filtered in the order `to_list/1` returns them. -/
@@ -176,6 +208,11 @@ iterators of `iterator/1` are filtered in the order `to_list/1` returns them. -/
       | some pairs => keep pairs
       | none => throw (.error (.tuple #[.atom "badmap", input]))
   | _ => throw (.error (.atom "badarg"))
+
+/-- `filter/2`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
+@[expose] def «filter/2_marked» {m : Type → Type u} [Monad m] [MonadExceptOf Exception m] [Dispatch m]
+    (dispatcher : Dispatcher) (predicate input : Term) : m Term :=
+  Lynx.Term.Marked.unobservedM [input] fun _ => «filter/2» dispatcher predicate input
 
 /-- Later pairs take precedence (`Term.mapPutAll`). -/
 @[expose] def «from_list/1» (list : Term) : Except Exception Term :=

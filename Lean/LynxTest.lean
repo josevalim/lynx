@@ -22,6 +22,7 @@ import LynxTest.Modules.Signals
 import LynxTest.Modules.Timers
 import LynxTest.Modules.PersistentTerm
 import LynxTest.Modules.ElixirErlPass
+import LynxTest.Modules.Marked
 import LynxTest.GenServer
 import LynxTest.Client
 import LynxTest.Servers

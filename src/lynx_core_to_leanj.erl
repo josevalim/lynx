@@ -2066,11 +2066,17 @@ local_call_node(Name, Args, Anno) ->
     node(~"local_call", Anno, #{~"name" => Name, ~"args" => Args}).
 
 %% Calls carry the callee's purity: other computations embed pure callees.
+%% Marked callees are built-ins called through their marked variants.
+remote_call_node(Module, Name, Args, {marked, Callee}, Anno) ->
+    Node = remote_call_node(Module, Name, Args, Callee, Anno),
+    Node#{~"marked" => true};
 remote_call_node(Module, Name, Args, Callee, Anno) ->
     node(~"remote_call", Anno,
          with_purity(#{~"module" => Module, ~"name" => Name, ~"args" => Args}, Callee)).
 
 %% A caller is as impure as its callees, and calls function values when they do.
+call_purity({marked, Callee}, State) ->
+    call_purity(Callee, State);
 call_purity({Purity, Dispatches}, State) ->
     State#state{purity = join_purity(State#state.purity, Purity),
                 dispatches = State#state.dispatches orelse Dispatches}.
