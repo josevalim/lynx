@@ -8,7 +8,7 @@ defmodule Lynx.Case do
       use Lynx.Case
 
       laws "identity" do
-        law identity(value), requires: value, expects: value,
+        law identity(value), requires: value, ensures: value,
           proof: ~LEAN"exact requires"
       end
 
@@ -81,13 +81,13 @@ defmodule Lynx.Case do
   ## Options
 
     * `:requires` (optional) — an Elixir expression describing the precondition.
-      It must evaluate to exactly `true` for the expected expression to be
-      evaluated. Defaults to `true`.
+      It must evaluate to exactly `true` for the `:ensures` or `:reaches`
+      property to be evaluated. Defaults to `true`.
 
-    * `:expects` — the Elixir expression to prove. It must evaluate to
+    * `:ensures` — the Elixir expression to prove. It must evaluate to
       exactly `true` whenever the precondition holds.
 
-    * `:reaches` — instead of `:expects`, an Elixir expression over concurrent
+    * `:reaches` — instead of `:ensures`, an Elixir expression over concurrent
       code that evaluates to exactly `true` in some run, whenever the
       precondition holds in every run. It shows an outcome is possible in Lynx's
       model, such as each branch of a race, and is stated through `Lynx.reachable`.
@@ -108,14 +108,14 @@ defmodule Lynx.Case do
       "Proving concurrent laws" in `Lynx`.
 
   The expressions become the private predicate functions `name:requires/n` and
-  `name:ensures/n`, which proofs refer to as `«name:requires/n»` and
-  `«name:ensures/n»`.
+  `name:ensures/n`, or `name:reaches/n` for `:reaches`, which proofs refer to as
+  `«name:requires/n»` and `«name:ensures/n»` or `«name:reaches/n»`.
 
   ## Executable definition
 
   Besides defining a law, `law/2` also defines a public function that you can
   invoke passing Elixir values. Elixir will then validate said values against the
-  given `:requires`, the given `:expects` or `:reaches`, and return true when
+  given `:requires`, the given `:ensures` or `:reaches`, and return true when
   both predicates succeed, otherwise it will raise. This is useful to provide
   counter examples.
   """
@@ -147,18 +147,20 @@ defmodule Lynx.Case do
 
   defp law_definition(env, call, opts) do
     {name, args, params} = law_call(env, call)
-    {expects, reaches?, proof} = law_options(env, opts, [])
+    {expected, reaches?, proof} = law_options(env, opts, [])
 
     requires_name = :"#{name}:requires"
-    ensures_name = :"#{name}:ensures"
+    # The helper of the property: `name:ensures`, or `name:reaches` for a law
+    # that some run reaches.
+    property_name = if reaches?, do: :"#{name}:reaches", else: :"#{name}:ensures"
     requires = Keyword.get(opts, :requires, true)
 
     law = %{name: {name, Enum.map(params, &Lynx.var/1)}}
 
     law =
       if reaches?,
-        do: Map.put(law, :reaches, ensures_name),
-        else: Map.put(law, :ensures, ensures_name)
+        do: Map.put(law, :reaches, property_name),
+        else: Map.put(law, :ensures, property_name)
 
     law =
       if Keyword.has_key?(opts, :requires),
@@ -177,16 +179,16 @@ defmodule Lynx.Case do
       Enum.map(args, &Macro.update_meta(&1, fn meta -> Keyword.put(meta, :generated, true) end))
 
     requires_message = "law #{name}/#{length(args)} requires returned "
-    expects_key = if reaches?, do: "reaches", else: "expects"
-    expects_message = "law #{name}/#{length(args)} #{expects_key} returned "
+    ensures_key = if reaches?, do: "reaches", else: "ensures"
+    ensures_message = "law #{name}/#{length(args)} #{ensures_key} returned "
 
     body =
       quote generated: true do
         case unquote(requires_name)(unquote_splicing(args)) do
           true ->
-            case unquote(ensures_name)(unquote_splicing(args)) do
+            case unquote(property_name)(unquote_splicing(args)) do
               true -> true
-              value -> raise RuntimeError, unquote(expects_message) <> inspect(value)
+              value -> raise RuntimeError, unquote(ensures_message) <> inspect(value)
             end
 
           value ->
@@ -199,7 +201,7 @@ defmodule Lynx.Case do
         unquote(
           quote generated: true do
             defp unquote(requires_name)(unquote_splicing(helper_args)), do: unquote(requires)
-            defp unquote(ensures_name)(unquote_splicing(helper_args)), do: unquote(expects)
+            defp unquote(property_name)(unquote_splicing(helper_args)), do: unquote(expected)
           end
         )
 
@@ -230,19 +232,20 @@ defmodule Lynx.Case do
     {name, args, params}
   end
 
-  # The expected expression, whether it is reached, and the proof of a law.
+  # The `ensures` or `reaches` property, whether it is reached, and the proof
+  # of a law.
   defp law_options(env, opts, extra, expected? \\ true) do
     if not Keyword.keyword?(opts) do
       compile_error!(env, "law options must be a keyword list")
     end
 
     for key <- Keyword.keys(opts),
-        key not in [:requires, :expects, :reaches, :proof, :trust | extra] do
+        key not in [:requires, :ensures, :reaches, :proof, :trust | extra] do
       compile_error!(env, "unknown law option #{inspect(key)}")
     end
 
-    {expects, reaches?} =
-      case {Keyword.fetch(opts, :expects), Keyword.fetch(opts, :reaches)} do
+    {expected, reaches?} =
+      case {Keyword.fetch(opts, :ensures), Keyword.fetch(opts, :reaches)} do
         {{:ok, expression}, :error} ->
           {expression, false}
 
@@ -250,13 +253,13 @@ defmodule Lynx.Case do
           {expression, true}
 
         {{:ok, _}, {:ok, _}} ->
-          compile_error!(env, "law accepts only one of :expects and :reaches")
+          compile_error!(env, "law accepts only one of :ensures and :reaches")
 
         {:error, :error} when not expected? ->
           {nil, false}
 
         {:error, :error} ->
-          compile_error!(env, "law requires the :expects or :reaches option to be given")
+          compile_error!(env, "law requires the :ensures or :reaches option to be given")
       end
 
     proof =
@@ -264,7 +267,7 @@ defmodule Lynx.Case do
         Macro.escape(%Lynx.Lean{source: "rfl", file: env.file, indentation: 0, span: env.line})
       end)
 
-    {expects, reaches?, proof}
+    {expected, reaches?, proof}
   end
 
   @doc """
@@ -274,7 +277,7 @@ defmodule Lynx.Case do
         requires: is_integer(n) and n >= 0,
         config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {Locker, n}}},
         bound: [moves: 3, instances: 2],
-        expects: length(states.clients.lockers) == 2,
+        ensures: length(states.clients.lockers) == 2,
         proof: ~LEAN"..."
 
   The law runs the servers and clients of its configuration. `:config` maps
@@ -367,8 +370,8 @@ defmodule Lynx.Case do
       run reached that a stronger invariant must exclude, a message no run
       sent that the proof must handle or restrict, and larger bounds.
 
-    * `:requires`, `:expects`, `:reaches`, `:proof`, and `:trust` — as in
-      `law/2`. `:expects` and `:reaches` are evaluated at the end of a run,
+    * `:requires`, `:ensures`, `:reaches`, `:proof`, and `:trust` — as in
+      `law/2`. `:ensures` and `:reaches` are evaluated at the end of a run,
       once it settled, and may read `states`, the final states of the servers
       and clients, each with its pid, in spawn order:
 
@@ -386,7 +389,7 @@ defmodule Lynx.Case do
       checks that the servers and clients are its first children, failing
       with `{:lynx_pids, pids}` otherwise, as when a server spawns a process
       in `c:GenServer.init/1`.
-      The translated arities of `expects` and `reaches` are increased by one.
+      The translated arities of `ensures` and `reaches` are increased by one.
       Like invariants, they may only depend on `states` and the law's
       arguments. They may apply function values, as `Enum` functions do, and
       a run meets them only when they return `true` without raising,
@@ -408,13 +411,13 @@ defmodule Lynx.Case do
       `{:lynx_invariant, value}`, without calling `c:GenServer.terminate/2`,
       and a property that raises ends the server as a crash does. Either
       fails the run, as a failed assertion would, so invariants are checked
-      alongside the law's `:expects` or `:reaches`. As each server checks its
+      alongside the law's `:ensures` or `:reaches`. As each server checks its
       own state, invariants add no steps to the runs.
 
     * `:always` — a property of `states` that holds at every point of every
-      run, in place of `:expects` and `:reaches`. It is evaluated each time a
+      run, in place of `:ensures` and `:reaches`. It is evaluated each time a
       server publishes, before it replies, once every client published, and
-      at the end of the run, as `:expects` is. So it never sees a client
+      at the end of the run, as `:ensures` is. So it never sees a client
       state that appears and disappears between two server callbacks, nor
       what servers do while a client is still in `c:Lynx.Client.init/2`. When
       a server finds it is not `true`, the server exits with
@@ -431,17 +434,17 @@ defmodule Lynx.Case do
   outcome, so the law is stated over the configurations they end in, those
   without steps: a run settles (`Lynx.Servers.settled`) when its root is still
   waiting, after spawning every server and client, every server, and only
-  them, is left, and the law's expectation, or its always property, holds of
-  the final states (`Lynx.Servers.expected`). With `servers` servers and
-  `clients` clients in total, an `expects:` or `always:` law states that every
-  run settles, as `Lynx.concurrent` does of outcomes, and a `reaches:` law
-  that some run does, as `Lynx.reachable` does:
+  them, is left, and the law's `ensures:` or `reaches:` property, or its
+  `always:` property, holds of the final states (`Lynx.Servers.meets`). With
+  `servers` servers and `clients` clients in total, an `ensures:` or `always:`
+  law states that every run settles, as `Lynx.concurrent` does of outcomes, and
+  a `reaches:` law that some run does, as `Lynx.reachable` does:
 
   ```lean
-  ∃ depth : Nat, Lynx.Servers.concurrent 1 2 (Lynx.Servers.expected ...)
+  ∃ depth : Nat, Lynx.Servers.concurrent 1 2 (Lynx.Servers.meets ...)
     (Lynx.apply «name:server/0» [] depth)
 
-  ∃ depth : Nat, Lynx.Servers.reachable 1 2 (Lynx.Servers.expected ...)
+  ∃ depth : Nat, Lynx.Servers.reachable 1 2 (Lynx.Servers.meets ...)
     (Lynx.apply «name:server/0» [] depth)
   ```
 
@@ -489,8 +492,8 @@ defmodule Lynx.Case do
     # A law states one property, which may be always.
     {always, opts} =
       if Keyword.has_key?(opts, :always) do
-        if Keyword.has_key?(opts, :expects) or Keyword.has_key?(opts, :reaches) do
-          compile_error!(env, "law accepts only one of :always, :expects, and :reaches")
+        if Keyword.has_key?(opts, :ensures) or Keyword.has_key?(opts, :reaches) do
+          compile_error!(env, "law accepts only one of :always, :ensures, and :reaches")
         end
 
         {always, opts} = Keyword.pop_first(opts, :always)
@@ -501,7 +504,7 @@ defmodule Lynx.Case do
 
     # Whether a law states a property depends on its bound, which is evaluated
     # in the module body, so the translator checks it.
-    {expects, reaches?, proof} = law_options(env, opts, [:config, :bound, :invariants], false)
+    {expected, reaches?, proof} = law_options(env, opts, [:config, :bound, :invariants], false)
 
     for param <- [:state, :states, :lynx_moves, :lynx_instances], param in params do
       compile_error!(env, "server law arguments cannot be named #{param}")
@@ -529,7 +532,9 @@ defmodule Lynx.Case do
     end
 
     requires_name = :"#{name}:requires"
-    ensures_name = :"#{name}:ensures"
+    # The helper of the property: `name:ensures`, or `name:reaches` for a law
+    # that some run reaches.
+    property_name = if reaches?, do: :"#{name}:reaches", else: :"#{name}:ensures"
     config_name = :"#{name}:config"
 
     executable_message =
@@ -551,15 +556,15 @@ defmodule Lynx.Case do
     law = if always, do: Map.put(law, :always, always_name), else: law
 
     # Servers and clients publish their states only for a property that reads them.
-    property = with {:ok, always} <- always, do: always, else: (_ -> expects)
+    property = with {:ok, always} <- always, do: always, else: (_ -> expected)
     law_publishes? = always != nil or reads_states?(property)
     law = Map.put(law, :publishes, law_publishes?)
 
     law =
       cond do
-        expects == nil -> law
-        reaches? -> Map.put(law, :reaches, ensures_name)
-        true -> Map.put(law, :ensures, ensures_name)
+        expected == nil -> law
+        reaches? -> Map.put(law, :reaches, property_name)
+        true -> Map.put(law, :ensures, property_name)
       end
 
     law =
@@ -613,20 +618,20 @@ defmodule Lynx.Case do
         end
       end
 
-    # An expectation that does not read `states` is given `[]`, so the states
+    # A property that does not read `states` is given `[]`, so the states
     # are bound out of reach, and a macro reading them fails to compile.
     states =
       if law_publishes?,
         do: {:states, [generated: true], nil},
         else: Macro.unique_var(:states, __MODULE__)
 
-    # The expectation of a law that gives `:expects` or `:reaches`.
+    # The property of a law that gives `:ensures` or `:reaches`.
     ensures =
-      if expects != nil do
+      if expected != nil do
         quote generated: true do
           @doc false
-          def unquote(ensures_name)(unquote_splicing(helper_args), unquote(states)),
-            do: unquote(expects)
+          def unquote(property_name)(unquote_splicing(helper_args), unquote(states)),
+            do: unquote(expected)
         end
       end
 
@@ -1033,7 +1038,7 @@ defmodule Lynx.Case do
       laws "checked" do
         law checked(value),
           requires: value,
-          expects: value,
+          ensures: value,
           proof: ~LEAN"exact requires"
       end
 

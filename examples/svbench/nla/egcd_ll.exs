@@ -35,7 +35,7 @@ defmodule SVBench.EgcdLlTest do
 
     law egcd_ll(x, y),
       requires: is_integer(x) and is_integer(y) and x >= 1 and y >= 1,
-      expects: main(x, y),
+      ensures: main(x, y),
       proof: ~LEAN"""
       cases x <;> cases y <;>
         simp [«egcd_ll:requires/2», Erlang.erlang.«is_integer/1»] at requires

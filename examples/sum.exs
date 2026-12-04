@@ -10,14 +10,14 @@ defmodule SumProofsTest do
 
   laws "sum" do
     law sum_empty,
-      expects: sum([]) == 0,
+      ensures: sum([]) == 0,
       proof: ~LEAN"""
       simp [«sum_empty:ensures/0», «sum/1», Erlang.erlang.«==/2»]
       """
 
     law sum_append(l, r),
       requires: is_integer_list(l) and is_integer_list(r),
-      expects: sum(l) + sum(r) == sum(l ++ r),
+      ensures: sum(l) + sum(r) == sum(l ++ r),
       proof: ~LEAN"""
       have sums (input : Lynx.Term)
           (valid : «is_integer_list/1» input = .ok Lynx.Term.true) :

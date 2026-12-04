@@ -75,7 +75,7 @@ defmodule RandProofsTest do
 
     law shuffle_permutes(list, alg, seed, value),
       requires: shuffle_returns(list, alg, seed),
-      expects: shuffle_contract(list, alg, seed, value),
+      ensures: shuffle_contract(list, alg, seed, value),
       proof: ~LEAN"""
       -- The law holds at every depth from the one where its precondition does.
       obtain ⟨bound, requires⟩ := requires
@@ -214,7 +214,7 @@ defmodule RandProofsTest do
 
     law shuffle_short_consumes_nothing(list, alg, seed),
       requires: shuffle_returns(list, alg, seed) and at_most_one(list),
-      expects: shuffle_unchanged(list, alg, seed),
+      ensures: shuffle_unchanged(list, alg, seed),
       proof: ~LEAN"""
       -- The law holds at every depth from the one where its precondition does.
       obtain ⟨bound, requires⟩ := requires

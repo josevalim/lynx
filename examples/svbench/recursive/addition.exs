@@ -25,7 +25,7 @@ defmodule SVBench.AdditionTest do
 
     law addition01_2(m, n),
       requires: is_integer(m) and is_integer(n),
-      expects: addition(m, n) == m + n,
+      ensures: addition(m, n) == m + n,
       proof: ~LEAN"""
       have up (k : Nat) : ∀ m : Int,
           «addition/2» (.integer m) (.integer k) = .ok (.integer (m + k)) := by
@@ -56,7 +56,7 @@ defmodule SVBench.AdditionTest do
 
     law addition03_1(m, n),
       requires: is_integer(m) and is_integer(n),
-      expects: m < 100 or n < 100 or addition(m, n) >= 200,
+      ensures: m < 100 or n < 100 or addition(m, n) >= 200,
       proof: ~LEAN"""
       have up (k : Nat) : ∀ m : Int,
           «addition/2» (.integer m) (.integer k) = .ok (.integer (m + k)) := by

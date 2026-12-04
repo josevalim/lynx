@@ -63,7 +63,7 @@ defmodule FloatProofsTest do
 
     law ratio_exact_reduced_and_total(number),
       requires: is_float(number),
-      expects: ratio_contract(number),
+      ensures: ratio_contract(number),
       proof: ~LEAN"""
       let ratioPair (n : Nat) (e : Int) (negative : Bool) : Lynx.Term :=
         let signed : Int := if negative then -(n : Int) else n
@@ -411,7 +411,7 @@ defmodule FloatProofsTest do
       requires:
         is_float(number) and is_integer(precision) and precision >= 1 and precision <= 15 and
           has_integral_spacing?(number),
-      expects: rounding_preserves_encoding(number, precision),
+      ensures: rounding_preserves_encoding(number, precision),
       proof: ~LEAN"""
       have spacing (value : Lynx.Term.FiniteFloat) :
           «has_integral_spacing?/1» (.float value) = .ok (.atom "true") ↔
@@ -460,7 +460,7 @@ defmodule FloatProofsTest do
   laws "Float finite bounds" do
     law finite_extrema_bound_every_float(number),
       requires: is_float(number),
-      expects: Float.min_finite() <= number and number <= Float.max_finite(),
+      ensures: Float.min_finite() <= number and number <= Float.max_finite(),
       proof: ~LEAN"""
       have two_zpow_mono (a b : Int) (h : a ≤ b) :
           (2 : Rat) ^ a ≤ (2 : Rat) ^ b := by

@@ -84,7 +84,7 @@ defmodule JsonProofsTest do
     # under =:= rather than as the same term.
     law json_roundtrip(data),
       requires: supported?(data),
-      expects: roundtrip(data),
+      ensures: roundtrip(data),
       proof: ~LEAN"""
       open Lynx Lynx.Term.Bitstring Erlang.json JsonProof in
       exact (by

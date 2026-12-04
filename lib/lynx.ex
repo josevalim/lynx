@@ -73,7 +73,7 @@ defmodule Lynx do
 
   Each law becomes a Lean theorem whose parameters are the law's arguments, whose
   hypothesis states that `requires:` returns `true`, and whose goal states that
-  `expects:` returns `true`. Your proof is elaborated against that theorem as is.
+  `ensures:` returns `true`. Your proof is elaborated against that theorem as is.
 
   The Lean source code is present in the "Lean" folder of the Lynx project. Besides
   the basic definition of Erlang terms, it also contains the implementation of Erlang
@@ -156,7 +156,7 @@ defmodule Lynx do
       processes, every point at which its timers fire and its persistent
       term updates become visible, and every time left that canceling a
       timer may report. Runs always end (`Lynx.Concurrent.Config.terminates`).
-      Both the precondition and the expectation must hold in every run:
+      Both the precondition and the postcondition must hold in every run:
 
       ```lean
       (requires : ∃ bound : Nat, ∀ depth : Nat, bound ≤ depth →
@@ -165,7 +165,7 @@ defmodule Lynx do
         Lynx.concurrent (Lynx.apply «law:ensures/1» table depth x) (.ok Lynx.Term.true)
       ```
 
-      The expectation holds at some depth rather than at every depth from a
+      The postcondition holds at some depth rather than at every depth from a
       bound: a run that needs more depth than it has ends with
       `Lynx.Exception.exhausted`, which no handler catches and no law accepts,
       so a depth at which every run succeeds is one where no run ran out. The
@@ -174,9 +174,10 @@ defmodule Lynx do
 
   Both `Lynx.sequential` and `Lynx.concurrent` start from a fresh runtime:
   a single process, with an empty process dictionary, and an empty mailbox.
-  The precondition and the expectation each start from this runtime separately,
-  so nothing stored or sent by one is visible to the other. Laws over sequential
-  and concurrent code therefore describe a freshly started process. For example,
+  The precondition and the `ensures` or `reaches` property each start from this
+  runtime separately, so nothing stored or sent by one is visible to the other.
+  Laws over sequential and concurrent code therefore describe a freshly started
+  process. For example,
   `Process.get(:key) == nil` is provable, even though it does not hold in a
   process that has stored `:key`.
 
@@ -221,7 +222,7 @@ defmodule Lynx do
       timer's message may still be on its way when the timer reports it
       expired, so a receive may expire before it. Canceling a timer reports
       its duration less an unknown elapsed time, and laws cover every elapsed
-      time. This makes `expects:` laws cover more runs than OTP can take,
+      time. This makes `ensures:` laws cover more runs than OTP can take,
       but a run found by `reaches:` may rely on an order of timers OTP would
       not take.
 
@@ -324,7 +325,7 @@ defmodule Lynx do
   A few tools and proof patterns help when working with existing library code:
 
     * State the input domain with `requires:` and the intended general property
-      with `expects:`. Focus on properties ranging over variables instead of
+      with `ensures:`. Focus on properties ranging over variables instead of
       passing specific values whenever possible. A terminating example does
       not establish totality over all inputs.
 
@@ -506,12 +507,12 @@ defmodule Lynx do
 
   Sometimes you want to validate a given outcome in a concurrent program is
   possible within one of its executions. To do so, one may write a law with
-  `reaches:` instead of `expects:`. In such cases, `Lynx.reachable` is used
+  `reaches:` instead of `ensures:`. In such cases, `Lynx.reachable` is used
   instead of `Lynx.concurrent`:
 
   ```lean
   ∃ depth : Nat,
-    Lynx.reachable (Lynx.apply «law:ensures/1» table depth x) (.ok Lynx.Term.true)
+    Lynx.reachable (Lynx.apply «law:reaches/1» table depth x) (.ok Lynx.Term.true)
   ```
 
   `Lynx.reachable_of_schedule` proves it from a schedule of the run. For a law
@@ -521,18 +522,18 @@ defmodule Lynx do
   ```lean
   refine ⟨1, ?_⟩
   exact Lynx.reachable_of_schedule
-    (Lynx.apply «law:ensures/0» Erlang.program.fun_table 1)
+    (Lynx.apply «law:reaches/0» Erlang.program.fun_table 1)
     Lynx.Outcome.isTrue (fun _ _ => 0) (by lynx_witness)
     fun _ => Lynx.Outcome.eq_of_isTrue
   ```
 
-  Generally speaking, prefer `expects:` unless you want to specifically
+  Generally speaking, prefer `ensures:` unless you want to specifically
   validate a particular outcome.
 
   Note the model includes every run Erlang/OTP can take, but it may include
   runs Erlang/OTP cannot take. In particular, timers and receive timeouts do not measure
   wall-clock time, so they may fire in orders elapsed time would rule out (see
-  "Limitations"). This makes `expects:` laws cover every run OTP can take, but
+  "Limitations"). This makes `ensures:` laws cover every run OTP can take, but
   `reaches:` shows an outcome is possible in the model, not necessarily in OTP.
   See `examples/concurrency/self_kill.exs`.
 

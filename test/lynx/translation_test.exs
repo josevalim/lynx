@@ -515,7 +515,7 @@ defmodule Lynx.TranslationTest do
                for(%{"module" => "Erlang.laws._laws"} = file <- files, do: file)
     end
 
-    test "reject expectations that are concurrent", %{law: law} do
+    test "reject ensures and reaches properties that are concurrent", %{law: law} do
       server =
         cerl("""
         -module(server).
@@ -538,19 +538,23 @@ defmodule Lynx.TranslationTest do
         |> Translation.add({"laws.erl", laws})
         |> Translation.verify(:laws, [law])
 
-      assert_raise CompileError, ~r/runs servers, so its expectation may only depend on/, fn ->
-        Translation.assemble(translation)
-      end
+      assert_raise CompileError,
+                   ~r/runs servers, so its ensures or reaches property may only depend on/,
+                   fn ->
+                     Translation.assemble(translation)
+                   end
 
       reaches = law |> Map.delete(:ensures) |> Map.put(:reaches, :ensures)
 
-      assert_raise CompileError, ~r/runs servers, so its expectation may only depend on/, fn ->
-        Translation.new()
-        |> Translation.add({"server.erl", server})
-        |> Translation.add({"laws.erl", laws})
-        |> Translation.verify(:laws, [reaches])
-        |> Translation.assemble()
-      end
+      assert_raise CompileError,
+                   ~r/runs servers, so its ensures or reaches property may only depend on/,
+                   fn ->
+                     Translation.new()
+                     |> Translation.add({"server.erl", server})
+                     |> Translation.add({"laws.erl", laws})
+                     |> Translation.verify(:laws, [reaches])
+                     |> Translation.assemble()
+                   end
     end
 
     test "check invariants of servers' states", %{law: law} do
@@ -671,7 +675,7 @@ defmodule Lynx.TranslationTest do
                  do: law
                )
 
-      # An always law has no expectation.
+      # An always law has no postcondition.
       refute Map.has_key?(theorem, "ensures")
 
       sequential =

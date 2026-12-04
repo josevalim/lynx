@@ -31,7 +31,7 @@ defmodule SVBench.Geo2LLTest do
 
     law geo2_ll(z, k),
       requires: is_integer(z) and is_integer(k),
-      expects: main(z, k),
+      ensures: main(z, k),
       proof: ~LEAN"""
       have step (z k x y c : Int) (invariant : 1 + x * z - x - z * y = 0) :
           «loop/5» (.integer z) (.integer k) (.integer x) (.integer y) (.integer c) =

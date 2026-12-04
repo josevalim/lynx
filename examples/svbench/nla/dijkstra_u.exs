@@ -62,7 +62,7 @@ defmodule SVBench.DijkstraUTest do
 
     law dijkstra_u(n),
       requires: is_integer(n),
-      expects: main(n),
+      ensures: main(n),
       proof: ~LEAN"""
       cases n <;> simp [«dijkstra_u:requires/1», Erlang.erlang.«is_integer/1»] at requires
       rename_i n

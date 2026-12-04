@@ -38,7 +38,7 @@ defmodule SVBench.MannadivTest do
 
     law mannadiv(x1, x2),
       requires: is_integer(x1) and is_integer(x2) and x1 >= 0,
-      expects: main(x1, x2),
+      ensures: main(x1, x2),
       proof: ~LEAN"""
       have loop (x1 x2 : Int) (k : Nat) : ∀ y1 y2 y3 : Int, y3.toNat ≤ k → 0 ≤ y3 →
           y1 * x2 + y2 + y3 = x1 → ∃ y1' y2', «loop/5» (.integer x1) (.integer x2) (.integer y1)

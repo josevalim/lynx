@@ -61,7 +61,7 @@ defmodule SVBench.KnuthTest do
 
     law knuth(n, a),
       requires: is_integer(n) and is_integer(a) and a != 0 and a != 2,
-      expects: main(n, a) == :ok,
+      ensures: main(n, a) == :ok,
       proof: ~LEAN"""
       cases n <;> cases a <;>
         simp [«knuth:requires/2», Erlang.erlang.«is_integer/1»] at requires

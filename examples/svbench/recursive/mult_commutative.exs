@@ -21,7 +21,7 @@ defmodule SVBench.MultCommutativeTest do
 
     law mult_commutative_2(m, n),
       requires: is_integer(m) and is_integer(n),
-      expects: not (mult(m, n) != mult(n, m) and m > 0 and n > 0),
+      ensures: not (mult(m, n) != mult(n, m) and m > 0 and n > 0),
       proof: ~LEAN"""
       have mult (a : Int) (k : Nat) :
           «mult/2» (.integer a) (.integer k) = .ok (.integer (a * k)) := by

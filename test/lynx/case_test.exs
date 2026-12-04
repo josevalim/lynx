@@ -33,7 +33,7 @@ defmodule Lynx.CaseTest do
 
         law returns(value),
           requires: value,
-          expects: choose(value),
+          ensures: choose(value),
           proof: ~LEAN"""
           have actual : value = .atom "true" := by simpa [«returns:requires/1»] using requires
           subst value
@@ -45,7 +45,7 @@ defmodule Lynx.CaseTest do
         cutoff &__MODULE__.unavailable/1
 
         law cannot_claim_return,
-          expects: choose(false),
+          ensures: choose(false),
           proof: ~LEAN"""
           simp [«cannot_claim_return:ensures/0», «choose/1», «unavailable/1»]
           """
@@ -72,7 +72,7 @@ defmodule Lynx.CaseTest do
       def unique(list) when is_list(list), do: Enum.uniq(list)
 
       laws "uncut" do
-        law uncut, expects: unique([]) == []
+        law uncut, ensures: unique([]) == []
       end
 
       laws "cut" do
@@ -81,7 +81,7 @@ defmodule Lynx.CaseTest do
 
         law unique_lists(value),
           requires: value == [],
-          expects: unique(value) == [],
+          ensures: unique(value) == [],
           proof: ~LEAN"""
           have actual : value = .nil := by
             simpa [«unique_lists:requires/1», Erlang.erlang.«==/2»] using requires
@@ -113,11 +113,11 @@ defmodule Lynx.CaseTest do
       use Lynx.Case
 
       laws "valid" do
-        law valid, expects: true
+        law valid, ensures: true
       end
 
       laws "unsupported" do
-        law unsupported, expects: :erlang.nif_error(:unsupported)
+        law unsupported, ensures: :erlang.nif_error(:unsupported)
       end
     end
 
@@ -139,7 +139,7 @@ defmodule Lynx.CaseTest do
 
       laws "unused simp argument" do
         law valid,
-          expects: true,
+          ensures: true,
           proof: ~LEAN"""
           simp [«valid:ensures/0», Nat.add_zero]
           """
@@ -172,7 +172,7 @@ defmodule Lynx.CaseTest do
 
         law stops(value),
           requires: is_atom(value),
-          expects: increment(value),
+          ensures: increment(value),
           proof: ~LEAN"""
           cases value <;> simp [«stops:requires/1», Erlang.erlang.«is_atom/1»] at requires
           simp [«stops:ensures/1», «increment/1».eq_def]
@@ -180,7 +180,7 @@ defmodule Lynx.CaseTest do
       end
 
       laws "without annotation" do
-        law valid, expects: true
+        law valid, ensures: true
       end
     end
 
@@ -230,7 +230,7 @@ defmodule Lynx.CaseTest do
 
       laws "depth" do
         law sends_in_order,
-          expects: sent(2) == [2, 1],
+          ensures: sent(2) == [2, 1],
           proof: ~LEAN"""
           -- The three nested calls to countdown/1 take one level each, and the
           -- two nested receives after them take two.
@@ -243,7 +243,7 @@ defmodule Lynx.CaseTest do
           """
 
         law pings,
-          expects: ping(1) == :ok,
+          ensures: ping(1) == :ok,
           proof: ~LEAN"""
           -- ping/1, pong/1, and ping/1 again, one level each.
           refine ⟨3, ?_⟩
@@ -282,7 +282,7 @@ defmodule Lynx.CaseTest do
 
         law stops(value),
           requires: is_atom(value),
-          expects: pong(value),
+          ensures: pong(value),
           proof: ~LEAN"""
           cases value <;> simp [«stops:requires/1», Erlang.erlang.«is_atom/1»] at requires
           simp [«stops:ensures/1», «pong/1».eq_def, «ping/1».eq_def]
@@ -313,7 +313,7 @@ defmodule Lynx.CaseTest do
         termination_suffix &__MODULE__.skip/1, ~LEAN"partial_fixpoint"
 
         law empty,
-          expects: skip([]) == nil,
+          ensures: skip([]) == nil,
           proof: ~LEAN"simp [«empty:ensures/0», «skip/1».eq_def, Erlang.erlang.«==/2»]"
       end
     end
@@ -341,20 +341,20 @@ defmodule Lynx.CaseTest do
 
         law stops(value),
           requires: is_atom(value),
-          expects: increment(value),
+          ensures: increment(value),
           proof: ~LEAN"""
           cases value <;> simp [«stops:requires/1», Erlang.erlang.«is_atom/1»] at requires
           simp [«stops:ensures/1», «increment/1».eq_def]
           """
 
-        law finished, expects: true, proof: ~LEAN"have := PreludeTest.truth; test_finish"
+        law finished, ensures: true, proof: ~LEAN"have := PreludeTest.truth; test_finish"
       end
 
       laws "independent registration" do
         prelude "case_test/independent"
 
         law independent,
-          expects: true,
+          ensures: true,
           proof: ~LEAN"""
           fail_if_success test_finish
           rfl
@@ -362,7 +362,7 @@ defmodule Lynx.CaseTest do
       end
 
       laws "without registration" do
-        law unavailable, expects: true, proof: ~LEAN"test_finish"
+        law unavailable, ensures: true, proof: ~LEAN"test_finish"
       end
     end
 
@@ -388,17 +388,17 @@ defmodule Lynx.CaseTest do
         postlude "case_test/postlude"
 
         law doubles_zero,
-          expects: double(0) == 0,
+          ensures: double(0) == 0,
           proof: ~LEAN"simp [«doubles_zero:ensures/0», double_zero, Erlang.erlang.«==/2»]"
 
         law doubles_one,
-          expects: double(1) == 2,
+          ensures: double(1) == 2,
           proof: ~LEAN"simp [«doubles_one:ensures/0», double_integer, Erlang.erlang.«==/2»]"
       end
 
       laws "without postlude" do
         law unavailable,
-          expects: double(0) == 0,
+          ensures: double(0) == 0,
           proof: ~LEAN"simp [«unavailable:ensures/0», double_zero, Erlang.erlang.«==/2»]"
       end
     end
@@ -419,17 +419,17 @@ defmodule Lynx.CaseTest do
       use Lynx.Case
 
       laws "valid" do
-        law valid, expects: true
+        law valid, ensures: true
       end
 
       laws "invalid / proof: [errors]" do
-        law passing, expects: Function.identity(true)
-        law invalid, expects: false
-        law sum_bar(a, b), requires: a and b, expects: false
+        law passing, ensures: Function.identity(true)
+        law invalid, ensures: false
+        law sum_bar(a, b), requires: a and b, ensures: false
       end
 
       laws "syntax" do
-        law invalid_syntax, expects: true, proof: ~LEAN"exact ("
+        law invalid_syntax, ensures: true, proof: ~LEAN"exact ("
       end
     end
 
@@ -490,9 +490,9 @@ defmodule Lynx.CaseTest do
         use Lynx.Case
 
         laws "callable" do
-          law checked(x), requires: x, expects: true
-          law expected(x), expects: x
-          law pair(a, b), requires: a, expects: b
+          law checked(x), requires: x, ensures: true
+          law expected(x), ensures: x
+          law pair(a, b), requires: a, ensures: b
           law reached(x), reaches: x
         end
       end
@@ -504,11 +504,11 @@ defmodule Lynx.CaseTest do
 
       for {function, args, exception, message} <- [
             {:pair, [false, true], ArgumentError, "law pair/2 requires returned false"},
-            {:pair, [true, false], RuntimeError, "law pair/2 expects returned false"},
+            {:pair, [true, false], RuntimeError, "law pair/2 ensures returned false"},
             {:checked, [false], ArgumentError, "law checked/1 requires returned false"},
             {:checked, [:invalid], ArgumentError, "law checked/1 requires returned :invalid"},
-            {:expected, [false], RuntimeError, "law expected/1 expects returned false"},
-            {:expected, [42], RuntimeError, "law expected/1 expects returned 42"},
+            {:expected, [false], RuntimeError, "law expected/1 ensures returned false"},
+            {:expected, [42], RuntimeError, "law expected/1 ensures returned 42"},
             {:reached, [false], RuntimeError, "law reached/1 reaches returned false"}
           ] do
         assert_raise exception, message, fn -> apply(Callable, function, args) end
@@ -521,7 +521,7 @@ defmodule Lynx.CaseTest do
         use Lynx.Case
 
         laws "precondition" do
-          law checked, requires: false, expects: send(self(), :evaluated)
+          law checked, requires: false, ensures: send(self(), :evaluated)
         end
       end
 
@@ -535,8 +535,8 @@ defmodule Lynx.CaseTest do
         use Lynx.Case
 
         laws "reflection" do
-          law checked(x), requires: x, expects: true
-          law pair(a, b), requires: a, expects: b
+          law checked(x), requires: x, ensures: true
+          law pair(a, b), requires: a, ensures: b
         end
       end
 
@@ -566,7 +566,7 @@ defmodule Lynx.CaseTest do
                   use Lynx.Case
 
                   laws "invalid" do
-                    law unquote(call), expects: true
+                    law unquote(call), ensures: true
                   end
                 end
               end
@@ -577,12 +577,12 @@ defmodule Lynx.CaseTest do
       end
     end
 
-    test "requires an expectation and a Lean proof value" do
+    test "requires an ensures or reaches property and a Lean proof value" do
       for {options, reason} <- [
             {:invalid, "law options must be a keyword list"},
-            {[requires: true], "law requires the :expects or :reaches option to be given"},
-            {[expects: true, reaches: true], "law accepts only one of :expects and :reaches"},
-            {quote(do: [expects: true, proof: ~LEAN"rfl"x]),
+            {[requires: true], "law requires the :ensures or :reaches option to be given"},
+            {[ensures: true, reaches: true], "law accepts only one of :ensures and :reaches"},
+            {quote(do: [ensures: true, proof: ~LEAN"rfl"x]),
              "~LEAN requires a literal string without modifiers"}
           ] do
         error =
@@ -610,7 +610,7 @@ defmodule Lynx.CaseTest do
           use Lynx.Case
 
           laws "invalid" do
-            law checked, expects: true, proof: "rfl"
+            law checked, ensures: true, proof: "rfl"
           end
         end
       end
@@ -622,10 +622,10 @@ defmodule Lynx.CaseTest do
              "server law :invariants must be a keyword list from server names to properties"},
             {quote(do: [invariants: [lock: true, lock: false]]),
              "server law :invariants must be a keyword list from server names to properties"},
-            {quote(do: [always: true]), "law accepts only one of :always, :expects, and :reaches"}
+            {quote(do: [always: true]), "law accepts only one of :always, :ensures, and :reaches"}
           ] do
         options =
-          quote(do: [config: %{}, bound: [moves: 1, instances: 1], expects: true]) ++ options
+          quote(do: [config: %{}, bound: [moves: 1, instances: 1], ensures: true]) ++ options
 
         error =
           assert_raise CompileError, fn ->
@@ -658,7 +658,7 @@ defmodule Lynx.CaseTest do
                   server_law checked(state),
                     config: %{},
                     bound: [moves: 1, instances: 1],
-                    expects: true
+                    ensures: true
                 end
               end
             end
@@ -677,14 +677,14 @@ defmodule Lynx.CaseTest do
         @bound :infinity
 
         laws "trust" do
-          law checked, expects: true, trust: @trust
+          law checked, ensures: true, trust: @trust
         end
 
         laws "bound" do
           server_law unbounded,
             config: %{servers: %{}, clients: %{}},
             bound: @bound,
-            expects: true
+            ensures: true
         end
       end
 
@@ -705,7 +705,7 @@ defmodule Lynx.CaseTest do
         defmacro states, do: quote(do: var!(states))
       end
 
-      # The expectation does not mention `states`, so nothing publishes and a
+      # The postcondition does not mention `states`, so nothing publishes and a
       # macro reading them cannot see them.
       diagnostics =
         ExUnit.CaptureIO.capture_io(:stderr, fn ->
@@ -721,7 +721,7 @@ defmodule Lynx.CaseTest do
                     server_law checked,
                       config: %{},
                       bound: [moves: 1, instances: 1],
-                      expects: HiddenStates.states() == []
+                      ensures: HiddenStates.states() == []
                   end
                 end
               end
@@ -738,7 +738,7 @@ defmodule Lynx.CaseTest do
           use ExUnit.Case, register: false
           use Lynx.Case
 
-          law ungrouped, expects: true
+          law ungrouped, ensures: true
         end
       end
 
@@ -748,10 +748,10 @@ defmodule Lynx.CaseTest do
           use Lynx.Case
 
           laws "grouped" do
-            law grouped, expects: true
+            law grouped, ensures: true
           end
 
-          law ungrouped, expects: true
+          law ungrouped, ensures: true
         end
       end
     end
@@ -764,7 +764,7 @@ defmodule Lynx.CaseTest do
 
           laws "group" do
             cutoff Missing.Module
-            law grouped, expects: true
+            law grouped, ensures: true
           end
         end
       end
@@ -778,7 +778,7 @@ defmodule Lynx.CaseTest do
 
           laws "group" do
             cutoff_impls Enum
-            law grouped, expects: true
+            law grouped, ensures: true
           end
         end
       end
@@ -799,7 +799,7 @@ defmodule Lynx.CaseTest do
 
           laws "group" do
             cutoff_impls Enumerable, except: [List, Integer]
-            law grouped, expects: true
+            law grouped, ensures: true
           end
         end
       end
@@ -824,7 +824,7 @@ defmodule Lynx.CaseTest do
           use Lynx.Case
 
           laws "unknown", timeout: 1 do
-            law unknown_option, expects: true
+            law unknown_option, ensures: true
           end
         end
       end
@@ -835,7 +835,7 @@ defmodule Lynx.CaseTest do
           use Lynx.Case
 
           laws "invalid", options: [maxRecDepth: 1.5] do
-            law invalid_option, expects: true
+            law invalid_option, ensures: true
           end
         end
       end
@@ -849,7 +849,7 @@ defmodule Lynx.CaseTest do
 
           laws "missing" do
             prelude "case_test/missing"
-            law missing, expects: true
+            law missing, ensures: true
           end
         end
       end
@@ -862,7 +862,7 @@ defmodule Lynx.CaseTest do
           laws "two" do
             postlude "case_test/postlude"
             postlude "case_test/postlude"
-            law two, expects: true
+            law two, ensures: true
           end
         end
       end
@@ -885,7 +885,7 @@ defmodule Lynx.CaseTest do
 
           laws "outer" do
             laws "inner" do
-              law nested, expects: true
+              law nested, ensures: true
             end
           end
         end

@@ -32,7 +32,7 @@ defmodule SVBench.Ps2LLTest do
 
     law ps2_ll(k),
       requires: is_integer(k),
-      expects: main(k),
+      ensures: main(k),
       proof: ~LEAN"""
       have step (k y x : Int) (invariant : 2 * x = y * y + y) :
           «loop/4» (.integer k) (.integer y) (.integer y) (.integer x) =

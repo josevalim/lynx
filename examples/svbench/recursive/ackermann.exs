@@ -28,7 +28,7 @@ defmodule SVBench.AckermannTest do
 
     law ackermann01_2(m, n),
       requires: is_integer(m) and m >= 0 and is_integer(n) and n >= 0,
-      expects: ackermann(m, n) >= 0,
+      ensures: ackermann(m, n) >= 0,
       proof: ~LEAN"""
       open SVBench.Ackermann in
       have bridge (m : Nat) : ∀ n : Nat,
@@ -56,7 +56,7 @@ defmodule SVBench.AckermannTest do
 
     law ackermann03(n),
       requires: is_integer(n) and n >= 0,
-      expects: ackermann(2, n) == 2 * n + 3,
+      ensures: ackermann(2, n) == 2 * n + 3,
       proof: ~LEAN"""
       open SVBench.Ackermann in
       have bridge (m : Nat) : ∀ n : Nat,
@@ -85,7 +85,7 @@ defmodule SVBench.AckermannTest do
 
     law ackermann04(m, n),
       requires: is_integer(m) and m >= 0 and is_integer(n) and n >= 0,
-      expects: m < 2 or ackermann(m, n) >= 2 * n + 3,
+      ensures: m < 2 or ackermann(m, n) >= 2 * n + 3,
       proof: ~LEAN"""
       open SVBench.Ackermann in
       have bridge (m : Nat) : ∀ n : Nat,

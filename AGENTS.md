@@ -155,7 +155,7 @@ run as regression checks.
 
 Integration examples go in `examples/` and use `Lynx.Case` to verify laws.
 Keep the implementation separate from its properties. Use `requires:` for input
-assumptions and `expects:` for the expression to prove, with a `~LEAN` proof.
+assumptions and `ensures:` for the expression to prove, with a `~LEAN` proof.
 
 When investigating a bug, state the intended general property and let verification
 fail on the buggy implementation. Do not replace it with a passing law asserting

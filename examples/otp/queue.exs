@@ -26,7 +26,7 @@ defmodule QueueProofsTest do
     law split_preserves_ordered_partition(index, queue),
       requires:
         is_integer(index) and index >= 0 and valid_queue(queue) and index <= :queue.len(queue),
-      expects: split_contract(index, queue),
+      ensures: split_contract(index, queue),
       proof: ~LEAN"""
       let encode (xs : List Lynx.Term) : Lynx.Term := xs.foldr Lynx.Term.cons .nil
       let pack (r f : List Lynx.Term) : Lynx.Term := .tuple ⟨[encode r, encode f]⟩
@@ -388,7 +388,7 @@ defmodule QueueProofsTest do
   laws "queue" do
     law reverse_involution(queue),
       requires: :queue.is_queue(queue),
-      expects: :queue.reverse(:queue.reverse(queue)) === queue,
+      ensures: :queue.reverse(:queue.reverse(queue)) === queue,
       proof: ~LEAN"""
       cases queue <;> simp [«reverse_involution:requires/1», Erlang.queue.«is_queue/1»] at requires
       rename_i fields
@@ -405,7 +405,7 @@ defmodule QueueProofsTest do
 
     law reverse_exchanges_ends(value, queue),
       requires: :queue.is_queue(queue),
-      expects:
+      ensures:
         :queue.reverse(:queue.in(value, queue)) === :queue.in_r(value, :queue.reverse(queue)),
       proof: ~LEAN"""
       cases queue <;> simp [«reverse_exchanges_ends:requires/2», Erlang.queue.«is_queue/1»] at requires
@@ -425,7 +425,7 @@ defmodule QueueProofsTest do
 
     law front_insert_peek(value, queue),
       requires: :queue.is_queue(queue),
-      expects: :queue.peek(:queue.in_r(value, queue)) === {:value, value},
+      ensures: :queue.peek(:queue.in_r(value, queue)) === {:value, value},
       proof: ~LEAN"""
       cases queue <;> simp [«front_insert_peek:requires/2», Erlang.queue.«is_queue/1»] at requires
       rename_i fields

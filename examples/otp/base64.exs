@@ -18,7 +18,7 @@ defmodule Base64ProofsTest do
 
     law encoding_roundtrip(bytes),
       requires: is_binary(bytes),
-      expects: encoding_contract(bytes),
+      ensures: encoding_contract(bytes),
       proof: ~LEAN"""
       open Lynx.Term.Bitstring in
         set_option maxRecDepth 8192 in

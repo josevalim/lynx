@@ -34,7 +34,7 @@ defmodule SVBench.Fermat2LlTest do
 
     law fermat2_ll(a, r),
       requires: is_integer(a) and is_integer(r) and (r - 1) * (r - 1) < a and rem(a, 2) == 1,
-      expects: main(a, r),
+      ensures: main(a, r),
       proof: ~LEAN"""
       cases a <;> cases r <;> simp [«fermat2_ll:requires/2», Erlang.erlang.«is_integer/1»] at requires
       rename_i a r

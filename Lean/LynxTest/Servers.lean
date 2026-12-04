@@ -68,7 +68,7 @@ private def anything : Concurrent.State → Bool := fun _ => true
 
 /-- Accept the states of a counter and its callers when `check` holds of them. -/
 private def counterStates (instances : Nat) (check : Term → Bool) : Concurrent.State → Bool :=
-  expected [.atom "counter"] [.atom "callers"] instances true
+  meets [.atom "counter"] [.atom "callers"] instances true
     [fun states => .ok (.atom (if check states then "true" else "false"))]
 
 private def same (expected actual : Term) : Bool :=
@@ -152,7 +152,7 @@ theorem ignored_server_fails :
 /-- Servers start in order and roles are spawned in order, so pids follow the
 configuration. -/
 theorem roots_start_in_order :
-    Concurrent.check (settled 2 2 (expected [.atom "first", .atom "second"] [.atom "a", .atom "b"] 1 true
+    Concurrent.check (settled 2 2 (meets [.atom "first", .atom "second"] [.atom "a", .atom "b"] 1 true
         [fun states => .ok (.atom (if same states (.map [
           (.atom "servers", .map [(.atom "first", pairs [([1], .integer 0)]),
             (.atom "second", pairs [([2], .integer 0)])]),

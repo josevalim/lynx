@@ -128,7 +128,7 @@ defmodule TaskProofsTest do
 
     law double_in_task_doubles(x),
       requires: is_integer(x),
-      expects: double_in_task(x) == x * 2,
+      ensures: double_in_task(x) == x * 2,
       proof: ~LEAN"""
       obtain ⟨n, rfl⟩ : ∃ n, x = .integer n := by
         cases x <;> simp [«double_in_task_doubles:requires/1», Erlang.erlang.«is_integer/1»] at requires ⊢
@@ -145,7 +145,7 @@ defmodule TaskProofsTest do
 
     law double_or_timeout_doubles(x),
       requires: is_integer(x),
-      expects: double_or_timeout(x) in [x * 2, :timeout],
+      ensures: double_or_timeout(x) in [x * 2, :timeout],
       proof: ~LEAN"""
       obtain ⟨n, rfl⟩ : ∃ n, x = .integer n := by
         cases x <;> simp [«double_or_timeout_doubles:requires/1», Erlang.erlang.«is_integer/1»] at requires ⊢
@@ -168,7 +168,7 @@ defmodule TaskProofsTest do
     # alias, and demonitor/2 only flushes DOWN-shaped messages. It holds once
     # Task.ignore/1 flushes the reply after demonitor/2.
     law ignore_drains_reply,
-      expects: ignore_leaves_no_reply(),
+      ensures: ignore_leaves_no_reply(),
       proof: ~LEAN"""
       -- The task is spawned, receives its work, and applies its function
       -- through :erlang.apply/2, each one level down.
@@ -202,7 +202,7 @@ defmodule TaskProofsTest do
     # and demonitor/2 only flushes DOWN-shaped messages. It holds once
     # Task.await/2 flushes the reply after demonitor/2.
     law await_drains_reply,
-      expects: await_leaves_no_reply(),
+      ensures: await_leaves_no_reply(),
       proof: ~LEAN"""
       -- The task is spawned, receives its work, and applies its function
       -- through :erlang.apply/2, each one level down.
@@ -255,7 +255,7 @@ defmodule TaskProofsTest do
     # main (d392fe2) with OTP 29.1.2, where it demonitors pending tasks in the
     # order of the list rather than of a map, which the proof cannot evaluate.
     law await_many_drains_replies,
-      expects: await_many_leaves_no_reply(),
+      ensures: await_many_leaves_no_reply(),
       proof: ~LEAN"""
       -- Each task is spawned, receives its work, and applies its function
       -- through :erlang.apply/2, each one level down.

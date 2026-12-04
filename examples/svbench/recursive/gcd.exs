@@ -36,7 +36,7 @@ defmodule SVBench.GcdTest do
 
     law gcd01_1(m, n),
       requires: is_integer(m) and is_integer(n),
-      expects: gcd(m, n) >= 1 or m <= 0 or n <= 0,
+      ensures: gcd(m, n) >= 1 or m <= 0 or n <= 0,
       proof: ~LEAN"""
       have positive (k : Nat) : ∀ a b : Int, 0 < a → 0 < b → a + b ≤ k →
           ∃ r : Int, «gcd/2» (.integer a) (.integer b) = .ok (.integer r) ∧ 1 ≤ r := by
@@ -71,7 +71,7 @@ defmodule SVBench.GcdTest do
 
     law gcd02(m, n),
       requires: is_integer(m) and is_integer(n) and m > 0 and n > 0,
-      expects: divides(checked_gcd(m, n), m),
+      ensures: divides(checked_gcd(m, n), m),
       proof: ~LEAN"""
       have gcd (k : Nat) : ∀ a b : Int, 0 < a → 0 < b → a + b ≤ k →
           ∃ r : Int, «checked_gcd/2» (.integer a) (.integer b) = .ok (.integer r) ∧

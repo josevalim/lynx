@@ -99,7 +99,7 @@ defmodule BloomFilterProofsTest do
 
     law no_false_negatives(filter, x),
       requires: valid?(filter),
-      expects: member?(insert(filter, x), x),
+      ensures: member?(insert(filter, x), x),
       proof: ~LEAN"""
       obtain ⟨m, k, bits, rfl, positive, bounded⟩ := valid_filter requires
       obtain ⟨ps, hashed⟩ := positions_returns x m positive bounded k
@@ -110,7 +110,7 @@ defmodule BloomFilterProofsTest do
 
     law insert_keeps_members(filter, x, y),
       requires: valid?(filter) and member?(filter, y),
-      expects: member?(insert(filter, x), y),
+      ensures: member?(insert(filter, x), y),
       proof: ~LEAN"""
       obtain ⟨valid, member⟩ := (Lynx.Except.andAlso_eq_true _ _ _).mp requires
       obtain ⟨m, k, bits, rfl, positive, bounded⟩ := valid_filter valid
@@ -125,7 +125,7 @@ defmodule BloomFilterProofsTest do
 
     law union_from_lists(m, k, xs, ys),
       requires: valid?(new(m, k)) and proper_list?(xs) and proper_list?(ys),
-      expects: union(from_list(m, k, xs), from_list(m, k, ys)) === from_list(m, k, xs ++ ys),
+      ensures: union(from_list(m, k, xs), from_list(m, k, ys)) === from_list(m, k, xs ++ ys),
       proof: ~LEAN"""
       simp only [«union_from_lists:requires/4», «new/2»] at requires
       obtain ⟨front, ysProper⟩ := (Lynx.Except.andAlso_eq_true _ _ _).mp requires
@@ -147,7 +147,7 @@ defmodule BloomFilterProofsTest do
 
     law accepted_queries(filter),
       requires: valid?(filter),
-      expects: accepted(filter) === power(set_bits(filter), elem(filter, 1)),
+      ensures: accepted(filter) === power(set_bits(filter), elem(filter, 1)),
       proof: ~LEAN"""
       obtain ⟨m, k, bits, rfl, -, -⟩ := valid_filter requires
       have accepted := accepted_returns bits m k []

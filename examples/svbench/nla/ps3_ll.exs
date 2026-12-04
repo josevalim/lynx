@@ -32,7 +32,7 @@ defmodule SVBench.Ps3LLTest do
 
     law ps3_ll(k),
       requires: is_integer(k),
-      expects: main(k),
+      ensures: main(k),
       proof: ~LEAN"""
       have step (k y x : Int) (invariant : 6 * x = 2 * y * y * y + 3 * y * y + y) :
           «loop/4» (.integer k) (.integer y) (.integer y) (.integer x) =

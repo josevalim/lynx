@@ -29,7 +29,7 @@ file's header lists the tasks it covers, with their original input domains.
     termination on its domain, which `unreach-call` does not require.
 
   * Loops become tail-recursive functions. Assertions inside loops raise
-    `:reach_error` when they fail, and final assertions are the law's `expects:`.
+    `:reach_error` when they fail, and final assertions are the law's `ensures:`.
 
   * Global state, such as a move counter, is returned instead of stored.
 

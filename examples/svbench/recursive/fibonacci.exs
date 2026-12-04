@@ -27,7 +27,7 @@ defmodule SVBench.FibonacciTest do
 
     law fibonacci01_1(x),
       requires: is_integer(x),
-      expects: fibonacci(x) >= x - 1,
+      ensures: fibonacci(x) >= x - 1,
       proof: ~LEAN"""
       have below (n : Int) (low : n < 1) :
           «fibonacci/1» (.integer n) = .ok (.integer 0) := by
@@ -58,7 +58,7 @@ defmodule SVBench.FibonacciTest do
       """
 
     law fibonacci02,
-      expects: fibonacci(9) == 34,
+      ensures: fibonacci(9) == 34,
       proof: ~LEAN"""
       have below (n : Int) (low : n < 1) :
           «fibonacci/1» (.integer n) = .ok (.integer 0) := by
@@ -83,7 +83,7 @@ defmodule SVBench.FibonacciTest do
 
     law fibonacci03(x),
       requires: is_integer(x),
-      expects: x < 9 or fibonacci(x) >= 34,
+      ensures: x < 9 or fibonacci(x) >= 34,
       proof: ~LEAN"""
       have below (n : Int) (low : n < 1) :
           «fibonacci/1» (.integer n) = .ok (.integer 0) := by

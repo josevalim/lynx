@@ -62,7 +62,7 @@ defmodule ListsProofsTest do
 
     law sort_contract_holds(list, value),
       requires: proper_list(list),
-      expects: sort_contract(list, value) and enum_sort_contract(list, value),
+      ensures: sort_contract(list, value) and enum_sort_contract(list, value),
       proof: ~LEAN"""
       let encode (xs : List Lynx.Term) : Lynx.Term := xs.foldr Lynx.Term.cons .nil
       -- Reverse merging prefers the right run on ties. Sortedness uses a
@@ -1135,7 +1135,7 @@ defmodule ListsProofsTest do
           is_integer(index) and index >= 0 and
           ((step > 0 and first - step <= last) or
              (step < 0 and first - step >= last) or (step == 0 and first == last)),
-      expects: sequence_contract(first, last, step, index),
+      ensures: sequence_contract(first, last, step, index),
       proof: ~LEAN"""
       let encode (xs : List Int) : Lynx.Term :=
         xs.foldr (fun x tail => .cons (.integer x) tail) .nil
@@ -1328,7 +1328,7 @@ defmodule ListsProofsTest do
     # Only lists of equal length zip; unzip accumulates in reverse and reverses at the end.
     law unzip_zip(xs, ys),
       requires: proper_list(xs) and proper_list(ys) and length(xs) === length(ys),
-      expects: :lists.unzip(:lists.zip(xs, ys)) === {xs, ys},
+      ensures: :lists.unzip(:lists.zip(xs, ys)) === {xs, ys},
       proof: ~LEAN"""
       let pair (p : Lynx.Term × Lynx.Term) : Lynx.Term := .tuple #[p.1, p.2]
       have reverse2 (l tail : List Lynx.Term) :
@@ -1401,7 +1401,7 @@ defmodule ListsProofsTest do
 
     law zip_unzip(pairs),
       requires: pair_list(pairs),
-      expects: zip_unzip_contract(pairs),
+      ensures: zip_unzip_contract(pairs),
       proof: ~LEAN"""
       let pair (p : Lynx.Term × Lynx.Term) : Lynx.Term := .tuple #[p.1, p.2]
       have reverse2 (l tail : List Lynx.Term) :

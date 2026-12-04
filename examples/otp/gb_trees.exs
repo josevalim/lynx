@@ -66,7 +66,7 @@ defmodule GbTreesProofsTest do
 
     law balance_preserves_observations(tree, key),
       requires: valid_tree(tree),
-      expects: balance_contract(tree, key),
+      ensures: balance_contract(tree, key),
       proof: ~LEAN"""
       let pair (entry : Lynx.Term × Lynx.Term) : Lynx.Term := .tuple ⟨[entry.1, entry.2]⟩
       let encode (xs : List (Lynx.Term × Lynx.Term)) (tail : Lynx.Term := .nil) : Lynx.Term :=

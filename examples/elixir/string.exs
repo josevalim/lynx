@@ -18,7 +18,7 @@ defmodule StringProofsTest do
   laws "String codepoint construction and matching" do
     law next_codepoint_recovers_prefix(codepoint, tail),
       requires: scalar?(codepoint) and is_binary(tail),
-      expects: String.next_codepoint(prepend(codepoint, tail)) === {<<codepoint::utf8>>, tail},
+      ensures: String.next_codepoint(prepend(codepoint, tail)) === {<<codepoint::utf8>>, tail},
       proof: ~LEAN"""
       set_option maxRecDepth 4096 in
       cases codepoint <;> simp [«next_codepoint_recovers_prefix:requires/2», «scalar?/1»,

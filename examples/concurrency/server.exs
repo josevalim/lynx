@@ -52,7 +52,7 @@ defmodule ServerProofsTest do
 
     law double_all_doubles(xs),
       requires: is_integer_list(xs),
-      expects: double_all(xs) == double(xs),
+      ensures: double_all(xs) == double(xs),
       proof: ~LEAN"""
       -- The root receives once per element, and so does the server it spawns
       -- one level down.
