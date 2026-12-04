@@ -78,11 +78,13 @@ end
 
 defmodule Lynx.ServersTest.CountingBumper do
   # Bumps the counter once on each move, or once or twice by choice when its
-  # argument is 2.
+  # argument's `most` is 2.
   use Lynx.Recorder
   use Lynx.Client
 
-  def init(%{counter: counter}, most), do: {counter, most}
+  defstruct [:most]
+
+  def init(%{counter: counter}, %__MODULE__{most: most}), do: {counter, most}
 
   def step({counter, most} = state) do
     times = if most == 2, do: choose(1..2), else: 1
@@ -185,10 +187,14 @@ defmodule Lynx.ServersTest do
 
     # Tests: a law whose property does not read `states`, so nothing
     # publishes, `Lynx.Client.choose/1` on a range, and a law argument the
-    # clients branch on, which the proof takes from `requires:` case by case.
+    # clients receive in a struct and branch on, which the proof takes from
+    # `requires:` case by case.
     server_law bumpers_may_finish(most),
       requires: most in [1, 2],
-      config: %{servers: %{counter: {Counter, 0}}, clients: %{bumpers: {CountingBumper, most}}},
+      config: %{
+        servers: %{counter: {Counter, 0}},
+        clients: %{bumpers: {CountingBumper, %CountingBumper{most: most}}}
+      },
       bound: [moves: 1, instances: 2],
       reaches: true,
       proof: ~LEAN"""
