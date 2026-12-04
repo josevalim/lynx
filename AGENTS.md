@@ -42,7 +42,9 @@ instead of adding helper functions to `Erlang.maps` or other Erlang modules.
 Use Lean's `module` system with explicit `public` declarations and deliberate
 `public import` re-exports. Update `LynxTest/PublicApi.lean` for exported API
 changes. Its snapshot must check actual public declarations without excluding
-modules by name. Keep implementation details private.
+modules by name. Those of the concurrency model (`Lynx.Concurrent`) that are
+public only for the kernel to unfold are checked by count, and those that public
+statements outside it, the docs or the runner name are listed. Keep implementation details private.
 
 Client code, translated programs, integration proofs, and benchmarks must use
 ordinary imports of the public Lynx and Erlang entry points. Do not use
