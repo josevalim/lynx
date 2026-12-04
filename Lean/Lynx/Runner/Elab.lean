@@ -165,9 +165,13 @@ private meta unsafe def evaluateApart (α : Type) (tactic subject : String) (law
       catch error => throwError "{tactic} could not run the {subject}: {error.toMessageData}"
     -- An argument only the task knows keeps the call from running before it.
     let task ← IO.asTask (prio := .dedicated) (do return run (← IO.getNumHeartbeats))
-    -- Waiting on the task without running it on this thread.
-    while !(← IO.hasFinished task) do
-      IO.sleep 10
+    -- Waiting on the task without running it on this thread, until it
+    -- finishes or the command is interrupted, as Lean's server waits.
+    if let some token := (← readThe Core.Context).cancelTk? then
+      let interrupted ← IO.Promise.new (α := Unit)
+      token.onSet (interrupted.resolve ())
+      let _ ← IO.waitAny [task.map (sync := true) fun _ => (),
+        interrupted.result?.map (sync := true) fun _ => ()]
       Core.checkInterrupted
     match task.get with
     | .ok value => pure value
