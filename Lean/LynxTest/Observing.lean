@@ -1,0 +1,131 @@
+import Lean
+
+/-! Laws over any number of moves merge configurations that differ only by a
+renaming of pids and references, which is sound when the code they reach
+compares them for equality alone. That code is translated to call the marked
+variants of the built-ins that observe them beyond equality (`Lynx.Term.Marked`),
+which exhaust on pids or references. Translated code calls nothing else but
+other translated code and the runtime helpers the decoder emits, so this audit
+covers it: no built-in or helper may observe pids or references without a
+marked variant.
+
+Code observes when its definitions reach an observing root: the opaque orders
+of pids and references, the opaque map enumeration, the hash of runtime
+identities, or canceling a timer. The search stops at marked variants, and at
+the reviewed definitions of `allowed`, whose results do not depend on what
+they observe. It reads every definition's body, so it imports the runtime with
+private data. -/
+
+namespace LynxTest.Observing
+open Lean
+
+/-- The opaque definitions that observe pids or references beyond equality,
+and the request canceling a timer, whose reply reads elapsed time and which
+grows a count of canceled timers that renaming cannot shift. -/
+def roots : Array Name :=
+  #[`Lynx.Term.Compare.pidOrder, `Lynx.Term.Compare.referenceOrder, `Lynx.Term.mapEnumeration,
+    `Erlang.erlang.hashIdentity, `Lynx.Request.cancelTimer]
+
+/-- Definitions that reach an observing root, but whose results do not depend
+on it, reviewed one by one:
+
+* `sets:elements?` and `sets:is_subset/2` enumerate maps only to test every
+  binding with `List.all`. -/
+def allowed : Array Name :=
+  #[`Erlang.sets.elements?, (`Erlang.sets).str "is_subset/2"]
+
+/-- The runtime helpers the decoder (`Lynx/Runner/Command.lean`) emits in
+translated code, apart from those checking laws. -/
+def helpers : Array Name :=
+  #[`Lynx.Except.andAlso, `Lynx.Except.guard, `Lynx.Except.orElse, `Lynx.Except.tryWith,
+    `Lynx.Result.andAlso, `Lynx.Result.guard, `Lynx.Result.ofExcept, `Lynx.Result.orElse,
+    `Lynx.Result.receiveWith, `Lynx.Result.toExceptRead, `Lynx.Result.tryWith,
+    `Lynx.Dispatcher.call, `Lynx.Dispatcher.pure, `Lynx.Dispatcher.find, `Lynx.Dispatcher.ofTable,
+    `Lynx.Exception.classTerm, `Lynx.Exception.reason, `Lynx.Exception.stacktrace,
+    `Lynx.Exception.withReason, `Lynx.Term.FunEntry.apply, `Lynx.Term.getMapKeys,
+    `Lynx.Term.isMember, `Lynx.Term.list, `Lynx.Term.mapPutAll,
+    `Lynx.Term.Bitstring.append, `Lynx.Term.Bitstring.binarySegment, `Lynx.Term.Bitstring.extract,
+    `Lynx.Term.Bitstring.floatSegment, `Lynx.Term.Bitstring.floatWidth,
+    `Lynx.Term.Bitstring.integerSegment, `Lynx.Term.Bitstring.matchBinary,
+    `Lynx.Term.Bitstring.matchEnd, `Lynx.Term.Bitstring.matchFloat,
+    `Lynx.Term.Bitstring.matchInteger, `Lynx.Term.Bitstring.matchTail,
+    `Lynx.Term.Bitstring.matchUtf16, `Lynx.Term.Bitstring.matchUtf32,
+    `Lynx.Term.Bitstring.matchUtf8, `Lynx.Term.Bitstring.utf16Segment,
+    `Lynx.Term.Bitstring.utf32Segment, `Lynx.Term.Bitstring.utf8Segment,
+    `Lynx.Servers.GenServer.start]
+
+/-- Whether a definition is the marked variant of a built-in, such as `«max/2_marked»`. -/
+def isMarkedVariant (name : Name) : Bool :=
+  match name with
+  | .str _ last => last.endsWith "_marked"
+  | _ => false
+
+/-- A path from `start` to an observing root, through the definitions each one
+uses, without passing through marked variants or reviewed definitions. -/
+partial def pathToRoot (env : Environment) (start : Name) : Option (List Name) := Id.run do
+  let env := env.setExporting false
+  let isRoot (name : Name) := roots.contains (privateToUserName name)
+  let mut seen : NameSet := {}
+  let mut queue : Array (Name × List Name) := #[(start, [start])]
+  let mut index := 0
+  while h : index < queue.size do
+    let (name, path) := queue[index]
+    index := index + 1
+    if isRoot name then return some path.reverse
+    if seen.contains name then continue
+    seen := seen.insert name
+    if isMarkedVariant name || allowed.contains name then continue
+    let constants := match env.find? name with
+      | some (.defnInfo info) => info.value.getUsedConstants
+      | some (.opaqueInfo info) => info.value.getUsedConstants
+      | _ => #[]
+    for constant in constants do
+      unless seen.contains constant do queue := queue.push (constant, constant :: path)
+  return none
+
+/-- The runtime, with private data, so that every definition's body is visible. -/
+def runtime : IO Environment := do
+  unsafe enableInitializersExecution
+  importModules #[{ module := `Lynx }, { module := `Lynx.Modules }] {} (loadExts := true)
+
+/-- The built-ins, as `ExportModules.lean` lists them, and the helpers that
+observe pids or references beyond equality without a marked variant, with the
+path to what they observe. -/
+def unmarkedObservers : IO (Array (Name × List Name)) := do
+  let env ← runtime
+  let exports := env.setExporting true
+  let mut found := #[]
+  for name in helpers do
+    unless (env.find? name).isSome do throw (.userError s!"unknown helper {name}")
+    if let some path := pathToRoot env name then found := found.push (name, path)
+  for (name, info) in env.constants.toList do
+    let module := name.getPrefix
+    unless (module.getPrefix == `Erlang || module.getRoot == `Elixir) && (exports.find? name).isSome do
+      continue
+    unless info matches .defnInfo _ do continue
+    let .str _ function := name | continue
+    unless ((function.splitOn "/").getLast!.toNat?).isSome do continue
+    if (env.find? (module.str (function ++ "_marked"))).isSome then continue
+    if let some path := pathToRoot env name then found := found.push (name, path)
+  return found
+
+/-- The reviewed definitions that no longer reach what they observe. -/
+def staleAllowed : IO (Array Name) := do
+  let env ← runtime
+  return allowed.filter fun name =>
+    let uses := match (env.setExporting false).find? name with
+      | some (.defnInfo info) => info.value.getUsedConstants
+      | _ => #[]
+    uses.all fun used => (pathToRoot env used).isNone
+
+-- A new built-in that orders, hashes or enumerates pids or references needs a
+-- marked variant, or a review in `allowed`.
+/-- info: #[] -/
+#guard_msgs in
+#eval unmarkedObservers
+
+/-- info: #[] -/
+#guard_msgs in
+#eval staleAllowed
+
+end LynxTest.Observing

@@ -233,6 +233,14 @@ on its way. Timers paused by the debugger are not modeled. -/
   | .reference id => .request (.cancelTimer id) .ok
   | _ => .error (.error (.atom "badarg"))
 
+/-- `cancel_timer/1` for laws over any number of moves (`Lynx.Term.Marked`), which
+exhausts instead of canceling. Its reply is the only reader of elapsed time,
+and canceling grows the count of canceled timers, which renaming cannot shift. -/
+@[expose] def «cancel_timer/1_marked» (dispatcher : Dispatcher) (reference : Term) : Result :=
+  match reference with
+  | .reference _ => .error (Exception.exhaustedBy "a law over any number of moves cannot cancel timers")
+  | _ => «cancel_timer/1» dispatcher reference
+
 /-- Link to a process. Linking to a process that does not exist raises
 `noproc`, unless the caller traps exits and receives an `EXIT` message. -/
 @[expose] def «link/1» (_ : Dispatcher) (target : Term) : Result :=

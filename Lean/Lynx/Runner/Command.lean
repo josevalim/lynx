@@ -1118,9 +1118,13 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
       pure (Unhygienic.run `($ctor ($putAll [] [$entries,*])))
   | "local_call" | "remote_call" => do
     fields j (if kind == "local_call" then ["kind", "name", "args", "span"]
-      else ["kind", "module", "name", "args", "purity", "dispatches", "span"])
+      else ["kind", "module", "name", "args", "purity", "dispatches", "marked", "span"])
     let args ← (← arr j "args").mapM (term map info false)
+    -- Marked calls, in code reached by laws over any number of moves, call
+    -- the built-in's `_marked` variant (`Lynx.Term.Marked`).
+    let marked := (field j "marked").toOption == some (.bool true)
     let name := functionName (← str j "name") args.size
+    let name := if marked then mkIdent (name.getId.appendAfter "_marked") else name
     let fn ← if kind == "local_call" then pure name else do
       let namespaceId ← identifier (← str j "module")
       pure (mkIdent (namespaceId.getId ++ name.getId))

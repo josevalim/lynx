@@ -1,6 +1,7 @@
 module
 
 public import Lynx.Term
+public import Lynx.Term.Marked
 
 public section
 
@@ -19,6 +20,10 @@ where atoms are sorted by atom index; this follows term order instead. -/
     | .eq => 0
     | .gt => 1))
 
+/-- `cmp_term/2`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
+@[expose] def «cmp_term/2_marked» (a b : Term) : Except Exception Term :=
+  Lynx.Term.Marked.unobserved [a, b] fun _ => «cmp_term/2» a b
+
 /-- Starts a map generator in a comprehension. The iterator is returned fully
 expanded as nested `{Key, Value, Next}` tuples ending in `none`, in the
 unspecified order of `Term.mapEntries`. Other generators yield `[]`, which the
@@ -28,6 +33,10 @@ compiled comprehension reports as `bad_generator`. Iterators from
   | .map entries =>
     .ok ((Term.mapEntries entries).foldr (fun entry rest => .tuple #[entry.1, entry.2, rest]) (.atom "none"))
   | _ => .ok .nil
+
+/-- `mc_iterator/1`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
+@[expose] def «mc_iterator/1_marked» (input : Term) : Except Exception Term :=
+  Lynx.Term.Marked.unobserved [input] fun _ => «mc_iterator/1» input
 
 /-- Refills a partially traversed iterator. Iterators from `mc_iterator/1` are
 fully expanded, so compiled comprehensions never reach this function. -/

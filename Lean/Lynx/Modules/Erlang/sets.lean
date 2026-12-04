@@ -1,6 +1,7 @@
 module
 
 public import Lynx.Term
+public import Lynx.Term.Marked
 
 public section
 
@@ -69,12 +70,20 @@ open Lynx
       fun entry => (entry.1, .nil)))
   | _, _ => .error (Exception.exhaustedBy "version 1 sets are not modeled")
 
+/-- `intersection/2`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
+@[expose] def «intersection/2_marked» (left right : Term) : Except Exception Term :=
+  Lynx.Term.Marked.unobserved [left, right] fun _ => «intersection/2» left right
+
 @[expose] def «subtract/2» (left right : Term) : Except Exception Term :=
   match elements? left, elements? right with
   | some l, some r =>
     .ok (.map (((Term.mapEntries l).filter fun entry => !(Term.mapLookup r entry.1).isSome).map
       fun entry => (entry.1, .nil)))
   | _, _ => .error (Exception.exhaustedBy "version 1 sets are not modeled")
+
+/-- `subtract/2`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
+@[expose] def «subtract/2_marked» (left right : Term) : Except Exception Term :=
+  Lynx.Term.Marked.unobserved [left, right] fun _ => «subtract/2» left right
 
 @[expose] def «is_subset/2» (left right : Term) : Except Exception Term :=
   match left, right with

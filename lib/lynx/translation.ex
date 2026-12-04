@@ -10,6 +10,7 @@ defmodule Lynx.Translation do
             builtin_modules: %{},
             exports?: false,
             cut: %{},
+            marked: MapSet.new(),
             stack: []
 
   # Runtime functions that are not pure use the process environment, except
@@ -72,7 +73,26 @@ defmodule Lynx.Translation do
   }
 
   @external_resource Path.expand("../../Lean/modules.json", __DIR__)
-  for {module, functions} <- JSON.decode!(File.read!(@external_resource)),
+  @modules JSON.decode!(File.read!(@external_resource))
+
+  # Built-ins that observe pids or references beyond equality: ordering,
+  # hashing, enumerating a map, or canceling a timer. Each has a marked
+  # variant, which exhausts on pids or references.
+  @marked_builtins (for {module, functions} <- @modules,
+                        {name, %{"marked" => true}} <- functions do
+                      [arity | parts] = name |> String.split("/") |> Enum.reverse()
+                      function = parts |> Enum.reverse() |> Enum.join("/")
+                      {String.to_atom(module), String.to_atom(function), String.to_integer(arity)}
+                    end)
+
+  @doc """
+  The built-ins that observe pids or references beyond equality, as
+  `{module, function, arity}`, which have marked variants (see `new/1`).
+  Code reached by laws over any number of moves calls all of them.
+  """
+  def marked_builtins, do: MapSet.new(@marked_builtins)
+
+  for {module, functions} <- @modules,
       {name, %{"pure" => pure}} <- functions do
     [arity | parts] = name |> String.split("/") |> Enum.reverse()
     function = parts |> Enum.reverse() |> Enum.join("/") |> String.to_atom()
@@ -91,7 +111,9 @@ defmodule Lynx.Translation do
   defp lean_bif(_, _, _), do: :error
 
   # Cutoffs are functions, as {module, function, arity}, or whole modules,
-  # whose functions built into Lean stay built in.
+  # whose functions built into Lean stay built in. With `marked: true`, every
+  # built-in of `marked_builtins/0` is called through its marked variant, as
+  # code reached by laws over any number of moves must.
   def new(opts \\ []) do
     cutoffs = MapSet.new(Keyword.get(opts, :cutoffs, []))
 
@@ -113,9 +135,17 @@ defmodule Lynx.Translation do
       end
     end
 
+    marked =
+      case Keyword.get(opts, :marked, false) do
+        true -> marked_builtins()
+        false -> MapSet.new()
+        other -> raise ArgumentError, "marked must be a boolean, got: #{inspect(other)}"
+      end
+
     %__MODULE__{
       termination_suffixes: Keyword.get(opts, :termination_suffixes, %{}),
       cutoffs: cutoffs,
+      marked: marked,
       dynamic: Enum.to_list(Keyword.get(opts, :dynamic, []))
     }
   end
@@ -678,6 +708,13 @@ defmodule Lynx.Translation do
              ],
              do: %{translation | exports?: true},
              else: translation
+
+        # Code reached by laws over any number of moves calls the marked
+        # variants of built-ins observing pids or references.
+        purity =
+          if {module, function, arity} in translation.marked,
+            do: {:marked, purity},
+            else: purity
 
         {purity, translation.funs, translation}
 

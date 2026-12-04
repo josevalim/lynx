@@ -67,6 +67,21 @@ consider reporting it upstream. Model the intended behavior, cite the issue or
 pull request in the docstring and tests, and tell the user about bugs that are
 not yet reported.
 
+Laws over any number of moves merge configurations that differ only by a
+renaming of pids and references, so the code they reach may compare pids and
+references for equality alone. Any built-in that exposes more of them, such as
+ordering or hashing them, enumerating a map holding them, encoding them,
+converting them to or from lists or strings, or reading the numbers they hold,
+must have a marked variant `«f/n_marked»` beside it, in the same module and
+namespace (see `Lynx.Term.Marked`). The variant exhausts when an operand holds
+a pid or reference (always, for built-ins that forge them), and otherwise is
+the built-in. `modules.json` lists which built-ins have one, and the translator
+calls the marked variants in code those laws reach. `LynxTest/Observing.lean`
+fails when a built-in, or a runtime helper translated code calls, reaches an
+opaque order, map enumeration or identity hash without a marked variant. Add
+to `allowed` in that test only definitions whose results provably do not
+depend on what they observe.
+
 ### Concurrency
 
 Processes are modeled by the labelled transition system in `Lynx/Concurrent.lean`
