@@ -543,7 +543,7 @@ defmodule Lynx.Translation do
 
   defp config_core!(name, map, vars) when is_map(map) and not is_struct(map, Lynx.Var) do
     pairs =
-      for {key, value} <- Enum.sort(map) do
+      for {key, value} <- Enum.sort(Map.to_list(map)) do
         :cerl.c_map_pair(config_core!(name, key, vars), config_core!(name, value, vars))
       end
 

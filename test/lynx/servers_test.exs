@@ -8,6 +8,19 @@ defmodule Lynx.ServersTest.Counter do
   def handle_call(:bump, _from, count), do: {:reply, count, count + 1}
 end
 
+defmodule Lynx.ServersTest.Tally do
+  # A counter whose argument and state are a struct.
+  use Lynx.Recorder
+  use GenServer
+
+  defstruct count: 0
+
+  def init(%__MODULE__{} = tally), do: {:ok, tally}
+
+  def handle_call(:bump, _from, %__MODULE__{count: count} = tally),
+    do: {:reply, count, %{tally | count: count + 1}}
+end
+
 defmodule Lynx.ServersTest.Bumper do
   # Bumps the counter on each move.
   use Lynx.Recorder
@@ -102,7 +115,8 @@ defmodule Lynx.ServersTest do
     ChoosingBumper,
     Counter,
     CountingBumper,
-    SeeingBumper
+    SeeingBumper,
+    Tally
   }
 
   test "server laws are not evaluated on the BEAM" do
@@ -197,6 +211,21 @@ defmodule Lynx.ServersTest do
           using requires
       rcases this with rfl | rfl <;>
         exact ⟨8, Lynx.Servers.reachable_of_schedule _ 1 2 (fun _ _ => 0) (by lynx_witness)⟩
+      """
+
+    # Tests: a struct in `:config`, as a server's argument.
+    server_law tally_counts,
+      config: %{
+        servers: %{counter: {Tally, %Tally{count: 1}}},
+        clients: %{bumpers: {Bumper, nil}}
+      },
+      bound: [moves: 1, instances: 2],
+      ensures: match?([{_, %Tally{count: 3}}], states.servers.counter),
+      proof: ~LEAN"""
+      refine ⟨8, ?_⟩
+      exact Lynx.Servers.concurrent_of_check
+        (Lynx.apply «tally_counts:server/0» Erlang.program.fun_table 8) 1 2 256
+        (by lynx_check)
       """
   end
 
