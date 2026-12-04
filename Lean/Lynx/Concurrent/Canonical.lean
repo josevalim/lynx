@@ -1,0 +1,309 @@
+module
+
+public import Lynx.Concurrent.Rename
+public import Std.Data.HashMap
+import all Lynx.Concurrent.Memo
+
+/-! Canonical keys of configurations, for laws over any number of moves: two
+configurations get the same key when they differ only by a renaming of the
+pids and references processes allocate (`Lynx.Concurrent.Renaming`), and by how
+many turns their loops have left.
+
+Each process's numbers are ranked: the counts of the references it allocated,
+and the numbers of the processes it spawned, together with its counters. A key replaces every number by its rank, so
+renamings, which keep the order of each process's numbers, give the same key.
+The ranks also give back the configuration: `expansion` is a renaming of the
+key into the configuration it came from (`expand`), which shifts each number
+above a counter by one, as allocation does. -/
+
+namespace Lynx.Concurrent.Canonical
+
+open Lynx
+
+/-- How a traversal renames the names of a configuration: pids, references, and
+the reference count and child number of each process, by its PID before
+renaming. -/
+structure Names (m : Type → Type) where
+  pid : PID → m PID
+  ref : List Nat → m (List Nat)
+  count : PID → Nat → m Nat
+  number : PID → Nat → m Nat
+
+section Traversal
+
+variable {m : Type → Type} [Monad m] (names : Names m)
+
+mutual
+/-- A term, renamed. -/
+def term : Term → m Term
+  | .reference reference => return .reference (← names.ref reference)
+  | .pid pid => return .pid (← names.pid pid)
+  | .function external module name arity captures =>
+      return .function external module name arity (← terms captures.toList).toArray
+  | .tuple elements => return .tuple (← terms elements.toList).toArray
+  | .map entries => return .map (← pairs entries)
+  | .cons head tail => return .cons (← term head) (← term tail)
+  | other => return other
+termination_by structural term => term
+
+/-- Terms, renamed. -/
+def terms : List Term → m (List Term)
+  | [] => return []
+  | first :: rest => return (← term first) :: (← terms rest)
+termination_by structural terms => terms
+
+/-- Bindings, renamed. -/
+def pairs : List (Term × Term) → m (List (Term × Term))
+  | [] => return []
+  | (key, value) :: rest => return (← term key, ← term value) :: (← pairs rest)
+termination_by structural entries => entries
+end
+
+/-- Monitors, renamed: each reference and process. -/
+def monitors (monitors : List (List Nat × PID)) : m (List (List Nat × PID)) :=
+  monitors.mapM fun (reference, pid) => return (← names.ref reference, ← names.pid pid)
+
+/-- A signal, renamed. -/
+def signal : Signal → m Signal
+  | .message message => return .message (← term names message)
+  | .aliasMessage alias message => return .aliasMessage (← names.ref alias) (← term names message)
+  | .exit reason linked normalKills => return .exit (← term names reason) linked normalKills
+  | .monitor reference => return .monitor (← names.ref reference)
+  | .down reference reason => return .down (← names.ref reference) (← term names reason)
+  | .reply value => return .reply (← term names value)
+  | other => return other
+
+/-- A queued signal, renamed. -/
+def entry (entry : Entry) : m Entry :=
+  return ⟨← names.pid entry.source, ← signal names entry.signal⟩
+
+/-- What a process that ended has left to send, renamed. -/
+def exiting (exiting : Exiting) : m Exiting :=
+  return ⟨← term names exiting.reason, ← exiting.links.mapM names.pid, ← monitors names exiting.downs⟩
+
+/-- The record of a process, renamed, its counters by its own maps. -/
+def process (owner : PID) (process : ProcessState) : m ProcessState :=
+  return { process with
+    queue := ← process.queue.mapM (entry names)
+    mailbox := ← terms names process.mailbox
+    pdict := ← pairs names process.pdict
+    recorded := ← process.recorded.mapM (term names)
+    refCounter := ← names.count owner process.refCounter
+    children := ← names.number owner process.children
+    links := ← process.links.mapM fun (pid, unlinking) => return (← names.pid pid, unlinking)
+    monitors := ← monitors names process.monitors
+    monitoring := ← monitors names process.monitoring
+    aliases := ← process.aliases.mapM names.ref
+    parked := ← process.parked.mapM fun (pid, reference) => return (← names.pid pid, ← names.ref reference)
+    eagerExits := ← process.eagerExits.mapM names.pid
+    exiting := ← process.exiting.mapM (exiting names) }
+
+/-- A timer, renamed. -/
+def timer (timer : Timer) : m Timer :=
+  return { timer with
+    reference := ← names.ref timer.reference
+    destination := ← names.pid timer.destination
+    message := ← term names timer.message }
+
+/-- Persistent terms, renamed. -/
+def persistent (terms : PersistentTerms) : m PersistentTerms :=
+  return ⟨← pairs names terms.table, ← terms.staged.mapM fun update =>
+    return { update with owner := ← names.pid update.owner, key := ← term names update.key,
+                         value := ← update.value.mapM (term names) }⟩
+
+/-- A state, renamed. -/
+def state (state : StateKey) : m StateKey :=
+  return { state with
+    processes := ← state.processes.mapM fun (pid, record) => return (← names.pid pid, ← process names pid record)
+    timers := ← state.timers.mapM (timer names)
+    persistent := ← persistent names state.persistent
+    published := ← state.published.mapM fun (pid, published) => return (← names.pid pid, ← term names published) }
+
+/-- An environment, renamed, its counter by its process's map. -/
+def environment (env : Environment) : m Environment :=
+  return { env with
+    currentPid := ← names.pid env.currentPid
+    refCounter := ← names.count env.currentPid env.refCounter
+    pdict := ← pairs names env.pdict
+    recorded := ← env.recorded.mapM (term names) }
+
+/-- What a process waits for, renamed. -/
+def wait : Wait → m Wait
+  | .flush reply => return .flush (← term names reply)
+  | .reply source => return .reply (← names.pid source)
+  | .choose domain => return .choose (← terms names domain)
+  | .exit => return .exit
+
+/-- An input of a history, renamed, with the turns a loop has left erased. -/
+def input : Input → m Input
+  | .env env => return .env (← environment names env)
+  | .receive env message => return .receive (← environment names env) (← term names message)
+  | .reply value => return .reply (← term names value)
+  | .wait w => return .wait (← wait names w)
+  | .answer pid answered => return .answer (← names.pid pid) (← state names answered)
+  | .spawn child => return .spawn (← names.pid child)
+  | .start _ argument => return .start 0 (← term names argument)
+  | .turn _ argument => return .turn 0 (← term names argument)
+  | other => return other
+
+/-- An exception, renamed. -/
+def exception : Exception → m Exception
+  | .error reason => return .error (← term names reason)
+  | .throw reason => return .throw (← term names reason)
+  | .exit reason => return .exit (← term names reason)
+  | .exhausted => return .exhausted
+
+end Traversal
+
+/-- How a run ended, hashed as memo keys hash it. -/
+private instance : Hashable (Except Exception Term) where
+  hash
+    | .ok value => mixHash 1 (hash value)
+    | .error raised => mixHash 2 (hash raised)
+
+/-- A configuration up to the turns its loops have left: its state, each task's
+history of inputs from the task it started as, and how its root ended. -/
+structure Key where
+  state : StateKey
+  tasks : List (PID × Option (PID × List Input))
+  finished : Option (Except Exception Term)
+  exhausted : Bool
+deriving BEq, Hashable
+
+/-- The key of a memo key, without the hashes of its histories. -/
+def Key.ofMemo (memo : MemoKey Term) : Key :=
+  ⟨memo.state, memo.tasks.map fun (pid, history) => (pid, history.map fun (origin, inputs, _) => (origin, inputs)),
+    memo.finished, memo.exhausted⟩
+
+/-- A key, renamed. -/
+def key {m : Type → Type} [Monad m] (names : Names m) (key : Key) : m Key :=
+  return {
+    state := ← state names key.state
+    tasks := ← key.tasks.mapM fun (pid, history) => return (← names.pid pid,
+      ← history.mapM fun (origin, inputs) => return (← names.pid origin, ← inputs.mapM (input names)))
+    finished := ← key.finished.mapM fun
+      | .ok value => return .ok (← term names value)
+      | .error raised => return .error (← exception names raised)
+    exhausted := key.exhausted }
+
+/-- A key with the turns its loops have left erased, renaming nothing. -/
+def erase (k : Key) : Key :=
+  Id.run (key ⟨pure, pure, fun _ => pure, fun _ => pure⟩ k)
+
+/-! ### Ranks -/
+
+/-- The numbers of each process: the counts of its references, or the numbers
+of its children. -/
+abbrev Points := Std.HashMap PID (Array Nat)
+
+/-- The points of a configuration: of references and of children. -/
+structure Collected where
+  counts : Points := {}
+  numbers : Points := {}
+
+private def addCount (owner : PID) (count : Nat) : StateM Collected Unit :=
+  modify fun points => { points with counts := points.counts.alter owner fun
+    | some counts => some (counts.push count)
+    | none => some #[count] }
+
+private def addNumber (parent : PID) (number : Nat) : StateM Collected Unit :=
+  modify fun points => { points with numbers := points.numbers.alter parent fun
+    | some numbers => some (numbers.push number)
+    | none => some #[number] }
+
+/-- Every number along a PID is a child number of the PID before it. -/
+private def addPid (pid : PID) : StateM Collected Unit :=
+  (pid.foldlM (init := []) fun parent number => do
+    addNumber parent number
+    return parent ++ [number]) *> pure ()
+
+/-- Collects the points of what it traverses, renaming nothing. A live
+process's counters are its largest points, and the expansion shifts the
+numbers above the last point by one, so the numbers it allocates next need no
+points of their own. -/
+private def collect : Names (StateM Collected) where
+  pid pid := do addPid pid; return pid
+  ref reference := do
+    match reference.getLast? with
+    | some count => addPid reference.dropLast; addCount reference.dropLast count
+    | none => pure ()
+    return reference
+  count owner counter := do addCount owner counter; return counter
+  number parent counter := do addNumber parent counter; return counter
+
+/-- Each process's points in increasing order, from zero, each once. -/
+def sorted (points : Points) : Std.HashMap PID (Array Nat) :=
+  points.fold (init := {}) fun acc owner numbers =>
+    acc.insert owner ((numbers.push 0).qsort (· < ·)).toList.eraseDups.toArray
+
+/-- The rank of each point. -/
+def ranks (points : Std.HashMap PID (Array Nat)) : Std.HashMap PID (Std.HashMap Nat Nat) :=
+  points.fold (init := {}) fun acc owner numbers =>
+    acc.insert owner (numbers.zipIdx.foldl (init := {}) fun ranked (number, rank) => ranked.insert number rank)
+
+/-- A PID with each number replaced by its rank among its parent's children. -/
+def rankPid (numbers : Std.HashMap PID (Std.HashMap Nat Nat)) (pid : PID) : PID :=
+  (pid.foldl (init := ([], [])) fun (parent, ranked) number =>
+    (parent ++ [number], ranked ++ [((numbers.getD parent {}).getD number number)])).2
+
+/-- Replaces every number by its rank. -/
+def ranking (counts numbers : Std.HashMap PID (Std.HashMap Nat Nat)) : Names Id where
+  pid := rankPid numbers
+  ref reference := match reference.getLast? with
+    | some count => rankPid numbers reference.dropLast ++ [(counts.getD reference.dropLast {}).getD count count]
+    | none => []
+  count owner counter := (counts.getD owner {}).getD counter counter
+  number parent counter := (numbers.getD parent {}).getD counter counter
+
+/-! ### Expansion -/
+
+/-- The `index`th point, where points are increasing from zero, and beyond the
+last one, the numbers after it. Any list gives an increasing map that keeps
+zero: each index adds one and the gap to the next point. -/
+def expandAt (points : Array Nat) : Nat → Nat
+  | 0 => 0
+  | index + 1 => expandAt points index + 1 + (points.getD (index + 1) 0 - points.getD index 0 - 1)
+
+theorem expandAt_lt (points : Array Nat) {a b : Nat} (lt : a < b) : expandAt points a < expandAt points b := by
+  induction b with
+  | zero => omega
+  | succ b ih =>
+    simp only [expandAt]
+    rcases Nat.lt_succ_iff_lt_or_eq.mp lt with less | same
+    · have := ih less; omega
+    · subst same; omega
+
+/-- The renaming of a key into the configuration it came from, by the points of
+each process, keyed by its ranked PID. -/
+def expansion (counts numbers : Std.HashMap PID (Array Nat)) : Renaming where
+  number parent := expandAt (numbers.getD parent #[])
+  increasing _ _ _ := expandAt_lt _
+  zero _ := rfl
+  count owner := expandAt (counts.getD owner #[])
+  countIncreasing _ _ _ := expandAt_lt _
+  countZero _ := rfl
+
+/-- What a renaming does to a key. -/
+def ofRenaming (ρ : Renaming) : Names Id where
+  pid := ρ.name
+  ref := ρ.ref
+  count := ρ.count
+  number := ρ.number
+
+/-- A key renamed. -/
+def rename (ρ : Renaming) (k : Key) : Key := Id.run (key (ofRenaming ρ) k)
+
+/-- The canonical key of a key, and the renaming that gives it back
+(`rename`), with the turns its loops have left erased (`erase`). -/
+def canonical (k : Key) : Key × Renaming :=
+  let collected := (key collect k).run {} |>.2
+  let counts := sorted collected.counts
+  let numbers := sorted collected.numbers
+  let rankedNumbers := ranks numbers
+  let ranked := Id.run (key (ranking (ranks counts) rankedNumbers) k)
+  -- The expansion is keyed by ranked PIDs, which it renames from.
+  let byRanked := fun (points : Std.HashMap PID (Array Nat)) => points.fold (init := {})
+    fun (acc : Std.HashMap PID (Array Nat)) owner sortedPoints => acc.insert (rankPid rankedNumbers owner) sortedPoints
+  (ranked, expansion (byRanked counts) (byRanked numbers))
+
+end Lynx.Concurrent.Canonical
