@@ -325,14 +325,14 @@ return is handled as `handle_info/2`'s is. -/
       (callback server.callbacks.«handle_continue/2» (· continuation server.state))
       (replied dispatcher server next)
 
-/-- A turn of the server loop, given `{Remaining, {State, Action}}`: act, and
+/-- A turn of the server loop, given `{State, Action}`: act, and
 start the next turn with the state and action the server continues with. Each
 turn starts with `Request.iterate`, so that a check compares servers between
 messages by their states. The loop is bounded by `bound` turns, which `serve`
 makes enough for its fuel. -/
 @[expose] def turn (dispatcher : Dispatcher) (server : Server) : Nat → Term → Result
   | 0, _ => .error .exhausted
-  | bound + 1, .tuple ⟨[_, .tuple ⟨[state, action]⟩]⟩ =>
+  | bound + 1, .tuple ⟨[state, action]⟩ =>
     match Action.ofTerm action with
     | some action =>
       act dispatcher { server with state } (fun server action =>

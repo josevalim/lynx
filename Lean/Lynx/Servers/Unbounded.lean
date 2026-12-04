@@ -420,10 +420,10 @@ private theorem turn_publishes {callbacks : Callbacks} {invariant : Term → Pro
     (keeps : Keeps ok self callbacks invariant)
     (carries : ∀ argument, ok.iterates self argument ↔ Carries (ok.receives self) invariant argument)
     (dispatcher : Dispatcher) :
-    ∀ bound (server : Server) (remaining : Nat) argument, server.callbacks = callbacks → ok.iterates self argument →
-      Result.Publishes ok self none (turn dispatcher server bound (.tuple #[.integer remaining, argument]))
-  | 0, _, _, _, _, _ => .error
-  | bound + 1, server, remaining, argument, same, allowed => by
+    ∀ bound (server : Server) argument, server.callbacks = callbacks → ok.iterates self argument →
+      Result.Publishes ok self none (turn dispatcher server bound argument)
+  | 0, _, _, _, _ => .error
+  | bound + 1, server, argument, same, allowed => by
     obtain ⟨state, action, rfl, holding, delivers⟩ := (carries _).1 allowed
     show Result.Publishes ok self none (match Action.ofTerm action.toTerm with
       | some action => act dispatcher { server with state } (fun server action =>
@@ -433,8 +433,7 @@ private theorem turn_publishes {callbacks : Callbacks} {invariant : Term → Pro
     refine act_publishes (server := { server with state }) keeps dispatcher same holding
       (fun server' action' same' holding' delivers' => ?_) delivers
     exact .iterate rfl ((carries _).2 ⟨_, _, rfl, holding', delivers'⟩)
-      fun remaining argument allowed => turn_publishes keeps carries dispatcher bound server' remaining argument
-        same' allowed
+      fun argument allowed => turn_publishes keeps carries dispatcher bound server' argument same' allowed
 
 /-- The server loop publishes only what `ok` allows, from a state that keeps
 the invariant its callbacks keep, with an action that handles only a message
@@ -457,7 +456,7 @@ theorem serve_publishes {callbacks : Callbacks} {invariant : Term → Prop}
   unfold serve
   split
   · exact .iterate rfl ((carries _).2 ⟨_, _, rfl, holding, delivered⟩)
-      fun remaining argument allowed => turn_publishes keeps carries dispatcher _ server remaining argument same allowed
+      fun argument allowed => turn_publishes keeps carries dispatcher _ server argument same allowed
   · exact .error
 
 private theorem result_bind_eq {β γ : Type} (code : Result β) (next : β → Result γ) :
@@ -740,7 +739,7 @@ private theorem turn_publishes (callbacks : Callbacks) (publishing : Publishing)
         refine (step _ same _).bind' fun returned => ?_
         split
         · exact publish_publishes records (.iterate rfl (iterates _)
-            fun _ _ _ => turn_publishes callbacks publishing records iterates step _ _)
+            fun _ _ => turn_publishes callbacks publishing records iterates step _ _)
         · exact publish_publishes records (exit_publishes _ _ records)
         · exact .error
       · exact .error
@@ -749,10 +748,11 @@ private theorem loop_publishes (callbacks : Callbacks) (publishing : Publishing)
     (iterates : ∀ state, ok.iterates self state)
     (step : ∀ found, callbacks.«step/1» = some found → ∀ state, Result.Publishes ok self none (found state))
     (moves : Nat) (state : Term) : Result.Publishes ok self none (loop callbacks publishing state moves) :=
-  .iterate rfl (iterates _) fun _ _ _ => turn_publishes callbacks publishing records iterates step _ _
+  .iterate rfl (iterates _) fun _ _ => turn_publishes callbacks publishing records iterates step _ _
 
 /-- A client publishes only what `ok` allows, when `ok` allows it to record
-any state and carry any state between its moves, and its callbacks publish only
+any state and carry any term between its moves (its moves left and its state),
+and its callbacks publish only
 what `ok` allows. -/
 theorem run_publishes (callbacks : Callbacks) (servers argument : Term) (moves : Nat) (publishing : Publishing)
     (records : ∀ state, ok self state) (iterates : ∀ state, ok.iterates self state)

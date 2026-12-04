@@ -141,9 +141,10 @@ the middle of one, records no `done` state, so its run does not settle. -/
 @[expose] def exit (state reason : Term) : Result :=
   .request (.record (done state)) fun _ => .error (.exit reason)
 
-/-- One turn of a client's loop, given `{Remaining, State}`: with no moves
-remaining, exit with reason `normal`; otherwise take a step, and start the next
-turn with the state it returns. A step returning `{stop, Reason, State}` exits
+/-- One turn of a client's loop, given `{Remaining, State}`, the moves it has
+left, which the client counts itself: with none remaining, exit with reason
+`normal`; otherwise take a step, and start the next turn with one move fewer
+and the state it returns. A step returning `{stop, Reason, State}` exits
 with its reason, and any other return than `{ok, State}` exits with
 `{bad_return_value, Return}`. The client also publishes each state a step
 returns when `publishing` says so. Each turn starts with `Request.iterate`, so
@@ -156,7 +157,8 @@ bounded by `bound` turns, which `loop` makes enough for its moves. -/
     let some step := callbacks.«step/1» | .error (.error (.atom "undef"))
     match ← step state with
     | .tuple ⟨[.atom "ok", state]⟩ =>
-      publish publishing state (.request (.iterate 0 state) (turn callbacks publishing bound))
+      publish publishing state
+        (.request (.iterate 0 (.tuple #[.integer (remaining - 1), state])) (turn callbacks publishing bound))
     | .tuple ⟨[.atom "stop", reason, state]⟩ =>
       publish publishing state (exit state reason)
     | returned => .error (.exit (.tuple #[.atom "bad_return_value", returned]))
@@ -165,7 +167,7 @@ bounded by `bound` turns, which `loop` makes enough for its moves. -/
 /-- Take up to `moves` steps from `state`, then exit with reason `normal`, as
 turns of a loop (`turn`). -/
 @[expose] def loop (callbacks : Callbacks) (publishing : Publishing) (state : Term) (moves : Nat) : Result :=
-  .request (.iterate moves state) (turn callbacks publishing (moves + 1))
+  .request (.iterate moves (.tuple #[.integer moves, state])) (turn callbacks publishing (moves + 1))
 
 /-- Run a client in the calling process, from the servers' map, its argument
 and its budget of moves, also publishing its states as `publishing` says. A module

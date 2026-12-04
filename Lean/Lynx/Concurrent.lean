@@ -1172,21 +1172,21 @@ unless its parent loops. -/
   ⟨computation, fun _ => none, none, loop⟩
 
 /-- What a process continues with once a request returns a value: its
-continuation, or for `Request.iterate`, its loop's next turn, with
-`{Remaining, Argument}`, counting turns down, until a turn past the last ends
-it as exhausted. A process spawned in a loop continues with its continuation
-each turn, counting turns as well. -/
+continuation, or for `Request.iterate`, its loop's next turn, with the
+request's argument, counting turns down, until a turn past the last ends it as
+exhausted. Turns never see the count, so a loop with more turns left goes on
+as one with fewer does. A process spawned in a loop continues with its
+continuation each turn, counting turns as well. -/
 @[expose] def Loop.continue (loop : Loop β) (query : Request) (next : Term → Result β) (value : Term) :
     Result β × Loop β :=
   match query with
   | .iterate fuel argument =>
-    let turn (remaining : Nat) : Term := .tuple #[.integer remaining, argument]
     match loop with
-    | .top => (next (turn fuel), .turns fuel next)
-    | .turns (remaining + 1) body => (body (turn remaining), .turns remaining body)
+    | .top => (next argument, .turns fuel next)
+    | .turns (remaining + 1) body => (body argument, .turns remaining body)
     | .turns 0 body => (.error .exhausted, .turns 0 body)
-    | .within none => (next (turn fuel), .within (some fuel))
-    | .within (some (remaining + 1)) => (next (turn remaining), .within (some remaining))
+    | .within none => (next argument, .within (some fuel))
+    | .within (some (remaining + 1)) => (next argument, .within (some remaining))
     | .within (some 0) => (.error .exhausted, .within (some 0))
   | _ => (next value, loop)
 

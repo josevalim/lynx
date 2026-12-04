@@ -2,14 +2,12 @@ module
 
 import Lynx
 import Lynx.Modules
-import Lynx.Servers.Client
 import Std.Data.HashSet
 import all Lynx.Concurrent.Memo
 import all Lynx.Concurrent.Canonical
 -- The checks run the runtime in the interpreter, which needs its compiled code.
 meta import Lynx
 meta import Lynx.Modules
-meta import Lynx.Servers.Client
 meta import all Lynx.Concurrent.Memo
 meta import all Lynx.Concurrent.Canonical
 
@@ -86,19 +84,19 @@ private partial def explore (frontier : Frontier) (seen : Std.HashSet (MemoKey T
 private def keysOf (program : Result) : Array Canonical.Key :=
   (explore [(.start {} program fun _ _ => 0, [])] {}).toArray.map Key.ofMemo
 
-/-- A client that allocates a reference each turn and drops it, and also
-receives a reference from a worker it spawns once. Its turns differ only by
-the references it allocated and the moves it has left. -/
-private def looping : Servers.Client.Callbacks :=
-  { «init/2» := some fun _ _ => do
-      let child ← «spawn/1» dispatcher workerFun
-      let me ← «self/0» dispatcher
-      let held ← «make_ref/0» dispatcher
-      let _ ← «send/2» dispatcher child (.tuple #[me, held])
-      pure (.tuple #[held, child])
-    «step/1» := some fun state => do
-      let _ ← «make_ref/0» dispatcher
-      pure (.tuple #[.atom "ok", state]) }
+/-- A loop that allocates a reference each turn and drops it, after spawning a
+worker that sends it a reference. As turns never see how many turns are left,
+its configurations between turns differ only by the references it allocated
+and by those counts. A turn past its last ends it as exhausted. -/
+private def looping : Result := do
+  let child ← «spawn/1» dispatcher workerFun
+  let me ← «self/0» dispatcher
+  let held ← «make_ref/0» dispatcher
+  let _ ← «send/2» dispatcher child (.tuple #[me, held])
+  let turn : Term → Result := fun state => do
+    let _ ← «make_ref/0» dispatcher
+    .request (.iterate 0 state) fun _ => .ok .nil
+  .request (.iterate 4 (.tuple #[held, child])) turn
 
 /-- An increasing renaming that moves every number but zero. -/
 private def spread : Renaming where
@@ -124,7 +122,7 @@ private def report (program : Result) : Nat × Nat × Nat × Nat × Nat :=
   (keys.size, unexpanded.size, unstable.size, renamed.size, canonicalKeys.size)
 
 private def races := report root
-private def loops := report (Servers.Client.run looping (.map []) .nil 4)
+private def loops := report looping
 
 -- Every key's renaming gives back its configuration, and renaming a
 -- configuration keeps its key.

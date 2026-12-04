@@ -515,9 +515,9 @@ def Task.replay (elapsed : PID → Nat → Nat) : Task α → Input → Task α
       | _ => ⟨.request query next, finish, none, loop⟩
   | ⟨_, finish, some (_, next), loop⟩, .reply value => ⟨next value, finish, none, loop⟩
   | ⟨.request (.iterate _ _) next, finish, none, .top⟩, .start remaining argument =>
-      ⟨next (.tuple #[.integer remaining, argument]), finish, none, .turns remaining next⟩
+      ⟨next argument, finish, none, .turns remaining next⟩
   | ⟨_, finish, _, .turns _ body⟩, .turn remaining argument =>
-      ⟨body (.tuple #[.integer remaining, argument]), finish, none, .turns remaining body⟩
+      ⟨body argument, finish, none, .turns remaining body⟩
   | task, _ => task
 
 theorem selectMessage_select {select : Term → Option β} :
@@ -854,7 +854,7 @@ private theorem replay_turn (elapsed : PID → Nat → Nat) {β : Type} {computa
     {finish : Except Exception β → Option (Except Exception α)} {wait : Option (Wait × (Term → Result β))}
     {remaining₀ : Nat} {body : Term → Result β} (remaining : Nat) (argument : Term) :
     Task.replay elapsed ⟨computation, finish, wait, .turns remaining₀ body⟩ (.turn remaining argument) =
-      ⟨body (.tuple #[.integer remaining, argument]), finish, none, .turns remaining body⟩ := by
+      ⟨body argument, finish, none, .turns remaining body⟩ := by
   cases computation <;> cases wait <;> rfl
 
 /-- A later turn of a task that is not in the turns of its loop does nothing. -/
