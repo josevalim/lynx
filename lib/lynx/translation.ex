@@ -1160,6 +1160,13 @@ defmodule Lynx.Translation do
               "contents" => assemble_module(module.translations, Map.get(recursive, name, []))
             }
 
+            # Code reached by laws over any number of moves is proven
+            # equivariant, function by function, as their proofs need.
+            file =
+              if MapSet.size(translation.marked) > 0,
+                do: Map.put(file, "equivariant", true),
+                else: file
+
             dispatches? =
               Enum.any?(module.translations, fn {_, definition} -> definition.dispatches end)
 

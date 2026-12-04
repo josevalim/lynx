@@ -1,0 +1,739 @@
+module
+
+public meta import Lean
+public import Lynx.Concurrent.Equivariant
+
+/-! `lynx_equivariant` proves a translated function equivariant
+(`Lynx.Concurrent.Equivariant`): run on renamed pids and references, it takes
+the renamed steps. Lean cannot derive this from how the code was generated, so
+each function gets a proof that follows its code.
+
+The tactic walks the original computation, and never reduces the renamed side
+on its own: it rebuilds it from the original by replacing each variable with its
+renaming (`sigma`), which the kernel checks is the renamed side reduced the same
+way. Binds, guards, handlers and the translation's fall-through combinator are
+related by the combinator lemmas. A call is related by its callee's lemma,
+`f.equivariant`, or by the hypothesis of a function proven in the same mutual
+block. A match is related arm by arm: each arm once against its renamed arm,
+then the compiled matcher is unfolded with the arms as variables, splitting the
+original side's stuck majors, so no arm is walked once per failing branch.
+Discriminants and majors that are computed, as by `Lynx.Term.getMapKeys`, are
+related through their callee's lemma and generalized on both sides first.
+
+Statements: a function `f` returning `Result` is equivariant when
+`Rel ρ owner (f d x ...) (f d (x.rename ρ) ...)` for every dispatcher `d` that is
+equivariant (`Lynx.Dispatcher.Equivariant`), one returning `Except` when
+`XRel ρ (f x ...) (f (x.rename ρ) ...)`, and one returning terms when
+`f (x.rename ρ) ... = (f x ...).rename ρ`. Lists of terms are renamed with
+`Lynx.Term.renameList`, and arrays with `Lynx.Concurrent.Equivariant.renameArray`. -/
+
+namespace Lynx.Equivariance
+
+open Lean Meta Elab Tactic
+
+section Walk
+
+/-- The variables the renamed side has in place of the original side's, where
+their type does not say how they are renamed: the fall-through continuations,
+the arms of matches, and the numbers of pids and references. -/
+structure Walk where
+  pairs : IO.Ref (Array (FVarId × Expr))
+  /-- Whether the function being proven recurses, so that its arms stay in place
+  for its termination proof to see how recursive calls' arguments came from the
+  match. -/
+  recursive : Bool
+
+abbrev WalkM := ReaderT Walk MetaM
+
+private meta def isRel (e : Expr) : Bool := e.isAppOfArity ``Lynx.Concurrent.Equivariant.Rel 6
+
+private meta def isTRel (e : Expr) : Bool := e.isAppOfArity ``Lynx.Concurrent.Equivariant.TRel 5
+
+/-- The two sides of a goal `Rel ρ owner L R`, `XRel ρ L R` or `TRel ρ L R`. -/
+private meta def relParts? (e : Expr) : Option (Expr × Expr) :=
+  if isRel e then some (e.getArg! 4, e.getArg! 5)
+  else if e.isAppOfArity ``Lynx.Concurrent.Equivariant.XRel 5 || isTRel e then some (e.getArg! 3, e.getArg! 4)
+  else none
+
+/-- The renaming of a goal. -/
+private meta def rhoOf (e : Expr) : Expr := e.getArg! 2
+
+/-- The process of an effectful goal. -/
+private meta def ownerOf? (e : Expr) : Option Expr := if isRel e then some (e.getArg! 3) else none
+
+private meta def setParts (e L R : Expr) : Expr :=
+  if isRel e then mkAppN e.getAppFn (e.getAppArgs.set! 4 L |>.set! 5 R)
+  else mkAppN e.getAppFn (e.getAppArgs.set! 3 L |>.set! 4 R)
+
+private meta def isSparse (name : Name) : Bool := match name with
+  | .str _ s => s.startsWith "_sparseCasesOn" | _ => false
+
+private meta def isCast (name : Name) : Bool :=
+  name == ``Eq.ndrec_symm || name == ``Eq.ndrec || name == ``Eq.mpr || name == ``Eq.mp || name == ``cast
+
+/-- The major premise a recursor or `casesOn` application is stuck on. -/
+private meta def majorOf? (e : Expr) : MetaM (Option (Nat × Expr)) := do
+  let .const name _ := e.getAppFn | return none
+  let args := e.getAppArgs
+  match (← getEnv).find? name with
+  | some (.recInfo info) =>
+    let idx := info.getMajorIdx
+    return if h : idx < args.size then some (idx, args[idx]) else none
+  | _ =>
+    if isCasesOnRecursor (← getEnv) name then
+      let .str indName _ := name | return none
+      let ind ← getConstInfoInduct indName
+      let idx := ind.numParams + 1 + ind.numIndices
+      return if h : idx < args.size then some (idx, args[idx]) else none
+    else return none
+
+/-- The translation's fall-through combinator, `fun {α} body next => body next`,
+applied. -/
+private meta def isFallthrough (e : Expr) : Bool :=
+  e.getAppNumArgs == 3 && match e.getAppFn with
+    | .lam _ (.sort _) (.lam _ _ (.lam _ _ (.app (.bvar 1) (.bvar 0)) _) _) _ => true
+    | _ => false
+
+/-- Reduce the head by beta, zeta and iota steps, stopping at the fall-through
+combinator, which `whnfCore` would reduce, copying the code it falls through to
+into each failing arm. -/
+private meta partial def headReduce (e : Expr) : MetaM Expr := do
+  let e := e.consumeMData
+  if let .letE _ _ value body _ := e then return ← headReduce (body.instantiate1 value)
+  if e.getAppFn.isLambda then
+    if isFallthrough e then return e
+    let .lam _ _ body _ := e.getAppFn | return e
+    let args := e.getAppArgs
+    return ← headReduce (mkAppN (body.instantiate1 args[0]!) args[1:])
+  if let .proj .. := e.getAppFn then
+    if let some e' ← reduceProj? e.getAppFn then return ← headReduce (mkAppN e' e.getAppArgs)
+    return e
+  if let some e' ← reduceRecMatcher? e then
+    if e'.getAppFn.isConst || e'.getAppFn.isLambda || e'.isLet then return ← headReduce e'
+  return e
+
+/-- Reduce a match on the original side: unfold its matcher, `casesOn` and
+casts, and reduce majors that became constructors. A match in an arm is left
+for its own step, which relates its discriminants first. -/
+private meta partial def reduceSide (e : Expr) (top := true) : MetaM Expr := do
+  let e ← headReduce e
+  let .const name levels := e.getAppFn | return e
+  if (top && (← isMatcher name)) || isCasesOnRecursor (← getEnv) name || isSparse name || isCast name then
+    if let some (.defnInfo info) := (← getEnv).find? name then
+      let value ← instantiateValueLevelParams (.defnInfo info) levels
+      return ← reduceSide (value.beta e.getAppArgs) false
+  match ← majorOf? e with
+  | some (idx, major) =>
+    let major' ← whnfR major
+    if major' == major then return e
+    let e' := mkAppN e.getAppFn (e.getAppArgs.set! idx major')
+    if major'.getAppFn.isConst && (← isConstructorApp major') then reduceSide e' false else return e'
+  | none => return e
+
+/-- The renaming of a value of a type, when the type says how. -/
+private meta def renamerFor? (ρ type : Expr) : MetaM (Option Expr) := do
+  let type ← whnfR type
+  if type.isConstOf ``Lynx.Term then return some (← mkAppM ``Lynx.Term.rename #[ρ])
+  if type.isConstOf ``Lynx.Exception then return some (← mkAppM ``Lynx.Concurrent.Renaming.exception #[ρ])
+  if type.isAppOfArity ``List 1 then
+    let elem ← whnfR type.appArg!
+    if elem.isConstOf ``Lynx.Term then return some (← mkAppM ``Lynx.Term.renameList #[ρ])
+    if elem.isAppOfArity ``Prod 2 then
+      if (← whnfR elem.appFn!.appArg!).isConstOf ``Lynx.Term && (← whnfR elem.appArg!).isConstOf ``Lynx.Term then
+        return some (← mkAppM ``Lynx.Term.renameEntries #[ρ])
+  if type.isAppOfArity ``Array 1 then
+    if (← whnfR type.appArg!).isConstOf ``Lynx.Term then
+      return some (← mkAppM ``Lynx.Concurrent.Equivariant.renameArray #[ρ])
+  if type.isAppOfArity ``Option 1 then
+    if (← whnfR type.appArg!).isConstOf ``Lynx.Term then
+      return some (mkApp2 (mkConst ``Option.map [0, 0]) (mkConst ``Lynx.Term) (mkConst ``Lynx.Term) |>.app
+        (← mkAppM ``Lynx.Term.rename #[ρ]))
+  -- Other values renaming applies to, as pairs.
+  if (← whnfR (← inferType type)).isSort then
+    let cls := mkApp (mkConst ``Lynx.Concurrent.Equivariant.Renames) type
+    if let some inst ← (synthInstance? cls : MetaM _) then
+      return some (mkApp3 (mkConst ``Lynx.Concurrent.Equivariant.Renames.rename) type inst ρ)
+  return none
+
+/-- The renamed side of an original computation: each variable replaced by its
+renaming, as recorded or by its type. -/
+private meta def sigma (ρ : Expr) (e : Expr) (owner? : Option Expr := none) : WalkM Expr := do
+  let fvars := (collectFVars {} e).fvarIds
+  let pairs ← (← read).pairs.get
+  let mut source := #[]
+  let mut target := #[]
+  for f in fvars do
+    if let some (_, v) := pairs.find? (·.1 == f) then
+      source := source.push (.fvar f); target := target.push v; continue
+    if let some renamer ← renamerFor? ρ (← f.getType) then
+      source := source.push (.fvar f); target := target.push (mkApp renamer (.fvar f))
+    else if let some owner := owner? then
+      if (← whnfR (← f.getType)).isConstOf ``Lynx.Environment then
+        source := source.push (.fvar f)
+        target := target.push (mkApp3 (mkConst ``Lynx.Concurrent.Renaming.envOf) ρ owner (.fvar f))
+  return e.replaceFVars source target
+
+private meta partial def norm (e : Expr) : Expr :=
+  let e' := e.consumeMData.headBeta
+  if e' == e then e else norm e'
+
+/-- The applications of a constructor to a variable in an expression. -/
+private meta partial def appsOf (ctor : Name) (e : Expr) : Array Expr :=
+  let here := if e.isAppOfArity ctor 1 && e.appArg!.isFVar then #[e] else #[]
+  match e with
+  | .app f a => here ++ appsOf ctor f ++ appsOf ctor a
+  | .lam _ t b _ | .forallE _ t b _ => appsOf ctor t ++ appsOf ctor b
+  | .letE _ t v b _ => appsOf ctor t ++ appsOf ctor v ++ appsOf ctor b
+  | .mdata _ b => appsOf ctor b
+  | .proj _ _ b => appsOf ctor b
+  | _ => here
+
+/-- The structure variable a field comes from, through projections. -/
+private meta partial def structuralRoot? : Expr → Option FVarId
+  | .fvar f => some f
+  | .proj _ _ e => structuralRoot? e
+  | .app (.app (.const ``Array.toList _) _) e => structuralRoot? e
+  | .app (.const ``ByteArray.data _) e => structuralRoot? e
+  | .app (.app (.app (.const ``Prod.fst _) _) _) e => structuralRoot? e
+  | .app (.app (.app (.const ``Prod.snd _) _) _) e => structuralRoot? e
+  | _ => none
+
+/-- Record how the renamed side names a variable. -/
+private meta def pair (f : FVarId) (renamed : Expr) : WalkM Unit := do
+  (← read).pairs.modify (·.push (f, renamed))
+
+/-- Replace the goal by one relating a reduced original side to its renaming,
+which the kernel checks is the renamed side reduced the same way. -/
+private meta def advance (g : MVarId) (tgt L' : Expr) : WalkM MVarId := g.withContext do
+  let R' ← sigma (rhoOf tgt) L' (ownerOf? tgt)
+  g.replaceTargetDefEq (setParts tgt L' R')
+
+/-- The original side of a lemma's conclusion: the computation of a relation,
+or the renamed term of an equation `… = renamer (f …)`. -/
+private meta def originalOf? (conclusion : Expr) : Option Expr :=
+  if let some (L, _) := relParts? conclusion then some L
+  else if let some (_, _, rhs) := conclusion.eq? then (if rhs.isApp then some rhs.appArg! else none)
+  else none
+
+/-- A callee's lemma: `f.equivariant`, or the hypothesis of a function of the
+same mutual block. -/
+private meta def lemmaFor? (name : Name) : MetaM (Option Expr) := do
+  let lemma := name ++ `equivariant
+  if (← getEnv).contains lemma then return some (← mkConstWithFreshMVarLevels lemma)
+  -- A theorem of the mutual block being proven, as its recursive reference:
+  -- a hypothesis about the same function.
+  for decl in ← getLCtx do
+    -- Recursive references are auxiliary declarations.
+    unless decl.type.isForall do continue
+    let about ← forallTelescopeReducing decl.type fun _ conclusion =>
+      pure ((originalOf? conclusion).map (·.getAppFn.constName?))
+    if about == some (some name) then return some decl.toExpr
+  return none
+
+/-- Helpers of Lean's library that translated code and built-ins use, unfolded
+where they appear. -/
+private meta def helpers : List Name :=
+  [``Function.comp, ``id, ``Lynx.Except.orElse, ``Lynx.Except.andAlso, ``Lynx.Result.orElse,
+    ``Lynx.Result.andAlso]
+
+/-- What renaming keeps, by which the tactic rewrites renamed conditions,
+lookups and constructors. -/
+meta def lemmas : MetaM SimpTheorems := do
+  let names := [``Lynx.Term.fuel_rename, ``Lynx.Term.equalExact_rename, ``Lynx.Term.equal_rename,
+    ``Lynx.Term.nesting_rename, ``Lynx.Concurrent.Equivariant.hasPidOrRef_rename,
+    ``Lynx.Concurrent.Equivariant.find?_renameEntries, ``Lynx.Concurrent.Equivariant.filter_renameEntries,
+    ``Lynx.Concurrent.Equivariant.mapLookup_rename, ``Lynx.Concurrent.Equivariant.mapPut_rename,
+    ``Lynx.Concurrent.Equivariant.mapPutAll_rename, ``Lynx.Concurrent.Equivariant.renameEntries_reverse,
+    ``Lynx.Concurrent.Equivariant.getMapKeys_rename, ``Lynx.Concurrent.Equivariant.isMember_rename,
+    ``Lynx.Concurrent.Equivariant.list_rename, ``Lynx.Concurrent.Equivariant.properList?_rename,
+    ``Lynx.Term.rename_map, ``Lynx.Term.rename_tuple, ``Lynx.Term.rename_cons, ``Lynx.Term.rename_atom,
+    ``Lynx.Term.rename_integer, ``Lynx.Term.rename_nil, ``Lynx.Term.rename_float, ``Lynx.Term.rename_bitstring,
+    ``Lynx.Term.rename_function, ``Lynx.Term.renameList_cons, ``Lynx.Term.renameList_nil,
+    ``Lynx.Term.renameEntries_cons, ``Lynx.Term.renameEntries_nil, ``Option.isSome_map, ``Option.map_map,
+    ``Option.map_some, ``Option.map_none, ``Function.comp_def, ``eq_self, ``Option.bind_map,
+    ``Lynx.Concurrent.Equivariant.demonitorOptions_rename, ``Lynx.Concurrent.Equivariant.sendOptions_rename,
+    ``Lynx.Concurrent.Equivariant.classTerm_rename, ``Lynx.Concurrent.Equivariant.reason_rename,
+    ``Lynx.Concurrent.Equivariant.withReason_rename,
+    ``Lynx.Concurrent.Equivariant.rename_term, ``Lynx.Concurrent.Equivariant.rename_exception,
+    ``Lynx.Concurrent.Equivariant.rename_pair, ``Lynx.Term.rename_inj, ``Prod.mk.injEq, ``and_self,
+    ``Lynx.Concurrent.Equivariant.rename_option, ``Lynx.Concurrent.Equivariant.renameArray_size,
+    ``Lynx.Concurrent.Equivariant.rename_pair_fun, ``Lynx.Concurrent.Equivariant.rename_term_fun]
+  let mut thms : SimpTheorems := {}
+  for name in names do thms ← thms.addConst name
+  return thms
+
+mutual
+
+/-- Apply a lemma to a goal: its arguments by matching its conclusion's
+original side, its dispatcher hypotheses from the context, and its other
+hypotheses by walking them. -/
+private meta partial def applyLemma (g : MVarId) (lemma : Expr) (original : Expr) : WalkM Bool := g.withContext do
+  let (mvars, _, conclusion) ← forallMetaTelescopeReducing (← inferType lemma)
+  let some lemmaOriginal := originalOf? conclusion | return false
+  unless ← isDefEq lemmaOriginal original do return false
+  let tgt ← instantiateMVars (← g.getType)
+  unless ← withTransparency .default (isDefEq conclusion tgt) do return false
+  for m in mvars do
+    let m := m.mvarId!
+    if ← m.isAssigned then continue
+    let type ← instantiateMVars (← m.getType)
+    if type.isAppOf ``Lynx.Dispatcher.Equivariant then
+      let mut found := false
+      for decl in ← getLCtx do
+        if ← isDefEq decl.type type then m.assign decl.toExpr; found := true; break
+      -- The dispatcher one call depth down, from the one it came from.
+      unless found do
+        let inner := type.appArg!
+        for decl in ← getLCtx do
+          unless decl.type.isAppOf ``Lynx.Dispatcher.Equivariant do continue
+          let candidate? ← (observing? (do
+            let same ← mkEqRefl (← mkAppM ``Option.some #[inner])
+            mkAppM ``Lynx.Dispatcher.Equivariant.inner_of #[decl.toExpr, same]) : MetaM _)
+          if let some candidate := candidate? then
+            if ← isDefEq (← inferType candidate) type then m.assign candidate; found := true; break
+      unless found do throwError "lynx_equivariant: no equivariant dispatcher for{indentExpr type}"
+    else walk m
+  g.assign (mkAppN lemma mvars)
+  return true
+
+/-- Close `a' = renamer a` by a pure call's lemma, or by unfolding. -/
+private meta partial def relateEq (g : MVarId) : WalkM Unit := g.withContext do
+  let tgt ← instantiateMVars (← g.getType)
+  let some (_, lhs, rhs) := tgt.eq? | throwError "lynx_equivariant: not an equation{indentExpr tgt}"
+  if ← withTransparency .default (isDefEq lhs rhs) then
+    g.assign (← mkEqRefl lhs); return
+  -- A constructed term: its renaming is the constructor's on renamed fields.
+  if rhs.isAppOfArity ``Lynx.Term.rename 2 && lhs.getAppFn.isConst && lhs.getAppFn == rhs.appArg!.getAppFn then
+    let original := rhs.appArg!
+    let ρ := rhs.getArg! 0
+    let fieldRenamer? : Option Name := match original.getAppFn.constName? with
+      | some ``Lynx.Term.map => some ``Lynx.Term.renameEntries
+      | some ``Lynx.Term.cons => some ``Lynx.Term.rename
+      | _ => none
+    if let some renamer := fieldRenamer? then
+      let fields := original.getAppArgs
+      let fields' := lhs.getAppArgs
+      let mut proofs := #[]
+      for (f, f') in fields.zip fields' do
+        let goal ← mkFreshExprMVar (← mkEq f' (mkApp2 (mkConst renamer) ρ f))
+        relateEq goal.mvarId!
+        proofs := proofs.push goal
+      -- The kernel checks the constructor's renaming unfolds to it.
+      let mut proof ← mkEqRefl lhs.getAppFn
+      for p in proofs do proof ← mkCongr proof p
+      g.assign proof
+      return
+  if rhs.isApp then
+    let original := rhs.appArg!.headBeta
+    if let .const name _ := original.getAppFn then
+      if let some lemma ← lemmaFor? name then
+        if ← applyLemma g lemma original then return
+  -- Rewrite renamed lookups and constructors to their originals' renamings.
+  let ctx ← Simp.mkContext (simpTheorems := #[← lemmas]) (congrTheorems := ← getSimpCongrTheorems)
+  if let (none, _) ← simpTarget g ctx then return
+  throwError "lynx_equivariant: cannot relate{indentExpr tgt}"
+
+/-- Relate a computation to its run on renamed arguments. -/
+private meta partial def walk (g : MVarId) : WalkM Unit := g.withContext do
+  let tgt ← instantiateMVars (← g.getType)
+  if let some (type, lhs, rhs) := tgt.eq? then
+    -- A computed term that branches: relate it as a value.
+    -- Terms renamed through the class, renamed directly.
+    if (← whnfR type).isConstOf ``Lynx.Term && rhs.isAppOfArity ``Lynx.Concurrent.Equivariant.Renames.rename 4 then
+      let rhs' := mkApp2 (mkConst ``Lynx.Term.rename) (rhs.getArg! 2) rhs.appArg!
+      return ← walk (← g.replaceTargetDefEq (← mkEq lhs rhs'))
+    if (← whnfR type).isConstOf ``Lynx.Term && rhs.isAppOfArity ``Lynx.Term.rename 2 then
+      let original := rhs.appArg!
+      let .const name _ := original.getAppFn | return ← relateEq g
+      if (← isMatcher name) || name == ``ite || name == ``dite then
+        let trel ← mkAppM ``Lynx.Concurrent.Equivariant.TRel #[rhs.appFn!.appArg!, original, lhs]
+        return ← walk (← g.replaceTargetDefEq trel)
+    return ← relateEq g
+  if tgt.isForall then
+    let (h, g) ← g.intro1
+    -- A value matched against a literal: substitute it.
+    let g ← g.withContext do
+      let type ← whnfR (← h.getType)
+      if let some (_, lhs, rhs) := type.eq? then
+        if lhs.isFVar || rhs.isFVar then
+          if let some g' ← (observing? (subst g h) : MetaM _) then return g'
+      return g
+    return ← walk g
+  if tgt.isAppOf ``Lynx.Concurrent.Renaming.RequestRenamed then
+    let gs ← g.apply (← mkConstWithFreshMVarLevels ``Lynx.Concurrent.Renaming.requestRenamed_of_eq)
+    for g in gs do
+      if ← g.isAssigned then continue
+      if (← g.getType).isForall then
+        -- Not a publication: the constructors differ.
+        let (_, g) ← g.introN 3
+        g.contradiction
+      else walk g
+    return
+  let some (L, R) := relParts? tgt | throwError "lynx_equivariant: not a relation{indentExpr tgt}"
+  -- The fall-through combinator, kept apart so the code it falls through to
+  -- is walked once.
+  if isFallthrough L && isFallthrough R then
+    let rel := isRel tgt
+    let f ← mkConstWithFreshMVarLevels
+      (if rel then ``Lynx.Concurrent.Equivariant.rel_fallthrough else ``Lynx.Concurrent.Equivariant.x_fallthrough)
+    let type ← inferType f
+    let names ← forallTelescopeReducing type fun xs _ => xs.mapM fun x => x.fvarId!.getUserName
+    let (mvars, _, conclusion) ← forallMetaTelescopeReducing type
+    let index (n : Name) : Nat := (names.findIdx? (· == n)).get!
+    for (n, v) in [(`body, L.getArg! 1), (`body', R.getArg! 1), (`next, L.getArg! 2), (`next', R.getArg! 2)] do
+      mvars[index n]!.mvarId!.assign v
+    unless ← isDefEq conclusion tgt do throwError "lynx_equivariant: cannot relate the fall-through{indentExpr tgt}"
+    g.assign (mkAppN f mvars)
+    let (fvars, gb) ← mvars[index `bodies]!.mvarId!.introN 3
+    pair fvars[0]! (.fvar fvars[1]!)
+    walk gb
+    walk mvars[index `nexts]!.mvarId!
+    return
+  let L := norm L
+  let R := norm R
+  -- Falling through, or a match arm: its hypothesis relates it.
+  if L.getAppFn.isFVar then
+    let tgt := setParts tgt L R
+    for decl in ← getLCtx do
+      if decl.isImplementationDetail then continue
+      if ← isDefEq decl.type tgt then
+        g.assign decl.toExpr; return
+    let armL := L.getAppFn
+    let some armR := (← (← read).pairs.get).find? (·.1 == armL.fvarId!) |>.map (·.2)
+      | throwError "lynx_equivariant: no hypothesis for{indentExpr tgt}"
+    for decl in ← getLCtx do
+      if decl.isImplementationDetail || !decl.type.isForall then continue
+      let conclusion ← forallTelescopeReducing decl.type fun _ body => pure body
+      let some (cL, cR) := relParts? conclusion | continue
+      unless cL.getAppFn == armL && cR.getAppFn == armR do continue
+      -- Pattern variables from the original leaf, proofs from the renamed one.
+      let mut values := L.getAppArgs
+      for x in R.getAppArgs do
+        if ← isProp (← inferType x) then values := values.push x
+      g.assign (mkAppN decl.toExpr values)
+      return
+    throwError "lynx_equivariant: no hypothesis for{indentExpr tgt}"
+  if L.isLet || L.isMData then
+    return ← walk (← advance g tgt (← headReduce L))
+  if isTRel tgt then
+    let .const name _ := L.getAppFn | return ← relateEq (← g.replaceTargetDefEq (← mkEq R (← mkAppM ``Lynx.Concurrent.Equivariant.Renames.rename #[rhoOf tgt, L])))
+    unless (← isMatcher name) || name == ``ite || name == ``dite || isSparse name || isCast name ||
+        isCasesOnRecursor (← getEnv) name || (match (← getEnv).find? name with | some (.recInfo _) => true | _ => false) do
+      return ← relateEq (← g.replaceTargetDefEq (← mkEq R (← mkAppM ``Lynx.Concurrent.Equivariant.Renames.rename #[rhoOf tgt, L])))
+  let .const name _ := L.getAppFn | throwError "lynx_equivariant: unexpected{indentExpr L}"
+  let combinators : List (Name × Name) := if isRel tgt then
+      [(``Bind.bind, ``Lynx.Concurrent.Equivariant.rel_bind), (``Lynx.Result.bind, ``Lynx.Concurrent.Equivariant.rel_bind'),
+       (``Pure.pure, ``Lynx.Concurrent.Equivariant.rel_pure), (``Lynx.Result.ok, ``Lynx.Concurrent.Equivariant.rel_ok),
+       (``Lynx.Result.error, ``Lynx.Concurrent.Equivariant.rel_error),
+       (``Lynx.Result.ofExcept, ``Lynx.Concurrent.Equivariant.rel_ofExcept),
+       (``Lynx.Result.guard, ``Lynx.Concurrent.Equivariant.rel_guard),
+       (``Lynx.Result.tryWith, ``Lynx.Concurrent.Equivariant.rel_tryWith),
+       (``dite, ``Lynx.Concurrent.Equivariant.rel_dite), (``ite, ``Lynx.Concurrent.Equivariant.rel_ite),
+       (``Lynx.Result.send, ``Lynx.Concurrent.Equivariant.rel_send),
+       (``Lynx.Result.request, ``Lynx.Concurrent.Equivariant.rel_request),
+       (``Lynx.Result.get, ``Lynx.Concurrent.Equivariant.rel_get),
+       (``Lynx.Result.schedule, ``Lynx.Concurrent.Equivariant.rel_schedule)]
+    else if isTRel tgt then
+      [(``dite, ``Lynx.Concurrent.Equivariant.t_dite), (``ite, ``Lynx.Concurrent.Equivariant.t_ite)]
+    else
+      [(``Bind.bind, ``Lynx.Concurrent.Equivariant.x_bind), (``Except.bind, ``Lynx.Concurrent.Equivariant.x_bind'),
+       (``Pure.pure, ``Lynx.Concurrent.Equivariant.x_pure), (``Except.ok, ``Lynx.Concurrent.Equivariant.x_ok),
+       (``Except.error, ``Lynx.Concurrent.Equivariant.x_error),
+       (``MonadExcept.throw, ``Lynx.Concurrent.Equivariant.x_throw),
+       (``MonadExceptOf.throw, ``Lynx.Concurrent.Equivariant.x_throw'),
+       (``Lynx.Except.guard, ``Lynx.Concurrent.Equivariant.x_guard),
+       (``Lynx.Except.tryWith, ``Lynx.Concurrent.Equivariant.x_tryWith),
+       (``dite, ``Lynx.Concurrent.Equivariant.x_dite), (``ite, ``Lynx.Concurrent.Equivariant.x_ite),
+       (``Option.elim, ``Lynx.Concurrent.Equivariant.x_option_elim)]
+  -- Reading the environment: the renamed process reads its renamed one.
+  if isRel tgt && name == ``Bind.bind && (L.getArg! 4).isAppOf ``MonadState.get then
+    let gs ← g.apply (← mkConstWithFreshMVarLevels ``Lynx.Concurrent.Equivariant.rel_bind_get)
+    for g in gs do
+      unless ← g.isAssigned do walk g
+    return
+  if let some (_, lemma) := combinators.find? (·.1 == name) then
+    let gs ← g.apply (← mkConstWithFreshMVarLevels lemma)
+    for g in gs do
+      unless ← g.isAssigned do
+        -- A spawned child's PID is renamed as a name.
+        if name == ``Lynx.Result.schedule && (← g.getType).isForall && some g == gs.getLast? then
+          let (pid, g) ← g.intro1
+          pair pid (mkApp2 (mkConst ``Lynx.Concurrent.Renaming.name) (rhoOf tgt) (.fvar pid))
+          walk g
+        else walk g
+    return
+  if (← isMatcher name) || isSparse name || isCast name || isCasesOnRecursor (← getEnv) name ||
+      (match (← getEnv).find? name with | some (.recInfo _) => true | _ => false) then
+    return ← matchStep g tgt L R
+  if let some lemma ← lemmaFor? name then
+    if ← applyLemma g lemma L then return
+    throwError "lynx_equivariant: {name}.equivariant does not apply to{indentExpr L}"
+  -- A helper of the language, as `Option.elim`: unfold it.
+  if helpers.contains name then
+    if let some (.defnInfo info) := (← getEnv).find? name then
+      let .const _ levels := L.getAppFn | unreachable!
+      let value ← instantiateValueLevelParams (.defnInfo info) levels
+      return ← walk (← advance g tgt (value.beta L.getAppArgs))
+  throwError "lynx_equivariant: no lemma {name}.equivariant, for{indentExpr L}"
+
+/-- Relate two runs of the same match. Discriminants that are not variables are
+first related and generalized on both sides, then each arm is related once to
+its renamed arm, and the matcher is unfolded with the arms as variables. -/
+private meta partial def matchStep (g : MVarId) (tgt L R : Expr) : WalkM Unit := g.withContext do
+  if let some mL ← matchMatcherApp? L then
+    if let some mR ← matchMatcherApp? R then
+      for i in [0:mL.discrs.size] do
+        let d := mL.discrs[i]!
+        -- Variables, and constructors the matcher reduces on, need nothing.
+        if d.isFVar || (← isConstructorApp d) then continue
+        -- A field of a pair or structure: split the variable it comes from.
+        if let some f := structuralRoot? d then
+          if !(← isProp (← inferType d)) then
+            for sg in ← g.cases f do walk sg.mvarId
+            return
+        let type ← inferType d
+        let some renamer ← renamerFor? (rhoOf tgt) type | do
+          -- A value renaming leaves alone, as options parsed from terms.
+          if mR.discrs[i]! == d then continue
+          let eqGoal ← mkFreshExprMVar (← mkEq mR.discrs[i]! d)
+          relateEq eqGoal.mvarId!
+          let motive ← withLocalDeclD `z type fun z =>
+            mkLambdaFVars #[z] (setParts tgt L { mR with discrs := mR.discrs.set! i z }.toExpr)
+          let g' ← g.replaceTargetEq (setParts tgt L { mR with discrs := mR.discrs.set! i d }.toExpr)
+            (← mkCongrArg motive eqGoal)
+          let (fvars, g'') ← g'.generalize #[{ expr := d, xName? := `v }]
+          pair fvars[0]! (.fvar fvars[0]!)
+          return ← walk g''
+        let renamed := mkApp renamer d
+        let eqGoal ← mkFreshExprMVar (← mkEq mR.discrs[i]! renamed)
+        relateEq eqGoal.mvarId!
+        -- Every occurrence, as in the proof `match h : d with` passes, so it
+        -- stays about the discriminant.
+        let Rabs ← kabstract R mR.discrs[i]!
+        let motive ← withLocalDeclD `z type fun z =>
+          mkLambdaFVars #[z] (setParts tgt L (Rabs.instantiate1 z))
+        let g' ← g.replaceTargetEq (setParts tgt L (Rabs.instantiate1 renamed)) (← mkCongrArg motive eqGoal)
+        let (_, g'') ← g'.generalize #[{ expr := d, xName? := `v }]
+        return ← walk g''
+      -- Arms binding the numbers of a pid or reference are left in place, as
+      -- splitting the discriminant tells how the renamed side renames them.
+      let bindsNames ← mL.alts.anyM fun alt => do
+        lambdaTelescope alt fun xs _ => xs.anyM fun x => do
+          let type ← whnfR (← inferType x)
+          unless type.isAppOfArity ``List 1 do return false
+          return (← whnfR type.appArg!).isConstOf ``Nat
+      -- A recursive function keeps its arms in place, so its termination
+      -- proof sees how each recursive call's arguments came from the match.
+      let recursive := (← read).recursive
+      unless mL.alts.all (·.isFVar) || bindsNames || recursive do
+        return ← abstractAlts g tgt mL mR
+  let L' ← reduceSide L
+  if L' != L then
+    let g ← advance g tgt L'
+    if L'.getAppFn.isConst then
+      if (← majorOf? L').isSome then return ← splitMajor g L'
+    return ← walk g
+  splitMajor g L
+
+/-- The statement relating an arm to its renamed arm: for all its pattern
+variables, and proofs of the renamed side's hypotheses, the two are related.
+The numbers of pids and references the patterns bind are renamed as names. -/
+private meta partial def armStatement (tgt a a' : Expr) : WalkM Expr := do
+  let ρ := rhoOf tgt
+  let owner? := ownerOf? tgt
+  forallTelescopeReducing (← inferType a) fun xs _ => do
+    -- Numbers bound under `Term.pid` or `Term.reference` in the arm's hypotheses.
+    let mut names : Array (FVarId × Expr) := #[]
+    for x in xs do
+      let ty ← inferType x
+      if ← isProp ty then
+        for (ctor, renamer) in [(``Lynx.Term.pid, ``Lynx.Concurrent.Renaming.name),
+            (``Lynx.Term.reference, ``Lynx.Concurrent.Renaming.ref)] do
+          for app in appsOf ctor ty do
+            let f := app.appArg!.fvarId!
+            unless names.any (·.1 == f) do
+              names := names.push (f, ← mkAppM renamer #[ρ, app.appArg!])
+    for (f, v) in names do pair f v
+    let rec go (i : Nat) (args' : Array Expr) (extra : Array Expr) : WalkM Expr := do
+      if h : i < xs.size then
+        let x := xs[i]
+        let ty ← inferType x
+        if ← isProp ty then
+          let earlier := (List.range i).filter fun j => extra.contains args'[j]!
+          let ty' := (← sigma ρ ty owner?).replaceFVars (earlier.map (xs[·]!)).toArray (earlier.map (args'[·]!)).toArray
+          withLocalDeclD `h' ty' fun h' => go (i + 1) (args'.push h') (extra.push h')
+        else go (i + 1) (args'.push (← sigma ρ x owner?)) extra
+      else
+        mkForallFVars (xs ++ extra) (setParts tgt (mkAppN a xs) (mkAppN a' args'))
+    go 0 #[] #[]
+
+/-- Relate each arm once, then route through the match with the arms as
+variables, each leaf closed by its arm's hypothesis. -/
+private meta partial def abstractAlts (g : MVarId) (tgt : Expr) (mL mR : MatcherApp) : WalkM Unit := g.withContext do
+  let n := mL.alts.size
+  let altTypes ← mL.alts.mapM fun a => inferType a
+  let altTypes' ← mR.alts.mapM fun a => inferType a
+  let rec withAlts (i : Nat) (as as' hs : Array Expr) : WalkM Expr := do
+    if i < n then
+      withLocalDeclD `arm altTypes[i]! fun a => withLocalDeclD `arm' altTypes'[i]! fun a' => do
+        withLocalDeclD `harm (← armStatement tgt a a') fun h => withAlts (i + 1) (as.push a) (as'.push a') (hs.push h)
+    else
+      mkForallFVars (as ++ as' ++ hs) (setParts tgt { mL with alts := as }.toExpr { mR with alts := as' }.toExpr)
+  let general ← withAlts 0 #[] #[] #[]
+  let gm ← mkFreshExprMVar general
+  let mut proofs := #[]
+  for i in [0:n] do
+    let pm ← mkFreshExprMVar (← armStatement tgt mL.alts[i]! mR.alts[i]!)
+    walk pm.mvarId!
+    proofs := proofs.push pm
+  g.assign (mkAppN gm (mL.alts ++ mR.alts ++ proofs))
+  let (fvars, g') ← gm.mvarId!.introN (3 * n)
+  for i in [0:n] do
+    pair fvars[i]! (.fvar fvars[n + i]!)
+  walk g'
+
+/-- Split the major the original side is stuck on. A computed major is first
+related through its callee's lemma and generalized on both sides. -/
+private meta partial def splitMajor (g : MVarId) (L : Expr) : WalkM Unit := g.withContext do
+  let some (_, major) ← majorOf? L | throwError "lynx_equivariant: stuck{indentExpr L}"
+  -- Projections of constructors, as of a bitstring's bytes, reduce first.
+  let isProjection ← match major.getAppFn with
+    | .const name _ => pure (← getProjectionFnInfo? name).isSome
+    | .proj .. => pure true
+    | _ => pure false
+  let major ← if isProjection then whnfD major else pure major
+  let structural? : Option FVarId := if major.isFVar then none else structuralRoot? major
+  let goal ← instantiateMVars (← g.getType)
+  let ρ := rhoOf goal
+  let owner? := ownerOf? goal
+  let (fvar, g) ← if major.isFVar then pure (major.fvarId!, g)
+    else if let some f := structural? then pure (f, g)
+    else do
+      let renamedMajor ← sigma ρ major owner?
+      if renamedMajor == major then
+        -- Left alone by renaming, as decisions on atoms' names.
+        let (fvars, g') ← g.generalize #[{ expr := major }]
+        pair fvars[0]! (.fvar fvars[0]!)
+        pure (fvars[0]!, g')
+      else
+        let some renamer ← renamerFor? ρ (← inferType major)
+          | throwError "lynx_equivariant: cannot relate{indentExpr major}"
+        let renamed := mkApp renamer major
+        let eqGoal ← mkFreshExprMVar (← mkEq renamedMajor renamed)
+        relateEq eqGoal.mvarId!
+        let tgt ← instantiateMVars (← g.getType)
+        let some (L, R) := relParts? tgt | throwError "lynx_equivariant: not a relation{indentExpr tgt}"
+        let Rabs ← kabstract R renamedMajor
+        let motive ← withLocalDeclD `z (← inferType major) fun z =>
+          mkLambdaFVars #[z] (setParts tgt L (Rabs.instantiate1 z))
+        let g' ← g.replaceTargetEq (setParts tgt L (Rabs.instantiate1 renamed)) (← mkCongrArg motive eqGoal)
+        let (fvars, g'') ← g'.generalize #[{ expr := major, xName? := `v }]
+        pure (fvars[0]!, g'')
+  let subgoals ← g.cases fvar
+  for sg in subgoals do
+    -- The numbers of a pid or reference are renamed as names.
+    if sg.ctorName == ``Lynx.Term.pid || sg.ctorName == ``Lynx.Term.reference then
+      if let some (e : Expr) := sg.fields[0]? then
+        if e.isFVar then
+          let renamed ← sg.mvarId.withContext do
+            mkAppM (if sg.ctorName == ``Lynx.Term.pid then ``Lynx.Concurrent.Renaming.name
+              else ``Lynx.Concurrent.Renaming.ref) #[ρ, e]
+          pair e.fvarId! renamed
+    walk sg.mvarId
+
+end
+
+/-- Prove a goal relating a function's application to its application on
+renamed arguments, unfolding the function once on both sides by its equation. -/
+meta def prove (g : MVarId) : MetaM Unit := do
+  let ref ← IO.mkRef #[]
+  let recursive ← g.withContext do
+    let tgt ← instantiateMVars (← g.getType)
+    let some (L, _) := relParts? tgt | return false
+    let some name := L.getAppFn.constName? | return false
+    return (← getUnfoldEqnFor? name (nonRec := false)).isSome
+  /- Rewrite an application by its function's unfolding equation, which for
+  recursive functions holds only as a theorem. -/
+  let unfold (e : Expr) : MetaM (Option (Expr × Expr)) := do
+    let .const name _ := e.getAppFn | return none
+    let some eqn ← getUnfoldEqnFor? name (nonRec := true) | return none
+    let eqn ← mkConstWithFreshMVarLevels eqn
+    let (mvars, _, eqnType) ← forallMetaTelescopeReducing (← inferType eqn)
+    let some (_, lhs, rhs) := eqnType.eq? | return none
+    unless ← isDefEq lhs e do return none
+    return some (← instantiateMVars rhs, ← instantiateMVars (mkAppN eqn mvars))
+  let rewriteAt (g : MVarId) (e : Expr) (rebuild : Expr → Expr) : MetaM MVarId := do
+    let some (body, proof) ← unfold e | return g
+    let motive ← withLocalDeclD `z (← inferType e) fun z => mkLambdaFVars #[z] (rebuild z)
+    g.replaceTargetEq (rebuild body) (← mkCongrArg motive proof)
+  let g ← g.withContext do
+    let tgt ← instantiateMVars (← g.getType)
+    if let some (L, R) := relParts? tgt then
+      let g ← rewriteAt g L fun z => setParts tgt z R
+      let tgt ← instantiateMVars (← g.getType)
+      let some (L, R) := relParts? tgt | return g
+      rewriteAt g R fun z => setParts tgt L z
+    else pure g
+  walk g |>.run { pairs := ref, recursive }
+
+end Walk
+
+/-- Prove a translated function equivariant (`Lynx.Concurrent.Equivariant`),
+following its code. -/
+syntax (name := equivariantTactic) "lynx_equivariant" : tactic
+
+@[tactic equivariantTactic] public meta def evalEquivariant : Tactic := fun _ => do
+  let g ← getMainGoal
+  let (_, g) ← g.intros
+  g.withContext do prove g
+  replaceMainGoal []
+
+/-- The equivariance statement of a function, by its type: each argument of a
+type renaming applies to renamed on one side, dispatchers assumed equivariant,
+and the result related as `Rel`, `XRel`, or renamed. -/
+public meta def statement? (f : Expr) : MetaM (Option Expr) := do
+  let fType ← inferType f
+  withLocalDeclD `ρ (mkConst ``Lynx.Concurrent.Renaming) fun ρ =>
+  withLocalDeclD `owner (mkConst ``Lynx.PID) fun owner =>
+  forallTelescopeReducing fType fun args result => do
+    let result ← whnfR result
+    let mut right := #[]
+    let mut hypotheses := #[]
+    for a in args do
+      let type ← inferType a
+      if let some renamer ← renamerFor? ρ type then right := right.push (mkApp renamer a)
+      else right := right.push a
+      if (← whnfR type).isConstOf ``Lynx.Dispatcher then
+        hypotheses := hypotheses.push (← mkAppM ``Lynx.Dispatcher.Equivariant #[ρ, a])
+    let original := mkAppN f args
+    let renamed := mkAppN f right
+    let term := mkConst ``Lynx.Term
+    let some (conclusion, effectful) ← (do
+        if result.isAppOfArity ``Lynx.Result 1 then
+          return some (← mkAppM ``Lynx.Concurrent.Equivariant.Rel #[ρ, owner, original, renamed], true)
+        if ← isDefEq result (mkApp2 (mkConst ``Except [0, 0]) (mkConst ``Lynx.Exception) term) then
+          return some (← mkAppM ``Lynx.Concurrent.Equivariant.XRel #[ρ, original, renamed], false)
+        if let some renamer ← renamerFor? ρ result then
+          return some (← mkEq renamed (mkApp renamer original), false)
+        return none : MetaM (Option (Expr × Bool))) | return none
+    let rec bind (i : Nat) (hs : Array Expr) : MetaM Expr := do
+      if h : i < hypotheses.size then
+        withLocalDeclD `dispatcher hypotheses[i] fun hyp => bind (i + 1) (hs.push hyp)
+      else
+        mkForallFVars (#[ρ] ++ (if effectful then #[owner] else #[]) ++ args ++ hs) conclusion
+    some <$> bind 0 #[]
+
+/-- State and prove `f.equivariant` for each function, by `lynx_equivariant`. -/
+syntax (name := equivariantLemmas) "lynx_equivariant_lemmas " ident+ : command
+
+@[command_elab equivariantLemmas] public meta def elabEquivariantLemmas : Command.CommandElab := fun stx => do
+  for id in stx[1].getArgs do
+    let name ← Command.liftCoreM <| realizeGlobalConstNoOverloadWithInfo id
+    let statement ← Command.liftTermElabM do
+      let some statement ← statement? (← mkConstWithLevelParams name)
+        | throwError "lynx_equivariant_lemmas: no statement for the type of {name}"
+      withOptions (pp.fullNames.set · true) (PrettyPrinter.delab statement)
+    let lemma := mkIdent (`_root_ ++ name ++ `equivariant)
+    Command.elabCommand (← `(public theorem $lemma : $statement := by lynx_equivariant))
+
+end Lynx.Equivariance
