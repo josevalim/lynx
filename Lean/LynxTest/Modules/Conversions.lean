@@ -303,6 +303,37 @@ private meta def radixCases : List ((Term × Term) × String) := [
 #guard radixCases.all fun ((value, base), expected) =>
   erlang (Erlang.erlang.«integer_to_binary/2» value base) == expected
 
+/-! `integer_to_list/1`, checked against Erlang/OTP 29.1.1 on a 64-bit system, around
+the bounds of small integers, where OTP switches between its two formatting paths. -/
+
+private meta def charCodes : Term → Option (List String)
+  | .nil => some []
+  | .cons (.integer code) rest => (charCodes rest).map (toString code :: ·)
+  | _ => none
+
+/-- A list of integers as Erlang's `~w` writes it, or the error. -/
+private meta def charlist : Except Exception Term → String
+  | .ok list => match charCodes list with
+    | some values => "[" ++ ",".intercalate values ++ "]"
+    | none => "invalid"
+  | .error (.error (.atom error)) => error
+  | _ => "invalid"
+
+private meta def integerListCases : List (Term × String) := [
+  ((.integer (0)), "[48]"),
+  ((.integer (-45)), "[45,52,53]"),
+  ((.integer (576460752303423487)), "[53,55,54,52,54,48,55,53,50,51,48,51,52,50,51,52,56,55]"),
+  ((.integer (576460752303423488)), "[53,55,54,52,54,48,55,53,50,51,48,51,52,50,51,52,56,56]"),
+  ((.integer (-576460752303423488)), "[45,53,55,54,52,54,48,55,53,50,51,48,51,52,50,51,52,56,56]"),
+  ((.integer (-576460752303423489)), "[45,53,55,54,52,54,48,55,53,50,51,48,51,52,50,51,52,56,57]"),
+  ((.integer (1180591620717411303424)),
+    "[49,49,56,48,53,57,49,54,50,48,55,49,55,52,49,49,51,48,51,52,50,52]"),
+  ((.atom "1"), "badarg"),
+  (.nil, "badarg"),
+  ((binary "12"), "badarg")]
+#guard integerListCases.all fun (input, expected) =>
+  charlist (Erlang.erlang.«integer_to_list/1» input) == expected
+
 private meta def iolistSizeCases : List (Term × String) := [
   ((bits [1,2] 0), "2"),
   ((codes [1] (.cons (bits [2,3] 0) (bits [4] 0))), "4"),

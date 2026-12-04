@@ -120,6 +120,7 @@
   "is_atom/1": {"pure": true},
   "iolist_to_binary/1": {"pure": true},
   "iolist_size/1": {"pure": true},
+  "integer_to_list/1": {"pure": true},
   "integer_to_binary/2": {"pure": true},
   "integer_to_binary/1": {"pure": true},
   "hd/1": {"pure": true},
