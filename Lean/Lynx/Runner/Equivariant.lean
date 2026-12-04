@@ -233,7 +233,7 @@ private meta def lemmaFor? (name : Name) : MetaM (Option Expr) := do
 /-- Helpers of Lean's library that translated code and built-ins use, unfolded
 where they appear. -/
 private meta def helpers : List Name :=
-  [``Function.comp, ``id, ``Lynx.Except.orElse, ``Lynx.Except.andAlso, ``Lynx.Result.orElse,
+  [``Function.comp, ``id, ``Lynx.Result.receiveWith, ``Lynx.Except.orElse, ``Lynx.Except.andAlso, ``Lynx.Result.orElse,
     ``Lynx.Result.andAlso]
 
 /-- What renaming keeps, by which the tactic rewrites renamed conditions,
@@ -257,7 +257,8 @@ meta def lemmas : MetaM SimpTheorems := do
     ``Lynx.Concurrent.Equivariant.rename_term, ``Lynx.Concurrent.Equivariant.rename_exception,
     ``Lynx.Concurrent.Equivariant.rename_pair, ``Lynx.Term.rename_inj, ``Prod.mk.injEq, ``and_self,
     ``Lynx.Concurrent.Equivariant.rename_option, ``Lynx.Concurrent.Equivariant.renameArray_size,
-    ``Lynx.Concurrent.Equivariant.rename_pair_fun, ``Lynx.Concurrent.Equivariant.rename_term_fun]
+    ``Lynx.Concurrent.Equivariant.rename_pair_fun, ``Lynx.Concurrent.Equivariant.rename_term_fun,
+    ``Sum.map_inl, ``Sum.map_inr]
   let mut thms : SimpTheorems := {}
   for name in names do thms ← thms.addConst name
   return thms
@@ -342,6 +343,13 @@ private meta partial def walk (g : MVarId) : WalkM Unit := g.withContext do
     if (← whnfR type).isConstOf ``Lynx.Term && rhs.isAppOfArity ``Lynx.Concurrent.Equivariant.Renames.rename 4 then
       let rhs' := mkApp2 (mkConst ``Lynx.Term.rename) (rhs.getArg! 2) rhs.appArg!
       return ← walk (← g.replaceTargetDefEq (← mkEq lhs rhs'))
+    -- Other values that branch, as a selector's choice, related as values.
+    if rhs.isAppOfArity ``Lynx.Concurrent.Equivariant.Renames.rename 4 then
+      let original ← headReduce rhs.appArg!
+      if let .const name _ := original.getAppFn then
+        if (← isMatcher name) || name == ``ite || name == ``dite then
+          let trel ← mkAppM ``Lynx.Concurrent.Equivariant.TRel #[rhs.getArg! 2, original, ← headReduce lhs]
+          return ← walk (← g.replaceTargetDefEq trel)
     if (← whnfR type).isConstOf ``Lynx.Term && rhs.isAppOfArity ``Lynx.Term.rename 2 then
       let original := rhs.appArg!
       let .const name _ := original.getAppFn | return ← relateEq g
@@ -359,6 +367,11 @@ private meta partial def walk (g : MVarId) : WalkM Unit := g.withContext do
           if let some g' ← (observing? (subst g h) : MetaM _) then return g'
       return g
     return ← walk g
+  -- A side condition the context has, as the renamed environment fitting.
+  if tgt.isAppOf ``Lynx.Concurrent.Renaming.EnvFits then
+    for decl in ← getLCtx do
+      if ← isDefEq decl.type tgt then g.assign decl.toExpr; return
+    throwError "lynx_equivariant: no hypothesis for{indentExpr tgt}"
   if tgt.isAppOf ``Lynx.Concurrent.Renaming.RequestRenamed then
     let gs ← g.apply (← mkConstWithFreshMVarLevels ``Lynx.Concurrent.Renaming.requestRenamed_of_eq)
     for g in gs do
@@ -413,6 +426,9 @@ private meta partial def walk (g : MVarId) : WalkM Unit := g.withContext do
       g.assign (mkAppN decl.toExpr values)
       return
     throwError "lynx_equivariant: no hypothesis for{indentExpr tgt}"
+  -- An unreachable branch.
+  if L.isAppOfArity ``False.elim 2 then
+    g.assign (← mkFalseElim tgt (L.getArg! 1)); return
   if L.isLet || L.isMData then
     return ← walk (← advance g tgt (← headReduce L))
   if isTRel tgt then
@@ -432,7 +448,8 @@ private meta partial def walk (g : MVarId) : WalkM Unit := g.withContext do
        (``Lynx.Result.send, ``Lynx.Concurrent.Equivariant.rel_send),
        (``Lynx.Result.request, ``Lynx.Concurrent.Equivariant.rel_request),
        (``Lynx.Result.get, ``Lynx.Concurrent.Equivariant.rel_get),
-       (``Lynx.Result.schedule, ``Lynx.Concurrent.Equivariant.rel_schedule)]
+       (``Lynx.Result.schedule, ``Lynx.Concurrent.Equivariant.rel_schedule),
+       (``Lynx.Result.receive, ``Lynx.Concurrent.Equivariant.rel_receive)]
     else if isTRel tgt then
       [(``dite, ``Lynx.Concurrent.Equivariant.t_dite), (``ite, ``Lynx.Concurrent.Equivariant.t_ite)]
     else
@@ -525,7 +542,9 @@ private meta partial def matchStep (g : MVarId) (tgt L R : Expr) : WalkM Unit :=
       -- A recursive function keeps its arms in place, so its termination
       -- proof sees how each recursive call's arguments came from the match.
       let recursive := (← read).recursive
-      unless mL.alts.all (·.isFVar) || bindsNames || recursive do
+      -- So do matches on the dispatcher, whose hypothesis then follows the split.
+      let onDispatcher ← mL.discrs.anyM fun d => do return (← whnfR (← inferType d)).isConstOf ``Lynx.Dispatcher
+      unless mL.alts.all (·.isFVar) || bindsNames || recursive || onDispatcher do
         return ← abstractAlts g tgt mL mR
   let L' ← reduceSide L
   if L' != L then

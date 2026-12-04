@@ -37,6 +37,7 @@ class Renames (α : Type) where
   ⟨fun ρ sum => sum.map (Renames.rename ρ) (Renames.rename ρ)⟩
 @[reducible] instance : Renames Unit := ⟨fun _ unit => unit⟩
 @[reducible] instance : Renames ReceiveTimeout := ⟨fun _ timeout => timeout⟩
+@[reducible] instance : Renames Empty := ⟨fun _ empty => empty⟩
 
 variable {ρ : Renaming} {owner : PID} {α β : Type} [Renames α] [Renames β]
 
@@ -63,6 +64,8 @@ abbrev Rel (ρ : Renaming) (owner : PID) (r r' : Result α) : Prop :=
 @[expose] def rex (ρ : Renaming) : Except Exception α → Except Exception α
   | .ok value => .ok (Renames.rename ρ value)
   | .error exception => .error (ρ.exception exception)
+
+@[reducible] instance : Renames (Except Exception α) := ⟨rex⟩
 
 /-- Pure computations related by a renaming: the second is the renamed first. -/
 abbrev XRel (ρ : Renaming) (x x' : Except Exception α) : Prop := x' = rex ρ x
@@ -118,6 +121,24 @@ theorem rel_send {target target' : PID} {message message' : Term} {k k' : Result
 theorem rel_request {query query' : Request} (queries : ρ.RequestRenamed query query')
     {k k' : Term → Result α} (next : ∀ v, Rel ρ owner (k v) (k' (v.rename ρ))) :
     Rel ρ owner (.request query k) (.request query' k') := .request queries next
+
+/-- A receive whose selector picks renamed values from renamed messages, in
+the renamed process. -/
+theorem rel_receive {γ : Type} [Renames γ] {timeout : ReceiveTimeout}
+    {select select' : Environment → Term → Option γ} {next next' : Option γ → Result α}
+    (selects : ∀ env message, ρ.EnvFits owner env →
+      select' (ρ.envOf owner env) (message.rename ρ) = Renames.rename ρ (select env message))
+    (nexts : ∀ found, Rel ρ owner (next found) (next' (Renames.rename ρ found))) :
+    Rel ρ owner (.receive timeout select next) (.receive timeout select' next') := by
+  refine .receive timeout (fun value value' => value' = Renames.rename ρ value) (fun env message fits => ?_) ?_
+  · rw [selects env message fits]
+    cases select env message with
+    | none => exact .none
+    | some value => exact .some rfl
+  · intro found found' related
+    cases related with
+    | none => exact nexts none
+    | some same => subst same; exact nexts (some _)
 
 theorem rel_get {k k' : Environment → Result α}
     (next : ∀ env, ρ.EnvFits owner env → Rel ρ owner (k env) (k' (ρ.envOf owner env))) :
@@ -290,6 +311,28 @@ theorem t_ite {c c' : Prop} {inst : Decidable c} {inst' : Decidable c'} (same : 
     {t e t' e' : α} (ts : c → TRel ρ t t') (es : ¬c → TRel ρ e e') :
     TRel ρ (@ite _ c inst t e) (@ite _ c' inst' t' e') :=
   ite_rel (γ := α) (γ' := α) (related := fun a b => TRel ρ a b) same ts es
+
+private theorem toExceptRead_related {β β' : Type} {related : β → β' → Prop} {c : Result β} {c' : Result β'}
+    (relates : ResultRenamed ρ owner related c c') {env : Environment} (fits : ρ.EnvFits owner env)
+    (readOnly : c.IsReadOnly) (readOnly' : c'.IsReadOnly) :
+    ExceptRenamed ρ related (c.toExceptRead env readOnly) (c'.toExceptRead (ρ.envOf owner env) readOnly') := by
+  induction relates generalizing env with
+  | ok same => exact .ok same
+  | error exception => exact .error exception
+  | get _ ih => exact ih env fits fits (readOnly env) (readOnly' _)
+  | _ => exact absurd readOnly id
+
+/-- A read-only computation's result, as a receive's guard reads it in the
+renamed process. -/
+theorem _root_.Lynx.Result.toExceptRead.equivariant {c c' : Result α} (related : Rel ρ owner c c')
+    {env : Environment} (fits : ρ.EnvFits owner env) (readOnly : c.IsReadOnly) (readOnly' : c'.IsReadOnly) :
+    c'.toExceptRead (ρ.envOf owner env) readOnly' = rex ρ (c.toExceptRead env readOnly) := by
+  have relates := toExceptRead_related related fits readOnly readOnly'
+  generalize c.toExceptRead env readOnly = x at relates
+  generalize c'.toExceptRead (ρ.envOf owner env) readOnly' = x' at relates
+  cases relates with
+  | ok same => subst same; rfl
+  | error exception => rfl
 
 /-! ### Exceptions -/
 
