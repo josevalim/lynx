@@ -996,16 +996,19 @@ def Explained (elapsed : PID → Nat → Nat) (roots : List (PID × Task α)) (t
     (processId, origin, pushInput input inputs, pushDigest origin digest input) :: hist.filter (·.1 != processId)
   | none => hist
 
-/-- The histories after a step of a configuration, from its key and event. -/
+/-- The histories after a step of a configuration, from its key: what the
+process took in, the child it spawned, or the value it chose, which its task
+and the state give, whatever the step's event. -/
 @[expose] public def Hist.step (hist : Hist) (state : State) (tasks : List (PID × Task α)) (key : Key)
-    (event : Event) : Hist :=
+    (_event : Event) : Hist :=
   match key with
   | .own processId =>
     match tasks.lookup processId with
     | some task =>
-      let extended := hist.extend processId (task.ownInput state processId)
-      match event, hist.lookup processId with
-      | .spawn _ child, some (origin, inputs, digest) =>
+      let input := task.ownInput state processId
+      let extended := hist.extend processId input
+      match input, hist.lookup processId with
+      | .spawn child, some (origin, inputs, digest) =>
         (child, origin, .child :: inputs, mixHash digest (hash Input.child)) :: extended
       | _, _ => extended
     | none => hist
@@ -1016,10 +1019,16 @@ def Explained (elapsed : PID → Nat → Nat) (roots : List (PID × Task α)) (t
       | some input => hist.extend processId input
       | none => hist
     | none => hist
-  | .choose processId _ =>
-    match event with
-    | .request _ _ (some value) => hist.extend processId (.reply value)
-    | _ => hist
+  | .choose processId index =>
+    match tasks.lookup processId with
+    | some task =>
+      match task.wait with
+      | some (.choose domain, _) =>
+        match domain[index]? with
+        | some value => hist.extend processId (.reply value)
+        | none => hist
+      | _ => hist
+    | none => hist
   | _ => hist
 
 /-- The histories of tasks that are their own first tasks. -/
@@ -1401,6 +1410,48 @@ private theorem apart_of_apply {before after : List (PID × Task α)} {transitio
   · exact (List.pairwise_append.mp (List.pairwise_append.mp pairwise).1).2.2 other mem entry mem'
   · exact fun same => (List.pairwise_append.mp pairwise).2.2 entry (List.mem_append_right _ mem') other mem same.symm
 
+/-- A process's choice at an index is the value of its domain there. -/
+private theorem Task.choices_index {state : State} {processId : PID} {task : Task α} {transition : Transition α}
+    {index : Nat} (mem : (transition, index) ∈ (task.choices state processId).zipIdx) :
+    ∃ domain next value, task.wait = some (.choose domain, next) ∧ domain[index]? = some value ∧
+      transition.tasks = [(processId, task.replay state.elapsed (.reply value))] := by
+  rcases task with ⟨computation, finish, wait, loop⟩
+  rcases wait with _ | ⟨_ | _ | _ | domain, next⟩
+  all_goals try (simp [Task.choices] at mem)
+  have found := List.mem_zipIdx_iff_getElem?.mp mem
+  simp only [Task.choices, Kernel.map_eq, List.getElem?_map, Option.map_eq_some_iff] at found
+  obtain ⟨value, inDomain, rfl⟩ := found
+  exact ⟨domain, next, value, rfl, inDomain, by simp [Task.replay]⟩
+
+/-- A process's own step spawns a process exactly when it takes in the child. -/
+private theorem Task.ownInput_spawn {state : State} {processId child : PID} {task : Task α}
+    {transition : Transition α} (mem : transition ∈ task.own state processId) :
+    task.ownInput state processId = .spawn child ↔ transition.event = .spawn processId child := by
+  rcases task with ⟨computation, finish, wait, loop⟩
+  cases wait with
+  | some w => simp [Task.own] at mem
+  | none =>
+  cases computation with
+  | schedule options body next =>
+    simp [Task.own] at mem; subst mem
+    simp [Task.ownInput, eq_comm]
+  | receive timeout select next =>
+    simp only [Task.own] at mem
+    split at mem
+    · simp at mem; subst mem; simp [Task.ownInput, *]
+    · split at mem
+      · simp at mem
+      · split at mem
+        · simp at mem
+        · simp at mem; subst mem; simp [Task.ownInput, *]
+  | request query next =>
+    simp only [Task.own] at mem
+    simp only [Task.ownInput]
+    split at mem <;> simp at mem <;> subst mem <;> rename_i answered <;> simp only [answered] <;>
+      (repeat' split) <;> simp [Loop.input] <;> split <;> simp
+  | error e => cases e <;> simp [Task.own, Task.returned, Task.ended] at mem <;> subst mem <;> simp [Task.ownInput]
+  | _ => simp [Task.own, Task.returned, Task.ended] at mem <;> subst mem <;> simp [Task.ownInput]
+
 /-- A process's own step that spawns a process leaves the child a task of its own. -/
 private theorem Task.own_spawn {state : State} {processId parent child : PID} {task : Task α}
     {transition : Transition α} (mem : transition ∈ task.own state processId)
@@ -1468,7 +1519,7 @@ theorem Explained.step {elapsed : PID → Nat → Nat} {roots : List (PID × Tas
     · intro other mem
       split
       · rename_i child origin' inputs' digest' spawned history'
-        obtain ⟨-, childTask, member⟩ := Task.own_spawn possible spawned
+        obtain ⟨-, childTask, member⟩ := Task.own_spawn possible ((Task.ownInput_spawn possible).mp spawned)
         have : (other.1 == child) = false := by simp [apart other mem _ member]
         simp [List.lookup_cons, this, lookup_extend_other _ _ (others other mem)]
       · exact lookup_extend_other _ _ (others other mem)
@@ -1491,7 +1542,7 @@ theorem Explained.step {elapsed : PID → Nat → Nat} {roots : List (PID × Tas
           split
           · rename_i child origin' inputs' digest' spawned' history'
             have : (processId == child) = false := by
-              simp [Ne.symm (Task.own_spawn possible spawned').1]
+              simp [Ne.symm (Task.own_spawn possible ((Task.ownInput_spawn possible).mp spawned')).1]
             simp only [List.lookup_cons, this]
             exact lookup_extend_self history
           · exact lookup_extend_self history
@@ -1501,7 +1552,7 @@ theorem Explained.step {elapsed : PID → Nat → Nat} {roots : List (PID × Tas
           ⟨anchored.1, fun idle => ?_, Task.continues_of (fun _ h => by cases h) (fun _ _ _ h => by cases h),
             fun same => by cases same⟩,
           fun _ found => by cases found⟩
-        · rw [spawned, history]; simp
+        · rw [(Task.ownInput_spawn possible).mpr spawned, history]; simp
         · rw [replayAll_cons, replayed, replayedEntry, within]
         · rw [replayed] at idle
           have := (idle.own possible).1
@@ -1509,6 +1560,7 @@ theorem Explained.step {elapsed : PID → Nat → Nat} {roots : List (PID × Tas
           cases this
   · obtain ⟨⟨transition, index⟩, possible, rfl, rfl, rfl, -⟩ := choose
     simp only at possible distinctNext ⊢
+    obtain ⟨domain, next, value, waiting, valued, tasks⟩ := Task.choices_index possible
     have possible : transition ∈ task.choices state processId := by
       have := List.mem_zipIdx_iff_getElem?.mp possible
       exact List.mem_of_getElem? this
@@ -1520,8 +1572,9 @@ theorem Explained.step {elapsed : PID → Nat → Nat} {roots : List (PID × Tas
       rcases List.mem_append.mp mem with mem | mem
       · exact (List.pairwise_append.mp distinct).2.2 other mem (processId, task) (by simp) same
       · exact (List.pairwise_cons.mp (List.pairwise_append.mp distinct).2.1).1 other mem same.symm
-    obtain ⟨domain, value, event, tasks⟩ := Task.choices_replay possible
-    simp only [Hist.step, event]
+    have found : (before ++ (processId, task) :: after).lookup processId = some task :=
+      lookup_of_mem distinct (by simp)
+    simp only [Hist.step, found, waiting, valued]
     apply Explained.apply explained
     · intro other mem; exact lookup_extend_other _ _ (others other mem)
     · intro entry member
