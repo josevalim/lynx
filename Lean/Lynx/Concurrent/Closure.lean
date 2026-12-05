@@ -1763,7 +1763,7 @@ theorem name_append_cons (ρ : Renaming) (parent : PID) (child : Nat) (rest : Li
     induction names generalizing start with
     | nil => simp
     | cons n names ih =>
-      simp only [List.cons_append, Renaming.namesFrom_cons, ih, List.append_assoc, List.singleton_append, List.nil_append]
+      simp only [List.cons_append, Renaming.namesFrom_cons, ih, List.append_assoc, List.nil_append]
   simpa [Renaming.name] using this [] parent
 
 /-- Renamings that fit a state, and its renamed state, compose. -/
@@ -1817,5 +1817,78 @@ theorem keyGuards_spec {counts numbers : Canonical.Points} {fixed : List (PID ×
       exact ⟨origin, inputs, rfl, inputsFit_spec this.1, fun input mem => this.2 input mem⟩
   · have := fixes entry mem n (List.mem_range.mpr (Nat.lt_succ_of_le le))
     simpa using this
+
+/-! ### Keys and histories -/
+
+/-- A history as keys hold it spawns its children where the history did. -/
+theorem childrenSpawned_erase (elapsed : PID → Nat → Nat) (root : Task Term) :
+    ∀ {inputs : List Input}, Settles elapsed root inputs → ChildrenSpawned elapsed root (eraseInputs inputs)
+  | [], _ => trivial
+  | input :: rest, ⟨settles, _, _, _, spawning⟩ => by
+    have previous := childrenSpawned_erase elapsed root settles
+    by_cases dropped : input = .wait (.choose [])
+    · have : eraseInputs (input :: rest) = eraseInputs rest := by simp [eraseInputs, dropped]
+      rw [this]; exact previous
+    · have kept : eraseInputs (input :: rest) = input.eraseTurns :: eraseInputs rest := by
+        simp [eraseInputs, dropped]
+      rw [kept]
+      by_cases child : input = .child
+      · subst child
+        refine ⟨previous, ?_⟩
+        obtain ⟨below, -⟩ := replayAll_below elapsed root settles
+        have parent := spawning rfl
+        revert below parent
+        generalize replayAll elapsed root rest = task
+        generalize replayAll elapsed root (eraseInputs rest) = task'
+        intro below parent
+        cases parent with
+        | mk =>
+          cases below with
+          | same => exact ⟨_, _, _, _, _, _, rfl⟩
+      · cases input <;> first | exact absurd rfl child | exact previous
+
+/-- The histories a key's processes are rebuilt with relate to those of a
+configuration whose key, erased, is the key renamed. -/
+theorem histRel_of_entries (ρ : Renaming) (elapsed : PID → Nat → Nat) {roots : List (PID × Task Term)} {hist : Hist} :
+    ∀ {keyTasks : List (PID × Option (PID × List Input))} {tasks : List (PID × Task Term)} {entries},
+      keyTasks.mapM (entryOf elapsed roots) = some entries →
+      (keyTasks.map fun (processId, history?) => (ρ.name processId, history?.map fun (origin, inputs) =>
+          (ρ.name origin, (inputs.filter (· != .wait (.choose []))).map (renameInput ρ)))) =
+        tasks.map (fun entry => (entry.1, (hist.lookup entry.1).map fun history =>
+          (history.1, eraseInputs history.2.1))) →
+      HistRel ρ (fun processId => processId ∈ keyTasks.map (·.1)) (entries.map (·.2)) hist
+  | [], _, _, _, _ => fun _ inside => by simp at inside
+  | (processId, history?) :: rest, tasks, entries, found, same => by
+    cases tasks with
+    | nil => simp at same
+    | cons head tail =>
+      simp only [List.map_cons, List.cons.injEq, Prod.mk.injEq] at same
+      obtain ⟨⟨named, histories⟩, same⟩ := same
+      simp only [List.mapM_cons, Option.bind_eq_bind, Option.pure_def] at found
+      cases history? with
+      | none => simp [entryOf] at found
+      | some history =>
+        obtain ⟨origin, inputs⟩ := history
+        cases rootFound : roots.lookup origin with
+        | none => simp [entryOf, rootFound] at found
+        | some root =>
+          cases restFound : rest.mapM (entryOf elapsed roots) with
+          | none => simp [entryOf, rootFound, restFound] at found
+          | some restEntries =>
+            simp only [entryOf, rootFound, restFound, Option.map_some, Option.bind_some, Option.some.injEq] at found
+            subst found
+            have previous := histRel_of_entries ρ elapsed restFound same
+            intro other inside
+            simp only [List.map_cons, List.mem_cons] at inside
+            by_cases here : other = processId
+            · subst here
+              simp only [List.map_cons, List.lookup_cons, beq_self_eq_true, Option.map_some]
+              rw [named]
+              revert histories
+              cases hist.lookup head.1 <;>
+                simp [renameHistory, eraseHistory, renameHistory_filterMap, eraseInputs_filterMap]
+            · have differ : (other == processId) = false := by simp [here]
+              simp only [List.map_cons, List.lookup_cons, differ]
+              exact previous other (inside.resolve_left here)
 
 end Lynx.Concurrent.Closure
