@@ -158,7 +158,6 @@ def input : Input → m Input
   | .receive env message => return .receive (← environment names env) (← term names message)
   | .reply value => return .reply (← term names value)
   | .wait w => return .wait (← wait names w)
-  | .answer pid answered => return .answer (← names.pid pid) (← state names answered)
   | .spawn child => return .spawn (← names.pid child)
   | .start _ argument => return .start turnsLeft (← term names argument)
   | .turn _ argument | .idle argument => return .turn turnsLeft (← term names argument)

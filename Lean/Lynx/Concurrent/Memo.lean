@@ -434,8 +434,6 @@ def StateKey.state (key : StateKey) (elapsed : PID → Nat → Nat) : State :=
   { processes := key.processes, timers := key.timers, persistent := key.persistent,
     timerCanceled := key.timerCanceled, published := key.published, elapsed }
 
-theorem State.key_state (state : State) : state.key.state state.elapsed = state := rfl
-
 /-- What a process's computation takes in at a step. -/
 public inductive Input where
   | env (view : Environment)
@@ -445,7 +443,10 @@ public inductive Input where
   | timeout
   | reply (value : Term)
   | wait (wait : Wait)
-  | answer (processId : PID) (state : StateKey)
+  /-- A request answered by continuing with a computation, which is waiting for
+  the persistent term update the process staged, then replying (`staged`), or
+  exhausting, as no other request is answered so (`State.request_continue`). -/
+  | continued (staged : Bool)
   | child
   /-- The first turn of a process's loop, which starts it (`Loop.top`). -/
   | start (remaining : Nat) (argument : Term)
@@ -470,7 +471,7 @@ namespace Same
   | .receive a m, .receive b n => environment a b && Term.same m n
   | .reply a, .reply b => Term.same a b
   | .wait a, .wait b => wait a b
-  | .answer p s, .answer q s' => pid p q && stateKey s s'
+  | .continued a, .continued b => a == b
   | .start n a, .start m b | .turn n a, .turn m b => n == m && Term.same a b
   | .idle a, .idle b => Term.same a b
   | .canceled p c d, .canceled q c' d' => pid p q && c == c' && d == d'
@@ -484,7 +485,7 @@ public theorem eq_of_input : ∀ a b : Input, input a b = true → a = b := by
   · rw [eq_of_environment _ _ same.1, Term.eq_of_same _ _ same.2]
   · rw [Term.eq_of_same _ _ same]
   · rw [eq_of_wait _ _ same]
-  · rw [eq_of_pid _ _ same.1, eq_of_stateKey _ _ same.2]
+  · rw [eq_of_bool _ _ same]
   · rw [eq_of_nat _ _ same.1, Term.eq_of_same _ _ same.2]
   · rw [eq_of_nat _ _ same.1, Term.eq_of_same _ _ same.2]
   · rw [Term.eq_of_same _ _ same]
@@ -497,6 +498,20 @@ public theorem input_refl : ∀ a : Input, input a a = true := by
 end Same
 
 public instance : DecidableEq Input := Same.decEqOf Same.input Same.eq_of_input Same.input_refl
+
+/-- What a process staging a persistent term update replies once it is visible. -/
+def _root_.Lynx.Request.stagedReply : Request → Term
+  | .persistentErase _ => .atom "true"
+  | _ => .atom "ok"
+
+/-- A request is answered by continuing only to wait for the persistent term
+update the process staged, then reply, or to exhaust. -/
+theorem State.request_continue {β : Type} {state state' : State} {processId : PID} {next : Term → Result β}
+    {query : Request} {computation : Result β} (answered : state.request processId next query = .continue computation state') :
+    computation = .error .exhausted ∨ computation = .request .persistentAwait fun _ => next query.stagedReply := by
+  cases query <;> unfold State.request at answered <;> (repeat' split at answered) <;>
+    (try simp_all [State.stage, Exception.exhaustedBy, Request.stagedReply]) <;>
+    (split at answered <;> (try simp_all [Exception.exhaustedBy])) <;> (split at answered <;> simp_all)
 
 /-- The task a task becomes as it takes in an input. -/
 def Task.replay (elapsed : PID → Nat → Nat) : Task α → Input → Task α
@@ -514,10 +529,9 @@ def Task.replay (elapsed : PID → Nat → Nat) : Task α → Input → Task α
       let value := .integer ((duration : Int) - (elapsed processId count : Int))
       ⟨(loop.continue query next value).1, finish, none, (loop.continue query next value).2⟩
   | ⟨.request query next, finish, none, loop⟩, .wait wait => ⟨.request query next, finish, some (wait, next), loop⟩
-  | ⟨.request query next, finish, none, loop⟩, .answer processId key =>
-      match (key.state elapsed).request processId next query with
-      | .continue computation _ => ⟨computation, finish, none, loop⟩
-      | _ => ⟨.request query next, finish, none, loop⟩
+  | ⟨.request query next, finish, none, loop⟩, .continued true =>
+      ⟨.request .persistentAwait fun _ => next query.stagedReply, finish, none, loop⟩
+  | ⟨.request _ _, finish, none, loop⟩, .continued false => ⟨.error .exhausted, finish, none, loop⟩
   | ⟨_, finish, some (_, next), loop⟩, .reply value => ⟨next value, finish, none, loop⟩
   | ⟨.request (.iterate _ _) next, finish, none, .top⟩, .start remaining argument =>
       ⟨next argument, finish, none, .turns remaining next⟩
@@ -568,7 +582,10 @@ when the request starts one, or the value. -/
             | none => loop.input query value
           | _ => loop.input query value
         | .wait wait _ => .wait wait
-        | .continue _ _ => .answer processId state.key
+        | .continue computation _ =>
+          .continued (match computation with
+            | .error _ => false
+            | _ => true)
         | .suspended => .next
     | _ => .next
 
@@ -650,7 +667,8 @@ theorem Task.own_replay {state : State} {processId : PID} {task : Task α} {tran
       all_goals rfl
     · rename_i computation state' answer
       simp at mem; subst mem; simp at member; subst member
-      left; exact ⟨rfl, by simp [Task.ownInput, answer, Task.replay, State.key_state]⟩
+      left; refine ⟨rfl, ?_⟩
+      rcases State.request_continue answer with rfl | rfl <;> simp [Task.ownInput, answer, Task.replay]
     · rename_i wait state' answer
       simp at mem; subst mem; simp at member; subst member
       left; exact ⟨rfl, by simp [Task.ownInput, answer, Task.replay]⟩
@@ -934,6 +952,8 @@ private theorem replay_keeps_loop (elapsed : PID → Nat → Nat) {β : Type} {c
         ⟨computation', finish, wait', .turns remaining' body⟩ := by
   cases input
   case child => exact absurd rfl notChild
+  case continued staged =>
+    cases staged <;> cases computation <;> cases wait <;> exact ⟨_, _, _, rfl⟩
   all_goals
     cases computation <;> cases wait <;>
       first
@@ -1081,7 +1101,7 @@ private theorem anchorOf_suffix : ∀ {inputs anchor : List Input}, anchorOf inp
     simp only [anchorOf, Option.some.injEq] at found; subst found; exact ⟨[], rfl⟩
   | .env _ :: rest, _, found | .next :: rest, _, found | .spawn _ :: rest, _, found
   | .receive .. :: rest, _, found | .timeout :: rest, _, found | .reply _ :: rest, _, found
-  | .wait _ :: rest, _, found | .answer .. :: rest, _, found | .canceled .. :: rest, _, found => by
+  | .wait _ :: rest, _, found | .continued _ :: rest, _, found | .canceled .. :: rest, _, found => by
     simp only [anchorOf] at found
     obtain ⟨earlier, rfl⟩ := anchorOf_suffix found
     exact ⟨_ :: earlier, rfl⟩
