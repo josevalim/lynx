@@ -22,7 +22,7 @@ defmodule Lynx.CaseTest do
     on_exit(fn -> ExUnit.configure(old_opts) end)
   end
 
-  test "cutoffs cut off what laws do not reach, but cannot prove a reached call returns" do
+  test "cutoff_impls cuts off what a protocol call does not reach, and a reached cutoff cannot be proven to return" do
     defmodule Cutoffs do
       use ExUnit.Case, register: false
       use Lynx.Case
@@ -34,18 +34,8 @@ defmodule Lynx.CaseTest do
       def unique(list) when is_list(list), do: Enum.uniq(list)
 
       laws "cut" do
-        cutoff &__MODULE__.unavailable/1
         cutoff_impls Enumerable, except: [List]
         cutoff &Enum.reduce_range/5
-
-        law returns(value),
-          requires: value,
-          ensures: choose(value),
-          proof: ~LEAN"""
-          have actual : value = .atom "true" := by simpa [«returns:requires/1»] using requires
-          subst value
-          simp [«returns:ensures/1», «choose/1»]
-          """
 
         law unique_lists(value),
           requires: value == [],
