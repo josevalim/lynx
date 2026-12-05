@@ -13,7 +13,10 @@ defmodule Lynx.CaseTest do
       include: [],
       exclude: [],
       only_test_ids: nil,
-      max_failures: :infinity
+      max_failures: :infinity,
+      trace: false,
+      slowest: 0,
+      slowest_modules: 0
     )
 
     on_exit(fn -> ExUnit.configure(old_opts) end)
