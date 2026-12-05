@@ -142,6 +142,6 @@ public theorem _root_.Erlang.erlang.«monitor/3».equivariant (ρ : Lynx.Concurr
     · split <;> rename_i same <;> (try simp_all) <;> exact Lynx.Concurrent.Equivariant.rel_error rfl
 
 lynx_equivariant_lemmas
-  Erlang.erlang.«process_info/2»
+  Erlang.erlang.«process_info/2» Erlang.erlang.«element/2»
 
 end Lynx.Equivariance.Builtins

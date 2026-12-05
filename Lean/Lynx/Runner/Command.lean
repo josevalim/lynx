@@ -1164,7 +1164,7 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
     let start := mkIdent `Lynx.Servers.GenServer.start
     pure (Unhygienic.run `($start $dispatcher $module $callbacks $argument))
   | "servers_root" => do
-    fields j ["kind", "servers", "roles", "moves", "instances", "publishes", "always", "span"]
+    fields j ["kind", "servers", "roles", "moves", "instances", "publishes", "always", "unlimited", "span"]
     let dispatcher ← requireDispatcher "run servers"
     if (← get).pureContext then throw "computations returning Except cannot run servers"
     let servers ← (← arr j "servers").mapM fun server => do
@@ -1197,6 +1197,9 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
     -- A law over any number of moves and instances takes them as variables.
     let count (key : String) : DecodeM (TSyntax `term) := do
       let value ← field j key
+      -- Clients taking any number of moves take as many as the call depth.
+      if value.getStr?.toOption == some "depth" then
+        return Unhygienic.run `($(mkIdent ``Lynx.Servers.GenServer.depth) $dispatcher)
       match value.getNat? with
       | .ok count => pure ⟨Syntax.mkNumLit (toString count)⟩
       | .error _ => do
@@ -1216,6 +1219,9 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
         let body ← term map info false (← field always "body")
         pure (Unhygienic.run `($(mkIdent ``Option.some) (fun $states:ident => $body)))
       | .error _ => pure (Unhygienic.run `($(mkIdent ``Option.none)))
+    if (field j "unlimited").isOk then
+      return Unhygienic.run `($root $dispatcher [$servers,*] [$roles,*] $moves $instances
+        $publishes $property $(mkIdent ``true))
     pure (Unhygienic.run `($root $dispatcher [$servers,*] [$roles,*] $moves $instances
       $publishes $property))
   | "label" => do
@@ -1777,7 +1783,7 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
     pure (Unhygienic.run `(mutual $decls:command* end))
   | "theorem" => do
     fields j ["kind", "name", "params", "requires", "ensures", "reaches", "proof", "span",
-      "table", "servers", "clients", "accept", "trust", "unbounded"]
+      "table", "servers", "clients", "accept", "trust", "unbounded", "unlimited"]
     let params ← (← arr j "params").mapM fun p => do
       pure (mkIdent (Name.mkSimple (← p.getStr?)))
     let arity := params.size
@@ -1811,7 +1817,7 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
     -- The postcondition, which every run meets, or with `reaches` the property some run meets.
     -- A law over any number of clients and moves states its servers'
     -- invariants instead (`unbounded`).
-    let unbounded := (field j "unbounded").isOk
+    let unbounded := (field j "unbounded").isOk || (field j "unlimited").isOk
     let reaches ← match field j "ensures", field j "reaches" with
       | .ok _, .error _ => pure false
       | .error _, .ok _ => pure true
@@ -1874,7 +1880,20 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
     -- A direct postcondition implies it holds when run, in every run. A
     -- property that some run reaches is stated through `Lynx.reachable`.
     -- A law over servers states that its runs settle (`Lynx.Servers.concurrent`).
-    let goal ← match field j "unbounded", field j "servers" with
+    -- A law whose clients take any number of moves states that every
+    -- configuration of every run is safe (`Lynx.Servers.safely`), at some
+    -- call depth.
+    let unlimitedGoal ← match field j "unlimited" with
+      | .ok unlimited => do
+        fields unlimited ["server", "servers", "clients"]
+        let server := functionName (← str unlimited "server") arity
+        let servers := Syntax.mkNumLit (toString (← (← field unlimited "servers").getNat?))
+        let clients := Syntax.mkNumLit (toString (← (← field unlimited "clients").getNat?))
+        pure (some (someDepth (Unhygienic.run
+          `($(mkIdent `Lynx.Servers.safely) $servers $clients ($apply $server $table $depth $args*)))))
+      | .error _ => pure none
+    let goal ← if let some goal := unlimitedGoal then pure goal else
+      match field j "unbounded", field j "servers" with
       | .ok unbounded, _ => do
         -- A law over any number of clients and moves states that every run,
         -- for every call depth, keeps each server's states within its
@@ -2050,9 +2069,17 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
   -- which the servers then do not check as they run.
   let infinite (key : String) : Bool :=
     (field server key).toOption.bind (·.getStr?.toOption) == some "infinity"
-  let unbounded := infinite "moves"
-  unless unbounded == infinite "instances" do
-    throw "a law's moves and instances must both be bounded or both be infinity"
+  let unbounded := infinite "moves" && infinite "instances"
+  -- A law over a fixed number of clients, each taking any number of moves,
+  -- is proven by the closure search, which checks what holds at every point
+  -- of every run, so it states only an `always` property, if any.
+  let unlimited := infinite "moves" && !infinite "instances"
+  if infinite "instances" && !infinite "moves" then
+    throw "a law's instances can be infinity only when its moves are"
+  if unlimited && kind != "always" then
+    throw "a law whose clients take any number of moves states only an always property"
+  if unlimited && !params.isEmpty then
+    throw "a law whose clients take any number of moves takes no arguments"
   let invariants := servers.map fun target => (field target "invariant").toOption
   let lawParams := params
   let params := if unbounded then params ++ #[var (toJson "lynx_moves"), var (toJson "lynx_instances")]
@@ -2070,6 +2097,7 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
   let roles ← arr server "roles"
   let count (key : String) : Except String Json := do
     if unbounded then return var (toJson s!"lynx_{key}")
+    if unlimited && key == "moves" then return toJson "depth"
     pure (toJson (← (← field server key).getNat?))
   let instances ← count "instances"
   let publishes ← match field server "publishes" with
@@ -2079,6 +2107,7 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
   let body := Json.mkObj [("kind", "servers_root"), ("servers", Json.arr servers),
     ("roles", Json.arr roles), ("moves", ← count "moves"),
     ("instances", instances), ("publishes", toJson publishes), ("span", Json.arr #[])]
+  let body := if unlimited then body.setObjVal! "unlimited" (toJson true) else body
   -- An always property is called by the servers with the law's variables and
   -- the published states.
   let body ← match field j "always" with
@@ -2109,6 +2138,10 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
       ("invariants", Json.arr invariants)])
     return some (definition, statement)
   let instances ← (← field server "instances").getNat?
+  if unlimited then
+    let statement := statement.setObjVal! "unlimited" (Json.mkObj [("server", toJson s!"{name}:server"),
+      ("servers", toJson servers.size), ("clients", toJson (roles.size * instances))])
+    return some (definition, statement)
   let accept := Json.mkObj [("servers", Json.arr (← names servers)),
     ("roles", Json.arr (← names roles)), ("instances", toJson instances),
     ("publishes", toJson (publishes || kind == "always")), ("checks", Json.arr #[← field j kind])]
@@ -2632,7 +2665,11 @@ private def inputImports (files : Array Json) (entry : Json) (env : Lean.Environ
     return id.getId.toString
   -- Proofs of equivariance use the built-ins' lemmas.
   if (field entry "equivariant").toOption == some (.bool true) then
-    return imports.push "Lynx.Runner.Equivariant.Builtins"
+    return (imports.push "Lynx.Runner.Equivariant.Builtins").push "Lynx.Servers.Equivariant"
+  -- Laws whose clients take any number of moves are proven from them too.
+  let contents := ((field entry "contents").toOption.bind (·.getArr?.toOption)).getD #[]
+  if contents.any (fun content => (field content "unlimited").isOk) then
+    return (imports.push "Lynx.Runner.Equivariant.Builtins").push "Lynx.Servers.Equivariant"
   return imports
 
 /-- Lean options set at the top of every translated module. -/

@@ -455,6 +455,18 @@ theorem mapLookup_rename (entries : List (Term × Term)) (key : Term) :
     Term.mapLookup (Term.renameEntries ρ entries) (key.rename ρ) = (Term.mapLookup entries key).map (Term.rename ρ) := by
   simp only [Term.mapLookup, find?_renameEntries, Option.map_map, Function.comp_def]
 
+@[simp] theorem getElem?_renameList (terms : List Term) (index : Nat) :
+    (Term.renameList ρ terms)[index]? = terms[index]?.map (Term.rename ρ) := by
+  simp [Term.renameList_eq]
+
+@[simp] theorem getElem?_renameArray (terms : Array Term) (index : Nat) :
+    (renameArray ρ terms)[index]? = terms[index]?.map (Term.rename ρ) := by
+  simp [renameArray, Term.renameList_eq]
+
+@[simp] theorem map_ite_none {α β : Type} (f : α → β) (condition : Prop) [Decidable condition] (value : Option α) :
+    (if condition then value else none).map f = if condition then value.map f else none := by
+  split <;> rfl
+
 /-- The renamed environment's own pid. -/
 theorem envOf_currentPid (owner : PID) (env : Environment) :
     (ρ.envOf owner env).currentPid = ρ.name env.currentPid := rfl
@@ -640,5 +652,53 @@ theorem _root_.Lynx.Dispatcher.pure.equivariant {dispatcher : Dispatcher} (equiv
     XRel ρ (dispatcher.pure function arguments) (dispatcher.pure (function.rename ρ) (renameArray ρ arguments)) := by
   cases equivariant with
   | intro pure _ _ _ => exact pure function arguments
+
+theorem foldr_cons_rename : ∀ terms : List Term,
+    (terms.foldr Term.cons Term.nil).rename ρ = (Term.renameList ρ terms).foldr Term.cons Term.nil
+  | [] => rfl
+  | term :: rest => by simp [Term.rename_cons, foldr_cons_rename rest]
+
+/-- A program without function values dispatches every call to an error,
+renamed with its function and arguments. -/
+theorem lookup_nil (function : Term) (arguments : Array Term) :
+    Dispatcher.lookup [] (function.rename ρ) (renameArray ρ arguments) =
+      match Dispatcher.lookup [] function arguments with
+      | .ok found => .ok found
+      | .error exception => .error (ρ.exception exception) := by
+  cases function with
+  | function external module name arity captures =>
+    simp only [Term.rename_function, Dispatcher.lookup, renameArray_size, Dispatcher.find]
+    split
+    · simp [Dispatcher.badfun, Renaming.exception, Term.rename_tuple, Term.rename_function]
+    · simp [Dispatcher.badarity, Renaming.exception, Term.rename_tuple, Term.rename_function]
+      rw [← Array.foldr_toList, foldr_cons_rename]
+  | _ => simp [Dispatcher.lookup, Dispatcher.badfun, Renaming.exception, Term.rename_tuple]
+
+theorem lookup_nil_error (function : Term) (arguments : Array Term) :
+    ∃ exception, Dispatcher.lookup [] function arguments = .error exception := by
+  unfold Dispatcher.lookup
+  split
+  · split <;> simp [Dispatcher.find]
+  · exact ⟨_, rfl⟩
+
+theorem step_nil_equivariant {inner : Option Dispatcher}
+    (inners : ∀ next, inner = some next → next.Equivariant ρ) :
+    (Dispatcher.step [] inner).Equivariant ρ := by
+  refine .intro (fun function arguments => ?_) (fun owner function arguments => ?_)
+    (fun module name arity => ?_) inners
+  · obtain ⟨exception, failed⟩ := lookup_nil_error function arguments
+    simp only [Dispatcher.step, lookup_nil, failed]
+    rfl
+  · obtain ⟨exception, failed⟩ := lookup_nil_error function arguments
+    simp only [Dispatcher.step, lookup_nil, failed]
+    exact .error exception
+  · simp only [Dispatcher.step]
+    cases module <;> cases name <;> simp [Dispatcher.named, Dispatcher.find, Term.rename, Term.mapNames]
+
+theorem _root_.Lynx.Dispatcher.ofTable_nil_equivariant :
+    ∀ depth, (Dispatcher.ofTable [] depth).Equivariant ρ
+  | 0 => step_nil_equivariant fun _ found => by cases found
+  | depth + 1 => step_nil_equivariant fun _ found => by
+    cases found; exact Dispatcher.ofTable_nil_equivariant depth
 
 end Lynx.Concurrent.Equivariant
