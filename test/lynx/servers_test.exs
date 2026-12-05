@@ -8,6 +8,16 @@ defmodule Lynx.ServersTest.Counter do
   def handle_call(:bump, _from, count), do: {:reply, count, count + 1}
 end
 
+defmodule Lynx.ServersTest.Flipper do
+  # Replies to each bump with its state, and flips it.
+  use Lynx.Recorder
+  use GenServer
+
+  def init(state), do: {:ok, state}
+
+  def handle_call(:bump, _from, state), do: {:reply, state, not state}
+end
+
 defmodule Lynx.ServersTest.Bumper do
   # Bumps the counter on each move.
   use Lynx.Recorder
@@ -104,6 +114,7 @@ defmodule Lynx.ServersTest do
     ChoosingBumper,
     Counter,
     CountingBumper,
+    Flipper,
     SeeingBumper
   }
 
@@ -128,6 +139,9 @@ defmodule Lynx.ServersTest do
 
   defp seen_below?(count, [{_, %{seen: seen}} | bumpers]),
     do: seen < count and seen_below?(count, bumpers)
+
+  # The flipper holds a boolean.
+  def flipped?([{_, state}]), do: is_boolean(state)
 
   # Servers that defer their replies with `GenServer.reply/2` are verified in
   # examples/model_checker/lock.exs, too costly to run here.
@@ -203,6 +217,20 @@ defmodule Lynx.ServersTest do
           using requires
       rcases this with rfl | rfl <;>
         exact ⟨8, Lynx.Servers.reachable_of_schedule _ 1 2 (fun _ _ => 0) (by lynx_witness)⟩
+      """
+  end
+
+  laws "flipper" do
+    # Tests: `bound: [moves: :infinity, instances: n]`, proven by the closure
+    # search for any number of moves, with clients calling function values,
+    # so the program's function table is related to its renamings.
+    server_law flipper_flips,
+      config: %{servers: %{counter: {Flipper, false}}, clients: %{bumpers: {CallingBumper, nil}}},
+      bound: [moves: :infinity, instances: 2],
+      always: flipped?(states.servers.counter),
+      trust: :native,
+      proof: ~LEAN"""
+      exact ⟨8, Lynx.Servers.safely_of_closed (budget := 100000) (by lynx_check_native)⟩
       """
   end
 
