@@ -928,6 +928,7 @@ private def State.requestEffect (state : State) (processId : PID) : Request → 
           (Effect.cancelTimer (Kernel.filter (·.reference != reference))).andThen
             (.modify processId fun process => { process with cancels := process.cancels + 1 })
       | none => {}
+  | .dropTimer reference => .retime (Kernel.filter (·.reference != reference))
   | .persistentGet _ | .persistentAwait => {}
   | .persistentPut key value new =>
       if state.persistent.staged.isSome then {} else
@@ -1018,6 +1019,9 @@ private theorem Realizes.request (state : State) (processId : PID) (next : Term 
     cases found : Kernel.find? (·.reference == reference) state.timers with
     | none => exact Realizes.refl _
     | some timer => exact (Realizes.cancelTimer _ _).andThen (Realizes.modify _ _ _)
+  | dropTimer reference =>
+    simp only [State.requestEffect, State.request]
+    exact Realizes.retime _ _
   | persistentGet _ | persistentAwait =>
     simp only [State.requestEffect, State.request]
     repeat' split

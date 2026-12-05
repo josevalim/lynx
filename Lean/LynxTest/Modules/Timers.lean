@@ -138,6 +138,41 @@ theorem cancel_badarg :
     Lynx.sequential («cancel_timer/1» dispatcher (.atom "timer")) =
       .error (.error (.atom "badarg")) := by cbv
 
+/-- With `{info, false}`, canceling replies `ok` whether the timer fired or
+not, and a canceled timer sends nothing. -/
+theorem drop_timer :
+    Concurrent.check (oneOf [.tuple #[.atom "ok", .atom "timeout"], .tuple #[.atom "ok", tick]] ·.outcome) 32
+      (.start {} (do
+        let timer ← startTick
+        let dropped ← «cancel_timer/2» dispatcher timer (Term.list [.tuple #[.atom "info", .atom "false"]])
+        let message ← receiveOrTimeout
+        .ok (.tuple #[dropped, message]))) = true := by cbv
+
+private def cancelWith (options : Term) : Result := do
+  let reference ← «make_ref/0» dispatcher
+  «cancel_timer/2» dispatcher reference options
+
+private def option (key value : String) : Term := .tuple #[.atom key, .atom value]
+
+/-- Options as OTP reads them, compared on the BEAM of OTP 29: the last of each wins,
+and any other option, or an improper list, is `badarg`. -/
+theorem cancel_options :
+    Lynx.sequential (cancelWith .nil) = .ok (.atom "false") ∧
+    Lynx.sequential (cancelWith (Term.list [option "info" "false"])) = .ok (.atom "ok") ∧
+    Lynx.sequential (cancelWith (Term.list [option "info" "false", option "info" "true"])) =
+      .ok (.atom "false") ∧
+    Lynx.sequential (cancelWith (Term.list [option "async" "false", option "info" "false"])) =
+      .ok (.atom "ok") ∧
+    Lynx.sequential (cancelWith (Term.list [option "abs" "true"])) = .error (.error (.atom "badarg")) ∧
+    Lynx.sequential (cancelWith (Term.list [.atom "foo"])) = .error (.error (.atom "badarg")) ∧
+    Lynx.sequential (cancelWith (Term.list [option "info" "maybe"])) = .error (.error (.atom "badarg")) ∧
+    Lynx.sequential (cancelWith (.cons (option "info" "false") (.atom "x"))) =
+      .error (.error (.atom "badarg")) ∧
+    Lynx.sequential («cancel_timer/2» dispatcher (.atom "timer") .nil) = .error (.error (.atom "badarg")) ∧
+    Lynx.sequential («cancel_timer/2» dispatcher (.atom "timer") (Term.list [option "info" "false"])) =
+      .error (.error (.atom "badarg")) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> cbv
+
 theorem send_after_negative_time :
     Lynx.sequential («send_after/3» dispatcher (.integer (-1)) (.pid []) tick) =
       .error (.error (.atom "badarg")) := by cbv

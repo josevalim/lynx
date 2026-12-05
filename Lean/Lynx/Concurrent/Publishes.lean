@@ -902,6 +902,11 @@ private theorem State.Kept.request {ok : Allowed} {base : State} {except : PID �
       exact ⟨⟨good.1.1, good.1.2.1, fun timer mem => good.1.2.2 _ (by
         simp only [Kernel.filter_eq, List.mem_filter] at mem; exact mem.1)⟩, good.2⟩
     · exact good
+  | dropTimer reference =>
+    unfold State.request
+    dsimp only
+    exact ⟨⟨good.1.1, good.1.2.1, fun timer mem => good.1.2.2 _ (by
+      simp only [Kernel.filter_eq, List.mem_filter] at mem; exact mem.1)⟩, good.2⟩
   | _ =>
     unfold State.request
     dsimp only

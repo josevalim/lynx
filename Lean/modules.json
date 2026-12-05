@@ -144,6 +144,7 @@
   "demonitor/2": {"pure": false},
   "demonitor/1": {"pure": false},
   "ceil/1": {"pure": true},
+  "cancel_timer/2": {"pure": false, "marked": true},
   "cancel_timer/1": {"pure": false, "marked": true},
   "byte_size/1": {"pure": true},
   "bxor/2": {"pure": true},

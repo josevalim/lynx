@@ -40,6 +40,7 @@ defmodule Lynx.Translation do
     {:erlang, :send_after, 3} => {:concurrent, false},
     {:erlang, :send_after, 4} => {:concurrent, false},
     {:erlang, :cancel_timer, 1} => {:concurrent, false},
+    {:erlang, :cancel_timer, 2} => {:concurrent, false},
     {:persistent_term, :get, 1} => {:concurrent, false},
     {:persistent_term, :get, 2} => {:concurrent, false},
     {:persistent_term, :put, 2} => {:concurrent, false},

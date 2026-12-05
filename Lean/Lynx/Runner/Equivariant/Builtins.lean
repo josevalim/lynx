@@ -54,7 +54,9 @@ lynx_equivariant_lemmas
   Erlang.erlang.«exit/1»
   Erlang.erlang.«xor/2» Erlang.lists.«member/2» Erlang.erlang.«link/1» Erlang.erlang.«unlink/1»
   Erlang.erlang.«is_process_alive/1» Erlang.erlang.«exit/2» Erlang.erlang.«byte_size/1»
-  Erlang.erlang.«bit_size/1» Lynx.ReceiveTimeout.ofTerm
+  Erlang.erlang.«bit_size/1» Lynx.ReceiveTimeout.ofTerm Erlang.erlang.«cancel_timer/2»
+  Erlang.erlang.«cancel_timer/2_marked» Lynx.Term.sendAfter Erlang.erlang.«send_after/3»
+  Erlang.erlang.«send_after/4»
 
 end Lynx.Equivariance.Builtins
 

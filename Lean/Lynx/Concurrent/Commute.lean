@@ -556,6 +556,9 @@ receiver is live, as a live receiver keeps every signal. -/
   | .startTimer destination _ _ =>
       some ([(processId, Field.refCounter, Field.refCounter), (destination, Field.live, 0)], true)
   | .cancelTimer _ => some ([(processId, Field.cancels, Field.cancels)], true)
+  -- Not yet proven within its frames (`Lynx.Concurrent.Config.confined`), so
+  -- its steps are compared by evaluating them.
+  | .dropTimer _ => none
   -- Persistent terms are fields of `clock`: lookups read the table, updates
   -- read it and stage, sending a parked monitor signal, and waiting reads what is staged.
   | .persistentGet _ => some ([(clock, Field.table, 0)], false)

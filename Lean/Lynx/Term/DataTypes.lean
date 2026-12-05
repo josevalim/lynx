@@ -257,6 +257,10 @@ inductive Request where
   `false` once it fired, was canceled, or its destination exited. A fired
   timer's message may still be queued. -/
   | cancelTimer (reference : List Nat)
+  /-- Cancel a timer without asking how long it had left, as `cancel_timer/2`
+  does with `{info, false}`: a timer yet to fire is canceled, and the reply is
+  `ok` either way, so it reads no time elapsed. -/
+  | dropTimer (reference : List Nat)
   /-- Look up a persistent term, as `persistent_term:get/1,2` do, without
   waiting for an update in progress. Replies `[Value]`, or `[]` when the key is
   not stored. -/

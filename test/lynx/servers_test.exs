@@ -18,6 +18,23 @@ defmodule Lynx.ServersTest.Flipper do
   def handle_call(:bump, _from, state), do: {:reply, state, not state}
 end
 
+defmodule Lynx.ServersTest.TimingFlipper do
+  # A flipper that also starts a timer on each bump and cancels it without
+  # asking what was left, so it may still tick.
+  use Lynx.Recorder
+  use GenServer
+
+  def init(state), do: {:ok, state}
+
+  def handle_call(:bump, _from, state) do
+    timer = Process.send_after(self(), :tick, 1000)
+    :ok = Process.cancel_timer(timer, info: false)
+    {:reply, state, not state}
+  end
+
+  def handle_info(:tick, state), do: {:noreply, state}
+end
+
 defmodule Lynx.ServersTest.Bumper do
   # Bumps the counter on each move.
   use Lynx.Recorder
@@ -47,15 +64,15 @@ end
 defmodule Lynx.ServersTest.CheckingBumper do
   # Bumps the counter through a function value on each move, after checking
   # by name, from its process and from pure code, that atoms are atoms. On its
-  # first move it starts a flipper of its own, which it bumps on its next two,
-  # and stops on the one after.
+  # first move it starts a flipper of its own, which cancels timers, bumps it
+  # on its next two moves, and stops it on the one after.
   use Lynx.Recorder
   use Lynx.Client
 
   def init(%{counter: counter}, module), do: {counter, module, nil, 0}
 
   def step({counter, module, nil, bumps}) do
-    {:ok, own} = GenServer.start_link(Lynx.ServersTest.Flipper, true)
+    {:ok, own} = GenServer.start_link(Lynx.ServersTest.TimingFlipper, true)
     {:ok, {counter, module, own, bumps}}
   end
 
@@ -288,8 +305,8 @@ defmodule Lynx.ServersTest do
     # `apply/3`, `module_loaded/1`), so the program's function table and
     # these built-ins are related to their renamings. The targets called by
     # name are pure, as one that is not makes every call by name effectful.
-    # Each client also starts a server of its own, in a turn, stops it, and
-    # compares with a marked built-in.
+    # Each client also starts a server of its own, in a turn, which cancels
+    # timers with `info: false`, stops it, and compares with a marked built-in.
     dynamic &:erlang.is_atom/1
 
     server_law flipper_flips,

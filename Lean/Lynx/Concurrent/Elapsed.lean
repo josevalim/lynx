@@ -5,7 +5,7 @@ public import Lynx.Concurrent.Reduction
 import Lynx.Concurrent.Termination
 import Lynx.Concurrent.Frames
 
-/-! Only canceling a timer yet to fire reads the time elapsed (`State.elapsed`),
+/-! Only canceling a timer yet to fire, asking the time it had left (`Request.cancelTimer`), reads the time elapsed (`State.elapsed`),
 and it marks the state (`State.timerCanceled`). So a run for one elapsed time
 that never cancels one is, step by step, a run for any other, which lets a
 check evaluated for one elapsed time hold for every one. -/

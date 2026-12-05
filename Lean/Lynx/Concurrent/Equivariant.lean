@@ -597,6 +597,67 @@ theorem demonitorOptions_rename : ∀ options : List Term,
     | function _ _ _ _ captures => rcases captures with ⟨⟩; simp [Term.demonitorOptions]
     | _ => simp [Term.demonitorOptions]
 
+theorem cancelOptions_rename : ∀ (async info : Bool) (options : List Term),
+    Term.cancelOptions async info (Term.renameList ρ options) = Term.cancelOptions async info options
+  | _, _, [] => rfl
+  | async, info, head :: rest => by
+    have ih := fun async info => cancelOptions_rename async info rest
+    cases head with
+    | tuple elements =>
+      obtain ⟨list⟩ := elements
+      match list with
+      | [] => simp [Term.cancelOptions]
+      | [_] => simp [Term.cancelOptions]
+      | _ :: _ :: _ :: _ => simp [Term.cancelOptions]
+      | [key, value] =>
+        simp only [Term.renameList_cons, Term.rename_tuple, Term.renameList_nil]
+        cases key <;> cases value <;> simp [Term.cancelOptions, ih]
+        rename_i key value
+        by_cases async : key = "async"
+        · subst async
+          by_cases yes : value = "true"
+          · subst yes; simp [Term.cancelOptions, ih]
+          · by_cases no : value = "false"
+            · subst no; simp [Term.cancelOptions, ih]
+            · simp [Term.cancelOptions, yes, no]
+        · by_cases info : key = "info"
+          · subst info
+            by_cases yes : value = "true"
+            · subst yes; simp [Term.cancelOptions, ih]
+            · by_cases no : value = "false"
+              · subst no; simp [Term.cancelOptions, ih]
+              · simp [Term.cancelOptions, yes, no]
+          · simp [Term.cancelOptions, async, info]
+    | function _ _ _ _ captures => rcases captures with ⟨⟩; simp [Term.cancelOptions]
+    | _ => simp [Term.cancelOptions]
+
+theorem timerAbsolute_rename : ∀ (absolute : Bool) (options : List Term),
+    Term.timerAbsolute absolute (Term.renameList ρ options) = Term.timerAbsolute absolute options
+  | _, [] => rfl
+  | absolute, head :: rest => by
+    have ih := fun absolute => timerAbsolute_rename absolute rest
+    cases head with
+    | tuple elements =>
+      obtain ⟨list⟩ := elements
+      match list with
+      | [] => simp [Term.timerAbsolute]
+      | [_] => simp [Term.timerAbsolute]
+      | _ :: _ :: _ :: _ => simp [Term.timerAbsolute]
+      | [key, value] =>
+        simp only [Term.renameList_cons, Term.rename_tuple, Term.renameList_nil]
+        cases key <;> cases value <;> simp [Term.timerAbsolute, ih]
+        rename_i key value
+        by_cases abs : key = "abs"
+        · subst abs
+          by_cases yes : value = "true"
+          · subst yes; simp [Term.timerAbsolute, ih]
+          · by_cases no : value = "false"
+            · subst no; simp [Term.timerAbsolute, ih]
+            · simp [Term.timerAbsolute, yes, no]
+        · simp [Term.timerAbsolute, abs]
+    | function _ _ _ _ captures => rcases captures with ⟨⟩; simp [Term.timerAbsolute]
+    | _ => simp [Term.timerAbsolute]
+
 theorem sendOptions_rename : ∀ options : List Term,
     Term.sendOptions (Term.renameList ρ options) = Term.sendOptions options
   | [] => rfl
