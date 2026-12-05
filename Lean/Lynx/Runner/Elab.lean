@@ -7,6 +7,7 @@ public import Lynx.Term.Except
 public import Lynx.Concurrent.Trace
 public import Lynx.Servers.Counterexample
 public import Lynx.Runner.Equivariant
+import Lynx.Concurrent.Closure
 
 /-! Elaborators and simplification procedures for translated programs and their proofs.
 
@@ -504,18 +505,27 @@ syntax (name := nativeTactic) "lynx_check_native" : tactic
     evalTactic (← `(tactic|
       first | refine Lynx.Concurrent.check_of_checkMemoTerm ?_ | refine Lynx.Concurrent.check_of_checkMemo ?_ | skip))
   let goal ← getMainGoal
-  goal.withContext do
+  let closure ← goal.withContext do
     let type ← instantiateMVars (← goal.getType)
     let expected := "lynx_check_native expects a goal `lhs = true`"
-    let some (_, _, rhs) := type.eq? | throwError expected
+    let some (_, lhs, rhs) := type.eq? | throwError expected
     unless rhs.isConstOf ``Bool.true do throwError expected
     if type.hasMVar then throwError "lynx_check_native expects a goal without metavariables"
     let fvars := (collectFVars {} type).fvarIds
     unless fvars.isEmpty do
       let names ← fvars.mapM (·.getUserName)
       throwError "lynx_check_native evaluates closed goals, but this one depends on {names.toList}"
+    return lhs.getAppFn.isConstOf ``Lynx.Concurrent.Closure.closed
   try closeByNative (← getMainGoal) (← Term.getDeclName?)
   catch error =>
+    if closure then
+      throwError "{error.toMessageData}\nThe closure search fails when a configuration it reaches is not \
+        accepted. For `Lynx.Servers.safely_of_closed`, that is when the root ends, a server stops, even \
+        normally, a client fails, a process started in another's turn takes the last turn the call depth \
+        gives it, or a process cancels a timer yet to fire. It also fails when a process does not return, \
+        as when it runs out of call depth or orders, hashes or enumerates pids or references, when a \
+        configuration has no key it trusts, or when it still finds new configurations after its budget \
+        of rounds, as when a state grows without bound."
     throwError "{error.toMessageData}\nA check of runs for one elapsed time fails when a run cancels a \
       timer yet to fire, whose reply reads the time elapsed: prove it with `lynx_check_kernel` instead. \
       `lynx_counterexample` shows a failing run."

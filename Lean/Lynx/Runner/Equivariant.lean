@@ -514,7 +514,10 @@ private meta partial def walk (g : MVarId) : WalkM Unit := g.withContext do
       let .const _ levels := L.getAppFn | unreachable!
       let value ← instantiateValueLevelParams (.defnInfo info) levels
       return ← walk (← advance g tgt (value.beta L.getAppArgs))
-  throwError "lynx_internal_equivariant: no lemma {name}.equivariant, for{indentExpr L}"
+  throwError "lynx_internal_equivariant: no lemma {name}.equivariant, for{indentExpr L}\n\n\
+    Laws over any number of moves relate each function their programs run to its renamings of pids \
+    and references. Prove `{name}.equivariant`, or list a built-in that compares pids and references \
+    only for equality in `lynx_equivariant_lemmas` (`Lynx/Runner/Equivariant/Builtins.lean`)."
 
 /-- Relate two runs of the same match. Discriminants that are not variables are
 first related and generalized on both sides, then each arm is related once to

@@ -986,7 +986,11 @@ end Lynx.Equivariance.Library
 macro_rules
   | `(tactic| lynx_root_equivariant) => `(tactic| (
   intro ρ children
-  refine Lynx.Servers.apply_nil_equivariant _ (fun dispatcher dispatching => ?_) _
+  first
+    | refine Lynx.Servers.apply_nil_equivariant _ (fun dispatcher dispatching => ?_) _
+    | fail "lynx_root_equivariant expects the law's computation to be `Lynx.apply f [] depth`, without a \
+        function table, which a program has when it makes function values or asks which functions a \
+        module exports: laws over any number of moves do not relate those to their renamings yet"
   refine Lynx.Servers.root.equivariant children [] dispatcher dispatching _ _ ?_ ?_ _ _ _ _ ?_ _
   all_goals try
     simp only [List.forall_mem_cons, List.not_mem_nil, false_imp_iff, implies_true, and_true,
