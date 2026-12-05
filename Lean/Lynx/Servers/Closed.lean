@@ -185,8 +185,10 @@ private theorem safe_renamed (servers clients : Nat) {ρ : Renaming} (children :
 itself by every renaming that keeps the root's children, as
 `Lynx.Servers.safely_of_closed` needs (`Lynx.Servers.root.equivariant`): the
 names, modules and arguments of its servers and roles have no pids or
-references, and each callback and its `always` property, if any, is proven by
-`lynx_internal_equivariant` from the equivariance of the functions it calls. -/
+references, and each callback, its `always` property, if any, and each entry
+of the program's function table (`Lynx.Term.FunTable.Equivariant`) are proven
+by `lynx_internal_equivariant` from the equivariance of the functions it
+calls. -/
 syntax "lynx_root_equivariant" : tactic
 
 /-- A law's runs are all safe when the closure search closes over them,

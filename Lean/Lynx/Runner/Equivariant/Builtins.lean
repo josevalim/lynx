@@ -48,7 +48,8 @@ lynx_equivariant_lemmas
   Erlang.erlang.«map_get/2» Erlang.erlang.«tuple_size/1» Erlang.erlang.«is_float/1» Erlang.erlang.«is_number/1»
   Erlang.erlang.«is_binary/1» Erlang.erlang.«is_boolean/1» Erlang.erlang.«is_function/1»
   Erlang.erlang.«is_function/2» Erlang.erlang.«*/2» Erlang.erlang.«div/2» Erlang.erlang.«rem/2»
-  Erlang.erlang.«abs/1» Erlang.erlang.«-/1» Erlang.erlang.«throw/1» Erlang.erlang.«error/2» Erlang.erlang.«exit/1»
+  Erlang.erlang.«abs/1» Erlang.erlang.«-/1» Erlang.erlang.«throw/1» Erlang.erlang.«error/2» Erlang.erlang.«error/3»
+  Erlang.erlang.«exit/1»
   Erlang.erlang.«xor/2» Erlang.lists.«member/2» Erlang.erlang.«link/1» Erlang.erlang.«unlink/1»
   Erlang.erlang.«is_process_alive/1» Erlang.erlang.«exit/2» Erlang.erlang.«byte_size/1»
   Erlang.erlang.«bit_size/1» Lynx.ReceiveTimeout.ofTerm

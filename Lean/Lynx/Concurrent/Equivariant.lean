@@ -658,47 +658,115 @@ theorem foldr_cons_rename : ∀ terms : List Term,
   | [] => rfl
   | term :: rest => by simp [Term.rename_cons, foldr_cons_rename rest]
 
-/-- A program without function values dispatches every call to an error,
-renamed with its function and arguments. -/
-theorem lookup_nil (function : Term) (arguments : Array Term) :
-    Dispatcher.lookup [] (function.rename ρ) (renameArray ρ arguments) =
-      match Dispatcher.lookup [] function arguments with
-      | .ok found => .ok found
+/-- A table entry related to its renamings: from renamed captured values and
+arguments, and with dispatchers related to their renamings, it gives renamed
+results. -/
+@[expose] def _root_.Lynx.Term.FunEntry.Equivariant (ρ : Renaming) : Term.FunEntry → Prop
+  | .pure body => ∀ captures arguments,
+      XRel ρ (body captures arguments) (body (renameArray ρ captures) (renameArray ρ arguments))
+  | .apply body => ∀ dispatcher : Dispatcher, dispatcher.Equivariant ρ → ∀ captures arguments,
+      XRel ρ (body dispatcher captures arguments) (body dispatcher (renameArray ρ captures) (renameArray ρ arguments))
+  | .effectful body => ∀ dispatcher : Dispatcher, dispatcher.Equivariant ρ → ∀ owner captures arguments,
+      Rel ρ owner (body dispatcher captures arguments)
+        (body dispatcher (renameArray ρ captures) (renameArray ρ arguments))
+
+/-- Each entry of a table related to its renamings, entry by entry, so that a
+proof follows the table as it unfolds. -/
+@[expose] def _root_.Lynx.Term.FunTable.Equivariant (ρ : Renaming) : Term.FunTable → Prop
+  | [] => True
+  | def_ :: rest => def_.entry.Equivariant ρ ∧ Lynx.Term.FunTable.Equivariant ρ rest
+
+theorem _root_.Lynx.Term.FunTable.Equivariant.mem {table : Term.FunTable} (entries : table.Equivariant ρ) :
+    ∀ def_ ∈ table, def_.entry.Equivariant ρ := by
+  induction table with
+  | nil => intro _ mem; cases mem
+  | cons head rest ih =>
+    intro def_ mem
+    rcases List.mem_cons.mp mem with rfl | mem
+    · exact entries.1
+    · exact ih entries.2 def_ mem
+
+/-- Function values renamed find the same entry, with their captured values
+renamed, and fail with the failure renamed. -/
+theorem lookup_rename (table : Term.FunTable) (function : Term) (arguments : Array Term) :
+    Dispatcher.lookup table (function.rename ρ) (renameArray ρ arguments) =
+      match Dispatcher.lookup table function arguments with
+      | .ok (entry, captures) => .ok (entry, renameArray ρ captures)
       | .error exception => .error (ρ.exception exception) := by
   cases function with
   | function external module name arity captures =>
-    simp only [Term.rename_function, Dispatcher.lookup, renameArray_size, Dispatcher.find]
+    simp only [Term.rename_function, Dispatcher.lookup, renameArray_size]
     split
-    · simp [Dispatcher.badfun, Renaming.exception, Term.rename_tuple, Term.rename_function]
+    · cases Dispatcher.find table module name arity <;>
+        simp [Dispatcher.badfun, Renaming.exception, Term.rename_tuple, Term.rename_function]
     · simp [Dispatcher.badarity, Renaming.exception, Term.rename_tuple, Term.rename_function]
       rw [← Array.foldr_toList, foldr_cons_rename]
   | _ => simp [Dispatcher.lookup, Dispatcher.badfun, Renaming.exception, Term.rename_tuple]
 
-theorem lookup_nil_error (function : Term) (arguments : Array Term) :
-    ∃ exception, Dispatcher.lookup [] function arguments = .error exception := by
-  unfold Dispatcher.lookup
-  split
-  · split <;> simp [Dispatcher.find]
-  · exact ⟨_, rfl⟩
+/-- The entry a function value finds is one of the table's. -/
+theorem entry_of_lookup {table : Term.FunTable} {function : Term} {arguments : Array Term} {entry : Term.FunEntry}
+    {captures : Array Term} (found : Dispatcher.lookup table function arguments = .ok (entry, captures)) :
+    ∃ def_ ∈ table, def_.entry = entry := by
+  unfold Dispatcher.lookup at found
+  split at found
+  · split at found
+    · split at found
+      · rename_i found'
+        simp only [Except.ok.injEq, Prod.mk.injEq] at found
+        obtain ⟨rfl, -⟩ := found
+        simp only [Dispatcher.find, Option.map_eq_some_iff] at found'
+        obtain ⟨def_, mem, rfl⟩ := found'
+        exact ⟨def_, List.mem_of_find?_eq_some mem, rfl⟩
+      · cases found
+    · cases found
+  · cases found
 
-theorem step_nil_equivariant {inner : Option Dispatcher}
-    (inners : ∀ next, inner = some next → next.Equivariant ρ) :
-    (Dispatcher.step [] inner).Equivariant ρ := by
+theorem step_equivariant {table : Term.FunTable} (entries : ∀ def_ ∈ table, def_.entry.Equivariant ρ)
+    {inner : Option Dispatcher} (inners : ∀ next, inner = some next → next.Equivariant ρ) :
+    (Dispatcher.step table inner).Equivariant ρ := by
   refine .intro (fun function arguments => ?_) (fun owner function arguments => ?_)
     (fun module name arity => ?_) inners
-  · obtain ⟨exception, failed⟩ := lookup_nil_error function arguments
-    simp only [Dispatcher.step, lookup_nil, failed]
-    rfl
-  · obtain ⟨exception, failed⟩ := lookup_nil_error function arguments
-    simp only [Dispatcher.step, lookup_nil, failed]
-    exact .error exception
+  · simp only [Dispatcher.step, lookup_rename]
+    cases found : Dispatcher.lookup table function arguments with
+    | error exception => rfl
+    | ok result =>
+      obtain ⟨entry, captures⟩ := result
+      obtain ⟨def_, mem, same⟩ := entry_of_lookup found
+      have equivariant := entries def_ mem
+      rw [same] at equivariant
+      cases entry with
+      | pure body => exact equivariant captures arguments
+      | apply body =>
+        cases inner with
+        | none => rfl
+        | some inner => exact equivariant inner (inners inner rfl) captures arguments
+      | effectful body => rfl
+  · simp only [Dispatcher.step, lookup_rename]
+    cases found : Dispatcher.lookup table function arguments with
+    | error exception => exact .error exception
+    | ok result =>
+      obtain ⟨entry, captures⟩ := result
+      obtain ⟨def_, mem, same⟩ := entry_of_lookup found
+      have equivariant := entries def_ mem
+      rw [same] at equivariant
+      cases entry with
+      | pure body => exact rel_ofExcept (equivariant captures arguments)
+      | apply body =>
+        cases inner with
+        | none => exact .error _
+        | some inner => exact rel_ofExcept (equivariant inner (inners inner rfl) captures arguments)
+      | effectful body =>
+        cases inner with
+        | none => exact .error _
+        | some inner => exact equivariant inner (inners inner rfl) owner captures arguments
   · simp only [Dispatcher.step]
-    cases module <;> cases name <;> simp [Dispatcher.named, Dispatcher.find, Term.rename, Term.mapNames]
+    cases module <;> cases name <;> simp [Dispatcher.named, Term.rename, Term.mapNames]
+    split <;> simp [Term.rename, Term.mapNames, Term.mapNamesList]
 
-theorem _root_.Lynx.Dispatcher.ofTable_nil_equivariant :
-    ∀ depth, (Dispatcher.ofTable [] depth).Equivariant ρ
-  | 0 => step_nil_equivariant fun _ found => by cases found
-  | depth + 1 => step_nil_equivariant fun _ found => by
-    cases found; exact Dispatcher.ofTable_nil_equivariant depth
+theorem _root_.Lynx.Dispatcher.ofTable_equivariant {table : Term.FunTable}
+    (entries : table.Equivariant ρ) : ∀ depth, (Dispatcher.ofTable table depth).Equivariant ρ
+  | 0 => step_equivariant entries.mem fun _ found => by cases found
+  | depth + 1 => step_equivariant entries.mem fun _ found => by
+    cases found; exact Dispatcher.ofTable_equivariant entries depth
 
 end Lynx.Concurrent.Equivariant

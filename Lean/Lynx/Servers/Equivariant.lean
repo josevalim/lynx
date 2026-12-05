@@ -955,11 +955,12 @@ theorem root.equivariant {ρ : Renaming} (children : ∀ n, ρ.number [] n = n) 
   · exact idle.equivariant ρ owner
 
 /-- A definition related to itself under every equivariant dispatcher, run
-with a program without function values. -/
-theorem apply_nil_equivariant {ρ : Renaming} (definition : Dispatcher → Result)
+with a program whose function table's entries are related to their renamings. -/
+theorem apply_equivariant {ρ : Renaming} (definition : Dispatcher → Result) (table : Term.FunTable)
+    (entries : table.Equivariant ρ)
     (relates : ∀ dispatcher : Dispatcher, dispatcher.Equivariant ρ → Rel ρ [] (definition dispatcher) (definition dispatcher))
-    (depth : Nat) : Rel ρ [] (Lynx.apply definition [] depth) (Lynx.apply definition [] depth) :=
-  relates _ (Dispatcher.ofTable_nil_equivariant (ρ := ρ) depth)
+    (depth : Nat) : Rel ρ [] (Lynx.apply definition table depth) (Lynx.apply definition table depth) :=
+  relates _ (Dispatcher.ofTable_equivariant entries depth)
 
 end Lynx.Servers
 
@@ -987,10 +988,12 @@ macro_rules
   | `(tactic| lynx_root_equivariant) => `(tactic| (
   intro ρ children
   first
-    | refine Lynx.Servers.apply_nil_equivariant _ (fun dispatcher dispatching => ?_) _
-    | fail "lynx_root_equivariant expects the law's computation to be `Lynx.apply f [] depth`, without a \
-        function table, which a program has when it makes function values or asks which functions a \
-        module exports: laws over any number of moves do not relate those to their renamings yet"
+    | refine Lynx.Servers.apply_equivariant _ _ ?entries (fun dispatcher dispatching => ?_) _
+    | fail "lynx_root_equivariant expects the law's computation to be `Lynx.apply f table depth`"
+  case entries =>
+    -- Each entry of the program's function table, related to its renamings.
+    repeat' first | exact True.intro | refine ⟨?_, ?_⟩
+    all_goals (dsimp only [Lynx.Term.FunEntry.Equivariant]; lynx_internal_equivariant)
   refine Lynx.Servers.root.equivariant children [] dispatcher dispatching _ _ ?_ ?_ _ _ _ _ ?_ _
   all_goals try
     simp only [List.forall_mem_cons, List.not_mem_nil, false_imp_iff, implies_true, and_true,

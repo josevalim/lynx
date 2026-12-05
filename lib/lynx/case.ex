@@ -329,7 +329,7 @@ defmodule Lynx.Case do
       group runs is proven equivariant as it is translated. It states
 
           ∃ depth : Nat, Lynx.Servers.safely servers clients
-            (Lynx.apply «name:server/0» [] depth)
+            (Lynx.apply «name:server/0» Erlang.program.fun_table depth)
 
       and is proven with
 
@@ -342,8 +342,10 @@ defmodule Lynx.Case do
       callback, and the turns of processes started within one, such as a
       server a client starts, which fail the law once they reach their last
       turn. `safely_of_closed` also relates the law's root to its
-      renamings, from the equivariance proven of each function it runs. Laws
-      whose programs call function values are not yet supported.
+      renamings, from the equivariance proven of each function it runs,
+      including those its function values name. Calls by name, as with
+      `apply/3`, `:erlang.make_fun/3` or `function_exported/3`, are not yet
+      supported.
 
       With `bound: :infinity`, the law is over any number of
       clients of each role, each taking any number of steps, and any call
