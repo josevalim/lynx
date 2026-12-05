@@ -1207,9 +1207,12 @@ defmodule Lynx.Case do
     # configurations up to renaming pids and references, which needs every
     # function they reach proven equivariant, through marked built-ins.
     translation =
-      if Enum.any?(laws, &(Keyword.keyword?(&1[:bound] || []) and Keyword.get(&1[:bound] || [], :moves) == :infinity)),
-        do: Keyword.put(translation, :marked, true),
-        else: translation
+      if Enum.any?(
+           laws,
+           &(Keyword.keyword?(&1[:bound]) and Keyword.get(&1[:bound], :moves) == :infinity)
+         ),
+         do: Keyword.put(translation, :marked, true),
+         else: translation
 
     files =
       Lynx.Translation.new(translation)
