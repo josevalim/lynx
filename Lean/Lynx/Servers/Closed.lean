@@ -38,12 +38,25 @@ a client starts, that takes the last turn the call depth gives it
   | .running _ _ _ true => false
   | .start .. => true
 
-/-- Every configuration every run of a law reaches is safe, whatever number of
-turns the loops of its servers and clients take (`Lynx.Concurrent.Loop.top`),
-and for every time elapsed. -/
+/-- Whether a configuration of a law with `servers` servers and `clients`
+clients has nothing left to do once it has no steps: the root started every
+server and client, and every client ended. One with no steps otherwise
+deadlocks, as when a server's `c:GenServer.init/1` never returns, or every
+client waits for a reply that never comes. -/
+@[expose] def done (servers clients : Nat) : Config Term → Bool
+  | .running state tasks _ _ => (state.process []).children == servers + clients &&
+      (List.range clients).all fun client => !tasks.any (·.1 == [servers + client + 1])
+  | .start .. => true
+
+/-- Every configuration every run of a law reaches is safe, and one without
+steps, none of whose processes waits forever as a loop out of turns does, is
+done, whatever number of turns the loops of its servers and clients take
+(`Lynx.Concurrent.Loop.top`), and for every time elapsed. -/
 def safely (servers clients : Nat) (computation : Result) : Prop :=
   ∀ (turns : Nat) elapsed events last, Run (.start {} computation elapsed (some turns)) events last →
-    safe servers clients last = true
+    safe servers clients last = true ∧
+    ∀ state tasks finished, last = .running state tasks finished false → (∀ entry ∈ tasks, entry.2.idle = false) →
+      (∀ event next, ¬ Step last event next) → done servers clients last = true
 
 /-! ### Safety is kept by what the closure search relates -/
 
@@ -142,6 +155,58 @@ private theorem publishedOf_rename (ρ : Renaming) (children : ∀ n, ρ.number 
       rw [same, named]
   simp only [publishedOf, Kernel.find?_eq, List.find?_map, Function.comp_def, same, Option.map_map]
 
+private theorem anyPid_renamed {ρ : Renaming} (children : ∀ n, ρ.number [] n = n)
+    {tasks tasks' : List (PID × Concurrent.Task Term)} {outcome : Term → Term → Prop}
+    (tasksRenamed : TasksRenamed ρ outcome tasks tasks') (index : Nat) :
+    tasks'.any (·.1 == [index]) = tasks.any (·.1 == [index]) := by
+  have pids := Closure.pids_of_renamed tasksRenamed
+  have mapped : tasks'.any (·.1 == [index]) = (tasks'.map (·.1)).any (· == [index]) := by
+    simp [List.any_map, Function.comp_def]
+  rw [mapped, pids, List.any_map]
+  congr 1
+  funext entry
+  simp only [Function.comp_def]
+  have named : ρ.name [index] = [index] := by
+    show [ρ.number [] index] = [index]
+    rw [children]
+  by_cases same : entry.1 = [index]
+  · simp [same, named]
+  · have renamed : ρ.name entry.1 ≠ [index] := fun equal => same (ρ.name_inj.mp (equal.trans named.symm))
+    rw [beq_false_of_ne renamed, beq_false_of_ne same]
+
+private theorem children_renamed {ρ : Renaming} (children : ∀ n, ρ.number [] n = n) (state : State) :
+    ((ρ.state state).process []).children = (state.process []).children := by
+  have := ρ.process_state state []
+  rw [Renaming.name_nil] at this
+  rw [this]
+  exact children _
+
+private theorem done_withElapsed (servers clients : Nat) (elapsed : PID → Nat → Nat) (config : Config Term) :
+    done servers clients (config.withElapsed elapsed) = done servers clients config := by
+  rcases config with _ | ⟨state, tasks, finished, exhausted⟩ <;> rfl
+
+private theorem done_below (servers clients : Nat) {config config' : Config Term}
+    (below : ConfigBelow .positive config config') (done' : done servers clients config' = true) :
+    done servers clients config = true := by
+  rcases config with _ | ⟨state, tasks, finished, exhausted⟩ <;>
+    rcases config' with _ | ⟨state', tasks', finished', exhausted'⟩
+  all_goals try exact absurd below id
+  obtain ⟨rfl, tasksBelow, rfl, rfl⟩ := below
+  have pids := Closure.pids_of_rel (first := fun entry : PID × Concurrent.Task Term => entry.1)
+    (second := fun entry : PID × Concurrent.Task Term => entry.1) tasksBelow
+  rw [← done']
+  simp only [done, any_pid pids]
+
+private theorem done_renamed (servers clients : Nat) {ρ : Renaming} (children : ∀ n, ρ.number [] n = n)
+    {config config' : Config Term} (renamed : ConfigRenamed ρ (ResultRenamed.Same ρ) config config')
+    (done' : done servers clients config = true) : done servers clients config' = true := by
+  rcases config with _ | ⟨state, tasks, finished, exhausted⟩ <;>
+    rcases config' with _ | ⟨state', tasks', finished', exhausted'⟩
+  all_goals try exact absurd renamed id
+  obtain ⟨rfl, tasksRenamed, -, rfl⟩ := renamed
+  rw [← done']
+  simp only [done, children_renamed children, anyPid_renamed children tasksRenamed]
+
 private theorem safe_renamed (servers clients : Nat) {ρ : Renaming} (children : ∀ n, ρ.number [] n = n)
     {state : State} {tasks : List (PID × Concurrent.Task Term)} {finished : Option (Except Exception Term)} {exhausted : Bool}
     {config' : Config Term}
@@ -191,22 +256,26 @@ by `lynx_internal_equivariant` from the equivariance of the functions it
 calls. -/
 syntax "lynx_root_equivariant" : tactic
 
-/-- A law's runs are all safe when the closure search closes over them,
-accepting only configurations that are safe and never canceled a timer yet to
-fire, and the law's root computation is related to itself by every renaming
-that keeps the root's children, which the law names
+/-- A law's runs are all safe, and done once they have no steps, when the
+closure search closes over them, accepting only configurations that are safe
+and never canceled a timer yet to fire, and finding those without steps done,
+and the law's root computation is related to itself by every renaming that
+keeps the root's children, which the law names
 (`Lynx.Concurrent.Equivariant.Rel`), as `lynx_root_equivariant` proves when it
 is not given. -/
 theorem safely_of_closed {computation : Result} {servers clients budget : Nat}
     (closes : Closure.closed computation
-      (fun config => safe servers clients config && config.uncanceled) budget = true)
+      (fun config => safe servers clients config && config.uncanceled) budget (stuck := done servers clients) = true)
     (equivariant : ∀ ρ : Renaming, (∀ n, ρ.number [] n = n) → Equivariant.Rel ρ [] computation computation := by
       lynx_root_equivariant) :
     safely servers clients computation := fun turns =>
   Closure.closed_sound_uncanceled closes equivariant (fun _ _ _ => rfl)
     (fun _ _ _ _ _ _ _ children renamed safe' => safe_renamed servers clients children renamed safe')
     (fun _ _ below safe' => safe_below servers clients below safe')
-    (fun config => safe_withElapsed servers clients _ config) (some turns)
+    (fun config => safe_withElapsed servers clients _ config)
+    (fun _ _ _ children renamed done' => done_renamed servers clients children renamed done')
+    (fun _ _ below done' => done_below servers clients below done')
+    (fun config => done_withElapsed servers clients _ config) (some turns)
 
 end Lynx.Servers
 

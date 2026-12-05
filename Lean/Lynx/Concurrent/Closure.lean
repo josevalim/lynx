@@ -196,15 +196,17 @@ def keysFrom (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (
     keysFrom elapsed roots fixed budget next seen
 
 /-- Whether a set of keys is closed for a program: the key of its start is in
-it, and for each key, the configuration it stands for is accepted, as is each
-successor, none exhausts, and each successor's key is in it. -/
+it, and for each key, the configuration it stands for is accepted, and meets
+`stuck` if it has no successors, each successor is accepted, none exhausts, and
+each successor's key is in it. -/
 def closedUnder (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (fixed : List (PID × Nat))
-    (accept : Config Term → Bool)
+    (accept stuck : Config Term → Bool)
     (start : Canonical.Key) (keys : Std.HashSet Canonical.Key) : Bool :=
   keys.contains start && keys.toList.all fun key =>
     match configOf elapsed roots key with
     | none => false
-    | some (config, hist) => !key.exhausted && accept config && (successors config hist).all fun (child, childHist) =>
+    | some (config, hist) => !key.exhausted && accept config &&
+        (!(successors config hist).isEmpty || stuck config) && (successors config hist).all fun (child, childHist) =>
       match child with
       | .running _ _ _ exhausted => !exhausted && accept child &&
         match keyOf fixed child childHist with
@@ -215,9 +217,10 @@ def closedUnder (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)
 /-- Whether the closure search of a program, with `budget` rounds, finds a
 closed set of keys whose configurations `accept` holds of. Timers a process
 cancels had `time count` milliseconds elapsed, by how many it canceled before,
-whichever process it is, as renaming changes which pid the time is asked for. -/
+whichever process it is, as renaming changes which pid the time is asked for.
+Configurations without successors also meet `stuck`. -/
 public def closed (computation : Result Term) (accept : Config Term → Bool) (budget : Nat)
-    (time : Nat → Nat := fun _ => 0) : Bool :=
+    (time : Nat → Nat := fun _ => 0) (stuck : Config Term → Bool := fun _ => true) : Bool :=
   let elapsed : PID → Nat → Nat := fun _ count => time count
   match started computation elapsed with
   | some (.running state tasks finished exhausted) =>
@@ -228,7 +231,7 @@ public def closed (computation : Result Term) (accept : Config Term → Bool) (b
     match keyOf fixed (.running state tasks finished exhausted) (Hist.initial tasks) with
     | some start =>
       match keysFrom elapsed tasks fixed budget [start] (({} : Std.HashSet Canonical.Key).insert start) with
-      | some keys => closedUnder elapsed tasks fixed accept start keys
+      | some keys => closedUnder elapsed tasks fixed accept stuck start keys
       | none => false
     | none => false
   | _ => false
@@ -251,20 +254,22 @@ the closed set. These lemmas read the checker's answer, and carry such a
 relation along runs. -/
 
 /-- What `closedUnder` checks of each key: the configuration it stands for
-rebuilds, does not exhaust, is accepted, and each of its successors is accepted,
-does not exhaust, and has a checked key in the set. -/
+rebuilds, does not exhaust, is accepted, meets `stuck` if it has no
+successors, and each of its successors is accepted, does not exhaust, and has a
+checked key in the set. -/
 structure KeyChecked (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (fixed : List (PID × Nat))
-    (accept : Config Term → Bool)
+    (accept stuck : Config Term → Bool)
     (keys : Std.HashSet Canonical.Key) (key : Canonical.Key) : Prop where
   rebuilds : ∃ config hist, configOf elapsed roots key = some (config, hist) ∧ key.exhausted = false ∧
-    accept config = true ∧ ∀ child childHist, (child, childHist) ∈ successors config hist →
+    accept config = true ∧ (successors config hist = [] → stuck config = true) ∧
+    ∀ child childHist, (child, childHist) ∈ successors config hist →
       accept child = true ∧ (∃ state tasks finished, child = .running state tasks finished false) ∧
       ∃ childKey, keyOf fixed child childHist = some childKey ∧ childKey ∈ keys
 
 theorem closedUnder_spec {elapsed : PID → Nat → Nat} {roots : List (PID × Task Term)} {fixed : List (PID × Nat)}
-    {accept : Config Term → Bool} {start : Canonical.Key} {keys : Std.HashSet Canonical.Key}
-    (closes : closedUnder elapsed roots fixed accept start keys = true) :
-    start ∈ keys ∧ ∀ key ∈ keys, KeyChecked elapsed roots fixed accept keys key := by
+    {accept stuck : Config Term → Bool} {start : Canonical.Key} {keys : Std.HashSet Canonical.Key}
+    (closes : closedUnder elapsed roots fixed accept stuck start keys = true) :
+    start ∈ keys ∧ ∀ key ∈ keys, KeyChecked elapsed roots fixed accept stuck keys key := by
   simp only [closedUnder, Bool.and_eq_true, List.all_eq_true, Std.HashSet.contains_iff_mem] at closes
   obtain ⟨starts, all⟩ := closes
   refine ⟨starts, fun key mem => ⟨?_⟩⟩
@@ -275,8 +280,9 @@ theorem closedUnder_spec {elapsed : PID → Nat → Nat} {roots : List (PID × T
   | some rebuilt =>
     obtain ⟨config, hist⟩ := rebuilt
     simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true]
-    rintro ⟨⟨exhausted, accepted⟩, children⟩
-    refine ⟨config, hist, rfl, exhausted, accepted, fun child childHist mem => ?_⟩
+    rintro ⟨⟨⟨exhausted, accepted⟩, stops⟩, children⟩
+    refine ⟨config, hist, rfl, exhausted, accepted, fun none => ?_, fun child childHist mem => ?_⟩
+    · simpa [none] using stops
     have := children (child, childHist) mem
     revert this
     cases child with
@@ -2790,8 +2796,8 @@ theorem historiesFit {elapsed : PID → Nat → Nat} {rootsR roots : List (PID �
 /-- Each step of a covered configuration leads to a covered one. -/
 theorem Covered.step {elapsed : PID → Nat → Nat} (ignores : ∀ processId processId' count,
       elapsed processId count = elapsed processId' count)
-    {roots : List (PID × Task Term)} {fixed : List (PID × Nat)} {accept : Config Term → Bool}
-    {keys : Std.HashSet Canonical.Key} (closes : ∀ key ∈ keys, KeyChecked elapsed roots fixed accept keys key)
+    {roots : List (PID × Task Term)} {fixed : List (PID × Nat)} {accept stuck : Config Term → Bool}
+    {keys : Std.HashSet Canonical.Key} (closes : ∀ key ∈ keys, KeyChecked elapsed roots fixed accept stuck keys key)
     (rootPids : ∀ entry ∈ fixed, entry.1 = [])
     (rooted : ∀ ρ : Renaming, (∀ entry ∈ fixed, ∀ n ≤ entry.2, ρ.count entry.1 n = n) → (∀ n, ρ.number [] n = n) →
       ∀ origin root, roots.lookup origin = some root → ρ.name origin = origin ∧
@@ -2821,7 +2827,7 @@ theorem Covered.step {elapsed : PID → Nat → Nat} (ignores : ∀ processId pr
   obtain ⟨tasksX, histX, rebuiltX, rebuiltTasks⟩ := configOf_erase (roots := roots) (finished := finished)
     (exhausted := false) elapsed rootsBelow explainedC within
   -- The configuration the key stands for, which renames to it.
-  obtain ⟨⟨configD, histD, rebuiltD, -, -, successorsD⟩⟩ := closes keyK member
+  obtain ⟨⟨configD, histD, rebuiltD, -, -, -, successorsD⟩⟩ := closes keyK member
   have historiesK := historiesFit rootsBelow rooted fitsK explainedC renamedK
   obtain ⟨configX', histX', rebuiltX', renamedD⟩ := configOf_rename elapsed ignores ρ
     (rooted ρ fitsK.fixes fitsK.rootChildren) rebuiltD historiesK
@@ -3104,8 +3110,8 @@ theorem rooted_of_equivariant {computation : Result Term} {elapsed : PID → Nat
 turns keep accepting. -/
 theorem Covered.accepted {elapsed : PID → Nat → Nat} (ignores : ∀ processId processId' count,
       elapsed processId count = elapsed processId' count)
-    {roots : List (PID × Task Term)} {fixed : List (PID × Nat)} {accept : Config Term → Bool}
-    {keys : Std.HashSet Canonical.Key} (closes : ∀ key ∈ keys, KeyChecked elapsed roots fixed accept keys key)
+    {roots : List (PID × Task Term)} {fixed : List (PID × Nat)} {accept stuck : Config Term → Bool}
+    {keys : Std.HashSet Canonical.Key} (closes : ∀ key ∈ keys, KeyChecked elapsed roots fixed accept stuck keys key)
     (rooted : ∀ ρ : Renaming, (∀ entry ∈ fixed, ∀ n ≤ entry.2, ρ.count entry.1 n = n) → (∀ n, ρ.number [] n = n) →
       ∀ origin root, roots.lookup origin = some root → ρ.name origin = origin ∧
         TaskRenamed ρ origin (ResultRenamed.Same ρ) root root)
@@ -3122,7 +3128,7 @@ theorem Covered.accepted {elapsed : PID → Nat → Nat} (ignores : ∀ processI
   replace explained : Explained elapsed rootsR tasks hist := explained
   obtain ⟨tasksX, histX, rebuiltX, rebuiltTasks⟩ := configOf_erase (roots := roots) (finished := finished)
     (exhausted := false) elapsed rootsBelow explained within
-  obtain ⟨⟨configD, histD, rebuiltD, -, acceptedD, -⟩⟩ := closes keyK member
+  obtain ⟨⟨configD, histD, rebuiltD, -, acceptedD, -, -⟩⟩ := closes keyK member
   obtain ⟨configX', histX', rebuiltX', renamedD⟩ := configOf_rename elapsed ignores ρ
     (rooted ρ fitsK.fixes fitsK.rootChildren) rebuiltD (historiesFit rootsBelow rooted fitsK explained renamedK)
   rw [renamedK, rebuiltX] at rebuiltX'
@@ -3136,11 +3142,91 @@ theorem Covered.accepted {elapsed : PID → Nat → Nat} (ignores : ∀ processI
     ⟨rfl, tasksBelow_of_rebuilt rebuiltTasks, rfl, rfl⟩
     (acceptRenamed ρ _ _ _ _ _ fitsD fitsK.rootChildren renamedD acceptedD)
 
+/-- A covered configuration without steps, none of whose processes waits
+forever, meets `stuck`, when renaming and taking a loop's turns keep it: the
+configuration its key stands for has no steps either, as the closure checks. -/
+theorem Covered.stuck {elapsed : PID → Nat → Nat} (ignores : ∀ processId processId' count,
+      elapsed processId count = elapsed processId' count)
+    {roots : List (PID × Task Term)} {fixed : List (PID × Nat)} {accept stuck : Config Term → Bool}
+    {keys : Std.HashSet Canonical.Key} (closes : ∀ key ∈ keys, KeyChecked elapsed roots fixed accept stuck keys key)
+    (rooted : ∀ ρ : Renaming, (∀ entry ∈ fixed, ∀ n ≤ entry.2, ρ.count entry.1 n = n) → (∀ n, ρ.number [] n = n) →
+      ∀ origin root, roots.lookup origin = some root → ρ.name origin = origin ∧
+        TaskRenamed ρ origin (ResultRenamed.Same ρ) root root)
+    (stuckRenamed : ∀ ρ config config', (∀ n, ρ.number [] n = n) →
+      ConfigRenamed ρ (ResultRenamed.Same ρ) config config' → stuck config = true → stuck config' = true)
+    (stuckBelow : ∀ config config', ConfigBelow .positive config config' → stuck config' = true →
+      stuck config = true)
+    {rootsR : List (PID × Task Term)} (rootsBelow : RootsBelow rootsR roots)
+    {state : State} {tasks : List (PID × Task Term)} {finished : Option (Except Exception Term)} {hist : Hist}
+    (covered : Covered elapsed rootsR fixed keys (.running state tasks finished false) hist)
+    (busy : ∀ entry ∈ tasks, entry.2.idle = false)
+    (still : ∀ event next, ¬ Step (.running state tasks finished false) event next) :
+    stuck (.running state tasks finished false) = true := by
+  obtain ⟨reachable, explained, keyK, member, ρ, fitsK, state₀, tasks₀, finished₀, same, renamedK⟩ := covered
+  simp only [Config.running.injEq, and_true] at same
+  obtain ⟨rfl, rfl, rfl⟩ := same
+  have within : state.elapsed = elapsed := reachable.1.1.2.1
+  have distinct : tasks.Pairwise fun entry entry' => entry.1 ≠ entry'.1 := reachable.2.1
+  replace explained : Explained elapsed rootsR tasks hist := explained
+  obtain ⟨tasksX, histX, rebuiltX, rebuiltTasks⟩ := configOf_erase (roots := roots) (finished := finished)
+    (exhausted := false) elapsed rootsBelow explained within
+  obtain ⟨⟨configD, histD, rebuiltD, -, -, stops, -⟩⟩ := closes keyK member
+  obtain ⟨configX', histX', rebuiltX', renamedD⟩ := configOf_rename elapsed ignores ρ
+    (rooted ρ fitsK.fixes fitsK.rootChildren) rebuiltD (historiesFit rootsBelow rooted fitsK explained renamedK)
+  rw [renamedK, rebuiltX] at rebuiltX'
+  simp only [Option.some.injEq, Prod.mk.injEq] at rebuiltX'
+  obtain ⟨rfl, rfl⟩ := rebuiltX'
+  have belowX : ConfigBelow .positive (.running state tasks finished false) (.running state tasksX finished false) :=
+    ⟨rfl, tasksBelow_of_rebuilt rebuiltTasks, rfl, rfl⟩
+  -- The configuration above has no steps, as the one below would take them.
+  have stillX : ∀ event next, ¬ Step (.running state tasksX finished false) event next := by
+    intro event next step
+    obtain ⟨event', next', step'⟩ := ConfigBelow.has_step belowX (fun _ _ _ same => by
+      simp only [Config.running.injEq] at same; obtain ⟨-, rfl, -⟩ := same; exact busy) step
+    exact still _ _ step'
+  -- Nor has the configuration the key stands for, which renames to it.
+  rcases configD with _ | ⟨stateD, tasksD, finishedD, exhaustedD⟩
+  · exact absurd renamedD id
+  have renamedD' := renamedD
+  obtain ⟨stateRenamed, tasksRenamed, finishes, exhaustedSame⟩ := renamedD
+  subst exhaustedSame
+  simp only [configOf, Option.map_eq_some_iff] at rebuiltD
+  obtain ⟨entries, foundEntries, sameD⟩ := rebuiltD
+  simp only [Prod.mk.injEq, Config.running.injEq] at sameD
+  obtain ⟨⟨stateD_eq, tasksD_eq, -⟩, histD_eq⟩ := sameD
+  subst tasksD_eq histD_eq
+  obtain ⟨pidsD, -⟩ := entries_spec elapsed roots foundEntries
+  have fitsD : ρ.Fits stateD := stateD_eq ▸ fitsK.state
+  have pidsX := pids_of_rel (first := fun entry : PID × Task Term => entry.1)
+    (second := fun entry : PID × Task Term => entry.1) rebuiltTasks
+  have aliveX : ∀ entry ∈ tasksX, (ρ.state stateD).alive entry.1 := by
+    intro entry inside
+    have : entry.1 ∈ tasks.map (·.1) := by rw [pidsX]; exact List.mem_map_of_mem inside
+    obtain ⟨entry', inside', same⟩ := List.mem_map.mp this
+    rw [← stateRenamed, ← same]
+    exact reachable.2.2.1 entry' inside'
+  have aliveD := ρ.alive_of_renamed tasksRenamed aliveX
+  have distinctX : tasksX.Pairwise fun entry entry' => entry.1 ≠ entry'.1 := by
+    have mapped := List.pairwise_map.mpr distinct
+    rw [pidsX] at mapped
+    exact List.pairwise_map.mp mapped
+  have related := taggedSteps_rename ρ stateD fitsD aliveD tasksRenamed finishes
+  rw [← stateRenamed] at related
+  have none : (Config.running stateD (entries.map (·.1)) finishedD false).taggedSteps = [] := by
+    cases taggedD : (Config.running stateD (entries.map (·.1)) finishedD false).taggedSteps with
+    | nil => rfl
+    | cons stepD rest =>
+      rw [taggedD] at related
+      obtain ⟨⟨key, event, next, forced⟩, memX, -⟩ := ListRel.mem related stepD List.mem_cons_self
+      exact absurd (Config.step_of_stepOf (Config.stepOf_of_tagged distinctX memX)) (stillX _ _)
+  have stuckD := stops (by simp [successors, none])
+  exact stuckBelow _ _ belowX (stuckRenamed ρ _ _ fitsK.rootChildren renamedD' stuckD)
+
 /-- Every configuration a run reaches from a covered one is covered. -/
 theorem Covered.run {elapsed : PID → Nat → Nat} (ignores : ∀ processId processId' count,
       elapsed processId count = elapsed processId' count)
-    {roots : List (PID × Task Term)} {fixed : List (PID × Nat)} {accept : Config Term → Bool}
-    {keys : Std.HashSet Canonical.Key} (closes : ∀ key ∈ keys, KeyChecked elapsed roots fixed accept keys key)
+    {roots : List (PID × Task Term)} {fixed : List (PID × Nat)} {accept stuck : Config Term → Bool}
+    {keys : Std.HashSet Canonical.Key} (closes : ∀ key ∈ keys, KeyChecked elapsed roots fixed accept stuck keys key)
     (rootPids : ∀ entry ∈ fixed, entry.1 = [])
     (rooted : ∀ ρ : Renaming, (∀ entry ∈ fixed, ∀ n ≤ entry.2, ρ.count entry.1 n = n) → (∀ n, ρ.number [] n = n) →
       ∀ origin root, roots.lookup origin = some root → ρ.name origin = origin ∧
@@ -3274,28 +3360,40 @@ theorem keyOf_spec {fixed : List (PID × Nat)} {state : State} {tasks : List (PI
     exact ⟨counts, numbers, guards⟩
   · cases keyed
 
+/-- A configuration without steps, none of whose processes waits forever,
+meets `stuck`. -/
+def StuckMeets (stuck : Config Term → Bool) (config : Config Term) : Prop :=
+  ∀ state tasks finished, config = .running state tasks finished false → (∀ entry ∈ tasks, entry.2.idle = false) →
+    (∀ event next, ¬ Step config event next) → stuck config = true
+
 /-- A closed program accepts every configuration its runs reach, whatever
 turns its loops take, when its first processes are their own renamings for any
 renaming that fixes what they allocated before starting to run, and accepting
 is kept by renamings that fit the state and keep the root's children, by taking
-turns of loops, and holds while the program starts.
+turns of loops, and holds while the program starts. A configuration without
+steps, none of whose processes waits forever, also meets `stuck`, when
+renaming and taking a loop's turns keep it (`StuckMeets`).
 
 Configurations are accepted when one above them is, with more turns left in
 its loops, or with a task in place of one waiting for a choice from no values.
 So `accept` can state what holds at every point of a run, such as of the
 states servers recorded, but not what holds once a run ends, as a run that
 ends may be below one that does not. -/
-theorem closed_sound {computation : Result Term} {accept : Config Term → Bool} {budget : Nat}
-    {time : Nat → Nat} (closes : closed computation accept budget time = true)
+theorem closed_sound {computation : Result Term} {accept stuck : Config Term → Bool} {budget : Nat}
+    {time : Nat → Nat} (closes : closed computation accept budget time stuck = true)
     (equivariant : ∀ ρ : Renaming, (∀ n, ρ.number [] n = n) → Equivariant.Rel ρ [] computation computation)
     (startAccepted : ∀ env computation' turns, accept (.start env computation' (fun _ count => time count) turns) = true)
     (acceptRenamed : ∀ ρ state tasks finished exhausted config', ρ.Fits state → (∀ n, ρ.number [] n = n) →
       ConfigRenamed ρ (ResultRenamed.Same ρ) (.running state tasks finished exhausted) config' →
       accept (.running state tasks finished exhausted) = true → accept config' = true)
     (acceptBelow : ∀ config config', ConfigBelow .positive config config' → accept config' = true →
-      accept config = true) :
+      accept config = true)
+    (stuckRenamed : ∀ ρ config config', (∀ n, ρ.number [] n = n) →
+      ConfigRenamed ρ (ResultRenamed.Same ρ) config config' → stuck config = true → stuck config' = true)
+    (stuckBelow : ∀ config config', ConfigBelow .positive config config' → stuck config' = true →
+      stuck config = true) :
     ∀ turns events config, Run (.start {} computation (fun _ count => time count) turns) events config →
-      accept config = true := by
+      accept config = true ∧ StuckMeets stuck config := by
   intro turns events config run
   have ignores : ∀ processId processId' count,
       (fun (_ : PID) count => time count) processId count = (fun (_ : PID) count => time count) processId' count :=
@@ -3330,7 +3428,7 @@ theorem closed_sound {computation : Result Term} {accept : Config Term → Bool}
   -- The start phase, and the run from where it ends.
   obtain ⟨⟨eventsS, runS⟩, through⟩ := started_go 1000 {} computation foundR
   rcases through events config run with ⟨env, computation', rfl⟩ | ⟨events', run'⟩
-  · exact startAccepted env computation' turns
+  · exact ⟨startAccepted env computation' turns, fun _ _ _ same => by cases same⟩
   -- The first running configuration is covered by the start key.
   have reachableS := Config.Reachable.run' (⟨⟨rfl, trivial, trivial⟩, trivial⟩ :
     (Config.start {} computation elapsed turns : Config Term).Reachable elapsed) runS
@@ -3362,16 +3460,19 @@ theorem closed_sound {computation : Result Term} {accept : Config Term → Bool}
       ⟨fitsτ, historiesτ, fixesτ, rootτ⟩, state, _, none, rfl, by rw [sameKey]; exact renamedStart⟩
   obtain ⟨hist', covered'⟩ := Covered.run ignores checked (fun entry inside => rootPids entry inside)
     rooted rootsBelow run' covered
-  exact Covered.accepted ignores checked rooted acceptRenamed acceptBelow rootsBelow covered'
+  refine ⟨Covered.accepted ignores checked rooted acceptRenamed acceptBelow rootsBelow covered', ?_⟩
+  intro state tasks finished same busy still
+  subst same
+  exact Covered.stuck ignores checked rooted stuckRenamed stuckBelow rootsBelow covered' busy still
 
 
 /-- A closed program, accepting only configurations that never canceled a
 timer yet to fire, accepts every configuration its runs reach for every time
 elapsed: each step but canceling a timer yet to fire is the same step for
 another time. -/
-theorem closed_sound_uncanceled {computation : Result Term} {accept : Config Term → Bool} {budget : Nat}
+theorem closed_sound_uncanceled {computation : Result Term} {accept stuck : Config Term → Bool} {budget : Nat}
     {time : Nat → Nat}
-    (closes : closed computation (fun config => accept config && config.uncanceled) budget time = true)
+    (closes : closed computation (fun config => accept config && config.uncanceled) budget time stuck = true)
     (equivariant : ∀ ρ : Renaming, (∀ n, ρ.number [] n = n) → Equivariant.Rel ρ [] computation computation)
     (startAccepted : ∀ env computation' turns,
       accept (.start env computation' (fun _ count => time count) turns) = true)
@@ -3380,9 +3481,14 @@ theorem closed_sound_uncanceled {computation : Result Term} {accept : Config Ter
       accept (.running state tasks finished exhausted) = true → accept config' = true)
     (acceptBelow : ∀ config config', ConfigBelow .positive config config' → accept config' = true →
       accept config = true)
-    (ignores : ∀ config : Config Term, accept (config.withElapsed fun _ count => time count) = accept config) :
+    (ignores : ∀ config : Config Term, accept (config.withElapsed fun _ count => time count) = accept config)
+    (stuckRenamed : ∀ ρ config config', (∀ n, ρ.number [] n = n) →
+      ConfigRenamed ρ (ResultRenamed.Same ρ) config config' → stuck config = true → stuck config' = true)
+    (stuckBelow : ∀ config config', ConfigBelow .positive config config' → stuck config' = true →
+      stuck config = true)
+    (stuckRetimed : ∀ config : Config Term, stuck (config.withElapsed fun _ count => time count) = stuck config) :
     ∀ turns elapsed events config, Run (.start {} computation elapsed turns) events config →
-      accept config = true := by
+      accept config = true ∧ StuckMeets stuck config := by
   have sound := closed_sound closes equivariant
     (fun env computation' turns => by simp [startAccepted, Config.uncanceled])
     (fun ρ state tasks finished exhausted config' fits children renamed accepted => by
@@ -3407,20 +3513,37 @@ theorem closed_sound_uncanceled {computation : Result Term} {accept : Config Ter
       have := accepted.2
       cases exhausted'
       · simpa [Config.uncanceled] using this
-      · simp [Config.uncanceled] at this)
+      · simp [Config.uncanceled] at this) stuckRenamed stuckBelow
   intro turns elapsed events config run
   suffices mirrored : ∀ {first events last}, Run first events last →
       (∃ events₀, Run (.start {} computation (fun _ count => time count) turns) events₀
-        (first.withElapsed fun _ count => time count)) → accept last = true from
+        (first.withElapsed fun _ count => time count)) → accept last = true ∧ StuckMeets stuck last from
     mirrored run ⟨[], .refl⟩
   intro first events last run reached
   induction run with
   | @refl current =>
     obtain ⟨events₀, run₀⟩ := reached
-    have accepted := sound _ _ _ run₀
+    obtain ⟨accepted, stops⟩ := sound _ _ _ run₀
     rw [Bool.and_eq_true] at accepted
-    rw [← ignores]
-    exact accepted.1
+    refine ⟨by rw [← ignores]; exact accepted.1, ?_⟩
+    intro state tasks finished same busy still
+    subst same
+    -- Without steps, it cancels no timer, so it has none for the other time either.
+    have quiet : (Config.running state tasks finished false).cancelsTimer = false := by
+      cases cancels : (Config.running state tasks finished false).cancelsTimer with
+      | false => rfl
+      | true =>
+        obtain ⟨event, next, step, -⟩ := Config.timerCanceled_of_cancelsTimer cancels
+        exact absurd step (still _ _)
+    have still' : ∀ event next, ¬ Step ((Config.running state tasks finished false).withElapsed
+        fun _ count => time count) event next := by
+      intro event next step
+      unfold Step at step
+      rw [Config.retime_successors _ _ quiet] at step
+      obtain ⟨⟨event', next'⟩, step', -⟩ := List.mem_map.mp step
+      exact still _ _ step'
+    rw [← stuckRetimed]
+    exact stops _ _ _ rfl busy still'
   | @step first event next events' last' step rest ih =>
     obtain ⟨events₀, run₀⟩ := reached
     cases cancelsTimer : first.cancelsTimer

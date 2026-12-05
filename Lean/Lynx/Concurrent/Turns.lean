@@ -392,4 +392,110 @@ theorem ConfigBelow.step {α : Type} {config config' next : Config α} {event : 
     obtain ⟨rfl, rfl⟩ := same
     exact .inl ⟨_, .inr ⟨update, staged, rfl⟩, .running (TasksBelow.any tasksBelow)⟩
 
+/-! ### Steps of the configuration above -/
+
+/-- A process below another that does not wait forever can step whenever the
+other can, and unparks or steps whenever the other unparks. -/
+theorem TaskBelow.back {α : Type} {task task' : Task α} (below : TaskBelow .positive task task')
+    (busy : task.idle = false) (state : State) (processId : PID) :
+    ((∃ transition', transition' ∈ task'.transitions state processId) →
+      ∃ transition, transition ∈ task.transitions state processId) ∧
+    (task'.unparks state processId = true → task.unparks state processId = true ∨
+      ∃ transition, transition ∈ task.transitions state processId) := by
+  cases below with
+  | @same β computation finish wait loop loop' loops =>
+    refine ⟨fun ⟨transition', possible'⟩ => ?_, fun unparks => .inl ?_⟩
+    · have related : ListRel (TransitionBelow .any) (Task.transitions state processId ⟨computation, finish, wait, loop⟩)
+          (Task.transitions state processId ⟨computation, finish, wait, loop'⟩) := by
+        simp only [Task.transitions, Kernel.append_eq]
+        exact ((own_same state processId loops).append (handle_same state processId loops.any)).append
+          (choices_same state processId loops.any)
+      obtain ⟨transition, possible, -⟩ := ListRel.mem' related _ possible'
+      exact ⟨transition, possible⟩
+    · have : ∀ loop : Loop β, Task.unparks state processId (⟨computation, finish, wait, loop⟩ : Task α) =
+          Task.unparks state processId (⟨computation, finish, wait, .top none⟩ : Task α) := by
+        intro _
+        unfold Task.unparks
+        rcases wait with _ | ⟨_ | _ | _ | _, _⟩ <;> (try cases computation) <;> rfl
+      rw [this] at unparks ⊢
+      exact unparks
+  | @idle β finish loop loop' next wait wait' computation' waits spent =>
+    rcases waits with rfl | rfl
+    · have possible : ∃ transition, transition ∈ Task.transitions state processId
+          (⟨.request (.choose []) next, finish, none, loop⟩ : Task α) := by
+        have owns : Task.own state processId (⟨.request (.choose []) next, finish, none, loop⟩ : Task α) ≠ [] := by
+          simp [Task.own, State.request]
+        obtain ⟨transition, possible⟩ := List.exists_mem_of_ne_nil _ owns
+        exact ⟨transition, by
+          simp only [Task.transitions, Kernel.append_eq, List.mem_append]; exact .inl (.inl possible)⟩
+      exact ⟨fun _ => possible, fun _ => .inr possible⟩
+    · simp [Task.idle] at busy
+
+/-- A configuration below another, none of whose processes waits forever, can
+step whenever the other can. -/
+theorem ConfigBelow.has_step {α : Type} {config config' next' : Config α} {event' : Event}
+    (below : ConfigBelow .positive config config')
+    (busy : ∀ state tasks finished, config = .running state tasks finished false → ∀ entry ∈ tasks, entry.2.idle = false)
+    (step : Step config' event' next') : ∃ event next, Step config event next := by
+  rcases config with _ | ⟨state, tasks, finished, exhausted⟩
+  · cases below
+  rcases config' with _ | ⟨state', tasks', finished', exhausted'⟩
+  · cases below
+  obtain ⟨h₁, tasksBelow, h₂, h₃⟩ := below
+  subst state' finished' exhausted'
+  cases exhausted
+  case true => simp [Step, Config.successors] at step
+  have busy := busy state tasks finished rfl
+  -- A step of one of its own processes, which the first has.
+  have own : ∀ before processId task after, (before, (processId, task), after) ∈ splits tasks →
+      (∃ transition, transition ∈ task.transitions state processId) →
+      ∃ event next, Step (Config.running state tasks finished false) event next := by
+    intro before processId task after inside ⟨transition, possible⟩
+    refine ⟨transition.event, transition.apply before after finished false, ?_⟩
+    simp only [Step, Config.successors, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, List.mem_append,
+      List.mem_flatMap, List.mem_map, Prod.exists]
+    exact .inl (.inl (.inl (.inl ⟨before, processId, task, after, inside, transition, possible, rfl⟩)))
+  simp only [Step, Config.successors, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
+    List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.exists, Option.mem_toList] at step
+  rcases step with (((⟨before', processId, task', after', inside', transition', possible', -⟩ |
+    ⟨processId, process, recorded, phased⟩) | ⟨processId, task', inside', unparked⟩) | ⟨timer, fires, fired⟩) |
+    ⟨update, staged, -⟩
+  · obtain ⟨⟨before, ⟨processId₀, task⟩, after⟩, inside, -, ⟨same, tasked⟩, -⟩ :=
+      ListRel.mem' (ListRel.splits tasksBelow) _ inside'
+    simp only at same tasked inside
+    subst same
+    have idle := busy (processId₀, task) (by rw [eq_of_mem_splits inside]; simp)
+    exact own before processId₀ task after inside ((tasked.back idle state processId₀).1 ⟨transition', possible'⟩)
+  · obtain ⟨phase, phases, -⟩ := phased
+    refine ⟨.phase processId, .running phase.normalize tasks finished false, ?_⟩
+    simp only [Step, Config.successors, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
+      List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.exists]
+    exact .inl (.inl (.inl (.inr ⟨processId, process, recorded, phase, phases, rfl⟩)))
+  · split at unparked
+    · rename_i unparks
+      obtain ⟨parked, isParked, -⟩ := Option.map_eq_some_iff.mp unparked
+      obtain ⟨⟨processId₀, task⟩, inside, same, tasked⟩ := ListRel.mem' tasksBelow _ inside'
+      simp only at same tasked
+      subst same
+      have idle := busy (processId₀, task) inside
+      rcases (tasked.back idle state processId₀).2 unparks with unparks | possible
+      · refine ⟨.unpark processId₀, .running (state.unpark processId₀).normalize tasks finished false, ?_⟩
+        simp only [Step, Config.successors, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq,
+          Kernel.filterMap_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.exists]
+        refine .inl (.inl (.inr ⟨processId₀, task, inside, ?_⟩))
+        simp only [unparks, isParked, ↓reduceIte, Option.map_some]
+      · obtain ⟨before, after, split⟩ : ∃ before after, (before, (processId₀, task), after) ∈ splits tasks := by
+          obtain ⟨before, after, same⟩ := List.append_of_mem inside
+          exact ⟨before, after, same ▸ mem_splits⟩
+        exact own before processId₀ task after split possible
+    · cases unparked
+  · refine ⟨.fire timer.reference, .running (state.fire timer).normalize tasks finished false, ?_⟩
+    simp only [Step, Config.successors, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
+      List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.exists]
+    exact .inl (.inr ⟨timer, fires, rfl⟩)
+  · refine ⟨.commit update.owner, .running state.commit.normalize tasks finished false, ?_⟩
+    simp only [Step, Config.successors, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
+      List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.exists, Option.mem_toList]
+    exact .inr ⟨update, staged, rfl⟩
+
 end Lynx.Concurrent

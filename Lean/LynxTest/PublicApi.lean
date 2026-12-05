@@ -786,6 +786,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Servers.clientState",
   "Lynx.Servers.concurrent",
   "Lynx.Servers.count",
+  "Lynx.Servers.done",
   "Lynx.Servers.ended",
   "Lynx.Servers.finalState",
   "Lynx.Servers.findBrokenInvariant",

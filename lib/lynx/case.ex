@@ -316,8 +316,11 @@ defmodule Lynx.Case do
       fails at any point of any run, and that its `:always` property, if any,
       holds whenever it is checked: the root does not end, every server it
       started is still running, and every client is running or ended without
-      failing. A run where nothing happens, as when `c:GenServer.init/1` or a
-      call never returns, is safe. It states no `:ensures` or `:reaches`,
+      failing. It also states that a run that cannot go on has started every
+      server and client, and every client has ended, which clients do only by
+      stopping. So a law fails when `c:GenServer.init/1` never returns, or
+      when every client waits for a reply that never comes. It states no
+      `:ensures` or `:reaches`,
       which hold at the end of runs that need not end. It is proven by
       exploring configurations up to renaming their pids and references and the
       turns their loops have left, until no new one is found
