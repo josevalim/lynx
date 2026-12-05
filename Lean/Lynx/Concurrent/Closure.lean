@@ -1627,5 +1627,3 @@ theorem rename_ofMemo {ρ : Renaming} {state state' : State} {tasks tasks' : Lis
   rfl
 
 end Lynx.Concurrent.Closure
-
-end Lynx.Concurrent.Closure
