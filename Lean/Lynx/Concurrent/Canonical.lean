@@ -403,8 +403,7 @@ theorem process_ofRenaming (ρ : Renaming) (owner : PID) (p : ProcessState) :
   rfl
 
 theorem state_ofRenaming (ρ : Renaming) (s : State) : Id.run (state (ofRenaming ρ) s.key) = (ρ.state s).key := by
-  simp [state, State.key, Renaming.state, process_ofRenaming, timer, Renaming.timer, persistent, Renaming.persistent,
-    Renaming.update]
+  simp [state, State.key, Renaming.state, process_ofRenaming, timer, Renaming.timer, persistent, Renaming.persistent]
   rfl
 
 theorem environment_ofRenaming (ρ : Renaming) (env : Environment) :
@@ -416,5 +415,183 @@ theorem wait_ofRenaming (ρ : Renaming) (w : Wait) : Id.run (wait (ofRenaming ρ
 
 theorem exception_ofRenaming (ρ : Renaming) (e : Exception) : Id.run (exception (ofRenaming ρ) e) = ρ.exception e := by
   cases e <;> simp [exception, Renaming.exception]
+
+/-! ### Renaming twice
+
+A key renamed by one renaming, then another, is the key renamed by their
+composition (`rename_comp`), traversal by traversal. -/
+
+/-- Renaming by one way, then another. -/
+def Names.comp (first second : Names Id) : Names Id where
+  pid processId := second.pid (first.pid processId)
+  ref reference := second.ref (first.ref reference)
+  count owner n := second.count (first.pid owner) (first.count owner n)
+  number parent n := second.number (first.pid parent) (first.number parent n)
+
+mutual
+theorem term_comp (first second : Names Id) : ∀ t : Term,
+    Id.run (term second (Id.run (term first t))) = Id.run (term (first.comp second) t)
+  | .function _ _ _ _ ⟨captures⟩ => by
+    simp only [term, Id.run_bind, Id.run_pure]
+    rw [terms_comp first second captures]
+  | .tuple ⟨elements⟩ => by
+    simp only [term, Id.run_bind, Id.run_pure]
+    rw [terms_comp first second elements]
+  | .map entries => by
+    simp only [term, Id.run_bind, Id.run_pure]
+    rw [pairs_comp first second entries]
+  | .cons head tail => by
+    simp only [term, Id.run_bind, Id.run_pure]
+    rw [term_comp first second head, term_comp first second tail]
+  | .reference _ | .pid _ | .atom _ | .integer _ | .float _ | .bitstring .. | .nil => rfl
+theorem terms_comp (first second : Names Id) : ∀ ts : List Term,
+    Id.run (terms second (Id.run (terms first ts))) = Id.run (terms (first.comp second) ts)
+  | [] => rfl
+  | t :: rest => by
+    simp only [terms, Id.run_bind, Id.run_pure]
+    rw [term_comp first second t, terms_comp first second rest]
+theorem pairs_comp (first second : Names Id) : ∀ ps : List (Term × Term),
+    Id.run (pairs second (Id.run (pairs first ps))) = Id.run (pairs (first.comp second) ps)
+  | [] => rfl
+  | (k, v) :: rest => by
+    simp only [pairs, Id.run_bind, Id.run_pure]
+    rw [term_comp first second k, term_comp first second v, pairs_comp first second rest]
+end
+
+private theorem option_run_mapM {α β : Type} {f : α → Id β} : ∀ {o : Option α}, (o.mapM f).run = o.map (f · |>.run)
+  | none => rfl
+  | some _ => rfl
+
+private theorem comp_pid (first second : Names Id) (p : PID) :
+    (first.comp second).pid p = second.pid (first.pid p) := rfl
+private theorem comp_ref (first second : Names Id) (r : List Nat) :
+    (first.comp second).ref r = second.ref (first.ref r) := rfl
+private theorem comp_count (first second : Names Id) (o : PID) (n : Nat) :
+    (first.comp second).count o n = second.count (first.pid o) (first.count o n) := rfl
+private theorem comp_number (first second : Names Id) (o : PID) (n : Nat) :
+    (first.comp second).number o n = second.number (first.pid o) (first.number o n) := rfl
+
+attribute [local simp] term_comp terms_comp pairs_comp option_run_mapM List.idRun_mapM Id.run_bind Id.run_pure
+  Id.run_map comp_pid comp_ref comp_count comp_number List.map_map Option.map_map Function.comp_def
+
+theorem signal_comp (first second : Names Id) (s : Signal) :
+    Id.run (signal second (Id.run (signal first s))) = Id.run (signal (first.comp second) s) := by
+  cases s <;> simp [signal] <;> simp [Id.run]
+
+theorem process_comp (first second : Names Id) (owner : PID) (p : ProcessState) :
+    Id.run (process second (first.pid owner) (Id.run (process first owner p))) =
+      Id.run (process (first.comp second) owner p) := by
+  simp [process, entry, signal_comp, monitors, exiting] <;> simp [Id.run]
+
+theorem state_comp (first second : Names Id) (s : StateKey) :
+    Id.run (state second (Id.run (state first s))) = Id.run (state (first.comp second) s) := by
+  simp [state, timer, persistent] <;> simp [Id.run] <;> intro a b _ <;> exact process_comp first second a b
+
+theorem environment_comp (first second : Names Id) (env : Environment) :
+    Id.run (environment second (Id.run (environment first env))) =
+      Id.run (environment (first.comp second) env) := by
+  simp [environment] <;> simp [Id.run]
+
+theorem wait_comp (first second : Names Id) (w : Wait) :
+    Id.run (wait second (Id.run (wait first w))) = Id.run (wait (first.comp second) w) := by
+  cases w <;> simp [wait] <;> simp [Id.run]
+
+theorem input_comp (first second : Names Id) (i : Input) :
+    Id.run (input second (Id.run (input first i))) = Id.run (input (first.comp second) i) := by
+  cases i <;> simp [input, environment_comp, wait_comp] <;> simp [Id.run]
+
+theorem exception_comp (first second : Names Id) (e : Exception) :
+    Id.run (exception second (Id.run (exception first e))) = Id.run (exception (first.comp second) e) := by
+  cases e <;> simp [exception] <;> simp [Id.run]
+
+/-- Renaming an input gives waiting for a choice from no values only from one. -/
+theorem input_choose_nil (names : Names Id) {i : Input} (same : Id.run (input names i) = .wait (.choose [])) :
+    i = .wait (.choose []) := by
+  cases i <;> simp [input] at same
+  rename_i w
+  cases w <;> simp [wait] at same
+  rename_i domain
+  cases domain with
+  | nil => rfl
+  | cons => simp [terms] at same
+
+private theorem filter_map_input (names : Names Id) (inputs : List Input) :
+    ((inputs.filter (· != .wait (.choose []))).map (fun i => Id.run (input names i))).filter
+      (· != .wait (.choose [])) = (inputs.filter (· != .wait (.choose []))).map (fun i => Id.run (input names i)) := by
+  refine List.filter_eq_self.mpr fun i mem => ?_
+  obtain ⟨original, kept, rfl⟩ := List.mem_map.mp mem
+  have kept := (List.mem_filter.mp kept).2
+  simp only [bne_iff_ne, ne_eq] at kept ⊢
+  exact fun same => kept (input_choose_nil names same)
+
+theorem key_comp (first second : Names Id) (k : Key) :
+    Id.run (key second (Id.run (key first k))) = Id.run (key (first.comp second) k) := by
+  simp only [key, Id.run_bind, Id.run_pure, List.idRun_mapM, option_run_mapM, List.map_map, Option.map_map,
+    Function.comp_def]
+  congr 1
+  · exact state_comp first second k.state
+  · refine List.map_congr_left fun entry _ => ?_
+    obtain ⟨pid, history⟩ := entry
+    cases history with
+    | none => rfl
+    | some history =>
+      obtain ⟨origin, inputs⟩ := history
+      simp only [Option.map_some]
+      have := filter_map_input first inputs
+      simp only [Id.run] at this ⊢
+      rw [this, List.map_map]
+      have each : ((fun x => input second x) ∘ fun i => input first i) = fun x => input (first.comp second) x := by
+        funext i
+        exact input_comp first second i
+      rw [each]
+      rfl
+  · cases k.finished with
+    | none => rfl
+    | some result => cases result <;> simp [exception_comp] <;> simp [Id.run]
+
+/-- Renaming by one renaming, then another. -/
+def _root_.Lynx.Concurrent.Renaming.comp (first second : Renaming) : Renaming where
+  number parent n := second.number (first.name parent) (first.number parent n)
+  increasing _ _ _ lt := second.increasing _ _ _ (first.increasing _ _ _ lt)
+  zero parent := by simp only [first.zero, second.zero]
+  count owner n := second.count (first.name owner) (first.count owner n)
+  countIncreasing _ _ _ lt := second.countIncreasing _ _ _ (first.countIncreasing _ _ _ lt)
+  countZero owner := by simp only [first.countZero, second.countZero]
+
+theorem _root_.Lynx.Concurrent.Renaming.comp_namesFrom (first second : Renaming) :
+    ∀ (parent : PID) (names : List Nat),
+      (first.comp second).namesFrom parent names = second.namesFrom (first.name parent) (first.namesFrom parent names)
+  | _, [] => rfl
+  | parent, n :: rest => by
+    simp only [Renaming.namesFrom_cons]
+    rw [Renaming.comp_namesFrom first second (parent ++ [n]) rest, Renaming.name_append]
+    rfl
+
+theorem _root_.Lynx.Concurrent.Renaming.comp_name (first second : Renaming) (names : List Nat) :
+    (first.comp second).name names = second.name (first.name names) :=
+  Renaming.comp_namesFrom first second [] names
+
+theorem _root_.Lynx.Concurrent.Renaming.comp_ref (first second : Renaming) (reference : List Nat) :
+    (first.comp second).ref reference = second.ref (first.ref reference) := by
+  unfold Renaming.ref
+  cases found : reference.getLast? with
+  | none => simp
+  | some last =>
+    simp only [List.getLast?_append, List.getLast?_singleton, Option.some_or, List.dropLast_concat,
+      Renaming.comp_name]
+    rfl
+
+theorem ofRenaming_comp (first second : Renaming) :
+    ofRenaming (first.comp second) = (ofRenaming first).comp (ofRenaming second) := by
+  simp only [ofRenaming, Names.comp]
+  congr 1
+  · funext p; exact Renaming.comp_name first second p
+  · funext r; exact Renaming.comp_ref first second r
+
+/-- A key renamed by one renaming, then another, is renamed by both. -/
+theorem rename_comp (first second : Renaming) (k : Key) :
+    rename second (rename first k) = rename (first.comp second) k := by
+  simp only [rename, ofRenaming_comp]
+  exact key_comp (ofRenaming first) (ofRenaming second) k
 
 end Lynx.Concurrent.Canonical
