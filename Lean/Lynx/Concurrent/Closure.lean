@@ -1,8 +1,9 @@
 module
 
-public import Lynx.Concurrent.Canonical
-public import Lynx.Concurrent.Turns
-public import Std.Data.HashSet
+public import Lynx.Concurrent
+import Lynx.Concurrent.Canonical
+import Lynx.Concurrent.Turns
+import Std.Data.HashSet
 import all Lynx.Concurrent.Memo
 import all Lynx.Concurrent.Canonical
 import all Lynx.Concurrent.Rename
@@ -214,7 +215,7 @@ def closedUnder (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)
 closed set of keys whose configurations `accept` holds of. Timers a process
 cancels had `time count` milliseconds elapsed, by how many it canceled before,
 whichever process it is, as renaming changes which pid the time is asked for. -/
-def closed (computation : Result Term) (accept : Config Term → Bool) (budget : Nat)
+public def closed (computation : Result Term) (accept : Config Term → Bool) (budget : Nat)
     (time : Nat → Nat := fun _ => 0) : Bool :=
   let elapsed : PID → Nat → Nat := fun _ count => time count
   match started computation elapsed with

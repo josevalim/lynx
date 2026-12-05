@@ -9,6 +9,7 @@ import Lynx.Concurrent.Elapsed
 import Lynx.Concurrent.Rename
 import Lynx.Concurrent.Canonical
 import Lynx.Concurrent.Closure
+import Lynx.Servers.Closed
 
 /-! Axiom audits of the concurrent model, of `checkSleep`'s soundness proof,
 of `check`'s, which rests on it, of laws over servers, of
@@ -45,5 +46,6 @@ run_cmd do
   LynxTest.ProofAudit.checkModule `Lynx.Concurrent.Rename
   LynxTest.ProofAudit.checkModule `Lynx.Concurrent.Canonical
   LynxTest.ProofAudit.checkModule `Lynx.Concurrent.Closure
+  LynxTest.ProofAudit.checkModule `Lynx.Servers.Closed
   LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Renaming.run_rename
   LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Renaming.run_unrename
