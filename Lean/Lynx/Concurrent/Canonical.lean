@@ -462,17 +462,17 @@ private theorem option_run_mapM {α β : Type} {f : α → Id β} : ∀ {o : Opt
   | none => rfl
   | some _ => rfl
 
-private theorem comp_pid (first second : Names Id) (p : PID) :
+private theorem Names.comp_pid (first second : Names Id) (p : PID) :
     (first.comp second).pid p = second.pid (first.pid p) := rfl
-private theorem comp_ref (first second : Names Id) (r : List Nat) :
+private theorem Names.comp_ref (first second : Names Id) (r : List Nat) :
     (first.comp second).ref r = second.ref (first.ref r) := rfl
-private theorem comp_count (first second : Names Id) (o : PID) (n : Nat) :
+private theorem Names.comp_count (first second : Names Id) (o : PID) (n : Nat) :
     (first.comp second).count o n = second.count (first.pid o) (first.count o n) := rfl
-private theorem comp_number (first second : Names Id) (o : PID) (n : Nat) :
+private theorem Names.comp_number (first second : Names Id) (o : PID) (n : Nat) :
     (first.comp second).number o n = second.number (first.pid o) (first.number o n) := rfl
 
 attribute [local simp] term_comp terms_comp pairs_comp option_run_mapM List.idRun_mapM Id.run_bind Id.run_pure
-  Id.run_map comp_pid comp_ref comp_count comp_number List.map_map Option.map_map Function.comp_def
+  Id.run_map Names.comp_pid Names.comp_ref Names.comp_count Names.comp_number List.map_map Option.map_map Function.comp_def
 
 theorem signal_comp (first second : Names Id) (s : Signal) :
     Id.run (signal second (Id.run (signal first s))) = Id.run (signal (first.comp second) s) := by

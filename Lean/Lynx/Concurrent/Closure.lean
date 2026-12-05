@@ -328,7 +328,7 @@ theorem replayAll_below {α : Type} (elapsed : PID → Nat → Nat) (root : Task
     ∀ {inputs : List Input}, Settles elapsed root inputs →
       TaskBelow .positive (replayAll elapsed root inputs) (replayAll elapsed root (eraseInputs inputs))
   | [], _ => TaskBelow.positive_refl root
-  | input :: rest, ⟨settles, waits, continues, forever⟩ => by
+  | input :: rest, ⟨settles, waits, continues, forever, _⟩ => by
     have below := replayAll_below elapsed root settles
     by_cases same : input = .wait (.choose [])
     · have dropped : eraseInputs (input :: rest) = eraseInputs rest := by

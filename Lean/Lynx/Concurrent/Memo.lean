@@ -891,15 +891,23 @@ def Task.Continues : Task α → Input → Prop
       loop.Turning → (∀ value, input ≠ .reply value) ∧ ∀ processId count duration, input ≠ .canceled processId count duration
   | _, _ => True
 
-/-- Whether a process takes in each input as it is (`Task.Continues`), and
-waits for a choice from no values exactly when its inputs leave it waiting
-forever, taking in nothing else after. -/
+/-- A process about to spawn another. -/
+inductive Task.Spawning : Task α → Prop
+  | mk {β : Type} {options : SpawnOptions} {child : Result Term} {next : PID → Result β}
+      {finish : Except Exception β → Option (Except Exception α)} {loop : Loop β} :
+      Task.Spawning ⟨.schedule options child next, finish, none, loop⟩
+
+/-- Whether a process takes in each input as it is (`Task.Continues`), waits
+for a choice from no values exactly when its inputs leave it waiting forever,
+taking in nothing else after, and starts as a child only of a process about to
+spawn it. -/
 def Settles (elapsed : PID → Nat → Nat) (root : Task α) : List Input → Prop
   | [] => True
   | input :: inputs => Settles elapsed root inputs ∧
       ((replayAll elapsed root inputs).WaitsForever → input = .wait (.choose [])) ∧
       (replayAll elapsed root inputs).Continues input ∧
-      (input = .wait (.choose []) → (replayAll elapsed root inputs).WaitsForever)
+      (input = .wait (.choose []) → (replayAll elapsed root inputs).WaitsForever) ∧
+      (input = .child → (replayAll elapsed root inputs).Spawning)
 
 /-- Once a process's loop started, its task is in the turns of its loop, and
 every later turn goes on from the inputs up to its first turn as from the task.
@@ -1088,7 +1096,7 @@ private theorem Settles.idle_append {elapsed : PID → Nat → Nat} {root : Task
     (idle : (replayAll elapsed root suffix).WaitsForever) :
     ∀ {earlier : List Input}, Settles elapsed root (earlier ++ suffix) → (replayAll elapsed root (earlier ++ suffix)).WaitsForever
   | [], _ => idle
-  | input :: rest, ⟨settles, waits, _, _⟩ => by
+  | input :: rest, ⟨settles, waits, _, _, _⟩ => by
     have idle' := Settles.idle_append idle settles
     rw [List.cons_append, replayAll_cons, waits idle']
     exact idle'.replay_wait elapsed
@@ -1097,7 +1105,7 @@ private theorem Settles.idle_append {elapsed : PID → Nat → Nat} {root : Task
 private theorem Settles.of_append {elapsed : PID → Nat → Nat} {root : Task α} {suffix : List Input} :
     ∀ {earlier : List Input}, Settles elapsed root (earlier ++ suffix) → Settles elapsed root suffix
   | [], settles => settles
-  | _ :: _, ⟨settles, _, _, _⟩ => Settles.of_append settles
+  | _ :: _, ⟨settles, _, _, _, _⟩ => Settles.of_append settles
 
 /-- The inputs a process's loop is anchored at are its oldest. -/
 private theorem anchorOf_suffix : ∀ {inputs anchor : List Input}, anchorOf inputs = some anchor →
@@ -1261,19 +1269,19 @@ private theorem push_explained {elapsed : PID → Nat → Nat} {root task : Task
       | none =>
         simp only [Option.getD_none]
         exact ⟨settles, fun idle => absurd (replayed ▸ idle) notIdle, Task.continues_of notReply notCanceled,
-          fun same => absurd (replayed ▸ forever same) notIdle⟩
+          fun same => absurd (replayed ▸ forever same) notIdle, fun same => absurd same notChild⟩
       | some anchor =>
         simp only [Option.getD_some]
         obtain ⟨anchorSettles, anchorNotIdle⟩ := suffixSettles anchor (anchorOf_suffix found)
         exact ⟨anchorSettles, fun idle => absurd idle anchorNotIdle, Task.continues_of notReply notCanceled,
-          fun same => absurd (forever same) notIdle⟩
+          fun same => absurd (forever same) notIdle, fun same => absurd same notChild⟩
     cases input
     case idle argument =>
       exact anchoring (fun idle => by cases waiting idle) (fun _ h => by cases h) (fun _ _ _ h => by cases h)
     case turn remaining argument =>
       exact anchoring (fun idle => by cases waiting idle) (fun _ h => by cases h) (fun _ _ _ h => by cases h)
     all_goals exact ⟨settles, by rw [replayed]; exact waiting, by rw [replayed]; exact continues,
-      by rw [replayed]; exact forever⟩
+      by rw [replayed]; exact forever, fun same => absurd same notChild⟩
   cases input
   case child => exact absurd rfl notChild
   case turn remaining argument =>
@@ -1452,6 +1460,31 @@ private theorem Task.ownInput_spawn {state : State} {processId child : PID} {tas
   | error e => cases e <;> simp [Task.own, Task.returned, Task.ended] at mem <;> subst mem <;> simp [Task.ownInput]
   | _ => simp [Task.own, Task.returned, Task.ended] at mem <;> subst mem <;> simp [Task.ownInput]
 
+/-- A process's own step that spawns a process is that of a process about to. -/
+private theorem Task.own_spawning {state : State} {processId parent child : PID} {task : Task α}
+    {transition : Transition α} (mem : transition ∈ task.own state processId)
+    (spawned : transition.event = .spawn parent child) : task.Spawning := by
+  rcases task with ⟨computation, finish, wait, loop⟩
+  cases wait with
+  | some w => simp [Task.own] at mem
+  | none =>
+  cases computation with
+  | schedule options body next => exact .mk
+  | receive timeout select next =>
+    simp only [Task.own] at mem
+    split at mem
+    · simp at mem; subst mem; simp at spawned
+    · split at mem
+      · simp at mem
+      · split at mem
+        · simp at mem
+        · simp at mem; subst mem; simp at spawned
+  | request query next =>
+    simp only [Task.own] at mem
+    split at mem <;> simp at mem <;> subst mem <;> simp at spawned
+  | error e => cases e <;> simp [Task.own, Task.returned, Task.ended] at mem <;> subst mem <;> simp at spawned
+  | _ => simp [Task.own, Task.returned, Task.ended] at mem <;> subst mem <;> simp at spawned
+
 /-- A process's own step that spawns a process leaves the child a task of its own. -/
 private theorem Task.own_spawn {state : State} {processId parent child : PID} {task : Task α}
     {transition : Transition α} (mem : transition ∈ task.own state processId)
@@ -1550,7 +1583,7 @@ theorem Explained.step {elapsed : PID → Nat → Nat} {roots : List (PID × Tas
         · rw [replayedEntry, within]; exact anchored'
       · refine ⟨origin, .child :: inputs, mixHash digest (hash Input.child), root, ?_, rooted, ?_,
           ⟨anchored.1, fun idle => ?_, Task.continues_of (fun _ h => by cases h) (fun _ _ _ h => by cases h),
-            fun same => by cases same⟩,
+            fun same => (by cases same), fun _ => by rw [replayed]; exact Task.own_spawning possible spawned⟩,
           fun _ found => by cases found⟩
         · rw [(Task.ownInput_spawn possible).mpr spawned, history]; simp
         · rw [replayAll_cons, replayed, replayedEntry, within]
