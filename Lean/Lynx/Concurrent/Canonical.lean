@@ -594,4 +594,73 @@ theorem rename_comp (first second : Renaming) (k : Key) :
   simp only [rename, ofRenaming_comp]
   exact key_comp (ofRenaming first) (ofRenaming second) k
 
+/-! ### Erasing
+
+Erasing a key renames nothing: it keeps its state and outcome, and erases its
+histories (`erase_eq`). -/
+
+/-- The names that rename nothing. -/
+abbrev Names.unchanged : Names Id := ⟨fun p => p, fun r => r, fun _ n => n, fun _ n => n⟩
+
+mutual
+theorem term_pure : ∀ t : Term, Id.run (term Names.unchanged t) = t
+  | .function _ _ _ _ ⟨captures⟩ => by
+    simp only [term, Id.run_bind, Id.run_pure]
+    rw [terms_pure captures]
+  | .tuple ⟨elements⟩ => by
+    simp only [term, Id.run_bind, Id.run_pure]
+    rw [terms_pure elements]
+  | .map entries => by
+    simp only [term, Id.run_bind, Id.run_pure]
+    rw [pairs_pure entries]
+  | .cons head tail => by
+    simp only [term, Id.run_bind, Id.run_pure]
+    rw [term_pure head, term_pure tail]
+  | .reference _ | .pid _ | .atom _ | .integer _ | .float _ | .bitstring .. | .nil => rfl
+theorem terms_pure : ∀ ts : List Term, Id.run (terms Names.unchanged ts) = ts
+  | [] => rfl
+  | t :: rest => by
+    simp only [terms, Id.run_bind, Id.run_pure]
+    rw [term_pure t, terms_pure rest]
+theorem pairs_pure : ∀ ps : List (Term × Term), Id.run (pairs Names.unchanged ps) = ps
+  | [] => rfl
+  | (k, v) :: rest => by
+    simp only [pairs, Id.run_bind, Id.run_pure]
+    rw [term_pure k, term_pure v, pairs_pure rest]
+end
+
+private theorem option_run_mapM' {α β : Type} {f : α → Id β} : ∀ {o : Option α}, (o.mapM f).run = o.map (f · |>.run)
+  | none => rfl
+  | some _ => rfl
+
+attribute [local simp] term_pure terms_pure pairs_pure option_run_mapM' List.idRun_mapM Id.run_bind Id.run_pure
+  Id.run_map
+
+theorem signal_pure (s : Signal) : Id.run (signal Names.unchanged s) = s := by
+  cases s <;> simp [signal] <;> simp [Id.run]
+
+theorem state_pure (s : StateKey) : Id.run (state Names.unchanged s) = s := by
+  simp [state, process, entry, signal_pure, monitors, exiting, timer, persistent] <;> simp [Id.run]
+
+theorem environment_pure (env : Environment) : Id.run (environment Names.unchanged env) = env := by
+  simp [environment] <;> simp [Id.run]
+
+theorem wait_pure (w : Wait) : Id.run (wait Names.unchanged w) = w := by
+  cases w <;> simp [wait] <;> simp [Id.run]
+
+theorem exception_pure (e : Exception) : Id.run (exception Names.unchanged e) = e := by
+  cases e <;> simp [exception] <;> simp [Id.run]
+
+/-- Erasing a key keeps its state and outcome, and erases its histories. -/
+theorem erase_eq (k : Key) : erase k = ⟨k.state, k.tasks.map fun (processId, history?) =>
+    (processId, history?.map fun (origin, inputs) =>
+      (origin, (inputs.filter (· != .wait (.choose []))).map fun input => Id.run (Canonical.input Names.unchanged input))),
+    k.finished, k.exhausted⟩ := by
+  show Id.run (key Names.unchanged k) = _
+  simp only [key, Id.run_bind, Id.run_pure, List.idRun_mapM, option_run_mapM', state_pure]
+  congr 1
+  cases k.finished with
+  | none => rfl
+  | some result => cases result <;> simp [exception_pure] <;> simp [Id.run]
+
 end Lynx.Concurrent.Canonical
