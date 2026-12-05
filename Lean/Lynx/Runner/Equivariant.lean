@@ -3,7 +3,7 @@ module
 public meta import Lean
 public import Lynx.Concurrent.Equivariant
 
-/-! `lynx_equivariant` proves a translated function equivariant
+/-! `lynx_internal_equivariant` proves a translated function equivariant
 (`Lynx.Concurrent.Equivariant`): run on renamed pids and references, it takes
 the renamed steps. Lean cannot derive this from how the code was generated, so
 each function gets a proof that follows its code.
@@ -295,7 +295,7 @@ private meta partial def applyLemma (g : MVarId) (lemma : Expr) (original : Expr
             mkAppM ``Lynx.Dispatcher.Equivariant.inner_of #[decl.toExpr, same]) : MetaM _)
           if let some candidate := candidate? then
             if ← isDefEq (← inferType candidate) type then m.assign candidate; found := true; break
-      unless found do throwError "lynx_equivariant: no equivariant dispatcher for{indentExpr type}"
+      unless found do throwError "lynx_internal_equivariant: no equivariant dispatcher for{indentExpr type}"
     else
       -- A hypothesis the context has, as that a library function's callbacks
       -- are equivariant, or one to prove by walking it.
@@ -311,7 +311,7 @@ private meta partial def applyLemma (g : MVarId) (lemma : Expr) (original : Expr
 /-- Close `a' = renamer a` by a pure call's lemma, or by unfolding. -/
 private meta partial def relateEq (g : MVarId) : WalkM Unit := g.withContext do
   let tgt ← instantiateMVars (← g.getType)
-  let some (_, lhs, rhs) := tgt.eq? | throwError "lynx_equivariant: not an equation{indentExpr tgt}"
+  let some (_, lhs, rhs) := tgt.eq? | throwError "lynx_internal_equivariant: not an equation{indentExpr tgt}"
   if ← withTransparency .default (isDefEq lhs rhs) then
     g.assign (← mkEqRefl lhs); return
   -- A constructed term: its renaming is the constructor's on renamed fields.
@@ -350,7 +350,7 @@ private meta partial def relateEq (g : MVarId) : WalkM Unit := g.withContext do
   let thms ← thms.addDeclToUnfold ``Lynx.Concurrent.Renaming.request
   let ctx ← Simp.mkContext (simpTheorems := #[thms, ← lemmas]) (congrTheorems := ← getSimpCongrTheorems)
   if let (none, _) ← simpTarget g ctx then return
-  throwError "lynx_equivariant: cannot relate{indentExpr tgt}"
+  throwError "lynx_internal_equivariant: cannot relate{indentExpr tgt}"
 
 /-- Relate a computation to its run on renamed arguments. -/
 private meta partial def walk (g : MVarId) : WalkM Unit := g.withContext do
@@ -389,7 +389,7 @@ private meta partial def walk (g : MVarId) : WalkM Unit := g.withContext do
   if tgt.isAppOf ``Lynx.Concurrent.Renaming.EnvFits then
     for decl in ← getLCtx do
       if ← isDefEq decl.type tgt then g.assign decl.toExpr; return
-    throwError "lynx_equivariant: no hypothesis for{indentExpr tgt}"
+    throwError "lynx_internal_equivariant: no hypothesis for{indentExpr tgt}"
   if tgt.isAppOf ``Lynx.Concurrent.Renaming.RequestRenamed then
     let gs ← g.apply (← mkConstWithFreshMVarLevels ``Lynx.Concurrent.Renaming.requestRenamed_of_eq)
     for g in gs do
@@ -400,7 +400,7 @@ private meta partial def walk (g : MVarId) : WalkM Unit := g.withContext do
         g.contradiction
       else walk g
     return
-  let some (L, R) := relParts? tgt | throwError "lynx_equivariant: not a relation{indentExpr tgt}"
+  let some (L, R) := relParts? tgt | throwError "lynx_internal_equivariant: not a relation{indentExpr tgt}"
   -- The fall-through combinator, kept apart so the code it falls through to
   -- is walked once.
   if isFallthrough L && isFallthrough R then
@@ -413,7 +413,7 @@ private meta partial def walk (g : MVarId) : WalkM Unit := g.withContext do
     let index (n : Name) : Nat := (names.findIdx? (· == n)).get!
     for (n, v) in [(`body, L.getArg! 1), (`body', R.getArg! 1), (`next, L.getArg! 2), (`next', R.getArg! 2)] do
       mvars[index n]!.mvarId!.assign v
-    unless ← isDefEq conclusion tgt do throwError "lynx_equivariant: cannot relate the fall-through{indentExpr tgt}"
+    unless ← isDefEq conclusion tgt do throwError "lynx_internal_equivariant: cannot relate the fall-through{indentExpr tgt}"
     g.assign (mkAppN f mvars)
     let (fvars, gb) ← mvars[index `bodies]!.mvarId!.introN 3
     pair fvars[0]! (.fvar fvars[1]!)
@@ -436,7 +436,7 @@ private meta partial def walk (g : MVarId) : WalkM Unit := g.withContext do
         g.assign decl.toExpr; return
     let armL := L.getAppFn
     let some armR := (← (← read).pairs.get).find? (·.1 == armL.fvarId!) |>.map (·.2)
-      | throwError "lynx_equivariant: no hypothesis for{indentExpr tgt}"
+      | throwError "lynx_internal_equivariant: no hypothesis for{indentExpr tgt}"
     for decl in ← getLCtx do
       if decl.isImplementationDetail || !decl.type.isForall then continue
       let conclusion ← forallTelescopeReducing decl.type fun _ body => pure body
@@ -448,7 +448,7 @@ private meta partial def walk (g : MVarId) : WalkM Unit := g.withContext do
         if ← isProp (← inferType x) then values := values.push x
       g.assign (mkAppN decl.toExpr values)
       return
-    throwError "lynx_equivariant: no hypothesis for{indentExpr tgt}"
+    throwError "lynx_internal_equivariant: no hypothesis for{indentExpr tgt}"
   -- An unreachable branch.
   if L.isAppOfArity ``False.elim 2 then
     g.assign (← mkFalseElim tgt (L.getArg! 1)); return
@@ -459,7 +459,7 @@ private meta partial def walk (g : MVarId) : WalkM Unit := g.withContext do
     unless (← isMatcher name) || name == ``ite || name == ``dite || isSparse name || isCast name ||
         isCasesOnRecursor (← getEnv) name || (match (← getEnv).find? name with | some (.recInfo _) => true | _ => false) do
       return ← relateEq (← g.replaceTargetDefEq (← mkEq R (← mkAppM ``Lynx.Concurrent.Equivariant.Renames.rename #[rhoOf tgt, L])))
-  let .const name _ := L.getAppFn | throwError "lynx_equivariant: unexpected{indentExpr L}"
+  let .const name _ := L.getAppFn | throwError "lynx_internal_equivariant: unexpected{indentExpr L}"
   let combinators : List (Name × Name) := if isRel tgt then
       [(``Bind.bind, ``Lynx.Concurrent.Equivariant.rel_bind), (``Lynx.Result.bind, ``Lynx.Concurrent.Equivariant.rel_bind'),
        (``Pure.pure, ``Lynx.Concurrent.Equivariant.rel_pure), (``Lynx.Result.ok, ``Lynx.Concurrent.Equivariant.rel_ok),
@@ -507,14 +507,14 @@ private meta partial def walk (g : MVarId) : WalkM Unit := g.withContext do
     return ← matchStep g tgt L R
   if let some lemma ← lemmaFor? name then
     if ← applyLemma g lemma L then return
-    throwError "lynx_equivariant: {name}.equivariant does not apply to{indentExpr L}"
+    throwError "lynx_internal_equivariant: {name}.equivariant does not apply to{indentExpr L}"
   -- A helper of the language, as `Option.elim`: unfold it.
   if helpers.contains name then
     if let some (.defnInfo info) := (← getEnv).find? name then
       let .const _ levels := L.getAppFn | unreachable!
       let value ← instantiateValueLevelParams (.defnInfo info) levels
       return ← walk (← advance g tgt (value.beta L.getAppArgs))
-  throwError "lynx_equivariant: no lemma {name}.equivariant, for{indentExpr L}"
+  throwError "lynx_internal_equivariant: no lemma {name}.equivariant, for{indentExpr L}"
 
 /-- Relate two runs of the same match. Discriminants that are not variables are
 first related and generalized on both sides, then each arm is related once to
@@ -637,7 +637,7 @@ private meta partial def abstractAlts (g : MVarId) (tgt : Expr) (mL mR : Matcher
 /-- Split the major the original side is stuck on. A computed major is first
 related through its callee's lemma and generalized on both sides. -/
 private meta partial def splitMajor (g : MVarId) (L : Expr) : WalkM Unit := g.withContext do
-  let some (_, major) ← majorOf? L | throwError "lynx_equivariant: stuck{indentExpr L}"
+  let some (_, major) ← majorOf? L | throwError "lynx_internal_equivariant: stuck{indentExpr L}"
   -- Projections of constructors, as of a bitstring's bytes, reduce first.
   let isProjection ← match major.getAppFn with
     | .const name _ => pure (← getProjectionFnInfo? name).isSome
@@ -659,12 +659,12 @@ private meta partial def splitMajor (g : MVarId) (L : Expr) : WalkM Unit := g.wi
         pure (fvars[0]!, g')
       else
         let some renamer ← renamerFor? ρ (← inferType major)
-          | throwError "lynx_equivariant: cannot relate{indentExpr major}"
+          | throwError "lynx_internal_equivariant: cannot relate{indentExpr major}"
         let renamed := mkApp renamer major
         let eqGoal ← mkFreshExprMVar (← mkEq renamedMajor renamed)
         relateEq eqGoal.mvarId!
         let tgt ← instantiateMVars (← g.getType)
-        let some (L, R) := relParts? tgt | throwError "lynx_equivariant: not a relation{indentExpr tgt}"
+        let some (L, R) := relParts? tgt | throwError "lynx_internal_equivariant: not a relation{indentExpr tgt}"
         let Rabs ← kabstract R renamedMajor
         let motive ← withLocalDeclD `z (← inferType major) fun z =>
           mkLambdaFVars #[z] (setParts tgt L (Rabs.instantiate1 z))
@@ -734,7 +734,7 @@ end Walk
 
 /-- Prove a translated function equivariant (`Lynx.Concurrent.Equivariant`),
 following its code. -/
-syntax (name := equivariantTactic) "lynx_equivariant" : tactic
+syntax (name := equivariantTactic) "lynx_internal_equivariant" : tactic
 
 @[tactic equivariantTactic] public meta def evalEquivariant : Tactic := fun _ => do
   let g ← getMainGoal
@@ -777,7 +777,7 @@ public meta def statement? (f : Expr) : MetaM (Option Expr) := do
         mkForallFVars (#[ρ] ++ (if effectful then #[owner] else #[]) ++ args ++ hs) conclusion
     some <$> bind 0 #[]
 
-/-- State and prove `f.equivariant` for each function, by `lynx_equivariant`. -/
+/-- State and prove `f.equivariant` for each function, by `lynx_internal_equivariant`. -/
 syntax (name := equivariantLemmas) "lynx_equivariant_lemmas " ident+ : command
 
 @[command_elab equivariantLemmas] public meta def elabEquivariantLemmas : Command.CommandElab := fun stx => do
@@ -788,6 +788,6 @@ syntax (name := equivariantLemmas) "lynx_equivariant_lemmas " ident+ : command
         | throwError "lynx_equivariant_lemmas: no statement for the type of {name}"
       withOptions (pp.fullNames.set · true) (PrettyPrinter.delab statement)
     let lemma := mkIdent (`_root_ ++ name ++ `equivariant)
-    Command.elabCommand (← `(public theorem $lemma : $statement := by lynx_equivariant))
+    Command.elabCommand (← `(public theorem $lemma : $statement := by lynx_internal_equivariant))
 
 end Lynx.Equivariance

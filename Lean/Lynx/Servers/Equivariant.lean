@@ -23,7 +23,7 @@ namespace Client
 
 theorem domainOf.elements.equivariant (ρ : Renaming) (list : Term) :
     XRel ρ (domainOf.elements list) (domainOf.elements (list.rename ρ)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem domainOf.integers.equivariant (ρ : Renaming) (first : Int) :
     ∀ count, domainOf.integers first count = Term.renameList ρ (domainOf.integers first count)
@@ -34,23 +34,23 @@ theorem domainOf.integers.equivariant (ρ : Renaming) (first : Int) :
 
 theorem domainOf.equivariant (ρ : Renaming) (enumerable : Term) :
     XRel ρ (domainOf enumerable) (domainOf (enumerable.rename ρ)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem choose.equivariant (ρ : Renaming) (owner : PID) (enumerable : Term) :
     Rel ρ owner (choose enumerable) (choose (enumerable.rename ρ)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem choices.available.equivariant (ρ : Renaming) (clauses : Term) :
     XRel ρ (choices.available clauses) (choices.available (clauses.rename ρ)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem choices.equivariant (ρ : Renaming) (owner : PID) (clauses : Term) :
     Rel ρ owner (choices clauses) (choices (clauses.rename ρ)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem exit.equivariant (ρ : Renaming) (owner : PID) (state reason : Term) :
     Rel ρ owner (exit state reason) (exit (state.rename ρ) (reason.rename ρ)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem publishChanged.equivariant (ρ : Renaming) (owner : PID) (published : Term)
     {next next' : Result} (rest : Rel ρ owner next next') :
@@ -73,12 +73,12 @@ theorem publishChanged.equivariant (ρ : Renaming) (owner : PID) (published : Te
 
 theorem update.equivariant (ρ : Renaming) (owner : PID) (state : Term) :
     Rel ρ owner (update state) (update (state.rename ρ)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem publish.equivariant (ρ : Renaming) (owner : PID) (publishing : Publishing) (state : Term)
     {next next' : Result} (rest : Rel ρ owner next next') :
     Rel ρ owner (publish publishing state next) (publish publishing (state.rename ρ) next') := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem step.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant : callbacks.Equivariant ρ)
     (owner : PID) (state : Term) :
@@ -101,24 +101,24 @@ theorem turn.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant : 
     ∀ bound argument, Rel ρ owner (turn callbacks publishing bound argument)
       (turn callbacks publishing bound (argument.rename ρ))
   | bound, argument => by
-    lynx_equivariant
+    lynx_internal_equivariant
 
 theorem loop.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant : callbacks.Equivariant ρ)
     (owner : PID) (publishing : Publishing) (state : Term) (moves : Nat) :
     Rel ρ owner (loop callbacks publishing state moves) (loop callbacks publishing (state.rename ρ) moves) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem loopForever.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant : callbacks.Equivariant ρ)
     (owner : PID) (publishing : Publishing) (state : Term) (fuel : Nat) :
     Rel ρ owner (loopForever callbacks publishing state fuel)
       (loopForever callbacks publishing (state.rename ρ) fuel) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem run.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant : callbacks.Equivariant ρ)
     (owner : PID) (servers argument : Term) (moves : Nat) (publishing : Publishing) (unlimited : Bool) :
     Rel ρ owner (run callbacks servers argument moves publishing unlimited)
       (run callbacks (servers.rename ρ) (argument.rename ρ) moves publishing unlimited) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 end Client
 
@@ -211,11 +211,11 @@ theorem holds.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant :
 
 theorem timer.equivariant (ρ : Renaming) (time message : Term) (absolute : Bool) :
     TRel ρ (timer time message absolute) (timer (time.rename ρ) (message.rename ρ) absolute) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem caught.equivariant (ρ : Renaming) (exception : Exception) :
     TRel ρ (caught exception) (caught (ρ.exception exception)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 @[simp] theorem list_rename (ρ : Renaming) : ∀ terms : List Term, list (Term.renameList ρ terms) = (list terms).rename ρ
   | [] => rfl
@@ -227,31 +227,31 @@ theorem list.equivariant (ρ : Renaming) (terms : List Term) :
 theorem callCaught.equivariant (ρ : Renaming) (owner : PID) {call call' : Result} (arguments : List Term)
     (calls : Rel ρ owner call call') :
     Rel ρ owner (callCaught call arguments) (callCaught call' (Term.renameList ρ arguments)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem cast.equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher) (dispatching : dispatcher.Equivariant ρ)
     (server request : Term) :
     Rel ρ owner (cast dispatcher server request) (cast dispatcher (server.rename ρ) (request.rename ρ)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem reply.equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher) (dispatching : dispatcher.Equivariant ρ)
     (starter : PID) (tag : Term) (kind : String) (value : Term) :
     Rel ρ owner (reply dispatcher starter tag kind value)
       (reply dispatcher (ρ.name starter) (tag.rename ρ) kind (value.rename ρ)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem flushExit.equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher)
     (dispatching : dispatcher.Equivariant ρ) (child : PID) :
     Rel ρ owner (flushExit dispatcher child) (flushExit dispatcher (ρ.name child)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem awaitDown.equivariant (ρ : Renaming) (owner : PID) (monitor child : PID) :
     Rel ρ owner (awaitDown monitor child) (awaitDown (ρ.ref monitor) (ρ.name child)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem ancestors.equivariant (ρ : Renaming) (pdict : List (Term × Term)) :
     TRel ρ (ancestors pdict) (ancestors (Term.renameEntries ρ pdict)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 /-- A server's answer to its starter, renamed. -/
 @[expose, reducible] def Started.rename (ρ : Renaming) : Started → Started
@@ -270,15 +270,15 @@ theorem ancestors.equivariant (ρ : Renaming) (pdict : List (Term × Term)) :
 
 theorem doForProc.equivariant (ρ : Renaming) (process : Term) :
     XRel ρ (doForProc process) (doForProc (process.rename ρ)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem answer.equivariant (ρ : Renaming) (tag monitor child : PID) (message : Term) :
     TRel ρ (answer tag monitor child message) (answer (ρ.ref tag) (ρ.ref monitor) (ρ.name child) (message.rename ρ)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem callAnswer.equivariant (ρ : Renaming) (tag : Term) (monitor : PID) (message : Term) :
     TRel ρ (callAnswer tag monitor message) (callAnswer (tag.rename ρ) (ρ.ref monitor) (message.rename ρ)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem doCall.awaitReply.equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher)
     (dispatching : dispatcher.Equivariant ρ) (server : PID) (label request caller monitor : Term)
@@ -286,7 +286,7 @@ theorem doCall.awaitReply.equivariant (ρ : Renaming) (owner : PID) (dispatcher 
     Rel ρ owner (doCall.awaitReply dispatcher server label request caller monitor reference)
       (doCall.awaitReply dispatcher (ρ.name server) (label.rename ρ) (request.rename ρ) (caller.rename ρ)
         (monitor.rename ρ) (ρ.ref reference)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem doCall.awaitReplyFor.equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher)
     (dispatching : dispatcher.Equivariant ρ) (server : PID) (label request timeout caller monitor : Term)
@@ -294,37 +294,37 @@ theorem doCall.awaitReplyFor.equivariant (ρ : Renaming) (owner : PID) (dispatch
     Rel ρ owner (doCall.awaitReplyFor dispatcher server label request timeout caller monitor reference)
       (doCall.awaitReplyFor dispatcher (ρ.name server) (label.rename ρ) (request.rename ρ) (timeout.rename ρ)
         (caller.rename ρ) (monitor.rename ρ) (ρ.ref reference)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem doCall.equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher)
     (dispatching : dispatcher.Equivariant ρ) (server : PID) (label request timeout : Term) :
     Rel ρ owner (doCall dispatcher server label request timeout)
       (doCall dispatcher (ρ.name server) (label.rename ρ) (request.rename ρ) (timeout.rename ρ)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem genCall.callProcess.equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher)
     (dispatching : dispatcher.Equivariant ρ) (process label request timeout : Term) :
     Rel ρ owner (genCall.callProcess dispatcher process label request timeout)
       (genCall.callProcess dispatcher (process.rename ρ) (label.rename ρ) (request.rename ρ) (timeout.rename ρ)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem genCall.equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher)
     (dispatching : dispatcher.Equivariant ρ) (process label request timeout : Term) :
     Rel ρ owner (genCall dispatcher process label request timeout)
       (genCall dispatcher (process.rename ρ) (label.rename ρ) (request.rename ρ) (timeout.rename ρ)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem procStop.stopWith.equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher)
     (dispatching : dispatcher.Equivariant ρ) (process : PID) (reason monitor : Term) (reference : List Nat) :
     Rel ρ owner (procStop.stopWith dispatcher process reason monitor reference)
       (procStop.stopWith dispatcher (ρ.name process) (reason.rename ρ) (monitor.rename ρ) (ρ.ref reference)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem respond.respondAlias.equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher)
     (dispatching : dispatcher.Equivariant ρ) (alias : List Nat) (tag reply : Term) :
     Rel ρ owner (respond.respondAlias dispatcher alias tag reply)
       (respond.respondAlias dispatcher (ρ.ref alias) (tag.rename ρ) (reply.rename ρ)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem absolute_rename (ρ : Renaming) : ∀ (current : Bool) (options : Term),
     absolute current (options.rename ρ) = absolute current options
@@ -358,7 +358,7 @@ theorem absolute_rename (ρ : Renaming) : ∀ (current : Bool) (options : Term),
 
 theorem action.listify.equivariant (ρ : Renaming) (options : Term) :
     TRel ρ (action.listify options) (action.listify (options.rename ρ)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem action.absoluteTimer.equivariant (ρ : Renaming) (time message options : Term) :
     TRel ρ (action.absoluteTimer time message options)
@@ -372,16 +372,16 @@ theorem action.absoluteTimer.equivariant (ρ : Renaming) (time message options :
 theorem procStop.equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher)
     (dispatching : dispatcher.Equivariant ρ) (process : PID) (reason : Term) :
     Rel ρ owner (procStop dispatcher process reason) (procStop dispatcher (ρ.name process) (reason.rename ρ)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem respond.equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher)
     (dispatching : dispatcher.Equivariant ρ) (caller reply : Term) :
     Rel ρ owner (respond dispatcher caller reply) (respond dispatcher (caller.rename ρ) (reply.rename ρ)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem action.equivariant (ρ : Renaming) (returned : Term) :
     TRel ρ (action returned) (action (returned.rename ρ)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem terminate.callTerminate.equivariant {ρ : Renaming} {callbacks : Callbacks}
     (equivariant : callbacks.Equivariant ρ) (owner : PID) (state : Term) (exception : Exception) :
@@ -412,7 +412,7 @@ theorem terminate.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Dispat
     (state : Term) (exception : Exception) (stacktrace : Bool) :
     Rel ρ owner (terminate dispatcher server state exception stacktrace)
       (terminate dispatcher (Server.rename ρ server) (state.rename ρ) (ρ.exception exception) stacktrace) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem handleCall.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant : callbacks.Equivariant ρ)
     (owner : PID) (request caller state : Term) :
@@ -447,7 +447,7 @@ theorem replied.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Dispatch
     (returned : Term) :
     Rel ρ owner (replied dispatcher server next returned)
       (replied dispatcher (Server.rename ρ server) next' (returned.rename ρ)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem called.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Dispatcher)
     (dispatching : dispatcher.Equivariant ρ) (server : Server) (equivariant : server.callbacks.Equivariant ρ)
@@ -456,14 +456,14 @@ theorem called.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Dispatche
     (caller returned : Term) :
     Rel ρ owner (called dispatcher server next caller returned)
       (called dispatcher (Server.rename ρ server) next' (caller.rename ρ) (returned.rename ρ)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem run.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Dispatcher)
     (dispatching : dispatcher.Equivariant ρ) (server : Server) (equivariant : server.callbacks.Equivariant ρ)
     {call call' : Result} (calls : Rel ρ owner call call') {next next' : Term → Result}
     (nexts : ∀ returned, Rel ρ owner (next returned) (next' (returned.rename ρ))) :
     Rel ρ owner (run dispatcher server call next) (run dispatcher (Server.rename ρ server) call' next') := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem info.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Dispatcher)
     (dispatching : dispatcher.Equivariant ρ) (server : Server) (equivariant : server.callbacks.Equivariant ρ)
@@ -486,7 +486,7 @@ theorem handle.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Dispatche
     (message : Term) :
     Rel ρ owner (handle dispatcher server next message)
       (handle dispatcher (Server.rename ρ server) next' (message.rename ρ)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem act.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Dispatcher)
     (dispatching : dispatcher.Equivariant ρ) (server : Server) (equivariant : server.callbacks.Equivariant ρ)
@@ -495,7 +495,7 @@ theorem act.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Dispatcher)
     (action : Action) :
     Rel ρ owner (act dispatcher server next action)
       (act dispatcher (Server.rename ρ server) next' (Renames.rename ρ action)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 @[simp] theorem Action.toTerm.equivariant (ρ : Renaming) (action : Action) :
     Action.toTerm (Renames.rename ρ action) = (Action.toTerm action).rename ρ := by
@@ -503,20 +503,20 @@ theorem act.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Dispatcher)
 
 theorem Action.ofTerm.equivariant (ρ : Renaming) (term : Term) :
     TRel ρ (Action.ofTerm term) (Action.ofTerm (term.rename ρ)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem turn.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Dispatcher)
     (dispatching : dispatcher.Equivariant ρ) (server : Server) (equivariant : server.callbacks.Equivariant ρ) :
     ∀ bound argument, Rel ρ owner (turn dispatcher server bound argument)
       (turn dispatcher (Server.rename ρ server) bound (argument.rename ρ))
   | bound, argument => by
-    lynx_equivariant
+    lynx_internal_equivariant
 
 theorem serve.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Dispatcher)
     (dispatching : dispatcher.Equivariant ρ) (server : Server) (equivariant : server.callbacks.Equivariant ρ)
     (action : Action) :
     Rel ρ owner (serve dispatcher server action) (serve dispatcher (Server.rename ρ server) (Renames.rename ρ action)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem initialized.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Dispatcher)
     (dispatching : dispatcher.Equivariant ρ) (module : Term) (callbacks : Callbacks)
@@ -524,7 +524,7 @@ theorem initialized.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Disp
     Rel ρ owner (initialized dispatcher module callbacks starter self tag returned)
       (initialized dispatcher (module.rename ρ) callbacks (ρ.name starter) (ρ.name self) (tag.rename ρ)
         (returned.rename ρ)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem server.initializing.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Dispatcher)
     (dispatching : dispatcher.Equivariant ρ) (module : Term) (callbacks : Callbacks)
@@ -577,7 +577,7 @@ theorem start.spawned.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Di
     Rel ρ owner (start.spawned dispatcher module callbacks argument starter tagId monitor parent ancestors)
       (start.spawned dispatcher (module.rename ρ) callbacks (argument.rename ρ) (ρ.name starter) (ρ.ref tagId)
         (ρ.ref monitor) (parent.rename ρ) (ancestors.rename ρ)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem start.spawning.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Dispatcher)
     (dispatching : dispatcher.Equivariant ρ) (module : Term) (callbacks : Callbacks)
@@ -585,7 +585,7 @@ theorem start.spawning.equivariant {ρ : Renaming} (owner : PID) (dispatcher : D
     Rel ρ owner (start.spawning dispatcher module callbacks argument starter tagId monitor ancestors)
       (start.spawning dispatcher (module.rename ρ) callbacks (argument.rename ρ) (ρ.name starter) (ρ.ref tagId)
         (ρ.ref monitor) (ancestors.rename ρ)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 theorem start.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Dispatcher)
     (dispatching : dispatcher.Equivariant ρ) (module : Term) (callbacks : Callbacks)
@@ -880,7 +880,7 @@ theorem pidList_fixed {ρ : Renaming} (children : ∀ n, ρ.number [] n = n) {pi
   rw [children]
 
 theorem idle.equivariant (ρ : Renaming) (owner : PID) : Rel ρ owner idle idle := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 /-- A law's root is related to itself by every renaming that keeps the root's
 children, when its servers and roles are kept by it, and its `always`
@@ -973,7 +973,7 @@ public theorem _root_.Lynx.Servers.GenServer.elixirCall.equivariant (ρ : Renami
     (dispatcher : Dispatcher) (dispatching : dispatcher.Equivariant ρ) (server request timeout : Term) :
     Rel ρ owner (Lynx.Servers.GenServer.elixirCall dispatcher server request timeout)
       (Lynx.Servers.GenServer.elixirCall dispatcher (server.rename ρ) (request.rename ρ) (timeout.rename ρ)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 lynx_equivariant_lemmas
   Elixir.GenServer.«call/3» Elixir.GenServer.«call/2» Elixir.GenServer.«cast/2» Elixir.GenServer.«reply/2»
@@ -998,7 +998,7 @@ macro_rules
          | (simp only [Option.some.injEq] at found
             subst found
             intros
-            lynx_equivariant))
+            lynx_internal_equivariant))
     | skip
   repeat' apply And.intro
   all_goals first
@@ -1010,6 +1010,6 @@ macro_rules
          | (simp only [Option.some.injEq] at found
             subst found
             intros
-            lynx_equivariant))))
+            lynx_internal_equivariant))))
 
 end
