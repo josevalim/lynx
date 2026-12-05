@@ -715,7 +715,7 @@ theorem verdict_rename {ρ : Renaming} {owner : PID} {result result' : Result}
   | _ => rfl
 
 /-- The pids of the root's children, which renamings that keep them keep. -/
-def RootChildren (roles : List (Term × List PID)) : Prop :=
+@[expose] def RootChildren (roles : List (Term × List PID)) : Prop :=
   ∀ role ∈ roles, ∀ pid ∈ role.2, ∃ index, pid = [index]
 
 theorem always_rename {ρ : Renaming} (children : ∀ n, ρ.number [] n = n) (property : Term → Result)
@@ -954,6 +954,17 @@ theorem root.equivariant {ρ : Renaming} (children : ∀ n, ρ.number [] n = n) 
   · exact rel_error (by simp [Renaming.exception, Term.rename_tuple, Term.renameList_cons])
   · exact idle.equivariant ρ owner
 
+/-- A property of the published states, run with a program's dispatcher, is
+related to itself by a renaming when the program's table is, and the property
+is related to itself under every equivariant dispatcher. -/
+theorem apply_property_equivariant {ρ : Renaming} (property : Dispatcher → Term → Result) (table : Term.FunTable)
+    (depth : Nat) (entries : table.Equivariant ρ)
+    (relates : ∀ dispatcher : Dispatcher, dispatcher.Equivariant ρ →
+      ∀ owner states, Rel ρ owner (property dispatcher states) (property dispatcher (states.rename ρ))) :
+    ∀ owner states, Rel ρ owner (Lynx.apply property table depth states)
+      (Lynx.apply property table depth (states.rename ρ)) :=
+  fun owner states => relates _ (Dispatcher.ofTable_equivariant entries depth) owner states
+
 /-- A definition applied to an argument, as a law's root is to the law's
 arguments, runs as the definition given the argument. -/
 theorem apply_argument {β : Type 1} (definition : Dispatcher → Term → β) (table : Term.FunTable) (depth : Nat)
@@ -1031,3 +1042,20 @@ macro_rules
             lynx_internal_equivariant))))
 
 end
+
+/-- How `lynx_check_equivariant` proves a law's check of the published states
+related to its renamings (`Lynx.Servers.safely_of_closed`). -/
+macro_rules
+  | `(tactic| lynx_check_equivariant) => `(tactic| (
+  intro ρ children
+  first
+    | (show Lynx.Concurrent.Renaming.CheckRenamed ρ ⟨fun _ => Lynx.Term.atom "true"⟩ ⟨fun _ => Lynx.Term.atom "true"⟩
+       exact Lynx.Concurrent.Renaming.CheckRenamed.of ρ fun _ => rfl)
+    | (refine Lynx.Servers.always_rename children _
+          (Lynx.Servers.apply_property_equivariant _ _ _ ?entries fun dispatcher dispatching => ?property)
+          _ _ ?serversRooted ?clientsRooted ?serversNamed ?clientsNamed
+       case entries =>
+         repeat' first | exact True.intro | refine ⟨?_, ?_⟩
+         all_goals (dsimp only [Lynx.Term.FunEntry.Equivariant]; lynx_internal_equivariant)
+       case property => intro owner states; lynx_internal_equivariant
+       all_goals simp [Lynx.Servers.RootChildren, Lynx.Servers.serverPids, Lynx.Servers.clientPids])))
