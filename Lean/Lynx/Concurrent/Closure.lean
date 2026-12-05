@@ -28,9 +28,10 @@ it checks that the expansion the canonical key comes with renames the key back
 to the successor's (`Canonical.canonical`), so the keys are only trusted where
 they are checked. Exploring takes every step, but for a configuration with a
 process's own forced step or forced handling of a signal (`forcedPick`), which
-takes that step alone when the key it leads to was found later (`alone`):
+takes that step alone when the key it leads to is new or was found later:
 every other step commutes with it or absorbs it, and following such steps
-alone never comes back to a key.
+alone never comes back to a key. The search checks each key as it explores it
+(`visit`), so the keys it ends with are closed (`explore_spec`).
 
 Loops' turns left are erased in keys to `turnsLeft`, so rebuilt configurations
 never run out of turns. -/
@@ -225,79 +226,60 @@ def stepped (config : Config Term) (hist : Hist) (step : Key × Event × Config 
   | .running state tasks _ _ => (step.2.2.1, hist.step state tasks step.1 step.2.1)
   | .start .. => (step.2.2.1, hist)
 
-/-- The successor a key's configuration explores alone: that of its forced step
-(`forcedPick`), when the successor's key was found after the key's, at
-`index`, so that following forced steps alone never comes back to a key. -/
-def alone (fixed : List (PID × Nat)) (keys : Std.HashMap Canonical.Key Nat) (index : Nat) (config : Config Term)
-    (hist : Hist) : Option (Config Term × Hist) :=
-  match forcedPick config hist with
-  | some step =>
-    match keyOf fixed (stepped config hist step).1 (stepped config hist step).2 with
-    | some childKey => if (keys.get? childKey).any (index < ·) then some (stepped config hist step) else none
-    | none => none
-  | none => none
+/-- What the closure search found: the keys found in the current round, and
+every key found, each numbered in the order it was found. -/
+abbrev Found := List Canonical.Key × Std.HashMap Canonical.Key Nat
 
-/-- The keys of a program's closure, found breadth first, exploring the
-configuration each key stands for, each numbered in the order it is found,
-giving up once it found more than `budget` keys, or after as many rounds as its
-fuel. A configuration with a forced step (`forcedPick`) follows it alone, unless
-its successor's key was found before its own. -/
-def keysFrom (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (fixed : List (PID × Nat)) (budget : Nat) :
+/-- Adds a successor of a configuration a key stands for to the keys found,
+numbered next if it is new. The search fails unless the successor is accepted,
+does not exhaust, and has a key. -/
+def addChild (fixed : List (PID × Nat)) (accept : Config Term → Bool) (found : Option Found)
+    (child : Config Term × Hist) : Option Found :=
+  found.bind fun (next, seen) =>
+    match child.1 with
+    | .running _ _ _ false =>
+      if accept child.1 then
+        (keyOf fixed child.1 child.2).map fun childKey =>
+          if seen.contains childKey then (next, seen) else (childKey :: next, seen.insert childKey seen.size)
+      else none
+    | _ => none
+
+/-- Checks a key found and adds the successors it explores: the configuration
+it stands for rebuilds, does not exhaust, is accepted, meets `stuck` if it has
+no successors, and its successors are added (`addChild`), or only that of its
+forced step (`forcedPick`), when its key is new or found after the key's, so
+that following forced steps alone never comes back to a key. The search fails
+when a check fails, or the successor of the forced step has no key. -/
+def visit (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (fixed : List (PID × Nat))
+    (accept stuck : Config Term → Bool) (found : Option Found) (key : Canonical.Key) : Option Found :=
+  found.bind fun (next, seen) =>
+    match configOf elapsed roots key with
+    | none => none
+    | some (config, hist) =>
+      if key.exhausted || !accept config || ((successors config hist).isEmpty && !stuck config) then none else
+      match forcedPick config hist with
+      | some step =>
+        match keyOf fixed (stepped config hist step).1 (stepped config hist step).2 with
+        | some childKey =>
+          if (seen.get? childKey).all ((seen.get? key).getD 0 < ·) then
+            addChild fixed accept (some (next, seen)) (stepped config hist step)
+          else (successors config hist).foldl (addChild fixed accept) (some (next, seen))
+        | none => none
+      | none => (successors config hist).foldl (addChild fixed accept) (some (next, seen))
+
+/-- The keys of a program's closure, found breadth first and each checked as
+it is explored (`visit`), giving up once it found more than `budget` keys, or
+after as many rounds as its fuel, or when a check fails. -/
+def explore (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (fixed : List (PID × Nat))
+    (accept stuck : Config Term → Bool) (budget : Nat) :
     Nat → List Canonical.Key → Std.HashMap Canonical.Key Nat → Option (Std.HashMap Canonical.Key Nat)
   | _, [], seen => some seen
   | 0, _, _ => none
   | fuel + 1, frontier, seen =>
     if budget < seen.size then none else
-    let visit := fun ((next, seen) : List Canonical.Key × Std.HashMap Canonical.Key Nat)
-        ((child, childHist) : Config Term × Hist) =>
-      match keyOf fixed child childHist with
-      | some childKey => if seen.contains childKey then (next, seen) else (childKey :: next, seen.insert childKey seen.size)
-      | none => (next, seen)
-    let (next, seen) := frontier.foldl (init := ([], seen)) fun (next, seen) key =>
-      match configOf elapsed roots key with
-      | none => (next, seen)
-      | some (config, hist) =>
-        let index := (seen.get? key).getD 0
-        let full := fun (acc : List Canonical.Key × Std.HashMap Canonical.Key Nat) =>
-          (successors config hist).foldl visit acc
-        match forcedPick config hist with
-        | some step =>
-          let (child, childHist) := stepped config hist step
-          match keyOf fixed child childHist with
-          | some childKey => match seen.get? childKey with
-            | none => (childKey :: next, seen.insert childKey seen.size)
-            | some found => if index < found then (next, seen) else full (next, seen)
-          | none => full (next, seen)
-        | none => full (next, seen)
-    keysFrom elapsed roots fixed budget fuel next seen
-
-/-- Whether a successor of a configuration a key stands for is accepted, does
-not exhaust, and has a key in the set. -/
-def childChecked (fixed : List (PID × Nat)) (accept : Config Term → Bool) (keys : Std.HashMap Canonical.Key Nat)
-    (child : Config Term) (childHist : Hist) : Bool :=
-  match child with
-  | .running _ _ _ exhausted => !exhausted && accept child &&
-    match keyOf fixed child childHist with
-    | some childKey => keys.contains childKey
-    | none => false
-  | .start .. => false
-
-/-- Whether a set of keys is closed for a program: the key of its start is in
-it, and for each key, the configuration it stands for is accepted, meets
-`stuck` if it has no successors, and the successors it explores are accepted,
-do not exhaust, and have their keys in it: the successor of its forced step
-alone (`alone`), or all of them. -/
-def closedUnder (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (fixed : List (PID × Nat))
-    (accept stuck : Config Term → Bool)
-    (start : Canonical.Key) (keys : Std.HashMap Canonical.Key Nat) : Bool :=
-  keys.contains start && keys.toList.all fun (key, index) =>
-    match configOf elapsed roots key with
-    | none => false
-    | some (config, hist) => !key.exhausted && accept config &&
-        (!(successors config hist).isEmpty || stuck config) &&
-        match alone fixed keys index config hist with
-        | some (child, childHist) => childChecked fixed accept keys child childHist
-        | none => (successors config hist).all fun (child, childHist) => childChecked fixed accept keys child childHist
+    match frontier.foldl (visit elapsed roots fixed accept stuck) (some ([], seen)) with
+    | some (next, seen) => explore elapsed roots fixed accept stuck budget fuel next seen
+    | none => none
 
 /-- Whether the closure search of a program, finding at most `budget` keys,
 finds a closed set of keys whose configurations `accept` holds of. Timers a process
@@ -315,14 +297,14 @@ public def closed (computation : Result Term) (accept : Config Term → Bool) (b
     startsAt ((fixed.lookup []).getD 0) (.start {} computation elapsed (some Canonical.turnsLeft)) 1000 &&
     match keyOf fixed (.running state tasks finished exhausted) (Hist.initial tasks) with
     | some start =>
-      match keysFrom elapsed tasks fixed budget (budget + 1) [start]
-          (({} : Std.HashMap Canonical.Key Nat).insert start 0) with
-      | some keys => closedUnder elapsed tasks fixed accept stuck start keys
-      | none => false
+      (explore elapsed tasks fixed accept stuck budget (budget + 1) [start]
+        (({} : Std.HashMap Canonical.Key Nat).insert start 0)).isSome
     | none => false
   | _ => false
 
-/-- How many keys the closure search of a program finds, for diagnostics. -/
+/-- How many keys the closure search of a program finds, accepting every
+configuration, for diagnostics. It finds none when it exceeds its budget, or a
+configuration it reaches does not rebuild, exhausts, or has no key. -/
 def closureSize (computation : Result Term) (budget : Nat) (elapsed : PID → Nat → Nat := fun _ _ => 0) :
     Option Nat :=
   match started computation elapsed with
@@ -330,7 +312,7 @@ def closureSize (computation : Result Term) (budget : Nat) (elapsed : PID → Na
     let fixed := fixedOf state
     match keyOf fixed (.running state tasks finished exhausted) (Hist.initial tasks) with
     | some start =>
-      (keysFrom elapsed tasks fixed budget (budget + 1) [start]
+      (explore elapsed tasks fixed (fun _ => true) (fun _ => true) budget (budget + 1) [start]
         (({} : Std.HashMap Canonical.Key Nat).insert start 0)).map (·.size)
     | none => none
   | _ => none
@@ -348,7 +330,7 @@ def ChildOk (fixed : List (PID × Nat)) (accept : Config Term → Bool) (keys : 
   accept child = true ∧ (∃ state tasks finished, child = .running state tasks finished false) ∧
     ∃ childKey, keyOf fixed child childHist = some childKey ∧ childKey ∈ keys
 
-/-- What `closedUnder` checks of each key: the configuration it stands for
+/-- What `visit` checks of each key: the configuration it stands for
 rebuilds, does not exhaust, is accepted, meets `stuck` if it has no
 successors, and either each of its successors is checked (`ChildOk`), or the
 successor of its forced step is, with a key found after its own. -/
@@ -363,76 +345,334 @@ structure KeyChecked (elapsed : PID → Nat → Nat) (roots : List (PID × Task 
         ∃ childKey index', keyOf fixed (stepped config hist step).1 (stepped config hist step).2 = some childKey ∧
           keys.get? childKey = some index' ∧ index < index')
 
-theorem childChecked_spec {fixed : List (PID × Nat)} {accept : Config Term → Bool}
-    {keys : Std.HashMap Canonical.Key Nat} {child : Config Term} {childHist : Hist}
-    (checked : childChecked fixed accept keys child childHist = true) : ChildOk fixed accept keys child childHist := by
-  unfold childChecked at checked
-  split at checked
-  · rename_i state tasks finished exhausted
-    cases exhausted with
-    | true => simp at checked
-    | false =>
-      simp only [Bool.not_false, Bool.true_and, Bool.and_eq_true] at checked
-      obtain ⟨accepted, keyed⟩ := checked
-      refine ⟨accepted, ⟨state, tasks, finished, rfl⟩, ?_⟩
-      revert keyed
-      cases keyOf fixed (.running state tasks finished false) childHist with
-      | none => simp
-      | some childKey => simp [Std.HashMap.contains_iff_mem]
-  · cases checked
+/-! #### The search's invariants
 
-theorem alone_spec {fixed : List (PID × Nat)} {keys : Std.HashMap Canonical.Key Nat} {index : Nat}
-    {config : Config Term} {hist : Hist} {pair : Config Term × Hist}
-    (found : alone fixed keys index config hist = some pair) :
-    ∃ step, forcedPick config hist = some step ∧ pair = stepped config hist step ∧
-      ∃ childKey index', keyOf fixed (stepped config hist step).1 (stepped config hist step).2 = some childKey ∧
-        keys.get? childKey = some index' ∧ index < index' := by
-  unfold alone at found
-  split at found
-  · rename_i step picked
-    split at found
-    · rename_i childKey keyed
-      split at found
+Keys keep their numbers once found, so what the search checked of a key, and
+of a successor, holds of every set of keys it goes on to find. -/
+
+/-- A set of keys found later keeps each key found before, with its number. -/
+def Keeps (seen seen' : Std.HashMap Canonical.Key Nat) : Prop :=
+  ∀ key index, seen.get? key = some index → seen'.get? key = some index
+
+/-- Each key's number is below how many keys were found. -/
+def Numbered (seen : Std.HashMap Canonical.Key Nat) : Prop :=
+  ∀ key index, seen.get? key = some index → index < seen.size
+
+theorem Keeps.refl (seen : Std.HashMap Canonical.Key Nat) : Keeps seen seen := fun _ _ found => found
+
+theorem Keeps.trans {seen seen' seen'' : Std.HashMap Canonical.Key Nat} (first : Keeps seen seen')
+    (second : Keeps seen' seen'') : Keeps seen seen'' := fun key index found => second key index (first key index found)
+
+theorem mem_of_get? {keys : Std.HashMap Canonical.Key Nat} {key : Canonical.Key} {index : Nat}
+    (found : keys.get? key = some index) : key ∈ keys := by
+  rw [Std.HashMap.mem_iff_isSome_getElem?, ← Std.HashMap.get?_eq_getElem?, found]
+  rfl
+
+theorem get?_of_mem {seen : Std.HashMap Canonical.Key Nat} {key : Canonical.Key} (mem : key ∈ seen) :
+    ∃ index, seen.get? key = some index := by
+  rw [Std.HashMap.get?_eq_getElem?]
+  exact Option.isSome_iff_exists.mp (Std.HashMap.isSome_getElem?_iff_mem.mpr mem)
+
+theorem Keeps.mem {seen seen' : Std.HashMap Canonical.Key Nat} (keeps : Keeps seen seen') {key : Canonical.Key}
+    (mem : key ∈ seen) : key ∈ seen' := by
+  obtain ⟨index, found⟩ := get?_of_mem mem
+  exact mem_of_get? (keeps key index found)
+
+theorem ChildOk.keeps {fixed : List (PID × Nat)} {accept : Config Term → Bool}
+    {keys keys' : Std.HashMap Canonical.Key Nat} {child : Config Term} {childHist : Hist}
+    (keeps : Keeps keys keys') (ok : ChildOk fixed accept keys child childHist) :
+    ChildOk fixed accept keys' child childHist := by
+  obtain ⟨accepted, running, childKey, keyed, member⟩ := ok
+  exact ⟨accepted, running, childKey, keyed, keeps.mem member⟩
+
+theorem KeyChecked.keeps {elapsed : PID → Nat → Nat} {roots : List (PID × Task Term)} {fixed : List (PID × Nat)}
+    {accept stuck : Config Term → Bool} {keys keys' : Std.HashMap Canonical.Key Nat} {key : Canonical.Key}
+    (keeps : Keeps keys keys') (checked : KeyChecked elapsed roots fixed accept stuck keys key) :
+    KeyChecked elapsed roots fixed accept stuck keys' key := by
+  obtain ⟨⟨config, hist, index, found, rebuilt, exhausted, accepted, stops, explored⟩⟩ := checked
+  refine ⟨⟨config, hist, index, keeps key index found, rebuilt, exhausted, accepted, stops, ?_⟩⟩
+  rcases explored with full | ⟨step, picked, ok, childKey, index', keyed, found', less⟩
+  · exact .inl fun child childHist mem => (full child childHist mem).keeps keeps
+  · exact .inr ⟨step, picked, ok.keeps keeps, childKey, index', keyed, keeps childKey index' found', less⟩
+
+/-- How what the search found grows: every key found keeps its number, the keys
+found in the round stay in it, every new key joins the round, the round's keys
+stay among those found, and numbers stay below how many keys were found. -/
+structure Grows (found found' : Found) : Prop where
+  keeps : Keeps found.2 found'.2
+  next : ∀ key ∈ found.1, key ∈ found'.1
+  new : ∀ key ∈ found'.2, key ∈ found.2 ∨ key ∈ found'.1
+  inside : (∀ key ∈ found.1, key ∈ found.2) → ∀ key ∈ found'.1, key ∈ found'.2
+  numbered : Numbered found.2 → Numbered found'.2
+
+theorem Grows.refl (found : Found) : Grows found found :=
+  ⟨Keeps.refl _, fun _ mem => mem, fun _ mem => .inl mem, fun inside => inside, fun numbered => numbered⟩
+
+theorem Grows.trans {found found' found'' : Found} (first : Grows found found') (second : Grows found' found'') :
+    Grows found found'' where
+  keeps := first.keeps.trans second.keeps
+  next key mem := second.next key (first.next key mem)
+  new key mem := by
+    rcases second.new key mem with old | fresh
+    · rcases first.new key old with older | fresher
+      · exact .inl older
+      · exact .inr (second.next key fresher)
+    · exact .inr fresh
+  inside before := second.inside (first.inside before)
+  numbered before := second.numbered (first.numbered before)
+
+theorem addChild_none (fixed : List (PID × Nat)) (accept : Config Term → Bool) :
+    ∀ children : List (Config Term × Hist), children.foldl (addChild fixed accept) none = none
+  | [] => rfl
+  | _ :: rest => addChild_none fixed accept rest
+
+/-- Adding a successor grows the keys found, with the successor checked, and
+its key numbered as before, or next if it is new. -/
+theorem addChild_spec {fixed : List (PID × Nat)} {accept : Config Term → Bool} {found found' : Found}
+    {child : Config Term × Hist} (added : addChild fixed accept (some found) child = some found') :
+    Grows found found' ∧ ChildOk fixed accept found'.2 child.1 child.2 ∧
+      ∃ childKey, keyOf fixed child.1 child.2 = some childKey ∧
+        found'.2.get? childKey = some ((found.2.get? childKey).getD found.2.size) := by
+  obtain ⟨next, seen⟩ := found
+  obtain ⟨config, childHist⟩ := child
+  simp only [addChild, Option.bind_some] at added
+  split at added
+  · rename_i _ state tasks finished
+    split at added
+    · rename_i accepted
+      cases keyed : keyOf fixed (.running state tasks finished false) childHist with
+      | none => rw [keyed] at added; cases added
+      | some childKey =>
+        rw [keyed] at added
+        simp only [Option.map_some, Option.some.injEq] at added
+        by_cases known : seen.contains childKey = true
+        · simp only [known, ite_true] at added
+          subst added
+          obtain ⟨index, found⟩ := get?_of_mem (Std.HashMap.contains_iff_mem.mp known)
+          exact ⟨Grows.refl _, ⟨accepted, ⟨_, _, _, rfl⟩, childKey, keyed, Std.HashMap.contains_iff_mem.mp known⟩,
+            childKey, rfl, by rw [found]; rfl⟩
+        · simp only [Bool.not_eq_true] at known
+          simp only [known, Bool.false_eq_true, ite_false] at added
+          subst added
+          have absent : seen.get? childKey = none := by
+            rw [Std.HashMap.get?_eq_getElem?]
+            exact Std.HashMap.getElem?_eq_none_of_contains_eq_false known
+          have inserted : ∀ key, (seen.insert childKey seen.size).get? key =
+              if childKey == key then some seen.size else seen.get? key := by
+            intro key
+            simp only [Std.HashMap.get?_eq_getElem?, Std.HashMap.getElem?_insert]
+          have size : (seen.insert childKey seen.size).size = seen.size + 1 := by
+            rw [Std.HashMap.size_insert]
+            split
+            · rename_i mem
+              rw [← Std.HashMap.contains_iff_mem, known] at mem
+              cases mem
+            · rfl
+          refine ⟨⟨fun key index found => ?_, fun key mem => List.mem_cons_of_mem _ mem, fun key mem => ?_,
+            fun inside key mem => ?_, fun numbered key index found => ?_⟩,
+            ⟨accepted, ⟨_, _, _, rfl⟩, childKey, keyed, Std.HashMap.mem_insert_self⟩, childKey, rfl, ?_⟩
+          · simp only at found ⊢
+            rw [inserted]
+            by_cases same : childKey = key
+            · subst same; rw [absent] at found; cases found
+            · simp only [same, beq_iff_eq, ite_false]; exact found
+          · rcases Std.HashMap.mem_insert.mp mem with same | old
+            · exact .inr (by rw [← beq_iff_eq.mp same]; exact List.mem_cons_self)
+            · exact .inl old
+          · rcases List.mem_cons.mp mem with rfl | old
+            · exact Std.HashMap.mem_insert_self
+            · exact Std.HashMap.mem_insert.mpr (.inr (inside key old))
+          · simp only at found ⊢
+            rw [size]
+            rw [inserted] at found
+            by_cases same : childKey = key
+            · subst same; simp at found; omega
+            · simp only [same, beq_iff_eq, ite_false] at found
+              have := numbered key index found
+              simp only at this
+              omega
+          · simp only
+            rw [inserted, absent]
+            simp
+    · cases added
+  · cases added
+
+/-- Adding successors grows the keys found, with every successor checked. -/
+theorem addChildren_spec {fixed : List (PID × Nat)} {accept : Config Term → Bool} :
+    ∀ {children : List (Config Term × Hist)} {found found' : Found},
+      children.foldl (addChild fixed accept) (some found) = some found' →
+      Grows found found' ∧ ∀ child ∈ children, ChildOk fixed accept found'.2 child.1 child.2
+  | [], found, found', added => by
+    simp only [List.foldl_nil, Option.some.injEq] at added
+    subst added
+    exact ⟨Grows.refl _, fun _ mem => by cases mem⟩
+  | child :: rest, found, found', added => by
+    simp only [List.foldl_cons] at added
+    cases first : addChild fixed accept (some found) child with
+    | none => rw [first, addChild_none] at added; cases added
+    | some found₁ =>
+      rw [first] at added
+      obtain ⟨grows₁, ok₁, -⟩ := addChild_spec first
+      obtain ⟨grows, oks⟩ := addChildren_spec added
+      refine ⟨grows₁.trans grows, fun other mem => ?_⟩
+      rcases List.mem_cons.mp mem with rfl | inside
+      · exact ok₁.keeps grows.keeps
+      · exact oks other inside
+
+theorem visit_none (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (fixed : List (PID × Nat))
+    (accept stuck : Config Term → Bool) :
+    ∀ frontier : List Canonical.Key, frontier.foldl (visit elapsed roots fixed accept stuck) none = none
+  | [] => rfl
+  | _ :: rest => visit_none elapsed roots fixed accept stuck rest
+
+/-- Visiting a key found grows the keys found, with the key checked. -/
+theorem visit_spec {elapsed : PID → Nat → Nat} {roots : List (PID × Task Term)} {fixed : List (PID × Nat)}
+    {accept stuck : Config Term → Bool} {found found' : Found} {key : Canonical.Key}
+    (visited : visit elapsed roots fixed accept stuck (some found) key = some found') (member : key ∈ found.2)
+    (numbered : Numbered found.2) :
+    Grows found found' ∧ KeyChecked elapsed roots fixed accept stuck found'.2 key := by
+  obtain ⟨next, seen⟩ := found
+  obtain ⟨index, indexed⟩ := get?_of_mem member
+  simp only [visit, Option.bind_some] at visited
+  cases rebuilt : configOf elapsed roots key with
+  | none => rw [rebuilt] at visited; cases visited
+  | some pair =>
+  obtain ⟨config, hist⟩ := pair
+  rw [rebuilt] at visited
+  simp only at visited
+  split at visited
+  · cases visited
+  rename_i good
+  simp only [Bool.or_eq_true, Bool.not_eq_true', Bool.and_eq_true, not_or, not_and, Bool.not_eq_false,
+    Bool.not_eq_true] at good
+  obtain ⟨⟨exhausted, accepted⟩, stops⟩ := good
+  have stops' : successors config hist = [] → stuck config = true := fun none => stops (by simp [none])
+  have full : (successors config hist).foldl (addChild fixed accept) (some (next, seen)) = some found' →
+      Grows (next, seen) found' ∧ KeyChecked elapsed roots fixed accept stuck found'.2 key := fun added => by
+    obtain ⟨grows, oks⟩ := addChildren_spec added
+    exact ⟨grows, ⟨config, hist, index, grows.keeps key index indexed, rebuilt, exhausted, accepted, stops',
+      .inl fun child childHist mem => oks (child, childHist) mem⟩⟩
+  cases picked : forcedPick config hist with
+  | none => rw [picked] at visited; exact full visited
+  | some step =>
+    rw [picked] at visited
+    simp only at visited
+    cases keyed : keyOf fixed (stepped config hist step).1 (stepped config hist step).2 with
+    | none => rw [keyed] at visited; cases visited
+    | some childKey =>
+      rw [keyed] at visited
+      simp only at visited
+      split at visited
       · rename_i later
-        simp only [Option.some.injEq] at found
-        obtain ⟨index', found', less⟩ : ∃ index', keys.get? childKey = some index' ∧ index < index' := by
-          revert later
-          cases keys.get? childKey <;> simp
-        exact ⟨step, picked, found.symm, childKey, index', keyed, found', less⟩
-      · cases found
-    · cases found
-  · cases found
+        obtain ⟨grows, ok, childKey', keyed', numberedChild⟩ := addChild_spec visited
+        rw [keyed] at keyed'
+        simp only [Option.some.injEq] at keyed'
+        subst keyed'
+        refine ⟨grows, ⟨config, hist, index, grows.keeps key index indexed, rebuilt, exhausted, accepted, stops',
+          .inr ⟨step, picked, ok, childKey, _, keyed, numberedChild, ?_⟩⟩⟩
+        simp only at numberedChild ⊢
+        have below := numbered key index indexed
+        rw [Std.HashMap.get?_eq_getElem?] at indexed
+        simp only [Std.HashMap.get?_eq_getElem?, indexed, Option.getD_some] at later ⊢
+        cases foundChild : seen[childKey]? with
+        | none => simpa using below
+        | some index' => rw [foundChild] at later; simpa using later
+      · exact full visited
 
-theorem closedUnder_spec {elapsed : PID → Nat → Nat} {roots : List (PID × Task Term)} {fixed : List (PID × Nat)}
-    {accept stuck : Config Term → Bool} {start : Canonical.Key} {keys : Std.HashMap Canonical.Key Nat}
-    (closes : closedUnder elapsed roots fixed accept stuck start keys = true) :
+/-- Visiting a round's keys grows the keys found, with each of them checked:
+every key found is in the next round, or checked. -/
+theorem visits_spec {elapsed : PID → Nat → Nat} {roots : List (PID × Task Term)} {fixed : List (PID × Nat)}
+    {accept stuck : Config Term → Bool} :
+    ∀ {frontier : List Canonical.Key} {found found' : Found},
+      frontier.foldl (visit elapsed roots fixed accept stuck) (some found) = some found' →
+      (∀ key ∈ frontier, key ∈ found.2) → (∀ key ∈ found.1, key ∈ found.2) → Numbered found.2 →
+      (∀ key ∈ found.2, key ∈ frontier ∨ key ∈ found.1 ∨ KeyChecked elapsed roots fixed accept stuck found.2 key) →
+      Keeps found.2 found'.2 ∧ (∀ key ∈ found'.1, key ∈ found'.2) ∧ Numbered found'.2 ∧
+        ∀ key ∈ found'.2, key ∈ found'.1 ∨ KeyChecked elapsed roots fixed accept stuck found'.2 key
+  | [], found, found', visited, _, inside, numbered, covered => by
+    simp only [List.foldl_nil, Option.some.injEq] at visited
+    subst visited
+    refine ⟨Keeps.refl _, inside, numbered, fun key mem => ?_⟩
+    rcases covered key mem with never | pending | checked
+    · cases never
+    · exact .inl pending
+    · exact .inr checked
+  | key :: rest, found, found', visited, members, inside, numbered, covered => by
+    simp only [List.foldl_cons] at visited
+    cases first : visit elapsed roots fixed accept stuck (some found) key with
+    | none => rw [first, visit_none] at visited; cases visited
+    | some found₁ =>
+      rw [first] at visited
+      obtain ⟨grows, checked⟩ := visit_spec first (members key List.mem_cons_self) numbered
+      obtain ⟨keeps, inside', numbered', covered'⟩ := visits_spec visited
+        (fun other mem => grows.keeps.mem (members other (List.mem_cons_of_mem _ mem)))
+        (grows.inside inside) (grows.numbered numbered) (fun other mem => by
+          rcases grows.new other mem with old | pending
+          · rcases covered other old with now | waiting | done
+            · rcases List.mem_cons.mp now with rfl | later
+              · exact .inr (.inr checked)
+              · exact .inl later
+            · exact .inr (.inl (grows.next other waiting))
+            · exact .inr (.inr (done.keeps grows.keeps))
+          · exact .inr (.inl pending))
+      exact ⟨grows.keeps.trans keeps, inside', numbered', covered'⟩
+
+/-- The keys the search finds keep those found before, and are each checked. -/
+theorem explore_spec {elapsed : PID → Nat → Nat} {roots : List (PID × Task Term)} {fixed : List (PID × Nat)}
+    {accept stuck : Config Term → Bool} {budget : Nat} :
+    ∀ {fuel : Nat} {frontier : List Canonical.Key} {seen keys : Std.HashMap Canonical.Key Nat},
+      explore elapsed roots fixed accept stuck budget fuel frontier seen = some keys →
+      (∀ key ∈ frontier, key ∈ seen) → Numbered seen →
+      (∀ key ∈ seen, key ∈ frontier ∨ KeyChecked elapsed roots fixed accept stuck seen key) →
+      Keeps seen keys ∧ ∀ key ∈ keys, KeyChecked elapsed roots fixed accept stuck keys key
+  | _, [], seen, keys, explored, _, _, covered => by
+    simp only [explore, Option.some.injEq] at explored
+    subst explored
+    refine ⟨Keeps.refl _, fun key mem => ?_⟩
+    rcases covered key mem with never | checked
+    · cases never
+    · exact checked
+  | 0, _ :: _, _, _, explored, _, _, _ => by simp [explore] at explored
+  | fuel + 1, key :: rest, seen, keys, explored, members, numbered, covered => by
+    simp only [explore] at explored
+    split at explored
+    · cases explored
+    split at explored
+    · rename_i next seen' visited
+      obtain ⟨keeps, inside, numbered', covered'⟩ := visits_spec (found := ([], seen)) visited members
+        (fun _ mem => by cases mem) numbered (fun other mem => by
+          rcases covered other mem with pending | checked
+          · exact .inl pending
+          · exact .inr (.inr checked))
+      obtain ⟨keeps', checked⟩ := explore_spec explored inside numbered' covered'
+      exact ⟨keeps.trans keeps', checked⟩
+    · cases explored
+
+/-- The search's start: one key, numbered zero. -/
+theorem explore_start {elapsed : PID → Nat → Nat} {roots : List (PID × Task Term)} {fixed : List (PID × Nat)}
+    {accept stuck : Config Term → Bool} {budget fuel : Nat} {start : Canonical.Key}
+    {keys : Std.HashMap Canonical.Key Nat}
+    (explored : explore elapsed roots fixed accept stuck budget fuel [start]
+      (({} : Std.HashMap Canonical.Key Nat).insert start 0) = some keys) :
     start ∈ keys ∧ ∀ key ∈ keys, KeyChecked elapsed roots fixed accept stuck keys key := by
-  simp only [closedUnder, Bool.and_eq_true, List.all_eq_true, Std.HashMap.contains_iff_mem] at closes
-  obtain ⟨starts, all⟩ := closes
-  refine ⟨starts, fun key mem => ⟨?_⟩⟩
-  obtain ⟨index, found⟩ : ∃ index, keys.get? key = some index := Option.isSome_iff_exists.mp
-    (Std.HashMap.isSome_getElem?_iff_mem.mpr mem)
-  have := all (key, index) (Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr found)
-  revert this
-  cases configOf elapsed roots key with
-  | none => simp
-  | some rebuilt =>
-    obtain ⟨config, hist⟩ := rebuilt
-    simp only [Bool.and_eq_true, Bool.not_eq_true']
-    rintro ⟨⟨⟨exhausted, accepted⟩, stops⟩, children⟩
-    refine ⟨config, hist, index, found, rfl, exhausted, accepted, fun none => ?_, ?_⟩
-    · simpa [none] using stops
-    revert children
-    cases picked : alone fixed keys index config hist with
-    | none =>
-      intro children
-      simp only [List.all_eq_true] at children
-      exact .inl fun child childHist mem => childChecked_spec (children (child, childHist) mem)
-    | some pair =>
-      intro checked
-      obtain ⟨step, pickedStep, same, childKey, index', keyed, found', less⟩ := alone_spec picked
-      subst same
-      exact .inr ⟨step, pickedStep, childChecked_spec checked, childKey, index', keyed, found', less⟩
+  have single : ∀ key, (({} : Std.HashMap Canonical.Key Nat).insert start 0).get? key =
+      if start == key then some 0 else none := by
+    intro key
+    simp only [Std.HashMap.get?_eq_getElem?, Std.HashMap.getElem?_insert, Std.HashMap.getElem?_empty]
+  have mem : ∀ key, key ∈ ({} : Std.HashMap Canonical.Key Nat).insert start 0 → key = start := by
+    intro key inside
+    rcases Std.HashMap.mem_insert.mp inside with same | none
+    · exact (beq_iff_eq.mp same).symm
+    · simp at none
+  obtain ⟨keeps, checked⟩ := explore_spec explored
+    (fun key inside => by rw [List.mem_singleton.mp inside]; exact Std.HashMap.mem_insert_self)
+    (fun key index found => by
+      rw [single] at found
+      split at found
+      · cases found; rw [Std.HashMap.size_insert]; simp
+      · cases found)
+    (fun key inside => .inl (by rw [mem key inside]; exact List.mem_singleton_self _))
+  exact ⟨keeps.mem Std.HashMap.mem_insert_self, checked⟩
 
 /-- A relation between keys and configurations that the start meets and every
 step keeps relates every configuration a run reaches. -/
@@ -4027,11 +4267,6 @@ inductive Pending (elapsed : PID → Nat → Nat) (roots : List (PID × Task Ter
       (key, event, next, true) ∈ config.taggedSteps → Pending elapsed roots fixed keys next →
       Pending elapsed roots fixed keys config
 
-theorem mem_of_get? {keys : Std.HashMap Canonical.Key Nat} {key : Canonical.Key} {index : Nat}
-    (found : keys.get? key = some index) : key ∈ keys := by
-  rw [Std.HashMap.mem_iff_isSome_getElem?, ← Std.HashMap.get?_eq_getElem?, found]
-  rfl
-
 theorem stepped_mem_successors {config : Config Term} {hist : Hist} {step : Key × Event × Config Term × Bool}
     (mem : step ∈ config.taggedSteps) : stepped config hist step ∈ successors config hist := by
   rcases config with _ | ⟨state, tasks, finished, exhausted⟩
@@ -4533,13 +4768,13 @@ theorem closed_sound {computation : Result Term} {accept stuck : Config Term →
   intro closes
   simp only at closes
   revert closes
-  cases searched : keysFrom elapsed [(processId, Task.root computation₀ (some Canonical.turnsLeft))] (fixedOf state)
-    budget (budget + 1) [start] (({} : Std.HashMap Canonical.Key Nat).insert start 0) with
+  cases searched : explore elapsed [(processId, Task.root computation₀ (some Canonical.turnsLeft))] (fixedOf state)
+    (fun config => accept config) stuck budget (budget + 1) [start]
+    (({} : Std.HashMap Canonical.Key Nat).insert start 0) with
   | none => intro closes; cases closes
   | some keys =>
-  intro closes
-  simp only at closes
-  obtain ⟨startMember, checked⟩ := closedUnder_spec closes
+  intro _
+  obtain ⟨startMember, checked⟩ := explore_start searched
   -- The start phase, and the run from where it ends.
   obtain ⟨⟨eventsS, runS⟩, through⟩ := started_go 1000 {} computation foundR
   rcases through events config run with ⟨env, computation', rfl⟩ | ⟨events', run'⟩
