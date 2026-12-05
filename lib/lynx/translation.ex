@@ -18,7 +18,7 @@ defmodule Lynx.Translation do
   # function values or read their information, are otherwise pure.
   # The helpers a theorem calls, each as `%{"name" => name}`, to which
   # assembling adds its purity and whether it dispatches.
-  @helper_keys ["requires", "ensures", "reaches", "always"]
+  @helper_keys ["requires", "ensures", "reaches"]
 
   @runtime_purity %{
     {:erlang, :spawn, 1} => {:concurrent, false},
@@ -53,7 +53,6 @@ defmodule Lynx.Translation do
     {:gen_server, :stop, 1} => {:concurrent, false},
     {:gen_server, :stop, 3} => {:concurrent, false},
     {GenServer, :call, 2} => {:concurrent, false},
-    {Lynx.Client, :update, 1} => {:concurrent, false},
     {Lynx.Client, :choose, 1} => {:concurrent, false},
     {Lynx.Client, :__choices__, 1} => {:concurrent, false},
     {GenServer, :call, 3} => {:concurrent, false},
@@ -166,14 +165,13 @@ defmodule Lynx.Translation do
   Translates the given laws of a module and their reachable helpers.
 
   Each law is a map with `:name` (`{name, vars}`, with `Lynx.Var` arguments),
-  exactly one of `:ensures`, `:reaches`, and `:always` (the predicate function
-  name, where `:always` is only for laws over servers), an
+  one of `:ensures` and `:reaches` (the predicate function name), an
   optional `:requires` (the precondition function name), and `:proof` (a binary
   or `Lynx.Lean`). Laws over servers also have `:config`, `:bound` (`[moves: k,
-  instances: n]`, or `:infinity` for a law stating only its invariants),
-  optional `:invariants`, a list of `{server name, function name}`, each a
-  property of that server's state checked by its loop. Their `:always`
-  property reads the published states.
+  instances: n]`, `[moves: :infinity, instances: n]` or `:infinity`, both for
+  a law stating no property of its own), optional `:invariants`, a list of
+  `{server name, function name}`, each a property of that server's state
+  checked by its loop.
   Laws keep their order, so proofs may use the laws before them.
   """
   def verify(%__MODULE__{} = translation, name, laws) when is_atom(name) and is_list(laws) do
@@ -218,15 +216,13 @@ defmodule Lynx.Translation do
     put_in(translation.modules[name].laws, laws)
   end
 
-  # The ensures or reaches property of a server law also receives the pids,
-  # and its always
-  # property the published states.
+  # The ensures or reaches property of a server law also receives the states.
   defp helper_arity("requires", arity, _server?), do: arity
   defp helper_arity(_key, arity, server?), do: if(server?, do: arity + 1, else: arity)
 
   defp law!(%{name: {name, params}} = law) when is_atom(name) and is_list(params) do
     for key <- Map.keys(law),
-        key not in ~w(name requires ensures reaches invariants always publishes proof config bound trust)a do
+        key not in ~w(name requires ensures reaches invariants publishes proof config bound trust)a do
       raise ArgumentError, "unknown law key #{inspect(key)} in #{inspect(law)}"
     end
 
@@ -237,11 +233,16 @@ defmodule Lynx.Translation do
             "law parameters must be variables with unique names, got: #{inspect(params)}"
     end
 
-    # What the law states, as the name of its helper under its kind.
+    # What the law states, as the name of its helper under its kind. A law over
+    # servers whose clients take any number of moves states none.
     unbounded? = law[:bound] == :infinity
 
+    unlimited? =
+      is_list(law[:bound]) and Keyword.keyword?(law[:bound]) and
+        Keyword.get(law[:bound], :moves) == :infinity
+
     {kind, helper} =
-      case Map.to_list(Map.take(law, [:ensures, :reaches, :always])) do
+      case Map.to_list(Map.take(law, [:ensures, :reaches])) do
         [{kind, helper}] when is_atom(helper) ->
           {kind, helper}
 
@@ -249,15 +250,14 @@ defmodule Lynx.Translation do
           raise ArgumentError,
                 "law #{name} :#{kind} must be a function name, got: #{inspect(other)}"
 
-        [] when unbounded? ->
+        [] when unbounded? or unlimited? ->
           {nil, nil}
 
         [] ->
-          raise ArgumentError,
-                "law #{name} requires an :ensures, :reaches, or :always function name"
+          raise ArgumentError, "law #{name} requires an :ensures or :reaches function name"
 
         _ ->
-          raise ArgumentError, "law #{name} accepts only one of :ensures, :reaches, and :always"
+          raise ArgumentError, "law #{name} accepts only one of :ensures and :reaches"
       end
 
     requires =
@@ -351,20 +351,14 @@ defmodule Lynx.Translation do
               "so it accepts no :#{kind}"
     end
 
-    if kind in [:ensures, :reaches] and is_list(law[:bound]) and Keyword.keyword?(law[:bound]) and
-         Keyword.get(law[:bound], :moves) == :infinity do
+    if kind != nil and unlimited? do
       raise ArgumentError,
-            "law #{name} runs its clients for any number of moves, so it states only " <>
-              "what holds at every point, as :always, and accepts no :#{kind}"
+            "law #{name} runs its clients for any number of moves, so it states that " <>
+              "every point of every run is safe, and accepts no :#{kind}"
     end
 
     if law[:bound] == :infinity and map_size(server.invariants) == 0 do
       raise ArgumentError, "law #{name} with bound :infinity requires :invariants"
-    end
-
-    if kind == :always and server == nil do
-      raise ArgumentError,
-            "law #{name} :always requires :config, as only laws over servers check it"
     end
 
     trust =
@@ -410,8 +404,7 @@ defmodule Lynx.Translation do
   # name order, with arguments as Core whose law variables are its parameters.
   defp server_config!(name, names, config, bound) do
     # A server's state is passed to its invariant as `state`, and the
-    # published states to the ensures or reaches property and always as
-    # `states`. A law over
+    # states to the ensures or reaches property as `states`. A law over
     # any number of clients and moves takes them as `lynx_moves` and
     # `lynx_instances`.
     for var <- [:state, :states, :lynx_moves, :lynx_instances], var in names do
@@ -1410,20 +1403,6 @@ defmodule Lynx.Translation do
             "law #{law["name"]} runs servers, so its ensures or reaches property " <>
               "may only depend on " <>
               "the states and the law's arguments, but it is #{purity}"
-      end
-
-      # Servers check the always property within one step, so it may not read
-      # or change their processes, as sequential and concurrent code do.
-      case law do
-        %{"always" => %{"purity" => purity}} when purity in ["sequential", "concurrent"] ->
-          raise CompileError,
-            description:
-              "law #{law["name"]} checks servers' states, so its :always property may " <>
-                "only depend on the states and the law's arguments, but it is " <>
-                purity
-
-        %{} ->
-          :ok
       end
 
       # A server checks its state within one step, so its invariant may not

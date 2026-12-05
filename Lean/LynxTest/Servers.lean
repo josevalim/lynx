@@ -90,8 +90,8 @@ private def leaves (expected : List PID) : Concurrent.Config Term → Bool
       tasks.length == expected.length && expected.all fun pid => tasks.any (·.1 == pid)
   | _ => false
 
-/-- At the end of every run, the checks read the states the servers and
-clients published last, with their pids: the counter counted both bumps, and
+/-- At the end of every run, the checks read the states the servers recorded
+and the clients published as they ended, with their pids: the counter counted both bumps, and
 the callers kept the servers' map. -/
 theorem checks_read_final_states :
     Concurrent.check (settled 1 2 (counterStates 2 (same (.map [
@@ -319,31 +319,13 @@ private def counted : Term → Int
   | .cons (.tuple ⟨[_, .tuple ⟨[_, .integer n]⟩]⟩) rest => n + counted rest
   | _ => 0
 
-/-- An `always` property comparing the counter's count with the sum of the
-clients' counts. -/
+/-- A check comparing the counter's count with the sum of the clients'
+counts. -/
 private def compareCounts (compare : Int → Int → Bool) : Term → Result
   | .map [(.atom "servers", .map [(_, .cons (.tuple ⟨[.pid [1], .integer total]⟩) .nil)]),
       (.atom "clients", .map [(_, clients)])] =>
     pure (.atom (if compare total (counted clients) then "true" else "false"))
   | _ => pure (.atom "malformed")
-
-private def publishing (compare : Int → Int → Bool) (moves instances : Nat) : Result :=
-  Lynx.Servers.root deep [⟨.atom "counter", .atom "counter", counter, .integer 0⟩]
-    [⟨.atom "callers", counting, .nil⟩] moves instances false
-    (some (compareCounts compare))
-
-/-- The counter replies after it publishes its count, so it never counts fewer
-bumps than the clients published, and every run settles. -/
-theorem always_holds_settles :
-    Concurrent.check (settled 1 2 anything) 1024 (.start {} (publishing (· ≥ ·) 1 2)) = true := by
-  decide +kernel
-
-/-- The counter publishes its count before the client that bumped it does, so
-they differ in between, and the counter exits with `{lynx_always, false}` in
-the runs where both clients published first. -/
-theorem always_violation_fails :
-    Concurrent.check (settled 1 2 anything) 1024 (.start {} (publishing (· == ·) 1 2)) = false := by
-  decide +kernel
 
 /-- A process publishes the state it recorded as it returns. -/
 theorem returned_publishes_recorded :
@@ -392,9 +374,8 @@ theorem killed_publishes_nothing :
           idle)) = true := by
   decide +kernel
 
-/-- In a law without an `always` property, the checks read at the end the
-state each client exits with: after two moves, the counter counted every bump
-the caller counted. -/
+/-- The checks read at the end the state each client exits with: after two
+moves, the counter counted every bump the caller counted. -/
 theorem checks_read_last_states :
     Concurrent.check (settled 1 1 (counterStates 1 fun states =>
         match compareCounts (· == ·) states with
@@ -405,99 +386,15 @@ theorem checks_read_last_states :
   decide +kernel
 
 /-- A client that exits with reason `normal` in the middle of a step, as
-`exit(normal)` does, records no state, even after publishing one with
-`Client.update`, so the run does not settle, though the root is left waiting
-with only the server, as in a run that settles. -/
+`exit(normal)` does, records no state, so the run does not settle, though the
+root is left waiting with only the server, as in a run that settles. -/
 theorem exit_in_step_does_not_settle :
     Concurrent.check (fun last => leaves [[], [1]] last && !settled 1 1 anything last)
       128 (.start {} (root counter
           { «init/2» := some fun _ _ => pure (.integer 0)
             «step/1» := some fun
               | .integer 0 => pure (ok (.integer 1))
-              | state => do
-                let _ ← Client.update state
-                .error (.exit (.atom "normal")) } 3 1)) = true := by
-  decide +kernel
-
-/-- A client cannot pass for one that ended without failing by publishing the
-mark of one (`Client.done`) before it raises. -/
-theorem published_mark_does_not_settle :
-    Concurrent.check (fun last => leaves [[], [1]] last && !settled 1 1 anything last)
-      128 (.start {} (root counter
-          { «init/2» := some fun _ _ => pure .nil
-            «step/1» := some fun _ => do
-              let _ ← Client.update (Client.done .nil)
-              .error (.error (.atom "boom")) } 1 1)) = true := by
-  decide +kernel
-
-/-- In a law with an `always` property, a client that raises after publishing
-its states does not settle either. -/
-theorem always_raising_client_does_not_settle :
-    Concurrent.check (fun last => leaves [[], [1]] last && !settled 1 1 anything last)
-      256 (.start {} (Lynx.Servers.root deep [⟨.atom "counter", .atom "counter", counter, .integer 0⟩]
-        [⟨.atom "callers",
-          { «init/2» := some fun _ _ => pure (.integer 0)
-            «step/1» := some fun
-              | .integer 0 => pure (ok (.integer 1))
-              | _ => .error (.error (.atom "boom")) }, .nil⟩] 3 1 false
-        (some fun _ => pure (.atom "true")))) = true := by
-  decide +kernel
-
-/-- A counter and its counting clients, under a property that never holds. -/
-private def never (moves : Nat) : Result :=
-  Lynx.Servers.root deep [⟨.atom "counter", .atom "counter", counter, .integer 0⟩]
-    [⟨.atom "callers", counting, .nil⟩] moves 1 false (some fun _ => pure (.atom "false"))
-
-/-- The servers only evaluate the property when they publish once every client
-published: without moves, the counter publishes only when it starts, so it
-never evaluates even a property that never holds. The law's checks at the end
-evaluate it too, so no run settles. -/
-theorem always_waits_for_every_state :
-    Concurrent.check (settled 1 1 anything) 256 (.start {} (never 0)) = true ∧
-    Concurrent.check (fun last => !settled 1 1 (counterStates 1 fun _ => false) last) 256
-      (.start {} (never 0)) = true := by
-  constructor <;> decide +kernel
-
-/-- Clients that publish their new count with `Client.update` before they
-bump the counter. -/
-private def announcing : Client.Callbacks :=
-  { «init/2» := some fun servers _ => pure (.tuple #[servers, .integer 0])
-    «step/1» := some fun state => do
-      match state with
-      | .tuple ⟨[servers@(.map [(_, server)]), .integer n]⟩ =>
-        let state ← Client.update (.tuple #[servers, .integer (n + 1)])
-        let _ ← Erlang.gen_server.«call/3» deep server (.atom "bump") (.atom "infinity")
-        pure (ok state)
-      | _ => pure (ok state) }
-
-private def announced (compare : Int → Int → Bool) : Result :=
-  Lynx.Servers.root deep [⟨.atom "counter", .atom "counter", counter, .integer 0⟩]
-    [⟨.atom "callers", announcing, .nil⟩] 1 2 false (some (compareCounts compare))
-
-/-- Clients that update their state before they bump the counter never count
-fewer bumps than the counter did, but they do count more in between. -/
-theorem update_publishes_first :
-    Concurrent.check (settled 1 2 anything) 1024 (.start {} (announced (· ≤ ·))) = true ∧
-    Concurrent.check (settled 1 2 anything) 1024 (.start {} (announced (· ≥ ·))) = false := by
-  constructor <;> decide +kernel
-
-/-- A property that raises ends the server with `{lynx_always, {lynx_raised,
-Reason}}`, with the reason the error would exit with, in some run, and the
-root then exits with it. -/
-theorem always_raising_fails :
-    Concurrent.check (fun last => !rootEnds (.error (.exit (.tuple #[.atom "lynx_always",
-        .tuple #[.atom "lynx_raised", .tuple #[.atom "badarg", .nil]]]))) last) 1024
-      (.start {} (Lynx.Servers.root deep [⟨.atom "counter", .atom "counter", counter, .integer 0⟩]
-        [⟨.atom "callers", counting, .nil⟩] 1 1 false
-        (some fun _ => .error (.error (.atom "badarg"))))) = false := by
-  decide +kernel
-
-/-- A server checks its invariant before the `always` property. -/
-theorem invariant_before_always :
-    Concurrent.check (rootEnds (.error (.exit (.tuple #[.atom "lynx_invariant", .atom "false"])))) 1024
-      (.start {} (Lynx.Servers.root deep [⟨.atom "counter", .atom "counter", bounded 1, .integer 0⟩]
-        [⟨.atom "callers", counting, .nil⟩] 1 1 false
-        (some fun _ => pure (.atom "false")))) = true := by
+              | _ => .error (.exit (.atom "normal")) } 3 1)) = true := by
   decide +kernel
 
 /-! ### Choices -/

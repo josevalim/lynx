@@ -196,10 +196,10 @@ private theorem terminate_publishes {callbacks : Callbacks} {invariant : Term �
   · exact calls
 
 /-- The callbacks a law starts a server with keep what its own callbacks keep,
-whatever its `always` property and whether it records its states. -/
+whether or not it records its states. -/
 theorem Keeps.law {callbacks : Callbacks} {invariant : Term → Prop} (keeps : Keeps ok self callbacks invariant)
-    (always : Option (List (PID × Term) → Term)) (publishes : Bool) :
-    Keeps ok self { callbacks with always, publishes } invariant :=
+    (publishes : Bool) :
+    Keeps ok self { callbacks with publishes } invariant :=
   match keeps with
   | ⟨allowed, replies, checks, call, cast, info, continued, terminate⟩ =>
     ⟨allowed, replies, checks, call, cast, info, continued, terminate⟩
@@ -209,16 +209,9 @@ private theorem observed_publishes {callbacks : Callbacks} {invariant : Term →
     (rest : Result.Publishes ok self none next) : Result.Publishes ok self none (observed callbacks state next) := by
   unfold observed
   split
-  · split
-    · exact .request (fun _ found => by cases found; exact Keeps.allowed keeps _ holding)
-        (fun _ _ sent => by cases sent) (fun _ _ same => by cases same) fun _ => rest
-    · exact rest
   · exact .request (fun _ found => by cases found; exact Keeps.allowed keeps _ holding)
-      (fun _ _ sent => by cases sent) (fun _ _ same => by cases same) fun reply => by
-      split
-      · exact rest
-      · exact .error
-      · exact .error
+      (fun _ _ sent => by cases sent) (fun _ _ same => by cases same) fun _ => rest
+  · exact rest
 
 private theorem holds_publishes {callbacks : Callbacks} {invariant : Term → Prop}
     (keeps : Keeps ok self callbacks invariant) {state : Term} (holding : invariant state) {next : Result}
@@ -718,29 +711,6 @@ open Lynx Lynx.Concurrent
 
 variable {ok : Allowed} {self : PID}
 
-private theorem publishChanged_publishes {published : Term} {next : Result}
-    (records : ∀ state, ok self state) (rest : Result.Publishes ok self none next) :
-    Result.Publishes ok self none (publishChanged published next) := by
-  have fresh : ∀ env : Environment, Result.Publishes ok self none
-      (.set { env with recorded := some published } (.request (.publish published none) fun _ => next)) :=
-    fun _ => .set (fun _ _ => records _)
-      (.request (fun _ _ => records _) (fun _ _ sent => by cases sent) (fun _ _ same => by cases same) fun _ => rest)
-  refine .get fun env _ _ => ?_
-  dsimp only
-  split
-  · split
-    · exact rest
-    · exact fresh env
-  · exact fresh env
-
-private theorem publish_publishes {publishing : Publishing} {state : Term} {next : Result}
-    (records : ∀ state, ok self state) (rest : Result.Publishes ok self none next) :
-    Result.Publishes ok self none (publish publishing state next) := by
-  unfold publish
-  split
-  · exact publishChanged_publishes records rest
-  · exact rest
-
 private theorem exit_publishes (state reason : Term) (records : ∀ state, ok self state) :
     Result.Publishes ok self none (exit state reason) :=
   .request (fun _ _ => records _) (fun _ _ sent => by cases sent) (fun _ _ same => by cases same) fun _ => .error
@@ -753,10 +723,10 @@ private theorem step_publishes (callbacks : Callbacks)
   · exact step _ ‹_› _
   · exact .error
 
-private theorem turn_publishes (callbacks : Callbacks) (publishing : Publishing) (records : ∀ state, ok self state)
+private theorem turn_publishes (callbacks : Callbacks) (records : ∀ state, ok self state)
     (iterates : ∀ state, ok.iterates self state)
     (step : ∀ found, callbacks.«step/1» = some found → ∀ state, Result.Publishes ok self none (found state)) :
-    ∀ bound argument, Result.Publishes ok self none (turn callbacks publishing bound argument)
+    ∀ bound argument, Result.Publishes ok self none (turn callbacks bound argument)
   | 0, _ => .error
   | bound + 1, argument => by
     unfold turn
@@ -766,43 +736,41 @@ private theorem turn_publishes (callbacks : Callbacks) (publishing : Publishing)
       · exact exit_publishes _ _ records
       · refine (step_publishes callbacks step _).bind' fun returned => ?_
         split
-        · exact publish_publishes records (.iterate rfl (iterates _)
-            fun _ _ => turn_publishes callbacks publishing records iterates step _ _)
-        · exact publish_publishes records (exit_publishes _ _ records)
+        · exact .iterate rfl (iterates _) fun _ _ => turn_publishes callbacks records iterates step _ _
+        · exact exit_publishes _ _ records
         · exact .error
     · refine (step_publishes callbacks step _).bind' fun returned => ?_
       split
-      · exact publish_publishes records (.iterate rfl (iterates _)
-          fun _ _ => turn_publishes callbacks publishing records iterates step _ _)
-      · exact publish_publishes records (exit_publishes _ _ records)
+      · exact .iterate rfl (iterates _) fun _ _ => turn_publishes callbacks records iterates step _ _
+      · exact exit_publishes _ _ records
       · exact .error
 
-private theorem loop_publishes (callbacks : Callbacks) (publishing : Publishing) (records : ∀ state, ok self state)
+private theorem loop_publishes (callbacks : Callbacks) (records : ∀ state, ok self state)
     (iterates : ∀ state, ok.iterates self state)
     (step : ∀ found, callbacks.«step/1» = some found → ∀ state, Result.Publishes ok self none (found state))
-    (moves : Nat) (state : Term) : Result.Publishes ok self none (loop callbacks publishing state moves) :=
-  .iterate rfl (iterates _) fun _ _ => turn_publishes callbacks publishing records iterates step _ _
+    (moves : Nat) (state : Term) : Result.Publishes ok self none (loop callbacks state moves) :=
+  .iterate rfl (iterates _) fun _ _ => turn_publishes callbacks records iterates step _ _
 
 /-- A client publishes only what `ok` allows, when `ok` allows it to record
 any state and carry any term between its moves (its moves left and its state),
 and its callbacks publish only
 what `ok` allows. -/
-theorem run_publishes (callbacks : Callbacks) (servers argument : Term) (moves : Nat) (publishing : Publishing)
+theorem run_publishes (callbacks : Callbacks) (servers argument : Term) (moves : Nat)
     (records : ∀ state, ok self state) (iterates : ∀ state, ok.iterates self state)
     (init : ∀ found, callbacks.«init/2» = some found → Result.Publishes ok self none (found servers argument))
     (step : ∀ found, callbacks.«step/1» = some found → ∀ state, Result.Publishes ok self none (found state))
     (unlimited : Bool := false) :
-    Result.Publishes ok self none (run callbacks servers argument moves publishing unlimited) := by
+    Result.Publishes ok self none (run callbacks servers argument moves unlimited) := by
   unfold run
   have initialized : Result.Publishes ok self none (Client.init callbacks servers argument) := by
     unfold Client.init
     split
     · exact init _ ‹_›
     · exact .error
-  refine initialized.bind' fun state => publish_publishes records ?_
+  refine initialized.bind' fun state => ?_
   split
-  · exact .iterate rfl (iterates _) fun _ _ => turn_publishes callbacks publishing records iterates step _ _
-  · exact loop_publishes callbacks publishing records iterates step moves state
+  · exact .iterate rfl (iterates _) fun _ _ => turn_publishes callbacks records iterates step _ _
+  · exact loop_publishes callbacks records iterates step moves state
 
 end Lynx.Servers.Client
 
@@ -838,40 +806,40 @@ private theorem startServers_publishes (dispatcher : Dispatcher) :
     · exact .error
 
 /-- Spawning clients, whose code publishes only what `ok` allows. -/
-private theorem spawnRole_publishes (role : Role) (servers : Term) (moves : Nat) (publishing : Client.Publishing)
+private theorem spawnRole_publishes (role : Role) (servers : Term) (moves : Nat)
     (unlimited : Bool)
     {base : Nat} (clients : ∀ index, base < index → Result.Publishes ok (self ++ [index]) none
-      (Client.run role.callbacks servers role.argument moves publishing unlimited)) :
+      (Client.run role.callbacks servers role.argument moves unlimited)) :
     ∀ (count offset : Nat) {next : List PID → Result}, base ≤ offset →
     (∀ value, Result.Publishes ok self (some (offset + count)) (next value)) →
-    Result.Publishes ok self (some offset) (spawnRole role servers moves publishing unlimited count >>= next)
+    Result.Publishes ok self (some offset) (spawnRole role servers moves unlimited count >>= next)
   | 0, offset, _, _, rest => by have := rest []; simp only [Nat.add_zero] at this; exact this
   | count + 1, offset, next, above, rest => by
     unfold spawnRole
     refine .schedule (fun index found => clients index (by have := found _ rfl; omega)) fun pid => ?_
     show Result.Publishes ok self (some (offset + 1))
-      ((spawnRole role servers moves publishing unlimited count >>= fun pids => .ok (pid :: pids)) >>= next)
+      ((spawnRole role servers moves unlimited count >>= fun pids => .ok (pid :: pids)) >>= next)
     simp only [bind_assoc]
-    refine spawnRole_publishes role servers moves publishing unlimited clients count (offset + 1) (by omega) fun value => ?_
+    refine spawnRole_publishes role servers moves unlimited clients count (offset + 1) (by omega) fun value => ?_
     rw [show offset + 1 + count = offset + (count + 1) by omega]
     exact rest _
 
-private theorem spawnRoles_publishes (servers : Term) (moves instances : Nat) (publishing : Client.Publishing)
+private theorem spawnRoles_publishes (servers : Term) (moves instances : Nat)
     (unlimited : Bool)
     {base : Nat} {spawned : List Role} (clients : ∀ (role : Role), role ∈ spawned → ∀ index, base < index →
       Result.Publishes ok (self ++ [index]) none
-        (Client.run role.callbacks servers role.argument moves publishing unlimited)) :
+        (Client.run role.callbacks servers role.argument moves unlimited)) :
     ∀ (roles : List Role) (offset : Nat) {next : List (Term × List PID) → Result}, (∀ role ∈ roles, role ∈ spawned) →
     base ≤ offset →
     (∀ value, Result.Publishes ok self (some (offset + roles.length * instances)) (next value)) →
-    Result.Publishes ok self (some offset) (spawnRoles servers moves instances publishing unlimited roles >>= next)
+    Result.Publishes ok self (some offset) (spawnRoles servers moves instances unlimited roles >>= next)
   | [], offset, _, _, _, rest => by have := rest []; simp only [List.length_nil, Nat.zero_mul, Nat.add_zero] at this; exact this
   | role :: roles, offset, next, inside, above, rest => by
     unfold spawnRoles
     simp only [bind_assoc]
-    refine spawnRole_publishes role servers moves publishing unlimited (clients role (inside _ (.head _))) instances offset
+    refine spawnRole_publishes role servers moves unlimited (clients role (inside _ (.head _))) instances offset
       above fun pids => ?_
-    refine spawnRoles_publishes servers moves instances publishing unlimited clients roles (offset + instances)
+    refine spawnRoles_publishes servers moves instances unlimited clients roles (offset + instances)
       (fun role mem => inside _ (.tail _ mem)) (by omega) fun spawned => ?_
     have := rest ((role.name, pids) :: spawned)
     rw [List.length_cons, show offset + (roles.length + 1) * instances =
@@ -1012,11 +980,10 @@ the order of the configuration. -/
       (GenServer.callback server.callbacks.«init/1» (· server.argument))
 
 /-- The code of every client of a law, the root's children after its
-servers, publishes only what `ok` allows, whatever the servers' pids and
-whatever it publishes as it runs. -/
+servers, publishes only what `ok` allows, whatever the servers' pids. -/
 @[expose] def ClientsPublish (ok : Allowed) (servers : Nat) (roles : List Role) (moves : Nat) : Prop :=
-  ∀ role ∈ roles, ∀ index, servers < index → ∀ started publishing,
-    Result.Publishes ok [index] none (Client.run role.callbacks started role.argument moves publishing)
+  ∀ role ∈ roles, ∀ index, servers < index → ∀ started,
+    Result.Publishes ok [index] none (Client.run role.callbacks started role.argument moves)
 
 /-- The callbacks of a law's only server keep an invariant, which `init/1`
 establishes. -/
@@ -1076,8 +1043,8 @@ theorem ClientsPublish.of_code {invariants : List (Term → Prop)} {servers : Na
       first | exact fun _ _ _ => trivial | exact fun _ _ carried => carried)
     (length : invariants.length ≤ servers := by simp) :
     ClientsPublish ok servers roles moves := by
-  intro role inside index above started publishing
-  refine Client.run_publishes _ _ _ _ _ (fun state => ?_)
+  intro role inside index above started
+  refine Client.run_publishes _ _ _ _ (fun state => ?_)
     (fun state => iterates _ _ (serversCarry_other (by omega) [] state))
     (fun found same => (code role inside [index]).1 found same started) (code role inside [index]).2
   show ok.records [index] state
@@ -1094,7 +1061,7 @@ receive anything. -/
 theorem ClientsPublish.any {invariants : List (Term → Prop)} {servers : Nat} {roles : List Role} {moves : Nat}
     (length : invariants.length ≤ servers := by simp) :
     ClientsPublish (.ofRecords (serversOk invariants) (serversCarry invariants)) servers roles moves := by
-  intro _ _ index above _ _
+  intro _ _ index above _
   refine Result.Publishes.of_any (fun suffix state index' invariant found same => ?_) (fun _ _ => trivial)
     (fun suffix argument => serversCarry_other (invariants := invariants) (receives := fun _ _ => True) (index := index) (by omega) suffix argument) _
   have bound : index' < invariants.length := (List.getElem?_eq_some_iff.mp found).1
@@ -1102,9 +1069,9 @@ theorem ClientsPublish.any {invariants : List (Term → Prop)} {servers : Nat} {
   omega
 
 private theorem root_publishes (dispatcher : Dispatcher) (servers : List Server) (roles : List Role)
-    (moves instances : Nat) (publishes : Bool) (property : Option (Term → Result)) (ok : Allowed)
+    (moves instances : Nat) (publishes : Bool) (ok : Allowed)
     (keeps : ServersKeep ok servers) (acks : GenServer.Acks ok []) (clients : ClientsPublish ok servers.length roles moves) :
-    Result.Publishes ok [] (some 0) (root dispatcher servers roles moves instances publishes property) := by
+    Result.Publishes ok [] (some 0) (root dispatcher servers roles moves instances publishes) := by
   unfold root
   refine startServers_publishes dispatcher _ 0 (fun index server found tag parent ancestors => ?_) fun started => ?_
   · simp only [Concurrent.Kernel.map_eq, List.getElem?_map, Option.map_eq_some_iff] at found
@@ -1112,39 +1079,39 @@ private theorem root_publishes (dispatcher : Dispatcher) (servers : List Server)
     obtain ⟨invariant, kept, carries, init⟩ := keeps index original found
     simp only [List.nil_append, Nat.zero_add]
     refine GenServer.server_publishes (invariant := invariant) ?_ carries dispatcher _ _ ?_ _ acks _ _ _
-    · exact GenServer.Keeps.law kept _ _
+    · exact GenServer.Keeps.law kept _
     · exact init
   · simp only [Concurrent.Kernel.map_eq, List.length_map, Nat.zero_add]
-    refine spawnRoles_publishes (base := servers.length) (spawned := roles) _ _ _ _ _
-      (fun role mem index above => clients role mem index above _ _) roles _ (fun _ mem => mem)
+    refine spawnRoles_publishes (base := servers.length) (spawned := roles) _ _ _ _
+      (fun role mem index above => clients role mem index above _) roles _ (fun _ mem => mem)
       (Nat.le_refl _) fun spawned => ?_
     split
     · exact .error
     · exact .receive fun _ _ => .ok
 
-private theorem spawnRoles_starts (servers : Term) (moves instances : Nat) (publishing : Client.Publishing)
+private theorem spawnRoles_starts (servers : Term) (moves instances : Nat)
     (unlimited : Bool) :
     ∀ roles {next : List (Term × List PID) → Result},
     (∀ value, (∀ continuation, next value ≠ .get continuation) ∧
       ∀ env continuation, next value ≠ .set env continuation) →
-    StartsAs [] (spawnRoles servers moves instances publishing unlimited roles >>= next)
+    StartsAs [] (spawnRoles servers moves instances unlimited roles >>= next)
   | [], _, direct => .run (direct []).1 (direct []).2
   | role :: roles, next, direct => by
     unfold spawnRoles
     simp only [bind_assoc]
     cases instances with
     | zero =>
-      exact spawnRoles_starts servers moves 0 publishing unlimited roles
+      exact spawnRoles_starts servers moves 0 unlimited roles
         (next := fun spawned => .ok ((role.name, []) :: spawned) >>= next) fun value => direct _
     | succ count => exact .run (fun _ found => by cases found) (fun _ _ found => by cases found)
 
 private theorem root_starts (dispatcher : Dispatcher) (servers : List Server) (roles : List Role)
-    (moves instances : Nat) (publishes : Bool) (property : Option (Term → Result)) :
-    StartsAs [] (root dispatcher servers roles moves instances publishes property) := by
+    (moves instances : Nat) (publishes : Bool) :
+    StartsAs [] (root dispatcher servers roles moves instances publishes) := by
   unfold root
   cases servers with
   | nil =>
-    refine spawnRoles_starts _ _ _ _ _ roles fun value => ?_
+    refine spawnRoles_starts _ _ _ _ roles fun value => ?_
     constructor
     · intro continuation found; dsimp only at found; split at found <;> cases found
     · intro env continuation found; dsimp only at found; split at found <;> cases found
@@ -1160,15 +1127,15 @@ servers keep invariants that `ok` allows of them (`ServersKeep`), `ok` allows
 the root to receive the servers' answers as they start (`GenServer.Acks`),
 and its clients' code publishes only what `ok` allows (`ClientsPublish`). -/
 theorem root_records (dispatcher : Dispatcher) (servers : List Server) (roles : List Role)
-    (moves instances : Nat) (publishes : Bool) (property : Option (Term → Result)) (ok : Allowed)
+    (moves instances : Nat) (publishes : Bool) (ok : Allowed)
     (keeps : ServersKeep ok servers) (acks : GenServer.Acks ok []) (clients : ClientsPublish ok servers.length roles moves)
     {elapsed : PID → Nat → Nat} {events : List Event} {state : State} {tasks : List (PID × Concurrent.Task Term)}
     {finished : Option (Except Exception Term)} {exhausted : Bool}
-    (run : Run (.start {} (root dispatcher servers roles moves instances publishes property) elapsed) events
+    (run : Run (.start {} (root dispatcher servers roles moves instances publishes) elapsed) events
       (.running state tasks finished exhausted)) :
     state.Publishes ok :=
-  Run.publishes (root_publishes dispatcher servers roles moves instances publishes property ok keeps acks clients)
-    (root_starts dispatcher servers roles moves instances publishes property) (fun _ found => by cases found) run
+  Run.publishes (root_publishes dispatcher servers roles moves instances publishes ok keeps acks clients)
+    (root_starts dispatcher servers roles moves instances publishes) (fun _ found => by cases found) run
 
 /-- A count a law's root takes from a term, as the moves and instances of a law
 over any number of them: the integer, or `0`. -/
@@ -1189,18 +1156,18 @@ invariants for any number of clients and moves, when what `ok` allows of the
 servers implies their invariants, and the servers, their answers to the root
 and the clients' code keep to what `ok` allows (`root_records`). -/
 theorem invariably_of_allowed (dispatcher : Dispatcher) (servers : List Server) (roles : List Role)
-    (moves instances : Nat) (property : Option (Term → Result)) (invariants : List (Term → Prop)) (ok : Allowed)
+    (moves instances : Nat) (invariants : List (Term → Prop)) (ok : Allowed)
     (implies : ∀ pid state, ok pid state → serversOk invariants pid state)
     (keeps : ServersKeep ok servers) (acks : GenServer.Acks ok []) (clients : ClientsPublish ok servers.length roles moves) :
-    invariably invariants (root dispatcher servers roles moves instances true property) :=
-  fun _ _ _ _ _ _ run => (root_records dispatcher servers roles moves instances true property ok keeps acks clients
+    invariably invariants (root dispatcher servers roles moves instances true) :=
+  fun _ _ _ _ _ _ run => (root_records dispatcher servers roles moves instances true ok keeps acks clients
     run).weaken implies fun _ _ _ => trivial
 
 /-- A law's root, whose servers record their states, keeps them within their
 invariants for any number of clients, whatever their code, and moves, when
 each server's callbacks keep a stronger invariant that `init/1` establishes. -/
 theorem invariably_root (dispatcher : Dispatcher) (servers : List Server) (roles : List Role)
-    (moves instances : Nat) (property : Option (Term → Result)) (invariants strong : List (Term → Prop))
+    (moves instances : Nat) (invariants strong : List (Term → Prop))
     (length : strong.length = servers.length)
     (implies : ∀ (index : Nat) (invariant : Term → Prop), invariants[index]? = some invariant →
       ∃ stronger : Term → Prop, strong[index]? = some stronger ∧ ∀ state, stronger state → invariant state)
@@ -1209,17 +1176,17 @@ theorem invariably_root (dispatcher : Dispatcher) (servers : List Server) (roles
       Result.Yields (.ofRecords (serversOk strong) (serversCarry strong)) [index + 1] (GenServer.InitReturn invariant (fun _ => True))
         (GenServer.InitReturn invariant (fun _ => True))
         (GenServer.callback server.callbacks.«init/1» (· server.argument))) :
-    invariably invariants (root dispatcher servers roles moves instances true property) := by
-  refine invariably_of_allowed dispatcher servers roles moves instances property invariants
+    invariably invariants (root dispatcher servers roles moves instances true) := by
+  refine invariably_of_allowed dispatcher servers roles moves instances invariants
     (.ofRecords (serversOk strong) (serversCarry strong))
     (fun pid state holds index invariant found same => ?_) (fun index server found => ?_)
-    (fun _ _ => ⟨trivial, trivial⟩) (fun role _ index above _ _ => ?_)
+    (fun _ _ => ⟨trivial, trivial⟩) (fun role _ index above _ => ?_)
   · obtain ⟨stronger, found', implied⟩ := implies index invariant found
     exact implied state (holds index stronger found' same)
   · have bound : index < strong.length := by rw [length]; exact (List.getElem?_eq_some_iff.mp found).1
     obtain ⟨kept, init⟩ := keeps index server _ found (List.getElem?_eq_getElem bound)
     exact ⟨_, kept, serversCarry_carries (List.getElem?_eq_getElem bound), init⟩
-  · exact ClientsPublish.any (by rw [length]; exact Nat.le_refl _) _ ‹_› index above _ _
+  · exact ClientsPublish.any (by rw [length]; exact Nat.le_refl _) _ ‹_› index above _
 
 /-- A law's root, whose servers record their states, keeps them within their
 invariants for any number of clients and moves, when each server receives only
@@ -1231,7 +1198,7 @@ send only allowed messages, whatever process runs them. Its invariant may then
 depend on what the clients send, as a lock's holder being a caller. `receives`
 has a predicate per server: one past them would restrict a client's messages. -/
 theorem invariably_of_receives (dispatcher : Dispatcher) (servers : List Server) (roles : List Role)
-    (moves instances : Nat) (property : Option (Term → Result)) (invariants strong receives : List (Term → Prop))
+    (moves instances : Nat) (invariants strong receives : List (Term → Prop))
     (length : strong.length = servers.length) (implies : Stronger strong invariants)
     (keeps : ∀ index server invariant, servers[index]? = some server → strong[index]? = some invariant →
       GenServer.Keeps (serversAllowed strong receives) [index + 1] server.callbacks invariant ∧
@@ -1244,8 +1211,8 @@ theorem invariably_of_receives (dispatcher : Dispatcher) (servers : List Server)
         Result.Publishes (serversAllowed strong receives) self none (found started role.argument)) ∧
       (∀ found, role.callbacks.«step/1» = some found → ∀ state,
         Result.Publishes (serversAllowed strong receives) self none (found state))) :
-    invariably invariants (root dispatcher servers roles moves instances true property) := by
-  refine invariably_of_allowed dispatcher servers roles moves instances property invariants
+    invariably invariants (root dispatcher servers roles moves instances true) := by
+  refine invariably_of_allowed dispatcher servers roles moves instances invariants
     (serversAllowed strong receives) (fun _ _ holds => serversOk_mono implies holds)
     (fun index server found => ?_) (fun _ _ => ⟨?_, ?_⟩)
     (ClientsPublish.of_code clients rfl (fun _ _ carried => carried) (Nat.le_of_eq length))
@@ -1269,7 +1236,7 @@ theorem serversAllowed_single {invariants : List (Term → Prop)} {receive : Ter
 /-- `invariably_of_receives` for a law's only server, with its stronger
 invariant `strong` and the messages it receives, `receive`. -/
 theorem invariably_of_receives_single (dispatcher : Dispatcher) (server : Server) (roles : List Role)
-    (moves instances : Nat) (property : Option (Term → Result)) (invariant strong receive : Term → Prop)
+    (moves instances : Nat) (invariant strong receive : Term → Prop)
     (implies : ∀ state, strong state → invariant state)
     (keeps : GenServer.Keeps (serversAllowed [strong] [receive]) [1] server.callbacks strong)
     (init : Result.Yields (serversAllowed [strong] [receive]) [1]
@@ -1281,8 +1248,8 @@ theorem invariably_of_receives_single (dispatcher : Dispatcher) (server : Server
         Result.Publishes (serversAllowed [strong] [receive]) self none (found started role.argument)) ∧
       (∀ found, role.callbacks.«step/1» = some found → ∀ state,
         Result.Publishes (serversAllowed [strong] [receive]) self none (found state))) :
-    invariably [invariant] (root dispatcher [server] roles moves instances true property) :=
-  invariably_of_receives dispatcher [server] roles moves instances property [invariant] [strong] [receive] rfl
+    invariably [invariant] (root dispatcher [server] roles moves instances true) :=
+  invariably_of_receives dispatcher [server] roles moves instances [invariant] [strong] [receive] rfl
     ⟨implies, trivial⟩ (fun index _ _ found found' => by
       match index, found, found' with
       | 0, found, found' =>

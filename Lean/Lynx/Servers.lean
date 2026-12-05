@@ -48,32 +48,29 @@ run with `{badmatch, Return}`. -/
     | returned => .error (.error (.tuple #[.atom "badmatch", returned]))
 
 /-- Spawn `count` instances of a role, not linked to the root, returning their
-pids. They publish their states as `publishing` says, and take `unlimited`
-moves or not (`Client.run`). -/
-@[expose] def spawnRole (role : Role) (servers : Term) (moves : Nat)
-    (publishing : Client.Publishing) (unlimited : Bool) :
+pids. They take `unlimited` moves or not (`Client.run`). -/
+@[expose] def spawnRole (role : Role) (servers : Term) (moves : Nat) (unlimited : Bool) :
     Nat → Result (List PID)
   | 0 => .ok []
   | count + 1 =>
-    .schedule {} (Client.run role.callbacks servers role.argument moves publishing unlimited)
+    .schedule {} (Client.run role.callbacks servers role.argument moves unlimited)
       fun pid => do
-        let pids ← spawnRole role servers moves publishing unlimited count
+        let pids ← spawnRole role servers moves unlimited count
         .ok (pid :: pids)
 
 /-- Spawn the instances of every role, returning each role's name with its
 pids. -/
-@[expose] def spawnRoles (servers : Term) (moves instances : Nat) (publishing : Client.Publishing)
-    (unlimited : Bool) :
+@[expose] def spawnRoles (servers : Term) (moves instances : Nat) (unlimited : Bool) :
     List Role →
     Result (List (Term × List PID))
   | [] => .ok []
   | role :: roles => do
-    let pids ← spawnRole role servers moves publishing unlimited instances
-    let spawned ← spawnRoles servers moves instances publishing unlimited roles
+    let pids ← spawnRole role servers moves unlimited instances
+    let spawned ← spawnRoles servers moves instances unlimited roles
     .ok ((role.name, pids) :: spawned)
 
-/-! An `always` property reads the states the servers and clients published
-last, with their pids. -/
+/-! A law's checks read the states the servers and clients end with, with their
+pids. -/
 
 /-- The state a process published. -/
 @[expose] def publishedOf (process : PID) (published : List (PID × Term)) : Option Term :=
@@ -97,15 +94,13 @@ last, with their pids. -/
   else none
 
 /-- The state a client published, unmarked: the one it recorded as it ended
-without failing (`Client.done`), or one it published as it ran
-(`Client.running`). -/
+without failing (`Client.done`). -/
 @[expose] def clientState : Term → Term
   | .tuple ⟨[.atom "lynx_done", state]⟩ => state
-  | .tuple ⟨[.atom "lynx_running", state]⟩ => state
   | state => state
 
 /-- Whether a client ended without failing (`Client.done`), by what it
-published last, the state it recorded as it ended. -/
+published as it ended, the state it recorded. -/
 @[expose] def ended : Option Term → Bool
   | some (.tuple ⟨[.atom "lynx_done", _]⟩) => true
   | _ => false
@@ -120,30 +115,16 @@ has none. -/
   let clients ← roleStates (fun pid => (stateOf pid).map clientState) clients
   some (.map [(.atom "servers", .map servers), (.atom "clients", .map clients)])
 
-/-- The states the servers and clients published (`statesOf`), or `none`
-while some client has not published. In a law with an `always` property,
-servers publish when they start, before any client is spawned. -/
-@[expose] def publishedStates (servers clients : List (Term × List PID))
-    (published : List (PID × Term)) : Option Term :=
-  statesOf (publishedOf · published) servers clients
-
-/-- What a property gives, as a term: its value, `{lynx_raised, Reason}` when
-it raises, with the reason the exception would exit with, or `lynx_exhausted`
-when it does not return. A property only returns or raises at once, unless a
-function value it applies needs a process, which gives `lynx_impure`. -/
+/-- What a law's check gives, as a term: its value, `{lynx_raised, Reason}`
+when it raises, with the reason the exception would exit with, or
+`lynx_exhausted` when it does not return. A check only returns or raises at
+once, unless a function value it applies needs a process, which gives
+`lynx_impure`. -/
 @[expose] def verdict : Result → Term
   | .ok value => value
   | .error .exhausted => .atom "lynx_exhausted"
   | .error exception => .tuple #[.atom "lynx_raised", Concurrent.exitReason exception]
   | _ => .atom "lynx_impure"
-
-/-- A server's check of an `always` property of the published states: it holds
-until every client published. -/
-@[expose] def always (property : Term → Result) (servers clients : List (Term × List PID))
-    (published : List (PID × Term)) : Term :=
-  match publishedStates servers clients published with
-  | some states => verdict (property states)
-  | none => .atom "true"
 
 /-- The pids of the servers the root will start, its first children, in
 order, by name. -/
@@ -157,10 +138,9 @@ role, by name. -/
   (roles.zipIdx 0).map fun (name, index) => (name,
     (List.range instances).map fun copy => [count + index * instances + copy + 1])
 
-/-- The state of a process at the end of a run: the one it recorded, as a
-server of a law without an `always` property does (`GenServer.observed`), or
-otherwise the one it published last, which for a process that returned or
-raised is the one it recorded, as a client does (`Client.exit`). -/
+/-- The state of a process at the end of a run: the one it recorded, if it is
+still running, as a server is (`GenServer.observed`), or otherwise the one it
+published as it ended, as a client does (`Client.exit`). -/
 @[expose] def finalState (state : Concurrent.State) (process : PID) : Option Term :=
   match (state.process process).recorded with
   | some recorded => some recorded
@@ -200,29 +180,18 @@ which it publishes as it ends, so a run whose client failed does not settle,
 and the processes linked to a client or monitoring it see how it ended.
 
 When `publishes`, every server records its states (`GenServer.observed`), for
-the law's checks to read at the end (`meets`), with the clients'.
-With an `always` property of the published states (`publishedStates`), every
-client also publishes each of its states, and each server publishes the
-state its callbacks return, which the scheduler checks as it answers the
-publish, once every client published (`verdict`); the server ends with
-`{lynx_always, Value}` when it is not `true` (`GenServer.observed`). Checks
-are given the pids the root will start (`serverPids`, `clientPids`), which the
+the law's checks to read at the end (`meets`), with the clients'. Checks are
+given the pids the root will start (`serverPids`, `clientPids`), which the
 root checks once it started them, failing with `{lynx_pids, Pids}`. -/
 @[expose] def root (dispatcher : Dispatcher) (servers : List Server) (roles : List Role)
-    (moves instances : Nat) (publishes : Bool)
-    (property : Option (Term → Result) := none) (unlimited : Bool := false) : Result := do
-  let publishes := publishes || property.isSome
+    (moves instances : Nat) (publishes : Bool) (unlimited : Bool := false) : Result := do
   let serverPids := serverPids (Concurrent.Kernel.map (·.name) servers)
   let clientPids := clientPids servers.length (Concurrent.Kernel.map (·.name) roles) instances
   let servers := Concurrent.Kernel.map (fun server =>
-      { server with callbacks := { server.callbacks with
-          always := property.map fun property => always property serverPids clientPids
-          publishes } }) servers
+      { server with callbacks := { server.callbacks with publishes } }) servers
   let started ← startServers dispatcher servers
-  -- Clients record the state they end with, and publish each one for an
-  -- `always` property.
-  let publishing := if property.isSome then .each else .none
-  let spawned ← spawnRoles (.map started) moves instances publishing unlimited roles
+  -- Clients record the state they end with.
+  let spawned ← spawnRoles (.map started) moves instances unlimited roles
   -- The checks were given the pids the root predicted.
   let actual := Term.tuple #[GenServer.list (Concurrent.Kernel.map (·.2) started), pidList spawned]
   let expected := Term.tuple #[pidList serverPids, pidList clientPids]

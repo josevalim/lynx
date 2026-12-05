@@ -49,27 +49,6 @@ defmodule Lynx.Client do
               {:ok, state :: term()} | {:stop, reason :: term(), state :: term()}
 
   @doc """
-  Publishes the client's state in the middle of a step, and returns it.
-
-  In a law with an `:always` property, a client's state is published when
-  `c:init/2` and `c:step/1` return, for the property to read. While a step
-  waits, for example on a call, the property sees the state from before the
-  step. Publish the state before such a call when its effects must be visible
-  first, as a client releasing a lock does before asking to unlock:
-
-      state = Lynx.Client.update(%{state | holding: false})
-      :ok = GenServer.call(state.lock, :unlock)
-
-  It is meant for `c:step/1`. Servers evaluate `:always` properties only when
-  they publish, so a state that a later update replaces before any server
-  callback is never seen. A law publishes the update even when its property
-  does not read the states, unless the client published that state last.
-  Only clients may call it. Outside a law, it returns the state.
-  """
-  @spec update(state) :: state when state: term()
-  def update(state), do: state
-
-  @doc """
   Chooses a value of a list, or of a range of step 1 that is not empty.
 
   In a law, the exploration follows every value, so a law holds whichever

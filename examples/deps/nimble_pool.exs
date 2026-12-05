@@ -9,14 +9,14 @@
 # NimblePool 1.1.0 fails the lazy laws, as a lazy pool did not serve its
 # waiting callers once a caller exited holding its only worker (fixed by
 # dashbitco/nimble_pool 23326be). Run it with NIMBLE_POOL_VERSION=1.1.0 to
-# see the schedules. eager_checkouts_are_exclusive fails there too, only
+# see the schedules. eager_pools_stay_consistent fails there too, only
 # because 1.1.0 ignores the pool state handle_cancelled/2 returns, which
 # 1.2.0 keeps.
 #
 # The laws are checked in compiled code (`trust: :native`), as they explore
 # thousands of runs. With `--trust kernel`, Lean's kernel checks those it can,
-# in a minute or two each: the exclusive laws enumerate maps, whose order the
-# kernel cannot evaluate, so they are always checked in compiled code.
+# in a minute or two each: the consistency laws enumerate maps, whose order
+# the kernel cannot evaluate, so they are always checked in compiled code.
 
 Mix.install([
   {:lynx, path: Path.expand("../..", __DIR__)},
@@ -61,16 +61,15 @@ defmodule Resource do
 end
 
 defmodule Borrower do
-  # On each move, checks a worker out, publishes that it holds it and then
-  # that it holds none, and chooses to return it, break it, close it, or exit
-  # while holding it, which cancels the checkout, catching its own exit. Or it
-  # checks a worker out from a process of its own that is killed while holding
-  # it, and waits for it. Choosing once it holds a worker explores the
+  # On each move, checks a worker out and chooses to return it, break it,
+  # close it, or exit while holding it, which cancels the checkout, catching
+  # its own exit. Or it checks a worker out from a process of its own that is
+  # killed while holding it, and waits for it. Choosing once it holds a worker explores the
   # checkout once for every way to give it back.
   use Lynx.Recorder
   use Lynx.Client
 
-  def init(%{pool: pool}, _arg), do: %{pool: pool, holding: nil}
+  def init(%{pool: pool}, _arg), do: %{pool: pool}
 
   def step(%{pool: pool} = state) do
     choices do
@@ -79,10 +78,7 @@ defmodule Borrower do
           NimblePool.checkout!(
             pool,
             :checkout,
-            fn _from, id ->
-              _ = Lynx.Client.update(%{state | holding: id})
-              _ = Lynx.Client.update(state)
-
+            fn _from, _id ->
               case choose([:ok, :broken, :close, :cancel]) do
                 :cancel -> exit(:cancelled)
                 checkin -> {:ok, checkin}
@@ -151,11 +147,6 @@ defmodule NimblePoolProofsTest do
       (not waiting?(requests) or (idle == [] and (lazy == nil or lazy == 0)))
   end
 
-  # Every worker a borrower says it holds is checked out to it.
-  def holders_hold?([{_, %{requests: requests}}], borrowers) do
-    held(borrowers) -- for_out(Map.values(requests)) == []
-  end
-
   # The pool tracks no requests or monitors, and can again start or hand out
   # as many workers as its size.
   def drained?([{_, %{requests: requests, monitors: monitors} = pool}], size) do
@@ -176,10 +167,6 @@ defmodule NimblePoolProofsTest do
   defp waiting?([]), do: false
   defp waiting?([{_, _, :command, _, _} | _]), do: true
   defp waiting?([_ | requests]), do: waiting?(requests)
-
-  defp held([]), do: []
-  defp held([{_, %{holding: nil}} | borrowers]), do: held(borrowers)
-  defp held([{pid, %{holding: id}} | borrowers]), do: [{pid, id} | held(borrowers)]
 
   defp distinct?([]), do: true
   defp distinct?([id | ids]), do: not :lists.member(id, ids) and distinct?(ids)
@@ -230,37 +217,37 @@ defmodule NimblePoolProofsTest do
     # {Resource, %{next: 0, out: 0}}, pool_size: 1, lazy: lazy) passes to
     # NimblePool.init/1.
 
-    # Whatever each borrower chooses, a borrower holds only a worker the pool
-    # checked out to it, and the pool keeps pool_ok?/2 as it runs.
-    server_law lazy_checkouts_are_exclusive,
+    # Whatever each borrower chooses, the pool keeps pool_ok?/2 as it runs,
+    # and every run ends.
+    server_law lazy_pools_stay_consistent,
       config: %{
         servers: %{pool: {NimblePool, {Resource, %{next: 0, out: 0}, 1, true, nil, -1}}},
         clients: %{borrowers: {Borrower, nil}}
       },
       bound: [moves: 1, instances: 2],
       invariants: [pool: pool_ok?(state, 1)],
-      always: holders_hold?(states.servers.pool, states.clients.borrowers),
+      ensures: true,
       trust: :native,
       proof: ~LEAN"""
       refine ⟨16, ?_⟩
       exact Lynx.Servers.concurrent_of_check
-        (Lynx.apply «lazy_checkouts_are_exclusive:server/0» Erlang.program.fun_table 16) 1 2 4096
+        (Lynx.apply «lazy_pools_stay_consistent:server/0» Erlang.program.fun_table 16) 1 2 4096
         (by first | lynx_check | lynx_counterexample)
       """
 
-    server_law eager_checkouts_are_exclusive,
+    server_law eager_pools_stay_consistent,
       config: %{
         servers: %{pool: {NimblePool, {Resource, %{next: 0, out: 0}, 1, false, nil, -1}}},
         clients: %{borrowers: {Borrower, nil}}
       },
       bound: [moves: 1, instances: 2],
       invariants: [pool: pool_ok?(state, 1)],
-      always: holders_hold?(states.servers.pool, states.clients.borrowers),
+      ensures: true,
       trust: :native,
       proof: ~LEAN"""
       refine ⟨16, ?_⟩
       exact Lynx.Servers.concurrent_of_check
-        (Lynx.apply «eager_checkouts_are_exclusive:server/0» Erlang.program.fun_table 16) 1 2 4096
+        (Lynx.apply «eager_pools_stay_consistent:server/0» Erlang.program.fun_table 16) 1 2 4096
         (by first | lynx_check | lynx_counterexample)
       """
 
