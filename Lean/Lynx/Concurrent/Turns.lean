@@ -37,8 +37,9 @@ inductive LoopBelow (counts : Counts) {β : Type} : Loop β → Loop β → Prop
   | withinSome (remaining : Nat) : LoopBelow counts (.within (some remaining)) (.within (some remaining))
 
 /-- Processes alike but for their loops' turns left, compared by `counts`, or
-the first waiting forever, as its loop ran out (`Loop.idle`), where the second
-took that turn and goes on, with any computation. The second ends by a signal
+the first waiting forever for a choice from no values, as a loop out of turns
+does (`Loop.idle`), where the second took that turn and goes on, with any
+computation. The second ends by a signal
 as the first would, with the same result, and its own steps are never needed to
 match the first's. -/
 inductive TaskBelow (counts : Counts) {α : Type} : Task α → Task α → Prop
@@ -46,9 +47,9 @@ inductive TaskBelow (counts : Counts) {α : Type} : Task α → Task α → Prop
       {wait : Option (Wait × (Term → Result β))} {loop loop' : Loop β} (loops : LoopBelow counts loop loop') :
       TaskBelow counts ⟨computation, finish, wait, loop⟩ ⟨computation, finish, wait, loop'⟩
   | idle {β : Type} {finish : Except Exception β → Option (Except Exception α)} {loop loop' : Loop β}
-      {wait wait' : Option (Wait × (Term → Result β))} {computation' : Result β}
-      (waits : wait = none ∨ wait = some (.choose [], fun _ => .error .exhausted)) :
-      TaskBelow counts ⟨Loop.idle, finish, wait, loop⟩ ⟨computation', finish, wait', loop'⟩
+      {next : Term → Result β} {wait wait' : Option (Wait × (Term → Result β))} {computation' : Result β}
+      (waits : wait = none ∨ wait = some (.choose [], next)) :
+      TaskBelow counts ⟨.request (.choose []) next, finish, wait, loop⟩ ⟨computation', finish, wait', loop'⟩
 
 /-- Processes alike, in order, each below the other's. -/
 abbrev TasksBelow (counts : Counts) {α : Type} (tasks tasks' : List (PID × Task α)) : Prop :=
@@ -204,8 +205,8 @@ private theorem choices_same {α β : Type} (state : State) (processId : PID) {c
 private theorem handle_idle_below {α β : Type} (state : State) (processId : PID)
     {finish : Except Exception β → Option (Except Exception α)} {loop loop' : Loop β}
     {wait wait' : Option (Wait × (Term → Result β))} {computation' : Result β}
-    (waits : wait = none ∨ wait = some (.choose [], fun _ => .error .exhausted)) :
-    ListRel (TransitionBelow .any) (Task.handle state processId ⟨Loop.idle, finish, wait, loop⟩)
+    {next : Term → Result β} (waits : wait = none ∨ wait = some (.choose [], next)) :
+    ListRel (TransitionBelow .any) (Task.handle state processId ⟨.request (.choose []) next, finish, wait, loop⟩)
       (Task.handle state processId ⟨computation', finish, wait', loop'⟩) := by
   simp only [Task.handle]
   split
@@ -225,7 +226,7 @@ private theorem handle_idle_below {α β : Type} (state : State) (processId : PI
     simp only at same exits resumed
     subst same exits resumed
     rcases exitsX with _ | reason
-    · have tasks : TasksBelow .any [(processId, (⟨Loop.idle, finish, wait, loop⟩ : Task α))]
+    · have tasks : TasksBelow .any [(processId, (⟨.request (.choose []) next, finish, wait, loop⟩ : Task α))]
           [(processId, (⟨computation', finish, wait', loop'⟩ : Task α))] := .cons ⟨rfl, .idle waits⟩ .nil
       rcases resumed' with _ | value
       · exact .cons ⟨rfl, rfl, tasks, rfl, rfl⟩ .nil
@@ -252,7 +253,7 @@ theorem TaskBelow.transitions {α : Type} {task task' : Task α} (below : TaskBe
     simp only [Task.transitions, Kernel.append_eq, List.mem_append] at mem
     rcases mem with (own | handled) | chosen
     · rcases waits with rfl | rfl
-      · simp only [Task.own, Loop.idle, State.request, List.mem_singleton] at own
+      · simp only [Task.own, State.request, List.mem_singleton] at own
         subst own
         exact .inr ⟨rfl, rfl, rfl, .cons ⟨rfl, .idle (.inr rfl)⟩ .nil⟩
       · simp [Task.own] at own
@@ -278,7 +279,7 @@ theorem TaskBelow.unparks {counts : Counts} {α : Type} {task task' : Task α} (
     exact unparks
   | idle waits =>
     rcases waits with rfl | rfl <;>
-      simp [Task.unparks, Loop.idle, Request.observesParked] at unparks
+      simp [Task.unparks, Request.observesParked] at unparks
 
 private theorem apply_below {α : Type} {transition transition' : Transition α}
     (below : TransitionBelow .any transition transition') {before after before' after' : List (PID × Task α)}

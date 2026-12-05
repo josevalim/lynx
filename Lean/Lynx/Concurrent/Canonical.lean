@@ -151,7 +151,8 @@ programs whose turns spawn looping processes do not close. -/
 def turnsLeft : Nat := 2 ^ 30
 
 /-- An input of a history, renamed, with the turns a loop has left erased to
-`turnsLeft`. -/
+`turnsLeft`: a turn with none left (`Lynx.Concurrent.Input.idle`) is a turn,
+as it is one with turns left. -/
 def input : Input → m Input
   | .env env => return .env (← environment names env)
   | .receive env message => return .receive (← environment names env) (← term names message)
@@ -160,7 +161,7 @@ def input : Input → m Input
   | .answer pid answered => return .answer (← names.pid pid) (← state names answered)
   | .spawn child => return .spawn (← names.pid child)
   | .start _ argument => return .start turnsLeft (← term names argument)
-  | .turn _ argument => return .turn turnsLeft (← term names argument)
+  | .turn _ argument | .idle argument => return .turn turnsLeft (← term names argument)
   | .canceled pid count duration => return .canceled (← names.pid pid) count duration
   | other => return other
 
@@ -193,12 +194,15 @@ def Key.ofMemo (memo : MemoKey Term) : Key :=
   ⟨memo.state, memo.tasks.map fun (pid, history) => (pid, history.map fun (origin, inputs, _) => (origin, inputs)),
     memo.finished, memo.exhausted⟩
 
-/-- A key, renamed. -/
+/-- A key, renamed. Histories leave out waiting for a choice from no values: a
+process waiting forever stands below one that goes on, which has not started
+waiting (`Lynx.Concurrent.TaskBelow`). -/
 def key {m : Type → Type} [Monad m] (names : Names m) (key : Key) : m Key :=
   return {
     state := ← state names key.state
     tasks := ← key.tasks.mapM fun (pid, history) => return (← names.pid pid,
-      ← history.mapM fun (origin, inputs) => return (← names.pid origin, ← inputs.mapM (input names)))
+      ← history.mapM fun (origin, inputs) =>
+        return (← names.pid origin, ← (inputs.filter (· != .wait (.choose []))).mapM (input names)))
     finished := ← key.finished.mapM fun
       | .ok value => return .ok (← term names value)
       | .error raised => return .error (← exception names raised)
