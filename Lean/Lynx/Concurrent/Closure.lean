@@ -185,6 +185,8 @@ def closed (computation : Result Term) (accept : Config Term → Bool) (budget :
   match started computation elapsed with
   | some (.running state tasks finished exhausted) =>
     let fixed := fixedOf state
+    -- Renamings keep the root's pid, so the run must start at it.
+    fixed.all (·.1 == []) &&
     match keyOf fixed (.running state tasks finished exhausted) (Hist.initial tasks) with
     | some start =>
       match keysFrom elapsed tasks fixed budget [start] (({} : Std.HashSet Canonical.Key).insert start) with
@@ -2691,6 +2693,50 @@ theorem tasksBelow_of_rebuilt {tasks tasks' : List (PID × Task Term)}
   | nil => exact .nil
   | cons head _ ih => exact .cons ⟨head.1, head.2.1⟩ ih
 
+/-- The histories of a key covering a reached configuration fit its renaming,
+and rebuild the children they spawned. -/
+theorem historiesFit {elapsed : PID → Nat → Nat} {roots : List (PID × Task Term)} {fixed : List (PID × Nat)}
+    (rooted : ∀ ρ : Renaming, (∀ entry ∈ fixed, ∀ n ≤ entry.2, ρ.count entry.1 n = n) →
+      ∀ origin root, roots.lookup origin = some root → ρ.name origin = origin ∧
+        TaskRenamed ρ origin (ResultRenamed.Same ρ) root root)
+    {ρ : Renaming} {keyK : Canonical.Key} (fitsK : KeyFits elapsed fixed ρ keyK)
+    {state : State} {tasks : List (PID × Task Term)} {hist : Hist} {finished : Option (Except Exception Term)}
+    (explained : Explained elapsed roots tasks hist)
+    (renamedK : Canonical.rename ρ keyK = Canonical.erase (Canonical.Key.ofMemo (MemoKey.of state tasks hist finished false))) :
+    ∀ processId origin inputs, (processId, some (origin, inputs)) ∈ keyK.tasks →
+      HistoryFits elapsed ρ roots processId origin inputs := by
+  intro processId origin inputs inside
+  obtain ⟨origin', inputs', same, fits, erased⟩ := fitsK.histories _ inside
+  simp only [Option.some.injEq, Prod.mk.injEq] at same
+  obtain ⟨rfl, rfl⟩ := same
+  refine ⟨fits, erased, fun root found => ?_⟩
+  -- The reached history of the renamed process, erased, is this one renamed.
+  have renamedTasks := congrArg Canonical.Key.tasks renamedK
+  rw [rename_tasks, erase_ofMemo] at renamedTasks
+  simp only at renamedTasks
+  have : (ρ.name processId, some (ρ.name origin, (inputs.filter (· != .wait (.choose []))).map (renameInput ρ))) ∈
+      tasks.map fun entry => (entry.1, (hist.lookup entry.1).map fun history =>
+        (history.1, eraseInputs history.2.1)) := by
+    rw [← renamedTasks]
+    exact List.mem_map.mpr ⟨_, inside, rfl⟩
+  obtain ⟨⟨processId', task⟩, member, same⟩ := List.mem_map.mp this
+  simp only [Prod.mk.injEq] at same
+  obtain ⟨rfl, historyOf⟩ := same
+  obtain ⟨originC, inputsC, digest, rootC, history, rootedC, -, settles, -⟩ := explained _ member
+  simp only at history
+  rw [history] at historyOf
+  simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at historyOf
+  obtain ⟨sameOrigin, sameInputs⟩ := historyOf
+  have fixedOrigin := (rooted ρ fitsK.fixes origin root found).1
+  rw [fixedOrigin] at sameOrigin
+  subst sameOrigin
+  rw [found] at rootedC
+  simp only [Option.some.injEq] at rootedC
+  subst rootedC
+  rw [filter_waits fun input mem => (erased input mem).2] at sameInputs
+  rw [← sameInputs]
+  exact childrenSpawned_erase elapsed _ settles
+
 /-- Each step of a covered configuration leads to a covered one. -/
 theorem Covered.step {elapsed : PID → Nat → Nat} (ignores : ∀ processId processId' count,
       elapsed processId count = elapsed processId' count)
@@ -2725,39 +2771,7 @@ theorem Covered.step {elapsed : PID → Nat → Nat} (ignores : ∀ processId pr
     (exhausted := false) elapsed explainedC within
   -- The configuration the key stands for, which renames to it.
   obtain ⟨⟨configD, histD, rebuiltD, -, -, successorsD⟩⟩ := closes keyK member
-  have historiesK : ∀ processId origin inputs, (processId, some (origin, inputs)) ∈ keyK.tasks →
-      HistoryFits elapsed ρ roots processId origin inputs := by
-    intro processId origin inputs inside
-    obtain ⟨origin', inputs', same, fits, erased⟩ := fitsK.histories _ inside
-    simp only [Option.some.injEq, Prod.mk.injEq] at same
-    obtain ⟨rfl, rfl⟩ := same
-    refine ⟨fits, erased, fun root found => ?_⟩
-    -- The reached history of the renamed process, erased, is this one renamed.
-    have renamedTasks := congrArg Canonical.Key.tasks renamedK
-    rw [rename_tasks, erase_ofMemo] at renamedTasks
-    simp only at renamedTasks
-    have : (ρ.name processId, some (ρ.name origin, (inputs.filter (· != .wait (.choose []))).map (renameInput ρ))) ∈
-        tasks.map fun entry => (entry.1, (hist.lookup entry.1).map fun history =>
-          (history.1, eraseInputs history.2.1)) := by
-      rw [← renamedTasks]
-      exact List.mem_map.mpr ⟨_, inside, rfl⟩
-    obtain ⟨⟨processId', task⟩, member, same⟩ := List.mem_map.mp this
-    simp only [Prod.mk.injEq] at same
-    obtain ⟨rfl, historyOf⟩ := same
-    obtain ⟨originC, inputsC, digest, rootC, history, rootedC, -, settles, -⟩ := explainedC _ member
-    simp only at history
-    rw [history] at historyOf
-    simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at historyOf
-    obtain ⟨sameOrigin, sameInputs⟩ := historyOf
-    have fixedOrigin := (rooted ρ fitsK.fixes origin root found).1
-    rw [fixedOrigin] at sameOrigin
-    subst sameOrigin
-    rw [found] at rootedC
-    simp only [Option.some.injEq] at rootedC
-    subst rootedC
-    rw [filter_waits fun input mem => (erased input mem).2] at sameInputs
-    rw [← sameInputs]
-    exact childrenSpawned_erase elapsed _ settles
+  have historiesK := historiesFit rooted fitsK explainedC renamedK
   obtain ⟨configX', histX', rebuiltX', renamedD⟩ := configOf_rename elapsed ignores ρ
     (rooted ρ fitsK.fixes) rebuiltD historiesK
   rw [renamedK, rebuiltX] at rebuiltX'
@@ -2927,5 +2941,229 @@ theorem Covered.step {elapsed : PID → Nat → Nat} (ignores : ∀ processId pr
         ← pids_of_rel (first := fun entry : PID × Task Term => entry.1)
           (second := fun entry : PID × Task Term => entry.1) rebuiltTasks]
     exact (erase_ofMemo_wait pids).symm
+
+/-! ### Soundness -/
+
+/-- A covered configuration is accepted, when renaming and taking a loop's
+turns keep accepting. -/
+theorem Covered.accepted {elapsed : PID → Nat → Nat} (ignores : ∀ processId processId' count,
+      elapsed processId count = elapsed processId' count)
+    {roots : List (PID × Task Term)} {fixed : List (PID × Nat)} {accept : Config Term → Bool}
+    {keys : Std.HashSet Canonical.Key} (closes : ∀ key ∈ keys, KeyChecked elapsed roots fixed accept keys key)
+    (rooted : ∀ ρ : Renaming, (∀ entry ∈ fixed, ∀ n ≤ entry.2, ρ.count entry.1 n = n) →
+      ∀ origin root, roots.lookup origin = some root → ρ.name origin = origin ∧
+        TaskRenamed ρ origin (ResultRenamed.Same ρ) root root)
+    (acceptRenamed : ∀ ρ config config', ConfigRenamed ρ (ResultRenamed.Same ρ) config config' →
+      accept config = true → accept config' = true)
+    (acceptBelow : ∀ config config', ConfigBelow .positive config config' → accept config' = true →
+      accept config = true)
+    {config : Config Term} {hist : Hist} (covered : Covered elapsed roots fixed keys config hist) :
+    accept config = true := by
+  obtain ⟨reachable, explained, keyK, member, ρ, fitsK, state, tasks, finished, rfl, renamedK⟩ := covered
+  have within : state.elapsed = elapsed := reachable.1.1.2.1
+  replace explained : Explained elapsed roots tasks hist := explained
+  obtain ⟨tasksX, histX, rebuiltX, rebuiltTasks⟩ := configOf_erase (roots := roots) (finished := finished)
+    (exhausted := false) elapsed explained within
+  obtain ⟨⟨configD, histD, rebuiltD, -, acceptedD, -⟩⟩ := closes keyK member
+  obtain ⟨configX', histX', rebuiltX', renamedD⟩ := configOf_rename elapsed ignores ρ
+    (rooted ρ fitsK.fixes) rebuiltD (historiesFit rooted fitsK explained renamedK)
+  rw [renamedK, rebuiltX] at rebuiltX'
+  simp only [Option.some.injEq, Prod.mk.injEq] at rebuiltX'
+  obtain ⟨rfl, rfl⟩ := rebuiltX'
+  exact acceptBelow _ (.running state tasksX finished false)
+    ⟨rfl, tasksBelow_of_rebuilt rebuiltTasks, rfl, rfl⟩
+    (acceptRenamed ρ _ _ renamedD acceptedD)
+
+/-- Every configuration a run reaches from a covered one is covered. -/
+theorem Covered.run {elapsed : PID → Nat → Nat} (ignores : ∀ processId processId' count,
+      elapsed processId count = elapsed processId' count)
+    {roots : List (PID × Task Term)} {fixed : List (PID × Nat)} {accept : Config Term → Bool}
+    {keys : Std.HashSet Canonical.Key} (closes : ∀ key ∈ keys, KeyChecked elapsed roots fixed accept keys key)
+    (rootPids : ∀ entry ∈ fixed, entry.1 = [])
+    (rooted : ∀ ρ : Renaming, (∀ entry ∈ fixed, ∀ n ≤ entry.2, ρ.count entry.1 n = n) →
+      ∀ origin root, roots.lookup origin = some root → ρ.name origin = origin ∧
+        TaskRenamed ρ origin (ResultRenamed.Same ρ) root root)
+    {config last : Config Term} {events : List Event} (run : Run config events last) :
+    ∀ {hist : Hist}, Covered elapsed roots fixed keys config hist → ∃ hist', Covered elapsed roots fixed keys last hist' := by
+  induction run with
+  | refl => exact fun covered => ⟨_, covered⟩
+  | step step _ ih =>
+    intro hist covered
+    obtain ⟨-, -, -, -, state, tasks, finished, rfl, -⟩ := covered.keyed
+    obtain ⟨key, forced, mem⟩ := Config.tagged_of_step step
+    exact ih (Covered.step ignores closes rootPids rooted covered mem)
+
+/-- A step from a configuration starting stays starting, with the same time
+elapsed, or begins running. -/
+theorem start_successors {env : Environment} {computation : Result Term} {elapsed : PID → Nat → Nat} :
+    ∀ step ∈ (Config.start env computation elapsed).successors,
+      (∃ env' computation', step.2 = .start env' computation' elapsed) ∨
+      ∃ state tasks finished, step.2 = .running state tasks finished false := by
+  intro step mem
+  simp only [Config.successors] at mem
+  split at mem
+  · simp only [List.mem_singleton] at mem; subst mem; exact .inl ⟨_, _, rfl⟩
+  · simp only [List.mem_singleton] at mem; subst mem; exact .inl ⟨_, _, rfl⟩
+  · split at mem
+    · simp only [List.mem_singleton] at mem; subst mem; exact .inr ⟨_, _, _, rfl⟩
+    · cases mem
+
+/-- The start phase `started` follows is the only way runs from its first
+configuration go: they stay in it or go through where it ends. -/
+theorem started_go {elapsed : PID → Nat → Nat} {result : Config Term} :
+    ∀ (fuel : Nat) (env : Environment) (computation : Result Term),
+      started.go (.start env computation elapsed) fuel = some result →
+      (∃ events, Run (.start env computation elapsed) events result) ∧
+      ∀ events last, Run (.start env computation elapsed) events last →
+        (∃ env' computation', last = .start env' computation' elapsed) ∨ ∃ events', Run result events' last
+  | 0, _, _, found => by simp [started.go] at found
+  | fuel + 1, env, computation, found => by
+    simp only [started.go] at found
+    have kinds := start_successors (env := env) (computation := computation) (elapsed := elapsed)
+    revert found kinds
+    generalize stepped : (Config.start env computation elapsed).successors = steps
+    intro found kinds
+    match steps, found, kinds with
+    | [(event, next)], found, kinds =>
+      have only : ∀ event' next', Step (.start env computation elapsed) event' next' → next' = next := by
+        intro event' next' step
+        simp only [Step, stepped, List.mem_singleton, Prod.mk.injEq] at step
+        exact step.2
+      have first : Step (.start env computation elapsed) event next := by
+        simp only [Step, stepped, List.mem_singleton]
+      simp only at found
+      rcases kinds _ List.mem_cons_self with ⟨env', computation', same⟩ | ⟨state, tasks, finished, same⟩
+      · simp only at same
+        subst same
+        obtain ⟨runs, through⟩ := started_go fuel env' computation' found
+        obtain ⟨events, run⟩ := runs
+        refine ⟨⟨_, .step first run⟩, fun events last run' => ?_⟩
+        cases run' with
+        | refl => exact .inl ⟨_, _, rfl⟩
+        | step step rest =>
+          have := only _ _ step
+          subst this
+          exact through _ _ rest
+      · simp only at same
+        subst same
+        cases fuel with
+        | zero => simp [started.go] at found
+        | succ fuel =>
+          simp only [started.go, Option.some.injEq] at found
+          subst found
+          refine ⟨⟨_, .step first .refl⟩, fun events last run' => ?_⟩
+          cases run' with
+          | refl => exact .inl ⟨_, _, rfl⟩
+          | step step rest =>
+            have := only _ _ step
+            subst this
+            exact .inr ⟨_, rest⟩
+    | [], found, _ => simp at found
+    | _ :: _ :: _, found, _ => simp at found
+
+/-- A key `keyOf` gives is renamed by its expansion to the configuration's key
+erased, and passes the guards. -/
+theorem keyOf_spec {fixed : List (PID × Nat)} {state : State} {tasks : List (PID × Task Term)} {hist : Hist}
+    {finished : Option (Except Exception Term)} {exhausted : Bool} {key : Canonical.Key}
+    (keyed : keyOf fixed (.running state tasks finished exhausted) hist = some key) :
+    ∃ counts numbers, Canonical.rename (Canonical.expansion counts numbers) key =
+        Canonical.erase (Canonical.Key.ofMemo (MemoKey.of state tasks hist finished exhausted)) ∧
+      keyGuards counts numbers fixed key = true := by
+  simp only [keyOf] at keyed
+  revert keyed
+  generalize Canonical.canonicalPoints _ fixed = points
+  obtain ⟨keyC, counts, numbers⟩ := points
+  intro keyed
+  simp only at keyed
+  split at keyed
+  · rename_i guards
+    simp only [Option.some.injEq] at keyed
+    subst keyed
+    simp only [Bool.and_eq_true, beq_iff_eq] at guards
+    exact ⟨counts, numbers, guards⟩
+  · cases keyed
+
+/-- A closed program accepts every configuration its runs reach, when its
+first processes are their own renamings for any renaming that fixes what they
+allocated before starting to run, and accepting is kept by renaming, by
+taking turns of loops, and holds while the program starts. -/
+theorem closed_sound {computation : Result Term} {accept : Config Term → Bool} {budget : Nat}
+    {time : Nat → Nat} (closes : closed computation accept budget time = true)
+    (rooted : ∀ state tasks finished exhausted,
+      started computation (fun _ count => time count) = some (.running state tasks finished exhausted) →
+      ∀ ρ : Renaming, (∀ entry ∈ fixedOf state, ∀ n ≤ entry.2, ρ.count entry.1 n = n) →
+      ∀ origin root, tasks.lookup origin = some root → TaskRenamed ρ origin (ResultRenamed.Same ρ) root root)
+    (startAccepted : ∀ env computation', accept (.start env computation' fun _ count => time count) = true)
+    (acceptRenamed : ∀ ρ config config', ConfigRenamed ρ (ResultRenamed.Same ρ) config config' →
+      accept config = true → accept config' = true)
+    (acceptBelow : ∀ config config', ConfigBelow .positive config config' → accept config' = true →
+      accept config = true) :
+    ∀ events config, Run (.start {} computation fun _ count => time count) events config → accept config = true := by
+  intro events config run
+  have ignores : ∀ processId processId' count,
+      (fun (_ : PID) count => time count) processId count = (fun (_ : PID) count => time count) processId' count :=
+    fun _ _ _ => rfl
+  unfold closed at closes
+  simp only at closes
+  generalize (fun (_ : PID) count => time count) = elapsed at closes rooted startAccepted run ignores
+  cases found : started computation elapsed with
+  | none => rw [found] at closes; cases closes
+  | some first =>
+  rw [found] at closes
+  rcases first with _ | ⟨state, tasks, finished, exhausted⟩
+  · cases closes
+  simp only [Bool.and_eq_true, List.all_eq_true, beq_iff_eq] at closes
+  obtain ⟨rootPids, closes⟩ := closes
+  revert closes
+  cases keyed : keyOf (fixedOf state) (.running state tasks finished exhausted) (Hist.initial tasks) with
+  | none => intro closes; cases closes
+  | some start =>
+  intro closes
+  simp only at closes
+  revert closes
+  cases searched : keysFrom elapsed tasks (fixedOf state) budget [start] (({} : Std.HashSet Canonical.Key).insert start) with
+  | none => intro closes; cases closes
+  | some keys =>
+  intro closes
+  simp only at closes
+  obtain ⟨startMember, checked⟩ := closedUnder_spec closes
+  -- The start phase, and the run from where it ends.
+  obtain ⟨⟨eventsS, runS⟩, through⟩ := started_go 1000 {} computation found
+  rcases through events config run with ⟨env, computation', rfl⟩ | ⟨events', run'⟩
+  · exact startAccepted env computation'
+  -- The first running configuration is covered by the start key.
+  have reachableS := Config.Reachable.run' (⟨⟨rfl, trivial, trivial⟩, trivial⟩ :
+    (Config.start {} computation elapsed : Config Term).Reachable elapsed) runS
+  obtain ⟨counts, numbers, renamedStart, guarded⟩ := keyOf_spec keyed
+  obtain ⟨fitsτ, historiesτ, fixesτ⟩ := keyGuards_spec guarded elapsed
+  obtain ⟨⟨-, -, -, notExhausted, -, -⟩⟩ := checked start startMember
+  have exhaustedFalse : exhausted = false := by
+    have := congrArg Canonical.Key.exhausted renamedStart
+    rw [rename_exhausted, erase_ofMemo] at this
+    simp only at this
+    rw [← this, notExhausted]
+  subst exhaustedFalse
+  have rootedAll : ∀ ρ : Renaming, (∀ entry ∈ fixedOf state, ∀ n ≤ entry.2, ρ.count entry.1 n = n) →
+      ∀ origin root, tasks.lookup origin = some root → ρ.name origin = origin ∧
+        TaskRenamed ρ origin (ResultRenamed.Same ρ) root root := by
+    intro ρ fixes origin root lookedUp
+    refine ⟨?_, rooted state tasks finished false found ρ fixes origin root lookedUp⟩
+    have alive := reachableS.2.2.1 _ (mem_of_lookup lookedUp)
+    simp only [State.alive] at alive
+    split at alive
+    · rename_i process recorded
+      have member := Renaming.mem_of_record recorded
+      have := rootPids (origin, process.refCounter + 2) (List.mem_map.mpr ⟨_, member, rfl⟩)
+      simp only at this
+      rw [this]
+      rfl
+    · cases alive
+  have covered : Covered elapsed tasks (fixedOf state) keys (.running state tasks finished false)
+      (Hist.initial tasks) :=
+    ⟨reachableS, Explained.initial reachableS.2.1, start, startMember, _,
+      ⟨fitsτ, historiesτ, fixesτ⟩, state, tasks, finished, rfl, renamedStart⟩
+  obtain ⟨hist', covered'⟩ := Covered.run ignores checked (fun entry inside => rootPids entry inside)
+    rootedAll run' covered
+  exact Covered.accepted ignores checked rootedAll acceptRenamed acceptBelow covered'
 
 end Lynx.Concurrent.Closure
