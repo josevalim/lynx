@@ -1,6 +1,7 @@
 module
 
 public import Lynx.Concurrent.Canonical
+public import Lynx.Concurrent.Turns
 public import Std.Data.HashSet
 import all Lynx.Concurrent.Memo
 import all Lynx.Concurrent.Canonical
@@ -132,5 +133,63 @@ def closureSize (computation : Result Term) (budget : Nat) (elapsed : PID → Na
     | some start => (keysFrom elapsed tasks budget [start] (({} : Std.HashSet Canonical.Key).insert start)).map (·.size)
     | none => none
   | _ => none
+
+/-! ### What a closed set gives
+
+The soundness argument relates every configuration a run reaches to a key of
+the closed set. These lemmas read the checker's answer, and carry such a
+relation along runs. -/
+
+/-- What `closedUnder` checks of each key: the configuration it stands for
+rebuilds, does not exhaust, is accepted, and each of its successors is accepted,
+does not exhaust, and has a checked key in the set. -/
+structure KeyChecked (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (accept : Config Term → Bool)
+    (keys : Std.HashSet Canonical.Key) (key : Canonical.Key) : Prop where
+  rebuilds : ∃ config hist, configOf elapsed roots key = some (config, hist) ∧ key.exhausted = false ∧
+    accept config = true ∧ ∀ child childHist, (child, childHist) ∈ successors config hist →
+      accept child = true ∧ (∃ state tasks finished, child = .running state tasks finished false) ∧
+      ∃ childKey, keyOf child childHist = some childKey ∧ childKey ∈ keys
+
+theorem closedUnder_spec {elapsed : PID → Nat → Nat} {roots : List (PID × Task Term)}
+    {accept : Config Term → Bool} {start : Canonical.Key} {keys : Std.HashSet Canonical.Key}
+    (closes : closedUnder elapsed roots accept start keys = true) :
+    start ∈ keys ∧ ∀ key ∈ keys, KeyChecked elapsed roots accept keys key := by
+  simp only [closedUnder, Bool.and_eq_true, List.all_eq_true, Std.HashSet.contains_iff_mem] at closes
+  obtain ⟨starts, all⟩ := closes
+  refine ⟨starts, fun key mem => ⟨?_⟩⟩
+  have := all key (Std.HashSet.mem_toList.mpr mem)
+  revert this
+  cases configOf elapsed roots key with
+  | none => simp
+  | some rebuilt =>
+    obtain ⟨config, hist⟩ := rebuilt
+    simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true]
+    rintro ⟨⟨exhausted, accepted⟩, children⟩
+    refine ⟨config, hist, rfl, exhausted, accepted, fun child childHist mem => ?_⟩
+    have := children (child, childHist) mem
+    revert this
+    cases child with
+    | start => simp
+    | running state tasks finished exhausted =>
+      cases exhausted with
+      | true => simp
+      | false =>
+        simp only [Bool.not_false, Bool.true_and, Bool.and_eq_true]
+        rintro ⟨accepted, keyed⟩
+        refine ⟨accepted, ⟨state, tasks, finished, rfl⟩, ?_⟩
+        revert keyed
+        cases keyOf (.running state tasks finished false) childHist with
+        | none => simp
+        | some childKey => simp [Std.HashSet.contains_iff_mem]
+
+/-- A relation between keys and configurations that the start meets and every
+step keeps relates every configuration a run reaches. -/
+theorem run_related {α κ : Type} {related : κ → Config α → Prop} {member : κ → Prop}
+    (steps : ∀ key config event next, member key → related key config → Step config event next →
+      ∃ key', member key' ∧ related key' next)
+    {first last : Config α} {events : List Event} (run : Run first events last) (key : κ) (mem : member key)
+    (rel : related key first) : ∃ key', member key' ∧ related key' last :=
+  run.invariant (invariant := fun config => ∃ key, member key ∧ related key config)
+    (fun _ _ _ ⟨_, mem, rel⟩ step => steps _ _ _ _ mem rel step) ⟨key, mem, rel⟩
 
 end Lynx.Concurrent.Closure
