@@ -27,9 +27,10 @@ configuration a run reaches is a renaming of one it explored. For each successor
 it checks that the expansion the canonical key comes with renames the key back
 to the successor's (`Canonical.canonical`), so the keys are only trusted where
 they are checked. Exploring takes every step, but for a configuration with a
-process's own forced step (`forcedPick`), which takes that step alone when the
-key it leads to was found later (`alone`): every other step commutes with it
-or absorbs it, and following such steps alone never comes back to a key.
+process's own forced step or forced handling of a signal (`forcedPick`), which
+takes that step alone when the key it leads to was found later (`alone`):
+every other step commutes with it or absorbs it, and following such steps
+alone never comes back to a key.
 
 Loops' turns left are erased in keys to `turnsLeft`, so rebuilt configurations
 never run out of turns. -/
@@ -192,23 +193,31 @@ def atTurn (hist : Hist) : Option PID → Bool
     | _ => false
   | none => false
 
-/-- Whether a key is a process's own step, not one of its choices. -/
-def _root_.Lynx.Concurrent.Key.isOwnStep : Key → Bool
-  | .own _ => true
+/-- Whether a key is a process's own step or its handling of a signal, the
+steps the search may take alone. -/
+def _root_.Lynx.Concurrent.Key.takenAlone : Key → Bool
+  | .own _ | .handle _ => true
   | _ => false
 
-/-- Whether an event starts waiting for a choice from no values, which a process
-waiting forever may already have done in a configuration the key stands for. -/
-def startsWaiting : Event → Bool
-  | .request _ (.choose []) none => true
+/-- Whether a process's computation asks to choose from no values. -/
+def _root_.Lynx.Concurrent.Task.choosesNone {α : Type} (task : Task α) : Bool :=
+  match task.computation with
+  | .request (.choose []) _ => true
   | _ => false
+
+/-- Whether a process of a configuration asks to choose from no values, which a
+process waiting forever may already do in a configuration a key stands for. -/
+def choosesNoneAt : Config Term → Option PID → Bool
+  | .running _ tasks _ _, some processId => tasks.any fun entry => entry.1 == processId && entry.2.choosesNone
+  | _, _ => false
 
 /-- The forced step a configuration a key stands for may take alone: the first
-forced step a process takes of its own, whose latest input is not a turn
-(`atTurn`), and which does not start waiting for a choice from no values. -/
+forced step a process takes of its own or handling a signal, whose latest input
+is not a turn (`atTurn`), and whose process does not ask to choose from no
+values. -/
 def forcedPick (config : Config Term) (hist : Hist) : Option (Key × Event × Config Term × Bool) :=
   config.taggedSteps.find? fun step =>
-    step.2.2.2 && step.1.isOwnStep && !atTurn hist step.1.owner && !startsWaiting step.2.1
+    step.2.2.2 && step.1.takenAlone && !atTurn hist step.1.owner && !choosesNoneAt config step.1.owner
 
 /-- A step of a configuration, with the history after it. -/
 def stepped (config : Config Term) (hist : Hist) (step : Key × Event × Config Term × Bool) : Config Term × Hist :=
@@ -324,7 +333,8 @@ def closureSize (computation : Result Term) (budget : Nat) (elapsed : PID → Na
 /-! ### What a closed set gives
 
 The soundness argument relates every configuration a run reaches to one a key
-of the closed set covers, through forced steps of processes' own (`Pending`).
+of the closed set covers, through processes' own forced steps and forced
+handling of signals (`Pending`).
 These lemmas read the checker's answer, and carry such a relation along runs. -/
 
 /-- A successor that is accepted, does not exhaust, and has a key in the set. -/
@@ -460,12 +470,6 @@ theorem fresh_of_same {α β : Type} {computation : Result β} {finish : Except 
   intro forever
   cases forever with
   | mk waits => rcases waits with rfl | rfl <;> simp
-
-/-- Whether a process's computation asks to choose from no values. -/
-def _root_.Lynx.Concurrent.Task.choosesNone {α : Type} (task : Task α) : Bool :=
-  match task.computation with
-  | .request (.choose []) _ => true
-  | _ => false
 
 theorem choosesNone_loop {α β : Type} (computation : Result β) (finish : Except Exception β → Option (Except Exception α))
     (wait : Option (Wait × (Term → Result β))) (loop loop' : Loop β) :
@@ -1348,6 +1352,62 @@ theorem ownTagged_above {α : Type} {state : State} {tasks tasks' : List (PID ×
        split <;> simp)
     | simp_all
 
+/-- Whether handling a signal is forced does not depend on a loop's turns. -/
+theorem forcedHead_loop {α β : Type} (state : State) (processId : PID) (computation : Result β)
+    (finish : Except Exception β → Option (Except Exception α)) (wait : Option (Wait × (Term → Result β)))
+    (loop loop' : Loop β) (entry : Entry) :
+    Task.forcedHead state processId (⟨computation, finish, wait, loop⟩ : Task α) entry =
+      Task.forcedHead state processId ⟨computation, finish, wait, loop'⟩ entry := by
+  rcases wait with _ | ⟨_ | _ | _ | _, _⟩
+  all_goals cases computation
+  all_goals first | rfl | (rename_i timeout _ _; cases timeout <;> rfl)
+
+/-- A process's handling of a signal in a configuration above is its handling
+in the configuration below, with the same flag, when the process below does not
+wait forever. -/
+theorem handleTagged_above {α : Type} {state : State} {tasks tasks' : List (PID × Task α)}
+    {finished : Option (Except Exception α)} (below : TasksBelow .positive tasks tasks') {processId : PID}
+    {event : Event} {next' : Config α} {forced : Bool}
+    (mem' : (.handle processId, event, next', forced) ∈ (Config.running state tasks' finished false).taggedSteps)
+    (notForever : ∀ task, (processId, task) ∈ tasks → ¬ task.WaitsForever) :
+    ∃ next, (.handle processId, event, next, forced) ∈ (Config.running state tasks finished false).taggedSteps ∧
+      ConfigBelow .any next next' := by
+  simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
+    Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap,
+    Prod.mk.injEq] at mem'
+  rcases mem' with ((((⟨⟨before', ⟨processId', task'⟩, after'⟩, split', (own | choose) | handle⟩ | other) | other) |
+    other) | other)
+  · obtain ⟨_, -, sameKey, -⟩ := own; cases sameKey
+  · obtain ⟨_, -, sameKey, -⟩ := choose; cases sameKey
+  · obtain ⟨transition', possible', sameKey, rfl, rfl, flag⟩ := handle
+    simp only [Key.handle.injEq] at sameKey
+    subst processId'
+    obtain ⟨⟨before, ⟨processId'', task⟩, after⟩, split, befores, ⟨same, tasked⟩, afters⟩ :=
+      ListRel.mem' (ListRel.splits below) _ split'
+    simp only at same tasked befores afters split
+    subst processId''
+    have inside : (processId, task) ∈ tasks := by
+      rw [eq_of_mem_splits split]; exact List.mem_append_right _ List.mem_cons_self
+    cases tasked with
+    | same loops =>
+      obtain ⟨transition, possible, transitioned⟩ := ListRel.mem' (handle_same state processId loops.any) _ possible'
+      refine ⟨_, ?_, apply_below transitioned (TasksBelow.any befores) (TasksBelow.any afters) finished⟩
+      simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
+        Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap,
+        Prod.mk.injEq]
+      refine .inl (.inl (.inl (.inl ⟨_, split, .inr ⟨transition, possible, rfl, transitioned.1.symm, rfl, ?_⟩⟩)))
+      rw [← flag]
+      simp only
+      cases (state.process processId).queue with
+      | nil => rfl
+      | cons entry _ => exact forcedHead_loop state processId _ _ _ _ _ entry
+    | idle waits spent => exact absurd (.mk waits) (notForever _ inside)
+  all_goals first
+    | (obtain ⟨_, -, phase⟩ := other
+       revert phase
+       split <;> simp)
+    | simp_all
+
 /-- Each tagged step of a configuration below another is the other's step with
 the same tag and event, or a process waiting forever starting to wait, which the
 other stays above. -/
@@ -1533,8 +1593,6 @@ theorem apply_rename (ρ : Renaming) {α : Type} {outcome : α → α → Prop} 
       · cases finished
       · exact finished
 
-/-- The tagged steps of a renamed configuration are those of the configuration,
-renamed, tag by tag. -/
 theorem matches_ownForced (event : Event) :
     (event matches .internal _ | .receive .. | .request _ .persistentAwait (some _) |
       .request _ (.record _) (some _) | .request _ (.choose _) none | .request _ (.iterate ..) (some _)) =
@@ -1558,13 +1616,89 @@ theorem ownFlag_rename (ρ : Renaming) {α : Type} {outcome : α → α → Prop
   rw [rel.state, Renaming.process_state, Renaming.process_state, Renaming.process_refCounter,
     Renaming.process_refCounter, forced.2]
 
+/-- Whether a process is blocked, renamed, is whether it was. -/
+theorem blocked_rename (ρ : Renaming) {α : Type} {outcome : α → α → Prop} (state : State) (fits : ρ.Fits state)
+    (processId : PID) (alive : state.alive processId) {task task' : Task α}
+    (tasked : TaskRenamed ρ processId outcome task task') :
+    task'.blocked (ρ.state state) (ρ.name processId) = task.blocked state processId := by
+  rcases task with @⟨β, computation, finish, wait, loop⟩
+  rcases task' with @⟨β', computation', finish', wait', loop'⟩
+  obtain ⟨related, computes, -, waits, -⟩ := tasked
+  simp only at computes waits
+  cases waits with
+  | some waited =>
+    rename_i waiting waiting'
+    obtain ⟨w, next⟩ := waiting
+    obtain ⟨w', next'⟩ := waiting'
+    obtain ⟨same, -⟩ := waited
+    simp only at same
+    subst same
+    cases w <;> rfl
+  | none =>
+    cases computes with
+    | receive timeout matched selects continues =>
+      rename_i select select' next next'
+      have found := ρ.selectMessage_rename (select := select (state.view processId))
+        (select' := select' (ρ.envOf processId (state.view processId)))
+        (fun message => selects _ message (ρ.view_fits fits alive)) (state.process processId).mailbox
+      have same : (selectMessage (select' (ρ.envOf processId (state.view processId)))
+          ((state.process processId).mailbox.map (Term.rename ρ))).isNone =
+          (selectMessage (select (state.view processId)) (state.process processId).mailbox).isNone := by
+        revert found
+        generalize selectMessage (select (state.view processId)) (state.process processId).mailbox = selected
+        generalize selectMessage (select' (ρ.envOf processId (state.view processId)))
+          ((state.process processId).mailbox.map (Term.rename ρ)) = selected'
+        intro found
+        cases found <;> rfl
+      cases timeout <;> simp only [Task.blocked, Renaming.view_state, Renaming.process_state,
+        Renaming.process_mailbox, same]
+    | _ => rfl
+
+attribute [local instance high] Kernel.pidBEq in
+/-- Whether handling a signal is forced, renamed, is whether it was. -/
+theorem forcedHead_rename (ρ : Renaming) {α : Type} {outcome : α → α → Prop} (state : State) (fits : ρ.Fits state)
+    (processId : PID) (alive : state.alive processId) {task task' : Task α}
+    (tasked : TaskRenamed ρ processId outcome task task') (entry : Entry) :
+    task'.forcedHead (ρ.state state) (ρ.name processId) (ρ.entry entry) = task.forcedHead state processId entry := by
+  have blocked := blocked_rename ρ state fits processId alive tasked
+  have waits : task'.waits = task.waits := by
+    rcases task with @⟨β, computation, finish, wait, loop⟩
+    rcases task' with @⟨β', computation', finish', wait', loop'⟩
+    obtain ⟨related, -, -, waits, -⟩ := tasked
+    simp only at waits
+    cases waits with
+    | none => rfl
+    | some waited =>
+      rename_i waiting waiting'
+      obtain ⟨w, next⟩ := waiting
+      obtain ⟨w', next'⟩ := waiting'
+      obtain ⟨same, -⟩ := waited
+      simp only at same
+      subst same
+      cases w <;> rfl
+  obtain ⟨source, signal⟩ := entry
+  simp only [Task.forcedHead, Renaming.inertEntry_state, Renaming.entry_signal, Renaming.entry_source, blocked,
+    waits]
+  cases signal
+  case message =>
+    by_cases same : source = clock
+    · subst same; simp [Renaming.signal, Renaming.name_clock]
+    · have differ : ρ.name source ≠ clock := fun renamed =>
+        same ((Renaming.name_inj ρ).mp (renamed.trans (Renaming.name_clock ρ).symm))
+      simp only [Renaming.signal]
+      rw [show (ρ.name source != clock) = true from bne_iff_ne.mpr differ,
+        show (source != clock) = true from bne_iff_ne.mpr same]
+  all_goals simp -failIfUnchanged only [Renaming.signal, Renaming.process_state, Renaming.process_unlinks]
+
+/-- The tagged steps of a renamed configuration are those of the configuration,
+renamed, tag by tag. -/
 theorem taggedSteps_rename (ρ : Renaming) {α : Type} {outcome : α → α → Prop} (state : State) (fits : ρ.Fits state)
     {tasks tasks' : List (PID × Task α)} (alive : ∀ entry ∈ tasks, state.alive entry.1)
     (renamed : TasksRenamed ρ outcome tasks tasks') {finished finished' : Option (Except Exception α)}
     (finishes : Option.Rel (ExceptRenamed ρ outcome) finished finished') :
     ListRel (fun (step : Key × Event × Config α × Bool) (step' : Key × Event × Config α × Bool) =>
         step'.1 = renameKey ρ step.1 ∧ ConfigRenamed ρ outcome step.2.2.1 step'.2.2.1 ∧
-          (step.1.isOwn = true → step.2.2.2 = true → step'.2.2.2 = true))
+          (step.1.takenAlone = true → step.2.2.2 = true → step'.2.2.2 = true))
       (Config.running state tasks finished false).taggedSteps
       (Config.running (ρ.state state) tasks' finished' false).taggedSteps := by
   simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq]
@@ -1577,7 +1711,16 @@ theorem taggedSteps_rename (ρ : Renaming) {α : Type} {outcome : α → α → 
       have := eq_of_mem_splits inside
       exact alive (processId, task) (by rw [this]; simp)
     refine ListRel.append ?_ (ListRel.map (ρ.handle_rename state processId tasked)
-      fun transition transition' rel => ⟨rfl, apply_rename ρ rel befores afters finishes, fun own _ => by simp [Key.isOwn] at own⟩)
+      fun transition transition' rel => ⟨rfl, apply_rename ρ rel befores afters finishes, fun _ forced => by
+        simp only at forced ⊢
+        rw [Renaming.process_state, Renaming.process_queue]
+        revert forced
+        cases (state.process processId).queue with
+        | nil => simp
+        | cons entry rest =>
+          simp only [List.map_cons]
+          rw [forcedHead_rename ρ state fits processId mine tasked]
+          exact id⟩)
     have tasked₀ := tasked
     rcases task with @⟨β, computation, finish, wait, loop⟩
     rcases task' with @⟨β', computation', finish', wait', loop'⟩
@@ -1616,14 +1759,14 @@ theorem taggedSteps_rename (ρ : Renaming) {α : Type} {outcome : α → α → 
       | some next =>
         exact .some ⟨rfl, (⟨(Renaming.state_normalize ρ next).symm, renamed, finishes, rfl⟩ :
           ConfigRenamed ρ outcome (.running next.normalize tasks finished false)
-            (.running (ρ.state next).normalize tasks' finished' false)), fun own _ => by simp [Key.isOwn] at own⟩
+            (.running (ρ.state next).normalize tasks' finished' false)), fun alone _ => by simp [Key.takenAlone] at alone⟩
     · rw [← Renaming.state_phase]
       cases state.phase entry.1 with
       | none => exact .nil
       | some next =>
         exact .cons ⟨rfl, (⟨(Renaming.state_normalize ρ next).symm, renamed, finishes, rfl⟩ :
           ConfigRenamed ρ outcome (.running next.normalize tasks finished false)
-            (.running (ρ.state next).normalize tasks' finished' false)), fun own _ => by simp [Key.isOwn] at own⟩ .nil
+            (.running (ρ.state next).normalize tasks' finished' false)), fun alone _ => by simp [Key.takenAlone] at alone⟩ .nil
   · refine ListRel.filterMap renamed ?_
     rintro ⟨processId, task⟩ ⟨processId', task'⟩ inside ⟨same, tasked⟩
     simp only at same tasked ⊢
@@ -1634,19 +1777,19 @@ theorem taggedSteps_rename (ρ : Renaming) {α : Type} {outcome : α → α → 
     · cases (state.process processId).parked with
       | none => exact .none
       | some _ => exact .some ⟨rfl, ⟨by rw [← Renaming.state_unpark, ← Renaming.state_normalize], renamed,
-          finishes, rfl⟩, fun own _ => by simp [Key.isOwn] at own⟩
+          finishes, rfl⟩, fun alone _ => by simp [Key.takenAlone] at alone⟩
     · exact .none
   · rw [Renaming.firing_state]
     simp only [List.map_map]
     exact ListRel.map_self fun timer _ => ⟨rfl, (⟨by rw [← Renaming.state_fire, ← Renaming.state_normalize],
       renamed, finishes, rfl⟩ : ConfigRenamed ρ outcome (.running (state.fire timer).normalize tasks finished false)
-        (.running ((ρ.state state).fire (ρ.timer timer)).normalize tasks' finished' false)), fun own _ => by simp [Key.isOwn] at own⟩
+        (.running ((ρ.state state).fire (ρ.timer timer)).normalize tasks' finished' false)), fun alone _ => by simp [Key.takenAlone] at alone⟩
   · have staged : (ρ.state state).persistent.staged = state.persistent.staged.map ρ.update := rfl
     rw [staged]
     cases state.persistent.staged with
     | none => exact .nil
     | some update => exact .cons ⟨rfl, ⟨by rw [← Renaming.state_commit, ← Renaming.state_normalize], renamed,
-        finishes, rfl⟩, fun own _ => by simp [Key.isOwn] at own⟩ .nil
+        finishes, rfl⟩, fun alone _ => by simp [Key.takenAlone] at alone⟩ .nil
 
 /-- A process its history leaves waiting forever is rebuilt, from its history
 erased, as asking to choose from no values, or starting a turn: a loop out of
@@ -3585,44 +3728,29 @@ theorem mem_of_kernelLookup {β : Type _} {processId : PID} {value : β} :
         simp only [Kernel.lookup_eq, List.lookup_cons, differ] at found
         exact List.mem_cons_of_mem _ (mem_of_kernelLookup (by simpa [Kernel.lookup_eq] using found))
 
-attribute [local instance high] Kernel.pidBEq in
-/-- A process asking to choose from no values steps only by starting to wait. -/
-theorem startsWaiting_of_choosesNone {state : State} {tasks : List (PID × Task Term)}
-    {finished : Option (Except Exception Term)} {processId : PID} {task : Task Term} {event : Event}
-    {next : Config Term} {forced : Bool} (pairwise : tasks.Pairwise fun entry entry' => entry.1 ≠ entry'.1)
-    (inside : (processId, task) ∈ tasks) (chooses : task.choosesNone = true)
-    (mem : (.own processId, event, next, forced) ∈ (Config.running state tasks finished false).taggedSteps) :
-    startsWaiting event = true := by
-  have step := Config.stepOf_of_tagged pairwise mem
-  obtain ⟨task', transition, lookup, head, -⟩ := Config.stepOf_own step
-  have same := lookup_of_mem pairwise (mem_of_kernelLookup lookup)
-  rw [lookup_of_mem pairwise inside] at same
-  simp only [Option.some.injEq] at same
-  subst same
-  rw [Config.stepOf_own_of (finished := finished) lookup head] at step
-  simp only [Option.some.injEq, Prod.mk.injEq] at step
-  obtain ⟨rfl, -⟩ := step
-  obtain ⟨computation, finish, wait, loop⟩ := task
-  cases computation with
-  | request query next₀ =>
-    rw [choosesNone_request] at chooses
-    cases query <;> simp only [Request.isChooseNone, reduceCtorEq] at chooses
-    rename_i domain
-    cases domain with
-    | cons => simp at chooses
-    | nil =>
-      cases wait with
-      | some => simp [Task.own] at head
-      | none =>
-        simp only [Task.own, State.request, List.head?_cons, Option.some.injEq] at head
-        subst head
-        rfl
-  | _ => simp [Task.choosesNone] at chooses
+/-- A configuration's process asking to choose from no values is seen as such. -/
+theorem choosesNoneAt_of_mem {state : State} {tasks : List (PID × Task Term)}
+    {finished : Option (Except Exception Term)} {exhausted : Bool} {processId : PID} {task : Task Term}
+    (inside : (processId, task) ∈ tasks) (chooses : task.choosesNone = true) :
+    choosesNoneAt (.running state tasks finished exhausted) (some processId) = true := by
+  simp only [choosesNoneAt, List.any_eq_true, Bool.and_eq_true, beq_iff_eq]
+  exact ⟨_, inside, rfl, chooses⟩
+
+theorem renameKey_handle {ρ : Renaming} {key : Key} {processId : PID}
+    (renamed : renameKey ρ key = .handle (ρ.name processId)) : key = .handle processId := by
+  cases key <;> simp only [renameKey, reduceCtorEq, Key.handle.injEq] at renamed
+  rw [(Renaming.name_inj ρ).mp renamed]
+
+theorem Key.kind_of_takenAlone {key : Key} (alone : key.takenAlone = true) :
+    ∃ processId, key = .own processId ∨ key = .handle processId := by
+  cases key <;> simp only [Key.takenAlone, reduceCtorEq] at alone
+  · exact ⟨_, .inl rfl⟩
+  · exact ⟨_, .inr rfl⟩
 
 theorem forcedPick_spec {config : Config Term} {hist : Hist} {step : Key × Event × Config Term × Bool}
     (picked : forcedPick config hist = some step) :
-    step ∈ config.taggedSteps ∧ step.2.2.2 = true ∧ step.1.isOwnStep = true ∧ atTurn hist step.1.owner = false ∧
-      startsWaiting step.2.1 = false := by
+    step ∈ config.taggedSteps ∧ step.2.2.2 = true ∧ step.1.takenAlone = true ∧ atTurn hist step.1.owner = false ∧
+      choosesNoneAt config step.1.owner = false := by
   have found := List.find?_some picked
   simp only [Bool.and_eq_true, Bool.not_eq_true'] at found
   exact ⟨List.mem_of_find?_eq_some picked, found.1.1.1, found.1.1.2, found.1.2, found.2⟩
@@ -3643,11 +3771,12 @@ theorem forced_counterpart {elapsed : PID → Nat → Nat} (ignores : ∀ proces
     (covered : CoveredAt elapsed rootsR fixed keyK ρ (.running state tasks finished false) hist)
     {configD : Config Term} {histD : Hist} (rebuiltD : configOf elapsed roots keyK = some (configD, histD))
     {step : Key × Event × Config Term × Bool} (picked : forcedPick configD histD = some step) :
-    ∃ processId event next, renameKey ρ step.1 = .own processId ∧
-      (.own processId, event, next, true) ∈ (Config.running state tasks finished false).taggedSteps ∧
+    ∃ processId event next, (renameKey ρ step.1 = .own processId ∨ renameKey ρ step.1 = .handle processId) ∧
+      (renameKey ρ step.1, event, next, true) ∈ (Config.running state tasks finished false).taggedSteps ∧
       (∀ task, (processId, task) ∈ tasks → ¬ task.WaitsForever) ∧
       ∀ keyD eventD nextD forcedD, (keyD, eventD, nextD, forcedD) ∈ configD.taggedSteps →
-        renameKey ρ keyD = .own processId → stepped configD histD (keyD, eventD, nextD, forcedD) = stepped configD histD step := by
+        renameKey ρ keyD = renameKey ρ step.1 →
+          stepped configD histD (keyD, eventD, nextD, forcedD) = stepped configD histD step := by
   obtain ⟨reachable, explained, fitsK, state₀, tasks₀, finished₀, same, renamedK⟩ := covered
   simp only [Config.running.injEq, and_true] at same
   obtain ⟨rfl, rfl, rfl⟩ := same
@@ -3694,25 +3823,27 @@ theorem forced_counterpart {elapsed : PID → Nat → Nat} (ignores : ∀ proces
   simp only at renamedTasks
   have relatedD := histRel_of_entries ρ elapsed foundEntries renamedTasks
   rw [← pidsD] at relatedD historiesD
-  -- The forced step the key's configuration takes alone is a process's own.
-  obtain ⟨memD, forcedD, ownD, notTurn, notStart⟩ := forcedPick_spec picked
+  -- The forced step the key's configuration takes alone is a process's own or its handling.
+  obtain ⟨memD, forcedD, aloneD, notTurn, notChoose⟩ := forcedPick_spec picked
   obtain ⟨keyD, eventD, nextD, forcedD'⟩ := step
-  simp only at memD forcedD ownD notTurn notStart ⊢
+  simp only at memD forcedD aloneD notTurn notChoose ⊢
   subst forcedD
-  obtain ⟨processD, rfl⟩ : ∃ processD, keyD = .own processD := by
-    cases keyD <;> simp only [Key.isOwnStep, reduceCtorEq] at ownD
-    exact ⟨_, rfl⟩
+  obtain ⟨processD, kindD⟩ := Key.kind_of_takenAlone aloneD
+  have ownerD : keyD.owner = some processD := by rcases kindD with rfl | rfl <;> rfl
   -- Its renaming is a forced step of the configuration above the covered one.
   have related := taggedSteps_rename ρ stateD fitsD aliveD tasksRenamed finishes
   rw [← stateRenamed] at related
   obtain ⟨⟨keyX, eventX, nextXX, forcedX⟩, memXX, sameKey, -, flagged⟩ := ListRel.mem related _ memD
-  simp only at sameKey flagged
-  have forcedTrue : forcedX = true := by simpa [Key.isOwn] using flagged
+  simp only at sameKey
+  have forcedTrue : forcedX = true := flagged aloneD rfl
   subst sameKey forcedTrue
   -- The process does not wait forever in the covered configuration.
   obtain ⟨taskD, insideD⟩ : ∃ taskD, (processD, taskD) ∈ entries.map (·.1) := by
-    obtain ⟨task, transition, lookup, -, -⟩ := Config.stepOf_own (Config.stepOf_of_tagged distinctD memD)
-    exact ⟨task, mem_of_kernelLookup lookup⟩
+    rcases kindD with rfl | rfl
+    · obtain ⟨task, transition, lookup, -, -⟩ := Config.stepOf_own (Config.stepOf_of_tagged distinctD memD)
+      exact ⟨task, mem_of_kernelLookup lookup⟩
+    · obtain ⟨task, transition, lookup, -, -⟩ := Config.stepOf_handle (Config.stepOf_of_tagged distinctD memD)
+      exact ⟨task, mem_of_kernelLookup lookup⟩
   have pidD : processD ∈ (entries.map (·.1)).map (·.1) := List.mem_map.mpr ⟨_, insideD, rfl⟩
   have notForever : ∀ task, (ρ.name processD, task) ∈ tasks → ¬ task.WaitsForever := by
     intro task inside forever
@@ -3728,7 +3859,7 @@ theorem forced_counterpart {elapsed : PID → Nat → Nat} (ignores : ∀ proces
     have renamedInputs : inputsD.filterMap (renameStep ρ) = eraseInputs inputs := by
       rw [rel.2, eraseInputs_filterMap]
     rcases chooses with choosesX | ⟨argument, rest, headTurn⟩
-    · -- Rebuilt, it asks to choose from no values, so the key's configuration only starts waiting.
+    · -- Rebuilt, it asks to choose from no values, which the key's configuration does too.
       have memberX : (ρ.name processD, some (origin, eraseInputs inputs)) ∈
           tasks.map fun entry => (entry.1, (hist.lookup entry.1).map fun history =>
             (history.1, eraseInputs history.2.1)) :=
@@ -3749,9 +3880,10 @@ theorem forced_counterpart {elapsed : PID → Nat → Nat} (ignores : ∀ proces
       have sameD : processD' = processD := (Renaming.name_inj ρ).mp sameName.symm
       subst sameD
       have choosesD : taskD'.choosesNone = true := by rw [← choosesNone_renamed renamedTask]; exact choosesX
-      have starts := startsWaiting_of_choosesNone distinctD insideD' choosesD memD
-      rw [starts] at notStart
-      cases notStart
+      have chooses := choosesNoneAt_of_mem (state := stateD) (finished := finishedD) (exhausted := false) insideD'
+        choosesD
+      rw [ownerD, chooses] at notChoose
+      cases notChoose
     · -- Its erased history starts with a turn, which the key's history starts with too.
       rw [← renamedInputs] at headTurn
       obtain ⟨originK, inputsK, sameK, inputFits, clean⟩ := fitsK.histories _ memberK
@@ -3763,13 +3895,22 @@ theorem forced_counterpart {elapsed : PID → Nat → Nat} (ignores : ∀ proces
         have notWait := (clean input List.mem_cons_self).2
         simp only [List.filterMap_cons, renameStep, notWait, ↓reduceIte, List.cons.injEq] at headTurn
         rcases turn_of_renameInput headTurn.1 with ⟨remaining', argument', rfl⟩ | ⟨argument', rfl⟩
-        · simp [atTurn, Key.owner, foundD] at notTurn
+        · simp [atTurn, ownerD, foundD] at notTurn
         · have := (clean _ List.mem_cons_self).1
           simp [Input.eraseTurns] at this
-  obtain ⟨nextX, memX, -⟩ := ownTagged_above belowX memXX notForever
-  refine ⟨ρ.name processD, eventX, nextX, rfl, memX, notForever, ?_⟩
+  obtain ⟨nextX, memX⟩ : ∃ nextX, (renameKey ρ keyD, eventX, nextX, true) ∈
+      (Config.running state tasks finished false).taggedSteps := by
+    rcases kindD with rfl | rfl
+    · obtain ⟨nextX, memX, -⟩ := ownTagged_above belowX memXX notForever
+      exact ⟨nextX, memX⟩
+    · obtain ⟨nextX, memX, -⟩ := handleTagged_above belowX memXX notForever
+      exact ⟨nextX, memX⟩
+  refine ⟨ρ.name processD, eventX, nextX, by rcases kindD with rfl | rfl <;> simp [renameKey], memX, notForever, ?_⟩
   intro keyD' eventD' nextD' forcedD'' memD' renamed'
-  have sameKey := renameKey_own renamed'
+  have sameKey : keyD' = keyD := by
+    rcases kindD with rfl | rfl
+    · exact renameKey_own renamed'
+    · exact renameKey_handle renamed'
   subst sameKey
   have one := Config.stepOf_of_tagged distinctD memD'
   rw [Config.stepOf_of_tagged distinctD memD] at one
@@ -3808,18 +3949,27 @@ theorem rewriteTask_spent {processId : PID} {task task' : Task Term}
         · exact found
       exact .cons ⟨rfl, id⟩ (rewriteTask_spent spent found')
 
-/-- A process's own forced step leaves the published states, the root's
-children, and the finished outcome, and keeps every process, with its loop
-spent if it was. -/
-theorem own_forced_keeps {elapsed : PID → Nat → Nat} {state : State} {tasks : List (PID × Task Term)}
-    {finished : Option (Except Exception Term)} {processId : PID} {event : Event} {next : Config Term}
-    (reachable : (Config.running state tasks finished false).Reachable elapsed)
-    (forced : (.own processId, event, next, true) ∈ (Config.running state tasks finished false).taggedSteps) :
+attribute [local instance high] Kernel.pidBEq in
+/-- A process's own forced step or forced handling of a signal leaves the
+published states, the root's children, and the finished outcome, and keeps every
+process, with its loop spent if it was. -/
+theorem forced_keeps {elapsed : PID → Nat → Nat} {state : State} {tasks : List (PID × Task Term)}
+    {finished : Option (Except Exception Term)} {key : Key} {event : Event} {next : Config Term}
+    (reachable : (Config.running state tasks finished false).Reachable elapsed) (alone : key.takenAlone = true)
+    (forced : (key, event, next, true) ∈ (Config.running state tasks finished false).taggedSteps) :
     ∃ state' tasks', next = .running state' tasks' finished false ∧ state'.published = state.published ∧
       (state'.process []).children = (state.process []).children ∧
       ListRel (fun entry entry' => entry.1 = entry'.1 ∧ (entry.2.loop.spent = true → entry'.2.loop.spent = true))
         tasks tasks' := by
-  obtain ⟨process, process', task, task', found, children, lookup, spent, rfl⟩ := Config.own_forced_next reachable forced
+  obtain ⟨processId, kind⟩ := Key.kind_of_takenAlone alone
+  obtain ⟨process, process', task, task', found, children, lookup, spent, rfl⟩ :
+      ∃ process process' task task', state.record processId = some process ∧ process'.children = process.children ∧
+        Kernel.lookup processId tasks = some task ∧ (task.loop.spent = true → task'.loop.spent = true) ∧
+        next = .running (state.set processId process') (rewriteTask processId (fun _ => [(processId, task')]) tasks)
+          finished false := by
+    rcases kind with rfl | rfl
+    · exact Config.own_forced_next reachable forced
+    · exact Config.handle_forced_next reachable forced
   refine ⟨_, _, rfl, rfl, ?_, rewriteTask_spent spent lookup⟩
   simp only [State.process, State.record_set]
   split
@@ -3862,14 +4012,14 @@ theorem laterKeys_lt {keys : Std.HashMap Canonical.Key Nat} {index : Nat} {key :
   exact length_filter_lt_of_imp (fun entry later => by simp only [decide_eq_true_eq] at later ⊢; omega)
     (by simpa using less) (by simp) mem
 
-/-- A configuration a run reaches, from which forced steps lead to a covered
-one. -/
+/-- A configuration a run reaches, from which processes' own forced steps and
+forced handling of signals lead to a covered one. -/
 inductive Pending (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (fixed : List (PID × Nat))
     (keys : Std.HashMap Canonical.Key Nat) : Config Term → Prop
   | covered {config : Config Term} {hist : Hist} : Covered elapsed roots fixed keys config hist →
       Pending elapsed roots fixed keys config
-  | forced {config next : Config Term} {processId : PID} {event : Event} :
-      (.own processId, event, next, true) ∈ config.taggedSteps → Pending elapsed roots fixed keys next →
+  | forced {config next : Config Term} {key : Key} {event : Event} : key.takenAlone = true →
+      (key, event, next, true) ∈ config.taggedSteps → Pending elapsed roots fixed keys next →
       Pending elapsed roots fixed keys config
 
 theorem mem_of_get? {keys : Std.HashMap Canonical.Key Nat} {key : Canonical.Key} {index : Nat}
@@ -3890,7 +4040,7 @@ theorem Pending.running {elapsed : PID → Nat → Nat} {roots : List (PID × Ta
   | covered covered =>
     obtain ⟨-, -, -, -, -, -, state, tasks, finished, same, -⟩ := covered
     exact ⟨state, tasks, finished, same⟩
-  | forced mem _ => exact Config.Reachable.running mem
+  | forced _ mem _ => exact Config.Reachable.running mem
 
 /-- A step of a configuration a key covers leads to one from which forced steps
 lead to a covered one: by induction on the keys found after the key, as the key
@@ -3935,7 +4085,7 @@ theorem CoveredAt.pending {elapsed : PID → Nat → Nat} (ignores : ∀ process
     · exact .covered (Covered.of_at member' covered')
     · exact .covered (Covered.of_at member covered')
   · -- The key explores its forced step alone, toward a key found after it.
-    obtain ⟨processId, eventX, nextX, sameKey, memF, notForever, unique⟩ :=
+    obtain ⟨processId, eventX, nextX, kind, memF, notForever, unique⟩ :=
       forced_counterpart ignores rooted rootsBelow rootsChoose covered rebuiltD picked
     have memberC : childKey ∈ keys := mem_of_get? foundC
     rcases Covered.step_core ignores rootPids rooted rootsBelow covered rebuiltD (· = childKey)
@@ -3951,7 +4101,7 @@ theorem CoveredAt.pending {elapsed : PID → Nat → Nat} (ignores : ∀ process
       ⟨_, rfl, ρ1, covered1⟩ | ⟨other, task, sameOther, inside, forever, -⟩
     · have stepF := Config.step_of_stepOf (ready.1.stepOf memF)
       have ready1 := ready.step stepF
-      by_cases same : key = .own processId
+      by_cases same : key = renameKey ρ step.1
       · subst same
         have one := ready.1.stepOf mem
         rw [ready.1.stepOf memF] at one
@@ -3960,19 +4110,22 @@ theorem CoveredAt.pending {elapsed : PID → Nat → Nat} (ignores : ∀ process
         exact .covered (Covered.of_at memberC covered1)
       · have smaller : laterKeys keys indexC < n := Nat.lt_of_lt_of_le (laterKeys_lt foundC less) bound
         obtain ⟨state1, tasks1, finished1, rfl, -⟩ := covered1.keyed
-        rcases Config.forced_own_square ready.1 memF (ready.1.stepOf mem) same with
+        have alone : (renameKey ρ step.1).takenAlone = true := by rcases kind with same | same <;> rw [same] <;> rfl
+        rcases Config.forced_process_square ready.1 ready.2.1 kind memF (ready.1.stepOf mem) same with
           ⟨absorbed, stepped1⟩ | ⟨event'', last, other, memLast, stepped1⟩
         · obtain ⟨key1, forced1, mem1⟩ := Config.tagged_of_step (Config.step_of_stepOf stepped1)
           exact ih _ smaller foundC (Nat.le_refl _) covered1 ready1 mem1
         · obtain ⟨key1, forced1, mem1⟩ := Config.tagged_of_step (Config.step_of_stepOf stepped1)
-          exact .forced memLast (ih _ smaller foundC (Nat.le_refl _) covered1 ready1 mem1)
-    · simp only [Key.own.injEq] at sameOther
-      subst sameOther
-      exact absurd forever (notForever _ inside)
+          exact .forced alone memLast (ih _ smaller foundC (Nat.le_refl _) covered1 ready1 mem1)
+    · rcases kind with same | same <;> rw [same] at sameOther
+      · simp only [Key.own.injEq] at sameOther
+        subst sameOther
+        exact absurd forever (notForever _ inside)
+      · cases sameOther
 
 /-- A step of a configuration from which forced steps lead to a covered one
 leads to such a configuration: a forced step stays forced, and every other step
-commutes with it or absorbs it (`Config.forced_own_square`). -/
+commutes with it or absorbs it (`Config.forced_process_square`). -/
 theorem Pending.step {elapsed : PID → Nat → Nat} (ignores : ∀ processId processId' count,
       elapsed processId count = elapsed processId' count)
     {roots : List (PID × Task Term)} {fixed : List (PID × Nat)} {accept stuck : Config Term → Bool}
@@ -3994,11 +4147,12 @@ theorem Pending.step {elapsed : PID → Nat → Nat} (ignores : ∀ processId pr
     obtain ⟨index, found⟩ : ∃ index, keys.get? keyK = some index :=
       Option.isSome_iff_exists.mp (Std.HashMap.isSome_getElem?_iff_mem.mpr member)
     exact CoveredAt.pending ignores closes rootPids rooted rootsBelow rootsChoose _ found (Nat.le_refl _) covered ready mem
-  | @forced config next1 processF eventF memF pending1 ih =>
+  | @forced config next1 keyF eventF alone memF pending1 ih =>
     intro ready key event next forced mem
     have stepF := Config.step_of_stepOf (ready.1.stepOf memF)
     have ready1 := ready.step stepF
-    by_cases same : key = .own processF
+    obtain ⟨processF, kind⟩ := Key.kind_of_takenAlone alone
+    by_cases same : key = keyF
     · subst same
       have one := ready.1.stepOf mem
       rw [ready.1.stepOf memF] at one
@@ -4006,12 +4160,12 @@ theorem Pending.step {elapsed : PID → Nat → Nat} (ignores : ∀ processId pr
       obtain ⟨-, rfl⟩ := one
       assumption
     · obtain ⟨state1, tasks1, finished1, rfl⟩ := pending1.running
-      rcases Config.forced_own_square ready.1 memF (ready.1.stepOf mem) same with
+      rcases Config.forced_process_square ready.1 ready.2.1 kind memF (ready.1.stepOf mem) same with
         ⟨absorbed, stepped1⟩ | ⟨event'', last, other, memLast, stepped1⟩
       · obtain ⟨key1, forced1, mem1⟩ := Config.tagged_of_step (Config.step_of_stepOf stepped1)
         exact ih ready1 mem1
       · obtain ⟨key1, forced1, mem1⟩ := Config.tagged_of_step (Config.step_of_stepOf stepped1)
-        exact .forced memLast (ih ready1 mem1)
+        exact .forced alone memLast (ih ready1 mem1)
 
 /-- A covered configuration is accepted, when renaming and taking a loop's
 turns keep accepting. -/
@@ -4167,19 +4321,19 @@ theorem Pending.accepted {elapsed : PID → Nat → Nat} (ignores : ∀ processI
       accept (.running state tasks finished exhausted) = true → accept config' = true)
     (acceptBelow : ∀ config config', ConfigBelow .positive config config' → accept config' = true →
       accept config = true)
-    (acceptForced : ∀ state tasks finished processId event next,
-      (Config.running state tasks finished false).Reachable elapsed →
-      (.own processId, event, next, true) ∈ (Config.running state tasks finished false).taggedSteps →
+    (acceptForced : ∀ state tasks finished key event next,
+      (Config.running state tasks finished false).Reachable elapsed → key.takenAlone = true →
+      (key, event, next, true) ∈ (Config.running state tasks finished false).taggedSteps →
       accept next = true → accept (.running state tasks finished false) = true)
     {rootsR : List (PID × Task Term)} (rootsBelow : RootsBelow rootsR roots)
     {config : Config Term} (pending : Pending elapsed rootsR fixed keys config) :
     config.Ready elapsed → accept config = true := by
   induction pending with
   | covered covered => exact fun _ => Covered.accepted ignores closes rooted acceptRenamed acceptBelow rootsBelow covered
-  | forced mem _ ih =>
+  | forced alone mem _ ih =>
     intro ready
     obtain ⟨state, tasks, finished, rfl⟩ := Config.Reachable.running mem
-    exact acceptForced _ _ _ _ _ _ ready.1 mem (ih (ready.step (Config.step_of_stepOf (ready.1.stepOf mem))))
+    exact acceptForced _ _ _ _ _ _ ready.1 alone mem (ih (ready.step (Config.step_of_stepOf (ready.1.stepOf mem))))
 
 /-- A configuration from which forced steps lead to a covered one, without
 steps, is covered. -/
@@ -4190,7 +4344,7 @@ theorem Pending.covered_of_stuck {elapsed : PID → Nat → Nat} {roots : List (
     ∃ hist, Covered elapsed roots fixed keys config hist := by
   cases pending with
   | covered covered => exact ⟨_, covered⟩
-  | forced mem _ =>
+  | forced _ mem _ =>
     exact absurd (Config.step_of_stepOf (reachable.stepOf mem)) (still _ _)
 
 /-- A step from a configuration starting stays starting, with the same time
@@ -4321,10 +4475,10 @@ def StuckMeets (stuck : Config Term → Bool) (config : Config Term) : Prop :=
 turns its loops take, when its first processes are their own renamings for any
 renaming that fixes what they allocated before starting to run, and accepting
 is kept by renamings that fit the state and keep the root's children, by taking
-turns of loops, and by a process's own forced step, taken backwards
-(`acceptForced`), and holds while the program starts. A configuration without
-steps, none of whose processes waits forever, also meets `stuck`, when
-renaming and taking a loop's turns keep it (`StuckMeets`).
+turns of loops, and by a process's own forced step or forced handling of a
+signal, taken backwards (`acceptForced`), and holds while the program starts.
+A configuration without steps, none of whose processes waits forever, also
+meets `stuck`, when renaming and taking a loop's turns keep it (`StuckMeets`).
 
 Configurations are accepted when one above them is, with more turns left in
 its loops, or with a task in place of one waiting for a choice from no values.
@@ -4344,9 +4498,9 @@ theorem closed_sound {computation : Result Term} {accept stuck : Config Term →
       ConfigRenamed ρ (ResultRenamed.Same ρ) config config' → stuck config = true → stuck config' = true)
     (stuckBelow : ∀ config config', ConfigBelow .positive config config' → stuck config' = true →
       stuck config = true)
-    (acceptForced : ∀ state tasks finished processId event next,
-      (Config.running state tasks finished false).Reachable (fun _ count => time count) →
-      (.own processId, event, next, true) ∈ (Config.running state tasks finished false).taggedSteps →
+    (acceptForced : ∀ state tasks finished key event next,
+      (Config.running state tasks finished false).Reachable (fun _ count => time count) → key.takenAlone = true →
+      (key, event, next, true) ∈ (Config.running state tasks finished false).taggedSteps →
       accept next = true → accept (.running state tasks finished false) = true) :
     ∀ turns events config, Run (.start {} computation (fun _ count => time count) turns) events config →
       accept config = true ∧ StuckMeets stuck config := by
@@ -4444,7 +4598,8 @@ theorem closed_sound {computation : Result Term} {accept stuck : Config Term →
 timer yet to fire, accepts every configuration its runs reach for every time
 elapsed: each step but canceling a timer yet to fire, reading the time it had
 left, is the same step for another time. No step forgets a timer it canceled,
-so a process's own forced step keeps that part of acceptance, taken backwards. -/
+so a process's own forced step or forced handling of a signal keeps that part
+of acceptance, taken backwards. -/
 theorem closed_sound_uncanceled {computation : Result Term} {accept stuck : Config Term → Bool} {budget : Nat}
     {time : Nat → Nat}
     (closes : closed computation (fun config => accept config && config.uncanceled) budget time stuck = true)
@@ -4462,9 +4617,9 @@ theorem closed_sound_uncanceled {computation : Result Term} {accept stuck : Conf
     (stuckBelow : ∀ config config', ConfigBelow .positive config config' → stuck config' = true →
       stuck config = true)
     (stuckRetimed : ∀ config : Config Term, stuck (config.withElapsed fun _ count => time count) = stuck config)
-    (acceptForced : ∀ state tasks finished processId event next,
-      (Config.running state tasks finished false).Reachable (fun _ count => time count) →
-      (.own processId, event, next, true) ∈ (Config.running state tasks finished false).taggedSteps →
+    (acceptForced : ∀ state tasks finished key event next,
+      (Config.running state tasks finished false).Reachable (fun _ count => time count) → key.takenAlone = true →
+      (key, event, next, true) ∈ (Config.running state tasks finished false).taggedSteps →
       accept next = true → accept (.running state tasks finished false) = true) :
     ∀ turns elapsed events config, Run (.start {} computation elapsed turns) events config →
       accept config = true ∧ StuckMeets stuck config := by
@@ -4493,9 +4648,9 @@ theorem closed_sound_uncanceled {computation : Result Term} {accept stuck : Conf
       cases exhausted'
       · simpa [Config.uncanceled] using this
       · simp [Config.uncanceled] at this) stuckRenamed stuckBelow
-    (fun state tasks finished processId event next reachable mem accepted => by
+    (fun state tasks finished key event next reachable alone mem accepted => by
       simp only [Bool.and_eq_true] at accepted ⊢
-      refine ⟨acceptForced state tasks finished processId event next reachable mem accepted.1, ?_⟩
+      refine ⟨acceptForced state tasks finished key event next reachable alone mem accepted.1, ?_⟩
       -- A step never clears a canceled timer, so the configuration before canceled none.
       simp only [Config.uncanceled, Bool.not_eq_true']
       cases canceled : state.timerCanceled

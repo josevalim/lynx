@@ -133,17 +133,17 @@ private theorem safe_below (servers clients : Nat) {config config' : Config Term
   · simp [safe] at safe'
 
 /-- A configuration is safe, and its check holds, when they do after a
-process's own forced step, which keeps the processes, the published states, and
-the root's children. -/
+process's own forced step or forced handling of a signal, which keeps the
+processes, the published states, and the root's children. -/
 private theorem safe_forced (servers clients : Nat) (check : List (PID × Term) → Term) {elapsed : PID → Nat → Nat}
     {state : State} {tasks : List (PID × Concurrent.Task Term)} {finished : Option (Except Exception Term)}
-    {processId : PID} {event : Event} {next : Config Term}
-    (reachable : (Config.running state tasks finished false).Reachable elapsed)
-    (forced : (.own processId, event, next, true) ∈ (Config.running state tasks finished false).taggedSteps)
+    {key : Key} {event : Event} {next : Config Term}
+    (reachable : (Config.running state tasks finished false).Reachable elapsed) (alone : key.takenAlone = true)
+    (forced : (key, event, next, true) ∈ (Config.running state tasks finished false).taggedSteps)
     (accepted : (safe servers clients next && checked check next) = true) :
     (safe servers clients (.running state tasks finished false) &&
       checked check (.running state tasks finished false)) = true := by
-  obtain ⟨state', tasks', rfl, published, children, related⟩ := Closure.own_forced_keeps reachable forced
+  obtain ⟨state', tasks', rfl, published, children, related⟩ := Closure.forced_keeps reachable alone forced
   have pids := Closure.pids_of_rel (first := fun entry : PID × Concurrent.Task Term => entry.1)
     (second := fun entry : PID × Concurrent.Task Term => entry.1) related
   have spent : ∀ {l l' : List (PID × Concurrent.Task Term)},
@@ -465,7 +465,8 @@ theorem safely_of_closed {computation : Result} {servers clients budget : Nat}
     (fun _ _ _ children renamed done' => done_renamed servers clients children renamed done')
     (fun _ _ below done' => done_below servers clients below done')
     (fun config => done_withElapsed servers clients _ config)
-    (fun _ _ _ _ _ _ reachable forced accepted => safe_forced servers clients check reachable forced accepted)
+    (fun _ _ _ _ _ _ reachable alone forced accepted =>
+      safe_forced servers clients check reachable alone forced accepted)
     (some turns) elapsed events last run
   simp only [Bool.and_eq_true] at accepted
   exact ⟨accepted.1, accepted.2, stops⟩
