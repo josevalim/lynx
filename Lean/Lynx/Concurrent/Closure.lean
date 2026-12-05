@@ -1891,4 +1891,225 @@ theorem histRel_of_entries (ρ : Renaming) (elapsed : PID → Nat → Nat) {root
               simp only [List.map_cons, List.lookup_cons, differ]
               exact previous other (inside.resolve_left here)
 
+/-! ### Fitting after a step -/
+
+/-- Renaming a key erased is renaming it, as renaming erases too. -/
+theorem rename_erase (ρ : Renaming) (key : Canonical.Key) :
+    Canonical.rename ρ (Canonical.erase key) = Canonical.rename ρ key := by
+  have : Canonical.Names.unchanged.comp (Canonical.ofRenaming ρ) = Canonical.ofRenaming ρ := rfl
+  show Id.run (Canonical.key (Canonical.ofRenaming ρ) (Id.run (Canonical.key Canonical.Names.unchanged key))) = _
+  rw [Canonical.key_comp, this]
+  rfl
+
+/-- The state of a key renamed, with the time elapsed, when it does not depend
+on the process, is the state of the configuration whose key it is. -/
+theorem state_of_rename {elapsed : PID → Nat → Nat} (ignores : ∀ processId processId' count,
+      elapsed processId count = elapsed processId' count) {τ : Renaming} {key : Canonical.Key}
+    {state : State} {tasks : List (PID × Task Term)} {hist : Hist} {finished : Option (Except Exception Term)}
+    {exhausted : Bool} (renamed : Canonical.rename τ key =
+      Canonical.erase (Canonical.Key.ofMemo (MemoKey.of state tasks hist finished exhausted)))
+    (within : state.elapsed = elapsed) : τ.state (key.state.state elapsed) = state := by
+  have states := congrArg Canonical.Key.state renamed
+  rw [rename_state, erase_ofMemo] at states
+  simp only at states
+  rw [← renameState_key elapsed ignores, states, ← within]
+  rfl
+
+/-- The parent of a renamed process is the renamed parent. -/
+theorem namesFrom_dropLast (ρ : Renaming) : ∀ (parent : PID) (names : List Nat),
+    ρ.namesFrom parent names.dropLast = (ρ.namesFrom parent names).dropLast
+  | _, [] => rfl
+  | _, [_] => rfl
+  | parent, n :: m :: rest => by
+    simp only [List.dropLast_cons₂, Renaming.namesFrom_cons]
+    rw [namesFrom_dropLast ρ (parent ++ [n]) (m :: rest)]
+    simp [Renaming.namesFrom_cons]
+
+theorem name_dropLast (ρ : Renaming) (names : List Nat) : ρ.name names.dropLast = (ρ.name names).dropLast :=
+  namesFrom_dropLast ρ [] names
+
+/-- Renamings that fit a history, and the history renamed, compose. -/
+theorem InputsFit.comp {first second : Renaming} {origin : PID} :
+    ∀ {owner : PID} {inputs : List Input}, InputsFit first origin owner inputs →
+      InputsFit second (first.name origin) (first.name owner) (inputs.map (renameInput first)) →
+      InputsFit (first.comp second) origin owner inputs
+  | owner, [], fits, _ => fits
+  | owner, input :: rest, fits, fits' => by
+    cases input
+    case child =>
+      have renamedChild : renameInput first .child = .child := rfl
+      simp only [List.map_cons, renamedChild, InputsFit] at fits fits' ⊢
+      rw [← name_dropLast] at fits'
+      exact InputsFit.comp fits fits'
+    case env view =>
+      simp only [List.map_cons, renameInput_env, InputsFit, InputFits] at fits fits' ⊢
+      obtain ⟨⟨owned, envFits⟩, restFits⟩ := fits
+      obtain ⟨⟨-, envFits'⟩, restFits'⟩ := fits'
+      subst owned
+      exact ⟨⟨rfl, EnvFits.comp envFits envFits'⟩, InputsFit.comp restFits restFits'⟩
+    case receive view message =>
+      simp only [List.map_cons, renameInput_receive, InputsFit, InputFits] at fits fits' ⊢
+      obtain ⟨⟨owned, envFits⟩, restFits⟩ := fits
+      obtain ⟨⟨-, envFits'⟩, restFits'⟩ := fits'
+      subst owned
+      exact ⟨⟨rfl, EnvFits.comp envFits envFits'⟩, InputsFit.comp restFits restFits'⟩
+    all_goals
+      simp only [List.map_cons, renameInput_reply, renameInput_wait, renameInput_spawn, renameInput_start,
+        renameInput_turn, renameInput_idle, renameInput_canceled, InputsFit, InputFits] at fits fits' ⊢
+      first
+        | exact ⟨trivial, InputsFit.comp fits.2 fits'.2⟩
+        | exact ⟨trivial, InputsFit.comp fits.2 fits'⟩
+        | exact ⟨trivial, InputsFit.comp fits fits'⟩
+
+/-- Erasing a history keeps what it read. -/
+theorem InputsFit.erase {ρ : Renaming} {origin : PID} :
+    ∀ {owner : PID} {inputs : List Input}, InputsFit ρ origin owner inputs →
+      InputsFit ρ origin owner (eraseInputs inputs)
+  | owner, [], fits => fits
+  | owner, input :: rest, fits => by
+    by_cases dropped : input = .wait (.choose [])
+    · subst dropped
+      have : eraseInputs (.wait (.choose []) :: rest) = eraseInputs rest := by simp [eraseInputs]
+      rw [this]
+      exact InputsFit.erase (by simpa [InputsFit] using fits.2)
+    · have kept : eraseInputs (input :: rest) = input.eraseTurns :: eraseInputs rest := by
+        simp [eraseInputs, dropped]
+      rw [kept]
+      cases input
+      case child => exact InputsFit.erase (owner := owner.dropLast) fits
+      case env view => exact ⟨fits.1, InputsFit.erase fits.2⟩
+      case receive view message => exact ⟨fits.1, InputsFit.erase fits.2⟩
+      all_goals exact ⟨trivial, InputsFit.erase fits.2⟩
+
+/-- The inputs a loop's later turns go on from fit as the history does. -/
+theorem InputsFit.anchor {ρ : Renaming} {origin : PID} :
+    ∀ {owner : PID} {inputs anchor : List Input}, InputsFit ρ origin owner inputs → anchorOf inputs = some anchor →
+      InputsFit ρ origin owner anchor
+  | _, [], _, _, found => by simp [anchorOf] at found
+  | owner, input :: rest, anchor, fits, found => by
+    cases input
+    case child => simp [anchorOf] at found
+    case turn =>
+      simp only [anchorOf, Option.some.injEq] at found; subst found; exact fits.2
+    case idle =>
+      simp only [anchorOf, Option.some.injEq] at found; subst found; exact fits.2
+    case start =>
+      simp only [anchorOf, Option.some.injEq] at found; subst found; exact fits
+    all_goals
+      simp only [anchorOf] at found
+      exact InputsFit.anchor fits.2 found
+
+/-- Taking in an input that fits keeps a history fitting. -/
+theorem InputsFit.push {ρ : Renaming} {origin owner : PID} {inputs : List Input} {input : Input}
+    (fits : InputsFit ρ origin owner inputs) (fits' : InputFits ρ owner input) (notChild : input ≠ .child) :
+    InputsFit ρ origin owner (pushInput input inputs) := by
+  cases input
+  case child => exact absurd rfl notChild
+  case turn =>
+    simp only [pushInput]
+    refine ⟨trivial, ?_⟩
+    cases found : anchorOf inputs with
+    | none => exact fits
+    | some anchor => exact fits.anchor found
+  case idle =>
+    simp only [pushInput]
+    refine ⟨trivial, ?_⟩
+    cases found : anchorOf inputs with
+    | none => exact fits
+    | some anchor => exact fits.anchor found
+  all_goals exact ⟨fits', fits⟩
+
+/-- What a live process takes in at its own step fits a renaming that fits the state. -/
+theorem ownInput_fits {ρ : Renaming} {state : State} (fits : ρ.Fits state) {processId : PID}
+    (alive : state.alive processId) {α : Type} (task : Task α) :
+    InputFits ρ processId (task.ownInput state processId) := by
+  rcases task with ⟨computation, finish, wait, loop⟩
+  cases computation <;> simp only [Task.ownInput]
+  case get => exact ⟨rfl, ρ.view_fits fits alive⟩
+  case receive =>
+    split
+    · exact ⟨rfl, ρ.view_fits fits alive⟩
+    · trivial
+  case request =>
+    repeat' split
+    all_goals first | trivial | (unfold Loop.input; split <;> trivial)
+  all_goals trivial
+
+/-- A child a process spawns is its own child. -/
+theorem ownInput_spawn_parent {α : Type} {state : State} {processId child : PID} {task : Task α}
+    (spawned : task.ownInput state processId = .spawn child) : child.dropLast = processId := by
+  rcases task with ⟨computation, finish, wait, loop⟩
+  cases computation <;> simp only [Task.ownInput] at spawned
+  case schedule options body next =>
+    simp only [Input.spawn.injEq] at spawned
+    subst spawned
+    simp [State.spawnWith, Kernel.append_eq]
+  case receive => split at spawned <;> cases spawned
+  case request =>
+    repeat' split at spawned
+    all_goals first | cases spawned | (unfold Loop.input at spawned; split at spawned <;> cases spawned)
+  all_goals cases spawned
+
+/-- Histories of the processes `alive` names, each fitting a renaming. -/
+def HistFits (ρ : Renaming) (alive : PID → Prop) (hist : Hist) : Prop :=
+  ∀ processId, alive processId → ∃ origin inputs digest, hist.lookup processId = some (origin, inputs, digest) ∧
+    InputsFit ρ origin processId inputs
+
+/-- Taking in an input that fits keeps histories fitting. -/
+theorem HistFits.extend {ρ : Renaming} {alive : PID → Prop} {hist : Hist} (fits : HistFits ρ alive hist)
+    {processId : PID} {input : Input} (fits' : InputFits ρ processId input) (notChild : input ≠ .child) :
+    HistFits ρ alive (hist.extend processId input) := by
+  intro other inside
+  obtain ⟨origin, inputs, digest, found, fitting⟩ := fits other inside
+  rw [lookup_extend]
+  split
+  · rename_i same; subst same
+    rw [found]
+    exact ⟨origin, _, _, rfl, fitting.push fits' notChild⟩
+  · exact ⟨origin, inputs, digest, found, fitting⟩
+
+/-- A process's own step keeps histories fitting, the child's included. -/
+theorem HistFits.stepOwn {ρ : Renaming} {alive : PID → Prop} {hist : Hist} (fits : HistFits ρ alive hist)
+    {state : State} {tasks : List (PID × Task Term)} {processId : PID} {task : Task Term}
+    (found : tasks.lookup processId = some task) (inside : alive processId)
+    (fits' : InputFits ρ processId (task.ownInput state processId)) (notChild : task.ownInput state processId ≠ .child)
+    (event : Event) :
+    HistFits ρ (fun other => alive other ∨ task.ownInput state processId = .spawn other)
+      (hist.step state tasks (.own processId) event) := by
+  have extended := fits.extend fits' notChild
+  obtain ⟨origin, inputs, digest, history, fitting⟩ := fits processId inside
+  have parent : ∀ child, task.ownInput state processId = .spawn child → child.dropLast = processId :=
+    fun _ spawned => ownInput_spawn_parent spawned
+  simp only [Hist.step, found]
+  generalize task.ownInput state processId = input at fits' notChild extended parent ⊢
+  intro other alive'
+  by_cases spawning : ∃ child, input = .spawn child
+  · obtain ⟨child, rfl⟩ := spawning
+    simp only [history]
+    by_cases same : other = child
+    · subst same
+      simp only [List.lookup_cons, beq_self_eq_true]
+      refine ⟨origin, _, _, rfl, ?_⟩
+      show InputsFit ρ origin other.dropLast inputs
+      rw [parent other rfl]
+      exact fitting
+    · have differ : (other == child) = false := by simp [same]
+      simp only [List.lookup_cons, differ]
+      rcases alive' with alive' | spawned'
+      · exact extended other alive'
+      · cases spawned'; exact absurd rfl same
+  · split
+    · exact absurd ⟨_, rfl⟩ spawning
+    · rcases alive' with alive' | spawned'
+      · exact extended other alive'
+      · exact absurd ⟨other, spawned'⟩ spawning
+
+/-- A renaming that fits a state fits it after any step its live processes take. -/
+theorem fits_step {ρ : Renaming} {state : State} {tasks : List (PID × Task Term)}
+    {finished : Option (Except Exception Term)} (fits : ρ.Fits state) (alive : ∀ entry ∈ tasks, state.alive entry.1)
+    {event : Event} {next : State} {tasks' : List (PID × Task Term)} {finished' : Option (Except Exception Term)}
+    {exhausted' : Bool} (step : Step (.running state tasks finished false) event (.running next tasks' finished' exhausted')) :
+    ρ.Fits next :=
+  ρ.fits_grows fits (Grows.successors state alive (event, _) step next tasks' finished' exhausted' rfl)
+
 end Lynx.Concurrent.Closure
