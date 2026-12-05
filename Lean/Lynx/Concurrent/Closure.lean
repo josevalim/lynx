@@ -100,9 +100,30 @@ def stateFits (counts numbers : Canonical.Points) (state : StateKey) : Bool :=
       shiftsFrom (numbers.getD processId #[]) process.children &&
       (counts.keys ++ numbers.keys).all fun owner => !unborn processId process.children owner)
 
+/-- Whether the root's points are consecutive from zero, so that the expansion
+leaves the root's children as they are (`expandAt_rootFixed`). -/
+def rootFixed (points : Array Nat) : Bool :=
+  (List.range points.size).all fun index => points.getD index 0 == index
+
+theorem expandAt_rootFixed {points : Array Nat} (fixed : rootFixed points = true) :
+    ∀ index, Canonical.expandAt points index = index := by
+  simp only [rootFixed, List.all_eq_true, List.mem_range, beq_iff_eq] at fixed
+  have at_ : ∀ index, points.getD index 0 = if index < points.size then index else 0 := by
+    intro index
+    by_cases inside : index < points.size
+    · rw [if_pos inside]; exact fixed index inside
+    · rw [if_neg inside]; simp [Array.getD, inside]
+  intro index
+  induction index with
+  | zero => rfl
+  | succ index ih =>
+    simp only [Canonical.expandAt, ih, at_]
+    split <;> split <;> omega
+
 /-- A key fits the renaming of its expansion: every environment its histories
 read (`inputsFit`), its live state (`stateFits`), and the counts of `fixed`,
-which it leaves as they are. Its histories are as keys hold them. -/
+which it leaves as they are, as it does the root's children. Its histories are
+as keys hold them. -/
 def keyGuards (counts numbers : Canonical.Points) (fixed : List (PID × Nat)) (key : Canonical.Key) : Bool :=
   let expansion := Canonical.expansion counts numbers
   stateFits counts numbers key.state &&
@@ -110,7 +131,8 @@ def keyGuards (counts numbers : Canonical.Points) (fixed : List (PID × Nat)) (k
       | some (origin, inputs) => inputsFit expansion origin processId inputs &&
           inputs.all fun input => input.eraseTurns == input && input != .wait (.choose [])
       | none => false) &&
-    fixed.all fun (owner, upTo) => (List.range (upTo + 1)).all fun n => expansion.count owner n == n
+    (fixed.all fun (owner, upTo) => (List.range (upTo + 1)).all fun n => expansion.count owner n == n) &&
+    rootFixed (numbers.getD [] #[])
 
 /-- The canonical key of a configuration reached with histories `hist`, if the
 expansion renames it back and fits it (`keyGuards`): the keys the search trusts
@@ -1824,10 +1846,13 @@ theorem keyGuards_spec {counts numbers : Canonical.Points} {fixed : List (PID ×
     (∀ entry ∈ key.tasks, ∃ origin inputs, entry.2 = some (origin, inputs) ∧
       InputsFit (Canonical.expansion counts numbers) origin entry.1 inputs ∧
       ∀ input ∈ inputs, input.eraseTurns = input ∧ input ≠ .wait (.choose [])) ∧
-    (∀ entry ∈ fixed, ∀ n ≤ entry.2, (Canonical.expansion counts numbers).count entry.1 n = n) := by
-  simp only [keyGuards, Bool.and_eq_true, List.all_eq_true] at guarded
-  obtain ⟨⟨stated, histories⟩, fixes⟩ := guarded
-  refine ⟨stateFits_spec stated elapsed, fun entry mem => ?_, fun entry mem n le => ?_⟩
+    (∀ entry ∈ fixed, ∀ n ≤ entry.2, (Canonical.expansion counts numbers).count entry.1 n = n) ∧
+    (∀ n, (Canonical.expansion counts numbers).number [] n = n) := by
+  simp only [keyGuards, Bool.and_eq_true] at guarded
+  obtain ⟨⟨⟨stated, histories⟩, fixes⟩, rooted⟩ := guarded
+  simp only [List.all_eq_true] at histories fixes
+  refine ⟨stateFits_spec stated elapsed, fun entry mem => ?_, fun entry mem n le => ?_,
+    expandAt_rootFixed rooted⟩
   · have := histories entry mem
     obtain ⟨processId, history⟩ := entry
     cases history with
@@ -2625,6 +2650,7 @@ structure KeyFits (elapsed : PID → Nat → Nat) (fixed : List (PID × Nat)) (�
   histories : ∀ entry ∈ key.tasks, ∃ origin inputs, entry.2 = some (origin, inputs) ∧
     InputsFit ρ origin entry.1 inputs ∧ ∀ input ∈ inputs, input.eraseTurns = input ∧ input ≠ .wait (.choose [])
   fixes : ∀ entry ∈ fixed, ∀ n ≤ entry.2, ρ.count entry.1 n = n
+  rootChildren : ∀ n, ρ.number [] n = n
 
 /-- What every configuration a run of the program reaches satisfies, for a
 closed set of keys: a key in it, renamed, is its key erased. -/
@@ -2872,8 +2898,8 @@ theorem Covered.step {elapsed : PID → Nat → Nat} (ignores : ∀ processId pr
       subst keyed'
       simp only [Bool.and_eq_true, beq_iff_eq] at guards
       obtain ⟨renamedK', guarded⟩ := guards
-      obtain ⟨fitsτ, historiesτ, fixesτ⟩ := keyGuards_spec guarded elapsed
-      refine ⟨keyC, memberK', (Canonical.expansion counts numbers).comp ρ, ⟨?_, ?_, ?_⟩, ?_⟩
+      obtain ⟨fitsτ, historiesτ, fixesτ, rootτ⟩ := keyGuards_spec guarded elapsed
+      refine ⟨keyC, memberK', (Canonical.expansion counts numbers).comp ρ, ⟨?_, ?_, ?_, ?_⟩, ?_⟩
       · refine Fits.comp fitsτ ?_
         rw [state_of_rename ignores renamedK' withinD']
         exact fitsD'
@@ -2915,6 +2941,9 @@ theorem Covered.step {elapsed : PID → Nat → Nat} (ignores : ∀ processId pr
         rw [fixesτ', root]
         rw [root] at fixesρ
         exact fixesρ
+      · intro n
+        show ρ.number ((Canonical.expansion counts numbers).name []) ((Canonical.expansion counts numbers).number [] n) = n
+        rw [rootτ n, Renaming.name_nil, fitsK.rootChildren n]
       · refine ⟨ρ.state stateD', tasksN, finishedX', by rw [stateX'_eq], ?_⟩
         rw [← Canonical.rename_comp, renamedK', rename_erase]
         have hists := histRel_step fitsD aliveD tasksRenamed rebuiltTasks distinctX distinct relatedD tracked
@@ -2954,7 +2983,7 @@ theorem Covered.accepted {elapsed : PID → Nat → Nat} (ignores : ∀ processI
     (rooted : ∀ ρ : Renaming, (∀ entry ∈ fixed, ∀ n ≤ entry.2, ρ.count entry.1 n = n) →
       ∀ origin root, roots.lookup origin = some root → ρ.name origin = origin ∧
         TaskRenamed ρ origin (ResultRenamed.Same ρ) root root)
-    (acceptRenamed : ∀ ρ state tasks finished exhausted config', ρ.Fits state →
+    (acceptRenamed : ∀ ρ state tasks finished exhausted config', ρ.Fits state → (∀ n, ρ.number [] n = n) →
       ConfigRenamed ρ (ResultRenamed.Same ρ) (.running state tasks finished exhausted) config' →
       accept (.running state tasks finished exhausted) = true → accept config' = true)
     (acceptBelow : ∀ config config', ConfigBelow .positive config config' → accept config' = true →
@@ -2978,7 +3007,7 @@ theorem Covered.accepted {elapsed : PID → Nat → Nat} (ignores : ∀ processI
   obtain ⟨entries, -, rfl, -⟩ := rebuiltD
   exact acceptBelow _ (.running state tasksX finished false)
     ⟨rfl, tasksBelow_of_rebuilt rebuiltTasks, rfl, rfl⟩
-    (acceptRenamed ρ _ _ _ _ _ fitsD renamedD acceptedD)
+    (acceptRenamed ρ _ _ _ _ _ fitsD fitsK.rootChildren renamedD acceptedD)
 
 /-- Every configuration a run reaches from a covered one is covered. -/
 theorem Covered.run {elapsed : PID → Nat → Nat} (ignores : ∀ processId processId' count,
@@ -3092,7 +3121,7 @@ theorem keyOf_spec {fixed : List (PID × Nat)} {state : State} {tasks : List (PI
 /-- A closed program accepts every configuration its runs reach, when its
 first processes are their own renamings for any renaming that fixes what they
 allocated before starting to run, and accepting is kept by renamings that fit
-the state, by taking turns of loops, and holds while the program starts.
+the state and keep the root's children, by taking turns of loops, and holds while the program starts.
 
 Configurations are accepted when one above them is, with more turns left in
 its loops, or with a task in place of one waiting for a choice from no values.
@@ -3106,7 +3135,7 @@ theorem closed_sound {computation : Result Term} {accept : Config Term → Bool}
       ∀ ρ : Renaming, (∀ entry ∈ fixedOf state, ∀ n ≤ entry.2, ρ.count entry.1 n = n) →
       ∀ origin root, tasks.lookup origin = some root → TaskRenamed ρ origin (ResultRenamed.Same ρ) root root)
     (startAccepted : ∀ env computation', accept (.start env computation' fun _ count => time count) = true)
-    (acceptRenamed : ∀ ρ state tasks finished exhausted config', ρ.Fits state →
+    (acceptRenamed : ∀ ρ state tasks finished exhausted config', ρ.Fits state → (∀ n, ρ.number [] n = n) →
       ConfigRenamed ρ (ResultRenamed.Same ρ) (.running state tasks finished exhausted) config' →
       accept (.running state tasks finished exhausted) = true → accept config' = true)
     (acceptBelow : ∀ config config', ConfigBelow .positive config config' → accept config' = true →
@@ -3148,7 +3177,7 @@ theorem closed_sound {computation : Result Term} {accept : Config Term → Bool}
   have reachableS := Config.Reachable.run' (⟨⟨rfl, trivial, trivial⟩, trivial⟩ :
     (Config.start {} computation elapsed : Config Term).Reachable elapsed) runS
   obtain ⟨counts, numbers, renamedStart, guarded⟩ := keyOf_spec keyed
-  obtain ⟨fitsτ, historiesτ, fixesτ⟩ := keyGuards_spec guarded elapsed
+  obtain ⟨fitsτ, historiesτ, fixesτ, rootτ⟩ := keyGuards_spec guarded elapsed
   obtain ⟨⟨-, -, -, notExhausted, -, -⟩⟩ := checked start startMember
   have exhaustedFalse : exhausted = false := by
     have := congrArg Canonical.Key.exhausted renamedStart
@@ -3174,7 +3203,7 @@ theorem closed_sound {computation : Result Term} {accept : Config Term → Bool}
   have covered : Covered elapsed tasks (fixedOf state) keys (.running state tasks finished false)
       (Hist.initial tasks) :=
     ⟨reachableS, Explained.initial reachableS.2.1, start, startMember, _,
-      ⟨fitsτ, historiesτ, fixesτ⟩, state, tasks, finished, rfl, renamedStart⟩
+      ⟨fitsτ, historiesτ, fixesτ, rootτ⟩, state, tasks, finished, rfl, renamedStart⟩
   obtain ⟨hist', covered'⟩ := Covered.run ignores checked (fun entry inside => rootPids entry inside)
     rootedAll run' covered
   exact Covered.accepted ignores checked rootedAll acceptRenamed acceptBelow covered'
@@ -3192,7 +3221,7 @@ theorem closed_sound_uncanceled {computation : Result Term} {accept : Config Ter
       ∀ ρ : Renaming, (∀ entry ∈ fixedOf state, ∀ n ≤ entry.2, ρ.count entry.1 n = n) →
       ∀ origin root, tasks.lookup origin = some root → TaskRenamed ρ origin (ResultRenamed.Same ρ) root root)
     (startAccepted : ∀ env computation', accept (.start env computation' fun _ count => time count) = true)
-    (acceptRenamed : ∀ ρ state tasks finished exhausted config', ρ.Fits state →
+    (acceptRenamed : ∀ ρ state tasks finished exhausted config', ρ.Fits state → (∀ n, ρ.number [] n = n) →
       ConfigRenamed ρ (ResultRenamed.Same ρ) (.running state tasks finished exhausted) config' →
       accept (.running state tasks finished exhausted) = true → accept config' = true)
     (acceptBelow : ∀ config config', ConfigBelow .positive config config' → accept config' = true →
@@ -3201,9 +3230,9 @@ theorem closed_sound_uncanceled {computation : Result Term} {accept : Config Ter
     ∀ elapsed events config, Run (.start {} computation elapsed) events config → accept config = true := by
   have sound := closed_sound closes rooted
     (fun env computation' => by simp [startAccepted, Config.uncanceled])
-    (fun ρ state tasks finished exhausted config' fits renamed accepted => by
+    (fun ρ state tasks finished exhausted config' fits children renamed accepted => by
       simp only [Bool.and_eq_true] at accepted ⊢
-      refine ⟨acceptRenamed ρ state tasks finished exhausted _ fits renamed accepted.1, ?_⟩
+      refine ⟨acceptRenamed ρ state tasks finished exhausted _ fits children renamed accepted.1, ?_⟩
       rcases config' with _ | ⟨state', tasks', finished', exhausted'⟩
       · exact absurd renamed id
       obtain ⟨sameState, -, -, sameExhausted⟩ := renamed

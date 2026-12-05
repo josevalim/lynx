@@ -42,9 +42,9 @@ private def dispatcher : Dispatcher := Dispatcher.ofTable [
 
 private def workerFun : Term := .function false "test" "worker" 0 #[]
 
-/-- The root spawns two workers, allocating references around them, and
-receives their replies in either order. -/
-private def root : Result := do
+/-- A process that spawns two workers, allocating references around them,
+and receives their replies in either order. -/
+private def main (dispatcher : Dispatcher) : Result := do
   let first ← «make_ref/0» dispatcher
   let one ← «spawn/1» dispatcher workerFun
   let two ← «spawn/1» dispatcher workerFun
@@ -56,6 +56,18 @@ private def root : Result := do
   let b ← receiveAny
   let last ← «make_ref/0» dispatcher
   .ok (.tuple #[a, b, last])
+
+private def mainDispatcher : Dispatcher := Dispatcher.ofTable [
+  { module := "test", name := "worker", arity := 0, entry := .effectful fun dispatcher _ _ =>
+      worker dispatcher },
+  { module := "test", name := "main", arity := 0, entry := .effectful fun dispatcher _ _ =>
+      main dispatcher }] 1
+
+/-- The root runs `main` in a process of its own, as keys keep the numbers of
+the root's children, which laws name. -/
+private def root : Result := do
+  let _ ← «spawn/1» mainDispatcher (.function false "test" "main" 0 #[])
+  .ok .nil
 
 private abbrev Frontier := List (Config Term × Hist)
 
@@ -98,14 +110,15 @@ private def looping : Result := do
     .request (.iterate 0 state) fun _ => .ok .nil
   .request (.iterate 4 (.tuple #[held, child])) turn
 
-/-- An increasing renaming that moves every child number but zero. It keeps
-reference counts, as keys are stable only under renamings that fit every
-environment they hold (`Lynx.Concurrent.Renaming.EnvFits`), and these programs
-hold environments at every count from zero. -/
+/-- An increasing renaming that moves every child number but zero, except
+the root's children, which keys keep as laws name them. It keeps reference
+counts, as keys are stable only under renamings that fit every environment they
+hold (`Lynx.Concurrent.Renaming.EnvFits`), and these programs hold
+environments at every count from zero. -/
 private def spread : Renaming where
-  number _ n := if n = 0 then 0 else 2 * n + 1
-  increasing _ a b lt := by split <;> split <;> omega
-  zero _ := rfl
+  number parent n := if parent = [] then n else if n = 0 then 0 else 2 * n + 1
+  increasing _ a b lt := by split <;> (try split) <;> (try split) <;> omega
+  zero _ := by split <;> rfl
   count _ n := n
   countIncreasing _ _ _ lt := lt
   countZero _ := rfl
@@ -137,7 +150,7 @@ private def loops := report looping
 
 -- Renamed copies are told apart by their names, but not by their keys.
 #guard let (reached, _, _, renamed, canonicalKeys) := races
-  reached > 50 && renamed > reached && canonicalKeys == reached
+  reached > 30 && renamed > reached && canonicalKeys == reached
 
 -- Turns of a loop that differ only by the references they allocated share keys.
 #guard let (reached, _, _, _, canonicalKeys) := loops
