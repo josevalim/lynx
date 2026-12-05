@@ -9,8 +9,8 @@ public import Lynx.Concurrent.Frames
 /-! Checking every run of a closed program. `checkFrom` follows every step of
 every configuration, up to a depth. `check` follows one run of those that
 differ only in the order of steps that commute (`checkSleep`), and
-`check_sound` shows that every run of a program it accepts ends in an accepted
-configuration, one without steps. Accepting a configuration by its outcome,
+`check_sound` (in `Lynx.Concurrent.Elapsed`) shows that every run of a program
+it accepts ends in an accepted configuration, one without steps. Accepting a configuration by its outcome,
 as `accept ·.outcome`, checks the outcome of every run. -/
 
 public section
@@ -30,7 +30,8 @@ steps along each run. -/
 
 /-- Whether every run of a program ends in an accepted configuration, one
 without steps. Of the runs that differ only in the order of steps that commute
-it follows one, taking at most `depth` steps along it (`check_sound`). -/
+it follows one, taking at most `depth` steps along it (`check_sound`, in
+`Lynx.Concurrent.Elapsed`). -/
 @[expose] def check (accept : Config α → Bool) (depth : Nat) (config : Config α) : Bool :=
   checkSleep accept depth [] config
 
