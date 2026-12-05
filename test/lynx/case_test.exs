@@ -19,7 +19,7 @@ defmodule Lynx.CaseTest do
     on_exit(fn -> ExUnit.configure(old_opts) end)
   end
 
-  test "cutoffs allow unreachable dependencies but cannot prove a reached call returns" do
+  test "cutoffs cut off what laws do not reach, but cannot prove a reached call returns" do
     defmodule Cutoffs do
       use ExUnit.Case, register: false
       use Lynx.Case
@@ -28,8 +28,12 @@ defmodule Lynx.CaseTest do
       def choose(value), do: unavailable(value)
       def unavailable(value), do: :erlang.nif_error(value)
 
-      laws "unreached" do
+      def unique(list) when is_list(list), do: Enum.uniq(list)
+
+      laws "cut" do
         cutoff &__MODULE__.unavailable/1
+        cutoff_impls Enumerable, except: [List]
+        cutoff &Enum.reduce_range/5
 
         law returns(value),
           requires: value,
@@ -39,45 +43,6 @@ defmodule Lynx.CaseTest do
           subst value
           simp [«returns:ensures/1», «choose/1»]
           """
-      end
-
-      laws "reached" do
-        cutoff &__MODULE__.unavailable/1
-
-        law cannot_claim_return,
-          ensures: choose(false),
-          proof: ~LEAN"""
-          simp [«cannot_claim_return:ensures/0», «choose/1», «unavailable/1»]
-          """
-      end
-    end
-
-    output =
-      capture_io(fn ->
-        send(self(), {:cutoff_results, ExUnit.run([Cutoffs])})
-      end)
-
-    assert_receive {:cutoff_results, results}
-    assert results == %{failures: 1, skipped: 0, total: 2, excluded: 0}, output
-    assert output =~ "laws reached"
-    assert output =~ "proof for law cannot_claim_return() failed"
-    refute output =~ "CompileError"
-  end
-
-  test "cutoff_impls cuts off the implementations a protocol call does not reach" do
-    defmodule CutoffImpls do
-      use ExUnit.Case, register: false
-      use Lynx.Case
-
-      def unique(list) when is_list(list), do: Enum.uniq(list)
-
-      laws "uncut" do
-        law uncut, ensures: unique([]) == []
-      end
-
-      laws "cut" do
-        cutoff_impls Enumerable, except: [List]
-        cutoff &Enum.reduce_range/5
 
         law unique_lists(value),
           requires: value == [],
@@ -93,107 +58,61 @@ defmodule Lynx.CaseTest do
               Erlang.erlang.«==/2»]⟩
           """
       end
-    end
 
-    output =
-      capture_io(fn ->
-        send(self(), {:cutoff_impls_results, ExUnit.run([CutoffImpls])})
-      end)
+      laws "reached" do
+        cutoff &__MODULE__.unavailable/1
 
-    assert_receive {:cutoff_impls_results, results}
-    assert results == %{failures: 1, skipped: 0, total: 2, excluded: 0}, output
-    assert output =~ "laws uncut"
-    assert output =~ "Enumerable.File.Stream.reduce/3"
-    refute output =~ "laws cut"
-  end
-
-  test "reports translation failures" do
-    defmodule TranslationFailure do
-      use ExUnit.Case, register: false
-      use Lynx.Case
-
-      laws "valid" do
-        law valid, ensures: true
-      end
-
-      laws "unsupported" do
-        law unsupported, ensures: :erlang.nif_error(:unsupported)
-      end
-    end
-
-    output =
-      capture_io(fn ->
-        assert ExUnit.run([TranslationFailure]) ==
-                 %{failures: 1, skipped: 0, total: 2, excluded: 0}
-      end)
-
-    assert output =~ "laws unsupported"
-    assert output =~ "CompileError"
-    assert output =~ "unsupported built-in function :erlang.nif_error/1"
-  end
-
-  test "prints Lean warnings of verified laws" do
-    defmodule Warnings do
-      use ExUnit.Case, register: false
-      use Lynx.Case
-
-      laws "unused simp argument" do
-        law valid,
-          ensures: true,
+        law cannot_claim_return,
+          ensures: choose(false),
           proof: ~LEAN"""
-          simp [«valid:ensures/0», Nat.add_zero]
+          simp [«cannot_claim_return:ensures/0», «choose/1», «unavailable/1»]
           """
       end
+
+      # Without cutting off its implementations, a protocol call reaches
+      # functions that cannot be translated.
+      laws "uncut" do
+        law uncut, ensures: unique([]) == []
+      end
     end
 
     output =
-      capture_io(:stderr, fn ->
-        capture_io(fn ->
-          assert ExUnit.run([Warnings]) ==
-                   %{failures: 0, skipped: 0, total: 1, excluded: 0}
-        end)
+      capture_io(fn ->
+        send(self(), {:cutoff_results, ExUnit.run([Cutoffs])})
       end)
 
-    assert output =~ "warning: This simp argument is unused"
-    assert output =~ "Nat.add_zero"
-    assert output =~ "└─ test/lynx/case_test.exs:"
+    assert_receive {:cutoff_results, results}
+    assert results == %{failures: 2, skipped: 0, total: 3, excluded: 0}, output
+    refute output =~ "laws cut"
+    assert output =~ "laws reached"
+    assert output =~ "proof for law cannot_claim_return() failed"
+    assert output =~ "laws uncut"
+    assert output =~ "CompileError"
+    assert output =~ "Enumerable.File.Stream.reduce/3"
   end
 
-  test "verifies termination suffixes within their laws group" do
-    defmodule TerminationSuffix do
+  test "termination suffixes, depth bounds and Lean warnings of verified laws" do
+    defmodule Suffixes do
       use ExUnit.Case, register: false
       use Lynx.Case
 
       def increment(value) when is_integer(value), do: increment(value + 1)
       def increment(_value), do: true
 
-      laws "partial recursion" do
-        termination_suffix &__MODULE__.increment/1, ~LEAN"partial_fixpoint"
+      # A recursive suffix extends to its mutually recursive group.
+      def ping(value) when is_integer(value), do: pong(value + 1)
+      def ping(_value), do: true
 
-        law stops(value),
-          requires: is_atom(value),
-          ensures: increment(value),
-          proof: ~LEAN"""
-          cases value <;> simp [«stops:requires/1», Erlang.erlang.«is_atom/1»] at requires
-          simp [«stops:ensures/1», «increment/1».eq_def]
-          """
+      def pong(value), do: ping(value)
+
+      # Partial fixpoints recurse from exception handlers.
+      def skip([head | tail]) do
+        if head == :skip, do: throw(:skip), else: head
+      catch
+        :skip -> skip(tail)
       end
 
-      laws "without annotation" do
-        law valid, ensures: true
-      end
-    end
-
-    capture_io(fn ->
-      assert ExUnit.run([TerminationSuffix]) ==
-               %{failures: 0, skipped: 0, total: 2, excluded: 0}
-    end)
-  end
-
-  test "bounds by the depth the recursion Lean cannot show terminates" do
-    defmodule DepthSuffix do
-      use ExUnit.Case, register: false
-      use Lynx.Case
+      def skip([]), do: nil
 
       # Recursion on an integer is not structural, and sending rules out
       # partial fixpoints, so each call takes one level of the depth.
@@ -205,14 +124,14 @@ defmodule Lynx.CaseTest do
       def countdown(_count), do: :ok
 
       # Mutually recursive functions are bounded together.
-      def ping(count) when count > 0 do
+      def tick(count) when count > 0 do
         send(self(), count)
-        pong(count - 1)
+        tock(count - 1)
       end
 
-      def ping(_count), do: :ok
+      def tick(_count), do: :ok
 
-      def pong(count), do: ping(count)
+      def tock(count), do: tick(count)
 
       def received do
         receive do
@@ -228,7 +147,31 @@ defmodule Lynx.CaseTest do
         received()
       end
 
-      laws "depth" do
+      laws "suffixes" do
+        termination_suffix &__MODULE__.increment/1, ~LEAN"partial_fixpoint"
+        termination_suffix(&__MODULE__.ping/1, ~LEAN"partial_fixpoint", recur: true)
+        termination_suffix &__MODULE__.skip/1, ~LEAN"partial_fixpoint"
+
+        law stops(value),
+          requires: is_atom(value),
+          ensures: increment(value),
+          proof: ~LEAN"""
+          cases value <;> simp [«stops:requires/1», Erlang.erlang.«is_atom/1»] at requires
+          simp [«stops:ensures/1», «increment/1».eq_def]
+          """
+
+        law pongs(value),
+          requires: is_atom(value),
+          ensures: pong(value),
+          proof: ~LEAN"""
+          cases value <;> simp [«pongs:requires/1», Erlang.erlang.«is_atom/1»] at requires
+          simp [«pongs:ensures/1», «pong/1».eq_def, «ping/1».eq_def]
+          """
+
+        law empty,
+          ensures: skip([]) == nil,
+          proof: ~LEAN"simp [«empty:ensures/0», «skip/1».eq_def, Erlang.erlang.«==/2»]"
+
         law sends_in_order,
           ensures: sent(2) == [2, 1],
           proof: ~LEAN"""
@@ -242,86 +185,40 @@ defmodule Lynx.CaseTest do
             fun _ => Lynx.Outcome.eq_of_isTrue
           """
 
-        law pings,
-          ensures: ping(1) == :ok,
+        law ticks,
+          ensures: tick(1) == :ok,
           proof: ~LEAN"""
-          -- ping/1, pong/1, and ping/1 again, one level each.
+          -- tick/1, tock/1, and tick/1 again, one level each.
           refine ⟨3, ?_⟩
           exact Lynx.concurrent_of_check
-            (Lynx.apply «pings:ensures/0» [] 3)
+            (Lynx.apply «ticks:ensures/0» [] 3)
             Lynx.Outcome.isTrue 16
             (by lynx_check_kernel)
             fun _ => Lynx.Outcome.eq_of_isTrue
           """
-      end
-    end
 
-    output =
-      capture_io(fn ->
-        send(self(), {:depth_results, ExUnit.run([DepthSuffix])})
-      end)
-
-    assert_receive {:depth_results, results}
-    assert results == %{failures: 0, skipped: 0, total: 1, excluded: 0}, output
-    assert output =~ "Lean cannot show that «countdown/1» terminates"
-    assert output =~ ~r/Lean cannot show that «p[io]ng\/1» and «p[io]ng\/1» terminate/
-  end
-
-  test "recursive suffixes extend to their mutually recursive group" do
-    defmodule RecursiveSuffix do
-      use ExUnit.Case, register: false
-      use Lynx.Case
-
-      def ping(value) when is_integer(value), do: pong(value + 1)
-      def ping(_value), do: true
-
-      def pong(value), do: ping(value)
-
-      laws "shared partial fixpoint" do
-        termination_suffix(&__MODULE__.ping/1, ~LEAN"partial_fixpoint", recur: true)
-
-        law stops(value),
-          requires: is_atom(value),
-          ensures: pong(value),
+        law warns,
+          ensures: true,
           proof: ~LEAN"""
-          cases value <;> simp [«stops:requires/1», Erlang.erlang.«is_atom/1»] at requires
-          simp [«stops:ensures/1», «pong/1».eq_def, «ping/1».eq_def]
+          simp [«warns:ensures/0», Nat.add_zero]
           """
       end
     end
 
-    capture_io(fn ->
-      assert ExUnit.run([RecursiveSuffix]) ==
-               %{failures: 0, skipped: 0, total: 1, excluded: 0}
-    end)
-  end
+    warnings =
+      capture_io(:stderr, fn ->
+        output = capture_io(fn -> send(self(), {:results, ExUnit.run([Suffixes])}) end)
+        send(self(), {:output, output})
+      end)
 
-  test "partial fixpoints recurse from exception handlers" do
-    defmodule HandlerRecursion do
-      use ExUnit.Case, register: false
-      use Lynx.Case
-
-      def skip([head | tail]) do
-        if head == :skip, do: throw(:skip), else: head
-      catch
-        :skip -> skip(tail)
-      end
-
-      def skip([]), do: nil
-
-      laws "handler recursion" do
-        termination_suffix &__MODULE__.skip/1, ~LEAN"partial_fixpoint"
-
-        law empty,
-          ensures: skip([]) == nil,
-          proof: ~LEAN"simp [«empty:ensures/0», «skip/1».eq_def, Erlang.erlang.«==/2»]"
-      end
-    end
-
-    capture_io(fn ->
-      assert ExUnit.run([HandlerRecursion]) ==
-               %{failures: 0, skipped: 0, total: 1, excluded: 0}
-    end)
+    assert_receive {:results, results}
+    assert_receive {:output, output}
+    assert results == %{failures: 0, skipped: 0, total: 1, excluded: 0}, output
+    assert output =~ "Lean cannot show that «countdown/1» terminates"
+    assert output =~ ~r/Lean cannot show that «t[io]ck\/1» and «t[io]ck\/1» terminate/
+    assert warnings =~ "warning: This simp argument is unused"
+    assert warnings =~ "Nat.add_zero"
+    assert warnings =~ "└─ test/lynx/case_test.exs:"
   end
 
   test "preludes are available to suffixes and remain group scoped" do
@@ -418,17 +315,10 @@ defmodule Lynx.CaseTest do
       use ExUnit.Case, register: false
       use Lynx.Case
 
-      laws "valid" do
-        law valid, ensures: true
-      end
-
       laws "invalid / proof: [errors]" do
         law passing, ensures: Function.identity(true)
         law invalid, ensures: false
         law sum_bar(a, b), requires: a and b, ensures: false
-      end
-
-      laws "syntax" do
         law invalid_syntax, ensures: true, proof: ~LEAN"exact ("
       end
     end
@@ -438,20 +328,24 @@ defmodule Lynx.CaseTest do
         LawFailure."laws invalid / proof: [errors]"(%{})
       end
 
+    # Proofs that do not parse are reported first.
     assert [
+             {:error, %ExUnit.AssertionError{message: syntax}, [_ | _]},
              {:error, %ExUnit.AssertionError{message: first}, [_ | _]},
              {:error, %ExUnit.AssertionError{message: second}, [_ | _]}
            ] = error.errors
 
+    assert syntax =~ "proof for law invalid_syntax() failed"
     assert first =~ "proof for law invalid() failed"
     refute first =~ "proof for law sum_bar(a, b) failed"
     assert second =~ "proof for law sum_bar(a, b) failed"
     refute second =~ "proof for law invalid() failed"
+    refute syntax =~ "The translated .lean files are available at"
     refute first =~ "The translated .lean files are available at"
 
     output =
       capture_io(fn ->
-        assert ExUnit.run([LawFailure]) == %{failures: 2, skipped: 0, total: 3, excluded: 0}
+        assert ExUnit.run([LawFailure]) == %{failures: 1, skipped: 0, total: 1, excluded: 0}
       end)
 
     assert output =~ "laws invalid"

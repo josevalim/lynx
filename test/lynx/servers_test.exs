@@ -222,7 +222,7 @@ defmodule Lynx.ServersTest do
 
   # Servers that defer their replies with `GenServer.reply/2` are verified in
   # examples/model_checker/lock.exs, too costly to run here.
-  laws "bounded" do
+  laws "counter" do
     # Tests: `ensures:` reading `states` at the end of every run, servers and
     # clients publishing without checks, `Lynx.Client.choices/1` (the count
     # matches the bumps whichever way each client chooses, including
@@ -295,6 +295,98 @@ defmodule Lynx.ServersTest do
       rcases this with rfl | rfl <;>
         exact ⟨8, Lynx.Servers.reachable_of_schedule _ 1 2 (fun _ _ => 0) (by lynx_witness)⟩
       """
+
+    # Tests: `bound: :infinity`, proven for any number of clients, each taking
+    # any number of steps, and any call depth, from any start that
+    # `requires:` admits.
+    server_law counter_counts(start),
+      requires: is_integer(start) and start >= 0,
+      config: %{servers: %{counter: {Counter, start}}, clients: %{bumpers: {Bumper, nil}}},
+      bound: :infinity,
+      invariants: [counter: is_integer(state) and state >= 0],
+      proof: ~LEAN"""
+      intro depth moves instances
+      have counted : ∀ state, «counter_counts:invariant:counter/2» start state = .ok Lynx.Term.true ↔
+          ∃ count : Int, 0 ≤ count ∧ state = .integer count := by
+        intro state
+        cases state <;> simp [«counter_counts:invariant:counter/2», Erlang.erlang.«is_integer/1»,
+          Lynx.Except.andAlso, Lynx.Term.true]
+      have started : ∃ count : Int, 0 ≤ count ∧ start = .integer count := by
+        cases start <;> simp_all [«counter_counts:requires/1», Erlang.erlang.«is_integer/1»,
+          Lynx.Except.andAlso, Lynx.Term.true]
+      refine Lynx.Servers.invariably_of_allowed _ _ _ _ _ _ _
+        (.ofRecords (Lynx.Servers.serversOk _) (Lynx.Servers.serversCarry _))
+        (fun _ _ => id) (.single (invariant := fun state => «counter_counts:invariant:counter/2» start state = _)
+          { allowed := fun _ holds => Lynx.Servers.serversOk_self (index := 0) rfl holds
+            replies := fun _ _ _ _ _ => trivial
+            call := fun _ found request caller state holds _ => ?_ }
+          (Lynx.Servers.serversCarry_carries (index := 0) rfl) (.ok ?_))
+        (fun _ _ => ⟨trivial, trivial⟩) .any
+      · cases found
+        obtain ⟨count, nonnegative, rfl⟩ := (counted state).mp holds
+        dsimp only
+        unfold Elixir.Lynx.ServersTest.Counter.«handle_call/3»
+        split
+        · simp only [Erlang.erlang.«+/2», Lynx.Result.ofExcept, bind, Except.bind, pure, Except.pure]
+          exact .ok ⟨trivial, (counted _).mpr ⟨count + 1, by omega, rfl⟩⟩
+        · exact .error fun _ found => by cases found
+      · exact (counted _).mpr started
+      """
+
+    # Tests: a law over no arguments under `bound: :infinity`, and an
+    # invariant applying a function
+    # value that applies another, in a program whose function values may call
+    # the counter, so it holds only from a call depth of its own.
+    server_law counter_stays_integer,
+      config: %{servers: %{counter: {Counter, 0}}, clients: %{bumpers: {CallingBumper, nil}}},
+      bound: :infinity,
+      invariants: [counter: :lists.all(fn x -> :lists.all(&is_integer/1, [x]) end, [state])],
+      proof: ~LEAN"""
+      have integer : ∀ n : Int, ∃ d : Nat, Lynx.apply «counter_stays_integer:invariant:counter/1»
+          Erlang.program.fun_table d (.integer n) = Lynx.Result.ok Lynx.Term.true :=
+        fun n => ⟨2, by rfl⟩
+      have other : ∀ (state : Lynx.Term) (d : Nat), (∀ n : Int, state ≠ .integer n) →
+          Lynx.apply «counter_stays_integer:invariant:counter/1» Erlang.program.fun_table d
+            state ≠ Lynx.Result.ok Lynx.Term.true := by
+        intro state d notInteger
+        cases d with
+        | zero => intro holds; cases holds
+        | succ d =>
+          cases state <;> first
+            | exact absurd rfl (notInteger _)
+            | simp [«counter_stays_integer:invariant:counter/1», Erlang.lists.«all/2»,
+                «-counter_stays_integer:invariant:counter/1-fun-0-/1», «erlang:is_integer/1»,
+                Erlang.erlang.«is_function/2», Erlang.erlang.«is_integer/1», Lynx.Result.ofExcept,
+                Lynx.Result.tryWith, Lynx.Result.handle, Lynx.Result.bind]
+      have integers : ∀ state, (∃ d : Nat, Lynx.apply «counter_stays_integer:invariant:counter/1»
+          Erlang.program.fun_table d state = Lynx.Result.ok Lynx.Term.true) ↔
+          ∃ n : Int, state = .integer n := by
+        intro state
+        refine ⟨fun ⟨d, holds⟩ => ?_, fun ⟨n, same⟩ => same ▸ integer n⟩
+        cases state <;> first
+          | exact ⟨_, rfl⟩
+          | exact absurd holds (other _ d fun _ same => by cases same)
+      intro depth moves instances
+      refine Lynx.Servers.invariably_of_allowed _ _ _ _ _ _ _
+        (.ofRecords (Lynx.Servers.serversOk _) (Lynx.Servers.serversCarry _))
+        (fun _ _ => id) (.single (invariant := fun state => ∃ d : Nat,
+            Lynx.apply «counter_stays_integer:invariant:counter/1» Erlang.program.fun_table d
+              state = _)
+          { allowed := fun _ holds => Lynx.Servers.serversOk_self (index := 0) rfl holds
+            replies := fun _ _ _ _ _ => trivial
+            call := fun _ found request caller state holds _ => ?_ }
+          (Lynx.Servers.serversCarry_carries (index := 0) rfl) (.ok ?_))
+        (fun _ _ => ⟨trivial, trivial⟩) .any
+      · cases found
+        obtain ⟨n, rfl⟩ := (integers state).mp holds
+        dsimp only
+        unfold Elixir.Lynx.ServersTest.Counter.«handle_call/3»
+        split
+        · simp only [Erlang.erlang.«+/2», Lynx.Result.ofExcept, bind, Except.bind, pure, Except.pure]
+          exact .ok ⟨trivial, (integers _).mpr ⟨n + 1, rfl⟩⟩
+        · exact .error fun _ found => by cases found
+      · exact (integers _).mpr ⟨0, rfl⟩
+      """
   end
 
   laws "flipper" do
@@ -345,103 +437,6 @@ defmodule Lynx.ServersTest do
           using requires
       rcases this with rfl | rfl <;>
         exact ⟨8, Lynx.Servers.safely_of_closed (budget := 100000) (by lynx_check_native)⟩
-      """
-  end
-
-  laws "counter" do
-    # Tests: `bound: :infinity`, proven for any number of clients, each taking
-    # any number of steps, and any call depth, from any start that
-    # `requires:` admits.
-    server_law counter_counts(start),
-      requires: is_integer(start) and start >= 0,
-      config: %{servers: %{counter: {Counter, start}}, clients: %{bumpers: {Bumper, nil}}},
-      bound: :infinity,
-      invariants: [counter: is_integer(state) and state >= 0],
-      proof: ~LEAN"""
-      intro depth moves instances
-      have counted : ∀ state, «counter_counts:invariant:counter/2» start state = .ok Lynx.Term.true ↔
-          ∃ count : Int, 0 ≤ count ∧ state = .integer count := by
-        intro state
-        cases state <;> simp [«counter_counts:invariant:counter/2», Erlang.erlang.«is_integer/1»,
-          Lynx.Except.andAlso, Lynx.Term.true]
-      have started : ∃ count : Int, 0 ≤ count ∧ start = .integer count := by
-        cases start <;> simp_all [«counter_counts:requires/1», Erlang.erlang.«is_integer/1»,
-          Lynx.Except.andAlso, Lynx.Term.true]
-      refine Lynx.Servers.invariably_of_allowed _ _ _ _ _ _ _
-        (.ofRecords (Lynx.Servers.serversOk _) (Lynx.Servers.serversCarry _))
-        (fun _ _ => id) (.single (invariant := fun state => «counter_counts:invariant:counter/2» start state = _)
-          { allowed := fun _ holds => Lynx.Servers.serversOk_self (index := 0) rfl holds
-            replies := fun _ _ _ _ _ => trivial
-            call := fun _ found request caller state holds _ => ?_ }
-          (Lynx.Servers.serversCarry_carries (index := 0) rfl) (.ok ?_))
-        (fun _ _ => ⟨trivial, trivial⟩) .any
-      · cases found
-        obtain ⟨count, nonnegative, rfl⟩ := (counted state).mp holds
-        dsimp only
-        unfold Elixir.Lynx.ServersTest.Counter.«handle_call/3»
-        split
-        · simp only [Erlang.erlang.«+/2», Lynx.Result.ofExcept, bind, Except.bind, pure, Except.pure]
-          exact .ok ⟨trivial, (counted _).mpr ⟨count + 1, by omega, rfl⟩⟩
-        · exact .error fun _ found => by cases found
-      · exact (counted _).mpr started
-      """
-
-    # Tests: an invariant applying a function value that applies another, in
-    # a program whose function values may call the counter, so it holds only
-    # from a call depth of its own.
-    server_law counter_stays_integer(start),
-      requires: is_integer(start),
-      config: %{servers: %{counter: {Counter, start}}, clients: %{bumpers: {CallingBumper, nil}}},
-      bound: :infinity,
-      invariants: [counter: :lists.all(fn x -> :lists.all(&is_integer/1, [x]) end, [state])],
-      proof: ~LEAN"""
-      have integer : ∀ n : Int, ∃ d : Nat, Lynx.apply «counter_stays_integer:invariant:counter/2»
-          Erlang.program.fun_table d start (.integer n) = Lynx.Result.ok Lynx.Term.true :=
-        fun n => ⟨2, by rfl⟩
-      have other : ∀ (state : Lynx.Term) (d : Nat), (∀ n : Int, state ≠ .integer n) →
-          Lynx.apply «counter_stays_integer:invariant:counter/2» Erlang.program.fun_table d start
-            state ≠ Lynx.Result.ok Lynx.Term.true := by
-        intro state d notInteger
-        cases d with
-        | zero => intro holds; cases holds
-        | succ d =>
-          cases state <;> first
-            | exact absurd rfl (notInteger _)
-            | simp [«counter_stays_integer:invariant:counter/2», Erlang.lists.«all/2»,
-                «-counter_stays_integer:invariant:counter/2-fun-0-/1», «erlang:is_integer/1»,
-                Erlang.erlang.«is_function/2», Erlang.erlang.«is_integer/1», Lynx.Result.ofExcept,
-                Lynx.Result.tryWith, Lynx.Result.handle, Lynx.Result.bind]
-      have integers : ∀ state, (∃ d : Nat, Lynx.apply «counter_stays_integer:invariant:counter/2»
-          Erlang.program.fun_table d start state = Lynx.Result.ok Lynx.Term.true) ↔
-          ∃ n : Int, state = .integer n := by
-        intro state
-        refine ⟨fun ⟨d, holds⟩ => ?_, fun ⟨n, same⟩ => same ▸ integer n⟩
-        cases state <;> first
-          | exact ⟨_, rfl⟩
-          | exact absurd holds (other _ d fun _ same => by cases same)
-      have started : ∃ n : Int, start = .integer n := by
-        cases start <;> simp_all [«counter_stays_integer:requires/1», Erlang.erlang.«is_integer/1»,
-          Lynx.Term.true]
-      intro depth moves instances
-      refine Lynx.Servers.invariably_of_allowed _ _ _ _ _ _ _
-        (.ofRecords (Lynx.Servers.serversOk _) (Lynx.Servers.serversCarry _))
-        (fun _ _ => id) (.single (invariant := fun state => ∃ d : Nat,
-            Lynx.apply «counter_stays_integer:invariant:counter/2» Erlang.program.fun_table d start
-              state = _)
-          { allowed := fun _ holds => Lynx.Servers.serversOk_self (index := 0) rfl holds
-            replies := fun _ _ _ _ _ => trivial
-            call := fun _ found request caller state holds _ => ?_ }
-          (Lynx.Servers.serversCarry_carries (index := 0) rfl) (.ok ?_))
-        (fun _ _ => ⟨trivial, trivial⟩) .any
-      · cases found
-        obtain ⟨n, rfl⟩ := (integers state).mp holds
-        dsimp only
-        unfold Elixir.Lynx.ServersTest.Counter.«handle_call/3»
-        split
-        · simp only [Erlang.erlang.«+/2», Lynx.Result.ofExcept, bind, Except.bind, pure, Except.pure]
-          exact .ok ⟨trivial, (integers _).mpr ⟨n + 1, rfl⟩⟩
-        · exact .error fun _ found => by cases found
-      · exact (integers _).mpr started
       """
   end
 end

@@ -25,6 +25,14 @@ defmodule Lynx.Support.Fixtures do
     end
   end
 
+  # Translation fixtures translated with marked built-ins, and proven
+  # equivariant, declare `-marked(true)`.
+  def marked?(core) do
+    Enum.any?(:cerl.module_attrs(core), fn {key, value} ->
+      :cerl.atom_val(key) == :marked and :cerl.concrete(value) == [true]
+    end)
+  end
+
   # Translates the exported functions and the laws of a fixture.
   def translate(source, module, core) do
     exports =
@@ -34,7 +42,10 @@ defmodule Lynx.Support.Fixtures do
       |> Kernel.--([{:module_info, 0}, {:module_info, 1}])
 
     translation =
-      Lynx.Translation.new(termination_suffixes: termination_suffixes(source, module, core))
+      Lynx.Translation.new(
+        termination_suffixes: termination_suffixes(source, module, core),
+        marked: marked?(core)
+      )
       |> Lynx.Translation.add({source, core})
       |> Lynx.Translation.translate(module, exports)
 
