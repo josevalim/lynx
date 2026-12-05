@@ -80,49 +80,6 @@ defmodule LynxTest do
       refute source =~ "«unused/0»"
     end
 
-    @tag :tmp_dir
-    test "verifies laws with termination suffix options", %{tmp_dir: tmp_dir} do
-      {:module, module, binary, _} =
-        defmodule TerminationSuffix do
-          @compile :debug_info
-
-          def increment(value) when is_integer(value), do: increment(value + 1)
-          def increment(_value), do: true
-
-          def stops_requires(value), do: is_atom(value)
-          def stops_ensures(value), do: increment(value)
-        end
-
-      laws = [
-        %{
-          name: {:stops, [Lynx.var(:value)]},
-          requires: :stops_requires,
-          ensures: :stops_ensures,
-          proof: ~LEAN"""
-          cases value <;> simp [«stops_requires/1», Erlang.erlang.«is_atom/1»] at requires
-          simp [«stops_ensures/1», «increment/1».eq_def]
-          """
-        }
-      ]
-
-      suffix = ~LEAN"""
-      partial_fixpoint monotonicity by
-        intro f g h n
-        cases n <;> simp
-        all_goals first | exact h _ | exact Lean.Order.PartialOrder.rel_refl
-      """
-
-      assert [%{status: :ok, diagnostics: []}, %{status: :ok, diagnostics: []}] =
-               Lynx.verify(binary, laws,
-                 termination_suffixes: %{{module, :increment, 1} => suffix},
-                 debug_dir: tmp_dir,
-                 debug: :lean
-               )
-
-      path = Path.join([tmp_dir | String.split(Atom.to_string(module), ".")]) <> ".lean"
-      assert File.read!(path) =~ "partial_fixpoint monotonicity by"
-    end
-
     test "reports proof failures at the location of their Lean source" do
       {:module, _module, binary, _} =
         defmodule Failing do

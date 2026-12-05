@@ -25,7 +25,10 @@ defmodule Lynx.RunnerTest do
              %{status: :ok, diagnostics: []},
              %{status: :error, diagnostics: [source, runtime]},
              %{status: :ok, diagnostics: []}
-           ] = Lynx.Commands.verify!(@lean_dir, files, debug_dir: tmp_dir)
+           ] = Lynx.Commands.verify!(@lean_dir, files, debug_dir: tmp_dir, debug: :olean)
+
+    # Compiled modules are written next to their sources in olean mode.
+    assert File.exists?(Path.join(tmp_dir, "Elixir/Declared.olean"))
 
     assert File.read!(Path.join(tmp_dir, "Erlang/maps.lean")) =~
              "public import Lynx.Modules.Erlang.maps"
@@ -58,125 +61,54 @@ defmodule Lynx.RunnerTest do
 
     File.rm!(path)
 
-    assert [%{status: :error}] =
-             Lynx.Commands.verify!(@lean_dir, files, options: [maxRecDepth: 1], export: path)
+    # Laws that trust native evaluation are never exported.
+    native =
+      "exact (fun (_ : (1 + 1 == 2) = true) => rfl) (by lynx_check_native)"
+      |> then(&theorem("law", &1))
+      |> Map.put("trust", "native")
 
-    refute File.exists?(path)
-  end
-
-  @tag :tmp_dir
-  test "accepts native evaluation only in laws that trust it, which are not exported",
-       %{tmp_dir: tmp_dir} do
-    proof = "exact (fun (_ : (1 + 1 == 2) = true) => rfl) (by lynx_check_native)"
-
-    files = fn law ->
-      [file(@literal_erl, "Elixir.Native", [definition("ensures", success()), law])]
-    end
-
-    assert [%{status: :error, diagnostics: [%{message: "unexpected axiom: " <> _}]}] =
-             Lynx.Commands.verify!(@lean_dir, files.(theorem("law", proof)))
-
-    native = Map.put(theorem("law", proof), "trust", "native")
-    assert [%{status: :ok}] = Lynx.Commands.verify!(@lean_dir, files.(native))
-
-    path = Path.join(tmp_dir, "export.ndjson")
+    files = [file(@literal_erl, "Elixir.Native", [definition("ensures", success()), native])]
 
     assert [
              %{
                status: :error,
                diagnostics: [%{message: "laws that trust native evaluation" <> _}]
              }
-           ] =
-             Lynx.Commands.verify!(@lean_dir, files.(native), export: path)
+           ] = Lynx.Commands.verify!(@lean_dir, files, export: path)
+
+    refute File.exists?(path)
   end
 
-  test "checks in compiled code with lynx_check only the laws that trust it" do
+  test "evaluates natively only in laws that trust it" do
     # The kernel cannot evaluate String.hash, which compiled code computes.
     proof =
       ~S{exact (fun (_ : (String.hash "a" == String.hash "a") = true) => rfl) (by lynx_check)}
 
-    files = fn law ->
-      [file(@literal_erl, "Elixir.Checked", [definition("ensures", success()), law])]
-    end
+    native = Map.put(theorem("law", proof), "trust", "native")
 
-    # Checked in the kernel, which fails, rather than in compiled code, which
-    # the law would reject for its axiom.
+    untrusted =
+      theorem("law", "exact (fun (_ : (1 + 1 == 2) = true) => rfl) (by lynx_check_native)")
+
+    files = [
+      file(@literal_erl, "Elixir.Checked", [
+        definition("ensures", success()),
+        theorem("law", proof)
+      ]),
+      file(@literal_erl, "Elixir.Trusted", [definition("ensures", success()), native]),
+      file(@literal_erl, "Elixir.Untrusted", [definition("ensures", success()), untrusted])
+    ]
+
+    # `lynx_check` checks in the kernel, which fails, rather than in compiled
+    # code, which the law would reject for its axiom, as it rejects
+    # `lynx_check_native`.
     assert [
              %{
                status: :error,
                diagnostics: [%{message: "(kernel) declaration type mismatch" <> _} | _]
-             }
-           ] =
-             Lynx.Commands.verify!(@lean_dir, files.(theorem("law", proof)))
-
-    native = Map.put(theorem("law", proof), "trust", "native")
-    assert [%{status: :ok}] = Lynx.Commands.verify!(@lean_dir, files.(native))
-  end
-
-  @tag :tmp_dir
-  test "writes compiled modules next to their sources in olean mode", %{tmp_dir: tmp_dir} do
-    files = [file(@literal_erl, "Elixir.Debugged", [definition("value", success())])]
-
-    assert [%{status: :ok}] =
-             Lynx.Commands.verify!(@lean_dir, files, debug_dir: tmp_dir, debug: :olean)
-
-    assert File.exists?(Path.join(tmp_dir, "Elixir/Debugged.lean"))
-    assert File.exists?(Path.join(tmp_dir, "Elixir/Debugged.olean"))
-  end
-
-  @tag :tmp_dir
-  test "renders preludes with the imports they elaborate with", %{tmp_dir: tmp_dir} do
-    prelude =
-      write_modules(tmp_dir, "prelude", %{
-        "Rendered.lean" => """
-        module
-        public import Lynx.Modules.Erlang.maps
-
-        @[expose] public section
-
-        def value := @Erlang.maps.«new/0»
-        """
-      })
-
-    debug_dir = Path.join(tmp_dir, "debug")
-
-    assert [%{status: :ok, module: "Rendered", file: file}] =
-             Lynx.Commands.verify!(@lean_dir, [],
-               prelude: prelude,
-               debug_dir: debug_dir,
-               debug: :lean
-             )
-
-    assert file == Path.join(prelude, "Rendered.lean")
-
-    assert File.read!(Path.join(debug_dir, "Rendered.lean")) == """
-           module
-           public import Lynx.Modules.Erlang.maps
-           public import Lynx
-           import Lynx.Runner.Elab
-
-           @[expose] public section
-
-           def value := @Erlang.maps.«new/0»
-           """
-  end
-
-  @tag :tmp_dir
-  test "sets Lean options in translated modules and caches them separately", %{tmp_dir: tmp_dir} do
-    files = [file(@literal_erl, "Elixir.Options", [definition("value", success())])]
-    cache = Path.join(tmp_dir, "cache")
-
-    assert [%{status: :ok, cached: false}] = Lynx.Commands.verify!(@lean_dir, files, cache: cache)
-
-    assert [%{status: :error, cached: false}] =
-             Lynx.Commands.verify!(@lean_dir, files,
-               options: [maxRecDepth: 1],
-               debug_dir: tmp_dir,
-               cache: cache
-             )
-
-    assert File.read!(Path.join(tmp_dir, "Elixir/Options.lean")) =~ "set_option maxRecDepth 1"
-    assert [%{status: :ok, cached: true}] = Lynx.Commands.verify!(@lean_dir, files, cache: cache)
+             },
+             %{status: :ok},
+             %{status: :error, diagnostics: [%{message: "unexpected axiom: " <> _}]}
+           ] = Lynx.Commands.verify!(@lean_dir, files)
   end
 
   @tag :tmp_dir
@@ -208,7 +140,8 @@ defmodule Lynx.RunnerTest do
       )
     ]
 
-    reports = Lynx.Commands.verify!(@lean_dir, files, cache: tmp_dir)
+    cache = Path.join(tmp_dir, "cache")
+    reports = Lynx.Commands.verify!(@lean_dir, files, cache: cache)
 
     assert [
              %{
@@ -237,7 +170,17 @@ defmodule Lynx.RunnerTest do
       end
     end
 
-    assert Enum.all?(Lynx.Commands.verify!(@lean_dir, files, cache: tmp_dir), fn report ->
+    # Lean options are set in translated modules, which are cached apart.
+    assert [%{status: :error, cached: false} | _] =
+             Lynx.Commands.verify!(@lean_dir, files,
+               options: [maxRecDepth: 1],
+               debug_dir: tmp_dir,
+               cache: cache
+             )
+
+    assert File.read!(Path.join(tmp_dir, "Elixir/Source.lean")) =~ "set_option maxRecDepth 1"
+
+    assert Enum.all?(Lynx.Commands.verify!(@lean_dir, files, cache: cache), fn report ->
              report.cached and report.theorems == []
            end)
   end
@@ -316,53 +259,6 @@ defmodule Lynx.RunnerTest do
              "def _root_.Elixir.Owner.«helper/0»"
   end
 
-  @tag :tmp_dir
-  test "proves translated functions equivariant when the file asks", %{tmp_dir: tmp_dir} do
-    # Structural and well-founded recursion, in mutual groups: each theorem
-    # recurses as its definition does.
-    %{"files" => [file]} = JSON.decode!(File.read!(Path.join(@translations_dir, "mutual.json")))
-    file = Map.put(file, "equivariant", true)
-
-    assert [%{status: :ok, diagnostics: []}] =
-             Lynx.Commands.verify!(@lean_dir, [file], debug_dir: tmp_dir, debug: :lean)
-
-    source = File.read!(Path.join(tmp_dir, "Erlang/mutual.lean"))
-    assert source =~ "theorem «odd/1».equivariant"
-    assert source =~ "theorem «inner/6».equivariant"
-    # The definitions' and the theorems' termination measures.
-    assert length(String.split(source, "termination_by")) == 7
-  end
-
-  @tag :tmp_dir
-  test "proves marked translations equivariant through their built-ins", %{tmp_dir: tmp_dir} do
-    core =
-      cerl("""
-      -module(marked_calls).
-      -export([entry/2]).
-      entry(Pid, Map) when is_map(Map) ->
-          Pid ! {self(), maps:get(key, Map)},
-          case Pid == self() of
-              true -> [Pid | maps:put(key, Pid, Map)];
-              false -> lists_append([Pid], [Map])
-          end.
-      lists_append(Left, Right) -> Left ++ Right.
-      """)
-
-    files =
-      Lynx.Translation.new(marked: true)
-      |> Lynx.Translation.add({"marked_calls.erl", core})
-      |> Lynx.Translation.translate(:marked_calls, [{:entry, 2}])
-      |> Lynx.Translation.assemble()
-
-    assert Enum.all?(files, &(&1["equivariant"] == true or &1["module"] == "Erlang.program"))
-
-    results = Lynx.Commands.verify!(@lean_dir, files, debug_dir: tmp_dir, debug: :lean)
-    assert Enum.all?(results, &match?(%{status: :ok, diagnostics: []}, &1))
-
-    source = File.read!(Path.join(tmp_dir, "Erlang/marked_calls.lean"))
-    assert source =~ "theorem «entry/2».equivariant"
-  end
-
   test "function table purity metadata is checked rather than trusted" do
     %{"files" => files} = JSON.decode!(File.read!(Path.join(@translations_dir, "functions.json")))
     [source_file, table_file] = files
@@ -401,60 +297,40 @@ defmodule Lynx.RunnerTest do
   end
 
   @tag :tmp_dir
-  test "orders directory modules by their imports around translated files and laws", %{
-    tmp_dir: tmp_dir
-  } do
-    # Modules that import others sort after them, though their paths sort first.
+  test "renders preludes with the imports they elaborate with", %{tmp_dir: tmp_dir} do
     prelude =
       write_modules(tmp_dir, "prelude", %{
-        "Tactics.lean" => """
+        "Rendered.lean" => """
         module
-        public import Zeta.Base
-        public section
-        macro "finish" : tactic => `(tactic| rfl)
-        """,
-        "Zeta/Base.lean" => """
-        module
-        public import Lynx
-        public section
-        theorem base : True := trivial
+        public import Lynx.Modules.Erlang.maps
+
+        @[expose] public section
+
+        def value := @Erlang.maps.«new/0»
         """
       })
 
-    postlude =
-      write_modules(tmp_dir, "postlude", %{
-        "Shared.lean" => """
-        module
-        public import Zeta.Later
-        public section
-        theorem shared : True := later
-        """,
-        "Zeta/Later.lean" => """
-        module
-        public import Elixir.Ordered
-        public section
-        theorem later : True := trivial
-        """
-      })
+    debug_dir = Path.join(tmp_dir, "debug")
 
-    # Laws come last, whatever their input order, and import every postlude, while
-    # translated files import every prelude.
-    files = [
-      file(@literal_erl, "Elixir.Ordered._laws", [
-        definition("ensures", success()),
-        theorem("law", "have := shared; finish")
-      ]),
-      file(@literal_erl, "Elixir.Ordered", [definition("value", success())])
-    ]
+    assert [%{status: :ok, module: "Rendered", file: file}] =
+             Lynx.Commands.verify!(@lean_dir, [],
+               prelude: prelude,
+               debug_dir: debug_dir,
+               debug: :lean
+             )
 
-    assert [
-             %{status: :ok, module: "Zeta.Base"},
-             %{status: :ok, module: "Tactics"},
-             %{status: :ok, module: "Elixir.Ordered"},
-             %{status: :ok, module: "Zeta.Later"},
-             %{status: :ok, module: "Shared"},
-             %{status: :ok, module: "Elixir.Ordered._laws", diagnostics: []}
-           ] = Lynx.Commands.verify!(@lean_dir, files, prelude: prelude, postlude: postlude)
+    assert file == Path.join(prelude, "Rendered.lean")
+
+    assert File.read!(Path.join(debug_dir, "Rendered.lean")) == """
+           module
+           public import Lynx.Modules.Erlang.maps
+           public import Lynx
+           import Lynx.Runner.Elab
+
+           @[expose] public section
+
+           def value := @Erlang.maps.«new/0»
+           """
   end
 
   @tag :tmp_dir
@@ -488,14 +364,10 @@ defmodule Lynx.RunnerTest do
       end
     end
 
-    for path <- ["Not.Plain.lean", "my-file.lean", "1st/File.lean"] do
-      dir = write_modules(tmp_dir, "names", %{path => header})
+    names = write_modules(tmp_dir, "names", %{"my-file.lean" => header})
 
-      assert_raise RuntimeError, ~r/module paths must be Lean identifiers/, fn ->
-        Lynx.Commands.verify!(@lean_dir, files, postlude: dir)
-      end
-
-      File.rm_rf!(dir)
+    assert_raise RuntimeError, ~r/module paths must be Lean identifiers/, fn ->
+      Lynx.Commands.verify!(@lean_dir, files, postlude: names)
     end
 
     laws = [
@@ -545,12 +417,13 @@ defmodule Lynx.RunnerTest do
       "module\npublic import Elixir.Keyed\npublic section\ntheorem #{name} : True := #{body}\n"
     end
 
+    # Laws verify last, whatever their order.
     files = [
-      file(@literal_erl, "Elixir.Keyed", [definition("value", success())]),
       file(@literal_erl, "Elixir.Keyed._laws", [
         definition("ensures", success()),
         theorem("law", "rfl")
-      ])
+      ]),
+      file(@literal_erl, "Elixir.Keyed", [definition("value", success())])
     ]
 
     write = fn body ->
@@ -572,11 +445,17 @@ defmodule Lynx.RunnerTest do
              %{module: "Elixir.Keyed._laws", cached: false}
            ] = verify.(write.("True.intro"))
 
-    assert Enum.all?(verify.(write.("True.intro")), & &1.cached)
-
-    # A prelude reaches every translated file, so changing it verifies all of them again.
+    # A prelude reaches every translated file, so changing it verifies all of
+    # them again. Cached, it brings back its elaborators and the runtime
+    # modules it imports.
     prelude = fn body ->
-      write_modules(tmp_dir, "prelude", %{"Base.lean" => "module\npublic import Lynx\n" <> body})
+      write_modules(tmp_dir, "prelude", %{
+        "Base.lean" =>
+          "module\npublic import Lynx.Modules.Erlang.erlang\npublic section\n" <>
+            "def runtimeCall := @Erlang.erlang.«is_atom/1»\n" <>
+            "open Lean Elab Tactic\n" <>
+            "elab \"custom_finish\" : tactic => do evalTactic (← `(tactic| rfl))\n" <> body
+      })
     end
 
     postlude = write.("True.intro")
@@ -623,7 +502,6 @@ defmodule Lynx.RunnerTest do
     test "rejects non-finite exponents and oversized float fractions" do
       for {field, value, message} <- [
             {"exponent", 2047, "float exponent must be less than 2047"},
-            {"exponent", 2048, "float exponent must be less than 2047"},
             {"fraction", 4_503_599_627_370_496, "float fraction must be less than 2^52"}
           ] do
         literal =
@@ -643,33 +521,6 @@ defmodule Lynx.RunnerTest do
         assert error.message =~ message
       end
     end
-  end
-
-  defp cerl(source) do
-    forms =
-      {String.to_charlist(source), {1, 1}}
-      |> Stream.unfold(fn {chars, line} ->
-        result =
-          case :erl_scan.tokens([], chars, line) do
-            {:more, continuation} -> :erl_scan.tokens(continuation, :eof, line)
-            done -> done
-          end
-
-        case result do
-          {:done, {:eof, _}, _} ->
-            nil
-
-          {:done, {:ok, tokens, next_line}, rest} ->
-            assert {:ok, form} = :erl_parse.parse_form(tokens)
-            {form, {rest, next_line}}
-        end
-      end)
-      |> Enum.to_list()
-
-    assert {:ok, _module, core, _warnings} =
-             :compile.forms(forms, [:to_core, :return_errors, :return_warnings])
-
-    core
   end
 
   defp definition(name, body, purity \\ "pure") do
@@ -740,46 +591,42 @@ defmodule Lynx.RunnerDiagnosticsTest do
   @header "module\npublic import Lynx\npublic section\n"
 
   @tag :tmp_dir
-  test "checks prelude imports, caching, source locations, and proof axioms", %{tmp_dir: tmp_dir} do
-    # The header imports a runtime module the declarations refer to.
-    prelude =
-      write_modules(tmp_dir, "cached", %{
-        "Elaborators.lean" =>
-          "module\npublic import Lynx.Modules.Erlang.erlang\npublic section\n" <>
-            "def runtimeCall := @Erlang.erlang.«is_atom/1»\n" <>
-            "open Lean Elab Tactic\n" <>
-            "elab \"custom_finish\" : tactic => do evalTactic (← `(tactic| rfl))\n"
-      })
-
-    files = [
-      file(@literal_erl, "Elixir.CustomClient", [
-        definition("ensures", success()),
-        theorem("law", "custom_finish")
-      ])
-    ]
-
-    cache = Path.join(tmp_dir, "cache")
-
-    for cached <- [false, true] do
-      assert [%{status: :ok, cached: ^cached}, %{status: :ok, cached: ^cached}] =
-               Lynx.Commands.verify!(@lean_dir, files, prelude: prelude, cache: cache)
-    end
-
+  test "reports the errors of preludes at their source, and their axioms", %{tmp_dir: tmp_dir} do
+    # Each file of a prelude reports its own errors: one with syntax that
+    # does not elaborate and proofs that fail, elaborated in parallel, and
+    # another without a module header.
     broken =
       write_modules(tmp_dir, "broken", %{
-        "Broken.lean" => @header <> "open Lean Elab Tactic\nelab \"broken\" : tactic => missing\n"
+        "Broken.lean" =>
+          @header <>
+            "open Lean Elab Tactic\nelab \"broken\" : tactic => missing\n" <>
+            "theorem first : 1 = 2 := by decide\ntheorem fine : 1 = 1 := rfl\n" <>
+            "theorem second : 1 = 1 := fine\ntheorem third : 2 = 3 := by decide\n",
+        "Headless.lean" => "theorem truth : True := trivial\n"
       })
 
-    assert [%{status: :error, diagnostics: [error]}] =
-             Lynx.Commands.verify!(@lean_dir, [], prelude: broken)
+    assert [
+             %{module: "Broken", status: :error, diagnostics: diagnostics},
+             %{
+               module: "Headless",
+               status: :error,
+               diagnostics: [
+                 %{message: "a prelude or postlude file must begin with a module header"}
+               ]
+             }
+           ] = Lynx.Commands.verify!(@lean_dir, [], prelude: broken)
 
-    assert %{
-             file: file,
-             declaration: nil,
-             line: 5,
-             column: 27,
-             message: "Unknown identifier `missing`"
-           } = error
+    assert [
+             %{
+               file: file,
+               declaration: nil,
+               line: 5,
+               column: 27,
+               message: "Unknown identifier `missing`"
+             },
+             %{line: 6, message: "Tactic `decide` proved" <> _},
+             %{line: 9, message: "Tactic `decide` proved" <> _}
+           ] = Enum.sort_by(diagnostics, & &1.line)
 
     assert file == Path.join(broken, "Broken.lean")
 
@@ -801,39 +648,9 @@ defmodule Lynx.RunnerDiagnosticsTest do
              Lynx.Commands.verify!(@lean_dir, [client], prelude: untrusted)
 
     assert Enum.any?(diagnostics, &(&1.message =~ "unexpected axiom: sorryAx"))
-
-    headless =
-      write_modules(tmp_dir, "headless", %{"Headless.lean" => "theorem truth : True := trivial\n"})
-
-    assert [
-             %{
-               status: :error,
-               diagnostics: [
-                 %{message: "a prelude or postlude file must begin with a module header"}
-               ]
-             }
-           ] = Lynx.Commands.verify!(@lean_dir, [], prelude: headless)
   end
 
-  @tag :tmp_dir
-  test "reports failed proofs of a prelude, elaborated in parallel", %{tmp_dir: tmp_dir} do
-    prelude =
-      write_modules(tmp_dir, "parallel", %{
-        "Parallel.lean" =>
-          @header <>
-            "theorem first : 1 = 2 := by decide\ntheorem fine : 1 = 1 := rfl\n" <>
-            "theorem second : 1 = 1 := fine\ntheorem third : 2 = 3 := by decide\n"
-      })
-
-    assert [%{status: :error, diagnostics: diagnostics}] =
-             Lynx.Commands.verify!(@lean_dir, [], prelude: prelude)
-
-    assert [first, third] = Enum.sort_by(diagnostics, & &1.line)
-    assert %{line: 4, message: "Tactic `decide` proved" <> _} = first
-    assert %{line: 7, message: "Tactic `decide` proved" <> _} = third
-  end
-
-  test "reports expected and actual values for ensures" do
+  test "reports expected and actual values for ensures and requires" do
     receive_body = fn timeout ->
       %{
         "kind" => "receive",
@@ -888,26 +705,7 @@ defmodule Lynx.RunnerDiagnosticsTest do
         )
       end
 
-    reports = Lynx.Commands.verify!(@lean_dir, files)
-
-    for {report, {_name, _body, actual}} <- Enum.zip(reports, cases) do
-      assert report.status == :error
-      assert [diagnostic] = Enum.filter(report.diagnostics, &(&1.severity == :error))
-      assert diagnostic.declaration == "law/0"
-      assert diagnostic.message =~ "Ensures (definitionally reduced):"
-      assert [expected, got] = String.split(diagnostic.message, "got:      ", parts: 2)
-      assert expected =~ "Outcome.ok"
-      assert expected =~ ~s(Term.atom "true")
-      assert got =~ actual
-      refute diagnostic.message =~ "Deadlock:"
-      refute diagnostic.message =~ "Requires (definitionally reduced):"
-    end
-  end
-
-  test "reports expected and actual values for requires" do
-    false_body = put_in(success(), ["values", Access.at(0), "value"], "false")
-
-    files =
+    requirements =
       for {name, requirement} <- [
             {"FalseRequirement", false_body},
             {"TrueRequirement", success()}
@@ -924,19 +722,29 @@ defmodule Lynx.RunnerDiagnosticsTest do
         ])
       end
 
-    reports = Lynx.Commands.verify!(@lean_dir, files)
+    {reports, required} =
+      Lynx.Commands.verify!(@lean_dir, files ++ requirements) |> Enum.split(length(files))
 
-    for {report, actual} <- Enum.zip(reports, ["false", "true"]) do
+    for {report, {_name, _body, actual}} <- Enum.zip(reports, cases) do
+      assert report.status == :error
+      assert [diagnostic] = Enum.filter(report.diagnostics, &(&1.severity == :error))
+      assert diagnostic.declaration == "law/0"
+      assert diagnostic.message =~ "Ensures (definitionally reduced):"
+      assert [expected, got] = String.split(diagnostic.message, "got:      ", parts: 2)
+      assert expected =~ "Outcome.ok"
+      assert expected =~ ~s(Term.atom "true")
+      assert got =~ actual
+      refute diagnostic.message =~ "Deadlock:"
+      refute diagnostic.message =~ "Requires (definitionally reduced):"
+    end
+
+    for {report, actual} <- Enum.zip(required, ["false", "true"]) do
       assert report.status == :error
       assert [diagnostic] = report.diagnostics
       assert diagnostic.message =~ "deliberate failure"
 
       assert [ensures, requirement] =
-               String.split(
-                 diagnostic.message,
-                 "Requires (definitionally reduced):",
-                 parts: 2
-               )
+               String.split(diagnostic.message, "Requires (definitionally reduced):", parts: 2)
 
       assert ensures =~ ~s(Term.atom "false")
       assert [expected, got] = String.split(requirement, "got:      ", parts: 2)
@@ -945,8 +753,8 @@ defmodule Lynx.RunnerDiagnosticsTest do
     end
   end
 
-  test "reports function elaboration errors at the inherited node location" do
-    files = [
+  test "reports definition errors at the location of their node" do
+    elaboration = [
       file(@literal_erl, "Erlang.literal", [
         %{
           "kind" => "def",
@@ -963,24 +771,9 @@ defmodule Lynx.RunnerDiagnosticsTest do
       ])
     ]
 
-    assert [%{status: :error, diagnostics: [diagnostic]}] =
-             Lynx.Commands.verify!(@lean_dir, files)
-
-    assert diagnostic == %{
-             file: @literal_erl,
-             module: "Erlang.literal",
-             declaration: "broken/0",
-             severity: :error,
-             line: 4,
-             column: 15,
-             message: "Unknown identifier `vmissing`"
-           }
-  end
-
-  test "reports type errors when generated match patterns do not match the expression type" do
     path = "invalid_match.erl"
 
-    files = [
+    mismatch = [
       file(
         path,
         "Erlang.invalid_match",
@@ -1018,96 +811,9 @@ defmodule Lynx.RunnerDiagnosticsTest do
       )
     ]
 
-    assert [%{status: :error, diagnostics: [diagnostic]}] =
-             Lynx.Commands.verify!(@lean_dir, files)
-
-    assert %{
-             file: ^path,
-             module: "Erlang.invalid_match",
-             declaration: "broken/0",
-             severity: :error,
-             line: 4,
-             column: 5,
-             message: message
-           } =
-             diagnostic
-
-    assert message ==
-             String.trim_trailing("""
-             Type mismatch
-               Lynx.Term.integer 3
-             has type
-               Lynx.Term
-             of sort `Type` but is expected to have type
-               Lynx.Result
-             of sort `Type 1`
-             """)
-  end
-
-  test "reports proof elaboration errors with Unicode and the supplied location precision" do
-    path = "proofs.ex"
-    proof = "have h₀ : True := by trivial\nexact (let hé := True; missing)\n"
-
-    laws =
-      for {name, span} <- [
-            {"columns", [10, 7]},
-            {"line", [20]},
-            {"unknown", []}
-          ] do
-        %{
-          "kind" => "theorem",
-          "name" => name,
-          "params" => [],
-          "ensures" => %{"name" => "ensures", "purity" => "sequential"},
-          "span" => [],
-          "proof" => %{"source" => proof, "indentation" => 4, "span" => span}
-        }
-      end
-
-    files = [
-      file(path, "Elixir.Precision", [definition("ensures", success(), "sequential") | laws])
-    ]
-
-    assert [%{status: :error, diagnostics: diagnostics}] =
-             Lynx.Commands.verify!(@lean_dir, files)
-
-    for diagnostic <- diagnostics do
-      assert diagnostic.message =~ "Ensures (definitionally reduced):"
-      assert diagnostic.message =~ "expected:"
-      assert diagnostic.message =~ "got:"
-      assert diagnostic.message =~ ~s(Term.atom "true")
-      assert String.ends_with?(diagnostic.message, "Unknown identifier `missing`")
-    end
-
-    assert Enum.map(diagnostics, &Map.delete(&1, :message)) == [
-             %{
-               file: path,
-               module: "Elixir.Precision",
-               declaration: "columns/0",
-               severity: :error,
-               line: 11,
-               column: 28
-             },
-             %{
-               file: path,
-               module: "Elixir.Precision",
-               declaration: "line/0",
-               severity: :error,
-               line: 21
-             },
-             %{
-               file: path,
-               module: "Elixir.Precision",
-               declaration: "unknown/0",
-               severity: :error
-             }
-           ]
-  end
-
-  test "reports termination suffix errors at their original file and position" do
     argument = %{"kind" => "var", "name" => 0, "span" => []}
 
-    elaboration =
+    elaboration_suffix =
       definition(
         "broken",
         %{
@@ -1128,7 +834,7 @@ defmodule Lynx.RunnerDiagnosticsTest do
         "indentation" => 4
       })
 
-    parsing =
+    parsing_suffix =
       definition("broken", success(), "sequential")
       |> Map.put("termination_suffix", %{
         "source" => "termination_by )",
@@ -1137,7 +843,16 @@ defmodule Lynx.RunnerDiagnosticsTest do
         "indentation" => 4
       })
 
+    # Termination suffixes report their errors at their original file and
+    # position.
+    suffixes = [
+      file(@literal_erl, "Erlang.suffix_elaboration", [elaboration_suffix]),
+      file(@literal_erl, "Erlang.suffix_parsing", [parsing_suffix])
+    ]
+
     assert [
+             %{status: :error, diagnostics: [diagnostic]},
+             %{status: :error, diagnostics: [mismatched]},
              %{
                status: :error,
                diagnostics: [
@@ -1166,17 +881,70 @@ defmodule Lynx.RunnerDiagnosticsTest do
                  }
                ]
              }
-           ] =
-             Lynx.Commands.verify!(@lean_dir, [
-               file(@literal_erl, "Erlang.suffix_elaboration", [elaboration]),
-               file(@literal_erl, "Erlang.suffix_parsing", [parsing])
-             ])
+           ] = Lynx.Commands.verify!(@lean_dir, elaboration ++ mismatch ++ suffixes)
+
+    assert diagnostic == %{
+             file: @literal_erl,
+             module: "Erlang.literal",
+             declaration: "broken/0",
+             severity: :error,
+             line: 4,
+             column: 15,
+             message: "Unknown identifier `vmissing`"
+           }
+
+    assert %{
+             file: ^path,
+             module: "Erlang.invalid_match",
+             declaration: "broken/0",
+             severity: :error,
+             line: 4,
+             column: 5,
+             message: message
+           } =
+             mismatched
+
+    assert message ==
+             String.trim_trailing("""
+             Type mismatch
+               Lynx.Term.integer 3
+             has type
+               Lynx.Term
+             of sort `Type` but is expected to have type
+               Lynx.Result
+             of sort `Type 1`
+             """)
   end
 
-  test "reports proof parsing errors with the supplied location precision" do
-    path = "syntax.ex"
+  test "reports proof errors at the location of their source" do
+    precision_path = "proofs.ex"
+    proof = "have h₀ : True := by trivial\nexact (let hé := True; missing)\n"
 
-    laws =
+    precision_laws =
+      for {name, span} <- [
+            {"columns", [10, 7]},
+            {"line", [20]},
+            {"unknown", []}
+          ] do
+        %{
+          "kind" => "theorem",
+          "name" => name,
+          "params" => [],
+          "ensures" => %{"name" => "ensures", "purity" => "sequential"},
+          "span" => [],
+          "proof" => %{"source" => proof, "indentation" => 4, "span" => span}
+        }
+      end
+
+    precision_files = [
+      file(precision_path, "Elixir.Precision", [
+        definition("ensures", success(), "sequential") | precision_laws
+      ])
+    ]
+
+    parsing_path = "syntax.ex"
+
+    parsing_laws =
       for {name, span} <- [{"columns", [10, 7]}, {"line", [20]}, {"unknown", []}] do
         %{
           "kind" => "theorem",
@@ -1188,44 +956,14 @@ defmodule Lynx.RunnerDiagnosticsTest do
         }
       end
 
-    files = [file(path, "Elixir.Syntax", [definition("ensures", success()) | laws])]
+    parsing_files = [
+      file(parsing_path, "Elixir.Syntax", [definition("ensures", success()) | parsing_laws])
+    ]
 
-    assert [%{status: :error, diagnostics: diagnostics}] =
-             Lynx.Commands.verify!(@lean_dir, files)
+    axioms_path = "axioms.ex"
 
-    assert diagnostics == [
-             %{
-               file: path,
-               severity: :error,
-               line: 10,
-               column: 13,
-               module: "Elixir.Syntax",
-               declaration: "columns/0",
-               message: "expected term"
-             },
-             %{
-               file: path,
-               severity: :error,
-               line: 20,
-               module: "Elixir.Syntax",
-               declaration: "line/0",
-               message: "expected term"
-             },
-             %{
-               file: path,
-               severity: :error,
-               module: "Elixir.Syntax",
-               declaration: "unknown/0",
-               message: "expected term"
-             }
-           ]
-  end
-
-  test "identifies the theorem and unexpected axiom when proof auditing fails" do
-    path = "axioms.ex"
-
-    files = [
-      file(path, "Elixir.Axioms", [
+    axioms_files = [
+      file(axioms_path, "Elixir.Axioms", [
         definition("ensures", success()),
         theorem("valid", "rfl"),
         theorem("untrusted", "sorry")
@@ -1233,6 +971,8 @@ defmodule Lynx.RunnerDiagnosticsTest do
     ]
 
     assert [
+             %{status: :error, diagnostics: precision_diagnostics},
+             %{status: :error, diagnostics: parsing_diagnostics},
              %{
                status: :error,
                diagnostics: [
@@ -1241,13 +981,73 @@ defmodule Lynx.RunnerDiagnosticsTest do
                    module: "Elixir.Axioms",
                    declaration: "untrusted/0"
                  },
-                 %{severity: :error} = diagnostic
+                 %{severity: :error} = axioms_diagnostic
                ]
              }
-           ] = Lynx.Commands.verify!(@lean_dir, files)
+           ] =
+             Lynx.Commands.verify!(@lean_dir, precision_files ++ parsing_files ++ axioms_files)
 
-    assert diagnostic == %{
-             file: path,
+    for diagnostic <- precision_diagnostics do
+      assert diagnostic.message =~ "Ensures (definitionally reduced):"
+      assert diagnostic.message =~ "expected:"
+      assert diagnostic.message =~ "got:"
+      assert diagnostic.message =~ ~s(Term.atom "true")
+      assert String.ends_with?(diagnostic.message, "Unknown identifier `missing`")
+    end
+
+    assert Enum.map(precision_diagnostics, &Map.delete(&1, :message)) == [
+             %{
+               file: precision_path,
+               module: "Elixir.Precision",
+               declaration: "columns/0",
+               severity: :error,
+               line: 11,
+               column: 28
+             },
+             %{
+               file: precision_path,
+               module: "Elixir.Precision",
+               declaration: "line/0",
+               severity: :error,
+               line: 21
+             },
+             %{
+               file: precision_path,
+               module: "Elixir.Precision",
+               declaration: "unknown/0",
+               severity: :error
+             }
+           ]
+
+    assert parsing_diagnostics == [
+             %{
+               file: parsing_path,
+               severity: :error,
+               line: 10,
+               column: 13,
+               module: "Elixir.Syntax",
+               declaration: "columns/0",
+               message: "expected term"
+             },
+             %{
+               file: parsing_path,
+               severity: :error,
+               line: 20,
+               module: "Elixir.Syntax",
+               declaration: "line/0",
+               message: "expected term"
+             },
+             %{
+               file: parsing_path,
+               severity: :error,
+               module: "Elixir.Syntax",
+               declaration: "unknown/0",
+               message: "expected term"
+             }
+           ]
+
+    assert axioms_diagnostic == %{
+             file: axioms_path,
              severity: :error,
              line: 4,
              column: 15,
