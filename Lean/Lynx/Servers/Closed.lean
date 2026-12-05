@@ -1,0 +1,167 @@
+module
+
+public import Lynx.Servers
+public import Lynx.Concurrent.Elapsed
+public import Lynx.Concurrent.Equivariant
+public import Lynx.Concurrent.Closure
+import all Lynx.Concurrent.Closure
+import all Lynx.Concurrent.Rename
+
+public section
+
+/-! Laws over a fixed number of clients, each taking any number of moves:
+every configuration every run reaches is safe (`Lynx.Servers.safe`), as the
+closure search proves when it closes over the law's runs
+(`Lynx.Servers.safely_of_closed`). -/
+
+namespace Lynx.Servers
+
+open Lynx Lynx.Concurrent
+
+/-- Whether a configuration of a law with `servers` servers and `clients`
+clients is safe: the root has not ended, as it would once a server it is
+linked to crashed or a check of the law failed, every server it started is
+still running, and every client it started is running or ended without
+failing, as it recorded (`Client.done`). Servers and clients are the root's
+children, in order. A run that has not started them yet is safe. -/
+@[expose] def safe (servers clients : Nat) : Config Term → Bool
+  | .running state tasks finished false =>
+      let spawned := (state.process []).children
+      finished.isNone &&
+      (List.range servers).all (fun server => spawned < server + 1 || tasks.any (·.1 == [server + 1])) &&
+      (List.range clients).all fun client => spawned < servers + client + 1 ||
+        tasks.any (·.1 == [servers + client + 1]) || ended (publishedOf [servers + client + 1] state.published)
+  | .running _ _ _ true => false
+  | .start .. => true
+
+/-- Every configuration every run of a law reaches is safe, for every time
+elapsed. -/
+def safely (servers clients : Nat) (computation : Result) : Prop :=
+  ∀ elapsed events last, Run (.start {} computation elapsed) events last → safe servers clients last = true
+
+/-! ### Safety is kept by what the closure search relates -/
+
+private theorem safe_withElapsed (servers clients : Nat) (elapsed : PID → Nat → Nat) (config : Config Term) :
+    safe servers clients (config.withElapsed elapsed) = safe servers clients config := by
+  rcases config with _ | ⟨state, tasks, finished, exhausted⟩
+  · rfl
+  · cases exhausted <;> rfl
+
+private theorem any_pid {tasks tasks' : List (PID × Concurrent.Task Term)} (pids : tasks.map (·.1) = tasks'.map (·.1))
+    (processId : PID) : tasks.any (·.1 == processId) = tasks'.any (·.1 == processId) := by
+  have mapped : ∀ l : List (PID × Concurrent.Task Term), l.any (·.1 == processId) = (l.map (·.1)).any (· == processId) := by
+    intro l; simp [List.any_map, Function.comp_def]
+  rw [mapped, mapped, pids]
+
+private theorem safe_below (servers clients : Nat) {config config' : Config Term}
+    (below : ConfigBelow .positive config config') (safe' : safe servers clients config' = true) :
+    safe servers clients config = true := by
+  rcases config with _ | ⟨state, tasks, finished, exhausted⟩ <;>
+    rcases config' with _ | ⟨state', tasks', finished', exhausted'⟩
+  all_goals try exact absurd below id
+  obtain ⟨rfl, tasksBelow, rfl, rfl⟩ := below
+  have pids := Closure.pids_of_rel (first := fun entry : PID × Concurrent.Task Term => entry.1)
+    (second := fun entry : PID × Concurrent.Task Term => entry.1) tasksBelow
+  rw [← safe']
+  cases exhausted'
+  · simp only [safe, any_pid pids]
+  · rfl
+
+private theorem ended_rename (ρ : Renaming) (published : Option Term) :
+    ended (published.map (Term.rename ρ)) = ended published := by
+  rcases published with _ | term
+  · rfl
+  simp only [Option.map_some]
+  cases term with
+  | tuple elements =>
+    obtain ⟨list⟩ := elements
+    match list with
+    | [] => simp [ended, Term.rename, Term.mapNames, Term.mapNamesList]
+    | [_] => simp [ended, Term.rename, Term.mapNames, Term.mapNamesList]
+    | [first, _] =>
+      cases first with
+      | atom name =>
+        by_cases done : name = "lynx_done"
+        · subst done; simp [ended, Term.rename, Term.mapNames, Term.mapNamesList]
+        · simp [ended, done, Term.rename, Term.mapNames, Term.mapNamesList]
+      | _ => simp [ended, Term.rename, Term.mapNames, Term.mapNamesList]
+    | _ :: _ :: _ :: _ => simp [ended, Term.rename, Term.mapNames, Term.mapNamesList]
+  | _ => simp [ended, Term.rename, Term.mapNames]
+
+private theorem publishedOf_rename (ρ : Renaming) (children : ∀ n, ρ.number [] n = n) (index : Nat)
+    (published : List (PID × Term)) :
+    publishedOf [index] (published.map fun entry => (ρ.name entry.1, entry.2.rename ρ)) =
+      (publishedOf [index] published).map (Term.rename ρ) := by
+  have named : ρ.name [index] = [index] := by
+    show [ρ.number [] index] = [index]
+    rw [children]
+  have decided : ∀ first second, Kernel.pidEq first second = decide (first = second) := by
+    intro first second
+    rw [Bool.eq_iff_iff, Kernel.pidEq_iff]
+    simp
+  have same : ∀ processId, Kernel.pidEq (ρ.name processId) [index] = Kernel.pidEq processId [index] := by
+    intro processId
+    rw [decided, decided, decide_eq_decide]
+    constructor
+    · intro renamed
+      rw [← named] at renamed
+      exact ρ.name_inj.mp renamed
+    · intro same
+      rw [same, named]
+  simp only [publishedOf, Kernel.find?_eq, List.find?_map, Function.comp_def, same, Option.map_map]
+
+private theorem safe_renamed (servers clients : Nat) {ρ : Renaming} (children : ∀ n, ρ.number [] n = n)
+    {state : State} {tasks : List (PID × Concurrent.Task Term)} {finished : Option (Except Exception Term)} {exhausted : Bool}
+    {config' : Config Term}
+    (renamed : ConfigRenamed ρ (ResultRenamed.Same ρ) (.running state tasks finished exhausted) config')
+    (safe' : safe servers clients (.running state tasks finished exhausted) = true) :
+    safe servers clients config' = true := by
+  rcases config' with _ | ⟨state', tasks', finished', exhausted'⟩
+  · exact absurd renamed id
+  obtain ⟨rfl, tasksRenamed, finishes, rfl⟩ := renamed
+  rw [← safe']
+  cases exhausted'
+  · have spawned : ((ρ.state state).process []).children = (state.process []).children := by
+      have := ρ.process_state state []
+      rw [Renaming.name_nil] at this
+      rw [this]
+      exact children _
+    have pids := Closure.pids_of_renamed tasksRenamed
+    have anyPid : ∀ index, tasks'.any (·.1 == [index]) = tasks.any (·.1 == [index]) := by
+      intro index
+      have mapped : tasks'.any (·.1 == [index]) = (tasks'.map (·.1)).any (· == [index]) := by
+        simp [List.any_map, Function.comp_def]
+      rw [mapped, pids, List.any_map]
+      congr 1
+      funext entry
+      simp only [Function.comp_def]
+      have named : ρ.name [index] = [index] := by
+        show [ρ.number [] index] = [index]
+        rw [children]
+      by_cases same : entry.1 = [index]
+      · simp [same, named]
+      · have renamed : ρ.name entry.1 ≠ [index] := fun equal => same (ρ.name_inj.mp (equal.trans named.symm))
+        rw [beq_false_of_ne renamed, beq_false_of_ne same]
+    have isNone : finished'.isNone = finished.isNone := by cases finishes <;> rfl
+    have published : (ρ.state state).published =
+        state.published.map fun entry => (ρ.name entry.1, entry.2.rename ρ) := rfl
+    simp only [safe, spawned, isNone, anyPid, published, publishedOf_rename ρ children, ended_rename]
+  · rfl
+
+/-- A law's runs are all safe when the closure search closes over them,
+accepting only configurations that are safe and never canceled a timer yet to
+fire, and the law's root computation is related to itself by every renaming
+(`Lynx.Concurrent.Equivariant.Rel`). -/
+theorem safely_of_closed {computation : Result} {servers clients budget : Nat}
+    (closes : Closure.closed computation
+      (fun config => safe servers clients config && config.uncanceled) budget = true)
+    (equivariant : ∀ ρ : Renaming, Equivariant.Rel ρ [] computation computation) :
+    safely servers clients computation :=
+  Closure.closed_sound_uncanceled closes equivariant (fun _ _ => rfl)
+    (fun _ _ _ _ _ _ _ children renamed safe' => safe_renamed servers clients children renamed safe')
+    (fun _ _ below safe' => safe_below servers clients below safe')
+    (fun config => safe_withElapsed servers clients _ config)
+
+end Lynx.Servers
+
+end
