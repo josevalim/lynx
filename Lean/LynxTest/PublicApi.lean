@@ -9,6 +9,7 @@ public import Lynx
 public import Lynx.Modules
 public import Lynx.Servers.Client
 public import Lynx.Servers.Unbounded
+public import Lynx.Servers.Equivariant
 public import Lynx.Concurrent.Rename
 public import Lynx.Concurrent.Equivariant
 public import Lynx.Runner.Equivariant
@@ -634,6 +635,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.ScheduleChoice.swap",
   "Lynx.ScheduleChoice.timeout",
   "Lynx.Servers.Client.Callbacks",
+  "Lynx.Servers.Client.Callbacks.Equivariant",
   "Lynx.Servers.Client.Callbacks.mk",
   "Lynx.Servers.Client.Callbacks.«init/2»",
   "Lynx.Servers.Client.Callbacks.«step/1»",
@@ -645,15 +647,18 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Servers.Client.choose",
   "Lynx.Servers.Client.domainOf",
   "Lynx.Servers.Client.domainOf.elements",
+  "Lynx.Servers.Client.domainOf.integers",
   "Lynx.Servers.Client.done",
   "Lynx.Servers.Client.emptyError",
   "Lynx.Servers.Client.exit",
+  "Lynx.Servers.Client.init",
   "Lynx.Servers.Client.loop",
   "Lynx.Servers.Client.loopForever",
   "Lynx.Servers.Client.publish",
   "Lynx.Servers.Client.publishChanged",
   "Lynx.Servers.Client.run",
   "Lynx.Servers.Client.running",
+  "Lynx.Servers.Client.step",
   "Lynx.Servers.Client.turn",
   "Lynx.Servers.Client.update",
   "Lynx.Servers.ClientsPublish",
@@ -962,7 +967,7 @@ public declarations outside it, which proofs are about, and those the docs and
 the runner name. Proofs that unfold the model may still name counted ones. -/
 private def kernelNamespace : String := "Lynx.Concurrent."
 
-private def expectedKernelCount : Nat := 508
+private def expectedKernelCount : Nat := 509
 
 private def sorted (items : List String) : Array String :=
   (items.mergeSort (fun left right => left < right)).toArray

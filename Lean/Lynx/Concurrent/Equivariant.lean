@@ -36,12 +36,15 @@ class Renames (α : Type) where
 @[reducible] instance {α β : Type} [Renames α] [Renames β] : Renames (Sum α β) :=
   ⟨fun ρ sum => sum.map (Renames.rename ρ) (Renames.rename ρ)⟩
 @[reducible] instance : Renames Unit := ⟨fun _ unit => unit⟩
+@[reducible] instance : Renames (List Term) := ⟨fun ρ terms => Term.renameList ρ terms⟩
 @[reducible] instance : Renames ReceiveTimeout := ⟨fun _ timeout => timeout⟩
 @[reducible] instance : Renames Empty := ⟨fun _ empty => empty⟩
 
 variable {ρ : Renaming} {owner : PID} {α β : Type} [Renames α] [Renames β]
 
 @[simp] theorem rename_term (term : Term) : Renames.rename ρ term = term.rename ρ := rfl
+
+@[simp] theorem rename_terms (terms : List Term) : Renames.rename ρ terms = Term.renameList ρ terms := rfl
 
 @[simp] theorem rename_exception (exception : Exception) : Renames.rename ρ exception = ρ.exception exception := rfl
 
@@ -451,6 +454,17 @@ theorem filter_renameEntries (key : Term) (entries : List (Term × Term)) :
 theorem mapLookup_rename (entries : List (Term × Term)) (key : Term) :
     Term.mapLookup (Term.renameEntries ρ entries) (key.rename ρ) = (Term.mapLookup entries key).map (Term.rename ρ) := by
   simp only [Term.mapLookup, find?_renameEntries, Option.map_map, Function.comp_def]
+
+/-- Choosing from renamed values. -/
+theorem request_choose (domain : List Term) :
+    ρ.request (.choose domain) = .choose (Term.renameList ρ domain) := by
+  simp [Renaming.request, Term.renameList_eq]
+
+/-- Looking up an atom, which renaming keeps. -/
+theorem mapLookup_rename_atom (entries : List (Term × Term)) (key : String) :
+    Term.mapLookup (Term.renameEntries ρ entries) (.atom key) =
+      (Term.mapLookup entries (.atom key)).map (Term.rename ρ) := by
+  simpa using mapLookup_rename (ρ := ρ) entries (.atom key)
 
 theorem mapPut_rename (key value : Term) : ∀ entries : List (Term × Term),
     Term.mapPut (key.rename ρ) (value.rename ρ) (Term.renameEntries ρ entries) =
