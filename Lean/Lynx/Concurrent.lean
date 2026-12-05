@@ -1048,6 +1048,8 @@ theorem State.forgetMonitor_cases {holds : State → Prop} {state : State} (watc
                           timerCanceled := true }.modify
               processId fun process => { process with cancels := process.cancels + 1 })
       | none => .reply (.atom "false") state
+  | .dropTimer reference =>
+      .reply (.atom "ok") { state with timers := Kernel.filter (·.reference != reference) state.timers }
   | .persistentGet key =>
       .reply (match state.persistent.lookup key with
         | some value => .cons value .nil

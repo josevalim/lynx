@@ -3468,7 +3468,7 @@ theorem closed_sound {computation : Result Term} {accept stuck : Config Term →
 
 /-- A closed program, accepting only configurations that never canceled a
 timer yet to fire, accepts every configuration its runs reach for every time
-elapsed: each step but canceling a timer yet to fire is the same step for
+elapsed: each step but canceling a timer yet to fire, reading the time it had left, is the same step for
 another time. -/
 theorem closed_sound_uncanceled {computation : Result Term} {accept stuck : Config Term → Bool} {budget : Nat}
     {time : Nat → Nat}

@@ -430,8 +430,8 @@ defmodule Lynx do
   Concurrent programs have two sources of symbolic values:
 
     * the law's parameters, if it has any
-    * the time left that `:erlang.cancel_timer/1` reports, which depends on
-      the time elapsed
+    * the time left that `:erlang.cancel_timer/1` and `:erlang.cancel_timer/2`
+      without `{info, false}` report, which depends on the time elapsed
 
   When the evaluation does not need to inspect those values, you can prove
   the check with `lynx_check`. It evaluates the check in Lean's kernel,

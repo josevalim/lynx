@@ -126,6 +126,8 @@ private def showRequest (processId : PID) (reply : Option Term) : Request → St
       s!"{showPid processId} starts timer {showReply reply} sending {showTerm message} to {showPid destination}"
   | .cancelTimer reference =>
       s!"{showPid processId} cancels timer {showReference reference}, getting {showReply reply}"
+  | .dropTimer reference =>
+      s!"{showPid processId} cancels timer {showReference reference} without asking what was left"
   | .persistentGet key =>
       match reply with
       | some (.cons value .nil) => s!"{showPid processId} reads persistent term {showTerm key}: {showTerm value}"

@@ -491,7 +491,7 @@ trusts native evaluation (`trust: :native`). The compiled code includes every `i
 The goal must not depend on any variable, such as a law's input. A goal
 `Lynx.Concurrent.Checked accept depth computation`, as `Lynx.concurrent_of_check`
 takes, is proven for one elapsed time (`Checked.uncanceled`), which fails when a
-run cancels a timer yet to fire, skipping configurations already checked
+run reads the time a timer yet to fire had left, canceling it, skipping configurations already checked
 (`Lynx.Concurrent.checkMemo`). -/
 syntax (name := nativeTactic) "lynx_check_native" : tactic
 
@@ -522,7 +522,7 @@ syntax (name := nativeTactic) "lynx_check_native" : tactic
       throwError "{error.toMessageData}\nThe closure search fails when a configuration it reaches is not \
         accepted. For `Lynx.Servers.safely_of_closed`, that is when the root ends, a server stops, even \
         normally, a client fails, a process started in another's turn takes the last turn the call depth \
-        gives it, a process cancels a timer yet to fire, or nothing can go on before every server and client started and every client ended. \
+        gives it, a process reads the time a timer yet to fire had left, or nothing can go on before every server and client started and every client ended. \
         It also fails when a process does not return, \
         as when it runs out of call depth or orders, hashes or enumerates pids or references, when a \
         configuration has no key it trusts, or when it still finds new configurations after its budget \

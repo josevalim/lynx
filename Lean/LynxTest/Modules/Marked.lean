@@ -70,4 +70,15 @@ example (dispatcher : Dispatcher) :
     (Erlang.erlang.«cancel_timer/1_marked» dispatcher (.atom "a") matches
       .error (.error (.atom "badarg"))) = true := rfl
 
+-- Canceling a timer with `{info, false}` reads no time, so it cancels as usual,
+-- while asking the time left, by default or with `{async, false}`, exhausts.
+example (dispatcher : Dispatcher) :
+    Erlang.erlang.«cancel_timer/2_marked» dispatcher ref (Term.list [.tuple #[.atom "info", .atom "false"]]) =
+      Erlang.erlang.«cancel_timer/2» dispatcher ref (Term.list [.tuple #[.atom "info", .atom "false"]]) := rfl
+example (dispatcher : Dispatcher) :
+    (Erlang.erlang.«cancel_timer/2_marked» dispatcher ref .nil matches .error .exhausted) = true := rfl
+example (dispatcher : Dispatcher) :
+    (Erlang.erlang.«cancel_timer/2_marked» dispatcher ref (Term.list [.tuple #[.atom "async", .atom "false"]])
+      matches .error .exhausted) = true := rfl
+
 end LynxTest.Modules.Marked

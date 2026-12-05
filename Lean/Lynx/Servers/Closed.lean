@@ -258,7 +258,7 @@ syntax "lynx_root_equivariant" : tactic
 
 /-- A law's runs are all safe, and done once they have no steps, when the
 closure search closes over them, accepting only configurations that are safe
-and never canceled a timer yet to fire, and finding those without steps done,
+and never read the time a timer yet to fire had left, and finding those without steps done,
 and the law's root computation is related to itself by every renaming that
 keeps the root's children, which the law names
 (`Lynx.Concurrent.Equivariant.Rel`), as `lynx_root_equivariant` proves when it

@@ -64,6 +64,18 @@ option wins, as in OTP. -/
   | .tuple ⟨[.atom "abs", .atom "true"]⟩ :: rest => timerAbsolute Bool.true rest
   | _ :: _ => none
 
+/-- The `async` and `info` options of `cancel_timer/2`, by default `false` and
+`true`. The last of each wins, and any other option is rejected, as
+`parse_bif_timer_options` in OTP's `erl_hl_timer.c` reads them. -/
+@[expose] def cancelOptions (async : Bool := Bool.false) (info : Bool := Bool.true) :
+    List Term → Option (Bool × Bool)
+  | [] => some (async, info)
+  | .tuple ⟨[.atom "async", .atom "false"]⟩ :: rest => cancelOptions Bool.false info rest
+  | .tuple ⟨[.atom "async", .atom "true"]⟩ :: rest => cancelOptions Bool.true info rest
+  | .tuple ⟨[.atom "info", .atom "false"]⟩ :: rest => cancelOptions async Bool.false rest
+  | .tuple ⟨[.atom "info", .atom "true"]⟩ :: rest => cancelOptions async Bool.true rest
+  | _ :: _ => none
+
 /-- Start a timer sending `message` to a local PID, replying its reference.
 OTP rejects negative times and those outside 64 bits, and accepts others while
 they end before its monotonic clock does, centuries after it starts. Times up
@@ -224,6 +236,23 @@ scheduler's choices. -/
   | some true => .error (Exception.exhaustedBy "absolute timers are not modeled")
   | none => .error (.error (.atom "badarg"))
 
+/-- Cancel a timer as `cancel_timer/1` does, or with `{info, false}` reply
+`ok` whether or not the timer was yet to fire, which reads no time elapsed.
+Options are checked before the reference, as in OTP's `cancel_timer_2`.
+Asynchronous cancels are not modeled. Every reference Lynx makes is local, so
+none replies `false` with `{info, false}`, as OTP's references from other
+nodes do. -/
+@[expose] def «cancel_timer/2» (_ : Dispatcher) (reference options : Term) : Result :=
+  match (Term.properList? options).bind (Term.cancelOptions Bool.false Bool.true) with
+  | none => .error (.error (.atom "badarg"))
+  | some (async, info) =>
+    match reference with
+    | .reference id =>
+      if async then .error (Exception.exhaustedBy "asynchronous timer cancels are not modeled")
+      else if info then .request (.cancelTimer id) .ok
+      else .request (.dropTimer id) .ok
+    | _ => .error (.error (.atom "badarg"))
+
 /-- Cancel a timer, replying the milliseconds left, any number up to its
 duration as elapsed time is not modeled, or `false` once it expired, was
 canceled, or its destination exited. An expired timer's message may still be
@@ -238,8 +267,18 @@ exhausts instead of canceling. Its reply is the only reader of elapsed time,
 and canceling grows the count of canceled timers, which renaming cannot shift. -/
 @[expose] def «cancel_timer/1_marked» (dispatcher : Dispatcher) (reference : Term) : Result :=
   match reference with
-  | .reference _ => .error (Exception.exhaustedBy "a law over any number of moves cannot cancel timers")
+  | .reference _ => .error (Exception.exhaustedBy
+      "a law over any number of moves cannot read the time a timer had left: cancel it with info: false")
   | _ => «cancel_timer/1» dispatcher reference
+
+/-- `cancel_timer/2` for laws over any number of moves, which exhausts when it
+would reply the time a timer had left, as `cancel_timer/1_marked` does, and
+otherwise cancels it. -/
+@[expose] def «cancel_timer/2_marked» (dispatcher : Dispatcher) (reference options : Term) : Result :=
+  match reference, (Term.properList? options).bind (Term.cancelOptions Bool.false Bool.true) with
+  | .reference _, some (false, true) => .error (Exception.exhaustedBy
+      "a law over any number of moves cannot read the time a timer had left: cancel it with info: false")
+  | _, _ => «cancel_timer/2» dispatcher reference options
 
 /-- Link to a process. Linking to a process that does not exist raises
 `noproc`, unless the caller traps exits and receives an `EXIT` message. -/

@@ -255,6 +255,7 @@ meta def lemmas : MetaM SimpTheorems := do
     ``Lynx.Term.renameEntries_cons, ``Lynx.Term.renameEntries_nil, ``Option.isSome_map, ``Option.map_map,
     ``Option.map_some, ``Option.map_none, ``Function.comp_def, ``eq_self, ``Option.bind_map,
     ``Lynx.Concurrent.Equivariant.demonitorOptions_rename, ``Lynx.Concurrent.Equivariant.sendOptions_rename,
+    ``Lynx.Concurrent.Equivariant.cancelOptions_rename, ``Lynx.Concurrent.Equivariant.timerAbsolute_rename,
     ``Lynx.Concurrent.Equivariant.classTerm_rename, ``Lynx.Concurrent.Equivariant.reason_rename,
     ``Lynx.Concurrent.Equivariant.withReason_rename,
     ``Lynx.Concurrent.Equivariant.rename_term, ``Lynx.Concurrent.Equivariant.rename_exception,

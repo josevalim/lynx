@@ -1357,6 +1357,7 @@ theorem state_forgetMonitor (state : State) (watcher : PID) (target : Option PID
   | .sendAlias alias message => .sendAlias (ρ.ref alias) (message.rename ρ)
   | .startTimer destination message duration => .startTimer (ρ.name destination) (message.rename ρ) duration
   | .cancelTimer reference => .cancelTimer (ρ.ref reference)
+  | .dropTimer reference => .dropTimer (ρ.ref reference)
   | .persistentGet key => .persistentGet (key.rename ρ)
   | .persistentPut key value new => .persistentPut (key.rename ρ) (value.rename ρ) new
   | .persistentErase key => .persistentErase (key.rename ρ)
@@ -1689,6 +1690,17 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
       rw [canceled, ← ρ.state_modify _ processId (fun process => { process with cancels := process.cancels + 1 }) _
         fun _ _ => rfl]
       exact .reply (Term.integer _) _
+  | dropTimer reference =>
+    subst renamed
+    simp only [State.request, Renaming.request]
+    have timers : (ρ.state state).timers = state.timers.map ρ.timer := rfl
+    have dropped : ({ ρ.state state with
+          timers := Kernel.filter (·.reference != ρ.ref reference) (ρ.state state).timers } : State) =
+        ρ.state { state with timers := Kernel.filter (·.reference != reference) state.timers } := by
+      rw [timers]
+      simp only [Renaming.state, kfilter_map, timer_reference, name_bne, ref_bne]
+    rw [dropped]
+    exact .reply (Term.atom "ok") _
   | persistentGet key =>
     subst renamed
     simp only [State.request, Renaming.request]
@@ -2862,6 +2874,9 @@ private theorem request {β : Type} (processId : PID) (next : Term → Result β
       exact (of_processes (next := { state with timers := _, timerCanceled := _ }) rfl).trans'
         (modify (by keeps_record))
     · simp only [answerState, Option.some.injEq] at found; subst found; exact refl _ _
+  | dropTimer reference =>
+    simp only [State.request, answerState, Option.some.injEq] at found; subst found
+    exact of_processes (next := { state with timers := _ }) rfl
   | persistentGet key =>
     simp only [State.request, answerState, Option.some.injEq] at found; subst found; exact refl _ _
   | persistentPut key value new =>

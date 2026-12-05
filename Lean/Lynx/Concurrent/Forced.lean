@@ -643,6 +643,9 @@ private theorem request (changed : state.Changes processId related state') (unse
     split
     · rw [allocated.sameTimers]; exact allocated.timers _
     · exact allocated
+  | dropTimer reference =>
+    simp only [State.request, changed.sameTimers]
+    exact ⟨rfl, changed.timers _⟩
   | cancelTimer reference =>
     simp only [State.request, changed.sameTimers, changed.process_other differ]
     split
@@ -2410,6 +2413,9 @@ private theorem requestSelf
     split
     · rw [allocated.sameTimers]; exact allocated.timers _
     · exact allocated
+  | dropTimer reference =>
+    simp only [State.request, changed.sameTimers]
+    exact ⟨rfl, changed.timers _⟩
   | cancelTimer reference =>
     simp only [State.request, changed.sameTimers, processOf, processOf', queueChange]
     split
@@ -4755,6 +4761,9 @@ private theorem request (distinct : state.Distinct) (processId : PID) {β : Type
     split
     · exact allocated.timers _
     · exact allocated
+  | dropTimer reference =>
+    simp only [State.request]
+    exact distinct.timers _
   | cancelTimer reference =>
     simp only [State.request]
     split
@@ -5189,6 +5198,9 @@ private theorem request (unborn : state.Unborn) (processId : PID) {β : Type} (n
     split
     · exact allocated.timers _
     · exact allocated
+  | dropTimer reference =>
+    simp only [State.request]
+    exact unborn.timers _
   | cancelTimer reference =>
     simp only [State.request]
     split
@@ -5843,6 +5855,9 @@ private theorem request (covers : state.Covers watcher reference count) (shape :
     split
     · exact allocated.timers _
     · exact allocated
+  | dropTimer reference =>
+    simp only [State.request]
+    exact covers.timers _
   | cancelTimer reference' =>
     simp only [State.request]
     split

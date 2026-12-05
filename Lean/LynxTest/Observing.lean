@@ -11,7 +11,7 @@ marked variant.
 
 Code observes when its definitions reach an observing root: the opaque orders
 of pids and references, the opaque map enumeration, the hash of runtime
-identities, or canceling a timer. The search stops at marked variants, and at
+identities, or canceling a timer asking the time it had left. The search stops at marked variants, and at
 the reviewed definitions of `allowed`, whose results do not depend on what
 they observe. It reads every definition's body, so it imports the runtime with
 private data. -/
