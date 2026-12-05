@@ -2282,11 +2282,10 @@ theorem ownInput_of_wait {α : Type} {state : State} {processId : PID} {task : T
     simp only [Task.own] at mem
     split at mem
     · simp at mem; subst mem; simp at event
-    · split at mem
-      · simp at mem
-      · split at mem
-        · simp at mem
-        · simp at mem; subst mem; simp at event
+    · repeat' split at mem
+      all_goals first
+        | simp at mem; done
+        | (simp at mem; subst mem; simp at event)
   | error e => cases e <;> simp [Task.own, Task.returned, Task.ended] at mem <;> subst mem <;> simp at event
   | _ => simp [Task.own, Task.returned, Task.ended] at mem <;> subst mem <;> simp at event
 

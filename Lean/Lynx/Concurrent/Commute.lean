@@ -155,7 +155,7 @@ own steps. -/
   | some (.choose _, _) => false
   | some _ => true
   | none => match task.computation with
-    | .receive .infinity select _ =>
+    | .receive .infinity select _ | .receive .loop select _ =>
         (selectMessage (select (state.view processId)) (state.process processId).mailbox).isNone
     | _ => false
 
@@ -392,7 +392,7 @@ inductive OwnView where
         let view := state.view processId
         .receive view ((selectMessage (select view) process.mailbox).map (·.1))
           (match timeout with
-            | .infinity => false
+            | .infinity | .loop => false
             | _ => !Kernel.any process.queue (state.awaitedEntry processId))
     | .request (.cancelTimer reference) _ =>
         .cancel ((Kernel.find? (·.reference == reference) state.timers).map (·.duration))
@@ -616,7 +616,7 @@ such a step is not confined (`Config.confined`). -/
         match selectMessage (select (state.view processId)) (state.process processId).mailbox with
         | some _ => some ([(processId, reads, Field.mailbox)], false)
         | none => match timeout with
-          | .infinity => some ([(processId, reads, 0)], false)
+          | .infinity | .loop => some ([(processId, reads, 0)], false)
           | _ => some ([(processId, reads ||| Field.queueHead ||| Field.queueTail, 0)], false)
     | .request query _ => state.requestFrames processId query
     | .ok _ => some (state.endFrames processId)

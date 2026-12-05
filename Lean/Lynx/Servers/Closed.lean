@@ -38,14 +38,22 @@ a client starts, that takes the last turn the call depth gives it
   | .running _ _ _ true => false
   | .start .. => true
 
+/-- Whether a process may be left once a law's run has nothing left to do:
+the root, or a server waiting in its loop (`Lynx.Concurrent.Task.inLoop`). -/
+@[expose] def left (servers : Nat) (entry : PID × Concurrent.Task Term) : Bool :=
+  entry.1 == [] || ((List.range servers).any (fun server => entry.1 == [server + 1]) && entry.2.inLoop)
+
 /-- Whether a configuration of a law with `servers` servers and `clients`
 clients has nothing left to do once it has no steps: the root started every
-server and client, and every client ended. One with no steps otherwise
-deadlocks, as when a server's `c:GenServer.init/1` never returns, or every
-client waits for a reply that never comes. -/
+server and client, every client ended, and the processes left are the root and
+the servers, each waiting in its loop for its next message. One with no steps
+otherwise deadlocks, as when a server's `c:GenServer.init/1` never returns,
+every client waits for a reply that never comes, a server waits in a
+callback, or a process a server or client started waits forever. -/
 @[expose] def done (servers clients : Nat) : Config Term → Bool
   | .running state tasks _ _ => (state.process []).children == servers + clients &&
-      (List.range clients).all fun client => !tasks.any (·.1 == [servers + client + 1])
+      ((List.range clients).all fun client => !tasks.any (·.1 == [servers + client + 1])) &&
+      tasks.all (left servers)
   | .start .. => true
 
 /-- Whether a law's check of the states its servers and clients published
@@ -197,6 +205,87 @@ private theorem done_withElapsed (servers clients : Nat) (elapsed : PID → Nat 
     done servers clients (config.withElapsed elapsed) = done servers clients config := by
   rcases config with _ | ⟨state, tasks, finished, exhausted⟩ <;> rfl
 
+private theorem all_of_rel {γ δ : Type 1} {related : γ → δ → Prop} {p : γ → Bool} {q : δ → Bool}
+    {l : List γ} {l' : List δ} (rel : ListRel related l l') (each : ∀ a b, related a b → p a = true → q b = true)
+    (all : l.all p = true) : l'.all q = true := by
+  induction rel with
+  | nil => rfl
+  | cons head _ ih =>
+    simp only [List.all_cons, Bool.and_eq_true] at all ⊢
+    exact ⟨each _ _ head all.1, ih all.2⟩
+
+private theorem all_of_rel_back {γ δ : Type 1} {related : γ → δ → Prop} {p : γ → Bool} {q : δ → Bool}
+    {l : List γ} {l' : List δ} (rel : ListRel related l l') (each : ∀ a b, related a b → q b = true → p a = true)
+    (all : l'.all q = true) : l.all p = true := by
+  induction rel with
+  | nil => rfl
+  | cons head _ ih =>
+    simp only [List.all_cons, Bool.and_eq_true] at all ⊢
+    exact ⟨each _ _ head all.1, ih all.2⟩
+
+private theorem inLoop_loop {β : Type} (computation : Result β)
+    (finish : Except Exception β → Option (Except Exception Term)) (wait : Option (Wait × (Term → Result β)))
+    (loop loop' : Loop β) :
+    (⟨computation, finish, wait, loop'⟩ : Concurrent.Task Term).inLoop =
+      (⟨computation, finish, wait, loop⟩ : Concurrent.Task Term).inLoop := by
+  rcases wait with _ | ⟨w, next⟩
+  · cases computation with
+    | receive timeout => cases timeout <;> rfl
+    | request query =>
+      cases query
+      case choose domain => cases domain <;> rfl
+      all_goals rfl
+    | _ => rfl
+  · cases w
+    case choose domain => cases domain <;> rfl
+    all_goals rfl
+
+private theorem inLoop_below {task task' : Concurrent.Task Term} (below : TaskBelow .positive task task')
+    (inLoop' : task'.inLoop = true) : task.inLoop = true := by
+  cases below with
+  | @same β computation finish wait loop loop' _ => rw [inLoop_loop computation finish wait loop' loop]; exact inLoop'
+  | idle waits _ => rcases waits with rfl | rfl <;> rfl
+
+private theorem inLoop_renamed {ρ : Renaming} {owner : PID} {task task' : Concurrent.Task Term}
+    (renamed : TaskRenamed ρ owner (ResultRenamed.Same ρ) task task') (inLoop : task.inLoop = true) :
+    task'.inLoop = true := by
+  obtain ⟨computation, finish, wait, loop⟩ := task
+  obtain ⟨computation', finish', wait', loop'⟩ := task'
+  obtain ⟨related, computes, -, waits, -⟩ := renamed
+  simp only at computes waits
+  cases waits with
+  | none =>
+    cases computes <;> simp_all [Concurrent.Task.inLoop, Renaming.RequestRenamed, Renaming.request]
+    all_goals (split at inLoop <;> simp_all)
+  | some related' =>
+    rename_i waiting waiting'
+    obtain ⟨w, next⟩ := waiting
+    obtain ⟨w', next'⟩ := waiting'
+    obtain ⟨sameWait, -⟩ := related'
+    simp only at sameWait
+    subst sameWait
+    cases w with
+    | choose domain =>
+      cases domain with
+      | nil => rfl
+      | cons => simp [Concurrent.Task.inLoop] at inLoop
+    | _ => simp [Concurrent.Task.inLoop] at inLoop
+
+private theorem left_renamed (servers : Nat) {ρ : Renaming} (children : ∀ n, ρ.number [] n = n)
+    {entry entry' : PID × Concurrent.Task Term}
+    (renamed : entry'.1 = ρ.name entry.1 ∧ TaskRenamed ρ entry.1 (ResultRenamed.Same ρ) entry.2 entry'.2)
+    (left' : left servers entry = true) : left servers entry' = true := by
+  obtain ⟨pid, task⟩ := entry
+  obtain ⟨pid', task'⟩ := entry'
+  obtain ⟨rfl, tasked⟩ := renamed
+  simp only [left, Bool.or_eq_true, Bool.and_eq_true, List.any_eq_true, List.mem_range, beq_iff_eq] at left' ⊢
+  rcases left' with root | ⟨⟨server, inside, same⟩, inLoop⟩
+  · subst root; exact .inl (Renaming.name_nil ρ)
+  · subst same
+    refine .inr ⟨⟨server, inside, ?_⟩, inLoop_renamed tasked inLoop⟩
+    show [ρ.number [] server.succ] = _
+    rw [children]
+
 private theorem done_below (servers clients : Nat) {config config' : Config Term}
     (below : ConfigBelow .positive config config') (done' : done servers clients config' = true) :
     done servers clients config = true := by
@@ -206,8 +295,18 @@ private theorem done_below (servers clients : Nat) {config config' : Config Term
   obtain ⟨rfl, tasksBelow, rfl, rfl⟩ := below
   have pids := Closure.pids_of_rel (first := fun entry : PID × Concurrent.Task Term => entry.1)
     (second := fun entry : PID × Concurrent.Task Term => entry.1) tasksBelow
-  rw [← done']
-  simp only [done, any_pid pids]
+  simp only [done, Bool.and_eq_true] at done' ⊢
+  refine ⟨⟨done'.1.1, by simpa only [any_pid pids] using done'.1.2⟩, ?_⟩
+  refine all_of_rel_back tasksBelow (fun entry entry' related left' => ?_) done'.2
+  obtain ⟨pid, task⟩ := entry
+  obtain ⟨pid', task'⟩ := entry'
+  obtain ⟨same, below⟩ := related
+  simp only at same below
+  subst same
+  simp only [left, Bool.or_eq_true, Bool.and_eq_true] at left' ⊢
+  rcases left' with root | ⟨server, inLoop⟩
+  · exact .inl root
+  · exact .inr ⟨server, inLoop_below below inLoop⟩
 
 private theorem done_renamed (servers clients : Nat) {ρ : Renaming} (children : ∀ n, ρ.number [] n = n)
     {config config' : Config Term} (renamed : ConfigRenamed ρ (ResultRenamed.Same ρ) config config')
@@ -216,8 +315,10 @@ private theorem done_renamed (servers clients : Nat) {ρ : Renaming} (children :
     rcases config' with _ | ⟨state', tasks', finished', exhausted'⟩
   all_goals try exact absurd renamed id
   obtain ⟨rfl, tasksRenamed, -, rfl⟩ := renamed
-  rw [← done']
-  simp only [done, children_renamed children, anyPid_renamed children tasksRenamed]
+  simp only [done, Bool.and_eq_true] at done' ⊢
+  refine ⟨⟨by rw [children_renamed children]; exact done'.1.1,
+    by simpa only [anyPid_renamed children tasksRenamed] using done'.1.2⟩, ?_⟩
+  exact all_of_rel tasksRenamed (fun _ _ related left' => left_renamed servers children related left') done'.2
 
 private theorem checked_withElapsed (check : List (PID × Term) → Term) (elapsed : PID → Nat → Nat)
     (config : Config Term) : checked check (config.withElapsed elapsed) = checked check config := by
