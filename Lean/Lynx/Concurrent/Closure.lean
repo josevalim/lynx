@@ -10,6 +10,7 @@ import all Lynx.Concurrent.Turns
 import all Lynx.Concurrent.Sleep
 import all Lynx.Concurrent.Diamond
 import all Lynx.Concurrent.Confluence
+import all Lynx.Concurrent.Elapsed
 
 /-! The closure search for laws over any number of moves: explore the
 configurations of a program up to renaming their pids and references and up to
@@ -3177,5 +3178,82 @@ theorem closed_sound {computation : Result Term} {accept : Config Term → Bool}
   obtain ⟨hist', covered'⟩ := Covered.run ignores checked (fun entry inside => rootPids entry inside)
     rootedAll run' covered
   exact Covered.accepted ignores checked rootedAll acceptRenamed acceptBelow covered'
+
+
+/-- A closed program, accepting only configurations that never canceled a
+timer yet to fire, accepts every configuration its runs reach for every time
+elapsed: each step but canceling a timer yet to fire is the same step for
+another time. -/
+theorem closed_sound_uncanceled {computation : Result Term} {accept : Config Term → Bool} {budget : Nat}
+    {time : Nat → Nat}
+    (closes : closed computation (fun config => accept config && config.uncanceled) budget time = true)
+    (rooted : ∀ state tasks finished exhausted,
+      started computation (fun _ count => time count) = some (.running state tasks finished exhausted) →
+      ∀ ρ : Renaming, (∀ entry ∈ fixedOf state, ∀ n ≤ entry.2, ρ.count entry.1 n = n) →
+      ∀ origin root, tasks.lookup origin = some root → TaskRenamed ρ origin (ResultRenamed.Same ρ) root root)
+    (startAccepted : ∀ env computation', accept (.start env computation' fun _ count => time count) = true)
+    (acceptRenamed : ∀ ρ state tasks finished exhausted config', ρ.Fits state →
+      ConfigRenamed ρ (ResultRenamed.Same ρ) (.running state tasks finished exhausted) config' →
+      accept (.running state tasks finished exhausted) = true → accept config' = true)
+    (acceptBelow : ∀ config config', ConfigBelow .positive config config' → accept config' = true →
+      accept config = true)
+    (ignores : ∀ config : Config Term, accept (config.withElapsed fun _ count => time count) = accept config) :
+    ∀ elapsed events config, Run (.start {} computation elapsed) events config → accept config = true := by
+  have sound := closed_sound closes rooted
+    (fun env computation' => by simp [startAccepted, Config.uncanceled])
+    (fun ρ state tasks finished exhausted config' fits renamed accepted => by
+      simp only [Bool.and_eq_true] at accepted ⊢
+      refine ⟨acceptRenamed ρ state tasks finished exhausted _ fits renamed accepted.1, ?_⟩
+      rcases config' with _ | ⟨state', tasks', finished', exhausted'⟩
+      · exact absurd renamed id
+      obtain ⟨sameState, -, -, sameExhausted⟩ := renamed
+      subst sameState sameExhausted
+      have := accepted.2
+      cases exhausted' <;> simpa [Config.uncanceled, Renaming.state] using this)
+    (fun config config' below accepted => by
+      rcases config with _ | ⟨state, tasks, finished, exhausted⟩ <;>
+        rcases config' with _ | ⟨state', tasks', finished', exhausted'⟩
+      all_goals try exact absurd below id
+      simp only [Bool.and_eq_true] at accepted ⊢
+      refine ⟨acceptBelow _ _ below accepted.1, ?_⟩
+      obtain ⟨sameState, -, -, sameExhausted⟩ := below
+      subst sameState sameExhausted
+      have := accepted.2
+      cases exhausted' <;> simpa [Config.uncanceled] using this)
+  intro elapsed events config run
+  suffices mirrored : ∀ {first events last}, Run first events last →
+      (∃ events₀, Run (.start {} computation fun _ count => time count) events₀
+        (first.withElapsed fun _ count => time count)) → accept last = true from
+    mirrored run ⟨[], .refl⟩
+  intro first events last run reached
+  induction run with
+  | @refl current =>
+    obtain ⟨events₀, run₀⟩ := reached
+    have accepted := sound _ _ run₀
+    rw [Bool.and_eq_true] at accepted
+    rw [← ignores]
+    exact accepted.1
+  | @step first event next events' last' step rest ih =>
+    obtain ⟨events₀, run₀⟩ := reached
+    cases cancelsTimer : first.cancelsTimer
+    · have step₀ : Step (first.withElapsed fun _ count => time count) event
+          (next.withElapsed fun _ count => time count) := by
+        unfold Step
+        rw [Config.retime_successors _ _ cancelsTimer]
+        exact List.mem_map.mpr ⟨(event, next), step, rfl⟩
+      exact ih ⟨_, run₀.join (.single step₀)⟩
+    · have cancels₀ : (first.withElapsed fun _ count => time count).cancelsTimer = true := by
+        rw [Config.cancelsTimer_retime]; exact cancelsTimer
+      obtain ⟨event₀, canceledNext, cancelingStep, timerCanceled⟩ :=
+        Config.timerCanceled_of_cancelsTimer cancels₀
+      have accepted := sound _ _ (run₀.join (.single cancelingStep))
+      rw [Bool.and_eq_true] at accepted
+      exfalso
+      rcases canceledNext with _ | ⟨state, tasks, finished, exhausted⟩
+      · exact timerCanceled
+      · cases exhausted
+        · have : state.timerCanceled = true := timerCanceled
+          simp [Config.uncanceled, this] at accepted
+        · simp [Config.uncanceled] at accepted
 
 end Lynx.Concurrent.Closure
