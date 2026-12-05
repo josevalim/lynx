@@ -2041,13 +2041,13 @@ theorem continue_rename {β β' : Type} {related : β → β' → Prop} {owner :
     | top => exact ⟨by simpa [Loop.continue] using nexts argument, .turns _ nexts⟩
     | turns remaining bodies =>
       cases remaining with
-      | zero => exact ⟨.error .exhausted, .turns _ bodies⟩
+      | zero => exact ⟨.request rfl fun _ => .error .exhausted, .turns _ bodies⟩
       | succ remaining =>
         exact ⟨by simpa [Loop.continue] using bodies argument, .turns _ bodies⟩
     | within remaining =>
       rcases remaining with _ | _ | remaining
       · exact ⟨by simpa [Loop.continue] using nexts argument, .within _⟩
-      · exact ⟨.error .exhausted, .within _⟩
+      · exact ⟨.request rfl fun _ => .error .exhausted, .within _⟩
       · exact ⟨by simpa [Loop.continue] using nexts argument, .within _⟩
   | publish published check =>
     cases query' with

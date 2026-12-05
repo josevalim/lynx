@@ -343,7 +343,8 @@ makes enough for its fuel. -/
 /-- The server loop, `gen_server:loop/4`, as turns of a loop (`turn`). Each
 callback runs with the dispatcher the loop started with, and the loop handles
 as many messages, and continues as many times, as the dispatcher's depth, as
-receives in translated code would. -/
+receives in translated code would, and then waits forever (`Loop.idle`),
+which no run of a law ends in (`Lynx.Servers.settled`). -/
 @[expose] def serve (dispatcher : Dispatcher) (server : Server) (action : Action) : Result :=
   match depth dispatcher with
   | fuel + 1 =>

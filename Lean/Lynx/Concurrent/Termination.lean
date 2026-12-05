@@ -460,6 +460,8 @@ private inductive Follows : (Σ β, Result β) → (Σ β, Result β) → Prop w
   | requestReceive {γ : Type} {select : Environment → Term → Option γ} :
       Follows ⟨β, .receive timeout select fun _ => next reply⟩ ⟨β, .request query next⟩
   | requestError : Follows ⟨β, .error exception⟩ ⟨β, .request query next⟩
+  /-- A loop out of turns waits forever. -/
+  | requestIdle : Follows ⟨β, Loop.idle⟩ ⟨β, .request (.iterate fuel argument) next⟩
   /-- A persistent term update continues by waiting for it to become visible. -/
   | requestAwait (staging : query ≠ .persistentAwait) :
       Follows ⟨β, .request .persistentAwait fun _ => next reply⟩ ⟨β, .request query next⟩
@@ -473,6 +475,26 @@ private theorem Follows.request_any {item : Σ β, Result β} {query : Request} 
   | requestReceive => exact .requestReceive
   | requestError => exact .requestError
   | requestAwait => exact .requestAwait staging
+
+/-- Waiting forever is followed only by what its request leads to, which ends. -/
+private theorem idle_acc {β : Type} : Acc Follows ⟨β, (Loop.idle : Result β)⟩ := by
+  have error : ∀ exception, Acc Follows ⟨β, (.error exception : Result β)⟩ :=
+    fun _ => ⟨_, fun _ follows => by cases follows⟩
+  have receives : ∀ {γ : Type} timeout (select : Environment → Term → Option γ) exception,
+      Acc Follows ⟨β, (.receive timeout select fun _ => .error exception : Result β)⟩ :=
+    fun _ _ _ => ⟨_, fun _ follows => by cases follows; exact error _⟩
+  refine ⟨_, fun _ follows => ?_⟩
+  cases follows with
+  | request => exact error _
+  | requestReceive => exact receives _ _ _
+  | requestError => exact error _
+  | requestAwait =>
+    refine ⟨_, fun _ follows => ?_⟩
+    cases follows with
+    | request => exact error _
+    | requestReceive => exact receives _ _ _
+    | requestError => exact error _
+    | requestAwait staging => exact absurd rfl staging
 
 private theorem follows_acc {β : Type} (computation : Result β) :
     Acc Follows ⟨β, computation⟩ := by
@@ -490,6 +512,7 @@ private theorem follows_acc {β : Type} (computation : Result β) :
     | request => exact ih _
     | requestReceive => exact ⟨_, fun _ follows => by cases follows; exact ih _⟩
     | requestError => exact ⟨_, fun _ follows => by cases follows⟩
+    | requestIdle => exact idle_acc
     | requestAwait =>
       refine ⟨_, fun _ follows => ?_⟩
       cases follows with
@@ -594,13 +617,13 @@ private theorem continue_down {processId : PID} {loop : Loop β} {query : Reques
     | top => exact down_of_rank (by simp only [rank, Loop.continue, Loop.rank]; exact .left _ _ (by omega))
     | turns remaining body =>
       cases remaining with
-      | zero => exact down_of_below (by rfl) (by simp only [entry, Loop.continue]; exact Below.step .requestError)
+      | zero => exact down_of_below (by rfl) (by simp only [entry, Loop.continue]; exact Below.step .requestIdle)
       | succ remaining =>
         exact down_of_rank (by simp only [rank, Loop.continue, Loop.rank]; exact .right _ (by omega))
     | within remaining =>
       rcases remaining with _ | _ | remaining
       · exact down_of_below (by rfl) (by simp only [entry, Loop.continue]; exact Below.step .request)
-      · exact down_of_below (by rfl) (by simp only [entry, Loop.continue]; exact Below.step .requestError)
+      · exact down_of_below (by rfl) (by simp only [entry, Loop.continue]; exact Below.step .requestIdle)
       · exact down_of_below (by rfl) (by simp only [entry, Loop.continue]; exact Below.step .request)
   all_goals exact down_of_below (by rfl) (by simp only [entry, Loop.continue]; exact Below.step .request)
 

@@ -293,7 +293,7 @@ inductive Request where
   /-- Start a turn of the loop the requester repeats. The first one makes its
   continuation the loop (`Lynx.Concurrent.Task.loop`), and every turn continues
   it with `argument`, counting turns from `fuel` down to `0`, so the loop takes
-  `fuel + 1` turns; a turn past the last ends the requester as exhausted.
+  `fuel + 1` turns; a turn past the last leaves the requester waiting forever.
   Turns never see the count. Each turn thus starts
   from data a check can compare, and loops end. Only the library iterates, for
   the loops of clients and servers in laws over servers. -/

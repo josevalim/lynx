@@ -1171,12 +1171,25 @@ unless its parent loops. -/
 @[expose] def Task.child (computation : Result Term) (loop : Loop Term := .top) : Task α :=
   ⟨computation, fun _ => none, none, loop⟩
 
+/-- What a loop that ran out of turns continues with: it waits forever, for a
+choice from no values. Running out of turns does not fail a run: the run is a
+prefix of one with more turns, in which the process has not taken its next turn
+yet, so exhaustion keeps meaning that a process failed to return. -/
+@[expose] def Loop.idle : Result β := .request (.choose []) fun _ => .error .exhausted
+
+/-- Whether a process waits forever, as a loop out of turns does
+(`Loop.idle`): it waits for a choice from no values. -/
+@[expose] def Task.idle (task : Task α) : Bool :=
+  match task.wait with
+  | some (.choose [], _) => true
+  | _ => false
+
 /-- What a process continues with once a request returns a value: its
 continuation, or for `Request.iterate`, its loop's next turn, with the
-request's argument, counting turns down, until a turn past the last ends it as
-exhausted. Turns never see the count, so a loop with more turns left goes on
-as one with fewer does. A process spawned in a loop continues with its
-continuation each turn, counting turns as well. -/
+request's argument, counting turns down, until a turn past the last waits
+forever (`Loop.idle`). Turns never see the count, so a loop with more turns
+left goes on as one with fewer does. A process spawned in a loop continues with
+its continuation each turn, counting turns as well. -/
 @[expose] def Loop.continue (loop : Loop β) (query : Request) (next : Term → Result β) (value : Term) :
     Result β × Loop β :=
   match query with
@@ -1184,10 +1197,10 @@ continuation each turn, counting turns as well. -/
     match loop with
     | .top => (next argument, .turns fuel next)
     | .turns (remaining + 1) body => (body argument, .turns remaining body)
-    | .turns 0 body => (.error .exhausted, .turns 0 body)
+    | .turns 0 body => (Loop.idle, .turns 0 body)
     | .within none => (next argument, .within (some fuel))
     | .within (some (remaining + 1)) => (next argument, .within (some remaining))
-    | .within (some 0) => (.error .exhausted, .within (some 0))
+    | .within (some 0) => (Loop.idle, .within (some 0))
   | _ => (next value, loop)
 
 /-- The loop state of a process spawned by a process in a loop state. -/
