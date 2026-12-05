@@ -499,6 +499,36 @@ end Same
 
 public instance : DecidableEq Input := Same.decEqOf Same.input Same.eq_of_input Same.input_refl
 
+/-- A process waiting forever: about to wait, or waiting, for a choice from no
+values, as a loop out of turns does (`Loop.idle`). Unlike `Task.idle`, it also
+holds before the process starts waiting. -/
+inductive Task.WaitsForever : Task α → Prop
+  | mk {β : Type} {finish : Except Exception β → Option (Except Exception α)} {loop : Loop β}
+      {next : Term → Result β} {wait : Option (Wait × (Term → Result β))}
+      (waits : wait = none ∨ wait = some (.choose [], next)) :
+      Task.WaitsForever ⟨.request (.choose []) next, finish, wait, loop⟩
+
+/-- Whether a loop takes another turn as it iterates: it has not started, or
+has turns left. -/
+def Loop.Turning : Loop β → Prop
+  | .top _ => True
+  | .turns (_ + 1) _ => True
+  | _ => False
+
+/-- Whether an input is one a process takes in as it is: a process iterating a
+loop that takes another turn takes in the turn (`Loop.input`), not a reply or a
+canceled timer's. -/
+def Task.Continues : Task α → Input → Prop
+  | ⟨.request (.iterate _ _) _, _, none, loop⟩, input =>
+      loop.Turning → (∀ value, input ≠ .reply value) ∧ ∀ processId count duration, input ≠ .canceled processId count duration
+  | _, _ => True
+
+/-- A process about to spawn another. -/
+inductive Task.Spawning : Task α → Prop
+  | mk {β : Type} {options : SpawnOptions} {child : Result Term} {next : PID → Result β}
+      {finish : Except Exception β → Option (Except Exception α)} {loop : Loop β} :
+      Task.Spawning ⟨.schedule options child next, finish, none, loop⟩
+
 /-- What a process staging a persistent term update replies once it is visible. -/
 def _root_.Lynx.Request.stagedReply : Request → Term
   | .persistentErase _ => .atom "true"
@@ -865,36 +895,6 @@ only on its inputs (`pushInput`). -/
   match input with
   | .turn .. | .idle .. => mixHash (hash origin) (hash input)
   | _ => mixHash digest (hash input)
-
-/-- A process waiting forever: about to wait, or waiting, for a choice from no
-values, as a loop out of turns does (`Loop.idle`). Unlike `Task.idle`, it also
-holds before the process starts waiting. -/
-inductive Task.WaitsForever : Task α → Prop
-  | mk {β : Type} {finish : Except Exception β → Option (Except Exception α)} {loop : Loop β}
-      {next : Term → Result β} {wait : Option (Wait × (Term → Result β))}
-      (waits : wait = none ∨ wait = some (.choose [], next)) :
-      Task.WaitsForever ⟨.request (.choose []) next, finish, wait, loop⟩
-
-/-- Whether a loop takes another turn as it iterates: it has not started, or
-has turns left. -/
-def Loop.Turning : Loop β → Prop
-  | .top _ => True
-  | .turns (_ + 1) _ => True
-  | _ => False
-
-/-- Whether an input is one a process takes in as it is: a process iterating a
-loop that takes another turn takes in the turn (`Loop.input`), not a reply or a
-canceled timer's. -/
-def Task.Continues : Task α → Input → Prop
-  | ⟨.request (.iterate _ _) _, _, none, loop⟩, input =>
-      loop.Turning → (∀ value, input ≠ .reply value) ∧ ∀ processId count duration, input ≠ .canceled processId count duration
-  | _, _ => True
-
-/-- A process about to spawn another. -/
-inductive Task.Spawning : Task α → Prop
-  | mk {β : Type} {options : SpawnOptions} {child : Result Term} {next : PID → Result β}
-      {finish : Except Exception β → Option (Except Exception α)} {loop : Loop β} :
-      Task.Spawning ⟨.schedule options child next, finish, none, loop⟩
 
 /-- Whether a process takes in each input as it is (`Task.Continues`), waits
 for a choice from no values exactly when its inputs leave it waiting forever,
