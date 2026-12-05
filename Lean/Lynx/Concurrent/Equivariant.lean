@@ -675,6 +675,17 @@ theorem rename_eq_integer (term : Term) (n : Int) : term.rename ρ = .integer n 
     exact Term.rename_injective ρ same
   · intro same; subst same; rfl
 
+/-- What holds of an option's value, if it has one. Reducing it on a record's
+field shows whether a callback is given, and what holds of it. -/
+@[expose] def Holds {α : Type u} (option : Option α) (property : α → Prop) : Prop :=
+  match option with
+  | none => True
+  | some value => property value
+
+theorem forall_of_holds {α : Type u} {option : Option α} {property : α → Prop} (holds : Holds option property) :
+    ∀ value, option = some value → property value := by
+  intro value same; subst same; exact holds
+
 theorem foldr_cons_rename : ∀ terms : List Term,
     (terms.foldr Term.cons Term.nil).rename ρ = (Term.renameList ρ terms).foldr Term.cons Term.nil
   | [] => rfl

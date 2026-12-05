@@ -317,8 +317,8 @@ defmodule Lynx.Case do
       holds whenever it is checked: the root does not end, every server it
       started is still running, and every client is running or ended without
       failing. A run where nothing happens, as when `c:GenServer.init/1` or a
-      call never returns, is safe. It takes no arguments, and states no
-      `:ensures` or `:reaches`, which hold at the end of runs that need not end. It is proven by
+      call never returns, is safe. It states no `:ensures` or `:reaches`,
+      which hold at the end of runs that need not end. It is proven by
       exploring configurations up to renaming their pids and references and the
       turns their loops have left, until no new one is found
       (`Lynx.Servers.safely_of_closed`), so it holds for servers whose states,
@@ -336,7 +336,22 @@ defmodule Lynx.Case do
           exact ⟨8, Lynx.Servers.safely_of_closed (budget := 100000) (by lynx_check_native)⟩
 
       with `trust: :native`, as `lynx_check_native` runs the exploration in
-      compiled code. `Lynx.Servers.safely` holds for every number of turns
+      compiled code.
+
+      Given the law's arguments and its `requires` hypothesis, if any, it
+      states the same of `«name:server/n» Erlang.program.fun_table depth
+      args`, and its `:always` property receives the arguments. It explores
+      once for each of their values, so its `:requires` admits finitely
+      many, which its proof takes case by case. For
+      `server_law name(start), requires: start in [0, 1], ...`:
+
+          have : start = .integer 0 ∨ start = .integer 1 := by
+            simpa [«name:requires/1», Lynx.Term.true, Classical.or_iff_not_imp_left]
+              using requires
+          rcases this with rfl | rfl <;>
+            exact ⟨8, Lynx.Servers.safely_of_closed (budget := 100000) (by lynx_check_native)⟩
+
+      `Lynx.Servers.safely` holds for every number of turns
       the loops of its servers and clients take, so for every number of moves.
       The depth bounds the receives and calls of function values within one
       callback, and the turns of processes started within one, such as a

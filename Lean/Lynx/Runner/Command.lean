@@ -2078,8 +2078,6 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
     throw "a law's instances can be infinity only when its moves are"
   if unlimited && kind != "always" then
     throw "a law whose clients take any number of moves states only an always property"
-  if unlimited && !params.isEmpty then
-    throw "a law whose clients take any number of moves takes no arguments"
   let invariants := servers.map fun target => (field target "invariant").toOption
   let lawParams := params
   let params := if unbounded then params ++ #[var (toJson "lynx_moves"), var (toJson "lynx_instances")]
