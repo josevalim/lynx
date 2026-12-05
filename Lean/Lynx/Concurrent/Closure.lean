@@ -57,15 +57,67 @@ def successors (config : Config Term) (hist : Hist) : List (Config Term × Hist)
     config.taggedSteps.map fun (key, event, child, _) => (child, hist.step state tasks key event)
   | .start .. => []
 
-/-- The canonical key of a configuration reached with histories `hist`, with
-the expansion renaming it back, if the expansion does: the keys the search
-trusts are those it checks. -/
+/-- An input with the turns a loop has left erased, as keys erase them. -/
+def _root_.Lynx.Concurrent.Input.eraseTurns : Input → Input
+  | .start _ argument => .start Canonical.turnsLeft argument
+  | .turn _ argument | .idle argument => .turn Canonical.turnsLeft argument
+  | input => input
+
+/-- Whether an environment is its process's and a renaming fits it. -/
+def envFits (ρ : Renaming) (owner : PID) (env : Environment) : Bool :=
+  env.currentPid == owner && ρ.count owner (env.refCounter + 1) == ρ.count owner env.refCounter + 1 &&
+    ρ.count owner (env.refCounter + 2) == ρ.count owner env.refCounter + 2
+
+/-- Whether a renaming fits every environment a history read, for the process
+that read it (`InputsFit`). -/
+def inputsFit (ρ : Renaming) (origin : PID) : PID → List Input → Bool
+  | owner, [] => owner == origin
+  | owner, .child :: rest => inputsFit ρ origin owner.dropLast rest
+  | owner, .env view :: rest | owner, .receive view _ :: rest => envFits ρ owner view && inputsFit ρ origin owner rest
+  | owner, _ :: rest => inputsFit ρ origin owner rest
+
+/-- Whether points are consecutive from an index on, past which `expandAt` shifts. -/
+def shiftsFrom (points : Array Nat) (start : Nat) : Bool :=
+  (List.range points.size).all fun index =>
+    decide (index < start) || decide (points.size ≤ index + 1) || points.getD (index + 1) 0 == points.getD index 0 + 1
+
+/-- Whether a PID descends from a child a process has yet to spawn. -/
+def unborn (processId : PID) (children : Nat) (owner : PID) : Bool :=
+  match owner.drop processId.length with
+  | child :: _ => processId.isPrefixOf owner && decide (children < child)
+  | [] => false
+
+/-- Whether the expansion of `counts` and `numbers` fits a state: each live
+process's counters are where its points become consecutive, and no process yet
+to be spawned has points. -/
+def stateFits (counts numbers : Canonical.Points) (state : StateKey) : Bool :=
+  state.processes.all fun (processId, process) => process.exiting.isSome ||
+    (shiftsFrom (counts.getD processId #[]) process.refCounter &&
+      shiftsFrom (numbers.getD processId #[]) process.children &&
+      (counts.keys ++ numbers.keys).all fun owner => !unborn processId process.children owner)
+
+/-- A key fits the renaming of its expansion: every environment its histories
+read (`inputsFit`), its live state (`stateFits`), and the counts of `fixed`,
+which it leaves as they are. Its histories are as keys hold them. -/
+def keyGuards (counts numbers : Canonical.Points) (fixed : List (PID × Nat)) (key : Canonical.Key) : Bool :=
+  let expansion := Canonical.expansion counts numbers
+  stateFits counts numbers key.state &&
+    key.tasks.all (fun (processId, history?) => match history? with
+      | some (origin, inputs) => inputsFit expansion origin processId inputs &&
+          inputs.all fun input => input.eraseTurns == input && input != .wait (.choose [])
+      | none => false) &&
+    fixed.all fun (owner, upTo) => (List.range (upTo + 1)).all fun n => expansion.count owner n == n
+
+/-- The canonical key of a configuration reached with histories `hist`, if the
+expansion renames it back and fits it (`keyGuards`): the keys the search trusts
+are those it checks. -/
 def keyOf (fixed : List (PID × Nat)) (config : Config Term) (hist : Hist) : Option Canonical.Key :=
   match config with
   | .running state tasks finished exhausted =>
     let memo := Canonical.Key.ofMemo (MemoKey.of state tasks hist finished exhausted)
-    let (canonicalKey, expansion) := Canonical.canonical memo fixed
-    if Canonical.rename expansion canonicalKey == Canonical.erase memo then some canonicalKey else none
+    let (canonicalKey, counts, numbers) := Canonical.canonicalPoints memo fixed
+    if Canonical.rename (Canonical.expansion counts numbers) canonicalKey == Canonical.erase memo &&
+        keyGuards counts numbers fixed canonicalKey then some canonicalKey else none
   | .start .. => none
 
 /-- The first running configuration of a program, and its tasks, the roots
@@ -81,10 +133,11 @@ def started (computation : Result Term) (elapsed : PID → Nat → Nat) : Option
   go (.start {} computation elapsed) 1000
 
 /-- The counts each process allocated before the run started, up to its
-counter: its first task may hold references to them without any key showing
-them, so canonical keys leave them as they are. -/
+counter and the two it allocates next from an environment it read then: its
+first task may hold references to them without any key showing them, so
+canonical keys leave them as they are. -/
 def fixedOf (state : State) : List (PID × Nat) :=
-  state.processes.map fun (processId, process) => (processId, process.refCounter)
+  state.processes.map fun (processId, process) => (processId, process.refCounter + 2)
 
 /-- The keys of a program's closure, found breadth first, exploring the
 configuration each key stands for, up to `budget` rounds. -/
@@ -213,12 +266,6 @@ A configuration rebuilt from a key replays each process's history with the turns
 its loops have left erased (`Canonical.turnsLeft`), a turn with none left read
 as a turn, and without waiting for a choice from no values. The process it
 rebuilds is above the one that took the history in (`TaskBelow`). -/
-
-/-- An input with the turns a loop has left erased, as keys erase them. -/
-def _root_.Lynx.Concurrent.Input.eraseTurns : Input → Input
-  | .start _ argument => .start Canonical.turnsLeft argument
-  | .turn _ argument | .idle argument => .turn Canonical.turnsLeft argument
-  | input => input
 
 /-- A history as keys hold it (`Canonical.key`): turns erased, and without
 waiting for a choice from no values. -/
@@ -1625,5 +1672,70 @@ theorem rename_ofMemo {ρ : Renaming} {state state' : State} {tasks tasks' : Lis
       | error raised => simp [Canonical.exception_ofRenaming]
   rw [← stateEq, ← tasksEq, ← finishedEq]
   rfl
+
+
+/-! ### Guards -/
+
+theorem envFits_spec {ρ : Renaming} {owner : PID} {env : Environment} (fits : envFits ρ owner env = true) :
+    env.currentPid = owner ∧ ρ.EnvFits owner env := by
+  simp only [envFits, Bool.and_eq_true, beq_iff_eq] at fits
+  obtain ⟨⟨owned, one⟩, two⟩ := fits
+  exact ⟨owned, owned, one, two⟩
+
+theorem inputsFit_spec {ρ : Renaming} {origin : PID} :
+    ∀ {owner : PID} {inputs : List Input}, inputsFit ρ origin owner inputs = true → InputsFit ρ origin owner inputs
+  | owner, [], fits => by simpa [inputsFit, InputsFit] using fits
+  | owner, input :: rest, fits => by
+    cases input
+    case child => exact inputsFit_spec (owner := owner.dropLast) (by simpa [inputsFit] using fits)
+    case env view =>
+      simp only [inputsFit, Bool.and_eq_true] at fits
+      exact ⟨envFits_spec fits.1, inputsFit_spec fits.2⟩
+    case receive view message =>
+      simp only [inputsFit, Bool.and_eq_true] at fits
+      exact ⟨envFits_spec fits.1, inputsFit_spec fits.2⟩
+    all_goals exact ⟨trivial, inputsFit_spec (by simpa [inputsFit] using fits)⟩
+
+/-- Expanding no points renames nothing. -/
+theorem expandAt_empty : ∀ n, Canonical.expandAt #[] n = n
+  | 0 => rfl
+  | n + 1 => by simp [Canonical.expandAt, expandAt_empty n]
+
+theorem expandAt_shift {points : Array Nat} {start : Nat} (shifts : shiftsFrom points start = true) :
+    ∀ n, start ≤ n → Canonical.expandAt points (n + 1) = Canonical.expandAt points n + 1 := by
+  intro n le
+  simp only [Canonical.expandAt]
+  by_cases inside : n + 1 < points.size
+  · have := List.all_eq_true.mp shifts n (List.mem_range.mpr (by omega))
+    simp only [Bool.or_eq_true, decide_eq_true_eq, beq_iff_eq] at this
+    rcases this with (less | outside) | consecutive
+    · omega
+    · omega
+    · omega
+  · have : points.getD (n + 1) 0 = 0 := by simp [Array.getD, show ¬ n + 1 < points.size from inside]
+    omega
+
+private theorem getD_unborn {points : Canonical.Points} {processId : PID} {children child : Nat} {rest : PID}
+    (later : children < child)
+    (none : (points.keys).all (fun owner => !unborn processId children owner) = true) :
+    points.getD (processId ++ child :: rest) #[] = #[] := by
+  apply Std.HashMap.getD_eq_fallback
+  intro mem
+  have := List.all_eq_true.mp none _ (Std.HashMap.mem_keys.mpr mem)
+  simp [unborn, later] at this
+  rw [List.isPrefixOf_iff_prefix.mpr (List.prefix_append _ _)] at this
+  cases this
+
+theorem stateFits_spec {counts numbers : Canonical.Points} {state : StateKey} (fits : stateFits counts numbers state = true)
+    (elapsed : PID → Nat → Nat) : (Canonical.expansion counts numbers).Fits (state.state elapsed) := by
+  intro processId process mem live
+  have checked := List.all_eq_true.mp fits (processId, process) mem
+  simp only [live, Option.isSome_none, Bool.false_or, Bool.and_eq_true, List.all_append] at checked
+  obtain ⟨⟨counted, numbered⟩, countsUnborn, numbersUnborn⟩ := checked
+  refine ⟨fun n le => expandAt_shift counted n le, fun n le => expandAt_shift numbered n le, ?_⟩
+  intro child later rest n
+  simp only [Canonical.expansion]
+  rw [getD_unborn later numbersUnborn, getD_unborn later countsUnborn]
+  simp [expandAt_empty]
 
 end Lynx.Concurrent.Closure

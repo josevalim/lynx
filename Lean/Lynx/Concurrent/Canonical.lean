@@ -315,13 +315,14 @@ def ofRenaming (ρ : Renaming) : Names Id where
 /-- A key renamed. -/
 def rename (ρ : Renaming) (k : Key) : Key := Id.run (key (ofRenaming ρ) k)
 
-/-- The canonical key of a key, and the renaming that gives it back
-(`rename`), with the turns its loops have left erased (`erase`). The renaming
+/-- The canonical key of a key, and the points the renaming that gives it back
+(`rename`) expands each process's counts and child numbers to, with the turns
+its loops have left erased (`erase`). The renaming
 leaves each process's counts up to the one `fixed` gives as they are: those a
 process allocated before the run started, which its first task may hold
 without any key showing them. Only roots have such counts, as the run starts
 with one process. -/
-def canonical (k : Key) (fixed : List (PID × Nat) := []) : Key × Renaming :=
+def canonicalPoints (k : Key) (fixed : List (PID × Nat) := []) : Key × Points × Points :=
   let collected := (key collect k).run {} |>.2
   -- Counts a process may hold without any key showing them stay as they are.
   let collected := fixed.foldl (init := collected) fun collected (owner, upTo) =>
@@ -333,7 +334,13 @@ def canonical (k : Key) (fixed : List (PID × Nat) := []) : Key × Renaming :=
   -- The expansion is keyed by ranked PIDs, which it renames from.
   let byRanked := fun (points : Std.HashMap PID (Array Nat)) => points.fold (init := {})
     fun (acc : Std.HashMap PID (Array Nat)) owner sortedPoints => acc.insert (rankPid rankedNumbers owner) sortedPoints
-  (ranked, expansion (byRanked counts) (byRanked numbers))
+  (ranked, byRanked counts, byRanked numbers)
+
+/-- The canonical key of a key, and the renaming that gives it back
+(`canonicalPoints`). -/
+def canonical (k : Key) (fixed : List (PID × Nat) := []) : Key × Renaming :=
+  let (ranked, counts, numbers) := canonicalPoints k fixed
+  (ranked, expansion counts numbers)
 
 /-! ### Renaming as the model does
 
