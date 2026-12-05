@@ -527,8 +527,8 @@ syntax (name := nativeTactic) "lynx_check_native" : tactic
         process left but the root is a server waiting in its loop. \
         It also fails when a process does not return, \
         as when it runs out of call depth or orders, hashes or enumerates pids or references, when a \
-        configuration has no key it trusts, or when it still finds new configurations after its budget \
-        of rounds, as when a state grows without bound."
+        configuration has no key it trusts, or when it finds more keys than its budget, \
+        as when a state grows without bound."
     throwError "{error.toMessageData}\nA check of runs for one elapsed time fails when a run cancels a \
       timer yet to fire, whose reply reads the time elapsed: prove it with `lynx_check_kernel` instead. \
       `lynx_counterexample` shows a failing run."

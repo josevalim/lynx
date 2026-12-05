@@ -238,14 +238,16 @@ def alone (fixed : List (PID × Nat)) (keys : Std.HashMap Canonical.Key Nat) (in
   | none => none
 
 /-- The keys of a program's closure, found breadth first, exploring the
-configuration each key stands for, up to `budget` rounds, each numbered in the
-order it is found. A configuration with a forced step (`forcedPick`) follows it
-alone, unless its successor's key was found before its own. -/
-def keysFrom (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (fixed : List (PID × Nat)) :
+configuration each key stands for, each numbered in the order it is found,
+giving up once it found more than `budget` keys, or after as many rounds as its
+fuel. A configuration with a forced step (`forcedPick`) follows it alone, unless
+its successor's key was found before its own. -/
+def keysFrom (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (fixed : List (PID × Nat)) (budget : Nat) :
     Nat → List Canonical.Key → Std.HashMap Canonical.Key Nat → Option (Std.HashMap Canonical.Key Nat)
   | _, [], seen => some seen
   | 0, _, _ => none
-  | budget + 1, frontier, seen =>
+  | fuel + 1, frontier, seen =>
+    if budget < seen.size then none else
     let visit := fun ((next, seen) : List Canonical.Key × Std.HashMap Canonical.Key Nat)
         ((child, childHist) : Config Term × Hist) =>
       match keyOf fixed child childHist with
@@ -267,7 +269,7 @@ def keysFrom (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (
             | some found => if index < found then (next, seen) else full (next, seen)
           | none => full (next, seen)
         | none => full (next, seen)
-    keysFrom elapsed roots fixed budget next seen
+    keysFrom elapsed roots fixed budget fuel next seen
 
 /-- Whether a successor of a configuration a key stands for is accepted, does
 not exhaust, and has a key in the set. -/
@@ -297,8 +299,8 @@ def closedUnder (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)
         | some (child, childHist) => childChecked fixed accept keys child childHist
         | none => (successors config hist).all fun (child, childHist) => childChecked fixed accept keys child childHist
 
-/-- Whether the closure search of a program, with `budget` rounds, finds a
-closed set of keys whose configurations `accept` holds of. Timers a process
+/-- Whether the closure search of a program, finding at most `budget` keys,
+finds a closed set of keys whose configurations `accept` holds of. Timers a process
 cancels had `time count` milliseconds elapsed, by how many it canceled before,
 whichever process it is, as renaming changes which pid the time is asked for.
 Configurations without successors also meet `stuck`. -/
@@ -313,7 +315,8 @@ public def closed (computation : Result Term) (accept : Config Term → Bool) (b
     startsAt ((fixed.lookup []).getD 0) (.start {} computation elapsed (some Canonical.turnsLeft)) 1000 &&
     match keyOf fixed (.running state tasks finished exhausted) (Hist.initial tasks) with
     | some start =>
-      match keysFrom elapsed tasks fixed budget [start] (({} : Std.HashMap Canonical.Key Nat).insert start 0) with
+      match keysFrom elapsed tasks fixed budget (budget + 1) [start]
+          (({} : Std.HashMap Canonical.Key Nat).insert start 0) with
       | some keys => closedUnder elapsed tasks fixed accept stuck start keys
       | none => false
     | none => false
@@ -326,7 +329,9 @@ def closureSize (computation : Result Term) (budget : Nat) (elapsed : PID → Na
   | some (.running state tasks finished exhausted) =>
     let fixed := fixedOf state
     match keyOf fixed (.running state tasks finished exhausted) (Hist.initial tasks) with
-    | some start => (keysFrom elapsed tasks fixed budget [start] (({} : Std.HashMap Canonical.Key Nat).insert start 0)).map (·.size)
+    | some start =>
+      (keysFrom elapsed tasks fixed budget (budget + 1) [start]
+        (({} : Std.HashMap Canonical.Key Nat).insert start 0)).map (·.size)
     | none => none
   | _ => none
 
@@ -4529,7 +4534,7 @@ theorem closed_sound {computation : Result Term} {accept stuck : Config Term →
   simp only at closes
   revert closes
   cases searched : keysFrom elapsed [(processId, Task.root computation₀ (some Canonical.turnsLeft))] (fixedOf state)
-    budget [start] (({} : Std.HashMap Canonical.Key Nat).insert start 0) with
+    budget (budget + 1) [start] (({} : Std.HashMap Canonical.Key Nat).insert start 0) with
   | none => intro closes; cases closes
   | some keys =>
   intro closes

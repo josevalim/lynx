@@ -51,6 +51,8 @@ private def root : Result := do
 #guard_msgs in #eval closureSize root 1000
 
 #guard closed root (fun _ => true) 1000
+-- The budget counts keys.
+#guard closureSize root 55 == some 55 && closureSize root 54 == none
 
 /-- A loop that keeps every reference it allocates never closes. -/
 private def hoarding : Result :=

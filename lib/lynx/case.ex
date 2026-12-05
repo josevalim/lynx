@@ -343,7 +343,9 @@ defmodule Lynx.Case do
           exact ⟨8, Lynx.Servers.safely_of_closed (budget := 100000) (by lynx_check_native)⟩
 
       with `trust: :native`, as `lynx_check_native` runs the exploration in
-      compiled code.
+      compiled code. The budget bounds how many configurations, up to
+      renaming and the turns their loops have left, it explores before giving
+      up.
 
       Given the law's arguments and its `requires` hypothesis, if any, it
       states the same of `«name:server/n» Erlang.program.fun_table depth
