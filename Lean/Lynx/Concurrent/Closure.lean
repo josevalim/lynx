@@ -5,6 +5,7 @@ public import Lynx.Concurrent.Turns
 public import Std.Data.HashSet
 import all Lynx.Concurrent.Memo
 import all Lynx.Concurrent.Canonical
+import all Lynx.Concurrent.Rename
 
 /-! The closure search for laws over any number of moves: explore the
 configurations of a program up to renaming their pids and references and up to
@@ -23,7 +24,6 @@ each of them.
 Loops' turns left are erased in keys to `turnsLeft`, so rebuilt configurations
 never run out of turns. -/
 
-
 namespace Lynx.Concurrent.Closure
 
 -- Keys compare and hash terms as written.
@@ -31,19 +31,21 @@ attribute [local instance] Lynx.Term.decEqWritten Lynx.Term.hashableWritten
 
 open Lynx
 
+/-- A process a key stands for: its task replayed from the root task it
+started from over its history, and the history. -/
+def entryOf (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) :
+    PID × Option (PID × List Input) → Option ((PID × Task Term) × (PID × PID × List Input × UInt64))
+  | (_, none) => none
+  | (processId, some (origin, inputs)) => (roots.lookup origin).map fun root =>
+    -- Histories carry their hash for memo keys, which the search does not use.
+    ((processId, replayAll elapsed root inputs), (processId, origin, inputs, 0))
+
 /-- The configuration a key stands for: its state, and each task replayed from
 the root task it started from over its history. -/
 def configOf (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (key : Canonical.Key) :
-    Option (Config Term × Hist) := do
-  let mut tasks := #[]
-  let mut hist : Array (PID × PID × List Input × UInt64) := #[]
-  for (processId, history?) in key.tasks do
-    let some (origin, inputs) := history? | none
-    let some root := roots.lookup origin | none
-    tasks := tasks.push (processId, replayAll elapsed root inputs)
-    -- Histories carry their hash for memo keys, which the search does not use.
-    hist := hist.push (processId, origin, inputs, 0)
-  return (.running (key.state.state elapsed) tasks.toList key.finished key.exhausted, hist.toList)
+    Option (Config Term × Hist) :=
+  (key.tasks.mapM (entryOf elapsed roots)).map fun entries =>
+    (.running (key.state.state elapsed) (entries.map (·.1)) key.finished key.exhausted, entries.map (·.2))
 
 /-- The successors of an explored configuration, with their histories. -/
 def successors (config : Config Term) (hist : Hist) : List (Config Term × Hist) :=
@@ -278,6 +280,9 @@ theorem replay_below {α : Type} (elapsed : PID → Nat → Nat) {task task' : T
           | exact .same (.turns _ ‹_›)
           | exact .same .withinNone
           | exact .same (.withinSome _)
+    case continued staged =>
+      cases staged <;> cases computation <;> cases wait <;> simp only [Task.replay, Input.eraseTurns] <;>
+        exact .same loops
     case idle argument =>
       cases loops <;> cases computation <;> cases wait <;> simp only [Task.replay, Input.eraseTurns] <;>
         first
@@ -331,5 +336,415 @@ theorem replayAll_below {α : Type} (elapsed : PID → Nat → Nat) (root : Task
         simp [eraseInputs, same]
       rw [kept, replayAll_cons, replayAll_cons]
       exact replay_below elapsed below input same waits continues
+
+/-! ### Rebuilding renamed
+
+A key renamed by a renaming that fits it rebuilds to the configuration rebuilt
+from the key, renamed: each history replays alike (`replayAll_rename`). -/
+
+/-- An input renamed, as keys rename them. -/
+def renameInput (ρ : Renaming) (input : Input) : Input := Id.run (Canonical.input (Canonical.ofRenaming ρ) input)
+
+/-- What replaying an input needs of a renaming: the environment it reads is
+the process's, and the renaming fits it. -/
+def InputFits (elapsed : PID → Nat → Nat) (ρ : Renaming) (owner : PID) : Input → Prop
+  | .env view | .receive view _ => view.currentPid = owner ∧ ρ.EnvFits owner view
+  | _ => True
+
+/-- Renaming an environment read renames it by its process's map. -/
+theorem renameInput_env (ρ : Renaming) (view : Environment) :
+    renameInput ρ (.env view) = .env (ρ.envOf view.currentPid view) :=
+  congrArg Input.env (Canonical.environment_ofRenaming ρ view)
+
+/-- Renaming a received message renames the environment and the message. -/
+theorem renameInput_receive (ρ : Renaming) (view : Environment) (message : Term) :
+    renameInput ρ (.receive view message) = .receive (ρ.envOf view.currentPid view) (message.rename ρ) := by
+  show Input.receive (Id.run (Canonical.environment _ view)) (Id.run (Canonical.term _ message)) = _
+  rw [Canonical.environment_ofRenaming, Canonical.term_ofRenaming]
+
+/-- Renaming a reply renames its value. -/
+theorem renameInput_reply (ρ : Renaming) (value : Term) : renameInput ρ (.reply value) = .reply (value.rename ρ) :=
+  congrArg Input.reply (Canonical.term_ofRenaming ρ value)
+
+/-- Renaming what a process waits for. -/
+theorem renameInput_wait (ρ : Renaming) (w : Wait) : renameInput ρ (.wait w) = .wait (ρ.wait w) :=
+  congrArg Input.wait (Canonical.wait_ofRenaming ρ w)
+
+/-- Renaming a spawn renames the child. -/
+theorem renameInput_spawn (ρ : Renaming) (child : PID) : renameInput ρ (.spawn child) = .spawn (ρ.name child) := rfl
+
+/-- Renaming a loop's first turn erases its turns left. -/
+theorem renameInput_start (ρ : Renaming) (remaining : Nat) (argument : Term) :
+    renameInput ρ (.start remaining argument) = .start Canonical.turnsLeft (argument.rename ρ) :=
+  congrArg (Input.start _) (Canonical.term_ofRenaming ρ argument)
+
+/-- Renaming a later turn erases its turns left. -/
+theorem renameInput_turn (ρ : Renaming) (remaining : Nat) (argument : Term) :
+    renameInput ρ (.turn remaining argument) = .turn Canonical.turnsLeft (argument.rename ρ) :=
+  congrArg (Input.turn _) (Canonical.term_ofRenaming ρ argument)
+
+/-- Renaming a turn with none left reads it as a turn. -/
+theorem renameInput_idle (ρ : Renaming) (argument : Term) :
+    renameInput ρ (.idle argument) = .turn Canonical.turnsLeft (argument.rename ρ) :=
+  congrArg (Input.turn _) (Canonical.term_ofRenaming ρ argument)
+
+/-- Renaming a canceled timer's reply renames its process. -/
+theorem renameInput_canceled (ρ : Renaming) (processId : PID) (count duration : Nat) :
+    renameInput ρ (.canceled processId count duration) = .canceled (ρ.name processId) count duration := rfl
+
+/-- A process replaying an input other than a spawned child's first, renamed,
+stays related to the process replaying it, renamed. -/
+theorem replay_rename (elapsed : PID → Nat → Nat) (ignores : ∀ processId processId' count,
+      elapsed processId count = elapsed processId' count) (ρ : Renaming) {owner : PID} {task task' : Task Term}
+    (renamed : TaskRenamed ρ owner (ResultRenamed.Same ρ) task task') (input : Input) (notChild : input ≠ .child)
+    (erased : input.eraseTurns = input) (fits : InputFits elapsed ρ owner input) :
+    TaskRenamed ρ owner (ResultRenamed.Same ρ) (task.replay elapsed input)
+      (task'.replay elapsed (renameInput ρ input)) := by
+  have renamed₀ := renamed
+  rcases task with @⟨β, computation, finish, wait, loop⟩
+  rcases task' with @⟨β', computation', finish', wait', loop'⟩
+  unfold TaskRenamed at renamed
+  obtain ⟨related, computes, finishes, waits, loops⟩ := renamed
+  simp only at computes finishes waits loops
+  cases input
+  case child => exact absurd rfl notChild
+  case continued staged =>
+    have same : renameInput ρ (.continued staged) = .continued staged := rfl
+    rw [same]
+    cases waits with
+    | some => cases computes <;> cases loops <;> exact renamed₀
+    | none =>
+      cases computes with
+      | request queries nexts =>
+        rename_i query query' next next'
+        have replies : query'.stagedReply = query.stagedReply.rename ρ := by
+          cases query <;> cases query' <;> simp_all [Renaming.RequestRenamed, Renaming.request,
+            Request.stagedReply, Term.rename, Term.mapNames]
+        cases staged
+        · exact ⟨related, .error .exhausted, finishes, .none, loops⟩
+        · refine ⟨related, .request rfl fun _ => ?_, finishes, .none, loops⟩
+          rw [replies]
+          exact nexts _
+      | _ => cases loops <;> exact renamed₀
+  case idle => simp [Input.eraseTurns] at erased
+  case env view =>
+    obtain ⟨owned, envFits⟩ := fits
+    subst owned
+    rw [renameInput_env]
+    cases waits with
+    | some => cases computes <;> cases loops <;> exact renamed₀
+    | none =>
+      cases computes with
+      | get nexts => exact ⟨related, nexts view envFits, finishes, .none, loops⟩
+      | _ => cases loops <;> exact renamed₀
+  case receive view message =>
+    obtain ⟨owned, envFits⟩ := fits
+    subst owned
+    rw [renameInput_receive]
+    cases waits with
+    | some => cases computes <;> cases loops <;> exact renamed₀
+    | none =>
+      cases computes with
+      | receive timeout matched selects continues =>
+        exact ⟨related, continues _ _ (selects view message envFits), finishes, .none, loops⟩
+      | _ => cases loops <;> exact renamed₀
+  case timeout =>
+    cases waits with
+    | some => cases computes <;> cases loops <;> exact renamed₀
+    | none =>
+      cases computes with
+      | receive timeout matched selects continues => exact ⟨related, continues _ _ .none, finishes, .none, loops⟩
+      | _ => cases loops <;> exact renamed₀
+  case next =>
+    cases waits with
+    | some => cases computes <;> cases loops <;> exact renamed₀
+    | none =>
+      cases computes with
+      | set env nexts => exact ⟨related, nexts, finishes, .none, loops⟩
+      | send target message nexts => exact ⟨related, nexts, finishes, .none, loops⟩
+      | _ => cases loops <;> exact renamed₀
+  case spawn child =>
+    rw [renameInput_spawn]
+    cases waits with
+    | some => cases computes <;> cases loops <;> exact renamed₀
+    | none =>
+      cases computes with
+      | schedule options children nexts => exact ⟨related, nexts child, finishes, .none, loops⟩
+      | _ => cases loops <;> exact renamed₀
+  case reply value =>
+    rw [renameInput_reply]
+    cases waits with
+    | some waited =>
+      rename_i waiting waiting'
+      obtain ⟨-, nexts⟩ := waited
+      cases computes <;> exact ⟨related, nexts value, finishes, .none, loops⟩
+    | none =>
+      cases computes with
+      | request queries nexts =>
+        have continued := ρ.continue_rename loops queries nexts value
+        exact ⟨related, continued.1, finishes, .none, continued.2⟩
+      | _ => cases loops <;> exact renamed₀
+  case canceled processId count duration =>
+    rw [renameInput_canceled]
+    cases waits with
+    | some => cases computes <;> cases loops <;> exact renamed₀
+    | none =>
+      cases computes with
+      | request queries nexts =>
+        have continued := ρ.continue_rename loops queries nexts
+          (.integer ((duration : Int) - (elapsed processId count : Int)))
+        simp only [Task.replay]
+        rw [ignores (ρ.name processId) processId]
+        exact ⟨related, continued.1, finishes, .none, continued.2⟩
+      | _ => cases loops <;> exact renamed₀
+  case wait w =>
+    rw [renameInput_wait]
+    cases waits with
+    | some => cases computes <;> cases loops <;> exact renamed₀
+    | none =>
+      cases computes with
+      | request queries nexts =>
+        exact ⟨related, .request queries nexts, finishes, .some ⟨rfl, nexts⟩, loops⟩
+      | _ => cases loops <;> exact renamed₀
+  case start remaining argument =>
+    have counted : remaining = Canonical.turnsLeft := by simpa [Input.eraseTurns] using erased.symm
+    subst counted
+    rw [renameInput_start]
+    cases waits with
+    | some => cases computes <;> cases loops <;> exact renamed₀
+    | none =>
+      cases computes with
+      | request queries nexts =>
+        rename_i query query' _ _
+        cases query
+        case iterate fuel argument₀ =>
+          have same : query' = .iterate fuel (argument₀.rename ρ) := queries
+          subst same
+          cases loops with
+          | top => exact ⟨related, nexts argument, finishes, .none, .turns _ nexts⟩
+          | _ => exact renamed₀
+        case publish published check =>
+          cases query' <;> first
+            | (cases loops <;> exact renamed₀)
+            | simp [Renaming.RequestRenamed, Renaming.request] at queries
+        all_goals
+          have same := queries
+          simp only [Renaming.RequestRenamed] at same
+          subst same
+          cases loops <;> exact renamed₀
+      | _ => cases loops <;> exact renamed₀
+  case turn remaining argument =>
+    have counted : remaining = Canonical.turnsLeft := by simpa [Input.eraseTurns] using erased.symm
+    subst counted
+    rw [renameInput_turn]
+    cases loops with
+    | turns _ bodies =>
+      cases waits <;> cases computes <;> exact ⟨related, bodies argument, finishes, .none, .turns _ bodies⟩
+    | _ => cases waits <;> cases computes <;> exact renamed₀
+
+/-- A state key renamed, with the time elapsed, when it does not depend on the
+process, is the renamed state. -/
+theorem renameState_key (elapsed : PID → Nat → Nat) (ignores : ∀ processId processId' count,
+      elapsed processId count = elapsed processId' count) (ρ : Renaming) (key : StateKey) :
+    (Id.run (Canonical.state (Canonical.ofRenaming ρ) key)).state elapsed = ρ.state (key.state elapsed) := by
+  have := Canonical.state_ofRenaming ρ (key.state elapsed)
+  have same : (key.state elapsed).key = key := rfl
+  rw [same] at this
+  rw [this]
+  simp only [StateKey.state, State.key, Renaming.state]
+  congr 1
+  funext processId count
+  exact ignores _ _ _
+
+/-- A process that spawns another, each renamed, starts the child alike, whatever
+its PID. -/
+theorem replay_rename_child (elapsed : PID → Nat → Nat) (ρ : Renaming) {owner : PID} {task task' : Task Term}
+    (renamed : TaskRenamed ρ owner (ResultRenamed.Same ρ) task task')
+    (spawning : ∃ (β : Type) (options : SpawnOptions) (child : Result Term) (next : PID → Result β)
+      (finish : Except Exception β → Option (Except Exception Term)) (loop : Loop β),
+      task' = ⟨.schedule options child next, finish, none, loop⟩) (childPid : PID) :
+    TaskRenamed ρ childPid (ResultRenamed.Same ρ) (task.replay elapsed .child)
+      (task'.replay elapsed (renameInput ρ .child)) := by
+  obtain ⟨β', options, child', next', finish', loop', rfl⟩ := spawning
+  rcases task with @⟨β, computation, finish, wait, loop⟩
+  unfold TaskRenamed at renamed
+  obtain ⟨related, computes, finishes, waits, loops⟩ := renamed
+  simp only at computes finishes waits loops
+  cases waits
+  cases computes with
+  | schedule options children nexts =>
+    refine ⟨ResultRenamed.Same ρ, children childPid, fun result result' related => ?_, .none, ?_⟩
+    · exact .none
+    · cases loops <;> first | exact .top | exact .within _
+
+/-- What replaying a history needs of a renaming, newest input first: each
+input fits it, for the process that took it in, which spawning (`Input.child`)
+makes the child of the one before, up to the process the history started
+from. -/
+def InputsFit (elapsed : PID → Nat → Nat) (ρ : Renaming) (origin : PID) : PID → List Input → Prop
+  | owner, [] => owner = origin
+  | owner, .child :: rest => InputsFit elapsed ρ origin owner.dropLast rest
+  | owner, input :: rest => InputFits elapsed ρ owner input ∧ InputsFit elapsed ρ origin owner rest
+
+/-- Every history that starts a child does so as its process spawns it. -/
+def ChildrenSpawned (elapsed : PID → Nat → Nat) (root : Task Term) : List Input → Prop
+  | [] => True
+  | .child :: rest => ChildrenSpawned elapsed root rest ∧
+      ∃ (β : Type) (options : SpawnOptions) (child : Result Term) (next : PID → Result β)
+        (finish : Except Exception β → Option (Except Exception Term)) (loop : Loop β),
+        replayAll elapsed root rest = ⟨.schedule options child next, finish, none, loop⟩
+  | _ :: rest => ChildrenSpawned elapsed root rest
+
+/-- A history replayed from a root related to itself, renamed, gives the
+process renamed. -/
+theorem replayAll_rename (elapsed : PID → Nat → Nat) (ignores : ∀ processId processId' count,
+      elapsed processId count = elapsed processId' count) (ρ : Renaming) {origin : PID} {root : Task Term}
+    (rooted : TaskRenamed ρ origin (ResultRenamed.Same ρ) root root) :
+    ∀ {owner : PID} {inputs : List Input}, InputsFit elapsed ρ origin owner inputs →
+      (∀ input ∈ inputs, input.eraseTurns = input) →
+      ChildrenSpawned elapsed root (inputs.map (renameInput ρ)) →
+      TaskRenamed ρ owner (ResultRenamed.Same ρ) (replayAll elapsed root inputs)
+        (replayAll elapsed root (inputs.map (renameInput ρ)))
+  | owner, [], fits, _, _ => by
+    simp only [InputsFit] at fits
+    subst fits
+    exact rooted
+  | owner, input :: rest, fits, erased, spawned => by
+    rw [List.map_cons, replayAll_cons, replayAll_cons]
+    by_cases child : input = .child
+    · subst child
+      simp only [InputsFit] at fits
+      have renamedChild : renameInput ρ .child = .child := rfl
+      simp only [List.map_cons, renamedChild, ChildrenSpawned] at spawned
+      obtain ⟨spawnedRest, spawning⟩ := spawned
+      have previous := replayAll_rename elapsed ignores ρ rooted fits
+        (fun input mem => erased input (List.mem_cons_of_mem _ mem)) spawnedRest
+      rw [← renamedChild]
+      exact replay_rename_child elapsed ρ previous spawning owner
+    · have fits' : InputFits elapsed ρ owner input ∧ InputsFit elapsed ρ origin owner rest := by
+        cases input <;> first | exact absurd rfl child | exact fits
+      have spawnedRest : ChildrenSpawned elapsed root (rest.map (renameInput ρ)) := by
+        cases input <;> first | exact absurd rfl child | exact spawned
+      have previous := replayAll_rename elapsed ignores ρ rooted fits'.2
+        (fun input mem => erased input (List.mem_cons_of_mem _ mem)) spawnedRest
+      exact replay_rename elapsed ignores ρ previous input child (erased input List.mem_cons_self) fits'.1
+
+/-- Mapping an option in `Id`. -/
+theorem option_idRun_mapM {α β : Type} {f : α → Id β} : ∀ {o : Option α}, (o.mapM f).run = o.map (f · |>.run)
+  | none => rfl
+  | some _ => rfl
+
+/-- The processes of a key renamed. -/
+theorem rename_tasks (ρ : Renaming) (key : Canonical.Key) : (Canonical.rename ρ key).tasks =
+    key.tasks.map fun (processId, history?) => (ρ.name processId, history?.map fun (origin, inputs) =>
+      (ρ.name origin, (inputs.filter (· != .wait (.choose []))).map (renameInput ρ))) := by
+  simp only [Canonical.rename, Canonical.key, Id.run_bind, Id.run_pure, List.idRun_mapM, option_idRun_mapM]
+  rfl
+
+/-- The state of a key renamed. -/
+theorem rename_state (ρ : Renaming) (key : Canonical.Key) :
+    (Canonical.rename ρ key).state = Id.run (Canonical.state (Canonical.ofRenaming ρ) key.state) := by
+  simp only [Canonical.rename, Canonical.key, Id.run_bind, Id.run_pure]
+
+/-- What rebuilding a history renamed needs of the renaming: it fits each
+input for the process that took it in, the history is as keys hold it, and
+the renamed history spawns its children. -/
+def HistoryFits (elapsed : PID → Nat → Nat) (ρ : Renaming) (roots : List (PID × Task Term))
+    (processId origin : PID) (inputs : List Input) : Prop :=
+  InputsFit elapsed ρ origin processId inputs ∧
+    (∀ input ∈ inputs, input.eraseTurns = input ∧ input ≠ .wait (.choose [])) ∧
+    ∀ root, roots.lookup origin = some root → ChildrenSpawned elapsed root (inputs.map (renameInput ρ))
+
+/-- Histories without waiting for a choice from no values keep it all. -/
+theorem filter_waits {inputs : List Input} (kept : ∀ input ∈ inputs, input ≠ .wait (.choose [])) :
+    inputs.filter (· != .wait (.choose [])) = inputs :=
+  List.filter_eq_self.mpr fun input mem => by simpa using kept input mem
+
+/-- The processes rebuilt from a key's histories, renamed, are those rebuilt
+from its renamed histories. -/
+theorem entries_rename (elapsed : PID → Nat → Nat) (ignores : ∀ processId processId' count,
+      elapsed processId count = elapsed processId' count) (ρ : Renaming) {roots : List (PID × Task Term)}
+    (rootsFixed : ∀ origin root, roots.lookup origin = some root →
+      ρ.name origin = origin ∧ TaskRenamed ρ origin (ResultRenamed.Same ρ) root root) :
+    ∀ {tasks : List (PID × Option (PID × List Input))} {entries},
+      tasks.mapM (entryOf elapsed roots) = some entries →
+      (∀ processId origin inputs, (processId, some (origin, inputs)) ∈ tasks →
+        HistoryFits elapsed ρ roots processId origin inputs) →
+      ∃ entries', (tasks.map fun (processId, history?) => (ρ.name processId, history?.map fun (origin, inputs) =>
+          (ρ.name origin, (inputs.filter (· != .wait (.choose []))).map (renameInput ρ)))).mapM
+          (entryOf elapsed roots) = some entries' ∧
+        TasksRenamed ρ (ResultRenamed.Same ρ) (entries.map (·.1)) (entries'.map (·.1)) ∧
+        entries'.map (·.2) = (entries.map (·.2)).map fun (processId, origin, inputs, digest) =>
+          (ρ.name processId, ρ.name origin, inputs.map (renameInput ρ), digest)
+  | [], entries, found, _ => by
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at found
+    subst found
+    exact ⟨[], rfl, .nil, rfl⟩
+  | (processId, history?) :: rest, entries, found, fits => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.pure_def] at found
+    cases history? with
+    | none => simp [entryOf] at found
+    | some history =>
+      obtain ⟨origin, inputs⟩ := history
+      cases rootFound : roots.lookup origin with
+      | none => simp [entryOf, rootFound] at found
+      | some root =>
+        cases restFound : rest.mapM (entryOf elapsed roots) with
+        | none => simp [entryOf, rootFound, restFound] at found
+        | some restEntries =>
+          simp only [entryOf, rootFound, restFound, Option.map_some, Option.bind_some, Option.some.injEq] at found
+          subst found
+          obtain ⟨inputsFit, kept, spawned⟩ := fits processId origin inputs List.mem_cons_self
+          obtain ⟨fixedOrigin, rooted⟩ := rootsFixed origin root rootFound
+          obtain ⟨restEntries', restFound', restRenamed, restHistories⟩ := entries_rename elapsed ignores ρ rootsFixed
+            restFound fun processId' origin' inputs' mem => fits processId' origin' inputs' (List.mem_cons_of_mem _ mem)
+          refine ⟨((ρ.name processId, replayAll elapsed root (inputs.map (renameInput ρ))),
+              (ρ.name processId, ρ.name origin, inputs.map (renameInput ρ), (0 : UInt64))) :: restEntries', ?_, ?_, ?_⟩
+          · simp only [List.map_cons, List.mapM_cons, Option.bind_eq_bind, Option.pure_def, entryOf, fixedOrigin,
+              rootFound, restFound', Option.map_some, Option.bind_some, filter_waits fun input mem => (kept input mem).2]
+          · exact .cons ⟨rfl, replayAll_rename elapsed ignores ρ rooted inputsFit (fun input mem => (kept input mem).1)
+              (spawned root rootFound)⟩ restRenamed
+          · simp only [List.map_cons, restHistories]
+
+/-- The outcome of a key renamed. -/
+theorem rename_finished (ρ : Renaming) (key : Canonical.Key) :
+    Option.Rel (ExceptRenamed ρ (ResultRenamed.Same ρ)) key.finished (Canonical.rename ρ key).finished := by
+  have same : (Canonical.rename ρ key).finished = key.finished.map fun
+      | .ok value => .ok (value.rename ρ)
+      | .error raised => .error (ρ.exception raised) := by
+    simp only [Canonical.rename, Canonical.key, Id.run_bind, Id.run_pure, option_idRun_mapM]
+    congr 1
+    funext result
+    cases result <;> simp [Canonical.term_ofRenaming, Canonical.exception_ofRenaming]
+  rw [same]
+  rcases key.finished with _ | (raised | value)
+  · exact .none
+  · exact .some (.error raised)
+  · exact .some (.ok rfl)
+
+/-- Renaming keeps whether a key's run exhausted. -/
+theorem rename_exhausted (ρ : Renaming) (key : Canonical.Key) : (Canonical.rename ρ key).exhausted = key.exhausted := rfl
+
+/-- Rebuilding a key renamed gives the configuration rebuilt from the key,
+renamed. -/
+theorem configOf_rename (elapsed : PID → Nat → Nat) (ignores : ∀ processId processId' count,
+      elapsed processId count = elapsed processId' count) (ρ : Renaming) {roots : List (PID × Task Term)}
+    (rootsFixed : ∀ origin root, roots.lookup origin = some root →
+      ρ.name origin = origin ∧ TaskRenamed ρ origin (ResultRenamed.Same ρ) root root)
+    {key : Canonical.Key} {config : Config Term} {hist : Hist} (rebuilt : configOf elapsed roots key = some (config, hist))
+    (fits : ∀ processId origin inputs, (processId, some (origin, inputs)) ∈ key.tasks →
+      HistoryFits elapsed ρ roots processId origin inputs) :
+    ∃ config' hist', configOf elapsed roots (Canonical.rename ρ key) = some (config', hist') ∧
+      ConfigRenamed ρ (ResultRenamed.Same ρ) config config' := by
+  simp only [configOf, Option.map_eq_some_iff] at rebuilt
+  obtain ⟨entries, found, same⟩ := rebuilt
+  simp only [Prod.mk.injEq] at same
+  obtain ⟨rfl, rfl⟩ := same
+  obtain ⟨entries', found', renamed, -⟩ := entries_rename elapsed ignores ρ rootsFixed found fits
+  refine ⟨.running ((Canonical.rename ρ key).state.state elapsed) (entries'.map (·.1))
+      (Canonical.rename ρ key).finished (Canonical.rename ρ key).exhausted, entries'.map (·.2),
+    by simp only [configOf, rename_tasks, found', Option.map_some], ?_⟩
+  refine ⟨?_, renamed, rename_finished ρ key, rename_exhausted ρ key⟩
+  rw [rename_state, renameState_key elapsed ignores]
 
 end Lynx.Concurrent.Closure
