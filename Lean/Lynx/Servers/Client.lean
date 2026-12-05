@@ -149,7 +149,9 @@ with its reason, and any other return than `{ok, State}` exits with
 `{bad_return_value, Return}`. The client also publishes each state a step
 returns when `publishing` says so. Each turn starts with `Request.iterate`, so
 that a check compares clients between moves by their states. The loop is
-bounded by `bound` turns, which `loop` makes enough for its moves. -/
+bounded by `bound` turns, which `loop` makes enough for its moves. Given
+`{infinity, State}`, the client takes any number of moves, as many as its loop
+has turns. -/
 @[expose] def turn (callbacks : Callbacks) (publishing : Publishing) : Nat → Term → Result
   | 0, _ => .error .exhausted
   | bound + 1, .tuple ⟨[.integer remaining, state]⟩ =>
@@ -162,6 +164,15 @@ bounded by `bound` turns, which `loop` makes enough for its moves. -/
     | .tuple ⟨[.atom "stop", reason, state]⟩ =>
       publish publishing state (exit state reason)
     | returned => .error (.exit (.tuple #[.atom "bad_return_value", returned]))
+  | bound + 1, .tuple ⟨[.atom "infinity", state]⟩ => do
+    let some step := callbacks.«step/1» | .error (.error (.atom "undef"))
+    match ← step state with
+    | .tuple ⟨[.atom "ok", state]⟩ =>
+      publish publishing state
+        (.request (.iterate 0 (.tuple #[.atom "infinity", state])) (turn callbacks publishing bound))
+    | .tuple ⟨[.atom "stop", reason, state]⟩ =>
+      publish publishing state (exit state reason)
+    | returned => .error (.exit (.tuple #[.atom "bad_return_value", returned]))
   | _ + 1, _ => .error .exhausted
 
 /-- Take up to `moves` steps from `state`, then exit with reason `normal`, as
@@ -169,13 +180,19 @@ turns of a loop (`turn`). -/
 @[expose] def loop (callbacks : Callbacks) (publishing : Publishing) (state : Term) (moves : Nat) : Result :=
   .request (.iterate moves (.tuple #[.integer moves, state])) (turn callbacks publishing (moves + 1))
 
+/-- Take any number of steps from `state`, as many as `fuel` turns of a loop. -/
+@[expose] def loopForever (callbacks : Callbacks) (publishing : Publishing) (state : Term) (fuel : Nat) : Result :=
+  .request (.iterate fuel (.tuple #[.atom "infinity", state])) (turn callbacks publishing (fuel + 1))
+
 /-- Run a client in the calling process, from the servers' map, its argument
-and its budget of moves, also publishing its states as `publishing` says. A module
-that does not define a callback raises `undef` once it is called. -/
+and its budget of moves, also publishing its states as `publishing` says. A
+client with `unlimited` moves takes as many as its loop has turns, `moves`. A
+module that does not define a callback raises `undef` once it is called. -/
 @[expose] def run (callbacks : Callbacks) (servers argument : Term) (moves : Nat)
-    (publishing : Publishing := .none) : Result := do
+    (publishing : Publishing := .none) (unlimited : Bool := false) : Result := do
   let some init := callbacks.«init/2» | .error (.error (.atom "undef"))
   let state ← init servers argument
-  publish publishing state (loop callbacks publishing state moves)
+  publish publishing state
+    (if unlimited then loopForever callbacks publishing state moves else loop callbacks publishing state moves)
 
 end Lynx.Servers.Client

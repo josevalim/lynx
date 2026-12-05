@@ -648,6 +648,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Servers.Client.emptyError",
   "Lynx.Servers.Client.exit",
   "Lynx.Servers.Client.loop",
+  "Lynx.Servers.Client.loopForever",
   "Lynx.Servers.Client.publish",
   "Lynx.Servers.Client.publishChanged",
   "Lynx.Servers.Client.run",
