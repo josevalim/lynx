@@ -44,6 +44,42 @@ defmodule Lynx.ServersTest.CallingBumper do
   end
 end
 
+defmodule Lynx.ServersTest.NamingBumper do
+  # Bumps the counter by calling `GenServer.call/3` by name on each move.
+  use Lynx.Recorder
+  use Lynx.Client
+
+  def init(%{counter: counter}, module), do: {counter, module}
+
+  def step({counter, module} = state) do
+    true = function_exported?(module, :call, 3)
+    _ = apply(module, :call, [counter, :bump, :infinity])
+    {:ok, state}
+  end
+end
+
+defmodule Lynx.ServersTest.CheckingBumper do
+  # Bumps the counter on each move, after checking by name, in pure code,
+  # that atoms are atoms.
+  use Lynx.Recorder
+  use Lynx.Client
+
+  def init(%{counter: counter}, module), do: {counter, module}
+
+  def step({counter, module} = state) do
+    true = atoms?(module)
+    _ = GenServer.call(counter, :bump, :infinity)
+    {:ok, state}
+  end
+
+  defp atoms?(module) do
+    check = :erlang.make_fun(module, :is_atom, 1)
+
+    check.(:x) and apply(module, :is_atom, [:y]) and :erlang.module_loaded(module) and
+      :erlang.apply(check, [:z])
+  end
+end
+
 defmodule Lynx.ServersTest.ChoosingBumper do
   # On each move, skips the counter, bumps it through a function value, or
   # stops with `:done`, counting its bumps. It bumps at most once: its third
@@ -111,10 +147,12 @@ defmodule Lynx.ServersTest do
   alias Lynx.ServersTest.{
     Bumper,
     CallingBumper,
+    CheckingBumper,
     ChoosingBumper,
     Counter,
     CountingBumper,
     Flipper,
+    NamingBumper,
     SeeingBumper
   }
 
@@ -226,6 +264,33 @@ defmodule Lynx.ServersTest do
     # so the program's function table is related to its renamings.
     server_law flipper_flips,
       config: %{servers: %{counter: {Flipper, false}}, clients: %{bumpers: {CallingBumper, nil}}},
+      bound: [moves: :infinity, instances: 2],
+      always: flipped?(states.servers.counter),
+      trust: :native,
+      proof: ~LEAN"""
+      exact ⟨8, Lynx.Servers.safely_of_closed (budget := 100000) (by lynx_check_native)⟩
+      """
+
+    # Tests: calls by name (`apply/3`, `function_exported?/3`) in such a law.
+    dynamic &GenServer.call/3
+
+    server_law flipper_flips_by_name,
+      config: %{servers: %{counter: {Flipper, false}}, clients: %{bumpers: {NamingBumper, GenServer}}},
+      bound: [moves: :infinity, instances: 2],
+      always: flipped?(states.servers.counter),
+      trust: :native,
+      proof: ~LEAN"""
+      exact ⟨8, Lynx.Servers.safely_of_closed (budget := 100000) (by lynx_check_native)⟩
+      """
+  end
+
+  laws "flipper by pure name" do
+    # Tests: calls by name in pure code (`make_fun/3`, `apply/2`, `apply/3`,
+    # `module_loaded/1`) in a law over any number of moves.
+    dynamic &:erlang.is_atom/1
+
+    server_law flipper_flips_checking,
+      config: %{servers: %{counter: {Flipper, false}}, clients: %{bumpers: {CheckingBumper, :erlang}}},
       bound: [moves: :infinity, instances: 2],
       always: flipped?(states.servers.counter),
       trust: :native,

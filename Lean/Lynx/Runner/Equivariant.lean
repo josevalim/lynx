@@ -508,6 +508,12 @@ private meta partial def walk (g : MVarId) : WalkM Unit := g.withContext do
   if let some lemma ← lemmaFor? name then
     if ← applyLemma g lemma L then return
     throwError "lynx_internal_equivariant: {name}.equivariant does not apply to{indentExpr L}"
+  -- A built-in over any monad has a lemma for each monad translated code runs
+  -- it in: `equivariantResult` in a process, `equivariantExcept` in pure code.
+  let monadic := name ++ (if isRel tgt then `equivariantResult else `equivariantExcept)
+  if (← getEnv).contains monadic then
+    if ← applyLemma g (← mkConstWithFreshMVarLevels monadic) L then return
+    throwError "lynx_internal_equivariant: {monadic} does not apply to{indentExpr L}"
   -- A helper of the language, as `Option.elim`: unfold it.
   if helpers.contains name then
     if let some (.defnInfo info) := (← getEnv).find? name then
@@ -517,7 +523,8 @@ private meta partial def walk (g : MVarId) : WalkM Unit := g.withContext do
   throwError "lynx_internal_equivariant: no lemma {name}.equivariant, for{indentExpr L}\n\n\
     Laws over any number of moves relate each function their programs run to its renamings of pids \
     and references. Prove `{name}.equivariant`, or list a built-in that compares pids and references \
-    only for equality in `lynx_equivariant_lemmas` (`Lynx/Runner/Equivariant/Builtins.lean`)."
+    only for equality in `lynx_equivariant_lemmas` (`Lynx/Runner/Equivariant/Builtins.lean`). A \
+    built-in over any monad takes `{name}.equivariantResult` and `{name}.equivariantExcept` instead."
 
 /-- Relate two runs of the same match. Discriminants that are not variables are
 first related and generalized on both sides, then each arm is related once to

@@ -653,6 +653,28 @@ theorem _root_.Lynx.Dispatcher.pure.equivariant {dispatcher : Dispatcher} (equiv
   cases equivariant with
   | intro pure _ _ _ => exact pure function arguments
 
+theorem _root_.Lynx.Dispatcher.resolve.equivariant {dispatcher : Dispatcher} (equivariant : dispatcher.Equivariant ρ)
+    (module name : Term) (arity : Nat) :
+    dispatcher.resolve (module.rename ρ) (name.rename ρ) arity = (dispatcher.resolve module name arity).map (Term.rename ρ) := by
+  cases equivariant with
+  | intro _ _ resolve _ => exact resolve module name arity
+
+/-- A term renames to an atom only if it is that atom. -/
+theorem rename_eq_atom (term : Term) (name : String) : term.rename ρ = .atom name ↔ term = .atom name := by
+  constructor
+  · intro same
+    rw [← Term.rename_atom ρ name] at same
+    exact Term.rename_injective ρ same
+  · intro same; subst same; rfl
+
+/-- A term renames to an integer only if it is that integer. -/
+theorem rename_eq_integer (term : Term) (n : Int) : term.rename ρ = .integer n ↔ term = .integer n := by
+  constructor
+  · intro same
+    rw [← Term.rename_integer ρ n] at same
+    exact Term.rename_injective ρ same
+  · intro same; subst same; rfl
+
 theorem foldr_cons_rename : ∀ terms : List Term,
     (terms.foldr Term.cons Term.nil).rename ρ = (Term.renameList ρ terms).foldr Term.cons Term.nil
   | [] => rfl

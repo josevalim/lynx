@@ -4,7 +4,9 @@ public import Lynx.Runner.Equivariant
 public import Lynx.Modules
 
 /-! Equivariance of the built-ins translated code calls (`f.equivariant`),
-proven by `lynx_internal_equivariant` from their definitions. Built-ins that order,
+proven by `lynx_internal_equivariant` from their definitions, and of calls by
+name, which run in any monad, proven by hand for each monad translated code
+runs them in (`f.equivariantResult` and `f.equivariantExcept`). Built-ins that order,
 hash or enumerate pids or references have no lemma: code reaching them is
 proven only through their marked variants (`Lynx.Term.Marked`). -/
 
@@ -144,5 +146,221 @@ public theorem _root_.Erlang.erlang.«monitor/3».equivariant (ρ : Lynx.Concurr
 
 lynx_equivariant_lemmas
   Erlang.erlang.«process_info/2» Erlang.erlang.«element/2»
+
+end Lynx.Equivariance.Builtins
+
+/-! Calls by name, for each monad translated code runs them in. -/
+
+namespace Lynx.Equivariance.Builtins
+
+open Lynx Lynx.Concurrent Lynx.Concurrent.Equivariant
+
+public theorem _root_.Erlang.erlang.«apply/2».equivariantResult (ρ : Renaming) (owner : PID)
+    (dispatcher : Dispatcher) (function arguments : Term) (dispatching : dispatcher.Equivariant ρ) :
+    Rel ρ owner (Erlang.erlang.«apply/2» (m := @Result) dispatcher function arguments)
+      (Erlang.erlang.«apply/2» (m := @Result) dispatcher (function.rename ρ) (arguments.rename ρ)) := by
+  unfold Erlang.erlang.«apply/2»
+  simp only [dispatch_result, properList?_rename]
+  cases Term.properList? arguments with
+  | none => exact .error _
+  | some decoded => exact Dispatcher.call.equivariant dispatching owner function decoded.toArray
+
+public theorem _root_.Erlang.erlang.«apply/2».equivariantExcept (ρ : Renaming)
+    (dispatcher : Dispatcher) (function arguments : Term) (dispatching : dispatcher.Equivariant ρ) :
+    XRel ρ (Erlang.erlang.«apply/2» (m := Except Exception) dispatcher function arguments)
+      (Erlang.erlang.«apply/2» (m := Except Exception) dispatcher (function.rename ρ) (arguments.rename ρ)) := by
+  unfold Erlang.erlang.«apply/2»
+  simp only [dispatch_except, properList?_rename]
+  cases Term.properList? arguments with
+  | none => rfl
+  | some decoded => exact Dispatcher.pure.equivariant dispatching function decoded.toArray
+
+public theorem _root_.Erlang.erlang.«apply/3».equivariantResult (ρ : Renaming) (owner : PID)
+    (dispatcher : Dispatcher) (module name arguments : Term) (dispatching : dispatcher.Equivariant ρ) :
+    Rel ρ owner (Erlang.erlang.«apply/3» (m := @Result) dispatcher module name arguments)
+      (Erlang.erlang.«apply/3» (m := @Result) dispatcher (module.rename ρ) (name.rename ρ) (arguments.rename ρ)) := by
+  unfold Erlang.erlang.«apply/3»
+  simp only [dispatch_result, properList?_rename]
+  split
+  · rename_i moduleName functionName decoded found
+    have length : (Term.renameList ρ decoded).length = decoded.length := by simp [Term.renameList_eq]
+    simp only [Term.rename_atom, found, Option.map_some, length]
+    have resolved := Dispatcher.resolve.equivariant dispatching (.atom moduleName) (.atom functionName) decoded.length
+    simp only [Term.rename_atom] at resolved
+    cases looked : dispatcher.resolve (.atom moduleName) (.atom functionName) decoded.length with
+    | none => exact .error _
+    | some function =>
+      rw [looked, Option.map_some, Option.some.injEq] at resolved
+      have related := Dispatcher.call.equivariant dispatching owner function decoded.toArray
+      rw [← resolved] at related
+      exact related
+  · rename_i other
+    split
+    · rename_i moduleName functionName decoded atomModule atomName found
+      rw [rename_eq_atom] at atomModule atomName
+      subst atomModule atomName
+      cases original : Term.properList? arguments with
+      | none => rw [original] at found; cases found
+      | some decoded' => exact absurd original (other _ _ _ rfl rfl)
+    · exact .error _
+
+public theorem _root_.Erlang.erlang.«apply/3».equivariantExcept (ρ : Renaming)
+    (dispatcher : Dispatcher) (module name arguments : Term) (dispatching : dispatcher.Equivariant ρ) :
+    XRel ρ (Erlang.erlang.«apply/3» (m := Except Exception) dispatcher module name arguments)
+      (Erlang.erlang.«apply/3» (m := Except Exception) dispatcher (module.rename ρ) (name.rename ρ)
+        (arguments.rename ρ)) := by
+  unfold Erlang.erlang.«apply/3»
+  simp only [dispatch_except, properList?_rename]
+  split
+  · rename_i moduleName functionName decoded found
+    have length : (Term.renameList ρ decoded).length = decoded.length := by simp [Term.renameList_eq]
+    simp only [Term.rename_atom, found, Option.map_some, length]
+    have resolved := Dispatcher.resolve.equivariant dispatching (.atom moduleName) (.atom functionName) decoded.length
+    simp only [Term.rename_atom] at resolved
+    cases looked : dispatcher.resolve (.atom moduleName) (.atom functionName) decoded.length with
+    | none => rfl
+    | some function =>
+      rw [looked, Option.map_some, Option.some.injEq] at resolved
+      have related := Dispatcher.pure.equivariant dispatching function decoded.toArray
+      rw [← resolved] at related
+      exact related
+  · rename_i other
+    split
+    · rename_i moduleName functionName decoded atomModule atomName found
+      rw [rename_eq_atom] at atomModule atomName
+      subst atomModule atomName
+      cases original : Term.properList? arguments with
+      | none => rw [original] at found; cases found
+      | some decoded' => exact absurd original (other _ _ _ rfl rfl)
+    · rfl
+
+public theorem _root_.Erlang.erlang.«make_fun/3».equivariantResult (ρ : Renaming) (owner : PID)
+    (dispatcher : Dispatcher) (module name arity : Term) (dispatching : dispatcher.Equivariant ρ) :
+    Rel ρ owner (Erlang.erlang.«make_fun/3» (m := @Result) dispatcher module name arity)
+      (Erlang.erlang.«make_fun/3» (m := @Result) dispatcher (module.rename ρ) (name.rename ρ) (arity.rename ρ)) := by
+  unfold Erlang.erlang.«make_fun/3»
+  split
+  · rename_i moduleName functionName count
+    simp only [Term.rename_atom, Term.rename_integer]
+    have resolved := Dispatcher.resolve.equivariant dispatching (.atom moduleName) (.atom functionName) count
+    simp only [Term.rename_atom] at resolved
+    cases looked : dispatcher.resolve (.atom moduleName) (.atom functionName) count with
+    | none => exact .error _
+    | some function =>
+      rw [looked, Option.map_some, Option.some.injEq] at resolved
+      exact .ok resolved
+  · rename_i other
+    split
+    · rename_i moduleName functionName count atomModule atomName integer
+      rw [rename_eq_atom] at atomModule atomName
+      rw [rename_eq_integer] at integer
+      exact absurd integer (other _ _ _ atomModule atomName)
+    · exact .error _
+
+public theorem _root_.Erlang.erlang.«make_fun/3».equivariantExcept (ρ : Renaming)
+    (dispatcher : Dispatcher) (module name arity : Term) (dispatching : dispatcher.Equivariant ρ) :
+    XRel ρ (Erlang.erlang.«make_fun/3» (m := Except Exception) dispatcher module name arity)
+      (Erlang.erlang.«make_fun/3» (m := Except Exception) dispatcher (module.rename ρ) (name.rename ρ)
+        (arity.rename ρ)) := by
+  unfold Erlang.erlang.«make_fun/3»
+  split
+  · rename_i moduleName functionName count
+    simp only [Term.rename_atom, Term.rename_integer]
+    have resolved := Dispatcher.resolve.equivariant dispatching (.atom moduleName) (.atom functionName) count
+    simp only [Term.rename_atom] at resolved
+    cases looked : dispatcher.resolve (.atom moduleName) (.atom functionName) count with
+    | none => rfl
+    | some function =>
+      rw [looked, Option.map_some, Option.some.injEq] at resolved
+      exact x_pure resolved
+  · rename_i other
+    split
+    · rename_i moduleName functionName count atomModule atomName integer
+      rw [rename_eq_atom] at atomModule atomName
+      rw [rename_eq_integer] at integer
+      exact absurd integer (other _ _ _ atomModule atomName)
+    · rfl
+
+public theorem _root_.Erlang.erlang.«function_exported/3».equivariantResult (ρ : Renaming) (owner : PID)
+    (dispatcher : Dispatcher) (module name arity : Term) :
+    Rel ρ owner (Erlang.erlang.«function_exported/3» (m := @Result) dispatcher module name arity)
+      (Erlang.erlang.«function_exported/3» (m := @Result) dispatcher (module.rename ρ) (name.rename ρ)
+        (arity.rename ρ)) := by
+  unfold Erlang.erlang.«function_exported/3»
+  split
+  · rename_i moduleName functionName count
+    simp only [Term.rename_atom, Term.rename_integer]
+    split
+    · exact .error _
+    · split
+      · rename_i exported _
+        exact .ok (by cases exported <;> simp [Term.true, Term.false])
+      · exact .error _
+  · rename_i other
+    split
+    · rename_i moduleName functionName count atomModule atomName integer
+      rw [rename_eq_atom] at atomModule atomName
+      rw [rename_eq_integer] at integer
+      exact absurd integer (other _ _ _ atomModule atomName)
+    · exact .error _
+
+public theorem _root_.Erlang.erlang.«function_exported/3».equivariantExcept (ρ : Renaming)
+    (dispatcher : Dispatcher) (module name arity : Term) :
+    XRel ρ (Erlang.erlang.«function_exported/3» (m := Except Exception) dispatcher module name arity)
+      (Erlang.erlang.«function_exported/3» (m := Except Exception) dispatcher (module.rename ρ) (name.rename ρ)
+        (arity.rename ρ)) := by
+  unfold Erlang.erlang.«function_exported/3»
+  split
+  · rename_i moduleName functionName count
+    simp only [Term.rename_atom, Term.rename_integer]
+    split
+    · exact rfl
+    · split
+      · rename_i exported _
+        exact x_pure (by cases exported <;> simp [Term.true, Term.false])
+      · exact rfl
+  · rename_i other
+    split
+    · rename_i moduleName functionName count atomModule atomName integer
+      rw [rename_eq_atom] at atomModule atomName
+      rw [rename_eq_integer] at integer
+      exact absurd integer (other _ _ _ atomModule atomName)
+    · exact rfl
+
+public theorem _root_.Erlang.erlang.«module_loaded/1».equivariantResult (ρ : Renaming) (owner : PID)
+    (dispatcher : Dispatcher) (module : Term) :
+    Rel ρ owner (Erlang.erlang.«module_loaded/1» (m := @Result) dispatcher module)
+      (Erlang.erlang.«module_loaded/1» (m := @Result) dispatcher (module.rename ρ)) := by
+  unfold Erlang.erlang.«module_loaded/1»
+  split
+  · rename_i moduleName
+    simp only [Term.rename_atom]
+    split
+    · exact .ok (by simp [Term.true])
+    · exact .error _
+  · rename_i other
+    split
+    · rename_i moduleName atomModule
+      rw [rename_eq_atom] at atomModule
+      exact absurd atomModule (other _)
+    · exact .error _
+
+public theorem _root_.Erlang.erlang.«module_loaded/1».equivariantExcept (ρ : Renaming)
+    (dispatcher : Dispatcher) (module : Term) :
+    XRel ρ (Erlang.erlang.«module_loaded/1» (m := Except Exception) dispatcher module)
+      (Erlang.erlang.«module_loaded/1» (m := Except Exception) dispatcher (module.rename ρ)) := by
+  unfold Erlang.erlang.«module_loaded/1»
+  split
+  · rename_i moduleName
+    simp only [Term.rename_atom]
+    split
+    · exact x_pure (by simp [Term.true])
+    · exact rfl
+  · rename_i other
+    split
+    · rename_i moduleName atomModule
+      rw [rename_eq_atom] at atomModule
+      exact absurd atomModule (other _)
+    · exact rfl
 
 end Lynx.Equivariance.Builtins
