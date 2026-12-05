@@ -147,8 +147,7 @@ defmodule Lynx.ServersTest.ChoosingBumper do
 end
 
 defmodule Lynx.ServersTest.SeeingBumper do
-  # Bumps the counter on each move, publishing the count it was given until
-  # it publishes that it forgot it.
+  # Bumps the counter on each move, keeping the count it was given last.
   use Lynx.Recorder
   use Lynx.Client
 
@@ -156,8 +155,7 @@ defmodule Lynx.ServersTest.SeeingBumper do
 
   def step(%{counter: counter} = state) do
     seen = GenServer.call(counter, :bump, :infinity)
-    _ = Lynx.Client.update(%{state | seen: seen})
-    {:ok, Lynx.Client.update(%{state | seen: nil})}
+    {:ok, %{state | seen: seen}}
   end
 end
 
@@ -207,8 +205,7 @@ defmodule Lynx.ServersTest do
   def counted?([{_, count}], bumpers),
     do: count == :lists.foldl(fn {_, %{bumps: bumps}}, sum -> bumps + sum end, 0, bumpers)
 
-  # Every count a client was given, and has not forgotten, is below the
-  # counter's.
+  # Every count a client was given is below the counter's.
   def behind?([{_, count}], bumpers), do: seen_below?(count, bumpers)
 
   defp seen_below?(_count, []), do: true
@@ -217,14 +214,11 @@ defmodule Lynx.ServersTest do
   defp seen_below?(count, [{_, %{seen: seen}} | bumpers]),
     do: seen < count and seen_below?(count, bumpers)
 
-  # The flipper holds a boolean.
-  def flipped?([{_, state}]), do: is_boolean(state)
-
   # Servers that defer their replies with `GenServer.reply/2` are verified in
   # examples/model_checker/lock.exs, too costly to run here.
   laws "counter" do
-    # Tests: `ensures:` reading `states` at the end of every run, servers and
-    # clients publishing without checks, `Lynx.Client.choices/1` (the count
+    # Tests: `ensures:` reading `states` at the end of every run, servers
+    # recording their states, `Lynx.Client.choices/1` (the count
     # matches the bumps whichever way each client chooses, including
     # stopping), a check applying function values, and the kernel
     # (`lynx_check_kernel`) leaving unknown a law argument the clients receive but
@@ -243,17 +237,14 @@ defmodule Lynx.ServersTest do
         (by lynx_check_kernel)
       """
 
-    # Tests: `invariants:`, `always:` (checked as servers publish and at the
-    # end) with a recursive helper, `Lynx.Client.update/1`, `trust: :native` with `lynx_check_native`, and
-    # `lynx_counterexample` on a law that holds. Clients forget the count
-    # they were given before they finish, so only checks during runs could
-    # catch a counter that forgets to count a bump. The kernel checks of
-    # invariants and `always:` are in Lean/LynxTest/Servers.lean.
+    # Tests: `invariants:`, `ensures:` with a recursive helper, `trust: :native`
+    # with `lynx_check_native`, and `lynx_counterexample` on a law that holds.
+    # The kernel checks of invariants are in Lean/LynxTest/Servers.lean.
     server_law clients_see_behind,
       config: %{servers: %{counter: {Counter, 0}}, clients: %{bumpers: {SeeingBumper, nil}}},
       bound: [moves: 1, instances: 2],
       invariants: [counter: is_integer(state) and state >= 0],
-      always: behind?(states.servers.counter, states.clients.bumpers),
+      ensures: behind?(states.servers.counter, states.clients.bumpers),
       trust: :native,
       proof: ~LEAN"""
       refine ⟨8, ?_⟩
@@ -276,8 +267,8 @@ defmodule Lynx.ServersTest do
         (by lynx_witness)
       """
 
-    # Tests: a law whose property does not read `states`, so nothing
-    # publishes, `Lynx.Client.choose/1` on a range, and a law argument the
+    # Tests: a law whose property does not read `states`, so no server
+    # records its states, `Lynx.Client.choose/1` on a range, and a law argument the
     # clients receive in a struct and branch on, which the proof takes from
     # `requires:` case by case.
     server_law bumpers_may_finish(most),
@@ -314,7 +305,7 @@ defmodule Lynx.ServersTest do
       have started : ∃ count : Int, 0 ≤ count ∧ start = .integer count := by
         cases start <;> simp_all [«counter_counts:requires/1», Erlang.erlang.«is_integer/1»,
           Lynx.Except.andAlso, Lynx.Term.true]
-      refine Lynx.Servers.invariably_of_allowed _ _ _ _ _ _ _
+      refine Lynx.Servers.invariably_of_allowed _ _ _ _ _ _
         (.ofRecords (Lynx.Servers.serversOk _) (Lynx.Servers.serversCarry _))
         (fun _ _ => id) (.single (invariant := fun state => «counter_counts:invariant:counter/2» start state = _)
           { allowed := fun _ holds => Lynx.Servers.serversOk_self (index := 0) rfl holds
@@ -367,7 +358,7 @@ defmodule Lynx.ServersTest do
           | exact ⟨_, rfl⟩
           | exact absurd holds (other _ d fun _ same => by cases same)
       intro depth moves instances
-      refine Lynx.Servers.invariably_of_allowed _ _ _ _ _ _ _
+      refine Lynx.Servers.invariably_of_allowed _ _ _ _ _ _
         (.ofRecords (Lynx.Servers.serversOk _) (Lynx.Servers.serversCarry _))
         (fun _ _ => id) (.single (invariant := fun state => ∃ d : Nat,
             Lynx.apply «counter_stays_integer:invariant:counter/1» Erlang.program.fun_table d
@@ -391,7 +382,8 @@ defmodule Lynx.ServersTest do
 
   laws "flipper" do
     # Tests: `bound: [moves: :infinity, instances: n]`, proven by the closure
-    # search for any number of moves, with clients calling function values
+    # search for any number of moves, with a server invariant the closure
+    # relates to its renamings, with clients calling function values
     # and calling by name, from their process (`apply/3`,
     # `function_exported?/3`) and from pure code (`make_fun/3`, `apply/2`,
     # `apply/3`, `module_loaded/1`), so the program's function table and
@@ -407,7 +399,7 @@ defmodule Lynx.ServersTest do
         clients: %{bumpers: {CheckingBumper, :erlang}}
       },
       bound: [moves: :infinity, instances: 1],
-      always: flipped?(states.servers.counter),
+      invariants: [counter: is_boolean(state)],
       trust: :native,
       proof: ~LEAN"""
       exact ⟨8, Lynx.Servers.safely_of_closed (budget := 100000) (by lynx_check_native)⟩
@@ -429,7 +421,6 @@ defmodule Lynx.ServersTest do
         clients: %{bumpers: {NamingBumper, GenServer}}
       },
       bound: [moves: :infinity, instances: 1],
-      always: flipped?(states.servers.counter) and is_boolean(start),
       trust: :native,
       proof: ~LEAN"""
       have : start = .atom "false" ∨ start = .atom "true" := by

@@ -8,12 +8,6 @@ public section
 
 namespace Elixir.Lynx.Client
 
-/-- Publish the client's state in the middle of a step, and return it, as
-`Lynx.Client.update/1` does in a law over servers (`Lynx.Servers.Client.update`). -/
-@[expose] def «update/1» (_dispatcher : _root_.Lynx.Dispatcher) (state : _root_.Lynx.Term) :
-    _root_.Lynx.Result :=
-  _root_.Lynx.Servers.Client.update state
-
 /-- Continue with any value of a list or range, as `Lynx.Client.choose/1` does in a
 law over servers (`Lynx.Servers.Client.choose`): every value is explored. -/
 @[expose] def «choose/1» (_dispatcher : _root_.Lynx.Dispatcher) (enumerable : _root_.Lynx.Term) :

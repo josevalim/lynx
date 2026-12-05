@@ -3,9 +3,9 @@
 # A lock server grants itself to one caller at a time, queueing the others
 # and replying to them later with GenServer.reply/2. Over every interleaving
 # of two lockers taking one move each, the lock ends free whichever way each
-# locker chooses, and a locker that publishes that it holds the lock is its
-# holder. Two more laws find a run where the second locker takes the lock,
-# and a run that finishes for each number of times the lockers may lock. The
+# locker chooses, and the lock is held whenever someone waits for it. Two more
+# laws find a run where the second locker takes the lock, and a run that
+# finishes for each number of times the lockers may lock. The
 # last law holds for any number of lockers, each taking any number of moves:
 # rather than exploring runs, its proof shows that every callback keeps the
 # lock's invariant, and that the lockers only call the lock. The server and
@@ -54,23 +54,6 @@ defmodule Locker do
   end
 end
 
-defmodule HoldingLocker do
-  # Takes and releases the lock on each move, publishing whether it holds it
-  # once it does, and before it asks to release it.
-  use Lynx.Recorder
-  use Lynx.Client
-
-  def init(%{lock: lock}, _arg), do: %{lock: lock, holding: false}
-
-  def step(%{lock: lock} = state) do
-    :ok = GenServer.call(lock, :lock, :infinity)
-    _ = Lynx.Client.update(%{state | holding: true})
-    state = Lynx.Client.update(%{state | holding: false})
-    :ok = GenServer.call(lock, :unlock, :infinity)
-    {:ok, state}
-  end
-end
-
 defmodule ChoosingLocker do
   # On each move, skips the lock, takes and releases it, or stops with
   # `:crashed`, counting how many times it took it. It takes it at most once:
@@ -103,46 +86,22 @@ defmodule LockProofsTest do
   use ExUnit.Case, async: true
   use Lynx.Case
 
-  # Every locker that published that it holds the lock is the lock's holder.
-  def only_the_holder_holds?([{_, lock}], lockers), do: holders_hold?(lock.holder, lockers)
-
-  defp holders_hold?(_holder, []), do: true
-
-  defp holders_hold?(holder, [{pid, %{holding: true}} | lockers]),
-    do: holder != nil and elem(holder, 0) == pid and holders_hold?(holder, lockers)
-
-  defp holders_hold?(holder, [_ | lockers]), do: holders_hold?(holder, lockers)
-
   laws "lock" do
     postlude "lock/postlude"
 
-    # The lock ends free whichever way each locker chooses, for any argument
-    # the lockers receive but never read: the kernel leaves it unknown.
+    # The lock ends free whichever way each locker chooses, and is held
+    # whenever someone waits for it, for any argument the lockers receive but
+    # never read: the kernel leaves it unknown.
     server_law lockers_finish(argument),
       config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {ChoosingLocker, argument}}},
       bound: [moves: 1, instances: 2],
+      invariants: [lock: state.holder != nil or state.waiting == []],
       ensures: match?([{_, %{holder: nil, waiting: []}}], states.servers.lock),
       proof: ~LEAN"""
       refine ⟨8, ?_⟩
       exact Lynx.Servers.concurrent_of_check
         (Lynx.apply «lockers_finish:server/1» [] 8 argument) 1 2 256
         (by lynx_check)
-      """
-
-    # The lock is held whenever someone waits for it, and only its holder
-    # says it holds it, checked as the lock publishes and at the end.
-    # Should the check fail, `lynx_counterexample` shows a run breaking the law.
-    server_law only_the_holder_holds,
-      config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {HoldingLocker, nil}}},
-      bound: [moves: 1, instances: 2],
-      invariants: [lock: state.holder != nil or state.waiting == []],
-      always: only_the_holder_holds?(states.servers.lock, states.clients.lockers),
-      trust: :native,
-      proof: ~LEAN"""
-      refine ⟨8, ?_⟩
-      exact Lynx.Servers.concurrent_of_check
-        (Lynx.apply «only_the_holder_holds:server/0» [] 8) 1 2 1024
-        (by first | lynx_check | lynx_counterexample)
       """
 
     # Each locker first chooses to skip, so reaching a run where the second
@@ -185,7 +144,7 @@ defmodule LockProofsTest do
       invariants: [lock: state.holder != nil or state.waiting == []],
       proof: ~LEAN"""
       intro depth moves instances
-      refine Lynx.Servers.invariably_of_receives_single _ _ _ _ _ _ _ Locked Called
+      refine Lynx.Servers.invariably_of_receives_single _ _ _ _ _ _ Locked Called
         (fun _ => locked_holds _) (lock_keeps _) (.ok lock_init) fun role inside _ => ?_
       simp only [List.mem_singleton] at inside
       subst inside

@@ -508,8 +508,7 @@ defmodule Lynx.CaseTest do
             {quote(do: [invariants: true]),
              "server law :invariants must be a keyword list from server names to properties"},
             {quote(do: [invariants: [lock: true, lock: false]]),
-             "server law :invariants must be a keyword list from server names to properties"},
-            {quote(do: [always: true]), "law accepts only one of :always, :ensures, and :reaches"}
+             "server law :invariants must be a keyword list from server names to properties"}
           ] do
         options =
           quote(do: [config: %{}, bound: [moves: 1, instances: 1], ensures: true]) ++ options

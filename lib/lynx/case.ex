@@ -316,11 +316,11 @@ defmodule Lynx.Case do
       of each role, each taking any number of steps, and states that nothing
       fails at any point of any run: the root does not end, every server it
       started is still running, and every client is running or ended without
-      failing. Its `:always` property, if any, holds at every point of every run
-      once every client published. It also states that a run that cannot go on
-      has started every server and client, every client has ended, which clients
-      do only by stopping, and the only processes left besides the root are the
-      servers, each waiting in its loop for its next message. So a law fails
+      failing. Servers check their `:invariants`, if any, after each callback.
+      It also states that a run that cannot go on has started every server and
+      client, every client has ended, which clients do only by stopping, and
+      the only processes left besides the root are the servers, each waiting
+      in its loop for its next message. So a law fails
       when `c:GenServer.init/1` never returns, when every client waits for a
       reply that never comes, when a server is stuck in a callback, or when a
       process a server or client started is left waiting forever. It states no
@@ -335,10 +335,9 @@ defmodule Lynx.Case do
       group runs is proven equivariant as it is translated. It states
 
           ∃ depth : Nat, Lynx.Servers.safely servers clients
-            (Lynx.apply «name:server/0» Erlang.program.fun_table depth) check
+            (Lynx.apply «name:server/0» Erlang.program.fun_table depth)
 
-      where `check` is the `:always` property, as the servers check it
-      (`Lynx.Servers.always`), and is left out without one, and is proven with
+      and is proven with
 
           exact ⟨8, Lynx.Servers.safely_of_closed (budget := 100000) (by lynx_check_native)⟩
 
@@ -349,9 +348,8 @@ defmodule Lynx.Case do
 
       Given the law's arguments and its `requires` hypothesis, if any, it
       states the same of `«name:server/n» Erlang.program.fun_table depth
-      args`, and its `:always` property receives the arguments. It explores
-      once for each of their values, so its `:requires` admits finitely
-      many, which its proof takes case by case. For
+      args`. It explores once for each of their values, so its `:requires`
+      admits finitely many, which its proof takes case by case. For
       `server_law name(start), requires: start in [0, 1], ...`:
 
           have : start = .integer 0 ∨ start = .integer 1 := by
@@ -374,8 +372,8 @@ defmodule Lynx.Case do
       renaming cannot shift.
 
       Compared with `bound: [moves: k, instances: n]`, which checks every run
-      to its end, a law over any number of moves checks what holds at every
-      point of every run, and that no run gets stuck with work left, but not
+      to its end, a law over any number of moves checks that every point of
+      every run is safe, and that no run gets stuck with work left, but not
       that every client makes progress. A client stuck forever while another
       keeps taking moves goes unnoticed as long as the others never stop, as
       no such run ends or gets stuck. It is caught when the other clients may
@@ -500,29 +498,8 @@ defmodule Lynx.Case do
       `{:lynx_invariant, value}`, without calling `c:GenServer.terminate/2`,
       and a property that raises ends the server as a crash does. Either
       fails the run, as a failed assertion would, so invariants are checked
-      alongside the law's `:ensures` or `:reaches`. As each server checks its
-      own state, invariants add no steps to the runs.
-
-    * `:always` — a property of `states` that holds at every point of every
-      run, in place of `:ensures` and `:reaches`. In a law over a number of
-      moves, it is evaluated each time a server publishes, before it replies,
-      once every client published, and at the end of the run, as `:ensures`
-      is. So it never sees a client
-      state that appears and disappears between two server callbacks, nor
-      what servers do while a client is still in `c:Lynx.Client.init/2`. When
-      a server finds it is not `true`, the server exits with
-      `{:lynx_always, value}`, which fails the run: when it raises, `value`
-      is `{:lynx_raised, reason}`, with the reason the exception would exit
-      with, and when it applies a function value that needs a process, as one
-      that sends does, `:lynx_impure`. A property that does not return within
-      the depth exhausts the run. A law over any number of moves also checks
-      it of the published states at every point of every run, once every
-      client published, whichever process published last, so it sees client
-      states between server callbacks too. Servers publish as their callbacks
-      return, so a property comparing a client's state with a server's must
-      allow for a client that has already seen a reply, such as one a server
-      sent with `GenServer.reply/2`, before the server published the state
-      it continues with.
+      alongside the law's `:ensures` or `:reaches`, if any. As each server
+      checks its own state, invariants add no steps to the runs.
 
   ## Proofs
 
@@ -532,10 +509,9 @@ defmodule Lynx.Case do
   without steps: a run settles (`Lynx.Servers.settled`) when its root is still
   waiting, after spawning every server and client, every server, and only
   them, is left, each waiting in its loop for its next message, and the law's
-  `ensures:` or `reaches:` property, or its
-  `always:` property, holds of the final states (`Lynx.Servers.meets`). With
-  `servers` servers and `clients` clients in total, an `ensures:` or `always:`
-  law states that every run settles, as `Lynx.concurrent` does of outcomes, and
+  `ensures:` or `reaches:` property holds of the final states
+  (`Lynx.Servers.meets`). With `servers` servers and `clients` clients in
+  total, an `ensures:` law states that every run settles, as `Lynx.concurrent` does of outcomes, and
   a `reaches:` law that some run does, as `Lynx.reachable` does:
 
   ```lean
@@ -588,19 +564,6 @@ defmodule Lynx.Case do
       compile_error!(env, "law options must be a keyword list")
     end
 
-    # A law states one property, which may be always.
-    {always, opts} =
-      if Keyword.has_key?(opts, :always) do
-        if Keyword.has_key?(opts, :ensures) or Keyword.has_key?(opts, :reaches) do
-          compile_error!(env, "law accepts only one of :always, :ensures, and :reaches")
-        end
-
-        {always, opts} = Keyword.pop_first(opts, :always)
-        {{:ok, always}, opts}
-      else
-        {nil, opts}
-      end
-
     # Whether a law states a property depends on its bound, which is evaluated
     # in the module body, so the translator checks it.
     {expected, reaches?, proof} = law_options(env, opts, [:config, :bound, :invariants], false)
@@ -651,12 +614,8 @@ defmodule Lynx.Case do
           Map.put(law, :invariants, for({server, helper, _} <- invariants, do: {server, helper})),
         else: law
 
-    always_name = :"#{name}:always"
-    law = if always, do: Map.put(law, :always, always_name), else: law
-
-    # Servers and clients publish their states only for a property that reads them.
-    property = with {:ok, always} <- always, do: always, else: (_ -> expected)
-    law_publishes? = always != nil or reads_states?(property)
+    # Servers record their states only for a property that reads them.
+    law_publishes? = reads_states?(expected)
     law = Map.put(law, :publishes, law_publishes?)
 
     law =
@@ -705,18 +664,6 @@ defmodule Lynx.Case do
         end
       end
 
-    always =
-      with {:ok, always} <- always do
-        quote generated: true do
-          @doc false
-          def unquote(always_name)(
-                unquote_splicing(helper_args),
-                unquote({:states, [generated: true], nil})
-              ),
-              do: unquote(always)
-        end
-      end
-
     # A property that does not read `states` is given `[]`, so the states
     # are bound out of reach, and a macro reading them fails to compile.
     states =
@@ -738,7 +685,6 @@ defmodule Lynx.Case do
       quote generated: true do
         unquote(requires)
         unquote_splicing(invariants)
-        unquote(always)
         unquote(ensures)
 
         @doc false

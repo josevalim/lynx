@@ -20,7 +20,7 @@ open Lynx Lynx.Concurrent
 
 /-- Whether a configuration of a law with `servers` servers and `clients`
 clients is safe: the root has not ended, as it would once a server it is
-linked to crashed or a check of the law failed, every server it started is
+linked to crashed or failed its invariant, every server it started is
 still running, and every client it started is running or ended without
 failing, as it recorded (`Client.done`). Servers and clients are the root's
 children, in order. A run that has not started them yet is safe. As in
@@ -56,25 +56,13 @@ callback, or a process a server or client started waits forever. -/
       tasks.all (left servers)
   | .start .. => true
 
-/-- Whether a law's check of the states its servers and clients published
-holds of a configuration, returning `true`, as its `always` property does
-(`Lynx.Servers.always`), which holds until every client published. A run that
-has not started yet holds. -/
-@[expose] def checked (check : List (PID × Term) → Term) : Config Term → Bool
-  | .running state _ _ _ => match check state.published with
-    | .atom "true" => true
-    | _ => false
-  | .start .. => true
-
-/-- Every configuration every run of a law reaches is safe and meets `check`,
-the law's `always` property of the published states. One without steps, none
-of whose processes waits forever as a loop out of turns does, is also done.
-This holds whatever number of turns the loops of its servers and clients take
-(`Lynx.Concurrent.Loop.top`), and for every time elapsed. -/
-def safely (servers clients : Nat) (computation : Result)
-    (check : List (PID × Term) → Term := fun _ => .atom "true") : Prop :=
+/-- Every configuration every run of a law reaches is safe. One without steps,
+none of whose processes waits forever as a loop out of turns does, is also
+done. This holds whatever number of turns the loops of its servers and clients
+take (`Lynx.Concurrent.Loop.top`), and for every time elapsed. -/
+def safely (servers clients : Nat) (computation : Result) : Prop :=
   ∀ (turns : Nat) elapsed events last, Run (.start {} computation elapsed (some turns)) events last →
-    safe servers clients last = true ∧ checked check last = true ∧
+    safe servers clients last = true ∧
     ∀ state tasks finished, last = .running state tasks finished false → (∀ entry ∈ tasks, entry.2.idle = false) →
       (∀ event next, ¬ Step last event next) → done servers clients last = true
 
@@ -132,17 +120,16 @@ private theorem safe_below (servers clients : Nat) {config config' : Config Term
     refine ⟨⟨⟨finishes, spent_below tasksBelow none'⟩, ?_⟩, ?_⟩ <;> simp only [any_pid pids] <;> assumption
   · simp [safe] at safe'
 
-/-- A configuration is safe, and its check holds, when they do after a
-process's own forced step or forced handling of a signal, which keeps the
-processes, the published states, and the root's children. -/
-private theorem safe_forced (servers clients : Nat) (check : List (PID × Term) → Term) {elapsed : PID → Nat → Nat}
+/-- A configuration is safe when it is after a process's own forced step or
+forced handling of a signal, which keeps the processes, the published states,
+and the root's children. -/
+private theorem safe_forced (servers clients : Nat) {elapsed : PID → Nat → Nat}
     {state : State} {tasks : List (PID × Concurrent.Task Term)} {finished : Option (Except Exception Term)}
     {key : Key} {event : Event} {next : Config Term}
     (reachable : (Config.running state tasks finished false).Reachable elapsed) (alone : key.takenAlone = true)
     (forced : (key, event, next, true) ∈ (Config.running state tasks finished false).taggedSteps)
-    (accepted : (safe servers clients next && checked check next) = true) :
-    (safe servers clients (.running state tasks finished false) &&
-      checked check (.running state tasks finished false)) = true := by
+    (accepted : safe servers clients next = true) :
+    safe servers clients (.running state tasks finished false) = true := by
   obtain ⟨state', tasks', rfl, published, children, related⟩ := Closure.forced_keeps reachable alone forced
   have pids := Closure.pids_of_rel (first := fun entry : PID × Concurrent.Task Term => entry.1)
     (second := fun entry : PID × Concurrent.Task Term => entry.1) related
@@ -155,10 +142,10 @@ private theorem safe_forced (servers clients : Nat) (check : List (PID × Term) 
     | cons head _ ih =>
       simp only [List.all_cons, Bool.and_eq_true, Bool.not_eq_true'] at none' ⊢
       exact ⟨Bool.eq_false_iff.mpr fun spent => by simp [head.2 spent] at none', ih none'.2⟩
-  simp only [safe, checked, Bool.and_eq_true] at accepted ⊢
-  obtain ⟨⟨⟨⟨finishes, none'⟩, served⟩, clients'⟩, checks⟩ := accepted
+  simp only [safe, Bool.and_eq_true] at accepted ⊢
+  obtain ⟨⟨⟨finishes, none'⟩, served⟩, clients'⟩ := accepted
   rw [published, children] at *
-  refine ⟨⟨⟨⟨finishes, spent related none'⟩, ?_⟩, ?_⟩, checks⟩ <;> simp only [any_pid pids] <;> assumption
+  refine ⟨⟨⟨finishes, spent related none'⟩, ?_⟩, ?_⟩ <;> simp only [any_pid pids] <;> assumption
 
 private theorem ended_rename (ρ : Renaming) (published : Option Term) :
     ended (published.map (Term.rename ρ)) = ended published := by
@@ -348,38 +335,6 @@ private theorem done_renamed (servers clients : Nat) {ρ : Renaming} (children :
     by simpa only [anyPid_renamed children tasksRenamed] using done'.1.2⟩, ?_⟩
   exact all_of_rel tasksRenamed (fun _ _ related left' => left_renamed servers children related left') done'.2
 
-private theorem checked_withElapsed (check : List (PID × Term) → Term) (elapsed : PID → Nat → Nat)
-    (config : Config Term) : checked check (config.withElapsed elapsed) = checked check config := by
-  rcases config with _ | ⟨state, tasks, finished, exhausted⟩ <;> rfl
-
-private theorem checked_below (check : List (PID × Term) → Term) {config config' : Config Term}
-    (below : ConfigBelow .positive config config') (checked' : checked check config' = true) :
-    checked check config = true := by
-  rcases config with _ | ⟨state, tasks, finished, exhausted⟩ <;>
-    rcases config' with _ | ⟨state', tasks', finished', exhausted'⟩
-  all_goals try exact absurd below id
-  obtain ⟨rfl, -, rfl, rfl⟩ := below
-  exact checked'
-
-private theorem checked_renamed (check : List (PID × Term) → Term) {ρ : Renaming}
-    (checks : ρ.CheckRenamed ⟨check⟩ ⟨check⟩) {config config' : Config Term}
-    (renamed : ConfigRenamed ρ (ResultRenamed.Same ρ) config config') (checked' : checked check config = true) :
-    checked check config' = true := by
-  rcases config with _ | ⟨state, tasks, finished, exhausted⟩ <;>
-    rcases config' with _ | ⟨state', tasks', finished', exhausted'⟩
-  all_goals try exact absurd renamed id
-  obtain ⟨rfl, -, -, rfl⟩ := renamed
-  have published : (ρ.state state).published =
-      state.published.map fun entry => (ρ.name entry.1, entry.2.rename ρ) := rfl
-  have renamedCheck : check (ρ.state state).published = (check state.published).rename ρ := by
-    rw [published]; exact checks state.published
-  simp only [checked] at checked' ⊢
-  rw [renamedCheck]
-  split at checked'
-  · rename_i holds
-    rw [holds]; rfl
-  · cases checked'
-
 private theorem safe_renamed (servers clients : Nat) {ρ : Renaming} (children : ∀ n, ρ.number [] n = n)
     {state : State} {tasks : List (PID × Concurrent.Task Term)} {finished : Option (Except Exception Term)} {exhausted : Bool}
     {config' : Config Term}
@@ -423,18 +378,10 @@ private theorem safe_renamed (servers clients : Nat) {ρ : Renaming} (children :
 itself by every renaming that keeps the root's children, as
 `Lynx.Servers.safely_of_closed` needs (`Lynx.Servers.root.equivariant`): the
 names, modules and arguments of its servers and roles have no pids or
-references, and each callback, its `always` property, if any, and each entry
-of the program's function table (`Lynx.Term.FunTable.Equivariant`) are proven
+references, and each callback and each entry of the program's function table (`Lynx.Term.FunTable.Equivariant`) are proven
 by `lynx_internal_equivariant` from the equivariance of the functions it
 calls. -/
 syntax "lynx_root_equivariant" : tactic
-
-/-- Prove a law's check of the published states related to itself by every
-renaming that keeps the root's children, as `Lynx.Servers.safely_of_closed`
-needs: a law without an `always` property checks nothing, and one with it
-checks a property `lynx_internal_equivariant` proves equivariant
-(`Lynx.Servers.always_rename`). -/
-syntax "lynx_check_equivariant" : tactic
 
 /-- A law's runs are all safe, and done once they have no steps, when the
 closure search closes over them, accepting only configurations that are safe
@@ -444,32 +391,23 @@ keeps the root's children, which the law names
 (`Lynx.Concurrent.Equivariant.Rel`), as `lynx_root_equivariant` proves when it
 is not given. -/
 theorem safely_of_closed {computation : Result} {servers clients budget : Nat}
-    {check : List (PID × Term) → Term}
     (closes : Closure.closed computation
-      (fun config => (safe servers clients config && checked check config) && config.uncanceled) budget
+      (fun config => safe servers clients config && config.uncanceled) budget
       (stuck := done servers clients) = true)
     (equivariant : ∀ ρ : Renaming, (∀ n, ρ.number [] n = n) → Equivariant.Rel ρ [] computation computation := by
-      lynx_root_equivariant)
-    (checks : ∀ ρ : Renaming, (∀ n, ρ.number [] n = n) → ρ.CheckRenamed ⟨check⟩ ⟨check⟩ := by
-      lynx_check_equivariant) :
-    safely servers clients computation check := fun turns elapsed events last run => by
-  obtain ⟨accepted, stops⟩ := Closure.closed_sound_uncanceled closes equivariant (fun _ _ _ => by simp [safe, checked])
-    (fun _ _ _ _ _ _ _ children renamed accepted => by
-      simp only [Bool.and_eq_true] at accepted ⊢
-      exact ⟨safe_renamed servers clients children renamed accepted.1,
-        checked_renamed check (checks _ children) renamed accepted.2⟩)
-    (fun _ _ below accepted => by
-      simp only [Bool.and_eq_true] at accepted ⊢
-      exact ⟨safe_below servers clients below accepted.1, checked_below check below accepted.2⟩)
-    (fun config => by simp only [safe_withElapsed, checked_withElapsed])
+      lynx_root_equivariant) :
+    safely servers clients computation := fun turns elapsed events last run => by
+  obtain ⟨accepted, stops⟩ := Closure.closed_sound_uncanceled closes equivariant (fun _ _ _ => by simp [safe])
+    (fun _ _ _ _ _ _ _ children renamed accepted => safe_renamed servers clients children renamed accepted)
+    (fun _ _ below accepted => safe_below servers clients below accepted)
+    (fun config => by simp only [safe_withElapsed])
     (fun _ _ _ children renamed done' => done_renamed servers clients children renamed done')
     (fun _ _ below done' => done_below servers clients below done')
     (fun config => done_withElapsed servers clients _ config)
     (fun _ _ _ _ _ _ reachable alone forced accepted =>
-      safe_forced servers clients check reachable alone forced accepted)
+      safe_forced servers clients reachable alone forced accepted)
     (some turns) elapsed events last run
-  simp only [Bool.and_eq_true] at accepted
-  exact ⟨accepted.1, accepted.2, stops⟩
+  exact ⟨accepted, stops⟩
 
 end Lynx.Servers
 

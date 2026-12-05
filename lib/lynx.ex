@@ -616,7 +616,6 @@ defmodule Lynx do
           optional(:requires) => atom(),
           optional(:ensures) => atom(),
           optional(:reaches) => atom(),
-          optional(:always) => atom(),
           optional(:config) => map(),
           optional(:bound) => keyword(),
           optional(:invariants) => [{atom(), atom()}],
@@ -799,10 +798,8 @@ defmodule Lynx do
       taking at most `k` steps each. Their `:ensures` or `:reaches` receives
       the final states of the servers and clients, at the end of a run. They
       may also set `:invariants`, a list of server names and the names of
-      properties of their states, `:always`, instead of `:ensures` and
-      `:reaches`, the name of a property of the published states, and
-      `:publishes`, whether the servers and clients keep their states for
-      the law's properties, which `:always` implies.
+      properties of their states, and `:publishes`, whether the servers
+      record their states for the law's properties.
       Without publishing, `:ensures` and `:reaches` receive `[]`. See
       `Lynx.Case.server_law/2` for more information.
 

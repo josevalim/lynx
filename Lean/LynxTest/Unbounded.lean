@@ -56,7 +56,7 @@ theorem counter_records_counts (dispatcher : Dispatcher) (client : Client.Callba
     (run : Run (.start {} (root dispatcher [counterServer] [⟨.atom "callers", client, .nil⟩] moves instances true)
       elapsed) events (.running state tasks finished exhausted)) :
     ∀ recorded, (state.process [1]).recorded = some recorded → Counted recorded := by
-  have good := invariably_root dispatcher _ _ moves instances none [Counted] [Counted] rfl
+  have good := invariably_root dispatcher _ _ moves instances [Counted] [Counted] rfl
     (fun _ invariant found => ⟨invariant, found, fun _ holds => holds⟩)
     (fun index server invariant found found' => by
       cases index with
@@ -115,7 +115,7 @@ theorem relays_keep_both (dispatcher : Dispatcher) (moves instances : Nat)
       moves instances true) elapsed) events (.running state tasks finished exhausted)) :
     (∀ recorded, (state.process [1]).recorded = some recorded → Counted recorded) ∧
     ∀ recorded, (state.process [2]).recorded = some recorded → Integers recorded := by
-  have good := invariably_root dispatcher _ _ moves instances none [Counted, Integers] [Counted, Integers] rfl
+  have good := invariably_root dispatcher _ _ moves instances [Counted, Integers] [Counted, Integers] rfl
     (fun _ invariant found => ⟨invariant, found, fun _ holds => holds⟩)
     (fun index server invariant found found' => by
       match index with
@@ -147,18 +147,17 @@ private theorem checkedCounter_keeps (invariants : List (Term → Prop)) (index 
       subst found
       exact .ok, call, cast, info, continued, terminate⟩
 
-/-- With a law's invariant of the counter and an `always` property, which the
-servers check as they publish, the servers still only publish states their
-invariants hold of. -/
+/-- With a law's invariant of the counter, which the counter checks as it
+runs, the servers still only record states their invariants hold of. -/
 theorem checked_relays_keep_both (dispatcher : Dispatcher) (moves instances : Nat)
     {elapsed : PID → Nat → Nat} {events : List Event} {state : State}
     {tasks : List (PID × Concurrent.Task Term)} {finished : Option (Except Exception Term)} {exhausted : Bool}
     (run : Run (.start {} (root dispatcher [⟨.atom "counter", .atom "counter", checkedCounter, .integer 0⟩,
-      sinkServer] [⟨.atom "relays", relay, .nil⟩] moves instances true (some fun _ => pure (.atom "true"))) elapsed)
+      sinkServer] [⟨.atom "relays", relay, .nil⟩] moves instances true) elapsed)
       events (.running state tasks finished exhausted)) :
-    (∀ published, ([1], published) ∈ state.published → Counted published) ∧
-    ∀ published, ([2], published) ∈ state.published → Integers published := by
-  have good := invariably_root dispatcher _ _ moves instances _ [Counted, Integers] [Counted, Integers] rfl
+    (∀ recorded, (state.process [1]).recorded = some recorded → Counted recorded) ∧
+    ∀ recorded, (state.process [2]).recorded = some recorded → Integers recorded := by
+  have good := invariably_root dispatcher _ _ moves instances [Counted, Integers] [Counted, Integers] rfl
     (fun _ invariant found => ⟨invariant, found, fun _ holds => holds⟩)
     (fun index server invariant found found' => by
       match index with
@@ -171,8 +170,8 @@ theorem checked_relays_keep_both (dispatcher : Dispatcher) (moves instances : Na
         subst found found'
         exact ⟨sink_keeps _ 1 rfl, .ok trivial⟩
       | _ + 2 => simp at found) _ _ _ _ _ _ run
-  exact ⟨fun published mem => good.1 _ _ mem 0 Counted rfl rfl,
-    fun published mem => good.1 _ _ mem 1 Integers rfl rfl⟩
+  exact ⟨fun recorded found => good.recorded found 0 Counted rfl rfl,
+    fun recorded found => good.recorded found 1 Integers rfl rfl⟩
 
 
 /-! ### A lock, whose invariant needs what clients send -/
@@ -282,7 +281,7 @@ nobody waits for the lock unless someone holds it: the lock only records
 lockers' code shows: an invariant of the server that depends on its clients. -/
 theorem lock_invariably (dispatcher : Dispatcher) (moves instances : Nat) :
     invariably [Locked] (root dispatcher [lockServer] [⟨.atom "lockers", locker, .nil⟩] moves instances true) :=
-  invariably_of_receives_single dispatcher _ _ moves instances none Locked Locked Called (fun _ holds => holds)
+  invariably_of_receives_single dispatcher _ _ moves instances Locked Locked Called (fun _ holds => holds)
     lock_keeps (.ok ⟨.atom "nil", .nil, rfl, fun _ => rfl, .inl rfl, trivial⟩) fun role inside _ => by
       simp only [List.mem_singleton] at inside
       subst inside
@@ -371,7 +370,7 @@ theorem adder_records_counts (dispatcher : Dispatcher) (moves instances : Nat)
     (run : Run (.start {} (root dispatcher [adderServer] [⟨.atom "incrementers", incrementer, .nil⟩] moves
       instances true) elapsed) events (.running state tasks finished exhausted)) :
     ∀ recorded, (state.process [1]).recorded = some recorded → Counted recorded := by
-  have good := root_records dispatcher _ _ moves instances true none adderAllowed
+  have good := root_records dispatcher _ _ moves instances true adderAllowed
     (.single adder_keeps (serversCarry_carries (index := 0) rfl) (.ok ⟨0, by omega, rfl⟩))
     (fun _ _ => ⟨fun same => by simp at same, fun same => by simp at same⟩)
     (ClientsPublish.of_code fun role inside _ => by
@@ -426,7 +425,7 @@ and moves, and proven from the casts it receives. -/
 theorem adder_invariably (dispatcher : Dispatcher) (moves instances : Nat) :
     invariably [Counted]
       (root dispatcher [adderServer] [⟨.atom "incrementers", incrementer, .nil⟩] moves instances true) :=
-  invariably_of_receives_single dispatcher _ _ moves instances none Counted Counted Casts (fun _ holds => holds)
+  invariably_of_receives_single dispatcher _ _ moves instances Counted Counted Casts (fun _ holds => holds)
     adder_keeps_casts (.ok ⟨0, by omega, rfl⟩) fun role inside _ => by
       simp only [List.mem_singleton] at inside
       subst inside
@@ -516,7 +515,7 @@ is cast, though it is also called. -/
 theorem tally_invariably (dispatcher : Dispatcher) (moves instances : Nat) :
     invariably [Counted]
       (root dispatcher [tallyServer] [⟨.atom "talliers", tallier, .nil⟩] moves instances true) :=
-  invariably_of_receives_single dispatcher _ _ moves instances none Counted Counted Tallied (fun _ holds => holds)
+  invariably_of_receives_single dispatcher _ _ moves instances Counted Counted Tallied (fun _ holds => holds)
     tally_keeps (.ok ⟨0, by omega, rfl⟩) fun role inside self => by
       simp only [List.mem_singleton] at inside
       subst inside

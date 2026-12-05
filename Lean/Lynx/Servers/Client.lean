@@ -10,10 +10,7 @@ which the client calls directly instead of through the program table.
 
 A client calls `init/2` once, then `step/1` up to its budget of moves, and
 exits with reason `normal` once they are used. It records the state it ends
-with, marked as the state of a client that ended without failing (`exit`). In
-a law with an `always` property, it also publishes each of its states as it
-runs (`Publishing`), and it can publish one in the middle of a step with
-`Lynx.Client.update/1` (`update`), in every law. -/
+with, marked as the state of a client that ended without failing (`exit`). -/
 
 namespace Lynx.Servers.Client
 
@@ -25,33 +22,6 @@ and fills the fields this structure has. -/
 structure Callbacks where
   «init/2» : Option (Term → Term → Result) := none
   «step/1» : Option (Term → Result) := none
-
-/-- What a client publishes as it runs: its state, marked as the state of a
-client still running, so that no state a client publishes is taken for one it
-ended with (`done`). -/
-@[expose] def running (state : Term) : Term := .tuple #[.atom "lynx_running", state]
-
-/-- Publish a state, then continue, unless it is exactly the state the client
-published last. A client keeps what it published last as its recorded state
-(`Environment.recorded`), which it replaces with the state it ends with
-(`exit`), and which is published as it ends anyway. Publishing the same state
-again would change nothing other processes see, yet add a step that
-interleaves with theirs, while reading and replacing the environment are steps
-every run takes alone. -/
-@[expose] def publishChanged (published : Term) (next : Result) : Result :=
-  .get fun env =>
-    let fresh := .set { env with recorded := some published }
-      (.request (.publish published none) fun _ => next)
-    match env.recorded with
-    | some last => if Term.equalExact (Term.fuel last published) last published then next else fresh
-    | none => fresh
-
-/-- Publish the client's state in the middle of a step (`running`), unless it
-published it last, and return it, as `Lynx.Client.update/1` does. A client
-module is translated once for every law that runs it, so it publishes even in
-laws whose properties do not read the states, which adds a step. -/
-@[expose] def update (state : Term) : Result :=
-  publishChanged (running state) (.ok state)
 
 /-- The values `Lynx.Client.choose/1` chooses from: a list's elements, or the
 integers of a range of step 1 that is not empty. Other terms fail its guard,
@@ -118,23 +88,8 @@ where
           | _ => pure (.cons (.tuple #[name, index]) more)
     | _ => .error .exhausted
 
-/-- Which states a client publishes as it runs, besides the one it ends with,
-which it always records (`exit`): none, or each state `init/2` and `step/1`
-return, in a law with an `always` property, which reads them as the run goes. -/
-inductive Publishing where
-  | none
-  | each
-
-/-- Publish a state when the client publishes each one, unless it published it
-last, then continue. -/
-@[expose] def publish (publishing : Publishing) (state : Term) (next : Result) : Result :=
-  match publishing with
-  | .each => publishChanged (running state) next
-  | _ => next
-
 /-- What a client records as it ends without failing: its state, marked as
-the state of a client that ended so, unlike those it publishes as it runs
-(`running`). -/
+the state of a client that ended so. -/
 @[expose] def done (state : Term) : Term := .tuple #[.atom "lynx_done", state]
 
 /-- End without failing, as a client does once its moves are used, or a step
@@ -167,52 +122,45 @@ left, which the client counts itself: with none remaining, exit with reason
 `normal`; otherwise take a step, and start the next turn with one move fewer
 and the state it returns. A step returning `{stop, Reason, State}` exits
 with its reason, and any other return than `{ok, State}` exits with
-`{bad_return_value, Return}`. The client also publishes each state a step
-returns when `publishing` says so. Each turn starts with `Request.iterate`, so
+`{bad_return_value, Return}`. Each turn starts with `Request.iterate`, so
 that a check compares clients between moves by their states. The loop is
 bounded by `bound` turns, which `loop` makes enough for its moves. Given
 `{infinity, State}`, the client takes any number of moves, as many as its loop
 has turns. -/
-@[expose] def turn (callbacks : Callbacks) (publishing : Publishing) : Nat → Term → Result
+@[expose] def turn (callbacks : Callbacks) : Nat → Term → Result
   | 0, _ => .error .exhausted
   | bound + 1, .tuple ⟨[.integer remaining, state]⟩ =>
     if remaining = 0 then exit state (.atom "normal") else do
     match ← step callbacks state with
     | .tuple ⟨[.atom "ok", state]⟩ =>
-      publish publishing state
-        (.request (.iterate 0 (.tuple #[.integer (remaining - 1), state])) (turn callbacks publishing bound))
-    | .tuple ⟨[.atom "stop", reason, state]⟩ =>
-      publish publishing state (exit state reason)
+      .request (.iterate 0 (.tuple #[.integer (remaining - 1), state])) (turn callbacks bound)
+    | .tuple ⟨[.atom "stop", reason, state]⟩ => exit state reason
     | returned => .error (.exit (.tuple #[.atom "bad_return_value", returned]))
   | bound + 1, .tuple ⟨[.atom "infinity", state]⟩ => do
     match ← step callbacks state with
     | .tuple ⟨[.atom "ok", state]⟩ =>
-      publish publishing state
-        (.request (.iterate 0 (.tuple #[.atom "infinity", state])) (turn callbacks publishing bound))
-    | .tuple ⟨[.atom "stop", reason, state]⟩ =>
-      publish publishing state (exit state reason)
+      .request (.iterate 0 (.tuple #[.atom "infinity", state])) (turn callbacks bound)
+    | .tuple ⟨[.atom "stop", reason, state]⟩ => exit state reason
     | returned => .error (.exit (.tuple #[.atom "bad_return_value", returned]))
   | _ + 1, _ => .error .exhausted
 
 /-- Take up to `moves` steps from `state`, then exit with reason `normal`, as
 turns of a loop (`turn`). -/
-@[expose] def loop (callbacks : Callbacks) (publishing : Publishing) (state : Term) (moves : Nat) : Result :=
-  .request (.iterate moves (.tuple #[.integer moves, state])) (turn callbacks publishing (moves + 1))
+@[expose] def loop (callbacks : Callbacks) (state : Term) (moves : Nat) : Result :=
+  .request (.iterate moves (.tuple #[.integer moves, state])) (turn callbacks (moves + 1))
 
 /-- Take any number of steps from `state`, as many as `fuel` turns of a loop,
 or as the run sets (`Lynx.Concurrent.Loop.top`). -/
-@[expose] def loopForever (callbacks : Callbacks) (publishing : Publishing) (state : Term) (fuel : Nat) : Result :=
-  .request (.iterate fuel (.tuple #[.atom "infinity", state])) (turn callbacks publishing (fuel + 1))
+@[expose] def loopForever (callbacks : Callbacks) (state : Term) (fuel : Nat) : Result :=
+  .request (.iterate fuel (.tuple #[.atom "infinity", state])) (turn callbacks (fuel + 1))
 
 /-- Run a client in the calling process, from the servers' map, its argument
-and its budget of moves, also publishing its states as `publishing` says. A
-client with `unlimited` moves takes as many as its loop has turns, `moves` or as
+and its budget of moves. A client with `unlimited` moves takes as many as its loop has turns, `moves` or as
 many as the run sets (`Lynx.Concurrent.Loop.top`). A
 module that does not define a callback raises `undef` once it is called. -/
 @[expose] def run (callbacks : Callbacks) (servers argument : Term) (moves : Nat)
-    (publishing : Publishing := .none) (unlimited : Bool := false) : Result := do
+    (unlimited : Bool := false) : Result := do
   let state ← init callbacks servers argument
-  publish publishing state
-    (if unlimited then loopForever callbacks publishing state moves else loop callbacks publishing state moves)
+  if unlimited then loopForever callbacks state moves else loop callbacks state moves
 
 end Lynx.Servers.Client

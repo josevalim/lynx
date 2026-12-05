@@ -650,74 +650,6 @@ defmodule Lynx.TranslationTest do
       end
     end
 
-    test "check always properties of the published states", %{law: law} do
-      laws =
-        cerl("""
-        -module(laws).
-        -export([always/2]).
-        always(N, States) -> is_map(States) andalso N =/= nil.
-        """)
-
-      law = law |> Map.delete(:ensures) |> Map.put(:always, :always)
-
-      files =
-        Translation.new()
-        |> Translation.add({"server.erl", server_core()})
-        |> Translation.add({"client.erl", client_core()})
-        |> Translation.add({"laws.erl", laws})
-        |> Translation.verify(:laws, [law])
-        |> Translation.assemble()
-
-      assert [%{"always" => %{"name" => "always", "purity" => "pure"}, "server" => %{}} = theorem] =
-               for(
-                 %{"contents" => contents} <- files,
-                 %{"kind" => "theorem"} = law <- contents,
-                 do: law
-               )
-
-      # An always law has no postcondition.
-      refute Map.has_key?(theorem, "ensures")
-
-      sequential =
-        cerl("""
-        -module(laws).
-        -export([always/2]).
-        always(_, States) -> put(last, States), true.
-        """)
-
-      assert_raise CompileError, ~r/:always property may only .* but it is sequential$/, fn ->
-        Translation.new()
-        |> Translation.add({"server.erl", server_core()})
-        |> Translation.add({"client.erl", client_core()})
-        |> Translation.add({"laws.erl", sequential})
-        |> Translation.verify(:laws, [law])
-        |> Translation.assemble()
-      end
-    end
-
-    test "reject invalid always properties", %{translation: translation, law: law} do
-      law = law |> Map.delete(:ensures) |> Map.put(:always, :always)
-
-      for {law, message} <- [
-            {%{law | name: {:law, [Lynx.var(:n), Lynx.var(:state)]}},
-             "law law runs servers, so no variable may be named state"},
-            {%{law | name: {:law, [Lynx.var(:n), Lynx.var(:states)]}},
-             "law law runs servers, so no variable may be named states"},
-            {Map.put(law, :reaches, :ensures),
-             "law law accepts only one of :ensures, :reaches, and :always"},
-            {Map.put(law, :ensures, :ensures),
-             "law law accepts only one of :ensures, :reaches, and :always"},
-            {%{law | always: "always"},
-             ~s(law law :always must be a function name, got: "always")},
-            {Map.drop(law, [:config, :bound]),
-             "law law :always requires :config, as only laws over servers check it"}
-          ] do
-        assert_raise ArgumentError, message, fn ->
-          Translation.verify(translation, :laws, [law])
-        end
-      end
-    end
-
     test "reject invalid invariants", %{translation: translation, law: law} do
       law = Map.put(law, :invariants, counter: :invariant)
 
@@ -776,15 +708,15 @@ defmodule Lynx.TranslationTest do
              "law law :bound must be [moves: k, instances: n] with non-negative integers, " <>
                "[moves: :infinity, instances: n], or :infinity, got: [moves: 1]"},
             {%{law | bound: [moves: :infinity, instances: 2]},
-             "law law runs its clients for any number of moves, so it states only " <>
-               "what holds at every point, as :always, and accepts no :ensures"},
+             "law law runs its clients for any number of moves, so it states that " <>
+               "every point of every run is safe, and accepts no :ensures"},
             {%{law | bound: [1]},
              "law law :bound must be [moves: k, instances: n] with non-negative integers, " <>
                "[moves: :infinity, instances: n], or :infinity, got: [1]"},
             {%{law | bound: :infinity},
              "law law with bound :infinity states only its :invariants, so it accepts no :ensures"},
             {Map.delete(law, :ensures),
-             "law law requires an :ensures, :reaches, or :always function name"},
+             "law law requires an :ensures or :reaches function name"},
             {Map.delete(%{law | bound: :infinity}, :ensures),
              "law law with bound :infinity requires :invariants"},
             {%{law | config: %{law.config | servers: %{counter: {:server, Lynx.var(:m)}}}},
