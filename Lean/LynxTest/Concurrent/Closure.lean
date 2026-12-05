@@ -1,0 +1,81 @@
+module
+
+import Lynx
+import Lynx.Modules
+import all Lynx.Concurrent.Closure
+-- The checks run the runtime in the interpreter, which needs its compiled code.
+meta import Lynx
+meta import Lynx.Modules
+meta import all Lynx.Concurrent.Closure
+
+/-! The closure search over programs whose runs never repeat a configuration
+exactly, as each turn allocates a fresh reference, but repeat one up to
+renaming and up to their loops' turns left. -/
+
+namespace LynxTest.Concurrent.Closure
+open Lynx Lynx.Concurrent Lynx.Concurrent.Closure Erlang.erlang
+
+private def receiveAny : Result :=
+  .receive .infinity (fun _ message => some message) fun
+    | some message => .ok message
+    | none => .ok .nil
+
+/-- A worker sends back a fresh reference for each message, forever. -/
+private def worker (dispatcher : Dispatcher) : Result :=
+  let turn : Term → Result := fun parent => do
+    let request ← receiveAny
+    let .tuple #[from_, _] := request | .ok .nil
+    let fresh ← «make_ref/0» dispatcher
+    let _ ← «send/2» dispatcher from_ fresh
+    .request (.iterate 0 parent) fun _ => .ok .nil
+  .request (.iterate 1000 .nil) turn
+
+private def dispatcher : Dispatcher := Dispatcher.ofTable [
+  { module := "test", name := "worker", arity := 0, entry := .effectful fun dispatcher _ _ =>
+      worker dispatcher }] 1
+
+private def workerFun : Term := .function false "test" "worker" 0 #[]
+
+/-- The root asks the worker for references forever. -/
+private def root : Result := do
+  let child ← «spawn/1» dispatcher workerFun
+  let turn : Term → Result := fun _ => do
+    let me ← «self/0» dispatcher
+    let tag ← «make_ref/0» dispatcher
+    let _ ← «send/2» dispatcher child (.tuple #[me, tag])
+    let _ ← receiveAny
+    .request (.iterate 0 .nil) fun _ => .ok .nil
+  .request (.iterate 1000 .nil) turn
+
+/-- info: some 51 -/
+#guard_msgs in #eval closureSize root 1000
+
+#guard closed root (fun _ => true) 1000
+
+/-- A loop that keeps every reference it allocates never closes. -/
+private def hoarding : Result :=
+  let turn : Term → Result := fun held => do
+    let fresh ← «make_ref/0» dispatcher
+    .request (.iterate 0 (.cons fresh held)) fun _ => .ok .nil
+  .request (.iterate 1000 .nil) turn
+
+#guard closureSize hoarding 100 == none
+#guard !closed hoarding (fun _ => true) 100
+
+/-- A loop that fails on its third turn: the search finds the run, which ends
+the process with an error, so a check that every process lives rejects it. -/
+private def failing : Result :=
+  let turn : Term → Result := fun count => match count with
+    | .integer 2 => .error (.error (.atom "boom"))
+    | .integer n => .request (.iterate 0 (.integer (n + 1))) fun _ => .ok .nil
+    | _ => .ok .nil
+  .request (.iterate 1000 (.integer 0)) turn
+
+private def lives : Config Term → Bool
+  | .running _ tasks _ _ => tasks.length > 0
+  | .start .. => true
+
+#guard closureSize failing 100 |>.isSome
+#guard !closed failing lives 100
+
+end LynxTest.Concurrent.Closure
