@@ -60,14 +60,14 @@ does in `Enum.random/1`. A range whose fields are not integers passes the
 guard by term order, and is not modeled. -/
 @[expose] def domainOf : Term → Except Exception (List Term)
   | .nil => .ok []
-  | .cons head tail => (elements tail).map (head :: ·)
+  | .cons head tail => do
+    let rest ← elements tail
+    pure (head :: rest)
   | .map entries =>
       match Term.mapLookup entries (.atom "__struct__"), Term.mapLookup entries (.atom "first"),
         Term.mapLookup entries (.atom "last"), Term.mapLookup entries (.atom "step") with
       | some (.atom "Elixir.Range"), some (.integer first), some (.integer last), some (.integer 1) =>
-          if first ≤ last then
-            .ok (@Nat.rec (fun _ => Int → List Term) (fun _ => [])
-              (fun _ rest value => .integer value :: rest (value + 1)) (last - first + 1).toNat first)
+          if first ≤ last then .ok (integers first (last - first + 1).toNat)
           else .error (.error (.atom "function_clause"))
       | some (.atom "Elixir.Range"), some _, some _, some (.integer 1) => .error .exhausted
       | _, _, _, _ => .error (.error (.atom "function_clause"))
@@ -75,8 +75,14 @@ guard by term order, and is not modeled. -/
 where
   elements : Term → Except Exception (List Term)
     | .nil => .ok []
-    | .cons head tail => (elements tail).map (head :: ·)
+    | .cons head tail => do
+      let rest ← elements tail
+      pure (head :: rest)
     | _ => .error (.error (.atom "badarg"))
+  /-- `count` integers from `first`. -/
+  integers (first : Int) : Nat → List Term
+    | 0 => []
+    | count + 1 => .integer first :: integers (first + 1) count
 
 /-- The exception `Enum.random/1` raises for an empty enumerable, `Enum.EmptyError`. -/
 @[expose] def emptyError : Term :=
@@ -105,10 +111,11 @@ where
   /-- The clauses whose condition holds, as `{Name, Index}` pairs. -/
   available : Term → Except Exception Term
     | .nil => .ok .nil
-    | .cons (.tuple ⟨[name, index, condition]⟩) rest =>
-        (available rest).map fun more => match condition with
-          | .atom "false" | .atom "nil" => more
-          | _ => .cons (.tuple #[name, index]) more
+    | .cons (.tuple ⟨[name, index, condition]⟩) rest => do
+        let more ← available rest
+        match condition with
+          | .atom "false" | .atom "nil" => pure more
+          | _ => pure (.cons (.tuple #[name, index]) more)
     | _ => .error .exhausted
 
 /-- Which states a client publishes as it runs, besides the one it ends with,
@@ -141,6 +148,20 @@ the middle of one, records no `done` state, so its run does not settle. -/
 @[expose] def exit (state reason : Term) : Result :=
   .request (.record (done state)) fun _ => .error (.exit reason)
 
+/-- Take a step with `step/1`, which raises `undef` when the module does not
+define it. -/
+@[expose] def step (callbacks : Callbacks) (state : Term) : Result :=
+  match callbacks.«step/1» with
+  | some step => step state
+  | none => .error (.error (.atom "undef"))
+
+/-- Start with `init/2`, which raises `undef` when the module does not define
+it. -/
+@[expose] def init (callbacks : Callbacks) (servers argument : Term) : Result :=
+  match callbacks.«init/2» with
+  | some init => init servers argument
+  | none => .error (.error (.atom "undef"))
+
 /-- One turn of a client's loop, given `{Remaining, State}`, the moves it has
 left, which the client counts itself: with none remaining, exit with reason
 `normal`; otherwise take a step, and start the next turn with one move fewer
@@ -156,8 +177,7 @@ has turns. -/
   | 0, _ => .error .exhausted
   | bound + 1, .tuple ⟨[.integer remaining, state]⟩ =>
     if remaining = 0 then exit state (.atom "normal") else do
-    let some step := callbacks.«step/1» | .error (.error (.atom "undef"))
-    match ← step state with
+    match ← step callbacks state with
     | .tuple ⟨[.atom "ok", state]⟩ =>
       publish publishing state
         (.request (.iterate 0 (.tuple #[.integer (remaining - 1), state])) (turn callbacks publishing bound))
@@ -165,8 +185,7 @@ has turns. -/
       publish publishing state (exit state reason)
     | returned => .error (.exit (.tuple #[.atom "bad_return_value", returned]))
   | bound + 1, .tuple ⟨[.atom "infinity", state]⟩ => do
-    let some step := callbacks.«step/1» | .error (.error (.atom "undef"))
-    match ← step state with
+    match ← step callbacks state with
     | .tuple ⟨[.atom "ok", state]⟩ =>
       publish publishing state
         (.request (.iterate 0 (.tuple #[.atom "infinity", state])) (turn callbacks publishing bound))
@@ -190,8 +209,7 @@ client with `unlimited` moves takes as many as its loop has turns, `moves`. A
 module that does not define a callback raises `undef` once it is called. -/
 @[expose] def run (callbacks : Callbacks) (servers argument : Term) (moves : Nat)
     (publishing : Publishing := .none) (unlimited : Bool := false) : Result := do
-  let some init := callbacks.«init/2» | .error (.error (.atom "undef"))
-  let state ← init servers argument
+  let state ← init callbacks servers argument
   publish publishing state
     (if unlimited then loopForever callbacks publishing state moves else loop callbacks publishing state moves)
 

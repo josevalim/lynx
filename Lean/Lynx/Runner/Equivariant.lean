@@ -242,7 +242,9 @@ meta def lemmas : MetaM SimpTheorems := do
   let names := [``Lynx.Term.fuel_rename, ``Lynx.Term.equalExact_rename, ``Lynx.Term.equal_rename,
     ``Lynx.Term.nesting_rename, ``Lynx.Concurrent.Equivariant.hasPidOrRef_rename,
     ``Lynx.Concurrent.Equivariant.find?_renameEntries, ``Lynx.Concurrent.Equivariant.filter_renameEntries,
-    ``Lynx.Concurrent.Equivariant.mapLookup_rename, ``Lynx.Concurrent.Equivariant.mapPut_rename,
+    ``Lynx.Concurrent.Equivariant.mapLookup_rename, ``Lynx.Concurrent.Equivariant.mapLookup_rename_atom,
+    ``Lynx.Concurrent.Equivariant.request_choose,
+    ``Lynx.Concurrent.Equivariant.mapPut_rename,
     ``Lynx.Concurrent.Equivariant.mapPutAll_rename, ``Lynx.Concurrent.Equivariant.renameEntries_reverse,
     ``Lynx.Concurrent.Equivariant.getMapKeys_rename, ``Lynx.Concurrent.Equivariant.isMember_rename,
     ``Lynx.Concurrent.Equivariant.list_rename, ``Lynx.Concurrent.Equivariant.properList?_rename,
@@ -266,8 +268,8 @@ meta def lemmas : MetaM SimpTheorems := do
 mutual
 
 /-- Apply a lemma to a goal: its arguments by matching its conclusion's
-original side, its dispatcher hypotheses from the context, and its other
-hypotheses by walking them. -/
+original side, its dispatcher hypotheses and others that are not relations
+from the context, and its other hypotheses by walking them. -/
 private meta partial def applyLemma (g : MVarId) (lemma : Expr) (original : Expr) : WalkM Bool := g.withContext do
   let (mvars, _, conclusion) ← forallMetaTelescopeReducing (← inferType lemma)
   let some lemmaOriginal := originalOf? conclusion | return false
@@ -293,7 +295,15 @@ private meta partial def applyLemma (g : MVarId) (lemma : Expr) (original : Expr
           if let some candidate := candidate? then
             if ← isDefEq (← inferType candidate) type then m.assign candidate; found := true; break
       unless found do throwError "lynx_equivariant: no equivariant dispatcher for{indentExpr type}"
-    else walk m
+    else
+      -- A hypothesis the context has, as that a library function's callbacks
+      -- are equivariant, or one to prove by walking it.
+      let mut found := false
+      if !(relParts? type).isSome then
+        for decl in ← getLCtx do
+          if decl.isImplementationDetail then continue
+          if ← isDefEq decl.type type then m.assign decl.toExpr; found := true; break
+      unless found do walk m
   g.assign (mkAppN lemma mvars)
   return true
 
@@ -666,6 +676,18 @@ end
 renamed arguments, unfolding the function once on both sides by its equation. -/
 meta def prove (g : MVarId) : MetaM Unit := do
   let ref ← IO.mkRef #[]
+  -- Variables the statement names differently on the renamed side than their
+  -- type would, as continuations a library function goes on with, are paired
+  -- as the statement pairs them.
+  g.withContext do
+    let tgt ← instantiateMVars (← g.getType)
+    let some (L, R) := relParts? tgt | return
+    unless L.getAppFn == R.getAppFn && L.getAppNumArgs == R.getAppNumArgs do return
+    for (a, b) in L.getAppArgs.zip R.getAppArgs do
+      unless a.isFVar && a != b do continue
+      if let some renamer ← renamerFor? (rhoOf tgt) (← inferType a) then
+        if b == mkApp renamer a || (← isDefEq b (mkApp renamer a)) then continue
+      ref.modify (·.push (a.fvarId!, b))
   let recursive ← g.withContext do
     let tgt ← instantiateMVars (← g.getType)
     let some (L, _) := relParts? tgt | return false

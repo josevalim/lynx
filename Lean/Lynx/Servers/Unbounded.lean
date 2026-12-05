@@ -723,6 +723,14 @@ private theorem exit_publishes (state reason : Term) (records : ∀ state, ok se
     Result.Publishes ok self none (exit state reason) :=
   .request (fun _ _ => records _) (fun _ _ sent => by cases sent) (fun _ _ same => by cases same) fun _ => .error
 
+private theorem step_publishes (callbacks : Callbacks)
+    (step : ∀ found, callbacks.«step/1» = some found → ∀ state, Result.Publishes ok self none (found state))
+    (state : Term) : Result.Publishes ok self none (Client.step callbacks state) := by
+  unfold Client.step
+  split
+  · exact step _ ‹_› _
+  · exact .error
+
 private theorem turn_publishes (callbacks : Callbacks) (publishing : Publishing) (records : ∀ state, ok self state)
     (iterates : ∀ state, ok.iterates self state)
     (step : ∀ found, callbacks.«step/1» = some found → ∀ state, Result.Publishes ok self none (found state)) :
@@ -734,23 +742,17 @@ private theorem turn_publishes (callbacks : Callbacks) (publishing : Publishing)
     all_goals try exact .error
     · split
       · exact exit_publishes _ _ records
-      · split
-        · rename_i found same
-          refine (step _ same _).bind' fun returned => ?_
-          split
-          · exact publish_publishes records (.iterate rfl (iterates _)
-              fun _ _ => turn_publishes callbacks publishing records iterates step _ _)
-          · exact publish_publishes records (exit_publishes _ _ records)
-          · exact .error
-        · exact .error
-    · split
-      · rename_i found same
-        refine (step _ same _).bind' fun returned => ?_
+      · refine (step_publishes callbacks step _).bind' fun returned => ?_
         split
         · exact publish_publishes records (.iterate rfl (iterates _)
             fun _ _ => turn_publishes callbacks publishing records iterates step _ _)
         · exact publish_publishes records (exit_publishes _ _ records)
         · exact .error
+    · refine (step_publishes callbacks step _).bind' fun returned => ?_
+      split
+      · exact publish_publishes records (.iterate rfl (iterates _)
+          fun _ _ => turn_publishes callbacks publishing records iterates step _ _)
+      · exact publish_publishes records (exit_publishes _ _ records)
       · exact .error
 
 private theorem loop_publishes (callbacks : Callbacks) (publishing : Publishing) (records : ∀ state, ok self state)
@@ -770,13 +772,15 @@ theorem run_publishes (callbacks : Callbacks) (servers argument : Term) (moves :
     (unlimited : Bool := false) :
     Result.Publishes ok self none (run callbacks servers argument moves publishing unlimited) := by
   unfold run
-  split
-  · rename_i found same
-    refine (init _ same).bind' fun state => publish_publishes records ?_
+  have initialized : Result.Publishes ok self none (Client.init callbacks servers argument) := by
+    unfold Client.init
     split
-    · exact .iterate rfl (iterates _) fun _ _ => turn_publishes callbacks publishing records iterates step _ _
-    · exact loop_publishes callbacks publishing records iterates step moves state
-  · exact .error
+    · exact init _ ‹_›
+    · exact .error
+  refine initialized.bind' fun state => publish_publishes records ?_
+  split
+  · exact .iterate rfl (iterates _) fun _ _ => turn_publishes callbacks publishing records iterates step _ _
+  · exact loop_publishes callbacks publishing records iterates step moves state
 
 end Lynx.Servers.Client
 
