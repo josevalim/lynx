@@ -368,19 +368,16 @@ theorem continue_below {α β : Type} {query : Request} {next : Term → Result 
       | succ => exact ⟨.same (.withinSome _), fresh_of_same⟩
   all_goals exact ⟨.same loops, fresh_of_same⟩
 
-/-- A process above another, replaying an input it takes in as it is, other
-than waiting for a choice from no values, with the turns it has left erased,
-stays above the other replaying it. -/
-theorem replay_below {α : Type} (elapsed : PID → Nat → Nat) {task task' : Task α}
-    (below : TaskBelow .positive task task') (input : Input) (notWait : input ≠ .wait (.choose []))
-    (settles : task.WaitsForever → input = .wait (.choose [])) (continues : task.Continues input) :
-    Rebuilt (task.replay elapsed input) (task'.replay elapsed input.eraseTurns) := by
+/-- `replay_below` for a loop's first turn. -/
+private theorem replay_below_start {α : Type} (elapsed : PID → Nat → Nat) {task task' : Task α}
+    (below : TaskBelow .positive task task') (remaining : Nat) (argument : Term)
+    (settles : task.WaitsForever → (.start remaining argument : Input) = .wait (.choose [])) :
+    Rebuilt (task.replay elapsed (.start remaining argument : Input))
+      (task'.replay elapsed (Input.start remaining argument).eraseTurns) := by
   cases below with
-  | idle waits => exact absurd (settles (.mk waits)) notWait
+  | idle waits => cases settles (.mk waits)
   | @same β computation finish wait loop loop' loops =>
-    cases input
-    case start remaining argument =>
-      cases loops <;> cases computation <;> cases wait <;> (try (rename_i query _; cases query)) <;>
+    cases loops <;> cases computation <;> cases wait <;> (try (rename_i query _; cases query)) <;>
         simp only [Task.replay, Input.eraseTurns] <;>
         first
           | exact ⟨.same (.top _ _ ‹_›), fresh_of_same⟩
@@ -388,32 +385,75 @@ theorem replay_below {α : Type} (elapsed : PID → Nat → Nat) {task task' : T
           | exact ⟨.same (.turns _ ‹_›), fresh_of_same⟩
           | exact ⟨.same .withinNone, fresh_of_same⟩
           | exact ⟨.same (.withinSome _), fresh_of_same⟩
-    case turn remaining argument =>
-      cases loops <;> cases computation <;> cases wait <;> simp only [Task.replay, Input.eraseTurns] <;>
+
+/-- `replay_below` for a later turn of a loop. -/
+private theorem replay_below_turn {α : Type} (elapsed : PID → Nat → Nat) {task task' : Task α}
+    (below : TaskBelow .positive task task') (remaining : Nat) (argument : Term)
+    (settles : task.WaitsForever → (.turn remaining argument : Input) = .wait (.choose [])) :
+    Rebuilt (task.replay elapsed (.turn remaining argument : Input))
+      (task'.replay elapsed (Input.turn remaining argument).eraseTurns) := by
+  cases below with
+  | idle waits => cases settles (.mk waits)
+  | @same β computation finish wait loop loop' loops =>
+    cases loops <;> cases computation <;> cases wait <;> simp only [Task.replay, Input.eraseTurns] <;>
         first
           | exact ⟨.same (.top _ _ ‹_›), fresh_of_same⟩
           | exact ⟨.same (.turns _ (fun _ => turnsLeft_pos)), fresh_of_same⟩
           | exact ⟨.same (.turns _ ‹_›), fresh_of_same⟩
           | exact ⟨.same .withinNone, fresh_of_same⟩
           | exact ⟨.same (.withinSome _), fresh_of_same⟩
-    case continued staged =>
-      cases staged <;> cases computation <;> cases wait <;> simp only [Task.replay, Input.eraseTurns] <;>
-        exact ⟨.same loops, fresh_of_same⟩
-    case idle argument =>
-      cases loops <;> cases computation <;> cases wait <;> simp only [Task.replay, Input.eraseTurns] <;>
-        first
-          | exact ⟨.idle (.inl rfl) (by simp [Loop.spent]), fun _ => .inl rfl⟩
-          | exact ⟨.same (.top _ _ ‹_›), fresh_of_same⟩
-          | exact ⟨.same .withinNone, fresh_of_same⟩
-          | exact ⟨.same (.withinSome _), fresh_of_same⟩
-    all_goals cases computation <;> cases wait <;> simp only [Task.replay, Input.eraseTurns]
-    all_goals first
-      | exact ⟨.same loops, fresh_of_same⟩
-      | exact ⟨.same (loops.child id), fresh_of_same⟩
-      | (split <;> exact ⟨.same loops, fresh_of_same⟩)
-      | (refine continue_below loops _ fun fuel argument same notTurning => ?_
-         subst same
-         first | exact (continues notTurning).1 _ rfl | exact (continues notTurning).2 _ _ _ rfl)
+
+/-- `replay_below` for a request answered by continuing. -/
+private theorem replay_below_continued {α : Type} (elapsed : PID → Nat → Nat) {task task' : Task α}
+    (below : TaskBelow .positive task task') (staged : Bool)
+    (settles : task.WaitsForever → (.continued staged : Input) = .wait (.choose [])) :
+    Rebuilt (task.replay elapsed (.continued staged : Input))
+      (task'.replay elapsed (Input.continued staged).eraseTurns) := by
+  cases below with
+  | idle waits => cases settles (.mk waits)
+  | @same β computation finish wait loop loop' loops =>
+    cases staged <;> cases computation <;> cases wait <;> simp only [Task.replay, Input.eraseTurns] <;>
+      exact ⟨.same loops, fresh_of_same⟩
+
+/-- `replay_below` for a turn with none left. -/
+private theorem replay_below_idle {α : Type} (elapsed : PID → Nat → Nat) {task task' : Task α}
+    (below : TaskBelow .positive task task') (argument : Term)
+    (settles : task.WaitsForever → (.idle argument : Input) = .wait (.choose [])) :
+    Rebuilt (task.replay elapsed (.idle argument : Input))
+      (task'.replay elapsed (Input.idle argument).eraseTurns) := by
+  cases below with
+  | idle waits => cases settles (.mk waits)
+  | @same β computation finish wait loop loop' loops =>
+    cases loops <;> cases computation <;> cases wait <;> simp only [Task.replay, Input.eraseTurns] <;>
+      first
+        | exact ⟨.idle (.inl rfl) (by simp [Loop.spent]), fun _ => .inl rfl⟩
+        | exact ⟨.same (.top _ _ ‹_›), fresh_of_same⟩
+        | exact ⟨.same .withinNone, fresh_of_same⟩
+        | exact ⟨.same (.withinSome _), fresh_of_same⟩
+
+/-- A process above another, replaying an input it takes in as it is, other
+than waiting for a choice from no values, with the turns it has left erased,
+stays above the other replaying it. -/
+theorem replay_below {α : Type} (elapsed : PID → Nat → Nat) {task task' : Task α}
+    (below : TaskBelow .positive task task') (input : Input) (notWait : input ≠ .wait (.choose []))
+    (settles : task.WaitsForever → input = .wait (.choose [])) (continues : task.Continues input) :
+    Rebuilt (task.replay elapsed input) (task'.replay elapsed input.eraseTurns) := by
+  cases input
+  case start remaining argument => exact replay_below_start elapsed below remaining argument settles
+  case turn remaining argument => exact replay_below_turn elapsed below remaining argument settles
+  case continued staged => exact replay_below_continued elapsed below staged settles
+  case idle argument => exact replay_below_idle elapsed below argument settles
+  all_goals cases below with
+    | idle waits => exact absurd (settles (.mk waits)) notWait
+    | @same β computation finish wait loop loop' loops =>
+      cases computation <;> cases wait <;> simp only [Task.replay, Input.eraseTurns]
+      all_goals first
+        | exact ⟨.same loops, fresh_of_same⟩
+        | exact ⟨.same (loops.child id), fresh_of_same⟩
+        | (split <;> exact ⟨.same loops, fresh_of_same⟩)
+        | (refine continue_below loops _ fun fuel argument same notTurning => ?_
+           subst same
+           first | exact (continues notTurning).1 _ rfl | exact (continues notTurning).2 _ _ _ rfl)
 
 /-- A process waiting forever, starting to wait, stays below what another above
 it was. -/
