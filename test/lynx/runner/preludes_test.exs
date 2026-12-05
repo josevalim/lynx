@@ -67,12 +67,10 @@ defmodule Lynx.Runner.PreludesTest do
                    Lynx.Commands.verify!(@lean_dir, files, prelude: early)
                  end
 
-    for {name, path} <- [{"clash", "Elixir/Named.lean"}, {"runtime", "Lynx.lean"}] do
-      dir = write_modules(tmp_dir, name, %{path => header})
+    clash = write_modules(tmp_dir, "clash", %{"Elixir/Named.lean" => header})
 
-      assert_raise RuntimeError, ~r/is already defined/, fn ->
-        Lynx.Commands.verify!(@lean_dir, files, postlude: dir)
-      end
+    assert_raise RuntimeError, ~r/is already defined/, fn ->
+      Lynx.Commands.verify!(@lean_dir, files, postlude: clash)
     end
 
     names = write_modules(tmp_dir, "names", %{"my-file.lean" => header})

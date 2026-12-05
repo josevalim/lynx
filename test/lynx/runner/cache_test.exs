@@ -75,10 +75,6 @@ defmodule Lynx.Runner.CacheTest do
              )
 
     assert File.read!(Path.join(tmp_dir, "Elixir/Source.lean")) =~ "set_option maxRecDepth 1"
-
-    assert Enum.all?(Lynx.Commands.verify!(@lean_dir, files, cache: cache), fn report ->
-             report.cached and report.theorems == []
-           end)
   end
 
   @tag :tmp_dir
@@ -96,24 +92,12 @@ defmodule Lynx.Runner.CacheTest do
       file(@literal_erl, "Elixir.Keyed", [definition("value", success())])
     ]
 
-    write = fn body ->
+    postlude = fn body ->
       write_modules(tmp_dir, "postlude", %{
         "Stable.lean" => source.("stable", "trivial"),
         "Edited.lean" => source.("edited", body)
       })
     end
-
-    cache = Path.join(tmp_dir, "cache")
-    verify = &Lynx.Commands.verify!(@lean_dir, files, postlude: &1, cache: cache)
-
-    assert Enum.all?(verify.(write.("trivial")), &match?(%{status: :ok, cached: false}, &1))
-
-    assert [
-             %{module: "Elixir.Keyed", cached: true},
-             %{module: "Edited", cached: false},
-             %{module: "Stable", cached: true},
-             %{module: "Elixir.Keyed._laws", cached: false}
-           ] = verify.(write.("True.intro"))
 
     # A prelude reaches every translated file, so changing it verifies all of
     # them again. Cached, it brings back its elaborators and the runtime
@@ -128,13 +112,34 @@ defmodule Lynx.Runner.CacheTest do
       })
     end
 
-    postlude = write.("True.intro")
+    cache = Path.join(tmp_dir, "cache")
 
-    verify =
-      &Lynx.Commands.verify!(@lean_dir, files, prelude: &1, postlude: postlude, cache: cache)
+    verify = fn prelude, postlude ->
+      Lynx.Commands.verify!(@lean_dir, files, prelude: prelude, postlude: postlude, cache: cache)
+    end
 
-    assert [%{module: "Base"} | _] = verify.(prelude.(""))
-    assert Enum.all?(verify.(prelude.("")), & &1.cached)
-    assert Enum.all?(verify.(prelude.("-- changed\n")), &(not &1.cached))
+    assert Enum.all?(
+             verify.(prelude.(""), postlude.("trivial")),
+             &match?(%{status: :ok, cached: false}, &1)
+           )
+
+    assert [
+             %{module: "Base", cached: true},
+             %{module: "Elixir.Keyed", cached: true},
+             %{module: "Edited", cached: false},
+             %{module: "Stable", cached: true},
+             %{module: "Elixir.Keyed._laws", cached: false}
+           ] = verify.(prelude.(""), postlude.("True.intro"))
+
+    # Cached modules report no theorems, as they elaborate none.
+    assert Enum.all?(
+             verify.(prelude.(""), postlude.("True.intro")),
+             &(&1.cached and &1.theorems == [])
+           )
+
+    assert Enum.all?(
+             verify.(prelude.("-- changed\n"), postlude.("True.intro")),
+             &(not &1.cached)
+           )
   end
 end

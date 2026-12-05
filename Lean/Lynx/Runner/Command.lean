@@ -3435,7 +3435,8 @@ private def sortModules (modules : Array SourceModule) : IO (Array SourceModule)
 /-- The request's files and the modules of its prelude and postlude directories, in the
 order they verify: preludes, translated files, postludes, then laws, each module after
 those it imports. Translated files import every prelude and laws every postlude. -/
-private def requestFiles (j : Json) (env : Lean.Environment) : IO (Array Json) := do
+private def requestFiles (j : Json) (env : Lean.Environment)
+    (preludes postludes : Array SourceModule) : IO (Array Json) := do
   let files ← IO.ofExcept (arr j "files")
   let moduleId (name : String) : IO Name := do
     return (← IO.ofExcept <| (identifier name).run env |>.run' {}).getId
@@ -3445,11 +3446,6 @@ private def requestFiles (j : Json) (env : Lean.Environment) : IO (Array Json) :
       throw (IO.userError "cache keys are computed by the runner")
     known := known.insert (← moduleId (← IO.ofExcept (str file "module")))
   let translated := known
-  let directory (key : String) : IO (Array SourceModule) := do
-    let .ok dir := str j key | return #[]
-    directoryModules dir
-  let preludes ← directory "prelude_dir"
-  let postludes ← directory "postlude_dir"
   for module in preludes ++ postludes do
     if known.contains module.name || (env.getModuleIdx? module.name).isSome ||
         module.name.getRoot == `Erlang || module.name.getRoot == `Elixir then
@@ -3467,8 +3463,8 @@ private def requestFiles (j : Json) (env : Lean.Environment) : IO (Array Json) :
     for imported in module.imports do
       if lawModules.contains imported then
         throw (IO.userError s!"{module.path}: laws verify last, so postludes cannot import {imported}")
-  let entries (modules : Array SourceModule) : IO (Array Json) := do
-    return (← sortModules modules).map fun module => Json.mkObj [
+  let entries (modules : Array SourceModule) : Array Json :=
+    modules.map fun module => Json.mkObj [
       ("file", toJson module.path.toString), ("module", toJson module.name.toString),
       ("imports", toJson ((module.imports.filter known.contains).map (·.toString))),
       ("contents", Json.arr #[]), ("source", toJson module.source)]
@@ -3480,7 +3476,7 @@ private def requestFiles (j : Json) (env : Lean.Environment) : IO (Array Json) :
   for file in files do
     if ← IO.ofExcept (hasLaws file) then laws := laws.push (importing file (preludes ++ postludes))
     else translations := translations.push (importing file preludes)
-  return (← entries preludes) ++ translations ++ (← entries postludes) ++ laws
+  return entries preludes ++ translations ++ entries postludes ++ laws
 
 private def hex (value : UInt64) : String :=
   let digits := Nat.toDigits 16 value.toNat
@@ -3518,11 +3514,18 @@ private def runFiles (j : Json) (cache : IO.Ref (Option Runtime)) (emit : Json �
   let checkSource := (field j "check_source" >>= (·.getBool?)).toOption.getD false
   let directories := ["prelude_dir", "postlude_dir"].any fun key => (str j key).isOk
   unless files.isEmpty && !directories do
+    -- Directory modules are named and ordered before the runtime loads, so
+    -- requests whose directories cannot be fail at once.
+    let directory (key : String) : IO (Array SourceModule) := do
+      let .ok dir := str j key | return #[]
+      sortModules (← directoryModules dir)
+    let preludes ← directory "prelude_dir"
+    let postludes ← directory "postlude_dir"
     let runtime ← getRuntime cache
     -- Options change elaboration, so artifacts are cached per set of options.
     let optionKey := if options.isEmpty then "" else
       s!"-{hash ((j.getObjValD "options").compress)}"
-    let files ← requestFiles j runtime.env
+    let files ← requestFiles j runtime.env preludes postludes
     -- Without a cache directory, files have no keys, so nothing reads the directory.
     let (files, directory) ← match cacheDirectory? with
       | some directory => pure (withCacheKeys files,
