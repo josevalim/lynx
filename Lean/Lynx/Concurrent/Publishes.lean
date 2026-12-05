@@ -1130,6 +1130,12 @@ private theorem continue_unlooped {β : Type} {loop : Loop β} {query : Request}
   case iterate fuel argument => exact absurd rfl (unlooped fuel argument)
   all_goals rfl
 
+/-- A loop out of turns publishes nothing, as it waits forever. -/
+private theorem idle_publishes {β : Type} {ok : Allowed} {processId : PID} :
+    Result.Publishes ok processId none (Loop.idle : Result β) :=
+  .request (fun _ states => by cases states) (fun _ _ messages => by cases messages)
+    (fun _ _ same => by cases same) fun _ => .error
+
 /-- What a process continues with once a turn of its loop starts publishes only
 what `ok` allows, as do its loop's later turns. -/
 private theorem continue_iterate_publishes {β : Type} {ok : Allowed} {processId : PID} {loop : Loop β}
@@ -1143,12 +1149,12 @@ private theorem continue_iterate_publishes {β : Type} {ok : Allowed} {processId
   | top => exact ⟨code _ carried, code⟩
   | turns remaining body =>
     cases remaining with
-    | zero => exact ⟨.error, looped⟩
+    | zero => exact ⟨idle_publishes, looped⟩
     | succ remaining => exact ⟨looped _ carried, looped⟩
   | within remaining =>
     rcases remaining with _ | _ | remaining
     · exact ⟨code _ carried, trivial⟩
-    · exact ⟨.error, trivial⟩
+    · exact ⟨idle_publishes, trivial⟩
     · exact ⟨code _ carried, trivial⟩
 
 private theorem Task.publishes_own {α : Type} {ok : Allowed} {state : State} (good : state.Publishes ok)
