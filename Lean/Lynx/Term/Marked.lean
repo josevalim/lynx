@@ -1,6 +1,9 @@
 module
 
-public import Lynx.Term
+public import Lynx.Term.DataTypes
+public import Lynx.Term.Result
+public import Lynx.Term.Compare
+public import Lynx.Term.Maps
 
 /-! Helpers for the marked variants of built-ins, named `«f/n_marked»` next to
 each built-in `«f/n»` that observes pids or references beyond equality:
