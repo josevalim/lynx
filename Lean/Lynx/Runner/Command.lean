@@ -1881,16 +1881,49 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
     -- property that some run reaches is stated through `Lynx.reachable`.
     -- A law over servers states that its runs settle (`Lynx.Servers.concurrent`).
     -- A law whose clients take any number of moves states that every
-    -- configuration of every run is safe (`Lynx.Servers.safely`), at some
-    -- call depth.
+    -- configuration of every run is safe and meets its always property, if
+    -- any (`Lynx.Servers.safely`), at some call depth.
     let unlimitedGoal ← match field j "unlimited" with
       | .ok unlimited => do
-        fields unlimited ["server", "servers", "clients"]
+        fields unlimited ["server", "servers", "clients", "always", "names"]
         let server := functionName (← str unlimited "server") arity
         let servers := Syntax.mkNumLit (toString (← (← field unlimited "servers").getNat?))
         let clients := Syntax.mkNumLit (toString (← (← field unlimited "clients").getNat?))
-        pure (some (someDepth (Unhygienic.run
-          `($(mkIdent `Lynx.Servers.safely) $servers $clients ($apply $server $table $depth $args*)))))
+        let root : TSyntax `term := Unhygienic.run `($apply $server $table $depth $args*)
+        match field unlimited "always" with
+        | .error _ => pure (some (someDepth (Unhygienic.run
+            `($(mkIdent `Lynx.Servers.safely) $servers $clients $root))))
+        | .ok always => do
+          -- The always property checks the published states at every point
+          -- of every run, as `Lynx.Servers.always` does, the property run with
+          -- the program's dispatcher.
+          fields always ["name", "purity", "dispatches"]
+          let level ← level always "purity" "dispatches"
+          let callee := functionName (← str always "name") (arity + 1)
+          let dispatcher := mkIdent `lynxDispatch
+          let states := mkIdent `states
+          let call : TSyntax `term := if level == "pure" then Unhygienic.run `($callee $args* $states)
+            else Unhygienic.run `($callee $dispatcher $args* $states)
+          let call : TSyntax `term := if returnsExcept level then
+              Unhygienic.run `($(mkIdent ``Lynx.Result.ofExcept) $call)
+            else call
+          let dispatcher : TSyntax `ident := if level == "pure" then mkIdent `_lynxDispatch else dispatcher
+          let names ← field unlimited "names"
+          fields names ["servers", "roles", "instances"]
+          let termsOf (key : String) : DecodeM (TSyntax `term) := do
+            let terms ← (← arr names key).mapM (term map info false)
+            pure (Unhygienic.run `([$terms,*]))
+          let serverNames ← termsOf "servers"
+          let roleNames ← termsOf "roles"
+          let instances := Syntax.mkNumLit (toString (← (← field names "instances").getNat?))
+          let count := Syntax.mkNumLit (toString (← (← arr names "servers").size |> pure))
+          let check : TSyntax `term := Unhygienic.run
+            `($(mkIdent `Lynx.Servers.always)
+              ($apply (fun $dispatcher:ident $states:ident => $call) $table $depth)
+              ($(mkIdent `Lynx.Servers.serverPids) $serverNames)
+              ($(mkIdent `Lynx.Servers.clientPids) $count $roleNames $instances))
+          pure (some (someDepth (Unhygienic.run
+            `($(mkIdent `Lynx.Servers.safely) $servers $clients $root $check))))
       | .error _ => pure none
     let goal ← if let some goal := unlimitedGoal then pure goal else
       match field j "unbounded", field j "servers" with
@@ -2137,8 +2170,14 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
     return some (definition, statement)
   let instances ← (← field server "instances").getNat?
   if unlimited then
-    let statement := statement.setObjVal! "unlimited" (Json.mkObj [("server", toJson s!"{name}:server"),
-      ("servers", toJson servers.size), ("clients", toJson (roles.size * instances))])
+    let serverNames ← names servers
+    let roleNames ← names roles
+    let check := match field j "always" with
+      | .ok always => [("always", always), ("names", Json.mkObj [("servers", Json.arr serverNames),
+          ("roles", Json.arr roleNames), ("instances", toJson instances)])]
+      | .error _ => []
+    let statement := statement.setObjVal! "unlimited" (Json.mkObj ([("server", toJson s!"{name}:server"),
+      ("servers", toJson servers.size), ("clients", toJson (roles.size * instances))] ++ check))
     return some (definition, statement)
   let accept := Json.mkObj [("servers", Json.arr (← names servers)),
     ("roles", Json.arr (← names roles)), ("instances", toJson instances),

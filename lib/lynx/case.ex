@@ -314,7 +314,7 @@ defmodule Lynx.Case do
       With `bound: [moves: :infinity, instances: n]`, the law runs `n` clients
       of each role, each taking any number of steps, and states that nothing
       fails at any point of any run, and that its `:always` property, if any,
-      holds whenever it is checked: the root does not end, every server it
+      holds at every point of every run once every client published: the root does not end, every server it
       started is still running, and every client is running or ended without
       failing. It also states that a run that cannot go on has started every
       server and client, and every client has ended, which clients do only by
@@ -332,9 +332,10 @@ defmodule Lynx.Case do
       group runs is proven equivariant as it is translated. It states
 
           ∃ depth : Nat, Lynx.Servers.safely servers clients
-            (Lynx.apply «name:server/0» Erlang.program.fun_table depth)
+            (Lynx.apply «name:server/0» Erlang.program.fun_table depth) check
 
-      and is proven with
+      where `check` is the `:always` property, as the servers check it
+      (`Lynx.Servers.always`), and is left out without one, and is proven with
 
           exact ⟨8, Lynx.Servers.safely_of_closed (budget := 100000) (by lynx_check_native)⟩
 
@@ -473,9 +474,10 @@ defmodule Lynx.Case do
       own state, invariants add no steps to the runs.
 
     * `:always` — a property of `states` that holds at every point of every
-      run, in place of `:ensures` and `:reaches`. It is evaluated each time a
-      server publishes, before it replies, once every client published, and
-      at the end of the run, as `:ensures` is. So it never sees a client
+      run, in place of `:ensures` and `:reaches`. In a law over a number of
+      moves, it is evaluated each time a server publishes, before it replies,
+      once every client published, and at the end of the run, as `:ensures`
+      is. So it never sees a client
       state that appears and disappears between two server callbacks, nor
       what servers do while a client is still in `c:Lynx.Client.init/2`. When
       a server finds it is not `true`, the server exits with
@@ -483,7 +485,14 @@ defmodule Lynx.Case do
       is `{:lynx_raised, reason}`, with the reason the exception would exit
       with, and when it applies a function value that needs a process, as one
       that sends does, `:lynx_impure`. A property that does not return within
-      the depth exhausts the run.
+      the depth exhausts the run. A law over any number of moves also checks
+      it of the published states at every point of every run, once every
+      client published, whichever process published last, so it sees client
+      states between server callbacks too. Servers publish as their callbacks
+      return, so a property comparing a client's state with a server's must
+      allow for a client that has already seen a reply, such as one a server
+      sent with `GenServer.reply/2`, before the server published the state
+      it continues with.
 
   ## Proofs
 

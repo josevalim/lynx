@@ -785,6 +785,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Servers.ServersKeep",
   "Lynx.Servers.Stronger",
   "Lynx.Servers.always",
+  "Lynx.Servers.checked",
   "Lynx.Servers.clientPids",
   "Lynx.Servers.clientState",
   "Lynx.Servers.concurrent",

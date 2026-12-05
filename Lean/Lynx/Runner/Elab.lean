@@ -521,7 +521,8 @@ syntax (name := nativeTactic) "lynx_check_native" : tactic
     if closure then
       throwError "{error.toMessageData}\nThe closure search fails when a configuration it reaches is not \
         accepted. For `Lynx.Servers.safely_of_closed`, that is when the root ends, a server stops, even \
-        normally, a client fails, a process started in another's turn takes the last turn the call depth \
+        normally, a client fails, the `always` property does not return `true`, a process started in another's \
+        turn takes the last turn the call depth \
         gives it, a process reads the time a timer yet to fire had left, or nothing can go on before every server and client started and every client ended. \
         It also fails when a process does not return, \
         as when it runs out of call depth or orders, hashes or enumerates pids or references, when a \
