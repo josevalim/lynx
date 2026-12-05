@@ -732,8 +732,17 @@ private theorem turn_publishes (callbacks : Callbacks) (publishing : Publishing)
     unfold turn
     split
     all_goals try exact .error
-    split
-    · exact exit_publishes _ _ records
+    · split
+      · exact exit_publishes _ _ records
+      · split
+        · rename_i found same
+          refine (step _ same _).bind' fun returned => ?_
+          split
+          · exact publish_publishes records (.iterate rfl (iterates _)
+              fun _ _ => turn_publishes callbacks publishing records iterates step _ _)
+          · exact publish_publishes records (exit_publishes _ _ records)
+          · exact .error
+        · exact .error
     · split
       · rename_i found same
         refine (step _ same _).bind' fun returned => ?_
@@ -757,13 +766,16 @@ what `ok` allows. -/
 theorem run_publishes (callbacks : Callbacks) (servers argument : Term) (moves : Nat) (publishing : Publishing)
     (records : ∀ state, ok self state) (iterates : ∀ state, ok.iterates self state)
     (init : ∀ found, callbacks.«init/2» = some found → Result.Publishes ok self none (found servers argument))
-    (step : ∀ found, callbacks.«step/1» = some found → ∀ state, Result.Publishes ok self none (found state)) :
-    Result.Publishes ok self none (run callbacks servers argument moves publishing) := by
+    (step : ∀ found, callbacks.«step/1» = some found → ∀ state, Result.Publishes ok self none (found state))
+    (unlimited : Bool := false) :
+    Result.Publishes ok self none (run callbacks servers argument moves publishing unlimited) := by
   unfold run
   split
   · rename_i found same
-    exact (init _ same).bind' fun state =>
-      publish_publishes records (loop_publishes callbacks publishing records iterates step moves state)
+    refine (init _ same).bind' fun state => publish_publishes records ?_
+    split
+    · exact .iterate rfl (iterates _) fun _ _ => turn_publishes callbacks publishing records iterates step _ _
+    · exact loop_publishes callbacks publishing records iterates step moves state
   · exact .error
 
 end Lynx.Servers.Client
@@ -801,36 +813,39 @@ private theorem startServers_publishes (dispatcher : Dispatcher) :
 
 /-- Spawning clients, whose code publishes only what `ok` allows. -/
 private theorem spawnRole_publishes (role : Role) (servers : Term) (moves : Nat) (publishing : Client.Publishing)
+    (unlimited : Bool)
     {base : Nat} (clients : ∀ index, base < index → Result.Publishes ok (self ++ [index]) none
-      (Client.run role.callbacks servers role.argument moves publishing)) :
+      (Client.run role.callbacks servers role.argument moves publishing unlimited)) :
     ∀ (count offset : Nat) {next : List PID → Result}, base ≤ offset →
     (∀ value, Result.Publishes ok self (some (offset + count)) (next value)) →
-    Result.Publishes ok self (some offset) (spawnRole role servers moves publishing count >>= next)
+    Result.Publishes ok self (some offset) (spawnRole role servers moves publishing unlimited count >>= next)
   | 0, offset, _, _, rest => by have := rest []; simp only [Nat.add_zero] at this; exact this
   | count + 1, offset, next, above, rest => by
     unfold spawnRole
     refine .schedule (fun index found => clients index (by have := found _ rfl; omega)) fun pid => ?_
     show Result.Publishes ok self (some (offset + 1))
-      ((spawnRole role servers moves publishing count >>= fun pids => .ok (pid :: pids)) >>= next)
+      ((spawnRole role servers moves publishing unlimited count >>= fun pids => .ok (pid :: pids)) >>= next)
     simp only [bind_assoc]
-    refine spawnRole_publishes role servers moves publishing clients count (offset + 1) (by omega) fun value => ?_
+    refine spawnRole_publishes role servers moves publishing unlimited clients count (offset + 1) (by omega) fun value => ?_
     rw [show offset + 1 + count = offset + (count + 1) by omega]
     exact rest _
 
 private theorem spawnRoles_publishes (servers : Term) (moves instances : Nat) (publishing : Client.Publishing)
+    (unlimited : Bool)
     {base : Nat} {spawned : List Role} (clients : ∀ (role : Role), role ∈ spawned → ∀ index, base < index →
-      Result.Publishes ok (self ++ [index]) none (Client.run role.callbacks servers role.argument moves publishing)) :
+      Result.Publishes ok (self ++ [index]) none
+        (Client.run role.callbacks servers role.argument moves publishing unlimited)) :
     ∀ (roles : List Role) (offset : Nat) {next : List (Term × List PID) → Result}, (∀ role ∈ roles, role ∈ spawned) →
     base ≤ offset →
     (∀ value, Result.Publishes ok self (some (offset + roles.length * instances)) (next value)) →
-    Result.Publishes ok self (some offset) (spawnRoles servers moves instances publishing roles >>= next)
+    Result.Publishes ok self (some offset) (spawnRoles servers moves instances publishing unlimited roles >>= next)
   | [], offset, _, _, _, rest => by have := rest []; simp only [List.length_nil, Nat.zero_mul, Nat.add_zero] at this; exact this
   | role :: roles, offset, next, inside, above, rest => by
     unfold spawnRoles
     simp only [bind_assoc]
-    refine spawnRole_publishes role servers moves publishing (clients role (inside _ (.head _))) instances offset
+    refine spawnRole_publishes role servers moves publishing unlimited (clients role (inside _ (.head _))) instances offset
       above fun pids => ?_
-    refine spawnRoles_publishes servers moves instances publishing clients roles (offset + instances)
+    refine spawnRoles_publishes servers moves instances publishing unlimited clients roles (offset + instances)
       (fun role mem => inside _ (.tail _ mem)) (by omega) fun spawned => ?_
     have := rest ((role.name, pids) :: spawned)
     rw [List.length_cons, show offset + (roles.length + 1) * instances =
@@ -1074,25 +1089,26 @@ private theorem root_publishes (dispatcher : Dispatcher) (servers : List Server)
     · exact GenServer.Keeps.law kept _ _
     · exact init
   · simp only [Concurrent.Kernel.map_eq, List.length_map, Nat.zero_add]
-    refine spawnRoles_publishes (base := servers.length) (spawned := roles) _ _ _ _
+    refine spawnRoles_publishes (base := servers.length) (spawned := roles) _ _ _ _ _
       (fun role mem index above => clients role mem index above _ _) roles _ (fun _ mem => mem)
       (Nat.le_refl _) fun spawned => ?_
     split
     · exact .error
     · exact .receive fun _ _ => .ok
 
-private theorem spawnRoles_starts (servers : Term) (moves instances : Nat) (publishing : Client.Publishing) :
+private theorem spawnRoles_starts (servers : Term) (moves instances : Nat) (publishing : Client.Publishing)
+    (unlimited : Bool) :
     ∀ roles {next : List (Term × List PID) → Result},
     (∀ value, (∀ continuation, next value ≠ .get continuation) ∧
       ∀ env continuation, next value ≠ .set env continuation) →
-    StartsAs [] (spawnRoles servers moves instances publishing roles >>= next)
+    StartsAs [] (spawnRoles servers moves instances publishing unlimited roles >>= next)
   | [], _, direct => .run (direct []).1 (direct []).2
   | role :: roles, next, direct => by
     unfold spawnRoles
     simp only [bind_assoc]
     cases instances with
     | zero =>
-      exact spawnRoles_starts servers moves 0 publishing roles
+      exact spawnRoles_starts servers moves 0 publishing unlimited roles
         (next := fun spawned => .ok ((role.name, []) :: spawned) >>= next) fun value => direct _
     | succ count => exact .run (fun _ found => by cases found) (fun _ _ found => by cases found)
 
@@ -1102,7 +1118,7 @@ private theorem root_starts (dispatcher : Dispatcher) (servers : List Server) (r
   unfold root
   cases servers with
   | nil =>
-    refine spawnRoles_starts _ _ _ _ roles fun value => ?_
+    refine spawnRoles_starts _ _ _ _ _ roles fun value => ?_
     constructor
     · intro continuation found; dsimp only at found; split at found <;> cases found
     · intro env continuation found; dsimp only at found; split at found <;> cases found
