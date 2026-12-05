@@ -1054,4 +1054,151 @@ theorem taggedStep_below {α : Type} {state : State} {tasks tasks' : List (PID �
     simp only [Config.taggedSteps, Kernel.append_eq, Kernel.map_eq, List.mem_append, List.mem_map, Prod.mk.injEq]
     exact .inr ⟨update, staged, by simp⟩
 
+/-! ### Tagged steps renamed -/
+
+/-- A step's tag renamed. -/
+def renameKey (ρ : Renaming) : Key → Key
+  | .own processId => .own (ρ.name processId)
+  | .handle processId => .handle (ρ.name processId)
+  | .link processId target => .link (ρ.name processId) (ρ.name target)
+  | .phase processId => .phase (ρ.name processId)
+  | .unpark processId => .unpark (ρ.name processId)
+  | .fire reference => .fire (ρ.ref reference)
+  | .commit => .commit
+  | .choose processId index => .choose (ρ.name processId) index
+
+theorem ListRel.zipIdx {γ δ : Type 1} {related : γ → δ → Prop} {l : List γ} {l' : List δ}
+    (rel : ListRel related l l') : ∀ {start : Nat}, ListRel (fun a b => related a.1 b.1 ∧ a.2 = b.2)
+      (l.zipIdx start) (l'.zipIdx start) := by
+  induction rel with
+  | nil => intro _; exact .nil
+  | cons head _ ih => intro start; exact .cons ⟨head, rfl⟩ ih
+
+/-- Mapping a list two ways to related options keeps what each keeps, related. -/
+theorem ListRel.filterMap_self {γ : Type} {ε ζ : Type 1} {related : ε → ζ → Prop} {f : γ → Option ε}
+    {g : γ → Option ζ} : ∀ {l : List γ}, (∀ x ∈ l, Option.Rel related (f x) (g x)) →
+      ListRel related (l.filterMap f) (l.filterMap g)
+  | [], _ => .nil
+  | x :: rest, all => by
+    have rest' := ListRel.filterMap_self (f := f) (g := g) fun y mem => all y (List.mem_cons_of_mem _ mem)
+    simp only [List.filterMap_cons]
+    have here := all x List.mem_cons_self
+    revert here
+    cases f x <;> cases g x <;> intro here
+    · exact rest'
+    · cases here
+    · cases here
+    · cases here with
+      | some head => exact .cons head rest'
+
+/-- A transition renamed leads to the configuration renamed. -/
+theorem apply_rename (ρ : Renaming) {α : Type} {outcome : α → α → Prop} {transition transition' : Transition α}
+    (rel : TransitionRenamed ρ outcome transition transition') {before after before' after' : List (PID × Task α)}
+    (befores : TasksRenamed ρ outcome before before') (afters : TasksRenamed ρ outcome after after')
+    {finished finished' : Option (Except Exception α)}
+    (finishes : Option.Rel (ExceptRenamed ρ outcome) finished finished') :
+    ConfigRenamed ρ outcome (transition.apply before after finished false) (transition'.apply before' after' finished' false) := by
+  simp only [Transition.apply, rel.exhausted]
+  split
+  · refine ⟨?_, .nil, .none, rfl⟩
+    rw [rel.state]; rfl
+  · refine ⟨by rw [rel.state, Renaming.state_normalize], ?_, ?_, rfl⟩
+    · simp only [Kernel.append_eq]; exact (befores.append rel.tasks).append afters
+    · have finished := rel.finished
+      revert finished
+      cases transition.finished <;> cases transition'.finished <;> intro finished
+      · exact finishes
+      · cases finished
+      · cases finished
+      · exact finished
+
+/-- The tagged steps of a renamed configuration are those of the configuration,
+renamed, tag by tag. -/
+theorem taggedSteps_rename (ρ : Renaming) {α : Type} {outcome : α → α → Prop} (state : State) (fits : ρ.Fits state)
+    {tasks tasks' : List (PID × Task α)} (alive : ∀ entry ∈ tasks, state.alive entry.1)
+    (renamed : TasksRenamed ρ outcome tasks tasks') {finished finished' : Option (Except Exception α)}
+    (finishes : Option.Rel (ExceptRenamed ρ outcome) finished finished') :
+    ListRel (fun (step : Key × Event × Config α × Bool) (step' : Key × Event × Config α × Bool) =>
+        step'.1 = renameKey ρ step.1 ∧ ConfigRenamed ρ outcome step.2.2.1 step'.2.2.1)
+      (Config.running state tasks finished false).taggedSteps
+      (Config.running (ρ.state state) tasks' finished' false).taggedSteps := by
+  simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq]
+  refine ((((ListRel.flatMap (ListRel.splits renamed) ?_).append ?_).append ?_).append ?_).append ?_
+  · rintro ⟨before, ⟨processId, task⟩, after⟩ ⟨before', ⟨processId', task'⟩, after'⟩ inside
+      ⟨befores, ⟨same, tasked⟩, afters⟩
+    simp only at same tasked befores afters ⊢
+    subst same
+    have mine : state.alive processId := by
+      have := eq_of_mem_splits inside
+      exact alive (processId, task) (by rw [this]; simp)
+    refine ListRel.append ?_ (ListRel.map (ρ.handle_rename state processId tasked)
+      fun transition transition' rel => ⟨rfl, apply_rename ρ rel befores afters finishes⟩)
+    have tasked₀ := tasked
+    rcases task with @⟨β, computation, finish, wait, loop⟩
+    rcases task' with @⟨β', computation', finish', wait', loop'⟩
+    unfold TaskRenamed at tasked
+    obtain ⟨related, computes, finishes', waits, loops⟩ := tasked
+    simp only at waits
+    cases waits with
+    | none =>
+      simp only [Task.ownTagged, Kernel.map_eq]
+      exact ListRel.map (ρ.own_rename state fits processId mine tasked₀)
+        fun transition transition' rel => ⟨rfl, apply_rename ρ rel befores afters finishes⟩
+    | some waited =>
+      rename_i waiting waiting'
+      obtain ⟨w, next⟩ := waiting
+      obtain ⟨w', next'⟩ := waiting'
+      obtain ⟨same, -⟩ := waited
+      simp only at same
+      subst same
+      cases w with
+      | choose domain =>
+        simp only [Task.ownTagged, Renaming.wait, Kernel.map_eq, Kernel.zipIdx_eq]
+        exact ListRel.map (ListRel.zipIdx (ρ.choices_rename state processId tasked₀))
+          fun step step' ⟨rel, index⟩ => ⟨by simp [index, renameKey], apply_rename ρ rel befores afters finishes⟩
+      | _ => exact .nil
+  · simp only [Renaming.state_processes, Renaming.records, List.flatMap_map]
+    refine ListRel.flatMap_self fun entry _ => ?_
+    refine ListRel.append ?_ ?_
+    · rw [← Renaming.state_exitLinks, List.filterMap_map]
+      refine ListRel.filterMap_self fun target _ => ?_
+      simp only [Function.comp_apply]
+      rw [← Renaming.state_linkPhase, Option.map_map]
+      cases state.linkPhase entry.1 target with
+      | none => exact .none
+      | some next =>
+        exact .some ⟨rfl, (⟨(Renaming.state_normalize ρ next).symm, renamed, finishes, rfl⟩ :
+          ConfigRenamed ρ outcome (.running next.normalize tasks finished false)
+            (.running (ρ.state next).normalize tasks' finished' false))⟩
+    · rw [← Renaming.state_phase]
+      cases state.phase entry.1 with
+      | none => exact .nil
+      | some next =>
+        exact .cons ⟨rfl, (⟨(Renaming.state_normalize ρ next).symm, renamed, finishes, rfl⟩ :
+          ConfigRenamed ρ outcome (.running next.normalize tasks finished false)
+            (.running (ρ.state next).normalize tasks' finished' false))⟩ .nil
+  · refine ListRel.filterMap renamed ?_
+    rintro ⟨processId, task⟩ ⟨processId', task'⟩ inside ⟨same, tasked⟩
+    simp only at same tasked ⊢
+    subst same
+    have mine : state.alive processId := alive _ inside
+    rw [ρ.unparks_rename state fits processId mine tasked, Renaming.process_state, Renaming.process_parked]
+    split
+    · cases (state.process processId).parked with
+      | none => exact .none
+      | some _ => exact .some ⟨rfl, ⟨by rw [← Renaming.state_unpark, ← Renaming.state_normalize], renamed,
+          finishes, rfl⟩⟩
+    · exact .none
+  · rw [Renaming.firing_state]
+    simp only [List.map_map]
+    exact ListRel.map_self fun timer _ => ⟨rfl, (⟨by rw [← Renaming.state_fire, ← Renaming.state_normalize],
+      renamed, finishes, rfl⟩ : ConfigRenamed ρ outcome (.running (state.fire timer).normalize tasks finished false)
+        (.running ((ρ.state state).fire (ρ.timer timer)).normalize tasks' finished' false))⟩
+  · have staged : (ρ.state state).persistent.staged = state.persistent.staged.map ρ.update := rfl
+    rw [staged]
+    cases state.persistent.staged with
+    | none => exact .nil
+    | some update => exact .cons ⟨rfl, ⟨by rw [← Renaming.state_commit, ← Renaming.state_normalize], renamed,
+        finishes, rfl⟩⟩ .nil
+
 end Lynx.Concurrent.Closure
