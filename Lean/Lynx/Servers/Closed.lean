@@ -23,7 +23,9 @@ clients is safe: the root has not ended, as it would once a server it is
 linked to crashed or a check of the law failed, every server it started is
 still running, and every client it started is running or ended without
 failing, as it recorded (`Client.done`). Servers and clients are the root's
-children, in order. A run that has not started them yet is safe. -/
+children, in order. A run that has not started them yet is safe. As in
+`settled`, a server that stops, even normally, is not safe, though OTP would
+not end the root. -/
 @[expose] def safe (servers clients : Nat) : Config Term → Bool
   | .running state tasks finished false =>
       let spawned := (state.process []).children
@@ -151,11 +153,11 @@ private theorem safe_renamed (servers clients : Nat) {ρ : Renaming} (children :
 /-- A law's runs are all safe when the closure search closes over them,
 accepting only configurations that are safe and never canceled a timer yet to
 fire, and the law's root computation is related to itself by every renaming
-(`Lynx.Concurrent.Equivariant.Rel`). -/
+that keeps the root's children, which the law names (`Lynx.Concurrent.Equivariant.Rel`). -/
 theorem safely_of_closed {computation : Result} {servers clients budget : Nat}
     (closes : Closure.closed computation
       (fun config => safe servers clients config && config.uncanceled) budget = true)
-    (equivariant : ∀ ρ : Renaming, Equivariant.Rel ρ [] computation computation) :
+    (equivariant : ∀ ρ : Renaming, (∀ n, ρ.number [] n = n) → Equivariant.Rel ρ [] computation computation) :
     safely servers clients computation :=
   Closure.closed_sound_uncanceled closes equivariant (fun _ _ => rfl)
     (fun _ _ _ _ _ _ _ children renamed safe' => safe_renamed servers clients children renamed safe')

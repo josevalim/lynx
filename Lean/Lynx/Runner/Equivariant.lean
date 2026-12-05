@@ -299,7 +299,7 @@ private meta partial def applyLemma (g : MVarId) (lemma : Expr) (original : Expr
       -- A hypothesis the context has, as that a library function's callbacks
       -- are equivariant, or one to prove by walking it.
       let mut found := false
-      if !(relParts? type).isSome then
+      if !(relParts? type).isSome && !type.hasExprMVar then
         for decl in ← getLCtx do
           if decl.isImplementationDetail then continue
           if ← isDefEq decl.type type then m.assign decl.toExpr; found := true; break

@@ -2737,7 +2737,7 @@ theorem tasksBelow_of_rebuilt {tasks tasks' : List (PID × Task Term)}
 /-- The histories of a key covering a reached configuration fit its renaming,
 and rebuild the children they spawned. -/
 theorem historiesFit {elapsed : PID → Nat → Nat} {roots : List (PID × Task Term)} {fixed : List (PID × Nat)}
-    (rooted : ∀ ρ : Renaming, (∀ entry ∈ fixed, ∀ n ≤ entry.2, ρ.count entry.1 n = n) →
+    (rooted : ∀ ρ : Renaming, (∀ entry ∈ fixed, ∀ n ≤ entry.2, ρ.count entry.1 n = n) → (∀ n, ρ.number [] n = n) →
       ∀ origin root, roots.lookup origin = some root → ρ.name origin = origin ∧
         TaskRenamed ρ origin (ResultRenamed.Same ρ) root root)
     {ρ : Renaming} {keyK : Canonical.Key} (fitsK : KeyFits elapsed fixed ρ keyK)
@@ -2768,7 +2768,7 @@ theorem historiesFit {elapsed : PID → Nat → Nat} {roots : List (PID × Task 
   rw [history] at historyOf
   simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at historyOf
   obtain ⟨sameOrigin, sameInputs⟩ := historyOf
-  have fixedOrigin := (rooted ρ fitsK.fixes origin root found).1
+  have fixedOrigin := (rooted ρ fitsK.fixes fitsK.rootChildren origin root found).1
   rw [fixedOrigin] at sameOrigin
   subst sameOrigin
   rw [found] at rootedC
@@ -2784,7 +2784,7 @@ theorem Covered.step {elapsed : PID → Nat → Nat} (ignores : ∀ processId pr
     {roots : List (PID × Task Term)} {fixed : List (PID × Nat)} {accept : Config Term → Bool}
     {keys : Std.HashSet Canonical.Key} (closes : ∀ key ∈ keys, KeyChecked elapsed roots fixed accept keys key)
     (rootPids : ∀ entry ∈ fixed, entry.1 = [])
-    (rooted : ∀ ρ : Renaming, (∀ entry ∈ fixed, ∀ n ≤ entry.2, ρ.count entry.1 n = n) →
+    (rooted : ∀ ρ : Renaming, (∀ entry ∈ fixed, ∀ n ≤ entry.2, ρ.count entry.1 n = n) → (∀ n, ρ.number [] n = n) →
       ∀ origin root, roots.lookup origin = some root → ρ.name origin = origin ∧
         TaskRenamed ρ origin (ResultRenamed.Same ρ) root root)
     {state : State} {tasks : List (PID × Task Term)} {finished : Option (Except Exception Term)} {hist : Hist}
@@ -2814,7 +2814,7 @@ theorem Covered.step {elapsed : PID → Nat → Nat} (ignores : ∀ processId pr
   obtain ⟨⟨configD, histD, rebuiltD, -, -, successorsD⟩⟩ := closes keyK member
   have historiesK := historiesFit rooted fitsK explainedC renamedK
   obtain ⟨configX', histX', rebuiltX', renamedD⟩ := configOf_rename elapsed ignores ρ
-    (rooted ρ fitsK.fixes) rebuiltD historiesK
+    (rooted ρ fitsK.fixes fitsK.rootChildren) rebuiltD historiesK
   rw [renamedK, rebuiltX] at rebuiltX'
   simp only [Option.some.injEq, Prod.mk.injEq] at rebuiltX'
   obtain ⟨rfl, rfl⟩ := rebuiltX'
@@ -3061,11 +3061,11 @@ theorem rooted_of_equivariant {computation : Result Term} {elapsed : PID → Nat
     {tasks : List (PID × Task Term)} {finished : Option (Except Exception Term)} {exhausted : Bool}
     (found : started computation elapsed = some (.running state tasks finished exhausted))
     (starts : startsAt (((fixedOf state).lookup []).getD 0) (.start {} computation elapsed) 1000 = true)
-    (equivariant : ∀ ρ : Renaming, Equivariant.Rel ρ [] computation computation) :
-    ∀ ρ : Renaming, (∀ entry ∈ fixedOf state, ∀ n ≤ entry.2, ρ.count entry.1 n = n) →
+    (equivariant : ∀ ρ : Renaming, (∀ n, ρ.number [] n = n) → Equivariant.Rel ρ [] computation computation) :
+    ∀ ρ : Renaming, (∀ entry ∈ fixedOf state, ∀ n ≤ entry.2, ρ.count entry.1 n = n) → (∀ n, ρ.number [] n = n) →
       ∀ origin root, tasks.lookup origin = some root → ρ.name origin = origin ∧
         TaskRenamed ρ origin (ResultRenamed.Same ρ) root root := by
-  intro ρ fixes origin root lookedUp
+  intro ρ fixes children origin root lookedUp
   have fixes' : ∀ n ≤ ((fixedOf state).lookup []).getD 0, ρ.count [] n = n := by
     intro n le
     cases bound : (fixedOf state).lookup [] with
@@ -3074,7 +3074,7 @@ theorem rooted_of_equivariant {computation : Result Term} {elapsed : PID → Nat
       rw [bound] at le
       exact fixes ([], upTo) (mem_of_lookup bound) n le
   obtain ⟨env', computation', same, owned, related⟩ :=
-    start_phase fixes' 1000 {} computation _ found starts (equivariant ρ) (envOf_empty ρ)
+    start_phase fixes' 1000 {} computation _ found starts (equivariant ρ children) (envOf_empty ρ)
   simp only [Config.running.injEq] at same
   obtain ⟨-, rfl, -, -⟩ := same
   rw [owned] at lookedUp
@@ -3095,7 +3095,7 @@ theorem Covered.accepted {elapsed : PID → Nat → Nat} (ignores : ∀ processI
       elapsed processId count = elapsed processId' count)
     {roots : List (PID × Task Term)} {fixed : List (PID × Nat)} {accept : Config Term → Bool}
     {keys : Std.HashSet Canonical.Key} (closes : ∀ key ∈ keys, KeyChecked elapsed roots fixed accept keys key)
-    (rooted : ∀ ρ : Renaming, (∀ entry ∈ fixed, ∀ n ≤ entry.2, ρ.count entry.1 n = n) →
+    (rooted : ∀ ρ : Renaming, (∀ entry ∈ fixed, ∀ n ≤ entry.2, ρ.count entry.1 n = n) → (∀ n, ρ.number [] n = n) →
       ∀ origin root, roots.lookup origin = some root → ρ.name origin = origin ∧
         TaskRenamed ρ origin (ResultRenamed.Same ρ) root root)
     (acceptRenamed : ∀ ρ state tasks finished exhausted config', ρ.Fits state → (∀ n, ρ.number [] n = n) →
@@ -3112,7 +3112,7 @@ theorem Covered.accepted {elapsed : PID → Nat → Nat} (ignores : ∀ processI
     (exhausted := false) elapsed explained within
   obtain ⟨⟨configD, histD, rebuiltD, -, acceptedD, -⟩⟩ := closes keyK member
   obtain ⟨configX', histX', rebuiltX', renamedD⟩ := configOf_rename elapsed ignores ρ
-    (rooted ρ fitsK.fixes) rebuiltD (historiesFit rooted fitsK explained renamedK)
+    (rooted ρ fitsK.fixes fitsK.rootChildren) rebuiltD (historiesFit rooted fitsK explained renamedK)
   rw [renamedK, rebuiltX] at rebuiltX'
   simp only [Option.some.injEq, Prod.mk.injEq] at rebuiltX'
   obtain ⟨rfl, rfl⟩ := rebuiltX'
@@ -3130,7 +3130,7 @@ theorem Covered.run {elapsed : PID → Nat → Nat} (ignores : ∀ processId pro
     {roots : List (PID × Task Term)} {fixed : List (PID × Nat)} {accept : Config Term → Bool}
     {keys : Std.HashSet Canonical.Key} (closes : ∀ key ∈ keys, KeyChecked elapsed roots fixed accept keys key)
     (rootPids : ∀ entry ∈ fixed, entry.1 = [])
-    (rooted : ∀ ρ : Renaming, (∀ entry ∈ fixed, ∀ n ≤ entry.2, ρ.count entry.1 n = n) →
+    (rooted : ∀ ρ : Renaming, (∀ entry ∈ fixed, ∀ n ≤ entry.2, ρ.count entry.1 n = n) → (∀ n, ρ.number [] n = n) →
       ∀ origin root, roots.lookup origin = some root → ρ.name origin = origin ∧
         TaskRenamed ρ origin (ResultRenamed.Same ρ) root root)
     {config last : Config Term} {events : List Event} (run : Run config events last) :
@@ -3245,7 +3245,7 @@ states servers recorded, but not what holds once a run ends, as a run that
 ends may be below one that does not. -/
 theorem closed_sound {computation : Result Term} {accept : Config Term → Bool} {budget : Nat}
     {time : Nat → Nat} (closes : closed computation accept budget time = true)
-    (equivariant : ∀ ρ : Renaming, Equivariant.Rel ρ [] computation computation)
+    (equivariant : ∀ ρ : Renaming, (∀ n, ρ.number [] n = n) → Equivariant.Rel ρ [] computation computation)
     (startAccepted : ∀ env computation', accept (.start env computation' fun _ count => time count) = true)
     (acceptRenamed : ∀ ρ state tasks finished exhausted config', ρ.Fits state → (∀ n, ρ.number [] n = n) →
       ConfigRenamed ρ (ResultRenamed.Same ρ) (.running state tasks finished exhausted) config' →
@@ -3315,7 +3315,7 @@ another time. -/
 theorem closed_sound_uncanceled {computation : Result Term} {accept : Config Term → Bool} {budget : Nat}
     {time : Nat → Nat}
     (closes : closed computation (fun config => accept config && config.uncanceled) budget time = true)
-    (equivariant : ∀ ρ : Renaming, Equivariant.Rel ρ [] computation computation)
+    (equivariant : ∀ ρ : Renaming, (∀ n, ρ.number [] n = n) → Equivariant.Rel ρ [] computation computation)
     (startAccepted : ∀ env computation', accept (.start env computation' fun _ count => time count) = true)
     (acceptRenamed : ∀ ρ state tasks finished exhausted config', ρ.Fits state → (∀ n, ρ.number [] n = n) →
       ConfigRenamed ρ (ResultRenamed.Same ρ) (.running state tasks finished exhausted) config' →
