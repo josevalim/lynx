@@ -2953,8 +2953,9 @@ theorem Covered.accepted {elapsed : PID → Nat → Nat} (ignores : ∀ processI
     (rooted : ∀ ρ : Renaming, (∀ entry ∈ fixed, ∀ n ≤ entry.2, ρ.count entry.1 n = n) →
       ∀ origin root, roots.lookup origin = some root → ρ.name origin = origin ∧
         TaskRenamed ρ origin (ResultRenamed.Same ρ) root root)
-    (acceptRenamed : ∀ ρ config config', ConfigRenamed ρ (ResultRenamed.Same ρ) config config' →
-      accept config = true → accept config' = true)
+    (acceptRenamed : ∀ ρ state tasks finished exhausted config', ρ.Fits state →
+      ConfigRenamed ρ (ResultRenamed.Same ρ) (.running state tasks finished exhausted) config' →
+      accept (.running state tasks finished exhausted) = true → accept config' = true)
     (acceptBelow : ∀ config config', ConfigBelow .positive config config' → accept config' = true →
       accept config = true)
     {config : Config Term} {hist : Hist} (covered : Covered elapsed roots fixed keys config hist) :
@@ -2970,9 +2971,13 @@ theorem Covered.accepted {elapsed : PID → Nat → Nat} (ignores : ∀ processI
   rw [renamedK, rebuiltX] at rebuiltX'
   simp only [Option.some.injEq, Prod.mk.injEq] at rebuiltX'
   obtain ⟨rfl, rfl⟩ := rebuiltX'
+  -- The configuration the key stands for has the key's state, which the renaming fits.
+  have fitsD : ρ.Fits (keyK.state.state elapsed) := fitsK.state
+  simp only [configOf, Option.map_eq_some_iff, Prod.mk.injEq] at rebuiltD
+  obtain ⟨entries, -, rfl, -⟩ := rebuiltD
   exact acceptBelow _ (.running state tasksX finished false)
     ⟨rfl, tasksBelow_of_rebuilt rebuiltTasks, rfl, rfl⟩
-    (acceptRenamed ρ _ _ renamedD acceptedD)
+    (acceptRenamed ρ _ _ _ _ _ fitsD renamedD acceptedD)
 
 /-- Every configuration a run reaches from a covered one is covered. -/
 theorem Covered.run {elapsed : PID → Nat → Nat} (ignores : ∀ processId processId' count,
@@ -3085,8 +3090,14 @@ theorem keyOf_spec {fixed : List (PID × Nat)} {state : State} {tasks : List (PI
 
 /-- A closed program accepts every configuration its runs reach, when its
 first processes are their own renamings for any renaming that fixes what they
-allocated before starting to run, and accepting is kept by renaming, by
-taking turns of loops, and holds while the program starts. -/
+allocated before starting to run, and accepting is kept by renamings that fit
+the state, by taking turns of loops, and holds while the program starts.
+
+Configurations are accepted when one above them is, with more turns left in
+its loops, or with a task in place of one waiting for a choice from no values.
+So `accept` can state what holds at every point of a run, such as of the
+states servers recorded, but not what holds once a run ends, as a run that
+ends may be below one that does not. -/
 theorem closed_sound {computation : Result Term} {accept : Config Term → Bool} {budget : Nat}
     {time : Nat → Nat} (closes : closed computation accept budget time = true)
     (rooted : ∀ state tasks finished exhausted,
@@ -3094,8 +3105,9 @@ theorem closed_sound {computation : Result Term} {accept : Config Term → Bool}
       ∀ ρ : Renaming, (∀ entry ∈ fixedOf state, ∀ n ≤ entry.2, ρ.count entry.1 n = n) →
       ∀ origin root, tasks.lookup origin = some root → TaskRenamed ρ origin (ResultRenamed.Same ρ) root root)
     (startAccepted : ∀ env computation', accept (.start env computation' fun _ count => time count) = true)
-    (acceptRenamed : ∀ ρ config config', ConfigRenamed ρ (ResultRenamed.Same ρ) config config' →
-      accept config = true → accept config' = true)
+    (acceptRenamed : ∀ ρ state tasks finished exhausted config', ρ.Fits state →
+      ConfigRenamed ρ (ResultRenamed.Same ρ) (.running state tasks finished exhausted) config' →
+      accept (.running state tasks finished exhausted) = true → accept config' = true)
     (acceptBelow : ∀ config config', ConfigBelow .positive config config' → accept config' = true →
       accept config = true) :
     ∀ events config, Run (.start {} computation fun _ count => time count) events config → accept config = true := by
