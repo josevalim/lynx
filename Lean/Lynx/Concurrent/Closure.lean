@@ -6,6 +6,7 @@ public import Std.Data.HashSet
 import all Lynx.Concurrent.Memo
 import all Lynx.Concurrent.Canonical
 import all Lynx.Concurrent.Rename
+import all Lynx.Concurrent.Turns
 
 /-! The closure search for laws over any number of moves: explore the
 configurations of a program up to renaming their pids and references and up to
@@ -25,6 +26,8 @@ Loops' turns left are erased in keys to `turnsLeft`, so rebuilt configurations
 never run out of turns. -/
 
 namespace Lynx.Concurrent.Closure
+
+universe u v
 
 -- Keys compare and hash terms as written.
 attribute [local instance] Lynx.Term.decEqWritten Lynx.Term.hashableWritten
@@ -347,7 +350,7 @@ def renameInput (ρ : Renaming) (input : Input) : Input := Id.run (Canonical.inp
 
 /-- What replaying an input needs of a renaming: the environment it reads is
 the process's, and the renaming fits it. -/
-def InputFits (elapsed : PID → Nat → Nat) (ρ : Renaming) (owner : PID) : Input → Prop
+def InputFits (ρ : Renaming) (owner : PID) : Input → Prop
   | .env view | .receive view _ => view.currentPid = owner ∧ ρ.EnvFits owner view
   | _ => True
 
@@ -397,7 +400,7 @@ stays related to the process replaying it, renamed. -/
 theorem replay_rename (elapsed : PID → Nat → Nat) (ignores : ∀ processId processId' count,
       elapsed processId count = elapsed processId' count) (ρ : Renaming) {owner : PID} {task task' : Task Term}
     (renamed : TaskRenamed ρ owner (ResultRenamed.Same ρ) task task') (input : Input) (notChild : input ≠ .child)
-    (erased : input.eraseTurns = input) (fits : InputFits elapsed ρ owner input) :
+    (erased : input.eraseTurns = input) (fits : InputFits ρ owner input) :
     TaskRenamed ρ owner (ResultRenamed.Same ρ) (task.replay elapsed input)
       (task'.replay elapsed (renameInput ρ input)) := by
   have renamed₀ := renamed
@@ -581,10 +584,10 @@ theorem replay_rename_child (elapsed : PID → Nat → Nat) (ρ : Renaming) {own
 input fits it, for the process that took it in, which spawning (`Input.child`)
 makes the child of the one before, up to the process the history started
 from. -/
-def InputsFit (elapsed : PID → Nat → Nat) (ρ : Renaming) (origin : PID) : PID → List Input → Prop
+def InputsFit (ρ : Renaming) (origin : PID) : PID → List Input → Prop
   | owner, [] => owner = origin
-  | owner, .child :: rest => InputsFit elapsed ρ origin owner.dropLast rest
-  | owner, input :: rest => InputFits elapsed ρ owner input ∧ InputsFit elapsed ρ origin owner rest
+  | owner, .child :: rest => InputsFit ρ origin owner.dropLast rest
+  | owner, input :: rest => InputFits ρ owner input ∧ InputsFit ρ origin owner rest
 
 /-- Every history that starts a child does so as its process spawns it. -/
 def ChildrenSpawned (elapsed : PID → Nat → Nat) (root : Task Term) : List Input → Prop
@@ -600,7 +603,7 @@ process renamed. -/
 theorem replayAll_rename (elapsed : PID → Nat → Nat) (ignores : ∀ processId processId' count,
       elapsed processId count = elapsed processId' count) (ρ : Renaming) {origin : PID} {root : Task Term}
     (rooted : TaskRenamed ρ origin (ResultRenamed.Same ρ) root root) :
-    ∀ {owner : PID} {inputs : List Input}, InputsFit elapsed ρ origin owner inputs →
+    ∀ {owner : PID} {inputs : List Input}, InputsFit ρ origin owner inputs →
       (∀ input ∈ inputs, input.eraseTurns = input) →
       ChildrenSpawned elapsed root (inputs.map (renameInput ρ)) →
       TaskRenamed ρ owner (ResultRenamed.Same ρ) (replayAll elapsed root inputs)
@@ -621,7 +624,7 @@ theorem replayAll_rename (elapsed : PID → Nat → Nat) (ignores : ∀ processI
         (fun input mem => erased input (List.mem_cons_of_mem _ mem)) spawnedRest
       rw [← renamedChild]
       exact replay_rename_child elapsed ρ previous spawning owner
-    · have fits' : InputFits elapsed ρ owner input ∧ InputsFit elapsed ρ origin owner rest := by
+    · have fits' : InputFits ρ owner input ∧ InputsFit ρ origin owner rest := by
         cases input <;> first | exact absurd rfl child | exact fits
       have spawnedRest : ChildrenSpawned elapsed root (rest.map (renameInput ρ)) := by
         cases input <;> first | exact absurd rfl child | exact spawned
@@ -651,7 +654,7 @@ input for the process that took it in, the history is as keys hold it, and
 the renamed history spawns its children. -/
 def HistoryFits (elapsed : PID → Nat → Nat) (ρ : Renaming) (roots : List (PID × Task Term))
     (processId origin : PID) (inputs : List Input) : Prop :=
-  InputsFit elapsed ρ origin processId inputs ∧
+  InputsFit ρ origin processId inputs ∧
     (∀ input ∈ inputs, input.eraseTurns = input ∧ input ≠ .wait (.choose [])) ∧
     ∀ root, roots.lookup origin = some root → ChildrenSpawned elapsed root (inputs.map (renameInput ρ))
 
@@ -746,5 +749,309 @@ theorem configOf_rename (elapsed : PID → Nat → Nat) (ignores : ∀ processId
     by simp only [configOf, rename_tasks, found', Option.map_some], ?_⟩
   refine ⟨?_, renamed, rename_finished ρ key, rename_exhausted ρ key⟩
   rw [rename_state, renameState_key elapsed ignores]
+
+/-! ### Steps alike
+
+A process renamed, or below another, takes in the same inputs, renamed or with
+turns erased, and a configuration below another takes the other's tagged
+steps, so that their histories stay alike. -/
+
+/-- A process renamed takes in the renamed input at its own step, as keys hold
+it. -/
+theorem ownInput_rename (ρ : Renaming) (state : State) (fits : ρ.Fits state) (processId : PID)
+    (alive : state.alive processId) {α : Type} {outcome : α → α → Prop} {task task' : Task α}
+    (renamed : TaskRenamed ρ processId outcome task task') :
+    renameInput ρ (task.ownInput state processId) =
+      (task'.ownInput (ρ.state state) (ρ.name processId)).eraseTurns := by
+  rcases task with @⟨β, computation, finish, wait, loop⟩
+  rcases task' with @⟨β', computation', finish', wait', loop'⟩
+  unfold TaskRenamed at renamed
+  obtain ⟨related, computes, finishes, waits, loops⟩ := renamed
+  simp only at computes finishes waits loops
+  cases computes with
+  | get nexts =>
+    simp only [Task.ownInput, renameInput_env, Renaming.view_state, Input.eraseTurns]
+    rfl
+  | schedule options child nexts =>
+    simp only [Task.ownInput, ρ.state_spawnWith state fits processId alive options, renameInput_spawn,
+      Input.eraseTurns]
+  | receive timeout matched selects continues =>
+    rename_i select select' next next'
+    simp only [Task.ownInput, Renaming.view_state, Renaming.process_state, Renaming.process_mailbox]
+    have found := ρ.selectMessage_rename (select := select (state.view processId))
+      (select' := select' (ρ.envOf processId (state.view processId)))
+      (fun message => selects _ message (ρ.view_fits fits alive)) (state.process processId).mailbox
+    generalize selectMessage (select (state.view processId)) (state.process processId).mailbox = selected at found ⊢
+    generalize selectMessage (select' (ρ.envOf processId (state.view processId)))
+      ((state.process processId).mailbox.map (Term.rename ρ)) = selected' at found ⊢
+    cases found with
+    | none => rfl
+    | some found =>
+      rename_i selected selected'
+      obtain ⟨message, -, -⟩ := found
+      obtain ⟨m, v, r⟩ := selected
+      obtain ⟨m', v', r'⟩ := selected'
+      simp only at message ⊢
+      rw [renameInput_receive, message]
+      rfl
+  | request queries nexts =>
+    rename_i query query' next next'
+    simp only [Task.ownInput]
+    have answered := ρ.request_state state fits processId alive nexts queries
+    revert answered
+    generalize state.request processId next query = answer
+    generalize (ρ.state state).request (ρ.name processId) next' query' = answer'
+    intro answered
+    cases answered with
+    | reply value answeredState =>
+      cases query
+      case cancelTimer reference =>
+        have same : query' = .cancelTimer (ρ.ref reference) := queries
+        subst same
+        have timers : (ρ.state state).timers = state.timers.map ρ.timer := rfl
+        simp only [timers, Kernel.find?_eq, Renaming.find?_timers]
+        split <;> split <;> rename_i found found' <;> simp_all [renameInput_canceled, renameInput_reply,
+          Loop.input, Input.eraseTurns, Renaming.process_state, Renaming.process_cancels, Renaming.timer]
+        · rw [← found']
+        · obtain ⟨timer, found, -⟩ := found'
+          have := List.find?_some found
+          simp only [beq_iff_eq] at this
+          exact ‹∀ x ∈ state.timers, ¬x.reference = reference› timer (List.mem_of_find?_eq_some found) this
+      case iterate fuel argument =>
+        have same : query' = .iterate fuel (argument.rename ρ) := queries
+        subst same
+        cases loops with
+        | top => simp only [Loop.input, renameInput_start, Input.eraseTurns]
+        | turns remaining bodies =>
+          cases remaining <;> simp only [Loop.input, renameInput_turn, renameInput_idle, Input.eraseTurns]
+        | within => simp only [Loop.input, renameInput_reply, Input.eraseTurns]
+      case publish published check =>
+        cases query' <;> simp [Renaming.RequestRenamed, Renaming.request] at queries
+        simp only [Loop.input, renameInput_reply, Input.eraseTurns]
+      all_goals
+        have same := queries
+        simp only [Renaming.RequestRenamed] at same
+        subst same
+        simp only [Loop.input, renameInput_reply, Renaming.request, Input.eraseTurns]
+    | wait w answeredState => rw [renameInput_wait]; rfl
+    | «continue» answeredState computes =>
+      cases computes <;> rfl
+    | suspended => rfl
+  | _ => rfl
+
+/-- A process renamed takes in the renamed value as it handles a signal. -/
+theorem handleInput_rename (ρ : Renaming) (state : State) (processId : PID) {α : Type} {outcome : α → α → Prop}
+    {task task' : Task α} (renamed : TaskRenamed ρ processId outcome task task') :
+    (task.handleInput state processId).map (renameInput ρ) = task'.handleInput (ρ.state state) (ρ.name processId) := by
+  rcases task with @⟨β, computation, finish, wait, loop⟩
+  rcases task' with @⟨β', computation', finish', wait', loop'⟩
+  unfold TaskRenamed at renamed
+  obtain ⟨related, computes, finishes, waits, loops⟩ := renamed
+  simp only at computes finishes waits loops
+  unfold Task.handleInput
+  simp only [Renaming.process_state, Renaming.process_queue]
+  cases (state.process processId).queue with
+  | nil => rfl
+  | cons entry rest =>
+  simp only [List.map_cons]
+  have waiting : wait'.map (·.1) = (wait.map (·.1)).map ρ.wait := by
+    cases waits with
+    | none => rfl
+    | some related => rename_i w w'; simp [related.1]
+  have start : ((ρ.state state).set (ρ.name processId)
+      { ρ.process processId (state.process processId) with queue := rest.map ρ.entry }) =
+      ρ.state (state.set processId { state.process processId with queue := rest }) := by
+    rw [Renaming.state_set]; rfl
+  simp only [waiting, start, Renaming.handle_state]
+  generalize (state.set processId { state.process processId with queue := rest }).handle processId
+    (wait.map (·.1)) entry = handled
+  obtain ⟨handled, resumed, exits⟩ := handled
+  cases waits <;> cases resumed <;> cases exits <;> simp [renameInput_reply]
+
+/-- Loops alike take in their turns alike, once turns are erased. -/
+theorem loopInput_below {β : Type} {loop loop' : Loop β} (loops : LoopBelow .positive loop loop')
+    (query : Request) (value : Term) :
+    (loop.input query value).eraseTurns = (loop'.input query value).eraseTurns := by
+  cases query <;> try rfl
+  cases loops with
+  | top => rfl
+  | turns body le =>
+    rename_i remaining remaining'
+    cases remaining with
+    | zero => cases remaining' <;> rfl
+    | succ => cases remaining' with
+      | zero => exact absurd (le (Nat.succ_pos _)) (Nat.lt_irrefl _)
+      | succ => rfl
+  | withinNone => rfl
+  | withinSome => rfl
+
+/-- A process below another, but for one waiting forever, takes in what the
+other does at its own step, once turns are erased. -/
+theorem ownInput_below (state : State) (processId : PID) {α : Type} {task task' : Task α}
+    (below : TaskBelow .positive task task') (moving : ¬ task.WaitsForever) :
+    (task.ownInput state processId).eraseTurns = (task'.ownInput state processId).eraseTurns := by
+  cases below with
+  | idle waits => exact absurd (.mk waits) moving
+  | @same β computation finish wait loop loop' loops =>
+    cases computation <;> try rfl
+    rename_i query next
+    simp only [Task.ownInput]
+    split <;> try rfl
+    repeat' split
+    all_goals first | rfl | exact loopInput_below loops _ _
+
+/-- A process below another takes in what the other does as it handles a
+signal, when the other, if the first waits forever, waits for nothing. -/
+theorem handleInput_below (state : State) (processId : PID) {α : Type} {task task' : Task α}
+    (below : TaskBelow .positive task task') (fresh : task.WaitsForever → task'.wait = none) :
+    task.handleInput state processId = task'.handleInput state processId := by
+  cases below with
+  | @same β computation finish wait loop loop' loops =>
+    simp only [Task.handleInput]
+    split <;> try rfl
+    split <;> simp_all
+  | @idle β finish loop loop' next wait wait' computation' waits =>
+    have waiting : wait' = none := fresh (.mk waits)
+    subst waiting
+    have idle := Task.WaitsForever.handleInput (state := state) (processId := processId)
+      (Task.WaitsForever.mk (α := α) (finish := finish) (loop := loop) waits)
+    simp only [Task.handleInput] at idle ⊢
+    rw [idle]
+    split <;> try rfl
+    split <;> simp_all
+
+/-- Related lists relate their elements at each index. -/
+theorem ListRel.zipIdx_mem {γ : Type u} {δ : Type v} {related : γ → δ → Prop} {l : List γ} {l' : List δ}
+    (rel : ListRel related l l') : ∀ {start : Nat} {x : γ} {index : Nat}, (x, index) ∈ l.zipIdx start →
+    ∃ x', (x', index) ∈ l'.zipIdx start ∧ related x x' := by
+  induction rel with
+  | nil => intro _ _ _ mem; simp at mem
+  | @cons head head' tail tail' here _ ih =>
+    intro start x index mem
+    rw [List.zipIdx_cons, List.mem_cons] at mem
+    rcases mem with same | mem
+    · simp only [Prod.mk.injEq] at same
+      obtain ⟨rfl, rfl⟩ := same
+      exact ⟨head', by simp [List.zipIdx_cons], here⟩
+    · obtain ⟨x', mem', related'⟩ := ih mem
+      exact ⟨x', by rw [List.zipIdx_cons]; exact List.mem_cons_of_mem _ mem', related'⟩
+
+/-- Each tagged step of a configuration below another is the other's step with
+the same tag and event, or a process waiting forever starting to wait, which the
+other stays above. -/
+theorem taggedStep_below {α : Type} {state : State} {tasks tasks' : List (PID × Task α)}
+    {finished : Option (Except Exception α)} (below : TasksBelow .positive tasks tasks')
+    (normal : state.normalize = state) {key : Key} {event : Event} {next : Config α} {forced : Bool}
+    (mem : (key, event, next, forced) ∈ (Config.running state tasks finished false).taggedSteps) :
+    (∃ next' forced', (key, event, next', forced') ∈ (Config.running state tasks' finished false).taggedSteps ∧
+      ConfigBelow .any next next') ∨
+    (∃ processId task, key = .own processId ∧ (processId, task) ∈ tasks ∧ task.WaitsForever ∧
+      event = .request processId (.choose []) none ∧ ConfigBelow .positive next (.running state tasks' finished false)) := by
+  simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
+    Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap,
+    Prod.mk.injEq] at mem
+  rcases mem with ((((⟨⟨before, ⟨processId, task⟩, after⟩, split, (own | choose) | handle⟩ |
+    ⟨⟨processId, _⟩, records, link | phase⟩) | ⟨⟨processId, task⟩, inside, unpark⟩) | ⟨timer, fires, rfl, rfl, rfl, -⟩) |
+    ⟨update, staged, rfl, rfl, rfl, -⟩)
+  · -- a process's own step
+    obtain ⟨transition, possible, rfl, rfl, rfl, -⟩ := own
+    obtain ⟨⟨before', ⟨processId', task'⟩, after'⟩, split', befores, ⟨same, tasked⟩, afters⟩ :=
+      ListRel.mem (ListRel.splits below) _ split
+    simp only at same tasked befores afters split'
+    subst same
+    cases tasked with
+    | same loops =>
+      obtain ⟨transition', possible', transitioned⟩ := ListRel.mem (own_same state processId loops) _ possible
+      exact .inl ⟨_, _, by
+        simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
+        Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap,
+        Prod.mk.injEq]
+        exact .inl (.inl (.inl (.inl ⟨_, split', .inl (.inl ⟨transition', possible', rfl, transitioned.1, rfl, rfl⟩)⟩))), apply_below transitioned (TasksBelow.any befores) (TasksBelow.any afters) finished⟩
+    | idle waits =>
+      rcases waits with rfl | rfl
+      · simp only [Task.own, State.request, List.mem_singleton] at possible
+        subst possible
+        refine .inr ⟨processId, _, rfl,
+          by rw [eq_of_mem_splits split]; exact List.mem_append_right _ List.mem_cons_self, .mk (.inl rfl), rfl, ?_⟩
+        rw [eq_of_mem_splits split']
+        simp only [Transition.apply, normal, Kernel.append_eq, Option.orElse, Bool.false_eq_true, ↓reduceIte]
+        simp only [List.append_assoc, List.singleton_append]
+        exact ⟨rfl, befores.append (.cons ⟨rfl, .idle (.inr rfl)⟩ afters), rfl, rfl⟩
+      · simp [Task.own] at possible
+  · -- a choice
+    obtain ⟨⟨transition, index⟩, possible, rfl, rfl, rfl, -⟩ := choose
+    obtain ⟨⟨before', ⟨processId', task'⟩, after'⟩, split', befores, ⟨same, tasked⟩, afters⟩ :=
+      ListRel.mem (ListRel.splits below) _ split
+    simp only at same tasked befores afters split'
+    subst same
+    cases tasked with
+    | same loops =>
+      obtain ⟨transition', possible', transitioned⟩ :=
+        ListRel.zipIdx_mem (choices_same state processId loops.any) possible
+      exact .inl ⟨_, _, by
+        simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
+        Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap,
+        Prod.mk.injEq]
+        exact .inl (.inl (.inl (.inl ⟨_, split', .inl (.inr ⟨(transition', index), possible', rfl,
+        transitioned.1, rfl, rfl⟩)⟩))), apply_below transitioned (TasksBelow.any befores) (TasksBelow.any afters) finished⟩
+    | idle waits =>
+      rcases waits with rfl | rfl <;> simp [Task.choices] at possible
+  · -- handling a signal
+    obtain ⟨transition, possible, rfl, rfl, rfl, -⟩ := handle
+    obtain ⟨⟨before', ⟨processId', task'⟩, after'⟩, split', befores, ⟨same, tasked⟩, afters⟩ :=
+      ListRel.mem (ListRel.splits below) _ split
+    simp only at same tasked befores afters split'
+    subst same
+    have handled : ListRel (TransitionBelow .any) (task.handle state processId) (task'.handle state processId) := by
+      cases tasked with
+      | same loops => exact handle_same state processId loops.any
+      | idle waits => exact handle_idle_below state processId waits
+    obtain ⟨transition', possible', transitioned⟩ := ListRel.mem handled _ possible
+    exact .inl ⟨_, _, by
+      simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
+      Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap,
+      Prod.mk.injEq]
+      exact .inl (.inl (.inl (.inl ⟨_, split', .inr ⟨transition', possible', rfl, transitioned.1, rfl, rfl⟩⟩))), apply_below transitioned (TasksBelow.any befores) (TasksBelow.any afters) finished⟩
+  · -- a link phase
+    obtain ⟨target, links, found⟩ := link
+    simp only [Option.map_eq_some_iff, Prod.mk.injEq] at found
+    obtain ⟨phased, phases, rfl, rfl, rfl, -⟩ := found
+    refine .inl ⟨_, false, ?_, ConfigBelow.running (TasksBelow.any below)⟩
+    simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
+      List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.mk.injEq, Option.map_eq_some_iff]
+    exact .inl (.inl (.inl (.inr ⟨_, records, .inl ⟨target, links, phased, phases, by simp⟩⟩)))
+  · -- a phase
+    split at phase
+    · simp only [List.mem_singleton, Prod.mk.injEq] at phase
+      obtain ⟨rfl, rfl, rfl, -⟩ := phase
+      rename_i phased found
+      refine .inl ⟨_, state.dropsDown processId, ?_, ConfigBelow.running (TasksBelow.any below)⟩
+      simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
+        List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.mk.injEq]
+      refine .inl (.inl (.inl (.inr ⟨_, records, .inr ?_⟩)))
+      simp only [found, List.mem_singleton]
+    · simp at phase
+  · -- unparking
+    split at unpark
+    · rename_i unparks
+      simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
+      obtain ⟨parked, isParked, rfl, rfl, rfl, rfl⟩ := unpark
+      obtain ⟨⟨processId', task'⟩, inside', same, tasked⟩ := ListRel.mem below _ inside
+      simp only at same tasked
+      subst same
+      refine .inl ⟨_, false, ?_, ConfigBelow.running (TasksBelow.any below)⟩
+      simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
+        List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.mk.injEq]
+      refine .inl (.inl (.inr ⟨(processId, task'), inside', ?_⟩))
+      simp [tasked.unparks state processId unparks, isParked]
+    · cases unpark
+  · -- a timer fires
+    refine .inl ⟨_, false, ?_, ConfigBelow.running (TasksBelow.any below)⟩
+    simp only [Config.taggedSteps, Kernel.append_eq, Kernel.map_eq, List.mem_append, List.mem_map, Prod.mk.injEq]
+    exact .inl (.inr ⟨timer, fires, by simp⟩)
+  · -- a staged update commits
+    refine .inl ⟨_, false, ?_, ConfigBelow.running (TasksBelow.any below)⟩
+    simp only [Config.taggedSteps, Kernel.append_eq, Kernel.map_eq, List.mem_append, List.mem_map, Prod.mk.injEq]
+    exact .inr ⟨update, staged, by simp⟩
 
 end Lynx.Concurrent.Closure
