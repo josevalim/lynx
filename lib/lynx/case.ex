@@ -343,9 +343,7 @@ defmodule Lynx.Case do
       server a client starts, which fail the law once they reach their last
       turn. `safely_of_closed` also relates the law's root to its
       renamings, from the equivariance proven of each function it runs,
-      including those its function values name. Calls by name, as with
-      `apply/3`, `:erlang.make_fun/3` or `function_exported/3`, are not yet
-      supported.
+      including those its function values and its calls by name reach.
 
       With `bound: :infinity`, the law is over any number of
       clients of each role, each taking any number of steps, and any call
