@@ -677,19 +677,26 @@ theorem elixirCall_publishes (dispatcher : Dispatcher) (server request timeout :
     (allowed : ∀ pid tag, server = .pid pid → CallTag tag →
       ok.receives pid (.tuple #[.atom "$gen_call", .tuple #[.pid self, tag], request])) :
     Result.Publishes ok self none (Elixir.GenServer.«call/3» dispatcher server request timeout) := by
+  have calls : Result.Publishes ok self none
+      (Elixir.GenServer.«call/3».callServer dispatcher server request timeout) := by
+    unfold Elixir.GenServer.«call/3».callServer
+    split
+    · refine (Result.Yields.tryWith (returns := fun _ => True) (throwing := fun _ => True)
+        (returns' := fun _ => True) (throwing' := fun _ => True)
+        (Result.Yields.of_publishes (doCall_publishes _ _ _ _ _ fun tag called => allowed _ tag rfl called))
+        (fun _ _ => ?_) fun _ _ => ?_).publishes
+      · refine Result.Yields.of_publishes ?_
+        quiet
+      · refine Result.Yields.of_publishes ?_
+        quiet
+    all_goals exact .error
   unfold Elixir.GenServer.«call/3»
-  dsimp only
-  refine publishes_ite .error ?_
   split
-  · refine (Result.Yields.tryWith (returns := fun _ => True) (throwing := fun _ => True)
-      (returns' := fun _ => True) (throwing' := fun _ => True)
-      (Result.Yields.of_publishes (doCall_publishes _ _ _ _ _ fun tag called => allowed _ tag rfl called))
-      (fun _ _ => ?_) fun _ _ => ?_).publishes
-    · refine Result.Yields.of_publishes ?_
-      quiet
-    · refine Result.Yields.of_publishes ?_
-      quiet
-  all_goals exact .error
+  · split
+    · exact calls
+    · exact .error
+  · exact calls
+  · exact .error
 
 /-- A cast to a server, as `GenServer.cast/2` and `gen_server:cast/2` make it,
 publishes only what `ok` allows, when `ok` allows the server's pid, and only

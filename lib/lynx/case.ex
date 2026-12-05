@@ -309,6 +309,35 @@ defmodule Lynx.Case do
       evaluated when the module compiles, so it cannot use the law's arguments.
       Both options are validated when the laws group verifies.
 
+      The options may come in either order.
+
+      With `bound: [moves: :infinity, instances: n]`, the law runs `n` clients
+      of each role, each taking any number of steps, and states that nothing
+      fails at any point of any run, and that its `:always` property, if any,
+      holds whenever it is checked: the root does not end, every server it
+      started is still running, and every client is running or ended without
+      failing. It takes no arguments, and states no `:ensures` or `:reaches`,
+      which hold at the end of runs that need not end. It is proven by
+      exploring configurations up to renaming their pids and references and the
+      turns their loops have left, until no new one is found
+      (`Lynx.Servers.safely_of_closed`), so it holds for servers whose states,
+      once renamed, are finitely many. Its group is translated with the marked
+      built-ins (see `Lynx.Translation.marked_builtins/0`), and every function
+      the law runs is proven equivariant as it is translated. It states
+
+          ∃ depth : Nat, Lynx.Servers.safely servers clients
+            (Lynx.apply «name:server/0» [] depth)
+
+      and is proven with
+
+          exact ⟨8, Lynx.Servers.safely_of_closed (budget := 100000) (by lynx_check_native)
+            (by lynx_root_equivariant)⟩
+
+      with `trust: :native`, as `lynx_check_native` runs the exploration in
+      compiled code, and `lynx_root_equivariant` relates the law's root to
+      its renamings. Laws whose programs call function values are not yet
+      supported.
+
       With `bound: :infinity`, the law is over any number of
       clients of each role, each taking any number of steps, and any call
       depth, and states only its `:invariants`, which must be given, and which
@@ -1171,6 +1200,14 @@ defmodule Lynx.Case do
 
     {directories, translation} = Keyword.split(translation, [:prelude, :postlude])
     directories = for {kind, dir} <- directories, dir, do: {kind, dir}
+
+    # Laws whose clients take any number of moves are proven by exploring
+    # configurations up to renaming pids and references, which needs every
+    # function they reach proven equivariant, through marked built-ins.
+    translation =
+      if Enum.any?(laws, &(is_list(&1[:bound]) and Keyword.get(&1[:bound], :moves) == :infinity)),
+        do: Keyword.put(translation, :marked, true),
+        else: translation
 
     files =
       Lynx.Translation.new(translation)

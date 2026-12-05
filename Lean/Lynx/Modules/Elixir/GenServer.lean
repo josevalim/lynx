@@ -19,11 +19,15 @@ finds them, and exits of the call are wrapped as
 `{Reason, {GenServer, call, [Server, Request, Timeout]}}`. Registered names
 and distribution are not modeled, so calls to names do not return. -/
 @[expose] def «call/3» (dispatcher : Dispatcher) (server request timeout : Term) : Result :=
-  let valid := match timeout with
-    | .integer duration => decide (duration ≥ 0)
-    | .atom "infinity" => true
-    | _ => false
-  if !valid then .error (.error (.atom "function_clause")) else
+  match timeout with
+  | .integer duration =>
+    if duration ≥ 0 then callServer dispatcher server request timeout
+    else .error (.error (.atom "function_clause"))
+  | .atom "infinity" => callServer dispatcher server request timeout
+  | _ => .error (.error (.atom "function_clause"))
+where
+  /-- Call the server found, once the timeout is valid. -/
+  callServer (dispatcher : Dispatcher) (server request timeout : Term) : Result :=
   match server with
   | .pid pid =>
     Result.tryWith (GenServer.doCall dispatcher pid (.atom "$gen_call") request timeout)

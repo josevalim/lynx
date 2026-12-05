@@ -16,7 +16,7 @@ open Lynx Lynx.Concurrent Lynx.Concurrent.Equivariant
 namespace Client
 
 /-- Callbacks of a client related to themselves by a renaming. -/
-def Callbacks.Equivariant (ρ : Renaming) (callbacks : Callbacks) : Prop :=
+@[expose] def Callbacks.Equivariant (ρ : Renaming) (callbacks : Callbacks) : Prop :=
   (∀ init, callbacks.«init/2» = some init → ∀ owner servers argument,
     Rel ρ owner (init servers argument) (init (servers.rename ρ) (argument.rename ρ))) ∧
   (∀ step, callbacks.«step/1» = some step → ∀ owner state, Rel ρ owner (step state) (step (state.rename ρ)))
@@ -146,7 +146,7 @@ namespace GenServer
 /-- Callbacks of a server related to themselves by a renaming. A law's
 `always` property is checked of the published states as they are, so it must
 give the renamed verdict for renamed states. -/
-def Callbacks.Equivariant (ρ : Renaming) (callbacks : Callbacks) : Prop :=
+@[expose] def Callbacks.Equivariant (ρ : Renaming) (callbacks : Callbacks) : Prop :=
   (∀ init, callbacks.«init/1» = some init → ∀ owner argument,
     Rel ρ owner (init argument) (init (argument.rename ρ))) ∧
   (∀ handle, callbacks.«handle_call/3» = some handle → ∀ owner request caller state,
@@ -621,6 +621,399 @@ theorem start.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Dispatcher
 
 end GenServer
 
+/-! ### The law's root -/
+
+theorem statePairs_rename (ρ : Renaming) (stateOf stateOf' : PID → Option Term) :
+    ∀ pids : List PID, (∀ pid ∈ pids, ρ.name pid = pid ∧ stateOf' pid = (stateOf pid).map (Term.rename ρ)) →
+      statePairs stateOf' pids = (statePairs stateOf pids).map (Term.rename ρ)
+  | [], _ => rfl
+  | pid :: rest, fixed => by
+    have ih := statePairs_rename ρ stateOf stateOf' rest fun pid inside => fixed pid (List.mem_cons_of_mem _ inside)
+    obtain ⟨kept, looked⟩ := fixed pid List.mem_cons_self
+    simp only [statePairs, Concurrent.Kernel.map_eq, Concurrent.Kernel.all_eq, Concurrent.Kernel.foldr_eq,
+      List.map_cons, List.all_cons, List.foldr_cons, looked, Option.isSome_map] at ih ⊢
+    cases found : stateOf pid with
+    | none => simp
+    | some state =>
+      simp only [Option.isSome_some, Bool.true_and, Option.map_some, Option.getD_some]
+      revert ih
+      split <;> split <;> simp_all [Term.rename_cons, Term.rename_tuple, Term.renameList_cons, Term.rename_pid]
+
+theorem roleStates_rename (ρ : Renaming) (stateOf stateOf' : PID → Option Term) :
+    ∀ roles : List (Term × List PID), (∀ role ∈ roles, role.1.rename ρ = role.1 ∧
+        ∀ pid ∈ role.2, ρ.name pid = pid ∧ stateOf' pid = (stateOf pid).map (Term.rename ρ)) →
+      roleStates stateOf' roles = (roleStates stateOf roles).map (Term.renameEntries ρ)
+  | [], _ => rfl
+  | (name, pids) :: rest, fixed => by
+    have ih := roleStates_rename ρ stateOf stateOf' rest fun role inside => fixed role (List.mem_cons_of_mem _ inside)
+    obtain ⟨named, kept⟩ := fixed (name, pids) List.mem_cons_self
+    simp only at named kept
+    simp only [roleStates, Concurrent.Kernel.map_eq, Concurrent.Kernel.all_eq, List.map_cons, List.all_cons,
+      statePairs_rename ρ stateOf stateOf' pids kept, Option.isSome_map] at ih ⊢
+    cases found : statePairs stateOf pids with
+    | none => simp
+    | some pairs =>
+      simp only [Option.isSome_some, Bool.true_and, Option.map_some, Option.getD_some]
+      revert ih
+      split <;> split <;> simp_all [Term.renameEntries_cons, Function.comp_def]
+
+theorem clientState_rename (ρ : Renaming) (state : Term) :
+    clientState (state.rename ρ) = (clientState state).rename ρ := by
+  cases state with
+  | tuple elements =>
+    obtain ⟨list⟩ := elements
+    match list with
+    | [] => simp [clientState, Term.rename, Term.mapNames, Term.mapNamesList]
+    | [_] => simp [clientState, Term.rename, Term.mapNames, Term.mapNamesList]
+    | [first, _] =>
+      cases first with
+      | atom name =>
+        by_cases done : name = "lynx_done"
+        · subst done; simp [clientState, Term.rename, Term.mapNames, Term.mapNamesList]
+        by_cases running : name = "lynx_running"
+        · subst running; simp [clientState, Term.rename, Term.mapNames, Term.mapNamesList]
+        simp [clientState, Term.rename, Term.mapNames, Term.mapNamesList, done, running]
+      | _ => simp [clientState, Term.rename, Term.mapNames, Term.mapNamesList]
+    | _ :: _ :: _ :: _ => simp [clientState, Term.rename, Term.mapNames, Term.mapNamesList]
+  | _ => rfl
+
+theorem statesOf_rename (ρ : Renaming) (stateOf stateOf' : PID → Option Term) (servers clients : List (Term × List PID))
+    (fixedServers : ∀ role ∈ servers, role.1.rename ρ = role.1 ∧
+      ∀ pid ∈ role.2, ρ.name pid = pid ∧ stateOf' pid = (stateOf pid).map (Term.rename ρ))
+    (fixedClients : ∀ role ∈ clients, role.1.rename ρ = role.1 ∧
+      ∀ pid ∈ role.2, ρ.name pid = pid ∧ stateOf' pid = (stateOf pid).map (Term.rename ρ)) :
+    statesOf stateOf' servers clients = (statesOf stateOf servers clients).map (Term.rename ρ) := by
+  have clientsFixed : ∀ role ∈ clients, role.1.rename ρ = role.1 ∧ ∀ pid ∈ role.2, ρ.name pid = pid ∧
+      (stateOf' pid).map clientState = ((stateOf pid).map clientState).map (Term.rename ρ) := by
+    intro role inside
+    obtain ⟨named, kept⟩ := fixedClients role inside
+    refine ⟨named, fun pid member => ⟨(kept pid member).1, ?_⟩⟩
+    rw [(kept pid member).2]
+    cases stateOf pid <;> simp [clientState_rename]
+  simp only [statesOf, roleStates_rename ρ stateOf stateOf' servers fixedServers,
+    roleStates_rename ρ (fun pid => (stateOf pid).map clientState) (fun pid => (stateOf' pid).map clientState)
+      clients clientsFixed]
+  cases roleStates stateOf servers <;> cases roleStates (fun pid => (stateOf pid).map clientState) clients <;>
+    simp [Term.rename_map, Term.renameEntries_cons]
+
+theorem publishedOf_fixed (ρ : Renaming) {pid : PID} (fixed : ρ.name pid = pid) (published : List (PID × Term)) :
+    publishedOf pid (published.map fun entry => (ρ.name entry.1, entry.2.rename ρ)) =
+      (publishedOf pid published).map (Term.rename ρ) := by
+  have same : ∀ other, Concurrent.Kernel.pidEq (ρ.name other) pid = Concurrent.Kernel.pidEq other pid := by
+    intro other
+    conv => lhs; rw [← fixed]
+    exact ρ.name_pidEq other pid
+  simp only [publishedOf, Concurrent.Kernel.find?_eq, List.find?_map, Function.comp_def, same, Option.map_map]
+
+theorem verdict_rename {ρ : Renaming} {owner : PID} {result result' : Result}
+    (related : Rel ρ owner result result') : verdict result' = (verdict result).rename ρ := by
+  cases related with
+  | ok same => subst same; rfl
+  | error exception =>
+    cases exception <;> simp [verdict, Renaming.exception, Concurrent.exitReason, Term.rename_tuple,
+      Term.renameList_cons]
+  | _ => rfl
+
+/-- The pids of the root's children, which renamings that keep them keep. -/
+def RootChildren (roles : List (Term × List PID)) : Prop :=
+  ∀ role ∈ roles, ∀ pid ∈ role.2, ∃ index, pid = [index]
+
+theorem always_rename {ρ : Renaming} (children : ∀ n, ρ.number [] n = n) (property : Term → Result)
+    (properties : ∀ owner states, Rel ρ owner (property states) (property (states.rename ρ)))
+    (servers clients : List (Term × List PID)) (serversRooted : RootChildren servers)
+    (clientsRooted : RootChildren clients) (serversNamed : ∀ role ∈ servers, role.1.rename ρ = role.1)
+    (clientsNamed : ∀ role ∈ clients, role.1.rename ρ = role.1) :
+    ρ.CheckRenamed ⟨always property servers clients⟩ ⟨always property servers clients⟩ := by
+  refine Renaming.CheckRenamed.of ρ fun published => ?_
+  have fixed : ∀ (roles : List (Term × List PID)), RootChildren roles → (∀ role ∈ roles, role.1.rename ρ = role.1) →
+      ∀ role ∈ roles, role.1.rename ρ = role.1 ∧ ∀ pid ∈ role.2, ρ.name pid = pid ∧
+        publishedOf pid (published.map fun entry => (ρ.name entry.1, entry.2.rename ρ)) =
+          (publishedOf pid published).map (Term.rename ρ) := by
+    intro roles rooted named role inside
+    refine ⟨named role inside, fun pid member => ?_⟩
+    obtain ⟨index, rfl⟩ := rooted role inside pid member
+    have kept : ρ.name [index] = [index] := by show [ρ.number [] index] = [index]; rw [children]
+    exact ⟨kept, publishedOf_fixed ρ kept published⟩
+  simp only [always, publishedStates]
+  rw [statesOf_rename ρ (publishedOf · published) _ servers clients (fixed servers serversRooted serversNamed)
+    (fixed clients clientsRooted clientsNamed)]
+  cases statesOf (publishedOf · published) servers clients with
+  | none => rfl
+  | some states => exact verdict_rename (properties [] states)
+
+/-- A server of a law that renaming keeps: its name, module and argument, and
+its callbacks equivariant. -/
+@[expose] def Server.Fixed (ρ : Renaming) (server : Server) : Prop :=
+  server.name.rename ρ = server.name ∧ server.module.rename ρ = server.module ∧
+    server.argument.rename ρ = server.argument ∧ server.callbacks.Equivariant ρ
+
+theorem startServers.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Dispatcher)
+    (dispatching : dispatcher.Equivariant ρ) :
+    ∀ servers : List Server, (∀ server ∈ servers, server.Fixed ρ) →
+      ResultRenamed ρ owner (fun started started' => started' = Term.renameEntries ρ started)
+        (startServers dispatcher servers) (startServers dispatcher servers)
+  | [], _ => .ok rfl
+  | server :: rest, fixed => by
+    obtain ⟨named, moduled, argued, equivariant⟩ := fixed server List.mem_cons_self
+    have ih := startServers.equivariant owner dispatcher dispatching rest
+      fun server inside => fixed server (List.mem_cons_of_mem _ inside)
+    unfold startServers
+    have starts := GenServer.start.equivariant owner dispatcher dispatching server.module server.callbacks equivariant
+      server.argument
+    rw [moduled, argued] at starts
+    refine ResultRenamed.bind starts fun returned returned' same => ?_
+    subst same
+    simp only [rename_term]
+    have bad : ResultRenamed ρ owner (fun started started' => started' = Term.renameEntries ρ started)
+        (.error (.error (.tuple #[.atom "badmatch", returned])))
+        (.error (.error (.tuple #[.atom "badmatch", returned.rename ρ]))) :=
+      ResultRenamed.error (ρ := ρ) (owner := owner) (.error (.tuple #[.atom "badmatch", returned]))
+    cases returned with
+    | tuple elements =>
+      obtain ⟨list⟩ := elements
+      match list with
+      | [first, pid] =>
+        cases first with
+        | atom name =>
+          by_cases ok : name = "ok"
+          · subst ok
+            simp only [Term.rename_tuple, Term.renameList_cons, Term.renameList_nil, Term.rename_atom]
+            refine ResultRenamed.bind ih fun started started' same => .ok ?_
+            simp [same, Term.renameEntries_cons, named]
+          · simp only [Term.rename_tuple, Term.renameList_cons, Term.renameList_nil, Term.rename_atom] at bad ⊢
+            split
+            · simp_all
+            · split
+              · simp_all
+              · exact bad
+        | _ =>
+          simp only [Term.rename_tuple, Term.renameList_cons, Term.renameList_nil] at bad ⊢
+          first
+            | exact bad
+            | (split
+               · rename_i same; simp_all [Term.rename, Term.mapNames]
+               · exact bad)
+      | [] | [_] | _ :: _ :: _ :: _ =>
+        simp only [Term.rename_tuple, Term.renameList_cons, Term.renameList_nil] at bad ⊢
+        first
+          | exact bad
+          | (split
+             · rename_i same; simp_all
+             · exact bad)
+    | _ =>
+      first
+        | exact bad
+        | (split
+           · rename_i same; simp_all [Term.rename, Term.mapNames]
+           · exact bad)
+
+/-- A role of a law that renaming keeps: its name and argument, and its
+callbacks equivariant. -/
+@[expose] def Role.Fixed (ρ : Renaming) (role : Role) : Prop :=
+  role.name.rename ρ = role.name ∧ role.argument.rename ρ = role.argument ∧ role.callbacks.Equivariant ρ
+
+theorem spawnRole.equivariant {ρ : Renaming} (owner : PID) (role : Role) (fixed : role.Fixed ρ) (servers : Term)
+    (moves : Nat) (publishing : Client.Publishing) (unlimited : Bool) :
+    ∀ count, ResultRenamed ρ owner (fun pids pids' => pids' = pids.map ρ.name)
+      (spawnRole role servers moves publishing unlimited count)
+      (spawnRole role (servers.rename ρ) moves publishing unlimited count)
+  | 0 => .ok rfl
+  | count + 1 => by
+    obtain ⟨named, argued, equivariant⟩ := fixed
+    unfold spawnRole
+    refine .schedule {} (fun child => ?_) fun pid => ?_
+    · have := Client.run.equivariant equivariant child servers role.argument moves publishing unlimited
+      rw [argued] at this
+      exact this
+    · exact ResultRenamed.bind (spawnRole.equivariant owner role ⟨named, argued, equivariant⟩ servers moves publishing
+        unlimited count) fun pids pids' same => .ok (by simp [same])
+
+theorem spawnRoles.equivariant {ρ : Renaming} (owner : PID) (servers : Term) (moves instances : Nat)
+    (publishing : Client.Publishing) (unlimited : Bool) :
+    ∀ roles : List Role, (∀ role ∈ roles, role.Fixed ρ) →
+      ResultRenamed ρ owner (fun spawned spawned' => spawned' = spawned.map fun entry => (entry.1, entry.2.map ρ.name))
+        (spawnRoles servers moves instances publishing unlimited roles)
+        (spawnRoles (servers.rename ρ) moves instances publishing unlimited roles)
+  | [], _ => .ok rfl
+  | role :: rest, fixed => by
+    unfold spawnRoles
+    have named := (fixed role List.mem_cons_self).1
+    refine ResultRenamed.bind (spawnRole.equivariant owner role (fixed role List.mem_cons_self) servers moves
+      publishing unlimited instances) fun pids pids' same => ?_
+    refine ResultRenamed.bind (spawnRoles.equivariant owner servers moves instances publishing unlimited rest
+      fun role inside => fixed role (List.mem_cons_of_mem _ inside)) fun spawned spawned' same' => .ok ?_
+    simp [same, same']
+
+theorem serverPids_rooted (names : List Term) : RootChildren (serverPids names) := by
+  intro role inside pid member
+  simp only [serverPids, List.mem_map] at inside
+  obtain ⟨⟨name, index⟩, -, rfl⟩ := inside
+  simp only [List.mem_singleton] at member
+  exact ⟨index, member⟩
+
+theorem clientPids_rooted (count : Nat) (roles : List Term) (instances : Nat) :
+    RootChildren (clientPids count roles instances) := by
+  intro role inside pid member
+  simp only [clientPids, List.mem_map] at inside
+  obtain ⟨⟨name, index⟩, -, rfl⟩ := inside
+  simp only [List.mem_map] at member
+  obtain ⟨copy, -, rfl⟩ := member
+  exact ⟨_, rfl⟩
+
+theorem pidList_rename (ρ : Renaming) (pids : List (Term × List PID)) :
+    (pidList pids).rename ρ = pidList (pids.map fun entry => (entry.1, entry.2.map ρ.name)) := by
+  simp only [pidList, Concurrent.Kernel.flatMap_eq, Concurrent.Kernel.map_eq, ← GenServer.list_rename,
+    Term.renameList_eq, List.map_flatMap, List.flatMap_map, List.map_map, Function.comp_def, Term.rename_pid]
+
+theorem pidList_fixed {ρ : Renaming} (children : ∀ n, ρ.number [] n = n) {pids : List (Term × List PID)}
+    (rooted : RootChildren pids) : (pidList pids).rename ρ = pidList pids := by
+  rw [pidList_rename]
+  congr 1
+  conv => rhs; rw [← List.map_id pids]
+  refine List.map_congr_left fun entry inside => ?_
+  refine Prod.ext rfl ?_
+  show List.map ρ.name entry.2 = entry.2
+  conv => rhs; rw [← List.map_id entry.2]
+  refine List.map_congr_left fun pid member => ?_
+  obtain ⟨index, rfl⟩ := rooted entry inside pid member
+  show [ρ.number [] index] = [index]
+  rw [children]
+
+theorem idle.equivariant (ρ : Renaming) (owner : PID) : Rel ρ owner idle idle := by
+  lynx_equivariant
+
+/-- A law's root is related to itself by every renaming that keeps the root's
+children, when its servers and roles are kept by it, and its `always`
+property, if any, is equivariant. -/
+theorem root.equivariant {ρ : Renaming} (children : ∀ n, ρ.number [] n = n) (owner : PID)
+    (dispatcher : Dispatcher) (dispatching : dispatcher.Equivariant ρ) (servers : List Server) (roles : List Role)
+    (serversFixed : ∀ server ∈ servers, server.Fixed ρ) (rolesFixed : ∀ role ∈ roles, role.Fixed ρ)
+    (moves instances : Nat) (publishes : Bool) (property : Option (Term → Result))
+    (properties : ∀ check, property = some check → ∀ owner states,
+      Rel ρ owner (check states) (check (states.rename ρ)))
+    (unlimited : Bool) :
+    Rel ρ owner (root dispatcher servers roles moves instances publishes property unlimited)
+      (root dispatcher servers roles moves instances publishes property unlimited) := by
+  unfold root
+  simp only [Concurrent.Kernel.map_eq]
+  -- The servers with the law's checks keep what the law's servers keep.
+  have checked : ∀ server ∈ servers.map (fun server : Server => { server with callbacks := { server.callbacks with
+      always := property.map fun check => always check (serverPids (servers.map (fun server : Server => server.name)))
+        (clientPids servers.length (roles.map (fun role : Role => role.name)) instances)
+      publishes := publishes || property.isSome } }), server.Fixed ρ := by
+    intro server inside
+    simp only [List.mem_map] at inside
+    obtain ⟨original, member, rfl⟩ := inside
+    obtain ⟨named, moduled, argued, equivariant⟩ := serversFixed original member
+    refine ⟨named, moduled, argued, ?_⟩
+    obtain ⟨init, call, cast, info, continues, terminates, invariant, -⟩ := equivariant
+    refine ⟨init, call, cast, info, continues, terminates, invariant, fun check found => ?_⟩
+    simp only [Option.map_eq_some_iff] at found
+    obtain ⟨property', given, rfl⟩ := found
+    refine always_rename children property' (properties property' given) _ _ (serverPids_rooted _)
+      (clientPids_rooted _ _ _) (fun role inside => ?_) (fun role inside => ?_)
+    · simp only [serverPids, List.mem_map] at inside
+      obtain ⟨⟨name, index⟩, member, rfl⟩ := inside
+      obtain ⟨server, inside, rfl⟩ := List.mem_map.mp (List.fst_mem_of_mem_zipIdx member)
+      exact (serversFixed server inside).1
+    · simp only [clientPids, List.mem_map] at inside
+      obtain ⟨⟨name, index⟩, member, rfl⟩ := inside
+      obtain ⟨role, inside, rfl⟩ := List.mem_map.mp (List.fst_mem_of_mem_zipIdx member)
+      exact (rolesFixed role inside).1
+  refine ResultRenamed.bind (startServers.equivariant owner dispatcher dispatching _ checked)
+    fun started started' same => ?_
+  subst same
+  have spawns := spawnRoles.equivariant owner (.map started) moves instances
+    (if property.isSome = true then .each else .none) unlimited roles rolesFixed
+  rw [Term.rename_map] at spawns
+  refine ResultRenamed.bind spawns fun spawned spawned' same => ?_
+  subst same
+  have actualRenamed : Term.tuple #[GenServer.list ((Term.renameEntries ρ started).map (·.2)),
+      pidList (spawned.map fun entry => (entry.1, entry.2.map ρ.name))] =
+      (Term.tuple #[GenServer.list (started.map (·.2)), pidList spawned]).rename ρ := by
+    rw [Term.rename_tuple]
+    simp only [Term.renameList_eq, List.map_cons, List.map_nil, ← GenServer.list_rename,
+      pidList_rename, Term.renameEntries_eq, List.map_map, Function.comp_def]
+  rw [actualRenamed]
+  generalize Term.tuple #[GenServer.list (started.map (·.2)), pidList spawned] = actual
+  have expectedFixed : (Term.tuple #[pidList (serverPids (servers.map fun server : Server => server.name)),
+      pidList (clientPids servers.length (roles.map fun role : Role => role.name) instances)]).rename ρ =
+      Term.tuple #[pidList (serverPids (servers.map fun server : Server => server.name)),
+        pidList (clientPids servers.length (roles.map fun role : Role => role.name) instances)] := by
+    simp only [Term.rename_tuple, Term.renameList_cons, Term.renameList_nil,
+      pidList_fixed children (serverPids_rooted _), pidList_fixed children (clientPids_rooted _ _ _)]
+  generalize Term.tuple #[pidList (serverPids (servers.map fun server : Server => server.name)),
+      pidList (clientPids servers.length (roles.map fun role : Role => role.name) instances)] = expected
+    at expectedFixed ⊢
+  have condition : Term.equalExact (Term.fuel (actual.rename ρ) expected) (actual.rename ρ) expected =
+      Term.equalExact (Term.fuel actual expected) actual expected := by
+    conv => lhs; rw [← expectedFixed]
+    rw [Term.fuel_rename, Term.equalExact_rename]
+  rw [condition]
+  split
+  · exact rel_error (by simp [Renaming.exception, Term.rename_tuple, Term.renameList_cons])
+  · exact idle.equivariant ρ owner
+
+/-- A definition related to itself under every equivariant dispatcher, run
+with a program without function values. -/
+theorem apply_nil_equivariant {ρ : Renaming} (definition : Dispatcher → Result)
+    (relates : ∀ dispatcher : Dispatcher, dispatcher.Equivariant ρ → Rel ρ [] (definition dispatcher) (definition dispatcher))
+    (depth : Nat) : Rel ρ [] (Lynx.apply definition [] depth) (Lynx.apply definition [] depth) :=
+  relates _ (Dispatcher.ofTable_nil_equivariant (ρ := ρ) depth)
+
 end Lynx.Servers
+
+/-! ### What translated code calls -/
+
+namespace Lynx.Equivariance.Library
+
+open Lynx Lynx.Concurrent Lynx.Concurrent.Equivariant
+
+public theorem _root_.Elixir.GenServer.«call/3».callServer.equivariant (ρ : Renaming) (owner : PID)
+    (dispatcher : Dispatcher) (dispatching : dispatcher.Equivariant ρ) (server request timeout : Term) :
+    Rel ρ owner (Elixir.GenServer.«call/3».callServer dispatcher server request timeout)
+      (Elixir.GenServer.«call/3».callServer dispatcher (server.rename ρ) (request.rename ρ) (timeout.rename ρ)) := by
+  lynx_equivariant
+
+lynx_equivariant_lemmas
+  Elixir.GenServer.«call/3» Elixir.GenServer.«call/2» Elixir.GenServer.«cast/2» Elixir.GenServer.«reply/2»
+  Erlang.gen_server.«call/3» Erlang.gen_server.«call/2» Erlang.gen_server.«cast/2» Erlang.gen_server.«reply/2»
+  Elixir.Lynx.Client.«update/1» Elixir.Lynx.Client.«choose/1» Elixir.Lynx.Client.«__choices__/1»
+
+end Lynx.Equivariance.Library
+
+/-- Prove the root of a law whose clients take any number of moves related to
+itself by every renaming that keeps the root's children, as
+`Lynx.Servers.safely_of_closed` needs (`Lynx.Servers.root.equivariant`): the
+names, modules and arguments of its servers and roles have no pids or
+references, and each callback and its `always` property, if any, is proven by
+`lynx_equivariant` from the equivariance of the functions it calls. -/
+macro "lynx_root_equivariant" : tactic => `(tactic| (
+  intro ρ children
+  refine Lynx.Servers.apply_nil_equivariant _ (fun dispatcher dispatching => ?_) _
+  refine Lynx.Servers.root.equivariant children [] dispatcher dispatching _ _ ?_ ?_ _ _ _ _ ?_ _
+  all_goals try
+    simp only [List.forall_mem_cons, List.not_mem_nil, false_imp_iff, implies_true, and_true,
+      Lynx.Servers.Server.Fixed, Lynx.Servers.Role.Fixed]
+  all_goals first
+    | (intro check found
+       first
+         | (cases found; done)
+         | (simp only [Option.some.injEq] at found
+            subst found
+            intros
+            lynx_equivariant))
+    | skip
+  repeat' apply And.intro
+  all_goals first
+    | rfl
+    | (simp; done)
+    | (intro callback found
+       first
+         | (cases found; done)
+         | (simp only [Option.some.injEq] at found
+            subst found
+            intros
+            lynx_equivariant))))
 
 end

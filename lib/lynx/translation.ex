@@ -422,19 +422,30 @@ defmodule Lynx.Translation do
                   "got: #{inspect(config)}"
       end
 
+    # Either order of the bound's options is accepted.
+    bound = if is_list(bound), do: Enum.sort(bound), else: bound
+
     {moves, instances} =
       case bound do
         :infinity ->
           {"infinity", "infinity"}
 
-        [moves: moves, instances: instances]
+        [instances: instances, moves: :infinity] when is_integer(instances) and instances >= 0 ->
+          if names != [] do
+            raise ArgumentError,
+                  "law #{name} runs its clients for any number of moves, so it takes no arguments"
+          end
+
+          {"infinity", instances}
+
+        [instances: instances, moves: moves]
         when is_integer(moves) and moves >= 0 and is_integer(instances) and instances >= 0 ->
           {moves, instances}
 
         _ ->
           raise ArgumentError,
                 "law #{name} :bound must be [moves: k, instances: n] with non-negative " <>
-                  "integers, or :infinity, got: #{inspect(bound)}"
+                  "integers, [moves: :infinity, instances: n], or :infinity, got: #{inspect(bound)}"
       end
 
     vars = Map.new(names, fn var -> {var, :cerl.c_var(var)} end)

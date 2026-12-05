@@ -1372,6 +1372,10 @@ def CheckRenamed (check check' : Check) : Prop :=
   ∀ published : List (PID × Term),
     check'.run (published.map fun entry => (ρ.name entry.1, entry.2.rename ρ)) = (check.run published).rename ρ
 
+theorem CheckRenamed.of {check check' : Check} (checks : ∀ published : List (PID × Term),
+      check'.run (published.map fun entry => (ρ.name entry.1, entry.2.rename ρ)) = (check.run published).rename ρ) :
+    ρ.CheckRenamed check check' := checks
+
 /-- A request renamed, with a check of published states that gives the renamed
 result for the renamed states. -/
 def RequestRenamed : Request → Request → Prop
