@@ -228,6 +228,23 @@ def eraseInputs (inputs : List Input) : List Input :=
 /-- Keys leave loops some turns. -/
 theorem turnsLeft_pos : 0 < Canonical.turnsLeft := Nat.two_pow_pos 30
 
+/-- When a process waits forever, the process above it, rebuilt from its
+history, waits for nothing or for a choice from no values, so that handling a
+signal resumes neither. -/
+def Fresh {α : Type} (task task' : Task α) : Prop :=
+  task.WaitsForever → task'.wait = none ∨ ∃ next, task'.wait = some (.choose [], next)
+
+/-- A process below another rebuilt from its history. -/
+def Rebuilt {α : Type} (task task' : Task α) : Prop := TaskBelow .positive task task' ∧ Fresh task task'
+
+/-- Processes alike but for their loops are fresh. -/
+theorem fresh_of_same {α β : Type} {computation : Result β} {finish : Except Exception β → Option (Except Exception α)}
+    {wait : Option (Wait × (Term → Result β))} {loop loop' : Loop β} :
+    Fresh (⟨computation, finish, wait, loop⟩ : Task α) ⟨computation, finish, wait, loop'⟩ := by
+  intro forever
+  cases forever with
+  | mk waits => rcases waits with rfl | rfl <;> simp
+
 /-- Replying to a request of a process with loops alike continues it alike, or
 idles a loop out of turns, provided its loop takes no other turn, which a
 process takes in as a turn instead (`Task.Continues`). -/
@@ -235,7 +252,7 @@ theorem continue_below {α β : Type} {query : Request} {next : Term → Result 
     {finish : Except Exception β → Option (Except Exception α)} {loop loop' : Loop β}
     (loops : LoopBelow .positive loop loop') (value : Term)
     (turning : ∀ fuel argument, query = .iterate fuel argument → ¬ loop.Turning) :
-    TaskBelow .positive
+    Rebuilt
       ⟨(loop.continue query next value).1, finish, none, (loop.continue query next value).2⟩
       ⟨(loop'.continue query next value).1, finish, none, (loop'.continue query next value).2⟩ := by
   cases query
@@ -246,14 +263,14 @@ theorem continue_below {α β : Type} {query : Request} {next : Term → Result 
     | turns body le =>
       rename_i remaining remaining'
       cases remaining with
-      | zero => exact .idle (.inl rfl)
+      | zero => exact ⟨.idle (.inl rfl), fun _ => .inl rfl⟩
       | succ => exact absurd trivial notTurning
-    | withinNone => exact .same (.withinSome _)
+    | withinNone => exact ⟨.same (.withinSome _), fresh_of_same⟩
     | withinSome remaining =>
       cases remaining with
-      | zero => exact .same (.withinSome _)
-      | succ => exact .same (.withinSome _)
-  all_goals exact .same loops
+      | zero => exact ⟨.same (.withinSome _), fresh_of_same⟩
+      | succ => exact ⟨.same (.withinSome _), fresh_of_same⟩
+  all_goals exact ⟨.same loops, fresh_of_same⟩
 
 /-- A process above another, replaying an input it takes in as it is, other
 than waiting for a choice from no values, with the turns it has left erased,
@@ -261,7 +278,7 @@ stays above the other replaying it. -/
 theorem replay_below {α : Type} (elapsed : PID → Nat → Nat) {task task' : Task α}
     (below : TaskBelow .positive task task') (input : Input) (notWait : input ≠ .wait (.choose []))
     (settles : task.WaitsForever → input = .wait (.choose [])) (continues : task.Continues input) :
-    TaskBelow .positive (task.replay elapsed input) (task'.replay elapsed input.eraseTurns) := by
+    Rebuilt (task.replay elapsed input) (task'.replay elapsed input.eraseTurns) := by
   cases below with
   | idle waits => exact absurd (settles (.mk waits)) notWait
   | @same β computation finish wait loop loop' loops =>
@@ -270,34 +287,34 @@ theorem replay_below {α : Type} (elapsed : PID → Nat → Nat) {task task' : T
       cases loops <;> cases computation <;> cases wait <;> (try (rename_i query _; cases query)) <;>
         simp only [Task.replay, Input.eraseTurns] <;>
         first
-          | exact .same .top
-          | exact .same (.turns _ (fun _ => turnsLeft_pos))
-          | exact .same (.turns _ ‹_›)
-          | exact .same .withinNone
-          | exact .same (.withinSome _)
+          | exact ⟨.same .top, fresh_of_same⟩
+          | exact ⟨.same (.turns _ (fun _ => turnsLeft_pos)), fresh_of_same⟩
+          | exact ⟨.same (.turns _ ‹_›), fresh_of_same⟩
+          | exact ⟨.same .withinNone, fresh_of_same⟩
+          | exact ⟨.same (.withinSome _), fresh_of_same⟩
     case turn remaining argument =>
       cases loops <;> cases computation <;> cases wait <;> simp only [Task.replay, Input.eraseTurns] <;>
         first
-          | exact .same .top
-          | exact .same (.turns _ (fun _ => turnsLeft_pos))
-          | exact .same (.turns _ ‹_›)
-          | exact .same .withinNone
-          | exact .same (.withinSome _)
+          | exact ⟨.same .top, fresh_of_same⟩
+          | exact ⟨.same (.turns _ (fun _ => turnsLeft_pos)), fresh_of_same⟩
+          | exact ⟨.same (.turns _ ‹_›), fresh_of_same⟩
+          | exact ⟨.same .withinNone, fresh_of_same⟩
+          | exact ⟨.same (.withinSome _), fresh_of_same⟩
     case continued staged =>
       cases staged <;> cases computation <;> cases wait <;> simp only [Task.replay, Input.eraseTurns] <;>
-        exact .same loops
+        exact ⟨.same loops, fresh_of_same⟩
     case idle argument =>
       cases loops <;> cases computation <;> cases wait <;> simp only [Task.replay, Input.eraseTurns] <;>
         first
-          | exact .idle (.inl rfl)
-          | exact .same .top
-          | exact .same .withinNone
-          | exact .same (.withinSome _)
+          | exact ⟨.idle (.inl rfl), fun _ => .inl rfl⟩
+          | exact ⟨.same .top, fresh_of_same⟩
+          | exact ⟨.same .withinNone, fresh_of_same⟩
+          | exact ⟨.same (.withinSome _), fresh_of_same⟩
     all_goals cases computation <;> cases wait <;> simp only [Task.replay, Input.eraseTurns]
     all_goals first
-      | exact .same loops
-      | exact .same loops.child
-      | (split <;> exact .same loops)
+      | exact ⟨.same loops, fresh_of_same⟩
+      | exact ⟨.same loops.child, fresh_of_same⟩
+      | (split <;> exact ⟨.same loops, fresh_of_same⟩)
       | (refine continue_below loops _ fun fuel argument same notTurning => ?_
          subst same
          first | exact (continues notTurning).1 _ rfl | exact (continues notTurning).2 _ _ _ rfl)
@@ -305,15 +322,17 @@ theorem replay_below {α : Type} (elapsed : PID → Nat → Nat) {task task' : T
 /-- A process waiting forever, starting to wait, stays below what another above
 it was. -/
 theorem replay_wait_below {α : Type} (elapsed : PID → Nat → Nat) {task task' : Task α}
-    (below : TaskBelow .positive task task') (forever : task.WaitsForever) :
-    TaskBelow .positive (task.replay elapsed (.wait (.choose []))) task' := by
+    (rebuilt : Rebuilt task task') (forever : task.WaitsForever) :
+    Rebuilt (task.replay elapsed (.wait (.choose []))) task' := by
+  obtain ⟨below, fresh⟩ := rebuilt
+  have waiting := fresh forever
   obtain @⟨β, finish, loop, next, wait, waits⟩ := forever
   have result : task'.finish ≍ finish ∧ ∃ c w l, task' = ⟨c, finish, w, l⟩ := by
     cases below <;> exact ⟨.rfl, _, _, _, rfl⟩
   obtain ⟨-, c, w, l, rfl⟩ := result
   rcases waits with rfl | rfl
-  · exact .idle (.inr rfl)
-  · exact .idle (.inr rfl)
+  · exact ⟨.idle (.inr rfl), fun _ => waiting⟩
+  · exact ⟨.idle (.inr rfl), fun _ => waiting⟩
 
 /-- A process is above itself. -/
 theorem TaskBelow.positive_refl {α : Type} : (task : Task α) → TaskBelow .positive task task
@@ -326,19 +345,21 @@ theorem TaskBelow.positive_refl {α : Type} : (task : Task α) → TaskBelow .po
 replaying it as it took it in. -/
 theorem replayAll_below {α : Type} (elapsed : PID → Nat → Nat) (root : Task α) :
     ∀ {inputs : List Input}, Settles elapsed root inputs →
-      TaskBelow .positive (replayAll elapsed root inputs) (replayAll elapsed root (eraseInputs inputs))
-  | [], _ => TaskBelow.positive_refl root
+      Rebuilt (replayAll elapsed root inputs) (replayAll elapsed root (eraseInputs inputs))
+  | [], _ => ⟨TaskBelow.positive_refl root, by
+      rcases root with ⟨computation, finish, wait, loop⟩
+      exact fresh_of_same⟩
   | input :: rest, ⟨settles, waits, continues, forever, _⟩ => by
-    have below := replayAll_below elapsed root settles
+    have rebuilt := replayAll_below elapsed root settles
     by_cases same : input = .wait (.choose [])
     · have dropped : eraseInputs (input :: rest) = eraseInputs rest := by
         simp [eraseInputs, same]
       rw [dropped, replayAll_cons, same]
-      exact replay_wait_below elapsed below (forever same)
+      exact replay_wait_below elapsed rebuilt (forever same)
     · have kept : eraseInputs (input :: rest) = input.eraseTurns :: eraseInputs rest := by
         simp [eraseInputs, same]
       rw [kept, replayAll_cons, replayAll_cons]
-      exact replay_below elapsed below input same waits continues
+      exact replay_below elapsed rebuilt.1 input same waits continues
 
 /-! ### Rebuilding renamed
 
@@ -900,25 +921,46 @@ theorem ownInput_below (state : State) (processId : PID) {α : Type} {task task'
     repeat' split
     all_goals first | rfl | exact loopInput_below loops _ _
 
-/-- A process below another takes in what the other does as it handles a
-signal, when the other, if the first waits forever, waits for nothing. -/
+/-- Handling a signal resumes no process waiting for a choice from no values. -/
+theorem handle_idle_resumed (state : State) (processId : PID) (entry : Entry) :
+    (state.handle processId (some (.choose [])) entry).2.1 = none := by
+  obtain ⟨source, signal⟩ := entry
+  cases signal <;> simp only [State.handle] <;> (try split) <;> rfl
+
+/-- A process below another rebuilt from its history takes in what the other
+does as it handles a signal. -/
 theorem handleInput_below (state : State) (processId : PID) {α : Type} {task task' : Task α}
-    (below : TaskBelow .positive task task') (fresh : task.WaitsForever → task'.wait = none) :
+    (rebuilt : Rebuilt task task') :
     task.handleInput state processId = task'.handleInput state processId := by
+  obtain ⟨below, fresh⟩ := rebuilt
   cases below with
   | @same β computation finish wait loop loop' loops =>
     simp only [Task.handleInput]
     split <;> try rfl
     split <;> simp_all
   | @idle β finish loop loop' next wait wait' computation' waits =>
-    have waiting : wait' = none := fresh (.mk waits)
-    subst waiting
     have idle := Task.WaitsForever.handleInput (state := state) (processId := processId)
       (Task.WaitsForever.mk (α := α) (finish := finish) (loop := loop) waits)
-    simp only [Task.handleInput] at idle ⊢
     rw [idle]
-    split <;> try rfl
-    split <;> simp_all
+    have fresh' := fresh (.mk waits)
+    simp only at fresh'
+    rcases wait' with _ | ⟨w, next'⟩
+    · simp only [Task.handleInput]
+      split <;> try rfl
+      split <;> simp_all
+    · obtain ⟨next'', same⟩ := fresh'.resolve_left (by simp)
+      simp only [Option.some.injEq, Prod.mk.injEq] at same
+      obtain ⟨rfl, rfl⟩ := same
+      simp only [Task.handleInput]
+      split <;> try rfl
+      rename_i entry rest _
+      have := handle_idle_resumed (state.set processId { state.process processId with queue := rest }) processId entry
+      split
+      · rename_i resumed _
+        simp only [Option.map_some] at resumed
+        rw [resumed] at this
+        cases this
+      · rfl
 
 /-- Related lists relate their elements at each index. -/
 theorem ListRel.zipIdx_mem {γ : Type u} {δ : Type v} {related : γ → δ → Prop} {l : List γ} {l' : List δ}
@@ -1200,5 +1242,67 @@ theorem taggedSteps_rename (ρ : Renaming) {α : Type} {outcome : α → α → 
     | none => exact .nil
     | some update => exact .cons ⟨rfl, ⟨by rw [← Renaming.state_commit, ← Renaming.state_normalize], renamed,
         finishes, rfl⟩⟩ .nil
+
+/-! ### Rebuilding a reached configuration
+
+The configuration rebuilt from a reached configuration's key, erased, is above
+it (`configOf_erase`). -/
+
+/-- Erasing an input renames nothing, and erases its turns. -/
+theorem input_unchanged (input : Input) :
+    Id.run (Canonical.input Canonical.Names.unchanged input) = input.eraseTurns := by
+  cases input <;> simp [Canonical.input, Canonical.environment_pure, Canonical.term_pure, Canonical.wait_pure,
+    Input.eraseTurns] <;> rfl
+
+/-- The key of a configuration, erased, holds its histories erased. -/
+theorem erase_ofMemo (state : State) (tasks : List (PID × Task Term)) (hist : Hist)
+    (finished : Option (Except Exception Term)) (exhausted : Bool) :
+    Canonical.erase (Canonical.Key.ofMemo (MemoKey.of state tasks hist finished exhausted)) =
+      ⟨state.key, tasks.map fun entry => (entry.1, (hist.lookup entry.1).map fun history =>
+        (history.1, eraseInputs history.2.1)), finished, exhausted⟩ := by
+  rw [Canonical.erase_eq]
+  simp only [Canonical.Key.ofMemo, MemoKey.of, List.map_map]
+  congr 1
+  refine List.map_congr_left fun entry _ => ?_
+  simp only [Function.comp_apply, Prod.mk.injEq, true_and]
+  cases entry.1 |> hist.lookup with
+  | none => rfl
+  | some history =>
+    simp only [Option.map_some, eraseInputs]
+    rw [List.map_congr_left fun input _ => input_unchanged input]
+
+theorem entries_erase (elapsed : PID → Nat → Nat) {roots : List (PID × Task Term)} {hist : Hist} :
+    ∀ {tasks : List (PID × Task Term)}, Explained elapsed roots tasks hist →
+      ∃ entries, (tasks.map fun entry => (entry.1, (hist.lookup entry.1).map fun history =>
+          (history.1, eraseInputs history.2.1))).mapM (entryOf elapsed roots) = some entries ∧
+        ListRel (fun entry entry' => entry.1 = entry'.1 ∧ Rebuilt entry.2 entry'.2) tasks (entries.map (·.1))
+  | [], _ => ⟨[], rfl, .nil⟩
+  | (processId, task) :: rest, explained => by
+    obtain ⟨origin, inputs, digest, root, history, rooted, replayed, settles, -⟩ := explained (processId, task) (by simp)
+    obtain ⟨entries, found, related⟩ := entries_erase elapsed (tasks := rest)
+      fun entry mem => explained entry (List.mem_cons_of_mem _ mem)
+    refine ⟨((processId, replayAll elapsed root (eraseInputs inputs)),
+        (processId, origin, eraseInputs inputs, (0 : UInt64))) :: entries, ?_, ?_⟩
+    · simp only at history
+      simp only [List.map_cons, List.mapM_cons, history, Option.map_some, entryOf, rooted, found,
+        Option.bind_eq_bind, Option.bind_some, Option.pure_def]
+    · simp only at replayed
+      exact .cons ⟨rfl, replayed ▸ replayAll_below elapsed root settles⟩ related
+
+/-- A configuration is below the configuration rebuilt from its key, erased. -/
+theorem configOf_erase (elapsed : PID → Nat → Nat) {roots : List (PID × Task Term)} {state : State}
+    {tasks : List (PID × Task Term)} {finished : Option (Except Exception Term)} {exhausted : Bool} {hist : Hist}
+    (explained : Explained elapsed roots tasks hist) (within : state.elapsed = elapsed) :
+    ∃ tasks' hist', configOf elapsed roots
+        (Canonical.erase (Canonical.Key.ofMemo (MemoKey.of state tasks hist finished exhausted))) =
+        some (.running state tasks' finished exhausted, hist') ∧
+      ListRel (fun entry entry' => entry.1 = entry'.1 ∧ Rebuilt entry.2 entry'.2) tasks tasks' := by
+  obtain ⟨entries, found, related⟩ := entries_erase elapsed explained
+  refine ⟨entries.map (·.1), entries.map (·.2), ?_, related⟩
+  rw [erase_ofMemo]
+  simp only [configOf, found, Option.map_some]
+  have same : state.key.state elapsed = state := by
+    rw [← within]; rfl
+  rw [same]
 
 end Lynx.Concurrent.Closure
