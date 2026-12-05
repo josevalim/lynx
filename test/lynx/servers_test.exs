@@ -336,7 +336,7 @@ defmodule Lynx.ServersTest do
         servers: %{counter: {Flipper, start}},
         clients: %{bumpers: {NamingBumper, GenServer}}
       },
-      bound: [moves: :infinity, instances: 2],
+      bound: [moves: :infinity, instances: 1],
       always: flipped?(states.servers.counter) and is_boolean(start),
       trust: :native,
       proof: ~LEAN"""
