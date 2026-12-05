@@ -148,9 +148,11 @@ theorem respond_yields (dispatcher : Dispatcher) (caller reply : Term) {throwing
     Result.Yields ok self (fun _ => True) throwing (respond dispatcher caller reply) := by
   unfold respond
   split
-  · dsimp only
-    split
-    · exact (send_yields _ _ _ fun _ => replies _ _ rfl _).bind fun _ _ => .ok trivial
+  · split
+    · unfold respond.respondAlias
+      exact (send_yields _ _ _ fun _ => replies _ _ rfl _).bind fun _ _ => .ok trivial
+    · unfold respond.respondAlias
+      exact (send_yields _ _ _ fun _ => replies _ _ rfl _).bind fun _ _ => .ok trivial
     · unfold Result.tryWith
       refine Result.Yields.bind (returns := fun _ => True) (Result.Yields.handle (throwing := fun _ => True) ?_
         fun _ _ => .ok trivial) fun reply _ => ?_
@@ -176,10 +178,8 @@ private theorem terminate_publishes {callbacks : Callbacks} {invariant : Term �
     (keeps : Keeps ok self callbacks invariant) (dispatcher : Dispatcher) {server : Server}
     (same : server.callbacks = callbacks) (state : Term) (exception : Exception) (stacktrace : Bool) :
     Result.Publishes ok self none (terminate dispatcher server state exception stacktrace) := by
-  unfold terminate
-  dsimp only
-  split
-  · refine Result.Publishes.bind' (processInfo_publishes _ _ _) fun _ => ?_
+  have calls : Result.Publishes ok self none (terminate.callTerminate server.callbacks state exception) := by
+    unfold terminate.callTerminate
     split
     · exact .error
     · rename_i terminate found
@@ -189,15 +189,11 @@ private theorem terminate_publishes {callbacks : Callbacks} {invariant : Term �
         (Result.Yields.of_publishes (Keeps.terminate keeps _ found _ _)) (fun _ _ => .error fun _ _ => trivial)
         fun exception _ => ?_).publishes
       split <;> exact .error fun _ _ => trivial
-  · split
-    · exact .error
-    · rename_i terminate found
-      rw [same] at found
-      refine (Result.Yields.tryWith (returns := fun _ => True) (throwing := fun _ => True)
-        (returns' := fun _ => True) (throwing' := fun _ => True)
-        (Result.Yields.of_publishes (Keeps.terminate keeps _ found _ _)) (fun _ _ => .error fun _ _ => trivial)
-        fun exception _ => ?_).publishes
-      split <;> exact .error fun _ _ => trivial
+  unfold terminate
+  dsimp only
+  split
+  · exact Result.Publishes.bind' (processInfo_publishes _ _ _) fun _ => calls
+  · exact calls
 
 /-- The callbacks a law starts a server with keep what its own callbacks keep,
 whatever its `always` property and whether it records its states. -/
@@ -263,9 +259,9 @@ private theorem asked_replies {callbacks : Callbacks} {invariant : Term → Prop
 
 private theorem replied_publishes {callbacks : Callbacks} {invariant : Term → Prop}
     (keeps : Keeps ok self callbacks invariant) (dispatcher : Dispatcher) {server : Server}
-    (same : server.callbacks = callbacks) {next : Server → Action → Result}
+    (same : server.callbacks = callbacks) {next : Term → Action → Result}
     (rest : ∀ state action, invariant state → Delivers (ok.receives self) action →
-      Result.Publishes ok self none (next { server with state } action))
+      Result.Publishes ok self none (next state action))
     {returned : Term} (holding : InfoReturn invariant (ok.receives self) returned) :
     Result.Publishes ok self none (replied dispatcher server next returned) := by
   subst same
@@ -283,9 +279,9 @@ private theorem replied_publishes {callbacks : Callbacks} {invariant : Term → 
 
 private theorem called_publishes {callbacks : Callbacks} {invariant : Term → Prop}
     (keeps : Keeps ok self callbacks invariant) (dispatcher : Dispatcher) {server : Server}
-    (same : server.callbacks = callbacks) {next : Server → Action → Result}
+    (same : server.callbacks = callbacks) {next : Term → Action → Result}
     (rest : ∀ state action, invariant state → Delivers (ok.receives self) action →
-      Result.Publishes ok self none (next { server with state } action))
+      Result.Publishes ok self none (next state action))
     (caller : Term) (asked : Asked ok self caller) {returned : Term}
     (holding : CallReturn invariant (ok.receives self) returned) :
     Result.Publishes ok self none (called dispatcher server next caller returned) := by
@@ -335,18 +331,16 @@ private theorem callback_yields {α : Type 1} {returns : Term → Prop} {functio
 /-- Handling a message `ok` allows the server to receive. -/
 private theorem handle_publishes {callbacks : Callbacks} {invariant : Term → Prop}
     (keeps : Keeps ok self callbacks invariant) (dispatcher : Dispatcher) {server : Server}
-    (same : server.callbacks = callbacks) (holding : invariant server.state) {next : Server → Action → Result}
-    (rest : ∀ (server' : Server) action, server'.callbacks = callbacks → invariant server'.state →
-      Delivers (ok.receives self) action → Result.Publishes ok self none (next server' action))
+    (same : server.callbacks = callbacks) (holding : invariant server.state) {next : Term → Action → Result}
+    (rest : ∀ state action, invariant state → Delivers (ok.receives self) action →
+      Result.Publishes ok self none (next state action))
     {message : Term} (delivered : ok.receives self message) :
     Result.Publishes ok self none (handle dispatcher server next message) := by
-  have restWith : ∀ state action, invariant state → Delivers (ok.receives self) action →
-      Result.Publishes ok self none (next { server with state } action) :=
-    fun state action holds delivers => rest _ action same holds delivers
+  have restWith := rest
   have info : Result.Publishes ok self none (info dispatcher server next message) := by
     unfold info
     split
-    · exact rest _ _ same holding trivial
+    · exact rest _ _ holding trivial
     · rename_i handleInfo found
       rw [same] at found
       exact run_publishes keeps dispatcher same (Keeps.info keeps _ found _ _ holding delivered)
@@ -381,9 +375,9 @@ that keeps the invariant its callbacks keep, when it handles only a message
 `ok` allows the server to receive. -/
 private theorem act_publishes {callbacks : Callbacks} {invariant : Term → Prop}
     (keeps : Keeps ok self callbacks invariant) (dispatcher : Dispatcher) {server : Server}
-    (same : server.callbacks = callbacks) (holding : invariant server.state) {next : Server → Action → Result}
-    (rest : ∀ (server' : Server) action, server'.callbacks = callbacks → invariant server'.state →
-      Delivers (ok.receives self) action → Result.Publishes ok self none (next server' action))
+    (same : server.callbacks = callbacks) (holding : invariant server.state) {next : Term → Action → Result}
+    (rest : ∀ state action, invariant state → Delivers (ok.receives self) action →
+      Result.Publishes ok self none (next state action))
     {action : Action} (delivers : Delivers (ok.receives self) action) :
     Result.Publishes ok self none (act dispatcher server next action) := by
   cases action with
@@ -403,8 +397,7 @@ private theorem act_publishes {callbacks : Callbacks} {invariant : Term → Prop
   | message message => exact handle_publishes keeps _ same holding rest delivers
   | «continue» continuation =>
     refine run_publishes keeps _ same (callback_yields fun handleContinue found => ?_)
-      fun _ returned => replied_publishes keeps _ same
-        (fun state action holds delivers' => rest _ action same holds delivers') returned
+      fun _ returned => replied_publishes keeps _ same rest returned
     rw [same] at found
     exact Keeps.continued keeps _ found _ _ holding
 
@@ -423,14 +416,14 @@ private theorem turn_publishes {callbacks : Callbacks} {invariant : Term → Pro
   | bound + 1, server, argument, same, allowed => by
     obtain ⟨state, action, rfl, holding, delivers⟩ := (carries _).1 allowed
     show Result.Publishes ok self none (match Action.ofTerm action.toTerm with
-      | some action => act dispatcher { server with state } (fun server action =>
-          .request (.iterate 0 (.tuple #[server.state, action.toTerm])) (turn dispatcher server bound)) action
+      | some action => act dispatcher { server with state } (fun state action =>
+          .request (.iterate 0 (.tuple #[state, action.toTerm])) (turn dispatcher server bound)) action
       | none => .error .exhausted)
     rw [ofTerm_toTerm]
     refine act_publishes (server := { server with state }) keeps dispatcher same holding
-      (fun server' action' same' holding' delivers' => ?_) delivers
+      (fun state' action' holding' delivers' => ?_) delivers
     exact .iterate rfl ((carries _).2 ⟨_, _, rfl, holding', delivers'⟩)
-      fun argument allowed => turn_publishes keeps carries dispatcher bound server' argument same' allowed
+      fun argument allowed => turn_publishes keeps carries dispatcher bound server argument same allowed
 
 /-- The server loop publishes only what `ok` allows, from a state that keeps
 the invariant its callbacks keep, with an action that handles only a message
@@ -500,21 +493,24 @@ private theorem start_publishes (dispatcher : Dispatcher) (module : Term) (callb
   unfold start
   refine .get fun env pid recorded => ?_
   refine .set recorded ?_
+  unfold start.spawning
   simp only [result_bind_eq, bind_assoc]
   refine (processInfo_childless _ _ _).andThen fun name => ?_
-  refine .schedule (fun index found => ?_) fun child => .receive fun reply _ => ?_
-  · cases found _ rfl
-    rw [pid]
-    exact server _ _ _
-  · simp only [Option.map_some, result_bind_eq]
-    rcases reply with _ | (value | value | reason)
-    · exact .error
-    · simp only [bind_assoc]
-      exact (demonitor_childless _ _ _).andThen fun _ => rest _
-    · simp only [bind_assoc]
-      exact (flushExit_childless _ _).andThen fun _ => (awaitDown_childless _ _).andThen fun _ => rest _
-    · simp only [bind_assoc]
-      exact (flushExit_childless _ _).andThen fun _ => rest _
+  split <;> unfold start.spawned
+  all_goals refine .schedule (fun index found => ?_) fun child => .receive fun reply _ => ?_
+  all_goals first
+    | (cases found _ rfl
+       rw [pid]
+       exact server _ _ _)
+    | (simp only [Option.map_some, result_bind_eq]
+       rcases reply with _ | (value | value | reason)
+       · exact .error
+       · simp only [bind_assoc]
+         exact (demonitor_childless _ _ _).andThen fun _ => rest _
+       · simp only [bind_assoc]
+         exact (flushExit_childless _ _).andThen fun _ => (awaitDown_childless _ _).andThen fun _ => rest _
+       · simp only [bind_assoc]
+         exact (flushExit_childless _ _).andThen fun _ => rest _)
 
 /-- What `ok` allows a server's starter to receive: its answers,
 `{ack, Tag, Return}` and `{nack, Tag, Return}`. -/
@@ -571,6 +567,7 @@ theorem server_publishes {callbacks : Callbacks} {invariant : Term → Prop}
     Result.Publishes ok self none (server dispatcher module callbacks argument starter tag parent ancestors) := by
   unfold server
   refine .get fun env pid recorded => .set recorded ?_
+  unfold server.initializing
   refine (Result.Yields.tryWith (returns' := fun _ => True) (throwing' := fun _ => True) init
     (fun _ returned => Result.Yields.of_publishes (initialized_publishes keeps carries _ _ _ _ _ acks returned))
     fun exception thrown => ?_).publishes
@@ -607,29 +604,43 @@ theorem doCall_publishes (dispatcher : Dispatcher) (server : PID) (label request
     Result.Publishes ok self none (doCall dispatcher server label request timeout) := by
   unfold doCall
   refine .get fun env pid _ => ?_
+  have replies : ∀ monitor reference, Result.Publishes ok self none
+      (doCall.awaitReply dispatcher server label request (.pid env.currentPid) monitor reference) := by
+    intro monitor reference
+    unfold doCall.awaitReply
+    refine Result.Publishes.bind' (.send (by rw [pid]; exact allowed _ trivial) .ok) fun _ => ?_
+    refine .receive fun _ _ => ?_
+    unfold «demonitor/2»
+    quiet
+  have repliesFor : ∀ monitor reference, Result.Publishes ok self none
+      (doCall.awaitReplyFor dispatcher server label request timeout (.pid env.currentPid) monitor reference) := by
+    intro monitor reference
+    unfold doCall.awaitReplyFor
+    refine Result.Publishes.bind' (.send (by rw [pid]; exact allowed _ trivial) .ok) fun _ => ?_
+    unfold Result.receiveWith
+    refine Result.Publishes.bind' ?_ fun _ => .receive fun _ _ => ?_
+    · unfold ReceiveTimeout.ofTerm; quiet
+    · unfold «demonitor/2»; quiet
   split
   · exact .error
   · split
     · refine Result.Publishes.bind' ?_ fun monitor => ?_
       · unfold «monitor/2»; quiet
-      · refine Result.Publishes.bind' (.send (by rw [pid]; exact allowed _ trivial) .ok) fun _ => ?_
-        refine .receive fun _ _ => ?_
-        unfold «demonitor/2»
-        quiet
+      · split
+        · exact replies _ _
+        · exact replies _ _
     · refine Result.Publishes.bind' ?_ fun monitor => ?_
       · unfold «monitor/3»; quiet
-      · refine Result.Publishes.bind' (.send (by rw [pid]; exact allowed _ trivial) .ok) fun _ => ?_
-        unfold Result.receiveWith
-        refine Result.Publishes.bind' ?_ fun _ => .receive fun _ _ => ?_
-        · unfold ReceiveTimeout.ofTerm; quiet
-        · unfold «demonitor/2»; quiet
+      · split
+        · exact repliesFor _ _
+        · exact repliesFor _ _
 
 /-- A call to a server, as `gen_server:call/2,3` make it, publishes only what
 `ok` allows, when `ok` allows the process the server names (`doForProc`) to
 receive the call, which names the caller by its pid and a tag `doCall` makes
 (`CallTag`). -/
 theorem call_publishes (dispatcher : Dispatcher) (server request timeout : Term) (arguments : List Term)
-    (allowed : ∀ pid tag, doForProc server = .ok pid → CallTag tag →
+    (allowed : ∀ pid tag, doForProc server = .ok (.pid pid) → CallTag tag →
       ok.receives pid (.tuple #[.atom "$gen_call", .tuple #[.pid self, tag], request])) :
     Result.Publishes ok self none
       (callCaught (genCall dispatcher server (.atom "$gen_call") request timeout) arguments) := by
@@ -638,12 +649,19 @@ theorem call_publishes (dispatcher : Dispatcher) (server request timeout : Term)
   refine (Result.Yields.tryWith (returns := fun _ => True) (throwing := fun _ => True)
     (returns' := fun _ => True) (throwing' := fun _ => True) ?_ (fun _ _ => ?_) fun _ _ => ?_).publishes
   · refine Result.Yields.of_publishes ?_
+    have process : Result.Publishes ok self none (genCall.callProcess dispatcher server (.atom "$gen_call") request timeout) := by
+      unfold genCall.callProcess
+      split
+      · rename_i pid found
+        exact doCall_publishes _ _ _ _ _ fun tag called => allowed pid tag found called
+      · exact .error
+      · exact .error
     unfold genCall
-    dsimp only
-    refine publishes_ite .error ?_
     split
-    · rename_i pid found
-      exact doCall_publishes _ _ _ _ _ fun tag called => allowed pid tag found called
+    · split
+      · exact process
+      · exact .error
+    · exact process
     · exact .error
   · refine Result.Yields.of_publishes ?_
     quiet

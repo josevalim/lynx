@@ -45,7 +45,8 @@ distribution. -/
   match timeout with
   | .atom "infinity" =>
     match GenServer.doForProc server with
-    | .ok pid => GenServer.procStop dispatcher pid reason
+    | .ok (.pid pid) => GenServer.procStop dispatcher pid reason
+    | .ok _ => .error .exhausted
     | .error exception => .error exception
   | .integer duration => if duration ≥ 0 then .error
     (Exception.exhaustedBy
