@@ -137,7 +137,16 @@ def wait : Wait → m Wait
   | .choose domain => return .choose (← terms names domain)
   | .exit => return .exit
 
-/-- An input of a history, renamed, with the turns a loop has left erased. -/
+/-- The turns a loop has left in a key, whatever it had. A configuration
+rebuilt from a key takes one step before its successors' keys erase the count
+again, so any count of at least one works; a large one keeps rebuilt
+configurations above every count a run of a law reaches. Loops of processes
+spawned inside a turn (`Lynx.Concurrent.Loop.within`) keep their counts, so
+programs whose turns spawn looping processes do not close. -/
+def turnsLeft : Nat := 2 ^ 30
+
+/-- An input of a history, renamed, with the turns a loop has left erased to
+`turnsLeft`. -/
 def input : Input → m Input
   | .env env => return .env (← environment names env)
   | .receive env message => return .receive (← environment names env) (← term names message)
@@ -145,8 +154,8 @@ def input : Input → m Input
   | .wait w => return .wait (← wait names w)
   | .answer pid answered => return .answer (← names.pid pid) (← state names answered)
   | .spawn child => return .spawn (← names.pid child)
-  | .start _ argument => return .start 0 (← term names argument)
-  | .turn _ argument => return .turn 0 (← term names argument)
+  | .start _ argument => return .start turnsLeft (← term names argument)
+  | .turn _ argument => return .turn turnsLeft (← term names argument)
   | .canceled pid count duration => return .canceled (← names.pid pid) count duration
   | other => return other
 
@@ -172,7 +181,7 @@ structure Key where
   tasks : List (PID × Option (PID × List Input))
   finished : Option (Except Exception Term)
   exhausted : Bool
-deriving BEq, Hashable
+deriving DecidableEq, Hashable
 
 /-- The key of a memo key, without the hashes of its histories. -/
 def Key.ofMemo (memo : MemoKey Term) : Key :=
