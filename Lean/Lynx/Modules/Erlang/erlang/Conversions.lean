@@ -93,6 +93,11 @@ public def «integer_to_binary/2» : Term → Term → Except Exception Term
   | .integer value => .ok (.bitstring (toString value).toUTF8 0 (Term.Bitstring.valid_aligned _))
   | _ => .error (.error (.atom "badarg"))
 
+/-- Decimal formatting of an arbitrary Erlang integer, as a list of character codes. -/
+@[expose] public def «integer_to_list/1» : Term → Except Exception Term
+  | .integer value => .ok (Term.list ((toString value).toList.map fun c => .integer c.toNat))
+  | _ => .error (.error (.atom "badarg"))
+
 /-- The name of an atom as UTF-8, or as Latin-1 when every character fits a byte. -/
 @[expose] public def «atom_to_binary/2» : Term → Term → Except Exception Term
   | .atom name, .atom "utf8" | .atom name, .atom "unicode" =>
