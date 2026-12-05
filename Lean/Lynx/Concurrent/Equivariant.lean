@@ -35,7 +35,7 @@ class Renames (α : Type) where
 @[reducible] instance {α : Type} [Renames α] : Renames (Option α) := ⟨fun ρ option => option.map (Renames.rename ρ)⟩
 @[reducible] instance {α β : Type} [Renames α] [Renames β] : Renames (Sum α β) :=
   ⟨fun ρ sum => sum.map (Renames.rename ρ) (Renames.rename ρ)⟩
-@[reducible] instance : Renames Unit := ⟨fun _ unit => unit⟩
+@[reducible] instance : Renames Unit := ⟨fun _ value => value⟩
 @[reducible] instance : Renames (List Term) := ⟨fun ρ terms => Term.renameList ρ terms⟩
 @[reducible] instance : Renames ReceiveTimeout := ⟨fun _ timeout => timeout⟩
 @[reducible] instance : Renames Empty := ⟨fun _ empty => empty⟩
@@ -611,7 +611,7 @@ theorem cancelOptions_rename : ∀ (async info : Bool) (options : List Term),
       | _ :: _ :: _ :: _ => simp [Term.cancelOptions]
       | [key, value] =>
         simp only [Term.renameList_cons, Term.rename_tuple, Term.renameList_nil]
-        cases key <;> cases value <;> simp [Term.cancelOptions, ih]
+        cases key <;> cases value <;> simp [Term.cancelOptions]
         rename_i key value
         by_cases async : key = "async"
         · subst async
@@ -645,7 +645,7 @@ theorem timerAbsolute_rename : ∀ (absolute : Bool) (options : List Term),
       | _ :: _ :: _ :: _ => simp [Term.timerAbsolute]
       | [key, value] =>
         simp only [Term.renameList_cons, Term.rename_tuple, Term.renameList_nil]
-        cases key <;> cases value <;> simp [Term.timerAbsolute, ih]
+        cases key <;> cases value <;> simp [Term.timerAbsolute]
         rename_i key value
         by_cases abs : key = "abs"
         · subst abs
@@ -855,7 +855,7 @@ theorem step_equivariant {table : Term.FunTable} (entries : ∀ def_ ∈ table, 
         | some inner => exact equivariant inner (inners inner rfl) owner captures arguments
   · simp only [Dispatcher.step]
     cases module <;> cases name <;> simp [Dispatcher.named, Term.rename, Term.mapNames]
-    split <;> simp [Term.rename, Term.mapNames, Term.mapNamesList]
+    split <;> simp [Term.mapNamesList]
 
 theorem _root_.Lynx.Dispatcher.ofTable_equivariant {table : Term.FunTable}
     (entries : table.Equivariant ρ) : ∀ depth, (Dispatcher.ofTable table depth).Equivariant ρ

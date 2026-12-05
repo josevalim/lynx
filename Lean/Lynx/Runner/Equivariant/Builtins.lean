@@ -90,10 +90,10 @@ open Lynx in
               by_cases reply : option = "reply_demonitor"
               · subst reply; simp [Lynx.Term.monitorAlias, Lynx.Term.rename_tuple]
               simp [Lynx.Term.monitorAlias, Lynx.Term.rename_tuple, demonitor, unalias, reply]
-            | _ => simp [Lynx.Term.monitorAlias, Lynx.Term.rename_tuple, Lynx.Term.rename, Lynx.Term.mapNames,
+            | _ => simp [Lynx.Term.monitorAlias, Lynx.Term.rename, Lynx.Term.mapNames,
                 Lynx.Term.mapNamesList]
           · simp [Lynx.Term.monitorAlias, Lynx.Term.rename_tuple, tag, alias]
-        | _ => simp [Lynx.Term.monitorAlias, Lynx.Term.rename_tuple, Lynx.Term.rename, Lynx.Term.mapNames,
+        | _ => simp [Lynx.Term.monitorAlias, Lynx.Term.rename, Lynx.Term.mapNames,
             Lynx.Term.mapNamesList]
       · simp [Lynx.Term.monitorAlias, Lynx.Term.rename_tuple]
     | _ => simp [Lynx.Term.monitorAlias, Lynx.Term.rename, Lynx.Term.mapNames]

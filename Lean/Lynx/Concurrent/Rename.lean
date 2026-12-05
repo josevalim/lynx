@@ -101,7 +101,7 @@ theorem namesFrom_append (parent : PID) (n : Nat) :
   | [] => by simp
   | m :: rest => by
     simp only [List.cons_append, namesFrom_cons, namesFrom_append (parent ++ [m]) n rest, List.append_assoc,
-      List.nil_append, List.singleton_append]
+      List.nil_append]
 
 /-- A child renames as its parent does, extended with its renamed number. -/
 @[simp] theorem name_append (names : List Nat) (n : Nat) :
@@ -657,7 +657,7 @@ theorem records_insertSorted {β : Type} (change : PID → β → β) (processId
 theorem records_filter {β : Type} (change : PID → β → β) (processId : PID) (entries : List (PID × β)) :
     ρ.records change (Kernel.filter (·.1 != processId) entries) =
       Kernel.filter (·.1 != ρ.name processId) (ρ.records change entries) := by
-  simp only [records, Kernel.filter_eq, List.filter_map, Function.comp_def, name_bne, ref_bne]
+  simp only [records, Kernel.filter_eq, List.filter_map, Function.comp_def, name_bne]
 
 theorem records_insertRecord {β : Type} (change : PID → β → β) (processId : PID) (value : β)
     (entries : List (PID × β)) :
@@ -799,7 +799,7 @@ theorem state_allocate (state : State) (processId : PID)
 @[simp] theorem allocated_state (state : State) (owner : PID) (reference : List Nat) :
     (ρ.state state).allocated (ρ.name owner) (ρ.ref reference) = state.allocated owner reference := by
   unfold State.allocated
-  simp only [ref_dropLast, name_beq', ref_beq', process_state, process_refCounter, ref_getLast?]
+  simp only [ref_dropLast, name_beq', process_state, process_refCounter, ref_getLast?]
   by_cases same : reference.dropLast = owner
   · subst same
     cases reference.getLast? with
@@ -873,7 +873,7 @@ theorem state_send (state : State) (source target : PID) (signal : Signal) :
   cases (state.process source).parked with
   | none => exact ρ.state_enqueue _ _ _ _
   | some parked =>
-    simp only [Option.map_some, name_beq', ref_beq']
+    simp only [Option.map_some, name_beq']
     split <;> simp only [state_enqueue, state_unpark]
 
 /-! ### Lists of renamed names -/
@@ -888,25 +888,25 @@ theorem state_send (state : State) (source target : PID) (signal : Signal) :
 
 @[simp] theorem contains_map_name (names : List (List Nat)) (name : List Nat) :
     Kernel.contains (names.map ρ.name) (ρ.name name) = Kernel.contains names name := by
-  simp only [Kernel.contains_eq, List.contains_eq_any_beq, List.any_map, Function.comp_def, name_beq', ref_beq']
+  simp only [Kernel.contains_eq, List.contains_eq_any_beq, List.any_map, Function.comp_def, name_beq']
 
 theorem filter_map_name (names : List (List Nat)) (name : List Nat) :
     Kernel.filter (· != ρ.name name) (names.map ρ.name) = (Kernel.filter (· != name) names).map ρ.name := by
-  rw [kfilter_map]; simp only [name_bne, ref_bne]
+  rw [kfilter_map]; simp only [name_bne]
 
 @[simp] theorem list_filter_map_name (names : List (List Nat)) (name : List Nat) :
     List.filter (· != ρ.name name) (names.map ρ.name) = (List.filter (· != name) names).map ρ.name := by
-  rw [List.filter_map]; simp only [Function.comp_def, name_bne, ref_bne]
+  rw [List.filter_map]; simp only [Function.comp_def, name_bne]
 
 @[simp] theorem list_filter_map_fst {β : Type} (entries : List (PID × β)) (processId : PID) (change : β → β) :
     List.filter (fun x => x.1 != ρ.name processId) (entries.map fun x => (ρ.name x.1, change x.2)) =
       (List.filter (fun x => x.1 != processId) entries).map fun x => (ρ.name x.1, change x.2) := by
-  rw [List.filter_map]; simp only [Function.comp_def, name_bne, ref_bne]
+  rw [List.filter_map]; simp only [Function.comp_def, name_bne]
 
 @[simp] theorem list_filter_map_link (links : List (PID × Option Nat)) (processId : PID) :
     List.filter (fun x => x.1 != ρ.name processId) (links.map fun x => (ρ.name x.1, x.2)) =
       (List.filter (fun x => x.1 != processId) links).map fun x => (ρ.name x.1, x.2) := by
-  rw [List.filter_map]; simp only [Function.comp_def, name_bne, ref_bne]
+  rw [List.filter_map]; simp only [Function.comp_def, name_bne]
 
 @[simp] theorem list_filter_map_monitor (entries : List (List Nat × PID)) (reference : List Nat) :
     List.filter (fun x => x.1 != ρ.ref reference) (entries.map fun x => (ρ.ref x.1, ρ.name x.2)) =
@@ -964,11 +964,11 @@ theorem removeMonitorMessage_rename (reference : List Nat) :
 
 theorem endMonitor_rename (owner : PID) (reference : List Nat) (process : ProcessState) :
     (ρ.process owner process).endMonitor (ρ.ref reference) = ρ.process owner (process.endMonitor reference) := by
-  simp only [ProcessState.endMonitor, Renaming.process, monitors, erase_map_ref, kfilter_map, name_bne, ref_bne]
+  simp only [ProcessState.endMonitor, Renaming.process, monitors, erase_map_ref, kfilter_map, ref_bne]
   congr 1
   cases process.parked with
   | none => rfl
-  | some parked => simp only [Option.map_some, name_beq', ref_beq']; split <;> rfl
+  | some parked => simp only [Option.map_some, ref_beq']; split <;> rfl
 
 @[simp] theorem isMonitorEntry_rename (reference : List Nat) (aliases : List (List Nat)) (entry : Entry) :
     isMonitorEntry (ρ.ref reference) (aliases.map ρ.ref) (ρ.entry entry) = isMonitorEntry reference aliases entry := by
@@ -1001,12 +1001,12 @@ theorem down_rename (owner source : PID) (reference : List Nat) (reason : Term) 
     (ρ.process owner process).down (ρ.name source) (ρ.ref reference) (reason.rename ρ) =
       ρ.process owner (process.down source reference reason) := by
   unfold ProcessState.down
-  simp only [process_eagerExits, contains_map_name, contains_map_ref, isNormal_rename, process_monitoring, monitors, any_map,
-    Function.comp_def, name_beq', ref_beq']
+  simp only [process_eagerExits, contains_map_name, isNormal_rename, process_monitoring, monitors, any_map,
+    Function.comp_def, ref_beq']
   split <;> split <;>
-    simp only [Renaming.process, monitors, filter_map_name, kfilter_map, name_bne, ref_bne, erase_map_ref, Kernel.append_eq,
+    simp only [Renaming.process, monitors, kfilter_map, name_bne, ref_bne, erase_map_ref, Kernel.append_eq,
       List.map_append, List.map_cons, List.map_nil, Term.rename_tuple, Term.renameList_cons, Term.renameList_nil,
-      Term.rename_atom, Term.rename_reference, Term.rename_pid, Function.comp_def] <;> rfl
+      Term.rename_atom, Term.rename_reference, Term.rename_pid] <;> rfl
 
 theorem state_down (state : State) (processId source : PID) (reference : List Nat) (reason : Term) :
     ρ.state (state.down processId source reference reason) =
@@ -1017,7 +1017,7 @@ theorem demonitor_rename (owner : PID) (reference : List Nat) (flush info : Bool
     (ρ.process owner process).demonitor (ρ.ref reference) flush info =
       ρ.process owner (process.demonitor reference flush info) := by
   unfold ProcessState.demonitor
-  simp only [process_monitoring, monitors, any_map, Function.comp_def, name_beq', ref_beq']
+  simp only [process_monitoring, monitors, any_map, Function.comp_def, ref_beq']
   split <;> simp only [endMonitor_rename, flushMonitor_rename]
 
 theorem downQueued_rename (owner : PID) (reference : List Nat) (process : ProcessState) :
@@ -1046,7 +1046,7 @@ theorem state_linkExit (state : State) (processId target : PID) (reason : Term) 
   rw [eagerLink_state]
   split
   · exact ρ.state_modify state target _ _ fun _ _ => by
-      simp [Renaming.process, insertPid_map, Function.comp_def]
+      simp [Renaming.process, insertPid_map]
   · rw [state_send]; rfl
 
 theorem state_timers (state : State) (timers : List Timer) :
@@ -1124,7 +1124,7 @@ private theorem state_terminateStart (state : State) (processId : PID) (reason :
   rw [state_set, state_timers, process_state, ← terminateQueue_rename ρ processId,
     ← terminateLinks_rename ρ processId]
   congr 1
-  · simp only [Renaming.state, kfilter_map, timer_destination, name_bne, ref_bne]
+  · simp only [Renaming.state, kfilter_map, timer_destination, name_bne]
 
 private theorem state_terminateStep (processId : PID) (reason : Term) (state : State) (target : PID) :
     ρ.state (terminateStep processId reason state target) =
@@ -1170,11 +1170,11 @@ theorem state_linkPhase (state : State) (processId target : PID) :
     cases process.exiting with
     | none => rfl
     | some exiting =>
-      simp only [Option.map_some, exiting_links, contains_map_name, contains_map_ref]
+      simp only [Option.map_some, exiting_links, contains_map_name]
       split
       · simp only [Option.map_some, Option.some.injEq]
         rw [state_linkExit, state_set]
-        simp [Renaming.process, Renaming.exiting, filter_map_name]
+        simp [Renaming.process, Renaming.exiting]
       · rfl
 
 theorem state_phase (state : State) (processId : PID) :
@@ -1234,11 +1234,11 @@ theorem normalizeRecord_state (state : State) (processId : PID) (process : Proce
   cases hexit : process.exiting with
   | some exiting =>
     simp only [Option.map_some, Renaming.process, Renaming.exiting, kfilter_map, answersEntry_state, gone_state,
-      monitors, Function.comp_def, ρ.zero, ρ.countZero, List.map_nil, Option.map_none]
+      monitors, ρ.countZero, List.map_nil, Option.map_none]
     rfl
   | none =>
     simp only [Option.map_none, process_queue, process_links, process_monitors, monitors, kfilter_map,
-      keepEntry_state, gone_state, Function.comp_def]
+      keepEntry_state, gone_state]
     simp only [Renaming.process, monitors, hexit, Option.map_none]
 
 @[simp] theorem finished_rename (owner : PID) (process : ProcessState) :
@@ -1288,7 +1288,7 @@ theorem state_insertTimer (state : State) (timer : Timer) :
 theorem find?_timers (reference : List Nat) (timers : List Timer) :
     List.find? (·.reference == ρ.ref reference) (timers.map ρ.timer) =
       (List.find? (·.reference == reference) timers).map ρ.timer := by
-  simp only [List.find?_map, Function.comp_def, timer_reference, name_beq', ref_beq']
+  simp only [List.find?_map, Function.comp_def, timer_reference, ref_beq']
 
 theorem lookup_persistent (terms : PersistentTerms) (key : Term) :
     (ρ.persistent terms).lookup (key.rename ρ) = (terms.lookup key).map (Term.rename ρ) := by
@@ -1307,7 +1307,7 @@ theorem state_commit (state : State) : ρ.state state.commit = (ρ.state state).
 theorem monitorTarget_rename (owner : PID) (process : ProcessState) (reference : List Nat) :
     (ρ.process owner process).monitorTarget (ρ.ref reference) = (process.monitorTarget reference).map ρ.name := by
   simp only [ProcessState.monitorTarget, process_monitoring, monitors, Kernel.find?_eq, List.find?_map,
-    Function.comp_def, name_beq', ref_beq', Option.map_map]
+    Function.comp_def, ref_beq', Option.map_map]
 
 @[simp] theorem starts_rename (reference : List Nat) (signal : Signal) :
     (ρ.signal signal).starts (ρ.ref reference) = signal.starts reference := by
@@ -1337,7 +1337,7 @@ theorem state_forgetMonitor (state : State) (watcher : PID) (target : Option PID
   cases target with
   | none => rfl
   | some target =>
-    simp only [Option.map_some, name_beq', ref_beq']
+    simp only [Option.map_some, name_beq']
     split
     · rfl
     · exact ρ.state_modify state target _ _ fun _ _ => ρ.forgetFrom_rename _ _ _ _
@@ -1570,7 +1570,7 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
   | demonitor reference flush info =>
     subst renamed
     simp only [State.request, Renaming.request, process_state, process_monitoring, monitors, any_map,
-      Function.comp_def, name_beq', ref_beq', downQueued_rename, monitorTarget_rename]
+      Function.comp_def, ref_beq', downQueued_rename, monitorTarget_rename]
     rw [← ρ.state_modify state processId (·.demonitor reference flush info) _ fun process _ =>
       ρ.demonitor_rename _ _ _ _ _, ← state_forgetMonitor]
     split
@@ -1605,14 +1605,14 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
               else link) process.links }) _ fun process _ => by
               simp only [Renaming.process, Kernel.map_eq, List.map_map, Function.comp_def]
               congr 1; congr 1; funext link
-              simp only [name_beq', ref_beq']; split <;> rfl,
+              simp only [name_beq']; split <;> rfl,
           show Signal.unlink ((state.process processId).unlinks + 1) =
             ρ.signal (.unlink ((state.process processId).unlinks + 1)) from rfl, ← state_send]
         exact .reply (Term.atom "true") _
       · exact .reply (Term.atom "true") _
   | exit target reason quirk =>
     subst renamed
-    simp only [State.request, Renaming.request, name_bne, ref_bne, process_state, process_trapExit, isKill_rename]
+    simp only [State.request, Renaming.request, name_bne, process_state, process_trapExit, isKill_rename]
     split
     · rw [show Signal.exit (reason.rename ρ) false false = ρ.signal (.exit reason false false) from rfl, ← state_send]
       exact .reply (Term.atom "true") _
@@ -1686,7 +1686,7 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
           ρ.state { state with
             timers := Kernel.filter (·.reference != reference) state.timers
             timerCanceled := true } := by
-        simp only [Renaming.state, kfilter_map, timer_reference, name_bne, ref_bne]
+        simp only [Renaming.state, kfilter_map, timer_reference, ref_bne]
       rw [canceled, ← ρ.state_modify _ processId (fun process => { process with cancels := process.cancels + 1 }) _
         fun _ _ => rfl]
       exact .reply (Term.integer _) _
@@ -1698,7 +1698,7 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
           timers := Kernel.filter (·.reference != ρ.ref reference) (ρ.state state).timers } : State) =
         ρ.state { state with timers := Kernel.filter (·.reference != reference) state.timers } := by
       rw [timers]
-      simp only [Renaming.state, kfilter_map, timer_reference, name_bne, ref_bne]
+      simp only [Renaming.state, kfilter_map, timer_reference, ref_bne]
     rw [dropped]
     exact .reply (Term.atom "ok") _
   | persistentGet key =>
@@ -1747,7 +1747,7 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
     cases state.persistent.staged with
     | none => exact .reply (Term.atom "ok") _
     | some update =>
-      simp only [Option.map_some, Renaming.update, name_beq', ref_beq']
+      simp only [Option.map_some, Renaming.update, name_beq']
       split
       · exact .suspended
       · exact .reply (Term.atom "ok") _
@@ -1901,11 +1901,11 @@ theorem handle_state (state : State) (processId : PID) (waiting : Option Wait) (
   obtain ⟨source, signal⟩ := entry
   cases signal with
   | message message =>
-    simp only [State.handle, entry_signal, entry_source, Renaming.signal]
+    simp only [State.handle, entry_signal, Renaming.signal]
     rw [state_append]; rfl
   | aliasMessage alias message =>
-    simp only [State.handle, entry_signal, entry_source, Renaming.signal, process_state, process_aliases,
-      contains_map_name, contains_map_ref]
+    simp only [State.handle, entry_signal, Renaming.signal, process_state, process_aliases,
+      contains_map_ref]
     split
     · rw [state_append]; rfl
     · rfl
@@ -1970,11 +1970,11 @@ theorem handle_state (state : State) (processId : PID) (waiting : Option Wait) (
     | some wait =>
       cases wait with
       | reply expected =>
-        simp only [Option.map_some, Renaming.wait, name_beq', ref_beq']
+        simp only [Option.map_some, Renaming.wait, name_beq']
         split <;> rfl
       | _ => rfl
   | flush =>
-    simp only [State.handle, entry_signal, entry_source, Renaming.signal]
+    simp only [State.handle, entry_signal, Renaming.signal]
     cases waiting with
     | none => rfl
     | some wait => cases wait <;> rfl
@@ -2316,7 +2316,7 @@ theorem observesParked_rename {query query' : Request} (queries : ρ.RequestRena
     have same := queries
     simp only [RequestRenamed] at same
     subst same
-    simp [Request.observesParked, Renaming.request, name_beq', ref_beq']
+    simp [Request.observesParked, Renaming.request, name_beq']
 
 theorem unparks_rename {α : Type} {outcome : α → α → Prop} (state : State) (fits : ρ.Fits state) (processId : PID)
     (alive : state.alive processId) {task task' : Task α} (renamed : TaskRenamed ρ processId outcome task task') :
@@ -2348,7 +2348,7 @@ theorem unparks_rename {α : Type} {outcome : α → α → Prop} (state : State
       generalize selectMessage (select' (ρ.envOf processId (state.view processId)))
         ((state.process processId).mailbox.map (Term.rename ρ)) = selected' at found ⊢
       cases found <;> rfl
-    | send target message next => simp [name_beq', ref_beq']
+    | send target message next => simp [name_beq']
     | request queries nexts => exact ρ.observesParked_rename queries processId
     | _ => rfl
 
@@ -2479,7 +2479,7 @@ theorem firstOfEach_map : ∀ (seen : List (List Nat)) (timers : List Timer),
     firstOfEach (seen.map ρ.ref) (timers.map ρ.timer) = (firstOfEach seen timers).map ρ.timer
   | _, [] => rfl
   | seen, timer :: rest => by
-    simp only [List.map_cons, firstOfEach, timer_reference, contains_map_name, contains_map_ref]
+    simp only [List.map_cons, firstOfEach, timer_reference, contains_map_ref]
     split
     · exact firstOfEach_map seen rest
     · have := firstOfEach_map (timer.reference :: seen) rest
@@ -2494,7 +2494,7 @@ theorem firing_state (state : State) : (ρ.state state).firing = state.firing.ma
 theorem state_fire (state : State) (timer : Timer) : ρ.state (state.fire timer) = (ρ.state state).fire (ρ.timer timer) := by
   unfold State.fire
   rw [state_enqueue, name_clock, state_timers]
-  simp only [Renaming.state, kfilter_map, timer_reference, name_bne, ref_bne]
+  simp only [Renaming.state, kfilter_map, timer_reference, ref_bne]
   rfl
 
 /-- Steps of configurations that differ by a renaming lead to configurations

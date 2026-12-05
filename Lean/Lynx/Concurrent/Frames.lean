@@ -1650,7 +1650,7 @@ private theorem Framed.down (source : PID) (reference : List Nat) (reason : Term
     have sameMonitoring : process.monitoring = process'.monitoring := monitoring.trans monitoring'.symm
     have sameAliases : process.aliases = process'.aliases := aliases.trans aliases'.symm
     cases normal : isNormal reason
-    · simp only [normal, ↓reduceIte] at written
+    · simp only [normal] at written
       unfold ProcessState.down
       simp only [normal, Bool.false_and, Bool.false_eq_true, ↓reduceIte, sameMonitoring]
       cases part <;> simp only [ProcessState.get] at equal ⊢ <;> split <;> (try simp_all) <;> rfl
@@ -4023,7 +4023,7 @@ private theorem Task.handle_agree {state other : State} {tasks : List (PID × Ta
             rw [← found.1]; exact List.mem_cons_self
           have monitoring := agree.get mem .monitoring (by dsimp only [Part.bit]; decide)
           simp only [ProcessState.get] at monitoring
-          simp only [State.handleEffect, set, monitoring, normal, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+          simp only [State.handleEffect]
         · simp only [normal, ↓reduceIte] at found
           have mem : (processId, Field.queueHead ||| (Field.monitoring ||| Field.aliases ||| Field.eagerExits),
               Field.queueHead ||| (Field.monitoring ||| Field.aliases ||| Field.eagerExits ||| Field.mailbox)) ∈ frames := by
@@ -4031,7 +4031,7 @@ private theorem Task.handle_agree {state other : State} {tasks : List (PID × Ta
           have monitoring := agree.get mem .monitoring (by dsimp only [Part.bit]; decide)
           have eager := agree.get mem .eagerExits (by dsimp only [Part.bit]; decide)
           simp only [ProcessState.get] at monitoring eager
-          simp only [State.handleEffect, set, monitoring, eager, normal]
+          simp only [State.handleEffect]
       | _ => simp [Signal.handledConfined] at kind
 
 /-- The next phase of a process that ended is enabled alike and has the same

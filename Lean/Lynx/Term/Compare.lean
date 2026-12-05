@@ -1840,7 +1840,7 @@ theorem mapLookup_mapPutAll (entries pairs : List (Term × Term)) (key : Term) :
     simp only [mapPutAll, List.foldl_cons] at ih ⊢
     rw [ih, mapLookup_mapPut, List.reverse_cons, mapLookup_append]
     by_cases same : compareExact (fuel key pair.1) key pair.1 = .eq <;>
-      simp [mapLookup, equalExact_eq_decide, same, Option.or_assoc]
+      simp [mapLookup, equalExact_eq_decide, same]
 
 /-- A binding after binding a key is an old binding or binds the new value. -/
 theorem mem_mapPut {entry : Term × Term} {key value : Term} {entries : List (Term × Term)}
