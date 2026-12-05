@@ -561,11 +561,15 @@ def Fits (state : State) : Prop :=
     (∀ child, process.children < child → ∀ rest n,
       ρ.number (processId ++ child :: rest) n = n ∧ ρ.count (processId ++ child :: rest) n = n)
 
-/-- A renaming fits an environment when its process's map shifts the numbers
-from its reference counter up, so that renamed references it allocates are
-the renamed ones. -/
+/-- A renaming fits an environment when its process's map shifts the next two
+numbers from its reference counter, so that the renamed references allocated
+next are the renamed ones: two, as `GenServer.start` predicts the reference its
+spawn monitors with after the tag it allocates. Only those: an environment a
+process read in the past fits a renaming whose numbers above them have gaps,
+from references later turns allocated and forgot. -/
 def EnvFits (owner : PID) (env : Environment) : Prop :=
-  env.currentPid = owner ∧ ∀ n, env.refCounter ≤ n → ρ.count owner (n + 1) = ρ.count owner n + 1
+  env.currentPid = owner ∧ ρ.count owner (env.refCounter + 1) = ρ.count owner env.refCounter + 1 ∧
+    ρ.count owner (env.refCounter + 2) = ρ.count owner env.refCounter + 2
 
 /-- The renamed environment of a process: its reference counter renamed by the
 process's map. -/
@@ -2062,13 +2066,14 @@ theorem continue_rename {β β' : Type} {related : β → β' → Prop} {owner :
 /-- The view of a live process of a state the renaming fits fits it too. -/
 theorem view_fits {state : State} (fits : ρ.Fits state) {processId : PID} (alive : state.alive processId) :
     ρ.EnvFits processId (state.view processId) := by
-  refine ⟨rfl, fun n le => ?_⟩
+  refine ⟨rfl, ?_⟩
   unfold State.alive at alive
   split at alive
   · rename_i process found
     have : state.process processId = process := by simp [State.process, found]
-    simp only [State.view, this] at le
-    exact (fits processId process (mem_of_record found) (by simpa using alive)).1 _ le
+    simp only [State.view, this]
+    have shift := (fits processId process (mem_of_record found) (by simpa using alive)).1
+    exact ⟨shift _ (Nat.le_refl _), by rw [shift _ (Nat.le_succ _), shift _ (Nat.le_refl _)]⟩
   · cases alive
 
 theorem own_rename {α : Type} {outcome : α → α → Prop} (state : State) (fits : ρ.Fits state)
@@ -3324,16 +3329,16 @@ theorem ofExcept {owner : PID} (result : Except Exception Term) :
 theorem make_ref (owner : PID) (dispatcher dispatcher' : Dispatcher) :
     ResultRenamed ρ owner (Same ρ) (Erlang.erlang.«make_ref/0» dispatcher) (Erlang.erlang.«make_ref/0» dispatcher') := by
   unfold Erlang.erlang.«make_ref/0»
-  refine .get fun env ⟨same, shift⟩ => ?_
+  refine .get fun env ⟨same, shift, _⟩ => ?_
   subst same
   have renamedEnv : ({ ρ.envOf env.currentPid env with
       refCounter := (ρ.envOf env.currentPid env).refCounter + 1 } : Environment) =
       ρ.envOf env.currentPid { env with refCounter := env.refCounter + 1 } := by
-    simp [Renaming.envOf, shift _ (Nat.le_refl _)]
+    simp [Renaming.envOf, shift]
   show ResultRenamed ρ env.currentPid (Same ρ) (Result.set _ _) (Result.set _ _)
   rw [renamedEnv]
   refine .set _ (.ok ?_)
-  simp [Same, Renaming.envOf, shift _ (Nat.le_refl _)]
+  simp [Same, Renaming.envOf, shift]
 
 end ResultRenamed
 

@@ -71,11 +71,41 @@ private def failing : Result :=
     | _ => .ok .nil
   .request (.iterate 1000 (.integer 0)) turn
 
+/-- The root process is still running. -/
 private def lives : Config Term → Bool
-  | .running _ tasks _ _ => tasks.length > 0
+  | .running _ tasks _ _ => tasks.any (·.1 == [])
   | .start .. => true
 
 #guard closureSize failing 100 |>.isSome
 #guard !closed failing lives 100
+
+/-- A loop holding a reference it allocated before it started, which gets the
+reference each turn allocates as the next turn's argument, and fails if the
+two are ever the same, as they never are in OTP. Keys see the reference it
+holds only as the one the environment it read allocates next, once later turns
+forget theirs. -/
+private def holding (spawning : Bool) : Result := do
+  -- Without a request first, the reference is allocated before the run starts.
+  if spawning then let _ ← «spawn/1» dispatcher workerFun
+  let held ← «make_ref/0» dispatcher
+  let turn : Term → Result := fun latest => do
+    if latest == held then .error (.error (.atom "same")) else
+    let fresh ← «make_ref/0» dispatcher
+    .request (.iterate 0 fresh) fun _ => .ok .nil
+  .request (.iterate 1000 .nil) turn
+
+#guard closed (holding false) lives 100
+#guard closed (holding true) lives 100
+
+/-- A process holding a reference only it knows, then monitoring a worker with
+the reference after it, which keys see: the two are never the same. -/
+private def monitoring : Result := do
+  let child ← «spawn/1» dispatcher workerFun
+  let held ← «make_ref/0» dispatcher
+  let monitor ← «monitor/2» dispatcher (.atom "process") child
+  if monitor == held then .error (.error (.atom "same")) else
+  .request (.iterate 1000 .nil) fun _ => .request (.iterate 0 .nil) fun _ => .ok .nil
+
+#guard closed monitoring lives 100
 
 end LynxTest.Concurrent.Closure

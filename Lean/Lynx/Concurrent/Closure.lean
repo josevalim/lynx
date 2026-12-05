@@ -55,11 +55,11 @@ def successors (config : Config Term) (hist : Hist) : List (Config Term × Hist)
 /-- The canonical key of a configuration reached with histories `hist`, with
 the expansion renaming it back, if the expansion does: the keys the search
 trusts are those it checks. -/
-def keyOf (config : Config Term) (hist : Hist) : Option Canonical.Key :=
+def keyOf (fixed : List (PID × Nat)) (config : Config Term) (hist : Hist) : Option Canonical.Key :=
   match config with
   | .running state tasks finished exhausted =>
     let memo := Canonical.Key.ofMemo (MemoKey.of state tasks hist finished exhausted)
-    let (canonicalKey, expansion) := Canonical.canonical memo
+    let (canonicalKey, expansion) := Canonical.canonical memo fixed
     if Canonical.rename expansion canonicalKey == Canonical.erase memo then some canonicalKey else none
   | .start .. => none
 
@@ -75,9 +75,15 @@ def started (computation : Result Term) (elapsed : PID → Nat → Nat) : Option
         | _ => none
   go (.start {} computation elapsed) 1000
 
+/-- The counts each process allocated before the run started, up to its
+counter: its first task may hold references to them without any key showing
+them, so canonical keys leave them as they are. -/
+def fixedOf (state : State) : List (PID × Nat) :=
+  state.processes.map fun (processId, process) => (processId, process.refCounter)
+
 /-- The keys of a program's closure, found breadth first, exploring the
 configuration each key stands for, up to `budget` rounds. -/
-def keysFrom (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) :
+def keysFrom (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (fixed : List (PID × Nat)) :
     Nat → List Canonical.Key → Std.HashSet Canonical.Key → Option (Std.HashSet Canonical.Key)
   | _, [], seen => some seen
   | 0, _, _ => none
@@ -86,15 +92,16 @@ def keysFrom (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) :
       match configOf elapsed roots key with
       | none => (next, seen)
       | some (config, hist) => (successors config hist).foldl (init := (next, seen)) fun (next, seen) (child, childHist) =>
-        match keyOf child childHist with
+        match keyOf fixed child childHist with
         | some childKey => if seen.contains childKey then (next, seen) else (childKey :: next, seen.insert childKey)
         | none => (next, seen)
-    keysFrom elapsed roots budget next seen
+    keysFrom elapsed roots fixed budget next seen
 
 /-- Whether a set of keys is closed for a program: the key of its start is in
 it, and for each key, the configuration it stands for is accepted, as is each
 successor, none exhausts, and each successor's key is in it. -/
-def closedUnder (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (accept : Config Term → Bool)
+def closedUnder (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (fixed : List (PID × Nat))
+    (accept : Config Term → Bool)
     (start : Canonical.Key) (keys : Std.HashSet Canonical.Key) : Bool :=
   keys.contains start && keys.toList.all fun key =>
     match configOf elapsed roots key with
@@ -102,7 +109,7 @@ def closedUnder (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)
     | some (config, hist) => !key.exhausted && accept config && (successors config hist).all fun (child, childHist) =>
       match child with
       | .running _ _ _ exhausted => !exhausted && accept child &&
-        match keyOf child childHist with
+        match keyOf fixed child childHist with
         | some childKey => keys.contains childKey
         | none => false
       | .start .. => false
@@ -116,10 +123,11 @@ def closed (computation : Result Term) (accept : Config Term → Bool) (budget :
   let elapsed : PID → Nat → Nat := fun _ count => time count
   match started computation elapsed with
   | some (.running state tasks finished exhausted) =>
-    match keyOf (.running state tasks finished exhausted) (Hist.initial tasks) with
+    let fixed := fixedOf state
+    match keyOf fixed (.running state tasks finished exhausted) (Hist.initial tasks) with
     | some start =>
-      match keysFrom elapsed tasks budget [start] (({} : Std.HashSet Canonical.Key).insert start) with
-      | some keys => closedUnder elapsed tasks accept start keys
+      match keysFrom elapsed tasks fixed budget [start] (({} : Std.HashSet Canonical.Key).insert start) with
+      | some keys => closedUnder elapsed tasks fixed accept start keys
       | none => false
     | none => false
   | _ => false
@@ -129,8 +137,9 @@ def closureSize (computation : Result Term) (budget : Nat) (elapsed : PID → Na
     Option Nat :=
   match started computation elapsed with
   | some (.running state tasks finished exhausted) =>
-    match keyOf (.running state tasks finished exhausted) (Hist.initial tasks) with
-    | some start => (keysFrom elapsed tasks budget [start] (({} : Std.HashSet Canonical.Key).insert start)).map (·.size)
+    let fixed := fixedOf state
+    match keyOf fixed (.running state tasks finished exhausted) (Hist.initial tasks) with
+    | some start => (keysFrom elapsed tasks fixed budget [start] (({} : Std.HashSet Canonical.Key).insert start)).map (·.size)
     | none => none
   | _ => none
 
@@ -143,17 +152,18 @@ relation along runs. -/
 /-- What `closedUnder` checks of each key: the configuration it stands for
 rebuilds, does not exhaust, is accepted, and each of its successors is accepted,
 does not exhaust, and has a checked key in the set. -/
-structure KeyChecked (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (accept : Config Term → Bool)
+structure KeyChecked (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (fixed : List (PID × Nat))
+    (accept : Config Term → Bool)
     (keys : Std.HashSet Canonical.Key) (key : Canonical.Key) : Prop where
   rebuilds : ∃ config hist, configOf elapsed roots key = some (config, hist) ∧ key.exhausted = false ∧
     accept config = true ∧ ∀ child childHist, (child, childHist) ∈ successors config hist →
       accept child = true ∧ (∃ state tasks finished, child = .running state tasks finished false) ∧
-      ∃ childKey, keyOf child childHist = some childKey ∧ childKey ∈ keys
+      ∃ childKey, keyOf fixed child childHist = some childKey ∧ childKey ∈ keys
 
-theorem closedUnder_spec {elapsed : PID → Nat → Nat} {roots : List (PID × Task Term)}
+theorem closedUnder_spec {elapsed : PID → Nat → Nat} {roots : List (PID × Task Term)} {fixed : List (PID × Nat)}
     {accept : Config Term → Bool} {start : Canonical.Key} {keys : Std.HashSet Canonical.Key}
-    (closes : closedUnder elapsed roots accept start keys = true) :
-    start ∈ keys ∧ ∀ key ∈ keys, KeyChecked elapsed roots accept keys key := by
+    (closes : closedUnder elapsed roots fixed accept start keys = true) :
+    start ∈ keys ∧ ∀ key ∈ keys, KeyChecked elapsed roots fixed accept keys key := by
   simp only [closedUnder, Bool.and_eq_true, List.all_eq_true, Std.HashSet.contains_iff_mem] at closes
   obtain ⟨starts, all⟩ := closes
   refine ⟨starts, fun key mem => ⟨?_⟩⟩
@@ -178,7 +188,7 @@ theorem closedUnder_spec {elapsed : PID → Nat → Nat} {roots : List (PID × T
         rintro ⟨accepted, keyed⟩
         refine ⟨accepted, ⟨state, tasks, finished, rfl⟩, ?_⟩
         revert keyed
-        cases keyOf (.running state tasks finished false) childHist with
+        cases keyOf fixed (.running state tasks finished false) childHist with
         | none => simp
         | some childKey => simp [Std.HashSet.contains_iff_mem]
 
