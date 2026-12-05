@@ -678,8 +678,8 @@ theorem elixirCall_publishes (dispatcher : Dispatcher) (server request timeout :
       ok.receives pid (.tuple #[.atom "$gen_call", .tuple #[.pid self, tag], request])) :
     Result.Publishes ok self none (Elixir.GenServer.«call/3» dispatcher server request timeout) := by
   have calls : Result.Publishes ok self none
-      (Elixir.GenServer.«call/3».callServer dispatcher server request timeout) := by
-    unfold Elixir.GenServer.«call/3».callServer
+      (elixirCall dispatcher server request timeout) := by
+    unfold elixirCall
     split
     · refine (Result.Yields.tryWith (returns := fun _ => True) (throwing := fun _ => True)
         (returns' := fun _ => True) (throwing' := fun _ => True)

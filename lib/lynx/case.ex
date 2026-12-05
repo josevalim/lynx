@@ -316,14 +316,17 @@ defmodule Lynx.Case do
       fails at any point of any run, and that its `:always` property, if any,
       holds whenever it is checked: the root does not end, every server it
       started is still running, and every client is running or ended without
-      failing. It takes no arguments, and states no `:ensures` or `:reaches`,
-      which hold at the end of runs that need not end. It is proven by
+      failing. A run where nothing happens, as when `c:GenServer.init/1` or a
+      call never returns, is safe. It takes no arguments, and states no
+      `:ensures` or `:reaches`, which hold at the end of runs that need not end. It is proven by
       exploring configurations up to renaming their pids and references and the
       turns their loops have left, until no new one is found
       (`Lynx.Servers.safely_of_closed`), so it holds for servers whose states,
-      once renamed, are finitely many. Its group is translated with the marked
-      built-ins (see `Lynx.Translation.marked_builtins/0`), and every function
-      the law runs is proven equivariant as it is translated. It states
+      once renamed, are finitely many. Its whole group, its other laws
+      included, is translated with the marked built-ins (see
+      `Lynx.Translation.marked_builtins/0`), which do not return when they
+      order, hash or enumerate pids or references, and every function the
+      group runs is proven equivariant as it is translated. It states
 
           ∃ depth : Nat, Lynx.Servers.safely servers clients
             (Lynx.apply «name:server/0» [] depth)
@@ -1205,7 +1208,7 @@ defmodule Lynx.Case do
     # configurations up to renaming pids and references, which needs every
     # function they reach proven equivariant, through marked built-ins.
     translation =
-      if Enum.any?(laws, &(is_list(&1[:bound]) and Keyword.get(&1[:bound], :moves) == :infinity)),
+      if Enum.any?(laws, &(Keyword.keyword?(&1[:bound] || []) and Keyword.get(&1[:bound] || [], :moves) == :infinity)),
         do: Keyword.put(translation, :marked, true),
         else: translation
 
