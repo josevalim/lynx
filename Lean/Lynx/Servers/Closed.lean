@@ -150,14 +150,25 @@ private theorem safe_renamed (servers clients : Nat) {ρ : Renaming} (children :
     simp only [safe, spawned, isNone, anyPid, published, publishedOf_rename ρ children, ended_rename]
   · rfl
 
+/-- Prove the root of a law whose clients take any number of moves related to
+itself by every renaming that keeps the root's children, as
+`Lynx.Servers.safely_of_closed` needs (`Lynx.Servers.root.equivariant`): the
+names, modules and arguments of its servers and roles have no pids or
+references, and each callback and its `always` property, if any, is proven by
+`lynx_equivariant` from the equivariance of the functions it calls. -/
+syntax "lynx_root_equivariant" : tactic
+
 /-- A law's runs are all safe when the closure search closes over them,
 accepting only configurations that are safe and never canceled a timer yet to
 fire, and the law's root computation is related to itself by every renaming
-that keeps the root's children, which the law names (`Lynx.Concurrent.Equivariant.Rel`). -/
+that keeps the root's children, which the law names
+(`Lynx.Concurrent.Equivariant.Rel`), as `lynx_root_equivariant` proves when it
+is not given. -/
 theorem safely_of_closed {computation : Result} {servers clients budget : Nat}
     (closes : Closure.closed computation
       (fun config => safe servers clients config && config.uncanceled) budget = true)
-    (equivariant : ∀ ρ : Renaming, (∀ n, ρ.number [] n = n) → Equivariant.Rel ρ [] computation computation) :
+    (equivariant : ∀ ρ : Renaming, (∀ n, ρ.number [] n = n) → Equivariant.Rel ρ [] computation computation := by
+      lynx_root_equivariant) :
     safely servers clients computation :=
   Closure.closed_sound_uncanceled closes equivariant (fun _ _ => rfl)
     (fun _ _ _ _ _ _ _ children renamed safe' => safe_renamed servers clients children renamed safe')
