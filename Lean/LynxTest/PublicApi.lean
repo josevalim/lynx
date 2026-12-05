@@ -9,7 +9,7 @@ public import Lynx
 public import Lynx.Modules
 public import Lynx.Servers.Client
 public import Lynx.Servers.Unbounded
-public import Lynx.Servers.Equivariant
+public import Lynx.Equivariant.Servers
 public import Lynx.Concurrent.Rename
 public import Lynx.Concurrent.Equivariant
 public import Lynx.Runner.Equivariant

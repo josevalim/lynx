@@ -2663,11 +2663,11 @@ private def inputImports (files : Array Json) (entry : Json) (env : Lean.Environ
     return id.getId.toString
   -- Proofs of equivariance use the built-ins' lemmas.
   if (field entry "equivariant").toOption == some (.bool true) then
-    return (imports.push "Lynx.Runner.Equivariant.Builtins").push "Lynx.Servers.Equivariant"
+    return (imports.push "Lynx.Equivariant.Builtins").push "Lynx.Equivariant.Servers"
   -- Laws whose clients take any number of moves are proven from them too.
   let contents := ((field entry "contents").toOption.bind (·.getArr?.toOption)).getD #[]
   if contents.any (fun content => (field content "unlimited").isOk) then
-    return (imports.push "Lynx.Runner.Equivariant.Builtins").push "Lynx.Servers.Equivariant"
+    return (imports.push "Lynx.Equivariant.Builtins").push "Lynx.Equivariant.Servers"
   return imports
 
 /-- Lean options set at the top of every translated module. -/

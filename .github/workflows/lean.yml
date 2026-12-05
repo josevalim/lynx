@@ -40,3 +40,31 @@ jobs:
       - name: Check with Lean's kernel and every bundled external checker
         working-directory: Lean
         run: lake check --paranoid
+
+  # The equivariance proofs of laws over any number of moves import Lean's
+  # elaborator, as their tactic runs on it, so they are kept out of the default
+  # target and checked from their own export, in a job of their own.
+  check-equivariance:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: Lean
+          test: "false"
+      - name: Install bubblewrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          # Ubuntu restricts unprivileged user namespaces, which bwrap requires.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Export the equivariance proofs
+        working-directory: Lean
+        run: |
+          lake build LynxEquivariant
+          # Servers imports Builtins, so its export holds both.
+          lake env leanexport Lynx.Equivariant.Servers > "$RUNNER_TEMP/equivariance.ndjson"
+      - name: Check them with Lean's kernel and every bundled external checker
+        working-directory: Lean
+        run: lake check --paranoid --from-export "$RUNNER_TEMP/equivariance.ndjson"
