@@ -321,12 +321,16 @@ its loops have left erased (`erase`). The renaming
 leaves each process's counts up to the one `fixed` gives as they are: those a
 process allocated before the run started, which its first task may hold
 without any key showing them. Only roots have such counts, as the run starts
-with one process. -/
+with one process. It also leaves the root's children as they are, which laws
+name by their numbers. -/
 def canonicalPoints (k : Key) (fixed : List (PID × Nat) := []) : Key × Points × Points :=
   let collected := (key collect k).run {} |>.2
   -- Counts a process may hold without any key showing them stay as they are.
   let collected := fixed.foldl (init := collected) fun collected (owner, upTo) =>
     ((List.range (upTo + 1)).forM (addCount owner) |>.run collected).2
+  -- The root's children stay as they are, so that laws can name them.
+  let rootChildren := ((k.state.processes.lookup []).map (·.children)).getD 0
+  let collected := ((List.range (rootChildren + 1)).forM (addNumber []) |>.run collected).2
   let counts := sorted collected.counts
   let numbers := sorted collected.numbers
   let rankedNumbers := ranks numbers
