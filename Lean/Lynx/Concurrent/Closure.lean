@@ -1305,4 +1305,281 @@ theorem configOf_erase (elapsed : PID → Nat → Nat) {roots : List (PID × Tas
     rw [← within]; rfl
   rw [same]
 
+/-! ### Histories alike
+
+The histories of processes a renaming relates, renamed, are those of the
+renamed processes, erased (`HistRel`), and a step keeps them so when the inputs
+the processes take in match. -/
+
+/-- What an input is to anchoring a history: a turn, a first turn, a spawned
+child's start, or anything else. -/
+def _root_.Lynx.Concurrent.Input.anchoring : Input → Nat
+  | .turn .. | .idle .. => 1
+  | .start .. => 2
+  | .child => 3
+  | _ => 0
+
+/-- A history mapped input by input, keeping what each is to anchoring, and
+dropping only inputs that are nothing to it, anchors where it did. -/
+theorem anchorOf_filterMap {f : Input → Option Input}
+    (kinds : ∀ input output, f input = some output → output.anchoring = input.anchoring)
+    (dropped : ∀ input, f input = none → input.anchoring = 0) :
+    ∀ inputs : List Input, anchorOf (inputs.filterMap f) = (anchorOf inputs).map (·.filterMap f)
+  | [] => rfl
+  | input :: rest => by
+    have ih := anchorOf_filterMap kinds dropped rest
+    cases found : f input with
+    | none =>
+      have kind := dropped input found
+      simp only [List.filterMap_cons, found, ih]
+      cases input <;> simp_all [Input.anchoring, anchorOf]
+    | some output =>
+      have kind := kinds input output found
+      simp only [List.filterMap_cons, found]
+      cases input <;> cases output <;> simp_all [Input.anchoring, anchorOf]
+
+/-- Taking in one more input commutes with mapping histories input by input,
+keeping what each input is to anchoring. -/
+theorem pushInput_filterMap {f : Input → Option Input}
+    (kinds : ∀ input output, f input = some output → output.anchoring = input.anchoring)
+    (dropped : ∀ input, f input = none → input.anchoring = 0) (input : Input) (inputs : List Input) :
+    (pushInput input inputs).filterMap f = match f input with
+      | none => inputs.filterMap f
+      | some output => pushInput output (inputs.filterMap f) := by
+  cases found : f input with
+  | none =>
+    have kind := dropped input found
+    cases input <;> simp_all [pushInput, Input.anchoring]
+  | some output =>
+    have kind := kinds input output found
+    have anchors := anchorOf_filterMap kinds dropped inputs
+    cases input <;> cases output <;> simp_all [pushInput, Input.anchoring] <;>
+      cases anchorOf inputs <;> simp_all
+
+/-- A history as keys hold it, input by input. -/
+def eraseStep (input : Input) : Option Input :=
+  if input = .wait (.choose []) then none else some input.eraseTurns
+
+/-- A history renamed as keys rename it, input by input. -/
+def renameStep (ρ : Renaming) (input : Input) : Option Input :=
+  if input = .wait (.choose []) then none else some (renameInput ρ input)
+
+theorem eraseInputs_filterMap : ∀ inputs : List Input, eraseInputs inputs = inputs.filterMap eraseStep
+  | [] => rfl
+  | input :: rest => by
+    have ih := eraseInputs_filterMap rest
+    simp only [eraseInputs] at ih ⊢
+    by_cases same : input = .wait (.choose []) <;> simp [eraseStep, same, ih]
+
+theorem renameHistory_filterMap (ρ : Renaming) : ∀ inputs : List Input,
+    (inputs.filter (· != .wait (.choose []))).map (renameInput ρ) = inputs.filterMap (renameStep ρ)
+  | [] => rfl
+  | input :: rest => by
+    have ih := renameHistory_filterMap ρ rest
+    by_cases same : input = .wait (.choose []) <;> simp [renameStep, same, ih]
+
+theorem eraseStep_kinds (input output : Input) (found : eraseStep input = some output) :
+    output.anchoring = input.anchoring := by
+  simp only [eraseStep] at found
+  split at found
+  · cases found
+  · cases found; cases input <;> rfl
+
+theorem eraseStep_dropped (input : Input) (found : eraseStep input = none) : input.anchoring = 0 := by
+  simp only [eraseStep] at found
+  split at found
+  · rename_i same; subst same; rfl
+  · cases found
+
+theorem renameStep_kinds (ρ : Renaming) (input output : Input) (found : renameStep ρ input = some output) :
+    output.anchoring = input.anchoring := by
+  simp only [renameStep] at found
+  split at found
+  · cases found
+  · cases found; cases input <;> rfl
+
+theorem renameStep_dropped (ρ : Renaming) (input : Input) (found : renameStep ρ input = none) :
+    input.anchoring = 0 := by
+  simp only [renameStep] at found
+  split at found
+  · rename_i same; subst same; rfl
+  · cases found
+
+/-- A history renamed as keys rename it. -/
+def renameHistory (ρ : Renaming) (history : PID × List Input × UInt64) : PID × List Input :=
+  (ρ.name history.1, history.2.1.filterMap (renameStep ρ))
+
+/-- A history erased as keys hold it. -/
+def eraseHistory (history : PID × List Input × UInt64) : PID × List Input :=
+  (history.1, history.2.1.filterMap eraseStep)
+
+/-- Histories of the processes `alive` names, renamed, are the histories of
+the renamed processes, erased. -/
+def HistRel (ρ : Renaming) (alive : PID → Prop) (hist hist' : Hist) : Prop :=
+  ∀ processId, alive processId →
+    (hist.lookup processId).map (renameHistory ρ) = (hist'.lookup (ρ.name processId)).map eraseHistory
+
+/-- Inputs that rename and erase alike. -/
+def InputsMatch (ρ : Renaming) (input input' : Input) : Prop := renameStep ρ input = eraseStep input'
+
+theorem lookup_extend (hist : Hist) (processId other : PID) (input : Input) :
+    (hist.extend processId input).lookup other =
+      if other = processId then (hist.lookup processId).map fun history =>
+        (history.1, pushInput input history.2.1, pushDigest history.1 history.2.2 input)
+      else hist.lookup other := by
+  split
+  · rename_i same; subst same
+    cases found : hist.lookup other with
+    | none => simp [Hist.extend, found]
+    | some history => obtain ⟨o, ins, d⟩ := history; simp [Hist.extend, found]
+  · rename_i differ
+    have : (other == processId) = false := by simp [differ]
+    unfold Hist.extend
+    split
+    · simp only [List.lookup_cons, this]
+      exact lookup_filter_other hist differ
+    · rfl
+
+/-- Extending a process's history by matching inputs keeps histories related. -/
+theorem HistRel.extend {ρ : Renaming} {alive : PID → Prop} {hist hist' : Hist} (related : HistRel ρ alive hist hist')
+    (processId : PID) {input input' : Input} (matching : InputsMatch ρ input input') :
+    HistRel ρ alive (hist.extend processId input) (hist'.extend (ρ.name processId) input') := by
+  intro other inside
+  rw [lookup_extend, lookup_extend]
+  by_cases same : other = processId
+  · subst same
+    simp only [ite_true]
+    have := related other inside
+    revert this
+    cases hist.lookup other <;> cases hist'.lookup (ρ.name other) <;> simp [renameHistory, eraseHistory]
+    rename_i history history'
+    intro same₁ same₂
+    rw [pushInput_filterMap (renameStep_kinds ρ) (renameStep_dropped ρ),
+      pushInput_filterMap eraseStep_kinds eraseStep_dropped]
+    simp only [InputsMatch] at matching
+    rw [matching]
+    refine ⟨same₁, ?_⟩
+    cases eraseStep input' <;> simp [same₂]
+  · have differ : ρ.name other ≠ ρ.name processId := fun h => same (Renaming.name_inj ρ |>.mp h)
+    simp only [same, differ, ite_false]
+    exact related other inside
+
+/-- A process's own step keeps histories related, the spawned child's included,
+when the inputs it takes in match. -/
+theorem HistRel.stepOwn {ρ : Renaming} {alive : PID → Prop} {hist hist' : Hist} (related : HistRel ρ alive hist hist')
+    {state state' : State} {tasks tasks' : List (PID × Task Term)} {processId : PID} {task task' : Task Term}
+    (found : tasks.lookup processId = some task) (found' : tasks'.lookup (ρ.name processId) = some task')
+    (inside : alive processId) (tracked : (hist.lookup processId).isSome)
+    (matching : InputsMatch ρ (task.ownInput state processId) (task'.ownInput state' (ρ.name processId)))
+    (event event' : Event) :
+    HistRel ρ (fun other => alive other ∨ task.ownInput state processId = .spawn other)
+      (hist.step state tasks (.own processId) event) (hist'.step state' tasks' (.own (ρ.name processId)) event') := by
+  have extended := related.extend processId matching
+  have here := related processId inside
+  simp only [Hist.step, found, found']
+  generalize task.ownInput state processId = input at matching extended ⊢
+  generalize task'.ownInput state' (ρ.name processId) = input' at matching extended ⊢
+  intro other alive'
+  -- The child, if any, is renamed alike.
+  have childRenamed : ∀ child, input = .spawn child → input' = .spawn (ρ.name child) := by
+    intro child same
+    subst same
+    simp only [InputsMatch, renameStep, eraseStep] at matching
+    split at matching
+    · rename_i h; cases h
+    · split at matching
+      · cases matching
+      · simp only [Option.some.injEq] at matching
+        cases input' <;> simp_all [renameInput_spawn, Input.eraseTurns]
+  -- And a spawn there is one here.
+  have spawned : ∀ child', input' = .spawn child' → ∃ child, input = .spawn child := by
+    intro child' same
+    subst same
+    simp only [InputsMatch, eraseStep, renameStep] at matching
+    split at matching
+    · simp_all
+    · simp only [reduceCtorEq, ite_false, Option.some.injEq] at matching
+      cases input <;> simp_all [renameInput_spawn, renameInput_env, renameInput_receive, renameInput_reply,
+        renameInput_wait, renameInput_start, renameInput_turn, renameInput_idle, renameInput_canceled,
+        Input.eraseTurns] <;> first | exact ⟨_, rfl⟩ | (revert matching; simp [renameInput, Canonical.input])
+  by_cases spawning : ∃ child, input = .spawn child
+  · obtain ⟨child, rfl⟩ := spawning
+    have renamedChild := childRenamed child rfl
+    subst renamedChild
+    obtain ⟨⟨origin, inputs, digest⟩, found₁⟩ := Option.isSome_iff_exists.mp tracked
+    have here' := here
+    rw [found₁] at here'
+    cases found₂ : hist'.lookup (ρ.name processId) with
+    | none => rw [found₂] at here'; cases here'
+    | some history' =>
+      obtain ⟨origin', inputs', digest'⟩ := history'
+      rw [found₂] at here'
+      simp only [Option.map_some, Option.some.injEq, renameHistory, eraseHistory, Prod.mk.injEq] at here'
+      simp only [found₁]
+      by_cases same : other = child
+      · subst same
+        simp only [List.lookup_cons, beq_self_eq_true, Option.map_some, renameHistory, eraseHistory,
+          List.filterMap_cons]
+        simp [renameStep, eraseStep, renameInput, Canonical.input, Input.eraseTurns, here']
+      · have differ : (other == child) = false := by simp [same]
+        have differ' : (ρ.name other == ρ.name child) = false := by
+          simp only [beq_eq_false_iff_ne, ne_eq, Renaming.name_inj]; exact same
+        simp only [List.lookup_cons, differ, differ']
+        rcases alive' with alive' | spawned'
+        · exact extended other alive'
+        · cases spawned'; exact absurd rfl same
+  · have notSpawn : ∀ child', input' ≠ .spawn child' := fun child' same' => spawning (spawned child' same')
+    split
+    · exact absurd ⟨_, rfl⟩ spawning
+    split
+    · exact absurd rfl (notSpawn _)
+    rcases alive' with alive' | spawned'
+    · exact extended other alive'
+    · exact absurd ⟨other, spawned'⟩ spawning
+
+/-- Handling a signal keeps histories related when the values the processes
+resume with match. -/
+theorem HistRel.stepHandle {ρ : Renaming} {alive : PID → Prop} {hist hist' : Hist} (related : HistRel ρ alive hist hist')
+    {state state' : State} {tasks tasks' : List (PID × Task Term)} {processId : PID} {task task' : Task Term}
+    (found : tasks.lookup processId = some task) (found' : tasks'.lookup (ρ.name processId) = some task')
+    (matching : Option.Rel (InputsMatch ρ) (task.handleInput state processId) (task'.handleInput state' (ρ.name processId)))
+    (event event' : Event) :
+    HistRel ρ alive (hist.step state tasks (.handle processId) event)
+      (hist'.step state' tasks' (.handle (ρ.name processId)) event') := by
+  unfold Hist.step
+  dsimp only
+  rw [found, found']
+  dsimp only
+  revert matching
+  generalize task.handleInput state processId = handled
+  generalize task'.handleInput state' (ρ.name processId) = handled'
+  intro matching
+  cases matching with
+  | none => exact related
+  | some inputs => exact related.extend processId inputs
+
+/-- Choosing keeps histories related when the values chosen match. -/
+theorem HistRel.stepChoose {ρ : Renaming} {alive : PID → Prop} {hist hist' : Hist} (related : HistRel ρ alive hist hist')
+    {state state' : State} {tasks tasks' : List (PID × Task Term)} {processId : PID} {task task' : Task Term}
+    (found : tasks.lookup processId = some task) (found' : tasks'.lookup (ρ.name processId) = some task')
+    {domain domain' : List Term} {next : Term → Result task.β} {next' : Term → Result task'.β}
+    (waiting : task.wait = some (.choose domain, next)) (waiting' : task'.wait = some (.choose domain', next'))
+    (index : Nat) (matching : Option.Rel (fun value value' => InputsMatch ρ (.reply value) (.reply value'))
+      domain[index]? domain'[index]?) (event event' : Event) :
+    HistRel ρ alive (hist.step state tasks (.choose processId index) event)
+      (hist'.step state' tasks' (.choose (ρ.name processId) index) event') := by
+  unfold Hist.step
+  dsimp only
+  rw [found, found']
+  dsimp only
+  rw [waiting, waiting']
+  dsimp only
+  revert matching
+  generalize domain[index]? = chosen
+  generalize domain'[index]? = chosen'
+  intro matching
+  cases matching with
+  | none => exact related
+  | some inputs => exact related.extend processId inputs
+
 end Lynx.Concurrent.Closure
