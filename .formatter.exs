@@ -5,6 +5,7 @@ locals_without_parens = [
   server_law: 2,
   termination_suffix: 2,
   termination_suffix: 3,
+  dynamic: 1,
   cutoff: 1,
   cutoff_impls: 1,
   cutoff_impls: 2,

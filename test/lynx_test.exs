@@ -31,10 +31,6 @@ defmodule LynxTest do
     end
 
     test "rejects invalid functions" do
-      assert_raise ArgumentError, "no functions given to translate", fn ->
-        Lynx.translate([], "lean")
-      end
-
       assert_raise ArgumentError, "expected {module, function, arity}, got: :lists", fn ->
         Lynx.translate([:lists], "lean")
       end

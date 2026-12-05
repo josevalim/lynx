@@ -307,10 +307,13 @@ defmodule Lynx.ServersTest do
     # name are pure, as one that is not makes every call by name effectful.
     # Each client also starts a server of its own, in a turn, which cancels
     # timers with `info: false`, stops it, and compares with a marked built-in.
-    dynamic &:erlang.is_atom/1
+    dynamic(&:erlang.is_atom/1)
 
     server_law flipper_flips,
-      config: %{servers: %{counter: {Flipper, false}}, clients: %{bumpers: {CheckingBumper, :erlang}}},
+      config: %{
+        servers: %{counter: {Flipper, false}},
+        clients: %{bumpers: {CheckingBumper, :erlang}}
+      },
       bound: [moves: :infinity, instances: 1],
       always: flipped?(states.servers.counter),
       trust: :native,
@@ -325,11 +328,14 @@ defmodule Lynx.ServersTest do
     # `function_exported?/3` and `module_loaded/1` from a process), and an
     # argument the proof takes from `requires:` case by case, exploring once
     # for each.
-    dynamic &GenServer.call/3
+    dynamic(&GenServer.call/3)
 
     server_law flipper_flips_by_name(start),
       requires: start in [false, true],
-      config: %{servers: %{counter: {Flipper, start}}, clients: %{bumpers: {NamingBumper, GenServer}}},
+      config: %{
+        servers: %{counter: {Flipper, start}},
+        clients: %{bumpers: {NamingBumper, GenServer}}
+      },
       bound: [moves: :infinity, instances: 2],
       always: flipped?(states.servers.counter) and is_boolean(start),
       trust: :native,

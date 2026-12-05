@@ -493,7 +493,7 @@ public theorem eq_of_input : ∀ a b : Input, input a b = true → a = b := by
 
 public theorem input_refl : ∀ a : Input, input a a = true := by
   intro a
-  cases a <;> simp [input, environment_refl, pid_refl, Term.same_refl, wait_refl, stateKey_refl]
+  cases a <;> simp [input, environment_refl, pid_refl, Term.same_refl, wait_refl]
 
 end Same
 
@@ -511,7 +511,7 @@ theorem State.request_continue {β : Type} {state state' : State} {processId : P
     computation = .error .exhausted ∨ computation = .request .persistentAwait fun _ => next query.stagedReply := by
   cases query <;> unfold State.request at answered <;> (repeat' split at answered) <;>
     (try simp_all [State.stage, Exception.exhaustedBy, Request.stagedReply]) <;>
-    (split at answered <;> (try simp_all [Exception.exhaustedBy])) <;> (split at answered <;> simp_all)
+    (split at answered <;> (try simp_all)) <;> (split at answered <;> simp_all)
 
 /-- The task a task becomes as it takes in an input. -/
 def Task.replay (elapsed : PID → Nat → Nat) : Task α → Input → Task α
@@ -1427,7 +1427,7 @@ private theorem Task.choices_index {state : State} {processId : PID} {task : Tas
   rcases wait with _ | ⟨_ | _ | _ | domain, next⟩
   all_goals try (simp [Task.choices] at mem)
   have found := List.mem_zipIdx_iff_getElem?.mp mem
-  simp only [Task.choices, Kernel.map_eq, List.getElem?_map, Option.map_eq_some_iff] at found
+  simp only [List.getElem?_map, Option.map_eq_some_iff] at found
   obtain ⟨value, inDomain, rfl⟩ := found
   exact ⟨domain, next, value, rfl, inDomain, by simp [Task.replay]⟩
 

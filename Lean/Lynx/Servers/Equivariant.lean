@@ -348,9 +348,9 @@ theorem absolute_rename (ρ : Renaming) : ∀ (current : Bool) (options : Term),
               by_cases no : value = "false"
               · subst no; simp [absolute, Term.rename_tuple, ih]
               simp [absolute, Term.rename_tuple, yes, no]
-            | _ => simp [absolute, Term.rename_tuple, Term.rename, Term.mapNames, Term.mapNamesList]
+            | _ => simp [absolute, Term.rename, Term.mapNames, Term.mapNamesList]
           · simp [absolute, Term.rename_tuple, abs]
-        | _ => simp [absolute, Term.rename_tuple, Term.rename, Term.mapNames, Term.mapNamesList]
+        | _ => simp [absolute, Term.rename, Term.mapNames, Term.mapNamesList]
       · simp [absolute, Term.rename_tuple]
     | _ => simp [absolute, Term.rename, Term.mapNames]
   | _, .integer _ | _, .float _ | _, .atom _ | _, .reference _ | _, .function .. | _, .pid _

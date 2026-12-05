@@ -154,7 +154,7 @@ theorem monitor_kept_at_target :
         | .running state _ _ _ => !(state.process [1]).monitors.isEmpty
         | _ => false) 64 (.start {} (do
       let child ← «spawn/1» dispatcher waitsTwice
-      let reference ← «monitor/2» dispatcher (.atom "process") child
+      let _ ← «monitor/2» dispatcher (.atom "process") child
       let _ ← «send/2» dispatcher child (.atom "go")
       receiveAny)) = true := by decide +kernel
 

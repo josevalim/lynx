@@ -405,7 +405,7 @@ unsafe def findBrokenInvariant (invariants : List (Nat × String × (Term → Op
         s!"  * {check.name} keeps its invariant handling each of the {counted seen.messageCount "message" "messages"} \
           it received in each of the {counted seen.stateCount "state" "states"} it waited in ({tried}){unknown}."
       let unknown := delivered.any fun (_, _, delivered) => delivered.unknown != 0
-      let partial_ := stopped.isSome || delivered.any fun (check, seen, delivered) =>
+      let partial_ := stopped.isSome || delivered.any fun (_, seen, delivered) =>
         delivered.tried < seen.stateCount * seen.messageCount
       let remains :=
         ["So the invariants look inductive over the messages the clients send. What may remain:",
