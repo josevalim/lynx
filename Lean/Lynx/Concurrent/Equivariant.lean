@@ -455,6 +455,10 @@ theorem mapLookup_rename (entries : List (Term × Term)) (key : Term) :
     Term.mapLookup (Term.renameEntries ρ entries) (key.rename ρ) = (Term.mapLookup entries key).map (Term.rename ρ) := by
   simp only [Term.mapLookup, find?_renameEntries, Option.map_map, Function.comp_def]
 
+/-- The renamed environment's own pid. -/
+theorem envOf_currentPid (owner : PID) (env : Environment) :
+    (ρ.envOf owner env).currentPid = ρ.name env.currentPid := rfl
+
 /-- Choosing from renamed values. -/
 theorem request_choose (domain : List Term) :
     ρ.request (.choose domain) = .choose (Term.renameList ρ domain) := by

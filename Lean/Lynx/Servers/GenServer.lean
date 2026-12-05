@@ -144,12 +144,17 @@ it: `none` when OTP exits with `bad_return_value`. -/
     timer time message false
   | .tuple ⟨[.atom "timeout", time, message, options]⟩
   | .tuple ⟨[.atom "hibernate", time, message, options]⟩ =>
-    -- `listify/1` wraps a single option in a list.
-    let options := match options with
-      | .nil | .cons .. => options
-      | option => .cons option .nil
-    (absolute false options).bind (timer time message)
+    absoluteTimer time message options
   | _ => none
+where
+  /-- Options as a list, as `listify/1` wraps a single option. -/
+  listify (options : Term) : Term :=
+    match options with
+    | .nil | .cons .. => options
+    | option => .cons option .nil
+  /-- A timeout action with options. -/
+  absoluteTimer (time message options : Term) : Option (Except Exception Action) :=
+    (absolute false (listify options)).bind (timer time message)
 
 /-- End the server, as `gen_server:terminate/9` does: call `terminate/2`, when
 the module defines it, with the reason, or with `{Reason, Stacktrace}` for
@@ -161,28 +166,33 @@ A throw from `terminate/2` is its return value, which is ignored. With
     (exception : Exception) (stacktrace : Bool) : Result := do
   if stacktrace then
     let _ ← «process_info/2» dispatcher (.pid server.self) (.atom "registered_name")
-  match server.callbacks.«terminate/2» with
-  | none => .error exception
-  | some terminate =>
-    let reason := match exception with
-      | .error reason => .tuple #[reason, .nil]
-      | exception => exception.reason
-    Result.tryWith (terminate reason state) (fun _ => .error exception) fun
-      | .throw _ => .error exception
-      | raised => .error raised
+  callTerminate server.callbacks state exception
+where
+  /-- Call `terminate/2` with the exception's reason, then exit with the
+  exception, or with the one `terminate/2` raised. -/
+  callTerminate (callbacks : Callbacks) (state : Term) (exception : Exception) : Result :=
+    match callbacks.«terminate/2» with
+    | none => .error exception
+    | some terminate =>
+      let reason := match exception with
+        | .error reason => .tuple #[reason, .nil]
+        | exception => exception.reason
+      Result.tryWith (terminate reason state) (fun _ => .error exception) fun
+        | .throw _ => .error exception
+        | raised => .error raised
 
 /-- Act on what `handle_cast/2`, `handle_info/2`, or `handle_continue/2`
 returned, as `gen_server:handle_common_reply/5` does, continuing with `next`. A
 bad return or action ends the server with the state before the message or
 continue. A returned state is first checked with `holds`. -/
 @[expose] def replied (dispatcher : Dispatcher) (server : Server)
-    (next : Server → Action → Result) (returned : Term) : Result :=
+    (next : Term → Action → Result) (returned : Term) : Result :=
   match returned with
   | .tuple ⟨[.atom "noreply", state]⟩ =>
-    holds server.callbacks state (next { server with state } .infinity)
+    holds server.callbacks state (next state .infinity)
   | .tuple ⟨[.atom "noreply", state, returnedAction]⟩ =>
     match action returnedAction with
-    | some (.ok started) => holds server.callbacks state (next { server with state } started)
+    | some (.ok started) => holds server.callbacks state (next state started)
     | some (.error exception) => .error exception
     | none => terminate dispatcher server server.state
         (.exit (.tuple #[.atom "bad_return_value", returned])) true
@@ -198,18 +208,18 @@ Callers that are not `{To, Tag}` raise `function_clause`. -/
 @[expose] def respond (dispatcher : Dispatcher) (caller reply : Term) : Result :=
   match caller with
   | .tuple ⟨[to, tag]⟩ =>
-    let alias := match tag with
-      | .cons (.atom "alias") (.reference alias) => some alias
-      | .cons (.cons (.atom "alias") (.reference alias)) _ => some alias
-      | _ => none
-    match alias with
-    | some alias => do
-      let _ ← «send/2» dispatcher (.reference alias) (.tuple #[tag, reply])
-      pure (.atom "ok")
-    | none =>
+    match tag with
+    | .cons (.atom "alias") (.reference alias) => respondAlias dispatcher alias tag reply
+    | .cons (.cons (.atom "alias") (.reference alias)) _ => respondAlias dispatcher alias tag reply
+    | _ =>
       Result.tryWith («send/2» dispatcher to (.tuple #[tag, reply])) (fun _ => pure (.atom "ok"))
         fun _ => pure (.atom "ok")
   | _ => .error (.error (.atom "function_clause"))
+where
+  /-- Reply through the alias the tag carries. -/
+  respondAlias (dispatcher : Dispatcher) (alias : List Nat) (tag reply : Term) : Result := do
+    let _ ← «send/2» dispatcher (.reference alias) (.tuple #[tag, reply])
+    pure (.atom "ok")
 
 /-- Act on what `handle_call/3` returned, as `gen_server:handle_msg/3` does,
 continuing with `next`. `{stop, Reason, Reply, State}` replies once
@@ -217,16 +227,16 @@ continuing with `next`. `{stop, Reason, Reply, State}` replies once
 handled as `handle_info/2` returns are. A returned state is first checked with
 `holds`, before the reply. -/
 @[expose] def called (dispatcher : Dispatcher) (server : Server)
-    (next : Server → Action → Result) (caller returned : Term) : Result :=
+    (next : Term → Action → Result) (caller returned : Term) : Result :=
   match returned with
   | .tuple ⟨[.atom "reply", reply, state]⟩ => holds server.callbacks state do
     let _ ← respond dispatcher caller reply
-    next { server with state } .infinity
+    next state .infinity
   | .tuple ⟨[.atom "reply", reply, state, returnedAction]⟩ =>
     match action returnedAction with
     | some (.ok started) => holds server.callbacks state do
       let _ ← respond dispatcher caller reply
-      next { server with state } started
+      next state started
     | some (.error exception) => .error exception
     | none => terminate dispatcher server server.state
         (.exit (.tuple #[.atom "bad_return_value", returned])) true
@@ -263,10 +273,10 @@ value, which `next` acts on, and other exceptions end the server. -/
 
 /-- Handle a message with `handle_info/2`, continuing with `next`; a server
 that does not define it keeps its state. -/
-@[expose] def info (dispatcher : Dispatcher) (server : Server) (next : Server → Action → Result)
+@[expose] def info (dispatcher : Dispatcher) (server : Server) (next : Term → Action → Result)
     (message : Term) : Result :=
   match server.callbacks.«handle_info/2» with
-  | none => next server .infinity
+  | none => next server.state .infinity
   | some handleInfo =>
     run dispatcher server (handleInfo message server.state) (replied dispatcher server next)
 
@@ -280,7 +290,7 @@ state, while the other callbacks raise `undef`. The system message
 server with the reason; other system messages are not modeled and do not
 return. -/
 @[expose] def handle (dispatcher : Dispatcher) (server : Server)
-    (next : Server → Action → Result) (message : Term) : Result :=
+    (next : Term → Action → Result) (message : Term) : Result :=
   match message with
   | .tuple ⟨[.atom "system", caller, .tuple ⟨[.atom "terminate", reason]⟩]⟩ => do
     -- `sys:handle_system_msg/8` replies, then `gen_server:system_terminate/4`.
@@ -326,7 +336,7 @@ return. -/
 A timeout handles the message `timeout`. A continue calls `handle_continue/2`
 at once, which raises `undef` when the module does not define it, and its
 return is handled as `handle_info/2`'s is. -/
-@[expose] def act (dispatcher : Dispatcher) (server : Server) (next : Server → Action → Result) :
+@[expose] def act (dispatcher : Dispatcher) (server : Server) (next : Term → Action → Result) :
     Action → Result
   | .infinity => .receive .infinity (fun _ message => some message) fun
       | some received => handle dispatcher server next received
@@ -349,8 +359,8 @@ makes enough for its fuel. -/
   | bound + 1, .tuple ⟨[state, action]⟩ =>
     match Action.ofTerm action with
     | some action =>
-      act dispatcher { server with state } (fun server action =>
-        .request (.iterate 0 (.tuple #[server.state, action.toTerm])) (turn dispatcher server bound)) action
+      act dispatcher { server with state } (fun state action =>
+        .request (.iterate 0 (.tuple #[state, action.toTerm])) (turn dispatcher server bound)) action
     | none => .error .exhausted
   | _ + 1, _ => .error .exhausted
 
@@ -401,11 +411,16 @@ throw from `init/1` is its return value. Other exceptions end the server, as
     (argument : Term) (starter : PID) (tag parent ancestors : Term) : Result :=
   .get fun env => .set { env with pdict := [(.atom "$initial_call", initialCall module),
     (.atom "$ancestors", .cons parent ancestors)] } <|
-  Result.tryWith (callback callbacks.«init/1» (· argument))
-    (initialized dispatcher module callbacks starter env.currentPid tag) fun
-    | .throw returned => initialized dispatcher module callbacks starter env.currentPid tag returned
-    | .error reason => .error (.exit (.tuple #[reason, .nil]))
-    | exception => .error exception
+  initializing dispatcher module callbacks argument starter env.currentPid tag
+where
+  /-- Call `init/1` in the server, `self`, and act on what it returned. -/
+  initializing (dispatcher : Dispatcher) (module : Term) (callbacks : Callbacks) (argument : Term)
+      (starter self : PID) (tag : Term) : Result :=
+    Result.tryWith (callback callbacks.«init/1» (· argument))
+      (initialized dispatcher module callbacks starter self tag) fun
+      | .throw returned => initialized dispatcher module callbacks starter self tag returned
+      | .error reason => .error (.exit (.tuple #[reason, .nil]))
+      | exception => .error exception
 
 /-- How the started server answered the starter. -/
 inductive Started where
@@ -450,9 +465,7 @@ message is OTP's tagged one, which the starter always consumes. -/
 /-- The starter's `$ancestors`, or `[]` when it is not a list, as
 `proc_lib:get_ancestors/0` reads it. -/
 @[expose] def ancestors (pdict : List (Term × Term)) : Term :=
-  match pdict.findSome? (fun (key, value) =>
-      if Term.equalExact (Term.fuel key (.atom "$ancestors")) key (.atom "$ancestors")
-      then some value else none : Term × Term → Option Term) with
+  match Term.mapLookup pdict (.atom "$ancestors") with
   | some .nil => .nil
   | some (.cons head tail) => .cons head tail
   | _ => .nil
@@ -464,28 +477,36 @@ tag, then the monitor's reference as it spawns the server. -/
     (argument : Term) : Result :=
   .get fun env =>
   let starter := env.currentPid
-  let tagId := starter ++ [env.refCounter + 1]
-  let monitor := starter ++ [env.refCounter + 2]
-  .set { env with refCounter := env.refCounter + 1 } <| do
-  let name ← «process_info/2» dispatcher (.pid starter) (.atom "registered_name")
-  let parent := match name with
-    | .tuple ⟨[.atom "registered_name", name]⟩ => name
-    | _ => .pid starter
-  .schedule { link := true, monitor := true }
-    (server dispatcher module callbacks argument starter (.reference tagId) parent
-      (ancestors env.pdict)) fun child =>
-    .receive .infinity (fun _ => answer tagId monitor child) fun
-      | some (.ack value) => do
-        let _ ← «demonitor/2» dispatcher (.reference monitor) (.cons (.atom "flush") .nil)
-        pure value
-      | some (.nack value) => do
-        let _ ← flushExit dispatcher child
-        let _ ← awaitDown monitor child
-        pure value
-      | some (.down reason) => do
-        let _ ← flushExit dispatcher child
-        pure (.tuple #[.atom "error", reason])
-      | none => .error .exhausted
+  .set { env with refCounter := env.refCounter + 1 } <|
+  spawning dispatcher module callbacks argument starter (starter ++ [env.refCounter + 1])
+    (starter ++ [env.refCounter + 2]) (ancestors env.pdict)
+where
+  /-- Find the starter's name, the server's parent, then spawn the server with
+  the tag and the monitor's reference, and wait for its answer. -/
+  spawning (dispatcher : Dispatcher) (module : Term) (callbacks : Callbacks) (argument : Term)
+      (starter tagId monitor : PID) (ancestors : Term) : Result := do
+    let name ← «process_info/2» dispatcher (.pid starter) (.atom "registered_name")
+    match name with
+    | .tuple ⟨[.atom "registered_name", parent]⟩ =>
+      spawned dispatcher module callbacks argument starter tagId monitor parent ancestors
+    | _ => spawned dispatcher module callbacks argument starter tagId monitor (.pid starter) ancestors
+  /-- Spawn the server, and wait for its answer. -/
+  spawned (dispatcher : Dispatcher) (module : Term) (callbacks : Callbacks) (argument : Term)
+      (starter tagId monitor : PID) (parent ancestors : Term) : Result :=
+    .schedule { link := true, monitor := true }
+      (server dispatcher module callbacks argument starter (.reference tagId) parent ancestors) fun child =>
+      .receive .infinity (fun _ => answer tagId monitor child) fun
+        | some (.ack value) => do
+          let _ ← «demonitor/2» dispatcher (.reference monitor) (.cons (.atom "flush") .nil)
+          pure value
+        | some (.nack value) => do
+          let _ ← flushExit dispatcher child
+          let _ ← awaitDown monitor child
+          pure value
+        | some (.down reason) => do
+          let _ ← flushExit dispatcher child
+          pure (.tuple #[.atom "error", reason])
+        | none => .error .exhausted
 
 /-! The client side of `GenServer`: calls and casts from any process. -/
 
@@ -517,40 +538,49 @@ proofs see its shape (`CallTag`). -/
   .get fun env =>
   if Concurrent.Kernel.pidEq server env.currentPid then .error (.exit (.atom "calling_self")) else
   let caller := Term.pid env.currentPid
-  let flush := list [.atom "flush"]
   match timeout with
   | .atom "infinity" => do
     let monitor ← «monitor/2» dispatcher (.atom "process") (.pid server)
-    let reference := match monitor with
-      | .reference reference => reference
-      | _ => []
+    match monitor with
+    | .reference reference => awaitReply dispatcher server label request caller monitor reference
+    | _ => awaitReply dispatcher server label request caller monitor []
+  | _ => do
+    let monitor ← «monitor/3» dispatcher (.atom "process") (.pid server)
+      (list [.tuple #[.atom "alias", .atom "demonitor"]])
+    match monitor with
+    | .reference reference =>
+      awaitReplyFor dispatcher server label request timeout caller monitor reference
+    | _ => awaitReplyFor dispatcher server label request timeout caller monitor []
+where
+  /-- Send the call tagged with the monitor's reference, and wait for its
+  reply or the monitor's `DOWN` message. -/
+  awaitReply (dispatcher : Dispatcher) (server : PID) (label request caller monitor : Term)
+      (reference : List Nat) : Result := do
     let tag := Term.reference reference
     let _ ← «send/2» dispatcher (.pid server)
       (.tuple #[label, .tuple #[caller, tag], request])
     .receive .infinity (fun _ => callAnswer tag reference) fun
       | some (.reply reply) => do
-        let _ ← «demonitor/2» dispatcher monitor flush
+        let _ ← «demonitor/2» dispatcher monitor (list [.atom "flush"])
         pure (.tuple #[.atom "ok", reply])
       | some (.down reason) => .error (.exit reason)
       | none => .error .exhausted
-  | _ => do
-    let monitor ← «monitor/3» dispatcher (.atom "process") (.pid server)
-      (list [.tuple #[.atom "alias", .atom "demonitor"]])
-    let reference := match monitor with
-      | .reference reference => reference
-      | _ => []
+  /-- Send the call tagged with an alias of the monitor, and wait for its reply,
+  the monitor's `DOWN` message, or the timeout. -/
+  awaitReplyFor (dispatcher : Dispatcher) (server : PID) (label request timeout caller monitor : Term)
+      (reference : List Nat) : Result := do
     let tag := Term.cons (.atom "alias") (.reference reference)
     -- `erlang:send/3` with `[noconnect]` sends as `!` does to a local process.
     let _ ← «send/2» dispatcher (.pid server) (.tuple #[label, .tuple #[caller, tag], request])
     Result.receiveWith timeout (fun _ => callAnswer tag reference) fun
       | some (.reply reply) => do
-        let _ ← «demonitor/2» dispatcher monitor flush
+        let _ ← «demonitor/2» dispatcher monitor (list [.atom "flush"])
         pure (.tuple #[.atom "ok", reply])
       | some (.down (.atom "noconnection")) =>
         .error (.exit (.tuple #[.atom "nodedown", .atom "nonode@nohost"]))
       | some (.down reason) => .error (.exit reason)
       | none => do
-        let _ ← «demonitor/2» dispatcher monitor flush
+        let _ ← «demonitor/2» dispatcher monitor (list [.atom "flush"])
         .receive .immediate (fun _ message => match callAnswer tag reference message with
             | some (.reply reply) => some reply
             | _ => none) fun
@@ -567,8 +597,8 @@ it, `[alias | Reference]`. -/
 /-- The process a call reaches, as `gen:do_for_proc/2` finds it, or how the
 call ends. Registered names and distribution are not modeled, so names do not
 return; `{Name, node()}` names `Name` on this node. -/
-@[expose] def doForProc : Term → Except Exception PID
-  | .pid pid => .ok pid
+@[expose] def doForProc : Term → Except Exception Term
+  | .pid pid => .ok (.pid pid)
   | .atom _ => .error (Exception.exhaustedBy "processes registered by name are not modeled")
   | .tuple ⟨[.atom "global", _]⟩ => .error
     (Exception.exhaustedBy
@@ -587,14 +617,19 @@ return; `{Name, node()}` names `Name` on this node. -/
 Registered names and distribution are not modeled, so calls to names do not
 return. -/
 @[expose] def genCall (dispatcher : Dispatcher) (process label request timeout : Term) : Result :=
-  let valid := match timeout with
-    | .integer duration => decide (duration ≥ 0)
-    | .atom "infinity" => true
-    | _ => false
-  if !valid then .error (.error (.atom "function_clause")) else
-  match doForProc process with
-  | .ok pid => doCall dispatcher pid label request timeout
-  | .error exception => .error exception
+  match timeout with
+  | .integer duration =>
+    if duration ≥ 0 then callProcess dispatcher process label request timeout
+    else .error (.error (.atom "function_clause"))
+  | .atom "infinity" => callProcess dispatcher process label request timeout
+  | _ => .error (.error (.atom "function_clause"))
+where
+  /-- Call the process found, once the timeout is valid. -/
+  callProcess (dispatcher : Dispatcher) (process label request timeout : Term) : Result :=
+    match doForProc process with
+    | .ok (.pid pid) => doCall dispatcher pid label request timeout
+    | .ok _ => .error .exhausted
+    | .error exception => .error exception
 
 /-- Send a request to a server without waiting, as `GenServer.cast/2` and
 `gen_server:cast/2` both do, returning `ok`. Registered names and distribution
@@ -642,38 +677,41 @@ it carries when it is another one. A reply other than `ok` raises
 `{Reason, {sys, terminate, [Pid, StopReason, infinity]}}`. -/
 @[expose] def procStop (dispatcher : Dispatcher) (process : PID) (reason : Term) : Result := do
   let monitor ← «monitor/2» dispatcher (.atom "process") (.pid process)
-  let reference := match monitor with
-    | .reference reference => reference
-    | _ => []
-  let flush := list [.atom "flush"]
-  let await : Result :=
-    .receive .infinity (fun _ message => match message with
-        | .tuple ⟨[.atom "DOWN", .reference found, _, _, exited]⟩ =>
-          if Concurrent.Kernel.pidEq found reference then some exited else none
-        | _ => none) fun
-      | some exited =>
-        if Term.equalExact (Term.fuel exited reason) exited reason then pure (.atom "ok")
-        else .error (.exit exited)
-      | none => .error .exhausted
-  let request := Term.tuple #[.atom "terminate", reason]
-  -- `try sys:terminate(...) of ok -> ...`: other replies raise `try_clause`,
-  -- leaving the monitor.
-  Result.tryWith (genCall dispatcher (.pid process) (.atom "system") request (.atom "infinity"))
-    (fun
-      | .tuple ⟨[.atom "ok", .atom "ok"]⟩ => await
-      | .tuple ⟨[_, reply]⟩ => .error (.error (.tuple #[.atom "try_clause", reply]))
-      | returned => .error (.error (.tuple #[.atom "try_clause", returned]))) fun
-    | .exit (.atom "noproc") => do
-      let _ ← «demonitor/2» dispatcher monitor flush
-      .error (.exit (.atom "noproc"))
-    | .exit (.atom "timeout") => do
-      let _ ← «demonitor/2» dispatcher monitor flush
-      .error (.exit (.atom "timeout"))
-    | .exit exited =>
-      if Term.equalExact (Term.fuel exited reason) exited reason then await else do
-      let _ ← «demonitor/2» dispatcher monitor flush
-      .error (.exit (.tuple #[exited, .tuple #[.atom "sys", .atom "terminate",
-        list [.pid process, reason, .atom "infinity"]]]))
-    | exception => .error exception
+  match monitor with
+  | .reference reference => stopWith dispatcher process reason monitor reference
+  | _ => stopWith dispatcher process reason monitor []
+where
+  /-- Ask the process to end, and wait for its `DOWN` message. -/
+  stopWith (dispatcher : Dispatcher) (process : PID) (reason monitor : Term) (reference : List Nat) : Result :=
+    let flush := list [.atom "flush"]
+    let await : Result :=
+      .receive .infinity (fun _ message => match message with
+          | .tuple ⟨[.atom "DOWN", .reference found, _, _, exited]⟩ =>
+            if Concurrent.Kernel.pidEq found reference then some exited else none
+          | _ => none) fun
+        | some exited =>
+          if Term.equalExact (Term.fuel exited reason) exited reason then pure (.atom "ok")
+          else .error (.exit exited)
+        | none => .error .exhausted
+    let request := Term.tuple #[.atom "terminate", reason]
+    -- `try sys:terminate(...) of ok -> ...`: other replies raise `try_clause`,
+    -- leaving the monitor.
+    Result.tryWith (genCall dispatcher (.pid process) (.atom "system") request (.atom "infinity"))
+      (fun
+        | .tuple ⟨[.atom "ok", .atom "ok"]⟩ => await
+        | .tuple ⟨[_, reply]⟩ => .error (.error (.tuple #[.atom "try_clause", reply]))
+        | returned => .error (.error (.tuple #[.atom "try_clause", returned]))) fun
+      | .exit (.atom "noproc") => do
+        let _ ← «demonitor/2» dispatcher monitor flush
+        .error (.exit (.atom "noproc"))
+      | .exit (.atom "timeout") => do
+        let _ ← «demonitor/2» dispatcher monitor flush
+        .error (.exit (.atom "timeout"))
+      | .exit exited =>
+        if Term.equalExact (Term.fuel exited reason) exited reason then await else do
+        let _ ← «demonitor/2» dispatcher monitor flush
+        .error (.exit (.tuple #[exited, .tuple #[.atom "sys", .atom "terminate",
+          list [.pid process, reason, .atom "infinity"]]]))
+      | exception => .error exception
 
 end Lynx.Servers.GenServer

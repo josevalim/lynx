@@ -571,6 +571,15 @@ def EnvFits (owner : PID) (env : Environment) : Prop :=
   env.currentPid = owner ∧ ρ.count owner (env.refCounter + 1) = ρ.count owner env.refCounter + 1 ∧
     ρ.count owner (env.refCounter + 2) = ρ.count owner env.refCounter + 2
 
+theorem EnvFits.owned {owner : PID} {env : Environment} (fits : ρ.EnvFits owner env) :
+    env.currentPid = owner := fits.1
+
+theorem EnvFits.one {owner : PID} {env : Environment} (fits : ρ.EnvFits owner env) :
+    ρ.count owner (env.refCounter + 1) = ρ.count owner env.refCounter + 1 := fits.2.1
+
+theorem EnvFits.two {owner : PID} {env : Environment} (fits : ρ.EnvFits owner env) :
+    ρ.count owner (env.refCounter + 2) = ρ.count owner env.refCounter + 2 := fits.2.2
+
 /-- The renamed environment of a process: its reference counter renamed by the
 process's map. -/
 @[expose] def envOf (owner : PID) (env : Environment) : Environment :=
@@ -595,6 +604,10 @@ theorem number_shift {owner : PID} {start : Nat} (shift : ∀ n, start ≤ n →
 
 @[simp] theorem ref_bne (a b : List Nat) : (ρ.ref a != ρ.ref b) = (a != b) := by
   simp only [bne, ref_beq']
+
+@[simp] theorem ref_pidEq (a b : List Nat) :
+    Kernel.pidEq (ρ.ref a) (ρ.ref b) = Kernel.pidEq a b := by
+  rw [Bool.eq_iff_iff, Kernel.pidEq_iff, Kernel.pidEq_iff, ref_inj]
 
 @[simp] theorem number_le_iff (owner : PID) {a b : Nat} : ρ.number owner a ≤ ρ.number owner b ↔ a ≤ b := by
   rw [← Nat.not_lt, ← Nat.not_lt, number_lt_iff]

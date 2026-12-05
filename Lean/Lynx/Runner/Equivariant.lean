@@ -243,7 +243,8 @@ meta def lemmas : MetaM SimpTheorems := do
     ``Lynx.Term.nesting_rename, ``Lynx.Concurrent.Equivariant.hasPidOrRef_rename,
     ``Lynx.Concurrent.Equivariant.find?_renameEntries, ``Lynx.Concurrent.Equivariant.filter_renameEntries,
     ``Lynx.Concurrent.Equivariant.mapLookup_rename, ``Lynx.Concurrent.Equivariant.mapLookup_rename_atom,
-    ``Lynx.Concurrent.Equivariant.request_choose,
+    ``Lynx.Concurrent.Equivariant.request_choose, ``Lynx.Concurrent.Equivariant.envOf_currentPid,
+    ``Lynx.Concurrent.Renaming.name_pidEq, ``Lynx.Concurrent.Renaming.ref_pidEq,
     ``Lynx.Concurrent.Equivariant.mapPut_rename,
     ``Lynx.Concurrent.Equivariant.mapPutAll_rename, ``Lynx.Concurrent.Equivariant.renameEntries_reverse,
     ``Lynx.Concurrent.Equivariant.getMapKeys_rename, ``Lynx.Concurrent.Equivariant.isMember_rename,
@@ -341,6 +342,13 @@ private meta partial def relateEq (g : MVarId) : WalkM Unit := g.withContext do
         if ← applyLemma g lemma original then return
   -- Rewrite renamed lookups and constructors to their originals' renamings.
   let ctx ← Simp.mkContext (simpTheorems := #[← lemmas]) (congrTheorems := ← getSimpCongrTheorems)
+  let (rest, _) ← simpTarget g ctx
+  let some g := rest | return
+  -- Library terms, as the lists a server builds, by their `@[simp]` renaming
+  -- lemmas, and exceptions by their renaming.
+  let thms ← (← getSimpTheorems).addDeclToUnfold ``Lynx.Concurrent.Renaming.exception
+  let thms ← thms.addDeclToUnfold ``Lynx.Concurrent.Renaming.request
+  let ctx ← Simp.mkContext (simpTheorems := #[thms, ← lemmas]) (congrTheorems := ← getSimpCongrTheorems)
   if let (none, _) ← simpTarget g ctx then return
   throwError "lynx_equivariant: cannot relate{indentExpr tgt}"
 
@@ -415,6 +423,11 @@ private meta partial def walk (g : MVarId) : WalkM Unit := g.withContext do
   let L := norm L
   let R := norm R
   -- Falling through, or a match arm: its hypothesis relates it.
+  -- A value against its own renaming.
+  if isTRel tgt && L.isFVar then
+    if let some renamer ← renamerFor? (rhoOf tgt) (← inferType L) then
+      if ← isDefEq R (mkApp renamer L) then
+        g.assign (← mkEqRefl R); return
   if L.getAppFn.isFVar then
     let tgt := setParts tgt L R
     for decl in ← getLCtx do
