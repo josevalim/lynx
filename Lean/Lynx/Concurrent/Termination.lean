@@ -559,7 +559,7 @@ private theorem below_acc : ∀ (β : Type) (computation : Result β), Acc Follo
 turns left, each turn lowers the count, and a process spawned in a loop is
 below every count. -/
 private def Loop.rank : Loop β → Nat × Nat
-  | .top => (1, 0)
+  | .top _ => (1, 0)
   | .turns remaining _ => (0, remaining + 1)
   | .within _ => (0, 0)
 

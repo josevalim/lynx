@@ -1140,13 +1140,15 @@ Returns the message, the selector's bindings, and the remaining mailbox. -/
 /-! ### Steps -/
 
 /-- The loop a process repeats (`Request.iterate`). A process may start one
-(`top`); once started, each turn continues with the loop's first continuation,
-counting the turns left down (`turns`), which a check compares as data. A
-process spawned while another loops continues each turn with its request's
-continuation (`within`), so that runs still end however processes spawn while
-looping. -/
+(`top`), with as many turns as its request's fuel gives, or as the run sets.
+Laws over any number of moves set them for each number of turns, as the run
+holds them and the program does not. Once started, each turn continues with the
+loop's first continuation, counting the turns left down (`turns`), which a
+check compares as data. A process spawned while another loops continues each
+turn with its request's continuation (`within`), so that runs still end however
+processes spawn while looping, and its turns are those of its request's fuel. -/
 inductive Loop (β : Type) : Type 1 where
-  | top
+  | top (turns : Option Nat := none)
   | turns (remaining : Nat) (body : Term → Result β)
   | within (remaining : Option Nat)
 
@@ -1164,7 +1166,8 @@ structure Task (α : Type) : Type 1 where
   loop : Loop β := .top
 
 /-- The process that started the run. -/
-@[expose] def Task.root (computation : Result α) : Task α := ⟨computation, some, none, .top⟩
+@[expose] def Task.root (computation : Result α) (turns : Option Nat := none) : Task α :=
+  ⟨computation, some, none, .top turns⟩
 
 /-- A spawned process, whose result is discarded, and which may start a loop
 unless its parent loops. -/
@@ -1195,7 +1198,7 @@ its continuation each turn, counting turns as well. -/
   match query with
   | .iterate fuel argument =>
     match loop with
-    | .top => (next argument, .turns fuel next)
+    | .top chosen => (next argument, .turns (chosen.getD fuel) next)
     | .turns (remaining + 1) body => (body argument, .turns remaining body)
     | .turns 0 body => (Loop.idle, .turns 0 body)
     | .within none => (next argument, .within (some fuel))
@@ -1203,9 +1206,17 @@ its continuation each turn, counting turns as well. -/
     | .within (some 0) => (Loop.idle, .within (some 0))
   | _ => (next value, loop)
 
+/-- Whether a process spawned in another's turn takes its last turn, after
+which it waits forever (`Loop.idle`). Such a process counts its turns from the
+fuel its request gives, whatever turns the run sets (`Loop.top`), so laws over
+any number of moves reject it rather than let it wait forever. -/
+@[expose] def Loop.spent : Loop β → Bool
+  | .within (some 0) => true
+  | _ => false
+
 /-- The loop state of a process spawned by a process in a loop state. -/
 @[expose] def Loop.child : Loop β → Loop Term
-  | .top => .top
+  | .top chosen => .top chosen
   | _ => .within none
 
 /-- What a step does, as observed in a trace. -/
@@ -1483,9 +1494,10 @@ persistent term update schedules the process out, and sends it then
 inductive Config (α : Type) : Type 1 where
   /-- Before its first process request, a computation reads and replaces its
   environment directly. The run then starts with the time elapsed when timers
-  are canceled, which can be any. -/
+  are canceled, which can be any, and the turns of the loops processes start
+  outside another's turn, if the run sets them (`Loop.top`). -/
   | start (env : Environment) (computation : Result α)
-      (elapsed : PID → Nat → Nat := fun _ _ => 0)
+      (elapsed : PID → Nat → Nat := fun _ _ => 0) (turns : Option Nat := none)
   /-- Live processes in tree order, the root's result once it ends, and whether
   some process did not return. -/
   | running (state : State) (tasks : List (PID × Task α))
@@ -1531,14 +1543,14 @@ or a staged persistent term update becoming visible, whether or not the
 process that staged it is still alive. A run that a process did not return
 from has none. -/
 @[expose] def Config.successors : Config α → List (Event × Config α)
-  | .start env computation elapsed =>
+  | .start env computation elapsed turns =>
       match computation with
-      | .get next => [(.internal env.currentPid, .start env (next env) elapsed)]
-      | .set updated next => [(.internal env.currentPid, .start updated next elapsed)]
+      | .get next => [(.internal env.currentPid, .start env (next env) elapsed turns)]
+      | .set updated next => [(.internal env.currentPid, .start updated next elapsed turns)]
       | computation =>
           if isRequest computation then
             [(.internal env.currentPid, .running (State.initial env elapsed)
-              [(env.currentPid, Task.root computation)] none false)]
+              [(env.currentPid, Task.root computation turns)] none false)]
           else []
   | .running _ _ _ true => []
   | .running state tasks finished false =>
@@ -1572,8 +1584,8 @@ inductive Run {α : Type} : Config α → List Event → Config α → Prop wher
 
 /-- The outcome of a configuration without steps. -/
 @[expose] def Config.outcome : Config α → Outcome α
-  | .start _ (.ok value) _ => .ok value
-  | .start _ (.error exception) _ => .error exception
+  | .start _ (.ok value) _ _ => .ok value
+  | .start _ (.error exception) _ _ => .error exception
   | .start .. => .deadlock
   | .running _ _ _ true => .error .exhausted
   | .running _ [] (some (.ok value)) false => .ok value

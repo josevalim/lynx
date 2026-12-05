@@ -490,6 +490,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Concurrent.Equivariant.renameArray",
   "Lynx.Concurrent.Equivariant.rex",
   "Lynx.Concurrent.Event",
+  "Lynx.Concurrent.Loop.spent",
   "Lynx.Concurrent.MemoHint",
   "Lynx.Concurrent.MemoHint.explore",
   "Lynx.Concurrent.MemoHint.hit",

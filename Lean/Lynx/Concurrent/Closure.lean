@@ -149,7 +149,8 @@ def keyOf (fixed : List (PID × Nat)) (config : Config Term) (hist : Hist) : Opt
   | .start .. => none
 
 /-- The first running configuration of a program, and its tasks, the roots
-every history starts from. -/
+every history starts from, whose loops take `turnsLeft` turns, as many as keys
+leave them. -/
 def started (computation : Result Term) (elapsed : PID → Nat → Nat) : Option (Config Term) :=
   let rec go (config : Config Term) : Nat → Option (Config Term)
     | 0 => none
@@ -158,7 +159,7 @@ def started (computation : Result Term) (elapsed : PID → Nat → Nat) : Option
       | .start .. => match config.successors with
         | [(_, next)] => go next fuel
         | _ => none
-  go (.start {} computation elapsed) 1000
+  go (.start {} computation elapsed (some Canonical.turnsLeft)) 1000
 
 /-- Whether the start phase `started` follows reads only environments of the
 root, at counters two below `bound` or more: renamings that fix the root's
@@ -166,7 +167,7 @@ counts up to `bound` fit each of them. -/
 def startsAt (bound : Nat) : Config Term → Nat → Bool
   | _, 0 => false
   | .running .., _ + 1 => true
-  | config@(.start env _ _), fuel + 1 =>
+  | config@(.start env _ _ _), fuel + 1 =>
     env.currentPid == [] && env.refCounter + 2 ≤ bound && match config.successors with
       | [(_, next)] => startsAt bound next fuel
       | _ => false
@@ -223,7 +224,7 @@ public def closed (computation : Result Term) (accept : Config Term → Bool) (b
     let fixed := fixedOf state
     -- Renamings keep the root's pid, so the run must start at it.
     fixed.all (·.1 == []) &&
-    startsAt ((fixed.lookup []).getD 0) (.start {} computation elapsed) 1000 &&
+    startsAt ((fixed.lookup []).getD 0) (.start {} computation elapsed (some Canonical.turnsLeft)) 1000 &&
     match keyOf fixed (.running state tasks finished exhausted) (Hist.initial tasks) with
     | some start =>
       match keysFrom elapsed tasks fixed budget [start] (({} : Std.HashSet Canonical.Key).insert start) with
@@ -352,7 +353,7 @@ theorem continue_below {α β : Type} {query : Request} {next : Term → Result 
     | turns body le =>
       rename_i remaining remaining'
       cases remaining with
-      | zero => exact ⟨.idle (.inl rfl), fun _ => .inl rfl⟩
+      | zero => exact ⟨.idle (.inl rfl) (by simp [Loop.continue, Loop.spent]), fun _ => .inl rfl⟩
       | succ => exact absurd trivial notTurning
     | withinNone => exact ⟨.same (.withinSome _), fresh_of_same⟩
     | withinSome remaining =>
@@ -376,7 +377,7 @@ theorem replay_below {α : Type} (elapsed : PID → Nat → Nat) {task task' : T
       cases loops <;> cases computation <;> cases wait <;> (try (rename_i query _; cases query)) <;>
         simp only [Task.replay, Input.eraseTurns] <;>
         first
-          | exact ⟨.same .top, fresh_of_same⟩
+          | exact ⟨.same (.top _ _ ‹_›), fresh_of_same⟩
           | exact ⟨.same (.turns _ (fun _ => turnsLeft_pos)), fresh_of_same⟩
           | exact ⟨.same (.turns _ ‹_›), fresh_of_same⟩
           | exact ⟨.same .withinNone, fresh_of_same⟩
@@ -384,7 +385,7 @@ theorem replay_below {α : Type} (elapsed : PID → Nat → Nat) {task task' : T
     case turn remaining argument =>
       cases loops <;> cases computation <;> cases wait <;> simp only [Task.replay, Input.eraseTurns] <;>
         first
-          | exact ⟨.same .top, fresh_of_same⟩
+          | exact ⟨.same (.top _ _ ‹_›), fresh_of_same⟩
           | exact ⟨.same (.turns _ (fun _ => turnsLeft_pos)), fresh_of_same⟩
           | exact ⟨.same (.turns _ ‹_›), fresh_of_same⟩
           | exact ⟨.same .withinNone, fresh_of_same⟩
@@ -395,14 +396,14 @@ theorem replay_below {α : Type} (elapsed : PID → Nat → Nat) {task task' : T
     case idle argument =>
       cases loops <;> cases computation <;> cases wait <;> simp only [Task.replay, Input.eraseTurns] <;>
         first
-          | exact ⟨.idle (.inl rfl), fun _ => .inl rfl⟩
-          | exact ⟨.same .top, fresh_of_same⟩
+          | exact ⟨.idle (.inl rfl) (by simp [Loop.spent]), fun _ => .inl rfl⟩
+          | exact ⟨.same (.top _ _ ‹_›), fresh_of_same⟩
           | exact ⟨.same .withinNone, fresh_of_same⟩
           | exact ⟨.same (.withinSome _), fresh_of_same⟩
     all_goals cases computation <;> cases wait <;> simp only [Task.replay, Input.eraseTurns]
     all_goals first
       | exact ⟨.same loops, fresh_of_same⟩
-      | exact ⟨.same loops.child, fresh_of_same⟩
+      | exact ⟨.same (loops.child id), fresh_of_same⟩
       | (split <;> exact ⟨.same loops, fresh_of_same⟩)
       | (refine continue_below loops _ fun fuel argument same notTurning => ?_
          subst same
@@ -420,26 +421,24 @@ theorem replay_wait_below {α : Type} (elapsed : PID → Nat → Nat) {task task
     cases below <;> exact ⟨.rfl, _, _, _, rfl⟩
   obtain ⟨-, c, w, l, rfl⟩ := result
   rcases waits with rfl | rfl
-  · exact ⟨.idle (.inr rfl), fun _ => waiting⟩
-  · exact ⟨.idle (.inr rfl), fun _ => waiting⟩
+  · exact ⟨.idle (.inr rfl) below.spent, fun _ => waiting⟩
+  · exact ⟨.idle (.inr rfl) below.spent, fun _ => waiting⟩
 
 /-- A process is above itself. -/
 theorem TaskBelow.positive_refl {α : Type} : (task : Task α) → TaskBelow .positive task task
-  | ⟨_, _, _, .top⟩ => .same .top
+  | ⟨_, _, _, .top _⟩ => .same (.top _ _ fun _ => id)
   | ⟨_, _, _, .turns _ body⟩ => .same (.turns body id)
   | ⟨_, _, _, .within none⟩ => .same .withinNone
   | ⟨_, _, _, .within (some _)⟩ => .same (.withinSome _)
 
-/-- A process replaying its history as keys hold it is above the process
-replaying it as it took it in. -/
-theorem replayAll_below {α : Type} (elapsed : PID → Nat → Nat) (root : Task α) :
+/-- A process replaying its history as keys hold it, from a root above its
+own, is above the process replaying it as it took it in. -/
+theorem replayAll_below {α : Type} (elapsed : PID → Nat → Nat) {root root' : Task α} (rootBelow : Rebuilt root root') :
     ∀ {inputs : List Input}, Settles elapsed root inputs →
-      Rebuilt (replayAll elapsed root inputs) (replayAll elapsed root (eraseInputs inputs))
-  | [], _ => ⟨TaskBelow.positive_refl root, by
-      rcases root with ⟨computation, finish, wait, loop⟩
-      exact fresh_of_same⟩
+      Rebuilt (replayAll elapsed root inputs) (replayAll elapsed root' (eraseInputs inputs))
+  | [], _ => rootBelow
   | input :: rest, ⟨settles, waits, continues, forever, _⟩ => by
-    have rebuilt := replayAll_below elapsed root settles
+    have rebuilt := replayAll_below elapsed rootBelow settles
     by_cases same : input = .wait (.choose [])
     · have dropped : eraseInputs (input :: rest) = eraseInputs rest := by
         simp [eraseInputs, same]
@@ -688,7 +687,7 @@ theorem replay_rename_child (elapsed : PID → Nat → Nat) (ρ : Renaming) {own
   | schedule options children nexts =>
     refine ⟨ResultRenamed.Same ρ, children childPid, fun result result' related => ?_, .none, ?_⟩
     · exact .none
-    · cases loops <;> first | exact .top | exact .within _
+    · cases loops <;> first | exact .top _ | exact .within _
 
 /-- What replaying a history needs of a renaming, newest input first: each
 input fits it, for the process that took it in, which spawning (`Input.child`)
@@ -1111,7 +1110,7 @@ theorem taggedStep_below {α : Type} {state : State} {tasks tasks' : List (PID �
           exact ⟨_, _, by rw [eq_of_mem_splits split]; exact List.mem_append_right _ List.mem_cons_self,
             by rw [eq_of_mem_splits split']; exact List.mem_append_right _ List.mem_cons_self,
             ownInput_same state processId loops⟩⟩
-    | idle waits =>
+    | idle waits spent =>
       rcases waits with rfl | rfl
       · simp only [Task.own, State.request, List.mem_singleton] at possible
         subst possible
@@ -1120,7 +1119,7 @@ theorem taggedStep_below {α : Type} {state : State} {tasks tasks' : List (PID �
         rw [eq_of_mem_splits split']
         simp only [Transition.apply, normal, Kernel.append_eq, Option.orElse, Bool.false_eq_true, ↓reduceIte]
         simp only [List.append_assoc, List.singleton_append]
-        exact ⟨rfl, befores.append (.cons ⟨rfl, .idle (.inr rfl)⟩ afters), rfl, rfl⟩
+        exact ⟨rfl, befores.append (.cons ⟨rfl, .idle (.inr rfl) spent⟩ afters), rfl, rfl⟩
       · simp [Task.own] at possible
   · -- a choice
     obtain ⟨⟨transition, index⟩, possible, rfl, rfl, rfl, -⟩ := choose
@@ -1150,7 +1149,7 @@ theorem taggedStep_below {α : Type} {state : State} {tasks tasks' : List (PID �
     have handled : ListRel (TransitionBelow .any) (task.handle state processId) (task'.handle state processId) := by
       cases tasked with
       | same loops => exact handle_same state processId loops.any
-      | idle waits => exact handle_idle_below state processId waits
+      | idle waits spent => exact handle_idle_below state processId waits spent
     obtain ⟨transition', possible', transitioned⟩ := ListRel.mem handled _ possible
     exact .inl ⟨_, _, by
       simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
@@ -1375,15 +1374,22 @@ theorem erase_ofMemo (state : State) (tasks : List (PID × Task Term)) (hist : H
     simp only [Option.map_some, eraseInputs]
     rw [List.map_congr_left fun input _ => input_unchanged input]
 
-theorem entries_erase (elapsed : PID → Nat → Nat) {roots : List (PID × Task Term)} {hist : Hist} :
-    ∀ {tasks : List (PID × Task Term)}, Explained elapsed roots tasks hist →
+/-- The roots a run starts from are below those the search explores: the
+same processes, each below, as a run's loops take fewer turns. -/
+def RootsBelow (rootsR roots : List (PID × Task Term)) : Prop :=
+  ∀ origin rootR, rootsR.lookup origin = some rootR → ∃ root, roots.lookup origin = some root ∧ Rebuilt rootR root
+
+theorem entries_erase (elapsed : PID → Nat → Nat) {rootsR roots : List (PID × Task Term)}
+    (rootsBelow : RootsBelow rootsR roots) {hist : Hist} :
+    ∀ {tasks : List (PID × Task Term)}, Explained elapsed rootsR tasks hist →
       ∃ entries, (tasks.map fun entry => (entry.1, (hist.lookup entry.1).map fun history =>
           (history.1, eraseInputs history.2.1))).mapM (entryOf elapsed roots) = some entries ∧
         ListRel (fun entry entry' => entry.1 = entry'.1 ∧ Rebuilt entry.2 entry'.2) tasks (entries.map (·.1))
   | [], _ => ⟨[], rfl, .nil⟩
   | (processId, task) :: rest, explained => by
-    obtain ⟨origin, inputs, digest, root, history, rooted, replayed, settles, -⟩ := explained (processId, task) (by simp)
-    obtain ⟨entries, found, related⟩ := entries_erase elapsed (tasks := rest)
+    obtain ⟨origin, inputs, digest, rootR, history, rootedR, replayed, settles, -⟩ := explained (processId, task) (by simp)
+    obtain ⟨root, rooted, rootBelow⟩ := rootsBelow origin rootR rootedR
+    obtain ⟨entries, found, related⟩ := entries_erase elapsed rootsBelow (tasks := rest)
       fun entry mem => explained entry (List.mem_cons_of_mem _ mem)
     refine ⟨((processId, replayAll elapsed root (eraseInputs inputs)),
         (processId, origin, eraseInputs inputs, (0 : UInt64))) :: entries, ?_, ?_⟩
@@ -1391,17 +1397,18 @@ theorem entries_erase (elapsed : PID → Nat → Nat) {roots : List (PID × Task
       simp only [List.map_cons, List.mapM_cons, history, Option.map_some, entryOf, rooted, found,
         Option.bind_eq_bind, Option.bind_some, Option.pure_def]
     · simp only at replayed
-      exact .cons ⟨rfl, replayed ▸ replayAll_below elapsed root settles⟩ related
+      exact .cons ⟨rfl, replayed ▸ replayAll_below elapsed rootBelow settles⟩ related
 
 /-- A configuration is below the configuration rebuilt from its key, erased. -/
-theorem configOf_erase (elapsed : PID → Nat → Nat) {roots : List (PID × Task Term)} {state : State}
+theorem configOf_erase (elapsed : PID → Nat → Nat) {rootsR roots : List (PID × Task Term)}
+    (rootsBelow : RootsBelow rootsR roots) {state : State}
     {tasks : List (PID × Task Term)} {finished : Option (Except Exception Term)} {exhausted : Bool} {hist : Hist}
-    (explained : Explained elapsed roots tasks hist) (within : state.elapsed = elapsed) :
+    (explained : Explained elapsed rootsR tasks hist) (within : state.elapsed = elapsed) :
     ∃ tasks' hist', configOf elapsed roots
         (Canonical.erase (Canonical.Key.ofMemo (MemoKey.of state tasks hist finished exhausted))) =
         some (.running state tasks' finished exhausted, hist') ∧
       ListRel (fun entry entry' => entry.1 = entry'.1 ∧ Rebuilt entry.2 entry'.2) tasks tasks' := by
-  obtain ⟨entries, found, related⟩ := entries_erase elapsed explained
+  obtain ⟨entries, found, related⟩ := entries_erase elapsed rootsBelow explained
   refine ⟨entries.map (·.1), entries.map (·.2), ?_, related⟩
   rw [erase_ofMemo]
   simp only [configOf, found, Option.map_some]
@@ -1881,11 +1888,11 @@ theorem keyGuards_spec {counts numbers : Canonical.Points} {fixed : List (PID ×
 /-! ### Keys and histories -/
 
 /-- A history as keys hold it spawns its children where the history did. -/
-theorem childrenSpawned_erase (elapsed : PID → Nat → Nat) (root : Task Term) :
-    ∀ {inputs : List Input}, Settles elapsed root inputs → ChildrenSpawned elapsed root (eraseInputs inputs)
+theorem childrenSpawned_erase (elapsed : PID → Nat → Nat) {rootR root : Task Term} (rootBelow : Rebuilt rootR root) :
+    ∀ {inputs : List Input}, Settles elapsed rootR inputs → ChildrenSpawned elapsed root (eraseInputs inputs)
   | [], _ => trivial
   | input :: rest, ⟨settles, _, _, _, spawning⟩ => by
-    have previous := childrenSpawned_erase elapsed root settles
+    have previous := childrenSpawned_erase elapsed rootBelow settles
     by_cases dropped : input = .wait (.choose [])
     · have : eraseInputs (input :: rest) = eraseInputs rest := by simp [eraseInputs, dropped]
       rw [this]; exact previous
@@ -1895,10 +1902,10 @@ theorem childrenSpawned_erase (elapsed : PID → Nat → Nat) (root : Task Term)
       by_cases child : input = .child
       · subst child
         refine ⟨previous, ?_⟩
-        obtain ⟨below, -⟩ := replayAll_below elapsed root settles
+        obtain ⟨below, -⟩ := replayAll_below elapsed rootBelow settles
         have parent := spawning rfl
         revert below parent
-        generalize replayAll elapsed root rest = task
+        generalize replayAll elapsed rootR rest = task
         generalize replayAll elapsed root (eraseInputs rest) = task'
         intro below parent
         cases parent with
@@ -2736,13 +2743,14 @@ theorem tasksBelow_of_rebuilt {tasks tasks' : List (PID × Task Term)}
 
 /-- The histories of a key covering a reached configuration fit its renaming,
 and rebuild the children they spawned. -/
-theorem historiesFit {elapsed : PID → Nat → Nat} {roots : List (PID × Task Term)} {fixed : List (PID × Nat)}
+theorem historiesFit {elapsed : PID → Nat → Nat} {rootsR roots : List (PID × Task Term)} {fixed : List (PID × Nat)}
+    (rootsBelow : RootsBelow rootsR roots)
     (rooted : ∀ ρ : Renaming, (∀ entry ∈ fixed, ∀ n ≤ entry.2, ρ.count entry.1 n = n) → (∀ n, ρ.number [] n = n) →
       ∀ origin root, roots.lookup origin = some root → ρ.name origin = origin ∧
         TaskRenamed ρ origin (ResultRenamed.Same ρ) root root)
     {ρ : Renaming} {keyK : Canonical.Key} (fitsK : KeyFits elapsed fixed ρ keyK)
     {state : State} {tasks : List (PID × Task Term)} {hist : Hist} {finished : Option (Except Exception Term)}
-    (explained : Explained elapsed roots tasks hist)
+    (explained : Explained elapsed rootsR tasks hist)
     (renamedK : Canonical.rename ρ keyK = Canonical.erase (Canonical.Key.ofMemo (MemoKey.of state tasks hist finished false))) :
     ∀ processId origin inputs, (processId, some (origin, inputs)) ∈ keyK.tasks →
       HistoryFits elapsed ρ roots processId origin inputs := by
@@ -2771,12 +2779,13 @@ theorem historiesFit {elapsed : PID → Nat → Nat} {roots : List (PID × Task 
   have fixedOrigin := (rooted ρ fitsK.fixes fitsK.rootChildren origin root found).1
   rw [fixedOrigin] at sameOrigin
   subst sameOrigin
-  rw [found] at rootedC
-  simp only [Option.some.injEq] at rootedC
-  subst rootedC
+  obtain ⟨root', found', below⟩ := rootsBelow _ _ rootedC
+  rw [found] at found'
+  simp only [Option.some.injEq] at found'
+  subst found'
   rw [filter_waits fun input mem => (erased input mem).2] at sameInputs
   rw [← sameInputs]
-  exact childrenSpawned_erase elapsed _ settles
+  exact childrenSpawned_erase elapsed below settles
 
 /-- Each step of a covered configuration leads to a covered one. -/
 theorem Covered.step {elapsed : PID → Nat → Nat} (ignores : ∀ processId processId' count,
@@ -2787,11 +2796,12 @@ theorem Covered.step {elapsed : PID → Nat → Nat} (ignores : ∀ processId pr
     (rooted : ∀ ρ : Renaming, (∀ entry ∈ fixed, ∀ n ≤ entry.2, ρ.count entry.1 n = n) → (∀ n, ρ.number [] n = n) →
       ∀ origin root, roots.lookup origin = some root → ρ.name origin = origin ∧
         TaskRenamed ρ origin (ResultRenamed.Same ρ) root root)
+    {rootsR : List (PID × Task Term)} (rootsBelow : RootsBelow rootsR roots)
     {state : State} {tasks : List (PID × Task Term)} {finished : Option (Except Exception Term)} {hist : Hist}
-    (covered : Covered elapsed roots fixed keys (.running state tasks finished false) hist)
+    (covered : Covered elapsed rootsR fixed keys (.running state tasks finished false) hist)
     {key : Key} {event : Event} {next : Config Term} {forced : Bool}
     (mem : (key, event, next, forced) ∈ (Config.running state tasks finished false).taggedSteps) :
-    Covered elapsed roots fixed keys next (hist.step state tasks key event) := by
+    Covered elapsed rootsR fixed keys next (hist.step state tasks key event) := by
   obtain ⟨reachable, explained, keyK, member, ρ, fitsK, state₀, tasks₀, finished₀, same, renamedK⟩ := covered
   simp only [Config.running.injEq, and_true] at same
   obtain ⟨rfl, rfl, rfl⟩ := same
@@ -2807,12 +2817,12 @@ theorem Covered.step {elapsed : PID → Nat → Nat} (ignores : ∀ processId pr
   have explained' := Explained.step explained within distinct mem distinctNext
   refine ⟨reachable', explained', ?_⟩
   -- The configuration above the reached one, rebuilt from its key erased.
-  have explainedC : Explained elapsed roots tasks hist := explained
+  have explainedC : Explained elapsed rootsR tasks hist := explained
   obtain ⟨tasksX, histX, rebuiltX, rebuiltTasks⟩ := configOf_erase (roots := roots) (finished := finished)
-    (exhausted := false) elapsed explainedC within
+    (exhausted := false) elapsed rootsBelow explainedC within
   -- The configuration the key stands for, which renames to it.
   obtain ⟨⟨configD, histD, rebuiltD, -, -, successorsD⟩⟩ := closes keyK member
-  have historiesK := historiesFit rooted fitsK explainedC renamedK
+  have historiesK := historiesFit rootsBelow rooted fitsK explainedC renamedK
   obtain ⟨configX', histX', rebuiltX', renamedD⟩ := configOf_rename elapsed ignores ρ
     (rooted ρ fitsK.fixes fitsK.rootChildren) rebuiltD historiesK
   rw [renamedK, rebuiltX] at rebuiltX'
@@ -2987,10 +2997,10 @@ theorem Covered.step {elapsed : PID → Nat → Nat} (ignores : ∀ processId pr
     exact (erase_ofMemo_wait pids).symm
 
 /-- A root computation related to itself gives a root task related to itself. -/
-theorem taskRenamed_root {ρ : Renaming} {computation : Result Term}
+theorem taskRenamed_root {ρ : Renaming} {computation : Result Term} {turns : Option Nat}
     (related : Equivariant.Rel ρ [] computation computation) :
-    TaskRenamed ρ [] (ResultRenamed.Same ρ) (Task.root computation) (Task.root computation) :=
-  ⟨ResultRenamed.Same ρ, related, fun _ _ renamed => .some renamed, .none, .top⟩
+    TaskRenamed ρ [] (ResultRenamed.Same ρ) (Task.root computation turns) (Task.root computation turns) :=
+  ⟨ResultRenamed.Same ρ, related, fun _ _ renamed => .some renamed, .none, .top _⟩
 
 /-- A renaming that keeps the root's counts and children keeps the empty
 environment. -/
@@ -3018,14 +3028,14 @@ theorem rel_get_inv {ρ : Renaming} {next : Environment → Result Term}
 /-- The start phase of a program related to itself, through environments a
 renaming keeps, ends in a running configuration whose root task is related to
 itself. -/
-theorem start_phase {elapsed : PID → Nat → Nat} {bound : Nat} {ρ : Renaming}
+theorem start_phase {elapsed : PID → Nat → Nat} {turns : Option Nat} {bound : Nat} {ρ : Renaming}
     (fixes : ∀ n ≤ bound, ρ.count [] n = n) :
     ∀ (fuel : Nat) (env : Environment) (computation : Result Term) (result : Config Term),
-      started.go (.start env computation elapsed) fuel = some result →
-      startsAt bound (.start env computation elapsed) fuel = true →
+      started.go (.start env computation elapsed turns) fuel = some result →
+      startsAt bound (.start env computation elapsed turns) fuel = true →
       Equivariant.Rel ρ [] computation computation → ρ.envOf [] env = env →
       ∃ env' computation', result = .running (State.initial env' elapsed)
-          [(env'.currentPid, Task.root computation')] none false ∧
+          [(env'.currentPid, Task.root computation' turns)] none false ∧
         env'.currentPid = [] ∧ Equivariant.Rel ρ [] computation' computation'
   | 0, _, _, _, found, _, _, _ => by simp [started.go] at found
   | fuel + 1, env, computation, result, found, starts, related, kept => by
@@ -3060,7 +3070,8 @@ keep. -/
 theorem rooted_of_equivariant {computation : Result Term} {elapsed : PID → Nat → Nat} {state : State}
     {tasks : List (PID × Task Term)} {finished : Option (Except Exception Term)} {exhausted : Bool}
     (found : started computation elapsed = some (.running state tasks finished exhausted))
-    (starts : startsAt (((fixedOf state).lookup []).getD 0) (.start {} computation elapsed) 1000 = true)
+    (starts : startsAt (((fixedOf state).lookup []).getD 0)
+      (.start {} computation elapsed (some Canonical.turnsLeft)) 1000 = true)
     (equivariant : ∀ ρ : Renaming, (∀ n, ρ.number [] n = n) → Equivariant.Rel ρ [] computation computation) :
     ∀ ρ : Renaming, (∀ entry ∈ fixedOf state, ∀ n ≤ entry.2, ρ.count entry.1 n = n) → (∀ n, ρ.number [] n = n) →
       ∀ origin root, tasks.lookup origin = some root → ρ.name origin = origin ∧
@@ -3103,16 +3114,17 @@ theorem Covered.accepted {elapsed : PID → Nat → Nat} (ignores : ∀ processI
       accept (.running state tasks finished exhausted) = true → accept config' = true)
     (acceptBelow : ∀ config config', ConfigBelow .positive config config' → accept config' = true →
       accept config = true)
-    {config : Config Term} {hist : Hist} (covered : Covered elapsed roots fixed keys config hist) :
+    {rootsR : List (PID × Task Term)} (rootsBelow : RootsBelow rootsR roots)
+    {config : Config Term} {hist : Hist} (covered : Covered elapsed rootsR fixed keys config hist) :
     accept config = true := by
   obtain ⟨reachable, explained, keyK, member, ρ, fitsK, state, tasks, finished, rfl, renamedK⟩ := covered
   have within : state.elapsed = elapsed := reachable.1.1.2.1
-  replace explained : Explained elapsed roots tasks hist := explained
+  replace explained : Explained elapsed rootsR tasks hist := explained
   obtain ⟨tasksX, histX, rebuiltX, rebuiltTasks⟩ := configOf_erase (roots := roots) (finished := finished)
-    (exhausted := false) elapsed explained within
+    (exhausted := false) elapsed rootsBelow explained within
   obtain ⟨⟨configD, histD, rebuiltD, -, acceptedD, -⟩⟩ := closes keyK member
   obtain ⟨configX', histX', rebuiltX', renamedD⟩ := configOf_rename elapsed ignores ρ
-    (rooted ρ fitsK.fixes fitsK.rootChildren) rebuiltD (historiesFit rooted fitsK explained renamedK)
+    (rooted ρ fitsK.fixes fitsK.rootChildren) rebuiltD (historiesFit rootsBelow rooted fitsK explained renamedK)
   rw [renamedK, rebuiltX] at rebuiltX'
   simp only [Option.some.injEq, Prod.mk.injEq] at rebuiltX'
   obtain ⟨rfl, rfl⟩ := rebuiltX'
@@ -3133,21 +3145,23 @@ theorem Covered.run {elapsed : PID → Nat → Nat} (ignores : ∀ processId pro
     (rooted : ∀ ρ : Renaming, (∀ entry ∈ fixed, ∀ n ≤ entry.2, ρ.count entry.1 n = n) → (∀ n, ρ.number [] n = n) →
       ∀ origin root, roots.lookup origin = some root → ρ.name origin = origin ∧
         TaskRenamed ρ origin (ResultRenamed.Same ρ) root root)
+    {rootsR : List (PID × Task Term)} (rootsBelow : RootsBelow rootsR roots)
     {config last : Config Term} {events : List Event} (run : Run config events last) :
-    ∀ {hist : Hist}, Covered elapsed roots fixed keys config hist → ∃ hist', Covered elapsed roots fixed keys last hist' := by
+    ∀ {hist : Hist}, Covered elapsed rootsR fixed keys config hist → ∃ hist', Covered elapsed rootsR fixed keys last hist' := by
   induction run with
   | refl => exact fun covered => ⟨_, covered⟩
   | step step _ ih =>
     intro hist covered
     obtain ⟨-, -, -, -, state, tasks, finished, rfl, -⟩ := covered.keyed
     obtain ⟨key, forced, mem⟩ := Config.tagged_of_step step
-    exact ih (Covered.step ignores closes rootPids rooted covered mem)
+    exact ih (Covered.step ignores closes rootPids rooted rootsBelow covered mem)
 
 /-- A step from a configuration starting stays starting, with the same time
 elapsed, or begins running. -/
-theorem start_successors {env : Environment} {computation : Result Term} {elapsed : PID → Nat → Nat} :
-    ∀ step ∈ (Config.start env computation elapsed).successors,
-      (∃ env' computation', step.2 = .start env' computation' elapsed) ∨
+theorem start_successors {env : Environment} {computation : Result Term} {elapsed : PID → Nat → Nat}
+    {turns : Option Nat} :
+    ∀ step ∈ (Config.start env computation elapsed turns).successors,
+      (∃ env' computation', step.2 = .start env' computation' elapsed turns) ∨
       ∃ state tasks finished, step.2 = .running state tasks finished false := by
   intro step mem
   simp only [Config.successors] at mem
@@ -3160,26 +3174,26 @@ theorem start_successors {env : Environment} {computation : Result Term} {elapse
 
 /-- The start phase `started` follows is the only way runs from its first
 configuration go: they stay in it or go through where it ends. -/
-theorem started_go {elapsed : PID → Nat → Nat} {result : Config Term} :
+theorem started_go {elapsed : PID → Nat → Nat} {turns : Option Nat} {result : Config Term} :
     ∀ (fuel : Nat) (env : Environment) (computation : Result Term),
-      started.go (.start env computation elapsed) fuel = some result →
-      (∃ events, Run (.start env computation elapsed) events result) ∧
-      ∀ events last, Run (.start env computation elapsed) events last →
-        (∃ env' computation', last = .start env' computation' elapsed) ∨ ∃ events', Run result events' last
+      started.go (.start env computation elapsed turns) fuel = some result →
+      (∃ events, Run (.start env computation elapsed turns) events result) ∧
+      ∀ events last, Run (.start env computation elapsed turns) events last →
+        (∃ env' computation', last = .start env' computation' elapsed turns) ∨ ∃ events', Run result events' last
   | 0, _, _, found => by simp [started.go] at found
   | fuel + 1, env, computation, found => by
     simp only [started.go] at found
-    have kinds := start_successors (env := env) (computation := computation) (elapsed := elapsed)
+    have kinds := start_successors (env := env) (computation := computation) (elapsed := elapsed) (turns := turns)
     revert found kinds
-    generalize stepped : (Config.start env computation elapsed).successors = steps
+    generalize stepped : (Config.start env computation elapsed turns).successors = steps
     intro found kinds
     match steps, found, kinds with
     | [(event, next)], found, kinds =>
-      have only : ∀ event' next', Step (.start env computation elapsed) event' next' → next' = next := by
+      have only : ∀ event' next', Step (.start env computation elapsed turns) event' next' → next' = next := by
         intro event' next' step
         simp only [Step, stepped, List.mem_singleton, Prod.mk.injEq] at step
         exact step.2
-      have first : Step (.start env computation elapsed) event next := by
+      have first : Step (.start env computation elapsed turns) event next := by
         simp only [Step, stepped, List.mem_singleton]
       simp only at found
       rcases kinds _ List.mem_cons_self with ⟨env', computation', same⟩ | ⟨state, tasks, finished, same⟩
@@ -3211,6 +3225,33 @@ theorem started_go {elapsed : PID → Nat → Nat} {result : Config Term} :
     | [], found, _ => simp at found
     | _ :: _ :: _, found, _ => simp at found
 
+/-- The start phase goes alike whatever turns the run's loops take, ending
+with a root task that takes them. -/
+theorem started_go_turns {elapsed : PID → Nat → Nat} {chosen turns : Option Nat} :
+    ∀ (fuel : Nat) (env : Environment) (computation : Result Term) (result : Config Term),
+      started.go (.start env computation elapsed chosen) fuel = some result →
+      ∃ state processId computation', result = .running state [(processId, Task.root computation' chosen)] none false ∧
+        started.go (.start env computation elapsed turns) fuel =
+          some (.running state [(processId, Task.root computation' turns)] none false)
+  | 0, _, _, _, found => by simp [started.go] at found
+  | fuel + 1, env, computation, result, found => by
+    cases computation with
+    | get next =>
+      simp only [started.go, Config.successors] at found ⊢
+      exact started_go_turns fuel env (next env) result found
+    | set updated next =>
+      simp only [started.go, Config.successors] at found ⊢
+      exact started_go_turns fuel updated next result found
+    | ok value => simp [started.go, Config.successors, isRequest] at found
+    | error exception => simp [started.go, Config.successors, isRequest] at found
+    | _ =>
+      simp only [started.go, Config.successors, isRequest, ite_true] at found ⊢
+      cases fuel with
+      | zero => simp [started.go] at found
+      | succ fuel =>
+        simp only [started.go, Option.some.injEq] at found ⊢
+        exact ⟨_, _, _, found.symm, rfl⟩
+
 /-- A key `keyOf` gives is renamed by its expansion to the configuration's key
 erased, and passes the guards. -/
 theorem keyOf_spec {fixed : List (PID × Nat)} {state : State} {tasks : List (PID × Task Term)} {hist : Hist}
@@ -3233,10 +3274,11 @@ theorem keyOf_spec {fixed : List (PID × Nat)} {state : State} {tasks : List (PI
     exact ⟨counts, numbers, guards⟩
   · cases keyed
 
-/-- A closed program accepts every configuration its runs reach, when its
-first processes are their own renamings for any renaming that fixes what they
-allocated before starting to run, and accepting is kept by renamings that fit
-the state and keep the root's children, by taking turns of loops, and holds while the program starts.
+/-- A closed program accepts every configuration its runs reach, whatever
+turns its loops take, when its first processes are their own renamings for any
+renaming that fixes what they allocated before starting to run, and accepting
+is kept by renamings that fit the state and keep the root's children, by taking
+turns of loops, and holds while the program starts.
 
 Configurations are accepted when one above them is, with more turns left in
 its loops, or with a task in place of one waiting for a choice from no values.
@@ -3246,14 +3288,15 @@ ends may be below one that does not. -/
 theorem closed_sound {computation : Result Term} {accept : Config Term → Bool} {budget : Nat}
     {time : Nat → Nat} (closes : closed computation accept budget time = true)
     (equivariant : ∀ ρ : Renaming, (∀ n, ρ.number [] n = n) → Equivariant.Rel ρ [] computation computation)
-    (startAccepted : ∀ env computation', accept (.start env computation' fun _ count => time count) = true)
+    (startAccepted : ∀ env computation' turns, accept (.start env computation' (fun _ count => time count) turns) = true)
     (acceptRenamed : ∀ ρ state tasks finished exhausted config', ρ.Fits state → (∀ n, ρ.number [] n = n) →
       ConfigRenamed ρ (ResultRenamed.Same ρ) (.running state tasks finished exhausted) config' →
       accept (.running state tasks finished exhausted) = true → accept config' = true)
     (acceptBelow : ∀ config config', ConfigBelow .positive config config' → accept config' = true →
       accept config = true) :
-    ∀ events config, Run (.start {} computation fun _ count => time count) events config → accept config = true := by
-  intro events config run
+    ∀ turns events config, Run (.start {} computation (fun _ count => time count) turns) events config →
+      accept config = true := by
+  intro turns events config run
   have ignores : ∀ processId processId' count,
       (fun (_ : PID) count => time count) processId count = (fun (_ : PID) count => time count) processId' count :=
     fun _ _ _ => rfl
@@ -3264,48 +3307,62 @@ theorem closed_sound {computation : Result Term} {accept : Config Term → Bool}
   | none => rw [found] at closes; cases closes
   | some first =>
   rw [found] at closes
-  rcases first with _ | ⟨state, tasks, finished, exhausted⟩
-  · cases closes
+  -- The run's start phase ends alike, with a root taking the run's turns.
+  obtain ⟨state, processId, computation₀, rfl, foundR⟩ := started_go_turns (turns := turns) 1000 {} computation _ found
   simp only [Bool.and_eq_true, List.all_eq_true, beq_iff_eq] at closes
   obtain ⟨⟨rootPids, starts⟩, closes⟩ := closes
   have rooted := rooted_of_equivariant found starts equivariant
   revert closes
-  cases keyed : keyOf (fixedOf state) (.running state tasks finished exhausted) (Hist.initial tasks) with
+  cases keyed : keyOf (fixedOf state) (.running state [(processId, Task.root computation₀ (some Canonical.turnsLeft))]
+    none false) (Hist.initial [(processId, Task.root computation₀ (some Canonical.turnsLeft))]) with
   | none => intro closes; cases closes
   | some start =>
   intro closes
   simp only at closes
   revert closes
-  cases searched : keysFrom elapsed tasks (fixedOf state) budget [start] (({} : Std.HashSet Canonical.Key).insert start) with
+  cases searched : keysFrom elapsed [(processId, Task.root computation₀ (some Canonical.turnsLeft))] (fixedOf state)
+    budget [start] (({} : Std.HashSet Canonical.Key).insert start) with
   | none => intro closes; cases closes
   | some keys =>
   intro closes
   simp only at closes
   obtain ⟨startMember, checked⟩ := closedUnder_spec closes
   -- The start phase, and the run from where it ends.
-  obtain ⟨⟨eventsS, runS⟩, through⟩ := started_go 1000 {} computation found
+  obtain ⟨⟨eventsS, runS⟩, through⟩ := started_go 1000 {} computation foundR
   rcases through events config run with ⟨env, computation', rfl⟩ | ⟨events', run'⟩
-  · exact startAccepted env computation'
+  · exact startAccepted env computation' turns
   -- The first running configuration is covered by the start key.
   have reachableS := Config.Reachable.run' (⟨⟨rfl, trivial, trivial⟩, trivial⟩ :
-    (Config.start {} computation elapsed : Config Term).Reachable elapsed) runS
+    (Config.start {} computation elapsed turns : Config Term).Reachable elapsed) runS
   obtain ⟨counts, numbers, renamedStart, guarded⟩ := keyOf_spec keyed
   obtain ⟨fitsτ, historiesτ, fixesτ, rootτ⟩ := keyGuards_spec guarded elapsed
-  obtain ⟨⟨-, -, -, notExhausted, -, -⟩⟩ := checked start startMember
-  have exhaustedFalse : exhausted = false := by
-    have := congrArg Canonical.Key.exhausted renamedStart
-    rw [rename_exhausted, erase_ofMemo] at this
-    simp only at this
-    rw [← this, notExhausted]
-  subst exhaustedFalse
-  have rootedAll := rooted
-  have covered : Covered elapsed tasks (fixedOf state) keys (.running state tasks finished false)
-      (Hist.initial tasks) :=
+  have rootsBelow : RootsBelow [(processId, Task.root computation₀ turns)]
+      [(processId, Task.root computation₀ (some Canonical.turnsLeft))] := by
+    intro origin rootR found'
+    simp only [List.lookup_cons, List.lookup_nil] at found' ⊢
+    split at found'
+    · simp only [Option.some.injEq] at found'
+      subst found'
+      have positive : ∀ fuel, Counts.positive (turns.getD fuel) ((some Canonical.turnsLeft).getD fuel) := by
+        intro fuel _
+        rw [Option.getD_some]
+        exact turnsLeft_pos
+      exact ⟨_, rfl, .same (.top _ _ positive), fresh_of_same⟩
+    · cases found'
+  -- Keys see only the processes' pids, which the run's roots share.
+  have sameKey : MemoKey.of state [(processId, Task.root computation₀ turns)]
+      (Hist.initial [(processId, Task.root computation₀ turns)]) none false =
+      MemoKey.of state [(processId, Task.root computation₀ (some Canonical.turnsLeft))]
+        (Hist.initial [(processId, Task.root computation₀ (some Canonical.turnsLeft))]) none false := by
+    simp only [MemoKey.of, Hist.initial, List.map_cons, List.map_nil]
+  have covered : Covered elapsed [(processId, Task.root computation₀ turns)] (fixedOf state) keys
+      (.running state [(processId, Task.root computation₀ turns)] none false)
+      (Hist.initial [(processId, Task.root computation₀ turns)]) :=
     ⟨reachableS, Explained.initial reachableS.2.1, start, startMember, _,
-      ⟨fitsτ, historiesτ, fixesτ, rootτ⟩, state, tasks, finished, rfl, renamedStart⟩
+      ⟨fitsτ, historiesτ, fixesτ, rootτ⟩, state, _, none, rfl, by rw [sameKey]; exact renamedStart⟩
   obtain ⟨hist', covered'⟩ := Covered.run ignores checked (fun entry inside => rootPids entry inside)
-    rootedAll run' covered
-  exact Covered.accepted ignores checked rootedAll acceptRenamed acceptBelow covered'
+    rooted rootsBelow run' covered
+  exact Covered.accepted ignores checked rooted acceptRenamed acceptBelow rootsBelow covered'
 
 
 /-- A closed program, accepting only configurations that never canceled a
@@ -3316,16 +3373,18 @@ theorem closed_sound_uncanceled {computation : Result Term} {accept : Config Ter
     {time : Nat → Nat}
     (closes : closed computation (fun config => accept config && config.uncanceled) budget time = true)
     (equivariant : ∀ ρ : Renaming, (∀ n, ρ.number [] n = n) → Equivariant.Rel ρ [] computation computation)
-    (startAccepted : ∀ env computation', accept (.start env computation' fun _ count => time count) = true)
+    (startAccepted : ∀ env computation' turns,
+      accept (.start env computation' (fun _ count => time count) turns) = true)
     (acceptRenamed : ∀ ρ state tasks finished exhausted config', ρ.Fits state → (∀ n, ρ.number [] n = n) →
       ConfigRenamed ρ (ResultRenamed.Same ρ) (.running state tasks finished exhausted) config' →
       accept (.running state tasks finished exhausted) = true → accept config' = true)
     (acceptBelow : ∀ config config', ConfigBelow .positive config config' → accept config' = true →
       accept config = true)
     (ignores : ∀ config : Config Term, accept (config.withElapsed fun _ count => time count) = accept config) :
-    ∀ elapsed events config, Run (.start {} computation elapsed) events config → accept config = true := by
+    ∀ turns elapsed events config, Run (.start {} computation elapsed turns) events config →
+      accept config = true := by
   have sound := closed_sound closes equivariant
-    (fun env computation' => by simp [startAccepted, Config.uncanceled])
+    (fun env computation' turns => by simp [startAccepted, Config.uncanceled])
     (fun ρ state tasks finished exhausted config' fits children renamed accepted => by
       simp only [Bool.and_eq_true] at accepted ⊢
       refine ⟨acceptRenamed ρ state tasks finished exhausted _ fits children renamed accepted.1, ?_⟩
@@ -3349,16 +3408,16 @@ theorem closed_sound_uncanceled {computation : Result Term} {accept : Config Ter
       cases exhausted'
       · simpa [Config.uncanceled] using this
       · simp [Config.uncanceled] at this)
-  intro elapsed events config run
+  intro turns elapsed events config run
   suffices mirrored : ∀ {first events last}, Run first events last →
-      (∃ events₀, Run (.start {} computation fun _ count => time count) events₀
+      (∃ events₀, Run (.start {} computation (fun _ count => time count) turns) events₀
         (first.withElapsed fun _ count => time count)) → accept last = true from
     mirrored run ⟨[], .refl⟩
   intro first events last run reached
   induction run with
   | @refl current =>
     obtain ⟨events₀, run₀⟩ := reached
-    have accepted := sound _ _ run₀
+    have accepted := sound _ _ _ run₀
     rw [Bool.and_eq_true] at accepted
     rw [← ignores]
     exact accepted.1
@@ -3375,7 +3434,7 @@ theorem closed_sound_uncanceled {computation : Result Term} {accept : Config Ter
         rw [Config.cancelsTimer_retime]; exact cancelsTimer
       obtain ⟨event₀, canceledNext, cancelingStep, timerCanceled⟩ :=
         Config.timerCanceled_of_cancelsTimer cancels₀
-      have accepted := sound _ _ (run₀.join (.single cancelingStep))
+      have accepted := sound _ _ _ (run₀.join (.single cancelingStep))
       rw [Bool.and_eq_true] at accepted
       exfalso
       rcases canceledNext with _ | ⟨state, tasks, finished, exhausted⟩

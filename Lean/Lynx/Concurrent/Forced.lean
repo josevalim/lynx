@@ -5205,7 +5205,7 @@ private def Config.Distinct : Config α → Prop
 private theorem Config.Distinct.step {elapsed : PID → Nat → Nat} {config next : Config α} {event : Event}
     (within : config.Within elapsed) (distinct : config.Distinct) (step : Step config event next) : next.Distinct := by
   cases config with
-  | start env computation elapsed' =>
+  | start env computation elapsed' turns =>
     simp only [Step, Config.successors] at step
     split at step
     · simp only [List.mem_singleton, Prod.mk.injEq] at step; obtain ⟨-, rfl⟩ := step; trivial
@@ -5517,7 +5517,7 @@ private def Config.Unborn : Config α → Prop
 private theorem Config.Unborn.step {elapsed : PID → Nat → Nat} {config next : Config α} {event : Event}
     (reachable : config.Reachable elapsed) (unborn : config.Unborn) (step : Step config event next) : next.Unborn := by
   cases config with
-  | start env computation elapsed' =>
+  | start env computation elapsed' turns =>
     simp only [Step, Config.successors] at step
     split at step
     · simp only [List.mem_singleton, Prod.mk.injEq] at step; obtain ⟨-, rfl⟩ := step; trivial

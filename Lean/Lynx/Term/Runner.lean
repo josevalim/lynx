@@ -83,7 +83,7 @@ private def schedule : List ScheduleChoice → ScheduleChoice × List ScheduleCh
 
 /-- The root's environment while it is live, and its last one once it ends. -/
 private def track (root : PID) (env : Environment) : Config α → Environment
-  | .start env _ _ => env
+  | .start env _ _ _ => env
   | .running state _ _ _ => if state.alive root then state.view root else env
 
 /-- Follow steps until none remain, with the root's last environment. -/

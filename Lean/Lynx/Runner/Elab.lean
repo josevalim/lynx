@@ -444,7 +444,7 @@ private meta def kernelHints (accept depth config : Expr) : TacticM Expr := do
       {error.toMessageData}"
     return fallback
 
-/-- Check a goal `Lynx.Concurrent.check accept depth (.start env computation elapsed) = true`
+/-- Check a goal `Lynx.Concurrent.check accept depth (.start env computation elapsed turns) = true`
 for programs returning terms as `checkGuidedTerm` checks it, with hints, which
 the kernel evaluates. Other goals are left as they are. -/
 private meta def guideCheck : TacticM Unit := withMainContext do
@@ -453,12 +453,12 @@ private meta def guideCheck : TacticM Unit := withMainContext do
   let some (_, check, _) := type.eq? | return
   let_expr Lynx.Concurrent.check result accept depth config := check | return
   unless ← isDefEq result (mkConst ``Lynx.Term) do return
-  let_expr Lynx.Concurrent.Config.start _ env computation elapsed := config | return
+  let_expr Lynx.Concurrent.Config.start _ env computation elapsed turns := config | return
   let hints ← kernelHints accept depth config
   let guided := mkApp4 (mkConst ``Lynx.Concurrent.checkGuidedTerm) accept depth hints config
   let checked ← mkFreshExprSyntheticOpaqueMVar (← mkEq guided (mkConst ``Bool.true))
   goal.assign (mkAppN (mkConst ``Lynx.Concurrent.check_of_checkGuidedTerm)
-    #[accept, depth, hints, env, computation, elapsed, checked])
+    #[accept, depth, hints, env, computation, elapsed, turns, checked])
   replaceMainGoal [checked.mvarId!]
 
 /-- Prove a goal `lhs = true` by kernel evaluation, such as
