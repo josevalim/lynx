@@ -4,7 +4,7 @@ public import Lynx.Runner.Equivariant
 public import Lynx.Modules
 
 /-! Equivariance of the built-ins translated code calls (`f.equivariant`),
-proven by `lynx_equivariant` from their definitions. Built-ins that order,
+proven by `lynx_internal_equivariant` from their definitions. Built-ins that order,
 hash or enumerate pids or references have no lemma: code reaching them is
 proven only through their marked variants (`Lynx.Term.Marked`). -/
 
@@ -34,7 +34,7 @@ public theorem _root_.Lynx.Term.sendElsewhere.equivariant (ρ : Lynx.Concurrent.
     (destination : Lynx.Term) :
     Lynx.Concurrent.Equivariant.Rel ρ owner (Lynx.Term.sendElsewhere (α := Lynx.Term) destination)
       (Lynx.Term.sendElsewhere (destination.rename ρ)) := by
-  lynx_equivariant
+  lynx_internal_equivariant
 
 lynx_equivariant_lemmas
   Erlang.erlang.«self/0» Erlang.erlang.«send/2» Erlang.erlang.«monitor/2» Erlang.erlang.«demonitor/1»

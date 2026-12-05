@@ -7,7 +7,7 @@ public import Lynx.Term.Marked
 references, take the renamed steps. Laws over any number of moves merge
 configurations that differ by such a renaming (`Lynx.Concurrent.Renaming`), so
 the programs they run must be equivariant. Translated functions are proven so
-by the runner's `lynx_equivariant`, which walks each one with the lemmas here:
+by the runner's `lynx_internal_equivariant`, which walks each one with the lemmas here:
 how binds, guards, handlers and the translation's fall-through combine related
 computations, and, under each function's name (`f.equivariant`), the built-ins
 the code calls. A built-in that orders, hashes or enumerates pids or references
