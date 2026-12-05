@@ -98,13 +98,16 @@ private def looping : Result := do
     .request (.iterate 0 state) fun _ => .ok .nil
   .request (.iterate 4 (.tuple #[held, child])) turn
 
-/-- An increasing renaming that moves every number but zero. -/
+/-- An increasing renaming that moves every child number but zero. It keeps
+reference counts, as keys are stable only under renamings that fit every
+environment they hold (`Lynx.Concurrent.Renaming.EnvFits`), and these programs
+hold environments at every count from zero. -/
 private def spread : Renaming where
   number _ n := if n = 0 then 0 else 2 * n + 1
   increasing _ a b lt := by split <;> split <;> omega
   zero _ := rfl
-  count _ n := if n = 0 then 0 else 3 * n + 2
-  countIncreasing _ a b lt := by split <;> split <;> omega
+  count _ n := n
+  countIncreasing _ _ _ lt := lt
   countZero _ := rfl
 
 /-- How many configurations a program reaches, the keys whose renaming does

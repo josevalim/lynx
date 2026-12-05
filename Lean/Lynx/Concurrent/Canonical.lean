@@ -122,8 +122,14 @@ def state (state : StateKey) : m StateKey :=
     persistent := ← persistent names state.persistent
     published := ← state.published.mapM fun (pid, published) => return (← names.pid pid, ← term names published) }
 
-/-- An environment, renamed, its counter by its process's map. -/
-def environment (env : Environment) : m Environment :=
+/-- An environment, renamed, its counter by its process's map. The two
+numbers after its counter are the references a process allocates next from it
+(`make_ref/0`, and `GenServer.start`'s tag and monitor), which it may hold
+without anything else showing them, so they are visited too: a renaming of the
+key then fits the environment (`Lynx.Concurrent.Renaming.EnvFits`). -/
+def environment (env : Environment) : m Environment := do
+  let _ ← names.count env.currentPid (env.refCounter + 1)
+  let _ ← names.count env.currentPid (env.refCounter + 2)
   return { env with
     currentPid := ← names.pid env.currentPid
     refCounter := ← names.count env.currentPid env.refCounter
@@ -231,8 +237,9 @@ private def addPid (pid : PID) : StateM Collected Unit :=
 
 /-- Collects the points of what it traverses, renaming nothing. A live
 process's counters are its largest points, and the expansion shifts the
-numbers above the last point by one, so the numbers it allocates next need no
-points of their own. -/
+numbers above the last point by one, so what a live process allocates later
+needs no points of its own. The references an environment allocates next are
+points (`environment`), as the process may hold them unseen. -/
 private def collect : Names (StateM Collected) where
   pid pid := do addPid pid; return pid
   ref reference := do
@@ -306,9 +313,16 @@ def ofRenaming (ρ : Renaming) : Names Id where
 def rename (ρ : Renaming) (k : Key) : Key := Id.run (key (ofRenaming ρ) k)
 
 /-- The canonical key of a key, and the renaming that gives it back
-(`rename`), with the turns its loops have left erased (`erase`). -/
-def canonical (k : Key) : Key × Renaming :=
+(`rename`), with the turns its loops have left erased (`erase`). The renaming
+leaves each process's counts up to the one `fixed` gives as they are: those a
+process allocated before the run started, which its first task may hold
+without any key showing them. Only roots have such counts, as the run starts
+with one process. -/
+def canonical (k : Key) (fixed : List (PID × Nat) := []) : Key × Renaming :=
   let collected := (key collect k).run {} |>.2
+  -- Counts a process may hold without any key showing them stay as they are.
+  let collected := fixed.foldl (init := collected) fun collected (owner, upTo) =>
+    ((List.range (upTo + 1)).forM (addCount owner) |>.run collected).2
   let counts := sorted collected.counts
   let numbers := sorted collected.numbers
   let rankedNumbers := ranks numbers
