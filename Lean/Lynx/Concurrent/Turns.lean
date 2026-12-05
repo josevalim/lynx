@@ -22,19 +22,19 @@ namespace Lynx.Concurrent
 abbrev Counts := Nat → Nat → Prop
 
 /-- The second loop has turns left whenever the first does. -/
-def Counts.positive : Counts := fun remaining remaining' => 0 < remaining → 0 < remaining'
+abbrev Counts.positive : Counts := fun remaining remaining' => 0 < remaining → 0 < remaining'
 
 /-- Any turns left. -/
-def Counts.any : Counts := fun _ _ => True
+abbrev Counts.any : Counts := fun _ _ => True
 
-/-- Loops alike, but for their turns left, which compare by `counts`. -/
+/-- Loops alike, but for their turns left, which compare by `counts`. Loops of
+processes spawned inside a turn keep their counts, which keys do not erase. -/
 inductive LoopBelow (counts : Counts) {β : Type} : Loop β → Loop β → Prop
   | top : LoopBelow counts .top .top
   | turns {remaining remaining' : Nat} (body : Term → Result β) (le : counts remaining remaining') :
       LoopBelow counts (.turns remaining body) (.turns remaining' body)
   | withinNone : LoopBelow counts (.within none) (.within none)
-  | withinSome {remaining remaining' : Nat} (le : counts remaining remaining') :
-      LoopBelow counts (.within (some remaining)) (.within (some remaining'))
+  | withinSome (remaining : Nat) : LoopBelow counts (.within (some remaining)) (.within (some remaining))
 
 /-- Processes alike but for their loops' turns left, compared by `counts`, or
 the first waiting forever, as its loop ran out (`Loop.idle`), where the second
@@ -65,7 +65,7 @@ theorem LoopBelow.any {counts : Counts} {β : Type} {loop loop' : Loop β} :
   | .top => .top
   | .turns body _ => .turns body trivial
   | .withinNone => .withinNone
-  | .withinSome _ => .withinSome trivial
+  | .withinSome remaining => .withinSome remaining
 
 theorem TaskBelow.any {counts : Counts} {α : Type} {task task' : Task α} :
     TaskBelow counts task task' → TaskBelow .any task task'
@@ -99,20 +99,16 @@ theorem LoopBelow.continue {β : Type} {loop loop' : Loop β} (below : LoopBelow
         cases remaining' with
         | zero => exact absurd (le (Nat.succ_pos _)) (Nat.lt_irrefl _)
         | succ remaining' => exact .inl ⟨rfl, .turns _ trivial⟩
-    | withinNone => exact .inl ⟨rfl, .withinSome trivial⟩
-    | withinSome le =>
-      rename_i remaining remaining'
+    | withinNone => exact .inl ⟨rfl, .withinSome _⟩
+    | withinSome remaining =>
       cases remaining with
       | zero => exact .inr ⟨fuel, argument, rfl, rfl⟩
-      | succ remaining =>
-        cases remaining' with
-        | zero => exact absurd (le (Nat.succ_pos _)) (Nat.lt_irrefl _)
-        | succ remaining' => exact .inl ⟨rfl, .withinSome trivial⟩
+      | succ remaining => exact .inl ⟨rfl, .withinSome _⟩
   all_goals exact .inl ⟨rfl, below.any⟩
 
 /-- A spawned child's loop is alike. -/
-theorem LoopBelow.child {counts : Counts} {β : Type} {loop loop' : Loop β} (below : LoopBelow counts loop loop') :
-    LoopBelow .any loop.child loop'.child := by
+theorem LoopBelow.child {counts counts' : Counts} {β : Type} {loop loop' : Loop β}
+    (below : LoopBelow counts loop loop') : LoopBelow counts' loop.child loop'.child := by
   cases below <;> first | exact .top | exact .withinNone
 
 /-! ### Processes -/
@@ -127,7 +123,7 @@ theorem LoopBelow.refl {β : Type} : (loop : Loop β) → LoopBelow .any loop lo
   | .top => .top
   | .turns _ body => .turns body trivial
   | .within none => .withinNone
-  | .within (some _) => .withinSome trivial
+  | .within (some remaining) => .withinSome remaining
 
 theorem TaskBelow.refl {α : Type} : (task : Task α) → TaskBelow .any task task
   | ⟨_, _, _, loop⟩ => .same (LoopBelow.refl loop)
