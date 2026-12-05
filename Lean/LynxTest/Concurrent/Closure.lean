@@ -47,12 +47,12 @@ private def root : Result := do
     .request (.iterate 0 .nil) fun _ => .ok .nil
   .request (.iterate 1000 .nil) turn
 
-/-- info: some 55 -/
+/-- info: some 26 -/
 #guard_msgs in #eval closureSize root 1000
 
 #guard closed root (fun _ => true) 1000
 -- The budget counts keys.
-#guard closureSize root 55 == some 55 && closureSize root 54 == none
+#guard closureSize root 26 == some 26 && closureSize root 25 == none
 
 /-- A loop that keeps every reference it allocates never closes. -/
 private def hoarding : Result :=
