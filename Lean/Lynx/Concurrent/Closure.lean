@@ -1476,6 +1476,19 @@ def _root_.Lynx.Concurrent.Input.anchoring : Input → Nat
   | .child => 3
   | _ => 0
 
+/-- Where a history anchors, by what its latest input is to anchoring. -/
+private theorem anchorOf_cons (input : Input) (rest : List Input) :
+    anchorOf (input :: rest) =
+      if input.anchoring = 1 then some rest else if input.anchoring = 2 then some (input :: rest)
+      else if input.anchoring = 3 then none else anchorOf rest := by
+  cases input <;> rfl
+
+/-- Taking in one more input, by what it is to anchoring. -/
+private theorem pushInput_eq (input : Input) (inputs : List Input) :
+    pushInput input inputs =
+      if input.anchoring = 1 then input :: (anchorOf inputs).getD inputs else input :: inputs := by
+  cases input <;> rfl
+
 /-- A history mapped input by input, keeping what each is to anchoring, and
 dropping only inputs that are nothing to it, anchors where it did. -/
 theorem anchorOf_filterMap {f : Input → Option Input}
@@ -1487,13 +1500,17 @@ theorem anchorOf_filterMap {f : Input → Option Input}
     have ih := anchorOf_filterMap kinds dropped rest
     cases found : f input with
     | none =>
-      have kind := dropped input found
-      simp only [List.filterMap_cons, found, ih]
-      cases input <;> simp_all [Input.anchoring, anchorOf]
+      rw [List.filterMap_cons_none found, ih, anchorOf_cons, dropped input found]
+      rfl
     | some output =>
-      have kind := kinds input output found
-      simp only [List.filterMap_cons, found]
-      cases input <;> cases output <;> simp_all [Input.anchoring, anchorOf]
+      rw [List.filterMap_cons_some found, anchorOf_cons, anchorOf_cons, kinds input output found]
+      split
+      · rfl
+      · split
+        · simp only [Option.map_some, List.filterMap_cons_some found]
+        · split
+          · rfl
+          · exact ih
 
 /-- Taking in one more input commutes with mapping histories input by input,
 keeping what each input is to anchoring. -/
@@ -1505,13 +1522,15 @@ theorem pushInput_filterMap {f : Input → Option Input}
       | some output => pushInput output (inputs.filterMap f) := by
   cases found : f input with
   | none =>
-    have kind := dropped input found
-    cases input <;> simp_all [pushInput, Input.anchoring]
+    simp only [pushInput_eq, dropped input found, Nat.zero_ne_one, ↓reduceIte,
+      List.filterMap_cons_none found]
   | some output =>
-    have kind := kinds input output found
-    have anchors := anchorOf_filterMap kinds dropped inputs
-    cases input <;> cases output <;> simp_all [pushInput, Input.anchoring] <;>
-      cases anchorOf inputs <;> simp_all
+    dsimp only
+    rw [pushInput_eq, pushInput_eq, kinds input output found, anchorOf_filterMap kinds dropped inputs]
+    split
+    · rw [List.filterMap_cons_some found]
+      cases anchorOf inputs <;> rfl
+    · rw [List.filterMap_cons_some found]
 
 /-- A history as keys hold it, input by input. -/
 def eraseStep (input : Input) : Option Input :=
