@@ -333,13 +333,12 @@ defmodule Lynx.Case do
 
       and is proven with
 
-          exact ⟨8, Lynx.Servers.safely_of_closed (budget := 100000) (by lynx_check_native)
-            (by lynx_root_equivariant)⟩
+          exact ⟨8, Lynx.Servers.safely_of_closed (budget := 100000) (by lynx_check_native)⟩
 
       with `trust: :native`, as `lynx_check_native` runs the exploration in
-      compiled code, and `lynx_root_equivariant` relates the law's root to
-      its renamings. Laws whose programs call function values are not yet
-      supported.
+      compiled code. `safely_of_closed` also relates the law's root to its
+      renamings, from the equivariance proven of each function it runs. Laws
+      whose programs call function values are not yet supported.
 
       With `bound: :infinity`, the law is over any number of
       clients of each role, each taking any number of steps, and any call

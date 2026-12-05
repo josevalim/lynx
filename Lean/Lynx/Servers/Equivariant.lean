@@ -982,13 +982,9 @@ lynx_equivariant_lemmas
 
 end Lynx.Equivariance.Library
 
-/-- Prove the root of a law whose clients take any number of moves related to
-itself by every renaming that keeps the root's children, as
-`Lynx.Servers.safely_of_closed` needs (`Lynx.Servers.root.equivariant`): the
-names, modules and arguments of its servers and roles have no pids or
-references, and each callback and its `always` property, if any, is proven by
-`lynx_equivariant` from the equivariance of the functions it calls. -/
-macro "lynx_root_equivariant" : tactic => `(tactic| (
+/-- How `lynx_root_equivariant` proves a law's root equivariant (`Lynx.Servers.safely_of_closed`). -/
+macro_rules
+  | `(tactic| lynx_root_equivariant) => `(tactic| (
   intro ρ children
   refine Lynx.Servers.apply_nil_equivariant _ (fun dispatcher dispatching => ?_) _
   refine Lynx.Servers.root.equivariant children [] dispatcher dispatching _ _ ?_ ?_ _ _ _ _ ?_ _
