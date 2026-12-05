@@ -343,10 +343,8 @@ private theorem handle_publishes {callbacks : Callbacks} {invariant : Term → P
   have restWith : ∀ state action, invariant state → Delivers (ok.receives self) action →
       Result.Publishes ok self none (next { server with state } action) :=
     fun state action holds delivers => rest _ action same holds delivers
-  have info : Result.Publishes ok self none (match server.callbacks.«handle_info/2» with
-      | none => next server .infinity
-      | some handleInfo =>
-        run dispatcher server (handleInfo message server.state) (replied dispatcher server next)) := by
+  have info : Result.Publishes ok self none (info dispatcher server next message) := by
+    unfold info
     split
     · exact rest _ _ same holding trivial
     · rename_i handleInfo found
@@ -354,7 +352,6 @@ private theorem handle_publishes {callbacks : Callbacks} {invariant : Term → P
       exact run_publishes keeps dispatcher same (Keeps.info keeps _ found _ _ holding delivered)
         fun _ returned => replied_publishes keeps dispatcher same restWith returned
   unfold handle
-  dsimp only
   split
   · exact (respond_publishes _ _ _ (asked_replies keeps (.inr ⟨_, delivered⟩) _)).bind' fun _ => terminate_publishes keeps dispatcher same _ _ _
   · exact .error

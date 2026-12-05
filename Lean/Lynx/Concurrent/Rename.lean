@@ -1371,6 +1371,12 @@ theorem requestRenamed_publish (published : Term) :
     ρ.RequestRenamed (.publish published none) (.publish (published.rename ρ) none) :=
   ⟨rfl, .none⟩
 
+/-- Publishing a renamed state with a check that gives the renamed verdict. -/
+theorem requestRenamed_publish_check (published : Term) {check check' : Option Check}
+    (checks : Option.Rel ρ.CheckRenamed check check') :
+    ρ.RequestRenamed (.publish published check) (.publish (published.rename ρ) check') :=
+  ⟨rfl, checks⟩
+
 /-- A request other than publishing is related to its renaming. -/
 theorem requestRenamed_of_eq {query query' : Request} (unpublished : ∀ published check, query ≠ .publish published check)
     (same : query' = ρ.request query) : ρ.RequestRenamed query query' := by
@@ -1378,6 +1384,11 @@ theorem requestRenamed_of_eq {query query' : Request} (unpublished : ∀ publish
   cases query with
   | publish published check => exact absurd rfl (unpublished published check)
   | _ => rfl
+
+/-- Recording a renamed state. -/
+theorem requestRenamed_record (recorded : Term) :
+    ρ.RequestRenamed (.record recorded) (.record (recorded.rename ρ)) :=
+  ρ.requestRenamed_of_eq (fun _ _ same => by cases same) rfl
 
 end Renaming
 
