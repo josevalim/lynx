@@ -304,9 +304,37 @@ private meta partial def applyLemma (g : MVarId) (lemma : Expr) (original : Expr
         for decl in ← getLCtx do
           if decl.isImplementationDetail then continue
           if ← isDefEq decl.type type then m.assign decl.toExpr; found := true; break
-      unless found do walk m
+      unless found do
+        -- The callbacks of a server started in translated code.
+        if type.isAppOf `Lynx.Servers.GenServer.Callbacks.Equivariant then
+          callbacks m
+        else walk m
   g.assign (mkAppN lemma mvars)
   return true
+
+/-- Prove callbacks given as a record related to their renamings, each
+conjunct `∀ f, field = some f → P f` through `Holds` of the field
+(`Lynx.Concurrent.Equivariant.Holds`), which reduces to `True` when the record
+does not give the callback, and otherwise to the callback's statement, which is
+walked. -/
+private meta partial def callbacks (g : MVarId) : WalkM Unit := g.withContext do
+  let type ← whnfD (← instantiateMVars (← g.getType))
+  if type.isAppOfArity ``And 2 then
+    for g in ← g.apply (mkConst ``And.intro) do callbacks g
+  else if type.isConstOf ``True then
+    g.assign (mkConst ``True.intro)
+  else
+    let lemma ← mkConstWithFreshMVarLevels ``Lynx.Concurrent.Equivariant.forall_of_holds
+    let some gs ← (observing? (g.apply lemma) : MetaM _)
+      | throwError "lynx_internal_equivariant: cannot prove callbacks{indentExpr type}"
+    let some g := gs.head? | throwError "lynx_internal_equivariant: cannot prove callbacks{indentExpr type}"
+    let held ← whnfD (← instantiateMVars (← g.getType))
+    if held.isConstOf ``True then
+      g.assign (mkConst ``True.intro)
+    else if held.isForall then
+      walk (← g.change held)
+    else
+      throwError "lynx_internal_equivariant: callbacks that are not given as a record{indentExpr held}"
 
 /-- Close `a' = renamer a` by a pure call's lemma, or by unfolding. -/
 private meta partial def relateEq (g : MVarId) : WalkM Unit := g.withContext do

@@ -438,11 +438,6 @@ defmodule Lynx.Translation do
           {"infinity", "infinity"}
 
         [instances: instances, moves: :infinity] when is_integer(instances) and instances >= 0 ->
-          if names != [] do
-            raise ArgumentError,
-                  "law #{name} runs its clients for any number of moves, so it takes no arguments"
-          end
-
           {"infinity", instances}
 
         [instances: instances, moves: moves]

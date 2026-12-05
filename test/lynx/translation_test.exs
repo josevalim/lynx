@@ -776,13 +776,6 @@ defmodule Lynx.TranslationTest do
              "law law :bound must be [moves: k, instances: n] with non-negative integers, " <>
                "[moves: :infinity, instances: n], or :infinity, got: [moves: 1]"},
             {%{law | bound: [moves: :infinity, instances: 2]},
-             "law law runs its clients for any number of moves, so it takes no arguments"},
-            {%{
-               law
-               | name: {:law, []},
-                 bound: [moves: :infinity, instances: 2],
-                 config: %{servers: %{counter: {:server, 1}}, clients: %{callers: {:client, 1}}}
-             },
              "law law runs its clients for any number of moves, so it states only " <>
                "what holds at every point, as :always, and accepts no :ensures"},
             {%{law | bound: [1]},

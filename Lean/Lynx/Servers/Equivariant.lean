@@ -954,6 +954,13 @@ theorem root.equivariant {ρ : Renaming} (children : ∀ n, ρ.number [] n = n) 
   · exact rel_error (by simp [Renaming.exception, Term.rename_tuple, Term.renameList_cons])
   · exact idle.equivariant ρ owner
 
+/-- A definition applied to an argument, as a law's root is to the law's
+arguments, runs as the definition given the argument. -/
+theorem apply_argument {β : Type 1} (definition : Dispatcher → Term → β) (table : Term.FunTable) (depth : Nat)
+    (argument : Term) :
+    Lynx.apply definition table depth argument = Lynx.apply (fun dispatcher => definition dispatcher argument) table depth :=
+  rfl
+
 /-- A definition related to itself under every equivariant dispatcher, run
 with a program whose function table's entries are related to their renamings. -/
 theorem apply_equivariant {ρ : Renaming} (definition : Dispatcher → Result) (table : Term.FunTable)
@@ -980,6 +987,8 @@ lynx_equivariant_lemmas
   Elixir.GenServer.«call/3» Elixir.GenServer.«call/2» Elixir.GenServer.«cast/2» Elixir.GenServer.«reply/2»
   Erlang.gen_server.«call/3» Erlang.gen_server.«call/2» Erlang.gen_server.«cast/2» Erlang.gen_server.«reply/2»
   Elixir.Lynx.Client.«update/1» Elixir.Lynx.Client.«choose/1» Elixir.Lynx.Client.«__choices__/1»
+  Elixir.GenServer.«stop/3» Elixir.GenServer.«stop/2» Elixir.GenServer.«stop/1»
+  Erlang.gen_server.«stop/3» Erlang.gen_server.«stop/1»
 
 end Lynx.Equivariance.Library
 
@@ -987,6 +996,8 @@ end Lynx.Equivariance.Library
 macro_rules
   | `(tactic| lynx_root_equivariant) => `(tactic| (
   intro ρ children
+  -- A law's arguments, which its proof gave values, go into its root.
+  try simp only [Lynx.Servers.apply_argument]
   first
     | refine Lynx.Servers.apply_equivariant _ _ ?entries (fun dispatcher dispatching => ?_) _
     | fail "lynx_root_equivariant expects the law's computation to be `Lynx.apply f table depth`"

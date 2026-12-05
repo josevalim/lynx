@@ -363,4 +363,144 @@ public theorem _root_.Erlang.erlang.«module_loaded/1».equivariantExcept (ρ : 
       exact absurd atomModule (other _)
     · exact rfl
 
+/-! Marked built-ins: when what they observe holds no pids or references,
+renaming leaves their operands, and so their results, unchanged, and otherwise
+both sides exhaust. -/
+
+public theorem _root_.Erlang.erlang.«</2_marked».equivariant (ρ : Renaming) (left right : Term) :
+    XRel ρ (Erlang.erlang.«</2_marked» left right) (Erlang.erlang.«</2_marked» (left.rename ρ) (right.rename ρ)) := by
+  unfold Erlang.erlang.«</2_marked»
+  refine unobserved_rel (by simp) fun clean => ?_
+  simp only [List.any_cons, List.any_nil, Bool.or_false, Bool.or_eq_false_iff] at clean
+  rw [rename_of_unnamed clean.1, rename_of_unnamed clean.2]
+  unfold Erlang.erlang.«</2»
+  split <;> rfl
+
+public theorem _root_.Erlang.erlang.«=</2_marked».equivariant (ρ : Renaming) (left right : Term) :
+    XRel ρ (Erlang.erlang.«=</2_marked» left right) (Erlang.erlang.«=</2_marked» (left.rename ρ) (right.rename ρ)) := by
+  unfold Erlang.erlang.«=</2_marked»
+  refine unobserved_rel (by simp) fun clean => ?_
+  simp only [List.any_cons, List.any_nil, Bool.or_false, Bool.or_eq_false_iff] at clean
+  rw [rename_of_unnamed clean.1, rename_of_unnamed clean.2]
+  unfold Erlang.erlang.«=</2»
+  split <;> rfl
+
+public theorem _root_.Erlang.erlang.«>/2_marked».equivariant (ρ : Renaming) (left right : Term) :
+    XRel ρ (Erlang.erlang.«>/2_marked» left right) (Erlang.erlang.«>/2_marked» (left.rename ρ) (right.rename ρ)) := by
+  unfold Erlang.erlang.«>/2_marked»
+  refine unobserved_rel (by simp) fun clean => ?_
+  simp only [List.any_cons, List.any_nil, Bool.or_false, Bool.or_eq_false_iff] at clean
+  rw [rename_of_unnamed clean.1, rename_of_unnamed clean.2]
+  unfold Erlang.erlang.«>/2»
+  split <;> rfl
+
+public theorem _root_.Erlang.erlang.«>=/2_marked».equivariant (ρ : Renaming) (left right : Term) :
+    XRel ρ (Erlang.erlang.«>=/2_marked» left right) (Erlang.erlang.«>=/2_marked» (left.rename ρ) (right.rename ρ)) := by
+  unfold Erlang.erlang.«>=/2_marked»
+  refine unobserved_rel (by simp) fun clean => ?_
+  simp only [List.any_cons, List.any_nil, Bool.or_false, Bool.or_eq_false_iff] at clean
+  rw [rename_of_unnamed clean.1, rename_of_unnamed clean.2]
+  unfold Erlang.erlang.«>=/2»
+  split <;> rfl
+
+public theorem _root_.Erlang.erlang.«max/2_marked».equivariant (ρ : Renaming) (left right : Term) :
+    XRel ρ (Erlang.erlang.«max/2_marked» left right) (Erlang.erlang.«max/2_marked» (left.rename ρ) (right.rename ρ)) := by
+  unfold Erlang.erlang.«max/2_marked»
+  refine unobserved_rel (by simp) fun clean => ?_
+  simp only [List.any_cons, List.any_nil, Bool.or_false, Bool.or_eq_false_iff] at clean
+  rw [rename_of_unnamed clean.1, rename_of_unnamed clean.2]
+  unfold Erlang.erlang.«max/2»
+  split
+  · exact x_ok (rename_of_unnamed clean.1).symm
+  · exact x_ok (rename_of_unnamed clean.2).symm
+
+public theorem _root_.Erlang.erlang.«min/2_marked».equivariant (ρ : Renaming) (left right : Term) :
+    XRel ρ (Erlang.erlang.«min/2_marked» left right) (Erlang.erlang.«min/2_marked» (left.rename ρ) (right.rename ρ)) := by
+  unfold Erlang.erlang.«min/2_marked»
+  refine unobserved_rel (by simp) fun clean => ?_
+  simp only [List.any_cons, List.any_nil, Bool.or_false, Bool.or_eq_false_iff] at clean
+  rw [rename_of_unnamed clean.1, rename_of_unnamed clean.2]
+  unfold Erlang.erlang.«min/2»
+  split
+  · exact x_ok (rename_of_unnamed clean.1).symm
+  · exact x_ok (rename_of_unnamed clean.2).symm
+
+public theorem _root_.Erlang.erts_internal.«cmp_term/2_marked».equivariant (ρ : Renaming) (left right : Term) :
+    XRel ρ (Erlang.erts_internal.«cmp_term/2_marked» left right) (Erlang.erts_internal.«cmp_term/2_marked» (left.rename ρ) (right.rename ρ)) := by
+  unfold Erlang.erts_internal.«cmp_term/2_marked»
+  refine unobserved_rel (by simp) fun clean => ?_
+  simp only [List.any_cons, List.any_nil, Bool.or_false, Bool.or_eq_false_iff] at clean
+  rw [rename_of_unnamed clean.1, rename_of_unnamed clean.2]
+  unfold Erlang.erts_internal.«cmp_term/2»
+  exact x_ok (Term.rename_integer _ _).symm
+
+public theorem _root_.Erlang.erlang.«phash2/1_marked».equivariant (ρ : Renaming) (term : Term) :
+    XRel ρ (Erlang.erlang.«phash2/1_marked» term) (Erlang.erlang.«phash2/1_marked» (term.rename ρ)) := by
+  unfold Erlang.erlang.«phash2/1_marked»
+  refine unobserved_rel (by simp) fun clean => ?_
+  simp only [List.any_cons, List.any_nil, Bool.or_false] at clean
+  rw [rename_of_unnamed clean]
+  obtain ⟨hash, hashed, -⟩ := Erlang.erlang.phash2_range term
+  rw [hashed]
+  exact x_ok (Term.rename_integer _ _).symm
+
+private theorem entries_unnamed : ∀ {entries : List (Term × Term)}, Term.Marked.hasPidOrRefEntries entries = false →
+    ∀ entry ∈ entries, Term.Marked.hasPidOrRef entry.1 = false ∧ Term.Marked.hasPidOrRef entry.2 = false
+  | [], _, _, member => by cases member
+  | (key, value) :: rest, unnamed, entry, member => by
+    simp only [Term.Marked.hasPidOrRefEntries, Bool.or_eq_false_iff] at unnamed
+    rcases List.mem_cons.mp member with rfl | member
+    · exact ⟨unnamed.1.1, unnamed.1.2⟩
+    · exact entries_unnamed unnamed.2 entry member
+
+private theorem list_unnamed (ρ : Renaming) {terms : List Term}
+    (unnamed : ∀ term ∈ terms, Term.Marked.hasPidOrRef term = false) :
+    (Term.list terms).rename ρ = Term.list terms := by
+  rw [← list_rename, Term.renameList_eq, List.map_congr_left fun term member => rename_of_unnamed (unnamed term member),
+    List.map_id']
+
+/-- A marked map function whose result lists what an unnamed map holds. -/
+private theorem maps_marked (ρ : Renaming) (input : Term) (f : Term → Except Exception Term)
+    (listed : ∀ entries, ∃ terms : List Term, f (.map entries) = .ok (Term.list terms) ∧
+      ∀ term ∈ terms, Term.Marked.hasPidOrRefEntries entries = false → Term.Marked.hasPidOrRef term = false)
+    (badmap : ∀ input, (∀ entries, input ≠ .map entries) → f input = .error (.error (.tuple #[.atom "badmap", input]))) :
+    XRel ρ (Term.Marked.unobserved [input] fun _ => f input)
+      (Term.Marked.unobserved [input.rename ρ] fun _ => f (input.rename ρ)) := by
+  refine unobserved_rel (by simp) fun clean => ?_
+  simp only [List.any_cons, List.any_nil, Bool.or_false] at clean
+  rw [rename_of_unnamed clean]
+  cases input with
+  | map entries =>
+    obtain ⟨terms, listedAs, unnamed⟩ := listed entries
+    rw [listedAs]
+    exact x_ok (list_unnamed ρ fun term member => unnamed term member clean).symm
+  | _ =>
+    rw [badmap _ (fun _ same => by cases same)]
+    exact x_error (by simp [Renaming.exception, rename_of_unnamed clean])
+
+public theorem _root_.Erlang.maps.«keys/1_marked».equivariant (ρ : Renaming) (input : Term) :
+    XRel ρ (Erlang.maps.«keys/1_marked» input) (Erlang.maps.«keys/1_marked» (input.rename ρ)) :=
+  maps_marked ρ input Erlang.maps.«keys/1»
+    (fun entries => ⟨_, rfl, fun term member unnamed => by
+      obtain ⟨entry, inside, rfl⟩ := List.mem_map.mp member
+      exact (entries_unnamed unnamed entry (Term.mem_of_mem_mapEntries inside)).1⟩)
+    (fun input other => by cases input <;> first | rfl | exact absurd rfl (other _))
+
+public theorem _root_.Erlang.maps.«values/1_marked».equivariant (ρ : Renaming) (input : Term) :
+    XRel ρ (Erlang.maps.«values/1_marked» input) (Erlang.maps.«values/1_marked» (input.rename ρ)) :=
+  maps_marked ρ input Erlang.maps.«values/1»
+    (fun entries => ⟨_, rfl, fun term member unnamed => by
+      obtain ⟨entry, inside, rfl⟩ := List.mem_map.mp member
+      exact (entries_unnamed unnamed entry (Term.mem_of_mem_mapEntries inside)).2⟩)
+    (fun input other => by cases input <;> first | rfl | exact absurd rfl (other _))
+
+public theorem _root_.Erlang.maps.«to_list/1_marked».equivariant (ρ : Renaming) (input : Term) :
+    XRel ρ (Erlang.maps.«to_list/1_marked» input) (Erlang.maps.«to_list/1_marked» (input.rename ρ)) :=
+  maps_marked ρ input Erlang.maps.«to_list/1»
+    (fun entries => ⟨_, rfl, fun term member unnamed => by
+      obtain ⟨entry, inside, rfl⟩ := List.mem_map.mp member
+      have both := entries_unnamed unnamed entry (Term.mem_of_mem_mapEntries inside)
+      simp [Term.Marked.hasPidOrRef, Term.Marked.hasPidOrRefList, both.1, both.2]⟩)
+    (fun input other => by cases input <;> first | rfl | exact absurd rfl (other _))
+
 end Lynx.Equivariance.Builtins

@@ -482,6 +482,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Concurrent.Config.running",
   "Lynx.Concurrent.Config.start",
   "Lynx.Concurrent.Config.successors",
+  "Lynx.Concurrent.Equivariant.Holds",
   "Lynx.Concurrent.Equivariant.Rel",
   "Lynx.Concurrent.Equivariant.Renames",
   "Lynx.Concurrent.Equivariant.Renames.rename",
