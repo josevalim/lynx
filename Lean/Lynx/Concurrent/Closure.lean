@@ -192,4 +192,107 @@ theorem run_related {α κ : Type} {related : κ → Config α → Prop} {member
   run.invariant (invariant := fun config => ∃ key, member key ∧ related key config)
     (fun _ _ _ ⟨_, mem, rel⟩ step => steps _ _ _ _ mem rel step) ⟨key, mem, rel⟩
 
+/-! ### Replaying with more turns
+
+A configuration rebuilt from a key replays each process's history with the turns
+its loops have left erased (`Canonical.turnsLeft`). The process it rebuilds is
+above the one that took the history in (`TaskBelow`). -/
+
+/-- An input with the turns a loop has left erased, as keys erase them. -/
+def _root_.Lynx.Concurrent.Input.eraseTurns : Input → Input
+  | .start _ argument => .start Canonical.turnsLeft argument
+  | .turn _ argument => .turn Canonical.turnsLeft argument
+  | input => input
+
+/-- Keys leave loops some turns. -/
+theorem turnsLeft_pos : 0 < Canonical.turnsLeft := Nat.two_pow_pos 30
+
+/-- Replying to a request of a process with loops alike continues it alike, or
+idles a loop out of turns, provided its loop takes no other turn, which a
+process takes in as a turn instead (`Task.Continues`). -/
+theorem continue_below {α β : Type} {query : Request} {next : Term → Result β}
+    {finish : Except Exception β → Option (Except Exception α)} {loop loop' : Loop β}
+    (loops : LoopBelow .positive loop loop') (value : Term)
+    (turning : ∀ fuel argument, query = .iterate fuel argument → ¬ loop.Turning) :
+    TaskBelow .positive
+      ⟨(loop.continue query next value).1, finish, none, (loop.continue query next value).2⟩
+      ⟨(loop'.continue query next value).1, finish, none, (loop'.continue query next value).2⟩ := by
+  cases query
+  case iterate fuel argument =>
+    have notTurning := turning fuel argument rfl
+    cases loops with
+    | top => exact absurd trivial notTurning
+    | turns body le =>
+      rename_i remaining remaining'
+      cases remaining with
+      | zero => exact .idle (.inl rfl)
+      | succ => exact absurd trivial notTurning
+    | withinNone => exact .same (.withinSome _)
+    | withinSome remaining =>
+      cases remaining with
+      | zero => exact .same (.withinSome _)
+      | succ => exact .same (.withinSome _)
+  all_goals exact .same loops
+
+/-- A process above another, replaying an input it takes in as it is, with the
+turns it has left erased, stays above the other replaying it. -/
+theorem replay_below {α : Type} (elapsed : PID → Nat → Nat) {task task' : Task α}
+    (below : TaskBelow .positive task task') (input : Input)
+    (settles : task.OutOfTurns → input = .wait (.choose [])) (continues : task.Continues input) :
+    TaskBelow .positive (task.replay elapsed input) (task'.replay elapsed input.eraseTurns) := by
+  cases below with
+  | @idle β finish loop loop' wait wait' computation' waits =>
+    rw [settles (.mk waits)]
+    obtain ⟨c, w, l, same⟩ : ∃ c w l, Task.replay elapsed (⟨computation', finish, wait', loop'⟩ : Task α)
+        (Input.wait (.choose [])).eraseTurns = ⟨c, finish, w, l⟩ := by
+      cases computation' <;> cases wait' <;> first | exact ⟨_, _, _, rfl⟩ | simp [Task.replay, Input.eraseTurns]
+    rw [same]
+    rcases waits with rfl | rfl
+    · exact .idle (.inr rfl)
+    · exact .idle (.inr rfl)
+  | @same β computation finish wait loop loop' loops =>
+    cases input
+    case start remaining argument =>
+      cases loops <;> cases computation <;> cases wait <;> (try (rename_i query _; cases query)) <;>
+        simp only [Task.replay, Input.eraseTurns] <;>
+        first
+          | exact .same .top
+          | exact .same (.turns _ (fun _ => turnsLeft_pos))
+          | exact .same (.turns _ ‹_›)
+          | exact .same .withinNone
+          | exact .same (.withinSome _)
+    case turn remaining argument =>
+      cases loops <;> cases computation <;> cases wait <;> simp only [Task.replay, Input.eraseTurns] <;>
+        first
+          | exact .same .top
+          | exact .same (.turns _ (fun _ => turnsLeft_pos))
+          | exact .same (.turns _ ‹_›)
+          | exact .same .withinNone
+          | exact .same (.withinSome _)
+    all_goals cases computation <;> cases wait <;> simp only [Task.replay, Input.eraseTurns]
+    all_goals first
+      | exact .same loops
+      | exact .same loops.child
+      | (split <;> exact .same loops)
+      | (refine continue_below loops _ fun fuel argument same notTurning => ?_
+         subst same
+         first | exact (continues notTurning).1 _ rfl | exact (continues notTurning).2 _ _ _ rfl)
+
+/-- A process is above itself. -/
+theorem TaskBelow.positive_refl {α : Type} : (task : Task α) → TaskBelow .positive task task
+  | ⟨_, _, _, .top⟩ => .same .top
+  | ⟨_, _, _, .turns _ body⟩ => .same (.turns body id)
+  | ⟨_, _, _, .within none⟩ => .same .withinNone
+  | ⟨_, _, _, .within (some _)⟩ => .same (.withinSome _)
+
+/-- A process replaying its history with the turns its loops have left erased
+is above the process replaying it as it took it in. -/
+theorem replayAll_below {α : Type} (elapsed : PID → Nat → Nat) (root : Task α) :
+    ∀ {inputs : List Input}, Settles elapsed root inputs →
+      TaskBelow .positive (replayAll elapsed root inputs) (replayAll elapsed root (inputs.map Input.eraseTurns))
+  | [], _ => TaskBelow.positive_refl root
+  | input :: rest, ⟨settles, waits, continues⟩ => by
+    rw [List.map_cons, replayAll_cons, replayAll_cons]
+    exact replay_below elapsed (replayAll_below elapsed root settles) input waits continues
+
 end Lynx.Concurrent.Closure

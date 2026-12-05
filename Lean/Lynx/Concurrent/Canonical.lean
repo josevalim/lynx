@@ -139,8 +139,7 @@ def wait : Wait → m Wait
 
 /-- The turns a loop has left in a key, whatever it had. A configuration
 rebuilt from a key takes one step before its successors' keys erase the count
-again, so any count of at least one works; a large one keeps rebuilt
-configurations above every count a run of a law reaches. Loops of processes
+again, so any count of at least one works (`Lynx.Concurrent.Counts.positive`). Loops of processes
 spawned inside a turn (`Lynx.Concurrent.Loop.within`) keep their counts, so
 programs whose turns spawn looping processes do not close. -/
 def turnsLeft : Nat := 2 ^ 30
@@ -318,5 +317,87 @@ def canonical (k : Key) : Key × Renaming :=
   let byRanked := fun (points : Std.HashMap PID (Array Nat)) => points.fold (init := {})
     fun (acc : Std.HashMap PID (Array Nat)) owner sortedPoints => acc.insert (rankPid rankedNumbers owner) sortedPoints
   (ranked, expansion (byRanked counts) (byRanked numbers))
+
+/-! ### Renaming as the model does
+
+A key renamed by a renaming (`rename`) is the key of the configuration the
+model's renaming gives (`Lynx.Concurrent.Renaming`). -/
+
+mutual
+theorem term_ofRenaming (ρ : Renaming) : ∀ t : Term, Id.run (term (ofRenaming ρ) t) = t.rename ρ
+  | .function _ _ _ _ ⟨captures⟩ => by
+    simp only [term, Term.rename, Term.mapNames, Id.run_bind, Id.run_pure]
+    rw [terms_ofRenaming ρ captures]
+  | .tuple ⟨elements⟩ => by
+    simp only [term, Term.rename, Term.mapNames, Id.run_bind, Id.run_pure]
+    rw [terms_ofRenaming ρ elements]
+  | .map entries => by
+    simp only [term, Term.rename, Term.mapNames, Id.run_bind, Id.run_pure]
+    rw [pairs_ofRenaming ρ entries]
+  | .cons head tail => by
+    simp only [term, Term.rename, Term.mapNames, Id.run_bind, Id.run_pure]
+    rw [term_ofRenaming ρ head, term_ofRenaming ρ tail]; rfl
+  | .reference _ | .pid _ | .atom _ | .integer _ | .float _ | .bitstring .. | .nil => rfl
+theorem terms_ofRenaming (ρ : Renaming) : ∀ ts : List Term, Id.run (terms (ofRenaming ρ) ts) = Term.mapNamesList ρ.name ρ.ref ts
+  | [] => rfl
+  | t :: rest => by
+    simp only [terms, Term.mapNamesList, Id.run_bind, Id.run_pure]
+    rw [term_ofRenaming ρ t, terms_ofRenaming ρ rest]; rfl
+theorem pairs_ofRenaming (ρ : Renaming) : ∀ ps : List (Term × Term), Id.run (pairs (ofRenaming ρ) ps) = Term.mapNamesEntries ρ.name ρ.ref ps
+  | [] => rfl
+  | (k, v) :: rest => by
+    simp only [pairs, Term.mapNamesEntries, Id.run_bind, Id.run_pure]
+    rw [term_ofRenaming ρ k, term_ofRenaming ρ v, pairs_ofRenaming ρ rest]; rfl
+end
+
+private theorem option_idRun_mapM {α β : Type} {f : α → Id β} : ∀ {o : Option α}, (o.mapM f).run = o.map (f · |>.run)
+  | none => rfl
+  | some _ => rfl
+
+private theorem pairs_eq (ρ : Renaming) (ps : List (Term × Term)) : Term.mapNamesEntries ρ.name ρ.ref ps = ρ.pairs ps := by
+  induction ps with
+  | nil => rfl
+  | cons p rest ih => obtain ⟨k, v⟩ := p; simp only [Term.mapNamesEntries, Renaming.pairs, List.map_cons] at ih ⊢; rw [ih]; rfl
+
+private theorem terms_eq (ρ : Renaming) (ts : List Term) : Term.mapNamesList ρ.name ρ.ref ts = ts.map (Term.rename ρ) := by
+  induction ts with
+  | nil => rfl
+  | cons p rest ih => simp only [Term.mapNamesList, List.map_cons] at ih ⊢; rw [ih]; rfl
+
+private theorem ofRenaming_pid (ρ : Renaming) (p : PID) : (ofRenaming ρ).pid p = ρ.name p := rfl
+private theorem ofRenaming_ref (ρ : Renaming) (r : List Nat) : (ofRenaming ρ).ref r = ρ.ref r := rfl
+private theorem ofRenaming_count (ρ : Renaming) (o : PID) (n : Nat) : (ofRenaming ρ).count o n = ρ.count o n := rfl
+private theorem ofRenaming_number (ρ : Renaming) (o : PID) (n : Nat) : (ofRenaming ρ).number o n = ρ.number o n := rfl
+private theorem run_name (ρ : Renaming) (p : PID) : Id.run (ρ.name p : Id PID) = ρ.name p := rfl
+private theorem run_ref (ρ : Renaming) (r : List Nat) : Id.run (ρ.ref r : Id (List Nat)) = ρ.ref r := rfl
+private theorem run_count (ρ : Renaming) (o : PID) (n : Nat) : Id.run (ρ.count o n : Id Nat) = ρ.count o n := rfl
+private theorem run_number (ρ : Renaming) (o : PID) (n : Nat) : Id.run (ρ.number o n : Id Nat) = ρ.number o n := rfl
+
+attribute [local simp] ofRenaming_pid ofRenaming_ref ofRenaming_count ofRenaming_number run_name run_ref run_count run_number Id.run_map term_ofRenaming terms_ofRenaming pairs_ofRenaming pairs_eq terms_eq option_idRun_mapM
+  List.idRun_mapM Id.run_bind Id.run_pure
+
+theorem signal_ofRenaming (ρ : Renaming) (s : Signal) : Id.run (signal (ofRenaming ρ) s) = ρ.signal s := by
+  cases s <;> simp [signal, Renaming.signal]
+
+theorem process_ofRenaming (ρ : Renaming) (owner : PID) (p : ProcessState) :
+    Id.run (process (ofRenaming ρ) owner p) = ρ.process owner p := by
+  simp [process, Renaming.process, entry, Renaming.entry, signal_ofRenaming, monitors, Renaming.monitors,
+    exiting]
+  rfl
+
+theorem state_ofRenaming (ρ : Renaming) (s : State) : Id.run (state (ofRenaming ρ) s.key) = (ρ.state s).key := by
+  simp [state, State.key, Renaming.state, process_ofRenaming, timer, Renaming.timer, persistent, Renaming.persistent,
+    Renaming.update]
+  rfl
+
+theorem environment_ofRenaming (ρ : Renaming) (env : Environment) :
+    Id.run (environment (ofRenaming ρ) env) = ρ.envOf env.currentPid env := by
+  simp [environment, Renaming.envOf]
+
+theorem wait_ofRenaming (ρ : Renaming) (w : Wait) : Id.run (wait (ofRenaming ρ) w) = ρ.wait w := by
+  cases w <;> simp [wait, Renaming.wait]
+
+theorem exception_ofRenaming (ρ : Renaming) (e : Exception) : Id.run (exception (ofRenaming ρ) e) = ρ.exception e := by
+  cases e <;> simp [exception, Renaming.exception]
 
 end Lynx.Concurrent.Canonical
