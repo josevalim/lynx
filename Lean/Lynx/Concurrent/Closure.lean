@@ -11,6 +11,7 @@ import all Lynx.Concurrent.Sleep
 import all Lynx.Concurrent.Diamond
 import all Lynx.Concurrent.Confluence
 import all Lynx.Concurrent.Elapsed
+import Lynx.Concurrent.Equivariant
 
 /-! The closure search for laws over any number of moves: explore the
 configurations of a program up to renaming their pids and references and up to
@@ -111,8 +112,8 @@ theorem expandAt_rootFixed {points : Array Nat} (fixed : rootFixed points = true
   have at_ : ∀ index, points.getD index 0 = if index < points.size then index else 0 := by
     intro index
     by_cases inside : index < points.size
-    · rw [if_pos inside]; exact fixed index inside
-    · rw [if_neg inside]; simp [Array.getD, inside]
+    · simp only [inside, ↓reduceIte]; exact fixed index inside
+    · simp [Array.getD, inside]
   intro index
   induction index with
   | zero => rfl
@@ -157,6 +158,17 @@ def started (computation : Result Term) (elapsed : PID → Nat → Nat) : Option
         | [(_, next)] => go next fuel
         | _ => none
   go (.start {} computation elapsed) 1000
+
+/-- Whether the start phase `started` follows reads only environments of the
+root, at counters two below `bound` or more: renamings that fix the root's
+counts up to `bound` fit each of them. -/
+def startsAt (bound : Nat) : Config Term → Nat → Bool
+  | _, 0 => false
+  | .running .., _ + 1 => true
+  | config@(.start env _ _), fuel + 1 =>
+    env.currentPid == [] && env.refCounter + 2 ≤ bound && match config.successors with
+      | [(_, next)] => startsAt bound next fuel
+      | _ => false
 
 /-- The counts each process allocated before the run started, up to its
 counter and the two it allocates next from an environment it read then: its
@@ -210,6 +222,7 @@ def closed (computation : Result Term) (accept : Config Term → Bool) (budget :
     let fixed := fixedOf state
     -- Renamings keep the root's pid, so the run must start at it.
     fixed.all (·.1 == []) &&
+    startsAt ((fixed.lookup []).getD 0) (.start {} computation elapsed) 1000 &&
     match keyOf fixed (.running state tasks finished exhausted) (Hist.initial tasks) with
     | some start =>
       match keysFrom elapsed tasks fixed budget [start] (({} : Std.HashSet Canonical.Key).insert start) with
@@ -2359,7 +2372,7 @@ theorem eraseTurns_renameInput (ρ : Renaming) (input : Input) :
     (renameInput ρ input).eraseTurns = renameInput ρ input := by
   cases input <;> rfl
 
-theorem mem_of_lookup {β : Type 1} : ∀ {l : List (PID × β)} {processId : PID} {value : β},
+theorem mem_of_lookup {β : Type u} : ∀ {l : List (PID × β)} {processId : PID} {value : β},
     l.lookup processId = some value → (processId, value) ∈ l
   | [], _, _, found => by simp at found
   | (p, x) :: rest, processId, value, found => by
@@ -2972,6 +2985,107 @@ theorem Covered.step {elapsed : PID → Nat → Nat} (ignores : ∀ processId pr
           (second := fun entry : PID × Task Term => entry.1) rebuiltTasks]
     exact (erase_ofMemo_wait pids).symm
 
+/-- A root computation related to itself gives a root task related to itself. -/
+theorem taskRenamed_root {ρ : Renaming} {computation : Result Term}
+    (related : Equivariant.Rel ρ [] computation computation) :
+    TaskRenamed ρ [] (ResultRenamed.Same ρ) (Task.root computation) (Task.root computation) :=
+  ⟨ResultRenamed.Same ρ, related, fun _ _ renamed => .some renamed, .none, .top⟩
+
+/-- A renaming that keeps the root's counts and children keeps the empty
+environment. -/
+theorem envOf_empty (ρ : Renaming) : ρ.envOf [] ({} : Environment) = {} := by
+  simp [Renaming.envOf, Renaming.pairs, ρ.countZero]
+
+theorem rel_set_inv {ρ : Renaming} {env : Environment} {next : Result Term}
+    (related : Equivariant.Rel ρ [] (.set env next) (.set env next)) :
+    ρ.envOf [] env = env ∧ Equivariant.Rel ρ [] next next := by
+  have : ∀ first second, Equivariant.Rel ρ [] first second → first = .set env next → second = .set env next →
+      ρ.envOf [] env = env ∧ Equivariant.Rel ρ [] next next := by
+    intro first second rel same same'
+    cases rel <;> simp_all <;> assumption
+  exact this _ _ related rfl rfl
+
+theorem rel_get_inv {ρ : Renaming} {next : Environment → Result Term}
+    (related : Equivariant.Rel ρ [] (.get next) (.get next)) :
+    ∀ env, ρ.EnvFits [] env → Equivariant.Rel ρ [] (next env) (next (ρ.envOf [] env)) := by
+  have : ∀ first second, Equivariant.Rel ρ [] first second → first = .get next → second = .get next →
+      ∀ env, ρ.EnvFits [] env → Equivariant.Rel ρ [] (next env) (next (ρ.envOf [] env)) := by
+    intro first second rel same same'
+    cases rel <;> simp_all <;> assumption
+  exact this _ _ related rfl rfl
+
+/-- The start phase of a program related to itself, through environments a
+renaming keeps, ends in a running configuration whose root task is related to
+itself. -/
+theorem start_phase {elapsed : PID → Nat → Nat} {bound : Nat} {ρ : Renaming}
+    (fixes : ∀ n ≤ bound, ρ.count [] n = n) :
+    ∀ (fuel : Nat) (env : Environment) (computation : Result Term) (result : Config Term),
+      started.go (.start env computation elapsed) fuel = some result →
+      startsAt bound (.start env computation elapsed) fuel = true →
+      Equivariant.Rel ρ [] computation computation → ρ.envOf [] env = env →
+      ∃ env' computation', result = .running (State.initial env' elapsed)
+          [(env'.currentPid, Task.root computation')] none false ∧
+        env'.currentPid = [] ∧ Equivariant.Rel ρ [] computation' computation'
+  | 0, _, _, _, found, _, _, _ => by simp [started.go] at found
+  | fuel + 1, env, computation, result, found, starts, related, kept => by
+    simp only [startsAt, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at starts
+    obtain ⟨⟨owned, below⟩, rest⟩ := starts
+    cases computation with
+    | get next =>
+      simp only [started.go, Config.successors] at found rest
+      have fits : ρ.EnvFits [] env := ⟨owned, by rw [fixes _ (by omega), fixes _ (by omega)],
+        by rw [fixes _ (by omega), fixes _ (by omega)]⟩
+      have related' := rel_get_inv related env fits
+      rw [kept] at related'
+      exact start_phase fixes fuel env (next env) result found rest related' kept
+    | set updated next =>
+      simp only [started.go, Config.successors] at found rest
+      obtain ⟨kept', related'⟩ := rel_set_inv related
+      exact start_phase fixes fuel updated next result found rest related' kept'
+    | ok value => simp [started.go, Config.successors, isRequest] at found
+    | error exception => simp [started.go, Config.successors, isRequest] at found
+    | _ =>
+      simp only [started.go, Config.successors, isRequest, ite_true] at found
+      cases fuel with
+      | zero => simp [started.go] at found
+      | succ fuel =>
+        simp only [started.go, Option.some.injEq] at found
+        exact ⟨env, _, found.symm, owned, related⟩
+
+/-- The first processes of a program related to itself are their own
+renamings, for renamings that keep what they allocated before the run started,
+when its start phase reads only the root's environments, which those renamings
+keep. -/
+theorem rooted_of_equivariant {computation : Result Term} {elapsed : PID → Nat → Nat} {state : State}
+    {tasks : List (PID × Task Term)} {finished : Option (Except Exception Term)} {exhausted : Bool}
+    (found : started computation elapsed = some (.running state tasks finished exhausted))
+    (starts : startsAt (((fixedOf state).lookup []).getD 0) (.start {} computation elapsed) 1000 = true)
+    (equivariant : ∀ ρ : Renaming, Equivariant.Rel ρ [] computation computation) :
+    ∀ ρ : Renaming, (∀ entry ∈ fixedOf state, ∀ n ≤ entry.2, ρ.count entry.1 n = n) →
+      ∀ origin root, tasks.lookup origin = some root → ρ.name origin = origin ∧
+        TaskRenamed ρ origin (ResultRenamed.Same ρ) root root := by
+  intro ρ fixes origin root lookedUp
+  have fixes' : ∀ n ≤ ((fixedOf state).lookup []).getD 0, ρ.count [] n = n := by
+    intro n le
+    cases bound : (fixedOf state).lookup [] with
+    | none => rw [bound] at le; simp only [Option.getD_none, Nat.le_zero] at le; subst le; exact ρ.countZero []
+    | some upTo =>
+      rw [bound] at le
+      exact fixes ([], upTo) (mem_of_lookup bound) n le
+  obtain ⟨env', computation', same, owned, related⟩ :=
+    start_phase fixes' 1000 {} computation _ found starts (equivariant ρ) (envOf_empty ρ)
+  simp only [Config.running.injEq] at same
+  obtain ⟨-, rfl, -, -⟩ := same
+  rw [owned] at lookedUp
+  simp only [List.lookup_cons] at lookedUp
+  split at lookedUp
+  · rename_i same
+    simp only [beq_iff_eq] at same
+    subst same
+    cases lookedUp
+    exact ⟨rfl, taskRenamed_root related⟩
+  · cases lookedUp
+
 /-! ### Soundness -/
 
 /-- A covered configuration is accepted, when renaming and taking a loop's
@@ -3130,10 +3244,7 @@ states servers recorded, but not what holds once a run ends, as a run that
 ends may be below one that does not. -/
 theorem closed_sound {computation : Result Term} {accept : Config Term → Bool} {budget : Nat}
     {time : Nat → Nat} (closes : closed computation accept budget time = true)
-    (rooted : ∀ state tasks finished exhausted,
-      started computation (fun _ count => time count) = some (.running state tasks finished exhausted) →
-      ∀ ρ : Renaming, (∀ entry ∈ fixedOf state, ∀ n ≤ entry.2, ρ.count entry.1 n = n) →
-      ∀ origin root, tasks.lookup origin = some root → TaskRenamed ρ origin (ResultRenamed.Same ρ) root root)
+    (equivariant : ∀ ρ : Renaming, Equivariant.Rel ρ [] computation computation)
     (startAccepted : ∀ env computation', accept (.start env computation' fun _ count => time count) = true)
     (acceptRenamed : ∀ ρ state tasks finished exhausted config', ρ.Fits state → (∀ n, ρ.number [] n = n) →
       ConfigRenamed ρ (ResultRenamed.Same ρ) (.running state tasks finished exhausted) config' →
@@ -3147,7 +3258,7 @@ theorem closed_sound {computation : Result Term} {accept : Config Term → Bool}
     fun _ _ _ => rfl
   unfold closed at closes
   simp only at closes
-  generalize (fun (_ : PID) count => time count) = elapsed at closes rooted startAccepted run ignores
+  generalize (fun (_ : PID) count => time count) = elapsed at closes startAccepted run ignores
   cases found : started computation elapsed with
   | none => rw [found] at closes; cases closes
   | some first =>
@@ -3155,7 +3266,8 @@ theorem closed_sound {computation : Result Term} {accept : Config Term → Bool}
   rcases first with _ | ⟨state, tasks, finished, exhausted⟩
   · cases closes
   simp only [Bool.and_eq_true, List.all_eq_true, beq_iff_eq] at closes
-  obtain ⟨rootPids, closes⟩ := closes
+  obtain ⟨⟨rootPids, starts⟩, closes⟩ := closes
+  have rooted := rooted_of_equivariant found starts equivariant
   revert closes
   cases keyed : keyOf (fixedOf state) (.running state tasks finished exhausted) (Hist.initial tasks) with
   | none => intro closes; cases closes
@@ -3185,21 +3297,7 @@ theorem closed_sound {computation : Result Term} {accept : Config Term → Bool}
     simp only at this
     rw [← this, notExhausted]
   subst exhaustedFalse
-  have rootedAll : ∀ ρ : Renaming, (∀ entry ∈ fixedOf state, ∀ n ≤ entry.2, ρ.count entry.1 n = n) →
-      ∀ origin root, tasks.lookup origin = some root → ρ.name origin = origin ∧
-        TaskRenamed ρ origin (ResultRenamed.Same ρ) root root := by
-    intro ρ fixes origin root lookedUp
-    refine ⟨?_, rooted state tasks finished false found ρ fixes origin root lookedUp⟩
-    have alive := reachableS.2.2.1 _ (mem_of_lookup lookedUp)
-    simp only [State.alive] at alive
-    split at alive
-    · rename_i process recorded
-      have member := Renaming.mem_of_record recorded
-      have := rootPids (origin, process.refCounter + 2) (List.mem_map.mpr ⟨_, member, rfl⟩)
-      simp only at this
-      rw [this]
-      rfl
-    · cases alive
+  have rootedAll := rooted
   have covered : Covered elapsed tasks (fixedOf state) keys (.running state tasks finished false)
       (Hist.initial tasks) :=
     ⟨reachableS, Explained.initial reachableS.2.1, start, startMember, _,
@@ -3216,10 +3314,7 @@ another time. -/
 theorem closed_sound_uncanceled {computation : Result Term} {accept : Config Term → Bool} {budget : Nat}
     {time : Nat → Nat}
     (closes : closed computation (fun config => accept config && config.uncanceled) budget time = true)
-    (rooted : ∀ state tasks finished exhausted,
-      started computation (fun _ count => time count) = some (.running state tasks finished exhausted) →
-      ∀ ρ : Renaming, (∀ entry ∈ fixedOf state, ∀ n ≤ entry.2, ρ.count entry.1 n = n) →
-      ∀ origin root, tasks.lookup origin = some root → TaskRenamed ρ origin (ResultRenamed.Same ρ) root root)
+    (equivariant : ∀ ρ : Renaming, Equivariant.Rel ρ [] computation computation)
     (startAccepted : ∀ env computation', accept (.start env computation' fun _ count => time count) = true)
     (acceptRenamed : ∀ ρ state tasks finished exhausted config', ρ.Fits state → (∀ n, ρ.number [] n = n) →
       ConfigRenamed ρ (ResultRenamed.Same ρ) (.running state tasks finished exhausted) config' →
@@ -3228,7 +3323,7 @@ theorem closed_sound_uncanceled {computation : Result Term} {accept : Config Ter
       accept config = true)
     (ignores : ∀ config : Config Term, accept (config.withElapsed fun _ count => time count) = accept config) :
     ∀ elapsed events config, Run (.start {} computation elapsed) events config → accept config = true := by
-  have sound := closed_sound closes rooted
+  have sound := closed_sound closes equivariant
     (fun env computation' => by simp [startAccepted, Config.uncanceled])
     (fun ρ state tasks finished exhausted config' fits children renamed accepted => by
       simp only [Bool.and_eq_true] at accepted ⊢
@@ -3238,7 +3333,9 @@ theorem closed_sound_uncanceled {computation : Result Term} {accept : Config Ter
       obtain ⟨sameState, -, -, sameExhausted⟩ := renamed
       subst sameState sameExhausted
       have := accepted.2
-      cases exhausted' <;> simpa [Config.uncanceled, Renaming.state] using this)
+      cases exhausted'
+      · simpa [Config.uncanceled, Renaming.state] using this
+      · simp [Config.uncanceled] at this)
     (fun config config' below accepted => by
       rcases config with _ | ⟨state, tasks, finished, exhausted⟩ <;>
         rcases config' with _ | ⟨state', tasks', finished', exhausted'⟩
@@ -3248,7 +3345,9 @@ theorem closed_sound_uncanceled {computation : Result Term} {accept : Config Ter
       obtain ⟨sameState, -, -, sameExhausted⟩ := below
       subst sameState sameExhausted
       have := accepted.2
-      cases exhausted' <;> simpa [Config.uncanceled] using this)
+      cases exhausted'
+      · simpa [Config.uncanceled] using this
+      · simp [Config.uncanceled] at this)
   intro elapsed events config run
   suffices mirrored : ∀ {first events last}, Run first events last →
       (∃ events₀, Run (.start {} computation fun _ count => time count) events₀
