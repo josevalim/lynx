@@ -2,7 +2,7 @@ module
 
 import Lynx
 import Lynx.Modules
-import Lynx.Runner.Equivariant.Builtins
+import Lynx.Equivariant.Builtins
 
 /-! `lynx_internal_equivariant` on code shaped as the translation writes it: matches on
 tuples, atoms and lists, the fall-through combinator, guards, and structural

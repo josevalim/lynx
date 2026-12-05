@@ -1,7 +1,7 @@
 module
 
 public import Lynx.Servers
-public import Lynx.Runner.Equivariant.Builtins
+public import Lynx.Equivariant.Builtins
 
 public section
 

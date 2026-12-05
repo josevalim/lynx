@@ -5,7 +5,15 @@ testDriver = "LynxTest"
 
 [[lean_lib]]
 name = "Lynx"
-globs = ["Lynx", "Lynx.Modules.+", "Lynx.Runner.Equivariant.Builtins", "Lynx.Servers.Equivariant"]
+globs = ["Lynx", "Lynx.Modules.+"]
+
+# The equivariance proofs of laws over any number of moves, which run the
+# `lynx_internal_equivariant` tactic and so import Lean's elaborator. They are
+# kept out of the default target, which `lake check` exports, and are checked
+# from their own export in CI.
+[[lean_lib]]
+name = "LynxEquivariant"
+globs = ["Lynx.Equivariant.+"]
 
 [[lean_lib]]
 name = "LynxTest"
@@ -14,5 +22,5 @@ globs = ["LynxTest.+"]
 [[lean_exe]]
 name = "Lynx.Runner"
 root = "Lynx.Runner"
-needs = ["Lynx"]
+needs = ["Lynx", "LynxEquivariant"]
 supportInterpreter = true
