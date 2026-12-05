@@ -21,27 +21,9 @@ and distribution are not modeled, so calls to names do not return. -/
 @[expose] def «call/3» (dispatcher : Dispatcher) (server request timeout : Term) : Result :=
   match timeout with
   | .integer duration =>
-    if duration ≥ 0 then callServer dispatcher server request timeout
+    if duration ≥ 0 then GenServer.elixirCall dispatcher server request timeout
     else .error (.error (.atom "function_clause"))
-  | .atom "infinity" => callServer dispatcher server request timeout
-  | _ => .error (.error (.atom "function_clause"))
-where
-  /-- Call the server found, once the timeout is valid. -/
-  callServer (dispatcher : Dispatcher) (server request timeout : Term) : Result :=
-  match server with
-  | .pid pid =>
-    Result.tryWith (GenServer.doCall dispatcher pid (.atom "$gen_call") request timeout)
-      (fun
-        | .tuple ⟨[.atom "ok", reply]⟩ => .ok reply
-        | returned => .error (.error (.tuple #[.atom "try_clause", returned])))
-      fun
-        | .exit reason => .error (.exit (.tuple #[reason, .tuple #[.atom "Elixir.GenServer",
-            .atom "call", GenServer.list [server, request, timeout]]]))
-        | exception => .error exception
-  | .atom _ | .tuple ⟨[.atom "global", _]⟩ | .tuple ⟨[.atom "via", _, _]⟩ =>
-      .error (Exception.exhaustedBy "processes registered by name are not modeled")
-  | .tuple ⟨[.atom _, .atom _]⟩ =>
-      .error (Exception.exhaustedBy "processes registered by name are not modeled")
+  | .atom "infinity" => GenServer.elixirCall dispatcher server request timeout
   | _ => .error (.error (.atom "function_clause"))
 
 /-- Call a server with the default timeout of 5 seconds, as

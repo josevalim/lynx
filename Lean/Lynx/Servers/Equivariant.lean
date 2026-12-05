@@ -969,10 +969,10 @@ namespace Lynx.Equivariance.Library
 
 open Lynx Lynx.Concurrent Lynx.Concurrent.Equivariant
 
-public theorem _root_.Elixir.GenServer.«call/3».callServer.equivariant (ρ : Renaming) (owner : PID)
+public theorem _root_.Lynx.Servers.GenServer.elixirCall.equivariant (ρ : Renaming) (owner : PID)
     (dispatcher : Dispatcher) (dispatching : dispatcher.Equivariant ρ) (server request timeout : Term) :
-    Rel ρ owner (Elixir.GenServer.«call/3».callServer dispatcher server request timeout)
-      (Elixir.GenServer.«call/3».callServer dispatcher (server.rename ρ) (request.rename ρ) (timeout.rename ρ)) := by
+    Rel ρ owner (Lynx.Servers.GenServer.elixirCall dispatcher server request timeout)
+      (Lynx.Servers.GenServer.elixirCall dispatcher (server.rename ρ) (request.rename ρ) (timeout.rename ρ)) := by
   lynx_equivariant
 
 lynx_equivariant_lemmas

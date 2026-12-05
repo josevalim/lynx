@@ -587,6 +587,26 @@ where
           | some reply => pure (.tuple #[.atom "ok", reply])
           | none => .error (.exit (.atom "timeout"))
 
+/-- Call a server found, as Elixir's `GenServer.call/3` does once its timeout
+is valid: exits of the call are wrapped as
+`{Reason, {GenServer, call, [Server, Request, Timeout]}}`. -/
+@[expose] def elixirCall (dispatcher : Dispatcher) (server request timeout : Term) : Result :=
+  match server with
+  | .pid pid =>
+    Result.tryWith (doCall dispatcher pid (.atom "$gen_call") request timeout)
+      (fun
+        | .tuple ⟨[.atom "ok", reply]⟩ => .ok reply
+        | returned => .error (.error (.tuple #[.atom "try_clause", returned])))
+      fun
+        | .exit reason => .error (.exit (.tuple #[reason, .tuple #[.atom "Elixir.GenServer",
+            .atom "call", list [server, request, timeout]]]))
+        | exception => .error exception
+  | .atom _ | .tuple ⟨[.atom "global", _]⟩ | .tuple ⟨[.atom "via", _, _]⟩ =>
+      .error (Exception.exhaustedBy "processes registered by name are not modeled")
+  | .tuple ⟨[.atom _, .atom _]⟩ =>
+      .error (Exception.exhaustedBy "processes registered by name are not modeled")
+  | _ => .error (.error (.atom "function_clause"))
+
 /-- A tag `doCall` names its caller with: a monitor's reference, or an alias of
 it, `[alias | Reference]`. -/
 @[expose] def CallTag : Term → Prop

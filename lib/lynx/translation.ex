@@ -350,6 +350,13 @@ defmodule Lynx.Translation do
               "so it accepts no :#{kind}"
     end
 
+    if kind in [:ensures, :reaches] and is_list(law[:bound]) and Keyword.keyword?(law[:bound]) and
+         Keyword.get(law[:bound], :moves) == :infinity do
+      raise ArgumentError,
+            "law #{name} runs its clients for any number of moves, so it states only " <>
+              "what holds at every point, as :always, and accepts no :#{kind}"
+    end
+
     if law[:bound] == :infinity and map_size(server.invariants) == 0 do
       raise ArgumentError, "law #{name} with bound :infinity requires :invariants"
     end
@@ -423,7 +430,7 @@ defmodule Lynx.Translation do
       end
 
     # Either order of the bound's options is accepted.
-    bound = if is_list(bound), do: Enum.sort(bound), else: bound
+    bound = if is_list(bound) and Keyword.keyword?(bound), do: Enum.sort(bound), else: bound
 
     {moves, instances} =
       case bound do

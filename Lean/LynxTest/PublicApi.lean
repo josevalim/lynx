@@ -247,7 +247,6 @@ open Lean Elab Command
 private def expectedDeclarations : Array String := #[
   "Elixir.GenServer.«call/2»",
   "Elixir.GenServer.«call/3»",
-  "Elixir.GenServer.«call/3».callServer",
   "Elixir.GenServer.«cast/2»",
   "Elixir.GenServer.«reply/2»",
   "Elixir.GenServer.«stop/1»",
@@ -730,6 +729,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Servers.GenServer.doCall.awaitReply",
   "Lynx.Servers.GenServer.doCall.awaitReplyFor",
   "Lynx.Servers.GenServer.doForProc",
+  "Lynx.Servers.GenServer.elixirCall",
   "Lynx.Servers.GenServer.flushExit",
   "Lynx.Servers.GenServer.genCall",
   "Lynx.Servers.GenServer.genCall.callProcess",
