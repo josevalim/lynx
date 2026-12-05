@@ -199,13 +199,15 @@ turns of a loop (`turn`). -/
 @[expose] def loop (callbacks : Callbacks) (publishing : Publishing) (state : Term) (moves : Nat) : Result :=
   .request (.iterate moves (.tuple #[.integer moves, state])) (turn callbacks publishing (moves + 1))
 
-/-- Take any number of steps from `state`, as many as `fuel` turns of a loop. -/
+/-- Take any number of steps from `state`, as many as `fuel` turns of a loop,
+or as the run sets (`Lynx.Concurrent.Loop.top`). -/
 @[expose] def loopForever (callbacks : Callbacks) (publishing : Publishing) (state : Term) (fuel : Nat) : Result :=
   .request (.iterate fuel (.tuple #[.atom "infinity", state])) (turn callbacks publishing (fuel + 1))
 
 /-- Run a client in the calling process, from the servers' map, its argument
 and its budget of moves, also publishing its states as `publishing` says. A
-client with `unlimited` moves takes as many as its loop has turns, `moves`. A
+client with `unlimited` moves takes as many as its loop has turns, `moves` or as
+many as the run sets (`Lynx.Concurrent.Loop.top`). A
 module that does not define a callback raises `undef` once it is called. -/
 @[expose] def run (callbacks : Callbacks) (servers argument : Term) (moves : Nat)
     (publishing : Publishing := .none) (unlimited : Bool := false) : Result := do

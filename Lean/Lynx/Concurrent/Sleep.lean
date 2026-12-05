@@ -1283,7 +1283,7 @@ private theorem TasksFresh.nil (state : State) : TasksFresh state ([] : List (PI
 private theorem Config.Fresh.step {elapsed : PID → Nat → Nat} {config next : Config α} {event : Event}
     (within : config.Within elapsed) (fresh : config.Fresh) (step : Step config event next) : next.Fresh := by
   match config with
-  | .start env computation elapsed' =>
+  | .start env computation elapsed' turns =>
     simp only [Step, Config.successors] at step
     split at step
     · simp only [List.mem_singleton, Prod.mk.injEq] at step; obtain ⟨-, rfl⟩ := step; trivial

@@ -1017,7 +1017,7 @@ state, and every message sent, `ok`, which a run reaches with the given time
 elapsed. -/
 private def Config.Publishes {α : Type} (ok : Allowed) (elapsed : PID → Nat → Nat) (config : Config α) : Prop :=
   config.Within elapsed ∧ config.Fresh ∧ match config with
-  | .start env computation _ =>
+  | .start env computation _ _ =>
       Result.Publishes ok env.currentPid (some 0) computation ∧ StartsAs env.currentPid computation ∧
         ∀ state, env.recorded = some state → ok env.currentPid state
   | .running state tasks _ _ => state.Publishes ok ∧ ∀ entry ∈ tasks, Task.Counted ok state entry
@@ -1350,7 +1350,7 @@ private theorem Config.publishes_step {α : Type} {ok : Allowed} {elapsed : PID 
   refine ⟨Config.Within.step within step, Config.Fresh.step within fresh step, ?_⟩
   unfold Step Config.successors at step
   cases first with
-  | start env computation elapsed' =>
+  | start env computation elapsed' turns =>
     obtain ⟨code, starts, recorded⟩ := good
     cases starts with
     | get next' =>

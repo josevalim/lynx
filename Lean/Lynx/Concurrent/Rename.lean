@@ -1979,7 +1979,7 @@ inductive ExceptRenamed (ρ : Renaming) {γ γ' : Type} (related : γ → γ' �
 
 /-- Loops of a process that continue with related computations. -/
 inductive LoopRenamed (ρ : Renaming) (owner : PID) {β β' : Type} (related : β → β' → Prop) : Loop β → Loop β' → Prop
-  | top : LoopRenamed ρ owner related .top .top
+  | top (chosen : Option Nat) : LoopRenamed ρ owner related (.top chosen) (.top chosen)
   | turns (remaining : Nat) {body body'} :
       (∀ value, ResultRenamed ρ owner related (body value) (body' (value.rename ρ))) →
       LoopRenamed ρ owner related (.turns remaining body) (.turns remaining body')
@@ -2164,7 +2164,7 @@ theorem own_rename {α : Type} {outcome : α → α → Prop} (state : State) (f
     refine .cons ⟨rfl, .cons ⟨rfl, related, nexts _, finishes, .none, loops⟩
       (.cons ⟨rfl, fun value value' => value' = value.rename ρ, child _, fun _ _ _ => .none, .none, ?_⟩ .nil),
       .none, rfl⟩ .nil
-    cases loops <;> first | exact .top | exact .within _
+    cases loops <;> first | exact .top _ | exact .within _
   | send target message next =>
     simp only [Task.own]
     rw [show Signal.message (message.rename ρ) = ρ.signal (.message message) from rfl, ← state_send]
@@ -3165,9 +3165,9 @@ private theorem fits_grows {state next : State} (fits : ρ.Fits state) (grows : 
 
 end Renaming
 
-/-- A configuration some run reaches from a start. -/
+/-- A configuration some run reaches from a start, whatever turns it sets. -/
 def Config.Reached {α : Type} (config : Config α) : Prop :=
-  ∃ env computation elapsed events, Run (.start env computation elapsed) events config
+  ∃ env computation elapsed turns events, Run (.start env computation elapsed turns) events config
 
 theorem Run.snoc {α : Type} {first last next : Config α} {events : List Event} {event : Event}
     (run : Run first events last) (step : Step last event next) : Run first (events ++ [event]) next := by
@@ -3177,8 +3177,8 @@ theorem Run.snoc {α : Type} {first last next : Config α} {events : List Event}
 
 theorem Config.Reached.step {α : Type} {config next : Config α} {event : Event} (reached : config.Reached)
     (step : Step config event next) : next.Reached := by
-  obtain ⟨env, computation, elapsed, events, run⟩ := reached
-  exact ⟨env, computation, elapsed, _, run.snoc step⟩
+  obtain ⟨env, computation, elapsed, turns, events, run⟩ := reached
+  exact ⟨env, computation, elapsed, turns, _, run.snoc step⟩
 
 theorem Config.successors_running {α : Type} {state : State} {tasks : List (PID × Task α)}
     {finished : Option (Except Exception α)} :
@@ -3211,10 +3211,10 @@ private theorem Config.Reachable.run' {α : Type} {elapsed : PID → Nat → Nat
 
 private theorem Config.Reached.reachable {α : Type} {config : Config α} (reached : config.Reached) :
     ∃ elapsed, config.Reachable elapsed := by
-  obtain ⟨env, computation, elapsed, events, run⟩ := reached
+  obtain ⟨env, computation, elapsed, turns, events, run⟩ := reached
   refine ⟨elapsed, ?_⟩
   exact Config.Reachable.run' (⟨⟨rfl, trivial, trivial⟩, trivial⟩ :
-    (Config.start env computation elapsed : Config α).Reachable elapsed) run
+    (Config.start env computation elapsed turns : Config α).Reachable elapsed) run
 
 namespace Renaming
 

@@ -192,7 +192,8 @@ records nor publishes them. A check is met when it returns `true`. -/
 /-- Run a law's servers and clients: start the servers, then `instances`
 clients of each role, each taking up to `moves` steps. The root then waits
 forever while the servers and clients run. With `unlimited` moves, each
-client takes as many as its loop has turns, `moves`. It is linked to every server, so a
+client takes as many as its loop has turns, `moves` or as many as the run sets
+(`Lynx.Concurrent.Loop.top`). It is linked to every server, so a
 server that crashes kills it. It is not linked to the clients: every client
 records the state it ends with as it ends without failing (`Client.exit`),
 which it publishes as it ends, so a run whose client failed does not settle,

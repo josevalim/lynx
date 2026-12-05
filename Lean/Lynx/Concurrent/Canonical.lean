@@ -146,8 +146,9 @@ def wait : Wait → m Wait
 /-- The turns a loop has left in a key, whatever it had. A configuration
 rebuilt from a key takes one step before its successors' keys erase the count
 again, so any count of at least one works (`Lynx.Concurrent.Counts.positive`). Loops of processes
-spawned inside a turn (`Lynx.Concurrent.Loop.within`) keep their counts, so
-programs whose turns spawn looping processes do not close. -/
+spawned inside a turn (`Lynx.Concurrent.Loop.within`) keep their counts, which
+their request's fuel bounds, so programs whose turns keep spawning looping
+processes do not close. -/
 def turnsLeft : Nat := 2 ^ 30
 
 /-- An input of a history, renamed, with the turns a loop has left erased to

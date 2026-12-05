@@ -533,7 +533,7 @@ def Task.replay (elapsed : PID → Nat → Nat) : Task α → Input → Task α
       ⟨.request .persistentAwait fun _ => next query.stagedReply, finish, none, loop⟩
   | ⟨.request _ _, finish, none, loop⟩, .continued false => ⟨.error .exhausted, finish, none, loop⟩
   | ⟨_, finish, some (_, next), loop⟩, .reply value => ⟨next value, finish, none, loop⟩
-  | ⟨.request (.iterate _ _) next, finish, none, .top⟩, .start remaining argument =>
+  | ⟨.request (.iterate _ _) next, finish, none, .top _⟩, .start remaining argument =>
       ⟨next argument, finish, none, .turns remaining next⟩
   | ⟨_, finish, _, .turns _ body⟩, .turn remaining argument =>
       ⟨body argument, finish, none, .turns remaining body⟩
@@ -557,7 +557,7 @@ theorem selectMessage_select {select : Term → Option β} :
 when the request starts one, or the value. -/
 @[expose] public def Loop.input (loop : Loop β) (query : Request) (value : Term) : Input :=
   match query, loop with
-  | .iterate fuel argument, .top => .start fuel argument
+  | .iterate fuel argument, .top chosen => .start (chosen.getD fuel) argument
   | .iterate _ argument, .turns (remaining + 1) _ => .turn remaining argument
   | .iterate _ argument, .turns 0 _ => .idle argument
   | _, _ => .reply value
@@ -879,7 +879,7 @@ inductive Task.WaitsForever : Task α → Prop
 /-- Whether a loop takes another turn as it iterates: it has not started, or
 has turns left. -/
 def Loop.Turning : Loop β → Prop
-  | .top => True
+  | .top _ => True
   | .turns (_ + 1) _ => True
   | _ => False
 
@@ -946,7 +946,7 @@ private theorem replay_turn_turn (elapsed : PID → Nat → Nat) (task : Task α
   cases loop with
   | turns remaining₀ body => rw [replay_turn, replay_turn, replay_turn]
   | top =>
-    rw [replay_turn_other (task := ⟨computation, finish, wait, .top⟩) elapsed (by intro _ _ same; cases same)]
+    rw [replay_turn_other (task := ⟨computation, finish, wait, .top _⟩) elapsed (by intro _ _ same; cases same)]
   | within =>
     rw [replay_turn_other (task := ⟨computation, finish, wait, .within _⟩) elapsed (by intro _ _ same; cases same)]
 
@@ -2453,9 +2453,9 @@ histories start there. -/
 @[expose] public def checkWith [DecidableEq α] [Hashable α] (store : Store α σ) (accept : Config α → Bool) :
     Nat → Config α → MemoHint → σ → Bool × σ
   | 0, _, _, visited => (false, visited)
-  | depth + 1, .start env computation elapsed, hint, visited =>
-    match (Config.start env computation elapsed).successors with
-    | [] => (accept (.start env computation elapsed), visited)
+  | depth + 1, .start env computation elapsed turns, hint, visited =>
+    match (Config.start env computation elapsed turns).successors with
+    | [] => (accept (.start env computation elapsed turns), visited)
     | successors => allMemo (fun (step : Event × Config α) visited => checkWith store accept depth step.2 hint visited)
         successors visited
   | depth + 1, .running state tasks finished exhausted, hint, visited =>
@@ -2796,19 +2796,19 @@ private theorem checkWith_sound [DecidableEq α] [Hashable α] {store : Store α
     ∀ {depth : Nat} {config : Config α} {hint : MemoHint} {visited : σ}, config.Within elapsed →
       (checkWith store accept depth config hint visited).1 = true → checkSleep accept depth [] config = true
   | 0, _, _, _, _, checked => by simp [checkWith] at checked
-  | depth + 1, .start env computation elapsed', hint, visited, within, checked => by
+  | depth + 1, .start env computation elapsed' turns, hint, visited, within, checked => by
     unfold checkSleep
     simp only [checkWith] at checked
     simp only [Config.distinctTasks, Config.taggedSteps, Bool.true_and]
-    generalize hS : (Config.start env computation elapsed').successors = successors at checked ⊢
+    generalize hS : (Config.start env computation elapsed' turns).successors = successors at checked ⊢
     cases successors with
     | nil => exact checked
     | cons first rest =>
       simp only [Kernel.all_eq, List.all_eq_true]
       intro step mem
-      have step' : Step (Config.start env computation elapsed') step.1 step.2 := by
+      have step' : Step (Config.start env computation elapsed' turns) step.1 step.2 := by
         show (step.1, step.2) ∈ _; rw [hS]; exact mem
-      exact allMemo_all (P := fun step => Step (Config.start env computation elapsed') step.1 step.2 →
+      exact allMemo_all (P := fun step => Step (Config.start env computation elapsed' turns) step.1 step.2 →
           checkSleep accept depth [] step.2 = true)
         (fun step s checked step' => checkWith_sound lawful (Config.Within.step within step') checked)
         checked step mem step'
@@ -2820,16 +2820,16 @@ private theorem checkWith_sound [DecidableEq α] [Hashable α] {store : Store α
 
 /-- `checkMemo` accepts only programs `check` accepts. -/
 public theorem check_of_checkMemo [DecidableEq α] [Hashable α] {accept : Config α → Bool} {depth : Nat}
-    {env : Environment} {computation : Result α} {elapsed : PID → Nat → Nat}
-    (checked : checkMemo accept depth (.start env computation elapsed) = true) :
-    check accept depth (.start env computation elapsed) = true :=
+    {env : Environment} {computation : Result α} {elapsed : PID → Nat → Nat} {turns : Option Nat}
+    (checked : checkMemo accept depth (.start env computation elapsed turns) = true) :
+    check accept depth (.start env computation elapsed turns) = true :=
   checkWith_sound Memo.native_lawful (elapsed := elapsed) rfl checked
 
 /-- `checkGuided` accepts only programs `check` accepts, whatever the hints. -/
 public theorem check_of_checkGuided [DecidableEq α] [Hashable α] {accept : Config α → Bool} {depth : Nat}
-    {hints : MemoHint} {env : Environment} {computation : Result α} {elapsed : PID → Nat → Nat}
-    (checked : checkGuided accept depth hints (.start env computation elapsed) = true) :
-    check accept depth (.start env computation elapsed) = true :=
+    {hints : MemoHint} {env : Environment} {computation : Result α} {elapsed : PID → Nat → Nat} {turns : Option Nat}
+    (checked : checkGuided accept depth hints (.start env computation elapsed turns) = true) :
+    check accept depth (.start env computation elapsed turns) = true :=
   checkWith_sound Memo.guided_lawful (elapsed := elapsed) rfl checked
 
 /-- `checkMemo` for programs returning terms, compiled with Lynx, so that a
@@ -2840,9 +2840,9 @@ public def checkMemoTerm (accept : Config Term → Bool) (depth : Nat) (config :
 
 /-- `checkMemoTerm` accepts only programs `check` accepts. -/
 public theorem check_of_checkMemoTerm {accept : Config Term → Bool} {depth : Nat} {env : Environment}
-    {computation : Result Term} {elapsed : PID → Nat → Nat}
-    (checked : checkMemoTerm accept depth (.start env computation elapsed) = true) :
-    check accept depth (.start env computation elapsed) = true :=
+    {computation : Result Term} {elapsed : PID → Nat → Nat} {turns : Option Nat}
+    (checked : checkMemoTerm accept depth (.start env computation elapsed turns) = true) :
+    check accept depth (.start env computation elapsed turns) = true :=
   check_of_checkMemo checked
 
 /-- `memoHints` for programs returning terms, compiled with Lynx. -/
@@ -2869,9 +2869,9 @@ public def memoHintCodesTerm (accept : Config Term → Bool) (depth : Nat) (conf
 
 /-- `checkGuidedTerm` accepts only programs `check` accepts, whatever the hints. -/
 public theorem check_of_checkGuidedTerm {accept : Config Term → Bool} {depth : Nat} {hints : MemoHint}
-    {env : Environment} {computation : Result Term} {elapsed : PID → Nat → Nat}
-    (checked : checkGuidedTerm accept depth hints (.start env computation elapsed) = true) :
-    check accept depth (.start env computation elapsed) = true :=
+    {env : Environment} {computation : Result Term} {elapsed : PID → Nat → Nat} {turns : Option Nat}
+    (checked : checkGuidedTerm accept depth hints (.start env computation elapsed turns) = true) :
+    check accept depth (.start env computation elapsed turns) = true :=
   check_of_checkGuided checked
 
 end Lynx.Concurrent

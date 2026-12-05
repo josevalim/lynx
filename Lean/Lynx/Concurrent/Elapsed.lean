@@ -380,7 +380,7 @@ private theorem Task.retime_transitions (state : State) (elapsed : PID → Nat �
 
 /-- The same configuration, for another time elapsed when timers are canceled. -/
 @[expose] public def Config.withElapsed (elapsed : PID → Nat → Nat) : Config α → Config α
-  | .start env computation _ => .start env computation elapsed
+  | .start env computation _ turns => .start env computation elapsed turns
   | .running state tasks finished exhausted => .running { state with elapsed } tasks finished exhausted
 
 private theorem Config.withElapsed_running (state : State) (tasks : List (PID × Task α))
@@ -426,7 +426,7 @@ private theorem Config.retime_successors (config : Config α) (elapsed : PID →
     (config.withElapsed elapsed).successors =
       config.successors.map fun (event, next) => (event, next.withElapsed elapsed) := by
   cases config with
-  | start env computation elapsed' =>
+  | start env computation elapsed' turns =>
     simp only [Config.withElapsed, Config.successors]
     split
     · rfl
@@ -537,7 +537,7 @@ namespace Lynx.Concurrent
 theorem Config.outcome_withElapsed (config : Config α) (elapsed : PID → Nat → Nat) :
     (config.withElapsed elapsed).outcome = config.outcome := by
   cases config with
-  | start env computation _ => cases computation <;> rfl
+  | start env computation _ _ => cases computation <;> rfl
   | running state tasks finished exhausted =>
     cases exhausted <;> cases tasks <;> (try rcases finished with _ | _ | _) <;> rfl
 

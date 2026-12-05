@@ -607,7 +607,7 @@ private theorem Task.choices_state {state : State} {processId : PID} {task : Tas
 
 /-- A configuration whose records are sorted. -/
 private def Config.Within (elapsed : PID → Nat → Nat) : Config α → Prop
-  | .start _ _ elapsed' => elapsed' = elapsed
+  | .start _ _ elapsed' _ => elapsed' = elapsed
   | .running state .. => state.Within elapsed
 
 private theorem State.Within.initial (env : Environment) (elapsed : PID → Nat → Nat) :
@@ -618,7 +618,7 @@ private theorem State.Within.initial (env : Environment) (elapsed : PID → Nat 
 private theorem Config.Within.step {config next : Config α} {event : Event} (sorted : config.Within elapsed)
     (step : Step config event next) : next.Within elapsed := by
   cases config with
-  | start env computation elapsed' =>
+  | start env computation elapsed' turns =>
     simp only [Step, Config.successors] at step
     split at step
     · simp only [List.mem_singleton, Prod.mk.injEq] at step; obtain ⟨-, rfl⟩ := step; exact sorted
@@ -904,7 +904,7 @@ private theorem State.normalize_initial (env : Environment) (elapsed : PID → N
 private theorem Config.Normalized.step {config next : Config α} {event : Event} (sorted : config.Within elapsed)
     (step : Step config event next) : next.Normalized := by
   cases config with
-  | start env computation elapsed =>
+  | start env computation elapsed turns =>
     simp only [Step, Config.successors] at step
     split at step
     · simp only [List.mem_singleton, Prod.mk.injEq] at step; obtain ⟨-, rfl⟩ := step; trivial
@@ -1364,7 +1364,7 @@ private theorem Task.choices_keeps {state : State} {processId : PID} {task : Tas
 private theorem Config.FinishesOnce.step {config next : Config α} {event : Event} (once : config.FinishesOnce)
     (step : Step config event next) : next.FinishesOnce := by
   cases config with
-  | start env computation elapsed =>
+  | start env computation elapsed turns =>
     simp only [Step, Config.successors] at step
     split at step
     · simp only [List.mem_singleton, Prod.mk.injEq] at step; obtain ⟨-, rfl⟩ := step; trivial

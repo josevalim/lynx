@@ -25,21 +25,25 @@ still running, and every client it started is running or ended without
 failing, as it recorded (`Client.done`). Servers and clients are the root's
 children, in order. A run that has not started them yet is safe. As in
 `settled`, a server that stops, even normally, is not safe, though OTP would
-not end the root. -/
+not end the root. Nor is a process started in another's turn, such as a server
+a client starts, that takes the last turn the call depth gives it
+(`Lynx.Concurrent.Loop.spent`), as its later turns are not explored. -/
 @[expose] def safe (servers clients : Nat) : Config Term → Bool
   | .running state tasks finished false =>
       let spawned := (state.process []).children
-      finished.isNone &&
+      finished.isNone && tasks.all (fun entry => !entry.2.loop.spent) &&
       (List.range servers).all (fun server => spawned < server + 1 || tasks.any (·.1 == [server + 1])) &&
       (List.range clients).all fun client => spawned < servers + client + 1 ||
         tasks.any (·.1 == [servers + client + 1]) || ended (publishedOf [servers + client + 1] state.published)
   | .running _ _ _ true => false
   | .start .. => true
 
-/-- Every configuration every run of a law reaches is safe, for every time
-elapsed. -/
+/-- Every configuration every run of a law reaches is safe, whatever number of
+turns the loops of its servers and clients take (`Lynx.Concurrent.Loop.top`),
+and for every time elapsed. -/
 def safely (servers clients : Nat) (computation : Result) : Prop :=
-  ∀ elapsed events last, Run (.start {} computation elapsed) events last → safe servers clients last = true
+  ∀ (turns : Nat) elapsed events last, Run (.start {} computation elapsed (some turns)) events last →
+    safe servers clients last = true
 
 /-! ### Safety is kept by what the closure search relates -/
 
@@ -55,6 +59,31 @@ private theorem any_pid {tasks tasks' : List (PID × Concurrent.Task Term)} (pid
     intro l; simp [List.any_map, Function.comp_def]
   rw [mapped, mapped, pids]
 
+private theorem spent_below {tasks tasks' : List (PID × Concurrent.Task Term)}
+    (below : TasksBelow .positive tasks tasks') (none' : tasks'.all (fun entry => !entry.2.loop.spent) = true) :
+    tasks.all (fun entry => !entry.2.loop.spent) = true := by
+  induction below with
+  | nil => rfl
+  | cons head _ ih =>
+    simp only [List.all_cons, Bool.and_eq_true, Bool.not_eq_true'] at none' ⊢
+    exact ⟨Bool.eq_false_iff.mpr fun spent => by simp [head.2.spent spent] at none', ih none'.2⟩
+
+private theorem loop_spent_renamed {ρ : Renaming} {owner : PID} {β β' : Type} {related : β → β' → Prop}
+    {loop : Loop β} {loop' : Loop β'} (loops : LoopRenamed ρ owner related loop loop') : loop'.spent = loop.spent := by
+  cases loops with
+  | within remaining => rcases remaining with _ | _ | _ <;> rfl
+  | _ => rfl
+
+private theorem spent_renamed {ρ : Renaming} {outcome : Term → Term → Prop}
+    {tasks tasks' : List (PID × Concurrent.Task Term)} (renamed : TasksRenamed ρ outcome tasks tasks') :
+    tasks'.all (fun entry => !entry.2.loop.spent) = tasks.all (fun entry => !entry.2.loop.spent) := by
+  unfold TasksRenamed at renamed
+  induction renamed with
+  | nil => rfl
+  | cons head _ ih =>
+    obtain ⟨-, related, -, -, -, loops⟩ := head
+    simp only [List.all_cons, ih, loop_spent_renamed loops]
+
 private theorem safe_below (servers clients : Nat) {config config' : Config Term}
     (below : ConfigBelow .positive config config') (safe' : safe servers clients config' = true) :
     safe servers clients config = true := by
@@ -64,10 +93,11 @@ private theorem safe_below (servers clients : Nat) {config config' : Config Term
   obtain ⟨rfl, tasksBelow, rfl, rfl⟩ := below
   have pids := Closure.pids_of_rel (first := fun entry : PID × Concurrent.Task Term => entry.1)
     (second := fun entry : PID × Concurrent.Task Term => entry.1) tasksBelow
-  rw [← safe']
   cases exhausted'
-  · simp only [safe, any_pid pids]
-  · rfl
+  · simp only [safe, Bool.and_eq_true] at safe' ⊢
+    obtain ⟨⟨⟨finishes, none'⟩, served⟩, clients'⟩ := safe'
+    refine ⟨⟨⟨finishes, spent_below tasksBelow none'⟩, ?_⟩, ?_⟩ <;> simp only [any_pid pids] <;> assumption
+  · simp [safe] at safe'
 
 private theorem ended_rename (ρ : Renaming) (published : Option Term) :
     ended (published.map (Term.rename ρ)) = ended published := by
@@ -147,7 +177,8 @@ private theorem safe_renamed (servers clients : Nat) {ρ : Renaming} (children :
     have isNone : finished'.isNone = finished.isNone := by cases finishes <;> rfl
     have published : (ρ.state state).published =
         state.published.map fun entry => (ρ.name entry.1, entry.2.rename ρ) := rfl
-    simp only [safe, spawned, isNone, anyPid, published, publishedOf_rename ρ children, ended_rename]
+    simp only [safe, spawned, isNone, anyPid, published, publishedOf_rename ρ children, ended_rename,
+      spent_renamed tasksRenamed]
   · rfl
 
 /-- Prove the root of a law whose clients take any number of moves related to
@@ -169,11 +200,11 @@ theorem safely_of_closed {computation : Result} {servers clients budget : Nat}
       (fun config => safe servers clients config && config.uncanceled) budget = true)
     (equivariant : ∀ ρ : Renaming, (∀ n, ρ.number [] n = n) → Equivariant.Rel ρ [] computation computation := by
       lynx_root_equivariant) :
-    safely servers clients computation :=
-  Closure.closed_sound_uncanceled closes equivariant (fun _ _ => rfl)
+    safely servers clients computation := fun turns =>
+  Closure.closed_sound_uncanceled closes equivariant (fun _ _ _ => rfl)
     (fun _ _ _ _ _ _ _ children renamed safe' => safe_renamed servers clients children renamed safe')
     (fun _ _ below safe' => safe_below servers clients below safe')
-    (fun config => safe_withElapsed servers clients _ config)
+    (fun config => safe_withElapsed servers clients _ config) (some turns)
 
 end Lynx.Servers
 

@@ -336,7 +336,12 @@ defmodule Lynx.Case do
           exact ⟨8, Lynx.Servers.safely_of_closed (budget := 100000) (by lynx_check_native)⟩
 
       with `trust: :native`, as `lynx_check_native` runs the exploration in
-      compiled code. `safely_of_closed` also relates the law's root to its
+      compiled code. `Lynx.Servers.safely` holds for every number of turns
+      the loops of its servers and clients take, so for every number of moves.
+      The depth bounds the receives and calls of function values within one
+      callback, and the turns of processes started within one, such as a
+      server a client starts, which fail the law once they reach their last
+      turn. `safely_of_closed` also relates the law's root to its
       renamings, from the equivariance proven of each function it runs. Laws
       whose programs call function values are not yet supported.
 
