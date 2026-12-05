@@ -2972,7 +2972,7 @@ private theorem Config.stepOf_staged {state raw : State} {tasks tasks₁ : List 
 against a step of another key: the other step absorbs it, or the forced step
 taken after the other step closes the square, as `atMiddle` shows it stays
 forced, with the same change. -/
-private theorem Config.forced_other_key {elapsed : PID → Nat → Nat} {state : State} {tasks : List (PID × Task α)}
+private theorem Config.forced_other {elapsed : PID → Nat → Nat} {state : State} {tasks : List (PID × Task α)}
     {finished : Option (Except Exception α)} {processId : PID} {process : ProcessState}
     {ok : ProcessState → Prop} {change : ProcessState → ProcessState} {task task' : Task α} {key key' : Key}
     {event' : Event} {middle : Config α}
@@ -3042,48 +3042,6 @@ private theorem Config.forced_other_key {elapsed : PID → Nat → Nat} {state :
       refine ⟨event', ?_⟩
       rw [stepped, rewriteTask_same (lookupAfter ▸ lookup), State.Changes.normalize_same withinRaw.1 withinRaw'.1 changedRaw
         hidden.unseen found₁ nothing]
-/-- `Config.forced_other_key`, with the key closing the square left open. -/
-private theorem Config.forced_other {elapsed : PID → Nat → Nat} {state : State} {tasks : List (PID × Task α)}
-    {finished : Option (Except Exception α)} {processId : PID} {process : ProcessState}
-    {ok : ProcessState → Prop} {change : ProcessState → ProcessState} {task task' : Task α} {key key' : Key}
-    {event' : Event} {middle : Config α}
-    (reachable : (Config.running state tasks finished false).Reachable elapsed)
-    (lookup : Kernel.lookup processId tasks = some task) (found : state.record processId = some process)
-    (live : process.exiting = none) (ok' : ok process) (hidden : Hidden ok change)
-    (renormalize : ∀ gone, normRecord gone processId (normRecord state.gone processId (change process)) =
-      normRecord gone processId (change process))
-    (owner : key'.owner ≠ some processId) (busy : task.unparks state processId = false)
-    (step' : (Config.running state tasks finished false).stepOf key' = some (event', middle))
-    -- Another process's demonitor targeting the process makes it forget the monitor.
-    (forgets : ∀ {other : PID} {task'' : Task α}, key' = .own other → Kernel.lookup other tasks = some task'' →
-      ∀ reference flush info (next : Term → Result task''.β),
-        task''.computation = .request (.demonitor reference flush info) next →
-        (state.process other).monitorTarget reference = some processId → ∀ process, ok process →
-          ok (process.forget reference) ∧ change (process.forget reference) = (change process).forget reference)
-    (atMiddle : ∀ (raw : State) (tasks₁ : List (PID × Task α)) (finished₁ : Option (Except Exception α))
-      (process₁ : ProcessState), raw.Within elapsed →
-      (Config.running raw.normalize tasks₁ finished₁ false).Reachable elapsed →
-      Kernel.lookup processId tasks₁ = some task → raw.record processId = some process₁ → ok process₁ →
-      process₁.exiting = none →
-      -- No update the process owns is staged but those staged before.
-      (∀ update, raw.normalize.persistent.staged = some update → update.owner = processId →
-        state.persistent.staged = some update) →
-      (∃ event'', (key, event'', .running (raw.normalize.set processId (change (normRecord raw.gone processId process₁))).normalize
-          (rewriteTask processId (fun _ => [(processId, task')]) tasks₁) finished₁ false, true) ∈
-          (Config.running raw.normalize tasks₁ finished₁ false).taggedSteps ∧
-        (change (normRecord raw.gone processId process₁)).exiting = none ∧
-        normRecord raw.gone processId (change (normRecord raw.gone processId process₁)) =
-          normRecord raw.gone processId (change process₁)) ∨
-      -- The forced step does nothing after the other step.
-      task' = task ∧ normRecord raw.gone processId (change process₁) = normRecord raw.gone processId process₁) :
-    (∃ absorbed, (Config.running (state.set processId (change process)).normalize
-        (rewriteTask processId (fun _ => [(processId, task')]) tasks) finished false).stepOf key' = some (absorbed, middle)) ∨
-      ∃ key'' event'' last other, (key'', event'', last, true) ∈ middle.taggedSteps ∧
-        (Config.running (state.set processId (change process)).normalize
-          (rewriteTask processId (fun _ => [(processId, task')]) tasks) finished false).stepOf key' = some (other, last) :=
-  (Config.forced_other_key reachable lookup found live ok' hidden renormalize owner busy step' forgets atMiddle).imp id
-    fun ⟨event'', last, other, mem, stepped⟩ => ⟨key, event'', last, other, mem, stepped⟩
-
 
 private theorem Config.tagged_own_forced {state : State} {tasks : List (PID × Task α)}
     {finished : Option (Except Exception α)} {processId : PID} {task : Task α} {transition : Transition α}
@@ -3146,7 +3104,7 @@ private theorem Config.forced_own_other {elapsed : PID → Nat → Nat} {config 
     simp only [Task.own, List.head?_cons, Option.some.injEq] at head; subst head
     simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
     rw [show state.normalize = (state.set processId (id process)).normalize by rw [id, State.set_self sorted found]]
-    refine Config.forced_other_key (key := .own processId) reachable lookup found live ⟨rfl, rfl, rfl, rfl⟩ (hidden_keeps process)
+    refine Config.forced_other (key := .own processId) reachable lookup found live ⟨rfl, rfl, rfl, rfl⟩ (hidden_keeps process)
       (renormalize_of_clean (change := id) clean) owner (by simp_all [Task.unparks]) step' (fun _ _ reference _ _ _ _ _ _ keeps => ⟨keeps.forget reference, by simp only [ProcessState.forget_eq, id]⟩) ?_
     intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ keeps₁ live₁ _
     obtain ⟨record, view, -, -⟩ := later within found₁ live₁ keeps₁
@@ -3169,7 +3127,7 @@ private theorem Config.forced_own_other {elapsed : PID → Nat → Nat} {config 
     rw [show state.store processId updated = state.set processId (storeChange updated process) from
       State.modify_found found _]
     have cleaned := clean_live clean live
-    refine Config.forced_other_key (key := .own processId) reachable lookup found live ⟨rfl, rfl, rfl, rfl⟩
+    refine Config.forced_other (key := .own processId) reachable lookup found live ⟨rfl, rfl, rfl, rfl⟩
       (hidden_store process updated) (normRecord_any live (fun entry mem inert' gone' =>
         inert_any (process := process) (process' := storeChange updated process) (cleaned.1 entry mem)
           inert' gone') cleaned.2 fun monitor mem => clean_monitors clean live monitor mem) owner (by simp_all [Task.unparks]) step' (fun _ _ reference _ _ _ _ _ _ keeps => ⟨keeps.forget reference, by simp only [ProcessState.forget_eq, storeChange]⟩) ?_
@@ -3201,7 +3159,7 @@ private theorem Config.forced_own_other {elapsed : PID → Nat → Nat} {config 
       simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
       rw [show (state.modify processId fun process => { process with mailbox := remaining }) =
         state.set processId (receiveChange remaining process) from State.modify_found found _]
-      refine Config.forced_other_key (key := .own processId) reachable lookup found live ⟨rfl, rfl, rfl, rfl⟩
+      refine Config.forced_other (key := .own processId) reachable lookup found live ⟨rfl, rfl, rfl, rfl⟩
         (hidden_receive process remaining)
         (renormalize_of_clean (by rw [receiveChange_normRecord live, clean])) owner (by cases timeout <;> simp [Task.unparks, mailbox, selected]) step' (fun _ _ reference _ _ _ _ _ _ keeps => ⟨keeps.forget reference, by simp only [ProcessState.forget_eq, receiveChange]⟩) ?_
       intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ keeps₁ live₁ _
@@ -3239,7 +3197,7 @@ private theorem Config.forced_own_other {elapsed : PID → Nat → Nat} {config 
       simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
       rw [show (state.modify processId fun process => { process with recorded := some recorded }) =
         state.set processId (recordChange recorded process) from State.modify_found found _]
-      refine Config.forced_other_key (key := .own processId) reachable lookup found live ⟨rfl, rfl, rfl, rfl⟩
+      refine Config.forced_other (key := .own processId) reachable lookup found live ⟨rfl, rfl, rfl, rfl⟩
         (hidden_record process recorded)
         (renormalize_of_clean (by rw [recordChange_normRecord live, clean])) owner
         (by simp_all [Task.unparks, Request.observesParked]) step' (fun _ _ reference _ _ _ _ _ _ keeps => ⟨keeps.forget reference, by simp only [ProcessState.forget_eq, recordChange]⟩) ?_
@@ -3276,7 +3234,7 @@ private theorem Config.forced_own_other {elapsed : PID → Nat → Nat} {config 
       simp only [Task.own, Loop.continue, reply state enabled, List.head?_cons, Option.some.injEq] at head; subst head
       simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
       rw [show state.normalize = (state.set processId (id process)).normalize by rw [id, State.set_self sorted found]]
-      refine Config.forced_other_key (key := .own processId) reachable lookup found live ⟨rfl, rfl, rfl, rfl⟩
+      refine Config.forced_other (key := .own processId) reachable lookup found live ⟨rfl, rfl, rfl, rfl⟩
         (hidden_keeps process) (renormalize_of_clean (change := id) clean) owner (by simp_all [Task.unparks, Request.observesParked]) step' (fun _ _ reference _ _ _ _ _ _ keeps => ⟨keeps.forget reference, by simp only [ProcessState.forget_eq, id]⟩) ?_
       intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ keeps₁ live₁ kept
       obtain ⟨record, -, -, -⟩ := later within found₁ live₁ keeps₁
@@ -3297,7 +3255,7 @@ private theorem Config.forced_own_other {elapsed : PID → Nat → Nat} {config 
       simp only [Task.own, State.request, List.head?_cons, Option.some.injEq] at head; subst head
       simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
       rw [show state.normalize = (state.set processId (id process)).normalize by rw [id, State.set_self sorted found]]
-      refine Config.forced_other_key (key := .own processId) reachable lookup found live ⟨rfl, rfl, rfl, rfl⟩
+      refine Config.forced_other (key := .own processId) reachable lookup found live ⟨rfl, rfl, rfl, rfl⟩
         (hidden_keeps process) (renormalize_of_clean (change := id) clean) owner
         (by simp_all [Task.unparks, Request.observesParked]) step' (fun _ _ reference _ _ _ _ _ _ keeps => ⟨keeps.forget reference, by simp only [ProcessState.forget_eq, id]⟩) ?_
       intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ keeps₁ live₁ _
@@ -3317,7 +3275,7 @@ private theorem Config.forced_own_other {elapsed : PID → Nat → Nat} {config 
       simp only [Task.own, State.request, List.head?_cons, Option.some.injEq] at head; subst head
       simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
       rw [show state.normalize = (state.set processId (id process)).normalize by rw [id, State.set_self sorted found]]
-      refine Config.forced_other_key (key := .own processId) reachable lookup found live ⟨rfl, rfl, rfl, rfl⟩
+      refine Config.forced_other (key := .own processId) reachable lookup found live ⟨rfl, rfl, rfl, rfl⟩
         (hidden_keeps process) (renormalize_of_clean (change := id) clean) owner
         (by simp_all [Task.unparks, Request.observesParked]) step' (fun _ _ reference _ _ _ _ _ _ keeps => ⟨keeps.forget reference, by simp only [ProcessState.forget_eq, id]⟩) ?_
       intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ keeps₁ live₁ _
@@ -3833,7 +3791,7 @@ private theorem Config.forced_handle_other {elapsed : PID → Nat → Nat} {conf
     (forced : (Key.handle processId, event, next, true) ∈ config.taggedSteps)
     (step' : config.stepOf key' = some (event', middle)) (owner : key'.owner ≠ some processId) :
     (∃ absorbed, next.stepOf key' = some (absorbed, middle)) ∨
-      ∃ key'' event'' last other, (key'', event'', last, true) ∈ middle.taggedSteps ∧
+      ∃ event'' last other, (.handle processId, event'', last, true) ∈ middle.taggedSteps ∧
         next.stepOf key' = some (other, last) := by
   obtain ⟨state, tasks, finished, rfl⟩ := Config.Reachable.running forced
   have step := reachable.stepOf forced
@@ -3863,7 +3821,7 @@ private theorem Config.forced_handle_other {elapsed : PID → Nat → Nat} {conf
           Config.running { elapsed := transition.state.elapsed } [] none true
         else Config.running transition.state.normalize (rewriteTask processId (fun _ => transition.tasks) tasks)
           (transition.finished.orElse fun _ => finished) false).stepOf key' = some (absorbed, middle)) ∨
-      ∃ key'' event'' last other, (key'', event'', last, true) ∈ middle.taggedSteps ∧
+      ∃ event'' last other, (.handle processId, event'', last, true) ∈ middle.taggedSteps ∧
         (if transition.exhausted then
             Config.running { elapsed := transition.state.elapsed } [] none true
           else Config.running transition.state.normalize (rewriteTask processId (fun _ => transition.tasks) tasks)
@@ -6367,7 +6325,7 @@ private theorem Config.handle_own_square {elapsed : PID → Nat → Nat} {state 
           normRecord raw.gone processId (queueChange queue mailbox links process₁)) :
     (∃ absorbed, (Config.running (state.set processId (queueChange queue mailbox links process)) tasks finished
         false).stepOf (.own processId) = some (absorbed, middle)) ∨
-      ∃ key'' event'' last other, (key'', event'', last, true) ∈ middle.taggedSteps ∧
+      ∃ event'' last other, (.handle processId, event'', last, true) ∈ middle.taggedSteps ∧
         (Config.running (state.set processId (queueChange queue mailbox links process)) tasks finished false).stepOf
           (.own processId) = some (other, last) := by
   have within := reachable.1.1
@@ -6415,7 +6373,7 @@ private theorem Config.handle_own_square {elapsed : PID → Nat → Nat} {state 
       rw [normRecord_live live₁]; exact live₁
     rw [State.forced_close sortedOwn.1 sortedOwn'.1 forcedChanged (change.hidden linking).unseen found₁ liveNormal
       renormalized] at mem
-    exact ⟨.handle processId, event'', _, transition.event, mem, stepped⟩
+    exact ⟨event'', _, transition.event, mem, stepped⟩
   · left
     refine ⟨transition.event, ?_⟩
     rw [stepped, ended, ended', State.normalize_publishRecorded, State.normalize_publishRecorded]
@@ -6620,7 +6578,7 @@ private theorem Config.forced_handle_own {elapsed : PID → Nat → Nat} {config
     (forced : (Key.handle processId, event, next, true) ∈ config.taggedSteps)
     (step' : config.stepOf (.own processId) = some (event', middle)) :
     (∃ absorbed, next.stepOf (.own processId) = some (absorbed, middle)) ∨
-      ∃ key'' event'' last other, (key'', event'', last, true) ∈ middle.taggedSteps ∧
+      ∃ event'' last other, (.handle processId, event'', last, true) ∈ middle.taggedSteps ∧
         next.stepOf (.own processId) = some (other, last) := by
   obtain ⟨state, tasks, finished, rfl⟩ := Config.Reachable.running forced
   have step := reachable.stepOf forced
@@ -6881,7 +6839,7 @@ private theorem Config.forced_handle_choose {elapsed : PID → Nat → Nat} {con
     {index : Nat} {event event' : Event} {next middle : Config α} (reachable : config.Reachable elapsed)
     (forced : (Key.handle processId, event, next, true) ∈ config.taggedSteps)
     (step' : config.stepOf (.choose processId index) = some (event', middle)) :
-    ∃ key'' event'' last other, (key'', event'', last, true) ∈ middle.taggedSteps ∧
+    ∃ event'' last other, (.handle processId, event'', last, true) ∈ middle.taggedSteps ∧
       next.stepOf (.choose processId index) = some (other, last) := by
   obtain ⟨state, tasks, finished, rfl⟩ := Config.Reachable.running forced
   have step := reachable.stepOf forced
@@ -6923,7 +6881,7 @@ private theorem Config.forced_handle_choose {elapsed : PID → Nat → Nat} {con
       (∀ task' : Task α, task'.handle state processId = [Transition.mk (.handle processId entry) handled
         [(processId, task')] none false]) →
       chose.forcedHead state processId entry = true →
-      ∃ key'' event'' last other, (key'', event'', last, true) ∈
+      ∃ event'' last other, (.handle processId, event'', last, true) ∈
           (Config.running state (rewriteTask processId (fun _ => [(processId, chose)]) tasks) finished false).taggedSteps ∧
         (if (Transition.mk (.handle processId entry) handled [(processId, task)] none false : Transition α).exhausted then
             Config.running { elapsed := handled.elapsed } [] none true
@@ -6934,7 +6892,7 @@ private theorem Config.forced_handle_choose {elapsed : PID → Nat → Nat} {con
       (transition := Transition.mk (.handle processId entry) handled [(processId, chose)] none false)
       (by rw [handles]; rfl) flag
     simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none, rewriteTask_again] at tagged ⊢
-    refine ⟨_, _, _, .request processId (.choose domain) (some value), tagged, ?_⟩
+    refine ⟨_, _, .request processId (.choose domain) (some value), tagged, ?_⟩
     rw [rewriteTask_same lookup, Config.stepOf_choose_of lookup waiting chosen,
       State.normalize_normalize handledSorted]
   obtain ⟨source, signal⟩ := entry
@@ -6960,6 +6918,124 @@ private theorem Config.forced_handle_choose {elapsed : PID → Nat → Nat} {con
   | flush =>
     simp [Task.forcedHead, notInert, Task.waits, waiting] at flagged
   | _ => simp [Task.forcedHead, notInert, notBlocked] at flagged
+
+private theorem resumeTask_spent : ∀ (value : Option Term) (task : Task α),
+    (resumeTask value task).loop.spent = task.loop.spent
+  | some _, ⟨_, _, some _, _⟩ => rfl
+  | some _, ⟨_, _, none, _⟩ => rfl
+  | none, _ => rfl
+
+/-- A process's forced handling changes only its own record, other than its
+children, and keeps its loop spent if it was. -/
+private theorem Config.handle_forced_next {elapsed : PID → Nat → Nat} {state : State} {tasks : List (PID × Task α)}
+    {finished : Option (Except Exception α)} {processId : PID} {event : Event} {next : Config α}
+    (reachable : (Config.running state tasks finished false).Reachable elapsed)
+    (forced : (Key.handle processId, event, next, true) ∈ (Config.running state tasks finished false).taggedSteps) :
+    ∃ process process' task task', state.record processId = some process ∧ process'.children = process.children ∧
+      Kernel.lookup processId tasks = some task ∧ (task.loop.spent = true → task'.loop.spent = true) ∧
+      next = .running (state.set processId process') (rewriteTask processId (fun _ => [(processId, task')]) tasks)
+        finished false := by
+  have step := reachable.stepOf forced
+  obtain ⟨task, transition, lookup, head, -⟩ := Config.stepOf_handle step
+  have flagged := Config.forced_handle reachable.2.1 lookup forced
+  rw [Config.stepOf_handle_of (finished := finished) lookup head] at step
+  simp only [Option.some.injEq, Prod.mk.injEq] at step
+  obtain ⟨rfl, rfl⟩ := step
+  have sorted := reachable.1.1.1
+  have normalized : state.normalize = state := reachable.1.2.1
+  have alive := reachable.2.2.1 _ (mem_of_lookup lookup)
+  obtain ⟨process, found, live⟩ := State.alive_iff.mp alive
+  have clean := (Clean.of_normalized sorted normalized found).1
+  have cleaned := clean_live clean live
+  have processOf : state.process processId = process := by simp [State.process, found]
+  rw [processOf] at flagged
+  cases queue : process.queue with
+  | nil => simp [queue] at flagged
+  | cons entry rest =>
+  simp only [queue] at flagged
+  have notInert : state.inertEntry processId entry = false := by
+    rw [State.inertEntry_eq, processOf]
+    exact cleaned.1 entry (by simp [queue])
+  have popped : normRecord state.gone processId (popChange process) = popChange process :=
+    normRecord_popped clean live (by simp [popChange]) (fun _ => rfl) rfl
+      (fun monitor mem => clean_monitors clean live monitor mem) live
+  have messaged : ∀ message, normRecord state.gone processId (messageChange message process) =
+      messageChange message process := fun message =>
+    normRecord_popped clean live (by simp [messageChange]) (fun _ => rfl) rfl
+      (fun monitor mem => clean_monitors clean live monitor mem) live
+  obtain ⟨source, signal⟩ := entry
+  cases signal with
+  | message message =>
+    rw [Task.handle_message sorted found queue] at head
+    simp only [List.head?_cons, Option.some.injEq] at head
+    subst head
+    simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
+    rw [State.normalize_set_clean (process' := messageChange message process) sorted normalized found live live
+      (messaged message)]
+    refine ⟨_, _, _, _, found, ?_, lookup, fun spent => spent, rfl⟩
+    rfl
+  | aliasMessage alias message =>
+    rw [Task.handle_alias sorted found queue] at head
+    simp only [List.head?_cons, Option.some.injEq] at head
+    subst head
+    simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
+    have live' : (aliasChange alias message process).exiting = none := by
+      unfold aliasChange; split <;> exact live
+    have clean' : normRecord state.gone processId (aliasChange alias message process) =
+        aliasChange alias message process := by
+      unfold aliasChange; split
+      · exact messaged message
+      · exact popped
+    rw [State.normalize_set_clean (process' := aliasChange alias message process) sorted normalized found live
+      live' clean']
+    refine ⟨_, _, _, _, found, ?_, lookup, fun spent => spent, rfl⟩
+    unfold aliasChange; split <;> rfl
+  | monitor reference =>
+    have notGone : state.gone source = false := by
+      have := notInert; rw [State.inertEntry_eq, processOf] at this; simpa [inert] using this
+    rw [Task.handle_monitor sorted found queue] at head
+    simp only [List.head?_cons, Option.some.injEq] at head
+    subst head
+    simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
+    have cleanChange : normRecord state.gone processId (monitorChange reference source process) =
+        monitorChange reference source process := by
+      refine normRecord_popped clean live rfl (fun _ => rfl) rfl (fun monitor mem => ?_) live
+      simp only [monitorChange, Kernel.append_eq, List.mem_append, List.mem_singleton] at mem
+      rcases mem with old | rfl
+      · exact clean_monitors clean live monitor old
+      · exact notGone
+    rw [State.normalize_set_clean (process' := monitorChange reference source process) sorted normalized found live
+      live cleanChange]
+    refine ⟨_, _, _, _, found, ?_, lookup, fun spent => spent, rfl⟩
+    rfl
+  | unlinkAck id =>
+    rw [Task.handle_ack sorted found queue] at head
+    simp only [List.head?_cons, Option.some.injEq] at head
+    subst head
+    simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
+    rw [State.normalize_set_clean (process' := ackChange source id process) sorted normalized found live
+      ((ackChange_fields source id process).1.trans live) (ackChange_clean clean live)]
+    refine ⟨_, _, _, _, found, ?_, lookup, fun spent => spent, rfl⟩
+    unfold ackChange ackedChange popChange; split <;> rfl
+  | reply value =>
+    rw [Task.handle_quiet (task := task) found queue rfl] at head
+    simp only [List.head?_cons, Option.some.injEq] at head
+    subst head
+    simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
+    rw [State.normalize_set_clean (process' := popChange process) sorted normalized found live live popped]
+    refine ⟨_, _, _, _, found, ?_, lookup, ?_, rfl⟩
+    · rfl
+    · exact fun spent => by rw [resumeTask_spent]; exact spent
+  | flush =>
+    rw [Task.handle_quiet (task := task) found queue rfl] at head
+    simp only [List.head?_cons, Option.some.injEq] at head
+    subst head
+    simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
+    rw [State.normalize_set_clean (process' := popChange process) sorted normalized found live live popped]
+    refine ⟨_, _, _, _, found, ?_, lookup, ?_, rfl⟩
+    · rfl
+    · exact fun spent => by rw [resumeTask_spent]; exact spent
+  | _ => simp [Task.forcedHead, notInert] at flagged
 
 /-- Only own steps, handling and phases are forced. -/
 private theorem Config.forced_keys {config : Config α} {key : Key} {event : Event} {next : Config α}
@@ -7427,6 +7503,26 @@ private theorem Config.forced_phase_square {elapsed : PID → Nat → Nat} {conf
       rw [normalizedRecords other differ', ← goneMiddle, ← State.record_normalize' sortedMiddle,
         State.normalize_normalize withinRaw.1]
 
+/-- Every other step absorbs a process's forced handling, or commutes with it
+into a configuration where the same process's forced handling closes the square. -/
+private theorem Config.forced_handle_square {elapsed : PID → Nat → Nat} {config : Config α} {processId : PID}
+    {key' : Key} {event event' : Event} {next middle : Config α} (reachable : config.Reachable elapsed)
+    (distinct : config.Distinct) (forced : (.handle processId, event, next, true) ∈ config.taggedSteps)
+    (step' : config.stepOf key' = some (event', middle)) (differ : key' ≠ .handle processId) :
+    (∃ absorbed, next.stepOf key' = some (absorbed, middle)) ∨
+      ∃ event'' last other, (.handle processId, event'', last, true) ∈ middle.taggedSteps ∧
+        next.stepOf key' = some (other, last) := by
+  by_cases owning : key' = .own processId
+  · subst owning; exact Config.forced_handle_own reachable distinct forced step'
+  · by_cases choosing : ∃ index, key' = .choose processId index
+    · obtain ⟨index, rfl⟩ := choosing
+      exact .inr (Config.forced_handle_choose reachable forced step')
+    · refine Config.forced_handle_other reachable forced step' fun owner => ?_
+      cases key' <;> simp only [Key.owner, Option.some.injEq, reduceCtorEq] at owner <;> subst owner
+      · exact owning rfl
+      · exact differ rfl
+      · exact choosing ⟨_, rfl⟩
+
 /-- Every other step absorbs a forced step, or commutes with it into a
 configuration where a forced step closes the square. -/
 private theorem Config.forced_square {elapsed : PID → Nat → Nat} {config : Config α} {key key' : Key}
@@ -7450,16 +7546,8 @@ private theorem Config.forced_square {elapsed : PID → Nat → Nat} {config : C
         · exact differ rfl
         · exact handling rfl
         · exact choosing ⟨_, rfl⟩
-  · by_cases owning : key' = .own processId
-    · subst owning; exact Config.forced_handle_own reachable distinct forced step'
-    · by_cases choosing : ∃ index, key' = .choose processId index
-      · obtain ⟨index, rfl⟩ := choosing
-        exact .inr (Config.forced_handle_choose reachable forced step')
-      · refine Config.forced_handle_other reachable forced step' fun owner => ?_
-        cases key' <;> simp only [Key.owner, Option.some.injEq, reduceCtorEq] at owner <;> subst owner
-        · exact owning rfl
-        · exact differ rfl
-        · exact choosing ⟨_, rfl⟩
+  · exact (Config.forced_handle_square reachable distinct forced step' differ).imp id
+      fun ⟨event'', last, other, mem, stepped⟩ => ⟨_, event'', last, other, mem, stepped⟩
   · exact Config.forced_phase_square reachable unborn forced step' differ
 
 /-- Every other step absorbs a process's own forced step, or commutes with it
@@ -7481,6 +7569,21 @@ private theorem Config.forced_own_square {elapsed : PID → Nat → Nat} {config
       · exact differ rfl
       · exact handling rfl
       · exact choosing ⟨_, rfl⟩
+
+/-- Every other step absorbs a process's own forced step or forced handling, or
+commutes with it into a configuration where the same forced step closes the
+square. -/
+private theorem Config.forced_process_square {elapsed : PID → Nat → Nat} {config : Config α} {processId : PID}
+    {key key' : Key} {event event' : Event} {next middle : Config α} (reachable : config.Reachable elapsed)
+    (distinct : config.Distinct) (kind : key = .own processId ∨ key = .handle processId)
+    (forced : (key, event, next, true) ∈ config.taggedSteps)
+    (step' : config.stepOf key' = some (event', middle)) (differ : key' ≠ key) :
+    (∃ absorbed, next.stepOf key' = some (absorbed, middle)) ∨
+      ∃ event'' last other, (key, event'', last, true) ∈ middle.taggedSteps ∧
+        next.stepOf key' = some (other, last) := by
+  rcases kind with rfl | rfl
+  · exact Config.forced_own_square reachable forced step' differ
+  · exact Config.forced_handle_square reachable distinct forced step' differ
 
 /-- What every configuration a run reaches satisfies, with links with distinct
 processes and children not spawned yet without records. -/
