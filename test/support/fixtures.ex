@@ -25,6 +25,15 @@ defmodule Lynx.Support.Fixtures do
     end
   end
 
+  # Translation fixtures declare `-cutoff` attributes, each a list of
+  # functions, as `{module, name, arity}`, or modules, as `Lynx.Case.cutoff/1`.
+  def cutoffs(core) do
+    for {key, value} <- :cerl.module_attrs(core),
+        :cerl.atom_val(key) == :cutoff,
+        cutoff <- List.flatten(:cerl.concrete(value)),
+        do: cutoff
+  end
+
   # Translation fixtures translated with marked built-ins, and proven
   # equivariant, declare `-marked(true)`.
   def marked?(core) do
@@ -44,6 +53,7 @@ defmodule Lynx.Support.Fixtures do
     translation =
       Lynx.Translation.new(
         termination_suffixes: termination_suffixes(source, module, core),
+        cutoffs: cutoffs(core),
         marked: marked?(core)
       )
       |> Lynx.Translation.add({source, core})

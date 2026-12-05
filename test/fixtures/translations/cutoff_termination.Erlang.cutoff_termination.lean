@@ -2,11 +2,12 @@ module
 
 public import Lynx
 import Lynx.Runner.Elab
+public import Erlang.cutoff_termination._cutoffs
 public import Lynx.Modules.Erlang.erlang
 
 @[expose] public section
 
-namespace Erlang.termination_suffixes
+namespace Erlang.cutoff_termination
 
 section
 
@@ -65,6 +66,17 @@ def «pair/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
         «pair/1» _1
 partial_fixpoint
 
+def «choose/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
+  match _0 with
+  | Lynx.Term.atom "true" => pure (Lynx.Term.atom "true")
+  | vValue => Erlang.cutoff_termination.«unavailable/1» vValue
+
+def «returns_requires/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
+  pure _0
+
+def «returns_ensures/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
+  «choose/1» _0
+
 end
 
-end Erlang.termination_suffixes
+end Erlang.cutoff_termination
