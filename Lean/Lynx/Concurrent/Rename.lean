@@ -2198,7 +2198,7 @@ theorem own_rename {α : Type} {outcome : α → α → Prop} (state : State) (f
     cases found with
     | none =>
       cases timeout with
-      | infinity => exact .nil
+      | infinity | loop => exact .nil
       | immediate | finite =>
         simp only
         split
@@ -3048,11 +3048,10 @@ private theorem own {α : Type} (processId : PID) (alive : state.alive processId
     unfold Task.own at mem; dsimp only at mem
     split at mem
     · simp only [List.mem_singleton] at mem; subst mem; exact modify (by keeps_record)
-    · split at mem
-      · simp at mem
-      · split at mem
-        · simp at mem
-        · simp only [List.mem_singleton] at mem; subst mem; exact refl _ _
+    · repeat' split at mem
+      all_goals first
+        | simp at mem; done
+        | (simp only [List.mem_singleton] at mem; subst mem; exact refl _ _)
   | request query next =>
     unfold Task.own at mem; dsimp only at mem
     have grows := request (state := state) (spawned := Spawnable state) processId next query

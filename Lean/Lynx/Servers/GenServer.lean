@@ -338,7 +338,7 @@ at once, which raises `undef` when the module does not define it, and its
 return is handled as `handle_info/2`'s is. -/
 @[expose] def act (dispatcher : Dispatcher) (server : Server) (next : Term → Action → Result) :
     Action → Result
-  | .infinity => .receive .infinity (fun _ message => some message) fun
+  | .infinity => .receive .loop (fun _ message => some message) fun
       | some received => handle dispatcher server next received
       | none => .error .exhausted
   | .timeout duration => Result.receiveWith duration (fun _ message => some message) fun

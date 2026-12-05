@@ -558,11 +558,10 @@ private theorem State.Within.own {state : State} (sorted : state.Within elapsed)
       simp only [Task.own] at mem
       split at mem
       · simp only [List.mem_singleton] at mem; subst mem; exact sorted.modify _ _
-      · split at mem
-        · simp at mem
-        · split at mem
-          · simp at mem
-          · simp only [List.mem_singleton] at mem; subst mem; exact sorted
+      · repeat' split at mem
+        all_goals first
+          | simp at mem; done
+          | (simp only [List.mem_singleton] at mem; subst mem; exact sorted)
     | request query next =>
       have := sorted.request processId next query
       simp only [Task.own] at mem
@@ -1056,7 +1055,7 @@ private theorem Task.own_shape {state state' : State} {processId : PID} {task : 
         | none =>
           simp only
           cases timeout with
-          | infinity => simp [Transition.Shapes]
+          | infinity | loop => simp [Transition.Shapes]
           | immediate | finite =>
             have equal : Kernel.any (state.process processId).queue (state.awaitedEntry processId) =
                 Kernel.any (state'.process processId).queue (state'.awaitedEntry processId) := by

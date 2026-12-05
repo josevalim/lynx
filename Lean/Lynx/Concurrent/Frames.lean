@@ -1385,12 +1385,10 @@ private theorem Realizes.own {state : State} {processId : PID} {task : Task α} 
         exact Realizes.modify _ _ _
       · rename_i found
         simp only [found]
-        split at mem
-        · simp at mem
-        · split at mem
-          · simp at mem
-          · simp only [List.mem_singleton] at mem; subst mem
-            exact Realizes.refl _
+        repeat' split at mem
+        all_goals first
+          | simp at mem; done
+          | (simp only [List.mem_singleton] at mem; subst mem; exact Realizes.refl _)
     | request query next =>
       have := Realizes.request state processId next query
       simp only [Task.own] at mem
@@ -3469,7 +3467,7 @@ private theorem Task.ownView_agree {state other : State} {tasks : List (PID × T
         obtain ⟨samePdict, sameRecorded⟩ := Prod.ext_iff.mp samePdict
         exact ⟨by simp [State.view, sameCounter]; exact ⟨samePdict, sameRecorded⟩, sameMailbox⟩
       cases timeout with
-      | infinity =>
+      | infinity | loop =>
         simp only [Option.some.injEq, Prod.mk.injEq] at found
         obtain ⟨view, mailbox⟩ := facts found.1.symm (by decide) (by decide) (by decide)
         simp only [Task.ownView, view, mailbox]
@@ -5672,9 +5670,8 @@ private theorem Task.own_exhausted {state : State} {processId : PID} {task : Tas
       simp only [Task.own] at mem
       split at mem
       · simp only [List.mem_singleton] at mem; subst mem; simp at exhausted
-      · split at mem
-        · simp at mem
-        · split at mem <;> simp_all
+      · repeat' split at mem
+        all_goals simp_all
     | request query next =>
       simp only [Task.own] at mem
       (repeat' split at mem) <;> simp only [List.mem_singleton, List.not_mem_nil] at mem <;> subst mem <;> simp at exhausted
@@ -5859,6 +5856,7 @@ private theorem Config.headSafe {state : State} {tasks : List (PID × Task α)}
       · simp only [Option.some.injEq, Prod.mk.injEq] at found; rw [← found.1]
         exact HeadSafe.cons (by quiet_entry) (fun _ mem => by simp at mem)
       · cases timeout <;> simp only [Option.some.injEq, Prod.mk.injEq] at found <;> rw [← found.1]
+        · exact HeadSafe.cons (by quiet_entry) (fun _ mem => by simp at mem)
         · exact HeadSafe.cons (by quiet_entry) (fun _ mem => by simp at mem)
         all_goals exact HeadSafe.cons (by both_entry) (fun _ mem => by simp at mem)
     | request query next =>
@@ -8171,11 +8169,10 @@ private theorem Task.own_single {state : State} {processId : PID} {task : Task �
       simp only [Task.own] at mem
       split at mem
       · simp only [List.mem_singleton] at mem; subst mem; exact ⟨_, rfl⟩
-      · split at mem
-        · simp at mem
-        · split at mem
-          · simp at mem
-          · simp only [List.mem_singleton] at mem; subst mem; exact ⟨_, rfl⟩
+      · repeat' split at mem
+        all_goals first
+          | simp at mem; done
+          | (simp only [List.mem_singleton] at mem; subst mem; exact ⟨_, rfl⟩)
     | request =>
       simp only [Task.own] at mem
       (repeat' split at mem) <;> simp only [List.mem_singleton, List.not_mem_nil] at mem <;> subst mem <;> exact ⟨_, rfl⟩

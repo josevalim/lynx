@@ -235,11 +235,12 @@ as the law states: its root spawned them all and is still waiting, and the
 other processes left are exactly the servers, the root's first children, and
 `accept` holds of the final state (`meets`), whose time elapsed it does
 not read, every client ended without failing, as it recorded
-(`Client.done`), and no process waits forever because its loop ran out of turns
+(`Client.done`), no process waits forever because its loop ran out of turns
 (`Lynx.Concurrent.Task.idle`), as a server does once it handled as many
-messages as the call depth allows. So every server started and is still
-running, whether or not it stayed linked to the root, no client failed, and the
-law's checks held at the end. -/
+messages as the call depth allows, and every server waits in its loop for its
+next message (`Lynx.Concurrent.Task.inLoop`), not stuck in a callback. So every
+server started and is still running, whether or not it stayed linked to the
+root, no client failed, and the law's checks held at the end. -/
 @[expose] def settled (servers clients : Nat) (accept : Concurrent.State → Bool) :
     Concurrent.Config Term → Bool
   | .running state tasks none false =>
@@ -251,6 +252,10 @@ law's checks held at the end. -/
         | _ => false) &&
       -- A loop out of turns would have gone on in OTP.
       Concurrent.Kernel.all tasks (fun entry => !entry.2.idle) &&
+      -- Every server waits in its loop for its next message, not in a callback.
+      Concurrent.Kernel.all tasks (fun
+        | ([_], task) => task.inLoop
+        | _ => true) &&
       -- Every client ended without failing, as it recorded.
       Concurrent.Kernel.all (List.range clients) fun client =>
         ended (publishedOf [servers + client + 1] state.published)

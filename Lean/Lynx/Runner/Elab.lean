@@ -523,7 +523,8 @@ syntax (name := nativeTactic) "lynx_check_native" : tactic
         accepted. For `Lynx.Servers.safely_of_closed`, that is when the root ends, a server stops, even \
         normally, a client fails, the `always` property does not return `true`, a process started in another's \
         turn takes the last turn the call depth \
-        gives it, a process reads the time a timer yet to fire had left, or nothing can go on before every server and client started and every client ended. \
+        gives it, a process reads the time a timer yet to fire had left, or nothing can go on before every server and client started, every client ended, and every \
+        process left but the root is a server waiting in its loop. \
         It also fails when a process does not return, \
         as when it runs out of call depth or orders, hashes or enumerates pids or references, when a \
         configuration has no key it trusts, or when it still finds new configurations after its budget \

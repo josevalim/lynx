@@ -1189,6 +1189,18 @@ yet, so exhaustion keeps meaning that a process failed to return. -/
   | some (.choose [], _) => true
   | _ => false
 
+/-- Whether a server waits in its loop: for its next message, in the receive
+its loop waits in between messages (`ReceiveTimeout.loop`), or, its loop out of
+turns, forever (`Loop.idle`), including as it is about to start waiting, which
+a process below one in its loop may be (`Lynx.Concurrent.TaskBelow`). A server
+waiting anywhere else, as in a callback, is stuck outside its loop. -/
+@[expose] def Task.inLoop (task : Task α) : Bool :=
+  match task.wait, task.computation with
+  | none, .receive .loop _ _ => true
+  | none, .request (.choose []) _ => true
+  | some (.choose [], _), _ => true
+  | _, _ => false
+
 /-- What a process continues with once a request returns a value: its
 continuation, or for `Request.iterate`, its loop's next turn, with the
 request's argument, counting turns down, until a turn past the last waits
@@ -1328,7 +1340,7 @@ expires, as sending to a process does not observe whether its timer expired. -/
         | none =>
             let timedOut := proceed (.timeout processId) state (next none)
             match timeout with
-            | .infinity => []
+            | .infinity | .loop => []
             | _ => if Kernel.any process.queue (state.awaitedEntry processId) then [] else [timedOut]
     | .request query next =>
         match state.request processId next query with

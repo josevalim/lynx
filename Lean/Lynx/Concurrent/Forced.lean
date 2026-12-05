@@ -843,11 +843,8 @@ private theorem own (changed : state.Changes processId related state') (unseen :
     · have awaited : state'.awaitedEntry other = state.awaitedEntry other := funext fun entry => by
         simp only [State.awaitedEntry, changed.inertEntry unseen differ]
       rw [awaited]
-      split
-      · exact .none
-      · split
-        · exact .none
-        · exact .some ⟨rfl, rfl, rfl, rfl, changed⟩
+      repeat' split
+      all_goals first | exact .none | exact .some ⟨rfl, rfl, rfl, rfl, changed⟩
   | request query next =>
     simp only [Task.own]
     have answered := changed.request unseen differ next query fun reference flush info same =>
@@ -2642,7 +2639,7 @@ private theorem ownSelf
     | none =>
       simp only [selected] at head
       cases timeout with
-      | infinity => simp at head
+      | infinity | loop => simp at head
       | _ =>
         cases quiet : Kernel.any process.queue (state.awaitedEntry processId) with
         | true =>
@@ -3757,8 +3754,8 @@ private theorem Task.own_of_blocked {state : State} {processId : PID} {task : Ta
   rcases task with ⟨computation, finish, _ | wait⟩
   · cases computation with
     | receive timeout select next =>
-      cases timeout <;> simp only [Task.blocked, Option.isNone_iff_eq_none, reduceCtorEq] at blocked
-      simp [Task.own, blocked]
+      cases timeout <;> simp only [Task.blocked, Option.isNone_iff_eq_none, reduceCtorEq] at blocked <;>
+        simp [Task.own, blocked]
     | _ => simp [Task.blocked] at blocked
   · rfl
 

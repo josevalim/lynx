@@ -34,11 +34,7 @@ private theorem Task.own_length (state : State) (processId : PID) (task : Task �
   | none =>
     cases computation <;> simp only [Task.own]
     case receive timeout select next =>
-      split
-      · simp
-      · split
-        · simp
-        · split <;> simp
+      (repeat' split) <;> simp
     case request query next =>
       (repeat' split) <;> simp
     case error exception => cases exception <;> simp

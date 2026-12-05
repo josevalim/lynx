@@ -1222,12 +1222,11 @@ private theorem Task.publishes_own {α : Type} {ok : Allowed} {state : State} (g
       · exact steady.modifyProcess fun record => record.sub (.inl rfl) (fun _ mem => mem) fun _ mem => kept _ mem
       · cases same
         exact ⟨state.view processId, message, rfl, (steady.process processId).2.2 _ inside, matched⟩
-    · split at mem
-      · simp at mem
-      · split at mem
-        · simp at mem
-        · simp only [List.mem_singleton] at mem; subst mem
-          exact Transition.publishes_proceed sorted counted steady _ (next _ fun _ found => by cases found) _ looped
+    · repeat' split at mem
+      all_goals first
+        | simp at mem; done
+        | (simp only [List.mem_singleton] at mem; subst mem
+           exact Transition.publishes_proceed sorted counted steady _ (next _ fun _ found => by cases found) _ looped)
   | iterate unknown carried next =>
     rename_i argument _ _
     subst unknown

@@ -197,6 +197,10 @@ deriving Repr
 Positive durations share one mode: expiry order is chosen by the scheduler. -/
 inductive ReceiveTimeout where
   | infinity
+  /-- No timeout, as `infinity`, for the receive a server's loop waits in
+  between messages (`Lynx.Servers.GenServer.act`), which laws tell apart from a
+  server waiting anywhere else, as in a callback. -/
+  | loop
   | immediate
   | finite
 deriving Repr, Inhabited

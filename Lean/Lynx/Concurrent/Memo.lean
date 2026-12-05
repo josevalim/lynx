@@ -633,13 +633,12 @@ theorem Task.own_replay {state : State} {processId : PID} {task : Task α} {tran
       left; refine ⟨rfl, ?_⟩
       simp [Task.ownInput, found, Task.replay, selectMessage_select found]
     · rename_i none
-      split at mem
-      · simp at mem
-      · split at mem
-        · simp at mem
-        · simp at mem; subst mem; simp at member; subst member
-          left; refine ⟨rfl, ?_⟩
-          simp [Task.ownInput, none, Task.replay]
+      repeat' split at mem
+      all_goals first
+        | simp at mem; done
+        | (simp at mem; subst mem; simp at member; subst member
+           left; refine ⟨rfl, ?_⟩
+           simp [Task.ownInput, none, Task.replay])
   | request query next =>
     simp only [Task.own] at mem
     split at mem
@@ -1447,11 +1446,10 @@ private theorem Task.ownInput_spawn {state : State} {processId child : PID} {tas
     simp only [Task.own] at mem
     split at mem
     · simp at mem; subst mem; simp [Task.ownInput, *]
-    · split at mem
-      · simp at mem
-      · split at mem
-        · simp at mem
-        · simp at mem; subst mem; simp [Task.ownInput, *]
+    · repeat' split at mem
+      all_goals first
+        | simp at mem; done
+        | (simp at mem; subst mem; simp [Task.ownInput, *])
   | request query next =>
     simp only [Task.own] at mem
     simp only [Task.ownInput]
@@ -1474,11 +1472,10 @@ private theorem Task.own_spawning {state : State} {processId parent child : PID}
     simp only [Task.own] at mem
     split at mem
     · simp at mem; subst mem; simp at spawned
-    · split at mem
-      · simp at mem
-      · split at mem
-        · simp at mem
-        · simp at mem; subst mem; simp at spawned
+    · repeat' split at mem
+      all_goals first
+        | simp at mem; done
+        | (simp at mem; subst mem; simp at spawned)
   | request query next =>
     simp only [Task.own] at mem
     split at mem <;> simp at mem <;> subst mem <;> simp at spawned
@@ -1504,11 +1501,10 @@ private theorem Task.own_spawn {state : State} {processId parent child : PID} {t
     simp only [Task.own] at mem
     split at mem
     · simp at mem; subst mem; simp at spawned
-    · split at mem
-      · simp at mem
-      · split at mem
-        · simp at mem
-        · simp at mem; subst mem; simp at spawned
+    · repeat' split at mem
+      all_goals first
+        | simp at mem; done
+        | (simp at mem; subst mem; simp at spawned)
   | request query next =>
     simp only [Task.own] at mem
     split at mem <;> simp at mem <;> subst mem <;> simp at spawned

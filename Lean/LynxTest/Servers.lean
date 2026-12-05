@@ -135,6 +135,37 @@ theorem blocked_init_does_not_settle :
         caller 1 1)) = true := by
   decide +kernel
 
+/-- A server that replies, then waits in its callback for a message that never
+comes, is stuck outside its loop, so the run does not settle, nor is it done
+once it cannot go on (`Lynx.Servers.done`). -/
+private def stuckInCallback : GenServer.Callbacks :=
+  { counter with «handle_call/3» := some fun _ requester count => do
+      let _ ← Erlang.gen_server.«reply/2» deep requester (.integer 0)
+      Result.receive .infinity (fun _ _ => (none : Option Unit)) fun _ => pure (.tuple #[.atom "noreply", count]) }
+
+theorem stuck_in_callback_does_not_settle :
+    Concurrent.check (fun last => !settled 1 1 anything last && !Lynx.Servers.done 1 1 last) 64
+      (.start {} (root stuckInCallback caller 1 1)) = true := by
+  decide +kernel
+
+/-- A server that starts a process waiting forever leaves it, so the run does
+not settle, nor is it done. -/
+private def leavesHelper : GenServer.Callbacks :=
+  { counter with «init/1» := some fun count =>
+      Result.schedule ({} : SpawnOptions) (Result.receive .infinity (fun _ _ => (none : Option Unit))
+        (fun _ => pure .nil)) (fun _ => pure (ok count)) }
+
+theorem left_helper_does_not_settle :
+    Concurrent.check (fun last => !settled 1 1 anything last && !Lynx.Servers.done 1 1 last) 64
+      (.start {} (root leavesHelper caller 1 1)) = true := by
+  decide +kernel
+
+/-- Runs of a healthy server end with it waiting in its loop, done. -/
+theorem healthy_is_done :
+    Concurrent.check (fun last => settled 1 1 anything last && Lynx.Servers.done 1 1 last) 64
+      (.start {} (root counter caller 1 1)) = true := by
+  decide +kernel
+
 /-- A server that crashes kills the root through its link. -/
 theorem server_crash_fails :
     Concurrent.check (rootEnds (.error (.exit (.tuple #[.atom "badarg", .nil])))) 64
