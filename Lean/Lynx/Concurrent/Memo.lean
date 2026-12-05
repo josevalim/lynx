@@ -452,6 +452,9 @@ public inductive Input where
   /-- A later turn of a process's loop, which goes on from its body whatever
   happened since the turn before. -/
   | turn (remaining : Nat) (argument : Term)
+  /-- A loop iterating with no turns left, which leaves the process waiting
+  forever (`Loop.idle`), whatever happened since the turn before. -/
+  | idle (argument : Term)
   /-- The reply to canceling a timer yet to fire, the milliseconds left, kept
   as what it is computed from, as the time elapsed is unknown to the kernel:
   the process, how many timers it canceled before, and the timer's duration. -/
@@ -469,6 +472,7 @@ namespace Same
   | .wait a, .wait b => wait a b
   | .answer p s, .answer q s' => pid p q && stateKey s s'
   | .start n a, .start m b | .turn n a, .turn m b => n == m && Term.same a b
+  | .idle a, .idle b => Term.same a b
   | .canceled p c d, .canceled q c' d' => pid p q && c == c' && d == d'
   | _, _ => false
 
@@ -483,6 +487,7 @@ public theorem eq_of_input : ∀ a b : Input, input a b = true → a = b := by
   · rw [eq_of_pid _ _ same.1, eq_of_stateKey _ _ same.2]
   · rw [eq_of_nat _ _ same.1, Term.eq_of_same _ _ same.2]
   · rw [eq_of_nat _ _ same.1, Term.eq_of_same _ _ same.2]
+  · rw [Term.eq_of_same _ _ same]
   · rw [eq_of_pid _ _ same.1.1, eq_of_nat _ _ same.1.2, eq_of_nat _ _ same.2]
 
 public theorem input_refl : ∀ a : Input, input a a = true := by
@@ -518,6 +523,7 @@ def Task.replay (elapsed : PID → Nat → Nat) : Task α → Input → Task α
       ⟨next argument, finish, none, .turns remaining next⟩
   | ⟨_, finish, _, .turns _ body⟩, .turn remaining argument =>
       ⟨body argument, finish, none, .turns remaining body⟩
+  | ⟨_, finish, _, .turns _ body⟩, .idle _ => ⟨Loop.idle, finish, none, .turns 0 body⟩
   | task, _ => task
 
 theorem selectMessage_select {select : Term → Option β} :
@@ -539,6 +545,7 @@ when the request starts one, or the value. -/
   match query, loop with
   | .iterate fuel argument, .top => .start fuel argument
   | .iterate _ argument, .turns (remaining + 1) _ => .turn remaining argument
+  | .iterate _ argument, .turns 0 _ => .idle argument
   | _, _ => .reply value
 
 /-- What a process takes in at its own step. -/
@@ -823,7 +830,7 @@ was spawned: those before its latest later turn, or from its first turn. -/
 @[expose] public def anchorOf : List Input → Option (List Input)
   | [] => none
   | .child :: _ => none
-  | .turn .. :: rest => some rest
+  | .turn .. :: rest | .idle .. :: rest => some rest
   | inputs@(.start .. :: _) => some inputs
   | _ :: rest => anchorOf rest
 
@@ -832,25 +839,24 @@ turn of its loop forgets those since its first turn, as it goes on from the
 loop's body whatever they were. -/
 @[expose] public def pushInput (input : Input) (inputs : List Input) : List Input :=
   match input with
-  | .turn .. => input :: (anchorOf inputs).getD inputs
+  | .turn .. | .idle .. => input :: (anchorOf inputs).getD inputs
   | _ => input :: inputs
 
 /-- The hash of a process's inputs after it takes in one more, which depends
 only on its inputs (`pushInput`). -/
 @[expose] public def pushDigest (origin : PID) (digest : UInt64) (input : Input) : UInt64 :=
   match input with
-  | .turn .. => mixHash (hash origin) (hash input)
+  | .turn .. | .idle .. => mixHash (hash origin) (hash input)
   | _ => mixHash digest (hash input)
 
-/-- A process waiting forever, as its loop ran out of turns (`Loop.idle`):
-about to wait, or waiting, for a choice from no values. Unlike `Task.idle`,
-which holds of any process waiting for a choice from no values, it requires the
-computation a loop runs out of turns with. -/
-inductive Task.OutOfTurns : Task α → Prop
+/-- A process waiting forever: about to wait, or waiting, for a choice from no
+values, as a loop out of turns does (`Loop.idle`). Unlike `Task.idle`, it also
+holds before the process starts waiting. -/
+inductive Task.WaitsForever : Task α → Prop
   | mk {β : Type} {finish : Except Exception β → Option (Except Exception α)} {loop : Loop β}
-      {wait : Option (Wait × (Term → Result β))}
-      (waits : wait = none ∨ wait = some (.choose [], fun _ => .error .exhausted)) :
-      Task.OutOfTurns ⟨Loop.idle, finish, wait, loop⟩
+      {next : Term → Result β} {wait : Option (Wait × (Term → Result β))}
+      (waits : wait = none ∨ wait = some (.choose [], next)) :
+      Task.WaitsForever ⟨.request (.choose []) next, finish, wait, loop⟩
 
 /-- Whether a loop takes another turn as it iterates: it has not started, or
 has turns left. -/
@@ -867,14 +873,15 @@ def Task.Continues : Task α → Input → Prop
       loop.Turning → (∀ value, input ≠ .reply value) ∧ ∀ processId count duration, input ≠ .canceled processId count duration
   | _, _ => True
 
-/-- Whether a process takes in each input as it is (`Task.Continues`), and,
-once its inputs leave it waiting forever, takes in nothing but waiting for a
-choice from no values. -/
+/-- Whether a process takes in each input as it is (`Task.Continues`), and
+waits for a choice from no values exactly when its inputs leave it waiting
+forever, taking in nothing else after. -/
 def Settles (elapsed : PID → Nat → Nat) (root : Task α) : List Input → Prop
   | [] => True
   | input :: inputs => Settles elapsed root inputs ∧
-      ((replayAll elapsed root inputs).OutOfTurns → input = .wait (.choose [])) ∧
-      (replayAll elapsed root inputs).Continues input
+      ((replayAll elapsed root inputs).WaitsForever → input = .wait (.choose [])) ∧
+      (replayAll elapsed root inputs).Continues input ∧
+      (input = .wait (.choose []) → (replayAll elapsed root inputs).WaitsForever)
 
 /-- Once a process's loop started, its task is in the turns of its loop, and
 every later turn goes on from the inputs up to its first turn as from the task.
@@ -1040,19 +1047,19 @@ private theorem lookup_extend_self {hist : Hist} {processId origin : PID} {input
   simp [Hist.extend, found]
 
 /-- A process waiting forever goes on waiting as it starts to wait. -/
-private theorem Task.OutOfTurns.replay_wait (elapsed : PID → Nat → Nat) {task : Task α} (idle : task.OutOfTurns) :
-    (task.replay elapsed (.wait (.choose []))).OutOfTurns := by
-  obtain @⟨β, finish, loop, wait, waits⟩ := idle
+private theorem Task.WaitsForever.replay_wait (elapsed : PID → Nat → Nat) {task : Task α} (idle : task.WaitsForever) :
+    (task.replay elapsed (.wait (.choose []))).WaitsForever := by
+  obtain @⟨β, finish, loop, next, wait, waits⟩ := idle
   rcases waits with rfl | rfl
   · exact .mk (.inr rfl)
   · exact .mk (.inr rfl)
 
 /-- Inputs after a process waits forever leave it waiting forever. -/
 private theorem Settles.idle_append {elapsed : PID → Nat → Nat} {root : Task α} {suffix : List Input}
-    (idle : (replayAll elapsed root suffix).OutOfTurns) :
-    ∀ {earlier : List Input}, Settles elapsed root (earlier ++ suffix) → (replayAll elapsed root (earlier ++ suffix)).OutOfTurns
+    (idle : (replayAll elapsed root suffix).WaitsForever) :
+    ∀ {earlier : List Input}, Settles elapsed root (earlier ++ suffix) → (replayAll elapsed root (earlier ++ suffix)).WaitsForever
   | [], _ => idle
-  | input :: rest, ⟨settles, waits, _⟩ => by
+  | input :: rest, ⟨settles, waits, _, _⟩ => by
     have idle' := Settles.idle_append idle settles
     rw [List.cons_append, replayAll_cons, waits idle']
     exact idle'.replay_wait elapsed
@@ -1061,14 +1068,14 @@ private theorem Settles.idle_append {elapsed : PID → Nat → Nat} {root : Task
 private theorem Settles.of_append {elapsed : PID → Nat → Nat} {root : Task α} {suffix : List Input} :
     ∀ {earlier : List Input}, Settles elapsed root (earlier ++ suffix) → Settles elapsed root suffix
   | [], settles => settles
-  | _ :: _, ⟨settles, _, _⟩ => Settles.of_append settles
+  | _ :: _, ⟨settles, _, _, _⟩ => Settles.of_append settles
 
 /-- The inputs a process's loop is anchored at are its oldest. -/
 private theorem anchorOf_suffix : ∀ {inputs anchor : List Input}, anchorOf inputs = some anchor →
     ∃ earlier, inputs = earlier ++ anchor
   | [], _, found => by simp [anchorOf] at found
   | .child :: _, _, found => by simp [anchorOf] at found
-  | .turn .. :: rest, _, found => by
+  | .turn .. :: rest, _, found | .idle .. :: rest, _, found => by
     simp only [anchorOf, Option.some.injEq] at found; subst found; exact ⟨[_], rfl⟩
   | .start .. :: _, _, found => by
     simp only [anchorOf, Option.some.injEq] at found; subst found; exact ⟨[], rfl⟩
@@ -1080,26 +1087,26 @@ private theorem anchorOf_suffix : ∀ {inputs anchor : List Input}, anchorOf inp
     exact ⟨_ :: earlier, rfl⟩
 
 /-- A process waiting forever steps only to start waiting. -/
-private theorem Task.OutOfTurns.own {state : State} {processId : PID} {task : Task α} (idle : task.OutOfTurns)
+private theorem Task.WaitsForever.own {state : State} {processId : PID} {task : Task α} (idle : task.WaitsForever)
     {transition : Transition α} (mem : transition ∈ task.own state processId) :
     transition.event = .request processId (.choose []) none ∧ task.ownInput state processId = .wait (.choose []) := by
-  obtain @⟨β, finish, loop, wait, waits⟩ := idle
+  obtain @⟨β, finish, loop, next, wait, waits⟩ := idle
   rcases waits with rfl | rfl
-  · simp only [Task.own, Loop.idle, State.request, List.mem_singleton] at mem
+  · simp only [Task.own, State.request, List.mem_singleton] at mem
     subst mem
     exact ⟨rfl, rfl⟩
   · simp [Task.own] at mem
 
 /-- A process waiting forever has no value to choose. -/
-private theorem Task.OutOfTurns.choices {state : State} {processId : PID} {task : Task α} (idle : task.OutOfTurns) :
+private theorem Task.WaitsForever.choices {state : State} {processId : PID} {task : Task α} (idle : task.WaitsForever) :
     task.choices state processId = [] := by
-  obtain @⟨β, finish, loop, wait, waits⟩ := idle
+  obtain @⟨β, finish, loop, next, wait, waits⟩ := idle
   rcases waits with rfl | rfl <;> rfl
 
 /-- A process waiting forever resumes with no signal. -/
-private theorem Task.OutOfTurns.handleInput {state : State} {processId : PID} {task : Task α} (idle : task.OutOfTurns) :
+private theorem Task.WaitsForever.handleInput {state : State} {processId : PID} {task : Task α} (idle : task.WaitsForever) :
     task.handleInput state processId = none := by
-  obtain @⟨β, finish, loop, wait, waits⟩ := idle
+  obtain @⟨β, finish, loop, next, wait, waits⟩ := idle
   simp only [Task.handleInput]
   split
   · rfl
@@ -1144,13 +1151,67 @@ private theorem Task.continues_ownInput (state : State) (processId : PID) (task 
     rcases loop with _ | ⟨_ | _, _⟩ | _ <;> simp_all [Loop.Turning]
   · trivial
 
+/-- A process in the turns of its loop, waiting forever with its turn's end
+and body. -/
+def Task.idleOf : Task α → Task α
+  | ⟨_, finish, _, .turns _ body⟩ => ⟨Loop.idle, finish, none, .turns 0 body⟩
+  | task => task
+
+/-- A turn with none left goes on as a turn does, but waits forever. -/
+private theorem replay_idle_eq (elapsed : PID → Nat → Nat) (task : Task α) (argument : Term) :
+    task.replay elapsed (.idle argument) = (task.replay elapsed (.turn 0 argument)).idleOf := by
+  rcases task with ⟨computation, finish, wait, loop⟩
+  cases loop <;> cases computation <;> cases wait <;> rfl
+
+/-- A turn with none left keeps a process in the turns of its loop, and later
+turns go on from its body. -/
+private theorem replay_idle_looping (elapsed : PID → Nat → Nat) {task : Task α} (looping : task.Looping)
+    (argument : Term) : (task.replay elapsed (.idle argument)).Looping ∧ ∀ remaining argument',
+      (task.replay elapsed (.idle argument)).replay elapsed (.turn remaining argument') =
+        task.replay elapsed (.turn remaining argument') := by
+  rcases task with ⟨computation, finish, wait, loop⟩
+  cases loop with
+  | turns remaining₀ body =>
+    exact ⟨by cases computation <;> cases wait <;> exact ⟨0, body, rfl⟩,
+      fun _ _ => by cases computation <;> cases wait <;> rfl⟩
+  | top => obtain ⟨_, _, same⟩ := looping; cases same
+  | within => obtain ⟨_, _, same⟩ := looping; cases same
+
+/-- Only a choice is answered by waiting for one. -/
+private theorem State.request_wait_choose {β : Type} {state state' : State} {processId : PID}
+    {next : Term → Result β} {query : Request} {domain : List Term}
+    (answered : state.request processId next query = .wait (.choose domain) state') : query = .choose domain := by
+  cases query <;> unfold State.request at answered <;> (repeat' split at answered) <;>
+    (try simp_all [State.stage]) <;> (split at answered <;> (try simp_all)) <;> (split at answered <;> simp_all)
+
+/-- A process takes in waiting for a choice from no values at its own step only
+when it waits forever. -/
+private theorem Task.waitsForever_of_ownInput {state : State} {processId : PID} {task : Task α}
+    (idle : task.wait = none) (same : task.ownInput state processId = .wait (.choose [])) : task.WaitsForever := by
+  rcases task with ⟨computation, finish, wait, loop⟩
+  simp only at idle
+  subst idle
+  cases computation <;> simp only [Task.ownInput] at same
+  case request query next =>
+    split at same
+    · split at same <;> (try split at same) <;> simp [Loop.input] at same <;> split at same <;> cases same
+    · rename_i answered
+      cases same
+      cases State.request_wait_choose answered
+      exact .mk (.inl rfl)
+    · cases same
+    · cases same
+  all_goals (try split at same) <;> simp_all
+
 /-- Taking in one more input keeps a task explained by its history. -/
 private theorem push_explained {elapsed : PID → Nat → Nat} {root task : Task α} {inputs : List Input}
     {input : Input} (replayed : replayAll elapsed root inputs = task) (anchored : Anchored elapsed root inputs task)
     (notChild : input ≠ .child)
     (started : ∀ remaining argument, input = .start remaining argument → (task.replay elapsed input).Looping)
     (turning : ∀ remaining argument, input = .turn remaining argument → task.Looping)
-    (waiting : task.OutOfTurns → input = .wait (.choose [])) (continues : task.Continues input) :
+    (idling : ∀ argument, input = .idle argument → task.Looping)
+    (waiting : task.WaitsForever → input = .wait (.choose [])) (continues : task.Continues input)
+    (forever : input = .wait (.choose []) → task.WaitsForever) :
     replayAll elapsed root (pushInput input inputs) = task.replay elapsed input ∧
       Anchored elapsed root (pushInput input inputs) (task.replay elapsed input) := by
   obtain ⟨settles, anchored⟩ := anchored
@@ -1159,24 +1220,31 @@ private theorem push_explained {elapsed : PID → Nat → Nat} {root task : Task
         ∀ remaining argument, (replayAll elapsed root anchor).replay elapsed (.turn remaining argument) =
           (task.replay elapsed input).replay elapsed (.turn remaining argument)) by
     refine ⟨pushed.1, ?_, pushed.2⟩
-    cases input
-    case turn remaining argument =>
-      have notIdle : ¬ task.OutOfTurns := fun idle => by cases waiting idle
+    have anchoring : (task.WaitsForever → False) → (∀ value, input ≠ .reply value) →
+        (∀ processId count duration, input ≠ .canceled processId count duration) →
+        Settles elapsed root (input :: (anchorOf inputs).getD inputs) := by
+      intro notIdle notReply notCanceled
       have suffixSettles : ∀ suffix, (∃ earlier, inputs = earlier ++ suffix) → Settles elapsed root suffix ∧
-          ¬ (replayAll elapsed root suffix).OutOfTurns := by
+          ¬ (replayAll elapsed root suffix).WaitsForever := by
         rintro suffix ⟨earlier, rfl⟩
         exact ⟨settles.of_append, fun idle => notIdle (replayed ▸ Settles.idle_append idle settles)⟩
       cases found : anchorOf inputs with
       | none =>
-        simp only [pushInput, found, Option.getD_none]
-        exact ⟨settles, fun idle => absurd (replayed ▸ idle) notIdle,
-          Task.continues_of (fun _ h => by cases h) (fun _ _ _ h => by cases h)⟩
+        simp only [Option.getD_none]
+        exact ⟨settles, fun idle => absurd (replayed ▸ idle) notIdle, Task.continues_of notReply notCanceled,
+          fun same => absurd (replayed ▸ forever same) notIdle⟩
       | some anchor =>
-        simp only [pushInput, found, Option.getD_some]
+        simp only [Option.getD_some]
         obtain ⟨anchorSettles, anchorNotIdle⟩ := suffixSettles anchor (anchorOf_suffix found)
-        exact ⟨anchorSettles, fun idle => absurd idle anchorNotIdle,
-          Task.continues_of (fun _ h => by cases h) (fun _ _ _ h => by cases h)⟩
-    all_goals exact ⟨settles, by rw [replayed]; exact waiting, by rw [replayed]; exact continues⟩
+        exact ⟨anchorSettles, fun idle => absurd idle anchorNotIdle, Task.continues_of notReply notCanceled,
+          fun same => absurd (forever same) notIdle⟩
+    cases input
+    case idle argument =>
+      exact anchoring (fun idle => by cases waiting idle) (fun _ h => by cases h) (fun _ _ _ h => by cases h)
+    case turn remaining argument =>
+      exact anchoring (fun idle => by cases waiting idle) (fun _ h => by cases h) (fun _ _ _ h => by cases h)
+    all_goals exact ⟨settles, by rw [replayed]; exact waiting, by rw [replayed]; exact continues,
+      by rw [replayed]; exact forever⟩
   cases input
   case child => exact absurd rfl notChild
   case turn remaining argument =>
@@ -1196,6 +1264,23 @@ private theorem push_explained {elapsed : PID → Nat → Nat} {root task : Task
       simp only [anchorOf, Option.some.injEq] at same
       subst same
       exact ⟨looping', fun _ _ => by rw [agree, replay_turn_turn]⟩
+  case idle argument =>
+    obtain ⟨looping', idleTurn⟩ := replay_idle_looping elapsed (idling _ rfl) argument
+    cases found : anchorOf inputs with
+    | none =>
+      simp only [pushInput, found, Option.getD_none]
+      refine ⟨by rw [replayAll_cons, replayed], fun anchor same => ?_⟩
+      simp only [anchorOf, Option.some.injEq] at same
+      subst same
+      exact ⟨looping', fun _ _ => by rw [replayed, idleTurn]⟩
+    | some anchor =>
+      obtain ⟨-, agree⟩ := anchored anchor found
+      simp only [pushInput, found, Option.getD_some]
+      refine ⟨by rw [replayAll_cons, replay_idle_eq, replay_idle_eq, agree],
+        fun anchor' same => ?_⟩
+      simp only [anchorOf, Option.some.injEq] at same
+      subst same
+      exact ⟨looping', fun _ _ => by rw [agree, idleTurn]⟩
   case start remaining argument =>
     refine ⟨by simp only [pushInput]; rw [replayAll_cons, replayed], fun anchor same => ?_⟩
     simp only [pushInput, anchorOf, Option.some.injEq] at same
@@ -1215,7 +1300,8 @@ private theorem ownInput_valid (elapsed : PID → Nat → Nat) {state : State} {
     task.ownInput state processId ≠ .child ∧
       (∀ remaining argument, task.ownInput state processId = .start remaining argument →
         (task.replay elapsed (.start remaining argument)).Looping) ∧
-      (∀ remaining argument, task.ownInput state processId = .turn remaining argument → task.Looping) := by
+      (∀ remaining argument, task.ownInput state processId = .turn remaining argument → task.Looping) ∧
+      (∀ argument, task.ownInput state processId = .idle argument → task.Looping) := by
   rcases task with ⟨computation, finish, wait, loop⟩
   simp only at idle; subst idle
   cases computation
@@ -1373,11 +1459,12 @@ theorem Explained.step {elapsed : PID → Nat → Nat} {roots : List (PID × Tas
           cases wait
           · rfl
           · simp [Task.own] at possible
-        obtain ⟨notChild, started, turning⟩ :=
+        obtain ⟨notChild, started, turning, idling⟩ :=
           ownInput_valid elapsed (state := state) (processId := processId) idle
         obtain ⟨replayed', anchored'⟩ := push_explained replayed anchored notChild
-          (fun remaining argument same => by rw [same]; exact started remaining argument same) turning
+          (fun remaining argument same => by rw [same]; exact started remaining argument same) turning idling
           (fun idle => (idle.own possible).2) (Task.continues_ownInput state processId task)
+          (Task.waitsForever_of_ownInput idle)
         refine ⟨origin, pushInput (task.ownInput state processId) inputs,
           pushDigest origin digest (task.ownInput state processId), root, ?_, rooted, ?_, ?_⟩
         · rw [same]
@@ -1391,7 +1478,8 @@ theorem Explained.step {elapsed : PID → Nat → Nat} {roots : List (PID × Tas
         · rw [replayed', replayedEntry, within]
         · rw [replayedEntry, within]; exact anchored'
       · refine ⟨origin, .child :: inputs, mixHash digest (hash Input.child), root, ?_, rooted, ?_,
-          ⟨anchored.1, fun idle => ?_, Task.continues_of (fun _ h => by cases h) (fun _ _ _ h => by cases h)⟩,
+          ⟨anchored.1, fun idle => ?_, Task.continues_of (fun _ h => by cases h) (fun _ _ _ h => by cases h),
+            fun same => by cases same⟩,
           fun _ found => by cases found⟩
         · rw [spawned, history]; simp
         · rw [replayAll_cons, replayed, replayedEntry, within]
@@ -1421,12 +1509,12 @@ theorem Explained.step {elapsed : PID → Nat → Nat} {roots : List (PID × Tas
       simp only [List.mem_singleton] at member
       subst member
       obtain ⟨replayed', anchored'⟩ := push_explained (input := .reply value) replayed anchored
-        (by intro h; cases h) (fun _ _ h => by cases h) (fun _ _ h => by cases h)
+        (by intro h; cases h) (fun _ _ h => by cases h) (fun _ _ h => by cases h) (fun _ h => by cases h)
         (fun idle => by rw [idle.choices] at possible; cases possible)
         (Task.continues_waiting (by
           rcases task with ⟨_, _, _ | _, _⟩
           · simp [Task.choices] at possible
-          · simp) _)
+          · simp) _) (fun same => by cases same)
       exact ⟨origin, _, _, root, lookup_extend_self history, rooted, by rw [replayed', within],
         by rw [within]; exact anchored'⟩
   · obtain ⟨transition, possible, rfl, rfl, rfl, -⟩ := handle
@@ -1460,12 +1548,12 @@ theorem Explained.step {elapsed : PID → Nat → Nat} {roots : List (PID × Tas
         rw [input] at replayedEntry
         obtain ⟨value, rfl⟩ := handleInput_reply input
         obtain ⟨replayed', anchored'⟩ := push_explained (input := .reply value) replayed anchored
-          (by intro h; cases h) (fun _ _ h => by cases h) (fun _ _ h => by cases h)
+          (by intro h; cases h) (fun _ _ h => by cases h) (fun _ _ h => by cases h) (fun _ h => by cases h)
           (fun idle => by rw [idle.handleInput] at input; cases input)
           (Task.continues_waiting (by
             rcases task with ⟨_, _, _ | _, _⟩
             · simp [Task.handleInput] at input; split at input <;> simp_all
-            · simp) _)
+            · simp) _) (fun same => by cases same)
         exact ⟨origin, _, _, root, by rw [same]; exact lookup_extend_self history, rooted,
           by rw [replayed', replayedEntry, within]; rfl, by rw [replayedEntry, within]; exact anchored'⟩
   · obtain ⟨target, -, found⟩ := link

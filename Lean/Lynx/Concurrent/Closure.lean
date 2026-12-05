@@ -205,14 +205,20 @@ theorem run_related {α κ : Type} {related : κ → Config α → Prop} {member
 /-! ### Replaying with more turns
 
 A configuration rebuilt from a key replays each process's history with the turns
-its loops have left erased (`Canonical.turnsLeft`). The process it rebuilds is
-above the one that took the history in (`TaskBelow`). -/
+its loops have left erased (`Canonical.turnsLeft`), a turn with none left read
+as a turn, and without waiting for a choice from no values. The process it
+rebuilds is above the one that took the history in (`TaskBelow`). -/
 
 /-- An input with the turns a loop has left erased, as keys erase them. -/
 def _root_.Lynx.Concurrent.Input.eraseTurns : Input → Input
   | .start _ argument => .start Canonical.turnsLeft argument
-  | .turn _ argument => .turn Canonical.turnsLeft argument
+  | .turn _ argument | .idle argument => .turn Canonical.turnsLeft argument
   | input => input
+
+/-- A history as keys hold it (`Canonical.key`): turns erased, and without
+waiting for a choice from no values. -/
+def eraseInputs (inputs : List Input) : List Input :=
+  (inputs.filter (· != .wait (.choose []))).map Input.eraseTurns
 
 /-- Keys leave loops some turns. -/
 theorem turnsLeft_pos : 0 < Canonical.turnsLeft := Nat.two_pow_pos 30
@@ -244,22 +250,15 @@ theorem continue_below {α β : Type} {query : Request} {next : Term → Result 
       | succ => exact .same (.withinSome _)
   all_goals exact .same loops
 
-/-- A process above another, replaying an input it takes in as it is, with the
-turns it has left erased, stays above the other replaying it. -/
+/-- A process above another, replaying an input it takes in as it is, other
+than waiting for a choice from no values, with the turns it has left erased,
+stays above the other replaying it. -/
 theorem replay_below {α : Type} (elapsed : PID → Nat → Nat) {task task' : Task α}
-    (below : TaskBelow .positive task task') (input : Input)
-    (settles : task.OutOfTurns → input = .wait (.choose [])) (continues : task.Continues input) :
+    (below : TaskBelow .positive task task') (input : Input) (notWait : input ≠ .wait (.choose []))
+    (settles : task.WaitsForever → input = .wait (.choose [])) (continues : task.Continues input) :
     TaskBelow .positive (task.replay elapsed input) (task'.replay elapsed input.eraseTurns) := by
   cases below with
-  | @idle β finish loop loop' wait wait' computation' waits =>
-    rw [settles (.mk waits)]
-    obtain ⟨c, w, l, same⟩ : ∃ c w l, Task.replay elapsed (⟨computation', finish, wait', loop'⟩ : Task α)
-        (Input.wait (.choose [])).eraseTurns = ⟨c, finish, w, l⟩ := by
-      cases computation' <;> cases wait' <;> first | exact ⟨_, _, _, rfl⟩ | simp [Task.replay, Input.eraseTurns]
-    rw [same]
-    rcases waits with rfl | rfl
-    · exact .idle (.inr rfl)
-    · exact .idle (.inr rfl)
+  | idle waits => exact absurd (settles (.mk waits)) notWait
   | @same β computation finish wait loop loop' loops =>
     cases input
     case start remaining argument =>
@@ -279,6 +278,13 @@ theorem replay_below {α : Type} (elapsed : PID → Nat → Nat) {task task' : T
           | exact .same (.turns _ ‹_›)
           | exact .same .withinNone
           | exact .same (.withinSome _)
+    case idle argument =>
+      cases loops <;> cases computation <;> cases wait <;> simp only [Task.replay, Input.eraseTurns] <;>
+        first
+          | exact .idle (.inl rfl)
+          | exact .same .top
+          | exact .same .withinNone
+          | exact .same (.withinSome _)
     all_goals cases computation <;> cases wait <;> simp only [Task.replay, Input.eraseTurns]
     all_goals first
       | exact .same loops
@@ -288,6 +294,19 @@ theorem replay_below {α : Type} (elapsed : PID → Nat → Nat) {task task' : T
          subst same
          first | exact (continues notTurning).1 _ rfl | exact (continues notTurning).2 _ _ _ rfl)
 
+/-- A process waiting forever, starting to wait, stays below what another above
+it was. -/
+theorem replay_wait_below {α : Type} (elapsed : PID → Nat → Nat) {task task' : Task α}
+    (below : TaskBelow .positive task task') (forever : task.WaitsForever) :
+    TaskBelow .positive (task.replay elapsed (.wait (.choose []))) task' := by
+  obtain @⟨β, finish, loop, next, wait, waits⟩ := forever
+  have result : task'.finish ≍ finish ∧ ∃ c w l, task' = ⟨c, finish, w, l⟩ := by
+    cases below <;> exact ⟨.rfl, _, _, _, rfl⟩
+  obtain ⟨-, c, w, l, rfl⟩ := result
+  rcases waits with rfl | rfl
+  · exact .idle (.inr rfl)
+  · exact .idle (.inr rfl)
+
 /-- A process is above itself. -/
 theorem TaskBelow.positive_refl {α : Type} : (task : Task α) → TaskBelow .positive task task
   | ⟨_, _, _, .top⟩ => .same .top
@@ -295,14 +314,22 @@ theorem TaskBelow.positive_refl {α : Type} : (task : Task α) → TaskBelow .po
   | ⟨_, _, _, .within none⟩ => .same .withinNone
   | ⟨_, _, _, .within (some _)⟩ => .same (.withinSome _)
 
-/-- A process replaying its history with the turns its loops have left erased
-is above the process replaying it as it took it in. -/
+/-- A process replaying its history as keys hold it is above the process
+replaying it as it took it in. -/
 theorem replayAll_below {α : Type} (elapsed : PID → Nat → Nat) (root : Task α) :
     ∀ {inputs : List Input}, Settles elapsed root inputs →
-      TaskBelow .positive (replayAll elapsed root inputs) (replayAll elapsed root (inputs.map Input.eraseTurns))
+      TaskBelow .positive (replayAll elapsed root inputs) (replayAll elapsed root (eraseInputs inputs))
   | [], _ => TaskBelow.positive_refl root
-  | input :: rest, ⟨settles, waits, continues⟩ => by
-    rw [List.map_cons, replayAll_cons, replayAll_cons]
-    exact replay_below elapsed (replayAll_below elapsed root settles) input waits continues
+  | input :: rest, ⟨settles, waits, continues, forever⟩ => by
+    have below := replayAll_below elapsed root settles
+    by_cases same : input = .wait (.choose [])
+    · have dropped : eraseInputs (input :: rest) = eraseInputs rest := by
+        simp [eraseInputs, same]
+      rw [dropped, replayAll_cons, same]
+      exact replay_wait_below elapsed below (forever same)
+    · have kept : eraseInputs (input :: rest) = input.eraseTurns :: eraseInputs rest := by
+        simp [eraseInputs, same]
+      rw [kept, replayAll_cons, replayAll_cons]
+      exact replay_below elapsed below input same waits continues
 
 end Lynx.Concurrent.Closure
