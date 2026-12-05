@@ -544,31 +544,55 @@ theorem State.request_continue {β : Type} {state state' : State} {processId : P
     (split at answered <;> (try simp_all)) <;> (split at answered <;> simp_all)
 
 /-- The task a task becomes as it takes in an input. -/
-def Task.replay (elapsed : PID → Nat → Nat) : Task α → Input → Task α
-  | ⟨.get next, finish, none, loop⟩, .env view => ⟨next view, finish, none, loop⟩
-  | ⟨.set _ next, finish, none, loop⟩, .next => ⟨next, finish, none, loop⟩
-  | ⟨.send _ _ next, finish, none, loop⟩, .next => ⟨next, finish, none, loop⟩
-  | ⟨.schedule _ _ next, finish, none, loop⟩, .spawn child => ⟨next child, finish, none, loop⟩
-  | ⟨.schedule _ child _, _, none, loop⟩, .child => Task.child child loop.child
-  | ⟨.receive _ select next, finish, none, loop⟩, .receive view message =>
-      ⟨next (select view message), finish, none, loop⟩
-  | ⟨.receive _ _ next, finish, none, loop⟩, .timeout => ⟨next none, finish, none, loop⟩
-  | ⟨.request query next, finish, none, loop⟩, .reply value =>
+def Task.replay (elapsed : PID → Nat → Nat) (task : Task α) : Input → Task α
+  | .env view => match task with
+    | ⟨.get next, finish, none, loop⟩ => ⟨next view, finish, none, loop⟩
+    | task => task
+  | .next => match task with
+    | ⟨.set _ next, finish, none, loop⟩ => ⟨next, finish, none, loop⟩
+    | ⟨.send _ _ next, finish, none, loop⟩ => ⟨next, finish, none, loop⟩
+    | task => task
+  | .spawn child => match task with
+    | ⟨.schedule _ _ next, finish, none, loop⟩ => ⟨next child, finish, none, loop⟩
+    | task => task
+  | .child => match task with
+    | ⟨.schedule _ child _, _, none, loop⟩ => Task.child child loop.child
+    | task => task
+  | .receive view message => match task with
+    | ⟨.receive _ select next, finish, none, loop⟩ => ⟨next (select view message), finish, none, loop⟩
+    | task => task
+  | .timeout => match task with
+    | ⟨.receive _ _ next, finish, none, loop⟩ => ⟨next none, finish, none, loop⟩
+    | task => task
+  | .reply value => match task with
+    | ⟨.request query next, finish, none, loop⟩ =>
       ⟨(loop.continue query next value).1, finish, none, (loop.continue query next value).2⟩
-  | ⟨.request query next, finish, none, loop⟩, .canceled processId count duration =>
+    | ⟨_, finish, some (_, next), loop⟩ => ⟨next value, finish, none, loop⟩
+    | task => task
+  | .canceled processId count duration => match task with
+    | ⟨.request query next, finish, none, loop⟩ =>
       let value := .integer ((duration : Int) - (elapsed processId count : Int))
       ⟨(loop.continue query next value).1, finish, none, (loop.continue query next value).2⟩
-  | ⟨.request query next, finish, none, loop⟩, .wait wait => ⟨.request query next, finish, some (wait, next), loop⟩
-  | ⟨.request query next, finish, none, loop⟩, .continued true =>
-      ⟨.request .persistentAwait fun _ => next query.stagedReply, finish, none, loop⟩
-  | ⟨.request _ _, finish, none, loop⟩, .continued false => ⟨.error .exhausted, finish, none, loop⟩
-  | ⟨_, finish, some (_, next), loop⟩, .reply value => ⟨next value, finish, none, loop⟩
-  | ⟨.request (.iterate _ _) next, finish, none, .top _⟩, .start remaining argument =>
-      ⟨next argument, finish, none, .turns remaining next⟩
-  | ⟨_, finish, _, .turns _ body⟩, .turn remaining argument =>
-      ⟨body argument, finish, none, .turns remaining body⟩
-  | ⟨_, finish, _, .turns _ body⟩, .idle _ => ⟨Loop.idle, finish, none, .turns 0 body⟩
-  | task, _ => task
+    | task => task
+  | .wait wait => match task with
+    | ⟨.request query next, finish, none, loop⟩ => ⟨.request query next, finish, some (wait, next), loop⟩
+    | task => task
+  | .continued staged => match task with
+    | ⟨.request query next, finish, none, loop⟩ => match staged with
+      | true => ⟨.request .persistentAwait fun _ => next query.stagedReply, finish, none, loop⟩
+      | false => ⟨.error .exhausted, finish, none, loop⟩
+    | task => task
+  | .start remaining argument => match task with
+    | ⟨.request query next, finish, none, .top _⟩ => match query with
+      | .iterate _ _ => ⟨next argument, finish, none, .turns remaining next⟩
+      | _ => task
+    | task => task
+  | .turn remaining argument => match task with
+    | ⟨_, finish, _, .turns _ body⟩ => ⟨body argument, finish, none, .turns remaining body⟩
+    | task => task
+  | .idle _ => match task with
+    | ⟨_, finish, _, .turns _ body⟩ => ⟨Loop.idle, finish, none, .turns 0 body⟩
+    | task => task
 
 theorem selectMessage_select {select : Term → Option β} :
     ∀ {mailbox : List Term} {message : Term} {value : β} {rest : List Term},
@@ -970,7 +994,7 @@ private theorem replay_keeps_loop (elapsed : PID → Nat → Nat) {β : Type} {c
     rename_i query next
     first
       | (cases query <;> first | exact ⟨_, _, _, rfl⟩ | (rcases remaining₀ with _ | _ <;> exact ⟨_, _, _, rfl⟩))
-      | (simp only [Task.replay]; split <;> exact ⟨_, _, _, rfl⟩)
+      | (simp only [Task.replay]; first | exact ⟨_, _, _, rfl⟩ | (split <;> exact ⟨_, _, _, rfl⟩))
 
 /-- Other inputs than a spawn's keep a task in the turns of its loop, with
 the same body to go on from. -/
