@@ -249,6 +249,27 @@ value, which `next` acts on, and other exceptions end the server. -/
     | .throw returned => next returned
     | exception => terminate dispatcher server server.state exception false
 
+/-- Call `handle_call/3`. -/
+@[expose] def handleCall (callbacks : Callbacks) (request caller state : Term) : Result :=
+  callback callbacks.«handle_call/3» (· request caller state)
+
+/-- Call `handle_cast/2`. -/
+@[expose] def handleCast (callbacks : Callbacks) (request state : Term) : Result :=
+  callback callbacks.«handle_cast/2» (· request state)
+
+/-- Call `handle_continue/2`. -/
+@[expose] def handleContinue (callbacks : Callbacks) (continuation state : Term) : Result :=
+  callback callbacks.«handle_continue/2» (· continuation state)
+
+/-- Handle a message with `handle_info/2`, continuing with `next`; a server
+that does not define it keeps its state. -/
+@[expose] def info (dispatcher : Dispatcher) (server : Server) (next : Server → Action → Result)
+    (message : Term) : Result :=
+  match server.callbacks.«handle_info/2» with
+  | none => next server .infinity
+  | some handleInfo =>
+    run dispatcher server (handleInfo message server.state) (replied dispatcher server next)
+
 /-- Handle a message, as `gen_server:decode_msg/6` and `gen_server:handle_msg/3`
 do, continuing with `next`. An `EXIT` message from the parent, which arrives
 when the server traps exits, ends it with its reason. Calls go to
@@ -260,11 +281,6 @@ server with the reason; other system messages are not modeled and do not
 return. -/
 @[expose] def handle (dispatcher : Dispatcher) (server : Server)
     (next : Server → Action → Result) (message : Term) : Result :=
-  let info : Result :=
-    match server.callbacks.«handle_info/2» with
-    | none => next server .infinity
-    | some handleInfo =>
-      run dispatcher server (handleInfo message server.state) (replied dispatcher server next)
   match message with
   | .tuple ⟨[.atom "system", caller, .tuple ⟨[.atom "terminate", reason]⟩]⟩ => do
     -- `sys:handle_system_msg/8` replies, then `gen_server:system_terminate/4`.
@@ -276,15 +292,14 @@ return. -/
   | .tuple ⟨[.atom "EXIT", .pid source, reason]⟩ =>
     if Concurrent.Kernel.pidEq source server.parent then
       terminate dispatcher server server.state (.exit reason) true
-    else info
+    else info dispatcher server next message
   | .tuple ⟨[.atom "$gen_call", caller, request]⟩ =>
-    run dispatcher server
-      (callback server.callbacks.«handle_call/3» (· request caller server.state))
+    run dispatcher server (handleCall server.callbacks request caller server.state)
       (called dispatcher server next caller)
   | .tuple ⟨[.atom "$gen_cast", request]⟩ =>
-    run dispatcher server (callback server.callbacks.«handle_cast/2» (· request server.state))
+    run dispatcher server (handleCast server.callbacks request server.state)
       (replied dispatcher server next)
-  | _ => info
+  | _ => info dispatcher server next message
 
 /-- What the server loop does next, as a term: `infinity`, `{timeout, Duration}`,
 `{continue, Continuation}` or `{message, Message}`. -/
@@ -321,8 +336,7 @@ return is handled as `handle_info/2`'s is. -/
       | none => handle dispatcher server next (.atom "timeout")
   | .message message => handle dispatcher server next message
   | .continue continuation =>
-    run dispatcher server
-      (callback server.callbacks.«handle_continue/2» (· continuation server.state))
+    run dispatcher server (handleContinue server.callbacks continuation server.state)
       (replied dispatcher server next)
 
 /-- A turn of the server loop, given `{State, Action}`: act, and

@@ -122,6 +122,93 @@ theorem run.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant : c
 
 end Client
 
+namespace GenServer
+
+/-- A server renamed: its module, the processes it knows, and its state. -/
+@[expose, reducible] def Server.rename (ρ : Renaming) (server : Server) : Server :=
+  ⟨server.module.rename ρ, server.callbacks, ρ.name server.parent, ρ.name server.self, server.state.rename ρ⟩
+
+/-- An action renamed: the terms it holds. -/
+@[expose, reducible] def Action.rename (ρ : Renaming) : Action → Action
+  | .infinity => .infinity
+  | .timeout duration => .timeout (duration.rename ρ)
+  | .continue continuation => .continue (continuation.rename ρ)
+  | .message received => .message (received.rename ρ)
+
+@[reducible] instance : Renames Action := ⟨Action.rename⟩
+
+/-- Callbacks of a server related to themselves by a renaming. A law's
+`always` property is checked of the published states as they are, so it must
+give the renamed verdict for renamed states. -/
+def Callbacks.Equivariant (ρ : Renaming) (callbacks : Callbacks) : Prop :=
+  (∀ init, callbacks.«init/1» = some init → ∀ owner argument,
+    Rel ρ owner (init argument) (init (argument.rename ρ))) ∧
+  (∀ handle, callbacks.«handle_call/3» = some handle → ∀ owner request caller state,
+    Rel ρ owner (handle request caller state) (handle (request.rename ρ) (caller.rename ρ) (state.rename ρ))) ∧
+  (∀ handle, callbacks.«handle_cast/2» = some handle → ∀ owner request state,
+    Rel ρ owner (handle request state) (handle (request.rename ρ) (state.rename ρ))) ∧
+  (∀ handle, callbacks.«handle_info/2» = some handle → ∀ owner message state,
+    Rel ρ owner (handle message state) (handle (message.rename ρ) (state.rename ρ))) ∧
+  (∀ handle, callbacks.«handle_continue/2» = some handle → ∀ owner continuation state,
+    Rel ρ owner (handle continuation state) (handle (continuation.rename ρ) (state.rename ρ))) ∧
+  (∀ terminate, callbacks.«terminate/2» = some terminate → ∀ owner reason state,
+    Rel ρ owner (terminate reason state) (terminate (reason.rename ρ) (state.rename ρ))) ∧
+  (∀ invariant, callbacks.invariant = some invariant → ∀ owner state,
+    Rel ρ owner (invariant state) (invariant (state.rename ρ))) ∧
+  (∀ always, callbacks.always = some always → ρ.CheckRenamed ⟨always⟩ ⟨always⟩)
+
+theorem observed.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant : callbacks.Equivariant ρ)
+    (owner : PID) (state : Term) {next next' : Result} (rest : Rel ρ owner next next') :
+    Rel ρ owner (observed callbacks state next) (observed callbacks (state.rename ρ) next') := by
+  unfold observed
+  cases found : callbacks.always with
+  | none =>
+    simp only
+    split
+    · exact rel_request (ρ.requestRenamed_record state) fun _ => rest
+    · exact rest
+  | some always =>
+    simp only
+    refine rel_request (ρ.requestRenamed_publish_check state (.some (equivariant.2.2.2.2.2.2.2 always found)))
+      fun value => ?_
+    cases value with
+    | atom name =>
+      simp only [Term.rename_atom]
+      by_cases verdict : name = "true"
+      · subst verdict; exact rest
+      by_cases exhausted : name = "lynx_exhausted"
+      · subst exhausted; exact rel_error rfl
+      split <;> rename_i same
+      · cases same; exact absurd rfl verdict
+      · cases same; exact absurd rfl exhausted
+      · exact rel_error (by simp [Renaming.exception])
+    | _ => exact rel_error (by simp [Renaming.exception, Term.rename_tuple, Term.renameList_cons])
+
+theorem holds.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant : callbacks.Equivariant ρ)
+    (owner : PID) (state : Term) {next next' : Result} (rest : Rel ρ owner next next') :
+    Rel ρ owner (holds callbacks state next) (holds callbacks (state.rename ρ) next') := by
+  unfold holds
+  cases found : callbacks.invariant with
+  | none => exact observed.equivariant equivariant owner state rest
+  | some invariant =>
+    refine rel_bind (equivariant.2.2.2.2.2.2.1 invariant found owner state) fun value => ?_
+    simp only [rename_term]
+    cases value with
+    | atom name =>
+      simp only [Term.rename_atom]
+      by_cases verdict : name = "true"
+      · subst verdict; exact observed.equivariant equivariant owner state rest
+      split <;> rename_i same
+      · cases same; exact absurd rfl verdict
+      · exact rel_error (by simp [Renaming.exception])
+    | _ => exact rel_error (by simp [Renaming.exception, Term.rename_tuple, Term.renameList_cons])
+
+theorem timer.equivariant (ρ : Renaming) (time message : Term) (absolute : Bool) :
+    TRel ρ (timer time message absolute) (timer (time.rename ρ) (message.rename ρ) absolute) := by
+  lynx_equivariant
+
+end GenServer
+
 end Lynx.Servers
 
 end
