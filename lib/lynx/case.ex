@@ -289,14 +289,15 @@ defmodule Lynx.Case do
   earlier by returning `{:stop, reason, state}`. Clients receive the pids
   of the servers by name. Once nothing is left to do, the run also ends.
 
-  A run fails when a server does not start or exits, for any reason and
-  whether or not it is still linked to the root, when a client fails, raising
-  or returning something other than `{:ok, state}` or `{:stop, reason, state}`,
-  exiting in the middle of a step, as `exit(:normal)` does, or ended by an
-  exit signal, when a client never ends, or when any other process is left,
-  such as one a server spawned. A client that stops does not fail, whatever
-  its reason, which the processes linked to it or monitoring it still see, so
-  a law can check how servers react to clients ending in every way.
+  A run fails when a server does not start or exits, for any reason and whether
+  or not it is still linked to the root, when a client fails, raising or
+  returning something other than `{:ok, state}` or `{:stop, reason, state}`,
+  exiting in the middle of a step, as `exit(:normal)` does, or ended by an exit
+  signal, when a client never ends, when a server is left outside its loop, as
+  one stuck in a callback is, or when any other process is left, such as one a
+  server spawned. A client that stops does not fail, whatever its reason, which
+  the processes linked to it or monitoring it still see, so a law can check how
+  servers react to clients ending in every way.
 
   ## Options
 
@@ -313,19 +314,21 @@ defmodule Lynx.Case do
 
       With `bound: [moves: :infinity, instances: n]`, the law runs `n` clients
       of each role, each taking any number of steps, and states that nothing
-      fails at any point of any run, and that its `:always` property, if any,
-      holds at every point of every run once every client published: the root does not end, every server it
+      fails at any point of any run: the root does not end, every server it
       started is still running, and every client is running or ended without
-      failing. It also states that a run that cannot go on has started every
-      server and client, and every client has ended, which clients do only by
-      stopping. So a law fails when `c:GenServer.init/1` never returns, or
-      when every client waits for a reply that never comes. It states no
-      `:ensures` or `:reaches`,
-      which hold at the end of runs that need not end. It is proven by
-      exploring configurations up to renaming their pids and references and the
-      turns their loops have left, until no new one is found
-      (`Lynx.Servers.safely_of_closed`), so it holds for servers whose states,
-      once renamed, are finitely many. Its whole group, its other laws
+      failing. Its `:always` property, if any, holds at every point of every run
+      once every client published. It also states that a run that cannot go on
+      has started every server and client, every client has ended, which clients
+      do only by stopping, and the only processes left besides the root are the
+      servers, each waiting in its loop for its next message. So a law fails
+      when `c:GenServer.init/1` never returns, when every client waits for a
+      reply that never comes, when a server is stuck in a callback, or when a
+      process a server or client started is left waiting forever. It states no
+      `:ensures` or `:reaches`, which hold at the end of runs that need not end.
+      It is proven by exploring configurations up to renaming their pids and
+      references and the turns their loops have left, until no new one is
+      found (`Lynx.Servers.safely_of_closed`), so it holds for servers whose
+      states, once renamed, are finitely many. Its whole group, its other laws
       included, is translated with the marked built-ins (see
       `Lynx.Translation.marked_builtins/0`), which do not return when they
       order, hash or enumerate pids or references, and every function the
@@ -367,6 +370,31 @@ defmodule Lynx.Case do
       which reads no time. `Process.cancel_timer(timer)` exhausts, as its
       reply depends on the time elapsed, and canceling counts cancels, which
       renaming cannot shift.
+
+      Compared with `bound: [moves: k, instances: n]`, which checks every run
+      to its end, a law over any number of moves checks what holds at every
+      point of every run, and that no run gets stuck with work left, but not
+      that every client makes progress. A client stuck forever while another
+      keeps taking moves goes unnoticed as long as the others never stop, as
+      no such run ends or gets stuck. It is caught when the other clients may
+      stop, so that a run where they all stopped gets stuck: give their
+      `c:Lynx.Client.step/1` a choice that returns `{:stop, :normal, state}`,
+      or check the law with a number of moves too. Nor is it noticed that a
+      server keeps handling messages, such as ones it sends itself, while a
+      client waits on it forever.
+
+      Some correct programs cannot be proven this way. The exploration closes
+      only when the states of the servers and clients, their mailboxes,
+      timers, monitors and links are finitely many once pids and references
+      are renamed, so a client that casts to a server on every move without
+      waiting for it lets the server's mailbox grow without bound, and the
+      exploration never closes. Code that orders, hashes or enumerates pids or
+      references, such as listing the keys of a map keyed by monitor
+      references, exhausts, failing the law. A process that receives in a
+      loop of its own, rather than as a `GenServer`, spends call depth on
+      every message, so it fails the law once it handled as many as the
+      depth allows. And `trust: :native` is in practice required, as checking
+      the exploration in the kernel takes too long.
 
       With `bound: :infinity`, the law is over any number of
       clients of each role, each taking any number of steps, and any call
@@ -501,7 +529,8 @@ defmodule Lynx.Case do
   outcome, so the law is stated over the configurations they end in, those
   without steps: a run settles (`Lynx.Servers.settled`) when its root is still
   waiting, after spawning every server and client, every server, and only
-  them, is left, and the law's `ensures:` or `reaches:` property, or its
+  them, is left, each waiting in its loop for its next message, and the law's
+  `ensures:` or `reaches:` property, or its
   `always:` property, holds of the final states (`Lynx.Servers.meets`). With
   `servers` servers and `clients` clients in total, an `ensures:` or `always:`
   law states that every run settles, as `Lynx.concurrent` does of outcomes, and
