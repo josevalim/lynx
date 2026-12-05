@@ -1738,4 +1738,84 @@ theorem stateFits_spec {counts numbers : Canonical.Points} {state : StateKey} (f
   rw [getD_unborn later numbersUnborn, getD_unborn later countsUnborn]
   simp [expandAt_empty]
 
+
+/-- Renamings that fit an environment, and its renamed environment, compose. -/
+theorem EnvFits.comp {first second : Renaming} {owner : PID} {env : Environment}
+    (fits : first.EnvFits owner env) (fits' : second.EnvFits (first.name owner) (first.envOf owner env)) :
+    (first.comp second).EnvFits owner env := by
+  obtain ⟨owned, one, two⟩ := fits
+  obtain ⟨-, one', two'⟩ := fits'
+  simp only [Renaming.envOf] at one' two'
+  refine ⟨owned, ?_, ?_⟩
+  · show second.count (first.name owner) (first.count owner (env.refCounter + 1)) =
+      second.count (first.name owner) (first.count owner env.refCounter) + 1
+    rw [one, one']
+  · show second.count (first.name owner) (first.count owner (env.refCounter + 2)) =
+      second.count (first.name owner) (first.count owner env.refCounter) + 2
+    rw [two, two']
+
+/-- The name of a descendant renamed. -/
+theorem name_append_cons (ρ : Renaming) (parent : PID) (child : Nat) (rest : List Nat) :
+    ρ.name (parent ++ child :: rest) = ρ.name parent ++ ρ.number parent child :: ρ.namesFrom (parent ++ [child]) rest := by
+  have : ∀ (start : PID) (names : List Nat), ρ.namesFrom start (names ++ child :: rest) =
+      ρ.namesFrom start names ++ ρ.number (start ++ names) child :: ρ.namesFrom (start ++ names ++ [child]) rest := by
+    intro start names
+    induction names generalizing start with
+    | nil => simp
+    | cons n names ih =>
+      simp only [List.cons_append, Renaming.namesFrom_cons, ih, List.append_assoc, List.singleton_append, List.nil_append]
+  simpa [Renaming.name] using this [] parent
+
+/-- Renamings that fit a state, and its renamed state, compose. -/
+theorem Fits.comp {first second : Renaming} {state : State} (fits : first.Fits state)
+    (fits' : second.Fits (first.state state)) : (first.comp second).Fits state := by
+  intro processId process mem live
+  obtain ⟨counts, numbers, unborn⟩ := fits processId process mem live
+  have mem' : (first.name processId, first.process processId process) ∈ (first.state state).processes :=
+    List.mem_map.mpr ⟨_, mem, rfl⟩
+  obtain ⟨counts', numbers', unborn'⟩ := fits' _ _ mem' (by simp [Renaming.process, live])
+  simp only [Renaming.process] at counts' numbers' unborn'
+  refine ⟨fun n le => ?_, fun n le => ?_, fun child later rest n => ?_⟩
+  · show second.count (first.name processId) (first.count processId (n + 1)) =
+      second.count (first.name processId) (first.count processId n) + 1
+    rw [counts n le, counts' _ ((Renaming.count_le_iff first processId).mpr le)]
+  · show second.number (first.name processId) (first.number processId (n + 1)) =
+      second.number (first.name processId) (first.number processId n) + 1
+    rw [numbers n le, numbers' _ ((Renaming.number_le_iff first processId).mpr le)]
+  · obtain ⟨same, sameCount⟩ := unborn child later rest n
+    have shifted : first.number processId child = first.number processId process.children + (child - process.children) := by
+      have := first.number_shift numbers (child - process.children)
+      rwa [Nat.add_sub_cancel' (Nat.le_of_lt later)] at this
+    have later' : first.number processId process.children < first.number processId child := by
+      rw [shifted]; omega
+    have named := name_append_cons first processId child rest
+    obtain ⟨renamedSame, renamedCount⟩ := unborn' _ later' (first.namesFrom (processId ++ [child]) rest) n
+    refine ⟨?_, ?_⟩
+    · show second.number (first.name (processId ++ child :: rest)) (first.number (processId ++ child :: rest) n) = n
+      rw [same, named, renamedSame]
+    · show second.count (first.name (processId ++ child :: rest)) (first.count (processId ++ child :: rest) n) = n
+      rw [sameCount, named, renamedCount]
+
+/-- What `keyGuards` checks of a key. -/
+theorem keyGuards_spec {counts numbers : Canonical.Points} {fixed : List (PID × Nat)} {key : Canonical.Key}
+    (guarded : keyGuards counts numbers fixed key = true) (elapsed : PID → Nat → Nat) :
+    (Canonical.expansion counts numbers).Fits (key.state.state elapsed) ∧
+    (∀ entry ∈ key.tasks, ∃ origin inputs, entry.2 = some (origin, inputs) ∧
+      InputsFit (Canonical.expansion counts numbers) origin entry.1 inputs ∧
+      ∀ input ∈ inputs, input.eraseTurns = input ∧ input ≠ .wait (.choose [])) ∧
+    (∀ entry ∈ fixed, ∀ n ≤ entry.2, (Canonical.expansion counts numbers).count entry.1 n = n) := by
+  simp only [keyGuards, Bool.and_eq_true, List.all_eq_true] at guarded
+  obtain ⟨⟨stated, histories⟩, fixes⟩ := guarded
+  refine ⟨stateFits_spec stated elapsed, fun entry mem => ?_, fun entry mem n le => ?_⟩
+  · have := histories entry mem
+    obtain ⟨processId, history⟩ := entry
+    cases history with
+    | none => simp at this
+    | some history =>
+      obtain ⟨origin, inputs⟩ := history
+      simp only [Bool.and_eq_true, List.all_eq_true, beq_iff_eq, bne_iff_ne, ne_eq] at this
+      exact ⟨origin, inputs, rfl, inputsFit_spec this.1, fun input mem => this.2 input mem⟩
+  · have := fixes entry mem n (List.mem_range.mpr (Nat.lt_succ_of_le le))
+    simpa using this
+
 end Lynx.Concurrent.Closure
