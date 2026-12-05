@@ -1582,4 +1582,50 @@ theorem HistRel.stepChoose {ρ : Renaming} {alive : PID → Prop} {hist hist' : 
   | none => exact related
   | some inputs => exact related.extend processId inputs
 
+
+/-- The key of a configuration renamed is the key of another, erased, when their
+states, processes and outcomes are renamed and their histories related. -/
+theorem rename_ofMemo {ρ : Renaming} {state state' : State} {tasks tasks' : List (PID × Task Term)}
+    {hist hist' : Hist} {finished finished' : Option (Except Exception Term)} {exhausted : Bool}
+    (states : state' = ρ.state state) (pids : tasks'.map (·.1) = tasks.map fun entry => ρ.name entry.1)
+    (hists : HistRel ρ (fun processId => processId ∈ tasks.map (·.1)) hist hist')
+    (finishes : Option.Rel (ExceptRenamed ρ (ResultRenamed.Same ρ)) finished finished') :
+    Canonical.rename ρ (Canonical.Key.ofMemo (MemoKey.of state tasks hist finished exhausted)) =
+      Canonical.erase (Canonical.Key.ofMemo (MemoKey.of state' tasks' hist' finished' exhausted)) := by
+  rw [erase_ofMemo]
+  have stateEq : (Canonical.rename ρ (Canonical.Key.ofMemo (MemoKey.of state tasks hist finished exhausted))).state =
+      state'.key := by
+    rw [rename_state, states]
+    exact Canonical.state_ofRenaming ρ state
+  have tasksEq : (Canonical.rename ρ (Canonical.Key.ofMemo (MemoKey.of state tasks hist finished exhausted))).tasks =
+      tasks'.map fun entry => (entry.1, (hist'.lookup entry.1).map fun history =>
+        (history.1, eraseInputs history.2.1)) := by
+    rw [rename_tasks]
+    simp only [Canonical.Key.ofMemo, MemoKey.of, List.map_map]
+    have : tasks'.map (fun entry => (entry.1, (hist'.lookup entry.1).map fun history =>
+        (history.1, eraseInputs history.2.1))) =
+        (tasks'.map (·.1)).map fun processId => (processId, (hist'.lookup processId).map fun history =>
+          (history.1, eraseInputs history.2.1)) := by simp [List.map_map, Function.comp_def]
+    rw [this, pids, List.map_map]
+    refine List.map_congr_left fun entry mem => ?_
+    have related := hists entry.1 (List.mem_map_of_mem mem)
+    simp only [Function.comp_apply, Prod.mk.injEq, true_and]
+    revert related
+    cases hist.lookup entry.1 <;> cases hist'.lookup (ρ.name entry.1) <;>
+      simp [renameHistory, eraseHistory, eraseInputs_filterMap, renameHistory_filterMap]
+  have finishedEq : (Canonical.rename ρ (Canonical.Key.ofMemo (MemoKey.of state tasks hist finished exhausted))).finished =
+      finished' := by
+    simp only [Canonical.rename, Canonical.key, Id.run_bind, Id.run_pure, option_idRun_mapM, Canonical.Key.ofMemo,
+      MemoKey.of]
+    cases finishes with
+    | none => rfl
+    | some related =>
+      cases related with
+      | ok same => simp [same, Canonical.term_ofRenaming]
+      | error raised => simp [Canonical.exception_ofRenaming]
+  rw [← stateEq, ← tasksEq, ← finishedEq]
+  rfl
+
+end Lynx.Concurrent.Closure
+
 end Lynx.Concurrent.Closure
