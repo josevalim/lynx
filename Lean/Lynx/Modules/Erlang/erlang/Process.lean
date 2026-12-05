@@ -1,6 +1,14 @@
 module
 
-public import Lynx.Term
+public import Lynx.Term.DataTypes
+public import Lynx.Term.Except
+public import Lynx.Term.Result
+public import Lynx.Term.Compare
+public import Lynx.Term.Maps
+public import Lynx.Term.Runner
+public import Lynx.Term.Induction
+public import Lynx.Term.Order
+public import Lynx.Concurrent
 
 public section
 

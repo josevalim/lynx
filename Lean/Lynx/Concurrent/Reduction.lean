@@ -5,7 +5,6 @@ public import Lynx.Concurrent.Kernel
 public import Lynx.Concurrent.Commute
 public import Lynx.Concurrent.Diamond
 public import Lynx.Concurrent.Frames
-import Lynx.Concurrent.Forced
 
 /-! Checking every run of a closed program. `checkFrom` follows every step of
 every configuration, up to a depth. `check` follows one run of those that
@@ -193,14 +192,5 @@ theorem Config.run_of_follow {config last : Config α} :
       obtain ⟨events, run⟩ := Config.run_of_follow followed
       exact ⟨event :: events, .step (List.mem_of_getElem? found) run⟩
     · cases followed
-
-/-- Every run of a program that `check` accepts ends in an accepted
-configuration. -/
-theorem check_sound {accept : Config α → Bool} {depth : Nat} {env : Environment}
-    {computation : Result α} {elapsed : PID → Nat → Nat} {last : Config α} {events : List Event}
-    (checked : check accept depth (.start env computation elapsed) = true)
-    (run : Run (.start env computation elapsed) events last) (stuck : last.successors = []) :
-    accept last = true :=
-  checkSleep_sound checked run stuck
 
 end Lynx.Concurrent

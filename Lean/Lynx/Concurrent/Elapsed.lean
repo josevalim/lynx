@@ -4,6 +4,7 @@ public import Lynx.Concurrent
 public import Lynx.Concurrent.Reduction
 import Lynx.Concurrent.Termination
 import Lynx.Concurrent.Frames
+import Lynx.Concurrent.Forced
 
 /-! Only canceling a timer yet to fire, asking the time it had left (`Request.cancelTimer`), reads the time elapsed (`State.elapsed`),
 and it marks the state (`State.timerCanceled`). So a run for one elapsed time
@@ -15,6 +16,15 @@ namespace Lynx.Concurrent
 open Lynx
 
 attribute [local instance high] Kernel.pidBEq
+
+/-- Every run of a program that `check` accepts ends in an accepted
+configuration. -/
+public theorem check_sound {accept : Config α → Bool} {depth : Nat} {env : Environment}
+    {computation : Result α} {elapsed : PID → Nat → Nat} {last : Config α} {events : List Event}
+    (checked : check accept depth (.start env computation elapsed) = true)
+    (run : Run (.start env computation elapsed) events last) (stuck : last.successors = []) :
+    accept last = true :=
+  checkSleep_sound checked run stuck
 
 /-- The same state for another elapsed time. -/
 private def State.retime (state : State) (elapsed : PID → Nat → Nat) : State := { state with elapsed }
