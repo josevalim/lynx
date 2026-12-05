@@ -47,7 +47,7 @@ private def root : Result := do
     .request (.iterate 0 .nil) fun _ => .ok .nil
   .request (.iterate 1000 .nil) turn
 
-/-- info: some 87 -/
+/-- info: some 55 -/
 #guard_msgs in #eval closureSize root 1000
 
 #guard closed root (fun _ => true) 1000

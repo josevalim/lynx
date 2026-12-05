@@ -132,6 +132,34 @@ private theorem safe_below (servers clients : Nat) {config config' : Config Term
     refine ⟨⟨⟨finishes, spent_below tasksBelow none'⟩, ?_⟩, ?_⟩ <;> simp only [any_pid pids] <;> assumption
   · simp [safe] at safe'
 
+/-- A configuration is safe, and its check holds, when they do after a
+process's own forced step, which keeps the processes, the published states, and
+the root's children. -/
+private theorem safe_forced (servers clients : Nat) (check : List (PID × Term) → Term) {elapsed : PID → Nat → Nat}
+    {state : State} {tasks : List (PID × Concurrent.Task Term)} {finished : Option (Except Exception Term)}
+    {processId : PID} {event : Event} {next : Config Term}
+    (reachable : (Config.running state tasks finished false).Reachable elapsed)
+    (forced : (.own processId, event, next, true) ∈ (Config.running state tasks finished false).taggedSteps)
+    (accepted : (safe servers clients next && checked check next) = true) :
+    (safe servers clients (.running state tasks finished false) &&
+      checked check (.running state tasks finished false)) = true := by
+  obtain ⟨state', tasks', rfl, published, children, related⟩ := Closure.own_forced_keeps reachable forced
+  have pids := Closure.pids_of_rel (first := fun entry : PID × Concurrent.Task Term => entry.1)
+    (second := fun entry : PID × Concurrent.Task Term => entry.1) related
+  have spent : ∀ {l l' : List (PID × Concurrent.Task Term)},
+      ListRel (fun entry entry' => entry.1 = entry'.1 ∧ (entry.2.loop.spent = true → entry'.2.loop.spent = true)) l l' →
+      l'.all (fun entry => !entry.2.loop.spent) = true → l.all (fun entry => !entry.2.loop.spent) = true := by
+    intro l l' rel none'
+    induction rel with
+    | nil => rfl
+    | cons head _ ih =>
+      simp only [List.all_cons, Bool.and_eq_true, Bool.not_eq_true'] at none' ⊢
+      exact ⟨Bool.eq_false_iff.mpr fun spent => by simp [head.2 spent] at none', ih none'.2⟩
+  simp only [safe, checked, Bool.and_eq_true] at accepted ⊢
+  obtain ⟨⟨⟨⟨finishes, none'⟩, served⟩, clients'⟩, checks⟩ := accepted
+  rw [published, children] at *
+  refine ⟨⟨⟨⟨finishes, spent related none'⟩, ?_⟩, ?_⟩, checks⟩ <;> simp only [any_pid pids] <;> assumption
+
 private theorem ended_rename (ρ : Renaming) (published : Option Term) :
     ended (published.map (Term.rename ρ)) = ended published := by
   rcases published with _ | term
@@ -436,7 +464,9 @@ theorem safely_of_closed {computation : Result} {servers clients budget : Nat}
     (fun config => by simp only [safe_withElapsed, checked_withElapsed])
     (fun _ _ _ children renamed done' => done_renamed servers clients children renamed done')
     (fun _ _ below done' => done_below servers clients below done')
-    (fun config => done_withElapsed servers clients _ config) (some turns) elapsed events last run
+    (fun config => done_withElapsed servers clients _ config)
+    (fun _ _ _ _ _ _ reachable forced accepted => safe_forced servers clients check reachable forced accepted)
+    (some turns) elapsed events last run
   simp only [Bool.and_eq_true] at accepted
   exact ⟨accepted.1, accepted.2, stops⟩
 
