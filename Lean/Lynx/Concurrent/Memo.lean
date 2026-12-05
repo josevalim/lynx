@@ -515,12 +515,22 @@ def Loop.Turning : Loop β → Prop
   | .turns (_ + 1) _ => True
   | _ => False
 
+/-- Whether a loop iterates by turns: it has not started, or is in its turns,
+with or without turns left. -/
+def Loop.Iterating : Loop β → Prop
+  | .top _ => True
+  | .turns .. => True
+  | _ => False
+
+theorem Loop.Turning.iterating {loop : Loop β} (turning : loop.Turning) : loop.Iterating := by
+  rcases loop with _ | ⟨_ | _, _⟩ | _ <;> simp_all [Loop.Turning, Loop.Iterating]
+
 /-- Whether an input is one a process takes in as it is: a process iterating a
-loop that takes another turn takes in the turn (`Loop.input`), not a reply or a
-canceled timer's. -/
+loop by turns takes in its first turn, its next one, or its loop's end
+(`Loop.input`), not a reply or a canceled timer's. -/
 def Task.Continues : Task α → Input → Prop
   | ⟨.request (.iterate _ _) _, _, none, loop⟩, input =>
-      loop.Turning → (∀ value, input ≠ .reply value) ∧ ∀ processId count duration, input ≠ .canceled processId count duration
+      loop.Iterating → (∀ value, input ≠ .reply value) ∧ ∀ processId count duration, input ≠ .canceled processId count duration
   | _, _ => True
 
 /-- A process about to spawn another. -/
@@ -1206,9 +1216,9 @@ private theorem Task.continues_ownInput (state : State) (processId : PID) (task 
   rename_i query next
   cases query <;> try trivial
   cases wait
-  · intro turning
+  · intro iterating
     simp only [Task.ownInput, State.request, Loop.input]
-    rcases loop with _ | ⟨_ | _, _⟩ | _ <;> simp_all [Loop.Turning]
+    rcases loop with _ | ⟨_ | _, _⟩ | _ <;> simp_all [Loop.Iterating]
   · trivial
 
 /-- A process in the turns of its loop, waiting forever with its turn's end

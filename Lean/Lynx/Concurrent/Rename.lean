@@ -2020,15 +2020,26 @@ inductive ListRel {γ : Type u} {δ : Type v} (related : γ → δ → Prop) : L
 def TasksRenamed (ρ : Renaming) {α : Type} (outcome : α → α → Prop) (tasks tasks' : List (PID × Task α)) : Prop :=
   ListRel (fun task task' => task'.1 = ρ.name task.1 ∧ TaskRenamed ρ task.1 outcome task.2 task'.2) tasks tasks'
 
+/-- Whether a process's own step with this event is one every run can take
+first, when it allocates no reference (`Task.ownTagged`): reading or replacing
+its environment, receiving, resuming once its persistent term update is
+visible, recording its state, starting to choose a value, or taking a turn. -/
+@[expose] def _root_.Lynx.Concurrent.Event.ownForced : Event → Bool
+  | .internal _ | .receive .. | .request _ .persistentAwait (some _) | .request _ (.record _) (some _)
+  | .request _ (.choose _) none | .request _ (.iterate ..) (some _) => true
+  | _ => false
+
 /-- Transitions to renamed states, with processes that take the same steps up
-to renaming. Their events are not compared: renamed requests may carry
-different checks of published states. -/
+to renaming. Their events are compared only by whether a process's own step
+with them is one every run can take first (`Event.ownForced`): renamed
+requests may carry different checks of published states. -/
 structure TransitionRenamed (ρ : Renaming) {α : Type} (outcome : α → α → Prop) (transition transition' : Transition α) :
     Prop where
   state : transition'.state = ρ.state transition.state
   tasks : TasksRenamed ρ outcome transition.tasks transition'.tasks
   finished : Option.Rel (ExceptRenamed ρ outcome) transition.finished transition'.finished
   exhausted : transition'.exhausted = transition.exhausted
+  kind : transition'.event.ownForced = transition.event.ownForced
 
 namespace Renaming
 
@@ -2064,8 +2075,8 @@ theorem returned_rename {α γ γ' : Type} {outcome : α → α → Prop} {relat
     {finish : Except Exception γ → Option (Except Exception α)} {finish' : Except Exception γ' → Option (Except Exception α)}
     (finishes : ∀ result result', ExceptRenamed ρ related result result' →
       Option.Rel (ExceptRenamed ρ outcome) (finish result) (finish' result'))
-    (event event' : Event) (state : State) (processId : PID) (reason : Term) {result result'}
-    (results : ExceptRenamed ρ related result result') :
+    (event event' : Event) (kind : event'.ownForced = event.ownForced) (state : State) (processId : PID)
+    (reason : Term) {result result'} (results : ExceptRenamed ρ related result result') :
     TransitionRenamed ρ outcome (Task.returned finish event state processId reason result)
       (Task.returned finish' event' (ρ.state state) (ρ.name processId) (reason.rename ρ) result') where
   state := by
@@ -2074,6 +2085,7 @@ theorem returned_rename {α γ γ' : Type} {outcome : α → α → Prop} {relat
   tasks := .nil
   finished := finishes _ _ results
   exhausted := rfl
+  kind := kind
 
 theorem continue_rename {β β' : Type} {related : β → β' → Prop} {owner : PID} {loop : Loop β} {loop' : Loop β'}
     (loops : LoopRenamed ρ owner related loop loop') {query query' : Request} (queries : ρ.RequestRenamed query query')
@@ -2121,6 +2133,12 @@ theorem view_fits {state : State} (fits : ρ.Fits state) {processId : PID} (aliv
     exact ⟨shift _ (Nat.le_refl _), by rw [shift _ (Nat.le_succ _), shift _ (Nat.le_refl _)]⟩
   · cases alive
 
+theorem ownForced_requestRenamed {query query' : Request} (queries : RequestRenamed ρ query query')
+    {processId processId' : PID} {reply reply' : Option Term} (same : reply'.isSome = reply.isSome) :
+    (Event.request processId' query' reply').ownForced = (Event.request processId query reply).ownForced := by
+  cases query <;> cases query' <;> simp only [RequestRenamed, request, reduceCtorEq] at queries <;>
+    cases reply <;> cases reply' <;> simp_all [Event.ownForced]
+
 theorem own_rename {α : Type} {outcome : α → α → Prop} (state : State) (fits : ρ.Fits state)
     (processId : PID) (alive : state.alive processId) {task task' : Task α}
     (renamed : TaskRenamed ρ processId outcome task task') :
@@ -2134,53 +2152,53 @@ theorem own_rename {α : Type} {outcome : α → α → Prop} (state : State) (f
   | none =>
   -- A process continuing with related computations.
   have proceed : ∀ (event event' : Event) (state : State) {next : Result β} {next' : Result β'},
-      ResultRenamed ρ processId related next next' →
+      event'.ownForced = event.ownForced → ResultRenamed ρ processId related next next' →
       TransitionRenamed ρ outcome { event, state, tasks := [(processId, ⟨next, finish, none, loop⟩)] }
         { event := event', state := ρ.state state, tasks := [(ρ.name processId, ⟨next', finish', none, loop'⟩)] } :=
-    fun _ _ _ _ _ next => ⟨rfl, .cons ⟨rfl, related, next, finishes, .none, loops⟩ .nil, .none, rfl⟩
+    fun _ _ _ _ _ kind next => ⟨rfl, .cons ⟨rfl, related, next, finishes, .none, loops⟩ .nil, .none, rfl, kind⟩
   cases computes with
-  | ok values => exact .cons (ρ.returned_rename finishes _ _ state processId _ (.ok values)) .nil
+  | ok values => exact .cons (ρ.returned_rename finishes _ _ (by rfl) state processId _ (.ok values)) .nil
   | error exception =>
     cases exception with
     | exhausted =>
-      exact .cons ⟨(ρ.state_remove _ _).symm, .nil, .none, rfl⟩ .nil
+      exact .cons ⟨(ρ.state_remove _ _).symm, .nil, .none, rfl, rfl⟩ .nil
     | error reason =>
       have raised := ρ.returned_rename finishes (.exit processId (exitReason (.error reason)))
-        (.exit (ρ.name processId) (exitReason (ρ.exception (.error reason)))) state processId
+        (.exit (ρ.name processId) (exitReason (ρ.exception (.error reason)))) rfl state processId
         (exitReason (.error reason)) (ExceptRenamed.error (related := related) (.error reason))
       rw [← exitReason_rename] at raised
       exact .cons raised .nil
     | throw reason =>
       have raised := ρ.returned_rename finishes (.exit processId (exitReason (.throw reason)))
-        (.exit (ρ.name processId) (exitReason (ρ.exception (.throw reason)))) state processId
+        (.exit (ρ.name processId) (exitReason (ρ.exception (.throw reason)))) rfl state processId
         (exitReason (.throw reason)) (ExceptRenamed.error (related := related) (.throw reason))
       rw [← exitReason_rename] at raised
       exact .cons raised .nil
     | exit reason =>
       have raised := ρ.returned_rename finishes (.exit processId (exitReason (.exit reason)))
-        (.exit (ρ.name processId) (exitReason (ρ.exception (.exit reason)))) state processId
+        (.exit (ρ.name processId) (exitReason (ρ.exception (.exit reason)))) rfl state processId
         (exitReason (.exit reason)) (ExceptRenamed.error (related := related) (.exit reason))
       rw [← exitReason_rename] at raised
       exact .cons raised .nil
   | get nexts =>
     simp only [Task.own]
     rw [view_state]
-    exact .cons (proceed _ _ _ (nexts _ (ρ.view_fits fits alive))) .nil
+    exact .cons (proceed _ _ _ (by rfl) (nexts _ (ρ.view_fits fits alive))) .nil
   | set env next =>
     simp only [Task.own]
     rw [← state_store]
-    exact .cons (proceed _ _ _ next) .nil
+    exact .cons (proceed _ _ _ (by rfl) next) .nil
   | schedule options child nexts =>
     simp only [Task.own]
     rw [ρ.state_spawnWith state fits processId alive options]
     refine .cons ⟨rfl, .cons ⟨rfl, related, nexts _, finishes, .none, loops⟩
       (.cons ⟨rfl, fun value value' => value' = value.rename ρ, child _, fun _ _ _ => .none, .none, ?_⟩ .nil),
-      .none, rfl⟩ .nil
+      .none, rfl, rfl⟩ .nil
     cases loops <;> first | exact .top _ | exact .within _
   | send target message next =>
     simp only [Task.own]
     rw [show Signal.message (message.rename ρ) = ρ.signal (.message message) from rfl, ← state_send]
-    exact .cons (proceed _ _ _ next) .nil
+    exact .cons (proceed _ _ _ (by rfl) next) .nil
   | receive timeout matched selects continues =>
     rename_i select select' next next'
     simp only [Task.own, view_state, process_state, process_mailbox, process_queue]
@@ -2203,14 +2221,14 @@ theorem own_rename {α : Type} {outcome : α → α → Prop} (state : State) (f
         simp only
         split
         · exact .nil
-        · exact .cons (proceed _ _ _ (continues _ _ .none)) .nil
+        · exact .cons (proceed _ _ _ (by rfl) (continues _ _ .none)) .nil
     | some found =>
       rename_i selected selected'
       obtain ⟨-, values, remaining⟩ := found
       simp only
       rw [remaining, ← ρ.state_modify state processId (fun process => { process with mailbox := selected.2.2 }) _
         fun _ _ => rfl]
-      exact .cons (proceed _ _ _ (continues _ _ (.some values))) .nil
+      exact .cons (proceed _ _ _ (by rfl) (continues _ _ (.some values))) .nil
   | request queries nexts =>
     rename_i query query' next next'
     simp only [Task.own]
@@ -2222,11 +2240,13 @@ theorem own_rename {α : Type} {outcome : α → α → Prop} (state : State) (f
     cases answered with
     | reply value state =>
       have continued := ρ.continue_rename loops queries nexts value
-      exact .cons ⟨rfl, .cons ⟨rfl, related, continued.1, finishes, .none, continued.2⟩ .nil, .none, rfl⟩ .nil
-    | «continue» state computes => exact .cons (proceed _ _ _ computes) .nil
+      exact .cons ⟨rfl, .cons ⟨rfl, related, continued.1, finishes, .none, continued.2⟩ .nil, .none, rfl,
+        ownForced_requestRenamed ρ queries rfl⟩ .nil
+    | «continue» state computes =>
+      exact .cons (proceed _ _ _ (ownForced_requestRenamed ρ queries rfl) computes) .nil
     | wait wait state =>
       exact .cons ⟨rfl, .cons ⟨rfl, related, .request queries nexts, finishes, .some ⟨rfl, nexts⟩, loops⟩ .nil,
-        .none, rfl⟩ .nil
+        .none, rfl, ownForced_requestRenamed ρ queries rfl⟩ .nil
     | suspended => exact .nil
 
 theorem handle_rename {α : Type} {outcome : α → α → Prop} (state : State) (processId : PID)
@@ -2260,19 +2280,19 @@ theorem handle_rename {α : Type} {outcome : α → α → Prop} (state : State)
   cases exits with
   | some reason =>
     simp only [Option.map_some]
-    exact .cons ⟨by simp [Task.ended, state_terminate], .nil, finishes _ _ (.error (.exit reason)), rfl⟩ .nil
+    exact .cons ⟨by simp [Task.ended, state_terminate], .nil, finishes _ _ (.error (.exit reason)), rfl, rfl⟩ .nil
   | none =>
     simp only [Option.map_none]
     cases resumed with
-    | none => exact .cons ⟨rfl, .cons ⟨rfl, renamed₀⟩ .nil, .none, rfl⟩ .nil
+    | none => exact .cons ⟨rfl, .cons ⟨rfl, renamed₀⟩ .nil, .none, rfl, rfl⟩ .nil
     | some value =>
       cases waits with
-      | none => exact .cons ⟨rfl, .cons ⟨rfl, renamed₀⟩ .nil, .none, rfl⟩ .nil
+      | none => exact .cons ⟨rfl, .cons ⟨rfl, renamed₀⟩ .nil, .none, rfl, rfl⟩ .nil
       | some related' =>
         rename_i w w'
         obtain ⟨w, next⟩ := w
         obtain ⟨w', next'⟩ := w'
-        exact .cons ⟨rfl, .cons ⟨rfl, related, related'.2 value, finishes, .none, loops⟩ .nil, .none, rfl⟩ .nil
+        exact .cons ⟨rfl, .cons ⟨rfl, related, related'.2 value, finishes, .none, loops⟩ .nil, .none, rfl, rfl⟩ .nil
 
 theorem choices_rename {α : Type} {outcome : α → α → Prop} (state : State) (processId : PID)
     {task task' : Task α} (renamed : TaskRenamed ρ processId outcome task task') :
@@ -2295,17 +2315,18 @@ theorem choices_rename {α : Type} {outcome : α → α → Prop} (state : State
     | choose domain =>
       simp only [Task.choices, Renaming.wait, Kernel.map_eq, List.map_map]
       have general : ∀ (values : List Term) (event event' : Term → Event),
+          (∀ value, (event' (value.rename ρ)).ownForced = (event value).ownForced) →
           ListRel (TransitionRenamed ρ outcome)
             (values.map fun value => (Transition.mk (event value) state
               [(processId, ⟨next value, finish, none, loop⟩)] none false : Transition α))
             (values.map ((fun value => (Transition.mk (event' value) (ρ.state state)
               [(ρ.name processId, ⟨next' value, finish', none, loop'⟩)] none false : Transition α)) ∘ Term.rename ρ)) := by
-        intro values event event'
+        intro values event event' kind
         induction values with
         | nil => exact .nil
         | cons value rest ih =>
-          exact .cons ⟨rfl, .cons ⟨rfl, related, nexts value, finishes, .none, loops⟩ .nil, .none, rfl⟩ ih
-      exact general domain _ _
+          exact .cons ⟨rfl, .cons ⟨rfl, related, nexts value, finishes, .none, loops⟩ .nil, .none, rfl, kind value⟩ ih
+      exact general domain _ _ fun _ => rfl
     | _ => exact .nil
 
 theorem observesParked_rename {query query' : Request} (queries : ρ.RequestRenamed query query') (processId : PID) :
