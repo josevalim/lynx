@@ -504,3 +504,387 @@ public theorem _root_.Erlang.maps.«to_list/1_marked».equivariant (ρ : Renamin
     (fun input other => by cases input <;> first | rfl | exact absurd rfl (other _))
 
 end Lynx.Equivariance.Builtins
+
+namespace Lynx.Equivariance.Builtins
+
+open Lynx Lynx.Concurrent Lynx.Concurrent.Equivariant
+
+
+/-- `keyfind/3` finds the renamed tuple in a renamed list, as renaming keeps
+which elements compare equal. -/
+public theorem _root_.Erlang.lists.«keyfind/3».equivariant (ρ : Renaming) (key position : Term) :
+    ∀ list : Term, XRel ρ (Erlang.lists.«keyfind/3» key position list)
+      (Erlang.lists.«keyfind/3» (key.rename ρ) (position.rename ρ) (list.rename ρ))
+  | .cons head tail => by
+    have ih := Erlang.lists.«keyfind/3».equivariant ρ key position tail
+    cases position with
+    | integer index =>
+      simp only [Term.rename_cons, Term.rename_integer, Erlang.lists.«keyfind/3»]
+      split
+      · rfl
+      · cases head with
+        | tuple elements =>
+          have get : (⟨Term.renameList ρ elements.toList⟩ : Array Term)[index.toNat - 1]? =
+              elements[index.toNat - 1]?.map (Term.rename ρ) := getElem?_renameArray elements _
+          simp only [Term.rename_tuple, get]
+          cases elements[index.toNat - 1]? with
+          | none => exact ih
+          | some element =>
+            simp only [Option.map_some, Term.fuel_rename, Term.equal_rename]
+            split
+            · exact x_ok (Term.rename_tuple ρ elements).symm
+            · exact ih
+        | _ =>
+          simp only [Term.rename_integer, Term.rename_atom, Term.rename_float, Term.rename_nil, Term.rename_cons,
+            Term.rename_map, Term.rename_bitstring, Term.rename_function, Term.rename_pid, Term.rename_reference]
+          exact ih
+    | _ => rfl
+  | .nil => by
+    cases position with
+    | integer index =>
+      simp only [Term.rename_nil, Term.rename_integer, Erlang.lists.«keyfind/3»]
+      split
+      · rfl
+      · rfl
+    | _ => rfl
+  | .function .. | .tuple _ | .map _ | .reference _ | .pid _ | .atom _ | .integer _ | .float _
+  | .bitstring .. => rfl
+
+/-- `keymember/3` answers as `keyfind/3` finds. -/
+public theorem _root_.Erlang.lists.«keymember/3».equivariant (ρ : Renaming) (key position list : Term) :
+    XRel ρ (Erlang.lists.«keymember/3» key position list)
+      (Erlang.lists.«keymember/3» (key.rename ρ) (position.rename ρ) (list.rename ρ)) := by
+  unfold Erlang.lists.«keymember/3»
+  rw [Erlang.lists.«keyfind/3».equivariant ρ key position list]
+  cases Erlang.lists.«keyfind/3» key position list with
+  | error => rfl
+  | ok term => cases term <;> rfl
+
+/-- `phash2/2_marked` hashes only terms without pids or references, which
+renaming keeps. -/
+public theorem _root_.Erlang.erlang.«phash2/2_marked».equivariant (ρ : Renaming) (term range : Term) :
+    XRel ρ (Erlang.erlang.«phash2/2_marked» term range)
+      (Erlang.erlang.«phash2/2_marked» (term.rename ρ) (range.rename ρ)) := by
+  unfold Erlang.erlang.«phash2/2_marked»
+  refine unobserved_rel (by simp) fun clean => ?_
+  simp only [List.any_cons, List.any_nil, Bool.or_false] at clean
+  rw [rename_of_unnamed clean]
+  cases range with
+  | integer n =>
+    simp only [Term.rename_integer]
+    rcases Erlang.erlang.phash2_integer_or_badarg term (.integer n) with raised | ⟨hash, hashed⟩
+    · rw [raised]; rfl
+    · rw [hashed]; exact x_ok (Term.rename_integer _ _).symm
+  | _ =>
+    simp only [Term.rename_atom, Term.rename_float, Term.rename_nil, Term.rename_cons, Term.rename_map,
+      Term.rename_bitstring, Term.rename_function, Term.rename_pid, Term.rename_reference, Term.rename_tuple]
+    rw [Erlang.erlang.phash2_badarg_of_not_integer _ _ (fun _ same => by cases same)]
+    -- The renamed range is the same term unless it holds names.
+    try rw [Erlang.erlang.phash2_badarg_of_not_integer _ _ (fun _ same => by cases same)]
+    rfl
+
+
+/-- The pairs of a list of 2-tuples without pids or references have none. -/
+private theorem pairList_unnamed : ∀ {term : Term} {pairs : List (Term × Term)},
+    Term.Marked.hasPidOrRef term = false → Term.pairList? term = some pairs →
+    ∀ pair ∈ pairs, Term.Marked.hasPidOrRef pair.1 = false ∧ Term.Marked.hasPidOrRef pair.2 = false
+  | .nil, pairs, _, listed, pair, member => by
+    simp only [Term.pairList?, Option.some.injEq] at listed; subst listed; cases member
+  | .cons (.tuple ⟨[key, value]⟩) tail, pairs, clean, listed, pair, member => by
+    simp only [Term.pairList?] at listed
+    cases tailed : Term.pairList? tail with
+    | none => rw [tailed] at listed; cases listed
+    | some rest =>
+      rw [tailed, Option.map_some, Option.some.injEq] at listed
+      subst listed
+      simp only [Term.Marked.hasPidOrRef, Term.Marked.hasPidOrRefList, Bool.or_false,
+        Bool.or_eq_false_iff] at clean
+      rcases List.mem_cons.mp member with rfl | member
+      · exact ⟨clean.1.1, clean.1.2⟩
+      · exact pairList_unnamed clean.2 tailed pair member
+  | .cons (.tuple ⟨[]⟩) _, _, _, listed, _, _ | .cons (.tuple ⟨[_]⟩) _, _, _, listed, _, _
+  | .cons (.tuple ⟨_ :: _ :: _ :: _⟩) _, _, _, listed, _, _
+  | .cons (.function ..) _, _, _, listed, _, _ | .cons (.map _) _, _, _, listed, _, _
+  | .cons (.cons ..) _, _, _, listed, _, _ | .cons (.reference _) _, _, _, listed, _, _
+  | .cons (.pid _) _, _, _, listed, _, _ | .cons (.atom _) _, _, _, listed, _, _
+  | .cons (.integer _) _, _, _, listed, _, _ | .cons (.float _) _, _, _, listed, _, _
+  | .cons (.bitstring ..) _, _, _, listed, _, _ | .cons .nil _, _, _, listed, _, _
+  | .function .., _, _, listed, _, _ | .tuple _, _, _, listed, _, _ | .map _, _, _, listed, _, _
+  | .reference _, _, _, listed, _, _ | .pid _, _, _, listed, _, _ | .atom _, _, _, listed, _, _
+  | .integer _, _, _, listed, _, _ | .float _, _, _, listed, _, _ | .bitstring .., _, _, listed, _, _ => by
+    simp [Term.pairList?] at listed
+
+/-- Renaming a callback's key, value and accumulator renames only the
+accumulator when the key and value hold no pids or references. -/
+private theorem renameArray_three {key value : Term} (ρ : Renaming) (acc : Term)
+    (unnamed : Term.Marked.hasPidOrRef key = false ∧ Term.Marked.hasPidOrRef value = false) :
+    renameArray ρ #[key, value, acc] = #[key, value, acc.rename ρ] := by
+  simp [renameArray, Term.renameList_cons, Term.renameList_nil, rename_of_unnamed unnamed.1,
+    rename_of_unnamed unnamed.2]
+
+/-- Folding a callback over pairs without pids or references, renamed, folds
+the renamed callback from the renamed accumulator. -/
+private theorem foldlM_call {dispatcher : Dispatcher} (dispatching : dispatcher.Equivariant ρ) (owner : PID)
+    (function : Term) : ∀ (pairs : List (Term × Term)) (acc : Term),
+      (∀ pair ∈ pairs, Term.Marked.hasPidOrRef pair.1 = false ∧ Term.Marked.hasPidOrRef pair.2 = false) →
+      Rel ρ owner (pairs.foldlM (fun acc entry => dispatcher.call function #[entry.1, entry.2, acc]) acc)
+        (pairs.foldlM (fun acc entry => dispatcher.call (function.rename ρ) #[entry.1, entry.2, acc]) (acc.rename ρ))
+  | [], _, _ => rel_pure rfl
+  | (key, value) :: rest, acc, clean => by
+    simp only [List.foldlM_cons]
+    have called := Dispatcher.call.equivariant dispatching owner function #[key, value, acc]
+    rw [renameArray_three ρ acc (clean _ List.mem_cons_self)] at called
+    exact rel_bind called fun next =>
+      foldlM_call dispatching owner function rest next fun pair member => clean pair (List.mem_cons_of_mem _ member)
+
+/-- `foldlM_call` for calls without a process. -/
+private theorem foldlM_pure {dispatcher : Dispatcher} (dispatching : dispatcher.Equivariant ρ)
+    (function : Term) : ∀ (pairs : List (Term × Term)) (acc : Term),
+      (∀ pair ∈ pairs, Term.Marked.hasPidOrRef pair.1 = false ∧ Term.Marked.hasPidOrRef pair.2 = false) →
+      XRel ρ (pairs.foldlM (fun acc entry => dispatcher.pure function #[entry.1, entry.2, acc]) acc)
+        (pairs.foldlM (fun acc entry => dispatcher.pure (function.rename ρ) #[entry.1, entry.2, acc]) (acc.rename ρ))
+  | [], _, _ => x_pure rfl
+  | (key, value) :: rest, acc, clean => by
+    simp only [List.foldlM_cons]
+    have called := Dispatcher.pure.equivariant dispatching function #[key, value, acc]
+    rw [renameArray_three ρ acc (clean _ List.mem_cons_self)] at called
+    exact x_bind called fun next =>
+      foldlM_pure dispatching function rest next fun pair member => clean pair (List.mem_cons_of_mem _ member)
+
+
+/-- What `fold/3` does with a callback of arity 3. -/
+private def foldBody {m : Type → Type u} [Monad m] [MonadExceptOf Exception m] [Dispatch m]
+    (dispatcher : Dispatcher) (function init input : Term) : m Term :=
+  let fold (pairs : List (Term × Term)) :=
+    pairs.foldlM (fun acc entry => Dispatch.dispatch dispatcher function #[entry.1, entry.2, acc]) init
+  match input with
+  | .map entries => fold (Term.mapEntries entries)
+  | .atom "none" => pure init
+  | .tuple ⟨[key, value, rest]⟩ =>
+    match Term.pairList? rest with
+    | some pairs => fold ((key, value) :: pairs)
+    | none => throw (.error (.atom "badarg"))
+  | input =>
+    match Term.pairList? input with
+    | some pairs => fold pairs
+    | none => throw (.error (.tuple #[.atom "badmap", input]))
+
+/-- `fold/3` with a callback of arity 3 is `foldBody`. -/
+private theorem fold_three {m : Type → Type u} [Monad m] [MonadExceptOf Exception m] [Dispatch m]
+    (dispatcher : Dispatcher) (external : Bool) (module name : String) (captures : Array Term) (init input : Term) :
+    Erlang.maps.«fold/3» (m := m) dispatcher (.function external module name 3 captures) init input =
+      foldBody dispatcher (.function external module name 3 captures) init input := rfl
+
+/-- `fold/3_marked` over a map, or an iterator, without pids or references
+folds the renamed callback from the renamed accumulator. -/
+public theorem _root_.Erlang.maps.«fold/3_marked».equivariantResult (ρ : Renaming) (owner : PID)
+    (dispatcher : Dispatcher) (function init input : Term) (dispatching : dispatcher.Equivariant ρ) :
+    Rel ρ owner (Erlang.maps.«fold/3_marked» (m := @Result) dispatcher function init input)
+      (Erlang.maps.«fold/3_marked» (m := @Result) dispatcher (function.rename ρ) (init.rename ρ)
+        (input.rename ρ)) := by
+  unfold Erlang.maps.«fold/3_marked» Term.Marked.unobservedM
+  simp only [List.any_cons, List.any_nil, Bool.or_false, hasPidOrRef_rename]
+  split
+  · exact rel_error rfl
+  · rename_i clean
+    simp only [Bool.not_eq_true] at clean
+    rw [rename_of_unnamed clean]
+    cases function with
+    | function external module name arity captures =>
+      simp only [Term.rename_function]
+      by_cases three : arity = 3
+      · subst three
+        rw [fold_three, fold_three]
+        unfold foldBody
+        simp only [dispatch_result]
+        split
+        · exact foldlM_call dispatching owner _ _ init fun pair member =>
+            entries_unnamed clean pair (Term.mem_of_mem_mapEntries member)
+        · exact rel_pure rfl
+        · rename_i key value rest
+          cases listed : Term.pairList? rest with
+          | none => exact rel_error rfl
+          | some pairs =>
+            simp only [Term.Marked.hasPidOrRef, Term.Marked.hasPidOrRefList, Bool.or_false,
+              Bool.or_eq_false_iff] at clean
+            exact foldlM_call dispatching owner _ _ init fun pair member => by
+              rcases List.mem_cons.mp member with rfl | member
+              · exact ⟨clean.1, clean.2.1⟩
+              · exact pairList_unnamed clean.2.2 listed pair member
+        · rename_i other notMap notNone notIterator
+          split
+          · rename_i pairs listed
+            exact foldlM_call dispatching owner _ _ init (pairList_unnamed clean listed)
+          · exact rel_error (by simp [Renaming.exception, rename_of_unnamed clean])
+      · unfold Erlang.maps.«fold/3»
+        split
+        · rename_i same; simp only [Term.function.injEq] at same; exact absurd same.2.2.2.1 three
+        · split
+          · rename_i same; simp only [Term.function.injEq] at same; exact absurd same.2.2.2.1 three
+          · exact rel_error rfl
+    | _ => unfold Erlang.maps.«fold/3»; exact rel_error rfl
+
+/-- `fold/3` for calls without a process. -/
+public theorem _root_.Erlang.maps.«fold/3_marked».equivariantExcept (ρ : Renaming)
+    (dispatcher : Dispatcher) (function init input : Term) (dispatching : dispatcher.Equivariant ρ) :
+    XRel ρ (Erlang.maps.«fold/3_marked» (m := Except Exception) dispatcher function init input)
+      (Erlang.maps.«fold/3_marked» (m := Except Exception) dispatcher (function.rename ρ) (init.rename ρ)
+        (input.rename ρ)) := by
+  unfold Erlang.maps.«fold/3_marked» Term.Marked.unobservedM
+  simp only [List.any_cons, List.any_nil, Bool.or_false, hasPidOrRef_rename]
+  split
+  · exact x_error rfl
+  · rename_i clean
+    simp only [Bool.not_eq_true] at clean
+    rw [rename_of_unnamed clean]
+    cases function with
+    | function external module name arity captures =>
+      simp only [Term.rename_function]
+      by_cases three : arity = 3
+      · subst three
+        rw [fold_three, fold_three]
+        unfold foldBody
+        simp only [dispatch_except]
+        split
+        · exact foldlM_pure dispatching _ _ init fun pair member =>
+            entries_unnamed clean pair (Term.mem_of_mem_mapEntries member)
+        · exact x_pure rfl
+        · rename_i key value rest
+          cases listed : Term.pairList? rest with
+          | none => exact x_error rfl
+          | some pairs =>
+            simp only [Term.Marked.hasPidOrRef, Term.Marked.hasPidOrRefList, Bool.or_false,
+              Bool.or_eq_false_iff] at clean
+            exact foldlM_pure dispatching _ _ init fun pair member => by
+              rcases List.mem_cons.mp member with rfl | member
+              · exact ⟨clean.1, clean.2.1⟩
+              · exact pairList_unnamed clean.2.2 listed pair member
+        · rename_i other notMap notNone notIterator
+          split
+          · rename_i pairs listed
+            exact foldlM_pure dispatching _ _ init (pairList_unnamed clean listed)
+          · exact x_error (by simp [Renaming.exception, rename_of_unnamed clean])
+      · unfold Erlang.maps.«fold/3»
+        split
+        · rename_i same; simp only [Term.function.injEq] at same; exact absurd same.2.2.2.1 three
+        · split
+          · rename_i same; simp only [Term.function.injEq] at same; exact absurd same.2.2.2.1 three
+          · exact x_error rfl
+    | _ => unfold Erlang.maps.«fold/3»; exact x_error rfl
+
+
+/-- Removing duplicates by a relation commutes with a map that keeps it. -/
+private theorem eraseDupsBy_loop_map {α β : Type} {f : α → β} {r : α → α → Bool} {s : β → β → Bool}
+    (keeps : ∀ a b, s (f a) (f b) = r a b) :
+    ∀ (as bs : List α), List.eraseDupsBy.loop s (as.map f) (bs.map f) = (List.eraseDupsBy.loop r as bs).map f
+  | [], bs => by simp [List.eraseDupsBy.loop, List.map_reverse]
+  | a :: as, bs => by
+    have any : (bs.map f).any (s (f a)) = bs.any (r a) := by simp [List.any_map, Function.comp_def, keeps]
+    simp only [List.map_cons, List.eraseDupsBy.loop, any]
+    cases bs.any (r a) with
+    | true => exact eraseDupsBy_loop_map keeps as bs
+    | false => exact eraseDupsBy_loop_map keeps as (a :: bs)
+
+/-- A renamed map has as many keys. -/
+public theorem _root_.Erlang.erlang.«map_size/1».equivariant (ρ : Renaming) (input : Term) :
+    XRel ρ (Erlang.erlang.«map_size/1» input) (Erlang.erlang.«map_size/1» (input.rename ρ)) := by
+  cases input with
+  | map entries =>
+    simp only [Term.rename_map, Erlang.erlang.«map_size/1»]
+    have keys : (Term.renameEntries ρ entries).map Prod.fst = (entries.map Prod.fst).map (Term.rename ρ) := by
+      simp [Term.renameEntries_eq, Function.comp_def]
+    have erased := eraseDupsBy_loop_map (f := Term.rename ρ)
+      (r := fun a b => Term.equalExact (Term.fuel a b) a b) (s := fun a b => Term.equalExact (Term.fuel a b) a b)
+      (fun a b => by simp only [Term.fuel_rename, Term.equalExact_rename]) (entries.map Prod.fst) []
+    simp only [List.map_nil] at erased
+    rw [keys, List.eraseDupsBy, List.eraseDupsBy, erased, List.length_map]
+    exact x_ok (Term.rename_integer _ _).symm
+  | _ => exact x_error (by simp [Renaming.exception])
+
+/-- Whether a renamed map has the renamed key is whether the map has the key. -/
+public theorem _root_.Erlang.erlang.«is_map_key/2».equivariant (ρ : Renaming) (key input : Term) :
+    XRel ρ (Erlang.erlang.«is_map_key/2» key input) (Erlang.erlang.«is_map_key/2» (key.rename ρ) (input.rename ρ)) := by
+  cases input with
+  | map entries =>
+    simp only [Term.rename_map, Erlang.erlang.«is_map_key/2», Term.renameEntries_eq, List.any_map,
+      Function.comp_def, Term.fuel_rename, Term.equalExact_rename]
+    split <;> exact x_ok rfl
+  | _ => exact x_error (by simp [Renaming.exception])
+
+/-- A renamed set has as many elements. -/
+public theorem _root_.Erlang.sets.«size/1».equivariant (ρ : Renaming) (set : Term) :
+    XRel ρ (Erlang.sets.«size/1» set) (Erlang.sets.«size/1» (set.rename ρ)) := by
+  cases set with
+  | map entries =>
+    have sized := Erlang.erlang.«map_size/1».equivariant ρ (.map entries)
+    simp only [Erlang.erlang.«map_size/1»] at sized
+    simp only [Erlang.sets.«size/1»]
+    exact sized
+  | _ => exact x_error rfl
+
+/-- A set of renamed elements is the renamed set. -/
+public theorem _root_.Erlang.sets.«from_list/1».equivariant (ρ : Renaming) (list : Term) :
+    XRel ρ (Erlang.sets.«from_list/1» list) (Erlang.sets.«from_list/1» (list.rename ρ)) := by
+  unfold Erlang.sets.«from_list/1»
+  rw [properList?_rename]
+  cases Term.properList? list with
+  | none => exact x_error rfl
+  | some elements =>
+    have pairs : (Term.renameList ρ elements).map (·, Term.nil) =
+        Term.renameEntries ρ (elements.map (·, Term.nil)) := by
+      simp [Term.renameList_eq, Term.renameEntries_eq, Function.comp_def]
+    simp only [Option.map_some, pairs]
+    have put := mapPutAll_rename (ρ := ρ) [] (elements.map (·, Term.nil))
+    simp only [Term.renameEntries_nil] at put
+    rw [put]
+    exact x_ok (Term.rename_map _ _).symm
+
+/-! The rest of the library translated code calls, proven from their definitions. -/
+
+lynx_internal_equivariant_lemmas
+  Erlang.sets.«new/1»
+  Erlang.sets.«new/0»
+  Erlang.sets.«is_element/2»
+  Erlang.sets.«del_element/2»
+  Erlang.sets.«add_element/2»
+  Erlang.persistent_term.«put_new/2»
+  Erlang.persistent_term.«put/2»
+  Erlang.persistent_term.«get/2»
+  Erlang.persistent_term.«get/1»
+  Erlang.persistent_term.«erase/1»
+  Erlang.maps.«take/2»
+  Erlang.maps.«next/1»
+  Erlang.lists.«reverse/2»
+  Erlang.erts_internal.«mc_refill/1»
+  Erlang.erlang.«tuple_to_list/1»
+  Erlang.erlang.«trunc/1»
+  Erlang.erlang.«size/1»
+  Erlang.erlang.«round/1»
+  Erlang.erlang.«process_flag/2»
+  Erlang.erlang.«node/0»
+  Erlang.erlang.«is_port/1»
+  Erlang.erlang.«is_integer/3»
+  Erlang.erlang.«is_bitstring/1»
+  Erlang.erlang.«integer_to_binary/1»
+  Erlang.erlang.«fun_info_mfa/1»
+  Erlang.erlang.«floor/1»
+  Erlang.erlang.«float/1»
+  Erlang.erlang.«exit_signal/2»
+  Erlang.erlang.«ceil/1»
+  Erlang.erlang.«bxor/2»
+  Erlang.erlang.«bsr/2»
+  Erlang.erlang.«bsl/2»
+  Erlang.erlang.«bor/2»
+  Erlang.erlang.«bnot/1»
+  Erlang.erlang.«binary_part/3»
+  Erlang.erlang.«binary_part/2»
+  Erlang.erlang.«band/2»
+  Erlang.erlang.«atom_to_binary/2»
+  Erlang.erlang.«atom_to_binary/1»
+  Erlang.erlang.«//2»
+  Erlang.erlang.«+/1»
+  Erlang.elixir_erl_pass.«parens_map_field/2»
+  Erlang.sets.«from_list/2»
+  Erlang.erlang.«node/1»
+
+end Lynx.Equivariance.Builtins
