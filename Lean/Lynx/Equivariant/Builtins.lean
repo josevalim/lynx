@@ -886,5 +886,285 @@ lynx_internal_equivariant_lemmas
   Erlang.elixir_erl_pass.«parens_map_field/2»
   Erlang.sets.«from_list/2»
   Erlang.erlang.«node/1»
+  Erlang.erlang.«list_to_tuple/1»
+  Erlang.erlang.«make_tuple/2»
+  Erlang.erlang.«setelement/3»
+
+end Lynx.Equivariance.Builtins
+
+namespace Lynx.Equivariance.Builtins
+
+open Lynx Lynx.Concurrent Lynx.Concurrent.Equivariant
+
+/-- Whether a term is a stack trace depends on no pid or reference. -/
+private theorem isStacktrace_rename (ρ : Renaming) : ∀ term : Term, (term.rename ρ).isStacktrace = term.isStacktrace
+  | .cons (.tuple ⟨entry⟩) rest => by
+    simp only [Term.rename_cons, Term.rename_tuple, Term.isStacktrace, isStacktrace_rename ρ rest]
+    congr 1
+    match entry with
+    | [] | [_] | _ :: _ :: _ :: _ :: _ :: _ => simp [Term.renameList_cons]
+    | [first, _] => cases first <;> simp [Term.renameList_cons]
+    | [first, second, third] =>
+      cases first with
+      | function => cases third <;> simp [Term.renameList_cons]
+      | atom => cases second <;> simp [Term.renameList_cons]
+      | _ => simp [Term.renameList_cons]
+    | [first, second, _, fourth] =>
+      cases first with
+      | function => simp [Term.renameList_cons]
+      | atom => cases second with
+        | atom => cases fourth <;> simp [Term.renameList_cons]
+        | _ => simp [Term.renameList_cons]
+      | _ => simp [Term.renameList_cons]
+  | .cons (.reference _) _ | .cons (.pid _) _ | .cons (.function ..) _ | .cons (.map _) _
+  | .cons (.cons ..) _ | .cons (.atom _) _ | .cons (.integer _) _ | .cons (.float _) _
+  | .cons (.bitstring ..) _ | .cons .nil _ | .nil | .reference _ | .pid _ | .function .. | .tuple _ | .map _
+  | .atom _ | .integer _ | .float _ | .bitstring .. => by simp [Term.isStacktrace]
+
+/-- `raise/3` checks its stack trace, and renaming keeps whether a term is one. -/
+public theorem _root_.Erlang.erlang.«raise/3».equivariant (ρ : Renaming) (kind reason stacktrace : Term) :
+    XRel ρ (Erlang.erlang.«raise/3» kind reason stacktrace)
+      (Erlang.erlang.«raise/3» (kind.rename ρ) (reason.rename ρ) (stacktrace.rename ρ)) := by
+  unfold Erlang.erlang.«raise/3»
+  rw [isStacktrace_rename]
+  split
+  · rfl
+  · cases kind <;> try rfl
+    rename_i name
+    simp only [Term.rename_atom]
+    split <;> rfl
+
+/-- `cancel_timer/1_marked` exhausts on a reference and raises `badarg` otherwise. -/
+public theorem _root_.Erlang.erlang.«cancel_timer/1_marked».equivariant (ρ : Renaming) (owner : PID)
+    (dispatcher : Dispatcher) (reference : Term) :
+    Rel ρ owner (Erlang.erlang.«cancel_timer/1_marked» dispatcher reference)
+      (Erlang.erlang.«cancel_timer/1_marked» dispatcher (reference.rename ρ)) := by
+  cases reference <;> exact rel_error rfl
+
+/-- The characters of an atom hold no pids or references. -/
+public theorem _root_.Erlang.erlang.«atom_to_list/1».equivariant (ρ : Renaming) (atom : Term) :
+    XRel ρ (Erlang.erlang.«atom_to_list/1» atom) (Erlang.erlang.«atom_to_list/1» (atom.rename ρ)) := by
+  cases atom <;> try rfl
+  simp only [Term.rename_atom, Erlang.erlang.«atom_to_list/1»]
+  refine x_ok ?_
+  rw [rename_term, ← list_rename, Term.renameList_eq, List.map_map]
+  rfl
+
+/-! The process dictionary, which a renamed process holds renamed. -/
+
+/-- A renamed process dictionary holds the renamed bindings. -/
+private theorem pairs_eq (ρ : Renaming) (entries : List (Term × Term)) : ρ.pairs entries = Term.renameEntries ρ entries := by
+  simp [Renaming.pairs, Term.renameEntries_eq]
+
+/-- The value a renamed dictionary binds to a renamed key is the renamed value. -/
+private theorem findSome?_rename (ρ : Renaming) (key : Term) (entries : List (Term × Term)) :
+    (Term.renameEntries ρ entries).findSome? (fun (stored, value) =>
+        if Term.equalExact (Term.fuel (key.rename ρ) stored) (key.rename ρ) stored then some value else none) =
+      (entries.findSome? fun (stored, value) =>
+        if Term.equalExact (Term.fuel key stored) key stored then some value else none).map (Term.rename ρ) := by
+  induction entries with
+  | nil => rfl
+  | cons entry rest ih =>
+    obtain ⟨stored, value⟩ := entry
+    simp only [Term.renameEntries_cons, List.findSome?_cons, Term.fuel_rename, Term.equalExact_rename]
+    split <;> simp_all
+
+/-- A dictionary's bindings as a list of pairs, renamed. -/
+private theorem bindings_rename (ρ : Renaming) (entries : List (Term × Term)) :
+    ((Term.renameEntries ρ entries).map fun (key, value) => Term.tuple #[key, value]).foldr Term.cons Term.nil =
+      ((entries.map fun (key, value) => Term.tuple #[key, value]).foldr Term.cons Term.nil).rename ρ := by
+  rw [foldr_cons_rename, Term.renameList_eq, Term.renameEntries_eq, List.map_map, List.map_map]
+  rfl
+
+/-- `get/0` lists the renamed bindings of a renamed dictionary. -/
+public theorem _root_.Erlang.erlang.«get/0».equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher) :
+    Rel ρ owner (Erlang.erlang.«get/0» dispatcher) (Erlang.erlang.«get/0» dispatcher) := by
+  unfold Erlang.erlang.«get/0»
+  refine rel_bind_get fun env _ => rel_ok ?_
+  simp [Renaming.envOf, pairs_eq, bindings_rename]
+
+/-- `get/1` finds the renamed value of the renamed key. -/
+public theorem _root_.Erlang.erlang.«get/1».equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher)
+    (key : Term) :
+    Rel ρ owner (Erlang.erlang.«get/1» dispatcher key) (Erlang.erlang.«get/1» dispatcher (key.rename ρ)) := by
+  unfold Erlang.erlang.«get/1»
+  refine rel_bind_get fun env _ => rel_ok ?_
+  simp only [Renaming.envOf, pairs_eq, findSome?_rename]
+  cases (env.pdict.findSome? _) <;> rfl
+
+/-- `get_keys/0` lists the renamed keys. -/
+public theorem _root_.Erlang.erlang.«get_keys/0».equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher) :
+    Rel ρ owner (Erlang.erlang.«get_keys/0» dispatcher) (Erlang.erlang.«get_keys/0» dispatcher) := by
+  unfold Erlang.erlang.«get_keys/0»
+  refine rel_bind_get fun env _ => rel_ok ?_
+  simp only [Renaming.envOf, pairs_eq, rename_term, foldr_cons_rename, Term.renameEntries_eq, Term.renameList_eq,
+    List.map_map]
+  rfl
+
+/-- `get_keys/1` lists the renamed keys bound to the renamed value. -/
+public theorem _root_.Erlang.erlang.«get_keys/1».equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher)
+    (value : Term) :
+    Rel ρ owner (Erlang.erlang.«get_keys/1» dispatcher value)
+      (Erlang.erlang.«get_keys/1» dispatcher (value.rename ρ)) := by
+  unfold Erlang.erlang.«get_keys/1»
+  refine rel_bind_get fun env _ => rel_ok ?_
+  simp only [Renaming.envOf, pairs_eq, rename_term, foldr_cons_rename, Term.renameEntries_eq, Term.renameList_eq,
+    List.filterMap_map, List.map_filterMap]
+  congr 2
+  funext entry
+  simp only [Function.comp_def, Term.fuel_rename, Term.equalExact_rename]
+  split <;> rfl
+
+/-- Setting the renamed environment and returning the renamed value. -/
+private theorem rel_set_ok {ρ : Renaming} {owner : PID} {env env' : Environment} {value value' : Term}
+    (stored : env' = ρ.envOf owner env) (returned : value' = value.rename ρ) :
+    Rel ρ owner (.set env (.ok value)) (.set env' (.ok value')) := by
+  subst stored; exact .set _ (rel_ok returned)
+
+/-- `put/2` binds the renamed key in the renamed dictionary. -/
+public theorem _root_.Erlang.erlang.«put/2».equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher)
+    (key value : Term) :
+    Rel ρ owner (Erlang.erlang.«put/2» dispatcher key value)
+      (Erlang.erlang.«put/2» dispatcher (key.rename ρ) (value.rename ρ)) := by
+  unfold Erlang.erlang.«put/2»
+  refine rel_bind_get fun env _ => ?_
+  refine rel_set_ok (by simp [Renaming.envOf, pairs_eq, mapPut_rename]) ?_
+  simp only [Renaming.envOf, pairs_eq, findSome?_rename]
+  cases (env.pdict.findSome? _) <;> rfl
+
+/-- `erase/0` empties the renamed dictionary and lists its renamed bindings. -/
+public theorem _root_.Erlang.erlang.«erase/0».equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher) :
+    Rel ρ owner (Erlang.erlang.«erase/0» dispatcher) (Erlang.erlang.«erase/0» dispatcher) := by
+  unfold Erlang.erlang.«erase/0»
+  refine rel_bind_get fun env _ => ?_
+  refine rel_set_ok (by simp [Renaming.envOf, pairs_eq]) ?_
+  simp [Renaming.envOf, pairs_eq, bindings_rename]
+
+/-- `erase/1` removes the renamed key from the renamed dictionary. -/
+public theorem _root_.Erlang.erlang.«erase/1».equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher)
+    (key : Term) :
+    Rel ρ owner (Erlang.erlang.«erase/1» dispatcher key) (Erlang.erlang.«erase/1» dispatcher (key.rename ρ)) := by
+  unfold Erlang.erlang.«erase/1»
+  refine rel_bind_get fun env _ => ?_
+  refine rel_set_ok (by simp only [Renaming.envOf, pairs_eq, filter_renameEntries]) ?_
+  simp only [Renaming.envOf, pairs_eq, findSome?_rename]
+  cases (env.pdict.findSome? _) <;> rfl
+
+/-! Lists, maps and processes. -/
+
+/-- Removing the first element equal to a term commutes with renaming. -/
+private theorem eraseP_rename (ρ : Renaming) (y : Term) (xs : List Term) :
+    (Term.renameList ρ xs).eraseP (fun x => Term.equalExact (Term.fuel x (y.rename ρ)) x (y.rename ρ)) =
+      Term.renameList ρ (xs.eraseP fun x => Term.equalExact (Term.fuel x y) x y) := by
+  simp only [Term.renameList_eq, List.eraseP_map, Function.comp_def, Term.fuel_rename, Term.equalExact_rename]
+
+/-- Removing renamed elements from a renamed list leaves the renamed rest. -/
+private theorem subtract_rename (ρ : Renaming) : ∀ (xs ys : List Term),
+    (Term.renameList ρ ys).foldl (fun acc y => acc.eraseP fun x => Term.equalExact (Term.fuel x y) x y)
+        (Term.renameList ρ xs) =
+      Term.renameList ρ (ys.foldl (fun acc y => acc.eraseP fun x => Term.equalExact (Term.fuel x y) x y) xs)
+  | xs, [] => rfl
+  | xs, y :: ys => by
+    simp only [Term.renameList_cons, List.foldl_cons, eraseP_rename]
+    exact subtract_rename ρ _ ys
+
+/-- List subtraction removes, from the renamed list, the renamed elements. -/
+public theorem _root_.Erlang.erlang.«--/2».equivariant (ρ : Renaming) (left right : Term) :
+    XRel ρ (Erlang.erlang.«--/2» left right) (Erlang.erlang.«--/2» (left.rename ρ) (right.rename ρ)) := by
+  unfold Erlang.erlang.«--/2»
+  rw [properList?_rename, properList?_rename]
+  cases Term.properList? left <;> cases Term.properList? right <;> try rfl
+  exact x_ok (by rw [subtract_rename, rename_term, list_rename])
+
+/-- `from_keys/2` binds the renamed keys to the renamed value. -/
+public theorem _root_.Erlang.maps.«from_keys/2».equivariant (ρ : Renaming) (keys value : Term) :
+    XRel ρ (Erlang.maps.«from_keys/2» keys value) (Erlang.maps.«from_keys/2» (keys.rename ρ) (value.rename ρ)) := by
+  unfold Erlang.maps.«from_keys/2»
+  rw [properList?_rename]
+  cases Term.properList? keys with
+  | none => rfl
+  | some keys =>
+    refine x_ok ?_
+    have pairs : (Term.renameList ρ keys).map (·, value.rename ρ) = Term.renameEntries ρ (keys.map (·, value)) := by
+      simp [Term.renameList_eq, Term.renameEntries_eq]
+    simp only [pairs, rename_term, Term.rename_map]
+    rw [← mapPutAll_rename]
+    rfl
+
+/-- The pairs of a renamed list of 2-tuples are the renamed pairs. -/
+private theorem pairList?_rename (ρ : Renaming) : ∀ term : Term,
+    Term.pairList? (term.rename ρ) = (Term.pairList? term).map (Term.renameEntries ρ)
+  | .nil => rfl
+  | .cons (.tuple ⟨[key, value]⟩) tail => by
+    simp [Term.pairList?, pairList?_rename ρ tail, Option.map_map, Function.comp_def, Term.renameList_cons]
+  | .cons (.tuple ⟨[]⟩) _ | .cons (.tuple ⟨[_]⟩) _ | .cons (.tuple ⟨_ :: _ :: _ :: _⟩) _ => by
+    simp [Term.pairList?, Term.renameList_cons]
+  | .cons (.reference _) _ | .cons (.pid _) _ | .cons (.function ..) _ | .cons (.map _) _
+  | .cons (.cons ..) _ | .cons (.atom _) _ | .cons (.integer _) _ | .cons (.float _) _
+  | .cons (.bitstring ..) _ | .cons .nil _ | .reference _ | .pid _ | .function .. | .tuple _ | .map _
+  | .atom _ | .integer _ | .float _ | .bitstring .. => by simp [Term.pairList?]
+
+/-- `from_list/1` binds the renamed pairs. -/
+public theorem _root_.Erlang.maps.«from_list/1».equivariant (ρ : Renaming) (list : Term) :
+    XRel ρ (Erlang.maps.«from_list/1» list) (Erlang.maps.«from_list/1» (list.rename ρ)) := by
+  unfold Erlang.maps.«from_list/1»
+  rw [pairList?_rename]
+  cases Term.pairList? list with
+  | none => rfl
+  | some entries =>
+    refine x_ok ?_
+    simp only [Option.map_some, rename_term, Term.rename_map]
+    rw [← mapPutAll_rename]
+    rfl
+
+/-- The exceptions `send/3`'s options raise hold no pids or references. -/
+private theorem sendOptions_error (ρ : Renaming) (options : List Term) :
+    ∀ {exception : Exception}, Term.sendOptions options = .error exception → ρ.exception exception = exception := by
+  fun_induction Term.sendOptions options with
+  | case1 => intro _ checked; cases checked
+  | case2 _ ih | case3 _ ih => exact ih
+  | case4 rest ih =>
+    intro exception checked
+    cases inner : Term.sendOptions rest with
+    | ok _ => rw [inner] at checked; cases checked; rfl
+    | error e => rw [inner] at checked; cases checked; exact ih inner
+  | case5 => intro _ checked; cases checked; rfl
+
+/-- `send/3` accepts only atom options, so its check and the errors it raises
+hold no pids or references. It then sends as `send/2` does. -/
+public theorem _root_.Erlang.erlang.«send/3».equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher)
+    (destination message options : Term) :
+    Rel ρ owner (Erlang.erlang.«send/3» dispatcher destination message options)
+      (Erlang.erlang.«send/3» dispatcher (destination.rename ρ) (message.rename ρ) (options.rename ρ)) := by
+  unfold Erlang.erlang.«send/3»
+  rw [properList?_rename]
+  cases listed : Term.properList? options with
+  | none => exact rel_error rfl
+  | some options =>
+    simp only [Option.map_some, sendOptions_rename]
+    cases checked : Term.sendOptions options with
+    | error exception => exact rel_error (sendOptions_error ρ options checked).symm
+    | ok _ =>
+      cases destination with
+      | pid pid => exact rel_send rfl rfl (rel_ok rfl)
+      | reference alias => exact rel_request rfl fun _ => rel_ok rfl
+      | _ => exact Term.sendElsewhere.equivariant ρ owner _
+
+/-- `spawn_monitor/1` spawns the renamed child and returns its renamed pid and
+the monitor's renamed reference. -/
+public theorem _root_.Erlang.erlang.«spawn_monitor/1».equivariant (ρ : Renaming) (owner : PID)
+    (dispatcher : Dispatcher) (child : Term) (dispatching : dispatcher.Equivariant ρ) :
+    Rel ρ owner (Erlang.erlang.«spawn_monitor/1» dispatcher child)
+      (Erlang.erlang.«spawn_monitor/1» dispatcher (child.rename ρ)) := by
+  unfold Erlang.erlang.«spawn_monitor/1»
+  cases child with
+  | function external module name arity captures =>
+    cases arity with
+    | zero =>
+      refine rel_schedule (fun pid => Dispatcher.call.equivariant dispatching pid _ #[]) fun pid => ?_
+      refine rel_bind_get fun env fits => ?_
+      exact rel_ok (by simp [Renaming.envOf, Renaming.ref, fits.owned])
+    | succ => exact rel_error rfl
+  | _ => exact rel_error rfl
 
 end Lynx.Equivariance.Builtins

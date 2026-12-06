@@ -56,6 +56,8 @@ variable {ρ : Renaming} {owner : PID} {α β : Type} [Renames α] [Renames β]
 
 @[simp] theorem rename_term_fun : (Renames.rename ρ : Term → Term) = Term.rename ρ := rfl
 
+@[simp] theorem rename_terms_fun : (Renames.rename ρ : List Term → List Term) = Term.renameList ρ := rfl
+
 @[simp] theorem rename_option (option : Option α) : Renames.rename ρ option = option.map (Renames.rename ρ) := rfl
 
 /-- Effectful computations related by a renaming: from renamed inputs, they
@@ -534,6 +536,19 @@ theorem isMember_rename (value : Term) : ∀ terms : List Term,
   | [] => rfl
   | candidate :: rest => by
     simp only [Term.renameList_cons, Term.isMember, Term.fuel_rename, Term.equalExact_rename, isMember_rename value rest]
+
+/-- Copies of a term, renamed, are copies of the renamed term. -/
+@[simp] theorem renameList_replicate (n : Nat) (term : Term) :
+    Term.renameList ρ (List.replicate n term) = List.replicate n (term.rename ρ) := by
+  simp [Term.renameList_eq]
+
+/-- Setting an element and renaming commute. -/
+@[simp] theorem renameList_set (terms : List Term) (index : Nat) (term : Term) :
+    Term.renameList ρ (terms.set index term) = (Term.renameList ρ terms).set index (term.rename ρ) := by
+  simp [Term.renameList_eq, List.map_set]
+
+@[simp] theorem length_renameList (terms : List Term) : (Term.renameList ρ terms).length = terms.length := by
+  simp [Term.renameList_eq]
 
 theorem list_rename : ∀ terms : List Term, Term.list (Term.renameList ρ terms) = (Term.list terms).rename ρ
   | [] => rfl

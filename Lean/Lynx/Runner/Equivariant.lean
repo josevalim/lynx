@@ -262,6 +262,9 @@ meta def lemmas : MetaM SimpTheorems := do
     ``Lynx.Concurrent.Equivariant.rename_pair, ``Lynx.Term.rename_inj, ``Prod.mk.injEq, ``and_self,
     ``Lynx.Concurrent.Equivariant.rename_option, ``Lynx.Concurrent.Equivariant.renameArray_size,
     ``Lynx.Concurrent.Equivariant.rename_pair_fun, ``Lynx.Concurrent.Equivariant.rename_term_fun,
+    ``Lynx.Concurrent.Equivariant.rename_terms_fun, ``Lynx.Concurrent.Equivariant.length_renameList,
+    ``List.size_toArray, ``Lynx.Concurrent.Equivariant.renameList_replicate,
+    ``Lynx.Concurrent.Equivariant.renameList_set, ``Array.toList_replicate, ``Array.toList_set,
     ``Sum.map_inl, ``Sum.map_inr]
   let mut thms : SimpTheorems := {}
   for name in names do thms ← thms.addConst name
