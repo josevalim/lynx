@@ -1067,6 +1067,8 @@ public meta def unproven : Array Lean.Name :=
     (`Erlang.erlang).str "float_to_binary/2", (`Erlang.erlang).str "integer_to_binary/2",
     (`Erlang.erlang).str "iolist_size/1", (`Erlang.erlang).str "iolist_to_binary/1",
     (`Erlang.erlang).str "list_to_bitstring/1", (`Erlang.erlang).str "list_to_integer/1",
+    (`Erlang.erlang).str "list_to_integer/2", (`Erlang.erlang).str "integer_to_list/1",
+    (`Erlang.erlang).str "integer_to_list/2",
     (`Erlang.erts_internal).str "mc_iterator/1_marked",
     (`Erlang.maps).str "filter/2_marked", (`Erlang.maps).str "intersect_with/3_marked",
     (`Erlang.maps).str "iterator/1_marked", (`Erlang.maps).str "merge_with/3_marked",
@@ -1083,9 +1085,8 @@ them:
 * Float arithmetic, and parsing decimals to floats, by the IEEE binary64
   model, `@[no_expose]` (`Lynx.Term.FiniteFloat`): exposed, checking proofs
   about floats unfolds the model until the kernel recurses too deep.
-* Definitions of Lean's: `Int.repr` formats integers for
-  `integer_to_binary/1`, and the instances of String's order package are
-  reached through its fields, but comparing strings does not use them.
+* Definitions of Lean's: the instances of String's order package are reached
+  through its fields, but comparing strings does not use them.
 * The hashes of memoization, which the kernel never computes, as it compares
   the configurations it stored by their content. -/
 public meta def unexposed : Array Lean.Name :=
@@ -1095,7 +1096,7 @@ public meta def unexposed : Array Lean.Name :=
     `Lynx.Term.FiniteFloat.add, `Lynx.Term.FiniteFloat.sub, `Lynx.Term.FiniteFloat.mul, `Lynx.Term.FiniteFloat.div,
     `Lynx.Term.FiniteFloat.ofScientific,
     -- Lean's.
-    `Int.repr, `Min.leftLeaningOfLE, `Max.leftLeaningOfLE, `ByteArray.decidableLT,
+    `Min.leftLeaningOfLE, `Max.leftLeaningOfLE, `ByteArray.decidableLT,
     -- Memoization.
     `mixHash, `Lynx.Term.hashTerm, `Lynx.Concurrent.instHashableInput.hash,
     `Lynx.Concurrent.instHashableStateKey.hash, `Lynx.Concurrent.instHashableException.hash]
