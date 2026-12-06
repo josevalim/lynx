@@ -182,6 +182,80 @@ private meta unsafe def evaluateApart (α : Type) (tactic subject : String) (law
 
 end Evaluation
 
+section Laws
+open Lean Meta Elab Tactic
+
+/-- Prove a goal `Lynx.Concurrent.Config.reaches accept schedule config = true`
+for a schedule left to find, as `Lynx.reachable_of_schedule` states it, for a
+closed configuration. The search runs the program in compiled code, making
+at most `budget` visits to configurations, and the kernel then follows the schedule it
+finds, as `lynx_concurrent_kernel` does. Only the kernel's check is trusted.
+`lynx_check` proves laws over some run with it. -/
+syntax (name := reachesTactic) "lynx_concurrent_reaches" " (" &"budget" " := " num ")" : tactic
+
+/-- The call depth `lynx_check` proves laws at, unless given. -/
+private meta def defaultDepth : Nat := 8
+
+/-- How many configurations `lynx_check`'s searches visit before giving up,
+unless given. -/
+private meta def defaultBudget : Nat := 100000
+
+/-- The steps along a run `lynx_check` checks laws over every run to. Checks
+skip the configurations they checked before, so a larger bound costs nothing
+when runs are shorter. -/
+private meta def checkFuel : Nat := 100000
+
+/-- The options a tactic was given, as `(depth := 16)`, each one of `allowed`. -/
+private meta def checkOptions (tactic : String) (allowed : List String) (options : Array Syntax) :
+    TacticM (Std.HashMap String Nat) :=
+  options.foldlM (init := {}) fun given option => do
+    let name := option[1].getId.toString
+    unless allowed.contains name do
+      throwErrorAt option "{tactic} takes {", ".intercalate (allowed.map (s!"({·} := n)"))}, not ({name} := n)"
+    let some value := option[3].isNatLit? | throwErrorAt option "{tactic} expects a number for {name}"
+    if given.contains name then throwErrorAt option "{tactic} takes ({name} := n) once"
+    return given.insert name value
+
+/-- The statement of a law `lynx_check` proves, as the runner states it
+(`Lynx.Runner.Declarations`), with which it must be kept in step: `∃ depth, statement` for one
+of `Lynx.concurrent`, `Lynx.reachable`, `Lynx.Servers.concurrent`,
+`Lynx.Servers.reachable` or `Lynx.Servers.safely`, whose name it gives. -/
+private meta def lawStatement? (type : Expr) : MetaM (Option Name) := do
+  let_expr Exists _ body := type | return none
+  let .lam _ _ statement _ := body | return none
+  let some name := statement.getAppFn.constName? | return none
+  return if [``Lynx.concurrent, ``Lynx.reachable, ``Lynx.Servers.concurrent, ``Lynx.Servers.reachable,
+    ``Lynx.Servers.safely].contains name then some name else none
+
+/-- Reduce a law's statement at a call depth, by the theorem for its statement,
+to a check of every run (`Lynx.Concurrent.Checked`) or a closure
+(`Lynx.Concurrent.Closure.closed`), or prove it from the schedule of a run
+`lynx_concurrent_reaches` finds. Laws over every run expect `true` (`Lynx.Outcome.isTrue`),
+and runs reaching one take no time to elapse before timers are canceled. -/
+private meta def introduceLaw (law : Name) (depth budget : Nat) : TacticM Unit := do
+  let number (n : Nat) : TSyntax `term := ⟨Syntax.mkNumLit (toString n)⟩
+  let depth := number depth
+  let budget : TSyntax `num := Syntax.mkNumLit (toString budget)
+  let fuel := number checkFuel
+  evalTactic (← `(tactic| refine ⟨$depth, ?_⟩))
+  if law == ``Lynx.concurrent then
+    evalTactic (← `(tactic|
+      refine Lynx.concurrent_of_check _ Lynx.Outcome.isTrue $fuel ?_ fun _ => Lynx.Outcome.eq_of_isTrue))
+  else if law == ``Lynx.reachable then
+    -- The search assigns the schedule as the proof elaborates.
+    evalTactic (← `(tactic|
+      refine Lynx.reachable_of_schedule _ Lynx.Outcome.isTrue (fun _ _ => 0)
+        (by lynx_concurrent_reaches (budget := $budget)) fun _ => Lynx.Outcome.eq_of_isTrue))
+  else if law == ``Lynx.Servers.concurrent then
+    evalTactic (← `(tactic| refine Lynx.Servers.concurrent_of_check _ _ _ $fuel ?_))
+  else if law == ``Lynx.Servers.reachable then
+    evalTactic (← `(tactic|
+      refine Lynx.Servers.reachable_of_schedule _ _ _ (fun _ _ => 0) (by lynx_concurrent_reaches (budget := $budget))))
+  else
+    evalTactic (← `(tactic| refine Lynx.Servers.safely_of_closed (budget := $(⟨budget.raw⟩)) ?_))
+
+end Laws
+
 section Counterexample
 open Lean Meta Elab Tactic
 
@@ -202,6 +276,11 @@ which it takes to be none and then enough for every canceled timer to have none 
 which finds a failing run much faster than the kernel evaluates `check`. It
 is only a diagnostic: the kernel never relies on it.
 
+The goal may also be the statement of a law over every run, as the runner
+states it, `∃ depth, Lynx.concurrent …` or `∃ depth, Lynx.Servers.concurrent …`,
+searched at the call depth `lynx_check` checks it at, 8 unless given as
+`(depth := n)`.
+
 The goal may also be that of a law over any number of clients and turns,
 `∀ depth turns instances, Lynx.Servers.invariably [invariant, ...] computation`,
 with or without those variables introduced, as the runner states it. The
@@ -216,7 +295,7 @@ law fails at larger bounds, or holds only because of the order clients send
 in. Otherwise it fails with what it explored and what may remain to prove.
 It needs the law's other arguments to be closed, so it searches laws without
 arguments. -/
-syntax (name := counterexampleTactic) "lynx_counterexample" : tactic
+syntax (name := counterexampleTactic) "lynx_counterexample" (ppSpace "(" ident " := " num ")")* : tactic
 
 private meta def searchCounterexample : TacticM Unit := do
   let goal ← instantiateMVars (← getMainTarget)
@@ -336,11 +415,30 @@ private meta def searchUnbounded : TacticM Unit := do
       `_lynx_counterexample (mkConst ``String) search (safety := .unsafe)
     throwError report
 
-@[tactic counterexampleTactic] public meta def evalCounterexample : Tactic := fun _ => do
+@[tactic counterexampleTactic] public meta def evalCounterexample : Tactic := fun stx => do
+  let options ← checkOptions "lynx_counterexample" ["depth"] stx[1].getArgs
   -- A law over any number of clients and turns is searched at small bounds.
   let target ← instantiateMVars (← getMainTarget)
   if ← forallTelescope target fun _ body => return body.isAppOf ``Lynx.Servers.invariably then
+    unless options.isEmpty do
+      throwError "lynx_counterexample chooses the bounds of a law over any number of clients and turns"
     return ← searchUnbounded
+  -- A law over every run is searched at the call depth `lynx_check` checks it
+  -- at, and left as it is.
+  if let some law ← lawStatement? target then
+    unless law == ``Lynx.concurrent || law == ``Lynx.Servers.concurrent do
+      throwError "lynx_counterexample searches laws over every run, but this one is over some run, or over \
+        any number of turns, which `lynx_check` explains when it fails"
+    let saved ← saveState
+    try
+      introduceLaw law (options.getD "depth" defaultDepth) defaultBudget
+      let elapsed := mkIdent `elapsed
+      evalTactic (← `(tactic| refine Lynx.Concurrent.Checked.everyElapsed fun $elapsed => ?_))
+      (← getMainGoal).withContext searchCounterexample
+    finally saved.restore
+    return
+  if !options.isEmpty then
+    throwError "lynx_counterexample takes a depth only for a law's statement"
   -- A `Checked` goal is searched as checked for every elapsed time, and left as it is.
   if ← checkedGoal then
     let saved ← saveState
@@ -379,8 +477,8 @@ private meta def depthHint : String :=
   "A run also fails when a loop runs out of the turns the call depth gives it, as a server's does after \
     as many callbacks as the depth: a larger depth lets it go on."
 
-/-- Prove a goal `lhs = true` by kernel evaluation, as `lynx_check_kernel` does. -/
-private meta def closeByKernel (goal : MVarId) (tactic : String := "lynx_check_kernel")
+/-- Prove a goal `lhs = true` by kernel evaluation, as `lynx_concurrent_kernel` does. -/
+private meta def closeByKernel (goal : MVarId) (tactic : String := "lynx_concurrent_kernel")
     (unproven : String := s!"It is false, or the kernel cannot evaluate it, as when it needs the value of a \
       variable, such as a law's input or the time elapsed when a timer yet to fire is canceled, or calls a \
       function only compiled code runs. {depthHint} `lynx_counterexample` shows a failing run, when there is \
@@ -396,7 +494,7 @@ private meta def closeByKernel (goal : MVarId) (tactic : String := "lynx_check_k
       -- Checked here rather than in the background, so that a failure fails
       -- the tactic, as `first` needs to try another.
       withOptions (Elab.async.set · false) do
-        closeByTheorem goal `_lynx_check_kernel (mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.true))
+        closeByTheorem goal `_lynx_concurrent_kernel (mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.true))
     catch error =>
       -- The kernel's evaluation ended without `true`, rather than running out
       -- of time or memory.
@@ -409,13 +507,13 @@ fail with `explanation` when it is false. -/
 private meta def closeByNative (goal : MVarId) (law? : Option Name) (explanation : String) : MetaM Unit :=
     goal.withContext do
   let type ← instantiateMVars (← goal.getType)
-  let some (_, lhs, _) := type.eq? | throwError "lynx_check_native expects a goal `lhs = true`"
+  let some (_, lhs, _) := type.eq? | throwError "lynx_concurrent_native expects a goal `lhs = true`"
   let levels := (collectLevelParams {} type).params.toList
-  let isTrue ← unsafe evaluateApart Bool "lynx_check_native" "check" law? `_native.lynx_check_native.decl
+  let isTrue ← unsafe evaluateApart Bool "lynx_concurrent_native" "check" law? `_native.lynx_concurrent_native.decl
     (mkConst ``Bool) lhs levels
   unless isTrue do
-    throwError "lynx_check_native evaluated that the check{indentExpr lhs}\nis false\n{explanation}"
-  let axiomName ← mkAuxDeclName `_native.lynx_check_native.ax
+    throwError "lynx_concurrent_native evaluated that the check{indentExpr lhs}\nis false\n{explanation}"
+  let axiomName ← mkAuxDeclName `_native.lynx_concurrent_native.ax
   addDecl (.axiomDecl { name := axiomName, levelParams := levels, type, isUnsafe := false })
   goal.assign (mkConst axiomName (levels.map mkLevelParam))
 
@@ -466,12 +564,12 @@ private meta def kernelHints (accept depth config : Expr) : TacticM (Expr × Opt
     let none := mkLambda `_ .default (mkConst ``Lynx.PID) (mkLambda `_ .default (mkConst ``Nat) (mkNatLit 0))
     let closed := closed.replaceFVars (elapsed.map mkFVar) (elapsed.map fun _ => none)
     if closed.hasFVar || closed.hasMVar then return fallback
-    let (checked, codes) ← unsafe evaluateApart (Bool × List Nat) "lynx_check_kernel" "hints" (← Term.getDeclName?)
-      `_lynx_check_kernel_hints (← mkAppM ``Prod #[mkConst ``Bool, ← mkAppM ``List #[mkConst ``Nat]]) closed
+    let (checked, codes) ← unsafe evaluateApart (Bool × List Nat) "lynx_concurrent_kernel" "hints" (← Term.getDeclName?)
+      `_lynx_concurrent_kernel_hints (← mkAppM ``Prod #[mkConst ``Bool, ← mkAppM ``List #[mkConst ``Nat]]) closed
       (safety := .unsafe)
     return ((decodeHints codes.toArray 0).1, some (checked, !elapsed.isEmpty))
   catch error =>
-    logWarning m!"lynx_check_kernel checks every configuration, as it could not compute which to skip: \
+    logWarning m!"lynx_concurrent_kernel checks every configuration, as it could not compute which to skip: \
       {error.toMessageData}"
     return fallback
 
@@ -491,7 +589,7 @@ private meta def guideCheck : TacticM Unit := withMainContext do
   -- too, after evaluating it for longer.
   if let some (false, timed) := checked then
     let elapsed := if timed then ", with no time elapsed when timers are canceled" else ""
-    throwError "lynx_check_kernel: compiled code finds the check{indentExpr check}\nfalse{elapsed}, so the \
+    throwError "lynx_concurrent_kernel: compiled code finds the check{indentExpr check}\nfalse{elapsed}, so the \
       kernel cannot prove it. {depthHint} `lynx_counterexample` shows a failing run."
   let guided := mkApp4 (mkConst ``Lynx.Concurrent.checkGuidedTerm) accept depth hints config
   let checked ← mkFreshExprSyntheticOpaqueMVar (← mkEq guided (mkConst ``Bool.true))
@@ -500,22 +598,19 @@ private meta def guideCheck : TacticM Unit := withMainContext do
   replaceMainGoal [checked.mvarId!]
 
 /-- Prove a goal `lhs = true` by kernel evaluation, such as
-`Lynx.Concurrent.check accept depth config = true`, or a goal
-`Lynx.Concurrent.Checked accept depth computation` for every elapsed time. The goal's locals are
+`Lynx.Concurrent.check accept depth config = true`. The goal's locals are
 abstracted into an auxiliary theorem whose proof is `Eq.refl true`, so the
-kernel evaluates `lhs` with them free, as it can a law's call depth, or the
-time elapsed when timers are canceled, when evaluation does not need their
-values. The elaborator does not evaluate it, and no axiom is added. A check of
-a program returning a term is checked as `Lynx.Concurrent.checkGuidedTerm`
-checks it, skipping the configurations compiled code found it checked already,
-when the goal is closed but for the time elapsed, and fails without the kernel
-evaluating it when compiled code finds it false. -/
-syntax (name := kernelTactic) "lynx_check_kernel" : tactic
+kernel evaluates `lhs` with them free, as it can the time elapsed when timers
+are canceled, when evaluation does not need its value. The elaborator does not
+evaluate it, and no axiom is added. A check of a program returning a term is
+checked as `Lynx.Concurrent.checkGuidedTerm` checks it, skipping the
+configurations compiled code found it checked already, when the goal is closed
+but for the time elapsed, and fails without the kernel evaluating it when
+compiled code finds it false. `lynx_check` proves laws with it, unless they
+trust native evaluation. -/
+syntax (name := kernelTactic) "lynx_concurrent_kernel" : tactic
 
 @[tactic kernelTactic] public meta def evalKernel : Tactic := fun _ => do
-  -- Checking for every elapsed time leaves it unknown.
-  if ← checkedGoal then
-    evalTactic (← `(tactic| refine Lynx.Concurrent.Checked.everyElapsed fun _ => ?_))
   guideCheck
   closeByKernel (← getMainGoal)
   replaceMainGoal []
@@ -545,38 +640,29 @@ kernel, which finds them alike much faster than the elaborator unifies them. -/
   replaceMainGoal []
 
 /-- Prove a closed goal `lhs = true` by evaluating `lhs` in compiled code, as
-`native_decide` does, typically two orders of magnitude faster than `lynx_check_kernel`.
+`native_decide` does, typically two orders of magnitude faster than `lynx_concurrent_kernel`.
 The proof trusts Lean's compiler instead of its kernel: it depends on an axiom
-`lynx_check_native` adds stating `lhs = true`, as `native_decide` does, which a law only accepts when it
+`lynx_concurrent_native` adds stating `lhs = true`, as `native_decide` does, which a law only accepts when it
 trusts native evaluation (`trust: :native`). The compiled code includes every `implemented_by` and
 `extern` replacement the evaluation reaches, which the proof then trusts too.
-The goal must not depend on any variable, such as a law's input. A goal
-`Lynx.Concurrent.Checked accept depth computation`, as `Lynx.concurrent_of_check`
-takes, is proven for one elapsed time (`Checked.uncanceled`), which fails when a
-run reads the time a timer yet to fire had left, canceling it, skipping configurations already checked
-(`Lynx.Concurrent.checkMemo`). -/
-syntax (name := nativeTactic) "lynx_check_native" : tactic
+The goal must not depend on any variable, such as a law's input. `lynx_check`
+proves laws that trust native evaluation with it, checking their runs for one
+elapsed time (`Lynx.Concurrent.Checked.uncanceled`) and skipping the
+configurations already checked (`Lynx.Concurrent.checkMemo`). -/
+syntax (name := nativeTactic) "lynx_concurrent_native" : tactic
 
 @[tactic nativeTactic] public meta def evalNative : Tactic := fun _ => do
-  -- Compiled code checks for one elapsed time, rejecting runs that cancel a
-  -- timer yet to fire.
-  if ← checkedGoal then
-    evalTactic (← `(tactic| refine Lynx.Concurrent.Checked.uncanceled ?_))
-    -- Skip configurations already checked (`Lynx.Concurrent.checkMemo`), when
-    -- results can be compared and hashed, and otherwise check every run.
-    evalTactic (← `(tactic|
-      first | refine Lynx.Concurrent.check_of_checkMemoTerm ?_ | refine Lynx.Concurrent.check_of_checkMemo ?_ | skip))
   let goal ← getMainGoal
   let closure ← goal.withContext do
     let type ← instantiateMVars (← goal.getType)
-    let expected := "lynx_check_native expects a goal `lhs = true`"
+    let expected := "lynx_concurrent_native expects a goal `lhs = true`"
     let some (_, lhs, rhs) := type.eq? | throwError expected
     unless rhs.isConstOf ``Bool.true do throwError expected
-    if type.hasMVar then throwError "lynx_check_native expects a goal without metavariables"
+    if type.hasMVar then throwError "lynx_concurrent_native expects a goal without metavariables"
     let fvars := (collectFVars {} type).fvarIds
     unless fvars.isEmpty do
       let names ← fvars.mapM (·.getUserName)
-      throwError "lynx_check_native evaluates closed goals, but this one depends on {names.toList}"
+      throwError "lynx_concurrent_native evaluates closed goals, but this one depends on {names.toList}"
     return lhs.getAppFn.isConstOf ``Lynx.Concurrent.Closure.closed
   let explanation := if closure then "The closure search fails when a configuration it reaches is not \
         accepted. For `Lynx.Servers.safely_of_closed`, that is when the root ends, a server stops, even \
@@ -591,65 +677,120 @@ syntax (name := nativeTactic) "lynx_check_native" : tactic
         a role names a pid or reference renamings may change, or the root does not spawn every \
         instance before waiting for another process."
     else s!"A check of runs for one elapsed time fails when a run cancels a timer yet to fire, whose reply \
-      reads the time elapsed: prove it with `lynx_check_kernel` instead. {depthHint} `lynx_counterexample` \
+      reads the time elapsed: check it in the kernel instead, without `trust: :native`. {depthHint} `lynx_counterexample` \
       shows a failing run."
   closeByNative (← getMainGoal) (← Term.getDeclName?) explanation
 
-/-- Check a law as it trusts: in compiled code (`lynx_check_native`) when it
-trusts native evaluation (`trust: :native`), and otherwise in the kernel
-(`lynx_check_kernel`). The runner tells it which laws trust native evaluation
-(`Lynx.Concurrent.nativeTrusted`), so outside the runner, such as in a source
-it wrote for debugging, it checks in the kernel. -/
-syntax (name := checkTactic) "lynx_check" : tactic
 
-@[tactic checkTactic] public meta def evalCheck : Tactic := fun _ => do
-  let trusted ← nativeTrusted.get
-  let module := (← getEnv).mainModule
-  let native := (← Term.getDeclName?).any fun law => trusted.contains (module, law)
-  if native then evalNative (← `(tactic| lynx_check_native)) else evalKernel (← `(tactic| lynx_check_kernel))
-
-/-- Prove a goal `Lynx.Concurrent.Config.reaches accept schedule config = true`
-for a schedule left to find, as `Lynx.reachable_of_schedule` states it. The
-search runs the program in Lean's interpreter, taking every natural number in
-the configuration, such as a law's call depth, to be zero, and the kernel then
-follows the schedule it finds, as `lynx_check_kernel` does. Only the kernel's check
-is trusted. The search follows runs of at most the given number of steps,
-1000 by default. It tries every interleaving in turn, so ruling out an outcome
-no run reaches can take long; a smaller bound limits the search. -/
-syntax (name := witnessTactic) "lynx_witness" (ppSpace num)? : tactic
-
-@[tactic witnessTactic] public meta def evalWitness : Tactic := fun stx => do
-  let bound := stx[1].getOptional?.map (·.isNatLit?.getD 0) |>.getD 1000
+@[tactic reachesTactic] public meta def evalReaches : Tactic := fun stx => do
+  let budget := stx[4].isNatLit?.getD 0
   let goal ← getMainGoal
   goal.withContext do
     let type ← instantiateMVars (← goal.getType)
-    let expected := "lynx_witness expects a goal `Lynx.Concurrent.Config.reaches accept schedule config = true`"
+    let expected := "lynx_concurrent_reaches expects a goal `Lynx.Concurrent.Config.reaches accept schedule config = true`"
     let some (_, reaches, _) := type.eq? | throwError expected
     let_expr Lynx.Concurrent.Config.reaches result accept schedule config := reaches
       | throwError expected
-    if schedule.isMVar then
-      let config ← zetaReduce config
-      let naturals ← (collectFVars {} config).fvarIds.filterM fun fvar =>
-        return (← fvar.getType).isConstOf ``Nat
-      -- A search of depth `bound + 1` follows runs of at most `bound` steps.
-      let search := mkApp4 (mkConst ``Lynx.Concurrent.witness) result accept (mkNatLit (bound + 1))
-        (config.replaceFVars (naturals.map mkFVar) (naturals.map fun _ => mkNatLit 0))
-      let search ← instantiateMVars search
-      let fvars := (collectFVars {} search).fvarIds
-      unless fvars.isEmpty do
-        let names ← fvars.mapM (·.getUserName)
-        throwError "lynx_witness runs closed programs, but this one depends on {names.toList}"
-      if search.hasMVar then
-        throwError "lynx_witness runs closed programs, but this one has metavariables"
-      let found ← unsafe evaluateApart (Option (List Nat)) "lynx_witness" "program" (← Term.getDeclName?)
-        `_lynx_witness (← mkAppM ``Option #[← mkAppM ``List #[mkConst ``Nat]]) search
-      let some found := found
-        | throwError "lynx_witness found no run of at most {bound} steps that ends in an accepted outcome"
-      unless ← isDefEq schedule (toExpr found) do
-        throwError "lynx_witness could not assign the schedule"
-    closeByKernel goal "lynx_witness" "The kernel cannot follow the schedule compiled code found, as \
-      when it calls a function only compiled code runs."
+    unless schedule.isMVar do throwError "lynx_concurrent_reaches expects a schedule left to find"
+    let search ← instantiateMVars (mkApp4 (mkConst ``Lynx.Concurrent.witness) result accept (mkNatLit budget)
+      (← zetaReduce config))
+    let fvars := (collectFVars {} search).fvarIds
+    unless fvars.isEmpty do
+      let names ← fvars.mapM (·.getUserName)
+      throwError "lynx_concurrent_reaches runs closed programs, but this one depends on {names.toList}"
+    if search.hasMVar then
+      throwError "lynx_concurrent_reaches runs closed programs, but this one has metavariables"
+    let (found, left) ← unsafe evaluateApart (Option (List Nat) × Nat) "lynx_concurrent_reaches" "program"
+      (← Term.getDeclName?) `_lynx_concurrent_reaches
+      (← mkAppM ``Prod #[← mkAppM ``Option #[← mkAppM ``List #[mkConst ``Nat]], mkConst ``Nat]) search
+    let some found := found
+      | if left == 0 then
+          throwError "lynx_concurrent_reaches found no run ending in an accepted outcome within {budget} \
+            visits to configurations: give it a larger budget"
+        else throwError "lynx_concurrent_reaches found that no run ends in an accepted outcome"
+    unless ← isDefEq schedule (toExpr found) do
+      throwError "lynx_concurrent_reaches could not assign the schedule"
+    closeByKernel goal "lynx_concurrent_reaches" "The kernel cannot follow the schedule compiled code found, \
+      as when it calls a function only compiled code runs."
   replaceMainGoal []
+
+/-- Whether the law being proven trusts native evaluation, as the runner tells
+(`Lynx.Concurrent.nativeTrusted`). Outside the runner, such as in a source it
+wrote for debugging, no law does. -/
+private meta def trustsNative : TacticM Bool := do
+  let trusted ← nativeTrusted.get
+  let module := (← getEnv).mainModule
+  return (← Term.getDeclName?).any fun law => trusted.contains (module, law)
+
+/-- Prove a check of every run (`Lynx.Concurrent.Checked`) in compiled code
+for one elapsed time, skipping the configurations already checked, or in the
+kernel for every elapsed time. -/
+private meta def proveChecked (native : Bool) : TacticM Unit := do
+  if native then
+    evalTactic (← `(tactic| refine Lynx.Concurrent.Checked.uncanceled ?_))
+    -- Skip configurations already checked (`Lynx.Concurrent.checkMemo`), when
+    -- results can be compared and hashed, and otherwise check every run.
+    evalTactic (← `(tactic|
+      first | refine Lynx.Concurrent.check_of_checkMemoTerm ?_ | refine Lynx.Concurrent.check_of_checkMemo ?_ | skip))
+    evalTactic (← `(tactic| lynx_concurrent_native))
+  else
+    evalTactic (← `(tactic| refine Lynx.Concurrent.Checked.everyElapsed fun _ => ?_))
+    evalTactic (← `(tactic| lynx_concurrent_kernel))
+
+/-- Prove a law as the runner states it, checking it as it trusts: in
+compiled code (`lynx_concurrent_native`) when it trusts native evaluation
+(`trust: :native`), and otherwise in the kernel (`lynx_concurrent_kernel`).
+
+* `∃ depth, Lynx.concurrent computation (.ok true)` and
+  `∃ depth, Lynx.Servers.concurrent servers clients accept computation`, over
+  every run, are checked up to 100000 steps along each run
+  (`Lynx.concurrent_of_check`, `Lynx.Servers.concurrent_of_check`).
+* `∃ depth, Lynx.reachable computation (.ok true)` and
+  `∃ depth, Lynx.Servers.reachable servers clients accept computation`, over
+  some run, are proven from a run that takes no time to elapse before timers
+  are canceled, which compiled code finds (`lynx_concurrent_reaches`).
+* `∃ depth, Lynx.Servers.safely servers roles computation`, over any number of
+  turns, is proven by the closure search (`Lynx.Servers.safely_of_closed`), in
+  compiled code, so the law must trust it.
+
+The call depth is 8 unless given as `(depth := n)`, and the searches give up
+after 100000 visits to configurations, unless given as `(budget := n)`. A law's
+arguments stay unknown, which only the kernel can check, unless the proof
+makes them concrete first, as by cases. It also proves
+`Lynx.Concurrent.Checked accept depth computation`, and `lhs = true`, as the
+law trusts. -/
+syntax (name := checkTactic) "lynx_check" (ppSpace "(" ident " := " num ")")* : tactic
+
+@[tactic checkTactic] public meta def evalCheck : Tactic := fun stx => do
+  let options ← checkOptions "lynx_check" ["depth", "budget"] stx[1].getArgs
+  let budget := options.getD "budget" defaultBudget
+  let native ← trustsNative
+  let target ← instantiateMVars (← getMainTarget)
+  if let some law ← lawStatement? target then
+    let everyRun := law == ``Lynx.concurrent || law == ``Lynx.Servers.concurrent
+    if everyRun && options.contains "budget" then
+      throwError "lynx_check takes a budget for laws over some run or over any number of turns, which \
+        search, not for laws over every run"
+    -- The closure search keeps what it found in a hash map, which the kernel
+    -- cannot evaluate.
+    if law == ``Lynx.Servers.safely && !native then
+      throwError "lynx_check proves laws over any number of turns in compiled code only: give the law \
+        `trust: :native`"
+    introduceLaw law (options.getD "depth" defaultDepth) budget
+    if everyRun then proveChecked native
+    else if law == ``Lynx.reachable || law == ``Lynx.Servers.reachable then pure ()
+    else if native then evalTactic (← `(tactic| lynx_concurrent_native))
+    else evalTactic (← `(tactic| lynx_concurrent_kernel))
+  else if !options.isEmpty then
+    throwError "lynx_check takes a depth and a budget only for a law's statement"
+  else if ← checkedGoal then proveChecked native
+  else if (← whnfR target).isAppOfArity ``Eq 3 then
+    if native then evalTactic (← `(tactic| lynx_concurrent_native))
+    else evalTactic (← `(tactic| lynx_concurrent_kernel))
+  else
+    throwError "lynx_check expects a law's statement as the runner states it, `∃ depth, Lynx.concurrent …`, \
+      `Lynx.reachable …`, `Lynx.Servers.concurrent …`, `Lynx.Servers.reachable …` or \
+      `Lynx.Servers.safely …`, or a goal `Lynx.Concurrent.Checked accept depth computation` or `lhs = true`"
 
 end Kernel
 

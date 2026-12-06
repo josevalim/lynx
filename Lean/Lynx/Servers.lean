@@ -259,7 +259,7 @@ theorem concurrent_of_check (computation : Result) (servers clients depth : Nat)
     run stuck
 
 /-- A run that follows a schedule ends settled, as `Lynx.reachable_of_schedule`
-does for outcomes. Prove `found` with `lynx_witness`. -/
+does for outcomes. Prove `found` with `lynx_concurrent_reaches`. -/
 theorem reachable_of_schedule (computation : Result) (servers clients : Nat)
     (elapsed : PID → Nat → Nat) {accept : Concurrent.State → Bool} {schedule : List Nat}
     (found : (Concurrent.Config.start {} computation elapsed).reaches (settled servers clients accept)

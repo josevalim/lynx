@@ -155,30 +155,38 @@ list each process's own steps, then its handle steps, then its choices. -/
       else forcedIndex state finished (offset + (task.transitions state processId).length) rest
 
 /-- A schedule of a run that ends in an accepted configuration, searching
-every run up to a depth, and taking alone a step every run can take first.
-The search is not trusted: `Config.reaches` checks what it finds
-(`reachable_of_schedule`). -/
-@[expose] def witness (accept : Config α → Bool) : Nat → Config α → Option (List Nat)
-  | 0, _ => none
-  | depth + 1, config =>
+runs until it has made `budget` visits to configurations, and taking alone a
+step every run can take first, with the visits left. The search is not
+trusted: `Config.reaches` checks what it finds (`reachable_of_schedule`). -/
+@[expose] def witness (accept : Config α → Bool) (budget : Nat) (config : Config α) : Option (List Nat) × Nat :=
+  search budget config |>.run budget
+where
+  /-- The search from a configuration, with the configurations it may still
+  visit as its state. Runs are no longer than the budget, which bounds the
+  recursion. -/
+  search : Nat → Config α → StateM Nat (Option (List Nat))
+    | 0, _ => pure none
+    | depth + 1, config => do
+      let left ← get
+      if left = 0 then return none
+      set (left - 1)
       match config.successors with
-      | [] => if accept config then some [] else none
+      | [] => return if accept config then some [] else none
       | successors =>
         let forced := match config with
           | .running state tasks finished false => forcedIndex state finished 0 (splits tasks)
           | _ => none
         match forced.bind fun index => successors[index]?.map (index, ·.2) with
-        | some (index, next) => (witness accept depth next).map (index :: ·)
-        | none => witnessFrom (witness accept depth) 0 successors
-where
+        | some (index, next) => return (← search depth next).map (index :: ·)
+        | none => searchFrom (search depth) 0 successors
   /-- The first successor, by position, from which `search` finds a schedule. -/
-  witnessFrom (search : Config α → Option (List Nat)) :
-      Nat → List (Event × Config α) → Option (List Nat)
-    | _, [] => none
-    | index, (_, next) :: rest =>
-        match search next with
-        | some schedule => some (index :: schedule)
-        | none => witnessFrom search (index + 1) rest
+  searchFrom (search : Config α → StateM Nat (Option (List Nat))) :
+      Nat → List (Event × Config α) → StateM Nat (Option (List Nat))
+    | _, [] => pure none
+    | index, (_, next) :: rest => do
+        match ← search next with
+        | some schedule => return some (index :: schedule)
+        | none => searchFrom search (index + 1) rest
 
 /-- Following a schedule is a run. -/
 theorem Config.run_of_follow {config last : Config α} :

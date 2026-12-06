@@ -14,10 +14,10 @@
 * Add `Lynx.Recorder` to translate modules compiled in memory, such as those defined in scripts
 * Add `cutoff Module` and `cutoff_impls Protocol, except: [...]`
 * Add `chunk_clauses: n` to termination suffixes, which splits matches of many clauses into chains of at most `n`, so that `partial_fixpoint` proves them within its heartbeats
-* Add `trust: :native` to laws and the `lynx_check` tactic, which checks concurrent laws in compiled code when they trust it (`lynx_check_native`) and otherwise in Lean's kernel (`lynx_check_kernel`)
+* Add `trust: :native` to laws and the `lynx_check` tactic, which proves a concurrent or server law from its statement, at a call depth of 8 unless given as `lynx_check (depth := n)`. It checks every run in compiled code when the law trusts it (`lynx_concurrent_native`) and otherwise in Lean's kernel (`lynx_concurrent_kernel`), finds the run a `reaches:` law needs in compiled code for the kernel to follow (`lynx_concurrent_reaches`), and searches the closure of a law over any number of turns in compiled code. Both searches give up after 100000 visits to configurations unless given as `lynx_check (budget := n)`
 * `lynx_check` skips configurations it already checked, such as those runs reach by taking steps in different orders, in compiled code and in the kernel
 * `lynx_counterexample` runs in the goal's context and lists why the runs it explored did not return, such as the depth running out, cut off functions, or features that are not modeled, and names the processes left waiting because their loop ran out of turns
-* `lynx_check_kernel` fails at once, with a clear message, when compiled code finds the check false, so `first | lynx_check | lynx_counterexample` reaches the counterexample
+* `lynx_check` fails at once, with a clear message, when compiled code finds the check false, so `first | lynx_check | lynx_counterexample` reaches the counterexample. `lynx_counterexample` also searches a law's statement, at the depth given as `lynx_counterexample (depth := n)`
 * Automatically bound by call depth the definitions that send messages or call function values when Lean cannot prove they terminate, and report them as information
 * Model `GenServer` and `gen_server` starts, calls, casts, replies, stops, and callbacks
 * Model `erlang:function_exported/3`, `erlang:module_loaded/1`, `erlang:send/3`, `erlang:list_to_tuple/1`, `erlang:atom_to_list/1`, `erlang:list_to_integer/1,2`, `erlang:integer_to_binary/2`, `erlang:iolist_size/1`, `erlang:list_to_bitstring/1`, `erts_internal:cmp_term/2`, `binary:copy/1,2`, `sets:add_element/2`, `sets:del_element/2`, and `elixir_erl_pass` field access helpers
@@ -32,7 +32,7 @@ Changes to the translation and to the Lean runtime may break existing proofs:
 
 * `law` takes `ensures:` instead of `expects:`, pairing with `requires:` as preconditions and postconditions are named elsewhere, and as `Lynx.verify/3` names them
 * `Lynx.Laws` was removed in favor of `Lynx.verify/3`
-* `lynx_kernel` was renamed `lynx_check_kernel`. Proofs use `lynx_check`, which checks in the kernel or in compiled code as the law trusts
+* `lynx_kernel` was renamed `lynx_concurrent_kernel`, which proves only `lhs = true` goals. Proofs use `lynx_check`, which proves a law from its statement, checking in the kernel or in compiled code as the law trusts
 * Concurrent `ensures:` and `reaches:` properties are stated at some call depth (`∃ depth, …`) instead of at every depth from a bound (`∃ bound, ∀ depth, bound ≤ depth → …`), since a run that runs out of depth ends `exhausted`, which no law accepts. Proofs pick a fixed depth, as in `refine ⟨2, ?_⟩` followed by `Lynx.apply f fun_table 2`, instead of `refine ⟨2, fun depth deep => ?_⟩` and `depth + 2`. Preconditions are still assumed at every depth from a bound, so a concurrent law can no longer discharge another law's concurrent precondition
 * `Lynx.reachable_of_witness` was replaced by `Lynx.reachable_of_schedule`, which takes the schedule
 * `Lynx.concurrent_of_check` takes a `Lynx.Concurrent.Checked`, such as `.everyElapsed checked`, and `Lynx.Concurrent.check` predicates receive the final configuration

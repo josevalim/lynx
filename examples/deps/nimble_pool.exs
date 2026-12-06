@@ -229,10 +229,7 @@ defmodule NimblePoolProofsTest do
       ensures: true,
       trust: :native,
       proof: ~LEAN"""
-      refine ⟨16, ?_⟩
-      exact Lynx.Servers.concurrent_of_check
-        (Lynx.apply «lazy_pools_stay_consistent:server/0» Erlang.program.fun_table 16) 1 2 4096
-        (by first | lynx_check | lynx_counterexample)
+      first | lynx_check (depth := 16) | lynx_counterexample (depth := 16)
       """
 
     server_law eager_pools_stay_consistent,
@@ -245,10 +242,7 @@ defmodule NimblePoolProofsTest do
       ensures: true,
       trust: :native,
       proof: ~LEAN"""
-      refine ⟨16, ?_⟩
-      exact Lynx.Servers.concurrent_of_check
-        (Lynx.apply «eager_pools_stay_consistent:server/0» Erlang.program.fun_table 16) 1 2 4096
-        (by first | lynx_check | lynx_counterexample)
+      first | lynx_check (depth := 16) | lynx_counterexample (depth := 16)
       """
 
     # Every borrower finishes, and the pool ends drained?/2.
@@ -261,10 +255,7 @@ defmodule NimblePoolProofsTest do
       ensures: drained?(states.servers.pool, 1),
       trust: @trust,
       proof: ~LEAN"""
-      refine ⟨16, ?_⟩
-      exact Lynx.Servers.concurrent_of_check
-        (Lynx.apply «lazy_borrowers_finish:server/0» Erlang.program.fun_table 16) 1 2 4096
-        (by first | lynx_check | lynx_counterexample)
+      first | lynx_check (depth := 16) | lynx_counterexample (depth := 16)
       """
 
     server_law eager_borrowers_finish,
@@ -276,10 +267,7 @@ defmodule NimblePoolProofsTest do
       ensures: drained?(states.servers.pool, 1),
       trust: @trust,
       proof: ~LEAN"""
-      refine ⟨16, ?_⟩
-      exact Lynx.Servers.concurrent_of_check
-        (Lynx.apply «eager_borrowers_finish:server/0» Erlang.program.fun_table 16) 1 2 4096
-        (by first | lynx_check | lynx_counterexample)
+      first | lynx_check (depth := 16) | lynx_counterexample (depth := 16)
       """
   end
 end

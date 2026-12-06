@@ -172,13 +172,8 @@ defmodule TaskProofsTest do
       proof: ~LEAN"""
       -- The task is spawned, receives its work, and applies its function
       -- through :erlang.apply/2, each one level down.
-      refine ⟨4, ?_⟩
       -- Should the check fail, lynx_counterexample reports a failing schedule.
-      exact Lynx.concurrent_of_check
-        (Lynx.apply «ignore_drains_reply:ensures/0» Erlang.program.fun_table 4)
-        Lynx.Outcome.isTrue 300
-        (by first | lynx_check | lynx_counterexample)
-        fun _ => Lynx.Outcome.eq_of_isTrue
+      first | lynx_check (depth := 4) | lynx_counterexample (depth := 4)
       """
   end
 
@@ -206,12 +201,7 @@ defmodule TaskProofsTest do
       proof: ~LEAN"""
       -- The task is spawned, receives its work, and applies its function
       -- through :erlang.apply/2, each one level down.
-      refine ⟨4, ?_⟩
-      exact Lynx.concurrent_of_check
-        (Lynx.apply «await_drains_reply:ensures/0» Erlang.program.fun_table 4)
-        Lynx.Outcome.isTrue 300
-        (by first | lynx_check | lynx_counterexample)
-        fun _ => Lynx.Outcome.eq_of_isTrue
+      first | lynx_check (depth := 4) | lynx_counterexample (depth := 4)
       """
   end
 
@@ -259,12 +249,7 @@ defmodule TaskProofsTest do
       proof: ~LEAN"""
       -- Each task is spawned, receives its work, and applies its function
       -- through :erlang.apply/2, each one level down.
-      refine ⟨4, ?_⟩
-      exact Lynx.concurrent_of_check
-        (Lynx.apply «await_many_drains_replies:ensures/0» Erlang.program.fun_table 4)
-        Lynx.Outcome.isTrue 600
-        (by first | lynx_check | lynx_counterexample)
-        fun _ => Lynx.Outcome.eq_of_isTrue
+      first | lynx_check (depth := 4) | lynx_counterexample (depth := 4)
       """
   end
 end

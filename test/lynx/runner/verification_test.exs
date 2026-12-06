@@ -65,7 +65,7 @@ defmodule Lynx.Runner.VerificationTest do
 
     # Laws that trust native evaluation are never exported.
     native =
-      "exact (fun (_ : (1 + 1 == 2) = true) => rfl) (by lynx_check_native)"
+      "exact (fun (_ : (1 + 1 == 2) = true) => rfl) (by lynx_concurrent_native)"
       |> then(&theorem("law", &1))
       |> Map.put("trust", "native")
 
@@ -89,7 +89,7 @@ defmodule Lynx.Runner.VerificationTest do
     native = Map.put(theorem("law", proof), "trust", "native")
 
     untrusted =
-      theorem("law", "exact (fun (_ : (1 + 1 == 2) = true) => rfl) (by lynx_check_native)")
+      theorem("law", "exact (fun (_ : (1 + 1 == 2) = true) => rfl) (by lynx_concurrent_native)")
 
     files = [
       file(@literal_erl, "Elixir.Checked", [
@@ -102,11 +102,11 @@ defmodule Lynx.Runner.VerificationTest do
 
     # `lynx_check` checks in the kernel, which fails, rather than in compiled
     # code, which the law would reject for its axiom, as it rejects
-    # `lynx_check_native`.
+    # `lynx_concurrent_native`.
     assert [
              %{
                status: :error,
-               diagnostics: [%{message: "lynx_check_kernel: the kernel did not evaluate" <> _}]
+               diagnostics: [%{message: "lynx_concurrent_kernel: the kernel did not evaluate" <> _}]
              },
              %{status: :ok},
              %{status: :error, diagnostics: [%{message: "unexpected axiom: " <> _}]}

@@ -221,7 +221,7 @@ defmodule Lynx.ServersTest do
     # recording their states, `Lynx.Client.choices/1` (the count
     # matches the bumps whichever way each client chooses, including
     # stopping), a check applying function values, and the kernel
-    # (`lynx_check_kernel`) leaving unknown a law argument the clients receive but
+    # (`lynx_check` without `trust: :native`) leaving unknown a law argument the clients receive but
     # never read.
     server_law bumps_count(argument),
       config: %{
@@ -231,14 +231,11 @@ defmodule Lynx.ServersTest do
       bound: [turns: 1, instances: 2],
       ensures: counted?(states.servers.counter, states.clients.bumpers),
       proof: ~LEAN"""
-      refine ⟨8, ?_⟩
-      exact Lynx.Servers.concurrent_of_check
-        (Lynx.apply «bumps_count:server/1» Erlang.program.fun_table 8 argument) 1 2 256
-        (by lynx_check_kernel)
+      lynx_check
       """
 
     # Tests: `invariants:`, `ensures:` with a recursive helper, `trust: :native`
-    # with `lynx_check_native`, and `lynx_counterexample` on a law that holds.
+    # checked in compiled code, and `lynx_counterexample` on a law that holds.
     # The kernel checks of invariants are in Lean/LynxTest/Servers.lean.
     server_law clients_see_behind,
       config: %{servers: %{counter: {Counter, 0}}, clients: %{bumpers: {SeeingBumper, nil}}},
@@ -247,13 +244,11 @@ defmodule Lynx.ServersTest do
       ensures: behind?(states.servers.counter, states.clients.bumpers),
       trust: :native,
       proof: ~LEAN"""
-      refine ⟨8, ?_⟩
-      exact Lynx.Servers.concurrent_of_check
-        (Lynx.apply «clients_see_behind:server/0» Erlang.program.fun_table 8) 1 2 1024
-        (by lynx_counterexample; lynx_check_native)
+      lynx_counterexample
+      lynx_check
       """
 
-    # Tests: `reaches:` with `lynx_witness` and `Lynx.Client.choices/1`
+    # Tests: `reaches:` with `lynx_check` and `Lynx.Client.choices/1`
     # exploring every clause: each client's first clause skips, so reaching a
     # run where the second one bumped needs its other clause.
     server_law bumpers_may_bump,
@@ -261,10 +256,7 @@ defmodule Lynx.ServersTest do
       bound: [turns: 1, instances: 2],
       reaches: match?([_, {_, %{bumps: 1}}], states.clients.bumpers),
       proof: ~LEAN"""
-      refine ⟨8, ?_⟩
-      exact Lynx.Servers.reachable_of_schedule
-        (Lynx.apply «bumpers_may_bump:server/0» Erlang.program.fun_table 8) 1 2 (fun _ _ => 0)
-        (by lynx_witness)
+      lynx_check
       """
 
     # Tests: a law whose property does not read `states`, so no server
@@ -283,8 +275,7 @@ defmodule Lynx.ServersTest do
       have : most = .integer 1 ∨ most = .integer 2 := by
         simpa [«bumpers_may_finish:requires/1», Lynx.Term.true, Classical.or_iff_not_imp_left]
           using requires
-      rcases this with rfl | rfl <;>
-        exact ⟨8, Lynx.Servers.reachable_of_schedule _ 1 2 (fun _ _ => 0) (by lynx_witness)⟩
+      rcases this with rfl | rfl <;> lynx_check
       """
 
     # Tests: `bound: :infinity`, proven for any number of clients, each taking
@@ -402,7 +393,7 @@ defmodule Lynx.ServersTest do
       invariants: [counter: is_boolean(state)],
       trust: :native,
       proof: ~LEAN"""
-      exact ⟨8, Lynx.Servers.safely_of_closed (budget := 100000) (by lynx_check_native)⟩
+      lynx_check
       """
   end
 
@@ -427,8 +418,7 @@ defmodule Lynx.ServersTest do
       have : start = .atom "false" ∨ start = .atom "true" := by
         simpa [«flipper_flips_by_name:requires/1», Lynx.Term.true, Classical.or_iff_not_imp_left]
           using requires
-      rcases this with rfl | rfl <;>
-        exact ⟨8, Lynx.Servers.safely_of_closed (budget := 100000) (by lynx_check_native)⟩
+      rcases this with rfl | rfl <;> lynx_check
       """
   end
 end

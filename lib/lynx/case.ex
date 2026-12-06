@@ -343,12 +343,12 @@ defmodule Lynx.Case do
 
       and is proven with
 
-          exact ⟨8, Lynx.Servers.safely_of_closed (budget := 100000) (by lynx_check_native)⟩
+          lynx_check
 
-      with `trust: :native`, as `lynx_check_native` runs the exploration in
-      compiled code. The budget bounds how many configurations, up to
-      renaming and the turns their loops have left, it explores before giving
-      up.
+      with `trust: :native`, as the exploration runs in compiled code. It
+      gives up after exploring 100000 configurations, up to renaming and the
+      turns their loops have left, or the number given as
+      `lynx_check (budget := n)`.
 
       The search explores once the configurations that differ only by which
       instance of a role is where, as the instances of a role start alike.
@@ -364,8 +364,7 @@ defmodule Lynx.Case do
           have : start = .integer 0 ∨ start = .integer 1 := by
             simpa [«name:requires/1», Lynx.Term.true, Classical.or_iff_not_imp_left]
               using requires
-          rcases this with rfl | rfl <;>
-            exact ⟨8, Lynx.Servers.safely_of_closed (budget := 100000) (by lynx_check_native)⟩
+          rcases this with rfl | rfl <;> lynx_check
 
       `Lynx.Servers.safely` holds for every number of turns the loops of its
       servers and clients take.
@@ -531,16 +530,15 @@ defmodule Lynx.Case do
     (Lynx.apply «name:server/0» [] depth)
   ```
 
-  They are proven as concurrent laws are, with `Lynx.Servers.concurrent_of_check`
-  and `Lynx.Servers.reachable_of_schedule`, which accept the configurations
-  `Lynx.Servers.settled` does rather than an outcome. `lynx_counterexample`
-  shows the processes left by a run that does not settle:
+  They are proven as concurrent laws are, with `lynx_check`, at a call depth
+  of 8 unless given as `lynx_check (depth := 16)`, which proves them with
+  `Lynx.Servers.concurrent_of_check` and `Lynx.Servers.reachable_of_schedule`.
+  These accept the configurations `Lynx.Servers.settled` does rather than an
+  outcome. `lynx_counterexample` shows the processes left by a run that does
+  not settle:
 
   ```lean
-  refine ⟨8, ?_⟩
-  exact Lynx.Servers.concurrent_of_check
-    (Lynx.apply «name:server/0» [] 8) 1 2 256
-    (by first | lynx_check | lynx_counterexample)
+  first | lynx_check | lynx_counterexample
   ```
 
   With `trust: :native`, `lynx_check` checks the runs for one elapsed time in
@@ -548,14 +546,11 @@ defmodule Lynx.Case do
   fire had left, as canceling it without `info: false` does.
 
   The checks the law states of a settled run come from its statement, so
-  proofs do not repeat them. `reaches:` laws are proven with
-  `Lynx.Servers.reachable_of_schedule`, from a
-  schedule `lynx_witness` finds:
+  proofs do not repeat them. `reaches:` laws are proven with `lynx_check` too,
+  from a schedule compiled code finds:
 
   ```lean
-  refine ⟨8, ?_⟩
-  exact Lynx.Servers.reachable_of_schedule
-    (Lynx.apply «name:server/0» [] 8) 1 2 (fun _ _ => 0) (by lynx_witness)
+  lynx_check
   ```
 
   Like `law/2`, it also defines a public function `name/n`, although the
