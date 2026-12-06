@@ -499,6 +499,209 @@ end Same
 
 public instance : DecidableEq Input := Same.decEqOf Same.input Same.eq_of_input Same.input_refl
 
+/-! ### Keys, hints and stores
+
+What identifies a configuration a check reaches, how a check keeps those it
+checked, and the hints compiled code gives the kernel. -/
+
+/-- What identifies a configuration among those a check reaches: its records
+and, for each process, the inputs its computation took in, with their hash,
+computed once. -/
+public structure MemoKey (α : Type) where
+  digest : UInt64
+  state : StateKey
+  tasks : List (PID × Option (PID × List Input × UInt64))
+  finished : Option (Except Exception α)
+  exhausted : Bool
+
+/-- Results compared as written, for memoizing configurations. -/
+public instance instDecidableEqExcept [DecidableEq ε] [DecidableEq α] : DecidableEq (Except ε α)
+  | .ok x, .ok y => if h : x = y then isTrue (h ▸ rfl) else isFalse (by intro e; cases e; exact h rfl)
+  | .error x, .error y => if h : x = y then isTrue (h ▸ rfl) else isFalse (by intro e; cases e; exact h rfl)
+  | .ok _, .error _ => isFalse (by intro e; cases e)
+  | .error _, .ok _ => isFalse (by intro e; cases e)
+
+/-- Inputs compared by pointer first, as histories a check reaches share their
+oldest inputs. -/
+@[expose] public def inputsEq : (xs ys : List Input) → {result : Bool // result = decide (xs = ys)}
+  | [], [] => ⟨true, by simp⟩
+  | [], _ :: _ => ⟨false, by simp⟩
+  | _ :: _, [] => ⟨false, by simp⟩
+  | x :: xs, y :: ys =>
+    ⟨decide (x = y) && withPtrEq xs ys (fun _ => (inputsEq xs ys).1)
+        (fun same => by rw [(inputsEq xs ys).2]; simp [same]),
+      by simp only [withPtrEq, (inputsEq xs ys).2, List.cons.injEq, Bool.decide_and]⟩
+
+/-- Records compared by pointer first, as configurations a check reaches share
+the records of processes that did not step. -/
+@[expose] public def recordsEq : (xs ys : List (PID × ProcessState)) → {result : Bool // result = decide (xs = ys)}
+  | [], [] => ⟨true, by simp⟩
+  | [], _ :: _ => ⟨false, by simp⟩
+  | _ :: _, [] => ⟨false, by simp⟩
+  | x :: xs, y :: ys =>
+    ⟨withPtrEq x y (fun _ => decide (x = y)) (fun same => by simp [same]) &&
+        withPtrEq xs ys (fun _ => (recordsEq xs ys).1) (fun same => by rw [(recordsEq xs ys).2]; simp [same]),
+      by simp only [withPtrEq, (recordsEq xs ys).2, List.cons.injEq, Bool.decide_and]⟩
+
+instance : Hashable (MemoKey α) := ⟨MemoKey.digest⟩
+
+/-- What a key says of its configuration (`MemoKey.content`). -/
+abbrev MemoContent (α : Type) :=
+  StateKey × List (PID × Option (PID × List Input)) × Option (Except Exception α) × Bool
+
+/-- What a key says of its configuration: its parts, without the hashes, which
+the kernel cannot compute. -/
+def MemoKey.content (key : MemoKey α) : MemoContent α :=
+  (key.state, key.tasks.map (fun task => (task.1, task.2.map fun history => (history.1, history.2.1))),
+    key.finished, key.exhausted)
+
+/-- Whether two keys' tasks have the same histories, without their hashes. -/
+@[expose] public def taskContentEq (a b : PID × Option (PID × List Input × UInt64)) : Bool :=
+  decide (a.1 = b.1) &&
+    match a.2, b.2 with
+    | some (origin, inputs, _), some (origin', inputs', _) => decide (origin = origin') && (inputsEq inputs inputs').1
+    | none, none => true
+    | _, _ => false
+
+/-- Keys compared by their contents, without their hashes, so that the kernel
+can compare them. -/
+@[expose] public def MemoKey.sameContent [DecidableEq α] (a b : MemoKey α) : Bool :=
+  (recordsEq a.state.processes b.state.processes).1 &&
+    decide (a.state.timers = b.state.timers) && decide (a.state.persistent = b.state.persistent) &&
+    decide (a.state.timerCanceled = b.state.timerCanceled) && decide (a.state.published = b.state.published) &&
+    Same.list taskContentEq a.tasks b.tasks && decide (a.finished = b.finished) && decide (a.exhausted = b.exhausted)
+
+/-- Keys compared by their hash first, which tells most apart, then by what
+they say of their configurations: equivalent keys are those of the same
+configuration (`Config.eq_of_content`). -/
+instance [DecidableEq α] : BEq (MemoKey α) := ⟨fun a b => a.digest == b.digest && a.sameContent b⟩
+
+/-- What a check in the kernel does with a configuration it reaches, as a
+check in compiled code found: check it, check it and save it at `id` for
+later ones to skip, or skip it as checked at `id`. Hints form a tree, as the
+configurations a check reaches do: each configuration checked has the hints of
+the configurations it checks after it, in order, and those without one are
+checked. A configuration is skipped only when it is the one saved, so hints
+never make a check accept more. -/
+public inductive MemoHint where
+  | explore (children : List MemoHint)
+  | save (id : Nat) (children : List MemoHint)
+  | hit (id : Nat)
+
+public instance : Inhabited MemoHint := ⟨.explore []⟩
+
+/-- The hints of the configurations a configuration checks after it. -/
+@[expose] public def MemoHint.children : MemoHint → List MemoHint
+  | .explore children | .save _ children => children
+  | .hit _ => []
+
+/-- The hint of the next configuration checked, of those left. -/
+@[expose] public def MemoHint.next (hints : List MemoHint) : MemoHint := hints.headD (.explore [])
+
+/-- Hints as numbers, in preorder, which code that does not know `MemoHint`
+can read: `0, n` to explore with `n` hints after, `1, id, n` to save at `id`
+with `n` hints after, and `2, id` to skip as saved at `id`. -/
+partial def MemoHint.codes : MemoHint → Array Nat → Array Nat
+  | .explore children, codes => children.foldl (fun codes child => child.codes codes) (codes.push 0 |>.push children.length)
+  | .save id children, codes =>
+    children.foldl (fun codes child => child.codes codes) (codes.push 1 |>.push id |>.push children.length)
+  | .hit id, codes => codes.push 2 |>.push id
+
+/-- How a check keeps the configurations it checked, by key, with the steps
+asleep and the height their check needed. `lookup` finds an entry that `fits`,
+where the configuration's hint says, or else gives a ticket to `record` the
+key's entry with once checked, and `reset` forgets every entry. Compiled code
+keeps them in a hash map, ignoring hints (`Memo.native`), and the kernel where
+hints computed by compiled code say (`Memo.guided`), as it cannot hash. -/
+public structure Store (α : Type) (σ : Type) where
+  lookup : MemoHint → MemoKey α → (List Key × Nat → Bool) → σ → Option (List Key × Nat) × Option Nat × σ
+  record : Option Nat → MemoKey α → List Key × Nat → σ → σ
+  reset : σ → σ
+
+/-- A store whose entries, as `Valid holds` says, are those `holds` accepts:
+`holds` depends only on what keys say of their configurations. -/
+structure Store.Lawful (store : Store α σ) (Valid : (MemoContent α → List Key × Nat → Prop) → σ → Prop) :
+    Prop where
+  lookup_some : ∀ {holds hint key fits s entry ticket s'}, Valid holds s →
+    store.lookup hint key fits s = (some entry, ticket, s') →
+      holds key.content entry ∧ fits entry = true ∧ Valid holds s'
+  lookup_none : ∀ {holds hint key fits s ticket s'}, Valid holds s →
+    store.lookup hint key fits s = (none, ticket, s') → Valid holds s'
+  record : ∀ {holds ticket key entry s}, Valid holds s → holds key.content entry →
+    Valid holds (store.record ticket key entry s)
+  reset : ∀ holds s, Valid holds (store.reset s)
+
+/-- What a check in compiled code did with a configuration it reached:
+start checking it as the `node`th one it checked, finish checking the last one
+it started, skip it as checked as the `node`th, or skip it where the kernel
+cannot (`Memo.native`). -/
+inductive Visit where
+  | miss (node : Nat)
+  | done
+  | hit (node : Nat)
+  | unhinted
+
+namespace Memo
+
+/-- A store in compiled code: a hash map, and, when `tracing`, what the check
+did with each configuration it reached, to give the kernel hints. -/
+structure Native (α : Type) [DecidableEq α] [Hashable α] where
+  tracing : Bool := false
+  visited : Std.HashMap (MemoKey α) (List Key × Nat × Nat) := {}
+  nodes : Nat := 0
+  trace : Array Visit := #[]
+
+/-- Hints without the trailing ones that only check, as missing hints check. -/
+def trimmed (hints : List MemoHint) : List MemoHint :=
+  (hints.reverse.dropWhile fun | .explore [] => true | _ => false).reverse
+
+/-- The hints of a check's trace, from the configuration at `index`, and the
+index after them: configurations skipped later are saved, at the ids `ids`
+gives them. -/
+partial def hintsAt (ids : Std.HashMap Nat Nat) (trace : Array Visit) (index : Nat) : MemoHint × Nat :=
+  match trace[index]? with
+  | some (.miss node) =>
+    let (children, index) := childrenAt ids trace (index + 1) #[]
+    let children := trimmed children.toList
+    -- The configuration's check finishes after those it checks.
+    let index := match trace[index]? with
+      | some .done => index + 1
+      | _ => index
+    (match ids[node]? with
+      | some id => .save id children
+      | none => .explore children, index)
+  | some (.hit node) => (.hit (ids.getD node 0), index + 1)
+  | some .unhinted => (.explore [], index + 1)
+  | _ => (.explore [], index)
+where
+  /-- The hints of the configurations checked from `index` until the check
+  that started them finishes. -/
+  childrenAt (ids : Std.HashMap Nat Nat) (trace : Array Visit) (index : Nat) (done : Array MemoHint) :
+      Array MemoHint × Nat :=
+    match trace[index]? with
+    | some (.miss _) | some (.hit _) | some .unhinted =>
+      let (hint, index) := hintsAt ids trace index
+      childrenAt ids trace index (done.push hint)
+    | _ => (done, index)
+
+/-- The hints of a check's trace: configurations skipped later are saved, at
+ids in the order they are first skipped. -/
+def hintsOf (trace : Array Visit) : MemoHint :=
+  let ids := trace.foldl (init := (∅ : Std.HashMap Nat Nat)) fun ids visit => match visit with
+    | .hit node => if ids.contains node then ids else ids.insert node ids.size
+    | _ => ids
+  (hintsAt ids trace 0).1
+
+/-- Values at natural numbers, in a tree by their binary digits, which the
+kernel reaches without comparing anything. -/
+public inductive Slots (β : Type) where
+  | empty
+  | node (value : Option β) (odd even : Slots β)
+
+end Memo
+
+/-! ### Replaying inputs -/
+
 /-- A process waiting forever: about to wait, or waiting, for a choice from no
 values, as a loop out of turns does (`Loop.idle`). Unlike `Task.idle`, it also
 holds before the process starts waiting. -/
@@ -1773,73 +1976,6 @@ theorem Explained.step {elapsed : PID → Nat → Nat} {roots : List (PID × Tas
 
 /-! ### Keys -/
 
-/-- What identifies a configuration among those a check reaches: its records
-and, for each process, the inputs its computation took in, with their hash,
-computed once. -/
-public structure MemoKey (α : Type) where
-  digest : UInt64
-  state : StateKey
-  tasks : List (PID × Option (PID × List Input × UInt64))
-  finished : Option (Except Exception α)
-  exhausted : Bool
-
-/-- Results compared as written, for memoizing configurations. -/
-public instance instDecidableEqExcept [DecidableEq ε] [DecidableEq α] : DecidableEq (Except ε α)
-  | .ok x, .ok y => if h : x = y then isTrue (h ▸ rfl) else isFalse (by intro e; cases e; exact h rfl)
-  | .error x, .error y => if h : x = y then isTrue (h ▸ rfl) else isFalse (by intro e; cases e; exact h rfl)
-  | .ok _, .error _ => isFalse (by intro e; cases e)
-  | .error _, .ok _ => isFalse (by intro e; cases e)
-
-/-- Inputs compared by pointer first, as histories a check reaches share their
-oldest inputs. -/
-@[expose] public def inputsEq : (xs ys : List Input) → {result : Bool // result = decide (xs = ys)}
-  | [], [] => ⟨true, by simp⟩
-  | [], _ :: _ => ⟨false, by simp⟩
-  | _ :: _, [] => ⟨false, by simp⟩
-  | x :: xs, y :: ys =>
-    ⟨decide (x = y) && withPtrEq xs ys (fun _ => (inputsEq xs ys).1)
-        (fun same => by rw [(inputsEq xs ys).2]; simp [same]),
-      by simp only [withPtrEq, (inputsEq xs ys).2, List.cons.injEq, Bool.decide_and]⟩
-
-/-- Records compared by pointer first, as configurations a check reaches share
-the records of processes that did not step. -/
-@[expose] public def recordsEq : (xs ys : List (PID × ProcessState)) → {result : Bool // result = decide (xs = ys)}
-  | [], [] => ⟨true, by simp⟩
-  | [], _ :: _ => ⟨false, by simp⟩
-  | _ :: _, [] => ⟨false, by simp⟩
-  | x :: xs, y :: ys =>
-    ⟨withPtrEq x y (fun _ => decide (x = y)) (fun same => by simp [same]) &&
-        withPtrEq xs ys (fun _ => (recordsEq xs ys).1) (fun same => by rw [(recordsEq xs ys).2]; simp [same]),
-      by simp only [withPtrEq, (recordsEq xs ys).2, List.cons.injEq, Bool.decide_and]⟩
-
-instance : Hashable (MemoKey α) := ⟨MemoKey.digest⟩
-
-/-- What a key says of its configuration (`MemoKey.content`). -/
-abbrev MemoContent (α : Type) :=
-  StateKey × List (PID × Option (PID × List Input)) × Option (Except Exception α) × Bool
-
-/-- What a key says of its configuration: its parts, without the hashes, which
-the kernel cannot compute. -/
-def MemoKey.content (key : MemoKey α) : MemoContent α :=
-  (key.state, key.tasks.map (fun task => (task.1, task.2.map fun history => (history.1, history.2.1))),
-    key.finished, key.exhausted)
-
-/-- Whether two keys' tasks have the same histories, without their hashes. -/
-@[expose] public def taskContentEq (a b : PID × Option (PID × List Input × UInt64)) : Bool :=
-  decide (a.1 = b.1) &&
-    match a.2, b.2 with
-    | some (origin, inputs, _), some (origin', inputs', _) => decide (origin = origin') && (inputsEq inputs inputs').1
-    | none, none => true
-    | _, _ => false
-
-/-- Keys compared by their contents, without their hashes, so that the kernel
-can compare them. -/
-@[expose] public def MemoKey.sameContent [DecidableEq α] (a b : MemoKey α) : Bool :=
-  (recordsEq a.state.processes b.state.processes).1 &&
-    decide (a.state.timers = b.state.timers) && decide (a.state.persistent = b.state.persistent) &&
-    decide (a.state.timerCanceled = b.state.timerCanceled) && decide (a.state.published = b.state.published) &&
-    Same.list taskContentEq a.tasks b.tasks && decide (a.finished = b.finished) && decide (a.exhausted = b.exhausted)
-
 private theorem taskContent_eq {a b : PID × Option (PID × List Input × UInt64)} (same : taskContentEq a b = true) :
     (a.1, a.2.map fun history => (history.1, history.2.1)) = (b.1, b.2.map fun history => (history.1, history.2.1)) := by
   obtain ⟨p, o⟩ := a; obtain ⟨p', o'⟩ := b
@@ -1910,11 +2046,6 @@ theorem MemoKey.sameContent_of_content_eq [DecidableEq α] {a b : MemoKey α} (s
   simp only [MemoKey.content, Prod.mk.injEq, StateKey.mk.injEq] at same
   obtain ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, tasks, rfl, rfl⟩ := same
   simp [MemoKey.sameContent, (recordsEq p p).2, tasksContentEq_of_eq tasks]
-
-/-- Keys compared by their hash first, which tells most apart, then by what
-they say of their configurations: equivalent keys are those of the same
-configuration (`Config.eq_of_content`). -/
-instance [DecidableEq α] : BEq (MemoKey α) := ⟨fun a b => a.digest == b.digest && a.sameContent b⟩
 
 private theorem MemoKey.beq_iff [DecidableEq α] {a b : MemoKey α} :
     (a == b) = true ↔ a.digest = b.digest ∧ a.content = b.content := by
@@ -2010,71 +2141,7 @@ private theorem Config.eq_of_content [Hashable α] {elapsed : PID → Nat → Na
 
 /-! ### Checking -/
 
-/-- What a check in the kernel does with a configuration it reaches, as a
-check in compiled code found: check it, check it and save it at `id` for
-later ones to skip, or skip it as checked at `id`. Hints form a tree, as the
-configurations a check reaches do: each configuration checked has the hints of
-the configurations it checks after it, in order, and those without one are
-checked. A configuration is skipped only when it is the one saved, so hints
-never make a check accept more. -/
-public inductive MemoHint where
-  | explore (children : List MemoHint)
-  | save (id : Nat) (children : List MemoHint)
-  | hit (id : Nat)
-
-public instance : Inhabited MemoHint := ⟨.explore []⟩
-
-/-- The hints of the configurations a configuration checks after it. -/
-@[expose] public def MemoHint.children : MemoHint → List MemoHint
-  | .explore children | .save _ children => children
-  | .hit _ => []
-
-/-- The hint of the next configuration checked, of those left. -/
-@[expose] public def MemoHint.next (hints : List MemoHint) : MemoHint := hints.headD (.explore [])
-
-/-- How a check keeps the configurations it checked, by key, with the steps
-asleep and the height their check needed. `lookup` finds an entry that `fits`,
-where the configuration's hint says, or else gives a ticket to `record` the
-key's entry with once checked, and `reset` forgets every entry. Compiled code
-keeps them in a hash map, ignoring hints (`Memo.native`), and the kernel where
-hints computed by compiled code say (`Memo.guided`), as it cannot hash. -/
-public structure Store (α : Type) (σ : Type) where
-  lookup : MemoHint → MemoKey α → (List Key × Nat → Bool) → σ → Option (List Key × Nat) × Option Nat × σ
-  record : Option Nat → MemoKey α → List Key × Nat → σ → σ
-  reset : σ → σ
-
-/-- A store whose entries, as `Valid holds` says, are those `holds` accepts:
-`holds` depends only on what keys say of their configurations. -/
-structure Store.Lawful (store : Store α σ) (Valid : (MemoContent α → List Key × Nat → Prop) → σ → Prop) :
-    Prop where
-  lookup_some : ∀ {holds hint key fits s entry ticket s'}, Valid holds s →
-    store.lookup hint key fits s = (some entry, ticket, s') →
-      holds key.content entry ∧ fits entry = true ∧ Valid holds s'
-  lookup_none : ∀ {holds hint key fits s ticket s'}, Valid holds s →
-    store.lookup hint key fits s = (none, ticket, s') → Valid holds s'
-  record : ∀ {holds ticket key entry s}, Valid holds s → holds key.content entry →
-    Valid holds (store.record ticket key entry s)
-  reset : ∀ holds s, Valid holds (store.reset s)
-
-/-- What a check in compiled code did with a configuration it reached:
-start checking it as the `node`th one it checked, finish checking the last one
-it started, skip it as checked as the `node`th, or skip it where the kernel
-cannot (`Memo.native`). -/
-inductive Visit where
-  | miss (node : Nat)
-  | done
-  | hit (node : Nat)
-  | unhinted
-
 namespace Memo
-
-/-- A store in compiled code: a hash map, and, when `tracing`, what the check
-did with each configuration it reached, to give the kernel hints. -/
-structure Native (α : Type) [DecidableEq α] [Hashable α] where
-  tracing : Bool := false
-  visited : Std.HashMap (MemoKey α) (List Key × Nat × Nat) := {}
-  nodes : Nat := 0
-  trace : Array Visit := #[]
 
 /-- Note what the check did, when tracing. -/
 def Native.note [DecidableEq α] [Hashable α] (s : Native α) (visit : Visit) : Native α :=
@@ -2103,53 +2170,6 @@ def native [DecidableEq α] [Hashable α] : Store α (Native α) where
     | some node => { s with visited := s.visited.insert key (entry.1, entry.2, node) }.note .done
     | none => s
   reset s := { s with visited := {} }
-
-/-- Hints without the trailing ones that only check, as missing hints check. -/
-def trimmed (hints : List MemoHint) : List MemoHint :=
-  (hints.reverse.dropWhile fun | .explore [] => true | _ => false).reverse
-
-/-- The hints of a check's trace, from the configuration at `index`, and the
-index after them: configurations skipped later are saved, at the ids `ids`
-gives them. -/
-partial def hintsAt (ids : Std.HashMap Nat Nat) (trace : Array Visit) (index : Nat) : MemoHint × Nat :=
-  match trace[index]? with
-  | some (.miss node) =>
-    let (children, index) := childrenAt ids trace (index + 1) #[]
-    let children := trimmed children.toList
-    -- The configuration's check finishes after those it checks.
-    let index := match trace[index]? with
-      | some .done => index + 1
-      | _ => index
-    (match ids[node]? with
-      | some id => .save id children
-      | none => .explore children, index)
-  | some (.hit node) => (.hit (ids.getD node 0), index + 1)
-  | some .unhinted => (.explore [], index + 1)
-  | _ => (.explore [], index)
-where
-  /-- The hints of the configurations checked from `index` until the check
-  that started them finishes. -/
-  childrenAt (ids : Std.HashMap Nat Nat) (trace : Array Visit) (index : Nat) (done : Array MemoHint) :
-      Array MemoHint × Nat :=
-    match trace[index]? with
-    | some (.miss _) | some (.hit _) | some .unhinted =>
-      let (hint, index) := hintsAt ids trace index
-      childrenAt ids trace index (done.push hint)
-    | _ => (done, index)
-
-/-- The hints of a check's trace: configurations skipped later are saved, at
-ids in the order they are first skipped. -/
-def hintsOf (trace : Array Visit) : MemoHint :=
-  let ids := trace.foldl (init := (∅ : Std.HashMap Nat Nat)) fun ids visit => match visit with
-    | .hit node => if ids.contains node then ids else ids.insert node ids.size
-    | _ => ids
-  (hintsAt ids trace 0).1
-
-/-- Values at natural numbers, in a tree by their binary digits, which the
-kernel reaches without comparing anything. -/
-public inductive Slots (β : Type) where
-  | empty
-  | node (value : Option β) (odd even : Slots β)
 
 /-- The value at a number. -/
 @[expose] public def Slots.get : Slots β → Nat → Option β
@@ -2941,15 +2961,6 @@ public theorem check_of_checkMemoTerm {accept : Config Term → Bool} {depth : N
 public def memoHintsTerm (accept : Config Term → Bool) (depth : Nat) (config : Config Term) : MemoHint :=
   memoHints accept depth config
 
-/-- Hints as numbers, in preorder, which code that does not know `MemoHint`
-can read: `0, n` to explore with `n` hints after, `1, id, n` to save at `id`
-with `n` hints after, and `2, id` to skip as saved at `id`. -/
-partial def MemoHint.codes : MemoHint → Array Nat → Array Nat
-  | .explore children, codes => children.foldl (fun codes child => child.codes codes) (codes.push 0 |>.push children.length)
-  | .save id children, codes =>
-    children.foldl (fun codes child => child.codes codes) (codes.push 1 |>.push id |>.push children.length)
-  | .hit id, codes => codes.push 2 |>.push id
-
 /-- `memoHintsTerm` as numbers (`MemoHint.codes`). -/
 public def memoHintCodesTerm (accept : Config Term → Bool) (depth : Nat) (config : Config Term) : List Nat :=
   ((memoHintsTerm accept depth config).codes #[]).toList
@@ -2967,4 +2978,3 @@ public theorem check_of_checkGuidedTerm {accept : Config Term → Bool} {depth :
   check_of_checkGuided checked
 
 end Lynx.Concurrent
-

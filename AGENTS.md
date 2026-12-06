@@ -156,11 +156,12 @@ Lean elaborates and kernel-checks a module's proofs in parallel, and Lake
 builds independent modules in parallel. Avoid what serializes or slows that
 work:
 
-- A `structure`, `inductive`, or tactic declared with `syntax` or `macro` after
-  proofs. Lean waits for every proof before it to finish, so the cores idle
-  while the slowest one does.
-- A module whose work runs one piece at a time: many `decide +kernel` proofs,
-  whose kernel checks run in declaration order, or slow examples under
+- A `structure`, `inductive`, `partial def`, or tactic declared with `syntax`
+  or `macro` after proofs. Lean waits for every proof before it to finish, so
+  the cores idle while the slowest one does.
+- A module whose work runs one piece at a time: many proofs with large terms,
+  such as those `cbv` builds, whose kernel checks run in declaration order and
+  hold up any `decide +kernel` proof after them, or slow examples under
   `#guard_msgs`, which elaborate on the main thread.
 - A module that imports what only a few of its declarations need. All of it
   waits for that import, though most of it could build alongside.
