@@ -3,7 +3,7 @@ module
 public import Lynx.Term
 public import Lynx.Term.Marked
 
-public section
+@[expose] public section
 
 /-! Portable term hashing, following `make_hash2` in OTP's `erl_term_hashing.c`.
 
@@ -17,7 +17,7 @@ namespace Erlang.erlang
 open Lynx
 
 /-- Bob Jenkins' mixing function, as `MIX` in OTP. -/
-private def mix (a b c : UInt32) : UInt32 × UInt32 × UInt32 :=
+def _root_.Lynx.Hashing.mix (a b c : UInt32) : UInt32 × UInt32 × UInt32 :=
   let a := a - b - c
   let a := a ^^^ (c >>> 13)
   let b := b - c - a
@@ -38,23 +38,25 @@ private def mix (a b c : UInt32) : UInt32 × UInt32 × UInt32 :=
   let c := c ^^^ (b >>> 15)
   (a, b, c)
 
+open Lynx.Hashing
+
 /-- `HCONST * n`, the golden ratio multiples OTP uses to separate term kinds. -/
-private def hconst (n : UInt32) : UInt32 := 0x9e3779b9 * n
+def _root_.Lynx.Hashing.hconst (n : UInt32) : UInt32 := 0x9e3779b9 * n
 
 /-- `UINT32_HASH_2`, mixing two words into the running hash. -/
-private def hashWords (x y constant hash : UInt32) : UInt32 :=
+def _root_.Lynx.Hashing.hashWords (x y constant hash : UInt32) : UInt32 :=
   (mix (constant + x) (constant + y) hash).2.2
 
 /-- `UINT32_HASH`. -/
-private def hashWord (x constant hash : UInt32) : UInt32 :=
+def _root_.Lynx.Hashing.hashWord (x constant hash : UInt32) : UInt32 :=
   hashWords x 0 constant hash
 
-private def wrap (value : Int) : UInt32 := UInt32.ofNat (value % 2 ^ 32).toNat
+def _root_.Lynx.Hashing.wrap (value : Int) : UInt32 := UInt32.ofNat (value % 2 ^ 32).toNat
 
 /-- Integers in `[-2^27, 2^27)` are mixed as signed words; negative ones twice.
 Larger magnitudes are mixed in 64-bit digits, least significant first, which
 matches both large immediates and bignums. -/
-private def hashInteger (value : Int) (hash : UInt32) : UInt32 :=
+def _root_.Lynx.Hashing.hashInteger (value : Int) (hash : UInt32) : UInt32 :=
   if -2 ^ 27 ≤ value ∧ value < 2 ^ 27 then
     let hash := if value < 0 then hashWord (wrap (-value)) (hconst 1) hash else hash
     hashWord (wrap value) (hconst 1) hash
@@ -69,7 +71,7 @@ private def hashInteger (value : Int) (hash : UInt32) : UInt32 :=
     digits value.natAbs hash
 
 /-- The positive zero replaces negative zero before mixing the IEEE words. -/
-private def hashFloat (value : Term.FiniteFloat) (hash : UInt32) : UInt32 :=
+def _root_.Lynx.Hashing.hashFloat (value : Term.FiniteFloat) (hash : UInt32) : UInt32 :=
   let bits :=
     if value.exponent.val = 0 ∧ value.fraction.val = 0 then 0
     else (if value.negative then 2 ^ 63 else 0) + value.exponent.val * 2 ^ 52 + value.fraction.val
@@ -77,7 +79,7 @@ private def hashFloat (value : Term.FiniteFloat) (hash : UInt32) : UInt32 :=
 
 /-- The atom table's hashpjw over the UTF-8 name, in a 64-bit word. Two-byte
 sequences for Latin-1 characters are folded into their code point. -/
-private def atomTableHash (name : String) : UInt32 :=
+def _root_.Lynx.Hashing.atomTableHash (name : String) : UInt32 :=
   let step (h : UInt64) (v : UInt8) : UInt64 :=
     let h := (h <<< 4) + v.toUInt64
     let g := h &&& 0xf0000000
@@ -91,18 +93,18 @@ private def atomTableHash (name : String) : UInt32 :=
   (go 0 name.toUTF8.toList).toUInt32
 
 /-- The leading atom or `[]` of a hash takes its table value without mixing. -/
-private def hashAtom (name : String) (hash : UInt32) : UInt32 :=
+def _root_.Lynx.Hashing.hashAtom (name : String) (hash : UInt32) : UInt32 :=
   if hash = 0 then atomTableHash name else hashWord (atomTableHash name) (hconst 3) hash
 
-private def hashNil (hash : UInt32) : UInt32 :=
+def _root_.Lynx.Hashing.hashNil (hash : UInt32) : UInt32 :=
   if hash = 0 then 3468870702 else hashWord 2 (hconst 2) hash
 
-private def word (bytes : ByteArray) (offset : Nat) : UInt32 :=
+def _root_.Lynx.Hashing.word (bytes : ByteArray) (offset : Nat) : UInt32 :=
   bytes[offset]!.toUInt32 ||| (bytes[offset + 1]!.toUInt32 <<< 8) |||
     (bytes[offset + 2]!.toUInt32 <<< 16) ||| (bytes[offset + 3]!.toUInt32 <<< 24)
 
 /-- Jenkins' lookup2 over the first `length` bytes, as `block_hash` in OTP. -/
-private def blockHash (bytes : ByteArray) (length : Nat) (initial : UInt32) : UInt32 :=
+def _root_.Lynx.Hashing.blockHash (bytes : ByteArray) (length : Nat) (initial : UInt32) : UInt32 :=
   let rec blocks (offset : Nat) (a b c : UInt32) : UInt32 :=
     if offset + 12 ≤ length then
       let (a, b, c) := mix (a + word bytes offset) (b + word bytes (offset + 4))
@@ -120,7 +122,7 @@ private def blockHash (bytes : ByteArray) (length : Nat) (initial : UInt32) : UI
   blocks 0 0x9e3779b9 0x9e3779b9 initial
 
 /-- Whole bytes go through the block hash, then any trailing bits with their count. -/
-private def hashBitstring (bytes : ByteArray) (lastBits : Fin 8) (hash : UInt32) : UInt32 :=
+def _root_.Lynx.Hashing.hashBitstring (bytes : ByteArray) (lastBits : Fin 8) (hash : UInt32) : UInt32 :=
   let whole := if lastBits = 0 then bytes.size else bytes.size - 1
   let constant := hconst 13 + hash
   if bytes.size = 0 then constant
@@ -131,9 +133,9 @@ private def hashBitstring (bytes : ByteArray) (lastBits : Fin 8) (hash : UInt32)
       (hconst 15) hash
 
 /-- Runtime identities the BEAM hashes but Lynx does not model. -/
-private opaque hashIdentity (term : Term) (hash : UInt32) : UInt32
+opaque _root_.Lynx.Hashing.hashIdentity (term : Term) (hash : UInt32) : UInt32
 
-private def byte? : Term → Option UInt32
+def _root_.Lynx.Hashing.byte? : Term → Option UInt32
   | .integer value => if 0 ≤ value ∧ value < 256 then some (wrap value) else none
   | _ => none
 
@@ -152,7 +154,7 @@ private theorem visible_lt {entries : List (Term × Term)} {entry : Term × Term
 mutual
 
 /-- Hash a term into the running hash, in `make_hash2`'s traversal order. -/
-private def hashTerm (hash : UInt32) : Term → UInt32
+def _root_.Lynx.Hashing.hashTerm (hash : UInt32) : Term → UInt32
   | .integer value => hashInteger value hash
   | .float value => hashFloat value hash
   | .atom name => hashAtom name hash
@@ -184,7 +186,7 @@ decreasing_by
 /-- Byte elements are packed four at a time, as strings are. The run ends at
 an improper tail, which is hashed next, or at another element, which is hashed
 before the rest of the list. -/
-private def hashList (hash packed : UInt32) (count : Nat) (head tail : Term) : UInt32 :=
+def _root_.Lynx.Hashing.hashList (hash packed : UInt32) (count : Nat) (head tail : Term) : UInt32 :=
   let flush (hash : UInt32) := if count > 0 then hashWord packed (hconst 4) hash else hash
   match byte? head with
   | some value =>
@@ -201,14 +203,14 @@ decreasing_by all_goals (have := sizeOf_pos head; have := sizeOf_pos tail; simp_
 end
 
 /-- The full 32-bit portable hash of a term. -/
-private def hash2 (term : Term) : UInt32 := hashTerm 0 term
+def _root_.Lynx.Hashing.hash2 (term : Term) : UInt32 := hashTerm 0 term
 
 /-- `erlang:phash2/1`: the portable hash in `[0, 2^27)`. -/
 def «phash2/1» (term : Term) : Except Exception Term :=
   .ok (.integer (hash2 term &&& (2 ^ 27 - 1)).toNat)
 
 /-- `phash2/1`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
-@[expose] def «phash2/1_marked» (term : Term) : Except Exception Term :=
+def «phash2/1_marked» (term : Term) : Except Exception Term :=
   Lynx.Term.Marked.unobserved [term] fun _ => «phash2/1» term
 
 /-- `erlang:phash2/2`: the portable hash in `[0, Range)`, for `Range` in `[1, 2^32]`. -/
@@ -219,7 +221,7 @@ def «phash2/2» (term range : Term) : Except Exception Term :=
   | _ => .error (.error (.atom "badarg"))
 
 /-- `phash2/2`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
-@[expose] def «phash2/2_marked» (term range : Term) : Except Exception Term :=
+def «phash2/2_marked» (term range : Term) : Except Exception Term :=
   Lynx.Term.Marked.unobserved [term] fun _ => «phash2/2» term range
 
 /-- `phash2/1` always returns an integer in `[0, 2^27)`. -/
@@ -420,3 +422,5 @@ theorem phash2_congr {a b : Term} (h : Term.compareExact (Term.fuel a b) a b = .
   simp only [«phash2/1», hash2, (hash_congr _).1 a b (Nat.le_refl _) h 0]
 
 end Erlang.erlang
+
+end

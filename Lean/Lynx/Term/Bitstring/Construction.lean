@@ -3,10 +3,12 @@ module
 public import Lynx.Term
 public import Lynx.Term.Bitstring
 
+@[expose] public section
+
 namespace Lynx.Term.Bitstring
 
 /-- Pack transmission-order bits as a term. The empty list produces the empty binary. -/
-@[expose] public def ofBits (bits : List Bool) : Term :=
+public def ofBits (bits : List Bool) : Term :=
   .bitstring (pack bits) ⟨bits.length % 8, Nat.mod_lt _ (by decide)⟩ (pack_valid bits)
 
 /-- Packing preserves the number of meaningful bits. -/
@@ -51,7 +53,7 @@ public theorem ofBits_toBits_aligned (bytes : ByteArray) : ofBits (toBits bytes 
 
 /-- Build an integer segment. Segment sizes count `unit` bits and must be
 nonnegative integers; the Core unit is a compile-time value in `1..256`. -/
-@[expose] public def integerSegment (value size : Term) (unit : Nat)
+public def integerSegment (value size : Term) (unit : Nat)
     (little : Bool) : Except Exception Term :=
   match value, size with
   | .integer value, .integer size =>
@@ -62,7 +64,7 @@ nonnegative integers; the Core unit is a compile-time value in `1..256`. -/
 
 /-- The bit width of a float segment whose size is computed at runtime. Sizes
 other than nonnegative integers have width one, which no float segment accepts. -/
-@[expose] public def floatWidth (size : Term) (unit : Nat) : Nat :=
+public def floatWidth (size : Term) (unit : Nat) : Nat :=
   match size with
   | .integer size => if 0 ≤ size ∧ 1 ≤ unit then size.toNat * unit else 1
   | _ => 1
@@ -71,7 +73,7 @@ other than nonnegative integers have width one, which no float segment accepts. 
 even, and values beyond the format's range encode infinity. On a 64-bit VM,
 integers in `-2 ^ 59 ≤ value < 2 ^ 59` round directly to binary32, while larger
 integers are first rounded to binary64, failing with badarg if that overflows. -/
-@[expose] public def narrowFloatSegment (value : Term) (width : Nat) (little : Bool) :
+public def narrowFloatSegment (value : Term) (width : Nat) (little : Bool) :
     Except Exception Term :=
   let spec := if width = 16 then Term.FiniteFloat.binary16 else .binary32
   let encoded := match value with
@@ -88,7 +90,7 @@ integers are first rounded to binary64, failing with badarg if that overflows. -
 /-- Encode binary64 fields without rounding. Integer operands are first rounded
 into binary64, failing with badarg if conversion overflows. Binary16 and
 binary32 segments are encoded by `narrowFloatSegment`; other widths raise badarg. -/
-@[expose] public def floatSegment (value : Term) (width : Nat) (little : Bool) : Except Exception Term :=
+public def floatSegment (value : Term) (width : Nat) (little : Bool) : Except Exception Term :=
   if width != 64 then
     if width = 16 ∨ width = 32 then narrowFloatSegment value width little
     else .error (.error (.atom "badarg"))
@@ -105,7 +107,7 @@ binary32 segments are encoded by `narrowFloatSegment`; other widths raise badarg
     | none => .error (.error (.atom "badarg"))
 
 /-- Encode one Unicode scalar as UTF-8. Endianness does not affect UTF-8. -/
-@[expose] public def utf8Segment (value : Term) : Except Exception Term :=
+public def utf8Segment (value : Term) : Except Exception Term :=
   match value with
   | .integer value =>
     if 0 ≤ value ∧ value ≤ 0x10ffff ∧ (value < 0xd800 ∨ 0xdfff < value) then
@@ -122,7 +124,7 @@ binary32 segments are encoded by `narrowFloatSegment`; other widths raise badarg
 
 /-- Encode one Unicode scalar as UTF-16, ordering bytes within each code unit.
 Supplementary scalars emit the high surrogate before the low surrogate. -/
-@[expose] public def utf16Segment (value : Term) (little : Bool) : Except Exception Term :=
+public def utf16Segment (value : Term) (little : Bool) : Except Exception Term :=
   match value with
   | .integer value =>
     if 0 ≤ value ∧ value ≤ 0x10ffff ∧ (value < 0xd800 ∨ 0xdfff < value) then
@@ -135,7 +137,7 @@ Supplementary scalars emit the high surrogate before the low surrogate. -/
   | _ => .error (.error (.atom "badarg"))
 
 /-- Encode one Unicode scalar as UTF-32 without integer-segment truncation. -/
-@[expose] public def utf32Segment (value : Term) (little : Bool) : Except Exception Term :=
+public def utf32Segment (value : Term) (little : Bool) : Except Exception Term :=
   match value with
   | .integer value =>
     if 0 ≤ value ∧ value ≤ 0x10ffff ∧ (value < 0xd800 ∨ 0xdfff < value) then
@@ -145,7 +147,7 @@ Supplementary scalars emit the high surrogate before the low surrogate. -/
 
 /-- Copy a whole bitstring or a sized prefix. Whole segments must have a bit
 length divisible by their unit; sized segments may consume an unaligned input. -/
-@[expose] public def binarySegment (value size : Term) (unit : Nat) : Except Exception Term :=
+public def binarySegment (value size : Term) (unit : Nat) : Except Exception Term :=
   match value with
   | .bitstring bytes last _ =>
     if 1 ≤ unit ∧ unit ≤ 256 then
@@ -162,7 +164,7 @@ length divisible by their unit; sized segments may consume an unaligned input. -
   | _ => .error (.error (.atom "badarg"))
 
 /-- Concatenate meaningful bits, including segments that cross byte boundaries. -/
-@[expose] public def append (left right : Term) : Except Exception Term :=
+public def append (left right : Term) : Except Exception Term :=
   match left, right with
   | .bitstring a ab _, .bitstring b bb _ =>
       if ab = 0 ∧ bb = 0 then
@@ -224,3 +226,5 @@ public theorem append_bits (left right : List Bool) :
   simp [append_eq_bitwise, ofBits, pack_toBits]
 
 end Lynx.Term.Bitstring
+
+end

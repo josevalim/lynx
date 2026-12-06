@@ -5,7 +5,7 @@ public import Lynx.Term.Except
 public import Init.Internal.Order.Basic
 import all Init.Internal.Order.Basic
 
-public section
+@[expose] public section
 
 namespace Lynx.Order
 open Lean.Order

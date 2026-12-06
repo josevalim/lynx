@@ -2,11 +2,13 @@ module
 
 public import Lynx.Term.Bitstring.Construction
 
+@[expose] public section
+
 namespace Lynx.Term.Bitstring
 
 /-- Extract an integer and leave the unconsumed bits. Invalid sizes, operand
 kinds, and short inputs fail the pattern rather than raising an exception. -/
-@[expose] public def matchInteger (input size : Term) (unit : Nat)
+public def matchInteger (input size : Term) (unit : Nat)
     (signed little : Bool) : Option (Term × Term) :=
   match input, size with
   | .bitstring bytes last _, .integer size =>
@@ -69,7 +71,7 @@ public theorem floatSegment_fields (value : Term.FiniteFloat) :
 /-- Extract a binary16 or binary32 float, converted exactly to binary64.
 Non-finite encodings fail the pattern. A zero-width float is `0.0` and
 consumes nothing. -/
-@[expose] public def matchNarrowFloat (input : Term) (width : Nat) (little : Bool) :
+public def matchNarrowFloat (input : Term) (width : Nat) (little : Bool) :
     Option (Term × Term) := do
   if width = 0 then
     match input with
@@ -85,7 +87,7 @@ consumes nothing. -/
 /-- Extract a finite binary64 float. Non-finite encodings fail the pattern.
 Zero, 16, and 32-bit widths are extracted by `matchNarrowFloat`; other widths
 fail the pattern. -/
-@[expose] public def matchFloat (input : Term) (width : Nat) (little : Bool) :
+public def matchFloat (input : Term) (width : Nat) (little : Bool) :
     Option (Term × Term) := do
   if width != 64 then
     if width = 0 ∨ width = 16 ∨ width = 32 then matchNarrowFloat input width little else none
@@ -101,7 +103,7 @@ fail the pattern. -/
 /-- Extract one canonical UTF-8 sequence. Invalid leaders, continuation bytes,
 overlong encodings, surrogate code points, and incomplete sequences fail the pattern.
 The unconsumed suffix may contain arbitrary bits. -/
-@[expose] public def matchUtf8 (input : Term) : Option (Term × Term) :=
+public def matchUtf8 (input : Term) : Option (Term × Term) :=
   match input with
   | .bitstring bytes last _ =>
     let bits := toBits bytes last
@@ -125,7 +127,7 @@ The unconsumed suffix may contain arbitrary bits. -/
 
 /-- Extract one UTF-16 scalar, consuming a high/low surrogate pair together.
 Endianness applies to each code unit, including at unaligned bit positions. -/
-@[expose] public def matchUtf16 (input : Term) (little : Bool) : Option (Term × Term) :=
+public def matchUtf16 (input : Term) (little : Bool) : Option (Term × Term) :=
   match input with
   | .bitstring bytes last _ =>
     let bits := toBits bytes last
@@ -142,7 +144,7 @@ Endianness applies to each code unit, including at unaligned bit positions. -/
   | _ => none
 
 /-- Extract a UTF-32 scalar. Surrogates and values above U+10FFFF fail the pattern. -/
-@[expose] public def matchUtf32 (input : Term) (little : Bool) : Option (Term × Term) :=
+public def matchUtf32 (input : Term) (little : Bool) : Option (Term × Term) :=
   match input with
   | .bitstring bytes last _ =>
     let bits := toBits bytes last
@@ -237,7 +239,7 @@ public theorem matchUtf8_construct (value : Nat) (tail : List Bool)
 length; binary uses eight and bitstring uses one. Alignment is relative to the
 captured segment, so an unaligned start is allowed. Explicit sizes must
 consume exactly the remaining bits. -/
-@[expose] public def matchTail (input size : Term) (unit : Nat) : Bool :=
+public def matchTail (input size : Term) (unit : Nat) : Bool :=
   match input with
   | .bitstring bytes last _ =>
     if 1 ≤ unit ∧ unit ≤ 256 then
@@ -249,7 +251,7 @@ consume exactly the remaining bits. -/
   | _ => Bool.false
 
 /-- Extract a sized bitstring prefix, leaving the remaining bits for later fields. -/
-@[expose] public def matchBinary (input size : Term) (unit : Nat) : Option (Term × Term) :=
+public def matchBinary (input size : Term) (unit : Nat) : Option (Term × Term) :=
   match input, size with
   | .bitstring bytes last _, .integer size =>
     let width := size.toNat * unit
@@ -266,7 +268,7 @@ consume exactly the remaining bits. -/
   | _, _ => none
 
 /-- A pattern without a trailing capture must consume the whole bitstring. -/
-@[expose] public def matchEnd (input : Term) : Bool :=
+public def matchEnd (input : Term) : Bool :=
   match input with
   | .bitstring bytes last _ => bitSize bytes last == 0
   | _ => Bool.false
@@ -789,7 +791,7 @@ public theorem matchBinary_sizeOf_le {input size value rest : Term} {unit : Nat}
 
 /-- Whether a segment size is zero. Comprehensions raise on zero-width generator
 segments, which would otherwise repeat forever. -/
-@[expose] public def zeroWidth : Term → Bool
+public def zeroWidth : Term → Bool
   | .integer width => width == 0
   | _ => Bool.false
 
@@ -915,7 +917,7 @@ variable {β : Sort u}
 /-- Continue with a value and the remaining bits extracted from a bitstring, or
 fall through. The extraction is an ordinary argument, so simp can rewrite it
 before selecting a branch. -/
-@[expose] public def extract (lookup : Option (Term × Term))
+public def extract (lookup : Option (Term × Term))
     (found : Term → Term → β) (missing : Unit → β) : β :=
   match lookup with
   | some (value, rest) => found value rest
@@ -938,7 +940,7 @@ simplify before selecting a branch. -/
   rw [same]
 
 /-- An extraction whose continuation also receives its equation. -/
-@[expose] public def extractWith (lookup : Option (Term × Term))
+public def extractWith (lookup : Option (Term × Term))
     (found : (value rest : Term) → lookup = some (value, rest) → β)
     (missing : Unit → β) : β :=
   match (generalizing := false) equation : lookup with
@@ -984,3 +986,5 @@ public theorem _root_.Lynx.Result.IsPure.extract (lookup : Option (Term × Term)
   | some pair => cases pair; exact foundPure _ _ rfl
 
 end Lynx.Term.Bitstring
+
+end

@@ -4,7 +4,7 @@ public import Lynx.Term
 public import Lynx.Term.Marked
 public import Lynx.Term.Bitstring
 
-public section
+@[expose] public section
 
 /-! Stateless Erlang operators and their generated purity proofs. -/
 
@@ -12,35 +12,35 @@ namespace Erlang.erlang
 
 open Lynx
 
-@[expose] def «and/2» : Term → Term → Except Exception Term
+def «and/2» : Term → Term → Except Exception Term
   | .atom "true", .atom "true" => .ok Term.true
   | .atom "true", .atom "false" | .atom "false", .atom "true"
   | .atom "false", .atom "false" => .ok Term.false
   | _, _ => .error (.error (.atom "badarg"))
 
-@[expose] def «or/2» : Term → Term → Except Exception Term
+def «or/2» : Term → Term → Except Exception Term
   | .atom "false", .atom "false" => .ok Term.false
   | .atom "true", .atom "true" | .atom "true", .atom "false"
   | .atom "false", .atom "true" => .ok Term.true
   | _, _ => .error (.error (.atom "badarg"))
 
-@[expose] def «not/1» : Term → Except Exception Term
+def «not/1» : Term → Except Exception Term
   | .atom "true" => .ok Term.false
   | .atom "false" => .ok Term.true
   | _ => .error (.error (.atom "badarg"))
 
-@[expose] def «is_atom/1» (input : Term) : Except Exception Term :=
+def «is_atom/1» (input : Term) : Except Exception Term :=
   .ok (match input with | .atom _ => Term.true | _ => Term.false)
 
-@[expose] def «is_tuple/1» (input : Term) : Except Exception Term :=
+def «is_tuple/1» (input : Term) : Except Exception Term :=
   .ok (match input with | .tuple _ => Term.true | _ => Term.false)
 
-@[expose] def «tuple_size/1» : Term → Except Exception Term
+def «tuple_size/1» : Term → Except Exception Term
   | .tuple entries => .ok (.integer entries.size)
   | _ => throw (.error (.atom "badarg"))
 
 /-- Erlang tuple positions start at one; invalid positions raise badarg. -/
-@[expose] def «element/2» : Term → Term → Except Exception Term
+def «element/2» : Term → Term → Except Exception Term
   | .integer index, .tuple entries =>
       match if 1 ≤ index then entries[index.toNat - 1]? else none with
       | some value => .ok value
@@ -48,7 +48,7 @@ open Lynx
   | _, _ => throw (.error (.atom "badarg"))
 
 /-- Replace an existing entry using Erlang's one-based tuple positions. -/
-@[expose] def «setelement/3» (index input value : Term) : Except Exception Term :=
+def «setelement/3» (index input value : Term) : Except Exception Term :=
   match index, input with
   | .integer n, .tuple entries =>
     if valid : 1 ≤ n ∧ n ≤ entries.size then
@@ -56,26 +56,26 @@ open Lynx
     else throw (.error (.atom "badarg"))
   | _, _ => throw (.error (.atom "badarg"))
 
-@[expose] def «is_pid/1» (input : Term) : Except Exception Term :=
+def «is_pid/1» (input : Term) : Except Exception Term :=
   .ok (match input with | .pid _ => Term.true | _ => Term.false)
 
-@[expose] def «is_reference/1» (input : Term) : Except Exception Term :=
+def «is_reference/1» (input : Term) : Except Exception Term :=
   .ok (match input with | .reference _ => Term.true | _ => Term.false)
 
-@[expose] def «is_function/1» (input : Term) : Except Exception Term :=
+def «is_function/1» (input : Term) : Except Exception Term :=
   .ok (match input with | .function _ _ _ _ _ => Term.true | _ => Term.false)
 
-@[expose] def «is_number/1» (input : Term) : Except Exception Term :=
+def «is_number/1» (input : Term) : Except Exception Term :=
   .ok (match input with | .integer _ | .float _ => Term.true | _ => Term.false)
 
-@[expose] def «is_boolean/1» (input : Term) : Except Exception Term :=
+def «is_boolean/1» (input : Term) : Except Exception Term :=
   .ok (match input with | .atom "true" | .atom "false" => Term.true | _ => Term.false)
 
-@[expose] def «is_integer/1» (input : Term) : Except Exception Term :=
+def «is_integer/1» (input : Term) : Except Exception Term :=
   .ok (match input with | .integer _ => Term.true | _ => Term.false)
 
 /-- Inclusive integer bounds. Invalid bounds raise badarg, even for noninteger inputs. -/
-@[expose] def «is_integer/3» (input lower upper : Term) : Except Exception Term :=
+def «is_integer/3» (input lower upper : Term) : Except Exception Term :=
   match lower, upper with
   | .integer lo, .integer hi =>
     .ok (match input with
@@ -83,31 +83,31 @@ open Lynx
       | _ => Term.false)
   | _, _ => throw (.error (.atom "badarg"))
 
-@[expose] def «is_map/1» (input : Term) : Except Exception Term :=
+def «is_map/1» (input : Term) : Except Exception Term :=
   .ok (match input with | .map _ => Term.true | _ => Term.false)
 
-@[expose] def «is_float/1» (input : Term) : Except Exception Term :=
+def «is_float/1» (input : Term) : Except Exception Term :=
   .ok (match input with | .float _ => Term.true | _ => Term.false)
 
-@[expose] def «is_bitstring/1» : Term → Except Exception Term
+def «is_bitstring/1» : Term → Except Exception Term
   | .bitstring _ _ _ => .ok Term.true
   | _ => .ok Term.false
 
-@[expose] def «is_binary/1» : Term → Except Exception Term
+def «is_binary/1» : Term → Except Exception Term
   | .bitstring _ 0 _ => .ok Term.true
   | _ => .ok Term.false
 
-@[expose] def «bit_size/1» : Term → Except Exception Term
+def «bit_size/1» : Term → Except Exception Term
   | .bitstring bytes lastBits _ =>
       .ok (.integer (Term.Bitstring.bitSize bytes lastBits))
   | _ => throw (.error (.atom "badarg"))
 
 /-- Partial final bytes count as one byte, as in Erlang's `byte_size/1`. -/
-@[expose] def «byte_size/1» : Term → Except Exception Term
+def «byte_size/1» : Term → Except Exception Term
   | .bitstring bytes _ _ => .ok (.integer bytes.size)
   | _ => throw (.error (.atom "badarg"))
 
-@[expose] def «is_list/1» : Term → Except Exception Term
+def «is_list/1» : Term → Except Exception Term
   | .nil => .ok Term.true
   | .cons _ _ => .ok Term.true
   | _ => .ok Term.false
@@ -122,7 +122,7 @@ private theorem float_elim_ne_integer (value : Option Term.FiniteFloat) (sum : I
       (.ok (.integer sum) : Except Exception Term) := by
   cases value <;> nofun
 
-@[expose] def «+/2» : Term → Term → Except Exception Term
+def «+/2» : Term → Term → Except Exception Term
   | .integer x, .integer y => .ok (.integer (x + y))
   | .float x, .float y => (x.add y).elim
     (throw (.error (.atom "badarith"))) fun value => .ok (.float value)
@@ -165,7 +165,7 @@ private theorem float_elim_ne_integer (value : Option Term.FiniteFloat) (sum : I
   simp only [«+/2»]
   cases Term.FiniteFloat.ofInt right >>= left.add <;> rfl
 
-@[expose] def «-/2» : Term → Term → Except Exception Term
+def «-/2» : Term → Term → Except Exception Term
   | .integer x, .integer y => .ok (.integer (x - y))
   | .float x, .float y => (x.sub y).elim
     (throw (.error (.atom "badarith"))) fun value => .ok (.float value)
@@ -184,7 +184,7 @@ private theorem float_elim_ne_integer (value : Option Term.FiniteFloat) (sum : I
   cases left <;> simp [«-/2», float_elim_ne_integer]
   omega
 
-@[expose] def «//2» : Term → Term → Except Exception Term
+def «//2» : Term → Term → Except Exception Term
   | .float x, .float y => (x.div y).elim
     (throw (.error (.atom "badarith"))) fun value => .ok (.float value)
   | .integer x, .float y => (Term.FiniteFloat.ofInt x >>= (·.div y)).elim
@@ -196,7 +196,7 @@ private theorem float_elim_ne_integer (value : Option Term.FiniteFloat) (sum : I
     (throw (.error (.atom "badarith"))) fun value => .ok (.float value)
   | _, _ => throw (.error (.atom "badarith"))
 
-@[expose] def «*/2» : Term → Term → Except Exception Term
+def «*/2» : Term → Term → Except Exception Term
   | .integer x, .integer y => .ok (.integer (x * y))
   | .float x, .float y => (x.mul y).elim
     (throw (.error (.atom "badarith"))) fun value => .ok (.float value)
@@ -230,7 +230,7 @@ theorem «*/2_integer_float» (n : Int) (converted value : Term.FiniteFloat)
     rfl
 
 /-- Erlang remainder uses division truncated toward zero, including negative operands. -/
-@[expose] def «rem/2» : Term → Term → Except Exception Term
+def «rem/2» : Term → Term → Except Exception Term
   | .integer x, .integer y =>
       if y = 0 then throw (.error (.atom "badarith"))
       else .ok (.integer (x.tmod y))
@@ -248,7 +248,7 @@ theorem «*/2_integer_float» (n : Int) (converted value : Term.FiniteFloat)
 
 /-- Infinite two's complement AND. For mixed signs, clear the bits of the
 nonnegative operand selected by the complement of the negative operand. -/
-@[expose] def «band/2» : Term → Term → Except Exception Term
+def «band/2» : Term → Term → Except Exception Term
   | .integer (.ofNat x), .integer (.ofNat y) => .ok (.integer (.ofNat (x &&& y)))
   | .integer (.ofNat x), .integer (.negSucc y) => .ok (.integer (.ofNat (x ^^^ (x &&& y))))
   | .integer (.negSucc x), .integer (.ofNat y) => .ok (.integer (.ofNat (y ^^^ (y &&& x))))
@@ -256,12 +256,12 @@ nonnegative operand selected by the complement of the negative operand. -/
   | _, _ => throw (.error (.atom "badarith"))
 
 /-- A negative shift count reverses direction; right shifts preserve the sign. -/
-@[expose] def «bsr/2» : Term → Term → Except Exception Term
+def «bsr/2» : Term → Term → Except Exception Term
   | .integer x, .integer (.ofNat n) => .ok (.integer (x >>> n))
   | .integer x, .integer (.negSucc n) => .ok (.integer (x <<< (n + 1)))
   | _, _ => throw (.error (.atom "badarith"))
 
-@[expose] def «bsl/2» : Term → Term → Except Exception Term
+def «bsl/2» : Term → Term → Except Exception Term
   | .integer x, .integer (.ofNat n) => .ok (.integer (x <<< n))
   | .integer x, .integer (.negSucc n) => .ok (.integer (x >>> (n + 1)))
   | _, _ => throw (.error (.atom "badarith"))
@@ -277,10 +277,10 @@ theorem «band/2_mask» (value : Int) (bits : Nat) (nonnegative : 0 ≤ value) :
   rw [mask]
   simp [«band/2», Nat.and_two_pow_sub_one_eq_mod, Int.natCast_emod]
 
-@[expose] def «==/2» (left right : Term) : Except Exception Term :=
+def «==/2» (left right : Term) : Except Exception Term :=
   .ok (if Term.equal (Term.fuel left right) left right then Term.true else Term.false)
 
-@[expose] def «/=/2» (left right : Term) : Except Exception Term :=
+def «/=/2» (left right : Term) : Except Exception Term :=
   .ok (if Term.equal (Term.fuel left right) left right then Term.false else Term.true)
 
 @[simp] theorem «==/2_integers» (x y : Int) :
@@ -291,10 +291,10 @@ theorem «band/2_mask» (value : Int) (bits : Nat) (nonnegative : 0 ≤ value) :
     «/=/2» (.integer x) (.integer y) = .ok (if x = y then Term.false else Term.true) := by
   simp [«/=/2»]
 
-@[expose] def «=:=/2» (left right : Term) : Except Exception Term :=
+def «=:=/2» (left right : Term) : Except Exception Term :=
   .ok (if Term.equalExact (Term.fuel left right) left right then Term.true else Term.false)
 
-@[expose] def «=/=/2» (left right : Term) : Except Exception Term :=
+def «=/=/2» (left right : Term) : Except Exception Term :=
   .ok (if Term.equalExact (Term.fuel left right) left right then Term.false else Term.true)
 
 @[simp] theorem «=:=/2_integers» (x y : Int) :
@@ -305,32 +305,32 @@ theorem «band/2_mask» (value : Int) (bits : Nat) (nonnegative : 0 ≤ value) :
     «=/=/2» (.integer x) (.integer y) = .ok (if x = y then Term.false else Term.true) := by
   simp [«=/=/2»]
 
-@[expose] def «</2» (left right : Term) : Except Exception Term :=
+def «</2» (left right : Term) : Except Exception Term :=
   .ok (if (Term.compare (Term.fuel left right) left right).isLT then Term.true else Term.false)
 
 /-- `</2`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
-@[expose] def «</2_marked» (left right : Term) : Except Exception Term :=
+def «</2_marked» (left right : Term) : Except Exception Term :=
   Lynx.Term.Marked.unobserved [left, right] fun _ => «</2» left right
 
-@[expose] def «>/2» (left right : Term) : Except Exception Term :=
+def «>/2» (left right : Term) : Except Exception Term :=
   .ok (if (Term.compare (Term.fuel left right) left right).isGT then Term.true else Term.false)
 
 /-- `>/2`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
-@[expose] def «>/2_marked» (left right : Term) : Except Exception Term :=
+def «>/2_marked» (left right : Term) : Except Exception Term :=
   Lynx.Term.Marked.unobserved [left, right] fun _ => «>/2» left right
 
-@[expose] def «=</2» (left right : Term) : Except Exception Term :=
+def «=</2» (left right : Term) : Except Exception Term :=
   .ok (if (Term.compare (Term.fuel left right) left right).isLE then Term.true else Term.false)
 
 /-- `=</2`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
-@[expose] def «=</2_marked» (left right : Term) : Except Exception Term :=
+def «=</2_marked» (left right : Term) : Except Exception Term :=
   Lynx.Term.Marked.unobserved [left, right] fun _ => «=</2» left right
 
-@[expose] def «>=/2» (left right : Term) : Except Exception Term :=
+def «>=/2» (left right : Term) : Except Exception Term :=
   .ok (if (Term.compare (Term.fuel left right) left right).isGE then Term.true else Term.false)
 
 /-- `>=/2`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
-@[expose] def «>=/2_marked» (left right : Term) : Except Exception Term :=
+def «>=/2_marked» (left right : Term) : Except Exception Term :=
   Lynx.Term.Marked.unobserved [left, right] fun _ => «>=/2» left right
 
 @[simp] theorem «>=/2_integers» (x y : Int) :
@@ -352,7 +352,6 @@ theorem «band/2_mask» (value : Int) (bits : Nat) (nonnegative : 0 ≤ value) :
 /-! ### Order laws of the comparison operators -/
 
 section Order
-
 
 private theorem ite_true_iff {condition : Prop} [Decidable condition] :
     (Except.ok (if condition then Term.true else Term.false) : Except Exception Term) = .ok Term.true ↔
@@ -442,7 +441,7 @@ theorem «</2_trichotomy» (a b : Term) :
 
 end Order
 
-@[expose] def «++/2» : Term → Term → Except Exception Term
+def «++/2» : Term → Term → Except Exception Term
   | .nil, right => .ok right
   | .cons head tail, right => do
       let rest ← «++/2» tail right
@@ -450,21 +449,21 @@ end Order
   | _, _ => throw (.error (.atom "badarg"))
 
 /-- Removes, for each element of the right list, the first exactly equal element of the left one. -/
-@[expose] def «--/2» (left right : Term) : Except Exception Term :=
+def «--/2» (left right : Term) : Except Exception Term :=
   match Term.properList? left, Term.properList? right with
   | some xs, some ys =>
     .ok (Term.list (ys.foldl (fun acc y => acc.eraseP fun x => Term.equalExact (Term.fuel x y) x y) xs))
   | _, _ => throw (.error (.atom "badarg"))
 
-@[expose] def «xor/2» : Term → Term → Except Exception Term
+def «xor/2» : Term → Term → Except Exception Term
   | .atom "true", .atom "false" | .atom "false", .atom "true" => .ok Term.true
   | .atom "true", .atom "true" | .atom "false", .atom "false" => .ok Term.false
   | _, _ => throw (.error (.atom "badarg"))
 
 /-- No port values are represented by the local runtime. -/
-@[expose] def «is_port/1» (_ : Term) : Except Exception Term := .ok Term.false
+def «is_port/1» (_ : Term) : Except Exception Term := .ok Term.false
 
-@[expose] def «is_function/2» (input arity : Term) : Except Exception Term :=
+def «is_function/2» (input arity : Term) : Except Exception Term :=
   match arity with
   | .integer n =>
     if n < 0 then throw (.error (.atom "badarg"))
@@ -473,16 +472,16 @@ end Order
       | _ => Term.false)
   | _ => throw (.error (.atom "badarg"))
 
-@[expose] def «hd/1» : Term → Except Exception Term
+def «hd/1» : Term → Except Exception Term
   | .cons head _ => .ok head
   | _ => throw (.error (.atom "badarg"))
 
-@[expose] def «tl/1» : Term → Except Exception Term
+def «tl/1» : Term → Except Exception Term
   | .cons _ tail => .ok tail
   | _ => throw (.error (.atom "badarg"))
 
 /-- Unlike is_list/1, length/1 requires a proper list. -/
-@[expose] def «length/1» : Term → Except Exception Term
+def «length/1» : Term → Except Exception Term
   | .nil => .ok (.integer 0)
   | .cons _ tail => do
     let .integer n ← «length/1» tail | throw (.error (.atom "badarg"))
@@ -490,7 +489,7 @@ end Order
   | _ => throw (.error (.atom "badarg"))
 
 /-- Construct a tuple within the BEAM arity limit. -/
-@[expose] def «make_tuple/2» (size value : Term) : Except Exception Term :=
+def «make_tuple/2» (size value : Term) : Except Exception Term :=
   match size with
   | .integer n =>
     if 0 ≤ n ∧ n ≤ 16777215 then .ok (.tuple (Array.replicate n.toNat value))
@@ -498,13 +497,13 @@ end Order
   | _ => throw (.error (.atom "badarg"))
 
 /-- Tuple arity or the number of complete bytes in a bitstring. -/
-@[expose] def «size/1» : Term → Except Exception Term
+def «size/1» : Term → Except Exception Term
   | .tuple entries => .ok (.integer entries.size)
   | .bitstring bytes lastBits _ =>
     .ok (.integer (Term.Bitstring.bitSize bytes lastBits / 8))
   | _ => throw (.error (.atom "badarg"))
 
-@[expose] def «map_get/2» (key input : Term) : Except Exception Term :=
+def «map_get/2» (key input : Term) : Except Exception Term :=
   match input with
   | .map entries =>
     match entries.find? (fun entry => Term.equalExact (Term.fuel key entry.1) key entry.1) with
@@ -512,41 +511,41 @@ end Order
     | none => throw (.error (.tuple #[.atom "badkey", key]))
   | _ => throw (.error (.tuple #[.atom "badmap", input]))
 
-@[expose] def «is_map_key/2» (key input : Term) : Except Exception Term :=
+def «is_map_key/2» (key input : Term) : Except Exception Term :=
   match input with
   | .map entries => .ok (if entries.any (fun entry => Term.equalExact (Term.fuel key entry.1) key entry.1)
     then Term.true else Term.false)
   | _ => throw (.error (.tuple #[.atom "badmap", input]))
 
 /-- The map representation retains shadowed entries, which count only once. -/
-@[expose] def «map_size/1» : Term → Except Exception Term
+def «map_size/1» : Term → Except Exception Term
   | .map entries => .ok (.integer
       ((entries.map Prod.fst).eraseDupsBy (fun a b => Term.equalExact (Term.fuel a b) a b)).length)
   | input => throw (.error (.tuple #[.atom "badmap", input]))
 
-@[expose] def «min/2» (left right : Term) : Except Exception Term :=
+def «min/2» (left right : Term) : Except Exception Term :=
   .ok (if (Term.compare (Term.fuel left right) left right).isLE then left else right)
 
 /-- `min/2`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
-@[expose] def «min/2_marked» (left right : Term) : Except Exception Term :=
+def «min/2_marked» (left right : Term) : Except Exception Term :=
   Lynx.Term.Marked.unobserved [left, right] fun _ => «min/2» left right
 
-@[expose] def «max/2» (left right : Term) : Except Exception Term :=
+def «max/2» (left right : Term) : Except Exception Term :=
   .ok (if (Term.compare (Term.fuel left right) left right).isGE then left else right)
 
 /-- `max/2`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
-@[expose] def «max/2_marked» (left right : Term) : Except Exception Term :=
+def «max/2_marked» (left right : Term) : Except Exception Term :=
   Lynx.Term.Marked.unobserved [left, right] fun _ => «max/2» left right
 
 /-- The runtime models a local node with distribution disabled. -/
-@[expose] def «node/0» : Except Exception Term := .ok (.atom "nonode@nohost")
+def «node/0» : Except Exception Term := .ok (.atom "nonode@nohost")
 
-@[expose] def «node/1» : Term → Except Exception Term
+def «node/1» : Term → Except Exception Term
   | .pid _ | .reference _ => «node/0»
   | _ => throw (.error (.atom "badarg"))
 
 /-- Negative lengths select bytes preceding the supplied position. -/
-@[expose] def «binary_part/3» : Term → Term → Term → Except Exception Term
+def «binary_part/3» : Term → Term → Term → Except Exception Term
   | .bitstring bytes 0 _, .integer position, .integer length =>
     let start := if length < 0 then position + length else position
     let stop := if length < 0 then position else position + length
@@ -562,7 +561,7 @@ theorem binary_part_whole (bytes : ByteArray) :
   have nonneg : ¬ ((bytes.size : Int) < 0) := by omega
   simp [«binary_part/3», nonneg, ByteArray.extract_zero_size]
 
-@[expose] def «binary_part/2» (input range : Term) : Except Exception Term :=
+def «binary_part/2» (input range : Term) : Except Exception Term :=
   match range with
   | .tuple entries =>
     match entries.toList with
@@ -570,54 +569,54 @@ theorem binary_part_whole (bytes : ByteArray) :
     | _ => throw (.error (.atom "badarg"))
   | _ => throw (.error (.atom "badarg"))
 
-@[expose] def «+/1» : Term → Except Exception Term
+def «+/1» : Term → Except Exception Term
   | .integer n => .ok (.integer n)
   | .float f => .ok (.float f)
   | _ => throw (.error (.atom "badarith"))
 
-@[expose] def «-/1» : Term → Except Exception Term
+def «-/1» : Term → Except Exception Term
   | .integer n => .ok (.integer (-n))
   | .float f => .ok (.float { f with negative := !f.negative })
   | _ => throw (.error (.atom "badarith"))
 
 @[simp] theorem «-/1_integer» (n : Int) : «-/1» (.integer n) = .ok (.integer (-n)) := rfl
 
-@[expose] def «abs/1» : Term → Except Exception Term
+def «abs/1» : Term → Except Exception Term
   | .integer n => .ok (.integer n.natAbs)
   | .float f => .ok (.float { f with negative := false })
   | _ => throw (.error (.atom "badarg"))
 
-@[expose] def «float/1» : Term → Except Exception Term
+def «float/1» : Term → Except Exception Term
   | .float f => .ok (.float f)
   | .integer n => match Term.FiniteFloat.ofInt n with
     | some f => .ok (.float f)
     | none => throw (.error (.atom "badarg"))
   | _ => throw (.error (.atom "badarg"))
 
-@[expose] def «floor/1» : Term → Except Exception Term
+def «floor/1» : Term → Except Exception Term
   | .integer n => .ok (.integer n)
   | .float f => .ok (.integer f.toRat.floor)
   | _ => throw (.error (.atom "badarg"))
 
-@[expose] def «ceil/1» : Term → Except Exception Term
+def «ceil/1» : Term → Except Exception Term
   | .integer n => .ok (.integer n)
   | .float f => .ok (.integer f.toRat.ceil)
   | _ => throw (.error (.atom "badarg"))
 
-@[expose] def «trunc/1» : Term → Except Exception Term
+def «trunc/1» : Term → Except Exception Term
   | .integer n => .ok (.integer n)
   | .float f => .ok (.integer (f.toRat.num.tdiv f.toRat.den))
   | _ => throw (.error (.atom "badarg"))
 
 /-- Round ties away from zero, rather than IEEE's ties to even. -/
-@[expose] def «round/1» : Term → Except Exception Term
+def «round/1» : Term → Except Exception Term
   | .integer n => .ok (.integer n)
   | .float f =>
     let magnitude := (f.magnitude + (1 / 2 : Rat)).floor
     .ok (.integer (if f.negative then -magnitude else magnitude))
   | _ => throw (.error (.atom "badarg"))
 
-@[expose] def «div/2» : Term → Term → Except Exception Term
+def «div/2» : Term → Term → Except Exception Term
   | .integer x, .integer y =>
     if y = 0 then throw (.error (.atom "badarith"))
     else .ok (.integer (x.tdiv y))
@@ -633,18 +632,18 @@ theorem binary_part_whole (bytes : ByteArray) :
     «div/2» (.integer x) (.integer y) = .ok (.integer (x / y)) := by
   simp [«div/2», nonzero, Int.tdiv_eq_ediv_of_nonneg nonnegative]
 
-@[expose] def «bnot/1» : Term → Except Exception Term
+def «bnot/1» : Term → Except Exception Term
   | .integer x => .ok (.integer (-x - 1))
   | _ => throw (.error (.atom "badarith"))
 
-@[expose] def «bor/2» : Term → Term → Except Exception Term
+def «bor/2» : Term → Term → Except Exception Term
   | .integer (.ofNat x), .integer (.ofNat y) => .ok (.integer (.ofNat (x ||| y)))
   | .integer (.ofNat x), .integer (.negSucc y) => .ok (.integer (.negSucc (y ^^^ (y &&& x))))
   | .integer (.negSucc x), .integer (.ofNat y) => .ok (.integer (.negSucc (x ^^^ (x &&& y))))
   | .integer (.negSucc x), .integer (.negSucc y) => .ok (.integer (.negSucc (x &&& y)))
   | _, _ => throw (.error (.atom "badarith"))
 
-@[expose] def «bxor/2» : Term → Term → Except Exception Term
+def «bxor/2» : Term → Term → Except Exception Term
   | .integer (.ofNat x), .integer (.ofNat y) => .ok (.integer (.ofNat (x ^^^ y)))
   | .integer (.ofNat x), .integer (.negSucc y) => .ok (.integer (.negSucc (x ^^^ y)))
   | .integer (.negSucc x), .integer (.ofNat y) => .ok (.integer (.negSucc (x ^^^ y)))
@@ -652,3 +651,5 @@ theorem binary_part_whole (bytes : ByteArray) :
   | _, _ => throw (.error (.atom "badarith"))
 
 end Erlang.erlang
+
+end

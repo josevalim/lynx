@@ -41,30 +41,35 @@ instead of adding helper functions to `Erlang.maps` or other Erlang modules.
 
 Use Lean's `module` system with explicit `public` declarations and deliberate
 `public import` re-exports. Update `LynxTest/PublicApi.lean` for exported API
-changes. Its snapshot must check actual public declarations without excluding
-modules by name. Those of the concurrency model (`Lynx.Concurrent`) that are
-public only for the kernel to unfold are checked by count, and those that public
-statements outside it, the docs or the runner name are listed. Keep implementation details private.
+changes. Its snapshot checks actual public declarations, except the runtime's
+(described below), which are public by default. Those of the concurrency model
+(`Lynx.Concurrent`) that are public only for the kernel to unfold are checked by
+count, and those that public statements outside it, the docs or the runner name
+are listed. Keep implementation details private.
 
 Client code, translated programs, integration proofs, and benchmarks must use
 ordinary imports of the public Lynx and Erlang entry points. Do not use
 `import all` on runtime library modules to bypass their public proof interface.
-Expose (`@[expose]`) the body of every function translated code can call: the
-built-ins, and the runtime helpers the decoder emits. The kernel evaluates
-programs by unfolding them, so the definitions those reach are exposed too,
-which makes them public, and so helpers go in `Lynx.*`. Define them by
-structural recursion or fuel, as the kernel does not reduce well-founded
-recursion. `lynx_internal_equivariant_remaining` checks both, from every
-function translated code calls and from the concurrency model's checks, Lean's
-definitions included, and fails on a hidden definition they reach that
-`unexposed` (`Lynx/Equivariant/Builtins.lean`) does not list: those opaque on
-purpose, those yet to be exposed, Lean's, and the hashes of memoization, which
-the kernel never computes. They are exposed for
-evaluation, not as an interface for proofs: state public lemmas for what
-proofs need of them, and outside the module that defines them prefer those
-lemmas to unfolding them in new proofs, as `lib/lynx.ex` advises users. The
-equivariance automation, which walks their bodies, is the exception. Keep
-other helpers private.
+The runtime (`Lynx/Term.lean`, `Lynx/Term/**` but the runner and the float
+rounding proofs, and `Lynx/Modules/**`) is public and exposed by default: each
+module opens with `@[expose] public section`, so every function translated
+code can call, and every definition those reach, has a body the kernel unfolds
+as it evaluates programs. Helpers are therefore public, and so go in `Lynx.*`,
+named after the file they serve (`Lynx.Binary`, `Lynx.Conversions`,
+`Lynx.Hashing`, `Lynx.Sets`), which `LynxTest/PublicApi.lean` checks. Define
+them by structural recursion or fuel: the kernel reduces well-founded recursion
+only over a `Nat` measure (`WellFounded.Nat.fix`). Opt out explicitly, with
+`opaque` or `@[no_expose]`, and keep helpers only proofs use private.
+`lynx_internal_equivariant_remaining` checks that the kernel can unfold what
+the functions translated code calls and the concurrency model's checks reach,
+Lean's definitions included, and fails on a hidden definition that `unexposed`
+(`Lynx/Equivariant/Builtins.lean`) does not list: those opaque on purpose,
+float arithmetic and parsing, Lean's, and the hashes of memoization, which the
+kernel never computes. These bodies are exposed for evaluation, not as an
+interface for proofs: state public lemmas for what proofs need of them, and
+outside the module that defines them prefer those lemmas to unfolding them in
+new proofs, as `lib/lynx.ex` advises users. The equivariance automation, which
+walks their bodies, is the exception.
 `import all` is reserved for intentional dependencies within the implementation
 and for proof audits that inspect private declarations in test modules.
 

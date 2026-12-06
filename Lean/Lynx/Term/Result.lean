@@ -6,17 +6,17 @@ public import Lynx.Term.DataTypes
 with the equations proofs and well-founded preprocessing need. Their `Except`
 counterparts for pure code are in `Lynx.Term.Except`. -/
 
-public section
+@[expose] public section
 
 namespace Lynx.Result
 
 /-- Erlang guards select their body only on the atom `true`. -/
-@[expose] def guardPassed : Result → Bool
+def guardPassed : Result → Bool
   | .ok (.atom value) => value == "true"
   | _ => false
 
 /-- Run a Core guard, falling through on exceptions and values other than `true`. -/
-@[expose] def guard (computation : Result) (body next : Unit → Result α) : Result α :=
+def guard (computation : Result) (body next : Unit → Result α) : Result α :=
   computation.tryWith
     (fun value => match value with | .atom "true" => body () | _ => next ())
     (fun _ => next ())
@@ -37,7 +37,7 @@ namespace Lynx.Result
   · exact fun _ => nextPure ()
 
 /-- Whether a computation did not return. -/
-@[expose] def isExhausted : Result α → Bool
+def isExhausted : Result α → Bool
   | .error .exhausted => true
   | _ => false
 

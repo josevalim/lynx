@@ -6,7 +6,7 @@ public import Lynx.Term.Bitstring
 private instance : Repr ByteArray where
   reprPrec bytes prec := reprPrec bytes.data prec
 
-public section
+@[expose] public section
 
 namespace Lynx
 
@@ -46,7 +46,7 @@ deriving Repr
 namespace Term
 
 /-- A proper list of the given elements. -/
-@[expose, reducible] def list : List Term → Term
+@[reducible] def list : List Term → Term
   | [] => .nil
   | head :: tail => .cons head (list tail)
 
@@ -73,26 +73,26 @@ instance : Inhabited Exception := ⟨.exhausted⟩
 namespace Exception
 
 /-- Handlers never receive `exhausted`, so its class is never observed. -/
-@[expose] def classTerm : Exception → Term
+def classTerm : Exception → Term
   | .error _ => .atom "error"
   | .throw _ => .atom "throw"
   | .exit _ => .atom "exit"
   | .exhausted => .atom "exhausted"
 
 /-- Handlers never receive `exhausted`, so its reason is never observed. -/
-@[expose] def reason : Exception → Term
+def reason : Exception → Term
   | .error value | .throw value | .exit value => value
   | .exhausted => .atom "exhausted"
 
 /-- Raw Core exception tokens retain their class when re-raised. -/
-@[expose] def withReason : Exception → Term → Exception
+def withReason : Exception → Term → Exception
   | .error _, value => .error value
   | .throw _, value => .throw value
   | .exit _, value => .exit value
   | .exhausted, _ => .exhausted
 
 /-- Stack frames are not recorded by the runtime model. -/
-@[expose] def stacktrace (_ : Exception) : Term := .nil
+def stacktrace (_ : Exception) : Term := .nil
 
 /-- Why computations stopped without returning, as compiled code records them
 for reports, by the thread that evaluates them, as searches running at the same
@@ -122,14 +122,14 @@ private unsafe def exhaustedByImpl (reason : String) : Exception :=
 
 /-- `exhausted`, for the given reason, which compiled code records for reports,
 such as the counterexamples `lynx_counterexample` finds. Proofs see `exhausted`. -/
-@[expose, never_extract, implemented_by exhaustedByImpl]
+@[never_extract, implemented_by exhaustedByImpl]
 def exhaustedBy (_reason : String) : Exception := .exhausted
 
 @[simp] theorem exhaustedBy_eq (reason : String) : exhaustedBy reason = .exhausted := rfl
 
 /-- Forget the reasons this thread recorded, and return `value`, which compiled
 code evaluates with to order the evaluation after forgetting. -/
-@[noinline] def forgetReasons {α : Type} (value : α) : BaseIO α := do
+@[noinline, no_expose] def forgetReasons {α : Type} (value : α) : BaseIO α := do
   let thread ← IO.getTID
   exhaustionReasons.modify fun threads => threads.filter (·.1 != thread)
   pure value
@@ -137,7 +137,7 @@ code evaluates with to order the evaluation after forgetting. -/
 /-- The reasons this thread recorded once `value` is evaluated, which compiled
 code passes to order the read after the evaluation that records them. Reading
 its address, which is never 0, keeps compiled code from dropping the evaluation. -/
-@[noinline] unsafe def reasonsAfter {α : Type u} (value : α) : BaseIO (Array String) := do
+@[noinline, no_expose] unsafe def reasonsAfter {α : Type u} (value : α) : BaseIO (Array String) := do
   let thread ← IO.getTID
   if ptrAddrUnsafe value == 0 then pure #[] else
     return threadReasons thread (← exhaustionReasons.get)
@@ -315,7 +315,7 @@ inductive Result : (α : Type := Term) → Type 1 where
 
 /-- Validate before scanning, including when a matching message is queued.
 Positive durations are abstract scheduler events, not elapsed milliseconds. -/
-@[expose] def ReceiveTimeout.ofTerm : Term → Result ReceiveTimeout
+def ReceiveTimeout.ofTerm : Term → Result ReceiveTimeout
   | .atom "infinity" => .ok .infinity
   | .integer n =>
       if n < 0 || n > 4294967295 then .error (.error (.atom "timeout_value"))
@@ -324,7 +324,7 @@ Positive durations are abstract scheduler events, not elapsed milliseconds. -/
 
 namespace Result
 
-@[expose] protected def bind (computation : Result α) (next : α → Result β) : Result β :=
+protected def bind (computation : Result α) (next : α → Result β) : Result β :=
   match computation with
   | .ok value => next value
   | .error exception => .error exception
@@ -343,7 +343,7 @@ instance : Monad @Result where
 
 /-- Validate once before receiving. Every consumed message and timeout is a
 scheduler boundary before its continuation, including queued matches. -/
-@[expose] def receiveWith (timeout : Term) (select : Environment → Term → Option β)
+def receiveWith (timeout : Term) (select : Environment → Term → Option β)
     (next : Option β → Result α) : Result α := do
   let duration ← ReceiveTimeout.ofTerm timeout
   .receive duration select next
@@ -360,7 +360,7 @@ instance : MonadStateOf Environment @Result where
 
 /-- Handle exceptions raised by the computation. `exhausted` is not an Erlang
 exception, so it propagates without reaching the handler. -/
-@[expose] protected def handle (computation : Result α) (handler : Exception → Result α) : Result α :=
+protected def handle (computation : Result α) (handler : Exception → Result α) : Result α :=
   match computation with
   | .ok value => .ok value
   | .error .exhausted => .error .exhausted
@@ -377,7 +377,7 @@ exception, so it propagates without reaching the handler. -/
 
 /-- Catch only the protected computation. Exceptions raised by either
 continuation propagate to an enclosing handler. -/
-@[expose] def tryWith (computation : Result α) (next : α → Result β)
+def tryWith (computation : Result α) (next : α → Result β)
     (handler : Exception → Result β) : Result β :=
   Result.bind
     (Result.handle (Result.bind computation (fun value => .ok (Except.ok value)))
@@ -402,7 +402,7 @@ continuation propagate to an enclosing handler. -/
 selected only after the left one returns `false`; other values raise `badarg`,
 or `badbool` for Elixir. Like `||`, compiled code inlines it so that the right
 operand is not evaluated before the choice. -/
-@[expose, macro_inline] def orElse (left right : Result) (badbool : Bool := false) : Result :=
+@[macro_inline] def orElse (left right : Result) (badbool : Bool := false) : Result :=
   Result.bind left fun value => match value with
     | .atom "true" => .ok (.atom "true")
     | .atom "false" => right
@@ -413,7 +413,7 @@ operand is not evaluated before the choice. -/
 is selected only after the left one returns `true`; other values raise `badarg`,
 or `badbool` for Elixir. Like `&&`, compiled code inlines it so that the right
 operand is not evaluated before the choice. -/
-@[expose, macro_inline] def andAlso (left right : Result) (badbool : Bool := false) : Result :=
+@[macro_inline] def andAlso (left right : Result) (badbool : Bool := false) : Result :=
   Result.bind left fun value => match value with
     | .atom "true" => right
     | .atom "false" => .ok (.atom "false")
@@ -503,7 +503,7 @@ instance : LawfulMonad @Result := LawfulMonad.mk' _
   (bind_assoc := bind_assoc_proof)
 
 /-- A pure computation is already terminal and therefore independent of runtime state. -/
-@[expose] def IsPure : Result α → Prop
+def IsPure : Result α → Prop
   | .ok _ | .error _ => True
   | _ => False
 
@@ -594,7 +594,7 @@ theorem IsPure.shared (next : α → Result β) (body : (α → Result β) → R
 
 /-- A guard may read its process environment, but cannot modify it, schedule,
 or make unresolved calls. Every environment read must eventually terminate. -/
-@[expose] def IsReadOnly : Result α → Prop
+def IsReadOnly : Result α → Prop
   | .ok _ | .error _ => True
   | .get next => ∀ env, IsReadOnly (next env)
   | _ => False
@@ -666,7 +666,7 @@ or make unresolved calls. Every environment read must eventually terminate. -/
   split <;> simp_all
 
 /-- Evaluate a proven read-only computation without invoking the scheduler. -/
-@[expose] def toExceptRead (computation : Result α) (env : Environment)
+def toExceptRead (computation : Result α) (env : Environment)
     (readOnly : IsReadOnly computation) : Except Exception α :=
   match computation with
   | .ok value => .ok value
@@ -777,13 +777,13 @@ end Lynx.Term
 namespace Lynx.Result
 
 /-- Embed a completed call in a resumable computation. -/
-@[expose] public def ofExcept (reply : Except Exception α) : Result α :=
+public def ofExcept (reply : Except Exception α) : Result α :=
   match reply with
   | .ok value => .ok value
   | .error exception => .error exception
 
 /-- Extract a completed call using a kernel-checked purity proof. -/
-@[expose] public def toExcept (computation : Result α) (pure : IsPure computation) : Except Exception α :=
+public def toExcept (computation : Result α) (pure : IsPure computation) : Except Exception α :=
   match computation with
   | .ok value => .ok value
   | .error exception => .error exception
