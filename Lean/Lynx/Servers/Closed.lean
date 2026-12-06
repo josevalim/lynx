@@ -501,16 +501,10 @@ syntax "lynx_root_equivariant" : tactic
 
 /-- Prove what the closure search assumes of a law's ghosts
 (`Lynx.Concurrent.Closure.GhostsAlike`), as `Lynx.Servers.safely_of_closed`
-needs: evaluation shows the root goes on alike whatever pid it spawns an
-instance of a role with, and that the instances of a role start alike. -/
-syntax "lynx_ghosts_alike" : tactic
-
-macro_rules
-  | `(tactic| lynx_ghosts_alike) =>
-    `(tactic| first
-      | exact rfl
-      | fail "lynx_ghosts_alike: evaluation finds that the root goes on differently with the pid of a \
-          client it spawns, or that two instances of a role start differently")
+needs: evaluation in the kernel shows the root goes on alike whatever pid it
+spawns an instance of a role with, and that the instances of a role start
+alike. The runner implements it (`Lynx.Concurrent.evalGhostsAlike`). -/
+syntax (name := ghostsAlikeTactic) "lynx_ghosts_alike" : tactic
 
 private theorem safe_perm (servers clients : Nat) {state : State} {tasks tasks' : List (PID × Concurrent.Task Term)}
     {finished : Option (Except Exception Term)} {exhausted : Bool} (perm : tasks.Perm tasks') :
