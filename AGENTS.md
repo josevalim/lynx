@@ -84,6 +84,15 @@ opaque order, map enumeration or identity hash without a marked variant. Add
 to `allowed` in that test only definitions whose results provably do not
 depend on what they observe.
 
+Those laws also relate each function their programs run to its run on renamed
+arguments, so every built-in, and every helper the decoder emits to build or
+match bitstrings, needs an equivariance lemma, on its marked variant when it
+has one: `f.equivariant`, or `f.equivariantResult` and `f.equivariantExcept`
+for a built-in over any monad, which translated code runs in `Result` or
+`Except` (`Lynx/Equivariant/Builtins.lean`). `LynxTest/EquivariantBuiltins.lean`
+fails when one has none, unless `unproven` lists it, and programs that call one
+it lists cannot have such laws yet.
+
 ### Concurrency
 
 Processes are modeled by the labelled transition system in `Lynx/Concurrent.lean`
@@ -144,7 +153,7 @@ So a new process BIF, or a change to one, goes through every layer:
    - How the request and its reply rename with pids and references
      (`Renaming.request` and `request_state`, `Lynx/Concurrent/Rename.lean`), and
      the BIF's equivariance (`f.equivariant`, `Lynx/Equivariant/Builtins.lean`),
-     or a marked variant when it observes more of them than equality (see
+     on its marked variant when it observes more of them than equality (see
      "Erlang functions"), for laws over any number of turns.
    - Whether it observes the monitor signals processes park
      (`Request.observesParked`, `Lynx/Concurrent.lean`).
