@@ -253,7 +253,7 @@ defmodule GbTreesProofsTest do
       match fields with
       | [] | [_] | _ :: _ :: _ :: _ => simp at requires
       | [count, root] =>
-        cases count <;> simp [Erlang.erlang.«is_integer/1»] at requires
+        cases count <;> simp at requires
         rename_i count
         have nonnegative : 0 ≤ count := by
           by_cases h : 0 ≤ count <;> simp [h] at requires <;> omega

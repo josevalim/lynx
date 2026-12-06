@@ -1228,7 +1228,7 @@ defmodule ListsProofsTest do
               Ordering.isGT_iff_eq_gt, Int.compare_eq_gt, Erlang.erlang.«and/2»,
               show (1 : Int) < ↑i+1+1 by omega]
             omega
-      cases first <;> simp [«sequence_formula:requires/4», Erlang.erlang.«is_integer/1»] at requires
+      cases first <;> simp [«sequence_formula:requires/4»] at requires
       rename_i a
       cases last <;> simp at requires
       rename_i b

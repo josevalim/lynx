@@ -40,11 +40,10 @@ defmodule RangeProofsTest do
         split
         · simp only [Lynx.Term.integer.injEq] at *
           omega
-        · simp [Erlang.erlang.«is_integer/1»,
-            Erlang.erlang.«>/2», Ordering.isGT_iff_eq_gt, Int.compare_eq_gt,
+        · simp [Erlang.erlang.«>/2», Ordering.isGT_iff_eq_gt, Int.compare_eq_gt,
             positive]
       cases left <;>
-        simp [«extended_gcd_obeys_bezout:requires/2», Erlang.erlang.«is_integer/1»] at requires
+        simp [«extended_gcd_obeys_bezout:requires/2»] at requires
       rename_i a
       cases right <;> simp at requires
       rename_i b
@@ -119,8 +118,7 @@ defmodule RangeProofsTest do
             have abs := Int.ofNat_natAbs_of_nonpos (show b ≤ 0 by omega)
             refine ⟨0, -1, ?_, by simp [abs]⟩
             unfold Elixir.Integer.«extended_gcd/2»
-            simp [Erlang.erlang.«is_integer/1»,
-              Erlang.erlang.«-/1», Erlang.erlang.«>/2», Ordering.isGT_iff_eq_gt,
+            simp [Erlang.erlang.«-/1», Erlang.erlang.«>/2», Ordering.isGT_iff_eq_gt,
               Int.compare_eq_gt, bZero, positive, negative, abs]
         · by_cases bZero : b = 0
           · clear run
@@ -129,20 +127,18 @@ defmodule RangeProofsTest do
             · have abs := Int.natAbs_of_nonneg (show 0 ≤ a by omega)
               refine ⟨1, 0, ?_, by simp [abs]⟩
               unfold Elixir.Integer.«extended_gcd/2»
-              simp [Erlang.erlang.«is_integer/1»,
-                Erlang.erlang.«>/2», Ordering.isGT_iff_eq_gt,
+              simp [Erlang.erlang.«>/2», Ordering.isGT_iff_eq_gt,
                 Int.compare_eq_gt, aZero, positive, abs]
             · have negative : a < 0 := by omega
               have abs := Int.ofNat_natAbs_of_nonpos (show a ≤ 0 by omega)
               refine ⟨-1, 0, ?_, by simp [abs]⟩
               unfold Elixir.Integer.«extended_gcd/2»
-              simp [Erlang.erlang.«is_integer/1»,
-                Erlang.erlang.«-/1», Erlang.erlang.«>/2», Ordering.isGT_iff_eq_gt,
+              simp [Erlang.erlang.«-/1», Erlang.erlang.«>/2», Ordering.isGT_iff_eq_gt,
                 Int.compare_eq_gt, aZero, positive, negative, abs]
           · obtain ⟨s, t, result, identity⟩ := run b.natAbs b a 0 1 1 0 rfl bZero (by simp) (by simp)
             refine ⟨s, t, ?_, identity⟩
             unfold Elixir.Integer.«extended_gcd/2»
-            simpa [aZero, bZero, Erlang.erlang.«is_integer/1», Erlang.erlang.«=:=/2»] using result
+            simpa [aZero, bZero, Erlang.erlang.«=:=/2»] using result
       obtain ⟨s, t, result, identity⟩ := returned
       have divides (d n : Int) :
         «divides/2» (.integer d) (.integer n) =
@@ -155,7 +151,7 @@ defmodule RangeProofsTest do
           by_cases divisible : d ∣ n <;>
             simp [«divides/2», Erlang.erlang.«=:=/2», Erlang.erlang.«rem/2», zero,
               ← Int.dvd_iff_tmod_eq_zero, divisible]
-      simp [«extended_gcd_obeys_bezout:ensures/2», result, «bezout_contract/3», Erlang.erlang.«is_integer/1», identity,
+      simp [«extended_gcd_obeys_bezout:ensures/2», result, «bezout_contract/3», identity,
         Erlang.erlang.«=:=/2», divides, Int.gcd_dvd_left, Int.gcd_dvd_right]
       """
   end
@@ -217,7 +213,7 @@ defmodule RangeProofsTest do
       have newModel (f l s : Int) (nonzero : s ≠ 0) :
           Elixir.Range.«new/3» (.integer f) (.integer l) (.integer s) = .ok (range f l s) := by
         unfold Elixir.Range.«new/3»
-        simp [range, Erlang.erlang.«is_integer/1», Erlang.erlang.«/=/2»,
+        simp [range, Erlang.erlang.«/=/2»,
           nonzero]
       have maxInt (a b : Int) : Erlang.erlang.«max/2» (.integer a) (.integer b) =
           .ok (.integer (max a b)) := by
@@ -369,8 +365,7 @@ defmodule RangeProofsTest do
             simp [«split_contract/5», returned, fields, sizes _ _ _ nz, nEq,
               maxInt, minInt, kEq, left, right, Erlang.erlang.«</2»,
               Ordering.isLT_iff_eq_lt, Int.compare_eq_lt, Erlang.erlang.«=:=/2», neg, idx]
-      cases first <;> simp [«split_preserves_ordered_partition:requires/5»,
-        Erlang.erlang.«is_integer/1»] at requires
+      cases first <;> simp [«split_preserves_ordered_partition:requires/5»] at requires
       rename_i f
       cases last <;> simp at requires
       rename_i l
@@ -454,7 +449,7 @@ defmodule RangeProofsTest do
       have newModel (f l s : Int) (nz : s≠0) :
           Elixir.Range.«new/3» (.integer f) (.integer l) (.integer s) = .ok (range f l s) := by
         unfold Elixir.Range.«new/3»
-        simp [range,Erlang.erlang.«is_integer/1»,Erlang.erlang.«/=/2»,nz]
+        simp [range,Erlang.erlang.«/=/2»,nz]
       have sizeModel (f l s : Int) (nz : s≠0) :
           Elixir.Range.«size/1» (range f l s) = .ok (.integer (count f l s)) := by
         rw [Elixir.Range.«size/1».eq_def]
@@ -488,9 +483,8 @@ defmodule RangeProofsTest do
         by_cases zero : n=0
         · subst n
           simp [key]
-        · simp [keys,newModel _ _ _ nz,zero,]
-      cases first <;> simp [«shift_obeys_translation_laws:requires/6»,«valid_range/3»,
-        Erlang.erlang.«is_integer/1»] at requires
+        · simp [keys,newModel _ _ _ nz,zero]
+      cases first <;> simp [«shift_obeys_translation_laws:requires/6»,«valid_range/3»] at requires
       rename_i f
       cases last <;> simp at requires
       rename_i l

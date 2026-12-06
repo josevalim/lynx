@@ -21,8 +21,7 @@ defmodule StringProofsTest do
       ensures: String.next_codepoint(prepend(codepoint, tail)) === {<<codepoint::utf8>>, tail},
       proof: ~LEAN"""
       set_option maxRecDepth 4096 in
-      cases codepoint <;> simp [«next_codepoint_recovers_prefix:requires/2», «scalar?/1»,
-        Erlang.erlang.«is_integer/1»] at requires
+      cases codepoint <;> simp [«next_codepoint_recovers_prefix:requires/2», «scalar?/1»] at requires
       rename_i n
       have scalar : 0 ≤ n ∧ n ≤ 0x10ffff ∧ (n < 0xd800 ∨ 0xdfff < n) := by
         by_cases a : 0 ≤ n <;> by_cases b : n ≤ 0x10ffff <;>
@@ -36,7 +35,7 @@ defmodule StringProofsTest do
         · have high : (0xdfff : Int) < n := by omega
           simpa [scalar.1, scalar.2.1, low, high, Erlang.erlang.«>/2»,
             Ordering.isGT_iff_eq_gt, Int.compare_eq_gt] using requires
-      cases tail <;> simp [Erlang.erlang.«is_binary/1»] at tailBinary
+      cases tail <;> simp at tailBinary
       rename_i storage last valid
       rcases last with ⟨last, lastLt⟩
       cases last with

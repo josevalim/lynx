@@ -28,7 +28,7 @@ defmodule SumProofsTest do
         induction input using «sum/1».induct with
         | case1 => exact ⟨0, rfl, fun right total returned => ⟨right, rfl, by simpa using returned⟩⟩
         | case2 head tail ih =>
-          cases head <;> simp [«is_integer_list/1», Erlang.erlang.«is_integer/1»] at valid
+          cases head <;> simp [«is_integer_list/1»] at valid
           rename_i value
           obtain ⟨subtotal, returned, append⟩ := ih valid
           refine ⟨value + subtotal, by simp [«sum/1», returned], ?_⟩

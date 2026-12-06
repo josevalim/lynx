@@ -394,7 +394,7 @@ defmodule BinaryProofsTest do
                 have inverse : integerBits (decodeInteger (bits.take 4) false) 4 false=bits.take 4 := by
                   simpa only [List.length_take_of_le enough] using integerBits_decodeInteger (bits.take 4)
                 rw [inverse, List.take_append_drop]
-          cases bytes <;> try (simp [«hex_roundtrip:requires/2», Erlang.erlang.«is_binary/1»] at requires)
+          cases bytes <;> try (simp [«hex_roundtrip:requires/2»] at requires)
           rename_i storage last valid
           rcases last with ⟨last,lastLt⟩
           cases last with

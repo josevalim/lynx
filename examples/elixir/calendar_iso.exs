@@ -26,8 +26,7 @@ defmodule CalendarISOProofsTest do
         ) === {hour, minute, second, {microsecond, 6}},
       proof: ~LEAN"""
       cases hour <;> simp [«time_fraction_roundtrips:requires/5»,
-        Elixir.Calendar.ISO.«valid_time?/4», Erlang.erlang.«is_integer/1»,
-        ] at requires
+        Elixir.Calendar.ISO.«valid_time?/4»] at requires
       rename_i h
       cases minute <;> simp at requires
       rename_i m
@@ -85,7 +84,7 @@ defmodule CalendarISOProofsTest do
           simp [Elixir.Calendar.ISO.«time_from_day_fraction/1», zero, hz, mz, sz, uz]
         · simp [Elixir.Calendar.ISO.«time_from_day_fraction/1», zero,
             Elixir.Calendar.ISO.«divide_by_parts_per_day/2», divided,
-            Erlang.erlang.«bsr/2», Erlang.erlang.«is_integer/1»,
+            Erlang.erlang.«bsr/2»,
             xLo, xHi, minute, second, mask, micros]
       have encoded : Elixir.Calendar.ISO.«time_to_day_fraction/4» (.integer h) (.integer m)
           (.integer s) (.tuple #[.integer u, .integer p]) =
@@ -256,7 +255,7 @@ defmodule CalendarISOProofsTest do
           · subst month; simp [Elixir.Calendar.ISO.«days_in_month_guarded/2»]
           simp [Elixir.Calendar.ISO.«days_in_month_guarded/2»,
             feb, april, june, september, november]
-        simp [Elixir.Calendar.ISO.«days_in_month/2», Erlang.erlang.«is_integer/1»,
+        simp [Elixir.Calendar.ISO.«days_in_month/2»,
           lower, upper, guarded]
       have checkedForward (year month day total capacity : Int)
           (monthLength : Elixir.Calendar.ISO.«days_in_month/2» (.integer year) (.integer month) =
@@ -323,8 +322,7 @@ defmodule CalendarISOProofsTest do
           let day := d - (153 * mp + 2) / 5 + 1
           era * 146097 + (365 * y + y / 4 - y / 100 +
             ((153 * mp + 2) / 5 + day - 1)) + 60 = n := by dsimp; omega
-      cases days <;> simp [«date_conversion_roundtrips_every_day:requires/1»,
-        Erlang.erlang.«is_integer/1»] at requires
+      cases days <;> simp [«date_conversion_roundtrips_every_day:requires/1»] at requires
       rename_i n
       generalize he : (n - 60) / 146097 = era
       generalize hz : n - 60 - era * 146097 = z
@@ -412,8 +410,7 @@ defmodule CalendarISOProofsTest do
       requires: valid_year(year),
       ensures: era_year(Calendar.ISO.year_of_era(year)) === year,
       proof: ~LEAN"""
-      cases year <;> simp [«year_of_era_roundtrips:requires/1», «valid_year/1»,
-        Erlang.erlang.«is_integer/1»] at requires
+      cases year <;> simp [«year_of_era_roundtrips:requires/1», «valid_year/1»] at requires
       rename_i y
       by_cases ce : 1 ≤ y
       · simp [«year_of_era_roundtrips:ensures/1», Elixir.Calendar.ISO.«year_of_era/1»,
@@ -461,8 +458,7 @@ defmodule CalendarISOProofsTest do
             by_cases hundred : Int.negSucc n % 100 = 0 <;>
           simp [Elixir.Calendar.ISO.«leap_year?/1», Erlang.erlang.«band/2»,
             Erlang.erlang.«=:=/2», Erlang.erlang.«=/=/2», Erlang.erlang.«rem/2», m4, m16, remZero, fourZero, sixteenZero, four, sixteen, hundred]
-      cases year <;> simp [«leap_year_cycle:requires/1», «valid_year/1»,
-        Erlang.erlang.«is_integer/1»] at requires
+      cases year <;> simp [«leap_year_cycle:requires/1», «valid_year/1»] at requires
       rename_i y
       simp [«leap_year_cycle:ensures/1», leap, Int.add_emod]
       """
@@ -471,8 +467,7 @@ defmodule CalendarISOProofsTest do
       requires: valid_year(year),
       ensures: Calendar.ISO.months_in_year(year) === 12,
       proof: ~LEAN"""
-      cases year <;> simp [«twelve_months_in_year:requires/1», «valid_year/1»,
-        Erlang.erlang.«is_integer/1»] at requires
+      cases year <;> simp [«twelve_months_in_year:requires/1», «valid_year/1»] at requires
       simp [«twelve_months_in_year:ensures/1», Elixir.Calendar.ISO.«months_in_year/1»,
         Erlang.erlang.«=:=/2»]
       """
@@ -482,10 +477,9 @@ defmodule CalendarISOProofsTest do
         valid_year(year) and valid_month(month) and is_integer(day) and day >= 1 and day <= 31,
       ensures: quarter_contains_month(Calendar.ISO.quarter_of_year(year, month, day), month),
       proof: ~LEAN"""
-      cases year <;> simp [«quarter_contains_month:requires/3», «valid_year/1»,
-        Erlang.erlang.«is_integer/1»] at requires
+      cases year <;> simp [«quarter_contains_month:requires/3», «valid_year/1»] at requires
       rename_i y
-      cases month <;> simp [«valid_month/1», Erlang.erlang.«is_integer/1»] at requires
+      cases month <;> simp [«valid_month/1»] at requires
       rename_i m
       by_cases mLo : 1 ≤ m <;> by_cases mHi : m ≤ 12 <;> simp [mLo, mHi] at requires
       cases day <;> simp at requires
@@ -497,7 +491,7 @@ defmodule CalendarISOProofsTest do
       have first : (m - 1) / 3 * 3 < m := by omega
       have last : m ≤ ((m - 1) / 3 + 1) * 3 := by omega
       simp [«quarter_contains_month:ensures/3», Elixir.Calendar.ISO.«quarter_of_year/3»,
-        mLo, mHi, dLo, dHi, Erlang.erlang.«is_integer/1», Erlang.erlang.«div/2»,
+        mLo, mHi, dLo, dHi, Erlang.erlang.«div/2»,
         Int.tdiv_eq_ediv_of_nonneg nonnegative, «quarter_contains_month/2», qLo, qHi, first, last]
       """
 
@@ -505,10 +499,9 @@ defmodule CalendarISOProofsTest do
       requires: valid_year(year) and valid_month(month),
       ensures: month_length_in_bounds(Calendar.ISO.days_in_month(year, month)),
       proof: ~LEAN"""
-      cases year <;> simp [«days_in_month_bounds:requires/2», «valid_year/1»,
-        Erlang.erlang.«is_integer/1»] at requires
+      cases year <;> simp [«days_in_month_bounds:requires/2», «valid_year/1»] at requires
       rename_i y
-      cases month <;> simp [«valid_month/1», Erlang.erlang.«is_integer/1»] at requires
+      cases month <;> simp [«valid_month/1»] at requires
       rename_i m
       by_cases mLo : 1 ≤ m <;> by_cases mHi : m ≤ 12 <;> simp [mLo, mHi] at requires
       by_cases february : m = 2
@@ -521,14 +514,14 @@ defmodule CalendarISOProofsTest do
         by_cases four : fourBits = 0 <;> by_cases sixteen : sixteenBits = 0 <;>
           by_cases hundred : y.tmod 100 = 0 <;>
           simp [«days_in_month_bounds:ensures/2», Elixir.Calendar.ISO.«days_in_month/2»,
-            Elixir.Calendar.ISO.«days_in_month_guarded/2», Erlang.erlang.«is_integer/1»,
+            Elixir.Calendar.ISO.«days_in_month_guarded/2»,
             Erlang.erlang.«=:=/2», Erlang.erlang.«=/=/2», Erlang.erlang.«rem/2»,
             fourReturned, sixteenReturned, four, sixteen, hundred, «month_length_in_bounds/1»]
       · by_cases april : m = 4 <;> by_cases june : m = 6 <;>
           by_cases september : m = 9 <;> by_cases november : m = 11 <;>
           simp [«days_in_month_bounds:ensures/2», Elixir.Calendar.ISO.«days_in_month/2»,
             Elixir.Calendar.ISO.«days_in_month_guarded/2», mLo, mHi, february,
-            april, june, september, november, Erlang.erlang.«is_integer/1»,
+            april, june, september, november,
             «month_length_in_bounds/1»]
       """
 
@@ -536,13 +529,12 @@ defmodule CalendarISOProofsTest do
       requires: is_integer(days),
       ensures: is_tuple(Calendar.ISO.date_from_iso_days(days)),
       proof: ~LEAN"""
-      cases days <;> simp [«date_from_iso_days_total:requires/1»,
-        Erlang.erlang.«is_integer/1»] at requires
+      cases days <;> simp [«date_from_iso_days_total:requires/1»] at requires
       rename_i n
       by_cases era : 60 ≤ n <;>
         simp [«date_from_iso_days_total:ensures/1», Elixir.Calendar.ISO.«date_from_iso_days/1»,
           Erlang.erlang.«div/2», era]
-      all_goals split <;> simp_all [Erlang.erlang.«is_tuple/1»]
+      all_goals split <;> simp_all
       all_goals split <;> simp_all
       """
 
@@ -554,7 +546,7 @@ defmodule CalendarISOProofsTest do
         ),
       proof: ~LEAN"""
       cases hour <;> simp [«time_fraction_bounds:requires/5»,
-        Elixir.Calendar.ISO.«valid_time?/4», Erlang.erlang.«is_integer/1»] at requires
+        Elixir.Calendar.ISO.«valid_time?/4»] at requires
       rename_i h
       cases minute <;> simp at requires
       rename_i m

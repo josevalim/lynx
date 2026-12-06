@@ -31,8 +31,7 @@ defmodule CalendarProofsTest do
       requires: is_integer(seconds),
       ensures: daystime_roundtrips(seconds),
       proof: ~LEAN"""
-      cases seconds <;> simp [«seconds_to_daystime_roundtrips:requires/1»,
-        Erlang.erlang.«is_integer/1»] at requires
+      cases seconds <;> simp [«seconds_to_daystime_roundtrips:requires/1»] at requires
       rename_i n
       have time (s : Int) (lo : 0 ≤ s) (hi : s < 86400) :
           Erlang.calendar.«seconds_to_time/1» (.integer s) =
@@ -73,8 +72,7 @@ defmodule CalendarProofsTest do
         returned, Erlang.calendar.«time_to_seconds/1», Erlang.erlang.«is_integer/3»,
         show (n % 86400) / 3600 ≤ 23 by omega,
         show (n % 3600) / 60 ≤ 59 by omega, show n % 60 ≤ 59 by omega, «valid_time/1»,
-        Erlang.erlang.«is_integer/1», hourLo, hourHi, minuteLo, minuteHi,
-        secondLo, secondHi, reconstruct, Erlang.erlang.«and/2», Erlang.erlang.«=:=/2»]
+        hourLo, hourHi, minuteLo, minuteHi, secondLo, secondHi, reconstruct, Erlang.erlang.«and/2», Erlang.erlang.«=:=/2»]
       """
 
     law seconds_to_time_roundtrips(hour, minute, second),
@@ -83,8 +81,7 @@ defmodule CalendarProofsTest do
         :calendar.seconds_to_time(:calendar.time_to_seconds({hour, minute, second})) ===
           {hour, minute, second},
       proof: ~LEAN"""
-      cases hour <;> simp [«seconds_to_time_roundtrips:requires/3», «valid_time/1»,
-        Erlang.erlang.«is_integer/1»] at requires
+      cases hour <;> simp [«seconds_to_time_roundtrips:requires/3», «valid_time/1»] at requires
       rename_i h
       by_cases hLo : 0 ≤ h <;> simp [hLo] at requires
       by_cases hHi : h < 24 <;> simp [hHi] at requires
@@ -118,8 +115,7 @@ defmodule CalendarProofsTest do
       requires: valid_year(year),
       ensures: :calendar.is_leap_year(year + 400) === :calendar.is_leap_year(year),
       proof: ~LEAN"""
-      cases year <;> simp [«is_leap_year_cycle:requires/1», «valid_year/1»,
-        Erlang.erlang.«is_integer/1»] at requires
+      cases year <;> simp [«is_leap_year_cycle:requires/1», «valid_year/1»] at requires
       rename_i n
       have nonnegative : 0 ≤ n := by
         by_cases h : 0 ≤ n <;> simp [h] at requires <;> omega
@@ -140,8 +136,7 @@ defmodule CalendarProofsTest do
         :calendar.date_to_gregorian_days({year + 400, 1, 1}) ===
           :calendar.date_to_gregorian_days({year, 1, 1}) + 146_097,
       proof: ~LEAN"""
-      cases year <;> simp [«date_to_gregorian_days_cycle:requires/1», «valid_year/1»,
-        Erlang.erlang.«is_integer/1»] at requires
+      cases year <;> simp [«date_to_gregorian_days_cycle:requires/1», «valid_year/1»] at requires
       rename_i n
       have nonnegative : 0 ≤ n := by
         by_cases h : 0 ≤ n <;> simp [h] at requires <;> omega
@@ -437,7 +432,7 @@ defmodule CalendarProofsTest do
           Int.tdiv_eq_ediv_of_nonneg (show 0≤153*mp+2 by omega)] at translated
         by_cases h : mp<10 <;> simpa only [h,ite_true,ite_false,not_false_eq_true,not_true_eq_false] using translated
 
-      cases days <;> simp [«gregorian_days_roundtrip:requires/1», Erlang.erlang.«is_integer/1»] at requires
+      cases days <;> simp [«gregorian_days_roundtrip:requires/1»] at requires
       rename_i n
       let e := (n-60)/146097
       let d := (n-60)%146097
@@ -570,7 +565,7 @@ defmodule CalendarProofsTest do
       obtain ⟨y, m, d, rfl, positive⟩ := dateShape date (by
         simpa [«iso_week_number_valid_date:requires/1»] using requires)
       obtain ⟨fields, returned⟩ := iso y m d positive
-      simp [«iso_week_number_valid_date:ensures/1», returned, Erlang.erlang.«is_tuple/1»]
+      simp [«iso_week_number_valid_date:ensures/1», returned]
       """
   end
 end

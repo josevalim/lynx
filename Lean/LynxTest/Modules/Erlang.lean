@@ -311,7 +311,7 @@ theorem non_bitstrings_rejected (input : Term)
     «byte_size/1» input = .error (.error (.atom "badarg")) := by
   cases input with
   | bitstring bytes bits valid => exact False.elim (h bytes bits valid rfl)
-  | _ => simp [«is_binary/1», «is_bitstring/1», «bit_size/1», «byte_size/1»]
+  | _ => simp [«bit_size/1», «byte_size/1»]
 
 theorem bitstring_comparison :
     -- A proper prefix sorts first; significant bits take precedence over length.
@@ -411,7 +411,7 @@ theorem float_equality_guards :
     «/=/2» (.integer 1) (.float floatOne) = .ok Term.false ∧
     «=:=/2» (.integer 1) (.float floatOne) = .ok Term.false ∧
     «=/=/2» (.integer 1) (.float floatOne) = .ok Term.true := by
-  simp [«is_float/1», «==/2», «/=/2», «=:=/2», «=/=/2»,
+  simp [«==/2», «/=/2», «=:=/2», «=/=/2»,
     floatOne_toRat]
 
 theorem append_reduces (head tail right : Term) :
@@ -751,7 +751,7 @@ theorem local_node (pid : PID) (reference : List Nat) (input : Term) :
     «node/1» (.reference reference) = «node/0» ∧
     «node/1» .nil = .error (.error (.atom "badarg")) ∧
     «is_port/1» input = .ok Term.false := by
-  simp [«node/1», «is_port/1»]
+  simp [«node/1»]
 
 private def bytes : ByteArray := ⟨#[1, 2, 3]⟩
 

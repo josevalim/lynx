@@ -39,7 +39,7 @@ theorem valid_filter {filter : Term} (valid : «valid?/1» filter = .ok Term.tru
   unfold «valid?/1» at valid
   split at valid
   · rename_i m k bits
-    cases m <;> simp [Erlang.erlang.«is_integer/1»] at valid
+    cases m <;> simp at valid
     cases k <;> simp at valid
     cases bits <;> simp at valid
     rename_i m k bits

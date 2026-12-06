@@ -71,8 +71,7 @@ defmodule IntegerProofsTest do
       requires: is_integer(integer) and is_integer(base) and base >= 2,
       ensures: Integer.undigits(Integer.digits(integer, base), base) === integer,
       proof: ~LEAN"""
-      cases integer <;> simp [«digits_round_trip:requires/2»,
-        Erlang.erlang.«is_integer/1»] at requires
+      cases integer <;> simp [«digits_round_trip:requires/2»] at requires
       rename_i n
       cases base <;> simp at requires
       rename_i b
@@ -82,8 +81,7 @@ defmodule IntegerProofsTest do
           Elixir.Integer.«undigits/3» (.cons (.integer r) acc) (.integer b) (.integer a) =
             Elixir.Integer.«undigits/3» acc (.integer b) (.integer (a*b+r)) := by
         rw [Elixir.Integer.«undigits/3».eq_def]
-        simp [Erlang.erlang.«is_integer/1»,
-          Erlang.erlang.«-/1», show ¬ b ≤ r by omega, show ¬ r ≤ -b by omega]
+        simp [Erlang.erlang.«-/1», show ¬ b ≤ r by omega, show ¬ r ≤ -b by omega]
       -- k records the positional multiplier: decoding the generated prefix
       -- from a yields a*k+n before decoding the supplied suffix.
       have run (m : Nat) : ∀ (n : Int), n.natAbs = m → ∀ acc : Lynx.Term,
@@ -104,7 +102,7 @@ defmodule IntegerProofsTest do
               exact Nat.div_lt_self (by omega) (by omega)
             obtain ⟨ds, k, returned, dsProper, decoded⟩ :=
               ih _ smaller (n.tdiv b) rfl (.cons (.integer (n.tmod b)) acc)
-                (by simp [Erlang.erlang.«is_list/1»])
+                (by simp)
             refine ⟨ds, k*b, ?_, dsProper, ?_⟩
             · rw [Elixir.Integer.«digits/3».eq_def]
               simp [zero, Erlang.erlang.«div/2», Erlang.erlang.«rem/2»,
@@ -129,12 +127,10 @@ defmodule IntegerProofsTest do
       by_cases zero : n = 0
       · subst n
         simp [«digits_round_trip:ensures/2», Elixir.Integer.«digits/2»,
-          Elixir.Integer.«undigits/2», zeroDecoded,
-          Erlang.erlang.«is_integer/1», Erlang.erlang.«is_list/1», baseValid,
+          Elixir.Integer.«undigits/2», zeroDecoded, baseValid,
           Erlang.erlang.«=:=/2»]
       · simp [«digits_round_trip:ensures/2», Elixir.Integer.«digits/2»,
-          Elixir.Integer.«undigits/2», Erlang.erlang.«is_integer/1»,
-          baseValid, zero, returned, proper, result, Erlang.erlang.«=:=/2»]
+          Elixir.Integer.«undigits/2», baseValid, zero, returned, proper, result, Erlang.erlang.«=:=/2»]
       """
   end
 
@@ -143,8 +139,7 @@ defmodule IntegerProofsTest do
       requires: is_integer(dividend) and is_integer(divisor) and divisor !== 0,
       ensures: division_contract(dividend, divisor),
       proof: ~LEAN"""
-      cases dividend <;> simp [«signed_division_contract:requires/2»,
-        Erlang.erlang.«is_integer/1»] at requires
+      cases dividend <;> simp [«signed_division_contract:requires/2»] at requires
       rename_i a
       cases divisor <;> simp [Erlang.erlang.«=/=/2»] at requires
       rename_i b
@@ -205,8 +200,7 @@ defmodule IntegerProofsTest do
       requires: is_integer(dividend),
       ensures: zero_divisor_raises(dividend),
       proof: ~LEAN"""
-      cases dividend <;> simp [«zero_divisor_raises_badarith:requires/1»,
-        Erlang.erlang.«is_integer/1»] at requires
+      cases dividend <;> simp [«zero_divisor_raises_badarith:requires/1»] at requires
       rename_i a
       by_cases negative : a < 0 <;>
         simp [«zero_divisor_raises_badarith:ensures/1», «zero_divisor_raises/1»,
@@ -272,7 +266,7 @@ defmodule IntegerProofsTest do
         · by_cases divisible : d ∣ n <;>
             simp [«divides/2», Erlang.erlang.«=:=/2», Erlang.erlang.«rem/2», zero,
               ← Int.dvd_iff_tmod_eq_zero, divisible]
-      cases left <;> simp [«gcd_characterization:requires/3», Erlang.erlang.«is_integer/1»] at requires
+      cases left <;> simp [«gcd_characterization:requires/3»] at requires
       rename_i a
       cases right <;> simp at requires
       rename_i b
@@ -280,7 +274,7 @@ defmodule IntegerProofsTest do
       rename_i d
       have returned : Elixir.Integer.«gcd/2» (.integer a) (.integer b) =
           .ok (.integer (Int.gcd a b)) := by
-        simp [Elixir.Integer.«gcd/2», Erlang.erlang.«is_integer/1», Erlang.erlang.«abs/1»,
+        simp [Elixir.Integer.«gcd/2», Erlang.erlang.«abs/1»,
           model, Int.gcd_eq_natAbs_gcd_natAbs]
       have leftDivides := Int.gcd_dvd_left a b
       have rightDivides := Int.gcd_dvd_right a b
@@ -334,8 +328,7 @@ defmodule IntegerProofsTest do
             omega
           · simp only [List.foldl_cons]
             omega
-      cases integer <;> simp [«popcount_total_and_bounded:requires/1»,
-        Erlang.erlang.«is_integer/1»] at requires
+      cases integer <;> simp [«popcount_total_and_bounded:requires/1»] at requires
       rename_i n
       have nonnegative : 0 ≤ n := by
         by_cases h : 0 ≤ n <;> simp [h] at requires <;> omega
@@ -346,9 +339,8 @@ defmodule IntegerProofsTest do
       rw [shape] at encoded
       have upper : (bits : Int) ≤ n := by omega
       have bitsZero : ((bits : Int) = 0) ↔ n = 0 := by omega
-      simp [«popcount_total_and_bounded:ensures/1», Elixir.Integer.«popcount/1»,
-        Erlang.erlang.«is_integer/1», Erlang.erlang.«=:=/2», show ¬ n < 0 by omega,
-        encoded, returned, «popcount_in_bounds/2», upper]
+      simp [«popcount_total_and_bounded:ensures/1», Elixir.Integer.«popcount/1», Erlang.erlang.«=:=/2»,
+        show ¬ n < 0 by omega, encoded, returned, «popcount_in_bounds/2», upper]
       all_goals split <;> simp_all
       """
 
@@ -356,8 +348,7 @@ defmodule IntegerProofsTest do
       requires: is_integer(integer),
       ensures: Integer.is_even(integer) === not Integer.is_odd(integer),
       proof: ~LEAN"""
-      cases integer <;> simp [«parity_is_complementary:requires/1»,
-        Erlang.erlang.«is_integer/1»] at requires
+      cases integer <;> simp [«parity_is_complementary:requires/1»] at requires
       rename_i n
       cases n with
       | ofNat n =>
@@ -365,7 +356,7 @@ defmodule IntegerProofsTest do
         have bound : n % 2 < 2 := Nat.mod_lt n (by decide)
         have choices : n % 2 = 0 ∨ n % 2 = 1 := by omega
         rcases choices with choice | choice <;>
-          simp [«parity_is_complementary:ensures/1», Erlang.erlang.«is_integer/1»,
+          simp [«parity_is_complementary:ensures/1»,
             Erlang.erlang.«band/2», mask, choice, Erlang.erlang.«==/2»,
             Erlang.erlang.«not/1», Erlang.erlang.«=:=/2»]
       | negSucc n =>
@@ -374,7 +365,7 @@ defmodule IntegerProofsTest do
         have bound : n % 2 < 2 := Nat.mod_lt n (by decide)
         have choices : n % 2 = 0 ∨ n % 2 = 1 := by omega
         rcases choices with choice | choice <;>
-          simp [«parity_is_complementary:ensures/1», Erlang.erlang.«is_integer/1»,
+          simp [«parity_is_complementary:ensures/1»,
             Erlang.erlang.«band/2», mask, choice, Erlang.erlang.«==/2»,
             Erlang.erlang.«not/1», Erlang.erlang.«=:=/2»]
       """

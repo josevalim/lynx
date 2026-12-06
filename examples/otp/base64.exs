@@ -380,7 +380,7 @@ defmodule Base64ProofsTest do
                       rw [represented, encode16 a b c ha hb hc]
                     · intro acc
                       rw [decode16 a b c ha hb hc, represented]
-          cases bytes <;> simp [«encoding_roundtrip:requires/1», Erlang.erlang.«is_binary/1»] at requires
+          cases bytes <;> simp [«encoding_roundtrip:requires/1»] at requires
           rename_i storage last valid
           rcases last with ⟨last, lastLt⟩
           cases last with

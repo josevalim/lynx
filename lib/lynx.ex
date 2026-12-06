@@ -361,8 +361,10 @@ defmodule Lynx do
       Prefer the lemmas their modules state, such as `Erlang.erlang.«==/2_integers»`,
       over unfolding them: their definitions change as Lynx models Erlang/OTP more
       closely, and proofs that unfold them change with them. Unfold your own
-      translated functions and, of the built-ins, only type tests such as
-      `is_integer/1`, whose definition is what they mean.
+      translated functions. `simp` evaluates type tests such as `is_integer/1`
+      by default when their argument's constructor is known, and leaves them
+      folded otherwise, so hypotheses such as `is_list/1 xs = .ok true` still
+      rewrite.
 
     * Reduce type checks and impossible branches early. Preserve shared
       continuations and introduce names for intermediate arithmetic values

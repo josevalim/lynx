@@ -226,14 +226,14 @@ defmodule FloatProofsTest do
         have zero : (⟨false, 0, 0⟩ : Lynx.Term.FiniteFloat).toRat = 0 := rfl
         have empty : Lynx.Term.Bitstring.matchEnd (Lynx.Term.Bitstring.ofBits []) = true := rfl
         by_cases exp0 : value.exponent.val = 0 <;> by_cases frac0 : value.fraction.val = 0
-        · simp [Elixir.Float.«ratio/1», Erlang.erlang.«is_float/1», Erlang.erlang.«==/2», zero, float_zero_iff, exp0, frac0]
-        · simp [Elixir.Float.«ratio/1», Erlang.erlang.«is_float/1», Erlang.erlang.«==/2», zero, Erlang.erlang.«/=/2»,
+        · simp [Elixir.Float.«ratio/1», Erlang.erlang.«==/2», zero, float_zero_iff, exp0, frac0]
+        · simp [Elixir.Float.«ratio/1», Erlang.erlang.«==/2», zero, Erlang.erlang.«/=/2»,
             float_zero_iff, exp0, frac0, built, sign, exponent, fraction, empty]
         · rw [ite_eq_right (by simp [exp0]), ite_eq_right exp0, ite_eq_left frac0]
           rw [Elixir.Float.«reduce_to_ratio/3».eq_def]
-          simp [Elixir.Float.«ratio/1», Erlang.erlang.«is_float/1», Erlang.erlang.«==/2», zero, Erlang.erlang.«/=/2»,
+          simp [Elixir.Float.«ratio/1», Erlang.erlang.«==/2», zero, Erlang.erlang.«/=/2»,
             Erlang.erlang.«band/2», Erlang.erlang.«-/1», float_zero_iff, exp0, frac0, built, sign, exponent, fraction, empty]
-        · simp [Elixir.Float.«ratio/1», Erlang.erlang.«is_float/1», Erlang.erlang.«==/2», zero, Erlang.erlang.«/=/2»,
+        · simp [Elixir.Float.«ratio/1», Erlang.erlang.«==/2», zero, Erlang.erlang.«/=/2»,
             Erlang.erlang.«bor/2», float_zero_iff, exp0, frac0, built, sign, exponent, fraction, empty, bor,
             Int.natCast_add]
 
@@ -337,9 +337,9 @@ defmodule FloatProofsTest do
           Elixir.FloatProofsTest.«ratio_is_reduced/1» (.tuple #[.integer num, .integer den]) =
             .ok (.atom "true") := by
         have gcd : Elixir.Integer.«gcd/2» (.integer num) (.integer den) = .ok (.integer 1) := by
-          simpa [Elixir.Integer.«gcd/2», Erlang.erlang.«is_integer/1», Erlang.erlang.«abs/1»,
+          simpa [Elixir.Integer.«gcd/2», Erlang.erlang.«abs/1»,
             Erlang.erlang.«==/2», Erlang.erlang.«=:=/2», gcd_model, Nat.Coprime] using (congrArg (fun n : Nat => (n : Int)) coprime)
-        simp [Elixir.FloatProofsTest.«ratio_is_reduced/1», Erlang.erlang.«is_integer/1»,
+        simp [Elixir.FloatProofsTest.«ratio_is_reduced/1»,
           Erlang.erlang.«>/2», Erlang.erlang.«=:=/2», Int.compare_eq_gt, Ordering.isGT_iff_eq_gt, gcd, positive]
 
       have cross_contract (num : Int) (den : Nat) (sig shift : Int) (positive : 0 < den)
@@ -395,8 +395,7 @@ defmodule FloatProofsTest do
         simp [Elixir.FloatProofsTest.«ratio_contract/1», returned,
           reduced_contract num den positive coprime, exact_contract value num den positive equality]
 
-      cases number <;> simp [«ratio_exact_reduced_and_total:requires/1»,
-        Erlang.erlang.«is_float/1»] at requires
+      cases number <;> simp [«ratio_exact_reduced_and_total:requires/1»] at requires
       rename_i value
       simpa [«ratio_exact_reduced_and_total:ensures/1»] using contract_true value
       """
@@ -439,13 +438,11 @@ defmodule FloatProofsTest do
         obtain ⟨encoded, built, sign, exponent, fraction⟩ := Lynx.Term.Bitstring.floatSegment_fields value
         have empty : Lynx.Term.Bitstring.matchEnd (Lynx.Term.Bitstring.ofBits []) = true := rfl
         simp [Elixir.Float.«floor/2», Elixir.Float.«ceil/2», Elixir.Float.«round/2», Elixir.Float.«round/3»,
-          Erlang.erlang.«is_float/1», Erlang.erlang.«is_integer/1»,
           Erlang.erlang.«==/2», nonzero, pNonzero, upper, nonnegative,
           built, sign, exponent, fraction, empty, notTiny, exact]
-      cases number <;> simp [«decimal_rounding_preserves_exact_integers:requires/2»,
-        Erlang.erlang.«is_float/1»] at requires
+      cases number <;> simp [«decimal_rounding_preserves_exact_integers:requires/2»] at requires
       rename_i value
-      cases precision <;> simp [Erlang.erlang.«is_integer/1»] at requires
+      cases precision <;> simp at requires
       rename_i p
       have bounds : 1 ≤ p ∧ p ≤ 15 ∧ 1075 ≤ value.exponent.val := by
         by_cases lower : 1 ≤ p <;> by_cases upper : p ≤ 15 <;>
@@ -509,8 +506,7 @@ defmodule FloatProofsTest do
         rcases Rat.le_iff_lt_or_eq.mp le with lt | eq
         · simp [compareOfLessAndEq, lt]
         · simp [compareOfLessAndEq, eq, Rat.lt_irrefl]
-      cases number <;> simp [«finite_extrema_bound_every_float:requires/1»,
-        Erlang.erlang.«is_float/1»] at requires
+      cases number <;> simp [«finite_extrema_bound_every_float:requires/1»] at requires
       rename_i value
       obtain ⟨lower, upper⟩ := bounds value
       have lowerOrder := order (-maximum) value.toRat lower
