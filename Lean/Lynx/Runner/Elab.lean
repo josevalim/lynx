@@ -193,6 +193,18 @@ finds, as `lynx_concurrent_kernel` does. Only the kernel's check is trusted.
 `lynx_check` proves laws over some run with it. -/
 syntax (name := reachesTactic) "lynx_concurrent_reaches" " (" &"budget" " := " num ")" : tactic
 
+/-- Prove a closed goal `lhs = true` by evaluating `lhs` in compiled code, as
+`native_decide` does, typically two orders of magnitude faster than `lynx_concurrent_kernel`.
+The proof trusts Lean's compiler instead of its kernel: it depends on an axiom
+`lynx_concurrent_native` adds stating `lhs = true`, as `native_decide` does, which a law only accepts when it
+trusts native evaluation (`trust: :native`). The compiled code includes every `implemented_by` and
+`extern` replacement the evaluation reaches, which the proof then trusts too.
+The goal must not depend on any variable, such as a law's input. `lynx_check`
+proves laws that trust native evaluation with it, checking their runs for one
+elapsed time (`Lynx.Concurrent.Checked.uncanceled`) and skipping the
+configurations already checked (`Lynx.Concurrent.checkMemo`). -/
+syntax (name := nativeTactic) "lynx_concurrent_native" : tactic
+
 /-- The call depth `lynx_check` proves laws at, unless given. -/
 private meta def defaultDepth : Nat := 8
 
@@ -276,10 +288,14 @@ which it takes to be none and then enough for every canceled timer to have none 
 which finds a failing run much faster than the kernel evaluates `check`. It
 is only a diagnostic: the kernel never relies on it.
 
-The goal may also be the statement of a law over every run, as the runner
-states it, `∃ depth, Lynx.concurrent …` or `∃ depth, Lynx.Servers.concurrent …`,
-searched at the call depth `lynx_check` checks it at, 8 unless given as
-`(depth := n)`.
+The goal may also be a law's statement, as the runner states it and
+`lynx_check` proves it, at the same call depth, 8 unless given as
+`(depth := n)`, and budget, 100000 unless given as `(budget := n)`. A law over
+every run, `∃ depth, Lynx.concurrent …` or `∃ depth, Lynx.Servers.concurrent …`,
+is searched for a failing run. A law over some run, or over any number of
+turns, fails with what the search `lynx_check` proves it with finds, in
+compiled code, so that `first | lynx_check | lynx_counterexample` explains its
+failure.
 
 The goal may also be that of a law over any number of clients and turns,
 `∀ depth turns instances, Lynx.Servers.invariably [invariant, ...] computation`,
@@ -416,29 +432,31 @@ private meta def searchUnbounded : TacticM Unit := do
     throwError report
 
 @[tactic counterexampleTactic] public meta def evalCounterexample : Tactic := fun stx => do
-  let options ← checkOptions "lynx_counterexample" ["depth"] stx[1].getArgs
+  let options ← checkOptions "lynx_counterexample" ["depth", "budget"] stx[1].getArgs
   -- A law over any number of clients and turns is searched at small bounds.
   let target ← instantiateMVars (← getMainTarget)
   if ← forallTelescope target fun _ body => return body.isAppOf ``Lynx.Servers.invariably then
     unless options.isEmpty do
       throwError "lynx_counterexample chooses the bounds of a law over any number of clients and turns"
     return ← searchUnbounded
-  -- A law over every run is searched at the call depth `lynx_check` checks it
-  -- at, and left as it is.
+  -- A law's statement is searched as `lynx_check` checks it, at the same call
+  -- depth and budget, and left as it is.
   if let some law ← lawStatement? target then
-    unless law == ``Lynx.concurrent || law == ``Lynx.Servers.concurrent do
-      throwError "lynx_counterexample searches laws over every run, but this one is over some run, or over \
-        any number of turns, which `lynx_check` explains when it fails"
     let saved ← saveState
     try
-      introduceLaw law (options.getD "depth" defaultDepth) defaultBudget
-      let elapsed := mkIdent `elapsed
-      evalTactic (← `(tactic| refine Lynx.Concurrent.Checked.everyElapsed fun $elapsed => ?_))
-      (← getMainGoal).withContext searchCounterexample
+      introduceLaw law (options.getD "depth" defaultDepth) (options.getD "budget" defaultBudget)
+      if law == ``Lynx.concurrent || law == ``Lynx.Servers.concurrent then
+        let elapsed := mkIdent `elapsed
+        evalTactic (← `(tactic| refine Lynx.Concurrent.Checked.everyElapsed fun $elapsed => ?_))
+        (← getMainGoal).withContext searchCounterexample
+      -- A law over some run fails with the search for it, which `introduceLaw`
+      -- runs, and one over any number of turns with the closure search.
+      else if law == ``Lynx.Servers.safely then
+        evalTactic (← `(tactic| lynx_concurrent_native))
     finally saved.restore
     return
   if !options.isEmpty then
-    throwError "lynx_counterexample takes a depth only for a law's statement"
+    throwError "lynx_counterexample takes a depth and a budget only for a law's statement"
   -- A `Checked` goal is searched as checked for every elapsed time, and left as it is.
   if ← checkedGoal then
     let saved ← saveState
@@ -639,17 +657,6 @@ kernel, which finds them alike much faster than the elaborator unifies them. -/
         client it spawns, or that two instances of a role start differently"
   replaceMainGoal []
 
-/-- Prove a closed goal `lhs = true` by evaluating `lhs` in compiled code, as
-`native_decide` does, typically two orders of magnitude faster than `lynx_concurrent_kernel`.
-The proof trusts Lean's compiler instead of its kernel: it depends on an axiom
-`lynx_concurrent_native` adds stating `lhs = true`, as `native_decide` does, which a law only accepts when it
-trusts native evaluation (`trust: :native`). The compiled code includes every `implemented_by` and
-`extern` replacement the evaluation reaches, which the proof then trusts too.
-The goal must not depend on any variable, such as a law's input. `lynx_check`
-proves laws that trust native evaluation with it, checking their runs for one
-elapsed time (`Lynx.Concurrent.Checked.uncanceled`) and skipping the
-configurations already checked (`Lynx.Concurrent.checkMemo`). -/
-syntax (name := nativeTactic) "lynx_concurrent_native" : tactic
 
 @[tactic nativeTactic] public meta def evalNative : Tactic := fun _ => do
   let goal ← getMainGoal
