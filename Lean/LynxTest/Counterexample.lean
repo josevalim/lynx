@@ -83,6 +83,17 @@ example : Concurrent.check (·.outcome matches .ok _) 32 (.start {} twoTurns) = 
   lynx_counterexample
   cbv
 
+/-- A program that returns `false`, whatever the run. -/
+private def returnsFalse (_ : Dispatcher) : Result := .ok (.atom "false")
+
+-- A law over some run fails with the search `lynx_check` proves it with.
+/--
+error: lynx_concurrent_reaches found that no run ends in an accepted outcome
+-/
+#guard_msgs in
+example : ∃ depth : Nat, Lynx.reachable (Lynx.apply returnsFalse [] depth) (.ok Term.true) := by
+  lynx_counterexample
+
 /-- Locals a tactic introduced are in the search's context. -/
 example : ∀ elapsed, Concurrent.check (answered ·.outcome) 32 (.start {} race elapsed) = true := by
   intro elapsed

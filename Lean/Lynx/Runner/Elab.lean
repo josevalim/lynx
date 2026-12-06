@@ -205,6 +205,14 @@ elapsed time (`Lynx.Concurrent.Checked.uncanceled`) and skipping the
 configurations already checked (`Lynx.Concurrent.checkMemo`). -/
 syntax (name := nativeTactic) "lynx_concurrent_native" : tactic
 
+/-- Whether the law being proven trusts native evaluation, as the runner tells
+(`Lynx.Concurrent.nativeTrusted`). Outside the runner, such as in a source it
+wrote for debugging, no law does. -/
+private meta def trustsNative : TacticM Bool := do
+  let trusted ← nativeTrusted.get
+  let module := (← getEnv).mainModule
+  return (← Term.getDeclName?).any fun law => trusted.contains (module, law)
+
 /-- The call depth `lynx_check` proves laws at, unless given. -/
 private meta def defaultDepth : Nat := 8
 
@@ -290,12 +298,13 @@ is only a diagnostic: the kernel never relies on it.
 
 The goal may also be a law's statement, as the runner states it and
 `lynx_check` proves it, at the same call depth, 8 unless given as
-`(depth := n)`, and budget, 100000 unless given as `(budget := n)`. A law over
-every run, `∃ depth, Lynx.concurrent …` or `∃ depth, Lynx.Servers.concurrent …`,
-is searched for a failing run. A law over some run, or over any number of
-turns, fails with what the search `lynx_check` proves it with finds, in
-compiled code, so that `first | lynx_check | lynx_counterexample` explains its
-failure.
+`(depth := n)`. A law over every run, `∃ depth, Lynx.concurrent …` or
+`∃ depth, Lynx.Servers.concurrent …`, is searched for a failing run. A law over
+some run, or over any number of turns, is searched again as `lynx_check`
+searches it, with the same budget, 100000 unless given as `(budget := n)`, and
+fails with its error, so that `first | lynx_check | lynx_counterexample`
+explains every failure, at the cost of a second search. When the search
+succeeds, the goal is left as it is.
 
 The goal may also be that of a law over any number of clients and turns,
 `∀ depth turns instances, Lynx.Servers.invariably [invariant, ...] computation`,
@@ -442,10 +451,21 @@ private meta def searchUnbounded : TacticM Unit := do
   -- A law's statement is searched as `lynx_check` checks it, at the same call
   -- depth and budget, and left as it is.
   if let some law ← lawStatement? target then
+    let everyRun := law == ``Lynx.concurrent || law == ``Lynx.Servers.concurrent
+    if everyRun && options.contains "budget" then
+      throwError "lynx_counterexample takes a budget for laws over some run or over any number of turns, \
+        which search, not for laws over every run"
+    -- As `lynx_check` fails for such a law, whatever the search finds.
+    if law == ``Lynx.Servers.safely && !(← trustsNative) then
+      throwError "lynx_check proves laws over any number of turns in compiled code only: give the law \
+        `trust: :native`"
     let saved ← saveState
     try
-      introduceLaw law (options.getD "depth" defaultDepth) (options.getD "budget" defaultBudget)
-      if law == ``Lynx.concurrent || law == ``Lynx.Servers.concurrent then
+      -- Errors of the searches throw, rather than being logged, so that they
+      -- outlive restoring the state.
+      Term.withoutErrToSorry <|
+        introduceLaw law (options.getD "depth" defaultDepth) (options.getD "budget" defaultBudget)
+      if everyRun then
         let elapsed := mkIdent `elapsed
         evalTactic (← `(tactic| refine Lynx.Concurrent.Checked.everyElapsed fun $elapsed => ?_))
         (← getMainGoal).withContext searchCounterexample
@@ -657,7 +677,6 @@ kernel, which finds them alike much faster than the elaborator unifies them. -/
         client it spawns, or that two instances of a role start differently"
   replaceMainGoal []
 
-
 @[tactic nativeTactic] public meta def evalNative : Tactic := fun _ => do
   let goal ← getMainGoal
   let closure ← goal.withContext do
@@ -720,14 +739,6 @@ kernel, which finds them alike much faster than the elaborator unifies them. -/
     closeByKernel goal "lynx_concurrent_reaches" "The kernel cannot follow the schedule compiled code found, \
       as when it calls a function only compiled code runs."
   replaceMainGoal []
-
-/-- Whether the law being proven trusts native evaluation, as the runner tells
-(`Lynx.Concurrent.nativeTrusted`). Outside the runner, such as in a source it
-wrote for debugging, no law does. -/
-private meta def trustsNative : TacticM Bool := do
-  let trusted ← nativeTrusted.get
-  let module := (← getEnv).mainModule
-  return (← Term.getDeclName?).any fun law => trusted.contains (module, law)
 
 /-- Prove a check of every run (`Lynx.Concurrent.Checked`) in compiled code
 for one elapsed time, skipping the configurations already checked, or in the
