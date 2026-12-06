@@ -106,6 +106,41 @@ private theorem Unseen.opt {related : ProcessState → ProcessState → Prop} (u
 private instance {related : ProcessState → ProcessState → Prop} : Coe (Unseen related) (Unnoticed (Option.Rel related)) :=
   ⟨Unseen.opt⟩
 
+/-- A change of a live record that steps of other processes neither read nor
+undo, while `ok` holds of the record, which their changes keep. -/
+private structure Hidden (ok : ProcessState → Prop) (change : ProcessState → ProcessState) : Prop where
+  exiting : ∀ {process}, ok process → (change process).exiting = process.exiting
+  trapExit : ∀ {process}, ok process → (change process).trapExit = process.trapExit
+  parked : ∀ {process}, ok process → (change process).parked = process.parked
+  links : ∀ {process}, ok process → ∀ entry : Entry, entry.signal = .link →
+    (entry ∈ (change process).queue ↔ entry ∈ process.queue)
+  push : ∀ {process} entry, ok process → ok (process.push entry) ∧ change (process.push entry) = (change process).push entry
+  eagerExit : ∀ {process} source, ok process →
+    ok (process.eagerExit source) ∧ change (process.eagerExit source) = (change process).eagerExit source
+  unpark : ∀ {process}, ok process → ok { process with parked := none } ∧
+    change { process with parked := none } = { change process with parked := none }
+
+/-- A change of a record's own fields, while its mailbox satisfies `ok`, which
+appending a message keeps and which the change commutes with. -/
+private structure OwnChange (ok : List Term → Prop) (mailbox : List Term → List Term) : Prop where
+  append : ∀ {messages} message, ok messages →
+    ok (Kernel.append messages [message]) ∧ mailbox (Kernel.append messages [message]) =
+      Kernel.append (mailbox messages) [message]
+
+/-- How handling the oldest signal changes the queue, mailbox and links, in a
+way that a process's own steps commute with. -/
+private structure QueueChange (queue : List Entry → List Entry) (mailbox : List Term → List Term)
+    (links : List (PID × Option Nat) → List (PID × Option Nat)) : Prop where
+  push : ∀ {entries} entry, entries ≠ [] → queue (Kernel.append entries [entry]) = Kernel.append (queue entries) [entry]
+  filtered : ∀ (target : PID) (entries : List (PID × Option Nat)),
+    links (Kernel.filter (·.1 != target) entries) = Kernel.filter (·.1 != target) (links entries)
+  relink : ∀ (target : PID) (entries : List (PID × Option Nat)),
+    links (Kernel.append (Kernel.filter (·.1 != target) entries) [(target, none)]) =
+      Kernel.append (Kernel.filter (·.1 != target) (links entries)) [(target, none)]
+  select : ∀ {β : Type} (select : Term → Option β) {messages remaining : List Term} {message : Term} {value : β},
+    selectMessage select messages = some (message, value, remaining) →
+      selectMessage select (mailbox messages) = some (message, value, mailbox remaining)
+
 /-- Two states that differ only in the record of a process, related by `related`,
 either of which may be missing. -/
 private structure State.Changes (processId : PID) (related : Option ProcessState → Option ProcessState → Prop)
@@ -1254,20 +1289,6 @@ private theorem normRecord_unpark {gone : PID → Bool} {processId : PID} {proce
   rw [unparked, unparked, funext (inert_normRecord (gone := gone) (processId := processId) live), normRecord_live live]
   simp [Kernel.filter_eq, List.filter_filter]
 
-/-- A change of a live record that steps of other processes neither read nor
-undo, while `ok` holds of the record, which their changes keep. -/
-private structure Hidden (ok : ProcessState → Prop) (change : ProcessState → ProcessState) : Prop where
-  exiting : ∀ {process}, ok process → (change process).exiting = process.exiting
-  trapExit : ∀ {process}, ok process → (change process).trapExit = process.trapExit
-  parked : ∀ {process}, ok process → (change process).parked = process.parked
-  links : ∀ {process}, ok process → ∀ entry : Entry, entry.signal = .link →
-    (entry ∈ (change process).queue ↔ entry ∈ process.queue)
-  push : ∀ {process} entry, ok process → ok (process.push entry) ∧ change (process.push entry) = (change process).push entry
-  eagerExit : ∀ {process} source, ok process →
-    ok (process.eagerExit source) ∧ change (process.eagerExit source) = (change process).eagerExit source
-  unpark : ∀ {process}, ok process → ok { process with parked := none } ∧
-    change { process with parked := none } = { change process with parked := none }
-
 /-- A live record after a change, up to what normalizing drops. -/
 private def ChangedAs (processId : PID) (ok : ProcessState → Prop) (change : ProcessState → ProcessState)
     (process process' : ProcessState) : Prop :=
@@ -1878,13 +1899,6 @@ private def OwnOk (ok : List Term → Prop) (pdict : List (Term × Term) × Opti
     (process : ProcessState) : Prop :=
   ok process.mailbox ∧ (process.pdict, process.recorded) = pdict ∧ process.refCounter = refCounter
 
-/-- A change of a record's own fields, while its mailbox satisfies `ok`, which
-appending a message keeps and which the change commutes with. -/
-private structure OwnChange (ok : List Term → Prop) (mailbox : List Term → List Term) : Prop where
-  append : ∀ {messages} message, ok messages →
-    ok (Kernel.append messages [message]) ∧ mailbox (Kernel.append messages [message]) =
-      Kernel.append (mailbox messages) [message]
-
 private theorem OwnChange.unseen {ok : List Term → Prop} {mailbox : List Term → List Term}
     {pdict : List (Term × Term) × Option Term → List (Term × Term) × Option Term} {refCounter : Nat → Nat} {dict : List (Term × Term) × Option Term}
     {counter : Nat} :
@@ -2100,20 +2114,6 @@ private def queueChange (queue : List Entry → List Entry) (mailbox : List Term
 acknowledges an unlink, acknowledges one the process started. -/
 private def Queued (entry : Entry) (process : ProcessState) : Prop :=
   Heads entry process ∧ ∀ id, entry.signal = .unlinkAck id → id ≤ process.unlinks
-
-/-- How handling the oldest signal changes the queue, mailbox and links, in a
-way that a process's own steps commute with. -/
-private structure QueueChange (queue : List Entry → List Entry) (mailbox : List Term → List Term)
-    (links : List (PID × Option Nat) → List (PID × Option Nat)) : Prop where
-  push : ∀ {entries} entry, entries ≠ [] → queue (Kernel.append entries [entry]) = Kernel.append (queue entries) [entry]
-  filtered : ∀ (target : PID) (entries : List (PID × Option Nat)),
-    links (Kernel.filter (·.1 != target) entries) = Kernel.filter (·.1 != target) (links entries)
-  relink : ∀ (target : PID) (entries : List (PID × Option Nat)),
-    links (Kernel.append (Kernel.filter (·.1 != target) entries) [(target, none)]) =
-      Kernel.append (Kernel.filter (·.1 != target) (links entries)) [(target, none)]
-  select : ∀ {β : Type} (select : Term → Option β) {messages remaining : List Term} {message : Term} {value : β},
-    selectMessage select messages = some (message, value, remaining) →
-      selectMessage select (mailbox messages) = some (message, value, mailbox remaining)
 
 private theorem QueueChange.unseen {queue : List Entry → List Entry} {mailbox : List Term → List Term}
     {links : List (PID × Option Nat) → List (PID × Option Nat)} {entry : Entry} (change : QueueChange queue mailbox links)

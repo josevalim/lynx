@@ -981,6 +981,146 @@ def closureSize (computation : Result Term) (budget : Nat) (elapsed : PID → Na
     | none => none
   | _ => none
 
+/-! ### What the soundness argument relates
+
+The relations between the configurations a run reaches and the configurations
+keys stand for, and the definitions they need, declared ahead of their proofs:
+Lean waits for every earlier proof before it adds a structure or an inductive. -/
+
+/-- An input renamed, as keys rename them. -/
+def renameInput (ρ : Renaming) (input : Input) : Input := Id.run (Canonical.input (Canonical.ofRenaming ρ) input)
+
+/-- What replaying an input needs of a renaming: the environment it reads is
+the process's, and the renaming fits it. -/
+def InputFits (ρ : Renaming) (owner : PID) : Input → Prop
+  | .env view | .receive view _ => view.currentPid = owner ∧ ρ.EnvFits owner view
+  | _ => True
+
+/-- What replaying a history needs of a renaming, newest input first: each
+input fits it, for the process that took it in, which spawning (`Input.child`)
+makes the child of the one before, up to the process the history started
+from. -/
+def InputsFit (ρ : Renaming) (origin : PID) : PID → List Input → Prop
+  | owner, [] => owner = origin
+  | owner, .child :: rest => InputsFit ρ origin owner.dropLast rest
+  | owner, input :: rest => InputFits ρ owner input ∧ InputsFit ρ origin owner rest
+
+/-- A history renamed as keys rename it, input by input. -/
+def renameStep (ρ : Renaming) (input : Input) : Option Input :=
+  if input = .wait (.choose []) then none else some (renameInput ρ input)
+
+/-- A history renamed as keys rename it. -/
+def renameHistory (ρ : Renaming) (history : PID × List Input × UInt64) : PID × List Input :=
+  (ρ.name history.1, history.2.1.filterMap (renameStep ρ))
+
+/-- A history erased as keys hold it. -/
+def eraseHistory (history : PID × List Input × UInt64) : PID × List Input :=
+  (history.1, history.2.1.filterMap eraseStep)
+
+/-- Histories of the processes `alive` names, renamed, are the histories of
+the renamed processes, erased. -/
+def HistRel (ρ : Renaming) (alive : PID → Prop) (hist hist' : Hist) : Prop :=
+  ∀ processId, alive processId →
+    (hist.lookup processId).map (renameHistory ρ) = (hist'.lookup (ρ.name processId)).map eraseHistory
+
+/-- Histories of the processes `alive` names, each fitting a renaming. -/
+def HistFits (ρ : Renaming) (alive : PID → Prop) (hist : Hist) : Prop :=
+  ∀ processId, alive processId → ∃ origin inputs digest, hist.lookup processId = some (origin, inputs, digest) ∧
+    InputsFit ρ origin processId inputs
+
+/-- A traversal that checks names, and one that renames them, agree: every
+name the check finds the renaming keeps. -/
+structure NamesKept (check : Canonical.Names Option) (names : Canonical.Names Id) : Prop where
+  pid : ∀ p q, check.pid p = some q → q = p ∧ Id.run (names.pid p) = p
+  ref : ∀ r q, check.ref r = some q → q = r ∧ Id.run (names.ref r) = r
+  count : ∀ o k q, check.count o k = some q → q = k ∧ Id.run (names.count o k) = k
+
+/-- The ghosts of a closure search, as the run's roots and the renamings it
+relates take them: a child of the root that starts fresh starts as the run's
+root replays its ghost's inputs and the child's start, and the root goes on
+alike whatever pid the child gets (`Templates`), every renaming that keeps the
+counts and permutes the groups keeps their inputs, which are erased, and
+neither start a child nor wait forever. -/
+structure GhostsFit (elapsed : PID → Nat → Nat) (rootsR : List (PID × Task Term)) (fixed : Fixed) : Prop where
+  templates : Templates elapsed rootsR fixed.fresh
+  kept : ∀ ρ : Renaming, (∀ entry ∈ fixed.counts, ∀ n ≤ entry.2, ρ.count entry.1 n = n) → RootSwaps fixed.groups ρ →
+    ∀ ghost ∈ fixed.ghosts, ghost.2.map (renameInput ρ) = ghost.2
+  erased : ∀ ghost ∈ fixed.ghosts, ∀ input ∈ ghost.2, input.eraseTurns = input ∧ input ≠ .child
+
+/-- What a renaming of a key needs to rebuild it renamed. -/
+structure KeyFits (elapsed : PID → Nat → Nat) (fixed : Fixed) (ρ : Renaming)
+    (key : Canonical.Key) : Prop where
+  state : ρ.Fits (key.state.state elapsed)
+  histories : ∀ entry ∈ key.tasks, ∃ origin inputs, entry.2 = some (origin, inputs) ∧
+    InputsFit ρ origin entry.1 inputs ∧ ∀ input ∈ inputs, input.eraseTurns = input ∧ input ≠ .wait (.choose [])
+  fixes : ∀ entry ∈ fixed.counts, ∀ n ≤ entry.2, ρ.count entry.1 n = n
+  rootSwaps : RootSwaps fixed.groups ρ
+  timers : TimersSorted (key.state.state elapsed).timers
+
+/-- What every configuration a run of the program reaches satisfies, for a
+closed set of keys: a key in it, renamed, is its key erased. -/
+structure Covered (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (fixed : Fixed)
+    (keys : Std.HashMap Canonical.Key Nat) (config : Config Term) (hist : Hist) : Prop where
+  reachable : config.Reachable elapsed
+  explained : Explained elapsed roots config.tasks hist
+  keyed : ∃ key ∈ keys, ∃ ρ, KeyFits elapsed fixed ρ key ∧ ∃ state tasks finished,
+    config = .running state tasks finished false ∧ ∃ tasks', tasks.Perm tasks' ∧
+    Canonical.rename ρ key = Canonical.erase (Canonical.Key.ofMemo (MemoKey.of state tasks' hist finished false))
+
+/-- A configuration a run reaches whose key erased is a given key, renamed. -/
+structure CoveredAt (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (fixed : Fixed)
+    (key : Canonical.Key) (ρ : Renaming) (config : Config Term) (hist : Hist) : Prop where
+  reachable : config.Reachable elapsed
+  explained : Explained elapsed roots config.tasks hist
+  fits : KeyFits elapsed fixed ρ key
+  keyed : ∃ state tasks finished, config = .running state tasks finished false ∧ ∃ tasks', tasks.Perm tasks' ∧
+    Canonical.rename ρ key = Canonical.erase (Canonical.Key.ofMemo (MemoKey.of state tasks' hist finished false))
+
+/-- A configuration a run reaches, its tasks in order below those of a
+configuration renamed, which a key's configuration reaches by steps (`tasksD`,
+`tasksX` renamed): their loops have as many turns left, or more than `slack`,
+their histories relate as keys erase them, and each process waiting forever in
+the run's asks above to choose from no values, or took a turn there as its
+latest input. -/
+structure Tracks (elapsed : PID → Nat → Nat) (rootsR : List (PID × Task Term)) (fixed : Fixed) (ρ : Renaming)
+    (slack : Nat) (state : State) (tasks : List (PID × Task Term)) (finished : Option (Except Exception Term))
+    (hist : Hist) (tasksX : List (PID × Task Term)) (stateD : State) (tasksD : List (PID × Task Term))
+    (finishedD : Option (Except Exception Term)) (histD : Hist) : Prop where
+  reachable : (Config.running state tasks finished false).Reachable elapsed
+  explained : Explained elapsed rootsR tasks hist
+  fixes : ∀ entry ∈ fixed.counts, ∀ n ≤ entry.2, ρ.count entry.1 n = n
+  rootSwaps : RootSwaps fixed.groups ρ
+  fitsD : ρ.Fits stateD
+  aliveD : ∀ entry ∈ tasksD, stateD.alive entry.1
+  stateRenamed : state = ρ.state stateD
+  finishes : Option.Rel (ExceptRenamed ρ (ResultRenamed.Same ρ)) finishedD finished
+  renamed : TasksRenamed ρ (ResultRenamed.Same ρ) tasksD tasksX
+  below : ListRel (fun entry entry' => entry.1 = entry'.1 ∧ TaskBelow (.slack slack) entry.2 entry'.2) tasks tasksX
+  related : HistRel ρ (fun processId => processId ∈ tasksD.map (·.1)) histD hist
+  histFits : HistFits ρ (fun processId => processId ∈ tasksD.map (·.1)) histD
+  idle : ∀ processId task taskX, (processId, task) ∈ tasks → (processId, taskX) ∈ tasksX → task.WaitsForever →
+    taskX.choosesNone = true ∨ ∃ processD, ρ.name processD = processId ∧ atTurn histD (some processD) = true
+
+/-- A configuration a run reaches, from which processes' own forced steps and
+forced handling of signals lead to a covered one. -/
+inductive Pending (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (fixed : Fixed)
+    (keys : Std.HashMap Canonical.Key Nat) : Config Term → Prop
+  | covered {config : Config Term} {hist : Hist} : Covered elapsed roots fixed keys config hist →
+      Pending elapsed roots fixed keys config
+  | forced {config next : Config Term} {key : Key} {event : Event} : key.takenAlone = true →
+      (key, event, next, true) ∈ config.taggedSteps → Pending elapsed roots fixed keys next →
+      Pending elapsed roots fixed keys config
+
+/-- A configuration a run reaches, from which processes' own forced steps and
+forced handling of signals lead to one covered at a given key of the set. -/
+inductive PendingAt (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (fixed : Fixed)
+    (keys : Std.HashMap Canonical.Key Nat) (endKey : Canonical.Key) : Config Term → Prop
+  | covered {config : Config Term} {hist : Hist} {ρ : Renaming} : endKey ∈ keys →
+      CoveredAt elapsed roots fixed endKey ρ config hist → PendingAt elapsed roots fixed keys endKey config
+  | forced {config next : Config Term} {key : Key} {event : Event} : key.takenAlone = true →
+      (key, event, next, true) ∈ config.taggedSteps → PendingAt elapsed roots fixed keys endKey next →
+      PendingAt elapsed roots fixed keys endKey config
+
 /-! ### What a closed set gives
 
 The soundness argument relates every configuration a run reaches to one a key
@@ -1652,15 +1792,6 @@ theorem replayAll_below {α : Type} (elapsed : PID → Nat → Nat) {root root' 
 A key renamed by a renaming that fits it rebuilds to the configuration rebuilt
 from the key, renamed: each history replays alike (`replayAll_rename`). -/
 
-/-- An input renamed, as keys rename them. -/
-def renameInput (ρ : Renaming) (input : Input) : Input := Id.run (Canonical.input (Canonical.ofRenaming ρ) input)
-
-/-- What replaying an input needs of a renaming: the environment it reads is
-the process's, and the renaming fits it. -/
-def InputFits (ρ : Renaming) (owner : PID) : Input → Prop
-  | .env view | .receive view _ => view.currentPid = owner ∧ ρ.EnvFits owner view
-  | _ => True
-
 /-- Renaming an environment read renames it by its process's map. -/
 theorem renameInput_env (ρ : Renaming) (view : Environment) :
     renameInput ρ (.env view) = .env (ρ.envOf view.currentPid view) :=
@@ -1936,15 +2067,6 @@ theorem replay_rename_child (elapsed : PID → Nat → Nat) (ρ : Renaming) {own
     refine ⟨ResultRenamed.Same ρ, children childPid, fun result result' related => ?_, .none, ?_⟩
     · exact .none
     · cases loops <;> first | exact .top _ | exact .within _
-
-/-- What replaying a history needs of a renaming, newest input first: each
-input fits it, for the process that took it in, which spawning (`Input.child`)
-makes the child of the one before, up to the process the history started
-from. -/
-def InputsFit (ρ : Renaming) (origin : PID) : PID → List Input → Prop
-  | owner, [] => owner = origin
-  | owner, .child :: rest => InputsFit ρ origin owner.dropLast rest
-  | owner, input :: rest => InputFits ρ owner input ∧ InputsFit ρ origin owner rest
 
 /-- Every history that starts a child does so as its process spawns it. -/
 def ChildrenSpawned (elapsed : PID → Nat → Nat) (root : Task Term) : List Input → Prop
@@ -2985,10 +3107,6 @@ theorem pushInput_filterMap {f : Input → Option Input}
       cases anchorOf inputs <;> rfl
     · rw [List.filterMap_cons_some found]
 
-/-- A history renamed as keys rename it, input by input. -/
-def renameStep (ρ : Renaming) (input : Input) : Option Input :=
-  if input = .wait (.choose []) then none else some (renameInput ρ input)
-
 theorem eraseInputs_filterMap : ∀ inputs : List Input, eraseInputs inputs = inputs.filterMap eraseStep
   | [] => rfl
   | input :: rest => by
@@ -3029,20 +3147,6 @@ theorem renameStep_dropped (ρ : Renaming) (input : Input) (found : renameStep �
   split at found
   · rename_i same; subst same; rfl
   · cases found
-
-/-- A history renamed as keys rename it. -/
-def renameHistory (ρ : Renaming) (history : PID × List Input × UInt64) : PID × List Input :=
-  (ρ.name history.1, history.2.1.filterMap (renameStep ρ))
-
-/-- A history erased as keys hold it. -/
-def eraseHistory (history : PID × List Input × UInt64) : PID × List Input :=
-  (history.1, history.2.1.filterMap eraseStep)
-
-/-- Histories of the processes `alive` names, renamed, are the histories of
-the renamed processes, erased. -/
-def HistRel (ρ : Renaming) (alive : PID → Prop) (hist hist' : Hist) : Prop :=
-  ∀ processId, alive processId →
-    (hist.lookup processId).map (renameHistory ρ) = (hist'.lookup (ρ.name processId)).map eraseHistory
 
 /-- Inputs that rename and erase alike. -/
 def InputsMatch (ρ : Renaming) (input input' : Input) : Prop := renameStep ρ input = eraseStep input'
@@ -3675,11 +3779,6 @@ theorem ownInput_spawn_parent {α : Type} {state : State} {processId child : PID
     all_goals first | cases spawned | (unfold Loop.input at spawned; split at spawned <;> cases spawned)
   all_goals cases spawned
 
-/-- Histories of the processes `alive` names, each fitting a renaming. -/
-def HistFits (ρ : Renaming) (alive : PID → Prop) (hist : Hist) : Prop :=
-  ∀ processId, alive processId → ∃ origin inputs digest, hist.lookup processId = some (origin, inputs, digest) ∧
-    InputsFit ρ origin processId inputs
-
 /-- Taking in an input that fits keeps histories fitting. -/
 theorem HistFits.extend {ρ : Renaming} {alive : PID → Prop} {hist : Hist} (fits : HistFits ρ alive hist)
     {processId : PID} {input : Input} (fits' : InputFits ρ processId input) (notChild : input ≠ .child) :
@@ -3990,13 +4089,6 @@ under every renaming the closure search uses. -/
 
 section Kept
 
-/-- A traversal that checks names, and one that renames them, agree: every
-name the check finds the renaming keeps. -/
-structure NamesKept (check : Canonical.Names Option) (names : Canonical.Names Id) : Prop where
-  pid : ∀ p q, check.pid p = some q → q = p ∧ Id.run (names.pid p) = p
-  ref : ∀ r q, check.ref r = some q → q = r ∧ Id.run (names.ref r) = r
-  count : ∀ o k q, check.count o k = some q → q = k ∧ Id.run (names.count o k) = k
-
 variable {check : Canonical.Names Option} {names : Canonical.Names Id}
 
 mutual
@@ -4240,18 +4332,6 @@ theorem inputFits_of_kept {groups : List (List Nat)} {bound : Nat} {ρ : Renamin
   | _ => trivial
 
 end Kept
-
-/-- The ghosts of a closure search, as the run's roots and the renamings it
-relates take them: a child of the root that starts fresh starts as the run's
-root replays its ghost's inputs and the child's start, and the root goes on
-alike whatever pid the child gets (`Templates`), every renaming that keeps the
-counts and permutes the groups keeps their inputs, which are erased, and
-neither start a child nor wait forever. -/
-structure GhostsFit (elapsed : PID → Nat → Nat) (rootsR : List (PID × Task Term)) (fixed : Fixed) : Prop where
-  templates : Templates elapsed rootsR fixed.fresh
-  kept : ∀ ρ : Renaming, (∀ entry ∈ fixed.counts, ∀ n ≤ entry.2, ρ.count entry.1 n = n) → RootSwaps fixed.groups ρ →
-    ∀ ghost ∈ fixed.ghosts, ghost.2.map (renameInput ρ) = ghost.2
-  erased : ∀ ghost ∈ fixed.ghosts, ∀ input ∈ ghost.2, input.eraseTurns = input ∧ input ≠ .child
 
 /-- A history that starts no child is of the process it started from. -/
 theorem owner_of_noChild {ρ : Renaming} {origin : PID} :
@@ -4612,16 +4692,6 @@ theorem pids_of_renamed {ρ : Renaming} {α : Type} {outcome : α → α → Pro
 
 /-! ### Covering every reached configuration -/
 
-/-- What a renaming of a key needs to rebuild it renamed. -/
-structure KeyFits (elapsed : PID → Nat → Nat) (fixed : Fixed) (ρ : Renaming)
-    (key : Canonical.Key) : Prop where
-  state : ρ.Fits (key.state.state elapsed)
-  histories : ∀ entry ∈ key.tasks, ∃ origin inputs, entry.2 = some (origin, inputs) ∧
-    InputsFit ρ origin entry.1 inputs ∧ ∀ input ∈ inputs, input.eraseTurns = input ∧ input ≠ .wait (.choose [])
-  fixes : ∀ entry ∈ fixed.counts, ∀ n ≤ entry.2, ρ.count entry.1 n = n
-  rootSwaps : RootSwaps fixed.groups ρ
-  timers : TimersSorted (key.state.state elapsed).timers
-
 theorem leastSwap_mem {candidates : List (List (Nat × Nat) × Canonical.Key)}
     {chosen : List (Nat × Nat) × Canonical.Key} (least : leastSwap candidates = some chosen) :
     chosen ∈ candidates := by
@@ -4911,31 +4981,12 @@ theorem keyOf_fits {fixed : Fixed} {state : State} {tasks : List (PID × Task Te
   rw [whole (sortTasks keyA), sortTasks, sameState, sameFinished, sameExhausted, ← sortTasks, ← mapped, renamed,
     erase_ofMemo, erase_ofMemo]
 
-/-- What every configuration a run of the program reaches satisfies, for a
-closed set of keys: a key in it, renamed, is its key erased. -/
-structure Covered (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (fixed : Fixed)
-    (keys : Std.HashMap Canonical.Key Nat) (config : Config Term) (hist : Hist) : Prop where
-  reachable : config.Reachable elapsed
-  explained : Explained elapsed roots config.tasks hist
-  keyed : ∃ key ∈ keys, ∃ ρ, KeyFits elapsed fixed ρ key ∧ ∃ state tasks finished,
-    config = .running state tasks finished false ∧ ∃ tasks', tasks.Perm tasks' ∧
-    Canonical.rename ρ key = Canonical.erase (Canonical.Key.ofMemo (MemoKey.of state tasks' hist finished false))
-
 /-- What every configuration a run reaches satisfies holds at its end. -/
 theorem Config.Ready.run' {elapsed : PID → Nat → Nat} {config last : Config α} {events : List Event}
     (ready : config.Ready elapsed) (run : Run config events last) : last.Ready elapsed := by
   induction run with
   | refl => exact ready
   | step step _ ih => exact ih (ready.step step)
-
-/-- A configuration a run reaches whose key erased is a given key, renamed. -/
-structure CoveredAt (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (fixed : Fixed)
-    (key : Canonical.Key) (ρ : Renaming) (config : Config Term) (hist : Hist) : Prop where
-  reachable : config.Reachable elapsed
-  explained : Explained elapsed roots config.tasks hist
-  fits : KeyFits elapsed fixed ρ key
-  keyed : ∃ state tasks finished, config = .running state tasks finished false ∧ ∃ tasks', tasks.Perm tasks' ∧
-    Canonical.rename ρ key = Canonical.erase (Canonical.Key.ofMemo (MemoKey.of state tasks' hist finished false))
 
 theorem Covered.of_at {elapsed : PID → Nat → Nat} {roots : List (PID × Task Term)} {fixed : Fixed}
     {keys : Std.HashMap Canonical.Key Nat} {key : Canonical.Key} {ρ : Renaming} {config : Config Term} {hist : Hist}
@@ -5453,31 +5504,6 @@ theorem eraseTurns_turn {input : Input} {argument : Term}
     (erased : input.eraseTurns = .turn Canonical.turnsLeft argument) :
     (∃ remaining, input = .turn remaining argument) ∨ input = .idle argument := by
   cases input <;> simp_all [Input.eraseTurns]
-
-/-- A configuration a run reaches, its tasks in order below those of a
-configuration renamed, which a key's configuration reaches by steps (`tasksD`,
-`tasksX` renamed): their loops have as many turns left, or more than `slack`,
-their histories relate as keys erase them, and each process waiting forever in
-the run's asks above to choose from no values, or took a turn there as its
-latest input. -/
-structure Tracks (elapsed : PID → Nat → Nat) (rootsR : List (PID × Task Term)) (fixed : Fixed) (ρ : Renaming)
-    (slack : Nat) (state : State) (tasks : List (PID × Task Term)) (finished : Option (Except Exception Term))
-    (hist : Hist) (tasksX : List (PID × Task Term)) (stateD : State) (tasksD : List (PID × Task Term))
-    (finishedD : Option (Except Exception Term)) (histD : Hist) : Prop where
-  reachable : (Config.running state tasks finished false).Reachable elapsed
-  explained : Explained elapsed rootsR tasks hist
-  fixes : ∀ entry ∈ fixed.counts, ∀ n ≤ entry.2, ρ.count entry.1 n = n
-  rootSwaps : RootSwaps fixed.groups ρ
-  fitsD : ρ.Fits stateD
-  aliveD : ∀ entry ∈ tasksD, stateD.alive entry.1
-  stateRenamed : state = ρ.state stateD
-  finishes : Option.Rel (ExceptRenamed ρ (ResultRenamed.Same ρ)) finishedD finished
-  renamed : TasksRenamed ρ (ResultRenamed.Same ρ) tasksD tasksX
-  below : ListRel (fun entry entry' => entry.1 = entry'.1 ∧ TaskBelow (.slack slack) entry.2 entry'.2) tasks tasksX
-  related : HistRel ρ (fun processId => processId ∈ tasksD.map (·.1)) histD hist
-  histFits : HistFits ρ (fun processId => processId ∈ tasksD.map (·.1)) histD
-  idle : ∀ processId task taskX, (processId, task) ∈ tasks → (processId, taskX) ∈ tasksX → task.WaitsForever →
-    taskX.choosesNone = true ∨ ∃ processD, ρ.name processD = processId ∧ atTurn histD (some processD) = true
 
 theorem Tracks.tracked {elapsed : PID → Nat → Nat} {rootsR : List (PID × Task Term)} {fixed : Fixed}
     {ρ : Renaming} {slack : Nat} {state : State} {tasks : List (PID × Task Term)}
@@ -6334,16 +6360,6 @@ theorem laterKeys_lt {keys : Std.HashMap Canonical.Key Nat} {index : Nat} {key :
   exact length_filter_lt_of_imp (fun entry later => by simp only [decide_eq_true_eq] at later ⊢; omega)
     (by simpa using less) (by simp) mem
 
-/-- A configuration a run reaches, from which processes' own forced steps and
-forced handling of signals lead to a covered one. -/
-inductive Pending (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (fixed : Fixed)
-    (keys : Std.HashMap Canonical.Key Nat) : Config Term → Prop
-  | covered {config : Config Term} {hist : Hist} : Covered elapsed roots fixed keys config hist →
-      Pending elapsed roots fixed keys config
-  | forced {config next : Config Term} {key : Key} {event : Event} : key.takenAlone = true →
-      (key, event, next, true) ∈ config.taggedSteps → Pending elapsed roots fixed keys next →
-      Pending elapsed roots fixed keys config
-
 theorem stepped_mem_successors {config : Config Term} {hist : Hist} {step : Key × Event × Config Term × Bool}
     {fresh : PID → List Input → PID → Bool} (mem : step ∈ config.taggedSteps) :
     stepped config hist step fresh ∈ successors config hist fresh := by
@@ -6359,16 +6375,6 @@ theorem Pending.running {elapsed : PID → Nat → Nat} {roots : List (PID × Ta
     obtain ⟨-, -, -, -, -, -, state, tasks, finished, same, -⟩ := covered
     exact ⟨state, tasks, finished, same⟩
   | forced _ mem _ => exact Config.Reachable.running mem
-
-/-- A configuration a run reaches, from which processes' own forced steps and
-forced handling of signals lead to one covered at a given key of the set. -/
-inductive PendingAt (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (fixed : Fixed)
-    (keys : Std.HashMap Canonical.Key Nat) (endKey : Canonical.Key) : Config Term → Prop
-  | covered {config : Config Term} {hist : Hist} {ρ : Renaming} : endKey ∈ keys →
-      CoveredAt elapsed roots fixed endKey ρ config hist → PendingAt elapsed roots fixed keys endKey config
-  | forced {config next : Config Term} {key : Key} {event : Event} : key.takenAlone = true →
-      (key, event, next, true) ∈ config.taggedSteps → PendingAt elapsed roots fixed keys endKey next →
-      PendingAt elapsed roots fixed keys endKey config
 
 theorem PendingAt.pending {elapsed : PID → Nat → Nat} {roots : List (PID × Task Term)} {fixed : Fixed}
     {keys : Std.HashMap Canonical.Key Nat} {endKey : Canonical.Key} {config : Config Term}
