@@ -908,6 +908,49 @@ private meta def callOrder (env : Lean.Environment) (names : Array Name) : Array
           unless seen.contains callee do stack := stack.push (callee, false)
   return order
 
+/-- Arithmetic on naturals the kernel computes on literals itself, whatever
+their definitions. -/
+private meta def kernelNat : List Name :=
+  [``Nat.add, ``Nat.sub, ``Nat.mul, ``Nat.div, ``Nat.mod, ``Nat.gcd, ``Nat.beq, ``Nat.ble, ``Nat.land,
+    ``Nat.lor, ``Nat.xor, ``Nat.shiftLeft, ``Nat.shiftRight, ``Nat.pow, ``Nat.log2]
+
+/-- Definitions the kernel never needs to evaluate: the messages of panics,
+which the kernel reduces to their default value, and the tactics of automatic
+parameters. -/
+private meta def unreached (name : Name) : Bool :=
+  name == ``panicWithPosWithDecl || name == ``panicWithPos || name == ``mkPanicMessageWithDecl ||
+    name == ``outOfBounds || name.components.any fun part => part.toString.startsWith "_auto"
+
+/-- The definitions the functions translated code calls reach, and the
+concurrency model's checks, that the kernel cannot unfold to evaluate them:
+those whose bodies are hidden, as an importer sees them, Lean's included, and
+those of Lynx defined by well-founded recursion, which the kernel does not
+reduce. Proofs are hidden too, and never unfolded. -/
+private meta def kernelGaps (roots : Array Name) : MetaM (NameSet × NameSet) := do
+  let env := (← getEnv).setExporting true
+  let ours (name : Name) := name.getRoot == `Lynx || name.getRoot == `Erlang || name.getRoot == `Elixir
+  let mut seen : NameSet := {}
+  let mut pending := roots.toList
+  let mut hidden : NameSet := {}
+  let mut wellFounded : NameSet := {}
+  while !pending.isEmpty do
+    let name := pending.head!
+    pending := pending.tail!
+    if seen.contains name || unreached name || kernelNat.contains name then continue
+    seen := seen.insert name
+    match env.find? name with
+    | some (.defnInfo info) =>
+      let used := info.value.getUsedConstants
+      if ours name && used.any (· == ``WellFounded.fix) then wellFounded := wellFounded.insert name
+      for callee in used do pending := callee :: pending
+    | some (.axiomInfo info) | some (.opaqueInfo { toConstantVal := info, .. }) =>
+      unless ← isProp info.type do hidden := hidden.insert name
+    | _ => pure ()
+  return (hidden, wellFounded)
+
+/-- The checks the kernel evaluates for laws over every run. -/
+private meta def kernelChecks : Array Name := #[`Lynx.Concurrent.check, `Lynx.Concurrent.checkGuidedTerm]
+
 /-- State and prove `f.equivariant`, by `lynx_injected_equivariant`, for every
 function translated code calls (`builtins`) that has no equivariance lemma
 yet, each after those it calls, but for those the array `unproven` names and
@@ -915,15 +958,25 @@ those of the modules after `later`, which a later module proves. It fails on a
 function it cannot prove, and on one `unproven` names that has a lemma or is
 no such function: every function translated code calls has a lemma once the
 last of these commands ran, but for those `unproven` names, which programs with
-laws over any number of turns cannot call. -/
+laws over any number of turns cannot call.
+
+Given an array `unexposed`, as the last of these commands is, it also checks
+that the kernel can evaluate those functions and the concurrency model's
+checks (`kernelGaps`): it fails on a definition they reach whose body is
+hidden, but for those `unexposed` names, on one of Lynx defined by
+well-founded recursion, and on an `unexposed` entry it does not find hidden.
+Opaque and partial definitions are never exposed, so they can only be listed. -/
 syntax (name := equivariantRemaining)
-  "lynx_internal_equivariant_remaining " ident (ppSpace &"later" (ppSpace ident)+)? : command
+  "lynx_internal_equivariant_remaining " ident (ppSpace &"unexposed" ident)?
+    (ppSpace &"later" (ppSpace ident)+)? : command
 
 @[command_elab equivariantRemaining] public meta def elabEquivariantRemaining : Command.CommandElab := fun stx => do
   let type := mkApp (mkConst ``Array [0]) (mkConst ``Name)
   let unproven ← Command.liftTermElabM <|
     unsafe Term.evalTerm (Array Name) type stx[1]
-  let later : Array Name := if stx[2].isNone then #[] else stx[2][1].getArgs.map (·.getId)
+  let unexposed? ← if stx[2].isNone then pure none else
+    some <$> Command.liftTermElabM (unsafe Term.evalTerm (Array Name) type stx[2][1])
+  let later : Array Name := if stx[3].isNone then #[] else stx[3][1].getArgs.map (·.getId)
   let env ← getEnv
   let builtins := builtins env
   -- Helpers of modules not imported here are not called here either.
@@ -943,5 +996,21 @@ syntax (name := equivariantRemaining)
       withOptions (pp.fullNames.set · true) (PrettyPrinter.delab statement)
     let lemma := mkIdent (`_root_ ++ name ++ `equivariant)
     Command.elabCommand (← `(public theorem $lemma : $statement := by lynx_injected_equivariant))
+  if let some unexposed := unexposed? then
+    let checks := kernelChecks.filter env.contains
+    let (hidden, wellFounded) ← Command.liftTermElabM (kernelGaps (builtins ++ checks))
+    let missing := hidden.toArray.filter (!unexposed.contains ·)
+    unless missing.isEmpty do
+      throwError "lynx_internal_equivariant_remaining: the kernel cannot unfold {missing.toList}, which the \
+        functions translated code calls or the concurrency model's checks reach: expose them, or list them in \
+        {stx[2][1]}"
+    unless wellFounded.isEmpty do
+      throwError "lynx_internal_equivariant_remaining: {wellFounded.toList} are defined by well-founded \
+        recursion, which the kernel does not reduce, and the functions translated code calls or the \
+        concurrency model's checks reach them"
+    for name in unexposed do
+      unless hidden.contains name do
+        throwError "lynx_internal_equivariant_remaining: {name} is exposed or not reached: remove it from \
+          {stx[2][1]}"
 
 end Lynx.Equivariance

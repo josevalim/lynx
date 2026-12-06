@@ -53,24 +53,24 @@ private theorem pidBefore_total' : ∀ {first second : PID}, first ≠ second �
 theorem pidBefore_order : SortBy.Order pidBefore := ⟨pidBefore_irrefl', pidBefore_trans', pidBefore_total'⟩
 
 private theorem refBefore_irrefl : ∀ reference : List Nat, refBefore reference reference = false
-  | [] => by simp [refBefore]
-  | [_] => by simp [refBefore]
-  | _ :: next :: rest => by simp [refBefore, refBefore_irrefl (next :: rest)]
+  | [] => by simp 
+  | [_] => by simp 
+  | _ :: next :: rest => by simp [refBefore_irrefl (next :: rest)]
 
 private theorem refBefore_trans : ∀ {first second third : List Nat}, refBefore first second = true →
     refBefore second third = true → refBefore first third = true
-  | [], _ :: _, _ :: _, _, _ => by simp [refBefore]
-  | [], [], _, one, _ => by simp [refBefore] at one
-  | _ :: _, [], _, one, _ => by simp [refBefore] at one
-  | _, _ :: _, [], _, two => by simp [refBefore] at two
-  | [_], [_], [_], one, two => by simp only [refBefore, decide_eq_true_eq] at one two ⊢; omega
-  | [_], [_], _ :: _ :: _, _, _ => by simp [refBefore]
-  | [_], _ :: _ :: _, [_], _, two => by simp [refBefore] at two
-  | [_], _ :: _ :: _, _ :: _ :: _, _, _ => by simp [refBefore]
-  | _ :: _ :: _, [_], _, one, _ => by simp [refBefore] at one
-  | _ :: _ :: _, _ :: _ :: _, [_], _, two => by simp [refBefore] at two
+  | [], _ :: _, _ :: _, _, _ => by simp 
+  | [], [], _, one, _ => by simp at one
+  | _ :: _, [], _, one, _ => by simp at one
+  | _, _ :: _, [], _, two => by simp at two
+  | [_], [_], [_], one, two => by simp only [refBefore_single, decide_eq_true_eq] at one two ⊢; omega
+  | [_], [_], _ :: _ :: _, _, _ => by simp 
+  | [_], _ :: _ :: _, [_], _, two => by simp at two
+  | [_], _ :: _ :: _, _ :: _ :: _, _, _ => by simp 
+  | _ :: _ :: _, [_], _, one, _ => by simp at one
+  | _ :: _ :: _, _ :: _ :: _, [_], _, two => by simp at two
   | a :: next :: rest, b :: next' :: rest', c :: next'' :: rest'', one, two => by
-    simp only [refBefore, Bool.or_eq_true, decide_eq_true_eq, Bool.and_eq_true, beq_iff_eq] at one two ⊢
+    simp only [refBefore_long, Bool.or_eq_true, decide_eq_true_eq, Bool.and_eq_true, beq_iff_eq] at one two ⊢
     rcases one with lt | ⟨rfl, one⟩ <;> rcases two with lt' | ⟨rfl, two⟩
     · exact .inl (Nat.lt_trans lt lt')
     · exact .inl lt
@@ -80,16 +80,16 @@ private theorem refBefore_trans : ∀ {first second third : List Nat}, refBefore
 private theorem refBefore_total : ∀ {first second : List Nat}, first ≠ second →
     refBefore first second = true ∨ refBefore second first = true
   | [], [], differ => absurd rfl differ
-  | [], _ :: _, _ => .inl (by simp [refBefore])
-  | _ :: _, [], _ => .inr (by simp [refBefore])
+  | [], _ :: _, _ => .inl (by simp )
+  | _ :: _, [], _ => .inr (by simp )
   | [a], [b], differ => by
-    simp only [refBefore, decide_eq_true_eq]
+    simp only [refBefore_single, decide_eq_true_eq]
     have : a ≠ b := fun same => differ (by rw [same])
     omega
-  | [_], _ :: _ :: _, _ => .inl (by simp [refBefore])
-  | _ :: _ :: _, [_], _ => .inr (by simp [refBefore])
+  | [_], _ :: _ :: _, _ => .inl (by simp )
+  | _ :: _ :: _, [_], _ => .inr (by simp )
   | a :: next :: rest, b :: next' :: rest', differ => by
-    simp only [refBefore, Bool.or_eq_true, decide_eq_true_eq, Bool.and_eq_true, beq_iff_eq]
+    simp only [refBefore_long, Bool.or_eq_true, decide_eq_true_eq, Bool.and_eq_true, beq_iff_eq]
     rcases Nat.lt_trichotomy a b with lt | rfl | gt
     · exact .inl (.inl lt)
     · have : next :: rest ≠ next' :: rest' := fun same => differ (by rw [same])

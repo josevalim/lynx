@@ -1073,6 +1073,39 @@ public meta def unproven : Array Lean.Name :=
     (`Erlang.sets).str "intersection/2_marked", (`Erlang.sets).str "is_subset/2",
     (`Erlang.sets).str "subtract/2_marked", (`Erlang.sets).str "union/2"] ++ Lynx.Equivariance.bitstringHelpers
 
+/-- The definitions the functions translated code calls, or the concurrency
+model's checks, reach whose bodies are hidden, so the kernel cannot evaluate
+them:
+
+* The orders of pids, references and functions, and the enumeration of maps,
+  opaque on purpose: only laws checked in compiled code (`trust: :native`)
+  check code that observes them.
+* Definitions yet to be exposed.
+* Definitions of Lean's: `Int.repr` formats integers for
+  `integer_to_binary/1`, and the instances of String's order package are
+  reached through its fields, but comparing strings does not use them.
+* The hashes of memoization, which the kernel never computes, as it compares
+  the configurations it stored by their content. -/
+public meta def unexposed : Array Lean.Name :=
+  #[`Lynx.Term.Compare.pidOrder, `Lynx.Term.Compare.referenceOrder, `Lynx.Term.Compare.functionOrder,
+    `Lynx.Term.mapEntries,
+    -- Yet to be exposed.
+    (`Erlang.binary).str "copy/1", (`Erlang.binary).str "copy/2", (`Erlang.binary).str "encode_unsigned/1",
+    (`Erlang.binary).str "last/1", (`Erlang.binary).str "match/2", (`Erlang.binary).str "match/3",
+    (`Erlang.binary).str "split/2", (`Erlang.binary).str "split/3",
+    (`Erlang.erlang).str "binary_to_atom/2", (`Erlang.erlang).str "binary_to_float/1",
+    (`Erlang.erlang).str "binary_to_integer/1", (`Erlang.erlang).str "float_to_binary/2",
+    (`Erlang.erlang).str "integer_to_binary/2", (`Erlang.erlang).str "iolist_size/1",
+    (`Erlang.erlang).str "iolist_to_binary/1", (`Erlang.erlang).str "list_to_bitstring/1",
+    (`Erlang.erlang).str "list_to_integer/1",
+    (`Erlang.erlang).str "phash2/1", (`Erlang.erlang).str "phash2/2",
+    `Lynx.Term.FiniteFloat.add, `Lynx.Term.FiniteFloat.sub, `Lynx.Term.FiniteFloat.mul, `Lynx.Term.FiniteFloat.div,
+    -- Lean's.
+    `Int.repr, `Min.leftLeaningOfLE, `Max.leftLeaningOfLE, `ByteArray.decidableLT,
+    -- Memoization.
+    `mixHash, `Lynx.Term.hashTerm, `Lynx.Concurrent.instHashableInput.hash,
+    `Lynx.Concurrent.instHashableStateKey.hash, `Lynx.Concurrent.instHashableException.hash]
+
 /-! The rest of the functions translated code calls, proven from their
 definitions, but for the servers' (`Lynx.Equivariant.Servers`). -/
 

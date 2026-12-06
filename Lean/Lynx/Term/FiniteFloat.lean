@@ -10,7 +10,15 @@ public structure FiniteFloat where
   negative : Bool
   exponent : Fin 2047
   fraction : Fin (2 ^ 52)
-deriving DecidableEq, Repr
+deriving Repr
+
+/-- Floats are equal when their fields are, which the kernel decides, as it
+does when it evaluates a run that compares them. -/
+public instance instDecidableEqFiniteFloat : DecidableEq FiniteFloat := fun a b =>
+  if same : a.negative = b.negative ∧ a.exponent = b.exponent ∧ a.fraction = b.fraction then
+    isTrue (by cases a; cases b; simp_all)
+  else
+    isFalse fun equal => same (by subst equal; exact ⟨rfl, rfl, rfl⟩)
 
 namespace FiniteFloat
 

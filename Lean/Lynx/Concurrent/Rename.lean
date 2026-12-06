@@ -169,28 +169,28 @@ theorem ref_injective : Function.Injective ρ.ref := fun _ _ same => (ρ.ref_inj
   rcases List.eq_nil_or_concat reference with same | ⟨init, last, same⟩ <;> subst same <;> simp
 
 theorem refBefore_nil_concat (owner : List Nat) (count : Nat) : refBefore [] (owner ++ [count]) = true := by
-  cases owner <;> simp [refBefore]
+  cases owner <;> simp 
 
 theorem refBefore_concat_nil (owner : List Nat) (count : Nat) : refBefore (owner ++ [count]) [] = false := by
-  cases owner <;> simp [refBefore]
+  cases owner <;> simp 
 
 theorem refBefore_append : ∀ (owner owner' : List Nat) (count count' : Nat),
     refBefore (owner ++ [count]) (owner' ++ [count']) =
       (pidBefore owner owner' || (owner == owner' && decide (count < count')))
-  | [], [], _, _ => by simp [refBefore, pidBefore]
+  | [], [], _, _ => by simp [pidBefore]
   | [], b :: rest', _, count' => by
     obtain ⟨y, ys, hy⟩ : ∃ y ys, rest' ++ [count'] = y :: ys := by cases rest' <;> simp
-    simp only [List.nil_append, List.cons_append, hy]; simp [refBefore, pidBefore]
+    simp only [List.nil_append, List.cons_append, hy]; simp [pidBefore]
   | a :: rest, [], count, _ => by
     obtain ⟨x, xs, hx⟩ : ∃ x xs, rest ++ [count] = x :: xs := by cases rest <;> simp
-    simp only [List.nil_append, List.cons_append, hx]; simp [refBefore, pidBefore]
+    simp only [List.nil_append, List.cons_append, hx]; simp [pidBefore]
   | a :: rest, b :: rest', count, count' => by
     have ih := refBefore_append rest rest' count count'
     obtain ⟨x, xs, hx⟩ : ∃ x xs, rest ++ [count] = x :: xs := by cases rest <;> simp
     obtain ⟨y, ys, hy⟩ : ∃ y ys, rest' ++ [count'] = y :: ys := by cases rest' <;> simp
     rw [hx, hy] at ih
     simp only [List.cons_append, hx, hy]
-    simp only [refBefore, pidBefore, ih]
+    simp only [refBefore_long, pidBefore, ih]
     by_cases same : a = b
     · subst same; simp
     · have : (a == b) = false := by simp [same]
