@@ -652,6 +652,8 @@ private def refineGuardClause (c : Json) (expressions : Array Json) (receiveClau
   return if receiveClause then c.setObjVal! "pattern" patterns[0]!
     else c.setObjVal! "patterns" (toJson patterns)
 
+mutual
+
 private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
     (j : Json) : DecodeM (TSyntax `term) := do
   -- Named literals are pooled: defined once per module, before the command
@@ -726,98 +728,7 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
     let literal : TSyntax `term := ⟨Syntax.mkStrLit (← str j "value")⟩
     let ctor := mkIdent ``Lynx.Term.atom
     pure (Unhygienic.run `($ctor $literal))
-  | "bitstring_pattern" => do
-    fields j ["kind", "segments", "span", "input"]
-    unless pattern do throw "bitstring pattern is only valid in patterns"
-    let nodeSpan ← field j "span"
-    let fresh : DecodeM Json := do
-      let index := (← get).nextBitstringPattern
-      modify fun s => { s with nextBitstringPattern := index + 1 }
-      pure (Json.mkObj [("kind", toJson "var"), ("span", nodeSpan),
-        ("name", Json.mkObj [("bitstring", toJson index)])])
-    -- A matched variable is extracted from directly, without rebinding it.
-    let binder ← match field j "input" with
-      | .ok input => pure input
-      | .error _ => fresh
-    let input ← term map info true binder
-    let mut remaining := input
-    let accepted := Unhygienic.run `(Bool.true)
-    let segments ← arr j "segments"
-    let mut trailing := false
-    for i in [:segments.size] do
-      let segment := segments[i]!
-      let segmentType ← str segment "type"
-      let si ← span map segment info
-      let value ← field segment "value"
-      if segmentType == "binary" && i + 1 == segments.size then do
-        fields segment ["type", "value", "size", "unit", "span"]
-        let unit ← (← field segment "unit").getNat?
-        unless 1 ≤ unit && unit ≤ 256 do throw "bitstring segment unit must be in 1..256"
-        let unit : TSyntax `term := ⟨Syntax.mkNumLit (toString unit)⟩
-        let size ← term map si false (← field segment "size")
-        let extract := mkIdent ``Lynx.Term.Bitstring.matchTail
-        trailing := true
-        let lookup := Unhygienic.run `($extract $remaining $size $unit)
-        addExtraction lookup accepted
-        let (pat, nested) ← withExtractions (term map si true value)
-        addExtraction remaining pat (← catchAllPattern value) nested
-      else do
-        let little ← if segmentType == "binary" then pure (mkIdent ``Bool.false) else
-          match ← str segment "endian" with
-          | "big" => pure (mkIdent ``Bool.false)
-          | "little" => pure (mkIdent ``Bool.true)
-          | other => throw s!"unsupported bitstring endianness '{other}'"
-        let next ← fresh
-        let rest ← term map si false next
-        let extract ← if segmentType == "binary" then do
-          fields segment ["type", "value", "size", "unit", "span"]
-          let size ← term map si false (← field segment "size")
-          let unit ← (← field segment "unit").getNat?
-          unless 1 ≤ unit && unit ≤ 256 do throw "bitstring segment unit must be in 1..256"
-          let unit : TSyntax `term := ⟨Syntax.mkNumLit (toString unit)⟩
-          let extract := mkIdent ``Lynx.Term.Bitstring.matchBinary
-          pure (Unhygienic.run `($extract $remaining $size $unit))
-        else if segmentType == "integer" then do
-          fields segment ["type", "value", "size", "unit", "signed", "endian", "span"]
-          let size ← term map si false (← field segment "size")
-          let unit ← (← field segment "unit").getNat?
-          unless 1 ≤ unit && unit ≤ 256 do throw "integer segment unit must be in 1..256"
-          let unit : TSyntax `term := ⟨Syntax.mkNumLit (toString unit)⟩
-          let signed ← if ← (← field segment "signed").getBool? then pure (mkIdent ``Bool.true)
-            else pure (mkIdent ``Bool.false)
-          let extract := mkIdent ``Lynx.Term.Bitstring.matchInteger
-          pure (Unhygienic.run `($extract $remaining $size $unit $signed $little))
-        else if segmentType == "float" then do
-          fields segment ["type", "value", "size", "unit", "endian", "span"]
-          let unit ← (← field segment "unit").getNat?
-          unless 1 ≤ unit && unit ≤ 256 do throw "float segment unit must be in 1..256"
-          let width ← match ← literalFloatWidth segment unit with
-            | some width => pure ⟨Syntax.mkNumLit (toString width)⟩
-            | none => do
-              let size ← term map si false (← field segment "size")
-              let unit : TSyntax `term := ⟨Syntax.mkNumLit (toString unit)⟩
-              let floatWidth := mkIdent ``Lynx.Term.Bitstring.floatWidth
-              pure (Unhygienic.run `($floatWidth $size $unit))
-          let extract := mkIdent ``Lynx.Term.Bitstring.matchFloat
-          pure (Unhygienic.run `($extract $remaining $width $little))
-        else if segmentType == "utf8" || segmentType == "utf16" || segmentType == "utf32" then do
-          fields segment ["type", "value", "endian", "span"]
-          if segmentType == "utf8" then do
-            let extract := mkIdent ``Lynx.Term.Bitstring.matchUtf8
-            pure (Unhygienic.run `($extract $remaining))
-          else do
-            let extract := mkIdent (if segmentType == "utf16" then
-              ``Lynx.Term.Bitstring.matchUtf16 else ``Lynx.Term.Bitstring.matchUtf32)
-            pure (Unhygienic.run `($extract $remaining $little))
-        else throw s!"unsupported bitstring pattern segment '{segmentType}'"
-        remaining := rest
-        let (pat, nested) ← withExtractions (term map si true value)
-        addExtraction extract pat false nested (rest := some rest)
-    unless trailing do
-      let finish := mkIdent ``Lynx.Term.Bitstring.matchEnd
-      let lookup := Unhygienic.run `($finish $remaining)
-      addExtraction lookup accepted
-    pure input
+  | "bitstring_pattern" => return ← termBitstringPattern map pattern info j
   | "bitstring" => do
     fields j ["kind", "bytes", "last_bits", "span"]
     let bytes ← (← arr j "bytes").mapM fun byte => do
@@ -844,71 +755,7 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
       pure (Unhygienic.run `($ctor ⟨#[$bytes,*]⟩ 0 ($valid _)))
     else
       pure (Unhygienic.run `($ctor ⟨#[$bytes,*]⟩ $last (by decide +kernel)))
-  | "bitstring_constructor" => do
-    fields j ["kind", "segments", "span"]
-    if pattern then throw "bitstring construction is not a pattern"
-    let segments ← (← arr j "segments").mapM fun segment => do
-      let segmentType ← str segment "type"
-      match segmentType with
-      | "integer" => fields segment ["type", "value", "size", "unit", "signed", "endian", "span"]
-      | "float" => fields segment ["type", "value", "size", "unit", "endian", "span"]
-      | "binary" => fields segment ["type", "value", "size", "unit", "span"]
-      | "utf8" | "utf16" | "utf32" => fields segment ["type", "value", "endian", "span"]
-      | other => throw s!"unsupported bitstring segment type '{other}'"
-      let si ← span map segment info
-      let value ← term map si false (← field segment "value")
-      let body ← if segmentType == "binary" then do
-        let size ← term map si false (← field segment "size")
-        let unit ← (← field segment "unit").getNat?
-        unless 1 ≤ unit && unit ≤ 256 do throw "binary segment unit must be in 1..256"
-        let unit : TSyntax `term := ⟨Syntax.mkNumLit (toString unit)⟩
-        let build := mkIdent ``Lynx.Term.Bitstring.binarySegment
-        pure (Unhygienic.run `($build $value $size $unit))
-      else do
-        let little ← match ← str segment "endian" with
-          | "big" => pure (mkIdent ``Bool.false)
-          | "little" => pure (mkIdent ``Bool.true)
-          | other => throw s!"unsupported bitstring segment endianness '{other}'"
-        if segmentType == "utf8" then do
-          let build := mkIdent ``Lynx.Term.Bitstring.utf8Segment
-          pure (Unhygienic.run `($build $value))
-        else if segmentType == "utf16" || segmentType == "utf32" then do
-          let build := mkIdent (if segmentType == "utf16" then
-            ``Lynx.Term.Bitstring.utf16Segment else ``Lynx.Term.Bitstring.utf32Segment)
-          pure (Unhygienic.run `($build $value $little))
-        else if segmentType == "float" then do
-          let unit ← (← field segment "unit").getNat?
-          unless 1 ≤ unit && unit ≤ 256 do throw "float segment unit must be in 1..256"
-          let width ← match ← literalFloatWidth segment unit with
-            | some width => pure ⟨Syntax.mkNumLit (toString width)⟩
-            | none => do
-              let size ← term map si false (← field segment "size")
-              let unit : TSyntax `term := ⟨Syntax.mkNumLit (toString unit)⟩
-              let floatWidth := mkIdent ``Lynx.Term.Bitstring.floatWidth
-              pure (Unhygienic.run `($floatWidth $size $unit))
-          let build := mkIdent ``Lynx.Term.Bitstring.floatSegment
-          pure (Unhygienic.run `($build $value $width $little))
-        else do
-          let size ← term map si false (← field segment "size")
-          let unit ← (← field segment "unit").getNat?
-          unless 1 ≤ unit && unit ≤ 256 do throw "integer segment unit must be in 1..256"
-          let _ ← (← field segment "signed").getBool?
-          let unit : TSyntax `term := ⟨Syntax.mkNumLit (toString unit)⟩
-          let build := mkIdent ``Lynx.Term.Bitstring.integerSegment
-          pure (Unhygienic.run `($build $value $size $unit $little))
-      pure (withSpan si.info body)
-    let empty := Unhygienic.run
-      `(Lynx.Term.bitstring ⟨#[]⟩ 0 ($(mkIdent ``Lynx.Term.Bitstring.valid_aligned) _))
-    let ok := mkIdent ``Except.ok
-    let append := mkIdent ``Lynx.Term.Bitstring.append
-    let bind := mkIdent ``Except.bind
-    let mut body := segments.back?.getD (Unhygienic.run `($ok $empty))
-    -- All segment operands are Core values: preserve segment validation order.
-    -- Construction is pure, so other computations embed it.
-    for segment in segments.toList.dropLast.reverse do
-      body := Unhygienic.run `($bind $segment (fun lynxBinarySegment =>
-        $bind $body (fun lynxBinaryTail => $append lynxBinarySegment lynxBinaryTail)))
-    embedPure body
+  | "bitstring_constructor" => return ← termBitstringConstructor map pattern info j
   | "nil" => do
     fields j ["kind", "span"]
     pure ⟨(mkIdent ``Lynx.Term.nil).raw⟩
@@ -948,48 +795,7 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
     -- match elaborator's auxiliary arity checks and equality proofs.
     if pattern then pure (Unhygienic.run `($ctor ⟨[$elements,*]⟩))
     else pure (Unhygienic.run `($ctor #[$elements,*]))
-  | "map" => do
-    fields j ["kind", "entries", "span"]
-    if pattern then
-      let entries ← arr j "entries"
-      if entries.isEmpty then
-        let ctor := mkIdent ``Lynx.Term.map
-        return withSpan info.info (Unhygienic.run `($ctor _))
-      let nodeSpan ← field j "span"
-      let binder := Json.mkObj [("kind", toJson "var"),
-        ("name", Json.mkObj [("pattern", toJson (← get).spans.size)]), ("span", nodeSpan)]
-      let keys ← entries.mapM fun entry => do
-        fields entry ["key", "value", "span"]
-        let ei ← span map entry info
-        term map ei false (← field entry "key")
-      let values ← entries.mapM fun entry => field entry "value"
-      let input ← term map info true binder
-      let getMapKeys := mkIdent ``Lynx.Term.getMapKeys
-      let lookup := withSpan info.info (Unhygienic.run `($getMapKeys [$keys,*] $input))
-      let (values, nested) ← withExtractions (values.mapM (term map info true))
-      addExtraction lookup (Unhygienic.run `([$values,*])) false nested
-      return input
-    let jsonEntries ← arr j "entries"
-    let entries ← jsonEntries.mapM fun entry => do
-      fields entry ["key", "value", "span"]
-      let ei ← span map entry info
-      let key ← term map ei false (← field entry "key")
-      let value ← term map ei false (← field entry "value")
-      pure (withSpan ei.info (Unhygienic.run `(($key, $value))))
-    -- Maps bind each key once, in the order keys were first bound, as
-    -- `maps:put/3` builds them. Core entries are in construction order, so
-    -- distinct ground keys, whose terms are equal exactly when they are
-    -- written alike, are kept in that order; other keys are put in turn,
-    -- later entries taking precedence.
-    let keys ← jsonEntries.mapM fun entry => return withoutSpans (← field entry "key")
-    let simple := keys.all canonicalKey
-    let written := (keys.map (·.compress)).qsort (· < ·)
-    let distinct := (List.range (written.size - 1)).all fun i => written[i]! != written[i + 1]!
-    let ctor := mkIdent ``Lynx.Term.map
-    if simple && distinct then pure (Unhygienic.run `($ctor [$entries,*]))
-    else
-      let putAll := mkIdent ``Lynx.Term.mapPutAll
-      pure (Unhygienic.run `($ctor ($putAll [] [$entries,*])))
+  | "map" => return ← termMap map pattern info j
   | "local_call" | "remote_call" => do
     fields j (if kind == "local_call" then ["kind", "name", "args", "span"]
       else ["kind", "module", "name", "args", "purity", "dispatches", "marked", "span"])
@@ -1033,58 +839,7 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
     let argument ← term map info false (← field j "argument")
     let start := mkIdent `Lynx.Servers.GenServer.start
     pure (Unhygienic.run `($start $dispatcher $module $callbacks $argument))
-  | "servers_root" => do
-    fields j ["kind", "servers", "roles", "moves", "instances", "publishes", "unlimited", "span"]
-    let dispatcher ← requireDispatcher "run servers"
-    if (← get).pureContext then throw "computations returning Except cannot run servers"
-    let servers ← (← arr j "servers").mapM fun server => do
-      fields server ["name", "module", "callbacks", "argument", "invariant"]
-      let name ← term map info false (← field server "name")
-      let module ← term map info false (← field server "module")
-      -- The law's invariant of this server's state, which its loop checks.
-      let invariant ← match field server "invariant" with
-        | .ok invariant => do
-          fields invariant ["var", "body"]
-          let var ← param map info (← field invariant "var")
-          let body ← term map info false (← field invariant "body")
-          let value : TSyntax `term :=
-            Unhygienic.run `($(mkIdent ``Option.some) (fun $var:ident => $body))
-          pure #[Unhygienic.run `(Lean.Parser.Term.structInstField| invariant := $value)]
-        | .error _ => pure #[]
-      let callbacks ← behaviourCallbacks map info `Lynx.Servers.GenServer.Callbacks
-        (← arr server "callbacks") (term map info false) invariant
-      let argument ← term map info false (← field server "argument")
-      let server := mkIdent `Lynx.Servers.Server.mk
-      pure (Unhygienic.run `($server $name $module $callbacks $argument))
-    let roles ← (← arr j "roles").mapM fun role => do
-      fields role ["name", "callbacks", "argument"]
-      let name ← term map info false (← field role "name")
-      let callbacks ← behaviourCallbacks map info `Lynx.Servers.Client.Callbacks
-        (← arr role "callbacks") (term map info false)
-      let argument ← term map info false (← field role "argument")
-      let role := mkIdent `Lynx.Servers.Role.mk
-      pure (Unhygienic.run `($role $name $callbacks $argument))
-    -- A law over any number of moves and instances takes them as variables.
-    let count (key : String) : DecodeM (TSyntax `term) := do
-      let value ← field j key
-      -- Clients taking any number of moves take as many as the call depth.
-      if value.getStr?.toOption == some "depth" then
-        return Unhygienic.run `($(mkIdent ``Lynx.Servers.GenServer.depth) $dispatcher)
-      match value.getNat? with
-      | .ok count => pure ⟨Syntax.mkNumLit (toString count)⟩
-      | .error _ => do
-        unless (← str value "kind") == "var" do throw s!"servers_root {key} must be a count or a variable"
-        let counted ← term map info false value
-        pure (Unhygienic.run `($(mkIdent `Lynx.Servers.count) $counted))
-    let moves ← count "moves"
-    let instances ← count "instances"
-    -- Whether the servers record their states for the law's checks.
-    let publishes := mkIdent (if ← (← field j "publishes").getBool? then ``true else ``false)
-    let root := mkIdent `Lynx.Servers.root
-    if (field j "unlimited").isOk then
-      return Unhygienic.run `($root $dispatcher [$servers,*] [$roles,*] $moves $instances
-        $publishes $(mkIdent ``true))
-    pure (Unhygienic.run `($root $dispatcher [$servers,*] [$roles,*] $moves $instances $publishes))
+  | "servers_root" => return ← termServersRoot map info j
   | "label" => do
     fields j ["kind", "label", "continuation", "body", "span"]
     let label := mkIdent (Name.mkSimple s!"lynxLabel_{← str j "label"}")
@@ -1223,236 +978,521 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
       | $atom "throw" => $error ($throwClass $reason)
       | $atom "exit" => $error ($exitClass $reason)
       | _ => $ok ($atom "badarg")))
-  | "receive" => do
-    fields j ["kind", "message", "cases", "timeout", "after", "span"]
-    -- Receives run one call depth down, so recursion through them terminates.
-    let outer ← requireDispatcher "receive messages"
-    modify fun s => { s with dispatcher := some ⟨dispatcherId.raw⟩ }
-    let message ← param map info (← field j "message")
-    let clauses ← (← arr j "cases").mapM (fun c => refineGuardClause c #[] true)
-    let termType : TSyntax `term := ⟨(mkIdent ``Lynx.Term).raw⟩
-    let unitType : TSyntax `term := ⟨(mkIdent ``Unit).raw⟩
-    let unit : TSyntax `term := Unhygienic.run `(())
-    let option := mkIdent ``Option
-    let someId := mkIdent ``Option.some
-    let noneId := mkIdent ``Option.none
-    let exceptOk := mkIdent ``Except.ok
-    let atomId := mkIdent ``Lynx.Term.atom
-    let mut payloadTypes : Array (TSyntax `term) := #[]
-    let mut payloads : Array (TSyntax `term) := #[]
-    let mut patterns : Array (TSyntax `term) := #[]
-    let mut lookups : Array (Array PatternExtraction) := #[]
-    let mut guards : Array (TSyntax `term) := #[]
-    let mut bodies : Array (TSyntax `term) := #[]
-    for clause in clauses do
-      fields clause ["span", "pattern", "vars", "guard", "body"]
-      let ci ← span map clause info
-      let vars ← (← arr clause "vars").mapM (param map ci)
-      let mut payload := unit
-      let mut payloadType := unitType
-      for v in vars.reverse do
-        let value : TSyntax `term := ⟨v.raw⟩
-        if payloadType.raw == unitType.raw then
-          payload := value
-          payloadType := termType
-        else
-          payload := Unhygienic.run `(($value, $payload))
-          payloadType := Unhygienic.run `($termType × $payloadType)
-      payloadTypes := payloadTypes.push payloadType
-      payloads := payloads.push payload
-      let (pat, maps) ← withExtractions (term map ci true (← field clause "pattern"))
-      patterns := patterns.push pat
-      lookups := lookups.push maps
-      guards := guards.push (← term map ci false (← field clause "guard"))
-      bodies := bodies.push (← term map ci false (← field clause "body"))
-    let sum := mkIdent ``Sum
-    let inl := mkIdent ``Sum.inl
-    let inr := mkIdent ``Sum.inr
-    let emptyType : TSyntax `term := ⟨(mkIdent ``Empty).raw⟩
-    let mut bindingType := if clauses.isEmpty then emptyType else payloadTypes.back!
-    for t in payloadTypes.toList.dropLast.reverse do
-      bindingType := Unhygienic.run `($sum $t $bindingType)
-    let mut select : TSyntax `term := Unhygienic.run `($noneId)
-    let mut alternatives : Array (TSyntax ``Lean.Parser.Term.matchAlt) := #[]
-    let toExcept := mkIdent ``Lynx.Result.toExceptRead
-    let env := mkIdent `_lynxReceiveEnv
-    let envType : TSyntax `term := ⟨(mkIdent ``Lynx.Environment).raw⟩
-    let purity : TSyntax `term := ⟨← Parser.runParserCategory (← read) `term
-      "by simp (config := { maxDischargeDepth := 64 })"⟩
-    for i in [:clauses.size] do
-      let mut payload := payloads[i]!
-      if i + 1 < clauses.size then payload := Unhygienic.run `($inl $payload)
-      for _ in [:i] do payload := Unhygienic.run `($inr $payload)
-      let body := bodies[i]!
-      alternatives := alternatives.push (Unhygienic.run `(Lean.Parser.Term.matchAltExpr| | $payload => $body))
-    let fallback := mkIdent `lynxReceiveNext
-    for i in (List.range clauses.size).reverse do
-      let mut payload := payloads[i]!
-      if i + 1 < clauses.size then payload := Unhygienic.run `($inl $payload)
-      for _ in [:i] do payload := Unhygienic.run `($inr $payload)
-      let pat := patterns[i]!
-      let guard := guards[i]!
-      let accepted : TSyntax `term := Unhygienic.run `($someId $payload)
-      let guardJson ← field clauses[i]! "guard"
-      let unconditional := (← str guardJson "kind") == "return" &&
-        (match (arr guardJson "values" >>= fun values => do
-            unless values.size == 1 do throw "guard must return one value"
-            str values[0]! "value") with
-          | .ok "true" => true
-          | _ => false)
-      let branch ← if unconditional then pure accepted else pure (Unhygienic.run `(
-        match ($toExcept $guard $env:ident $purity) with
-        | $exceptOk ($atomId "true") => $accepted
-        | _ => $fallback ()))
-      let branch := patternMatches lookups[i]! branch (Unhygienic.run `($fallback ()))
-      let rest := select
-      let catchAll ← catchAllPattern (← field clauses[i]! "pattern")
-      let matched := if catchAll then Unhygienic.run `(match $message:ident with | $pat => $branch)
-        else Unhygienic.run `(match $message:ident with | $pat => $branch | _ => $fallback ())
-      select := if catchAll && unconditional && lookups[i]!.isEmpty then matched else Unhygienic.run `(
-        let $fallback := fun (_ : $unitType) => ($rest : $option $bindingType)
-        $matched)
-    let selector := if clauses.isEmpty then Unhygienic.run `(fun (_ : $envType) (_ : $termType) => ($noneId : $option $bindingType))
-      else Unhygienic.run `(fun ($env:ident : $envType) ($message:ident : $termType) => ($select : $option $bindingType))
-    let selected := mkIdent `lynxReceived
-    let continuation ← if clauses.isEmpty then pure (Unhygienic.run `(nomatch $selected:ident))
-      else pure (Unhygienic.run `(match $selected:ident with $alternatives:matchAlt*))
-    let timeout ← term map info false (← field j "timeout")
-    let afterBody ← term map info false (← field j "after")
-    let receive := mkIdent ``Lynx.Result.receiveWith
-    let computation := Unhygienic.run `($receive $timeout $selector (fun
-      | $someId $selected:ident => $continuation
-      | $noneId => $afterBody))
-    modify fun s => { s with dispatcher := some outer }
-    let dispatcherMk := mkIdent ``Lynx.Dispatcher.mk
-    let error := mkIdent ``Lynx.Result.error
-    let exhausted : TSyntax `term := Unhygienic.run
-      `($(mkIdent ``Lynx.Exception.exhaustedBy) $(Syntax.mkStrLit depthReason))
-    pure (Unhygienic.run `(match $outer:term with
-      | $dispatcherMk _ _ _ ($someId $dispatcherId:ident) _ => $computation
-      | _ => $error $exhausted))
-  | "match" => do
-    fields j ["kind", "expressions", "cases", "span"]
-    if let some grouped ← groupMapCases j then return ← term map info false grouped
-    let exprJson ← arr j "expressions"
-    let exprs ← exprJson.mapM (term map info false)
-    let unit : TSyntax `term := ⟨(mkIdent ``Unit.unit).raw⟩
-    let clauses ← (← arr j "cases").mapM (fun c => refineGuardClause c exprJson)
-    -- Bitstring patterns on variables extract from them directly. Their positions
-    -- are dropped from the match: Lean cannot derive functional induction when
-    -- a match only rebinds several of a recursive function's parameters.
-    let direct (pattern : Json) (i : Nat) : Bool :=
-      (str pattern "kind").toOption == some "bitstring_pattern" &&
-        (exprJson[i]? >>= fun e => (str e "kind").toOption) == some "var"
-    let clauses ← clauses.mapM fun c => do
-      let patterns ← arr c "patterns"
-      pure (c.setObjVal! "patterns" (toJson (patterns.mapIdx fun i pattern =>
-        if direct pattern i then pattern.setObjVal! "input" exprJson[i]! else pattern)))
-    let mut nests : Array Bool := #[]
-    let mut lookups : Array (Array PatternExtraction) := #[]
-    let mut cases : Array (TSyntax ``Lean.Parser.Term.matchAlt) := #[]
-    for c in clauses do
-      fields c (if (field c "guard").isOk then ["patterns", "guard", "body", "span"]
-        else ["patterns", "body", "span"])
-      let ci ← span map c info
-      let (pats, maps) ← withExtractions ((← arr c "patterns").mapM (term map ci true))
-      lookups := lookups.push maps
-      unless pats.size == exprs.size do throw "match case must have one pattern per expression"
-      let pats := if pats.isEmpty then #[unit] else pats
-      let body ← term map ci false (← field c "body")
-      nests := nests.push ((field c "guard").isOk || !maps.isEmpty)
-      cases := cases.push (withSpan ci.info
-        (Unhygienic.run `(Lean.Parser.Term.matchAltExpr| | $pats,* => $body)))
-    if cases.isEmpty then throw "match requires at least one case"
-    -- Core can omit the fallback when it knows an operation returns a Boolean.
-    -- Term's type includes other values, so Lean still needs an exhaustive match.
-    let catchAll ← clauses.anyM fun c => do
-      if (field c "guard").isOk then return false
-      (← arr c "patterns").allM fun p => do
-        pure ((← str p "kind") ∈ ["var", "wildcard"])
-    unless catchAll do
-      -- Source variables always start with `v` or `_`, keeping these binders distinct.
-      let unmatched : Array (TSyntax `term) := exprs.mapIdx fun i _ =>
-        ⟨(mkIdent (Name.mkSimple s!"lynxUnmatched{i}")).raw⟩
-      let tuple := mkIdent ``Lynx.Term.tuple
-      let value ← if unmatched.size == 1 then pure unmatched[0]!
-        else pure (Unhygienic.run `($tuple #[$unmatched,*]))
-      let error ← contextual ``Except.error ``Lynx.Result.error
-      let exception := mkIdent ``Lynx.Exception.error
-      let atom := mkIdent ``Lynx.Term.atom
-      let body := Unhygienic.run `($error ($exception ($tuple #[$atom "case_clause", $value])))
-      cases := cases.push (Unhygienic.run `(Lean.Parser.Term.matchAltExpr| | $unmatched,* => $body))
-    let exprs := if exprs.isEmpty then #[unit] else exprs
-    -- Fallthrough alternatives rebind variable discriminants to their own names.
-    -- Lean generalizes a matched parameter, and the remaining clauses refer to
-    -- it again; with a wildcard, termination goals would lose that they are equal.
-    -- A variable matched more than once is rebound only at its first position.
-    let varName (i : Nat) : Option Json := do
-      let e ← exprJson[i]?
-      if (str e "kind").toOption == some "var" then (field e "name").toOption else none
-    let wildcards : Array (TSyntax `term) := exprs.mapIdx fun i expr =>
-      match varName i with
-      | some name =>
-        if (List.range i).any (varName · == some name) then Unhygienic.run `(_) else expr
-      | none => Unhygienic.run `(_)
-    if nests.contains true then
-      let fallback := mkIdent `lynxMatchNext
-      let guardCall ← contextual ``Lynx.Except.guard ``Lynx.Result.guard
-      let error ← contextual ``Except.error ``Lynx.Result.error
-      let mut result := Unhygienic.run `($error
-        (Lynx.Exception.error (Lynx.Term.atom "function_clause")))
-      let mut stop := cases.size
-      while stop > 0 do
-        let i := stop - 1
-        if nests[i]?.getD false then
-          let c := clauses[i]!
-          let ci ← span map c info
-          match cases[i]! with
-          | `(Lean.Parser.Term.matchAltExpr| | $pats,* => $body) =>
-            let branch ← if (field c "guard").isOk then do
-              let guard ← term map ci false (← field c "guard")
-              pure (Unhygienic.run `($guardCall $guard (fun _ => $body) $fallback))
-              else pure body
-            let branch := patternMatches lookups[i]! branch (Unhygienic.run `($fallback ()))
-            let patterns ← arr c "patterns"
-            let keep := (List.range pats.getElems.size).toArray.filter fun k =>
-              !(patterns[k]?.map (direct · k)).getD false
-            let kept := keep.map (pats.getElems[·]!)
-            let keptExprs := keep.map (exprs[·]!)
-            let keptWildcards := keep.map (wildcards[·]!)
-            let catchAll ← keep.allM fun k => do
-              match patterns[k]? with
-              | some pattern => catchAllPattern pattern
-              | none => pure true
-            let matched := if keep.isEmpty then branch
-              else if catchAll then Unhygienic.run `(
-                match $[$keptExprs:term],* with | $[$kept:term],* => $branch)
-              else Unhygienic.run `(match $[$keptExprs:term],* with
-                | $[$kept:term],* => $branch | $[$keptWildcards:term],* => $fallback ())
-            -- An applied lambda shares the continuation without leaving a recursive
-            -- let-bound thunk in Lean's generated induction principle.
-            result ← withContinuation fallback matched result
-          | _ => throw "invalid match alternative"
-          stop := i
-        else
-          -- Keep consecutive unconditional clauses in one ordinary match, including
-          -- recursive suffixes. Guards and map patterns introduce fallback thunks.
-          let mut start := i
-          while start > 0 && !(nests[start - 1]?.getD false) do
-            start := start - 1
-          let mut group := cases.extract start stop
-          let catchAll ← (clauses.extract start (min stop clauses.size)).anyM fun c => do
-            (← arr c "patterns").allM fun p => do
-              pure ((← str p "kind") ∈ ["var", "wildcard"])
-          unless catchAll || stop > clauses.size do
-            group := group.push (Unhygienic.run `(Lean.Parser.Term.matchAltExpr|
-              | $wildcards,* => $result))
-          result ← chunkedMatch exprs wildcards group
-          stop := start
-      return withSpan info.info result
-    chunkedMatch exprs wildcards cases
+  | "receive" => return ← termReceive map info j
+  | "match" => return ← termMatch map info j
   | _ => throw s!"unsupported {if pattern then "pattern" else "term"} kind '{kind}'"
   return withSpan info.info result
+
+/-- Decodes a `bitstring_pattern` term, as `term` does. -/
+private partial def termBitstringPattern (map : FileMap) (pattern : Bool) (info : Span)
+    (j : Json) : DecodeM (TSyntax `term) := do
+  let result ← do
+      fields j ["kind", "segments", "span", "input"]
+      unless pattern do throw "bitstring pattern is only valid in patterns"
+      let nodeSpan ← field j "span"
+      let fresh : DecodeM Json := do
+        let index := (← get).nextBitstringPattern
+        modify fun s => { s with nextBitstringPattern := index + 1 }
+        pure (Json.mkObj [("kind", toJson "var"), ("span", nodeSpan),
+          ("name", Json.mkObj [("bitstring", toJson index)])])
+      -- A matched variable is extracted from directly, without rebinding it.
+      let binder ← match field j "input" with
+        | .ok input => pure input
+        | .error _ => fresh
+      let input ← term map info true binder
+      let mut remaining := input
+      let accepted := Unhygienic.run `(Bool.true)
+      let segments ← arr j "segments"
+      let mut trailing := false
+      for i in [:segments.size] do
+        let segment := segments[i]!
+        let segmentType ← str segment "type"
+        let si ← span map segment info
+        let value ← field segment "value"
+        if segmentType == "binary" && i + 1 == segments.size then do
+          fields segment ["type", "value", "size", "unit", "span"]
+          let unit ← (← field segment "unit").getNat?
+          unless 1 ≤ unit && unit ≤ 256 do throw "bitstring segment unit must be in 1..256"
+          let unit : TSyntax `term := ⟨Syntax.mkNumLit (toString unit)⟩
+          let size ← term map si false (← field segment "size")
+          let extract := mkIdent ``Lynx.Term.Bitstring.matchTail
+          trailing := true
+          let lookup := Unhygienic.run `($extract $remaining $size $unit)
+          addExtraction lookup accepted
+          let (pat, nested) ← withExtractions (term map si true value)
+          addExtraction remaining pat (← catchAllPattern value) nested
+        else do
+          let little ← if segmentType == "binary" then pure (mkIdent ``Bool.false) else
+            match ← str segment "endian" with
+            | "big" => pure (mkIdent ``Bool.false)
+            | "little" => pure (mkIdent ``Bool.true)
+            | other => throw s!"unsupported bitstring endianness '{other}'"
+          let next ← fresh
+          let rest ← term map si false next
+          let extract ← if segmentType == "binary" then do
+            fields segment ["type", "value", "size", "unit", "span"]
+            let size ← term map si false (← field segment "size")
+            let unit ← (← field segment "unit").getNat?
+            unless 1 ≤ unit && unit ≤ 256 do throw "bitstring segment unit must be in 1..256"
+            let unit : TSyntax `term := ⟨Syntax.mkNumLit (toString unit)⟩
+            let extract := mkIdent ``Lynx.Term.Bitstring.matchBinary
+            pure (Unhygienic.run `($extract $remaining $size $unit))
+          else if segmentType == "integer" then do
+            fields segment ["type", "value", "size", "unit", "signed", "endian", "span"]
+            let size ← term map si false (← field segment "size")
+            let unit ← (← field segment "unit").getNat?
+            unless 1 ≤ unit && unit ≤ 256 do throw "integer segment unit must be in 1..256"
+            let unit : TSyntax `term := ⟨Syntax.mkNumLit (toString unit)⟩
+            let signed ← if ← (← field segment "signed").getBool? then pure (mkIdent ``Bool.true)
+              else pure (mkIdent ``Bool.false)
+            let extract := mkIdent ``Lynx.Term.Bitstring.matchInteger
+            pure (Unhygienic.run `($extract $remaining $size $unit $signed $little))
+          else if segmentType == "float" then do
+            fields segment ["type", "value", "size", "unit", "endian", "span"]
+            let unit ← (← field segment "unit").getNat?
+            unless 1 ≤ unit && unit ≤ 256 do throw "float segment unit must be in 1..256"
+            let width ← match ← literalFloatWidth segment unit with
+              | some width => pure ⟨Syntax.mkNumLit (toString width)⟩
+              | none => do
+                let size ← term map si false (← field segment "size")
+                let unit : TSyntax `term := ⟨Syntax.mkNumLit (toString unit)⟩
+                let floatWidth := mkIdent ``Lynx.Term.Bitstring.floatWidth
+                pure (Unhygienic.run `($floatWidth $size $unit))
+            let extract := mkIdent ``Lynx.Term.Bitstring.matchFloat
+            pure (Unhygienic.run `($extract $remaining $width $little))
+          else if segmentType == "utf8" || segmentType == "utf16" || segmentType == "utf32" then do
+            fields segment ["type", "value", "endian", "span"]
+            if segmentType == "utf8" then do
+              let extract := mkIdent ``Lynx.Term.Bitstring.matchUtf8
+              pure (Unhygienic.run `($extract $remaining))
+            else do
+              let extract := mkIdent (if segmentType == "utf16" then
+                ``Lynx.Term.Bitstring.matchUtf16 else ``Lynx.Term.Bitstring.matchUtf32)
+              pure (Unhygienic.run `($extract $remaining $little))
+          else throw s!"unsupported bitstring pattern segment '{segmentType}'"
+          remaining := rest
+          let (pat, nested) ← withExtractions (term map si true value)
+          addExtraction extract pat false nested (rest := some rest)
+      unless trailing do
+        let finish := mkIdent ``Lynx.Term.Bitstring.matchEnd
+        let lookup := Unhygienic.run `($finish $remaining)
+        addExtraction lookup accepted
+      pure input
+  return withSpan info.info result
+
+/-- Decodes a `bitstring_constructor` term, as `term` does. -/
+private partial def termBitstringConstructor (map : FileMap) (pattern : Bool) (info : Span)
+    (j : Json) : DecodeM (TSyntax `term) := do
+  let result ← do
+      fields j ["kind", "segments", "span"]
+      if pattern then throw "bitstring construction is not a pattern"
+      let segments ← (← arr j "segments").mapM fun segment => do
+        let segmentType ← str segment "type"
+        match segmentType with
+        | "integer" => fields segment ["type", "value", "size", "unit", "signed", "endian", "span"]
+        | "float" => fields segment ["type", "value", "size", "unit", "endian", "span"]
+        | "binary" => fields segment ["type", "value", "size", "unit", "span"]
+        | "utf8" | "utf16" | "utf32" => fields segment ["type", "value", "endian", "span"]
+        | other => throw s!"unsupported bitstring segment type '{other}'"
+        let si ← span map segment info
+        let value ← term map si false (← field segment "value")
+        let body ← if segmentType == "binary" then do
+          let size ← term map si false (← field segment "size")
+          let unit ← (← field segment "unit").getNat?
+          unless 1 ≤ unit && unit ≤ 256 do throw "binary segment unit must be in 1..256"
+          let unit : TSyntax `term := ⟨Syntax.mkNumLit (toString unit)⟩
+          let build := mkIdent ``Lynx.Term.Bitstring.binarySegment
+          pure (Unhygienic.run `($build $value $size $unit))
+        else do
+          let little ← match ← str segment "endian" with
+            | "big" => pure (mkIdent ``Bool.false)
+            | "little" => pure (mkIdent ``Bool.true)
+            | other => throw s!"unsupported bitstring segment endianness '{other}'"
+          if segmentType == "utf8" then do
+            let build := mkIdent ``Lynx.Term.Bitstring.utf8Segment
+            pure (Unhygienic.run `($build $value))
+          else if segmentType == "utf16" || segmentType == "utf32" then do
+            let build := mkIdent (if segmentType == "utf16" then
+              ``Lynx.Term.Bitstring.utf16Segment else ``Lynx.Term.Bitstring.utf32Segment)
+            pure (Unhygienic.run `($build $value $little))
+          else if segmentType == "float" then do
+            let unit ← (← field segment "unit").getNat?
+            unless 1 ≤ unit && unit ≤ 256 do throw "float segment unit must be in 1..256"
+            let width ← match ← literalFloatWidth segment unit with
+              | some width => pure ⟨Syntax.mkNumLit (toString width)⟩
+              | none => do
+                let size ← term map si false (← field segment "size")
+                let unit : TSyntax `term := ⟨Syntax.mkNumLit (toString unit)⟩
+                let floatWidth := mkIdent ``Lynx.Term.Bitstring.floatWidth
+                pure (Unhygienic.run `($floatWidth $size $unit))
+            let build := mkIdent ``Lynx.Term.Bitstring.floatSegment
+            pure (Unhygienic.run `($build $value $width $little))
+          else do
+            let size ← term map si false (← field segment "size")
+            let unit ← (← field segment "unit").getNat?
+            unless 1 ≤ unit && unit ≤ 256 do throw "integer segment unit must be in 1..256"
+            let _ ← (← field segment "signed").getBool?
+            let unit : TSyntax `term := ⟨Syntax.mkNumLit (toString unit)⟩
+            let build := mkIdent ``Lynx.Term.Bitstring.integerSegment
+            pure (Unhygienic.run `($build $value $size $unit $little))
+        pure (withSpan si.info body)
+      let empty := Unhygienic.run
+        `(Lynx.Term.bitstring ⟨#[]⟩ 0 ($(mkIdent ``Lynx.Term.Bitstring.valid_aligned) _))
+      let ok := mkIdent ``Except.ok
+      let append := mkIdent ``Lynx.Term.Bitstring.append
+      let bind := mkIdent ``Except.bind
+      let mut body := segments.back?.getD (Unhygienic.run `($ok $empty))
+      -- All segment operands are Core values: preserve segment validation order.
+      -- Construction is pure, so other computations embed it.
+      for segment in segments.toList.dropLast.reverse do
+        body := Unhygienic.run `($bind $segment (fun lynxBinarySegment =>
+          $bind $body (fun lynxBinaryTail => $append lynxBinarySegment lynxBinaryTail)))
+      embedPure body
+  return withSpan info.info result
+
+/-- Decodes a `map` term, as `term` does. -/
+private partial def termMap (map : FileMap) (pattern : Bool) (info : Span)
+    (j : Json) : DecodeM (TSyntax `term) := do
+  let result ← do
+      fields j ["kind", "entries", "span"]
+      if pattern then
+        let entries ← arr j "entries"
+        if entries.isEmpty then
+          let ctor := mkIdent ``Lynx.Term.map
+          return withSpan info.info (Unhygienic.run `($ctor _))
+        let nodeSpan ← field j "span"
+        let binder := Json.mkObj [("kind", toJson "var"),
+          ("name", Json.mkObj [("pattern", toJson (← get).spans.size)]), ("span", nodeSpan)]
+        let keys ← entries.mapM fun entry => do
+          fields entry ["key", "value", "span"]
+          let ei ← span map entry info
+          term map ei false (← field entry "key")
+        let values ← entries.mapM fun entry => field entry "value"
+        let input ← term map info true binder
+        let getMapKeys := mkIdent ``Lynx.Term.getMapKeys
+        let lookup := withSpan info.info (Unhygienic.run `($getMapKeys [$keys,*] $input))
+        let (values, nested) ← withExtractions (values.mapM (term map info true))
+        addExtraction lookup (Unhygienic.run `([$values,*])) false nested
+        return input
+      let jsonEntries ← arr j "entries"
+      let entries ← jsonEntries.mapM fun entry => do
+        fields entry ["key", "value", "span"]
+        let ei ← span map entry info
+        let key ← term map ei false (← field entry "key")
+        let value ← term map ei false (← field entry "value")
+        pure (withSpan ei.info (Unhygienic.run `(($key, $value))))
+      -- Maps bind each key once, in the order keys were first bound, as
+      -- `maps:put/3` builds them. Core entries are in construction order, so
+      -- distinct ground keys, whose terms are equal exactly when they are
+      -- written alike, are kept in that order; other keys are put in turn,
+      -- later entries taking precedence.
+      let keys ← jsonEntries.mapM fun entry => return withoutSpans (← field entry "key")
+      let simple := keys.all canonicalKey
+      let written := (keys.map (·.compress)).qsort (· < ·)
+      let distinct := (List.range (written.size - 1)).all fun i => written[i]! != written[i + 1]!
+      let ctor := mkIdent ``Lynx.Term.map
+      if simple && distinct then pure (Unhygienic.run `($ctor [$entries,*]))
+      else
+        let putAll := mkIdent ``Lynx.Term.mapPutAll
+        pure (Unhygienic.run `($ctor ($putAll [] [$entries,*])))
+  return withSpan info.info result
+
+/-- Decodes a `servers_root` term, as `term` does. -/
+private partial def termServersRoot (map : FileMap) (info : Span)
+    (j : Json) : DecodeM (TSyntax `term) := do
+  let result ← do
+      fields j ["kind", "servers", "roles", "moves", "instances", "publishes", "unlimited", "span"]
+      let dispatcher ← requireDispatcher "run servers"
+      if (← get).pureContext then throw "computations returning Except cannot run servers"
+      let servers ← (← arr j "servers").mapM fun server => do
+        fields server ["name", "module", "callbacks", "argument", "invariant"]
+        let name ← term map info false (← field server "name")
+        let module ← term map info false (← field server "module")
+        -- The law's invariant of this server's state, which its loop checks.
+        let invariant ← match field server "invariant" with
+          | .ok invariant => do
+            fields invariant ["var", "body"]
+            let var ← param map info (← field invariant "var")
+            let body ← term map info false (← field invariant "body")
+            let value : TSyntax `term :=
+              Unhygienic.run `($(mkIdent ``Option.some) (fun $var:ident => $body))
+            pure #[Unhygienic.run `(Lean.Parser.Term.structInstField| invariant := $value)]
+          | .error _ => pure #[]
+        let callbacks ← behaviourCallbacks map info `Lynx.Servers.GenServer.Callbacks
+          (← arr server "callbacks") (term map info false) invariant
+        let argument ← term map info false (← field server "argument")
+        let server := mkIdent `Lynx.Servers.Server.mk
+        pure (Unhygienic.run `($server $name $module $callbacks $argument))
+      let roles ← (← arr j "roles").mapM fun role => do
+        fields role ["name", "callbacks", "argument"]
+        let name ← term map info false (← field role "name")
+        let callbacks ← behaviourCallbacks map info `Lynx.Servers.Client.Callbacks
+          (← arr role "callbacks") (term map info false)
+        let argument ← term map info false (← field role "argument")
+        let role := mkIdent `Lynx.Servers.Role.mk
+        pure (Unhygienic.run `($role $name $callbacks $argument))
+      -- A law over any number of moves and instances takes them as variables.
+      let count (key : String) : DecodeM (TSyntax `term) := do
+        let value ← field j key
+        -- Clients taking any number of moves take as many as the call depth.
+        if value.getStr?.toOption == some "depth" then
+          return Unhygienic.run `($(mkIdent ``Lynx.Servers.GenServer.depth) $dispatcher)
+        match value.getNat? with
+        | .ok count => pure ⟨Syntax.mkNumLit (toString count)⟩
+        | .error _ => do
+          unless (← str value "kind") == "var" do throw s!"servers_root {key} must be a count or a variable"
+          let counted ← term map info false value
+          pure (Unhygienic.run `($(mkIdent `Lynx.Servers.count) $counted))
+      let moves ← count "moves"
+      let instances ← count "instances"
+      -- Whether the servers record their states for the law's checks.
+      let publishes := mkIdent (if ← (← field j "publishes").getBool? then ``true else ``false)
+      let root := mkIdent `Lynx.Servers.root
+      if (field j "unlimited").isOk then
+        return Unhygienic.run `($root $dispatcher [$servers,*] [$roles,*] $moves $instances
+          $publishes $(mkIdent ``true))
+      pure (Unhygienic.run `($root $dispatcher [$servers,*] [$roles,*] $moves $instances $publishes))
+  return withSpan info.info result
+
+/-- Decodes a `receive` term, as `term` does. -/
+private partial def termReceive (map : FileMap) (info : Span)
+    (j : Json) : DecodeM (TSyntax `term) := do
+  let result ← do
+      fields j ["kind", "message", "cases", "timeout", "after", "span"]
+      -- Receives run one call depth down, so recursion through them terminates.
+      let outer ← requireDispatcher "receive messages"
+      modify fun s => { s with dispatcher := some ⟨dispatcherId.raw⟩ }
+      let message ← param map info (← field j "message")
+      let clauses ← (← arr j "cases").mapM (fun c => refineGuardClause c #[] true)
+      let termType : TSyntax `term := ⟨(mkIdent ``Lynx.Term).raw⟩
+      let unitType : TSyntax `term := ⟨(mkIdent ``Unit).raw⟩
+      let unit : TSyntax `term := Unhygienic.run `(())
+      let option := mkIdent ``Option
+      let someId := mkIdent ``Option.some
+      let noneId := mkIdent ``Option.none
+      let exceptOk := mkIdent ``Except.ok
+      let atomId := mkIdent ``Lynx.Term.atom
+      let mut payloadTypes : Array (TSyntax `term) := #[]
+      let mut payloads : Array (TSyntax `term) := #[]
+      let mut patterns : Array (TSyntax `term) := #[]
+      let mut lookups : Array (Array PatternExtraction) := #[]
+      let mut guards : Array (TSyntax `term) := #[]
+      let mut bodies : Array (TSyntax `term) := #[]
+      for clause in clauses do
+        fields clause ["span", "pattern", "vars", "guard", "body"]
+        let ci ← span map clause info
+        let vars ← (← arr clause "vars").mapM (param map ci)
+        let mut payload := unit
+        let mut payloadType := unitType
+        for v in vars.reverse do
+          let value : TSyntax `term := ⟨v.raw⟩
+          if payloadType.raw == unitType.raw then
+            payload := value
+            payloadType := termType
+          else
+            payload := Unhygienic.run `(($value, $payload))
+            payloadType := Unhygienic.run `($termType × $payloadType)
+        payloadTypes := payloadTypes.push payloadType
+        payloads := payloads.push payload
+        let (pat, maps) ← withExtractions (term map ci true (← field clause "pattern"))
+        patterns := patterns.push pat
+        lookups := lookups.push maps
+        guards := guards.push (← term map ci false (← field clause "guard"))
+        bodies := bodies.push (← term map ci false (← field clause "body"))
+      let sum := mkIdent ``Sum
+      let inl := mkIdent ``Sum.inl
+      let inr := mkIdent ``Sum.inr
+      let emptyType : TSyntax `term := ⟨(mkIdent ``Empty).raw⟩
+      let mut bindingType := if clauses.isEmpty then emptyType else payloadTypes.back!
+      for t in payloadTypes.toList.dropLast.reverse do
+        bindingType := Unhygienic.run `($sum $t $bindingType)
+      let mut select : TSyntax `term := Unhygienic.run `($noneId)
+      let mut alternatives : Array (TSyntax ``Lean.Parser.Term.matchAlt) := #[]
+      let toExcept := mkIdent ``Lynx.Result.toExceptRead
+      let env := mkIdent `_lynxReceiveEnv
+      let envType : TSyntax `term := ⟨(mkIdent ``Lynx.Environment).raw⟩
+      let purity : TSyntax `term := ⟨← Parser.runParserCategory (← read) `term
+        "by simp (config := { maxDischargeDepth := 64 })"⟩
+      for i in [:clauses.size] do
+        let mut payload := payloads[i]!
+        if i + 1 < clauses.size then payload := Unhygienic.run `($inl $payload)
+        for _ in [:i] do payload := Unhygienic.run `($inr $payload)
+        let body := bodies[i]!
+        alternatives := alternatives.push (Unhygienic.run `(Lean.Parser.Term.matchAltExpr| | $payload => $body))
+      let fallback := mkIdent `lynxReceiveNext
+      for i in (List.range clauses.size).reverse do
+        let mut payload := payloads[i]!
+        if i + 1 < clauses.size then payload := Unhygienic.run `($inl $payload)
+        for _ in [:i] do payload := Unhygienic.run `($inr $payload)
+        let pat := patterns[i]!
+        let guard := guards[i]!
+        let accepted : TSyntax `term := Unhygienic.run `($someId $payload)
+        let guardJson ← field clauses[i]! "guard"
+        let unconditional := (← str guardJson "kind") == "return" &&
+          (match (arr guardJson "values" >>= fun values => do
+              unless values.size == 1 do throw "guard must return one value"
+              str values[0]! "value") with
+            | .ok "true" => true
+            | _ => false)
+        let branch ← if unconditional then pure accepted else pure (Unhygienic.run `(
+          match ($toExcept $guard $env:ident $purity) with
+          | $exceptOk ($atomId "true") => $accepted
+          | _ => $fallback ()))
+        let branch := patternMatches lookups[i]! branch (Unhygienic.run `($fallback ()))
+        let rest := select
+        let catchAll ← catchAllPattern (← field clauses[i]! "pattern")
+        let matched := if catchAll then Unhygienic.run `(match $message:ident with | $pat => $branch)
+          else Unhygienic.run `(match $message:ident with | $pat => $branch | _ => $fallback ())
+        select := if catchAll && unconditional && lookups[i]!.isEmpty then matched else Unhygienic.run `(
+          let $fallback := fun (_ : $unitType) => ($rest : $option $bindingType)
+          $matched)
+      let selector := if clauses.isEmpty then Unhygienic.run `(fun (_ : $envType) (_ : $termType) => ($noneId : $option $bindingType))
+        else Unhygienic.run `(fun ($env:ident : $envType) ($message:ident : $termType) => ($select : $option $bindingType))
+      let selected := mkIdent `lynxReceived
+      let continuation ← if clauses.isEmpty then pure (Unhygienic.run `(nomatch $selected:ident))
+        else pure (Unhygienic.run `(match $selected:ident with $alternatives:matchAlt*))
+      let timeout ← term map info false (← field j "timeout")
+      let afterBody ← term map info false (← field j "after")
+      let receive := mkIdent ``Lynx.Result.receiveWith
+      let computation := Unhygienic.run `($receive $timeout $selector (fun
+        | $someId $selected:ident => $continuation
+        | $noneId => $afterBody))
+      modify fun s => { s with dispatcher := some outer }
+      let dispatcherMk := mkIdent ``Lynx.Dispatcher.mk
+      let error := mkIdent ``Lynx.Result.error
+      let exhausted : TSyntax `term := Unhygienic.run
+        `($(mkIdent ``Lynx.Exception.exhaustedBy) $(Syntax.mkStrLit depthReason))
+      pure (Unhygienic.run `(match $outer:term with
+        | $dispatcherMk _ _ _ ($someId $dispatcherId:ident) _ => $computation
+        | _ => $error $exhausted))
+  return withSpan info.info result
+
+/-- Decodes a `match` term, as `term` does. -/
+private partial def termMatch (map : FileMap) (info : Span)
+    (j : Json) : DecodeM (TSyntax `term) := do
+  let result ← do
+      fields j ["kind", "expressions", "cases", "span"]
+      if let some grouped ← groupMapCases j then return ← term map info false grouped
+      let exprJson ← arr j "expressions"
+      let exprs ← exprJson.mapM (term map info false)
+      let unit : TSyntax `term := ⟨(mkIdent ``Unit.unit).raw⟩
+      let clauses ← (← arr j "cases").mapM (fun c => refineGuardClause c exprJson)
+      -- Bitstring patterns on variables extract from them directly. Their positions
+      -- are dropped from the match: Lean cannot derive functional induction when
+      -- a match only rebinds several of a recursive function's parameters.
+      let direct (pattern : Json) (i : Nat) : Bool :=
+        (str pattern "kind").toOption == some "bitstring_pattern" &&
+          (exprJson[i]? >>= fun e => (str e "kind").toOption) == some "var"
+      let clauses ← clauses.mapM fun c => do
+        let patterns ← arr c "patterns"
+        pure (c.setObjVal! "patterns" (toJson (patterns.mapIdx fun i pattern =>
+          if direct pattern i then pattern.setObjVal! "input" exprJson[i]! else pattern)))
+      let mut nests : Array Bool := #[]
+      let mut lookups : Array (Array PatternExtraction) := #[]
+      let mut cases : Array (TSyntax ``Lean.Parser.Term.matchAlt) := #[]
+      for c in clauses do
+        fields c (if (field c "guard").isOk then ["patterns", "guard", "body", "span"]
+          else ["patterns", "body", "span"])
+        let ci ← span map c info
+        let (pats, maps) ← withExtractions ((← arr c "patterns").mapM (term map ci true))
+        lookups := lookups.push maps
+        unless pats.size == exprs.size do throw "match case must have one pattern per expression"
+        let pats := if pats.isEmpty then #[unit] else pats
+        let body ← term map ci false (← field c "body")
+        nests := nests.push ((field c "guard").isOk || !maps.isEmpty)
+        cases := cases.push (withSpan ci.info
+          (Unhygienic.run `(Lean.Parser.Term.matchAltExpr| | $pats,* => $body)))
+      if cases.isEmpty then throw "match requires at least one case"
+      -- Core can omit the fallback when it knows an operation returns a Boolean.
+      -- Term's type includes other values, so Lean still needs an exhaustive match.
+      let catchAll ← clauses.anyM fun c => do
+        if (field c "guard").isOk then return false
+        (← arr c "patterns").allM fun p => do
+          pure ((← str p "kind") ∈ ["var", "wildcard"])
+      unless catchAll do
+        -- Source variables always start with `v` or `_`, keeping these binders distinct.
+        let unmatched : Array (TSyntax `term) := exprs.mapIdx fun i _ =>
+          ⟨(mkIdent (Name.mkSimple s!"lynxUnmatched{i}")).raw⟩
+        let tuple := mkIdent ``Lynx.Term.tuple
+        let value ← if unmatched.size == 1 then pure unmatched[0]!
+          else pure (Unhygienic.run `($tuple #[$unmatched,*]))
+        let error ← contextual ``Except.error ``Lynx.Result.error
+        let exception := mkIdent ``Lynx.Exception.error
+        let atom := mkIdent ``Lynx.Term.atom
+        let body := Unhygienic.run `($error ($exception ($tuple #[$atom "case_clause", $value])))
+        cases := cases.push (Unhygienic.run `(Lean.Parser.Term.matchAltExpr| | $unmatched,* => $body))
+      let exprs := if exprs.isEmpty then #[unit] else exprs
+      -- Fallthrough alternatives rebind variable discriminants to their own names.
+      -- Lean generalizes a matched parameter, and the remaining clauses refer to
+      -- it again; with a wildcard, termination goals would lose that they are equal.
+      -- A variable matched more than once is rebound only at its first position.
+      let varName (i : Nat) : Option Json := do
+        let e ← exprJson[i]?
+        if (str e "kind").toOption == some "var" then (field e "name").toOption else none
+      let wildcards : Array (TSyntax `term) := exprs.mapIdx fun i expr =>
+        match varName i with
+        | some name =>
+          if (List.range i).any (varName · == some name) then Unhygienic.run `(_) else expr
+        | none => Unhygienic.run `(_)
+      if nests.contains true then
+        let fallback := mkIdent `lynxMatchNext
+        let guardCall ← contextual ``Lynx.Except.guard ``Lynx.Result.guard
+        let error ← contextual ``Except.error ``Lynx.Result.error
+        let mut result := Unhygienic.run `($error
+          (Lynx.Exception.error (Lynx.Term.atom "function_clause")))
+        let mut stop := cases.size
+        while stop > 0 do
+          let i := stop - 1
+          if nests[i]?.getD false then
+            let c := clauses[i]!
+            let ci ← span map c info
+            match cases[i]! with
+            | `(Lean.Parser.Term.matchAltExpr| | $pats,* => $body) =>
+              let branch ← if (field c "guard").isOk then do
+                let guard ← term map ci false (← field c "guard")
+                pure (Unhygienic.run `($guardCall $guard (fun _ => $body) $fallback))
+                else pure body
+              let branch := patternMatches lookups[i]! branch (Unhygienic.run `($fallback ()))
+              let patterns ← arr c "patterns"
+              let keep := (List.range pats.getElems.size).toArray.filter fun k =>
+                !(patterns[k]?.map (direct · k)).getD false
+              let kept := keep.map (pats.getElems[·]!)
+              let keptExprs := keep.map (exprs[·]!)
+              let keptWildcards := keep.map (wildcards[·]!)
+              let catchAll ← keep.allM fun k => do
+                match patterns[k]? with
+                | some pattern => catchAllPattern pattern
+                | none => pure true
+              let matched := if keep.isEmpty then branch
+                else if catchAll then Unhygienic.run `(
+                  match $[$keptExprs:term],* with | $[$kept:term],* => $branch)
+                else Unhygienic.run `(match $[$keptExprs:term],* with
+                  | $[$kept:term],* => $branch | $[$keptWildcards:term],* => $fallback ())
+              -- An applied lambda shares the continuation without leaving a recursive
+              -- let-bound thunk in Lean's generated induction principle.
+              result ← withContinuation fallback matched result
+            | _ => throw "invalid match alternative"
+            stop := i
+          else
+            -- Keep consecutive unconditional clauses in one ordinary match, including
+            -- recursive suffixes. Guards and map patterns introduce fallback thunks.
+            let mut start := i
+            while start > 0 && !(nests[start - 1]?.getD false) do
+              start := start - 1
+            let mut group := cases.extract start stop
+            let catchAll ← (clauses.extract start (min stop clauses.size)).anyM fun c => do
+              (← arr c "patterns").allM fun p => do
+                pure ((← str p "kind") ∈ ["var", "wildcard"])
+            unless catchAll || stop > clauses.size do
+              group := group.push (Unhygienic.run `(Lean.Parser.Term.matchAltExpr|
+                | $wildcards,* => $result))
+            result ← chunkedMatch exprs wildcards group
+            stop := start
+        return withSpan info.info result
+      chunkedMatch exprs wildcards cases
+  return withSpan info.info result
+
+end
 
 private def proofPosition (proofMap : FileMap) (start : Position) (indentation : Nat)
     (pos : String.Pos.Raw) : Position :=

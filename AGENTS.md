@@ -153,7 +153,8 @@ So a new process BIF, or a change to one, goes through every layer:
 ### Build time
 
 Lean elaborates and kernel-checks a module's proofs in parallel, and Lake
-builds independent modules in parallel. Avoid what serializes that work:
+builds independent modules in parallel. Avoid what serializes or slows that
+work:
 
 - A `structure`, `inductive`, or tactic declared with `syntax` or `macro` after
   proofs. Lean waits for every proof before it to finish, so the cores idle
@@ -163,6 +164,8 @@ builds independent modules in parallel. Avoid what serializes that work:
   `#guard_msgs`, which elaborate on the main thread.
 - A module with much executable code. Lake compiles its code to C, and the C to
   native code, as one unit, only once the module has elaborated.
+- A function with many large match arms. It compiles to one C function, which
+  the C compiler optimizes in time that grows faster than its size.
 
 To see them, run `lake env lean -Dtrace.profiler=true
 -Dtrace.profiler.threshold=100` on a module from `Lean/`. A main-thread command
