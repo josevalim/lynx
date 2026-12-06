@@ -284,8 +284,9 @@ def sortTasks (key : Canonical.Key) : Canonical.Key := { key with tasks := sortR
 
 /-- Of keys renamed by swaps, the one with the least hash, the first when
 hashes tie, if any. -/
-def leastSwap (candidates : List (List (Nat × Nat) × Canonical.Key)) : Option (List (Nat × Nat) × Canonical.Key) :=
-  (candidates.foldl leastStep none).map (·.2)
+def leastSwap : List (List (Nat × Nat) × Canonical.Key) → Option (List (Nat × Nat) × Canonical.Key)
+  | [single] => some single
+  | candidates => (candidates.foldl leastStep none).map (·.2)
 where
   leastStep (best : Option (UInt64 × (List (Nat × Nat) × Canonical.Key)))
       (candidate : List (Nat × Nat) × Canonical.Key) : Option (UInt64 × (List (Nat × Nat) × Canonical.Key)) :=
@@ -340,8 +341,8 @@ def signatureSwaps (groups : List (List Nat)) (key : Canonical.Key) : List (List
     let ordered := runs.foldr (fun run tails => (orders run).flatMap fun order => tails.map (order ++ ·)) [[]]
     ordered.flatMap fun order => (signatureSwaps groups key rest).map fun swaps => swapsTo order group ++ swaps
 
-/-- Whether the root, while it runs, spawned every child of the groups, and
-one more, so that renamings that permute them fit its state. -/
+/-- Whether the root, while it runs, spawned every child of the groups, so that
+renamings that permute them fit its state. -/
 def rootSpawned (groups : List (List Nat)) (state : StateKey) : Bool :=
   state.processes.all fun (processId, process) => processId != [] ||
     groups.all (·.all (· ≤ process.children))
@@ -680,7 +681,9 @@ forced step a process takes of its own or handling a signal, whose latest input
 is not a turn (`atTurn`), and whose process does not ask to choose from no
 values. -/
 def forcedPick (config : Config Term) (hist : Hist) : Option (Key × Event × Config Term × Bool) :=
-  config.taggedSteps.find? fun step =>
+  config.taggedSteps.find? (pickable config hist)
+where
+  pickable (config : Config Term) (hist : Hist) (step : Key × Event × Config Term × Bool) : Bool :=
     step.2.2.2 && step.1.takenAlone && !atTurn hist step.1.owner && !choosesNoneAt config step.1.owner
 
 /-- A step of a configuration, with the history after it. -/
@@ -689,6 +692,12 @@ def stepped (config : Config Term) (hist : Hist) (step : Key × Event × Config 
   match config with
   | .running state tasks _ _ => (step.2.2.1, hist.step state tasks step.1 step.2.1 fresh)
   | .start .. => (step.2.2.1, hist)
+
+theorem successors_eq (config : Config Term) (hist : Hist) (fresh : PID → List Input → PID → Bool) :
+    successors config hist fresh = config.taggedSteps.map fun step => stepped config hist step fresh := by
+  rcases config with _ | ⟨state, tasks, finished, exhausted⟩
+  · rfl
+  · rfl
 
 /-- What the closure search found: the keys found in the current round, and
 every key found, each numbered in the order it was found. -/
@@ -744,16 +753,20 @@ def visit (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (fix
     match configOf elapsed roots key with
     | none => none
     | some (config, hist) =>
-      if key.exhausted || !accept config || ((successors config hist fixed.fresh).isEmpty && !stuck config) then none else
-      match forcedPick config hist with
+      -- The configuration's steps, computed once.
+      let tagged := config.taggedSteps
+      if key.exhausted || !accept config || (tagged.isEmpty && !stuck config) then none else
+      let all := fun (_ : Unit) =>
+        (tagged.map fun step => stepped config hist step fixed.fresh).foldl (addChild fixed) (some (next, seen))
+      match tagged.find? (forcedPick.pickable config hist) with
       | some step =>
         match chain fixed chainSteps (stepped config hist step fixed.fresh) with
         | some endKey =>
           if (seen.get? endKey).all ((seen.get? key).getD 0 < ·) || unforced elapsed roots endKey then
             some (addEnd (next, seen) endKey)
-          else (successors config hist fixed.fresh).foldl (addChild fixed) (some (next, seen))
+          else all ()
         | none => none
-      | none => (successors config hist fixed.fresh).foldl (addChild fixed) (some (next, seen))
+      | none => all ()
 
 /-- The keys of a program's closure, found breadth first and each checked as
 it is explored (`visit`), giving up once it found more than `budget` keys, or
@@ -1238,6 +1251,10 @@ theorem visit_spec {elapsed : PID → Nat → Nat} {roots : List (PID × Task Te
   obtain ⟨config, hist⟩ := pair
   rw [rebuilt] at visited
   simp only at visited
+  have picks : config.taggedSteps.find? (forcedPick.pickable config hist) = forcedPick config hist := rfl
+  have empty : config.taggedSteps.isEmpty = (successors config hist fixed.fresh).isEmpty := by
+    rw [successors_eq, List.isEmpty_map]
+  rw [picks, empty, ← successors_eq] at visited
   split at visited
   · cases visited
   rename_i good
@@ -4627,7 +4644,11 @@ theorem leastSwap_mem {candidates : List (List (Nat × Nat) × Canonical.Key)}
       · simp only [Option.map_some, Option.some.injEq] at found
         subst found
         exact within _ List.mem_cons_self
-  exact kept candidates none (fun _ inside => inside) (fun _ found => by cases found) chosen least
+  match candidates, least with
+  | [single], least => simp only [leastSwap, Option.some.injEq] at least; subst least; exact List.mem_singleton_self _
+  | [], least => simp [leastSwap] at least
+  | first :: second :: rest, least =>
+    exact kept _ none (fun _ inside => inside) (fun _ found => by cases found) chosen least
 
 theorem symmetric_spec {groups : List (List Nat)} {key swapped : Canonical.Key} {swaps : List (Nat × Nat)}
     (found : symmetric groups key = some (swaps, swapped)) :
@@ -5244,7 +5265,7 @@ theorem forcedPick_spec {config : Config Term} {hist : Hist} {step : Key × Even
     step ∈ config.taggedSteps ∧ step.2.2.2 = true ∧ step.1.takenAlone = true ∧ atTurn hist step.1.owner = false ∧
       choosesNoneAt config step.1.owner = false := by
   have found := List.find?_some picked
-  simp only [Bool.and_eq_true, Bool.not_eq_true'] at found
+  simp only [forcedPick.pickable, Bool.and_eq_true, Bool.not_eq_true'] at found
   exact ⟨List.mem_of_find?_eq_some picked, found.1.1.1, found.1.1.2, found.1.2, found.2⟩
 
 /-! ### Following forced steps without keys
