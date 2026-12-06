@@ -756,13 +756,34 @@ theorem State.normalize_eq (state : State) : state.normalize =
 (`pidBefore`), then by their count. It never compares a reference's count with
 a child's number, so renaming references and children apart keeps it. -/
 @[expose] def refBefore : List Nat → List Nat → Bool
-  | [], _ :: _ => true
-  | _, [] => false
-  | [count], [count'] => count < count'
-  | [_], _ :: _ :: _ => true
-  | _ :: _ :: _, [_] => false
-  | first :: rest@(_ :: _), first' :: rest'@(_ :: _) =>
-      first < first' || (first == first' && refBefore rest rest')
+  | [], other => !other.isEmpty
+  | _ :: _, [] => false
+  | first :: rest, first' :: rest' =>
+    -- Structural on `rest`, so that the kernel reduces it.
+    match rest, rest' with
+    | [], [] => first < first'
+    | [], _ :: _ => true
+    | _ :: _, [] => false
+    | _ :: _, _ :: _ => first < first' || (first == first' && refBefore rest rest')
+
+/-! Its equations, by the lengths of the references, which `simp` uses. -/
+
+@[simp] theorem refBefore_nil_cons (count : Nat) (rest : List Nat) : refBefore [] (count :: rest) = true := rfl
+
+@[simp] theorem refBefore_nil (reference : List Nat) : refBefore reference [] = false := by
+  cases reference <;> rfl
+
+@[simp] theorem refBefore_single (count count' : Nat) : refBefore [count] [count'] = decide (count < count') := rfl
+
+@[simp] theorem refBefore_single_long (count first second : Nat) (rest : List Nat) :
+    refBefore [count] (first :: second :: rest) = true := rfl
+
+@[simp] theorem refBefore_long_single (first second count : Nat) (rest : List Nat) :
+    refBefore (first :: second :: rest) [count] = false := rfl
+
+@[simp] theorem refBefore_long (first second first' second' : Nat) (rest rest' : List Nat) :
+    refBefore (first :: second :: rest) (first' :: second' :: rest') =
+      (first < first' || (first == first' && refBefore (second :: rest) (second' :: rest'))) := rfl
 
 /-- Add a timer in the order of the references (`refBefore`), so the timers do
 not depend on the order in which processes started them. -/

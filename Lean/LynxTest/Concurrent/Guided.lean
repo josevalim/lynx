@@ -85,6 +85,31 @@ private def skipped (config : Config Term) : Nat × Nat :=
 /-- `lynx_concurrent_kernel` checks with the hints compiled code computes, without warnings. -/
 theorem senders_return : check accept 60 (.start {} three fun _ _ => 0) = true := by lynx_concurrent_kernel
 
+/-- Children that send a float to the root. -/
+private def floatSenders (root : Term) : Dispatcher := Dispatcher.ofTable [
+  { module := "test", name := "sends", arity := 0, entry := .effectful fun dispatcher _ _ => do
+      let _ ← «send/2» dispatcher root (.float ⟨false, 1023, 0⟩)
+      .ok .nil }] 1
+
+private def threeFloats : Result := do
+  let root ← «self/0» dispatcher
+  let _ ← «spawn_link/1» (floatSenders root) sends
+  let _ ← «spawn_link/1» (floatSenders root) sends
+  let _ ← «spawn_link/1» (floatSenders root) sends
+  let _ ← receiveAny
+  let _ ← receiveAny
+  receiveAny
+
+/-- The kernel compares the configurations it skips by their content, floats
+included, which it decides by their fields. -/
+theorem float_senders_return : check accept 60 (.start {} threeFloats fun _ _ => 0) = true := by
+  lynx_concurrent_kernel
+
+/-- The kernel orders timers by their references, as it does once a run has
+more than one live. -/
+example : (insertTimer ⟨[0, 2], [], .nil, 1⟩ [⟨[0, 1], [], .nil, 1⟩, ⟨[1, 0, 1], [], .nil, 1⟩]).map
+    (·.reference) == [[0, 1], [0, 2], [1, 0, 1]] := by decide +kernel
+
 /-- Children that send `ok` once the root canceled a timer yet to fire, whose
 reply depends on the time elapsed. -/
 private def canceling : Result := do

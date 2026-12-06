@@ -211,9 +211,9 @@ defmodule Lynx do
       timer's message may still be on its way when the timer reports it
       expired, so a receive may expire before it. Canceling a timer reports
       its duration less an unknown elapsed time, and laws cover every elapsed
-      time. This makes `ensures:` laws cover more runs than OTP can take,
-      but a run found by `reaches:` may rely on an order of timers OTP would
-      not take.
+      time. This makes `ensures:` laws cover more runs than Erlang/OTP can take,
+      but a run found by `reaches:` may rely on an order of timers Erlang/OTP
+      would not take.
 
     * A process that starts trapping exits after a linked process exited with
       reason `normal`, while it was not trapping exits, ends with
@@ -359,7 +359,7 @@ defmodule Lynx do
       modules under `Lynx/Modules`) expose their definitions so that the kernel
       can evaluate the programs that call them, not as an interface for proofs.
       Prefer the lemmas their modules state, such as `Erlang.erlang.«==/2_integers»`,
-      over unfolding them: their definitions change as Lynx models OTP more
+      over unfolding them: their definitions change as Lynx models Erlang/OTP more
       closely, and proofs that unfold them change with them. Unfold your own
       translated functions and, of the built-ins, only type tests such as
       `is_integer/1`, whose definition is what they mean.
@@ -534,9 +534,9 @@ defmodule Lynx do
   Note the model includes every run Erlang/OTP can take, but it may include
   runs Erlang/OTP cannot take. In particular, timers and receive timeouts do not measure
   wall-clock time, so they may fire in orders elapsed time would rule out (see
-  "Limitations"). This makes `ensures:` laws cover every run OTP can take, but
-  `reaches:` shows an outcome is possible in the model, not necessarily in OTP.
-  See `examples/concurrency/self_kill.exs`.
+  "Limitations"). This makes `ensures:` laws cover every run Erlang/OTP can take,
+  but `reaches:` shows an outcome is possible in the model, not necessarily in
+  Erlang/OTP. See `examples/concurrency/self_kill.exs`.
 
   ## Taking it to the next level
 
