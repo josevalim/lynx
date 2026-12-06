@@ -15,7 +15,8 @@ namespace Lynx.Equivariance.Builtins
 -- Helpers built-ins call, and `cancel_timer/2`, which its marked variant calls
 -- once it finds that the reply is not the time a timer had left.
 lynx_internal_equivariant_lemmas
-  Lynx.ReceiveTimeout.ofTerm Lynx.Term.sendAfter Erlang.erlang.«cancel_timer/2»
+  Lynx.ReceiveTimeout.ofTerm Lynx.Term.sendAfter Lynx.Term.integralFloat Lynx.Term.integralNumber
+  Erlang.erlang.«cancel_timer/2»
 
 end Lynx.Equivariance.Builtins
 
@@ -1069,7 +1070,6 @@ public meta def unproven : Array Lean.Name :=
     (`Erlang.erts_internal).str "mc_iterator/1_marked",
     (`Erlang.maps).str "filter/2_marked", (`Erlang.maps).str "intersect_with/3_marked",
     (`Erlang.maps).str "iterator/1_marked", (`Erlang.maps).str "merge_with/3_marked",
-    (`Erlang.math).str "ceil/1", (`Erlang.math).str "floor/1",
     (`Erlang.sets).str "intersection/2_marked", (`Erlang.sets).str "is_subset/2",
     (`Erlang.sets).str "subtract/2_marked", (`Erlang.sets).str "union/2"] ++ Lynx.Equivariance.bitstringHelpers
 

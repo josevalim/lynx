@@ -12,7 +12,7 @@ defmodule SumProofsTest do
     law sum_empty,
       ensures: sum([]) == 0,
       proof: ~LEAN"""
-      simp [«sum_empty:ensures/0», «sum/1», Erlang.erlang.«==/2»]
+      simp [«sum_empty:ensures/0», «sum/1»]
       """
 
     law sum_append(l, r),

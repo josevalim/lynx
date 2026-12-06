@@ -922,6 +922,8 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Term.instDecidableEqFiniteFloat",
   "Lynx.Term.instReprFiniteFloat",
   "Lynx.Term.integer",
+  "Lynx.Term.integralFloat",
+  "Lynx.Term.integralNumber",
   "Lynx.Term.isMember",
   "Lynx.Term.isStacktrace",
   "Lynx.Term.keysDistinct",

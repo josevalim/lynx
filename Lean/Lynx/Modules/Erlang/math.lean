@@ -2,12 +2,12 @@ module
 
 public import Lynx.Term
 
-namespace Erlang.math
-open Lynx
+namespace Lynx.Term
 
--- Both operations return a float. Keep the input sign when the result is zero,
--- including ceil of a negative fraction and either operation on negative zero.
-private def roundFloat (up : Bool) (value : Term.FiniteFloat) : Except Exception Term :=
+/-- A float rounded down, or up when `up`, to an integral float, as
+`math:floor/1` and `math:ceil/1` round it. The result keeps the input's sign when it is zero,
+including ceil of a negative fraction and either rounding of negative zero. -/
+@[expose] public def integralFloat (up : Bool) (value : Term.FiniteFloat) : Except Exception Term :=
   -- At this exponent every binary64 value is already an integer. Returning
   -- its encoding avoids converting a potentially 1024-bit integer back again.
   if 1075 ≤ value.exponent.val then .ok (.float value)
@@ -19,24 +19,32 @@ private def roundFloat (up : Bool) (value : Term.FiniteFloat) : Except Exception
       | some rounded => .ok (.float rounded)
       | none => .error (.error (.atom "badarith"))
 
-private def roundNumber (up : Bool) : Term → Except Exception Term
-  | .float value => roundFloat up value
+/-- A number rounded down, or up when `up`, to an integral float. Integers are
+converted to binary64 first, as `math:floor/1` and `math:ceil/1` convert them,
+and other terms raise `badarg`. -/
+@[expose] public def integralNumber (up : Bool) : Term → Except Exception Term
+  | .float value => integralFloat up value
   | .integer value =>
     match Term.FiniteFloat.ofInt value with
-    | some converted => roundFloat up converted
+    | some converted => integralFloat up converted
     | none => .error (.error (.atom "badarith"))
   | _ => .error (.error (.atom "badarg"))
 
+end Lynx.Term
+
+namespace Erlang.math
+open Lynx
+
 /-- Round down to an integral float, preserving signed zero. Integer arguments
 are converted to binary64 first, as in the Erlang math BIF. -/
-public def «floor/1» (value : Term) : Except Exception Term :=
-  roundNumber false value
+@[expose] public def «floor/1» (value : Term) : Except Exception Term :=
+  Term.integralNumber false value
 
 /-- Round up to an integral float, preserving signed zero. -/
-public def «ceil/1» (value : Term) : Except Exception Term :=
-  roundNumber true value
+@[expose] public def «ceil/1» (value : Term) : Except Exception Term :=
+  Term.integralNumber true value
 
-/-- Expose rounding of float arguments without exposing conversion helpers. -/
+/-- How `floor/1` rounds a float. Proofs use this rather than unfold `floor/1`. -/
 public theorem floor_float (value : Term.FiniteFloat) :
     «floor/1» (.float value) =
       if 1075 ≤ value.exponent.val then .ok (.float value)
@@ -45,6 +53,7 @@ public theorem floor_float (value : Term.FiniteFloat) :
         | some rounded => .ok (.float rounded)
         | none => .error (.error (.atom "badarith")) := by rfl
 
+/-- How `ceil/1` rounds a float. Proofs use this rather than unfold `ceil/1`. -/
 public theorem ceil_float (value : Term.FiniteFloat) :
     «ceil/1» (.float value) =
       if 1075 ≤ value.exponent.val then .ok (.float value)

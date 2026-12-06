@@ -355,6 +355,15 @@ defmodule Lynx do
       equations mathematically. Keep the implementation separate from its
       specification instead of proving a rewritten substitute.
 
+    * The Erlang and Elixir functions Lynx models (`Erlang.*` and the Elixir
+      modules under `Lynx/Modules`) expose their definitions so that the kernel
+      can evaluate the programs that call them, not as an interface for proofs.
+      Prefer the lemmas their modules state, such as `Erlang.erlang.«==/2_integers»`,
+      over unfolding them: their definitions change as Lynx models OTP more
+      closely, and proofs that unfold them change with them. Unfold your own
+      translated functions and, of the built-ins, only type tests such as
+      `is_integer/1`, whose definition is what they mean.
+
     * Reduce type checks and impossible branches early. Preserve shared
       continuations and introduce names for intermediate arithmetic values
       before simplifying; expanding every bind and nested expression can make
@@ -827,7 +836,7 @@ defmodule Lynx do
         %{
           name: {:sum_empty, []},
           ensures: :sum_empty_ensures,
-          proof: ~LEAN"simp [«sum_empty_ensures/0», «sum/1», Erlang.erlang.«==/2»]"
+          proof: ~LEAN"simp [«sum_empty_ensures/0», «sum/1»]"
         }
       ])
 

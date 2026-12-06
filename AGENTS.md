@@ -49,8 +49,16 @@ statements outside it, the docs or the runner name are listed. Keep implementati
 Client code, translated programs, integration proofs, and benchmarks must use
 ordinary imports of the public Lynx and Erlang entry points. Do not use
 `import all` on runtime library modules to bypass their public proof interface.
-If a proof needs to unfold a public operation, deliberately expose its body with
-`@[expose]` or provide a useful public lemma. Keep private helpers private.
+Expose (`@[expose]`) the body of every function translated code can call: the
+built-ins, and the runtime helpers the decoder emits. The kernel evaluates
+programs by unfolding them, so the helpers those call are exposed too, which
+makes them public, and so they go in `Lynx.*`. Some of `binary`, the
+conversions of `Lynx/Modules/Erlang/erlang/Conversions.lean` and `phash2` are
+not exposed yet. They are exposed for evaluation, not as an interface for
+proofs: state public lemmas for what proofs need of them, and outside the
+module that defines them prefer those lemmas to unfolding them in new proofs,
+as `lib/lynx.ex` advises users. The equivariance automation, which walks their
+bodies, is the exception. Keep other helpers private.
 `import all` is reserved for intentional dependencies within the implementation
 and for proof audits that inspect private declarations in test modules.
 
