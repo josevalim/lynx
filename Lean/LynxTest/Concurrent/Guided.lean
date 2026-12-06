@@ -131,14 +131,14 @@ theorem two_return_native : check accept 60 (.start {} two fun _ _ => 0) = true 
 /--
 error: lynx_check_kernel: compiled code finds the check
   check never 60 (Config.start { } three)
-false, so the kernel cannot prove it. `lynx_counterexample` shows a failing run.
+false, so the kernel cannot prove it. A run also fails when a loop runs out of the turns the call depth gives it, as a server's does after as many callbacks as the depth: a larger depth lets it go on. `lynx_counterexample` shows a failing run.
 -/
 #guard_msgs in
 example : check never 60 (.start {} three fun _ _ => 0) = true := by lynx_check_kernel
 
 -- The kernel cannot evaluate a check at a call depth it does not know.
 /--
-error: lynx_check_kernel: the kernel did not evaluate the check to `true`. It is false, or the kernel cannot evaluate it, as when it needs the value of a variable, such as a law's input or the time elapsed when a timer yet to fire is canceled, or calls a function only compiled code runs. `lynx_counterexample` shows a failing run, when there is one.
+error: lynx_check_kernel: the kernel did not evaluate the check to `true`. It is false, or the kernel cannot evaluate it, as when it needs the value of a variable, such as a law's input or the time elapsed when a timer yet to fire is canceled, or calls a function only compiled code runs. A run also fails when a loop runs out of the turns the call depth gives it, as a server's does after as many callbacks as the depth: a larger depth lets it go on. `lynx_counterexample` shows a failing run, when there is one.
 -/
 #guard_msgs in
 example (depth : Nat) : check accept depth (.start {} two fun _ _ => 0) = true := by lynx_check_kernel

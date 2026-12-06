@@ -374,11 +374,17 @@ private meta def closeByTheorem (goal : MVarId) (auxName : Name) (value : Expr) 
     addDecl (.thmDecl { name, levelParams, type := closedType, value := closedValue })
     goal.assign (mkAppN (mkConst name (levelParams.map mkLevelParam)) arguments)
 
+/-- A common reason a check is false, which the checks name as they fail. -/
+private meta def depthHint : String :=
+  "A run also fails when a loop runs out of the turns the call depth gives it, as a server's does after \
+    as many callbacks as the depth: a larger depth lets it go on."
+
 /-- Prove a goal `lhs = true` by kernel evaluation, as `lynx_check_kernel` does. -/
 private meta def closeByKernel (goal : MVarId) (tactic : String := "lynx_check_kernel")
-    (unproven : String := "It is false, or the kernel cannot evaluate it, as when it needs the value of a \
+    (unproven : String := s!"It is false, or the kernel cannot evaluate it, as when it needs the value of a \
       variable, such as a law's input or the time elapsed when a timer yet to fire is canceled, or calls a \
-      function only compiled code runs. `lynx_counterexample` shows a failing run, when there is one.") :
+      function only compiled code runs. {depthHint} `lynx_counterexample` shows a failing run, when there is \
+      one.") :
     MetaM Unit :=
   goal.withContext do
     let type ← instantiateMVars (← goal.getType)
@@ -398,15 +404,17 @@ private meta def closeByKernel (goal : MVarId) (tactic : String := "lynx_check_k
       throwError "{tactic}: the kernel did not evaluate the check to `true`. {unproven}"
 
 /-- Close a closed goal `lhs = true` as `native_decide` does, evaluating `lhs`
-in compiled code (`evaluateApart`) and asserting the result with an axiom. -/
-private meta def closeByNative (goal : MVarId) (law? : Option Name) : MetaM Unit := goal.withContext do
+in compiled code (`evaluateApart`) and asserting the result with an axiom, or
+fail with `explanation` when it is false. -/
+private meta def closeByNative (goal : MVarId) (law? : Option Name) (explanation : String) : MetaM Unit :=
+    goal.withContext do
   let type ← instantiateMVars (← goal.getType)
   let some (_, lhs, _) := type.eq? | throwError "lynx_check_native expects a goal `lhs = true`"
   let levels := (collectLevelParams {} type).params.toList
   let isTrue ← unsafe evaluateApart Bool "lynx_check_native" "check" law? `_native.lynx_check_native.decl
     (mkConst ``Bool) lhs levels
   unless isTrue do
-    throwError "lynx_check_native evaluated that the check{indentExpr lhs}\nis false"
+    throwError "lynx_check_native evaluated that the check{indentExpr lhs}\nis false\n{explanation}"
   let axiomName ← mkAuxDeclName `_native.lynx_check_native.ax
   addDecl (.axiomDecl { name := axiomName, levelParams := levels, type, isUnsafe := false })
   goal.assign (mkConst axiomName (levels.map mkLevelParam))
@@ -484,7 +492,7 @@ private meta def guideCheck : TacticM Unit := withMainContext do
   if let some (false, timed) := checked then
     let elapsed := if timed then ", with no time elapsed when timers are canceled" else ""
     throwError "lynx_check_kernel: compiled code finds the check{indentExpr check}\nfalse{elapsed}, so the \
-      kernel cannot prove it. `lynx_counterexample` shows a failing run."
+      kernel cannot prove it. {depthHint} `lynx_counterexample` shows a failing run."
   let guided := mkApp4 (mkConst ``Lynx.Concurrent.checkGuidedTerm) accept depth hints config
   let checked ← mkFreshExprSyntheticOpaqueMVar (← mkEq guided (mkConst ``Bool.true))
   goal.assign (mkAppN (mkConst ``Lynx.Concurrent.check_of_checkGuidedTerm)
@@ -570,10 +578,7 @@ syntax (name := nativeTactic) "lynx_check_native" : tactic
       let names ← fvars.mapM (·.getUserName)
       throwError "lynx_check_native evaluates closed goals, but this one depends on {names.toList}"
     return lhs.getAppFn.isConstOf ``Lynx.Concurrent.Closure.closed
-  try closeByNative (← getMainGoal) (← Term.getDeclName?)
-  catch error =>
-    if closure then
-      throwError "{error.toMessageData}\nThe closure search fails when a configuration it reaches is not \
+  let explanation := if closure then "The closure search fails when a configuration it reaches is not \
         accepted. For `Lynx.Servers.safely_of_closed`, that is when the root ends, a server stops, even \
         normally, a server's invariant does not hold, a client fails, a process started in another's \
         turn takes the last turn the call depth \
@@ -585,9 +590,10 @@ syntax (name := nativeTactic) "lynx_check_native" : tactic
         as when a state grows without bound, or when the root's history as it spawns an instance of \
         a role names a pid or reference renamings may change, or the root does not spawn every \
         instance before waiting for another process."
-    throwError "{error.toMessageData}\nA check of runs for one elapsed time fails when a run cancels a \
-      timer yet to fire, whose reply reads the time elapsed: prove it with `lynx_check_kernel` instead. \
-      `lynx_counterexample` shows a failing run."
+    else s!"A check of runs for one elapsed time fails when a run cancels a timer yet to fire, whose reply \
+      reads the time elapsed: prove it with `lynx_check_kernel` instead. {depthHint} `lynx_counterexample` \
+      shows a failing run."
+  closeByNative (← getMainGoal) (← Term.getDeclName?) explanation
 
 /-- Check a law as it trusts: in compiled code (`lynx_check_native`) when it
 trusts native evaluation (`trust: :native`), and otherwise in the kernel
