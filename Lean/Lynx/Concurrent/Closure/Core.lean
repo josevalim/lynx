@@ -676,15 +676,41 @@ def choosesNoneAt : Config Term → Option PID → Bool
   | .running _ tasks _ _, some processId => tasks.any fun entry => entry.1 == processId && entry.2.choosesNone
   | _, _ => false
 
+/-- The first step of chunks of steps that holds, computing the chunks only
+up to the one that has it. -/
+def findInChunks (holds : Key × Event × Config Term × Bool → Bool) :
+    List (Unit → List (Key × Event × Config Term × Bool)) → Option (Key × Event × Config Term × Bool)
+  | [] => none
+  | chunk :: rest =>
+    match (chunk ()).find? holds with
+    | some step => some step
+    | none => findInChunks holds rest
+
 /-- The forced step a configuration may take alone: the first
 forced step a process takes of its own or handling a signal, whose latest input
 is not a turn (`atTurn`), and whose process does not ask to choose from no
-values. -/
+values. It computes the configuration's steps only up to the process that
+takes it (`Config.taggedChunks`), and is the first of all of them that does
+(`forcedPick_eq`). -/
 def forcedPick (config : Config Term) (hist : Hist) : Option (Key × Event × Config Term × Bool) :=
-  config.taggedSteps.find? (pickable config hist)
+  findInChunks (pickable config hist) config.taggedChunks
 where
   pickable (config : Config Term) (hist : Hist) (step : Key × Event × Config Term × Bool) : Bool :=
     step.2.2.2 && step.1.takenAlone && !atTurn hist step.1.owner && !choosesNoneAt config step.1.owner
+
+theorem findInChunks_eq (holds : Key × Event × Config Term × Bool → Bool) :
+    ∀ chunks : List (Unit → List (Key × Event × Config Term × Bool)),
+      findInChunks holds chunks = (chunks.flatMap (· ())).find? holds
+  | [] => rfl
+  | chunk :: rest => by
+    simp only [findInChunks, List.flatMap_cons, List.find?_append]
+    cases (chunk ()).find? holds with
+    | some step => rfl
+    | none => exact findInChunks_eq holds rest
+
+theorem forcedPick_eq (config : Config Term) (hist : Hist) :
+    forcedPick config hist = config.taggedSteps.find? (forcedPick.pickable config hist) := by
+  rw [forcedPick, findInChunks_eq, Config.taggedChunks_flatten]
 
 /-- A step of a configuration, with the history after it. -/
 def stepped (config : Config Term) (hist : Hist) (step : Key × Event × Config Term × Bool)
@@ -1391,7 +1417,8 @@ theorem visit_spec {elapsed : PID → Nat → Nat} {roots : List (PID × Task Te
   obtain ⟨config, hist⟩ := pair
   rw [rebuilt] at visited
   simp only at visited
-  have picks : config.taggedSteps.find? (forcedPick.pickable config hist) = forcedPick config hist := rfl
+  have picks : config.taggedSteps.find? (forcedPick.pickable config hist) = forcedPick config hist :=
+    (forcedPick_eq config hist).symm
   have empty : config.taggedSteps.isEmpty = (successors config hist fixed.fresh).isEmpty := by
     rw [successors_eq, List.isEmpty_map]
   rw [picks, empty, ← successors_eq] at visited
@@ -5305,6 +5332,7 @@ theorem forcedPick_spec {config : Config Term} {hist : Hist} {step : Key × Even
     (picked : forcedPick config hist = some step) :
     step ∈ config.taggedSteps ∧ step.2.2.2 = true ∧ step.1.takenAlone = true ∧ atTurn hist step.1.owner = false ∧
       choosesNoneAt config step.1.owner = false := by
+  rw [forcedPick_eq] at picked
   have found := List.find?_some picked
   simp only [forcedPick.pickable, Bool.and_eq_true, Bool.not_eq_true'] at found
   exact ⟨List.mem_of_find?_eq_some picked, found.1.1.1, found.1.1.2, found.1.2, found.2⟩
