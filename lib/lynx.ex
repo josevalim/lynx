@@ -155,8 +155,8 @@ defmodule Lynx do
       run of the code ends with the outcome: every interleaving of its
       processes, every point at which its timers fire and its persistent
       term updates become visible, and every time left that canceling a
-      timer may report. Runs always end (`Lynx.Concurrent.Config.terminates`).
-      Both the precondition and the postcondition must hold in every run:
+      timer may report. All processes must terminate and both the precondition
+      and the postcondition must hold in every run:
 
       ```lean
       (requires : ∃ bound : Nat, ∀ depth : Nat, bound ≤ depth →
@@ -165,21 +165,10 @@ defmodule Lynx do
         Lynx.concurrent (Lynx.apply «law:ensures/1» table depth x) (.ok Lynx.Term.true)
       ```
 
-      The postcondition holds at some depth rather than at every depth from a
-      bound: a run that needs more depth than it has ends with
-      `Lynx.Exception.exhausted`, which no handler catches and no law accepts,
-      so a depth at which every run succeeds is one where no run ran out. The
-      precondition is still assumed at every depth from a bound, so a concurrent
-      law cannot discharge another law's concurrent precondition.
-
   Both `Lynx.sequential` and `Lynx.concurrent` start from a fresh runtime:
   a single process, with an empty process dictionary, and an empty mailbox.
   The precondition and the `ensures` or `reaches` property each start from this
   runtime separately, so nothing stored or sent by one is visible to the other.
-  Laws over sequential and concurrent code therefore describe a freshly started
-  process. For example,
-  `Process.get(:key) == nil` is provable, even though it does not hold in a
-  process that has stored `:key`.
 
   Proofs must not introduce untrusted axioms or `sorry`.
 
@@ -388,44 +377,16 @@ defmodule Lynx do
   ### Proving concurrent laws
 
   A concurrent law must hold in every run. `Lynx.Concurrent` describes every
-  interleaving of a program's processes: a `Lynx.Concurrent.Step` advances one
-  process, has a process handle the oldest signal of its queue, takes a step of
-  a process that ended, sends a parked monitor signal, or fires a timer, and a
-  `Lynx.Concurrent.Run` records consecutive steps. As in Erlang/OTP, a signal joins
+  interleaving of a program's processes. As in Erlang/OTP, a signal joins
   its receiver's queue when it is sent, and the receiver handles its queue in order,
   against its state at that time.
-
-  A law is proven in one of three ways:
-
-    * Programs whose processes take the same steps for every input are proven
-      by evaluating every run, as described below. See
-      `examples/concurrency/workers.exs`, where two workers race.
-
-    * Programs without races, whose processes only send messages to the
-      processes a relation allows, with a single sender for each receiver,
-      receive without timeouts, and neither spawn, replace their environment,
-      nor make other requests, are proven by evaluating a single run.
-      `Lynx.Concurrent.RaceFree.of_talks` shows every run ends alike from a
-      state without links, monitors, timers or persistent term update in
-      progress, `Lynx.Concurrent.RaceFree.of_advance`
-      covers the steps before it, such as spawning, when each is the only one, and
-      `Lynx.concurrent_of_advance` evaluates one run with
-      `Lynx.Concurrent.Config.advance`. See `examples/concurrency/server.exs`,
-      which does so for any input list.
-
-    * Other programs are proven with an invariant preserved by every step,
-      through `Lynx.concurrent_of_invariant`.
 
   PIDs are paths from the process that runs the law, which is `[]`: a process's
   n-th child extends its PID with `n`, so `[1]` is its first child. References
   extend the allocating process's PID with its own count. Allocation therefore
   does not depend on the schedule, while both remain opaque to the program.
-
-  `Lynx.Concurrent.check` explores the runs of a program, up to a depth
-  bounding the steps along each run, and `Lynx.concurrent_of_check` turns its
-  result into the law. It follows one run of those that differ only in the
-  order of steps that commute, so its cost grows with the races of the
-  program rather than with every interleaving.
+  Traces show the first process as `<0>` and its first child as `<0.1>`, and
+  references as their allocating process followed by a count, as in `#Ref<0.1>`.
 
   Concurrent programs have two sources of symbolic values:
 
@@ -433,38 +394,65 @@ defmodule Lynx do
     * the time left that `:erlang.cancel_timer/1` and `:erlang.cancel_timer/2`
       without `{info, false}` report, which depends on the time elapsed
 
-  When the evaluation does not need to inspect those values, you can prove
-  the check with `lynx_check`. It evaluates the check in Lean's kernel,
-  typically an order of magnitude faster than `cbv`:
+  How a law is proven depends on how its runs use those values.
+
+  When the runs never inspect them, as when a parameter is only passed along
+  and never read, every run can be evaluated with them unknown. `lynx_check`
+  proves such a law: it reads the law's statement, checks every run in Lean's
+  kernel, typically an order of magnitude faster than `cbv`, and proves the law
+  from the check.
+
+  See `examples/concurrency/workers.exs`, where two workers race:
 
   ```lean
-  refine ⟨4, ?_⟩
-  exact Lynx.concurrent_of_check
-    (Lynx.apply «law:ensures/0» Erlang.program.fun_table 4)
-    Lynx.Outcome.isTrue 300 (by first | lynx_check | lynx_counterexample)
-    fun _ => Lynx.Outcome.eq_of_isTrue
+  first | lynx_check | lynx_counterexample
   ```
 
-  When a check of a closed program fails, `lynx_counterexample` explains why.
-  We use `(by first | lynx_check | lynx_counterexample)` so we get an explanation
-  whenever a check fails. Traces show the first process as `<0>` and its first
-  child as `<0.1>`, and references as their allocating process followed by a count,
-  as in `#Ref<0.1>`. It proves nothing itself.
+  We use `first | lynx_check | lynx_counterexample` so we get an explanation
+  whenever a check fails, for a law without parameters, or with them made
+  concrete. `lynx_counterexample` proves nothing itself.
 
-  A law with `trust: :native` is checked in compiled code instead, for one
-  elapsed time, typically two orders of magnitude faster. It needs a check
-  without symbolic values: the law has no parameters, or the proof makes them
-  concrete first, and no run cancels a timer yet to fire. Such a proof trusts
-  Lean's compiler, not only its kernel, including any `implemented_by` or
-  `extern` replacement the evaluation reaches, and the law cannot be exported.
-  Drop `trust: :native` once the law holds, to check it in the kernel.
+  The check follows one run of those that differ only in the order of steps
+  that commute, so its cost grows with the races of the program rather than
+  with every interleaving.
 
-  Internally, `lynx_check` dispatches to either `lynx_check_kernel` or
-  `lynx_check_native` based on the trust mode. You may instead invoke those
-  tactics directly.
+  Both `lynx_check` and `lynx_counterexample` have a call depth of 8.
+  A run that needs more ends `exhausted`, which the check rejects.
+  You can increase the depth by passing it as argument to both,
+  such as `lynx_check (depth := 16)`.
 
-  When symbolic values are inspected, evaluate with `cbv`. For example,
-  for a law over an integer `x` that is only carried by messages and arithmetic:
+  You may also pass the `trust: :native` option to a law, so the law is
+  checked in compiled code instead of the kernel, which is typically two
+  orders of magnitude faster. It needs a check without symbolic values:
+  the law has no parameters, or the proof makes them concrete first, and
+  no run cancels a timer yet to fire. Such a proof trusts Lean's compiler,
+  not only its kernel, including any `implemented_by` or `extern` replacement
+  the evaluation reaches, and the law cannot be exported. Drop `trust: :native`
+  once the law holds, to check it in the kernel.
+
+  When the runs inspect the symbolic values to decide which steps they take,
+  and the values are finitely many, the proof makes them concrete first, case
+  by case, and proves each case with `lynx_check`. For
+  `law name(start), requires: start in [0, 1], ...`:
+
+  ```lean
+  have : start = .integer 0 ∨ start = .integer 1 := by
+    simpa [«name:requires/1», Lynx.Term.true, Classical.or_iff_not_imp_left]
+      using requires
+  rcases this with rfl | rfl <;> lynx_check
+  ```
+
+  See `examples/concurrency/server.exs`, where the parameter chooses the list
+  whose elements a client sends to a server, so it decides how many messages
+  the processes exchange.
+
+  When the runs inspect the symbolic values without changing which steps they
+  take, as when they compare a parameter at the end, the proof evaluates the
+  check itself with `cbv`, which can decide such comparisons with a lemma.
+  `lynx_check` proves a law with `Lynx.concurrent_of_check`, from the check of
+  every run (`Lynx.Concurrent.check`), whose number bounds the steps along
+  each run, and such a proof states it explicitly. For example, for a law
+  over an integer `x` whose runs compare it:
 
   ```lean
   obtain ⟨n, rfl⟩ : ∃ n, x = .integer n := by
@@ -485,10 +473,9 @@ defmodule Lynx do
       so evaluation can select the program's branches. Evaluation covers every
       `n` at once only when no branch the processes take depends on its value.
 
-    * The depth bounds the calls along each run: here, the level the spawned
-      function consumes, and the level the receive of its reply consumes. A run
-      that needs more ends `exhausted`, and the check rejects it. Choose the
-      smallest depth that covers the program.
+    * Choose the smallest call depth that covers the program, 1 above, and a
+      bound on the steps along each run, 300 above, that every run stays
+      within.
 
     * Evaluation stops at comparisons it cannot decide and does not explore
       the runs after them, so the proof does not close. Give `cbv` a lemma
@@ -500,8 +487,15 @@ defmodule Lynx do
       with a timeout must allow both outcomes.
 
   See `examples/elixir/task.exs` for laws about `Task.async/1`,
-  `Task.await/2`, and `Task.ignore/1`, which link and monitor, so they are
-  proven this way.
+  `Task.await/2`, and `Task.ignore/1`, which link and monitor, proven with
+  `lynx_check` and with `cbv`.
+
+  When the symbolic values decide the steps without bound, as when the length
+  of an input list sets how many messages the processes exchange, no
+  exploration covers every value. Such a law is proven with an invariant of
+  configurations (`Lynx.Concurrent.Config`) that holds at the start and that
+  every step (`Lynx.Concurrent.Step`) preserves, through
+  `Lynx.concurrent_of_invariant`.
 
   ### Existential quantification of concurrent programs
 
@@ -516,15 +510,13 @@ defmodule Lynx do
   ```
 
   `Lynx.reachable_of_schedule` proves it from a schedule of the run. For a law
-  without parameters, `lynx_witness` finds the schedule by running the program
-  in Lean's interpreter, so that the kernel only follows it:
+  without parameters, `lynx_check` finds the schedule by running the program
+  in compiled code (`lynx_concurrent_reaches`), so that the kernel only
+  follows it, giving up after 100000 visits to configurations, or as many as
+  given as `lynx_check (budget := n)`:
 
   ```lean
-  refine ⟨1, ?_⟩
-  exact Lynx.reachable_of_schedule
-    (Lynx.apply «law:reaches/0» Erlang.program.fun_table 1)
-    Lynx.Outcome.isTrue (fun _ _ => 0) (by lynx_witness)
-    fun _ => Lynx.Outcome.eq_of_isTrue
+  lynx_check (depth := 1)
   ```
 
   Generally speaking, prefer `ensures:` unless you want to specifically
