@@ -110,9 +110,11 @@ has one: `f.equivariant`, or `f.equivariantResult` and `f.equivariantExcept`
 for a built-in over any monad, which translated code runs in `Result` or
 `Except`. `lynx_internal_equivariant_remaining`, at the end of
 `Lynx/Equivariant/Builtins.lean` and `Lynx/Equivariant/Servers.lean`, proves
-one from its definition for each that has none, and fails on one it cannot
-prove unless `unproven` lists it. Prove such a function by hand before the
-command, in `Lynx/Equivariant/Builtins.lean`, or in
+one from its definition for each that has none, and for the helpers in
+`Lynx.Binary`, `Lynx.Conversions`, `Lynx.Hashing` and `Lynx.Sets` they call,
+and fails on one it cannot prove unless `unproven` lists it. Prove such a
+function or helper by hand before the command, in
+`Lynx/Equivariant/Builtins.lean`, as `Lynx.Conversions.charList`, or in
 `Lynx/Equivariant/Servers.lean` for those of the modules after `later`.
 Programs that call one `unproven` lists cannot have such laws yet.
 

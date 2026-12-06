@@ -262,7 +262,15 @@ meta def lemmas : MetaM SimpTheorems := do
     ``Lynx.Concurrent.Equivariant.rename_pair, ``Lynx.Term.rename_inj, ``Prod.mk.injEq, ``and_self,
     ``Lynx.Concurrent.Equivariant.rename_option, ``Lynx.Concurrent.Equivariant.renameArray_size,
     ``Lynx.Concurrent.Equivariant.rename_pair_fun, ``Lynx.Concurrent.Equivariant.rename_term_fun,
-    ``Lynx.Concurrent.Equivariant.rename_terms_fun, ``Lynx.Concurrent.Equivariant.length_renameList,
+    ``Lynx.Concurrent.Equivariant.rename_terms_fun,
+    ``Lynx.Concurrent.Equivariant.rename_bool, ``Lynx.Concurrent.Equivariant.rename_bool_fun,
+    ``Lynx.Concurrent.Equivariant.rename_nat, ``Lynx.Concurrent.Equivariant.rename_nat_fun,
+    ``Lynx.Concurrent.Equivariant.rename_int, ``Lynx.Concurrent.Equivariant.rename_int_fun,
+    ``Lynx.Concurrent.Equivariant.rename_uint8, ``Lynx.Concurrent.Equivariant.rename_uint8_fun,
+    ``Lynx.Concurrent.Equivariant.rename_byteArray, ``Lynx.Concurrent.Equivariant.rename_byteArray_fun,
+    ``Lynx.Concurrent.Equivariant.rename_bytes, ``Lynx.Concurrent.Equivariant.rename_bytes_fun,
+    ``Lynx.Concurrent.Equivariant.rename_byteLists, ``Lynx.Concurrent.Equivariant.rename_byteLists_fun,
+    ``Option.map_id_fun, ``Option.map_id', ``id_eq, ``Lynx.Concurrent.Equivariant.length_renameList,
     ``List.size_toArray, ``Lynx.Concurrent.Equivariant.renameList_replicate,
     ``Lynx.Concurrent.Equivariant.renameList_set, ``Array.toList_replicate, ``Array.toList_set,
     ``Sum.map_inl, ``Sum.map_inr]
@@ -720,6 +728,21 @@ end
 /-- Prove a goal relating a function's application to its application on
 renamed arguments, unfolding the function once on both sides by its equation. -/
 meta def prove (g : MVarId) : MetaM Unit := do
+  -- A function's renamed value, `f renamed = renamer (f original)`, related as
+  -- such (`TRel`), so that the function unfolds below.
+  let g ← g.withContext do
+    let tgt ← instantiateMVars (← g.getType)
+    let some (_, renamed, rhs) := tgt.eq? | return g
+    unless rhs.isApp do return g
+    let original := rhs.appArg!
+    unless original.getAppFn.isConst && original.getAppFn == renamed.getAppFn do return g
+    let mut ρ? := none
+    for arg in rhs.appFn!.getAppArgs do
+      if (← inferType arg).isConstOf ``Lynx.Concurrent.Renaming then ρ? := some arg
+    let some ρ := ρ? | return g
+    let some trel ← observing? (mkAppM ``Lynx.Concurrent.Equivariant.TRel #[ρ, original, renamed]) | return g
+    unless ← isDefEq trel tgt do return g
+    g.replaceTargetDefEq trel
   let ref ← IO.mkRef #[]
   -- Variables the statement names differently on the renamed side than their
   -- type would, as continuations a library function goes on with, are paired
@@ -872,6 +895,30 @@ private meta def hasEquivariance (env : Lean.Environment) (name : Name) : Bool :
   env.contains (name ++ `equivariant) ||
     (env.contains (name ++ `equivariantResult) && env.contains (name ++ `equivariantExcept))
 
+/-- The helpers of built-ins (`Lynx.Binary`, `Lynx.Conversions`, `Lynx.Hashing`,
+`Lynx.Sets`) that `names` call, directly or through each other, without an
+equivariance lemma, which the automation proves before them. -/
+private meta def helpersOf (env : Lean.Environment) (names : Array Name) : Array Name := Id.run do
+  let helper (name : Name) : Bool := match name.components with
+    | [`Lynx, space, _] => [`Binary, `Conversions, `Hashing, `Sets].contains space
+    | _ => false
+  let mut found := #[]
+  let mut seen : NameSet := {}
+  let mut pending := names.toList
+  while !pending.isEmpty do
+    let name := pending.head!
+    pending := pending.tail!
+    if seen.contains name then continue
+    seen := seen.insert name
+    let some (.defnInfo info) := (env.setExporting false).find? name | continue
+    for used in info.value.getUsedConstants do
+      if name.isPrefixOf used then pending := used :: pending
+      else if helper used && !hasEquivariance env used && !found.contains used &&
+          (env.find? used matches some (.defnInfo _)) && !env.isProjectionFn used then
+        found := found.push used
+        pending := used :: pending
+  return found
+
 /-- Functions in an order where each comes after the others it calls. -/
 private meta def callOrder (env : Lean.Environment) (names : Array Name) : Array Name := Id.run do
   let members := names.foldl (·.insert ·) ({} : NameSet)
@@ -953,7 +1000,8 @@ private meta def kernelChecks : Array Name := #[`Lynx.Concurrent.check, `Lynx.Co
 
 /-- State and prove `f.equivariant`, by `lynx_injected_equivariant`, for every
 function translated code calls (`builtins`) that has no equivariance lemma
-yet, each after those it calls, but for those the array `unproven` names and
+yet, and for the helpers in `Lynx.Binary`, `Lynx.Conversions`, `Lynx.Hashing`
+and `Lynx.Sets` they call (`helpersOf`), each after those it calls, but for those the array `unproven` names and
 those of the modules after `later`, which a later module proves. It fails on a
 function it cannot prove, and on one `unproven` names that has a lemma or is
 no such function: every function translated code calls has a lemma once the
@@ -988,12 +1036,16 @@ syntax (name := equivariantRemaining)
       throwError "lynx_internal_equivariant_remaining: {name} has an equivariance lemma, remove it from {stx[1]}"
   let remaining := builtins.filter fun name =>
     !hasEquivariance env name && !unproven.contains name && !later.any (·.isPrefixOf name)
-  for name in callOrder env remaining do
-    let statement ← Command.liftTermElabM do
+  let helpers := helpersOf env remaining
+  for name in callOrder env (helpers ++ remaining) do
+    let statement? ← Command.liftTermElabM do
       let some statement ← statement? (← mkConstWithLevelParams name)
-        | throwError "lynx_internal_equivariant_remaining: no statement for the type of {name}. A built-in \
+        | if helpers.contains name then return none
+          throwError "lynx_internal_equivariant_remaining: no statement for the type of {name}. A built-in \
             over any monad needs `equivariantResult` and `equivariantExcept` lemmas proven by hand."
-      withOptions (pp.fullNames.set · true) (PrettyPrinter.delab statement)
+      some <$> withOptions (pp.fullNames.set · true) (PrettyPrinter.delab statement)
+    -- A helper whose type renaming says nothing about is left to the functions calling it.
+    let some statement := statement? | continue
     let lemma := mkIdent (`_root_ ++ name ++ `equivariant)
     Command.elabCommand (← `(public theorem $lemma : $statement := by lynx_injected_equivariant))
   if let some unexposed := unexposed? then

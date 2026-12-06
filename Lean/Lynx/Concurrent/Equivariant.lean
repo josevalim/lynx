@@ -39,6 +39,14 @@ class Renames (α : Type) where
 @[reducible] instance : Renames (List Term) := ⟨fun ρ terms => Term.renameList ρ terms⟩
 @[reducible] instance : Renames ReceiveTimeout := ⟨fun _ timeout => timeout⟩
 @[reducible] instance : Renames Empty := ⟨fun _ empty => empty⟩
+-- Values holding no names, which renaming keeps.
+@[reducible] instance : Renames Bool := ⟨fun _ value => value⟩
+@[reducible] instance : Renames Nat := ⟨fun _ value => value⟩
+@[reducible] instance : Renames Int := ⟨fun _ value => value⟩
+@[reducible] instance : Renames UInt8 := ⟨fun _ value => value⟩
+@[reducible] instance : Renames ByteArray := ⟨fun _ value => value⟩
+@[reducible] instance : Renames (List UInt8) := ⟨fun _ value => value⟩
+@[reducible] instance : Renames (List (List UInt8)) := ⟨fun _ value => value⟩
 
 variable {ρ : Renaming} {owner : PID} {α β : Type} [Renames α] [Renames β]
 
@@ -57,6 +65,22 @@ variable {ρ : Renaming} {owner : PID} {α β : Type} [Renames α] [Renames β]
 @[simp] theorem rename_term_fun : (Renames.rename ρ : Term → Term) = Term.rename ρ := rfl
 
 @[simp] theorem rename_terms_fun : (Renames.rename ρ : List Term → List Term) = Term.renameList ρ := rfl
+
+-- Values holding no names are kept.
+@[simp] theorem rename_bool (value : Bool) : Renames.rename ρ value = value := rfl
+@[simp] theorem rename_bool_fun : (Renames.rename ρ : Bool → Bool) = id := rfl
+@[simp] theorem rename_nat (value : Nat) : Renames.rename ρ value = value := rfl
+@[simp] theorem rename_nat_fun : (Renames.rename ρ : Nat → Nat) = id := rfl
+@[simp] theorem rename_int (value : Int) : Renames.rename ρ value = value := rfl
+@[simp] theorem rename_int_fun : (Renames.rename ρ : Int → Int) = id := rfl
+@[simp] theorem rename_uint8 (value : UInt8) : Renames.rename ρ value = value := rfl
+@[simp] theorem rename_uint8_fun : (Renames.rename ρ : UInt8 → UInt8) = id := rfl
+@[simp] theorem rename_byteArray (value : ByteArray) : Renames.rename ρ value = value := rfl
+@[simp] theorem rename_byteArray_fun : (Renames.rename ρ : ByteArray → ByteArray) = id := rfl
+@[simp] theorem rename_bytes (value : List UInt8) : Renames.rename ρ value = value := rfl
+@[simp] theorem rename_bytes_fun : (Renames.rename ρ : List UInt8 → List UInt8) = id := rfl
+@[simp] theorem rename_byteLists (value : List (List UInt8)) : Renames.rename ρ value = value := rfl
+@[simp] theorem rename_byteLists_fun : (Renames.rename ρ : List (List UInt8) → List (List UInt8)) = id := rfl
 
 @[simp] theorem rename_option (option : Option α) : Renames.rename ρ option = option.map (Renames.rename ρ) := rfl
 
