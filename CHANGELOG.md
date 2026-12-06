@@ -4,7 +4,10 @@
 
 ### Enhancements
 
-* Add `server_law` to check GenServers together with the clients that use them. A law starts servers and roles of clients (`Lynx.Client`), and states `ensures:` or `reaches:` of their final states, `always:` properties of the states they publish along a run, and `invariants:` of each server's state. Bounded laws explore every run of a number of clients of each role, each taking a number of steps, where clients may choose non-deterministically and laws may quantify over their arguments. Unbounded laws (`bound: :infinity`) state invariants for any number of clients and steps, proven by induction with `Lynx.Servers.invariably_root`, or with `Lynx.Servers.invariably_of_receives` when they hold because of the messages servers receive.
+* Add `server_law` to check GenServers together with the clients that use them. There are three types of laws:
+  * Bounded laws (`bound: [turns: k, instances: n]`) explore every run of a number of clients of each role, each taking a number of turns, where clients may choose non-deterministically and laws may quantify over their arguments
+  * Bounded clients, unbounded turns (`bound: [turns: :infinity, instances: n]`) explore every point of every run is safe and that no run gets stuck with work left, though not that every client makes progress
+  * Unbounded laws (`bound: :infinity`) state invariants for any number of clients and turns, proven by induction with `Lynx.Servers.invariably_root`, or with `Lynx.Servers.invariably_of_receives` when they hold because of the messages servers receive
 * Add `Lynx.verify/3` and `Lynx.var/1`, a data centric API for verifying laws
 * Add `Lynx.translate/3`, which translates functions and their callees to Lean without laws and
   writes the source of every translated module to a directory
@@ -13,7 +16,8 @@
 * Add `chunk_clauses: n` to termination suffixes, which splits matches of many clauses into chains of at most `n`, so that `partial_fixpoint` proves them within its heartbeats
 * Add `trust: :native` to laws and the `lynx_check` tactic, which checks concurrent laws in compiled code when they trust it (`lynx_check_native`) and otherwise in Lean's kernel (`lynx_check_kernel`)
 * `lynx_check` skips configurations it already checked, such as those runs reach by taking steps in different orders, in compiled code and in the kernel
-* `lynx_counterexample` runs in the goal's context and lists why the runs it explored did not return, such as the depth running out, cut off functions, or features that are not modeled
+* `lynx_counterexample` runs in the goal's context and lists why the runs it explored did not return, such as the depth running out, cut off functions, or features that are not modeled, and names the processes left waiting because their loop ran out of turns
+* `lynx_check_kernel` fails at once, with a clear message, when compiled code finds the check false, so `first | lynx_check | lynx_counterexample` reaches the counterexample
 * Automatically bound by call depth the definitions that send messages or call function values when Lean cannot prove they terminate, and report them as information
 * Model `GenServer` and `gen_server` starts, calls, casts, replies, stops, and callbacks
 * Model `erlang:function_exported/3`, `erlang:module_loaded/1`, `erlang:send/3`, `erlang:list_to_tuple/1`, `erlang:atom_to_list/1`, `erlang:list_to_integer/1,2`, `erlang:integer_to_binary/2`, `erlang:iolist_size/1`, `erlang:list_to_bitstring/1`, `erts_internal:cmp_term/2`, `binary:copy/1,2`, `sets:add_element/2`, `sets:del_element/2`, and `elixir_erl_pass` field access helpers
