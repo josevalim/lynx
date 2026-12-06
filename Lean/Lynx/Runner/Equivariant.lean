@@ -544,9 +544,9 @@ private meta partial def walk (g : MVarId) : WalkM Unit := g.withContext do
       return ← walk (← advance g tgt (value.beta L.getAppArgs))
   throwError "lynx_injected_equivariant: no lemma {name}.equivariant, for{indentExpr L}\n\n\
     Laws over any number of turns relate each function their programs run to its renamings of pids \
-    and references. Prove `{name}.equivariant`, or list a built-in that compares pids and references \
-    only for equality in `lynx_internal_equivariant_lemmas` (`Lynx/Equivariant/Builtins.lean`). A \
-    built-in over any monad takes `{name}.equivariantResult` and `{name}.equivariantExcept` instead."
+    and references. Prove `{name}.equivariant`. The built-ins without one are those \
+    `Lynx.Equivariance.Builtins.unproven` lists, which such laws cannot call yet. A built-in over any \
+    monad takes `{name}.equivariantResult` and `{name}.equivariantExcept` instead."
 
 /-- Relate two runs of the same match. Discriminants that are not variables are
 first related and generalized on both sides, then each arm is related once to
@@ -771,7 +771,12 @@ syntax (name := equivariantTactic) "lynx_injected_equivariant" : tactic
 @[tactic equivariantTactic] public meta def evalEquivariant : Tactic := fun _ => do
   let g ← getMainGoal
   let (_, g) ← g.intros
-  g.withContext do prove g
+  -- Lemmas are proven by the dozen, so a failure names the one it was proving.
+  try g.withContext do prove g
+  catch error =>
+    match ← Term.getDeclName? with
+    | some name => throwError "{name}: {error.toMessageData}"
+    | none => throw error
   replaceMainGoal []
 
 /-- The equivariance statement of a function, by its type: each argument of a
@@ -818,6 +823,123 @@ syntax (name := equivariantLemmas) "lynx_internal_equivariant_lemmas " ident+ : 
     let statement ← Command.liftTermElabM do
       let some statement ← statement? (← mkConstWithLevelParams name)
         | throwError "lynx_internal_equivariant_lemmas: no statement for the type of {name}"
+      withOptions (pp.fullNames.set · true) (PrettyPrinter.delab statement)
+    let lemma := mkIdent (`_root_ ++ name ++ `equivariant)
+    Command.elabCommand (← `(public theorem $lemma : $statement := by lynx_injected_equivariant))
+
+/-- The helpers that build and match bitstrings, which the decoder
+(`Lynx/Runner/Terms.lean`) emits in translated code. -/
+public meta def bitstringHelpers : Array Name :=
+  #[`Lynx.Term.Bitstring.append, `Lynx.Term.Bitstring.binarySegment, `Lynx.Term.Bitstring.extract,
+    `Lynx.Term.Bitstring.floatSegment, `Lynx.Term.Bitstring.floatWidth, `Lynx.Term.Bitstring.integerSegment,
+    `Lynx.Term.Bitstring.matchBinary, `Lynx.Term.Bitstring.matchEnd, `Lynx.Term.Bitstring.matchFloat,
+    `Lynx.Term.Bitstring.matchInteger, `Lynx.Term.Bitstring.matchTail, `Lynx.Term.Bitstring.matchUtf16,
+    `Lynx.Term.Bitstring.matchUtf32, `Lynx.Term.Bitstring.matchUtf8, `Lynx.Term.Bitstring.utf16Segment,
+    `Lynx.Term.Bitstring.utf32Segment, `Lynx.Term.Bitstring.utf8Segment]
+
+/-- Whether a type ends in `Except`, `Result` or any monad, after all its
+parameters. -/
+private meta def returnsComputation : Expr → Bool
+  | .forallE _ _ body _ => returnsComputation body
+  | type => type.isAppOf ``Except || type.isAppOf ``Lynx.Result || type.getAppFn.isBVar
+
+/-- The functions translated code calls: each built-in, as `ExportModules.lean`
+lists them in `modules.json`, by its marked variant when it has one, and the
+helpers that build and match bitstrings. -/
+private meta def builtins (env : Lean.Environment) : Array Name := Id.run do
+  let mut names := bitstringHelpers.filter env.contains
+  -- Built-ins are defined in Lynx's modules, which are a small part of the environment.
+  let imported := (env.header.moduleNames.zip env.header.moduleData).toList.flatMap fun (module, data) =>
+    if module.getRoot == `Lynx then data.constNames.toList else []
+  let local_ := env.constants.map₂.toList.map (·.1)
+  for name in imported ++ local_ do
+    let some info := env.find? name | continue
+    if info matches .thmInfo _ then continue
+    let module := name.getPrefix
+    unless module.getPrefix == `Erlang || module.getRoot == `Elixir do continue
+    let .str _ function := name | continue
+    unless ((function.splitOn "/").getLast!.toNat?).isSome do continue
+    -- Definitions whose bodies are not exposed are imported as axioms, so
+    -- built-ins are told apart by what they return.
+    unless returnsComputation info.type do continue
+    let marked := module.str (function ++ "_marked")
+    names := names.push (if env.contains marked then marked else name)
+  return names
+
+/-- Whether a function has an equivariance lemma: `f.equivariant`, or
+`f.equivariantResult` and `f.equivariantExcept` for a built-in over any monad. -/
+private meta def hasEquivariance (env : Lean.Environment) (name : Name) : Bool :=
+  env.contains (name ++ `equivariant) ||
+    (env.contains (name ++ `equivariantResult) && env.contains (name ++ `equivariantExcept))
+
+/-- Functions in an order where each comes after the others it calls. -/
+private meta def callOrder (env : Lean.Environment) (names : Array Name) : Array Name := Id.run do
+  let members := names.foldl (·.insert ·) ({} : NameSet)
+  -- The functions a definition calls, through the auxiliary definitions its
+  -- body is compiled into, as `f._f` for structural recursion.
+  let calls (name : Name) : Array Name := Id.run do
+    let mut found := #[]
+    let mut visited : NameSet := {}
+    let mut pending := #[name]
+    while h : pending.size > 0 do
+      let current := pending[pending.size - 1]
+      pending := pending.pop
+      if visited.contains current then continue
+      visited := visited.insert current
+      let some (.defnInfo info) := (env.setExporting false).find? current | continue
+      for used in info.value.getUsedConstants do
+        if used != name && members.contains used then found := found.push used
+        else if name.isPrefixOf used then pending := pending.push used
+    return found
+  let mut order := #[]
+  let mut seen : NameSet := {}
+  for root in names do
+    -- Depth first, each function after its callees.
+    let mut stack : Array (Name × Bool) := #[(root, false)]
+    while h : stack.size > 0 do
+      let (name, expanded) := stack[stack.size - 1]
+      stack := stack.pop
+      if expanded then
+        unless order.contains name do order := order.push name
+      else if !seen.contains name then
+        seen := seen.insert name
+        stack := stack.push (name, true)
+        for callee in calls name do
+          unless seen.contains callee do stack := stack.push (callee, false)
+  return order
+
+/-- State and prove `f.equivariant`, by `lynx_injected_equivariant`, for every
+function translated code calls (`builtins`) that has no equivariance lemma
+yet, each after those it calls, but for those the array `unproven` names and
+those of the modules after `later`, which a later module proves. It fails on a
+function it cannot prove, and on one `unproven` names that has a lemma or is
+no such function: every function translated code calls has a lemma once the
+last of these commands ran, but for those `unproven` names, which programs with
+laws over any number of turns cannot call. -/
+syntax (name := equivariantRemaining)
+  "lynx_internal_equivariant_remaining " ident (ppSpace &"later" (ppSpace ident)+)? : command
+
+@[command_elab equivariantRemaining] public meta def elabEquivariantRemaining : Command.CommandElab := fun stx => do
+  let type := mkApp (mkConst ``Array [0]) (mkConst ``Name)
+  let unproven ← Command.liftTermElabM <|
+    unsafe Term.evalTerm (Array Name) type stx[1]
+  let later : Array Name := if stx[2].isNone then #[] else stx[2][1].getArgs.map (·.getId)
+  let env ← getEnv
+  let builtins := builtins env
+  -- Helpers of modules not imported here are not called here either.
+  let unproven := unproven.filter fun name => env.contains name || !bitstringHelpers.contains name
+  for name in unproven do
+    unless builtins.contains name do
+      throwError "lynx_internal_equivariant_remaining: {name} is no function translated code calls"
+    if hasEquivariance env name then
+      throwError "lynx_internal_equivariant_remaining: {name} has an equivariance lemma, remove it from {stx[1]}"
+  let remaining := builtins.filter fun name =>
+    !hasEquivariance env name && !unproven.contains name && !later.any (·.isPrefixOf name)
+  for name in callOrder env remaining do
+    let statement ← Command.liftTermElabM do
+      let some statement ← statement? (← mkConstWithLevelParams name)
+        | throwError "lynx_internal_equivariant_remaining: no statement for the type of {name}. A built-in \
+            over any monad needs `equivariantResult` and `equivariantExcept` lemmas proven by hand."
       withOptions (pp.fullNames.set · true) (PrettyPrinter.delab statement)
     let lemma := mkIdent (`_root_ ++ name ++ `equivariant)
     Command.elabCommand (← `(public theorem $lemma : $statement := by lynx_injected_equivariant))
