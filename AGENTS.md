@@ -162,6 +162,8 @@ work:
 - A module whose work runs one piece at a time: many `decide +kernel` proofs,
   whose kernel checks run in declaration order, or slow examples under
   `#guard_msgs`, which elaborate on the main thread.
+- A module that imports what only a few of its declarations need. All of it
+  waits for that import, though most of it could build alongside.
 - A module with much executable code. Lake compiles its code to C, and the C to
   native code, as one unit, only once the module has elaborated.
 - A function with many large match arms. It compiles to one C function, which

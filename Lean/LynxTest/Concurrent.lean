@@ -49,6 +49,7 @@ run_cmd do
   LynxTest.ProofAudit.checkModule `Lynx.Concurrent.Rename
   LynxTest.ProofAudit.checkModule `Lynx.Concurrent.Canonical
   LynxTest.ProofAudit.checkModule `Lynx.Concurrent.Closure
+  LynxTest.ProofAudit.checkModule `Lynx.Concurrent.Closure.Core
   LynxTest.ProofAudit.checkModule `Lynx.Servers.Closed
   LynxTest.ProofAudit.checkModule `Lynx.Equivariant.Servers
   LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Renaming.run_rename
