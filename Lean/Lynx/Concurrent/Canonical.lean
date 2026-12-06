@@ -229,36 +229,119 @@ structure Collected where
   counts : Points := {}
   numbers : Points := {}
 
-private def addCount (owner : PID) (count : Nat) : StateM Collected Unit :=
-  modify fun points => { points with counts := points.counts.alter owner fun
+namespace Collected
+
+/-! The points of what `key` renames, visited as it visits them, in a pass that
+rebuilds nothing. A live process's counters are its largest points, and the
+expansion shifts the numbers above the last point by one, so what a live
+process allocates later needs no points of its own. The references an
+environment allocates next are points (`environment`), as the process may hold
+them unseen. -/
+
+def addCount (points : Collected) (owner : PID) (count : Nat) : Collected :=
+  { points with counts := points.counts.alter owner fun
     | some counts => some (counts.push count)
     | none => some #[count] }
 
-private def addNumber (parent : PID) (number : Nat) : StateM Collected Unit :=
-  modify fun points => { points with numbers := points.numbers.alter parent fun
+def addNumber (points : Collected) (parent : PID) (number : Nat) : Collected :=
+  { points with numbers := points.numbers.alter parent fun
     | some numbers => some (numbers.push number)
     | none => some #[number] }
 
 /-- Every number along a PID is a child number of the PID before it. -/
-private def addPid (pid : PID) : StateM Collected Unit :=
-  (pid.foldlM (init := []) fun parent number => do
-    addNumber parent number
-    return parent ++ [number]) *> pure ()
+def pid (points : Collected) (pid : PID) : Collected :=
+  (pid.foldl (init := (points, [])) fun (points, parent) number =>
+    (points.addNumber parent number, parent ++ [number])).1
 
-/-- Collects the points of what it traverses, renaming nothing. A live
-process's counters are its largest points, and the expansion shifts the
-numbers above the last point by one, so what a live process allocates later
-needs no points of its own. The references an environment allocates next are
-points (`environment`), as the process may hold them unseen. -/
-private def collect : Names (StateM Collected) where
-  pid pid := do addPid pid; return pid
-  ref reference := do
-    match reference.getLast? with
-    | some count => addPid reference.dropLast; addCount reference.dropLast count
-    | none => pure ()
-    return reference
-  count owner counter := do addCount owner counter; return counter
-  number parent counter := do addNumber parent counter; return counter
+def ref (points : Collected) (reference : List Nat) : Collected :=
+  match reference.getLast? with
+  | some count => (points.pid reference.dropLast).addCount reference.dropLast count
+  | none => points
+
+mutual
+def term (points : Collected) : Term → Collected
+  | .reference reference => points.ref reference
+  | .pid p => points.pid p
+  | .function _ _ _ _ captures => terms points captures.toList
+  | .tuple elements => terms points elements.toList
+  | .map entries => pairs points entries
+  | .cons head tail => term (term points head) tail
+  | _ => points
+termination_by structural term => term
+
+def terms (points : Collected) : List Term → Collected
+  | [] => points
+  | first :: rest => terms (term points first) rest
+termination_by structural terms => terms
+
+def pairs (points : Collected) : List (Term × Term) → Collected
+  | [] => points
+  | (key, value) :: rest => pairs (term (term points key) value) rest
+termination_by structural entries => entries
+end
+
+def monitors (points : Collected) (monitors : List (List Nat × PID)) : Collected :=
+  monitors.foldl (init := points) fun points (reference, pid) => (points.ref reference).pid pid
+
+def signal (points : Collected) : Signal → Collected
+  | .message message | .exit message _ _ | .reply message => points.term message
+  | .aliasMessage alias message | .down alias message => (points.ref alias).term message
+  | .monitor reference => points.ref reference
+  | _ => points
+
+def process (points : Collected) (owner : PID) (process : ProcessState) : Collected :=
+  let points := process.queue.foldl (init := points) fun points entry =>
+    (points.pid entry.source).signal entry.signal
+  let points := (points.terms process.mailbox).pairs process.pdict
+  let points := process.recorded.elim points points.term
+  let points := points.addCount owner process.refCounter
+  let points := if process.children = 0 then points else points.addNumber owner (process.children + 1)
+  let points := process.links.foldl (init := points) fun points (pid, _) => points.pid pid
+  let points := (points.monitors process.monitors).monitors process.monitoring
+  let points := process.aliases.foldl (init := points) ref
+  let points := process.parked.elim points fun (pid, reference) => (points.pid pid).ref reference
+  let points := process.eagerExits.foldl (init := points) pid
+  process.exiting.elim points fun exiting =>
+    ((exiting.links.foldl (init := points.term exiting.reason) pid).monitors exiting.downs)
+
+def environment (points : Collected) (env : Environment) : Collected :=
+  let points := (points.addCount env.currentPid (env.refCounter + 1)).addCount env.currentPid (env.refCounter + 2)
+  let points := (points.pid env.currentPid).addCount env.currentPid env.refCounter
+  let points := points.pairs env.pdict
+  env.recorded.elim points points.term
+
+def input (points : Collected) : Input → Collected
+  | .env env => points.environment env
+  | .receive env message => (points.environment env).term message
+  | .reply value | .start _ value | .turn _ value | .idle value => points.term value
+  | .wait (.flush reply) => points.term reply
+  | .wait (.reply source) => points.pid source
+  | .wait (.choose domain) => points.terms domain
+  | .spawn child | .canceled child _ _ => points.pid child
+  | _ => points
+
+def state (points : Collected) (state : StateKey) : Collected :=
+  let points := state.processes.foldl (init := points) fun points (pid, record) =>
+    (points.pid pid).process pid record
+  let points := state.timers.foldl (init := points) fun points timer =>
+    ((points.ref timer.reference).pid timer.destination).term timer.message
+  let points := points.pairs state.persistent.table
+  let points := state.persistent.staged.elim points fun update =>
+    let points := (points.pid update.owner).term update.key
+    update.value.elim points points.term
+  state.published.foldl (init := points) fun points (pid, published) => (points.pid pid).term published
+
+def key (points : Collected) (key : Key) : Collected :=
+  let points := points.state key.state
+  let points := key.tasks.foldl (init := points) fun points (pid, history) =>
+    history.elim (points.pid pid) fun (origin, inputs) => inputs.foldl (init := (points.pid pid).pid origin) input
+  match key.finished with
+  | some (.ok value) => points.term value
+  | some (.error (.error reason)) | some (.error (.throw reason)) | some (.error (.exit reason)) =>
+    points.term reason
+  | _ => points
+
+end Collected
 
 /-- Each process's points in increasing order, from zero, each once. -/
 def sorted (points : Points) : Std.HashMap PID (Array Nat) :=
@@ -363,13 +446,13 @@ without any key showing them. Only roots have such counts, as the run starts
 with one process. It also leaves the root's children as they are, which laws
 name by their numbers. -/
 def canonicalPoints (k : Key) (fixed : List (PID × Nat) := []) : Key × Points × Points :=
-  let collected := (key collect k).run {} |>.2
+  let collected := Collected.key {} k
   -- Counts a process may hold without any key showing them stay as they are.
   let collected := fixed.foldl (init := collected) fun collected (owner, upTo) =>
-    ((List.range (upTo + 1)).forM (addCount owner) |>.run collected).2
+    (List.range (upTo + 1)).foldl (init := collected) (·.addCount owner ·)
   -- The root's children stay as they are, so that laws can name them.
   let rootChildren := ((k.state.processes.lookup []).map (·.children)).getD 0
-  let collected := ((List.range (rootChildren + 1)).forM (addNumber []) |>.run collected).2
+  let collected := (List.range (rootChildren + 1)).foldl (init := collected) (·.addNumber [] ·)
   let counts := sorted collected.counts
   let numbers := sorted collected.numbers
   let ranked := Id.run (key (ranking counts numbers) k)
