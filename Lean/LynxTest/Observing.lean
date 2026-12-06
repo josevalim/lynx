@@ -34,8 +34,9 @@ on it, reviewed one by one:
 def allowed : Array Name :=
   #[`Erlang.sets.elements?, (`Erlang.sets).str "is_subset/2"]
 
-/-- The runtime helpers the decoder (`Lynx/Runner/Command.lean`) emits in
-translated code, apart from those checking laws. -/
+/-- The runtime helpers the decoder (`Lynx/Runner/Terms.lean` and
+`Lynx/Runner/Declarations.lean`) emits in translated code, apart from those
+checking laws. -/
 def helpers : Array Name :=
   #[`Lynx.Except.andAlso, `Lynx.Except.guard, `Lynx.Except.orElse, `Lynx.Except.tryWith,
     `Lynx.Result.andAlso, `Lynx.Result.guard, `Lynx.Result.ofExcept, `Lynx.Result.orElse,
