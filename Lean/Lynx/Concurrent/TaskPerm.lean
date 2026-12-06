@@ -28,6 +28,13 @@ theorem configPerm_refl {α : Type} : ∀ config : Config α, ConfigPerm config 
   | .running .. => ⟨rfl, .refl _, rfl, rfl⟩
   | .start .. => rfl
 
+theorem configPerm_symm {α : Type} : ∀ {config config' : Config α}, TaskPerm.ConfigPerm config config' →
+    TaskPerm.ConfigPerm config' config
+  | .running .., .running .., ⟨state, perm, finished, exhausted⟩ => ⟨state.symm, perm.symm, finished.symm, exhausted.symm⟩
+  | .start .., .start .., same => same.symm
+  | .start .., .running .., same => same.symm
+  | .running .., .start .., same => same.symm
+
 /-- Where a task is among others with distinct pids. -/
 def around {α : Type} (tasks : List (PID × Task α)) (entry : PID × Task α) :
     List (PID × Task α) × (PID × Task α) × List (PID × Task α) :=
