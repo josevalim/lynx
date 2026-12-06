@@ -214,6 +214,67 @@ private theorem ProcessState.Same.symm {mask : Mask} {first second : ProcessStat
   ⟨fun x => (same.1 x).symm, fun x => (same.2.1 x).symm, fun part x => (same.2.2 part x).symm⟩
 
 
+/-! ### Tactics for frame masks
+
+Declared ahead of most proofs: Lean waits for every earlier proof before it adds
+a tactic's syntax. -/
+
+/-- The fields of a frame mask, by bit. -/
+private def bitsOf (mask : Nat) : Mask := mask.testBit
+
+/-- The fields of frames as powers of two. -/
+private theorem fields_pow : Field.queueHead = 2 ^ 0 ∧ Field.queueTail = 2 ^ 1 ∧ Field.mailbox = 2 ^ 2 ∧
+    Field.pdict = 2 ^ 3 ∧ Field.refCounter = 2 ^ 4 ∧ Field.children = 2 ^ 5 ∧ Field.links = 2 ^ 6 ∧
+    Field.monitors = 2 ^ 7 ∧ Field.monitoring = 2 ^ 8 ∧ Field.aliases = 2 ^ 9 ∧ Field.trapExit = 2 ^ 10 ∧
+    Field.cancels = 2 ^ 11 ∧ Field.unlinks = 2 ^ 12 ∧ Field.parked = 2 ^ 13 ∧ Field.eagerExits = 2 ^ 14 ∧
+    Field.exiting = 2 ^ 15 ∧ Field.live = 2 ^ 16 := by decide
+
+/-- Prove that a change updating some fields of a record, as functions of the
+fields its frame reads and of themselves, is within its frame, for masks given
+as numbers. The queue is kept. -/
+local syntax "framed_update" : tactic
+macro_rules
+  | `(tactic| framed_update) => `(tactic|
+      refine ⟨fun process _ part none => ?_, fun process process' same same' part written equal => ?_,
+        ⟨0, [], by decide, fun _ => rfl, fun _ => rfl, fun process _ => by simp⟩,
+        fun read => ?_, fun read => ?_, fun written => ?_, fun _ process _ => ?_⟩ <;>
+      first
+        | (cases part <;> first | rfl | (simp (config := { decide := true }) [bitsOf] at none; done))
+        | (cases part <;> first
+            | ((simp_all [ProcessState.get] <;> rfl); done)
+            | (simp (config := { decide := true }) [bitsOf] at written; done))
+        | (simp (config := { decide := true }) [bitsOf, tailBit, headBit] at read)
+        | (simp (config := { decide := true }) [bitsOf, headBit] at written)
+        | simp)
+
+/-- Read off the fields of a mask built from fields. -/
+local syntax "mask_bits" : tactic
+macro_rules
+  | `(tactic| mask_bits) => `(tactic|
+      (obtain ⟨h0, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16⟩ := fields_pow
+       simp only [h0, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, Nat.testBit_or,
+         Nat.testBit_two_pow, Nat.zero_testBit, Bool.or_eq_true, decide_eq_true_eq, Bool.false_eq_true] at *
+       try omega))
+
+/-- Frames, listed, that read and remove no queue. -/
+local syntax "quiet_frames" : tactic
+macro_rules
+  | `(tactic| quiet_frames) => `(tactic|
+      (intro entry mem
+       simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false, List.mem_singleton] at mem
+       repeat' (first | (subst mem) | (rcases mem with mem | mem))
+       all_goals (dsimp only; decide)))
+
+/-- Read off that every field of frames for one process is a field of an entry. -/
+local syntax "covered_single" : tactic
+macro_rules
+  | `(tactic| covered_single) => `(tactic|
+      (intro entry mem
+       simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false, List.mem_singleton] at mem
+       repeat' (first | (subst mem) | (rcases mem with mem | mem))
+       all_goals exact ⟨rfl, fun bit => ⟨fun set => by dsimp only at set ⊢; mask_bits,
+         fun set => by dsimp only at set ⊢; mask_bits⟩⟩))
+
 /-! ### Changes within frames -/
 
 /-- How a change may change a queue, given which ends its frame writes: it
@@ -1583,9 +1644,6 @@ private theorem Framed.mono {reads writes reads' writes' : Mask} {base : Process
 
 /-! ### Frames of record changes -/
 
-/-- The fields of a frame mask, by bit. -/
-private def bitsOf (mask : Nat) : Mask := mask.testBit
-
 /-- Queueing a signal writes the queue's tail and reads nothing. -/
 private theorem Framed.queueAt (source : PID) (signal : Signal) (base : ProcessState) :
     Framed (bitsOf 0) (bitsOf Field.queueTail) base (queueAt source signal) := by
@@ -1599,24 +1657,6 @@ private theorem Framed.queueAt (source : PID) (signal : Signal) (base : ProcessS
   · simp (config := { decide := true }) at read
   · simp (config := { decide := true }) at read
   · simp (config := { decide := true }) at written
-
-/-- Prove that a change updating some fields of a record, as functions of the
-fields its frame reads and of themselves, is within its frame, for masks given
-as numbers. The queue is kept. -/
-local syntax "framed_update" : tactic
-macro_rules
-  | `(tactic| framed_update) => `(tactic|
-      refine ⟨fun process _ part none => ?_, fun process process' same same' part written equal => ?_,
-        ⟨0, [], by decide, fun _ => rfl, fun _ => rfl, fun process _ => by simp⟩,
-        fun read => ?_, fun read => ?_, fun written => ?_, fun _ process _ => ?_⟩ <;>
-      first
-        | (cases part <;> first | rfl | (simp (config := { decide := true }) [bitsOf] at none; done))
-        | (cases part <;> first
-            | ((simp_all [ProcessState.get] <;> rfl); done)
-            | (simp (config := { decide := true }) [bitsOf] at written; done))
-        | (simp (config := { decide := true }) [bitsOf, tailBit, headBit] at read)
-        | (simp (config := { decide := true }) [bitsOf, headBit] at written)
-        | simp)
 
 /-- Handling a `DOWN` reads and writes the monitors and their aliases, and the
 eager link exits for a `normal` one, and writes the mailbox. -/
@@ -1952,22 +1992,6 @@ private theorem writesOf_false {frames : List Frame} {processId : PID} {bit : Na
   simp only [writesOf, List.any_eq_false, Bool.and_eq_true, beq_iff_eq, not_and]
   intro entry mem _
   simp [none entry mem]
-
-/-- The fields of frames as powers of two. -/
-private theorem fields_pow : Field.queueHead = 2 ^ 0 ∧ Field.queueTail = 2 ^ 1 ∧ Field.mailbox = 2 ^ 2 ∧
-    Field.pdict = 2 ^ 3 ∧ Field.refCounter = 2 ^ 4 ∧ Field.children = 2 ^ 5 ∧ Field.links = 2 ^ 6 ∧
-    Field.monitors = 2 ^ 7 ∧ Field.monitoring = 2 ^ 8 ∧ Field.aliases = 2 ^ 9 ∧ Field.trapExit = 2 ^ 10 ∧
-    Field.cancels = 2 ^ 11 ∧ Field.unlinks = 2 ^ 12 ∧ Field.parked = 2 ^ 13 ∧ Field.eagerExits = 2 ^ 14 ∧
-    Field.exiting = 2 ^ 15 ∧ Field.live = 2 ^ 16 := by decide
-
-/-- Read off the fields of a mask built from fields. -/
-local syntax "mask_bits" : tactic
-macro_rules
-  | `(tactic| mask_bits) => `(tactic|
-      (obtain ⟨h0, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16⟩ := fields_pow
-       simp only [h0, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, Nat.testBit_or,
-         Nat.testBit_two_pow, Nat.zero_testBit, Bool.or_eq_true, decide_eq_true_eq, Bool.false_eq_true] at *
-       try omega))
 
 /-- The entries of `State.enqueueFrames` read only liveness, links and unlinks,
 and write only the queue's tail and links. -/
@@ -2564,25 +2588,6 @@ private theorem Task.handleEffect_of_continues {state : State} {processId : PID}
   split
   · rename_i equal; rw [equal] at continues; simp at continues
   · rfl
-
-/-- Frames, listed, that read and remove no queue. -/
-local syntax "quiet_frames" : tactic
-macro_rules
-  | `(tactic| quiet_frames) => `(tactic|
-      (intro entry mem
-       simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false, List.mem_singleton] at mem
-       repeat' (first | (subst mem) | (rcases mem with mem | mem))
-       all_goals (dsimp only; decide)))
-
-/-- Read off that every field of frames for one process is a field of an entry. -/
-local syntax "covered_single" : tactic
-macro_rules
-  | `(tactic| covered_single) => `(tactic|
-      (intro entry mem
-       simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false, List.mem_singleton] at mem
-       repeat' (first | (subst mem) | (rcases mem with mem | mem))
-       all_goals exact ⟨rfl, fun bit => ⟨fun set => by dsimp only at set ⊢; mask_bits,
-         fun set => by dsimp only at set ⊢; mask_bits⟩⟩))
 
 /-- Handling a signal in a confined step is within its frames. -/
 private theorem Effect.InFrames.handle {state : State} {tasks : List (PID × Task α)}
@@ -4313,6 +4318,14 @@ private theorem Effect.KeepsAlive.modify {processId : PID} {change : ProcessStat
       cases equal : process.exiting <;> cases equal' : (change process).exiting <;> simp_all
   · rfl
 
+/-- A record change that keeps whether the process ended, as a change of no
+field or a case on whether it ended shows, keeps every process alive or gone. -/
+private theorem Effect.KeepsAlive.of_modify {processId : PID} {change : ProcessState → ProcessState}
+    (live : ∀ process, (change process).exiting.isSome = process.exiting.isSome := by
+      intro process; first | rfl | (cases process.exiting <;> rfl)) :
+    (Effect.modify processId change).KeepsAlive :=
+  Effect.KeepsAlive.modify live
+
 private theorem Effect.KeepsAlive.retime (change : List Timer → List Timer) : (Effect.retime change).KeepsAlive :=
   fun _ _ => rfl
 
@@ -5749,23 +5762,32 @@ private theorem HeadSafe.literal {processId : PID} {reads writes : Nat} {state :
       ((processId, reads, writes) : Frame).2.1.testBit tailBit = true ∨
         (state.process ((processId, reads, writes) : Frame).1).queue ≠ []) := ⟨tail, head⟩
 
-/-- An entry reading no queue. -/
-local syntax "quiet_entry" : tactic
-macro_rules
-  | `(tactic| quiet_entry) => `(tactic|
-      (exact HeadSafe.literal (fun read => absurd read (by decide)) (fun read => absurd read (by decide))))
+/-- An entry reading no queue reads heads only where there are some. -/
+private theorem HeadSafe.quietFrame {processId : PID} {reads writes : Nat} {state : State}
+    (head : reads.testBit headBit = false) (tail : reads.testBit tailBit = false) :
+    (((processId, reads, writes) : Frame).2.1.testBit tailBit = true →
+      ((processId, reads, writes) : Frame).2.1.testBit headBit = true) ∧
+    (((processId, reads, writes) : Frame).2.1.testBit headBit = true →
+      ((processId, reads, writes) : Frame).2.1.testBit tailBit = true ∨
+        (state.process ((processId, reads, writes) : Frame).1).queue ≠ []) :=
+  HeadSafe.literal (fun read => by simp [tail] at read) (fun read => by simp [head] at read)
 
-/-- An entry reading a queue's head and tail. -/
-local syntax "both_entry" : tactic
-macro_rules
-  | `(tactic| both_entry) => `(tactic|
-      (exact HeadSafe.literal (fun _ => by decide) (fun _ => .inl (by decide))))
+/-- An entry reading a queue's head and tail reads heads only where there are
+some. -/
+private theorem HeadSafe.bothFrame {processId : PID} {reads writes : Nat} {state : State}
+    (head : reads.testBit headBit = true) (tail : reads.testBit tailBit = true) :
+    (((processId, reads, writes) : Frame).2.1.testBit tailBit = true →
+      ((processId, reads, writes) : Frame).2.1.testBit headBit = true) ∧
+    (((processId, reads, writes) : Frame).2.1.testBit headBit = true →
+      ((processId, reads, writes) : Frame).2.1.testBit tailBit = true ∨
+        (state.process ((processId, reads, writes) : Frame).1).queue ≠ []) :=
+  HeadSafe.literal (fun _ => head) (fun _ => .inl tail)
 
 /-- The frames of a process ending read heads only where there are some. -/
 private theorem endFrames_headSafe (state : State) (processId : PID) :
     HeadSafe (state.endFrames processId).1 state := by
   rw [endFrames_eq]
-  refine HeadSafe.cons (by both_entry) fun entry mem => ?_
+  refine HeadSafe.cons (HeadSafe.bothFrame (by decide) (by decide)) fun entry mem => ?_
   obtain ⟨target, rfl⟩ := mem_eagerFrame mem
   obtain ⟨tail, -, head, -⟩ := eagerFrame_bits state processId target
   exact ⟨fun read => by rw [tail] at read; simp at read, fun read => .inr (head read)⟩
@@ -5806,11 +5828,11 @@ private theorem Config.headSafe {state : State} {tasks : List (PID × Task α)}
       simp only [Task.ownFrames] at found
       split at found
       · simp only [Option.some.injEq, Prod.mk.injEq] at found; rw [← found.1]
-        exact HeadSafe.cons (by quiet_entry) (fun _ mem => by simp at mem)
+        exact HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide)) (fun _ mem => by simp at mem)
       · cases timeout <;> simp only [Option.some.injEq, Prod.mk.injEq] at found <;> rw [← found.1]
-        · exact HeadSafe.cons (by quiet_entry) (fun _ mem => by simp at mem)
-        · exact HeadSafe.cons (by quiet_entry) (fun _ mem => by simp at mem)
-        all_goals exact HeadSafe.cons (by both_entry) (fun _ mem => by simp at mem)
+        · exact HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide)) (fun _ mem => by simp at mem)
+        · exact HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide)) (fun _ mem => by simp at mem)
+        all_goals exact HeadSafe.cons (HeadSafe.bothFrame (by decide) (by decide)) (fun _ mem => by simp at mem)
     | request query next =>
       simp only [Task.ownFrames] at found
       have empty : HeadSafe ([] : List Frame) state := fun _ mem => by simp at mem
@@ -5824,9 +5846,9 @@ private theorem Config.headSafe {state : State} {tasks : List (PID × Task α)}
         simp only [State.requestFrames] at found
         split at found
         · simp only [Option.some.injEq, Prod.mk.injEq] at found; rw [← found.1]
-          exact HeadSafe.cons (by quiet_entry) empty
+          exact HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide)) empty
         · simp only [Option.some.injEq, Prod.mk.injEq] at found; rw [← found.1]
-          refine HeadSafe.cons (by quiet_entry) ?_
+          refine HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide)) ?_
           split
           · exact enqueueFrames_headSafe _ _ _ _ _
           · exact empty
@@ -5834,10 +5856,11 @@ private theorem Config.headSafe {state : State} {tasks : List (PID × Task α)}
         simp at confined
       | startTimer =>
         simp only [State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.1]
-        exact HeadSafe.cons (by quiet_entry) (HeadSafe.cons (by quiet_entry) empty)
+        exact HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide))
+          (HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide)) empty)
       | cancelTimer =>
         simp only [State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.1]
-        exact HeadSafe.cons (by quiet_entry) empty
+        exact HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide)) empty
       | alive target =>
         simp only [State.requestFrames] at found
         split at found
@@ -5845,8 +5868,9 @@ private theorem Config.headSafe {state : State} {tasks : List (PID × Task α)}
         · split at found <;> simp only [Option.some.injEq, Prod.mk.injEq] at found <;> rw [← found.1]
           · rename_i targetAlive
             simp only [State.enqueueFrames, targetAlive, ↓reduceIte, State.appendFrames]
-            exact HeadSafe.cons (by quiet_entry) empty
-          · exact HeadSafe.cons (by quiet_entry) (HeadSafe.cons (by quiet_entry) empty)
+            exact HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide)) empty
+          · exact HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide))
+              (HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide)) empty)
       | processInfo target =>
         simp only [State.requestFrames] at found
         split at found
@@ -5854,8 +5878,8 @@ private theorem Config.headSafe {state : State} {tasks : List (PID × Task α)}
         · split at found <;> simp only [Option.some.injEq, Prod.mk.injEq] at found <;> rw [← found.1]
           · rename_i targetAlive
             simp only [State.enqueueFrames, targetAlive, ↓reduceIte, State.appendFrames]
-            exact HeadSafe.cons (by quiet_entry) empty
-          · exact HeadSafe.cons (by quiet_entry) empty
+            exact HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide)) empty
+          · exact HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide)) empty
       | sendAlias =>
         simp only [State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.1]
         exact sendFrames_headSafe _ _ _ _ _
@@ -5895,21 +5919,21 @@ private theorem Config.headSafe {state : State} {tasks : List (PID × Task α)}
           simp only [downs, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.1]
           refine HeadSafe.cons ?_ (sendFrames_headSafe _ _ _ _ _)
           split
-          · both_entry
-          · quiet_entry
+          · exact HeadSafe.bothFrame (by decide) (by decide)
+          · exact HeadSafe.quietFrame (by decide) (by decide)
         | nil =>
           cases queue : process.queue with
           | nil =>
             simp only [downs, queue, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.1]
             refine HeadSafe.cons ?_ empty
             split
-            · both_entry
-            · quiet_entry
+            · exact HeadSafe.bothFrame (by decide) (by decide)
+            · exact HeadSafe.quietFrame (by decide) (by decide)
           | cons entry rest =>
             simp only [downs, queue, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.1]
             refine HeadSafe.cons ?_ ?_
             · split
-              · both_entry
+              · exact HeadSafe.bothFrame (by decide) (by decide)
               · exact HeadSafe.literal (fun read => absurd read (by decide)) fun _ => .inr (by simp [same, queue])
             · obtain ⟨source, signal⟩ := entry
               cases signal <;> first | exact sendFrames_headSafe _ _ _ _ _ | exact empty
@@ -5917,7 +5941,7 @@ private theorem Config.headSafe {state : State} {tasks : List (PID × Task α)}
     simp only [Config.frames] at found
     split at found
     · simp only [Option.some.injEq, Prod.mk.injEq] at found; rw [← found.1]
-      exact HeadSafe.cons (by quiet_entry) (enqueueFrames_headSafe _ _ _ _ _)
+      exact HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide)) (enqueueFrames_headSafe _ _ _ _ _)
     · simp at found
   | fire reference =>
     simp only [Config.frames] at found
@@ -7044,12 +7068,6 @@ private theorem State.endEffect_noRevive (state : State) (processId : PID) (reas
   (State.terminateEffect_noRevive state processId reason).andThen fun other record live => by
     rw [Effect.record_publishRecorded] at live; exact live
 
-/-- A record change keeping whether the process ended keeps every process alive or gone. -/
-local syntax "keeps_alive" : tactic
-macro_rules
-  | `(tactic| keeps_alive) => `(tactic|
-      (refine Effect.KeepsAlive.modify ?_; intro process; first | rfl | (cases process.exiting <;> rfl)))
-
 /-- No confined step makes a gone process live again. -/
 private theorem Config.noRevive {state : State} {tasks : List (PID × Task α)}
     {finished : Option (Except Exception α)} {key : Key}
@@ -7077,7 +7095,7 @@ private theorem Config.noRevive {state : State} {tasks : List (PID × Task α)}
       | receive =>
         simp only [Task.ownEffect]
         split
-        · exact Effect.KeepsAlive.noRevive (by keeps_alive)
+        · exact Effect.KeepsAlive.noRevive (Effect.KeepsAlive.of_modify)
         · exact Effect.KeepsAlive.empty.noRevive
       | request query next =>
         refine Effect.KeepsAlive.noRevive ?_
@@ -7086,8 +7104,8 @@ private theorem Config.noRevive {state : State} {tasks : List (PID × Task α)}
           exact Effect.KeepsAlive.recordless (State.requestEffect_recordless state processId rfl (fun _ => by simp_all)).1
         | monitor target alias =>
           simp only [Task.ownEffect, State.requestEffect, State.allocate]
-          exact Effect.KeepsAlive.andThen (by keeps_alive) (Effect.KeepsAlive.ite _ Effect.KeepsAlive.empty
-            ((State.unparkEffect_keepsAlive _ _).andThen (by keeps_alive)))
+          exact Effect.KeepsAlive.andThen (Effect.KeepsAlive.of_modify) (Effect.KeepsAlive.ite _ Effect.KeepsAlive.empty
+            ((State.unparkEffect_keepsAlive _ _).andThen (Effect.KeepsAlive.of_modify)))
         | demonitor reference flush info =>
           exact (Effect.KeepsAlive.modify fun process => by
               rw [(ProcessState.demonitor_keeps reference flush info process).2.2.2.2.2.1]).andThen
@@ -7095,12 +7113,12 @@ private theorem Config.noRevive {state : State} {tasks : List (PID × Task α)}
               rw [(ProcessState.forgetFrom_keeps _ _ process).2.1]) _)
         | startTimer =>
           simp only [Task.ownEffect, State.requestEffect, State.allocate]
-          exact Effect.KeepsAlive.andThen (by keeps_alive)
+          exact Effect.KeepsAlive.andThen (Effect.KeepsAlive.of_modify)
             (Effect.KeepsAlive.ite _ (Effect.KeepsAlive.retime _) Effect.KeepsAlive.empty)
         | cancelTimer =>
           simp only [Task.ownEffect, State.requestEffect]
           split
-          · exact (Effect.KeepsAlive.cancelTimer _).andThen (by keeps_alive)
+          · exact (Effect.KeepsAlive.cancelTimer _).andThen (Effect.KeepsAlive.of_modify)
           · exact Effect.KeepsAlive.empty
         | alive target =>
           simp only [Task.ownEffect, State.requestEffect]
@@ -7126,14 +7144,14 @@ private theorem Config.noRevive {state : State} {tasks : List (PID × Task α)}
         have kind : entry.signal.handledConfined = true := by
           obtain ⟨source, signal⟩ := entry; cases signal <;> simp_all [Signal.handledConfined]
         rw [Task.handleEffect_of_continues queue (by rw [State.handle_confined _ _ _ _ kind])]
-        refine Effect.KeepsAlive.andThen (by keeps_alive) ?_
+        refine Effect.KeepsAlive.andThen (Effect.KeepsAlive.of_modify) ?_
         obtain ⟨source, signal⟩ := entry
         cases signal with
-        | message => keeps_alive
+        | message => exact Effect.KeepsAlive.of_modify
         | aliasMessage =>
           simp only [State.handleEffect]
-          exact Effect.KeepsAlive.ite _ (by keeps_alive) Effect.KeepsAlive.empty
-        | monitor => keeps_alive
+          exact Effect.KeepsAlive.ite _ (Effect.KeepsAlive.of_modify) Effect.KeepsAlive.empty
+        | monitor => exact Effect.KeepsAlive.of_modify
         | down reference reason =>
           simp only [State.handleEffect]
           exact Effect.KeepsAlive.modify (processId := processId) (change := (·.down source reference reason))
@@ -7149,7 +7167,7 @@ private theorem Config.noRevive {state : State} {tasks : List (PID × Task α)}
           (State.sendEffect_keepsAlive _ _ _ _)
       · split
         · rename_i entry rest _
-          refine Effect.KeepsAlive.andThen (by keeps_alive) ?_
+          refine Effect.KeepsAlive.andThen (Effect.KeepsAlive.of_modify) ?_
           obtain ⟨source, signal⟩ := entry
           cases signal <;> simp only [State.answerEffect] <;>
             first | exact Effect.KeepsAlive.empty | exact State.sendEffect_keepsAlive _ _ _ _

@@ -20,6 +20,456 @@ open Lynx
 
 attribute [local instance high] Kernel.pidBEq
 
+/-! ### A tactic for persistent terms
+
+Declared ahead of the proofs: Lean waits for every earlier proof before it adds
+a tactic's syntax. -/
+
+/-- Close a goal that an effect leaves the persistent terms as they are. -/
+local syntax "unshared" : tactic
+macro_rules
+  | `(tactic| unshared) => `(tactic| first
+      | exact Effect.Unshared.empty | exact Effect.Unshared.modify _ _ | exact Effect.Unshared.put _ _
+      | exact Effect.Unshared.retime _ | exact State.sendEffect_unshared _ _ _ _
+      | exact State.enqueueEffect_unshared _ _ _ _ | exact State.unparkEffect_unshared _ _
+      | exact State.endEffect_unshared _ _ _ | rfl
+      | (refine Effect.Unshared.andThen ?_ ?_ <;> unshared)
+      | (split <;> unshared))
+
+/-! ### Links with distinct processes
+
+A record never holds two links with the same process: linking removes any
+link with the process first, and handling a link adds one only when there is
+none. This section comes first, with its tactics, as Lean waits for every
+earlier proof before it adds a tactic's syntax. -/
+
+/-- Every record holds at most one link with each process. -/
+private def State.Distinct (state : State) : Prop :=
+  ∀ processId process, state.record processId = some process → (process.links.map (·.1)).Nodup
+
+namespace State.Distinct
+
+variable {state : State}
+
+private theorem set (distinct : state.Distinct) {processId : PID} {process : ProcessState}
+    (nodup : (process.links.map (·.1)).Nodup) : (state.set processId process).Distinct := by
+  intro other process' found
+  rw [State.record_set] at found
+  split at found
+  · cases found; exact nodup
+  · exact distinct _ _ found
+
+private theorem remove (distinct : state.Distinct) (processId : PID) : (state.remove processId).Distinct := by
+  intro other process' found
+  rw [State.record_remove] at found
+  split at found
+  · cases found
+  · exact distinct _ _ found
+
+private theorem modify (distinct : state.Distinct) {processId : PID} {change : ProcessState → ProcessState}
+    (keeps : ∀ process, state.record processId = some process → (process.links.map (·.1)).Nodup →
+      ((change process).links.map (·.1)).Nodup) : (state.modify processId change).Distinct := by
+  unfold State.modify
+  split
+  · rename_i process found
+    exact distinct.set (keeps _ found (distinct _ _ found))
+  · exact distinct
+
+private theorem timers (distinct : state.Distinct) (timers : List Timer) : ({ state with timers }).Distinct :=
+  distinct
+
+private theorem cancelTimer (distinct : state.Distinct) (timers : List Timer) :
+    ({ state with timers, timerCanceled := true }).Distinct :=
+  distinct
+
+private theorem same (distinct : state.Distinct) {processId : PID} {change : ProcessState → ProcessState}
+    (links : ∀ process, (change process).links = process.links) : (state.modify processId change).Distinct :=
+  distinct.modify fun process _ nodup => by rw [links]; exact nodup
+
+private theorem filtered (distinct : state.Distinct) {processId : PID} {keep : PID × Option Nat → Bool}
+    : (state.modify processId fun process => { process with links := Kernel.filter keep process.links }).Distinct :=
+  distinct.modify fun process _ nodup => by
+    simp only [Kernel.filter_eq]
+    exact (List.filter_sublist.map _).nodup nodup
+
+private theorem relinked (distinct : state.Distinct) {processId target : PID} :
+    (state.modify processId fun process =>
+      { process with links := Kernel.append (Kernel.filter (·.1 != target) process.links) [(target, none)] }).Distinct :=
+  distinct.modify fun process _ nodup => by
+    simp only [Kernel.append_eq, Kernel.filter_eq, List.map_append, List.map_cons, List.map_nil]
+    refine List.nodup_append.mpr ⟨(List.filter_sublist.map _).nodup nodup, by simp, ?_⟩
+    intro peer mem other mem'
+    simp only [List.mem_singleton] at mem'
+    subst mem'
+    simp only [List.mem_map, List.mem_filter, bne_iff_ne, ne_eq] at mem
+    obtain ⟨link, ⟨-, differ⟩, rfl⟩ := mem
+    exact differ
+
+private theorem fallback (distinct : state.Distinct) (source target : PID) (signal : Signal) :
+    (state.fallback source target signal).Distinct := by
+  cases signal <;> simp only [State.fallback] <;> first | exact distinct | exact distinct.same fun _ => rfl |
+    exact distinct.filtered
+
+private theorem enqueue (distinct : state.Distinct) (source target : PID) (signal : Signal) :
+    (state.enqueue source target signal).Distinct := by
+  unfold State.enqueue
+  split
+  · rename_i process found
+    split
+    · refine distinct.set ?_; exact distinct (process := process) _ found
+    · exact distinct.fallback _ _ _
+  · exact distinct.fallback _ _ _
+
+private theorem unpark (distinct : state.Distinct) (processId : PID) : (state.unpark processId).Distinct := by
+  unfold State.unpark
+  split
+  · refine (distinct.same ?_).enqueue _ _ _; intro; rfl
+  · exact distinct
+
+private theorem send (distinct : state.Distinct) (source target : PID) (signal : Signal) :
+    (state.send source target signal).Distinct := by
+  unfold State.send
+  refine State.Distinct.enqueue ?_ _ _ _
+  split
+  · split
+    · exact distinct.unpark _
+    · exact distinct
+  · exact distinct
+
+private theorem linkExit (distinct : state.Distinct) (processId target : PID) (reason : Term) :
+    (state.linkExit processId target reason).Distinct := by
+  unfold State.linkExit
+  split
+  · exact distinct.modify fun process _ nodup => by
+      simp only [Kernel.filter_eq]
+      exact (List.filter_sublist.map _).nodup nodup
+  · exact distinct.send _ _ _
+
+private theorem foldl {γ : Type} {step : State → γ → State}
+    (keeps : ∀ {state : State} item, state.Distinct → (step state item).Distinct) :
+    ∀ (items : List γ) {state : State}, state.Distinct → (Kernel.foldl step state items).Distinct
+  | [], _, distinct => distinct
+  | item :: rest, _, distinct => by
+      have := foldl keeps rest (keeps item distinct)
+      simpa only [Kernel.foldl_eq, List.foldl_cons] using this
+
+private theorem terminate (distinct : state.Distinct) (processId : PID) (reason : Term) :
+    (state.terminate processId reason).Distinct := by
+  unfold State.terminate
+  refine State.Distinct.foldl (fun target distinct' => ?_) _ ?_
+  · split
+    · refine (distinct'.same ?_).linkExit _ _ _; intro; rfl
+    · exact distinct'
+  · refine (distinct.timers _).set ?_
+    cases found : state.record processId with
+    | none => simp [State.process, found]
+    | some process => simpa [State.process, found] using distinct _ _ found
+
+private theorem answer (distinct : state.Distinct) (processId : PID) (entry : Entry) :
+    (state.answer processId entry).Distinct := by
+  unfold State.answer
+  split <;> first | exact distinct | exact distinct.send _ _ _
+
+end State.Distinct
+
+private theorem State.Distinct.allocated {state : State} (distinct : state.Distinct) (processId : PID) :
+    (state.allocate processId).2.Distinct :=
+  State.Distinct.modify (change := fun process => { process with refCounter := process.refCounter + 1 }) distinct
+    fun _ _ nodup => nodup
+
+private theorem nodup_relink (links : List (PID × Option Nat)) (target : PID) (value : Option Nat)
+    (nodup : (links.map (·.1)).Nodup) :
+    ((Kernel.append (Kernel.filter (·.1 != target) links) [(target, value)]).map (·.1)).Nodup := by
+  simp only [Kernel.append_eq, Kernel.filter_eq, List.map_append, List.map_cons, List.map_nil]
+  rw [List.nodup_append]
+  refine ⟨(List.filter_sublist.map _).nodup nodup, List.nodup_cons.mpr ⟨by simp, .nil⟩, ?_⟩
+  intro peer mem other mem'
+  simp only [List.mem_singleton] at mem'
+  subst mem'
+  simp only [List.mem_map, List.mem_filter, bne_iff_ne, ne_eq] at mem
+  obtain ⟨link, ⟨-, differ⟩, rfl⟩ := mem
+  exact differ
+
+/-- Links a change keeps: the same, fewer, or another with a process after removing any. -/
+local syntax "distinct_links" : tactic
+macro_rules
+  | `(tactic| distinct_links) => `(tactic| first
+      | (intro _ _ nodup; exact nodup)
+      | (intro _ _ nodup; simp only [Kernel.filter_eq]; exact (List.filter_sublist.map _).nodup nodup)
+      | (intro _ _ nodup; exact nodup_relink _ _ _ nodup)
+      | (intro _ _ _; simp))
+
+/-- Steps keep links with distinct processes. -/
+local syntax "distinct" : tactic
+macro_rules
+  | `(tactic| distinct) => `(tactic|
+      (repeat' first
+        | refine State.Distinct.modify ?_ (by distinct_links)
+        | refine State.Distinct.enqueue ?_ _ _ _
+        | refine State.Distinct.send ?_ _ _ _
+        | refine State.Distinct.unpark ?_ _
+        | refine State.Distinct.linkExit ?_ _ _ _
+        | refine State.Distinct.terminate ?_ _ _
+        | refine State.Distinct.answer ?_ _ _
+        | refine State.Distinct.remove ?_ _
+        | refine State.Distinct.timers ?_ _
+        | refine State.Distinct.allocated ?_ _))
+
+namespace State.Distinct
+
+variable {state : State}
+
+private theorem spawnWith (distinct : state.Distinct) (processId : PID) (options : SpawnOptions) :
+    (state.spawnWith processId options).2.Distinct := by
+  have parent : ((state.process processId).links.map (·.1)).Nodup := by
+    cases found : state.record processId with
+    | none => simp [State.process, found]
+    | some process => simpa [State.process, found] using distinct _ _ found
+  unfold State.spawnWith
+  dsimp only
+  by_cases monitor : options.monitor <;> by_cases link : options.link <;>
+    simp only [monitor, link, ↓reduceIte, Bool.false_eq_true, State.allocate]
+  all_goals
+    repeat' first
+      | refine State.Distinct.modify ?_ (by distinct_links)
+      | refine State.Distinct.set ?_ ?_
+  all_goals first | exact distinct | exact parent | simp
+
+private theorem request (distinct : state.Distinct) (processId : PID) {β : Type} (next : Term → Result β)
+    (query : Request) : ((state.request processId next query).state state).Distinct := by
+  have allocated := distinct.allocated processId
+  cases query with
+  | persistentGet _ | persistentPut _ _ _ | persistentErase _ | persistentAwait =>
+    exact State.request_persistent_of (fun _ => distinct) (fun _ => distinct.unpark processId) (by rfl)
+  | record => exact distinct.modify fun _ _ nodup => nodup
+  | choose => exact distinct
+  | iterate => exact distinct
+  | monitor target alias =>
+    simp only [State.request]
+    generalize state.allocate processId = pair at allocated ⊢
+    obtain ⟨reference, after⟩ := pair
+    dsimp only at allocated ⊢
+    split
+    · exact allocated
+    · exact (allocated.unpark _).modify fun _ _ nodup => nodup
+  | demonitor reference flush info =>
+    have keeps : ∀ process : ProcessState, (process.links.map (·.1)).Nodup →
+        ((process.demonitor reference flush info).links.map (·.1)).Nodup := fun process nodup => by
+      rw [(ProcessState.demonitor_keeps reference flush info process).2.1]; exact nodup
+    simp only [State.request]
+    repeat' split
+    all_goals
+      exact State.forgetMonitor_cases _ _ _ (distinct.modify fun process _ nodup => keeps process nodup)
+        fun _ => (distinct.modify fun process _ nodup => keeps process nodup).modify fun process _ nodup => by
+          rw [(ProcessState.forgetFrom_keeps _ _ process).2.2.1]; exact nodup
+  | link target =>
+    simp only [State.request]
+    repeat' split
+    all_goals first
+      | exact distinct
+      | exact (distinct.modify fun _ _ nodup => nodup_relink _ _ _ nodup).send _ _ _
+  | unlink target =>
+    simp only [State.request]
+    repeat' split
+    all_goals first
+      | exact distinct
+      | refine (distinct.modify fun _ _ nodup => ?_).send _ _ _
+        have keys : ∀ (links : List (PID × Option Nat)) (id : Nat), (Kernel.map (fun link =>
+            if link.1 == target then (link.1, some id) else link) links).map (·.1) = links.map (·.1) := by
+          intro links id
+          simp only [Kernel.map_eq, List.map_map]
+          congr 1; funext link; simp only [Function.comp]; split <;> rfl
+        rw [keys]; exact nodup
+  | exit target reason quirk =>
+    simp only [State.request]
+    repeat' split
+    all_goals exact distinct.send _ _ _
+  | trapExit enabled =>
+    simp only [State.request]
+    split
+    · exact distinct
+    · exact distinct.modify fun _ _ nodup => nodup
+  | alive target | processInfo target =>
+    simp only [State.request]
+    repeat' split
+    all_goals first | exact distinct | exact distinct.send _ _ _ | exact distinct.enqueue _ _ _
+  | sendAlias alias message => exact distinct.send _ _ _
+  | startTimer destination message duration =>
+    simp only [State.request]
+    generalize state.allocate processId = pair at allocated ⊢
+    obtain ⟨reference, after⟩ := pair
+    dsimp only at allocated ⊢
+    split
+    · exact allocated.timers _
+    · exact allocated
+  | dropTimer reference =>
+    simp only [State.request]
+    exact distinct.timers _
+  | cancelTimer reference =>
+    simp only [State.request]
+    split
+    · exact (distinct.cancelTimer _).modify fun _ _ nodup => nodup
+    · exact distinct
+
+private theorem exitSignal (distinct : state.Distinct) (target source : PID) (reason : Term) (linked normalKills : Bool) :
+    (state.exitSignal target source reason linked normalKills).1.Distinct := by
+  unfold State.exitSignal
+  dsimp only
+  repeat' split
+  all_goals first
+    | exact distinct
+    | exact distinct.filtered
+    | (refine State.Distinct.modify ?_ fun _ _ nodup => nodup
+       first | exact distinct | exact distinct.filtered)
+
+private theorem handle (distinct : state.Distinct) (processId : PID) (waiting : Option Wait) (entry : Entry) :
+    (state.handle processId waiting entry).1.Distinct := by
+  obtain ⟨source, signal⟩ := entry
+  cases signal with
+  | message message => exact distinct.modify fun _ _ nodup => nodup
+  | aliasMessage alias message =>
+    simp only [State.handle]; split
+    · exact distinct.modify fun _ _ nodup => nodup
+    · exact distinct
+  | exit reason linked normalKills => exact distinct.exitSignal _ _ _ _ _
+  | link =>
+    simp only [State.handle]; split
+    · exact distinct
+    · rename_i missing
+      refine distinct.modify fun process found nodup => ?_
+      have absent : ∀ value, (source, value) ∉ process.links := by
+        simpa [State.process, found, Kernel.lookup_eq] using missing
+      simp only [Kernel.append_eq, List.map_append, List.map_cons, List.map_nil]
+      rw [List.nodup_append]
+      refine ⟨nodup, List.nodup_cons.mpr ⟨by simp, .nil⟩, fun peer mem other mem' => ?_⟩
+      simp only [List.mem_singleton] at mem'
+      subst mem'
+      intro same; subst same
+      simp only [List.mem_map] at mem
+      obtain ⟨⟨key, value⟩, inside, rfl⟩ := mem
+      exact absent value inside
+  | unlink id =>
+    simp only [State.handle]
+    split
+    · exact distinct.filtered.send _ _ _
+    · exact distinct.send _ _ _
+  | unlinkAck id =>
+    simp only [State.handle]; split
+    · exact distinct.filtered
+    · exact distinct
+  | monitor reference => exact distinct.modify fun _ _ nodup => nodup
+  | down reference reason =>
+    simp only [State.handle, State.down]
+    have keeps : ∀ process : ProcessState, (process.links.map (·.1)).Nodup →
+        ((process.down source reference reason).links.map (·.1)).Nodup := fun process nodup => by
+      rw [(ProcessState.down_keeps source reference reason process).2.1]; exact nodup
+    exact distinct.modify fun process _ nodup => keeps process nodup
+  | isAlive => exact distinct.send _ _ _
+  | reply value => simp only [State.handle]; split <;> exact distinct
+  | flush => simp only [State.handle]; split <;> exact distinct
+
+private theorem linkPhase (distinct : state.Distinct) {processId target : PID} {next : State}
+    (phase : state.linkPhase processId target = some next) : next.Distinct := by
+  unfold State.linkPhase at phase
+  repeat' split at phase
+  all_goals simp only [Option.some.injEq, reduceCtorEq] at phase
+  subst phase
+  rename_i process found _ _ _ _
+  exact (distinct.set (by simpa using distinct _ _ found)).linkExit _ _ _
+
+private theorem phase (distinct : state.Distinct) {processId : PID} {next : State}
+    (phase : state.phase processId = some next) : next.Distinct := by
+  unfold State.phase at phase
+  repeat' split at phase
+  all_goals simp only [Option.some.injEq, reduceCtorEq] at phase
+  all_goals subst phase
+  · refine (distinct.set ?_).send _ _ _
+    simpa using distinct _ _ (by assumption)
+  · refine (distinct.set ?_).answer _ _
+    simpa using distinct _ _ (by assumption)
+
+private theorem commit (distinct : state.Distinct) : state.commit.Distinct := by
+  unfold State.commit; split <;> exact distinct
+
+private theorem fire (distinct : state.Distinct) (timer : Timer) : (state.fire timer).Distinct :=
+  (distinct.timers _).enqueue _ _ _
+
+private theorem normalize (distinct : state.Distinct) (sorted : state.Sorted) : state.normalize.Distinct := by
+  intro processId process found
+  rw [State.record_normalize' sorted] at found
+  cases record : state.record processId with
+  | none => simp [record] at found
+  | some original =>
+    simp only [record, Option.map_some, Option.filter] at found
+    split at found
+    · cases found
+      unfold normRecord
+      split
+      · simp
+      · simp only [Kernel.filter_eq]
+        exact (List.filter_sublist.map _).nodup (distinct _ _ record)
+    · cases found
+
+end State.Distinct
+
+private theorem Task.own_distinct {state : State} {processId : PID} {task : Task α} {transition : Transition α}
+    (distinct : state.Distinct) (mem : transition ∈ task.own state processId) : transition.state.Distinct := by
+  obtain ⟨computation, finish, wait, loop⟩ := task
+  cases wait with
+  | some => simp [Task.own] at mem
+  | none =>
+  cases computation with
+  | ok value =>
+    simp only [Task.own, List.mem_singleton] at mem; subst mem
+    simp only [Task.returned, Task.ended]; cases (state.process processId).recorded <;> exact distinct.terminate _ _
+  | error exception =>
+    cases exception <;> simp only [Task.own, List.mem_singleton] at mem <;> subst mem <;>
+      first
+        | exact distinct.remove _
+        | (simp only [Task.returned, Task.ended]
+           cases (state.process processId).recorded <;> exact distinct.terminate _ _)
+  | get next => simp only [Task.own, List.mem_singleton] at mem; subst mem; exact distinct
+  | set updated next =>
+    simp only [Task.own, List.mem_singleton] at mem; subst mem; exact distinct.modify fun _ _ nodup => nodup
+  | schedule options child next =>
+    simp only [Task.own, List.mem_singleton] at mem; subst mem; exact distinct.spawnWith _ _
+  | send destination message next =>
+    simp only [Task.own, List.mem_singleton] at mem; subst mem; exact distinct.send _ _ _
+  | receive timeout select next =>
+    simp only [Task.own] at mem
+    repeat' split at mem
+    all_goals simp only [List.mem_singleton, List.not_mem_nil] at mem
+    all_goals subst mem
+    · exact distinct.modify fun _ _ nodup => nodup
+    all_goals exact distinct
+  | request query next =>
+    have requested := distinct.request processId next query
+    simp only [Task.own] at mem
+    split at mem <;> rename_i answer <;> simp only [List.mem_singleton, List.not_mem_nil] at mem <;> subst mem <;>
+      simp only [answer, Answer.state] at requested <;> exact requested
+
+private theorem Task.handle_distinct {state : State} {processId : PID} {task : Task α} {transition : Transition α}
+    (distinct : state.Distinct) (mem : transition ∈ task.handle state processId) : transition.state.Distinct := by
+  simp only [Task.handle] at mem
+  split at mem
+  · simp at mem
+  · rename_i entry rest queue
+    have set : (state.set processId { state.process processId with queue := rest }).Distinct := by
+      refine distinct.set ?_
+      cases found : state.record processId with
+      | none => simp [State.process, found]
+      | some process => simpa [State.process, found] using distinct _ _ found
+    have handled := set.handle processId (task.wait.map (·.1)) entry
+    revert mem handled
+    generalize (state.set processId { state.process processId with queue := rest }).handle processId
+      (task.wait.map (·.1)) entry = triple
+    obtain ⟨handled, resumed, exits⟩ := triple
+    intro mem distinct'
+    dsimp only at mem distinct'
+    split at mem
+    · simp only [List.mem_singleton] at mem; subst mem; exact distinct'.terminate _ _
+    · split at mem <;> simp only [List.mem_singleton] at mem <;> subst mem <;> exact distinct'
+
 /-! ### Changes other processes cannot see
 
 A forced step of a process only changes its own record, in a way the steps of
@@ -2778,17 +3228,6 @@ private theorem Config.forced_phase {state : State} {tasks : List (PID × Task �
 
 /-! ### Only its process stages a persistent term update -/
 
-/-- Close a goal that an effect leaves the persistent terms as they are. -/
-local syntax "unshared" : tactic
-macro_rules
-  | `(tactic| unshared) => `(tactic| first
-      | exact Effect.Unshared.empty | exact Effect.Unshared.modify _ _ | exact Effect.Unshared.put _ _
-      | exact Effect.Unshared.retime _ | exact State.sendEffect_unshared _ _ _ _
-      | exact State.enqueueEffect_unshared _ _ _ _ | exact State.unparkEffect_unshared _ _
-      | exact State.endEffect_unshared _ _ _ | rfl
-      | (refine Effect.Unshared.andThen ?_ ?_ <;> unshared)
-      | (split <;> unshared))
-
 private theorem State.spawnEffect_unshared (state : State) (processId : PID) (options : SpawnOptions) :
     (state.spawnEffect processId options).Unshared := by
   unfold State.spawnEffect; dsimp only; unshared
@@ -4615,439 +5054,6 @@ private theorem Config.own_forced_next {elapsed : PID → Nat → Nat} {state : 
       simp only [Task.own] at head
       split at head <;> simp only [List.head?_cons, List.head?_nil, Option.some.injEq, reduceCtorEq] at head <;>
         subst head <;> simp [Event.local] at isLocal
-
-/-! ### Links with distinct processes
-
-A record never holds two links with the same process: linking removes any
-link with the process first, and handling a link adds one only when there is
-none. -/
-
-/-- Every record holds at most one link with each process. -/
-private def State.Distinct (state : State) : Prop :=
-  ∀ processId process, state.record processId = some process → (process.links.map (·.1)).Nodup
-
-namespace State.Distinct
-
-variable {state : State}
-
-private theorem set (distinct : state.Distinct) {processId : PID} {process : ProcessState}
-    (nodup : (process.links.map (·.1)).Nodup) : (state.set processId process).Distinct := by
-  intro other process' found
-  rw [State.record_set] at found
-  split at found
-  · cases found; exact nodup
-  · exact distinct _ _ found
-
-private theorem remove (distinct : state.Distinct) (processId : PID) : (state.remove processId).Distinct := by
-  intro other process' found
-  rw [State.record_remove] at found
-  split at found
-  · cases found
-  · exact distinct _ _ found
-
-private theorem modify (distinct : state.Distinct) {processId : PID} {change : ProcessState → ProcessState}
-    (keeps : ∀ process, state.record processId = some process → (process.links.map (·.1)).Nodup →
-      ((change process).links.map (·.1)).Nodup) : (state.modify processId change).Distinct := by
-  unfold State.modify
-  split
-  · rename_i process found
-    exact distinct.set (keeps _ found (distinct _ _ found))
-  · exact distinct
-
-private theorem timers (distinct : state.Distinct) (timers : List Timer) : ({ state with timers }).Distinct :=
-  distinct
-
-private theorem cancelTimer (distinct : state.Distinct) (timers : List Timer) :
-    ({ state with timers, timerCanceled := true }).Distinct :=
-  distinct
-
-private theorem same (distinct : state.Distinct) {processId : PID} {change : ProcessState → ProcessState}
-    (links : ∀ process, (change process).links = process.links) : (state.modify processId change).Distinct :=
-  distinct.modify fun process _ nodup => by rw [links]; exact nodup
-
-private theorem filtered (distinct : state.Distinct) {processId : PID} {keep : PID × Option Nat → Bool}
-    : (state.modify processId fun process => { process with links := Kernel.filter keep process.links }).Distinct :=
-  distinct.modify fun process _ nodup => by
-    simp only [Kernel.filter_eq]
-    exact (List.filter_sublist.map _).nodup nodup
-
-private theorem relinked (distinct : state.Distinct) {processId target : PID} :
-    (state.modify processId fun process =>
-      { process with links := Kernel.append (Kernel.filter (·.1 != target) process.links) [(target, none)] }).Distinct :=
-  distinct.modify fun process _ nodup => by
-    simp only [Kernel.append_eq, Kernel.filter_eq, List.map_append, List.map_cons, List.map_nil]
-    refine List.nodup_append.mpr ⟨(List.filter_sublist.map _).nodup nodup, by simp, ?_⟩
-    intro peer mem other mem'
-    simp only [List.mem_singleton] at mem'
-    subst mem'
-    simp only [List.mem_map, List.mem_filter, bne_iff_ne, ne_eq] at mem
-    obtain ⟨link, ⟨-, differ⟩, rfl⟩ := mem
-    exact differ
-
-private theorem fallback (distinct : state.Distinct) (source target : PID) (signal : Signal) :
-    (state.fallback source target signal).Distinct := by
-  cases signal <;> simp only [State.fallback] <;> first | exact distinct | exact distinct.same fun _ => rfl |
-    exact distinct.filtered
-
-private theorem enqueue (distinct : state.Distinct) (source target : PID) (signal : Signal) :
-    (state.enqueue source target signal).Distinct := by
-  unfold State.enqueue
-  split
-  · rename_i process found
-    split
-    · refine distinct.set ?_; exact distinct (process := process) _ found
-    · exact distinct.fallback _ _ _
-  · exact distinct.fallback _ _ _
-
-private theorem unpark (distinct : state.Distinct) (processId : PID) : (state.unpark processId).Distinct := by
-  unfold State.unpark
-  split
-  · refine (distinct.same ?_).enqueue _ _ _; intro; rfl
-  · exact distinct
-
-private theorem send (distinct : state.Distinct) (source target : PID) (signal : Signal) :
-    (state.send source target signal).Distinct := by
-  unfold State.send
-  refine State.Distinct.enqueue ?_ _ _ _
-  split
-  · split
-    · exact distinct.unpark _
-    · exact distinct
-  · exact distinct
-
-private theorem linkExit (distinct : state.Distinct) (processId target : PID) (reason : Term) :
-    (state.linkExit processId target reason).Distinct := by
-  unfold State.linkExit
-  split
-  · exact distinct.modify fun process _ nodup => by
-      simp only [Kernel.filter_eq]
-      exact (List.filter_sublist.map _).nodup nodup
-  · exact distinct.send _ _ _
-
-private theorem foldl {γ : Type} {step : State → γ → State}
-    (keeps : ∀ {state : State} item, state.Distinct → (step state item).Distinct) :
-    ∀ (items : List γ) {state : State}, state.Distinct → (Kernel.foldl step state items).Distinct
-  | [], _, distinct => distinct
-  | item :: rest, _, distinct => by
-      have := foldl keeps rest (keeps item distinct)
-      simpa only [Kernel.foldl_eq, List.foldl_cons] using this
-
-private theorem terminate (distinct : state.Distinct) (processId : PID) (reason : Term) :
-    (state.terminate processId reason).Distinct := by
-  unfold State.terminate
-  refine State.Distinct.foldl (fun target distinct' => ?_) _ ?_
-  · split
-    · refine (distinct'.same ?_).linkExit _ _ _; intro; rfl
-    · exact distinct'
-  · refine (distinct.timers _).set ?_
-    cases found : state.record processId with
-    | none => simp [State.process, found]
-    | some process => simpa [State.process, found] using distinct _ _ found
-
-private theorem answer (distinct : state.Distinct) (processId : PID) (entry : Entry) :
-    (state.answer processId entry).Distinct := by
-  unfold State.answer
-  split <;> first | exact distinct | exact distinct.send _ _ _
-
-end State.Distinct
-
-private theorem State.Distinct.allocated {state : State} (distinct : state.Distinct) (processId : PID) :
-    (state.allocate processId).2.Distinct :=
-  State.Distinct.modify (change := fun process => { process with refCounter := process.refCounter + 1 }) distinct
-    fun _ _ nodup => nodup
-
-private theorem nodup_relink (links : List (PID × Option Nat)) (target : PID) (value : Option Nat)
-    (nodup : (links.map (·.1)).Nodup) :
-    ((Kernel.append (Kernel.filter (·.1 != target) links) [(target, value)]).map (·.1)).Nodup := by
-  simp only [Kernel.append_eq, Kernel.filter_eq, List.map_append, List.map_cons, List.map_nil]
-  rw [List.nodup_append]
-  refine ⟨(List.filter_sublist.map _).nodup nodup, List.nodup_cons.mpr ⟨by simp, .nil⟩, ?_⟩
-  intro peer mem other mem'
-  simp only [List.mem_singleton] at mem'
-  subst mem'
-  simp only [List.mem_map, List.mem_filter, bne_iff_ne, ne_eq] at mem
-  obtain ⟨link, ⟨-, differ⟩, rfl⟩ := mem
-  exact differ
-
-/-- Links a change keeps: the same, fewer, or another with a process after removing any. -/
-local syntax "distinct_links" : tactic
-macro_rules
-  | `(tactic| distinct_links) => `(tactic| first
-      | (intro _ _ nodup; exact nodup)
-      | (intro _ _ nodup; simp only [Kernel.filter_eq]; exact (List.filter_sublist.map _).nodup nodup)
-      | (intro _ _ nodup; exact nodup_relink _ _ _ nodup)
-      | (intro _ _ _; simp))
-
-/-- Steps keep links with distinct processes. -/
-local syntax "distinct" : tactic
-macro_rules
-  | `(tactic| distinct) => `(tactic|
-      (repeat' first
-        | refine State.Distinct.modify ?_ (by distinct_links)
-        | refine State.Distinct.enqueue ?_ _ _ _
-        | refine State.Distinct.send ?_ _ _ _
-        | refine State.Distinct.unpark ?_ _
-        | refine State.Distinct.linkExit ?_ _ _ _
-        | refine State.Distinct.terminate ?_ _ _
-        | refine State.Distinct.answer ?_ _ _
-        | refine State.Distinct.remove ?_ _
-        | refine State.Distinct.timers ?_ _
-        | refine State.Distinct.allocated ?_ _))
-
-namespace State.Distinct
-
-variable {state : State}
-
-private theorem spawnWith (distinct : state.Distinct) (processId : PID) (options : SpawnOptions) :
-    (state.spawnWith processId options).2.Distinct := by
-  have parent : ((state.process processId).links.map (·.1)).Nodup := by
-    cases found : state.record processId with
-    | none => simp [State.process, found]
-    | some process => simpa [State.process, found] using distinct _ _ found
-  unfold State.spawnWith
-  dsimp only
-  by_cases monitor : options.monitor <;> by_cases link : options.link <;>
-    simp only [monitor, link, ↓reduceIte, Bool.false_eq_true, State.allocate]
-  all_goals
-    repeat' first
-      | refine State.Distinct.modify ?_ (by distinct_links)
-      | refine State.Distinct.set ?_ ?_
-  all_goals first | exact distinct | exact parent | simp
-
-private theorem request (distinct : state.Distinct) (processId : PID) {β : Type} (next : Term → Result β)
-    (query : Request) : ((state.request processId next query).state state).Distinct := by
-  have allocated := distinct.allocated processId
-  cases query with
-  | persistentGet _ | persistentPut _ _ _ | persistentErase _ | persistentAwait =>
-    exact State.request_persistent_of (fun _ => distinct) (fun _ => distinct.unpark processId) (by rfl)
-  | record => exact distinct.modify fun _ _ nodup => nodup
-  | choose => exact distinct
-  | iterate => exact distinct
-  | monitor target alias =>
-    simp only [State.request]
-    generalize state.allocate processId = pair at allocated ⊢
-    obtain ⟨reference, after⟩ := pair
-    dsimp only at allocated ⊢
-    split
-    · exact allocated
-    · exact (allocated.unpark _).modify fun _ _ nodup => nodup
-  | demonitor reference flush info =>
-    have keeps : ∀ process : ProcessState, (process.links.map (·.1)).Nodup →
-        ((process.demonitor reference flush info).links.map (·.1)).Nodup := fun process nodup => by
-      rw [(ProcessState.demonitor_keeps reference flush info process).2.1]; exact nodup
-    simp only [State.request]
-    repeat' split
-    all_goals
-      exact State.forgetMonitor_cases _ _ _ (distinct.modify fun process _ nodup => keeps process nodup)
-        fun _ => (distinct.modify fun process _ nodup => keeps process nodup).modify fun process _ nodup => by
-          rw [(ProcessState.forgetFrom_keeps _ _ process).2.2.1]; exact nodup
-  | link target =>
-    simp only [State.request]
-    repeat' split
-    all_goals first
-      | exact distinct
-      | exact (distinct.modify fun _ _ nodup => nodup_relink _ _ _ nodup).send _ _ _
-  | unlink target =>
-    simp only [State.request]
-    repeat' split
-    all_goals first
-      | exact distinct
-      | refine (distinct.modify fun _ _ nodup => ?_).send _ _ _
-        have keys : ∀ (links : List (PID × Option Nat)) (id : Nat), (Kernel.map (fun link =>
-            if link.1 == target then (link.1, some id) else link) links).map (·.1) = links.map (·.1) := by
-          intro links id
-          simp only [Kernel.map_eq, List.map_map]
-          congr 1; funext link; simp only [Function.comp]; split <;> rfl
-        rw [keys]; exact nodup
-  | exit target reason quirk =>
-    simp only [State.request]
-    repeat' split
-    all_goals exact distinct.send _ _ _
-  | trapExit enabled =>
-    simp only [State.request]
-    split
-    · exact distinct
-    · exact distinct.modify fun _ _ nodup => nodup
-  | alive target | processInfo target =>
-    simp only [State.request]
-    repeat' split
-    all_goals first | exact distinct | exact distinct.send _ _ _ | exact distinct.enqueue _ _ _
-  | sendAlias alias message => exact distinct.send _ _ _
-  | startTimer destination message duration =>
-    simp only [State.request]
-    generalize state.allocate processId = pair at allocated ⊢
-    obtain ⟨reference, after⟩ := pair
-    dsimp only at allocated ⊢
-    split
-    · exact allocated.timers _
-    · exact allocated
-  | dropTimer reference =>
-    simp only [State.request]
-    exact distinct.timers _
-  | cancelTimer reference =>
-    simp only [State.request]
-    split
-    · exact (distinct.cancelTimer _).modify fun _ _ nodup => nodup
-    · exact distinct
-
-private theorem exitSignal (distinct : state.Distinct) (target source : PID) (reason : Term) (linked normalKills : Bool) :
-    (state.exitSignal target source reason linked normalKills).1.Distinct := by
-  unfold State.exitSignal
-  dsimp only
-  repeat' split
-  all_goals first
-    | exact distinct
-    | exact distinct.filtered
-    | (refine State.Distinct.modify ?_ fun _ _ nodup => nodup
-       first | exact distinct | exact distinct.filtered)
-
-private theorem handle (distinct : state.Distinct) (processId : PID) (waiting : Option Wait) (entry : Entry) :
-    (state.handle processId waiting entry).1.Distinct := by
-  obtain ⟨source, signal⟩ := entry
-  cases signal with
-  | message message => exact distinct.modify fun _ _ nodup => nodup
-  | aliasMessage alias message =>
-    simp only [State.handle]; split
-    · exact distinct.modify fun _ _ nodup => nodup
-    · exact distinct
-  | exit reason linked normalKills => exact distinct.exitSignal _ _ _ _ _
-  | link =>
-    simp only [State.handle]; split
-    · exact distinct
-    · rename_i missing
-      refine distinct.modify fun process found nodup => ?_
-      have absent : ∀ value, (source, value) ∉ process.links := by
-        simpa [State.process, found, Kernel.lookup_eq] using missing
-      simp only [Kernel.append_eq, List.map_append, List.map_cons, List.map_nil]
-      rw [List.nodup_append]
-      refine ⟨nodup, List.nodup_cons.mpr ⟨by simp, .nil⟩, fun peer mem other mem' => ?_⟩
-      simp only [List.mem_singleton] at mem'
-      subst mem'
-      intro same; subst same
-      simp only [List.mem_map] at mem
-      obtain ⟨⟨key, value⟩, inside, rfl⟩ := mem
-      exact absent value inside
-  | unlink id =>
-    simp only [State.handle]
-    split
-    · exact distinct.filtered.send _ _ _
-    · exact distinct.send _ _ _
-  | unlinkAck id =>
-    simp only [State.handle]; split
-    · exact distinct.filtered
-    · exact distinct
-  | monitor reference => exact distinct.modify fun _ _ nodup => nodup
-  | down reference reason =>
-    simp only [State.handle, State.down]
-    have keeps : ∀ process : ProcessState, (process.links.map (·.1)).Nodup →
-        ((process.down source reference reason).links.map (·.1)).Nodup := fun process nodup => by
-      rw [(ProcessState.down_keeps source reference reason process).2.1]; exact nodup
-    exact distinct.modify fun process _ nodup => keeps process nodup
-  | isAlive => exact distinct.send _ _ _
-  | reply value => simp only [State.handle]; split <;> exact distinct
-  | flush => simp only [State.handle]; split <;> exact distinct
-
-private theorem linkPhase (distinct : state.Distinct) {processId target : PID} {next : State}
-    (phase : state.linkPhase processId target = some next) : next.Distinct := by
-  unfold State.linkPhase at phase
-  repeat' split at phase
-  all_goals simp only [Option.some.injEq, reduceCtorEq] at phase
-  subst phase
-  rename_i process found _ _ _ _
-  exact (distinct.set (by simpa using distinct _ _ found)).linkExit _ _ _
-
-private theorem phase (distinct : state.Distinct) {processId : PID} {next : State}
-    (phase : state.phase processId = some next) : next.Distinct := by
-  unfold State.phase at phase
-  repeat' split at phase
-  all_goals simp only [Option.some.injEq, reduceCtorEq] at phase
-  all_goals subst phase
-  · refine (distinct.set ?_).send _ _ _
-    simpa using distinct _ _ (by assumption)
-  · refine (distinct.set ?_).answer _ _
-    simpa using distinct _ _ (by assumption)
-
-private theorem commit (distinct : state.Distinct) : state.commit.Distinct := by
-  unfold State.commit; split <;> exact distinct
-
-private theorem fire (distinct : state.Distinct) (timer : Timer) : (state.fire timer).Distinct :=
-  (distinct.timers _).enqueue _ _ _
-
-private theorem normalize (distinct : state.Distinct) (sorted : state.Sorted) : state.normalize.Distinct := by
-  intro processId process found
-  rw [State.record_normalize' sorted] at found
-  cases record : state.record processId with
-  | none => simp [record] at found
-  | some original =>
-    simp only [record, Option.map_some, Option.filter] at found
-    split at found
-    · cases found
-      unfold normRecord
-      split
-      · simp
-      · simp only [Kernel.filter_eq]
-        exact (List.filter_sublist.map _).nodup (distinct _ _ record)
-    · cases found
-
-end State.Distinct
-
-private theorem Task.own_distinct {state : State} {processId : PID} {task : Task α} {transition : Transition α}
-    (distinct : state.Distinct) (mem : transition ∈ task.own state processId) : transition.state.Distinct := by
-  obtain ⟨computation, finish, wait, loop⟩ := task
-  cases wait with
-  | some => simp [Task.own] at mem
-  | none =>
-  cases computation with
-  | ok value =>
-    simp only [Task.own, List.mem_singleton] at mem; subst mem
-    simp only [Task.returned, Task.ended]; cases (state.process processId).recorded <;> exact distinct.terminate _ _
-  | error exception =>
-    cases exception <;> simp only [Task.own, List.mem_singleton] at mem <;> subst mem <;>
-      first
-        | exact distinct.remove _
-        | (simp only [Task.returned, Task.ended]
-           cases (state.process processId).recorded <;> exact distinct.terminate _ _)
-  | get next => simp only [Task.own, List.mem_singleton] at mem; subst mem; exact distinct
-  | set updated next =>
-    simp only [Task.own, List.mem_singleton] at mem; subst mem; exact distinct.modify fun _ _ nodup => nodup
-  | schedule options child next =>
-    simp only [Task.own, List.mem_singleton] at mem; subst mem; exact distinct.spawnWith _ _
-  | send destination message next =>
-    simp only [Task.own, List.mem_singleton] at mem; subst mem; exact distinct.send _ _ _
-  | receive timeout select next =>
-    simp only [Task.own] at mem
-    repeat' split at mem
-    all_goals simp only [List.mem_singleton, List.not_mem_nil] at mem
-    all_goals subst mem
-    · exact distinct.modify fun _ _ nodup => nodup
-    all_goals exact distinct
-  | request query next =>
-    have requested := distinct.request processId next query
-    simp only [Task.own] at mem
-    split at mem <;> rename_i answer <;> simp only [List.mem_singleton, List.not_mem_nil] at mem <;> subst mem <;>
-      simp only [answer, Answer.state] at requested <;> exact requested
-
-private theorem Task.handle_distinct {state : State} {processId : PID} {task : Task α} {transition : Transition α}
-    (distinct : state.Distinct) (mem : transition ∈ task.handle state processId) : transition.state.Distinct := by
-  simp only [Task.handle] at mem
-  split at mem
-  · simp at mem
-  · rename_i entry rest queue
-    have set : (state.set processId { state.process processId with queue := rest }).Distinct := by
-      refine distinct.set ?_
-      cases found : state.record processId with
-      | none => simp [State.process, found]
-      | some process => simpa [State.process, found] using distinct _ _ found
-    have handled := set.handle processId (task.wait.map (·.1)) entry
-    revert mem handled
-    generalize (state.set processId { state.process processId with queue := rest }).handle processId
-      (task.wait.map (·.1)) entry = triple
-    obtain ⟨handled, resumed, exits⟩ := triple
-    intro mem distinct'
-    dsimp only at mem distinct'
-    split at mem
-    · simp only [List.mem_singleton] at mem; subst mem; exact distinct'.terminate _ _
-    · split at mem <;> simp only [List.mem_singleton] at mem <;> subst mem <;> exact distinct'
 
 /-! ### Unborn children
 

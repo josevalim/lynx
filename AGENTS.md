@@ -161,6 +161,13 @@ the definitions their fields need, before the proofs that use them, rather
 than beside them, as `Lynx/Concurrent/Closure.lean` does with the relations of
 its soundness argument. That took the file's own elaboration from 9.2s to 7.8s.
 
+So are tactics declared with `syntax` or `macro`. Prefer a lemma, applied with
+`exact`, where the goal has a fixed shape, with an auto-param for a short proof
+it needs at each use (as `Effect.KeepsAlive.of_modify` does). A tactic worth
+keeping goes before the proofs, with the lemmas it names, since names in its
+quotation resolve where it is declared (as the tactics for frame masks in
+`Lynx/Concurrent/Frames.lean` do). That took `Frames.lean` from 9.0s to 7.6s.
+
 To find such waits, run `lake env lean -Dtrace.profiler=true
 -Dtrace.profiler.threshold=100` on a module from `Lean/`: commands on the main
 thread show as `[Elab.command]`, and one that takes long without doing much is
