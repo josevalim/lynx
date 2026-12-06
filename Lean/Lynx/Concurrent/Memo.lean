@@ -11,9 +11,9 @@ asleep, as configurations that converge by different orders of steps are
 common (a `DOWN` handled before or after a `demonitor`, two clients served in
 either order). One exploration (`checkWith`) serves compiled code and the
 kernel, keeping the configurations it checked in a store: compiled code keeps
-them in a hash map (`checkMemo`, which `lynx_check_native` uses), and the kernel,
+them in a hash map (`checkMemo`, which `lynx_concurrent_native` uses), and the kernel,
 which cannot hash, where hints computed by compiled code say (`checkGuided`,
-which `lynx_check_kernel` uses). Both accept only what `check` accepts
+which `lynx_concurrent_kernel` uses). Both accept only what `check` accepts
 (`check_of_checkMemo`, `check_of_checkGuided`), whatever the hints.
 
 A configuration holds each process's computation as a Lean function, which

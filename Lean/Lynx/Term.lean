@@ -83,9 +83,10 @@ public theorem concurrent_of_invariant (computation : Result α)
 
 /-- Exploring every run of a closed program establishes its outcome. Prove
 `checked` by evaluation, with a depth bounding the steps of each run, and an
-`accept` that only accepts the outcome, such as `Lynx.Outcome.isTrue`: with
-`lynx_check_kernel` or `Concurrent.Checked.everyElapsed` for an unknown time elapsed,
-or with `lynx_check_native` for one (`Concurrent.Checked`). -/
+`accept` that only accepts the outcome, such as `Lynx.Outcome.isTrue`: for an
+unknown time elapsed (`Concurrent.Checked.everyElapsed`), with
+`lynx_concurrent_kernel` or `cbv`, or for one (`Concurrent.Checked.uncanceled`),
+with `lynx_concurrent_native`. `lynx_check` proves laws with it. -/
 public theorem concurrent_of_check (computation : Result α) (accept : Outcome α → Bool)
     (depth : Nat) (checked : Concurrent.Checked (accept ·.outcome) depth computation)
     {outcome : Outcome α} (accepted : ∀ result, accept result = true → result = outcome) :
@@ -104,8 +105,8 @@ public def reachable (computation : Result α) (outcome : Outcome α) : Prop :=
     Concurrent.Terminal last outcome
 
 /-- A run that follows a schedule reaches its outcome. Prove `found` with
-`lynx_witness`, which finds the schedule in Lean's interpreter, so that the
-kernel only follows it. -/
+`lynx_concurrent_reaches`, which finds the schedule in compiled code, so that the
+kernel only follows it. `lynx_check` proves laws with it. -/
 public theorem reachable_of_schedule (computation : Result α) (accept : Outcome α → Bool)
     (elapsed : PID → Nat → Nat) {schedule : List Nat}
     (found : (Concurrent.Config.start {} computation elapsed).reaches (accept ·.outcome) schedule = true)

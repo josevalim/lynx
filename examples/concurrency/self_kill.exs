@@ -49,47 +49,27 @@ defmodule SelfKillProofsTest do
       proof: ~LEAN"""
       -- Spawning the child calls its function one level down, and the
       -- parent's receive runs one level further down.
-      refine ⟨2, ?_⟩
       -- Evaluate every interleaving: the child dies before it can send.
-      exact Lynx.concurrent_of_check
-        (Lynx.apply «self_kill_is_final:ensures/0» Erlang.program.fun_table 2)
-        Lynx.Outcome.isTrue 64
-        (by lynx_check)
-        fun _ => Lynx.Outcome.eq_of_isTrue
+      lynx_check (depth := 2)
       """
 
     law self_signal_is_either,
       ensures: self_signal() in [:survived, :exited],
       proof: ~LEAN"""
-      refine ⟨2, ?_⟩
-      exact Lynx.concurrent_of_check
-        (Lynx.apply «self_signal_is_either:ensures/0» Erlang.program.fun_table 2)
-        Lynx.Outcome.isTrue 64
-        (by lynx_check)
-        fun _ => Lynx.Outcome.eq_of_isTrue
+      lynx_check (depth := 2)
       """
 
     law self_signal_may_survive,
       reaches: self_signal() == :survived,
       proof: ~LEAN"""
-      refine ⟨2, ?_⟩
       -- Find a run, and check it in the kernel.
-      exact Lynx.reachable_of_schedule
-        (Lynx.apply «self_signal_may_survive:reaches/0» Erlang.program.fun_table 2)
-        Lynx.Outcome.isTrue (fun _ _ => 0)
-        (by lynx_witness)
-        fun _ => Lynx.Outcome.eq_of_isTrue
+      lynx_check (depth := 2)
       """
 
     law self_signal_may_exit,
       reaches: self_signal() == :exited,
       proof: ~LEAN"""
-      refine ⟨2, ?_⟩
-      exact Lynx.reachable_of_schedule
-        (Lynx.apply «self_signal_may_exit:reaches/0» Erlang.program.fun_table 2)
-        Lynx.Outcome.isTrue (fun _ _ => 0)
-        (by lynx_witness)
-        fun _ => Lynx.Outcome.eq_of_isTrue
+      lynx_check (depth := 2)
       """
   end
 end

@@ -80,8 +80,8 @@ private def skipped (config : Config Term) : Nat × Nat :=
 #guard let (done, hinted) := skipped (.start {} three fun _ _ => 0); hinted > 0 && done == hinted
 
 #guard_msgs in
-/-- `lynx_check_kernel` checks with the hints compiled code computes, without warnings. -/
-theorem senders_return : check accept 60 (.start {} three fun _ _ => 0) = true := by lynx_check_kernel
+/-- `lynx_concurrent_kernel` checks with the hints compiled code computes, without warnings. -/
+theorem senders_return : check accept 60 (.start {} three fun _ _ => 0) = true := by lynx_concurrent_kernel
 
 /-- Children that send `ok` once the root canceled a timer yet to fire, whose
 reply depends on the time elapsed. -/
@@ -103,8 +103,8 @@ private def canceling : Result := do
 #guard let (done, hinted) := skipped (.start {} canceling fun _ _ => 0); done == hinted
 
 #guard_msgs in
-/-- `lynx_check_kernel` checks for every time elapsed. -/
-theorem canceling_returns : Checked accept 60 canceling := by lynx_check_kernel
+/-- `lynx_check` checks in the kernel for every time elapsed. -/
+theorem canceling_returns : Checked accept 60 canceling := by lynx_check
 
 /-- Accepts no run. -/
 private def never (_ : Config Term) : Bool := false
@@ -123,25 +123,25 @@ private def agree (accepts : Config Term → Bool) (computation : Result) : Bool
 #guard !check never 60 (.start {} three fun _ _ => 0) && !check returnsOk 60 (.start {} canceling fun _ _ => 0)
 
 /-- Both tactics prove the same laws, in the kernel and in compiled code. -/
-theorem senders_return_native : check accept 60 (.start {} three fun _ _ => 0) = true := by lynx_check_native
-theorem two_return : check accept 60 (.start {} two fun _ _ => 0) = true := by lynx_check_kernel
-theorem two_return_native : check accept 60 (.start {} two fun _ _ => 0) = true := by lynx_check_native
+theorem senders_return_native : check accept 60 (.start {} three fun _ _ => 0) = true := by lynx_concurrent_native
+theorem two_return : check accept 60 (.start {} two fun _ _ => 0) = true := by lynx_concurrent_kernel
+theorem two_return_native : check accept 60 (.start {} two fun _ _ => 0) = true := by lynx_concurrent_native
 
 -- Compiled code finds a check false before the kernel evaluates it.
 /--
-error: lynx_check_kernel: compiled code finds the check
+error: lynx_concurrent_kernel: compiled code finds the check
   check never 60 (Config.start { } three)
 false, so the kernel cannot prove it. A run also fails when a loop runs out of the turns the call depth gives it, as a server's does after as many callbacks as the depth: a larger depth lets it go on. `lynx_counterexample` shows a failing run.
 -/
 #guard_msgs in
-example : check never 60 (.start {} three fun _ _ => 0) = true := by lynx_check_kernel
+example : check never 60 (.start {} three fun _ _ => 0) = true := by lynx_concurrent_kernel
 
 -- The kernel cannot evaluate a check at a call depth it does not know.
 /--
-error: lynx_check_kernel: the kernel did not evaluate the check to `true`. It is false, or the kernel cannot evaluate it, as when it needs the value of a variable, such as a law's input or the time elapsed when a timer yet to fire is canceled, or calls a function only compiled code runs. A run also fails when a loop runs out of the turns the call depth gives it, as a server's does after as many callbacks as the depth: a larger depth lets it go on. `lynx_counterexample` shows a failing run, when there is one.
+error: lynx_concurrent_kernel: the kernel did not evaluate the check to `true`. It is false, or the kernel cannot evaluate it, as when it needs the value of a variable, such as a law's input or the time elapsed when a timer yet to fire is canceled, or calls a function only compiled code runs. A run also fails when a loop runs out of the turns the call depth gives it, as a server's does after as many callbacks as the depth: a larger depth lets it go on. `lynx_counterexample` shows a failing run, when there is one.
 -/
 #guard_msgs in
-example (depth : Nat) : check accept depth (.start {} two fun _ _ => 0) = true := by lynx_check_kernel
+example (depth : Nat) : check accept depth (.start {} two fun _ _ => 0) = true := by lynx_concurrent_kernel
 
 -- Compiled code checks for one elapsed time, so it rejects runs canceling a
 -- timer yet to fire (`Checked.uncanceled`), which the kernel checks for every

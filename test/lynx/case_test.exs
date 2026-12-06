@@ -170,24 +170,14 @@ defmodule Lynx.CaseTest do
           proof: ~LEAN"""
           -- The three nested calls to countdown/1 take one level each, and the
           -- two nested receives after them take two.
-          refine ⟨3, ?_⟩
-          exact Lynx.concurrent_of_check
-            (Lynx.apply «sends_in_order:ensures/0» [] 3)
-            Lynx.Outcome.isTrue 16
-            (by lynx_check_kernel)
-            fun _ => Lynx.Outcome.eq_of_isTrue
+          lynx_check (depth := 3)
           """
 
         law ticks,
           ensures: tick(1) == :ok,
           proof: ~LEAN"""
           -- tick/1, tock/1, and tick/1 again, one level each.
-          refine ⟨3, ?_⟩
-          exact Lynx.concurrent_of_check
-            (Lynx.apply «ticks:ensures/0» [] 3)
-            Lynx.Outcome.isTrue 16
-            (by lynx_check_kernel)
-            fun _ => Lynx.Outcome.eq_of_isTrue
+          lynx_check (depth := 3)
           """
 
         law warns,

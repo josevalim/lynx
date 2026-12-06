@@ -98,10 +98,7 @@ defmodule LockProofsTest do
       invariants: [lock: state.holder != nil or state.waiting == []],
       ensures: match?([{_, %{holder: nil, waiting: []}}], states.servers.lock),
       proof: ~LEAN"""
-      refine ⟨8, ?_⟩
-      exact Lynx.Servers.concurrent_of_check
-        (Lynx.apply «lockers_finish:server/1» [] 8 argument) 1 2 256
-        (by lynx_check)
+      lynx_check
       """
 
     # Each locker first chooses to skip, so reaching a run where the second
@@ -111,10 +108,7 @@ defmodule LockProofsTest do
       bound: [turns: 1, instances: 2],
       reaches: match?([_, {_, %{locks: 1}}], states.clients.lockers),
       proof: ~LEAN"""
-      refine ⟨8, ?_⟩
-      exact Lynx.Servers.reachable_of_schedule
-        (Lynx.apply «lockers_may_lock:server/0» [] 8) 1 2 (fun _ _ => 0)
-        (by lynx_witness)
+      lynx_check
       """
 
     # Some run finishes for each number of times the lockers may lock, which
@@ -128,8 +122,7 @@ defmodule LockProofsTest do
       have : most = .integer 1 ∨ most = .integer 2 := by
         simpa [«lockers_may_finish:requires/1», Lynx.Term.true, Classical.or_iff_not_imp_left]
           using requires
-      rcases this with rfl | rfl <;>
-        exact ⟨8, Lynx.Servers.reachable_of_schedule _ 1 2 (fun _ _ => 0) (by lynx_witness)⟩
+      rcases this with rfl | rfl <;> lynx_check
       """
 
     # Nobody waits for the lock unless someone holds it, however many lockers

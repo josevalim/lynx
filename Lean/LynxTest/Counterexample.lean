@@ -67,7 +67,7 @@ where elapsed = fun _ _ => 0
 #guard_msgs in
 example : Concurrent.Checked (hello ·.outcome) 32 race := by
   lynx_counterexample
-  lynx_check_kernel
+  lynx_check
 
 /-- A loop that takes two turns, then has none left. -/
 private def twoTurns : Result :=
@@ -87,12 +87,12 @@ example : Concurrent.check (·.outcome matches .ok _) 32 (.start {} twoTurns) = 
 example : ∀ elapsed, Concurrent.check (answered ·.outcome) 32 (.start {} race elapsed) = true := by
   intro elapsed
   lynx_counterexample
-  lynx_check_kernel
+  lynx_concurrent_kernel
 
 /-- Without a counterexample, a `Checked` goal is left as it is. -/
 example : Concurrent.Checked (answered ·.outcome) 32 race := by
   lynx_counterexample
-  lynx_check_kernel
+  lynx_check
 
 /-- Without a counterexample, the goal is left for the kernel to prove. -/
 example : Concurrent.check (answered ·.outcome) 32 (.start {} race) = true := by
@@ -133,14 +133,14 @@ example (depth : Nat) : Concurrent.check (hello ·.outcome) 32 (.start {} (deep 
 when timers are canceled free. -/
 example (depth : Nat) (elapsed : PID → Nat → Nat) :
     Concurrent.check (answered ·.outcome) 32 (.start {} (deep (depth + 1)) elapsed) = true := by
-  lynx_check_kernel
+  lynx_concurrent_kernel
 
 /-- Let-bound locals are unfolded in the auxiliary theorem rather than passed to it. -/
 example (depth : Nat) (elapsed : PID → Nat → Nat) :
     let calls := depth + 1
     Concurrent.check (answered ·.outcome) 32 (.start {} (deep calls) elapsed) = true := by
   intro calls
-  lynx_check_kernel
+  lynx_concurrent_kernel
 
 /-- Kernel evaluation decides Erlang's term comparisons through the public
 interface: atoms, numbers, tuples, lists, and maps. -/
@@ -148,13 +148,13 @@ example : (match Erlang.erlang.«</2» (.tuple #[.atom "a", .integer 1, .map [(.
     (.tuple #[.atom "a", .float ⟨false, 1023, 0⟩, .map [(.atom "k", .cons (.integer 2) .nil)]]) with
     | .ok (.atom "true") => true
     | _ => false) = true := by
-  lynx_check_kernel
+  lynx_concurrent_kernel
 
 example : (match Erlang.erlang.«=:=/2» (.map [(.atom "b", .integer 2), (.atom "a", .integer 1)])
     (.map [(.atom "a", .integer 1), (.atom "b", .integer 2)]) with
     | .ok (.atom "true") => true
     | _ => false) = true := by
-  lynx_check_kernel
+  lynx_concurrent_kernel
 
 /-- error: lynx_counterexample runs closed programs, but this one depends on [message] -/
 #guard_msgs in
@@ -203,5 +203,5 @@ example : Concurrent.check (hello ·.outcome) 32
 
 end LynxTest.Counterexample
 
--- The theorems lynx_check_kernel adds use only the standard axioms.
+-- The theorems lynx_concurrent_kernel adds use only the standard axioms.
 run_cmd LynxTest.ProofAudit.checkModule `LynxTest.Counterexample
