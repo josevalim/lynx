@@ -5,7 +5,9 @@
 # of two lockers taking one turn each, the lock ends free whichever way each
 # locker chooses, and the lock is held whenever someone waits for it. Two more
 # laws find a run where the second locker takes the lock, and a run that
-# finishes for each number of times the lockers may lock. The
+# finishes for each number of times the lockers may lock. Another holds for two
+# lockers taking any number of turns, exploring the lock's configurations up
+# to renaming their pids and references until no new one is found. The
 # last law holds for any number of lockers, each taking any number of turns:
 # rather than exploring runs, its proof shows that every callback keeps the
 # lock's invariant, and that the lockers only call the lock. The server and
@@ -123,6 +125,17 @@ defmodule LockProofsTest do
         simpa [«lockers_may_finish:requires/1», Lynx.Term.true, Classical.or_iff_not_imp_left]
           using requires
       rcases this with rfl | rfl <;> lynx_check
+      """
+
+    # The lock is held whenever someone waits for it, and no run gets stuck,
+    # however many turns two lockers take.
+    server_law lockers_never_stuck,
+      config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {Locker, 2}}},
+      bound: [turns: :infinity, instances: 2],
+      invariants: [lock: state.holder != nil or state.waiting == []],
+      trust: :native,
+      proof: ~LEAN"""
+      first | lynx_check | lynx_counterexample
       """
 
     # Nobody waits for the lock unless someone holds it, however many lockers
