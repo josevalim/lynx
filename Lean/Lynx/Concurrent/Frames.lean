@@ -2730,13 +2730,6 @@ private theorem Effect.InFrames.eagerExits (processId : PID) (reason : Term) (st
 private theorem all_testBit {bit : Nat} (lower : bit < 17) : Field.all.testBit bit = true := by
   rw [show Field.all = 2 ^ 17 - 1 from rfl, Nat.testBit_two_pow_sub_one]; simpa using lower
 
-/-- A process ending writes every field of its record. -/
-private theorem ended_of_all {bit : Nat} (set : Field.all.testBit bit = true) : Field.ended.testBit bit = true := by
-  rw [show Field.ended = Field.all ||| Field.published by decide, Nat.testBit_or, set, Bool.true_or]
-
-private theorem ended_testBit {bit : Nat} (lower : bit < 17) : Field.ended.testBit bit = true :=
-  ended_of_all (all_testBit lower)
-
 /-- Frames writing all of one record, then frames reading and changing no queue, are well formed. -/
 private theorem WellFramed.allThen {processId : PID} {frames : List Frame} {state : State}
     (quiet : ∀ entry ∈ frames, entry.2.1.testBit headBit = false ∧ entry.2.1.testBit tailBit = false ∧
@@ -2778,7 +2771,7 @@ private def eagerFrame (state : State) (processId target : PID) : Frame :=
     Field.links ||| Field.eagerExits, Field.links ||| Field.eagerExits)
 
 private theorem endFrames_eq (state : State) (processId : PID) :
-    (state.endFrames processId).1 = (processId, Field.all, Field.ended) ::
+    (state.endFrames processId).1 = (processId, Field.all, Field.all) ::
       Kernel.filterMap (fun (target, unlinking) =>
         if unlinking.isNone then some (eagerFrame state processId target) else none)
         (state.process processId).links := rfl
@@ -3195,13 +3188,13 @@ private theorem Effect.InFrames.terminateStep (state : State) (processId : PID) 
   case covered =>
     rw [endFrames_eq]
     intro entry mem bit
-    have head : (processId, Field.all, Field.ended) ∈ (processId, Field.all, Field.ended) ::
+    have head : (processId, Field.all, Field.all) ∈ (processId, Field.all, Field.all) ::
         Kernel.filterMap (fun (target, unlinking) =>
           if unlinking.isNone then some (eagerFrame state processId target) else none)
           (state.process processId).links := List.mem_cons_self
     rcases List.mem_append.mp mem with mem | mem
     · simp only [List.mem_singleton] at mem; subst mem
-      exact ⟨fun set => ⟨_, head, rfl, set⟩, fun set => ⟨_, head, rfl, ended_of_all set⟩⟩
+      exact ⟨fun set => ⟨_, head, rfl, set⟩, fun set => ⟨_, head, rfl, set⟩⟩
     · obtain ⟨target, inside, mem⟩ := List.mem_flatMap.mp mem
       simp only [eagerFrames, List.mem_cons, List.not_mem_nil, or_false] at mem
       rcases mem with mem | mem <;> subst mem
@@ -3209,12 +3202,12 @@ private theorem Effect.InFrames.terminateStep (state : State) (processId : PID) 
           intro mask equal set; subst equal
           have : bit = 15 := by mask_bits
           subst this; decide
-        exact ⟨fun set => ⟨_, head, rfl, exiting rfl set⟩, fun set => ⟨_, head, rfl, ended_of_all (exiting rfl set)⟩⟩
+        exact ⟨fun set => ⟨_, head, rfl, exiting rfl set⟩, fun set => ⟨_, head, rfl, exiting rfl set⟩⟩
       · have linked : (target, none) ∈ (state.process processId).links := by
           rcases mem_eagerTargets inside with none | linked
           · simp at none
           · exact linked
-        have entry' := List.mem_cons_of_mem (processId, Field.all, Field.ended) (eagerFrame_mem linked)
+        have entry' := List.mem_cons_of_mem (processId, Field.all, Field.all) (eagerFrame_mem linked)
         obtain ⟨-, -, -, bits⟩ := eagerFrame_bits state processId target
         refine ⟨fun set => ⟨_, entry', rfl, (bits bit).1 ?_⟩, fun set => ⟨_, entry', rfl, (bits bit).2 ?_⟩⟩ <;>
           (dsimp only at set; mask_bits)
@@ -3222,12 +3215,12 @@ private theorem Effect.InFrames.terminateStep (state : State) (processId : PID) 
     rw [endFrames_eq]
     intro other
     have allOf : other = processId →
-        ∀ bit, bit < 17 → writesOf ((processId, Field.all, Field.ended) :: Kernel.filterMap
+        ∀ bit, bit < 17 → writesOf ((processId, Field.all, Field.all) :: Kernel.filterMap
           (fun (target, unlinking) => if unlinking.isNone then some (eagerFrame state processId target) else none)
           (state.process processId).links) other bit := by
       intro same bit lower
       simp only [writesOf, List.any_cons, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq]
-      exact .inl ⟨same.symm, ended_testBit lower⟩
+      exact .inl ⟨same.symm, all_testBit lower⟩
     refine ⟨fun read => ?_, fun process found notAll => ⟨fun read => ?_, fun written => ?_⟩⟩
     · simp only [readsOf, List.any_cons, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, List.any_eq_true] at read ⊢
       rcases read with ⟨same, -⟩ | ⟨entry, mem, same, set⟩
@@ -3314,9 +3307,6 @@ private theorem handleViewIdentical_refl (view : Option (Option Term × Option T
 /-- The bits of `clock`'s frames for the persistent terms and their staged update. -/
 private def tableBit : Nat := 17
 private def stagedBit : Nat := 18
-
-/-- The bit of a process's published state in frames (`Field.published`). -/
-private def publishedBit : Nat := 19
 
 /-- Two states agreeing on the persistent terms that frames read. -/
 private def SharedAgree (frames : List Frame) (state other : State) : Prop :=
@@ -3737,7 +3727,7 @@ private theorem Task.ownEffect_agree {state other : State} {tasks : List (PID ×
   have ending : ∀ reason, state.endFrames processId = (frames, timers) →
       other.endEffect processId reason = state.endEffect processId reason := by
     intro reason equal
-    have inside : (processId, Field.all, Field.ended) ∈ frames := by
+    have inside : (processId, Field.all, Field.all) ∈ frames := by
       rw [show frames = (state.endFrames processId).1 by rw [equal], endFrames_eq]; exact List.mem_cons_self
     have same := agree.process inside rfl
     simp only [State.endEffect]
@@ -6545,10 +6535,6 @@ private theorem WholeOf.of_mem {frames : List Frame} {processId : PID}
     (mem : (processId, Field.all, Field.all) ∈ frames) : WholeOf frames processId := fun bit lower =>
   List.any_eq_true.mpr ⟨_, mem, by simp [all_testBit lower]⟩
 
-private theorem WholeOf.of_ended {frames : List Frame} {processId : PID}
-    (mem : (processId, Field.all, Field.ended) ∈ frames) : WholeOf frames processId := fun bit lower =>
-  List.any_eq_true.mpr ⟨_, mem, by simp [ended_testBit lower]⟩
-
 private theorem CleanOutside.weaken {state : State} {except except' : PID → Prop} (clean : CleanOutside state except)
     (more : ∀ processId, except processId → except' processId) : CleanOutside state except' :=
   fun processId outside => clean processId fun inside => outside (more processId inside)
@@ -6612,7 +6598,7 @@ private theorem Config.clean {state : State} {tasks : List (PID × Task α)}
         (State.terminateEffect_clean reason sorted normalized confined'.1.1 leaves)).weaken fun other same => ?_
       subst same
       have frames' : frames = (state.endFrames other).1 := by rw [equal]
-      exact WholeOf.of_ended (by rw [frames', endFrames_eq]; exact List.mem_cons_self)
+      exact WholeOf.of_mem (by rw [frames', endFrames_eq]; exact List.mem_cons_self)
     have other : (∀ value, computation ≠ .ok value) → (∀ exception, computation ≠ .error exception) →
         CleanOutside ((Task.ownEffect state processId ⟨computation, finish, none, loop⟩).apply state) (WholeOf frames) :=
       fun continues raises => (Task.ownEffect_clean sorted normalized confined lookup continues raises).weaken
@@ -6779,10 +6765,10 @@ private theorem Config.timersTo_after {state : State} {tasks : List (PID × Task
     · rcases framed.2 state.timers processId after with before | ⟨entry, mem, same, read⟩
       · rw [none] at before; simp at before
       · exfalso
-        have whole : (processId, Field.all, Field.ended) ∈ (state.endFrames processId).1 := by
+        have whole : (processId, Field.all, Field.all) ∈ (state.endFrames processId).1 := by
           rw [endFrames_eq]; exact List.mem_cons_self
         have := (apart_of_framesApart apart processId).2 liveBit
-          (List.any_eq_true.mpr ⟨_, whole, by simp [ended_testBit (show liveBit < 17 by decide)]⟩)
+          (List.any_eq_true.mpr ⟨_, whole, by simp [all_testBit (show liveBit < 17 by decide)]⟩)
           (List.any_eq_true.mpr ⟨entry, mem, by simp [same, read]⟩)
         exact this
 
@@ -7630,12 +7616,13 @@ private theorem Config.sharedFramed {state : State} {tasks : List (PID × Task �
     · exact (persistent ⟨processId, task, same, lookup, equal⟩).elim
 
 /-- What a step does to the published states, by its frames: nothing, or
-replacing the state of a process whose published state its frames write. -/
+replacing the state of a process whose liveness its frames write, as a process
+publishes only as it ends. -/
 private def PublishedFramed (effect : Effect) (frames : List Frame) : Prop :=
   effect.Unpublished ∨ ∃ processId published,
-    effect.published = some (insertRecord processId published) ∧ writesOf frames processId publishedBit = true
+    effect.published = some (insertRecord processId published) ∧ writesOf frames processId liveBit = true
 
-/-- A process ending publishes only what it recorded, which its frames write. -/
+/-- A process ending publishes only what it recorded, and its frames write its liveness. -/
 private theorem State.endEffect_publishedFramed (state : State) (processId : PID) (reason : Term) :
     PublishedFramed (state.endEffect processId reason) (state.endFrames processId).1 := by
   have none : (state.terminateEffect processId reason).published = none :=
@@ -7648,8 +7635,8 @@ private theorem State.endEffect_publishedFramed (state : State) (processId : PID
     · simp only [Effect.andThen, none, Effect.publishRecorded, Effect.publish]
     · rw [endFrames_eq]; exact writesOf_head _ _ _ _ _ (by decide)
 
-/-- Confined steps publish only the state of a process whose published state
-their frames write. -/
+/-- Confined steps publish only the state of a process whose liveness their
+frames write. -/
 private theorem Config.publishedFramed {state : State} {tasks : List (PID × Task α)}
     {finished : Option (Except Exception α)} {key : Key} {frames : List Frame} {timers : Bool}
     (confined : Config.confined (.running state tasks finished false) key = true)
@@ -8237,7 +8224,7 @@ private theorem Config.step_after {elapsed : PID → Nat → Nat} {state : State
         have notEnding : state.endFrames processId ≠ (frames, timers) := fun ending => by
           have written : writesOf frames processId headBit = true := by
             rw [show frames = (state.endFrames processId).1 by rw [ending], endFrames_eq]
-            exact List.any_eq_true.mpr ⟨_, List.mem_cons_self, by simp [ended_testBit (show headBit < 17 by decide)]⟩
+            exact List.any_eq_true.mpr ⟨_, List.mem_cons_self, by simp [all_testBit (show headBit < 17 by decide)]⟩
           exact (apart_of_framesApart apartFrames processId).1 headBit written (.inl handleRead)
         obtain ⟨computation, finish, wait⟩ := ownTask
         have waiting : wait = none := Task.own_waiting ownHead
@@ -8390,7 +8377,7 @@ private theorem Config.commutes_of_apart {elapsed : PID → Nat → Nat} {state 
         · rw [none'.getD]; rfl
         · have differ : processId ≠ processId' := by
             intro same; subst same
-            exact (apart_of_framesApart apartFrames processId).1 publishedBit writes (.inr writes')
+            exact (apart_of_framesApart apartFrames processId).1 liveBit writes (.inr writes')
           rw [equal, equal']
           exact (Lynx.Concurrent.Sorted.insertRecord_comm within.2.2 differ published published').symm
     · funext processId

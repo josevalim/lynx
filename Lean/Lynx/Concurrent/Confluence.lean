@@ -548,7 +548,7 @@ private theorem State.Quiet.sendFrames {state : State} (quiet : state.Quiet) (so
 
 /-- What a quiet process ending reads and writes: only its record. -/
 private theorem State.Quiet.endFrames {state : State} (quiet : state.Quiet) (processId : PID) :
-    state.endFrames processId = ([(processId, Field.all, Field.ended)], false) := by
+    state.endFrames processId = ([(processId, Field.all, Field.all)], false) := by
   have links : (state.process processId).links = [] := by
     cases found : state.record processId with
     | none => simp [State.process, found]
@@ -648,7 +648,7 @@ private theorem Config.ends_confined (sorted : state.Sorted) (quiet : state.Quie
     (ends : (∃ value, computation = .ok value) ∨ ∃ exception, computation = .error exception ∧ exception ≠ .exhausted) :
     (Config.running state tasks finished false).confined (.own processId) = true ∧
       (Config.running state tasks finished false).frames (.own processId) =
-        some ([(processId, Field.all, Field.ended)], false) := by
+        some ([(processId, Field.all, Field.all)], false) := by
   rcases ends with ⟨value, rfl⟩ | ⟨exception, rfl, notExhausted⟩
   · simp only [Config.confined, Config.frames, lookup]
     simp [alive, State.parkedMonitored, quiet.process, Task.ownFrames, quiet.endFrames, quiet.leavesOthers sorted]
