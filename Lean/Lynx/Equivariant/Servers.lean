@@ -804,12 +804,11 @@ public theorem _root_.Lynx.Servers.GenServer.elixirCall.equivariant (ρ : Renami
   lynx_injected_equivariant
 
 /-! The servers' functions translated code calls, proven from their
-definitions. After this, every function translated code calls has a lemma but
-those `Lynx.Equivariance.Builtins.unproven` names, and the kernel can evaluate
-them but where `Lynx.Equivariance.Builtins.unexposed` says. -/
+definitions. After this, every function translated code calls has a lemma,
+and the kernel can evaluate them but where
+`Lynx.Equivariance.Builtins.unexposed` says. -/
 
-lynx_internal_equivariant_remaining Lynx.Equivariance.Builtins.unproven
-  unexposed Lynx.Equivariance.Builtins.unexposed
+lynx_internal_equivariant_remaining unexposed Lynx.Equivariance.Builtins.unexposed
 
 end Lynx.Equivariance.Library
 

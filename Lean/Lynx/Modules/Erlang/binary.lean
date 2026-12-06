@@ -15,15 +15,19 @@ def bytes? : Term → Option (List UInt8)
 def binary (bytes : List UInt8) : Term :=
   .bitstring ⟨bytes.toArray⟩ 0 (Term.Bitstring.valid_aligned _)
 
+/-- The elements of a proper list of nonempty binaries. -/
+def patternList? : Term → Option (List (List UInt8))
+  | .nil => some []
+  | .cons element rest =>
+    match bytes? element, patternList? rest with
+    | some (byte :: bytes), some patterns => some ((byte :: bytes) :: patterns)
+    | _, _ => none
+  | _ => none
+
 /-- A nonempty binary, or a nonempty list of them. -/
 def patterns? (pattern : Term) : Option (List (List UInt8)) :=
   match pattern with
-  | .cons _ _ =>
-    (Term.properList? pattern).bind fun elements =>
-      elements.mapM fun element =>
-        match bytes? element with
-        | some (byte :: rest) => some (byte :: rest)
-        | _ => none
+  | .cons _ _ => patternList? pattern
   | _ =>
     match bytes? pattern with
     | some (byte :: rest) => some [byte :: rest]
@@ -88,7 +92,11 @@ def splitOptions? : List Term → Option SplitOptions
     | .atom "global" => some { options with global := true }
     | .atom "trim" => some { options with trim := true }
     | .atom "trim_all" => some { options with trimAll := true }
-    | .tuple ⟨[.atom "scope", part]⟩ => some { options with scope := options.scope <|> some part }
+    | .tuple ⟨[.atom "scope", part]⟩ =>
+      -- A later scope replaces an earlier one.
+      match options.scope with
+      | some _ => some options
+      | none => some { options with scope := some part }
     | _ => none
 
 /-- Patterns from `compile_pattern/1` are not modeled, so searches with them do not return. -/
@@ -98,6 +106,17 @@ def unsupported (pattern : Term) : Except Exception Term :=
   | _ => .error (.error (.atom "badarg"))
 
 def badarg : Except Exception Term := .error (.error (.atom "badarg"))
+
+/-- The bytes `[low, high)` that the last of `match/3`'s options, each a
+`{scope, Part}`, denotes, `range` when there are none, or none when an option
+is not such a tuple or its part is out of range. -/
+def matchScope? (size : Nat) : Option (Nat × Nat) → List Term → Option (Nat × Nat)
+  | range, [] => range
+  | none, _ :: _ => none
+  | some _, option :: rest =>
+    match option with
+    | .tuple ⟨[.atom "scope", part]⟩ => matchScope? size (scope? size part) rest
+    | _ => none
 
 end Lynx.Binary
 
@@ -134,11 +153,7 @@ to `Part`, and a later scope replaces an earlier one. -/
 def «match/3» (subject pattern options : Term) : Except Exception Term :=
   match bytes? subject, patterns? pattern, Term.properList? options with
   | some bytes, some patterns, some options =>
-    let range := options.foldl (fun range option => range.bind fun _ =>
-      match option with
-      | .tuple ⟨[.atom "scope", part]⟩ => scope? bytes.length part
-      | _ => none) (some (0, bytes.length))
-    match range with
+    match matchScope? bytes.length (some (0, bytes.length)) options with
     | some (low, high) =>
       match find patterns low high bytes 0 with
       | some (position, length) => .ok (.tuple #[.integer position, .integer length])
@@ -421,7 +436,7 @@ theorem match_first (c : UInt8) (before after : List UInt8) (absent : c ∉ befo
     (Nat.zero_le _) (by simp)
   have pattern : bytes? (.bitstring ⟨#[c]⟩ 0 (Term.Bitstring.valid_aligned _)) = some [c] :=
     bytes?_binary [c]
-  simp only [«match/2», «match/3», bytes?_binary, pattern, patterns?, Term.properList?, List.foldl_nil]
+  simp only [«match/2», «match/3», bytes?_binary, pattern, patterns?, Term.properList?, matchScope?]
   generalize (before ++ c :: after).length = n at first ⊢
   simp [first]
 
@@ -431,7 +446,7 @@ theorem match_absent (c : UInt8) (bytes : List UInt8) (absent : c ∉ bytes) :
         (.bitstring ⟨#[c]⟩ 0 (Term.Bitstring.valid_aligned _)) = .ok (.atom "nomatch") := by
   have pattern : bytes? (.bitstring ⟨#[c]⟩ 0 (Term.Bitstring.valid_aligned _)) = some [c] :=
     bytes?_binary [c]
-  simp [«match/2», «match/3», bytes?_binary, pattern, patterns?, Term.properList?,
+  simp [«match/2», «match/3», bytes?_binary, pattern, patterns?, Term.properList?, matchScope?,
     find_none c 0 bytes.length bytes 0 absent]
 
 theorem last_binary (bytes : List UInt8) (nonempty : bytes ≠ []) :

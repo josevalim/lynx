@@ -234,7 +234,14 @@ private meta def lemmaFor? (name : Name) : MetaM (Option Expr) := do
 where they appear. -/
 private meta def helpers : List Name :=
   [``Function.comp, ``id, ``Lynx.Result.receiveWith, ``Lynx.Except.orElse, ``Lynx.Except.andAlso, ``Lynx.Result.orElse,
-    ``Lynx.Result.andAlso]
+    ``Lynx.Result.andAlso, `Lynx.Term.Bitstring.extract]
+
+/-- The steps of computations in `Option`, each with its lemma relating it to
+the step on renamed values. -/
+private meta def optionCombinators : List (Name × Name) :=
+  [(``Bind.bind, ``Lynx.Concurrent.Equivariant.t_option_bind),
+    (``Option.bind, ``Lynx.Concurrent.Equivariant.t_option_bind'),
+    (``Option.some, ``Lynx.Concurrent.Equivariant.t_some), (``Pure.pure, ``Lynx.Concurrent.Equivariant.t_option_pure)]
 
 /-- What renaming keeps, by which the tactic rewrites renamed conditions,
 lookups and constructors. -/
@@ -262,7 +269,8 @@ meta def lemmas : MetaM SimpTheorems := do
     ``Lynx.Concurrent.Equivariant.rename_pair, ``Lynx.Term.rename_inj, ``Prod.mk.injEq, ``and_self,
     ``Lynx.Concurrent.Equivariant.rename_option, ``Lynx.Concurrent.Equivariant.renameArray_size,
     ``Lynx.Concurrent.Equivariant.rename_pair_fun, ``Lynx.Concurrent.Equivariant.rename_term_fun,
-    ``Lynx.Concurrent.Equivariant.rename_terms_fun,
+    ``Lynx.Concurrent.Equivariant.rename_terms_fun, ``Lynx.Concurrent.Equivariant.rename_entries,
+    ``Lynx.Concurrent.Equivariant.rename_entries_fun,
     ``Lynx.Concurrent.Equivariant.rename_bool, ``Lynx.Concurrent.Equivariant.rename_bool_fun,
     ``Lynx.Concurrent.Equivariant.rename_nat, ``Lynx.Concurrent.Equivariant.rename_nat_fun,
     ``Lynx.Concurrent.Equivariant.rename_int, ``Lynx.Concurrent.Equivariant.rename_int_fun,
@@ -273,9 +281,47 @@ meta def lemmas : MetaM SimpTheorems := do
     ``Option.map_id_fun, ``Option.map_id', ``id_eq, ``Lynx.Concurrent.Equivariant.length_renameList,
     ``List.size_toArray, ``Lynx.Concurrent.Equivariant.renameList_replicate,
     ``Lynx.Concurrent.Equivariant.renameList_set, ``Array.toList_replicate, ``Array.toList_set,
-    ``Sum.map_inl, ``Sum.map_inr]
+    ``Sum.map_inl, ``Sum.map_inr, ``Lynx.Concurrent.Equivariant.toOption_rex,
+    ``Lynx.Concurrent.Equivariant.rename_finiteFloat, ``Lynx.Concurrent.Equivariant.rename_finiteFloat_fun]
   let mut thms : SimpTheorems := {}
   for name in names do thms ← thms.addConst name
+  return thms
+
+/-- The lemmas `f renamed = renamer (f original)` of the functions an
+expression calls, and the hypotheses of the same form recursive calls have, as
+rewrite rules. -/
+private meta def callLemmas (e : Expr) : MetaM SimpTheorems := do
+  let mut thms : SimpTheorems := {}
+  let ctx ← Simp.mkContext (simpTheorems := #[← lemmas]) (congrTheorems := ← getSimpCongrTheorems)
+  /- A lemma as an equation, relations of pure computations (`XRel`) being
+  ones, in simp normal form, as simp normalizes the calls it rewrites first.
+  A call whose arguments renaming leaves alone does not mention the renaming,
+  so its lemma rewrites the other way, the call's renaming to the call. -/
+  let asEquation? (proof : Expr) : MetaM (Option (Expr × Bool)) := do
+    forallTelescopeReducing (← inferType proof) fun xs conclusion => do
+      let conclusion ← whnfR conclusion
+      unless conclusion.isEq do return none
+      let (result, _) ← simp conclusion ctx
+      -- Simp closes a statement whose sides agree once normalized.
+      let some (_, lhs, _) := result.expr.eq? | return none
+      -- Applied to its arguments, so that a recursive call stays one.
+      let applied := mkAppN proof xs
+      let applied ← match result.proof? with
+        | some eq => mkEqMP eq applied
+        | none => mkExpectedTypeHint applied result.expr
+      let renamings ← xs.filterM fun x => return (← whnfR (← inferType x)).isConstOf ``Lynx.Concurrent.Renaming
+      let inverted := !renamings.any fun ρ => lhs.containsFVar ρ.fvarId!
+      return some (← mkLambdaFVars xs applied, inverted)
+  for name in e.getUsedConstants do
+    let lemma := name ++ `equivariant
+    unless (← getEnv).contains lemma do continue
+    let proof ← mkConstWithLevelParams lemma
+    let some (proof, inv) ← asEquation? proof | continue
+    thms ← thms.add (.decl lemma (inv := inv)) ((← getConstInfo lemma).levelParams.toArray) proof (inv := inv)
+  for decl in ← getLCtx do
+    if !decl.isAuxDecl || !decl.type.isForall then continue
+    if let some (proof, inv) ← asEquation? decl.toExpr then
+      thms ← thms.add (.fvar decl.fvarId) #[] proof (inv := inv)
   return thms
 
 mutual
@@ -380,8 +426,9 @@ private meta partial def relateEq (g : MVarId) : WalkM Unit := g.withContext do
     if let .const name _ := original.getAppFn then
       if let some lemma ← lemmaFor? name then
         if ← applyLemma g lemma original then return
-  -- Rewrite renamed lookups and constructors to their originals' renamings.
-  let ctx ← Simp.mkContext (simpTheorems := #[← lemmas]) (congrTheorems := ← getSimpCongrTheorems)
+  -- Rewrite renamed lookups and constructors to their originals' renamings,
+  -- and calls on renamed arguments by their lemmas.
+  let ctx ← Simp.mkContext (simpTheorems := #[← lemmas, ← callLemmas tgt]) (congrTheorems := ← getSimpCongrTheorems)
   let (rest, _) ← simpTarget g ctx
   let some g := rest | return
   -- Library terms, as the lists a server builds, by their `@[simp]` renaming
@@ -401,12 +448,20 @@ private meta partial def walk (g : MVarId) : WalkM Unit := g.withContext do
     if (← whnfR type).isConstOf ``Lynx.Term && rhs.isAppOfArity ``Lynx.Concurrent.Equivariant.Renames.rename 4 then
       let rhs' := mkApp2 (mkConst ``Lynx.Term.rename) (rhs.getArg! 2) rhs.appArg!
       return ← walk (← g.replaceTargetDefEq (← mkEq lhs rhs'))
-    -- Other values that branch, as a selector's choice, related as values.
-    if rhs.isAppOfArity ``Lynx.Concurrent.Equivariant.Renames.rename 4 then
+    -- Other values that branch, as a selector's choice, or that are computed
+    -- in steps, as options by `do`, related as values.
+    let renamed? : Option Expr :=
+      if rhs.isAppOfArity ``Lynx.Concurrent.Equivariant.Renames.rename 4 then some (rhs.getArg! 2)
+      -- Options of terms, renamed by `Option.map`.
+      else if rhs.isAppOfArity ``Option.map 4 && (rhs.getArg! 2).isAppOfArity ``Lynx.Term.rename 1 then
+        some (rhs.getArg! 2).appArg!
+      else none
+    if let some ρ := renamed? then
       let original ← headReduce rhs.appArg!
       if let .const name _ := original.getAppFn then
-        if (← isMatcher name) || name == ``ite || name == ``dite then
-          let trel ← mkAppM ``Lynx.Concurrent.Equivariant.TRel #[rhs.getArg! 2, original, ← headReduce lhs]
+        let optionStep := optionCombinators.any (·.1 == name) && (← whnfR type).isAppOf ``Option
+        if optionStep || (← isMatcher name) || name == ``ite || name == ``dite then
+          let trel ← mkAppM ``Lynx.Concurrent.Equivariant.TRel #[ρ, original, ← headReduce lhs]
           return ← walk (← g.replaceTargetDefEq trel)
     if (← whnfR type).isConstOf ``Lynx.Term && rhs.isAppOfArity ``Lynx.Term.rename 2 then
       let original := rhs.appArg!
@@ -486,7 +541,9 @@ private meta partial def walk (g : MVarId) : WalkM Unit := g.withContext do
     return ← walk (← advance g tgt (← headReduce L))
   if isTRel tgt then
     let .const name _ := L.getAppFn | return ← relateEq (← g.replaceTargetDefEq (← mkEq R (← mkAppM ``Lynx.Concurrent.Equivariant.Renames.rename #[rhoOf tgt, L])))
-    unless (← isMatcher name) || name == ``ite || name == ``dite || isSparse name || isCast name ||
+    -- Options computed in steps, as by `do`, are walked step by step.
+    let optionStep := optionCombinators.any (·.1 == name) && (← whnfR (← inferType L)).isAppOf ``Option
+    unless optionStep || (← isMatcher name) || name == ``ite || name == ``dite || isSparse name || isCast name ||
         isCasesOnRecursor (← getEnv) name || (match (← getEnv).find? name with | some (.recInfo _) => true | _ => false) do
       return ← relateEq (← g.replaceTargetDefEq (← mkEq R (← mkAppM ``Lynx.Concurrent.Equivariant.Renames.rename #[rhoOf tgt, L])))
   let .const name _ := L.getAppFn | throwError "lynx_injected_equivariant: unexpected{indentExpr L}"
@@ -504,7 +561,8 @@ private meta partial def walk (g : MVarId) : WalkM Unit := g.withContext do
        (``Lynx.Result.schedule, ``Lynx.Concurrent.Equivariant.rel_schedule),
        (``Lynx.Result.receive, ``Lynx.Concurrent.Equivariant.rel_receive)]
     else if isTRel tgt then
-      [(``dite, ``Lynx.Concurrent.Equivariant.t_dite), (``ite, ``Lynx.Concurrent.Equivariant.t_ite)]
+      [(``dite, ``Lynx.Concurrent.Equivariant.t_dite), (``ite, ``Lynx.Concurrent.Equivariant.t_ite)] ++
+        optionCombinators
     else
       [(``Bind.bind, ``Lynx.Concurrent.Equivariant.x_bind), (``Except.bind, ``Lynx.Concurrent.Equivariant.x_bind'),
        (``Pure.pure, ``Lynx.Concurrent.Equivariant.x_pure), (``Except.ok, ``Lynx.Concurrent.Equivariant.x_ok),
@@ -522,7 +580,11 @@ private meta partial def walk (g : MVarId) : WalkM Unit := g.withContext do
       unless ← g.isAssigned do walk g
     return
   if let some (_, lemma) := combinators.find? (·.1 == name) then
-    let gs ← g.apply (← mkConstWithFreshMVarLevels lemma)
+    let some gs ← (observing? (g.apply (← mkConstWithFreshMVarLevels lemma)) : MetaM _)
+      | -- A step of values renaming does not apply to, as options of characters.
+        if isTRel tgt then
+          return ← relateEq (← g.replaceTargetDefEq (← mkEq R (← mkAppM ``Lynx.Concurrent.Equivariant.Renames.rename #[rhoOf tgt, L])))
+        throwError "lynx_injected_equivariant: {lemma} does not apply to{indentExpr L}"
     for g in gs do
       unless ← g.isAssigned do
         -- A spawned child's PID is renamed as a name.
@@ -552,9 +614,8 @@ private meta partial def walk (g : MVarId) : WalkM Unit := g.withContext do
       return ← walk (← advance g tgt (value.beta L.getAppArgs))
   throwError "lynx_injected_equivariant: no lemma {name}.equivariant, for{indentExpr L}\n\n\
     Laws over any number of turns relate each function their programs run to its renamings of pids \
-    and references. Prove `{name}.equivariant`. The built-ins without one are those \
-    `Lynx.Equivariance.Builtins.unproven` lists, which such laws cannot call yet. A built-in over any \
-    monad takes `{name}.equivariantResult` and `{name}.equivariantExcept` instead."
+    and references. Prove `{name}.equivariant`. A built-in over any monad takes \
+    `{name}.equivariantResult` and `{name}.equivariantExcept` instead."
 
 /-- Relate two runs of the same match. Discriminants that are not variables are
 first related and generalized on both sides, then each arm is related once to
@@ -586,7 +647,8 @@ private meta partial def matchStep (g : MVarId) (tgt L R : Expr) : WalkM Unit :=
           return ← walk g''
         let renamed := mkApp renamer d
         let eqGoal ← mkFreshExprMVar (← mkEq mR.discrs[i]! renamed)
-        relateEq eqGoal.mvarId!
+        -- A discriminant that branches itself, as a match, is walked.
+        walk eqGoal.mvarId!
         -- Every occurrence, as in the proof `match h : d with` passes, so it
         -- stays about the discriminant.
         let Rabs ← kabstract R mR.discrs[i]!
@@ -702,7 +764,7 @@ private meta partial def splitMajor (g : MVarId) (L : Expr) : WalkM Unit := g.wi
           | throwError "lynx_injected_equivariant: cannot relate{indentExpr major}"
         let renamed := mkApp renamer major
         let eqGoal ← mkFreshExprMVar (← mkEq renamedMajor renamed)
-        relateEq eqGoal.mvarId!
+        walk eqGoal.mvarId!
         let tgt ← instantiateMVars (← g.getType)
         let some (L, R) := relParts? tgt | throwError "lynx_injected_equivariant: not a relation{indentExpr tgt}"
         let Rabs ← kabstract R renamedMajor
@@ -736,10 +798,10 @@ meta def prove (g : MVarId) : MetaM Unit := do
     unless rhs.isApp do return g
     let original := rhs.appArg!
     unless original.getAppFn.isConst && original.getAppFn == renamed.getAppFn do return g
-    let mut ρ? := none
-    for arg in rhs.appFn!.getAppArgs do
-      if (← inferType arg).isConstOf ``Lynx.Concurrent.Renaming then ρ? := some arg
-    let some ρ := ρ? | return g
+    -- The renaming of the statement, the first variable of its type.
+    let some ρ ← (← getLCtx).findDeclM? fun decl => do
+        return if (← whnfR decl.type).isConstOf ``Lynx.Concurrent.Renaming then some decl.toExpr else none
+      | return g
     let some trel ← observing? (mkAppM ``Lynx.Concurrent.Equivariant.TRel #[ρ, original, renamed]) | return g
     unless ← isDefEq trel tgt do return g
     g.replaceTargetDefEq trel
@@ -815,7 +877,10 @@ public meta def statement? (f : Expr) : MetaM (Option Expr) := do
     let mut hypotheses := #[]
     for a in args do
       let type ← inferType a
-      if let some renamer ← renamerFor? ρ type then right := right.push (mkApp renamer a)
+      -- Values renaming leaves alone, as numbers, are left as they are.
+      if let some renamer ← renamerFor? ρ type then
+        let renamed := mkApp renamer a
+        right := right.push (if ← isDefEq renamed a then a else renamed)
       else right := right.push a
       if (← whnfR type).isConstOf ``Lynx.Dispatcher then
         hypotheses := hypotheses.push (← mkAppM ``Lynx.Dispatcher.Equivariant #[ρ, a])
@@ -852,7 +917,7 @@ syntax (name := equivariantLemmas) "lynx_internal_equivariant_lemmas " ident+ : 
 
 /-- The helpers that build and match bitstrings, which the decoder
 (`Lynx/Runner/Terms.lean`) emits in translated code. -/
-public meta def bitstringHelpers : Array Name :=
+private meta def bitstringHelpers : Array Name :=
   #[`Lynx.Term.Bitstring.append, `Lynx.Term.Bitstring.binarySegment, `Lynx.Term.Bitstring.extract,
     `Lynx.Term.Bitstring.floatSegment, `Lynx.Term.Bitstring.floatWidth, `Lynx.Term.Bitstring.integerSegment,
     `Lynx.Term.Bitstring.matchBinary, `Lynx.Term.Bitstring.matchEnd, `Lynx.Term.Bitstring.matchFloat,
@@ -892,15 +957,17 @@ private meta def builtins (env : Lean.Environment) : Array Name := Id.run do
 /-- Whether a function has an equivariance lemma: `f.equivariant`, or
 `f.equivariantResult` and `f.equivariantExcept` for a built-in over any monad. -/
 private meta def hasEquivariance (env : Lean.Environment) (name : Name) : Bool :=
-  env.contains (name ++ `equivariant) ||
+  -- Helpers the tactic unfolds where they appear need none.
+  helpers.contains name || env.contains (name ++ `equivariant) ||
     (env.contains (name ++ `equivariantResult) && env.contains (name ++ `equivariantExcept))
 
 /-- The helpers of built-ins (`Lynx.Binary`, `Lynx.Conversions`, `Lynx.Hashing`,
-`Lynx.Sets`) that `names` call, directly or through each other, without an
+`Lynx.Sets`, `Lynx.Term.Bitstring`) that `names` call, directly or through each other, without an
 equivariance lemma, which the automation proves before them. -/
 private meta def helpersOf (env : Lean.Environment) (names : Array Name) : Array Name := Id.run do
   let helper (name : Name) : Bool := match name.components with
     | [`Lynx, space, _] => [`Binary, `Conversions, `Hashing, `Sets].contains space
+    | [`Lynx, `Term, `Bitstring, _] => true
     | _ => false
   let mut found := #[]
   let mut seen : NameSet := {}
@@ -1000,13 +1067,11 @@ private meta def kernelChecks : Array Name := #[`Lynx.Concurrent.check, `Lynx.Co
 
 /-- State and prove `f.equivariant`, by `lynx_injected_equivariant`, for every
 function translated code calls (`builtins`) that has no equivariance lemma
-yet, and for the helpers in `Lynx.Binary`, `Lynx.Conversions`, `Lynx.Hashing`
-and `Lynx.Sets` they call (`helpersOf`), each after those it calls, but for those the array `unproven` names and
-those of the modules after `later`, which a later module proves. It fails on a
-function it cannot prove, and on one `unproven` names that has a lemma or is
-no such function: every function translated code calls has a lemma once the
-last of these commands ran, but for those `unproven` names, which programs with
-laws over any number of turns cannot call.
+yet, and for the helpers in `Lynx.Binary`, `Lynx.Conversions`, `Lynx.Hashing`,
+`Lynx.Sets` and `Lynx.Term.Bitstring` they call (`helpersOf`), each after
+those it calls, but for those of the modules after `later`, which a later
+module proves. It fails on a function it cannot prove: every function
+translated code calls has a lemma once the last of these commands ran.
 
 Given an array `unexposed`, as the last of these commands is, it also checks
 that the kernel can evaluate those functions and the concurrency model's
@@ -1015,27 +1080,17 @@ hidden, but for those `unexposed` names, on one of Lynx defined by
 well-founded recursion, and on an `unexposed` entry it does not find hidden.
 Opaque and partial definitions are never exposed, so they can only be listed. -/
 syntax (name := equivariantRemaining)
-  "lynx_internal_equivariant_remaining " ident (ppSpace &"unexposed" ident)?
+  "lynx_internal_equivariant_remaining" (ppSpace &"unexposed" ident)?
     (ppSpace &"later" (ppSpace ident)+)? : command
 
 @[command_elab equivariantRemaining] public meta def elabEquivariantRemaining : Command.CommandElab := fun stx => do
   let type := mkApp (mkConst ``Array [0]) (mkConst ``Name)
-  let unproven ← Command.liftTermElabM <|
-    unsafe Term.evalTerm (Array Name) type stx[1]
-  let unexposed? ← if stx[2].isNone then pure none else
-    some <$> Command.liftTermElabM (unsafe Term.evalTerm (Array Name) type stx[2][1])
-  let later : Array Name := if stx[3].isNone then #[] else stx[3][1].getArgs.map (·.getId)
+  let unexposed? ← if stx[1].isNone then pure none else
+    some <$> Command.liftTermElabM (unsafe Term.evalTerm (Array Name) type stx[1][1])
+  let later : Array Name := if stx[2].isNone then #[] else stx[2][1].getArgs.map (·.getId)
   let env ← getEnv
   let builtins := builtins env
-  -- Helpers of modules not imported here are not called here either.
-  let unproven := unproven.filter fun name => env.contains name || !bitstringHelpers.contains name
-  for name in unproven do
-    unless builtins.contains name do
-      throwError "lynx_internal_equivariant_remaining: {name} is no function translated code calls"
-    if hasEquivariance env name then
-      throwError "lynx_internal_equivariant_remaining: {name} has an equivariance lemma, remove it from {stx[1]}"
-  let remaining := builtins.filter fun name =>
-    !hasEquivariance env name && !unproven.contains name && !later.any (·.isPrefixOf name)
+  let remaining := builtins.filter fun name => !hasEquivariance env name && !later.any (·.isPrefixOf name)
   let helpers := helpersOf env remaining
   for name in callOrder env (helpers ++ remaining) do
     let statement? ← Command.liftTermElabM do
@@ -1055,7 +1110,7 @@ syntax (name := equivariantRemaining)
     unless missing.isEmpty do
       throwError "lynx_internal_equivariant_remaining: the kernel cannot unfold {missing.toList}, which the \
         functions translated code calls or the concurrency model's checks reach: expose them, or list them in \
-        {stx[2][1]}"
+        {stx[1][1]}"
     unless wellFounded.isEmpty do
       throwError "lynx_internal_equivariant_remaining: {wellFounded.toList} are defined by well-founded \
         recursion, which the kernel does not reduce, and the functions translated code calls or the \
@@ -1063,6 +1118,6 @@ syntax (name := equivariantRemaining)
     for name in unexposed do
       unless hidden.contains name do
         throwError "lynx_internal_equivariant_remaining: {name} is exposed or not reached: remove it from \
-          {stx[2][1]}"
+          {stx[1][1]}"
 
 end Lynx.Equivariance

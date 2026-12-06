@@ -37,6 +37,7 @@ class Renames (α : Type) where
   ⟨fun ρ sum => sum.map (Renames.rename ρ) (Renames.rename ρ)⟩
 @[reducible] instance : Renames Unit := ⟨fun _ value => value⟩
 @[reducible] instance : Renames (List Term) := ⟨fun ρ terms => Term.renameList ρ terms⟩
+@[reducible] instance : Renames (List (Term × Term)) := ⟨fun ρ entries => Term.renameEntries ρ entries⟩
 @[reducible] instance : Renames ReceiveTimeout := ⟨fun _ timeout => timeout⟩
 @[reducible] instance : Renames Empty := ⟨fun _ empty => empty⟩
 -- Values holding no names, which renaming keeps.
@@ -47,6 +48,7 @@ class Renames (α : Type) where
 @[reducible] instance : Renames ByteArray := ⟨fun _ value => value⟩
 @[reducible] instance : Renames (List UInt8) := ⟨fun _ value => value⟩
 @[reducible] instance : Renames (List (List UInt8)) := ⟨fun _ value => value⟩
+@[reducible] instance : Renames Term.FiniteFloat := ⟨fun _ value => value⟩
 
 variable {ρ : Renaming} {owner : PID} {α β : Type} [Renames α] [Renames β]
 
@@ -66,6 +68,12 @@ variable {ρ : Renaming} {owner : PID} {α β : Type} [Renames α] [Renames β]
 
 @[simp] theorem rename_terms_fun : (Renames.rename ρ : List Term → List Term) = Term.renameList ρ := rfl
 
+@[simp] theorem rename_entries (entries : List (Term × Term)) :
+    Renames.rename ρ entries = Term.renameEntries ρ entries := rfl
+
+@[simp] theorem rename_entries_fun :
+    (Renames.rename ρ : List (Term × Term) → List (Term × Term)) = Term.renameEntries ρ := rfl
+
 -- Values holding no names are kept.
 @[simp] theorem rename_bool (value : Bool) : Renames.rename ρ value = value := rfl
 @[simp] theorem rename_bool_fun : (Renames.rename ρ : Bool → Bool) = id := rfl
@@ -81,6 +89,8 @@ variable {ρ : Renaming} {owner : PID} {α β : Type} [Renames α] [Renames β]
 @[simp] theorem rename_bytes_fun : (Renames.rename ρ : List UInt8 → List UInt8) = id := rfl
 @[simp] theorem rename_byteLists (value : List (List UInt8)) : Renames.rename ρ value = value := rfl
 @[simp] theorem rename_byteLists_fun : (Renames.rename ρ : List (List UInt8) → List (List UInt8)) = id := rfl
+@[simp] theorem rename_finiteFloat (value : Term.FiniteFloat) : Renames.rename ρ value = value := rfl
+@[simp] theorem rename_finiteFloat_fun : (Renames.rename ρ : Term.FiniteFloat → Term.FiniteFloat) = id := rfl
 
 @[simp] theorem rename_option (option : Option α) : Renames.rename ρ option = option.map (Renames.rename ρ) := rfl
 
@@ -95,6 +105,10 @@ abbrev Rel (ρ : Renaming) (owner : PID) (r r' : Result α) : Prop :=
   | .error exception => .error (ρ.exception exception)
 
 @[reducible] instance : Renames (Except Exception α) := ⟨rex⟩
+
+@[simp] theorem toOption_rex (x : Except Exception α) :
+    (rex ρ x).toOption = x.toOption.map (Renames.rename ρ) := by
+  cases x <;> rfl
 
 /-- Pure computations related by a renaming: the second is the renamed first. -/
 abbrev XRel (ρ : Renaming) (x x' : Except Exception α) : Prop := x' = rex ρ x
@@ -333,6 +347,23 @@ theorem x_option_elim {γ : Type} {o : Option γ} {e e' : Except Exception α} {
 
 /-! ### Computed values -/
 
+theorem t_option_bind {c c' : Option α} (first : TRel ρ c c') {k k' : α → Option β}
+    (rest : ∀ v, TRel ρ (k v) (k' (Renames.rename ρ v))) : TRel ρ (c >>= k) (c' >>= k') := by
+  unfold TRel at first; subst first
+  cases c with
+  | none => rfl
+  | some v => exact rest v
+
+theorem t_option_bind' {c c' : Option α} (first : TRel ρ c c') {k k' : α → Option β}
+    (rest : ∀ v, TRel ρ (k v) (k' (Renames.rename ρ v))) : TRel ρ (c.bind k) (c'.bind k') :=
+  t_option_bind first rest
+
+theorem t_some {v v' : α} (same : TRel ρ v v') : TRel ρ (some v) (some v') := by
+  unfold TRel at same; subst same; rfl
+
+theorem t_option_pure {v v' : α} (same : TRel ρ v v') : TRel ρ (pure v : Option α) (pure v') := by
+  unfold TRel at same; subst same; rfl
+
 theorem t_dite {c c' : Prop} {inst : Decidable c} {inst' : Decidable c'} (same : c' = c)
     {t : c → α} {e : ¬c → α} {t' : c' → α} {e' : ¬c' → α}
     (ts : ∀ h h', TRel ρ (t h) (t' h')) (es : ∀ h h', TRel ρ (e h) (e' h')) :
@@ -504,6 +535,44 @@ theorem envOf_currentPid (owner : PID) (env : Environment) :
 theorem request_choose (domain : List Term) :
     ρ.request (.choose domain) = .choose (Term.renameList ρ domain) := by
   simp [Renaming.request, Term.renameList_eq]
+
+/-- A binding a lookup finds, by an exactly equal key. -/
+theorem mapLookup_some {entries : List (Term × Term)} {key value : Term}
+    (found : Term.mapLookup entries key = some value) :
+    ∃ entry ∈ entries, Term.compareExact (Term.fuel key entry.1) key entry.1 = .eq ∧ entry.2 = value := by
+  simp only [Term.mapLookup, Option.map_eq_some_iff] at found
+  obtain ⟨entry, hit, rfl⟩ := found
+  have equal := List.find?_some hit
+  exact ⟨entry, List.mem_of_find?_eq_some hit, (Term.equalExact_iff _ _ _).mp equal, rfl⟩
+
+/-- Whether every enumerated binding satisfies a predicate comparing keys for
+exact equality only: whether every binding lookups find does. -/
+theorem all_mapEntries_iff {entries : List (Term × Term)} {p : Term × Term → Bool}
+    (respects : ∀ a b value, Term.compareExact (Term.fuel a b) a b = .eq → p (a, value) = p (b, value)) :
+    (Term.mapEntries entries).all p = true ↔
+      ∀ entry ∈ entries, Term.mapLookup entries entry.1 = some entry.2 → p entry = true := by
+  simp only [List.all_eq_true]
+  constructor
+  · intro all ⟨key, value⟩ _ found
+    rw [← Term.mapLookup_mapEntries] at found
+    obtain ⟨⟨key', value'⟩, member, same, rfl⟩ := mapLookup_some found
+    rw [respects key key' value' same]
+    exact all _ member
+  · intro all entry member
+    exact all entry (Term.mem_of_mem_mapEntries member) (Term.mapLookup_of_mem_mapEntries member)
+
+/-- Predicates over a map's bindings that compare keys for exact equality, and
+read the renamed bindings as the originals, hold of all of them alike. -/
+theorem all_mapEntries_rename (entries : List (Term × Term)) {p p' : Term × Term → Bool}
+    (respects : ∀ a b value, Term.compareExact (Term.fuel a b) a b = .eq → p (a, value) = p (b, value))
+    (respects' : ∀ a b value, Term.compareExact (Term.fuel a b) a b = .eq → p' (a, value) = p' (b, value))
+    (renamed : ∀ key value, p' (key.rename ρ, value.rename ρ) = p (key, value)) :
+    (Term.mapEntries (Term.renameEntries ρ entries)).all p' = (Term.mapEntries entries).all p := by
+  apply Bool.eq_iff_iff.mpr
+  rw [all_mapEntries_iff respects', all_mapEntries_iff respects]
+  have lookup := fun key => mapLookup_rename (ρ := ρ) entries key
+  rw [Term.renameEntries_eq] at lookup ⊢
+  simp only [List.forall_mem_map, lookup, Option.map_eq_some_iff, Term.rename_inj, exists_eq_right, renamed]
 
 /-- Looking up an atom, which renaming keeps. -/
 theorem mapLookup_rename_atom (entries : List (Term × Term)) (key : String) :
