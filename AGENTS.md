@@ -150,6 +150,22 @@ So a new process BIF, or a change to one, goes through every layer:
 8. Measure the concurrent examples (`examples/concurrency`, `examples/elixir/task.exs`):
    explored configurations and kernel time, before and after.
 
+### Build time
+
+Lean elaborates and kernel-checks a module's proofs in parallel, but some
+commands wait for every proof before them to finish. Keep those ahead of the
+proofs, so that the module waits once, while little is in flight.
+
+`structure` and `inductive` declarations are such commands. Declare them, with
+the definitions their fields need, before the proofs that use them, rather
+than beside them, as `Lynx/Concurrent/Closure.lean` does with the relations of
+its soundness argument. That took the file's own elaboration from 9.2s to 7.8s.
+
+To find such waits, run `lake env lean -Dtrace.profiler=true
+-Dtrace.profiler.threshold=100` on a module from `Lean/`: commands on the main
+thread show as `[Elab.command]`, and one that takes long without doing much is
+waiting.
+
 ### Examples
 
 Do not add new examples unless explicitly requested. Existing examples may be
