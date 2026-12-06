@@ -447,10 +447,10 @@ defmodule RangeProofsTest do
       have keys (f l s : Int) : Lynx.Term.getMapKeys
           [.atom "__struct__",.atom "first",.atom "last",.atom "step"] (range f l s) =
           [.atom "Elixir.Range",.integer f,.integer l,.integer s] := by
-        simp [range,Lynx.Term.getMapKeys,Lynx.Term.compareExact_atoms]
+        simp [range, Lynx.Term.getMapKeys]
       have key (f l s : Int) : Lynx.Term.getMapKeys [.atom "__struct__"] (range f l s) =
           [.atom "Elixir.Range"] := by
-        simp [range,Lynx.Term.getMapKeys,Lynx.Term.compareExact_atoms]
+        simp [range, Lynx.Term.getMapKeys]
       have newModel (f l s : Int) (nz : s≠0) :
           Elixir.Range.«new/3» (.integer f) (.integer l) (.integer s) = .ok (range f l s) := by
         unfold Elixir.Range.«new/3»
