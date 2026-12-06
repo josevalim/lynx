@@ -6,7 +6,7 @@ defmodule Lynx.ClientTest do
 
     def init(_servers, holds), do: holds
 
-    def step(holds) do
+    def turn(holds) do
       choices do
         :always -> {:ok, :always}
         :held when holds -> {:ok, :held}
@@ -30,13 +30,13 @@ defmodule Lynx.ClientTest do
     end
   end
 
-  # Compiles a client whose step is the given choices.
+  # Compiles a client whose turn is the given choices.
   defp compile_client(clauses, name) do
     Code.compile_string("""
     defmodule #{inspect(Module.concat(__MODULE__, name))} do
       use Lynx.Client
       def init(_servers, x), do: x
-      def step(x) do
+      def turn(x) do
         choices do
           #{clauses}
         end
@@ -58,9 +58,9 @@ defmodule Lynx.ClientTest do
   end
 
   test "choices/1 runs only clauses whose condition holds" do
-    assert Enum.uniq(for _ <- 1..50, do: Picker.step(false)) == [{:ok, :always}]
+    assert Enum.uniq(for _ <- 1..50, do: Picker.turn(false)) == [{:ok, :always}]
 
-    assert Enum.sort(Enum.uniq(for _ <- 1..50, do: Picker.step(true))) ==
+    assert Enum.sort(Enum.uniq(for _ <- 1..50, do: Picker.turn(true))) ==
              [{:ok, :always}, {:ok, :held}]
 
     assert_raise Enum.EmptyError, fn -> Picker.nothing() end
@@ -75,7 +75,7 @@ defmodule Lynx.ClientTest do
 
   test "choices/1 grows linearly with clauses" do
     clauses = Enum.map_join(1..30, "\n", &":c#{&1} when x == #{&1} -> #{&1}")
-    assert compile_client(clauses, Many).step(7) == 7
+    assert compile_client(clauses, Many).turn(7) == 7
   end
 
   test "choices/1 rejects clauses that are not named by distinct atoms" do

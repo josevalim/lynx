@@ -1138,7 +1138,7 @@ Returns the message, the selector's bindings, and the remaining mailbox. -/
 
 /-- The loop a process repeats (`Request.iterate`). A process may start one
 (`top`), with as many turns as its request's fuel gives, or as the run sets.
-Laws over any number of moves set them for each number of turns, as the run
+Laws over any number of turns set them for each number, as the run
 holds them and the program does not. Once started, each turn continues with the
 loop's first continuation, counting the turns left down (`turns`), which a
 check compares as data. A process spawned while another loops continues each
@@ -1218,7 +1218,7 @@ its continuation each turn, counting turns as well. -/
 /-- Whether a process spawned in another's turn takes its last turn, after
 which it waits forever (`Loop.idle`). Such a process counts its turns from the
 fuel its request gives, whatever turns the run sets (`Loop.top`), so laws over
-any number of moves reject it rather than let it wait forever. -/
+any number of turns reject it rather than let it wait forever. -/
 @[expose] def Loop.spent : Loop β → Bool
   | .within (some 0) => true
   | _ => false

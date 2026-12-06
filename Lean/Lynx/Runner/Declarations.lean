@@ -97,7 +97,7 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
       | .error _ => pure none
       | .ok value => some <$> helperOf value
     -- The postcondition, which every run meets, or with `reaches` the property some run meets.
-    -- A law over any number of clients and moves states its servers'
+    -- A law over any number of clients and turns states its servers'
     -- invariants instead (`unbounded`).
     let unbounded := (field j "unbounded").isOk || (field j "unlimited").isOk
     let reaches ← match field j "ensures", field j "reaches" with
@@ -162,7 +162,7 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
     -- A direct postcondition implies it holds when run, in every run. A
     -- property that some run reaches is stated through `Lynx.reachable`.
     -- A law over servers states that its runs settle (`Lynx.Servers.concurrent`).
-    -- A law whose clients take any number of moves states that every
+    -- A law whose clients take any number of turns states that every
     -- configuration of every run is safe (`Lynx.Servers.safely`), at some call
     -- depth, given its servers and the instances of each of its roles.
     let unlimitedGoal ← match field j "unlimited" with
@@ -179,14 +179,14 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
     let goal ← if let some goal := unlimitedGoal then pure goal else
       match field j "unbounded", field j "servers" with
       | .ok unbounded, _ => do
-        -- A law over any number of clients and moves states that every run,
+        -- A law over any number of clients and turns states that every run,
         -- for every call depth, keeps each server's states within its
         -- invariant, a pure helper given the law's variables and the state.
         -- `lynx_counterexample` reads these invariants as they are stated here
         -- (`invariantCheck` in `Lynx/Runner/Elab.lean`): keep them in step.
         fields unbounded ["server", "invariants"]
         let state := fresh "state"
-        let moves := fresh "moves"
+        let turns := fresh "turns"
         let instances := fresh "instances"
         let invariants ← (← arr unbounded "invariants").mapM fun invariant => do
           if invariant.isNull then return Unhygienic.run `(fun _ => True)
@@ -207,8 +207,8 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
             $apply $callee $table $invariantDepth $args* $state = $holds $trueTerm))
         let server := functionName (← str unbounded "server") (arity + 2)
         let invariably := mkIdent `Lynx.Servers.invariably
-        pure (Unhygienic.run `(∀ $depth:ident : $natType, ∀ $moves:ident $instances:ident : $termType,
-          $invariably [$invariants,*] ($apply $server $table $depth $args* $moves $instances)))
+        pure (Unhygienic.run `(∀ $depth:ident : $natType, ∀ $turns:ident $instances:ident : $termType,
+          $invariably [$invariants,*] ($apply $server $table $depth $args* $turns $instances)))
       | _, .ok count => do
         let servers := Syntax.mkNumLit (toString (← count.getNat?))
         let clients := Syntax.mkNumLit (toString (← (← field j "clients").getNat?))
@@ -328,7 +328,7 @@ named after the law, `name:server`, whose runs the theorem states settle,
 meeting the law's `ensures` or `reaches` property at the end. -/
 private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
   let .ok server := field j "server" | return none
-  fields server ["servers", "roles", "moves", "instances", "module", "dispatches", "publishes"]
+  fields server ["servers", "roles", "turns", "instances", "module", "dispatches", "publishes"]
   let name ← str j "name"
   let var (name : Json) : Json := Json.mkObj [("kind", "var"), ("name", name), ("span", Json.arr #[])]
   let params := (← arr j "params").map var
@@ -347,26 +347,26 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
       | .ok dispatches => call.setObjVal! "dispatches" dispatches
       | .error _ => call
   let servers ← arr server "servers"
-  -- A law over any number of clients and moves takes them as two more
+  -- A law over any number of clients and turns takes them as two more
   -- variables, which the statement quantifies. Its servers record each state
   -- they hold, and the statement says each satisfies the server's invariant,
   -- which the servers then do not check as they run.
   let infinite (key : String) : Bool :=
     (field server key).toOption.bind (·.getStr?.toOption) == some "infinity"
-  let unbounded := infinite "moves" && infinite "instances"
-  -- A law over a fixed number of clients, each taking any number of moves,
+  let unbounded := infinite "turns" && infinite "instances"
+  -- A law over a fixed number of clients, each taking any number of turns,
   -- is proven by the closure search, which checks that every point of every
   -- run is safe, so it states no property of its own.
-  let unlimited := infinite "moves" && !infinite "instances"
-  if infinite "instances" && !infinite "moves" then
-    throw "a law's instances can be infinity only when its moves are"
+  let unlimited := infinite "turns" && !infinite "instances"
+  if infinite "instances" && !infinite "turns" then
+    throw "a law's instances can be infinity only when its turns are"
   if unlimited && kind != "none" then
-    throw "a law whose clients take any number of moves states no ensures or reaches property"
+    throw "a law whose clients take any number of turns states no ensures or reaches property"
   if !unlimited && !unbounded && kind == "none" then
     throw "a law over servers states an ensures or reaches property"
   let invariants := servers.map fun target => (field target "invariant").toOption
   let lawParams := params
-  let params := if unbounded then params ++ #[var (toJson "lynx_moves"), var (toJson "lynx_instances")]
+  let params := if unbounded then params ++ #[var (toJson "lynx_turns"), var (toJson "lynx_instances")]
     else params
   -- A server's invariant is checked by its loop, called with the law's
   -- variables and the server's state.
@@ -381,7 +381,7 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
   let roles ← arr server "roles"
   let count (key : String) : Except String Json := do
     if unbounded then return var (toJson s!"lynx_{key}")
-    if unlimited && key == "moves" then return toJson "depth"
+    if unlimited && key == "turns" then return toJson "depth"
     pure (toJson (← (← field server key).getNat?))
   let instances ← count "instances"
   let publishes ← match field server "publishes" with
@@ -389,7 +389,7 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
     | .error _ => pure false
   let publishes := publishes || unbounded
   let body := Json.mkObj [("kind", "servers_root"), ("servers", Json.arr servers),
-    ("roles", Json.arr roles), ("moves", ← count "moves"),
+    ("roles", Json.arr roles), ("turns", ← count "turns"),
     ("instances", instances), ("publishes", toJson publishes), ("span", Json.arr #[])]
   let body := if unlimited then body.setObjVal! "unlimited" (toJson true) else body
   let definition := Json.mkObj [("kind", "def"), ("name", toJson s!"{name}:server"),

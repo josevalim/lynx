@@ -19,7 +19,7 @@ namespace Client
 @[expose] def Callbacks.Equivariant (ρ : Renaming) (callbacks : Callbacks) : Prop :=
   (∀ init, callbacks.«init/2» = some init → ∀ owner servers argument,
     Rel ρ owner (init servers argument) (init (servers.rename ρ) (argument.rename ρ))) ∧
-  (∀ step, callbacks.«step/1» = some step → ∀ owner state, Rel ρ owner (step state) (step (state.rename ρ)))
+  (∀ callback, callbacks.«turn/1» = some callback → ∀ owner state, Rel ρ owner (callback state) (callback (state.rename ρ)))
 
 theorem domainOf.elements.equivariant (ρ : Renaming) (list : Term) :
     XRel ρ (domainOf.elements list) (domainOf.elements (list.rename ρ)) := by
@@ -52,13 +52,13 @@ theorem exit.equivariant (ρ : Renaming) (owner : PID) (state reason : Term) :
     Rel ρ owner (exit state reason) (exit (state.rename ρ) (reason.rename ρ)) := by
   lynx_internal_equivariant
 
-theorem step.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant : callbacks.Equivariant ρ)
+theorem takeTurn.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant : callbacks.Equivariant ρ)
     (owner : PID) (state : Term) :
-    Rel ρ owner (step callbacks state) (step callbacks (state.rename ρ)) := by
-  unfold step
-  cases found : callbacks.«step/1» with
+    Rel ρ owner (takeTurn callbacks state) (takeTurn callbacks (state.rename ρ)) := by
+  unfold takeTurn
+  cases found : callbacks.«turn/1» with
   | none => exact rel_error rfl
-  | some step => exact equivariant.2 step found owner state
+  | some callback => exact equivariant.2 callback found owner state
 
 theorem init.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant : callbacks.Equivariant ρ)
     (owner : PID) (servers argument : Term) :
@@ -76,8 +76,8 @@ theorem turn.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant : 
     lynx_internal_equivariant
 
 theorem loop.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant : callbacks.Equivariant ρ)
-    (owner : PID) (state : Term) (moves : Nat) :
-    Rel ρ owner (loop callbacks state moves) (loop callbacks (state.rename ρ) moves) := by
+    (owner : PID) (state : Term) (turns : Nat) :
+    Rel ρ owner (loop callbacks state turns) (loop callbacks (state.rename ρ) turns) := by
   lynx_internal_equivariant
 
 theorem loopForever.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant : callbacks.Equivariant ρ)
@@ -87,9 +87,9 @@ theorem loopForever.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivar
   lynx_internal_equivariant
 
 theorem run.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant : callbacks.Equivariant ρ)
-    (owner : PID) (servers argument : Term) (moves : Nat) (unlimited : Bool) :
-    Rel ρ owner (run callbacks servers argument moves unlimited)
-      (run callbacks (servers.rename ρ) (argument.rename ρ) moves unlimited) := by
+    (owner : PID) (servers argument : Term) (turns : Nat) (unlimited : Bool) :
+    Rel ρ owner (run callbacks servers argument turns unlimited)
+      (run callbacks (servers.rename ρ) (argument.rename ρ) turns unlimited) := by
   lynx_internal_equivariant
 
 end Client
@@ -648,34 +648,34 @@ callbacks equivariant. -/
   role.name.rename ρ = role.name ∧ role.argument.rename ρ = role.argument ∧ role.callbacks.Equivariant ρ
 
 theorem spawnRole.equivariant {ρ : Renaming} (owner : PID) (role : Role) (fixed : role.Fixed ρ) (servers : Term)
-    (moves : Nat) (unlimited : Bool) :
+    (turns : Nat) (unlimited : Bool) :
     ∀ count, ResultRenamed ρ owner (fun pids pids' => pids' = pids.map ρ.name)
-      (spawnRole role servers moves unlimited count)
-      (spawnRole role (servers.rename ρ) moves unlimited count)
+      (spawnRole role servers turns unlimited count)
+      (spawnRole role (servers.rename ρ) turns unlimited count)
   | 0 => .ok rfl
   | count + 1 => by
     obtain ⟨named, argued, equivariant⟩ := fixed
     unfold spawnRole
     refine .schedule {} (fun child => ?_) fun pid => ?_
-    · have := Client.run.equivariant equivariant child servers role.argument moves unlimited
+    · have := Client.run.equivariant equivariant child servers role.argument turns unlimited
       rw [argued] at this
       exact this
-    · exact ResultRenamed.bind (spawnRole.equivariant owner role ⟨named, argued, equivariant⟩ servers moves
+    · exact ResultRenamed.bind (spawnRole.equivariant owner role ⟨named, argued, equivariant⟩ servers turns
         unlimited count) fun pids pids' same => .ok (by simp [same])
 
-theorem spawnRoles.equivariant {ρ : Renaming} (owner : PID) (servers : Term) (moves instances : Nat)
+theorem spawnRoles.equivariant {ρ : Renaming} (owner : PID) (servers : Term) (turns instances : Nat)
     (unlimited : Bool) :
     ∀ roles : List Role, (∀ role ∈ roles, role.Fixed ρ) →
       ResultRenamed ρ owner (fun spawned spawned' => spawned' = spawned.map fun entry => (entry.1, entry.2.map ρ.name))
-        (spawnRoles servers moves instances unlimited roles)
-        (spawnRoles (servers.rename ρ) moves instances unlimited roles)
+        (spawnRoles servers turns instances unlimited roles)
+        (spawnRoles (servers.rename ρ) turns instances unlimited roles)
   | [], _ => .ok rfl
   | role :: rest, fixed => by
     unfold spawnRoles
     have named := (fixed role List.mem_cons_self).1
-    refine ResultRenamed.bind (spawnRole.equivariant owner role (fixed role List.mem_cons_self) servers moves
+    refine ResultRenamed.bind (spawnRole.equivariant owner role (fixed role List.mem_cons_self) servers turns
       unlimited instances) fun pids pids' same => ?_
-    refine ResultRenamed.bind (spawnRoles.equivariant owner servers moves instances unlimited rest
+    refine ResultRenamed.bind (spawnRoles.equivariant owner servers turns instances unlimited rest
       fun role inside => fixed role (List.mem_cons_of_mem _ inside)) fun spawned spawned' same' => .ok ?_
     simp [same, same']
 
@@ -724,9 +724,9 @@ theorem root.equivariant {ρ : Renaming} {publishes : Bool} (rootFixed : publish
     (owner : PID)
     (dispatcher : Dispatcher) (dispatching : dispatcher.Equivariant ρ) (servers : List Server) (roles : List Role)
     (serversFixed : ∀ server ∈ servers, server.Fixed ρ) (rolesFixed : ∀ role ∈ roles, role.Fixed ρ)
-    (moves instances : Nat) (unlimited : Bool) :
-    Rel ρ owner (root dispatcher servers roles moves instances publishes unlimited)
-      (root dispatcher servers roles moves instances publishes unlimited) := by
+    (turns instances : Nat) (unlimited : Bool) :
+    Rel ρ owner (root dispatcher servers roles turns instances publishes unlimited)
+      (root dispatcher servers roles turns instances publishes unlimited) := by
   unfold root
   simp only [Concurrent.Kernel.map_eq]
   -- The servers that record their states keep what the law's servers keep.
@@ -739,7 +739,7 @@ theorem root.equivariant {ρ : Renaming} {publishes : Bool} (rootFixed : publish
   refine ResultRenamed.bind (startServers.equivariant owner dispatcher dispatching _ checked)
     fun started started' same => ?_
   subst same
-  have spawns := spawnRoles.equivariant owner (.map started) moves instances unlimited roles rolesFixed
+  have spawns := spawnRoles.equivariant owner (.map started) turns instances unlimited roles rolesFixed
   rw [Term.rename_map] at spawns
   refine ResultRenamed.bind spawns fun spawned spawned' same => ?_
   subst same

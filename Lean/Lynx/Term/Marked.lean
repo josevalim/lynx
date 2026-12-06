@@ -9,7 +9,7 @@ public import Lynx.Term.Maps
 each built-in `«f/n»` that observes pids or references beyond equality:
 ordering them, hashing them, or enumerating a map holding them. Map enumeration
 is opaque over the whole map, values and shadowed bindings included, so a pid
-or reference anywhere in the map counts. Code reached by a law over any number of moves (`moves: :infinity`)
+or reference anywhere in the map counts. Code reached by a law over any number of turns (`turns: :infinity`)
 is translated to call the marked variants, as its proof merges configurations
 that differ only by a renaming of pids and references. Each variant ends the
 run as exhausted when an operand holds a pid or reference, and is otherwise the
@@ -44,10 +44,10 @@ termination_by structural terms => terms
 termination_by structural entries => entries
 end
 
-/-- How a law over any number of moves ends when its code observes pids or
+/-- How a law over any number of turns ends when its code observes pids or
 references beyond equality. -/
 @[expose] def observes : Exception :=
-  Exception.exhaustedBy "a law over any number of moves cannot order, hash or enumerate pids or references"
+  Exception.exhaustedBy "a law over any number of turns cannot order, hash or enumerate pids or references"
 
 /-- Continue with `next` unless one of `terms` holds a pid or reference. -/
 @[expose] def unobserved (terms : List Term) (next : Unit → Except Exception α) : Except Exception α :=

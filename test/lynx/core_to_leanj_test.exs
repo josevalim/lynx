@@ -454,7 +454,7 @@ defmodule Lynx.CoreToLeanjTest do
               %{
                 "name" => %{"kind" => "atom", "value" => "callers"},
                 "callbacks" => [
-                  %{"name" => "step", "arity" => 1},
+                  %{"name" => "turn", "arity" => 1},
                   %{"name" => "init", "arity" => 2}
                 ],
                 "argument" => %{"kind" => "nil"}
@@ -469,7 +469,7 @@ defmodule Lynx.CoreToLeanjTest do
                {[], remote_callback(%{}, %{{:other, :init, 1} => :pure})}
              )
 
-    assert {:caller, :step, 1, []} in calls
+    assert {:caller, :turn, 1, []} in calls
   end
 
   test "passes captures explicitly through direct local recursion" do

@@ -14,7 +14,7 @@ import all Lynx.Concurrent.Diamond
 import all Lynx.Concurrent.TaskPerm
 import Lynx.Concurrent.Equivariant
 
-/-! The closure search for laws over any number of moves: explore the
+/-! The closure search for laws over any number of turns: explore the
 configurations of a program up to renaming their pids and references and up to
 the turns their loops have left, until every successor's canonical key is one
 already explored.

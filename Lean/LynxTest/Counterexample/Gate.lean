@@ -30,10 +30,10 @@ private def gate : GenServer.Callbacks :=
       | .atom "close", .integer n => .tuple #[.atom "reply", .atom "ok", .integer (n - 1)]
       | _, _ => .tuple #[.atom "reply", .atom "ok", count]) }
 
-/-- Visitors, which open the gate and close it on each move. -/
+/-- Visitors, which open the gate and close it on each turn. -/
 private def visitor : Client.Callbacks :=
   { «init/2» := some fun servers _ => pure servers
-    «step/1» := some fun servers => do
+    «turn/1» := some fun servers => do
       match servers with
       | .map [(_, server)] =>
         let _ ← Erlang.gen_server.«call/3» dispatcher server (.atom "open") (.atom "infinity")
@@ -41,9 +41,9 @@ private def visitor : Client.Callbacks :=
         pure (.tuple #[.atom "ok", servers])
       | _ => pure (.tuple #[.atom "ok", servers]) }
 
-private def «gate:server/2» (dispatcher : Dispatcher) (moves instances : Term) : Result :=
+private def «gate:server/2» (dispatcher : Dispatcher) (turns instances : Term) : Result :=
   root dispatcher [⟨.atom "gate", .atom "gate", gate, .nil⟩] [⟨.atom "visitors", visitor, .nil⟩]
-    (count moves) (count instances) true
+    (count turns) (count instances) true
 
 private def «gate:invariant:gate/1» (state : Term) : Except Exception Term :=
   match state with
@@ -60,20 +60,20 @@ error: gate's invariant is not inductive: handling a message from a state that s
   and holds -1, which breaks its invariant.
   (5 more pairs of a state and a call break it.)
 The state was reached and the message was sent in runs of the law, so no invariant proves the law with Lynx.Servers.invariably_root or Lynx.Servers.invariably_of_receives, which consider each server alone. Either:
-  * the law fails in a run with more clients or moves than the bounds explored, which went up to 3 clients of each role, each taking up to 2 moves, in which the state meets the message,
+  * the law fails in a run with more clients or turns than the bounds explored, which went up to 3 clients of each role, each taking up to 2 turns, in which the state meets the message,
   * or the law holds only because of the order in which clients send their messages, which a proof must show of the clients and servers together.
 No run where a server records a state that breaks its invariant was found, exploring the law with:
-  * 1 client of each role, each taking up to 1 move: 40 configurations
-  * 2 clients of each role, each taking up to 1 move: 516 configurations
-  * 1 client of each role, each taking up to 2 moves: 65 configurations
-  * 2 clients of each role, each taking up to 2 moves: 1713 configurations
-  * 3 clients of each role, each taking up to 1 move: 8368 configurations
-  * 3 clients of each role, each taking up to 2 moves: 53145 configurations
+  * 1 client of each role, each taking up to 1 turn: 40 configurations
+  * 2 clients of each role, each taking up to 1 turn: 516 configurations
+  * 1 client of each role, each taking up to 2 turns: 65 configurations
+  * 2 clients of each role, each taking up to 2 turns: 1713 configurations
+  * 3 clients of each role, each taking up to 1 turn: 8368 configurations
+  * 3 clients of each role, each taking up to 2 turns: 53145 configurations
 -/
 #guard_msgs in
-example : ∀ depth : Nat, ∀ moves instances : Term,
+example : ∀ depth : Nat, ∀ turns instances : Term,
     invariably [fun state => «gate:invariant:gate/1» state = Except.ok Term.true]
-      (Lynx.apply «gate:server/2» [] depth moves instances) := by
+      (Lynx.apply «gate:server/2» [] depth turns instances) := by
   lynx_counterexample
 
 end LynxTest.Counterexample

@@ -4,7 +4,7 @@ public import Lynx.Concurrent.Rename
 public import Std.Data.HashMap
 import all Lynx.Concurrent.Memo
 
-/-! Canonical keys of configurations, for laws over any number of moves: two
+/-! Canonical keys of configurations, for laws over any number of turns: two
 configurations get the same key when they differ only by a renaming of the
 pids and references processes allocate (`Lynx.Concurrent.Renaming`), and by how
 many turns their loops have left.

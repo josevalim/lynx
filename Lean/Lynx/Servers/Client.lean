@@ -8,8 +8,8 @@ public section
 The translator passes the callbacks the module defines as Lean functions,
 which the client calls directly instead of through the program table.
 
-A client calls `init/2` once, then `step/1` up to its budget of moves, and
-exits with reason `normal` once they are used. It records the state it ends
+A client calls `init/2` once, then `turn/1` for each of its turns, up to
+its budget of turns, and exits with reason `normal` once they are used. It records the state it ends
 with, marked as the state of a client that ended without failing (`exit`). -/
 
 namespace Lynx.Servers.Client
@@ -21,7 +21,7 @@ module does not define them. The translator passes those the module defines,
 and fills the fields this structure has. -/
 structure Callbacks where
   «init/2» : Option (Term → Term → Result) := none
-  «step/1» : Option (Term → Result) := none
+  «turn/1» : Option (Term → Result) := none
 
 /-- The values `Lynx.Client.choose/1` chooses from: a list's elements, or the
 integers of a range of step 1 that is not empty. Other terms fail its guard,
@@ -92,22 +92,22 @@ where
 the state of a client that ended so. -/
 @[expose] def done (state : Term) : Term := .tuple #[.atom "lynx_done", state]
 
-/-- End without failing, as a client does once its moves are used, or a step
+/-- End without failing, as a client does once its turns are used, or a turn
 returns `{stop, Reason, State}`, whatever the reason: record the state the
 client exits with, marked (`done`), then exit with `reason`, which the
 processes linked to it or monitoring it see. Recording is a step of the client
 alone, and a process publishes the state it recorded as it ends
 (`Concurrent.Task.returned`), so it takes no step that interleaves with
-others. A client that raises, returns something else from a step, or exits in
+others. A client that raises, returns something else from a turn, or exits in
 the middle of one, records no `done` state, so its run does not settle. -/
 @[expose] def exit (state reason : Term) : Result :=
   .request (.record (done state)) fun _ => .error (.exit reason)
 
-/-- Take a step with `step/1`, which raises `undef` when the module does not
-define it. -/
-@[expose] def step (callbacks : Callbacks) (state : Term) : Result :=
-  match callbacks.«step/1» with
-  | some step => step state
+/-- Take a turn with `turn/1`, which raises `undef` when the module does not
+define it. Each turn of the client's loop (`turn`) takes one. -/
+@[expose] def takeTurn (callbacks : Callbacks) (state : Term) : Result :=
+  match callbacks.«turn/1» with
+  | some callback => callback state
   | none => .error (.error (.atom "undef"))
 
 /-- Start with `init/2`, which raises `undef` when the module does not define
@@ -117,50 +117,50 @@ it. -/
   | some init => init servers argument
   | none => .error (.error (.atom "undef"))
 
-/-- One turn of a client's loop, given `{Remaining, State}`, the moves it has
-left, which the client counts itself: with none remaining, exit with reason
-`normal`; otherwise take a step, and start the next turn with one move fewer
-and the state it returns. A step returning `{stop, Reason, State}` exits
-with its reason, and any other return than `{ok, State}` exits with
-`{bad_return_value, Return}`. Each turn starts with `Request.iterate`, so
-that a check compares clients between moves by their states. The loop is
-bounded by `bound` turns, which `loop` makes enough for its moves. Given
-`{infinity, State}`, the client takes any number of moves, as many as its loop
-has turns. -/
+/-- One turn of a client's loop, given `{Remaining, State}`, the turns the
+client has left, which it counts itself: with none remaining, exit with reason
+`normal`, and otherwise take a turn (`takeTurn`), and start the next turn of
+the loop with one fewer left and the state it returns. A turn returning
+`{stop, Reason, State}` exits with its reason, and any other return than
+`{ok, State}` exits with `{bad_return_value, Return}`. Each turn of the loop
+starts with `Request.iterate`, so that a check compares clients between turns
+by their states. The loop is bounded by `bound` turns, which `loop` makes one
+more than the client's, as the last only exits. Given `{infinity, State}`, the
+client takes a turn on each turn of its loop, as many as it has. -/
 @[expose] def turn (callbacks : Callbacks) : Nat → Term → Result
   | 0, _ => .error .exhausted
   | bound + 1, .tuple ⟨[.integer remaining, state]⟩ =>
     if remaining = 0 then exit state (.atom "normal") else do
-    match ← step callbacks state with
+    match ← takeTurn callbacks state with
     | .tuple ⟨[.atom "ok", state]⟩ =>
       .request (.iterate 0 (.tuple #[.integer (remaining - 1), state])) (turn callbacks bound)
     | .tuple ⟨[.atom "stop", reason, state]⟩ => exit state reason
     | returned => .error (.exit (.tuple #[.atom "bad_return_value", returned]))
   | bound + 1, .tuple ⟨[.atom "infinity", state]⟩ => do
-    match ← step callbacks state with
+    match ← takeTurn callbacks state with
     | .tuple ⟨[.atom "ok", state]⟩ =>
       .request (.iterate 0 (.tuple #[.atom "infinity", state])) (turn callbacks bound)
     | .tuple ⟨[.atom "stop", reason, state]⟩ => exit state reason
     | returned => .error (.exit (.tuple #[.atom "bad_return_value", returned]))
   | _ + 1, _ => .error .exhausted
 
-/-- Take up to `moves` steps from `state`, then exit with reason `normal`, as
-turns of a loop (`turn`). -/
-@[expose] def loop (callbacks : Callbacks) (state : Term) (moves : Nat) : Result :=
-  .request (.iterate moves (.tuple #[.integer moves, state])) (turn callbacks (moves + 1))
+/-- Take up to `turns` turns from `state`, each on a turn of a loop (`turn`),
+then exit with reason `normal`. -/
+@[expose] def loop (callbacks : Callbacks) (state : Term) (turns : Nat) : Result :=
+  .request (.iterate turns (.tuple #[.integer turns, state])) (turn callbacks (turns + 1))
 
-/-- Take any number of steps from `state`, as many as `fuel` turns of a loop,
+/-- Take any number of turns from `state`, as many as `fuel` turns of a loop,
 or as the run sets (`Lynx.Concurrent.Loop.top`). -/
 @[expose] def loopForever (callbacks : Callbacks) (state : Term) (fuel : Nat) : Result :=
   .request (.iterate fuel (.tuple #[.atom "infinity", state])) (turn callbacks (fuel + 1))
 
 /-- Run a client in the calling process, from the servers' map, its argument
-and its budget of moves. A client with `unlimited` moves takes as many as its loop has turns, `moves` or as
-many as the run sets (`Lynx.Concurrent.Loop.top`). A
-module that does not define a callback raises `undef` once it is called. -/
-@[expose] def run (callbacks : Callbacks) (servers argument : Term) (moves : Nat)
+and its budget of turns. With `unlimited`, it takes any number of turns,
+`turns` or as many as the run sets (`Lynx.Concurrent.Loop.top`). A module that
+does not define a callback raises `undef` once it is called. -/
+@[expose] def run (callbacks : Callbacks) (servers argument : Term) (turns : Nat)
     (unlimited : Bool := false) : Result := do
   let state ← init callbacks servers argument
-  if unlimited then loopForever callbacks state moves else loop callbacks state moves
+  if unlimited then loopForever callbacks state turns else loop callbacks state turns
 
 end Lynx.Servers.Client

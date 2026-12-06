@@ -794,8 +794,8 @@ defmodule Lynx do
       which check runs between clients and servers.
       `:config` is `%{servers: %{name => {module, arg}}, clients: %{role
       => {module, arg}}}`, where arguments may contain the law's variables.
-      `:bound` is `[moves: k, instances: n]`, for `n` clients of each role
-      taking at most `k` steps each. Their `:ensures` or `:reaches` receives
+      `:bound` is `[turns: k, instances: n]`, for `n` clients of each role
+      taking at most `k` turns each. Their `:ensures` or `:reaches` receives
       the final states of the servers and clients, at the end of a run. They
       may also set `:invariants`, a list of server names and the names of
       properties of their states, and `:publishes`, whether the servers

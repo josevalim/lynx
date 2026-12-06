@@ -11,7 +11,7 @@ starting to wait for a choice from no values, which changes nothing else.
 
 After a step, the turns left compare as `Counts.Steps` says: in no particular
 way, or, when the other's loops had more turns left than some slack, with one
-less. The closure search for laws over any number of moves rebuilds the
+less. The closure search for laws over any number of turns rebuilds the
 configurations it explores from keys whose loops have `Canonical.turnsLeft`
 turns left, and follows far fewer steps from each, whatever turns a run of the
 law has left. -/

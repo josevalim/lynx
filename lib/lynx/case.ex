@@ -276,7 +276,7 @@ defmodule Lynx.Case do
       server_law exclusive(n),
         requires: is_integer(n) and n >= 0,
         config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {Locker, n}}},
-        bound: [moves: 3, instances: 2],
+        bound: [turns: 3, instances: 2],
         ensures: length(states.clients.lockers) == 2,
         proof: ~LEAN"..."
 
@@ -285,7 +285,7 @@ defmodule Lynx.Case do
   `c:GenServer.init/1`, and each client role's name to its `Lynx.Client`
   module and the argument of each instance's `c:Lynx.Client.init/2`. Each
   server is started, linked, in the order of its name. Then `instances` clients
-  of each role start, not linked, each taking `moves` steps, unless it stops
+  of each role start, not linked, each taking the number of turns `:bound` gives, unless it stops
   earlier by returning `{:stop, reason, state}`. Clients receive the pids
   of the servers by name. Once nothing is left to do, the run also ends.
 
@@ -305,15 +305,15 @@ defmodule Lynx.Case do
       group verifies, with each law argument bound to a `Lynx.Var`, which it
       may only pass along, as client and server arguments.
 
-    * `:bound` (required) — `[moves: k, instances: n]`, the number of steps
+    * `:bound` (required) — `[turns: k, instances: n]`, the number of turns
       each client takes unless it stops, and the number of clients of each role. It is
       evaluated when the module compiles, so it cannot use the law's arguments.
       Both options are validated when the laws group verifies.
 
       The options may come in either order.
 
-      With `bound: [moves: :infinity, instances: n]`, the law runs `n` clients
-      of each role, each taking any number of steps, and states that nothing
+      With `bound: [turns: :infinity, instances: n]`, the law runs `n` clients
+      of each role, each taking any number of turns, and states that nothing
       fails at any point of any run: the root does not end, every server it
       started is still running, and every client is running or ended without
       failing. Servers check their `:invariants`, if any, after each callback.
@@ -367,8 +367,8 @@ defmodule Lynx.Case do
           rcases this with rfl | rfl <;>
             exact ⟨8, Lynx.Servers.safely_of_closed (budget := 100000) (by lynx_check_native)⟩
 
-      `Lynx.Servers.safely` holds for every number of turns
-      the loops of its servers and clients take, so for every number of moves.
+      `Lynx.Servers.safely` holds for every number of turns the loops of its
+      servers and clients take.
       The depth bounds the receives and calls of function values within one
       callback, and the turns of processes started within one, such as a
       server a client starts, which fail the law once they reach their last
@@ -380,22 +380,22 @@ defmodule Lynx.Case do
       reply depends on the time elapsed, and canceling counts cancels, which
       renaming cannot shift.
 
-      Compared with `bound: [moves: k, instances: n]`, which checks every run
-      to its end, a law over any number of moves checks that every point of
+      Compared with `bound: [turns: k, instances: n]`, which checks every run
+      to its end, a law over any number of turns checks that every point of
       every run is safe, and that no run gets stuck with work left, but not
       that every client makes progress. A client stuck forever while another
-      keeps taking moves goes unnoticed as long as the others never stop, as
+      keeps taking turns goes unnoticed as long as the others never stop, as
       no such run ends or gets stuck. It is caught when the other clients may
       stop, so that a run where they all stopped gets stuck: give their
-      `c:Lynx.Client.step/1` a choice that returns `{:stop, :normal, state}`,
-      or check the law with a number of moves too. Nor is it noticed that a
+      `c:Lynx.Client.turn/1` a choice that returns `{:stop, :normal, state}`,
+      or check the law with a number of turns too. Nor is it noticed that a
       server keeps handling messages, such as ones it sends itself, while a
       client waits on it forever.
 
       Some correct programs cannot be proven this way. The exploration closes
       only when the states of the servers and clients, their mailboxes,
       timers, monitors and links are finitely many once pids and references
-      are renamed, so a client that casts to a server on every move without
+      are renamed, so a client that casts to a server on every turn without
       waiting for it lets the server's mailbox grow without bound, and the
       exploration never closes. Code that orders, hashes or enumerates pids or
       references, such as listing the keys of a map keyed by monitor
@@ -406,7 +406,7 @@ defmodule Lynx.Case do
       the exploration in the kernel takes too long.
 
       With `bound: :infinity`, the law is over any number of
-      clients of each role, each taking any number of steps, and any call
+      clients of each role, each taking any number of turns, and any call
       depth, and states only its `:invariants`, which must be given, and which
       may not read or change processes: in every run, every state each server
       holds satisfies its invariant, for all arguments of the law that its
@@ -415,9 +415,9 @@ defmodule Lynx.Case do
       exploration of them. Given the law's arguments and its `requires`
       hypothesis, if any, it states
 
-          ∀ depth : Nat, ∀ moves instances : Lynx.Term,
+          ∀ depth : Nat, ∀ turns instances : Lynx.Term,
             Lynx.Servers.invariably [invariant, ...]
-              (Lynx.apply «name:server/n» table depth args moves instances)
+              (Lynx.apply «name:server/n» table depth args turns instances)
 
       with each pure invariant a `fun state => ... = Except.ok Lynx.Term.true`,
       or `fun _ => True` for servers without one, in the order of their
@@ -440,7 +440,7 @@ defmodule Lynx.Case do
       assume the messages they handle are ones their predicate holds of, the
       runtime's `EXIT` and `DOWN` messages, or replies to the callers servers
       may be asked by, and the servers' callbacks and the clients'
-      `c:Lynx.Client.init/2` and `c:Lynx.Client.step/1` must send only
+      `c:Lynx.Client.init/2` and `c:Lynx.Client.turn/1` must send only
       allowed messages. `Lynx.Servers.serversAllowed_call` reads a call's
       predicate, `Lynx.Servers.serversAllowed_replies` proves the replies
       `Lynx.Servers.GenServer.Keeps` needs, and
@@ -474,8 +474,8 @@ defmodule Lynx.Case do
           %{servers: %{lock: [{pid, state}]}, clients: %{lockers: [{pid, state}, ...]}}
 
       Every server records each state its callbacks return, where invariants
-      are checked, and every client the state it exits with, once its moves
-      are used or `c:Lynx.Client.step/1` stops it, which no other process
+      are checked, and every client the state it exits with, once its turns
+      are used or `c:Lynx.Client.turn/1` stops it, which no other process
       sees until the client ends. So at the end, `states` holds every
       server's current state, the state its last finished callback returned,
       and every client's last one. Recording adds steps that every run takes
@@ -577,7 +577,7 @@ defmodule Lynx.Case do
     # in the module body, so the translator checks it.
     {expected, reaches?, proof} = law_options(env, opts, [:config, :bound, :invariants], false)
 
-    for param <- [:state, :states, :lynx_moves, :lynx_instances], param in params do
+    for param <- [:state, :states, :lynx_turns, :lynx_instances], param in params do
       compile_error!(env, "server law arguments cannot be named #{param}")
     end
 
@@ -1226,13 +1226,13 @@ defmodule Lynx.Case do
     {directories, translation} = Keyword.split(translation, [:prelude, :postlude])
     directories = for {kind, dir} <- directories, dir, do: {kind, dir}
 
-    # Laws whose clients take any number of moves are proven by exploring
+    # Laws whose clients take any number of turns are proven by exploring
     # configurations up to renaming pids and references, which needs every
     # function they reach proven equivariant, through marked built-ins.
     translation =
       if Enum.any?(
            laws,
-           &(Keyword.keyword?(&1[:bound]) and Keyword.get(&1[:bound], :moves) == :infinity)
+           &(Keyword.keyword?(&1[:bound]) and Keyword.get(&1[:bound], :turns) == :infinity)
          ),
          do: Keyword.put(translation, :marked, true),
          else: translation

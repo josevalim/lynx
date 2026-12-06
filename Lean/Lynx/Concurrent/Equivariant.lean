@@ -4,7 +4,7 @@ public import Lynx.Concurrent.Rename
 public import Lynx.Term.Marked
 
 /-! Equivariance of programs: computations that, run on renamed pids and
-references, take the renamed steps. Laws over any number of moves merge
+references, take the renamed steps. Laws over any number of turns merge
 configurations that differ by such a renaming (`Lynx.Concurrent.Renaming`), so
 the programs they run must be equivariant. Translated functions are proven so
 by the runner's `lynx_internal_equivariant`, which walks each one with the lemmas here:

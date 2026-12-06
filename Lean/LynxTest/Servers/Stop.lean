@@ -28,7 +28,7 @@ open Lynx Lynx.Servers Erlang.erlang
 /-- A client that waits for a message before it starts, then stops with `reason`. -/
 private def waitingStopper (reason : Term) : Client.Callbacks :=
   { «init/2» := some fun _ _ => do let _ ← receiveAny; pure .nil
-    «step/1» := some fun state => pure (.tuple #[.atom "stop", reason, state]) }
+    «turn/1» := some fun state => pure (.tuple #[.atom "stop", reason, state]) }
 
 /-- A client its parent monitors stops with `crashed`: the monitor sees the
 reason. -/
@@ -76,13 +76,13 @@ theorem stop_kill_is_trapped :
     Concurrent.check (oneOf [.tuple #[.atom "EXIT", .pid [1], .atom "kill"]]) 64 (.start {} killingStopper) = true := by
   decide +kernel
 
-/-- A client that returns something else from a step fails the law: the run
+/-- A client that returns something else from a turn fails the law: the run
 does not settle, though the root is left waiting with only the server. -/
 theorem bad_return_fails :
     Concurrent.check (fun last => leaves [[], [1]] last && !settled 1 1 anything last) 64
       (.start {} (root counter
         { «init/2» := some fun _ _ => pure .nil
-          «step/1» := some fun _ => pure (.atom "weird") } 1 1)) = true := by
+          «turn/1» := some fun _ => pure (.atom "weird") } 1 1)) = true := by
   decide +kernel
 
 /-- Settled runs prove the law over every run. -/

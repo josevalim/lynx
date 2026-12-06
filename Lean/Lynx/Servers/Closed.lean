@@ -9,7 +9,7 @@ import all Lynx.Concurrent.Rename
 
 public section
 
-/-! Laws over a fixed number of clients, each taking any number of moves:
+/-! Laws over a fixed number of clients, each taking any number of turns:
 every configuration every run reaches is safe (`Lynx.Servers.safe`), as the
 closure search proves when it closes over the law's runs
 (`Lynx.Servers.safely_of_closed`). -/
@@ -488,7 +488,7 @@ private theorem safe_renamed (servers clients : Nat) {groups : List (List Nat)}
           exact ended'
   · simp [safe] at safe'
 
-/-- Prove the root of a law whose clients take any number of moves related to
+/-- Prove the root of a law whose clients take any number of turns related to
 itself by every renaming that keeps the root's children but the instances of
 each role (`Lynx.Servers.roleGroups`), as `Lynx.Servers.safely_of_closed` needs
 (`Lynx.Servers.root.equivariant`). A root that publishes checks the pids it

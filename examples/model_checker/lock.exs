@@ -2,11 +2,11 @@
 #
 # A lock server grants itself to one caller at a time, queueing the others
 # and replying to them later with GenServer.reply/2. Over every interleaving
-# of two lockers taking one move each, the lock ends free whichever way each
+# of two lockers taking one turn each, the lock ends free whichever way each
 # locker chooses, and the lock is held whenever someone waits for it. Two more
 # laws find a run where the second locker takes the lock, and a run that
 # finishes for each number of times the lockers may lock. The
-# last law holds for any number of lockers, each taking any number of moves:
+# last law holds for any number of lockers, each taking any number of turns:
 # rather than exploring runs, its proof shows that every callback keeps the
 # lock's invariant, and that the lockers only call the lock. The server and
 # its clients use Lynx.Recorder, as modules defined in a script have no BEAM
@@ -34,14 +34,14 @@ defmodule Lock do
 end
 
 defmodule Locker do
-  # Takes and releases the lock on each move once, or once or twice by
+  # Takes and releases the lock on each turn once, or once or twice by
   # choice when its argument is 2.
   use Lynx.Recorder
   use Lynx.Client
 
   def init(%{lock: lock}, most), do: {lock, most}
 
-  def step({lock, most} = state) do
+  def turn({lock, most} = state) do
     times = if most == 2, do: choose(1..2), else: 1
     lock_once(lock)
     if times == 2, do: lock_once(lock)
@@ -55,15 +55,15 @@ defmodule Locker do
 end
 
 defmodule ChoosingLocker do
-  # On each move, skips the lock, takes and releases it, or stops with
+  # On each turn, skips the lock, takes and releases it, or stops with
   # `:crashed`, counting how many times it took it. It takes it at most once:
-  # its third clause never holds within a move, and raises if a law ever runs it.
+  # its third clause never holds within a turn, and raises if a law ever runs it.
   use Lynx.Recorder
   use Lynx.Client
 
   def init(%{lock: lock}, _arg), do: %{lock: lock, locks: 0}
 
-  def step(%{lock: lock, locks: locks} = state) do
+  def turn(%{lock: lock, locks: locks} = state) do
     choices do
       :skip ->
         {:ok, state}
@@ -94,7 +94,7 @@ defmodule LockProofsTest do
     # never read: the kernel leaves it unknown.
     server_law lockers_finish(argument),
       config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {ChoosingLocker, argument}}},
-      bound: [moves: 1, instances: 2],
+      bound: [turns: 1, instances: 2],
       invariants: [lock: state.holder != nil or state.waiting == []],
       ensures: match?([{_, %{holder: nil, waiting: []}}], states.servers.lock),
       proof: ~LEAN"""
@@ -108,7 +108,7 @@ defmodule LockProofsTest do
     # one took the lock takes its other clause.
     server_law lockers_may_lock,
       config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {ChoosingLocker, nil}}},
-      bound: [moves: 1, instances: 2],
+      bound: [turns: 1, instances: 2],
       reaches: match?([_, {_, %{locks: 1}}], states.clients.lockers),
       proof: ~LEAN"""
       refine ⟨8, ?_⟩
@@ -122,7 +122,7 @@ defmodule LockProofsTest do
     server_law lockers_may_finish(most),
       requires: most in [1, 2],
       config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {Locker, most}}},
-      bound: [moves: 1, instances: 2],
+      bound: [turns: 1, instances: 2],
       reaches: true,
       proof: ~LEAN"""
       have : most = .integer 1 ∨ most = .integer 2 := by
@@ -133,8 +133,8 @@ defmodule LockProofsTest do
       """
 
     # Nobody waits for the lock unless someone holds it, however many lockers
-    # run, however many moves each takes, and however many times each may
-    # lock on a move. The lock keeps a stronger invariant, `Locked`
+    # run, however many turns each takes, and however many times each may
+    # lock on a turn. The lock keeps a stronger invariant, `Locked`
     # (lock/postlude/LockProof.lean): its holder and those waiting are
     # callers, `{Pid, Tag}`, which holds because every call names its caller,
     # as the lockers' code shows.
@@ -143,7 +143,7 @@ defmodule LockProofsTest do
       bound: :infinity,
       invariants: [lock: state.holder != nil or state.waiting == []],
       proof: ~LEAN"""
-      intro depth moves instances
+      intro depth turns instances
       refine Lynx.Servers.invariably_of_receives_single _ _ _ _ _ _ Locked Called
         (fun _ => locked_holds _) (lock_keeps _) (.ok lock_init) fun role inside _ => ?_
       simp only [List.mem_singleton] at inside

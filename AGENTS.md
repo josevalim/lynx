@@ -69,7 +69,7 @@ consider reporting it upstream. Model the intended behavior, cite the issue or
 pull request in the docstring and tests, and tell the user about bugs that are
 not yet reported.
 
-Laws over any number of moves merge configurations that differ only by a
+Laws over any number of turns merge configurations that differ only by a
 renaming of pids and references, so the code they reach may compare pids and
 references for equality alone. Any built-in that exposes more of them, such as
 ordering or hashing them, enumerating a map holding them, encoding them,

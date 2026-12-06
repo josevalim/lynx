@@ -89,7 +89,7 @@ private structure DecodeState where
   from its termination suffix's `chunk_clauses`. -/
   chunkClauses : Option Nat := none
   /-- Whether to prove each definition equivariant (`lynx_internal_equivariant`), as
-  translations for laws over any number of moves do. -/
+  translations for laws over any number of turns do. -/
   equivariant : Bool := false
 
 private abbrev DecodeM := ReaderT Lean.Environment (StateT DecodeState (Except String))
@@ -800,7 +800,7 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
     fields j (if kind == "local_call" then ["kind", "name", "args", "span"]
       else ["kind", "module", "name", "args", "purity", "dispatches", "marked", "span"])
     let args ← (← arr j "args").mapM (term map info false)
-    -- Marked calls, in code reached by laws over any number of moves, call
+    -- Marked calls, in code reached by laws over any number of turns, call
     -- the built-in's `_marked` variant (`Lynx.Term.Marked`).
     let marked := (field j "marked").toOption == some (.bool true)
     let name := functionName (← str j "name") args.size
@@ -1201,7 +1201,7 @@ private partial def termMap (map : FileMap) (pattern : Bool) (info : Span)
 private partial def termServersRoot (map : FileMap) (info : Span)
     (j : Json) : DecodeM (TSyntax `term) := do
   let result ← do
-      fields j ["kind", "servers", "roles", "moves", "instances", "publishes", "unlimited", "span"]
+      fields j ["kind", "servers", "roles", "turns", "instances", "publishes", "unlimited", "span"]
       let dispatcher ← requireDispatcher "run servers"
       if (← get).pureContext then throw "computations returning Except cannot run servers"
       let servers ← (← arr j "servers").mapM fun server => do
@@ -1231,10 +1231,10 @@ private partial def termServersRoot (map : FileMap) (info : Span)
         let argument ← term map info false (← field role "argument")
         let role := mkIdent `Lynx.Servers.Role.mk
         pure (Unhygienic.run `($role $name $callbacks $argument))
-      -- A law over any number of moves and instances takes them as variables.
+      -- A law over any number of turns and instances takes them as variables.
       let count (key : String) : DecodeM (TSyntax `term) := do
         let value ← field j key
-        -- Clients taking any number of moves take as many as the call depth.
+        -- Clients taking any number of turns take as many as the call depth.
         if value.getStr?.toOption == some "depth" then
           return Unhygienic.run `($(mkIdent ``Lynx.Servers.GenServer.depth) $dispatcher)
         match value.getNat? with
@@ -1243,15 +1243,15 @@ private partial def termServersRoot (map : FileMap) (info : Span)
           unless (← str value "kind") == "var" do throw s!"servers_root {key} must be a count or a variable"
           let counted ← term map info false value
           pure (Unhygienic.run `($(mkIdent `Lynx.Servers.count) $counted))
-      let moves ← count "moves"
+      let turns ← count "turns"
       let instances ← count "instances"
       -- Whether the servers record their states for the law's checks.
       let publishes := mkIdent (if ← (← field j "publishes").getBool? then ``true else ``false)
       let root := mkIdent `Lynx.Servers.root
       if (field j "unlimited").isOk then
-        return Unhygienic.run `($root $dispatcher [$servers,*] [$roles,*] $moves $instances
+        return Unhygienic.run `($root $dispatcher [$servers,*] [$roles,*] $turns $instances
           $publishes $(mkIdent ``true))
-      pure (Unhygienic.run `($root $dispatcher [$servers,*] [$roles,*] $moves $instances $publishes))
+      pure (Unhygienic.run `($root $dispatcher [$servers,*] [$roles,*] $turns $instances $publishes))
   return withSpan info.info result
 
 /-- Decodes a `receive` term, as `term` does. -/

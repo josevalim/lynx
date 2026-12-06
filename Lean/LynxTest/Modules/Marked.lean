@@ -7,7 +7,7 @@ namespace LynxTest.Modules.Marked
 open Lynx
 
 /-! The marked variants of built-ins, which code reached by laws over any
-number of moves calls, end the run as exhausted when they would order, hash or
+number of turns calls, end the run as exhausted when they would order, hash or
 enumerate a pid or reference, and otherwise give what the built-ins give. -/
 
 private def pid : Term := .pid [1]

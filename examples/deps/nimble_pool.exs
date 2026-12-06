@@ -61,7 +61,7 @@ defmodule Resource do
 end
 
 defmodule Borrower do
-  # On each move, checks a worker out and chooses to return it, break it,
+  # On each turn, checks a worker out and chooses to return it, break it,
   # close it, or exit while holding it, which cancels the checkout, catching
   # its own exit. Or it checks a worker out from a process of its own that is
   # killed while holding it, and waits for it. Choosing once it holds a worker explores the
@@ -71,7 +71,7 @@ defmodule Borrower do
 
   def init(%{pool: pool}, _arg), do: %{pool: pool}
 
-  def step(%{pool: pool} = state) do
+  def turn(%{pool: pool} = state) do
     choices do
       :borrow ->
         try do
@@ -213,7 +213,7 @@ defmodule NimblePoolProofsTest do
     cutoff &Logger.__do_log__/4
 
     # Two borrowers of a pool of one worker, lazy or eager, each take one
-    # move. The server's argument is the one NimblePool.start_link(worker:
+    # turn. The server's argument is the one NimblePool.start_link(worker:
     # {Resource, %{next: 0, out: 0}}, pool_size: 1, lazy: lazy) passes to
     # NimblePool.init/1.
 
@@ -224,7 +224,7 @@ defmodule NimblePoolProofsTest do
         servers: %{pool: {NimblePool, {Resource, %{next: 0, out: 0}, 1, true, nil, -1}}},
         clients: %{borrowers: {Borrower, nil}}
       },
-      bound: [moves: 1, instances: 2],
+      bound: [turns: 1, instances: 2],
       invariants: [pool: pool_ok?(state, 1)],
       ensures: true,
       trust: :native,
@@ -240,7 +240,7 @@ defmodule NimblePoolProofsTest do
         servers: %{pool: {NimblePool, {Resource, %{next: 0, out: 0}, 1, false, nil, -1}}},
         clients: %{borrowers: {Borrower, nil}}
       },
-      bound: [moves: 1, instances: 2],
+      bound: [turns: 1, instances: 2],
       invariants: [pool: pool_ok?(state, 1)],
       ensures: true,
       trust: :native,
@@ -257,7 +257,7 @@ defmodule NimblePoolProofsTest do
         servers: %{pool: {NimblePool, {Resource, %{next: 0, out: 0}, 1, true, nil, -1}}},
         clients: %{borrowers: {Borrower, nil}}
       },
-      bound: [moves: 1, instances: 2],
+      bound: [turns: 1, instances: 2],
       ensures: drained?(states.servers.pool, 1),
       trust: @trust,
       proof: ~LEAN"""
@@ -272,7 +272,7 @@ defmodule NimblePoolProofsTest do
         servers: %{pool: {NimblePool, {Resource, %{next: 0, out: 0}, 1, false, nil, -1}}},
         clients: %{borrowers: {Borrower, nil}}
       },
-      bound: [moves: 1, instances: 2],
+      bound: [turns: 1, instances: 2],
       ensures: drained?(states.servers.pool, 1),
       trust: @trust,
       proof: ~LEAN"""
