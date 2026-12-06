@@ -1941,6 +1941,17 @@ private theorem distinct_of_distinctTasks {state : State} {tasks : List (PID × 
       simp only [splits, Kernel.map_eq, List.mem_cons, List.mem_map]
       exact .inr ⟨(before, (key, task), after), mem', rfl⟩
 
+/-- Tasks of distinct processes pass `Config.distinctTasks`. -/
+private theorem distinctTasks_of_pairwise {state : State} {tasks : List (PID × Task α)}
+    {finished : Option (Except Exception α)} {exhausted : Bool}
+    (pairwise : tasks.Pairwise fun entry entry' => entry.1 ≠ entry'.1) :
+    (Config.running state tasks finished exhausted).distinctTasks = true := by
+  simp only [Config.distinctTasks, Kernel.all_eq, List.all_eq_true, Kernel.any_eq, Bool.not_eq_eq_eq_not,
+    Bool.not_true, List.any_eq_false, beq_iff_eq, Prod.forall]
+  intro before processId task after mem other task' inside same
+  rw [eq_of_mem_splits mem, List.pairwise_append] at pairwise
+  exact pairwise.2.2 _ inside _ List.mem_cons_self same
+
 /-- In a list where no process has two tasks, a process whose task is removed has none. -/
 private theorem lookup_rewriteTask_remove {processId : PID} :
     ∀ {tasks : List (PID × Task α)}, tasks.Pairwise (fun entry entry' => entry.1 ≠ entry'.1) →

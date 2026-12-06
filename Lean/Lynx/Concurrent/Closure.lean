@@ -9,7 +9,6 @@ import all Lynx.Concurrent.Rename
 import all Lynx.Concurrent.Turns
 import all Lynx.Concurrent.Sleep
 import all Lynx.Concurrent.Diamond
-import all Lynx.Concurrent.Confluence
 import all Lynx.Concurrent.Elapsed
 import all Lynx.Concurrent.Forced
 import all Lynx.Concurrent.TaskPerm

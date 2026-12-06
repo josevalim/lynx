@@ -475,7 +475,6 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Concurrent.Closure.GhostsAlike",
   "Lynx.Concurrent.Closure.closed",
   "Lynx.Concurrent.Config",
-  "Lynx.Concurrent.Config.advance",
   "Lynx.Concurrent.Config.outcome",
   "Lynx.Concurrent.Config.reaches",
   "Lynx.Concurrent.Config.running",
@@ -495,7 +494,6 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Concurrent.MemoHint.explore",
   "Lynx.Concurrent.MemoHint.hit",
   "Lynx.Concurrent.MemoHint.save",
-  "Lynx.Concurrent.RaceFree",
   "Lynx.Concurrent.Received",
   "Lynx.Concurrent.Renaming",
   "Lynx.Concurrent.Renaming.name",
@@ -605,7 +603,6 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Result.IsPure",
   "Lynx.Result.IsReadOnly",
   "Lynx.Result.Publishes",
-  "Lynx.Result.Talks",
   "Lynx.Result.Yields",
   "Lynx.Result.andAlso",
   "Lynx.Result.bind",
@@ -993,7 +990,7 @@ public declarations outside it, which proofs are about, and those the docs and
 the runner name. Proofs that unfold the model may still name counted ones. -/
 private def kernelNamespace : String := "Lynx.Concurrent."
 
-private def expectedKernelCount : Nat := 529
+private def expectedKernelCount : Nat := 525
 
 private def sorted (items : List String) : Array String :=
   (items.mergeSort (fun left right => left < right)).toArray
