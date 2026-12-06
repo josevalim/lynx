@@ -35,11 +35,15 @@ structure Callbacks where
   «handle_info/2» : Option (Term → Term → Result) := none
   «handle_continue/2» : Option (Term → Term → Result) := none
   «terminate/2» : Option (Term → Term → Result) := none
-  /-- Not a callback: a law's invariant of the server's state (`holds`). -/
-  invariant : Option (Term → Result) := none
+  /-- Not a callback: a law's invariant of the server's state and history,
+  the events of its conversation, most recent first (`holds`). -/
+  invariant : Option (Term → Term → Result) := none
   /-- Not a callback: whether the server records its states for a law whose
   checks read them at the end (`holds`). -/
   publishes : Bool := false
+  /-- Not a callback: whether the server keeps its history, for a law whose
+  invariant or checks read it (`holds`). -/
+  histories : Bool := false
 
 /-- Call a callback the module may not define: as in OTP, calling one it does
 not define raises `undef`. -/
@@ -55,19 +59,49 @@ Erlang code, for the law's checks to read at the end, and continue. -/
   if callbacks.publishes then .request (.record state) fun _ => next
   else next
 
-/-- Continue with `next` when the state a callback returned satisfies the
-law's invariant of the server (`Callbacks.invariant`), and otherwise end the
-server at once with `{lynx_invariant, Value}`, where `Value` is what the
-invariant returned, without calling `terminate/2`. An invariant that raises
-ends the server with its exception. The state is then recorded when the server
-`publishes` (`observed`). -/
-@[expose] def holds (callbacks : Callbacks) (state : Term) (next : Result) : Result :=
+/-- The record of a server that keeps its history (`Callbacks.histories`):
+`{lynx_server, State, History, Fresh}`, where `Fresh` holds the replies it sent
+with `GenServer.reply/2` since its last callback ended, most recent first. -/
+@[expose] def serverRecord (state history fresh : Term) : Term :=
+  .tuple #[.atom "lynx_server", state, history, fresh]
+
+/-- The history and fresh replies of a server's record (`serverRecord`), or
+none before its first callback ends. In a law whose servers keep their
+histories, a server records nothing else. -/
+@[expose] def historyOf : Option Term → Term × Term
+  | some (.tuple ⟨[_, _, history, fresh]⟩) => (history, fresh)
+  | _ => (.nil, .nil)
+
+/-- The events of `fresh` before those of `history`, both most recent first. -/
+@[expose] def prepend : Term → Term → Term
+  | .cons event rest, history => .cons event (prepend rest history)
+  | _, history => history
+
+/-- Continue with `next` when the state a callback returned, and the history,
+satisfy the law's invariant of the server (`Callbacks.invariant`), and
+otherwise end the server at once with `{lynx_invariant, Value}`, where `Value`
+is what the invariant returned, without calling `terminate/2`. An invariant
+that raises ends the server with its exception. -/
+@[expose] def checked (callbacks : Callbacks) (state history : Term) (next : Result) : Result :=
   match callbacks.invariant with
-  | none => observed callbacks state next
+  | none => next
   | some invariant => do
-    match ← invariant state with
-    | .atom "true" => observed callbacks state next
+    match ← invariant state history with
+    | .atom "true" => next
     | value => .error (.exit (.tuple #[.atom "lynx_invariant", value]))
+
+/-- Check the law's invariant of the state a callback returned (`checked`)
+and continue. A server that keeps its history first adds the callback's
+event, if any, and then the replies it sent with `GenServer.reply/2` during
+it, and records its state and history. Otherwise its history is empty, and
+the state is recorded when the server `publishes` (`observed`). -/
+@[expose] def holds (callbacks : Callbacks) (state : Term) (event : Option Term) (next : Result) : Result :=
+  if callbacks.histories then
+    .get fun env =>
+      let (history, fresh) := historyOf env.recorded
+      let history := prepend fresh (match event with | some event => .cons event history | none => history)
+      checked callbacks state history (.request (.record (serverRecord state history .nil)) fun _ => next)
+  else checked callbacks state .nil (observed callbacks state next)
 
 /-- A started server: its callback module and callbacks, the process that
 started it, its own PID, and its state. -/
@@ -172,18 +206,18 @@ returned, as `gen_server:handle_common_reply/5` does, continuing with `next`. A
 bad return or action ends the server with the state before the message or
 continue. A returned state is first checked with `holds`. -/
 @[expose] def replied (dispatcher : Dispatcher) (server : Server)
-    (next : Term → Action → Result) (returned : Term) : Result :=
+    (next : Term → Action → Result) (event : Term) (returned : Term) : Result :=
   match returned with
   | .tuple ⟨[.atom "noreply", state]⟩ =>
-    holds server.callbacks state (next state .infinity)
+    holds server.callbacks state (some event) (next state .infinity)
   | .tuple ⟨[.atom "noreply", state, returnedAction]⟩ =>
     match action returnedAction with
-    | some (.ok started) => holds server.callbacks state (next state started)
+    | some (.ok started) => holds server.callbacks state (some event) (next state started)
     | some (.error exception) => .error exception
     | none => terminate dispatcher server server.state
         (.exit (.tuple #[.atom "bad_return_value", returned])) true
   | .tuple ⟨[.atom "stop", reason, state]⟩ =>
-    holds server.callbacks state
+    holds server.callbacks state (some event)
       (terminate dispatcher { server with state } state (.exit reason) true)
   | returned => terminate dispatcher server server.state
       (.exit (.tuple #[.atom "bad_return_value", returned])) true
@@ -207,26 +241,46 @@ where
     let _ ← «send/2» dispatcher (.reference alias) (.tuple #[tag, reply])
     pure (.atom "ok")
 
+/-- Reply to a caller, as `gen_server:reply/2` does (`respond`). In a law whose
+servers keep their histories (`Dispatcher.histories`), a server adds
+`{reply, Caller, Reply}` to the replies of its current callback, which its
+history takes in once the callback ends (`holds`). -/
+@[expose] def respondRecorded (dispatcher : Dispatcher) (caller reply : Term) : Result :=
+  if !dispatcher.histories then respond dispatcher caller reply else
+  .get fun env =>
+    match env.recorded with
+    | some (.tuple ⟨[_, state, history, fresh]⟩) =>
+      .set { env with recorded := some (serverRecord state history
+          (.cons (.tuple #[.atom "reply", caller, reply]) fresh)) }
+        (respond dispatcher caller reply)
+    | _ => respond dispatcher caller reply
+
+/-- Without histories, replying records nothing (`respondRecorded`). -/
+theorem respondRecorded_of_plain {dispatcher : Dispatcher} (plain : dispatcher.histories = false)
+    (caller reply : Term) : respondRecorded dispatcher caller reply = respond dispatcher caller reply := by
+  simp [respondRecorded, plain]
+
 /-- Act on what `handle_call/3` returned, as `gen_server:handle_msg/3` does,
 continuing with `next`. `{stop, Reason, Reply, State}` replies once
 `terminate/2` ran, before the server exits. Returns without a reply are
 handled as `handle_info/2` returns are. A returned state is first checked with
 `holds`, before the reply. -/
 @[expose] def called (dispatcher : Dispatcher) (server : Server)
-    (next : Term → Action → Result) (caller returned : Term) : Result :=
+    (next : Term → Action → Result) (caller request returned : Term) : Result :=
+  let call (reply : Term) := some (.tuple #[.atom "call", request, reply, caller])
   match returned with
-  | .tuple ⟨[.atom "reply", reply, state]⟩ => holds server.callbacks state do
+  | .tuple ⟨[.atom "reply", reply, state]⟩ => holds server.callbacks state (call reply) do
     let _ ← respond dispatcher caller reply
     next state .infinity
   | .tuple ⟨[.atom "reply", reply, state, returnedAction]⟩ =>
     match action returnedAction with
-    | some (.ok started) => holds server.callbacks state do
+    | some (.ok started) => holds server.callbacks state (call reply) do
       let _ ← respond dispatcher caller reply
       next state started
     | some (.error exception) => .error exception
     | none => terminate dispatcher server server.state
         (.exit (.tuple #[.atom "bad_return_value", returned])) true
-  | .tuple ⟨[.atom "stop", reason, reply, state]⟩ => holds server.callbacks state <|
+  | .tuple ⟨[.atom "stop", reason, reply, state]⟩ => holds server.callbacks state (call reply) <|
     -- `try terminate(...) after reply(From, Reply) end`.
     Result.tryWith (terminate dispatcher { server with state } state (.exit reason) true)
       (fun value => do
@@ -235,7 +289,7 @@ handled as `handle_info/2` returns are. A returned state is first checked with
       fun exception => do
         let _ ← respond dispatcher caller reply
         .error exception
-  | returned => replied dispatcher server next returned
+  | returned => replied dispatcher server next (.tuple #[.atom "noreply_call", request, caller]) returned
 
 /-- Run a callback, as `gen_server:try_handle_*` do: a throw is its return
 value, which `next` acts on, and other exceptions end the server. -/
@@ -261,10 +315,14 @@ value, which `next` acts on, and other exceptions end the server. -/
 that does not define it keeps its state. -/
 @[expose] def info (dispatcher : Dispatcher) (server : Server) (next : Term → Action → Result)
     (message : Term) : Result :=
+  let event := Term.tuple #[.atom "info", message]
   match server.callbacks.«handle_info/2» with
-  | none => next server.state .infinity
+  | none =>
+    -- The state is unchanged, so only a server that keeps its history records.
+    if server.callbacks.histories then holds server.callbacks server.state (some event) (next server.state .infinity)
+    else next server.state .infinity
   | some handleInfo =>
-    run dispatcher server (handleInfo message server.state) (replied dispatcher server next)
+    run dispatcher server (handleInfo message server.state) (replied dispatcher server next event)
 
 /-- Handle a message, as `gen_server:decode_msg/6` and `gen_server:handle_msg/3`
 do, continuing with `next`. An `EXIT` message from the parent, which arrives
@@ -291,10 +349,10 @@ return. -/
     else info dispatcher server next message
   | .tuple ⟨[.atom "$gen_call", caller, request]⟩ =>
     run dispatcher server (handleCall server.callbacks request caller server.state)
-      (called dispatcher server next caller)
+      (called dispatcher server next caller request)
   | .tuple ⟨[.atom "$gen_cast", request]⟩ =>
     run dispatcher server (handleCast server.callbacks request server.state)
-      (replied dispatcher server next)
+      (replied dispatcher server next (.tuple #[.atom "cast", request]))
   | _ => info dispatcher server next message
 
 /-- What the server loop does next, as a term: `infinity`, `{timeout, Duration}`,
@@ -315,7 +373,7 @@ return. -/
 
 /-- The depth of a dispatcher: how many receives it runs down to. -/
 @[expose] def depth : Dispatcher → Nat
-  | ⟨_, _, _, some inner, _⟩ => depth inner + 1
+  | ⟨_, _, _, some inner, _, _⟩ => depth inner + 1
   | _ => 0
 
 /-- One action of the server loop, `gen_server:loop/4`, continuing with `next`.
@@ -333,7 +391,7 @@ return is handled as `handle_info/2`'s is. -/
   | .message message => handle dispatcher server next message
   | .continue continuation =>
     run dispatcher server (handleContinue server.callbacks continuation server.state)
-      (replied dispatcher server next)
+      (replied dispatcher server next (.tuple #[.atom "continue", continuation]))
 
 /-- A turn of the server loop, given `{State, Action}`: act, and
 start the next turn with the state and action the server continues with. Each
@@ -375,12 +433,12 @@ state is first checked with `holds`, before the starter is answered. -/
 @[expose] def initialized (dispatcher : Dispatcher) (module : Term) (callbacks : Callbacks)
     (starter self : PID) (tag returned : Term) : Result := do
   match returned with
-  | .tuple ⟨[.atom "ok", state]⟩ => holds callbacks state do
+  | .tuple ⟨[.atom "ok", state]⟩ => holds callbacks state none do
     let _ ← reply dispatcher starter tag "ack" (.tuple #[.atom "ok", .pid self])
     serve dispatcher ⟨module, callbacks, starter, self, state⟩ .infinity
   | .tuple ⟨[.atom "ok", state, returnedAction]⟩ =>
     match action returnedAction with
-    | some (.ok started) => holds callbacks state do
+    | some (.ok started) => holds callbacks state none do
       let _ ← reply dispatcher starter tag "ack" (.tuple #[.atom "ok", .pid self])
       serve dispatcher ⟨module, callbacks, starter, self, state⟩ started
     | some (.error exception) => .error exception

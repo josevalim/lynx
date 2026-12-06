@@ -1201,7 +1201,7 @@ private partial def termMap (map : FileMap) (pattern : Bool) (info : Span)
 private partial def termServersRoot (map : FileMap) (info : Span)
     (j : Json) : DecodeM (TSyntax `term) := do
   let result ← do
-      fields j ["kind", "servers", "roles", "turns", "instances", "publishes", "unlimited", "span"]
+      fields j ["kind", "servers", "roles", "turns", "instances", "publishes", "unlimited", "histories", "span"]
       let dispatcher ← requireDispatcher "run servers"
       if (← get).pureContext then throw "computations returning Except cannot run servers"
       let servers ← (← arr j "servers").mapM fun server => do
@@ -1211,11 +1211,12 @@ private partial def termServersRoot (map : FileMap) (info : Span)
         -- The law's invariant of this server's state, which its loop checks.
         let invariant ← match field server "invariant" with
           | .ok invariant => do
-            fields invariant ["var", "body"]
+            fields invariant ["var", "history", "body"]
             let var ← param map info (← field invariant "var")
+            let history ← param map info (← field invariant "history")
             let body ← term map info false (← field invariant "body")
             let value : TSyntax `term :=
-              Unhygienic.run `($(mkIdent ``Option.some) (fun $var:ident => $body))
+              Unhygienic.run `($(mkIdent ``Option.some) (fun $var:ident $history:ident => $body))
             pure #[Unhygienic.run `(Lean.Parser.Term.structInstField| invariant := $value)]
           | .error _ => pure #[]
         let callbacks ← behaviourCallbacks map info `Lynx.Servers.GenServer.Callbacks
@@ -1251,6 +1252,10 @@ private partial def termServersRoot (map : FileMap) (info : Span)
       if (field j "unlimited").isOk then
         return Unhygienic.run `($root $dispatcher [$servers,*] [$roles,*] $turns $instances
           $publishes $(mkIdent ``true))
+      -- Whether the servers keep their histories, for a law that reads them.
+      if (field j "histories").isOk then
+        return Unhygienic.run `($root $dispatcher [$servers,*] [$roles,*] $turns $instances
+          $publishes $(mkIdent ``false) $(mkIdent ``true))
       pure (Unhygienic.run `($root $dispatcher [$servers,*] [$roles,*] $turns $instances $publishes))
   return withSpan info.info result
 
@@ -1363,7 +1368,7 @@ private partial def termReceive (map : FileMap) (info : Span)
       let exhausted : TSyntax `term := Unhygienic.run
         `($(mkIdent ``Lynx.Exception.exhaustedBy) $(Syntax.mkStrLit depthReason))
       pure (Unhygienic.run `(match $outer:term with
-        | $dispatcherMk _ _ _ ($someId $dispatcherId:ident) _ => $computation
+        | $dispatcherMk _ _ _ ($someId $dispatcherId:ident) .. => $computation
         | _ => $error $exhausted))
   return withSpan info.info result
 

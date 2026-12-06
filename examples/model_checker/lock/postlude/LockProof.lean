@@ -64,7 +64,8 @@ private theorem Froms.append {caller : Term} (from' : IsFrom caller) : ∀ {wait
 
 /-- The lock's `handle_call/3` keeps it `Locked`, given that the call names
 a `{Pid, Tag}` caller, and sends only replies. -/
-theorem handleCall_locked (d : Dispatcher) (request caller state : Term) (holds : Locked state)
+theorem handleCall_locked (d : Dispatcher) (plain : d.histories = false) (request caller state : Term)
+    (holds : Locked state)
     (received : lockAllowed.receives [1] (.tuple #[.atom "$gen_call", caller, request])) :
     Result.Yields lockAllowed [1] (GenServer.CallReturn Locked (lockAllowed.receives [1]))
       (GenServer.CallReturn Locked (lockAllowed.receives [1]))
@@ -111,7 +112,7 @@ theorem handleCall_locked (d : Dispatcher) (request caller state : Term) (holds 
             subst same
             rename_i next rest _
             obtain ⟨first, others⟩ := froms
-            refine (GenServer.respond_yields _ _ _ fun _ _ _ _ =>
+            refine (GenServer.respondRecorded_yields _ plain _ _ fun _ _ _ _ =>
               serversAllowed_single fun _ _ same => by simp at same).bind fun _ _ => ?_
             simp only [Erlang.erlang.«is_map/1», Erlang.maps.update_of_getMapKeys holderOf, Erlang.maps.update_of_getMapKeys ((waiting_holder ..).trans waitingOf),
               Result.ofExcept_ok, Result.guard_eq, Result.tryWith_ok, Term.true, Result.ok_bind, pure]
@@ -125,9 +126,9 @@ theorem handleCall_locked (d : Dispatcher) (request caller state : Term) (holds 
 
 /-- The law's invariant holds of `Locked` states. -/
 theorem locked_holds {state : Term} (most : Term) (holds : Locked state) :
-    Elixir.LockProofsTest.«queues_only_while_held:invariant:lock/2» most state = .ok Term.true := by
+    Elixir.LockProofsTest.«queues_only_while_held:invariant:lock/3» most state .nil = .ok Term.true := by
   obtain ⟨entries, holder, waiting, rfl, holderOf, waitingOf, empty, held, froms⟩ := holds
-  unfold Elixir.LockProofsTest.«queues_only_while_held:invariant:lock/2»
+  unfold Elixir.LockProofsTest.«queues_only_while_held:invariant:lock/3»
   dsimp only
   simp only [holderOf, waitingOf]
   rcases held with rfl | ⟨pid, tag, rfl⟩
@@ -181,7 +182,7 @@ theorem locker_publishes {self : PID} (d : Dispatcher) (state : Term) :
   · exact .error
 
 /-- The lock's callbacks, as a law starts them, keep it `Locked`. -/
-theorem lock_keeps (d : Dispatcher) :
+theorem lock_keeps (d : Dispatcher) (plain : d.histories = false) :
     GenServer.Keeps lockAllowed [0 + 1]
       { «init/1» := some fun argument => Result.ofExcept (Elixir.Lock.«init/1» argument),
         «handle_call/3» := some fun request caller state => Elixir.Lock.«handle_call/3» d request caller state }
@@ -190,7 +191,7 @@ theorem lock_keeps (d : Dispatcher) :
   replies := serversAllowed_replies (index := 0) rfl
   call _ found request caller state holds received := by
     cases found
-    exact handleCall_locked _ _ _ _ holds received
+    exact handleCall_locked _ plain _ _ _ holds received
 
 /-- The lock's `init/1` starts it `Locked`. -/
 theorem lock_init : GenServer.InitReturn Locked (lockAllowed.receives [1])

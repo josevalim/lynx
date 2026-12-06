@@ -177,6 +177,34 @@ defmodule Lynx.ServersTest.CountingBumper do
   end
 end
 
+defmodule Lynx.ServersTest.Pairing do
+  # Defers its first caller until a second one arrives, then replies to both.
+  use Lynx.Recorder
+  use GenServer
+
+  def init(nil), do: {:ok, nil}
+
+  def handle_call(:pair, from, nil), do: {:noreply, from}
+
+  def handle_call(:pair, _from, waiting) do
+    GenServer.reply(waiting, :paired)
+    {:reply, :paired, nil}
+  end
+end
+
+defmodule Lynx.ServersTest.Pairer do
+  # Asks to be paired once.
+  use Lynx.Recorder
+  use Lynx.Client
+
+  def init(%{pairing: pairing}, _arg), do: pairing
+
+  def turn(pairing) do
+    :paired = GenServer.call(pairing, :pair, :infinity)
+    {:ok, pairing}
+  end
+end
+
 defmodule Lynx.ServersTest do
   use ExUnit.Case, async: true
   use Lynx.Case
@@ -190,6 +218,8 @@ defmodule Lynx.ServersTest do
     CountingBumper,
     Flipper,
     NamingBumper,
+    Pairer,
+    Pairing,
     SeeingBumper
   }
 
@@ -288,17 +318,16 @@ defmodule Lynx.ServersTest do
       invariants: [counter: is_integer(state) and state >= 0],
       proof: ~LEAN"""
       intro depth turns instances
-      have counted : ∀ state, «counter_counts:invariant:counter/2» start state = .ok Lynx.Term.true ↔
+      have counted : ∀ state, «counter_counts:invariant:counter/3» start state .nil = .ok Lynx.Term.true ↔
           ∃ count : Int, 0 ≤ count ∧ state = .integer count := by
         intro state
-        cases state <;> simp [«counter_counts:invariant:counter/2», Erlang.erlang.«is_integer/1»,
-          Lynx.Except.andAlso, Lynx.Term.true]
+        cases state <;> simp [«counter_counts:invariant:counter/3», Lynx.Except.andAlso, Lynx.Term.true]
       have started : ∃ count : Int, 0 ≤ count ∧ start = .integer count := by
         cases start <;> simp_all [«counter_counts:requires/1», Erlang.erlang.«is_integer/1»,
           Lynx.Except.andAlso, Lynx.Term.true]
       refine Lynx.Servers.invariably_of_allowed _ _ _ _ _ _
         (.ofRecords (Lynx.Servers.serversOk _) (Lynx.Servers.serversCarry _))
-        (fun _ _ => id) (.single (invariant := fun state => «counter_counts:invariant:counter/2» start state = _)
+        (fun _ _ => id) (.single (invariant := fun state => «counter_counts:invariant:counter/3» start state .nil = _)
           { allowed := fun _ holds => Lynx.Servers.serversOk_self (index := 0) rfl holds
             replies := fun _ _ _ _ _ => trivial
             call := fun _ found request caller state holds _ => ?_ }
@@ -324,24 +353,24 @@ defmodule Lynx.ServersTest do
       bound: :infinity,
       invariants: [counter: :lists.all(fn x -> :lists.all(&is_integer/1, [x]) end, [state])],
       proof: ~LEAN"""
-      have integer : ∀ n : Int, ∃ d : Nat, Lynx.apply «counter_stays_integer:invariant:counter/1»
-          Erlang.program.fun_table d (.integer n) = Lynx.Result.ok Lynx.Term.true :=
+      have integer : ∀ n : Int, ∃ d : Nat, Lynx.apply «counter_stays_integer:invariant:counter/2»
+          Erlang.program.fun_table d (.integer n) .nil = Lynx.Result.ok Lynx.Term.true :=
         fun n => ⟨2, by rfl⟩
       have other : ∀ (state : Lynx.Term) (d : Nat), (∀ n : Int, state ≠ .integer n) →
-          Lynx.apply «counter_stays_integer:invariant:counter/1» Erlang.program.fun_table d
-            state ≠ Lynx.Result.ok Lynx.Term.true := by
+          Lynx.apply «counter_stays_integer:invariant:counter/2» Erlang.program.fun_table d
+            state .nil ≠ Lynx.Result.ok Lynx.Term.true := by
         intro state d notInteger
         cases d with
         | zero => intro holds; cases holds
         | succ d =>
           cases state <;> first
             | exact absurd rfl (notInteger _)
-            | simp [«counter_stays_integer:invariant:counter/1», Erlang.lists.«all/2»,
-                «-counter_stays_integer:invariant:counter/1-fun-0-/1», «erlang:is_integer/1»,
+            | simp [«counter_stays_integer:invariant:counter/2», Erlang.lists.«all/2»,
+                «-counter_stays_integer:invariant:counter/2-fun-0-/1», «erlang:is_integer/1»,
                 Erlang.erlang.«is_function/2», Erlang.erlang.«is_integer/1», Lynx.Result.ofExcept,
                 Lynx.Result.tryWith, Lynx.Result.handle, Lynx.Result.bind]
-      have integers : ∀ state, (∃ d : Nat, Lynx.apply «counter_stays_integer:invariant:counter/1»
-          Erlang.program.fun_table d state = Lynx.Result.ok Lynx.Term.true) ↔
+      have integers : ∀ state, (∃ d : Nat, Lynx.apply «counter_stays_integer:invariant:counter/2»
+          Erlang.program.fun_table d state .nil = Lynx.Result.ok Lynx.Term.true) ↔
           ∃ n : Int, state = .integer n := by
         intro state
         refine ⟨fun ⟨d, holds⟩ => ?_, fun ⟨n, same⟩ => same ▸ integer n⟩
@@ -352,8 +381,8 @@ defmodule Lynx.ServersTest do
       refine Lynx.Servers.invariably_of_allowed _ _ _ _ _ _
         (.ofRecords (Lynx.Servers.serversOk _) (Lynx.Servers.serversCarry _))
         (fun _ _ => id) (.single (invariant := fun state => ∃ d : Nat,
-            Lynx.apply «counter_stays_integer:invariant:counter/1» Erlang.program.fun_table d
-              state = _)
+            Lynx.apply «counter_stays_integer:invariant:counter/2» Erlang.program.fun_table d
+              state .nil = _)
           { allowed := fun _ holds => Lynx.Servers.serversOk_self (index := 0) rfl holds
             replies := fun _ _ _ _ _ => trivial
             call := fun _ found request caller state holds _ => ?_ }
@@ -392,6 +421,46 @@ defmodule Lynx.ServersTest do
       bound: [turns: :infinity, instances: 1],
       invariants: [counter: is_boolean(state)],
       trust: :native,
+      proof: ~LEAN"""
+      lynx_check
+      """
+  end
+
+  # The callers a server deferred and has not replied to yet, from its
+  # history, oldest first.
+  def pending(history), do: pending(:lists.reverse(history), [])
+
+  defp pending([], waiting), do: waiting
+  defp pending([{:noreply_call, _, from} | rest], waiting), do: pending(rest, waiting ++ [from])
+
+  defp pending([{:reply, from, _} | rest], waiting),
+    do: pending(rest, :lists.delete(from, waiting))
+
+  defp pending([_ | rest], waiting), do: pending(rest, waiting)
+
+  laws "pairing" do
+    # Tests: an invariant reading the server's history, checked at every
+    # callback boundary, with a call deferred by `{:noreply, ...}` and replied
+    # to with `GenServer.reply/2` in a later callback, and `ensures:` reading
+    # the history the server ends with, most recent first: the reply the
+    # second call's callback sent is listed before the call's own event.
+    server_law pairing_pairs,
+      config: %{servers: %{pairing: {Pairing, nil}}, clients: %{pairers: {Pairer, nil}}},
+      bound: [turns: 1, instances: 2],
+      invariants: [pairing: pending(history) == if(state == nil, do: [], else: [state])],
+      ensures:
+        match?(
+          [
+            %{
+              history: [
+                {:reply, from, :paired},
+                {:call, :pair, :paired, _},
+                {:noreply_call, :pair, from}
+              ]
+            }
+          ],
+          servers.pairing
+        ),
       proof: ~LEAN"""
       lynx_check
       """

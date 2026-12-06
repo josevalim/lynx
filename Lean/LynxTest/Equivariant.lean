@@ -89,7 +89,7 @@ theorem effectful.equivariant (ρ : Renaming) (owner : PID) (x : Term) :
 tagged by the caller's pid, matched by equality, or a stop. -/
 def selective (lynxDispatch : Dispatcher) (_0 : Term) : Result Term :=
   match lynxDispatch with
-  | Dispatcher.mk _ _ _ (Option.some lynxDispatch) _ =>
+  | Dispatcher.mk _ _ _ (Option.some lynxDispatch) .. =>
     Result.receiveWith (Term.atom "infinity")
       (fun (_ : Environment) (message : Term) =>
         (match message with
@@ -117,7 +117,7 @@ with no clauses. -/
 
 def «self_guard/0» (lynxDispatch : Lynx.Dispatcher) : Lynx.Result Lynx.Term :=
   match lynxDispatch with
-  | Lynx.Dispatcher.mk _ _ _ (Option.some lynxDispatch) _ =>
+  | Lynx.Dispatcher.mk _ _ _ (Option.some lynxDispatch) .. =>
     Lynx.Result.receiveWith (Lynx.Term.atom "infinity")
       (fun (_lynxReceiveEnv : Lynx.Environment) (_1 : Lynx.Term) =>
         (let lynxReceiveNext := fun (_ : Unit) => (Option.none : Option Lynx.Term)
@@ -151,7 +151,7 @@ def «self_guard/0» (lynxDispatch : Lynx.Dispatcher) : Lynx.Result Lynx.Term :=
 
 def «poll/0» (lynxDispatch : Lynx.Dispatcher) : Lynx.Result Lynx.Term :=
   match lynxDispatch with
-  | Lynx.Dispatcher.mk _ _ _ (Option.some _) _ =>
+  | Lynx.Dispatcher.mk _ _ _ (Option.some _) .. =>
     Lynx.Result.receiveWith (Lynx.Term.integer 0)
       (fun (_lynxReceiveEnv : Lynx.Environment) (_0 : Lynx.Term) =>
         (let lynxReceiveNext := fun (_ : Unit) => (Option.none : Option Lynx.Term)
@@ -171,7 +171,7 @@ def «poll/0» (lynxDispatch : Lynx.Dispatcher) : Lynx.Result Lynx.Term :=
 
 def «sleep/1» (lynxDispatch : Lynx.Dispatcher) (_0 : Lynx.Term) : Lynx.Result Lynx.Term :=
   match lynxDispatch with
-  | Lynx.Dispatcher.mk _ _ _ (Option.some _) _ =>
+  | Lynx.Dispatcher.mk _ _ _ (Option.some _) .. =>
     Lynx.Result.receiveWith _0
       (fun (_ : Lynx.Environment) (_ : Lynx.Term) => (Option.none : Option Empty))
       (fun
@@ -184,7 +184,7 @@ def «sleep/1» (lynxDispatch : Lynx.Dispatcher) (_0 : Lynx.Term) : Lynx.Result 
 
 def «alias/0» (lynxDispatch : Lynx.Dispatcher) : Lynx.Result Lynx.Term :=
   match lynxDispatch with
-  | Lynx.Dispatcher.mk _ _ _ (Option.some _) _ =>
+  | Lynx.Dispatcher.mk _ _ _ (Option.some _) .. =>
     Lynx.Result.receiveWith (Lynx.Term.atom "infinity")
       (fun (_lynxReceiveEnv : Lynx.Environment) (_0 : Lynx.Term) =>
         (let lynxReceiveNext := fun (_ : Unit) =>
@@ -206,7 +206,7 @@ def «alias/0» (lynxDispatch : Lynx.Dispatcher) : Lynx.Result Lynx.Term :=
 
 def «lists/0» (lynxDispatch : Lynx.Dispatcher) : Lynx.Result Lynx.Term :=
   match lynxDispatch with
-  | Lynx.Dispatcher.mk _ _ _ (Option.some _) _ =>
+  | Lynx.Dispatcher.mk _ _ _ (Option.some _) .. =>
     Lynx.Result.receiveWith (Lynx.Term.integer 0)
       (fun (_lynxReceiveEnv : Lynx.Environment) (_0 : Lynx.Term) =>
         (let lynxReceiveNext := fun (_ : Unit) =>

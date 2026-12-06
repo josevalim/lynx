@@ -185,7 +185,7 @@ theorem server_stopping_normally_fails :
 /-- A counter whose loop checks the invariant that its count stays below
 `limit`. -/
 private def bounded (limit : Int) : GenServer.Callbacks :=
-  { counter with invariant := some fun count => pure (match count with
+  { counter with invariant := some fun count _ => pure (match count with
       | .integer n => if n < limit then .atom "true" else .atom "false"
       | _ => .atom "false") }
 
@@ -230,7 +230,7 @@ theorem invariant_violation_skips_terminate :
             | .integer n => .tuple #[.atom "stop", .atom "normal", .integer (n + 1)]
             | _ => .tuple #[.atom "noreply", count])
           «terminate/2» := some fun _ _ => .error (.exit (.atom "terminated"))
-          invariant := some fun count => pure (match count with
+          invariant := some fun count _ => pure (match count with
             | .integer 0 => .atom "true"
             | _ => .atom "nope") }
         caster 1 1)) = true := by
@@ -334,6 +334,39 @@ theorem exit_in_turn_does_not_settle :
             «turn/1» := some fun
               | .integer 0 => pure (ok (.integer 1))
               | _ => .error (.exit (.atom "normal")) } 3 1)) = true := by
+  decide +kernel
+
+/-! ### Histories -/
+
+/-- A dispatcher of a law whose servers keep their histories. -/
+private def recording : Dispatcher := Dispatcher.ofTable [] 4 true
+
+/-- A server without `handle_info/2`, whose casts keep its state. -/
+private def casting : GenServer.Callbacks :=
+  { «init/1» := some fun count => pure (ok count)
+    «handle_cast/2» := some fun _ count => pure (.tuple #[.atom "noreply", count]) }
+
+/-- A client that casts `bump` to the server, then sends it `hello`. -/
+private def castingClient : Client.Callbacks :=
+  { «init/2» := some fun servers _ => pure servers
+    «turn/1» := some fun servers => do
+      match servers with
+      | .map [(_, server)] =>
+        let _ ← Erlang.gen_server.«cast/2» recording server (.atom "bump")
+        let _ ← Erlang.erlang.«send/2» recording server (.atom "hello")
+        pure (ok servers)
+      | _ => pure (ok servers) }
+
+/-- A server keeping its history records a cast and a message it handles
+without `handle_info/2`, most recent first, and the law's checks read it in
+the server's entry. -/
+theorem histories_record_events :
+    Concurrent.check (settled 1 1 (meets [.atom "counter"] [.atom "callers"] 1 true
+        [fun servers _ => .ok (.atom (if same (.map [(.atom "counter", GenServer.list [.map [
+          (.atom "history", GenServer.list [.tuple #[.atom "info", .atom "hello"], .tuple #[.atom "cast", .atom "bump"]]),
+          (.atom "pid", .pid [1]), (.atom "state", .integer 0)]])]) servers then "true" else "false"))]))
+      128 (.start {} (Lynx.Servers.root recording [⟨.atom "counter", .atom "counter", casting, .integer 0⟩]
+        [⟨.atom "callers", castingClient, .nil⟩] 1 1 true false true)) = true := by
   decide +kernel
 
 end LynxTest.Servers

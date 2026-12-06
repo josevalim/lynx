@@ -121,7 +121,7 @@ def exported (table : FunTable) (module name : String) (arity : Nat) : Option Bo
 return without one. Pure entries consume no call depth. A pure caller reaches
 effectful entries only in programs without any, as translation makes the dynamic
 calls of other programs effectful, so they do not return there either. -/
-def step (table : FunTable) (inner : Option Dispatcher) : Dispatcher where
+def step (table : FunTable) (inner : Option Dispatcher) (histories : Bool := false) : Dispatcher where
   pure function arguments :=
     match lookup table function arguments with
     | .error exception => .error exception
@@ -154,15 +154,22 @@ def step (table : FunTable) (inner : Option Dispatcher) : Dispatcher where
   resolve := named table
   inner := inner
   exports := exported table
+  histories := histories
 
 /-- Dispatch through an immutable program table. The depth bounds nested calls
 through entries that dispatch further, including in spawned children, and
 nested receives, which run with `inner`, but not calls to pure entries;
 exceeding it does not return. The lemmas below describe how it calls table
 entries, and its body is exposed so closed programs can be evaluated. -/
-def ofTable (table : FunTable) : Nat → Dispatcher
-  | 0 => step table none
-  | depth + 1 => step table (some (ofTable table depth))
+def ofTable (table : FunTable) (depth : Nat) (histories : Bool := false) : Dispatcher :=
+  match depth with
+  | 0 => step table none histories
+  | depth + 1 => step table (some (ofTable table depth histories)) histories
+
+/-- A program's dispatcher keeps histories as it was built (`Dispatcher.histories`). -/
+@[simp] theorem ofTable_histories (table : FunTable) (depth : Nat) (histories : Bool) :
+    (ofTable table depth histories).histories = histories := by
+  cases depth <;> rfl
 
 /-- A pure entry runs without consuming call depth. -/
 theorem pure_pure {table : FunTable} {external : Bool} {depth arity : Nat} {module name : String} {captures arguments : Array Term}

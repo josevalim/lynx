@@ -26,6 +26,13 @@ public def apply (definition : Dispatcher → α) (table : Term.FunTable) (depth
 @[simp] public theorem apply_eq (definition : Dispatcher → α) (table : Term.FunTable) (depth : Nat) :
     apply definition table depth = definition (Dispatcher.ofTable table depth) := rfl
 
+/-- `apply`, in a law whose servers keep their histories (`Dispatcher.histories`). -/
+public def applyRecording (definition : Dispatcher → α) (table : Term.FunTable) (depth : Nat) : α :=
+  definition (Dispatcher.ofTable table depth true)
+
+@[simp] public theorem applyRecording_eq (definition : Dispatcher → α) (table : Term.FunTable) (depth : Nat) :
+    applyRecording definition table depth = definition (Dispatcher.ofTable table depth true) := rfl
+
 /-- Run a computation from a fresh runtime. Computations that make no process
 requests have a single run; use `concurrent` to state what every run of the
 others ends with. An `ok` or `error` outcome means every spawned process has

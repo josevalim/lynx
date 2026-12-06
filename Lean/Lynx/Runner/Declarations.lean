@@ -85,14 +85,17 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
     let depth := fresh "depth"
     let bound := fresh "bound"
     let apply := mkIdent ``Lynx.apply
-    let helper (callee : Ident) (level : String) : TSyntax `term :=
+    let helper (callee : Ident) (level : String) (recording := false) : TSyntax `term :=
+      let apply := if recording then mkIdent ``Lynx.applyRecording else apply
       if level == "pure" then Unhygienic.run `($callee $args*)
       else Unhygienic.run `($apply $callee $table $depth $args*)
-    -- Each helper is `{name, purity, dispatches}`.
+    -- Each helper is `{name, purity, dispatches}`, and the run of a law's
+    -- servers also says whether they keep their histories (`histories`).
     let helperOf (value : Json) : DecodeM (TSyntax `term × String) := do
-      fields value ["name", "purity", "dispatches"]
+      fields value ["name", "purity", "dispatches", "histories"]
       let level ← level value "purity" "dispatches"
-      pure (helper (functionName (← str value "name") arity) level, level)
+      let recording := (field value "histories").isOk
+      pure (helper (functionName (← str value "name") arity) level recording, level)
     let requirement ← match field j "requires" with
       | .error _ => pure none
       | .ok value => some <$> helperOf value
@@ -192,9 +195,11 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
           if invariant.isNull then return Unhygienic.run `(fun _ => True)
           fields invariant ["name", "purity", "dispatches"]
           let level ← level invariant "purity" "dispatches"
-          let callee := functionName (← str invariant "name") (arity + 1)
+          -- Its servers keep no history, so the invariant reads an empty one.
+          let callee := functionName (← str invariant "name") (arity + 2)
+          let nil := mkIdent ``Lynx.Term.nil
           if level == "pure" then
-            return Unhygienic.run `(fun $state:ident => $callee $args* $state = $exceptOk $trueTerm)
+            return Unhygienic.run `(fun $state:ident => $callee $args* $state $nil = $exceptOk $trueTerm)
           -- An invariant applying function values holds of a state when it returns
           -- `true` at some call depth of its own, whatever depth the servers run
           -- at, as applying a function value that dispatches further takes one
@@ -204,7 +209,7 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
           let invariantDepth := fresh "invariantDepth"
           let holds := mkIdent (if returnsExcept level then ``Except.ok else ``Lynx.Result.ok)
           pure (Unhygienic.run `(fun $state:ident => ∃ $invariantDepth:ident : $natType,
-            $apply $callee $table $invariantDepth $args* $state = $holds $trueTerm))
+            $apply $callee $table $invariantDepth $args* $state $nil = $holds $trueTerm))
         let server := functionName (← str unbounded "server") (arity + 2)
         let invariably := mkIdent `Lynx.Servers.invariably
         pure (Unhygienic.run `(∀ $depth:ident : $natType, ∀ $turns:ident $instances:ident : $termType,
@@ -293,7 +298,7 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
       let exhausted : TSyntax `term := Unhygienic.run
         `($(mkIdent ``Lynx.Exception.exhaustedBy) $(Syntax.mkStrLit depthReason))
       pure (Unhygienic.run `(match $dispatcherId:ident with
-        | $dispatcherMk _ _ _ ($someId $dispatcherId:ident) _ => $body
+        | $dispatcherMk _ _ _ ($someId $dispatcherId:ident) .. => $body
         | _ => $error $exhausted))
     let declaration := Unhygienic.run `(def $name $binders:bracketedBinder* : $resultType := $body)
     -- A simple definition has a declValSimple containing :=, body, suffix, and where.
@@ -330,7 +335,7 @@ named after the law, `name:server`, whose runs the theorem states settle,
 meeting the law's `ensures` or `reaches` property at the end. -/
 private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
   let .ok server := field j "server" | return none
-  fields server ["servers", "roles", "turns", "instances", "module", "dispatches", "publishes"]
+  fields server ["servers", "roles", "turns", "instances", "module", "dispatches", "publishes", "histories"]
   let name ← str j "name"
   let var (name : Json) : Json := Json.mkObj [("kind", "var"), ("name", name), ("span", Json.arr #[])]
   let params := (← arr j "params").map var
@@ -366,6 +371,13 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
     throw "a law whose clients take any number of turns states no ensures or reaches property"
   if !unlimited && !unbounded && kind == "none" then
     throw "a law over servers states an ensures or reaches property"
+  -- Whether the servers keep their histories, for a law that reads them,
+  -- which laws over any number of turns do not yet.
+  let histories ← match field server "histories" with
+    | .ok histories => histories.getBool?
+    | .error _ => pure false
+  if histories && (unbounded || unlimited) then
+    throw "a law over any number of turns cannot read the servers' histories yet"
   let invariants := servers.map fun target => (field target "invariant").toOption
   let lawParams := params
   let params := if unbounded then params ++ #[var (toJson "lynx_turns"), var (toJson "lynx_instances")]
@@ -378,8 +390,9 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
       | .obj entries => .obj (entries.erase "invariant")
       | other => other
     let state := var (toJson "state")
-    let call ← callOf invariant (lawParams.push state)
-    pure (target.setObjVal! "invariant" (Json.mkObj [("var", state), ("body", call)]))
+    let history := var (toJson "history")
+    let call ← callOf invariant ((lawParams.push state).push history)
+    pure (target.setObjVal! "invariant" (Json.mkObj [("var", state), ("history", history), ("body", call)]))
   let roles ← arr server "roles"
   let count (key : String) : Except String Json := do
     if unbounded then return var (toJson s!"lynx_{key}")
@@ -394,6 +407,7 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
     ("roles", Json.arr roles), ("turns", ← count "turns"),
     ("instances", instances), ("publishes", toJson publishes), ("span", Json.arr #[])]
   let body := if unlimited then body.setObjVal! "unlimited" (toJson true) else body
+  let body := if histories then body.setObjVal! "histories" (toJson true) else body
   let definition := Json.mkObj [("kind", "def"), ("name", toJson s!"{name}:server"),
     ("params", Json.arr params), ("body", body), ("purity", "concurrent"), ("span", Json.arr #[])]
   let definition := match field server "dispatches" with
@@ -422,8 +436,9 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
   let accept := Json.mkObj [("servers", Json.arr (← names servers)),
     ("roles", Json.arr (← names roles)), ("instances", toJson instances),
     ("publishes", toJson publishes), ("checks", Json.arr #[← field j kind])]
-  let statement := (((statement.setObjVal! stated (Json.mkObj [("name", toJson s!"{name}:server"),
-    ("purity", "concurrent")])).setObjVal! "servers" (toJson servers.size)).setObjVal!
+  let run := Json.mkObj [("name", toJson s!"{name}:server"), ("purity", "concurrent")]
+  let run := if histories then run.setObjVal! "histories" (toJson true) else run
+  let statement := (((statement.setObjVal! stated run).setObjVal! "servers" (toJson servers.size)).setObjVal!
     "clients" (toJson (roles.size * instances))).setObjVal! "accept" accept
   return some (definition, statement)
 

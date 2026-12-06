@@ -38,9 +38,9 @@ def «cast/2» (dispatcher : Dispatcher) (server request : Term) : Result :=
   GenServer.cast dispatcher server request
 
 /-- Reply to a caller, as `GenServer.reply/2` does through `gen:reply/2`
-(`Lynx.Servers.GenServer.respond`), returning `ok`. -/
+(`Lynx.Servers.GenServer.respondRecorded`), returning `ok`. -/
 def «reply/2» (dispatcher : Dispatcher) (client reply : Term) : Result :=
-  GenServer.respond dispatcher client reply
+  GenServer.respondRecorded dispatcher client reply
 
 /-- Stop a server and wait for it to end, as `GenServer.stop/3` does,
 returning `ok`: a server stopping itself exits with `calling_self`, and exits

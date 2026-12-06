@@ -67,7 +67,7 @@ structure Keeps (ok : Allowed) (self : PID) (callbacks : Callbacks) (invariant :
   allowed : ∀ state, invariant state → ok self state
   /-- The server replies `{Tag, Reply}` to the callers `{To, Tag}` it was asked by. -/
   replies : ∀ to tag reply target, Asked ok self (.tuple #[to, tag]) → ok.receives target (.tuple #[tag, reply])
-  checks : ∀ check, callbacks.invariant = some check → ∀ state, Result.Publishes ok self none (check state) := by
+  checks : ∀ check, callbacks.invariant = some check → ∀ state, Result.Publishes ok self none (check state .nil) := by
     intro _ found; cases found
   call : ∀ handleCall, callbacks.«handle_call/3» = some handleCall → ∀ request caller state, invariant state →
     ok.receives self (.tuple #[.atom "$gen_call", caller, request]) →
@@ -92,6 +92,9 @@ structure Keeps (ok : Allowed) (self : PID) (callbacks : Callbacks) (invariant :
   terminate : ∀ terminate, callbacks.«terminate/2» = some terminate → ∀ reason state,
     Result.Publishes ok self none (terminate reason state) := by
     intro _ found; cases found
+  /-- The server keeps no history, which laws over any number of clients and
+  turns do not read yet, so its invariant reads an empty one. -/
+  noHistory : callbacks.histories = false := by rfl
 
 /-- `send/2` publishes nothing, sends only a message `ok` allows any process
 to receive, and throws nothing. -/
@@ -166,6 +169,15 @@ theorem respond_publishes (dispatcher : Dispatcher) (caller reply : Term)
     Result.Publishes ok self none (respond dispatcher caller reply) :=
   (respond_yields (throwing := fun _ => True) dispatcher caller reply replies).publishes
 
+/-- Replying in a law whose servers keep no histories, as `GenServer.reply/2`
+does (`respondRecorded`), yields as `respond` does (`respond_yields`). -/
+theorem respondRecorded_yields (dispatcher : Dispatcher) (plain : dispatcher.histories = false)
+    (caller reply : Term) {throwing : Term → Prop}
+    (replies : ∀ to tag, caller = .tuple #[to, tag] → ∀ target, ok.receives target (.tuple #[tag, reply])) :
+    Result.Yields ok self (fun _ => True) throwing (respondRecorded dispatcher caller reply) := by
+  rw [respondRecorded_of_plain plain]
+  exact respond_yields dispatcher caller reply replies
+
 private theorem processInfo_publishes (dispatcher : Dispatcher) (target item : Term) :
     Result.Publishes ok self none («process_info/2» dispatcher target item) := by
   unfold «process_info/2»
@@ -199,10 +211,10 @@ private theorem terminate_publishes {callbacks : Callbacks} {invariant : Term �
 whether or not it records its states. -/
 theorem Keeps.law {callbacks : Callbacks} {invariant : Term → Prop} (keeps : Keeps ok self callbacks invariant)
     (publishes : Bool) :
-    Keeps ok self { callbacks with publishes } invariant :=
+    Keeps ok self { callbacks with publishes, histories := false } invariant :=
   match keeps with
-  | ⟨allowed, replies, checks, call, cast, info, continued, terminate⟩ =>
-    ⟨allowed, replies, checks, call, cast, info, continued, terminate⟩
+  | ⟨allowed, replies, checks, call, cast, info, continued, terminate, _⟩ =>
+    ⟨allowed, replies, checks, call, cast, info, continued, terminate, rfl⟩
 
 private theorem observed_publishes {callbacks : Callbacks} {invariant : Term → Prop}
     (keeps : Keeps ok self callbacks invariant) {state : Term} (holding : invariant state) {next : Result}
@@ -215,8 +227,11 @@ private theorem observed_publishes {callbacks : Callbacks} {invariant : Term →
 
 private theorem holds_publishes {callbacks : Callbacks} {invariant : Term → Prop}
     (keeps : Keeps ok self callbacks invariant) {state : Term} (holding : invariant state) {next : Result}
-    (rest : Result.Publishes ok self none next) : Result.Publishes ok self none (holds callbacks state next) := by
+    {event : Option Term} (rest : Result.Publishes ok self none next) :
+    Result.Publishes ok self none (holds callbacks state event next) := by
   unfold holds
+  simp only [Keeps.noHistory keeps, Bool.false_eq_true, ↓reduceIte]
+  unfold checked
   split
   · exact observed_publishes keeps holding rest
   · rename_i check found
@@ -255,8 +270,8 @@ private theorem replied_publishes {callbacks : Callbacks} {invariant : Term → 
     (same : server.callbacks = callbacks) {next : Term → Action → Result}
     (rest : ∀ state action, invariant state → Delivers (ok.receives self) action →
       Result.Publishes ok self none (next state action))
-    {returned : Term} (holding : InfoReturn invariant (ok.receives self) returned) :
-    Result.Publishes ok self none (replied dispatcher server next returned) := by
+    {event returned : Term} (holding : InfoReturn invariant (ok.receives self) returned) :
+    Result.Publishes ok self none (replied dispatcher server next event returned) := by
   subst same
   unfold replied
   split
@@ -275,9 +290,9 @@ private theorem called_publishes {callbacks : Callbacks} {invariant : Term → P
     (same : server.callbacks = callbacks) {next : Term → Action → Result}
     (rest : ∀ state action, invariant state → Delivers (ok.receives self) action →
       Result.Publishes ok self none (next state action))
-    (caller : Term) (asked : Asked ok self caller) {returned : Term}
+    (caller : Term) (asked : Asked ok self caller) {request returned : Term}
     (holding : CallReturn invariant (ok.receives self) returned) :
-    Result.Publishes ok self none (called dispatcher server next caller returned) := by
+    Result.Publishes ok self none (called dispatcher server next caller request returned) := by
   obtain ⟨info, call⟩ := holding
   unfold called
   split
@@ -333,7 +348,8 @@ private theorem handle_publishes {callbacks : Callbacks} {invariant : Term → P
   have info : Result.Publishes ok self none (info dispatcher server next message) := by
     unfold info
     split
-    · exact rest _ _ holding trivial
+    · simp only [same, Keeps.noHistory keeps, Bool.false_eq_true, ↓reduceIte]
+      exact rest _ _ holding trivial
     · rename_i handleInfo found
       rw [same] at found
       exact run_publishes keeps dispatcher same (Keeps.info keeps _ found _ _ holding delivered)

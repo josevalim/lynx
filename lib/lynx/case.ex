@@ -418,14 +418,16 @@ defmodule Lynx.Case do
             Lynx.Servers.invariably [invariant, ...]
               (Lynx.apply «name:server/n» table depth args turns instances)
 
-      with each pure invariant a `fun state => ... = Except.ok Lynx.Term.true`,
-      or `fun _ => True` for servers without one, in the order of their
+      with each pure invariant a `fun state => «name:invariant:server/n»
+      args state .nil = Except.ok Lynx.Term.true`, as its server keeps no
+      history (invariants of such laws cannot read `history` yet), or
+      `fun _ => True` for servers without one, in the order of their
       names, and `table` the program's function table, if any. Applying a
       function value that dispatches further takes a level of call depth, so
       an invariant that applies function values holds at a depth of its own,
       `fun state => ∃ invariantDepth, Lynx.apply ... table invariantDepth
-      args state = ok Lynx.Term.true`, with `Lynx.Result.ok` when a function
-      value of the program may need a process.
+      args state .nil = ok Lynx.Term.true`, with `Lynx.Result.ok` when a
+      function value of the program may need a process.
 
       `Lynx.Servers.invariably_root` proves it from callbacks that keep
       stronger invariants, which imply the law's (`Lynx.Servers.GenServer.Keeps`),
@@ -474,7 +476,9 @@ defmodule Lynx.Case do
           servers = %{lock: [%{pid: pid, state: state}]}
           clients = %{lockers: [%{pid: pid, state: state}, ...]}
 
-      Each server name has a list of one instance. Every server records each
+      Each server name has a list of one instance. When the servers keep
+      their histories (see `:invariants`), each server's entry also has its
+      history, as `history`. Every server records each
       state its callbacks return, where invariants are checked, and every
       client the state it exits with, once its turns are used or
       `c:Lynx.Client.turn/1` stops it, which no other process sees until the
@@ -482,7 +486,7 @@ defmodule Lynx.Case do
       state, the state its last finished callback returned, and `clients`
       every client's last one. Recording adds steps that every run takes
       alone, so servers only record in laws whose property reads `servers`
-      or `clients`, while clients always do, as the run checks that they
+      or `clients`, or that keep their histories, while clients always do, as the run checks that they
       ended without failing. In laws whose property reads them, the root then
       also checks that the servers and clients are its first children,
       failing with `{:lynx_pids, pids}` otherwise, as when a server spawns a
@@ -495,9 +499,23 @@ defmodule Lynx.Case do
       process.
 
     * `:invariants` — a keyword list from server names to a property of
-      that server's own state, which it reads as `state`:
+      that server's own state, which it reads as `state`, and of its
+      history, which it reads as `history`:
 
           invariants: [lock: state.holder != nil or state.waiting == []]
+
+      The history is the server's conversation, most recent first: `{:call,
+      request, reply, from}` for a call `c:GenServer.handle_call/3` replied
+      to, by returning `{:reply, ...}` or `{:stop, _, reply, _}`,
+      `{:noreply_call, request, from}` for one it did not, `{:reply, from,
+      reply}` for each reply the server sent with `GenServer.reply/2`, in
+      the callback or a later one, `{:cast, request}`, `{:info, message}`,
+      including `:timeout`, and `{:continue, continuation}`. The replies a
+      callback sends come after its own event, so they are listed before it,
+      and the replies of other processes are not recorded. Pair a `:noreply_call` with its `:reply` by
+      `from`. Servers keep their histories only in laws whose invariants read
+      `history` or whose `ensures:` or `reaches:` mentions `:history`, and
+      laws whose clients take any number of turns cannot read them yet.
 
       Each property may also read the law's arguments, and nothing else: it
       may not use the server's process, as `self/0`, `make_ref/0`, or the
@@ -510,7 +528,9 @@ defmodule Lynx.Case do
       and a property that raises ends the server as a crash does. Either
       fails the run, as a failed assertion would, so invariants are checked
       alongside the law's `:ensures` or `:reaches`, if any. As each server
-      checks its own state, invariants add no steps to the runs.
+      checks its own state, invariants add no steps to the runs, but keeping
+      a history does: a server records it at each callback's end, and each
+      `GenServer.reply/2` adds to it, in steps every run takes alone.
 
   ## Proofs
 
@@ -575,7 +595,8 @@ defmodule Lynx.Case do
     # in the module body, so the translator checks it.
     {expected, reaches?, proof} = law_options(env, opts, [:config, :bound, :invariants], false)
 
-    for param <- [:state, :servers, :clients, :lynx_turns, :lynx_instances], param in params do
+    for param <- [:state, :history, :servers, :clients, :lynx_turns, :lynx_instances],
+        param in params do
       compile_error!(env, "server law arguments cannot be named #{param}")
     end
 
@@ -625,6 +646,14 @@ defmodule Lynx.Case do
     law_publishes? = reads_states?(expected)
     law = Map.put(law, :publishes, law_publishes?)
 
+    # Servers keep their histories only for an invariant that reads them, or a
+    # property that mentions them.
+    law_histories? =
+      Enum.any?(invariants, fn {_, _, expression} -> reads_var?(expression, :history) end) or
+        mentions_history?(expected)
+
+    law = if law_histories?, do: Map.put(law, :histories, true), else: law
+
     law =
       cond do
         expected == nil -> law
@@ -661,11 +690,18 @@ defmodule Lynx.Case do
 
     invariants =
       for {_server, helper, expression} <- invariants do
+        # An invariant that does not read `history` is given it out of reach.
+        history =
+          if reads_var?(expression, :history),
+            do: {:history, [generated: true], nil},
+            else: Macro.unique_var(:history, __MODULE__)
+
         quote generated: true do
           @doc false
           def unquote(helper)(
                 unquote_splicing(helper_args),
-                unquote({:state, [generated: true], nil})
+                unquote({:state, [generated: true], nil}),
+                unquote(history)
               ),
               do: unquote(expression)
         end
@@ -708,6 +744,28 @@ defmodule Lynx.Case do
       end
 
     {law, Keyword.take(opts, [:trust, :bound]), definition}
+  end
+
+  # Whether an expression reads a variable.
+  defp reads_var?(expression, name) do
+    {_, found?} =
+      Macro.prewalk(expression, false, fn
+        {^name, _, context} = ast, _found? when is_atom(context) -> {ast, true}
+        ast, found? -> {ast, found?}
+      end)
+
+    found?
+  end
+
+  # Whether an expression mentions the `:history` key of the servers' entries.
+  defp mentions_history?(expression) do
+    {_, found?} =
+      Macro.prewalk(expression, false, fn
+        :history = ast, _found? -> {ast, true}
+        ast, found? -> {ast, found?}
+      end)
+
+    found?
   end
 
   # Whether an expression reads the `servers` or `clients` variable.
