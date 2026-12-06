@@ -50,7 +50,7 @@ defmodule DecimalProofsTest do
       requires: is_integer(integer),
       ensures: Decimal.to_integer(Decimal.new(integer)) === integer,
       proof: ~LEAN"""
-      cases integer <;> simp [«integer_round_trip:requires/1», Erlang.erlang.«is_integer/1»] at requires
+      cases integer <;> simp [«integer_round_trip:requires/1»] at requires
       rename_i n
       by_cases zero : n = 0
       · subst zero
@@ -68,7 +68,7 @@ defmodule DecimalProofsTest do
         Decimal.compare(Decimal.new(left), Decimal.new(right)) === integer_order(left, right),
       proof: ~LEAN"""
       cases left <;> cases right <;>
-        simp [«integer_compare:requires/2», Erlang.erlang.«is_integer/1»] at requires
+        simp [«integer_compare:requires/2»] at requires
       rename_i a b
       have created (n : Int) : Elixir.Decimal.«new/1» (.integer n) = .ok (.map [
           (.atom "__struct__", .atom "Elixir.Decimal"), (.atom "exp", .integer 0),
@@ -108,13 +108,13 @@ defmodule DecimalProofsTest do
             (.atom "__struct__", .atom "Elixir.Decimal"), (.atom "sign", .integer s),
             (.atom "coef", .integer c), (.atom "exp", .integer e)]) := by
         rcases sign with rfl | rfl <;>
-          simp [Elixir.Decimal.«new/3», Erlang.erlang.«=:=/2», Erlang.erlang.«is_integer/1»,
+          simp [Elixir.Decimal.«new/3», Erlang.erlang.«=:=/2»,
             Erlang.erlang.«>=/2», Int.isGE_compare, nonneg]
       simp [«same_exponent_compare:requires/5»] at requires
       obtain ⟨⟨⟨⟨⟨⟨int1, nonneg1⟩, int2⟩, nonneg2⟩, int3⟩, valid1⟩, valid2⟩ := requires
-      cases coef1 <;> simp [Erlang.erlang.«is_integer/1»] at int1
-      cases coef2 <;> simp [Erlang.erlang.«is_integer/1»] at int2
-      cases exp <;> simp [Erlang.erlang.«is_integer/1»] at int3
+      cases coef1 <;> simp at int1
+      cases coef2 <;> simp at int2
+      cases exp <;> simp at int3
       rename_i c1 c2 e
       simp at nonneg1 nonneg2
       replace valid1 : sign1 = .integer 1 ∨ sign1 = .integer (-1) := by

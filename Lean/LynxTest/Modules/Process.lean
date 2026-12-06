@@ -89,7 +89,7 @@ theorem successive_references_are_distinct (env : Environment) :
 
 theorem reference_type_guard (input : Term) :
     «is_reference/1» input = .ok Term.true ↔ ∃ id, input = .reference id := by
-  cases input <;> simp [«is_reference/1», Term.true, Term.false]
+  cases input <;> simp [Term.true, Term.false]
 
 theorem make_ref_is_effectful :
     ¬ Result.IsReadOnly («make_ref/0» noFunctions) ∧ ¬ Result.IsPure («make_ref/0» noFunctions) := by

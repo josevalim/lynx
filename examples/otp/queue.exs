@@ -347,8 +347,7 @@ defmodule QueueProofsTest do
         | case2 _ _ ih => simpa [«proper_list/1»] using ih
         | case3 t notNil notCons => simp_all [«proper_list/1»]
 
-      cases index <;> simp [«split_preserves_ordered_partition:requires/2»,
-        Erlang.erlang.«is_integer/1»] at requires
+      cases index <;> simp [«split_preserves_ordered_partition:requires/2»] at requires
       rename_i k
       have nonnegative : 0 ≤ k := by
         by_cases h : 0 ≤ k <;> simp [h] at requires <;> omega
@@ -396,10 +395,9 @@ defmodule QueueProofsTest do
       match fields with
       | [] | [_] | _ :: _ :: _ :: _ => simp at requires
       | [rear, front] =>
-        cases rear <;> simp [
-          Erlang.erlang.«is_list/1», Erlang.erlang.«and/2»] at requires
+        cases rear <;> simp [Erlang.erlang.«and/2»] at requires
         all_goals cases front <;> simp at requires
-        all_goals simp [«reverse_involution:ensures/1», Erlang.erlang.«is_list/1»,
+        all_goals simp [«reverse_involution:ensures/1»,
           Erlang.erlang.«and/2», Erlang.queue.«reverse/1», Erlang.erlang.«=:=/2»]
       """
 
@@ -414,10 +412,9 @@ defmodule QueueProofsTest do
       match fields with
       | [] | [_] | _ :: _ :: _ :: _ => simp at requires
       | [rear, front] =>
-        cases rear <;> simp [
-          Erlang.erlang.«is_list/1», Erlang.erlang.«and/2»] at requires
+        cases rear <;> simp [Erlang.erlang.«and/2»] at requires
         all_goals cases front <;> simp at requires
-        all_goals simp [«reverse_exchanges_ends:ensures/2», Erlang.erlang.«is_list/1»,
+        all_goals simp [«reverse_exchanges_ends:ensures/2»,
           Erlang.erlang.«and/2», Erlang.queue.«reverse/1», Erlang.queue.«in/2»,
           Erlang.queue.«in_r/2», Erlang.erlang.«=:=/2»]
         all_goals split <;> simp_all
@@ -433,10 +430,9 @@ defmodule QueueProofsTest do
       match fields with
       | [] | [_] | _ :: _ :: _ :: _ => simp at requires
       | [rear, front] =>
-        cases rear <;> simp [
-          Erlang.erlang.«is_list/1», Erlang.erlang.«and/2»] at requires
+        cases rear <;> simp [Erlang.erlang.«and/2»] at requires
         all_goals cases front <;> simp at requires
-        all_goals simp [«front_insert_peek:ensures/2», Erlang.erlang.«is_list/1»,
+        all_goals simp [«front_insert_peek:ensures/2»,
           Erlang.erlang.«and/2», Erlang.queue.«in_r/2», Erlang.queue.«peek/1», Erlang.erlang.«=:=/2»]
         all_goals split <;> simp_all
       """

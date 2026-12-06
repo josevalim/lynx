@@ -3083,7 +3083,7 @@ defmodule JsonProofsTest do
               cases elements
               refine ⟨bin [91, 93], ?_, flat_bin _⟩
               unfold «do_encode/2»
-              simp [«do_encode_list/2», Erlang.erlang.«is_list/1»]
+              simp [«do_encode_list/2»]
             | cons x xs =>
               cases elements with
               | cons head tail =>
@@ -3096,7 +3096,7 @@ defmodule JsonProofsTest do
               refine ⟨.cons (.integer 91) (.cons xio lio), ?_, flat_byte 91 _ _
                 (flat_join _ _ _ _ xflat lflat)⟩
               unfold «do_encode/2»
-              simp [Erlang.erlang.«is_list/1», «do_encode_list/2», Erlang.erlang.«is_function/2»]
+              simp [«do_encode_list/2», Erlang.erlang.«is_function/2»]
               rw [xres, Lynx.Except.ok_bind, lres, Lynx.Except.ok_bind]
           case encodesObj =>
             intro fields ih t depth represents bound
@@ -3105,7 +3105,7 @@ defmodule JsonProofsTest do
             cases represents with
             | obj bindings =>
             unfold «do_encode/2»
-            simp [Erlang.erlang.«is_list/1», «do_encode_map/2», Erlang.erlang.«is_function/2»,
+            simp [«do_encode_map/2», Erlang.erlang.«is_function/2»,
               Erlang.erts_internal.«mc_iterator/1»]
             generalize Term.mapEntries _ = es at bindings ⊢
             have below : ∀ f ∈ fields, f.2.depth < k := fun f mem => by
@@ -3257,14 +3257,14 @@ defmodule JsonProofsTest do
                 rw [«fields?/2».eq_def] at returned
                 simp only [List.map_cons] at returned
                 rcases key with _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | ⟨bytes, last, valid⟩
-                all_goals try (simp [Erlang.erlang.«is_binary/1»] at returned; done)
+                all_goals try (simp at returned; done)
                 obtain ⟨_ | k, bound⟩ := last
                 rotate_left
-                · simp [Erlang.erlang.«is_binary/1»] at returned
+                · simp at returned
                 rcases bytes with ⟨data⟩
                 have same : Term.bitstring ⟨data⟩ ⟨0, bound⟩ valid = bin data.toList := rfl
                 simp only [same] at returned
-                simp [Erlang.erlang.«is_binary/1»] at returned
+                simp at returned
                 obtain ⟨⟨keyValid, valueValid⟩, restValid⟩ := returned
                 obtain ⟨v, head, vDepth⟩ := smaller value positive valueValid
                 obtain ⟨fs, tail, fDepth⟩ := ih restValid
@@ -3285,43 +3285,36 @@ defmodule JsonProofsTest do
               · subst no; exact ⟨.bool false, by simpa using Represents.bool false, by simp [Json.depth]⟩
               by_cases null : name = "null"
               · subst null; exact ⟨.null, .null, by simp [Json.depth]⟩
-              simp [Erlang.erlang.«is_integer/1», Erlang.erlang.«is_float/1», Erlang.erlang.«is_list/1», Erlang.erlang.«is_map/1»,
-                yes, no, null] at returned
+              simp [yes, no, null] at returned
             | bitstring bytes last valid =>
               by_cases aligned : last = 0
               · subst aligned
                 rcases bytes with ⟨data⟩
                 have same : Term.bitstring ⟨data⟩ 0 valid = bin data.toList := by simp
                 simp only [same] at returned ⊢
-                simp [Erlang.erlang.«is_integer/1», Erlang.erlang.«is_float/1»] at returned
+                simp at returned
                 exact ⟨.str data.toList (utf8_bytes _ _ (Nat.le_refl _) returned), .str _ _,
                   by simp [Json.depth]⟩
               · obtain ⟨_ | k, bound⟩ := last
                 · exact absurd rfl aligned
-                · simp [Erlang.erlang.«is_integer/1», Erlang.erlang.«is_float/1», Erlang.erlang.«is_list/1»,
-                    Erlang.erlang.«is_map/1»] at returned
+                · simp at returned
             | nil | cons _ _ =>
               by_cases positive : 0 < m
-              · simp [Erlang.erlang.«is_integer/1», Erlang.erlang.«is_float/1», Erlang.erlang.«is_list/1»,
-                  Erlang.erlang.«>/2», Ordering.isGT_iff_eq_gt, Int.compare_eq_gt, positive]
+              · simp [Erlang.erlang.«>/2», Ordering.isGT_iff_eq_gt, Int.compare_eq_gt, positive]
                   at returned
                 obtain ⟨l, elements, lDepth⟩ := values _ _ (Nat.lt_succ_self _) positive returned
                 exact ⟨.arr l, .arr elements, by simp [Json.depth]; omega⟩
-              · simp [Erlang.erlang.«is_integer/1», Erlang.erlang.«is_float/1», Erlang.erlang.«is_list/1»,
-                  Erlang.erlang.«is_map/1», Erlang.erlang.«>/2», Ordering.isGT_iff_eq_gt,
+              · simp [Erlang.erlang.«>/2», Ordering.isGT_iff_eq_gt,
                   Int.compare_eq_gt, positive] at returned
             | map entries =>
               by_cases positive : 0 < m
-              · simp [Erlang.erlang.«is_integer/1», Erlang.erlang.«is_float/1», Erlang.erlang.«is_list/1»,
-                  Erlang.erlang.«is_map/1», Erlang.erlang.«>/2», Ordering.isGT_iff_eq_gt,
+              · simp [Erlang.erlang.«>/2», Ordering.isGT_iff_eq_gt,
                   Int.compare_eq_gt, positive, Erlang.maps.«to_list/1»] at returned
                 obtain ⟨fs, bindings, fDepth⟩ := fields _ positive returned
                 exact ⟨.obj fs, .obj bindings, by simp [Json.depth]; omega⟩
-              · simp [Erlang.erlang.«is_integer/1», Erlang.erlang.«is_float/1», Erlang.erlang.«is_list/1»,
-                  Erlang.erlang.«is_map/1», Erlang.erlang.«>/2», Ordering.isGT_iff_eq_gt,
+              · simp [Erlang.erlang.«>/2», Ordering.isGT_iff_eq_gt,
                   Int.compare_eq_gt, positive] at returned
-            | _ => simp [Erlang.erlang.«is_integer/1», Erlang.erlang.«is_float/1», Erlang.erlang.«is_list/1»,
-                Erlang.erlang.«is_map/1»] at returned
+            | _ => simp at returned
 
         simp only [«json_roundtrip:requires/1», «supported?/1»] at requires
         obtain ⟨v, represents, bound⟩ := extract 64 data requires

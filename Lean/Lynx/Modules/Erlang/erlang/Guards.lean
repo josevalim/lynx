@@ -29,11 +29,13 @@ def «not/1» : Term → Except Exception Term
   | .atom "false" => .ok Term.true
   | _ => .error (.error (.atom "badarg"))
 
-def «is_atom/1» (input : Term) : Except Exception Term :=
-  .ok (match input with | .atom _ => Term.true | _ => Term.false)
+def «is_atom/1» : Term → Except Exception Term
+  | .atom _ => .ok Term.true
+  | _ => .ok Term.false
 
-def «is_tuple/1» (input : Term) : Except Exception Term :=
-  .ok (match input with | .tuple _ => Term.true | _ => Term.false)
+def «is_tuple/1» : Term → Except Exception Term
+  | .tuple _ => .ok Term.true
+  | _ => .ok Term.false
 
 def «tuple_size/1» : Term → Except Exception Term
   | .tuple entries => .ok (.integer entries.size)
@@ -56,23 +58,29 @@ def «setelement/3» (index input value : Term) : Except Exception Term :=
     else throw (.error (.atom "badarg"))
   | _, _ => throw (.error (.atom "badarg"))
 
-def «is_pid/1» (input : Term) : Except Exception Term :=
-  .ok (match input with | .pid _ => Term.true | _ => Term.false)
+def «is_pid/1» : Term → Except Exception Term
+  | .pid _ => .ok Term.true
+  | _ => .ok Term.false
 
-def «is_reference/1» (input : Term) : Except Exception Term :=
-  .ok (match input with | .reference _ => Term.true | _ => Term.false)
+def «is_reference/1» : Term → Except Exception Term
+  | .reference _ => .ok Term.true
+  | _ => .ok Term.false
 
-def «is_function/1» (input : Term) : Except Exception Term :=
-  .ok (match input with | .function _ _ _ _ _ => Term.true | _ => Term.false)
+def «is_function/1» : Term → Except Exception Term
+  | .function _ _ _ _ _ => .ok Term.true
+  | _ => .ok Term.false
 
-def «is_number/1» (input : Term) : Except Exception Term :=
-  .ok (match input with | .integer _ | .float _ => Term.true | _ => Term.false)
+def «is_number/1» : Term → Except Exception Term
+  | .integer _ | .float _ => .ok Term.true
+  | _ => .ok Term.false
 
-def «is_boolean/1» (input : Term) : Except Exception Term :=
-  .ok (match input with | .atom "true" | .atom "false" => Term.true | _ => Term.false)
+def «is_boolean/1» : Term → Except Exception Term
+  | .atom "true" | .atom "false" => .ok Term.true
+  | _ => .ok Term.false
 
-def «is_integer/1» (input : Term) : Except Exception Term :=
-  .ok (match input with | .integer _ => Term.true | _ => Term.false)
+def «is_integer/1» : Term → Except Exception Term
+  | .integer _ => .ok Term.true
+  | _ => .ok Term.false
 
 /-- Inclusive integer bounds. Invalid bounds raise badarg, even for noninteger inputs. -/
 def «is_integer/3» (input lower upper : Term) : Except Exception Term :=
@@ -83,11 +91,13 @@ def «is_integer/3» (input lower upper : Term) : Except Exception Term :=
       | _ => Term.false)
   | _, _ => throw (.error (.atom "badarg"))
 
-def «is_map/1» (input : Term) : Except Exception Term :=
-  .ok (match input with | .map _ => Term.true | _ => Term.false)
+def «is_map/1» : Term → Except Exception Term
+  | .map _ => .ok Term.true
+  | _ => .ok Term.false
 
-def «is_float/1» (input : Term) : Except Exception Term :=
-  .ok (match input with | .float _ => Term.true | _ => Term.false)
+def «is_float/1» : Term → Except Exception Term
+  | .float _ => .ok Term.true
+  | _ => .ok Term.false
 
 def «is_bitstring/1» : Term → Except Exception Term
   | .bitstring _ _ _ => .ok Term.true
@@ -111,6 +121,24 @@ def «is_list/1» : Term → Except Exception Term
   | .nil => .ok Term.true
   | .cons _ _ => .ok Term.true
   | _ => .ok Term.false
+
+-- `simp` evaluates the type tests when their argument's constructor is known,
+-- and leaves them folded otherwise, so that hypotheses such as
+-- `is_list/1 xs = .ok true` still rewrite.
+attribute [simp]
+  «is_atom/1».eq_1 «is_atom/1».eq_2
+  «is_tuple/1».eq_1 «is_tuple/1».eq_2
+  «is_pid/1».eq_1 «is_pid/1».eq_2
+  «is_reference/1».eq_1 «is_reference/1».eq_2
+  «is_function/1».eq_1 «is_function/1».eq_2
+  «is_number/1».eq_1 «is_number/1».eq_2 «is_number/1».eq_3
+  «is_boolean/1».eq_1 «is_boolean/1».eq_2 «is_boolean/1».eq_3
+  «is_integer/1».eq_1 «is_integer/1».eq_2
+  «is_map/1».eq_1 «is_map/1».eq_2
+  «is_float/1».eq_1 «is_float/1».eq_2
+  «is_bitstring/1».eq_1 «is_bitstring/1».eq_2
+  «is_binary/1».eq_1 «is_binary/1».eq_2
+  «is_list/1».eq_1 «is_list/1».eq_2 «is_list/1».eq_3
 
 -- Convert a successful binary64 operation or raise badarith.
 private def floatResult (value : Option Term.FiniteFloat) : Except Exception Term :=
@@ -461,7 +489,7 @@ def «xor/2» : Term → Term → Except Exception Term
   | _, _ => throw (.error (.atom "badarg"))
 
 /-- No port values are represented by the local runtime. -/
-def «is_port/1» (_ : Term) : Except Exception Term := .ok Term.false
+@[simp] def «is_port/1» (_ : Term) : Except Exception Term := .ok Term.false
 
 def «is_function/2» (input arity : Term) : Except Exception Term :=
   match arity with
