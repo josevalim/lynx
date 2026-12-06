@@ -515,6 +515,27 @@ private meta def depthHint : String :=
   "A run also fails when a loop runs out of the turns the call depth gives it, as a server's does after \
     as many callbacks as the depth: a larger depth lets it go on."
 
+/-- Whether the definitions `terms` use reach map enumeration
+(`Lynx.Term.mapEnumeration`, opaque, or `Lynx.Term.mapEntries`, which other
+modules see as an axiom), whose order only compiled code computes, so the
+kernel cannot evaluate it. The search gives up, answering no, after `limit`
+definitions. -/
+private meta def reachesMapEnumeration (terms : Array Expr) (limit : Nat := 200000) : MetaM Bool := do
+  let env ← getEnv
+  let mut seen : NameHashSet := {}
+  let mut pending := terms.toList.flatMap fun term => term.getUsedConstants.toList
+  let mut visited := 0
+  while visited < limit do
+    let name :: rest := pending | break
+    pending := rest
+    if name == ``Lynx.Term.mapEnumeration || name == ``Lynx.Term.mapEntries then return true
+    if seen.contains name then continue
+    seen := seen.insert name
+    visited := visited + 1
+    if let some (.defnInfo definition) := env.find? name then
+      pending := definition.value.getUsedConstants.toList ++ pending
+  return false
+
 /-- Prove a goal `lhs = true` by kernel evaluation, as `lynx_concurrent_kernel` does. -/
 private meta def closeByKernel (goal : MVarId) (tactic : String := "lynx_concurrent_kernel")
     (unproven : String := s!"It is false, or the kernel cannot evaluate it, as when it needs the value of a \
@@ -537,6 +558,20 @@ private meta def closeByKernel (goal : MVarId) (tactic : String := "lynx_concurr
       -- The kernel's evaluation ended without `true`, rather than running out
       -- of time or memory.
       unless (← error.toMessageData.toString).startsWith "(kernel) declaration type mismatch" do throw error
+      let some (_, lhs, _) := type.eq? | throw error
+      -- A check of every run, of the program and what it accepts. Compiled code
+      -- found the schedules a law over some run follows, whatever it trusts.
+      if tactic == "lynx_concurrent_kernel" then
+        let lhs ← zetaReduce lhs
+        let arguments := lhs.getAppArgs
+        let info ← getFunInfoNArgs lhs.getAppFn arguments.size
+        let explicit := (arguments.zip info.paramInfo).filterMap fun (argument, param) =>
+          if param.isInstImplicit then none else some argument
+        if ← reachesMapEnumeration explicit then
+          throwError "{tactic}: the kernel did not evaluate the check to `true`. Its program may enumerate \
+            a map, as `maps:keys/1`, `maps:to_list/1` or `maps:fold/3` do, whose order only compiled code \
+            computes: if so, check the law in compiled code with `trust: :native`. Otherwise, \
+            {unproven.decapitalize}"
       throwError "{tactic}: the kernel did not evaluate the check to `true`. {unproven}"
 
 /-- Close a closed goal `lhs = true` as `native_decide` does, evaluating `lhs`
