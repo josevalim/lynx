@@ -127,6 +127,22 @@ theorem senders_return_native : check accept 60 (.start {} three fun _ _ => 0) =
 theorem two_return : check accept 60 (.start {} two fun _ _ => 0) = true := by lynx_check_kernel
 theorem two_return_native : check accept 60 (.start {} two fun _ _ => 0) = true := by lynx_check_native
 
+-- Compiled code finds a check false before the kernel evaluates it.
+/--
+error: lynx_check_kernel: compiled code finds the check
+  check never 60 (Config.start { } three)
+false, so the kernel cannot prove it. `lynx_counterexample` shows a failing run.
+-/
+#guard_msgs in
+example : check never 60 (.start {} three fun _ _ => 0) = true := by lynx_check_kernel
+
+-- The kernel cannot evaluate a check at a call depth it does not know.
+/--
+error: lynx_check_kernel: the kernel did not evaluate the check to `true`. It is false, or the kernel cannot evaluate it, as when it needs the value of a variable, such as a law's input or the time elapsed when a timer yet to fire is canceled, or calls a function only compiled code runs. `lynx_counterexample` shows a failing run, when there is one.
+-/
+#guard_msgs in
+example (depth : Nat) : check accept depth (.start {} two fun _ _ => 0) = true := by lynx_check_kernel
+
 -- Compiled code checks for one elapsed time, so it rejects runs canceling a
 -- timer yet to fire (`Checked.uncanceled`), which the kernel checks for every
 -- elapsed time (`canceling_returns`).

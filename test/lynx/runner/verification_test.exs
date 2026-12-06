@@ -106,7 +106,7 @@ defmodule Lynx.Runner.VerificationTest do
     assert [
              %{
                status: :error,
-               diagnostics: [%{message: "(kernel) declaration type mismatch" <> _} | _]
+               diagnostics: [%{message: "lynx_check_kernel: the kernel did not evaluate" <> _}]
              },
              %{status: :ok},
              %{status: :error, diagnostics: [%{message: "unexpected axiom: " <> _}]}

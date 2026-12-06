@@ -375,14 +375,27 @@ private meta def closeByTheorem (goal : MVarId) (auxName : Name) (value : Expr) 
     goal.assign (mkAppN (mkConst name (levelParams.map mkLevelParam)) arguments)
 
 /-- Prove a goal `lhs = true` by kernel evaluation, as `lynx_check_kernel` does. -/
-private meta def closeByKernel (goal : MVarId) (tactic : String := "lynx_check_kernel") : MetaM Unit :=
+private meta def closeByKernel (goal : MVarId) (tactic : String := "lynx_check_kernel")
+    (unproven : String := "It is false, or the kernel cannot evaluate it, as when it needs the value of a \
+      variable, such as a law's input or the time elapsed when a timer yet to fire is canceled, or calls a \
+      function only compiled code runs. `lynx_counterexample` shows a failing run, when there is one.") :
+    MetaM Unit :=
   goal.withContext do
     let type ← instantiateMVars (← goal.getType)
     let expected := s!"{tactic} expects a goal `lhs = true`"
     let some (_, _, rhs) := type.eq? | throwError expected
     unless rhs.isConstOf ``Bool.true do throwError expected
     if type.hasMVar then throwError "{tactic} expects a goal without metavariables"
-    closeByTheorem goal `_lynx_check_kernel (mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.true))
+    try
+      -- Checked here rather than in the background, so that a failure fails
+      -- the tactic, as `first` needs to try another.
+      withOptions (Elab.async.set · false) do
+        closeByTheorem goal `_lynx_check_kernel (mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.true))
+    catch error =>
+      -- The kernel's evaluation ended without `true`, rather than running out
+      -- of time or memory.
+      unless (← error.toMessageData.toString).startsWith "(kernel) declaration type mismatch" do throw error
+      throwError "{tactic}: the kernel did not evaluate the check to `true`. {unproven}"
 
 /-- Close a closed goal `lhs = true` as `native_decide` does, evaluating `lhs`
 in compiled code (`evaluateApart`) and asserting the result with an axiom. -/
@@ -426,16 +439,16 @@ private meta partial def decodeHints (codes : Array Nat) (index : Nat) : Expr ×
   | _ => (mkApp (mkConst ``Lynx.Concurrent.MemoHint.explore) (hintList #[]), index)
 
 /-- Hints for the kernel to skip the configurations of a check it already
-checked, as `Lynx.Concurrent.checkMemo` skips them: computed in compiled code
-(`Lynx.Concurrent.memoHintCodesTerm`) for the goal's check, with no time
-elapsed, or none when the goal has other variables, such as a law's input or
-a natural number. Configurations the kernel compares to skip one must not
+checked, as `Lynx.Concurrent.checkMemo` skips them, and whether the check
+accepts: computed in compiled code (`Lynx.Concurrent.memoHintCodesTerm`) for
+the goal's check, with no time elapsed, or none when the goal has other
+variables, such as a law's input or a natural number. Configurations the kernel compares to skip one must not
 hold them, as it cannot evaluate them: compiled code does not hint a skip once
 a timer yet to fire is canceled, whose reply holds the time elapsed, and
 cannot tell which values come from other variables. Hints never make the check
 accept what `check` rejects (`check_of_checkGuidedTerm`). -/
-private meta def kernelHints (accept depth config : Expr) : TacticM Expr := do
-  let fallback := mkApp (mkConst ``Lynx.Concurrent.MemoHint.explore) (hintList #[])
+private meta def kernelHints (accept depth config : Expr) : TacticM (Expr × Option (Bool × Bool)) := do
+  let fallback := (mkApp (mkConst ``Lynx.Concurrent.MemoHint.explore) (hintList #[]), none)
   try
     -- Let-bound locals are what they are bound to.
     let closed ← zetaReduce (mkApp3 (mkConst ``Lynx.Concurrent.memoHintCodesTerm) accept depth config)
@@ -445,9 +458,10 @@ private meta def kernelHints (accept depth config : Expr) : TacticM Expr := do
     let none := mkLambda `_ .default (mkConst ``Lynx.PID) (mkLambda `_ .default (mkConst ``Nat) (mkNatLit 0))
     let closed := closed.replaceFVars (elapsed.map mkFVar) (elapsed.map fun _ => none)
     if closed.hasFVar || closed.hasMVar then return fallback
-    let codes ← unsafe evaluateApart (List Nat) "lynx_check_kernel" "hints" (← Term.getDeclName?) `_lynx_check_kernel_hints
-      (← mkAppM ``List #[mkConst ``Nat]) closed (safety := .unsafe)
-    return (decodeHints codes.toArray 0).1
+    let (checked, codes) ← unsafe evaluateApart (Bool × List Nat) "lynx_check_kernel" "hints" (← Term.getDeclName?)
+      `_lynx_check_kernel_hints (← mkAppM ``Prod #[mkConst ``Bool, ← mkAppM ``List #[mkConst ``Nat]]) closed
+      (safety := .unsafe)
+    return ((decodeHints codes.toArray 0).1, some (checked, !elapsed.isEmpty))
   catch error =>
     logWarning m!"lynx_check_kernel checks every configuration, as it could not compute which to skip: \
       {error.toMessageData}"
@@ -455,7 +469,8 @@ private meta def kernelHints (accept depth config : Expr) : TacticM Expr := do
 
 /-- Check a goal `Lynx.Concurrent.check accept depth (.start env computation elapsed turns) = true`
 for programs returning terms as `checkGuidedTerm` checks it, with hints, which
-the kernel evaluates. Other goals are left as they are. -/
+the kernel evaluates, failing at once when compiled code finds the check false.
+Other goals are left as they are. -/
 private meta def guideCheck : TacticM Unit := withMainContext do
   let goal ← getMainGoal
   let type ← instantiateMVars (← goal.getType)
@@ -463,7 +478,13 @@ private meta def guideCheck : TacticM Unit := withMainContext do
   let_expr Lynx.Concurrent.check result accept depth config := check | return
   unless ← isDefEq result (mkConst ``Lynx.Term) do return
   let_expr Lynx.Concurrent.Config.start _ env computation elapsed turns := config | return
-  let hints ← kernelHints accept depth config
+  let (hints, checked) ← kernelHints accept depth config
+  -- The kernel evaluates as compiled code does, so it would reject the check
+  -- too, after evaluating it for longer.
+  if let some (false, timed) := checked then
+    let elapsed := if timed then ", with no time elapsed when timers are canceled" else ""
+    throwError "lynx_check_kernel: compiled code finds the check{indentExpr check}\nfalse{elapsed}, so the \
+      kernel cannot prove it. `lynx_counterexample` shows a failing run."
   let guided := mkApp4 (mkConst ``Lynx.Concurrent.checkGuidedTerm) accept depth hints config
   let checked ← mkFreshExprSyntheticOpaqueMVar (← mkEq guided (mkConst ``Bool.true))
   goal.assign (mkAppN (mkConst ``Lynx.Concurrent.check_of_checkGuidedTerm)
@@ -479,7 +500,8 @@ time elapsed when timers are canceled, when evaluation does not need their
 values. The elaborator does not evaluate it, and no axiom is added. A check of
 a program returning a term is checked as `Lynx.Concurrent.checkGuidedTerm`
 checks it, skipping the configurations compiled code found it checked already,
-when the goal is closed but for the time elapsed. -/
+when the goal is closed but for the time elapsed, and fails without the kernel
+evaluating it when compiled code finds it false. -/
 syntax (name := kernelTactic) "lynx_check_kernel" : tactic
 
 @[tactic kernelTactic] public meta def evalKernel : Tactic := fun _ => do
@@ -619,7 +641,8 @@ syntax (name := witnessTactic) "lynx_witness" (ppSpace num)? : tactic
         | throwError "lynx_witness found no run of at most {bound} steps that ends in an accepted outcome"
       unless ← isDefEq schedule (toExpr found) do
         throwError "lynx_witness could not assign the schedule"
-    closeByKernel goal "lynx_witness"
+    closeByKernel goal "lynx_witness" "The kernel cannot follow the schedule compiled code found, as \
+      when it calls a function only compiled code runs."
   replaceMainGoal []
 
 end Kernel

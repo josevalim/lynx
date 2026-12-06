@@ -191,7 +191,8 @@ private def showOutcome : Outcome Term → String
 
 /-- Describe how a configuration without steps ends: the outcome once every
 process ended, and otherwise the root's result, if it ended, and the processes
-left, with the states processes published last, if any. -/
+left, with those whose loop ran out of turns (`Task.idle`), and the states
+processes published last, if any. -/
 private def showFinal (config : Config Term) : String :=
   match config, config.outcome with
   | .running state tasks finished false, .deadlock =>
@@ -200,6 +201,13 @@ private def showFinal (config : Config Term) : String :=
         | some (.ok value) => s!"returns {showTerm value} but leaves {left} blocked"
         | some (.error exception) => s!"{showException exception} but leaves {left} blocked"
         | none => s!"leaves {left} blocked"
+      let idle := tasks.filterMap fun (processId, task) => if task.idle then some (showPid processId) else none
+      let ending := match idle with
+        | [] => ending
+        | [one] => s!"{ending}, {one} waiting forever as its loop ran out of turns (a server's loop has as \
+            many as the call depth)"
+        | _ => s!"{ending}, {", ".intercalate idle} waiting forever as their loops ran out of turns (a \
+            server's loop has as many as the call depth)"
       if state.published.isEmpty then ending else
       let published := ", ".intercalate (state.published.map fun (processId, published) =>
         s!"{showPid processId} => {showTerm published}")
