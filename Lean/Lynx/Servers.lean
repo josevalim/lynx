@@ -48,25 +48,25 @@ run with `{badmatch, Return}`. -/
     | returned => .error (.error (.tuple #[.atom "badmatch", returned]))
 
 /-- Spawn `count` instances of a role, not linked to the root, returning their
-pids. They take `unlimited` moves or not (`Client.run`). -/
-@[expose] def spawnRole (role : Role) (servers : Term) (moves : Nat) (unlimited : Bool) :
+pids. They take `unlimited` turns or not (`Client.run`). -/
+@[expose] def spawnRole (role : Role) (servers : Term) (turns : Nat) (unlimited : Bool) :
     Nat → Result (List PID)
   | 0 => .ok []
   | count + 1 =>
-    .schedule {} (Client.run role.callbacks servers role.argument moves unlimited)
+    .schedule {} (Client.run role.callbacks servers role.argument turns unlimited)
       fun pid => do
-        let pids ← spawnRole role servers moves unlimited count
+        let pids ← spawnRole role servers turns unlimited count
         .ok (pid :: pids)
 
 /-- Spawn the instances of every role, returning each role's name with its
 pids. -/
-@[expose] def spawnRoles (servers : Term) (moves instances : Nat) (unlimited : Bool) :
+@[expose] def spawnRoles (servers : Term) (turns instances : Nat) (unlimited : Bool) :
     List Role →
     Result (List (Term × List PID))
   | [] => .ok []
   | role :: roles => do
-    let pids ← spawnRole role servers moves unlimited instances
-    let spawned ← spawnRoles servers moves instances unlimited roles
+    let pids ← spawnRole role servers turns unlimited instances
+    let spawned ← spawnRoles servers turns instances unlimited roles
     .ok ((role.name, pids) :: spawned)
 
 /-! A law's checks read the states the servers and clients end with, with their
@@ -170,9 +170,9 @@ records nor publishes them. A check is met when it returns `true`. -/
   .receive .infinity (fun _ _ => (none : Option Unit)) fun _ => .ok .nil
 
 /-- Run a law's servers and clients: start the servers, then `instances`
-clients of each role, each taking up to `moves` steps. The root then waits
-forever while the servers and clients run. With `unlimited` moves, each
-client takes as many as its loop has turns, `moves` or as many as the run sets
+clients of each role, each taking up to `turns` turns. The root then waits
+forever while the servers and clients run. With `unlimited`, each client takes
+any number of turns, `turns` or as many as the run sets
 (`Lynx.Concurrent.Loop.top`). It is linked to every server, so a
 server that crashes kills it. It is not linked to the clients: every client
 records the state it ends with as it ends without failing (`Client.exit`),
@@ -184,14 +184,14 @@ the law's checks to read at the end (`meets`), with the clients'. Checks are
 given the pids the root will start (`serverPids`, `clientPids`), which the
 root checks once it started them, failing with `{lynx_pids, Pids}`. -/
 @[expose] def root (dispatcher : Dispatcher) (servers : List Server) (roles : List Role)
-    (moves instances : Nat) (publishes : Bool) (unlimited : Bool := false) : Result := do
+    (turns instances : Nat) (publishes : Bool) (unlimited : Bool := false) : Result := do
   let serverPids := serverPids (Concurrent.Kernel.map (·.name) servers)
   let clientPids := clientPids servers.length (Concurrent.Kernel.map (·.name) roles) instances
   let servers := Concurrent.Kernel.map (fun server =>
       { server with callbacks := { server.callbacks with publishes } }) servers
   let started ← startServers dispatcher servers
   -- Clients record the state they end with.
-  let spawned ← spawnRoles (.map started) moves instances unlimited roles
+  let spawned ← spawnRoles (.map started) turns instances unlimited roles
   -- The checks were given the pids the root predicted.
   let actual := Term.tuple #[GenServer.list (Concurrent.Kernel.map (·.2) started), pidList spawned]
   let expected := Term.tuple #[pidList serverPids, pidList clientPids]

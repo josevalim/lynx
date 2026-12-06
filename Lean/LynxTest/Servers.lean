@@ -59,7 +59,7 @@ theorem client_crash_fails :
     Concurrent.check (fun last => leaves [[], [1]] last && !settled 1 1 anything last) 64
       (.start {} (root counter
         { «init/2» := some fun _ _ => pure .nil
-          «step/1» := some fun _ => .error (.error (.atom "badarg")) } 1 1)) = true := by
+          «turn/1» := some fun _ => .error (.error (.atom "badarg")) } 1 1)) = true := by
   decide +kernel
 
 /-- A client blocked in a call nobody answers is left, so the run does not
@@ -141,13 +141,13 @@ theorem roots_start_in_order :
          ⟨.atom "b", { «init/2» := some fun _ _ => pure .nil }, .nil⟩] 0 1 true)) = true := by
   decide +kernel
 
-/-- A client that stops with `normal` before its moves are used settles as one
+/-- A client that stops with `normal` before its turns are used settles as one
 that used them. -/
 theorem stop_normal_settles :
     Concurrent.check (settled 1 1 anything) 64
       (.start {} (root counter
         { «init/2» := some fun _ _ => pure .nil
-          «step/1» := some fun state => pure (.tuple #[.atom "stop", .atom "normal", state]) }
+          «turn/1» := some fun state => pure (.tuple #[.atom "stop", .atom "normal", state]) }
         3 1)) = true := by
   decide +kernel
 
@@ -157,7 +157,7 @@ theorem stop_reason_settles :
     Concurrent.check (settled 1 2 anything) 256
       (.start {} (root counter
         { «init/2» := some fun _ _ => pure .nil
-          «step/1» := some fun state => pure (.tuple #[.atom "stop", .atom "done", state]) }
+          «turn/1» := some fun state => pure (.tuple #[.atom "stop", .atom "done", state]) }
         3 2)) = true := by
   decide +kernel
 
@@ -167,7 +167,7 @@ theorem raising_client_fails :
     Concurrent.check (fun last => leaves [[], [1]] last && !settled 1 1 anything last) 64
       (.start {} (root counter
         { «init/2» := some fun _ _ => pure .nil
-          «step/1» := some fun _ => .error (.error (.atom "boom")) }
+          «turn/1» := some fun _ => .error (.error (.atom "boom")) }
         3 1)) = true := by
   decide +kernel
 
@@ -208,10 +208,10 @@ theorem invariant_checks_init :
       (.start {} (root (bounded 0) caller 1 1)) = true := by
   decide +kernel
 
-/-- A client that casts `bump` to the counter on each move. -/
+/-- A client that casts `bump` to the counter on each turn. -/
 private def caster : Client.Callbacks :=
   { «init/2» := some fun servers _ => pure servers
-    «step/1» := some fun servers => do
+    «turn/1» := some fun servers => do
       match servers with
       | .map [(_, server)] =>
         let _ ← Erlang.gen_server.«cast/2» deep server (.atom "bump")
@@ -252,7 +252,7 @@ theorem unlinked_server_crash_fails :
 servers' map. -/
 private def counting : Client.Callbacks :=
   { «init/2» := some fun servers _ => pure (.tuple #[servers, .integer 0])
-    «step/1» := some fun state => do
+    «turn/1» := some fun state => do
       match state with
       | .tuple ⟨[servers@(.map [(_, server)]), .integer n]⟩ =>
         let _ ← Erlang.gen_server.«call/3» deep server (.atom "bump") (.atom "infinity")
@@ -315,7 +315,7 @@ theorem killed_publishes_nothing :
   decide +kernel
 
 /-- The checks read at the end the state each client exits with: after two
-moves, the counter counted every bump the caller counted. -/
+turns, the counter counted every bump the caller counted. -/
 theorem checks_read_last_states :
     Concurrent.check (settled 1 1 (counterStates 1 fun states =>
         match compareCounts (· == ·) states with
@@ -325,14 +325,14 @@ theorem checks_read_last_states :
         [⟨.atom "callers", counting, .nil⟩] 2 1 true)) = true := by
   decide +kernel
 
-/-- A client that exits with reason `normal` in the middle of a step, as
+/-- A client that exits with reason `normal` in the middle of a turn, as
 `exit(normal)` does, records no state, so the run does not settle, though the
 root is left waiting with only the server, as in a run that settles. -/
-theorem exit_in_step_does_not_settle :
+theorem exit_in_turn_does_not_settle :
     Concurrent.check (fun last => leaves [[], [1]] last && !settled 1 1 anything last)
       128 (.start {} (root counter
           { «init/2» := some fun _ _ => pure (.integer 0)
-            «step/1» := some fun
+            «turn/1» := some fun
               | .integer 0 => pure (ok (.integer 1))
               | _ => .error (.exit (.atom "normal")) } 3 1)) = true := by
   decide +kernel

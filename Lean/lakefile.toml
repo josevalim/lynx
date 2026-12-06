@@ -7,7 +7,7 @@ testDriver = "LynxTest"
 name = "Lynx"
 globs = ["Lynx", "Lynx.Modules.+"]
 
-# The equivariance proofs of laws over any number of moves, which run the
+# The equivariance proofs of laws over any number of turns, which run the
 # `lynx_internal_equivariant` tactic and so import Lean's elaborator. They are
 # kept out of the default target, which `lake check` exports, and are checked
 # from their own export in CI.

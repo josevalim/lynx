@@ -41,7 +41,7 @@ jobs:
         working-directory: Lean
         run: lake check --paranoid
 
-  # The equivariance proofs of laws over any number of moves import Lean's
+  # The equivariance proofs of laws over any number of turns import Lean's
   # elaborator, as their tactic runs on it, so they are kept out of the default
   # target and checked from their own export, in a job of their own.
   check-equivariance:

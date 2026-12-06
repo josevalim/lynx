@@ -34,10 +34,10 @@ never replies to `hold`. -/
       | _, _ => .tuple #[.atom "noreply", count]) }
 
 /-- Clients that keep the servers' map as their state, and send their argument
-to the counter on each move. -/
+to the counter on each turn. -/
 @[expose] public def caller : Client.Callbacks :=
   { «init/2» := some fun servers _ => pure servers
-    «step/1» := some fun servers => do
+    «turn/1» := some fun servers => do
       match servers with
       | .map [(_, server)] =>
         let _ ← Erlang.gen_server.«call/3» deep server (.atom "bump") (.atom "infinity")
@@ -46,9 +46,9 @@ to the counter on each move. -/
 
 /-- A root with one counter server and one role, which publishes nothing. -/
 @[expose] public def root (server : GenServer.Callbacks) (client : Client.Callbacks)
-    (moves instances : Nat) : Result :=
+    (turns instances : Nat) : Result :=
   Lynx.Servers.root deep [⟨.atom "counter", .atom "counter", server, .integer 0⟩]
-    [⟨.atom "callers", client, .nil⟩] moves instances false
+    [⟨.atom "callers", client, .nil⟩] turns instances false
 
 /-- Accept any published states. -/
 @[expose] public def anything : Concurrent.State → Bool := fun _ => true

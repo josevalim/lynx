@@ -410,7 +410,7 @@ defmodule Lynx.TranslationTest do
           servers: %{counter: {:server, Lynx.var(:n)}},
           clients: %{callers: {:client, {Lynx.var(:n), [1]}}}
         },
-        bound: [moves: 2, instances: 3],
+        bound: [turns: 2, instances: 3],
         proof: "sorry"
       }
 
@@ -445,7 +445,7 @@ defmodule Lynx.TranslationTest do
                      %{
                        "name" => %{"kind" => "atom", "value" => "callers"},
                        "callbacks" => [
-                         %{"name" => "step", "arity" => 1},
+                         %{"name" => "turn", "arity" => 1},
                          %{"name" => "init", "arity" => 2}
                        ],
                        "argument" => %{
@@ -454,7 +454,7 @@ defmodule Lynx.TranslationTest do
                        }
                      }
                    ],
-                   "moves" => 2,
+                   "turns" => 2,
                    "instances" => 3
                  }
                }
@@ -693,7 +693,7 @@ defmodule Lynx.TranslationTest do
     end
 
     test "accept the bound's options in either order", %{translation: translation, law: law} do
-      reversed = %{law | bound: [instances: 3, moves: 2]}
+      reversed = %{law | bound: [instances: 3, turns: 2]}
 
       assert Translation.verify(translation, :laws, [reversed]) |> Translation.assemble() ==
                Translation.verify(translation, :laws, [law]) |> Translation.assemble()
@@ -704,15 +704,15 @@ defmodule Lynx.TranslationTest do
             {%{law | config: %{servers: %{}}},
              "law law :config must be a map with :servers and :clients maps, " <>
                "got: %{servers: %{}}"},
-            {%{law | bound: [moves: 1]},
-             "law law :bound must be [moves: k, instances: n] with non-negative integers, " <>
-               "[moves: :infinity, instances: n], or :infinity, got: [moves: 1]"},
-            {%{law | bound: [moves: :infinity, instances: 2]},
-             "law law runs its clients for any number of moves, so it states that " <>
+            {%{law | bound: [turns: 1]},
+             "law law :bound must be [turns: k, instances: n] with non-negative integers, " <>
+               "[turns: :infinity, instances: n], or :infinity, got: [turns: 1]"},
+            {%{law | bound: [turns: :infinity, instances: 2]},
+             "law law runs its clients for any number of turns, so it states that " <>
                "every point of every run is safe, and accepts no :ensures"},
             {%{law | bound: [1]},
-             "law law :bound must be [moves: k, instances: n] with non-negative integers, " <>
-               "[moves: :infinity, instances: n], or :infinity, got: [1]"},
+             "law law :bound must be [turns: k, instances: n] with non-negative integers, " <>
+               "[turns: :infinity, instances: n], or :infinity, got: [1]"},
             {%{law | bound: :infinity},
              "law law with bound :infinity states only its :invariants, so it accepts no :ensures"},
             {Map.delete(law, :ensures), "law law requires an :ensures or :reaches function name"},
@@ -731,8 +731,8 @@ defmodule Lynx.TranslationTest do
                "{:counter, {%Lynx.Var{name: :n}, nil}}"},
             {Map.delete(law, :config), "law law accepts :bound only with :config"},
             {Map.delete(law, :bound),
-             "law law :bound must be [moves: k, instances: n] with non-negative integers, " <>
-               "[moves: :infinity, instances: n], or :infinity, got: nil"},
+             "law law :bound must be [turns: k, instances: n] with non-negative integers, " <>
+               "[turns: :infinity, instances: n], or :infinity, got: nil"},
             {Map.put(law, :trust, :compiler),
              "law law :trust must be :kernel or :native, got: :compiler"},
             {Map.put(law, :publishes, :yes),
@@ -2219,9 +2219,9 @@ defmodule Lynx.TranslationTest do
   defp client_core do
     cerl("""
     -module(client).
-    -export([init/2, step/1]).
+    -export([init/2, turn/1]).
     init(_, X) -> X.
-    step(X) -> {ok, X}.
+    turn(X) -> {ok, X}.
     """)
   end
 

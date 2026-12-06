@@ -511,7 +511,7 @@ defmodule Lynx.CaseTest do
              "server law :invariants must be a keyword list from server names to properties"}
           ] do
         options =
-          quote(do: [config: %{}, bound: [moves: 1, instances: 1], ensures: true]) ++ options
+          quote(do: [config: %{}, bound: [turns: 1, instances: 1], ensures: true]) ++ options
 
         error =
           assert_raise CompileError, fn ->
@@ -543,7 +543,7 @@ defmodule Lynx.CaseTest do
                 laws "invalid" do
                   server_law checked(state),
                     config: %{},
-                    bound: [moves: 1, instances: 1],
+                    bound: [turns: 1, instances: 1],
                     ensures: true
                 end
               end
@@ -606,7 +606,7 @@ defmodule Lynx.CaseTest do
                   laws "invalid" do
                     server_law checked,
                       config: %{},
-                      bound: [moves: 1, instances: 1],
+                      bound: [turns: 1, instances: 1],
                       ensures: HiddenStates.states() == []
                   end
                 end

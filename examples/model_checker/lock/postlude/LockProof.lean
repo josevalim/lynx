@@ -7,7 +7,7 @@ public import Elixir.Locker
 @[expose] public section
 
 /-! The lock keeps its state `Locked` for any number of lockers, each taking
-any number of moves: the lemmas `queues_only_while_held` needs. -/
+any number of turns: the lemmas `queues_only_while_held` needs. -/
 
 open Lynx Lynx.Concurrent Lynx.Servers
 
@@ -154,10 +154,10 @@ private theorem lockOnce_publishes {self : PID} (d : Dispatcher) (lock : Term) :
     · exact .error
   · exact .error
 
-/-- A locker's move sends only calls. -/
+/-- A locker's turn sends only calls. -/
 theorem locker_publishes {self : PID} (d : Dispatcher) (state : Term) :
-    Result.Publishes lockAllowed self none (Elixir.Locker.«step/1» d state) := by
-  unfold Elixir.Locker.«step/1»
+    Result.Publishes lockAllowed self none (Elixir.Locker.«turn/1» d state) := by
+  unfold Elixir.Locker.«turn/1»
   split
   · refine Result.Publishes.bind' ?_ fun _ =>
       (lockOnce_publishes _ _).bind' fun _ => Result.Publishes.bind' ?_ fun _ => .ok

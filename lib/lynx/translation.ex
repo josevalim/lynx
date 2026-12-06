@@ -88,7 +88,7 @@ defmodule Lynx.Translation do
   @doc """
   The built-ins that observe pids or references beyond equality, as
   `{module, function, arity}`, which have marked variants (see `new/1`).
-  Code reached by laws over any number of moves calls all of them.
+  Code reached by laws over any number of turns calls all of them.
   """
   def marked_builtins, do: MapSet.new(@marked_builtins)
 
@@ -113,7 +113,7 @@ defmodule Lynx.Translation do
   # Cutoffs are functions, as {module, function, arity}, or whole modules,
   # whose functions built into Lean stay built in. With `marked: true`, every
   # built-in of `marked_builtins/0` is called through its marked variant, as
-  # code reached by laws over any number of moves must.
+  # code reached by laws over any number of turns must.
   def new(opts \\ []) do
     cutoffs = MapSet.new(Keyword.get(opts, :cutoffs, []))
 
@@ -167,8 +167,8 @@ defmodule Lynx.Translation do
   Each law is a map with `:name` (`{name, vars}`, with `Lynx.Var` arguments),
   one of `:ensures` and `:reaches` (the predicate function name), an
   optional `:requires` (the precondition function name), and `:proof` (a binary
-  or `Lynx.Lean`). Laws over servers also have `:config`, `:bound` (`[moves: k,
-  instances: n]`, `[moves: :infinity, instances: n]` or `:infinity`, both for
+  or `Lynx.Lean`). Laws over servers also have `:config`, `:bound` (`[turns: k,
+  instances: n]`, `[turns: :infinity, instances: n]` or `:infinity`, both for
   a law stating no property of its own), optional `:invariants`, a list of
   `{server name, function name}`, each a property of that server's state
   checked by its loop.
@@ -234,12 +234,12 @@ defmodule Lynx.Translation do
     end
 
     # What the law states, as the name of its helper under its kind. A law over
-    # servers whose clients take any number of moves states none.
+    # servers whose clients take any number of turns states none.
     unbounded? = law[:bound] == :infinity
 
     unlimited? =
       is_list(law[:bound]) and Keyword.keyword?(law[:bound]) and
-        Keyword.get(law[:bound], :moves) == :infinity
+        Keyword.get(law[:bound], :turns) == :infinity
 
     {kind, helper} =
       case Map.to_list(Map.take(law, [:ensures, :reaches])) do
@@ -353,7 +353,7 @@ defmodule Lynx.Translation do
 
     if kind != nil and unlimited? do
       raise ArgumentError,
-            "law #{name} runs its clients for any number of moves, so it states that " <>
+            "law #{name} runs its clients for any number of turns, so it states that " <>
               "every point of every run is safe, and accepts no :#{kind}"
     end
 
@@ -405,9 +405,9 @@ defmodule Lynx.Translation do
   defp server_config!(name, names, config, bound) do
     # A server's state is passed to its invariant as `state`, and the
     # states to the ensures or reaches property as `states`. A law over
-    # any number of clients and moves takes them as `lynx_moves` and
+    # any number of clients and turns takes them as `lynx_turns` and
     # `lynx_instances`.
-    for var <- [:state, :states, :lynx_moves, :lynx_instances], var in names do
+    for var <- [:state, :states, :lynx_turns, :lynx_instances], var in names do
       raise ArgumentError, "law #{name} runs servers, so no variable may be named #{var}"
     end
 
@@ -426,22 +426,22 @@ defmodule Lynx.Translation do
     # Either order of the bound's options is accepted.
     bound = if is_list(bound) and Keyword.keyword?(bound), do: Enum.sort(bound), else: bound
 
-    {moves, instances} =
+    {turns, instances} =
       case bound do
         :infinity ->
           {"infinity", "infinity"}
 
-        [instances: instances, moves: :infinity] when is_integer(instances) and instances >= 0 ->
+        [instances: instances, turns: :infinity] when is_integer(instances) and instances >= 0 ->
           {"infinity", instances}
 
-        [instances: instances, moves: moves]
-        when is_integer(moves) and moves >= 0 and is_integer(instances) and instances >= 0 ->
-          {moves, instances}
+        [instances: instances, turns: turns]
+        when is_integer(turns) and turns >= 0 and is_integer(instances) and instances >= 0 ->
+          {turns, instances}
 
         _ ->
           raise ArgumentError,
-                "law #{name} :bound must be [moves: k, instances: n] with non-negative " <>
-                  "integers, [moves: :infinity, instances: n], or :infinity, got: #{inspect(bound)}"
+                "law #{name} :bound must be [turns: k, instances: n] with non-negative " <>
+                  "integers, [turns: :infinity, instances: n], or :infinity, got: #{inspect(bound)}"
       end
 
     vars = Map.new(names, fn var -> {var, :cerl.c_var(var)} end)
@@ -465,7 +465,7 @@ defmodule Lynx.Translation do
       roles: entries.(roles, "clients"),
       names: Map.new(servers, fn {entry, _} -> {entry, true} end),
       invariants: %{},
-      moves: moves,
+      turns: turns,
       instances: instances
     }
   end
@@ -513,7 +513,7 @@ defmodule Lynx.Translation do
         encoded = %{
           "servers" => servers,
           "roles" => roles,
-          "moves" => server.moves,
+          "turns" => server.turns,
           "instances" => server.instances,
           "module" => :lynx_core_to_leanj.module_name(name)
         }
@@ -718,7 +718,7 @@ defmodule Lynx.Translation do
              do: %{translation | exports?: true},
              else: translation
 
-        # Code reached by laws over any number of moves calls the marked
+        # Code reached by laws over any number of turns calls the marked
         # variants of built-ins observing pids or references.
         purity =
           if {module, function, arity} in translation.marked,
@@ -1167,7 +1167,7 @@ defmodule Lynx.Translation do
               "contents" => assemble_module(module.translations, Map.get(recursive, name, []))
             }
 
-            # Code reached by laws over any number of moves is proven
+            # Code reached by laws over any number of turns is proven
             # equivariant, function by function, as their proofs need.
             file =
               if MapSet.size(translation.marked) > 0,

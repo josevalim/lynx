@@ -5,7 +5,7 @@ import Std.Data.HashSet
 import all Lynx.Concurrent.Memo
 import all Lynx.Concurrent.Trace
 
-/-! Counterexamples to laws over any number of clients and moves, which
+/-! Counterexamples to laws over any number of clients and turns, which
 `lynx_counterexample` reports when their proofs fail: runs of the law's root,
 at small bounds, in which a server records a state its invariant rejects. -/
 
@@ -203,22 +203,22 @@ private def counted (count : Nat) (singular plural : String) : String :=
   s!"{count} {if count == 1 then singular else plural}"
 
 /-- The bounds of a law's run, in words. -/
-private def describeBounds (instances moves : Nat) : String :=
-  s!"{counted instances "client" "clients"} of each role, each taking up to {counted moves "move" "moves"}"
+private def describeBounds (instances turns : Nat) : String :=
+  s!"{counted instances "client" "clients"} of each role, each taking up to {counted turns "turn" "turns"}"
 
 /-- How a broken invariant is reported, with the bounds the run took. -/
-private def describeBroken (broken : Broken) (instances moves : Nat) : String :=
+private def describeBroken (broken : Broken) (instances turns : Nat) : String :=
   let name := broken.check.name
   if broken.first then
     s!"{name}'s init/1 returns a state that breaks its invariant, {showTerm broken.state}."
   else
     let header := s!"Found a schedule where {name} records a state that breaks its invariant, \
-      {showTerm broken.state}, with {describeBounds instances moves}:"
+      {showTerm broken.state}, with {describeBounds instances turns}:"
     let steps := broken.events.filterMap showEvent
     let numbered := (List.range steps.length).zip steps |>.map fun (index, step) => s!"  {index + 1}. {step}"
     "\n".intercalate (header :: numbered)
 
-/-- The bounds a search tries in turn: instances of each client, and moves. -/
+/-- The bounds a search tries, one after another: instances of each client, and turns. -/
 private def bounds : List (Nat × Nat) := [(1, 1), (2, 1), (1, 2), (2, 2), (3, 1), (3, 2)]
 
 /-- The time elapsed a search tries in turn: none, then, when a run canceled
@@ -233,21 +233,21 @@ it saw of each server. -/
 private unsafe def explore (checks : List Check) (law : Nat → Nat → Result) (limit started budget cap : Nat) :
     List (Nat × Nat) → Array String → List Seen → Option String × Array String × Option String × List Seen
   | [], explored, seen => (none, explored, none, seen)
-  | (instances, moves) :: rest, explored, seen =>
+  | (instances, turns) :: rest, explored, seen =>
     let rec times : List Nat → Nat → List Seen → Option Broken × Nat × Option String × List Seen
       | [], visited, seen => (none, visited, none, seen)
       | elapsed :: later, visited, seen =>
-        let config : Config Term := .start {} (law moves instances) fun _ _ => elapsed
+        let config : Config Term := .start {} (law turns instances) fun _ _ => elapsed
         match search checks limit started budget cap [(config, [], [])] 0 {} false seen with
         | (.broken broken, seen) => (some broken, visited, none, seen)
         | (.done count canceled, seen) =>
           if canceled then times later (visited + count) seen else (none, visited + count, none, seen)
         | (.stopped count reason, seen) => (none, visited + count, some reason, seen)
     match times elapsedTimes 0 seen with
-    | (some broken, _, _, seen) => (some (describeBroken broken instances moves), explored, none, seen)
+    | (some broken, _, _, seen) => (some (describeBroken broken instances turns), explored, none, seen)
     | (none, visited, stopped, seen) =>
       let explored := explored.push
-        s!"  * {describeBounds instances moves}: {counted visited "configuration" "configurations"}"
+        s!"  * {describeBounds instances turns}: {counted visited "configuration" "configurations"}"
       match stopped with
       | some reason => (none, explored, some reason, seen)
       | none => explore checks law limit started budget cap rest explored seen
@@ -358,7 +358,7 @@ private def describeSteps (name : String) (steps : List Step) : List String :=
         | count => [s!"  ({count} more pairs of a state and a {kind'} break it.)"]
       describeStep name first ++ more
 
-/-- Search the runs of a law's root, `law moves instances`, at growing bounds,
+/-- Search the runs of a law's root, `law turns instances`, at growing bounds,
 for a state a server records that its invariant rejects, each run taking at
 most `limit` steps, and the search stopping after `budget` milliseconds or
 `cap` configurations. When it finds none, deliver each message a server
@@ -374,7 +374,7 @@ unsafe def findBrokenInvariant (invariants : List (Nat × String × (Term → Op
   match explore checks law limit started budget cap bounds #[] (checks.map fun _ => {}) with
   | (some found, _, _, _) => found
   | (none, explored, stopped, seen) =>
-    let largest := (bounds.take explored.size).getLast?.map (fun (instances, moves) => describeBounds instances moves)
+    let largest := (bounds.take explored.size).getLast?.map (fun (instances, turns) => describeBounds instances turns)
       |>.getD "none"
     let searched := explored.toList ++ match stopped with
       | some reason => [s!"The search of runs stopped there, as {reason}."]
@@ -389,7 +389,7 @@ unsafe def findBrokenInvariant (invariants : List (Nat × String × (Term → Op
         ["The state was reached and the message was sent in runs of the law, so no invariant proves the \
             law with Lynx.Servers.invariably_root or Lynx.Servers.invariably_of_receives, which consider \
             each server alone. Either:",
-          s!"  * the law fails in a run with more clients or moves than the bounds explored, which went \
+          s!"  * the law fails in a run with more clients or turns than the bounds explored, which went \
             up to {largest}, in which the state meets the message,",
           "  * or the law holds only because of the order in which clients send their messages, which a \
             proof must show of the clients and servers together.",
@@ -420,7 +420,7 @@ unsafe def findBrokenInvariant (invariants : List (Nat × String × (Term → Op
         (if unknown then ["  * the pairs where a server waited for another process, which were not checked,"]
           else []) ++
         (if partial_ then ["  * the runs and pairs the search did not reach before it stopped,"] else []) ++
-        [s!"  * or the law fails in a run with more clients or moves than the bounds explored, which went up \
+        [s!"  * or the law fails in a run with more clients or turns than the bounds explored, which went up \
             to {largest}."]
       "\n".intercalate ("lynx_counterexample found no run where a server records a state that breaks \
         its invariant, exploring the law with:" :: searched ++

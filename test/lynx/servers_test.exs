@@ -36,47 +36,47 @@ defmodule Lynx.ServersTest.TimingFlipper do
 end
 
 defmodule Lynx.ServersTest.Bumper do
-  # Bumps the counter on each move.
+  # Bumps the counter on each turn.
   use Lynx.Recorder
   use Lynx.Client
 
   def init(%{counter: counter}, _arg), do: counter
 
-  def step(counter) do
+  def turn(counter) do
     _ = GenServer.call(counter, :bump, :infinity)
     {:ok, counter}
   end
 end
 
 defmodule Lynx.ServersTest.CallingBumper do
-  # Bumps the counter through a function value on each move.
+  # Bumps the counter through a function value on each turn.
   use Lynx.Recorder
   use Lynx.Client
 
   def init(%{counter: counter}, _arg), do: counter
 
-  def step(counter) do
+  def turn(counter) do
     :lists.foreach(fn message -> GenServer.call(counter, message, :infinity) end, [:bump])
     {:ok, counter}
   end
 end
 
 defmodule Lynx.ServersTest.CheckingBumper do
-  # Bumps the counter through a function value on each move, after checking
+  # Bumps the counter through a function value on each turn, after checking
   # by name, from its process and from pure code, that atoms are atoms. On its
-  # first move it starts a flipper of its own, which cancels timers, bumps it
-  # on its next two moves, and stops it on the one after.
+  # first turn it starts a flipper of its own, which cancels timers, bumps it
+  # on its next two turns, and stops it on the one after.
   use Lynx.Recorder
   use Lynx.Client
 
   def init(%{counter: counter}, module), do: {counter, module, nil, 0}
 
-  def step({counter, module, nil, bumps}) do
+  def turn({counter, module, nil, bumps}) do
     {:ok, own} = GenServer.start_link(Lynx.ServersTest.TimingFlipper, true)
     {:ok, {counter, module, own, bumps}}
   end
 
-  def step({counter, module, own, bumps} = state) do
+  def turn({counter, module, own, bumps} = state) do
     true = apply(module, :is_atom, [:w]) and function_exported?(module, :is_atom, 1)
     true = atoms?(module)
     :lists.foreach(fn message -> GenServer.call(counter, message, :infinity) end, [:bump])
@@ -104,13 +104,13 @@ defmodule Lynx.ServersTest.CheckingBumper do
 end
 
 defmodule Lynx.ServersTest.NamingBumper do
-  # Bumps the counter twice on each move, calling `GenServer.call/3` by name.
+  # Bumps the counter twice on each turn, calling `GenServer.call/3` by name.
   use Lynx.Recorder
   use Lynx.Client
 
   def init(%{counter: counter}, module), do: {counter, module}
 
-  def step({counter, module} = state) do
+  def turn({counter, module} = state) do
     true = function_exported?(module, :call, 3) and :erlang.module_loaded(module)
     call = :erlang.make_fun(module, :call, 3)
     _ = :erlang.apply(call, [counter, :bump, :infinity])
@@ -120,15 +120,15 @@ defmodule Lynx.ServersTest.NamingBumper do
 end
 
 defmodule Lynx.ServersTest.ChoosingBumper do
-  # On each move, skips the counter, bumps it through a function value, or
+  # On each turn, skips the counter, bumps it through a function value, or
   # stops with `:done`, counting its bumps. It bumps at most once: its third
-  # clause never holds within a move, and raises if a law ever runs it.
+  # clause never holds within a turn, and raises if a law ever runs it.
   use Lynx.Recorder
   use Lynx.Client
 
   def init(%{counter: counter}, _arg), do: %{counter: counter, bumps: 0}
 
-  def step(%{counter: counter, bumps: bumps} = state) do
+  def turn(%{counter: counter, bumps: bumps} = state) do
     choices do
       :skip ->
         {:ok, state}
@@ -147,20 +147,20 @@ defmodule Lynx.ServersTest.ChoosingBumper do
 end
 
 defmodule Lynx.ServersTest.SeeingBumper do
-  # Bumps the counter on each move, keeping the count it was given last.
+  # Bumps the counter on each turn, keeping the count it was given last.
   use Lynx.Recorder
   use Lynx.Client
 
   def init(%{counter: counter}, _arg), do: %{counter: counter, seen: nil}
 
-  def step(%{counter: counter} = state) do
+  def turn(%{counter: counter} = state) do
     seen = GenServer.call(counter, :bump, :infinity)
     {:ok, %{state | seen: seen}}
   end
 end
 
 defmodule Lynx.ServersTest.CountingBumper do
-  # Bumps the counter once on each move, or once or twice by choice when its
+  # Bumps the counter once on each turn, or once or twice by choice when its
   # argument's `most` is 2.
   use Lynx.Recorder
   use Lynx.Client
@@ -169,7 +169,7 @@ defmodule Lynx.ServersTest.CountingBumper do
 
   def init(%{counter: counter}, %__MODULE__{most: most}), do: {counter, most}
 
-  def step({counter, most} = state) do
+  def turn({counter, most} = state) do
     times = if most == 2, do: choose(1..2), else: 1
     _ = GenServer.call(counter, :bump, :infinity)
     if times == 2, do: GenServer.call(counter, :bump, :infinity)
@@ -228,7 +228,7 @@ defmodule Lynx.ServersTest do
         servers: %{counter: {Counter, 0}},
         clients: %{bumpers: {ChoosingBumper, argument}}
       },
-      bound: [moves: 1, instances: 2],
+      bound: [turns: 1, instances: 2],
       ensures: counted?(states.servers.counter, states.clients.bumpers),
       proof: ~LEAN"""
       refine ⟨8, ?_⟩
@@ -242,7 +242,7 @@ defmodule Lynx.ServersTest do
     # The kernel checks of invariants are in Lean/LynxTest/Servers.lean.
     server_law clients_see_behind,
       config: %{servers: %{counter: {Counter, 0}}, clients: %{bumpers: {SeeingBumper, nil}}},
-      bound: [moves: 1, instances: 2],
+      bound: [turns: 1, instances: 2],
       invariants: [counter: is_integer(state) and state >= 0],
       ensures: behind?(states.servers.counter, states.clients.bumpers),
       trust: :native,
@@ -258,7 +258,7 @@ defmodule Lynx.ServersTest do
     # run where the second one bumped needs its other clause.
     server_law bumpers_may_bump,
       config: %{servers: %{counter: {Counter, 0}}, clients: %{bumpers: {ChoosingBumper, nil}}},
-      bound: [moves: 1, instances: 2],
+      bound: [turns: 1, instances: 2],
       reaches: match?([_, {_, %{bumps: 1}}], states.clients.bumpers),
       proof: ~LEAN"""
       refine ⟨8, ?_⟩
@@ -277,7 +277,7 @@ defmodule Lynx.ServersTest do
         servers: %{counter: {Counter, 0}},
         clients: %{bumpers: {CountingBumper, %CountingBumper{most: most}}}
       },
-      bound: [moves: 1, instances: 2],
+      bound: [turns: 1, instances: 2],
       reaches: true,
       proof: ~LEAN"""
       have : most = .integer 1 ∨ most = .integer 2 := by
@@ -288,7 +288,7 @@ defmodule Lynx.ServersTest do
       """
 
     # Tests: `bound: :infinity`, proven for any number of clients, each taking
-    # any number of steps, and any call depth, from any start that
+    # any number of turns, and any call depth, from any start that
     # `requires:` admits.
     server_law counter_counts(start),
       requires: is_integer(start) and start >= 0,
@@ -296,7 +296,7 @@ defmodule Lynx.ServersTest do
       bound: :infinity,
       invariants: [counter: is_integer(state) and state >= 0],
       proof: ~LEAN"""
-      intro depth moves instances
+      intro depth turns instances
       have counted : ∀ state, «counter_counts:invariant:counter/2» start state = .ok Lynx.Term.true ↔
           ∃ count : Int, 0 ≤ count ∧ state = .integer count := by
         intro state
@@ -357,7 +357,7 @@ defmodule Lynx.ServersTest do
         cases state <;> first
           | exact ⟨_, rfl⟩
           | exact absurd holds (other _ d fun _ same => by cases same)
-      intro depth moves instances
+      intro depth turns instances
       refine Lynx.Servers.invariably_of_allowed _ _ _ _ _ _
         (.ofRecords (Lynx.Servers.serversOk _) (Lynx.Servers.serversCarry _))
         (fun _ _ => id) (.single (invariant := fun state => ∃ d : Nat,
@@ -381,8 +381,8 @@ defmodule Lynx.ServersTest do
   end
 
   laws "flipper" do
-    # Tests: `bound: [moves: :infinity, instances: n]`, proven by the closure
-    # search for any number of moves, with a server invariant the closure
+    # Tests: `bound: [turns: :infinity, instances: n]`, proven by the closure
+    # search for any number of turns, with a server invariant the closure
     # relates to its renamings, with clients calling function values
     # and calling by name, from their process (`apply/3`,
     # `function_exported?/3`) and from pure code (`make_fun/3`, `apply/2`,
@@ -398,7 +398,7 @@ defmodule Lynx.ServersTest do
         servers: %{counter: {Flipper, false}},
         clients: %{bumpers: {CheckingBumper, :erlang}}
       },
-      bound: [moves: :infinity, instances: 1],
+      bound: [turns: :infinity, instances: 1],
       invariants: [counter: is_boolean(state)],
       trust: :native,
       proof: ~LEAN"""
@@ -421,7 +421,7 @@ defmodule Lynx.ServersTest do
         servers: %{counter: {Flipper, start}},
         clients: %{bumpers: {NamingBumper, GenServer}}
       },
-      bound: [moves: :infinity, instances: 2],
+      bound: [turns: :infinity, instances: 2],
       trust: :native,
       proof: ~LEAN"""
       have : start = .atom "false" ∨ start = .atom "true" := by

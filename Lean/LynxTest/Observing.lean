@@ -1,6 +1,6 @@
 import Lean
 
-/-! Laws over any number of moves merge configurations that differ only by a
+/-! Laws over any number of turns merge configurations that differ only by a
 renaming of pids and references, which is sound when the code they reach
 compares them for equality alone. That code is translated to call the marked
 variants of the built-ins that observe them beyond equality (`Lynx.Term.Marked`),

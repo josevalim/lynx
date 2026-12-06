@@ -270,22 +270,22 @@ on its way. Timers paused by the debugger are not modeled. -/
   | .reference id => .request (.cancelTimer id) .ok
   | _ => .error (.error (.atom "badarg"))
 
-/-- `cancel_timer/1` for laws over any number of moves (`Lynx.Term.Marked`), which
+/-- `cancel_timer/1` for laws over any number of turns (`Lynx.Term.Marked`), which
 exhausts instead of canceling. Its reply is the only reader of elapsed time,
 and canceling grows the count of canceled timers, which renaming cannot shift. -/
 @[expose] def «cancel_timer/1_marked» (dispatcher : Dispatcher) (reference : Term) : Result :=
   match reference with
   | .reference _ => .error (Exception.exhaustedBy
-      "a law over any number of moves cannot read the time a timer had left: cancel it with info: false")
+      "a law over any number of turns cannot read the time a timer had left: cancel it with info: false")
   | _ => «cancel_timer/1» dispatcher reference
 
-/-- `cancel_timer/2` for laws over any number of moves, which exhausts when it
+/-- `cancel_timer/2` for laws over any number of turns, which exhausts when it
 would reply the time a timer had left, as `cancel_timer/1_marked` does, and
 otherwise cancels it. -/
 @[expose] def «cancel_timer/2_marked» (dispatcher : Dispatcher) (reference options : Term) : Result :=
   match reference, (Term.properList? options).bind (Term.cancelOptions Bool.false Bool.true) with
   | .reference _, some (false, true) => .error (Exception.exhaustedBy
-      "a law over any number of moves cannot read the time a timer had left: cancel it with info: false")
+      "a law over any number of turns cannot read the time a timer had left: cancel it with info: false")
   | _, _ => «cancel_timer/2» dispatcher reference options
 
 /-- Link to a process. Linking to a process that does not exist raises

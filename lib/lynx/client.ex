@@ -3,8 +3,8 @@ defmodule Lynx.Client do
   A behaviour for the clients of the servers a law runs.
 
   A client is a process that runs its module's callbacks: `c:init/2` once, then
-  `c:step/1` on each of its turns, up to its budget of moves. It exits with
-  reason `:normal` once the moves are used.
+  `c:turn/1` for each of its turns, up to its budget of turns. It exits with
+  reason `:normal` once they are used.
 
   `use Lynx.Client` declares the behaviour and imports `choose/1` and
   `choices/1`, which a client uses to try every alternative in a law.
@@ -14,7 +14,7 @@ defmodule Lynx.Client do
 
         def init(%{lock: lock}, _arg), do: %{lock: lock}
 
-        def step(%{lock: lock} = state) do
+        def turn(%{lock: lock} = state) do
           :ok = GenServer.call(lock, :lock)
           :ok = GenServer.call(lock, :unlock)
           {:ok, state}
@@ -29,14 +29,14 @@ defmodule Lynx.Client do
   @callback init(servers :: %{atom() => pid()}, arg :: term()) :: state :: term()
 
   @doc """
-  Takes one move of the client from its state.
+  Takes one turn of the client from its state.
 
   Return `{:ok, state}` to continue with the new state, or
   `{:stop, reason, state}` to exit with `reason`. Any other return exits with
   `{:bad_return_value, value}`. In a law, stopping is never a failure, whatever
   the reason, while raising or any other return fails the law.
 
-  A law runs every client for all its moves. A client that may stop earlier
+  A law runs every client for all its turns. A client that may stop earlier
   says so, which a law then checks along with every other choice:
 
       choices do
@@ -45,7 +45,7 @@ defmodule Lynx.Client do
         :crash -> {:stop, :crashed, state}
       end
   """
-  @callback step(state :: term()) ::
+  @callback turn(state :: term()) ::
               {:ok, state :: term()} | {:stop, reason :: term(), state :: term()}
 
   @doc """
@@ -55,7 +55,7 @@ defmodule Lynx.Client do
   value a client chooses. Outside a law, it returns a random value, as
   `Enum.random/1` does. An empty list raises `Enum.EmptyError`.
 
-      def step(state) do
+      def turn(state) do
         amount = Lynx.Client.choose(1..3)
         :ok = GenServer.call(state.counter, {:add, amount})
         {:ok, state}
@@ -79,7 +79,7 @@ defmodule Lynx.Client do
 
       use Lynx.Client
 
-      def step(state) do
+      def turn(state) do
         choices do
           :skip ->
             {:ok, state}

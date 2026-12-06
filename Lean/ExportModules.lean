@@ -30,7 +30,7 @@ private def manifest (env : Environment) : Json := Id.run do
     unless (function.splitOn "/").getLast!.toNat?.isSome do continue
     let pure := returnsExcept info.type
     -- Built-ins observing pids or references beyond equality have a marked
-    -- variant, which code reached by laws over any number of moves calls.
+    -- variant, which code reached by laws over any number of turns calls.
     let marked := (exports.find? (module.str (function ++ "_marked"))).isSome
     let fields := [("pure", toJson pure)] ++ (if marked then [("marked", toJson true)] else [])
     let entry := (function, Json.mkObj fields)

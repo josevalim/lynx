@@ -13,8 +13,8 @@ import all Init.Data.List.Basic
 import all Init.Data.List.Control
 import all Init.Data.Ord.String
 
-/-! Clients of the `Lynx.Client` behaviour: `init/2` once, then `step/1` up to
-the budget of moves, exiting `normal` once it is used. -/
+/-! Clients of the `Lynx.Client` behaviour: `init/2` once, then `turn/1` up to
+the budget of turns, exiting `normal` once it is used. -/
 
 namespace LynxTest.Client
 open Lynx Lynx.Servers Erlang.erlang
@@ -34,37 +34,37 @@ private def pair (first second : Term) : Term := .tuple #[first, second]
 private def servers : Term := .map [(.atom "lock", .pid [7])]
 
 /-- Run a client in the root process. -/
-private def runs (expected : Outcome Term) (callbacks : Client.Callbacks) (moves : Nat)
+private def runs (expected : Outcome Term) (callbacks : Client.Callbacks) (turns : Nat)
     (argument : Term := .nil) : Bool :=
-  Concurrent.check (only expected ·.outcome) 32 (.start {} (Client.run callbacks servers argument moves))
+  Concurrent.check (only expected ·.outcome) 32 (.start {} (Client.run callbacks servers argument turns))
 
-/-- A client starting at `0`, which counts its moves and stops with `done` on
+/-- A client starting at `0`, which counts its turns and stops with `done` on
 its third. -/
 private def counter : Client.Callbacks :=
   { «init/2» := some fun _ _ => pure (.integer 0)
-    «step/1» := some fun
+    «turn/1» := some fun
       | .integer 2 => pure (.tuple #[.atom "stop", .atom "done", .integer 2])
       | .integer n => pure (ok (.integer (n + 1)))
       | state => pure state }
 
-/-- A client exits `normal` once its moves are used. -/
+/-- A client exits `normal` once its turns are used. -/
 theorem budget_exits_normal :
     runs (.error (.exit (.atom "normal"))) counter 2 = true := by decide +kernel
 
-/-- A step returning `{stop, Reason, State}` exits with its reason. -/
+/-- A turn returning `{stop, Reason, State}` exits with its reason. -/
 theorem stop_exits_with_reason :
     runs (.error (.exit (.atom "done"))) counter 3 = true := by decide +kernel
 
 /-- `init/2` receives the servers and the argument, and its return is the
-first step's state. -/
+first turn's state. -/
 theorem init_receives_servers_and_argument :
     runs (.error (.exit (pair servers (.atom "arg"))))
       { «init/2» := some fun servers argument => pure (pair servers argument)
-        «step/1» := some fun state => pure (.tuple #[.atom "stop", state, state]) }
+        «turn/1» := some fun state => pure (.tuple #[.atom "stop", state, state]) }
       1 (.atom "arg") = true := by decide +kernel
 
-/-- With no moves, `step/1` is never called. -/
-theorem no_moves_never_steps :
+/-- With no turns, `turn/1` is never called. -/
+theorem no_turns_never_call_turn :
     runs (.error (.exit (.atom "normal"))) { «init/2» := some fun _ _ => pure .nil }
       0 = true := by decide +kernel
 
@@ -79,7 +79,7 @@ theorem undefined_step_is_undef :
 /-- Any other return exits with `{bad_return_value, Return}`. -/
 theorem bad_return_exits :
     runs (.error (.exit (pair (.atom "bad_return_value") (.atom "ok"))))
-      { «init/2» := some fun _ _ => pure .nil, «step/1» := some fun _ => pure (.atom "ok") }
+      { «init/2» := some fun _ _ => pure .nil, «turn/1» := some fun _ => pure (.atom "ok") }
       1 = true := by decide +kernel
 
 /-- Returns close to a valid one exit with `{bad_return_value, Return}`, too. -/
@@ -87,28 +87,28 @@ theorem extra_element_exits :
     runs (.error (.exit (pair (.atom "bad_return_value")
         (.tuple #[.atom "ok", .nil, .nil]))))
       { «init/2» := some fun _ _ => pure .nil
-        «step/1» := some fun state => pure (.tuple #[.atom "ok", state, state]) }
+        «turn/1» := some fun state => pure (.tuple #[.atom "ok", state, state]) }
       1 = true := by decide +kernel
 
 theorem stop_without_state_exits :
     runs (.error (.exit (pair (.atom "bad_return_value") (pair (.atom "stop") (.atom "done")))))
       { «init/2» := some fun _ _ => pure .nil
-        «step/1» := some fun _ => pure (pair (.atom "stop") (.atom "done")) }
+        «turn/1» := some fun _ => pure (pair (.atom "stop") (.atom "done")) }
       1 = true := by decide +kernel
 
 /-- An exception in a callback ends the client with it. -/
-theorem step_exception_propagates :
+theorem turn_exception_propagates :
     runs (.error (.error (.atom "badarg")))
-      { «init/2» := some fun _ _ => pure .nil, «step/1» := some fun _ => .error (.error (.atom "badarg")) }
+      { «init/2» := some fun _ _ => pure .nil, «turn/1» := some fun _ => .error (.error (.atom "badarg")) }
       1 = true := by decide +kernel
 
-/-- A client spawned in its own process sends to the root on each move, and
-its monitor reports `normal` once its moves are used. -/
+/-- A client spawned in its own process sends to the root on each turn, and
+its monitor reports `normal` once its turns are used. -/
 private def table : Term.FunTable := [
   { module := "test", name := "client", arity := 0, entry := .effectful fun _ _ _ =>
       Client.run
         { «init/2» := some fun _ _ => pure (.integer 0)
-          «step/1» := some fun state => do
+          «turn/1» := some fun state => do
             let _ ← «send/2» (Dispatcher.ofTable [] 1) (.pid []) state
             match state with
             | .integer n => pure (ok (.integer (n + 1)))
@@ -120,7 +120,7 @@ private def receiveAny : Result :=
     | some message => .ok message
     | none => .ok .nil
 
-theorem spawned_client_moves_then_exits :
+theorem spawned_client_takes_turns_then_exits :
     Concurrent.check (only (.ok (.tuple #[.integer 0, .integer 1,
         .tuple #[.atom "DOWN", .reference [1], .atom "process", .pid [1], .atom "normal"]])) ·.outcome)
       64 (.start {} (do

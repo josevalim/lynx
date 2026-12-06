@@ -16,7 +16,7 @@ for equality commute with it. It may permute a process's children, as
 swapping two clients of a law does, so a renamed state sorts its records,
 timers and sorted PID lists again (`SortBy`).
 
-Laws over any number of moves (`moves: :infinity`) merge configurations that
+Laws over any number of turns (`turns: :infinity`) merge configurations that
 differ only by such a renaming, which is sound as long as programs observe
 names only as the model does: their order and representation are exhausted
 in those runs. -/

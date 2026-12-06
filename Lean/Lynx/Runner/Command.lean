@@ -471,7 +471,7 @@ private def inputImports (files : Array Json) (entry : Json) (env : Lean.Environ
   -- Proofs of equivariance use the built-ins' lemmas.
   if (field entry "equivariant").toOption == some (.bool true) then
     return (imports.push "Lynx.Equivariant.Builtins").push "Lynx.Equivariant.Servers"
-  -- Laws whose clients take any number of moves are proven from them too.
+  -- Laws whose clients take any number of turns are proven from them too.
   let contents := ((field entry "contents").toOption.bind (·.getArr?.toOption)).getD #[]
   if contents.any (fun content => (field content "unlimited").isOk) then
     return (imports.push "Lynx.Equivariant.Builtins").push "Lynx.Equivariant.Servers"
@@ -545,7 +545,7 @@ private def decodeFile (files : Array Json) (entry : Json) (env : Lean.Environme
         let decoded ← contents.mapM (commands map)
         let bounded ← contents.mapM (boundedCommand map)
         -- Each definition proven equivariant, after it, for laws over any number
-        -- of moves, with an alternative for definitions bounded by the depth.
+        -- of turns, with an alternative for definitions bounded by the depth.
         let proofs ← (contents.zip decoded).mapM fun (content, commands) => do
           unless equivariant do return none
           let some declaration := commands.back? | return none
