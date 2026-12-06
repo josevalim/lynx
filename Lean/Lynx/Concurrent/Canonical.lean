@@ -149,8 +149,9 @@ def wait : Wait → m Wait
   | .exit => return .exit
 
 /-- The turns a loop has left in a key, whatever it had. A configuration
-rebuilt from a key takes one step before its successors' keys erase the count
-again, so any count of at least one works (`Lynx.Concurrent.Counts.positive`). Loops of processes
+rebuilt from a key takes a successor's step and at most `chainSteps` forced
+steps before the key where they stop erases the count again, so any count above
+that works (`Lynx.Concurrent.Closure.rebuiltSlack`). Loops of processes
 spawned inside a turn (`Lynx.Concurrent.Loop.within`) keep their counts, which
 their request's fuel bounds, so programs whose turns keep spawning looping
 processes do not close. -/

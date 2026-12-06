@@ -39,13 +39,16 @@ takes that step alone when the key its forced steps stop at is new, was found
 later, or stands for a configuration that takes no forced step alone: every
 other step commutes with it or absorbs it, and following such steps alone never
 comes back to a key. From each successor, the search follows forced steps
-(`chain`) and keeps only the key where they stop, which the configurations they
-pass reach by forced steps alone (`Chain.pending`).
+(`chain`) on the configurations it reaches, without keying them, and keeps only
+the key where they stop: a configuration a run reaches tracks the one the chain
+passes (`Tracks`), so it reaches one that key covers by forced steps alone
+(`Chain.pending`).
 The search checks each key as it explores it (`visit`), so the keys it ends
 with are closed (`explore_spec`).
 
 Loops' turns left are erased in keys to `turnsLeft`, so rebuilt configurations
-never run out of turns. -/
+never run out of turns, nor do the configurations their chains reach, as each
+takes far fewer steps (`rebuiltSlack`). -/
 
 namespace Lynx.Concurrent.Closure
 
@@ -644,13 +647,13 @@ canonical keys leave them as they are. -/
 def fixedOf (state : State) : List (PID × Nat) :=
   state.processes.map fun (processId, process) => (processId, process.refCounter + 2)
 
-/-- Whether a process's latest input is a turn of its loop. A process waiting
-forever after its loop ran out of turns has such an input once erased, so a
-configuration a key stands for may run a step of it that the configuration
-reached, below it, cannot. -/
+/-- Whether a process's latest input is a turn of its loop, or its loop running
+out of them. A process waiting forever after its loop ran out of turns has such
+an input once erased, so a configuration a key stands for may run a step of it
+that the configuration reached, below it, cannot. -/
 def atTurn (hist : Hist) : Option PID → Bool
   | some processId => match hist.lookup processId with
-    | some (_, .turn .. :: _, _) => true
+    | some (_, .turn .. :: _, _) | some (_, .idle .. :: _, _) => true
     | _ => false
   | none => false
 
@@ -672,7 +675,7 @@ def choosesNoneAt : Config Term → Option PID → Bool
   | .running _ tasks _ _, some processId => tasks.any fun entry => entry.1 == processId && entry.2.choosesNone
   | _, _ => false
 
-/-- The forced step a configuration a key stands for may take alone: the first
+/-- The forced step a configuration may take alone: the first
 forced step a process takes of its own or handling a signal, whose latest input
 is not a turn (`atTurn`), and whose process does not ask to choose from no
 values. -/
@@ -695,48 +698,46 @@ abbrev Found := List Canonical.Key × Std.HashMap Canonical.Key Nat
 where it stopped. -/
 def chainSteps : Nat := 64
 
-/-- Follows a successor's forced steps, each as the configuration its key
-stands for takes it (`forcedPick`), up to `fuel` of them, and gives where it
-stopped, its key, and `true` only when that key's configuration takes no forced
-step alone. It fails unless every configuration it passes runs, does not
-exhaust, and has a key, which rebuilds unless the fuel ran out there. -/
-def chain (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (fixed : Fixed) :
-    Nat → Config Term × Hist → Option ((Config Term × Hist) × Canonical.Key × Bool)
+/-- Follows a successor's forced steps (`forcedPick`), up to `fuel` of them,
+without keying the configurations it passes, and gives the key where it
+stopped. It fails unless every configuration it passes runs and does not
+exhaust, and where it stopped has a key. It stops where timers are not sorted,
+which steps keep sorted, as following a step renamed needs them sorted. -/
+def chain (fixed : Fixed) : Nat → Config Term × Hist → Option Canonical.Key
   | fuel, pair =>
     match pair.1 with
-    | .running _ _ _ false =>
-      match keyOf fixed pair.1 pair.2 with
-      | none => none
-      | some key =>
-        match fuel with
-        | 0 => some (pair, key, false)
-        | fuel + 1 =>
-          match configOf elapsed roots key with
-          | none => none
-          | some (config, hist) =>
-            match forcedPick config hist with
-            | some step => chain elapsed roots fixed fuel (stepped config hist step fixed.fresh)
-            | none => some (pair, key, true)
+    | .running state _ _ false =>
+      match fuel with
+      | 0 => keyOf fixed pair.1 pair.2
+      | fuel + 1 =>
+        match if timersSorted state.timers then forcedPick pair.1 pair.2 else none with
+        | some step => chain fixed fuel (stepped pair.1 pair.2 step fixed.fresh)
+        | none => keyOf fixed pair.1 pair.2
     | _ => none
 
-/-- Adds where a successor's chain stopped to the keys found, numbered next if
-it is new. Its configuration is checked when its key is visited. -/
-def addEnd (found : Found) (ended : (Config Term × Hist) × Canonical.Key × Bool) : Found :=
-  if found.2.contains ended.2.1 then found else (ended.2.1 :: found.1, found.2.insert ended.2.1 found.2.size)
+/-- Adds the key where a successor's chain stopped to the keys found, numbered
+next if it is new. Its configuration is checked when it is visited. -/
+def addEnd (found : Found) (endKey : Canonical.Key) : Found :=
+  if found.2.contains endKey then found else (endKey :: found.1, found.2.insert endKey found.2.size)
 
 /-- Adds a successor of a configuration a key stands for to the keys found,
 following its forced steps (`chain`) and adding where it stopped (`addEnd`). -/
-def addChild (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (fixed : Fixed)
-    (found : Option Found) (child : Config Term × Hist) : Option Found :=
-  found.bind fun found => (chain elapsed roots fixed chainSteps child).map (addEnd found)
+def addChild (fixed : Fixed) (found : Option Found) (child : Config Term × Hist) : Option Found :=
+  found.bind fun found => (chain fixed chainSteps child).map (addEnd found)
+
+/-- Whether the configuration a key stands for takes no forced step alone. -/
+def unforced (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (key : Canonical.Key) : Bool :=
+  match configOf elapsed roots key with
+  | some (config, hist) => (forcedPick config hist).isNone
+  | none => false
 
 /-- Checks a key found and adds the successors it explores: the configuration
 it stands for rebuilds, does not exhaust, is accepted, meets `stuck` if it has
 no successors, and its successors are added (`addChild`), or only that of its
 forced step (`forcedPick`), when its chain stops at a key that is new, found
-after the key's, or whose configuration takes no forced step alone, so that following
-forced steps alone never comes back to a key. The search fails when a check
-fails. -/
+after the key's, or whose configuration takes no forced step alone (`unforced`),
+so that following forced steps alone never comes back to a key. The search
+fails when a check fails. -/
 def visit (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (fixed : Fixed)
     (accept stuck : Config Term → Bool) (found : Option Found) (key : Canonical.Key) : Option Found :=
   found.bind fun (next, seen) =>
@@ -746,12 +747,13 @@ def visit (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (fix
       if key.exhausted || !accept config || ((successors config hist fixed.fresh).isEmpty && !stuck config) then none else
       match forcedPick config hist with
       | some step =>
-        match chain elapsed roots fixed chainSteps (stepped config hist step fixed.fresh) with
-        | some ended =>
-          if ended.2.2 || (seen.get? ended.2.1).all ((seen.get? key).getD 0 < ·) then some (addEnd (next, seen) ended)
-          else (successors config hist fixed.fresh).foldl (addChild elapsed roots fixed) (some (next, seen))
+        match chain fixed chainSteps (stepped config hist step fixed.fresh) with
+        | some endKey =>
+          if (seen.get? endKey).all ((seen.get? key).getD 0 < ·) || unforced elapsed roots endKey then
+            some (addEnd (next, seen) endKey)
+          else (successors config hist fixed.fresh).foldl (addChild fixed) (some (next, seen))
         | none => none
-      | none => (successors config hist fixed.fresh).foldl (addChild elapsed roots fixed) (some (next, seen))
+      | none => (successors config hist fixed.fresh).foldl (addChild fixed) (some (next, seen))
 
 /-- The keys of a program's closure, found breadth first and each checked as
 it is explored (`visit`), giving up once it found more than `budget` keys, or
@@ -950,7 +952,8 @@ public def closed (computation : Result Term) (accept : Config Term → Bool) (b
 
 /-- How many keys the closure search of a program finds, accepting every
 configuration, for diagnostics. It finds none when it exceeds its budget, or a
-configuration it reaches does not rebuild, exhausts, or has no key. -/
+configuration it reaches exhausts, does not rebuild from its key, or has no key
+where a chain stops. -/
 def closureSize (computation : Result Term) (budget : Nat) (elapsed : PID → Nat → Nat := fun _ _ => 0)
     (groups : List (List Nat) := []) : Option Nat :=
   match started computation elapsed with
@@ -972,26 +975,24 @@ of the closed set covers, through processes' own forced steps and forced
 handling of signals (`Pending`).
 These lemmas read the checker's answer, and carry such a relation along runs. -/
 
-/-- A successor's forced steps, each as the configuration its key stands for
-takes it (`forcedPick`), from the successor to where they stop, which has the
-key given: every configuration they pass runs, does not exhaust, and has a key. -/
-inductive Chain (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (fixed : Fixed) :
-    Config Term × Hist → Canonical.Key → Config Term × Hist → Prop
+/-- A successor's forced steps (`forcedPick`), `n` of them, from the successor
+to where they stop, which has the key given: every configuration they pass runs,
+does not exhaust, and has its timers sorted. -/
+inductive Chain (fixed : Fixed) : Nat → Config Term × Hist → Canonical.Key → Prop
   | stop {pair : Config Term × Hist} {key : Canonical.Key} :
       (∃ state tasks finished, pair.1 = .running state tasks finished false) →
-      keyOf fixed pair.1 pair.2 = some key → Chain elapsed roots fixed pair key pair
-  | step {pair : Config Term × Hist} {key endKey : Canonical.Key} {config : Config Term} {hist : Hist}
-      {picked : Key × Event × Config Term × Bool} {endPair : Config Term × Hist} :
-      (∃ state tasks finished, pair.1 = .running state tasks finished false) →
-      keyOf fixed pair.1 pair.2 = some key → configOf elapsed roots key = some (config, hist) →
-      forcedPick config hist = some picked → Chain elapsed roots fixed (stepped config hist picked fixed.fresh) endKey endPair →
-      Chain elapsed roots fixed pair endKey endPair
+      keyOf fixed pair.1 pair.2 = some key → Chain fixed 0 pair key
+  | step {n : Nat} {pair : Config Term × Hist} {endKey : Canonical.Key} {state : State}
+      {tasks : List (PID × Task Term)} {finished : Option (Except Exception Term)}
+      {picked : Key × Event × Config Term × Bool} :
+      pair.1 = .running state tasks finished false → TimersSorted state.timers →
+      forcedPick pair.1 pair.2 = some picked → Chain fixed n (stepped pair.1 pair.2 picked fixed.fresh) endKey →
+      Chain fixed (n + 1) pair endKey
 
-/-- A successor whose forced steps stop at a configuration with a key in the
-set. -/
-def ChildOk (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (fixed : Fixed)
-    (keys : Std.HashMap Canonical.Key Nat) (child : Config Term × Hist) : Prop :=
-  ∃ endKey endPair, Chain elapsed roots fixed child endKey endPair ∧ endKey ∈ keys
+/-- A successor whose forced steps stop, after at most `chainSteps` of them, at
+a configuration with a key in the set. -/
+def ChildOk (fixed : Fixed) (keys : Std.HashMap Canonical.Key Nat) (child : Config Term × Hist) : Prop :=
+  ∃ endKey n, n ≤ chainSteps ∧ Chain fixed n child endKey ∧ endKey ∈ keys
 
 /-- What `visit` checks of each key: the configuration it stands for
 rebuilds, does not exhaust, is accepted, meets `stuck` if it has no
@@ -1004,9 +1005,9 @@ structure KeyChecked (elapsed : PID → Nat → Nat) (roots : List (PID × Task 
     (keys : Std.HashMap Canonical.Key Nat) (key : Canonical.Key) : Prop where
   rebuilds : ∃ config hist index, keys.get? key = some index ∧ configOf elapsed roots key = some (config, hist) ∧
     key.exhausted = false ∧ accept config = true ∧ (successors config hist fixed.fresh = [] → stuck config = true) ∧
-    ((∀ child ∈ successors config hist fixed.fresh, ChildOk elapsed roots fixed keys child) ∨
-      ∃ step, forcedPick config hist = some step ∧ ∃ endKey endPair,
-        Chain elapsed roots fixed (stepped config hist step fixed.fresh) endKey endPair ∧ endKey ∈ keys ∧
+    ((∀ child ∈ successors config hist fixed.fresh, ChildOk fixed keys child) ∨
+      ∃ step, forcedPick config hist = some step ∧ ∃ endKey n, n ≤ chainSteps ∧
+        Chain fixed n (stepped config hist step fixed.fresh) endKey ∧ endKey ∈ keys ∧
           ((∃ index', keys.get? endKey = some index' ∧ index < index') ∨
           ∃ config' hist', configOf elapsed roots endKey = some (config', hist') ∧ forcedPick config' hist' = none))
 
@@ -1043,12 +1044,10 @@ theorem Keeps.mem {seen seen' : Std.HashMap Canonical.Key Nat} (keeps : Keeps se
   obtain ⟨index, found⟩ := get?_of_mem mem
   exact mem_of_get? (keeps key index found)
 
-theorem ChildOk.keeps {elapsed : PID → Nat → Nat} {roots : List (PID × Task Term)} {fixed : Fixed}
-    {keys keys' : Std.HashMap Canonical.Key Nat} {child : Config Term × Hist}
-    (keeps : Keeps keys keys') (ok : ChildOk elapsed roots fixed keys child) :
-    ChildOk elapsed roots fixed keys' child := by
-  obtain ⟨endKey, endPair, chained, member⟩ := ok
-  exact ⟨endKey, endPair, chained, keeps.mem member⟩
+theorem ChildOk.keeps {fixed : Fixed} {keys keys' : Std.HashMap Canonical.Key Nat} {child : Config Term × Hist}
+    (keeps : Keeps keys keys') (ok : ChildOk fixed keys child) : ChildOk fixed keys' child := by
+  obtain ⟨endKey, n, bound, chained, member⟩ := ok
+  exact ⟨endKey, n, bound, chained, keeps.mem member⟩
 
 theorem KeyChecked.keeps {elapsed : PID → Nat → Nat} {roots : List (PID × Task Term)} {fixed : Fixed}
     {accept stuck : Config Term → Bool} {keys keys' : Std.HashMap Canonical.Key Nat} {key : Canonical.Key}
@@ -1056,9 +1055,9 @@ theorem KeyChecked.keeps {elapsed : PID → Nat → Nat} {roots : List (PID × T
     KeyChecked elapsed roots fixed accept stuck keys' key := by
   obtain ⟨⟨config, hist, index, found, rebuilt, exhausted, accepted, stops, explored⟩⟩ := checked
   refine ⟨⟨config, hist, index, keeps key index found, rebuilt, exhausted, accepted, stops, ?_⟩⟩
-  rcases explored with full | ⟨step, picked, endKey, endPair, chained, member, later⟩
+  rcases explored with full | ⟨step, picked, endKey, n, bound, chained, member, later⟩
   · exact .inl fun child mem => (full child mem).keeps keeps
-  · refine .inr ⟨step, picked, endKey, endPair, chained, keeps.mem member, ?_⟩
+  · refine .inr ⟨step, picked, endKey, n, bound, chained, keeps.mem member, ?_⟩
     rcases later with ⟨index', found', less⟩ | still
     · exact .inl ⟨index', keeps endKey index' found', less⟩
     · exact .inr still
@@ -1089,20 +1088,17 @@ theorem Grows.trans {found found' found'' : Found} (first : Grows found found') 
   inside before := second.inside (first.inside before)
   numbered before := second.numbered (first.numbered before)
 
-theorem addChild_none (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (fixed : Fixed) :
-    ∀ children : List (Config Term × Hist), children.foldl (addChild elapsed roots fixed) none = none
+theorem addChild_none (fixed : Fixed) :
+    ∀ children : List (Config Term × Hist), children.foldl (addChild fixed) none = none
   | [] => rfl
-  | _ :: rest => addChild_none elapsed roots fixed rest
+  | _ :: rest => addChild_none fixed rest
 
-/-- Following a successor's forced steps stops where `Chain` says, and at a key
-whose configuration takes no forced step when it says so. -/
-theorem chain_spec {elapsed : PID → Nat → Nat} {roots : List (PID × Task Term)} {fixed : Fixed} :
-    ∀ {fuel : Nat} {pair : Config Term × Hist} {ended : (Config Term × Hist) × Canonical.Key × Bool},
-      chain elapsed roots fixed fuel pair = some ended →
-      Chain elapsed roots fixed pair ended.2.1 ended.1 ∧
-        (ended.2.2 = true → ∃ config hist, configOf elapsed roots ended.2.1 = some (config, hist) ∧
-          forcedPick config hist = none)
-  | fuel, (config₀, hist₀), ended, chained => by
+/-- Following a successor's forced steps stops where `Chain` says, after at
+most as many steps as its fuel. -/
+theorem chain_spec {fixed : Fixed} :
+    ∀ {fuel : Nat} {pair : Config Term × Hist} {endKey : Canonical.Key},
+      chain fixed fuel pair = some endKey → ∃ n ≤ fuel, Chain fixed n pair endKey
+  | fuel, (config₀, hist₀), endKey, chained => by
     rcases config₀ with _ | ⟨state, tasks, finished, exhausted⟩
     · simp [chain] at chained
     cases exhausted
@@ -1112,45 +1108,32 @@ theorem chain_spec {elapsed : PID → Nat → Nat} {roots : List (PID × Task Te
           .running state' tasks' finished' false := ⟨_, _, _, rfl⟩
     unfold chain at chained
     simp only at chained
-    · cases keyed : keyOf fixed (.running state tasks finished false) hist₀ with
-      | none => rw [keyed] at chained; cases chained
-      | some key =>
-        rw [keyed] at chained
-        simp only at chained
-        cases fuel with
-        | zero =>
-          simp only [Option.some.injEq] at chained
-          subst chained
-          exact ⟨.stop running keyed, fun never => by cases never⟩
-        | succ fuel =>
-          simp only at chained
-          cases rebuilt : configOf elapsed roots key with
-          | none => rw [rebuilt] at chained; cases chained
-          | some rebuiltPair =>
-            obtain ⟨config, hist⟩ := rebuiltPair
-            rw [rebuilt] at chained
-            simp only at chained
-            cases picked : forcedPick config hist with
-            | none =>
-              rw [picked] at chained
-              simp only [Option.some.injEq] at chained
-              subst chained
-              exact ⟨.stop running keyed, fun _ => ⟨config, hist, rebuilt, picked⟩⟩
-            | some step =>
-              rw [picked] at chained
-              obtain ⟨rest, still⟩ := chain_spec chained
-              exact ⟨.step running keyed rebuilt picked rest, still⟩
+    cases fuel with
+    | zero => exact ⟨0, Nat.le_refl _, .stop running chained⟩
+    | succ fuel =>
+      simp only at chained
+      cases sorted : timersSorted state.timers
+      · simp only [sorted, Bool.false_eq_true, ↓reduceIte] at chained
+        exact ⟨0, Nat.zero_le _, .stop running chained⟩
+      · simp only [sorted, ↓reduceIte] at chained
+        cases picked : forcedPick (.running state tasks finished false) hist₀ with
+        | none =>
+          rw [picked] at chained
+          exact ⟨0, Nat.zero_le _, .stop running chained⟩
+        | some step =>
+          rw [picked] at chained
+          obtain ⟨n, bound, rest⟩ := chain_spec chained
+          exact ⟨n + 1, Nat.succ_le_succ bound, .step rfl (timersSorted_spec sorted) picked rest⟩
 
 /-- Adding where a chain stopped grows the keys found, with its key numbered as
 before, or next if it is new. -/
-theorem addEnd_spec {found found' : Found} {ended : (Config Term × Hist) × Canonical.Key × Bool}
-    (added : addEnd found ended = found') :
-    Grows found found' ∧ ended.2.1 ∈ found'.2 ∧
-      found'.2.get? ended.2.1 = some ((found.2.get? ended.2.1).getD found.2.size) := by
+theorem addEnd_spec {found found' : Found} {endKey : Canonical.Key}
+    (added : addEnd found endKey = found') :
+    Grows found found' ∧ endKey ∈ found'.2 ∧
+      found'.2.get? endKey = some ((found.2.get? endKey).getD found.2.size) := by
   obtain ⟨next, seen⟩ := found
-  obtain ⟨endPair, childKey, natural⟩ := ended
   simp only [addEnd] at added
-  · by_cases known : seen.contains childKey = true
+  · by_cases known : seen.contains endKey = true
     · simp only [known, ite_true] at added
       subst added
       obtain ⟨index, found⟩ := get?_of_mem (Std.HashMap.contains_iff_mem.mp known)
@@ -1158,14 +1141,14 @@ theorem addEnd_spec {found found' : Found} {ended : (Config Term × Hist) × Can
     · simp only [Bool.not_eq_true] at known
       simp only [known, Bool.false_eq_true, ite_false] at added
       subst added
-      have absent : seen.get? childKey = none := by
+      have absent : seen.get? endKey = none := by
         rw [Std.HashMap.get?_eq_getElem?]
         exact Std.HashMap.getElem?_eq_none_of_contains_eq_false known
-      have inserted : ∀ key, (seen.insert childKey seen.size).get? key =
-          if childKey == key then some seen.size else seen.get? key := by
+      have inserted : ∀ key, (seen.insert endKey seen.size).get? key =
+          if endKey == key then some seen.size else seen.get? key := by
         intro key
         simp only [Std.HashMap.get?_eq_getElem?, Std.HashMap.getElem?_insert]
-      have size : (seen.insert childKey seen.size).size = seen.size + 1 := by
+      have size : (seen.insert endKey seen.size).size = seen.size + 1 := by
         rw [Std.HashMap.size_insert]
         split
         · rename_i mem
@@ -1176,7 +1159,7 @@ theorem addEnd_spec {found found' : Found} {ended : (Config Term × Hist) × Can
         fun inside key mem => ?_, fun numbered key index found => ?_⟩, Std.HashMap.mem_insert_self, ?_⟩
       · simp only at found ⊢
         rw [inserted]
-        by_cases same : childKey = key
+        by_cases same : endKey = key
         · subst same; rw [absent] at found; cases found
         · simp only [same, beq_iff_eq, ite_false]; exact found
       · rcases Std.HashMap.mem_insert.mp mem with same | old
@@ -1188,7 +1171,7 @@ theorem addEnd_spec {found found' : Found} {ended : (Config Term × Hist) × Can
       · simp only at found ⊢
         rw [size]
         rw [inserted] at found
-        by_cases same : childKey = key
+        by_cases same : endKey = key
         · subst same; simp at found; omega
         · simp only [same, beq_iff_eq, ite_false] at found
           have := numbered key index found
@@ -1199,31 +1182,31 @@ theorem addEnd_spec {found found' : Found} {ended : (Config Term × Hist) × Can
         simp
 
 /-- Adding a successor grows the keys found, with the successor checked. -/
-theorem addChild_spec {elapsed : PID → Nat → Nat} {roots : List (PID × Task Term)} {fixed : Fixed}
-    {found found' : Found} {child : Config Term × Hist}
-    (added : addChild elapsed roots fixed (some found) child = some found') :
-    Grows found found' ∧ ChildOk elapsed roots fixed found'.2 child := by
+theorem addChild_spec {fixed : Fixed} {found found' : Found} {child : Config Term × Hist}
+    (added : addChild fixed (some found) child = some found') :
+    Grows found found' ∧ ChildOk fixed found'.2 child := by
   simp only [addChild, Option.bind_some] at added
-  cases chained : chain elapsed roots fixed chainSteps child with
+  cases chained : chain fixed chainSteps child with
   | none => rw [chained] at added; cases added
-  | some ended =>
+  | some endKey =>
     rw [chained] at added
     simp only [Option.map_some, Option.some.injEq] at added
     obtain ⟨grows, member, -⟩ := addEnd_spec added
-    exact ⟨grows, ended.2.1, ended.1, (chain_spec chained).1, member⟩
+    obtain ⟨n, bound, chain'⟩ := chain_spec chained
+    exact ⟨grows, endKey, n, bound, chain', member⟩
 
 /-- Adding successors grows the keys found, with every successor checked. -/
-theorem addChildren_spec {elapsed : PID → Nat → Nat} {roots : List (PID × Task Term)} {fixed : Fixed} :
+theorem addChildren_spec {fixed : Fixed} :
     ∀ {children : List (Config Term × Hist)} {found found' : Found},
-      children.foldl (addChild elapsed roots fixed) (some found) = some found' →
-      Grows found found' ∧ ∀ child ∈ children, ChildOk elapsed roots fixed found'.2 child
+      children.foldl (addChild fixed) (some found) = some found' →
+      Grows found found' ∧ ∀ child ∈ children, ChildOk fixed found'.2 child
   | [], found, found', added => by
     simp only [List.foldl_nil, Option.some.injEq] at added
     subst added
     exact ⟨Grows.refl _, fun _ mem => by cases mem⟩
   | child :: rest, found, found', added => by
     simp only [List.foldl_cons] at added
-    cases first : addChild elapsed roots fixed (some found) child with
+    cases first : addChild fixed (some found) child with
     | none => rw [first, addChild_none] at added; cases added
     | some found₁ =>
       rw [first] at added
@@ -1262,7 +1245,7 @@ theorem visit_spec {elapsed : PID → Nat → Nat} {roots : List (PID × Task Te
     Bool.not_eq_true] at good
   obtain ⟨⟨exhausted, accepted⟩, stops⟩ := good
   have stops' : successors config hist fixed.fresh = [] → stuck config = true := fun none => stops (by simp [none])
-  have full : (successors config hist fixed.fresh).foldl (addChild elapsed roots fixed) (some (next, seen)) = some found' →
+  have full : (successors config hist fixed.fresh).foldl (addChild fixed) (some (next, seen)) = some found' →
       Grows (next, seen) found' ∧ KeyChecked elapsed roots fixed accept stuck found'.2 key := fun added => by
     obtain ⟨grows, oks⟩ := addChildren_spec added
     exact ⟨grows, ⟨config, hist, index, grows.keeps key index indexed, rebuilt, exhausted, accepted, stops',
@@ -1272,29 +1255,34 @@ theorem visit_spec {elapsed : PID → Nat → Nat} {roots : List (PID × Task Te
   | some step =>
     rw [picked] at visited
     simp only at visited
-    cases chained : chain elapsed roots fixed chainSteps (stepped config hist step fixed.fresh) with
+    cases chained : chain fixed chainSteps (stepped config hist step fixed.fresh) with
     | none => rw [chained] at visited; cases visited
-    | some ended =>
+    | some endKey =>
       rw [chained] at visited
       simp only at visited
-      obtain ⟨chain', still⟩ := chain_spec chained
+      obtain ⟨n, bound, chain'⟩ := chain_spec chained
       split at visited
       · rename_i later
         simp only [Option.some.injEq] at visited
         obtain ⟨grows, member', numberedEnd⟩ := addEnd_spec visited
         refine ⟨grows, ⟨config, hist, index, grows.keeps key index indexed, rebuilt, exhausted, accepted, stops',
-          .inr ⟨step, picked, ended.2.1, ended.1, chain', member', ?_⟩⟩⟩
+          .inr ⟨step, picked, endKey, n, bound, chain', member', ?_⟩⟩⟩
         simp only [Bool.or_eq_true] at later
-        rcases later with natural | later
-        · exact .inr (still natural)
+        rcases later with later | natural
         · refine .inl ⟨_, numberedEnd, ?_⟩
           simp only at numberedEnd ⊢
           have below := numbered key index indexed
           rw [Std.HashMap.get?_eq_getElem?] at indexed
           simp only [Std.HashMap.get?_eq_getElem?, indexed, Option.getD_some] at later ⊢
-          cases foundEnd : seen[ended.2.1]? with
+          cases foundEnd : seen[endKey]? with
           | none => simpa using below
           | some index' => rw [foundEnd] at later; simpa using later
+        · refine .inr ?_
+          simp only [unforced] at natural
+          split at natural
+          · rename_i config' hist' rebuiltEnd
+            exact ⟨config', hist', rebuiltEnd, Option.isNone_iff_eq_none.mp natural⟩
+          · cases natural
       · exact full visited
 
 /-- Visiting a round's keys grows the keys found, with each of them checked:
@@ -1407,22 +1395,31 @@ def eraseInputs (inputs : List Input) : List Input :=
 /-- Keys leave loops some turns. -/
 theorem turnsLeft_pos : 0 < Canonical.turnsLeft := Nat.two_pow_pos 30
 
+/-- How many turns a configuration rebuilt from a key can take alike with one
+below it before its loops may run out: they have `turnsLeft` left. -/
+abbrev rebuiltSlack : Nat := Canonical.turnsLeft - 1
+
+theorem slack_turnsLeft (remaining : Nat) : Counts.slack rebuiltSlack remaining Canonical.turnsLeft :=
+  fun _ => Nat.sub_lt turnsLeft_pos Nat.one_pos
+
 /-- When a process waits forever, the process above it, rebuilt from its
 history, waits for nothing or for a choice from no values, so that handling a
 signal resumes neither. -/
 def Fresh {α : Type} (task task' : Task α) : Prop :=
   task.WaitsForever → task'.wait = none ∨ ∃ next, task'.wait = some (.choose [], next)
 
-/-- A process below another rebuilt from its history. -/
-def Rebuilt {α : Type} (task task' : Task α) : Prop := TaskBelow .positive task task' ∧ Fresh task task'
-
-/-- Processes alike but for their loops are fresh. -/
-theorem fresh_of_same {α β : Type} {computation : Result β} {finish : Except Exception β → Option (Except Exception α)}
-    {wait : Option (Wait × (Term → Result β))} {loop loop' : Loop β} :
-    Fresh (⟨computation, finish, wait, loop⟩ : Task α) ⟨computation, finish, wait, loop'⟩ := by
+/-- A process waiting forever below another: the other waits for nothing or
+for a choice from no values. -/
+theorem _root_.Lynx.Concurrent.TaskBelow.fresh {counts : Counts} {α : Type} {task task' : Task α}
+    (below : TaskBelow counts task task') :
+    Fresh task task' := by
   intro forever
-  cases forever with
-  | mk waits => rcases waits with rfl | rfl <;> simp
+  cases below with
+  | same => obtain ⟨waits⟩ := forever; rcases waits with rfl | rfl <;> simp
+  | idle _ _ fresh => exact fresh
+
+/-- A process below another rebuilt from its history. -/
+abbrev Rebuilt {α : Type} (task task' : Task α) : Prop := TaskBelow (.slack rebuiltSlack) task task'
 
 theorem choosesNone_loop {α β : Type} (computation : Result β) (finish : Except Exception β → Option (Except Exception α))
     (wait : Option (Wait × (Term → Result β))) (loop loop' : Loop β) :
@@ -1491,7 +1488,7 @@ idles a loop out of turns, provided its loop takes no other turn, which a
 process takes in as a turn instead (`Task.Continues`). -/
 theorem continue_below {α β : Type} {query : Request} {next : Term → Result β}
     {finish : Except Exception β → Option (Except Exception α)} {loop loop' : Loop β}
-    (loops : LoopBelow .positive loop loop') (value : Term)
+    (loops : LoopBelow (.slack rebuiltSlack) loop loop') (value : Term)
     (turning : ∀ fuel argument, query = .iterate fuel argument → ¬ loop.Turning) :
     Rebuilt
       ⟨(loop.continue query next value).1, finish, none, (loop.continue query next value).2⟩
@@ -1504,18 +1501,18 @@ theorem continue_below {α β : Type} {query : Request} {next : Term → Result 
     | turns body le =>
       rename_i remaining remaining'
       cases remaining with
-      | zero => exact ⟨.idle (.inl rfl) (by simp [Loop.continue, Loop.spent]), fun _ => .inl rfl⟩
+      | zero => exact .idle (.inl rfl) (by simp [Loop.continue, Loop.spent]) (.inl rfl)
       | succ => exact absurd trivial notTurning
-    | withinNone => exact ⟨.same (.withinSome _), fresh_of_same⟩
+    | withinNone => exact .same (.withinSome _)
     | withinSome remaining =>
       cases remaining with
-      | zero => exact ⟨.same (.withinSome _), fresh_of_same⟩
-      | succ => exact ⟨.same (.withinSome _), fresh_of_same⟩
-  all_goals exact ⟨.same loops, fresh_of_same⟩
+      | zero => exact .same (.withinSome _)
+      | succ => exact .same (.withinSome _)
+  all_goals exact .same loops
 
 /-- `replay_below` for a loop's first turn. -/
 private theorem replay_below_start {α : Type} (elapsed : PID → Nat → Nat) {task task' : Task α}
-    (below : TaskBelow .positive task task') (remaining : Nat) (argument : Term)
+    (below : TaskBelow (.slack rebuiltSlack) task task') (remaining : Nat) (argument : Term)
     (settles : task.WaitsForever → (.start remaining argument : Input) = .wait (.choose [])) :
     Rebuilt (task.replay elapsed (.start remaining argument : Input))
       (task'.replay elapsed (Input.start remaining argument).eraseTurns) := by
@@ -1525,15 +1522,15 @@ private theorem replay_below_start {α : Type} (elapsed : PID → Nat → Nat) {
     cases loops <;> cases computation <;> cases wait <;> (try (rename_i query _; cases query)) <;>
         simp only [Task.replay, Input.eraseTurns] <;>
         first
-          | exact ⟨.same (.top _ _ ‹_›), fresh_of_same⟩
-          | exact ⟨.same (.turns _ (fun _ => turnsLeft_pos)), fresh_of_same⟩
-          | exact ⟨.same (.turns _ ‹_›), fresh_of_same⟩
-          | exact ⟨.same .withinNone, fresh_of_same⟩
-          | exact ⟨.same (.withinSome _), fresh_of_same⟩
+          | exact .same (.top _ _ ‹_›)
+          | exact .same (.turns _ (slack_turnsLeft _))
+          | exact .same (.turns _ ‹_›)
+          | exact .same .withinNone
+          | exact .same (.withinSome _)
 
 /-- `replay_below` for a later turn of a loop. -/
 private theorem replay_below_turn {α : Type} (elapsed : PID → Nat → Nat) {task task' : Task α}
-    (below : TaskBelow .positive task task') (remaining : Nat) (argument : Term)
+    (below : TaskBelow (.slack rebuiltSlack) task task') (remaining : Nat) (argument : Term)
     (settles : task.WaitsForever → (.turn remaining argument : Input) = .wait (.choose [])) :
     Rebuilt (task.replay elapsed (.turn remaining argument : Input))
       (task'.replay elapsed (Input.turn remaining argument).eraseTurns) := by
@@ -1542,15 +1539,15 @@ private theorem replay_below_turn {α : Type} (elapsed : PID → Nat → Nat) {t
   | @same β computation finish wait loop loop' loops =>
     cases loops <;> cases computation <;> cases wait <;> simp only [Task.replay, Input.eraseTurns] <;>
         first
-          | exact ⟨.same (.top _ _ ‹_›), fresh_of_same⟩
-          | exact ⟨.same (.turns _ (fun _ => turnsLeft_pos)), fresh_of_same⟩
-          | exact ⟨.same (.turns _ ‹_›), fresh_of_same⟩
-          | exact ⟨.same .withinNone, fresh_of_same⟩
-          | exact ⟨.same (.withinSome _), fresh_of_same⟩
+          | exact .same (.top _ _ ‹_›)
+          | exact .same (.turns _ (slack_turnsLeft _))
+          | exact .same (.turns _ ‹_›)
+          | exact .same .withinNone
+          | exact .same (.withinSome _)
 
 /-- `replay_below` for a request answered by continuing. -/
 private theorem replay_below_continued {α : Type} (elapsed : PID → Nat → Nat) {task task' : Task α}
-    (below : TaskBelow .positive task task') (staged : Bool)
+    (below : TaskBelow (.slack rebuiltSlack) task task') (staged : Bool)
     (settles : task.WaitsForever → (.continued staged : Input) = .wait (.choose [])) :
     Rebuilt (task.replay elapsed (.continued staged : Input))
       (task'.replay elapsed (Input.continued staged).eraseTurns) := by
@@ -1558,11 +1555,11 @@ private theorem replay_below_continued {α : Type} (elapsed : PID → Nat → Na
   | idle waits => cases settles (.mk waits)
   | @same β computation finish wait loop loop' loops =>
     cases staged <;> cases computation <;> cases wait <;> simp only [Task.replay, Input.eraseTurns] <;>
-      exact ⟨.same loops, fresh_of_same⟩
+      exact .same loops
 
 /-- `replay_below` for a turn with none left. -/
 private theorem replay_below_idle {α : Type} (elapsed : PID → Nat → Nat) {task task' : Task α}
-    (below : TaskBelow .positive task task') (argument : Term)
+    (below : TaskBelow (.slack rebuiltSlack) task task') (argument : Term)
     (settles : task.WaitsForever → (.idle argument : Input) = .wait (.choose [])) :
     Rebuilt (task.replay elapsed (.idle argument : Input))
       (task'.replay elapsed (Input.idle argument).eraseTurns) := by
@@ -1571,16 +1568,16 @@ private theorem replay_below_idle {α : Type} (elapsed : PID → Nat → Nat) {t
   | @same β computation finish wait loop loop' loops =>
     cases loops <;> cases computation <;> cases wait <;> simp only [Task.replay, Input.eraseTurns] <;>
       first
-        | exact ⟨.idle (.inl rfl) (by simp [Loop.spent]), fun _ => .inl rfl⟩
-        | exact ⟨.same (.top _ _ ‹_›), fresh_of_same⟩
-        | exact ⟨.same .withinNone, fresh_of_same⟩
-        | exact ⟨.same (.withinSome _), fresh_of_same⟩
+        | exact .idle (.inl rfl) (by simp [Loop.spent]) (.inl rfl)
+        | exact .same (.top _ _ ‹_›)
+        | exact .same .withinNone
+        | exact .same (.withinSome _)
 
 /-- A process above another, replaying an input it takes in as it is, other
 than waiting for a choice from no values, with the turns it has left erased,
 stays above the other replaying it. -/
 theorem replay_below {α : Type} (elapsed : PID → Nat → Nat) {task task' : Task α}
-    (below : TaskBelow .positive task task') (input : Input) (notWait : input ≠ .wait (.choose []))
+    (below : TaskBelow (.slack rebuiltSlack) task task') (input : Input) (notWait : input ≠ .wait (.choose []))
     (settles : task.WaitsForever → input = .wait (.choose [])) (continues : task.Continues input) :
     Rebuilt (task.replay elapsed input) (task'.replay elapsed input.eraseTurns) := by
   cases input
@@ -1593,9 +1590,9 @@ theorem replay_below {α : Type} (elapsed : PID → Nat → Nat) {task task' : T
     | @same β computation finish wait loop loop' loops =>
       cases computation <;> cases wait <;> simp only [Task.replay, Input.eraseTurns]
       all_goals first
-        | exact ⟨.same loops, fresh_of_same⟩
-        | exact ⟨.same (loops.child id), fresh_of_same⟩
-        | (split <;> exact ⟨.same loops, fresh_of_same⟩)
+        | exact .same loops
+        | exact .same (loops.child id)
+        | (split <;> exact .same loops)
         | (refine continue_below loops _ fun fuel argument same notTurning => ?_
            subst same
            first | exact (continues notTurning.iterating).1 _ rfl | exact (continues notTurning.iterating).2 _ _ _ rfl)
@@ -1605,15 +1602,15 @@ it was. -/
 theorem replay_wait_below {α : Type} (elapsed : PID → Nat → Nat) {task task' : Task α}
     (rebuilt : Rebuilt task task') (forever : task.WaitsForever) :
     Rebuilt (task.replay elapsed (.wait (.choose []))) task' := by
-  obtain ⟨below, fresh⟩ := rebuilt
-  have waiting := fresh forever
+  have below := rebuilt
+  have waiting := rebuilt.fresh forever
   obtain @⟨β, finish, loop, next, wait, waits⟩ := forever
   have result : task'.finish ≍ finish ∧ ∃ c w l, task' = ⟨c, finish, w, l⟩ := by
     cases below <;> exact ⟨.rfl, _, _, _, rfl⟩
   obtain ⟨-, c, w, l, rfl⟩ := result
   rcases waits with rfl | rfl
-  · exact ⟨.idle (.inr rfl) below.spent, fun _ => waiting⟩
-  · exact ⟨.idle (.inr rfl) below.spent, fun _ => waiting⟩
+  · exact .idle (.inr rfl) below.spent waiting
+  · exact .idle (.inr rfl) below.spent waiting
 
 /-- A process replaying its history as keys hold it, from a root above its
 own, is above the process replaying it as it took it in. -/
@@ -1631,7 +1628,7 @@ theorem replayAll_below {α : Type} (elapsed : PID → Nat → Nat) {root root' 
     · have kept : eraseInputs (input :: rest) = input.eraseTurns :: eraseInputs rest := by
         simp [eraseInputs, same]
       rw [kept, replayAll_cons, replayAll_cons]
-      exact replay_below elapsed rebuilt.1 input same waits continues
+      exact replay_below elapsed rebuilt input same waits continues
 
 /-! ### Rebuilding renamed
 
@@ -2240,10 +2237,11 @@ theorem handle_idle_resumed (state : State) (processId : PID) (entry : Entry) :
 
 /-- A process below another rebuilt from its history takes in what the other
 does as it handles a signal. -/
-theorem handleInput_below (state : State) (processId : PID) {α : Type} {task task' : Task α}
-    (rebuilt : Rebuilt task task') :
+theorem handleInput_below (state : State) (processId : PID) {counts : Counts} {α : Type} {task task' : Task α}
+    (rebuilt : TaskBelow counts task task') :
     task.handleInput state processId = task'.handleInput state processId := by
-  obtain ⟨below, fresh⟩ := rebuilt
+  have fresh := rebuilt.fresh
+  have below := rebuilt
   cases below with
   | @same β computation finish wait loop loop' loops =>
     simp only [Task.handleInput]
@@ -2315,7 +2313,8 @@ theorem ownTagged_above {α : Type} {state : State} {tasks tasks' : List (PID ×
       rw [eq_of_mem_splits split]; exact List.mem_append_right _ List.mem_cons_self
     cases tasked with
     | same loops =>
-      obtain ⟨transition, possible, transitioned⟩ := ListRel.mem' (own_same state processId loops) _ possible'
+      obtain ⟨transition, possible, transitioned⟩ :=
+        ListRel.mem' (own_same state processId loops .anyAfter) _ possible'
       have sameEvent := transitioned.1
       have sameState := transitioned.2.1
       refine ⟨_, ?_, apply_below transitioned (TasksBelow.any befores) (TasksBelow.any afters) finished⟩
@@ -2390,16 +2389,18 @@ theorem handleTagged_above {α : Type} {state : State} {tasks tasks' : List (PID
 /-- Each tagged step of a configuration below another is the other's step with
 the same tag and event, or a process waiting forever starting to wait, which the
 other stays above. -/
-theorem taggedStep_below {α : Type} {state : State} {tasks tasks' : List (PID × Task α)}
-    {finished : Option (Except Exception α)} (below : TasksBelow .positive tasks tasks')
+theorem taggedStep_below {counts counts' : Counts} {α : Type} {state : State} {tasks tasks' : List (PID × Task α)}
+    {finished : Option (Except Exception α)} (below : TasksBelow counts tasks tasks')
+    (steps : Counts.Steps counts counts')
     (normal : state.normalize = state) {key : Key} {event : Event} {next : Config α} {forced : Bool}
     (mem : (key, event, next, forced) ∈ (Config.running state tasks finished false).taggedSteps) :
     (∃ next' forced', (key, event, next', forced') ∈ (Config.running state tasks' finished false).taggedSteps ∧
-      ConfigBelow .any next next' ∧
+      ConfigBelow counts' next next' ∧
       ∀ processId, key = .own processId → ∃ task task', (processId, task) ∈ tasks ∧ (processId, task') ∈ tasks' ∧
         (task.ownInput state processId).eraseTurns = (task'.ownInput state processId).eraseTurns) ∨
     (∃ processId task, key = .own processId ∧ (processId, task) ∈ tasks ∧ task.WaitsForever ∧
-      event = .request processId (.choose []) none ∧ ConfigBelow .positive next (.running state tasks' finished false)) := by
+      event = .request processId (.choose []) none ∧
+      ConfigBelow counts next (.running state tasks' finished false)) := by
   simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
     Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap,
     Prod.mk.injEq] at mem
@@ -2414,18 +2415,19 @@ theorem taggedStep_below {α : Type} {state : State} {tasks tasks' : List (PID �
     subst same
     cases tasked with
     | same loops =>
-      obtain ⟨transition', possible', transitioned⟩ := ListRel.mem (own_same state processId loops) _ possible
+      obtain ⟨transition', possible', transitioned⟩ := ListRel.mem (own_same state processId loops steps) _ possible
       exact .inl ⟨_, _, by
         simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
         Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap,
         Prod.mk.injEq]
-        exact .inl (.inl (.inl (.inl ⟨_, split', .inl (.inl ⟨transition', possible', rfl, transitioned.1, rfl, rfl⟩)⟩))), apply_below transitioned (TasksBelow.any befores) (TasksBelow.any afters) finished,
+        exact .inl (.inl (.inl (.inl ⟨_, split', .inl (.inl ⟨transition', possible', rfl, transitioned.1, rfl, rfl⟩)⟩))), apply_below transitioned (TasksBelow.mono steps.weaker befores)
+          (TasksBelow.mono steps.weaker afters) finished,
         fun other same => by
           cases same
           exact ⟨_, _, by rw [eq_of_mem_splits split]; exact List.mem_append_right _ List.mem_cons_self,
             by rw [eq_of_mem_splits split']; exact List.mem_append_right _ List.mem_cons_self,
-            ownInput_same state processId loops⟩⟩
-    | idle waits spent =>
+            ownInput_same state processId (loops.mono steps.positive)⟩⟩
+    | idle waits spent fresh =>
       rcases waits with rfl | rfl
       · simp only [Task.own, State.request, List.mem_singleton] at possible
         subst possible
@@ -2434,7 +2436,7 @@ theorem taggedStep_below {α : Type} {state : State} {tasks tasks' : List (PID �
         rw [eq_of_mem_splits split']
         simp only [Transition.apply, normal, Kernel.append_eq, Option.orElse, Bool.false_eq_true, ↓reduceIte]
         simp only [List.append_assoc, List.singleton_append]
-        exact ⟨rfl, befores.append (.cons ⟨rfl, .idle (.inr rfl) spent⟩ afters), rfl, rfl⟩
+        exact ⟨rfl, befores.append (.cons ⟨rfl, .idle (.inr rfl) spent fresh⟩ afters), rfl, rfl⟩
       · simp [Task.own] at possible
   · -- a choice
     obtain ⟨⟨transition, index⟩, possible, rfl, rfl, rfl, -⟩ := choose
@@ -2445,13 +2447,14 @@ theorem taggedStep_below {α : Type} {state : State} {tasks tasks' : List (PID �
     cases tasked with
     | same loops =>
       obtain ⟨transition', possible', transitioned⟩ :=
-        ListRel.zipIdx_mem (choices_same state processId loops.any) possible
+        ListRel.zipIdx_mem (choices_same state processId (loops.mono steps.weaker)) possible
       exact .inl ⟨_, _, by
         simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
         Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap,
         Prod.mk.injEq]
         exact .inl (.inl (.inl (.inl ⟨_, split', .inl (.inr ⟨(transition', index), possible', rfl,
-        transitioned.1, rfl, rfl⟩)⟩))), apply_below transitioned (TasksBelow.any befores) (TasksBelow.any afters) finished,
+        transitioned.1, rfl, rfl⟩)⟩))), apply_below transitioned (TasksBelow.mono steps.weaker befores)
+          (TasksBelow.mono steps.weaker afters) finished,
         fun _ same => by cases same⟩
     | idle waits =>
       rcases waits with rfl | rfl <;> simp [Task.choices] at possible
@@ -2461,22 +2464,23 @@ theorem taggedStep_below {α : Type} {state : State} {tasks tasks' : List (PID �
       ListRel.mem (ListRel.splits below) _ split
     simp only at same tasked befores afters split'
     subst same
-    have handled : ListRel (TransitionBelow .any) (task.handle state processId) (task'.handle state processId) := by
+    have handled : ListRel (TransitionBelow counts') (task.handle state processId) (task'.handle state processId) := by
       cases tasked with
-      | same loops => exact handle_same state processId loops.any
-      | idle waits spent => exact handle_idle_below state processId waits spent
+      | same loops => exact handle_same state processId (loops.mono steps.weaker)
+      | idle waits spent fresh => exact handle_idle_below state processId waits spent fresh
     obtain ⟨transition', possible', transitioned⟩ := ListRel.mem handled _ possible
     exact .inl ⟨_, _, by
       simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
       Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap,
       Prod.mk.injEq]
-      exact .inl (.inl (.inl (.inl ⟨_, split', .inr ⟨transition', possible', rfl, transitioned.1, rfl, rfl⟩⟩))), apply_below transitioned (TasksBelow.any befores) (TasksBelow.any afters) finished,
+      exact .inl (.inl (.inl (.inl ⟨_, split', .inr ⟨transition', possible', rfl, transitioned.1, rfl, rfl⟩⟩))), apply_below transitioned (TasksBelow.mono steps.weaker befores)
+          (TasksBelow.mono steps.weaker afters) finished,
         fun _ same => by cases same⟩
   · -- a link phase
     obtain ⟨target, links, found⟩ := link
     simp only [Option.map_eq_some_iff, Prod.mk.injEq] at found
     obtain ⟨phased, phases, rfl, rfl, rfl, -⟩ := found
-    refine .inl ⟨_, false, ?_, ConfigBelow.running (TasksBelow.any below), fun _ same => by cases same⟩
+    refine .inl ⟨_, false, ?_, ConfigBelow.running (below.mono steps.weaker), fun _ same => by cases same⟩
     simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
       List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.mk.injEq, Option.map_eq_some_iff]
     exact .inl (.inl (.inl (.inr ⟨_, records, .inl ⟨target, links, phased, phases, by simp⟩⟩)))
@@ -2485,7 +2489,8 @@ theorem taggedStep_below {α : Type} {state : State} {tasks tasks' : List (PID �
     · simp only [List.mem_singleton, Prod.mk.injEq] at phase
       obtain ⟨rfl, rfl, rfl, -⟩ := phase
       rename_i phased found
-      refine .inl ⟨_, state.dropsDown processId, ?_, ConfigBelow.running (TasksBelow.any below), fun _ same => by cases same⟩
+      refine .inl ⟨_, state.dropsDown processId, ?_, ConfigBelow.running (below.mono steps.weaker),
+        fun _ same => by cases same⟩
       simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
         List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.mk.injEq]
       refine .inl (.inl (.inl (.inr ⟨_, records, .inr ?_⟩)))
@@ -2499,18 +2504,18 @@ theorem taggedStep_below {α : Type} {state : State} {tasks tasks' : List (PID �
       obtain ⟨⟨processId', task'⟩, inside', same, tasked⟩ := ListRel.mem below _ inside
       simp only at same tasked
       subst same
-      refine .inl ⟨_, false, ?_, ConfigBelow.running (TasksBelow.any below), fun _ same => by cases same⟩
+      refine .inl ⟨_, false, ?_, ConfigBelow.running (below.mono steps.weaker), fun _ same => by cases same⟩
       simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
         List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.mk.injEq]
       refine .inl (.inl (.inr ⟨(processId, task'), inside', ?_⟩))
       simp [tasked.unparks state processId unparks, isParked]
     · cases unpark
   · -- a timer fires
-    refine .inl ⟨_, false, ?_, ConfigBelow.running (TasksBelow.any below), fun _ same => by cases same⟩
+    refine .inl ⟨_, false, ?_, ConfigBelow.running (below.mono steps.weaker), fun _ same => by cases same⟩
     simp only [Config.taggedSteps, Kernel.append_eq, Kernel.map_eq, List.mem_append, List.mem_map, Prod.mk.injEq]
     exact .inl (.inr ⟨timer, fires, by simp⟩)
   · -- a staged update commits
-    refine .inl ⟨_, false, ?_, ConfigBelow.running (TasksBelow.any below), fun _ same => by cases same⟩
+    refine .inl ⟨_, false, ?_, ConfigBelow.running (below.mono steps.weaker), fun _ same => by cases same⟩
     simp only [Config.taggedSteps, Kernel.append_eq, Kernel.map_eq, List.mem_append, List.mem_map, Prod.mk.injEq]
     exact .inr ⟨update, staged, by simp⟩
 
@@ -2811,14 +2816,15 @@ theorem replayAll_chooses {α : Type} (elapsed : PID → Nat → Nat) {root root
       · left
         have notForever : ¬ (replayAll elapsed root rest).WaitsForever := fun prev => same (waits prev)
         rw [replayAll_cons] at waiting ⊢
-        obtain ⟨below, -⟩ := rebuilt
+        have below := rebuilt
         revert below continues waiting notForever
         generalize replayAll elapsed root rest = prev
         generalize replayAll elapsed root' (eraseInputs rest) = prev'
         intro continues waiting notForever below
         cases below with
         | same loops =>
-          exact replay_choosesNone elapsed loops input (fun argument same => idle ⟨argument, same⟩) continues
+          exact replay_choosesNone elapsed (loops.mono Counts.slack_positive) input
+            (fun argument same => idle ⟨argument, same⟩) continues
             (choosesNone_of_forever waiting)
         | idle waitsIdle spent => exact absurd (.mk waitsIdle) notForever
 
@@ -3412,7 +3418,7 @@ theorem childrenSpawned_erase (elapsed : PID → Nat → Nat) {rootR root : Task
       by_cases child : input = .child
       · subst child
         refine ⟨previous, ?_⟩
-        obtain ⟨below, -⟩ := replayAll_below elapsed rootBelow settles
+        have below := replayAll_below elapsed rootBelow settles
         have parent := spawning rfl
         revert below parent
         generalize replayAll elapsed rootR rest = task
@@ -3866,9 +3872,11 @@ theorem choiceOf_rename {ρ : Renaming} {owner : PID} {outcome : Term → Term �
     obtain ⟨rfl, -⟩ := same
     cases w <;> simp [Renaming.wait]
 
-theorem choiceOf_rebuilt {task task' : Task Term} (rebuilt : Rebuilt task task') (index : Nat) :
+theorem choiceOf_rebuilt {counts : Counts} {task task' : Task Term} (rebuilt : TaskBelow counts task task')
+    (index : Nat) :
     choiceOf task index = choiceOf task' index := by
-  obtain ⟨below, fresh⟩ := rebuilt
+  have fresh := rebuilt.fresh
+  have below := rebuilt
   cases below with
   | @same β computation finish wait loop loop' loops =>
     simp only [choiceOf]
@@ -4313,11 +4321,11 @@ theorem fresh_agree {elapsed : PID → Nat → Nat} {rootsR : List (PID × Task 
 
 /-- A step of a configuration and the same step of one it renames to, below
 another, keep their histories related, the spawned child's included. -/
-theorem histRel_step {ρ : Renaming} {stateD : State} {tasksD tasksX tasks : List (PID × Task Term)}
+theorem histRel_step {counts : Counts} {ρ : Renaming} {stateD : State} {tasksD tasksX tasks : List (PID × Task Term)}
     {histD hist : Hist} (fitsD : ρ.Fits stateD) (timersD : TimersSorted stateD.timers)
     (aliveD : ∀ entry ∈ tasksD, stateD.alive entry.1)
     (renamed : TasksRenamed ρ (ResultRenamed.Same ρ) tasksD tasksX)
-    (rebuilt : ListRel (fun entry entry' => entry.1 = entry'.1 ∧ Rebuilt entry.2 entry'.2) tasks tasksX)
+    (rebuilt : ListRel (fun entry entry' => entry.1 = entry'.1 ∧ TaskBelow counts entry.2 entry'.2) tasks tasksX)
     (distinctX : tasksX.Pairwise fun entry entry' => entry.1 ≠ entry'.1)
     (distinct : tasks.Pairwise fun entry entry' => entry.1 ≠ entry'.1)
     (related : HistRel ρ (fun processId => processId ∈ tasksD.map (·.1)) histD hist)
@@ -4338,13 +4346,13 @@ theorem histRel_step {ρ : Renaming} {stateD : State} {tasksD tasksX tasks : Lis
   have lookupX := fun processId => ListRel.lookup (related := fun owner task task' =>
     TaskRenamed ρ owner (ResultRenamed.Same ρ) task task') (fun _ _ same => (Renaming.name_inj ρ).mp same)
     (fun _ _ rel => rel) processId renamed
-  have lookupC := fun processId => ListRel.lookup (related := fun _ task task' => Rebuilt task task')
+  have lookupC := fun processId => ListRel.lookup (related := fun _ task task' => TaskBelow counts task task')
     (f := id) (fun _ _ same => same) (fun _ _ rel => ⟨rel.1.symm, rel.2⟩) processId rebuilt
   simp only [id] at lookupC
   have lookups : ∀ owner, (tasksD.lookup owner = none ∧ tasks.lookup (ρ.name owner) = none) ∨
       ∃ taskD taskX taskC, tasksD.lookup owner = some taskD ∧ tasksX.lookup (ρ.name owner) = some taskX ∧
         tasks.lookup (ρ.name owner) = some taskC ∧ TaskRenamed ρ owner (ResultRenamed.Same ρ) taskD taskX ∧
-        Rebuilt taskC taskX := by
+        TaskBelow counts taskC taskX := by
     intro owner
     have foundX := lookupX owner
     have foundC := lookupC (ρ.name owner)
@@ -4977,7 +4985,7 @@ theorem tasksBelow_of_rebuilt {tasks tasks' : List (PID × Task Term)}
     TasksBelow .positive tasks tasks' := by
   induction rebuilt with
   | nil => exact .nil
-  | cons head _ ih => exact .cons ⟨head.1, head.2.1⟩ ih
+  | cons head _ ih => exact .cons ⟨head.1, head.2.mono Counts.slack_positive⟩ ih
 
 /-- The histories of a key covering a reached configuration fit its renaming,
 and rebuild the children they spawned. -/
@@ -5019,290 +5027,6 @@ theorem historiesFit {elapsed : PID → Nat → Nat} {rootsR roots : List (PID �
   rw [filter_waits fun input mem => (erased input mem).2] at sameInputs
   rw [← sameInputs]
   exact childrenSpawned_erase elapsed below settles
-
-/-- A step of a configuration covered by a key leads to one covered by the
-key of the matching step of the configuration the key stands for, when that
-step is checked (`checks`), or, when a process starts waiting forever, to one
-covered by the same key. -/
-theorem Covered.step_core_exact {elapsed : PID → Nat → Nat} (ignores : ∀ processId processId' count,
-      elapsed processId count = elapsed processId' count)
-    {roots : List (PID × Task Term)} {fixed : Fixed}
-    (rootPids : ∀ entry ∈ fixed.counts, entry.1 = [])
-    (rooted : ∀ ρ : Renaming, (∀ entry ∈ fixed.counts, ∀ n ≤ entry.2, ρ.count entry.1 n = n) → RootSwaps fixed.groups ρ →
-      ∀ origin root, roots.lookup origin = some root → ∃ root', roots.lookup (ρ.name origin) = some root' ∧
-        TaskRenamed ρ origin (ResultRenamed.Same ρ) root root')
-    {rootsR : List (PID × Task Term)} (rootsBelow : RootsBelow rootsR roots)
-    (ghosts : GhostsFit elapsed rootsR fixed)
-    {state : State} {tasks : List (PID × Task Term)} {finished : Option (Except Exception Term)} {hist : Hist}
-    {keyK : Canonical.Key} {ρ : Renaming}
-    (reachable : (Config.running state tasks finished false).Reachable elapsed)
-    (explained : Explained elapsed rootsR tasks hist) (fitsK : KeyFits elapsed fixed ρ keyK)
-    (renamedK : Canonical.rename ρ keyK =
-      Canonical.erase (Canonical.Key.ofMemo (MemoKey.of state tasks hist finished false)))
-    {configD : Config Term} {histD : Hist} (rebuiltD : configOf elapsed roots keyK = some (configD, histD))
-    (Good : Canonical.Key → Prop)
-    {key : Key} {event : Event} {next : Config Term} {forced : Bool}
-    (checks : ∀ keyD eventD nextD forcedD, (keyD, eventD, nextD, forcedD) ∈ configD.taggedSteps →
-      key = renameKey ρ keyD → (∃ state tasks finished, nextD = .running state tasks finished false) ∧
-        ∃ childKey, keyOf fixed (stepped configD histD (keyD, eventD, nextD, forcedD) fixed.fresh).1
-          (stepped configD histD (keyD, eventD, nextD, forcedD) fixed.fresh).2 = some childKey ∧ Good childKey)
-    (mem : (key, event, next, forced) ∈ (Config.running state tasks finished false).taggedSteps) :
-    (∃ childKey, Good childKey ∧ ∃ ρ', CoveredAt elapsed rootsR fixed childKey ρ' next
-        (hist.step state tasks key event fixed.fresh)) ∨
-      ∃ processId task, key = .own processId ∧ (processId, task) ∈ tasks ∧ task.WaitsForever ∧
-        CoveredAt elapsed rootsR fixed keyK ρ next (hist.step state tasks key event fixed.fresh) := by
-  have step := Config.step_of_stepOf (reachable.stepOf mem)
-  have reachable' := reachable.step step
-  have within : state.elapsed = elapsed := reachable.1.1.2.1
-  have distinct : tasks.Pairwise fun entry entry' => entry.1 ≠ entry'.1 := reachable.2.1
-  have distinctNext : next.distinctTasks = true := by
-    obtain ⟨state', tasks', finished', exhausted', rfl⟩ : ∃ state' tasks' finished' exhausted',
-        next = .running state' tasks' finished' exhausted' :=
-      Config.successors_running (event, next) step
-    exact distinctTasks_of_pairwise reachable'.2.1
-  have explained' := Explained.step explained within ghosts.templates distinct mem distinctNext
-  -- The configuration above the reached one, rebuilt from its key erased.
-  have explainedC : Explained elapsed rootsR tasks hist := explained
-  obtain ⟨tasksX, histX, rebuiltX, rebuiltTasks⟩ := configOf_erase (roots := roots) (finished := finished)
-    (exhausted := false) elapsed rootsBelow explainedC within
-  -- The configuration the key stands for, which renames to it.
-  have historiesK := historiesFit rootsBelow fitsK explainedC renamedK
-  obtain ⟨configX', histX', rebuiltX', renamedD⟩ := configOf_rename elapsed ignores ρ
-    (rooted ρ fitsK.fixes fitsK.rootSwaps) rebuiltD historiesK
-  rw [renamedK, rebuiltX] at rebuiltX'
-  simp only [Option.some.injEq, Prod.mk.injEq] at rebuiltX'
-  obtain ⟨rfl, rfl⟩ := rebuiltX'
-  have belowX : TasksBelow .positive tasks tasksX := by
-    exact tasksBelow_of_rebuilt rebuiltTasks
-  rcases taggedStep_below belowX reachable.1.2.1 mem with ⟨nextX, forcedX, memX, belowNext, ownsX⟩ |
-    ⟨processId, task, rfl, inside, forever, rfl, belowNext⟩
-  · -- The step X takes, and the step the configuration the key stands for takes.
-    rcases configD with _ | ⟨stateD, tasksD, finishedD, exhaustedD⟩
-    · exact absurd renamedD id
-    obtain ⟨stateRenamed, tasksRenamed, finishes, exhaustedSame⟩ := renamedD
-    subst exhaustedSame
-    simp only [configOf, Option.map_eq_some_iff] at rebuiltD
-    obtain ⟨entries, foundEntries, sameD⟩ := rebuiltD
-    simp only [Prod.mk.injEq, Config.running.injEq] at sameD
-    obtain ⟨⟨stateD_eq, tasksD_eq, -⟩, histD_eq⟩ := sameD
-    subst tasksD_eq histD_eq
-    obtain ⟨pidsD, historiesD⟩ := entries_spec elapsed roots foundEntries
-    have fitsD : ρ.Fits stateD := stateD_eq ▸ fitsK.state
-    have timersD : TimersSorted stateD.timers := stateD_eq ▸ fitsK.timers
-    have pidsX := pids_of_rel (first := fun entry : PID × Task Term => entry.1)
-      (second := fun entry : PID × Task Term => entry.1) rebuiltTasks
-    have aliveX : ∀ entry ∈ tasksX, (ρ.state stateD).alive entry.1 := by
-      intro entry inside
-      have : entry.1 ∈ tasks.map (·.1) := by rw [pidsX]; exact List.mem_map_of_mem inside
-      obtain ⟨entry', inside', same⟩ := List.mem_map.mp this
-      rw [← stateRenamed, ← same]
-      exact reachable.2.2.1 entry' inside'
-    have aliveD := ρ.alive_of_renamed tasksRenamed aliveX
-    have distinctX : tasksX.Pairwise fun entry entry' => entry.1 ≠ entry'.1 := by
-      have mapped := List.pairwise_map.mpr distinct
-      rw [pidsX] at mapped
-      exact List.pairwise_map.mp mapped
-    have distinctD := distinct_of_renamed tasksRenamed distinctX
-    -- The key's histories, renamed, are the reached ones erased.
-    have renamedTasks := congrArg Canonical.Key.tasks renamedK
-    rw [rename_tasks, erase_ofMemo] at renamedTasks
-    simp only at renamedTasks
-    have relatedD := histRel_of_entries ρ elapsed foundEntries renamedTasks
-    rw [← pidsD] at relatedD historiesD
-    have tracked : ∀ processId ∈ (entries.map (·.1)).map (·.1), ((entries.map (·.2)).lookup processId).isSome := by
-      intro processId inside
-      obtain ⟨_, _, -, found⟩ := historiesD processId inside
-      rw [found]; rfl
-    have histFitsD : HistFits ρ (fun processId => processId ∈ (entries.map (·.1)).map (·.1)) (entries.map (·.2)) := by
-      intro processId inside
-      obtain ⟨origin, inputs, member, found⟩ := historiesD processId inside
-      obtain ⟨origin', inputs', same, fits, -⟩ := fitsK.histories _ member
-      simp only [Option.some.injEq, Prod.mk.injEq] at same
-      obtain ⟨rfl, rfl⟩ := same
-      exact ⟨origin, inputs, 0, found, fits⟩
-    have related := taggedSteps_rename ρ stateD fitsD timersD aliveD tasksRenamed finishes
-    rw [← stateRenamed] at related
-    obtain ⟨⟨keyD, eventD, nextD, forcedD⟩, memD, sameKey, renamedNext, -⟩ := PermRel.mem' related _ memX
-    simp only at sameKey renamedNext
-    subst sameKey
-    have stepD := Config.step_of_stepOf (Config.stepOf_of_tagged distinctD memD)
-    obtain ⟨⟨stateD', tasksD', finishedD', rfl⟩, keyK', keyed', memberK'⟩ := checks _ _ _ _ memD rfl
-    simp only [stepped] at keyed'
-    -- The successors: X's and the reached one's.
-    rcases nextX with _ | ⟨stateX', tasksX', finishedX', exhaustedX'⟩
-    · exact absurd renamedNext id
-    obtain ⟨stateX'_eq, tasksRenamed', finishes', exhaustedX'_eq⟩ := renamedNext
-    subst exhaustedX'_eq
-    rcases next with _ | ⟨stateN, tasksN, finishedN, exhaustedN⟩
-    · exact absurd belowNext id
-    obtain ⟨stateN_eq, tasksBelowN, finishedN_eq, exhaustedN_eq⟩ := belowNext
-    subst stateN_eq finishedN_eq exhaustedN_eq
-    have withinN : (ρ.state stateD').elapsed = elapsed := by
-      rw [← stateX'_eq]; exact reachable'.1.1.2.1
-    have withinD' : stateD'.elapsed = elapsed := by
-      funext processId count
-      rw [← ρ.state_elapsed stateD' processId, withinN, ignores]
-    have fitsD' : ρ.Fits stateD' := fits_step fitsD aliveD stepD
-    -- The processes after D's step: those before, or a child spawned.
-    have grown : ∀ processId ∈ tasksD'.map (·.1), processId ∈ (entries.map (·.1)).map (·.1) ∨
-        ∃ owner task, keyD = .own owner ∧ (entries.map (·.1)).lookup owner = some task ∧
-          task.ownInput stateD owner = .spawn processId := by
-      intro processId inside
-      obtain ⟨entry, inside', rfl⟩ := List.mem_map.mp inside
-      rcases step_pids memD entry inside' with old | ⟨owner, task, keyed, member, spawned⟩
-      · exact .inl old
-      · exact .inr ⟨owner, task, keyed, lookup_of_mem distinctD member, spawned⟩
-    -- The next key, and the expansion that renames it to the successor's.
-    obtain ⟨τ, tasksD'', permD, renamedK', ⟨fitsτ, historiesτ, fixesτ, rootτ, timersτ⟩, countersτ⟩ :=
-      keyOf_fits keyed' ignores
-    have grown' : ∀ processId ∈ tasksD''.map (·.1), processId ∈ (entries.map (·.1)).map (·.1) ∨
-        ∃ owner task, keyD = .own owner ∧ (entries.map (·.1)).lookup owner = some task ∧
-          task.ownInput stateD owner = .spawn processId :=
-      fun processId inside => grown processId ((permD.map _).mem_iff.mpr inside)
-    refine .inl ⟨keyK', memberK', τ.comp ρ, reachable', explained',
-      ⟨?_, ?_, ?_, ?_, timersτ⟩, ?_⟩
-    · refine Fits.comp fitsτ ?_
-      rw [state_of_rename ignores renamedK' withinD']
-      exact fitsD'
-    · intro entry inside
-      obtain ⟨origin, inputs, isSome, fitsT, erased⟩ := historiesτ entry inside
-      refine ⟨origin, inputs, isSome, InputsFit.comp fitsT ?_, erased⟩
-      have renamedTasks' := congrArg Canonical.Key.tasks renamedK'
-      rw [rename_tasks, erase_ofMemo] at renamedTasks'
-      simp only at renamedTasks'
-      have member : (τ.name entry.1,
-          some (τ.name origin,
-            (inputs.filter (· != .wait (.choose []))).map (renameInput τ))) ∈
-          tasksD''.map fun entry => (entry.1, ((Hist.step (entries.map (·.2)) stateD (entries.map (·.1)) keyD eventD
-            fixed.fresh).lookup entry.1).map fun history => (history.1, eraseInputs history.2.1)) := by
-        rw [← renamedTasks']
-        refine List.mem_map.mpr ⟨entry, inside, ?_⟩
-        obtain ⟨processId, history?⟩ := entry
-        simp only at isSome
-        subst isSome
-        rfl
-      obtain ⟨entryD, insideD, same⟩ := List.mem_map.mp member
-      simp only [Prod.mk.injEq] at same
-      obtain ⟨namedD, historyD⟩ := same
-      have stepFits := histFits_step fitsD aliveD histFitsD keyD eventD fixed.fresh entryD.1
-        (grown' _ (List.mem_map_of_mem insideD))
-      obtain ⟨originD, inputsD, digestD, foundD, fitsD⟩ := stepFits
-      rw [foundD] at historyD
-      simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at historyD
-      obtain ⟨sameOrigin, sameInputs⟩ := historyD
-      rw [filter_waits fun input mem => (erased input mem).2] at sameInputs
-      rw [← sameOrigin, ← namedD, ← sameInputs]
-      exact fitsD.erase
-    · intro entry inside n le
-      have root := rootPids entry inside
-      have fixesτ' := fixesτ entry inside n le
-      have fixesρ := fitsK.fixes entry inside n le
-      show ρ.count (τ.name entry.1)
-        (τ.count entry.1 n) = n
-      rw [fixesτ', root]
-      rw [root] at fixesρ
-      exact fixesρ
-    · exact RootSwaps.comp rootτ fitsK.rootSwaps
-    · have pidsN : tasksN.map (·.1) = tasksD'.map fun entry => ρ.name entry.1 := by
-        rw [pids_of_rel (first := fun entry : PID × Task Term => entry.1)
-          (second := fun entry : PID × Task Term => entry.1) tasksBelowN, pids_of_renamed tasksRenamed']
-      have permPids : (tasksN.map (·.1)).Perm (tasksD''.map fun entry => ρ.name entry.1) := by
-        rw [pidsN]; exact permD.map _
-      obtain ⟨tasksN'', permN, pidsN''⟩ := exists_perm_of_map (fun entry : PID × Task Term => entry.1) permPids rfl
-      refine ⟨ρ.state stateD', tasksN, finishedX', by rw [stateX'_eq], tasksN'', permN, ?_⟩
-      rw [← Canonical.rename_comp _ _ _ countersτ, renamedK', rename_erase]
-      have hists := histRel_step fitsD timersD aliveD tasksRenamed rebuiltTasks distinctX distinct relatedD tracked
-        (by rw [← stateRenamed]; exact ownsX) (fresh := fixed.fresh) (fresh' := fixed.fresh)
-        (fun owner task origin inputs digest origin' inputs' digest' child foundT spawned foundD foundC => by
-          have inside : owner ∈ (entries.map (·.1)).map (·.1) :=
-            List.mem_map.mpr ⟨_, mem_of_lookup foundT, rfl⟩
-          obtain ⟨origin₀, inputs₀, digest₀, found₀, fitting⟩ := histFitsD owner inside
-          rw [foundD] at found₀
-          simp only [Option.some.injEq, Prod.mk.injEq] at found₀
-          obtain ⟨rfl, rfl, rfl⟩ := found₀
-          have rel := relatedD owner inside
-          rw [foundD, foundC] at rel
-          simp only [Option.map_some, Option.some.injEq, renameHistory, eraseHistory, Prod.mk.injEq] at rel
-          refine fresh_agree ghosts fitsK.fixes fitsK.rootSwaps fitting rel.1 rel.2 fun root => ?_
-          subst root
-          rw [ownInput_spawn_child spawned]
-          show [ρ.number [] _] = _
-          rw [next_root_fixed fitsK.rootSwaps (ρ.number_shift_of_alive fitsD (aliveD _ (mem_of_lookup foundT)))]
-          rfl) eventD event
-      rw [← stateRenamed] at hists
-      exact rename_ofMemo rfl pidsN'' (hists.mono fun processId inside => grown' processId inside) finishes'
-  · -- A process waiting forever starts waiting: the key stays.
-    refine .inr ⟨processId, task, rfl, inside, forever, reachable', explained', fitsK, ?_⟩
-    rcases next with _ | ⟨state', tasks', finished', exhausted'⟩
-    · exact absurd belowNext id
-    obtain ⟨sameState, tasksBelow, sameFinished, sameExhausted⟩ := belowNext
-    subst sameState sameFinished sameExhausted
-    refine ⟨state, tasks', finished, rfl, tasks', .refl _, ?_⟩
-    have found : tasks.lookup processId = some task := lookup_of_mem distinct inside
-    have stepped : hist.step state tasks (.own processId) (.request processId (.choose []) none) fixed.fresh =
-        hist.extend processId (.wait (.choose [])) := by
-      simp only [Hist.step, found, ownInput_waitsForever forever]
-    rw [stepped, renamedK]
-    have pids : tasks'.map (·.1) = tasks.map (·.1) := by
-      rw [pids_of_rel (first := fun entry : PID × Task Term => entry.1)
-          (second := fun entry : PID × Task Term => entry.1) tasksBelow,
-        ← pids_of_rel (first := fun entry : PID × Task Term => entry.1)
-          (second := fun entry : PID × Task Term => entry.1) rebuiltTasks]
-    exact (erase_ofMemo_wait pids).symm
-
-theorem Covered.step_core {elapsed : PID → Nat → Nat} (ignores : ∀ processId processId' count,
-      elapsed processId count = elapsed processId' count)
-    {roots : List (PID × Task Term)} {fixed : Fixed}
-    (rootPids : ∀ entry ∈ fixed.counts, entry.1 = [])
-    (rooted : ∀ ρ : Renaming, (∀ entry ∈ fixed.counts, ∀ n ≤ entry.2, ρ.count entry.1 n = n) → RootSwaps fixed.groups ρ →
-      ∀ origin root, roots.lookup origin = some root → ∃ root', roots.lookup (ρ.name origin) = some root' ∧
-        TaskRenamed ρ origin (ResultRenamed.Same ρ) root root')
-    {rootsR : List (PID × Task Term)} (rootsBelow : RootsBelow rootsR roots)
-    (ghosts : GhostsFit elapsed rootsR fixed)
-    {state : State} {tasks : List (PID × Task Term)} {finished : Option (Except Exception Term)} {hist : Hist}
-    {keyK : Canonical.Key} {ρ : Renaming}
-    (covered : CoveredAt elapsed rootsR fixed keyK ρ (.running state tasks finished false) hist)
-    {configD : Config Term} {histD : Hist} (rebuiltD : configOf elapsed roots keyK = some (configD, histD))
-    (Good : Canonical.Key → Prop)
-    {key : Key} {event : Event} {next : Config Term} {forced : Bool}
-    (checks : ∀ keyD eventD nextD forcedD, (keyD, eventD, nextD, forcedD) ∈ configD.taggedSteps →
-      key = renameKey ρ keyD → (∃ state tasks finished, nextD = .running state tasks finished false) ∧
-        ∃ childKey, keyOf fixed (stepped configD histD (keyD, eventD, nextD, forcedD) fixed.fresh).1
-          (stepped configD histD (keyD, eventD, nextD, forcedD) fixed.fresh).2 = some childKey ∧ Good childKey)
-    (mem : (key, event, next, forced) ∈ (Config.running state tasks finished false).taggedSteps) :
-    (∃ childKey, Good childKey ∧ ∃ ρ', CoveredAt elapsed rootsR fixed childKey ρ' next
-        (hist.step state tasks key event fixed.fresh)) ∨
-      ∃ processId task, key = .own processId ∧ (processId, task) ∈ tasks ∧ task.WaitsForever ∧
-        CoveredAt elapsed rootsR fixed keyK ρ next (hist.step state tasks key event fixed.fresh) := by
-  obtain ⟨reachable, explained, fitsK, state₀, tasks₀, finished₀, same, tasksV, permV, renamedK⟩ := covered
-  simp only [Config.running.injEq, and_true] at same
-  obtain ⟨rfl, rfl, rfl⟩ := same
-  have distinct : tasks.Pairwise fun entry entry' => entry.1 ≠ entry'.1 := reachable.2.1
-  have step := Config.step_of_stepOf (reachable.stepOf mem)
-  have reachableNext := reachable.step step
-  -- The step as the configuration with its tasks in the key's order takes it.
-  obtain ⟨⟨keyV, eventV, nextV, forcedV⟩, memV, sameKey, sameEvent, permNext, -⟩ :=
-    PermRel.mem (TaskPerm.taggedSteps_perm (state := state) (finished := finished) distinct permV) _ mem
-  simp only at sameKey sameEvent permNext
-  rw [sameKey, sameEvent] at memV
-  have histSame := step_perm hist state distinct permV key event fixed.fresh
-  -- What covers the step taken that way covers the step.
-  have transfer : ∀ {key' ρ'}, CoveredAt elapsed rootsR fixed key' ρ' nextV (hist.step state tasksV key event fixed.fresh) →
-      CoveredAt elapsed rootsR fixed key' ρ' next (hist.step state tasks key event fixed.fresh) := by
-    intro key' ρ' coveredV
-    obtain ⟨-, explainedV, fitsV, stateN, tasksN, finishedN, sameN, tasksW, permW, renamedW⟩ := coveredV
-    subst sameN
-    rcases next with _ | ⟨state', tasks', finished', exhausted'⟩
-    · cases permNext
-    obtain ⟨rfl, permN, rfl, rfl⟩ := permNext
-    refine ⟨reachableNext, ?_, fitsV, _, tasks', _, rfl, tasksW, permN.trans permW, ?_⟩
-    · rw [histSame]; exact Explained.perm explainedV permN.symm
-    · rw [histSame]; exact renamedW
-  rcases Covered.step_core_exact ignores rootPids rooted rootsBelow ghosts (Config.Reachable.perm reachable permV)
-      (Explained.perm explained permV) fitsK renamedK rebuiltD Good checks memV with
-    ⟨childKey, good, ρ', coveredV⟩ | ⟨processId, task, rfl, inside, forever, coveredV⟩
-  · exact .inl ⟨childKey, good, ρ', transfer coveredV⟩
-  · exact .inr ⟨processId, task, rfl, permV.mem_iff.mpr inside, forever, transfer coveredV⟩
 
 /-- A root computation related to itself gives a root task related to itself. -/
 theorem taskRenamed_root {ρ : Renaming} {computation : Result Term} {turns : Option Nat}
@@ -5523,9 +5247,230 @@ theorem forcedPick_spec {config : Config Term} {hist : Hist} {step : Key × Even
   simp only [Bool.and_eq_true, Bool.not_eq_true'] at found
   exact ⟨List.mem_of_find?_eq_some picked, found.1.1.1, found.1.1.2, found.1.2, found.2⟩
 
-/-- The forced step of the configuration a key stands for is a forced step of
-a configuration the key covers, renamed, whose process does not wait forever. -/
-theorem forced_counterpart_exact {elapsed : PID → Nat → Nat} (ignores : ∀ processId processId' count,
+/-! ### Following forced steps without keys
+
+A chain follows forced steps of the configuration a key stands for, then of
+those it reaches, keying only where it stops. A configuration a run reaches
+tracks one the chain passes (`Tracks`): its tasks are below those of the chain's
+configuration renamed, with loops that took as many turns alike, and their
+histories relate as keys erase them. -/
+
+/-- The tasks after a step: those of other processes as they were, a child
+spawned at the owner's own step, replaying being spawned, and the owner's,
+replaying what it took in. -/
+theorem step_entries {α : Type} {state : State} {tasks : List (PID × Task α)} {finished : Option (Except Exception α)}
+    {key : Key} {event : Event} {next : Config α} {forced : Bool}
+    (distinct : tasks.Pairwise fun entry entry' => entry.1 ≠ entry'.1)
+    (mem : (key, event, next, forced) ∈ (Config.running state tasks finished false).taggedSteps) :
+    ∀ entry ∈ next.tasks, (key.owner ≠ some entry.1 ∧ entry ∈ tasks) ∨
+      (∃ owner task, key = .own owner ∧ owner ≠ entry.1 ∧ (owner, task) ∈ tasks ∧
+        task.ownInput state owner = .spawn entry.1 ∧ entry.2 = task.replay state.elapsed .child) ∨
+      (key.owner = some entry.1 ∧ ∃ task, (entry.1, task) ∈ tasks ∧
+        ((key = .own entry.1 ∧ task.wait = none ∧ entry.2 = task.replay state.elapsed (task.ownInput state entry.1)) ∨
+         (key = .handle entry.1 ∧ entry.2 = (task.handleInput state entry.1).elim task (task.replay state.elapsed)) ∨
+         (∃ index domain next value, key = .choose entry.1 index ∧ task.wait = some (.choose domain, next) ∧
+            domain[index]? = some value ∧ entry.2 = task.replay state.elapsed (.reply value)))) := by
+  simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
+    Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap,
+    Prod.mk.injEq] at mem
+  -- Entries a transition keeps around the process are as they were.
+  have around : ∀ (before after : List (PID × Task α)) (transition : Transition α) (processId : PID) (task : Task α),
+      (before, (processId, task), after) ∈ splits tasks →
+      ∀ entry ∈ (transition.apply before after finished false).tasks, entry ∈ transition.tasks ∨
+        (entry.1 ≠ processId ∧ entry ∈ tasks) := by
+    intro before after transition processId task split entry inside
+    have shape := eq_of_mem_splits split
+    have apart : ∀ other ∈ before ++ after, other.1 ≠ processId := by
+      intro other inside' same
+      rw [shape] at distinct
+      rcases List.mem_append.mp inside' with inside' | inside'
+      · exact (List.pairwise_append.mp distinct).2.2 other inside' (processId, task) (by simp) same
+      · have := (List.pairwise_cons.mp (List.pairwise_append.mp distinct).2.1).1 other inside'
+        exact this same.symm
+    unfold Transition.apply at inside
+    split at inside
+    · simp [Config.tasks] at inside
+    · simp only [Config.tasks, Kernel.append_eq, List.mem_append] at inside
+      rcases inside with (inside | inside) | inside
+      · exact .inr ⟨apart entry (by simp [inside]), by rw [shape]; simp [inside]⟩
+      · exact .inl inside
+      · exact .inr ⟨apart entry (by simp [inside]), by rw [shape]; simp [inside]⟩
+  have member : ∀ {before after : List (PID × Task α)} {processId : PID} {task : Task α},
+      (before, (processId, task), after) ∈ splits tasks → (processId, task) ∈ tasks := by
+    intro before after processId task split
+    rw [eq_of_mem_splits split]; simp
+  rcases mem with ((((⟨⟨before, ⟨processId, task⟩, after⟩, split, (own | choose) | handle⟩ |
+    ⟨⟨processId, _⟩, -, link | phase⟩) | ⟨⟨processId, task⟩, -, unpark⟩) | ⟨timer, -, rfl, rfl, rfl, -⟩) |
+    ⟨update, -, rfl, rfl, rfl, -⟩)
+  · obtain ⟨transition, possible, rfl, rfl, rfl, -⟩ := own
+    intro entry inside
+    rcases around before after transition processId task split entry inside with inside | ⟨differ, old⟩
+    · rcases Task.own_replay possible entry inside with ⟨same, replayed⟩ | ⟨differ, spawned, replayed⟩
+      · obtain ⟨processId', task'⟩ := entry
+        simp only at same replayed
+        subst same
+        have waits : task.wait = none := by
+          rcases task with ⟨computation, finish, wait, loop⟩
+          cases wait
+          · rfl
+          · simp [Task.own] at possible
+        exact .inr (.inr ⟨rfl, task, member split, .inl ⟨rfl, waits, replayed⟩⟩)
+      · exact .inr (.inl ⟨processId, task, rfl, Ne.symm differ, member split,
+          (Task.ownInput_spawn possible).mpr spawned, replayed⟩)
+    · exact .inl ⟨by simp [Key.owner]; exact Ne.symm differ, old⟩
+  · obtain ⟨⟨transition, index⟩, possible, rfl, rfl, rfl, -⟩ := choose
+    obtain ⟨domain, next, value, waits, found, tasks'⟩ := Task.choices_index possible
+    intro entry inside
+    rcases around before after transition processId task split entry inside with inside | ⟨differ, old⟩
+    · rw [tasks'] at inside
+      simp only [List.mem_singleton] at inside
+      subst inside
+      exact .inr (.inr ⟨rfl, task, member split, .inr (.inr ⟨index, domain, next, value, rfl, waits, found, rfl⟩)⟩)
+    · exact .inl ⟨by simp [Key.owner]; exact Ne.symm differ, old⟩
+  · obtain ⟨transition, possible, rfl, rfl, rfl, -⟩ := handle
+    intro entry inside
+    rcases around before after transition processId task split entry inside with inside | ⟨differ, old⟩
+    · obtain ⟨same, replayed⟩ := Task.handle_replay possible entry inside
+      obtain ⟨processId', task'⟩ := entry
+      simp only at same replayed
+      subst same
+      exact .inr (.inr ⟨rfl, task, member split, .inr (.inl ⟨rfl, replayed⟩)⟩)
+    · exact .inl ⟨by simp [Key.owner]; exact Ne.symm differ, old⟩
+  · obtain ⟨target, -, found⟩ := link
+    simp only [Option.map_eq_some_iff, Prod.mk.injEq] at found
+    obtain ⟨_, -, rfl, rfl, rfl, -⟩ := found
+    exact fun entry inside => .inl ⟨by simp [Key.owner], inside⟩
+  · split at phase
+    · simp only [List.mem_singleton, Prod.mk.injEq] at phase
+      obtain ⟨rfl, rfl, rfl, -⟩ := phase
+      exact fun entry inside => .inl ⟨by simp [Key.owner], inside⟩
+    · simp at phase
+  · split at unpark
+    · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
+      obtain ⟨_, -, rfl, rfl, rfl, -⟩ := unpark
+      exact fun entry inside => .inl ⟨by simp [Key.owner], inside⟩
+    · cases unpark
+  · exact fun entry inside => .inl ⟨by simp [Key.owner], inside⟩
+  · exact fun entry inside => .inl ⟨by simp [Key.owner], inside⟩
+
+
+/-- The histories after a step keep those of processes other than its owner and
+the child it spawns. -/
+theorem step_lookup_other {α : Type} (hist : Hist) (state : State) (tasks : List (PID × Task α)) (key : Key)
+    (event : Event) (fresh : PID → List Input → PID → Bool) {processId : PID} (notOwner : key.owner ≠ some processId)
+    (notChild : ∀ owner task, key = .own owner → tasks.lookup owner = some task →
+      task.ownInput state owner ≠ .spawn processId) :
+    (hist.step state tasks key event fresh).lookup processId = hist.lookup processId := by
+  cases key
+  case own owner =>
+    have differ : processId ≠ owner := fun same => notOwner (by simp [Key.owner, same])
+    simp only [Hist.step]
+    cases found : tasks.lookup owner with
+    | none => rfl
+    | some task =>
+      simp only
+      have other := notChild owner task rfl found
+      generalize task.ownInput state owner = input at other
+      cases input
+      case spawn child =>
+        have apart : processId ≠ child := fun same => other (by rw [same])
+        cases hist.lookup owner with
+        | none => simp only [lookup_extend, differ, ↓reduceIte]
+        | some history =>
+          obtain ⟨origin, inputs, digest⟩ := history
+          simp only
+          split
+          all_goals
+            have : (processId == child) = false := by simp [apart]
+            rw [List.lookup_cons, this]
+            simp only [lookup_extend, differ, ↓reduceIte]
+      all_goals simp only [lookup_extend, differ, ↓reduceIte]
+  case handle owner =>
+    have differ : processId ≠ owner := fun same => notOwner (by simp [Key.owner, same])
+    simp only [Hist.step]
+    cases tasks.lookup owner with
+    | none => rfl
+    | some task =>
+      simp only
+      cases task.handleInput state owner with
+      | none => rfl
+      | some input => simp only [lookup_extend, differ, ↓reduceIte]
+  case choose owner index =>
+    have differ : processId ≠ owner := fun same => notOwner (by simp [Key.owner, same])
+    simp only [Hist.step]
+    cases tasks.lookup owner with
+    | none => rfl
+    | some task =>
+      simp only
+      split
+      · split
+        · simp only [lookup_extend, differ, ↓reduceIte]
+        · rfl
+      · rfl
+  all_goals rfl
+
+/-- A process taking a turn at its own step, or running out of them, has it as
+its latest input. -/
+theorem atTurn_step_own {α : Type} {hist : Hist} {state : State} {tasks : List (PID × Task α)} {processId : PID}
+    {task : Task α} {event : Event} {fresh : PID → List Input → PID → Bool}
+    (found : tasks.lookup processId = some task) (tracked : (hist.lookup processId).isSome)
+    (turn : (∃ remaining argument, task.ownInput state processId = .turn remaining argument) ∨
+      ∃ argument, task.ownInput state processId = .idle argument) :
+    atTurn (hist.step state tasks (.own processId) event fresh) (some processId) = true := by
+  obtain ⟨history, foundH⟩ := Option.isSome_iff_exists.mp tracked
+  rcases turn with ⟨remaining, argument, turn⟩ | ⟨argument, turn⟩ <;>
+    simp only [Hist.step, found, turn, atTurn, lookup_extend, ↓reduceIte, foundH, Option.map_some, pushInput]
+
+theorem eraseTurns_spawn {input : Input} {child : PID} (erased : input.eraseTurns = .spawn child) :
+    input = .spawn child := by
+  cases input <;> simp_all [Input.eraseTurns]
+
+theorem eraseTurns_wait {input : Input} {w : Wait} (erased : input.eraseTurns = .wait w) : input = .wait w := by
+  cases input <;> simp_all [Input.eraseTurns]
+
+theorem eraseTurns_turn {input : Input} {argument : Term}
+    (erased : input.eraseTurns = .turn Canonical.turnsLeft argument) :
+    (∃ remaining, input = .turn remaining argument) ∨ input = .idle argument := by
+  cases input <;> simp_all [Input.eraseTurns]
+
+/-- A configuration a run reaches, its tasks in order below those of a
+configuration renamed, which a key's configuration reaches by steps (`tasksD`,
+`tasksX` renamed): their loops have as many turns left, or more than `slack`,
+their histories relate as keys erase them, and each process waiting forever in
+the run's asks above to choose from no values, or took a turn there as its
+latest input. -/
+structure Tracks (elapsed : PID → Nat → Nat) (rootsR : List (PID × Task Term)) (fixed : Fixed) (ρ : Renaming)
+    (slack : Nat) (state : State) (tasks : List (PID × Task Term)) (finished : Option (Except Exception Term))
+    (hist : Hist) (tasksX : List (PID × Task Term)) (stateD : State) (tasksD : List (PID × Task Term))
+    (finishedD : Option (Except Exception Term)) (histD : Hist) : Prop where
+  reachable : (Config.running state tasks finished false).Reachable elapsed
+  explained : Explained elapsed rootsR tasks hist
+  fixes : ∀ entry ∈ fixed.counts, ∀ n ≤ entry.2, ρ.count entry.1 n = n
+  rootSwaps : RootSwaps fixed.groups ρ
+  fitsD : ρ.Fits stateD
+  aliveD : ∀ entry ∈ tasksD, stateD.alive entry.1
+  stateRenamed : state = ρ.state stateD
+  finishes : Option.Rel (ExceptRenamed ρ (ResultRenamed.Same ρ)) finishedD finished
+  renamed : TasksRenamed ρ (ResultRenamed.Same ρ) tasksD tasksX
+  below : ListRel (fun entry entry' => entry.1 = entry'.1 ∧ TaskBelow (.slack slack) entry.2 entry'.2) tasks tasksX
+  related : HistRel ρ (fun processId => processId ∈ tasksD.map (·.1)) histD hist
+  histFits : HistFits ρ (fun processId => processId ∈ tasksD.map (·.1)) histD
+  idle : ∀ processId task taskX, (processId, task) ∈ tasks → (processId, taskX) ∈ tasksX → task.WaitsForever →
+    taskX.choosesNone = true ∨ ∃ processD, ρ.name processD = processId ∧ atTurn histD (some processD) = true
+
+theorem Tracks.tracked {elapsed : PID → Nat → Nat} {rootsR : List (PID × Task Term)} {fixed : Fixed}
+    {ρ : Renaming} {slack : Nat} {state : State} {tasks : List (PID × Task Term)}
+    {finished : Option (Except Exception Term)} {hist : Hist} {tasksX : List (PID × Task Term)} {stateD : State}
+    {tasksD : List (PID × Task Term)} {finishedD : Option (Except Exception Term)} {histD : Hist}
+    (tracks : Tracks elapsed rootsR fixed ρ slack state tasks finished hist tasksX stateD tasksD finishedD histD) :
+    ∀ processId ∈ tasksD.map (·.1), (histD.lookup processId).isSome := by
+  intro processId inside
+  obtain ⟨_, _, _, found, -⟩ := tracks.histFits processId inside
+  rw [found]; rfl
+
+/-- A configuration a key covers, its tasks in the key's order, tracks the
+configuration the key stands for. -/
+theorem Tracks.of_covered {elapsed : PID → Nat → Nat} (ignores : ∀ processId processId' count,
       elapsed processId count = elapsed processId' count)
     {roots : List (PID × Task Term)} {fixed : Fixed}
     (rooted : ∀ ρ : Renaming, (∀ entry ∈ fixed.counts, ∀ n ≤ entry.2, ρ.count entry.1 n = n) → RootSwaps fixed.groups ρ →
@@ -5540,31 +5485,24 @@ theorem forced_counterpart_exact {elapsed : PID → Nat → Nat} (ignores : ∀ 
     (explained : Explained elapsed rootsR tasks hist) (fitsK : KeyFits elapsed fixed ρ keyK)
     (renamedK : Canonical.rename ρ keyK =
       Canonical.erase (Canonical.Key.ofMemo (MemoKey.of state tasks hist finished false)))
-    {configD : Config Term} {histD : Hist} (rebuiltD : configOf elapsed roots keyK = some (configD, histD))
-    {step : Key × Event × Config Term × Bool} (picked : forcedPick configD histD = some step) :
-    ∃ processId event next, (renameKey ρ step.1 = .own processId ∨ renameKey ρ step.1 = .handle processId) ∧
-      (renameKey ρ step.1, event, next, true) ∈ (Config.running state tasks finished false).taggedSteps ∧
-      (∀ task, (processId, task) ∈ tasks → ¬ task.WaitsForever) ∧
-      ∀ keyD eventD nextD forcedD, (keyD, eventD, nextD, forcedD) ∈ configD.taggedSteps →
-        renameKey ρ keyD = renameKey ρ step.1 →
-          stepped configD histD (keyD, eventD, nextD, forcedD) fixed.fresh = stepped configD histD step fixed.fresh := by
+    {configD : Config Term} {histD : Hist} (rebuiltD : configOf elapsed roots keyK = some (configD, histD)) :
+    ∃ tasksX stateD tasksD finishedD, configD = .running stateD tasksD finishedD false ∧
+      TimersSorted stateD.timers ∧
+      Tracks elapsed rootsR fixed ρ rebuiltSlack state tasks finished hist tasksX stateD tasksD finishedD histD := by
   have within : state.elapsed = elapsed := reachable.1.1.2.1
   have distinct : tasks.Pairwise fun entry entry' => entry.1 ≠ entry'.1 := reachable.2.1
-  have explainedC : Explained elapsed rootsR tasks hist := explained
   obtain ⟨tasksX, histX, rebuiltX, rebuiltTasks⟩ := configOf_erase (roots := roots) (finished := finished)
-    (exhausted := false) elapsed rootsBelow explainedC within
-  have historiesK := historiesFit rootsBelow fitsK explainedC renamedK
+    (exhausted := false) elapsed rootsBelow explained within
+  have historiesK := historiesFit rootsBelow fitsK explained renamedK
   obtain ⟨configX', histX', rebuiltX', renamedD⟩ := configOf_rename elapsed ignores ρ
     (rooted ρ fitsK.fixes fitsK.rootSwaps) rebuiltD historiesK
   rw [renamedK, rebuiltX] at rebuiltX'
   simp only [Option.some.injEq, Prod.mk.injEq] at rebuiltX'
   obtain ⟨rfl, rfl⟩ := rebuiltX'
-  have belowX : TasksBelow .positive tasks tasksX := tasksBelow_of_rebuilt rebuiltTasks
   rcases configD with _ | ⟨stateD, tasksD, finishedD, exhaustedD⟩
   · exact absurd renamedD id
   obtain ⟨stateRenamed, tasksRenamed, finishes, exhaustedSame⟩ := renamedD
   subst exhaustedSame
-  have rebuiltD₀ := rebuiltD
   simp only [configOf, Option.map_eq_some_iff] at rebuiltD
   obtain ⟨entries, foundEntries, sameD⟩ := rebuiltD
   simp only [Prod.mk.injEq, Config.running.injEq] at sameD
@@ -5586,50 +5524,28 @@ theorem forced_counterpart_exact {elapsed : PID → Nat → Nat} (ignores : ∀ 
     have mapped := List.pairwise_map.mpr distinct
     rw [pidsX] at mapped
     exact List.pairwise_map.mp mapped
-  have distinctD := distinct_of_renamed tasksRenamed distinctX
   have renamedTasks := congrArg Canonical.Key.tasks renamedK
   rw [rename_tasks, erase_ofMemo] at renamedTasks
   simp only at renamedTasks
   have relatedD := histRel_of_entries ρ elapsed foundEntries renamedTasks
   rw [← pidsD] at relatedD historiesD
-  -- The forced step the key's configuration takes alone is a process's own or its handling.
-  obtain ⟨memD, forcedD, aloneD, notTurn, notChoose⟩ := forcedPick_spec picked
-  obtain ⟨keyD, eventD, nextD, forcedD'⟩ := step
-  simp only at memD forcedD aloneD notTurn notChoose ⊢
-  subst forcedD
-  obtain ⟨processD, kindD⟩ := Key.kind_of_takenAlone aloneD
-  have ownerD : keyD.owner = some processD := by rcases kindD with rfl | rfl <;> rfl
-  -- Its renaming is a forced step of the configuration above the covered one.
-  have related := taggedSteps_rename ρ stateD fitsD timersD aliveD tasksRenamed finishes
-  rw [← stateRenamed] at related
-  obtain ⟨⟨keyX, eventX, nextXX, forcedX⟩, memXX, sameKey, -, flagged⟩ := PermRel.mem related _ memD
-  simp only at sameKey
-  have forcedTrue : forcedX = true := flagged aloneD rfl
-  subst sameKey forcedTrue
-  -- The process does not wait forever in the covered configuration.
-  obtain ⟨taskD, insideD⟩ : ∃ taskD, (processD, taskD) ∈ entries.map (·.1) := by
-    rcases kindD with rfl | rfl
-    · obtain ⟨task, transition, lookup, -, -⟩ := Config.stepOf_own (Config.stepOf_of_tagged distinctD memD)
-      exact ⟨task, mem_of_kernelLookup lookup⟩
-    · obtain ⟨task, transition, lookup, -, -⟩ := Config.stepOf_handle (Config.stepOf_of_tagged distinctD memD)
-      exact ⟨task, mem_of_kernelLookup lookup⟩
-  have pidD : processD ∈ (entries.map (·.1)).map (·.1) := List.mem_map.mpr ⟨_, insideD, rfl⟩
-  have notForever : ∀ task, (ρ.name processD, task) ∈ tasks → ¬ task.WaitsForever := by
-    intro task inside forever
+  refine ⟨tasksX, stateD, entries.map (·.1), finishedD, rfl, timersD, reachable, explained, fitsK.fixes,
+    fitsK.rootSwaps, fitsD, aliveD, stateRenamed, finishes, tasksRenamed, rebuiltTasks, relatedD, ?_, ?_⟩
+  · intro processId inside
+    obtain ⟨origin, inputs, member, found⟩ := historiesD processId inside
+    obtain ⟨origin', inputs', same, fits, -⟩ := fitsK.histories _ member
+    simp only [Option.some.injEq, Prod.mk.injEq] at same
+    obtain ⟨rfl, rfl⟩ := same
+    exact ⟨origin, inputs, 0, found, fits⟩
+  · -- A process waiting forever rebuilt asks to choose from no values, or took a turn last.
+    intro processId task taskX inside insideX forever
     obtain ⟨origin, inputs, digest, rootR, history, rootedR, replayed, settles, -⟩ := explained _ inside
     simp only at history replayed
     obtain ⟨root, rootedK, rootBelow⟩ := rootsBelow origin rootR rootedR
-    have chooses := replayAll_chooses elapsed rootBelow (rootsChoose origin rootR root rootedR rootedK) settles
-      (by rw [replayed]; exact forever)
-    obtain ⟨originD, inputsD, memberK, foundD⟩ := historiesD processD pidD
-    have rel := relatedD processD pidD
-    rw [foundD, history] at rel
-    simp only [Option.map_some, Option.some.injEq, renameHistory, eraseHistory, Prod.mk.injEq] at rel
-    have renamedInputs : inputsD.filterMap (renameStep ρ) = eraseInputs inputs := by
-      rw [rel.2, eraseInputs_filterMap]
-    rcases chooses with choosesX | ⟨argument, rest, headTurn⟩
-    · -- Rebuilt, it asks to choose from no values, which the key's configuration does too.
-      have memberX : (ρ.name processD, some (origin, eraseInputs inputs)) ∈
+    rcases replayAll_chooses elapsed rootBelow (rootsChoose origin rootR root rootedR rootedK) settles
+        (by rw [replayed]; exact forever) with choosesX | ⟨argument, rest, headTurn⟩
+    · left
+      have memberX : (processId, some (origin, eraseInputs inputs)) ∈
           tasks.map fun entry => (entry.1, (hist.lookup entry.1).map fun history =>
             (history.1, eraseInputs history.2.1)) :=
         List.mem_map.mpr ⟨_, inside, by simp only [history, Option.map_some]⟩
@@ -5639,23 +5555,30 @@ theorem forced_counterpart_exact {elapsed : PID → Nat → Nat} (ignores : ∀ 
       obtain ⟨entriesX, foundX, sameX⟩ := rebuiltX₀
       simp only [Prod.mk.injEq, Config.running.injEq] at sameX
       obtain ⟨⟨-, tasksX_eq, -⟩, -⟩ := sameX
-      obtain ⟨root', rootedK', insideX⟩ := entryOf_task elapsed roots foundX memberX
+      obtain ⟨root', rootedK', insideX'⟩ := entryOf_task elapsed roots foundX memberX
       rw [rootedK] at rootedK'
       simp only [Option.some.injEq] at rootedK'
       subst rootedK'
-      rw [← tasksX_eq] at tasksRenamed
-      obtain ⟨⟨processD', taskD'⟩, insideD', sameName, renamedTask⟩ := ListRel.mem' tasksRenamed _ insideX
-      simp only at sameName renamedTask
-      have sameD : processD' = processD := (Renaming.name_inj ρ).mp sameName.symm
-      subst sameD
-      have choosesD : taskD'.choosesNone = true := by rw [← choosesNone_renamed renamedTask]; exact choosesX
-      have chooses := choosesNoneAt_of_mem (state := stateD) (finished := finishedD) (exhausted := false) insideD'
-        choosesD
-      rw [ownerD, chooses] at notChoose
-      cases notChoose
-    · -- Its erased history starts with a turn, which the key's history starts with too.
+      rw [tasksX_eq] at insideX'
+      have same := (lookup_of_mem distinctX insideX).symm.trans (lookup_of_mem distinctX insideX')
+      simp only [Option.some.injEq] at same
+      rw [same]; exact choosesX
+    · right
+      have pidX : processId ∈ tasksX.map (·.1) := by rw [← pidsX]; exact List.mem_map_of_mem inside
+      rw [pids_of_renamed tasksRenamed] at pidX
+      obtain ⟨⟨processD, taskD⟩, insideD, named⟩ := List.mem_map.mp pidX
+      simp only at named
+      subst named
+      refine ⟨processD, rfl, ?_⟩
+      have pidD : processD ∈ (entries.map (·.1)).map (·.1) := List.mem_map.mpr ⟨_, insideD, rfl⟩
+      obtain ⟨originD, inputsD, memberK, foundD⟩ := historiesD processD pidD
+      have rel := relatedD processD pidD
+      rw [foundD, history] at rel
+      simp only [Option.map_some, Option.some.injEq, renameHistory, eraseHistory, Prod.mk.injEq] at rel
+      have renamedInputs : inputsD.filterMap (renameStep ρ) = eraseInputs inputs := by
+        rw [rel.2, eraseInputs_filterMap]
       rw [← renamedInputs] at headTurn
-      obtain ⟨originK, inputsK, sameK, inputFits, clean⟩ := fitsK.histories _ memberK
+      obtain ⟨originK, inputsK, sameK, -, clean⟩ := fitsK.histories _ memberK
       simp only [Option.some.injEq, Prod.mk.injEq] at sameK
       obtain ⟨rfl, rfl⟩ := sameK
       cases inputsD with
@@ -5664,9 +5587,142 @@ theorem forced_counterpart_exact {elapsed : PID → Nat → Nat} (ignores : ∀ 
         have notWait := (clean input List.mem_cons_self).2
         simp only [List.filterMap_cons, renameStep, notWait, ↓reduceIte, List.cons.injEq] at headTurn
         rcases turn_of_renameInput headTurn.1 with ⟨remaining', argument', rfl⟩ | ⟨argument', rfl⟩
-        · simp [atTurn, ownerD, foundD] at notTurn
+        · simp [atTurn, foundD]
         · have := (clean _ List.mem_cons_self).1
           simp [Input.eraseTurns] at this
+
+/-- Where the configuration tracked has a key, that key covers the run's. -/
+theorem Tracks.covered {elapsed : PID → Nat → Nat} (ignores : ∀ processId processId' count,
+      elapsed processId count = elapsed processId' count)
+    {rootsR : List (PID × Task Term)} {fixed : Fixed} (rootPids : ∀ entry ∈ fixed.counts, entry.1 = [])
+    {ρ : Renaming} {slack : Nat} {state : State} {tasks : List (PID × Task Term)}
+    {finished : Option (Except Exception Term)} {hist : Hist} {tasksX : List (PID × Task Term)} {stateD : State}
+    {tasksD : List (PID × Task Term)} {finishedD : Option (Except Exception Term)} {histD : Hist}
+    (tracks : Tracks elapsed rootsR fixed ρ slack state tasks finished hist tasksX stateD tasksD finishedD histD)
+    {key : Canonical.Key} (keyed : keyOf fixed (.running stateD tasksD finishedD false) histD = some key) :
+    ∃ ρ', CoveredAt elapsed rootsR fixed key ρ' (.running state tasks finished false) hist := by
+  have within : state.elapsed = elapsed := tracks.reachable.1.1.2.1
+  have withinD : stateD.elapsed = elapsed := by
+    funext processId count
+    rw [← ρ.state_elapsed stateD processId, ← tracks.stateRenamed, within, ignores]
+  obtain ⟨τ, tasksD', permD, renamedK, ⟨fitsτ, historiesτ, fixesτ, rootτ, timersτ⟩, countersτ⟩ :=
+    keyOf_fits keyed ignores
+  refine ⟨τ.comp ρ, tracks.reachable, tracks.explained, ⟨?_, ?_, ?_, ?_, timersτ⟩, ?_⟩
+  · refine Fits.comp fitsτ ?_
+    rw [state_of_rename ignores renamedK withinD]
+    exact tracks.fitsD
+  · intro entry inside
+    obtain ⟨origin, inputs, isSome, fitsT, erased⟩ := historiesτ entry inside
+    refine ⟨origin, inputs, isSome, InputsFit.comp fitsT ?_, erased⟩
+    have renamedTasks := congrArg Canonical.Key.tasks renamedK
+    rw [rename_tasks, erase_ofMemo] at renamedTasks
+    simp only at renamedTasks
+    have member : (τ.name entry.1,
+        some (τ.name origin, (inputs.filter (· != .wait (.choose []))).map (renameInput τ))) ∈
+        tasksD'.map fun entry => (entry.1, (histD.lookup entry.1).map fun history =>
+          (history.1, eraseInputs history.2.1)) := by
+      rw [← renamedTasks]
+      refine List.mem_map.mpr ⟨entry, inside, ?_⟩
+      obtain ⟨processId, history?⟩ := entry
+      simp only at isSome
+      subst isSome
+      rfl
+    obtain ⟨entryD, insideD, same⟩ := List.mem_map.mp member
+    simp only [Prod.mk.injEq] at same
+    obtain ⟨namedD, historyD⟩ := same
+    obtain ⟨originD, inputsD, digestD, foundD, fitsD⟩ :=
+      tracks.histFits entryD.1 ((permD.map _).mem_iff.mpr (List.mem_map_of_mem insideD))
+    rw [foundD] at historyD
+    simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at historyD
+    obtain ⟨sameOrigin, sameInputs⟩ := historyD
+    rw [filter_waits fun input mem => (erased input mem).2] at sameInputs
+    rw [← sameOrigin, ← namedD, ← sameInputs]
+    exact fitsD.erase
+  · intro entry inside n le
+    have root := rootPids entry inside
+    have fixesτ' := fixesτ entry inside n le
+    have fixesρ := tracks.fixes entry inside n le
+    show ρ.count (τ.name entry.1) (τ.count entry.1 n) = n
+    rw [fixesτ', root]
+    rw [root] at fixesρ
+    exact fixesρ
+  · exact RootSwaps.comp rootτ tracks.rootSwaps
+  · have pids : tasks.map (·.1) = tasksD.map fun entry => ρ.name entry.1 := by
+      rw [pids_of_rel (first := fun entry : PID × Task Term => entry.1)
+        (second := fun entry : PID × Task Term => entry.1) tracks.below, pids_of_renamed tracks.renamed]
+    have permPids : (tasks.map (·.1)).Perm (tasksD'.map fun entry => ρ.name entry.1) := by
+      rw [pids]; exact permD.map _
+    obtain ⟨tasks', perm, pids'⟩ := exists_perm_of_map (fun entry : PID × Task Term => entry.1) permPids rfl
+    refine ⟨state, tasks, finished, rfl, tasks', perm, ?_⟩
+    rw [← Canonical.rename_comp _ _ _ countersτ, renamedK, rename_erase, tracks.stateRenamed]
+    exact rename_ofMemo rfl pids' (tracks.related.mono fun processId inside =>
+      (permD.map _).mem_iff.mpr inside) tracks.finishes
+
+/-- The forced step the configuration tracked takes alone (`forcedPick`) is a
+forced step of the run's configuration, renamed, whose process does not wait
+forever, and the only step the tracked configuration takes with its key. -/
+theorem Tracks.forced {elapsed : PID → Nat → Nat} {rootsR : List (PID × Task Term)} {fixed : Fixed}
+    {ρ : Renaming} {slack : Nat} {state : State} {tasks : List (PID × Task Term)}
+    {finished : Option (Except Exception Term)} {hist : Hist} {tasksX : List (PID × Task Term)} {stateD : State}
+    {tasksD : List (PID × Task Term)} {finishedD : Option (Except Exception Term)} {histD : Hist}
+    (tracks : Tracks elapsed rootsR fixed ρ slack state tasks finished hist tasksX stateD tasksD finishedD histD)
+    (timersD : TimersSorted stateD.timers) {step : Key × Event × Config Term × Bool}
+    (picked : forcedPick (.running stateD tasksD finishedD false) histD = some step) :
+    ∃ processId event next, (renameKey ρ step.1 = .own processId ∨ renameKey ρ step.1 = .handle processId) ∧
+      (renameKey ρ step.1, event, next, true) ∈ (Config.running state tasks finished false).taggedSteps ∧
+      (∀ task, (processId, task) ∈ tasks → ¬ task.WaitsForever) ∧
+      ∀ keyD eventD nextD forcedD, (keyD, eventD, nextD, forcedD) ∈
+          (Config.running stateD tasksD finishedD false).taggedSteps →
+        renameKey ρ keyD = renameKey ρ step.1 → keyD = step.1 ∧ eventD = step.2.1 ∧ nextD = step.2.2.1 := by
+  have distinct : tasks.Pairwise fun entry entry' => entry.1 ≠ entry'.1 := tracks.reachable.2.1
+  have pidsX := pids_of_rel (first := fun entry : PID × Task Term => entry.1)
+    (second := fun entry : PID × Task Term => entry.1) tracks.below
+  have distinctX : tasksX.Pairwise fun entry entry' => entry.1 ≠ entry'.1 := by
+    have mapped := List.pairwise_map.mpr distinct
+    rw [pidsX] at mapped
+    exact List.pairwise_map.mp mapped
+  have distinctD := distinct_of_renamed tracks.renamed distinctX
+  have belowX : TasksBelow .positive tasks tasksX := TasksBelow.mono Counts.slack_positive tracks.below
+  obtain ⟨memD, forcedD, aloneD, notTurn, notChoose⟩ := forcedPick_spec picked
+  obtain ⟨keyD, eventD, nextD, forcedD'⟩ := step
+  simp only at memD forcedD aloneD notTurn notChoose ⊢
+  subst forcedD
+  obtain ⟨processD, kindD⟩ := Key.kind_of_takenAlone aloneD
+  have ownerD : keyD.owner = some processD := by rcases kindD with rfl | rfl <;> rfl
+  -- Its renaming is a forced step of the configuration above the run's.
+  have related := taggedSteps_rename ρ stateD tracks.fitsD timersD tracks.aliveD tracks.renamed tracks.finishes
+  rw [← tracks.stateRenamed] at related
+  obtain ⟨⟨keyX, eventX, nextXX, forcedX⟩, memXX, sameKey, -, flagged⟩ := PermRel.mem related _ memD
+  simp only at sameKey
+  have forcedTrue : forcedX = true := flagged aloneD rfl
+  subst sameKey forcedTrue
+  -- The process does not wait forever in the run's configuration.
+  obtain ⟨taskD, insideD⟩ : ∃ taskD, (processD, taskD) ∈ tasksD := by
+    rcases kindD with rfl | rfl
+    · obtain ⟨task, transition, lookup, -, -⟩ := Config.stepOf_own (Config.stepOf_of_tagged distinctD memD)
+      exact ⟨task, mem_of_kernelLookup lookup⟩
+    · obtain ⟨task, transition, lookup, -, -⟩ := Config.stepOf_handle (Config.stepOf_of_tagged distinctD memD)
+      exact ⟨task, mem_of_kernelLookup lookup⟩
+  have notForever : ∀ task, (ρ.name processD, task) ∈ tasks → ¬ task.WaitsForever := by
+    intro task inside forever
+    obtain ⟨⟨processX, taskX⟩, insideX, sameX, -⟩ := ListRel.mem tracks.below _ inside
+    simp only at sameX
+    subst sameX
+    rcases tracks.idle _ task taskX inside insideX forever with choosesX | ⟨processD', named, turned⟩
+    · obtain ⟨⟨processX', taskX'⟩, insideX', sameName, renamedTask⟩ := ListRel.mem tracks.renamed _ insideD
+      simp only at sameName renamedTask
+      have same := (lookup_of_mem distinctX insideX).symm.trans (sameName ▸ lookup_of_mem distinctX insideX')
+      simp only [Option.some.injEq] at same
+      subst same
+      have choosesD : taskD.choosesNone = true := by rw [← choosesNone_renamed renamedTask]; exact choosesX
+      have chooses := choosesNoneAt_of_mem (state := stateD) (finished := finishedD) (exhausted := false) insideD
+        choosesD
+      rw [ownerD, chooses] at notChoose
+      cases notChoose
+    · have same : processD' = processD := (Renaming.name_inj ρ).mp named
+      subst same
+      rw [ownerD, turned] at notTurn
+      cases notTurn
   obtain ⟨nextX, memX⟩ : ∃ nextX, (renameKey ρ keyD, eventX, nextX, true) ∈
       (Config.running state tasks finished false).taggedSteps := by
     rcases kindD with rfl | rfl
@@ -5685,41 +5741,483 @@ theorem forced_counterpart_exact {elapsed : PID → Nat → Nat} (ignores : ∀ 
   rw [Config.stepOf_of_tagged distinctD memD] at one
   simp only [Option.some.injEq, Prod.mk.injEq] at one
   obtain ⟨rfl, rfl⟩ := one
-  rfl
+  exact ⟨rfl, rfl, rfl⟩
 
-theorem forced_counterpart {elapsed : PID → Nat → Nat} (ignores : ∀ processId processId' count,
-      elapsed processId count = elapsed processId' count)
-    {roots : List (PID × Task Term)} {fixed : Fixed}
-    (rooted : ∀ ρ : Renaming, (∀ entry ∈ fixed.counts, ∀ n ≤ entry.2, ρ.count entry.1 n = n) → RootSwaps fixed.groups ρ →
-      ∀ origin root, roots.lookup origin = some root → ∃ root', roots.lookup (ρ.name origin) = some root' ∧
-        TaskRenamed ρ origin (ResultRenamed.Same ρ) root root')
-    {rootsR : List (PID × Task Term)} (rootsBelow : RootsBelow rootsR roots)
-    (rootsChoose : ∀ origin rootR root, rootsR.lookup origin = some rootR → roots.lookup origin = some root →
-      rootR.choosesNone = true → root.choosesNone = true)
-    {state : State} {tasks : List (PID × Task Term)} {finished : Option (Except Exception Term)} {hist : Hist}
-    {keyK : Canonical.Key} {ρ : Renaming}
-    (covered : CoveredAt elapsed rootsR fixed keyK ρ (.running state tasks finished false) hist)
-    {configD : Config Term} {histD : Hist} (rebuiltD : configOf elapsed roots keyK = some (configD, histD))
-    {step : Key × Event × Config Term × Bool} (picked : forcedPick configD histD = some step) :
-    ∃ processId event next, (renameKey ρ step.1 = .own processId ∨ renameKey ρ step.1 = .handle processId) ∧
-      (renameKey ρ step.1, event, next, true) ∈ (Config.running state tasks finished false).taggedSteps ∧
-      (∀ task, (processId, task) ∈ tasks → ¬ task.WaitsForever) ∧
-      ∀ keyD eventD nextD forcedD, (keyD, eventD, nextD, forcedD) ∈ configD.taggedSteps →
-        renameKey ρ keyD = renameKey ρ step.1 →
-          stepped configD histD (keyD, eventD, nextD, forcedD) fixed.fresh = stepped configD histD step fixed.fresh := by
-  obtain ⟨reachable, explained, fitsK, state₀, tasks₀, finished₀, same, tasksV, permV, renamedK⟩ := covered
-  simp only [Config.running.injEq, and_true] at same
-  obtain ⟨rfl, rfl, rfl⟩ := same
+theorem renameKey_owner (ρ : Renaming) (key : Key) : (renameKey ρ key).owner = key.owner.map ρ.name := by
+  cases key <;> rfl
+
+/-- Whether a process asks to choose from no values depends on its computation
+alone. -/
+theorem choosesNone_same {α β : Type} (computation : Result β) (finish : Except Exception β → Option (Except Exception α))
+    (wait wait' : Option (Wait × (Term → Result β))) (loop loop' : Loop β) :
+    (⟨computation, finish, wait, loop⟩ : Task α).choosesNone =
+      (⟨computation, finish, wait', loop'⟩ : Task α).choosesNone := by
+  cases computation
+  case request query next =>
+    cases query
+    case choose domain => cases domain <;> rfl
+    all_goals rfl
+  all_goals rfl
+
+/-- Starting to wait leaves a process's computation. -/
+theorem choosesNone_replay_wait {α : Type} (elapsed : PID → Nat → Nat) (task : Task α) (w : Wait) :
+    (task.replay elapsed (.wait w)).choosesNone = task.choosesNone := by
+  rcases task with ⟨computation, finish, wait, loop⟩
+  cases computation <;> cases wait <;> simp only [Task.replay] <;> exact choosesNone_same _ _ _ _ _ _
+
+/-- A process in the turns of its loop running out of them asks to choose from
+no values. -/
+theorem choosesNone_replay_idle {α : Type} (elapsed : PID → Nat → Nat) {task : Task α} (looping : task.Looping)
+    (argument : Term) : (task.replay elapsed (.idle argument)).choosesNone = true := by
+  obtain ⟨remaining, body, same⟩ := looping
+  rcases task with ⟨computation, finish, wait, loop⟩
+  cases loop <;> simp only [Loop.turns.injEq, reduceCtorEq] at same
+  cases computation <;> cases wait <;> rfl
+
+/-- Replaying an input with its turns erased asks to choose from no values
+only if replaying it does: a turn's count does not change the computation. -/
+theorem choosesNone_replay_erase {α : Type} (elapsed : PID → Nat → Nat) (task : Task α) (input : Input)
+    (chooses : (task.replay elapsed input.eraseTurns).choosesNone = true) :
+    (task.replay elapsed input).choosesNone = true := by
+  rcases task with ⟨computation, finish, wait, loop⟩
+  cases input <;> simp only [Input.eraseTurns] at chooses <;> try exact chooses
+  all_goals
+    cases loop <;> cases computation <;> cases wait <;> (try (rename_i query _; cases query)) <;>
+      simp only [Task.replay] at chooses ⊢ <;>
+      first | exact chooses | rfl | (rw [choosesNone_same] at chooses; exact chooses)
+
+/-- Processes alike but for their loops spawn children alike. -/
+theorem choosesNone_replay_child {α β : Type} (elapsed : PID → Nat → Nat) {computation : Result β}
+    {finish : Except Exception β → Option (Except Exception α)} {wait : Option (Wait × (Term → Result β))}
+    {loop loop' : Loop β}
+    (chooses : (Task.replay elapsed (⟨computation, finish, wait, loop⟩ : Task α) .child).choosesNone = true) :
+    (Task.replay elapsed (⟨computation, finish, wait, loop'⟩ : Task α) .child).choosesNone = true := by
+  cases computation <;> cases wait <;> simp only [Task.replay] at chooses ⊢ <;>
+    first | exact chooses | (rw [choosesNone_same] at chooses; exact chooses)
+
+/-- A process resumes as it handles a signal only while waiting. -/
+theorem handleInput_waiting {α : Type} {state : State} {processId : PID} {task : Task α} {input : Input}
+    (found : task.handleInput state processId = some input) : task.wait ≠ none := by
+  intro none'
+  simp only [Task.handleInput, none'] at found
+  split at found <;> (try split at found) <;> simp_all
+
+/-- A step of a configuration below another renamed, and the matching steps of
+those, keep each process waiting forever below asking above to choose from no
+values, or at a turn it took there: a process that ran out of turns below took
+its turn above. -/
+theorem idle_step {ρ : Renaming} {counts : Counts}
+    (positive : ∀ {remaining remaining'}, counts remaining remaining' → Counts.positive remaining remaining')
+    {state : State} {tasks tasksX : List (PID × Task Term)} {finished : Option (Except Exception Term)}
+    (fresh : TasksFresh state tasks)
+    (below : ListRel (fun entry entry' => entry.1 = entry'.1 ∧ TaskBelow counts entry.2 entry'.2) tasks tasksX)
+    {stateD : State} {tasksD : List (PID × Task Term)} {histD : Hist}
+    (fitsD : ρ.Fits stateD) (timersD : TimersSorted stateD.timers) (aliveD : ∀ entry ∈ tasksD, stateD.alive entry.1)
+    (renamed : TasksRenamed ρ (ResultRenamed.Same ρ) tasksD tasksX) (stateRenamed : state = ρ.state stateD)
+    (tracked : ∀ processId ∈ tasksD.map (·.1), (histD.lookup processId).isSome)
+    (idle : ∀ processId task taskX, (processId, task) ∈ tasks → (processId, taskX) ∈ tasksX → task.WaitsForever →
+      taskX.choosesNone = true ∨ ∃ processD, ρ.name processD = processId ∧ atTurn histD (some processD) = true)
+    {key : Key} {event : Event} {state' : State} {tasks' : List (PID × Task Term)}
+    {finished' : Option (Except Exception Term)} {forced : Bool}
+    (mem : (key, event, .running state' tasks' finished' false, forced) ∈
+      (Config.running state tasks finished false).taggedSteps)
+    {nextX : Config Term} {forcedX : Bool}
+    (memX : (key, event, nextX, forcedX) ∈ (Config.running state tasksX finished false).taggedSteps)
+    (owns : ∀ processId, key = .own processId → ∃ task task', (processId, task) ∈ tasks ∧ (processId, task') ∈ tasksX ∧
+      (task.ownInput state processId).eraseTurns = (task'.ownInput state processId).eraseTurns)
+    {keyD : Key} {eventD : Event} (sameKey : key = renameKey ρ keyD) (freshD : PID → List Input → PID → Bool) :
+    ∀ processId task' taskX', (processId, task') ∈ tasks' → (processId, taskX') ∈ nextX.tasks → task'.WaitsForever →
+      taskX'.choosesNone = true ∨ ∃ processD, ρ.name processD = processId ∧
+        atTurn (histD.step stateD tasksD keyD eventD freshD) (some processD) = true := by
+  intro processId task' taskX' inside' insideX' forever
+  have distinct : tasks.Pairwise fun entry entry' => entry.1 ≠ entry'.1 := fresh.1
+  have pidsX := pids_of_rel (first := fun entry : PID × Task Term => entry.1)
+    (second := fun entry : PID × Task Term => entry.1) below
+  have distinctX : tasksX.Pairwise fun entry entry' => entry.1 ≠ entry'.1 := by
+    have mapped := List.pairwise_map.mpr distinct
+    rw [pidsX] at mapped
+    exact List.pairwise_map.mp mapped
+  have distinctD := distinct_of_renamed renamed distinctX
+  -- The tasks below and above at a process.
+  have belowAt : ∀ {processId task taskX}, (processId, task) ∈ tasks → (processId, taskX) ∈ tasksX →
+      TaskBelow counts task taskX := by
+    intro processId task taskX inside insideX
+    obtain ⟨⟨processId', taskX''⟩, insideX'', same, related⟩ := ListRel.mem below _ inside
+    simp only at same related
+    subst same
+    have equal := (lookup_of_mem distinctX insideX).symm.trans (lookup_of_mem distinctX insideX'')
+    simp only [Option.some.injEq] at equal
+    rw [equal]; exact related
+  -- A child spawned below is none of the processes before.
+  have childFresh : ∀ owner task child, (owner, task) ∈ tasks → task.ownInput state owner = .spawn child →
+      ∀ entry ∈ tasks, entry.1 ≠ child := by
+    intro owner task child inside spawned entry insideE same
+    have named := ownInput_spawn_child spawned
+    refine fresh.2.2 (owner, task) inside entry insideE ((state.process owner).children + 1) (Nat.lt_succ_self _) ?_
+    rw [Kernel.append_eq, same, named]
+    exact List.prefix_refl _
+  -- A child spawned above is spawned below.
+  have spawnsX : ∀ owner taskX child, key = .own owner → (owner, taskX) ∈ tasksX →
+      taskX.ownInput state owner = .spawn child → ∃ task, (owner, task) ∈ tasks ∧ task.ownInput state owner = .spawn child := by
+    intro owner taskX child keyed insideX spawned
+    obtain ⟨task, taskX'', inside, insideX'', erased⟩ := owns owner keyed
+    have equal := (lookup_of_mem distinctX insideX).symm.trans (lookup_of_mem distinctX insideX'')
+    simp only [Option.some.injEq] at equal
+    subst equal
+    rw [spawned] at erased
+    exact ⟨task, inside, eraseTurns_spawn erased⟩
+  -- The process renamed above.
+  have renamedAt : ∀ {processId taskX}, (processId, taskX) ∈ tasksX → ∃ processD taskD, ρ.name processD = processId ∧
+      (processD, taskD) ∈ tasksD ∧ TaskRenamed ρ processD (ResultRenamed.Same ρ) taskD taskX := by
+    intro processId taskX insideX
+    obtain ⟨⟨processD, taskD⟩, insideD, named, related⟩ := ListRel.mem' renamed _ insideX
+    simp only at named related
+    exact ⟨processD, taskD, named.symm, insideD, related⟩
+  rcases step_entries distinct mem (processId, task') inside' with ⟨notOwner, old⟩ |
+    ⟨owner, taskO, keyed, differ, insideO, spawned, replayed⟩ | ⟨owner, taskC, insideC, kind⟩
+  · -- A process the step leaves as it was, above too.
+    simp only at notOwner
+    rcases step_entries distinctX memX (processId, taskX') insideX' with ⟨-, oldX⟩ |
+      ⟨owner, taskXO, keyed, -, insideXO, spawnedX, -⟩ | ⟨ownerX, -⟩
+    · rcases idle processId task' taskX' old oldX forever with chooses | ⟨processD, named, turned⟩
+      · exact .inl chooses
+      refine .inr ⟨processD, named, ?_⟩
+      have notOwnerD : keyD.owner ≠ some processD := fun same => by
+        apply notOwner
+        rw [sameKey, renameKey_owner, same, Option.map_some, named]
+      have notChildD : ∀ owner task, keyD = .own owner → tasksD.lookup owner = some task →
+          task.ownInput stateD owner ≠ .spawn processD := by
+        intro ownerD taskD keyedD foundD spawnedD
+        obtain ⟨⟨ownerX, taskXO⟩, insideXO, nameO, renamedO⟩ := ListRel.mem renamed _ (mem_of_lookup foundD)
+        simp only at nameO renamedO
+        have renamedInput := ownInput_rename ρ stateD fitsD timersD ownerD (aliveD _ (mem_of_lookup foundD)) renamedO
+        rw [spawnedD, renameInput_spawn, ← stateRenamed, named] at renamedInput
+        have spawnedX := eraseTurns_spawn renamedInput.symm
+        rw [nameO] at insideXO
+        obtain ⟨taskO, insideO, spawnedC⟩ := spawnsX (ρ.name ownerD) taskXO processId
+          (by rw [sameKey, keyedD]; rfl) insideXO spawnedX
+        exact childFresh _ taskO processId insideO spawnedC (processId, task') old rfl
+      have same := step_lookup_other histD stateD tasksD keyD eventD freshD notOwnerD notChildD
+      simp only [atTurn, same]
+      simpa only [atTurn] using turned
+    · exfalso
+      obtain ⟨taskO, insideO, spawnedC⟩ := spawnsX owner taskXO processId keyed insideXO spawnedX
+      exact childFresh owner taskO processId insideO spawnedC (processId, task') old rfl
+    · exact absurd ownerX notOwner
+  · -- A child spawned at the step, alike above.
+    rcases step_entries distinctX memX (processId, taskX') insideX' with ⟨-, oldX⟩ |
+      ⟨ownerX, taskXO, keyedX, -, insideXO, -, replayedX⟩ | ⟨ownerX, -⟩
+    · exfalso
+      have : processId ∈ tasks.map (·.1) := by rw [pidsX]; exact List.mem_map_of_mem oldX
+      obtain ⟨entry, insideE, same⟩ := List.mem_map.mp this
+      exact childFresh owner taskO processId insideO spawned entry insideE same
+    · rw [keyed] at keyedX
+      cases keyedX
+      left
+      simp only at replayedX replayed
+      rw [replayedX]
+      have chooses : (taskO.replay state.elapsed .child).choosesNone = true := by
+        rw [← replayed]; exact choosesNone_of_forever forever
+      cases belowAt insideO insideXO with
+      | same loops => exact choosesNone_replay_child state.elapsed chooses
+      | idle waits =>
+        rw [ownInput_waitsForever (.mk waits)] at spawned
+        cases spawned
+    · rw [keyed] at ownerX
+      simp only [Key.owner, Option.some.injEq] at ownerX
+      exact absurd ownerX differ
+  · -- The step's owner, and its task above and renamed.
+    simp only at owner insideC kind
+    rcases step_entries distinctX memX (processId, taskX') insideX' with ⟨notOwnerX, -⟩ |
+      ⟨ownerX, -, keyedX, differX, -⟩ | ⟨-, taskXq, insideXq, kindX⟩
+    · exact absurd owner notOwnerX
+    · rw [keyedX] at owner
+      simp only [Key.owner, Option.some.injEq] at owner
+      exact absurd owner differX
+    simp only at insideXq kindX
+    have related := belowAt insideC insideXq
+    obtain ⟨processD, taskD, named, insideD, renamedD⟩ := renamedAt insideXq
+    subst named
+    have foundD : tasksD.lookup processD = some taskD := lookup_of_mem distinctD insideD
+    have trackedD := tracked processD (List.mem_map_of_mem insideD)
+    have keyedD : ∀ {other : Key}, other = renameKey ρ keyD → (other = .own (ρ.name processD) → keyD = .own processD) ∧
+        (other = .handle (ρ.name processD) → keyD = .handle processD) := by
+      intro other same
+      subst same
+      refine ⟨fun keyed => ?_, fun keyed => ?_⟩ <;> cases keyD <;> simp only [renameKey, reduceCtorEq] at keyed <;>
+        simp only [Key.own.injEq, Key.handle.injEq] at keyed ⊢ <;> exact (Renaming.name_inj ρ).mp keyed
+    rcases kind with ⟨keyOwn, -, replayed⟩ | ⟨keyHandle, replayed⟩ |
+      ⟨index, domain, next, value, keyChoose, waits, found, replayed⟩
+    · -- Its own step.
+      obtain ⟨waitsX, replayedX⟩ : taskXq.wait = none ∧
+          taskX' = taskXq.replay state.elapsed (taskXq.ownInput state (ρ.name processD)) := by
+        rcases kindX with ⟨-, waitsX, replayedX⟩ | ⟨keyHandle, -⟩ | ⟨_, _, _, _, keyChoose, -⟩
+        · exact ⟨waitsX, replayedX⟩
+        · rw [keyOwn] at keyHandle; cases keyHandle
+        · rw [keyOwn] at keyChoose; cases keyChoose
+      obtain ⟨task₁, task₂, inside₁, inside₂, erased⟩ := owns _ keyOwn
+      have same₁ := (lookup_of_mem distinct inside₁).symm.trans (lookup_of_mem distinct insideC)
+      have same₂ := (lookup_of_mem distinctX inside₂).symm.trans (lookup_of_mem distinctX insideXq)
+      simp only [Option.some.injEq] at same₁ same₂
+      subst same₁ same₂
+      have keyDOwn := (keyedD (sameKey.symm.trans keyOwn).symm).1 rfl
+      by_cases foreverC : task₁.WaitsForever
+      · left
+        rw [ownInput_waitsForever foreverC] at erased
+        have waitX := eraseTurns_wait erased.symm
+        rw [replayedX, waitX, choosesNone_replay_wait]
+        exact choosesNone_of_forever (Task.waitsForever_of_ownInput waitsX waitX)
+      by_cases idleC : ∃ argument, task₁.ownInput state (ρ.name processD) = .idle argument
+      · obtain ⟨argument, idleC⟩ := idleC
+        rw [idleC] at erased
+        rcases eraseTurns_turn erased.symm with ⟨remaining, turnX⟩ | idleX
+        · -- It took a turn above: so did the process renamed.
+          right
+          refine ⟨processD, rfl, ?_⟩
+          have renamedInput := ownInput_rename ρ stateD fitsD timersD processD (aliveD _ insideD) renamedD
+          rw [← stateRenamed, turnX] at renamedInput
+          rw [keyDOwn]
+          refine atTurn_step_own foundD trackedD ?_
+          rcases turn_of_renameInput renamedInput with ⟨remaining', argument', turnD⟩ | ⟨argument', idleD⟩
+          · exact .inl ⟨remaining', argument', turnD⟩
+          · exact .inr ⟨argument', idleD⟩
+        · left
+          rw [replayedX, idleX]
+          exact choosesNone_replay_idle _ ((ownInput_valid state.elapsed waitsX).2.2.2 argument idleX) argument
+      cases related with
+      | idle waits => exact absurd (.mk waits) foreverC
+      | same loops =>
+        left
+        rw [replayedX]
+        apply choosesNone_replay_erase
+        rw [← erased]
+        exact replay_choosesNone state.elapsed (loops.mono positive) _
+          (fun argument same => idleC ⟨argument, same⟩) (Task.continues_ownInput _ _ _)
+          (by rw [← replayed]; exact choosesNone_of_forever forever)
+    · -- Its handling of a signal.
+      have replayedX : taskX' = (taskXq.handleInput state (ρ.name processD)).elim taskXq
+          (taskXq.replay state.elapsed) := by
+        rcases kindX with ⟨keyOwn, -⟩ | ⟨-, replayedX⟩ | ⟨_, _, _, _, keyChoose, -⟩
+        · rw [keyHandle] at keyOwn; cases keyOwn
+        · exact replayedX
+        · rw [keyHandle] at keyChoose; cases keyChoose
+      have keyDHandle := (keyedD (sameKey.symm.trans keyHandle).symm).2 rfl
+      have sameInput := handleInput_below state (ρ.name processD) related
+      cases inputC : taskC.handleInput state (ρ.name processD) with
+      | none =>
+        rw [inputC] at replayed
+        rw [← sameInput, inputC] at replayedX
+        simp only [Option.elim] at replayed replayedX
+        subst replayed replayedX
+        rcases idle _ task' taskX' insideC insideXq forever with chooses | ⟨processD', named, turned⟩
+        · exact .inl chooses
+        have same : processD' = processD := (Renaming.name_inj ρ).mp named
+        subst same
+        refine .inr ⟨processD', rfl, ?_⟩
+        have renamedInput := handleInput_rename ρ stateD processD' renamedD
+        rw [← stateRenamed, ← sameInput, inputC, Option.map_eq_none_iff] at renamedInput
+        rw [keyDHandle]
+        simp only [Hist.step, foundD, renamedInput]
+        exact turned
+      | some input =>
+        have notForever : ¬ taskC.WaitsForever := fun forever => by
+          rw [Task.WaitsForever.handleInput forever] at inputC; cases inputC
+        rw [inputC] at replayed
+        rw [← sameInput, inputC] at replayedX
+        simp only [Option.elim] at replayed replayedX
+        obtain ⟨value, rfl⟩ := handleInput_reply inputC
+        have waiting : taskC.wait ≠ none := handleInput_waiting inputC
+        cases related with
+        | idle waits => exact absurd (.mk waits) notForever
+        | same loops =>
+          left
+          rw [replayedX]
+          apply choosesNone_replay_erase
+          exact replay_choosesNone state.elapsed (loops.mono positive) _ (by simp)
+            (Task.continues_waiting waiting _) (by rw [← replayed]; exact choosesNone_of_forever forever)
+    · -- Its choice.
+      obtain ⟨domainX, nextX', valueX, waitsX, foundX, replayedX⟩ : ∃ domainX nextX' valueX,
+          taskXq.wait = some (.choose domainX, nextX') ∧ domainX[index]? = some valueX ∧
+          taskX' = taskXq.replay state.elapsed (.reply valueX) := by
+        rcases kindX with ⟨keyOwn, -⟩ | ⟨keyHandle, -⟩ | ⟨indexX, domainX, nextX', valueX, keyChooseX, waitsX, foundX, replayedX⟩
+        · rw [keyChoose] at keyOwn; cases keyOwn
+        · rw [keyChoose] at keyHandle; cases keyHandle
+        · rw [keyChoose] at keyChooseX
+          simp only [Key.choose.injEq] at keyChooseX
+          obtain ⟨-, rfl⟩ := keyChooseX
+          exact ⟨domainX, nextX', valueX, waitsX, foundX, replayedX⟩
+      have choices := choiceOf_rebuilt related index
+      simp only [choiceOf, waits, waitsX, found, foundX, Option.some.injEq] at choices
+      subst choices
+      have notForever : ¬ taskC.WaitsForever := fun forever => by
+        obtain ⟨waits'⟩ := forever
+        rcases waits' with same | same <;> rw [same] at waits <;> simp only [reduceCtorEq, Option.some.injEq,
+          Prod.mk.injEq, Wait.choose.injEq] at waits
+        obtain ⟨rfl, -⟩ := waits
+        simp at found
+      cases related with
+      | idle waits' => exact absurd (.mk waits') notForever
+      | same loops =>
+        left
+        rw [replayedX]
+        apply choosesNone_replay_erase
+        exact replay_choosesNone state.elapsed (loops.mono positive) _ (by simp)
+          (Task.continues_waiting (by rw [waits]; simp) _) (by rw [← replayed]; exact choosesNone_of_forever forever)
+
+/-- Histories related stay so once a process starts waiting forever, which keys
+erase. -/
+theorem HistRel.extend_wait {ρ : Renaming} {alive : PID → Prop} {hist hist' : Hist}
+    (related : HistRel ρ alive hist hist') (processId : PID) :
+    HistRel ρ alive hist (hist'.extend processId (.wait (.choose []))) := by
+  intro other inside
+  rw [lookup_extend]
+  split
+  · rename_i same
+    rw [related other inside, same]
+    cases hist'.lookup processId <;> simp [eraseHistory, pushInput, eraseStep]
+  · exact related other inside
+
+/-- A step of a configuration that tracks another: the step the other takes
+alike, tracked with one less turn of slack, or a process waiting forever
+starting to wait, which the other need not take. -/
+theorem Tracks.step {elapsed : PID → Nat → Nat} {rootsR : List (PID × Task Term)} {fixed : Fixed}
+    (ghosts : GhostsFit elapsed rootsR fixed) {ρ : Renaming} {slack : Nat} {state : State}
+    {tasks : List (PID × Task Term)} {finished : Option (Except Exception Term)} {hist : Hist}
+    {tasksX : List (PID × Task Term)} {stateD : State} {tasksD : List (PID × Task Term)}
+    {finishedD : Option (Except Exception Term)} {histD : Hist}
+    (tracks : Tracks elapsed rootsR fixed ρ (slack + 1) state tasks finished hist tasksX stateD tasksD finishedD histD)
+    (timersD : TimersSorted stateD.timers)
+    {key : Key} {event : Event} {next : Config Term} {forced : Bool}
+    (mem : (key, event, next, forced) ∈ (Config.running state tasks finished false).taggedSteps)
+    (runs : ∀ keyD eventD nextD forcedD, (keyD, eventD, nextD, forcedD) ∈
+      (Config.running stateD tasksD finishedD false).taggedSteps → key = renameKey ρ keyD →
+        ∃ state' tasks' finished', nextD = .running state' tasks' finished' false) :
+    (∃ keyD eventD nextD forcedD, (keyD, eventD, nextD, forcedD) ∈
+        (Config.running stateD tasksD finishedD false).taggedSteps ∧ key = renameKey ρ keyD ∧
+      ∃ state' tasks' finished' tasksX' stateD' tasksD' finishedD', next = .running state' tasks' finished' false ∧
+        nextD = .running stateD' tasksD' finishedD' false ∧
+        Tracks elapsed rootsR fixed ρ slack state' tasks' finished' (hist.step state tasks key event fixed.fresh)
+          tasksX' stateD' tasksD' finishedD' (histD.step stateD tasksD keyD eventD fixed.fresh)) ∨
+    (∃ processId task, key = .own processId ∧ (processId, task) ∈ tasks ∧ task.WaitsForever ∧
+      ∃ tasks', next = .running state tasks' finished false ∧
+        Tracks elapsed rootsR fixed ρ slack state tasks' finished (hist.step state tasks key event fixed.fresh)
+          tasksX stateD tasksD finishedD histD) := by
+  have reachable := tracks.reachable
+  have step := Config.step_of_stepOf (reachable.stepOf mem)
+  have reachable' := reachable.step step
+  have within : state.elapsed = elapsed := reachable.1.1.2.1
   have distinct : tasks.Pairwise fun entry entry' => entry.1 ≠ entry'.1 := reachable.2.1
-  obtain ⟨processId, event, nextV, kind, memV, notForever, unique⟩ :=
-    forced_counterpart_exact ignores rooted rootsBelow rootsChoose (Config.Reachable.perm reachable permV)
-      (Explained.perm explained permV) fitsK renamedK rebuiltD picked
-  -- The forced step, as the configuration with its tasks in their order takes it.
-  obtain ⟨⟨keyR, eventR, nextR, forcedR⟩, memR, sameKey, sameEvent, -, sameForced⟩ :=
-    PermRel.mem' (TaskPerm.taggedSteps_perm (state := state) (finished := finished) distinct permV) _ memV
-  simp only at sameKey sameEvent sameForced
-  rw [← sameKey, ← sameEvent, ← sameForced] at memR
-  exact ⟨processId, event, nextR, kind, memR, fun task inside => notForever task (permV.mem_iff.mp inside), unique⟩
+  obtain ⟨state', tasks', finished', exhausted', rfl⟩ : ∃ state' tasks' finished' exhausted',
+      next = .running state' tasks' finished' exhausted' := Config.successors_running (event, next) step
+  have distinctNext : (Config.running state' tasks' finished' exhausted').distinctTasks = true :=
+    distinctTasks_of_pairwise reachable'.2.1
+  have explained' := Explained.step tracks.explained within ghosts.templates distinct mem distinctNext
+  have pidsX := pids_of_rel (first := fun entry : PID × Task Term => entry.1)
+    (second := fun entry : PID × Task Term => entry.1) tracks.below
+  have distinctX : tasksX.Pairwise fun entry entry' => entry.1 ≠ entry'.1 := by
+    have mapped := List.pairwise_map.mpr distinct
+    rw [pidsX] at mapped
+    exact List.pairwise_map.mp mapped
+  have distinctD := distinct_of_renamed tracks.renamed distinctX
+  rcases taggedStep_below tracks.below (Counts.Steps.slack slack) reachable.1.2.1 mem with
+    ⟨nextX, forcedX, memX, belowNext, ownsX⟩ | ⟨processId, task, rfl, inside, forever, rfl, belowNext⟩
+  · -- The step above, and the step of the configuration tracked it renames.
+    have related := taggedSteps_rename ρ stateD tracks.fitsD timersD tracks.aliveD tracks.renamed tracks.finishes
+    rw [← tracks.stateRenamed] at related
+    obtain ⟨⟨keyD, eventD, nextD, forcedD⟩, memD, sameKey, renamedNext, -⟩ := PermRel.mem' related _ memX
+    simp only at sameKey renamedNext
+    subst sameKey
+    have stepD := Config.step_of_stepOf (Config.stepOf_of_tagged distinctD memD)
+    obtain ⟨stateD', tasksD', finishedD', rfl⟩ := runs _ _ _ _ memD rfl
+    rcases nextX with _ | ⟨stateX', tasksX', finishedX', exhaustedX'⟩
+    · exact absurd renamedNext id
+    obtain ⟨stateX'_eq, tasksRenamed', finishes', exhaustedX'_eq⟩ := renamedNext
+    subst exhaustedX'_eq
+    obtain ⟨stateN_eq, tasksBelowN, finishedN_eq, exhaustedN_eq⟩ := belowNext
+    subst stateN_eq finishedN_eq exhaustedN_eq
+    have fitsD' : ρ.Fits stateD' := fits_step tracks.fitsD tracks.aliveD stepD
+    -- The processes after D's step: those before, or a child spawned.
+    have grown : ∀ processId ∈ tasksD'.map (·.1), processId ∈ tasksD.map (·.1) ∨
+        ∃ owner task, keyD = .own owner ∧ tasksD.lookup owner = some task ∧
+          task.ownInput stateD owner = .spawn processId := by
+      intro processId inside
+      obtain ⟨entry, inside', rfl⟩ := List.mem_map.mp inside
+      rcases step_pids memD entry inside' with old | ⟨owner, task, keyed, member, spawned⟩
+      · exact .inl old
+      · exact .inr ⟨owner, task, keyed, lookup_of_mem distinctD member, spawned⟩
+    have pidsX' := pids_of_rel (first := fun entry : PID × Task Term => entry.1)
+      (second := fun entry : PID × Task Term => entry.1) tasksBelowN
+    have aliveX' : ∀ entry ∈ tasksX', (ρ.state stateD').alive entry.1 := by
+      intro entry inside
+      have : entry.1 ∈ tasks'.map (·.1) := by rw [pidsX']; exact List.mem_map_of_mem inside
+      obtain ⟨entry', inside', same⟩ := List.mem_map.mp this
+      rw [← stateX'_eq, ← same]
+      exact reachable'.2.2.1 entry' inside'
+    have histFits' := histFits_step tracks.fitsD tracks.aliveD tracks.histFits keyD eventD fixed.fresh
+    have histFitsN : HistFits ρ (fun processId => processId ∈ tasksD'.map (·.1))
+        (histD.step stateD tasksD keyD eventD fixed.fresh) :=
+      fun processId inside => histFits' processId (grown processId inside)
+    have hists := histRel_step tracks.fitsD timersD tracks.aliveD tracks.renamed tracks.below distinctX distinct
+      tracks.related tracks.tracked (by rw [← tracks.stateRenamed]; exact ownsX) (fresh := fixed.fresh)
+      (fresh' := fixed.fresh)
+      (fun owner task origin inputs digest origin' inputs' digest' child foundT spawned foundD foundC => by
+        have inside : owner ∈ tasksD.map (·.1) := List.mem_map.mpr ⟨_, mem_of_lookup foundT, rfl⟩
+        obtain ⟨origin₀, inputs₀, digest₀, found₀, fitting⟩ := tracks.histFits owner inside
+        rw [foundD] at found₀
+        simp only [Option.some.injEq, Prod.mk.injEq] at found₀
+        obtain ⟨rfl, rfl, rfl⟩ := found₀
+        have rel := tracks.related owner inside
+        rw [foundD, foundC] at rel
+        simp only [Option.map_some, Option.some.injEq, renameHistory, eraseHistory, Prod.mk.injEq] at rel
+        refine fresh_agree ghosts tracks.fixes tracks.rootSwaps fitting rel.1 rel.2 fun root => ?_
+        subst root
+        rw [ownInput_spawn_child spawned]
+        show [ρ.number [] _] = _
+        rw [next_root_fixed tracks.rootSwaps
+          (ρ.number_shift_of_alive tracks.fitsD (tracks.aliveD _ (mem_of_lookup foundT)))]
+        rfl) eventD event
+    rw [← tracks.stateRenamed] at hists
+    refine .inl ⟨keyD, eventD, _, forcedD, memD, rfl, _, tasks', _, tasksX', stateD', tasksD',
+      finishedD', rfl, rfl, reachable', explained', tracks.fixes, tracks.rootSwaps, fitsD',
+      ρ.alive_of_renamed tasksRenamed' aliveX', stateX'_eq, finishes', tasksRenamed', tasksBelowN,
+      hists.mono fun processId inside => grown processId inside, histFitsN, ?_⟩
+    exact idle_step (Counts.Steps.slack slack).positive reachable.2 tracks.below tracks.fitsD timersD tracks.aliveD
+        tracks.renamed tracks.stateRenamed tracks.tracked tracks.idle mem memX ownsX rfl fixed.fresh
+  · -- A process waiting forever starts waiting: the configuration tracked stays.
+    obtain ⟨sameState, tasksBelow, sameFinished, sameExhausted⟩ := belowNext
+    subst sameState sameFinished sameExhausted
+    have found : tasks.lookup processId = some task := lookup_of_mem distinct inside
+    have stepped : hist.step state tasks (.own processId) (.request processId (.choose []) none) fixed.fresh =
+        hist.extend processId (.wait (.choose [])) := by
+      simp only [Hist.step, found, ownInput_waitsForever forever]
+    have explained' := Explained.step tracks.explained within ghosts.templates distinct mem
+      (distinctTasks_of_pairwise reachable'.2.1)
+    refine .inr ⟨processId, task, rfl, inside, forever, tasks', rfl, reachable', explained', tracks.fixes,
+      tracks.rootSwaps, tracks.fitsD, tracks.aliveD, tracks.stateRenamed, tracks.finishes, tracks.renamed,
+      TasksBelow.mono (Counts.Steps.slack slack).weaker tasksBelow, ?_, tracks.histFits, ?_⟩
+    · rw [stepped]; exact tracks.related.extend_wait processId
+    · intro other task' taskX inside' insideX forever'
+      rcases step_entries distinct mem (other, task') inside' with ⟨-, old⟩ |
+        ⟨owner, taskO, keyed, -, insideO, spawned, -⟩ | ⟨-, taskC, insideC, kind⟩
+      · exact tracks.idle other task' taskX old insideX forever'
+      · simp only [Key.own.injEq] at keyed
+        subst keyed
+        have same := (lookup_of_mem distinct insideO).symm.trans found
+        simp only [Option.some.injEq] at same
+        subst same
+        rw [ownInput_waitsForever forever] at spawned
+        cases spawned
+      · have same := (lookup_of_mem distinct insideC).symm
+        rcases kind with ⟨keyOwn, -⟩ | ⟨keyHandle, -⟩ | ⟨_, _, _, _, keyChoose, -⟩
+        · simp only [Key.own.injEq] at keyOwn
+          subst keyOwn
+          rw [found] at same
+          simp only [Option.some.injEq] at same
+          subst same
+          exact tracks.idle _ _ taskX insideC insideX forever
+        · cases keyHandle
+        · cases keyChoose
+
 
 theorem spentRel_refl : ∀ tasks : List (PID × Task Term),
     ListRel (fun entry entry' => entry.1 = entry'.1 ∧ (entry.2.loop.spent = true → entry'.2.loop.spent = true))
@@ -5863,13 +6361,108 @@ theorem PendingAt.running {elapsed : PID → Nat → Nat} {roots : List (PID × 
     (pending : PendingAt elapsed roots fixed keys endKey config) :
     ∃ state tasks finished, config = .running state tasks finished false := pending.pending.running
 
-theorem Chain.head {elapsed : PID → Nat → Nat} {roots : List (PID × Task Term)} {fixed : Fixed}
-    {pair : Config Term × Hist} {endKey : Canonical.Key} {endPair : Config Term × Hist}
-    (chained : Chain elapsed roots fixed pair endKey endPair) :
-    (∃ state tasks finished, pair.1 = .running state tasks finished false) ∧ ∃ key, keyOf fixed pair.1 pair.2 = some key := by
+theorem Chain.head {fixed : Fixed} {n : Nat} {pair : Config Term × Hist} {endKey : Canonical.Key}
+    (chained : Chain fixed n pair endKey) : ∃ state tasks finished, pair.1 = .running state tasks finished false := by
   cases chained with
-  | stop running keyed => exact ⟨running, _, keyed⟩
-  | step running keyed => exact ⟨running, _, keyed⟩
+  | stop running _ => exact running
+  | step running => exact ⟨_, _, _, running⟩
+
+/-- A configuration a key covers is covered with its tasks in any order. -/
+theorem CoveredAt.perm {elapsed : PID → Nat → Nat} {roots : List (PID × Task Term)} {fixed : Fixed}
+    {key : Canonical.Key} {ρ : Renaming} {state : State} {tasks tasks' : List (PID × Task Term)}
+    {finished : Option (Except Exception Term)} {hist : Hist}
+    (covered : CoveredAt elapsed roots fixed key ρ (.running state tasks finished false) hist) (perm : tasks.Perm tasks') :
+    CoveredAt elapsed roots fixed key ρ (.running state tasks' finished false) hist := by
+  obtain ⟨reachable, explained, fits, state₀, tasks₀, finished₀, same, tasksV, permV, renamed⟩ := covered
+  simp only [Config.running.injEq, and_true] at same
+  obtain ⟨rfl, rfl, rfl⟩ := same
+  exact ⟨Config.Reachable.perm reachable perm, Explained.perm explained perm, fits, _, _, _, rfl, tasksV,
+    perm.symm.trans permV, renamed⟩
+
+/-- Forced steps that lead to a configuration covered at a key lead so from one
+alike but for the order of its tasks. -/
+theorem PendingAt.perm {elapsed : PID → Nat → Nat} {roots : List (PID × Task Term)} {fixed : Fixed}
+    {keys : Std.HashMap Canonical.Key Nat} {endKey : Canonical.Key} {config : Config Term}
+    (pending : PendingAt elapsed roots fixed keys endKey config) :
+    config.Reachable elapsed → ∀ {config'}, TaskPerm.ConfigPerm config config' →
+      PendingAt elapsed roots fixed keys endKey config' := by
+  induction pending with
+  | covered member covered =>
+    intro _ config' perm
+    obtain ⟨state, tasks, finished, rfl, -⟩ := covered.keyed
+    rcases config' with _ | ⟨state', tasks', finished', exhausted'⟩
+    · cases perm
+    obtain ⟨rfl, perm, rfl, rfl⟩ := perm
+    exact .covered member (covered.perm perm)
+  | forced alone mem _ ih =>
+    intro reachable config' perm
+    obtain ⟨state, tasks, finished, rfl⟩ := Config.Reachable.running mem
+    rcases config' with _ | ⟨state', tasks', finished', exhausted'⟩
+    · cases perm
+    obtain ⟨rfl, permTasks, rfl, rfl⟩ := perm
+    obtain ⟨⟨key', event', next', forced'⟩, mem', sameKey, sameEvent, permNext, sameForced⟩ :=
+      PermRel.mem (TaskPerm.taggedSteps_perm (state := _) (finished := _) reachable.2.1 permTasks) _ mem
+    simp only at sameKey sameEvent permNext sameForced
+    rw [sameKey, sameEvent, sameForced] at mem'
+    exact .forced alone mem' (ih (reachable.step (Config.step_of_stepOf (reachable.stepOf mem))) permNext)
+
+/-- A configuration a run reaches that tracks one from which forced steps go on
+as `Chain` says, with as much slack as they take, leads by forced steps to one
+covered at the key they stop at. -/
+theorem Chain.pending {elapsed : PID → Nat → Nat} (ignores : ∀ processId processId' count,
+      elapsed processId count = elapsed processId' count)
+    {fixed : Fixed} (rootPids : ∀ entry ∈ fixed.counts, entry.1 = [])
+    {rootsR : List (PID × Task Term)} (ghosts : GhostsFit elapsed rootsR fixed)
+    {keys : Std.HashMap Canonical.Key Nat} :
+    ∀ {n : Nat} {pair : Config Term × Hist} {endKey : Canonical.Key}, Chain fixed n pair endKey →
+      endKey ∈ keys → ∀ {ρ : Renaming} {slack : Nat} {state : State} {tasks : List (PID × Task Term)}
+        {finished : Option (Except Exception Term)} {hist : Hist} {tasksX : List (PID × Task Term)} {stateD : State}
+        {tasksD : List (PID × Task Term)} {finishedD : Option (Except Exception Term)}, n ≤ slack →
+        pair.1 = .running stateD tasksD finishedD false →
+        Tracks elapsed rootsR fixed ρ slack state tasks finished hist tasksX stateD tasksD finishedD pair.2 →
+        (Config.running state tasks finished false).Ready elapsed →
+        PendingAt elapsed rootsR fixed keys endKey (.running state tasks finished false) := by
+  intro n pair endKey chained
+  induction chained with
+  | stop running keyed =>
+    intro member ρ slack state tasks finished hist tasksX stateD tasksD finishedD _ same tracks _
+    rw [same] at keyed
+    obtain ⟨ρ', covered⟩ := tracks.covered ignores rootPids keyed
+    exact .covered member covered
+  | @step n pair endKey stateD' tasksD' finishedD' picked running sorted picked' rest ih =>
+    intro member ρ slack state tasks finished hist tasksX stateD tasksD finishedD bound same tracks ready
+    rw [same] at running
+    simp only [Config.running.injEq, and_true] at running
+    obtain ⟨rfl, rfl, rfl⟩ := running
+    obtain ⟨slack, rfl⟩ : ∃ slack', slack = slack' + 1 := ⟨slack - 1, by omega⟩
+    rw [same] at picked'
+    obtain ⟨processId, eventF, nextF, kind, memF, notForever, unique⟩ := tracks.forced sorted picked'
+    obtain ⟨stateN, tasksN, finishedN, headRunning⟩ := rest.head
+    rw [same] at headRunning
+    simp only [stepped] at headRunning
+    rcases tracks.step ghosts sorted memF (fun keyD eventD nextD forcedD memD renamed => by
+        obtain ⟨rfl, rfl, rfl⟩ := unique keyD eventD nextD forcedD memD renamed.symm
+        exact ⟨_, _, _, headRunning⟩) with
+      ⟨keyD, eventD, nextD, forcedD, memD, renamed, state', tasks', finished', tasksX', stateD'', tasksD'',
+        finishedD'', sameNext, sameNextD, tracks'⟩ | ⟨other, task, sameOther, inside, forever, -⟩
+    · obtain ⟨rfl, rfl, rfl⟩ := unique keyD eventD nextD forcedD memD renamed.symm
+      subst sameNext
+      have alone : (renameKey ρ picked.1).takenAlone = true := by rcases kind with same | same <;> rw [same] <;> rfl
+      have ready' := ready.step (Config.step_of_stepOf (ready.1.stepOf memF))
+      have runningNext : (stepped pair.1 pair.2 picked fixed.fresh).1 =
+          .running stateD'' tasksD'' finishedD'' false := by
+        rw [same]; exact sameNextD
+      have tracksNext : Tracks elapsed rootsR fixed ρ slack state' tasks' finished'
+          (hist.step state tasks (renameKey ρ picked.1) picked.2.1 fixed.fresh) tasksX' stateD'' tasksD'' finishedD''
+          (stepped pair.1 pair.2 picked fixed.fresh).2 := by
+        rw [same]; exact tracks'
+      exact .forced alone memF (ih member (show n ≤ slack by omega) runningNext tracksNext ready')
+    · exfalso
+      rcases kind with same | same <;> rw [same] at sameOther
+      · simp only [Key.own.injEq] at sameOther
+        subst sameOther
+        exact notForever task inside forever
+      · cases sameOther
 
 /-- A configuration a key covers takes, as the configuration the key stands for
 does, its forced step, toward one from which forced steps lead to one covered at
@@ -5889,74 +6482,18 @@ theorem CoveredAt.forced_pending {elapsed : PID → Nat → Nat} (ignores : ∀ 
     (covered : CoveredAt elapsed rootsR fixed key ρ config hist) (ready : config.Ready elapsed)
     {configD : Config Term} {histD : Hist} (rebuiltD : configOf elapsed roots key = some (configD, histD))
     {step : Key × Event × Config Term × Bool} (picked : forcedPick configD histD = some step)
-    {endKey : Canonical.Key}
-    (running : ∃ state tasks finished, (stepped configD histD step fixed.fresh).1 = .running state tasks finished false)
-    {childKey : Canonical.Key}
-    (keyedC : keyOf fixed (stepped configD histD step fixed.fresh).1 (stepped configD histD step fixed.fresh).2 = some childKey)
-    (restPending : ∀ {ρ : Renaming} {config : Config Term} {hist : Hist},
-      CoveredAt elapsed rootsR fixed childKey ρ config hist → config.Ready elapsed →
-      PendingAt elapsed rootsR fixed keys endKey config) :
-    ∃ processId keyF eventF nextF, (keyF = .own processId ∨ keyF = .handle processId) ∧
-      (keyF, eventF, nextF, true) ∈ config.taggedSteps ∧ PendingAt elapsed rootsR fixed keys endKey nextF := by
-  obtain ⟨state, tasks, finished, rfl, -⟩ := covered.keyed
-  obtain ⟨processId, eventX, nextX, kind, memF, notForever, unique⟩ :=
-    forced_counterpart ignores rooted rootsBelow rootsChoose covered rebuiltD picked
-  rcases Covered.step_core ignores rootPids rooted rootsBelow ghosts covered rebuiltD (· = childKey)
-      (fun keyD eventD nextD forcedD memD renamed => by
-        have same := unique keyD eventD nextD forcedD memD renamed.symm
-        refine ⟨?_, childKey, ?_, rfl⟩
-        · rcases configD with _ | ⟨stateD, tasksD, finishedD, exhaustedD⟩
-          · simp [Config.taggedSteps] at memD
-          · simp only [stepped, Prod.mk.injEq] at same
-            rw [same.1]; exact running
-        · rw [same]; exact keyedC) memF with
-    ⟨_, rfl, ρ1, covered1⟩ | ⟨other, task, sameOther, inside, forever, -⟩
-  · have ready1 := ready.step (Config.step_of_stepOf (ready.1.stepOf memF))
-    exact ⟨processId, _, eventX, nextX, kind, memF, restPending covered1 ready1⟩
-  · rcases kind with same | same <;> rw [same] at sameOther
-    · simp only [Key.own.injEq] at sameOther
-      subst sameOther
-      exact absurd forever (notForever _ inside)
-    · cases sameOther
-
-/-- A configuration a key covers, from which a successor's forced steps go on
-as `Chain` says, leads by forced steps to one covered at the key they stop
-at. -/
-theorem Chain.pending {elapsed : PID → Nat → Nat} (ignores : ∀ processId processId' count,
-      elapsed processId count = elapsed processId' count)
-    {roots : List (PID × Task Term)} {fixed : Fixed}
-    (rootPids : ∀ entry ∈ fixed.counts, entry.1 = [])
-    (rooted : ∀ ρ : Renaming, (∀ entry ∈ fixed.counts, ∀ n ≤ entry.2, ρ.count entry.1 n = n) → RootSwaps fixed.groups ρ →
-      ∀ origin root, roots.lookup origin = some root → ∃ root', roots.lookup (ρ.name origin) = some root' ∧
-        TaskRenamed ρ origin (ResultRenamed.Same ρ) root root')
-    {rootsR : List (PID × Task Term)} (rootsBelow : RootsBelow rootsR roots)
-    (ghosts : GhostsFit elapsed rootsR fixed)
-    (rootsChoose : ∀ origin rootR root, rootsR.lookup origin = some rootR → roots.lookup origin = some root →
-      rootR.choosesNone = true → root.choosesNone = true) {keys : Std.HashMap Canonical.Key Nat} :
-    ∀ {pair : Config Term × Hist} {endKey : Canonical.Key} {endPair : Config Term × Hist},
-      Chain elapsed roots fixed pair endKey endPair → endKey ∈ keys →
-      ∀ {key : Canonical.Key} {ρ : Renaming} {config : Config Term} {hist : Hist},
-        keyOf fixed pair.1 pair.2 = some key → CoveredAt elapsed rootsR fixed key ρ config hist →
-        config.Ready elapsed → PendingAt elapsed rootsR fixed keys endKey config := by
-  intro pair endKey endPair chained member
-  induction chained with
-  | stop running keyed =>
-    intro key ρ config hist keyed' covered _
-    rw [keyed] at keyed'
-    simp only [Option.some.injEq] at keyed'
-    subst keyed'
-    exact .covered member covered
-  | step running keyed rebuilt picked rest ih =>
-    intro key ρ config hist keyed' covered ready
-    rw [keyed] at keyed'
-    simp only [Option.some.injEq] at keyed'
-    subst keyed'
-    obtain ⟨running', childKey, keyedC⟩ := rest.head
-    obtain ⟨processId, keyF, eventF, nextF, kind, memF, pending⟩ :=
-      CoveredAt.forced_pending ignores rootPids rooted rootsBelow ghosts rootsChoose covered ready rebuilt picked running'
-        keyedC (fun covered1 ready1 => ih member keyedC covered1 ready1)
-    have alone : keyF.takenAlone = true := by rcases kind with rfl | rfl <;> rfl
-    exact .forced alone memF pending
+    {endKey : Canonical.Key} {n : Nat} (bound : n ≤ chainSteps)
+    (chained : Chain fixed n (stepped configD histD step fixed.fresh) endKey) (member : endKey ∈ keys) :
+    PendingAt elapsed rootsR fixed keys endKey config := by
+  obtain ⟨reachable, explained, fitsK, state, tasks, finished, rfl, tasksV, permV, renamedK⟩ := covered
+  have readyV := Config.Ready.perm ready permV
+  obtain ⟨tasksX, stateD, tasksD, finishedD, rfl, timersD, tracks⟩ := Tracks.of_covered ignores rooted rootsBelow
+    rootsChoose readyV.1 (Explained.perm explained permV) fitsK renamedK rebuiltD
+  have enough : chainSteps + 1 ≤ rebuiltSlack := by decide
+  have pending := Chain.pending ignores rootPids ghosts
+    (Chain.step (pair := (Config.running stateD tasksD finishedD false, histD)) rfl timersD picked chained) member
+    (show n + 1 ≤ rebuiltSlack by omega) rfl tracks readyV
+  exact PendingAt.perm pending readyV.1 ⟨rfl, permV.symm, rfl, rfl⟩
 
 /-- A step of a configuration from which forced steps lead to one covered at a
 key leads to one from which forced steps lead to a covered one, when every step
@@ -6007,27 +6544,55 @@ theorem CoveredAt.pending_full {elapsed : PID → Nat → Nat} (ignores : ∀ pr
       rootR.choosesNone = true → root.choosesNone = true)
     {keys : Std.HashMap Canonical.Key Nat} {keyK : Canonical.Key} (memberK : keyK ∈ keys)
     {configD : Config Term} {histD : Hist} (rebuiltD : configOf elapsed roots keyK = some (configD, histD))
-    (full : ∀ child ∈ successors configD histD fixed.fresh, ChildOk elapsed roots fixed keys child)
+    (full : ∀ child ∈ successors configD histD fixed.fresh, ChildOk fixed keys child)
     {ρ : Renaming} {config : Config Term} {hist : Hist}
     (covered : CoveredAt elapsed rootsR fixed keyK ρ config hist) (ready : config.Ready elapsed)
     {key : Key} {event : Event} {next : Config Term} {forced : Bool}
     (mem : (key, event, next, forced) ∈ config.taggedSteps) : Pending elapsed rootsR fixed keys next := by
-  obtain ⟨state, tasks, finished, rfl, -⟩ := covered.keyed
-  have ready' := ready.step (Config.step_of_stepOf (ready.1.stepOf mem))
-  rcases Covered.step_core ignores rootPids rooted rootsBelow ghosts covered rebuiltD
-      (fun childKey => ∃ pair ∈ successors configD histD fixed.fresh, keyOf fixed pair.1 pair.2 = some childKey ∧
-        ChildOk elapsed roots fixed keys pair)
-      (fun keyD eventD nextD forcedD memD _ => by
-        have inside := stepped_mem_successors (hist := histD) (fresh := fixed.fresh) memD
-        obtain ⟨endKey, endPair, chained, member⟩ := full _ inside
-        obtain ⟨running, childKey, keyed⟩ := chained.head
-        refine ⟨?_, childKey, keyed, _, inside, keyed, endKey, endPair, chained, member⟩
-        rcases configD with _ | ⟨stateD, tasksD, finishedD, exhaustedD⟩
-        · simp [Config.taggedSteps] at memD
-        · exact running) mem with
-    ⟨childKey, ⟨pair, -, keyed, endKey, endPair, chained, member⟩, ρ', covered'⟩ | ⟨_, _, _, _, _, covered'⟩
-  · exact (Chain.pending ignores rootPids rooted rootsBelow ghosts rootsChoose chained member keyed covered' ready').pending
-  · exact .covered (Covered.of_at memberK covered')
+  obtain ⟨reachable, explained, fitsK, state, tasks, finished, rfl, tasksV, permV, renamedK⟩ := covered
+  have distinct : tasks.Pairwise fun entry entry' => entry.1 ≠ entry'.1 := reachable.2.1
+  -- The step as the configuration with its tasks in the key's order takes it.
+  obtain ⟨⟨keyV, eventV, nextV, forcedV⟩, memV, sameKey, sameEvent, permNext, -⟩ :=
+    PermRel.mem (TaskPerm.taggedSteps_perm (state := state) (finished := finished) distinct permV) _ mem
+  simp only at sameKey sameEvent permNext
+  rw [sameKey, sameEvent] at memV
+  have histSame := step_perm hist state distinct permV key event fixed.fresh
+  have readyV := Config.Ready.perm ready permV
+  have readyNextV := readyV.step (Config.step_of_stepOf (readyV.1.stepOf memV))
+  obtain ⟨tasksX, stateD, tasksD, finishedD, rfl, timersD, tracks⟩ := Tracks.of_covered ignores rooted rootsBelow
+    rootsChoose readyV.1 (Explained.perm explained permV) fitsK renamedK rebuiltD
+  have pidsV := pids_of_rel (first := fun entry : PID × Task Term => entry.1)
+    (second := fun entry : PID × Task Term => entry.1) tracks.below
+  obtain ⟨slack, slackEq, enough⟩ : ∃ slack, rebuiltSlack = slack + 1 ∧ chainSteps ≤ slack :=
+    ⟨rebuiltSlack - 1, by decide, by decide⟩
+  rw [slackEq] at tracks
+  rcases tracks.step ghosts timersD memV (fun keyD eventD nextD forcedD memD _ => by
+      obtain ⟨endKey, n, -, chained, -⟩ := full _ (stepped_mem_successors (hist := histD) (fresh := fixed.fresh) memD)
+      obtain ⟨s, t, f, running⟩ := chained.head
+      exact ⟨s, t, f, running⟩) with
+    ⟨keyD, eventD, nextD, forcedD, memD, -, state', tasks', finished', tasksX', stateD', tasksD', finishedD', rfl, rfl,
+      tracks'⟩ | ⟨processId, task, rfl, inside, forever, tasks', rfl, tracks'⟩
+  · obtain ⟨endKey, n, bound, chained, member⟩ :=
+      full _ (stepped_mem_successors (hist := histD) (fresh := fixed.fresh) memD)
+    have pending := Chain.pending ignores rootPids ghosts chained member (show n ≤ slack by omega) rfl tracks'
+      readyNextV
+    exact (PendingAt.perm pending readyNextV.1 (TaskPerm.configPerm_symm permNext)).pending
+  · -- A process waiting forever starts waiting: the key covers the configuration reached.
+    have found : tasksV.lookup processId = some task := lookup_of_mem readyV.1.2.1 inside
+    have stepped : hist.step state tasksV (.own processId) event fixed.fresh =
+        hist.extend processId (.wait (.choose [])) := by
+      simp only [Hist.step, found, ownInput_waitsForever forever]
+    have pids : tasks'.map (·.1) = tasksV.map (·.1) := by
+      rw [pids_of_rel (first := fun entry : PID × Task Term => entry.1)
+        (second := fun entry : PID × Task Term => entry.1) tracks'.below, ← pidsV]
+    rcases next with _ | ⟨stateN, tasksN, finishedN, exhaustedN⟩
+    · cases permNext
+    obtain ⟨rfl, permN, rfl, rfl⟩ := permNext
+    refine .covered (hist := hist.step state tasks (.own processId) event fixed.fresh) (Covered.of_at memberK
+      ⟨(ready.step (Config.step_of_stepOf (ready.1.stepOf mem))).1, ?_, fitsK, _, _, _, rfl, tasks', permN, ?_⟩)
+    · rw [histSame]; exact Explained.perm tracks'.explained permN.symm
+    · rw [histSame, stepped, renamedK]
+      exact (erase_ofMemo_wait pids).symm
 
 /-- A step of a configuration a key covers leads to one from which forced steps
 lead to a covered one: by induction on the keys found after the key, as the key
@@ -6059,16 +6624,12 @@ theorem CoveredAt.pending {elapsed : PID → Nat → Nat} (ignores : ∀ process
   rw [found] at found'
   simp only [Option.some.injEq] at found'
   subst found'
-  rcases explored with full | ⟨step, picked, endKey, endPair, chained, memberE, later⟩
+  rcases explored with full | ⟨step, picked, endKey, steps, chainBound, chained, memberE, later⟩
   · exact CoveredAt.pending_full ignores rootPids rooted rootsBelow ghosts rootsChoose member rebuiltD full covered ready mem
   · -- The key explores its forced step alone, toward a key found after it, or toward one exploring every
     -- successor.
-    obtain ⟨running, childKey, keyedC⟩ := chained.head
-    obtain ⟨_, keyF, eventF, nextF, kind, memF, pendingF⟩ :=
-      CoveredAt.forced_pending ignores rootPids rooted rootsBelow ghosts rootsChoose covered ready rebuiltD picked running
-        keyedC (fun covered1 ready1 =>
-          Chain.pending ignores rootPids rooted rootsBelow ghosts rootsChoose chained memberE keyedC covered1 ready1)
-    have alone : keyF.takenAlone = true := by rcases kind with rfl | rfl <;> rfl
+    have pendingF := CoveredAt.forced_pending ignores rootPids rooted rootsBelow ghosts rootsChoose covered ready rebuiltD
+      picked chainBound chained memberE
     -- Every step of a configuration covered where the chain stops leads on.
     have atEnd : ∀ {ρ : Renaming} {config : Config Term} {hist : Hist},
         CoveredAt elapsed rootsR fixed endKey ρ config hist → config.Ready elapsed →
@@ -6085,7 +6646,7 @@ theorem CoveredAt.pending {elapsed : PID → Nat → Nat} (ignores : ∀ process
         · exact CoveredAt.pending_full ignores rootPids rooted rootsBelow ghosts rootsChoose memberE rebuiltE fullE coveredE
             readyE memE
         · rw [unforced] at pickedE; cases pickedE
-    exact PendingAt.step atEnd (.forced alone memF pendingF) ready mem
+    exact PendingAt.step atEnd pendingF ready mem
 
 /-- A step of a configuration from which forced steps lead to a covered one
 leads to such a configuration: a forced step stays forced, and every other step
@@ -6511,7 +7072,7 @@ theorem rebuilt_spawning {α : Type} {task task' : Task α} (rebuilt : Rebuilt t
       (finish : Except Exception β → Option (Except Exception α)) (loop loop' : Loop β),
       task = ⟨.schedule options child next, finish, none, loop⟩ ∧
         task' = ⟨.schedule options child next, finish, none, loop'⟩ := by
-  obtain ⟨below, -⟩ := rebuilt
+  have below := rebuilt
   cases spawning with
   | mk =>
     cases below with
@@ -6930,12 +7491,12 @@ theorem closed_sound {groups : List (List Nat)} {computation : Result Term} {acc
     cases bound : counts.lookup [] with
     | none => rw [bound] at le; simp only [Option.getD_none, Nat.le_zero] at le; subst le; exact ρ.countZero []
     | some upTo => rw [bound] at le; exact fixes ([], upTo) (mem_of_lookup bound) n le
-  have positive : ∀ fuel, Counts.positive (turns.getD fuel) ((some Canonical.turnsLeft).getD fuel) := by
-    intro fuel _
+  have positive : ∀ fuel, Counts.slack rebuiltSlack (turns.getD fuel) ((some Canonical.turnsLeft).getD fuel) := by
+    intro fuel
     rw [Option.getD_some]
-    exact turnsLeft_pos
+    exact slack_turnsLeft _
   have rebuiltRoot : Rebuilt (Task.root computation₀ turns) (Task.root computation₀ (some Canonical.turnsLeft)) :=
-    ⟨.same (.top _ _ positive), fresh_of_same⟩
+    .same (.top _ _ positive)
   have choosesRoot : (Task.root computation₀ turns).choosesNone = true →
       (Task.root computation₀ (some Canonical.turnsLeft)).choosesNone = true := fun chooses => by
     rw [show (Task.root computation₀ (some Canonical.turnsLeft)).choosesNone =
