@@ -412,7 +412,7 @@ defmodule Lynx.ServersTest do
     # `function_exported?/3` and `module_loaded/1` from a process), and an
     # argument the proof takes from `requires:` case by case, exploring once
     # for each. The search permutes the two instances of the role, which the
-    # proof relates by evaluation (`lynx_ghosts_alike`).
+    # proof relates by evaluation (`lynx_injected_ghosts_alike`).
     dynamic(&GenServer.call/3)
 
     server_law flipper_flips_by_name(start),

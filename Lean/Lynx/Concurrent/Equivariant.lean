@@ -7,7 +7,7 @@ public import Lynx.Term.Marked
 references, take the renamed steps. Laws over any number of turns merge
 configurations that differ by such a renaming (`Lynx.Concurrent.Renaming`), so
 the programs they run must be equivariant. Translated functions are proven so
-by the runner's `lynx_internal_equivariant`, which walks each one with the lemmas here:
+by `lynx_injected_equivariant`, which the runner injects and which walks each one with the lemmas here:
 how binds, guards, handlers and the translation's fall-through combine related
 computations, and, under each function's name (`f.equivariant`), the built-ins
 the code calls. A built-in that orders, hashes or enumerates pids or references
@@ -121,7 +121,7 @@ theorem rel_send {target target' : PID} {message message' : Term} {k k' : Result
     Rel ρ owner (.send target message k) (.send target' message' k') := by
   subst targets messages; exact .send target message next
 
-/-- A renamed request, by an equation that `lynx_internal_equivariant` proves, as
+/-- A renamed request, by an equation that `lynx_injected_equivariant` proves, as
 for `rel_send`. -/
 theorem rel_request {query query' : Request} (queries : query' = ρ.request query)
     {k k' : Term → Result α} (next : ∀ v, Rel ρ owner (k v) (k' (v.rename ρ))) :

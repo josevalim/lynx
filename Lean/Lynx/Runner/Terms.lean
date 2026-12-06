@@ -88,7 +88,7 @@ private structure DecodeState where
   /-- The most alternatives a `match` of the definition being decoded may have,
   from its termination suffix's `chunk_clauses`. -/
   chunkClauses : Option Nat := none
-  /-- Whether to prove each definition equivariant (`lynx_internal_equivariant`), as
+  /-- Whether to prove each definition equivariant (`lynx_injected_equivariant`), as
   translations for laws over any number of turns do. -/
   equivariant : Bool := false
 

@@ -865,7 +865,7 @@ the only process. -/
   | _ => ghost
 
 /-- What the closure search assumes of a program's ghosts, as kernel evaluation
-proves it (`lynx_ghosts_alike`): at each ghost, the root goes on alike whatever
+proves it (`lynx_injected_ghosts_alike`): at each ghost, the root goes on alike whatever
 pid it spawned, and the child it spawns starts as the one of its group's first
 ghost does. -/
 @[expose] public def GhostsAlike (computation : Result Term) (time : Nat → Nat) (groups : List (List Nat)) : Prop :=
