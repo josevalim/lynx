@@ -18,6 +18,7 @@ import LynxTest.Modules.Math
 import LynxTest.Modules.Conversions
 import LynxTest.Modules.Hashing
 import LynxTest.Modules.Process
+import LynxTest.Modules.Scheduling
 import LynxTest.Modules.Signals
 import LynxTest.Modules.Timers
 import LynxTest.Modules.PersistentTerm
