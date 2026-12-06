@@ -12,9 +12,10 @@ meta import all Lynx.Concurrent.Memo
 meta import all Lynx.Concurrent.Canonical
 
 /-! Canonical keys, over every configuration reachable from programs that
-allocate references and spawn processes in racing orders: the renaming each
-key comes with gives back its configuration, renamed configurations get the
-same key, and keys merge configurations that differ only by their names. -/
+allocate references and spawn processes in racing orders: the ranking of each
+key passes its check, so the renaming it comes with gives back its
+configuration, renamed configurations get the same key, and keys merge
+configurations that differ only by their names. -/
 
 namespace LynxTest.Concurrent.Canonical
 open Lynx Lynx.Concurrent Lynx.Concurrent.Canonical Erlang.erlang
@@ -123,30 +124,31 @@ private def spread : Renaming where
   countIncreasing _ _ _ lt := lt
   countZero _ := rfl
 
-/-- How many configurations a program reaches, the keys whose renaming does
-not give them back, the keys that change when their configuration is renamed,
-how many distinct configurations there are with their renamed copies, and how
-many canonical keys they have. -/
+/-- How many configurations a program reaches, the keys the checked ranking
+rejects, the keys that change when their configuration is renamed, how many
+distinct configurations there are with their renamed copies, and how many
+canonical keys they have. -/
 private def report (program : Result) : Nat × Nat × Nat × Nat × Nat :=
   let keys := keysOf program
-  let unexpanded := keys.filter fun key => let (c, ρ) := canonical key; rename ρ c != erase key
-  let unstable := keys.filter fun key => (canonical (rename spread key)).1 != (canonical key).1
+  let canonical := fun key => (canonicalPoints key).map (·.1)
+  let rejected := keys.filter fun key => (canonical key).isNone
+  let unstable := keys.filter fun key => canonical (rename spread key) != canonical key
   let renamed := keys.foldl (init := (∅ : Std.HashSet Canonical.Key)) fun acc key =>
     (acc.insert (erase key)).insert (erase (rename spread key))
-  let canonicalKeys := keys.foldl (init := (∅ : Std.HashSet Canonical.Key)) fun acc key =>
-    (acc.insert (canonical key).1).insert (canonical (rename spread key)).1
-  (keys.size, unexpanded.size, unstable.size, renamed.size, canonicalKeys.size)
+  let canonicalKeys := keys.foldl (init := (∅ : Std.HashSet (Option Canonical.Key))) fun acc key =>
+    (acc.insert (canonical key)).insert (canonical (rename spread key))
+  (keys.size, rejected.size, unstable.size, renamed.size, canonicalKeys.size)
 
 private def races := report root
 private def loops := report looping
 
--- Every key's renaming gives back its configuration, and renaming a
--- configuration keeps its key.
+-- Every key's ranking is checked, so that its renaming gives back its
+-- configuration (`rename_checked`), and renaming a configuration keeps its key.
 /-- info: (0, 0, 0, 0) -/
 #guard_msgs in
-#eval let (_, unexpanded, unstable, _) := races
-  let (_, unexpanded', unstable', _) := loops
-  (unexpanded, unstable, unexpanded', unstable')
+#eval let (_, rejected, unstable, _) := races
+  let (_, rejected', unstable', _) := loops
+  (rejected, unstable, rejected', unstable')
 
 -- Renamed copies are told apart by their names, but not by their keys.
 #guard let (reached, _, _, renamed, canonicalKeys) := races

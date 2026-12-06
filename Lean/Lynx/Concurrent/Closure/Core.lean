@@ -27,15 +27,15 @@ one it explored. Keys list tasks by pid (`sortTasks`), and those of
 configurations that differ by a permutation of each group of the root's
 children, as the instances of a role, are made one (`symmetric`), the children
 of a group starting fresh from the root's history as it spawns them
-(`ghostsFor`). For each successor
-it checks that the expansion the canonical key comes with renames the key back
-to the successor's (`Canonical.canonical`), so the keys are only trusted where
-they are checked. Exploring takes every step, but for a configuration with a
-process's own forced step or forced handling of a signal (`forcedPick`), which
-takes that step alone when the key its forced steps stop at is new, was found
-later, or stands for a configuration that takes no forced step alone: every
-other step commutes with it or absorbs it, and following such steps alone never
-comes back to a key. From each successor, the search follows forced steps
+(`ghostsFor`). For each successor, it ranks each name of the key only when the
+expansion the canonical key comes with gives the name back, so that the
+expansion renames the canonical key into the successor's
+(`Canonical.rename_checked`): the keys are only trusted where they are checked.
+Exploring takes every step, but for a configuration with a process's own forced
+step or forced handling of a signal (`forcedPick`), which takes that step alone
+when the key its forced steps stop at is new, was found later, or stands for a
+configuration that takes no forced step alone: every other step commutes with
+it or absorbs it, and following such steps alone never comes back to a key. From each successor, the search follows forced steps
 (`chain`) on the configurations it reaches, without keying them, and keeps only
 the key where they stop: a configuration a run reaches tracks the one the chain
 passes (`Tracks`), so it reaches one that key covers by forced steps alone
@@ -599,14 +599,15 @@ def keyOfAny (fixed : Fixed) (config : Config Term) (hist : Hist) : Option Canon
   match config with
   | .running state tasks finished exhausted =>
     let memo := Canonical.Key.ofMemo (MemoKey.of state tasks hist finished exhausted)
-    let (canonicalKey, counts, numbers) := Canonical.canonicalPoints memo fixed.counts
-    if Canonical.rename (Canonical.expansion counts numbers) canonicalKey == Canonical.eraseHistories memo &&
-        keyGuards counts numbers fixed.counts canonicalKey then
-      match symmetric fixed.groups canonicalKey with
-      | none => some canonicalKey
-      | some (swaps, swapped) =>
-        if swapGuards fixed swaps (Canonical.expansion counts numbers) swapped then some swapped else none
-    else none
+    match Canonical.canonicalPoints memo fixed.counts with
+    | some (canonicalKey, counts, numbers) =>
+      if keyGuards counts numbers fixed.counts canonicalKey then
+        match symmetric fixed.groups canonicalKey with
+        | none => some canonicalKey
+        | some (swaps, swapped) =>
+          if swapGuards fixed swaps (Canonical.expansion counts numbers) swapped then some swapped else none
+      else none
+    | none => none
   | .start .. => none
 
 /-- The canonical key of a configuration reached with histories `hist`, if the
@@ -4823,16 +4824,12 @@ theorem keyOfAny_fits {fixed : Fixed} {state : State} {tasks : List (PID × Task
         Canonical.erase (Canonical.Key.ofMemo (MemoKey.of state tasks hist finished exhausted)) ∧
       KeyFits elapsed fixed τ key ∧ Canonical.CountersKept (Canonical.ofRenaming τ) key.state := by
   simp only [keyOfAny] at keyed
-  revert keyed
-  generalize Canonical.canonicalPoints _ fixed.counts = points
-  obtain ⟨keyC, counts, numbers⟩ := points
-  intro keyed
-  simp only at keyed
   split at keyed
-  · rename_i guards
-    simp only [Bool.and_eq_true, beq_iff_eq] at guards
-    obtain ⟨renamed, guarded⟩ := guards
-    rw [← Canonical.erase_eq_eraseHistories] at renamed
+  · rename_i keyC counts numbers found
+    have renamed := Canonical.rename_checked found
+    split at keyed
+    case isFalse => cases keyed
+    rename_i guarded
     obtain ⟨fitsτ, historiesτ, fixesτ, rootτ, timersτ⟩ := keyGuards_spec guarded elapsed
     split at keyed
     · simp only [Option.some.injEq] at keyed
