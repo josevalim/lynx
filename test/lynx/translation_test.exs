@@ -561,9 +561,9 @@ defmodule Lynx.TranslationTest do
       laws =
         cerl("""
         -module(laws).
-        -export([ensures/3, invariant/2]).
+        -export([ensures/3, invariant/3]).
         ensures(_, _, _) -> true.
-        invariant(N, State) -> State =:= N.
+        invariant(N, State, _History) -> State =:= N.
         """)
 
       law = Map.put(law, :invariants, counter: :invariant)
@@ -625,17 +625,17 @@ defmodule Lynx.TranslationTest do
       concurrent =
         cerl("""
         -module(laws).
-        -export([ensures/3, invariant/2]).
+        -export([ensures/3, invariant/3]).
         ensures(_, _, _) -> true.
-        invariant(_, State) -> self() ! State, true.
+        invariant(_, State, _History) -> self() ! State, true.
         """)
 
       sequential =
         cerl("""
         -module(laws).
-        -export([ensures/3, invariant/2]).
+        -export([ensures/3, invariant/3]).
         ensures(_, _, _) -> true.
-        invariant(_, State) -> put(last, State), true.
+        invariant(_, State, _History) -> put(last, State), true.
         """)
 
       for {laws, purity} <- [{concurrent, "concurrent"}, {sequential, "sequential"}] do
@@ -715,6 +715,13 @@ defmodule Lynx.TranslationTest do
                "[turns: :infinity, instances: n], or :infinity, got: [1]"},
             {%{law | bound: :infinity},
              "law law with bound :infinity states only its :invariants, so it accepts no :ensures"},
+            {Map.put(
+               Map.delete(%{law | bound: [turns: :infinity, instances: 2]}, :ensures),
+               :histories,
+               true
+             ),
+             "law law runs its clients for any number of turns, so it cannot read " <>
+               "the servers' histories yet"},
             {Map.delete(law, :ensures), "law law requires an :ensures or :reaches function name"},
             {Map.delete(%{law | bound: :infinity}, :ensures),
              "law law with bound :infinity requires :invariants"},

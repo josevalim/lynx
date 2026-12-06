@@ -129,8 +129,8 @@ namespace GenServer
     Rel ρ owner (handle continuation state) (handle (continuation.rename ρ) (state.rename ρ))) ∧
   (∀ terminate, callbacks.«terminate/2» = some terminate → ∀ owner reason state,
     Rel ρ owner (terminate reason state) (terminate (reason.rename ρ) (state.rename ρ))) ∧
-  (∀ invariant, callbacks.invariant = some invariant → ∀ owner state,
-    Rel ρ owner (invariant state) (invariant (state.rename ρ)))
+  (∀ invariant, callbacks.invariant = some invariant → ∀ owner state history,
+    Rel ρ owner (invariant state history) (invariant (state.rename ρ) (history.rename ρ)))
 
 theorem observed.equivariant {ρ : Renaming} (callbacks : Callbacks) (owner : PID) (state : Term) {next next' : Result} (rest : Rel ρ owner next next') :
     Rel ρ owner (observed callbacks state next) (observed callbacks (state.rename ρ) next') := by
@@ -139,24 +139,70 @@ theorem observed.equivariant {ρ : Renaming} (callbacks : Callbacks) (owner : PI
   · exact rel_request rfl fun _ => rest
   · exact rest
 
-theorem holds.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant : callbacks.Equivariant ρ)
-    (owner : PID) (state : Term) {next next' : Result} (rest : Rel ρ owner next next') :
-    Rel ρ owner (holds callbacks state next) (holds callbacks (state.rename ρ) next') := by
-  unfold holds
+theorem checked.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant : callbacks.Equivariant ρ)
+    (owner : PID) (state history : Term) {next next' : Result} (rest : Rel ρ owner next next') :
+    Rel ρ owner (checked callbacks state history next) (checked callbacks (state.rename ρ) (history.rename ρ) next') := by
+  unfold checked
   cases found : callbacks.invariant with
-  | none => exact observed.equivariant (ρ := ρ) callbacks owner state rest
+  | none => exact rest
   | some invariant =>
-    refine rel_bind (equivariant.2.2.2.2.2.2 invariant found owner state) fun value => ?_
+    refine rel_bind (equivariant.2.2.2.2.2.2 invariant found owner state history) fun value => ?_
     simp only [rename_term]
     cases value with
     | atom name =>
       simp only [Term.rename_atom]
       by_cases verdict : name = "true"
-      · subst verdict; exact observed.equivariant (ρ := ρ) callbacks owner state rest
+      · subst verdict; exact rest
       split <;> rename_i same
       · cases same; exact absurd rfl verdict
       · exact rel_error (by simp [Renaming.exception])
     | _ => exact rel_error (by simp [Renaming.exception, Term.rename_tuple, Term.renameList_cons])
+
+theorem prepend_rename (ρ : Renaming) : ∀ fresh history : Term,
+    (prepend fresh history).rename ρ = prepend (fresh.rename ρ) (history.rename ρ)
+  | .cons event rest, history => by
+    simp only [prepend, Term.rename_cons, prepend_rename ρ rest history]
+  | .nil, _ | .integer _, _ | .float _, _ | .atom _, _ | .bitstring .., _ | .tuple _, _ | .map _, _
+  | .function .., _ | .pid _, _ | .reference _, _ => by
+    simp [prepend, Term.rename_integer, Term.rename_float, Term.rename_atom, Term.rename_bitstring,
+      Term.rename_tuple, Term.rename_map, Term.rename_function, Term.rename_pid, Term.rename_reference,
+      Term.rename_nil]
+
+/-- A record's history and fresh replies, renamed with it. -/
+theorem historyOf_rename (ρ : Renaming) : ∀ recorded : Option Term,
+    historyOf (recorded.map (Term.rename ρ)) = ((historyOf recorded).1.rename ρ, (historyOf recorded).2.rename ρ)
+  | some (.tuple ⟨[_, _, _, _]⟩) => by
+    simp [historyOf, Term.rename_tuple, Term.renameList_cons, Term.renameList_nil]
+  | some (.tuple ⟨[]⟩) | some (.tuple ⟨[_]⟩) | some (.tuple ⟨[_, _]⟩) | some (.tuple ⟨[_, _, _]⟩)
+  | some (.tuple ⟨_ :: _ :: _ :: _ :: _ :: _⟩) => by
+    simp [historyOf, Term.rename_tuple, Term.renameList_cons, Term.renameList_nil, Term.rename_nil]
+  | none | some (.integer _) | some (.float _) | some (.atom _) | some (.bitstring ..) | some .nil
+  | some (.cons ..) | some (.map _) | some (.function ..) | some (.pid _) | some (.reference _) => by
+    simp [historyOf, Term.rename_integer, Term.rename_float, Term.rename_atom, Term.rename_bitstring,
+      Term.rename_cons, Term.rename_map, Term.rename_function, Term.rename_pid, Term.rename_reference,
+      Term.rename_nil]
+
+theorem holds.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant : callbacks.Equivariant ρ)
+    (owner : PID) (state : Term) (event : Option Term) {next next' : Result} (rest : Rel ρ owner next next') :
+    Rel ρ owner (holds callbacks state event next)
+      (holds callbacks (state.rename ρ) (event.map (Term.rename ρ)) next') := by
+  unfold holds
+  split
+  · refine rel_get fun env _ => ?_
+    simp only [Renaming.envOf, historyOf_rename]
+    generalize historyOf env.recorded = found
+    obtain ⟨history, fresh⟩ := found
+    dsimp only
+    cases event with
+    | none =>
+      simp only [Option.map_none]
+      rw [← prepend_rename]
+      exact checked.equivariant equivariant owner state _ (rel_request rfl fun _ => rest)
+    | some event =>
+      simp only [Option.map_some]
+      rw [← Term.rename_cons, ← prepend_rename]
+      exact checked.equivariant equivariant owner state _ (rel_request rfl fun _ => rest)
+  · exact checked.equivariant equivariant owner state .nil (observed.equivariant (ρ := ρ) callbacks owner state rest)
 
 theorem timer.equivariant (ρ : Renaming) (time message : Term) (absolute : Bool) :
     TRel ρ (timer time message absolute) (timer (time.rename ρ) (message.rename ρ) absolute) := by
@@ -328,6 +374,38 @@ theorem respond.equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatch
     Rel ρ owner (respond dispatcher caller reply) (respond dispatcher (caller.rename ρ) (reply.rename ρ)) := by
   lynx_injected_equivariant
 
+theorem respondRecorded.equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher)
+    (dispatching : dispatcher.Equivariant ρ) (caller reply : Term) :
+    Rel ρ owner (respondRecorded dispatcher caller reply)
+      (respondRecorded dispatcher (caller.rename ρ) (reply.rename ρ)) := by
+  unfold respondRecorded
+  split
+  · exact respond.equivariant ρ owner dispatcher dispatching caller reply
+  · refine rel_get fun env _ => ?_
+    have responds := respond.equivariant ρ owner dispatcher dispatching caller reply
+    simp only [Renaming.envOf]
+    cases recorded : env.recorded with
+    | none => exact responds
+    | some term =>
+      simp only [Option.map_some]
+      cases term with
+      | tuple elements =>
+        obtain ⟨elements⟩ := elements
+        simp only [Term.rename_tuple]
+        match elements with
+        | [tag, state, history, fresh] =>
+          simp only [Term.renameList_cons, Term.renameList_nil]
+          have set := ResultRenamed.set (ρ := ρ) (owner := owner)
+            (related := fun value value' => value' = Renames.rename ρ value)
+            { env with recorded := some (serverRecord state history
+                (.cons (.tuple #[.atom "reply", caller, reply]) fresh)) } responds
+          exact set
+        | [] | [_] | [_, _] | [_, _, _] | _ :: _ :: _ :: _ :: _ :: _ =>
+          simpa [Term.renameList_cons, Term.renameList_nil] using responds
+      | _ => simpa [Term.rename_integer, Term.rename_float, Term.rename_atom, Term.rename_bitstring,
+          Term.rename_cons, Term.rename_map, Term.rename_function, Term.rename_pid, Term.rename_reference,
+          Term.rename_nil] using responds
+
 theorem action.equivariant (ρ : Renaming) (returned : Term) :
     TRel ρ (action returned) (action (returned.rename ρ)) := by
   lynx_injected_equivariant
@@ -393,18 +471,18 @@ theorem replied.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Dispatch
     (dispatching : dispatcher.Equivariant ρ) (server : Server) (equivariant : server.callbacks.Equivariant ρ)
     {next next' : Term → Action → Result}
     (nexts : ∀ state action, Rel ρ owner (next state action) (next' (state.rename ρ) (Renames.rename ρ action)))
-    (returned : Term) :
-    Rel ρ owner (replied dispatcher server next returned)
-      (replied dispatcher (Server.rename ρ server) next' (returned.rename ρ)) := by
+    (event returned : Term) :
+    Rel ρ owner (replied dispatcher server next event returned)
+      (replied dispatcher (Server.rename ρ server) next' (event.rename ρ) (returned.rename ρ)) := by
   lynx_injected_equivariant
 
 theorem called.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Dispatcher)
     (dispatching : dispatcher.Equivariant ρ) (server : Server) (equivariant : server.callbacks.Equivariant ρ)
     {next next' : Term → Action → Result}
     (nexts : ∀ state action, Rel ρ owner (next state action) (next' (state.rename ρ) (Renames.rename ρ action)))
-    (caller returned : Term) :
-    Rel ρ owner (called dispatcher server next caller returned)
-      (called dispatcher (Server.rename ρ server) next' (caller.rename ρ) (returned.rename ρ)) := by
+    (caller request returned : Term) :
+    Rel ρ owner (called dispatcher server next caller request returned)
+      (called dispatcher (Server.rename ρ server) next' (caller.rename ρ) (request.rename ρ) (returned.rename ρ)) := by
   lynx_injected_equivariant
 
 theorem run.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Dispatcher)
@@ -422,11 +500,16 @@ theorem info.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Dispatcher)
     Rel ρ owner (info dispatcher server next message) (info dispatcher (Server.rename ρ server) next' (message.rename ρ)) := by
   unfold info
   cases found : server.callbacks.«handle_info/2» with
-  | none => exact nexts server.state .infinity
+  | none =>
+    dsimp only
+    split
+    · exact holds.equivariant equivariant owner server.state (some (.tuple #[.atom "info", message]))
+        (nexts server.state .infinity)
+    · exact nexts server.state .infinity
   | some handle =>
     exact run.equivariant owner dispatcher dispatching server equivariant
       (equivariant.2.2.2.1 handle found owner message server.state)
-      (replied.equivariant owner dispatcher dispatching server equivariant nexts)
+      (replied.equivariant owner dispatcher dispatching server equivariant nexts (.tuple #[.atom "info", message]))
 
 theorem handle.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Dispatcher)
     (dispatching : dispatcher.Equivariant ρ) (server : Server) (equivariant : server.callbacks.Equivariant ρ)
@@ -724,14 +807,14 @@ theorem root.equivariant {ρ : Renaming} {publishes : Bool} (rootFixed : publish
     (owner : PID)
     (dispatcher : Dispatcher) (dispatching : dispatcher.Equivariant ρ) (servers : List Server) (roles : List Role)
     (serversFixed : ∀ server ∈ servers, server.Fixed ρ) (rolesFixed : ∀ role ∈ roles, role.Fixed ρ)
-    (turns instances : Nat) (unlimited : Bool) :
-    Rel ρ owner (root dispatcher servers roles turns instances publishes unlimited)
-      (root dispatcher servers roles turns instances publishes unlimited) := by
+    (turns instances : Nat) (unlimited : Bool) (histories : Bool := false) :
+    Rel ρ owner (root dispatcher servers roles turns instances publishes unlimited histories)
+      (root dispatcher servers roles turns instances publishes unlimited histories) := by
   unfold root
   simp only [Concurrent.Kernel.map_eq]
   -- The servers that record their states keep what the law's servers keep.
   have checked : ∀ server ∈ servers.map (fun server : Server => { server with callbacks := { server.callbacks with
-      publishes } }), server.Fixed ρ := by
+      publishes, histories } }), server.Fixed ρ := by
     intro server inside
     simp only [List.mem_map] at inside
     obtain ⟨original, member, rfl⟩ := inside

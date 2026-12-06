@@ -195,7 +195,7 @@ defmodule Lynx.Translation do
     invariants =
       for {{_, arity}, _, %{invariants: invariants}} <- laws,
           {_, invariant} <- invariants,
-          do: {invariant, arity + 1}
+          do: {invariant, arity + 2}
 
     helpers = Enum.uniq(helpers ++ invariants)
 
@@ -223,7 +223,7 @@ defmodule Lynx.Translation do
 
   defp law!(%{name: {name, params}} = law) when is_atom(name) and is_list(params) do
     for key <- Map.keys(law),
-        key not in ~w(name requires ensures reaches invariants publishes proof config bound trust)a do
+        key not in ~w(name requires ensures reaches invariants publishes histories proof config bound trust)a do
       raise ArgumentError, "unknown law key #{inspect(key)} in #{inspect(law)}"
     end
 
@@ -346,6 +346,26 @@ defmodule Lynx.Translation do
           server
       end
 
+    # Laws over any number of turns cannot read the servers' histories yet,
+    # which grow with every turn.
+    server =
+      case law do
+        %{histories: true} when server != nil and (unlimited? or unbounded?) ->
+          raise ArgumentError,
+                "law #{name} runs its clients for any number of turns, so it cannot read " <>
+                  "the servers' histories yet"
+
+        %{histories: histories} when is_boolean(histories) and server != nil ->
+          Map.put(server, :histories, histories)
+
+        %{histories: other} ->
+          raise ArgumentError,
+                "law #{name} :histories must be a boolean with :config, got: #{inspect(other)}"
+
+        %{} ->
+          server
+      end
+
     if kind != nil and law[:bound] == :infinity do
       raise ArgumentError,
             "law #{name} with bound :infinity states only its :invariants, " <>
@@ -408,7 +428,8 @@ defmodule Lynx.Translation do
     # servers and clients to the ensures or reaches property as `servers`
     # and `clients`. A law over any number of clients and turns takes them as
     # `lynx_turns` and `lynx_instances`.
-    for var <- [:state, :servers, :clients, :lynx_turns, :lynx_instances], var in names do
+    for var <- [:state, :history, :servers, :clients, :lynx_turns, :lynx_instances],
+        var in names do
       raise ArgumentError, "law #{name} runs servers, so no variable may be named #{var}"
     end
 
@@ -521,6 +542,7 @@ defmodule Lynx.Translation do
 
         encoded = if dispatches, do: Map.put(encoded, "dispatches", true), else: encoded
         encoded = if server[:publishes], do: Map.put(encoded, "publishes", true), else: encoded
+        encoded = if server[:histories], do: Map.put(encoded, "histories", true), else: encoded
 
         {encoded, translation}
 
@@ -1415,14 +1437,14 @@ defmodule Lynx.Translation do
               for server <- servers do
                 case server do
                   %{"invariant" => entry} ->
-                    entry = with_helper_purity(entry, translations, arity + 1)
+                    entry = with_helper_purity(entry, translations, arity + 2)
 
                     if entry["purity"] in ["sequential", "concurrent"] do
                       raise CompileError,
                         description:
                           "law #{law["name"]} checks servers' states, so its invariant " <>
-                            "#{entry["name"]} may only depend on a state and the law's " <>
-                            "arguments, but it is #{entry["purity"]}"
+                            "#{entry["name"]} may only depend on a state, a history and the " <>
+                            "law's arguments, but it is #{entry["purity"]}"
                     end
 
                     Map.put(server, "invariant", entry)

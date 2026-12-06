@@ -135,17 +135,17 @@ theorem relays_keep_both (dispatcher : Dispatcher) (turns instances : Nat)
 
 /-- The counter with a law's invariant of its state, which holds of any count. -/
 private def checkedCounter : GenServer.Callbacks :=
-  { counter with invariant := some fun _ => pure (.atom "true") }
+  { counter with invariant := some fun _ _ => pure (.atom "true") }
 
 private theorem checkedCounter_keeps (invariants : List (Term → Prop)) (index : Nat)
     (found : invariants[index]? = some Counted) :
     GenServer.Keeps (.ofRecords (serversOk invariants) (serversCarry invariants)) [index + 1] checkedCounter Counted :=
   match counter_keeps invariants index found with
-  | ⟨allowed, replies, _, call, cast, info, continued, terminate⟩ =>
+  | ⟨allowed, replies, _, call, cast, info, continued, terminate, noHistory⟩ =>
     ⟨allowed, replies, fun check found state => by
       simp only [checkedCounter, Option.some.injEq] at found
       subst found
-      exact .ok, call, cast, info, continued, terminate⟩
+      exact .ok, call, cast, info, continued, terminate, noHistory⟩
 
 /-- With a law's invariant of the counter, which the counter checks as it
 runs, the servers still only record states their invariants hold of. -/

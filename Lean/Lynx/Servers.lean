@@ -76,19 +76,34 @@ pids. -/
 @[expose] def publishedOf (process : PID) (published : List (PID × Term)) : Option Term :=
   (Concurrent.Kernel.find? (fun entry => Concurrent.Kernel.pidEq entry.1 process) published).map (·.2)
 
-/-- The states of the processes of a list of pids, as a list of
-`#{pid => Pid, state => State}`, or `none` while some has none. -/
-@[expose] def stateEntries (stateOf : PID → Option Term) (pids : List PID) : Option Term :=
+/-- A client's entry for a law's checks, `#{pid => Pid, state => State}`. -/
+@[expose] def clientEntry (pid : PID) (state : Term) : Term :=
+  .map [(.atom "pid", .pid pid), (.atom "state", state)]
+
+/-- A server's entry for a law's checks, `#{pid => Pid, state => State}`,
+with `history => History` when it kept its history (`GenServer.serverRecord`).
+A server that settled waits in its loop, so its record has no replies left to
+take in. Atoms named `lynx_*` are Lynx's, so no state of the law's has this
+shape. -/
+@[expose] def entryOf (pid : PID) : Term → Term
+  | .tuple ⟨[.atom "lynx_server", state, history, _]⟩ =>
+    .map [(.atom "history", history), (.atom "pid", .pid pid), (.atom "state", state)]
+  | state => clientEntry pid state
+
+/-- The states of the processes of a list of pids, as a list of their
+entries (`entry`), or `none` while some has none. -/
+@[expose] def stateEntries (entry : PID → Term → Term) (stateOf : PID → Option Term) (pids : List PID) :
+    Option Term :=
   let found := Concurrent.Kernel.map (fun pid => (pid, stateOf pid)) pids
   if Concurrent.Kernel.all found (·.2.isSome) then
     some (Concurrent.Kernel.foldr (fun (pid, state) pairs =>
-      Term.cons (.map [(.atom "pid", .pid pid), (.atom "state", state.getD .nil)]) pairs) .nil found)
+      Term.cons (entry pid (state.getD .nil)) pairs) .nil found)
   else none
 
 /-- The states of each server or role's processes, by name. -/
-@[expose] def roleStates (stateOf : PID → Option Term) (roles : List (Term × List PID)) :
-    Option (List (Term × Term)) :=
-  let found := Concurrent.Kernel.map (fun (name, pids) => (name, stateEntries stateOf pids)) roles
+@[expose] def roleStates (entry : PID → Term → Term) (stateOf : PID → Option Term)
+    (roles : List (Term × List PID)) : Option (List (Term × Term)) :=
+  let found := Concurrent.Kernel.map (fun (name, pids) => (name, stateEntries entry stateOf pids)) roles
   if Concurrent.Kernel.all found (·.2.isSome) then
     some (Concurrent.Kernel.map (fun (name, pairs) => (name, pairs.getD .nil)) found)
   else none
@@ -110,8 +125,8 @@ published as it ended, the state it recorded. -/
 the state of each process, or `none` while some has none. -/
 @[expose] def statesOf (stateOf : PID → Option Term) (servers clients : List (Term × List PID)) :
     Option (Term × Term) := do
-  let servers ← roleStates stateOf servers
-  let clients ← roleStates (fun pid => (stateOf pid).map clientState) clients
+  let servers ← roleStates entryOf stateOf servers
+  let clients ← roleStates clientEntry (fun pid => (stateOf pid).map clientState) clients
   some (.map servers, .map clients)
 
 /-- What a law's check gives, as a term: its value, `{lynx_raised, Reason}`
@@ -138,7 +153,8 @@ role, by name. -/
     (List.range instances).map fun copy => [count + index * instances + copy + 1])
 
 /-- The state of a process at the end of a run: the one it recorded, if it is
-still running, as a server is (`GenServer.observed`), or otherwise the one it
+still running, as a server is (`GenServer.observed`, or `GenServer.holds` with
+its history), or otherwise the one it
 published as it ended, as a client does (`Client.exit`). -/
 @[expose] def finalState (state : Concurrent.State) (process : PID) : Option Term :=
   match (state.process process).recorded with
@@ -147,9 +163,8 @@ published as it ended, as a client does (`Client.exit`). -/
 
 /-- Whether a run that settled meets a law's checks, each of the states of the
 servers and of the clients at its end (`finalState`), given the names of its
-servers and roles, or of `[]` and `[]` for a law whose checks do not read them,
-which neither records nor publishes them. A check is met when it returns
-`true`. -/
+servers and roles, or of `[]` and `[]` for a law whose checks do not read them
+(`publishes`). A check is met when it returns `true`. -/
 @[expose] def meets (servers roles : List Term) (instances : Nat) (publishes : Bool)
     (checks : List (Term → Term → Except Exception Term)) (state : Concurrent.State) : Bool :=
   let states := if publishes then
@@ -181,15 +196,18 @@ which it publishes as it ends, so a run whose client failed does not settle,
 and the processes linked to a client or monitoring it see how it ended.
 
 When `publishes`, every server records its states (`GenServer.observed`), for
-the law's checks to read at the end (`meets`), with the clients'. Checks are
+the law's checks to read at the end (`meets`), with the clients'. With
+`histories`, every server keeps its history (`GenServer.holds`), recorded with
+its state, which its invariant and the law's checks read. Checks are
 given the pids the root will start (`serverPids`, `clientPids`), which the
 root checks once it started them, failing with `{lynx_pids, Pids}`. -/
 @[expose] def root (dispatcher : Dispatcher) (servers : List Server) (roles : List Role)
-    (turns instances : Nat) (publishes : Bool) (unlimited : Bool := false) : Result := do
+    (turns instances : Nat) (publishes : Bool) (unlimited : Bool := false) (histories : Bool := false) :
+    Result := do
   let serverPids := serverPids (Concurrent.Kernel.map (·.name) servers)
   let clientPids := clientPids servers.length (Concurrent.Kernel.map (·.name) roles) instances
   let servers := Concurrent.Kernel.map (fun server =>
-      { server with callbacks := { server.callbacks with publishes } }) servers
+      { server with callbacks := { server.callbacks with publishes, histories } }) servers
   let started ← startServers dispatcher servers
   -- Clients record the state they end with.
   let spawned ← spawnRoles (.map started) turns instances unlimited roles
