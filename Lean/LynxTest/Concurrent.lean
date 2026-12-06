@@ -44,6 +44,8 @@ run_cmd do
   LynxTest.ProofAudit.checkDeclaration ``Lynx.Servers.reachable_of_schedule
   LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.RaceFree.of_talks
   LynxTest.ProofAudit.checkDeclaration ``Lynx.reachable_of_schedule
+  LynxTest.ProofAudit.checkModule `Lynx.Concurrent.SortBy
+  LynxTest.ProofAudit.checkModule `Lynx.Concurrent.Orders
   LynxTest.ProofAudit.checkModule `Lynx.Concurrent.Rename
   LynxTest.ProofAudit.checkModule `Lynx.Concurrent.Canonical
   LynxTest.ProofAudit.checkModule `Lynx.Concurrent.Closure

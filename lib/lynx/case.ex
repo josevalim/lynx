@@ -334,8 +334,12 @@ defmodule Lynx.Case do
       order, hash or enumerate pids or references, and every function the
       group runs is proven equivariant as it is translated. It states
 
-          ∃ depth : Nat, Lynx.Servers.safely servers clients
+          ∃ depth : Nat, Lynx.Servers.safely servers roles
             (Lynx.apply «name:server/0» Erlang.program.fun_table depth)
+
+      where `servers` counts the servers and `roles` lists how many instances
+      each role has, as `Lynx.Servers.safely 1 [3]` for one server and one
+      role of three instances.
 
       and is proven with
 
@@ -345,6 +349,11 @@ defmodule Lynx.Case do
       compiled code. The budget bounds how many configurations, up to
       renaming and the turns their loops have left, it explores before giving
       up.
+
+      The search explores once the configurations that differ only by which
+      instance of a role is where, as the instances of a role start alike.
+      The proof also checks, by evaluation, that the root goes on alike
+      whatever pid it spawns each instance with.
 
       Given the law's arguments and its `requires` hypothesis, if any, it
       states the same of `«name:server/n» Erlang.program.fun_table depth

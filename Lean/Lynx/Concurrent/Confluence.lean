@@ -593,11 +593,11 @@ private theorem State.Quiet.normalize_eq {state : State} (sorted : state.Sorted)
   State.normalize_of_quiet fun _ mem =>
     quiet.2 _ _ (by simpa [State.record, Kernel.lookup_eq] using Sorted.lookup_of_mem sorted mem)
 
-/-- Sorted records, with no published states, for the lemmas about steps that
-keep the records sorted and do not touch the published states. -/
+/-- Sorted records, with no published states or timers, for the lemmas about
+steps that keep the records sorted and touch neither. -/
 private theorem State.Sorted.within {state : State} (sorted : state.Sorted) :
-    ({ state with published := [] } : State).Within state.elapsed :=
-  ⟨sorted, rfl, .nil⟩
+    ({ state with published := [], timers := [] } : State).Within state.elapsed :=
+  ⟨sorted, rfl, .nil, TimersSorted.nil⟩
 
 /-- A quiet process ending, normalized, only removes its record. -/
 private theorem State.Quiet.terminate_normalize {elapsed : PID → Nat → Nat} {state : State}

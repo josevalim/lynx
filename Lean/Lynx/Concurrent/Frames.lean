@@ -8379,7 +8379,7 @@ private theorem Config.commutes_of_apart {elapsed : PID → Nat → Nat} {state 
             intro same; subst same
             exact (apart_of_framesApart apartFrames processId).1 liveBit writes (.inr writes')
           rw [equal, equal']
-          exact (Lynx.Concurrent.Sorted.insertRecord_comm within.2.2 differ published published').symm
+          exact (Lynx.Concurrent.Sorted.insertRecord_comm within.2.2.1 differ published published').symm
     · funext processId
       simp only [State.gone, State.alive, records]
   rw [one, two, states]

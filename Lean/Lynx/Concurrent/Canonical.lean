@@ -84,6 +84,11 @@ def entry (entry : Entry) : m Entry :=
 def exiting (exiting : Exiting) : m Exiting :=
   return ⟨← term names exiting.reason, ← exiting.links.mapM names.pid, ← monitors names exiting.downs⟩
 
+/-- A process's counter of children, renamed through the child it spawns
+next, once it spawned any (`Lynx.Concurrent.Renaming.renameChildren`). -/
+def children (owner : PID) (counter : Nat) : m Nat :=
+  if counter = 0 then pure 0 else (· - 1) <$> names.number owner (counter + 1)
+
 /-- The record of a process, renamed, its counters by its own maps. -/
 def process (owner : PID) (process : ProcessState) : m ProcessState :=
   return { process with
@@ -92,7 +97,7 @@ def process (owner : PID) (process : ProcessState) : m ProcessState :=
     pdict := ← pairs names process.pdict
     recorded := ← process.recorded.mapM (term names)
     refCounter := ← names.count owner process.refCounter
-    children := ← names.number owner process.children
+    children := ← children names owner process.children
     links := ← process.links.mapM fun (pid, unlinking) => return (← names.pid pid, unlinking)
     monitors := ← monitors names process.monitors
     monitoring := ← monitors names process.monitoring
@@ -149,7 +154,7 @@ again, so any count of at least one works (`Lynx.Concurrent.Counts.positive`). L
 spawned inside a turn (`Lynx.Concurrent.Loop.within`) keep their counts, which
 their request's fuel bounds, so programs whose turns keep spawning looping
 processes do not close. -/
-def turnsLeft : Nat := 2 ^ 30
+@[expose] public def turnsLeft : Nat := 2 ^ 30
 
 /-- An input of a history, renamed, with the turns a loop has left erased to
 `turnsLeft`: a turn with none left (`Lynx.Concurrent.Input.idle`) is a turn,
@@ -296,11 +301,18 @@ theorem expandAt_lt (points : Array Nat) {a b : Nat} (lt : a < b) : expandAt poi
     · have := ih less; omega
     · subst same; omega
 
+theorem expandAt_injective (points : Array Nat) {a b : Nat} (same : expandAt points a = expandAt points b) :
+    a = b := by
+  rcases Nat.lt_trichotomy a b with lt | equal | gt
+  · have := expandAt_lt points lt; omega
+  · exact equal
+  · have := expandAt_lt points gt; omega
+
 /-- The renaming of a key into the configuration it came from, by the points of
 each process, keyed by its ranked PID. -/
 def expansion (counts numbers : Std.HashMap PID (Array Nat)) : Renaming where
   number parent := expandAt (numbers.getD parent #[])
-  increasing _ _ _ := expandAt_lt _
+  injective _ _ _ := expandAt_injective _
   zero _ := rfl
   count owner := expandAt (counts.getD owner #[])
   countIncreasing _ _ _ := expandAt_lt _
@@ -313,8 +325,23 @@ def ofRenaming (ρ : Renaming) : Names Id where
   count := ρ.count
   number := ρ.number
 
-/-- A key renamed. -/
-def rename (ρ : Renaming) (k : Key) : Key := Id.run (key (ofRenaming ρ) k)
+/-- A process record with the lists the model keeps sorted sorted again, as a
+renamed record has them (`Lynx.Concurrent.Renaming.process`). -/
+def sortProcess (process : ProcessState) : ProcessState :=
+  { process with eagerExits := sortPids process.eagerExits
+                 exiting := process.exiting.map fun exiting => { exiting with links := sortPids exiting.links } }
+
+/-- A state key with the lists the model keeps sorted sorted again, as a renamed
+state has them (`Lynx.Concurrent.Renaming.state`). -/
+def sortStateKey (state : StateKey) : StateKey :=
+  { state with processes := sortRecords (state.processes.map fun entry => (entry.1, sortProcess entry.2))
+               timers := sortTimers state.timers
+               published := sortRecords state.published }
+
+/-- A key renamed, its state's lists sorted again. -/
+def rename (ρ : Renaming) (k : Key) : Key :=
+  let renamed := Id.run (key (ofRenaming ρ) k)
+  { renamed with state := sortStateKey renamed.state }
 
 /-- The canonical key of a key, and the points the renaming that gives it back
 (`rename`) expands each process's counts and child numbers to, with the turns
@@ -408,15 +435,22 @@ attribute [local simp] ofRenaming_pid ofRenaming_ref ofRenaming_count ofRenaming
 theorem signal_ofRenaming (ρ : Renaming) (s : Signal) : Id.run (signal (ofRenaming ρ) s) = ρ.signal s := by
   cases s <;> simp [signal, Renaming.signal]
 
+theorem children_ofRenaming (ρ : Renaming) (owner : PID) (counter : Nat) :
+    Id.run (children (ofRenaming ρ) owner counter) = ρ.renameChildren owner counter := by
+  unfold children Renaming.renameChildren
+  split <;> rfl
+
 theorem process_ofRenaming (ρ : Renaming) (owner : PID) (p : ProcessState) :
-    Id.run (process (ofRenaming ρ) owner p) = ρ.process owner p := by
-  simp [process, Renaming.process, entry, Renaming.entry, signal_ofRenaming, monitors, Renaming.monitors,
-    exiting]
+    sortProcess (Id.run (process (ofRenaming ρ) owner p)) = ρ.process owner p := by
+  simp [process, children_ofRenaming, Renaming.process, entry, Renaming.entry, signal_ofRenaming, monitors, Renaming.monitors,
+    exiting, sortProcess, Option.map_map, Function.comp_def]
   rfl
 
-theorem state_ofRenaming (ρ : Renaming) (s : State) : Id.run (state (ofRenaming ρ) s.key) = (ρ.state s).key := by
-  simp [state, State.key, Renaming.state, process_ofRenaming, timer, Renaming.timer, persistent, Renaming.persistent]
-  rfl
+theorem state_ofRenaming (ρ : Renaming) (s : State) :
+    sortStateKey (Id.run (state (ofRenaming ρ) s.key)) = (ρ.state s).key := by
+  simp [state, State.key, Renaming.state, timer, persistent, Renaming.persistent, sortStateKey,
+    List.map_map, Function.comp_def, process_ofRenaming]
+  exact ⟨rfl, rfl⟩
 
 theorem environment_ofRenaming (ρ : Renaming) (env : Environment) :
     Id.run (environment (ofRenaming ρ) env) = ρ.envOf env.currentPid env := by
@@ -490,14 +524,44 @@ theorem signal_comp (first second : Names Id) (s : Signal) :
     Id.run (signal second (Id.run (signal first s))) = Id.run (signal (first.comp second) s) := by
   cases s <;> simp [signal] <;> simp [Id.run]
 
-theorem process_comp (first second : Names Id) (owner : PID) (p : ProcessState) :
+/-- Names keep a process's counter of children apart from zero once it spawned
+any: they take the child it spawns next past the first. Renamings of keys
+the search relates do (`Lynx.Concurrent.Renaming.renameChildren`). -/
+def CountersKept (names : Names Id) (s : StateKey) : Prop :=
+  ∀ entry ∈ s.processes, entry.2.children = 0 ∨ 2 ≤ Id.run (names.number entry.1 (entry.2.children + 1))
+
+theorem children_run (names : Names Id) (owner : PID) (counter : Nat) :
+    Id.run (children names owner counter) =
+      if counter = 0 then 0 else Id.run (names.number owner (counter + 1)) - 1 := by
+  unfold children
+  split <;> rfl
+
+theorem children_comp (first second : Names Id) (owner : PID) (counter : Nat)
+    (kept : counter = 0 ∨ 2 ≤ Id.run (first.number owner (counter + 1))) :
+    Id.run (children second (first.pid owner) (Id.run (children first owner counter))) =
+      Id.run (children (first.comp second) owner counter) := by
+  rw [children_run, children_run, children_run]
+  by_cases zero : counter = 0
+  · simp [zero]
+  · have above := kept.resolve_left zero
+    have nonzero : Id.run (first.number owner (counter + 1)) - 1 ≠ 0 := by omega
+    simp only [zero, nonzero, ↓reduceIte]
+    have same : Id.run (first.number owner (counter + 1)) - 1 + 1 = Id.run (first.number owner (counter + 1)) := by
+      omega
+    rw [same]
+    rfl
+
+theorem process_comp (first second : Names Id) (owner : PID) (p : ProcessState)
+    (kept : p.children = 0 ∨ 2 ≤ Id.run (first.number owner (p.children + 1))) :
     Id.run (process second (first.pid owner) (Id.run (process first owner p))) =
       Id.run (process (first.comp second) owner p) := by
-  simp [process, entry, signal_comp, monitors, exiting] <;> simp [Id.run]
+  have counters := children_comp first second owner p.children kept
+  simp [process, entry, signal_comp, monitors, exiting] <;> simp [Id.run] at counters ⊢ <;> exact counters
 
-theorem state_comp (first second : Names Id) (s : StateKey) :
+theorem state_comp (first second : Names Id) (s : StateKey) (kept : CountersKept first s) :
     Id.run (state second (Id.run (state first s))) = Id.run (state (first.comp second) s) := by
-  simp [state, timer, persistent] <;> simp [Id.run] <;> intro a b _ <;> exact process_comp first second a b
+  simp [state, timer, persistent] <;> simp [Id.run] <;> intro a b inside <;>
+    exact process_comp first second a b (kept (a, b) inside)
 
 theorem environment_comp (first second : Names Id) (env : Environment) :
     Id.run (environment second (Id.run (environment first env))) =
@@ -536,12 +600,12 @@ private theorem filter_map_input (names : Names Id) (inputs : List Input) :
   simp only [bne_iff_ne, ne_eq] at kept ⊢
   exact fun same => kept (input_choose_nil names same)
 
-theorem key_comp (first second : Names Id) (k : Key) :
+theorem key_comp (first second : Names Id) (k : Key) (kept : CountersKept first k.state) :
     Id.run (key second (Id.run (key first k))) = Id.run (key (first.comp second) k) := by
   simp only [key, Id.run_bind, Id.run_pure, List.idRun_mapM, option_run_mapM, List.map_map, Option.map_map,
     Function.comp_def]
   congr 1
-  · exact state_comp first second k.state
+  · exact state_comp first second k.state kept
   · refine List.map_congr_left fun entry _ => ?_
     obtain ⟨pid, history⟩ := entry
     cases history with
@@ -564,7 +628,7 @@ theorem key_comp (first second : Names Id) (k : Key) :
 /-- Renaming by one renaming, then another. -/
 def _root_.Lynx.Concurrent.Renaming.comp (first second : Renaming) : Renaming where
   number parent n := second.number (first.name parent) (first.number parent n)
-  increasing _ _ _ lt := second.increasing _ _ _ (first.increasing _ _ _ lt)
+  injective _ _ _ same := first.injective _ _ _ (second.injective _ _ _ same)
   zero parent := by simp only [first.zero, second.zero]
   count owner n := second.count (first.name owner) (first.count owner n)
   countIncreasing _ _ _ lt := second.countIncreasing _ _ _ (first.countIncreasing _ _ _ lt)
@@ -600,11 +664,46 @@ theorem ofRenaming_comp (first second : Renaming) :
   · funext p; exact Renaming.comp_name first second p
   · funext r; exact Renaming.comp_ref first second r
 
+/-- Renaming a record sorted again, and sorting it again, is renaming it and
+sorting it again. -/
+theorem sortProcess_process (ρ : Renaming) (owner : PID) (p : ProcessState) :
+    sortProcess (Id.run (process (ofRenaming ρ) owner (sortProcess p))) =
+      sortProcess (Id.run (process (ofRenaming ρ) owner p)) := by
+  have pids : ∀ processIds : List PID,
+      sortPids ((sortPids processIds).map ρ.name) = sortPids (processIds.map ρ.name) := fun processIds =>
+    SortBy.sort_map_sort (key := id) (key' := id) pidBefore_order ρ.name (fun _ _ same => ρ.name_injective same)
+      processIds
+  rw [process_ofRenaming, process_ofRenaming]
+  cases exiting : p.exiting with
+  | none => simp [Renaming.process, sortProcess, exiting, pids]
+  | some exiting' => simp [Renaming.process, sortProcess, exiting, Renaming.exiting, pids]
+
+/-- Renaming a state key sorted again, and sorting it again, is renaming it and
+sorting it again. -/
+theorem sortStateKey_state (ρ : Renaming) (s : StateKey) :
+    sortStateKey (Id.run (state (ofRenaming ρ) (sortStateKey s))) = sortStateKey (Id.run (state (ofRenaming ρ) s)) := by
+  simp only [state, sortStateKey, Id.run_bind, Id.run_pure, List.idRun_mapM, List.map_map, Function.comp_def]
+  congr 1
+  · simp only [sortRecords]
+    rw [SortBy.sort_map_sort pidBefore_order _ fun _ _ same => ρ.name_injective (by simpa using same)]
+    simp only [List.map_map, Function.comp_def, ofRenaming_pid, run_name]
+    congr 1
+    refine List.map_congr_left fun entry _ => ?_
+    simp only [Prod.mk.injEq, true_and]
+    exact sortProcess_process ρ entry.1 entry.2
+  · simp only [sortTimers]
+    exact SortBy.sort_map_sort refBefore_order _ (fun _ _ same => ρ.ref_injective (by simpa [timer] using same)) _
+  · simp only [sortRecords]
+    exact SortBy.sort_map_sort pidBefore_order _ (fun _ _ same => ρ.name_injective (by simpa using same)) _
+
 /-- A key renamed by one renaming, then another, is renamed by both. -/
-theorem rename_comp (first second : Renaming) (k : Key) :
+theorem rename_comp (first second : Renaming) (k : Key) (kept : CountersKept (ofRenaming first) k.state) :
     rename second (rename first k) = rename (first.comp second) k := by
-  simp only [rename, ofRenaming_comp]
-  exact key_comp (ofRenaming first) (ofRenaming second) k
+  have keys := key_comp (ofRenaming first) (ofRenaming second) k kept
+  simp only [rename, ofRenaming_comp, ← keys]
+  simp only [key, Id.run_bind, Id.run_pure]
+  congr 1
+  rw [sortStateKey_state]
 
 /-! ### Erasing
 
@@ -651,8 +750,15 @@ attribute [local simp] term_pure terms_pure pairs_pure option_run_mapM' List.idR
 theorem signal_pure (s : Signal) : Id.run (signal Names.unchanged s) = s := by
   cases s <;> simp [signal] <;> simp [Id.run]
 
+theorem children_pure (owner : PID) (counter : Nat) : Id.run (children Names.unchanged owner counter) = counter := by
+  rw [children_run]
+  split
+  · simp_all
+  · show counter + 1 - 1 = counter
+    omega
+
 theorem state_pure (s : StateKey) : Id.run (state Names.unchanged s) = s := by
-  simp [state, process, entry, signal_pure, monitors, exiting, timer, persistent] <;> simp [Id.run]
+  simp [state, process, children_pure, entry, signal_pure, monitors, exiting, timer, persistent] <;> simp [Id.run]
 
 theorem environment_pure (env : Environment) : Id.run (environment Names.unchanged env) = env := by
   simp [environment] <;> simp [Id.run]

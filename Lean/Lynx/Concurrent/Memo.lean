@@ -540,7 +540,7 @@ inductive Task.Spawning : Task α → Prop
       Task.Spawning ⟨.schedule options child next, finish, none, loop⟩
 
 /-- What a process staging a persistent term update replies once it is visible. -/
-def _root_.Lynx.Request.stagedReply : Request → Term
+@[expose] public def _root_.Lynx.Request.stagedReply : Request → Term
   | .persistentErase _ => .atom "true"
   | _ => .atom "ok"
 
@@ -554,7 +554,7 @@ theorem State.request_continue {β : Type} {state state' : State} {processId : P
     (split at answered <;> (try simp_all)) <;> (split at answered <;> simp_all)
 
 /-- The task a task becomes as it takes in an input. -/
-def Task.replay (elapsed : PID → Nat → Nat) (task : Task α) : Input → Task α
+@[expose] public def Task.replay (elapsed : PID → Nat → Nat) (task : Task α) : Input → Task α
   | .env view => match task with
     | ⟨.get next, finish, none, loop⟩ => ⟨next view, finish, none, loop⟩
     | task => task
@@ -900,7 +900,7 @@ from, the inputs it took in since, the latest first, and their hash. -/
 public abbrev Hist := List (PID × PID × List Input × UInt64)
 
 /-- The task a first task becomes as it takes in inputs, the latest first. -/
-def replayAll (elapsed : PID → Nat → Nat) (root : Task α) (inputs : List Input) : Task α :=
+@[expose] public def replayAll (elapsed : PID → Nat → Nat) (root : Task α) (inputs : List Input) : Task α :=
   inputs.foldr (fun input task => task.replay elapsed input) root
 
 /-- Whether a task is in the turns of its loop. -/
@@ -1039,9 +1039,12 @@ def Explained (elapsed : PID → Nat → Nat) (roots : List (PID × Task α)) (t
 
 /-- The histories after a step of a configuration, from its key: what the
 process took in, the child it spawned, or the value it chose, which its task
-and the state give, whatever the step's event. -/
+and the state give, whatever the step's event. A child the history of its
+parent, its origin and inputs, has `fresh` start from itself, with no inputs,
+as a first task does, and its parent takes in the spawn without the child's
+pid, which it then ignores (`Templates`). -/
 @[expose] public def Hist.step (hist : Hist) (state : State) (tasks : List (PID × Task α)) (key : Key)
-    (_event : Event) : Hist :=
+    (_event : Event) (fresh : PID → List Input → PID → Bool := fun _ _ _ => false) : Hist :=
   match key with
   | .own processId =>
     match tasks.lookup processId with
@@ -1050,7 +1053,8 @@ and the state give, whatever the step's event. -/
       let extended := hist.extend processId input
       match input, hist.lookup processId with
       | .spawn child, some (origin, inputs, digest) =>
-        (child, origin, .child :: inputs, mixHash digest (hash Input.child)) :: extended
+        if fresh origin inputs child then (child, child, [], hash child) :: hist.extend processId (.spawn [0])
+        else (child, origin, .child :: inputs, mixHash digest (hash Input.child)) :: extended
       | _, _ => extended
     | none => hist
   | .handle processId =>
@@ -1545,15 +1549,31 @@ private theorem Task.own_spawn {state : State} {processId parent child : PID} {t
   | error e => cases e <;> simp [Task.own, Task.returned, Task.ended] at mem <;> subst mem <;> simp at spawned
   | _ => simp [Task.own, Task.returned, Task.ended] at mem <;> subst mem <;> simp at spawned
 
+/-- Children whose histories start from themselves (`Hist.step`) start as the
+roots that stand for them: replaying any history of a process about to spawn
+such a child, and the child's start, gives its root, and the process goes on
+alike whatever pid the child gets. -/
+def Templates (elapsed : PID → Nat → Nat) (roots : List (PID × Task α)) (fresh : PID → List Input → PID → Bool) :
+    Prop :=
+  ∀ origin root inputs child, roots.lookup origin = some root → Settles elapsed root inputs →
+    (replayAll elapsed root inputs).Spawning → fresh origin inputs child = true →
+    roots.lookup child = some (replayAll elapsed root (.child :: inputs)) ∧
+      ∀ pid, (replayAll elapsed root inputs).replay elapsed (.spawn pid) =
+        (replayAll elapsed root inputs).replay elapsed (.spawn [0])
+
+theorem Templates.none (elapsed : PID → Nat → Nat) (roots : List (PID × Task α)) :
+    Templates elapsed roots (fun _ _ _ => false) := fun _ _ _ _ _ _ _ fresh => by cases fresh
+
 /-- Every tagged step keeps every task explained by the histories it leads to. -/
 theorem Explained.step {elapsed : PID → Nat → Nat} {roots : List (PID × Task α)} {state : State}
     {tasks : List (PID × Task α)} {finished : Option (Except Exception α)} {hist : Hist}
-    {key : Key} {event : Event} {next : Config α} {forced : Bool}
+    {key : Key} {event : Event} {next : Config α} {forced : Bool} {fresh : PID → List Input → PID → Bool}
     (explained : Explained elapsed roots tasks hist) (within : state.elapsed = elapsed)
+    (templates : Templates elapsed roots fresh)
     (distinct : tasks.Pairwise fun entry entry' => entry.1 ≠ entry'.1)
     (mem : (key, event, next, forced) ∈ (Config.running state tasks finished false).taggedSteps)
     (distinctNext : next.distinctTasks = true) :
-    Explained elapsed roots next.tasks (hist.step state tasks key event) := by
+    Explained elapsed roots next.tasks (hist.step state tasks key event fresh) := by
   simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
     Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap,
     Prod.mk.injEq] at mem
@@ -1584,7 +1604,7 @@ theorem Explained.step {elapsed : PID → Nat → Nat} {roots : List (PID × Tas
       · rename_i child origin' inputs' digest' spawned history'
         obtain ⟨-, childTask, member⟩ := Task.own_spawn possible ((Task.ownInput_spawn possible).mp spawned)
         have : (other.1 == child) = false := by simp [apart other mem _ member]
-        simp [List.lookup_cons, this, lookup_extend_other _ _ (others other mem)]
+        split <;> simp [List.lookup_cons, this, lookup_extend_other _ _ (others other mem)]
       · exact lookup_extend_other _ _ (others other mem)
     · intro entry member
       rcases replay entry member with ⟨same, replayedEntry⟩ | ⟨differ, spawned, replayedEntry⟩
@@ -1593,6 +1613,33 @@ theorem Explained.step {elapsed : PID → Nat → Nat} {roots : List (PID × Tas
           cases wait
           · rfl
           · simp [Task.own] at possible
+        by_cases spawnFresh : ∃ child, task.ownInput state processId = .spawn child ∧ fresh origin inputs child = true
+        · -- The process spawns a child that starts fresh: it takes in the spawn without the pid.
+          obtain ⟨child, spawnedC, isFresh⟩ := spawnFresh
+          have spawning : (replayAll elapsed root inputs).Spawning := by
+            rw [replayed]; exact Task.own_spawning possible ((Task.ownInput_spawn possible).mp spawnedC)
+          obtain ⟨-, ignoring⟩ := templates origin root inputs child rooted anchored.1 spawning isFresh
+          have notForever : ¬ task.WaitsForever := fun forever => by
+            have := (forever.own possible).2
+            rw [spawnedC] at this
+            cases this
+          obtain ⟨replayed', anchored'⟩ := push_explained (input := .spawn [0]) replayed anchored
+            (fun same => by cases same) (fun _ _ same => by cases same) (fun _ _ same => by cases same)
+            (fun _ same => by cases same) (fun forever => absurd forever notForever)
+            (Task.continues_of (fun _ same => by cases same) (fun _ _ _ same => by cases same))
+            (fun same => by cases same)
+          have sameTask : task.replay elapsed (.spawn [0]) = task.replay elapsed (.spawn child) := by
+            have := (ignoring child).symm
+            rwa [replayed] at this
+          refine ⟨origin, pushInput (.spawn [0]) inputs, pushDigest origin digest (.spawn [0]), root, ?_, rooted, ?_, ?_⟩
+          · rw [same]
+            have differ : (processId == child) = false := by
+              simp [Ne.symm (Task.own_spawn possible ((Task.ownInput_spawn possible).mp spawnedC)).1]
+            rw [spawnedC, history]
+            simp only [isFresh, ↓reduceIte, List.lookup_cons, differ]
+            exact lookup_extend_self history
+          · rw [replayed', sameTask, replayedEntry, within, spawnedC]
+          · rw [replayedEntry, within, spawnedC, ← sameTask]; exact anchored'
         obtain ⟨notChild, started, turning, idling⟩ :=
           ownInput_valid elapsed (state := state) (processId := processId) idle
         obtain ⟨replayed', anchored'⟩ := push_explained replayed anchored notChild
@@ -1606,16 +1653,31 @@ theorem Explained.step {elapsed : PID → Nat → Nat} {roots : List (PID × Tas
           · rename_i child origin' inputs' digest' spawned' history'
             have : (processId == child) = false := by
               simp [Ne.symm (Task.own_spawn possible ((Task.ownInput_spawn possible).mp spawned')).1]
-            simp only [List.lookup_cons, this]
-            exact lookup_extend_self history
+            split
+            · rename_i isFresh
+              rw [history] at history'
+              simp only [Option.some.injEq, Prod.mk.injEq] at history'
+              obtain ⟨rfl, rfl, rfl⟩ := history'
+              exact absurd ⟨child, spawned', isFresh⟩ spawnFresh
+            · simp only [List.lookup_cons, this]
+              exact lookup_extend_self history
           · exact lookup_extend_self history
         · rw [replayed', replayedEntry, within]
         · rw [replayedEntry, within]; exact anchored'
-      · refine ⟨origin, .child :: inputs, mixHash digest (hash Input.child), root, ?_, rooted, ?_,
+      · by_cases isFresh : fresh origin inputs entry.1 = true
+        · have spawning : (replayAll elapsed root inputs).Spawning := by
+            rw [replayed]; exact Task.own_spawning possible spawned
+          have template := (templates origin root inputs entry.1 rooted anchored.1 spawning isFresh).1
+          refine ⟨entry.1, [], hash entry.1, _, ?_, template, ?_, ⟨trivial, fun _ found => by cases found⟩⟩
+          · rw [(Task.ownInput_spawn possible).mpr spawned, history]; simp [isFresh]
+          · show replayAll elapsed _ [] = _
+            rw [replayAll_cons, replayed, replayedEntry, within]
+            rfl
+        refine ⟨origin, .child :: inputs, mixHash digest (hash Input.child), root, ?_, rooted, ?_,
           ⟨anchored.1, fun idle => ?_, Task.continues_of (fun _ h => by cases h) (fun _ _ _ h => by cases h),
             fun same => (by cases same), fun _ => by rw [replayed]; exact Task.own_spawning possible spawned⟩,
           fun _ found => by cases found⟩
-        · rw [(Task.ownInput_spawn possible).mpr spawned, history]; simp
+        · rw [(Task.ownInput_spawn possible).mpr spawned, history]; simp [isFresh]
         · rw [replayAll_cons, replayed, replayedEntry, within]
         · rw [replayed] at idle
           have := (idle.own possible).1
@@ -2701,7 +2763,7 @@ private theorem checkCore_sound [DecidableEq α] [Hashable α] {store : Store α
       intro key' event next forced mem
       have within' : (Config.running state tasks finished false).Within elapsed := within
       exact ⟨Config.within_of_tagged within' pairwise mem, fun distinctNext =>
-        Explained.step explained within.2.1 pairwise mem distinctNext⟩
+        Explained.step explained within.2.1 (Templates.none _ _) pairwise mem distinctNext⟩
     have body : checkSleep accept (height + 1) sleep (.running state tasks finished exhausted) = true ∧
         height ≤ depth ∧ Valid (Holds accept elapsed roots) v' := by
       unfold checkSleep

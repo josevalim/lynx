@@ -1,6 +1,7 @@
 module
 
 public import Lynx.Concurrent.Commute
+import Lynx.Concurrent.Orders
 
 /-! Foundations for proving that steps `checkSleep` takes as commuting reach
 the same configuration in either order. States keep their records sorted by
@@ -274,10 +275,10 @@ private def State.Sorted (state : State) : Prop := Lynx.Concurrent.Sorted state.
 
 variable {elapsed : PID → Nat → Nat}
 
-/-- A state whose records are sorted, with the time elapsed when timers are
-canceled, which no step changes. -/
+/-- A state whose records, published states and timers are sorted, with the
+time elapsed when timers are canceled, which no step changes. -/
 private def State.Within (elapsed : PID → Nat → Nat) (state : State) : Prop :=
-  state.Sorted ∧ state.elapsed = elapsed ∧ Lynx.Concurrent.Sorted state.published
+  state.Sorted ∧ state.elapsed = elapsed ∧ Lynx.Concurrent.Sorted state.published ∧ TimersSorted state.timers
 
 private theorem State.Within.set {state : State} (sorted : state.Within elapsed) (processId : PID) (process : ProcessState) :
     (state.set processId process).Within elapsed :=
@@ -296,15 +297,21 @@ private theorem State.Within.modify {state : State} (sorted : state.Within elaps
 private theorem State.Within.normalize {state : State} (sorted : state.Within elapsed) : state.normalize.Within elapsed :=
   ⟨Lynx.Concurrent.Sorted.normalize sorted.1, sorted.2⟩
 
-private theorem State.Within.timers {state : State} (sorted : state.Within elapsed) (timers : List Timer) :
-    ({ state with timers } : State).Within elapsed := sorted
+private theorem State.Within.timers {state : State} (sorted : state.Within elapsed) {timers : List Timer}
+    (timersSorted : TimersSorted timers) : ({ state with timers } : State).Within elapsed :=
+  ⟨sorted.1, sorted.2.1, sorted.2.2.1, timersSorted⟩
+
+private theorem State.Within.canceled {state : State} (sorted : state.Within elapsed) {timers : List Timer}
+    (timersSorted : TimersSorted timers) (canceled : Bool) :
+    ({ state with timers, timerCanceled := canceled } : State).Within elapsed :=
+  ⟨sorted.1, sorted.2.1, sorted.2.2.1, timersSorted⟩
 
 private theorem State.Within.staged {state : State} (sorted : state.Within elapsed) (staged : Option Update) :
     ({ state with persistent.staged := staged } : State).Within elapsed := sorted
 
 private theorem State.Within.publish {state : State} (sorted : state.Within elapsed) (processId : PID)
     (published : Term) : (state.publish processId published).Within elapsed :=
-  ⟨sorted.1, sorted.2.1, Lynx.Concurrent.Sorted.insertRecord sorted.2.2 processId published⟩
+  ⟨sorted.1, sorted.2.1, Lynx.Concurrent.Sorted.insertRecord sorted.2.2.1 processId published, sorted.2.2.2⟩
 
 private theorem State.Within.commit {state : State} (sorted : state.Within elapsed) : state.commit.Within elapsed := by
   unfold State.commit; split
@@ -378,7 +385,7 @@ private theorem State.Within.terminate {state : State} (sorted : state.Within el
   dsimp only
   generalize (Kernel.foldl _ [] _ : List PID) = links
   generalize hstate : State.set _ _ _ = start
-  have : start.Within elapsed := hstate ▸ (sorted.timers _).set _ _
+  have : start.Within elapsed := hstate ▸ (sorted.timers (sorted.2.2.2.filter _)).set _ _
   clear hstate
   simp only [Kernel.foldl_eq]
   induction links generalizing start with
@@ -423,7 +430,7 @@ private theorem State.Within.phases {state next : State} (sorted : state.Within 
     · simp at mem
 
 private theorem State.Within.fire {state : State} (sorted : state.Within elapsed) (timer : Timer) : (state.fire timer).Within elapsed :=
-  (sorted.timers _).enqueue _ _ _
+  (sorted.timers (sorted.2.2.2.filter _)).enqueue _ _ _
 
 private theorem State.Within.spawnWith {state : State} (sorted : state.Within elapsed) (processId : PID) (options : SpawnOptions) :
     (state.spawnWith processId options).2.Within elapsed := by
@@ -459,8 +466,10 @@ macro_rules
       | exact (State.Within.modify ‹_› _ _).append _ _
       | exact State.Within.allocate ‹_› _
       | exact ((State.Within.allocate ‹_› _).unpark _).modify _ _
-      | exact (State.Within.allocate ‹_› _).timers _
-      | exact (State.Within.timers ‹_› _).modify _ _
+      | exact (State.Within.allocate ‹_› _).timers ((State.Within.allocate ‹_› _).2.2.2.insertTimer _)
+      | exact (State.Within.timers ‹_› (‹State.Within _ _›.2.2.2.filter _)).modify _ _
+      | exact State.Within.timers ‹_› (‹State.Within _ _›.2.2.2.filter _)
+      | exact (State.Within.canceled ‹_› (‹State.Within _ _›.2.2.2.filter _) _).modify _ _
       | exact State.Within.staged ‹_› _
       | exact State.Within.unpark ‹_› _
       | exact State.Within.staged (State.Within.unpark ‹_› _) _
@@ -610,9 +619,11 @@ private def Config.Within (elapsed : PID → Nat → Nat) : Config α → Prop
 
 private theorem State.Within.initial (env : Environment) (elapsed : PID → Nat → Nat) :
     (State.initial env elapsed).Within elapsed :=
-  ⟨by simp [State.Sorted, State.initial, Lynx.Concurrent.Sorted], rfl, by simp [State.initial, Lynx.Concurrent.Sorted]⟩
+  ⟨by simp [State.Sorted, State.initial, Lynx.Concurrent.Sorted], rfl, by simp [State.initial, Lynx.Concurrent.Sorted],
+    TimersSorted.nil⟩
 
-/-- Every step keeps the records sorted. -/
+/-- Every step keeps the records, the published states and the timers sorted,
+and the time elapsed. -/
 private theorem Config.Within.step {config next : Config α} {event : Event} (sorted : config.Within elapsed)
     (step : Step config event next) : next.Within elapsed := by
   cases config with
@@ -646,7 +657,7 @@ private theorem Config.Within.step {config next : Config α} {event : Event} (so
         · rw [Task.choices_state possible]; exact sorted
       unfold Transition.apply
       split
-      · exact ⟨.nil, this.2.1, .nil⟩
+      · exact ⟨.nil, this.2.1, .nil, TimersSorted.nil⟩
       · exact this.normalize
     · obtain ⟨next', phase, same⟩ := phased
       simp only [Prod.mk.injEq] at same

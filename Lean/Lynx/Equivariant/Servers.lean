@@ -718,11 +718,13 @@ theorem idle.equivariant (ρ : Renaming) (owner : PID) : Rel ρ owner idle idle 
   lynx_internal_equivariant
 
 /-- A law's root is related to itself by every renaming that keeps the root's
-children, when its servers and roles are kept by it. -/
-theorem root.equivariant {ρ : Renaming} (children : ∀ n, ρ.number [] n = n) (owner : PID)
+children, when its servers and roles are kept by it, and by every renaming when
+it does not publish, as it then checks no pid it spawned. -/
+theorem root.equivariant {ρ : Renaming} {publishes : Bool} (rootFixed : publishes = false ∨ ∀ n, ρ.number [] n = n)
+    (owner : PID)
     (dispatcher : Dispatcher) (dispatching : dispatcher.Equivariant ρ) (servers : List Server) (roles : List Role)
     (serversFixed : ∀ server ∈ servers, server.Fixed ρ) (rolesFixed : ∀ role ∈ roles, role.Fixed ρ)
-    (moves instances : Nat) (publishes : Bool) (unlimited : Bool) :
+    (moves instances : Nat) (unlimited : Bool) :
     Rel ρ owner (root dispatcher servers roles moves instances publishes unlimited)
       (root dispatcher servers roles moves instances publishes unlimited) := by
   unfold root
@@ -749,6 +751,11 @@ theorem root.equivariant {ρ : Renaming} (children : ∀ n, ρ.number [] n = n) 
       pidList_rename, Term.renameEntries_eq, List.map_map, Function.comp_def]
   rw [actualRenamed]
   generalize Term.tuple #[GenServer.list (started.map (·.2)), pidList spawned] = actual
+  -- Without publishing, the root checks no pids, so any renaming relates it.
+  rcases rootFixed with off | children
+  · subst off
+    simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+    exact idle.equivariant ρ owner
   have expectedFixed : (Term.tuple #[pidList (serverPids (servers.map fun server : Server => server.name)),
       pidList (clientPids servers.length (roles.map fun role : Role => role.name) instances)]).rename ρ =
       Term.tuple #[pidList (serverPids (servers.map fun server : Server => server.name)),
@@ -818,7 +825,16 @@ macro_rules
     -- Each entry of the program's function table, related to its renamings.
     repeat' first | exact True.intro | refine ⟨?_, ?_⟩
     all_goals (dsimp only [Lynx.Term.FunEntry.Equivariant]; lynx_internal_equivariant)
-  refine Lynx.Servers.root.equivariant children [] dispatcher dispatching _ _ ?_ ?_ _ _ _ _
+  refine Lynx.Servers.root.equivariant ?rootFixed [] dispatcher dispatching _ _ ?_ ?_ _ _ _
+  case rootFixed =>
+    -- A root that publishes checks the pids it spawned, so only renamings that
+    -- keep every child relate it.
+    first
+      | exact Or.inr children
+      | (refine Or.inr fun n => children n ?_; simp [Lynx.Servers.roleGroups]; done)
+      | exact Or.inl rfl
+      | fail "lynx_root_equivariant: a root that publishes checks the pids it spawned against those \
+          it predicted, so renamings that permute the instances of a role do not relate it"
   all_goals try
     simp only [List.forall_mem_cons, List.not_mem_nil, false_imp_iff, implies_true, and_true,
       Lynx.Servers.Server.Fixed, Lynx.Servers.Role.Fixed]
