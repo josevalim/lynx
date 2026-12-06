@@ -7,7 +7,8 @@
 # laws find a run where the second locker takes the lock, and a run that
 # finishes for each number of times the lockers may lock. Another holds for two
 # lockers taking any number of turns, exploring the lock's configurations up
-# to renaming their pids and references until no new one is found. The
+# to renaming their pids and references until no new one is found, in compiled
+# code, which it trusts. The
 # last law holds for any number of lockers, each taking any number of turns:
 # rather than exploring runs, its proof shows that every callback keeps the
 # lock's invariant, and that the lockers only call the lock. The server and
