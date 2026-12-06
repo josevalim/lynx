@@ -1863,8 +1863,8 @@ defmodule JsonProofsTest do
           obtain ⟨first, rest, encoded, digits, zero⟩ := Erlang.erlang.integer_to_binary_decimal x
           refine ⟨first, rest, ?_, encoded, digits, zero⟩
           simp only [Erlang.erlang.«integer_to_binary/1», Except.ok.injEq,
-            Term.bitstring.injEq] at encoded
-          rw [textOf, encoded.1]
+            Term.bitstring.injEq, ByteArray.mk.injEq] at encoded
+          simpa [textOf] using congrArg Array.toList encoded.1
 
         -- A number embedded in the input, followed by a separator, continues with its value.
         have element : ∀ (x : Int) (pre post : List UInt8) (b : UInt8) (separator : b.toNat = 44

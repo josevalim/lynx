@@ -93,7 +93,7 @@ inductive Json where
   | obj : List (Key × Json) → Json
 
 /-- The decimal text `integer_to_binary/1` writes for an integer. -/
-@[expose] def textOf (x : Int) : List UInt8 := (toString x).toUTF8.data.toList
+@[expose] def textOf (x : Int) : List UInt8 := Lynx.Conversions.signedRadix 10 x
 
 /-- The text `float_to_binary(Float, [short])` writes for a float. -/
 @[expose] def floatText (f : Term.FiniteFloat) : List UInt8 :=
