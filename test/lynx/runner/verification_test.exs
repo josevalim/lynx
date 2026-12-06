@@ -106,7 +106,9 @@ defmodule Lynx.Runner.VerificationTest do
     assert [
              %{
                status: :error,
-               diagnostics: [%{message: "lynx_concurrent_kernel: the kernel did not evaluate" <> _}]
+               diagnostics: [
+                 %{message: "lynx_concurrent_kernel: the kernel did not evaluate" <> _}
+               ]
              },
              %{status: :ok},
              %{status: :error, diagnostics: [%{message: "unexpected axiom: " <> _}]}
