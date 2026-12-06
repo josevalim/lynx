@@ -3230,7 +3230,9 @@ private theorem Config.forced_phase {state : State} {tasks : List (PID Ã— Task Î
 
 private theorem State.spawnEffect_unshared (state : State) (processId : PID) (options : SpawnOptions) :
     (state.spawnEffect processId options).Unshared := by
-  unfold State.spawnEffect; dsimp only; unshared
+  unfold State.spawnEffect
+  refine Effect.Unshared.andThen (Effect.Unshared.andThen (Effect.Unshared.andThen (Effect.Unshared.put _ _)
+    (Effect.Unshared.put _ _)) ?_) ?_ <;> split <;> unshared
 
 private theorem State.exitSignalEffect_unshared (state : State) (target source : PID) (reason : Term)
     (linked normalKills : Bool) : (state.exitSignalEffect target source reason linked normalKills).Unshared := by
