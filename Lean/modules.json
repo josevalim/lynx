@@ -195,8 +195,7 @@
   "copy/2": {"pure": true},
   "copy/1": {"pure": true}},
  "Elixir.Lynx.Client":
- {"choose/1": {"pure": false},
-  "__choices__/1": {"pure": false}},
+ {"choose/1": {"pure": false}, "__choices__/1": {"pure": false}},
  "Elixir.GenServer":
  {"stop/3": {"pure": false},
   "stop/2": {"pure": false},
