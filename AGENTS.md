@@ -105,18 +105,19 @@ depend on what they observe.
 
 Those laws also relate each function their programs run to its run on renamed
 arguments, so every built-in, and every helper the decoder emits to build or
-match bitstrings, needs an equivariance lemma, on its marked variant when it
-has one: `f.equivariant`, or `f.equivariantResult` and `f.equivariantExcept`
-for a built-in over any monad, which translated code runs in `Result` or
-`Except`. `lynx_internal_equivariant_remaining`, at the end of
+match bitstrings but those the tactic below unfolds, needs an equivariance
+lemma, on its marked variant when it has one: `f.equivariant`, or
+`f.equivariantResult` and `f.equivariantExcept` for a built-in over any monad,
+which translated code runs in `Result` or `Except`. `lynx_internal_equivariant_remaining`, at the end of
 `Lynx/Equivariant/Builtins.lean` and `Lynx/Equivariant/Servers.lean`, proves
 one from its definition for each that has none, and for the helpers in
-`Lynx.Binary`, `Lynx.Conversions`, `Lynx.Hashing` and `Lynx.Sets` they call,
-and fails on one it cannot prove unless `unproven` lists it. Prove such a
-function or helper by hand before the command, in
-`Lynx/Equivariant/Builtins.lean`, as `Lynx.Conversions.charList`, or in
-`Lynx/Equivariant/Servers.lean` for those of the modules after `later`.
-Programs that call one `unproven` lists cannot have such laws yet.
+`Lynx.Binary`, `Lynx.Conversions`, `Lynx.Hashing`, `Lynx.Sets` and
+`Lynx.Term.Bitstring` they call, and fails on one it cannot prove. It follows
+matches, `if`s, steps in `Except`, `Result` and `Option`, and calls with
+lemmas, so write helpers by structural recursion rather than with folds or
+`mapM`. Prove by hand, before the command, a function or helper it cannot
+prove, in `Lynx/Equivariant/Builtins.lean`, as `Lynx.Conversions.charList`,
+or in `Lynx/Equivariant/Servers.lean` for those of the modules after `later`.
 
 ### Concurrency
 
