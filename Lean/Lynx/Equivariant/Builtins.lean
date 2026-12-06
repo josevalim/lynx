@@ -844,6 +844,12 @@ public theorem _root_.Erlang.erlang.«cancel_timer/1_marked».equivariant (ρ : 
       (Erlang.erlang.«cancel_timer/1_marked» dispatcher (reference.rename ρ)) := by
   cases reference <;> exact rel_error rfl
 
+/-- Character codes hold no pids or references. -/
+public theorem _root_.Lynx.Conversions.charList.equivariant (ρ : Renaming) (bytes : List UInt8) :
+    Lynx.Conversions.charList (Renames.rename ρ bytes) = Term.rename ρ (Lynx.Conversions.charList bytes) := by
+  simp only [rename_bytes, Lynx.Conversions.charList, ← list_rename, Term.renameList_eq, List.map_map]
+  congr 1
+
 public theorem _root_.Erlang.erlang.«atom_to_list/1».equivariant (ρ : Renaming) (atom : Term) :
     XRel ρ (Erlang.erlang.«atom_to_list/1» atom) (Erlang.erlang.«atom_to_list/1» (atom.rename ρ)) := by
   cases atom <;> try rfl
@@ -1059,16 +1065,12 @@ public theorem _root_.Erlang.erlang.«spawn_monitor/1».equivariant (ρ : Renami
 which programs with laws over any number of turns cannot call. Remove a
 function once its lemma is proven. -/
 public meta def unproven : Array Lean.Name :=
-  #[(`Erlang.binary).str "copy/1", (`Erlang.binary).str "copy/2", (`Erlang.binary).str "encode_unsigned/1",
-    (`Erlang.binary).str "last/1", (`Erlang.binary).str "match/2", (`Erlang.binary).str "match/3",
+  #[(`Erlang.binary).str "match/2", (`Erlang.binary).str "match/3",
     (`Erlang.binary).str "split/2", (`Erlang.binary).str "split/3",
     (`Erlang.erlang).str "binary_to_atom/1", (`Erlang.erlang).str "binary_to_atom/2",
-    (`Erlang.erlang).str "binary_to_float/1", (`Erlang.erlang).str "binary_to_integer/1",
-    (`Erlang.erlang).str "float_to_binary/2", (`Erlang.erlang).str "integer_to_binary/2",
     (`Erlang.erlang).str "iolist_size/1", (`Erlang.erlang).str "iolist_to_binary/1",
     (`Erlang.erlang).str "list_to_bitstring/1", (`Erlang.erlang).str "list_to_integer/1",
-    (`Erlang.erlang).str "list_to_integer/2", (`Erlang.erlang).str "integer_to_list/1",
-    (`Erlang.erlang).str "integer_to_list/2",
+    (`Erlang.erlang).str "list_to_integer/2",
     (`Erlang.erts_internal).str "mc_iterator/1_marked",
     (`Erlang.maps).str "filter/2_marked", (`Erlang.maps).str "intersect_with/3_marked",
     (`Erlang.maps).str "iterator/1_marked", (`Erlang.maps).str "merge_with/3_marked",
