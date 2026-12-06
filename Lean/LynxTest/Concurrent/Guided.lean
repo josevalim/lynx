@@ -1,11 +1,13 @@
 module
 
 import Lynx.Modules.Erlang.erlang
+import Lynx.Modules.Erlang.maps
 import Lynx
 import Lynx.Runner.Elab
 -- Hints are computed in the interpreter, which needs the runtime's compiled
 -- code, including the private declarations it calls.
 meta import Lynx.Modules.Erlang.erlang
+meta import Lynx.Modules.Erlang.maps
 meta import Lynx
 meta import all Lynx.Concurrent.Memo
 
@@ -142,6 +144,18 @@ error: lynx_concurrent_kernel: the kernel did not evaluate the check to `true`. 
 -/
 #guard_msgs in
 example (depth : Nat) : check accept depth (.start {} two fun _ _ => 0) = true := by lynx_concurrent_kernel
+
+/-- A program that lists a map's keys, whose order only compiled code computes. -/
+private def listsKeys : Result := Result.ofExcept (Erlang.maps.«keys/1» (.map [(.atom "a", .nil)]))
+
+-- The kernel cannot enumerate a map, and says so.
+/--
+error: lynx_concurrent_kernel: the kernel did not evaluate the check to `true`. Its program may enumerate a map, as `maps:keys/1`, `maps:to_list/1` or `maps:fold/3` do, whose order only compiled code computes: if so, check the law in compiled code with `trust: :native`. Otherwise, it is false, or the kernel cannot evaluate it, as when it needs the value of a variable, such as a law's input or the time elapsed when a timer yet to fire is canceled, or calls a function only compiled code runs. A run also fails when a loop runs out of the turns the call depth gives it, as a server's does after as many callbacks as the depth: a larger depth lets it go on. `lynx_counterexample` shows a failing run, when there is one.
+-/
+#guard_msgs in
+example : check (fun last => match last.outcome with | .ok (.cons (.atom "a") .nil) => true | _ => false) 60
+    (.start {} listsKeys fun _ _ => 0) = true := by
+  lynx_concurrent_kernel
 
 -- Compiled code checks for one elapsed time, so it rejects runs canceling a
 -- timer yet to fire (`Checked.uncanceled`), which the kernel checks for every
