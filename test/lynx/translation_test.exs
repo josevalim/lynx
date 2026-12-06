@@ -393,8 +393,8 @@ defmodule Lynx.TranslationTest do
       laws =
         cerl("""
         -module(laws).
-        -export([ensures/2]).
-        ensures(_, States) -> is_map(States).
+        -export([ensures/3]).
+        ensures(_, Servers, _Clients) -> is_map(Servers).
         """)
 
       translation =
@@ -498,8 +498,8 @@ defmodule Lynx.TranslationTest do
       laws =
         cerl("""
         -module(laws).
-        -export([ensures/2]).
-        ensures(_, States) -> is_map(States).
+        -export([ensures/3]).
+        ensures(_, Servers, _Clients) -> is_map(Servers).
         """)
 
       law = %{law | config: %{servers: %{counter: {:server, Lynx.var(:n)}}, clients: %{}}}
@@ -526,8 +526,8 @@ defmodule Lynx.TranslationTest do
       laws =
         cerl("""
         -module(laws).
-        -export([ensures/2]).
-        ensures(_, \#{servers := \#{counter := [{Pid, _}]}}) -> Pid ! hello, true.
+        -export([ensures/3]).
+        ensures(_, \#{counter := [\#{pid := Pid}]}, _) -> Pid ! hello, true.
         """)
 
       law = %{law | config: %{servers: %{counter: {:server, Lynx.var(:n)}}, clients: %{}}}
@@ -561,8 +561,8 @@ defmodule Lynx.TranslationTest do
       laws =
         cerl("""
         -module(laws).
-        -export([ensures/2, invariant/2]).
-        ensures(_, _) -> true.
+        -export([ensures/3, invariant/2]).
+        ensures(_, _, _) -> true.
         invariant(N, State) -> State =:= N.
         """)
 
@@ -625,16 +625,16 @@ defmodule Lynx.TranslationTest do
       concurrent =
         cerl("""
         -module(laws).
-        -export([ensures/2, invariant/2]).
-        ensures(_, _) -> true.
+        -export([ensures/3, invariant/2]).
+        ensures(_, _, _) -> true.
         invariant(_, State) -> self() ! State, true.
         """)
 
       sequential =
         cerl("""
         -module(laws).
-        -export([ensures/2, invariant/2]).
-        ensures(_, _) -> true.
+        -export([ensures/3, invariant/2]).
+        ensures(_, _, _) -> true.
         invariant(_, State) -> put(last, State), true.
         """)
 
@@ -672,8 +672,8 @@ defmodule Lynx.TranslationTest do
       end
     end
 
-    test "reject variables named state or states", %{translation: translation, law: law} do
-      for var <- [:state, :states] do
+    test "reject variables named state, servers or clients", %{translation: translation, law: law} do
+      for var <- [:state, :servers, :clients] do
         law = %{law | name: {:law, [Lynx.var(var)]}}
 
         assert_raise ArgumentError,
@@ -744,10 +744,11 @@ defmodule Lynx.TranslationTest do
       end
     end
 
-    test "require an ensures function receiving the pids", %{translation: translation, law: law} do
+    test "require an ensures function receiving the servers and clients",
+         %{translation: translation, law: law} do
       law = %{law | name: {:ensures, []}, config: %{servers: %{}, clients: %{}}}
 
-      assert_raise CompileError, ~r"undefined function :laws.ensures/1", fn ->
+      assert_raise CompileError, ~r"undefined function :laws.ensures/2", fn ->
         Translation.verify(translation, :laws, [law])
       end
     end

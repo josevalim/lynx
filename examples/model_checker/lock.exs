@@ -99,7 +99,7 @@ defmodule LockProofsTest do
       config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {ChoosingLocker, argument}}},
       bound: [turns: 1, instances: 2],
       invariants: [lock: state.holder != nil or state.waiting == []],
-      ensures: match?([{_, %{holder: nil, waiting: []}}], states.servers.lock),
+      ensures: match?([%{state: %{holder: nil, waiting: []}}], servers.lock),
       proof: ~LEAN"""
       lynx_check
       """
@@ -109,7 +109,7 @@ defmodule LockProofsTest do
     server_law lockers_may_lock,
       config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {ChoosingLocker, nil}}},
       bound: [turns: 1, instances: 2],
-      reaches: match?([_, {_, %{locks: 1}}], states.clients.lockers),
+      reaches: match?([_, %{state: %{locks: 1}}], clients.lockers),
       proof: ~LEAN"""
       lynx_check
       """

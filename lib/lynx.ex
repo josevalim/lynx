@@ -799,11 +799,12 @@ defmodule Lynx do
       => {module, arg}}}`, where arguments may contain the law's variables.
       `:bound` is `[turns: k, instances: n]`, for `n` clients of each role
       taking at most `k` turns each. Their `:ensures` or `:reaches` receives
-      the final states of the servers and clients, at the end of a run. They
-      may also set `:invariants`, a list of server names and the names of
-      properties of their states, and `:publishes`, whether the servers
-      record their states for the law's properties.
-      Without publishing, `:ensures` and `:reaches` receive `[]`. See
+      the final states of the servers and of the clients, at the end of a
+      run, as two arguments after the law's. They may also set
+      `:invariants`, a list of server names and the names of properties of
+      their states, and `:publishes`, whether the servers record their
+      states for the law's properties. Without publishing, `:ensures` and
+      `:reaches` receive `[]` for both. See
       `Lynx.Case.server_law/2` for more information.
 
     * `:proof` (required) — the Lean tactic proof, as a binary or as a

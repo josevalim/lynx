@@ -471,7 +471,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Servers.spawnRole",
   "Lynx.Servers.spawnRoles",
   "Lynx.Servers.startServers",
-  "Lynx.Servers.statePairs",
+  "Lynx.Servers.stateEntries",
   "Lynx.Servers.statesOf",
   "Lynx.Servers.verdict",
   "Lynx.Term.FunEntry.Equivariant",

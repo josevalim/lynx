@@ -277,7 +277,7 @@ defmodule Lynx.Case do
         requires: is_integer(n) and n >= 0,
         config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {Locker, n}}},
         bound: [turns: 3, instances: 2],
-        ensures: length(states.clients.lockers) == 2,
+        ensures: length(clients.lockers) == 2,
         proof: ~LEAN"..."
 
   The law runs the servers and clients of its configuration. `:config` maps
@@ -467,26 +467,29 @@ defmodule Lynx.Case do
 
     * `:requires`, `:ensures`, `:reaches`, `:proof`, and `:trust` — as in
       `law/2`. `:ensures` and `:reaches` are evaluated at the end of a run,
-      once it settled, and may read `states`, the final states of the servers
-      and clients, each with its pid, in spawn order:
+      once it settled, and may read `servers` and `clients`, the final states
+      of the servers and of the clients, each with its pid, by name, in spawn
+      order:
 
-          %{servers: %{lock: [{pid, state}]}, clients: %{lockers: [{pid, state}, ...]}}
+          servers = %{lock: [%{pid: pid, state: state}]}
+          clients = %{lockers: [%{pid: pid, state: state}, ...]}
 
-      Every server records each state its callbacks return, where invariants
-      are checked, and every client the state it exits with, once its turns
-      are used or `c:Lynx.Client.turn/1` stops it, which no other process
-      sees until the client ends. So at the end, `states` holds every
-      server's current state, the state its last finished callback returned,
-      and every client's last one. Recording adds steps that every run takes
-      alone, so servers only record in laws whose property reads `states`,
-      while clients always do, as the run checks that they ended without
-      failing. In laws whose property reads `states`, the root then also
-      checks that the servers and clients are its first children, failing
-      with `{:lynx_pids, pids}` otherwise, as when a server spawns a process
-      in `c:GenServer.init/1`.
-      The translated arities of `ensures` and `reaches` are increased by one.
-      Like invariants, they may only depend on `states` and the law's
-      arguments. They may apply function values, as `Enum` functions do, and
+      Each server name has a list of one instance. Every server records each
+      state its callbacks return, where invariants are checked, and every
+      client the state it exits with, once its turns are used or
+      `c:Lynx.Client.turn/1` stops it, which no other process sees until the
+      client ends. So at the end, `servers` holds every server's current
+      state, the state its last finished callback returned, and `clients`
+      every client's last one. Recording adds steps that every run takes
+      alone, so servers only record in laws whose property reads `servers`
+      or `clients`, while clients always do, as the run checks that they
+      ended without failing. In laws whose property reads them, the root then
+      also checks that the servers and clients are its first children,
+      failing with `{:lynx_pids, pids}` otherwise, as when a server spawns a
+      process in `c:GenServer.init/1`.
+      The translated arities of `ensures` and `reaches` are increased by two.
+      Like invariants, they may only depend on `servers`, `clients` and the
+      law's arguments. They may apply function values, as `Enum` functions do, and
       a run meets them only when they return `true` without raising,
       exhausting the depth, or applying a function value that needs a
       process.
@@ -518,9 +521,9 @@ defmodule Lynx.Case do
   waiting, after spawning every server and client, every server, and only
   them, is left, each waiting in its loop for its next message, and the law's
   `ensures:` or `reaches:` property holds of the final states
-  (`Lynx.Servers.meets`). With `servers` servers and `clients` clients in
-  total, an `ensures:` law states that every run settles, as `Lynx.concurrent` does of outcomes, and
-  a `reaches:` law that some run does, as `Lynx.reachable` does:
+  (`Lynx.Servers.meets`). With, say, 1 server and 2 clients in total, an
+  `ensures:` law states that every run settles, as `Lynx.concurrent` does of
+  outcomes, and a `reaches:` law that some run does, as `Lynx.reachable` does:
 
   ```lean
   ∃ depth : Nat, Lynx.Servers.concurrent 1 2 (Lynx.Servers.meets ...)
@@ -572,7 +575,7 @@ defmodule Lynx.Case do
     # in the module body, so the translator checks it.
     {expected, reaches?, proof} = law_options(env, opts, [:config, :bound, :invariants], false)
 
-    for param <- [:state, :states, :lynx_turns, :lynx_instances], param in params do
+    for param <- [:state, :servers, :clients, :lynx_turns, :lynx_instances], param in params do
       compile_error!(env, "server law arguments cannot be named #{param}")
     end
 
@@ -668,20 +671,25 @@ defmodule Lynx.Case do
         end
       end
 
-    # A property that does not read `states` is given `[]`, so the states
-    # are bound out of reach, and a macro reading them fails to compile.
-    states =
+    # A property that reads neither `servers` nor `clients` is given `[]` for
+    # both, so they are bound out of reach, and a macro reading them fails to
+    # compile.
+    {servers, clients} =
       if law_publishes?,
-        do: {:states, [generated: true], nil},
-        else: Macro.unique_var(:states, __MODULE__)
+        do: {{:servers, [generated: true], nil}, {:clients, [generated: true], nil}},
+        else: {Macro.unique_var(:servers, __MODULE__), Macro.unique_var(:clients, __MODULE__)}
 
     # The property of a law that gives `:ensures` or `:reaches`.
     ensures =
       if expected != nil do
         quote generated: true do
           @doc false
-          def unquote(property_name)(unquote_splicing(helper_args), unquote(states)),
-            do: unquote(expected)
+          def unquote(property_name)(
+                unquote_splicing(helper_args),
+                unquote(servers),
+                unquote(clients)
+              ),
+              do: unquote(expected)
         end
       end
 
@@ -702,12 +710,15 @@ defmodule Lynx.Case do
     {law, Keyword.take(opts, [:trust, :bound]), definition}
   end
 
-  # Whether an expression reads the `states` variable.
+  # Whether an expression reads the `servers` or `clients` variable.
   defp reads_states?(expression) do
     {_, found?} =
       Macro.prewalk(expression, false, fn
-        {:states, _, context} = ast, _found? when is_atom(context) -> {ast, true}
-        ast, found? -> {ast, found?}
+        {var, _, context} = ast, _found? when var in [:servers, :clients] and is_atom(context) ->
+          {ast, true}
+
+        ast, found? ->
+          {ast, found?}
       end)
 
     found?

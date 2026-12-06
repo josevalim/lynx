@@ -21,10 +21,10 @@ checks the expectation of their pids, and waits while they run. -/
 namespace LynxTest.Servers
 open Lynx Lynx.Servers Erlang.erlang
 
-/-- Accept the states of a counter and its callers when `check` holds of them. -/
-private def counterStates (instances : Nat) (check : Term → Bool) : Concurrent.State → Bool :=
+/-- Accept the states of a counter and of its callers when `check` holds of them. -/
+private def counterStates (instances : Nat) (check : Term → Term → Bool) : Concurrent.State → Bool :=
   meets [.atom "counter"] [.atom "callers"] instances true
-    [fun states => .ok (.atom (if check states then "true" else "false"))]
+    [fun servers clients => .ok (.atom (if check servers clients then "true" else "false"))]
 
 private def same (expected actual : Term) : Bool :=
   Term.equalExact (Term.fuel expected actual) expected actual
@@ -39,16 +39,16 @@ private def rootEnds (expected : Outcome Term) : Concurrent.Config Term → Bool
 and the clients published as they ended, with their pids: the counter counted both bumps, and
 the callers kept the servers' map. -/
 theorem checks_read_final_states :
-    Concurrent.check (settled 1 2 (counterStates 2 (same (.map [
-        (.atom "servers", .map [(.atom "counter", pairs [([1], .integer 2)])]),
-        (.atom "clients", .map [(.atom "callers",
-          pairs [([2], .map [(.atom "counter", .pid [1])]), ([3], .map [(.atom "counter", .pid [1])])])])]))))
+    Concurrent.check (settled 1 2 (counterStates 2 fun servers clients =>
+        same (.map [(.atom "counter", entries [([1], .integer 2)])]) servers &&
+        same (.map [(.atom "callers",
+          entries [([2], .map [(.atom "counter", .pid [1])]), ([3], .map [(.atom "counter", .pid [1])])])]) clients))
       128 (.start {} (Lynx.Servers.root deep [⟨.atom "counter", .atom "counter", counter, .integer 0⟩]
         [⟨.atom "callers", caller, .nil⟩] 1 2 true)) = true := by decide +kernel
 
 /-- A check that does not hold at the end keeps every run from settling. -/
 theorem false_check_fails :
-    Concurrent.check (fun last => !settled 1 1 (counterStates 1 fun _ => false) last) 64
+    Concurrent.check (fun last => !settled 1 1 (counterStates 1 fun _ _ => false) last) 64
       (.start {} (Lynx.Servers.root deep [⟨.atom "counter", .atom "counter", counter, .integer 0⟩]
         [⟨.atom "callers", caller, .nil⟩] 1 1 true)) = true := by
   decide +kernel
@@ -129,10 +129,10 @@ theorem ignored_server_fails :
 configuration. -/
 theorem roots_start_in_order :
     Concurrent.check (settled 2 2 (meets [.atom "first", .atom "second"] [.atom "a", .atom "b"] 1 true
-        [fun states => .ok (.atom (if same states (.map [
-          (.atom "servers", .map [(.atom "first", pairs [([1], .integer 0)]),
-            (.atom "second", pairs [([2], .integer 0)])]),
-          (.atom "clients", .map [(.atom "a", pairs [([3], .nil)]), (.atom "b", pairs [([4], .nil)])])])
+        [fun servers clients => .ok (.atom (if
+          same (.map [(.atom "first", entries [([1], .integer 0)]), (.atom "second", entries [([2], .integer 0)])])
+            servers &&
+          same (.map [(.atom "a", entries [([3], .nil)]), (.atom "b", entries [([4], .nil)])]) clients
           then "true" else "false"))])) 128
       (.start {} (Lynx.Servers.root deep
         [⟨.atom "first", .atom "counter", counter, .integer 0⟩,
@@ -261,11 +261,10 @@ private def counting : Client.Callbacks :=
 
 /-- A check comparing the counter's count with the sum of the clients'
 counts. -/
-private def compareCounts (compare : Int → Int → Bool) : Term → Result
-  | .map [(.atom "servers", .map [(_, .cons (.tuple ⟨[.pid [1], .integer total]⟩) .nil)]),
-      (.atom "clients", .map [(_, clients)])] =>
+private def compareCounts (compare : Int → Int → Bool) : Term → Term → Result
+  | .map [(_, .cons (.map [(_, .pid [1]), (_, .integer total)]) .nil)], .map [(_, clients)] =>
     pure (.atom (if compare total (counted clients) then "true" else "false"))
-  | _ => pure (.atom "malformed")
+  | _, _ => pure (.atom "malformed")
 
 /-- A process publishes the state it recorded as it returns. -/
 theorem returned_publishes_recorded :
@@ -317,8 +316,8 @@ theorem killed_publishes_nothing :
 /-- The checks read at the end the state each client exits with: after two
 turns, the counter counted every bump the caller counted. -/
 theorem checks_read_last_states :
-    Concurrent.check (settled 1 1 (counterStates 1 fun states =>
-        match compareCounts (· == ·) states with
+    Concurrent.check (settled 1 1 (counterStates 1 fun servers clients =>
+        match compareCounts (· == ·) servers clients with
         | .ok (.atom "true") => true
         | _ => false))
       1024 (.start {} (Lynx.Servers.root deep [⟨.atom "counter", .atom "counter", counter, .integer 0⟩]

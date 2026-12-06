@@ -202,22 +202,22 @@ defmodule Lynx.ServersTest do
   # The counter's count is the number of bumps its clients made, counted by
   # applying a function value of a program whose function values may call
   # the counter.
-  def counted?([{_, count}], bumpers),
-    do: count == :lists.foldl(fn {_, %{bumps: bumps}}, sum -> bumps + sum end, 0, bumpers)
+  def counted?([%{state: count}], bumpers),
+    do: count == :lists.foldl(fn %{state: %{bumps: bumps}}, sum -> bumps + sum end, 0, bumpers)
 
   # Every count a client was given is below the counter's.
-  def behind?([{_, count}], bumpers), do: seen_below?(count, bumpers)
+  def behind?([%{state: count}], bumpers), do: seen_below?(count, bumpers)
 
   defp seen_below?(_count, []), do: true
-  defp seen_below?(count, [{_, %{seen: nil}} | bumpers]), do: seen_below?(count, bumpers)
+  defp seen_below?(count, [%{state: %{seen: nil}} | bumpers]), do: seen_below?(count, bumpers)
 
-  defp seen_below?(count, [{_, %{seen: seen}} | bumpers]),
+  defp seen_below?(count, [%{state: %{seen: seen}} | bumpers]),
     do: seen < count and seen_below?(count, bumpers)
 
   # Servers that defer their replies with `GenServer.reply/2` are verified in
   # examples/model_checker/lock.exs, too costly to run here.
   laws "counter" do
-    # Tests: `ensures:` reading `states` at the end of every run, servers
+    # Tests: `ensures:` reading `servers` and `clients` at the end of every run, servers
     # recording their states, `Lynx.Client.choices/1` (the count
     # matches the bumps whichever way each client chooses, including
     # stopping), a check applying function values, and the kernel
@@ -229,7 +229,7 @@ defmodule Lynx.ServersTest do
         clients: %{bumpers: {ChoosingBumper, argument}}
       },
       bound: [turns: 1, instances: 2],
-      ensures: counted?(states.servers.counter, states.clients.bumpers),
+      ensures: counted?(servers.counter, clients.bumpers),
       proof: ~LEAN"""
       lynx_check
       """
@@ -241,7 +241,7 @@ defmodule Lynx.ServersTest do
       config: %{servers: %{counter: {Counter, 0}}, clients: %{bumpers: {SeeingBumper, nil}}},
       bound: [turns: 1, instances: 2],
       invariants: [counter: is_integer(state) and state >= 0],
-      ensures: behind?(states.servers.counter, states.clients.bumpers),
+      ensures: behind?(servers.counter, clients.bumpers),
       trust: :native,
       proof: ~LEAN"""
       lynx_counterexample
@@ -254,13 +254,13 @@ defmodule Lynx.ServersTest do
     server_law bumpers_may_bump,
       config: %{servers: %{counter: {Counter, 0}}, clients: %{bumpers: {ChoosingBumper, nil}}},
       bound: [turns: 1, instances: 2],
-      reaches: match?([_, {_, %{bumps: 1}}], states.clients.bumpers),
+      reaches: match?([_, %{state: %{bumps: 1}}], clients.bumpers),
       proof: ~LEAN"""
       lynx_check
       """
 
-    # Tests: a law whose property does not read `states`, so no server
-    # records its states, `Lynx.Client.choose/1` on a range, and a law argument the
+    # Tests: a law whose property reads neither `servers` nor `clients`, so no
+    # server records its states, `Lynx.Client.choose/1` on a range, and a law argument the
     # clients receive in a struct and branch on, which the proof takes from
     # `requires:` case by case.
     server_law bumpers_may_finish(most),
