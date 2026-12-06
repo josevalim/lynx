@@ -8,6 +8,7 @@ public import Lynx.Concurrent.Trace
 public import Lynx.Servers.Counterexample
 public import Lynx.Runner.Equivariant
 import Lynx.Concurrent.Closure
+import Lynx.Servers.Closed
 
 /-! Elaborators and simplification procedures for translated programs and their proofs.
 
@@ -355,6 +356,24 @@ end Counterexample
 section Kernel
 open Lean Meta Elab Tactic
 
+/-- Prove a goal with a theorem the kernel alone checks, whose proof is `value`
+and which takes the goal's locals, as arguments or, for those let-bound, as
+`let`s. -/
+private meta def closeByTheorem (goal : MVarId) (auxName : Name) (value : Expr) : MetaM Unit :=
+  goal.withContext do
+    let type ← instantiateMVars (← goal.getType)
+    let locals ← (← getLCtx).foldlM (init := #[]) fun locals decl =>
+      return if decl.isImplementationDetail then locals else locals.push decl
+    -- Let-bound locals become `let`s of the theorem, so only the others are arguments.
+    let arguments := (locals.filter fun decl => !decl.isLet).map (·.toExpr)
+    let locals := locals.map (·.toExpr)
+    let closedType ← mkForallFVars locals type
+    let closedValue ← mkLambdaFVars locals value
+    let levelParams := (collectLevelParams {} closedType).params.toList
+    let name ← mkAuxDeclName auxName
+    addDecl (.thmDecl { name, levelParams, type := closedType, value := closedValue })
+    goal.assign (mkAppN (mkConst name (levelParams.map mkLevelParam)) arguments)
+
 /-- Prove a goal `lhs = true` by kernel evaluation, as `lynx_check_kernel` does. -/
 private meta def closeByKernel (goal : MVarId) (tactic : String := "lynx_check_kernel") : MetaM Unit :=
   goal.withContext do
@@ -363,18 +382,7 @@ private meta def closeByKernel (goal : MVarId) (tactic : String := "lynx_check_k
     let some (_, _, rhs) := type.eq? | throwError expected
     unless rhs.isConstOf ``Bool.true do throwError expected
     if type.hasMVar then throwError "{tactic} expects a goal without metavariables"
-    let locals ← (← getLCtx).foldlM (init := #[]) fun locals decl =>
-      return if decl.isImplementationDetail then locals else locals.push decl
-    -- Let-bound locals become `let`s of the theorem, so only the others are arguments.
-    let arguments := (locals.filter fun decl => !decl.isLet).map (·.toExpr)
-    let locals := locals.map (·.toExpr)
-    let closedType ← mkForallFVars locals type
-    let closedValue ← mkLambdaFVars locals
-      (mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.true))
-    let levelParams := (collectLevelParams {} closedType).params.toList
-    let name ← mkAuxDeclName `_lynx_check_kernel
-    addDecl (.thmDecl { name, levelParams, type := closedType, value := closedValue })
-    goal.assign (mkAppN (mkConst name (levelParams.map mkLevelParam)) arguments)
+    closeByTheorem goal `_lynx_check_kernel (mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.true))
 
 /-- Close a closed goal `lhs = true` as `native_decide` does, evaluating `lhs`
 in compiled code (`evaluateApart`) and asserting the result with an axiom. -/
@@ -480,6 +488,30 @@ syntax (name := kernelTactic) "lynx_check_kernel" : tactic
     evalTactic (← `(tactic| refine Lynx.Concurrent.Checked.everyElapsed fun _ => ?_))
   guideCheck
   closeByKernel (← getMainGoal)
+  replaceMainGoal []
+
+/-- Prove what the closure search assumes of a law's ghosts
+(`Lynx.Concurrent.Closure.GhostsAlike`) by evaluating both sides of it in the
+kernel, which finds them alike much faster than the elaborator unifies them. -/
+@[tactic Lynx.Servers.ghostsAlikeTactic] public meta def evalGhostsAlike : Tactic := fun _ => do
+  let goal ← getMainGoal
+  goal.withContext do
+    let type := (← instantiateMVars (← goal.getType)).cleanupAnnotations
+    let expected := "lynx_ghosts_alike expects a goal `Lynx.Concurrent.Closure.GhostsAlike computation time groups`"
+    unless type.isAppOf ``Lynx.Concurrent.Closure.GhostsAlike do throwError expected
+    if type.hasMVar then throwError "lynx_ghosts_alike expects a goal without metavariables"
+    let some (sides, lhs, rhs) := (← whnf type).eq? | throwError expected
+    try
+      -- Checked here rather than in the background, so that a failure is
+      -- caught below.
+      withOptions (Elab.async.set · false) do
+        closeByTheorem goal `_lynx_ghosts_alike (mkApp2 (mkConst ``Eq.refl [← getLevel sides]) sides lhs)
+    catch error =>
+      -- Only sides the kernel finds apart, not its running out of time or
+      -- memory, show the ghosts are not alike.
+      unless Kernel.isDefEq (← getEnv) (← getLCtx) lhs rhs matches .ok false do throw error
+      throwError "lynx_ghosts_alike: evaluation finds that the root goes on differently with the pid of a \
+        client it spawns, or that two instances of a role start differently"
   replaceMainGoal []
 
 /-- Prove a closed goal `lhs = true` by evaluating `lhs` in compiled code, as
