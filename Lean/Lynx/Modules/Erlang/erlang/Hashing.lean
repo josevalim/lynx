@@ -234,6 +234,25 @@ theorem phash2_range_bounded (term : Term) (range : Nat) (positive : 0 < range)
   obtain ⟨n, rfl⟩ : ∃ n, range = n + 1 := ⟨range - 1, by omega⟩
   exact ⟨(hash2 term).toNat % (n + 1), by simp [«phash2/2», bounded], Nat.mod_lt _ positive⟩
 
+/-- `phash2/2` returns an integer or raises `badarg`. -/
+theorem phash2_integer_or_badarg (term range : Term) :
+    «phash2/2» term range = .error (.error (.atom "badarg")) ∨
+      ∃ hash : Nat, «phash2/2» term range = .ok (.integer hash) := by
+  unfold «phash2/2»
+  split
+  · split
+    · exact .inr ⟨_, rfl⟩
+    · exact .inl rfl
+  · exact .inl rfl
+
+/-- `phash2/2` raises `badarg` for a range that is not an integer. -/
+theorem phash2_badarg_of_not_integer (term range : Term) (other : ∀ n, range ≠ .integer n) :
+    «phash2/2» term range = .error (.error (.atom "badarg")) := by
+  unfold «phash2/2»
+  split
+  · exact absurd rfl (other _)
+  · rfl
+
 /-! Exactly equal terms hash equally. -/
 
 /-- Lists related element by element. -/
