@@ -2961,9 +2961,12 @@ public theorem check_of_checkMemoTerm {accept : Config Term → Bool} {depth : N
 public def memoHintsTerm (accept : Config Term → Bool) (depth : Nat) (config : Config Term) : MemoHint :=
   memoHints accept depth config
 
-/-- `memoHintsTerm` as numbers (`MemoHint.codes`). -/
-public def memoHintCodesTerm (accept : Config Term → Bool) (depth : Nat) (config : Config Term) : List Nat :=
-  ((memoHintsTerm accept depth config).codes #[]).toList
+/-- Whether `checkMemoTerm` accepts, and `memoHintsTerm` as numbers
+(`MemoHint.codes`), from one run. -/
+public def memoHintCodesTerm (accept : Config Term → Bool) (depth : Nat) (config : Config Term) :
+    Bool × List Nat :=
+  let (checked, memo) := checkWith Memo.native accept depth config (.explore []) { tracing := true }
+  (checked, ((Memo.hintsOf memo.trace).codes #[]).toList)
 
 /-- `checkGuided` for programs returning terms. -/
 @[expose] public def checkGuidedTerm (accept : Config Term → Bool) (depth : Nat) (hints : MemoHint)

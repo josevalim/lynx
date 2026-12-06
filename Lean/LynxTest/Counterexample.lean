@@ -69,6 +69,20 @@ example : Concurrent.Checked (hello ·.outcome) 32 race := by
   lynx_counterexample
   lynx_check_kernel
 
+/-- A loop that takes two turns, then has none left. -/
+private def twoTurns : Result :=
+  let turn : Term → Result := fun _ => .request (.iterate 0 .nil) fun _ => .ok .nil
+  .request (.iterate 2 .nil) turn
+
+-- A process left waiting because its loop ran out of turns is named.
+/--
+error: Found a schedule where the program leaves <0> blocked, <0> waiting forever as its loop ran out of turns (a server's loop has as many as the call depth):
+-/
+#guard_msgs in
+example : Concurrent.check (·.outcome matches .ok _) 32 (.start {} twoTurns) = true := by
+  lynx_counterexample
+  cbv
+
 /-- Locals a tactic introduced are in the search's context. -/
 example : ∀ elapsed, Concurrent.check (answered ·.outcome) 32 (.start {} race elapsed) = true := by
   intro elapsed
