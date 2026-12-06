@@ -333,6 +333,7 @@ private def expectedDeclarations : Array String := #[
   "Erlang.erlang.«hd/1»",
   "Erlang.erlang.«integer_to_binary/1»",
   "Erlang.erlang.«integer_to_binary/2»",
+  "Erlang.erlang.«integer_to_list/1»",
   "Erlang.erlang.«iolist_size/1»",
   "Erlang.erlang.«iolist_to_binary/1»",
   "Erlang.erlang.«is_atom/1»",
