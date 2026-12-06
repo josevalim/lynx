@@ -87,14 +87,21 @@ depend on what they observe.
 ### Concurrency
 
 Processes are modeled by the labelled transition system in `Lynx/Concurrent.lean`
-(`Config`, `Step`, `State.request`), and concurrent laws are proven by evaluating
-`Lynx.Concurrent.check` (`Lynx/Concurrent/Reduction.lean`). Exploring with sleep
-sets and forced steps (`checkSleep`, `Lynx/Concurrent/Commute.lean`) rests on
-frames and forced steps, and `checkSleep_sound` (`Lynx/Concurrent/Forced.lean`)
+(`Config`, `Step`, `State.request`). Laws over every run are proven by evaluating
+`Lynx.Concurrent.check` (`Lynx/Concurrent/Reduction.lean`), which explores with
+sleep sets and forced steps (`checkSleep`, `Lynx/Concurrent/Commute.lean`),
+through variants that skip the configurations they checked already
+(`checkMemo` and `checkGuided`, `Lynx/Concurrent/Memo.lean`). `checkSleep_sound` (`Lynx/Concurrent/Forced.lean`)
 proves it covers every run: steps apart by their frames commute
-(`Config.commutes_of_apart`), and every other step commutes with or absorbs a
-forced step (`Config.forced_square`). Programs without races are proven from one
-run (`Lynx/Concurrent/Confluence.lean`). Parity with OTP's behaviour is
+(`Config.commutes_of_apart`, `Lynx/Concurrent/Frames.lean`, on
+`Lynx/Concurrent/Diamond.lean`), and every other step commutes with or absorbs a
+forced step (`Config.forced_square`). Laws over any number of turns are proven
+by a closure search (`Lynx/Concurrent/Closure/Core.lean`, sound by `closed_sound`
+in `Lynx/Concurrent/Closure.lean`) over configurations up to renaming their pids
+and references (`Lynx/Concurrent/Rename.lean`, `Lynx/Concurrent/Canonical.lean`)
+and the turns their loops have left (`Lynx/Concurrent/Turns.lean`). Laws over any
+number of clients and turns are proven from what each process records and sends
+(`Lynx/Concurrent/Publishes.lean`). Parity with OTP's behaviour is
 fundamental. Precision may be traded for proof performance, never parity.
 So a new process BIF, or a change to one, goes through every layer:
 
@@ -133,21 +140,38 @@ So a new process BIF, or a change to one, goes through every layer:
    steps of the same process, must commute with it or absorb it.
    Not every such signal qualifies: a link or monitor signal to a process that has
    exited is not inert, because it is answered with an exit or a `DOWN`.
-5. Register the BIF's purity in `@runtime_purity` (`lib/lynx/translation.ex`) and
+5. Cover it in the other layers that case on requests:
+   - How the request and its reply rename with pids and references
+     (`Renaming.request` and `request_state`, `Lynx/Concurrent/Rename.lean`), and
+     the BIF's equivariance (`f.equivariant`, `Lynx/Equivariant/Builtins.lean`),
+     or a marked variant when it observes more of them than equality (see
+     "Erlang functions"), for laws over any number of turns.
+   - Whether it observes the monitor signals processes park
+     (`Request.observesParked`, `Lynx/Concurrent.lean`).
+   - What it records or sends (`Lynx/Concurrent/Publishes.lean`), for laws over
+     any number of clients and turns.
+   - How it keeps the time elapsed, which only canceling a timer yet to fire
+     reads (`State.retime_request`, `Lynx/Concurrent/Elapsed.lean`).
+   - Memoization (`Lynx/Concurrent/Memo.lean`) and the closure search
+     (`Lynx/Concurrent/Closure/Core.lean`), when it waits, as `persistentAwait`
+     does.
+6. Register the BIF's purity in `@runtime_purity` (`lib/lynx/translation.ex`) and
    regenerate `Lean/modules.json` if its signature changed.
-6. Test it in `LynxTest/Modules/Signals.lean` with kernel-checked closed programs
+7. Test it in `LynxTest/Modules/Signals.lean` with kernel-checked closed programs
    for each OTP behavior, including races where the order of steps changes the
    reply, and update `LynxTest/PublicApi.lean`.
-7. Keep `checkSleep_sound` proven: a change to frames, forced steps or
-   normalization extends the proofs in `Lynx/Concurrent/Frames.lean`,
-   `Lynx/Concurrent/Forced.lean` and `Lynx/Concurrent/Confluence.lean`, and
-   `LynxTest/Concurrent.lean` audits their axioms. Before trusting such a change, also audit it executably: over every
+8. Keep `checkSleep_sound` and `closed_sound` proven: a change to frames, forced
+   steps or normalization extends the proofs in `Lynx/Concurrent/Frames.lean`,
+   `Lynx/Concurrent/Diamond.lean`, `Lynx/Concurrent/Sleep.lean`,
+   `Lynx/Concurrent/Forced.lean`,
+   `Lynx/Concurrent/Memo.lean`, `Lynx/Concurrent/Closure/Core.lean` and
+   `Lynx/Concurrent/Closure.lean`, and `LynxTest/Concurrent.lean` audits their axioms. Before trusting such a change, also audit it executably: over every
    configuration reachable from closed programs that use the BIF, check that
    steps reported as commuting reach the same configuration in either order,
    and that the steps `check` takes alone lose no terminal configuration.
    Audits only cover the races the programs exercise, so write programs for
    each race (for example, a timer whose destination dies).
-8. Measure the concurrent examples (`examples/concurrency`, `examples/elixir/task.exs`):
+9. Measure the concurrent examples (`examples/concurrency`, `examples/elixir/task.exs`):
    explored configurations and kernel time, before and after.
 
 ### Build time
