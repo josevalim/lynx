@@ -16,15 +16,15 @@ open Lynx
 
 attribute [local instance high] Kernel.pidBEq
 
-/-- The states a request records or publishes. -/
+/-- The states a request records. -/
 @[expose] def _root_.Lynx.Request.states : Request → Term → Prop
   | .record recorded, state => state = recorded
-  | .publish published _, state => state = published
   | _, _ => False
 
-/-- What the processes of a run may do: record or publish states, and receive
-messages, by PID. Every process may receive the `EXIT` and `DOWN` messages
-the runtime sends, as it does when they trap exits or monitor processes. -/
+/-- What the processes of a run may do: record states, which they publish as
+they end, and receive messages, by PID. Every process may receive the `EXIT`
+and `DOWN` messages the runtime sends, as it does when they trap exits or
+monitor processes. -/
 structure Allowed where
   records : PID → Term → Prop
   receives : PID → Term → Prop
@@ -828,8 +828,6 @@ private theorem State.Kept.request {ok : Allowed} {base : State} {except : PID �
     {count : Option Nat} (code : ∀ reply, Result.Publishes ok processId count (next reply)) :
     (state.request processId next query).Kept ok base except processId count := by
   cases query with
-  | publish published check =>
-    exact good.publish (allowed _ rfl)
   | record recorded =>
     exact good.modify (fun _ record => ⟨fun state found => by cases found; exact allowed _ rfl, record.2.1, record.2.2⟩)
       fun _ => rfl

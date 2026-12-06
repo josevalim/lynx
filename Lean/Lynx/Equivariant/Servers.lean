@@ -136,7 +136,7 @@ theorem observed.equivariant {ρ : Renaming} (callbacks : Callbacks) (owner : PI
     Rel ρ owner (observed callbacks state next) (observed callbacks (state.rename ρ) next') := by
   unfold observed
   split
-  · exact rel_request (ρ.requestRenamed_record state) fun _ => rest
+  · exact rel_request rfl fun _ => rest
   · exact rest
 
 theorem holds.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant : callbacks.Equivariant ρ)

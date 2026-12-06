@@ -1344,7 +1344,7 @@ theorem state_forgetMonitor (state : State) (watcher : PID) (target : Option PID
 
 /-! ### Requests and computations -/
 
-/-- A renamed request. A check of published states is kept as it is (`RequestRenamed`). -/
+/-- A renamed request. -/
 @[expose] def request : Request → Request
   | .monitor target alias => .monitor (ρ.name target) alias
   | .demonitor reference flush info => .demonitor (ρ.ref reference) flush info
@@ -1362,51 +1362,9 @@ theorem state_forgetMonitor (state : State) (watcher : PID) (target : Option PID
   | .persistentPut key value new => .persistentPut (key.rename ρ) (value.rename ρ) new
   | .persistentErase key => .persistentErase (key.rename ρ)
   | .persistentAwait => .persistentAwait
-  | .publish published check => .publish (published.rename ρ) check
   | .record recorded => .record (recorded.rename ρ)
   | .choose domain => .choose (domain.map (Term.rename ρ))
   | .iterate fuel argument => .iterate fuel (argument.rename ρ)
-
-/-- A check of published states that gives the renamed result for the renamed
-states, as a law's check does when it observes names only as the model does. -/
-def CheckRenamed (check check' : Check) : Prop :=
-  ∀ published : List (PID × Term),
-    check'.run (published.map fun entry => (ρ.name entry.1, entry.2.rename ρ)) = (check.run published).rename ρ
-
-theorem CheckRenamed.of {check check' : Check} (checks : ∀ published : List (PID × Term),
-      check'.run (published.map fun entry => (ρ.name entry.1, entry.2.rename ρ)) = (check.run published).rename ρ) :
-    ρ.CheckRenamed check check' := checks
-
-/-- A request renamed, with a check of published states that gives the renamed
-result for the renamed states. -/
-def RequestRenamed : Request → Request → Prop
-  | .publish published check, .publish published' check' =>
-      published' = published.rename ρ ∧ Option.Rel ρ.CheckRenamed check check'
-  | query, query' => query' = ρ.request query
-
-/-- Publishing a renamed state without a check is related to publishing it. -/
-theorem requestRenamed_publish (published : Term) :
-    ρ.RequestRenamed (.publish published none) (.publish (published.rename ρ) none) :=
-  ⟨rfl, .none⟩
-
-/-- Publishing a renamed state with a check that gives the renamed verdict. -/
-theorem requestRenamed_publish_check (published : Term) {check check' : Option Check}
-    (checks : Option.Rel ρ.CheckRenamed check check') :
-    ρ.RequestRenamed (.publish published check) (.publish (published.rename ρ) check') :=
-  ⟨rfl, checks⟩
-
-/-- A request other than publishing is related to its renaming. -/
-theorem requestRenamed_of_eq {query query' : Request} (unpublished : ∀ published check, query ≠ .publish published check)
-    (same : query' = ρ.request query) : ρ.RequestRenamed query query' := by
-  subst same
-  cases query with
-  | publish published check => exact absurd rfl (unpublished published check)
-  | _ => rfl
-
-/-- Recording a renamed state. -/
-theorem requestRenamed_record (recorded : Term) :
-    ρ.RequestRenamed (.record recorded) (.record (recorded.rename ρ)) :=
-  ρ.requestRenamed_of_eq (fun _ _ same => by cases same) rfl
 
 end Renaming
 
@@ -1441,7 +1399,7 @@ inductive ResultRenamed (ρ : Renaming) : PID → {β β' : Type} → (β → β
       (continues : ∀ found found', Option.Rel matched found found' →
         ResultRenamed ρ owner related (next found) (next' found')) :
       ResultRenamed ρ owner related (.receive timeout select next) (.receive timeout select' next')
-  | request {owner : PID} {β β' : Type} {related : β → β' → Prop} {query query' next next'} : ρ.RequestRenamed query query' →
+  | request {owner : PID} {β β' : Type} {related : β → β' → Prop} {query query' next next'} : query' = ρ.request query →
       (∀ value, ResultRenamed ρ owner related (next value) (next' (value.rename ρ))) →
       ResultRenamed ρ owner related (.request query next) (.request query' next')
 
@@ -1531,25 +1489,10 @@ theorem state_elapsed (state : State) (processId : PID) :
 theorem request_state {β β' : Type} {related : β → β' → Prop} (state : State) (fits : ρ.Fits state)
     (processId : PID) (alive : state.alive processId) {next : Term → Result β} {next' : Term → Result β'}
     (nexts : ∀ value, ResultRenamed ρ processId related (next value) (next' (value.rename ρ)))
-    {query query' : Request} (renamed : ρ.RequestRenamed query query') :
+    {query query' : Request} (renamed : query' = ρ.request query) :
     AnswerRenamed ρ processId related (state.request processId next query)
       ((ρ.state state).request (ρ.name processId) next' query') := by
   cases query with
-  | publish published check =>
-    cases query' with
-    | publish published' check' =>
-      obtain ⟨rfl, checks⟩ := renamed
-      simp only [State.request]
-      rw [← state_publish]
-      cases checks with
-      | none => exact .reply (Term.atom "ok") _
-      | some checked =>
-        have reply := checked (state.publish processId published).published
-        have published : (ρ.state (state.publish processId published)).published =
-            (state.publish processId published).published.map fun entry => (ρ.name entry.1, entry.2.rename ρ) := rfl
-        simp only [published, reply]
-        exact .reply _ _
-    | _ => cases renamed
   | monitor target alias =>
     subst renamed
     simp only [State.request, Renaming.request]
@@ -2031,8 +1974,8 @@ visible, recording its state, starting to choose a value, or taking a turn. -/
 
 /-- Transitions to renamed states, with processes that take the same steps up
 to renaming. Their events are compared only by whether a process's own step
-with them is one every run can take first (`Event.ownForced`): renamed
-requests may carry different checks of published states. -/
+with them is one every run can take first (`Event.ownForced`), which is all
+the closure search reads of them. -/
 structure TransitionRenamed (ρ : Renaming) {α : Type} (outcome : α → α → Prop) (transition transition' : Transition α) :
     Prop where
   state : transition'.state = ρ.state transition.state
@@ -2088,7 +2031,7 @@ theorem returned_rename {α γ γ' : Type} {outcome : α → α → Prop} {relat
   kind := kind
 
 theorem continue_rename {β β' : Type} {related : β → β' → Prop} {owner : PID} {loop : Loop β} {loop' : Loop β'}
-    (loops : LoopRenamed ρ owner related loop loop') {query query' : Request} (queries : ρ.RequestRenamed query query')
+    (loops : LoopRenamed ρ owner related loop loop') {query query' : Request} (queries : query' = ρ.request query)
     {next : Term → Result β} {next' : Term → Result β'}
     (nexts : ∀ value, ResultRenamed ρ owner related (next value) (next' (value.rename ρ))) (value : Term) :
     ResultRenamed ρ owner related (loop.continue query next value).1 (loop'.continue query' next' (value.rename ρ)).1 ∧
@@ -2110,14 +2053,8 @@ theorem continue_rename {β β' : Type} {related : β → β' → Prop} {owner :
       · exact ⟨by simpa [Loop.continue] using nexts argument, .within _⟩
       · exact ⟨.request rfl fun _ => .error .exhausted, .within _⟩
       · exact ⟨by simpa [Loop.continue] using nexts argument, .within _⟩
-  | publish published check =>
-    cases query' with
-    | publish => exact ⟨nexts value, loops⟩
-    | _ => cases queries
   | _ =>
-    have same := queries
-    simp only [RequestRenamed] at same
-    subst same
+    subst queries
     exact ⟨nexts value, loops⟩
 
 /-- The view of a live process of a state the renaming fits fits it too. -/
@@ -2133,11 +2070,11 @@ theorem view_fits {state : State} (fits : ρ.Fits state) {processId : PID} (aliv
     exact ⟨shift _ (Nat.le_refl _), by rw [shift _ (Nat.le_succ _), shift _ (Nat.le_refl _)]⟩
   · cases alive
 
-theorem ownForced_requestRenamed {query query' : Request} (queries : RequestRenamed ρ query query')
+theorem ownForced_rename {query query' : Request} (queries : query' = ρ.request query)
     {processId processId' : PID} {reply reply' : Option Term} (same : reply'.isSome = reply.isSome) :
     (Event.request processId' query' reply').ownForced = (Event.request processId query reply).ownForced := by
-  cases query <;> cases query' <;> simp only [RequestRenamed, request, reduceCtorEq] at queries <;>
-    cases reply <;> cases reply' <;> simp_all [Event.ownForced]
+  subst queries
+  cases query <;> cases reply <;> cases reply' <;> simp_all [request, Event.ownForced]
 
 theorem own_rename {α : Type} {outcome : α → α → Prop} (state : State) (fits : ρ.Fits state)
     (processId : PID) (alive : state.alive processId) {task task' : Task α}
@@ -2241,12 +2178,12 @@ theorem own_rename {α : Type} {outcome : α → α → Prop} (state : State) (f
     | reply value state =>
       have continued := ρ.continue_rename loops queries nexts value
       exact .cons ⟨rfl, .cons ⟨rfl, related, continued.1, finishes, .none, continued.2⟩ .nil, .none, rfl,
-        ownForced_requestRenamed ρ queries rfl⟩ .nil
+        ownForced_rename ρ queries rfl⟩ .nil
     | «continue» state computes =>
-      exact .cons (proceed _ _ _ (ownForced_requestRenamed ρ queries rfl) computes) .nil
+      exact .cons (proceed _ _ _ (ownForced_rename ρ queries rfl) computes) .nil
     | wait wait state =>
       exact .cons ⟨rfl, .cons ⟨rfl, related, .request queries nexts, finishes, .some ⟨rfl, nexts⟩, loops⟩ .nil,
-        .none, rfl, ownForced_requestRenamed ρ queries rfl⟩ .nil
+        .none, rfl, ownForced_rename ρ queries rfl⟩ .nil
     | suspended => exact .nil
 
 theorem handle_rename {α : Type} {outcome : α → α → Prop} (state : State) (processId : PID)
@@ -2329,15 +2266,10 @@ theorem choices_rename {α : Type} {outcome : α → α → Prop} (state : State
       exact general domain _ _ fun _ => rfl
     | _ => exact .nil
 
-theorem observesParked_rename {query query' : Request} (queries : ρ.RequestRenamed query query') (processId : PID) :
+theorem observesParked_rename {query query' : Request} (queries : query' = ρ.request query) (processId : PID) :
     Request.observesParked (ρ.name processId) query' = Request.observesParked processId query := by
-  cases query with
-  | publish => cases query' <;> first | rfl | cases queries
-  | _ =>
-    have same := queries
-    simp only [RequestRenamed] at same
-    subst same
-    simp [Request.observesParked, Renaming.request, name_beq']
+  subst queries
+  cases query <;> simp [Request.observesParked, Renaming.request, name_beq']
 
 theorem unparks_rename {α : Type} {outcome : α → α → Prop} (state : State) (fits : ρ.Fits state) (processId : PID)
     (alive : state.alive processId) {task task' : Task α} (renamed : TaskRenamed ρ processId outcome task task') :
@@ -2920,8 +2852,6 @@ private theorem request {β : Type} (processId : PID) (next : Term → Result β
     all_goals first
       | (simp only [answerState, Option.some.injEq] at found; subst found; exact refl _ _)
       | (simp only [answerState] at found; cases found; done)
-  | publish published check =>
-    simp only [State.request, answerState, Option.some.injEq] at found; subst found; exact publish _ _
   | record recorded =>
     simp only [State.request, answerState, Option.some.injEq] at found; subst found; exact modify (by keeps_record)
   | choose domain =>

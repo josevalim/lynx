@@ -419,16 +419,6 @@ private meta partial def walk (g : MVarId) : WalkM Unit := g.withContext do
     for decl in ← getLCtx do
       if ← isDefEq decl.type tgt then g.assign decl.toExpr; return
     throwError "lynx_internal_equivariant: no hypothesis for{indentExpr tgt}"
-  if tgt.isAppOf ``Lynx.Concurrent.Renaming.RequestRenamed then
-    let gs ← g.apply (← mkConstWithFreshMVarLevels ``Lynx.Concurrent.Renaming.requestRenamed_of_eq)
-    for g in gs do
-      if ← g.isAssigned then continue
-      if (← g.getType).isForall then
-        -- Not a publication: the constructors differ.
-        let (_, g) ← g.introN 3
-        g.contradiction
-      else walk g
-    return
   let some (L, R) := relParts? tgt | throwError "lynx_internal_equivariant: not a relation{indentExpr tgt}"
   -- The fall-through combinator, kept apart so the code it falls through to
   -- is walked once.

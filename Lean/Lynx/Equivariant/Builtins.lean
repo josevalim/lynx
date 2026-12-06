@@ -124,9 +124,7 @@ public theorem _root_.Erlang.erlang.«monitor/3».equivariant (ρ : Lynx.Concurr
       | some result =>
         cases result with
         | ok alias =>
-          exact Lynx.Concurrent.Equivariant.rel_request
-            (Lynx.Concurrent.Renaming.requestRenamed_of_eq ρ (fun _ _ same => by cases same) rfl)
-            fun _ => Lynx.Concurrent.Equivariant.rel_ok rfl
+          exact Lynx.Concurrent.Equivariant.rel_request rfl fun _ => Lynx.Concurrent.Equivariant.rel_ok rfl
         | error exception => cases exception <;> exact Lynx.Concurrent.Equivariant.rel_error rfl
       | none => exact Lynx.Concurrent.Equivariant.rel_error rfl
     | atom name =>

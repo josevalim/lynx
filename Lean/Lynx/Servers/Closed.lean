@@ -270,7 +270,7 @@ private theorem inLoop_renamed {ρ : Renaming} {owner : PID} {task task' : Concu
   simp only at computes waits
   cases waits with
   | none =>
-    cases computes <;> simp_all [Concurrent.Task.inLoop, Renaming.RequestRenamed, Renaming.request]
+    cases computes <;> simp_all [Concurrent.Task.inLoop, Renaming.request]
     all_goals (split at inLoop <;> simp_all)
   | some related' =>
     rename_i waiting waiting'

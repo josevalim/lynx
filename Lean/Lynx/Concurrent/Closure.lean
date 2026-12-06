@@ -1095,8 +1095,8 @@ theorem replay_rename (elapsed : PID → Nat → Nat) (ignores : ∀ processId p
       | request queries nexts =>
         rename_i query query' next next'
         have replies : query'.stagedReply = query.stagedReply.rename ρ := by
-          cases query <;> cases query' <;> simp_all [Renaming.RequestRenamed, Renaming.request,
-            Request.stagedReply, Term.rename, Term.mapNames]
+          subst queries
+          cases query <;> simp_all [Renaming.request, Request.stagedReply, Term.rename, Term.mapNames]
         cases staged
         · exact ⟨related, .error .exhausted, finishes, .none, loops⟩
         · refine ⟨related, .request rfl fun _ => ?_, finishes, .none, loops⟩
@@ -1200,14 +1200,8 @@ theorem replay_rename (elapsed : PID → Nat → Nat) (ignores : ∀ processId p
           cases loops with
           | top => exact ⟨related, nexts argument, finishes, .none, .turns _ nexts⟩
           | _ => exact renamed₀
-        case publish published check =>
-          cases query' <;> first
-            | (cases loops <;> exact renamed₀)
-            | simp [Renaming.RequestRenamed, Renaming.request] at queries
         all_goals
-          have same := queries
-          simp only [Renaming.RequestRenamed] at same
-          subst same
+          subst queries
           cases loops <;> exact renamed₀
       | _ => cases loops <;> exact renamed₀
   case turn remaining argument =>
@@ -1499,13 +1493,8 @@ theorem ownInput_rename (ρ : Renaming) (state : State) (fits : ρ.Fits state) (
         | turns remaining bodies =>
           cases remaining <;> simp only [Loop.input, renameInput_turn, renameInput_idle, Input.eraseTurns]
         | within => simp only [Loop.input, renameInput_reply, Input.eraseTurns]
-      case publish published check =>
-        cases query' <;> simp [Renaming.RequestRenamed, Renaming.request] at queries
-        simp only [Loop.input, renameInput_reply, Input.eraseTurns]
       all_goals
-        have same := queries
-        simp only [Renaming.RequestRenamed] at same
-        subst same
+        subst queries
         simp only [Loop.input, renameInput_reply, Renaming.request, Input.eraseTurns]
     | wait w answeredState => rw [renameInput_wait]; rfl
     | «continue» answeredState computes =>
@@ -3922,15 +3911,10 @@ theorem choosesNone_request {α β : Type} (query : Request) (next : Term → Re
   case choose domain => cases domain <;> rfl
   all_goals rfl
 
-theorem isChooseNone_renamed {ρ : Renaming} {query query' : Request} (queries : ρ.RequestRenamed query query') :
+theorem isChooseNone_renamed {ρ : Renaming} {query query' : Request} (queries : query' = ρ.request query) :
     query'.isChooseNone = query.isChooseNone := by
-  unfold Renaming.RequestRenamed at queries
-  split at queries
-  · rfl
-  · rename_i notPublish
-    subst queries
-    clear notPublish
-    cases query <;> first | rfl | (rename_i values; cases values <;> rfl)
+  subst queries
+  cases query <;> first | rfl | (rename_i values; cases values <;> rfl)
 
 theorem choosesNone_renamed {ρ : Renaming} {owner : PID} {outcome : Term → Term → Prop} {task task' : Task Term}
     (renamed : TaskRenamed ρ owner outcome task task') : task'.choosesNone = task.choosesNone := by
