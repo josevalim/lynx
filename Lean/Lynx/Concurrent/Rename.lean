@@ -1399,9 +1399,9 @@ inductive ResultRenamed (ρ : Renaming) : PID → {β β' : Type} → (β → β
       (continues : ∀ found found', Option.Rel matched found found' →
         ResultRenamed ρ owner related (next found) (next' found')) :
       ResultRenamed ρ owner related (.receive timeout select next) (.receive timeout select' next')
-  | request {owner : PID} {β β' : Type} {related : β → β' → Prop} {query query' next next'} : query' = ρ.request query →
+  | request {owner : PID} {β β' : Type} {related : β → β' → Prop} {query next next'} :
       (∀ value, ResultRenamed ρ owner related (next value) (next' (value.rename ρ))) →
-      ResultRenamed ρ owner related (.request query next) (.request query' next')
+      ResultRenamed ρ owner related (.request query next) (.request (ρ.request query) next')
 
 /-- Answers to renamed requests of a process. -/
 inductive AnswerRenamed (ρ : Renaming) (owner : PID) {β β' : Type} (related : β → β' → Prop) :
@@ -1475,7 +1475,7 @@ theorem state_stage {β β' : Type} {related : β → β' → Prop} (state : Sta
       : State)) = ρ.state { state.unpark processId with persistent.staged := some { owner := processId, key, value } } := by
     rw [← state_unpark]; rfl
   rw [this]
-  exact .continue _ (.request (query := .persistentAwait) (query' := .persistentAwait) rfl fun _ => nexts reply)
+  exact .continue _ (.request (query := .persistentAwait) fun _ => nexts reply)
 
 theorem lookup_links (links : List (PID × Option Nat)) (target : PID) :
     Kernel.lookup (ρ.name target) (links.map fun link => (ρ.name link.1, link.2)) = Kernel.lookup target links := by
@@ -1489,12 +1489,11 @@ theorem state_elapsed (state : State) (processId : PID) :
 theorem request_state {β β' : Type} {related : β → β' → Prop} (state : State) (fits : ρ.Fits state)
     (processId : PID) (alive : state.alive processId) {next : Term → Result β} {next' : Term → Result β'}
     (nexts : ∀ value, ResultRenamed ρ processId related (next value) (next' (value.rename ρ)))
-    {query query' : Request} (renamed : query' = ρ.request query) :
+    (query : Request) :
     AnswerRenamed ρ processId related (state.request processId next query)
-      ((ρ.state state).request (ρ.name processId) next' query') := by
+      ((ρ.state state).request (ρ.name processId) next' (ρ.request query)) := by
   cases query with
   | monitor target alias =>
-    subst renamed
     simp only [State.request, Renaming.request]
     rw [ρ.state_allocate state processId (ρ.allocate_shift fits alive)]
     generalize state.allocate processId = allocated
@@ -1511,7 +1510,6 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
             split <;> simp]
       exact .reply (Term.reference reference) _
   | demonitor reference flush info =>
-    subst renamed
     simp only [State.request, Renaming.request, process_state, process_monitoring, monitors, any_map,
       Function.comp_def, ref_beq', downQueued_rename, monitorTarget_rename]
     rw [← ρ.state_modify state processId (·.demonitor reference flush info) _ fun process _ =>
@@ -1520,7 +1518,6 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
     · exact .continue _ (.error _)
     · exact .reply (Term.atom _) _
   | link target =>
-    subst renamed
     simp only [State.request, Renaming.request, name_eq_iff, alive_state, process_state, process_trapExit,
       process_links, lookup_links]
     split
@@ -1536,7 +1533,6 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
             show Signal.link = ρ.signal .link from rfl, ← state_send]
           exact .reply (Term.atom "true") _
   | unlink target =>
-    subst renamed
     simp only [State.request, Renaming.request, name_eq_iff, process_state, process_links, process_unlinks,
       lookup_links]
     split
@@ -1554,7 +1550,6 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
         exact .reply (Term.atom "true") _
       · exact .reply (Term.atom "true") _
   | exit target reason quirk =>
-    subst renamed
     simp only [State.request, Renaming.request, name_bne, process_state, process_trapExit, isKill_rename]
     split
     · rw [show Signal.exit (reason.rename ρ) false false = ρ.signal (.exit reason false false) from rfl, ← state_send]
@@ -1565,7 +1560,6 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
       · rw [show Signal.exit (reason.rename ρ) false false = ρ.signal (.exit reason false false) from rfl, ← state_send]
         exact .reply (Term.atom "true") _
   | trapExit enabled =>
-    subst renamed
     simp only [State.request, Renaming.request, process_state, process_eagerExits, process_trapExit,
       List.isEmpty_map]
     split
@@ -1573,7 +1567,6 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
     · rw [← ρ.state_modify state processId (fun process => { process with trapExit := enabled }) _ fun _ _ => rfl]
       exact .reply (Term.atom _) _
   | alive target =>
-    subst renamed
     simp only [State.request, Renaming.request, name_eq_iff, alive_state]
     split
     · exact .reply (Term.atom "true") _
@@ -1583,7 +1576,6 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
       · rw [show Signal.flush = ρ.signal .flush from rfl, ← state_enqueue]
         exact .wait (.flush (Term.atom "false")) _
   | processInfo target =>
-    subst renamed
     simp only [State.request, Renaming.request, name_eq_iff, alive_state]
     split
     · exact .reply (Term.atom "true") _
@@ -1592,13 +1584,11 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
         exact .wait (.reply target) _
       · exact .reply (Term.atom "false") _
   | sendAlias alias message =>
-    subst renamed
     simp only [State.request, Renaming.request, ref_dropLast]
     rw [show Signal.aliasMessage (ρ.ref alias) (message.rename ρ) = ρ.signal (.aliasMessage alias message) from rfl,
       ← state_send]
     exact .reply _ _
   | startTimer destination message duration =>
-    subst renamed
     simp only [State.request, Renaming.request]
     rw [ρ.state_allocate state processId (ρ.allocate_shift fits alive)]
     generalize state.allocate processId = allocated
@@ -1611,7 +1601,6 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
       exact .reply (Term.reference reference) _
     · exact .reply (Term.reference reference) _
   | cancelTimer reference =>
-    subst renamed
     simp only [State.request, Renaming.request]
     have timers : (ρ.state state).timers = state.timers.map ρ.timer := rfl
     rw [timers]
@@ -1634,7 +1623,6 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
         fun _ _ => rfl]
       exact .reply (Term.integer _) _
   | dropTimer reference =>
-    subst renamed
     simp only [State.request, Renaming.request]
     have timers : (ρ.state state).timers = state.timers.map ρ.timer := rfl
     have dropped : ({ ρ.state state with
@@ -1645,14 +1633,12 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
     rw [dropped]
     exact .reply (Term.atom "ok") _
   | persistentGet key =>
-    subst renamed
     simp only [State.request, Renaming.request]
     rw [show (ρ.state state).persistent = ρ.persistent state.persistent from rfl, lookup_persistent]
     cases state.persistent.lookup key with
     | none => exact .reply Term.nil _
     | some value => exact .reply (Term.cons value .nil) _
   | persistentPut key value new =>
-    subst renamed
     simp only [State.request, Renaming.request]
     rw [show (ρ.state state).persistent = ρ.persistent state.persistent from rfl, lookup_persistent]
     simp only [Renaming.persistent, Option.isSome_map]
@@ -1671,7 +1657,6 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
           · have := ρ.state_stage state processId key (some value) nexts (.atom "ok")
             simpa using this
   | persistentErase key =>
-    subst renamed
     simp only [State.request, Renaming.request]
     rw [show (ρ.state state).persistent = ρ.persistent state.persistent from rfl, lookup_persistent]
     simp only [Renaming.persistent, Option.isSome_map]
@@ -1683,7 +1668,6 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
         have := ρ.state_stage state processId key none nexts (.atom "true")
         simpa using this
   | persistentAwait =>
-    subst renamed
     simp only [State.request, Renaming.request]
     rw [show (ρ.state state).persistent = ρ.persistent state.persistent from rfl]
     simp only [Renaming.persistent]
@@ -1695,15 +1679,12 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
       · exact .suspended
       · exact .reply (Term.atom "ok") _
   | record recorded =>
-    subst renamed
     simp only [State.request, Renaming.request]
     rw [← ρ.state_modify state processId (fun process => { process with recorded := some recorded }) _ fun _ _ => rfl]
     exact .reply (Term.atom "ok") _
   | choose domain =>
-    subst renamed
     exact .wait (.choose domain) _
   | iterate fuel argument =>
-    subst renamed
     exact .reply argument _
 
 /-! ### Spawning and handling signals -/
@@ -2031,31 +2012,29 @@ theorem returned_rename {α γ γ' : Type} {outcome : α → α → Prop} {relat
   kind := kind
 
 theorem continue_rename {β β' : Type} {related : β → β' → Prop} {owner : PID} {loop : Loop β} {loop' : Loop β'}
-    (loops : LoopRenamed ρ owner related loop loop') {query query' : Request} (queries : query' = ρ.request query)
+    (loops : LoopRenamed ρ owner related loop loop') (query : Request)
     {next : Term → Result β} {next' : Term → Result β'}
     (nexts : ∀ value, ResultRenamed ρ owner related (next value) (next' (value.rename ρ))) (value : Term) :
-    ResultRenamed ρ owner related (loop.continue query next value).1 (loop'.continue query' next' (value.rename ρ)).1 ∧
+    ResultRenamed ρ owner related (loop.continue query next value).1
+        (loop'.continue (ρ.request query) next' (value.rename ρ)).1 ∧
       LoopRenamed ρ owner related (loop.continue query next value).2
-        (loop'.continue query' next' (value.rename ρ)).2 := by
+        (loop'.continue (ρ.request query) next' (value.rename ρ)).2 := by
   cases query with
   | iterate fuel argument =>
-    have same : query' = .iterate fuel (argument.rename ρ) := queries
-    subst same
+    simp only [request]
     cases loops with
     | top => exact ⟨by simpa [Loop.continue] using nexts argument, .turns _ nexts⟩
     | turns remaining bodies =>
       cases remaining with
-      | zero => exact ⟨.request rfl fun _ => .error .exhausted, .turns _ bodies⟩
+      | zero => exact ⟨.request fun _ => .error .exhausted, .turns _ bodies⟩
       | succ remaining =>
         exact ⟨by simpa [Loop.continue] using bodies argument, .turns _ bodies⟩
     | within remaining =>
       rcases remaining with _ | _ | remaining
       · exact ⟨by simpa [Loop.continue] using nexts argument, .within _⟩
-      · exact ⟨.request rfl fun _ => .error .exhausted, .within _⟩
+      · exact ⟨.request fun _ => .error .exhausted, .within _⟩
       · exact ⟨by simpa [Loop.continue] using nexts argument, .within _⟩
-  | _ =>
-    subst queries
-    exact ⟨nexts value, loops⟩
+  | _ => exact ⟨nexts value, loops⟩
 
 /-- The view of a live process of a state the renaming fits fits it too. -/
 theorem view_fits {state : State} (fits : ρ.Fits state) {processId : PID} (alive : state.alive processId) :
@@ -2070,10 +2049,9 @@ theorem view_fits {state : State} (fits : ρ.Fits state) {processId : PID} (aliv
     exact ⟨shift _ (Nat.le_refl _), by rw [shift _ (Nat.le_succ _), shift _ (Nat.le_refl _)]⟩
   · cases alive
 
-theorem ownForced_rename {query query' : Request} (queries : query' = ρ.request query)
+theorem ownForced_rename (query : Request)
     {processId processId' : PID} {reply reply' : Option Term} (same : reply'.isSome = reply.isSome) :
-    (Event.request processId' query' reply').ownForced = (Event.request processId query reply).ownForced := by
-  subst queries
+    (Event.request processId' (ρ.request query) reply').ownForced = (Event.request processId query reply).ownForced := by
   cases query <;> cases reply <;> cases reply' <;> simp_all [request, Event.ownForced]
 
 theorem own_rename {α : Type} {outcome : α → α → Prop} (state : State) (fits : ρ.Fits state)
@@ -2166,24 +2144,24 @@ theorem own_rename {α : Type} {outcome : α → α → Prop} (state : State) (f
       rw [remaining, ← ρ.state_modify state processId (fun process => { process with mailbox := selected.2.2 }) _
         fun _ _ => rfl]
       exact .cons (proceed _ _ _ (by rfl) (continues _ _ (.some values))) .nil
-  | request queries nexts =>
-    rename_i query query' next next'
+  | request nexts =>
+    rename_i query next next'
     simp only [Task.own]
-    have answered := ρ.request_state state fits processId alive nexts queries
+    have answered := ρ.request_state state fits processId alive nexts query
     revert answered
     generalize state.request processId next query = answer
-    generalize (ρ.state state).request (ρ.name processId) next' query' = answer'
+    generalize (ρ.state state).request (ρ.name processId) next' (ρ.request query) = answer'
     intro answered
     cases answered with
     | reply value state =>
-      have continued := ρ.continue_rename loops queries nexts value
+      have continued := ρ.continue_rename loops query nexts value
       exact .cons ⟨rfl, .cons ⟨rfl, related, continued.1, finishes, .none, continued.2⟩ .nil, .none, rfl,
-        ownForced_rename ρ queries rfl⟩ .nil
+        ownForced_rename ρ query rfl⟩ .nil
     | «continue» state computes =>
-      exact .cons (proceed _ _ _ (ownForced_rename ρ queries rfl) computes) .nil
+      exact .cons (proceed _ _ _ (ownForced_rename ρ query rfl) computes) .nil
     | wait wait state =>
-      exact .cons ⟨rfl, .cons ⟨rfl, related, .request queries nexts, finishes, .some ⟨rfl, nexts⟩, loops⟩ .nil,
-        .none, rfl, ownForced_rename ρ queries rfl⟩ .nil
+      exact .cons ⟨rfl, .cons ⟨rfl, related, .request nexts, finishes, .some ⟨rfl, nexts⟩, loops⟩ .nil,
+        .none, rfl, ownForced_rename ρ query rfl⟩ .nil
     | suspended => exact .nil
 
 theorem handle_rename {α : Type} {outcome : α → α → Prop} (state : State) (processId : PID)
@@ -2266,9 +2244,8 @@ theorem choices_rename {α : Type} {outcome : α → α → Prop} (state : State
       exact general domain _ _ fun _ => rfl
     | _ => exact .nil
 
-theorem observesParked_rename {query query' : Request} (queries : query' = ρ.request query) (processId : PID) :
-    Request.observesParked (ρ.name processId) query' = Request.observesParked processId query := by
-  subst queries
+theorem observesParked_rename (query : Request) (processId : PID) :
+    Request.observesParked (ρ.name processId) (ρ.request query) = Request.observesParked processId query := by
   cases query <;> simp [Request.observesParked, Renaming.request, name_beq']
 
 theorem unparks_rename {α : Type} {outcome : α → α → Prop} (state : State) (fits : ρ.Fits state) (processId : PID)
@@ -2302,7 +2279,7 @@ theorem unparks_rename {α : Type} {outcome : α → α → Prop} (state : State
         ((state.process processId).mailbox.map (Term.rename ρ)) = selected' at found ⊢
       cases found <;> rfl
     | send target message next => simp [name_beq']
-    | request queries nexts => exact ρ.observesParked_rename queries processId
+    | request nexts => exact ρ.observesParked_rename _ processId
     | _ => rfl
 
 theorem waits_rename {α : Type} {outcome : α → α → Prop} {owner : PID} {task task' : Task α}
@@ -3307,7 +3284,7 @@ theorem bind {owner : PID} {β β' γ γ' : Type} {related : β → β' → Prop
   | send target message _ ih => exact .send target message (ih nexts)
   | receive timeout matched selects _ ih =>
     exact .receive timeout matched selects fun found found' rel => ih found found' rel nexts
-  | request queries _ ih => exact .request queries fun value => ih value nexts
+  | request _ ih => exact .request fun value => ih value nexts
 
 /-- Terms related by renaming. -/
 abbrev Same (ρ : Renaming) (value value' : Term) : Prop := value' = value.rename ρ

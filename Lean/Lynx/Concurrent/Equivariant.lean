@@ -121,9 +121,12 @@ theorem rel_send {target target' : PID} {message message' : Term} {k k' : Result
     Rel ρ owner (.send target message k) (.send target' message' k') := by
   subst targets messages; exact .send target message next
 
+/-- A renamed request, by an equation that `lynx_internal_equivariant` proves, as
+for `rel_send`. -/
 theorem rel_request {query query' : Request} (queries : query' = ρ.request query)
     {k k' : Term → Result α} (next : ∀ v, Rel ρ owner (k v) (k' (v.rename ρ))) :
-    Rel ρ owner (.request query k) (.request query' k') := .request queries next
+    Rel ρ owner (.request query k) (.request query' k') := by
+  subst queries; exact .request next
 
 /-- A receive whose selector picks renamed values from renamed messages, in
 the renamed process. -/
@@ -187,7 +190,7 @@ theorem rel_handle {γ γ' : Type} {related : γ → γ' → Prop} {c : Result �
   | send target message _ ih => exact .send target message (ih handles)
   | receive timeout matched selects _ ih =>
     exact .receive timeout matched selects fun found found' rel => ih found found' rel handles
-  | request queries _ ih => exact .request queries fun value => ih value handles
+  | request _ ih => exact .request fun value => ih value handles
 
 theorem rel_tryWith {c c' : Result α} (computes : Rel ρ owner c c') {k k' : α → Result β}
     (nexts : ∀ v, Rel ρ owner (k v) (k' (Renames.rename ρ v))) {h h' : Exception → Result β}

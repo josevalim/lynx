@@ -470,8 +470,6 @@ namespace Field
 @[expose] def table : Nat := 131072
 /-- The staged persistent term update, a field of `clock`. -/
 @[expose] def staged : Nat := 262144
-/-- The state a process published, which outlives its record. -/
-@[expose] def published : Nat := 524288
 end Field
 
 /-- A process, and the fields of its record a step reads and writes. -/
@@ -575,13 +573,11 @@ receiver is live, as a live receiver keeps every signal. -/
 /-- Every field of a record. -/
 @[expose] def Field.all : Nat := 131071
 
-/-- What a process ending writes of its own: every field of its record, and
-its published state (`Field.all ||| Field.published`). -/
-@[expose] def Field.ended : Nat := 655359
-
-/-- The frames of a process ending: its own record and its published state,
-which it replaces with the one it recorded, the link exits that only remove a
-link, and whether it cancels timers.
+/-- The frames of a process ending: its own record, whose recorded state it
+publishes, the link exits that only remove a link, and whether it cancels
+timers. No step reads the published states, and two steps that publish write
+the liveness of their processes, so steps apart publish for distinct
+processes.
 What normalization drops from other records once it is gone is not among them:
 such a step is not confined (`Config.confined`). -/
 @[expose] def State.endFrames (state : State) (processId : PID) : List Frame × Bool :=
@@ -593,7 +589,7 @@ such a step is not confined (`Config.confined`). -/
       some (target, Field.live ||| Field.trapExit ||| (if linking then Field.queueHead else 0) ||| Field.links ||| Field.eagerExits,
         Field.links ||| Field.eagerExits)
     else none) process.links
-  ((processId, Field.all, Field.ended) :: eager,
+  ((processId, Field.all, Field.all) :: eager,
     Kernel.any state.timers (·.destination == processId))
 
 /-- The frames of a process's own step, `none` when it does not return. -/

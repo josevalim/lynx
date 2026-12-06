@@ -1092,14 +1092,13 @@ theorem replay_rename (elapsed : PID → Nat → Nat) (ignores : ∀ processId p
     | some => cases computes <;> cases loops <;> exact renamed₀
     | none =>
       cases computes with
-      | request queries nexts =>
-        rename_i query query' next next'
-        have replies : query'.stagedReply = query.stagedReply.rename ρ := by
-          subst queries
+      | request nexts =>
+        rename_i query next next'
+        have replies : (ρ.request query).stagedReply = query.stagedReply.rename ρ := by
           cases query <;> simp_all [Renaming.request, Request.stagedReply, Term.rename, Term.mapNames]
         cases staged
         · exact ⟨related, .error .exhausted, finishes, .none, loops⟩
-        · refine ⟨related, .request rfl fun _ => ?_, finishes, .none, loops⟩
+        · refine ⟨related, .request fun _ => ?_, finishes, .none, loops⟩
           rw [replies]
           exact nexts _
       | _ => cases loops <;> exact renamed₀
@@ -1157,8 +1156,9 @@ theorem replay_rename (elapsed : PID → Nat → Nat) (ignores : ∀ processId p
       cases computes <;> exact ⟨related, nexts value, finishes, .none, loops⟩
     | none =>
       cases computes with
-      | request queries nexts =>
-        have continued := ρ.continue_rename loops queries nexts value
+      | request nexts =>
+        rename_i query _ _
+        have continued := ρ.continue_rename loops query nexts value
         exact ⟨related, continued.1, finishes, .none, continued.2⟩
       | _ => cases loops <;> exact renamed₀
   case canceled processId count duration =>
@@ -1167,8 +1167,9 @@ theorem replay_rename (elapsed : PID → Nat → Nat) (ignores : ∀ processId p
     | some => cases computes <;> cases loops <;> exact renamed₀
     | none =>
       cases computes with
-      | request queries nexts =>
-        have continued := ρ.continue_rename loops queries nexts
+      | request nexts =>
+        rename_i query _ _
+        have continued := ρ.continue_rename loops query nexts
           (.integer ((duration : Int) - (elapsed processId count : Int)))
         simp only [Task.replay]
         rw [ignores (ρ.name processId) processId]
@@ -1180,8 +1181,8 @@ theorem replay_rename (elapsed : PID → Nat → Nat) (ignores : ∀ processId p
     | some => cases computes <;> cases loops <;> exact renamed₀
     | none =>
       cases computes with
-      | request queries nexts =>
-        exact ⟨related, .request queries nexts, finishes, .some ⟨rfl, nexts⟩, loops⟩
+      | request nexts =>
+        exact ⟨related, .request nexts, finishes, .some ⟨rfl, nexts⟩, loops⟩
       | _ => cases loops <;> exact renamed₀
   case start remaining argument =>
     have counted : remaining = Canonical.turnsLeft := by simpa [Input.eraseTurns] using erased.symm
@@ -1191,18 +1192,14 @@ theorem replay_rename (elapsed : PID → Nat → Nat) (ignores : ∀ processId p
     | some => cases computes <;> cases loops <;> exact renamed₀
     | none =>
       cases computes with
-      | request queries nexts =>
-        rename_i query query' _ _
+      | request nexts =>
+        rename_i query _ _
         cases query
         case iterate fuel argument₀ =>
-          have same : query' = .iterate fuel (argument₀.rename ρ) := queries
-          subst same
           cases loops with
           | top => exact ⟨related, nexts argument, finishes, .none, .turns _ nexts⟩
           | _ => exact renamed₀
-        all_goals
-          subst queries
-          cases loops <;> exact renamed₀
+        all_goals cases loops <;> exact renamed₀
       | _ => cases loops <;> exact renamed₀
   case turn remaining argument =>
     have counted : remaining = Canonical.turnsLeft := by simpa [Input.eraseTurns] using erased.symm
@@ -1462,20 +1459,19 @@ theorem ownInput_rename (ρ : Renaming) (state : State) (fits : ρ.Fits state) (
       simp only at message ⊢
       rw [renameInput_receive, message]
       rfl
-  | request queries nexts =>
-    rename_i query query' next next'
+  | request nexts =>
+    rename_i query next next'
     simp only [Task.ownInput]
-    have answered := ρ.request_state state fits processId alive nexts queries
+    have answered := ρ.request_state state fits processId alive nexts query
     revert answered
     generalize state.request processId next query = answer
-    generalize (ρ.state state).request (ρ.name processId) next' query' = answer'
+    generalize (ρ.state state).request (ρ.name processId) next' (ρ.request query) = answer'
     intro answered
     cases answered with
     | reply value answeredState =>
       cases query
       case cancelTimer reference =>
-        have same : query' = .cancelTimer (ρ.ref reference) := queries
-        subst same
+        simp only [Renaming.request]
         have timers : (ρ.state state).timers = state.timers.map ρ.timer := rfl
         simp only [timers, Kernel.find?_eq, Renaming.find?_timers]
         split <;> split <;> rename_i found found' <;> simp_all [renameInput_canceled, renameInput_reply,
@@ -1486,16 +1482,13 @@ theorem ownInput_rename (ρ : Renaming) (state : State) (fits : ρ.Fits state) (
           simp only [beq_iff_eq] at this
           exact ‹∀ x ∈ state.timers, ¬x.reference = reference› timer (List.mem_of_find?_eq_some found) this
       case iterate fuel argument =>
-        have same : query' = .iterate fuel (argument.rename ρ) := queries
-        subst same
+        simp only [Renaming.request]
         cases loops with
         | top => simp only [Loop.input, renameInput_start, Input.eraseTurns]
         | turns remaining bodies =>
           cases remaining <;> simp only [Loop.input, renameInput_turn, renameInput_idle, Input.eraseTurns]
         | within => simp only [Loop.input, renameInput_reply, Input.eraseTurns]
-      all_goals
-        subst queries
-        simp only [Loop.input, renameInput_reply, Renaming.request, Input.eraseTurns]
+      all_goals simp only [Loop.input, renameInput_reply, Renaming.request, Input.eraseTurns]
     | wait w answeredState => rw [renameInput_wait]; rfl
     | «continue» answeredState computes =>
       cases computes <;> rfl
@@ -3911,9 +3904,8 @@ theorem choosesNone_request {α β : Type} (query : Request) (next : Term → Re
   case choose domain => cases domain <;> rfl
   all_goals rfl
 
-theorem isChooseNone_renamed {ρ : Renaming} {query query' : Request} (queries : query' = ρ.request query) :
-    query'.isChooseNone = query.isChooseNone := by
-  subst queries
+theorem isChooseNone_renamed {ρ : Renaming} (query : Request) :
+    (ρ.request query).isChooseNone = query.isChooseNone := by
   cases query <;> first | rfl | (rename_i values; cases values <;> rfl)
 
 theorem choosesNone_renamed {ρ : Renaming} {owner : PID} {outcome : Term → Term → Prop} {task task' : Task Term}
@@ -3923,9 +3915,9 @@ theorem choosesNone_renamed {ρ : Renaming} {owner : PID} {outcome : Term → Te
   obtain ⟨related, computes, -, -, -⟩ := renamed
   simp only at computes
   cases computes with
-  | request queries nexts =>
+  | request nexts =>
     rw [choosesNone_request, choosesNone_request]
-    exact isChooseNone_renamed queries
+    exact isChooseNone_renamed _
   | _ => rfl
 
 theorem entryOf_task (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) :
