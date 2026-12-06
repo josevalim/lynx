@@ -3,11 +3,8 @@ module
 import Lynx.Modules.Erlang.erlang
 import Lynx.Modules.Erlang.gen_server
 import Lynx
-import Lynx.Runner.Elab
 import Lynx.Servers
-meta import Lynx.Servers
-meta import Lynx.Modules.Erlang.gen_server
-meta import Lynx.Modules.Erlang.erlang
+import LynxTest.Servers.Common
 import all Lynx.Term
 import all Lynx.Term.DataTypes
 import all Lynx.Term.Compare
@@ -24,48 +21,6 @@ checks the expectation of their pids, and waits while they run. -/
 namespace LynxTest.Servers
 open Lynx Lynx.Servers Erlang.erlang
 
-/-- Accept exactly one outcome, for proofs over every schedule. -/
-private def only (expected : Outcome Term) (actual : Outcome Term) : Bool :=
-  match expected, actual with
-  | .ok expected, .ok actual => Term.equalExact (Term.fuel expected actual) expected actual
-  | .error (.exit expected), .error (.exit actual) => Term.equalExact (Term.fuel expected actual) expected actual
-  | .error (.error expected), .error (.error actual) => Term.equalExact (Term.fuel expected actual) expected actual
-  | .error .exhausted, .error .exhausted => true
-  | .deadlock, .deadlock => true
-  | _, _ => false
-
-private def deep : Dispatcher := Dispatcher.ofTable [] 4
-
-private def ok (value : Term) : Term := .tuple #[.atom "ok", value]
-
-/-- A counter, which replies to `bump` with its count and increments it, and
-never replies to `hold`. -/
-private def counter : GenServer.Callbacks :=
-  { «init/1» := some fun count => pure (ok count)
-    «handle_call/3» := some fun request _ count => pure (match request, count with
-      | .atom "bump", .integer n => .tuple #[.atom "reply", count, .integer (n + 1)]
-      | _, _ => .tuple #[.atom "noreply", count]) }
-
-/-- Clients that keep the servers' map as their state, and send their argument
-to the counter on each move. -/
-private def caller : Client.Callbacks :=
-  { «init/2» := some fun servers _ => pure servers
-    «step/1» := some fun servers => do
-      match servers with
-      | .map [(_, server)] =>
-        let _ ← Erlang.gen_server.«call/3» deep server (.atom "bump") (.atom "infinity")
-        pure (ok servers)
-      | _ => pure (ok servers) }
-
-/-- A root with one counter server and one role, which publishes nothing. -/
-private def root (server : GenServer.Callbacks) (client : Client.Callbacks)
-    (moves instances : Nat) : Result :=
-  Lynx.Servers.root deep [⟨.atom "counter", .atom "counter", server, .integer 0⟩]
-    [⟨.atom "callers", client, .nil⟩] moves instances false
-
-/-- Accept any published states. -/
-private def anything : Concurrent.State → Bool := fun _ => true
-
 /-- Accept the states of a counter and its callers when `check` holds of them. -/
 private def counterStates (instances : Nat) (check : Term → Bool) : Concurrent.State → Bool :=
   meets [.atom "counter"] [.atom "callers"] instances true
@@ -74,20 +29,10 @@ private def counterStates (instances : Nat) (check : Term → Bool) : Concurrent
 private def same (expected actual : Term) : Bool :=
   Term.equalExact (Term.fuel expected actual) expected actual
 
-/-- A list of `{Pid, State}`. -/
-private def pairs (entries : List (PID × Term)) : Term :=
-  GenServer.list (entries.map fun (pid, state) => .tuple #[.pid pid, state])
-
 /-- Accept runs whose root ended with exactly one result. -/
 private def rootEnds (expected : Outcome Term) : Concurrent.Config Term → Bool
   | .running _ _ (some (.ok value)) false => only expected (.ok value)
   | .running _ _ (some (.error exception)) false => only expected (.error exception)
-  | _ => false
-
-/-- Accept runs whose root is still waiting with exactly these processes left. -/
-private def leaves (expected : List PID) : Concurrent.Config Term → Bool
-  | .running _ tasks none false =>
-      tasks.length == expected.length && expected.all fun pid => tasks.any (·.1 == pid)
   | _ => false
 
 /-- At the end of every run, the checks read the states the servers recorded
@@ -314,11 +259,6 @@ private def counting : Client.Callbacks :=
         pure (ok (.tuple #[servers, .integer (n + 1)]))
       | _ => pure (ok state) }
 
-/-- The sum of the clients' counts, from their `{Pid, State}` pairs. -/
-private def counted : Term → Int
-  | .cons (.tuple ⟨[_, .tuple ⟨[_, .integer n]⟩]⟩) rest => n + counted rest
-  | _ => 0
-
 /-- A check comparing the counter's count with the sum of the clients'
 counts. -/
 private def compareCounts (compare : Int → Int → Bool) : Term → Result
@@ -396,197 +336,5 @@ theorem exit_in_step_does_not_settle :
               | .integer 0 => pure (ok (.integer 1))
               | _ => .error (.exit (.atom "normal")) } 3 1)) = true := by
   decide +kernel
-
-/-! ### Choices -/
-
-/-- Choose a value of a domain, as a client does. -/
-private def chooseFrom (domain : List Term) : Result := .request (.choose domain) .ok
-
-private def receiveAny : Result :=
-  .receive .infinity (fun _ message => some message) fun
-    | some message => .ok message
-    | none => .ok .nil
-
-/-- Receive a queued message, or `timeout` when there is none. -/
-private def poll : Result :=
-  .receive .immediate (fun _ message => some message) fun
-    | some message => .ok message
-    | none => .ok (.atom "timeout")
-
-/-- Accept the runs whose root returns one of these values. -/
-private def oneOf (values : List Term) (last : Concurrent.Config Term) : Bool :=
-  match last.outcome with
-  | .ok value => values.any fun expected => Term.equalExact (Term.fuel expected value) expected value
-  | _ => false
-
-private def pairOf (first second : Int) : Term := .tuple #[.integer first, .integer second]
-
-/-- Exploration follows every value a process chooses. -/
-theorem choose_follows_every_value :
-    Concurrent.check (oneOf [.integer 1, .integer 2, .integer 3]) 8
-      (.start {} (chooseFrom [.integer 1, .integer 2, .integer 3])) = true := by
-  decide +kernel
-
-theorem choose_reaches_every_value :
-    Concurrent.check (oneOf [.integer 1, .integer 2]) 8
-      (.start {} (chooseFrom [.integer 1, .integer 2, .integer 3])) = false := by
-  decide +kernel
-
-/-- A child chooses a value and sends it, while its parent chooses one too:
-taking each process's choices alone still reaches every pair. -/
-private def choosingPair : Result :=
-  .get fun env => .schedule {} (do
-      let value ← chooseFrom [.integer 1, .integer 2]
-      .send env.currentPid value (.ok .nil))
-    fun _ => do
-      let chosen ← chooseFrom [.integer 1, .integer 2]
-      let received ← receiveAny
-      .ok (.tuple #[received, chosen])
-
-theorem choices_combine :
-    Concurrent.check (oneOf [pairOf 1 1, pairOf 1 2, pairOf 2 1, pairOf 2 2]) 32 (.start {} choosingPair) = true := by
-  decide +kernel
-
-theorem choices_reach_every_pair :
-    Concurrent.check (oneOf [pairOf 1 1, pairOf 1 2, pairOf 2 1]) 32 (.start {} choosingPair) = false := by
-  decide +kernel
-
-/-- A process killed while it chooses sends nothing, and otherwise sends
-what it chose. -/
-private def killedChooser : Result :=
-  .get fun env => .schedule {} (do
-      let value ← chooseFrom [.atom "a", .atom "b"]
-      .send env.currentPid value (.ok .nil))
-    fun child => do
-      let _ ← «exit/2» deep (.pid child) (.atom "kill")
-      poll
-
-theorem killed_chooser :
-    Concurrent.check (oneOf [.atom "a", .atom "b", .atom "timeout"]) 32 (.start {} killedChooser) = true := by
-  decide +kernel
-
-theorem killed_chooser_may_send_each :
-    (Concurrent.check (oneOf [.atom "a", .atom "timeout"]) 32 (.start {} killedChooser) ||
-      Concurrent.check (oneOf [.atom "b", .atom "timeout"]) 32 (.start {} killedChooser) ||
-      Concurrent.check (oneOf [.atom "a", .atom "b"]) 32 (.start {} killedChooser)) = false := by
-  decide +kernel
-
-/-- A chooser trapping exits keeps choosing when an exit signal reaches it, and
-receives it as a message. -/
-private def trappingChooser : Result :=
-  .get fun env => .schedule {} (do
-      let _ ← «process_flag/2» deep (.atom "trap_exit") (.atom "true")
-      .send env.currentPid (.atom "ready") (do
-        let value ← chooseFrom [.atom "a", .atom "b"]
-        let signal ← receiveAny
-        .send env.currentPid (.tuple #[value, signal]) (.ok .nil)))
-    fun child => do
-      let _ ← receiveAny
-      let _ ← «exit/2» deep (.pid child) (.atom "boom")
-      receiveAny
-
-private def exitFrom (value : String) : Term :=
-  .tuple #[.atom value, .tuple #[.atom "EXIT", .pid [], .atom "boom"]]
-
-theorem trapping_chooser_keeps_choosing :
-    Concurrent.check (oneOf [exitFrom "a", exitFrom "b"]) 64 (.start {} trappingChooser) = true := by
-  decide +kernel
-
-theorem trapping_chooser_reaches_every_value :
-    Concurrent.check (oneOf [exitFrom "a"]) 64 (.start {} trappingChooser) = false := by
-  decide +kernel
-
-/-- A message reaching a chooser is handled before or after it chooses. -/
-private def messagedChooser : Result :=
-  .get fun env => .schedule {} (do
-      let value ← chooseFrom [.atom "a", .atom "b"]
-      let message ← receiveAny
-      .send env.currentPid (.tuple #[value, message]) (.ok .nil))
-    fun child => .send child (.atom "hi") receiveAny
-
-theorem messaged_chooser :
-    Concurrent.check (oneOf [.tuple #[.atom "a", .atom "hi"], .tuple #[.atom "b", .atom "hi"]]) 32
-      (.start {} messagedChooser) = true := by
-  decide +kernel
-
-/-- Choosing from no value never continues: the run deadlocks. `Lynx.Client.choose/1`
-raises instead before choosing. -/
-theorem choose_nothing_deadlocks :
-    Concurrent.check (·.outcome matches .deadlock) 8 (.start {} (chooseFrom [])) = true := by
-  decide +kernel
-
-/-! ### Clients that stop -/
-
-/-- A client that waits for a message before it starts, then stops with `reason`. -/
-private def waitingStopper (reason : Term) : Client.Callbacks :=
-  { «init/2» := some fun _ _ => do let _ ← receiveAny; pure .nil
-    «step/1» := some fun state => pure (.tuple #[.atom "stop", reason, state]) }
-
-/-- A client its parent monitors stops with `crashed`: the monitor sees the
-reason. -/
-private def monitoredStopper : Result :=
-  .schedule { monitor := true }
-    (Client.run (waitingStopper (.atom "crashed")) .nil .nil 1)
-    fun client => .send client (.atom "go") receiveAny
-
-private def downWith (reason : Term) (last : Concurrent.Config Term) : Bool :=
-  match last.outcome with
-  | .ok (.tuple ⟨[.atom "DOWN", _, .atom "process", _, seen]⟩) =>
-      Term.equalExact (Term.fuel reason seen) reason seen
-  | _ => false
-
-theorem stop_reason_is_seen :
-    Concurrent.check (downWith (.atom "crashed")) 64 (.start {} monitoredStopper) = true := by
-  decide +kernel
-
-/-- A process linked to a client, which does not trap exits, ends with the
-reason the client stops with, and survives it stopping with `normal`. -/
-private def linkedStopper (reason : Term) : Result :=
-  .schedule { link := true, monitor := true }
-    (Client.run (waitingStopper reason) .nil .nil 1)
-    fun client => .send client (.atom "go") receiveAny
-
-theorem linked_sees_stop_reason :
-    Concurrent.check (·.outcome matches .error (.exit (.atom "crashed"))) 64
-      (.start {} (linkedStopper (.atom "crashed"))) = true ∧
-    Concurrent.check (downWith (.atom "normal")) 64 (.start {} (linkedStopper (.atom "normal"))) = true := by
-  constructor <;> decide +kernel
-
-/-- A client that stops with `kill` sends its link a `kill` exit signal it can
-trap, as any reason a process ends with, and unlike `exit/2` with `kill`. -/
-private def killingStopper : Result :=
-  .get fun env => .schedule {} (Client.run (waitingStopper (.atom "kill")) .nil .nil 1) fun client =>
-    .schedule {} (do
-        let _ ← «process_flag/2» deep (.atom "trap_exit") (.atom "true")
-        let _ ← «link/1» deep (.pid client)
-        .send client (.atom "go") (do
-          let exit ← receiveAny
-          .send env.currentPid exit (.ok .nil)))
-      fun _ => receiveAny
-
-theorem stop_kill_is_trapped :
-    Concurrent.check (oneOf [.tuple #[.atom "EXIT", .pid [1], .atom "kill"]]) 64 (.start {} killingStopper) = true := by
-  decide +kernel
-
-/-- A client that returns something else from a step fails the law: the run
-does not settle, though the root is left waiting with only the server. -/
-theorem bad_return_fails :
-    Concurrent.check (fun last => leaves [[], [1]] last && !settled 1 1 anything last) 64
-      (.start {} (root counter
-        { «init/2» := some fun _ _ => pure .nil
-          «step/1» := some fun _ => pure (.atom "weird") } 1 1)) = true := by
-  decide +kernel
-
-/-- Settled runs prove the law over every run. -/
-example : Lynx.Servers.concurrent 1 2 anything (root counter caller 1 2) :=
-  Lynx.Servers.concurrent_of_check _ 1 2 128 (by lynx_counterexample; lynx_check_kernel)
-
-/-- And some run settles: here, always taking the first step. -/
-example : Lynx.Servers.reachable 1 1 anything (root counter caller 1 1) :=
-  Lynx.Servers.reachable_of_schedule _ 1 1 (fun _ _ => 0) (schedule := List.replicate 28 0) (by decide +kernel)
-
-/-- Checking runs for one elapsed time in compiled code proves the law too. -/
-example : Lynx.Servers.concurrent 1 2 anything (root counter caller 1 2) :=
-  Lynx.Servers.concurrent_of_check _ 1 2 128 (by lynx_check_native)
 
 end LynxTest.Servers

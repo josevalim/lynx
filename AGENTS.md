@@ -152,32 +152,23 @@ So a new process BIF, or a change to one, goes through every layer:
 
 ### Build time
 
-Lean elaborates and kernel-checks a module's proofs in parallel, but some
-commands wait for every proof before them to finish. Keep those ahead of the
-proofs, so that the module waits once, while little is in flight.
+Lean elaborates and kernel-checks a module's proofs in parallel, and Lake
+builds independent modules in parallel. Avoid what serializes that work:
 
-`structure` and `inductive` declarations are such commands. Declare them, with
-the definitions their fields need, before the proofs that use them, rather
-than beside them, as `Lynx/Concurrent/Closure.lean` does with the relations of
-its soundness argument. That took the file's own elaboration from 9.2s to 7.8s.
+- A `structure`, `inductive`, or tactic declared with `syntax` or `macro` after
+  proofs. Lean waits for every proof before it to finish, so the cores idle
+  while the slowest one does.
+- A module whose work runs one piece at a time: many `decide +kernel` proofs,
+  whose kernel checks run in declaration order, or slow examples under
+  `#guard_msgs`, which elaborate on the main thread.
+- A module with much executable code. Lake compiles its code to C, and the C to
+  native code, as one unit, only once the module has elaborated.
 
-So are tactics declared with `syntax` or `macro`. Prefer a lemma, applied with
-`exact`, where the goal has a fixed shape, with an auto-param for a short proof
-it needs at each use (as `Effect.KeepsAlive.of_modify` does). A tactic worth
-keeping goes before the proofs, with the lemmas it names, since names in its
-quotation resolve where it is declared (as the tactics for frame masks in
-`Lynx/Concurrent/Frames.lean` do). That took `Frames.lean` from 9.0s to 7.6s.
-
-To find such waits, run `lake env lean -Dtrace.profiler=true
--Dtrace.profiler.threshold=100` on a module from `Lean/`: commands on the main
-thread show as `[Elab.command]`, and one that takes long without doing much is
-waiting.
-
-Lake compiles a module's code to C, and the C to native code, as one unit, only
-once the module has elaborated. Split a module with much executable code, so
-that its parts compile while the next ones elaborate, as the runner's `Terms`,
-`Declarations` and `Command` modules do. The runner's modules used to finish
-25.8s after `Closure.lean`, and now take 18.8s.
+To see them, run `lake env lean -Dtrace.profiler=true
+-Dtrace.profiler.threshold=100` on a module from `Lean/`. A main-thread command
+(`[Elab.command]`) that takes long without doing much is waiting. A module whose
+CPU time, from `/usr/bin/time`, is close to its wall time runs one piece at a
+time.
 
 ### Examples
 
