@@ -2,21 +2,21 @@ module
 
 public import Lynx.Term
 
-public section
+@[expose] public section
 
-namespace Erlang.binary
+namespace Lynx.Binary
 open Lynx
 
 /-- The bytes of a binary. Bitstrings with trailing bits are not binaries. -/
-private def bytes? : Term → Option (List UInt8)
+def bytes? : Term → Option (List UInt8)
   | .bitstring bytes 0 _ => some bytes.data.toList
   | _ => none
 
-private def binary (bytes : List UInt8) : Term :=
+def binary (bytes : List UInt8) : Term :=
   .bitstring ⟨bytes.toArray⟩ 0 (Term.Bitstring.valid_aligned _)
 
 /-- A nonempty binary, or a nonempty list of them. -/
-private def patterns? (pattern : Term) : Option (List (List UInt8)) :=
+def patterns? (pattern : Term) : Option (List (List UInt8)) :=
   match pattern with
   | .cons _ _ =>
     (Term.properList? pattern).bind fun elements =>
@@ -31,7 +31,7 @@ private def patterns? (pattern : Term) : Option (List (List UInt8)) :=
 
 /-- The bytes `[start, stop)` that a `{Start, Length}` part denotes, where a
 negative length extends backwards from the start. -/
-private def scope? (size : Nat) : Term → Option (Nat × Nat)
+def scope? (size : Nat) : Term → Option (Nat × Nat)
   | .tuple ⟨[.integer start, .integer length]⟩ =>
     let stop := start + length
     let low := min start stop
@@ -40,7 +40,7 @@ private def scope? (size : Nat) : Term → Option (Nat × Nat)
   | _ => none
 
 /-- The length of the longest pattern that the bytes start with, within `limit` bytes. -/
-private def longest (patterns : List (List UInt8)) (bytes : List UInt8) (limit : Nat) :
+def longest (patterns : List (List UInt8)) (bytes : List UInt8) (limit : Nat) :
     Option Nat :=
   patterns.foldl (fun best pattern =>
     if pattern.length ≤ limit ∧ pattern.isPrefixOf bytes then
@@ -51,7 +51,7 @@ private def longest (patterns : List (List UInt8)) (bytes : List UInt8) (limit :
 
 /-- The leftmost match within `[low, high)` of the bytes from `offset` on, as an
 absolute position and length. -/
-private def find (patterns : List (List UInt8)) (low high : Nat) :
+def find (patterns : List (List UInt8)) (low high : Nat) :
     List UInt8 → Nat → Option (Nat × Nat)
   | [], _ => none
   | bytes@(_ :: rest), offset =>
@@ -63,7 +63,7 @@ private def find (patterns : List (List UInt8)) (low high : Nat) :
 
 /-- The parts between matches. `fuel` bounds the number of matches, as each
 match consumes at least one byte. -/
-private def parts (patterns : List (List UInt8)) (low high : Nat) (global : Bool) :
+def parts (patterns : List (List UInt8)) (low high : Nat) (global : Bool) :
     Nat → List UInt8 → Nat → List (List UInt8)
   | 0, bytes, _ => [bytes]
   | fuel + 1, bytes, offset =>
@@ -75,13 +75,13 @@ private def parts (patterns : List (List UInt8)) (low high : Nat) (global : Bool
       if global then part :: parts patterns low high global fuel rest (position + length)
       else [part, rest]
 
-private structure SplitOptions where
+structure SplitOptions where
   scope : Option Term := none
   global : Bool := false
   trim : Bool := false
   trimAll : Bool := false
 
-private def splitOptions? : List Term → Option SplitOptions
+def splitOptions? : List Term → Option SplitOptions
   | [] => some {}
   | option :: rest => (splitOptions? rest).bind fun options =>
     match option with
@@ -92,12 +92,17 @@ private def splitOptions? : List Term → Option SplitOptions
     | _ => none
 
 /-- Patterns from `compile_pattern/1` are not modeled, so searches with them do not return. -/
-private def unsupported (pattern : Term) : Except Exception Term :=
+def unsupported (pattern : Term) : Except Exception Term :=
   match pattern with
   | .tuple ⟨[.atom "bm", .reference _]⟩ | .tuple ⟨[.atom "ac", .reference _]⟩ => .error .exhausted
   | _ => .error (.error (.atom "badarg"))
 
-private def badarg : Except Exception Term := .error (.error (.atom "badarg"))
+def badarg : Except Exception Term := .error (.error (.atom "badarg"))
+
+end Lynx.Binary
+
+namespace Erlang.binary
+open Lynx Lynx.Binary
 
 /-- Split a binary at the occurrences of a pattern, the first one by default
 and all of them with `global`. `trim` removes trailing empty parts, and
@@ -144,11 +149,21 @@ def «match/3» (subject pattern options : Term) : Except Exception Term :=
 def «match/2» (subject pattern : Term) : Except Exception Term :=
   «match/3» subject pattern .nil
 
+end Erlang.binary
+
+namespace Lynx.Binary
+open Lynx
+
 /-- The bytes of a natural number, least significant first, at least one, within
 `fuel` bytes. -/
-private def unsignedBytes : Nat → Nat → List UInt8
+def unsignedBytes : Nat → Nat → List UInt8
   | 0, _ => []
   | fuel + 1, n => if n < 256 then [UInt8.ofNat n] else UInt8.ofNat (n % 256) :: unsignedBytes fuel (n / 256)
+
+end Lynx.Binary
+
+namespace Erlang.binary
+open Lynx Lynx.Binary
 
 /-- The big-endian bytes of a non-negative integer, at least one. -/
 def «encode_unsigned/1» : Term → Except Exception Term
@@ -163,9 +178,19 @@ def «last/1» (subject : Term) : Except Exception Term :=
     | none => badarg
   | none => badarg
 
+end Erlang.binary
+
+namespace Lynx.Binary
+open Lynx
+
 /-- `copy/2` raises `system_limit` from `(2^64 - 1) / bits` copies of a
 `bits`-bit subject on. A large count reaches it without allocating. -/
-private def copyLimit (size : Nat) : Nat := (2 ^ 64 - 1) / (8 * size)
+def copyLimit (size : Nat) : Nat := (2 ^ 64 - 1) / (8 * size)
+
+end Lynx.Binary
+
+namespace Erlang.binary
+open Lynx Lynx.Binary
 
 /-- `count` copies of a binary, concatenated. As in OTP, the count must fit in
 an unsigned 64-bit word, the subject must be a binary, and an empty result
@@ -189,7 +214,7 @@ def «copy/1» (subject : Term) : Except Exception Term :=
 end Erlang.binary
 
 namespace Erlang.binary
-open Lynx
+open Lynx Lynx.Binary
 
 private theorem binary_eq :
     binary = fun bytes => .bitstring ⟨bytes.toArray⟩ 0 (Term.Bitstring.valid_aligned _) := rfl
@@ -474,3 +499,5 @@ theorem copy_count (bytes : List UInt8) (n : Nat) (word : n < 2 ^ 64)
   · simp [binary_eq]
 
 end Erlang.binary
+
+end

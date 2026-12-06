@@ -14,11 +14,13 @@ public import Lynx.Concurrent.Reduction
 public import Lynx.Concurrent.Elapsed
 public import Lynx.Concurrent.Memo
 
+@[expose] public section
+
 namespace Lynx
 
 /-- Call a definition that is not pure with the dispatcher of a program's
 function table, up to the given call depth. -/
-@[expose] public def apply (definition : Dispatcher → α) (table : Term.FunTable) (depth : Nat) : α :=
+public def apply (definition : Dispatcher → α) (table : Term.FunTable) (depth : Nat) : α :=
   definition (Dispatcher.ofTable table depth)
 
 @[simp] public theorem apply_eq (definition : Dispatcher → α) (table : Term.FunTable) (depth : Nat) :
@@ -37,9 +39,9 @@ end Lynx
 
 namespace Lynx.Term
 
-@[simp, expose] public def «true» : Term := .atom "true"
+@[simp] public def «true» : Term := .atom "true"
 
-@[simp, expose] public def «false» : Term := .atom "false"
+@[simp] public def «false» : Term := .atom "false"
 
 end Lynx.Term
 
@@ -56,7 +58,7 @@ public def concurrent (computation : Result α) (outcome : Outcome α) : Prop :=
       Concurrent.Terminal last result → result = outcome
 
 /-- Whether an outcome is `ok true`, the outcome laws expect. -/
-@[expose] public def Outcome.isTrue : Outcome Term → Bool
+public def Outcome.isTrue : Outcome Term → Bool
   | .ok (.atom "true") => true
   | _ => false
 
@@ -135,3 +137,5 @@ public theorem reachable_of_schedule (computation : Result α) (accept : Outcome
   cases computation <;> simp_all [Result.IsPure, sequential]
 
 end Lynx
+
+end

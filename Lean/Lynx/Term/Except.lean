@@ -8,7 +8,7 @@ purity hold by construction. Other computations embed their calls with
 `Result.ofExcept`. A pure computation may also not return, raising
 `Exception.exhausted`, which handlers propagate without catching. -/
 
-public section
+@[expose] public section
 
 namespace Lynx.Except
 
@@ -34,7 +34,7 @@ theorem bind_eq_ok (computation : Except Exception α) (next : α → Except Exc
 /-- Catch only the protected computation. Exceptions raised by either
 continuation propagate to an enclosing handler. `exhausted` is not an Erlang
 exception, so it propagates without reaching the handler. -/
-@[expose] def tryWith (computation : Except Exception α) (next : α → Except Exception β)
+def tryWith (computation : Except Exception α) (next : α → Except Exception β)
     (handler : Exception → Except Exception β) : Except Exception β :=
   match computation with
   | .ok value => next value
@@ -55,7 +55,7 @@ exception, so it propagates without reaching the handler. -/
     tryWith (.error .exhausted) next handler = .error .exhausted := rfl
 
 /-- Whether a computation did not return. -/
-@[expose] def isExhausted : Except Exception α → Bool
+def isExhausted : Except Exception α → Bool
   | .error .exhausted => true
   | _ => false
 
@@ -65,7 +65,7 @@ private def cutoffImpl (function : String) : Except Exception α :=
 /-- A translation cutoff of `function` does not return. Compiled code records
 reaching it for reports, and then does not return either, as proofs that
 evaluate compiled code (`lynx_concurrent_native`) rely on. -/
-@[expose, implemented_by cutoffImpl]
+@[implemented_by cutoffImpl]
 def cutoff (_function : String) : Except Exception α := .error .exhausted
 
 @[simp] theorem cutoff_eq (function : String) :
@@ -74,7 +74,7 @@ def cutoff (_function : String) : Except Exception α := .error .exhausted
 /-- Erlang `orelse`, or Elixir's strict `or` when `badbool`. The right operand is
 selected only after the left one returns `false`; other values raise `badarg`,
 or `badbool` for Elixir. -/
-@[expose, macro_inline] def orElse (left right : Except Exception Term)
+@[macro_inline] def orElse (left right : Except Exception Term)
     (badbool : Bool := false) : Except Exception Term :=
   left >>= fun value => match value with
     | .atom "true" => .ok (.atom "true")
@@ -85,7 +85,7 @@ or `badbool` for Elixir. -/
 /-- Erlang `andalso`, or Elixir's strict `and` when `badbool`. The right operand
 is selected only after the left one returns `true`; other values raise `badarg`,
 or `badbool` for Elixir. -/
-@[expose, macro_inline] def andAlso (left right : Except Exception Term)
+@[macro_inline] def andAlso (left right : Except Exception Term)
     (badbool : Bool := false) : Except Exception Term :=
   left >>= fun value => match value with
     | .atom "true" => right
@@ -200,12 +200,12 @@ right operand returns `true`, whatever the left value. -/
   by_cases p <;> simp [*]
 
 /-- Erlang guards select their body only on the atom `true`. -/
-@[expose] def guardPassed : Except Exception Term → Bool
+def guardPassed : Except Exception Term → Bool
   | .ok (.atom value) => value == "true"
   | _ => false
 
 /-- Run a Core guard, falling through on exceptions and values other than `true`. -/
-@[expose] def guard (computation : Except Exception Term)
+def guard (computation : Except Exception Term)
     (body next : Unit → Except Exception α) : Except Exception α :=
   tryWith computation
     (fun value => match value with | .atom "true" => body () | _ => next ())
@@ -236,7 +236,7 @@ theorem guard_ok (value : Term) (body next : Unit → Except Exception α) :
     by_cases accepted : value = "true" <;> simp_all
 
 /-- A bind whose continuation also receives the computation's equation. -/
-@[expose] def bindWith (computation : Except Exception α)
+def bindWith (computation : Except Exception α)
     (next : (value : α) → computation = .ok value → Except Exception β) : Except Exception β :=
   match (generalizing := false) returned : computation with
   | .ok value => next value returned
@@ -274,7 +274,7 @@ recursion uses this to retain the equations of their binds. -/
 
 /-- A bind of an embedded pure call whose continuation also receives the call's
 equation, stated about the pure call itself. -/
-@[expose] def ofExceptWith (reply : Except Exception α)
+def ofExceptWith (reply : Except Exception α)
     (next : (value : α) → reply = .ok value → Result β) : Result β :=
   match (generalizing := false) returned : reply with
   | .ok value => next value returned

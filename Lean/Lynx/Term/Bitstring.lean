@@ -1,5 +1,6 @@
 module
 
+@[expose] public section
 
 /-! Packed-bit operations exposed for reduction in proofs. -/
 
@@ -7,7 +8,7 @@ namespace Lynx.Term.Bitstring
 
 /-- Packed storage is canonical: empty storage has no partial byte, and
 unused low bits of the final byte are zero. -/
-@[expose] public def Valid (bytes : ByteArray) (lastBits : Fin 8) : Prop :=
+public def Valid (bytes : ByteArray) (lastBits : Fin 8) : Prop :=
   (bytes.size = 0 → lastBits = 0) ∧
   (lastBits ≠ 0 → ∀ offset : Fin 8, lastBits.val ≤ offset.val →
     bytes[bytes.size - 1]!.toBitVec.getMsbD offset.val = false)
@@ -23,7 +24,7 @@ public instance (bytes : ByteArray) (lastBits : Fin 8) : Decidable (Valid bytes 
 otherwise only its leading `lastBits` bits are used. Empty storage has zero
 meaningful bits; `Term` requires its count to be zero and unused low bits
 to be zero. -/
-@[expose] public def bitSize (bytes : ByteArray) (lastBits : Fin 8) : Nat :=
+public def bitSize (bytes : ByteArray) (lastBits : Fin 8) : Nat :=
   if bytes.size = 0 then 0
   else if lastBits = 0 then bytes.size * 8
   else (bytes.size - 1) * 8 + lastBits.val
@@ -45,14 +46,14 @@ end Measure
 
 /-- Meaningful bits in transmission order, most significant bit first.
 This view also gives Erlang's lexicographic bitstring ordering. -/
-@[expose] public def toBits (bytes : ByteArray) (lastBits : Fin 8) : List Bool :=
+public def toBits (bytes : ByteArray) (lastBits : Fin 8) : List Bool :=
   (List.range (bitSize bytes lastBits)).map fun i =>
     bytes[i / 8]!.toBitVec.getMsbD (i % 8)
 
 /-- Integer segments truncate to their low `width` bits, including negative
 values. Little endian emits low bytes first, then any remaining high bits.
 Signedness affects matching, but does not affect construction. -/
-@[expose] public def integerBits (value : Int) (width : Nat) (little : Bool) : List Bool :=
+public def integerBits (value : Int) (width : Nat) (little : Bool) : List Bool :=
   (List.range width).map fun i =>
     let shift := if little then
       i / 8 * 8 + (min 8 (width - i / 8 * 8) - 1 - i % 8)
@@ -60,7 +61,7 @@ Signedness affects matching, but does not affect construction. -/
     (value >>> shift) % 2 == 1
 
 /-- Decode transmission-order integer bits, with a possible partial final byte. -/
-@[expose] public def decodeInteger (bits : List Bool) (little : Bool) : Nat :=
+public def decodeInteger (bits : List Bool) (little : Bool) : Nat :=
   if little then
     bits.zipIdx.foldl (fun value (bit, i) =>
       let shift := i / 8 * 8 + (min 8 (bits.length - i / 8 * 8) - 1 - i % 8)
@@ -69,7 +70,7 @@ Signedness affects matching, but does not affect construction. -/
     bits.foldl (fun value bit => value * 2 + if bit then 1 else 0) 0
 
 /-- Pack transmission-order bits into bytes, padding unused low bits with zero. -/
-@[expose] public def pack (bits : List Bool) : ByteArray :=
+public def pack (bits : List Bool) : ByteArray :=
   ⟨((List.range ((bits.length + 7) / 8)).map fun index =>
     UInt8.ofBitVec ((BitVec.ofBoolListBE
       ((List.range 8).map fun offset => bits.getD (index * 8 + offset) false)).cast (by simp))).toArray⟩
@@ -284,7 +285,6 @@ public theorem integerBits_add (n : Int) (left right : Nat) :
     have shift : left + right - 1 - (left + i) = right - 1 - i := by omega
     rw [shift]
 
-
 /-- An unsigned field fits in its transmission width. -/
 public theorem decodeInteger_lt (bits : List Bool) :
     decodeInteger bits false < 2 ^ bits.length := by
@@ -311,3 +311,5 @@ public theorem integerBits_decodeInteger (bits : List Bool) :
       Option.getD_some] using field
 
 end Lynx.Term.Bitstring
+
+end

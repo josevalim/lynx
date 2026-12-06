@@ -2,18 +2,18 @@ module
 
 public import Lynx.Term.Compare
 
-public section
+@[expose] public section
 
 namespace Lynx.Term
 
 /-- The pairs of a proper list of 2-tuples, as accepted by `maps:from_list/1`. -/
-@[expose] def pairList? : Term → Option (List (Term × Term))
+def pairList? : Term → Option (List (Term × Term))
   | .nil => some []
   | .cons (.tuple ⟨[key, value]⟩) tail => (pairList? tail).map ((key, value) :: ·)
   | _ => none
 
 /-- The elements of a proper list. -/
-@[expose] def properList? : Term → Option (List Term)
+def properList? : Term → Option (List Term)
   | .nil => some []
   | .cons head tail => (properList? tail).map (head :: ·)
   | _ => none
@@ -21,7 +21,7 @@ namespace Lynx.Term
 /-- Collect map values in key order, including repeated keys. Return an empty
 Lean list if the input is not a map or any key is missing. The clause decoder
 uses this for nonempty key lists; empty map patterns match the map constructor. -/
-@[expose] def getMapKeys (keys : List Term) (input : Term) : List Term :=
+def getMapKeys (keys : List Term) (input : Term) : List Term :=
   match input with
   | .map entries =>
     (keys.mapM fun key =>

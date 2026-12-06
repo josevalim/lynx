@@ -24,15 +24,15 @@ and the request canceling a timer, whose reply reads elapsed time and which
 grows a count of canceled timers that renaming cannot shift. -/
 def roots : Array Name :=
   #[`Lynx.Term.Compare.pidOrder, `Lynx.Term.Compare.referenceOrder, `Lynx.Term.mapEnumeration,
-    `Erlang.erlang.hashIdentity, `Lynx.Request.cancelTimer]
+    `Lynx.Hashing.hashIdentity, `Lynx.Request.cancelTimer]
 
 /-- Definitions that reach an observing root, but whose results do not depend
 on it, reviewed one by one:
 
-* `sets:elements?` and `sets:is_subset/2` enumerate maps only to test every
+* `Lynx.Sets.elements?` and `sets:is_subset/2` enumerate maps only to test every
   binding with `List.all`. -/
 def allowed : Array Name :=
-  #[`Erlang.sets.elements?, (`Erlang.sets).str "is_subset/2"]
+  #[`Lynx.Sets.elements?, (`Erlang.sets).str "is_subset/2"]
 
 /-- The runtime helpers the decoder (`Lynx/Runner/Terms.lean` and
 `Lynx/Runner/Declarations.lean`) emits in translated code, apart from those

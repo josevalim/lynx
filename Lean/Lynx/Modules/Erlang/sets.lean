@@ -3,7 +3,7 @@ module
 public import Lynx.Term
 public import Lynx.Term.Marked
 
-public section
+@[expose] public section
 
 /-! Version 2 sets are maps from their elements to `[]`. Sets are always
 created as version 2 sets, whatever version the options ask for, and set
@@ -15,55 +15,57 @@ namespace Erlang.sets
 open Lynx
 
 /-- The elements of a version 2 set, when the map holds `[]` for each of them. -/
-@[expose] def elements? : Term → Option (List (Term × Term))
+def _root_.Lynx.Sets.elements? : Term → Option (List (Term × Term))
   | .map entries =>
     if (Term.mapEntries entries).all (fun entry => entry.2 matches .nil) then some entries else none
   | _ => none
 
-@[expose] def «new/0» : Except Exception Term := .ok (.map [])
+open Lynx.Sets
+
+def «new/0» : Except Exception Term := .ok (.map [])
 
 /-- The options are ignored, so the set is a version 2 set. -/
-@[expose] def «new/1» (_options : Term) : Except Exception Term := .ok (.map [])
+def «new/1» (_options : Term) : Except Exception Term := .ok (.map [])
 
-@[expose] def «from_list/1» (list : Term) : Except Exception Term :=
+def «from_list/1» (list : Term) : Except Exception Term :=
   match Term.properList? list with
   | some elements => .ok (.map (Term.mapPutAll [] (elements.map (·, .nil))))
   | none => .error (.error (.atom "badarg"))
 
 /-- The options are ignored, so the set is a version 2 set. -/
-@[expose] def «from_list/2» (list _options : Term) : Except Exception Term := «from_list/1» list
+def «from_list/2» (list _options : Term) : Except Exception Term := «from_list/1» list
 
-@[expose] def «is_element/2» (element set : Term) : Except Exception Term :=
+def «is_element/2» (element set : Term) : Except Exception Term :=
   match set with
   | .map entries => .ok (if (Term.mapLookup entries element).isSome then Term.true else Term.false)
   | _ => .error (Exception.exhaustedBy "version 1 sets are not modeled")
 
 /-- Version 2 sets add an element as a map puts a key, whatever the map holds. -/
-@[expose] def «add_element/2» (element set : Term) : Except Exception Term :=
+def «add_element/2» (element set : Term) : Except Exception Term :=
   match set with
   | .map entries => .ok (.map (Term.mapPut element .nil entries))
   | _ => .error (Exception.exhaustedBy "version 1 sets are not modeled")
 
 /-- Version 2 sets delete an element as `maps:remove/2` removes a key. -/
-@[expose] def «del_element/2» (element set : Term) : Except Exception Term :=
+def «del_element/2» (element set : Term) : Except Exception Term :=
   match set with
   | .map entries =>
     .ok (.map (entries.filter fun entry => !Term.equalExact (Term.fuel element entry.1) element entry.1))
   | _ => .error (Exception.exhaustedBy "version 1 sets are not modeled")
 
 /-- The number of distinct keys, as `map_size/1` counts them. -/
-@[expose] def «size/1» (set : Term) : Except Exception Term :=
+def «size/1» (set : Term) : Except Exception Term :=
   match set with
   | .map entries => .ok (.integer
       ((entries.map Prod.fst).eraseDupsBy (fun a b => Term.equalExact (Term.fuel a b) a b)).length)
   | _ => .error (Exception.exhaustedBy "version 1 sets are not modeled")
 
-@[expose] def «union/2» (left right : Term) : Except Exception Term :=
+def «union/2» (left right : Term) : Except Exception Term :=
   match elements? left, elements? right with
   | some l, some r => .ok (.map (Term.mapPutAll l r.reverse))
   | _, _ => .error (Exception.exhaustedBy "version 1 sets are not modeled")
 
-@[expose] def «intersection/2» (left right : Term) : Except Exception Term :=
+def «intersection/2» (left right : Term) : Except Exception Term :=
   match elements? left, elements? right with
   | some l, some r =>
     .ok (.map (((Term.mapEntries l).filter fun entry => (Term.mapLookup r entry.1).isSome).map
@@ -71,10 +73,10 @@ open Lynx
   | _, _ => .error (Exception.exhaustedBy "version 1 sets are not modeled")
 
 /-- `intersection/2`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
-@[expose] def «intersection/2_marked» (left right : Term) : Except Exception Term :=
+def «intersection/2_marked» (left right : Term) : Except Exception Term :=
   Lynx.Term.Marked.unobserved [left, right] fun _ => «intersection/2» left right
 
-@[expose] def «subtract/2» (left right : Term) : Except Exception Term :=
+def «subtract/2» (left right : Term) : Except Exception Term :=
   match elements? left, elements? right with
   | some l, some r =>
     .ok (.map (((Term.mapEntries l).filter fun entry => !(Term.mapLookup r entry.1).isSome).map
@@ -82,10 +84,10 @@ open Lynx
   | _, _ => .error (Exception.exhaustedBy "version 1 sets are not modeled")
 
 /-- `subtract/2`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
-@[expose] def «subtract/2_marked» (left right : Term) : Except Exception Term :=
+def «subtract/2_marked» (left right : Term) : Except Exception Term :=
   Lynx.Term.Marked.unobserved [left, right] fun _ => «subtract/2» left right
 
-@[expose] def «is_subset/2» (left right : Term) : Except Exception Term :=
+def «is_subset/2» (left right : Term) : Except Exception Term :=
   match left, right with
   | .map l, .map r =>
     .ok (if (Term.mapEntries l).all (fun entry => (Term.mapLookup r entry.1).isSome) then Term.true
@@ -261,3 +263,5 @@ theorem size_empty (entries : List (Term × Term)) (element : Term)
     omega
 
 end Erlang.sets
+
+end

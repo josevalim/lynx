@@ -2,12 +2,14 @@ module
 
 public import Lynx.Term
 
+@[expose] public section
+
 namespace Lynx.Term
 
 /-- A float rounded down, or up when `up`, to an integral float, as
 `math:floor/1` and `math:ceil/1` round it. The result keeps the input's sign when it is zero,
 including ceil of a negative fraction and either rounding of negative zero. -/
-@[expose] public def integralFloat (up : Bool) (value : Term.FiniteFloat) : Except Exception Term :=
+public def integralFloat (up : Bool) (value : Term.FiniteFloat) : Except Exception Term :=
   -- At this exponent every binary64 value is already an integer. Returning
   -- its encoding avoids converting a potentially 1024-bit integer back again.
   if 1075 ≤ value.exponent.val then .ok (.float value)
@@ -22,7 +24,7 @@ including ceil of a negative fraction and either rounding of negative zero. -/
 /-- A number rounded down, or up when `up`, to an integral float. Integers are
 converted to binary64 first, as `math:floor/1` and `math:ceil/1` convert them,
 and other terms raise `badarg`. -/
-@[expose] public def integralNumber (up : Bool) : Term → Except Exception Term
+public def integralNumber (up : Bool) : Term → Except Exception Term
   | .float value => integralFloat up value
   | .integer value =>
     match Term.FiniteFloat.ofInt value with
@@ -37,11 +39,11 @@ open Lynx
 
 /-- Round down to an integral float, preserving signed zero. Integer arguments
 are converted to binary64 first, as in the Erlang math BIF. -/
-@[expose] public def «floor/1» (value : Term) : Except Exception Term :=
+public def «floor/1» (value : Term) : Except Exception Term :=
   Term.integralNumber false value
 
 /-- Round up to an integral float, preserving signed zero. -/
-@[expose] public def «ceil/1» (value : Term) : Except Exception Term :=
+public def «ceil/1» (value : Term) : Except Exception Term :=
   Term.integralNumber true value
 
 /-- How `floor/1` rounds a float. Proofs use this rather than unfold `floor/1`. -/
@@ -69,3 +71,5 @@ public theorem ceil_large (value : Term.FiniteFloat) (large : 1075 ≤ value.exp
     «ceil/1» (.float value) = .ok (.float value) := by simp [ceil_float, large]
 
 end Erlang.math
+
+end

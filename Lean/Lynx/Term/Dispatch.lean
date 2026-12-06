@@ -2,24 +2,24 @@ module
 
 public import Lynx.Term.DataTypes
 
-public section
+@[expose] public section
 
 namespace Lynx.Dispatcher
 
 open Term
 
 /-- Calling a value that is not a function, or that names no table entry. -/
-@[expose] def badfun (function : Term) : Exception :=
+def badfun (function : Term) : Exception :=
   .error (.tuple #[.atom "badfun", function])
 
 /-- Build an Erlang argument list only when reporting an arity mismatch. -/
-@[expose] def badarity (function : Term) (arguments : Array Term) : Exception :=
+def badarity (function : Term) (arguments : Array Term) : Exception :=
   .error (.tuple #[.atom "badarity", .tuple #[function, arguments.toList.foldr Term.cons Term.nil]])
 
 /-- The entry of the function named `Module:Name/Arity`. Comparing arities first
 rejects most entries without comparing strings, which keeps evaluating lookups
 cheap for the kernel. -/
-@[expose] def find (table : FunTable) (module name : String) (arity : Nat) : Option FunEntry :=
+def find (table : FunTable) (module name : String) (arity : Nat) : Option FunEntry :=
   (table.find? fun def_ => def_.arity == arity && def_.name == name && def_.module == module).map
     (·.entry)
 
@@ -27,7 +27,7 @@ cheap for the kernel. -/
 arity, then name, then module. Evaluating it compares neighbouring entries
 only, so the kernel decides it once for a whole table. Names come before
 modules as most entries share their module. -/
-@[expose] def sorted : FunTable → Bool
+def sorted : FunTable → Bool
   | first :: second :: rest =>
     ((compare first.arity second.arity).then ((compare first.name second.name).then
       (compare first.module second.module))).isLT && sorted (second :: rest)
@@ -91,7 +91,7 @@ theorem find_of_sorted {table : FunTable} {index : Nat} {module name : String} {
 
 /-- The table entry a function value names and its captured values, once its
 arity matches the arguments. -/
-@[expose] def lookup (table : FunTable) (function : Term) (arguments : Array Term) :
+def lookup (table : FunTable) (function : Term) (arguments : Array Term) :
     Except Exception (FunEntry × Array Term) :=
   match function with
   | .function _ module name arity captures =>
@@ -103,7 +103,7 @@ arity matches the arguments. -/
   | _ => .error (badfun function)
 
 /-- The external function value `fun Module:Name/Arity`, when the program has it. -/
-@[expose] def named (table : FunTable) (module name : Term) (arity : Nat) : Option Term :=
+def named (table : FunTable) (module name : Term) (arity : Nat) : Option Term :=
   match module, name with
   | .atom module, .atom name =>
     if (find table module name arity).isSome then some (.function true module name arity #[]) else none
@@ -111,7 +111,7 @@ arity matches the arguments. -/
 
 /-- Whether `Module` exports `Name/Arity`, for the modules whose exports the
 table lists, which always include `module_info/0`, or `none` for other modules. -/
-@[expose] def exported (table : FunTable) (module name : String) (arity : Nat) : Option Bool :=
+def exported (table : FunTable) (module name : String) (arity : Nat) : Option Bool :=
   let exports (name : String) (arity : Nat) : Bool :=
     table.any fun def_ => def_.exported && def_.arity == arity && def_.name == name &&
       def_.module == module
@@ -121,7 +121,7 @@ table lists, which always include `module_info/0`, or `none` for other modules. 
 return without one. Pure entries consume no call depth. A pure caller reaches
 effectful entries only in programs without any, as translation makes the dynamic
 calls of other programs effectful, so they do not return there either. -/
-@[expose] def step (table : FunTable) (inner : Option Dispatcher) : Dispatcher where
+def step (table : FunTable) (inner : Option Dispatcher) : Dispatcher where
   pure function arguments :=
     match lookup table function arguments with
     | .error exception => .error exception
@@ -160,7 +160,7 @@ through entries that dispatch further, including in spawned children, and
 nested receives, which run with `inner`, but not calls to pure entries;
 exceeding it does not return. The lemmas below describe how it calls table
 entries, and its body is exposed so closed programs can be evaluated. -/
-@[expose] def ofTable (table : FunTable) : Nat → Dispatcher
+def ofTable (table : FunTable) : Nat → Dispatcher
   | 0 => step table none
   | depth + 1 => step table (some (ofTable table depth))
 

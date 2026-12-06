@@ -4,7 +4,7 @@ public import Lynx.Term.DataTypes
 public import Lynx.Term.Bitstring
 import all Lynx.Term.FiniteFloat
 
-public section
+@[expose] public section
 
 /-! Erlang term comparison and semantic equality. Sorted map views and termination
 scaffolding are private implementation details of this module. -/
@@ -19,24 +19,24 @@ variable {α β : Type}
 private def mapViewLookup (cmp : α → α → Ordering) (xs : List (α × α)) (q : α) : Option α :=
   (xs.find? fun e => decide (cmp q e.1 = .eq)).map Prod.snd
 
-@[expose] def mapViewInsert (cmp : α → α → Ordering) (e : α × α) : List (α × α) → List (α × α)
+def mapViewInsert (cmp : α → α → Ordering) (e : α × α) : List (α × α) → List (α × α)
   | [] => [e]
   | p :: xs => match cmp e.1 p.1 with
     | .eq => e :: xs
     | .lt => e :: p :: xs
     | .gt => p :: mapViewInsert cmp e xs
 
-@[expose] def mapView (cmp : α → α → Ordering) : List (α × α) → List (α × α)
+def mapView (cmp : α → α → Ordering) : List (α × α) → List (α × α)
   | [] => []
   | e :: xs => mapViewInsert cmp e (mapView cmp xs)
 
-@[expose] def compareOn (cmp : β → β → Ordering) (f : α → β) (a b : α) := cmp (f a) (f b)
+def compareOn (cmp : β → β → Ordering) (f : α → β) (a b : α) := cmp (f a) (f b)
 
 private instance (cmp : β → β → Ordering) (f : α → β) [Std.TransCmp cmp] : Std.TransCmp (compareOn cmp f) where
   eq_swap := by intros; exact Std.OrientedCmp.eq_swap (cmp := cmp)
   isLE_trans := by intros; exact Std.TransCmp.isLE_trans (cmp := cmp) ‹_› ‹_›
 
-@[expose] def ratCompare (a b : Rat) : Ordering := compareOfLessAndEq a b
+def ratCompare (a b : Rat) : Ordering := compareOfLessAndEq a b
 
 private theorem rat_lt_trans {a b c : Rat} (hab : a < b) (hbc : b < c) : a < c := by
   rw [Rat.lt_iff_le_and_not_ge]
@@ -76,7 +76,7 @@ private instance : Std.TransCmp ratCompare where
 
 /-- Exact float ordering is numeric first and uses the representation only to
 distinguish numerically equal encodings, notably positive and negative zero. -/
-@[expose] def exactFloatCompareSlow (a b : FiniteFloat) : Ordering :=
+def exactFloatCompareSlow (a b : FiniteFloat) : Ordering :=
   compareLex (compareOn ratCompare FiniteFloat.toRat)
     (compareLex (compareOn Ord.compare (fun value => !value.negative))
       (compareLex (compareOn Ord.compare FiniteFloat.exponent)
@@ -102,7 +102,7 @@ private instance : Std.TransCmp exactFloatCompareSlow :=
 /-- Avoid decoding the binary64 value when the representations are already
 equal. The representations are compared field by field, so evaluation in the
 kernel does not need the derived decidable equality. -/
-@[expose] def exactFloatCompare (a b : FiniteFloat) : Ordering :=
+def exactFloatCompare (a b : FiniteFloat) : Ordering :=
   if a.negative == b.negative && a.exponent.val == b.exponent.val && a.fraction.val == b.fraction.val then
     .eq
   else exactFloatCompareSlow a b
@@ -137,7 +137,7 @@ private instance : Std.TransCmp exactFloatCompare where
   rw [exactFloatCompare_eq_slow]
   exact exactFloatCompareSlow_eq_iff a b
 
-@[expose] def compareMapViews (keyCmp valueCmp : α → α → Ordering) :
+def compareMapViews (keyCmp valueCmp : α → α → Ordering) :
     List (α × α) → List (α × α) → Ordering :=
   compareLex (compareOn Ord.compare List.length)
     (compareLex (compareOn (List.compareLex keyCmp) (List.map Prod.fst))
@@ -189,7 +189,7 @@ tells different values apart. Execution uses the orders below. -/
 
 /-- The order of function identities, whether external, then module, name, and
 arity, which execution uses. -/
-@[expose] def functionIdentityCompare : Bool × String × String × Nat → Bool × String × String × Nat → Ordering :=
+def functionIdentityCompare : Bool × String × String × Nat → Bool × String × String × Nat → Ordering :=
   compareLex (compareOn Ord.compare (·.1)) (compareLex (compareOn Ord.compare (·.2.1))
     (compareLex (compareOn Ord.compare (·.2.2.1)) (compareOn Ord.compare (·.2.2.2))))
 
@@ -219,7 +219,7 @@ opaque functionOrder :
 
 /-- Compare by an order that tells values apart, deciding equal values without
 it, so that comparing equal values evaluates where the order does not. -/
-@[expose] def identityCompare {α : Type} [BEq α] (cmp : α → α → Ordering) (a b : α) : Ordering :=
+def identityCompare {α : Type} [BEq α] (cmp : α → α → Ordering) (a b : α) : Ordering :=
   if a == b then .eq else cmp a b
 
 private theorem identityCompare_eq {α : Type} [BEq α] [LawfulBEq α] (cmp : α → α → Ordering)
@@ -249,7 +249,7 @@ private instance : Std.TransCmp (identityCompare functionOrder.val) := by
 /-- One comparison step. `exact` controls whether integer and float types are
 distinct. Map keys always use the exact child comparator. Its body is exposed
 so evaluation can compare terms. -/
-@[expose] def compareStep (exact : Bool) (cmp exactCmp : Term → Term → Ordering) :
+def compareStep (exact : Bool) (cmp exactCmp : Term → Term → Ordering) :
     Term → Term → Ordering
   | .integer a, .integer b => if exact then Ord.compare a b else ratCompare a b
   | .integer a, .float b => if exact then .lt else ratCompare a b.toRat
@@ -298,7 +298,7 @@ namespace Lynx.Term
 
 mutual
 /-- How deeply a term nests. Comparing two terms takes a step per level. -/
-@[expose] def nesting : Term → Nat
+def nesting : Term → Nat
   | .function _ _ _ _ captures => nestingList captures.toList + 1
   | .tuple elements => nestingList elements.toList + 1
   | .map entries => nestingEntries entries + 1
@@ -307,30 +307,30 @@ mutual
 termination_by structural term => term
 
 /-- The deepest of a list of terms. -/
-@[expose] def nestingList : List Term → Nat
+def nestingList : List Term → Nat
   | [] => 0
   | term :: rest => max (nesting term) (nestingList rest)
 termination_by structural terms => terms
 
 /-- The deepest key or value of a map's bindings. -/
-@[expose] def nestingEntries : List (Term × Term) → Nat
+def nestingEntries : List (Term × Term) → Nat
   | [] => 0
   | (key, value) :: rest => max (max (nesting key) (nesting value)) (nestingEntries rest)
 termination_by structural entries => entries
 end
 
 /-- Steps enough to compare two terms. -/
-@[expose] def fuel (a b : Term) : Nat := max (nesting a) (nesting b) + 1
+def fuel (a b : Term) : Nat := max (nesting a) (nesting b) + 1
 
 /-- Erlang's exact term order, in which integers and floats differ, taking at
 most `fuel` steps; `Term.fuel` steps decide it. -/
-@[expose] def compareExact : Nat → Term → Term → Ordering
+def compareExact : Nat → Term → Term → Ordering
   | 0 => fun _ _ => .eq
   | fuel + 1 => Compare.compareStep true (compareExact fuel) (compareExact fuel)
 
 /-- Erlang's term order, in which integers and floats compare by value, taking
 at most `fuel` steps; `Term.fuel` steps decide it. Map keys compare exactly. -/
-@[expose] def compare : Nat → Term → Term → Ordering
+def compare : Nat → Term → Term → Ordering
   | 0 => fun _ _ => .eq
   | fuel + 1 => Compare.compareStep false (compare fuel) (compareExact fuel)
 
@@ -696,8 +696,6 @@ private instance : Std.TransCmp fun a b => compare (fuel a b) a b where
     change (compare (fuel b c) b c).isLE at bc
     rw [← compare_fuel (n := n) (by omega)] at ab bc ⊢
     exact Std.TransCmp.isLE_trans ab bc
-
-
 
 /-! ### Order laws with the steps each pair of terms needs -/
 
@@ -1242,23 +1240,23 @@ namespace Lynx.Term.Compare
 variable {α : Type}
 
 /-- The value of the first binding of a key, by an equality on keys. -/
-@[expose] def lookupBy (keyEq : α → α → Bool) (entries : List (α × α)) (key : α) : Option α :=
+def lookupBy (keyEq : α → α → Bool) (entries : List (α × α)) (key : α) : Option α :=
   (entries.find? fun entry => keyEq key entry.1).map Prod.snd
 
 /-- Whether two optional values are both missing, or both present and related. -/
-@[expose] def optionRel (rel : α → α → Bool) : Option α → Option α → Bool
+def optionRel (rel : α → α → Bool) : Option α → Option α → Bool
   | some first, some second => rel first second
   | none, none => true
   | _, _ => false
 
 /-- Whether two maps bind the same keys to related values, by first-binding
 lookups: every key of either map is found in the other. -/
-@[expose] def equalMaps (keyEq valueEq : α → α → Bool) (first second : List (α × α)) : Bool :=
+def equalMaps (keyEq valueEq : α → α → Bool) (first second : List (α × α)) : Bool :=
   first.all (fun entry => optionRel valueEq (lookupBy keyEq first entry.1) (lookupBy keyEq second entry.1)) &&
     second.all (fun entry => (lookupBy keyEq first entry.1).isSome)
 
 /-- Whether two lists hold related elements, in order. -/
-@[expose] def equalLists (eq : α → α → Bool) : List α → List α → Bool
+def equalLists (eq : α → α → Bool) : List α → List α → Bool
   | [], [] => true
   | first :: rest, second :: rest' => eq first second && equalLists eq rest rest'
   | _, _ => false
@@ -1394,7 +1392,7 @@ namespace Lynx.Term.Compare
 /-- One equality step, deciding what `compareStep` returning `.eq` decides,
 without ordering terms. `exact` controls whether integers and floats differ;
 map keys always use the exact child equality. -/
-@[expose] def equalStep (exact : Bool) (eq exactEq : Term → Term → Bool) : Term → Term → Bool
+def equalStep (exact : Bool) (eq exactEq : Term → Term → Bool) : Term → Term → Bool
   | .integer a, .integer b => a == b
   | .integer a, .float b => !exact && ratCompare a b.toRat == .eq
   | .float a, .integer b => !exact && ratCompare a.toRat b == .eq
@@ -1462,14 +1460,14 @@ namespace Lynx.Term
 
 /-- Erlang's exact equality `=:=`, in which integers and floats differ, decided
 without ordering terms, taking at most `fuel` steps; `Term.fuel` steps decide it. -/
-@[expose] def equalExact : Nat → Term → Term → Bool
+def equalExact : Nat → Term → Term → Bool
   | 0 => fun _ _ => true
   | fuel + 1 => Compare.equalStep true (equalExact fuel) (equalExact fuel)
 
 /-- Erlang's equality `==`, in which integers and floats compare by value,
 decided without ordering terms, taking at most `fuel` steps; `Term.fuel` steps
 decide it. Map keys are equal exactly. -/
-@[expose] def equal : Nat → Term → Term → Bool
+def equal : Nat → Term → Term → Bool
   | 0 => fun _ _ => true
   | fuel + 1 => Compare.equalStep false (equal fuel) (equalExact fuel)
 
@@ -1496,7 +1494,6 @@ theorem equal_iff : ∀ (n : Nat) (a b : Term), equal n a b = true ↔ compare n
   rw [Bool.eq_iff_iff, equal_iff, decide_eq_true_iff]
 
 end Lynx.Term
-
 
 namespace Lynx.Term
 
@@ -1558,7 +1555,7 @@ theorem compare_singleton_map (k v l w : Term) :
     compareLex, Compare.compareOn, List.compareLex_cons_cons, List.compareLex_nil_nil]
 
 /-- First-binding lookup of a key in a map's entries. -/
-@[expose] def mapLookup (entries : List (Term × Term)) (key : Term) : Option Term :=
+def mapLookup (entries : List (Term × Term)) (key : Term) : Option Term :=
   (entries.find? fun entry => equalExact (fuel key entry.1) key entry.1).map Prod.snd
 
 /-- Lookups in a view by the exact order are the first-binding lookups. -/
@@ -1727,17 +1724,17 @@ theorem mem_of_mem_mapEntries {entries : List (Term × Term)} {entry : Term × T
     simp [enumerated, mapLookup] at found
 
 /-- Whether no two keys of a map's entries are exactly equal. -/
-@[expose] def keysDistinct : List (Term × Term) → Bool
+def keysDistinct : List (Term × Term) → Bool
   | [] => .true
   | entry :: rest => rest.all (fun other => !equalExact (fuel entry.1 other.1) entry.1 other.1) && keysDistinct rest
 
 /-- The lists inserting an element at each position of a list. -/
-@[expose] def insertions (element : α) : List α → List (List α)
+def insertions (element : α) : List α → List (List α)
   | [] => [[element]]
   | first :: rest => (element :: first :: rest) :: (insertions element rest).map (first :: ·)
 
 /-- Every order of a list. -/
-@[expose] def orders : List α → List (List α)
+def orders : List α → List (List α)
   | [] => [[]]
   | first :: rest => (orders rest).flatMap (insertions first)
 
@@ -1788,7 +1785,7 @@ first binding, keeping the key bound there, or after every binding when it has
 none. Entries that bind each key once keep doing so, in the order their keys
 were first bound, so maps that bind the same keys in the same order are equal
 terms, whatever order their values changed in. -/
-@[expose] def mapPut (key value : Term) : List (Term × Term) → List (Term × Term)
+def mapPut (key value : Term) : List (Term × Term) → List (Term × Term)
   | [] => [(key, value)]
   | entry :: rest =>
     if equalExact (fuel key entry.1) key entry.1 then (entry.1, value) :: rest
@@ -1822,7 +1819,7 @@ terms, whatever order their values changed in. -/
 
 /-- Bind each pair in turn (`mapPut`), so later pairs take precedence. Maps
 built from pairs this way bind each key once. -/
-@[expose] def mapPutAll (entries : List (Term × Term)) (pairs : List (Term × Term)) : List (Term × Term) :=
+def mapPutAll (entries : List (Term × Term)) (pairs : List (Term × Term)) : List (Term × Term) :=
   pairs.foldl (fun entries pair => mapPut pair.1 pair.2 entries) entries
 
 /-- Lookups in appended entries find the first part's binding first. -/
@@ -1928,7 +1925,7 @@ theorem keysDistinct_mapPutAll (entries pairs : List (Term × Term)) (distinct :
 
 /-- Whether a term is exactly equal to one of the candidates, as a Boolean atom.
 Guards test membership in sets of literals as chains of `=:=` comparisons. -/
-@[expose] def isMember (value : Term) : List Term → Term
+def isMember (value : Term) : List Term → Term
   | [] => .atom "false"
   | candidate :: rest =>
     if equalExact (fuel value candidate) value candidate then .atom "true" else isMember value rest
@@ -2018,7 +2015,7 @@ evaluation in the kernel can decide it, as checks of concurrent steps do. -/
 
 mutual
 /-- Whether two terms are the same term. -/
-@[expose] def Term.identical : Term → Term → Bool
+def Term.identical : Term → Term → Bool
   | .integer first, .integer second => first == second
   | .float first, .float second =>
       first.negative == second.negative && first.exponent.val == second.exponent.val &&
@@ -2040,14 +2037,14 @@ mutual
 termination_by structural first => first
 
 /-- Whether two lists hold the same terms. -/
-@[expose] def Term.identicalList : List Term → List Term → Bool
+def Term.identicalList : List Term → List Term → Bool
   | [], [] => true
   | first :: rest, second :: rest' => Term.identical first second && Term.identicalList rest rest'
   | _, _ => false
 termination_by structural first => first
 
 /-- Whether two lists hold the same pairs of terms. -/
-@[expose] def Term.identicalEntries : List (Term × Term) → List (Term × Term) → Bool
+def Term.identicalEntries : List (Term × Term) → List (Term × Term) → Bool
   | [], [] => true
   | (key, value) :: rest, (key', value') :: rest' =>
       Term.identical key key' && Term.identical value value' && Term.identicalEntries rest rest'

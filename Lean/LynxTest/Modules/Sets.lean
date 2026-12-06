@@ -16,7 +16,7 @@ theorem membership :
     Erlang.sets.«is_element/2» a (set [b]) = .ok Term.false ∧
     Erlang.sets.«union/2» (set [a]) (set [b]) = .ok (.map [(a, .nil), (b, .nil)]) := by
   refine ⟨?_, ?_, ?_⟩ <;> simp [set, a, b, Erlang.sets.«is_element/2», Erlang.sets.«union/2»,
-    Erlang.sets.elements?, Term.mapLookup, Term.mapPutAll, Term.mapPut]
+    Lynx.Sets.elements?, Term.mapLookup, Term.mapPutAll, Term.mapPut]
 
 /-- Adding and deleting elements put and remove keys, so an added element is
 deleted however many times it was added. -/
@@ -47,7 +47,7 @@ theorem unmodeled :
     Erlang.sets.«union/2» (.tuple #[.atom "set"]) (set []) = .error .exhausted ∧
     Erlang.sets.«subtract/2» (.map [(a, a)]) (set []) = .error .exhausted := by
   refine ⟨rfl, ?_⟩
-  simp [Erlang.sets.«subtract/2», Erlang.sets.elements?, set, a]
+  simp [Erlang.sets.«subtract/2», Lynx.Sets.elements?, set, a]
 
 end LynxTest.Modules.Sets
 

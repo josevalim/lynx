@@ -2,6 +2,8 @@ module
 
 import Lynx.Term.FiniteFloat.Rounding
 
+@[expose] public section
+
 namespace Lynx.Term
 
 /-- A finite IEEE binary64 value, stored in its canonical encoded fields.
@@ -37,7 +39,7 @@ private def ofModel (value : Float.Model) : Option FiniteFloat :=
   else none
 
 /-- Convert with binary64 rounding, failing if the integer overflows. -/
-@[expose] public def ofInt (value : Int) : Option FiniteFloat :=
+public def ofInt (value : Int) : Option FiniteFloat :=
   let bits := (Float.Model.ofInt value).toBits.toNat
   let exponent := bits / 2 ^ 52 % 2048
   if h : exponent < 2047 then
@@ -52,7 +54,7 @@ public abbrev binary16 : Float.Model.Format where
 
 /-- Round to the encoding of a narrower IEEE format, to nearest with ties to
 even. Values beyond the format's range overflow to infinity. -/
-@[expose] public def narrow (spec : Float.Model.Format) (value : FiniteFloat) : Nat :=
+public def narrow (spec : Float.Model.Format) (value : FiniteFloat) : Nat :=
   let sign : Float.Model.UnpackedFloat.Sign := if value.negative then .negative else .positive
   let rounded : Float.Model.UnpackedFloat :=
     if value.exponent.val = 0 then
@@ -63,12 +65,12 @@ even. Values beyond the format's range overflow to infinity. -/
 
 /-- Round an integer directly to the encoding of an IEEE format, overflowing to
 infinity. Zero is positive. -/
-@[expose] public def narrowInt (spec : Float.Model.Format) (value : Int) : Nat :=
+public def narrowInt (spec : Float.Model.Format) (value : Int) : Nat :=
   (Float.Model.UnpackedFloat.pack spec (.ofInt spec value)).toNat
 
 /-- Convert an encoding of a narrower IEEE format exactly to binary64, failing
 on infinities and NaNs. -/
-@[expose] public def widen (spec : Float.Model.Format) (bits : Nat) : Option FiniteFloat :=
+public def widen (spec : Float.Model.Format) (bits : Nat) : Option FiniteFloat :=
   let unpacked := Float.Model.UnpackedFloat.unpack spec (BitVec.ofNat _ bits)
   let packed : Option Float.Model.UnpackedFloat := match unpacked with
     | .zero sign => some (.zero sign)
@@ -82,19 +84,23 @@ on infinities and NaNs. -/
         ⟨bits % 2 ^ 52, Nat.mod_lt _ (by decide)⟩⟩
     else none
 
+-- Arithmetic and parsing go through the IEEE binary64 model, which stays hidden
+-- (`no_expose`): exposed, checking proofs about floats unfolds the model until
+-- the kernel recurses too deep.
+
 /-- Round `mantissa * 10 ^ exponent` to binary64 with the given sign, failing on
 overflow. -/
-public def ofScientific (negative : Bool) (mantissa : Nat) (exponent : Int) :
+@[no_expose] public def ofScientific (negative : Bool) (mantissa : Nat) (exponent : Int) :
     Option FiniteFloat :=
   let value := Float.Model.ofScientific mantissa exponent
   ofModel (if negative then value.neg else value)
 
 /-- IEEE binary64 addition, failing on any non-finite result. -/
-public def add (left right : FiniteFloat) : Option FiniteFloat :=
+@[no_expose] public def add (left right : FiniteFloat) : Option FiniteFloat :=
   ofModel (left.toModel + right.toModel)
 
 /-- IEEE binary64 multiplication, failing on any non-finite result. -/
-public def mul (left right : FiniteFloat) : Option FiniteFloat :=
+@[no_expose] public def mul (left right : FiniteFloat) : Option FiniteFloat :=
   ofModel (left.toModel * right.toModel)
 
 /-- Multiplying a float by one below one in magnitude, that is, with a biased
@@ -114,15 +120,15 @@ public theorem mul_isSome (left right : FiniteFloat) (small : right.exponent.val
   simp only [finite, ↓reduceDIte, Option.isSome_some]
 
 /-- IEEE binary64 subtraction, failing on any non-finite result. -/
-public def sub (left right : FiniteFloat) : Option FiniteFloat :=
+@[no_expose] public def sub (left right : FiniteFloat) : Option FiniteFloat :=
   ofModel (left.toModel - right.toModel)
 
 /-- IEEE binary64 division, failing on zero divisors and non-finite results. -/
-public def div (left right : FiniteFloat) : Option FiniteFloat :=
+@[no_expose] public def div (left right : FiniteFloat) : Option FiniteFloat :=
   ofModel (left.toModel / right.toModel)
 
 /-- The nonnegative mathematical magnitude of a finite binary64 value. -/
-@[expose] public def magnitude (value : FiniteFloat) : Rat :=
+public def magnitude (value : FiniteFloat) : Rat :=
   if value.exponent.val = 0 then
     if value.fraction.val = 0 then 0
     else (value.fraction.val : Rat) * (2 : Rat) ^ (-1074 : Int)
@@ -132,7 +138,7 @@ public def div (left right : FiniteFloat) : Option FiniteFloat :=
 
 /-- The exact mathematical value represented by this binary64 encoding.
 Positive and negative zero have the same value but remain distinct structures. -/
-@[expose] public def toRat (value : FiniteFloat) : Rat :=
+public def toRat (value : FiniteFloat) : Rat :=
   if value.negative then -value.magnitude else value.magnitude
 
 @[simp] public theorem toRat_zero (negative : Bool) :
@@ -255,3 +261,5 @@ public theorem ofScientific_magnitude (value : FiniteFloat) {m : Nat} {e : Int}
 
 end FiniteFloat
 end Lynx.Term
+
+end

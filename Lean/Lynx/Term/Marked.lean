@@ -16,13 +16,13 @@ run as exhausted when an operand holds a pid or reference, and is otherwise the
 ordinary built-in. Other code calls the ordinary built-ins, so ordinary laws and
 their proofs are unchanged. -/
 
-public section
+@[expose] public section
 
 namespace Lynx.Term.Marked
 
 mutual
 /-- Whether a term holds a pid or reference. -/
-@[expose] def hasPidOrRef : Term → Bool
+def hasPidOrRef : Term → Bool
   | .reference _ | .pid _ => Bool.true
   | .function _ _ _ _ captures => hasPidOrRefList captures.toList
   | .tuple elements => hasPidOrRefList elements.toList
@@ -32,13 +32,13 @@ mutual
 termination_by structural term => term
 
 /-- Whether terms hold a pid or reference. -/
-@[expose] def hasPidOrRefList : List Term → Bool
+def hasPidOrRefList : List Term → Bool
   | [] => Bool.false
   | term :: rest => hasPidOrRef term || hasPidOrRefList rest
 termination_by structural terms => terms
 
 /-- Whether bindings hold a pid or reference. -/
-@[expose] def hasPidOrRefEntries : List (Term × Term) → Bool
+def hasPidOrRefEntries : List (Term × Term) → Bool
   | [] => Bool.false
   | (key, value) :: rest => hasPidOrRef key || hasPidOrRef value || hasPidOrRefEntries rest
 termination_by structural entries => entries
@@ -46,16 +46,16 @@ end
 
 /-- How a law over any number of turns ends when its code observes pids or
 references beyond equality. -/
-@[expose] def observes : Exception :=
+def observes : Exception :=
   Exception.exhaustedBy "a law over any number of turns cannot order, hash or enumerate pids or references"
 
 /-- Continue with `next` unless one of `terms` holds a pid or reference. -/
-@[expose] def unobserved (terms : List Term) (next : Unit → Except Exception α) : Except Exception α :=
+def unobserved (terms : List Term) (next : Unit → Except Exception α) : Except Exception α :=
   if terms.any hasPidOrRef then .error observes else next ()
 
 /-- Continue with `next`, in any monad, unless one of `terms` holds a pid or
 reference. -/
-@[expose] def unobservedM {m : Type → Type u} [Monad m] [MonadExceptOf Exception m] (terms : List Term)
+def unobservedM {m : Type → Type u} [Monad m] [MonadExceptOf Exception m] (terms : List Term)
     (next : Unit → m α) : m α :=
   if terms.any hasPidOrRef then throw observes else next ()
 

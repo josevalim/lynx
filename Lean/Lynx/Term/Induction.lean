@@ -2,6 +2,8 @@ module
 
 public import Lynx.Term.DataTypes
 
+@[expose] public section
+
 namespace Lynx
 
 /-- Structural induction derived from `Term.rec`, with hypotheses for cons heads
@@ -42,3 +44,5 @@ stored map binding. Map hypotheses concern raw entries, including shadowed ones.
   · intro k v hk hv; exact ⟨hk, hv⟩
 
 end Lynx
+
+end

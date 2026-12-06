@@ -1,14 +1,16 @@
 module
 
 public import Lynx.Term
-import Lynx.Term.Bitstring.Construction
+public import Lynx.Term.Bitstring.Construction
+
+@[expose] public section
 
 namespace Erlang.erlang
 open Lynx
 
 -- Only list elements may be bytes. A tail is itself iodata, so an integer
 -- improper tail is rejected while a binary improper tail is accepted.
-private def iodataBytes : Term → Option ByteArray
+def _root_.Lynx.Conversions.iodataBytes : Term → Option ByteArray
   | .nil => some ⟨#[]⟩
   | .bitstring bytes last _ => if last = 0 then some bytes else none
   | .cons head tail => do
@@ -19,6 +21,8 @@ private def iodataBytes : Term → Option ByteArray
     let rest ← iodataBytes tail
     pure (first ++ rest)
   | _ => none
+
+open Lynx.Conversions
 
 /-- Flatten nested byte lists and byte-aligned binaries. Binary tails are valid;
 integer tails and unaligned bitstrings raise badarg. -/
@@ -35,7 +39,7 @@ public def «iolist_size/1» (value : Term) : Except Exception Term :=
   | none => .error (.error (.atom "badarg"))
 
 -- As `iodataBytes`, but any bitstring is an element or a tail.
-private def bitstringList : Term → Option Term
+def _root_.Lynx.Conversions.bitstringList : Term → Option Term
   | .nil => some (.bitstring ⟨#[]⟩ 0 (Term.Bitstring.valid_aligned _))
   | .bitstring bytes last valid => some (.bitstring bytes last valid)
   | .cons head tail => do
@@ -61,12 +65,12 @@ public def «list_to_bitstring/1» (value : Term) : Except Exception Term :=
   | _ => .error (.error (.atom "badarg"))
 
 /-- An OTP digit: `0-9`, then upper-case letters. -/
-private def radixDigit (digit : Nat) : UInt8 :=
+def _root_.Lynx.Conversions.radixDigit (digit : Nat) : UInt8 :=
   UInt8.ofNat (if digit < 10 then 48 + digit else 55 + digit)
 
 /-- The digits of `value` in `base`, most significant first, before `digits`.
 `fuel` bounds the number of digits. -/
-private def radixBytes (base : Nat) : Nat → Nat → List UInt8 → List UInt8
+def _root_.Lynx.Conversions.radixBytes (base : Nat) : Nat → Nat → List UInt8 → List UInt8
   | 0, _, digits => digits
   | fuel + 1, value, digits =>
     let digits := radixDigit (value % base) :: digits
@@ -84,17 +88,17 @@ public def «integer_to_binary/2» : Term → Term → Except Exception Term
   | _, _ => .error (.error (.atom "badarg"))
 
 /-- The Unicode code points in an atom's name. -/
-@[expose] public def «atom_to_list/1» : Term → Except Exception Term
+public def «atom_to_list/1» : Term → Except Exception Term
   | .atom name => .ok (Term.list (name.toList.map fun c => .integer c.toNat))
   | _ => .error (.error (.atom "badarg"))
 
 /-- Decimal formatting of an arbitrary Erlang integer. -/
-@[expose] public def «integer_to_binary/1» : Term → Except Exception Term
+public def «integer_to_binary/1» : Term → Except Exception Term
   | .integer value => .ok (.bitstring (toString value).toUTF8 0 (Term.Bitstring.valid_aligned _))
   | _ => .error (.error (.atom "badarg"))
 
 /-- The name of an atom as UTF-8, or as Latin-1 when every character fits a byte. -/
-@[expose] public def «atom_to_binary/2» : Term → Term → Except Exception Term
+public def «atom_to_binary/2» : Term → Term → Except Exception Term
   | .atom name, .atom "utf8" | .atom name, .atom "unicode" =>
     .ok (.bitstring name.toUTF8 0 (Term.Bitstring.valid_aligned _))
   | .atom name, .atom "latin1" =>
@@ -104,12 +108,12 @@ public def «integer_to_binary/2» : Term → Term → Except Exception Term
     else .error (.error (.atom "badarg"))
   | _, _ => .error (.error (.atom "badarg"))
 
-@[expose] public def «atom_to_binary/1» (atom : Term) : Except Exception Term :=
+public def «atom_to_binary/1» (atom : Term) : Except Exception Term :=
   «atom_to_binary/2» atom (.atom "utf8")
 
 /-- Convert a proper list to a tuple, preserving its element order.
 OTP accepts at most `2^24 - 1` elements and otherwise raises badarg. -/
-@[expose] public def «list_to_tuple/1» (value : Term) : Except Exception Term :=
+public def «list_to_tuple/1» (value : Term) : Except Exception Term :=
   match value.properList? with
   | some elements =>
     let tuple := elements.toArray
@@ -117,14 +121,14 @@ OTP accepts at most `2^24 - 1` elements and otherwise raises badarg. -/
   | none => .error (.error (.atom "badarg"))
 
 /-- The elements of a tuple, in order. -/
-@[expose] public def «tuple_to_list/1» : Term → Except Exception Term
+public def «tuple_to_list/1» : Term → Except Exception Term
   | .tuple elements => .ok (Term.list elements.toList)
   | _ => .error (.error (.atom "badarg"))
 
 /-- One UTF-8 character at the head of the bytes, as OTP's `analyze_utf8` accepts it:
 continuation bytes in place, and no overlong forms, surrogates, or code points
 above U+10FFFF. -/
-private def utf8Char : List UInt8 → Option (Char × List UInt8)
+def _root_.Lynx.Conversions.utf8Char : List UInt8 → Option (Char × List UInt8)
   | b0 :: rest =>
     let continues (b : UInt8) := b &&& 0xC0 == 0x80
     let low (b : UInt8) := (b &&& 0x3F).toNat
@@ -160,7 +164,7 @@ private def utf8Char : List UInt8 → Option (Char × List UInt8)
 `binary_to_atom/2` raises: `system_limit` once 255 characters leave bytes behind,
 otherwise `badarg` at the first invalid character. Each character consumes a
 byte of `fuel` at least. -/
-private def utf8AtomChars : Nat → Nat → List UInt8 → Except Exception (List Char)
+def _root_.Lynx.Conversions.utf8AtomChars : Nat → Nat → List UInt8 → Except Exception (List Char)
   | _, _, [] => .ok []
   | 0, _, _ :: _ => .error (.error (.atom "badarg"))
   | fuel + 1, count, bytes =>
@@ -182,22 +186,21 @@ public def «binary_to_atom/2» : Term → Term → Except Exception Term
     else (fun chars => .atom (String.ofList chars)) <$> utf8AtomChars bytes.size 0 bytes.toList
   | _, _ => .error (.error (.atom "badarg"))
 
-@[expose] public def «binary_to_atom/1» (binary : Term) : Except Exception Term :=
+public def «binary_to_atom/1» (binary : Term) : Except Exception Term :=
   «binary_to_atom/2» binary (.atom "utf8")
 
-
-private def binaryOfString (text : String) : Term :=
+def _root_.Lynx.Conversions.binaryOfString (text : String) : Term :=
   .bitstring text.toUTF8 0 (Term.Bitstring.valid_aligned _)
 
-private def isDigit (byte : UInt8) : Bool := 48 ≤ byte && byte ≤ 57
+def _root_.Lynx.Conversions.isDigit (byte : UInt8) : Bool := 48 ≤ byte && byte ≤ 57
 
 /-- The value of a nonempty run of decimal digits. -/
-private def digitsValue (digits : List UInt8) : Option Nat :=
+def _root_.Lynx.Conversions.digitsValue (digits : List UInt8) : Option Nat :=
   if digits.isEmpty || !digits.all isDigit then none
   else some (digits.foldl (fun value byte => value * 10 + (byte.toNat - 48)) 0)
 
 /-- Split an optional leading sign. -/
-private def splitSign : List UInt8 → Bool × List UInt8
+def _root_.Lynx.Conversions.splitSign : List UInt8 → Bool × List UInt8
   | 45 :: rest => (true, rest)
   | 43 :: rest => (false, rest)
   | bytes => (false, bytes)
@@ -208,7 +211,7 @@ accepts a segment that starts with a sign, as in
 `<<"12345678901234567+1234567890123456">>`. This follows the fix that rejects
 them (erlang/otp#11946, erlang/otp#12225). Like arithmetic, it does not model
 OTP's `system_limit` for integers too large to represent. -/
-private def integerText (bytes : List UInt8) : Option Int :=
+def _root_.Lynx.Conversions.integerText (bytes : List UInt8) : Option Int :=
   let (negative, digits) := splitSign bytes
   (digitsValue digits).map fun value => if negative then -(value : Int) else value
 
@@ -225,19 +228,19 @@ public def «binary_to_integer/1» : Term → Except Exception Term
 /-- The character in a list element. OTP's `erts_internal:list_to_integer/2`
 reads the low byte of any small integer, so `[305]` reads as `"1"`; this
 follows the intended behaviour, where only a byte is a character. -/
-private def listChar : Term → Option UInt8
+def _root_.Lynx.Conversions.listChar : Term → Option UInt8
   | .integer value => if 0 ≤ value ∧ value ≤ 255 then some (UInt8.ofNat value.toNat) else none
   | _ => none
 
 /-- Skip leading `0` characters, counting them. -/
-private def skipZeros (count : Nat) : Term → Nat × Term
+def _root_.Lynx.Conversions.skipZeros (count : Nat) : Term → Nat × Term
   | .cons head tail =>
     if listChar head == some 48 then skipZeros (count + 1) tail else (count, .cons head tail)
   | rest => (count, rest)
 
 /-- Read decimal digits until 18 are read, returning their count, value and
 the rest of the list. -/
-private def readDigits (count value : Nat) : Term → Nat × Nat × Term
+def _root_.Lynx.Conversions.readDigits (count value : Nat) : Term → Nat × Nat × Term
   | .cons head tail =>
     match listChar head with
     | some char =>
@@ -250,7 +253,7 @@ private def readDigits (count value : Nat) : Term → Nat × Nat × Term
 optional sign, zeros and up to 17 digits from the list. With more digits, the
 list is converted by `list_to_binary/1` and read as `binary_to_integer/1`
 reads it. -/
-private def listInteger (list : Term) : Option Int :=
+def _root_.Lynx.Conversions.listInteger (list : Term) : Option Int :=
   let (negative, rest) := match list with
     | .cons (.integer 45) tail => (true, tail)
     | .cons (.integer 43) tail => (false, tail)
@@ -325,7 +328,7 @@ public theorem binary_to_atom_ascii (bytes : List UInt8) (valid : Term.Bitstring
   rfl
 
 /-- ASCII digits of a natural number, most significant first. -/
-private def decimalBytes (m : Nat) : List UInt8 :=
+def _root_.Lynx.Conversions.decimalBytes (m : Nat) : List UInt8 :=
   if m < 10 then [UInt8.ofNat (48 + m)] else decimalBytes (m / 10) ++ [UInt8.ofNat (48 + m % 10)]
 decreasing_by omega
 
@@ -477,7 +480,7 @@ public theorem integer_to_binary_decimal (n : Int) :
 /-- Erlang float syntax: a signed mantissa with digits on both sides of the
 point and an optional signed exponent. Returns the sign, the digits as an
 integer, and the decimal exponent applied to them. -/
-private def parseFloat (bytes : List UInt8) : Option (Bool × Nat × Int) := do
+def _root_.Lynx.Conversions.parseFloat (bytes : List UInt8) : Option (Bool × Nat × Int) := do
   let (negative, rest) := splitSign bytes
   let (whole, rest) := rest.span isDigit
   let rest ← match rest with
@@ -508,30 +511,33 @@ public def «binary_to_float/1» : Term → Except Exception Term
     | none => .error (.error (.atom "badarg"))
   | _ => .error (.error (.atom "badarg"))
 
-private def powerOfTen (exponent : Int) : Rat :=
+def _root_.Lynx.Conversions.powerOfTen (exponent : Int) : Rat :=
   if exponent < 0 then 1 / ((10 : Rat) ^ exponent.natAbs) else (10 : Rat) ^ exponent.toNat
 
 /-- The decimal exponent `e` with `10 ^ e ≤ magnitude < 10 ^ (e + 1)`, for a
 positive magnitude. Binary64 magnitudes lie within `10 ^ -324` and `10 ^ 309`. -/
-private def decimalExponent (magnitude : Rat) : Int := Id.run do
-  let mut exponent : Int := -324
-  for _ in [0:634] do
-    if powerOfTen (exponent + 1) ≤ magnitude then exponent := exponent + 1
-  return exponent
+def _root_.Lynx.Conversions.decimalExponent (magnitude : Rat) : Int :=
+  -- By structural recursion over the 634 candidates, which the kernel reduces.
+  go 634 (-324)
+where
+  go : Nat → Int → Int
+    | 0, exponent => exponent
+    | remaining + 1, exponent =>
+      go remaining (if powerOfTen (exponent + 1) ≤ magnitude then exponent + 1 else exponent)
 
 /-- How far digits lie from the scaled value. -/
-private def distance (scaled : Rat) (digits : Nat) : Rat :=
+def _root_.Lynx.Conversions.distance (scaled : Rat) (digits : Nat) : Rat :=
   let difference := (digits : Rat) - scaled
   if difference < 0 then -difference else difference
 
 /-- Whether `low` is nearer to the scaled value than `high`, or as near and even. -/
-private def nearer (scaled : Rat) (low high : Nat) : Bool :=
+def _root_.Lynx.Conversions.nearer (scaled : Rat) (low high : Nat) : Bool :=
   distance scaled low < distance scaled high ||
     (distance scaled low == distance scaled high && low % 2 == 0)
 
 /-- The digits of `count` significant figures that round back to the positive
 value, preferring the candidate nearest to it and then an even one. -/
-private def candidateDigits (positive : Term.FiniteFloat) (exponent : Int) (count : Nat) :
+def _root_.Lynx.Conversions.candidateDigits (positive : Term.FiniteFloat) (exponent : Int) (count : Nat) :
     Option (Nat × Int) :=
   let shift := exponent - count + 1
   let scaled := positive.magnitude / powerOfTen shift
@@ -545,7 +551,7 @@ private def candidateDigits (positive : Term.FiniteFloat) (exponent : Int) (coun
 
 /-- The exact decimal value of a positive float: its significand times a power of
 two, written with a power of ten. -/
-private def exactDigits (value : Term.FiniteFloat) : Nat × Int :=
+def _root_.Lynx.Conversions.exactDigits (value : Term.FiniteFloat) : Nat × Int :=
   let (significand, exponent) : Nat × Int :=
     if value.exponent.val = 0 then (value.fraction.val, -1074)
     else (2 ^ 52 + value.fraction.val, (value.exponent.val : Int) - 1075)
@@ -555,27 +561,27 @@ private def exactDigits (value : Term.FiniteFloat) : Nat × Int :=
 /-- The shortest digits `d` and exponent `k` such that `d * 10 ^ k` rounds back
 to the positive value. Seventeen significant digits always suffice; the exact
 decimal value only stands behind them. -/
-private def shortestDigits (value : Term.FiniteFloat) : Nat × Int :=
+def _root_.Lynx.Conversions.shortestDigits (value : Term.FiniteFloat) : Nat × Int :=
   let positive := { value with negative := false }
   let exponent := decimalExponent value.magnitude
   ((List.range' 1 17).findSome? (candidateDigits positive exponent)).getD (exactDigits value)
 
 /-- Remove up to `fuel` trailing zeros, raising the exponent accordingly. -/
-private def stripZeros : Nat → Nat → Int → Nat × Int
+def _root_.Lynx.Conversions.stripZeros : Nat → Nat → Int → Nat × Int
   | 0, digits, exponent => (digits, exponent)
   | fuel + 1, digits, exponent =>
     if digits ≠ 0 && digits % 10 == 0 then stripZeros fuel (digits / 10) (exponent + 1)
     else (digits, exponent)
 
 /-- The ASCII text of an integer. -/
-private def intBytes (value : Int) : List UInt8 :=
+def _root_.Lynx.Conversions.intBytes (value : Int) : List UInt8 :=
   if value < 0 then 45 :: decimalBytes value.natAbs else decimalBytes value.toNat
 
 /-- `float_to_binary(Float, [short])`: the shortest round-tripping digits in
 fixed or scientific notation, whichever is shorter, preferring fixed on ties.
 Magnitudes from `2 ^ 53`, where binary64 stops representing every integer,
 always use scientific notation. -/
-private def shortBytes (value : Term.FiniteFloat) : List UInt8 :=
+def _root_.Lynx.Conversions.shortBytes (value : Term.FiniteFloat) : List UInt8 :=
   let sign : List UInt8 := if value.negative then [45] else []
   if value.magnitude == 0 then sign ++ [48, 46, 48] else
     let (digits, shift) := shortestDigits value
@@ -1054,3 +1060,5 @@ public theorem iolist_to_binary_byte_cons (byte : Int) (tail : Term) (bytes : By
   simp [«iolist_to_binary/1», iodataBytes, lower, upper, ht]
 
 end Erlang.erlang
+
+end
