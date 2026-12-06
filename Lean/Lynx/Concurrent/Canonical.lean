@@ -263,26 +263,36 @@ private def collect : Names (StateM Collected) where
 /-- Each process's points in increasing order, from zero, each once. -/
 def sorted (points : Points) : Std.HashMap PID (Array Nat) :=
   points.fold (init := {}) fun acc owner numbers =>
-    acc.insert owner ((numbers.push 0).qsort (· < ·)).toList.eraseDups.toArray
+    acc.insert owner (((numbers.push 0).qsort (· < ·)).foldl (init := #[]) fun once number =>
+      if once.back? == some number then once else once.push number)
 
-/-- The rank of each point. -/
-def ranks (points : Std.HashMap PID (Array Nat)) : Std.HashMap PID (Std.HashMap Nat Nat) :=
-  points.fold (init := {}) fun acc owner numbers =>
-    acc.insert owner (numbers.zipIdx.foldl (init := {}) fun ranked (number, rank) => ranked.insert number rank)
+/-- The rank of a number among points in increasing order, found by bisection,
+or the number itself when it is not one of them. -/
+def rankIn (points : Array Nat) (number : Nat) : Nat :=
+  go 0 points.size
+where
+  go (low high : Nat) : Nat :=
+    if low < high then
+      let middle := (low + high) / 2
+      let point := points.getD middle 0
+      if point == number then middle
+      else if point < number then go (middle + 1) high else go low middle
+    else number
+  termination_by high - low
 
 /-- A PID with each number replaced by its rank among its parent's children. -/
-def rankPid (numbers : Std.HashMap PID (Std.HashMap Nat Nat)) (pid : PID) : PID :=
+def rankPid (numbers : Std.HashMap PID (Array Nat)) (pid : PID) : PID :=
   (pid.foldl (init := ([], [])) fun (parent, ranked) number =>
-    (parent ++ [number], ranked ++ [((numbers.getD parent {}).getD number number)])).2
+    (parent ++ [number], ranked ++ [rankIn (numbers.getD parent #[]) number])).2
 
 /-- Replaces every number by its rank. -/
-def ranking (counts numbers : Std.HashMap PID (Std.HashMap Nat Nat)) : Names Id where
+def ranking (counts numbers : Std.HashMap PID (Array Nat)) : Names Id where
   pid := rankPid numbers
   ref reference := match reference.getLast? with
-    | some count => rankPid numbers reference.dropLast ++ [(counts.getD reference.dropLast {}).getD count count]
+    | some count => rankPid numbers reference.dropLast ++ [rankIn (counts.getD reference.dropLast #[]) count]
     | none => []
-  count owner counter := (counts.getD owner {}).getD counter counter
-  number parent counter := (numbers.getD parent {}).getD counter counter
+  count owner counter := rankIn (counts.getD owner #[]) counter
+  number parent counter := rankIn (numbers.getD parent #[]) counter
 
 /-! ### Expansion -/
 
@@ -362,11 +372,10 @@ def canonicalPoints (k : Key) (fixed : List (PID × Nat) := []) : Key × Points 
   let collected := ((List.range (rootChildren + 1)).forM (addNumber []) |>.run collected).2
   let counts := sorted collected.counts
   let numbers := sorted collected.numbers
-  let rankedNumbers := ranks numbers
-  let ranked := Id.run (key (ranking (ranks counts) rankedNumbers) k)
+  let ranked := Id.run (key (ranking counts numbers) k)
   -- The expansion is keyed by ranked PIDs, which it renames from.
   let byRanked := fun (points : Std.HashMap PID (Array Nat)) => points.fold (init := {})
-    fun (acc : Std.HashMap PID (Array Nat)) owner sortedPoints => acc.insert (rankPid rankedNumbers owner) sortedPoints
+    fun (acc : Std.HashMap PID (Array Nat)) owner sortedPoints => acc.insert (rankPid numbers owner) sortedPoints
   (ranked, byRanked counts, byRanked numbers)
 
 /-- The canonical key of a key, and the renaming that gives it back
@@ -781,5 +790,25 @@ theorem erase_eq (k : Key) : erase k = ⟨k.state, k.tasks.map fun (processId, h
   cases k.finished with
   | none => rfl
   | some result => cases result <;> simp [exception_pure] <;> simp [Id.run]
+
+/-- An input with the turns its loop has left erased, as `input` erases them. -/
+def eraseInput : Input → Input
+  | .start _ argument => .start turnsLeft argument
+  | .turn _ argument | .idle argument => .turn turnsLeft argument
+  | other => other
+
+theorem input_pure (i : Input) : Id.run (input Names.unchanged i) = eraseInput i := by
+  cases i <;> simp [input, eraseInput, environment_pure, wait_pure] <;> rfl
+
+/-- A key with only its histories erased, which is all `erase` changes
+(`erase_eq_eraseHistories`), without traversing the rest of it. -/
+def eraseHistories (k : Key) : Key :=
+  ⟨k.state, k.tasks.map fun (processId, history?) =>
+    (processId, history?.map fun (origin, inputs) => (origin, (inputs.filter (· != .wait (.choose []))).map eraseInput)),
+    k.finished, k.exhausted⟩
+
+theorem erase_eq_eraseHistories (k : Key) : erase k = eraseHistories k := by
+  rw [erase_eq, eraseHistories]
+  simp only [input_pure]
 
 end Lynx.Concurrent.Canonical

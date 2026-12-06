@@ -346,11 +346,14 @@ def rootSpawned (groups : List (List Nat)) (state : StateKey) : Bool :=
 
 /-- The swaps renaming a key to the one standing for it and every key it is
 renamed to by permuting the groups, once the root spawned them: of those that
-order each group by its children's signatures, the one with the least hash. -/
+order each group by its children's signatures, the one with the least hash.
+None when each group is already in the one order its signatures give, as the
+key then stands for itself. -/
 def symmetric (groups : List (List Nat)) (key : Canonical.Key) : Option (List (Nat × Nat) × Canonical.Key) :=
   if groups.isEmpty || !rootSpawned groups key.state then none
-  else leastSwap ((signatureSwaps groups key groups).map fun swaps =>
-    (swaps, Canonical.rename (swapsRenaming groups swaps) key))
+  else match signatureSwaps groups key groups with
+    | [[]] => none
+    | candidates => leastSwap (candidates.map fun swaps => (swaps, Canonical.rename (swapsRenaming groups swaps) key))
 
 /-- Whether the renaming that undoes swaps, then renames by a key's
 expansion, fits the swapped key's histories and leaves the counts of `fixed`
@@ -597,7 +600,7 @@ def keyOfAny (fixed : Fixed) (config : Config Term) (hist : Hist) : Option Canon
   | .running state tasks finished exhausted =>
     let memo := Canonical.Key.ofMemo (MemoKey.of state tasks hist finished exhausted)
     let (canonicalKey, counts, numbers) := Canonical.canonicalPoints memo fixed.counts
-    if Canonical.rename (Canonical.expansion counts numbers) canonicalKey == Canonical.erase memo &&
+    if Canonical.rename (Canonical.expansion counts numbers) canonicalKey == Canonical.eraseHistories memo &&
         keyGuards counts numbers fixed.counts canonicalKey then
       match symmetric fixed.groups canonicalKey with
       | none => some canonicalKey
@@ -4725,6 +4728,8 @@ theorem symmetric_spec {groups : List (List Nat)} {key swapped : Canonical.Key} 
   · cases found
   · rename_i spawned
     simp only [Bool.or_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true, not_or, Bool.not_eq_false] at spawned
+    split at found
+    · cases found
     obtain ⟨candidate, -, same⟩ := List.mem_map.mp (leastSwap_mem found)
     simp only [Prod.mk.injEq] at same
     obtain ⟨rfl, rfl⟩ := same
@@ -4800,6 +4805,7 @@ theorem keyOfAny_fits {fixed : Fixed} {state : State} {tasks : List (PID × Task
   · rename_i guards
     simp only [Bool.and_eq_true, beq_iff_eq] at guards
     obtain ⟨renamed, guarded⟩ := guards
+    rw [← Canonical.erase_eq_eraseHistories] at renamed
     obtain ⟨fitsτ, historiesτ, fixesτ, rootτ, timersτ⟩ := keyGuards_spec guarded elapsed
     split at keyed
     · simp only [Option.some.injEq] at keyed
