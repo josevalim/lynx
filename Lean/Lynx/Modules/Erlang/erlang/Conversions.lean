@@ -76,14 +76,29 @@ def _root_.Lynx.Conversions.radixBytes (base : Nat) : Nat → Nat → List UInt8
     let digits := radixDigit (value % base) :: digits
     if value < base then digits else radixBytes base fuel (value / base) digits
 
+/-- The text of an integer in a base from 2 to 36, with upper-case letter digits
+and a leading `-` when negative. -/
+def _root_.Lynx.Conversions.signedRadix (base : Nat) (value : Int) : List UInt8 :=
+  let digits := radixBytes base (value.natAbs + 1) value.natAbs []
+  if value < 0 then 45 :: digits else digits
+
+/-- Characters as a list of their codes. -/
+def _root_.Lynx.Conversions.charList (bytes : List UInt8) : Term :=
+  Term.list (bytes.map fun byte => .integer byte.toNat)
+
 /-- An integer in a base from 2 to 36, with upper-case letter digits and a
 leading `-` when negative. -/
 public def «integer_to_binary/2» : Term → Term → Except Exception Term
   | .integer value, .integer base =>
     if 2 ≤ base ∧ base ≤ 36 then
-      let digits := radixBytes base.toNat (value.natAbs + 1) value.natAbs []
-      let bytes := if value < 0 then 45 :: digits else digits
-      .ok (.bitstring ⟨bytes.toArray⟩ 0 (Term.Bitstring.valid_aligned _))
+      .ok (.bitstring ⟨(signedRadix base.toNat value).toArray⟩ 0 (Term.Bitstring.valid_aligned _))
+    else .error (.error (.atom "badarg"))
+  | _, _ => .error (.error (.atom "badarg"))
+
+/-- `integer_to_binary/2` as a list of characters. -/
+public def «integer_to_list/2» : Term → Term → Except Exception Term
+  | .integer value, .integer base =>
+    if 2 ≤ base ∧ base ≤ 36 then .ok (charList (signedRadix base.toNat value))
     else .error (.error (.atom "badarg"))
   | _, _ => .error (.error (.atom "badarg"))
 
@@ -92,9 +107,19 @@ public def «atom_to_list/1» : Term → Except Exception Term
   | .atom name => .ok (Term.list (name.toList.map fun c => .integer c.toNat))
   | _ => .error (.error (.atom "badarg"))
 
+/-- ASCII digits of a natural number, most significant first. -/
+def _root_.Lynx.Conversions.decimalBytes (m : Nat) : List UInt8 :=
+  if m < 10 then [UInt8.ofNat (48 + m)] else decimalBytes (m / 10) ++ [UInt8.ofNat (48 + m % 10)]
+decreasing_by omega
+
 /-- Decimal formatting of an arbitrary Erlang integer. -/
 public def «integer_to_binary/1» : Term → Except Exception Term
-  | .integer value => .ok (.bitstring (toString value).toUTF8 0 (Term.Bitstring.valid_aligned _))
+  | .integer value => .ok (.bitstring ⟨(signedRadix 10 value).toArray⟩ 0 (Term.Bitstring.valid_aligned _))
+  | _ => .error (.error (.atom "badarg"))
+
+/-- `integer_to_binary/1` as a list of characters. -/
+public def «integer_to_list/1» : Term → Except Exception Term
+  | .integer value => .ok (charList (signedRadix 10 value))
   | _ => .error (.error (.atom "badarg"))
 
 /-- The name of an atom as UTF-8, or as Latin-1 when every character fits a byte. -/
@@ -226,8 +251,8 @@ public def «binary_to_integer/1» : Term → Except Exception Term
   | _ => .error (.error (.atom "badarg"))
 
 /-- The character in a list element. OTP's `erts_internal:list_to_integer/2`
-reads the low byte of any small integer, so `[305]` reads as `"1"`; this
-follows the intended behaviour, where only a byte is a character. -/
+reads the low byte of any small integer, so `[305]` reads as `"1"`. This
+follows the fix, where only a byte is a character (erlang/otp#12340). -/
 def _root_.Lynx.Conversions.listChar : Term → Option UInt8
   | .integer value => if 0 ≤ value ∧ value ≤ 255 then some (UInt8.ofNat value.toNat) else none
   | _ => none
@@ -238,22 +263,51 @@ def _root_.Lynx.Conversions.skipZeros (count : Nat) : Term → Nat × Term
     if listChar head == some 48 then skipZeros (count + 1) tail else (count, .cons head tail)
   | rest => (count, rest)
 
-/-- Read decimal digits until 18 are read, returning their count, value and
-the rest of the list. -/
-def _root_.Lynx.Conversions.readDigits (count value : Nat) : Term → Nat × Nat × Term
+/-- The digits OTP reads into one small integer, by base from 2 to 36, on
+64-bit systems (`digits_per_small_lookup` in `erts/emulator/beam/big.c`). -/
+def _root_.Lynx.Conversions.digitsPerSmall (base : Nat) : Nat :=
+  [59, 37, 29, 25, 22, 21, 19, 18, 17, 17, 16, 15, 15, 15, 14, 14, 14, 13, 13,
+    13, 13, 13, 12, 12, 12, 12, 12, 12, 12, 11, 11, 11, 11, 11, 11].getD (base - 2) 0
+
+/-- The value of a digit in a base from 2 to 36: `0-9`, then letters of either
+case. -/
+def _root_.Lynx.Conversions.digitIn (base : Nat) (char : UInt8) : Option Nat :=
+  let code := char.toNat
+  let value :=
+    if 48 ≤ code ∧ code ≤ 57 then code - 48
+    else if 65 ≤ code ∧ code ≤ 90 then code - 55
+    else if 97 ≤ code ∧ code ≤ 122 then code - 87
+    else base
+  if value < base then some value else none
+
+/-- An optionally signed integer in a base from bytes, as OTP reads the lists
+of `list_to_integer/1` and `list_to_integer/2` with more digits than fit a small
+integer. OTP 29 reads them in segments and wrongly accepts a segment that starts
+with a sign. This follows the fix that rejects them (erlang/otp#11946,
+erlang/otp#12225). -/
+def _root_.Lynx.Conversions.integerTextIn (base : Nat) (bytes : List UInt8) : Option Int :=
+  let (negative, digits) := splitSign bytes
+  if digits.isEmpty then none
+  else (digits.mapM (digitIn base)).map fun values =>
+    let value : Nat := values.foldl (fun value digit => value * base + digit) 0
+    if negative then -(value : Int) else value
+
+/-- Read digits in a base until one more than `limit` are read, returning their
+count, value and the rest of the list. -/
+def _root_.Lynx.Conversions.readDigitsIn (base limit count value : Nat) : Term → Nat × Nat × Term
   | .cons head tail =>
-    match listChar head with
-    | some char =>
-      if count ≤ 17 ∧ isDigit char then readDigits (count + 1) (value * 10 + (char.toNat - 48)) tail
+    match (listChar head).bind (digitIn base) with
+    | some digit =>
+      if count ≤ limit then readDigitsIn base limit (count + 1) (value * base + digit) tail
       else (count, value, .cons head tail)
     | none => (count, value, .cons head tail)
   | rest => (count, value, rest)
 
-/-- OTP's `list_to_integer/1`: `erts_internal:list_to_integer/2` reads an
-optional sign, zeros and up to 17 digits from the list. With more digits, the
-list is converted by `list_to_binary/1` and read as `binary_to_integer/1`
-reads it. -/
-def _root_.Lynx.Conversions.listInteger (list : Term) : Option Int :=
+/-- OTP's `list_to_integer/2`: `erts_internal:list_to_integer/2` reads an
+optional sign, zeros and as many digits as fit a small integer from the list.
+With more digits, the list is converted by `list_to_binary/1` and read as
+`binary_to_integer/2` reads it. -/
+def _root_.Lynx.Conversions.listIntegerIn (base : Nat) (list : Term) : Option Int :=
   let (negative, rest) := match list with
     | .cons (.integer 45) tail => (true, tail)
     | .cons (.integer 43) tail => (false, tail)
@@ -261,9 +315,10 @@ def _root_.Lynx.Conversions.listInteger (list : Term) : Option Int :=
   let (zeros, rest) := skipZeros 0 rest
   match rest with
   | .cons _ _ =>
-    let (count, value, rest) := readDigits 0 0 rest
+    let limit := digitsPerSmall base
+    let (count, value, rest) := readDigitsIn base limit 0 0 rest
     if count = 0 then none
-    else if 17 < count then iodataBytes list >>= fun bytes => integerText bytes.toList
+    else if limit < count then iodataBytes list >>= fun bytes => integerTextIn base bytes.toList
     else match rest with
       | .nil => some (if negative then -(value : Int) else value)
       | _ => none
@@ -274,9 +329,23 @@ def _root_.Lynx.Conversions.listInteger (list : Term) : Option Int :=
 more than 17 digits may also contain binaries and nested lists after them, as in
 OTP. It does not model OTP's `system_limit` for integers too large to represent. -/
 public def «list_to_integer/1» (value : Term) : Except Exception Term :=
-  match listInteger value with
+  match listIntegerIn 10 value with
   | some value => .ok (.integer value)
   | none => .error (.error (.atom "badarg"))
+
+/-- An optionally signed integer in a base from 2 to 36, from a list of
+characters, with letter digits of either case. As with `list_to_integer/1`, a
+list of more digits than fit a small integer may also contain binaries and
+nested lists after them. It does not model OTP's `system_limit`. -/
+public def «list_to_integer/2» (value base : Term) : Except Exception Term :=
+  match base with
+  | .integer base =>
+    if 2 ≤ base ∧ base ≤ 36 then
+      match listIntegerIn base.toNat value with
+      | some value => .ok (.integer value)
+      | none => .error (.error (.atom "badarg"))
+    else .error (.error (.atom "badarg"))
+  | _ => .error (.error (.atom "badarg"))
 
 /-! The bytes of `ByteArray.toList`, defined by an index loop, are those of its array. -/
 
@@ -327,28 +396,6 @@ public theorem binary_to_atom_ascii (bytes : List UInt8) (valid : Term.Bitstring
   simp [chars]
   rfl
 
-/-- ASCII digits of a natural number, most significant first. -/
-def _root_.Lynx.Conversions.decimalBytes (m : Nat) : List UInt8 :=
-  if m < 10 then [UInt8.ofNat (48 + m)] else decimalBytes (m / 10) ++ [UInt8.ofNat (48 + m % 10)]
-decreasing_by omega
-
-private theorem digitChar_bytes (d : Nat) (h : d < 10) :
-    String.utf8EncodeChar d.digitChar = [UInt8.ofNat (48 + d)] := by
-  have hc : d.digitChar.val.toNat = 48 + d := Nat.toNat_digitChar_of_lt_ten h
-  have small : 48 + d ≤ 127 := by omega
-  simp only [String.utf8EncodeChar, hc, small, ite_true]
-
-private theorem toDigits_utf8Encode (m : Nat) :
-    (Nat.toDigits 10 m).utf8Encode = (decimalBytes m).toByteArray := by
-  induction m using Nat.strongRecOn with
-  | ind m ih =>
-    rw [Nat.toDigits_eq_ite (by decide), decimalBytes]
-    split
-    · simp [List.utf8Encode_singleton, digitChar_bytes m ‹_›]
-    · rw [List.utf8Encode_append, ih (m / 10) (by omega), List.utf8Encode_singleton,
-        digitChar_bytes (m % 10) (Nat.mod_lt _ (by decide))]
-      simp [List.toByteArray_append]
-
 private theorem decimalBytes_value (m : Nat) :
     (decimalBytes m).foldl (fun value byte => value * 10 + (byte.toNat - 48)) 0 = m := by
   induction m using Nat.strongRecOn with
@@ -394,24 +441,31 @@ private theorem digitsValue_decimalBytes (m : Nat) : digitsValue (decimalBytes m
   have empty : (decimalBytes m).isEmpty = false := by cases h : decimalBytes m <;> simp_all
   simp [digitsValue, empty, List.all_eq_true.mpr digits, decimalBytes_value]
 
-private theorem repr_bytes (m : Nat) : (Nat.repr m).toByteArray = (decimalBytes m).toByteArray := by
-  rw [Nat.repr_eq_ofList_toDigits, String.toByteArray_ofList, toDigits_utf8Encode]
+private theorem radixBytes_decimal : ∀ (fuel m : Nat) (digits : List UInt8), m < fuel →
+    radixBytes 10 fuel m digits = decimalBytes m ++ digits
+  | 0, _, _, small => by omega
+  | fuel + 1, m, digits, small => by
+    rw [radixBytes, decimalBytes]
+    by_cases below : m < 10
+    · simp [below, radixDigit, Nat.mod_eq_of_lt below]
+    · have rest := radixBytes_decimal fuel (m / 10) (radixDigit (m % 10) :: digits) (by omega)
+      simp only [below, ↓reduceIte, rest, List.append_assoc, List.singleton_append]
+      simp [radixDigit, Nat.mod_lt m (by decide : 10 > 0)]
+
+/-- Decimal text is the minus sign when negative, then `decimalBytes`. -/
+private theorem signedRadix_decimal (value : Int) :
+    signedRadix 10 value = if value < 0 then 45 :: decimalBytes value.natAbs else decimalBytes value.natAbs := by
+  simp [signedRadix, radixBytes_decimal _ _ _ (Nat.lt_succ_self _)]
 
 /-- `binary_to_integer/1` reads back the decimal text of `integer_to_binary/1`. -/
 public theorem binary_to_integer_integer_to_binary (n : Int) :
     («integer_to_binary/1» (.integer n) >>= «binary_to_integer/1») = .ok (.integer n) := by
-  simp only [«integer_to_binary/1», Except.ok_bind, «binary_to_integer/1», integerText,
-    String.toUTF8_eq_toByteArray, Int.toString_eq_repr, Int.repr_eq_ite]
-  by_cases nonneg : 0 ≤ n
-  · have bytes : n.toNat.repr.toByteArray.toList = decimalBytes n.toNat := by
-      rw [repr_bytes, toList_eq_data, List.toList_data_toByteArray]
-    simp only [nonneg, ite_true, bytes, splitSign_decimalBytes, digitsValue_decimalBytes]
+  simp only [«integer_to_binary/1», signedRadix_decimal, Except.ok_bind, «binary_to_integer/1», integerText,
+    toList_eq_data]
+  by_cases negative : n < 0
+  · simp only [negative, ite_true, splitSign, digitsValue_decimalBytes]
     simp; omega
-  · have bytes : ("-" ++ (-n).toNat.repr).toByteArray.toList = 45 :: decimalBytes (-n).toNat := by
-      rw [String.toByteArray_append, repr_bytes, toList_eq_data]
-      simp [ByteArray.data_append]
-      rfl
-    simp only [nonneg, ite_false, bytes, splitSign, digitsValue_decimalBytes]
+  · simp only [negative, ite_false, splitSign_decimalBytes, digitsValue_decimalBytes]
     simp; omega
 
 private theorem decimalBytes_head (m : Nat) (positive : 0 < m) :
@@ -427,12 +481,6 @@ private theorem decimalBytes_head (m : Nat) (positive : 0 < m) :
 private theorem decimalBytes_zero : decimalBytes 0 = [48] := by
   rw [decimalBytes]; simp
 
-private theorem bytes_of_toList (bytes : ByteArray) (list : List UInt8) (h : bytes.toList = list) :
-    bytes = ⟨list.toArray⟩ := by
-  rw [toList_eq_data] at h
-  cases bytes with
-  | mk data => simp only at h; rw [← h]
-
 /-- The text of `integer_to_binary/1` is an optional minus sign followed by decimal
 digits, which start with zero only for zero. -/
 public theorem integer_to_binary_decimal (n : Int) :
@@ -445,37 +493,21 @@ public theorem integer_to_binary_decimal (n : Int) :
   have bounds (byte : UInt8) (digit : isDigit byte = true) : 48 ≤ byte.toNat ∧ byte.toNat ≤ 57 := by
     simp only [isDigit, Bool.and_eq_true, decide_eq_true_eq] at digit
     exact ⟨UInt8.le_iff_toNat_le.mp digit.1, UInt8.le_iff_toNat_le.mp digit.2⟩
-  have repr (m : Nat) : m.repr.toByteArray.toList = decimalBytes m := by
-    rw [repr_bytes, toList_eq_data, List.toList_data_toByteArray]
   -- A positive magnitude has a leading digit other than zero.
-  have positive (m : Nat) (sign : List UInt8) (text : ByteArray) (zero : 0 < m)
-      (eq : text.toList = sign ++ decimalBytes m) :
-      ∃ (first : UInt8) (rest : List UInt8), text = ⟨(sign ++ first :: rest).toArray⟩ ∧
-        (∀ d ∈ first :: rest, 48 ≤ d.toNat ∧ d.toNat ≤ 57) ∧ 49 ≤ first.toNat := by
+  have positive (m : Nat) (zero : 0 < m) : ∃ (first : UInt8) (rest : List UInt8),
+      decimalBytes m = first :: rest ∧ (∀ d ∈ first :: rest, 48 ≤ d.toNat ∧ d.toNat ≤ 57) ∧
+        49 ≤ first.toNat := by
     obtain ⟨first, rest, digits, low, _⟩ := decimalBytes_head m zero
-    refine ⟨first, rest, bytes_of_toList _ _ (by rw [eq, digits]), ?_, low⟩
-    intro d mem
-    exact bounds d (decimalBytes_digits m d (by rw [digits]; exact mem))
-  have congr (a b : ByteArray) (same : a = b) (va : Term.Bitstring.Valid a 0)
-      (vb : Term.Bitstring.Valid b 0) : Term.bitstring a 0 va = Term.bitstring b 0 vb := by
-    subst same; rfl
-  simp only [«integer_to_binary/1», String.toUTF8_eq_toByteArray, Int.toString_eq_repr,
-    Int.repr_eq_ite]
-  by_cases nonneg : 0 ≤ n
-  · simp only [nonneg, ite_true, show ¬n < 0 by omega, ite_false, List.nil_append]
-    by_cases zero : n.toNat = 0
-    · have text := bytes_of_toList n.toNat.repr.toByteArray [48] (by rw [repr, zero, decimalBytes_zero])
-      exact ⟨48, [], congrArg Except.ok (congr _ _ text _ _), by simp, fun _ => ⟨by omega, rfl⟩⟩
-    · obtain ⟨first, rest, text, digits, low⟩ :=
-        positive n.toNat [] n.toNat.repr.toByteArray (by omega) (by rw [repr]; rfl)
-      exact ⟨first, rest, congrArg Except.ok (congr _ _ text _ _), digits, fun h => by omega⟩
-  · simp only [nonneg, ite_false, show n < 0 by omega, ite_true]
-    have sign : ("-" : String).toByteArray.data.toList = [45] := by decide
-    obtain ⟨first, rest, text, digits, low⟩ :=
-      positive (-n).toNat [45] ("-" ++ (-n).toNat.repr).toByteArray (by omega) (by
-        rw [String.toByteArray_append, toList_eq_data, ByteArray.data_append, Array.toList_append,
-          sign, ← toList_eq_data, repr])
-    exact ⟨first, rest, congrArg Except.ok (congr _ _ text _ _), digits, fun h => by omega⟩
+    exact ⟨first, rest, digits, fun d mem => bounds d (decimalBytes_digits m d (by rw [digits]; exact mem)), low⟩
+  simp only [«integer_to_binary/1», signedRadix_decimal]
+  by_cases negative : n < 0
+  · obtain ⟨first, rest, digits, valid, low⟩ := positive n.natAbs (by omega)
+    exact ⟨first, rest, by simp [negative, digits], valid, fun _ => by omega⟩
+  · by_cases zero : n = 0
+    · subst zero
+      exact ⟨48, [], by simp [decimalBytes_zero], by simp, fun _ => ⟨rfl, rfl⟩⟩
+    · obtain ⟨first, rest, digits, valid, low⟩ := positive n.natAbs (by omega)
+      exact ⟨first, rest, by simp [negative, digits], valid, fun _ => by omega⟩
 
 /-- Erlang float syntax: a signed mantissa with digits on both sides of the
 point and an optional signed exponent. Returns the sign, the digits as an
