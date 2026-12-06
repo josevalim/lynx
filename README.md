@@ -65,6 +65,13 @@ started or ask your coding agent to run `mix help Lynx`.
     a given outcome in a concurrent program is possible within one of its executions
     (instead of all of its executions) by using `reaches:` instead of `ensures:`
 
+  * **Servers** - `server_law` checks GenServers together with the clients that
+    use them. Bounded laws define a number of clients and of turns and can check
+    individual and final states of every run. A law with any number of turns
+    checks that every point of every run is safe and that no run gets stuck.
+    Unbounded laws states invariants of the servers' states over any number
+    of clients and turns
+
   * **Profiling** - `LYNX_DEBUG=lean` reports the time each module and law takes
     to verify, and translated sources can be profiled with Lean's built-in profiler
     or [leanprof](https://github.com/unbalancedparentheses/leanprof)
