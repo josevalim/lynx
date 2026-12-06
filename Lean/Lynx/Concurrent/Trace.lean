@@ -114,9 +114,6 @@ private def showRequest (processId : PID) (reply : Option Term) : Request → St
       match reply with
       | some reply => s!"{showPid processId} reads whether {showPid target} is alive: {showTerm reply}"
       | none => s!"{showPid processId} reads whether {showPid target} is alive"
-  | .publish published check =>
-      s!"{showPid processId} publishes its state {showTerm published}" ++
-        if check.isSome then ", checking the law's properties" else ""
   | .record recorded => s!"{showPid processId} records its state {showTerm recorded}"
   | .choose _ => s!"{showPid processId} chooses {showReply reply}"
   | .iterate _ argument => s!"{showPid processId} starts a turn of its loop with {showTerm argument}"

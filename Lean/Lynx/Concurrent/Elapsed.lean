@@ -148,12 +148,6 @@ variable (state : State) (elapsed : PID → Nat → Nat)
 
 @[simp] private theorem State.persistent_retime : (state.retime elapsed).persistent = state.persistent := rfl
 
-@[simp] private theorem State.published_retime :
-    (state.retime elapsed).published = state.published := rfl
-
-private theorem State.retime_publish (processId : PID) (published : Term) :
-    (state.retime elapsed).publish processId published = (state.publish processId published).retime elapsed := rfl
-
 @[simp] private theorem State.view_retime (processId : PID) :
     (state.retime elapsed).view processId = state.view processId := rfl
 
@@ -272,7 +266,7 @@ private theorem State.retime_request (processId : PID) (next : Term → Result �
   all_goals
     simp only [State.request, State.retime_modify, State.retime_send, State.retime_enqueue,
       State.retime_unpark, State.retime_allocate, State.retime_stage, State.process_retime,
-      State.alive_retime, State.persistent_retime, State.retime_publish]
+      State.alive_retime, State.persistent_retime]
     (repeat' split) <;> simp_all [Answer.retime] <;> rfl
 
 private theorem State.retime_exitSignal (target source : PID) (reason : Term) (linked normalKills : Bool) :

@@ -464,7 +464,6 @@ macro_rules
       | exact State.Within.staged ‹_› _
       | exact State.Within.unpark ‹_› _
       | exact State.Within.staged (State.Within.unpark ‹_› _) _
-      | exact State.Within.publish ‹_› _ _
       | exact (State.Within.modify ‹_› _ _).forgetMonitor _ _ _
 )
 

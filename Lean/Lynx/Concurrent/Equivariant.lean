@@ -121,7 +121,7 @@ theorem rel_send {target target' : PID} {message message' : Term} {k k' : Result
     Rel ρ owner (.send target message k) (.send target' message' k') := by
   subst targets messages; exact .send target message next
 
-theorem rel_request {query query' : Request} (queries : ρ.RequestRenamed query query')
+theorem rel_request {query query' : Request} (queries : query' = ρ.request query)
     {k k' : Term → Result α} (next : ∀ v, Rel ρ owner (k v) (k' (v.rename ρ))) :
     Rel ρ owner (.request query k) (.request query' k') := .request queries next
 

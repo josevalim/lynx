@@ -662,10 +662,6 @@ private theorem request (changed : state.Changes processId related state') (unse
       | exact ⟨rfl, changed⟩
       | exact ⟨rfl, changed.stage _⟩
       | exact ⟨rfl, (changed.unpark unseen other).stage _⟩
-  | publish published check =>
-    simp only [State.request]
-    refine ⟨?_, changed.publish other published⟩
-    simp only [State.publish, changed.samePublished]
   | record recorded =>
     simp only [State.request]
     exact ⟨rfl, changed.modify differ _⟩
@@ -2429,10 +2425,6 @@ private theorem requestSelf
       | exact ⟨rfl, changed⟩
       | exact ⟨rfl, changed.stage _⟩
       | exact ⟨rfl, (changed.unpark unseen _).stage _⟩
-  | publish published check =>
-    simp only [State.request]
-    refine ⟨?_, changed.publish processId published⟩
-    simp only [State.publish, changed.samePublished]
   | record recorded =>
     simp only [State.request]
     exact ⟨rfl, changed.queue_modify _ (fun _ => ⟨rfl, rfl⟩) (fun _ _ => rfl)⟩
@@ -4828,7 +4820,6 @@ private theorem request (distinct : state.Distinct) (processId : PID) {β : Type
   cases query with
   | persistentGet _ | persistentPut _ _ _ | persistentErase _ | persistentAwait =>
     exact State.request_persistent_of (fun _ => distinct) (fun _ => distinct.unpark processId) (by rfl)
-  | publish => exact distinct
   | record => exact distinct.modify fun _ _ nodup => nodup
   | choose => exact distinct
   | iterate => exact distinct
@@ -5272,7 +5263,6 @@ private theorem request (unborn : state.Unborn) (processId : PID) {β : Type} (n
   cases query with
   | persistentGet _ | persistentPut _ _ _ | persistentErase _ | persistentAwait =>
     exact State.request_persistent_of (fun _ => unborn) (fun _ => unborn.unpark processId) (by rfl)
-  | publish => exact unborn
   | record => exact keep unborn fun _ => ⟨rfl, rfl⟩
   | choose => exact unborn
   | iterate => exact unborn
@@ -5929,7 +5919,6 @@ private theorem request (covers : state.Covers watcher reference count) (shape :
   cases query with
   | persistentGet _ | persistentPut _ _ _ | persistentErase _ | persistentAwait =>
     exact State.request_persistent_of (fun _ => covers) (fun _ => covers.unpark processId) (by rfl)
-  | publish => exact covers
   | record => exact covers.modify fun _ live => ⟨live, fun covered => covered⟩
   | choose => exact covers
   | iterate => exact covers

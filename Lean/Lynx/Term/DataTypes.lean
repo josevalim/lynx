@@ -213,13 +213,6 @@ structure SpawnOptions where
   monitor : Bool := false
 deriving Repr, Inhabited
 
-/-- A check of every published state, by pid in PID order, which the scheduler
-evaluates as it answers a publish (`Request.publish`). -/
-structure Check where
-  run : List (PID × Term) → Term
-
-instance : Repr Check := ⟨fun _ _ => "<check>"⟩
-
 /-- A request about other processes, which the scheduler answers with a term. -/
 inductive Request where
   /-- Monitor a process, replying with the monitor's reference. An alias also
@@ -281,11 +274,6 @@ inductive Request where
   | persistentErase (key : Term)
   /-- Wait until the requester's staged persistent update is visible. Replies `ok`. -/
   | persistentAwait
-  /-- Publish the requester's state for a law's properties, replacing what it
-  published before. No process observes published states: with a `check`, it
-  replies what the check gives of them, and otherwise `ok`. Only the library
-  publishes, for laws over servers. -/
-  | publish (published : Term) (check : Option Check)
   /-- Keep a state in the requester's environment (`Environment.recorded`) for
   a law's checks to read at the end of a run, replying `ok`. No other process
   reads it, so every run takes the step alone. Only the library records, for

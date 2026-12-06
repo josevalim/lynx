@@ -1074,11 +1074,6 @@ theorem State.forgetMonitor_cases {holds : State → Prop} {state : State} (watc
       match state.persistent.staged with
       | some update => if update.owner == processId then .suspended else .reply (.atom "ok") state
       | none => .reply (.atom "ok") state
-  | .publish published check =>
-      let state := state.publish processId published
-      .reply (match check with
-        | some check => check.run state.published
-        | none => .atom "ok") state
   | .record recorded =>
       .reply (.atom "ok") (state.modify processId fun process => { process with recorded := some recorded })
   -- The process then continues with each value as a step of its own (`Task.choices`).

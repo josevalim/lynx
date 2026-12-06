@@ -565,11 +565,6 @@ receiver is live, as a live receiver keeps every signal. -/
   | .persistentPut .. | .persistentErase _ =>
       some ([(clock, Field.table ||| Field.staged, Field.staged), (processId, Field.parked, 0)], false)
   | .persistentAwait => some ([(clock, Field.staged, 0)], false)
-  -- A publish writes the process's published state, and a check also reads
-  -- that of every process with a record, which any other publishing writes.
-  | .publish _ none => some ([(processId, 0, Field.published)], false)
-  | .publish _ (some _) => some ((processId, Field.published, Field.published) ::
-      Kernel.map (fun (other, _) => (other, Field.published, 0)) state.processes, false)
   -- Recording is taken alone, so its frames are never compared.
   | .record _ => none
   -- Choosing steps on its own (`Task.choices`).
@@ -762,9 +757,6 @@ Other steps are compared by evaluating them. -/
             | .persistentGet _ | .persistentAwait => true
             -- An update that stages sends a parked monitor signal.
             | .persistentPut .. | .persistentErase _ => process.parked.isNone
-            -- Publishing writes only the process's published state, and its
-            -- check reads only published states.
-            | .publish _ _ => true
             | _ => false
           | Result.schedule .. => false
       | _ => false
