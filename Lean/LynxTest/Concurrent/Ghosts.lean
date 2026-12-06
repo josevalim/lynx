@@ -4,7 +4,7 @@ import Lynx.Modules.Erlang.erlang
 import Lynx
 import Lynx.Runner.Elab
 
-/-! `lynx_ghosts_alike`, which proves in the kernel what the closure search
+/-! `lynx_injected_ghosts_alike`, which proves in the kernel what the closure search
 assumes of a program's ghosts (`Lynx.Concurrent.Closure.GhostsAlike`). -/
 
 namespace LynxTest.Concurrent.Ghosts
@@ -38,14 +38,14 @@ private def spawnsTwo (first second : String) : Result := do
   receiveAny
 
 -- Two workers alike are, in a goal with locals too.
-example : Closure.GhostsAlike (spawnsTwo "a" "a") (fun _ => 0) [[1, 2]] := by lynx_ghosts_alike
+example : Closure.GhostsAlike (spawnsTwo "a" "a") (fun _ => 0) [[1, 2]] := by lynx_injected_ghosts_alike
 example (n : Nat) (_ : n = 1) : Closure.GhostsAlike (spawnsTwo "a" "a") (fun _ => 0) [[1, 2]] := by
-  lynx_ghosts_alike
+  lynx_injected_ghosts_alike
 
 /--
-error: lynx_ghosts_alike: evaluation finds that the root goes on differently with the pid of a client it spawns, or that two instances of a role start differently
+error: lynx_injected_ghosts_alike: evaluation finds that the root goes on differently with the pid of a client it spawns, or that two instances of a role start differently
 -/
 #guard_msgs in
-example : Closure.GhostsAlike (spawnsTwo "a" "b") (fun _ => 0) [[1, 2]] := by lynx_ghosts_alike
+example : Closure.GhostsAlike (spawnsTwo "a" "b") (fun _ => 0) [[1, 2]] := by lynx_injected_ghosts_alike
 
 end LynxTest.Concurrent.Ghosts

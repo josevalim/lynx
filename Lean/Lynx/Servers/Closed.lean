@@ -495,16 +495,16 @@ each role (`Lynx.Servers.roleGroups`), as `Lynx.Servers.safely_of_closed` needs
 spawned, so only renamings that keep every child relate it. The
 names, modules and arguments of its servers and roles have no pids or
 references, and each callback and each entry of the program's function table (`Lynx.Term.FunTable.Equivariant`) are proven
-by `lynx_internal_equivariant` from the equivariance of the functions it
+by `lynx_injected_equivariant` from the equivariance of the functions it
 calls. -/
-syntax "lynx_root_equivariant" : tactic
+syntax "lynx_injected_root_equivariant" : tactic
 
 /-- Prove what the closure search assumes of a law's ghosts
 (`Lynx.Concurrent.Closure.GhostsAlike`), as `Lynx.Servers.safely_of_closed`
 needs: evaluation in the kernel shows the root goes on alike whatever pid it
 spawns an instance of a role with, and that the instances of a role start
 alike. The runner implements it (`Lynx.Concurrent.evalGhostsAlike`). -/
-syntax (name := ghostsAlikeTactic) "lynx_ghosts_alike" : tactic
+syntax (name := ghostsAlikeTactic) "lynx_injected_ghosts_alike" : tactic
 
 private theorem safe_perm (servers clients : Nat) {state : State} {tasks tasks' : List (PID × Concurrent.Task Term)}
     {finished : Option (Except Exception Term)} {exhausted : Bool} (perm : tasks.Perm tasks') :
@@ -551,20 +551,20 @@ closure search closes over them, accepting only configurations that are safe
 and never read the time a timer yet to fire had left, and finding those without
 steps done, and the law's root computation is related to itself by every
 renaming that keeps the root's children outside the groups of its clients, as
-`lynx_root_equivariant` proves when it is not given
+`lynx_injected_root_equivariant` proves when it is not given
 (`Lynx.Concurrent.Equivariant.Rel`). The search makes one the configurations
 that differ by a permutation of the instances of each role (`roleGroups`): the
 root's history as it spawns each starts the instance fresh
 (`Lynx.Concurrent.Closure.ghostsFor`), and evaluation shows that the root goes
 on alike whatever pid it spawned, and that the instances of a role start alike
-(`lynx_ghosts_alike`). -/
+(`lynx_injected_ghosts_alike`). -/
 theorem safely_of_closed {computation : Result} {servers : Nat} {roles : List Nat} {budget : Nat}
     (closes : Closure.closed computation
       (fun config => safe servers roles.sum config && config.uncanceled) budget
       (stuck := done servers roles.sum) (groups := roleGroups servers roles) = true)
     (equivariant : ∀ ρ : Renaming, (∀ n, (∀ group ∈ roleGroups servers roles, n ∉ group) → ρ.number [] n = n) →
-      Equivariant.Rel ρ [] computation computation := by lynx_root_equivariant)
-    (alike : Closure.GhostsAlike computation (fun _ => 0) (roleGroups servers roles) := by lynx_ghosts_alike) :
+      Equivariant.Rel ρ [] computation computation := by lynx_injected_root_equivariant)
+    (alike : Closure.GhostsAlike computation (fun _ => 0) (roleGroups servers roles) := by lynx_injected_ghosts_alike) :
     safely servers roles computation :=
   safely_of_closed_groups _ closes (roleGroups_clients servers roles) equivariant alike
 

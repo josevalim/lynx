@@ -4,7 +4,7 @@ public import Lynx.Runner.Equivariant
 public import Lynx.Modules
 
 /-! Equivariance of the built-ins translated code calls (`f.equivariant`),
-proven by `lynx_internal_equivariant` from their definitions, and of calls by
+proven by `lynx_injected_equivariant` from their definitions, and of calls by
 name, which run in any monad, proven by hand for each monad translated code
 runs them in (`f.equivariantResult` and `f.equivariantExcept`). Built-ins that order,
 hash or enumerate pids or references have no lemma: code reaching them is
@@ -12,7 +12,7 @@ proven only through their marked variants (`Lynx.Term.Marked`). -/
 
 namespace Lynx.Equivariance.Builtins
 
-lynx_equivariant_lemmas
+lynx_internal_equivariant_lemmas
   Erlang.erlang.«is_map/1» Erlang.erlang.«is_atom/1» Erlang.erlang.«is_list/1» Erlang.erlang.«is_tuple/1»
   Erlang.erlang.«is_integer/1» Erlang.erlang.«is_pid/1» Erlang.erlang.«is_reference/1»
   Erlang.erlang.«==/2» Erlang.erlang.«/=/2» Erlang.erlang.«=:=/2» Erlang.erlang.«=/=/2»
@@ -36,9 +36,9 @@ public theorem _root_.Lynx.Term.sendElsewhere.equivariant (ρ : Lynx.Concurrent.
     (destination : Lynx.Term) :
     Lynx.Concurrent.Equivariant.Rel ρ owner (Lynx.Term.sendElsewhere (α := Lynx.Term) destination)
       (Lynx.Term.sendElsewhere (destination.rename ρ)) := by
-  lynx_internal_equivariant
+  lynx_injected_equivariant
 
-lynx_equivariant_lemmas
+lynx_internal_equivariant_lemmas
   Erlang.erlang.«self/0» Erlang.erlang.«send/2» Erlang.erlang.«monitor/2» Erlang.erlang.«demonitor/1»
   Erlang.erlang.«demonitor/2» Erlang.erlang.«spawn/1» Erlang.erlang.«spawn_link/1»
 
@@ -46,7 +46,7 @@ end Lynx.Equivariance.Builtins
 
 namespace Lynx.Equivariance.Builtins
 
-lynx_equivariant_lemmas
+lynx_internal_equivariant_lemmas
   Erlang.erlang.«map_get/2» Erlang.erlang.«tuple_size/1» Erlang.erlang.«is_float/1» Erlang.erlang.«is_number/1»
   Erlang.erlang.«is_binary/1» Erlang.erlang.«is_boolean/1» Erlang.erlang.«is_function/1»
   Erlang.erlang.«is_function/2» Erlang.erlang.«*/2» Erlang.erlang.«div/2» Erlang.erlang.«rem/2»
@@ -144,7 +144,7 @@ public theorem _root_.Erlang.erlang.«monitor/3».equivariant (ρ : Lynx.Concurr
       all_goals (split <;> rename_i same <;> (try simp_all) <;> exact Lynx.Concurrent.Equivariant.rel_error rfl)
     · split <;> rename_i same <;> (try simp_all) <;> exact Lynx.Concurrent.Equivariant.rel_error rfl
 
-lynx_equivariant_lemmas
+lynx_internal_equivariant_lemmas
   Erlang.erlang.«process_info/2» Erlang.erlang.«element/2»
 
 end Lynx.Equivariance.Builtins

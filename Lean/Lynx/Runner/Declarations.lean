@@ -430,7 +430,7 @@ private def suffixOf (declaration : Syntax) : Syntax :=
   declaration[1][3][2]
 
 /-- That a definition, or each of a mutual group, is equivariant
-(`Lynx.Concurrent.Equivariant`), proven by `lynx_internal_equivariant` with the
+(`Lynx.Concurrent.Equivariant`), proven by `lynx_injected_equivariant` with the
 definition's own termination, so recursive calls use the theorem itself. -/
 private def equivariantCommand (map : FileMap) (j : Json) (declaration : TSyntax `command) (withSuffix := true) :
     DecodeM (Option (TSyntax `command)) := do
@@ -476,7 +476,7 @@ private def equivariantCommand (map : FileMap) (j : Json) (declaration : TSyntax
       else Unhygienic.run `($(mkIdent ``Lynx.Concurrent.Equivariant.XRel) $rho $original $other)
     let lemma := mkIdent (name.getId ++ `equivariant)
     let theorem_ : TSyntax `command := Unhygienic.run
-      `(theorem $lemma $binders:bracketedBinder* : $goal := by lynx_internal_equivariant)
+      `(theorem $lemma $binders:bracketedBinder* : $goal := by lynx_injected_equivariant)
     -- The same termination as the definition's, unless it fell back to the
     -- call depth, by which the theorem then recurses structurally too.
     let definition := theorem_.raw[1]

@@ -103,7 +103,7 @@ private meta def nonzeroFacts : Array Name := #[
 /-- Record the measure left by every extraction equation in context. Local
 definitions are unfolded in the goal and the new facts, so `omega` relates
 the extracted bits to the recursive arguments. -/
-elab "lynx_extraction_facts" : tactic => do
+elab "lynx_injected_extraction_facts" : tactic => do
   liftMetaTactic fun goal => goal.withContext do
     let mut goal ← goal.change (← zetaReduce (← instantiateMVars (← goal.getType)))
     let declarations := (← getLCtx).foldl (init := #[]) fun acc declaration =>
@@ -123,7 +123,7 @@ elab "lynx_extraction_facts" : tactic => do
           catch _ => pure ()
     return [goal]
 
-macro_rules | `(tactic| decreasing_trivial) => `(tactic| (lynx_extraction_facts; omega))
+macro_rules | `(tactic| decreasing_trivial) => `(tactic| (lynx_injected_extraction_facts; omega))
 
 end Termination
 
@@ -527,20 +527,20 @@ kernel, which finds them alike much faster than the elaborator unifies them. -/
   let goal ← getMainGoal
   goal.withContext do
     let type := (← instantiateMVars (← goal.getType)).cleanupAnnotations
-    let expected := "lynx_ghosts_alike expects a goal `Lynx.Concurrent.Closure.GhostsAlike computation time groups`"
+    let expected := "lynx_injected_ghosts_alike expects a goal `Lynx.Concurrent.Closure.GhostsAlike computation time groups`"
     unless type.isAppOf ``Lynx.Concurrent.Closure.GhostsAlike do throwError expected
-    if type.hasMVar then throwError "lynx_ghosts_alike expects a goal without metavariables"
+    if type.hasMVar then throwError "lynx_injected_ghosts_alike expects a goal without metavariables"
     let some (sides, lhs, rhs) := (← whnf type).eq? | throwError expected
     try
       -- Checked here rather than in the background, so that a failure is
       -- caught below.
       withOptions (Elab.async.set · false) do
-        closeByTheorem goal `_lynx_ghosts_alike (mkApp2 (mkConst ``Eq.refl [← getLevel sides]) sides lhs)
+        closeByTheorem goal `_lynx_injected_ghosts_alike (mkApp2 (mkConst ``Eq.refl [← getLevel sides]) sides lhs)
     catch error =>
       -- Only sides the kernel finds apart, not its running out of time or
       -- memory, show the ghosts are not alike.
       unless Kernel.isDefEq (← getEnv) (← getLCtx) lhs rhs matches .ok false do throw error
-      throwError "lynx_ghosts_alike: evaluation finds that the root goes on differently with the pid of a \
+      throwError "lynx_injected_ghosts_alike: evaluation finds that the root goes on differently with the pid of a \
         client it spawns, or that two instances of a role start differently"
   replaceMainGoal []
 
