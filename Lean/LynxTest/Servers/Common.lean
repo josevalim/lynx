@@ -53,9 +53,9 @@ to the counter on each turn. -/
 /-- Accept any published states. -/
 @[expose] public def anything : Concurrent.State → Bool := fun _ => true
 
-/-- A list of `{Pid, State}`. -/
-@[expose] public def pairs (entries : List (PID × Term)) : Term :=
-  GenServer.list (entries.map fun (pid, state) => .tuple #[.pid pid, state])
+/-- A list of `#{pid => Pid, state => State}`. -/
+@[expose] public def entries (entries : List (PID × Term)) : Term :=
+  GenServer.list (entries.map fun (pid, state) => .map [(.atom "pid", .pid pid), (.atom "state", state)])
 
 /-- Accept runs whose root is still waiting with exactly these processes left. -/
 @[expose] public def leaves (expected : List PID) : Concurrent.Config Term → Bool
@@ -63,9 +63,9 @@ to the counter on each turn. -/
       tasks.length == expected.length && expected.all fun pid => tasks.any (·.1 == pid)
   | _ => false
 
-/-- The sum of the clients' counts, from their `{Pid, State}` pairs. -/
+/-- The sum of the clients' counts, from their `#{pid => Pid, state => State}` entries. -/
 @[expose] public def counted : Term → Int
-  | .cons (.tuple ⟨[_, .tuple ⟨[_, .integer n]⟩]⟩) rest => n + counted rest
+  | .cons (.map [_, (_, .tuple ⟨[_, .integer n]⟩)]) rest => n + counted rest
   | _ => 0
 
 @[expose] public def receiveAny : Result :=

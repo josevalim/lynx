@@ -219,20 +219,22 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
         let names (key : String) : DecodeM (TSyntax `term) := do
           let names ← (← arr accept key).mapM (term map info false)
           pure (Unhygienic.run `([$names,*]))
-        let states := mkIdent `states
+        let serverStates := mkIdent `servers
+        let clientStates := mkIdent `clients
         let checks ← (← arr accept "checks").mapM fun check => do
           fields check ["name", "purity", "dispatches"]
           let level ← level check "purity" "dispatches"
-          let callee := functionName (← str check "name") (arity + 1)
-          let call : TSyntax `term := if level == "pure" then Unhygienic.run `($callee $args* $states)
-            else Unhygienic.run `($apply $callee $table $depth $args* $states)
+          let callee := functionName (← str check "name") (arity + 2)
+          let call : TSyntax `term :=
+            if level == "pure" then Unhygienic.run `($callee $args* $serverStates $clientStates)
+            else Unhygienic.run `($apply $callee $table $depth $args* $serverStates $clientStates)
           -- The translator rejects checks that need a process themselves, so a check
           -- returns `Result` only when it may apply a function value of the program
           -- that does. Such a check holds when it returns `true` at once
           -- (`Lynx.Servers.verdict`).
           let call : TSyntax `term := if returnsExcept level then call
             else Unhygienic.run `(Except.ok ($(mkIdent `Lynx.Servers.verdict) $call))
-          pure (Unhygienic.run `(fun $states:ident => $call))
+          pure (Unhygienic.run `(fun $serverStates:ident $clientStates:ident => $call))
         let instances := Syntax.mkNumLit (toString (← (← field accept "instances").getNat?))
         let publishes := mkIdent (if ← (← field accept "publishes").getBool? then ``true else ``false)
         let accept : TSyntax `term := Unhygienic.run

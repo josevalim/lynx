@@ -77,18 +77,18 @@ pids. -/
   (Concurrent.Kernel.find? (fun entry => Concurrent.Kernel.pidEq entry.1 process) published).map (·.2)
 
 /-- The states of the processes of a list of pids, as a list of
-`{Pid, State}`, or `none` while some has none. -/
-@[expose] def statePairs (stateOf : PID → Option Term) (pids : List PID) : Option Term :=
+`#{pid => Pid, state => State}`, or `none` while some has none. -/
+@[expose] def stateEntries (stateOf : PID → Option Term) (pids : List PID) : Option Term :=
   let found := Concurrent.Kernel.map (fun pid => (pid, stateOf pid)) pids
   if Concurrent.Kernel.all found (·.2.isSome) then
     some (Concurrent.Kernel.foldr (fun (pid, state) pairs =>
-      Term.cons (.tuple #[.pid pid, state.getD .nil]) pairs) .nil found)
+      Term.cons (.map [(.atom "pid", .pid pid), (.atom "state", state.getD .nil)]) pairs) .nil found)
   else none
 
 /-- The states of each server or role's processes, by name. -/
 @[expose] def roleStates (stateOf : PID → Option Term) (roles : List (Term × List PID)) :
     Option (List (Term × Term)) :=
-  let found := Concurrent.Kernel.map (fun (name, pids) => (name, statePairs stateOf pids)) roles
+  let found := Concurrent.Kernel.map (fun (name, pids) => (name, stateEntries stateOf pids)) roles
   if Concurrent.Kernel.all found (·.2.isSome) then
     some (Concurrent.Kernel.map (fun (name, pairs) => (name, pairs.getD .nil)) found)
   else none
@@ -105,15 +105,14 @@ published as it ended, the state it recorded. -/
   | some (.tuple ⟨[.atom "lynx_done", _]⟩) => true
   | _ => false
 
-/-- The states of the servers and clients, as
-`#{servers => #{Name => [{Pid, State}]}, clients => #{Role => [{Pid, State}]}}`,
-given their pids by name and the state of each process, or `none` while some
-has none. -/
+/-- The states of the servers and of the clients, as
+`#{Name => [#{pid => Pid, state => State}]}` each, given their pids by name and
+the state of each process, or `none` while some has none. -/
 @[expose] def statesOf (stateOf : PID → Option Term) (servers clients : List (Term × List PID)) :
-    Option Term := do
+    Option (Term × Term) := do
   let servers ← roleStates stateOf servers
   let clients ← roleStates (fun pid => (stateOf pid).map clientState) clients
-  some (.map [(.atom "servers", .map servers), (.atom "clients", .map clients)])
+  some (.map servers, .map clients)
 
 /-- What a law's check gives, as a term: its value, `{lynx_raised, Reason}`
 when it raises, with the reason the exception would exit with, or
@@ -147,16 +146,18 @@ published as it ended, as a client does (`Client.exit`). -/
   | none => publishedOf process state.published
 
 /-- Whether a run that settled meets a law's checks, each of the states of the
-servers and clients at its end (`finalState`), given the names of its servers
-and roles, or of `[]` for a law whose checks do not read them, which neither
-records nor publishes them. A check is met when it returns `true`. -/
+servers and of the clients at its end (`finalState`), given the names of its
+servers and roles, or of `[]` and `[]` for a law whose checks do not read them,
+which neither records nor publishes them. A check is met when it returns
+`true`. -/
 @[expose] def meets (servers roles : List Term) (instances : Nat) (publishes : Bool)
-    (checks : List (Term → Except Exception Term)) (state : Concurrent.State) : Bool :=
+    (checks : List (Term → Term → Except Exception Term)) (state : Concurrent.State) : Bool :=
   let states := if publishes then
       statesOf (finalState state) (serverPids servers) (clientPids servers.length roles instances)
-    else some .nil
+    else some (.nil, .nil)
   match states with
-  | some states => Concurrent.Kernel.all checks fun check => match check states with
+  | some (serverStates, clientStates) =>
+    Concurrent.Kernel.all checks fun check => match check serverStates clientStates with
     | .ok (.atom "true") => true
     | _ => false
   | none => false

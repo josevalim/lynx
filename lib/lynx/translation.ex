@@ -216,9 +216,10 @@ defmodule Lynx.Translation do
     put_in(translation.modules[name].laws, laws)
   end
 
-  # The ensures or reaches property of a server law also receives the states.
+  # The ensures or reaches property of a server law also receives the servers
+  # and the clients.
   defp helper_arity("requires", arity, _server?), do: arity
-  defp helper_arity(_key, arity, server?), do: if(server?, do: arity + 1, else: arity)
+  defp helper_arity(_key, arity, server?), do: if(server?, do: arity + 2, else: arity)
 
   defp law!(%{name: {name, params}} = law) when is_atom(name) and is_list(params) do
     for key <- Map.keys(law),
@@ -404,10 +405,10 @@ defmodule Lynx.Translation do
   # name order, with arguments as Core whose law variables are its parameters.
   defp server_config!(name, names, config, bound) do
     # A server's state is passed to its invariant as `state`, and the
-    # states to the ensures or reaches property as `states`. A law over
-    # any number of clients and turns takes them as `lynx_turns` and
-    # `lynx_instances`.
-    for var <- [:state, :states, :lynx_turns, :lynx_instances], var in names do
+    # servers and clients to the ensures or reaches property as `servers`
+    # and `clients`. A law over any number of clients and turns takes them as
+    # `lynx_turns` and `lynx_instances`.
+    for var <- [:state, :servers, :clients, :lynx_turns, :lynx_instances], var in names do
       raise ArgumentError, "law #{name} runs servers, so no variable may be named #{var}"
     end
 
@@ -1402,7 +1403,7 @@ defmodule Lynx.Translation do
           description:
             "law #{law["name"]} runs servers, so its ensures or reaches property " <>
               "may only depend on " <>
-              "the states and the law's arguments, but it is #{purity}"
+              "the servers, the clients, and the law's arguments, but it is #{purity}"
       end
 
       # A server checks its state within one step, so its invariant may not

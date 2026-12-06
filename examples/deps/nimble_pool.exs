@@ -149,7 +149,7 @@ defmodule NimblePoolProofsTest do
 
   # The pool tracks no requests or monitors, and can again start or hand out
   # as many workers as its size.
-  def drained?([{_, %{requests: requests, monitors: monitors} = pool}], size) do
+  def drained?([%{state: %{requests: requests, monitors: monitors} = pool}], size) do
     requests == %{} and monitors == %{} and
       :queue.len(pool.resources) + (pool.lazy || 0) == size
   end
@@ -252,7 +252,7 @@ defmodule NimblePoolProofsTest do
         clients: %{borrowers: {Borrower, nil}}
       },
       bound: [turns: 1, instances: 2],
-      ensures: drained?(states.servers.pool, 1),
+      ensures: drained?(servers.pool, 1),
       trust: @trust,
       proof: ~LEAN"""
       first | lynx_check (depth := 16) | lynx_counterexample (depth := 16)
@@ -264,7 +264,7 @@ defmodule NimblePoolProofsTest do
         clients: %{borrowers: {Borrower, nil}}
       },
       bound: [turns: 1, instances: 2],
-      ensures: drained?(states.servers.pool, 1),
+      ensures: drained?(servers.pool, 1),
       trust: @trust,
       proof: ~LEAN"""
       first | lynx_check (depth := 16) | lynx_counterexample (depth := 16)
