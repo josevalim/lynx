@@ -472,6 +472,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Concurrent.Allowed.receives",
   "Lynx.Concurrent.Allowed.records",
   "Lynx.Concurrent.Checked",
+  "Lynx.Concurrent.Closure.GhostsAlike",
   "Lynx.Concurrent.Closure.closed",
   "Lynx.Concurrent.Config",
   "Lynx.Concurrent.Config.advance",
@@ -594,6 +595,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Request.processInfo",
   "Lynx.Request.record",
   "Lynx.Request.sendAlias",
+  "Lynx.Request.stagedReply",
   "Lynx.Request.startTimer",
   "Lynx.Request.states",
   "Lynx.Request.trapExit",
@@ -790,6 +792,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Servers.pidList",
   "Lynx.Servers.publishedOf",
   "Lynx.Servers.reachable",
+  "Lynx.Servers.roleGroups",
   "Lynx.Servers.roleStates",
   "Lynx.Servers.root",
   "Lynx.Servers.safe",
@@ -990,7 +993,7 @@ public declarations outside it, which proofs are about, and those the docs and
 the runner name. Proofs that unfold the model may still name counted ones. -/
 private def kernelNamespace : String := "Lynx.Concurrent."
 
-private def expectedKernelCount : Nat := 506
+private def expectedKernelCount : Nat := 528
 
 private def sorted (items : List String) : Array String :=
   (items.mergeSort (fun left right => left < right)).toArray

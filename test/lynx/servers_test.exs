@@ -411,7 +411,8 @@ defmodule Lynx.ServersTest do
     # every call by name effectful (`make_fun/3`, `apply/2`, `apply/3`,
     # `function_exported?/3` and `module_loaded/1` from a process), and an
     # argument the proof takes from `requires:` case by case, exploring once
-    # for each.
+    # for each. The search permutes the two instances of the role, which the
+    # proof relates by evaluation (`lynx_ghosts_alike`).
     dynamic(&GenServer.call/3)
 
     server_law flipper_flips_by_name(start),
@@ -420,7 +421,7 @@ defmodule Lynx.ServersTest do
         servers: %{counter: {Flipper, start}},
         clients: %{bumpers: {NamingBumper, GenServer}}
       },
-      bound: [moves: :infinity, instances: 1],
+      bound: [moves: :infinity, instances: 2],
       trust: :native,
       proof: ~LEAN"""
       have : start = .atom "false" ∨ start = .atom "true" := by

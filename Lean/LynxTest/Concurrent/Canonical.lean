@@ -117,7 +117,7 @@ hold (`Lynx.Concurrent.Renaming.EnvFits`), and these programs hold
 environments at every count from zero. -/
 private def spread : Renaming where
   number parent n := if parent = [] then n else if n = 0 then 0 else 2 * n + 1
-  increasing _ a b lt := by split <;> (try split) <;> (try split) <;> omega
+  injective _ a b same := by split at same <;> (try split at same) <;> (try split at same) <;> omega
   zero _ := by split <;> rfl
   count _ n := n
   countIncreasing _ _ _ lt := lt

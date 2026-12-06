@@ -54,6 +54,19 @@ private def root : Result := do
 -- The budget counts keys.
 #guard closureSize root 26 == some 26 && closureSize root 25 == none
 
+/-- The root spawns three workers, then waits forever. The first two start
+fresh, from the root's history as it spawns each (`ghostsFor`), and swapping
+them keeps the closure closed. -/
+private def threeWorkers : Result := do
+  let _ ← «spawn/1» dispatcher workerFun
+  let _ ← «spawn/1» dispatcher workerFun
+  let _ ← «spawn/1» dispatcher workerFun
+  receiveAny
+
+#guard (closureSize threeWorkers 1000 (groups := [[1, 2]])).isSome &&
+  closureSize threeWorkers 1000 (groups := [[1, 2]]) == closureSize threeWorkers 1000
+#guard closed threeWorkers (fun _ => true) 1000 (groups := [[1, 2]])
+
 /-- A loop that keeps every reference it allocates never closes. -/
 private def hoarding : Result :=
   let turn : Term → Result := fun held => do

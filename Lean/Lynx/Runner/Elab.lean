@@ -528,7 +528,9 @@ syntax (name := nativeTactic) "lynx_check_native" : tactic
         It also fails when a process does not return, \
         as when it runs out of call depth or orders, hashes or enumerates pids or references, when a \
         configuration has no key it trusts, or when it finds more keys than its budget, \
-        as when a state grows without bound."
+        as when a state grows without bound, or when the root's history as it spawns an instance of \
+        a role names a pid or reference renamings may change, or the root does not spawn every \
+        instance before waiting for another process."
     throwError "{error.toMessageData}\nA check of runs for one elapsed time fails when a run cancels a \
       timer yet to fire, whose reply reads the time elapsed: prove it with `lynx_check_kernel` instead. \
       `lynx_counterexample` shows a failing run."

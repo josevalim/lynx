@@ -2,17 +2,19 @@ module
 
 public import Lynx.Concurrent
 public import Lynx.Modules.Erlang.erlang.Process
+public import Lynx.Concurrent.Orders
 import all Lynx.Concurrent.Diamond
 import all Lynx.Concurrent.Sleep
 
 /-! Renaming the names processes allocate. Each process numbers its references
 and its children from one, counting up, so a run's names never repeat. A
-renaming maps, for each process, the numbers it allocated to others,
-preserving their order, with one map for its children and one for its
-references. Applied from the root down, it renames every PID and reference,
-keeps the order of PIDs (`pidBefore`) and of references (`refBefore`), and
-tells different names apart, so steps that only compare names for equality,
-and order them so, commute with it.
+renaming maps, for each process, the numbers it allocated to others, one to
+one, with one map for its children and one for its references, which keeps
+the order of references. Applied from the root down, it renames every PID and
+reference and tells different names apart, so steps that only compare names
+for equality commute with it. It may permute a process's children, as
+swapping two clients of a law does, so a renamed state sorts its records,
+timers and sorted PID lists again (`SortBy`).
 
 Laws over any number of moves (`moves: :infinity`) merge configurations that
 differ only by such a renaming, which is sound as long as programs observe
@@ -25,12 +27,13 @@ namespace Lynx.Concurrent
 
 open Lynx
 
-/-- An order-preserving renaming of the numbers each process allocates: the
-numbers of its children (`number`) and the counts of its references (`count`).
-Zero, which no process allocates, is kept, so the clock (`clock`) keeps its PID. -/
+/-- A renaming of the numbers each process allocates: the numbers of its
+children (`number`), one to one, and the counts of its references (`count`),
+in order. Zero, which no process allocates, is kept, so the clock (`clock`)
+keeps its PID. -/
 structure Renaming where
   number : PID → Nat → Nat
-  increasing : ∀ owner a b, a < b → number owner a < number owner b
+  injective : ∀ owner a b, number owner a = number owner b → a = b
   zero : ∀ owner, number owner 0 = 0
   count : PID → Nat → Nat
   countIncreasing : ∀ owner a b, a < b → count owner a < count owner b
@@ -40,23 +43,8 @@ namespace Renaming
 
 variable (ρ : Renaming)
 
-theorem number_lt_iff (owner : PID) {a b : Nat} : ρ.number owner a < ρ.number owner b ↔ a < b := by
-  constructor
-  · intro lt
-    rcases Nat.lt_trichotomy a b with less | same | more
-    · exact less
-    · subst same; exact absurd lt (Nat.lt_irrefl _)
-    · exact absurd (ρ.increasing owner b a more) (Nat.lt_asymm lt)
-  · exact ρ.increasing owner a b
-
-@[simp] theorem number_inj (owner : PID) {a b : Nat} : ρ.number owner a = ρ.number owner b ↔ a = b := by
-  constructor
-  · intro same
-    rcases Nat.lt_trichotomy a b with less | equal | more
-    · exact absurd same (Nat.ne_of_lt (ρ.increasing owner a b less))
-    · exact equal
-    · exact absurd same (Nat.ne_of_gt (ρ.increasing owner b a more))
-  · intro same; rw [same]
+@[simp] theorem number_inj (owner : PID) {a b : Nat} : ρ.number owner a = ρ.number owner b ↔ a = b :=
+  ⟨ρ.injective owner a b, fun same => by rw [same]⟩
 
 theorem count_lt_iff (owner : PID) {a b : Nat} : ρ.count owner a < ρ.count owner b ↔ a < b := by
   constructor
@@ -139,22 +127,6 @@ theorem name_injective : Function.Injective ρ.name := fun _ _ same => (ρ.name_
     Kernel.pidEq (ρ.name a) (ρ.name b) = Kernel.pidEq a b := by
   rw [Bool.eq_iff_iff, Kernel.pidEq_iff, Kernel.pidEq_iff, name_inj]
 
-theorem pidBefore_namesFrom (parent : PID) :
-    ∀ a b : List Nat, pidBefore (ρ.namesFrom parent a) (ρ.namesFrom parent b) = pidBefore a b
-  | [], [] => rfl
-  | [], _ :: _ => rfl
-  | _ :: _, [] => rfl
-  | x :: a, y :: b => by
-    simp only [namesFrom_cons, pidBefore]
-    by_cases same : x = y
-    · subst same; simp [pidBefore_namesFrom (parent ++ [x]) a b]
-    · have differ : (ρ.number parent x == ρ.number parent y) = false := by simp [same]
-      simp [same, differ, number_lt_iff]
-
-/-- Renaming keeps the order of PIDs. -/
-@[simp] theorem pidBefore_name (a b : List Nat) : pidBefore (ρ.name a) (ρ.name b) = pidBefore a b :=
-  ρ.pidBefore_namesFrom [] a b
-
 /-- The clock keeps its PID. -/
 @[simp] theorem name_clock : ρ.name clock = clock := by
   simp [name, clock, ρ.zero]
@@ -222,19 +194,6 @@ theorem refBefore_append : ∀ (owner owner' : List Nat) (count count' : Nat),
     by_cases same : a = b
     · subst same; simp
     · have : (a == b) = false := by simp [same]
-      simp [this]
-
-/-- Renaming keeps the order of references. -/
-@[simp] theorem refBefore_ref (a b : List Nat) : refBefore (ρ.ref a) (ρ.ref b) = refBefore a b := by
-  rcases List.eq_nil_or_concat a with rfl | ⟨init, last, rfl⟩ <;>
-    rcases List.eq_nil_or_concat b with rfl | ⟨init', last', rfl⟩
-  · simp [refBefore]
-  · simp only [List.concat_eq_append, ref_nil, ref_append, refBefore_nil_concat]
-  · simp only [List.concat_eq_append, ref_nil, ref_append, refBefore_concat_nil]
-  · simp only [List.concat_eq_append, ref_append, refBefore_append, pidBefore_name, name_beq]
-    by_cases same : init = init'
-    · subst same; simp [count_lt_iff]
-    · have : (init == init') = false := by simp [same]
       simp [this]
 
 end Renaming
@@ -489,12 +448,23 @@ variable (ρ : Renaming)
 @[expose] def monitors (monitors : List (List Nat × PID)) : List (List Nat × PID) :=
   monitors.map fun monitor => (ρ.ref monitor.1, ρ.name monitor.2)
 
-/-- What a renamed process that ended has left to send. -/
+/-- What a renamed process that ended has left to send, its links sorted again. -/
 @[expose] def exiting (exiting : Exiting) : Exiting :=
-  ⟨exiting.reason.rename ρ, exiting.links.map ρ.name, ρ.monitors exiting.downs⟩
+  ⟨exiting.reason.rename ρ, sortPids (exiting.links.map ρ.name), ρ.monitors exiting.downs⟩
+
+/-- The number from which a process's map of children shifts up by one: past
+the child it spawns next, once it spawned any. -/
+@[expose] def nextFree (children : Nat) : Nat := if children = 0 then 0 else children + 1
+
+/-- A process's counter of children, renamed through the child it spawns next,
+once it spawned any. -/
+@[expose] def renameChildren (ρ : Renaming) (owner : PID) (children : Nat) : Nat :=
+  if children = 0 then 0 else ρ.number owner (children + 1) - 1
 
 /-- The renamed record of a process: names, and the counters that allocate
-them, renamed by the process's own map. -/
+them, renamed by the process's own map. Its children's counter is renamed
+through the child it spawns next, so that renamings may permute the children it
+spawned, the last included, while it lives. -/
 @[expose] def process (owner : PID) (process : ProcessState) : ProcessState :=
   { process with
     queue := process.queue.map ρ.entry
@@ -502,13 +472,13 @@ them, renamed by the process's own map. -/
     pdict := ρ.pairs process.pdict
     recorded := process.recorded.map (Term.rename ρ)
     refCounter := ρ.count owner process.refCounter
-    children := ρ.number owner process.children
+    children := renameChildren ρ owner process.children
     links := process.links.map fun link => (ρ.name link.1, link.2)
     monitors := ρ.monitors process.monitors
     monitoring := ρ.monitors process.monitoring
     aliases := process.aliases.map ρ.ref
     parked := process.parked.map fun parked => (ρ.name parked.1, ρ.ref parked.2)
-    eagerExits := process.eagerExits.map ρ.name
+    eagerExits := sortPids (process.eagerExits.map ρ.name)
     exiting := process.exiting.map ρ.exiting }
 
 /-- A renamed timer. -/
@@ -524,16 +494,16 @@ them, renamed by the process's own map. -/
 @[expose] def persistent (terms : PersistentTerms) : PersistentTerms :=
   ⟨ρ.pairs terms.table, terms.staged.map ρ.update⟩
 
-/-- A renamed state. Renaming keeps PID order, so records, timers and
-published states stay sorted. The time elapsed is read through the inverse of
-the renaming, which proofs alone use. -/
+/-- A renamed state, its records, timers and published states sorted again,
+as a renaming may permute PIDs. The time elapsed is read through the inverse
+of the renaming, which proofs alone use. -/
 @[expose] noncomputable def state (state : State) : State where
-  processes := state.processes.map fun entry => (ρ.name entry.1, ρ.process entry.1 entry.2)
-  timers := state.timers.map ρ.timer
+  processes := sortRecords (state.processes.map fun entry => (ρ.name entry.1, ρ.process entry.1 entry.2))
+  timers := sortTimers (state.timers.map ρ.timer)
   persistent := ρ.persistent state.persistent
   elapsed := fun processId => state.elapsed (Term.unname ρ processId)
   timerCanceled := state.timerCanceled
-  published := state.published.map fun entry => (ρ.name entry.1, entry.2.rename ρ)
+  published := sortRecords (state.published.map fun entry => (ρ.name entry.1, entry.2.rename ρ))
 
 /-- A renamed exception. -/
 @[expose] def exception : Exception → Exception
@@ -557,7 +527,7 @@ names are free to be renamed. -/
 def Fits (state : State) : Prop :=
   ∀ processId process, (processId, process) ∈ state.processes → process.exiting = none →
     (∀ n, process.refCounter ≤ n → ρ.count processId (n + 1) = ρ.count processId n + 1) ∧
-    (∀ n, process.children ≤ n → ρ.number processId (n + 1) = ρ.number processId n + 1) ∧
+    (∀ n, nextFree process.children ≤ n → ρ.number processId (n + 1) = ρ.number processId n + 1) ∧
     (∀ child, process.children < child → ∀ rest n,
       ρ.number (processId ++ child :: rest) n = n ∧ ρ.count (processId ++ child :: rest) n = n)
 
@@ -609,19 +579,10 @@ theorem number_shift {owner : PID} {start : Nat} (shift : ∀ n, start ≤ n →
     Kernel.pidEq (ρ.ref a) (ρ.ref b) = Kernel.pidEq a b := by
   rw [Bool.eq_iff_iff, Kernel.pidEq_iff, Kernel.pidEq_iff, ref_inj]
 
-@[simp] theorem number_le_iff (owner : PID) {a b : Nat} : ρ.number owner a ≤ ρ.number owner b ↔ a ≤ b := by
-  rw [← Nat.not_lt, ← Nat.not_lt, number_lt_iff]
-
 @[simp] theorem number_eq_zero (owner : PID) {n : Nat} : ρ.number owner n = 0 ↔ n = 0 := by
   constructor
   · intro same; exact (ρ.number_inj owner).1 (same.trans (ρ.zero owner).symm)
   · intro same; rw [same, ρ.zero]
-
-theorem number_max (owner : PID) (a b : Nat) : ρ.number owner (max a b) = max (ρ.number owner a) (ρ.number owner b) := by
-  by_cases le : a ≤ b
-  · rw [Nat.max_eq_right le, Nat.max_eq_right ((ρ.number_le_iff owner).2 le)]
-  · have : b ≤ a := Nat.le_of_lt (Nat.lt_of_not_le le)
-    rw [Nat.max_eq_left this, Nat.max_eq_left ((ρ.number_le_iff owner).2 this)]
 
 @[simp] theorem count_le_iff (owner : PID) {a b : Nat} : ρ.count owner a ≤ ρ.count owner b ↔ a ≤ b := by
   rw [← Nat.not_lt, ← Nat.not_lt, count_lt_iff]
@@ -641,29 +602,10 @@ theorem count_max (owner : PID) (a b : Nat) : ρ.count owner (max a b) = max (ρ
 @[expose] def records {β : Type} (change : PID → β → β) (entries : List (PID × β)) : List (PID × β) :=
   entries.map fun entry => (ρ.name entry.1, change entry.1 entry.2)
 
-theorem records_insertSorted {β : Type} (change : PID → β → β) (processId : PID) (value : β) :
-    ∀ entries : List (PID × β),
-      ρ.records change (insertSorted processId value entries) =
-        insertSorted (ρ.name processId) (change processId value) (ρ.records change entries)
-  | [] => rfl
-  | (other, record) :: rest => by
-    simp only [records] at *
-    simp only [insertSorted, List.map_cons, pidBefore_name]
-    cases pidBefore processId other
-    · simp only [Bool.false_eq_true, ↓reduceIte, List.map_cons, List.cons.injEq, true_and]
-      exact records_insertSorted change processId value rest
-    · simp
-
 theorem records_filter {β : Type} (change : PID → β → β) (processId : PID) (entries : List (PID × β)) :
     ρ.records change (Kernel.filter (·.1 != processId) entries) =
       Kernel.filter (·.1 != ρ.name processId) (ρ.records change entries) := by
   simp only [records, Kernel.filter_eq, List.filter_map, Function.comp_def, name_bne]
-
-theorem records_insertRecord {β : Type} (change : PID → β → β) (processId : PID) (value : β)
-    (entries : List (PID × β)) :
-    ρ.records change (insertRecord processId value entries) =
-      insertRecord (ρ.name processId) (change processId value) (ρ.records change entries) := by
-  simp only [insertRecord, Kernel.insertSorted_eq, records_insertSorted, records_filter]
 
 theorem lookup_records {β : Type} (change : PID → β → β) (key : PID) :
     ∀ entries : List (PID × β),
@@ -679,15 +621,69 @@ theorem lookup_records {β : Type} (change : PID → β → β) (key : PID) :
       have differ' : (ρ.name key == ρ.name other) = false := by simp [same]
       simp [differ, differ']
 
+/-- Renaming an entry inserted in PID order, whose PID no other entry has,
+inserts it renamed in the renamed entries sorted again. -/
+theorem sortRecords_insertSorted {β : Type} (change : PID → β → β) (processId : PID) (value : β)
+    (entries : List (PID × β)) (fresh : ∀ entry ∈ entries, entry.1 ≠ processId) :
+    sortRecords (ρ.records change (insertSorted processId value entries)) =
+      insertSorted (ρ.name processId) (change processId value) (sortRecords (ρ.records change entries)) := by
+  obtain ⟨first, second, same, inserted⟩ :=
+    SortBy.insert_split (key := fun entry : PID × β => entry.1) (before := pidBefore) (processId, value) entries
+  rw [insertSorted_eq, inserted, insertSorted_eq]
+  subst same
+  simp only [records, List.map_append, List.map_cons, sortRecords]
+  rw [SortBy.sort_middle pidBefore_order]
+  intro entry inside
+  obtain ⟨original, member, rfl⟩ := List.mem_map.mp inside
+  exact .inl (by simpa using fresh original (List.mem_append_right first member))
+
+/-- Sorting renamed entries commutes with removing one. -/
+theorem sortRecords_filter {β : Type} (change : PID → β → β) (processId : PID) (entries : List (PID × β)) :
+    sortRecords (ρ.records change (Kernel.filter (·.1 != processId) entries)) =
+      Kernel.filter (·.1 != ρ.name processId) (sortRecords (ρ.records change entries)) := by
+  rw [records_filter]
+  simp only [sortRecords, Kernel.filter_eq]
+  exact SortBy.sort_filter pidBefore_order _ _
+
+theorem sortRecords_insertRecord {β : Type} (change : PID → β → β) (processId : PID) (value : β)
+    (entries : List (PID × β)) :
+    sortRecords (ρ.records change (insertRecord processId value entries)) =
+      insertRecord (ρ.name processId) (change processId value) (sortRecords (ρ.records change entries)) := by
+  simp only [insertRecord, Kernel.insertSorted_eq]
+  rw [sortRecords_insertSorted, sortRecords_filter]
+  intro entry inside
+  rw [Kernel.filter_eq] at inside
+  simpa using (List.mem_filter.mp inside).2
+
+/-- Sorting entries by PID keeps the first entry of each PID. -/
+theorem lookup_sortRecords {β : Type} (key : PID) (entries : List (PID × β)) :
+    Kernel.lookup key (sortRecords entries) = Kernel.lookup key entries := by
+  have lookup_find : ∀ l : List (PID × β), Kernel.lookup key l = (l.find? (·.1 == key)).map (·.2) := by
+    intro l
+    induction l with
+    | nil => rfl
+    | cons entry rest ih =>
+      obtain ⟨other, value⟩ := entry
+      simp only [Kernel.lookup_eq] at ih ⊢
+      by_cases same : other = key
+      · subst same; simp
+      · have one : (key == other) = false := by simp [Ne.symm same]
+        have two : (other == key) = false := by simp [same]
+        simp [List.lookup_cons, one, two, ih]
+  rw [lookup_find, lookup_find, sortRecords, SortBy.find?_sort pidBefore_order]
+
+theorem mem_sortRecords {β : Type} {entries : List (PID × β)} {entry : PID × β} :
+    entry ∈ sortRecords entries ↔ entry ∈ entries := SortBy.mem_sort
+
 theorem state_processes (state : State) :
-    (ρ.state state).processes = ρ.records ρ.process state.processes := rfl
+    (ρ.state state).processes = sortRecords (ρ.records ρ.process state.processes) := rfl
 
 @[simp] theorem record_state (state : State) (processId : PID) :
     (ρ.state state).record (ρ.name processId) = (state.record processId).map (ρ.process processId) := by
-  simp only [State.record, state_processes, lookup_records]
+  simp only [State.record, state_processes, lookup_sortRecords, lookup_records]
 
 @[simp] theorem process_empty (owner : PID) : ρ.process owner {} = {} := by
-  simp [process, monitors, pairs, ρ.zero, ρ.countZero]
+  simp [process, monitors, pairs, renameChildren, ρ.countZero]
 
 @[simp] theorem process_state (state : State) (processId : PID) :
     (ρ.state state).process (ρ.name processId) = ρ.process processId (state.process processId) := by
@@ -705,7 +701,7 @@ theorem state_processes (state : State) :
 @[simp] theorem process_refCounter (owner : PID) (p : ProcessState) :
     (ρ.process owner p).refCounter = ρ.count owner p.refCounter := rfl
 @[simp] theorem process_children (owner : PID) (p : ProcessState) :
-    (ρ.process owner p).children = ρ.number owner p.children := rfl
+    (ρ.process owner p).children = renameChildren ρ owner p.children := rfl
 @[simp] theorem process_links (owner : PID) (p : ProcessState) :
     (ρ.process owner p).links = p.links.map fun link => (ρ.name link.1, link.2) := rfl
 @[simp] theorem process_monitors (owner : PID) (p : ProcessState) :
@@ -719,7 +715,7 @@ theorem state_processes (state : State) :
 @[simp] theorem process_parked (owner : PID) (p : ProcessState) :
     (ρ.process owner p).parked = p.parked.map fun parked => (ρ.name parked.1, ρ.ref parked.2) := rfl
 @[simp] theorem process_eagerExits (owner : PID) (p : ProcessState) :
-    (ρ.process owner p).eagerExits = p.eagerExits.map ρ.name := rfl
+    (ρ.process owner p).eagerExits = sortPids (p.eagerExits.map ρ.name) := rfl
 @[simp] theorem entry_source (e : Entry) : (ρ.entry e).source = ρ.name e.source := rfl
 @[simp] theorem entry_signal (e : Entry) : (ρ.entry e).signal = ρ.signal e.signal := rfl
 
@@ -736,13 +732,13 @@ theorem state_set (state : State) (processId : PID) (process : ProcessState) :
     ρ.state (state.set processId process) = (ρ.state state).set (ρ.name processId) (ρ.process processId process) := by
   simp only [Renaming.state, State.set]
   congr 1
-  exact ρ.records_insertRecord ρ.process processId process state.processes
+  exact ρ.sortRecords_insertRecord ρ.process processId process state.processes
 
 theorem state_remove (state : State) (processId : PID) :
     ρ.state (state.remove processId) = (ρ.state state).remove (ρ.name processId) := by
   simp only [Renaming.state, State.remove]
   congr 1
-  exact ρ.records_filter ρ.process processId state.processes
+  exact ρ.sortRecords_filter ρ.process processId state.processes
 
 theorem state_modify (state : State) (processId : PID) (change change' : ProcessState → ProcessState)
     (renamed : ∀ process, state.record processId = some process →
@@ -768,7 +764,7 @@ theorem state_append (state : State) (processId : PID) (message : Term) :
 
 theorem state_publish (state : State) (processId : PID) (published : Term) :
     ρ.state (state.publish processId published) = (ρ.state state).publish (ρ.name processId) (published.rename ρ) := by
-  have := records_insertRecord ρ (fun _ (term : Term) => term.rename ρ) processId published state.published
+  have := sortRecords_insertRecord ρ (fun _ (term : Term) => term.rename ρ) processId published state.published
   simp only [records] at this
   simp only [Renaming.state, State.publish, this]
 
@@ -930,15 +926,59 @@ theorem erase_map_ref (aliases : List (List Nat)) (reference : List Nat) :
     List.filter (· != ρ.ref reference) (names.map ρ.ref) = (List.filter (· != reference) names).map ρ.ref := by
   rw [List.filter_map]; simp only [Function.comp_def, ref_bne]
 
-theorem insertPid_map (processId : PID) :
-    ∀ processIds : List PID, (insertPid processId processIds).map ρ.name =
-      insertPid (ρ.name processId) (processIds.map ρ.name)
-  | [] => rfl
-  | other :: rest => by
-    simp only [insertPid, List.map_cons, pidBefore_name]
-    cases pidBefore processId other
-    · simp [insertPid_map processId rest]
-    · simp
+/-- Renaming PIDs inserted in order and sorting them again inserts the renamed
+PID in the renamed PIDs sorted again. -/
+theorem insertPid_map (processId : PID) (processIds : List PID) :
+    sortPids ((insertPid processId processIds).map ρ.name) =
+      insertPid (ρ.name processId) (sortPids (processIds.map ρ.name)) := by
+  obtain ⟨first, second, same, inserted⟩ :=
+    SortBy.insert_split (key := id) (before := pidBefore) processId processIds
+  rw [insertPid_eq, inserted, insertPid_eq, same]
+  simp only [List.map_append, List.map_cons, sortPids]
+  rw [SortBy.sort_middle pidBefore_order]
+  intro other _
+  by_cases equal : other = ρ.name processId
+  · exact .inr equal
+  · exact .inl equal
+
+/-- Renaming PIDs but one and sorting them again removes it renamed from the
+renamed PIDs sorted again. -/
+@[simp] theorem sortPids_map_filter_ne (removed : PID) (processIds : List PID) :
+    sortPids ((Kernel.filter (· != removed) processIds).map ρ.name) =
+      Kernel.filter (· != ρ.name removed) (sortPids (processIds.map ρ.name)) := by
+  simp only [Kernel.filter_eq]
+  rw [← sortPids_filter, List.filter_map]
+  simp only [Function.comp_def, name_bne]
+
+/-- Renaming PIDs with one removed and sorting them again removes the renamed
+one from the renamed PIDs sorted, as `simp` normalizes the kernel's filter. -/
+@[simp] theorem sortPids_map_filter_ne' (removed : PID) (processIds : List PID) :
+    sortPids ((processIds.filter (· != removed)).map ρ.name) =
+      (sortPids (processIds.map ρ.name)).filter (· != ρ.name removed) := by
+  have := sortPids_map_filter_ne ρ removed processIds
+  simpa [Kernel.filter_eq] using this
+
+/-- Renaming PIDs filtered and sorting them again filters the renamed PIDs
+sorted again. -/
+theorem sortPids_map_filter (keep keep' : PID → Bool) (same : ∀ processId, keep' (ρ.name processId) = keep processId)
+    (processIds : List PID) :
+    sortPids ((processIds.filter keep).map ρ.name) = (sortPids (processIds.map ρ.name)).filter keep' := by
+  rw [← sortPids_filter, List.filter_map]
+  congr 2
+  apply List.filter_congr
+  intro processId _
+  simp [same]
+
+/-- Renaming timers filtered and sorting them again filters the renamed timers
+sorted again. -/
+theorem sortTimers_map_filter (keep keep' : Timer → Bool) (same : ∀ timer, keep' (ρ.timer timer) = keep timer)
+    (timers : List Timer) :
+    sortTimers ((timers.filter keep).map ρ.timer) = (sortTimers (timers.map ρ.timer)).filter keep' := by
+  rw [← sortTimers_filter, List.filter_map]
+  congr 2
+  apply List.filter_congr
+  intro timer _
+  simp [same]
 
 /-! ### Monitors -/
 
@@ -1001,12 +1041,12 @@ theorem down_rename (owner source : PID) (reference : List Nat) (reason : Term) 
     (ρ.process owner process).down (ρ.name source) (ρ.ref reference) (reason.rename ρ) =
       ρ.process owner (process.down source reference reason) := by
   unfold ProcessState.down
-  simp only [process_eagerExits, contains_map_name, isNormal_rename, process_monitoring, monitors, any_map,
-    Function.comp_def, ref_beq']
+  simp only [process_eagerExits, contains_sortPids, contains_map_name, isNormal_rename, process_monitoring, monitors,
+    any_map, Function.comp_def, ref_beq']
   split <;> split <;>
-    simp only [Renaming.process, monitors, kfilter_map, name_bne, ref_bne, erase_map_ref, Kernel.append_eq,
+    simp only [Renaming.process, monitors, kfilter_map, ref_bne, erase_map_ref, Kernel.append_eq,
       List.map_append, List.map_cons, List.map_nil, Term.rename_tuple, Term.renameList_cons, Term.renameList_nil,
-      Term.rename_atom, Term.rename_reference, Term.rename_pid] <;> rfl
+      Term.rename_atom, Term.rename_reference, Term.rename_pid, sortPids_map_filter_ne] <;> rfl
 
 theorem state_down (state : State) (processId source : PID) (reference : List Nat) (reason : Term) :
     ρ.state (state.down processId source reference reason) =
@@ -1050,17 +1090,17 @@ theorem state_linkExit (state : State) (processId target : PID) (reason : Term) 
   · rw [state_send]; rfl
 
 theorem state_timers (state : State) (timers : List Timer) :
-    ρ.state { state with timers } = { ρ.state state with timers := timers.map ρ.timer } := rfl
+    ρ.state { state with timers } = { ρ.state state with timers := sortTimers (timers.map ρ.timer) } := rfl
 
 @[simp] theorem timer_destination (timer : Timer) : (ρ.timer timer).destination = ρ.name timer.destination := rfl
 @[simp] theorem timer_reference (timer : Timer) : (ρ.timer timer).reference = ρ.ref timer.reference := rfl
 
 theorem foldl_links (links : List (PID × Option Nat)) :
     ∀ acc : List PID,
-      (Kernel.foldl (fun links (link : PID × Option Nat) =>
-          if link.2.isNone then insertPid link.1 links else links) acc links).map ρ.name =
+      sortPids ((Kernel.foldl (fun links (link : PID × Option Nat) =>
+          if link.2.isNone then insertPid link.1 links else links) acc links).map ρ.name) =
         Kernel.foldl (fun links (link : PID × Option Nat) =>
-          if link.2.isNone then insertPid link.1 links else links) (acc.map ρ.name)
+          if link.2.isNone then insertPid link.1 links else links) (sortPids (acc.map ρ.name))
           (links.map fun link => (ρ.name link.1, link.2)) := by
   simp only [Kernel.foldl_eq]
   induction links with
@@ -1096,15 +1136,226 @@ private def terminateStep (processId : PID) (reason : Term) (state : State) (tar
       { exiting with links := Kernel.filter (· != target) exiting.links } }).linkExit processId target reason
   else state
 
+/-! #### Eager link exits commute
+
+A renaming may permute the links a process that ends has left to signal, so
+the order of its eager link exits must not matter: each changes the record of
+the process that ends and of its target, on sorted records. -/
+
+/-- Records sorted by PID, as the model inserts them. -/
+private def RecordsSorted (state : State) : Prop :=
+  SortBy.Sorted (fun entry : PID × ProcessState => entry.1) pidBefore state.processes
+
+private theorem recordsSorted_set {state : State} (sorted : RecordsSorted state) (processId : PID)
+    (process : ProcessState) : RecordsSorted (state.set processId process) := by
+  simp only [RecordsSorted, State.set, insertRecord, Kernel.insertSorted_eq, Kernel.filter_eq, insertSorted_eq]
+  exact SortBy.Sorted.insert pidBefore_order _ (List.Pairwise.filter _ sorted)
+
+private theorem recordsSorted_modify {state : State} (sorted : RecordsSorted state) (processId : PID)
+    (change : ProcessState → ProcessState) : RecordsSorted (state.modify processId change) := by
+  unfold State.modify
+  split
+  · exact recordsSorted_set sorted _ _
+  · exact sorted
+
+private theorem insertRecord_comm_sorted {β : Type} {records : List (PID × β)}
+    (sorted : SortBy.Sorted (fun entry : PID × β => entry.1) pidBefore records) {processId other : PID}
+    (differ : processId ≠ other) (process process' : β) :
+    insertRecord processId process (insertRecord other process' records) =
+      insertRecord other process' (insertRecord processId process records) := by
+  simp only [insertRecord, Kernel.insertSorted_eq, Kernel.filter_eq, insertSorted_eq]
+  rw [SortBy.filter_insert pidBefore_order _ _ (List.Pairwise.filter _ sorted),
+    SortBy.filter_insert pidBefore_order _ _ (List.Pairwise.filter _ sorted)]
+  have one : (other != processId) = true := by simp [Ne.symm differ]
+  have two : (processId != other) = true := by simp [differ]
+  simp only [one, two, ↓reduceIte, List.filter_filter]
+  rw [SortBy.insert_comm pidBefore_order (.inl differ)]
+  congr 2
+  apply List.filter_congr
+  intro entry _
+  exact Bool.and_comm _ _
+
+private theorem set_set_comm {state : State} (sorted : RecordsSorted state) {processId other : PID}
+    (differ : processId ≠ other) (process process' : ProcessState) :
+    (state.set other process').set processId process = (state.set processId process).set other process' := by
+  simp only [State.set]
+  congr 1
+  exact insertRecord_comm_sorted sorted differ _ _
+
+private theorem modify_comm {state : State} (sorted : RecordsSorted state) {processId other : PID}
+    (differ : processId ≠ other) (change change' : ProcessState → ProcessState) :
+    (state.modify other change').modify processId change = (state.modify processId change).modify other change' := by
+  unfold State.modify
+  rcases found : state.record processId with _ | process <;>
+    rcases found' : state.record other with _ | process'
+  · simp only [found]
+  · simp only [State.record_set, differ, ↓reduceIte, found]
+  · simp only [found, State.record_set, Ne.symm differ, ↓reduceIte, found']
+  · simp only [found, found', State.record_set, differ, Ne.symm differ, ↓reduceIte]
+    exact set_set_comm sorted differ _ _
+
+private theorem insertRecord_insertRecord {β : Type} (processId : PID) (value value' : β)
+    (records : List (PID × β)) :
+    insertRecord processId value' (insertRecord processId value records) = insertRecord processId value' records := by
+  simp only [insertRecord, Kernel.insertSorted_eq, Kernel.filter_eq]
+  congr 1
+  obtain ⟨first, second, same, inserted⟩ := SortBy.insert_split (key := fun entry : PID × β => entry.1)
+    (before := pidBefore) (processId, value) (records.filter fun entry => entry.1 != processId)
+  rw [insertSorted_eq processId value, inserted]
+  simp only [List.filter_append, List.filter_cons, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
+  rw [← List.filter_append, ← same, List.filter_filter]
+  simp
+
+private theorem modify_modify (state : State) (processId : PID) (change change' : ProcessState → ProcessState) :
+    (state.modify processId change).modify processId change' = state.modify processId (change' ∘ change) := by
+  unfold State.modify
+  rcases found : state.record processId with _ | process
+  · simp only [found]
+  · simp only [State.record_set, ↓reduceIte, Function.comp_apply]
+    simp only [State.set, insertRecord_insertRecord]
+
+/-- Changing a process, then a target, twice in either order. -/
+private theorem modify_swap {state : State} (sorted : RecordsSorted state) {processId first second : PID}
+    (differ₁ : first ≠ processId) (differ₂ : second ≠ processId) (same : first ≠ second)
+    (change₁ change₂ target : ProcessState → ProcessState) (comm : change₂ ∘ change₁ = change₁ ∘ change₂) :
+    (((state.modify processId change₁).modify first target).modify processId change₂).modify second target =
+      (((state.modify processId change₂).modify second target).modify processId change₁).modify first target := by
+  rw [modify_comm (recordsSorted_modify sorted _ _) differ₁.symm, modify_modify,
+    modify_comm (recordsSorted_modify sorted _ _) differ₂.symm, modify_modify, comm,
+    modify_comm (recordsSorted_modify sorted _ _) same]
+
+private theorem record_modify_ne (state : State) {processId other : PID} (differ : other ≠ processId)
+    (change : ProcessState → ProcessState) : (state.modify processId change).record other = state.record other := by
+  unfold State.modify
+  split
+  · simp [State.record_set, differ]
+  · rfl
+
+private theorem eagerLink_of_record {state state' : State} {target : PID} (same : state'.record target = state.record target)
+    (processId : PID) (reason : Term) : state'.eagerLink processId target reason = state.eagerLink processId target reason := by
+  simp only [State.eagerLink, State.alive, State.process, same]
+
+/-- A process that ended has no eager link exit to itself. -/
+private theorem eagerLink_self {state : State} {processId : PID} (ended : state.alive processId = false)
+    (reason : Term) : state.eagerLink processId processId reason = false := by
+  simp [State.eagerLink, ended]
+
+/-- What an eager link exit changes: the links the process that ended has left
+to signal, and the target's link. -/
+private theorem terminateStep_eager {state : State} {processId target : PID} {reason : Term}
+    (ended : state.alive processId = false) (eager : state.eagerLink processId target reason = true) :
+    terminateStep processId reason state target =
+      (state.modify processId fun process => { process with exiting := process.exiting.map fun exiting =>
+        { exiting with links := Kernel.filter (· != target) exiting.links } }).modify target fun process =>
+          { process with links := Kernel.filter (·.1 != processId) process.links
+                         eagerExits := insertPid processId process.eagerExits } := by
+  have differ : target ≠ processId := by
+    intro same; subst same; rw [eagerLink_self ended] at eager; cases eager
+  unfold terminateStep State.linkExit
+  simp only [eager, eagerLink_of_record (record_modify_ne _ differ _), ↓reduceIte]
+
+private theorem terminateStep_not {state : State} {processId target : PID} {reason : Term}
+    (lazy : state.eagerLink processId target reason = false) : terminateStep processId reason state target = state := by
+  simp [terminateStep, lazy]
+
+private theorem alive_modify_exiting (state : State) (processId : PID) (change : Option Exiting → Option Exiting)
+    (keeps : ∀ exiting, (change exiting).isNone = exiting.isNone) :
+    (state.modify processId fun process => { process with exiting := change process.exiting }).alive processId =
+      state.alive processId := by
+  unfold State.modify
+  split
+  · rename_i process found
+    simp [State.alive, State.record_set, found, keeps]
+  · rfl
+
+private theorem terminateStep_keeps {state : State} {processId : PID} {reason : Term} (sorted : RecordsSorted state)
+    (ended : state.alive processId = false) (target : PID) :
+    RecordsSorted (terminateStep processId reason state target) ∧
+      (terminateStep processId reason state target).alive processId = false := by
+  cases eager : state.eagerLink processId target reason
+  · rw [terminateStep_not eager]; exact ⟨sorted, ended⟩
+  · have differ : target ≠ processId := by
+      intro same; subst same; rw [eagerLink_self ended] at eager; cases eager
+    rw [terminateStep_eager ended eager]
+    refine ⟨recordsSorted_modify (recordsSorted_modify sorted _ _) _ _, ?_⟩
+    rw [State.alive, record_modify_ne _ (Ne.symm differ), ← State.alive,
+      alive_modify_exiting _ _ _ fun exiting => by cases exiting <;> rfl, ended]
+
+/-- Eager link exits to different targets commute. -/
+private theorem terminateStep_comm {state : State} {processId : PID} {reason : Term} (sorted : RecordsSorted state)
+    (ended : state.alive processId = false) (first second : PID) :
+    terminateStep processId reason (terminateStep processId reason state first) second =
+      terminateStep processId reason (terminateStep processId reason state second) first := by
+  by_cases same : first = second
+  · subst same; rfl
+  -- A link exit leaves whether another is eager.
+  have keep : ∀ one two : PID, one ≠ two →
+      (terminateStep processId reason state one).eagerLink processId two reason =
+        state.eagerLink processId two reason := by
+    intro one two differ
+    cases eager : state.eagerLink processId one reason
+    · rw [terminateStep_not eager]
+    · by_cases self : two = processId
+      · subst self
+        rw [eagerLink_self ended, eagerLink_self (terminateStep_keeps sorted ended one).2]
+      · rw [terminateStep_eager ended eager]
+        apply eagerLink_of_record
+        rw [record_modify_ne _ (Ne.symm differ), record_modify_ne _ self]
+  have keeps₁ := terminateStep_keeps (reason := reason) sorted ended first
+  have keeps₂ := terminateStep_keeps (reason := reason) sorted ended second
+  cases e₁ : state.eagerLink processId first reason <;> cases e₂ : state.eagerLink processId second reason
+  · rw [terminateStep_not e₁, terminateStep_not e₂, terminateStep_not e₁]
+  · rw [terminateStep_not e₁, terminateStep_not (state := terminateStep processId reason state second)
+      (target := first) (by rw [keep second first (Ne.symm same)]; exact e₁)]
+  · rw [terminateStep_not e₂, terminateStep_not (state := terminateStep processId reason state first)
+      (target := second) (by rw [keep first second same]; exact e₂)]
+  · have differ₁ : first ≠ processId := by
+      intro equal; subst equal; rw [eagerLink_self ended] at e₁; cases e₁
+    have differ₂ : second ≠ processId := by
+      intro equal; subst equal; rw [eagerLink_self ended] at e₂; cases e₂
+    rw [terminateStep_eager keeps₁.2 (by rw [keep first second same]; exact e₂),
+      terminateStep_eager keeps₂.2 (by rw [keep second first (Ne.symm same)]; exact e₁),
+      terminateStep_eager ended e₁, terminateStep_eager ended e₂]
+    -- Both sides change the process that ended, then each target.
+    refine modify_swap sorted differ₁ differ₂ same _ _ _ ?_
+    funext process
+    simp only [Function.comp_apply, Option.map_map]
+    congr 1
+    congr 1
+    funext exiting
+    simp only [Function.comp_apply, Kernel.filter_eq, List.filter_filter]
+    congr 2
+    funext target
+    exact Bool.and_comm _ _
+
+/-- Eager link exits in any order end in the same state. -/
+private theorem foldl_terminateStep {processId : PID} {reason : Term} {targets targets' : List PID}
+    (perm : targets.Perm targets') :
+    ∀ {state : State}, RecordsSorted state → state.alive processId = false →
+      targets.foldl (terminateStep processId reason) state = targets'.foldl (terminateStep processId reason) state := by
+  induction perm with
+  | nil => intro _ _ _; rfl
+  | cons target _ ih =>
+    intro state sorted ended
+    have keeps := terminateStep_keeps (reason := reason) sorted ended target
+    exact ih keeps.1 keeps.2
+  | swap first second rest =>
+    intro state sorted ended
+    simp only [List.foldl_cons]
+    rw [terminateStep_comm sorted ended]
+  | trans _ _ ih ih' =>
+    intro state sorted ended
+    exact (ih sorted ended).trans (ih' sorted ended)
+
 private theorem terminate_eq (state : State) (processId : PID) (reason : Term) :
     state.terminate processId reason =
       Kernel.foldl (terminateStep processId reason) (terminateStart state processId reason)
         (terminateLinks (state.process processId)) := rfl
 
 private theorem terminateLinks_rename (owner : PID) (process : ProcessState) :
-    (terminateLinks process).map ρ.name = terminateLinks (ρ.process owner process) := by
+    sortPids ((terminateLinks process).map ρ.name) = terminateLinks (ρ.process owner process) := by
   have := foldl_links ρ process.links []
-  simp only [List.map_nil] at this
+  simp only [List.map_nil, sortPids_nil] at this
   unfold terminateLinks
   simp only [process_links]
   exact this
@@ -1124,7 +1375,9 @@ private theorem state_terminateStart (state : State) (processId : PID) (reason :
   rw [state_set, state_timers, process_state, ← terminateQueue_rename ρ processId,
     ← terminateLinks_rename ρ processId]
   congr 1
-  · simp only [Renaming.state, kfilter_map, timer_destination, name_bne]
+  · simp only [Renaming.state, Kernel.filter_eq]
+    congr 1
+    exact sortTimers_map_filter ρ _ _ (fun timer => by simp [Renaming.timer, name_bne]) _
 
 private theorem state_terminateStep (processId : PID) (reason : Term) (state : State) (target : PID) :
     ρ.state (terminateStep processId reason state target) =
@@ -1141,8 +1394,17 @@ private theorem state_terminateStep (processId : PID) (reason : Term) (state : S
 theorem state_terminate (state : State) (processId : PID) (reason : Term) :
     ρ.state (state.terminate processId reason) = (ρ.state state).terminate (ρ.name processId) (reason.rename ρ) := by
   rw [terminate_eq, terminate_eq, process_state, ← terminateLinks_rename ρ processId, ← state_terminateStart]
-  generalize terminateStart state processId reason = current
+  -- The renamed state's records are sorted, and the process that ends is no longer alive.
+  have sorted : RecordsSorted (ρ.state (terminateStart state processId reason)) :=
+    SortBy.sorted_sort pidBefore_order _
+  have ended : (ρ.state (terminateStart state processId reason)).alive (ρ.name processId) = false := by
+    rw [alive_state]
+    simp [terminateStart, State.alive, State.record_set]
   simp only [Kernel.foldl_eq]
+  have perm : (sortPids ((terminateLinks (state.process processId)).map ρ.name)).Perm
+      ((terminateLinks (state.process processId)).map ρ.name) := SortBy.perm_sort _
+  rw [foldl_terminateStep perm sorted ended]
+  generalize terminateStart state processId reason = current
   induction terminateLinks (state.process processId) generalizing current with
   | nil => rfl
   | cons target rest ih =>
@@ -1155,7 +1417,8 @@ theorem state_answer (state : State) (processId : PID) (entry : Entry) :
   obtain ⟨source, signal⟩ := entry
   cases signal <;> simp only [State.answer, Renaming.entry, Renaming.signal, state_send] <;> rfl
 
-@[simp] theorem exiting_links (exiting : Exiting) : (ρ.exiting exiting).links = exiting.links.map ρ.name := rfl
+@[simp] theorem exiting_links (exiting : Exiting) : (ρ.exiting exiting).links = sortPids (exiting.links.map ρ.name) :=
+  rfl
 @[simp] theorem exiting_downs (exiting : Exiting) : (ρ.exiting exiting).downs = ρ.monitors exiting.downs := rfl
 @[simp] theorem exiting_reason (exiting : Exiting) : (ρ.exiting exiting).reason = exiting.reason.rename ρ := rfl
 
@@ -1170,11 +1433,11 @@ theorem state_linkPhase (state : State) (processId target : PID) :
     cases process.exiting with
     | none => rfl
     | some exiting =>
-      simp only [Option.map_some, exiting_links, contains_map_name]
+      simp only [Option.map_some, exiting_links, contains_sortPids, contains_map_name]
       split
       · simp only [Option.map_some, Option.some.injEq]
         rw [state_linkExit, state_set]
-        simp [Renaming.process, Renaming.exiting]
+        simp [Renaming.process, Renaming.exiting, Kernel.filter_eq]
       · rfl
 
 theorem state_phase (state : State) (processId : PID) :
@@ -1191,7 +1454,13 @@ theorem state_phase (state : State) (processId : PID) :
       obtain ⟨reason, links, downs⟩ := exiting
       simp only [Option.map_some, exiting_links, exiting_downs, exiting_reason, monitors]
       cases links with
-      | cons _ _ => rfl
+      | cons first rest =>
+        obtain ⟨head, tail, same⟩ : ∃ head tail, sortPids ((first :: rest).map ρ.name) = head :: tail := by
+          cases sorted : sortPids ((first :: rest).map ρ.name) with
+          | nil => exact absurd ((sortPids_eq_nil _).mp sorted) (by simp)
+          | cons head tail => exact ⟨head, tail, rfl⟩
+        rw [same]
+        rfl
       | nil =>
         cases downs with
         | cons down rest =>
@@ -1208,21 +1477,26 @@ theorem state_phase (state : State) (processId : PID) :
             simp [Renaming.process]
 
 theorem state_exitLinks (state : State) (processId : PID) :
-    (state.exitLinks processId).map ρ.name = (ρ.state state).exitLinks (ρ.name processId) := by
+    sortPids ((state.exitLinks processId).map ρ.name) = (ρ.state state).exitLinks (ρ.name processId) := by
   unfold State.exitLinks
   rw [process_state, process_exiting]
   cases (state.process processId).exiting <;> rfl
 
+/-- The phases of a process that ended, renamed, in some order: its links are
+sorted again. -/
 theorem state_phases (state : State) (processId : PID) :
-    (state.phases processId).map ρ.state = (ρ.state state).phases (ρ.name processId) := by
+    ((state.phases processId).map ρ.state).Perm ((ρ.state state).phases (ρ.name processId)) := by
   unfold State.phases
   rw [← state_exitLinks, ← state_phase]
-  simp only [Kernel.append_eq, Kernel.filterMap_eq, List.map_append, List.filterMap_map]
-  congr 1
-  · rw [List.map_filterMap]
+  simp only [Kernel.append_eq, Kernel.filterMap_eq, List.map_append]
+  refine List.Perm.append ?_ (by cases state.phase processId <;> exact .refl _)
+  have renamed : (List.filterMap (state.linkPhase processId) (state.exitLinks processId)).map ρ.state =
+      List.filterMap ((ρ.state state).linkPhase (ρ.name processId)) ((state.exitLinks processId).map ρ.name) := by
+    rw [List.map_filterMap, List.filterMap_map]
     congr 1; funext target
     rw [Function.comp_apply, ← state_linkPhase]
-  · cases state.phase processId <;> rfl
+  rw [renamed]
+  exact ((SortBy.perm_sort _).symm).filterMap _
 
 /-! ### Normalization -/
 
@@ -1233,9 +1507,12 @@ theorem normalizeRecord_state (state : State) (processId : PID) (process : Proce
   rw [process_exiting]
   cases hexit : process.exiting with
   | some exiting =>
+    have links : sortPids ((Kernel.filter (fun target => !state.gone target) exiting.links).map ρ.name) =
+        Kernel.filter (fun target => !(ρ.state state).gone target) (sortPids (exiting.links.map ρ.name)) := by
+      simp only [Kernel.filter_eq]
+      exact sortPids_map_filter ρ _ _ (fun processId => by simp) _
     simp only [Option.map_some, Renaming.process, Renaming.exiting, kfilter_map, answersEntry_state, gone_state,
-      monitors, ρ.countZero, List.map_nil, Option.map_none]
-    rfl
+      monitors, ρ.countZero, List.map_nil, Option.map_none, links, sortPids_nil, pairs]
   | none =>
     simp only [Option.map_none, process_queue, process_links, process_monitors, monitors, kfilter_map,
       keepEntry_state, gone_state]
@@ -1249,7 +1526,14 @@ theorem normalizeRecord_state (state : State) (processId : PID) (process : Proce
   | none => rfl
   | some exiting =>
     obtain ⟨reason, links, downs⟩ := exiting
-    cases links <;> cases downs <;> simp [Renaming.exiting, monitors]
+    cases links with
+    | nil => cases downs <;> simp [Renaming.exiting, monitors]
+    | cons first rest =>
+      obtain ⟨head, tail, same⟩ : ∃ head tail, sortPids (ρ.name first :: rest.map ρ.name) = head :: tail := by
+        cases sorted : sortPids (ρ.name first :: rest.map ρ.name) with
+        | nil => exact absurd ((sortPids_eq_nil _).mp sorted) (by simp)
+        | cons head tail => exact ⟨head, tail, rfl⟩
+      cases downs <;> simp [Renaming.exiting, monitors, same]
 
 theorem keepsRecord_state (state : State) (processId : PID) (process : ProcessState) :
     (ρ.state state).keepsRecord (ρ.name processId) (ρ.process processId process) =
@@ -1259,31 +1543,54 @@ theorem keepsRecord_state (state : State) (processId : PID) (process : ProcessSt
     Kernel.all_eq, List.all_map, Function.comp_def, keepEntry_state, gone_state]
 
 theorem state_normalize (state : State) : ρ.state state.normalize = (ρ.state state).normalize := by
-  rw [State.normalize_eq, State.normalize_eq]
-  simp only [Renaming.state, Kernel.filter_eq, Kernel.map_eq, List.map_map, List.filter_map, Function.comp_def]
-  congr 1
   have : ∀ record : PID × ProcessState,
       (ρ.state state).normalizeRecord (ρ.name record.1) (ρ.process record.1 record.2) =
         ρ.process record.1 (state.normalizeRecord record.1 record.2) :=
     fun record => ρ.normalizeRecord_state state record.1 record.2
-  simp only [Renaming.state] at this
-  simp only [this, finished_rename]
+  rw [State.normalize_eq, State.normalize_eq]
+  -- Sorting commutes with normalizing each record and dropping those that finished.
+  have processes : (ρ.state { state with processes := (Kernel.filter (fun record => !record.2.finished)
+      (Kernel.map (fun record => (record.1, state.normalizeRecord record.1 record.2)) state.processes)) }).processes =
+      Kernel.filter (fun record => !record.2.finished)
+        (Kernel.map (fun record => (record.1, (ρ.state state).normalizeRecord record.1 record.2))
+          (ρ.state state).processes) := by
+    simp only [state_processes, sortRecords, records, Kernel.filter_eq, Kernel.map_eq]
+    rw [SortBy.sort_map (key := fun record : PID × ProcessState => record.1)
+        (key' := fun record : PID × ProcessState => record.1)
+        (fun record => (record.1, (ρ.state state).normalizeRecord record.1 record.2)) (fun _ => rfl),
+      ← SortBy.sort_filter pidBefore_order]
+    congr 1
+    simp only [List.map_map, List.filter_map, Function.comp_def, this, finished_rename]
+  apply State.ext
+  · exact processes
+  all_goals rfl
 
 /-! ### Timers, persistent terms and forgotten monitors -/
 
-theorem insertTimer_map (timer : Timer) :
-    ∀ timers : List Timer, (insertTimer timer timers).map ρ.timer = insertTimer (ρ.timer timer) (timers.map ρ.timer)
-  | [] => rfl
-  | head :: rest => by
-    simp only [insertTimer, List.map_cons, timer_reference, refBefore_ref]
-    cases refBefore timer.reference head.reference
-    · simp [insertTimer_map timer rest]
-    · simp
+/-- Renaming sorted timers with one inserted and sorting them again inserts it
+renamed in the renamed timers sorted again. -/
+theorem insertTimer_map (timer : Timer) {timers : List Timer} (sorted : TimersSorted timers) :
+    sortTimers ((insertTimer timer timers).map ρ.timer) = insertTimer (ρ.timer timer) (sortTimers (timers.map ρ.timer)) := by
+  obtain ⟨first, second, same, inserted, after⟩ :=
+    SortBy.insert_split_sorted refBefore_order (key := fun timer : Timer => timer.reference) timer sorted
+  rw [insertTimer_eq, inserted, insertTimer_eq, same]
+  simp only [List.map_append, List.map_cons, sortTimers]
+  rw [SortBy.sort_middle refBefore_order]
+  intro renamed inside
+  obtain ⟨original, member, rfl⟩ := List.mem_map.mp inside
+  refine .inl fun equal => ?_
+  have later := after original member
+  simp only [timer_reference, ref_inj] at equal
+  rw [equal, refBefore_order.irrefl] at later
+  cases later
 
-theorem state_insertTimer (state : State) (timer : Timer) :
+theorem state_insertTimer (state : State) (timer : Timer) (sorted : TimersSorted state.timers) :
     ρ.state { state with timers := insertTimer timer state.timers } =
       { ρ.state state with timers := insertTimer (ρ.timer timer) (ρ.state state).timers } := by
-  simp only [Renaming.state, insertTimer_map]
+  unfold Renaming.state
+  rw [insertTimer_map ρ timer sorted]
+
+theorem state_timers_sort (state : State) : (ρ.state state).timers = sortTimers (state.timers.map ρ.timer) := rfl
 
 theorem find?_timers (reference : List Nat) (timers : List Timer) :
     List.find? (·.reference == ρ.ref reference) (timers.map ρ.timer) =
@@ -1452,16 +1759,18 @@ theorem allocate_shift {state : State} (fits : ρ.Fits state) {processId : PID} 
     exact (fits processId process (mem_of_record found) (by simpa using alive)).1 _ (Nat.le_refl _)
   · cases alive
 
-/-- A live process of a state the renaming fits spawns the renamed child. -/
+/-- A live process of a state the renaming fits spawns the renamed child, and
+its counter then stands for the renamed one. -/
 theorem spawn_shift {state : State} (fits : ρ.Fits state) {processId : PID} (alive : state.alive processId) :
-    ρ.number processId ((state.process processId).children + 1) =
-      ρ.number processId (state.process processId).children + 1 := by
+    ρ.number processId ((state.process processId).children + 1 + 1) =
+      ρ.number processId ((state.process processId).children + 1) + 1 := by
   unfold State.alive at alive
   split at alive
   · rename_i process found
     have : state.process processId = process := by simp [State.process, found]
     rw [this]
-    exact (fits processId process (mem_of_record found) (by simpa using alive)).2.1 _ (Nat.le_refl _)
+    refine (fits processId process (mem_of_record found) (by simpa using alive)).2.1 _ ?_
+    unfold nextFree; split <;> omega
   · cases alive
 
 theorem state_stage {β β' : Type} {related : β → β' → Prop} (state : State) (processId : PID) (key : Term)
@@ -1487,6 +1796,7 @@ theorem state_elapsed (state : State) (processId : PID) :
   simp [Renaming.state, Term.unname_name]
 
 theorem request_state {β β' : Type} {related : β → β' → Prop} (state : State) (fits : ρ.Fits state)
+    (timersSorted : TimersSorted state.timers)
     (processId : PID) (alive : state.alive processId) {next : Term → Result β} {next' : Term → Result β'}
     (nexts : ∀ value, ResultRenamed ρ processId related (next value) (next' (value.rename ρ)))
     (query : Request) :
@@ -1561,7 +1871,7 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
         exact .reply (Term.atom "true") _
   | trapExit enabled =>
     simp only [State.request, Renaming.request, process_state, process_eagerExits, process_trapExit,
-      List.isEmpty_map]
+      isEmpty_sortPids, List.isEmpty_map]
     split
     · exact .continue _ (.error .exhausted)
     · rw [← ρ.state_modify state processId (fun process => { process with trapExit := enabled }) _ fun _ _ => rfl]
@@ -1591,21 +1901,23 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
   | startTimer destination message duration =>
     simp only [State.request, Renaming.request]
     rw [ρ.state_allocate state processId (ρ.allocate_shift fits alive)]
-    generalize state.allocate processId = allocated
+    have sortedAllocated : TimersSorted (state.allocate processId).2.timers := by
+      unfold State.allocate State.modify
+      split <;> exact timersSorted
+    generalize state.allocate processId = allocated at sortedAllocated
     obtain ⟨reference, allocated⟩ := allocated
     simp only [alive_state]
     split
     · rw [show Timer.mk (ρ.ref reference) (ρ.name destination) (message.rename ρ) duration =
           ρ.timer (Timer.mk reference destination message duration) from rfl,
-        ← ρ.state_insertTimer]
+        ← ρ.state_insertTimer _ _ sortedAllocated]
       exact .reply (Term.reference reference) _
     · exact .reply (Term.reference reference) _
   | cancelTimer reference =>
     simp only [State.request, Renaming.request]
-    have timers : (ρ.state state).timers = state.timers.map ρ.timer := rfl
-    rw [timers]
+    rw [state_timers_sort]
     simp only [Kernel.find?_eq]
-    rw [find?_timers]
+    rw [find?_sortTimers, find?_timers]
     cases found : List.find? (·.reference == reference) state.timers with
     | none =>
       simp only [Option.map_none]
@@ -1613,23 +1925,26 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
     | some timer =>
       simp only [Option.map_some, process_state, process_cancels, state_elapsed]
       have canceled : ({ ρ.state state with
-            timers := Kernel.filter (·.reference != ρ.ref reference) (state.timers.map ρ.timer)
+            timers := Kernel.filter (·.reference != ρ.ref reference) (sortTimers (state.timers.map ρ.timer))
             timerCanceled := true } : State) =
           ρ.state { state with
             timers := Kernel.filter (·.reference != reference) state.timers
             timerCanceled := true } := by
-        simp only [Renaming.state, kfilter_map, timer_reference, ref_bne]
+        simp only [Renaming.state, Kernel.filter_eq]
+        congr 1
+        exact (sortTimers_map_filter ρ _ _ (fun timer => by simp [timer_reference, ref_bne]) _).symm
       rw [canceled, ← ρ.state_modify _ processId (fun process => { process with cancels := process.cancels + 1 }) _
         fun _ _ => rfl]
       exact .reply (Term.integer _) _
   | dropTimer reference =>
     simp only [State.request, Renaming.request]
-    have timers : (ρ.state state).timers = state.timers.map ρ.timer := rfl
     have dropped : ({ ρ.state state with
           timers := Kernel.filter (·.reference != ρ.ref reference) (ρ.state state).timers } : State) =
         ρ.state { state with timers := Kernel.filter (·.reference != reference) state.timers } := by
-      rw [timers]
-      simp only [Renaming.state, kfilter_map, timer_reference, ref_bne]
+      rw [state_timers_sort]
+      simp only [Renaming.state, Kernel.filter_eq]
+      congr 1
+      exact (sortTimers_map_filter ρ _ _ (fun timer => by simp [timer_reference, ref_bne]) _).symm
     rw [dropped]
     exact .reply (Term.atom "ok") _
   | persistentGet key =>
@@ -1714,6 +2029,70 @@ theorem process_modify_refCounter (state : State) (processId other : PID) (chang
     · rfl
   · rfl
 
+/-- The map of children of a live process of a state the renaming fits shifts
+past its counter. -/
+theorem number_shift_of_alive {state : State} (fits : ρ.Fits state) {processId : PID} (alive : state.alive processId) :
+    ∀ n, nextFree (state.process processId).children ≤ n →
+      ρ.number processId (n + 1) = ρ.number processId n + 1 := by
+  unfold State.alive at alive
+  split at alive
+  · rename_i process found
+    have : state.process processId = process := by simp [State.process, found]
+    rw [this]
+    exact (fits processId process (mem_of_record found) (by simpa using alive)).2.1
+  · cases alive
+
+/-- A live process of a state the renaming fits spawns, renamed, the child its
+renamed counter gives. -/
+theorem spawn_next {state : State} (fits : ρ.Fits state) {processId : PID} (alive : state.alive processId) :
+    renameChildren ρ processId (state.process processId).children + 1 =
+      ρ.number processId ((state.process processId).children + 1) := by
+  unfold State.alive at alive
+  split at alive
+  · rename_i process found
+    have : state.process processId = process := by simp [State.process, found]
+    rw [this]
+    have shift := (fits processId process (mem_of_record found) (by simpa using alive)).2.1
+    unfold renameChildren
+    split
+    · rename_i none
+      rw [none]
+      have := shift 0 (by simp [nextFree, none])
+      rw [ρ.zero] at this
+      omega
+    · have : ρ.number processId (process.children + 1) ≠ 0 := fun zero => by
+        rw [← ρ.zero processId] at zero
+        exact absurd (ρ.injective _ _ _ zero) (by omega)
+      omega
+  · cases alive
+
+theorem nextFree_le (children : Nat) : nextFree children ≤ children + 1 := by
+  unfold nextFree; split <;> omega
+
+/-- A map of children that shifts past a process's counter renames the child
+it spawns next one past the renamed counter. -/
+theorem renameChildren_next {owner : PID} {children : Nat}
+    (shift : ∀ n, nextFree children ≤ n → ρ.number owner (n + 1) = ρ.number owner n + 1) :
+    renameChildren ρ owner children + 1 = ρ.number owner (children + 1) := by
+  unfold renameChildren
+  split
+  · rename_i none
+    have := shift 0 (by simp [nextFree, none])
+    rw [ρ.zero] at this
+    rw [none]
+    omega
+  · have : ρ.number owner (children + 1) ≠ 0 := fun zero => by
+      rw [← ρ.zero owner] at zero
+      exact absurd (ρ.injective _ _ _ zero) (by omega)
+    omega
+
+/-- Past a process's counter, a map that shifts there counts up from the child
+it spawns next. -/
+theorem number_past {owner : PID} {children : Nat}
+    (shift : ∀ n, nextFree children ≤ n → ρ.number owner (n + 1) = ρ.number owner n + 1) :
+    ∀ k, ρ.number owner (children + 1 + k) = ρ.number owner (children + 1) + k :=
+  ρ.number_shift fun n le => shift n (Nat.le_trans (nextFree_le children) le)
+
 theorem name_child (processId : PID) (count : Nat) :
     ρ.name (Kernel.append processId [count]) = ρ.name processId ++ [ρ.number processId count] := by
   simp [Kernel.append_eq]
@@ -1724,9 +2103,10 @@ theorem state_spawnWith (state : State) (fits : ρ.Fits state) (processId : PID)
       (ρ.name (state.spawnWith processId options).1, ρ.state (state.spawnWith processId options).2) := by
   have shiftChild := ρ.spawn_shift fits alive
   have shiftRef := ρ.allocate_shift fits alive
+  have next := ρ.spawn_next fits alive
   unfold State.spawnWith
   simp only [process_state, process_children]
-  rw [← shiftChild, show Kernel.append (ρ.name processId) [ρ.number processId ((state.process processId).children + 1)] =
+  rw [next, show Kernel.append (ρ.name processId) [ρ.number processId ((state.process processId).children + 1)] =
     ρ.name (Kernel.append processId [(state.process processId).children + 1]) by rw [name_child, Kernel.append_eq]]
   generalize childIs : Kernel.append processId [(state.process processId).children + 1] = child
   have notSelf : child ≠ processId := by
@@ -1738,7 +2118,8 @@ theorem state_spawnWith (state : State) (fits : ρ.Fits state) (processId : PID)
         children := ρ.number processId ((state.process processId).children + 1) }).set (ρ.name child) {} =
       ρ.state ((state.set processId { state.process processId with
         children := (state.process processId).children + 1 }).set child {}) := by
-    rw [state_set, state_set, process_empty]; rfl
+    rw [state_set, state_set, process_empty]
+    simp only [Renaming.process, renameChildren, Nat.add_one_ne_zero, ↓reduceIte, shiftChild, Nat.add_sub_cancel]
   rw [first]
   have startRef : (((state.set processId { state.process processId with
       children := (state.process processId).children + 1 }).set child {}).process processId).refCounter =
@@ -2055,7 +2436,7 @@ theorem ownForced_rename (query : Request)
   cases query <;> cases reply <;> cases reply' <;> simp_all [request, Event.ownForced]
 
 theorem own_rename {α : Type} {outcome : α → α → Prop} (state : State) (fits : ρ.Fits state)
-    (processId : PID) (alive : state.alive processId) {task task' : Task α}
+    (timersSorted : TimersSorted state.timers) (processId : PID) (alive : state.alive processId) {task task' : Task α}
     (renamed : TaskRenamed ρ processId outcome task task') :
     ListRel (TransitionRenamed ρ outcome) (task.own state processId) (task'.own (ρ.state state) (ρ.name processId)) := by
   rcases task with @⟨β, computation, finish, wait, loop⟩
@@ -2147,7 +2528,7 @@ theorem own_rename {α : Type} {outcome : α → α → Prop} (state : State) (f
   | request nexts =>
     rename_i query next next'
     simp only [Task.own]
-    have answered := ρ.request_state state fits processId alive nexts query
+    have answered := ρ.request_state state fits timersSorted processId alive nexts query
     revert answered
     generalize state.request processId next query = answer
     generalize (ρ.state state).request (ρ.name processId) next' (ρ.request query) = answer'
@@ -2345,6 +2726,10 @@ theorem filterMap {related' : ε → ζ → Prop} {f : γ → Option ε} {g : δ
     · cases one with
       | some related => exact .cons related rest
 
+theorem self {related : γ → γ → Prop} : ∀ {l : List γ}, (∀ x ∈ l, related x x) → ListRel related l l
+  | [], _ => .nil
+  | _ :: _, all => .cons (all _ (by simp)) (self fun x mem => all x (by simp [mem]))
+
 theorem of_map {f : γ → δ} : ∀ {l : List γ}, (∀ x ∈ l, related x (f x)) → ListRel related l (l.map f)
   | [], _ => .nil
   | _ :: _, all => .cons (all _ (by simp)) (of_map fun x mem => all x (by simp [mem]))
@@ -2393,6 +2778,45 @@ theorem mem' {l l'} (rel : ListRel related l l') : ∀ x' ∈ l', ∃ x ∈ l, r
 
 end ListRel
 
+/-- Lists related element by element once the second is reordered, as the
+steps of a renamed configuration are: a renaming may permute the records and
+timers they are listed by. -/
+def PermRel {γ : Type u} {δ : Type v} (related : γ → δ → Prop) (l : List γ) (l' : List δ) : Prop :=
+  ∃ l'', ListRel related l l'' ∧ l''.Perm l'
+
+namespace PermRel
+
+variable {γ : Type u} {δ : Type v} {ε : Type w} {ζ : Type x} {related : γ → δ → Prop}
+
+theorem of {l l'} (rel : ListRel related l l') : PermRel related l l' := ⟨l', rel, .refl _⟩
+
+theorem perm {l l' l''} (rel : PermRel related l l') (reordered : l'.Perm l'') : PermRel related l l'' :=
+  ⟨rel.choose, rel.choose_spec.1, rel.choose_spec.2.trans reordered⟩
+
+theorem append {first first' second second'} (firsts : PermRel related first first')
+    (seconds : PermRel related second second') : PermRel related (first ++ second) (first' ++ second') :=
+  ⟨_ ++ _, firsts.choose_spec.1.append seconds.choose_spec.1, firsts.choose_spec.2.append seconds.choose_spec.2⟩
+
+theorem flatMap {related' : ε → ζ → Prop} {f : γ → List ε} {g : δ → List ζ} {l l'} (rel : ListRel related l l')
+    (maps : ∀ x x', x ∈ l → related x x' → PermRel related' (f x) (g x')) :
+    PermRel related' (l.flatMap f) (l'.flatMap g) := by
+  induction rel with
+  | nil => exact of .nil
+  | @cons x x' tail tail' head _ ih =>
+    simp only [List.flatMap_cons]
+    exact (maps _ _ List.mem_cons_self head).append (ih fun y y' mem => maps y y' (List.mem_cons_of_mem _ mem))
+
+theorem mem {l l'} (rel : PermRel related l l') : ∀ x ∈ l, ∃ x' ∈ l', related x x' := by
+  intro x inside
+  obtain ⟨x', inside', related⟩ := rel.choose_spec.1.mem x inside
+  exact ⟨x', rel.choose_spec.2.mem_iff.mp inside', related⟩
+
+theorem mem' {l l'} (rel : PermRel related l l') : ∀ x' ∈ l', ∃ x ∈ l, related x x' := by
+  intro x' inside
+  exact rel.choose_spec.1.mem' x' (rel.choose_spec.2.mem_iff.mpr inside)
+
+end PermRel
+
 /-- Running configurations that differ by a renaming: renamed states, processes
 that take the same steps up to renaming, and related results. -/
 def ConfigRenamed (ρ : Renaming) {α : Type} (outcome : α → α → Prop) : Config α → Config α → Prop
@@ -2416,29 +2840,36 @@ theorem firstOfEach_map : ∀ (seen : List (List Nat)) (timers : List Timer),
       simp only [List.map_cons] at this
       simp [this]
 
-theorem firing_state (state : State) : (ρ.state state).firing = state.firing.map ρ.timer := by
+/-- The timers of a renamed state that can fire, in some order: the renamed
+timers are sorted again. -/
+theorem firing_state (state : State) : (state.firing.map ρ.timer).Perm (ρ.state state).firing := by
   have := ρ.firstOfEach_map [] state.timers
   simp only [List.map_nil] at this
-  exact this
+  simp only [State.firing, state_timers_sort]
+  rw [← this]
+  exact (firstOfEach_sortTimers _).symm
 
 theorem state_fire (state : State) (timer : Timer) : ρ.state (state.fire timer) = (ρ.state state).fire (ρ.timer timer) := by
   unfold State.fire
   rw [state_enqueue, name_clock, state_timers]
-  simp only [Renaming.state, kfilter_map, timer_reference, ref_bne]
-  rfl
+  simp only [Renaming.state, Kernel.filter_eq]
+  congr 2
+  exact sortTimers_map_filter ρ _ _ (fun timer => by simp [timer_reference, ref_bne]) _
 
 /-- Steps of configurations that differ by a renaming lead to configurations
 that differ by it, one for one, given that the renaming fits the state and that
 every process with a task is alive. -/
 theorem successors_rename {α : Type} {outcome : α → α → Prop} (state : State) (fits : ρ.Fits state)
-    {tasks tasks' : List (PID × Task α)} (alive : ∀ entry ∈ tasks, state.alive entry.1)
+    (timersSorted : TimersSorted state.timers) {tasks tasks' : List (PID × Task α)}
+    (alive : ∀ entry ∈ tasks, state.alive entry.1)
     (renamed : TasksRenamed ρ outcome tasks tasks') {finished finished' : Option (Except Exception α)}
     (finishes : Option.Rel (ExceptRenamed ρ outcome) finished finished') :
-    ListRel (fun (step : Event × Config α) (step' : Event × Config α) => ConfigRenamed ρ outcome step.2 step'.2)
+    PermRel (fun (step : Event × Config α) (step' : Event × Config α) => ConfigRenamed ρ outcome step.2 step'.2)
       (Config.running state tasks finished false).successors
       (Config.running (ρ.state state) tasks' finished' false).successors := by
   simp only [Config.successors, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq]
-  refine ((((ListRel.flatMap (ListRel.splits renamed) ?_).append ?_).append ?_).append ?_).append ?_
+  refine ((((PermRel.of (ListRel.flatMap (ListRel.splits renamed) ?_)).append ?_).append (PermRel.of ?_)).append
+    ?_).append (PermRel.of ?_)
   · rintro ⟨before, ⟨processId, task⟩, after⟩ ⟨before', ⟨processId', task'⟩, after'⟩ inside
       ⟨befores, ⟨same, tasked⟩, afters⟩
     simp only at same tasked befores afters ⊢
@@ -2448,7 +2879,7 @@ theorem successors_rename {α : Type} {outcome : α → α → Prop} (state : St
       exact alive (processId, task) (by rw [this]; simp)
     unfold Task.transitions
     simp only [Kernel.append_eq]
-    refine ListRel.map (((ρ.own_rename state fits processId mine tasked).append
+    refine ListRel.map (((ρ.own_rename state fits timersSorted processId mine tasked).append
       (ρ.handle_rename state processId tasked)).append (ρ.choices_rename state processId tasked)) ?_
     intro transition transition' rel
     simp only [Transition.apply, rel.exhausted]
@@ -2464,12 +2895,20 @@ theorem successors_rename {α : Type} {outcome : α → α → Prop} (state : St
         · cases finished
         · cases finished
         · exact finished
-  · simp only [state_processes, records, List.flatMap_map]
-    refine ListRel.flatMap_self fun entry _ => ?_
-    simp only [← state_phases, List.map_map]
-    exact ListRel.map_self fun next _ => (⟨(state_normalize ρ next).symm, renamed, finishes, rfl⟩ :
-      ConfigRenamed ρ outcome (.running next.normalize tasks finished false)
-        (.running (ρ.state next).normalize tasks' finished' false))
+  · -- The phases of the records, sorted again.
+    simp only [state_processes, sortRecords, records]
+    refine PermRel.perm ?_ ((SortBy.perm_sort _).symm.flatMap_right _)
+    rw [List.flatMap_map]
+    refine PermRel.flatMap (ListRel.self (related := Eq) fun _ _ => rfl) fun entry entry' _ same => ?_
+    subst same
+    refine PermRel.perm (PermRel.of (ListRel.map_self (l := state.phases entry.1)
+      (g := fun next => (Event.phase (ρ.name entry.1), Config.running (ρ.state next).normalize tasks' finished' false))
+      fun next _ => (⟨(state_normalize ρ next).symm, renamed, finishes, rfl⟩ :
+        ConfigRenamed ρ outcome (.running next.normalize tasks finished false)
+          (.running (ρ.state next).normalize tasks' finished' false)))) ?_
+    have := (ρ.state_phases state entry.1).map
+      (fun next => (Event.phase (ρ.name entry.1), Config.running next.normalize tasks' finished' false))
+    simpa [List.map_map, Function.comp_def] using this
   · refine ListRel.filterMap renamed ?_
     rintro ⟨processId, task⟩ ⟨processId', task'⟩ inside ⟨same, tasked⟩
     simp only at same tasked ⊢
@@ -2481,11 +2920,16 @@ theorem successors_rename {α : Type} {outcome : α → α → Prop} (state : St
       | none => exact .none
       | some _ => exact .some ⟨by rw [← state_unpark, ← state_normalize], renamed, finishes, rfl⟩
     · exact .none
-  · rw [firing_state]
-    simp only [List.map_map]
-    exact ListRel.map_self fun timer _ => (⟨by rw [← state_fire, ← state_normalize], renamed, finishes, rfl⟩ :
-      ConfigRenamed ρ outcome (.running (state.fire timer).normalize tasks finished false)
-        (.running ((ρ.state state).fire (ρ.timer timer)).normalize tasks' finished' false))
+  · -- The timers that can fire, sorted again.
+    refine PermRel.perm (PermRel.of (ListRel.map_self (l := state.firing)
+      (g := fun timer => (Event.fire (ρ.timer timer).reference,
+        Config.running ((ρ.state state).fire (ρ.timer timer)).normalize tasks' finished' false))
+      fun timer _ => (⟨by rw [← state_fire, ← state_normalize], renamed, finishes, rfl⟩ :
+        ConfigRenamed ρ outcome (.running (state.fire timer).normalize tasks finished false)
+          (.running ((ρ.state state).fire (ρ.timer timer)).normalize tasks' finished' false)))) ?_
+    have := (ρ.firing_state state).map
+      (fun timer => (Event.fire timer.reference, Config.running ((ρ.state state).fire timer).normalize tasks' finished' false))
+    simpa [List.map_map, Function.comp_def] using this
   · have staged : (ρ.state state).persistent.staged = state.persistent.staged.map ρ.update := rfl
     rw [staged]
     cases state.persistent.staged with
@@ -3081,7 +3525,8 @@ private theorem fits_grows {state next : State} (fits : ρ.Fits state) (grows : 
   intro processId process' mem live
   rcases grows processId process' mem live with ⟨process, inside, wasLive, ref, children⟩ | spawned
   · obtain ⟨shiftRef, shiftChild, fresh⟩ := fits processId process inside wasLive
-    exact ⟨fun n le => shiftRef n (Nat.le_trans ref le), fun n le => shiftChild n (Nat.le_trans children le),
+    exact ⟨fun n le => shiftRef n (Nat.le_trans ref le),
+      fun n le => shiftChild n (Nat.le_trans (by unfold nextFree; split <;> split <;> omega) le),
       fun child more => fresh child (Nat.lt_of_le_of_lt children more)⟩
   · obtain ⟨parent, record, inside, wasLive, child, more, same⟩ := spawned
     obtain ⟨-, -, fresh⟩ := fits parent record inside wasLive
@@ -3163,9 +3608,10 @@ namespace Renaming
 variable (ρ : Renaming)
 
 
-/-- A renaming fits a running configuration's state. -/
+/-- A renaming fits a running configuration's state, whose records and timers
+are sorted. -/
 def ConfigFits {α : Type} : Config α → Prop
-  | .running state .. => ρ.Fits state
+  | config@(.running state ..) => ρ.Fits state ∧ ∃ elapsed, config.Within elapsed
   | .start .. => False
 
 /-- The processes with tasks of a configuration are alive when those of the
@@ -3198,10 +3644,12 @@ theorem step_fits {α : Type} {outcome : α → α → Prop} {config config' nex
     | false =>
       have alive := ρ.tasksAlive tasked reached
       have grows := Grows.successors state (finished := finished) alive (event, next) step
+      obtain ⟨elapsed, within⟩ := fits.2
+      have within' := Config.Within.step within step
       obtain ⟨next', tasks', finished', exhausted', same⟩ := Config.successors_running _ step
       simp only at same
       subst same
-      exact ρ.fits_grows fits (grows _ _ _ _ rfl)
+      exact ⟨ρ.fits_grows fits.1 (grows _ _ _ _ rfl), elapsed, within'⟩
 
 /-- One step of either of two configurations that differ by a renaming is
 matched by a step of the other, to configurations that differ by it. The
@@ -3222,7 +3670,8 @@ theorem step_rename {α : Type} {outcome : α → α → Prop} {config config' :
         fun _ _ step => by simp [Step, Config.successors] at step⟩
     | false =>
       have alive := ρ.tasksAlive tasked reached
-      have rel := ρ.successors_rename state fits alive tasked finishes
+      obtain ⟨elapsed, within⟩ := fits.2
+      have rel := ρ.successors_rename state fits.1 within.2.2.2 alive tasked finishes
       exact ⟨fun event next step => by
           obtain ⟨⟨event', next'⟩, mem, related⟩ := rel.mem _ step
           exact ⟨event', next', mem, related⟩,

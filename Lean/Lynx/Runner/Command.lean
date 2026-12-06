@@ -1872,16 +1872,17 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
     -- A law over servers states that its runs settle (`Lynx.Servers.concurrent`).
     -- A law whose clients take any number of moves states that every
     -- configuration of every run is safe (`Lynx.Servers.safely`), at some call
-    -- depth.
+    -- depth, given its servers and the instances of each of its roles.
     let unlimitedGoal ← match field j "unlimited" with
       | .ok unlimited => do
-        fields unlimited ["server", "servers", "clients"]
+        fields unlimited ["server", "servers", "roles"]
         let server := functionName (← str unlimited "server") arity
         let servers := Syntax.mkNumLit (toString (← (← field unlimited "servers").getNat?))
-        let clients := Syntax.mkNumLit (toString (← (← field unlimited "clients").getNat?))
+        let roles ← (← arr unlimited "roles").mapM fun role => do
+          pure (Syntax.mkNumLit (toString (← role.getNat?)) : TSyntax `term)
         let root : TSyntax `term := Unhygienic.run `($apply $server $table $depth $args*)
         pure (some (someDepth (Unhygienic.run
-          `($(mkIdent `Lynx.Servers.safely) $servers $clients $root))))
+          `($(mkIdent `Lynx.Servers.safely) $servers [$roles,*] $root))))
       | .error _ => pure none
     let goal ← if let some goal := unlimitedGoal then pure goal else
       match field j "unbounded", field j "servers" with
@@ -2122,7 +2123,7 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
   let instances ← (← field server "instances").getNat?
   if unlimited then
     let statement := statement.setObjVal! "unlimited" (Json.mkObj [("server", toJson s!"{name}:server"),
-      ("servers", toJson servers.size), ("clients", toJson (roles.size * instances))])
+      ("servers", toJson servers.size), ("roles", toJson (roles.map fun _ => instances))])
     return some (definition, statement)
   let accept := Json.mkObj [("servers", Json.arr (← names servers)),
     ("roles", Json.arr (← names roles)), ("instances", toJson instances),
