@@ -12,21 +12,15 @@ proven only through their marked variants (`Lynx.Term.Marked`). -/
 
 namespace Lynx.Equivariance.Builtins
 
+-- Helpers built-ins call, and `cancel_timer/2`, which its marked variant calls
+-- once it finds that the reply is not the time a timer had left.
 lynx_internal_equivariant_lemmas
-  Erlang.erlang.«is_map/1» Erlang.erlang.«is_atom/1» Erlang.erlang.«is_list/1» Erlang.erlang.«is_tuple/1»
-  Erlang.erlang.«is_integer/1» Erlang.erlang.«is_pid/1» Erlang.erlang.«is_reference/1»
-  Erlang.erlang.«==/2» Erlang.erlang.«/=/2» Erlang.erlang.«=:=/2» Erlang.erlang.«=/=/2»
-  Erlang.erlang.«++/2» Erlang.erlang.«hd/1» Erlang.erlang.«tl/1» Erlang.erlang.«length/1»
-  Erlang.erlang.«+/2» Erlang.erlang.«-/2» Erlang.erlang.«not/1» Erlang.erlang.«and/2» Erlang.erlang.«or/2»
-  Erlang.elixir_erl_pass.«no_parens_remote/2»
-  Erlang.maps.«get/2» Erlang.maps.«put/3» Erlang.maps.«update/3» Erlang.maps.«remove/2» Erlang.maps.«find/2»
-  Erlang.maps.«is_key/2» Erlang.maps.«new/0» Erlang.maps.«merge/2»
+  Lynx.ReceiveTimeout.ofTerm Lynx.Term.sendAfter Erlang.erlang.«cancel_timer/2»
 
 end Lynx.Equivariance.Builtins
 
 namespace Lynx.Equivariance.Builtins
 
-/-- `make_ref/0` allocates the renamed reference in a renamed process. -/
 public theorem _root_.Erlang.erlang.«make_ref/0».equivariant (ρ : Lynx.Concurrent.Renaming) (owner : Lynx.PID)
     (dispatcher : Lynx.Dispatcher) :
     Lynx.Concurrent.Equivariant.Rel ρ owner (Erlang.erlang.«make_ref/0» dispatcher) (Erlang.erlang.«make_ref/0» dispatcher) :=
@@ -37,26 +31,6 @@ public theorem _root_.Lynx.Term.sendElsewhere.equivariant (ρ : Lynx.Concurrent.
     Lynx.Concurrent.Equivariant.Rel ρ owner (Lynx.Term.sendElsewhere (α := Lynx.Term) destination)
       (Lynx.Term.sendElsewhere (destination.rename ρ)) := by
   lynx_injected_equivariant
-
-lynx_internal_equivariant_lemmas
-  Erlang.erlang.«self/0» Erlang.erlang.«send/2» Erlang.erlang.«monitor/2» Erlang.erlang.«demonitor/1»
-  Erlang.erlang.«demonitor/2» Erlang.erlang.«spawn/1» Erlang.erlang.«spawn_link/1»
-
-end Lynx.Equivariance.Builtins
-
-namespace Lynx.Equivariance.Builtins
-
-lynx_internal_equivariant_lemmas
-  Erlang.erlang.«map_get/2» Erlang.erlang.«tuple_size/1» Erlang.erlang.«is_float/1» Erlang.erlang.«is_number/1»
-  Erlang.erlang.«is_binary/1» Erlang.erlang.«is_boolean/1» Erlang.erlang.«is_function/1»
-  Erlang.erlang.«is_function/2» Erlang.erlang.«*/2» Erlang.erlang.«div/2» Erlang.erlang.«rem/2»
-  Erlang.erlang.«abs/1» Erlang.erlang.«-/1» Erlang.erlang.«throw/1» Erlang.erlang.«error/2» Erlang.erlang.«error/3»
-  Erlang.erlang.«exit/1»
-  Erlang.erlang.«xor/2» Erlang.lists.«member/2» Erlang.erlang.«link/1» Erlang.erlang.«unlink/1»
-  Erlang.erlang.«is_process_alive/1» Erlang.erlang.«exit/2» Erlang.erlang.«byte_size/1»
-  Erlang.erlang.«bit_size/1» Lynx.ReceiveTimeout.ofTerm Erlang.erlang.«cancel_timer/2»
-  Erlang.erlang.«cancel_timer/2_marked» Lynx.Term.sendAfter Erlang.erlang.«send_after/3»
-  Erlang.erlang.«send_after/4»
 
 end Lynx.Equivariance.Builtins
 
@@ -143,9 +117,6 @@ public theorem _root_.Erlang.erlang.«monitor/3».equivariant (ρ : Lynx.Concurr
     · cases exception
       all_goals (split <;> rename_i same <;> (try simp_all) <;> exact Lynx.Concurrent.Equivariant.rel_error rfl)
     · split <;> rename_i same <;> (try simp_all) <;> exact Lynx.Concurrent.Equivariant.rel_error rfl
-
-lynx_internal_equivariant_lemmas
-  Erlang.erlang.«process_info/2» Erlang.erlang.«element/2»
 
 end Lynx.Equivariance.Builtins
 
@@ -509,9 +480,6 @@ namespace Lynx.Equivariance.Builtins
 
 open Lynx Lynx.Concurrent Lynx.Concurrent.Equivariant
 
-
-/-- `keyfind/3` finds the renamed tuple in a renamed list, as renaming keeps
-which elements compare equal. -/
 public theorem _root_.Erlang.lists.«keyfind/3».equivariant (ρ : Renaming) (key position : Term) :
     ∀ list : Term, XRel ρ (Erlang.lists.«keyfind/3» key position list)
       (Erlang.lists.«keyfind/3» (key.rename ρ) (position.rename ρ) (list.rename ρ))
@@ -550,7 +518,6 @@ public theorem _root_.Erlang.lists.«keyfind/3».equivariant (ρ : Renaming) (ke
   | .function .. | .tuple _ | .map _ | .reference _ | .pid _ | .atom _ | .integer _ | .float _
   | .bitstring .. => rfl
 
-/-- `keymember/3` answers as `keyfind/3` finds. -/
 public theorem _root_.Erlang.lists.«keymember/3».equivariant (ρ : Renaming) (key position list : Term) :
     XRel ρ (Erlang.lists.«keymember/3» key position list)
       (Erlang.lists.«keymember/3» (key.rename ρ) (position.rename ρ) (list.rename ρ)) := by
@@ -560,8 +527,6 @@ public theorem _root_.Erlang.lists.«keymember/3».equivariant (ρ : Renaming) (
   | error => rfl
   | ok term => cases term <;> rfl
 
-/-- `phash2/2_marked` hashes only terms without pids or references, which
-renaming keeps. -/
 public theorem _root_.Erlang.erlang.«phash2/2_marked».equivariant (ρ : Renaming) (term range : Term) :
     XRel ρ (Erlang.erlang.«phash2/2_marked» term range)
       (Erlang.erlang.«phash2/2_marked» (term.rename ρ) (range.rename ρ)) := by
@@ -582,7 +547,6 @@ public theorem _root_.Erlang.erlang.«phash2/2_marked».equivariant (ρ : Renami
     -- The renamed range is the same term unless it holds names.
     try rw [Erlang.erlang.phash2_badarg_of_not_integer _ _ (fun _ same => by cases same)]
     rfl
-
 
 /-- The pairs of a list of 2-tuples without pids or references have none. -/
 private theorem pairList_unnamed : ∀ {term : Term} {pairs : List (Term × Term)},
@@ -651,7 +615,6 @@ private theorem foldlM_pure {dispatcher : Dispatcher} (dispatching : dispatcher.
     exact x_bind called fun next =>
       foldlM_pure dispatching function rest next fun pair member => clean pair (List.mem_cons_of_mem _ member)
 
-
 /-- What `fold/3` does with a callback of arity 3. -/
 private def foldBody {m : Type → Type u} [Monad m] [MonadExceptOf Exception m] [Dispatch m]
     (dispatcher : Dispatcher) (function init input : Term) : m Term :=
@@ -675,8 +638,6 @@ private theorem fold_three {m : Type → Type u} [Monad m] [MonadExceptOf Except
     Erlang.maps.«fold/3» (m := m) dispatcher (.function external module name 3 captures) init input =
       foldBody dispatcher (.function external module name 3 captures) init input := rfl
 
-/-- `fold/3_marked` over a map, or an iterator, without pids or references
-folds the renamed callback from the renamed accumulator. -/
 public theorem _root_.Erlang.maps.«fold/3_marked».equivariantResult (ρ : Renaming) (owner : PID)
     (dispatcher : Dispatcher) (function init input : Term) (dispatching : dispatcher.Equivariant ρ) :
     Rel ρ owner (Erlang.maps.«fold/3_marked» (m := @Result) dispatcher function init input)
@@ -724,7 +685,6 @@ public theorem _root_.Erlang.maps.«fold/3_marked».equivariantResult (ρ : Rena
           · exact rel_error rfl
     | _ => unfold Erlang.maps.«fold/3»; exact rel_error rfl
 
-/-- `fold/3` for calls without a process. -/
 public theorem _root_.Erlang.maps.«fold/3_marked».equivariantExcept (ρ : Renaming)
     (dispatcher : Dispatcher) (function init input : Term) (dispatching : dispatcher.Equivariant ρ) :
     XRel ρ (Erlang.maps.«fold/3_marked» (m := Except Exception) dispatcher function init input)
@@ -772,7 +732,6 @@ public theorem _root_.Erlang.maps.«fold/3_marked».equivariantExcept (ρ : Rena
           · exact x_error rfl
     | _ => unfold Erlang.maps.«fold/3»; exact x_error rfl
 
-
 /-- Removing duplicates by a relation commutes with a map that keeps it. -/
 private theorem eraseDupsBy_loop_map {α β : Type} {f : α → β} {r : α → α → Bool} {s : β → β → Bool}
     (keeps : ∀ a b, s (f a) (f b) = r a b) :
@@ -785,7 +744,6 @@ private theorem eraseDupsBy_loop_map {α β : Type} {f : α → β} {r : α → 
     | true => exact eraseDupsBy_loop_map keeps as bs
     | false => exact eraseDupsBy_loop_map keeps as (a :: bs)
 
-/-- A renamed map has as many keys. -/
 public theorem _root_.Erlang.erlang.«map_size/1».equivariant (ρ : Renaming) (input : Term) :
     XRel ρ (Erlang.erlang.«map_size/1» input) (Erlang.erlang.«map_size/1» (input.rename ρ)) := by
   cases input with
@@ -801,7 +759,6 @@ public theorem _root_.Erlang.erlang.«map_size/1».equivariant (ρ : Renaming) (
     exact x_ok (Term.rename_integer _ _).symm
   | _ => exact x_error (by simp [Renaming.exception])
 
-/-- Whether a renamed map has the renamed key is whether the map has the key. -/
 public theorem _root_.Erlang.erlang.«is_map_key/2».equivariant (ρ : Renaming) (key input : Term) :
     XRel ρ (Erlang.erlang.«is_map_key/2» key input) (Erlang.erlang.«is_map_key/2» (key.rename ρ) (input.rename ρ)) := by
   cases input with
@@ -811,7 +768,6 @@ public theorem _root_.Erlang.erlang.«is_map_key/2».equivariant (ρ : Renaming)
     split <;> exact x_ok rfl
   | _ => exact x_error (by simp [Renaming.exception])
 
-/-- A renamed set has as many elements. -/
 public theorem _root_.Erlang.sets.«size/1».equivariant (ρ : Renaming) (set : Term) :
     XRel ρ (Erlang.sets.«size/1» set) (Erlang.sets.«size/1» (set.rename ρ)) := by
   cases set with
@@ -822,7 +778,6 @@ public theorem _root_.Erlang.sets.«size/1».equivariant (ρ : Renaming) (set : 
     exact sized
   | _ => exact x_error rfl
 
-/-- A set of renamed elements is the renamed set. -/
 public theorem _root_.Erlang.sets.«from_list/1».equivariant (ρ : Renaming) (list : Term) :
     XRel ρ (Erlang.sets.«from_list/1» list) (Erlang.sets.«from_list/1» (list.rename ρ)) := by
   unfold Erlang.sets.«from_list/1»
@@ -838,57 +793,6 @@ public theorem _root_.Erlang.sets.«from_list/1».equivariant (ρ : Renaming) (l
     simp only [Term.renameEntries_nil] at put
     rw [put]
     exact x_ok (Term.rename_map _ _).symm
-
-/-! The rest of the library translated code calls, proven from their definitions. -/
-
-lynx_internal_equivariant_lemmas
-  Erlang.sets.«new/1»
-  Erlang.sets.«new/0»
-  Erlang.sets.«is_element/2»
-  Erlang.sets.«del_element/2»
-  Erlang.sets.«add_element/2»
-  Erlang.persistent_term.«put_new/2»
-  Erlang.persistent_term.«put/2»
-  Erlang.persistent_term.«get/2»
-  Erlang.persistent_term.«get/1»
-  Erlang.persistent_term.«erase/1»
-  Erlang.maps.«take/2»
-  Erlang.maps.«next/1»
-  Erlang.lists.«reverse/2»
-  Erlang.erts_internal.«mc_refill/1»
-  Erlang.erlang.«tuple_to_list/1»
-  Erlang.erlang.«trunc/1»
-  Erlang.erlang.«size/1»
-  Erlang.erlang.«round/1»
-  Erlang.erlang.«process_flag/2»
-  Erlang.erlang.«node/0»
-  Erlang.erlang.«is_port/1»
-  Erlang.erlang.«is_integer/3»
-  Erlang.erlang.«is_bitstring/1»
-  Erlang.erlang.«integer_to_binary/1»
-  Erlang.erlang.«fun_info_mfa/1»
-  Erlang.erlang.«floor/1»
-  Erlang.erlang.«float/1»
-  Erlang.erlang.«exit_signal/2»
-  Erlang.erlang.«ceil/1»
-  Erlang.erlang.«bxor/2»
-  Erlang.erlang.«bsr/2»
-  Erlang.erlang.«bsl/2»
-  Erlang.erlang.«bor/2»
-  Erlang.erlang.«bnot/1»
-  Erlang.erlang.«binary_part/3»
-  Erlang.erlang.«binary_part/2»
-  Erlang.erlang.«band/2»
-  Erlang.erlang.«atom_to_binary/2»
-  Erlang.erlang.«atom_to_binary/1»
-  Erlang.erlang.«//2»
-  Erlang.erlang.«+/1»
-  Erlang.elixir_erl_pass.«parens_map_field/2»
-  Erlang.sets.«from_list/2»
-  Erlang.erlang.«node/1»
-  Erlang.erlang.«list_to_tuple/1»
-  Erlang.erlang.«make_tuple/2»
-  Erlang.erlang.«setelement/3»
 
 end Lynx.Equivariance.Builtins
 
@@ -921,7 +825,6 @@ private theorem isStacktrace_rename (ρ : Renaming) : ∀ term : Term, (term.ren
   | .cons (.bitstring ..) _ | .cons .nil _ | .nil | .reference _ | .pid _ | .function .. | .tuple _ | .map _
   | .atom _ | .integer _ | .float _ | .bitstring .. => by simp [Term.isStacktrace]
 
-/-- `raise/3` checks its stack trace, and renaming keeps whether a term is one. -/
 public theorem _root_.Erlang.erlang.«raise/3».equivariant (ρ : Renaming) (kind reason stacktrace : Term) :
     XRel ρ (Erlang.erlang.«raise/3» kind reason stacktrace)
       (Erlang.erlang.«raise/3» (kind.rename ρ) (reason.rename ρ) (stacktrace.rename ρ)) := by
@@ -934,14 +837,12 @@ public theorem _root_.Erlang.erlang.«raise/3».equivariant (ρ : Renaming) (kin
     simp only [Term.rename_atom]
     split <;> rfl
 
-/-- `cancel_timer/1_marked` exhausts on a reference and raises `badarg` otherwise. -/
 public theorem _root_.Erlang.erlang.«cancel_timer/1_marked».equivariant (ρ : Renaming) (owner : PID)
     (dispatcher : Dispatcher) (reference : Term) :
     Rel ρ owner (Erlang.erlang.«cancel_timer/1_marked» dispatcher reference)
       (Erlang.erlang.«cancel_timer/1_marked» dispatcher (reference.rename ρ)) := by
   cases reference <;> exact rel_error rfl
 
-/-- The characters of an atom hold no pids or references. -/
 public theorem _root_.Erlang.erlang.«atom_to_list/1».equivariant (ρ : Renaming) (atom : Term) :
     XRel ρ (Erlang.erlang.«atom_to_list/1» atom) (Erlang.erlang.«atom_to_list/1» (atom.rename ρ)) := by
   cases atom <;> try rfl
@@ -976,14 +877,12 @@ private theorem bindings_rename (ρ : Renaming) (entries : List (Term × Term)) 
   rw [foldr_cons_rename, Term.renameList_eq, Term.renameEntries_eq, List.map_map, List.map_map]
   rfl
 
-/-- `get/0` lists the renamed bindings of a renamed dictionary. -/
 public theorem _root_.Erlang.erlang.«get/0».equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher) :
     Rel ρ owner (Erlang.erlang.«get/0» dispatcher) (Erlang.erlang.«get/0» dispatcher) := by
   unfold Erlang.erlang.«get/0»
   refine rel_bind_get fun env _ => rel_ok ?_
   simp [Renaming.envOf, pairs_eq, bindings_rename]
 
-/-- `get/1` finds the renamed value of the renamed key. -/
 public theorem _root_.Erlang.erlang.«get/1».equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher)
     (key : Term) :
     Rel ρ owner (Erlang.erlang.«get/1» dispatcher key) (Erlang.erlang.«get/1» dispatcher (key.rename ρ)) := by
@@ -992,7 +891,6 @@ public theorem _root_.Erlang.erlang.«get/1».equivariant (ρ : Renaming) (owner
   simp only [Renaming.envOf, pairs_eq, findSome?_rename]
   cases (env.pdict.findSome? _) <;> rfl
 
-/-- `get_keys/0` lists the renamed keys. -/
 public theorem _root_.Erlang.erlang.«get_keys/0».equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher) :
     Rel ρ owner (Erlang.erlang.«get_keys/0» dispatcher) (Erlang.erlang.«get_keys/0» dispatcher) := by
   unfold Erlang.erlang.«get_keys/0»
@@ -1001,7 +899,6 @@ public theorem _root_.Erlang.erlang.«get_keys/0».equivariant (ρ : Renaming) (
     List.map_map]
   rfl
 
-/-- `get_keys/1` lists the renamed keys bound to the renamed value. -/
 public theorem _root_.Erlang.erlang.«get_keys/1».equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher)
     (value : Term) :
     Rel ρ owner (Erlang.erlang.«get_keys/1» dispatcher value)
@@ -1021,7 +918,6 @@ private theorem rel_set_ok {ρ : Renaming} {owner : PID} {env env' : Environment
     Rel ρ owner (.set env (.ok value)) (.set env' (.ok value')) := by
   subst stored; exact .set _ (rel_ok returned)
 
-/-- `put/2` binds the renamed key in the renamed dictionary. -/
 public theorem _root_.Erlang.erlang.«put/2».equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher)
     (key value : Term) :
     Rel ρ owner (Erlang.erlang.«put/2» dispatcher key value)
@@ -1032,7 +928,6 @@ public theorem _root_.Erlang.erlang.«put/2».equivariant (ρ : Renaming) (owner
   simp only [Renaming.envOf, pairs_eq, findSome?_rename]
   cases (env.pdict.findSome? _) <;> rfl
 
-/-- `erase/0` empties the renamed dictionary and lists its renamed bindings. -/
 public theorem _root_.Erlang.erlang.«erase/0».equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher) :
     Rel ρ owner (Erlang.erlang.«erase/0» dispatcher) (Erlang.erlang.«erase/0» dispatcher) := by
   unfold Erlang.erlang.«erase/0»
@@ -1040,7 +935,6 @@ public theorem _root_.Erlang.erlang.«erase/0».equivariant (ρ : Renaming) (own
   refine rel_set_ok (by simp [Renaming.envOf, pairs_eq]) ?_
   simp [Renaming.envOf, pairs_eq, bindings_rename]
 
-/-- `erase/1` removes the renamed key from the renamed dictionary. -/
 public theorem _root_.Erlang.erlang.«erase/1».equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher)
     (key : Term) :
     Rel ρ owner (Erlang.erlang.«erase/1» dispatcher key) (Erlang.erlang.«erase/1» dispatcher (key.rename ρ)) := by
@@ -1068,7 +962,6 @@ private theorem subtract_rename (ρ : Renaming) : ∀ (xs ys : List Term),
     simp only [Term.renameList_cons, List.foldl_cons, eraseP_rename]
     exact subtract_rename ρ _ ys
 
-/-- List subtraction removes, from the renamed list, the renamed elements. -/
 public theorem _root_.Erlang.erlang.«--/2».equivariant (ρ : Renaming) (left right : Term) :
     XRel ρ (Erlang.erlang.«--/2» left right) (Erlang.erlang.«--/2» (left.rename ρ) (right.rename ρ)) := by
   unfold Erlang.erlang.«--/2»
@@ -1076,7 +969,6 @@ public theorem _root_.Erlang.erlang.«--/2».equivariant (ρ : Renaming) (left r
   cases Term.properList? left <;> cases Term.properList? right <;> try rfl
   exact x_ok (by rw [subtract_rename, rename_term, list_rename])
 
-/-- `from_keys/2` binds the renamed keys to the renamed value. -/
 public theorem _root_.Erlang.maps.«from_keys/2».equivariant (ρ : Renaming) (keys value : Term) :
     XRel ρ (Erlang.maps.«from_keys/2» keys value) (Erlang.maps.«from_keys/2» (keys.rename ρ) (value.rename ρ)) := by
   unfold Erlang.maps.«from_keys/2»
@@ -1104,7 +996,6 @@ private theorem pairList?_rename (ρ : Renaming) : ∀ term : Term,
   | .cons (.bitstring ..) _ | .cons .nil _ | .reference _ | .pid _ | .function .. | .tuple _ | .map _
   | .atom _ | .integer _ | .float _ | .bitstring .. => by simp [Term.pairList?]
 
-/-- `from_list/1` binds the renamed pairs. -/
 public theorem _root_.Erlang.maps.«from_list/1».equivariant (ρ : Renaming) (list : Term) :
     XRel ρ (Erlang.maps.«from_list/1» list) (Erlang.maps.«from_list/1» (list.rename ρ)) := by
   unfold Erlang.maps.«from_list/1»
@@ -1130,8 +1021,6 @@ private theorem sendOptions_error (ρ : Renaming) (options : List Term) :
     | error e => rw [inner] at checked; cases checked; exact ih inner
   | case5 => intro _ checked; cases checked; rfl
 
-/-- `send/3` accepts only atom options, so its check and the errors it raises
-hold no pids or references. It then sends as `send/2` does. -/
 public theorem _root_.Erlang.erlang.«send/3».equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher)
     (destination message options : Term) :
     Rel ρ owner (Erlang.erlang.«send/3» dispatcher destination message options)
@@ -1150,8 +1039,6 @@ public theorem _root_.Erlang.erlang.«send/3».equivariant (ρ : Renaming) (owne
       | reference alias => exact rel_request rfl fun _ => rel_ok rfl
       | _ => exact Term.sendElsewhere.equivariant ρ owner _
 
-/-- `spawn_monitor/1` spawns the renamed child and returns its renamed pid and
-the monitor's renamed reference. -/
 public theorem _root_.Erlang.erlang.«spawn_monitor/1».equivariant (ρ : Renaming) (owner : PID)
     (dispatcher : Dispatcher) (child : Term) (dispatching : dispatcher.Equivariant ρ) :
     Rel ρ owner (Erlang.erlang.«spawn_monitor/1» dispatcher child)
@@ -1166,5 +1053,29 @@ public theorem _root_.Erlang.erlang.«spawn_monitor/1».equivariant (ρ : Renami
       exact rel_ok (by simp [Renaming.envOf, Renaming.ref, fits.owned])
     | succ => exact rel_error rfl
   | _ => exact rel_error rfl
+
+/-- The functions translated code calls without an equivariance lemma yet,
+which programs with laws over any number of turns cannot call. Remove a
+function once its lemma is proven. -/
+public meta def unproven : Array Lean.Name :=
+  #[(`Erlang.binary).str "copy/1", (`Erlang.binary).str "copy/2", (`Erlang.binary).str "encode_unsigned/1",
+    (`Erlang.binary).str "last/1", (`Erlang.binary).str "match/2", (`Erlang.binary).str "match/3",
+    (`Erlang.binary).str "split/2", (`Erlang.binary).str "split/3",
+    (`Erlang.erlang).str "binary_to_atom/1", (`Erlang.erlang).str "binary_to_atom/2",
+    (`Erlang.erlang).str "binary_to_float/1", (`Erlang.erlang).str "binary_to_integer/1",
+    (`Erlang.erlang).str "float_to_binary/2", (`Erlang.erlang).str "integer_to_binary/2",
+    (`Erlang.erlang).str "iolist_size/1", (`Erlang.erlang).str "iolist_to_binary/1",
+    (`Erlang.erlang).str "list_to_bitstring/1", (`Erlang.erlang).str "list_to_integer/1",
+    (`Erlang.erts_internal).str "mc_iterator/1_marked",
+    (`Erlang.maps).str "filter/2_marked", (`Erlang.maps).str "intersect_with/3_marked",
+    (`Erlang.maps).str "iterator/1_marked", (`Erlang.maps).str "merge_with/3_marked",
+    (`Erlang.math).str "ceil/1", (`Erlang.math).str "floor/1",
+    (`Erlang.sets).str "intersection/2_marked", (`Erlang.sets).str "is_subset/2",
+    (`Erlang.sets).str "subtract/2_marked", (`Erlang.sets).str "union/2"] ++ Lynx.Equivariance.bitstringHelpers
+
+/-! The rest of the functions translated code calls, proven from their
+definitions, but for the servers' (`Lynx.Equivariant.Servers`). -/
+
+lynx_internal_equivariant_remaining unproven later Elixir.GenServer Erlang.gen_server Elixir.Lynx.Client
 
 end Lynx.Equivariance.Builtins

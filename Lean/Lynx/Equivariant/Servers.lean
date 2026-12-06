@@ -803,12 +803,11 @@ public theorem _root_.Lynx.Servers.GenServer.elixirCall.equivariant (ρ : Renami
       (Lynx.Servers.GenServer.elixirCall dispatcher (server.rename ρ) (request.rename ρ) (timeout.rename ρ)) := by
   lynx_injected_equivariant
 
-lynx_internal_equivariant_lemmas
-  Elixir.GenServer.«call/3» Elixir.GenServer.«call/2» Elixir.GenServer.«cast/2» Elixir.GenServer.«reply/2»
-  Erlang.gen_server.«call/3» Erlang.gen_server.«call/2» Erlang.gen_server.«cast/2» Erlang.gen_server.«reply/2»
-  Elixir.Lynx.Client.«choose/1» Elixir.Lynx.Client.«__choices__/1»
-  Elixir.GenServer.«stop/3» Elixir.GenServer.«stop/2» Elixir.GenServer.«stop/1»
-  Erlang.gen_server.«stop/3» Erlang.gen_server.«stop/1»
+/-! The servers' functions translated code calls, proven from their
+definitions. After this, every function translated code calls has a lemma but
+those `Lynx.Equivariance.Builtins.unproven` names. -/
+
+lynx_internal_equivariant_remaining Lynx.Equivariance.Builtins.unproven
 
 end Lynx.Equivariance.Library
 
