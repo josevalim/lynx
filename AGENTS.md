@@ -173,6 +173,12 @@ To find such waits, run `lake env lean -Dtrace.profiler=true
 thread show as `[Elab.command]`, and one that takes long without doing much is
 waiting.
 
+Lake compiles a module's code to C, and the C to native code, as one unit, only
+once the module has elaborated. Split a module with much executable code, so
+that its parts compile while the next ones elaborate, as the runner's `Terms`,
+`Declarations` and `Command` modules do. The runner's modules used to finish
+25.8s after `Closure.lean`, and now take 18.8s.
+
 ### Examples
 
 Do not add new examples unless explicitly requested. Existing examples may be
