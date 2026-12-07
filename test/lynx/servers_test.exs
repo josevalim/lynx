@@ -18,6 +18,16 @@ defmodule Lynx.ServersTest.Flipper do
   def handle_call(:bump, _from, state), do: {:reply, state, not state}
 end
 
+defmodule Lynx.ServersTest.Parity do
+  # Collects the parity of a flipper's bumps, from the state it started with.
+  use Lynx.Recorder
+  use Lynx.Collector
+
+  def init(start), do: start
+  def collect({:call, :bump, _reply, _from}, parity), do: not parity
+  def collect(_event, parity), do: parity
+end
+
 defmodule Lynx.ServersTest.TimingFlipper do
   # A flipper that also starts a timer on each bump and cancels it without
   # asking what was left, so it may still tick.
@@ -236,6 +246,7 @@ defmodule Lynx.ServersTest do
     NamingBumper,
     Pairer,
     Pairing,
+    Parity,
     Pending,
     SeeingBumper
   }
@@ -512,7 +523,9 @@ defmodule Lynx.ServersTest do
     # `function_exported?/3` and `module_loaded/1` from a process), and an
     # argument the proof takes from `requires:` case by case, exploring once
     # for each. The search permutes the two instances of the role, which the
-    # proof relates by evaluation (`lynx_injected_ghosts_alike`).
+    # proof relates by evaluation (`lynx_injected_ghosts_alike`). The server
+    # keeps a history with a collector started from the law's argument, which
+    # the closure relates to its renamings, as its invariant reads.
     dynamic(&GenServer.call/3)
 
     server_law flipper_flips_by_name(start),
@@ -520,6 +533,8 @@ defmodule Lynx.ServersTest do
       servers: [counter: {Flipper, start}],
       clients: [bumpers: {NamingBumper, GenServer}],
       bound: [turns: :infinity, instances: 2],
+      history: {Parity, start},
+      invariants: [counter: history == state],
       trust: :native,
       proof: ~LEAN"""
       have : start = .atom "false" ∨ start = .atom "true" := by

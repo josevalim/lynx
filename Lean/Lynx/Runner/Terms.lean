@@ -1250,9 +1250,7 @@ private partial def termServersRoot (map : FileMap) (info : Span)
       -- Whether the servers record their states for the law's checks.
       let publishes := mkIdent (if ← (← field j "publishes").getBool? then ``true else ``false)
       let root := mkIdent `Lynx.Servers.root
-      if (field j "unlimited").isOk then
-        return Unhygienic.run `($root $dispatcher [$servers,*] [$roles,*] $turns $instances
-          $publishes $(mkIdent ``true))
+      let unlimited := mkIdent (if (field j "unlimited").isOk then ``true else ``false)
       -- Whether the servers keep their histories, for a law with `history:`,
       -- with the law's collector, if it gives one.
       if (field j "histories").isOk then
@@ -1267,7 +1265,10 @@ private partial def termServersRoot (map : FileMap) (info : Span)
             pure (Unhygienic.run `($(mkIdent ``Option.some) ($callbacks : $collectorType)))
           | .error _ => pure (mkIdent ``Option.none)
         return Unhygienic.run `($root $dispatcher [$servers,*] [$roles,*] $turns $instances
-          $publishes $(mkIdent ``false) $(mkIdent ``true) $collector)
+          $publishes $unlimited $(mkIdent ``true) $collector)
+      if (field j "unlimited").isOk then
+        return Unhygienic.run `($root $dispatcher [$servers,*] [$roles,*] $turns $instances
+          $publishes $unlimited)
       pure (Unhygienic.run `($root $dispatcher [$servers,*] [$roles,*] $turns $instances $publishes))
   return withSpan info.info result
 

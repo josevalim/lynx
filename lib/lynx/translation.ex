@@ -358,19 +358,24 @@ defmodule Lynx.Translation do
           server
       end
 
-    # Laws over any number of turns accept no `:history` yet, as histories
-    # grow with every turn. A history is the list of events, or what the law's
-    # collector keeps, from its argument.
+    # A history is the list of events, or what the law's collector keeps, from
+    # its argument. Laws whose clients take any number of turns keep one only
+    # with a collector, as a list grows with every turn, and laws over any
+    # number of clients and turns keep none yet.
     server =
       case law do
-        %{history: history}
-        when history != false and server != nil and (unlimited? or unbounded?) ->
+        %{history: _} when server != nil and unbounded? ->
           raise ArgumentError,
-                "law #{name} runs its clients for any number of turns, so it accepts no " <>
-                  ":history yet"
+                "law #{name} runs any number of clients for any number of turns, so it accepts " <>
+                  "no :history yet"
 
-        %{history: history} when is_boolean(history) and server != nil ->
-          Map.put(server, :histories, history)
+        %{history: true} when server != nil and unlimited? ->
+          raise ArgumentError,
+                "law #{name} runs its clients for any number of turns, so its :history must be " <>
+                  "{collector, argument}, as a list of events grows with every turn"
+
+        %{history: true} when server != nil ->
+          Map.put(server, :histories, true)
 
         %{history: {collector, _}}
         when server != nil and
@@ -387,7 +392,7 @@ defmodule Lynx.Translation do
 
         %{history: other} ->
           raise ArgumentError,
-                "law #{name} :history must be a boolean or {collector, argument} with :servers, " <>
+                "law #{name} :history must be true or {collector, argument} with :servers, " <>
                   "got: #{inspect(other)}"
 
         %{} ->

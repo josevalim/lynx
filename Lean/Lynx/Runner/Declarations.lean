@@ -170,8 +170,10 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
     -- depth, given its servers and the instances of each of its roles.
     let unlimitedGoal ← match field j "unlimited" with
       | .ok unlimited => do
-        fields unlimited ["server", "servers", "roles"]
+        fields unlimited ["server", "servers", "roles", "histories"]
         let server := functionName (← str unlimited "server") arity
+        -- Servers that keep their histories record replies through the dispatcher.
+        let apply := if (field unlimited "histories").isOk then mkIdent ``Lynx.applyRecording else apply
         let servers := Syntax.mkNumLit (toString (← (← field unlimited "servers").getNat?))
         let roles ← (← arr unlimited "roles").mapM fun role => do
           pure (Syntax.mkNumLit (toString (← role.getNat?)) : TSyntax `term)
@@ -373,12 +375,16 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
   if !unlimited && !unbounded && kind == "none" then
     throw "a law over servers states an ensures or reaches property"
   -- Whether the servers keep their histories, for a law with `:history`,
-  -- which laws over any number of turns do not accept yet.
+  -- which a law over any number of clients and turns does not accept yet, and
+  -- one whose clients take any number of turns only with a collector, as a
+  -- list of events grows with every turn.
   let histories ← match field server "histories" with
     | .ok histories => histories.getBool?
     | .error _ => pure false
-  if histories && (unbounded || unlimited) then
-    throw "a law over any number of turns accepts no :history yet"
+  if histories && unbounded then
+    throw "a law over any number of clients and turns accepts no :history yet"
+  if histories && unlimited && !(field server "collector").isOk then
+    throw "a law whose clients take any number of turns keeps histories only with a collector"
   let invariants := servers.map fun target => (field target "invariant").toOption
   let lawParams := params
   let params := if unbounded then params ++ #[var (toJson "lynx_turns"), var (toJson "lynx_instances")]
@@ -434,8 +440,10 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
     return some (definition, statement)
   let instances ← (← field server "instances").getNat?
   if unlimited then
-    let statement := statement.setObjVal! "unlimited" (Json.mkObj [("server", toJson s!"{name}:server"),
-      ("servers", toJson servers.size), ("roles", toJson (roles.map fun _ => instances))])
+    let unlimitedJson := Json.mkObj [("server", toJson s!"{name}:server"),
+      ("servers", toJson servers.size), ("roles", toJson (roles.map fun _ => instances))]
+    let unlimitedJson := if histories then unlimitedJson.setObjVal! "histories" (toJson true) else unlimitedJson
+    let statement := statement.setObjVal! "unlimited" unlimitedJson
     return some (definition, statement)
   let accept := Json.mkObj [("servers", Json.arr (← names servers)),
     ("roles", Json.arr (← names roles)), ("instances", toJson instances),

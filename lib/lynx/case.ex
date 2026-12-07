@@ -343,7 +343,9 @@ defmodule Lynx.Case do
 
       where `servers` counts the servers and `roles` lists how many instances
       each role has, as `Lynx.Servers.safely 1 [3]` for one server and one
-      role of three instances.
+      role of three instances. A law with `:history` states it of
+      `Lynx.applyRecording`, whose dispatcher has its servers record the
+      replies they send with `GenServer.reply/2`.
 
       and is proven with
 
@@ -503,16 +505,19 @@ defmodule Lynx.Case do
 
     * `:history` — whether the servers keep their histories, which
       invariants read as `history`, and `:ensures` and `:reaches` as the
-      `history` key of each server's entry. Defaults to `false`, and an
-      invariant that reads `history` then fails to compile. With `true`, the
-      history is the list of the server's events, most recent first. With
-      `{collector, argument}`, it is what `collector`, a `Lynx.Collector`,
-      keeps of them, from `argument`. Like `:servers` and `:clients`, the
-      tuple is evaluated when the laws group verifies, and `argument` may pass
-      along the law's arguments. `Lynx.Collector` lists the events. The
-      option's shape, a boolean or a two-element tuple, is read as the module
-      compiles. Laws whose clients take any number of turns do not accept it
-      yet.
+      `history` key of each server's entry. Without it, servers keep no
+      history, and an invariant that reads `history` fails to compile. It
+      must be `true` or `{collector, argument}`, which the module checks as
+      it compiles. With `true`, the history is the list of the server's
+      events, most recent first. With `{collector, argument}`, it is what
+      `collector`, a `Lynx.Collector`, keeps of them, from `argument`. Like `:servers` and `:clients`, the
+      tuple is evaluated when the laws group verifies, so `argument` may pass
+      along the law's arguments. `Lynx.Collector` lists the events. A law
+      whose clients take any number of turns keeps histories
+      only with a collector, as a list of events grows with every turn, and
+      the closure search then needs the collector's histories, like the
+      servers' states, to be finitely many once renamed. A law over any
+      number of clients and turns, with `bound: :infinity`, keeps none yet.
 
       Keeping histories splits the runs: two runs that reach the same server
       states by different conversations are no longer explored once, so a
@@ -560,6 +565,10 @@ defmodule Lynx.Case do
   ∃ depth : Nat, Lynx.Servers.reachable 1 2 (Lynx.Servers.meets ...)
     (Lynx.apply «name:server/0» [] depth)
   ```
+
+  A law with `:history` states them of `Lynx.applyRecording`, whose
+  dispatcher has its servers record the replies they send with
+  `GenServer.reply/2`.
 
   They are proven as concurrent laws are, with `lynx_check`, at a call depth
   of 8 unless given as `lynx_check (depth := 16)`, which proves them with
@@ -632,21 +641,25 @@ defmodule Lynx.Case do
         {key, :"#{name}:#{key}", expression}
       end
 
-    # Servers keep their histories only in laws that ask for them, as a list
-    # of events, or with a collector, `{collector, argument}`, whose shape is
-    # read here and whose contents are evaluated with the servers and clients.
+    # Servers keep their histories only in laws that ask for them, which
+    # invariants read as `history`: `true`, or `{collector, argument}`, whose
+    # contents are evaluated with the servers and clients, and validated as
+    # the law is encoded.
     {law_history?, entries} =
-      case Keyword.get(opts, :history, false) do
-        history? when is_boolean(history?) ->
-          {history?, entries}
+      case Keyword.fetch(opts, :history) do
+        :error ->
+          {false, entries}
 
-        {_collector, _argument} = collector ->
+        {:ok, true} ->
+          {true, entries}
+
+        {:ok, {_collector, _argument} = collector} ->
           {true, entries ++ [{:history, :"#{name}:history", collector}]}
 
-        other ->
+        {:ok, other} ->
           compile_error!(
             env,
-            "server law :history must be a boolean or {collector, argument}, got: " <>
+            "server law :history must be true or {collector, argument}, got: " <>
               Macro.to_string(other)
           )
       end
@@ -678,11 +691,11 @@ defmodule Lynx.Case do
           Map.put(law, :invariants, for({server, helper, _} <- invariants, do: {server, helper})),
         else: law
 
+    law = if Keyword.get(opts, :history) == true, do: Map.put(law, :history, true), else: law
+
     # Servers record their states only for a property that reads them.
     law_publishes? = reads_states?(expected)
     law = Map.put(law, :publishes, law_publishes?)
-
-    law = if law_history?, do: Map.put_new(law, :history, true), else: law
 
     law =
       cond do

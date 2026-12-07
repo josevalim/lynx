@@ -800,13 +800,17 @@ defmodule Lynx.TranslationTest do
                :history,
                true
              ),
-             "law law runs its clients for any number of turns, so it accepts no " <>
-               ":history yet"},
-            {Map.put(Map.delete(%{law | bound: :infinity}, :ensures), :history, true),
-             "law law runs its clients for any number of turns, so it accepts no " <>
-               ":history yet"},
-            {Map.put(law, :history, :yes),
-             "law law :history must be a boolean or {collector, argument} with :servers, got: :yes"},
+             "law law runs its clients for any number of turns, so its :history must be " <>
+               "{collector, argument}, as a list of events grows with every turn"},
+            {Map.put(
+               Map.delete(%{law | bound: :infinity}, :ensures),
+               :history,
+               {:collector, nil}
+             ),
+             "law law runs any number of clients for any number of turns, so it accepts " <>
+               "no :history yet"},
+            {Map.put(law, :history, false),
+             "law law :history must be true or {collector, argument} with :servers, got: false"},
             {Map.put(law, :history, {:collector, Lynx.var(:m)}),
              "law law :history uses an unknown variable: %Lynx.Var{name: :m}"},
             {Map.put(law, :history, {:collector, self()}),
@@ -815,13 +819,6 @@ defmodule Lynx.TranslationTest do
              "law law :history collector must be a module, got: %Lynx.Var{name: :n}"},
             {Map.put(law, :history, {true, nil}),
              "law law :history collector must be a module, got: true"},
-            {Map.put(
-               Map.delete(%{law | bound: :infinity}, :ensures),
-               :history,
-               {:collector, nil}
-             ),
-             "law law runs its clients for any number of turns, so it accepts no " <>
-               ":history yet"},
             {Map.delete(law, :ensures), "law law requires an :ensures or :reaches function name"},
             {Map.delete(%{law | bound: :infinity}, :ensures),
              "law law with bound :infinity requires :invariants"},

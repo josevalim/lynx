@@ -624,7 +624,7 @@ defmodule Lynx do
           optional(:bound) => keyword() | :infinity,
           optional(:invariants) => [{atom(), atom()}],
           optional(:publishes) => boolean(),
-          optional(:history) => boolean() | {module(), term()},
+          optional(:history) => true | {module(), term()},
           optional(:trust) => :kernel | :native,
           required(:proof) => String.t() | Lynx.Lean.t()
         }

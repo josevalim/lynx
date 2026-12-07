@@ -614,7 +614,7 @@ defmodule Lynx.CaseTest do
                "server law :invariants must be a keyword list from server names to properties"
 
       assert description(fn ->
-               defmodule InvalidInvariants do
+               defmodule InvalidHistory do
                  use ExUnit.Case, register: false
                  use Lynx.Case
 
@@ -624,10 +624,27 @@ defmodule Lynx.CaseTest do
                      clients: [],
                      bound: [turns: 1, instances: 1],
                      ensures: true,
-                     history: :yes
+                     history: false
                  end
                end
-             end) == "server law :history must be a boolean or {collector, argument}, got: :yes"
+             end) == "server law :history must be true or {collector, argument}, got: false"
+
+      assert description(fn ->
+               defmodule InvalidHistory do
+                 use ExUnit.Case, register: false
+                 use Lynx.Case
+
+                 laws "invalid" do
+                   server_law checked,
+                     servers: [],
+                     clients: [],
+                     bound: [turns: 1, instances: 1],
+                     ensures: true,
+                     history: :foo != :bar
+                 end
+               end
+             end) ==
+               "server law :history must be true or {collector, argument}, got: :foo != :bar"
 
       assert description(fn ->
                defmodule InvalidStateArgument do

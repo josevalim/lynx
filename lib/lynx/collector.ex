@@ -14,7 +14,10 @@ defmodule Lynx.Collector do
 
   A collector that keeps only what a law needs, rather than every event,
   keeps the runs that reach the same server states by different
-  conversations together, so a law explores fewer configurations.
+  conversations together, so a law explores fewer configurations. A law
+  whose clients take any number of turns keeps histories only with a
+  collector, whose histories must then be finitely many once pids and
+  references are renamed, as the servers' states must.
 
       defmodule Pending do
         use Lynx.Collector
