@@ -111,6 +111,39 @@ private meta def shortCases : List (String × String) := [
 #guard shortCases.all fun (input, expected) =>
   rendered (Erlang.erlang.«binary_to_float/1» (binary input)) == expected
 
+-- The last format selector wins, `compact` selects none, and a precision must be
+-- a small integer. Formats other than `short` are outside the model and raise
+-- `badarg` here, where OTP gives `1.00` for `[short, {decimals, 2}]` and
+-- `1.00000000000000000000e+00` for `[]` and `[compact]`.
+private meta def shortOptionCases : List (Term × String) :=
+  let short := Term.atom "short"
+  let compact := Term.atom "compact"
+  let decimals (digits : Int) := Term.tuple #[.atom "decimals", .integer digits]
+  let scientific (digits : Int) := Term.tuple #[.atom "scientific", .integer digits]
+  [(Term.list [short], "1.0"),
+  (Term.list [short, compact], "1.0"),
+  (Term.list [compact, short], "1.0"),
+  (Term.list [short, short], "1.0"),
+  (Term.list [decimals 254, short], "1.0"),
+  (Term.list [scientific (-1), short], "1.0"),
+  (Term.list [decimals (2 ^ 59 - 1), short], "1.0"),
+  (Term.list [decimals (-2 ^ 59), short], "1.0"),
+  (Term.list [decimals (2 ^ 59), short], "badarg"),
+  (Term.list [scientific (-2 ^ 59 - 1), short], "badarg"),
+  (Term.list [.tuple #[.atom "decimals", .float ⟨false, 1023, 0⟩], short], "badarg"),
+  (Term.list [.tuple #[.atom "foo", .integer 1], short], "badarg"),
+  (Term.list [.tuple #[.atom "decimals", .integer 1, .integer 2], short], "badarg"),
+  (Term.list [.atom "foo", short], "badarg"),
+  (.cons short compact, "badarg"),
+  (short, "badarg"),
+  (Term.list [short, decimals 2], "badarg"),
+  (.nil, "badarg"),
+  (Term.list [compact], "badarg")]
+#guard shortOptionCases.all fun (options, expected) =>
+  rendered (Erlang.erlang.«float_to_binary/2» (.float ⟨false, 1023, 0⟩) options) == expected
+#guard rendered (Erlang.erlang.«float_to_binary/2» (.integer 1) (Term.list [.atom "short"])) ==
+  "badarg"
+
 theorem atom_to_list_codepoints :
     Erlang.erlang.«atom_to_list/1» (.atom "aλ🙂") =
       .ok (Lynx.Term.list [.integer 97, .integer 955, .integer 128578]) ∧
@@ -351,20 +384,6 @@ theorem float_binary_round_trip (value : Lynx.Term.FiniteFloat) :
     (Erlang.erlang.«float_to_binary/2» (.float value) (.cons (.atom "short") .nil) >>=
         Erlang.erlang.«binary_to_float/1») = .ok (.float value) :=
   Erlang.erlang.binary_to_float_float_to_binary value
-
-#guard
-  let value := Term.float ⟨false, 1023, 0⟩
-  let short := Term.atom "short"
-  let compact := Term.atom "compact"
-  let format := Erlang.erlang.«float_to_binary/2» value
-  (rendered (format (Term.list [short, compact])) == "1.0") &&
-  (rendered (format (Term.list [compact, short])) == "1.0") &&
-  (rendered (format (Term.list [short, short])) == "1.0") &&
-  (rendered (format (Term.list [compact])) == "badarg") &&
-  (rendered (format (.cons short compact)) == "badarg") &&
-  (rendered (format (Term.list [.tuple #[.atom "decimals", .integer 254], short])) == "1.0") &&
-  (rendered (format (Term.list [.tuple #[.atom "scientific", .integer (-1)], short])) == "1.0") &&
-  (rendered (format (Term.list [.tuple #[.atom "scientific", .integer 576460752303423488], short])) == "badarg")
 
 /-- The part spanning a whole binary is the binary itself. -/
 theorem binary_part_of_whole :
