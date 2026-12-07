@@ -23,6 +23,25 @@ theorem keymember_finds_tuples :
     «keymember/3» (.atom "c") (.integer 0) .nil = .error (.error (.atom "badarg")) := by
   refine ⟨?_, ?_, ?_⟩ <;> cbv
 
+/-- The position must be a positive small integer, checked before the list. -/
+theorem keyfind_position_small_integer :
+    «keyfind/3» (.atom "a") (.integer (2 ^ 59)) (.cons (.tuple #[.atom "a"]) .nil) =
+        .error (.error (.atom "badarg")) ∧
+    «keyfind/3» (.atom "a") (.integer (2 ^ 59)) .nil = .error (.error (.atom "badarg")) ∧
+    «keyfind/3» (.atom "a") (.integer (2 ^ 59 - 1)) (.cons (.tuple #[.atom "a"]) .nil) =
+        .ok Term.false ∧
+    «keyfind/3» (.atom "a") (.integer (2 ^ 59 - 1)) .nil = .ok Term.false := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> cbv
+
+/-- Keys compare with `==`, so `2 ^ 53 + 1` does not find `2 ^ 53` as a float,
+where OTP 29 does (erlang/otp#12070). -/
+theorem keyfind_compares_equal :
+    «keyfind/3» (.integer (2 ^ 53 + 1)) (.integer 1) (.cons (.tuple #[.float ⟨false, 1076, 0⟩]) .nil) =
+        .ok Term.false ∧
+    «keyfind/3» (.integer (2 ^ 53)) (.integer 1) (.cons (.tuple #[.float ⟨false, 1076, 0⟩]) .nil) =
+        .ok (.tuple #[.float ⟨false, 1076, 0⟩]) := by
+  refine ⟨?_, ?_⟩ <;> cbv
+
 theorem reverse_non_list (tail : Term) :
     «reverse/2» (.integer 1) tail = .error (.error (.atom "badarg")) := rfl
 
