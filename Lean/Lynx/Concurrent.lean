@@ -1341,13 +1341,45 @@ recording a state, could otherwise race with the signal. -/
   { Task.ended finish event state processId reason result with
     state := (state.terminate processId reason).publishRecorded processId (state.process processId).recorded }
 
+/-- What a process's read of its own environment continues with: a write of
+its environment right after the read is taken with it, as one step
+(`Task.own`), and anything else is left for a step of its own. -/
+@[expose] def State.read (state : State) (processId : PID) : Result β → State × Result β
+  | .set updated next => (state.store processId updated, next)
+  | continued => (state, continued)
+
+/-- What a read continues with past the write right after it, if any
+(`State.read`), whatever the state. -/
+@[expose] def pastWrite : Result β → Result β
+  | .set _ next => next
+  | continued => continued
+
+/-- A read continues past the write right after it. -/
+theorem State.read_snd_eq (state : State) (processId : PID) (computation : Result β) :
+    (state.read processId computation).2 = pastWrite computation := by
+  cases computation <;> rfl
+
+/-- A read takes a write right after it, or continues as it is from every state. -/
+theorem State.read_cases (computation : Result β) :
+    (∃ updated next, computation = .set updated next) ∨
+    ∀ (state : State) processId, state.read processId computation = (state, computation) := by
+  cases computation <;> first | exact .inl ⟨_, _, rfl⟩ | exact .inr fun _ _ => rfl
+
+/-- What holds of a state, and of it with any environment stored, holds of it
+after a read. -/
+theorem State.read_fst {P : State → Prop} {state : State} {processId : PID} (computation : Result β)
+    (kept : P state) (stored : ∀ env, P (state.store processId env)) : P (state.read processId computation).1 := by
+  cases computation <;> first | exact kept | exact stored _
+
 /-- The steps of a process itself: none while blocked, waiting, including for
 the value it chooses (`Task.choices`), or suspended, one otherwise. A receive
 without a match and with a timeout steps by timing out,
 only with nothing left to handle (`State.awaitedEntry`), which it handles
 first. A positive timeout starts once the process waits after handling its
 queue, and what is queued after it starts can be taken as queued after it
-expires, as sending to a process does not observe whether its timer expired. -/
+expires, as sending to a process does not observe whether its timer expired.
+A read of the process's own environment takes the write right after it along
+(`State.read`), as nothing else observes the environment in between. -/
 @[expose] def Task.own (state : State) (processId : PID) : Task α → List (Transition α)
   | ⟨_, _, some _, _⟩ => []
   | ⟨computation, finish, none, loop⟩ =>
@@ -1363,7 +1395,9 @@ expires, as sending to a process does not observe whether its timer expired. -/
         (.atom "normal") (.ok value)]
     | .error exception => [Task.returned finish (.exit processId (exitReason exception)) state processId
         (exitReason exception) (.error exception)]
-    | .get next => [proceed (.internal processId) state (next view)]
+    | .get next =>
+        let read := state.read processId (next view)
+        [proceed (.internal processId) read.1 read.2]
     | .set updated next => [proceed (.internal processId) (state.store processId updated) next]
     | Result.schedule options child next =>
         let (childPid, spawned) := state.spawnWith processId options

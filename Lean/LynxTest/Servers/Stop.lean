@@ -91,7 +91,7 @@ example : Lynx.Servers.concurrent 1 2 anything (root counter caller 1 2) :=
 
 /-- And some run settles: here, always taking the first step. -/
 example : Lynx.Servers.reachable 1 1 anything (root counter caller 1 1) :=
-  Lynx.Servers.reachable_of_schedule _ 1 1 (fun _ _ => 0) (schedule := List.replicate 28 0) (by decide +kernel)
+  Lynx.Servers.reachable_of_schedule _ 1 1 (fun _ _ => 0) (schedule := List.replicate 27 0) (by decide +kernel)
 
 /-- Checking runs for one elapsed time in compiled code proves the law too. -/
 example : Lynx.Servers.concurrent 1 2 anything (root counter caller 1 2) :=

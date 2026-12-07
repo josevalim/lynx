@@ -327,7 +327,10 @@ private theorem Task.retime_own (state : State) (elapsed : PID → Nat → Nat) 
     | ok value => simp only [Task.own, Task.retime_returned, List.map_cons, List.map_nil]
     | error exception =>
       cases exception <;> simp only [Task.own, Task.retime_returned, List.map_cons, List.map_nil] <;> rfl
-    | get next => rfl
+    | get next =>
+      simp only [Task.own, List.map_cons, List.map_nil]
+      rw [show (state.retime elapsed).view processId = state.view processId from rfl]
+      cases next (state.view processId) <;> simp only [State.read, State.retime_store] <;> rfl
     | set updated next => simp only [Task.own, State.retime_store, List.map_cons, List.map_nil]; rfl
     | schedule options child next =>
       simp only [Task.own, State.retime_spawnWith, List.map_cons, List.map_nil]; rfl

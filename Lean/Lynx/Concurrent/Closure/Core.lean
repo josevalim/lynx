@@ -1967,7 +1967,7 @@ theorem replay_rename (elapsed : PID → Nat → Nat) (ignores : ∀ processId p
     | some => cases computes <;> cases loops <;> exact renamed₀
     | none =>
       cases computes with
-      | get nexts => exact ⟨related, nexts view envFits, finishes, .none, loops⟩
+      | get nexts => exact ⟨related, (nexts view envFits).pastWrite, finishes, .none, loops⟩
       | _ => cases loops <;> exact renamed₀
   case receive view sender message =>
     obtain ⟨owned, envFits⟩ := fits

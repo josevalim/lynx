@@ -428,7 +428,9 @@ private theorem Task.own_distinct {state : State} {processId : PID} {task : Task
         | exact distinct.remove _
         | (simp only [Task.returned, Task.ended]
            cases (state.process processId).recorded <;> exact distinct.terminate _ _)
-  | get next => simp only [Task.own, List.mem_singleton] at mem; subst mem; exact distinct
+  | get next =>
+    simp only [Task.own, List.mem_singleton] at mem; subst mem
+    exact State.read_fst (P := State.Distinct) _ distinct fun _ => distinct.modify fun _ _ nodup => nodup
   | set updated next =>
     simp only [Task.own, List.mem_singleton] at mem; subst mem; exact distinct.modify fun _ _ nodup => nodup
   | schedule options child next =>
@@ -1306,7 +1308,11 @@ private theorem own (changed : state.Changes processId related state') (unseen :
     | _ => exact .some (changed.returned unseen differ _ _ _ _)
   | get next =>
     simp only [Task.own, view, List.head?_cons]
-    exact .some ⟨rfl, rfl, rfl, rfl, changed⟩
+    rcases State.read_cases (next (state.view other)) with ⟨updated, next₁, set⟩ | kept
+    · simp only [set, State.read]
+      exact .some ⟨rfl, rfl, rfl, rfl, changed.modify differ _⟩
+    · simp only [kept]
+      exact .some ⟨rfl, rfl, rfl, rfl, changed⟩
   | set updated next =>
     simp only [Task.own, List.head?_cons]
     exact .some ⟨rfl, rfl, rfl, rfl, changed.modify differ _⟩
@@ -3058,8 +3064,15 @@ private theorem ownSelf
             simp only [Task.returned, Task.ended, processOf, processOf', queueChange]⟩)⟩
   | get next =>
     simp only [Task.own, List.head?_cons, Option.some.injEq] at head; subst head
-    exact ⟨Transition.mk (.internal processId) state' [(processId, ⟨next (state.view processId), finish, none, loop⟩)]
-      none false, by simp [Task.own, view], rfl, rfl, rfl, rfl, .inl ⟨changed, _, _, rfl⟩⟩
+    rcases State.read_cases (next (state.view processId)) with ⟨updated, next₁, set⟩ | kept
+    · simp only [set, State.read]
+      exact ⟨Transition.mk (.internal processId) (state'.store processId updated)
+        [(processId, ⟨next₁, finish, none, loop⟩)] none false, by simp [Task.own, view, set, State.read],
+        rfl, rfl, rfl, rfl,
+        .inl ⟨changed.queue_modify _ (fun _ => ⟨rfl, rfl⟩) (fun _ _ => rfl), _, _, rfl⟩⟩
+    · simp only [kept]
+      exact ⟨Transition.mk (.internal processId) state' [(processId, ⟨next (state.view processId), finish, none, loop⟩)]
+        none false, by simp [Task.own, view, kept], rfl, rfl, rfl, rfl, .inl ⟨changed, _, _, rfl⟩⟩
   | set updated next =>
     simp only [Task.own, List.head?_cons, Option.some.injEq] at head; subst head
     exact ⟨Transition.mk (.internal processId) (state'.store processId updated) [(processId, ⟨next, finish, none, loop⟩)]
@@ -3547,20 +3560,50 @@ private theorem Config.forced_own_other {elapsed : PID → Nat → Nat} {config 
   cases computation with
   | get next₀ =>
     simp only [Task.own, List.head?_cons, Option.some.injEq] at head; subst head
-    simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
-    rw [show state.normalize = (state.set processId (id process)).normalize by rw [id, State.set_self sorted found]]
-    refine Config.forced_other (key := .own processId) reachable lookup found live ⟨rfl, rfl, rfl, rfl⟩ (hidden_keeps process)
-      (renormalize_of_clean (change := id) clean) owner (by simp_all [Task.unparks]) step' (fun _ _ reference _ _ _ _ _ _ keeps => ⟨keeps.forget reference, by simp only [ProcessState.forget_eq, id]⟩) ?_
-    intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ keeps₁ live₁ _
-    obtain ⟨record, view, -, -⟩ := later within found₁ live₁ keeps₁
-    have tagged := Config.tagged_own_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1 lookup₁
-      (transition := Transition.mk (.internal processId) raw.normalize
-        [(processId, ⟨next₀ (raw.normalize.view processId), finish, none, loop⟩)] none false) (by simp [Task.own]) rfl rfl
-    simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none, view] at tagged
-    rw [show raw.normalize.normalize = (raw.normalize.set processId (id (normRecord raw.gone processId process₁))).normalize
-      by rw [id, State.set_self (Sorted.normalize within.1) record]] at tagged
-    exact .inl ⟨_, tagged, by rw [id, normRecord_live live₁]; exact live₁,
-      normRecord_normRecord (fun _ gone => gone) _ _⟩
+    rcases State.read_cases (next₀ (state.view processId)) with ⟨updated, next₁, set⟩ | kept'
+    · -- A read that takes the write right after it along changes the record as the write does.
+      simp only [set, State.read] at counter ⊢
+      simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
+      -- The forced step allocates no reference.
+      have kept : max process.refCounter updated.refCounter = process.refCounter := by
+        simp only [State.store, State.process, State.modify_found found, State.record_set, ↓reduceIte,
+          Option.getD_some, found] at counter
+        exact counter
+      rw [show state.store processId updated = state.set processId (storeChange updated process) from
+        State.modify_found found _]
+      have cleaned := clean_live clean live
+      refine Config.forced_other (key := .own processId) reachable lookup found live ⟨rfl, rfl, rfl, rfl⟩
+        (hidden_store process updated) (normRecord_any live (fun entry mem inert' gone' =>
+          inert_any (process := process) (process' := storeChange updated process) (cleaned.1 entry mem)
+            inert' gone') cleaned.2 fun monitor mem => clean_monitors clean live monitor mem) owner (by simp_all [Task.unparks]) step' (fun _ _ reference _ _ _ _ _ _ keeps => ⟨keeps.forget reference, by simp only [ProcessState.forget_eq, storeChange]⟩) ?_
+      intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ keeps₁ live₁ _
+      obtain ⟨record, view, -, counter₁⟩ := later within found₁ live₁ keeps₁
+      have tagged := Config.tagged_own_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1 lookup₁
+        (transition := Transition.mk (.internal processId) (raw.normalize.store processId updated)
+          [(processId, ⟨next₁, finish, none, loop⟩)] none false) (by simp [Task.own, view, set, State.read]) rfl (by
+            simp only [State.store, State.process, State.modify_found record, State.record_set, ↓reduceIte,
+              Option.getD_some, record]
+            rw [normRecord_live live₁, keeps₁.2.2.2, kept])
+      simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none] at tagged
+      rw [show raw.normalize.store processId updated =
+        raw.normalize.set processId (storeChange updated (normRecord raw.gone processId process₁)) from
+        State.modify_found record _] at tagged
+      exact .inl ⟨_, tagged, by rw [storeChange, normRecord_live live₁]; exact live₁, normRecord_store live₁ updated⟩
+    · simp only [kept'] at counter ⊢
+      simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
+      rw [show state.normalize = (state.set processId (id process)).normalize by rw [id, State.set_self sorted found]]
+      refine Config.forced_other (key := .own processId) reachable lookup found live ⟨rfl, rfl, rfl, rfl⟩ (hidden_keeps process)
+        (renormalize_of_clean (change := id) clean) owner (by simp_all [Task.unparks]) step' (fun _ _ reference _ _ _ _ _ _ keeps => ⟨keeps.forget reference, by simp only [ProcessState.forget_eq, id]⟩) ?_
+      intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ keeps₁ live₁ _
+      obtain ⟨record, view, -, -⟩ := later within found₁ live₁ keeps₁
+      have tagged := Config.tagged_own_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1 lookup₁
+        (transition := Transition.mk (.internal processId) raw.normalize
+          [(processId, ⟨next₀ (state.view processId), finish, none, loop⟩)] none false) (by simp [Task.own, view, kept']) rfl rfl
+      simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none, view] at tagged
+      rw [show raw.normalize.normalize = (raw.normalize.set processId (id (normRecord raw.gone processId process₁))).normalize
+        by rw [id, State.set_self (Sorted.normalize within.1) record]] at tagged
+      exact .inl ⟨_, tagged, by rw [id, normRecord_live live₁]; exact live₁,
+        normRecord_normRecord (fun _ gone => gone) _ _⟩
   | set updated next₀ =>
     simp only [Task.own, List.head?_cons, Option.some.injEq] at head; subst head
     simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
@@ -4734,22 +4777,53 @@ private theorem Config.forced_own_handle {elapsed : PID → Nat → Nat} {config
   cases computation with
   | get next₀ =>
     simp only [Task.own, List.head?_cons, Option.some.injEq] at head; subst head
-    simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
-    rw [show state.normalize = state.set processId (ownChange id id id process) by
-      rw [normalized]; exact (State.set_self sorted found).symm]
-    refine Config.own_handle_square (computation := next₀ (state.view processId)) (pdict := id) (mailbox := id)
-      reachable lookup rfl found ownChange_true trivial step' ?_
-    intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ ok₁ live₁ _
-    obtain ⟨record, view, -, -⟩ := later within found₁ live₁ ok₁
-    have tagged := Config.tagged_own_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1 lookup₁
-      (transition := Transition.mk (.internal processId) raw.normalize
-        [(processId, ⟨next₀ (raw.normalize.view processId), finish, none, loop⟩)] none false) (by simp [Task.own]) rfl rfl
-    simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none, view] at tagged
-    rw [show raw.normalize.normalize = (raw.normalize.set processId
-        (ownChange id id id (normRecord raw.gone processId process₁))).normalize
-      by rw [show ownChange id id id (normRecord raw.gone processId process₁) =
-          normRecord raw.gone processId process₁ from rfl, State.set_self (Sorted.normalize within.1) record]] at tagged
-    exact ⟨_, tagged⟩
+    rcases State.read_cases (next₀ (state.view processId)) with ⟨updated, next₁, set⟩ | kept'
+    · -- A read that takes the write right after it along changes the record as the write does.
+      simp only [set, State.read] at counter ⊢
+      simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
+      have kept : max process.refCounter updated.refCounter = process.refCounter := by
+        simp only [State.store, State.process, State.modify_found found, State.record_set, ↓reduceIte,
+          Option.getD_some, found] at counter
+        exact counter
+      have stored : storeChange updated process = ownChange (fun _ => (updated.pdict, updated.recorded)) id id process := by
+        simp [storeChange, ownChange, kept]
+      rw [show state.store processId updated = state.set processId (storeChange updated process) from
+        State.modify_found found _, stored,
+        State.normalize_set_clean (process' := ownChange (fun _ => (updated.pdict, updated.recorded)) id id process) sorted normalized found
+          live live (cleanOwn _ _)]
+      refine Config.own_handle_square (computation := next₁) (pdict := fun _ => (updated.pdict, updated.recorded)) (mailbox := id)
+        reachable lookup rfl found ownChange_true trivial step' ?_
+      intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ ok₁ live₁ _
+      obtain ⟨record, view, -, counter₁⟩ := later within found₁ live₁ ok₁
+      have tagged := Config.tagged_own_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1 lookup₁
+        (transition := Transition.mk (.internal processId) (raw.normalize.store processId updated)
+          [(processId, ⟨next₁, finish, none, loop⟩)] none false) (by simp [Task.own, view, set, State.read]) rfl (by
+            simp only [State.store, State.process, State.modify_found record, State.record_set, ↓reduceIte,
+              Option.getD_some, record]
+            rw [normRecord_live live₁, ok₁.2.2, kept])
+      simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none] at tagged
+      rw [show raw.normalize.store processId updated =
+        raw.normalize.set processId (ownChange (fun _ => (updated.pdict, updated.recorded)) id id (normRecord raw.gone processId process₁))
+        by rw [State.store, State.modify_found record]; congr 1; simp [ownChange, normRecord_live live₁, ok₁.2.2, kept]]
+        at tagged
+      exact ⟨_, tagged⟩
+    · simp only [kept'] at counter ⊢
+      simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
+      rw [show state.normalize = state.set processId (ownChange id id id process) by
+        rw [normalized]; exact (State.set_self sorted found).symm]
+      refine Config.own_handle_square (computation := next₀ (state.view processId)) (pdict := id) (mailbox := id)
+        reachable lookup rfl found ownChange_true trivial step' ?_
+      intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ ok₁ live₁ _
+      obtain ⟨record, view, -, -⟩ := later within found₁ live₁ ok₁
+      have tagged := Config.tagged_own_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1 lookup₁
+        (transition := Transition.mk (.internal processId) raw.normalize
+          [(processId, ⟨next₀ (state.view processId), finish, none, loop⟩)] none false) (by simp [Task.own, view, kept']) rfl rfl
+      simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none, view] at tagged
+      rw [show raw.normalize.normalize = (raw.normalize.set processId
+          (ownChange id id id (normRecord raw.gone processId process₁))).normalize
+        by rw [show ownChange id id id (normRecord raw.gone processId process₁) =
+            normRecord raw.gone processId process₁ from rfl, State.set_self (Sorted.normalize within.1) record]] at tagged
+      exact ⟨_, tagged⟩
   | set updated next₀ =>
     simp only [Task.own, List.head?_cons, Option.some.injEq] at head; subst head
     simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
@@ -4974,9 +5048,25 @@ private theorem Config.own_forced_next {elapsed : PID → Nat → Nat} {state : 
   cases computation with
   | get next₀ =>
     simp only [Task.own, List.head?_cons, Option.some.injEq] at head; subst head
-    simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
-    rw [same]
-    exact ⟨_, _, _, _, found, by rfl, lookup, by exact id, rfl⟩
+    rcases State.read_cases (next₀ (state.view processId)) with ⟨updated, next₁, set⟩ | kept'
+    · -- A read that takes the write right after it along changes the record as the write does.
+      simp only [set, State.read] at counter ⊢
+      simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
+      have kept : max process.refCounter updated.refCounter = process.refCounter := by
+        simp only [State.store, State.process, State.modify_found found, State.record_set, ↓reduceIte,
+          Option.getD_some, found] at counter
+        exact counter
+      have stored : storeChange updated process = ownChange (fun _ => (updated.pdict, updated.recorded)) id id process := by
+        simp [storeChange, ownChange, kept]
+      rw [show state.store processId updated = state.set processId (storeChange updated process) from
+        State.modify_found found _, stored,
+        State.normalize_set_clean (process' := ownChange (fun _ => (updated.pdict, updated.recorded)) id id process) sorted normalized found
+          live live (cleanOwn _ _)]
+      exact ⟨_, _, _, _, found, by rfl, lookup, by exact id, rfl⟩
+    · simp only [kept'] at counter ⊢
+      simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
+      rw [same]
+      exact ⟨_, _, _, _, found, by rfl, lookup, by exact id, rfl⟩
   | set updated next₀ =>
     simp only [Task.own, List.head?_cons, Option.some.injEq] at head; subst head
     simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
@@ -5612,7 +5702,9 @@ private theorem Task.own_unborn {state : State} {processId : PID} {task : Task �
         | exact unborn.remove _
         | (simp only [Task.returned, Task.ended]
            cases (state.process processId).recorded <;> exact unborn.terminate found _)
-  | get next => simp only [Task.own, List.mem_singleton] at mem; subst mem; exact unborn
+  | get next =>
+    simp only [Task.own, List.mem_singleton] at mem; subst mem
+    exact State.read_fst (P := State.Unborn) _ unborn fun _ => unborn.keep fun _ => ⟨rfl, rfl⟩
   | set updated next =>
     simp only [Task.own, List.mem_singleton] at mem; subst mem; exact unborn.keep fun _ => ⟨rfl, rfl⟩
   | schedule options child next =>
@@ -6134,7 +6226,11 @@ private theorem Task.own_covers {state : State} {processId watcher : PID} {refer
         | exact covers.remove _
         | (simp only [Task.returned, Task.ended]
            cases (state.process processId).recorded <;> exact covers.terminate found _)
-  | get next => simp only [Task.own, List.mem_singleton] at mem; subst mem; exact covers
+  | get next =>
+    simp only [Task.own, List.mem_singleton] at mem; subst mem
+    exact State.read_fst (P := State.Covers watcher reference count) _ covers fun _ =>
+      covers.modify fun _ live => ⟨live, fun ⟨counted, unmonitored⟩ =>
+        ⟨Nat.le_trans counted (Nat.le_max_left _ _), unmonitored⟩⟩
   | set updated next =>
     simp only [Task.own, List.mem_singleton] at mem; subst mem
     exact covers.modify fun _ live => ⟨live, fun ⟨counted, unmonitored⟩ =>

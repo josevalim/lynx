@@ -557,9 +557,12 @@ private theorem State.Within.own {state : State} (sorted : state.Within elapsed)
     | error exception =>
       cases exception <;> simp only [Task.own, List.mem_singleton] at mem <;> subst mem <;>
         first | exact sorted.remove _ | exact sorted.returned _ _ _ _ _
-    | get | send =>
+    | get =>
       simp only [Task.own, List.mem_singleton] at mem; subst mem
-      first | exact sorted | exact sorted.send _ _ _
+      exact State.read_fst _ sorted fun _ => sorted.store _ _
+    | send =>
+      simp only [Task.own, List.mem_singleton] at mem; subst mem
+      exact sorted.send _ _ _
     | set => simp only [Task.own, List.mem_singleton] at mem; subst mem; exact sorted.store _ _
     | schedule => simp only [Task.own, List.mem_singleton] at mem; subst mem; exact sorted.spawnWith _ _
     | receive =>
@@ -1048,6 +1051,7 @@ private theorem Task.own_shape {state state' : State} {processId : PID} {task : 
     | get next =>
       simp only [Task.ownView, OwnView.identical] at view
       simp [Task.own, Transition.Shape, Transition.Shapes, Environment.eq_of_identical view]
+      rw [State.read_snd_eq, State.read_snd_eq]
     | set => simp [Task.own, Transition.Shape, Transition.Shapes]
     | send => simp [Task.own, Transition.Shape, Transition.Shapes]
     | schedule options child next =>

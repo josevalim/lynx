@@ -609,7 +609,9 @@ such a step is not confined (`Config.confined`). -/
   | ⟨computation, _, none, _⟩ =>
     let view := Field.pdict ||| Field.refCounter
     match computation with
-    | .get _ => some ([(processId, view, 0)], false)
+    -- A read may take the write right after it along (`State.read`). A read
+    -- is never confined, so these frames only describe what it changes.
+    | .get _ => some ([(processId, view, view)], false)
     | .set .. => some ([(processId, Field.refCounter, view)], false)
     | .send destination message _ =>
         some (state.sendFrames processId destination (.message message), false)

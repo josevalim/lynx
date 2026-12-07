@@ -1189,8 +1189,17 @@ private theorem Task.publishes_own {α : Type} {ok : Allowed} {state : State} (g
         | exact ⟨fun other => other = processId, fun _ same => .inl same,
             (State.Kept.refl good _).remove _, by simp⟩
   | get next =>
+    rename_i continuation
     simp only [Task.own, List.mem_singleton] at mem; subst mem
-    exact Transition.publishes_proceed sorted counted steady _ (next (state.view processId) rfl (steady.process processId).1) _ looped
+    have code := next (state.view processId) rfl (steady.process processId).1
+    rcases State.read_cases (continuation (state.view processId)) with ⟨updated, after, set⟩ | kept
+    · rw [set] at code ⊢
+      simp only [State.read]
+      cases code with
+      | set recorded code =>
+        exact Transition.publishes_proceed sorted counted (steady.store recorded) _ code _ looped
+    · rw [kept]
+      exact Transition.publishes_proceed sorted counted steady _ code _ looped
   | set recorded next =>
     simp only [Task.own, List.mem_singleton] at mem; subst mem
     exact Transition.publishes_proceed sorted counted (steady.store recorded) _ next _ looped

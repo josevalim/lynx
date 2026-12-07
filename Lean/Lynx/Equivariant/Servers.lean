@@ -248,14 +248,17 @@ theorem holds.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant :
         Rel ρ owner (do
             let history ← collected
             let history ← collectFresh callbacks history fresh
-            checked callbacks state history (.request (.record (serverRecord state history .nil)) fun _ => next))
+            checked callbacks state history (.set { env with recorded := some (serverRecord state history .nil) } next))
           (do
             let history ← collected'
             let history ← collectFresh callbacks history (fresh.rename ρ)
             checked callbacks (state.rename ρ) history
-              (.request (.record (serverRecord (state.rename ρ) history .nil)) fun _ => next')) := fun first =>
-      rel_bind first fun collected => rel_bind (collectFresh.equivariant equivariant owner collected fresh)
-        fun history => checked.equivariant equivariant owner state history (rel_request rfl fun _ => rest)
+              (.set { ρ.envOf owner env with recorded := some (serverRecord (state.rename ρ) history .nil) } next')) :=
+      fun first =>
+        rel_bind first fun collected => rel_bind (collectFresh.equivariant equivariant owner collected fresh)
+          fun history => checked.equivariant equivariant owner state history
+            (ResultRenamed.set (ρ := ρ) (owner := owner) (related := fun value value' => value' = Renames.rename ρ value)
+              { env with recorded := some (serverRecord state history .nil) } rest)
     cases event with
     | none => exact finish (initialHistory.equivariant equivariant owner)
     | some event => exact finish (collect.equivariant equivariant owner history event)

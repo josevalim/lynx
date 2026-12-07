@@ -131,12 +131,12 @@ example : ∀ depth : Nat, ∀ turns instances : Term,
 -- A counter that starts high enough for every run keeps its invariant.
 /--
 error: lynx_counterexample found no run where a server records a state that breaks its invariant, exploring the law with:
-  * 1 client of each role, each taking up to 1 turn: 28 configurations
-  * 2 clients of each role, each taking up to 1 turn: 200 configurations
-  * 1 client of each role, each taking up to 2 turns: 41 configurations
-  * 2 clients of each role, each taking up to 2 turns: 653 configurations
-  * 3 clients of each role, each taking up to 1 turn: 2056 configurations
-  * 3 clients of each role, each taking up to 2 turns: 15841 configurations
+  * 1 client of each role, each taking up to 1 turn: 27 configurations
+  * 2 clients of each role, each taking up to 1 turn: 199 configurations
+  * 1 client of each role, each taking up to 2 turns: 40 configurations
+  * 2 clients of each role, each taking up to 2 turns: 652 configurations
+  * 3 clients of each role, each taking up to 1 turn: 2055 configurations
+  * 3 clients of each role, each taking up to 2 turns: 15840 configurations
 Delivering the messages each server received in runs of the law to the states it waited in:
   * counter keeps its invariant handling each of the 6 messages it received in each of the 7 states it waited in (42 pairs).
 So the invariants look inductive over the messages the clients send. What may remain:
