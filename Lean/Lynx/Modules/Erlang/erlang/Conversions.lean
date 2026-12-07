@@ -631,10 +631,24 @@ def _root_.Lynx.Conversions.shortBytes (value : Term.FiniteFloat) : List UInt8 :
     let exact := value.magnitude < (2 : Rat) ^ 53
     sign ++ if exact && fixed.length ≤ scientific.length then fixed else scientific
 
-/-- Only the `[short]` option is modeled; other options raise `badarg`. -/
+def _root_.Lynx.Conversions.shortOptions (seenShort : Bool) : Term → Bool
+  | .nil => seenShort
+  | .cons (.atom "short") tail => shortOptions true tail
+  | .cons (.atom "compact") tail => shortOptions seenShort tail
+  | .cons (.tuple ⟨[.atom mode, .integer digits]⟩) tail =>
+    (mode == "decimals" || mode == "scientific") &&
+      decide (-576460752303423488 ≤ digits ∧ digits ≤ 576460752303423487) &&
+      shortOptions false tail
+  | _ => false
+
+/-- Models short formatting when `short` is the last format selector.
+Precision selectors use the signed small-integer range of 64-bit OTP.
+Other output formats are outside this model. -/
 public def «float_to_binary/2» : Term → Term → Except Exception Term
-  | .float value, .cons (.atom "short") .nil =>
-    .ok (.bitstring ⟨(shortBytes value).toArray⟩ 0 (Term.Bitstring.valid_aligned _))
+  | .float value, options =>
+    if shortOptions false options then
+      .ok (.bitstring ⟨(shortBytes value).toArray⟩ 0 (Term.Bitstring.valid_aligned _))
+    else .error (.error (.atom "badarg"))
   | _, _ => .error (.error (.atom "badarg"))
 
 /-! Reading back the text of `float_to_binary/2`. -/
@@ -1022,7 +1036,7 @@ public theorem binary_to_float_float_to_binary (value : Term.FiniteFloat) :
     round⟩ := shortBytes_parts value
   have bytes : (ByteArray.mk (shortBytes value).toArray).toList = shortBytes value := by
     rw [toList_eq_data]
-  simp only [«float_to_binary/2», Except.ok_bind, «binary_to_float/1»]
+  simp only [«float_to_binary/2», shortOptions, ite_true, Except.ok_bind, «binary_to_float/1»]
   rw [bytes, eq, parts, parseFloat_parts value.negative wne wd fne fd tl]
   simp only [round _ _ scaled]
 
@@ -1047,7 +1061,7 @@ public theorem float_to_binary_decimal (value : Term.FiniteFloat) :
     shortBytes_parts value
   refine ⟨if value.negative then [45] else [], whole, fraction, tail, ?_, ?_, wne,
     fun d m => isDigit_bounds (wd d m), leading, fne, fun d m => isDigit_bounds (fd d m), ?_⟩
-  · simp only [«float_to_binary/2», eq, parts, List.append_assoc]
+  · simp only [«float_to_binary/2», shortOptions, ite_true, eq, parts, List.append_assoc]
   · split <;> simp
   · rcases tl with ⟨rfl, -⟩ | ⟨k, rfl, -⟩
     · exact Or.inl rfl

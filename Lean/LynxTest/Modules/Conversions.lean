@@ -352,6 +352,20 @@ theorem float_binary_round_trip (value : Lynx.Term.FiniteFloat) :
         Erlang.erlang.«binary_to_float/1») = .ok (.float value) :=
   Erlang.erlang.binary_to_float_float_to_binary value
 
+#guard
+  let value := Term.float ⟨false, 1023, 0⟩
+  let short := Term.atom "short"
+  let compact := Term.atom "compact"
+  let format := Erlang.erlang.«float_to_binary/2» value
+  (rendered (format (Term.list [short, compact])) == "1.0") &&
+  (rendered (format (Term.list [compact, short])) == "1.0") &&
+  (rendered (format (Term.list [short, short])) == "1.0") &&
+  (rendered (format (Term.list [compact])) == "badarg") &&
+  (rendered (format (.cons short compact)) == "badarg") &&
+  (rendered (format (Term.list [.tuple #[.atom "decimals", .integer 254], short])) == "1.0") &&
+  (rendered (format (Term.list [.tuple #[.atom "scientific", .integer (-1)], short])) == "1.0") &&
+  (rendered (format (Term.list [.tuple #[.atom "scientific", .integer 576460752303423488], short])) == "badarg")
+
 /-- The part spanning a whole binary is the binary itself. -/
 theorem binary_part_of_whole :
     Erlang.erlang.«binary_part/3» (.bitstring ⟨#[1, 2]⟩ 0) (.integer 0) (.integer 2) =
