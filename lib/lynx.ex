@@ -242,6 +242,10 @@ defmodule Lynx do
       bounded by the law's depth instead: each call takes one level, as
       receives do, and Lynx reports which functions it bounds this way.
 
+    * Recursion across modules is not supported and fail to translate with
+      a `cyclic module call` error. Recursion within a module is supported
+      as well as a protocol implementation calling the protocol itself.
+
     * Function references and calls that name their module and function at
       compile time, such as `&Foo.bar/1`, `fun foo:bar/1`, and `Foo.bar(x)`,
       are translated directly. Dynamic references and calls, such as
