@@ -136,11 +136,15 @@ def «make_ref/0» (_ : Dispatcher) : Result := do
     (next (.reference (initial.currentPid ++ [initial.refCounter + 1])))) env = _
   simp
 
-/-- Spawn a zero-arity function value. Its body executes in the child's process,
-which reports calling a function value the table does not contain. -/
+/-- Spawn a function value, or a `{Module, Function}` tuple, applied to no
+arguments, as OTP's `spawn/1` does through `erlang:apply/2`. Its body executes
+in the child's process, which exits with `badarity` for a function value of
+another arity, `badfun` for a tuple, and reports calling a function value the
+table does not contain. -/
 def «spawn/1» (dispatcher : Dispatcher) (child : Term) : Result :=
   match child with
-  | .function _ _ _ 0 _ => .schedule {} (dispatcher.call child #[]) fun pid => .ok (.pid pid)
+  | .function .. | .tuple ⟨[.atom _, .atom _]⟩ =>
+    .schedule {} (dispatcher.call child #[]) fun pid => .ok (.pid pid)
   | _ => .error (.error (.atom "badarg"))
 
 /-- Return the PID of the process running the current computation. -/
