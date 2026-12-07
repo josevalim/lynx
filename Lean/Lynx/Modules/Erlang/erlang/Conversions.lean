@@ -631,19 +631,25 @@ def _root_.Lynx.Conversions.shortBytes (value : Term.FiniteFloat) : List UInt8 :
     let exact := value.magnitude < (2 : Rat) ^ 53
     sign ++ if exact && fixed.length ≤ scientific.length then fixed else scientific
 
-def _root_.Lynx.Conversions.shortOptions (seenShort : Bool) : Term → Bool
-  | .nil => seenShort
+/-- Whether `float_to_binary/2` accepts a proper list of options whose last
+format selector is `short`, given whether the selection so far is `short`.
+Options read left to right: `short`, `{decimals, Digits}` and
+`{scientific, Digits}` select a format, whose precision must be a small
+integer of 64-bit OTP, and `compact` selects none. -/
+def _root_.Lynx.Conversions.shortOptions (short : Bool) : Term → Bool
+  | .nil => short
   | .cons (.atom "short") tail => shortOptions true tail
-  | .cons (.atom "compact") tail => shortOptions seenShort tail
+  | .cons (.atom "compact") tail => shortOptions short tail
   | .cons (.tuple ⟨[.atom mode, .integer digits]⟩) tail =>
-    (mode == "decimals" || mode == "scientific") &&
-      decide (-576460752303423488 ≤ digits ∧ digits ≤ 576460752303423487) &&
+    (mode == "decimals" || mode == "scientific") && -2 ^ 59 ≤ digits && digits < 2 ^ 59 &&
       shortOptions false tail
   | _ => false
 
-/-- Models short formatting when `short` is the last format selector.
-Precision selectors use the signed small-integer range of 64-bit OTP.
-Other output formats are outside this model. -/
+/-- `float_to_binary(Float, Options)` when the last format selector of
+`Options` is `short`, as `do_float_to_charbuf` in OTP's `erts/emulator/beam/bif.c`
+reads them. The other formats, the default one that `[]` and `[compact]` select,
+`{decimals, Digits}` and `{scientific, Digits}`, are outside this model and
+raise `badarg`, as do the options OTP rejects. -/
 public def «float_to_binary/2» : Term → Term → Except Exception Term
   | .float value, options =>
     if shortOptions false options then
