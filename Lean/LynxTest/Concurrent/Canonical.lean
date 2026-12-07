@@ -152,7 +152,7 @@ private def loops := report looping
 
 -- Renamed copies are told apart by their names, but not by their keys.
 #guard let (reached, _, _, renamed, canonicalKeys) := races
-  reached > 30 && renamed > reached && canonicalKeys == reached
+  reached > 25 && renamed > reached && canonicalKeys == reached
 
 -- Turns of a loop that differ only by the references they allocated share keys.
 #guard let (reached, _, _, _, canonicalKeys) := loops

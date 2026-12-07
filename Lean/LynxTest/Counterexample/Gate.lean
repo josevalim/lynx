@@ -63,12 +63,12 @@ The state was reached and the message was sent in runs of the law, so no invaria
   * the law fails in a run with more clients or turns than the bounds explored, which went up to 3 clients of each role, each taking up to 2 turns, in which the state meets the message,
   * or the law holds only because of the order in which clients send their messages, which a proof must show of the clients and servers together.
 No run where a server records a state that breaks its invariant was found, exploring the law with:
-  * 1 client of each role, each taking up to 1 turn: 40 configurations
-  * 2 clients of each role, each taking up to 1 turn: 516 configurations
-  * 1 client of each role, each taking up to 2 turns: 65 configurations
-  * 2 clients of each role, each taking up to 2 turns: 1713 configurations
-  * 3 clients of each role, each taking up to 1 turn: 8368 configurations
-  * 3 clients of each role, each taking up to 2 turns: 53145 configurations
+  * 1 client of each role, each taking up to 1 turn: 39 configurations
+  * 2 clients of each role, each taking up to 1 turn: 515 configurations
+  * 1 client of each role, each taking up to 2 turns: 64 configurations
+  * 2 clients of each role, each taking up to 2 turns: 1712 configurations
+  * 3 clients of each role, each taking up to 1 turn: 8367 configurations
+  * 3 clients of each role, each taking up to 2 turns: 53144 configurations
 -/
 #guard_msgs in
 example : ∀ depth : Nat, ∀ turns instances : Term,

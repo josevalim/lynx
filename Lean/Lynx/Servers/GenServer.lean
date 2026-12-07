@@ -123,10 +123,13 @@ that raises ends the server with its exception. -/
 and continue. A server that keeps its history starts it once the server's
 `init/1` returns (`initialHistory`), collects each later callback's event
 and then the replies it sent with `GenServer.reply/2` during it (`collect`),
-and records its state and history. Otherwise its history is empty, and the
-state is recorded when the server `publishes` (`observed`). Only the
-server's `init/1` has no event, and the replies it sends are not collected,
-as the server has no record yet. -/
+and records its state and history in its environment, writing what it read,
+so that reading and recording take one step (`Concurrent.State.read`). The
+collector and the invariant cannot change the environment in between, as
+the translator rejects those that read or change the process. Otherwise its
+history is empty, and the state is recorded when the server `publishes`
+(`observed`). Only the server's `init/1` has no event, and the replies it
+sends are not collected, as the server has no record yet. -/
 @[expose] def holds (callbacks : Callbacks) (state : Term) (event : Option Term) (next : Result) : Result :=
   if callbacks.histories then
     .get fun env => do
@@ -135,7 +138,7 @@ as the server has no record yet. -/
         | some event => collect callbacks history event
         | none => initialHistory callbacks
       let history ← collectFresh callbacks history fresh
-      checked callbacks state history (.request (.record (serverRecord state history .nil)) fun _ => next)
+      checked callbacks state history (.set { env with recorded := some (serverRecord state history .nil) } next)
   else checked callbacks state .nil (observed callbacks state next)
 
 /-- A started server: its callback module and callbacks, the process that

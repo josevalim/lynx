@@ -452,6 +452,9 @@ continues with it, or with an error. -/
 private inductive Follows : (Σ β, Result β) → (Σ β, Result β) → Prop where
   | get : Follows ⟨β, next env⟩ ⟨β, .get next⟩
   | set : Follows ⟨β, next⟩ ⟨β, .set env next⟩
+  /-- A read taken with the write right after it (`State.read`). -/
+  | getSet {β : Type} {next : Environment → Result β} {env updated : Environment} {next' : Result β}
+      (set : next env = .set updated next') : Follows ⟨β, next'⟩ ⟨β, .get next⟩
   | spawned : Follows ⟨β, next child⟩ ⟨β, Result.schedule options computation next⟩
   | child : Follows ⟨Term, computation⟩ ⟨β, Result.schedule options computation next⟩
   | send : Follows ⟨β, next⟩ ⟨β, .send destination message next⟩
@@ -500,7 +503,14 @@ private theorem follows_acc {β : Type} (computation : Result β) :
     Acc Follows ⟨β, computation⟩ := by
   induction computation with
   | ok | error => exact ⟨_, fun _ follows => by cases follows⟩
-  | get next ih => exact ⟨_, fun _ follows => by cases follows; exact ih _⟩
+  | get next ih =>
+    exact ⟨_, fun _ follows => by
+      cases follows with
+      | get => exact ih _
+      | @getSet _ _ env _ _ set =>
+        have acc := ih env
+        rw [set] at acc
+        exact acc.inv .set⟩
   | set env next ih => exact ⟨_, fun _ follows => by cases follows; exact ih⟩
   | schedule options child next childIh nextIh =>
     exact ⟨_, fun _ follows => by cases follows <;> first | exact nextIh _ | exact childIh⟩
@@ -627,6 +637,14 @@ private theorem continue_down {processId : PID} {loop : Loop β} {query : Reques
       · exact down_of_below (by rfl) (by simp only [entry, Loop.continue]; exact Below.step .request)
   all_goals exact down_of_below (by rfl) (by simp only [entry, Loop.continue]; exact Below.step .request)
 
+/-- What a read continues with follows it. -/
+private theorem Follows.read {state : State} {processId : PID} {next : Environment → Result β}
+    {env : Environment} : Follows ⟨β, (state.read processId (next env)).2⟩ ⟨β, .get next⟩ := by
+  generalize continued : next env = computation
+  cases computation with
+  | set => exact .getSet continued
+  | _ => simp only [State.read]; rw [← continued]; exact .get
+
 /-- What a step of a process itself leaves follows it. -/
 private theorem own_below {state : State} {processId : PID} {task : Task α} {transition : Transition α}
     (possible : transition ∈ task.own state processId) :
@@ -642,7 +660,7 @@ private theorem own_below {state : State} {processId : PID} {task : Task α} {tr
       (try split at possible) <;> simp_all [Task.returned, Task.ended]
     | get =>
       simp only [Task.own, List.mem_singleton] at possible; subst possible
-      simp only [List.mem_singleton, forall_eq]; refine down_of_below (by rfl) ?_; simp only [entry]; exact Below.step .get
+      simp only [List.mem_singleton, forall_eq]; refine down_of_below (by rfl) ?_; simp only [entry]; exact Below.step .read
     | set =>
       simp only [Task.own, List.mem_singleton] at possible; subst possible
       simp only [List.mem_singleton, forall_eq]; refine down_of_below (by rfl) ?_; simp only [entry]; exact Below.step .set

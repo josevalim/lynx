@@ -1392,7 +1392,15 @@ private def Task.ownEffect (state : State) (processId : PID) : Task α → Effec
     | .error .exhausted => { records := [(processId, fun _ => none)] }
     | .ok _ => state.endEffect processId (.atom "normal")
     | .error exception => state.endEffect processId (exitReason exception)
-    | .get _ => {}
+    | .get next =>
+        -- A read takes the write right after it along (`State.read`).
+        match next (state.view processId) with
+        | .set updated _ => .modify processId fun process =>
+            { process with
+              pdict := updated.pdict
+              recorded := updated.recorded
+              refCounter := max process.refCounter updated.refCounter }
+        | _ => {}
     | .set updated _ => .modify processId fun process =>
         { process with
           pdict := updated.pdict
@@ -1428,9 +1436,11 @@ private theorem Realizes.own {state : State} {processId : PID} {task : Task α} 
     | error exception =>
       cases exception <;> simp only [Task.own, List.mem_singleton] at mem <;> subst mem <;>
         first | exact Realizes.remove _ _ | exact Realizes.ended _ _ _ _ _ _
-    | get =>
+    | get next =>
       simp only [Task.own, List.mem_singleton] at mem; subst mem
-      exact Realizes.refl _
+      simp only [Task.ownEffect]
+      cases next (state.view processId) <;> dsimp only [State.read] <;>
+        first | exact Realizes.refl _ | exact Realizes.modify _ _ _
     | set =>
       simp only [Task.own, List.mem_singleton] at mem; subst mem
       exact Realizes.modify _ _ _

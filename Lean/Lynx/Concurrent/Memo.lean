@@ -781,7 +781,7 @@ theorem State.request_continue {β : Type} {state state' : State} {processId : P
 /-- The task a task becomes as it takes in an input. -/
 @[expose] public def Task.replay (elapsed : PID → Nat → Nat) (task : Task α) : Input → Task α
   | .env view => match task with
-    | ⟨.get next, finish, none, loop⟩ => ⟨next view, finish, none, loop⟩
+    | ⟨.get next, finish, none, loop⟩ => ⟨pastWrite (next view), finish, none, loop⟩
     | task => task
   | .next => match task with
     | ⟨.set _ next, finish, none, loop⟩ => ⟨next, finish, none, loop⟩
@@ -898,7 +898,7 @@ theorem Task.own_replay {state : State} {processId : PID} {task : Task α} {tran
   | get next =>
     simp [Task.own] at mem; subst mem
     simp at member; subst member
-    left; exact ⟨rfl, rfl⟩
+    left; exact ⟨rfl, by simp [Task.ownInput, Task.replay, State.read_snd_eq]⟩
   | set env next =>
     simp [Task.own] at mem; subst mem
     simp at member; subst member

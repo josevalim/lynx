@@ -787,7 +787,10 @@ private theorem Task.ownEffect_steady {state : State} {processId : PID} {task : 
     | schedule options child next =>
       exact ⟨State.spawnEffect_steady _ _ _ (.inl rfl) (.inr rfl),
         fun _ spawns => absurd rfl (spawns options child next)⟩
-    | get => exact all Effect.Steady.empty
+    | get next =>
+      refine all ?_
+      simp only [Task.ownEffect]
+      cases next (state.view processId) <;> first | exact Effect.Steady.empty | steady_modify
     | set => exact all (by simp only [Task.ownEffect]; steady_modify)
     | send => exact all (State.sendEffect_steady _ _ _ _)
     | receive =>

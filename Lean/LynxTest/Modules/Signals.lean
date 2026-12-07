@@ -769,6 +769,34 @@ theorem senders_of_timer :
       reportSender) fun _ => receiveAny)) = true := by
   decide +kernel
 
+/-! ### Reads and writes of a process's own environment -/
+
+/-- Stores a key, makes a reference, and reads the key back. -/
+private def storesThenAllocates : Result := do
+  let _ ← «put/2» dispatcher (.atom "key") (.atom "value")
+  let _ ← «make_ref/0» dispatcher
+  «get/1» dispatcher (.atom "key")
+
+/-- The steps a lone process takes, each with whether it is internal and forced. -/
+private def ownSteps : Nat → Concurrent.Config Term → List (Bool × Bool)
+  | 0, _ => []
+  | fuel + 1, config =>
+    match config.taggedSteps with
+    | [(_, event, next, forced)] => (event matches .internal _, forced) :: ownSteps fuel next
+    | _ => []
+
+/-- `put/2` and `make_ref/0` each read and write the environment in one step
+(`Concurrent.State.read`), forced only when it allocates no reference, and the
+stored key is still there to read. -/
+theorem environment_write_joins_its_read :
+    ownSteps 8 (.running (Concurrent.State.initial {}) [([], Concurrent.Task.root storesThenAllocates)] none false) =
+      [(true, true), (true, false), (true, true), (false, false)] := by
+  decide +kernel
+
+theorem environment_write_is_read_back :
+    Concurrent.check (only (.ok (.atom "value")) ·.outcome) 16 (.start {} storesThenAllocates) = true := by
+  decide +kernel
+
 end LynxTest.Modules.Signals
 
 run_cmd LynxTest.ProofAudit.checkModule `LynxTest.Modules.Signals

@@ -1744,6 +1744,31 @@ inductive ResultRenamed (ρ : Renaming) : PID → {β β' : Type} → (β → β
       (∀ value, ResultRenamed ρ owner related (next value) (next' (value.rename ρ))) →
       ResultRenamed ρ owner related (.request query next) (.request (ρ.request query) next')
 
+/-- Related computations both read alike (`State.read`): both continue with
+related writes, or neither does. -/
+theorem ResultRenamed.read {ρ : Renaming} {owner : PID} {β β' : Type} {related : β → β' → Prop}
+    {computation : Result β} {computation' : Result β'}
+    (renamed : ResultRenamed ρ owner related computation computation')
+    (state state' : State) (processId processId' : PID) :
+    (∃ updated next next', ResultRenamed ρ owner related next next' ∧
+      state.read processId computation = (state.store processId updated, next) ∧
+      state'.read processId' computation' = (state'.store processId' (ρ.envOf owner updated), next')) ∨
+    (state.read processId computation = (state, computation) ∧
+      state'.read processId' computation' = (state', computation')) := by
+  cases renamed with
+  | set env next => exact .inl ⟨env, _, _, next, rfl, rfl⟩
+  | _ => exact .inr ⟨rfl, rfl⟩
+
+/-- Related computations continue past their writes alike (`pastWrite`). -/
+theorem ResultRenamed.pastWrite {ρ : Renaming} {owner : PID} {β β' : Type} {related : β → β' → Prop}
+    {computation : Result β} {computation' : Result β'}
+    (renamed : ResultRenamed ρ owner related computation computation') :
+    ResultRenamed ρ owner related (pastWrite computation) (pastWrite computation') := by
+  have kept := renamed
+  cases renamed with
+  | set env next => exact next
+  | _ => exact kept
+
 /-- Answers to renamed requests of a process. -/
 inductive AnswerRenamed (ρ : Renaming) (owner : PID) {β β' : Type} (related : β → β' → Prop) :
     Answer β → Answer β' → Prop
@@ -2519,7 +2544,11 @@ theorem own_rename {α : Type} {outcome : α → α → Prop} (state : State) (f
   | get nexts =>
     simp only [Task.own]
     rw [view_state]
-    exact .cons (proceed _ _ _ (by rfl) (nexts _ (ρ.view_fits fits alive))) .nil
+    rcases (nexts _ (ρ.view_fits fits alive)).read state (ρ.state state) processId (ρ.name processId) with
+      ⟨updated, after, after', renamed, read, read'⟩ | ⟨read, read'⟩ <;> rw [read, read']
+    · rw [← state_store]
+      exact .cons (proceed _ _ _ (by rfl) renamed) .nil
+    · exact .cons (proceed _ _ _ (by rfl) (nexts _ (ρ.view_fits fits alive))) .nil
   | set env next =>
     simp only [Task.own]
     rw [← state_store]
@@ -3446,7 +3475,8 @@ private theorem own {α : Type} (processId : PID) (alive : state.alive processId
       exact (terminate _ _).trans' (publishRecorded _ _)
   | get next =>
     unfold Task.own at mem; dsimp only at mem
-    simp only [List.mem_singleton] at mem; subst mem; exact refl _ _
+    simp only [List.mem_singleton] at mem; subst mem
+    exact State.read_fst (P := fun next => Grows state next _) _ (refl _ _) fun _ => store _ _
   | set env next =>
     unfold Task.own at mem; dsimp only at mem
     simp only [List.mem_singleton] at mem; subst mem; exact store _ _

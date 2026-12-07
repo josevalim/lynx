@@ -291,7 +291,9 @@ inductive Request where
   /-- Keep a state in the requester's environment (`Environment.recorded`) for
   a law's checks to read at the end of a run, replying `ok`. No other process
   reads it, so every run takes the step alone. Only the library records, for
-  laws over servers. -/
+  laws over servers. Servers that keep their histories write their record
+  with `Result.set` instead, right after reading it, so that both take one
+  step (`Lynx.Servers.GenServer.holds`). -/
   | record (recorded : Term)
   /-- Continue with any value of a domain. The requester waits for the value
   (`Wait.choose`), and continuing with each one is a step of its own

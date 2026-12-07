@@ -49,7 +49,9 @@ private structure Broken where
   state : Term
   first : Bool
 
-/-- How many times a server recorded a state in a run's events. -/
+/-- How many times a server recorded a state in a run's events. Laws whose
+servers keep their histories, which write their record with `Result.set`,
+never reach the search. -/
 private def records (index : Nat) (events : List Event) : Nat :=
   events.foldl (fun count event => match event with
     | .request pid (.record _) _ => if pid == [index + 1] then count + 1 else count
