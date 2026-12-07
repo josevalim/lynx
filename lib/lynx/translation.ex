@@ -167,7 +167,8 @@ defmodule Lynx.Translation do
   Each law is a map with `:name` (`{name, vars}`, with `Lynx.Var` arguments),
   one of `:ensures` and `:reaches` (the predicate function name), an
   optional `:requires` (the precondition function name), and `:proof` (a binary
-  or `Lynx.Lean`). Laws over servers also have `:config`, `:bound` (`[turns: k,
+  or `Lynx.Lean`). Laws over servers also have `:servers` and `:clients`, keyword
+  lists from names to `{module, argument}`, `:bound` (`[turns: k,
   instances: n]`, `[turns: :infinity, instances: n]` or `:infinity`, both for
   a law stating no property of its own), optional `:invariants`, a list of
   `{server name, function name}`, each a property of that server's state
@@ -223,7 +224,7 @@ defmodule Lynx.Translation do
 
   defp law!(%{name: {name, params}} = law) when is_atom(name) and is_list(params) do
     for key <- Map.keys(law),
-        key not in ~w(name requires ensures reaches invariants publishes history proof config bound trust)a do
+        key not in ~w(name requires ensures reaches invariants publishes history proof servers clients bound trust)a do
       raise ArgumentError, "unknown law key #{inspect(key)} in #{inspect(law)}"
     end
 
@@ -297,9 +298,20 @@ defmodule Lynx.Translation do
 
     server =
       case law do
-        %{config: config} -> server_config!(name, names, config, law[:bound])
-        %{bound: _} -> raise ArgumentError, "law #{name} accepts :bound only with :config"
-        %{} -> nil
+        %{servers: servers, clients: clients} ->
+          server_entries!(name, names, servers, clients, law[:bound])
+
+        %{servers: _} ->
+          raise ArgumentError, "law #{name} runs servers, so it requires :clients"
+
+        %{clients: _} ->
+          raise ArgumentError, "law #{name} runs clients, so it requires :servers"
+
+        %{bound: _} ->
+          raise ArgumentError, "law #{name} accepts :bound only with :servers and :clients"
+
+        %{} ->
+          nil
       end
 
     # Each invariant is checked by the loop of the server it names, so it is
@@ -317,7 +329,7 @@ defmodule Lynx.Translation do
 
                 _ ->
                   raise ArgumentError,
-                        "law #{name} :invariants must map servers its :config runs to " <>
+                        "law #{name} :invariants must map names in its :servers to " <>
                           "function names, got: #{inspect(entry)}"
               end
             end
@@ -326,7 +338,7 @@ defmodule Lynx.Translation do
 
         %{invariants: other} ->
           raise ArgumentError,
-                "law #{name} :invariants must map servers its :config runs to function " <>
+                "law #{name} :invariants must map names in its :servers to function " <>
                   "names, got: #{inspect(other)}"
 
         %{} ->
@@ -340,7 +352,7 @@ defmodule Lynx.Translation do
 
         %{publishes: other} ->
           raise ArgumentError,
-                "law #{name} :publishes must be a boolean with :config, got: #{inspect(other)}"
+                "law #{name} :publishes must be a boolean with :servers, got: #{inspect(other)}"
 
         %{} ->
           server
@@ -360,7 +372,7 @@ defmodule Lynx.Translation do
 
         %{history: other} ->
           raise ArgumentError,
-                "law #{name} :history must be a boolean with :config, got: #{inspect(other)}"
+                "law #{name} :history must be a boolean with :servers, got: #{inspect(other)}"
 
         %{} ->
           server
@@ -422,8 +434,9 @@ defmodule Lynx.Translation do
   end
 
   # The servers and client roles of a server law as {name, module, argument} in
-  # name order, with arguments as Core whose law variables are its parameters.
-  defp server_config!(name, names, config, bound) do
+  # the order given, with arguments as Core whose law variables are its
+  # parameters.
+  defp server_entries!(name, names, servers, roles, bound) do
     # A server's state is passed to its invariant as `state`, and the
     # servers and clients to the ensures or reaches property as `servers`
     # and `clients`. A law over any number of clients and turns takes them as
@@ -432,18 +445,6 @@ defmodule Lynx.Translation do
         var in names do
       raise ArgumentError, "law #{name} runs servers, so no variable may be named #{var}"
     end
-
-    {servers, roles} =
-      case config do
-        %{servers: servers, clients: clients} = config
-        when map_size(config) == 2 and is_map(servers) and is_map(clients) ->
-          {servers, clients}
-
-        _ ->
-          raise ArgumentError,
-                "law #{name} :config must be a map with :servers and :clients maps, " <>
-                  "got: #{inspect(config)}"
-      end
 
     # Either order of the bound's options is accepted.
     bound = if is_list(bound) and Keyword.keyword?(bound), do: Enum.sort(bound), else: bound
@@ -469,10 +470,17 @@ defmodule Lynx.Translation do
     vars = Map.new(names, fn var -> {var, :cerl.c_var(var)} end)
 
     entries = fn entries, kind ->
-      for {entry, spec} <- Enum.sort(entries) do
+      if not (is_list(entries) and Keyword.keyword?(entries) and
+                entries == Enum.uniq_by(entries, &elem(&1, 0))) do
+        raise ArgumentError,
+              "law #{name} #{kind} must be a keyword list of unique names, got: " <>
+                inspect(entries)
+      end
+
+      for {entry, spec} <- entries do
         case spec do
-          {module, arg} when is_atom(entry) and is_atom(module) ->
-            {entry, module, config_core!(name, arg, vars)}
+          {module, arg} when is_atom(module) ->
+            {entry, module, argument_core!(name, kind, arg, vars)}
 
           _ ->
             raise ArgumentError,
@@ -483,8 +491,8 @@ defmodule Lynx.Translation do
     end
 
     %{
-      servers: entries.(servers, "servers"),
-      roles: entries.(roles, "clients"),
+      servers: entries.(servers, ":servers"),
+      roles: entries.(roles, ":clients"),
       names: Map.new(servers, fn {entry, _} -> {entry, true} end),
       invariants: %{},
       turns: turns,
@@ -552,39 +560,49 @@ defmodule Lynx.Translation do
     end
   end
 
-  # A configuration argument as Core, with each law variable in place of its
+  # A server or client argument as Core, with each law variable in place of its
   # Lynx.Var.
-  defp config_core!(name, %Lynx.Var{name: var} = value, vars) do
+  defp argument_core!(name, kind, %Lynx.Var{name: var} = value, vars) do
     case vars do
       %{^var => core} ->
         core
 
       %{} ->
-        raise ArgumentError, "law #{name} :config uses an unknown variable: #{inspect(value)}"
+        raise ArgumentError, "law #{name} #{kind} uses an unknown variable: #{inspect(value)}"
     end
   end
 
-  defp config_core!(name, tuple, vars) when is_tuple(tuple),
+  defp argument_core!(name, kind, tuple, vars) when is_tuple(tuple),
     do:
-      tuple |> Tuple.to_list() |> Enum.map(&config_core!(name, &1, vars)) |> :cerl.c_tuple_skel()
+      tuple
+      |> Tuple.to_list()
+      |> Enum.map(&argument_core!(name, kind, &1, vars))
+      |> :cerl.c_tuple_skel()
 
-  defp config_core!(name, [head | tail], vars),
-    do: :cerl.c_cons_skel(config_core!(name, head, vars), config_core!(name, tail, vars))
+  defp argument_core!(name, kind, [head | tail], vars),
+    do:
+      :cerl.c_cons_skel(
+        argument_core!(name, kind, head, vars),
+        argument_core!(name, kind, tail, vars)
+      )
 
-  defp config_core!(name, map, vars) when is_map(map) do
+  defp argument_core!(name, kind, map, vars) when is_map(map) do
     pairs =
       for {key, value} <- map |> Map.to_list() |> Enum.sort() do
-        :cerl.c_map_pair(config_core!(name, key, vars), config_core!(name, value, vars))
+        :cerl.c_map_pair(
+          argument_core!(name, kind, key, vars),
+          argument_core!(name, kind, value, vars)
+        )
       end
 
     :cerl.c_map(pairs)
   end
 
-  defp config_core!(name, value, _vars) do
+  defp argument_core!(name, kind, value, _vars) do
     if :cerl.is_literal_term(value) do
       :cerl.abstract(value)
     else
-      raise ArgumentError, "law #{name} :config must contain only data, got: #{inspect(value)}"
+      raise ArgumentError, "law #{name} #{kind} must contain only data, got: #{inspect(value)}"
     end
   end
 

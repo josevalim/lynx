@@ -257,10 +257,8 @@ defmodule Lynx.ServersTest do
     # (`lynx_check` without `trust: :native`) leaving unknown a law argument the clients receive but
     # never read.
     server_law bumps_count(argument),
-      config: %{
-        servers: %{counter: {Counter, 0}},
-        clients: %{bumpers: {ChoosingBumper, argument}}
-      },
+      servers: [counter: {Counter, 0}],
+      clients: [bumpers: {ChoosingBumper, argument}],
       bound: [turns: 1, instances: 2],
       ensures: counted?(servers.counter, clients.bumpers),
       proof: ~LEAN"""
@@ -271,7 +269,8 @@ defmodule Lynx.ServersTest do
     # checked in compiled code, and `lynx_counterexample` on a law that holds.
     # The kernel checks of invariants are in Lean/LynxTest/Servers.lean.
     server_law clients_see_behind,
-      config: %{servers: %{counter: {Counter, 0}}, clients: %{bumpers: {SeeingBumper, nil}}},
+      servers: [counter: {Counter, 0}],
+      clients: [bumpers: {SeeingBumper, nil}],
       bound: [turns: 1, instances: 2],
       invariants: [counter: is_integer(state) and state >= 0],
       ensures: behind?(servers.counter, clients.bumpers),
@@ -285,7 +284,8 @@ defmodule Lynx.ServersTest do
     # exploring every clause: each client's first clause skips, so reaching a
     # run where the second one bumped needs its other clause.
     server_law bumpers_may_bump,
-      config: %{servers: %{counter: {Counter, 0}}, clients: %{bumpers: {ChoosingBumper, nil}}},
+      servers: [counter: {Counter, 0}],
+      clients: [bumpers: {ChoosingBumper, nil}],
       bound: [turns: 1, instances: 2],
       reaches: match?([_, %{state: %{bumps: 1}}], clients.bumpers),
       proof: ~LEAN"""
@@ -298,10 +298,8 @@ defmodule Lynx.ServersTest do
     # `requires:` case by case.
     server_law bumpers_may_finish(most),
       requires: most in [1, 2],
-      config: %{
-        servers: %{counter: {Counter, 0}},
-        clients: %{bumpers: {CountingBumper, %CountingBumper{most: most}}}
-      },
+      servers: [counter: {Counter, 0}],
+      clients: [bumpers: {CountingBumper, %CountingBumper{most: most}}],
       bound: [turns: 1, instances: 2],
       reaches: true,
       proof: ~LEAN"""
@@ -316,7 +314,8 @@ defmodule Lynx.ServersTest do
     # `requires:` admits.
     server_law counter_counts(start),
       requires: is_integer(start) and start >= 0,
-      config: %{servers: %{counter: {Counter, start}}, clients: %{bumpers: {Bumper, nil}}},
+      servers: [counter: {Counter, start}],
+      clients: [bumpers: {Bumper, nil}],
       bound: :infinity,
       invariants: [counter: is_integer(state) and state >= 0],
       proof: ~LEAN"""
@@ -352,7 +351,8 @@ defmodule Lynx.ServersTest do
     # value that applies another, in a program whose function values may call
     # the counter, so it holds only from a call depth of its own.
     server_law counter_stays_integer,
-      config: %{servers: %{counter: {Counter, 0}}, clients: %{bumpers: {CallingBumper, nil}}},
+      servers: [counter: {Counter, 0}],
+      clients: [bumpers: {CallingBumper, nil}],
       bound: :infinity,
       invariants: [counter: :lists.all(fn x -> :lists.all(&is_integer/1, [x]) end, [state])],
       proof: ~LEAN"""
@@ -417,10 +417,8 @@ defmodule Lynx.ServersTest do
     dynamic(&:erlang.is_atom/1)
 
     server_law flipper_flips,
-      config: %{
-        servers: %{counter: {Flipper, false}},
-        clients: %{bumpers: {CheckingBumper, :erlang}}
-      },
+      servers: [counter: {Flipper, false}],
+      clients: [bumpers: {CheckingBumper, :erlang}],
       bound: [turns: :infinity, instances: 1],
       invariants: [counter: is_boolean(state)],
       trust: :native,
@@ -468,7 +466,8 @@ defmodule Lynx.ServersTest do
     # with, most recent first: the reply the second call's callback sent is
     # listed before the call's own event.
     server_law pairing_pairs,
-      config: %{servers: %{pairing: {Pairing, nil}}, clients: %{pairers: {Pairer, nil}}},
+      servers: [pairing: {Pairing, nil}],
+      clients: [pairers: {Pairer, nil}],
       bound: [turns: 1, instances: 2],
       history: true,
       invariants: [
@@ -491,10 +490,8 @@ defmodule Lynx.ServersTest do
 
     server_law flipper_flips_by_name(start),
       requires: start in [false, true],
-      config: %{
-        servers: %{counter: {Flipper, start}},
-        clients: %{bumpers: {NamingBumper, GenServer}}
-      },
+      servers: [counter: {Flipper, start}],
+      clients: [bumpers: {NamingBumper, GenServer}],
       bound: [turns: :infinity, instances: 2],
       trust: :native,
       proof: ~LEAN"""

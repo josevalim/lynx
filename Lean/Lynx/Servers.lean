@@ -141,12 +141,12 @@ once, unless a function value it applies needs a process, which gives
   | _ => .atom "lynx_impure"
 
 /-- The pids of the servers the root will start, its first children, in
-order, by name. -/
+order, keyed by name. -/
 @[expose] def serverPids (servers : List Term) : List (Term × List PID) :=
   (servers.zipIdx 1).map fun (name, index) => (name, [[index]])
 
 /-- The pids of the clients the root will start after `count` servers, role by
-role, by name. -/
+role, keyed by name. -/
 @[expose] def clientPids (count : Nat) (roles : List Term) (instances : Nat) :
     List (Term × List PID) :=
   (roles.zipIdx 0).map fun (name, index) => (name,

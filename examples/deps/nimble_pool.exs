@@ -220,10 +220,8 @@ defmodule NimblePoolProofsTest do
     # Whatever each borrower chooses, the pool keeps pool_ok?/2 as it runs,
     # and every run ends.
     server_law lazy_pools_stay_consistent,
-      config: %{
-        servers: %{pool: {NimblePool, {Resource, %{next: 0, out: 0}, 1, true, nil, -1}}},
-        clients: %{borrowers: {Borrower, nil}}
-      },
+      servers: [pool: {NimblePool, {Resource, %{next: 0, out: 0}, 1, true, nil, -1}}],
+      clients: [borrowers: {Borrower, nil}],
       bound: [turns: 1, instances: 2],
       invariants: [pool: pool_ok?(state, 1)],
       ensures: true,
@@ -233,10 +231,8 @@ defmodule NimblePoolProofsTest do
       """
 
     server_law eager_pools_stay_consistent,
-      config: %{
-        servers: %{pool: {NimblePool, {Resource, %{next: 0, out: 0}, 1, false, nil, -1}}},
-        clients: %{borrowers: {Borrower, nil}}
-      },
+      servers: [pool: {NimblePool, {Resource, %{next: 0, out: 0}, 1, false, nil, -1}}],
+      clients: [borrowers: {Borrower, nil}],
       bound: [turns: 1, instances: 2],
       invariants: [pool: pool_ok?(state, 1)],
       ensures: true,
@@ -247,10 +243,8 @@ defmodule NimblePoolProofsTest do
 
     # Every borrower finishes, and the pool ends drained?/2.
     server_law lazy_borrowers_finish,
-      config: %{
-        servers: %{pool: {NimblePool, {Resource, %{next: 0, out: 0}, 1, true, nil, -1}}},
-        clients: %{borrowers: {Borrower, nil}}
-      },
+      servers: [pool: {NimblePool, {Resource, %{next: 0, out: 0}, 1, true, nil, -1}}],
+      clients: [borrowers: {Borrower, nil}],
       bound: [turns: 1, instances: 2],
       ensures: drained?(servers.pool, 1),
       trust: @trust,
@@ -259,10 +253,8 @@ defmodule NimblePoolProofsTest do
       """
 
     server_law eager_borrowers_finish,
-      config: %{
-        servers: %{pool: {NimblePool, {Resource, %{next: 0, out: 0}, 1, false, nil, -1}}},
-        clients: %{borrowers: {Borrower, nil}}
-      },
+      servers: [pool: {NimblePool, {Resource, %{next: 0, out: 0}, 1, false, nil, -1}}],
+      clients: [borrowers: {Borrower, nil}],
       bound: [turns: 1, instances: 2],
       ensures: drained?(servers.pool, 1),
       trust: @trust,

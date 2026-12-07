@@ -426,60 +426,110 @@ defmodule Lynx.CaseTest do
   end
 
   describe "errors" do
+    # The description of the error that compiling a module raises.
+    defp description(compile), do: assert_raise(CompileError, compile).description
+
     test "requires local calls with unique named variable arguments" do
-      for {call, reason} <- [
-            {quote(do: Other.checked(x)), "law must be a local function call"},
-            {quote(do: checked(1)), "law arguments must be named variables"},
-            {quote(do: checked({x, y})), "law arguments must be named variables"},
-            {quote(do: checked(_)), "law arguments must be named variables"},
-            {quote(do: checked(x, x)), "law arguments must be unique"}
-          ] do
-        error =
-          assert_raise CompileError, fn ->
-            Code.eval_quoted(
-              quote do
-                defmodule InvalidArguments do
-                  use ExUnit.Case, register: false
-                  use Lynx.Case
+      assert description(fn ->
+               defmodule InvalidArguments do
+                 use ExUnit.Case, register: false
+                 use Lynx.Case
 
-                  laws "invalid" do
-                    law unquote(call), ensures: true
-                  end
-                end
-              end
-            )
-          end
+                 laws "invalid" do
+                   law Other.checked(x), ensures: true
+                 end
+               end
+             end) == "law must be a local function call"
 
-        assert %CompileError{description: ^reason} = error
-      end
+      assert description(fn ->
+               defmodule InvalidArguments do
+                 use ExUnit.Case, register: false
+                 use Lynx.Case
+
+                 laws "invalid" do
+                   law checked(1), ensures: true
+                 end
+               end
+             end) == "law arguments must be named variables"
+
+      assert description(fn ->
+               defmodule InvalidArguments do
+                 use ExUnit.Case, register: false
+                 use Lynx.Case
+
+                 laws "invalid" do
+                   law checked({x, y}), ensures: true
+                 end
+               end
+             end) == "law arguments must be named variables"
+
+      assert description(fn ->
+               defmodule InvalidArguments do
+                 use ExUnit.Case, register: false
+                 use Lynx.Case
+
+                 laws "invalid" do
+                   law checked(_), ensures: true
+                 end
+               end
+             end) == "law arguments must be named variables"
+
+      assert description(fn ->
+               defmodule InvalidArguments do
+                 use ExUnit.Case, register: false
+                 use Lynx.Case
+
+                 laws "invalid" do
+                   law checked(x, x), ensures: true
+                 end
+               end
+             end) == "law arguments must be unique"
     end
 
     test "requires an ensures or reaches property and a Lean proof value" do
-      for {options, reason} <- [
-            {:invalid, "law options must be a keyword list"},
-            {[requires: true], "law requires the :ensures or :reaches option to be given"},
-            {[ensures: true, reaches: true], "law accepts only one of :ensures and :reaches"},
-            {quote(do: [ensures: true, proof: ~LEAN"rfl"x]),
-             "~LEAN requires a literal string without modifiers"}
-          ] do
-        error =
-          assert_raise CompileError, fn ->
-            Code.eval_quoted(
-              quote do
-                defmodule InvalidOptions do
-                  use ExUnit.Case, register: false
-                  use Lynx.Case
+      assert description(fn ->
+               defmodule InvalidOptions do
+                 use ExUnit.Case, register: false
+                 use Lynx.Case
 
-                  laws "invalid" do
-                    law checked, unquote(options)
-                  end
-                end
-              end
-            )
-          end
+                 laws "invalid" do
+                   law checked, :invalid
+                 end
+               end
+             end) == "law options must be a keyword list"
 
-        assert %CompileError{description: ^reason} = error
-      end
+      assert description(fn ->
+               defmodule InvalidOptions do
+                 use ExUnit.Case, register: false
+                 use Lynx.Case
+
+                 laws "invalid" do
+                   law checked, requires: true
+                 end
+               end
+             end) == "law requires the :ensures or :reaches option to be given"
+
+      assert description(fn ->
+               defmodule InvalidOptions do
+                 use ExUnit.Case, register: false
+                 use Lynx.Case
+
+                 laws "invalid" do
+                   law checked, ensures: true, reaches: true
+                 end
+               end
+             end) == "law accepts only one of :ensures and :reaches"
+
+      assert description(fn ->
+               defmodule InvalidOptions do
+                 use ExUnit.Case, register: false
+                 use Lynx.Case
+
+                 laws "invalid" do
+                   law checked, ensures: true, proof: ~LEAN"rfl"x
+                 end
+               end
+             end) == "~LEAN requires a literal string without modifiers"
 
       assert_raise ArgumentError, "proof must be a Lynx.Lean value", fn ->
         defmodule InvalidProof do
@@ -493,56 +543,106 @@ defmodule Lynx.CaseTest do
       end
     end
 
+    test "requires servers, clients and a bound" do
+      assert description(fn ->
+               defmodule MissingOptions do
+                 use ExUnit.Case, register: false
+                 use Lynx.Case
+
+                 laws "invalid" do
+                   server_law checked, clients: [], bound: [turns: 1, instances: 1], ensures: true
+                 end
+               end
+             end) == "server law requires the :servers option to be given"
+
+      assert description(fn ->
+               defmodule MissingOptions do
+                 use ExUnit.Case, register: false
+                 use Lynx.Case
+
+                 laws "invalid" do
+                   server_law checked, servers: [], bound: [turns: 1, instances: 1], ensures: true
+                 end
+               end
+             end) == "server law requires the :clients option to be given"
+
+      assert description(fn ->
+               defmodule MissingOptions do
+                 use ExUnit.Case, register: false
+                 use Lynx.Case
+
+                 laws "invalid" do
+                   server_law checked, servers: [], clients: [], ensures: true
+                 end
+               end
+             end) == "server law requires the :bound option to be given"
+    end
+
     test "requires invariants to map server names to properties" do
-      for {options, reason} <- [
-            {quote(do: [invariants: true]),
-             "server law :invariants must be a keyword list from server names to properties"},
-            {quote(do: [invariants: [lock: true, lock: false]]),
-             "server law :invariants must be a keyword list from server names to properties"},
-            {quote(do: [history: :yes]), "server law :history must be a boolean, got: :yes"}
-          ] do
-        options =
-          quote(do: [config: %{}, bound: [turns: 1, instances: 1], ensures: true]) ++ options
+      assert description(fn ->
+               defmodule InvalidInvariants do
+                 use ExUnit.Case, register: false
+                 use Lynx.Case
 
-        error =
-          assert_raise CompileError, fn ->
-            Code.eval_quoted(
-              quote do
-                defmodule InvalidInvariants do
-                  use ExUnit.Case, register: false
-                  use Lynx.Case
+                 laws "invalid" do
+                   server_law checked,
+                     servers: [],
+                     clients: [],
+                     bound: [turns: 1, instances: 1],
+                     ensures: true,
+                     invariants: true
+                 end
+               end
+             end) ==
+               "server law :invariants must be a keyword list from server names to properties"
 
-                  laws "invalid" do
-                    server_law checked, unquote(options)
-                  end
-                end
-              end
-            )
-          end
+      assert description(fn ->
+               defmodule InvalidInvariants do
+                 use ExUnit.Case, register: false
+                 use Lynx.Case
 
-        assert %CompileError{description: ^reason} = error
-      end
+                 laws "invalid" do
+                   server_law checked,
+                     servers: [],
+                     clients: [],
+                     bound: [turns: 1, instances: 1],
+                     ensures: true,
+                     invariants: [lock: true, lock: false]
+                 end
+               end
+             end) ==
+               "server law :invariants must be a keyword list from server names to properties"
 
-      error =
-        assert_raise CompileError, fn ->
-          Code.eval_quoted(
-            quote do
-              defmodule InvalidStateArgument do
-                use ExUnit.Case, register: false
-                use Lynx.Case
+      assert description(fn ->
+               defmodule InvalidInvariants do
+                 use ExUnit.Case, register: false
+                 use Lynx.Case
 
-                laws "invalid" do
-                  server_law checked(state),
-                    config: %{},
-                    bound: [turns: 1, instances: 1],
-                    ensures: true
-                end
-              end
-            end
-          )
-        end
+                 laws "invalid" do
+                   server_law checked,
+                     servers: [],
+                     clients: [],
+                     bound: [turns: 1, instances: 1],
+                     ensures: true,
+                     history: :yes
+                 end
+               end
+             end) == "server law :history must be a boolean, got: :yes"
 
-      assert %CompileError{description: "server law arguments cannot be named state"} = error
+      assert description(fn ->
+               defmodule InvalidStateArgument do
+                 use ExUnit.Case, register: false
+                 use Lynx.Case
+
+                 laws "invalid" do
+                   server_law checked(state),
+                     servers: [],
+                     clients: [],
+                     bound: [turns: 1, instances: 1],
+                     ensures: true
+                 end
+               end
+             end) == "server law arguments cannot be named state"
     end
 
     test "evaluates options that are data in the module body, as the group verifies them" do
@@ -559,7 +659,8 @@ defmodule Lynx.CaseTest do
 
         laws "bound" do
           server_law unbounded,
-            config: %{servers: %{}, clients: %{}},
+            servers: [],
+            clients: [],
             bound: @bound,
             ensures: true
         end
@@ -587,22 +688,19 @@ defmodule Lynx.CaseTest do
       diagnostics =
         ExUnit.CaptureIO.capture_io(:stderr, fn ->
           assert_raise CompileError, fn ->
-            Code.eval_quoted(
-              quote do
-                defmodule InvalidHiddenStates do
-                  use ExUnit.Case, register: false
-                  use Lynx.Case
-                  require HiddenStates
+            defmodule InvalidHiddenStates do
+              use ExUnit.Case, register: false
+              use Lynx.Case
+              require HiddenStates
 
-                  laws "invalid" do
-                    server_law checked,
-                      config: %{},
-                      bound: [turns: 1, instances: 1],
-                      ensures: HiddenStates.servers() == []
-                  end
-                end
+              laws "invalid" do
+                server_law checked,
+                  servers: [],
+                  clients: [],
+                  bound: [turns: 1, instances: 1],
+                  ensures: HiddenStates.servers() == []
               end
-            )
+            end
           end
         end)
 
@@ -613,22 +711,19 @@ defmodule Lynx.CaseTest do
       diagnostics =
         ExUnit.CaptureIO.capture_io(:stderr, fn ->
           assert_raise CompileError, fn ->
-            Code.eval_quoted(
-              quote do
-                defmodule InvalidHistory do
-                  use ExUnit.Case, register: false
-                  use Lynx.Case
+            defmodule InvalidHistory do
+              use ExUnit.Case, register: false
+              use Lynx.Case
 
-                  laws "invalid" do
-                    server_law checked,
-                      config: %{},
-                      bound: [turns: 1, instances: 1],
-                      invariants: [counter: history == []],
-                      ensures: true
-                  end
-                end
+              laws "invalid" do
+                server_law checked,
+                  servers: [],
+                  clients: [],
+                  bound: [turns: 1, instances: 1],
+                  invariants: [counter: history == []],
+                  ensures: true
               end
-            )
+            end
           end
         end)
 
