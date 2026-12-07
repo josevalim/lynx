@@ -73,6 +73,19 @@ defmodule Lynx.Runner.PreludesTest do
       Lynx.Commands.verify!(@lean_dir, files, postlude: clash)
     end
 
+    # The second Shared imports a module, so it would sort after the first.
+    once = write_modules(tmp_dir, "once", %{"Shared.lean" => header})
+
+    twice =
+      write_modules(tmp_dir, "twice", %{
+        "Shared.lean" => header <> "import Helper\n",
+        "Helper.lean" => header
+      })
+
+    assert_raise RuntimeError, ~r/module Shared is already defined/, fn ->
+      Lynx.Commands.verify!(@lean_dir, files, postlude: [once, twice])
+    end
+
     names = write_modules(tmp_dir, "names", %{"my-file.lean" => header})
 
     assert_raise RuntimeError, ~r/module paths must be Lean identifiers/, fn ->
@@ -104,9 +117,12 @@ defmodule Lynx.Runner.PreludesTest do
       write_modules(tmp_dir, "postlude", %{
         ".#Editing.lean" => "not Lean",
         "Missing.lean" => header <> "import Not.A.Module\n",
-        "Dependent.lean" => header <> "import Missing\n",
         "Fine.lean" => header
       })
+
+    # Modules of several directories may import each other.
+    dependent =
+      write_modules(tmp_dir, "dependent", %{"Dependent.lean" => header <> "import Missing\n"})
 
     files = [file(@literal_erl, "Elixir.Alone", [definition("value", success())])]
 
@@ -115,7 +131,7 @@ defmodule Lynx.Runner.PreludesTest do
              %{module: "Fine", status: :ok},
              %{module: "Missing", status: :error, diagnostics: [%{message: message}]},
              %{module: "Dependent", status: :skipped}
-           ] = Lynx.Commands.verify!(@lean_dir, files, postlude: postlude)
+           ] = Lynx.Commands.verify!(@lean_dir, files, postlude: [postlude, dependent])
 
     assert message =~ "unknown module prefix 'Not'"
   end

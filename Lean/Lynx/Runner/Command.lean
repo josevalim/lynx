@@ -50,17 +50,18 @@ and their dependencies are written in Lean's export format, for checking with
 Verified artifacts are cached below `cache_dir/lean-VERSION-HASH`, using Lake’s compiled artifact hashes.
 Only successful elaboration and axiom audits are cached; updates include a `cached` Boolean.
 Input files are an ordered array of {file, module, imports, contents} objects.
-Requests may include `prelude_dir` and `postlude_dir`, directories of Lean modules: each
-`.lean` file below one is a module named by its path, such as `Bdd.Core` for
-`Bdd/Core.lean`, elaborated as written after its header's imports, which it declares as
-`import` or `public import` as usual. Path components must be Lean identifiers; hidden
-entries are skipped and links to directories rejected. Preludes verify first, then the
-input files without laws, then postludes, then laws, each module after the modules it
-imports. Input files import every prelude before their embedded proofs and termination
+Requests may include `prelude_dirs` and `postlude_dirs`, arrays of directories of Lean
+modules: each `.lean` file below one is a module named by its path below it, such as
+`Bdd.Core` for `Bdd/Core.lean`, elaborated as written after its header's imports, which it
+declares as `import` or `public import` as usual. The modules of every directory of a kind
+are ordered together, so they may import each other. Path components must be Lean
+identifiers; hidden entries are skipped and links to directories rejected. Preludes verify
+first, then the input files without laws, then postludes, then laws, each module after the
+modules it imports. Input files import every prelude before their embedded proofs and termination
 suffixes are parsed, and laws also import every postlude; no declarations leak through
 request order. Requests fail when these modules import each other in a cycle, when a
 prelude imports an input file or postlude, when a postlude imports laws, or when a module
-is named like an input file or a runtime module. A module whose header imports a module
+is named like another, an input file or a runtime module. A module whose header imports a module
 that cannot be loaded fails alone, and the files importing it are skipped.
 Theorem nodes contain name, named params, an optional requires helper, an ensures or a
 reaches helper, and a proof object, with an optional file where its source was written, which defaults to
@@ -1267,7 +1268,7 @@ private def withCacheKeys (files : Array Json) : Array Json := Id.run do
 
 private def runFiles (j : Json) (cache : IO.Ref (Option Runtime)) (emit : Json → IO Unit) : IO Unit := do
   let (files, options) ← IO.ofExcept do
-    fields j ["command", "version", "files", "prelude_dir", "postlude_dir", "cache_dir", "options",
+    fields j ["command", "version", "files", "prelude_dirs", "postlude_dirs", "cache_dir", "options",
       "export", "debug_dir", "debug", "check_source"]
     pure (← arr j "files", ← optionCommands j)
   let cacheDirectory? := (str j "cache_dir").toOption.map System.FilePath.mk
@@ -1280,15 +1281,25 @@ private def runFiles (j : Json) (cache : IO.Ref (Option Runtime)) (emit : Json �
     | "olean" => pure (some { dir, always := true, mode := .olean : Debug })
     | mode => throw s!"unsupported debug mode '{mode}'"
   let checkSource := (field j "check_source" >>= (·.getBool?)).toOption.getD false
-  let directories := ["prelude_dir", "postlude_dir"].any fun key => (str j key).isOk
+  let directories := ["prelude_dirs", "postlude_dirs"].any fun key => (field j key).isOk
   unless files.isEmpty && !directories do
     -- Directory modules are named and ordered before the runtime loads, so
-    -- requests whose directories cannot be fail at once.
+    -- requests whose directories cannot be fail at once. The modules of every
+    -- directory of a kind are ordered together, so they may import each other.
     let directory (key : String) : IO (Array SourceModule) := do
-      let .ok dir := str j key | return #[]
-      sortModules (← directoryModules dir)
-    let preludes ← directory "prelude_dir"
-    let postludes ← directory "postlude_dir"
+      let .ok value := field j key | return #[]
+      let some dirs := value.getArr?.toOption.bind (·.mapM (·.getStr?.toOption))
+        | throw (IO.userError s!"{key} must be an array of directories")
+      let modules ← dirs.foldlM (fun modules dir => return modules ++ (← directoryModules dir)) #[]
+      -- Sorting keeps one module of each name, so names are checked first.
+      let mut names : NameSet := {}
+      for module in modules do
+        if names.contains module.name then
+          throw (IO.userError s!"{module.path}: module {module.name} is already defined")
+        names := names.insert module.name
+      sortModules modules
+    let preludes ← directory "prelude_dirs"
+    let postludes ← directory "postlude_dirs"
     let runtime ← getRuntime cache
     -- Options change elaboration, so artifacts are cached per set of options.
     let optionKey := if options.isEmpty then "" else

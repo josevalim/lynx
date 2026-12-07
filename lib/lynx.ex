@@ -708,12 +708,13 @@ defmodule Lynx do
     * `:dynamic` - a list of `{module, function, arity}` that calls by name may
       reach, as with `Lynx.Case.dynamic/1`.
 
-    * `:prelude` - a directory of Lean modules verified before the translated
-      definitions, as with `Lynx.Case.prelude/1`.
+    * `:prelude` - a directory, or a list of directories, of Lean modules
+      verified before the translated definitions, as with `Lynx.Case.prelude/1`.
 
-    * `:postlude` - a directory of Lean modules verified after the translated
-      definitions and before laws, as with `Lynx.Case.postlude/1`. Relative
-      directories are expanded against the current working directory.
+    * `:postlude` - a directory, or a list of directories, of Lean modules
+      verified after the translated definitions and before laws, as with
+      `Lynx.Case.postlude/1`. Relative directories are expanded against the
+      current working directory.
 
     * `:options` - a keyword list of Lean options, such as `maxHeartbeats` or
       `maxRecDepth`, set at the top of every translated module. Names are passed
