@@ -627,7 +627,7 @@ defmodule Lynx.CaseTest do
                      history: :yes
                  end
                end
-             end) == "server law :history must be a boolean, got: :yes"
+             end) == "server law :history must be a boolean or {collector, argument}, got: :yes"
 
       assert description(fn ->
                defmodule InvalidStateArgument do

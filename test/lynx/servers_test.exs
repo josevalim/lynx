@@ -194,6 +194,19 @@ defmodule Lynx.ServersTest.Pairing do
   def handle_cast({:paired, _pid}, waiting), do: {:noreply, waiting}
 end
 
+defmodule Lynx.ServersTest.Pending do
+  # Collects the callers a server deferred and has not replied to yet,
+  # starting from the list given.
+  use Lynx.Recorder
+  use Lynx.Collector
+
+  def init(pending), do: pending
+
+  def collect({:noreply_call, _request, from}, pending), do: [from | pending]
+  def collect({:reply, from, _reply}, pending), do: :lists.delete(from, pending)
+  def collect(_event, pending), do: pending
+end
+
 defmodule Lynx.ServersTest.Pairer do
   # Asks to be paired once, then says so, signed.
   use Lynx.Recorder
@@ -223,6 +236,7 @@ defmodule Lynx.ServersTest do
     NamingBumper,
     Pairer,
     Pairing,
+    Pending,
     SeeingBumper
   }
 
@@ -474,6 +488,19 @@ defmodule Lynx.ServersTest do
         pairing: pending(history) == if(state == nil, do: [], else: [state]) and signed?(history)
       ],
       ensures: paired?(servers.pairing),
+      proof: ~LEAN"""
+      lynx_check
+      """
+
+    # Tests: a collector keeping only the deferred callers, started from its
+    # argument, as the history invariants and `ensures:` read.
+    server_law pairing_pends,
+      servers: [pairing: {Pairing, nil}],
+      clients: [pairers: {Pairer, nil}],
+      bound: [turns: 1, instances: 2],
+      history: {Pending, []},
+      invariants: [pairing: history == if(state == nil, do: [], else: [state])],
+      ensures: match?([%{history: []}], servers.pairing),
       proof: ~LEAN"""
       lynx_check
       """

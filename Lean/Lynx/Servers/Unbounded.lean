@@ -93,7 +93,7 @@ structure Keeps (ok : Allowed) (self : PID) (callbacks : Callbacks) (invariant :
     Result.Publishes ok self none (terminate reason state) := by
     intro _ found; cases found
   /-- The server keeps no history, as laws over any number of clients and
-  turns accept no `history: true` yet, so its invariant reads an empty one. -/
+  turns accept no `:history` yet, so its invariant reads an empty one. -/
   noHistory : callbacks.histories = false := by rfl
 
 /-- `send/2` publishes nothing, sends only a message `ok` allows any process
@@ -210,8 +210,8 @@ private theorem terminate_publishes {callbacks : Callbacks} {invariant : Term �
 /-- The callbacks a law starts a server with keep what its own callbacks keep,
 whether or not it records its states. -/
 theorem Keeps.law {callbacks : Callbacks} {invariant : Term → Prop} (keeps : Keeps ok self callbacks invariant)
-    (publishes : Bool) :
-    Keeps ok self { callbacks with publishes, histories := false } invariant :=
+    (publishes : Bool) (collector : Option Collector := none) :
+    Keeps ok self { callbacks with publishes, histories := false, collector } invariant :=
   match keeps with
   | ⟨allowed, replies, checks, call, cast, info, continued, terminate, _⟩ =>
     ⟨allowed, replies, checks, call, cast, info, continued, terminate, rfl⟩

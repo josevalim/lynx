@@ -648,6 +648,77 @@ defmodule Lynx.TranslationTest do
       end
     end
 
+    test "encode collectors, whose callbacks must not use the process", %{law: law} do
+      laws =
+        cerl("""
+        -module(laws).
+        -export([ensures/3]).
+        ensures(_, _, _) -> true.
+        """)
+
+      law = Map.put(law, :history, {:collector, {Lynx.var(:n)}})
+
+      translate = fn collector ->
+        Translation.new()
+        |> Translation.add({"server.erl", server_core()})
+        |> Translation.add({"client.erl", client_core()})
+        |> Translation.add({"collector.erl", collector})
+        |> Translation.add({"laws.erl", laws})
+        |> Translation.verify(:laws, [law])
+        |> Translation.assemble()
+      end
+
+      pure =
+        cerl("""
+        -module(collector).
+        -export([init/1, collect/2]).
+        init(X) -> [X].
+        collect(Event, History) -> [Event | History].
+        """)
+
+      assert [
+               %{
+                 "server" => %{
+                   "histories" => true,
+                   "collector" => %{
+                     "callbacks" => [%{"name" => "init"}, %{"name" => "collect"}],
+                     "argument" => %{"kind" => "tuple"}
+                   }
+                 }
+               }
+             ] =
+               for(
+                 %{"contents" => contents} <- translate.(pure),
+                 %{"kind" => "theorem"} = law <- contents,
+                 do: law
+               )
+
+      concurrent =
+        cerl("""
+        -module(collector).
+        -export([init/1, collect/2]).
+        init(X) -> X.
+        collect(Event, History) -> self() ! Event, History.
+        """)
+
+      sequential =
+        cerl("""
+        -module(collector).
+        -export([init/1, collect/2]).
+        init(X) -> put(start, X), X.
+        collect(_Event, History) -> History.
+        """)
+
+      for {collector, callback, purity} <- [
+            {concurrent, "collect/2", "concurrent"},
+            {sequential, "init/1", "sequential"}
+          ] do
+        assert_raise CompileError,
+                     ~r/collector's #{callback} may only depend on its arguments, but it is #{purity}$/,
+                     fn -> translate.(collector) end
+      end
+    end
+
     test "reject invalid invariants", %{translation: translation, law: law} do
       law = Map.put(law, :invariants, counter: :invariant)
 
@@ -685,7 +756,13 @@ defmodule Lynx.TranslationTest do
     test "reject servers and clients in the law's module", %{translation: translation, law: law} do
       law = %{law | servers: [counter: {:laws, nil}]}
 
-      assert_raise ArgumentError, ~r"law law runs :laws, the module of the law", fn ->
+      assert_raise ArgumentError, ~r"law law uses :laws, the module of the law", fn ->
+        Translation.verify(translation, :laws, [law])
+      end
+
+      law = Map.put(law, :history, {:laws, nil})
+
+      assert_raise ArgumentError, ~r"law law uses :laws, the module of the law", fn ->
         Translation.verify(translation, :laws, [law])
       end
     end
@@ -724,10 +801,27 @@ defmodule Lynx.TranslationTest do
                true
              ),
              "law law runs its clients for any number of turns, so it accepts no " <>
-               "history: true yet"},
+               ":history yet"},
             {Map.put(Map.delete(%{law | bound: :infinity}, :ensures), :history, true),
              "law law runs its clients for any number of turns, so it accepts no " <>
-               "history: true yet"},
+               ":history yet"},
+            {Map.put(law, :history, :yes),
+             "law law :history must be a boolean or {collector, argument} with :servers, got: :yes"},
+            {Map.put(law, :history, {:collector, Lynx.var(:m)}),
+             "law law :history uses an unknown variable: %Lynx.Var{name: :m}"},
+            {Map.put(law, :history, {:collector, self()}),
+             "law law :history must contain only data, got: #{inspect(self())}"},
+            {Map.put(law, :history, {Lynx.var(:n), nil}),
+             "law law :history collector must be a module, got: %Lynx.Var{name: :n}"},
+            {Map.put(law, :history, {true, nil}),
+             "law law :history collector must be a module, got: true"},
+            {Map.put(
+               Map.delete(%{law | bound: :infinity}, :ensures),
+               :history,
+               {:collector, nil}
+             ),
+             "law law runs its clients for any number of turns, so it accepts no " <>
+               ":history yet"},
             {Map.delete(law, :ensures), "law law requires an :ensures or :reaches function name"},
             {Map.delete(%{law | bound: :infinity}, :ensures),
              "law law with bound :infinity requires :invariants"},

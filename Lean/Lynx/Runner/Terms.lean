@@ -1201,7 +1201,8 @@ private partial def termMap (map : FileMap) (pattern : Bool) (info : Span)
 private partial def termServersRoot (map : FileMap) (info : Span)
     (j : Json) : DecodeM (TSyntax `term) := do
   let result ← do
-      fields j ["kind", "servers", "roles", "turns", "instances", "publishes", "unlimited", "histories", "span"]
+      fields j ["kind", "servers", "roles", "turns", "instances", "publishes", "unlimited", "histories", "collector",
+        "span"]
       let dispatcher ← requireDispatcher "run servers"
       if (← get).pureContext then throw "computations returning Except cannot run servers"
       let servers ← (← arr j "servers").mapM fun server => do
@@ -1252,10 +1253,21 @@ private partial def termServersRoot (map : FileMap) (info : Span)
       if (field j "unlimited").isOk then
         return Unhygienic.run `($root $dispatcher [$servers,*] [$roles,*] $turns $instances
           $publishes $(mkIdent ``true))
-      -- Whether the servers keep their histories, for a law with `history: true`.
+      -- Whether the servers keep their histories, for a law with `history:`,
+      -- with the law's collector, if it gives one.
       if (field j "histories").isOk then
+        let collector ← match field j "collector" with
+          | .ok collector => do
+            fields collector ["callbacks", "argument"]
+            let argument ← term map info false (← field collector "argument")
+            let callbacks ← behaviourCallbacks map info `Lynx.Servers.GenServer.Collector
+              (← arr collector "callbacks") (term map info false)
+              #[Unhygienic.run `(Lean.Parser.Term.structInstField| argument := $argument)]
+            let collectorType := mkIdent ``Lynx.Servers.GenServer.Collector
+            pure (Unhygienic.run `($(mkIdent ``Option.some) ($callbacks : $collectorType)))
+          | .error _ => pure (mkIdent ``Option.none)
         return Unhygienic.run `($root $dispatcher [$servers,*] [$roles,*] $turns $instances
-          $publishes $(mkIdent ``false) $(mkIdent ``true))
+          $publishes $(mkIdent ``false) $(mkIdent ``true) $collector)
       pure (Unhygienic.run `($root $dispatcher [$servers,*] [$roles,*] $turns $instances $publishes))
   return withSpan info.info result
 
