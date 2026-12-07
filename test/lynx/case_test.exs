@@ -498,7 +498,8 @@ defmodule Lynx.CaseTest do
             {quote(do: [invariants: true]),
              "server law :invariants must be a keyword list from server names to properties"},
             {quote(do: [invariants: [lock: true, lock: false]]),
-             "server law :invariants must be a keyword list from server names to properties"}
+             "server law :invariants must be a keyword list from server names to properties"},
+            {quote(do: [history: :yes]), "server law :history must be a boolean, got: :yes"}
           ] do
         options =
           quote(do: [config: %{}, bound: [turns: 1, instances: 1], ensures: true]) ++ options
@@ -606,6 +607,32 @@ defmodule Lynx.CaseTest do
         end)
 
       assert diagnostics =~ ~s(undefined variable "servers")
+    end
+
+    test "binds history only in laws that keep histories" do
+      diagnostics =
+        ExUnit.CaptureIO.capture_io(:stderr, fn ->
+          assert_raise CompileError, fn ->
+            Code.eval_quoted(
+              quote do
+                defmodule InvalidHistory do
+                  use ExUnit.Case, register: false
+                  use Lynx.Case
+
+                  laws "invalid" do
+                    server_law checked,
+                      config: %{},
+                      bound: [turns: 1, instances: 1],
+                      invariants: [counter: history == []],
+                      ensures: true
+                  end
+                end
+              end
+            )
+          end
+        end)
+
+      assert diagnostics =~ ~s(undefined variable "history")
     end
 
     test "rejects laws outside a group" do

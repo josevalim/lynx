@@ -371,13 +371,13 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
     throw "a law whose clients take any number of turns states no ensures or reaches property"
   if !unlimited && !unbounded && kind == "none" then
     throw "a law over servers states an ensures or reaches property"
-  -- Whether the servers keep their histories, for a law that reads them,
-  -- which laws over any number of turns do not yet.
+  -- Whether the servers keep their histories, for a law with `history: true`,
+  -- which laws over any number of turns do not accept yet.
   let histories ← match field server "histories" with
     | .ok histories => histories.getBool?
     | .error _ => pure false
   if histories && (unbounded || unlimited) then
-    throw "a law over any number of turns cannot read the servers' histories yet"
+    throw "a law over any number of turns accepts no history: true yet"
   let invariants := servers.map fun target => (field target "invariant").toOption
   let lawParams := params
   let params := if unbounded then params ++ #[var (toJson "lynx_turns"), var (toJson "lynx_instances")]

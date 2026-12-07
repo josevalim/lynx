@@ -92,8 +92,8 @@ structure Keeps (ok : Allowed) (self : PID) (callbacks : Callbacks) (invariant :
   terminate : ∀ terminate, callbacks.«terminate/2» = some terminate → ∀ reason state,
     Result.Publishes ok self none (terminate reason state) := by
     intro _ found; cases found
-  /-- The server keeps no history, which laws over any number of clients and
-  turns do not read yet, so its invariant reads an empty one. -/
+  /-- The server keeps no history, as laws over any number of clients and
+  turns accept no `history: true` yet, so its invariant reads an empty one. -/
   noHistory : callbacks.histories = false := by rfl
 
 /-- `send/2` publishes nothing, sends only a message `ok` allows any process

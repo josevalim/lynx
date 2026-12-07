@@ -717,11 +717,14 @@ defmodule Lynx.TranslationTest do
              "law law with bound :infinity states only its :invariants, so it accepts no :ensures"},
             {Map.put(
                Map.delete(%{law | bound: [turns: :infinity, instances: 2]}, :ensures),
-               :histories,
+               :history,
                true
              ),
-             "law law runs its clients for any number of turns, so it cannot read " <>
-               "the servers' histories yet"},
+             "law law runs its clients for any number of turns, so it accepts no " <>
+               "history: true yet"},
+            {Map.put(Map.delete(%{law | bound: :infinity}, :ensures), :history, true),
+             "law law runs its clients for any number of turns, so it accepts no " <>
+               "history: true yet"},
             {Map.delete(law, :ensures), "law law requires an :ensures or :reaches function name"},
             {Map.delete(%{law | bound: :infinity}, :ensures),
              "law law with bound :infinity requires :invariants"},
