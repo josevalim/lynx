@@ -1531,7 +1531,10 @@ defmodule Lynx.TranslationTest do
         """)
 
       assert_raise CompileError,
-                   "example.erl:3: unsupported built-in function :erlang.phash/2",
+                   "example.erl:3: unsupported built-in function :erlang.phash/2. " <>
+                     "If the laws' inputs never reach it, cut it off with " <>
+                     "`cutoff &:erlang.phash/2` in the laws group (cutoffs can also be " <>
+                     "supplied to Lynx.verify/3 as `cutoffs: [{:erlang, :phash, 2}]`)",
                    fn ->
                      Translation.new()
                      |> Translation.add({"example.erl", core})
