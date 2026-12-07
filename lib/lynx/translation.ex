@@ -223,7 +223,7 @@ defmodule Lynx.Translation do
 
   defp law!(%{name: {name, params}} = law) when is_atom(name) and is_list(params) do
     for key <- Map.keys(law),
-        key not in ~w(name requires ensures reaches invariants publishes histories proof config bound trust)a do
+        key not in ~w(name requires ensures reaches invariants publishes history proof config bound trust)a do
       raise ArgumentError, "unknown law key #{inspect(key)} in #{inspect(law)}"
     end
 
@@ -346,21 +346,21 @@ defmodule Lynx.Translation do
           server
       end
 
-    # Laws over any number of turns cannot read the servers' histories yet,
-    # which grow with every turn.
+    # Laws over any number of turns accept no `history: true` yet, as histories
+    # grow with every turn.
     server =
       case law do
-        %{histories: true} when server != nil and (unlimited? or unbounded?) ->
+        %{history: true} when server != nil and (unlimited? or unbounded?) ->
           raise ArgumentError,
-                "law #{name} runs its clients for any number of turns, so it cannot read " <>
-                  "the servers' histories yet"
+                "law #{name} runs its clients for any number of turns, so it accepts no " <>
+                  "history: true yet"
 
-        %{histories: histories} when is_boolean(histories) and server != nil ->
-          Map.put(server, :histories, histories)
+        %{history: history} when is_boolean(history) and server != nil ->
+          Map.put(server, :histories, history)
 
-        %{histories: other} ->
+        %{history: other} ->
           raise ArgumentError,
-                "law #{name} :histories must be a boolean with :config, got: #{inspect(other)}"
+                "law #{name} :history must be a boolean with :config, got: #{inspect(other)}"
 
         %{} ->
           server

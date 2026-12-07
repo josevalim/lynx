@@ -41,8 +41,8 @@ structure Callbacks where
   /-- Not a callback: whether the server records its states for a law whose
   checks read them at the end (`holds`). -/
   publishes : Bool := false
-  /-- Not a callback: whether the server keeps its history, for a law whose
-  invariant or checks read it (`holds`). -/
+  /-- Not a callback: whether the server keeps its history, for a law with
+  `history: true` (`holds`). -/
   histories : Bool := false
 
 /-- Call a callback the module may not define: as in OTP, calling one it does

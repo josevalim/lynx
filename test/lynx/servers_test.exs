@@ -447,6 +447,7 @@ defmodule Lynx.ServersTest do
     server_law pairing_pairs,
       config: %{servers: %{pairing: {Pairing, nil}}, clients: %{pairers: {Pairer, nil}}},
       bound: [turns: 1, instances: 2],
+      history: true,
       invariants: [pairing: pending(history) == if(state == nil, do: [], else: [state])],
       ensures:
         match?(

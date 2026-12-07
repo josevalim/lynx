@@ -1252,7 +1252,7 @@ private partial def termServersRoot (map : FileMap) (info : Span)
       if (field j "unlimited").isOk then
         return Unhygienic.run `($root $dispatcher [$servers,*] [$roles,*] $turns $instances
           $publishes $(mkIdent ``true))
-      -- Whether the servers keep their histories, for a law that reads them.
+      -- Whether the servers keep their histories, for a law with `history: true`.
       if (field j "histories").isOk then
         return Unhygienic.run `($root $dispatcher [$servers,*] [$roles,*] $turns $instances
           $publishes $(mkIdent ``false) $(mkIdent ``true))
