@@ -25,7 +25,7 @@ private def chooseFrom (domain : List Term) : Result := .request (.choose domain
 
 /-- Receive a queued message, or `timeout` when there is none. -/
 private def poll : Result :=
-  .receive .immediate (fun _ message => some message) fun
+  .receive .immediate (fun _ _ message => some message) fun
     | some message => .ok message
     | none => .ok (.atom "timeout")
 

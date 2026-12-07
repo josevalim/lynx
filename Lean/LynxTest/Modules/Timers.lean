@@ -19,13 +19,13 @@ namespace LynxTest.Modules.Timers
 open Lynx Erlang.erlang
 
 private def receiveAny : Result :=
-  .receive .infinity (fun _ message => some message) fun
+  .receive .infinity (fun _ _ message => some message) fun
     | some message => .ok message
     | none => .ok .nil
 
 /-- Receive a message, or `timeout` once the scheduler expires the receive. -/
 private def receiveOrTimeout : Result :=
-  .receive .finite (fun _ message => some message) fun
+  .receive .finite (fun _ _ message => some message) fun
     | some message => .ok message
     | none => .ok (.atom "timeout")
 

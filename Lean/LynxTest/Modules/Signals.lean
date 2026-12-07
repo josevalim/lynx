@@ -23,13 +23,13 @@ namespace LynxTest.Modules.Signals
 open Lynx Erlang.erlang
 
 private def receiveAny : Result :=
-  .receive .infinity (fun _ message => some message) fun
+  .receive .infinity (fun _ _ message => some message) fun
     | some message => .ok message
     | none => .ok .nil
 
 /-- Receive a queued message, or `timeout` when there is none. -/
 private def poll : Result :=
-  .receive .immediate (fun _ message => some message) fun
+  .receive .immediate (fun _ _ message => some message) fun
     | some message => .ok message
     | none => .ok (.atom "timeout")
 
@@ -454,7 +454,7 @@ theorem keyfind_finds_first_match :
 
 /-- Receive a message, or `timeout` once the timer expires. -/
 private def receiveWithin : Result :=
-  .receive .finite (fun _ message => some message) fun
+  .receive .finite (fun _ _ message => some message) fun
     | some message => .ok message
     | none => .ok (.atom "timeout")
 
@@ -510,13 +510,13 @@ theorem stale_unlink_ack_keeps_new_link :
 
 /-- Receive the oldest message that `accepts` accepts. -/
 private def receiveMatch (accepts : Term → Bool) : Result :=
-  .receive .infinity (fun _ message => if accepts message then some message else none) fun
+  .receive .infinity (fun _ _ message => if accepts message then some message else none) fun
     | some message => .ok message
     | none => .ok .nil
 
 /-- Receive the oldest message that `accepts` accepts, or `timeout` when there is none. -/
 private def pollMatch (accepts : Term → Bool) : Result :=
-  .receive .immediate (fun _ message => if accepts message then some message else none) fun
+  .receive .immediate (fun _ _ message => if accepts message then some message else none) fun
     | some message => .ok message
     | none => .ok (.atom "timeout")
 
@@ -711,6 +711,59 @@ theorem process_info_after_kill_is_undefined :
       let child ← «spawn/1» dispatcher waits
       let _ ← «exit/2» dispatcher child (.atom "kill")
       «process_info/2» dispatcher child (.atom "registered_name"))) = true := by decide +kernel
+
+/-! ### Senders
+
+A process spawned to keep senders (`SpawnOptions.senders`), as a server
+keeping its history is, sees who sent each message it receives. Other
+processes see none, so runs differing only by senders are explored once. -/
+
+/-- Receive a message, and send the root the pid that sent it, or `[]`. -/
+private def reportSender : Result :=
+  .receive .infinity (fun _ sender _ => some (match sender with | some pid => Term.pid pid | none => .nil)) fun
+    | some sender => do
+      let _ ← «send/2» dispatcher (.pid []) sender
+      pure .nil
+    | none => .ok .nil
+
+/-- Spawn `reportSender`, keeping senders or not, and send it a message. -/
+private def askSender (senders : Bool) : Result :=
+  .schedule { senders } reportSender fun child => do
+    let _ ← «send/2» dispatcher (.pid child) (.atom "hello")
+    receiveAny
+
+theorem senders_kept_when_spawned_keeping :
+    Concurrent.check (only (.ok (.pid [])) ·.outcome) 32 (.start {} (askSender true)) = true := by
+  decide +kernel
+
+theorem senders_dropped_otherwise :
+    Concurrent.check (only (.ok .nil) ·.outcome) 32 (.start {} (askSender false)) = true := by
+  decide +kernel
+
+/-- A `DOWN` message comes from the process that ended. -/
+theorem senders_of_down :
+    Concurrent.check (only (.ok (.pid [1, 1])) ·.outcome) 32 (.start {} (.schedule { senders := true } (do
+      let _ ← «spawn_monitor/1» dispatcher returns
+      reportSender) fun _ => receiveAny)) = true := by
+  decide +kernel
+
+/-- A trapped `EXIT` comes from the process that sent the exit signal. -/
+theorem senders_of_exit :
+    Concurrent.check (only (.ok (.pid [])) ·.outcome) 64 (.start {} (.schedule { senders := true } (do
+      let _ ← «process_flag/2» dispatcher (.atom "trap_exit") (.atom "true")
+      let _ ← «send/2» dispatcher (.pid []) (.atom "ready")
+      reportSender) fun child => do
+        let _ ← receiveAny
+        let _ ← «exit/2» dispatcher (.pid child) (.atom "bye")
+        receiveAny)) = true := by
+  decide +kernel
+
+/-- A timer's message comes from the clock, which no process is. -/
+theorem senders_of_timer :
+    Concurrent.check (only (.ok (.pid [0])) ·.outcome) 64 (.start {} (.schedule { senders := true } (do
+      let _ ← Result.get fun env => «send_after/3» dispatcher (.integer 1) (.pid env.currentPid) (.atom "tick")
+      reportSender) fun _ => receiveAny)) = true := by
+  decide +kernel
 
 end LynxTest.Modules.Signals
 

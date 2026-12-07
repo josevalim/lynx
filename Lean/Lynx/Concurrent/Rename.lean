@@ -461,6 +461,9 @@ once it spawned any. -/
 @[expose] def renameChildren (ρ : Renaming) (owner : PID) (children : Nat) : Nat :=
   if children = 0 then 0 else ρ.number owner (children + 1) - 1
 
+/-- A message of a mailbox, with its sender, renamed. -/
+@[expose] def mail (message : Mail) : Mail := (message.1.map ρ.name, message.2.rename ρ)
+
 /-- The renamed record of a process: names, and the counters that allocate
 them, renamed by the process's own map. Its children's counter is renamed
 through the child it spawns next, so that renamings may permute the children it
@@ -468,7 +471,7 @@ spawned, the last included, while it lives. -/
 @[expose] def process (owner : PID) (process : ProcessState) : ProcessState :=
   { process with
     queue := process.queue.map ρ.entry
-    mailbox := process.mailbox.map (Term.rename ρ)
+    mailbox := process.mailbox.map ρ.mail
     pdict := ρ.pairs process.pdict
     recorded := process.recorded.map (Term.rename ρ)
     refCounter := ρ.count owner process.refCounter
@@ -682,7 +685,8 @@ theorem state_processes (state : State) :
     (ρ.state state).record (ρ.name processId) = (state.record processId).map (ρ.process processId) := by
   simp only [State.record, state_processes, lookup_sortRecords, lookup_records]
 
-@[simp] theorem process_empty (owner : PID) : ρ.process owner {} = {} := by
+@[simp] theorem process_empty (owner : PID) (senders : Bool := false) :
+    ρ.process owner { senders } = { senders } := by
   simp [process, monitors, pairs, renameChildren, ρ.countZero]
 
 @[simp] theorem process_state (state : State) (processId : PID) :
@@ -694,7 +698,7 @@ theorem state_processes (state : State) :
     (ρ.process owner p).exiting = p.exiting.map ρ.exiting := rfl
 @[simp] theorem process_queue (owner : PID) (p : ProcessState) : (ρ.process owner p).queue = p.queue.map ρ.entry := rfl
 @[simp] theorem process_mailbox (owner : PID) (p : ProcessState) :
-    (ρ.process owner p).mailbox = p.mailbox.map (Term.rename ρ) := rfl
+    (ρ.process owner p).mailbox = p.mailbox.map ρ.mail := rfl
 @[simp] theorem process_pdict (owner : PID) (p : ProcessState) : (ρ.process owner p).pdict = ρ.pairs p.pdict := rfl
 @[simp] theorem process_recorded (owner : PID) (p : ProcessState) :
     (ρ.process owner p).recorded = p.recorded.map (Term.rename ρ) := rfl
@@ -758,9 +762,11 @@ theorem state_store (state : State) (processId : PID) (env : Environment) :
     ρ.state (state.store processId env) = (ρ.state state).store (ρ.name processId) (ρ.envOf processId env) := by
   exact ρ.state_modify state _ _ _ fun _ _ => by simp [process, Renaming.envOf, count_max]
 
-theorem state_append (state : State) (processId : PID) (message : Term) :
-    ρ.state (state.append processId message) = (ρ.state state).append (ρ.name processId) (message.rename ρ) := by
-  exact ρ.state_modify state processId _ _ fun _ _ => by simp [process, Kernel.append_eq]
+theorem state_append (state : State) (processId source : PID) (message : Term) :
+    ρ.state (state.append processId source message) =
+      (ρ.state state).append (ρ.name processId) (ρ.name source) (message.rename ρ) := by
+  exact ρ.state_modify state processId _ _ fun record _ => by
+    cases senders : record.senders <;> simp [process, Kernel.append_eq, mail, senders]
 
 theorem state_publish (state : State) (processId : PID) (published : Term) :
     ρ.state (state.publish processId published) = (ρ.state state).publish (ρ.name processId) (published.rename ρ) := by
@@ -995,12 +1001,12 @@ theorem sortTimers_map_filter (keep keep' : Timer → Bool) (same : ∀ timer, k
   | _ => simp [isMonitorMessage]
 
 theorem removeMonitorMessage_rename (reference : List Nat) :
-    ∀ mailbox : List Term, removeMonitorMessage (ρ.ref reference) (mailbox.map (Term.rename ρ)) =
-      (removeMonitorMessage reference mailbox).map (Term.rename ρ)
+    ∀ mailbox : List Mail, removeMonitorMessage (ρ.ref reference) (mailbox.map ρ.mail) =
+      (removeMonitorMessage reference mailbox).map ρ.mail
   | [] => rfl
   | message :: rest => by
-    simp only [List.map_cons, removeMonitorMessage, isMonitorMessage_rename]
-    split <;> simp [removeMonitorMessage_rename reference rest]
+    simp only [List.map_cons, removeMonitorMessage, mail, isMonitorMessage_rename]
+    split <;> simp [removeMonitorMessage_rename reference rest, mail]
 
 theorem endMonitor_rename (owner : PID) (reference : List Nat) (process : ProcessState) :
     (ρ.process owner process).endMonitor (ρ.ref reference) = ρ.process owner (process.endMonitor reference) := by
@@ -1026,7 +1032,7 @@ theorem removeMonitorEntry_rename (reference : List Nat) (aliases : List (List N
 theorem flushMonitor_rename (owner : PID) (reference : List Nat) (process : ProcessState) :
     (ρ.process owner process).flushMonitor (ρ.ref reference) = ρ.process owner (process.flushMonitor reference) := by
   unfold ProcessState.flushMonitor
-  simp only [process_mailbox, any_map, Function.comp_def, isMonitorMessage_rename]
+  simp only [process_mailbox, any_map, Function.comp_def, mail, isMonitorMessage_rename]
   split
   · simp only [removeMonitorMessage_rename]; rfl
   · simp only [process_queue, process_aliases, removeMonitorEntry_rename]; rfl
@@ -1045,8 +1051,8 @@ theorem down_rename (owner source : PID) (reference : List Nat) (reason : Term) 
     any_map, Function.comp_def, ref_beq']
   split <;> split <;>
     simp only [Renaming.process, monitors, kfilter_map, ref_bne, erase_map_ref, Kernel.append_eq,
-      List.map_append, List.map_cons, List.map_nil, Term.rename_tuple, Term.renameList_cons, Term.renameList_nil,
-      Term.rename_atom, Term.rename_reference, Term.rename_pid, sortPids_map_filter_ne] <;> rfl
+      List.map_append, List.map_cons, List.map_nil, sortPids_map_filter_ne] <;>
+    cases senders : process.senders <;> simp [mail, senders]
 
 theorem state_down (state : State) (processId source : PID) (reference : List Nat) (reason : Term) :
     ρ.state (state.down processId source reference reason) =
@@ -1699,10 +1705,11 @@ inductive ResultRenamed (ρ : Renaming) : PID → {β β' : Type} → (β → β
       ResultRenamed ρ owner related next next' →
       ResultRenamed ρ owner related (.send target message next) (.send (ρ.name target) (message.rename ρ) next')
   | receive {owner : PID} {β β' : Type} {related : β → β' → Prop} {γ γ' : Type} (timeout : ReceiveTimeout)
-      {select : Environment → Term → Option γ} {select' : Environment → Term → Option γ'}
+      {select : Environment → Option PID → Term → Option γ} {select' : Environment → Option PID → Term → Option γ'}
       {next : Option γ → Result β} {next' : Option γ' → Result β'} (matched : γ → γ' → Prop)
-      (selects : ∀ env message, ρ.EnvFits owner env →
-        Option.Rel matched (select env message) (select' (ρ.envOf owner env) (message.rename ρ)))
+      (selects : ∀ env sender message, ρ.EnvFits owner env →
+        Option.Rel matched (select env sender message)
+          (select' (ρ.envOf owner env) (sender.map ρ.name) (message.rename ρ)))
       (continues : ∀ found found', Option.Rel matched found found' →
         ResultRenamed ρ owner related (next found) (next' found')) :
       ResultRenamed ρ owner related (.receive timeout select next) (.receive timeout select' next')
@@ -2115,18 +2122,21 @@ theorem state_spawnWith (state : State) (fits : ρ.Fits state) (processId : PID)
     simp [Kernel.append_eq] at this
   have first : ((ρ.state state).set (ρ.name processId)
       { ρ.process processId (state.process processId) with
-        children := ρ.number processId ((state.process processId).children + 1) }).set (ρ.name child) {} =
+        children := ρ.number processId ((state.process processId).children + 1) }).set (ρ.name child)
+        { senders := options.senders } =
       ρ.state ((state.set processId { state.process processId with
-        children := (state.process processId).children + 1 }).set child {}) := by
-    rw [state_set, state_set, process_empty]
+        children := (state.process processId).children + 1 }).set child { senders := options.senders }) := by
+    rw [state_set, state_set, ρ.process_empty _ options.senders]
     simp only [Renaming.process, renameChildren, Nat.add_one_ne_zero, ↓reduceIte, shiftChild, Nat.add_sub_cancel]
   rw [first]
   have startRef : (((state.set processId { state.process processId with
-      children := (state.process processId).children + 1 }).set child {}).process processId).refCounter =
+      children := (state.process processId).children + 1 }).set child { senders := options.senders }).process
+        processId).refCounter =
       (state.process processId).refCounter := by
     rw [process_set_refCounter, process_set_refCounter]; simp [Ne.symm notSelf]
   generalize ((state.set processId { state.process processId with
-    children := (state.process processId).children + 1 }).set child {}) = start at startRef
+    children := (state.process processId).children + 1 }).set child { senders := options.senders }) = start
+    at startRef
   have linked : (if options.link then
       ((ρ.state start).modify (ρ.name processId) fun process =>
         { process with links := Kernel.append (Kernel.filter (·.1 != ρ.name child) process.links) [(ρ.name child, none)] }).modify
@@ -2350,19 +2360,22 @@ namespace Renaming
 
 variable (ρ : Renaming)
 
-theorem selectMessage_rename {γ γ' : Type} {matched : γ → γ' → Prop} {select : Term → Option γ}
-    {select' : Term → Option γ'} (selects : ∀ message, Option.Rel matched (select message) (select' (message.rename ρ))) :
-    ∀ mailbox : List Term, Option.Rel (fun found found' => found'.1 = found.1.rename ρ ∧ matched found.2.1 found'.2.1 ∧
-        found'.2.2 = found.2.2.map (Term.rename ρ))
-      (selectMessage select mailbox) (selectMessage select' (mailbox.map (Term.rename ρ)))
+theorem selectMessage_rename {γ γ' : Type} {matched : γ → γ' → Prop} {select : Option PID → Term → Option γ}
+    {select' : Option PID → Term → Option γ'}
+    (selects : ∀ sender message, Option.Rel matched (select sender message)
+      (select' (sender.map ρ.name) (message.rename ρ))) :
+    ∀ mailbox : List Mail, Option.Rel (fun found found' => found'.1 = ρ.mail found.1 ∧
+        matched found.2.1 found'.2.1 ∧ found'.2.2 = found.2.2.map ρ.mail)
+      (selectMessage select mailbox) (selectMessage select' (mailbox.map ρ.mail))
   | [] => .none
   | message :: rest => by
     simp only [selectMessage, List.map_cons]
-    have one := selects message
-    cases h : select message <;> cases h' : select' (message.rename ρ) <;> rw [h, h'] at one
+    have one := selects message.1 message.2
+    cases h : select message.1 message.2 <;> cases h' : select' (ρ.mail message).1 (ρ.mail message).2 <;>
+      simp only [mail] at h' <;> rw [h, h'] at one
     · have rest' := selectMessage_rename selects rest
       revert rest'
-      cases selectMessage select rest <;> cases selectMessage select' (rest.map (Term.rename ρ)) <;> simp
+      cases selectMessage select rest <;> cases selectMessage select' (rest.map ρ.mail) <;> simp
     · cases one
     · cases one
     · exact .some ⟨rfl, by simpa using one, rfl⟩
@@ -2500,7 +2513,7 @@ theorem own_rename {α : Type} {outcome : α → α → Prop} (state : State) (f
     simp only [Task.own, view_state, process_state, process_mailbox, process_queue]
     have found := ρ.selectMessage_rename (select := select (state.view processId))
       (select' := select' (ρ.envOf processId (state.view processId)))
-      (fun message => selects _ message (ρ.view_fits fits alive)) (state.process processId).mailbox
+      (fun sender message => selects _ sender message (ρ.view_fits fits alive)) (state.process processId).mailbox
     have awaited : Kernel.any ((state.process processId).queue.map ρ.entry)
         ((ρ.state state).awaitedEntry (ρ.name processId)) =
         Kernel.any (state.process processId).queue (state.awaitedEntry processId) := by
@@ -2508,7 +2521,7 @@ theorem own_rename {α : Type} {outcome : α → α → Prop} (state : State) (f
     rw [awaited]
     generalize selectMessage (select (state.view processId)) (state.process processId).mailbox = selected at found ⊢
     generalize selectMessage (select' (ρ.envOf processId (state.view processId)))
-      ((state.process processId).mailbox.map (Term.rename ρ)) = selected' at found ⊢
+      ((state.process processId).mailbox.map ρ.mail) = selected' at found ⊢
     cases found with
     | none =>
       cases timeout with
@@ -2654,10 +2667,10 @@ theorem unparks_rename {α : Type} {outcome : α → α → Prop} (state : State
       simp only [view_state, process_mailbox]
       have found := ρ.selectMessage_rename (select := select (state.view processId))
         (select' := select' (ρ.envOf processId (state.view processId)))
-        (fun message => selects _ message (ρ.view_fits fits alive)) (state.process processId).mailbox
+        (fun sender message => selects _ sender message (ρ.view_fits fits alive)) (state.process processId).mailbox
       generalize selectMessage (select (state.view processId)) (state.process processId).mailbox = selected at found ⊢
       generalize selectMessage (select' (ρ.envOf processId (state.view processId)))
-        ((state.process processId).mailbox.map (Term.rename ρ)) = selected' at found ⊢
+        ((state.process processId).mailbox.map ρ.mail) = selected' at found ⊢
       cases found <;> rfl
     | send target message next => simp [name_beq']
     | request nexts => exact ρ.observesParked_rename _ processId
@@ -3141,7 +3154,8 @@ private theorem phases {processId : PID} {next : State} (mem : next ∈ state.ph
 private theorem store (processId : PID) (env : Environment) : Grows state (state.store processId env) spawned :=
   modify (growsRecord_keeps (fun _ => rfl) (fun _ => Nat.le_max_left _ _) (fun _ => Nat.le_refl _))
 
-private theorem append (processId : PID) (message : Term) : Grows state (state.append processId message) spawned :=
+private theorem append (processId source : PID) (message : Term) :
+    Grows state (state.append processId source message) spawned :=
   modify (by keeps_record)
 
 private theorem allocate (processId : PID) : Grows state (state.allocate processId).2 spawned :=
@@ -3291,7 +3305,7 @@ private theorem spawnWith (processId : PID) (alive : state.alive processId) (opt
     simp only
     have start : Grows state ((state.set processId { state.process processId with
         children := (state.process processId).children + 1 }).set
-        (Kernel.append processId [(state.process processId).children + 1]) {})
+        (Kernel.append processId [(state.process processId).children + 1]) { senders := options.senders })
         fun other => other = Kernel.append processId [(state.process processId).children + 1] := by
       have parent : Grows state (state.set processId { state.process processId with
           children := (state.process processId).children + 1 })
@@ -3303,8 +3317,8 @@ private theorem spawnWith (processId : PID) (alive : state.alive processId) (opt
         rcases mem_insertRecord mem with ⟨rfl, -⟩ | inside
         · exact .inr rfl
         · exact .inl ⟨process', inside, live, Nat.le_refl _, Nat.le_refl _⟩
-    generalize ((state.set processId _).set (Kernel.append processId [(state.process processId).children + 1]) {})
-      = st at start ⊢
+    generalize ((state.set processId _).set (Kernel.append processId [(state.process processId).children + 1])
+      { senders := options.senders }) = st at start ⊢
     have linked : Grows st (if options.link then
         (st.modify processId fun process => { process with
           links := Kernel.append (Kernel.filter (·.1 != Kernel.append processId [(state.process processId).children + 1])
@@ -3333,16 +3347,16 @@ private theorem exitSignal (target source : PID) (reason : Term) (linked normalK
     · exact refl _ _
   generalize (if linked then _ else state) = mid at links ⊢
   repeat' split
-  all_goals first | exact refl _ _ | exact links | exact links.trans' (append _ _)
+  all_goals first | exact refl _ _ | exact links | exact links.trans' (append _ _ _)
 
 private theorem handle (processId : PID) (waiting : Option Wait) (entry : Entry) :
     Grows state (state.handle processId waiting entry).1 spawned := by
   obtain ⟨source, signal⟩ := entry
   cases signal with
-  | message message => exact append _ _
+  | message message => exact append _ _ _
   | aliasMessage alias message =>
     simp only [State.handle]; split
-    · exact append _ _
+    · exact append _ _ _
     · exact refl _ _
   | exit reason linked normalKills => exact exitSignal _ _ _ _ _
   | link =>

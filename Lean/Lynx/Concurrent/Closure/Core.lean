@@ -139,7 +139,7 @@ that read it (`InputsFit`). -/
 def inputsFit (ρ : Renaming) (origin : PID) : PID → List Input → Bool
   | owner, [] => owner == origin
   | owner, .child :: rest => inputsFit ρ origin owner.dropLast rest
-  | owner, .env view :: rest | owner, .receive view _ :: rest => envFits ρ owner view && inputsFit ρ origin owner rest
+  | owner, .env view :: rest | owner, .receive view _ _ :: rest => envFits ρ owner view && inputsFit ρ origin owner rest
   | owner, _ :: rest => inputsFit ρ origin owner rest
 
 /-- Whether points are consecutive from an index on, past which `expandAt` shifts. -/
@@ -1020,7 +1020,7 @@ def renameInput (ρ : Renaming) (input : Input) : Input := Id.run (Canonical.inp
 /-- What replaying an input needs of a renaming: the environment it reads is
 the process's, and the renaming fits it. -/
 def InputFits (ρ : Renaming) (owner : PID) : Input → Prop
-  | .env view | .receive view _ => view.currentPid = owner ∧ ρ.EnvFits owner view
+  | .env view | .receive view _ _ => view.currentPid = owner ∧ ρ.EnvFits owner view
   | _ => True
 
 /-- What replaying a history needs of a renaming, newest input first: each
@@ -1825,11 +1825,13 @@ theorem renameInput_env (ρ : Renaming) (view : Environment) :
     renameInput ρ (.env view) = .env (ρ.envOf view.currentPid view) :=
   congrArg Input.env (Canonical.environment_ofRenaming ρ view)
 
-/-- Renaming a received message renames the environment and the message. -/
-theorem renameInput_receive (ρ : Renaming) (view : Environment) (message : Term) :
-    renameInput ρ (.receive view message) = .receive (ρ.envOf view.currentPid view) (message.rename ρ) := by
-  show Input.receive (Id.run (Canonical.environment _ view)) (Id.run (Canonical.term _ message)) = _
-  rw [Canonical.environment_ofRenaming, Canonical.term_ofRenaming]
+/-- Renaming a received message renames the environment, the sender and the message. -/
+theorem renameInput_receive (ρ : Renaming) (view : Environment) (sender : Option PID) (message : Term) :
+    renameInput ρ (.receive view sender message) =
+      .receive (ρ.envOf view.currentPid view) (sender.map ρ.name) (message.rename ρ) := by
+  show Input.receive (Id.run (Canonical.environment _ view)) (Id.run (Canonical.sender (Canonical.ofRenaming ρ) sender))
+    (Id.run (Canonical.term _ message)) = _
+  rw [Canonical.environment_ofRenaming, Canonical.term_ofRenaming, Canonical.sender_ofRenaming]
 
 /-- Renaming a reply renames its value. -/
 theorem renameInput_reply (ρ : Renaming) (value : Term) : renameInput ρ (.reply value) = .reply (value.rename ρ) :=
@@ -1911,13 +1913,17 @@ theorem renameInput_injective (ρ : Renaming) {a b : Input} (erasedA : a.eraseTu
       | (intro same; exact ⟨by omega, same⟩)
       | exact envOf_injective ρ same
       | exact ⟨envOf_injective ρ same.1, same.2⟩
+      | exact ⟨envOf_injective ρ same.1, same.2.1, same.2.2⟩
       | exact wait_injective ρ same
       | (revert same; simp [renameInput, Canonical.input])
       | omega
       | (obtain ⟨-, same⟩ := same; exact ⟨by omega, same⟩)
       | exact ⟨by omega, same.2⟩
       | simp_all
-  all_goals exact fun same => ⟨erasedA.1.symm.trans erasedB.1, same⟩
+  all_goals first
+    | exact fun same => ⟨erasedA.1.symm.trans erasedB.1, same⟩
+    | exact fun views senders messages =>
+        ⟨envOf_injective ρ views, Option.map_injective ρ.name_injective senders, messages⟩
 
 /-- A process replaying an input other than a spawned child's first, renamed,
 stays related to the process replaying it, renamed. -/
@@ -1963,7 +1969,7 @@ theorem replay_rename (elapsed : PID → Nat → Nat) (ignores : ∀ processId p
       cases computes with
       | get nexts => exact ⟨related, nexts view envFits, finishes, .none, loops⟩
       | _ => cases loops <;> exact renamed₀
-  case receive view message =>
+  case receive view sender message =>
     obtain ⟨owned, envFits⟩ := fits
     subst owned
     rw [renameInput_receive]
@@ -1972,7 +1978,7 @@ theorem replay_rename (elapsed : PID → Nat → Nat) (ignores : ∀ processId p
     | none =>
       cases computes with
       | receive timeout matched selects continues =>
-        exact ⟨related, continues _ _ (selects view message envFits), finishes, .none, loops⟩
+        exact ⟨related, continues _ _ (selects view sender message envFits), finishes, .none, loops⟩
       | _ => cases loops <;> exact renamed₀
   case timeout =>
     cases waits with
@@ -2287,10 +2293,10 @@ theorem ownInput_rename (ρ : Renaming) (state : State) (fits : ρ.Fits state)
     simp only [Task.ownInput, Renaming.view_state, Renaming.process_state, Renaming.process_mailbox]
     have found := ρ.selectMessage_rename (select := select (state.view processId))
       (select' := select' (ρ.envOf processId (state.view processId)))
-      (fun message => selects _ message (ρ.view_fits fits alive)) (state.process processId).mailbox
+      (fun sender message => selects _ sender message (ρ.view_fits fits alive)) (state.process processId).mailbox
     generalize selectMessage (select (state.view processId)) (state.process processId).mailbox = selected at found ⊢
     generalize selectMessage (select' (ρ.envOf processId (state.view processId)))
-      ((state.process processId).mailbox.map (Term.rename ρ)) = selected' at found ⊢
+      ((state.process processId).mailbox.map ρ.mail) = selected' at found ⊢
     cases found with
     | none => rfl
     | some found =>
@@ -2791,14 +2797,14 @@ theorem blocked_rename (ρ : Renaming) {α : Type} {outcome : α → α → Prop
       rename_i select select' next next'
       have found := ρ.selectMessage_rename (select := select (state.view processId))
         (select' := select' (ρ.envOf processId (state.view processId)))
-        (fun message => selects _ message (ρ.view_fits fits alive)) (state.process processId).mailbox
+        (fun sender message => selects _ sender message (ρ.view_fits fits alive)) (state.process processId).mailbox
       have same : (selectMessage (select' (ρ.envOf processId (state.view processId)))
-          ((state.process processId).mailbox.map (Term.rename ρ))).isNone =
+          ((state.process processId).mailbox.map ρ.mail)).isNone =
           (selectMessage (select (state.view processId)) (state.process processId).mailbox).isNone := by
         revert found
         generalize selectMessage (select (state.view processId)) (state.process processId).mailbox = selected
         generalize selectMessage (select' (ρ.envOf processId (state.view processId)))
-          ((state.process processId).mailbox.map (Term.rename ρ)) = selected'
+          ((state.process processId).mailbox.map ρ.mail) = selected'
         intro found
         cases found <;> rfl
       cases timeout <;> simp only [Task.blocked, Renaming.view_state, Renaming.process_state,
@@ -3004,7 +3010,7 @@ it (`configOf_erase`). -/
 theorem input_unchanged (input : Input) :
     Id.run (Canonical.input Canonical.Names.unchanged input) = input.eraseTurns := by
   cases input <;> simp [Canonical.input, Canonical.environment_pure, Canonical.term_pure, Canonical.wait_pure,
-    Input.eraseTurns] <;> rfl
+    Input.eraseTurns] <;> first | rfl | exact Canonical.sender_pure _
 
 /-- The key of a configuration, erased, holds its histories erased. -/
 theorem erase_ofMemo (state : State) (tasks : List (PID × Task Term)) (hist : Hist)
@@ -4237,6 +4243,16 @@ theorem wait_keeps (keeps : NamesKept check names) (w w' : Wait) (found : Canoni
   | exit => simp only [Canonical.wait, pure, Option.some.injEq] at found; exact ⟨found.symm, rfl⟩
 
 
+theorem sender_keeps (keeps : NamesKept check names) : ∀ (p p' : Option PID),
+    Canonical.sender check p = some p' → p' = p ∧ Id.run (Canonical.sender names p) = p
+  | none, p', found => by
+    simp only [Canonical.sender, pure, Option.some.injEq] at found; subst found; exact ⟨rfl, rfl⟩
+  | some q, p', found => by
+    simp only [Canonical.sender, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at found
+    obtain ⟨q', inner, rfl⟩ := found
+    obtain ⟨rfl, same⟩ := keeps.pid _ _ inner
+    exact ⟨rfl, by simp only [Canonical.sender, Id.run_bind, Id.run_pure]; rw [show Id.run _ = _ from same]⟩
+
 theorem input_keeps (keeps : NamesKept check names) (i i' : Input) (turnless : i.turnless = true)
     (found : Canonical.input check i = some i') : i' = i ∧ Id.run (Canonical.input names i) = i := by
   cases i with
@@ -4245,13 +4261,14 @@ theorem input_keeps (keeps : NamesKept check names) (i i' : Input) (turnless : i
     obtain ⟨view', inner, rfl⟩ := found
     obtain ⟨rfl, same, -⟩ := environment_keeps keeps _ _ inner
     exact ⟨rfl, by simp only [Canonical.input, Id.run_bind, Id.run_pure]; rw [show Id.run _ = _ from same]⟩
-  | receive view message =>
+  | receive view sender message =>
     simp only [Canonical.input, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at found
-    obtain ⟨view', inner, message', inner', rfl⟩ := found
+    obtain ⟨view', inner, sender', inner', message', inner'', rfl⟩ := found
     obtain ⟨rfl, same, -⟩ := environment_keeps keeps _ _ inner
-    obtain ⟨rfl, same'⟩ := term_keeps keeps _ _ inner'
+    obtain ⟨rfl, same'⟩ := sender_keeps keeps _ _ inner'
+    obtain ⟨rfl, same''⟩ := term_keeps keeps _ _ inner''
     exact ⟨rfl, by simp only [Canonical.input, Id.run_bind, Id.run_pure]; rw [show Id.run _ = _ from same,
-      show Id.run _ = _ from same']⟩
+      show Id.run _ = _ from same', show Id.run _ = _ from same'']⟩
   | reply value =>
     simp only [Canonical.input, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at found
     obtain ⟨value', inner, rfl⟩ := found

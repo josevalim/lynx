@@ -105,14 +105,19 @@ structure Exiting where
   downs : List (List Nat × PID)
 deriving Repr
 
+/-- A handled message, with the PID that sent it when its receiver keeps
+senders (`ProcessState.senders`). -/
+abbrev Mail : Type := Option PID × Term
+
 /-- The scheduler's record of a process. Each process allocates its own
 references and child PIDs, so allocation does not depend on how processes
 interleave. -/
 structure ProcessState where
   /-- Signals not handled yet, oldest first. -/
   queue : List Entry := []
-  /-- Messages handled, which `receive` scans. -/
-  mailbox : List Term := []
+  /-- Messages handled, which `receive` scans, each with the PID that sent it
+  when the process keeps senders (`senders`). -/
+  mailbox : List Mail := []
   pdict : List (Term × Term) := []
   /-- The state a process of a law keeps for the law's checks, as its
   environment (`Environment.recorded`), published as it returns or raises
@@ -149,6 +154,11 @@ structure ProcessState where
   eagerExits : List PID := []
   /-- Set once the process ended. -/
   exiting : Option Exiting := none
+  /-- Whether the process keeps the sender of each message it handles, set as
+  it is spawned (`SpawnOptions.senders`): a server keeping its history does,
+  and other processes keep `none`, so that runs whose messages differ only by
+  their senders are explored once. -/
+  senders : Bool := false
 deriving Repr, Inhabited
 
 /-- A timer that sends a message to a process. Elapsed time is not modeled:
@@ -295,10 +305,16 @@ and its reference counter never goes back, so references stay unique. -/
       recorded := env.recorded
       refCounter := max process.refCounter env.refCounter }
 
-/-- Append a handled message to a mailbox. -/
-@[expose] def State.append (state : State) (processId : PID) (message : Term) : State :=
+/-- A message a process handles, with the PID that sent it when the process
+keeps senders. -/
+@[expose, simp] def ProcessState.mail (process : ProcessState) (source : PID) (message : Term) : Mail :=
+  (if process.senders then some source else none, message)
+
+/-- Append a handled message to a mailbox, with the PID that sent it when
+the process keeps senders. -/
+@[expose] def State.append (state : State) (processId source : PID) (message : Term) : State :=
   state.modify processId fun process =>
-    { process with mailbox := Kernel.append process.mailbox [message] }
+    { process with mailbox := Kernel.append process.mailbox [process.mail source message] }
 
 /-- Allocate the next reference of a process. -/
 @[expose] def State.allocate (state : State) (processId : PID) : List Nat × State :=
@@ -330,9 +346,9 @@ and its reference counter never goes back, so references stay unique. -/
 
 /-- Remove the oldest message of the shape of a monitor's `DOWN`,
 `{_, Reference, _, _, _}`, from a process's mailbox, as flushing does. -/
-@[expose] def removeMonitorMessage (reference : List Nat) : List Term → List Term
+@[expose] def removeMonitorMessage (reference : List Nat) : List Mail → List Mail
   | [] => []
-  | message :: rest => if isMonitorMessage reference message then rest
+  | message :: rest => if isMonitorMessage reference message.2 then rest
       else message :: removeMonitorMessage reference rest
 
 /-- A record without a monitor: its alias ends, and its parked monitor signal,
@@ -364,7 +380,7 @@ monitor's `DOWN` (`isMonitorEntry`). -/
 first in its mailbox, or else the first queued, as a flush that handles the
 queue first takes. -/
 @[expose] def ProcessState.flushMonitor (reference : List Nat) (process : ProcessState) : ProcessState :=
-  if Kernel.any process.mailbox (isMonitorMessage reference) then
+  if Kernel.any process.mailbox (isMonitorMessage reference ·.2) then
     { process with mailbox := removeMonitorMessage reference process.mailbox }
   else { process with queue := removeMonitorEntry reference process.aliases process.queue }
 
@@ -382,7 +398,7 @@ delivering the message. -/
       monitoring := Kernel.filter (·.1 != reference) cleared.monitoring
       aliases := Kernel.erase cleared.aliases reference
       mailbox := Kernel.append cleared.mailbox
-        [.tuple #[.atom "DOWN", .reference reference, .atom "process", .pid source, reason]] }
+        [cleared.mail source (.tuple #[.atom "DOWN", .reference reference, .atom "process", .pid source, reason])] }
   else cleared
 
 /-- A process handles a `DOWN` (`ProcessState.down`). -/
@@ -446,8 +462,8 @@ theorem ProcessState.demonitor_keeps (reference : List Nat) (flush info : Bool) 
     · exact ⟨fun _ mem => mem_removeMonitorEntry mem, rfl, rfl, rfl, rfl, rfl, rfl⟩
   · exact ⟨fun _ mem => mem, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-private theorem mem_removeMonitorMessage {reference : List Nat} {message : Term} :
-    ∀ {messages : List Term}, message ∈ removeMonitorMessage reference messages → message ∈ messages
+private theorem mem_removeMonitorMessage {reference : List Nat} {message : Mail} :
+    ∀ {messages : List Mail}, message ∈ removeMonitorMessage reference messages → message ∈ messages
   | [], mem => by simp [removeMonitorMessage] at mem
   | first :: rest, mem => by
     unfold removeMonitorMessage at mem
@@ -463,7 +479,7 @@ theorem ProcessState.demonitor_mailbox (reference : List Nat) (flush info : Bool
       (process.demonitor reference flush info).recorded = process.recorded := by
   unfold ProcessState.demonitor ProcessState.flushMonitor ProcessState.endMonitor
   by_cases quiet : (flush && !Kernel.any process.monitoring (·.1 == reference)) = true
-  · by_cases held : Kernel.any process.mailbox (isMonitorMessage reference) = true
+  · by_cases held : Kernel.any process.mailbox (isMonitorMessage reference ·.2) = true
     · simp only [quiet, held, ↓reduceIte]
       exact ⟨fun _ mem => mem_removeMonitorMessage mem, trivial⟩
     · simp only [quiet, held, ↓reduceIte, Bool.false_eq_true]
@@ -1115,7 +1131,8 @@ PID before it exists can have made. -/
     PID × State :=
   let process := state.process processId
   let child := Kernel.append processId [process.children + 1]
-  let state := (state.set processId { process with children := process.children + 1 }).set child {}
+  let state := (state.set processId { process with children := process.children + 1 }).set child
+    { senders := options.senders }
   let state := if options.link then
       (state.modify processId fun process =>
         { process with links := Kernel.append (Kernel.filter (·.1 != child) process.links) [(child, none)] }).modify
@@ -1147,10 +1164,11 @@ PID before it exists can have made. -/
 
 /-- Select the oldest matching message, preserving all unmatched messages.
 Returns the message, the selector's bindings, and the remaining mailbox. -/
-@[expose] def selectMessage (select : Term → Option β) : List Term → Option (Term × β × List Term)
+@[expose] def selectMessage (select : Option PID → Term → Option β) :
+    List Mail → Option (Mail × β × List Mail)
   | [] => none
   | message :: rest =>
-      match select message with
+      match select message.1 message.2 with
       | some value => some (message, value, rest)
       | none => (selectMessage select rest).map fun (selected, value, remaining) =>
           (selected, value, message :: remaining)
@@ -1257,8 +1275,9 @@ inductive Event where
   | spawn (parent child : PID) : Event
   /-- Send a message to the receiver's queue. -/
   | send (sender receiver : PID) (message : Term) : Event
-  /-- Consume a message from the process's own mailbox. -/
-  | receive (receiver : PID) (message : Term) : Event
+  /-- Consume a message from the process's own mailbox, with the PID that sent
+  it when the process keeps senders. -/
+  | receive (receiver : PID) (sender : Option PID) (message : Term) : Event
   /-- A receive with a zero or positive timeout resumes without a message. -/
   | timeout : PID → Event
   /-- The process returns, raises, acts on an exit signal, or does not
@@ -1350,7 +1369,7 @@ expires, as sending to a process does not observe whether its timer expired. -/
     | .receive timeout select next =>
         match selectMessage (select view) process.mailbox with
         | some (message, value, remaining) =>
-            [proceed (.receive processId message)
+            [proceed (.receive processId message.1 message.2)
               (state.modify processId fun process => { process with mailbox := remaining })
               (next (some value))]
         | none =>
@@ -1385,7 +1404,7 @@ message, unless it cannot be trapped. Otherwise it exits, ignoring the reason
     else state
   if linked && link != some none then (state, none)
   else if process.trapExit && !(!linked && isKill reason) then
-    (state.append target (.tuple #[.atom "EXIT", .pid source, reason]), none)
+    (state.append target source (.tuple #[.atom "EXIT", .pid source, reason]), none)
   else if isNormal reason && !normalKills then (state, none)
   else (state, some (if !linked && isKill reason then .atom "killed" else reason))
 
@@ -1396,9 +1415,10 @@ value it resumes with if it was waiting for it, and the reason it exits with, if
   let process := state.process processId
   let source := entry.source
   match entry.signal with
-  | .message message => (state.append processId message, none, none)
+  | .message message => (state.append processId source message, none, none)
   | .aliasMessage alias message =>
-      (if Kernel.contains process.aliases alias then state.append processId message else state, none, none)
+      (if Kernel.contains process.aliases alias then state.append processId source message else state,
+        none, none)
   | .exit reason linked normalKills =>
       let (state, exits) := state.exitSignal processId source reason linked normalKills
       (state, none, exits)

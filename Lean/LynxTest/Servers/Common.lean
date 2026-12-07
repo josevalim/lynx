@@ -69,7 +69,7 @@ to the counter on each turn. -/
   | _ => 0
 
 @[expose] public def receiveAny : Result :=
-  .receive .infinity (fun _ message => some message) fun
+  .receive .infinity (fun _ _ message => some message) fun
     | some message => .ok message
     | none => .ok .nil
 

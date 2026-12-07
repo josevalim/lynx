@@ -168,7 +168,7 @@ private def showEvent : Event → Option String
   | .spawn parent child => some s!"{showPid parent} spawns {showPid child}"
   | .send sender receiver message =>
       some s!"{showPid sender} sends {showTerm message} to {showPid receiver}"
-  | .receive receiver message => some s!"{showPid receiver} receives {showTerm message}"
+  | .receive receiver _ message => some s!"{showPid receiver} receives {showTerm message}"
   | .timeout processId => some s!"{showPid processId} times out waiting for a message"
   | .exit processId reason => some s!"{showPid processId} exits with {showTerm reason}"
   | .request processId query reply => some (showRequest processId reply query)

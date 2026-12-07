@@ -171,14 +171,15 @@ theorem rel_request {query query' : Request} (queries : query' = ρ.request quer
 /-- A receive whose selector picks renamed values from renamed messages, in
 the renamed process. -/
 theorem rel_receive {γ : Type} [Renames γ] {timeout : ReceiveTimeout}
-    {select select' : Environment → Term → Option γ} {next next' : Option γ → Result α}
-    (selects : ∀ env message, ρ.EnvFits owner env →
-      select' (ρ.envOf owner env) (message.rename ρ) = Renames.rename ρ (select env message))
+    {select select' : Environment → Option PID → Term → Option γ} {next next' : Option γ → Result α}
+    (selects : ∀ env sender message, ρ.EnvFits owner env →
+      select' (ρ.envOf owner env) (sender.map ρ.name) (message.rename ρ) = Renames.rename ρ (select env sender message))
     (nexts : ∀ found, Rel ρ owner (next found) (next' (Renames.rename ρ found))) :
     Rel ρ owner (.receive timeout select next) (.receive timeout select' next') := by
-  refine .receive timeout (fun value value' => value' = Renames.rename ρ value) (fun env message fits => ?_) ?_
-  · rw [selects env message fits]
-    cases select env message with
+  refine .receive timeout (fun value value' => value' = Renames.rename ρ value)
+    (fun env sender message fits => ?_) ?_
+  · rw [selects env sender message fits]
+    cases select env sender message with
     | none => exact .none
     | some value => exact .some rfl
   · intro found found' related

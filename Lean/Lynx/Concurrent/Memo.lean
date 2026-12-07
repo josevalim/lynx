@@ -277,26 +277,27 @@ public theorem eq_of_exiting : ∀ a b : Exiting, exiting a b = true → a = b
     rw [Term.eq_of_same _ _ hr, eq_of_list eq_of_pid _ _ hl, eq_of_list (eq_of_pair eq_of_pid eq_of_pid) _ _ hd]
 
 @[expose] public def process (a b : ProcessState) : Bool :=
-  list entry a.queue b.queue && Term.sameList a.mailbox b.mailbox && Term.samePairs a.pdict b.pdict &&
+  list entry a.queue b.queue && list (pair (option pid) Term.same) a.mailbox b.mailbox && Term.samePairs a.pdict b.pdict &&
     option Term.same a.recorded b.recorded && a.refCounter == b.refCounter && a.children == b.children &&
     list (pair pid (option (· == ·))) a.links b.links && list (pair pid pid) a.monitors b.monitors &&
     list (pair pid pid) a.monitoring b.monitoring && list pid a.aliases b.aliases && a.trapExit == b.trapExit &&
     a.cancels == b.cancels && a.unlinks == b.unlinks && option (pair pid pid) a.parked b.parked &&
-    list pid a.eagerExits b.eagerExits && option exiting a.exiting b.exiting
+    list pid a.eagerExits b.eagerExits && option exiting a.exiting b.exiting && a.senders == b.senders
 
 public theorem eq_of_process : ∀ a b : ProcessState, process a b = true → a = b
-  | ⟨q, m, d, r, c, n, l, mo, mi, al, tr, ca, un, pa, ea, ex⟩,
-    ⟨q', m', d', r', c', n', l', mo', mi', al', tr', ca', un', pa', ea', ex'⟩, same => by
+  | ⟨q, m, d, r, c, n, l, mo, mi, al, tr, ca, un, pa, ea, ex, se⟩,
+    ⟨q', m', d', r', c', n', l', mo', mi', al', tr', ca', un', pa', ea', ex', se'⟩, same => by
     simp only [process, Bool.and_eq_true] at same
-    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hq, hm⟩, hd⟩, hr⟩, hc⟩, hn⟩, hl⟩, hmo⟩, hmi⟩, hal⟩, htr⟩, hca⟩, hun⟩, hpa⟩, hea⟩, hex⟩ :=
-      same
-    rw [eq_of_list eq_of_entry _ _ hq, Term.eq_of_sameList _ _ hm, Term.eq_of_samePairs _ _ hd,
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hq, hm⟩, hd⟩, hr⟩, hc⟩, hn⟩, hl⟩, hmo⟩, hmi⟩, hal⟩, htr⟩, hca⟩, hun⟩, hpa⟩, hea⟩, hex⟩,
+      hse⟩ := same
+    rw [eq_of_list eq_of_entry _ _ hq, eq_of_list (eq_of_pair (eq_of_option eq_of_pid) Term.eq_of_same) _ _ hm,
+      Term.eq_of_samePairs _ _ hd,
       eq_of_option Term.eq_of_same _ _ hr, eq_of_nat _ _ hc, eq_of_nat _ _ hn,
       eq_of_list (eq_of_pair eq_of_pid (eq_of_option eq_of_nat)) _ _ hl,
       eq_of_list (eq_of_pair eq_of_pid eq_of_pid) _ _ hmo, eq_of_list (eq_of_pair eq_of_pid eq_of_pid) _ _ hmi,
       eq_of_list eq_of_pid _ _ hal, eq_of_bool _ _ htr, eq_of_nat _ _ hca, eq_of_nat _ _ hun,
       eq_of_option (eq_of_pair eq_of_pid eq_of_pid) _ _ hpa, eq_of_list eq_of_pid _ _ hea,
-      eq_of_option eq_of_exiting _ _ hex]
+      eq_of_option eq_of_exiting _ _ hex, eq_of_bool _ _ hse]
 
 @[expose] public def timer (a b : Timer) : Bool :=
   pid a.reference b.reference && pid a.destination b.destination && Term.same a.message b.message &&
@@ -347,7 +348,9 @@ public theorem exiting_refl (a : Exiting) : exiting a a = true := by
   simp [exiting, Term.same_refl, list_refl pid_refl, list_refl (pair_refl pid_refl pid_refl)]
 
 public theorem process_refl (a : ProcessState) : process a a = true := by
-  simp [process, list_refl entry_refl, Term.sameList_refl, Term.samePairs_refl, option_refl Term.same_refl,
+  simp [process, list_refl entry_refl, list_refl (pair_refl (option_refl pid_refl) Term.same_refl),
+    Term.samePairs_refl,
+    option_refl Term.same_refl,
     list_refl (pair_refl pid_refl (option_refl (fun n : Nat => beq_self_eq_true n))),
     list_refl (pair_refl pid_refl pid_refl), list_refl pid_refl, option_refl (pair_refl pid_refl pid_refl),
     option_refl exiting_refl]
@@ -439,7 +442,7 @@ public inductive Input where
   | env (view : Environment)
   | next
   | spawn (child : PID)
-  | receive (view : Environment) (message : Term)
+  | receive (view : Environment) (sender : Option PID) (message : Term)
   | timeout
   | reply (value : Term)
   | wait (wait : Wait)
@@ -468,7 +471,7 @@ namespace Same
   | .env a, .env b => environment a b
   | .next, .next | .timeout, .timeout | .child, .child => true
   | .spawn a, .spawn b => pid a b
-  | .receive a m, .receive b n => environment a b && Term.same m n
+  | .receive a p m, .receive b q n => environment a b && option pid p q && Term.same m n
   | .reply a, .reply b => Term.same a b
   | .wait a, .wait b => wait a b
   | .continued a, .continued b => a == b
@@ -482,7 +485,7 @@ public theorem eq_of_input : ∀ a b : Input, input a b = true → a = b := by
   cases a <;> cases b <;> simp only [input, Bool.false_eq_true, Bool.and_eq_true] at same ⊢
   · rw [eq_of_environment _ _ same]
   · rw [eq_of_pid _ _ same]
-  · rw [eq_of_environment _ _ same.1, Term.eq_of_same _ _ same.2]
+  · rw [eq_of_environment _ _ same.1.1, eq_of_option eq_of_pid _ _ same.1.2, Term.eq_of_same _ _ same.2]
   · rw [Term.eq_of_same _ _ same]
   · rw [eq_of_wait _ _ same]
   · rw [eq_of_bool _ _ same]
@@ -493,7 +496,7 @@ public theorem eq_of_input : ∀ a b : Input, input a b = true → a = b := by
 
 public theorem input_refl : ∀ a : Input, input a a = true := by
   intro a
-  cases a <;> simp [input, environment_refl, pid_refl, Term.same_refl, wait_refl]
+  cases a <;> simp [input, environment_refl, pid_refl, option_refl pid_refl, Term.same_refl, wait_refl]
 
 end Same
 
@@ -771,8 +774,8 @@ theorem State.request_continue {β : Type} {state state' : State} {processId : P
   | .child => match task with
     | ⟨.schedule _ child _, _, none, loop⟩ => Task.child child loop.child
     | task => task
-  | .receive view message => match task with
-    | ⟨.receive _ select next, finish, none, loop⟩ => ⟨next (select view message), finish, none, loop⟩
+  | .receive view sender message => match task with
+    | ⟨.receive _ select next, finish, none, loop⟩ => ⟨next (select view sender message), finish, none, loop⟩
     | task => task
   | .timeout => match task with
     | ⟨.receive _ _ next, finish, none, loop⟩ => ⟨next none, finish, none, loop⟩
@@ -807,9 +810,9 @@ theorem State.request_continue {β : Type} {state state' : State} {processId : P
     | ⟨_, finish, _, .turns _ body⟩ => ⟨Loop.idle, finish, none, .turns 0 body⟩
     | task => task
 
-theorem selectMessage_select {select : Term → Option β} :
-    ∀ {mailbox : List Term} {message : Term} {value : β} {rest : List Term},
-      selectMessage select mailbox = some (message, value, rest) → select message = some value
+theorem selectMessage_select {select : Option PID → Term → Option β} :
+    ∀ {mailbox : List Mail} {message : Mail} {value : β} {rest : List Mail},
+      selectMessage select mailbox = some (message, value, rest) → select message.1 message.2 = some value
   | [], _, _, _, h => by simp [selectMessage] at h
   | m :: ms, message, value, rest, h => by
     simp only [selectMessage] at h
@@ -837,7 +840,7 @@ when the request starts one, or the value. -/
     | .schedule options _ _ => .spawn (state.spawnWith processId options).1
     | .receive _ select _ =>
         match selectMessage (select (state.view processId)) (state.process processId).mailbox with
-        | some (message, _, _) => .receive (state.view processId) message
+        | some (message, _, _) => .receive (state.view processId) message.1 message.2
         | none => .timeout
     | .request query next =>
         match state.request processId next query with

@@ -32,7 +32,7 @@ theorem error_caught (reason arguments : Term) :
   rfl
 
 private def receiveBlocking (select : Term → Option β) (next : β → Result) : Result :=
-  .receive .infinity (fun _ => select) (fun
+  .receive .infinity (fun _ _ => select) (fun
     | some value => next value
     | none => .ok .nil)
 
@@ -50,7 +50,7 @@ private def queued (messages : List Term) (computation : Result) : Result :=
 /-- Consume up to `count` queued messages without blocking, as a list. -/
 private def drain : Nat → Result
   | 0 => .ok .nil
-  | count + 1 => .receive .immediate (fun _ message => some message) fun
+  | count + 1 => .receive .immediate (fun _ _ message => some message) fun
       | some message => do
         let rest ← drain count
         pure (.cons message rest)

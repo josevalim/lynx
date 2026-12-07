@@ -21,7 +21,7 @@ open Lynx Lynx.Concurrent Erlang.erlang
 attribute [local instance] Lynx.Term.decEqWritten Lynx.Term.hashableWritten
 
 private def receiveAny : Result :=
-  .receive .infinity (fun _ message => some message) fun
+  .receive .infinity (fun _ _ message => some message) fun
     | some message => .ok message
     | none => .ok .nil
 

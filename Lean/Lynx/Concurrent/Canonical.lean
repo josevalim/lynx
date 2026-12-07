@@ -66,6 +66,15 @@ end
 def monitors (monitors : List (List Nat × PID)) : m (List (List Nat × PID)) :=
   monitors.mapM fun (reference, pid) => return (← names.ref reference, ← names.pid pid)
 
+/-- The sender of a message, if kept, renamed. -/
+def sender : Option PID → m (Option PID)
+  | some pid => return some (← names.pid pid)
+  | none => return none
+
+/-- The messages of a mailbox, renamed: each sender and message. -/
+def mails (messages : List Mail) : m (List Mail) :=
+  messages.mapM fun (from', message) => return (← sender names from', ← term names message)
+
 /-- A signal, renamed. -/
 def signal : Signal → m Signal
   | .message message => return .message (← term names message)
@@ -93,7 +102,7 @@ def children (owner : PID) (counter : Nat) : m Nat :=
 def process (owner : PID) (process : ProcessState) : m ProcessState :=
   return { process with
     queue := ← process.queue.mapM (entry names)
-    mailbox := ← terms names process.mailbox
+    mailbox := ← mails names process.mailbox
     pdict := ← pairs names process.pdict
     recorded := ← process.recorded.mapM (term names)
     refCounter := ← names.count owner process.refCounter
@@ -162,7 +171,8 @@ processes do not close. -/
 as it is one with turns left. -/
 def input : Input → m Input
   | .env env => return .env (← environment names env)
-  | .receive env message => return .receive (← environment names env) (← term names message)
+  | .receive env from' message =>
+    return .receive (← environment names env) (← sender names from') (← term names message)
   | .reply value => return .reply (← term names value)
   | .wait w => return .wait (← wait names w)
   | .spawn child => return .spawn (← names.pid child)
@@ -283,6 +293,14 @@ end
 def monitors (points : Collected) (monitors : List (List Nat × PID)) : Collected :=
   monitors.foldl (init := points) fun points (reference, pid) => (points.ref reference).pid pid
 
+/-- The points of a message's sender, if kept. -/
+def sender (points : Collected) : Option PID → Collected
+  | some pid => points.pid pid
+  | none => points
+
+def mails (points : Collected) (messages : List Mail) : Collected :=
+  messages.foldl (init := points) fun points (from', message) => (points.sender from').term message
+
 def signal (points : Collected) : Signal → Collected
   | .message message | .exit message _ _ | .reply message => points.term message
   | .aliasMessage alias message | .down alias message => (points.ref alias).term message
@@ -292,7 +310,7 @@ def signal (points : Collected) : Signal → Collected
 def process (points : Collected) (owner : PID) (process : ProcessState) : Collected :=
   let points := process.queue.foldl (init := points) fun points entry =>
     (points.pid entry.source).signal entry.signal
-  let points := (points.terms process.mailbox).pairs process.pdict
+  let points := (points.mails process.mailbox).pairs process.pdict
   let points := process.recorded.elim points points.term
   let points := points.addCount owner process.refCounter
   let points := if process.children = 0 then points else points.addNumber owner (process.children + 1)
@@ -312,7 +330,7 @@ def environment (points : Collected) (env : Environment) : Collected :=
 
 def input (points : Collected) : Input → Collected
   | .env env => points.environment env
-  | .receive env message => (points.environment env).term message
+  | .receive env from' message => ((points.environment env).sender from').term message
   | .reply value | .start _ value | .turn _ value | .idle value => points.term value
   | .wait (.flush reply) => points.term reply
   | .wait (.reply source) => points.pid source
@@ -537,6 +555,18 @@ theorem pairs_ofRenaming (ρ : Renaming) : ∀ ps : List (Term × Term), Id.run 
     rw [term_ofRenaming ρ k, term_ofRenaming ρ v, pairs_ofRenaming ρ rest]; rfl
 end
 
+theorem sender_ofRenaming (ρ : Renaming) : ∀ p : Option PID, Id.run (sender (ofRenaming ρ) p) = p.map ρ.name
+  | none => rfl
+  | some _ => rfl
+
+theorem mails_ofRenaming (ρ : Renaming) :
+    ∀ ms : List Mail, Id.run (mails (ofRenaming ρ) ms) = ms.map ρ.mail
+  | [] => rfl
+  | (p, t) :: rest => by
+    have ih := mails_ofRenaming ρ rest
+    simp only [mails, List.mapM_cons, Id.run_bind, Id.run_pure, List.map_cons] at ih ⊢
+    rw [term_ofRenaming ρ t, ih, sender_ofRenaming]; rfl
+
 private theorem option_idRun_mapM {α β : Type} {f : α → Id β} : ∀ {o : Option α}, (o.mapM f).run = o.map (f · |>.run)
   | none => rfl
   | some _ => rfl
@@ -574,6 +604,7 @@ theorem children_ofRenaming (ρ : Renaming) (owner : PID) (counter : Nat) :
 theorem process_ofRenaming (ρ : Renaming) (owner : PID) (p : ProcessState) :
     sortProcess (Id.run (process (ofRenaming ρ) owner p)) = ρ.process owner p := by
   simp [process, children_ofRenaming, Renaming.process, entry, Renaming.entry, signal_ofRenaming, monitors, Renaming.monitors,
+    mails_ofRenaming,
     exiting, sortProcess, Option.map_map, Function.comp_def]
   rfl
 
@@ -682,12 +713,26 @@ theorem children_comp (first second : Names Id) (owner : PID) (counter : Nat)
     rw [same]
     rfl
 
+theorem sender_comp (first second : Names Id) : ∀ p : Option PID,
+    Id.run (sender second (Id.run (sender first p))) = Id.run (sender (first.comp second) p)
+  | none => rfl
+  | some _ => rfl
+
+theorem mails_comp (first second : Names Id) : ∀ ms : List Mail,
+    Id.run (mails second (Id.run (mails first ms))) = Id.run (mails (first.comp second) ms)
+  | [] => rfl
+  | (p, t) :: rest => by
+    have ih := mails_comp first second rest
+    simp only [mails, List.mapM_cons, Id.run_bind, Id.run_pure] at ih ⊢
+    rw [term_comp first second t, ih, ← sender_comp]
+
 theorem process_comp (first second : Names Id) (owner : PID) (p : ProcessState)
     (kept : p.children = 0 ∨ 2 ≤ Id.run (first.number owner (p.children + 1))) :
     Id.run (process second (first.pid owner) (Id.run (process first owner p))) =
       Id.run (process (first.comp second) owner p) := by
   have counters := children_comp first second owner p.children kept
-  simp [process, entry, signal_comp, monitors, exiting] <;> simp [Id.run] at counters ⊢ <;> exact counters
+  simp [process, entry, signal_comp, monitors, exiting, mails_comp] <;> simp [Id.run] at counters ⊢ <;>
+    exact counters
 
 theorem state_comp (first second : Names Id) (s : StateKey) (kept : CountersKept first s) :
     Id.run (state second (Id.run (state first s))) = Id.run (state (first.comp second) s) := by
@@ -706,6 +751,8 @@ theorem wait_comp (first second : Names Id) (w : Wait) :
 theorem input_comp (first second : Names Id) (i : Input) :
     Id.run (input second (Id.run (input first i))) = Id.run (input (first.comp second) i) := by
   cases i <;> simp [input, environment_comp, wait_comp] <;> simp [Id.run]
+  rename_i sender _
+  exact sender_comp first second sender
 
 theorem exception_comp (first second : Names Id) (e : Exception) :
     Id.run (exception second (Id.run (exception first e))) = Id.run (exception (first.comp second) e) := by
@@ -888,8 +935,20 @@ theorem children_pure (owner : PID) (counter : Nat) : Id.run (children Names.unc
   · show counter + 1 - 1 = counter
     omega
 
+theorem sender_pure : ∀ p : Option PID, Id.run (sender Names.unchanged p) = p
+  | none => rfl
+  | some _ => rfl
+
+theorem mails_pure : ∀ ms : List Mail, Id.run (mails Names.unchanged ms) = ms
+  | [] => rfl
+  | (p, t) :: rest => by
+    have ih := mails_pure rest
+    simp only [mails, List.mapM_cons, Id.run_bind, Id.run_pure] at ih ⊢
+    rw [term_pure t, ih, sender_pure]
+
 theorem state_pure (s : StateKey) : Id.run (state Names.unchanged s) = s := by
-  simp [state, process, children_pure, entry, signal_pure, monitors, exiting, timer, persistent] <;> simp [Id.run]
+  simp [state, process, children_pure, entry, signal_pure, monitors, exiting, timer, persistent, mails_pure] <;>
+    simp [Id.run]
 
 theorem environment_pure (env : Environment) : Id.run (environment Names.unchanged env) = env := by
   simp [environment] <;> simp [Id.run]
@@ -919,7 +978,7 @@ def eraseInput : Input → Input
   | other => other
 
 theorem input_pure (i : Input) : Id.run (input Names.unchanged i) = eraseInput i := by
-  cases i <;> simp [input, eraseInput, environment_pure, wait_pure] <;> rfl
+  cases i <;> simp [input, eraseInput, environment_pure, wait_pure] <;> first | rfl | exact sender_pure _
 
 /-- A key with only its histories erased, which is all `erase` changes
 (`erase_eq_eraseHistories`). -/
@@ -1044,6 +1103,23 @@ theorem monitors_undoes (undoes : Undoes check names) (ms ms' : List (List Nat �
   obtain ⟨r', inner, p', inner', rfl⟩ := found
   simp [undoes.ref _ _ inner, undoes.pid _ _ inner']
 
+theorem sender_undoes (undoes : Undoes check names) : ∀ (p p' : Option PID), sender check p = some p' →
+    Id.run (sender names p') = p
+  | none, p', found => by
+    simp only [sender, pure, Option.some.injEq] at found; subst found; rfl
+  | some q, p', found => by
+    simp only [sender, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at found
+    obtain ⟨q', inner, rfl⟩ := found
+    simp [sender, undoes.pid _ _ inner]
+
+theorem mails_undoes (undoes : Undoes check names) (ms ms' : List Mail)
+    (found : mails check ms = some ms') : Id.run (mails names ms') = ms := by
+  simp only [mails] at found ⊢
+  refine (List.idRun_mapM ..).trans (mapM_undoes (fun ⟨p, t⟩ b found => ?_) found)
+  simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at found
+  obtain ⟨p', inner, t', inner', rfl⟩ := found
+  simp [sender_undoes undoes _ _ inner, term_undoes undoes _ _ inner']
+
 theorem signal_undoes (undoes : Undoes check names) (s s' : Signal) (found : signal check s = some s') :
     Id.run (signal names s') = s := by
   cases s <;> simp only [signal, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at found <;>
@@ -1107,7 +1183,7 @@ theorem process_undoes (undoes : Undoes check names) {owner owner' : PID} (p p' 
       exact Prod.ext (undoes.pid _ _ inner) (undoes.ref _ _ inner')) parkedFound
   have eagerExits := mapM_undoes (g := names.pid) undoes.pid eagerFound
   have exiting' := optionMapM_undoes (exiting_undoes undoes) exitingFound
-  have mailbox := terms_undoes undoes _ _ mailboxFound
+  have mailbox := mails_undoes undoes _ _ mailboxFound
   have pdict := pairs_undoes undoes _ _ pdictFound
   have refCounter := undoes.count _ _ _ _ named refFound
   have kids := children_undoes undoes _ _ named kidsFound
@@ -1192,8 +1268,9 @@ theorem input_undoes (undoes : Undoes check names) (i i' : Input) (found : input
   cases i <;> simp only [input, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at found
   case env => obtain ⟨view, inner, rfl⟩ := found; simp [input, eraseInput, environment_undoes undoes _ _ inner]
   case receive =>
-    obtain ⟨view, inner, message, inner', rfl⟩ := found
-    simp [input, eraseInput, environment_undoes undoes _ _ inner, term_undoes undoes _ _ inner']
+    obtain ⟨view, inner, sender, inner', message, inner'', rfl⟩ := found
+    simp [input, eraseInput, environment_undoes undoes _ _ inner, sender_undoes undoes _ _ inner',
+      term_undoes undoes _ _ inner'']
   case reply | start | turn | idle =>
     obtain ⟨value, inner, rfl⟩ := found; simp [input, eraseInput, term_undoes undoes _ _ inner]
   case wait => obtain ⟨w, inner, rfl⟩ := found; simp [input, eraseInput, wait_undoes undoes _ _ inner]

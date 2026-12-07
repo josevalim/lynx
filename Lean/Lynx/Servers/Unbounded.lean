@@ -342,10 +342,10 @@ private theorem handle_publishes {callbacks : Callbacks} {invariant : Term → P
     (same : server.callbacks = callbacks) (holding : invariant server.state) {next : Term → Action → Result}
     (rest : ∀ state action, invariant state → Delivers (ok.receives self) action →
       Result.Publishes ok self none (next state action))
-    {message : Term} (delivered : ok.receives self message) :
-    Result.Publishes ok self none (handle dispatcher server next message) := by
+    (sender : Term) {message : Term} (delivered : ok.receives self message) :
+    Result.Publishes ok self none (handle dispatcher server next sender message) := by
   have restWith := rest
-  have info : Result.Publishes ok self none (info dispatcher server next message) := by
+  have info : Result.Publishes ok self none (info dispatcher server next sender message) := by
     unfold info
     split
     · simp only [same, Keeps.noHistory keeps, Bool.false_eq_true, ↓reduceIte]
@@ -373,9 +373,10 @@ private theorem handle_publishes {callbacks : Callbacks} {invariant : Term → P
 
 /-- What a receive of any message selects, the server loop's, is a message `ok`
 allows the process to receive. -/
-private theorem received_message {message : Term}
-    (received : Received ok self (fun _ message => some message) (some message)) : ok.receives self message := by
-  obtain ⟨_, message', _, allowed, same⟩ := received message rfl
+private theorem received_message {sender message : Term}
+    (received : Received ok self (fun _ sender message => some (senderOf sender, message)) (some (sender, message))) :
+    ok.receives self message := by
+  obtain ⟨_, _, message', _, allowed, same⟩ := received (sender, message) rfl
   cases same
   exact allowed
 
@@ -393,17 +394,17 @@ private theorem act_publishes {callbacks : Callbacks} {invariant : Term → Prop
   | infinity =>
     exact .receive fun reply received => by
       split
-      · exact handle_publishes keeps _ same holding rest (received_message received)
+      · exact handle_publishes keeps _ same holding rest _ (received_message received)
       · exact .error
   | timeout duration =>
-    unfold act Result.receiveWith
+    unfold act
     refine Result.Publishes.bind' ?_ fun _ => .receive fun reply received => ?_
     · unfold ReceiveTimeout.ofTerm
       repeat (first | exact .ok | exact .error | split)
     · split
-      · exact handle_publishes keeps _ same holding rest (received_message received)
-      · exact handle_publishes keeps _ same holding rest delivers
-  | message message => exact handle_publishes keeps _ same holding rest delivers
+      · exact handle_publishes keeps _ same holding rest _ (received_message received)
+      · exact handle_publishes keeps _ same holding rest _ delivers
+  | message message => exact handle_publishes keeps _ same holding rest _ delivers
   | «continue» continuation =>
     refine run_publishes keeps _ same (callback_yields fun handleContinue found => ?_)
       fun _ returned => replied_publishes keeps _ same rest returned

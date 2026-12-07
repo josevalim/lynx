@@ -806,7 +806,8 @@ private theorem append_ne_self (processId : PID) (index : Nat) : Kernel.append p
 /-- The records after putting a process's record and a child's, then changes
 that keep live records. -/
 private theorem putTwice_records {first second rest rest' : Effect} {processId child : PID}
-    {process : ProcessState} (put : first = Effect.put processId process) (put' : second = Effect.put child {})
+    {process fresh : ProcessState} (put : first = Effect.put processId process) (put' : second = Effect.put child fresh)
+    (freshLive : fresh.exiting = none)
     (steady : rest.Steady fun _ => False) (steady' : rest'.Steady fun _ => False) (differ : child ≠ processId)
     (live : process.exiting = none) (record record' : Option ProcessState) :
     (∃ process', (((first.andThen second).andThen rest).andThen rest').record processId record = some process' ∧
@@ -817,9 +818,9 @@ private theorem putTwice_records {first second rest rest' : Effect} {processId c
   simp only [Effect.record_andThen, Function.comp]
   have atParent : (Effect.put processId process).record processId record = some process := by
     simp [Effect.put, Effect.record, changeOf]
-  have childAtParent : (Effect.put child ({} : ProcessState)).record processId = id := by
+  have childAtParent : (Effect.put child fresh).record processId = id := by
     funext record; simp [Effect.put, Effect.record, changeOf, differ]
-  have atChild : ∀ record, (Effect.put child ({} : ProcessState)).record child record = some {} := by
+  have atChild : ∀ record, (Effect.put child fresh).record child record = some fresh := by
     intro record; simp [Effect.put, Effect.record, changeOf]
   constructor
   · rw [atParent, childAtParent]
@@ -827,7 +828,7 @@ private theorem putTwice_records {first second rest rest' : Effect} {processId c
     obtain ⟨process₂, found₂, live₂, children₂⟩ := steady' processId id process₁ live₁
     exact ⟨process₂, by simp [found₁, found₂], live₂, children₂.trans children₁⟩
   · rw [atChild]
-    obtain ⟨process₁, found₁, live₁, -⟩ := steady child id {} rfl
+    obtain ⟨process₁, found₁, live₁, -⟩ := steady child id fresh freshLive
     obtain ⟨process₂, found₂, live₂, -⟩ := steady' child id process₁ live₁
     exact ⟨process₂, by simp [found₁, found₂], live₂⟩
 
@@ -844,7 +845,7 @@ private theorem State.spawnEffect_records (state : State) (processId : PID) (opt
   unfold State.spawnEffect
   dsimp only
   rw [same]
-  refine putTwice_records (process := { process with children := process.children + 1 }) rfl rfl ?_ ?_
+  refine putTwice_records (process := { process with children := process.children + 1 }) rfl rfl rfl ?_ ?_
     (append_ne_self _ _) live _ _
   · steady
   · unfold allocateEffect; steady

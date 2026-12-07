@@ -492,32 +492,56 @@ theorem run.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Dispatcher)
     Rel ρ owner (run dispatcher server call next) (run dispatcher (Server.rename ρ server) call' next') := by
   lynx_injected_equivariant
 
+@[simp] theorem senderOf.equivariant (ρ : Renaming) (sender : Option PID) :
+    senderOf (sender.map ρ.name) = (senderOf sender).rename ρ := by
+  cases sender with
+  | none => rfl
+  | some pid =>
+    have clock : ρ.name [0] = [0] := ρ.name_clock
+    by_cases same : pid = [0]
+    · subst same
+      simp only [Option.map_some, senderOf, clock, (Concurrent.Kernel.pidEq_iff _ _).2 rfl, ↓reduceIte]
+      rfl
+    · have other : ρ.name pid ≠ [0] := fun named => same (ρ.name_injective (named.trans clock.symm))
+      have unequal : Concurrent.Kernel.pidEq pid [0] = false := by
+        cases found : Concurrent.Kernel.pidEq pid [0]
+        · rfl
+        · exact absurd ((Concurrent.Kernel.pidEq_iff _ _).1 found) same
+      have unequal' : Concurrent.Kernel.pidEq (ρ.name pid) [0] = false := by
+        cases found : Concurrent.Kernel.pidEq (ρ.name pid) [0]
+        · rfl
+        · exact absurd ((Concurrent.Kernel.pidEq_iff _ _).1 found) other
+      simp only [Option.map_some, senderOf, unequal, unequal', Bool.false_eq_true, ↓reduceIte]
+      rfl
+
 theorem info.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Dispatcher)
     (dispatching : dispatcher.Equivariant ρ) (server : Server) (equivariant : server.callbacks.Equivariant ρ)
     {next next' : Term → Action → Result}
     (nexts : ∀ state action, Rel ρ owner (next state action) (next' (state.rename ρ) (Renames.rename ρ action)))
-    (message : Term) :
-    Rel ρ owner (info dispatcher server next message) (info dispatcher (Server.rename ρ server) next' (message.rename ρ)) := by
+    (sender message : Term) :
+    Rel ρ owner (info dispatcher server next sender message)
+      (info dispatcher (Server.rename ρ server) next' (sender.rename ρ) (message.rename ρ)) := by
   unfold info
   cases found : server.callbacks.«handle_info/2» with
   | none =>
     dsimp only
     split
-    · exact holds.equivariant equivariant owner server.state (some (.tuple #[.atom "info", message]))
+    · exact holds.equivariant equivariant owner server.state (some (.tuple #[.atom "info", message, sender]))
         (nexts server.state .infinity)
     · exact nexts server.state .infinity
   | some handle =>
     exact run.equivariant owner dispatcher dispatching server equivariant
       (equivariant.2.2.2.1 handle found owner message server.state)
-      (replied.equivariant owner dispatcher dispatching server equivariant nexts (.tuple #[.atom "info", message]))
+      (replied.equivariant owner dispatcher dispatching server equivariant nexts
+        (.tuple #[.atom "info", message, sender]))
 
 theorem handle.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Dispatcher)
     (dispatching : dispatcher.Equivariant ρ) (server : Server) (equivariant : server.callbacks.Equivariant ρ)
     {next next' : Term → Action → Result}
     (nexts : ∀ state action, Rel ρ owner (next state action) (next' (state.rename ρ) (Renames.rename ρ action)))
-    (message : Term) :
-    Rel ρ owner (handle dispatcher server next message)
-      (handle dispatcher (Server.rename ρ server) next' (message.rename ρ)) := by
+    (sender message : Term) :
+    Rel ρ owner (handle dispatcher server next sender message)
+      (handle dispatcher (Server.rename ρ server) next' (sender.rename ρ) (message.rename ρ)) := by
   lynx_injected_equivariant
 
 theorem act.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Dispatcher)

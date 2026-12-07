@@ -76,7 +76,7 @@ theorem blocked_init_does_not_settle :
     Concurrent.check (fun last => !settled 1 1 anything last) 64
       (.start {} (root
         { «init/1» := some fun _ =>
-            Result.receive .infinity (fun _ _ => (none : Option Unit)) fun _ => pure (ok .nil) }
+            Result.receive .infinity (fun _ _ _ => (none : Option Unit)) fun _ => pure (ok .nil) }
         caller 1 1)) = true := by
   decide +kernel
 
@@ -86,7 +86,7 @@ once it cannot go on (`Lynx.Servers.done`). -/
 private def stuckInCallback : GenServer.Callbacks :=
   { counter with «handle_call/3» := some fun _ requester count => do
       let _ ← Erlang.gen_server.«reply/2» deep requester (.integer 0)
-      Result.receive .infinity (fun _ _ => (none : Option Unit)) fun _ => pure (.tuple #[.atom "noreply", count]) }
+      Result.receive .infinity (fun _ _ _ => (none : Option Unit)) fun _ => pure (.tuple #[.atom "noreply", count]) }
 
 theorem stuck_in_callback_does_not_settle :
     Concurrent.check (fun last => !settled 1 1 anything last && !Lynx.Servers.done 1 1 last) 64
@@ -97,7 +97,7 @@ theorem stuck_in_callback_does_not_settle :
 not settle, nor is it done. -/
 private def leavesHelper : GenServer.Callbacks :=
   { counter with «init/1» := some fun count =>
-      Result.schedule ({} : SpawnOptions) (Result.receive .infinity (fun _ _ => (none : Option Unit))
+      Result.schedule ({} : SpawnOptions) (Result.receive .infinity (fun _ _ _ => (none : Option Unit))
         (fun _ => pure .nil)) (fun _ => pure (ok count)) }
 
 theorem left_helper_does_not_settle :
@@ -357,15 +357,37 @@ private def castingClient : Client.Callbacks :=
         pure (ok servers)
       | _ => pure (ok servers) }
 
+/-- The servers of a law whose one counter, `[1]`, ends with count 0 and
+these events in its history. -/
+private def history (events : List Term) : Term :=
+  .map [(.atom "counter", GenServer.list [.map [(.atom "history", GenServer.list events),
+    (.atom "pid", .pid [1]), (.atom "state", .integer 0)]])]
+
 /-- A server keeping its history records a cast and a message it handles
-without `handle_info/2`, most recent first, and the law's checks read it in
-the server's entry. -/
+without `handle_info/2`, most recent first, each with the client that sent
+it, and the law's checks read it in the server's entry. -/
 theorem histories_record_events :
     Concurrent.check (settled 1 1 (meets [.atom "counter"] [.atom "callers"] 1 true
-        [fun servers _ => .ok (.atom (if same (.map [(.atom "counter", GenServer.list [.map [
-          (.atom "history", GenServer.list [.tuple #[.atom "info", .atom "hello"], .tuple #[.atom "cast", .atom "bump"]]),
-          (.atom "pid", .pid [1]), (.atom "state", .integer 0)]])]) servers then "true" else "false"))]))
+        [fun servers _ => .ok (.atom (if same (history [.tuple #[.atom "info", .atom "hello", .pid [2]],
+            .tuple #[.atom "cast", .atom "bump", .pid [2]]]) servers then "true" else "false"))]))
       128 (.start {} (Lynx.Servers.root recording [⟨.atom "counter", .atom "counter", casting, .integer 0⟩]
+        [⟨.atom "callers", castingClient, .nil⟩] 1 1 true false true)) = true := by
+  decide +kernel
+
+/-- A server that casts reach times out at once, without `handle_info/2`. -/
+private def timing : GenServer.Callbacks :=
+  { «init/1» := some fun count => pure (ok count)
+    «handle_cast/2» := some fun _ count => pure (.tuple #[.atom "noreply", count, .integer 0]) }
+
+/-- A history records a timeout with the server as its sender, unless the
+client's message arrived first, which the receive takes instead. -/
+theorem histories_record_timeouts :
+    Concurrent.check (settled 1 1 (meets [.atom "counter"] [.atom "callers"] 1 true
+        [fun servers _ => .ok (.atom (if same (history [.tuple #[.atom "info", .atom "hello", .pid [2]],
+            .tuple #[.atom "info", .atom "timeout", .pid [1]], .tuple #[.atom "cast", .atom "bump", .pid [2]]]) servers ||
+          same (history [.tuple #[.atom "info", .atom "hello", .pid [2]],
+            .tuple #[.atom "cast", .atom "bump", .pid [2]]]) servers then "true" else "false"))]))
+      128 (.start {} (Lynx.Servers.root recording [⟨.atom "counter", .atom "counter", timing, .integer 0⟩]
         [⟨.atom "callers", castingClient, .nil⟩] 1 1 true false true)) = true := by
   decide +kernel
 

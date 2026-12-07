@@ -54,10 +54,10 @@ monitor signals reach processes as the `EXIT` and `DOWN` messages every
   | _, _, _ => False
 
 /-- A value a receive selects from a message `ok` allows its process to receive. -/
-@[expose] def Received {β : Type} (ok : Allowed) (self : PID) (select : Environment → Term → Option β)
+@[expose] def Received {β : Type} (ok : Allowed) (self : PID) (select : Environment → Option PID → Term → Option β)
     (reply : Option β) : Prop :=
   ∀ value, reply = some value →
-    ∃ env message, env.currentPid = self ∧ ok.receives self message ∧ select env message = some value
+    ∃ env sender message, env.currentPid = self ∧ ok.receives self message ∧ select env sender message = some value
 
 /-- Code that records and publishes, as `self`, only states `ok self` holds
 of, and sends only messages `ok` allows their receivers to receive, whatever
@@ -304,7 +304,7 @@ signals and handled messages `ok` allows its process to receive. -/
 @[expose] def RecordOk (ok : Allowed) (processId : PID) (process : ProcessState) : Prop :=
   (∀ state, process.recorded = some state → ok processId state) ∧
     (∀ entry ∈ process.queue, SignalOk ok processId entry.signal) ∧
-    ∀ message ∈ process.mailbox, ok.receives processId message
+    ∀ message ∈ process.mailbox, ok.receives processId message.2
 
 /-- Every published state, every state a record keeps, every signal queued,
 every message handled, and every timer's message, satisfies `ok`. -/
@@ -344,7 +344,8 @@ private theorem State.mem_of_record {state : State} {processId : PID} {process :
   exact mem_of_lookup found
 
 /-- The empty record keeps nothing `ok` could disallow. -/
-private theorem RecordOk.empty (ok : Allowed) (processId : PID) : RecordOk ok processId {} :=
+private theorem RecordOk.empty (ok : Allowed) (processId : PID) (senders : Bool := false) :
+    RecordOk ok processId { senders } :=
   ⟨fun _ found => (by cases found), fun _ mem => (by cases mem), fun _ mem => (by cases mem)⟩
 
 /-- A record keeping some of the signals and messages of one `ok` allows. -/
@@ -369,8 +370,9 @@ private theorem RecordOk.enqueue {ok : Allowed} {processId : PID} {process : Pro
 
 /-- A record handling one more message `ok` allows. -/
 private theorem RecordOk.append {ok : Allowed} {processId : PID} {process : ProcessState}
-    (good : RecordOk ok processId process) {message : Term} (allowed : ok.receives processId message) :
-    RecordOk ok processId { process with mailbox := Kernel.append process.mailbox [message] } := by
+    (good : RecordOk ok processId process) {sender : Option PID} {message : Term}
+    (allowed : ok.receives processId message) :
+    RecordOk ok processId { process with mailbox := Kernel.append process.mailbox [(sender, message)] } := by
   refine ⟨good.1, good.2.1, fun message' mem => ?_⟩
   simp only [Kernel.append_eq, List.mem_append, List.mem_singleton] at mem
   rcases mem with mem | rfl
@@ -558,8 +560,8 @@ private theorem RecordOk.forget {ok : Allowed} {processId : PID} {process : Proc
     fun message mem => good.2.2 message (mailbox ▸ mem)⟩
 
 private theorem State.Kept.append {ok : Allowed} {base : State} {except : PID → Prop} {state : State} (good : state.Kept ok base except)
-    (processId : PID) {message : Term} (allowed : ok.receives processId message) :
-    (state.append processId message).Kept ok base except :=
+    (processId source : PID) {message : Term} (allowed : ok.receives processId message) :
+    (state.append processId source message).Kept ok base except :=
   good.modify (fun _ record => record.append allowed) fun _ => rfl
 
 private theorem State.Kept.allocate {ok : Allowed} {base : State} {except : PID → Prop} {state : State} (good : state.Kept ok base except)
@@ -692,8 +694,9 @@ private theorem State.Kept.withPersistent {ok : Allowed} {base : State} {except 
     (persistent : PersistentTerms) : ({ state with persistent }).Kept ok base except := good.same rfl rfl rfl
 
 private theorem State.Kept.setEmpty {ok : Allowed} {base : State} {except : PID → Prop} {state : State} (good : state.Kept ok base except)
-    {processId : PID} (excepted : except processId) : (state.set processId {}).Kept ok base except :=
-  good.set (RecordOk.empty ok processId) (.inl excepted)
+    {processId : PID} (excepted : except processId) {senders : Bool} :
+    (state.set processId { senders }).Kept ok base except :=
+  good.set (RecordOk.empty ok processId senders) (.inl excepted)
 
 /-- An answer whose state, if any, keeps every published and recorded state
 `ok`, and whose computation, if any, publishes only what `ok` allows. -/
@@ -750,7 +753,7 @@ private theorem State.Kept.exitSignal {ok : Allowed} {base : State} {except : PI
   · split
     · exact changed
     · split
-      · exact changed.append _ (ok.exits _ _ _)
+      · exact changed.append _ _ (ok.exits _ _ _)
       · split <;> exact changed
 
 /-- Handling a signal `ok` allows its process to receive. -/
@@ -760,12 +763,12 @@ private theorem State.Kept.handle {ok : Allowed} {base : State} {except : PID �
   unfold State.handle
   dsimp only
   split
-  case h_1 => rename_i message same; rw [same] at allowed; exact good.append _ allowed
+  case h_1 => rename_i message same; rw [same] at allowed; exact good.append _ _ allowed
   case h_2 =>
     rename_i alias message same
     rw [same] at allowed
     split
-    · exact good.append _ allowed
+    · exact good.append _ _ allowed
     · exact good
   case h_3 => exact good.exitSignal _ _ _ _ _
   case h_8 =>
@@ -1063,6 +1066,7 @@ private theorem spawnWith_children {ok : Allowed} {state : State} (good : state.
     unfold State.spawnWith
     dsimp only
     have empty := base.setEmpty (processId := Kernel.append processId [(state.process processId).children + 1]) rfl
+      (senders := options.senders)
     publishes
   have differ : processId ≠ Kernel.append processId [(state.process processId).children + 1] := by
     rw [Kernel.append_eq]; intro same; have := congrArg List.length same; simp at this
@@ -1084,10 +1088,10 @@ private theorem firstOfEach_mem {timer : Timer} :
       · exact .tail _ (firstOfEach_mem mem)
 
 /-- The message a receive selects comes from the mailbox, which keeps the others. -/
-private theorem selectMessage_mem {β : Type} {select : Term → Option β} :
-    ∀ {mailbox : List Term} {message : Term} {value : β} {remaining : List Term},
+private theorem selectMessage_mem {β : Type} {select : Option PID → Term → Option β} :
+    ∀ {mailbox : List Mail} {message : Mail} {value : β} {remaining : List Mail},
     selectMessage select mailbox = some (message, value, remaining) →
-      message ∈ mailbox ∧ select message = some value ∧ ∀ other ∈ remaining, other ∈ mailbox
+      message ∈ mailbox ∧ select message.1 message.2 = some value ∧ ∀ other ∈ remaining, other ∈ mailbox
   | [], _, _, _, selected => by simp [selectMessage] at selected
   | head :: rest, message, value, remaining, selected => by
     simp only [selectMessage] at selected
@@ -1219,7 +1223,7 @@ private theorem Task.publishes_own {α : Type} {ok : Allowed} {state : State} (g
       refine Transition.publishes_proceed sorted counted ?_ _ (next _ fun value' same => ?_) _ looped
       · exact steady.modifyProcess fun record => record.sub (.inl rfl) (fun _ mem => mem) fun _ mem => kept _ mem
       · cases same
-        exact ⟨state.view processId, message, rfl, (steady.process processId).2.2 _ inside, matched⟩
+        exact ⟨state.view processId, message.1, message.2, rfl, (steady.process processId).2.2 _ inside, matched⟩
     · repeat' split at mem
       all_goals first
         | simp at mem; done

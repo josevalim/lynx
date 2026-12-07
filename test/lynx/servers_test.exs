@@ -190,10 +190,12 @@ defmodule Lynx.ServersTest.Pairing do
     GenServer.reply(waiting, :paired)
     {:reply, :paired, nil}
   end
+
+  def handle_cast({:paired, _pid}, waiting), do: {:noreply, waiting}
 end
 
 defmodule Lynx.ServersTest.Pairer do
-  # Asks to be paired once.
+  # Asks to be paired once, then says so, signed.
   use Lynx.Recorder
   use Lynx.Client
 
@@ -201,6 +203,7 @@ defmodule Lynx.ServersTest.Pairer do
 
   def turn(pairing) do
     :paired = GenServer.call(pairing, :pair, :infinity)
+    GenServer.cast(pairing, {:paired, self()})
     {:ok, pairing}
   end
 end
@@ -438,30 +441,40 @@ defmodule Lynx.ServersTest do
 
   defp pending([_ | rest], waiting), do: pending(rest, waiting)
 
+  # Every cast in a history came from the process it names.
+  def signed?([{:cast, {:paired, pid}, sender} | rest]), do: pid == sender and signed?(rest)
+  def signed?([_ | rest]), do: signed?(rest)
+  def signed?([]), do: true
+
+  # The calls and replies of a history, without its casts.
+  def calls([{:cast, _, _} | rest]), do: calls(rest)
+  def calls([event | rest]), do: [event | calls(rest)]
+  def calls([]), do: []
+
+  # The pairing server ends having deferred its first caller, replied to it
+  # once the second called, and taken both callers' casts.
+  def paired?([%{history: history}]) do
+    match?(
+      [{:reply, from, :paired}, {:call, :pair, :paired, _}, {:noreply_call, :pair, from}],
+      calls(history)
+    ) and length(history) == 5
+  end
+
   laws "pairing" do
     # Tests: an invariant reading the server's history, checked at every
     # callback boundary, with a call deferred by `{:noreply, ...}` and replied
-    # to with `GenServer.reply/2` in a later callback, and `ensures:` reading
-    # the history the server ends with, most recent first: the reply the
-    # second call's callback sent is listed before the call's own event.
+    # to with `GenServer.reply/2` in a later callback, casts recorded with the
+    # pid that sent them, and `ensures:` reading the history the server ends
+    # with, most recent first: the reply the second call's callback sent is
+    # listed before the call's own event.
     server_law pairing_pairs,
       config: %{servers: %{pairing: {Pairing, nil}}, clients: %{pairers: {Pairer, nil}}},
       bound: [turns: 1, instances: 2],
       history: true,
-      invariants: [pairing: pending(history) == if(state == nil, do: [], else: [state])],
-      ensures:
-        match?(
-          [
-            %{
-              history: [
-                {:reply, from, :paired},
-                {:call, :pair, :paired, _},
-                {:noreply_call, :pair, from}
-              ]
-            }
-          ],
-          servers.pairing
-        ),
+      invariants: [
+        pairing: pending(history) == if(state == nil, do: [], else: [state]) and signed?(history)
+      ],
+      ensures: paired?(servers.pairing),
       proof: ~LEAN"""
       lynx_check
       """

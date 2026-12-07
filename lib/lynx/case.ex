@@ -501,14 +501,18 @@ defmodule Lynx.Case do
     * `:history` — `true` for the servers to keep their histories, which
       invariants read as `history`, and `:ensures` and `:reaches` as the
       `history` key of each server's entry. Defaults to `false`, and an
-      invariant that reads `history` then fails to compile. The history is the server's
-      conversation, most recent first: `{:call, request, reply, from}` for a
-      call `c:GenServer.handle_call/3` replied to, by returning `{:reply,
-      ...}` or `{:stop, _, reply, _}`, `{:noreply_call, request, from}` for
-      one it did not, `{:reply, from, reply}` for each reply the server sent
-      with `GenServer.reply/2`, in the callback or a later one, `{:cast,
-      request}`, `{:info, message}`, including `:timeout`, and `{:continue,
-      continuation}`. The replies a callback sends come after its own event,
+      invariant that reads `history` then fails to compile. The history is
+      the server's conversation, most recent first: `{:call, request, reply,
+      from}` for a call `c:GenServer.handle_call/3` replied to, by returning
+      `{:reply, ...}` or `{:stop, _, reply, _}`, `{:noreply_call, request,
+      from}` for one it did not, `{:reply, from, reply}` for each reply the
+      server sent with `GenServer.reply/2`, in the callback or a later one,
+      `{:cast, request, sender}`, `{:info, message, sender}`, and
+      `{:continue, continuation}`. `sender` is the pid that sent the
+      message, as for `:DOWN` and `:EXIT` messages the process their signal
+      came from, the server's own pid for a timeout or a `{:timeout, 0,
+      message}` action, and `:clock_service` for a timer's message, which no
+      process sends. The replies a callback sends come after its own event,
       so they are listed before it, and the replies of other processes are
       not recorded. Pair a `:noreply_call` with its `:reply` by `from`. Laws
       whose clients take any number of turns do not accept it yet.
