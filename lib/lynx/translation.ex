@@ -823,11 +823,16 @@ defmodule Lynx.Translation do
     # Preloaded modules have no BEAM to translate, so their functions must be built into Lean,
     # unless they are cut off.
     if not cut?(translation, module, function, arity) and preloaded?(translation, module) do
+      mfa = Exception.format_mfa(module, function, arity)
+
       raise CompileError,
             location.() ++
               [
                 description:
-                  "unsupported built-in function #{Exception.format_mfa(module, function, arity)}"
+                  "unsupported built-in function #{mfa}. If the laws' inputs never reach it, " <>
+                    "cut it off with `cutoff &#{mfa}` in the laws group " <>
+                    "(cutoffs can also be supplied to Lynx.verify/3 as " <>
+                    "`cutoffs: [#{inspect({module, function, arity})}]`)"
               ]
     end
 
