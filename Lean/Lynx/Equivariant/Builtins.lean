@@ -17,6 +17,7 @@ namespace Lynx.Equivariance.Builtins
 -- once it finds that the reply is not the time a timer had left.
 lynx_internal_equivariant_lemmas
   Lynx.ReceiveTimeout.ofTerm Lynx.Term.sendAfter Lynx.Term.integralFloat Lynx.Term.integralNumber
+  Lynx.Term.mathFloat Lynx.Term.mathPow
   Erlang.erlang.«cancel_timer/2»
 
 end Lynx.Equivariance.Builtins
