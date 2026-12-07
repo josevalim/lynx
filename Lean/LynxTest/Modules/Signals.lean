@@ -85,6 +85,36 @@ theorem monitor_reports_raised_reason :
       let _ ← «spawn_monitor/1» dispatcher raises
       receiveAny)) = true := by decide +kernel
 
+/-- A monitor set after `spawn/1` reports the child's exit reason, or `noproc`
+when the child has already exited. -/
+private def exitedWith (reason : Term) (outcome : Outcome Term) : Bool :=
+  only (.ok (down [1] [1] reason)) outcome || only (.ok (down [1] [1] (.atom "noproc"))) outcome
+
+/-- `spawn/1` applies any function value to no arguments, so one of another
+arity spawns a child that exits with `badarity`, as `erlang:apply/2` does. -/
+theorem spawn_other_arity_exits_badarity :
+    Concurrent.check (fun last => exitedWith (.tuple #[.tuple #[.atom "badarity",
+        .tuple #[.function false "test" "takesOne" 1 #[], .nil]], .nil]) last.outcome) 32
+      (.start {} (do
+        let child ← «spawn/1» dispatcher (.function false "test" "takesOne" 1 #[])
+        let _ ← «monitor/2» dispatcher (.atom "process") child
+        receiveAny)) = true := by decide +kernel
+
+/-- A `{Module, Function}` tuple is not a function value, so its child exits
+with `badfun`. -/
+theorem spawn_tuple_exits_badfun :
+    Concurrent.check (fun last => exitedWith (.tuple #[.tuple #[.atom "badfun",
+        .tuple #[.atom "lists", .atom "reverse"]], .nil]) last.outcome) 32
+      (.start {} (do
+        let child ← «spawn/1» dispatcher (.tuple #[.atom "lists", .atom "reverse"])
+        let _ ← «monitor/2» dispatcher (.atom "process") child
+        receiveAny)) = true := by decide +kernel
+
+/-- Anything else is `badarg` in the caller. -/
+theorem spawn_other_terms_badarg :
+    Lynx.sequential («spawn/1» dispatcher (.atom "returns")) =
+      .error (.error (.atom "badarg")) := by cbv
+
 /-- Monitoring a process that does not exist reports `noproc`. -/
 theorem monitor_missing_process :
     Lynx.sequential (do
