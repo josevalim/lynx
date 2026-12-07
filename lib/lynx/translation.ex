@@ -358,21 +358,37 @@ defmodule Lynx.Translation do
           server
       end
 
-    # Laws over any number of turns accept no `history: true` yet, as histories
-    # grow with every turn.
+    # Laws over any number of turns accept no `:history` yet, as histories
+    # grow with every turn. A history is the list of events, or what the law's
+    # collector keeps, from its argument.
     server =
       case law do
-        %{history: true} when server != nil and (unlimited? or unbounded?) ->
+        %{history: history}
+        when history != false and server != nil and (unlimited? or unbounded?) ->
           raise ArgumentError,
                 "law #{name} runs its clients for any number of turns, so it accepts no " <>
-                  "history: true yet"
+                  ":history yet"
 
         %{history: history} when is_boolean(history) and server != nil ->
           Map.put(server, :histories, history)
 
+        %{history: {collector, _}}
+        when server != nil and
+               (not is_atom(collector) or is_boolean(collector) or is_nil(collector)) ->
+          raise ArgumentError,
+                "law #{name} :history collector must be a module, got: #{inspect(collector)}"
+
+        %{history: {collector, arg}} when server != nil ->
+          vars = Map.new(names, fn var -> {var, :cerl.c_var(var)} end)
+
+          server
+          |> Map.put(:histories, true)
+          |> Map.put(:collector, {collector, argument_core!(name, ":history", arg, vars)})
+
         %{history: other} ->
           raise ArgumentError,
-                "law #{name} :history must be a boolean with :servers, got: #{inspect(other)}"
+                "law #{name} :history must be a boolean or {collector, argument} with :servers, " <>
+                  "got: #{inspect(other)}"
 
         %{} ->
           server
@@ -503,21 +519,25 @@ defmodule Lynx.Translation do
   # Encodes the servers and client roles of a server law, translating the
   # callbacks of their modules, which must be other modules than the law's.
   defp server_law!(%__MODULE__{stack: stack} = translation, name, law, server) do
-    for {_, module, _} <- server.servers ++ server.roles, module == name do
+    collector = Map.get(server, :collector, :none)
+    collectors = if collector == :none, do: [], else: [{:collector, elem(collector, 0), nil}]
+
+    for {_, module, _} <- server.servers ++ server.roles ++ collectors, module == name do
       raise ArgumentError,
-            "law #{law} runs #{inspect(module)}, the module of the law, which must define " <>
-              "its servers and clients in other modules"
+            "law #{law} uses #{inspect(module)}, the module of the law, which must define " <>
+              "its servers, clients and collector in other modules"
     end
 
     case :lynx_core_to_leanj.server_law(
            name,
            server.servers,
            server.roles,
+           collector,
            %{},
            translation.funs,
            {%{translation | stack: [name | stack]}, &remote_call/6}
          ) do
-      {:ok, encoded_servers, roles, dispatches, funs, translation} ->
+      {:ok, encoded_servers, roles, encoded_collector, dispatches, funs, translation} ->
         # Each invariant is encoded with the server whose loop checks it.
         servers =
           for {{entry, _, _}, encoded} <- Enum.zip(server.servers, encoded_servers) do
@@ -551,6 +571,11 @@ defmodule Lynx.Translation do
         encoded = if dispatches, do: Map.put(encoded, "dispatches", true), else: encoded
         encoded = if server[:publishes], do: Map.put(encoded, "publishes", true), else: encoded
         encoded = if server[:histories], do: Map.put(encoded, "histories", true), else: encoded
+
+        encoded =
+          if encoded_collector == :none,
+            do: encoded,
+            else: Map.put(encoded, "collector", encoded_collector)
 
         {encoded, translation}
 
@@ -1477,6 +1502,18 @@ defmodule Lynx.Translation do
           %{} ->
             law
         end
+
+      # A server collects its history within one step, so its collector's
+      # callbacks may not read or change the server's process either.
+      for %{"name" => callback, "arity" => callback_arity, "call" => call} <-
+            get_in(law, ["server", "collector", "callbacks"]) || [],
+          call["purity"] in ["sequential", "concurrent"] do
+        raise CompileError,
+          description:
+            "law #{law["name"]} keeps servers' histories, so its collector's " <>
+              "#{callback}/#{callback_arity} may only depend on its arguments, " <>
+              "but it is #{call["purity"]}"
+      end
 
       if table?, do: Map.put(law, "table", "Erlang.program.fun_table"), else: law
     end)

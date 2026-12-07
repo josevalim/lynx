@@ -115,6 +115,16 @@ namespace GenServer
 
 @[reducible] instance : Renames Action := ⟨Action.rename⟩
 
+/-- A collector whose argument the renaming keeps, as a law's server's
+(`Server.Fixed`), and whose callbacks, run on renamed arguments, events and
+histories, take the renamed steps. -/
+@[expose] def Collector.Equivariant (ρ : Renaming) (collector : Collector) : Prop :=
+  collector.argument.rename ρ = collector.argument ∧
+  (∀ init, collector.«init/1» = some init → ∀ owner argument,
+    Rel ρ owner (init argument) (init (argument.rename ρ))) ∧
+  (∀ collect, collector.«collect/2» = some collect → ∀ owner event history,
+    Rel ρ owner (collect event history) (collect (event.rename ρ) (history.rename ρ)))
+
 /-- Callbacks of a server related to themselves by a renaming. -/
 @[expose] def Callbacks.Equivariant (ρ : Renaming) (callbacks : Callbacks) : Prop :=
   (∀ init, callbacks.«init/1» = some init → ∀ owner argument,
@@ -130,7 +140,16 @@ namespace GenServer
   (∀ terminate, callbacks.«terminate/2» = some terminate → ∀ owner reason state,
     Rel ρ owner (terminate reason state) (terminate (reason.rename ρ) (state.rename ρ))) ∧
   (∀ invariant, callbacks.invariant = some invariant → ∀ owner state history,
-    Rel ρ owner (invariant state history) (invariant (state.rename ρ) (history.rename ρ)))
+    Rel ρ owner (invariant state history) (invariant (state.rename ρ) (history.rename ρ))) ∧
+  (∀ collector, callbacks.collector = some collector → collector.Equivariant ρ)
+
+/-- Callbacks stay equivariant with another collector that is. -/
+theorem Callbacks.Equivariant.collected {ρ : Renaming} {callbacks : Callbacks} (equivariant : callbacks.Equivariant ρ)
+    (publishes histories : Bool) {collector : Option Collector}
+    (collected : ∀ found, collector = some found → found.Equivariant ρ) :
+    ({ callbacks with publishes, histories, collector } : Callbacks).Equivariant ρ :=
+  ⟨equivariant.1, equivariant.2.1, equivariant.2.2.1, equivariant.2.2.2.1, equivariant.2.2.2.2.1,
+    equivariant.2.2.2.2.2.1, equivariant.2.2.2.2.2.2.1, collected⟩
 
 theorem observed.equivariant {ρ : Renaming} (callbacks : Callbacks) (owner : PID) (state : Term) {next next' : Result} (rest : Rel ρ owner next next') :
     Rel ρ owner (observed callbacks state next) (observed callbacks (state.rename ρ) next') := by
@@ -146,7 +165,7 @@ theorem checked.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant
   cases found : callbacks.invariant with
   | none => exact rest
   | some invariant =>
-    refine rel_bind (equivariant.2.2.2.2.2.2 invariant found owner state history) fun value => ?_
+    refine rel_bind (equivariant.2.2.2.2.2.2.1 invariant found owner state history) fun value => ?_
     simp only [rename_term]
     cases value with
     | atom name =>
@@ -157,16 +176,6 @@ theorem checked.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant
       · cases same; exact absurd rfl verdict
       · exact rel_error (by simp [Renaming.exception])
     | _ => exact rel_error (by simp [Renaming.exception, Term.rename_tuple, Term.renameList_cons])
-
-theorem prepend_rename (ρ : Renaming) : ∀ fresh history : Term,
-    (prepend fresh history).rename ρ = prepend (fresh.rename ρ) (history.rename ρ)
-  | .cons event rest, history => by
-    simp only [prepend, Term.rename_cons, prepend_rename ρ rest history]
-  | .nil, _ | .integer _, _ | .float _, _ | .atom _, _ | .bitstring .., _ | .tuple _, _ | .map _, _
-  | .function .., _ | .pid _, _ | .reference _, _ => by
-    simp [prepend, Term.rename_integer, Term.rename_float, Term.rename_atom, Term.rename_bitstring,
-      Term.rename_tuple, Term.rename_map, Term.rename_function, Term.rename_pid, Term.rename_reference,
-      Term.rename_nil]
 
 /-- A record's history and fresh replies, renamed with it. -/
 theorem historyOf_rename (ρ : Renaming) : ∀ recorded : Option Term,
@@ -182,6 +191,48 @@ theorem historyOf_rename (ρ : Renaming) : ∀ recorded : Option Term,
       Term.rename_cons, Term.rename_map, Term.rename_function, Term.rename_pid, Term.rename_reference,
       Term.rename_nil]
 
+theorem initialHistory.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant : callbacks.Equivariant ρ)
+    (owner : PID) : Rel ρ owner (initialHistory callbacks) (initialHistory callbacks) := by
+  unfold initialHistory
+  cases found : callbacks.collector with
+  | none => exact rel_ok rfl
+  | some collector =>
+    dsimp only
+    unfold callback
+    cases init : collector.«init/1» with
+    | none => exact rel_error (by simp [Renaming.exception, Term.rename_atom])
+    | some init' =>
+      obtain ⟨fixed, inits, -⟩ := equivariant.2.2.2.2.2.2.2 collector found
+      have related := inits init' init owner collector.argument
+      rwa [fixed] at related
+
+theorem collect.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant : callbacks.Equivariant ρ)
+    (owner : PID) (history event : Term) :
+    Rel ρ owner (collect callbacks history event) (collect callbacks (history.rename ρ) (event.rename ρ)) := by
+  unfold collect
+  cases found : callbacks.collector with
+  | none => exact rel_ok (by simp [Term.rename_cons])
+  | some collector =>
+    dsimp only
+    unfold callback
+    cases collect : collector.«collect/2» with
+    | none => exact rel_error (by simp [Renaming.exception, Term.rename_atom])
+    | some collect' => exact (equivariant.2.2.2.2.2.2.2 collector found).2.2 collect' collect owner event history
+
+theorem collectFresh.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant : callbacks.Equivariant ρ)
+    (owner : PID) : ∀ history fresh : Term,
+    Rel ρ owner (collectFresh callbacks history fresh) (collectFresh callbacks (history.rename ρ) (fresh.rename ρ))
+  | history, .cons reply rest => by
+    simp only [Term.rename_cons, collectFresh]
+    exact rel_bind (collectFresh.equivariant equivariant owner history rest) fun collected =>
+      collect.equivariant equivariant owner collected reply
+  | history, .nil | history, .integer _ | history, .float _ | history, .atom _ | history, .bitstring ..
+  | history, .tuple _ | history, .map _ | history, .function .. | history, .pid _ | history, .reference _ => by
+    simp only [Term.rename_integer, Term.rename_float, Term.rename_atom, Term.rename_bitstring,
+      Term.rename_tuple, Term.rename_map, Term.rename_function, Term.rename_pid, Term.rename_reference,
+      Term.rename_nil, collectFresh]
+    exact rel_ok rfl
+
 theorem holds.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant : callbacks.Equivariant ρ)
     (owner : PID) (state : Term) (event : Option Term) {next next' : Result} (rest : Rel ρ owner next next') :
     Rel ρ owner (holds callbacks state event next)
@@ -193,15 +244,21 @@ theorem holds.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant :
     generalize historyOf env.recorded = found
     obtain ⟨history, fresh⟩ := found
     dsimp only
+    have finish : ∀ {collected collected' : Result}, Rel ρ owner collected collected' →
+        Rel ρ owner (do
+            let history ← collected
+            let history ← collectFresh callbacks history fresh
+            checked callbacks state history (.request (.record (serverRecord state history .nil)) fun _ => next))
+          (do
+            let history ← collected'
+            let history ← collectFresh callbacks history (fresh.rename ρ)
+            checked callbacks (state.rename ρ) history
+              (.request (.record (serverRecord (state.rename ρ) history .nil)) fun _ => next')) := fun first =>
+      rel_bind first fun collected => rel_bind (collectFresh.equivariant equivariant owner collected fresh)
+        fun history => checked.equivariant equivariant owner state history (rel_request rfl fun _ => rest)
     cases event with
-    | none =>
-      simp only [Option.map_none]
-      rw [← prepend_rename]
-      exact checked.equivariant equivariant owner state _ (rel_request rfl fun _ => rest)
-    | some event =>
-      simp only [Option.map_some]
-      rw [← Term.rename_cons, ← prepend_rename]
-      exact checked.equivariant equivariant owner state _ (rel_request rfl fun _ => rest)
+    | none => exact finish (initialHistory.equivariant equivariant owner)
+    | some event => exact finish (collect.equivariant equivariant owner history event)
   · exact checked.equivariant equivariant owner state .nil (observed.equivariant (ρ := ρ) callbacks owner state rest)
 
 theorem timer.equivariant (ρ : Renaming) (time message : Term) (absolute : Bool) :
@@ -825,18 +882,22 @@ theorem root.equivariant {ρ : Renaming} {publishes : Bool} (rootFixed : publish
     (owner : PID)
     (dispatcher : Dispatcher) (dispatching : dispatcher.Equivariant ρ) (servers : List Server) (roles : List Role)
     (serversFixed : ∀ server ∈ servers, server.Fixed ρ) (rolesFixed : ∀ role ∈ roles, role.Fixed ρ)
-    (turns instances : Nat) (unlimited : Bool) (histories : Bool := false) :
-    Rel ρ owner (root dispatcher servers roles turns instances publishes unlimited histories)
-      (root dispatcher servers roles turns instances publishes unlimited histories) := by
+    (turns instances : Nat) (unlimited : Bool) (histories : Bool := false)
+    (collector : Option GenServer.Collector := none)
+    (collected : ∀ found, collector = some found → GenServer.Collector.Equivariant ρ found := by
+      intro _ found; cases found) :
+    Rel ρ owner (root dispatcher servers roles turns instances publishes unlimited histories collector)
+      (root dispatcher servers roles turns instances publishes unlimited histories collector) := by
   unfold root
   simp only [Concurrent.Kernel.map_eq]
   -- The servers that record their states keep what the law's servers keep.
   have checked : ∀ server ∈ servers.map (fun server : Server => { server with callbacks := { server.callbacks with
-      publishes, histories } }), server.Fixed ρ := by
+      publishes, histories, collector } }), server.Fixed ρ := by
     intro server inside
     simp only [List.mem_map] at inside
     obtain ⟨original, member, rfl⟩ := inside
-    exact serversFixed original member
+    obtain ⟨name, module, argument, equivariant⟩ := serversFixed original member
+    exact ⟨name, module, argument, equivariant.collected publishes histories collected⟩
   refine ResultRenamed.bind (startServers.equivariant owner dispatcher dispatching _ checked)
     fun started started' same => ?_
   subst same

@@ -624,7 +624,7 @@ defmodule Lynx do
           optional(:bound) => keyword() | :infinity,
           optional(:invariants) => [{atom(), atom()}],
           optional(:publishes) => boolean(),
-          optional(:history) => boolean(),
+          optional(:history) => boolean() | {module(), term()},
           optional(:trust) => :kernel | :native,
           required(:proof) => String.t() | Lynx.Lean.t()
         }
@@ -806,8 +806,9 @@ defmodule Lynx do
       run, as two arguments after the law's. They may also set `:invariants`, a list of
       server names and the names of properties of their states and
       histories, `:publishes`, whether the servers record their states for
-      the law's properties, and `:history`, whether the servers keep their
-      histories. Without publishing, `:ensures` and `:reaches` receive `[]`
+      the law's properties, and `:history`, `true` or `{collector, arg}`,
+      for the servers to keep their histories, where `arg` may contain the
+      law's variables. Without publishing, `:ensures` and `:reaches` receive `[]`
       for both. See `Lynx.Case.server_law/2` for more information.
 
     * `:proof` (required) — the Lean tactic proof, as a binary or as a

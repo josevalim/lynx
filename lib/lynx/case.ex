@@ -424,7 +424,7 @@ defmodule Lynx.Case do
 
       with each pure invariant a `fun state => «name:invariant:server/n»
       args state .nil = Except.ok Lynx.Term.true`, as its server keeps no
-      history (such laws accept no `history: true` yet), or
+      history (such laws accept no `:history` yet), or
       `fun _ => True` for servers without one, in the order of `:servers`,
       and `table` the program's function table, if any. Applying a
       function value that dispatches further takes a level of call depth, so
@@ -480,21 +480,20 @@ defmodule Lynx.Case do
           servers = %{lock: [%{pid: pid, state: state}]}
           clients = %{lockers: [%{pid: pid, state: state}, ...]}
 
-      Each server name has a list of one instance. In laws with
-      `history: true`, each server's entry also has its history, as
-      `history` (see `:history`). Every server records each state its
-      callbacks return, where invariants are checked, and every client the
-      state it exits with, once its turns are used or `c:Lynx.Client.turn/1`
-      stops it, which no other process sees until the client ends. So at the
-      end, `servers` holds every server's current state, the state its last
-      finished callback returned, and `clients` every client's last one.
-      Recording adds steps that every run takes alone, so servers only record
-      in laws whose property reads `servers` or `clients`, or that set
-      `history: true`, while clients always do, as the run checks that they
-      ended without failing. In laws whose property reads them, the root
-      then also checks that the servers and clients are its first children,
-      failing with `{:lynx_pids, pids}` otherwise, as when a server spawns a
-      process in `c:GenServer.init/1`.
+      Each server name has a list of one instance. In laws with `:history`,
+      each server's entry also has its history, as `history`. Every server
+      records each state its callbacks return, where invariants are checked,
+      and every client the state it exits with, once its turns are used or
+      `c:Lynx.Client.turn/1` stops it, which no other process sees until the
+      client ends. So at the end, `servers` holds every server's current
+      state, the state its last finished callback returned, and `clients`
+      every client's last one. Recording adds steps that every run takes
+      alone, so servers only record in laws whose property reads `servers` or
+      `clients`, or that keep histories, while clients always do, as the run
+      checks that they ended without failing. In laws whose property reads
+      them, the root then also checks that the servers and clients are its
+      first children, failing with `{:lynx_pids, pids}` otherwise, as when a
+      server spawns a process in `c:GenServer.init/1`.
       The translated arities of `ensures` and `reaches` are increased by two.
       Like invariants, they may only depend on `servers`, `clients` and the
       law's arguments. They may apply function values, as `Enum` functions do, and
@@ -502,34 +501,27 @@ defmodule Lynx.Case do
       exhausting the depth, or applying a function value that needs a
       process.
 
-    * `:history` — `true` for the servers to keep their histories, which
+    * `:history` — whether the servers keep their histories, which
       invariants read as `history`, and `:ensures` and `:reaches` as the
       `history` key of each server's entry. Defaults to `false`, and an
-      invariant that reads `history` then fails to compile. The history is
-      the server's conversation, most recent first: `{:call, request, reply,
-      from}` for a call `c:GenServer.handle_call/3` replied to, by returning
-      `{:reply, ...}` or `{:stop, _, reply, _}`, `{:noreply_call, request,
-      from}` for one it did not, `{:reply, from, reply}` for each reply the
-      server sent with `GenServer.reply/2`, in the callback or a later one,
-      `{:cast, request, sender}`, `{:info, message, sender}`, `{:timer,
-      message}` and `{:continue, continuation}`. The `sender` of a cast or
-      message is the pid that sent it, which for `:DOWN` and `:EXIT`
-      messages is the process their signal came from. A message no process
-      sent, which a timer, a timeout or a `{:timeout, 0, message}` action
-      delivers, is recorded as `{:timer, message}`, even a cast, as
-      `{:timer, {:"$gen_cast", request}}`. The replies a callback sends come
-      after its own event, so they are listed before it, and the replies of
-      other processes are not recorded. Pair a `:noreply_call` with its
-      `:reply` by `from`. Laws whose clients take any number of turns do not
-      accept it yet.
+      invariant that reads `history` then fails to compile. With `true`, the
+      history is the list of the server's events, most recent first. With
+      `{collector, argument}`, it is what `collector`, a `Lynx.Collector`,
+      keeps of them, from `argument`. Like `:servers` and `:clients`, the
+      tuple is evaluated when the laws group verifies, and `argument` may pass
+      along the law's arguments. `Lynx.Collector` lists the events. The
+      option's shape, a boolean or a two-element tuple, is read as the module
+      compiles. Laws whose clients take any number of turns do not accept it
+      yet.
 
       Keeping histories splits the runs: two runs that reach the same server
       states by different conversations are no longer explored once, so a
-      law explores more configurations, which hold larger terms.
+      law explores more configurations, which hold larger terms. A collector
+      that keeps only what the law needs splits fewer.
 
     * `:invariants` — a keyword list from server names to a property of
       that server's own state, which it reads as `state`, and, in laws with
-      `history: true`, of its history, which it reads as `history`:
+      `:history`, of its history, which it reads as `history`:
 
           invariants: [lock: state.holder != nil or state.waiting == []]
 
@@ -640,6 +632,25 @@ defmodule Lynx.Case do
         {key, :"#{name}:#{key}", expression}
       end
 
+    # Servers keep their histories only in laws that ask for them, as a list
+    # of events, or with a collector, `{collector, argument}`, whose shape is
+    # read here and whose contents are evaluated with the servers and clients.
+    {law_history?, entries} =
+      case Keyword.get(opts, :history, false) do
+        history? when is_boolean(history?) ->
+          {history?, entries}
+
+        {_collector, _argument} = collector ->
+          {true, entries ++ [{:history, :"#{name}:history", collector}]}
+
+        other ->
+          compile_error!(
+            env,
+            "server law :history must be a boolean or {collector, argument}, got: " <>
+              Macro.to_string(other)
+          )
+      end
+
     # The bound is validated with the servers and clients, as the law is encoded.
     if not Keyword.has_key?(opts, :bound) do
       compile_error!(env, "server law requires the :bound option to be given")
@@ -671,20 +682,7 @@ defmodule Lynx.Case do
     law_publishes? = reads_states?(expected)
     law = Map.put(law, :publishes, law_publishes?)
 
-    # Servers keep their histories only in laws that ask for them.
-    law_history? =
-      case Keyword.get(opts, :history, false) do
-        history? when is_boolean(history?) ->
-          history?
-
-        other ->
-          compile_error!(
-            env,
-            "server law :history must be a boolean, got: #{Macro.to_string(other)}"
-          )
-      end
-
-    law = if law_history?, do: Map.put(law, :history, true), else: law
+    law = if law_history?, do: Map.put_new(law, :history, true), else: law
 
     law =
       cond do
@@ -1277,7 +1275,15 @@ defmodule Lynx.Case do
   # Server laws evaluate their servers and clients with their variables.
   defp server_entries(module, %{servers: servers, clients: clients, name: {_, vars}} = law)
        when is_atom(servers) and is_atom(clients) do
-    %{law | servers: apply(module, servers, vars), clients: apply(module, clients, vars)}
+    law = %{law | servers: apply(module, servers, vars), clients: apply(module, clients, vars)}
+
+    case law do
+      %{history: history} when is_atom(history) and not is_boolean(history) ->
+        %{law | history: apply(module, history, vars)}
+
+      %{} ->
+        law
+    end
   end
 
   defp server_entries(_module, law), do: law

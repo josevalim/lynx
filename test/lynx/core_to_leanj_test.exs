@@ -426,7 +426,7 @@ defmodule Lynx.CoreToLeanjTest do
     assert message =~ "starting supervisor servers is not supported"
   end
 
-  test "server laws encode their servers and client roles" do
+  test "server laws encode their servers, client roles and collector" do
     servers = [{:counter, :other, :cerl.c_var(:n)}]
     roles = [{:callers, :caller, :cerl.c_nil()}]
 
@@ -459,14 +459,27 @@ defmodule Lynx.CoreToLeanjTest do
                 ],
                 "argument" => %{"kind" => "nil"}
               }
-            ], _literals, _funs, calls} =
+            ],
+            %{
+              "callbacks" => [
+                %{"name" => "init", "arity" => 1, "call" => %{"module" => "Erlang.pending"}},
+                %{"name" => "collect", "arity" => 2, "call" => %{"module" => "Erlang.pending"}}
+              ],
+              "argument" => %{"kind" => "var", "name" => "n"}
+            }, _literals, _funs, calls} =
              :lynx_core_to_leanj.server_law(
                :example,
                servers,
                roles,
+               {:pending, :cerl.c_var(:n)},
                %{},
                %{},
-               {[], remote_callback(%{}, %{{:other, :init, 1} => :pure})}
+               {[],
+                remote_callback(%{}, %{
+                  {:other, :init, 1} => :pure,
+                  {:pending, :init, 1} => :pure,
+                  {:pending, :collect, 2} => :pure
+                })}
              )
 
     assert {:caller, :turn, 1, []} in calls

@@ -1,6 +1,6 @@
 -module(lynx_core_to_leanj).
 
--export([module_name/1, to_definitions/1, called_protocol/1, translate/10, server_law/6,
+-export([module_name/1, to_definitions/1, called_protocol/1, translate/10, server_law/7,
          fun_table/3, join_purity/2, with_purity/2]).
 
 %% Purity levels, ordered by what running a definition requires: `pure` needs
@@ -758,13 +758,15 @@ computation(Core, _State) ->
 %% The servers and client roles of a server law, given as
 %% {Name, Module, Argument}, with their callbacks translated as for
 %% GenServer.start_link/2 and their arguments as values, in the translation
-%% context of the law's module. Arguments may hold the law's variables.
+%% context of the law's module, and the law's collector of the servers'
+%% histories, {Module, Argument}, if it gives one. Arguments may hold the
+%% law's variables.
 -spec server_law(module(), [{atom(), module(), cerl:cerl()}], [{atom(), module(), cerl:cerl()}],
-                 #{term() => binary()}, map(),
+                 none | {module(), cerl:cerl()}, #{term() => binary()}, map(),
                  {term(), fun((term(), module(), atom(), arity(), list(), map()) ->
                      {{purity(), boolean()}, map(), term()} | local)}) ->
-    {ok, [map()], [map()], boolean(), map(), term()} | {error, list(), binary()}.
-server_law(Module, Servers, Roles, Literals, Funs, Remote) ->
+    {ok, [map()], [map()], none | map(), boolean(), map(), term()} | {error, list(), binary()}.
+server_law(Module, Servers, Roles, Collector, Literals, Funs, Remote) ->
     try
         State0 = #state{module = Module, defs = #{}, translated = #{}, literals = Literals,
                         funs = Funs, remote = Remote},
@@ -783,8 +785,17 @@ server_law(Module, Servers, Roles, Literals, Funs, Remote) ->
             Encode(gen_server, [~"name", ~"module", ~"callbacks", ~"argument"]), State0, Servers),
         {TranslatedRoles, State2} = lists:mapfoldl(
             Encode('Elixir.Lynx.Client', [~"name", ~"callbacks", ~"argument"]), State1, Roles),
-        {Context, _Callback} = State2#state.remote,
-        {ok, TranslatedServers, TranslatedRoles, State2#state.dispatches, State2#state.funs, Context}
+        %% The law's collector of the servers' histories, if it gives one.
+        {TranslatedCollector, State3} =
+            case Collector of
+                none -> {none, State2};
+                {CollectorModule, CollectorArg} ->
+                    (Encode('Elixir.Lynx.Collector', [~"callbacks", ~"argument"]))(
+                        {collector, CollectorModule, CollectorArg}, State2)
+            end,
+        {Context, _Callback} = State3#state.remote,
+        {ok, TranslatedServers, TranslatedRoles, TranslatedCollector, State3#state.dispatches,
+         State3#state.funs, Context}
     catch
         throw:{error, Core, Reason} -> {error, cerl:get_ann(Core), Reason}
     end.

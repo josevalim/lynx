@@ -363,17 +363,6 @@ private def history (events : List Term) : Term :=
   .map [(.atom "counter", GenServer.list [.map [(.atom "history", GenServer.list events),
     (.atom "pid", .pid [1]), (.atom "state", .integer 0)]])]
 
-/-- A server keeping its history records a cast and a message it handles
-without `handle_info/2`, most recent first, each with the client that sent
-it, and the law's checks read it in the server's entry. -/
-theorem histories_record_events :
-    Concurrent.check (settled 1 1 (meets [.atom "counter"] [.atom "callers"] 1 true
-        [fun servers _ => .ok (.atom (if same (history [.tuple #[.atom "info", .atom "hello", .pid [2]],
-            .tuple #[.atom "cast", .atom "bump", .pid [2]]]) servers then "true" else "false"))]))
-      128 (.start {} (Lynx.Servers.root recording [⟨.atom "counter", .atom "counter", casting, .integer 0⟩]
-        [⟨.atom "callers", castingClient, .nil⟩] 1 1 true false true)) = true := by
-  decide +kernel
-
 /-- A server that casts reach times out at once, without `handle_info/2`. -/
 private def timing : GenServer.Callbacks :=
   { «init/1» := some fun count => pure (ok count)
@@ -422,6 +411,24 @@ theorem histories_record_timers :
             same (history [timer (.atom "tick"), cast, timer (.atom "hello")]) servers then "true" else "false"))]))
       128 (.start {} (Lynx.Servers.root recording [⟨.atom "counter", .atom "counter", ticking, .integer 0⟩]
         [⟨.atom "callers", timingClient, .nil⟩] 1 1 true false true)) = true := by
+  decide +kernel
+
+/-- A collector keeping the events after the head of its argument. -/
+private def tally : GenServer.Collector :=
+  { «init/1» := some fun start => pure (.cons start .nil)
+    «collect/2» := some fun event history => pure (.cons event history)
+    argument := .atom "start" }
+
+/-- A law's collector keeps the history: it starts from the collector's
+argument, and collects the cast and then a message the server handles without
+`handle_info/2`, each with the client that sent it, which the law's checks
+read in the server's entry. -/
+theorem histories_collect :
+    Concurrent.check (settled 1 1 (meets [.atom "counter"] [.atom "callers"] 1 true
+        [fun servers _ => .ok (.atom (if same (history [.tuple #[.atom "info", .atom "hello", .pid [2]],
+            .tuple #[.atom "cast", .atom "bump", .pid [2]], .atom "start"]) servers then "true" else "false"))]))
+      128 (.start {} (Lynx.Servers.root recording [⟨.atom "counter", .atom "counter", casting, .integer 0⟩]
+        [⟨.atom "callers", castingClient, .nil⟩] 1 1 true false true (some tally))) = true := by
   decide +kernel
 
 end LynxTest.Servers

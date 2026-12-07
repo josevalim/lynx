@@ -197,17 +197,18 @@ and the processes linked to a client or monitoring it see how it ended.
 
 When `publishes`, every server records its states (`GenServer.observed`), for
 the law's checks to read at the end (`meets`), with the clients'. With
-`histories`, every server keeps its history (`GenServer.holds`), recorded with
-its state, which its invariant and the law's checks read. Checks are
-given the pids the root will start (`serverPids`, `clientPids`), which the
-root checks once it started them, failing with `{lynx_pids, Pids}`. -/
+`histories`, every server keeps its history (`GenServer.holds`), collected
+by the law's `collector`, if any, and recorded with its state, which its
+invariant and the law's checks read. Checks are given the pids the root will
+start (`serverPids`, `clientPids`), which the root checks once it started
+them, failing with `{lynx_pids, Pids}`. -/
 @[expose] def root (dispatcher : Dispatcher) (servers : List Server) (roles : List Role)
-    (turns instances : Nat) (publishes : Bool) (unlimited : Bool := false) (histories : Bool := false) :
-    Result := do
+    (turns instances : Nat) (publishes : Bool) (unlimited : Bool := false) (histories : Bool := false)
+    (collector : Option GenServer.Collector := none) : Result := do
   let serverPids := serverPids (Concurrent.Kernel.map (·.name) servers)
   let clientPids := clientPids servers.length (Concurrent.Kernel.map (·.name) roles) instances
   let servers := Concurrent.Kernel.map (fun server =>
-      { server with callbacks := { server.callbacks with publishes, histories } }) servers
+      { server with callbacks := { server.callbacks with publishes, histories, collector } }) servers
   let started ← startServers dispatcher servers
   -- Clients record the state they end with.
   let spawned ← spawnRoles (.map started) turns instances unlimited roles

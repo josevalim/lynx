@@ -25,6 +25,13 @@ namespace Lynx.Servers.GenServer
 
 open Lynx Erlang.erlang
 
+/-- A law's collector of the servers' histories (`Lynx.Collector`): the
+callbacks its module defines, and the argument of its `init/1`. -/
+structure Collector where
+  «init/1» : Option (Term → Result) := none
+  «collect/2» : Option (Term → Term → Result) := none
+  argument : Term := .nil
+
 /-- The callbacks of a server's module the model uses, or `none` when the
 module does not define them. The translator passes those the module defines,
 and fills the fields this structure has. -/
@@ -36,14 +43,19 @@ structure Callbacks where
   «handle_continue/2» : Option (Term → Term → Result) := none
   «terminate/2» : Option (Term → Term → Result) := none
   /-- Not a callback: a law's invariant of the server's state and history,
-  the events of its conversation, most recent first (`holds`). -/
+  the events of its conversation, most recent first, or what the law's
+  collector keeps of them (`holds`). -/
   invariant : Option (Term → Term → Result) := none
   /-- Not a callback: whether the server records its states for a law whose
   checks read them at the end (`holds`). -/
   publishes : Bool := false
   /-- Not a callback: whether the server keeps its history, for a law with
-  `history: true` (`holds`). -/
+  `history:` (`holds`). -/
   histories : Bool := false
+  /-- Not a callback: the law's collector of the server's history, when the
+  law gives one (`history: {Collector, Argument}`). Without one, the history
+  is the list of events, most recent first. -/
+  collector : Option Collector := none
 
 /-- Call a callback the module may not define: as in OTP, calling one it does
 not define raises `undef`. -/
@@ -72,10 +84,27 @@ histories, a server records nothing else. -/
   | some (.tuple ⟨[_, _, history, fresh]⟩) => (history, fresh)
   | _ => (.nil, .nil)
 
-/-- The events of `fresh` before those of `history`, both most recent first. -/
-@[expose] def prepend : Term → Term → Term
-  | .cons event rest, history => .cons event (prepend rest history)
-  | _, history => history
+/-- A server's history before any event: its collector's `init/1` applied to
+the collector's argument, or the empty list. -/
+@[expose] def initialHistory (callbacks : Callbacks) : Result :=
+  match callbacks.collector with
+  | some collector => callback collector.«init/1» (· collector.argument)
+  | none => .ok .nil
+
+/-- A history with one more event: its collector's `collect/2`, or the event
+in front of the list. -/
+@[expose] def collect (callbacks : Callbacks) (history event : Term) : Result :=
+  match callbacks.collector with
+  | some collector => callback collector.«collect/2» (· event history)
+  | none => .ok (.cons event history)
+
+/-- A history with the replies of `fresh`, most recent first, collected
+oldest first. -/
+@[expose] def collectFresh (callbacks : Callbacks) (history : Term) : Term → Result
+  | .cons reply rest => do
+    let history ← collectFresh callbacks history rest
+    collect callbacks history reply
+  | _ => .ok history
 
 /-- Continue with `next` when the state a callback returned, and the history,
 satisfy the law's invariant of the server (`Callbacks.invariant`), and
@@ -91,15 +120,21 @@ that raises ends the server with its exception. -/
     | value => .error (.exit (.tuple #[.atom "lynx_invariant", value]))
 
 /-- Check the law's invariant of the state a callback returned (`checked`)
-and continue. A server that keeps its history first adds the callback's
-event, if any, and then the replies it sent with `GenServer.reply/2` during
-it, and records its state and history. Otherwise its history is empty, and
-the state is recorded when the server `publishes` (`observed`). -/
+and continue. A server that keeps its history starts it once the server's
+`init/1` returns (`initialHistory`), collects each later callback's event
+and then the replies it sent with `GenServer.reply/2` during it (`collect`),
+and records its state and history. Otherwise its history is empty, and the
+state is recorded when the server `publishes` (`observed`). Only the
+server's `init/1` has no event, and the replies it sends are not collected,
+as the server has no record yet. -/
 @[expose] def holds (callbacks : Callbacks) (state : Term) (event : Option Term) (next : Result) : Result :=
   if callbacks.histories then
-    .get fun env =>
+    .get fun env => do
       let (history, fresh) := historyOf env.recorded
-      let history := prepend fresh (match event with | some event => .cons event history | none => history)
+      let history ← match event with
+        | some event => collect callbacks history event
+        | none => initialHistory callbacks
+      let history ← collectFresh callbacks history fresh
       checked callbacks state history (.request (.record (serverRecord state history .nil)) fun _ => next)
   else checked callbacks state .nil (observed callbacks state next)
 
