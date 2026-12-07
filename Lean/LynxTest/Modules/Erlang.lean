@@ -494,11 +494,17 @@ theorem completed_nested_processes_are_removed :
       (.ok (.pid [1]), final) := by
   cbv
 
+/-- Only function values and `{Module, Function}` tuples spawn. A function value
+of another arity spawns a child that exits with `badarity`, which
+`LynxTest.Modules.Signals` checks. -/
 theorem spawn_rejects_invalid_fun :
     Lynx.sequential («spawn/1» (Dispatcher.ofTable functions 100) (.atom "not_a_fun")) =
       .error (.error (.atom "badarg")) ∧
+    Lynx.sequential («spawn/1» (Dispatcher.ofTable functions 100)
+        (.tuple #[.atom "lists", .integer 1])) =
+      .error (.error (.atom "badarg")) ∧
     Lynx.sequential («spawn/1» (Dispatcher.ofTable functions 100) (fn "identity" 1)) =
-      .error (.error (.atom "badarg")) := by
+      .ok (.pid [1]) := by
   repeat' apply And.intro
   all_goals cbv
 
