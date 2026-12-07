@@ -1826,9 +1826,9 @@ theorem renameInput_env (ρ : Renaming) (view : Environment) :
   congrArg Input.env (Canonical.environment_ofRenaming ρ view)
 
 /-- Renaming a received message renames the environment, the sender and the message. -/
-theorem renameInput_receive (ρ : Renaming) (view : Environment) (sender : Option PID) (message : Term) :
+theorem renameInput_receive (ρ : Renaming) (view : Environment) (sender : Sender) (message : Term) :
     renameInput ρ (.receive view sender message) =
-      .receive (ρ.envOf view.currentPid view) (sender.map ρ.name) (message.rename ρ) := by
+      .receive (ρ.envOf view.currentPid view) (ρ.sender sender) (message.rename ρ) := by
   show Input.receive (Id.run (Canonical.environment _ view)) (Id.run (Canonical.sender (Canonical.ofRenaming ρ) sender))
     (Id.run (Canonical.term _ message)) = _
   rw [Canonical.environment_ofRenaming, Canonical.term_ofRenaming, Canonical.sender_ofRenaming]
@@ -1923,7 +1923,7 @@ theorem renameInput_injective (ρ : Renaming) {a b : Input} (erasedA : a.eraseTu
   all_goals first
     | exact fun same => ⟨erasedA.1.symm.trans erasedB.1, same⟩
     | exact fun views senders messages =>
-        ⟨envOf_injective ρ views, Option.map_injective ρ.name_injective senders, messages⟩
+        ⟨envOf_injective ρ views, ρ.sender_injective senders, messages⟩
 
 /-- A process replaying an input other than a spawned child's first, renamed,
 stays related to the process replaying it, renamed. -/
@@ -4243,11 +4243,11 @@ theorem wait_keeps (keeps : NamesKept check names) (w w' : Wait) (found : Canoni
   | exit => simp only [Canonical.wait, pure, Option.some.injEq] at found; exact ⟨found.symm, rfl⟩
 
 
-theorem sender_keeps (keeps : NamesKept check names) : ∀ (p p' : Option PID),
+theorem sender_keeps (keeps : NamesKept check names) : ∀ (p p' : Sender),
     Canonical.sender check p = some p' → p' = p ∧ Id.run (Canonical.sender names p) = p
-  | none, p', found => by
+  | .timer, p', found | .untracked, p', found => by
     simp only [Canonical.sender, pure, Option.some.injEq] at found; subst found; exact ⟨rfl, rfl⟩
-  | some q, p', found => by
+  | .process q, p', found => by
     simp only [Canonical.sender, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at found
     obtain ⟨q', inner, rfl⟩ := found
     obtain ⟨rfl, same⟩ := keeps.pid _ _ inner

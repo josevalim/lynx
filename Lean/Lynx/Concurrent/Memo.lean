@@ -193,6 +193,24 @@ public abbrev pid : List Nat → List Nat → Bool := Kernel.pidEq
 public theorem eq_of_pid : ∀ a b : List Nat, pid a b = true → a = b := fun a b same => (Kernel.pidEq_iff a b).1 same
 
 public theorem pid_refl : ∀ a : List Nat, pid a a = true := fun a => (Kernel.pidEq_iff a a).2 rfl
+
+/-- Senders. -/
+@[expose] public def sender : Sender → Sender → Bool
+  | .process a, .process b => pid a b
+  | .timer, .timer | .untracked, .untracked => true
+  | _, _ => false
+
+public theorem eq_of_sender : ∀ a b : Sender, sender a b = true → a = b
+  | .process a, .process b, same => by rw [eq_of_pid a b same]
+  | .timer, .timer, _ | .untracked, .untracked, _ => rfl
+  | .process _, .timer, same | .process _, .untracked, same | .timer, .process _, same
+  | .timer, .untracked, same | .untracked, .process _, same | .untracked, .timer, same => by
+    simp [sender] at same
+
+public theorem sender_refl : ∀ a : Sender, sender a a = true
+  | .process a => pid_refl a
+  | .timer | .untracked => rfl
+
 public theorem eq_of_nat : ∀ a b : Nat, (a == b) = true → a = b := fun _ _ same => by simpa using same
 public theorem eq_of_bool : ∀ a b : Bool, (a == b) = true → a = b := fun _ _ same => by simpa using same
 
@@ -277,7 +295,7 @@ public theorem eq_of_exiting : ∀ a b : Exiting, exiting a b = true → a = b
     rw [Term.eq_of_same _ _ hr, eq_of_list eq_of_pid _ _ hl, eq_of_list (eq_of_pair eq_of_pid eq_of_pid) _ _ hd]
 
 @[expose] public def process (a b : ProcessState) : Bool :=
-  list entry a.queue b.queue && list (pair (option pid) Term.same) a.mailbox b.mailbox && Term.samePairs a.pdict b.pdict &&
+  list entry a.queue b.queue && list (pair sender Term.same) a.mailbox b.mailbox && Term.samePairs a.pdict b.pdict &&
     option Term.same a.recorded b.recorded && a.refCounter == b.refCounter && a.children == b.children &&
     list (pair pid (option (· == ·))) a.links b.links && list (pair pid pid) a.monitors b.monitors &&
     list (pair pid pid) a.monitoring b.monitoring && list pid a.aliases b.aliases && a.trapExit == b.trapExit &&
@@ -290,7 +308,7 @@ public theorem eq_of_process : ∀ a b : ProcessState, process a b = true → a 
     simp only [process, Bool.and_eq_true] at same
     obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hq, hm⟩, hd⟩, hr⟩, hc⟩, hn⟩, hl⟩, hmo⟩, hmi⟩, hal⟩, htr⟩, hca⟩, hun⟩, hpa⟩, hea⟩, hex⟩,
       hse⟩ := same
-    rw [eq_of_list eq_of_entry _ _ hq, eq_of_list (eq_of_pair (eq_of_option eq_of_pid) Term.eq_of_same) _ _ hm,
+    rw [eq_of_list eq_of_entry _ _ hq, eq_of_list (eq_of_pair eq_of_sender Term.eq_of_same) _ _ hm,
       Term.eq_of_samePairs _ _ hd,
       eq_of_option Term.eq_of_same _ _ hr, eq_of_nat _ _ hc, eq_of_nat _ _ hn,
       eq_of_list (eq_of_pair eq_of_pid (eq_of_option eq_of_nat)) _ _ hl,
@@ -348,7 +366,7 @@ public theorem exiting_refl (a : Exiting) : exiting a a = true := by
   simp [exiting, Term.same_refl, list_refl pid_refl, list_refl (pair_refl pid_refl pid_refl)]
 
 public theorem process_refl (a : ProcessState) : process a a = true := by
-  simp [process, list_refl entry_refl, list_refl (pair_refl (option_refl pid_refl) Term.same_refl),
+  simp [process, list_refl entry_refl, list_refl (pair_refl sender_refl Term.same_refl),
     Term.samePairs_refl,
     option_refl Term.same_refl,
     list_refl (pair_refl pid_refl (option_refl (fun n : Nat => beq_self_eq_true n))),
@@ -386,6 +404,7 @@ public section
 deriving instance Hashable for Exception
 deriving instance Hashable for Environment
 deriving instance Hashable for Wait
+deriving instance Hashable for Sender
 deriving instance Hashable for Signal
 deriving instance Hashable for Entry
 deriving instance Hashable for Exiting
@@ -442,7 +461,7 @@ public inductive Input where
   | env (view : Environment)
   | next
   | spawn (child : PID)
-  | receive (view : Environment) (sender : Option PID) (message : Term)
+  | receive (view : Environment) (sender : Sender) (message : Term)
   | timeout
   | reply (value : Term)
   | wait (wait : Wait)
@@ -471,7 +490,7 @@ namespace Same
   | .env a, .env b => environment a b
   | .next, .next | .timeout, .timeout | .child, .child => true
   | .spawn a, .spawn b => pid a b
-  | .receive a p m, .receive b q n => environment a b && option pid p q && Term.same m n
+  | .receive a p m, .receive b q n => environment a b && sender p q && Term.same m n
   | .reply a, .reply b => Term.same a b
   | .wait a, .wait b => wait a b
   | .continued a, .continued b => a == b
@@ -485,7 +504,7 @@ public theorem eq_of_input : ∀ a b : Input, input a b = true → a = b := by
   cases a <;> cases b <;> simp only [input, Bool.false_eq_true, Bool.and_eq_true] at same ⊢
   · rw [eq_of_environment _ _ same]
   · rw [eq_of_pid _ _ same]
-  · rw [eq_of_environment _ _ same.1.1, eq_of_option eq_of_pid _ _ same.1.2, Term.eq_of_same _ _ same.2]
+  · rw [eq_of_environment _ _ same.1.1, eq_of_sender _ _ same.1.2, Term.eq_of_same _ _ same.2]
   · rw [Term.eq_of_same _ _ same]
   · rw [eq_of_wait _ _ same]
   · rw [eq_of_bool _ _ same]
@@ -496,7 +515,7 @@ public theorem eq_of_input : ∀ a b : Input, input a b = true → a = b := by
 
 public theorem input_refl : ∀ a : Input, input a a = true := by
   intro a
-  cases a <;> simp [input, environment_refl, pid_refl, option_refl pid_refl, Term.same_refl, wait_refl]
+  cases a <;> simp [input, environment_refl, pid_refl, sender_refl, Term.same_refl, wait_refl]
 
 end Same
 
@@ -810,7 +829,7 @@ theorem State.request_continue {β : Type} {state state' : State} {processId : P
     | ⟨_, finish, _, .turns _ body⟩ => ⟨Loop.idle, finish, none, .turns 0 body⟩
     | task => task
 
-theorem selectMessage_select {select : Option PID → Term → Option β} :
+theorem selectMessage_select {select : Sender → Term → Option β} :
     ∀ {mailbox : List Mail} {message : Mail} {value : β} {rest : List Mail},
       selectMessage select mailbox = some (message, value, rest) → select message.1 message.2 = some value
   | [], _, _, _, h => by simp [selectMessage] at h

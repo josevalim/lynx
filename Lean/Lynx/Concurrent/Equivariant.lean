@@ -40,6 +40,7 @@ class Renames (α : Type) where
 @[reducible] instance : Renames (List (Term × Term)) := ⟨fun ρ entries => Term.renameEntries ρ entries⟩
 @[reducible] instance : Renames ReceiveTimeout := ⟨fun _ timeout => timeout⟩
 @[reducible] instance : Renames Empty := ⟨fun _ empty => empty⟩
+@[reducible] instance : Renames Sender := ⟨fun ρ sender => ρ.sender sender⟩
 -- Values holding no names, which renaming keeps.
 @[reducible] instance : Renames Bool := ⟨fun _ value => value⟩
 @[reducible] instance : Renames Nat := ⟨fun _ value => value⟩
@@ -57,6 +58,8 @@ variable {ρ : Renaming} {owner : PID} {α β : Type} [Renames α] [Renames β]
 @[simp] theorem rename_terms (terms : List Term) : Renames.rename ρ terms = Term.renameList ρ terms := rfl
 
 @[simp] theorem rename_exception (exception : Exception) : Renames.rename ρ exception = ρ.exception exception := rfl
+
+@[simp] theorem rename_sender (sender : Sender) : Renames.rename ρ sender = ρ.sender sender := rfl
 
 @[simp] theorem rename_pair (pair : α × β) :
     Renames.rename ρ pair = (Renames.rename ρ pair.1, Renames.rename ρ pair.2) := rfl
@@ -171,9 +174,9 @@ theorem rel_request {query query' : Request} (queries : query' = ρ.request quer
 /-- A receive whose selector picks renamed values from renamed messages, in
 the renamed process. -/
 theorem rel_receive {γ : Type} [Renames γ] {timeout : ReceiveTimeout}
-    {select select' : Environment → Option PID → Term → Option γ} {next next' : Option γ → Result α}
+    {select select' : Environment → Sender → Term → Option γ} {next next' : Option γ → Result α}
     (selects : ∀ env sender message, ρ.EnvFits owner env →
-      select' (ρ.envOf owner env) (sender.map ρ.name) (message.rename ρ) = Renames.rename ρ (select env sender message))
+      select' (ρ.envOf owner env) (ρ.sender sender) (message.rename ρ) = Renames.rename ρ (select env sender message))
     (nexts : ∀ found, Rel ρ owner (next found) (next' (Renames.rename ρ found))) :
     Rel ρ owner (.receive timeout select next) (.receive timeout select' next') := by
   refine .receive timeout (fun value value' => value' = Renames.rename ρ value)

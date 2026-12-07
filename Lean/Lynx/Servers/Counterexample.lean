@@ -122,7 +122,8 @@ private def seeAt (config : Config Term) (events : List Event) (check : Check) (
     match events with
     | .receive receiver sender message :: earlier =>
       if receiver == pid && seen.messageCount < seenCap &&
-          !seen.messages.any (fun (known, _) => known.1 == sender && Term.same known.2 message) then
+          !seen.messages.any (fun (known, _) => Concurrent.Same.sender known.1 sender &&
+            Term.same known.2 message) then
         { seen with messages := ((sender, message), received pid earlier) :: seen.messages,
                     messageCount := seen.messageCount + 1 }
       else seen

@@ -461,8 +461,35 @@ once it spawned any. -/
 @[expose] def renameChildren (ρ : Renaming) (owner : PID) (children : Nat) : Nat :=
   if children = 0 then 0 else ρ.number owner (children + 1) - 1
 
+/-- A message's sender, renamed: a process's PID, as timers and untracked
+senders name no process. -/
+@[expose] def sender : Sender → Sender
+  | .process pid => .process (ρ.name pid)
+  | .timer => .timer
+  | .untracked => .untracked
+
+theorem sender_injective : Function.Injective ρ.sender
+  | .process _, .process _, same => by
+    simp only [sender, Sender.process.injEq] at same; rw [ρ.name_injective same]
+  | .timer, .timer, _ | .untracked, .untracked, _ => rfl
+  | .process _, .timer, same | .process _, .untracked, same | .timer, .process _, same
+  | .timer, .untracked, same | .untracked, .process _, same | .untracked, .timer, same => by
+    simp [sender] at same
+
 /-- A message of a mailbox, with its sender, renamed. -/
-@[expose] def mail (message : Mail) : Mail := (message.1.map ρ.name, message.2.rename ρ)
+@[expose] def mail (message : Mail) : Mail := (ρ.sender message.1, message.2.rename ρ)
+
+/-- Renaming the sender of a message from `source` renames `source`, as the
+clock keeps its PID. -/
+@[simp] theorem sender_of (keeps : Bool) (source : PID) :
+    ρ.sender (Sender.of keeps source) = Sender.of keeps (ρ.name source) := by
+  have clocked := ρ.name_pidEq source clock
+  rw [ρ.name_clock] at clocked
+  unfold Sender.of
+  cases keeps
+  · rfl
+  · simp only [↓reduceIte, clocked]
+    split <;> rfl
 
 /-- The renamed record of a process: names, and the counters that allocate
 them, renamed by the process's own map. Its children's counter is renamed
@@ -766,7 +793,7 @@ theorem state_append (state : State) (processId source : PID) (message : Term) :
     ρ.state (state.append processId source message) =
       (ρ.state state).append (ρ.name processId) (ρ.name source) (message.rename ρ) := by
   exact ρ.state_modify state processId _ _ fun record _ => by
-    cases senders : record.senders <;> simp [process, Kernel.append_eq, mail, senders]
+    simp [process, Kernel.append_eq, mail]
 
 theorem state_publish (state : State) (processId : PID) (published : Term) :
     ρ.state (state.publish processId published) = (ρ.state state).publish (ρ.name processId) (published.rename ρ) := by
@@ -1052,7 +1079,7 @@ theorem down_rename (owner source : PID) (reference : List Nat) (reason : Term) 
   split <;> split <;>
     simp only [Renaming.process, monitors, kfilter_map, ref_bne, erase_map_ref, Kernel.append_eq,
       List.map_append, List.map_cons, List.map_nil, sortPids_map_filter_ne] <;>
-    cases senders : process.senders <;> simp [mail, senders]
+    simp [mail]
 
 theorem state_down (state : State) (processId source : PID) (reference : List Nat) (reason : Term) :
     ρ.state (state.down processId source reference reason) =
@@ -1705,11 +1732,11 @@ inductive ResultRenamed (ρ : Renaming) : PID → {β β' : Type} → (β → β
       ResultRenamed ρ owner related next next' →
       ResultRenamed ρ owner related (.send target message next) (.send (ρ.name target) (message.rename ρ) next')
   | receive {owner : PID} {β β' : Type} {related : β → β' → Prop} {γ γ' : Type} (timeout : ReceiveTimeout)
-      {select : Environment → Option PID → Term → Option γ} {select' : Environment → Option PID → Term → Option γ'}
+      {select : Environment → Sender → Term → Option γ} {select' : Environment → Sender → Term → Option γ'}
       {next : Option γ → Result β} {next' : Option γ' → Result β'} (matched : γ → γ' → Prop)
       (selects : ∀ env sender message, ρ.EnvFits owner env →
         Option.Rel matched (select env sender message)
-          (select' (ρ.envOf owner env) (sender.map ρ.name) (message.rename ρ)))
+          (select' (ρ.envOf owner env) (ρ.sender sender) (message.rename ρ)))
       (continues : ∀ found found', Option.Rel matched found found' →
         ResultRenamed ρ owner related (next found) (next' found')) :
       ResultRenamed ρ owner related (.receive timeout select next) (.receive timeout select' next')
@@ -2360,10 +2387,10 @@ namespace Renaming
 
 variable (ρ : Renaming)
 
-theorem selectMessage_rename {γ γ' : Type} {matched : γ → γ' → Prop} {select : Option PID → Term → Option γ}
-    {select' : Option PID → Term → Option γ'}
+theorem selectMessage_rename {γ γ' : Type} {matched : γ → γ' → Prop} {select : Sender → Term → Option γ}
+    {select' : Sender → Term → Option γ'}
     (selects : ∀ sender message, Option.Rel matched (select sender message)
-      (select' (sender.map ρ.name) (message.rename ρ))) :
+      (select' (ρ.sender sender) (message.rename ρ))) :
     ∀ mailbox : List Mail, Option.Rel (fun found found' => found'.1 = ρ.mail found.1 ∧
         matched found.2.1 found'.2.1 ∧ found'.2.2 = found.2.2.map ρ.mail)
       (selectMessage select mailbox) (selectMessage select' (mailbox.map ρ.mail))

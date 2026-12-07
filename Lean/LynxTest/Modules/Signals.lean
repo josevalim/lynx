@@ -718,9 +718,13 @@ A process spawned to keep senders (`SpawnOptions.senders`), as a server
 keeping its history is, sees who sent each message it receives. Other
 processes see none, so runs differing only by senders are explored once. -/
 
-/-- Receive a message, and send the root the pid that sent it, or `[]`. -/
+/-- Receive a message, and send the root the pid that sent it, `timer` for a
+timer's, or `[]` when it keeps no senders. -/
 private def reportSender : Result :=
-  .receive .infinity (fun _ sender _ => some (match sender with | some pid => Term.pid pid | none => .nil)) fun
+  .receive .infinity (fun _ sender _ => some (match sender with
+      | .process pid => Term.pid pid
+      | .timer => .atom "timer"
+      | .untracked => .nil)) fun
     | some sender => do
       let _ ← «send/2» dispatcher (.pid []) sender
       pure .nil
@@ -758,9 +762,9 @@ theorem senders_of_exit :
         receiveAny)) = true := by
   decide +kernel
 
-/-- A timer's message comes from the clock, which no process is. -/
+/-- A timer's message comes from a timer, which no process is. -/
 theorem senders_of_timer :
-    Concurrent.check (only (.ok (.pid [0])) ·.outcome) 64 (.start {} (.schedule { senders := true } (do
+    Concurrent.check (only (.ok (.atom "timer")) ·.outcome) 64 (.start {} (.schedule { senders := true } (do
       let _ ← Result.get fun env => «send_after/3» dispatcher (.integer 1) (.pid env.currentPid) (.atom "tick")
       reportSender) fun _ => receiveAny)) = true := by
   decide +kernel

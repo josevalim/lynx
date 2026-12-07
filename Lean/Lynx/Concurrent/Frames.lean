@@ -3298,6 +3298,10 @@ private theorem Term.identical_refl (term : Term) : term.identical term = true :
   | cons head tail sameHead sameTail => simp [Term.identical, sameHead, sameTail]
   | _ => simp [Term.identical]
 
+private theorem Sender.identical_refl : ∀ sender : Sender, Sender.identical sender sender = true
+  | .process pid => (Kernel.pidEq_iff pid pid).2 rfl
+  | .timer | .untracked => rfl
+
 private theorem OwnView.identical_refl (view : OwnView) : view.identical view = true := by
   cases view with
   | env env =>
@@ -3307,7 +3311,8 @@ private theorem OwnView.identical_refl (view : OwnView) : view.identical view = 
   | receive env message timesOut =>
     simp only [OwnView.identical, environmentIdentical, beq_self_eq_true, Bool.true_and, Bool.and_true,
       Term.identicalEntries_refl _ fun key value _ => ⟨Term.identical_refl key, Term.identical_refl value⟩]
-    cases env.recorded <;> cases message <;> simp [optionIdentical, Term.identical_refl, mailIdentical]
+    cases env.recorded <;> cases message <;>
+      simp [optionIdentical, Term.identical_refl, mailIdentical, Sender.identical_refl]
   | answer shape =>
     cases shape with
     | reply value => simp [OwnView.identical, Answer.Shape.identical, Term.identical_refl]

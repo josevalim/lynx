@@ -727,12 +727,20 @@ private theorem Exiting.eq_of_identical {first second : Exiting} (same : first.i
   obtain ⟨⟨same, rfl⟩, rfl⟩ := same
   rw [Term.eq_of_identical same]
 
+private theorem Sender.eq_of_identical : ∀ {first second : Sender}, Sender.identical first second = true →
+    first = second
+  | .process _, .process _, same => by rw [(Kernel.pidEq_iff _ _).1 same]
+  | .timer, .timer, _ | .untracked, .untracked, _ => rfl
+  | .process _, .timer, same | .process _, .untracked, same | .timer, .process _, same
+  | .timer, .untracked, same | .untracked, .process _, same | .untracked, .timer, same => by
+    simp [Sender.identical] at same
+
 private theorem mail_eq_of_identical {first second : Mail} (same : mailIdentical first second = true) :
     first = second := by
-  obtain ⟨pid, message⟩ := first
-  obtain ⟨pid', message'⟩ := second
-  simp only [mailIdentical, Bool.and_eq_true, beq_iff_eq] at same
-  rw [same.1, Term.eq_of_identical same.2]
+  obtain ⟨sender, message⟩ := first
+  obtain ⟨sender', message'⟩ := second
+  simp only [mailIdentical, Bool.and_eq_true] at same
+  rw [Sender.eq_of_identical same.1, Term.eq_of_identical same.2]
 
 private theorem ProcessState.eq_of_identical {first second : ProcessState} (same : first.identical second = true) :
     first = second := by
@@ -989,7 +997,7 @@ private theorem Environment.eq_of_identical {first second : Environment}
   obtain ⟨⟨⟨rfl, rfl⟩, same⟩, same'⟩ := same
   rw [Term.eq_of_identicalEntries same, eq_of_optionIdentical Term.eq_of_identical same']
 
-private theorem selectMessage_value {select : Option PID → Term → Option β} :
+private theorem selectMessage_value {select : Sender → Term → Option β} :
     ∀ {mailbox : List Mail} {message : Mail} {value : β} {rest : List Mail},
       selectMessage select mailbox = some (message, value, rest) → select message.1 message.2 = some value
   | [], _, _, _, found => by simp [selectMessage] at found

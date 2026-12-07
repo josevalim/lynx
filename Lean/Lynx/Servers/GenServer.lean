@@ -311,19 +311,25 @@ value, which `next` acts on, and other exceptions end the server. -/
 @[expose] def handleContinue (callbacks : Callbacks) (continuation state : Term) : Result :=
   callback callbacks.«handle_continue/2» (· continuation state)
 
-/-- The sender of a message, as a history records it: its pid, for a server
-that keeps senders (`SpawnOptions.senders`), or `clock_service` for a timer's
-message, which no process sends (ERTS queues it from `am_clock_service`), and
-otherwise `[]`. The model's timers send from the pid `[0]`. -/
-@[expose] def senderOf : Option PID → Term
-  | some pid => if Concurrent.Kernel.pidEq pid [0] then .atom "clock_service" else .pid pid
-  | none => .nil
+/-- The event a history records for a message: `{Tag, Payload, Pid}` for one
+a process sent, and `{timer, Message}` for a timer's, which no process sends.
+A server that keeps no history tracks no senders, and records nothing. -/
+@[expose] def received (sender : Sender) (message : Term) (tag : String) (payload : Term) : Term :=
+  match sender with
+  | .process pid => .tuple #[.atom tag, payload, .pid pid]
+  | .timer => .tuple #[.atom "timer", message]
+  | .untracked => .tuple #[.atom tag, payload, .nil]
+
+/-- The event a history records for a cast: a timer's records the message it
+delivered. -/
+@[expose] def castEvent (sender : Sender) (request : Term) : Term :=
+  received sender (.tuple #[.atom "$gen_cast", request]) "cast" request
 
 /-- Handle a message from `sender` with `handle_info/2`, continuing with
 `next`. A server that does not define it keeps its state. -/
 @[expose] def info (dispatcher : Dispatcher) (server : Server) (next : Term → Action → Result)
-    (sender message : Term) : Result :=
-  let event := Term.tuple #[.atom "info", message, sender]
+    (sender : Sender) (message : Term) : Result :=
+  let event := received sender message "info" message
   match server.callbacks.«handle_info/2» with
   | none =>
     -- The state is unchanged, so only a server that keeps its history records.
@@ -342,7 +348,7 @@ state, while the other callbacks raise `undef`. The system message
 server with the reason; other system messages are not modeled and do not
 return. -/
 @[expose] def handle (dispatcher : Dispatcher) (server : Server)
-    (next : Term → Action → Result) (sender message : Term) : Result :=
+    (next : Term → Action → Result) (sender : Sender) (message : Term) : Result :=
   match message with
   | .tuple ⟨[.atom "system", caller, .tuple ⟨[.atom "terminate", reason]⟩]⟩ => do
     -- `sys:handle_system_msg/8` replies, then `gen_server:system_terminate/4`.
@@ -360,7 +366,7 @@ return. -/
       (called dispatcher server next caller request)
   | .tuple ⟨[.atom "$gen_cast", request]⟩ =>
     run dispatcher server (handleCast server.callbacks request server.state)
-      (replied dispatcher server next (.tuple #[.atom "cast", request, sender]))
+      (replied dispatcher server next (castEvent sender request))
   | _ => info dispatcher server next sender message
 
 /-- What the server loop does next, as a term: `infinity`, `{timeout, Duration}`,
@@ -390,15 +396,15 @@ at once, which raises `undef` when the module does not define it, and its
 return is handled as `handle_info/2`'s is. -/
 @[expose] def act (dispatcher : Dispatcher) (server : Server) (next : Term → Action → Result) :
     Action → Result
-  | .infinity => .receive .loop (fun _ sender message => some (senderOf sender, message)) fun
+  | .infinity => .receive .loop (fun _ sender message => some (sender, message)) fun
       | some (sender, received) => handle dispatcher server next sender received
       | none => .error .exhausted
   | .timeout duration => do
       let duration ← ReceiveTimeout.ofTerm duration
-      .receive duration (fun _ sender message => some (senderOf sender, message)) fun
+      .receive duration (fun _ sender message => some (sender, message)) fun
         | some (sender, received) => handle dispatcher server next sender received
-        | none => handle dispatcher server next (.pid server.self) (.atom "timeout")
-  | .message message => handle dispatcher server next (.pid server.self) message
+        | none => handle dispatcher server next .timer (.atom "timeout")
+  | .message message => handle dispatcher server next .timer message
   | .continue continuation =>
     run dispatcher server (handleContinue server.callbacks continuation server.state)
       (replied dispatcher server next (.tuple #[.atom "continue", continuation]))
