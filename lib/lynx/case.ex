@@ -916,8 +916,8 @@ defmodule Lynx.Case do
   end
 
   @doc ~S'''
-  Loads the Lean modules in a directory before the translated definitions of
-  this laws group.
+  Loads the Lean modules in a directory, or a list of directories, before the
+  translated definitions of this laws group.
 
       prelude "prelude"
 
@@ -952,8 +952,8 @@ defmodule Lynx.Case do
   end
 
   @doc ~S'''
-  Loads the Lean modules in a directory after the translated definitions of
-  this laws group.
+  Loads the Lean modules in a directory, or a list of directories, after the
+  translated definitions of this laws group.
 
       postlude "postlude"
 
@@ -992,7 +992,7 @@ defmodule Lynx.Case do
   end
 
   @doc false
-  def __directory__(module, kind, dir, caller_dir) when is_binary(dir) do
+  def __directory__(module, kind, dirs, caller_dir) do
     attribute = :"lynx_#{kind}"
 
     case Module.get_attribute(module, attribute) do
@@ -1000,21 +1000,27 @@ defmodule Lynx.Case do
         raise ArgumentError, "#{kind} must be defined inside a laws group"
 
       false ->
-        path = Path.expand(dir, caller_dir)
+        paths =
+          for dir <- List.wrap(dirs) do
+            if not is_binary(dir) do
+              raise ArgumentError, "#{kind} expects a directory path, got: #{inspect(dir)}"
+            end
 
-        if not File.dir?(path) do
-          raise ArgumentError, "#{kind} expects a directory, got: #{inspect(path)}"
-        end
+            path = Path.expand(dir, caller_dir)
 
-        Module.put_attribute(module, attribute, path)
+            if not File.dir?(path) do
+              raise ArgumentError, "#{kind} expects a directory, got: #{inspect(path)}"
+            end
+
+            path
+          end
+
+        Module.put_attribute(module, attribute, paths)
 
       _ ->
-        raise ArgumentError, "a laws group may have one #{kind} directory"
+        raise ArgumentError, "a laws group may have one #{kind}"
     end
   end
-
-  def __directory__(_module, kind, dir, _caller_dir),
-    do: raise(ArgumentError, "#{kind} expects a directory path, got: #{inspect(dir)}")
 
   @doc """
   Leaves a function, or every function of a module, untranslated in this laws group.
@@ -1326,7 +1332,7 @@ defmodule Lynx.Case do
     File.rm_rf!(dir)
 
     {directories, translation} = Keyword.split(translation, [:prelude, :postlude])
-    directories = for {kind, dir} <- directories, dir, do: {kind, dir}
+    directories = for {kind, dirs} <- directories, dirs, do: {kind, dirs}
 
     # Laws whose clients take any number of turns are proven by exploring
     # configurations up to renaming pids and references, which needs every

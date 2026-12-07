@@ -869,7 +869,7 @@ defmodule Lynx.CaseTest do
         end
       end
 
-      assert_raise ArgumentError, "a laws group may have one postlude directory", fn ->
+      assert_raise ArgumentError, "a laws group may have one postlude", fn ->
         defmodule TwoPostludes do
           use ExUnit.Case, register: false
           use Lynx.Case

@@ -38,9 +38,9 @@ defmodule Lynx.Commands do
 
   ## Options
 
-    * `:prelude` and `:postlude` - directories of Lean modules verified before and
-      after the translated modules, as with `Lynx.Case.prelude/1` and
-      `Lynx.Case.postlude/1`.
+    * `:prelude` and `:postlude` - a directory, or a list of directories, of Lean
+      modules verified before and after the translated modules, as with
+      `Lynx.Case.prelude/1` and `Lynx.Case.postlude/1`.
 
     * `:cache` - set to `false` to verify every module without the persistent
       cache, or to a directory to cache there instead of the Mix build directory.
@@ -103,10 +103,11 @@ defmodule Lynx.Commands do
       end
 
     request =
-      for {kind, key} <- [prelude: "prelude_dir", postlude: "postlude_dir"],
-          dir = opts[kind],
+      for {kind, key} <- [prelude: "prelude_dirs", postlude: "postlude_dirs"],
+          dirs = List.wrap(opts[kind]),
+          dirs != [],
           reduce: request,
-          do: (request -> Map.put(request, key, Path.expand(dir)))
+          do: (request -> Map.put(request, key, Enum.map(dirs, &Path.expand/1)))
 
     request =
       case Keyword.fetch(opts, :export) do
