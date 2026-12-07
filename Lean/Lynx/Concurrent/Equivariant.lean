@@ -931,8 +931,8 @@ theorem entry_of_lookup {table : Term.FunTable} {function : Term} {arguments : A
   · cases found
 
 theorem step_equivariant {table : Term.FunTable} (entries : ∀ def_ ∈ table, def_.entry.Equivariant ρ)
-    {inner : Option Dispatcher} (inners : ∀ next, inner = some next → next.Equivariant ρ) :
-    (Dispatcher.step table inner).Equivariant ρ := by
+    {inner : Option Dispatcher} (inners : ∀ next, inner = some next → next.Equivariant ρ) {histories : Bool} :
+    (Dispatcher.step table inner histories).Equivariant ρ := by
   refine .intro (fun function arguments => ?_) (fun owner function arguments => ?_)
     (fun module name arity => ?_) inners
   · simp only [Dispatcher.step, lookup_rename]
@@ -973,7 +973,8 @@ theorem step_equivariant {table : Term.FunTable} (entries : ∀ def_ ∈ table, 
     split <;> simp [Term.mapNamesList]
 
 theorem _root_.Lynx.Dispatcher.ofTable_equivariant {table : Term.FunTable}
-    (entries : table.Equivariant ρ) : ∀ depth, (Dispatcher.ofTable table depth).Equivariant ρ
+    (entries : table.Equivariant ρ) {histories : Bool} :
+    ∀ depth, (Dispatcher.ofTable table depth histories).Equivariant ρ
   | 0 => step_equivariant entries.mem fun _ found => by cases found
   | depth + 1 => step_equivariant entries.mem fun _ found => by
     cases found; exact Dispatcher.ofTable_equivariant entries depth

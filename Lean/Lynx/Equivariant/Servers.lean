@@ -876,8 +876,9 @@ theorem idle.equivariant (ρ : Renaming) (owner : PID) : Rel ρ owner idle idle 
   lynx_injected_equivariant
 
 /-- A law's root is related to itself by every renaming that keeps the root's
-children, when its servers and roles are kept by it, and by every renaming when
-it does not publish, as it then checks no pid it spawned. -/
+children, when its servers and roles, and its collector, if any, are kept by
+it, and by every renaming when it does not publish, as it then checks no pid
+it spawned. -/
 theorem root.equivariant {ρ : Renaming} {publishes : Bool} (rootFixed : publishes = false ∨ ∀ n, ρ.number [] n = n)
     (owner : PID)
     (dispatcher : Dispatcher) (dispatching : dispatcher.Equivariant ρ) (servers : List Server) (roles : List Role)
@@ -943,12 +944,26 @@ theorem apply_argument {β : Type 1} (definition : Dispatcher → Term → β) (
     Lynx.apply definition table depth argument = Lynx.apply (fun dispatcher => definition dispatcher argument) table depth :=
   rfl
 
+theorem applyRecording_argument {β : Type 1} (definition : Dispatcher → Term → β) (table : Term.FunTable)
+    (depth : Nat) (argument : Term) :
+    Lynx.applyRecording definition table depth argument =
+      Lynx.applyRecording (fun dispatcher => definition dispatcher argument) table depth :=
+  rfl
+
 /-- A definition related to itself under every equivariant dispatcher, run
 with a program whose function table's entries are related to their renamings. -/
 theorem apply_equivariant {ρ : Renaming} (definition : Dispatcher → Result) (table : Term.FunTable)
     (entries : table.Equivariant ρ)
     (relates : ∀ dispatcher : Dispatcher, dispatcher.Equivariant ρ → Rel ρ [] (definition dispatcher) (definition dispatcher))
     (depth : Nat) : Rel ρ [] (Lynx.apply definition table depth) (Lynx.apply definition table depth) :=
+  relates _ (Dispatcher.ofTable_equivariant entries depth)
+
+/-- `apply_equivariant` for a law whose servers keep their histories. -/
+theorem applyRecording_equivariant {ρ : Renaming} (definition : Dispatcher → Result) (table : Term.FunTable)
+    (entries : table.Equivariant ρ)
+    (relates : ∀ dispatcher : Dispatcher, dispatcher.Equivariant ρ → Rel ρ [] (definition dispatcher) (definition dispatcher))
+    (depth : Nat) :
+    Rel ρ [] (Lynx.applyRecording definition table depth) (Lynx.applyRecording definition table depth) :=
   relates _ (Dispatcher.ofTable_equivariant entries depth)
 
 end Lynx.Servers
@@ -979,15 +994,39 @@ macro_rules
   | `(tactic| lynx_injected_root_equivariant) => `(tactic| (
   intro ρ children
   -- A law's arguments, which its proof gave values, go into its root.
-  try simp only [Lynx.Servers.apply_argument]
+  try simp only [Lynx.Servers.apply_argument, Lynx.Servers.applyRecording_argument]
   first
     | refine Lynx.Servers.apply_equivariant _ _ ?entries (fun dispatcher dispatching => ?_) _
-    | fail "lynx_injected_root_equivariant expects the law's computation to be `Lynx.apply f table depth`"
+    | refine Lynx.Servers.applyRecording_equivariant _ _ ?entries (fun dispatcher dispatching => ?_) _
+    | fail "lynx_injected_root_equivariant expects the law's computation to be `Lynx.apply f table depth` \
+        or `Lynx.applyRecording f table depth`"
   case entries =>
     -- Each entry of the program's function table, related to its renamings.
     repeat' first | exact True.intro | refine ⟨?_, ?_⟩
     all_goals (dsimp only [Lynx.Term.FunEntry.Equivariant]; lynx_injected_equivariant)
-  refine Lynx.Servers.root.equivariant ?rootFixed [] dispatcher dispatching _ _ ?_ ?_ _ _ _
+  refine Lynx.Servers.root.equivariant ?rootFixed [] dispatcher dispatching _ _ ?_ ?_ _ _ _ _ _ ?collected
+  case collected =>
+    -- The law's collector, if any: its argument is data, and its callbacks
+    -- are walked as the servers' are.
+    intro found same
+    first
+      | (cases same; done)
+      | (simp only [Option.some.injEq] at same
+         subst same
+         dsimp only [Lynx.Servers.GenServer.Collector.Equivariant]
+         refine ⟨by
+             first
+               | rfl
+               | (simp; done)
+               | fail "lynx_injected_root_equivariant: the collector's argument must be data every \
+                   renaming keeps: take the law's arguments case by case", ?_, ?_⟩ <;>
+           (intro callback found
+            first
+              | (cases found; done)
+              | (simp only [Option.some.injEq] at found
+                 subst found
+                 intros
+                 lynx_injected_equivariant)))
   case rootFixed =>
     -- A root that publishes checks the pids it spawned, so only renamings that
     -- keep every child relate it.

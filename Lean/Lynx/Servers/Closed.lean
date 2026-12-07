@@ -492,11 +492,12 @@ private theorem safe_renamed (servers clients : Nat) {groups : List (List Nat)}
 itself by every renaming that keeps the root's children but the instances of
 each role (`Lynx.Servers.roleGroups`), as `Lynx.Servers.safely_of_closed` needs
 (`Lynx.Servers.root.equivariant`). A root that publishes checks the pids it
-spawned, so only renamings that keep every child relate it. The
-names, modules and arguments of its servers and roles have no pids or
-references, and each callback and each entry of the program's function table (`Lynx.Term.FunTable.Equivariant`) are proven
-by `lynx_injected_equivariant` from the equivariance of the functions it
-calls. -/
+spawned, so only renamings that keep every child relate it. The names,
+modules and arguments of its servers and roles, and the argument of its
+collector, if any, have no pids or references, and each callback, the
+collector's included, and each entry of the program's function table
+(`Lynx.Term.FunTable.Equivariant`) are proven by `lynx_injected_equivariant`
+from the equivariance of the functions it calls. -/
 syntax "lynx_injected_root_equivariant" : tactic
 
 /-- Prove what the closure search assumes of a law's ghosts
