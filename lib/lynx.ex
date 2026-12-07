@@ -619,10 +619,12 @@ defmodule Lynx do
           optional(:requires) => atom(),
           optional(:ensures) => atom(),
           optional(:reaches) => atom(),
-          optional(:config) => map(),
-          optional(:bound) => keyword(),
+          optional(:servers) => [{atom(), {module(), term()}}],
+          optional(:clients) => [{atom(), {module(), term()}}],
+          optional(:bound) => keyword() | :infinity,
           optional(:invariants) => [{atom(), atom()}],
           optional(:publishes) => boolean(),
+          optional(:history) => boolean(),
           optional(:trust) => :kernel | :native,
           required(:proof) => String.t() | Lynx.Lean.t()
         }
@@ -793,19 +795,20 @@ defmodule Lynx do
     * `:requires` (optional) — the name of the precondition function of
       `module`. Omit it for an unconditional law.
 
-    * `:config` and `:bound` (optional) — set these fields for server laws,
-      which check runs between clients and servers.
-      `:config` is `%{servers: %{name => {module, arg}}, clients: %{role
-      => {module, arg}}}`, where arguments may contain the law's variables.
+    * `:servers`, `:clients` and `:bound` (optional) — set these fields for
+      server laws, which check runs between clients and servers. `:servers`
+      is a keyword list `[name: {module, arg}]` of the servers, started in
+      that order, and `:clients` a keyword list `[role: {module, arg}]` of
+      the client roles, where arguments may contain the law's variables.
       `:bound` is `[turns: k, instances: n]`, for `n` clients of each role
       taking at most `k` turns each. Their `:ensures` or `:reaches` receives
       the final states of the servers and of the clients, at the end of a
-      run, as two arguments after the law's. They may also set
-      `:invariants`, a list of server names and the names of properties of
-      their states, and `:publishes`, whether the servers record their
-      states for the law's properties. Without publishing, `:ensures` and
-      `:reaches` receive `[]` for both. See
-      `Lynx.Case.server_law/2` for more information.
+      run, as two arguments after the law's. They may also set `:invariants`, a list of
+      server names and the names of properties of their states and
+      histories, `:publishes`, whether the servers record their states for
+      the law's properties, and `:history`, whether the servers keep their
+      histories. Without publishing, `:ensures` and `:reaches` receive `[]`
+      for both. See `Lynx.Case.server_law/2` for more information.
 
     * `:proof` (required) — the Lean tactic proof, as a binary or as a
       `Lynx.Lean` value, usually built with `~LEAN`. Diagnostics point to the

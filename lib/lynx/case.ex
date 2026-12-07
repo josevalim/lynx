@@ -275,18 +275,19 @@ defmodule Lynx.Case do
 
       server_law exclusive(n),
         requires: is_integer(n) and n >= 0,
-        config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {Locker, n}}},
+        servers: [lock: {Lock, :ok}],
+        clients: [lockers: {Locker, n}],
         bound: [turns: 3, instances: 2],
         ensures: length(clients.lockers) == 2,
         proof: ~LEAN"..."
 
-  The law runs the servers and clients of its configuration. `:config` maps
-  each server's name to its `GenServer` module and the argument of its
-  `c:GenServer.init/1`, and each client role's name to its `Lynx.Client`
-  module and the argument of each instance's `c:Lynx.Client.init/2`. Each
-  server is started, linked, in the order of its name. Then `instances` clients
-  of each role start, not linked, each taking the number of turns `:bound` gives, unless it stops
-  earlier by returning `{:stop, reason, state}`. Clients receive the pids
+  The law runs its servers and clients. `:servers` maps each server's name to
+  its `GenServer` module and the argument of its `c:GenServer.init/1`, and
+  `:clients` each client role's name to its `Lynx.Client` module and the
+  argument of each instance's `c:Lynx.Client.init/2`. Each server is started,
+  linked, and then `instances` clients of each role, not linked, all in the
+  order given, each client taking the number of turns `:bound` gives, unless
+  it stops earlier by returning `{:stop, reason, state}`. Clients receive the pids
   of the servers by name. Once nothing is left to do, the run also ends.
 
   A run fails when a server does not start or exits, for any reason and whether
@@ -301,14 +302,17 @@ defmodule Lynx.Case do
 
   ## Options
 
-    * `:config` (required) — the configuration. It is evaluated when the laws
-      group verifies, with each law argument bound to a `Lynx.Var`, which it
-      may only pass along, as client and server arguments.
+    * `:servers` and `:clients` (required) — keyword lists from names to
+      `{module, argument}`, as above, with unique names. They are evaluated
+      when the laws group verifies, with each law argument bound to a
+      `Lynx.Var`, which they may only pass along, as server and client
+      arguments.
 
     * `:bound` (required) — `[turns: k, instances: n]`, the number of turns
       each client takes unless it stops, and the number of clients of each role. It is
       evaluated when the module compiles, so it cannot use the law's arguments.
-      Both options are validated when the laws group verifies.
+      It is validated, with the servers and clients, when the laws group
+      verifies.
 
       The options may come in either order.
 
@@ -421,8 +425,8 @@ defmodule Lynx.Case do
       with each pure invariant a `fun state => «name:invariant:server/n»
       args state .nil = Except.ok Lynx.Term.true`, as its server keeps no
       history (such laws accept no `history: true` yet), or
-      `fun _ => True` for servers without one, in the order of their
-      names, and `table` the program's function table, if any. Applying a
+      `fun _ => True` for servers without one, in the order of `:servers`,
+      and `table` the program's function table, if any. Applying a
       function value that dispatches further takes a level of call depth, so
       an invariant that applies function values holds at a depth of its own,
       `fun state => ∃ invariantDepth, Lynx.apply ... table invariantDepth
@@ -604,7 +608,7 @@ defmodule Lynx.Case do
     # Whether a law states a property depends on its bound, which is evaluated
     # in the module body, so the translator checks it.
     {expected, reaches?, proof} =
-      law_options(env, opts, [:config, :bound, :invariants, :history], false)
+      law_options(env, opts, [:servers, :clients, :bound, :invariants, :history], false)
 
     for param <- [:state, :history, :servers, :clients, :lynx_turns, :lynx_instances],
         param in params do
@@ -612,7 +616,7 @@ defmodule Lynx.Case do
     end
 
     # Each invariant reads a server's state as `state`, validated against the
-    # configuration as the law is encoded.
+    # servers as the law is encoded.
     invariants = Keyword.get(opts, :invariants, [])
 
     if not (Keyword.keyword?(invariants) and invariants == Enum.uniq_by(invariants, &elem(&1, 0))) do
@@ -622,12 +626,19 @@ defmodule Lynx.Case do
       )
     end
 
-    config =
-      Keyword.get_lazy(opts, :config, fn ->
-        compile_error!(env, "server law requires the :config option to be given")
-      end)
+    # The servers and clients are evaluated with the law's arguments, each
+    # by a helper, when the laws group verifies.
+    entries =
+      for key <- [:servers, :clients] do
+        expression =
+          Keyword.get_lazy(opts, key, fn ->
+            compile_error!(env, "server law requires the #{inspect(key)} option to be given")
+          end)
 
-    # The bound is validated with the configuration, as the law is encoded.
+        {key, :"#{name}:#{key}", expression}
+      end
+
+    # The bound is validated with the servers and clients, as the law is encoded.
     if not Keyword.has_key?(opts, :bound) do
       compile_error!(env, "server law requires the :bound option to be given")
     end
@@ -636,7 +647,6 @@ defmodule Lynx.Case do
     # The helper of the property: `name:ensures`, or `name:reaches` for a law
     # that some run reaches.
     property_name = if reaches?, do: :"#{name}:reaches", else: :"#{name}:ensures"
-    config_name = :"#{name}:config"
 
     executable_message =
       "server law #{name}/#{length(args)} cannot be evaluated: server laws are only verified by Lynx"
@@ -645,7 +655,9 @@ defmodule Lynx.Case do
       for {server, expression} <- invariants,
           do: {server, :"#{name}:invariant:#{server}", expression}
 
-    law = %{name: {name, Enum.map(params, &Lynx.var/1)}, config: config_name}
+    law =
+      Map.new(entries, fn {key, helper, _} -> {key, helper} end)
+      |> Map.put(:name, {name, Enum.map(params, &Lynx.var/1)})
 
     law =
       if invariants != [],
@@ -754,8 +766,14 @@ defmodule Lynx.Case do
         unquote_splicing(invariants)
         unquote(ensures)
 
-        @doc false
-        def unquote(config_name)(unquote_splicing(helper_args)), do: unquote(config)
+        unquote_splicing(
+          for {_, helper, expression} <- entries do
+            quote generated: true do
+              @doc false
+              def unquote(helper)(unquote_splicing(helper_args)), do: unquote(expression)
+            end
+          end
+        )
 
         def unquote(name)(unquote_splicing(helper_args)) do
           raise RuntimeError, unquote(executable_message)
@@ -1254,11 +1272,13 @@ defmodule Lynx.Case do
     end
   end
 
-  # Server laws evaluate their configuration with their variables.
-  defp server_config(module, %{config: config, name: {_, vars}} = law) when is_atom(config),
-    do: %{law | config: apply(module, config, vars)}
+  # Server laws evaluate their servers and clients with their variables.
+  defp server_entries(module, %{servers: servers, clients: clients, name: {_, vars}} = law)
+       when is_atom(servers) and is_atom(clients) do
+    %{law | servers: apply(module, servers, vars), clients: apply(module, clients, vars)}
+  end
 
-  defp server_config(_module, law), do: law
+  defp server_entries(_module, law), do: law
 
   @doc false
   def __verify__(module, name, laws, translation, options) do
@@ -1301,7 +1321,7 @@ defmodule Lynx.Case do
     files =
       Lynx.Translation.new(translation)
       |> Lynx.Translation.add(Lynx.Recorder.fetch!(module))
-      |> Lynx.Translation.verify(module, Enum.map(laws, &server_config(module, &1)))
+      |> Lynx.Translation.verify(module, Enum.map(laws, &server_entries(module, &1)))
       |> Lynx.Translation.assemble()
 
     signatures =

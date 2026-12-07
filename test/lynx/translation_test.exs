@@ -406,10 +406,8 @@ defmodule Lynx.TranslationTest do
       law = %{
         name: {:law, [Lynx.var(:n)]},
         ensures: :ensures,
-        config: %{
-          servers: %{counter: {:server, Lynx.var(:n)}},
-          clients: %{callers: {:client, {Lynx.var(:n), [1]}}}
-        },
+        servers: [counter: {:server, Lynx.var(:n)}],
+        clients: [callers: {:client, {Lynx.var(:n), [1]}}],
         bound: [turns: 2, instances: 3],
         proof: "sorry"
       }
@@ -502,7 +500,7 @@ defmodule Lynx.TranslationTest do
         ensures(_, Servers, _Clients) -> is_map(Servers).
         """)
 
-      law = %{law | config: %{servers: %{counter: {:server, Lynx.var(:n)}}, clients: %{}}}
+      law = %{law | servers: [counter: {:server, Lynx.var(:n)}], clients: []}
 
       files =
         Translation.new()
@@ -530,7 +528,7 @@ defmodule Lynx.TranslationTest do
         ensures(_, \#{counter := [\#{pid := Pid}]}, _) -> Pid ! hello, true.
         """)
 
-      law = %{law | config: %{servers: %{counter: {:server, Lynx.var(:n)}}, clients: %{}}}
+      law = %{law | servers: [counter: {:server, Lynx.var(:n)}], clients: []}
 
       translation =
         Translation.new()
@@ -591,9 +589,9 @@ defmodule Lynx.TranslationTest do
                  do: law
                )
 
-      # Each invariant is encoded with its server, which run in name order.
-      servers = %{b: {:server, nil}, a: {:server, nil}}
-      law = %{law | config: %{law.config | servers: servers}, invariants: [b: :invariant]}
+      # Each invariant is encoded with its server, which run in the order given.
+      servers = [b: {:server, nil}, a: {:server, nil}]
+      law = %{law | servers: servers, invariants: [b: :invariant]}
 
       files =
         Translation.new()
@@ -607,8 +605,8 @@ defmodule Lynx.TranslationTest do
                %{
                  "server" => %{
                    "servers" => [
-                     %{"name" => a} = first,
-                     %{"name" => b, "invariant" => %{"name" => "invariant"}}
+                     %{"name" => b, "invariant" => %{"name" => "invariant"}},
+                     %{"name" => a} = second
                    ]
                  }
                }
@@ -620,7 +618,7 @@ defmodule Lynx.TranslationTest do
                )
 
       assert {%{"value" => "a"}, %{"value" => "b"}} = {a, b}
-      refute Map.has_key?(first, "invariant")
+      refute Map.has_key?(second, "invariant")
 
       concurrent =
         cerl("""
@@ -655,15 +653,15 @@ defmodule Lynx.TranslationTest do
 
       for {law, message} <- [
             {%{law | invariants: [other: :invariant]},
-             "law law :invariants must map servers its :config runs to function names, " <>
+             "law law :invariants must map names in its :servers to function names, " <>
                "got: {:other, :invariant}"},
             {%{law | invariants: [callers: :invariant]},
-             "law law :invariants must map servers its :config runs to function names, " <>
+             "law law :invariants must map names in its :servers to function names, " <>
                "got: {:callers, :invariant}"},
             {%{law | name: {:law, [Lynx.var(:n), Lynx.var(:state)]}},
              "law law runs servers, so no variable may be named state"},
-            {Map.drop(law, [:config, :bound]),
-             "law law :invariants must map servers its :config runs to function names, " <>
+            {Map.drop(law, [:servers, :clients, :bound]),
+             "law law :invariants must map names in its :servers to function names, " <>
                "got: [counter: :invariant]"}
           ] do
         assert_raise ArgumentError, message, fn ->
@@ -685,7 +683,7 @@ defmodule Lynx.TranslationTest do
     end
 
     test "reject servers and clients in the law's module", %{translation: translation, law: law} do
-      law = %{law | config: %{law.config | servers: %{counter: {:laws, nil}}}}
+      law = %{law | servers: [counter: {:laws, nil}]}
 
       assert_raise ArgumentError, ~r"law law runs :laws, the module of the law", fn ->
         Translation.verify(translation, :laws, [law])
@@ -699,11 +697,16 @@ defmodule Lynx.TranslationTest do
                Translation.verify(translation, :laws, [law]) |> Translation.assemble()
     end
 
-    test "reject invalid configurations", %{translation: translation, law: law} do
+    test "reject invalid servers, clients and bounds", %{translation: translation, law: law} do
       for {law, message} <- [
-            {%{law | config: %{servers: %{}}},
-             "law law :config must be a map with :servers and :clients maps, " <>
-               "got: %{servers: %{}}"},
+            {Map.delete(law, :clients), "law law runs servers, so it requires :clients"},
+            {Map.delete(law, :servers), "law law runs clients, so it requires :servers"},
+            {%{law | servers: %{counter: {:server, nil}}},
+             "law law :servers must be a keyword list of unique names, " <>
+               "got: %{counter: {:server, nil}}"},
+            {%{law | clients: [callers: {:client, nil}, callers: {:client, nil}]},
+             "law law :clients must be a keyword list of unique names, " <>
+               "got: [callers: {:client, nil}, callers: {:client, nil}]"},
             {%{law | bound: [turns: 1]},
              "law law :bound must be [turns: k, instances: n] with non-negative integers, " <>
                "[turns: :infinity, instances: n], or :infinity, got: [turns: 1]"},
@@ -728,25 +731,24 @@ defmodule Lynx.TranslationTest do
             {Map.delete(law, :ensures), "law law requires an :ensures or :reaches function name"},
             {Map.delete(%{law | bound: :infinity}, :ensures),
              "law law with bound :infinity requires :invariants"},
-            {%{law | config: %{law.config | servers: %{counter: {:server, Lynx.var(:m)}}}},
-             "law law :config uses an unknown variable: %Lynx.Var{name: :m}"},
-            {%{law | config: %{law.config | servers: %{counter: {:server, self()}}}},
-             "law law :config must contain only data, got: #{inspect(self())}"},
-            {%{law | config: %{law.config | servers: %{counter: :server}}},
-             "law law servers must map names to {module, argument}, got: {:counter, :server}"},
-            {%{law | config: %{law.config | clients: %{"callers" => {:client, nil}}}},
-             ~s(law law clients must map names to {module, argument}, got: {"callers", {:client, nil}})},
-            {%{law | config: %{law.config | servers: %{counter: {Lynx.var(:n), nil}}}},
-             "law law servers must map names to {module, argument}, got: " <>
+            {%{law | servers: [counter: {:server, Lynx.var(:m)}]},
+             "law law :servers uses an unknown variable: %Lynx.Var{name: :m}"},
+            {%{law | clients: [callers: {:client, self()}]},
+             "law law :clients must contain only data, got: #{inspect(self())}"},
+            {%{law | servers: [counter: :server]},
+             "law law :servers must map names to {module, argument}, got: {:counter, :server}"},
+            {%{law | servers: [counter: {Lynx.var(:n), nil}]},
+             "law law :servers must map names to {module, argument}, got: " <>
                "{:counter, {%Lynx.Var{name: :n}, nil}}"},
-            {Map.delete(law, :config), "law law accepts :bound only with :config"},
+            {Map.drop(law, [:servers, :clients]),
+             "law law accepts :bound only with :servers and :clients"},
             {Map.delete(law, :bound),
              "law law :bound must be [turns: k, instances: n] with non-negative integers, " <>
                "[turns: :infinity, instances: n], or :infinity, got: nil"},
             {Map.put(law, :trust, :compiler),
              "law law :trust must be :kernel or :native, got: :compiler"},
             {Map.put(law, :publishes, :yes),
-             "law law :publishes must be a boolean with :config, got: :yes"}
+             "law law :publishes must be a boolean with :servers, got: :yes"}
           ] do
         assert_raise ArgumentError, message, fn ->
           Translation.verify(translation, :laws, [law])
@@ -756,7 +758,7 @@ defmodule Lynx.TranslationTest do
 
     test "require an ensures function receiving the servers and clients",
          %{translation: translation, law: law} do
-      law = %{law | name: {:ensures, []}, config: %{servers: %{}, clients: %{}}}
+      law = %{law | name: {:ensures, []}, servers: [], clients: []}
 
       assert_raise CompileError, ~r"undefined function :laws.ensures/2", fn ->
         Translation.verify(translation, :laws, [law])
@@ -2032,12 +2034,10 @@ defmodule Lynx.TranslationTest do
     end
 
     test "translates modules compiled in memory from their recorded bytecode" do
-      Code.compile_string("""
-      defmodule Lynx.TranslationTest.Recorded do
+      defmodule Recorded do
         use Lynx.Recorder
         def double(x), do: x * 2
       end
-      """)
 
       assert :code.which(Lynx.TranslationTest.Recorded) == []
 
@@ -2055,11 +2055,9 @@ defmodule Lynx.TranslationTest do
     end
 
     test "asks modules compiled in memory to use Lynx.Recorder" do
-      Code.compile_string("""
-      defmodule Lynx.TranslationTest.Unrecorded do
+      defmodule Unrecorded do
         def double(x), do: x * 2
       end
-      """)
 
       caller =
         cerl("""

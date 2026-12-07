@@ -864,13 +864,13 @@ private theorem spawnRoles_publishes (servers : Term) (turns instances : Nat)
     exact this
 
 /-- What the servers of a law may record and publish: each server, the root's
-child in the order of the configuration, only states its invariant holds of.
+child in the order of the law's servers, only states its invariant holds of.
 Other processes, as the clients and what the servers spawn, may record anything. -/
 @[expose] def serversOk (invariants : List (Term → Prop)) (pid : PID) (state : Term) : Prop :=
   ∀ index invariant, invariants[index]? = some invariant → pid = [index + 1] → invariant state
 
 /-- What the servers of a law may carry between the turns of their loops: each
-server, the root's child in the order of the configuration, only states its
+server, the root's child in the order of the law's servers, only states its
 invariant holds of, with an action that handles only a message it `receives`.
 Other processes may carry anything. -/
 @[expose] def serversCarry (invariants : List (Term → Prop)) (receives : PID → Term → Prop := fun _ _ => True)
@@ -879,7 +879,7 @@ Other processes may carry anything. -/
     GenServer.Carries (receives pid) invariant argument
 
 /-- What a law allows its processes, given each server's invariant and the
-messages it receives, by predicates in the order of the configuration. Each
+messages it receives, by predicates in the order of the law's servers. Each
 server, the root's child, records only states its invariant holds of
 (`serversOk`), and receives only messages its predicate holds of, besides
 what any process may receive:
@@ -987,7 +987,7 @@ theorem serversOk_self {invariants : List (Term → Prop)} {index : Nat} {invari
 
 /-- The callbacks of every server of a law keep an invariant, which `init/1`
 establishes, under what `ok` allows of the server's PID, the root's child in
-the order of the configuration. -/
+the order of the law's servers. -/
 @[expose] def ServersKeep (ok : Allowed) (servers : List Server) : Prop :=
   ∀ index server, servers[index]? = some server → ∃ invariant,
     GenServer.Keeps ok [index + 1] server.callbacks invariant ∧
@@ -1207,7 +1207,7 @@ theorem invariably_root (dispatcher : Dispatcher) (servers : List Server) (roles
 
 /-- A law's root, whose servers record their states, keeps them within their
 invariants for any number of clients and turns, when each server receives only
-messages a predicate holds of, in the order of the configuration, besides the
+messages a predicate holds of, in the order of the law's servers, besides the
 runtime's and the replies of servers (`serversAllowed`), and: each server's
 callbacks keep a stronger invariant, which `init/1` establishes, given the
 messages it handles are allowed, and the clients' `init/2` and `turn/1`

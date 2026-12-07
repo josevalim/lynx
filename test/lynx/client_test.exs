@@ -79,15 +79,56 @@ defmodule Lynx.ClientTest do
   end
 
   test "choices/1 rejects clauses that are not named by distinct atoms" do
-    for {{clauses, message}, index} <-
-          Enum.with_index([
-            {"x -> 1", "named by atoms"},
-            {":a -> 1\n:a -> 2", "expects distinct names"},
-            {":a, :b -> 1", "expects clauses of the form name -> body"},
-            {":a when true when false -> 1", "expects a single condition after when"}
-          ]) do
-      assert_raise ArgumentError, ~r/#{message}/, fn ->
-        compile_client(clauses, :"Bad#{index}")
+    assert_raise ArgumentError, ~r/named by atoms/, fn ->
+      defmodule Bad0 do
+        use Lynx.Client
+        def init(_servers, x), do: x
+
+        def turn(x) do
+          choices do
+            x -> 1
+          end
+        end
+      end
+    end
+
+    assert_raise ArgumentError, ~r/expects distinct names/, fn ->
+      defmodule Bad1 do
+        use Lynx.Client
+        def init(_servers, x), do: x
+
+        def turn(x) do
+          choices do
+            :a -> 1
+            :a -> 2
+          end
+        end
+      end
+    end
+
+    assert_raise ArgumentError, ~r/expects clauses of the form name -> body/, fn ->
+      defmodule Bad2 do
+        use Lynx.Client
+        def init(_servers, x), do: x
+
+        def turn(x) do
+          choices do
+            :a, :b -> 1
+          end
+        end
+      end
+    end
+
+    assert_raise ArgumentError, ~r/expects a single condition after when/, fn ->
+      defmodule Bad3 do
+        use Lynx.Client
+        def init(_servers, x), do: x
+
+        def turn(x) do
+          choices do
+            :a when true when false -> 1
+          end
+        end
       end
     end
   end

@@ -96,7 +96,8 @@ defmodule LockProofsTest do
     # whenever someone waits for it, for any argument the lockers receive but
     # never read: the kernel leaves it unknown.
     server_law lockers_finish(argument),
-      config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {ChoosingLocker, argument}}},
+      servers: [lock: {Lock, :ok}],
+      clients: [lockers: {ChoosingLocker, argument}],
       bound: [turns: 1, instances: 2],
       invariants: [lock: state.holder != nil or state.waiting == []],
       ensures: match?([%{state: %{holder: nil, waiting: []}}], servers.lock),
@@ -107,7 +108,8 @@ defmodule LockProofsTest do
     # Each locker first chooses to skip, so reaching a run where the second
     # one took the lock takes its other clause.
     server_law lockers_may_lock,
-      config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {ChoosingLocker, nil}}},
+      servers: [lock: {Lock, :ok}],
+      clients: [lockers: {ChoosingLocker, nil}],
       bound: [turns: 1, instances: 2],
       reaches: match?([_, %{state: %{locks: 1}}], clients.lockers),
       proof: ~LEAN"""
@@ -118,7 +120,8 @@ defmodule LockProofsTest do
     # the proof takes from `requires:` case by case.
     server_law lockers_may_finish(most),
       requires: most in [1, 2],
-      config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {Locker, most}}},
+      servers: [lock: {Lock, :ok}],
+      clients: [lockers: {Locker, most}],
       bound: [turns: 1, instances: 2],
       reaches: true,
       proof: ~LEAN"""
@@ -131,7 +134,8 @@ defmodule LockProofsTest do
     # The lock is held whenever someone waits for it, and no run gets stuck,
     # however many turns two lockers take.
     server_law lockers_never_stuck,
-      config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {Locker, 2}}},
+      servers: [lock: {Lock, :ok}],
+      clients: [lockers: {Locker, 2}],
       bound: [turns: :infinity, instances: 2],
       invariants: [lock: state.holder != nil or state.waiting == []],
       trust: :native,
@@ -146,7 +150,8 @@ defmodule LockProofsTest do
     # callers, `{Pid, Tag}`, which holds because every call names its caller,
     # as the lockers' code shows.
     server_law queues_only_while_held(most),
-      config: %{servers: %{lock: {Lock, :ok}}, clients: %{lockers: {Locker, most}}},
+      servers: [lock: {Lock, :ok}],
+      clients: [lockers: {Locker, most}],
       bound: :infinity,
       invariants: [lock: state.holder != nil or state.waiting == []],
       proof: ~LEAN"""

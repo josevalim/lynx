@@ -755,7 +755,7 @@ computation(Value, State0) when is_record(Value, c_literal); is_record(Value, c_
 computation(Core, _State) ->
     unsupported(Core).
 
-%% The servers and client roles of a server law's configuration, given as
+%% The servers and client roles of a server law, given as
 %% {Name, Module, Argument}, with their callbacks translated as for
 %% GenServer.start_link/2 and their arguments as values, in the translation
 %% context of the law's module. Arguments may hold the law's variables.
