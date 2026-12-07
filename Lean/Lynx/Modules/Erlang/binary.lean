@@ -85,18 +85,21 @@ structure SplitOptions where
   trim : Bool := false
   trimAll : Bool := false
 
-def splitOptions? : List Term → Option SplitOptions
+def splitOptions? (size : Nat) : List Term → Option SplitOptions
   | [] => some {}
-  | option :: rest => (splitOptions? rest).bind fun options =>
+  | option :: rest => (splitOptions? size rest).bind fun options =>
     match option with
     | .atom "global" => some { options with global := true }
     | .atom "trim" => some { options with trim := true }
     | .atom "trim_all" => some { options with trimAll := true }
     | .tuple ⟨[.atom "scope", part]⟩ =>
-      -- A later scope replaces an earlier one.
-      match options.scope with
-      | some _ => some options
-      | none => some { options with scope := some part }
+      -- A later scope replaces an earlier one, but every scope is validated.
+      match scope? size part with
+      | none => none
+      | some _ =>
+        match options.scope with
+        | some _ => some options
+        | none => some { options with scope := some part }
     | _ => none
 
 /-- Patterns from `compile_pattern/1` are not modeled, so searches with them do not return. -/
@@ -128,21 +131,24 @@ and all of them with `global`. `trim` removes trailing empty parts, and
 `trim_all` removes every empty part. A `{scope, Part}` restricts matches to
 `Part`, and a later scope replaces an earlier one. -/
 def «split/3» (subject pattern options : Term) : Except Exception Term :=
-  match bytes? subject, patterns? pattern, (Term.properList? options).bind splitOptions? with
-  | some bytes, some patterns, some options =>
-    let range := match options.scope with
-      | none => some (0, bytes.length)
-      | some part => scope? bytes.length part
-    match range with
-    | some (low, high) =>
-      let split := parts patterns low high options.global bytes.length bytes 0
-      let split :=
-        if options.trimAll then split.filter (· ≠ [])
-        else if options.trim then (split.reverse.dropWhile (· = [])).reverse
-        else split
-      .ok (Term.list (split.map binary))
-    | none => badarg
-  | _, _, _ => unsupported pattern
+  match bytes? subject with
+  | none => unsupported pattern
+  | some bytes =>
+    match patterns? pattern, (Term.properList? options).bind (splitOptions? bytes.length) with
+    | some patterns, some options =>
+      let range := match options.scope with
+        | none => some (0, bytes.length)
+        | some part => scope? bytes.length part
+      match range with
+      | some (low, high) =>
+        let split := parts patterns low high options.global bytes.length bytes 0
+        let split :=
+          if options.trimAll then split.filter (· ≠ [])
+          else if options.trim then (split.reverse.dropWhile (· = [])).reverse
+          else split
+        .ok (Term.list (split.map binary))
+      | none => badarg
+    | _, _ => unsupported pattern
 
 def «split/2» (subject pattern : Term) : Except Exception Term :=
   «split/3» subject pattern .nil
