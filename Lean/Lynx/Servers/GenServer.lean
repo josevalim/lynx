@@ -311,11 +311,19 @@ value, which `next` acts on, and other exceptions end the server. -/
 @[expose] def handleContinue (callbacks : Callbacks) (continuation state : Term) : Result :=
   callback callbacks.«handle_continue/2» (· continuation state)
 
-/-- Handle a message with `handle_info/2`, continuing with `next`; a server
-that does not define it keeps its state. -/
+/-- The sender of a message, as a history records it: its pid, for a server
+that keeps senders (`SpawnOptions.senders`), or `clock_service` for a timer's
+message, which no process sends (ERTS queues it from `am_clock_service`), and
+otherwise `[]`. The model's timers send from the pid `[0]`. -/
+@[expose] def senderOf : Option PID → Term
+  | some pid => if Concurrent.Kernel.pidEq pid [0] then .atom "clock_service" else .pid pid
+  | none => .nil
+
+/-- Handle a message from `sender` with `handle_info/2`, continuing with
+`next`. A server that does not define it keeps its state. -/
 @[expose] def info (dispatcher : Dispatcher) (server : Server) (next : Term → Action → Result)
-    (message : Term) : Result :=
-  let event := Term.tuple #[.atom "info", message]
+    (sender message : Term) : Result :=
+  let event := Term.tuple #[.atom "info", message, sender]
   match server.callbacks.«handle_info/2» with
   | none =>
     -- The state is unchanged, so only a server that keeps its history records.
@@ -334,7 +342,7 @@ state, while the other callbacks raise `undef`. The system message
 server with the reason; other system messages are not modeled and do not
 return. -/
 @[expose] def handle (dispatcher : Dispatcher) (server : Server)
-    (next : Term → Action → Result) (message : Term) : Result :=
+    (next : Term → Action → Result) (sender message : Term) : Result :=
   match message with
   | .tuple ⟨[.atom "system", caller, .tuple ⟨[.atom "terminate", reason]⟩]⟩ => do
     -- `sys:handle_system_msg/8` replies, then `gen_server:system_terminate/4`.
@@ -346,14 +354,14 @@ return. -/
   | .tuple ⟨[.atom "EXIT", .pid source, reason]⟩ =>
     if Concurrent.Kernel.pidEq source server.parent then
       terminate dispatcher server server.state (.exit reason) true
-    else info dispatcher server next message
+    else info dispatcher server next sender message
   | .tuple ⟨[.atom "$gen_call", caller, request]⟩ =>
     run dispatcher server (handleCall server.callbacks request caller server.state)
       (called dispatcher server next caller request)
   | .tuple ⟨[.atom "$gen_cast", request]⟩ =>
     run dispatcher server (handleCast server.callbacks request server.state)
-      (replied dispatcher server next (.tuple #[.atom "cast", request]))
-  | _ => info dispatcher server next message
+      (replied dispatcher server next (.tuple #[.atom "cast", request, sender]))
+  | _ => info dispatcher server next sender message
 
 /-- What the server loop does next, as a term: `infinity`, `{timeout, Duration}`,
 `{continue, Continuation}` or `{message, Message}`. -/
@@ -382,13 +390,15 @@ at once, which raises `undef` when the module does not define it, and its
 return is handled as `handle_info/2`'s is. -/
 @[expose] def act (dispatcher : Dispatcher) (server : Server) (next : Term → Action → Result) :
     Action → Result
-  | .infinity => .receive .loop (fun _ message => some message) fun
-      | some received => handle dispatcher server next received
+  | .infinity => .receive .loop (fun _ sender message => some (senderOf sender, message)) fun
+      | some (sender, received) => handle dispatcher server next sender received
       | none => .error .exhausted
-  | .timeout duration => Result.receiveWith duration (fun _ message => some message) fun
-      | some received => handle dispatcher server next received
-      | none => handle dispatcher server next (.atom "timeout")
-  | .message message => handle dispatcher server next message
+  | .timeout duration => do
+      let duration ← ReceiveTimeout.ofTerm duration
+      .receive duration (fun _ sender message => some (senderOf sender, message)) fun
+        | some (sender, received) => handle dispatcher server next sender received
+        | none => handle dispatcher server next (.pid server.self) (.atom "timeout")
+  | .message message => handle dispatcher server next (.pid server.self) message
   | .continue continuation =>
     run dispatcher server (handleContinue server.callbacks continuation server.state)
       (replied dispatcher server next (.tuple #[.atom "continue", continuation]))
@@ -489,7 +499,7 @@ message is OTP's tagged one, which the starter always consumes. -/
 /-- Remove the link and any `EXIT` message from it, as `proc_lib:flush_EXIT/1` does. -/
 @[expose] def flushExit (dispatcher : Dispatcher) (child : PID) : Result := do
   let _ ← «unlink/1» dispatcher (.pid child)
-  .receive .immediate (fun _ message => match message with
+  .receive .immediate (fun _ _ message => match message with
       | .tuple ⟨[.atom "EXIT", .pid source, _]⟩ =>
         if Concurrent.Kernel.pidEq source child then some () else none
       | _ => none)
@@ -497,7 +507,7 @@ message is OTP's tagged one, which the starter always consumes. -/
 
 /-- Wait for the server's `DOWN` message, as `proc_lib:await_DOWN/3` does. -/
 @[expose] def awaitDown (monitor : List Nat) (child : PID) : Result :=
-  .receive .infinity (fun _ message => match message with
+  .receive .infinity (fun _ _ message => match message with
       | .tuple ⟨[.atom "DOWN", .reference found, .atom "process", .pid source, _]⟩ =>
         if Concurrent.Kernel.pidEq found monitor && Concurrent.Kernel.pidEq source child then
           some message
@@ -538,9 +548,9 @@ where
   /-- Spawn the server, and wait for its answer. -/
   spawned (dispatcher : Dispatcher) (module : Term) (callbacks : Callbacks) (argument : Term)
       (starter tagId monitor : PID) (parent ancestors : Term) : Result :=
-    .schedule { link := true, monitor := true }
+    .schedule { link := true, monitor := true, senders := callbacks.histories }
       (server dispatcher module callbacks argument starter (.reference tagId) parent ancestors) fun child =>
-      .receive .infinity (fun _ => answer tagId monitor child) fun
+      .receive .infinity (fun _ _ => answer tagId monitor child) fun
         | some (.ack value) => do
           let _ ← «demonitor/2» dispatcher (.reference monitor) (.cons (.atom "flush") .nil)
           pure value
@@ -604,7 +614,7 @@ where
     let tag := Term.reference reference
     let _ ← «send/2» dispatcher (.pid server)
       (.tuple #[label, .tuple #[caller, tag], request])
-    .receive .infinity (fun _ => callAnswer tag reference) fun
+    .receive .infinity (fun _ _ => callAnswer tag reference) fun
       | some (.reply reply) => do
         let _ ← «demonitor/2» dispatcher monitor (list [.atom "flush"])
         pure (.tuple #[.atom "ok", reply])
@@ -626,7 +636,7 @@ where
       | some (.down reason) => .error (.exit reason)
       | none => do
         let _ ← «demonitor/2» dispatcher monitor (list [.atom "flush"])
-        .receive .immediate (fun _ message => match callAnswer tag reference message with
+        .receive .immediate (fun _ _ message => match callAnswer tag reference message with
             | some (.reply reply) => some reply
             | _ => none) fun
           | some reply => pure (.tuple #[.atom "ok", reply])
@@ -750,7 +760,7 @@ where
   stopWith (dispatcher : Dispatcher) (process : PID) (reason monitor : Term) (reference : List Nat) : Result :=
     let flush := list [.atom "flush"]
     let await : Result :=
-      .receive .infinity (fun _ message => match message with
+      .receive .infinity (fun _ _ message => match message with
           | .tuple ⟨[.atom "DOWN", .reference found, _, _, exited]⟩ =>
             if Concurrent.Kernel.pidEq found reference then some exited else none
           | _ => none) fun

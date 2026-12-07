@@ -61,8 +61,8 @@ private theorem State.retime_store (processId : PID) (env : Environment) :
     (state.retime elapsed).store processId env = (state.store processId env).retime elapsed :=
   State.retime_modify ..
 
-private theorem State.retime_append (processId : PID) (message : Term) :
-    (state.retime elapsed).append processId message = (state.append processId message).retime elapsed :=
+private theorem State.retime_append (processId source : PID) (message : Term) :
+    (state.retime elapsed).append processId source message = (state.append processId source message).retime elapsed :=
   State.retime_modify ..
 
 private theorem State.retime_allocate (processId : PID) :

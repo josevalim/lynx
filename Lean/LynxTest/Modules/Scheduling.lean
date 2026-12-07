@@ -22,7 +22,7 @@ open Lynx Erlang.erlang
 private def noFunctions : Dispatcher := Dispatcher.ofTable [] 0
 
 private def receiveBlocking (select : Term → Option β) (next : β → Result) : Result :=
-  .receive .infinity (fun _ => select) (fun
+  .receive .infinity (fun _ _ => select) (fun
     | some value => next value
     | none => .ok .nil)
 

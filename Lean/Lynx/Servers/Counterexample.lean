@@ -72,7 +72,7 @@ it waits, latest first, and the messages it received, each with those it
 received before. -/
 private structure Seen where
   states : List (Term × List Term × Config Term) := []
-  messages : List (Term × List Term) := []
+  messages : List (Mail × List Term) := []
   stateCount : Nat := 0
   messageCount : Nat := 0
 
@@ -82,7 +82,7 @@ private def seenCap : Nat := 200
 /-- The messages a process received, oldest first, from a run's events, latest first. -/
 private def received (pid : PID) (events : List Event) : List Term :=
   (events.filterMap fun
-    | .receive receiver message => if receiver == pid then some message else none
+    | .receive receiver _ message => if receiver == pid then some message else none
     | _ => none).reverse
 
 /-- Whether a server's latest step in a run's events, but reading its
@@ -91,7 +91,7 @@ private def turning (pid : PID) : List Event → Bool
   | [] => false
   | .request processId query _ :: rest =>
     if processId == pid then query matches .iterate .. else turning pid rest
-  | .receive processId _ :: rest | .send processId _ _ :: rest | .exit processId _ :: rest
+  | .receive processId _ _ :: rest | .send processId _ _ :: rest | .exit processId _ :: rest
   | .spawn processId _ :: rest => if processId == pid then false else turning pid rest
   | _ :: rest => turning pid rest
 
@@ -120,10 +120,10 @@ private def seeAt (config : Config Term) (events : List Event) (check : Check) (
         else seen
       | none => seen
     match events with
-    | .receive receiver message :: earlier =>
+    | .receive receiver sender message :: earlier =>
       if receiver == pid && seen.messageCount < seenCap &&
-          !seen.messages.any (fun (known, _) => Term.same known message) then
-        { seen with messages := (message, received pid earlier) :: seen.messages,
+          !seen.messages.any (fun (known, _) => known.1 == sender && Term.same known.2 message) then
+        { seen with messages := ((sender, message), received pid earlier) :: seen.messages,
                     messageCount := seen.messageCount + 1 }
       else seen
     | _ => seen
@@ -252,8 +252,8 @@ private unsafe def explore (checks : List Check) (law : Nat → Nat → Result) 
       | some reason => (none, explored, some reason, seen)
       | none => explore checks law limit started budget cap rest explored seen
 
-/-- Deliver a message to a server's mailbox at a configuration where it waits. -/
-private def deliver (config : Config Term) (pid : PID) (message : Term) : Config Term :=
+/-- Deliver a message, with its sender, to a server's mailbox at a configuration where it waits. -/
+private def deliver (config : Config Term) (pid : PID) (message : Mail) : Config Term :=
   match config with
   | .running state tasks finished exhausted =>
     .running (state.modify pid fun process => { process with mailbox := process.mailbox ++ [message] })
@@ -318,7 +318,7 @@ private unsafe def stepFrom (check : Check) (seen : Seen) (started deadline : Na
       match runAlone pid 1000 (deliver config pid message) with
       | .records result =>
         if check.holds result == some false then
-          { delivered with steps := ⟨state, before, message, earlier, result⟩ :: delivered.steps }
+          { delivered with steps := ⟨state, before, message.2, earlier, result⟩ :: delivered.steps }
         else delivered
       | .keeps => delivered
       | .blocked => { delivered with unknown := delivered.unknown + 1 }

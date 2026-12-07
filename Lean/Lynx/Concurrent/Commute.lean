@@ -27,6 +27,10 @@ attribute [local instance high] Kernel.pidBEq
   | first :: rest, second :: rest' => same first second && identicalLists same rest rest'
   | _, _ => false
 
+/-- Whether two messages of a mailbox, each with its sender, are the same. -/
+@[expose] def mailIdentical (first second : Mail) : Bool :=
+  first.1 == second.1 && first.2.identical second.2
+
 /-- Whether two signals are the same. -/
 @[expose] def Signal.identical : Signal → Signal → Bool
   | .message term, .message term' => term.identical term'
@@ -57,7 +61,7 @@ attribute [local instance high] Kernel.pidBEq
 /-- Whether two records are the same. -/
 @[expose] def ProcessState.identical (first second : ProcessState) : Bool :=
   identicalLists Entry.identical first.queue second.queue &&
-    Term.identicalList first.mailbox second.mailbox &&
+    identicalLists mailIdentical first.mailbox second.mailbox &&
     Term.identicalEntries first.pdict second.pdict &&
     optionIdentical Term.identical first.recorded second.recorded &&
     first.refCounter == second.refCounter && first.children == second.children &&
@@ -65,7 +69,8 @@ attribute [local instance high] Kernel.pidBEq
     first.monitoring == second.monitoring && first.aliases == second.aliases &&
     first.trapExit == second.trapExit && first.cancels == second.cancels &&
     first.unlinks == second.unlinks && first.parked == second.parked &&
-    first.eagerExits == second.eagerExits && optionIdentical Exiting.identical first.exiting second.exiting
+    first.eagerExits == second.eagerExits && optionIdentical Exiting.identical first.exiting second.exiting &&
+    first.senders == second.senders
 
 /-- Whether two timers are the same. -/
 @[expose] def Timer.identical (first second : Timer) : Bool :=
@@ -358,7 +363,7 @@ inductive OwnView where
   | child (child : PID)
   /-- The message a receive takes, with the environment its guard reads, or
   whether it can time out. -/
-  | receive (env : Environment) (message : Option Term) (timesOut : Bool)
+  | receive (env : Environment) (message : Option Mail) (timesOut : Bool)
   | answer (shape : Answer.Shape)
   /-- What canceling a timer replies from: the timer's duration, if it is yet
   to fire, and how many timers the process canceled before. The reply itself
@@ -375,7 +380,7 @@ inductive OwnView where
   | .env first, .env second => environmentIdentical first second
   | .child first, .child second => first == second
   | .receive first message timesOut, .receive second message' timesOut' =>
-      environmentIdentical first second && optionIdentical Term.identical message message' && timesOut == timesOut'
+      environmentIdentical first second && optionIdentical mailIdentical message message' && timesOut == timesOut'
   | .answer shape, .answer shape' => shape.identical shape'
   | .cancel duration cancels, .cancel duration' cancels' => duration == duration' && cancels == cancels'
   | _, _ => false

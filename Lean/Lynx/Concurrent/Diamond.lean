@@ -333,8 +333,8 @@ macro_rules
 private theorem State.Within.allocate {state : State} (sorted : state.Within elapsed) (processId : PID) :
     (state.allocate processId).2.Within elapsed := sorted.modify _ _
 
-private theorem State.Within.append {state : State} (sorted : state.Within elapsed) (processId : PID) (message : Term) :
-    (state.append processId message).Within elapsed := sorted.modify _ _
+private theorem State.Within.append {state : State} (sorted : state.Within elapsed) (processId source : PID)
+    (message : Term) : (state.append processId source message).Within elapsed := sorted.modify _ _
 
 private theorem State.Within.store {state : State} (sorted : state.Within elapsed) (processId : PID) (env : Environment) :
     (state.store processId env).Within elapsed := sorted.modify _ _
@@ -461,9 +461,9 @@ macro_rules
       | exact State.Within.modify ‹_› _ _
       | exact State.Within.send ‹_› _ _ _
       | exact State.Within.enqueue ‹_› _ _ _
-      | exact State.Within.append ‹_› _ _
+      | exact State.Within.append ‹_› _ _ _
       | exact (State.Within.modify ‹_› _ _).send _ _ _
-      | exact (State.Within.modify ‹_› _ _).append _ _
+      | exact (State.Within.modify ‹_› _ _).append _ _ _
       | exact State.Within.allocate ‹_› _
       | exact ((State.Within.allocate ‹_› _).unpark _).modify _ _
       | exact (State.Within.allocate ‹_› _).timers ((State.Within.allocate ‹_› _).2.2.2.insertTimer _)
@@ -519,7 +519,7 @@ private theorem State.Within.handle {state : State} (sorted : state.Within elaps
     (entry : Entry) : (state.handle processId waiting entry).1.Within elapsed := by
   unfold State.handle
   split
-  · exact sorted.append _ _
+  · exact sorted.append _ _ _
   · dsimp only; split <;> sorted_exact
   · exact sorted.exitSignal _ _ _ _ _
   · dsimp only; split <;> sorted_exact
@@ -727,13 +727,20 @@ private theorem Exiting.eq_of_identical {first second : Exiting} (same : first.i
   obtain ⟨⟨same, rfl⟩, rfl⟩ := same
   rw [Term.eq_of_identical same]
 
+private theorem mail_eq_of_identical {first second : Mail} (same : mailIdentical first second = true) :
+    first = second := by
+  obtain ⟨pid, message⟩ := first
+  obtain ⟨pid', message'⟩ := second
+  simp only [mailIdentical, Bool.and_eq_true, beq_iff_eq] at same
+  rw [same.1, Term.eq_of_identical same.2]
+
 private theorem ProcessState.eq_of_identical {first second : ProcessState} (same : first.identical second = true) :
     first = second := by
   cases first; cases second
   simp only [ProcessState.identical, Bool.and_eq_true, beq_iff_eq] at same
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨queue, mailbox⟩, pdict⟩, recorded⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩,
-    rfl⟩, rfl⟩, rfl⟩, exiting⟩ := same
-  rw [eq_of_identicalLists Entry.eq_of_identical queue, Term.eq_of_identicalList mailbox,
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨queue, mailbox⟩, pdict⟩, recorded⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩,
+    rfl⟩, rfl⟩, rfl⟩, exiting⟩, rfl⟩ := same
+  rw [eq_of_identicalLists Entry.eq_of_identical queue, eq_of_identicalLists mail_eq_of_identical mailbox,
     Term.eq_of_identicalEntries pdict, eq_of_optionIdentical Term.eq_of_identical recorded,
     eq_of_optionIdentical Exiting.eq_of_identical exiting]
 
@@ -982,9 +989,9 @@ private theorem Environment.eq_of_identical {first second : Environment}
   obtain ⟨⟨⟨rfl, rfl⟩, same⟩, same'⟩ := same
   rw [Term.eq_of_identicalEntries same, eq_of_optionIdentical Term.eq_of_identical same']
 
-private theorem selectMessage_value {select : Term → Option β} :
-    ∀ {mailbox : List Term} {message : Term} {value : β} {rest : List Term},
-      selectMessage select mailbox = some (message, value, rest) → select message = some value
+private theorem selectMessage_value {select : Option PID → Term → Option β} :
+    ∀ {mailbox : List Mail} {message : Mail} {value : β} {rest : List Mail},
+      selectMessage select mailbox = some (message, value, rest) → select message.1 message.2 = some value
   | [], _, _, _, found => by simp [selectMessage] at found
   | head :: tail, message, value, rest, found => by
       simp only [selectMessage] at found
@@ -993,8 +1000,10 @@ private theorem selectMessage_value {select : Term → Option β} :
         simp only [Option.some.injEq, Prod.mk.injEq] at found
         obtain ⟨rfl, rfl, -⟩ := found
         exact selected
-      · simp only [Option.map_eq_some_iff, Prod.exists, Prod.mk.injEq] at found
-        obtain ⟨_, _, _, found, rfl, rfl, -⟩ := found
+      · simp only [Option.map_eq_some_iff] at found
+        obtain ⟨⟨_, _, _⟩, found, same⟩ := found
+        simp only [Prod.mk.injEq] at same
+        obtain ⟨rfl, rfl, -⟩ := same
         exact selectMessage_value found
 
 private theorem State.spawnWith_child (state : State) (processId : PID) (options : SpawnOptions) :
@@ -1040,7 +1049,7 @@ private theorem Task.own_shape {state state' : State} {processId : PID} {task : 
       simp only [Task.ownView, OwnView.identical, Bool.and_eq_true] at view
       obtain ⟨⟨environment, message⟩, timesOut⟩ := view
       have environment := Environment.eq_of_identical environment
-      have message := eq_of_optionIdentical Term.eq_of_identical message
+      have message := eq_of_optionIdentical mail_eq_of_identical message
       simp only [Task.own]
       rw [← environment] at message ⊢
       cases found : selectMessage (select (state.view processId)) (state.process processId).mailbox with

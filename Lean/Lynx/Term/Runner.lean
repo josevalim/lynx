@@ -22,7 +22,7 @@ private instance : WellFoundedRelation (Config α) :=
 
 /-- The process a step belongs to. -/
 private def owner : Event → Option PID
-  | .internal processId | .spawn processId _ | .send processId _ _ | .receive processId _
+  | .internal processId | .spawn processId _ | .send processId _ _ | .receive processId _ _
   | .timeout processId | .exit processId _ | .request processId _ _ => some processId
   | .handle .. | .phase _ | .unpark _ | .fire _ | .commit _ => none
 

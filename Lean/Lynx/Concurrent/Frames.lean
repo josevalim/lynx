@@ -175,14 +175,15 @@ private def Part.bit : Part → Nat
   | .eagerExits => 14 | .exiting => 15
 
 private def Part.type : Part → Type
-  | .mailbox => List Term | .pdict => List (Term × Term) × Option Term | .refCounter | .children | .cancels | .unlinks => Nat
+  | .mailbox => List Mail × Bool | .pdict => List (Term × Term) × Option Term | .refCounter | .children | .cancels | .unlinks => Nat
   | .links => List (PID × Option Nat) | .monitors | .monitoring => List (List Nat × PID)
   | .aliases => List (List Nat) | .trapExit => Bool | .parked => Option (PID × List Nat)
   | .eagerExits => List PID | .exiting => Option Exiting
 
-/-- A field of a record. -/
+/-- A field of a record. Whether the process keeps senders, which only
+spawning sets, is part of its mailbox, as appending to the mailbox reads it. -/
 private def ProcessState.get (process : ProcessState) : (part : Part) → part.type
-  | .mailbox => process.mailbox | .pdict => (process.pdict, process.recorded)
+  | .mailbox => (process.mailbox, process.senders) | .pdict => (process.pdict, process.recorded)
   | .refCounter => process.refCounter
   | .children => process.children | .links => process.links | .monitors => process.monitors
   | .monitoring => process.monitoring | .aliases => process.aliases | .trapExit => process.trapExit
@@ -192,7 +193,8 @@ private def ProcessState.get (process : ProcessState) : (part : Part) → part.t
 private theorem ProcessState.ext_get {first second : ProcessState} (queue : first.queue = second.queue)
     (same : ∀ part, first.get part = second.get part) : first = second := by
   cases first; cases second
-  have := same .mailbox; have := congrArg Prod.fst (same .pdict); have := congrArg Prod.snd (same .pdict)
+  have := congrArg Prod.fst (same .mailbox); have := congrArg Prod.snd (same .mailbox)
+  have := congrArg Prod.fst (same .pdict); have := congrArg Prod.snd (same .pdict)
   have := same .refCounter; have := same .children
   have := same .links; have := same .monitors; have := same .monitoring; have := same .aliases
   have := same .trapExit; have := same .cancels; have := same .unlinks; have := same .parked
@@ -242,6 +244,10 @@ macro_rules
         | (cases part <;> first | rfl | (simp (config := { decide := true }) [bitsOf] at none; done))
         | (cases part <;> first
             | ((simp_all [ProcessState.get] <;> rfl); done)
+            | ((have mailbox := congrArg (fun pair : List Mail × Bool => pair.1) equal
+                have senders := congrArg (fun pair : List Mail × Bool => pair.2) equal
+                simp only [ProcessState.get] at mailbox senders ⊢
+                (try simp only [ProcessState.mail, mailbox, senders]) <;> rfl); done)
             | (simp (config := { decide := true }) [bitsOf] at written; done))
         | (simp (config := { decide := true }) [bitsOf, tailBit, headBit] at read)
         | (simp (config := { decide := true }) [bitsOf, headBit] at written)
@@ -1131,7 +1137,8 @@ private theorem State.requestEffect_recordless (state : State) (processId : PID)
 private def State.spawnEffect (state : State) (processId : PID) (options : SpawnOptions) : Effect :=
   let process := state.process processId
   let child := Kernel.append processId [process.children + 1]
-  let started := (state.set processId { process with children := process.children + 1 }).set child {}
+  let started := (state.set processId { process with children := process.children + 1 }).set child
+    { senders := options.senders }
   let linked := if options.link then
       (started.modify processId fun process =>
         { process with links := Kernel.append (Kernel.filter (·.1 != child) process.links) [(child, none)] }).modify child fun other =>
@@ -1148,7 +1155,8 @@ private def State.spawnEffect (state : State) (processId : PID) (options : Spawn
         { process with monitoring := Kernel.append process.monitoring [(reference, child)] }).andThen
         (Effect.modify child fun other => { other with monitors := [(reference, processId)] }))
     else {}
-  (((Effect.put processId { process with children := process.children + 1 }).andThen (Effect.put child {})).andThen
+  (((Effect.put processId { process with children := process.children + 1 }).andThen
+    (Effect.put child { senders := options.senders })).andThen
     linkedEffect).andThen monitoredEffect
 
 private theorem Realizes.spawn (state : State) (processId : PID) (options : SpawnOptions) :
@@ -1157,7 +1165,7 @@ private theorem Realizes.spawn (state : State) (processId : PID) (options : Spaw
   dsimp only
   have base := (Realizes.put state processId { state.process processId with
     children := (state.process processId).children + 1 }).andThen (Realizes.put _ (Kernel.append processId
-    [(state.process processId).children + 1]) {})
+    [(state.process processId).children + 1]) { senders := options.senders })
   split <;> split
   · exact (base.andThen ((Realizes.modify _ _ _).andThen (Realizes.modify _ _ _))).andThen
       ((Realizes.allocate _ _).andThen ((Realizes.modify _ _ _).andThen (Realizes.modify _ _ _)))
@@ -1178,7 +1186,7 @@ private def State.exitSignalEffect (state : State) (target source : PID) (reason
   if linked && link != some none then unlinked
   else if process.trapExit && !(!linked && isKill reason) then
     unlinked.andThen (.modify target fun process =>
-      { process with mailbox := Kernel.append process.mailbox [.tuple #[.atom "EXIT", .pid source, reason]] })
+      { process with mailbox := Kernel.append process.mailbox [process.mail source (.tuple #[.atom "EXIT", .pid source, reason])] })
   else unlinked
 
 private theorem Realizes.exitSignal (state : State) (target source : PID) (reason : Term) (linked normalKills : Bool) :
@@ -1202,12 +1210,12 @@ private theorem Realizes.exitSignal (state : State) (target source : PID) (reaso
         · exact (Realizes.modify _ _ _).andThen (Realizes.modify _ _ _)
         · split <;> exact Realizes.modify _ _ _
 
-/-- Append a handled message to a mailbox. -/
-private def appendEffect (processId : PID) (message : Term) : Effect :=
-  .modify processId fun process => { process with mailbox := Kernel.append process.mailbox [message] }
+/-- Append a handled message to a mailbox, with its sender. -/
+private def appendEffect (processId source : PID) (message : Term) : Effect :=
+  .modify processId fun process => { process with mailbox := Kernel.append process.mailbox [process.mail source message] }
 
-private theorem Realizes.append (state : State) (processId : PID) (message : Term) :
-    Realizes (appendEffect processId message) state (state.append processId message) :=
+private theorem Realizes.append (state : State) (processId source : PID) (message : Term) :
+    Realizes (appendEffect processId source message) state (state.append processId source message) :=
   Realizes.modify _ _ _
 
 /-- The effect of `State.handle`. -/
@@ -1215,9 +1223,9 @@ private def State.handleEffect (state : State) (processId : PID) (entry : Entry)
   let process := state.process processId
   let source := entry.source
   match entry.signal with
-  | .message message => appendEffect processId message
+  | .message message => appendEffect processId entry.source message
   | .aliasMessage alias message =>
-      if Kernel.contains process.aliases alias then appendEffect processId message else {}
+      if Kernel.contains process.aliases alias then appendEffect processId entry.source message else {}
   | .exit reason linked normalKills => state.exitSignalEffect processId source reason linked normalKills
   | .link =>
       if (Kernel.lookup source process.links).isSome then {}
@@ -1241,9 +1249,9 @@ private theorem Realizes.handle (state : State) (processId : PID) (waiting : Opt
     Realizes (state.handleEffect processId entry) state (state.handle processId waiting entry).1 := by
   obtain ⟨source, signal⟩ := entry
   cases signal <;> simp only [State.handleEffect, State.handle]
-  · exact Realizes.append _ _ _
+  · exact Realizes.append _ _ _ _
   · split
-    · exact Realizes.append _ _ _
+    · exact Realizes.append _ _ _ _
     · exact Realizes.refl _
   · exact Realizes.exitSignal _ _ _ _ _ _
   · split
@@ -1687,12 +1695,16 @@ private theorem Framed.down (source : PID) (reference : List Nat) (reason : Term
     · simp only [normal] at written
       unfold ProcessState.down
       simp only [normal, Bool.false_and, Bool.false_eq_true, ↓reduceIte, sameMonitoring]
-      cases part <;> simp only [ProcessState.get] at equal ⊢ <;> split <;> (try simp_all) <;> rfl
+      cases part <;> simp only [ProcessState.get] at equal ⊢ <;> split <;>
+        (try (injection equal with mailbox senders; simp only [ProcessState.mail, mailbox, senders])) <;>
+        (try simp_all) <;> rfl
     · simp only [normal, ↓reduceIte] at written
       have sameEager : process.eagerExits = process'.eagerExits := (eager normal).trans (eager' normal).symm
       unfold ProcessState.down
       simp only [normal, Bool.true_and, sameMonitoring, sameEager]
-      cases part <;> simp only [ProcessState.get] at equal ⊢ <;> (repeat' split) <;> (try simp_all) <;> rfl
+      cases part <;> simp only [ProcessState.get] at equal ⊢ <;> (repeat' split) <;>
+        (try (injection equal with mailbox senders; simp only [ProcessState.mail, mailbox, senders])) <;>
+        (try simp_all) <;> rfl
   · unfold ProcessState.down; dsimp only; (repeat' split) <;> simp
   all_goals first
     | (by_cases normal : isNormal reason = true <;>
@@ -2245,7 +2257,8 @@ private theorem Effect.InFrames.more {effect : Effect} {frames more : List Frame
   framed.mono (readsOf_mono fun _ mem => List.mem_append_left _ mem)
     (writesOf_mono fun _ mem => List.mem_append_left _ mem) (WellFramed.quiet quiet)
 
-private theorem Effect.InFrames.receiveStep (state : State) (processId : PID) (reads : Nat) (remaining : List Term)
+private theorem Effect.InFrames.receiveStep (state : State) (processId : PID) (reads : Nat)
+    (remaining : List Mail)
     (quiet : reads.testBit headBit = false ∧ reads.testBit tailBit = false)
     (mailbox : reads.testBit 2 = true) :
     (Effect.modify processId fun process => { process with mailbox := remaining }).InFrames
@@ -3294,7 +3307,7 @@ private theorem OwnView.identical_refl (view : OwnView) : view.identical view = 
   | receive env message timesOut =>
     simp only [OwnView.identical, environmentIdentical, beq_self_eq_true, Bool.true_and, Bool.and_true,
       Term.identicalEntries_refl _ fun key value _ => ⟨Term.identical_refl key, Term.identical_refl value⟩]
-    cases env.recorded <;> cases message <;> simp [optionIdentical, Term.identical_refl]
+    cases env.recorded <;> cases message <;> simp [optionIdentical, Term.identical_refl, mailIdentical]
   | answer shape =>
     cases shape with
     | reply value => simp [OwnView.identical, Answer.Shape.identical, Term.identical_refl]
@@ -3440,7 +3453,8 @@ private theorem Task.ownView_agree {state other : State} {tasks : List (PID × T
         have sameMailbox := agree.get inside .mailbox mailbox
         simp only [ProcessState.get] at samePdict sameCounter sameMailbox
         obtain ⟨samePdict, sameRecorded⟩ := Prod.ext_iff.mp samePdict
-        exact ⟨by simp [State.view, sameCounter]; exact ⟨samePdict, sameRecorded⟩, sameMailbox⟩
+        exact ⟨by simp [State.view, sameCounter]; exact ⟨samePdict, sameRecorded⟩,
+          congrArg (fun pair : List Mail × Bool => pair.1) sameMailbox⟩
       cases timeout with
       | infinity | loop =>
         simp only [Option.some.injEq, Prod.mk.injEq] at found
@@ -3771,7 +3785,8 @@ private theorem Task.ownEffect_agree {state other : State} {tasks : List (PID ×
         have sameMailbox := agree.get inside .mailbox mailbox
         simp only [ProcessState.get] at samePdict sameCounter sameMailbox
         obtain ⟨samePdict, sameRecorded⟩ := Prod.ext_iff.mp samePdict
-        exact ⟨by simp [State.view, sameCounter]; exact ⟨samePdict, sameRecorded⟩, sameMailbox⟩
+        exact ⟨by simp [State.view, sameCounter]; exact ⟨samePdict, sameRecorded⟩,
+          congrArg (fun pair : List Mail × Bool => pair.1) sameMailbox⟩
       have same : other.view processId = state.view processId ∧
           (other.process processId).mailbox = (state.process processId).mailbox := by
         cases timeout <;> simp only [Option.some.injEq, Prod.mk.injEq] at found <;>
@@ -5053,16 +5068,17 @@ private theorem Task.handleEffect_clean {state : State} {tasks : List (PID × Ta
       rw [Effect.apply_modify_alive]; exact (State.alive_modify state processId processId pop fun _ => rfl).trans alive
     have recordPopped : ((Effect.modify processId pop).apply state).record processId = some (pop process) := by
       rw [Effect.record_apply, Effect.record_modify, found]; simp
-    have neutralAppend : ∀ (message : Term) (state' : State), CleanOutside state' (fun _ => False) →
-        state'.alive processId = true → CleanOutside ((appendEffect processId message).apply state') (fun _ => False) :=
-      fun message state' clean' alive' => CleanOutside.neutral clean' alive' fun _ => ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    have neutralAppend : ∀ (source : PID) (message : Term) (state' : State), CleanOutside state' (fun _ => False) →
+        state'.alive processId = true →
+          CleanOutside ((appendEffect processId source message).apply state') (fun _ => False) :=
+      fun _ message state' clean' alive' => CleanOutside.neutral clean' alive' fun _ => ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
     obtain ⟨source, signal⟩ := entry
     cases signal with
-    | message message => exact neutralAppend message _ popped alivePopped
+    | message message => exact neutralAppend source message _ popped alivePopped
     | aliasMessage alias message =>
       simp only [State.handleEffect]
       split
-      · exact neutralAppend message _ popped alivePopped
+      · exact neutralAppend source message _ popped alivePopped
       · rw [Effect.apply_empty]; exact popped
     | monitor reference =>
       simp only [State.handleEffect]

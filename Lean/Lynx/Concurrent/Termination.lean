@@ -110,8 +110,8 @@ theorem State.weight_modify_same (state : State) (processId : PID) (change : Pro
     simp [ProcessState.weight, queue, parked, exiting]
   simpa using this
 
-theorem State.weight_append (state : State) (processId : PID) (message : Term) :
-    (state.append processId message).weight ≤ state.weight :=
+theorem State.weight_append (state : State) (processId source : PID) (message : Term) :
+    (state.append processId source message).weight ≤ state.weight :=
   state.weight_modify_same processId _ fun _ => ⟨rfl, rfl, rfl⟩
 
 /-- The weight of a queue. -/
@@ -256,9 +256,9 @@ theorem State.weight_exitSignal (state : State) (target source : PID) (reason : 
   have links := state.weight_modify_same target
     (fun process => { process with links := Kernel.filter (·.1 != source) process.links }) fun _ => ⟨rfl, rfl, rfl⟩
   have appended := State.weight_append (state.modify target fun process =>
-    { process with links := Kernel.filter (·.1 != source) process.links }) target
+    { process with links := Kernel.filter (·.1 != source) process.links }) target source
     (.tuple #[.atom "EXIT", .pid source, reason])
-  have appended' := State.weight_append state target (.tuple #[.atom "EXIT", .pid source, reason])
+  have appended' := State.weight_append state target source (.tuple #[.atom "EXIT", .pid source, reason])
   unfold State.exitSignal
   dsimp only
   repeat' split
@@ -272,9 +272,9 @@ theorem State.weight_handle (state : State) (processId : PID) (waiting : Option 
       (change process).parked = process.parked ∧ (change process).exiting = process.exiting) =>
     state.weight_modify_same processId change keeps
   cases signal with
-  | message message => have := state.weight_append processId message; simp [State.handle, Signal.weight]; omega
+  | message message => have := state.weight_append processId source message; simp [State.handle, Signal.weight]; omega
   | aliasMessage alias message =>
-    have := state.weight_append processId message
+    have := state.weight_append processId source message
     simp only [State.handle, Signal.weight]; split <;> (try dsimp only) <;> omega
   | exit reason linked normalKills =>
     have := state.weight_exitSignal processId source reason linked normalKills
@@ -457,7 +457,7 @@ private inductive Follows : (Σ β, Result β) → (Σ β, Result β) → Prop w
   | send : Follows ⟨β, next⟩ ⟨β, .send destination message next⟩
   | receive : Follows ⟨β, next value⟩ ⟨β, .receive timeout select next⟩
   | request : Follows ⟨β, next reply⟩ ⟨β, .request query next⟩
-  | requestReceive {γ : Type} {select : Environment → Term → Option γ} :
+  | requestReceive {γ : Type} {select : Environment → Option PID → Term → Option γ} :
       Follows ⟨β, .receive timeout select fun _ => next reply⟩ ⟨β, .request query next⟩
   | requestError : Follows ⟨β, .error exception⟩ ⟨β, .request query next⟩
   /-- A loop out of turns waits forever. -/
@@ -480,7 +480,7 @@ private theorem Follows.request_any {item : Σ β, Result β} {query : Request} 
 private theorem idle_acc {β : Type} : Acc Follows ⟨β, (Loop.idle : Result β)⟩ := by
   have error : ∀ exception, Acc Follows ⟨β, (.error exception : Result β)⟩ :=
     fun _ => ⟨_, fun _ follows => by cases follows⟩
-  have receives : ∀ {γ : Type} timeout (select : Environment → Term → Option γ) exception,
+  have receives : ∀ {γ : Type} timeout (select : Environment → Option PID → Term → Option γ) exception,
       Acc Follows ⟨β, (.receive timeout select fun _ => .error exception : Result β)⟩ :=
     fun _ _ _ => ⟨_, fun _ follows => by cases follows; exact error _⟩
   refine ⟨_, fun _ follows => ?_⟩

@@ -25,7 +25,7 @@ namespace LynxTest.Modules.PersistentTerm
 open Lynx Erlang Erlang.erlang
 
 private def receiveAny : Result :=
-  .receive .infinity (fun _ message => some message) fun
+  .receive .infinity (fun _ _ message => some message) fun
     | some message => .ok message
     | none => .ok .nil
 
@@ -244,7 +244,7 @@ theorem staging_sends_parked_monitor :
         let _ ← «spawn/1» staging (.function false "test" "kills" 0 #[])
         let _ ← «monitor/2» staging (.atom "process") child
         let _ ← persistent_term.«put/2» staging (.atom "k") (.atom "v")
-        .receive .finite (fun _ message => some message) fun
+        .receive .finite (fun _ _ message => some message) fun
           | some message => .ok message
           | none => do
             let _ ← «exit/2» staging child (.atom "kill")

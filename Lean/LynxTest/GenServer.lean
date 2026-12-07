@@ -33,12 +33,12 @@ private def trap : Result := «process_flag/2» dispatcher (.atom "trap_exit") (
 
 /-- Receive a queued message, or `timeout` when there is none. -/
 private def poll : Result :=
-  .receive .immediate (fun _ message => some message) fun
+  .receive .immediate (fun _ _ message => some message) fun
     | some message => .ok message
     | none => .ok (.atom "timeout")
 
 private def receiveAny : Result :=
-  .receive .infinity (fun _ message => some message) fun
+  .receive .infinity (fun _ _ message => some message) fun
     | some message => .ok message
     | none => .ok .nil
 
@@ -830,7 +830,7 @@ makes the stop raise `try_clause`, leaving its monitor, whose `DOWN` arrives
 later. -/
 private def fakeServer : Term.FunTable := [
   { module := "test", name := "fake", arity := 0, entry := .effectful fun _ _ _ =>
-      .receive .infinity (fun _ message => match message with
+      .receive .infinity (fun _ _ message => match message with
           | .tuple ⟨[.atom "system", .tuple ⟨[caller, tag]⟩, .tuple ⟨[.atom "terminate", reason]⟩]⟩ =>
             some (caller, tag, reason)
           | _ => none) fun

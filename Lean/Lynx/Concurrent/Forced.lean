@@ -572,14 +572,14 @@ private structure Hidden (ok : ProcessState → Prop) (change : ProcessState →
 
 /-- A change of a record's own fields, while its mailbox satisfies `ok`, which
 appending a message keeps and which the change commutes with. -/
-private structure OwnChange (ok : List Term → Prop) (mailbox : List Term → List Term) : Prop where
+private structure OwnChange (ok : List Mail → Prop) (mailbox : List Mail → List Mail) : Prop where
   append : ∀ {messages} message, ok messages →
     ok (Kernel.append messages [message]) ∧ mailbox (Kernel.append messages [message]) =
       Kernel.append (mailbox messages) [message]
 
 /-- How handling the oldest signal changes the queue, mailbox and links, in a
 way that a process's own steps commute with. -/
-private structure QueueChange (queue : List Entry → List Entry) (mailbox : List Term → List Term)
+private structure QueueChange (queue : List Entry → List Entry) (mailbox : Bool → List Mail → List Mail)
     (links : List (PID × Option Nat) → List (PID × Option Nat)) : Prop where
   push : ∀ {entries} entry, entries ≠ [] → queue (Kernel.append entries [entry]) = Kernel.append (queue entries) [entry]
   filtered : ∀ (target : PID) (entries : List (PID × Option Nat)),
@@ -587,9 +587,9 @@ private structure QueueChange (queue : List Entry → List Entry) (mailbox : Lis
   relink : ∀ (target : PID) (entries : List (PID × Option Nat)),
     links (Kernel.append (Kernel.filter (·.1 != target) entries) [(target, none)]) =
       Kernel.append (Kernel.filter (·.1 != target) (links entries)) [(target, none)]
-  select : ∀ {β : Type} (select : Term → Option β) {messages remaining : List Term} {message : Term} {value : β},
-    selectMessage select messages = some (message, value, remaining) →
-      selectMessage select (mailbox messages) = some (message, value, mailbox remaining)
+  select : ∀ {β : Type} (select : Option PID → Term → Option β) (senders : Bool) {messages remaining : List Mail}
+    {message : Mail} {value : β}, selectMessage select messages = some (message, value, remaining) →
+      selectMessage select (mailbox senders messages) = some (message, value, mailbox senders remaining)
 
 /-- Two states that differ only in the record of a process, related by `related`,
 either of which may be missing. -/
@@ -932,7 +932,7 @@ private theorem spawnWith (changed : state.Changes processId related state') {ot
   dsimp only
   rw [changed.process_other differ]
   have started := (changed.set differ ({ state.process other with children := (state.process other).children + 1 })).set
-    fresh {}
+    fresh { senders := options.senders }
   let child := Kernel.append other [(state.process other).children + 1]
   have linked := (started.modify differ fun process =>
       { process with links := Kernel.append (Kernel.filter (·.1 != child) process.links) [(child, none)] }).modify fresh
@@ -1958,9 +1958,9 @@ private theorem State.set_set {state : State} {processId : PID} (sorted : state.
     (fun other => by simp only [State.record_set]; split <;> rfl) rfl rfl rfl rfl rfl
 
 private theorem State.append_set {state : State} {processId : PID} (sorted : state.Sorted)
-    (process : ProcessState) (message : Term) :
-    (state.set processId process).append processId message =
-      state.set processId { process with mailbox := Kernel.append process.mailbox [message] } := by
+    (process : ProcessState) (source : PID) (message : Term) :
+    (state.set processId process).append processId source message =
+      state.set processId { process with mailbox := Kernel.append process.mailbox [process.mail source message] } := by
   unfold State.append State.modify
   rw [State.record_set, ite_eq_left rfl]
   exact State.set_set sorted _ _
@@ -2020,11 +2020,11 @@ private def storeChange (env : Environment) (process : ProcessState) : ProcessSt
   { process with pdict := env.pdict, recorded := env.recorded, refCounter := max process.refCounter env.refCounter }
 
 /-- Removing the received message. -/
-private def receiveChange (remaining : List Term) (process : ProcessState) : ProcessState :=
+private def receiveChange (remaining : List Mail) (process : ProcessState) : ProcessState :=
   { process with mailbox := remaining }
 
 private theorem receiveChange_normRecord {gone : PID → Bool} {processId : PID} {process : ProcessState}
-    (live : process.exiting = none) (remaining : List Term) :
+    (live : process.exiting = none) (remaining : List Mail) :
     normRecord gone processId (receiveChange remaining process) =
       receiveChange remaining (normRecord gone processId process) := by
   rw [normRecord_live (show (receiveChange remaining process).exiting = none from live), normRecord_live live]
@@ -2056,7 +2056,7 @@ private theorem hidden_store (process : ProcessState) (env : Environment) :
   ⟨fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ _ _ => .rfl, fun _ keeps => ⟨keeps, rfl⟩,
     fun _ keeps => ⟨keeps, rfl⟩, fun keeps => ⟨keeps, rfl⟩⟩
 
-private theorem hidden_receive (process : ProcessState) (remaining : List Term) :
+private theorem hidden_receive (process : ProcessState) (remaining : List Mail) :
     Hidden (Keeps process) (receiveChange remaining) :=
   ⟨fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ _ _ => .rfl, fun _ keeps => ⟨keeps, rfl⟩,
     fun _ keeps => ⟨keeps, rfl⟩, fun keeps => ⟨keeps, rfl⟩⟩
@@ -2083,7 +2083,7 @@ private theorem hidden_keeps (process : ProcessState) : Hidden (Keeps process) i
     fun _ keeps => ⟨keeps, rfl⟩, fun keeps => ⟨keeps, rfl⟩⟩
 
 private theorem normRecord_receive {gone : PID → Bool} {processId : PID} {process : ProcessState}
-    (live : process.exiting = none) (remaining : List Term) :
+    (live : process.exiting = none) (remaining : List Mail) :
     normRecord gone processId (receiveChange remaining (normRecord gone processId process)) =
       normRecord gone processId (receiveChange remaining process) := by
   have live₁ : (receiveChange remaining (normRecord gone processId process)).exiting = none := by
@@ -2146,9 +2146,14 @@ private theorem normRecord_store {gone : PID → Bool} {processId : PID} {proces
 private def popChange (process : ProcessState) : ProcessState :=
   { process with queue := process.queue.tail }
 
+/-- What handling a message appends to a mailbox, given whether the process
+keeps senders. -/
+private def messageMailbox (source : PID) (message : Term) (senders : Bool) (messages : List Mail) : List Mail :=
+  Kernel.append messages [(if senders then some source else none, message)]
+
 /-- Handling the oldest signal, a message. -/
-private def messageChange (message : Term) (process : ProcessState) : ProcessState :=
-  { process with queue := process.queue.tail, mailbox := Kernel.append process.mailbox [message] }
+private def messageChange (source : PID) (message : Term) (process : ProcessState) : ProcessState :=
+  { process with queue := process.queue.tail, mailbox := Kernel.append process.mailbox [process.mail source message] }
 
 /-- Whether a link is not the one an acknowledgement removes. -/
 private def unacked (source : PID) (id : Nat) (link : PID × Option Nat) : Bool :=
@@ -2195,7 +2200,7 @@ private theorem hidden_pop {entry : Entry} (notLink : entry.signal ≠ .link) : 
   unpark heads := ⟨heads, rfl⟩
 
 private theorem hidden_message {entry : Entry} (notLink : entry.signal ≠ .link) (message : Term) :
-    Hidden (Heads entry) (messageChange message) where
+    Hidden (Heads entry) (messageChange source message) where
   exiting _ := rfl
   trapExit _ := rfl
   parked _ := rfl
@@ -2281,13 +2286,13 @@ reaches what handling it reaches. -/
 private theorem normRecord_message {gone : PID → Bool} {processId : PID} {process : ProcessState} {entry : Entry}
     (live : process.exiting = none) (heads : Heads entry process) (kept : inert gone processId process entry = false)
     (message : Term) :
-    normRecord gone processId (messageChange message (normRecord gone processId process)) =
-      normRecord gone processId (messageChange message process) := by
+    normRecord gone processId (messageChange source message (normRecord gone processId process)) =
+      normRecord gone processId (messageChange source message process) := by
   obtain ⟨rest, queue⟩ := heads
-  have live₁ : (messageChange message (normRecord gone processId process)).exiting = none := by
+  have live₁ : (messageChange source message (normRecord gone processId process)).exiting = none := by
     rw [normRecord_live live]; exact live
-  rw [normRecord_live live₁, normRecord_live (show (messageChange message process).exiting = none from live)]
-  have same : ∀ other : ProcessState, inert gone processId (messageChange message other) = inert gone processId other :=
+  rw [normRecord_live live₁, normRecord_live (show (messageChange source message process).exiting = none from live)]
+  have same : ∀ other : ProcessState, inert gone processId (messageChange source message other) = inert gone processId other :=
     fun _ => rfl
   rw [same, same, funext (inert_normRecord (gone := gone) (processId := processId) live), normRecord_live live]
   simp [messageChange, queue, kept, Kernel.filter_eq, List.filter_filter]
@@ -2307,14 +2312,14 @@ private theorem normRecord_pop {gone : PID → Bool} {processId : PID} {process 
 
 /-! ### Forced own steps against handling by the same process -/
 
-private theorem selectMessage_append {β : Type} {select : Term → Option β} {message selected : Term} {value : β}
-    {remaining : List Term} :
-    ∀ {messages : List Term}, selectMessage select messages = some (selected, value, remaining) →
+private theorem selectMessage_append {β : Type} {select : Option PID → Term → Option β} {message selected : Mail}
+    {value : β} {remaining : List Mail} :
+    ∀ {messages : List Mail}, selectMessage select messages = some (selected, value, remaining) →
       selectMessage select (Kernel.append messages [message]) = some (selected, value, Kernel.append remaining [message])
   | [], found => by simp [selectMessage] at found
   | head :: rest, found => by
       simp only [selectMessage, Kernel.append_eq, List.cons_append] at found ⊢
-      cases matched : select head with
+      cases matched : select head.1 head.2 with
       | some value' =>
         simp only [matched, Option.some.injEq, Prod.mk.injEq] at found ⊢
         obtain ⟨rfl, rfl, rfl⟩ := found
@@ -2334,7 +2339,7 @@ private theorem selectMessage_append {β : Type} {select : Term → Option β} {
 /-- A change of a record's dictionary and recorded state, reference counter
 and mailbox only. -/
 private def ownChange (pdict : List (Term × Term) × Option Term → List (Term × Term) × Option Term) (refCounter : Nat → Nat)
-    (mailbox : List Term → List Term) (process : ProcessState) : ProcessState :=
+    (mailbox : List Mail → List Mail) (process : ProcessState) : ProcessState :=
   { process with pdict := (pdict (process.pdict, process.recorded)).1,
                  recorded := (pdict (process.pdict, process.recorded)).2,
                  refCounter := refCounter process.refCounter, mailbox := mailbox process.mailbox }
@@ -2345,11 +2350,11 @@ private def Same (ok : ProcessState → Prop) (change : ProcessState → Process
   ok process ∧ process' = change process
 
 /-- Records whose mailbox satisfies `ok`, with a dictionary and reference counter. -/
-private def OwnOk (ok : List Term → Prop) (pdict : List (Term × Term) × Option Term) (refCounter : Nat)
+private def OwnOk (ok : List Mail → Prop) (pdict : List (Term × Term) × Option Term) (refCounter : Nat)
     (process : ProcessState) : Prop :=
   ok process.mailbox ∧ (process.pdict, process.recorded) = pdict ∧ process.refCounter = refCounter
 
-private theorem OwnChange.unseen {ok : List Term → Prop} {mailbox : List Term → List Term}
+private theorem OwnChange.unseen {ok : List Mail → Prop} {mailbox : List Mail → List Mail}
     {pdict : List (Term × Term) × Option Term → List (Term × Term) × Option Term} {refCounter : Nat → Nat} {dict : List (Term × Term) × Option Term}
     {counter : Nat} :
     Unseen (Same (OwnOk ok dict counter) (ownChange pdict refCounter mailbox)) where
@@ -2362,7 +2367,7 @@ private theorem OwnChange.unseen {ok : List Term → Prop} {mailbox : List Term 
 
 namespace State.Changes
 
-variable {processId : PID} {state state' : State} {ok : List Term → Prop} {mailbox : List Term → List Term}
+variable {processId : PID} {state state' : State} {ok : List Mail → Prop} {mailbox : List Mail → List Mail}
   {pdict : List (Term × Term) × Option Term → List (Term × Term) × Option Term} {refCounter : Nat → Nat} {dict : List (Term × Term) × Option Term}
   {counter : Nat}
 
@@ -2388,12 +2393,12 @@ private theorem process_self
 
 private theorem appendSelf
     (changed : state.Changed processId (Same (OwnOk ok dict counter) (ownChange pdict refCounter mailbox))
-      state') (own : OwnChange ok mailbox) (message : Term) :
-    (state.append processId message).Changed processId
+      state') (own : OwnChange ok mailbox) (source : PID) (message : Term) :
+    (state.append processId source message).Changed processId
       (Same (OwnOk ok dict counter) (ownChange pdict refCounter mailbox))
-      (state'.append processId message) :=
-  changed.modifySelf _ fun process ok' => ⟨⟨(own.append message ok'.1).1, ok'.2⟩, by
-    simp only [ownChange, (own.append message ok'.1).2]⟩
+      (state'.append processId source message) :=
+  changed.modifySelf _ fun process ok' => ⟨⟨(own.append (process.mail source message) ok'.1).1, ok'.2⟩, by
+    simp only [ownChange, (own.append (process.mail source message) ok'.1).2]; rfl⟩
 
 /-- Handling a signal by the process itself, after a change of its own fields. -/
 private theorem handleSelf
@@ -2430,10 +2435,10 @@ private theorem handleSelf
         commutes⟩
   obtain ⟨source, signal⟩ := entry
   cases signal with
-  | message message => exact ⟨rfl, changed.appendSelf own message⟩
+  | message message => exact ⟨rfl, changed.appendSelf own source message⟩
   | aliasMessage alias message =>
     simp only [State.handle, aliases]
-    exact ⟨by trivial, either (changed.appendSelf own message) changed⟩
+    exact ⟨by trivial, either (changed.appendSelf own source message) changed⟩
   | exit reason linked normalKills =>
     simp only [State.handle, State.exitSignal, links, trapExit]
     have removed := either (condition := linked = true)
@@ -2444,7 +2449,7 @@ private theorem handleSelf
     split
     · exact ⟨rfl, removed⟩
     split
-    · exact ⟨rfl, removed.appendSelf own _⟩
+    · exact ⟨rfl, removed.appendSelf own _ _⟩
     split
     · exact ⟨rfl, removed⟩
     · exact ⟨rfl, removed⟩
@@ -2467,13 +2472,16 @@ private theorem handleSelf
   | down reference reason =>
     simp only [State.handle, State.down]
     refine ⟨trivial, changed.modifySelf _ fun process ok' => ?_⟩
-    have appended := own.append (.tuple #[.atom "DOWN", .reference reference, .atom "process", .pid source, reason]) ok'.1
+    have appended := own.append
+      (process.mail source (.tuple #[.atom "DOWN", .reference reference, .atom "process", .pid source, reason])) ok'.1
     unfold ProcessState.down ownChange
     dsimp only
     split
     · split
-      · exact ⟨⟨appended.1, ok'.2.1, ok'.2.2⟩, by simp only [appended.2]⟩
-      · exact ⟨⟨appended.1, ok'.2.1, ok'.2.2⟩, by simp only [appended.2]⟩
+      · exact ⟨⟨appended.1, ok'.2.1, ok'.2.2⟩, by
+          have same := appended.2; simp only [ProcessState.mail] at same ⊢; simp only [same]⟩
+      · exact ⟨⟨appended.1, ok'.2.1, ok'.2.2⟩, by
+          have same := appended.2; simp only [ProcessState.mail] at same ⊢; simp only [same]⟩
     · split
       · exact ⟨ok', rfl⟩
       · exact ⟨ok', rfl⟩
@@ -2556,16 +2564,19 @@ end State.Changes
 /-! ### Forced handling against the process's own step -/
 
 /-- A change of a record's queue, mailbox and links only. -/
-private def queueChange (queue : List Entry → List Entry) (mailbox : List Term → List Term)
+private def queueChange (queue : List Entry → List Entry) (mailbox : Bool → List Mail → List Mail)
     (links : List (PID × Option Nat) → List (PID × Option Nat)) (process : ProcessState) : ProcessState :=
-  { process with queue := queue process.queue, mailbox := mailbox process.mailbox, links := links process.links }
+  { process with
+    queue := queue process.queue
+    mailbox := mailbox process.senders process.mailbox
+    links := links process.links }
 
 /-- Records whose oldest queued signal is the one being handled, which, if it
 acknowledges an unlink, acknowledges one the process started. -/
 private def Queued (entry : Entry) (process : ProcessState) : Prop :=
   Heads entry process ∧ ∀ id, entry.signal = .unlinkAck id → id ≤ process.unlinks
 
-private theorem QueueChange.unseen {queue : List Entry → List Entry} {mailbox : List Term → List Term}
+private theorem QueueChange.unseen {queue : List Entry → List Entry} {mailbox : Bool → List Mail → List Mail}
     {links : List (PID × Option Nat) → List (PID × Option Nat)} {entry : Entry} (change : QueueChange queue mailbox links)
     (linking : ∀ (rest : List Entry) (other : Entry), other.signal = .link →
       (other ∈ queue (entry :: rest) ↔ other ∈ entry :: rest)) :
@@ -2588,7 +2599,7 @@ private theorem QueueChange.unseen {queue : List Entry → List Entry} {mailbox 
 
 namespace State.Changes
 
-variable {processId : PID} {state state' : State} {queue : List Entry → List Entry} {mailbox : List Term → List Term}
+variable {processId : PID} {state state' : State} {queue : List Entry → List Entry} {mailbox : Bool → List Mail → List Mail}
   {links : List (PID × Option Nat) → List (PID × Option Nat)} {entry : Entry}
 
 private theorem queue_modify
@@ -2606,7 +2617,7 @@ private theorem queue_modify
 
 /-- What a demonitor reads of a record agrees before and after handling its
 oldest signal, and the demonitor commutes with handling it. -/
-private def DemonitorCommutes (entry : Entry) (queue : List Entry → List Entry) (mailbox : List Term → List Term)
+private def DemonitorCommutes (entry : Entry) (queue : List Entry → List Entry) (mailbox : Bool → List Mail → List Mail)
     (links : List (PID × Option Nat) → List (PID × Option Nat)) (process : ProcessState) (reference : List Nat)
     (flush info : Bool) : Prop :=
   (queueChange queue mailbox links process).downQueued reference = process.downQueued reference ∧
@@ -2614,14 +2625,14 @@ private def DemonitorCommutes (entry : Entry) (queue : List Entry → List Entry
     queueChange queue mailbox links (process.demonitor reference flush info) ∧
   Queued entry (process.demonitor reference flush info)
 
-private theorem removeMonitorMessage_append {reference : List Nat} {message : Term} :
-    ∀ {messages : List Term}, removeMonitorMessage reference (messages ++ [message]) =
-      if messages.any (isMonitorMessage reference) then removeMonitorMessage reference messages ++ [message]
-      else if isMonitorMessage reference message then messages else messages ++ [message]
+private theorem removeMonitorMessage_append {reference : List Nat} {message : Mail} :
+    ∀ {messages : List Mail}, removeMonitorMessage reference (messages ++ [message]) =
+      if messages.any (isMonitorMessage reference ·.2) then removeMonitorMessage reference messages ++ [message]
+      else if isMonitorMessage reference message.2 then messages else messages ++ [message]
   | [] => by simp only [List.nil_append, List.any_nil, Bool.false_eq_true, ↓reduceIte, removeMonitorMessage]
   | first :: rest => by
     simp only [List.cons_append, removeMonitorMessage, List.any_cons, Bool.or_eq_true]
-    by_cases found : isMonitorMessage reference first = true
+    by_cases found : isMonitorMessage reference first.2 = true
     · simp [found]
     · simp only [found, Bool.false_eq_true, ↓reduceIte, false_or, removeMonitorMessage_append (messages := rest)]
       split <;> (try split) <;> simp
@@ -2637,51 +2648,51 @@ private theorem DemonitorCommutes.message {source : PID} {message : Term} {proce
     {rest : List Entry} (queue : process.queue = ⟨source, .message message⟩ :: rest)
     (reference : List Nat) (flush info : Bool)
     (keeps : ¬(flush = true ∧ Kernel.any process.monitoring (·.1 == reference) = false ∧
-      Kernel.any process.mailbox (isMonitorMessage reference) = false ∧ isMonitorMessage reference message = true)) :
-    DemonitorCommutes ⟨source, .message message⟩ List.tail (fun messages => Kernel.append messages [message]) id
+      Kernel.any process.mailbox (isMonitorMessage reference ·.2) = false ∧ isMonitorMessage reference message = true)) :
+    DemonitorCommutes ⟨source, .message message⟩ List.tail (messageMailbox source message) id
       process reference flush info := by
   obtain ⟨queue₀, mailbox, pdict, recorded, refCounter, children, links, monitors, monitoring, aliases, trapExit,
-    cancels, unlinks, parked, eagerExits, exiting⟩ := process
+    cancels, unlinks, parked, eagerExits, exiting, senders⟩ := process
   simp only at queue keeps
   subst queue
   -- A flush that finds nothing handled does not take the message.
   have other : (flush && !Kernel.any monitoring (·.1 == reference)) = true →
-      Kernel.any mailbox (isMonitorMessage reference) = false → isMonitorMessage reference message = false := by
+      Kernel.any mailbox (isMonitorMessage reference ·.2) = false → isMonitorMessage reference message = false := by
     intro quiet held
     simp only [Bool.and_eq_true, Bool.not_eq_true'] at quiet
     cases matching : isMonitorMessage reference message
     · rfl
     · exact absurd ⟨quiet.1, quiet.2, held, matching⟩ keeps
   have cons : ∀ aliases, (flush && !Kernel.any monitoring (·.1 == reference)) = true →
-      Kernel.any mailbox (isMonitorMessage reference) = false →
+      Kernel.any mailbox (isMonitorMessage reference ·.2) = false →
       removeMonitorEntry reference aliases (⟨source, .message message⟩ :: rest) =
         ⟨source, .message message⟩ :: removeMonitorEntry reference aliases rest := fun _ quiet held =>
     removeMonitorEntry_cons (by simp [isMonitorEntry, other quiet held])
   refine ⟨?_, ?_, ?_⟩
   · simp [ProcessState.downQueued, queueChange]
   · by_cases quiet : (flush && !Kernel.any monitoring (·.1 == reference)) = true
-    · by_cases held : Kernel.any mailbox (isMonitorMessage reference) = true
-      · have held' : Kernel.any (Kernel.append mailbox [message]) (isMonitorMessage reference) = true := by
+    · by_cases held : Kernel.any mailbox (isMonitorMessage reference ·.2) = true
+      · have held' : Kernel.any (Kernel.append mailbox [(if senders then some source else none, message)]) (isMonitorMessage reference ·.2) = true := by
           simp only [Kernel.any_eq, Kernel.append_eq, List.any_append] at held ⊢; simp [held]
         simp only [ProcessState.demonitor, ProcessState.flushMonitor, ProcessState.endMonitor, queueChange,
-          quiet, held, ↓reduceIte, Kernel.append_eq, removeMonitorMessage_append]
+          messageMailbox, quiet, held, ↓reduceIte, Kernel.append_eq, removeMonitorMessage_append]
         simp only [Kernel.any_eq] at held; simp [held]
-      · have notHeld : Kernel.any mailbox (isMonitorMessage reference) = false := by simpa using held
+      · have notHeld : Kernel.any mailbox (isMonitorMessage reference ·.2) = false := by simpa using held
         have otherMessage := other quiet notHeld
-        have held' : Kernel.any (Kernel.append mailbox [message]) (isMonitorMessage reference) = false := by
+        have held' : Kernel.any (Kernel.append mailbox [(if senders then some source else none, message)]) (isMonitorMessage reference ·.2) = false := by
           simp only [Kernel.any_eq, Kernel.append_eq, List.any_append] at notHeld ⊢
           simp [notHeld, otherMessage]
         simp only [ProcessState.demonitor, ProcessState.flushMonitor, ProcessState.endMonitor, queueChange,
-          quiet, held', notHeld, ↓reduceIte, Bool.false_eq_true, cons _ quiet notHeld, List.tail_cons]
+          messageMailbox, quiet, held', notHeld, ↓reduceIte, Bool.false_eq_true, cons _ quiet notHeld, List.tail_cons]
     · simp only [ProcessState.demonitor, ProcessState.endMonitor, queueChange, quiet, Bool.false_eq_true,
         ↓reduceIte]
   · refine ⟨?_, fun _ same => by cases same⟩
     by_cases quiet : (flush && !Kernel.any monitoring (·.1 == reference)) = true
-    · by_cases held : Kernel.any mailbox (isMonitorMessage reference) = true
+    · by_cases held : Kernel.any mailbox (isMonitorMessage reference ·.2) = true
       · simp only [ProcessState.demonitor, ProcessState.flushMonitor, ProcessState.endMonitor, quiet, held,
           ↓reduceIte]
         exact ⟨_, rfl⟩
-      · have notHeld : Kernel.any mailbox (isMonitorMessage reference) = false := by simpa using held
+      · have notHeld : Kernel.any mailbox (isMonitorMessage reference ·.2) = false := by simpa using held
         simp only [ProcessState.demonitor, ProcessState.flushMonitor, ProcessState.endMonitor, quiet, notHeld,
           ↓reduceIte, Bool.false_eq_true, cons _ quiet notHeld]
         exact ⟨_, rfl⟩
@@ -2696,10 +2707,10 @@ private theorem DemonitorCommutes.quiet {entry : Entry} {links : List (PID × Op
     (notDown : ∀ down reason, entry.signal ≠ .down down reason)
     (unlinks : ∀ id, entry.signal = .unlinkAck id → id ≤ process.unlinks)
     (reference : List Nat) (flush info : Bool) :
-    DemonitorCommutes entry List.tail _root_.id links process reference flush info := by
+    DemonitorCommutes entry List.tail (fun _ => _root_.id) links process reference flush info := by
   obtain ⟨source, signal⟩ := entry
   obtain ⟨queue₀, mailbox, pdict, recorded, refCounter, children, links₀, monitors, monitoring, aliases, trapExit,
-    cancels, unlinks₀, parked, eagerExits, exiting⟩ := process
+    cancels, unlinks₀, parked, eagerExits, exiting, senders⟩ := process
   simp only at queue unlinks
   subst queue
   have notDown' : (match signal with | .down down _ => down == reference | _ => false) = false := by
@@ -2712,7 +2723,7 @@ private theorem DemonitorCommutes.quiet {entry : Entry} {links : List (PID × Op
   refine ⟨?_, ?_, ?_⟩
   · simp [ProcessState.downQueued, queueChange]
   · by_cases quiet : (flush && !Kernel.any monitoring (·.1 == reference)) = true
-    · by_cases held : Kernel.any mailbox (isMonitorMessage reference) = true
+    · by_cases held : Kernel.any mailbox (isMonitorMessage reference ·.2) = true
       · simp only [ProcessState.demonitor, ProcessState.flushMonitor, ProcessState.endMonitor, queueChange,
           _root_.id, quiet, held, ↓reduceIte]
       · simp only [ProcessState.demonitor, ProcessState.flushMonitor, ProcessState.endMonitor, queueChange,
@@ -2721,7 +2732,7 @@ private theorem DemonitorCommutes.quiet {entry : Entry} {links : List (PID × Op
         ↓reduceIte]
   · refine ⟨?_, fun id same => ?_⟩
     · by_cases quiet : (flush && !Kernel.any monitoring (·.1 == reference)) = true
-      · by_cases held : Kernel.any mailbox (isMonitorMessage reference) = true
+      · by_cases held : Kernel.any mailbox (isMonitorMessage reference ·.2) = true
         · simp only [ProcessState.demonitor, ProcessState.flushMonitor, ProcessState.endMonitor, quiet, held,
             ↓reduceIte]
           exact ⟨_, rfl⟩
@@ -2902,7 +2913,8 @@ private theorem spawnSelf
   rw [processOf, processOf']
   have started := (changed.setRelated (process := { process with children := process.children + 1 })
     (process' := { queueChange queue mailbox links process with
-      children := (queueChange queue mailbox links process).children + 1 }) ⟨queued, rfl⟩).set fresh {}
+      children := (queueChange queue mailbox links process).children + 1 }) ⟨queued, rfl⟩).set fresh
+        { senders := options.senders }
   let child := Kernel.append processId [process.children + 1]
   have linked := (started.queue_modify (fun process =>
       { process with links := Kernel.append (Kernel.filter (·.1 != child) process.links) [(child, none)] })
@@ -2946,7 +2958,7 @@ private theorem terminateQueue
     (reason : Term) (before : state.Sorted) (before' : state'.Sorted)
     (sorted : (state.terminate processId reason).Sorted) (sorted' : (state'.terminate processId reason).Sorted) :
     (state'.terminate processId reason).normalize = (state.terminate processId reason).normalize := by
-  let ended := Same (fun process : ProcessState => process.exiting.isSome = true) (queueChange id id links)
+  let ended := Same (fun process : ProcessState => process.exiting.isSome = true) (queueChange id (fun _ => id) links)
   have unseen : Unseen ended :=
     ⟨by rintro first second ⟨-, rfl⟩; exact ⟨rfl, rfl, rfl, fun _ _ => .rfl⟩,
       fun _ ⟨ok', same⟩ => by subst same; exact ⟨ok', rfl⟩,
@@ -3004,9 +3016,9 @@ private theorem ownSelf
       (Kernel.lookup target (links process.links) == some none) = (Kernel.lookup target process.links == some none))
     (awaited : Kernel.any (queue process.queue) (state'.awaitedEntry processId) = true →
       Kernel.any process.queue (state.awaitedEntry processId) = true)
-    (noMatch : ∀ {β : Type} (select : Term → Option β), selectMessage select process.mailbox = none →
+    (noMatch : ∀ {β : Type} (select : Option PID → Term → Option β), selectMessage select process.mailbox = none →
       Kernel.any process.queue (state.awaitedEntry processId) = false →
-      selectMessage select (mailbox process.mailbox) = none)
+      selectMessage select (mailbox process.senders process.mailbox) = none)
     (fresh : Kernel.append processId [process.children + 1] ≠ processId)
     {task : Task α}
     (demonitors : ∀ reference flush info (next : Term → Result task.β),
@@ -3070,10 +3082,10 @@ private theorem ownSelf
     cases selected : selectMessage (select (state.view processId)) process.mailbox with
     | some result =>
       obtain ⟨message, value, remaining⟩ := result
-      have selected' := change.select (select (state.view processId)) selected
+      have selected' := change.select (select (state.view processId)) process.senders selected
       simp only [selected, List.head?_cons, Option.some.injEq] at head; subst head
-      refine ⟨Transition.mk (.receive processId message)
-        (state'.modify processId fun process => { process with mailbox := mailbox remaining })
+      refine ⟨Transition.mk (.receive processId message.1 message.2)
+        (state'.modify processId fun process' => { process' with mailbox := mailbox process.senders remaining })
         [(processId, ⟨next (some value), finish, none, loop⟩)] none false, ?_, rfl, rfl, rfl, rfl, .inl ⟨?_, _, _, rfl⟩⟩
       · simp [queueChange, selected']
       · rw [State.modify_found found, State.modify_found found'']
@@ -3598,7 +3610,7 @@ private theorem Config.forced_own_other {elapsed : PID → Nat → Nat} {config 
       intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ keeps₁ live₁ _
       obtain ⟨record, view, mailbox₁, counter₁⟩ := later within found₁ live₁ keeps₁
       have tagged := Config.tagged_own_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1 lookup₁
-        (transition := Transition.mk (.receive processId message)
+        (transition := Transition.mk (.receive processId message.1 message.2)
           (raw.normalize.modify processId fun process => { process with mailbox := remaining })
           [(processId, ⟨next₀ (some value), finish, none, loop⟩)] none false)
         (by simp [Task.own, view, mailbox₁, selected]) rfl (by
@@ -3764,7 +3776,7 @@ private theorem Task.handle_message {state : State} {processId : PID} {task : Ta
     (found : state.record processId = some process)
     (queue : process.queue = ⟨source, .message message⟩ :: rest) :
     task.handle state processId = [Transition.mk (.handle processId ⟨source, .message message⟩)
-      (state.set processId (messageChange message process)) [(processId, task)] none false] := by
+      (state.set processId (messageChange source message process)) [(processId, task)] none false] := by
   have processOf : state.process processId = process := by simp [State.process, found]
   simp only [Task.handle, processOf, queue, State.handle, State.append_set sorted]
   simp [messageChange, queue]
@@ -3920,15 +3932,15 @@ private theorem normRecord_ack_kept {gone : PID → Bool} {processId source : PI
   split <;> split <;> (simp only [twice]; try rfl)
 
 /-- Handling the oldest signal, a message to an alias: delivered while the alias is active. -/
-private def aliasChange (alias : List Nat) (message : Term) (process : ProcessState) : ProcessState :=
-  if Kernel.contains process.aliases alias then messageChange message process else popChange process
+private def aliasChange (source : PID) (alias : List Nat) (message : Term) (process : ProcessState) : ProcessState :=
+  if Kernel.contains process.aliases alias then messageChange source message process else popChange process
 
 private theorem Task.handle_alias {state : State} {processId : PID} {task : Task α} {process : ProcessState}
     {source : PID} {alias : List Nat} {message : Term} {rest : List Entry} (sorted : state.Sorted)
     (found : state.record processId = some process)
     (queue : process.queue = ⟨source, .aliasMessage alias message⟩ :: rest) :
     task.handle state processId = [Transition.mk (.handle processId ⟨source, .aliasMessage alias message⟩)
-      (state.set processId (aliasChange alias message process)) [(processId, task)] none false] := by
+      (state.set processId (aliasChange source alias message process)) [(processId, task)] none false] := by
   have processOf : state.process processId = process := by simp [State.process, found]
   simp only [Task.handle, processOf, queue, State.handle]
   simp only [State.process, State.record_set, ↓reduceIte, Option.getD_some, aliasChange]
@@ -3940,8 +3952,8 @@ private theorem Task.handle_alias {state : State} {processId : PID} {task : Task
 private theorem normRecord_alias {gone : PID → Bool} {processId : PID} {process : ProcessState} {entry : Entry}
     (live : process.exiting = none) (heads : Heads entry process) (kept : inert gone processId process entry = false)
     (alias : List Nat) (message : Term) :
-    normRecord gone processId (aliasChange alias message (normRecord gone processId process)) =
-      normRecord gone processId (aliasChange alias message process) := by
+    normRecord gone processId (aliasChange source alias message (normRecord gone processId process)) =
+      normRecord gone processId (aliasChange source alias message process) := by
   have aliases : (normRecord gone processId process).aliases = process.aliases := by rw [normRecord_live live]
   unfold aliasChange
   rw [aliases]
@@ -3950,7 +3962,7 @@ private theorem normRecord_alias {gone : PID → Bool} {processId : PID} {proces
   · exact normRecord_pop live heads kept
 
 private theorem hidden_alias {entry : Entry} (notLink : entry.signal ≠ .link) (alias : List Nat) (message : Term) :
-    Hidden (Heads entry) (aliasChange alias message) where
+    Hidden (Heads entry) (aliasChange source alias message) where
   exiting _ := by unfold aliasChange; split <;> rfl
   trapExit _ := by unfold aliasChange; split <;> rfl
   parked _ := by unfold aliasChange; split <;> rfl
@@ -4118,14 +4130,14 @@ private theorem Heads.forget {entry : Entry} {process : ProcessState} (heads : H
 
 private theorem messageChange_forget {entry : Entry} {process : ProcessState} (heads : Heads entry process)
     {reference : List Nat} (kept : entry.signal.starts reference = false) (message : Term) :
-    messageChange message (process.forget reference) = (messageChange message process).forget reference := by
+    messageChange source message (process.forget reference) = (messageChange source message process).forget reference := by
   obtain ⟨rest, queue⟩ := heads
   cases exiting : process.exiting <;>
     simp [ProcessState.forget_eq, messageChange, queue, Kernel.filter_eq, kept, exiting]
 
 private theorem aliasChange_forget {entry : Entry} {process : ProcessState} (heads : Heads entry process)
     {reference : List Nat} (kept : entry.signal.starts reference = false) (alias : List Nat) (message : Term) :
-    aliasChange alias message (process.forget reference) = (aliasChange alias message process).forget reference := by
+    aliasChange source alias message (process.forget reference) = (aliasChange source alias message process).forget reference := by
   unfold aliasChange
   have aliases : (process.forget reference).aliases = process.aliases := by rw [ProcessState.forget_eq]
   rw [aliases]
@@ -4305,7 +4317,7 @@ private theorem Config.forced_handle_other {elapsed : PID → Nat → Nat} {conf
     have tagged := Config.tagged_handle_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1 lookup₁
       (by rw [processOf₁, queue₁])
       (transition := Transition.mk (.handle processId ⟨source, .message message⟩)
-        (raw.normalize.set processId (messageChange message (normRecord raw.gone processId process₁)))
+        (raw.normalize.set processId (messageChange source message (normRecord raw.gone processId process₁)))
         [(processId, task)] none false)
       (by rw [Task.handle_message (Sorted.normalize within.1) record queue₁]; rfl)
       (by simp only [Task.forcedHead, blocked, fromProcess, Bool.or_true])
@@ -4321,7 +4333,7 @@ private theorem Config.forced_handle_other {elapsed : PID → Nat → Nat} {conf
     simp only [List.head?_cons, Option.some.injEq] at head
     subst head
     simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
-    have liveChange : ∀ other : ProcessState, other.exiting = none → (aliasChange alias message other).exiting = none :=
+    have liveChange : ∀ other : ProcessState, other.exiting = none → (aliasChange source alias message other).exiting = none :=
       fun _ live' => by unfold aliasChange; split <;> exact live'
     refine Config.forced_other (key := .handle processId) (task' := task) reachable lookup found live
       ⟨heads, rfl, rfl, rfl, rfl, rfl, rfl⟩ ((hidden_alias (by simp) alias message).viewed process)
@@ -4341,7 +4353,7 @@ private theorem Config.forced_handle_other {elapsed : PID → Nat → Nat} {conf
     have tagged := Config.tagged_handle_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1 lookup₁
       (by rw [processOf₁, queue₁])
       (transition := Transition.mk (.handle processId ⟨source, .aliasMessage alias message⟩)
-        (raw.normalize.set processId (aliasChange alias message (normRecord raw.gone processId process₁)))
+        (raw.normalize.set processId (aliasChange source alias message (normRecord raw.gone processId process₁)))
         [(processId, task)] none false)
       (by rw [Task.handle_alias (Sorted.normalize within.1) record queue₁]; rfl)
       (by simp only [Task.forcedHead, blocked, blockedNow, Bool.or_true])
@@ -4479,14 +4491,14 @@ private theorem Config.forced_handle_other {elapsed : PID → Nat → Nat} {conf
   | _ => simp [Task.forcedHead, notInert] at flagged
 
 private theorem normRecord_ownChange {gone : PID → Bool} {processId : PID} {process : ProcessState}
-    (live : process.exiting = none) (pdict : List (Term × Term) × Option Term → List (Term × Term) × Option Term) (mailbox : List Term → List Term) :
+    (live : process.exiting = none) (pdict : List (Term × Term) × Option Term → List (Term × Term) × Option Term) (mailbox : List Mail → List Mail) :
     normRecord gone processId (ownChange pdict id mailbox process) =
       ownChange pdict id mailbox (normRecord gone processId process) := by
   rw [normRecord_live (show (ownChange pdict id mailbox process).exiting = none from live), normRecord_live live]
   rfl
 
-private theorem hidden_own (ok : List Term → Prop) (dict : List (Term × Term) × Option Term) (counter : Nat)
-    (pdict : List (Term × Term) × Option Term → List (Term × Term) × Option Term) (mailbox : List Term → List Term) :
+private theorem hidden_own (ok : List Mail → Prop) (dict : List (Term × Term) × Option Term) (counter : Nat)
+    (pdict : List (Term × Term) × Option Term → List (Term × Term) × Option Term) (mailbox : List Mail → List Mail) :
     Hidden (OwnOk ok dict counter) (ownChange pdict id mailbox) :=
   ⟨fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ _ _ => .rfl, fun _ ok' => ⟨ok', rfl⟩,
     fun _ ok' => ⟨ok', rfl⟩, fun ok' => ⟨ok', rfl⟩⟩
@@ -4525,8 +4537,8 @@ its oldest signal: handling absorbs it when it ends the process, and the forced
 step closes the square otherwise. -/
 private theorem Config.own_handle_square {elapsed : PID → Nat → Nat} {state : State} {tasks : List (PID × Task α)}
     {finished : Option (Except Exception α)} {processId : PID} {process : ProcessState} {task : Task α}
-    {computation : Result task.β} {wait' : Option (Wait × (Term → Result task.β))} {loop' : Loop task.β} {pdict : List (Term × Term) × Option Term → List (Term × Term) × Option Term} {mailbox : List Term → List Term}
-    {ok : List Term → Prop} {event' : Event} {middle : Config α}
+    {computation : Result task.β} {wait' : Option (Wait × (Term → Result task.β))} {loop' : Loop task.β} {pdict : List (Term × Term) × Option Term → List (Term × Term) × Option Term} {mailbox : List Mail → List Mail}
+    {ok : List Mail → Prop} {event' : Event} {middle : Config α}
     (reachable : (Config.running state tasks finished false).Reachable elapsed)
     (lookup : Kernel.lookup processId tasks = some task) (waiting : task.wait = none)
     (found : state.record processId = some process)
@@ -4655,12 +4667,13 @@ private theorem Config.own_handle_square {elapsed : PID → Nat → Nat} {state 
     rfl
 
 /-- Selecting a message from a mailbox, or leaving it as it is without one. -/
-private def selectFrom {β : Type} (select : Term → Option β) (messages : List Term) : List Term :=
+private def selectFrom {β : Type} (select : Option PID → Term → Option β) (messages : List Mail) :
+    List Mail :=
   match selectMessage select messages with
   | some (_, _, remaining) => remaining
   | none => messages
 
-private theorem ownChange_select {β : Type} (select : Term → Option β) (message : Term) (value : β) :
+private theorem ownChange_select {β : Type} (select : Option PID → Term → Option β) (message : Mail) (value : β) :
     OwnChange (fun messages => ∃ remaining, selectMessage select messages = some (message, value, remaining))
       (selectFrom select) where
   append other := by
@@ -4697,7 +4710,7 @@ private theorem Config.forced_own_handle {elapsed : PID → Nat → Nat} {config
   have clean := (Clean.of_normalized sorted normalized found).1
   have processOf : state.process processId = process := by simp [State.process, found]
   -- At a later configuration where the process keeps its fields, it reads the same view.
-  have later : ∀ {raw : State} {process₁ : ProcessState} {ok : List Term → Prop}, raw.Within elapsed →
+  have later : ∀ {raw : State} {process₁ : ProcessState} {ok : List Mail → Prop}, raw.Within elapsed →
       raw.record processId = some process₁ → process₁.exiting = none →
       OwnOk ok (process.pdict, process.recorded) process.refCounter process₁ →
       raw.normalize.record processId = some (normRecord raw.gone processId process₁) ∧
@@ -4711,7 +4724,7 @@ private theorem Config.forced_own_handle {elapsed : PID → Nat → Nat} {config
       rw [normRecord_live live₁, pdict₁, recorded₁, ok₁.2.2]
     · simp only [State.process, record, Option.getD_some]; rw [normRecord_live live₁]
     · simp only [State.process, record, Option.getD_some]; rw [normRecord_live live₁]; exact ok₁.2.2
-  have cleanOwn : ∀ (pdict : List (Term × Term) × Option Term → List (Term × Term) × Option Term) (mailbox : List Term → List Term),
+  have cleanOwn : ∀ (pdict : List (Term × Term) × Option Term → List (Term × Term) × Option Term) (mailbox : List Mail → List Mail),
       normRecord state.gone processId (ownChange pdict id mailbox process) = ownChange pdict id mailbox process :=
     fun pdict mailbox => by rw [normRecord_ownChange live, clean]
   obtain ⟨computation, finish, wait, loop⟩ := task
@@ -4791,7 +4804,7 @@ private theorem Config.forced_own_handle {elapsed : PID → Nat → Nat} {config
       obtain ⟨record, view, mailbox₁, -⟩ := later within found₁ live₁ ok₁
       obtain ⟨remaining₁, selected₁⟩ := ok₁.1
       have tagged := Config.tagged_own_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1 lookup₁
-        (transition := Transition.mk (.receive processId message)
+        (transition := Transition.mk (.receive processId message.1 message.2)
           (raw.normalize.modify processId fun process => { process with mailbox := remaining₁ })
           [(processId, ⟨next₀ (some value), finish, none, loop⟩)] none false)
         (by simp [Task.own, view, mailbox₁, selected₁]) rfl (by
@@ -4949,7 +4962,7 @@ private theorem Config.own_forced_next {elapsed : PID → Nat → Nat} {state : 
   obtain ⟨process, found, live⟩ := State.alive_iff.mp alive
   have clean := (Clean.of_normalized sorted normalized found).1
   have processOf : state.process processId = process := by simp [State.process, found]
-  have cleanOwn : ∀ (pdict : List (Term × Term) × Option Term → List (Term × Term) × Option Term) (mailbox : List Term → List Term),
+  have cleanOwn : ∀ (pdict : List (Term × Term) × Option Term → List (Term × Term) × Option Term) (mailbox : List Mail → List Mail),
       normRecord state.gone processId (ownChange pdict id mailbox process) = ownChange pdict id mailbox process :=
     fun pdict mailbox => by rw [normRecord_ownChange live, clean]
   have same : state.normalize = state.set processId (ownChange id id id process) := by
@@ -5206,9 +5219,9 @@ private theorem prefix_extend {first second : PID} {index index' : Nat}
 
 /-- Spawning a child of a live process, whose index it has not used. -/
 private theorem spawned (unborn : state.Unborn) {processId : PID} {process : ProcessState}
-    (found : state.record processId = some process) (live : process.exiting = none) :
+    (found : state.record processId = some process) (live : process.exiting = none) (senders : Bool) :
     ((state.set processId { process with children := process.children + 1 }).set
-      (processId ++ [process.children + 1]) {}).Unborn := by
+      (processId ++ [process.children + 1]) { senders }).Unborn := by
   have childFresh : ∀ other, (state.record other).isSome → ¬processId ++ [process.children + 1] <+: other :=
     fun other present => unborn _ _ found live other present _ (Nat.lt_succ_self _)
   intro parent record found' live' other present index more
@@ -5251,7 +5264,7 @@ private theorem spawnWith (unborn : state.Unborn) {processId : PID} {process : P
     (found : state.record processId = some process) (live : process.exiting = none) (options : SpawnOptions) :
     (state.spawnWith processId options).2.Unborn := by
   have processOf : state.process processId = process := by simp [State.process, found]
-  have started := unborn.spawned found live
+  have started := unborn.spawned found live options.senders
   unfold State.spawnWith
   dsimp only
   rw [processOf, Kernel.append_eq]
@@ -6234,7 +6247,7 @@ private theorem Config.covers_step {elapsed : PID → Nat → Nat} {state : Stat
     rw [after.1]
     exact covers.normalize within.1
 
-private theorem QueueChange.hidden {queue : List Entry → List Entry} {mailbox : List Term → List Term}
+private theorem QueueChange.hidden {queue : List Entry → List Entry} {mailbox : Bool → List Mail → List Mail}
     {links : List (PID × Option Nat) → List (PID × Option Nat)} {entry : Entry} (change : QueueChange queue mailbox links)
     (linking : ∀ (rest : List Entry) (other : Entry), other.signal = .link →
       (other ∈ queue (entry :: rest) ↔ other ∈ entry :: rest)) :
@@ -6277,7 +6290,7 @@ links, against the process's own step: the own step absorbs it when it ends the
 process, and the forced handling closes the square otherwise. -/
 private theorem Config.handle_own_square {elapsed : PID → Nat → Nat} {state : State} {tasks : List (PID × Task α)}
     {finished : Option (Except Exception α)} {processId : PID} {process : ProcessState} {task : Task α}
-    {entry : Entry} {rest : List Entry} {queue : List Entry → List Entry} {mailbox : List Term → List Term}
+    {entry : Entry} {rest : List Entry} {queue : List Entry → List Entry} {mailbox : Bool → List Mail → List Mail}
     {links : List (PID × Option Nat) → List (PID × Option Nat)} {event' : Event} {middle : Config α}
     (reachable : (Config.running state tasks finished false).Reachable elapsed)
     (lookup : Kernel.lookup processId tasks = some task)
@@ -6303,9 +6316,9 @@ private theorem Config.handle_own_square {elapsed : PID → Nat → Nat} {state 
     (awaited : Kernel.any (queue process.queue)
         ((state.set processId (queueChange queue mailbox links process)).awaitedEntry processId) = true →
       Kernel.any process.queue (state.awaitedEntry processId) = true)
-    (noMatch : ∀ {β : Type} (select : Term → Option β), selectMessage select process.mailbox = none →
+    (noMatch : ∀ {β : Type} (select : Option PID → Term → Option β), selectMessage select process.mailbox = none →
       Kernel.any process.queue (state.awaitedEntry processId) = false →
-      selectMessage select (mailbox process.mailbox) = none)
+      selectMessage select (mailbox process.senders process.mailbox) = none)
     (step' : (Config.running state tasks finished false).stepOf (.own processId) = some (event', middle))
     (demonitors : ∀ reference flush info (next : Term → Result task.β),
       task.computation = .request (.demonitor reference flush info) next →
@@ -6382,8 +6395,8 @@ private theorem Config.handle_own_square {elapsed : PID → Nat → Nat} {state 
       sortedEnded']
   · exact absurd exhausted' exhausted
 
-private theorem messageChange_queue (message : Term) :
-    QueueChange List.tail (fun messages => Kernel.append messages [message]) id where
+private theorem messageChange_queue (mail : Bool → Mail) :
+    QueueChange List.tail (fun senders messages => Kernel.append messages [mail senders]) id where
   push := fun {entries} other nonempty => by
     cases entries with
     | nil => exact absurd rfl nonempty
@@ -6391,7 +6404,7 @@ private theorem messageChange_queue (message : Term) :
   filtered _ _ := rfl
   relink _ _ := rfl
   select := by
-    intro β select messages remaining selected value found
+    intro β select senders messages remaining selected value found
     exact selectMessage_append found
 
 /-- The links after handling an acknowledgement of an unlink. -/
@@ -6399,7 +6412,7 @@ private def ackLinks (source : PID) (id : Nat) (links : List (PID × Option Nat)
   if Kernel.lookup source links == some (some id) then Kernel.filter (unacked source id) links else links
 
 private theorem ackChange_eq (source : PID) (id : Nat) (process : ProcessState) :
-    ackChange source id process = queueChange List.tail _root_.id (ackLinks source id) process := by
+    ackChange source id process = queueChange List.tail (fun _ => _root_.id) (ackLinks source id) process := by
   unfold ackChange ackedChange popChange queueChange ackLinks
   split <;> rfl
 
@@ -6411,7 +6424,7 @@ private theorem lookup_unacked_other {source target : PID} (differ : target ≠ 
   exact lookup_filter_of_keep fun link _ same => by simp [unacked, same, differ]
 
 private theorem ackLinks_queue (source : PID) (id : Nat) :
-    QueueChange List.tail _root_.id (ackLinks source id) where
+    QueueChange List.tail (fun _ => _root_.id) (ackLinks source id) where
   push := fun {entries} other nonempty => by
     cases entries with
     | nil => exact absurd rfl nonempty
@@ -6466,7 +6479,7 @@ private theorem ackLinks_queue (source : PID) (id : Nat) :
         simp [unacked]
       · rfl
   select := by
-    intro β select messages remaining selected value found
+    intro β select senders messages remaining selected value found
     exact found
 
 private theorem ackChange_clean {gone : PID → Bool} {processId source : PID} {id : Nat} {process : ProcessState}
@@ -6622,16 +6635,16 @@ private theorem Config.forced_handle_own {elapsed : PID → Nat → Nat} {config
     simp only [List.head?_cons, Option.some.injEq] at head
     subst head
     simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
-    have changed : messageChange message process =
-        queueChange List.tail (fun messages => Kernel.append messages [message]) id process := rfl
-    rw [rewriteTask_same lookup, State.normalize_set_clean (process' := messageChange message process) sorted
+    have changed : messageChange source message process =
+        queueChange List.tail (messageMailbox source message) id process := rfl
+    rw [rewriteTask_same lookup, State.normalize_set_clean (process' := messageChange source message process) sorted
       normalized found live live (normRecord_popped clean live (by simp [messageChange]) (fun _ => rfl) rfl (fun monitor mem => clean_monitors clean live monitor mem) live),
       changed]
     -- A flush that finds nothing handled takes the message, whether handled or queued.
     by_cases absorbing : ∃ (reference : List Nat) (info : Bool) (next' : Term → Result task.β),
         task.computation = .request (.demonitor reference true info) next' ∧
         Kernel.any process.monitoring (·.1 == reference) = false ∧
-        Kernel.any process.mailbox (isMonitorMessage reference) = false ∧ isMonitorMessage reference message = true
+        Kernel.any process.mailbox (isMonitorMessage reference ·.2) = false ∧ isMonitorMessage reference message = true
     · obtain ⟨reference, info, next', computation, inactive, empty, matching⟩ := absorbing
       left
       obtain ⟨task₀, transition, lookup₀, head₀, rfl⟩ := Config.stepOf_own step'
@@ -6640,29 +6653,29 @@ private theorem Config.forced_handle_own {elapsed : PID → Nat → Nat} {config
       simp only [List.head?_cons, Option.some.injEq] at head₀
       subst head₀
       -- Handling the message first, the flush takes it from the mailbox, and otherwise from the queue.
-      have same : (queueChange List.tail (fun messages => Kernel.append messages [message]) id process).demonitor
+      have same : (queueChange List.tail (messageMailbox source message) id process).demonitor
           reference true info = process.demonitor reference true info := by
         obtain ⟨queue₀, mailbox, pdict, recorded, refCounter, children, links, monitors, monitoring, aliases,
-          trapExit, cancels, unlinks, parked, eagerExits, exiting⟩ := process
+          trapExit, cancels, unlinks, parked, eagerExits, exiting, senders⟩ := process
         simp only at queue inactive empty
         subst queue
-        have held : Kernel.any (Kernel.append mailbox [message]) (isMonitorMessage reference) = true := by
+        have held : Kernel.any (Kernel.append mailbox [(if senders then some source else none, message)]) (isMonitorMessage reference ·.2) = true := by
           simp [List.any_append, matching]
         simp only [ProcessState.demonitor, ProcessState.flushMonitor, ProcessState.endMonitor, queueChange,
-          inactive, empty, Bool.not_false, Bool.and_self, ↓reduceIte, Bool.false_eq_true, List.tail_cons,
+          messageMailbox, inactive, empty, Bool.not_false, Bool.and_self, ↓reduceIte, Bool.false_eq_true, List.tail_cons,
           Kernel.append_eq, State.Changes.removeMonitorMessage_append, removeMonitorEntry, isMonitorEntry, matching]
         simp only [Kernel.any_eq] at empty
         simp [empty, matching]
       have processOf : state.process processId = process := by simp [State.process, found]
       have recordChanged : (state.set processId
-          (queueChange List.tail (fun messages => Kernel.append messages [message]) id process)).record processId =
-          some (queueChange List.tail (fun messages => Kernel.append messages [message]) id process) := by
+          (queueChange List.tail (messageMailbox source message) id process)).record processId =
+          some (queueChange List.tail (messageMailbox source message) id process) := by
         rw [State.record_set]; simp
       have processOf' : (state.set processId
-          (queueChange List.tail (fun messages => Kernel.append messages [message]) id process)).process processId =
-          queueChange List.tail (fun messages => Kernel.append messages [message]) id process := by
+          (queueChange List.tail (messageMailbox source message) id process)).process processId =
+          queueChange List.tail (messageMailbox source message) id process := by
         simp only [State.process, recordChanged, Option.getD_some]
-      have downs : (queueChange List.tail (fun messages => Kernel.append messages [message]) id process).downQueued
+      have downs : (queueChange List.tail (messageMailbox source message) id process).downQueued
           reference = process.downQueued reference := by
         simp [ProcessState.downQueued, queueChange, queue]
       rw [Config.stepOf_own_of (state := state.set processId _) (finished := finished) lookup
@@ -6671,7 +6684,7 @@ private theorem Config.forced_handle_own {elapsed : PID → Nat → Nat} {config
         State.set_set sorted, same]
       exact ⟨_, rfl⟩
     refine Config.handle_own_square reachable lookup found queue (fun _ signal => by cases signal)
-      (messageChange_queue message) ?_ ?_
+      (messageChange_queue fun senders => (if senders then some source else none, message)) ?_ ?_
       (fun _ => rfl) (fun _ _ => rfl) (fun _ => rfl) ?_ ?_ step'
       (fun reference flush info next' computation => State.Changes.DemonitorCommutes.message queue reference flush info
         fun ⟨flushed, inactive, empty, matching⟩ => by
@@ -6702,7 +6715,7 @@ private theorem Config.forced_handle_own {elapsed : PID → Nat → Nat} {config
       have tagged := Config.tagged_handle_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1
         lookup₁ (by rw [processOf₁, queue₁])
         (transition := Transition.mk (.handle processId ⟨source, .message message⟩)
-          (raw.normalize.set processId (messageChange message (normRecord raw.gone processId process₁)))
+          (raw.normalize.set processId (messageChange source message (normRecord raw.gone processId process₁)))
           [(processId, task₁)] none false)
         (by rw [Task.handle_message (Sorted.normalize within.1) record queue₁]; rfl)
         (by simp only [Task.forcedHead, fromProcess, Bool.true_or, Bool.or_true])
@@ -6777,15 +6790,15 @@ private theorem Config.forced_handle_own {elapsed : PID → Nat → Nat} {config
       simp only [Kernel.any_eq, List.any_eq_true] at more ⊢
       obtain ⟨other, inside, awaited'⟩ := more
       refine ⟨other, List.mem_of_mem_tail (by simpa [queueChange] using inside), ?_⟩
-      have gone : (state.set processId (queueChange List.tail _root_.id (ackLinks source id) process)).gone =
+      have gone : (state.set processId (queueChange List.tail (fun _ => _root_.id) (ackLinks source id) process)).gone =
           state.gone := by
         funext peer
         simp only [State.gone, State.alive, State.record_set]
         by_cases equal : peer = processId
         · subst equal; simp [found, queueChange]
         · simp [equal]
-      have processSet : (state.set processId (queueChange List.tail _root_.id (ackLinks source id) process)).process
-          processId = queueChange List.tail _root_.id (ackLinks source id) process := by
+      have processSet : (state.set processId (queueChange List.tail (fun _ => _root_.id) (ackLinks source id) process)).process
+          processId = queueChange List.tail (fun _ => _root_.id) (ackLinks source id) process := by
         simp [State.process, State.record_set]
       simp only [State.awaitedEntry, State.inertEntry_eq, gone, processSet] at awaited' ⊢
       rw [processOf]
@@ -6956,8 +6969,8 @@ private theorem Config.handle_forced_next {elapsed : PID → Nat → Nat} {state
   have popped : normRecord state.gone processId (popChange process) = popChange process :=
     normRecord_popped clean live (by simp [popChange]) (fun _ => rfl) rfl
       (fun monitor mem => clean_monitors clean live monitor mem) live
-  have messaged : ∀ message, normRecord state.gone processId (messageChange message process) =
-      messageChange message process := fun message =>
+  have messaged : ∀ source message, normRecord state.gone processId (messageChange source message process) =
+      messageChange source message process := fun source message =>
     normRecord_popped clean live (by simp [messageChange]) (fun _ => rfl) rfl
       (fun monitor mem => clean_monitors clean live monitor mem) live
   obtain ⟨source, signal⟩ := entry
@@ -6967,8 +6980,8 @@ private theorem Config.handle_forced_next {elapsed : PID → Nat → Nat} {state
     simp only [List.head?_cons, Option.some.injEq] at head
     subst head
     simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
-    rw [State.normalize_set_clean (process' := messageChange message process) sorted normalized found live live
-      (messaged message)]
+    rw [State.normalize_set_clean (process' := messageChange source message process) sorted normalized found live live
+      (messaged source message)]
     refine ⟨_, _, _, _, found, ?_, lookup, fun spent => spent, rfl⟩
     rfl
   | aliasMessage alias message =>
@@ -6976,14 +6989,14 @@ private theorem Config.handle_forced_next {elapsed : PID → Nat → Nat} {state
     simp only [List.head?_cons, Option.some.injEq] at head
     subst head
     simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
-    have live' : (aliasChange alias message process).exiting = none := by
+    have live' : (aliasChange source alias message process).exiting = none := by
       unfold aliasChange; split <;> exact live
-    have clean' : normRecord state.gone processId (aliasChange alias message process) =
-        aliasChange alias message process := by
+    have clean' : normRecord state.gone processId (aliasChange source alias message process) =
+        aliasChange source alias message process := by
       unfold aliasChange; split
-      · exact messaged message
+      · exact messaged source message
       · exact popped
-    rw [State.normalize_set_clean (process' := aliasChange alias message process) sorted normalized found live
+    rw [State.normalize_set_clean (process' := aliasChange source alias message process) sorted normalized found live
       live' clean']
     refine ⟨_, _, _, _, found, ?_, lookup, fun spent => spent, rfl⟩
     unfold aliasChange; split <;> rfl

@@ -183,7 +183,7 @@ servers and roles, or of `[]` and `[]` for a law whose checks do not read them
 
 /-- Wait for nothing, forever. -/
 @[expose] def idle : Result :=
-  .receive .infinity (fun _ _ => (none : Option Unit)) fun _ => .ok .nil
+  .receive .infinity (fun _ _ _ => (none : Option Unit)) fun _ => .ok .nil
 
 /-- Run a law's servers and clients: start the servers, then `instances`
 clients of each role, each taking up to `turns` turns. The root then waits

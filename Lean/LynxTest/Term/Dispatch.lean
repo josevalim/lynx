@@ -142,7 +142,7 @@ theorem spawned_dispatch :
     (Result.schedule {} ((Dispatcher.ofTable
         [define "send" 0 <| .effectful fun _ _ _ => .send [] (.integer 7) (.ok .nil)] 1).call
           (fn "send" 0) #[])
-      fun _ => .receive .infinity (fun _ value => some value) (fun value => .ok (value.getD .nil))).run {} =
+      fun _ => .receive .infinity (fun _ _ value => some value) (fun value => .ok (value.getD .nil))).run {} =
       (.ok (.integer 7), {}) := by cbv
 
 /-- Pure bodies may be spawned; this still creates a child and a scheduling boundary. -/

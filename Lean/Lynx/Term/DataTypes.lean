@@ -211,6 +211,9 @@ structure SpawnOptions where
   /-- Monitor the child, allocating the monitor's reference from the parent's
   counter. -/
   monitor : Bool := false
+  /-- The child keeps the sender of each message it handles
+  (`ProcessState.senders`), as a server keeping its history does. -/
+  senders : Bool := false
 deriving Repr, Inhabited
 
 /-- A request about other processes, which the scheduler answers with a term. -/
@@ -307,9 +310,13 @@ inductive Result : (α : Type := Term) → Type 1 where
   /-- Local asynchronous send. The message joins the receiver's queue, and the sender continues at once. -/
   | send {α : Type} : PID → Term → Result α → Result α
   /-- A receive with an already validated timeout. Select the oldest matching
-  message and schedule before executing its body. `some` carries clause bindings;
-  `none` resumes the timeout body. No match without expiry suspends the process. -/
-  | receive {α β : Type} : ReceiveTimeout → (Environment → Term → Option β) → (Option β → Result α) → Result α
+  message and schedule before executing its body. The selector also sees the
+  PID that sent each message, for a process that keeps senders, which only
+  the library reads (the servers' histories), as Erlang code cannot. `some`
+  carries clause bindings; `none` resumes the timeout body. No match without
+  expiry suspends the process. -/
+  | receive {α β : Type} : ReceiveTimeout → (Environment → Option PID → Term → Option β) → (Option β → Result α) →
+      Result α
   /-- A request about other processes, then the continuation receiving the reply. -/
   | request {α : Type} : Request → (Term → Result α) → Result α
 
@@ -346,7 +353,7 @@ scheduler boundary before its continuation, including queued matches. -/
 def receiveWith (timeout : Term) (select : Environment → Term → Option β)
     (next : Option β → Result α) : Result α := do
   let duration ← ReceiveTimeout.ofTerm timeout
-  .receive duration select next
+  .receive duration (fun env _ message => select env message) next
 
 /-- Normalize a successful monadic return without unfolding the `Monad` instance. -/
 @[simp] theorem pure_eq_ok (value : α) : (pure value : Result α) = .ok value := rfl
@@ -521,7 +528,7 @@ def IsPure : Result α → Prop
 
 @[simp] theorem not_isPure_send (pid : PID) (message : Term) (next : Result α) :
     ¬ IsPure (.send pid message next) := by simp [IsPure]
-@[simp] theorem not_isPure_receive (timeout : ReceiveTimeout) (select : Environment → Term → Option β)
+@[simp] theorem not_isPure_receive (timeout : ReceiveTimeout) (select : Environment → Option PID → Term → Option β)
     (next : Option β → Result α) :
     ¬ IsPure (.receive timeout select next) := by simp [IsPure]
 @[simp] theorem not_isPure_request (query : Request) (next : Term → Result α) :
@@ -701,7 +708,7 @@ def toExceptRead (computation : Result α) (env : Environment)
     (Result.send pid message continuation >>= next) =
       .send pid message (continuation >>= next) := rfl
 
-@[simp] theorem receive_bind (timeout : ReceiveTimeout) (select : Environment → Term → Option γ)
+@[simp] theorem receive_bind (timeout : ReceiveTimeout) (select : Environment → Option PID → Term → Option γ)
     (continuation : Option γ → Result α) (next : α → Result β) :
     (Result.receive timeout select continuation >>= next) =
       .receive timeout select (fun reply => continuation reply >>= next) := rfl
