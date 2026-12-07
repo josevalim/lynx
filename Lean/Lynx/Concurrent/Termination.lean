@@ -457,7 +457,7 @@ private inductive Follows : (Σ β, Result β) → (Σ β, Result β) → Prop w
   | send : Follows ⟨β, next⟩ ⟨β, .send destination message next⟩
   | receive : Follows ⟨β, next value⟩ ⟨β, .receive timeout select next⟩
   | request : Follows ⟨β, next reply⟩ ⟨β, .request query next⟩
-  | requestReceive {γ : Type} {select : Environment → Option PID → Term → Option γ} :
+  | requestReceive {γ : Type} {select : Environment → Sender → Term → Option γ} :
       Follows ⟨β, .receive timeout select fun _ => next reply⟩ ⟨β, .request query next⟩
   | requestError : Follows ⟨β, .error exception⟩ ⟨β, .request query next⟩
   /-- A loop out of turns waits forever. -/
@@ -480,7 +480,7 @@ private theorem Follows.request_any {item : Σ β, Result β} {query : Request} 
 private theorem idle_acc {β : Type} : Acc Follows ⟨β, (Loop.idle : Result β)⟩ := by
   have error : ∀ exception, Acc Follows ⟨β, (.error exception : Result β)⟩ :=
     fun _ => ⟨_, fun _ follows => by cases follows⟩
-  have receives : ∀ {γ : Type} timeout (select : Environment → Option PID → Term → Option γ) exception,
+  have receives : ∀ {γ : Type} timeout (select : Environment → Sender → Term → Option γ) exception,
       Acc Follows ⟨β, (.receive timeout select fun _ => .error exception : Result β)⟩ :=
     fun _ _ _ => ⟨_, fun _ follows => by cases follows; exact error _⟩
   refine ⟨_, fun _ follows => ?_⟩

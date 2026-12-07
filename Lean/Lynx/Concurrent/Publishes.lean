@@ -54,7 +54,7 @@ monitor signals reach processes as the `EXIT` and `DOWN` messages every
   | _, _, _ => False
 
 /-- A value a receive selects from a message `ok` allows its process to receive. -/
-@[expose] def Received {β : Type} (ok : Allowed) (self : PID) (select : Environment → Option PID → Term → Option β)
+@[expose] def Received {β : Type} (ok : Allowed) (self : PID) (select : Environment → Sender → Term → Option β)
     (reply : Option β) : Prop :=
   ∀ value, reply = some value →
     ∃ env sender message, env.currentPid = self ∧ ok.receives self message ∧ select env sender message = some value
@@ -370,7 +370,7 @@ private theorem RecordOk.enqueue {ok : Allowed} {processId : PID} {process : Pro
 
 /-- A record handling one more message `ok` allows. -/
 private theorem RecordOk.append {ok : Allowed} {processId : PID} {process : ProcessState}
-    (good : RecordOk ok processId process) {sender : Option PID} {message : Term}
+    (good : RecordOk ok processId process) {sender : Sender} {message : Term}
     (allowed : ok.receives processId message) :
     RecordOk ok processId { process with mailbox := Kernel.append process.mailbox [(sender, message)] } := by
   refine ⟨good.1, good.2.1, fun message' mem => ?_⟩
@@ -1088,7 +1088,7 @@ private theorem firstOfEach_mem {timer : Timer} :
       · exact .tail _ (firstOfEach_mem mem)
 
 /-- The message a receive selects comes from the mailbox, which keeps the others. -/
-private theorem selectMessage_mem {β : Type} {select : Option PID → Term → Option β} :
+private theorem selectMessage_mem {β : Type} {select : Sender → Term → Option β} :
     ∀ {mailbox : List Mail} {message : Mail} {value : β} {remaining : List Mail},
     selectMessage select mailbox = some (message, value, remaining) →
       message ∈ mailbox ∧ select message.1 message.2 = some value ∧ ∀ other ∈ remaining, other ∈ mailbox

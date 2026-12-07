@@ -379,16 +379,49 @@ private def timing : GenServer.Callbacks :=
   { «init/1» := some fun count => pure (ok count)
     «handle_cast/2» := some fun _ count => pure (.tuple #[.atom "noreply", count, .integer 0]) }
 
-/-- A history records a timeout with the server as its sender, unless the
-client's message arrived first, which the receive takes instead. -/
+/-- A history records a timeout as a timer's message, unless the client's
+message arrived first, which the receive takes instead. -/
 theorem histories_record_timeouts :
     Concurrent.check (settled 1 1 (meets [.atom "counter"] [.atom "callers"] 1 true
         [fun servers _ => .ok (.atom (if same (history [.tuple #[.atom "info", .atom "hello", .pid [2]],
-            .tuple #[.atom "info", .atom "timeout", .pid [1]], .tuple #[.atom "cast", .atom "bump", .pid [2]]]) servers ||
+            .tuple #[.atom "timer", .atom "timeout"], .tuple #[.atom "cast", .atom "bump", .pid [2]]]) servers ||
           same (history [.tuple #[.atom "info", .atom "hello", .pid [2]],
             .tuple #[.atom "cast", .atom "bump", .pid [2]]]) servers then "true" else "false"))]))
       128 (.start {} (Lynx.Servers.root recording [⟨.atom "counter", .atom "counter", timing, .integer 0⟩]
         [⟨.atom "callers", castingClient, .nil⟩] 1 1 true false true)) = true := by
+  decide +kernel
+
+/-- A server whose casts reach handle a `tick` at once, as a
+`{timeout, 0, tick}` action does, without `handle_info/2`. -/
+private def ticking : GenServer.Callbacks :=
+  { «init/1» := some fun count => pure (ok count)
+    «handle_cast/2» := some fun _ count =>
+      pure (.tuple #[.atom "noreply", count, .tuple #[.atom "timeout", .integer 0, .atom "tick"]]) }
+
+/-- A client that has timers send the server a cast, `bump`, and `hello`. -/
+private def timingClient : Client.Callbacks :=
+  { «init/2» := some fun servers _ => pure servers
+    «turn/1» := some fun servers => do
+      match servers with
+      | .map [(_, server)] =>
+        let _ ← Erlang.erlang.«send_after/3» recording (.integer 1) server
+          (.tuple #[.atom "$gen_cast", .atom "bump"])
+        let _ ← Erlang.erlang.«send_after/3» recording (.integer 1) server (.atom "hello")
+        pure (ok servers)
+      | _ => pure (ok servers) }
+
+/-- A history records what timers deliver, a cast among them, as
+`{timer, Message}`, and the message of a `{timeout, 0, Message}` action as
+well, right after the cast that returned it, in either order of the timers. -/
+theorem histories_record_timers :
+    Concurrent.check (settled 1 1 (meets [.atom "counter"] [.atom "callers"] 1 true
+        [fun servers _ =>
+          let timer (message : Term) := Term.tuple #[.atom "timer", message]
+          let cast := timer (.tuple #[.atom "$gen_cast", .atom "bump"])
+          .ok (.atom (if same (history [timer (.atom "hello"), timer (.atom "tick"), cast]) servers ||
+            same (history [timer (.atom "tick"), cast, timer (.atom "hello")]) servers then "true" else "false"))]))
+      128 (.start {} (Lynx.Servers.root recording [⟨.atom "counter", .atom "counter", ticking, .integer 0⟩]
+        [⟨.atom "callers", timingClient, .nil⟩] 1 1 true false true)) = true := by
   decide +kernel
 
 end LynxTest.Servers

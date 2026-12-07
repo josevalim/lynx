@@ -66,10 +66,11 @@ end
 def monitors (monitors : List (List Nat × PID)) : m (List (List Nat × PID)) :=
   monitors.mapM fun (reference, pid) => return (← names.ref reference, ← names.pid pid)
 
-/-- The sender of a message, if kept, renamed. -/
-def sender : Option PID → m (Option PID)
-  | some pid => return some (← names.pid pid)
-  | none => return none
+/-- The sender of a message, renamed: only a process's PID is a name. -/
+def sender : Sender → m Sender
+  | .process pid => return .process (← names.pid pid)
+  | .timer => return .timer
+  | .untracked => return .untracked
 
 /-- The messages of a mailbox, renamed: each sender and message. -/
 def mails (messages : List Mail) : m (List Mail) :=
@@ -293,10 +294,10 @@ end
 def monitors (points : Collected) (monitors : List (List Nat × PID)) : Collected :=
   monitors.foldl (init := points) fun points (reference, pid) => (points.ref reference).pid pid
 
-/-- The points of a message's sender, if kept. -/
-def sender (points : Collected) : Option PID → Collected
-  | some pid => points.pid pid
-  | none => points
+/-- The points of a message's sender: a process's PID. -/
+def sender (points : Collected) : Sender → Collected
+  | .process pid => points.pid pid
+  | .timer | .untracked => points
 
 def mails (points : Collected) (messages : List Mail) : Collected :=
   messages.foldl (init := points) fun points (from', message) => (points.sender from').term message
@@ -555,9 +556,8 @@ theorem pairs_ofRenaming (ρ : Renaming) : ∀ ps : List (Term × Term), Id.run 
     rw [term_ofRenaming ρ k, term_ofRenaming ρ v, pairs_ofRenaming ρ rest]; rfl
 end
 
-theorem sender_ofRenaming (ρ : Renaming) : ∀ p : Option PID, Id.run (sender (ofRenaming ρ) p) = p.map ρ.name
-  | none => rfl
-  | some _ => rfl
+theorem sender_ofRenaming (ρ : Renaming) : ∀ p : Sender, Id.run (sender (ofRenaming ρ) p) = ρ.sender p
+  | .process _ | .timer | .untracked => rfl
 
 theorem mails_ofRenaming (ρ : Renaming) :
     ∀ ms : List Mail, Id.run (mails (ofRenaming ρ) ms) = ms.map ρ.mail
@@ -713,10 +713,9 @@ theorem children_comp (first second : Names Id) (owner : PID) (counter : Nat)
     rw [same]
     rfl
 
-theorem sender_comp (first second : Names Id) : ∀ p : Option PID,
+theorem sender_comp (first second : Names Id) : ∀ p : Sender,
     Id.run (sender second (Id.run (sender first p))) = Id.run (sender (first.comp second) p)
-  | none => rfl
-  | some _ => rfl
+  | .process _ | .timer | .untracked => rfl
 
 theorem mails_comp (first second : Names Id) : ∀ ms : List Mail,
     Id.run (mails second (Id.run (mails first ms))) = Id.run (mails (first.comp second) ms)
@@ -935,9 +934,8 @@ theorem children_pure (owner : PID) (counter : Nat) : Id.run (children Names.unc
   · show counter + 1 - 1 = counter
     omega
 
-theorem sender_pure : ∀ p : Option PID, Id.run (sender Names.unchanged p) = p
-  | none => rfl
-  | some _ => rfl
+theorem sender_pure : ∀ p : Sender, Id.run (sender Names.unchanged p) = p
+  | .process _ | .timer | .untracked => rfl
 
 theorem mails_pure : ∀ ms : List Mail, Id.run (mails Names.unchanged ms) = ms
   | [] => rfl
@@ -1103,11 +1101,11 @@ theorem monitors_undoes (undoes : Undoes check names) (ms ms' : List (List Nat �
   obtain ⟨r', inner, p', inner', rfl⟩ := found
   simp [undoes.ref _ _ inner, undoes.pid _ _ inner']
 
-theorem sender_undoes (undoes : Undoes check names) : ∀ (p p' : Option PID), sender check p = some p' →
+theorem sender_undoes (undoes : Undoes check names) : ∀ (p p' : Sender), sender check p = some p' →
     Id.run (sender names p') = p
-  | none, p', found => by
+  | .timer, p', found | .untracked, p', found => by
     simp only [sender, pure, Option.some.injEq] at found; subst found; rfl
-  | some q, p', found => by
+  | .process q, p', found => by
     simp only [sender, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at found
     obtain ⟨q', inner, rfl⟩ := found
     simp [sender, undoes.pid _ _ inner]

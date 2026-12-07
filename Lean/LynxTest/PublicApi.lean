@@ -304,6 +304,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Result.Yields",
   "Lynx.Result.run",
   "Lynx.Runner.serve",
+  "Lynx.Sender.of",
   "Lynx.Servers.Client.Callbacks",
   "Lynx.Servers.Client.Callbacks.Equivariant",
   "Lynx.Servers.Client.Callbacks.mk",
@@ -386,6 +387,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Servers.GenServer.callback",
   "Lynx.Servers.GenServer.called",
   "Lynx.Servers.GenServer.cast",
+  "Lynx.Servers.GenServer.castEvent",
   "Lynx.Servers.GenServer.caught",
   "Lynx.Servers.GenServer.checked",
   "Lynx.Servers.GenServer.depth",
@@ -414,13 +416,13 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Servers.GenServer.prepend",
   "Lynx.Servers.GenServer.procStop",
   "Lynx.Servers.GenServer.procStop.stopWith",
+  "Lynx.Servers.GenServer.received",
   "Lynx.Servers.GenServer.replied",
   "Lynx.Servers.GenServer.reply",
   "Lynx.Servers.GenServer.respond",
   "Lynx.Servers.GenServer.respond.respondAlias",
   "Lynx.Servers.GenServer.respondRecorded",
   "Lynx.Servers.GenServer.run",
-  "Lynx.Servers.GenServer.senderOf",
   "Lynx.Servers.GenServer.serve",
   "Lynx.Servers.GenServer.server",
   "Lynx.Servers.GenServer.server.initializing",
@@ -510,7 +512,7 @@ public declarations outside it, which proofs are about, and those the docs and
 the runner name. Proofs that unfold the model may still name counted ones. -/
 private def kernelNamespace : String := "Lynx.Concurrent."
 
-private def expectedKernelCount : Nat := 539
+private def expectedKernelCount : Nat := 544
 
 private def sorted (items : List String) : Array String :=
   (items.mergeSort (fun left right => left < right)).toArray

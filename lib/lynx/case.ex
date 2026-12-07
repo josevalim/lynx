@@ -511,15 +511,17 @@ defmodule Lynx.Case do
       `{:reply, ...}` or `{:stop, _, reply, _}`, `{:noreply_call, request,
       from}` for one it did not, `{:reply, from, reply}` for each reply the
       server sent with `GenServer.reply/2`, in the callback or a later one,
-      `{:cast, request, sender}`, `{:info, message, sender}`, and
-      `{:continue, continuation}`. `sender` is the pid that sent the
-      message, as for `:DOWN` and `:EXIT` messages the process their signal
-      came from, the server's own pid for a timeout or a `{:timeout, 0,
-      message}` action, and `:clock_service` for a timer's message, which no
-      process sends. The replies a callback sends come after its own event,
-      so they are listed before it, and the replies of other processes are
-      not recorded. Pair a `:noreply_call` with its `:reply` by `from`. Laws
-      whose clients take any number of turns do not accept it yet.
+      `{:cast, request, sender}`, `{:info, message, sender}`, `{:timer,
+      message}` and `{:continue, continuation}`. The `sender` of a cast or
+      message is the pid that sent it, which for `:DOWN` and `:EXIT`
+      messages is the process their signal came from. A message no process
+      sent, which a timer, a timeout or a `{:timeout, 0, message}` action
+      delivers, is recorded as `{:timer, message}`, even a cast, as
+      `{:timer, {:"$gen_cast", request}}`. The replies a callback sends come
+      after its own event, so they are listed before it, and the replies of
+      other processes are not recorded. Pair a `:noreply_call` with its
+      `:reply` by `from`. Laws whose clients take any number of turns do not
+      accept it yet.
 
       Keeping histories splits the runs: two runs that reach the same server
       states by different conversations are no longer explored once, so a

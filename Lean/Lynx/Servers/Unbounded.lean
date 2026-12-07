@@ -342,7 +342,7 @@ private theorem handle_publishes {callbacks : Callbacks} {invariant : Term → P
     (same : server.callbacks = callbacks) (holding : invariant server.state) {next : Term → Action → Result}
     (rest : ∀ state action, invariant state → Delivers (ok.receives self) action →
       Result.Publishes ok self none (next state action))
-    (sender : Term) {message : Term} (delivered : ok.receives self message) :
+    (sender : Sender) {message : Term} (delivered : ok.receives self message) :
     Result.Publishes ok self none (handle dispatcher server next sender message) := by
   have restWith := rest
   have info : Result.Publishes ok self none (info dispatcher server next sender message) := by
@@ -373,8 +373,8 @@ private theorem handle_publishes {callbacks : Callbacks} {invariant : Term → P
 
 /-- What a receive of any message selects, the server loop's, is a message `ok`
 allows the process to receive. -/
-private theorem received_message {sender message : Term}
-    (received : Received ok self (fun _ sender message => some (senderOf sender, message)) (some (sender, message))) :
+private theorem received_message {sender : Sender} {message : Term}
+    (received : Received ok self (fun _ sender message => some (sender, message)) (some (sender, message))) :
     ok.receives self message := by
   obtain ⟨_, _, message', _, allowed, same⟩ := received (sender, message) rfl
   cases same

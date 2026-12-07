@@ -68,6 +68,12 @@ attribute [local instance high] Kernel.pidBEq
 process has this PID. -/
 @[expose] def clock : PID := [0]
 
+/-- Who sent a message from `source`, as its receiver sees it: `untracked`
+unless the receiver keeps senders (`keeps`), and otherwise the process that
+sent it, or a timer for a message from the clock. -/
+@[expose] def _root_.Lynx.Sender.of (keeps : Bool) (source : PID) : Sender :=
+  if keeps then (if Kernel.pidEq source clock then .timer else .process source) else .untracked
+
 /-- A signal from one process to another. -/
 inductive Signal where
   | message (message : Term)
@@ -105,9 +111,9 @@ structure Exiting where
   downs : List (List Nat × PID)
 deriving Repr
 
-/-- A handled message, with the PID that sent it when its receiver keeps
-senders (`ProcessState.senders`). -/
-abbrev Mail : Type := Option PID × Term
+/-- A handled message, with who sent it as its receiver sees it
+(`Sender.of`). -/
+abbrev Mail : Type := Sender × Term
 
 /-- The scheduler's record of a process. Each process allocates its own
 references and child PIDs, so allocation does not depend on how processes
@@ -115,8 +121,8 @@ interleave. -/
 structure ProcessState where
   /-- Signals not handled yet, oldest first. -/
   queue : List Entry := []
-  /-- Messages handled, which `receive` scans, each with the PID that sent it
-  when the process keeps senders (`senders`). -/
+  /-- Messages handled, which `receive` scans, each with who sent it, as the
+  process sees it (`Sender.of`). -/
   mailbox : List Mail := []
   pdict : List (Term × Term) := []
   /-- The state a process of a law keeps for the law's checks, as its
@@ -156,8 +162,8 @@ structure ProcessState where
   exiting : Option Exiting := none
   /-- Whether the process keeps the sender of each message it handles, set as
   it is spawned (`SpawnOptions.senders`): a server keeping its history does,
-  and other processes keep `none`, so that runs whose messages differ only by
-  their senders are explored once. -/
+  and other processes see every sender as `untracked`, so that runs whose
+  messages differ only by their senders are explored once. -/
   senders : Bool := false
 deriving Repr, Inhabited
 
@@ -305,13 +311,13 @@ and its reference counter never goes back, so references stay unique. -/
       recorded := env.recorded
       refCounter := max process.refCounter env.refCounter }
 
-/-- A message a process handles, with the PID that sent it when the process
-keeps senders. -/
+/-- A message a process handles, with who sent it, as the process sees it
+(`Sender.of`). -/
 @[expose, simp] def ProcessState.mail (process : ProcessState) (source : PID) (message : Term) : Mail :=
-  (if process.senders then some source else none, message)
+  (Sender.of process.senders source, message)
 
-/-- Append a handled message to a mailbox, with the PID that sent it when
-the process keeps senders. -/
+/-- Append a handled message to a mailbox, with who sent it, as the process
+sees it (`Sender.of`). -/
 @[expose] def State.append (state : State) (processId source : PID) (message : Term) : State :=
   state.modify processId fun process =>
     { process with mailbox := Kernel.append process.mailbox [process.mail source message] }
@@ -1164,7 +1170,7 @@ PID before it exists can have made. -/
 
 /-- Select the oldest matching message, preserving all unmatched messages.
 Returns the message, the selector's bindings, and the remaining mailbox. -/
-@[expose] def selectMessage (select : Option PID → Term → Option β) :
+@[expose] def selectMessage (select : Sender → Term → Option β) :
     List Mail → Option (Mail × β × List Mail)
   | [] => none
   | message :: rest =>
@@ -1275,9 +1281,9 @@ inductive Event where
   | spawn (parent child : PID) : Event
   /-- Send a message to the receiver's queue. -/
   | send (sender receiver : PID) (message : Term) : Event
-  /-- Consume a message from the process's own mailbox, with the PID that sent
-  it when the process keeps senders. -/
-  | receive (receiver : PID) (sender : Option PID) (message : Term) : Event
+  /-- Consume a message from the process's own mailbox, with who sent it, as
+  the process sees it. -/
+  | receive (receiver : PID) (sender : Sender) (message : Term) : Event
   /-- A receive with a zero or positive timeout resumes without a message. -/
   | timeout : PID → Event
   /-- The process returns, raises, acts on an exit signal, or does not

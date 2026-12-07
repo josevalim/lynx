@@ -27,9 +27,15 @@ attribute [local instance high] Kernel.pidBEq
   | first :: rest, second :: rest' => same first second && identicalLists same rest rest'
   | _, _ => false
 
+/-- Whether two senders are the same. -/
+@[expose] def Sender.identical : Sender → Sender → Bool
+  | .process first, .process second => Kernel.pidEq first second
+  | .timer, .timer | .untracked, .untracked => true
+  | _, _ => false
+
 /-- Whether two messages of a mailbox, each with its sender, are the same. -/
 @[expose] def mailIdentical (first second : Mail) : Bool :=
-  first.1 == second.1 && first.2.identical second.2
+  Sender.identical first.1 second.1 && first.2.identical second.2
 
 /-- Whether two signals are the same. -/
 @[expose] def Signal.identical : Signal → Signal → Bool
