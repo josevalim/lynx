@@ -4,6 +4,23 @@ public import Lynx.Term
 
 @[expose] public section
 
+namespace Lynx.Term
+
+/-- The key that `keyfind/3` compares a tuple's element against. For a
+small-integer key against a float element, OTP compares the key rounded to
+binary64, so an element can match an integer it differs from exactly. -/
+public def keyComparison (key element : Term) : Term :=
+  match key, element with
+  | .integer n, .float _ =>
+    if -(2 ^ 59) ≤ n ∧ n < 2 ^ 59 then
+      match Term.FiniteFloat.ofInt n with
+      | some value => .float value
+      | none => .integer n
+    else .integer n
+  | _, _ => key
+
+end Lynx.Term
+
 namespace Erlang.lists
 open Lynx
 
@@ -22,22 +39,26 @@ def «member/2» : Term → Term → Except Exception Term
   | _, _ => .error (.error (.atom "badarg"))
 
 /-- The first tuple whose element at a position compares equal to a key, or
-`false`. Elements that are not tuples, or are shorter, are skipped. -/
+`false`. Elements that are not tuples, or are shorter, are skipped. OTP's 64-bit
+BEAM requires a positive small-integer position. -/
 def «keyfind/3» (key position : Term) : Term → Except Exception Term
   | .nil => match position with
-    | .integer index => if index ≥ 1 then .ok Term.false else .error (.error (.atom "badarg"))
+    | .integer index => if 1 ≤ index ∧ index < 2 ^ 59 then .ok Term.false else .error (.error (.atom "badarg"))
     | _ => .error (.error (.atom "badarg"))
   | .cons head tail =>
     match position with
     | .integer index =>
-      if index < 1 then .error (.error (.atom "badarg")) else
+      if 1 ≤ index ∧ index < 2 ^ 59 then
       match head with
       | .tuple elements =>
         match elements[index.toNat - 1]? with
         | some element =>
-          if Term.equal (Term.fuel element key) element key then .ok head else «keyfind/3» key position tail
+          let against := Lynx.Term.keyComparison key element
+          if Term.equal (Term.fuel element against) element against then .ok head
+          else «keyfind/3» key position tail
         | none => «keyfind/3» key position tail
       | _ => «keyfind/3» key position tail
+      else .error (.error (.atom "badarg"))
     | _ => .error (.error (.atom "badarg"))
   | _ => .error (.error (.atom "badarg"))
 

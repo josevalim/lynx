@@ -571,6 +571,23 @@ namespace Lynx.Equivariance.Builtins
 
 open Lynx Lynx.Concurrent Lynx.Concurrent.Equivariant
 
+/-- Renaming leaves the comparison key of `keyfind/3` alone, since a rounded
+small-integer key is a number and any other key is the renamed key. -/
+public theorem _root_.Lynx.Term.keyComparison.equivariant (ρ : Renaming) (key element : Term) :
+    (Term.keyComparison key element).rename ρ =
+      Term.keyComparison (key.rename ρ) (element.rename ρ) := by
+  cases key with
+  | integer n =>
+    cases element with
+    | float f =>
+      simp only [Term.keyComparison, Term.rename_integer, Term.rename_float]
+      by_cases h : -(2 ^ 59) ≤ n ∧ n < 2 ^ 59
+      · simp only [h]
+        cases Term.FiniteFloat.ofInt n <;> simp [Term.rename_integer, Term.rename_float]
+      · simp only [h, ite_false, Term.rename_integer]
+    | _ => simp [Term.keyComparison]
+  | _ => simp [Term.keyComparison]
+
 public theorem _root_.Erlang.lists.«keyfind/3».equivariant (ρ : Renaming) (key position : Term) :
     ∀ list : Term, XRel ρ (Erlang.lists.«keyfind/3» key position list)
       (Erlang.lists.«keyfind/3» (key.rename ρ) (position.rename ρ) (list.rename ρ))
@@ -580,7 +597,6 @@ public theorem _root_.Erlang.lists.«keyfind/3».equivariant (ρ : Renaming) (ke
     | integer index =>
       simp only [Term.rename_cons, Term.rename_integer, Erlang.lists.«keyfind/3»]
       split
-      · rfl
       · cases head with
         | tuple elements =>
           have get : (⟨Term.renameList ρ elements.toList⟩ : Array Term)[index.toNat - 1]? =
@@ -589,7 +605,9 @@ public theorem _root_.Erlang.lists.«keyfind/3».equivariant (ρ : Renaming) (ke
           cases elements[index.toNat - 1]? with
           | none => exact ih
           | some element =>
-            simp only [Option.map_some, Term.fuel_rename, Term.equal_rename]
+            simp only [Option.map_some]
+            rw [← Lynx.Term.keyComparison.equivariant (ρ := ρ) (key := key) (element := element)]
+            simp only [Term.fuel_rename, Term.equal_rename]
             split
             · exact x_ok (Term.rename_tuple ρ elements).symm
             · exact ih
@@ -597,6 +615,7 @@ public theorem _root_.Erlang.lists.«keyfind/3».equivariant (ρ : Renaming) (ke
           simp only [Term.rename_integer, Term.rename_atom, Term.rename_float, Term.rename_nil, Term.rename_cons,
             Term.rename_map, Term.rename_bitstring, Term.rename_function, Term.rename_pid, Term.rename_reference]
           exact ih
+      · rfl
     | _ => rfl
   | .nil => by
     cases position with
