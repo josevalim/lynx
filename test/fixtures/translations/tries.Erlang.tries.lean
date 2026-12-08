@@ -65,7 +65,7 @@ def «guarded_catch/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
               (fun _ => pure (Lynx.Term.atom "positive")) lynxMatchNext
           | _4, _3, _2 => lynxMatchNext ())
         (fun (_ : Unit) =>
-          match _4, _3, _2 with
+          match (generalizing := false) _4, _3, _2 with
           | _9, _10, _11 => pure (Lynx.Term.atom "other")))
 
 def «reraised/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=

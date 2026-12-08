@@ -37,7 +37,7 @@ def «empty_or_byte/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
           | Bool.true => pure (Lynx.Term.atom "empty")
           | _ => lynxMatchNext ())
         (fun (_ : Unit) =>
-          match _0 with
+          match (generalizing := false) _0 with
           | _2 => pure (Lynx.Term.atom "other")))
 
 def «empty/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -94,7 +94,7 @@ def «integers/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
             (fun _ => lynxMatchNext ()))
         (fun _ => lynxMatchNext ()))
     (fun (_ : Unit) =>
-      match _0 with
+      match (generalizing := false) _0 with
       | _2 => pure (Lynx.Term.atom "other"))
 
 def «integer_sized/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -133,12 +133,12 @@ def «integer_sized/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
                           | _ => lynxMatchNext ())
                         (fun _ => lynxMatchNext ()))
                     (fun (_ : Unit) =>
-                      match _3 with
+                      match (generalizing := false) _3 with
                       | _4 => «lynxLabel_label^0» ())
               | _ => lynxMatchNext ())
             (fun _ => lynxMatchNext ()))
         (fun (_ : Unit) =>
-          match _0 with
+          match (generalizing := false) _0 with
           | _5 => «lynxLabel_label^0» ()))
     (fun (_ : Unit) => pure (Lynx.Term.atom "other"))
 
@@ -157,7 +157,7 @@ def «integer_external_size/2» (_0 : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.
           | _ => lynxMatchNext ())
         (fun _ => lynxMatchNext ()))
     (fun (_ : Unit) =>
-      match _1 with
+      match (generalizing := false) _1 with
       | _5 => pure (Lynx.Term.atom "other"))
 
 def «float16/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -175,7 +175,7 @@ def «float16/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
           | _ => lynxMatchNext ())
         (fun _ => lynxMatchNext ()))
     (fun (_ : Unit) =>
-      match _0 with
+      match (generalizing := false) _0 with
       | _2 => pure (Lynx.Term.atom "other"))
 
 def «float32/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -194,7 +194,7 @@ def «float32/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
             (fun _ => lynxMatchNext ()))
         (fun _ => lynxMatchNext ()))
     (fun (_ : Unit) =>
-      match _0 with
+      match (generalizing := false) _0 with
       | _2 => pure (Lynx.Term.atom "other"))
 
 def «float64/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -213,7 +213,7 @@ def «float64/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
             (fun _ => lynxMatchNext ()))
         (fun _ => lynxMatchNext ()))
     (fun (_ : Unit) =>
-      match _0 with
+      match (generalizing := false) _0 with
       | _2 => pure (Lynx.Term.atom "other"))
 
 def «float_sized/2» (_0 : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -232,7 +232,7 @@ def «float_sized/2» (_0 : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.Exception 
           | _ => lynxMatchNext ())
         (fun _ => lynxMatchNext ()))
     (fun (_ : Unit) =>
-      match _1 with
+      match (generalizing := false) _1 with
       | _5 => pure (Lynx.Term.atom "other"))
 
 def «binary_tail/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -251,7 +251,7 @@ def «binary_tail/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
           | _ => lynxMatchNext ())
         (fun _ => lynxMatchNext ()))
     (fun (_ : Unit) =>
-      match _0 with
+      match (generalizing := false) _0 with
       | _2 => pure (Lynx.Term.atom "other"))
 
 def «bitstring_tail/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -270,7 +270,7 @@ def «bitstring_tail/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
           | _ => lynxMatchNext ())
         (fun _ => lynxMatchNext ()))
     (fun (_ : Unit) =>
-      match _0 with
+      match (generalizing := false) _0 with
       | _2 => pure (Lynx.Term.atom "other"))
 
 def «binary_literal_tail/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -292,7 +292,7 @@ def «binary_literal_tail/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term
           | _ => lynxMatchNext ())
         (fun _ => lynxMatchNext ()))
     (fun (_ : Unit) =>
-      match _0 with
+      match (generalizing := false) _0 with
       | _2 => pure (Lynx.Term.atom "other"))
 
 def «bitstring_literal_tail/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -314,7 +314,7 @@ def «bitstring_literal_tail/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.T
           | _ => lynxMatchNext ())
         (fun _ => lynxMatchNext ()))
     (fun (_ : Unit) =>
-      match _0 with
+      match (generalizing := false) _0 with
       | _2 => pure (Lynx.Term.atom "other"))
 
 def «binary_fixed/2» (_0 : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -333,7 +333,7 @@ def «binary_fixed/2» (_0 : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.Exception
           | _ => lynxMatchNext ())
         (fun _ => lynxMatchNext ()))
     (fun (_ : Unit) =>
-      match _1 with
+      match (generalizing := false) _1 with
       | _5 => pure (Lynx.Term.atom "other"))
 
 def «bitstring_fixed/2» (_0 : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -352,7 +352,7 @@ def «bitstring_fixed/2» (_0 : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.Except
           | _ => lynxMatchNext ())
         (fun _ => lynxMatchNext ()))
     (fun (_ : Unit) =>
-      match _1 with
+      match (generalizing := false) _1 with
       | _5 => pure (Lynx.Term.atom "other"))
 
 def «binary_prefix/2» (_0 : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -375,7 +375,7 @@ def «binary_prefix/2» (_0 : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.Exceptio
             (fun _ => lynxMatchNext ()))
         (fun _ => lynxMatchNext ()))
     (fun (_ : Unit) =>
-      match _1 with
+      match (generalizing := false) _1 with
       | _5 => pure (Lynx.Term.atom "other"))
 
 def «nested/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -401,7 +401,7 @@ def «nested/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
         | _ => lynxMatchNext ()
       | _0 => lynxMatchNext ())
     (fun (_ : Unit) =>
-      match _0 with
+      match (generalizing := false) _0 with
       | _2 => pure (Lynx.Term.atom "other"))
 
 def «guarded/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -437,7 +437,7 @@ def «guarded/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
               | _ => lynxMatchNext ())
             (fun _ => lynxMatchNext ()))
         (fun (_ : Unit) =>
-          match _0 with
+          match (generalizing := false) _0 with
           | _2 => pure (Lynx.Term.atom "other")))
 
 def «alias/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -459,7 +459,7 @@ def «alias/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
             | _ => lynxMatchNext ())
           (fun _ => lynxMatchNext ()))
     (fun (_ : Unit) =>
-      match _0 with
+      match (generalizing := false) _0 with
       | _2 => pure (Lynx.Term.atom "other"))
 
 def «pinned/2» (_0 : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -480,7 +480,7 @@ def «pinned/2» (_0 : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.Exception Lynx.
           | _ => lynxMatchNext ())
         (fun _ => lynxMatchNext ()))
     (fun (_ : Unit) =>
-      match _1 with
+      match (generalizing := false) _1 with
       | _6 => pure (Lynx.Term.atom "other"))
 
 def «utf8/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -498,7 +498,7 @@ def «utf8/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
           | _ => lynxMatchNext ())
         (fun _ => lynxMatchNext ()))
     (fun (_ : Unit) =>
-      match _0 with
+      match (generalizing := false) _0 with
       | _2 => pure (Lynx.Term.atom "other"))
 
 def «utf8_little/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -516,7 +516,7 @@ def «utf8_little/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
           | _ => lynxMatchNext ())
         (fun _ => lynxMatchNext ()))
     (fun (_ : Unit) =>
-      match _0 with
+      match (generalizing := false) _0 with
       | _2 => pure (Lynx.Term.atom "other"))
 
 def «utf16/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -534,7 +534,7 @@ def «utf16/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
           | _ => lynxMatchNext ())
         (fun _ => lynxMatchNext ()))
     (fun (_ : Unit) =>
-      match _0 with
+      match (generalizing := false) _0 with
       | _2 => pure (Lynx.Term.atom "other"))
 
 def «utf16_big/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -552,7 +552,7 @@ def «utf16_big/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
           | _ => lynxMatchNext ())
         (fun _ => lynxMatchNext ()))
     (fun (_ : Unit) =>
-      match _0 with
+      match (generalizing := false) _0 with
       | _2 => pure (Lynx.Term.atom "other"))
 
 def «utf16_little/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -570,7 +570,7 @@ def «utf16_little/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
           | _ => lynxMatchNext ())
         (fun _ => lynxMatchNext ()))
     (fun (_ : Unit) =>
-      match _0 with
+      match (generalizing := false) _0 with
       | _2 => pure (Lynx.Term.atom "other"))
 
 def «utf32/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -588,7 +588,7 @@ def «utf32/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
           | _ => lynxMatchNext ())
         (fun _ => lynxMatchNext ()))
     (fun (_ : Unit) =>
-      match _0 with
+      match (generalizing := false) _0 with
       | _2 => pure (Lynx.Term.atom "other"))
 
 def «utf32_big/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -606,7 +606,7 @@ def «utf32_big/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
           | _ => lynxMatchNext ())
         (fun _ => lynxMatchNext ()))
     (fun (_ : Unit) =>
-      match _0 with
+      match (generalizing := false) _0 with
       | _2 => pure (Lynx.Term.atom "other"))
 
 def «utf32_little/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -624,7 +624,7 @@ def «utf32_little/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
           | _ => lynxMatchNext ())
         (fun _ => lynxMatchNext ()))
     (fun (_ : Unit) =>
-      match _0 with
+      match (generalizing := false) _0 with
       | _2 => pure (Lynx.Term.atom "other"))
 
 def «utf_mixed/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -652,7 +652,7 @@ def «utf_mixed/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
             (fun _ => lynxMatchNext ()))
         (fun _ => lynxMatchNext ()))
     (fun (_ : Unit) =>
-      match _0 with
+      match (generalizing := false) _0 with
       | _2 => pure (Lynx.Term.atom "other"))
 
 def «utf_literal/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -683,7 +683,7 @@ def «utf_literal/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
           | _ => lynxMatchNext ())
         (fun _ => lynxMatchNext ()))
     (fun (_ : Unit) =>
-      match _0 with
+      match (generalizing := false) _0 with
       | _2 => pure (Lynx.Term.atom "other"))
 
 def «utf_pinned/2» (_0 : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -713,7 +713,7 @@ def «utf_pinned/2» (_0 : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.Exception L
             (fun _ => lynxMatchNext ()))
         (fun _ => lynxMatchNext ()))
     (fun (_ : Unit) =>
-      match _1 with
+      match (generalizing := false) _1 with
       | _12 => pure (Lynx.Term.atom "other"))
 
 end

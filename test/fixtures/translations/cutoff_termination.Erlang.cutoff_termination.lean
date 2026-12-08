@@ -39,16 +39,16 @@ def «pow10/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
               (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
             lynxBody lynxNext)
           (fun lynxMatchNext =>
-            match _0 with
+            match (generalizing := false) _0 with
             | vN =>
-              Lynx.Except.guard (Erlang.erlang.«>/2» _0 (Lynx.Term.integer 4))
+              Lynx.Except.guard (Erlang.erlang.«>/2» vN (Lynx.Term.integer 4))
                 (fun _ => do
                   let _1 ← Erlang.erlang.«-/2» vN (Lynx.Term.integer 1)
                   let _2 ← «pow10/1» _1
                   Erlang.erlang.«*/2» (Lynx.Term.integer 10) _2)
                 lynxMatchNext)
           (fun (_ : Unit) =>
-            match _0 with
+            match (generalizing := false) _0 with
             | _3 => Except.error (Lynx.Exception.error (Lynx.Term.atom "function_clause")))
 partial_fixpoint
 
@@ -65,6 +65,67 @@ def «pair/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
         let _1 ← Erlang.erlang.«-/2» _0 (Lynx.Term.integer 1)
         «pair/1» _1
 partial_fixpoint
+
+def «shrink/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
+  (fun {lynxValue : Type}
+        (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+        (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+      lynxBody lynxNext)
+    (fun lynxMatchNext =>
+      match (generalizing := false) _0 with
+      | vValue =>
+        Lynx.Except.guard (Erlang.erlang.«=/=/2» vValue (Lynx.Term.atom "none"))
+          (fun _ =>
+            match vValue with
+            | Lynx.Term.atom "top" => «shrink/1» (Lynx.Term.atom "none")
+            | _4 => pure vValue)
+          lynxMatchNext)
+    (fun (_ : Unit) =>
+      match (generalizing := false) _0 with
+      | vValue =>
+        match vValue with
+        | Lynx.Term.cons (Lynx.Term.atom "top") Lynx.Term.nil => «shrink/1» (Lynx.Term.atom "top")
+        | _2 =>
+          Except.error (Lynx.Exception.error (Lynx.Term.tuple #[Lynx.Term.atom "case_clause", _2])))
+partial_fixpoint
+
+def «countdown/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
+  (fun {lynxValue : Type}
+        (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+        (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+      lynxBody lynxNext)
+    (fun lynxMatchNext =>
+      match (generalizing := false) _0 with
+      | vN =>
+        Lynx.Except.guard (Erlang.erlang.«>/2» vN (Lynx.Term.integer 0))
+          (fun _ => do
+            let _1 ← Erlang.erlang.«div/2» vN (Lynx.Term.integer 2)
+            «countdown/1» _1)
+          lynxMatchNext)
+    (fun (_ : Unit) =>
+      match (generalizing := false) _0 with
+      | _3 => pure (Lynx.Term.atom "done"))
+termination_by
+  match _0 with
+  | .integer n => n.toNat
+  | _ => 0
+decreasing_by
+  have passed : Lynx.Except.guardPassed (Erlang.erlang.«>/2» vN (.integer 0)) = true := by
+    assumption
+  have next : Erlang.erlang.«div/2» vN (.integer 2) = .ok _1 := by assumption
+  cases vN with
+  | integer n => ?_
+  | _ => simp [Erlang.erlang.«div/2»] at next
+  simp [Erlang.erlang.«div/2»] at next
+  subst next
+  simp [Erlang.erlang.«>/2», Lynx.Except.guardPassed] at passed
+  have positive : 0 < n := by
+    by_cases h : compare n 0 = .gt
+    · simpa [Int.compare_eq_gt] using h
+    · simp [h] at passed
+  show (n.tdiv 2).toNat < n.toNat
+  rw [Int.tdiv_eq_ediv_of_nonneg (Int.le_of_lt positive)]
+  omega
 
 def «choose/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
   match _0 with
