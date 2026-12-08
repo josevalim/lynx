@@ -150,6 +150,14 @@ private theorem float_elim_ne_integer (value : Option Term.FiniteFloat) (sum : I
       (.ok (.integer sum) : Except Exception Term) := by
   cases value <;> nofun
 
+-- A float operation that returns yields a float, without unfolding the operation.
+private theorem float_elim_ok {value : Option Term.FiniteFloat} {result : Term}
+    (returned : value.elim (throw (.error (.atom "badarith"))) (fun value => .ok (.float value)) =
+      (.ok result : Except Exception Term)) : ∃ float, result = .float float := by
+  cases value with
+  | none => cases returned
+  | some value => cases returned; exact ⟨value, rfl⟩
+
 def «+/2» : Term → Term → Except Exception Term
   | .integer x, .integer y => .ok (.integer (x + y))
   | .float x, .float y => (x.add y).elim
@@ -162,6 +170,16 @@ def «+/2» : Term → Term → Except Exception Term
 
 @[simp↓, cbv_eval] theorem «+/2_integers» (left right : Int) :
     «+/2» (.integer left) (.integer right) = .ok (.integer (left + right)) := by rfl
+
+/-- A sum that returns is the integer sum of two integers, or a float. -/
+theorem «+/2_ok» {left right result : Term} (returned : «+/2» left right = .ok result) :
+    (∃ x y, left = .integer x ∧ right = .integer y ∧ result = .integer (x + y)) ∨
+      ∃ float, result = .float float := by
+  unfold «+/2» at returned
+  split at returned
+  · cases returned
+    exact .inl ⟨_, _, rfl, rfl, rfl⟩
+  all_goals first | exact .inr (float_elim_ok returned) | cases returned
 
 /-- An integer sum can only come from two integer operands. -/
 @[simp↓] theorem «+/2_integer_ok_iff» (left right : Term) (sum : Int) :
@@ -206,6 +224,16 @@ def «-/2» : Term → Term → Except Exception Term
 @[simp↓, cbv_eval] theorem «-/2_integers» (left right : Int) :
     «-/2» (.integer left) (.integer right) = .ok (.integer (left - right)) := by rfl
 
+/-- A difference that returns is the integer difference of two integers, or a float. -/
+theorem «-/2_ok» {left right result : Term} (returned : «-/2» left right = .ok result) :
+    (∃ x y, left = .integer x ∧ right = .integer y ∧ result = .integer (x - y)) ∨
+      ∃ float, result = .float float := by
+  unfold «-/2» at returned
+  split at returned
+  · cases returned
+    exact .inl ⟨_, _, rfl, rfl, rfl⟩
+  all_goals first | exact .inr (float_elim_ok returned) | cases returned
+
 /-- Integer subtraction results cannot originate from a float or another term kind. -/
 @[simp] theorem «-/2_integer_result» (left : Term) (right value : Int) :
     «-/2» left (.integer right) = .ok (.integer value) ↔ left = .integer (value + right) := by
@@ -224,6 +252,12 @@ def «//2» : Term → Term → Except Exception Term
     (throw (.error (.atom "badarith"))) fun value => .ok (.float value)
   | _, _ => throw (.error (.atom "badarith"))
 
+/-- A quotient that returns is a float, whatever the kinds of its operands. -/
+theorem «//2_ok» {left right result : Term} (returned : «//2» left right = .ok result) :
+    ∃ float, result = .float float := by
+  unfold «//2» at returned
+  split at returned <;> first | exact float_elim_ok returned | cases returned
+
 def «*/2» : Term → Term → Except Exception Term
   | .integer x, .integer y => .ok (.integer (x * y))
   | .float x, .float y => (x.mul y).elim
@@ -236,6 +270,16 @@ def «*/2» : Term → Term → Except Exception Term
 
 @[simp↓, cbv_eval] theorem «*/2_integers» (left right : Int) :
     «*/2» (.integer left) (.integer right) = .ok (.integer (left * right)) := by rfl
+
+/-- A product that returns is the integer product of two integers, or a float. -/
+theorem «*/2_ok» {left right result : Term} (returned : «*/2» left right = .ok result) :
+    (∃ x y, left = .integer x ∧ right = .integer y ∧ result = .integer (x * y)) ∨
+      ∃ float, result = .float float := by
+  unfold «*/2» at returned
+  split at returned
+  · cases returned
+    exact .inl ⟨_, _, rfl, rfl, rfl⟩
+  all_goals first | exact .inr (float_elim_ok returned) | cases returned
 
 private theorem «*/2_integer_float_eq» (n : Int) (value : Term.FiniteFloat) :
     «*/2» (.integer n) (.float value) = floatResult (Term.FiniteFloat.ofInt n >>= (·.mul value)) := by
