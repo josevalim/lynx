@@ -152,6 +152,14 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
       Unhygienic.run `($run $computation = $ok $trueTerm)
     let everyRunEnds (computation : TSyntax `term) : TSyntax `term :=
       Unhygienic.run `($everyRun $computation ($ok $trueTerm))
+    -- Each input is canonical (`Lynx.Term.Canonical`), which covers every
+    -- value, so exactly equal inputs are equal. These hypotheses follow the
+    -- inputs and precede the law's own precondition, so that a law applied to
+    -- its inputs and their proofs states that `requires` implies `ensures`.
+    let canonicalType := mkIdent ``Lynx.Term.Canonical
+    let binders := binders ++ params.map fun (p : Ident) =>
+      let canonical := fresh ("canonical_" ++ p.getId.toString (escape := false))
+      Unhygienic.run `(bracketedBinder| ($canonical : $canonicalType $p))
     -- A precondition is assumed directly only when it makes no runtime requests:
     -- it then returns `Except`, so the statement is equivalent to running it.
     let binders := match requirement with

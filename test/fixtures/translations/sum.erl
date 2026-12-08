@@ -9,7 +9,7 @@ cases x <;> simp [«sum_singleton_requires/1», «sum_singleton_ensures/1», Erl
 -law #{name => {sum_singleton_again, [y]}, requires => sum_singleton_requires,
        ensures => sum_singleton_ensures,
        proof => ~"""
-exact «sum_singleton/1» y requires
+exact «sum_singleton/1» y canonical_y requires
 """}.
 
 sum(List) -> lists:sum(List).
