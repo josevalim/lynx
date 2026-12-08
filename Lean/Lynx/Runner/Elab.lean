@@ -790,7 +790,7 @@ private meta def proveChecked (native : Bool) : TacticM Unit := do
     evalTactic (← `(tactic| refine Lynx.Concurrent.Checked.everyElapsed fun _ => ?_))
     evalTactic (← `(tactic| lynx_concurrent_kernel))
 
-/-- Prove a law as the runner states it, checking it as it trusts: in
+/-- Prove a law over concurrent code as the runner states it, checking it as it trusts: in
 compiled code (`lynx_concurrent_native`) when it trusts native evaluation
 (`trust: :native`), and otherwise in the kernel (`lynx_concurrent_kernel`).
 
@@ -841,9 +841,11 @@ syntax (name := checkTactic) "lynx_check" (ppSpace "(" ident " := " num ")")* : 
     if native then evalTactic (← `(tactic| lynx_concurrent_native))
     else evalTactic (← `(tactic| lynx_concurrent_kernel))
   else
-    throwError "lynx_check expects a law's statement as the runner states it, `∃ depth, Lynx.concurrent …`, \
-      `Lynx.reachable …`, `Lynx.Servers.concurrent …`, `Lynx.Servers.reachable …` or \
-      `Lynx.Servers.safely …`, or a goal `Lynx.Concurrent.Checked accept depth computation` or `lhs = true`"
+    throwError "lynx_check proves laws over concurrent code, whose statements the runner gives as \
+      `Lynx.concurrent`, `Lynx.reachable` or `Lynx.Servers.…`, and this goal is not one. Prove laws over \
+      pure, apply and sequential code directly, unfolding the functions they call with `simp` or `cbv`, \
+      as in `exact ⟨0, fun _ _ => by simp [«law:ensures/0», …]⟩` for an `∃ bound, ∀ depth` statement. \
+      See \"Writing proofs\" in the docs of `Lynx`"
 
 end Kernel
 
