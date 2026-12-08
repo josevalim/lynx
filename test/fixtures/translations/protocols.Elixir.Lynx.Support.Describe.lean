@@ -30,7 +30,7 @@ def «impl_for/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
               (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
             lynxBody lynxNext)
           (fun lynxMatchNext =>
-            match _0 with
+            match (generalizing := false) _0 with
             | lynxMap26 =>
               match (Lynx.Term.getMapKeys [Lynx.Term.atom "__struct__"] lynxMap26) with
               | [lynxMapGroup15_0] =>
@@ -42,10 +42,10 @@ def «impl_for/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
                 | _ => lynxLabel_map_group_15 ()
               | _ => lynxMatchNext ())
           (fun (_ : Unit) =>
-            match _0 with
+            match (generalizing := false) _0 with
             | _ => lynxLabel_map_group_15 ()))
       (fun (_ : Unit) =>
-        match _0 with
+        match (generalizing := false) _0 with
         | vMap => pure (Lynx.Term.atom "Elixir.Lynx.Support.Describe.Any"))
   | vOther => pure (Lynx.Term.atom "Elixir.Lynx.Support.Describe.Any")
 

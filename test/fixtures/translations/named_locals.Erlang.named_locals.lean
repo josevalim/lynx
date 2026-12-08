@@ -365,7 +365,7 @@ def «-binary_generator/1-lc$^0/1-/1» (_2 : Lynx.Term) : Except Lynx.Exception 
                 | _1 => pure Lynx.Term.nil
               | _ => lynxMatchNext ())
             (fun (_ : Unit) =>
-              match _2 with
+              match (generalizing := false) _2 with
               | _3 =>
                 Except.error
                   (Lynx.Exception.error (Lynx.Term.tuple #[Lynx.Term.atom "bad_generator", _3])))))
@@ -429,7 +429,7 @@ def «-bits_generator/1-lc$^0/1-/1» (_2 : Lynx.Term) : Except Lynx.Exception Ly
                 | _1 => pure Lynx.Term.nil
               | _ => lynxMatchNext ())
             (fun (_ : Unit) =>
-              match _2 with
+              match (generalizing := false) _2 with
               | _3 =>
                 Except.error
                   (Lynx.Exception.error (Lynx.Term.tuple #[Lynx.Term.atom "bad_generator", _3])))))
@@ -476,7 +476,7 @@ def «-binary_generator_strict/1-lc$^0/1-/1» (_2 : Lynx.Term) : Except Lynx.Exc
                     (Lynx.Exception.error (Lynx.Term.tuple #[Lynx.Term.atom "badmatch", _1]))
               | _ => lynxMatchNext ())
             (fun (_ : Unit) =>
-              match _2 with
+              match (generalizing := false) _2 with
               | _3 =>
                 Except.error
                   (Lynx.Exception.error (Lynx.Term.tuple #[Lynx.Term.atom "bad_generator", _3])))))
@@ -525,7 +525,7 @@ def «-utf8_generator/1-lc$^0/1-/1» (_2 : Lynx.Term) : Except Lynx.Exception Ly
                 | _1 => pure Lynx.Term.nil
               | _ => lynxMatchNext ())
             (fun (_ : Unit) =>
-              match _2 with
+              match (generalizing := false) _2 with
               | _3 =>
                 Except.error
                   (Lynx.Exception.error (Lynx.Term.tuple #[Lynx.Term.atom "bad_generator", _3])))))
@@ -579,7 +579,7 @@ def «-sized_generator/2-lc$^0/1-/2» (_3 : Lynx.Term) (_0 : Lynx.Term) :
                   | _2 => pure Lynx.Term.nil
                 | _ => lynxMatchNext ())
               (fun (_ : Unit) =>
-                match _3 with
+                match (generalizing := false) _3 with
                 | _4 =>
                   Except.error
                     (Lynx.Exception.error
@@ -611,7 +611,7 @@ def «-binary_to_binary/1-lbc$^0/2-/2» (_4 : Lynx.Term) (_3 : Lynx.Term) :
         (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
       lynxBody lynxNext)
     (fun lynxMatchNext =>
-      match _3 with
+      match (generalizing := false) _3 with
       | _7 =>
         Lynx.Term.Bitstring.extract
           (Lynx.Term.Bitstring.matchInteger _4 (Lynx.Term.integer 8) 1 Bool.false Bool.false)
@@ -625,7 +625,7 @@ def «-binary_to_binary/1-lbc$^0/2-/2» (_4 : Lynx.Term) (_3 : Lynx.Term) :
                   match (lynxBits12) with
                   | _2 => do
                     let _9 ←
-                      Except.bind (Lynx.Term.Bitstring.binarySegment _3 (Lynx.Term.atom "all") 1)
+                      Except.bind (Lynx.Term.Bitstring.binarySegment _7 (Lynx.Term.atom "all") 1)
                           (fun lynxBinarySegment =>
                             Except.bind
                               (Except.bind
@@ -649,7 +649,7 @@ def «-binary_to_binary/1-lbc$^0/2-/2» (_4 : Lynx.Term) (_3 : Lynx.Term) :
             (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
           lynxBody lynxNext)
         (fun lynxMatchNext =>
-          match _3 with
+          match (generalizing := false) _3 with
           | _7 =>
             Lynx.Term.Bitstring.extract
               (Lynx.Term.Bitstring.matchInteger _4 (Lynx.Term.integer 8) 1 Bool.false Bool.false)
@@ -661,7 +661,7 @@ def «-binary_to_binary/1-lbc$^0/2-/2» (_4 : Lynx.Term) (_3 : Lynx.Term) :
                     match (Lynx.Term.Bitstring.matchTail lynxBits14 (Lynx.Term.atom "all") 1) with
                     | Bool.true =>
                       match (lynxBits14) with
-                      | _2 => «-binary_to_binary/1-lbc$^0/2-/2» _2 _3
+                      | _2 => «-binary_to_binary/1-lbc$^0/2-/2» _2 _7
                     | _ => lynxMatchNext ())
                   (fun _ => lynxMatchNext ()))
               (fun _ => lynxMatchNext ()))
@@ -672,15 +672,15 @@ def «-binary_to_binary/1-lbc$^0/2-/2» (_4 : Lynx.Term) (_3 : Lynx.Term) :
                 (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
               lynxBody lynxNext)
             (fun lynxMatchNext =>
-              match _3 with
+              match (generalizing := false) _3 with
               | _7 =>
                 match (Lynx.Term.Bitstring.matchTail _4 (Lynx.Term.atom "all") 1) with
                 | Bool.true =>
                   match (_4) with
-                  | _2 => pure _3
+                  | _2 => pure _7
                 | _ => lynxMatchNext ())
             (fun (_ : Unit) =>
-              match _4, _3 with
+              match (generalizing := false) _4, _3 with
               | _6, _5 =>
                 Except.error
                   (Lynx.Exception.error (Lynx.Term.tuple #[Lynx.Term.atom "bad_generator", _6])))))
@@ -732,7 +732,7 @@ mutual
                   | _2 => pure Lynx.Term.nil
                 | _ => lynxMatchNext ())
               (fun (_ : Unit) =>
-                match _4 with
+                match (generalizing := false) _4 with
                 | _5 =>
                   Except.error
                     (Lynx.Exception.error
@@ -785,7 +785,7 @@ mutual
                   | _3 => «-binary_nested/2-lc$^0/1-/2» _2 _1
                 | _ => lynxMatchNext ())
               (fun (_ : Unit) =>
-                match _6 with
+                match (generalizing := false) _6 with
                 | _7 =>
                   Except.error
                     (Lynx.Exception.error
@@ -863,7 +863,7 @@ def «-binary_zip/2-zlc$^0/2-/2» (_5 : Lynx.Term) (_4 : Lynx.Term) :
                   | _ => lynxMatchNext ()
               | _ => lynxMatchNext ())
             (fun (_ : Unit) =>
-              match _5, _4 with
+              match (generalizing := false) _5, _4 with
               | _7, _6 =>
                 Except.error
                   (Lynx.Exception.error
@@ -917,7 +917,7 @@ mutual
                   | _2 => pure Lynx.Term.nil
                 | _ => lynxMatchNext ())
               (fun (_ : Unit) =>
-                match _5 with
+                match (generalizing := false) _5 with
                 | _6 =>
                   Except.error
                     (Lynx.Exception.error

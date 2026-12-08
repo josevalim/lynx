@@ -80,7 +80,7 @@ def «nested/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
         | _ => lynxMatchNext ()
       | _0 => lynxMatchNext ())
     (fun (_ : Unit) =>
-      match _0 with
+      match (generalizing := false) _0 with
       | _2 => pure (Lynx.Term.atom "no"))
 
 def «conflict/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -98,7 +98,7 @@ def «conflict/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
           (fun _ => pure vX) lynxMatchNext
       | _0 => lynxMatchNext ())
     (fun (_ : Unit) =>
-      match _0 with
+      match (generalizing := false) _0 with
       | _4 => pure (Lynx.Term.atom "no"))
 
 def «repeated/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -116,7 +116,7 @@ def «repeated/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
           (fun _ => pure vX) lynxMatchNext
       | _0 => lynxMatchNext ())
     (fun (_ : Unit) =>
-      match _0 with
+      match (generalizing := false) _0 with
       | _5 => pure (Lynx.Term.atom "no"))
 
 def «negated/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -125,15 +125,15 @@ def «negated/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
         (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
       lynxBody lynxNext)
     (fun lynxMatchNext =>
-      match _0 with
+      match (generalizing := false) _0 with
       | vX =>
         Lynx.Except.guard
           (do
-            let _1 ← Erlang.erlang.«is_integer/1» _0
+            let _1 ← Erlang.erlang.«is_integer/1» vX
             Erlang.erlang.«not/1» _1)
           (fun _ => pure vX) lynxMatchNext)
     (fun (_ : Unit) =>
-      match _0 with
+      match (generalizing := false) _0 with
       | _3 => pure (Lynx.Term.atom "no"))
 
 def «disjunction/2» (_0 : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -159,7 +159,7 @@ def «disjunction/2» (_0 : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.Exception 
           (fun _ => pure vX) lynxMatchNext
       | _0, _1 => lynxMatchNext ())
     (fun (_ : Unit) =>
-      match _0, _1 with
+      match (generalizing := false) _0, _1 with
       | _9, _10 => pure (Lynx.Term.atom "no"))
 
 def «chain/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -168,14 +168,14 @@ def «chain/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
         (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
       lynxBody lynxNext)
     (fun lynxMatchNext =>
-      match _0 with
+      match (generalizing := false) _0 with
       | vX =>
         Lynx.Except.guard
           (Except.ok
-            (Lynx.Term.isMember _0 [Lynx.Term.integer 1, Lynx.Term.integer 2, Lynx.Term.integer 3]))
+            (Lynx.Term.isMember vX [Lynx.Term.integer 1, Lynx.Term.integer 2, Lynx.Term.integer 3]))
           (fun _ => pure (Lynx.Term.atom "yes")) lynxMatchNext)
     (fun (_ : Unit) =>
-      match _0 with
+      match (generalizing := false) _0 with
       | _7 => pure (Lynx.Term.atom "no"))
 
 def «names/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -184,16 +184,16 @@ def «names/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
         (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
       lynxBody lynxNext)
     (fun lynxMatchNext =>
-      match _0 with
+      match (generalizing := false) _0 with
       | vX =>
         Lynx.Except.guard
           (Except.ok
-            (Lynx.Term.isMember _0
+            (Lynx.Term.isMember vX
               [Lynx.Term.atom "ok", Lynx.Term.atom "error",
                 Lynx.Term.bitstring ⟨#[120]⟩ 0 (Lynx.Term.Bitstring.valid_aligned _)]))
           (fun _ => pure (Lynx.Term.atom "yes")) lynxMatchNext)
     (fun (_ : Unit) =>
-      match _0 with
+      match (generalizing := false) _0 with
       | _7 => pure (Lynx.Term.atom "no"))
 
 def «numbers/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
@@ -202,14 +202,14 @@ def «numbers/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
         (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
       lynxBody lynxNext)
     (fun lynxMatchNext =>
-      match _0 with
+      match (generalizing := false) _0 with
       | vX =>
         Lynx.Except.guard
-          (Lynx.Except.orElse (Erlang.erlang.«==/2» _0 (Lynx.Term.integer 1))
-            (Erlang.erlang.«==/2» _0 (Lynx.Term.integer 2)))
+          (Lynx.Except.orElse (Erlang.erlang.«==/2» vX (Lynx.Term.integer 1))
+            (Erlang.erlang.«==/2» vX (Lynx.Term.integer 2)))
           (fun _ => pure (Lynx.Term.atom "yes")) lynxMatchNext)
     (fun (_ : Unit) =>
-      match _0 with
+      match (generalizing := false) _0 with
       | _5 => pure (Lynx.Term.atom "no"))
 
 def «short_circuit/2» (_0 : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.Exception Lynx.Term := do
@@ -231,7 +231,7 @@ def «outer/2» (_0 : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.Exception Lynx.T
         Lynx.Except.guard (Erlang.erlang.«is_integer/1» _0) (fun _ => pure vZ) lynxMatchNext
       | _1 => lynxMatchNext ())
     (fun (_ : Unit) =>
-      match _1 with
+      match (generalizing := false) _1 with
       | _5 => pure (Lynx.Term.atom "no"))
 
 end

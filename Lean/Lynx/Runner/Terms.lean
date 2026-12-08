@@ -94,6 +94,50 @@ private structure DecodeState where
 
 private abbrev DecodeM := ReaderT Lean.Environment (StateT DecodeState (Except String))
 
+/-- Replaces the identifiers of a substitution. -/
+private partial def substitute (substitution : Array (Name × Syntax)) : Syntax → Syntax
+  | stx@(.ident ..) => ((substitution.find? (·.1 == stx.getId)).map (·.2)).getD stx
+  | .node info kind args => .node info kind (args.map (substitute substitution))
+  | stx => stx
+
+/-- Whether syntax mentions an identifier. -/
+private partial def mentions (name : Name) : Syntax → Bool
+  | stx@(.ident ..) => stx.getId == name
+  | .node _ _ args => args.any (mentions name)
+  | _ => false
+
+/-- Whether syntax binds an identifier again: in a match alternative, a `fun`, or a `let`, `have`
+or `do` declaration, the binding forms the decoder emits. -/
+private partial def rebinds (name : Name) : Syntax → Bool
+  | .node _ kind args =>
+    let here := if kind == ``Lean.Parser.Term.matchAlt then mentions name (args[1]?.getD .missing)
+      else if kind == ``Lean.Parser.Term.basicFun || kind == ``Lean.Parser.Term.letIdDecl ||
+        kind == ``Lean.Parser.Term.letPatDecl ||
+        kind == ``Lean.Parser.Term.doIdDecl || kind == ``Lean.Parser.Term.doPatDecl then
+        mentions name (args[0]?.getD .missing)
+      else false
+    here || args.any (rebinds name)
+  | _ => false
+
+/-- A match whose single alternative only binds variables to variables, as
+`match _0 with | vX => body`, generalized by hand: the body refers to `vX` in place of `_0`, and
+the match does not generalize. Lean's `partial_fixpoint` cannot prove monotone a later match on a
+binding Lean generalized against a constructor (`Dependent elimination failed: Failed to solve
+equation vX = ...`). Core refers to both names in a clause, as its guards do to the parameter, so
+replacing `_0` keeps facts about it about `vX` for termination proofs, as generalizing would, and
+keeps the Erlang names proofs refer to. A body that binds `vX` again keeps the ordinary match. -/
+private def renaming? (exprs pats : Array (TSyntax `term)) (body : TSyntax `term) :
+    Option (TSyntax `term) := do
+  if exprs.isEmpty || pats.size != exprs.size then none
+  let mut substitution : Array (Name × Syntax) := #[]
+  for pat in pats, expr in exprs do
+    if pat.raw.isOfKind ``Lean.Parser.Term.hole then continue
+    unless pat.raw.isIdent && pat.raw.getId.isAtomic && expr.raw.isIdent && expr.raw.getId.isAtomic do none
+    if rebinds pat.raw.getId body.raw then none
+    substitution := substitution.push (expr.raw.getId, mkIdent pat.raw.getId)
+  let body : TSyntax `term := ⟨substitute substitution body.raw⟩
+  some (Unhygienic.run `(match (generalizing := false) $[$exprs:term],* with | $[$pats:term],* => $body))
+
 /-- A `match` of the alternatives, split into a chain of matches of at most
 `chunkClauses` alternatives, each ending with one that matches the rest. Lean's
 `partial_fixpoint` proves monotonicity by splitting matches, which large flat
@@ -101,6 +145,9 @@ ones make too costly. The chained alternatives rebind variable discriminants
 to their own names, as `wildcards` give them. -/
 private def chunkedMatch (exprs wildcards : Array (TSyntax `term))
     (cases : Array (TSyntax ``Lean.Parser.Term.matchAlt)) : DecodeM (TSyntax `term) := do
+  if h : cases.size = 1 then
+    if let `(Lean.Parser.Term.matchAltExpr| | $pats,* => $body) := cases[0] then
+      if let some renamed := renaming? exprs pats.getElems body then return renamed
   let size := (← get).chunkClauses.getD cases.size
   let mut stop := cases.size
   let mut start := if stop > size then stop - size else 0
@@ -1482,8 +1529,8 @@ private partial def termMatch (map : FileMap) (info : Span)
                 | some pattern => catchAllPattern pattern
                 | none => pure true
               let matched := if keep.isEmpty then branch
-                else if catchAll then Unhygienic.run `(
-                  match $[$keptExprs:term],* with | $[$kept:term],* => $branch)
+                else if catchAll then (renaming? keptExprs kept branch).getD (Unhygienic.run `(
+                  match $[$keptExprs:term],* with | $[$kept:term],* => $branch))
                 else Unhygienic.run `(match $[$keptExprs:term],* with
                   | $[$kept:term],* => $branch | $[$keptWildcards:term],* => $fallback ())
               -- An applied lambda shares the continuation without leaving a recursive

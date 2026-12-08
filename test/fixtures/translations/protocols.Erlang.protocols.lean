@@ -73,7 +73,7 @@ def «size_undefined_ensures/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.T
             | _ => lynxMatchNext ()
           | _5, _4, _3 => lynxMatchNext ())
         (fun (_ : Unit) =>
-          match _5, _4, _3 with
+          match (generalizing := false) _5, _4, _3 with
           | _11, _12, _13 => Except.error (Lynx.Exception.withReason _13 _12)))
 
 def «describe_fallback_ensures/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term := do
