@@ -53,7 +53,11 @@ defmodule LynxTest do
 
       laws = [
         %{name: {:checked, [Lynx.var(:x)]}, ensures: :checked, proof: "rfl"},
-        %{name: {:another, [Lynx.var(:x)]}, ensures: :another, proof: ~LEAN"exact «checked/1» x canonical_x"}
+        %{
+          name: {:another, [Lynx.var(:x)]},
+          ensures: :another,
+          proof: ~LEAN"exact «checked/1» x canonical_x"
+        }
       ]
 
       assert [
