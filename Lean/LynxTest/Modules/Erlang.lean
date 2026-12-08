@@ -106,6 +106,24 @@ theorem addition_numeric_types :
       .ok (.float ⟨true, 1022, 0⟩) := by
   repeat' first | apply And.intro | rfl
 
+-- A float operand leaves only the float case of a result that returns, and a quotient is
+-- always a float, even of two integers.
+theorem arithmetic_float_results (value : Term.FiniteFloat) (other result : Term) :
+    («+/2» (.float value) other = .ok result → ∃ float, result = .float float) ∧
+    («-/2» other (.float value) = .ok result → ∃ float, result = .float float) ∧
+    («*/2» (.float value) other = .ok result → ∃ float, result = .float float) ∧
+    («//2» (.integer 1) (.integer 2) = .ok result → ∃ float, result = .float float) := by
+  refine ⟨fun returned => ?_, fun returned => ?_, fun returned => ?_, «//2_ok»⟩
+  · rcases «+/2_ok» returned with ⟨_, _, operand, _⟩ | float
+    · cases operand
+    · exact float
+  · rcases «-/2_ok» returned with ⟨_, _, _, operand, _⟩ | float
+    · cases operand
+    · exact float
+  · rcases «*/2_ok» returned with ⟨_, _, operand, _⟩ | float
+    · cases operand
+    · exact float
+
 -- Halfway sums choose the even significand; rounding may carry into the exponent.
 theorem addition_rounding :
     «+/2» (.float ⟨false, 1023, 0⟩) (.float ⟨false, 970, 0⟩) =
