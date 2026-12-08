@@ -144,18 +144,21 @@ defmodule Lynx.Commands do
          "file" => file,
          "module" => module,
          "time_ms" => time,
+         "import_ms" => import_time,
          "cached" => cached,
          "theorems" => theorems,
          "diagnostics" => diagnostics
        })
        when status in ["ok", "error", "skipped"] and is_binary(file) and is_binary(module) and
-              is_integer(time) and time >= 0 and is_boolean(cached) and
+              is_integer(time) and time >= 0 and is_integer(import_time) and
+              import_time in 0..time//1 and is_boolean(cached) and
               is_list(diagnostics) and is_list(theorems) do
     %{
       status: Map.fetch!(@statuses, status),
       file: file,
       module: module,
       time_ms: time,
+      import_ms: import_time,
       cached: cached,
       theorems: Enum.map(theorems, &decode_theorem!/1),
       diagnostics: Enum.map(diagnostics, &decode_diagnostic!/1)

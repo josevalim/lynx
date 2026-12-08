@@ -15,8 +15,10 @@ never imply a diagnostic column. Function and variable names retain their Erlang
 constructs and escapes their Lean identifiers.
 
 Each verified file emits `{"status": "ok" | "error" | "skipped", "file": ..., "module": ...,
-"time_ms": ..., "theorems": [...], "diagnostics": [...]}`. Time includes rendering, imports,
-elaboration, auditing, and artifact writing; shared runtime loading is excluded.
+"time_ms": ..., "import_ms": ..., "theorems": [...], "diagnostics": [...]}`. Time includes rendering,
+imports, elaboration, auditing, and artifact writing. Shared runtime loading is excluded.
+Import time is the part spent importing, including waiting for other files to import, as
+files take turns.
 Theorems report `name` (including `/arity`) and `time_ms` for each law, from its command
 until its proof is checked, while other laws elaborate alongside it.
 Cached and skipped files have no theorem timings because no elaboration occurs.
@@ -914,8 +916,8 @@ private def unimportable (entry : Json) (error : IO.Error) : Verified :=
   let module := (str entry "module").toOption.getD ""
   { report := Json.mkObj [
       ("status", toJson "error"), ("file", toJson file), ("module", toJson module),
-      ("time_ms", toJson 0), ("cached", toJson false), ("theorems", .arr #[]),
-      ("diagnostics", .arr #[diagnostic file module "error" error.toString])]
+      ("time_ms", toJson 0), ("import_ms", toJson 0), ("cached", toJson false),
+      ("theorems", .arr #[]), ("diagnostics", .arr #[diagnostic file module "error" error.toString])]
     source? := none, module? := none, artifacts := {} }
 
 /-- Whether an axiom is one `native_decide` or `lynx_concurrent_native` adds for the
@@ -974,7 +976,7 @@ private def verifyFile (files : Array Json) (entry : Json) (options : Array (TSy
         return {
           report := Json.mkObj [
             ("status", toJson "ok"), ("file", toJson origin), ("module", toJson moduleName),
-            ("time_ms", toJson ((← IO.monoMsNow) - started)),
+            ("time_ms", toJson ((← IO.monoMsNow) - started)), ("import_ms", toJson 0),
             ("cached", toJson true), ("theorems", .arr #[]), ("diagnostics", .arr saved)]
           source? := none, module? := some mainModule
           artifacts := artifacts.insert mainModule (cachedArtifacts (cacheDirectory / key))
@@ -983,9 +985,11 @@ private def verifyFile (files : Array Json) (entry : Json) (options : Array (TSy
   -- dependencies. Never decode all proofs against the bare runtime up front.
   -- Lean imports one module set at a time, so files take turns importing.
   let mut env := runtime.env
+  let importStarted ← IO.monoMsNow
   unless missingImport do
     try env ← importing.atomically (importFile runtime imports artifacts)
     catch error => return unimportable entry error
+  let importElapsed := (← IO.monoMsNow) - importStarted
   let mut file ← decodeFile files entry env options
   let mut source ← renderFile file env
   let sourceModule ← IO.ofExcept <| (identifier file.moduleName).run runtime.env |>.run' {}
@@ -1074,7 +1078,7 @@ private def verifyFile (files : Array Json) (entry : Json) (options : Array (TSy
     report := Json.mkObj [
       ("status", toJson status),
       ("file", toJson file.fileName), ("module", toJson file.moduleName),
-      ("time_ms", toJson elapsed),
+      ("time_ms", toJson elapsed), ("import_ms", toJson importElapsed),
       ("cached", toJson cacheHit), ("theorems", .arr theorems),
       ("diagnostics", .arr diagnostics)]
     source? := some (sourceModule.getId, source), module?, artifacts }

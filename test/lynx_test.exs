@@ -63,6 +63,7 @@ defmodule LynxTest do
                  module: "Elixir.LynxTest.Laws",
                  file: file,
                  time_ms: time,
+                 import_ms: import_time,
                  cached: cached
                },
                %{status: :ok, diagnostics: [], module: "Elixir.LynxTest.Laws._laws", file: file}
@@ -73,6 +74,7 @@ defmodule LynxTest do
 
       assert file == __ENV__.file
       assert is_integer(time) and time >= 0
+      assert import_time in 0..time
       assert is_boolean(cached)
       assert laws =~ "«checked/1»"
       assert laws =~ "«another/1»"
