@@ -832,12 +832,13 @@ defmodule Lynx do
 
   ```erlang
   -module(sum).
-  -export([sum/1, sum_empty_ensures/0]).
+  -export([sum/1, sum_singleton_requires/1, sum_singleton_ensures/1]).
 
   sum([]) -> 0;
   sum([X | Xs]) -> X + sum(Xs).
 
-  sum_empty_ensures() -> sum([]) == 0.
+  sum_singleton_requires(X) -> is_integer(X).
+  sum_singleton_ensures(X) -> sum([X]) == X.
   ```
 
   its law is verified with:
@@ -846,11 +847,18 @@ defmodule Lynx do
 
       Lynx.verify(:sum, [
         %{
-          name: {:sum_empty, []},
-          ensures: :sum_empty_ensures,
-          proof: ~LEAN"simp [«sum_empty_ensures/0», «sum/1»]"
+          name: {:sum_singleton, [Lynx.var(:x)]},
+          requires: :sum_singleton_requires,
+          ensures: :sum_singleton_ensures,
+          proof: ~LEAN\"""
+          cases x <;> simp [«sum_singleton_requires/1», «sum_singleton_ensures/1»,
+            Erlang.erlang.«is_integer/1», «sum/1», Erlang.erlang.«==/2»] at requires ⊢
+          \"""
         }
       ])
+
+  Laws over no variables check a single example, as a test would, so
+  `verify/3` warns about them unless they run concurrent code.
 
   ## Options
 

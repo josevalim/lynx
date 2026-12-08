@@ -42,13 +42,15 @@ def «size_list_ensures/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :
   let _1 ← Erlang.erlang.«length/1» _0
   Erlang.erlang.«=:=/2» _2 _1
 
-def «size_struct_ensures/0» : Except Lynx.Exception Lynx.Term := do
-  let _0 ←
-    «size/1»
+def «size_struct_ensures/2» (_0 : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
+  do
+  let _2 ←
+    pure
         (Lynx.Term.map
-          [(Lynx.Term.atom "x", Lynx.Term.integer 1), (Lynx.Term.atom "y", Lynx.Term.integer 2),
-            (Lynx.Term.atom "__struct__", Lynx.Term.atom "Elixir.Lynx.Support.Point")])
-  Erlang.erlang.«=:=/2» _0 (Lynx.Term.integer 2)
+          [(Lynx.Term.atom "__struct__", Lynx.Term.atom "Elixir.Lynx.Support.Point"),
+            (Lynx.Term.atom "x", _0), (Lynx.Term.atom "y", _1)])
+  let _3 ← «size/1» _2
+  Erlang.erlang.«=:=/2» _3 (Lynx.Term.integer 2)
 
 def «size_undefined_ensures/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
   Lynx.Except.tryWith («size/1» _0) (fun _1 => pure (Lynx.Term.atom "false"))
@@ -61,10 +63,10 @@ def «size_undefined_ensures/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.T
           lynxBody lynxNext)
         (fun lynxMatchNext =>
           match _5, _4, _3 with
-          | Lynx.Term.atom "error", lynxMap83, _9 =>
+          | Lynx.Term.atom "error", lynxMap89, _9 =>
             match
               (Lynx.Term.getMapKeys [Lynx.Term.atom "__struct__", Lynx.Term.atom "value"]
-                lynxMap83) with
+                lynxMap89) with
             | [Lynx.Term.atom "Elixir.Protocol.UndefinedError", _8] =>
               Lynx.Except.guard (Erlang.erlang.«=:=/2» _8 _0)
                 (fun _ => pure (Lynx.Term.atom "true")) lynxMatchNext

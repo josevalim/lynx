@@ -843,9 +843,10 @@ syntax (name := checkTactic) "lynx_check" (ppSpace "(" ident " := " num ")")* : 
   else
     throwError "lynx_check proves laws over concurrent code, whose statements the runner gives as \
       `Lynx.concurrent`, `Lynx.reachable` or `Lynx.Servers.…`, and this goal is not one. Prove laws over \
-      pure, apply and sequential code directly, unfolding the functions they call with `simp` or `cbv`, \
-      as in `exact ⟨0, fun _ _ => by simp [«law:ensures/0», …]⟩` for an `∃ bound, ∀ depth` statement. \
-      See \"Writing proofs\" in the docs of `Lynx`"
+      pure, apply and sequential code as other Lean theorems: unfold the translated functions they call \
+      and argue by cases or induction on the law's variables. For an `∃ bound, ∀ depth` statement, \
+      start with `refine ⟨bound, fun depth le => ?_⟩`, choosing a bound on the call depth the law \
+      needs. See \"Writing proofs\" in the docs of `Lynx`"
 
 end Kernel
 
