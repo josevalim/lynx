@@ -2173,6 +2173,24 @@ defmodule Lynx.TranslationTest do
                |> Translation.translate(:recorded_caller, [{:entry, 1}])
     end
 
+    test "translates cover-compiled modules from the BEAM file they were compiled from" do
+      Mix.ensure_application!(:tools)
+      {:ok, Lynx.Support.Covered} = :cover.compile_beam(Lynx.Support.Covered)
+      assert :code.which(Lynx.Support.Covered) == :cover_compiled
+
+      caller =
+        cerl("""
+        -module(covered_caller).
+        -export([entry/1]).
+        entry(X) -> 'Elixir.Lynx.Support.Covered':double(X).
+        """)
+
+      assert %Translation{} =
+               Translation.new()
+               |> Translation.add({"caller.erl", caller})
+               |> Translation.translate(:covered_caller, [{:entry, 1}])
+    end
+
     test "asks modules compiled in memory to use Lynx.Recorder" do
       defmodule Unrecorded do
         def double(x), do: x * 2
