@@ -15,10 +15,12 @@ defmodule Lynx.Case do
   Each group registers one ExUnit test of type `:laws`. Run groups with
   `mix test --only laws`.
 
-  Set `LYNX_DEBUG=lean` to print each translated module's reported
-  verification time in milliseconds, status, and whether it was cached,
-  as well as the elaboration time of any law. The translated .lean files are
-  also written by module path to `tmp/<test module>/<group>/` for inspection.
+  Set `LYNX_DEBUG=lean` to print each translated module's status, whether it
+  was cached, and its verification time in milliseconds, followed by the time
+  it spent importing other modules, as well as the elaboration time of each
+  law. Laws elaborate in parallel, so their times overlap. See `Lynx.verify/3`
+  for what each time includes. The translated .lean files are also written by
+  module path to `tmp/<test module>/<group>/` for inspection.
   Set `LYNX_DEBUG=olean` to also write the compiled `.olean` files of every
   verified module next to its source, so Lean tools such as profilers can load
   the translated modules by adding the directory to `LEAN_PATH`.
@@ -1374,8 +1376,18 @@ defmodule Lynx.Case do
             :skipped -> "Skipped"
           end
 
-        cached = if report.cached, do: ", cached", else: ""
-        IO.puts("#{prefix} #{report.module} in #{report.time_ms}ms (#{report.status}#{cached})")
+        # The module's own time comes first, as its imports wait on other modules.
+        details =
+          cond do
+            report.cached -> "cached, "
+            report.import_ms > 0 -> "plus #{report.import_ms}ms importing, "
+            true -> ""
+          end
+
+        IO.puts(
+          "#{prefix} #{report.module} in #{report.time_ms - report.import_ms}ms " <>
+            "(#{details}#{report.status})"
+        )
 
         last_index = length(report.theorems) - 1
 

@@ -650,6 +650,7 @@ defmodule Lynx do
           file: String.t(),
           module: String.t(),
           time_ms: non_neg_integer(),
+          import_ms: non_neg_integer(),
           cached: boolean(),
           theorems: [%{name: String.t(), time_ms: non_neg_integer()}],
           diagnostics: [diagnostic()]
@@ -774,8 +775,15 @@ defmodule Lynx do
   `status: :ok` to establish successful verification.
 
   Reports also include the source `:file`, translated `:module` name, `:time_ms`,
-  and whether a cached result was used (`:cached`). See `t:report/0` and
-  `t:diagnostic/0` for the complete structure.
+  `:import_ms`, and whether a cached result was used (`:cached`). See `t:report/0`
+  and `t:diagnostic/0` for the complete structure.
+
+  `:time_ms` is the module's verification time in milliseconds, which includes
+  importing the modules it depends on, translating it to Lean, elaborating it,
+  auditing its laws' axioms, and writing its compiled module. `:import_ms` is
+  the part spent importing. Modules verify in parallel but import one at a time,
+  so it includes waiting for other modules to import. Cached and skipped modules
+  import nothing.
 
   `:theorems` lists each law's name (including its arity) and elaboration time in
   milliseconds. Laws elaborate in parallel, so each time is measured from the start
