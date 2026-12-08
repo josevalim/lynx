@@ -193,6 +193,17 @@ def «last/1» (subject : Term) : Except Exception Term :=
     | none => badarg
   | none => badarg
 
+/-- The byte at a zero-based index of a binary. OTP also rejects indexes from
+`(2^64 - 1) / 8` on, which no binary reaches. -/
+def «at/2» (subject index : Term) : Except Exception Term :=
+  match bytes? subject, index with
+  | some bytes, .integer n =>
+    if n < 0 then badarg
+    else match bytes[n.toNat]? with
+      | some byte => .ok (.integer byte.toNat)
+      | none => badarg
+  | _, _ => badarg
+
 end Erlang.binary
 
 namespace Lynx.Binary
@@ -453,6 +464,12 @@ theorem last_binary (bytes : List UInt8) (nonempty : bytes ≠ []) :
     «last/1» (.bitstring ⟨bytes.toArray⟩ 0 (Term.Bitstring.valid_aligned _)) =
       .ok (.integer (bytes.getLast nonempty).toNat) := by
   simp [«last/1», bytes?_binary, List.getLast?_eq_some_getLast nonempty]
+
+/-- The byte at an index within a binary. -/
+theorem at_binary (bytes : List UInt8) (n : Nat) (within : n < bytes.length) :
+    «at/2» (.bitstring ⟨bytes.toArray⟩ 0 (Term.Bitstring.valid_aligned _)) (.integer n) =
+      .ok (.integer bytes[n].toNat) := by
+  simp [«at/2», bytes?_binary, within, Int.not_lt.mpr (Int.natCast_nonneg n)]
 
 private theorem unsignedBytes_value : ∀ (fuel n : Nat), n < fuel →
     (unsignedBytes fuel n).foldr (fun byte value => value * 256 + byte.toNat) 0 = n ∧

@@ -197,7 +197,8 @@
   "last/1": {"pure": true},
   "encode_unsigned/1": {"pure": true},
   "copy/2": {"pure": true},
-  "copy/1": {"pure": true}},
+  "copy/1": {"pure": true},
+  "at/2": {"pure": true}},
  "Elixir.Lynx.Client":
  {"choose/1": {"pure": false}, "__choices__/1": {"pure": false}},
  "Elixir.GenServer":
