@@ -74,7 +74,7 @@ defmodule Lynx.Case do
   Defines a callable law and includes it in the current laws group.
 
   The law must be declared in a `laws/2` block. The first argument is a local
-  function declaration, such as `checked(x)` or `sum_empty`. Arguments must be
+  function declaration, such as `checked(x)` or `sum_append(l, r)`. Arguments must be
   distinct named variables: patterns, literals, and `_` are not accepted. Those
   names become the Lean theorem parameters.
 

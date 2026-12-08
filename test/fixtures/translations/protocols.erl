@@ -1,7 +1,7 @@
 -module(protocols).
 -export([size/1, describe/2, depth/1,
          size_list_requires/1, size_list_ensures/1,
-         size_struct_ensures/0,
+         size_struct_ensures/2,
          size_undefined_requires/1, size_undefined_ensures/1,
          describe_fallback_requires/1, describe_fallback_ensures/1,
          depth_nested_requires/1, depth_nested_ensures/1]).
@@ -24,9 +24,9 @@ cases h : Erlang.erlang.«length/1» list with
 """}.
 
 %% Structs dispatch to their own implementation, not the one for maps.
--law #{name => {size_struct, []}, ensures => size_struct_ensures,
+-law #{name => {size_struct, [x, y]}, ensures => size_struct_ensures,
        proof => ~"""
-simp [«size_struct_ensures/0», «size/1», Elixir.Lynx.Support.Size.«size/1»,
+simp [«size_struct_ensures/2», «size/1», Elixir.Lynx.Support.Size.«size/1»,
   Elixir.Lynx.Support.Size.«impl_for!/1», Elixir.Lynx.Support.Size.«impl_for/1»,
   Elixir.Lynx.Support.Size.Lynx.Support.Point.«size/1», Erlang.erlang.«=:=/2»,
   Lynx.Term.getMapKeys]
@@ -74,7 +74,7 @@ depth(Data) -> 'Elixir.Lynx.Support.Depth':depth(Data).
 size_list_requires(List) -> length(List) >= 0.
 size_list_ensures(List) -> size(List) =:= length(List).
 
-size_struct_ensures() -> size(#{'__struct__' => 'Elixir.Lynx.Support.Point', x => 1, y => 2}) =:= 2.
+size_struct_ensures(X, Y) -> size(#{'__struct__' => 'Elixir.Lynx.Support.Point', x => X, y => Y}) =:= 2.
 
 size_undefined_requires(Value) -> is_float(Value).
 size_undefined_ensures(Value) ->

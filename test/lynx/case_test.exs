@@ -55,17 +55,20 @@ defmodule Lynx.CaseTest do
       laws "reached" do
         cutoff &__MODULE__.unavailable/1
 
-        law cannot_claim_return,
-          ensures: choose(false),
+        law cannot_claim_return(value),
+          requires: value === false,
+          ensures: choose(value),
           proof: ~LEAN"""
-          simp [«cannot_claim_return:ensures/0», «choose/1», «unavailable/1»]
+          cases value <;> simp [«cannot_claim_return:requires/1», Erlang.erlang.«=:=/2»] at requires
+          subst requires
+          simp [«cannot_claim_return:ensures/1», «choose/1», «unavailable/1»]
           """
       end
 
       # Without cutting off its implementations, a protocol call reaches
       # functions that cannot be translated.
       laws "uncut" do
-        law uncut, ensures: unique([]) == []
+        law uncut(value), requires: value == [], ensures: unique(value) == []
       end
     end
 
@@ -78,7 +81,7 @@ defmodule Lynx.CaseTest do
     assert results == %{failures: 2, skipped: 0, total: 3, excluded: 0}, output
     refute output =~ "laws cut"
     assert output =~ "laws reached"
-    assert output =~ "proof for law cannot_claim_return() failed"
+    assert output =~ "proof for law cannot_claim_return(value) failed"
     assert output =~ "laws uncut"
     assert output =~ "CompileError"
     assert output =~ "Enumerable.File.Stream.reduce/3"
@@ -161,9 +164,15 @@ defmodule Lynx.CaseTest do
           simp [«pongs:ensures/1», «pong/1».eq_def, «ping/1».eq_def]
           """
 
-        law empty,
-          ensures: skip([]) == nil,
-          proof: ~LEAN"simp [«empty:ensures/0», «skip/1».eq_def, Erlang.erlang.«==/2»]"
+        law empty(list),
+          requires: list == [],
+          ensures: skip(list) == nil,
+          proof: ~LEAN"""
+          have empty : list = .nil := by
+            simpa [«empty:requires/1», Erlang.erlang.«==/2»] using requires
+          subst list
+          simp [«empty:ensures/1», «skip/1».eq_def, Erlang.erlang.«==/2»]
+          """
 
         law sends_in_order,
           ensures: sent(2) == [2, 1],
@@ -180,10 +189,10 @@ defmodule Lynx.CaseTest do
           lynx_check (depth := 3)
           """
 
-        law warns,
+        law warns(value),
           ensures: true,
           proof: ~LEAN"""
-          simp [«warns:ensures/0», Nat.add_zero]
+          simp [«warns:ensures/1», Nat.add_zero]
           """
       end
     end
@@ -202,6 +211,7 @@ defmodule Lynx.CaseTest do
     assert warnings =~ "warning: This simp argument is unused"
     assert warnings =~ "Nat.add_zero"
     assert warnings =~ "└─ test/lynx/case_test.exs:"
+    refute warnings =~ "has no variables"
   end
 
   test "preludes are available to suffixes and remain group scoped" do
@@ -227,13 +237,13 @@ defmodule Lynx.CaseTest do
           simp [«stops:ensures/1», «increment/1».eq_def]
           """
 
-        law finished, ensures: true, proof: ~LEAN"have := PreludeTest.truth; test_finish"
+        law finished(value), ensures: true, proof: ~LEAN"have := PreludeTest.truth; test_finish"
       end
 
       laws "independent registration" do
         prelude "case_test/independent"
 
-        law independent,
+        law independent(value),
           ensures: true,
           proof: ~LEAN"""
           fail_if_success test_finish
@@ -242,7 +252,7 @@ defmodule Lynx.CaseTest do
       end
 
       laws "without registration" do
-        law unavailable, ensures: true, proof: ~LEAN"test_finish"
+        law unavailable(value), ensures: true, proof: ~LEAN"test_finish"
       end
     end
 
@@ -254,7 +264,7 @@ defmodule Lynx.CaseTest do
 
     assert output =~ "laws without registration"
     refute output =~ "laws custom syntax ("
-    assert output =~ "proof for law unavailable() failed"
+    assert output =~ "proof for law unavailable(value) failed"
   end
 
   test "postludes share lemmas about translated code and remain group scoped" do
@@ -267,19 +277,33 @@ defmodule Lynx.CaseTest do
       laws "shared" do
         postlude "case_test/postlude"
 
-        law doubles_zero,
-          ensures: double(0) == 0,
-          proof: ~LEAN"simp [«doubles_zero:ensures/0», double_zero, Erlang.erlang.«==/2»]"
+        law doubles_zero(value),
+          requires: value === 0,
+          ensures: double(value) == 0,
+          proof: ~LEAN"""
+          cases value <;> simp [«doubles_zero:requires/1», Erlang.erlang.«=:=/2»] at requires
+          subst requires
+          simp [«doubles_zero:ensures/1», double_zero, Erlang.erlang.«==/2»]
+          """
 
-        law doubles_one,
-          ensures: double(1) == 2,
-          proof: ~LEAN"simp [«doubles_one:ensures/0», double_integer, Erlang.erlang.«==/2»]"
+        law doubles(value),
+          requires: is_integer(value),
+          ensures: double(value) == value + value,
+          proof: ~LEAN"""
+          cases value <;> simp [«doubles:requires/1»] at requires
+          simp [«doubles:ensures/1», double_integer, Erlang.erlang.«==/2»]
+          """
       end
 
       laws "without postlude" do
-        law unavailable,
-          ensures: double(0) == 0,
-          proof: ~LEAN"simp [«unavailable:ensures/0», double_zero, Erlang.erlang.«==/2»]"
+        law unavailable(value),
+          requires: value === 0,
+          ensures: double(value) == 0,
+          proof: ~LEAN"""
+          cases value <;> simp [«unavailable:requires/1», Erlang.erlang.«=:=/2»] at requires
+          subst requires
+          simp [«unavailable:ensures/1», double_zero, Erlang.erlang.«==/2»]
+          """
       end
     end
 
@@ -299,10 +323,10 @@ defmodule Lynx.CaseTest do
       use Lynx.Case
 
       laws "invalid / proof: [errors]" do
-        law passing, ensures: Function.identity(true)
-        law invalid, ensures: false
+        law passing(value), ensures: Function.identity(true)
+        law invalid(value), ensures: false
         law sum_bar(a, b), requires: a and b, ensures: false
-        law invalid_syntax, ensures: true, proof: ~LEAN"exact ("
+        law invalid_syntax(value), ensures: true, proof: ~LEAN"exact ("
       end
     end
 
@@ -318,11 +342,11 @@ defmodule Lynx.CaseTest do
              {:error, %ExUnit.AssertionError{message: second}, [_ | _]}
            ] = error.errors
 
-    assert syntax =~ "proof for law invalid_syntax() failed"
-    assert first =~ "proof for law invalid() failed"
+    assert syntax =~ "proof for law invalid_syntax(value) failed"
+    assert first =~ "proof for law invalid(value) failed"
     refute first =~ "proof for law sum_bar(a, b) failed"
     assert second =~ "proof for law sum_bar(a, b) failed"
-    refute second =~ "proof for law invalid() failed"
+    refute second =~ "proof for law invalid(value) failed"
     refute syntax =~ "The translated .lean files are available at"
     refute first =~ "The translated .lean files are available at"
 
@@ -332,14 +356,14 @@ defmodule Lynx.CaseTest do
       end)
 
     assert output =~ "laws invalid"
-    assert output =~ "proof for law invalid() failed\n"
+    assert output =~ "proof for law invalid(value) failed\n"
     assert output =~ "proof for law sum_bar(a, b) failed\n"
-    assert output =~ "proof for law invalid_syntax() failed\n"
+    assert output =~ "proof for law invalid_syntax(value) failed\n"
 
     assert output =~
-             ~r/test\/lynx\/case_test\.exs:\d+:\d+: proof for law invalid_syntax\(\) failed/
+             ~r/test\/lynx\/case_test\.exs:\d+:\d+: proof for law invalid_syntax\(value\) failed/
 
-    refute output =~ "proof for law passing() failed"
+    refute output =~ "proof for law passing(value) failed"
     assert output =~ "test/lynx/case_test.exs:"
     refute output =~ Path.expand(__ENV__.file)
     assert output =~ "`rfl` failed"

@@ -44,16 +44,16 @@ defmodule LynxTest do
         defmodule Laws do
           @compile :debug_info
 
-          def checked, do: identity(true)
-          def another, do: true
+          def checked(_value), do: identity(true)
+          def another(_value), do: true
           def unused, do: make_ref()
 
           defp identity(value), do: value
         end
 
       laws = [
-        %{name: {:checked, []}, ensures: :checked, proof: "rfl"},
-        %{name: {:another, []}, ensures: :another, proof: ~LEAN"exact «checked/0»"}
+        %{name: {:checked, [Lynx.var(:x)]}, ensures: :checked, proof: "rfl"},
+        %{name: {:another, [Lynx.var(:x)]}, ensures: :another, proof: ~LEAN"exact «checked/1» x"}
       ]
 
       assert [
@@ -74,8 +74,8 @@ defmodule LynxTest do
       assert file == __ENV__.file
       assert is_integer(time) and time >= 0
       assert is_boolean(cached)
-      assert laws =~ "«checked/0»"
-      assert laws =~ "«another/0»"
+      assert laws =~ "«checked/1»"
+      assert laws =~ "«another/1»"
       assert source =~ "«identity/1»"
       refute source =~ "«unused/0»"
     end
@@ -84,7 +84,7 @@ defmodule LynxTest do
       {:module, _module, binary, _} =
         defmodule Failing do
           @compile :debug_info
-          def falsehood, do: false
+          def falsehood(_value), do: false
         end
 
       line = __ENV__.line + 1
@@ -94,7 +94,9 @@ defmodule LynxTest do
                %{status: :ok},
                %{status: :error, diagnostics: [%{file: file, line: ^line, severity: :error}]}
              ] =
-               Lynx.verify(binary, [%{name: {:falsehood, []}, ensures: :falsehood, proof: proof}],
+               Lynx.verify(
+                 binary,
+                 [%{name: {:falsehood, [Lynx.var(:x)]}, ensures: :falsehood, proof: proof}],
                  cache: false
                )
 

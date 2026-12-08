@@ -16,13 +16,13 @@ defmodule Lynx.Integration.CaseTest do
   end
 
   laws "unconditional laws" do
-    law unconditional, ensures: true
+    law unconditional(value), ensures: true
   end
 
   test "laws remain callable" do
     assert z_checked(true)
     assert a_checked(true)
-    assert unconditional()
+    assert unconditional(:any)
 
     assert_raise ArgumentError, "law z_checked/1 requires returned false", fn ->
       z_checked(false)

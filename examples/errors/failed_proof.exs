@@ -7,7 +7,7 @@ defmodule FailedProofTest do
 
   laws "failed proof" do
     # This false postcondition cannot be proved by reflexivity.
-    law false_is_true,
+    law false_is_true(value),
       ensures: false,
       proof: ~LEAN"rfl"
   end

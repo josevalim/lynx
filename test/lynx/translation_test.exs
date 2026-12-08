@@ -344,8 +344,11 @@ defmodule Lynx.TranslationTest do
     core =
       cerl(~S"""
       -module(example).
-      -export([expected/1, unused/1]).
+      -export([expected/0, expected/1, sends/0, run/1, unused/1]).
+      expected() -> true.
       expected(_) -> true.
+      sends() -> run(fun() -> self() ! sent end) == sent.
+      run(Fun) -> Fun().
       unused(X) -> {unsupported, X}.
       """)
 
@@ -356,14 +359,24 @@ defmodule Lynx.TranslationTest do
       |> Translation.add({"example.erl", core})
       |> Translation.verify(:example, [
         %{name: {:second, [Lynx.var(:y)]}, ensures: :expected, proof: proof},
-        %{name: {:first, [Lynx.var(:x)]}, requires: :expected, ensures: :expected, proof: "rfl"}
+        %{name: {:first, [Lynx.var(:x)]}, requires: :expected, ensures: :expected, proof: "rfl"},
+        # Laws over no variables warn, unless they run concurrent code, as
+        # the function value that sends.
+        %{name: {:closed, []}, ensures: :expected, proof: proof},
+        %{name: {:concurrent, []}, ensures: :sends, proof: "lynx_check"}
       ])
 
-    assert Map.keys(translation.modules.example.translations) == [{:expected, 1}]
+    assert Map.keys(translation.modules.example.translations) ==
+             [{:"-sends/0-fun-0-", 0}, {:expected, 0}, {:expected, 1}, {:run, 1}, {:sends, 0}]
+
+    {files, warnings} =
+      ExUnit.CaptureIO.with_io(:stderr, fn -> Translation.assemble(translation) end)
 
     assert [
-             %{"contents" => [%{"name" => "expected"}]},
+             %{"module" => "Erlang.example"},
+             %{"module" => "Erlang.program"},
              %{
+               "dispatcher_purity" => "concurrent",
                "contents" => [
                  %{
                    "kind" => "theorem",
@@ -382,10 +395,22 @@ defmodule Lynx.TranslationTest do
                    "name" => "first",
                    "requires" => %{"name" => "expected"},
                    "ensures" => %{"name" => "expected"}
+                 },
+                 %{"name" => "closed", "ensures" => %{"purity" => "pure"}},
+                 %{
+                   "name" => "concurrent",
+                   "ensures" => %{"purity" => "pure", "dispatches" => true}
                  }
                ]
              }
-           ] = Translation.assemble(translation)
+           ] = files
+
+    assert warnings =~
+             "law closed/0 has no variables and does not run concurrent code, " <>
+               "so it checks a single example. Write it as a test, or make it range over variables"
+
+    assert warnings =~ "proofs.exs:7"
+    refute warnings =~ "law concurrent"
   end
 
   describe "server laws" do
@@ -2228,8 +2253,8 @@ defmodule Lynx.TranslationTest do
       dependent =
         cerl("""
         -module(cached_dependent).
-        -export([ensures/0]).
-        ensures() -> cached_source:value().
+        -export([ensures/1]).
+        ensures(_) -> cached_source:value().
         """)
 
       unrelated =
@@ -2252,7 +2277,7 @@ defmodule Lynx.TranslationTest do
         |> Translation.add({"dependent.erl", dependent})
         |> Translation.add({"unrelated.erl", unrelated})
         |> Translation.verify(:cached_dependent, [
-          %{name: {:law, []}, ensures: :ensures, proof: "rfl"}
+          %{name: {:law, [Lynx.var(:x)]}, ensures: :ensures, proof: "rfl"}
         ])
         |> Translation.translate(:cached_unrelated, [{:value, 0}])
         |> Translation.assemble()

@@ -22,8 +22,9 @@ theorem «size_list/1» (list : Lynx.Term)
         Elixir.Lynx.Support.Size.List.«size/1», Erlang.erlang.«=:=/2», h]
     all_goals simp [Erlang.erlang.«length/1»] at h
 
-theorem «size_struct/0» : «size_struct_ensures/0» = Except.ok Lynx.Term.true := by
-  simp [«size_struct_ensures/0», «size/1», Elixir.Lynx.Support.Size.«size/1»,
+theorem «size_struct/2» (x : Lynx.Term) (y : Lynx.Term) :
+    «size_struct_ensures/2» x y = Except.ok Lynx.Term.true := by
+  simp [«size_struct_ensures/2», «size/1», Elixir.Lynx.Support.Size.«size/1»,
     Elixir.Lynx.Support.Size.«impl_for!/1», Elixir.Lynx.Support.Size.«impl_for/1»,
     Elixir.Lynx.Support.Size.Lynx.Support.Point.«size/1», Erlang.erlang.«=:=/2»,
     Lynx.Term.getMapKeys]

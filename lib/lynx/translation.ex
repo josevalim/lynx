@@ -1293,7 +1293,7 @@ defmodule Lynx.Translation do
             module ->
               module_name = :lynx_core_to_leanj.module_name(name)
 
-              contents = assemble_laws(module, program != [])
+              contents = assemble_laws(module, program != [], dispatcher_purity)
 
               file = %{
                 "module" => module_name <> "._laws",
@@ -1445,7 +1445,11 @@ defmodule Lynx.Translation do
 
   # Proof strings can reference preceding theorems, so laws keep their given order.
   # The helpers' purity selects how the runner states and proves each law.
-  defp assemble_laws(%{laws: laws, translations: translations}, table?) do
+  defp assemble_laws(
+         %{laws: laws, translations: translations} = module,
+         table?,
+         dispatcher_purity
+       ) do
     Enum.map(laws, fn {{_, arity}, law} ->
       law =
         for key <- @helper_keys, Map.has_key?(law, key), reduce: law do
@@ -1457,13 +1461,31 @@ defmodule Lynx.Translation do
       # Some run reaching an outcome only differs from every run reaching it
       # for concurrent code, which a server law always runs.
       case law do
-        %{"reaches" => %{"purity" => purity}}
-        when purity != "concurrent" and
-               not is_map_key(law, "server") ->
-          raise CompileError,
-            description:
-              "law #{law["name"]} uses reaches, which requires concurrent code, " <>
-                "but its reaches property is #{purity}"
+        %{"reaches" => reaches} when not is_map_key(law, "server") ->
+          level = helper_level(reaches, dispatcher_purity)
+
+          if level != "concurrent" do
+            raise CompileError,
+              description:
+                "law #{law["name"]} uses reaches, which requires concurrent code, " <>
+                  "but its reaches property is #{level}"
+          end
+
+        %{} ->
+          :ok
+      end
+
+      # A law over no variables, unless it runs concurrent code, checks the
+      # result of a single evaluation, as a test would.
+      case law do
+        %{"ensures" => ensures} when arity == 0 and not is_map_key(law, "server") ->
+          if helper_level(ensures, dispatcher_purity) != "concurrent" do
+            IO.warn(
+              "law #{law["name"]}/0 has no variables and does not run concurrent code, " <>
+                "so it checks a single example. Write it as a test, or make it range over variables",
+              law_location(law, module.file)
+            )
+          end
 
         %{} ->
           :ok
@@ -1528,6 +1550,24 @@ defmodule Lynx.Translation do
       if table?, do: Map.put(law, "table", "Erlang.program.fun_table"), else: law
     end)
   end
+
+  # The level a helper runs at, as the runner resolves it: its own purity,
+  # raised to the program's dispatcher purity when it calls function values.
+  defp helper_level(%{"purity" => purity, "dispatches" => true}, dispatcher_purity),
+    do: Atom.to_string(join_purity(String.to_existing_atom(purity), dispatcher_purity))
+
+  defp helper_level(%{"purity" => purity}, _dispatcher_purity), do: purity
+
+  # Where a law's proof is written when it is a Lynx.Lean value, and otherwise
+  # the file of the law's module.
+  defp law_location(%{"proof" => %{"file" => file, "span" => [line, column]}}, _file),
+    do: [file: file, line: line, column: column]
+
+  defp law_location(%{"proof" => %{"file" => file, "span" => [line]}}, _file),
+    do: [file: file, line: line]
+
+  defp law_location(%{}, file) when is_binary(file), do: [file: file]
+  defp law_location(%{}, _file), do: []
 
   # A helper's purity, and whether it dispatches.
   defp with_helper_purity(%{"name" => name} = entry, translations, arity) do
