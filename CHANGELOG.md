@@ -24,6 +24,7 @@
 * Model `demonitor` with `flush` in a single step, and on inactive monitors as Erlang/OTP does
 * Speed up creating, appending, comparing, and matching byte-aligned bitstrings, and add a proof equation for little-endian integer fields
 * List the remote calls that reached translation errors in dependencies
+* Report a call that closes a cycle between modules through calls translated before as a `cyclic module call` naming the modules, instead of `found cycle during topsort`
 * Several performance improvements
 
 ### Potentially breaking changes

@@ -884,9 +884,24 @@ defmodule Lynx.Translation do
     end
   end
 
-  defp translate_defined(translation, module, function, arity, location) do
-    if module in translation.stack do
-      cycle = Enum.map_join(Enum.reverse([module | translation.stack]), " -> ", &inspect/1)
+  defp translate_defined(
+         %__MODULE__{stack: [caller | _] = stack} = translation,
+         module,
+         function,
+         arity,
+         location
+       ) do
+    # A module imports the modules it calls, so a call closes a cycle either
+    # through the modules being translated or through calls translated before.
+    path =
+      cond do
+        module in stack -> Enum.reverse([module | stack])
+        path = call_path(translation.external_calls, module, caller) -> [caller | path]
+        true -> nil
+      end
+
+    if path do
+      cycle = Enum.map_join(path, " -> ", &inspect/1)
 
       raise CompileError,
             location.() ++
@@ -908,6 +923,32 @@ defmodule Lynx.Translation do
       translation.modules[module].translations[{function, arity}]
 
     {{purity, dispatches}, translation.funs, translation}
+  end
+
+  # The modules on the shortest path from `from` to `to` along the calls
+  # translated so far, or nil. Calls to cut off functions import only the
+  # cutoffs file of their module, which imports nothing.
+  defp call_path(external_calls, from, to),
+    do: call_path(external_calls, [[from]], to, MapSet.new([from]))
+
+  # Breadth first over paths kept in reverse.
+  defp call_path(_external_calls, [], _target, _seen), do: nil
+
+  defp call_path(_external_calls, [[target | _] = path | _], target, _seen),
+    do: Enum.reverse(path)
+
+  defp call_path(external_calls, [[module | _] = path | rest], target, seen) do
+    next =
+      for dependency <- Enum.sort(Map.get(external_calls, module, [])),
+          is_atom(dependency) and not MapSet.member?(seen, dependency),
+          do: dependency
+
+    call_path(
+      external_calls,
+      rest ++ Enum.map(next, &[&1 | path]),
+      target,
+      Enum.into(next, seen)
+    )
   end
 
   # Errors in dependencies list the remote calls that reached them, innermost
