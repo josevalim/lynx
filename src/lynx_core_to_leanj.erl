@@ -1805,7 +1805,8 @@ literal_value(#c_literal{anno = Anno, val = Tuple}, State) when is_tuple(Tuple) 
 literal_value(#c_literal{anno = Anno, val = Map}, State0) when is_map(Map) ->
     Pairs = [#c_map_pair{anno = Anno, op = #c_literal{val = assoc},
                        key = #c_literal{anno = Anno, val = K},
-                       val = #c_literal{anno = Anno, val = V}} || {K, V} <- maps:to_list(Map)],
+                       val = #c_literal{anno = Anno, val = V}}
+             || {K, V} <- maps:to_list(maps:iterator(Map, ordered))],
     value(#c_map{anno = Anno, arg = #c_literal{val = #{}}, es = Pairs}, State0).
 
 %% The number of terms a literal renders to in Lean, counting each byte.

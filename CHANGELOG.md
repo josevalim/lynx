@@ -43,6 +43,7 @@ Changes to the translation and to the Lean runtime may break existing proofs:
 * Laws modules are named `<Module>._laws` instead of `<Module>.laws`
 * `Lynx.Dispatcher` has a new `exports` field and `Lynx.FunDef` a new `exported` field, so proofs matching on or building them need the extra field
 * No longer keep duplicate keys in maps and its operations. The keys are still unsorted
+* Literal maps translate with their keys in term order. They followed the VM's order, which for atom keys is the order the atoms were created, so the same literal could translate differently depending on what was loaded first
 * The Erlang and Elixir functions Lynx models expose their definitions, so that the kernel can evaluate the programs that call them. Proofs should prefer the lemmas their modules state to unfolding them, as their definitions change as Lynx models Erlang/OTP more closely. For example, `erlang:integer_to_binary/1` now writes its text with `Lynx.Conversions.signedRadix 10`, which the kernel evaluates, instead of `toString`
 * Changes to the concurrency model (`Task`, `State`, `Request`, frames, and forced steps) may break proofs that unfold its definitions
 * A variable matched more than once is rebound only at its first position in fallback alternatives
