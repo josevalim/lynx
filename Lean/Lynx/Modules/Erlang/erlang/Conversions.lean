@@ -86,6 +86,11 @@ def _root_.Lynx.Conversions.signedRadix (base : Nat) (value : Int) : List UInt8 
 def _root_.Lynx.Conversions.charList (bytes : List UInt8) : Term :=
   Term.list (bytes.map fun byte => .integer byte.toNat)
 
+/-- The bytes of a binary as integers in order. Other terms raise `badarg`. -/
+public def «binary_to_list/1» : Term → Except Exception Term
+  | .bitstring bytes 0 _ => .ok (charList bytes.data.toList)
+  | _ => .error (.error (.atom "badarg"))
+
 /-- An integer in a base from 2 to 36, with upper-case letter digits and a
 leading `-` when negative. -/
 public def «integer_to_binary/2» : Term → Term → Except Exception Term
