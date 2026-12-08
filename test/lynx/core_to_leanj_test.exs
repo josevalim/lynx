@@ -1047,6 +1047,28 @@ defmodule Lynx.CoreToLeanjTest do
     assert first["value"] == %{"kind" => "integer", "value" => 1, "span" => []}
   end
 
+  test "translates literal maps with their keys in term order" do
+    # Maps enumerate atom keys in the order the atoms were created.
+    last = String.to_atom("lynx_literal_map_last")
+    first = String.to_atom("lynx_literal_map_first")
+    body = :cerl.abstract(%{last => 1, first => 2})
+
+    assert {:ok, functions, []} = translate(definitions([definition(:entry, body)]))
+
+    assert %{
+             "kind" => "return",
+             "values" => [
+               %{
+                 "kind" => "map",
+                 "entries" => [
+                   %{"key" => %{"value" => "lynx_literal_map_first"}},
+                   %{"key" => %{"value" => "lynx_literal_map_last"}}
+                 ]
+               }
+             ]
+           } = functions[{:entry, 1}].translation["body"]
+  end
+
   test "lowers mixed map updates to calls and fresh binds with dependencies" do
     base = :cerl.c_var(0)
     key = :cerl.c_atom(:a)
