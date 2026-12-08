@@ -20,7 +20,7 @@
 * `simp` evaluates the type tests, such as `erlang:is_integer/1`, on terms whose constructor is known
 * Automatically bound by call depth the definitions that send messages or call function values when Lean cannot prove they terminate, and report them as information
 * Model `GenServer` and `gen_server` starts, calls, casts, replies, stops, and callbacks
-* Model `erlang:function_exported/3`, `erlang:module_loaded/1`, `erlang:send/3`, `erlang:list_to_tuple/1`, `erlang:atom_to_list/1`, `erlang:list_to_integer/1,2`, `erlang:integer_to_list/1,2`, `erlang:integer_to_binary/2`, `erlang:iolist_size/1`, `erlang:list_to_bitstring/1`, `erts_internal:cmp_term/2`, `binary:copy/1,2`, `sets:add_element/2`, `sets:del_element/2`, and `elixir_erl_pass` field access helpers
+* Model `erlang:function_exported/3`, `erlang:module_loaded/1`, `erlang:send/3`, `erlang:list_to_tuple/1`, `erlang:atom_to_list/1`, `erlang:list_to_integer/1,2`, `erlang:integer_to_list/1,2`, `erlang:integer_to_binary/2`, `erlang:iolist_size/1`, `erlang:list_to_bitstring/1`, `erts_internal:cmp_term/2`, `binary:at/2`, `binary:copy/1,2`, `sets:add_element/2`, `sets:del_element/2`, and `elixir_erl_pass` field access helpers
 * Model `demonitor` with `flush` in a single step, and on inactive monitors as Erlang/OTP does
 * Speed up creating, appending, comparing, and matching byte-aligned bitstrings, and add a proof equation for little-endian integer fields
 * List the remote calls that reached translation errors in dependencies

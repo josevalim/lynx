@@ -73,6 +73,21 @@ private meta def matchCases : List ((Term × Term × Term) × Except Exception T
 #guard matchCases.all fun ((subject, pattern, options), expected) =>
   same (Erlang.binary.«match/3» subject pattern options) expected
 
+-- Expected values come from Erlang/OTP 29.1.3.
+private meta def atCases : List ((Term × Term) × Except Exception Term) := [
+  ((bin "abc", .integer 0), .ok (.integer 97)),
+  ((bin "abc", .integer 2), .ok (.integer 99)),
+  ((bin "abc", .integer 3), badarg),
+  ((bin "abc", .integer (-1)), badarg),
+  ((bin "abc", .integer (2 ^ 64)), badarg),
+  ((bin "", .integer 0), badarg),
+  ((bin "abc", .atom "a"), badarg),
+  ((.bitstring ⟨#[32]⟩ 3 (by decide), .integer 0), badarg),
+  ((.atom "a", .integer 0), badarg)]
+
+#guard atCases.all fun ((subject, position), expected) =>
+  same (Erlang.binary.«at/2» subject position) expected
+
 #guard same (Erlang.binary.«last/1» (bin "ab]")) (.ok (.integer 93))
 #guard same (Erlang.binary.«last/1» (bin "")) badarg
 

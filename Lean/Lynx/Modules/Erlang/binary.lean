@@ -185,6 +185,18 @@ def «encode_unsigned/1» : Term → Except Exception Term
   | .integer n => if n < 0 then badarg else .ok (binary (unsignedBytes (n.toNat + 1) n.toNat).reverse)
   | _ => badarg
 
+/-- The byte at a zero-based position of a binary. Bitstrings with trailing
+bits, and positions that are not integers within the binary, raise `badarg`. -/
+def «at/2» (subject position : Term) : Except Exception Term :=
+  match bytes? subject, position with
+  | some bytes, .integer index =>
+    if 0 ≤ index then
+      match bytes[index.toNat]? with
+      | some byte => .ok (.integer byte.toNat)
+      | none => badarg
+    else badarg
+  | _, _ => badarg
+
 def «last/1» (subject : Term) : Except Exception Term :=
   match bytes? subject with
   | some bytes =>
