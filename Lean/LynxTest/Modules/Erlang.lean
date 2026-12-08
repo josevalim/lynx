@@ -113,14 +113,14 @@ theorem arithmetic_float_results (value : Term.FiniteFloat) (other result : Term
     («-/2» other (.float value) = .ok result → ∃ float, result = .float float) ∧
     («*/2» (.float value) other = .ok result → ∃ float, result = .float float) ∧
     («//2» (.integer 1) (.integer 2) = .ok result → ∃ float, result = .float float) := by
-  refine ⟨fun returned => ?_, fun returned => ?_, fun returned => ?_, «//2_ok»⟩
-  · rcases «+/2_ok» returned with ⟨_, _, operand, _⟩ | float
+  refine ⟨fun returned => ?_, fun returned => ?_, fun returned => ?_, «//2_float_ok»⟩
+  · rcases «+/2_ok_cases» returned with ⟨_, _, operand, _⟩ | float
     · cases operand
     · exact float
-  · rcases «-/2_ok» returned with ⟨_, _, _, operand, _⟩ | float
+  · rcases «-/2_ok_cases» returned with ⟨_, _, _, operand, _⟩ | float
     · cases operand
     · exact float
-  · rcases «*/2_ok» returned with ⟨_, _, operand, _⟩ | float
+  · rcases «*/2_ok_cases» returned with ⟨_, _, operand, _⟩ | float
     · cases operand
     · exact float
 

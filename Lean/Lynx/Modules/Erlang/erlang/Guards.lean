@@ -172,7 +172,7 @@ def «+/2» : Term → Term → Except Exception Term
     «+/2» (.integer left) (.integer right) = .ok (.integer (left + right)) := by rfl
 
 /-- A sum that returns is the integer sum of two integers, or a float. -/
-theorem «+/2_ok» {left right result : Term} (returned : «+/2» left right = .ok result) :
+theorem «+/2_ok_cases» {left right result : Term} (returned : «+/2» left right = .ok result) :
     (∃ x y, left = .integer x ∧ right = .integer y ∧ result = .integer (x + y)) ∨
       ∃ float, result = .float float := by
   unfold «+/2» at returned
@@ -225,7 +225,7 @@ def «-/2» : Term → Term → Except Exception Term
     «-/2» (.integer left) (.integer right) = .ok (.integer (left - right)) := by rfl
 
 /-- A difference that returns is the integer difference of two integers, or a float. -/
-theorem «-/2_ok» {left right result : Term} (returned : «-/2» left right = .ok result) :
+theorem «-/2_ok_cases» {left right result : Term} (returned : «-/2» left right = .ok result) :
     (∃ x y, left = .integer x ∧ right = .integer y ∧ result = .integer (x - y)) ∨
       ∃ float, result = .float float := by
   unfold «-/2» at returned
@@ -253,7 +253,7 @@ def «//2» : Term → Term → Except Exception Term
   | _, _ => throw (.error (.atom "badarith"))
 
 /-- A quotient that returns is a float, whatever the kinds of its operands. -/
-theorem «//2_ok» {left right result : Term} (returned : «//2» left right = .ok result) :
+theorem «//2_float_ok» {left right result : Term} (returned : «//2» left right = .ok result) :
     ∃ float, result = .float float := by
   unfold «//2» at returned
   split at returned <;> first | exact float_elim_ok returned | cases returned
@@ -272,7 +272,7 @@ def «*/2» : Term → Term → Except Exception Term
     «*/2» (.integer left) (.integer right) = .ok (.integer (left * right)) := by rfl
 
 /-- A product that returns is the integer product of two integers, or a float. -/
-theorem «*/2_ok» {left right result : Term} (returned : «*/2» left right = .ok result) :
+theorem «*/2_ok_cases» {left right result : Term} (returned : «*/2» left right = .ok result) :
     (∃ x y, left = .integer x ∧ right = .integer y ∧ result = .integer (x * y)) ∨
       ∃ float, result = .float float := by
   unfold «*/2» at returned
