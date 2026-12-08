@@ -2124,7 +2124,7 @@ defmodule Lynx.TranslationTest do
                |> Translation.assemble()
     end
 
-    test "rejects cycles between modules during translation" do
+    test "rejects cycles between modules" do
       first =
         cerl("""
         -module(first).
@@ -2150,6 +2150,40 @@ defmodule Lynx.TranslationTest do
                      |> Translation.add({"second.erl", second})
                      |> Translation.translate(:first, [{:entry, 1}])
                    end
+
+      # The cycle closes through second, which is no longer being translated,
+      # so it is found when the modules are sorted.
+      first =
+        cerl("""
+        -module(first).
+        -export([entry/1]).
+        entry(X) -> {second:outer(X), third:outer(X)}.
+        """)
+
+      second =
+        cerl("""
+        -module(second).
+        -export([outer/1, inner/1]).
+        outer(X) -> third:inner(X).
+        inner(X) -> X.
+        """)
+
+      third =
+        cerl("""
+        -module(third).
+        -export([outer/1, inner/1]).
+        outer(X) -> second:inner(X).
+        inner(X) -> X.
+        """)
+
+      assert_raise CompileError, "cyclic module call (:second -> :third -> :second)", fn ->
+        Translation.new()
+        |> Translation.add({"first.erl", first})
+        |> Translation.add({"second.erl", second})
+        |> Translation.add({"third.erl", third})
+        |> Translation.translate(:first, [{:entry, 1}])
+        |> Translation.assemble()
+      end
     end
 
     test "translates modules compiled in memory from their recorded bytecode" do

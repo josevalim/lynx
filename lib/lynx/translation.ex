@@ -1609,7 +1609,7 @@ defmodule Lynx.Translation do
     case ready do
       [] ->
         if :digraph.no_vertices(graph) != 0 do
-          raise CompileError, description: "found cycle during topsort"
+          raise_cycle(graph)
         end
 
         []
@@ -1623,6 +1623,26 @@ defmodule Lynx.Translation do
 
         groups ++ topsort(graph, location)
     end
+  end
+
+  # Reports a cycle between modules, which translation rejects only when it
+  # closes on a module still being translated. Functions are sorted by their
+  # condensation, which has no cycles. Edges go from callee to caller, so the
+  # cycle is reversed to read as calls.
+  defp raise_cycle(graph) do
+    start =
+      graph
+      |> :digraph_utils.cyclic_strong_components()
+      |> Enum.concat()
+      |> Enum.min()
+
+    cycle =
+      graph
+      |> :digraph.get_short_cycle(start)
+      |> Enum.reverse()
+      |> Enum.map_join(" -> ", fn [name] -> inspect(name) end)
+
+    raise CompileError, description: "cyclic module call (#{cycle})"
   end
 
   # Members of a recursive group reach each other, so they share their purity.
