@@ -76,6 +76,20 @@ private meta def matchCases : List ((Term × Term × Term) × Except Exception T
 #guard same (Erlang.binary.«last/1» (bin "ab]")) (.ok (.integer 93))
 #guard same (Erlang.binary.«last/1» (bin "")) badarg
 
+private meta def atCases : List ((Term × Term) × Except Exception Term) := [
+  ((bin "abc", .integer 0), .ok (.integer 97)),
+  ((bin "abc", .integer 2), .ok (.integer 99)),
+  ((bin "abc", .integer 3), badarg),
+  ((bin "abc", .integer (-1)), badarg),
+  ((bin "abc", .integer (2 ^ 64)), badarg),
+  ((bin "", .integer 0), badarg),
+  ((bin "abc", .atom "a"), badarg),
+  ((.bitstring ⟨#[97, 32]⟩ 3 (by decide), .integer 0), badarg),
+  ((.atom "a", .integer 0), badarg)]
+
+#guard atCases.all fun ((subject, index), expected) =>
+  same (Erlang.binary.«at/2» subject index) expected
+
 private meta def copyCases : List ((Term × Term) × Except Exception Term) := [
   ((bin "ab", .integer 3), .ok (bin "ababab")),
   ((bin "ab", .integer 0), .ok (bin "")),
