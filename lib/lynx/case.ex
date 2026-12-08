@@ -363,9 +363,10 @@ defmodule Lynx.Case do
       The proof also checks, by evaluation, that the root goes on alike
       whatever pid it spawns each instance with.
 
-      Given the law's arguments and its `requires` hypothesis, if any, it
-      states the same of `«name:server/n» Erlang.program.fun_table depth
-      args`. It explores once for each of their values, so its `:requires`
+      Given the law's arguments, that they are canonical, and its `requires`
+      hypothesis, if any, it states the same of `«name:server/n»
+      Erlang.program.fun_table depth args`. It explores once for each of
+      their values, so its `:requires`
       admits finitely many, which its proof takes case by case. For
       `server_law name(start), requires: start in [0, 1], ...`:
 
@@ -419,8 +420,8 @@ defmodule Lynx.Case do
       holds satisfies its invariant, for all arguments of the law that its
       `:requires` admits. The servers record their states instead of checking
       them, and the proof is an induction over runs rather than an
-      exploration of them. Given the law's arguments and its `requires`
-      hypothesis, if any, it states
+      exploration of them. Given the law's arguments, that they are
+      canonical, and its `requires` hypothesis, if any, it states
 
           ∀ depth : Nat, ∀ turns instances : Lynx.Term,
             Lynx.Servers.invariably [invariant, ...]

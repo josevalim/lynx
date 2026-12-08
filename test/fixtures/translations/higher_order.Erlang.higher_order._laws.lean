@@ -12,6 +12,7 @@ meta import Erlang.program
 namespace Erlang.higher_order._laws
 
 theorem «map_returns_list/2» (list : Lynx.Term) (callback : Lynx.Term)
+    (canonical_list : Lynx.Term.Canonical list) (canonical_callback : Lynx.Term.Canonical callback)
     (requires : «map_returns_list_requires/2» list callback = Except.ok Lynx.Term.true) :
     ∃ bound : Nat,
       ∀ depth : Nat,

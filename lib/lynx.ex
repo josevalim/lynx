@@ -131,7 +131,7 @@ defmodule Lynx do
     * Pure code is stated directly as an `Except` value:
 
       ```lean
-      theorem «law/1» (x : Lynx.Term)
+      theorem «law/1» (x : Lynx.Term) (canonical_x : Lynx.Term.Canonical x)
           (requires : «law:requires/1» x = .ok Lynx.Term.true) :
           «law:ensures/1» x = .ok Lynx.Term.true
       ```
@@ -164,6 +164,15 @@ defmodule Lynx do
       ∃ depth : Nat,
         Lynx.concurrent (Lynx.apply «law:ensures/1» table depth x) (.ok Lynx.Term.true)
       ```
+
+  Every input is canonical, `canonical_x : Lynx.Term.Canonical x`: every
+  value has a single canonical form, so laws cover every value, and
+  `Lynx.Term.eq_of_canonical` turns exact equality (`=:=`) of canonical terms
+  into equality of their representations. Only the law's inputs are assumed
+  canonical. Maps built while the code runs need not be, as they do not
+  guarantee an order of keys. A proof that applies a law to such maps, or uses
+  `Lynx.Term.eq_of_canonical` on them, must first show they are canonical.
+  These hypotheses follow the inputs and precede `requires`.
 
   Both `Lynx.sequential` and `Lynx.concurrent` start from a fresh runtime:
   a single process, with an empty process dictionary, and an empty mailbox.

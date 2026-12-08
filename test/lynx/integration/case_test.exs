@@ -12,7 +12,7 @@ defmodule Lynx.Integration.CaseTest do
     law a_checked(value),
       requires: value,
       ensures: value,
-      proof: ~LEAN"exact «z_checked/1» value requires"
+      proof: ~LEAN"exact «z_checked/1» value canonical_value requires"
   end
 
   laws "unconditional laws" do
