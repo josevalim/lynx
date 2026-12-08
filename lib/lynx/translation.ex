@@ -1010,6 +1010,22 @@ defmodule Lynx.Translation do
         :non_existing ->
           raise CompileError, location.() ++ [description: "unknown module #{inspect(module)}"]
 
+        # `mix test --cover` loads modules cover-compiled in memory, without debug
+        # information, but leaves the BEAM file they were compiled from on the code path.
+        :cover_compiled ->
+          case :code.where_is_file(~c"#{module}.beam") do
+            path when is_list(path) ->
+              path
+
+            :non_existing ->
+              raise CompileError,
+                    location.() ++
+                      [
+                        description:
+                          "#{inspect(module)} is cover-compiled and its BEAM file is not on the code path"
+                      ]
+          end
+
         reason ->
           raise CompileError,
                 location.() ++
