@@ -2,6 +2,7 @@ module
 
 import Lynx.Term.FiniteFloat.Rounding
 import Lynx.Term.FiniteFloat.Arithmetic
+import Lynx.Term.FiniteFloat.Sqrt
 
 @[expose] public section
 
@@ -127,6 +128,14 @@ public theorem mul_isSome (left right : FiniteFloat) (small : right.exponent.val
 /-- IEEE binary64 division, failing on zero divisors and non-finite results. -/
 @[no_expose] public def div (left right : FiniteFloat) : Option FiniteFloat :=
   ofModel (left.toModel / right.toModel)
+
+/-- IEEE binary64 square root, failing on values below zero, whose root is NaN.
+Lean's model takes the integer square root of the significand, shifted to give
+the root the 53 bits of a binary64 significand, and rounds it by comparing the
+remainder with the root, which places the exact root against the root plus one
+half. Negative zero is its own root. -/
+@[no_expose] public def sqrt (value : FiniteFloat) : Option FiniteFloat :=
+  ofModel value.toModel.sqrt
 
 /-- The nonnegative mathematical magnitude of a finite binary64 value. -/
 public def magnitude (value : FiniteFloat) : Rat :=
@@ -602,6 +611,200 @@ public theorem ofScientific_isSome (negative : Bool) (mantissa : Nat) (exponent 
   obtain ⟨S, E, R, hr, finite, -, -, outcome⟩ := scientific_cases negative mantissa exponent
   rw [finite (outcome.1 small)]
   rfl
+private theorem toRat_grid (value : FiniteFloat) (nonneg : 0 ≤ value.toRat) :
+    ∃ F : Nat, ∃ Ef : Int, F < 2 ^ 53 ∧ value.toRat = F * 2 ^ Ef := by
+  unfold toRat at nonneg ⊢
+  cases negative : value.negative
+  · simpa only [Bool.false_eq_true, ↓reduceIte] using magnitude_grid value
+  · simp only [negative, ↓reduceIte] at nonneg ⊢
+    have := magnitude_nonneg value
+    refine ⟨0, 0, by decide, ?_⟩
+    rw [Rat.natCast_ofNat (a := 0), Rat.zero_mul]
+    have zero : value.magnitude = 0 := Rat.le_antisymm (by
+      have := Rat.neg_le_neg nonneg
+      rwa [Rat.neg_neg, Rat.neg_zero] at this) this
+    rw [zero, Rat.neg_zero]
+
+/-- The cases of `sqrt`: zeros are their own roots, values below zero have none, and
+positive values have a positive normal root, nearest their square root. -/
+private theorem sqrt_cases (value : FiniteFloat) :
+    (value.toRat = 0 ∧ value.sqrt = some value) ∨
+    (value.toRat < 0 ∧ value.sqrt = none) ∨
+    (0 < value.toRat ∧ value.negative = false ∧ ∃ root : FiniteFloat, value.sqrt = some root ∧
+      root.negative = false ∧ 0 < root.toRat ∧
+      (∀ (f : Rat) (F : Nat) (Ef : Int), F < 2 ^ 53 → f = F * 2 ^ Ef →
+        (f < root.toRat → (f + root.toRat) * (f + root.toRat) ≤ 4 * value.toRat) ∧
+        (root.toRat < f → 4 * value.toRat ≤ (f + root.toRat) * (f + root.toRat))) ∧
+      (2 ^ 53 - 1) * (2 ^ 53 - 1) * value.toRat ≤ 2 ^ 106 * (root.toRat * root.toRat) ∧
+      2 ^ 106 * (root.toRat * root.toRat) ≤ (2 ^ 53 + 1) * (2 ^ 53 + 1) * value.toRat) := by
+  have nonneg := magnitude_nonneg value
+  have zero := toRat_eq_zero value
+  obtain ⟨negative, ⟨E, he⟩, ⟨R, hr⟩⟩ := value
+  simp only at zero
+  by_cases isZero : E = 0 ∧ R = 0
+  · obtain ⟨rfl, rfl⟩ := isZero
+    refine Or.inl ⟨zero.mpr ⟨rfl, rfl⟩, ?_⟩
+    show ofModel (Float.Model.ofBits
+      (UInt64.ofNat ((if negative then 2 ^ 63 else 0) + 0 * 2 ^ 52 + 0))).sqrt = _
+    have bits := Rounding.toNat_sqrt_zero (n := (if negative then 2 ^ 63 else 0) + 0 * 2 ^ 52 + 0)
+      (negative := negative) rfl
+    rw [ofModel_bits bits (by cases negative <;> decide)]
+    cases negative <;> rfl
+  · have nonzero : 0 < E ∨ 0 < R := by omega
+    have positive : 0 < magnitude ⟨negative, ⟨E, he⟩, ⟨R, hr⟩⟩ :=
+      Rat.lt_of_le_of_ne nonneg (fun h => isZero (zero.mp (by
+        unfold toRat
+        cases negative
+        · exact h.symm
+        · simp only [↓reduceIte]
+          rw [← h, Rat.neg_zero])))
+    cases negative
+    · right; right
+      have valueToRat : toRat ⟨false, ⟨E, he⟩, ⟨R, hr⟩⟩ =
+          magnitude ⟨false, ⟨E, he⟩, ⟨R, hr⟩⟩ := rfl
+      obtain ⟨E', R', bits, e'pos, e'lt, r'lt, laws⟩ := Rounding.toNat_sqrt_positive
+        (n := (if false then 2 ^ 63 else 0) + E * 2 ^ 52 + R) rfl rfl he hr nonzero
+      refine ⟨valueToRat ▸ positive, rfl, ⟨false, ⟨E', e'lt⟩, ⟨R', r'lt⟩⟩, ?_, rfl, ?_⟩
+      · show ofModel (Float.Model.ofBits
+          (UInt64.ofNat ((if false then 2 ^ 63 else 0) + E * 2 ^ 52 + R))).sqrt = _
+        rw [ofModel_bits bits (by omega)]
+        simp only [Option.some.injEq, FiniteFloat.mk.injEq]
+        refine ⟨by simp; omega, Fin.ext (by simp; omega), Fin.ext (by simp; omega)⟩
+      · have rootValue : toRat ⟨false, ⟨E', e'lt⟩, ⟨R', r'lt⟩⟩ =
+            ((2 ^ 52 + R' : Nat) : Rat) * 2 ^ ((E' : Int) - 1075) := by
+          simp only [toRat, Bool.false_eq_true, ↓reduceIte, magnitude]
+          rw [ite_eq_right (by omega)]
+          rfl
+        have rootPositive : 0 < toRat ⟨false, ⟨E', e'lt⟩, ⟨R', r'lt⟩⟩ := by
+          rw [rootValue]
+          exact Rat.mul_pos (Rat.natCast_pos.mpr (by omega)) (Rat.zpow_pos (by decide))
+        refine ⟨rootPositive, laws _ _ ?_ ?_ rootValue⟩
+        · intro e0
+          subst e0
+          rw [valueToRat]
+          simp only [magnitude, ↓reduceIte]
+          rw [ite_eq_right (show ¬R = 0 by omega)]
+        · intro e0
+          rw [valueToRat]
+          simp only [magnitude]
+          rw [ite_eq_right (show ¬E = 0 by omega)]
+          rfl
+    · right; left
+      refine ⟨?_, ?_⟩
+      · show -magnitude _ < 0
+        have := Rat.neg_lt_neg positive
+        rwa [Rat.neg_zero] at this
+      · show ofModel (Float.Model.ofBits
+          (UInt64.ofNat ((if true then 2 ^ 63 else 0) + E * 2 ^ 52 + R))).sqrt = _
+        have nan := Rounding.toNat_sqrt_negative
+          (n := (if true then 2 ^ 63 else 0) + E * 2 ^ 52 + R) rfl rfl he hr nonzero
+        unfold ofModel
+        rw [dite_eq_right (by rw [nan]; decide)]
+
+/-- Both zeros are their own roots. -/
+public theorem sqrt_zero (negative : Bool) : sqrt ⟨negative, 0, 0⟩ = some ⟨negative, 0, 0⟩ := by
+  rcases sqrt_cases ⟨negative, 0, 0⟩ with ⟨-, h⟩ | ⟨lt, -⟩ | ⟨lt, -⟩
+  · exact h
+  · rw [toRat_zero] at lt
+    exact absurd lt Rat.lt_irrefl
+  · rw [toRat_zero] at lt
+    exact absurd lt Rat.lt_irrefl
+
+/-- Exactly the values below zero have no root. -/
+public theorem sqrt_eq_none (value : FiniteFloat) : value.sqrt = none ↔ value.toRat < 0 := by
+  rcases sqrt_cases value with ⟨zero, h⟩ | ⟨lt, h⟩ | ⟨lt, -, root, h, -⟩
+  · rw [h, zero]
+    exact ⟨fun h => (nomatch h), fun h => absurd h Rat.lt_irrefl⟩
+  · exact ⟨fun _ => lt, fun _ => h⟩
+  · rw [h]
+    exact ⟨fun h => (nomatch h),
+      fun h => absurd (Std.lt_of_lt_of_le h (Rat.le_of_lt lt)) Rat.lt_irrefl⟩
+
+/-- A root has the sign of its operand, and is zero only for a zero. -/
+public theorem sqrt_sign {value root : FiniteFloat} (h : value.sqrt = some root) :
+    root.negative = value.negative ∧ (root.toRat = 0 ↔ value.toRat = 0) := by
+  rcases sqrt_cases value with ⟨-, eq⟩ | ⟨-, eq⟩ | ⟨lt, sign, root', eq, rootSign, rootPositive, -⟩
+  · rw [eq] at h
+    cases h
+    exact ⟨rfl, Iff.rfl⟩
+  · rw [eq] at h
+    cases h
+  · rw [eq] at h
+    cases h
+    exact ⟨rootSign.trans sign.symm, ⟨fun z => absurd (z ▸ rootPositive) Rat.lt_irrefl,
+      fun z => absurd (z ▸ lt) Rat.lt_irrefl⟩⟩
+
+/-- The root is the binary64 value nearest the square root of `value`, stated
+without the square root: the midpoint of the root and any other nonnegative
+value is at most the square root when that value is below the root, and at
+least the square root when it is above. -/
+public theorem sqrt_nearest {value root : FiniteFloat} (h : value.sqrt = some root)
+    (other : FiniteFloat) (nonneg : 0 ≤ other.toRat) :
+    (other.toRat < root.toRat →
+      (other.toRat + root.toRat) * (other.toRat + root.toRat) ≤ 4 * value.toRat) ∧
+    (root.toRat < other.toRat →
+      4 * value.toRat ≤ (other.toRat + root.toRat) * (other.toRat + root.toRat)) := by
+  rcases sqrt_cases value with ⟨zero, eq⟩ | ⟨-, eq⟩ | ⟨-, -, root', eq, -, -, nearest, -⟩
+  · rw [eq] at h
+    cases h
+    rw [zero]
+    refine ⟨fun lt => absurd (Std.lt_of_le_of_lt nonneg lt) Rat.lt_irrefl, fun _ => ?_⟩
+    rw [Rat.mul_zero, Rat.add_zero]
+    exact Rat.mul_nonneg nonneg nonneg
+  · rw [eq] at h
+    cases h
+  · rw [eq] at h
+    cases h
+    obtain ⟨F, Ef, hF, hf⟩ := toRat_grid other nonneg
+    exact nearest _ F Ef hF hf
+
+/-- The root is within a relative `2 ^ -53` of the square root of `value`. -/
+public theorem sqrt_bounds {value root : FiniteFloat} (h : value.sqrt = some root) :
+    (2 ^ 53 - 1) * (2 ^ 53 - 1) * value.toRat ≤ 2 ^ 106 * (root.toRat * root.toRat) ∧
+    2 ^ 106 * (root.toRat * root.toRat) ≤ (2 ^ 53 + 1) * (2 ^ 53 + 1) * value.toRat := by
+  rcases sqrt_cases value with ⟨zero, eq⟩ | ⟨-, eq⟩ | ⟨-, -, root', eq, -, -, -, bounds⟩
+  · rw [eq] at h
+    cases h
+    rw [zero]
+    simp only [Rat.mul_zero]
+    exact ⟨Rat.le_refl, Rat.le_refl⟩
+  · rw [eq] at h
+    cases h
+  · rw [eq] at h
+    cases h
+    exact bounds
+
+/-- The root of the square of a binary64 value is that value. -/
+public theorem sqrt_exact {value root : FiniteFloat} (h : value.sqrt = some root)
+    (other : FiniteFloat) (nonneg : 0 ≤ other.toRat)
+    (square : value.toRat = other.toRat * other.toRat) : root.toRat = other.toRat := by
+  have rootNonneg : 0 ≤ root.toRat := by
+    rcases sqrt_cases value with ⟨zero, eq⟩ | ⟨-, eq⟩ | ⟨-, -, root', eq, -, positive, -⟩
+    · rw [eq] at h
+      cases h
+      rw [zero]
+      exact Rat.le_refl
+    · rw [eq] at h
+      cases h
+    · rw [eq] at h
+      cases h
+      exact Rat.le_of_lt positive
+  have below (a b : Rat) (nonneg : 0 ≤ a) (lt : a < b) : a * a < b * b :=
+    Std.lt_of_le_of_lt (Rat.mul_le_mul_of_nonneg_left (Rat.le_of_lt lt) nonneg)
+      (Rat.mul_lt_mul_of_pos_right lt (Std.lt_of_le_of_lt nonneg lt))
+  obtain ⟨low, high⟩ := sqrt_nearest h other nonneg
+  rw [square] at low high
+  by_cases lt : other.toRat < root.toRat
+  · have := below (other.toRat + other.toRat) (other.toRat + root.toRat)
+      (Rat.add_nonneg nonneg nonneg) (Rat.add_lt_add_left.mpr lt)
+    have := low lt
+    grind
+  by_cases gt : root.toRat < other.toRat
+  · have := below (other.toRat + root.toRat) (other.toRat + other.toRat)
+      (Rat.add_nonneg nonneg rootNonneg) (Rat.add_lt_add_left.mpr gt)
+    have := high gt
+    grind
+  exact Rat.le_antisymm (Rat.not_lt.mp lt) (Rat.not_lt.mp gt)
 
 end FiniteFloat
 end Lynx.Term
