@@ -60,7 +60,7 @@ defmodule ArrayProofsTest do
               (pack n z fixed default (cache.set ((1 + (i + z) - ci).toNat - 1) value) ci tree bits) =
                 .ok value := by
           have positive : 1 ≤ 1 + (i + z) - ci := by omega
-          simp [pack, Erlang.array.«get/2», nonnegative, existing, lower, upper,
+          simp [↓Lynx.Except.withNext_eq, pack, Erlang.array.«get/2», nonnegative, existing, lower, upper,
             Erlang.erlang.«and/2», Erlang.erlang.«element/2», positive, valid]
         have overwriteCached (i n z ci bits : Int) (fixed default tree first last : Lynx.Term)
             (cache : Array Lynx.Term) (nonnegative : 0 ≤ i) (existing : i < n)
@@ -71,7 +71,7 @@ defmodule ArrayProofsTest do
                 .ok (pack n z fixed default (cache.set ((1 + (i + z) - ci).toNat - 1) last) ci tree bits) := by
           have positive : 1 ≤ 1 + (i + z) - ci := by omega
           have bound : 1 + (i + z) - ci ≤ cache.size := by omega
-          simp [pack, Erlang.array.«set/3», nonnegative, existing, lower, upper,
+          simp [↓Lynx.Except.withNext_eq, pack, Erlang.array.«set/3», nonnegative, existing, lower, upper,
             Erlang.erlang.«and/2», Erlang.erlang.«setelement/3», positive, bound]
         have mask (i : Int) : ∃ r : Nat, r < 16 ∧
             Erlang.erlang.«band/2» (.integer i) (.integer 15) = .ok (.integer r) := by
@@ -108,12 +108,12 @@ defmodule ArrayProofsTest do
             dsimp only at returned
             cases shifted : s + 4 with
             | ofNat k =>
-              simp [Erlang.erlang.«bsl/2», Erlang.erlang.«</2», shifted] at returned
+              simp [↓Lynx.Except.withNext_eq, Erlang.erlang.«bsl/2», Erlang.erlang.«</2», shifted] at returned
               split at returned
               · exact ⟨s, by simpa using returned.symm⟩
               · exact ih i _ out returned
             | negSucc k =>
-              simp [Erlang.erlang.«bsl/2», Erlang.erlang.«</2», shifted] at returned
+              simp [↓Lynx.Except.withNext_eq, Erlang.erlang.«bsl/2», Erlang.erlang.«</2», shifted] at returned
               split at returned
               · exact ⟨s, by simpa using returned.symm⟩
               · exact ih i _ out returned
@@ -137,12 +137,12 @@ defmodule ArrayProofsTest do
             dsimp only at returned
             cases shifted : s + 4 with
             | ofNat k =>
-              simp [Erlang.erlang.«bsl/2», Erlang.erlang.«</2», shifted, Erlang.erlang.«setelement/3»] at returned
+              simp [↓Lynx.Except.withNext_eq, Erlang.erlang.«bsl/2», Erlang.erlang.«</2», shifted, Erlang.erlang.«setelement/3»] at returned
               split at returned
               · exact ⟨tree, s, by simpa using returned.symm⟩
               · exact ih _ _ out returned
             | negSucc k =>
-              simp [Erlang.erlang.«bsl/2», Erlang.erlang.«</2», shifted, Erlang.erlang.«setelement/3»] at returned
+              simp [↓Lynx.Except.withNext_eq, Erlang.erlang.«bsl/2», Erlang.erlang.«</2», shifted, Erlang.erlang.«setelement/3»] at returned
               split at returned
               · exact ⟨tree, s, by simpa using returned.symm⟩
               · exact ih _ _ out returned
@@ -171,7 +171,7 @@ defmodule ArrayProofsTest do
           simp only [Erlang.array.«set/3»] at returned
           split at returned
           · rename_i i n z fixed default cache ci tree bits
-            by_cases nonnegative : 0 ≤ i <;> simp [nonnegative, boolAnd, andTT, andTF, andFT] at returned
+            by_cases nonnegative : 0 ≤ i <;> simp [↓Lynx.Except.withNext_eq, nonnegative, boolAnd, andTT, andTF, andFT] at returned
             obtain ⟨r, rBound, masked⟩ := mask (i + z)
             have rLower : (0 : Int) ≤ r := by omega
             have rUpper : (r : Int) < 16 := by omega
@@ -184,7 +184,7 @@ defmodule ArrayProofsTest do
                 refine ⟨i, n, z, ci, bits, fixed, default, tree, entries, by omega, rfl,
                   by simp [Erlang.array.«size/1»], nonnegative, hit.1, hit.2, ?_⟩
                 intro replacement
-                simp [Erlang.array.«set/3», nonnegative, existing, hit,
+                simp [↓Lynx.Except.withNext_eq, Erlang.array.«set/3», nonnegative, existing, hit,
                   andTT, Erlang.erlang.«setelement/3», lo, bound, maxSize, pack]
               · obtain ⟨newTree, treeReturned, rest⟩ := (Lynx.Except.bind_eq_ok _ _ _).mp returned
                 obtain ⟨newCache, cacheReturned, rest⟩ := (Lynx.Except.bind_eq_ok _ _ _).mp rest
@@ -194,7 +194,7 @@ defmodule ArrayProofsTest do
                 refine ⟨i, n, z, i + z - r, bits, fixed, default, newTree, entries, by omega, rfl,
                   by simp [Erlang.array.«size/1»], nonnegative, by omega, by omega, ?_⟩
                 intro replacement
-                simp [Erlang.array.«set/3», nonnegative, existing, hit,
+                simp [↓Lynx.Except.withNext_eq, Erlang.array.«set/3», nonnegative, existing, hit,
                   boolAnd, andTT, masked, treeReturned, cacheReturned,
                   Erlang.erlang.«setelement/3», lo, bound, maxSize, pack, position]
             · by_cases fixedTrue : Lynx.Term.compareExact (Lynx.Term.fuel fixed (.atom "true")) fixed (.atom "true") = .eq <;>
@@ -214,7 +214,7 @@ defmodule ArrayProofsTest do
                   refine ⟨i, n, z, ci, bits, fixed, default, tree, entries, by omega, rfl,
                     by simp [Erlang.array.«size/1»], nonnegative, by omega, by omega, ?_⟩
                   intro replacement
-                  simp [Erlang.array.«set/3», nonnegative, existing, andTT,
+                  simp [↓Lynx.Except.withNext_eq, Erlang.array.«set/3», nonnegative, existing, andTT,
                     Erlang.erlang.«=:=/2», fixedTrue, shifted, fits, masked, same,
                     Erlang.erlang.«=/=/2», Erlang.erlang.«setelement/3», lo, bound, maxSize, pack, position]
                 · obtain ⟨newTree, treeReturned, rest⟩ := (Lynx.Except.bind_eq_ok _ _ _).mp returned
@@ -225,7 +225,7 @@ defmodule ArrayProofsTest do
                   refine ⟨i, n, z, i + z - r, bits, fixed, default, newTree, entries, by omega, rfl,
                     by simp [Erlang.array.«size/1»], nonnegative, by omega, by omega, ?_⟩
                   intro replacement
-                  simp [Erlang.array.«set/3», nonnegative, existing, andTT,
+                  simp [↓Lynx.Except.withNext_eq, Erlang.array.«set/3», nonnegative, existing, andTT,
                     Erlang.erlang.«=:=/2», fixedTrue, shifted, fits, masked, same,
                     Erlang.erlang.«=/=/2», treeReturned, cacheReturned,
                     Erlang.erlang.«setelement/3», lo, bound, maxSize, pack, position]
@@ -240,7 +240,7 @@ defmodule ArrayProofsTest do
                 refine ⟨i, n, z, i + z - r, grownBits, fixed, default, newTree, entries, by omega, rfl,
                   by simp [Erlang.array.«size/1»], nonnegative, by omega, by omega, ?_⟩
                 intro replacement
-                simp [Erlang.array.«set/3», nonnegative, existing, andTT,
+                simp [↓Lynx.Except.withNext_eq, Erlang.array.«set/3», nonnegative, existing, andTT,
                   Erlang.erlang.«=:=/2», fixedTrue, shifted, fits, masked, grew,
                   treeReturned, cacheReturned, Erlang.erlang.«setelement/3», lo, bound, maxSize, pack, position]
           · simp at returned

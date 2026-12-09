@@ -308,21 +308,14 @@ private def product (values : Array (TSyntax `term)) : DecodeM (TSyntax `term) :
     result := Unhygienic.run `(($value, $result))
   return result
 
-/-- Give shared continuations the enclosing computation's result type before
-elaborating matches that capture them. Keep the result polymorphic for Core's
-zero and multiple return values, and use applied lambdas for recursive proofs. -/
+/-- Share a continuation between the places a body falls through to it, through
+`withNext`, which gives it the enclosing computation's result type before the
+matches that capture it elaborate. -/
 private def withContinuation (name : TSyntax `ident) (body next : TSyntax `term) :
     DecodeM (TSyntax `term) := do
-  let valueType := mkIdent `lynxValue
-  let bodyName := mkIdent `lynxBody
-  let nextName := mkIdent `lynxNext
+  let withNext ← contextual ``Lynx.Except.withNext ``Lynx.Result.withNext
   let unitType := mkIdent ``Unit
-  let resultType ← resultTypeOf valueType
-  return Unhygienic.run `(
-    (fun {$valueType : Type}
-        ($bodyName : ($unitType → $resultType) → $resultType)
-        ($nextName : $unitType → $resultType) => $bodyName $nextName)
-      (fun $name => $body) (fun (_ : $unitType) => $next))
+  return Unhygienic.run `($withNext (fun $name => $body) (fun (_ : $unitType) => $next))
 
 /-- The callbacks a server or client module defines, as an instance of the
 callbacks structure `callbacksType`. Each callback fills the field named after
@@ -892,7 +885,7 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
     let label := mkIdent (Name.mkSimple s!"lynxLabel_{← str j "label"}")
     let continuation ← term map info false (← field j "continuation")
     let body ← term map info false (← field j "body")
-    -- Use the same applied-lambda form as match fallthrough continuations.
+    -- Share the continuation as match fallthroughs do.
     withContinuation label body continuation
   | "jump" => do
     fields j ["kind", "label", "span"]
@@ -978,12 +971,20 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
     let reason := mkIdent ``Lynx.Exception.reason
     let tryWith ← contextual ``Lynx.Except.tryWith ``Lynx.Result.tryWith
     -- `have` keeps the class and reason out of the local context as `let`
-    -- values, so `partial_fixpoint` can split handler matches on them.
+    -- values, so `partial_fixpoint` can split handler matches on them. Only
+    -- those the handler uses are bound: `partial_fixpoint` states monotonicity
+    -- of the body with every `have` inlined, and the kernel unfolds each match
+    -- enclosing one to see that the bodies agree.
+    let handler := if mentions reasonVar.getId handler.raw then
+        Unhygienic.run `(have $reasonVar := $reason $exception:ident
+          $handler)
+      else handler
+    let handler := if mentions classVar.getId handler.raw then
+        Unhygienic.run `(have $classVar := $exceptionClass $exception:ident
+          $handler)
+      else handler
     pure (Unhygienic.run `($tryWith $computation (fun $binder:term => $body)
-      (fun $exception:ident =>
-        have $classVar := $exceptionClass $exception:ident
-        have $reasonVar := $reason $exception:ident
-        $handler)))
+      (fun $exception:ident => $handler)))
   | "stacktrace" => do
     fields j ["kind", "exception", "span"]
     let exception ← term map info false (← field j "exception")
@@ -1533,7 +1534,7 @@ private partial def termMatch (map : FileMap) (info : Span)
                   match $[$keptExprs:term],* with | $[$kept:term],* => $branch))
                 else Unhygienic.run `(match $[$keptExprs:term],* with
                   | $[$kept:term],* => $branch | $[$keptWildcards:term],* => $fallback ())
-              -- An applied lambda shares the continuation without leaving a recursive
+              -- `withNext` shares the continuation without leaving a recursive
               -- let-bound thunk in Lean's generated induction principle.
               result ← withContinuation fallback matched result
             | _ => throw "invalid match alternative"

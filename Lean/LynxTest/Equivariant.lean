@@ -26,8 +26,7 @@ theorem tagged.equivariant (ρ : Renaming) (x : Term) : XRel ρ (tagged x) (tagg
 
 /-- The fall-through combinator, as translated clauses with guards write it. -/
 def fallthrough (_0 _1 : Term) : Except Exception Term :=
-  (fun {lynxValue : Type} (lynxBody : (Unit → Except Exception lynxValue) → Except Exception lynxValue)
-        (lynxNext : Unit → Except Exception lynxValue) => lynxBody lynxNext)
+  Lynx.Except.withNext
     (fun lynxMatchNext =>
       match _0 with
       | Term.cons head _ => pure (Term.tuple #[head, _1])

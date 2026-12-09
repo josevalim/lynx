@@ -73,7 +73,7 @@ theorem handleCall_locked (d : Dispatcher) (plain : d.histories = false) (reques
   have from' : IsFrom caller := serversAllowed_call (index := 0) rfl received caller request rfl
   obtain ⟨entries, holder, waiting, rfl, holderOf, waitingOf, empty, held, froms⟩ := holds
   unfold Elixir.Lock.«handle_call/3»
-  dsimp only
+  dsimp only [↓Result.withNext_eq]
   have notNil : ∀ {caller}, IsFrom caller → caller ≠ .atom "nil" := by
     rintro _ ⟨_, _, rfl⟩ same; cases same
   split

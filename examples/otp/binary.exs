@@ -178,7 +178,8 @@ defmodule BinaryProofsTest do
               conv => lhs; unfold Erlang.binary.«decode_hex2/2»
               lynx_fold_table decodeTable
               simp (disch := (try simp only [wireLength]); omega) only
-                [field8, extract_some, tailMatch, decodeLookup, okBind, construct4, segment, Except.bind, append_bits]
+                [↓Lynx.Except.withNext_eq, field8, extract_some, tailMatch, decodeLookup, okBind, construct4, segment,
+                 Except.bind, append_bits]
               rw [ih _ (by simp only [List.length_append, integerBits_length]; omega)]
               simp only [sourceCons, List.append_assoc]
           have encTail (lower : Bool) (ns : List (Fin 16)) (even : ns.length%2=0) :
@@ -200,7 +201,7 @@ defmodule BinaryProofsTest do
                 conv => lhs; unfold Erlang.binary.«encode_hex2/3»
                 lynx_fold_table encodeTable
                 simp (disch := (try simp only [sourceLength]); omega) only
-                  [field8, extract_some, tailMatch, Erlang.erlang.«+/2_integers», encodePair, okBind,
+                  [↓Lynx.Except.withNext_eq, field8, extract_some, tailMatch, Erlang.erlang.«+/2_integers», encodePair, okBind,
                    codePair, segment, Except.bind, append_bits]
                 rw [ih rest.length (by simp only [List.length_cons] at length; omega) rest restEven rfl _
                   (by simp only [List.length_append, integerBits_length]; omega)]
@@ -228,7 +229,7 @@ defmodule BinaryProofsTest do
             have cg := digitBound lower g.val hg
             have ch := digitBound lower h.val hh
             simp (disch := (try simp only [sourceLength, wireLength]); omega) only
-              [field8, extract_some, tailMatch, decodeLookup, okBind, construct4, binarySegment_bits, Except.bind, append_bits, sourceCons, sourceNil, List.append_nil]
+              [↓Lynx.Except.withNext_eq, field8, extract_some, tailMatch, decodeLookup, okBind, construct4, binarySegment_bits, Except.bind, append_bits, sourceCons, sourceNil, List.append_nil]
           have decBlockEmpty (lower : Bool) (acc : List Bool) :
               Erlang.binary.«-decode_hex1/1-lbc$^0/2-/2» (ofBits []) (ofBits acc) = .ok (ofBits acc) := by
             conv => lhs; unfold Erlang.binary.«-decode_hex1/1-lbc$^0/2-/2»
@@ -270,7 +271,7 @@ defmodule BinaryProofsTest do
             have ho := o.isLt
             have hp := p.isLt
             simp (disch := (try simp only [sourceLength, wireLength]); omega) only
-              [field8, extract_some, tailMatch, Erlang.erlang.«+/2_integers», encodePair, okBind, codePair, binarySegment_bits, Except.bind, append_bits, wireCons, wireNil, List.append_nil, List.append_assoc]
+              [↓Lynx.Except.withNext_eq, field8, extract_some, tailMatch, Erlang.erlang.«+/2_integers», encodePair, okBind, codePair, binarySegment_bits, Except.bind, append_bits, wireCons, wireNil, List.append_nil, List.append_assoc]
           have encBlockEmpty (lower : Bool) (acc : List Bool) :
               Erlang.binary.«-encode_hex1/2-lbc$^0/2-/3» (ofBits []) (ofBits acc) (.integer (offset lower)) = .ok (ofBits acc) := by
             conv => lhs; unfold Erlang.binary.«-encode_hex1/2-lbc$^0/2-/3»

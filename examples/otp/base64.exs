@@ -90,7 +90,7 @@ defmodule Base64ProofsTest do
                   (charBits e ++ (charBits f ++ (charBits g ++ charBits h))))))))) := by
             conv => lhs; unfold Erlang.base64.«encode_binary/4»
             lynx_fold_table encodeTable
-            simp (disch := omega) only [extract_some,
+            simp (disch := omega) only [↓Lynx.Except.withNext_eq, extract_some,
               field, matchTail_bits, Erlang.erlang.«+/2_integers»,
               encodeLookup,
               okBind, Except.bind, construct8, binarySegment_bits, append_bits]
@@ -131,7 +131,7 @@ defmodule Base64ProofsTest do
             all_goals
               conv => lhs; unfold Erlang.base64.«encode_binary/4»
               lynx_fold_table encodeTable
-              simp (disch := omega) only [extract_some, extract_none, noEmpty,
+              simp (disch := omega) only [↓Lynx.Except.withNext_eq, extract_some, extract_none, noEmpty,
                 ite_eq_left, ite_eq_right, field, tailMatch0, tailMatch,
                 List.length_drop, List.drop_drop, matchTail_bits,
                 Erlang.erlang.«+/2_integers», encodeLookup, okBind, Except.bind,
@@ -158,7 +158,7 @@ defmodule Base64ProofsTest do
             have hd' := symbolBound d hd
             conv => lhs; unfold Erlang.base64.«decode_binary/4»
             lynx_fold_table decodeTable
-            simp (disch := omega) only [extract_some, charBits, field8, matchTail_bits,
+            simp (disch := omega) only [↓Lynx.Except.withNext_eq, extract_some, charBits, field8, matchTail_bits,
               Erlang.erlang.«+/2_integers», decodeLookup, okBind, Except.bind,
               construct6, binarySegment_bits, append_bits]
             try rfl
@@ -257,7 +257,7 @@ defmodule Base64ProofsTest do
             have hb' := symbolBound (b*16) (by omega)
             conv => lhs; unfold Erlang.base64.«decode_binary/4»
             lynx_fold_table decodeTable
-            simp (disch := omega) only [extract_some,
+            simp (disch := omega) only [↓Lynx.Except.withNext_eq, extract_some,
               charBits, field8, padPrefix, padExact, matchTail_bits,
               Erlang.erlang.«+/2_integers», Int.reduceAdd, decodeLookup, paddingLookup, okBind, Except.bind]
             conv => lhs; unfold Erlang.base64.«dec_bin/8»
@@ -281,7 +281,7 @@ defmodule Base64ProofsTest do
             have hc' := symbolBound (c*4) (by omega)
             conv => lhs; unfold Erlang.base64.«decode_binary/4»
             lynx_fold_table decodeTable
-            simp (disch := omega) only [extract_some,
+            simp (disch := omega) only [↓Lynx.Except.withNext_eq, extract_some,
               charBits, field8, padExact, matchTail_bits,
               Erlang.erlang.«+/2_integers», Int.reduceAdd, decodeLookup, paddingLookup, okBind, Except.bind]
             conv => lhs; unfold Erlang.base64.«dec_bin/8»
