@@ -195,7 +195,7 @@ theorem lock_keeps (d : Dispatcher) (plain : d.histories = false) :
 
 /-- The lock's `init/1` starts it `Locked`. -/
 theorem lock_init : GenServer.InitReturn Locked (lockAllowed.receives [1])
-    (.tuple #[.atom "ok", .map [(.atom "waiting", .nil), (.atom "holder", .atom "nil")]]) :=
+    (.tuple #[.atom "ok", .map [(.atom "holder", .atom "nil"), (.atom "waiting", .nil)]]) :=
   ⟨_, .atom "nil", .nil, rfl, rfl, rfl, fun _ => rfl, .inl rfl, trivial⟩
 
 end Elixir.LockProofsTest
