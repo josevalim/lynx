@@ -68,10 +68,7 @@ def «conjunction/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
   | _4 => pure (Lynx.Term.atom "no")
 
 def «nested/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
-  (fun {lynxValue : Type}
-        (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
-        (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
-      lynxBody lynxNext)
+  Lynx.Except.withNext
     (fun lynxMatchNext =>
       match _0 with
       | Lynx.Term.tuple ⟨[Lynx.Term.atom "tag", Lynx.Term.cons lynxMap169 Lynx.Term.nil]⟩ =>
@@ -84,10 +81,7 @@ def «nested/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
       | _2 => pure (Lynx.Term.atom "no"))
 
 def «conflict/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
-  (fun {lynxValue : Type}
-        (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
-        (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
-      lynxBody lynxNext)
+  Lynx.Except.withNext
     (fun lynxMatchNext =>
       match _0 with
       | Lynx.Term.tuple ⟨[vX@(Lynx.Term.integer _)]⟩ =>
@@ -102,10 +96,7 @@ def «conflict/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
       | _4 => pure (Lynx.Term.atom "no"))
 
 def «repeated/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
-  (fun {lynxValue : Type}
-        (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
-        (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
-      lynxBody lynxNext)
+  Lynx.Except.withNext
     (fun lynxMatchNext =>
       match _0 with
       | Lynx.Term.tuple ⟨[vX@(Lynx.Term.integer _), _2]⟩ =>
@@ -120,10 +111,7 @@ def «repeated/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
       | _5 => pure (Lynx.Term.atom "no"))
 
 def «negated/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
-  (fun {lynxValue : Type}
-        (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
-        (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
-      lynxBody lynxNext)
+  Lynx.Except.withNext
     (fun lynxMatchNext =>
       match (generalizing := false) _0 with
       | vX =>
@@ -137,10 +125,7 @@ def «negated/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
       | _3 => pure (Lynx.Term.atom "no"))
 
 def «disjunction/2» (_0 : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
-  (fun {lynxValue : Type}
-        (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
-        (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
-      lynxBody lynxNext)
+  Lynx.Except.withNext
     (fun lynxMatchNext =>
       match _0, _1 with
       | Lynx.Term.tuple ⟨[vX@(Lynx.Term.integer _)]⟩, vY =>
@@ -151,11 +136,7 @@ def «disjunction/2» (_0 : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.Exception 
                 Lynx.Except.orElse (Erlang.erlang.«is_integer/1» vY) (Erlang.erlang.«is_map/1» vY)
               let _6 ← Erlang.erlang.«=:=/2» _5 (Lynx.Term.atom "true")
               Erlang.erlang.«and/2» (Lynx.Term.atom "true") _6)
-            (fun vTry => pure vTry)
-            (fun lynxException =>
-              have vT := Lynx.Exception.classTerm lynxException
-              have vR := Lynx.Exception.reason lynxException
-              pure (Lynx.Term.atom "false")))
+            (fun vTry => pure vTry) (fun lynxException => pure (Lynx.Term.atom "false")))
           (fun _ => pure vX) lynxMatchNext
       | _0, _1 => lynxMatchNext ())
     (fun (_ : Unit) =>
@@ -163,10 +144,7 @@ def «disjunction/2» (_0 : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.Exception 
       | _9, _10 => pure (Lynx.Term.atom "no"))
 
 def «chain/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
-  (fun {lynxValue : Type}
-        (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
-        (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
-      lynxBody lynxNext)
+  Lynx.Except.withNext
     (fun lynxMatchNext =>
       match (generalizing := false) _0 with
       | vX =>
@@ -179,10 +157,7 @@ def «chain/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
       | _7 => pure (Lynx.Term.atom "no"))
 
 def «names/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
-  (fun {lynxValue : Type}
-        (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
-        (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
-      lynxBody lynxNext)
+  Lynx.Except.withNext
     (fun lynxMatchNext =>
       match (generalizing := false) _0 with
       | vX =>
@@ -197,10 +172,7 @@ def «names/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
       | _7 => pure (Lynx.Term.atom "no"))
 
 def «numbers/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
-  (fun {lynxValue : Type}
-        (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
-        (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
-      lynxBody lynxNext)
+  Lynx.Except.withNext
     (fun lynxMatchNext =>
       match (generalizing := false) _0 with
       | vX =>
@@ -221,10 +193,7 @@ def «short_circuit/2» (_0 : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.Exceptio
   pure (Lynx.Term.tuple #[_8, _4])
 
 def «outer/2» (_0 : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
-  (fun {lynxValue : Type}
-        (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
-        (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
-      lynxBody lynxNext)
+  Lynx.Except.withNext
     (fun lynxMatchNext =>
       match _1 with
       | Lynx.Term.tuple ⟨[vZ]⟩ =>

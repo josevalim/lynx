@@ -209,6 +209,19 @@ private theorem bot_rel (computation : Except Exception α) :
       case exhausted => exact PartialOrder.rel_refl
       all_goals exact handlerMono x y below _
 
+/-- A body falling through to a continuation is monotone in the recursive
+function when it is monotone in it and in its continuation. Its proof
+applies the body to the continuation the definition names, with no redex
+the kernel would compare against the definition. -/
+@[partial_fixpoint_monotone] theorem monotone_withNext [PartialOrder γ]
+    (body : γ → (Unit → Except Exception α) → Except Exception α)
+    (next : γ → Unit → Except Exception α)
+    (bodyMono : ∀ continuation, monotone fun x => body x continuation)
+    (nextMono : monotone next) (continuationMono : ∀ x, monotone (body x)) :
+    monotone fun x => withNext (body x) (next x) :=
+  fun x y below => PartialOrder.rel_trans (bodyMono (next x) x y below)
+    (continuationMono y (next x) (next y) (nextMono x y below))
+
 @[partial_fixpoint_monotone] theorem monotone_guard [PartialOrder γ]
     (computation : γ → Except Exception Term) (body next : γ → Unit → Except Exception α)
     (computationMono : monotone computation) (bodyMono : monotone body)

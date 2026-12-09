@@ -199,6 +199,20 @@ right operand returns `true`, whatever the left value. -/
       ¬p ∧ right = .ok (.atom "true") := by
   by_cases p <;> simp [*]
 
+/-- Run a body that may fall through to a shared continuation, as translated
+clauses do when a guard or a nested pattern fails. A definition rather than
+an applied lambda: `partial_fixpoint` states monotonicity of a body with its
+redexes reduced, and the kernel unfolds every enclosing match to see that it
+is the body it defined. -/
+def withNext (body : (Unit → Except Exception α) → Except Exception α)
+    (next : Unit → Except Exception α) : Except Exception α :=
+  body next
+
+/-- Proofs see the body with its continuation, as they would the applied
+lambda it stands for. -/
+@[simp] theorem withNext_eq (body : (Unit → Except Exception α) → Except Exception α)
+    (next : Unit → Except Exception α) : withNext body next = body next := rfl
+
 /-- Erlang guards select their body only on the atom `true`. -/
 def guardPassed : Except Exception Term → Bool
   | .ok (.atom value) => value == "true"

@@ -19,16 +19,9 @@ def «impl_for/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
   match _0 with
   | vOther@(Lynx.Term.atom _) => pure (Lynx.Term.atom "Elixir.Lynx.Support.Describe.Atom")
   | vOther@(Lynx.Term.map _) =>
-    (fun {lynxValue : Type}
-          (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
-          (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
-        lynxBody lynxNext)
+    Lynx.Except.withNext
       (fun lynxLabel_map_group_15 =>
-        (fun {lynxValue : Type}
-              (lynxBody :
-                (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
-              (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
-            lynxBody lynxNext)
+        Lynx.Except.withNext
           (fun lynxMatchNext =>
             match (generalizing := false) _0 with
             | lynxMap26 =>

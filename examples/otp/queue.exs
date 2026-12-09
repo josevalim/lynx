@@ -223,7 +223,7 @@ defmodule QueueProofsTest do
         cases n with
         | zero =>
           refine ⟨[], [], r, f, ?_, rfl, by simp⟩
-          dsimp only [Erlang.queue.«split/2», pack]
+          dsimp only [Erlang.queue.«split/2», pack, ↓Lynx.Except.withNext_eq]
           simp only [Int.cast_ofNat_Int, shape, Lynx.Except.ok_bind, Erlang.erlang.«and/2»,
             Lynx.Term.true, Lynx.Except.guard_eq, Lynx.Except.tryWith_ok, encNil] <;> rfl
         | succ n =>
@@ -239,7 +239,7 @@ defmodule QueueProofsTest do
                 have beforeInt : (↑(n+1) : Int) < ↑(f.length+1 : Nat) := by
                   simp only [List.length_cons] at before
                   omega
-                dsimp only [Erlang.queue.«split/2», pack]
+                dsimp only [Erlang.queue.«split/2», pack, ↓Lynx.Except.withNext_eq]
                 simpa only [Lynx.Term.atom.injEq, String.reduceEq, imp_self, Int.cast_ofNat_Int, Int.reduceLT,
                   Int.reduceLE, Int.reduceEq, List.length_cons, lengthCons, List.append_nil, Lynx.Term.true,
                   Lynx.Term.false, shapeCons, shapeNil, ite_true, ite_false, Lynx.Except.ok_bind,
@@ -262,7 +262,7 @@ defmodule QueueProofsTest do
                 omega
               by_cases empty : remaining = 0
               · refine ⟨r, f, [], [], ?_, by dsimp only [remaining, List.length_cons] at empty; omega, by simp⟩
-                dsimp only [Erlang.queue.«split/2», pack]
+                dsimp only [Erlang.queue.«split/2», pack, ↓Lynx.Except.withNext_eq]
                 simp only [Lynx.Term.atom.injEq, String.reduceEq, imp_self, Int.cast_ofNat_Int, Int.reduceLT,
                   Lynx.Term.true,
                   Lynx.Term.false, ite_false, Lynx.Except.ok_bind,
@@ -283,7 +283,7 @@ defmodule QueueProofsTest do
                     have remainingEq' : (↑(r.length+1 : Nat) : Int) -
                         (↑(n+1) - ↑f.length) = remaining := by
                       simpa only [List.length_cons] using remainingEq
-                    dsimp only [Erlang.queue.«split/2», pack]
+                    dsimp only [Erlang.queue.«split/2», pack, ↓Lynx.Except.withNext_eq]
                     simpa only [Lynx.Term.atom.injEq, String.reduceEq, imp_self, Int.cast_ofNat_Int, Int.reduceLT,
                       Int.reduceLE, Int.reduceEq, List.length_cons, lengthCons, List.append_nil, Lynx.Term.true,
                       Lynx.Term.false, shapeCons, shapeNil, ite_true, ite_false, Lynx.Except.ok_bind,
@@ -315,7 +315,7 @@ defmodule QueueProofsTest do
                   (do let left ← front (encode f)
                       let right ← rear (encode r)
                       .ok (.tuple #[left, right])) := by
-                dsimp only [Erlang.queue.«split/2», pack]
+                dsimp only [Erlang.queue.«split/2», pack, ↓Lynx.Except.withNext_eq]
                 simp only [Lynx.Term.atom.injEq, String.reduceEq, imp_self,
                   Lynx.Term.true,
                   Lynx.Term.false, ite_false, Lynx.Except.ok_bind,

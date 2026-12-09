@@ -100,11 +100,11 @@ defmodule ListsProofsTest do
         · simp only [first, second, select, Bool.false_eq_true, ite_false]
           rw [Erlang.lists.«merge2_1/4».eq_def]
           cases comparison : Lynx.Term.compare (Lynx.Term.fuel x head) x head <;>
-            simp [encode, Erlang.erlang.«=</2», comparison]
+            simp [↓Lynx.Except.withNext_eq, encode, Erlang.erlang.«=</2», comparison]
         · simp only [first, second, select, ite_true]
           rw [Erlang.lists.«rmerge2_1/4».eq_def]
           cases comparison : Lynx.Term.compare (Lynx.Term.fuel x head) x head <;>
-            simp [encode, Erlang.erlang.«=</2», comparison]
+            simp [↓Lynx.Except.withNext_eq, encode, Erlang.erlang.«=</2», comparison]
       have secondStep (descending : Bool) (head previous y : Lynx.Term) (xs ys acc : List Lynx.Term) :
           second descending (encode xs) previous (encode (y :: ys)) (encode acc) head =
             if select descending head y then
@@ -114,11 +114,11 @@ defmodule ListsProofsTest do
         · simp only [first, second, select, Bool.false_eq_true, ite_false]
           rw [Erlang.lists.«merge2_2/5».eq_def]
           cases comparison : Lynx.Term.compare (Lynx.Term.fuel head y) head y <;>
-            simp [encode, Erlang.erlang.«=</2», comparison]
+            simp [↓Lynx.Except.withNext_eq, encode, Erlang.erlang.«=</2», comparison]
         · simp only [first, second, select, ite_true]
           rw [Erlang.lists.«rmerge2_2/5».eq_def]
           cases comparison : Lynx.Term.compare (Lynx.Term.fuel head y) head y <;>
-            simp [encode, Erlang.erlang.«=</2», comparison]
+            simp [↓Lynx.Except.withNext_eq, encode, Erlang.erlang.«=</2», comparison]
       -- The two worker states implement an ordinary merge into a reversed accumulator.
       have merge2Model (descending : Bool) (n : Nat) (xs ys : List Lynx.Term)
           (length : xs.length + ys.length = n) :
@@ -174,20 +174,20 @@ defmodule ListsProofsTest do
         cases descending <;> simp only [f1, first, Bool.false_eq_true, ite_false, ite_true]
         · conv => lhs; rw [Erlang.lists.«merge3_1/6».eq_def]
           conv => rhs; rw [Erlang.lists.«merge2_1/4».eq_def]
-          simp [encode]
+          simp [↓Lynx.Except.withNext_eq, encode]
         · conv => lhs; rw [Erlang.lists.«rmerge3_1/6».eq_def]
           conv => rhs; rw [Erlang.lists.«rmerge2_1/4».eq_def]
-          simp [encode]
+          simp [↓Lynx.Except.withNext_eq, encode]
       have f2Nil (descending : Bool) (xs acc zs : List Lynx.Term) (h1 h3 : Lynx.Term) :
           f2 descending xs h1 acc [] h3 zs =
             first descending (encode (h1 :: xs)) h3 (encode zs) (encode acc) := by
         cases descending <;> simp only [f2, first, Bool.false_eq_true, ite_false, ite_true]
         · conv => lhs; rw [Erlang.lists.«merge3_2/6».eq_def]
           conv => rhs; rw [Erlang.lists.«merge2_1/4».eq_def]
-          simp [encode]
+          simp [↓Lynx.Except.withNext_eq, encode]
         · conv => lhs; rw [Erlang.lists.«rmerge3_2/6».eq_def]
           conv => rhs; rw [Erlang.lists.«rmerge2_1/4».eq_def]
-          simp [encode]
+          simp [↓Lynx.Except.withNext_eq, encode]
       have f12Nil (descending : Bool) (xs ys acc : List Lynx.Term) (h1 h2 : Lynx.Term) :
           f12 descending xs h1 h2 ys acc [] =
             first descending (encode xs) h2 (encode ys) (encode (h1 :: acc)) := by
@@ -215,31 +215,31 @@ defmodule ListsProofsTest do
         cases descending <;> simp only [f1, f2, f12, f21, select, Bool.false_eq_true, ite_false, ite_true]
         all_goals first | rw [Erlang.lists.«merge3_1/6».eq_def] | rw [Erlang.lists.«rmerge3_1/6».eq_def]
         all_goals cases a : Lynx.Term.compare (Lynx.Term.fuel x h2) x h2 <;> cases b : Lynx.Term.compare (Lynx.Term.fuel x h3) x h3 <;>
-          cases c : Lynx.Term.compare (Lynx.Term.fuel h2 h3) h2 h3 <;> simp [encode, Erlang.erlang.«=</2», a, b, c]
+          cases c : Lynx.Term.compare (Lynx.Term.fuel h2 h3) h2 h3 <;> simp [↓Lynx.Except.withNext_eq, encode, Erlang.erlang.«=</2», a, b, c]
       have f2Step (descending : Bool) (h1 h2 h3 : Lynx.Term) (xs acc ys zs : List Lynx.Term) :
           f2 descending xs h1 acc (h2 :: ys) h3 zs =
             f1 descending (h1 :: xs) acc h2 ys h3 zs := by
         cases descending <;> simp only [f1, f2, Bool.false_eq_true, ite_false, ite_true]
         · conv => lhs; rw [Erlang.lists.«merge3_2/6».eq_def]
           conv => rhs; rw [Erlang.lists.«merge3_1/6».eq_def]
-          simp [encode]
+          simp [↓Lynx.Except.withNext_eq, encode]
         · conv => lhs; rw [Erlang.lists.«rmerge3_2/6».eq_def]
           conv => rhs; rw [Erlang.lists.«rmerge3_1/6».eq_def]
-          simp [encode]
+          simp [↓Lynx.Except.withNext_eq, encode]
       have f12Step (descending : Bool) (h1 h2 h3 : Lynx.Term) (xs ys acc zs : List Lynx.Term) :
           f12 descending xs h1 h2 ys acc (h3 :: zs) =
             if select descending h1 h3 then f1 descending xs (h1 :: acc) h2 ys h3 zs
             else f12 descending xs h1 h2 ys (h3 :: acc) zs := by
         cases descending <;> simp only [f1, f12, select, Bool.false_eq_true, ite_false, ite_true]
         all_goals first | rw [Erlang.lists.«merge3_12_3/6».eq_def] | rw [Erlang.lists.«rmerge3_21_3/6».eq_def]
-        all_goals cases comparison : Lynx.Term.compare (Lynx.Term.fuel h1 h3) h1 h3 <;> simp [encode, Erlang.erlang.«=</2», comparison]
+        all_goals cases comparison : Lynx.Term.compare (Lynx.Term.fuel h1 h3) h1 h3 <;> simp [↓Lynx.Except.withNext_eq, encode, Erlang.erlang.«=</2», comparison]
       have f21Step (descending : Bool) (h1 h2 h3 : Lynx.Term) (xs ys acc zs : List Lynx.Term) :
           f21 descending xs h1 h2 ys acc (h3 :: zs) =
             if select descending h2 h3 then f2 descending xs h1 (h2 :: acc) ys h3 zs
             else f21 descending xs h1 h2 ys (h3 :: acc) zs := by
         cases descending <;> simp only [f2, f21, select, Bool.false_eq_true, ite_false, ite_true]
         all_goals first | rw [Erlang.lists.«merge3_21_3/6».eq_def] | rw [Erlang.lists.«rmerge3_12_3/6».eq_def]
-        all_goals cases comparison : Lynx.Term.compare (Lynx.Term.fuel h2 h3) h2 h3 <;> simp [encode, Erlang.erlang.«=</2», comparison]
+        all_goals cases comparison : Lynx.Term.compare (Lynx.Term.fuel h2 h3) h2 h3 <;> simp [↓Lynx.Except.withNext_eq, encode, Erlang.erlang.«=</2», comparison]
       let merged (descending : Bool) (xs ys zs : List Lynx.Term) :=
         List.merge (List.merge xs ys (select descending)) zs (select descending)
       -- OTP caches the minimum of the first two heads before reading the third run.
@@ -646,7 +646,7 @@ defmodule ListsProofsTest do
         · have returned := reversePack runs [y :: x :: r]
           simp only [pack, encode, List.map_cons, List.map_nil, List.foldr_cons, List.foldr_nil] at returned
           rw [Erlang.lists.«split_2/5».eq_def]
-          simp [pack, encode, returned]
+          simp [↓Lynx.Except.withNext_eq, pack, encode, returned]
       have pendingNil (descending : Bool) (x y saved : Lynx.Term) (r : List Lynx.Term) (runs : List (List Lynx.Term)) :
           pending descending x y [] r runs saved =
             if descending then schedule false (runs.reverse ++ [y :: x :: r, [saved]]) []
@@ -657,7 +657,7 @@ defmodule ListsProofsTest do
         · have returned := reversePack runs [y :: x :: r, [saved]]
           simp only [pack, encode, List.map_cons, List.map_nil, List.foldr_cons, List.foldr_nil] at returned
           rw [Erlang.lists.«split_2_1/6».eq_def]
-          simp [pack, encode, returned]
+          simp [↓Lynx.Except.withNext_eq, pack, encode, returned]
       have startStep (descending : Bool) (x y z : Lynx.Term) (xs r : List Lynx.Term) (runs : List (List Lynx.Term)) :
           start descending x y (z :: xs) r runs =
             if select descending y z then start descending y z xs (x :: r) runs
@@ -668,7 +668,7 @@ defmodule ListsProofsTest do
           simp only [start, pending, select, Bool.false_eq_true, ite_false, ite_true]
         all_goals first | rw [Erlang.lists.«split_1/5».eq_def] | rw [Erlang.lists.«split_2/5».eq_def]
         all_goals cases a : Lynx.Term.compare (Lynx.Term.fuel y z) y z <;> cases b : Lynx.Term.compare (Lynx.Term.fuel x z) x z <;>
-          simp [encode, Erlang.erlang.«>=/2», Erlang.erlang.«>/2», geFlip, a, b]
+          simp [↓Lynx.Except.withNext_eq, encode, Erlang.erlang.«>=/2», Erlang.erlang.«>/2», geFlip, a, b]
       have pendingStep (descending : Bool) (x y z saved : Lynx.Term) (xs r : List Lynx.Term) (runs : List (List Lynx.Term)) :
           pending descending x y (z :: xs) r runs saved =
             if select descending y z then pending descending y z xs (x :: r) runs saved
@@ -679,7 +679,7 @@ defmodule ListsProofsTest do
         all_goals first | rw [Erlang.lists.«split_1_1/6».eq_def] | rw [Erlang.lists.«split_2_1/6».eq_def]
         all_goals cases a : Lynx.Term.compare (Lynx.Term.fuel y z) y z <;> cases b : Lynx.Term.compare (Lynx.Term.fuel x z) x z <;>
           cases c : Lynx.Term.compare (Lynx.Term.fuel saved z) saved z <;>
-          simp [encode, pack, Erlang.erlang.«>=/2», Erlang.erlang.«>/2», geFlip, a, b, c]
+          simp [↓Lynx.Except.withNext_eq, encode, pack, Erlang.erlang.«>=/2», Erlang.erlang.«>/2», geFlip, a, b, c]
       have flipped (descending : Bool) (left right : Lynx.Term) :
           order (!descending) left right = order descending right left := by cases descending <;> rfl
       have chainStep (descending : Bool) (a b : Lynx.Term) (tail : List Lynx.Term) :
@@ -888,7 +888,7 @@ defmodule ListsProofsTest do
         simp only [initial, start, Bool.false_eq_true, ite_false, ite_true]
         rw [Erlang.lists.«sort_1/3».eq_def]
         cases comparison : Lynx.Term.compare (Lynx.Term.fuel x y) x y <;>
-          simp [encode, pack, Erlang.erlang.«==/2», Erlang.erlang.«</2», comparison, returned]
+          simp [↓Lynx.Except.withNext_eq, encode, pack, Erlang.erlang.«==/2», Erlang.erlang.«</2», comparison, returned]
       have initialModel (n : Nat) (xs : List Lynx.Term) (length : xs.length = n) :
           ∀ x r, r ≠ [] → (x :: r).Pairwise (fun a b => order true a b) →
             good ((x :: xs) ++ r) (initial x xs r) := by
@@ -954,11 +954,11 @@ defmodule ListsProofsTest do
       have sortTwo (x y : Lynx.Term) : Erlang.lists.«sort/1» (encode [x,y]) =
           .ok (encode (if select false x y then [x,y] else [y,x])) := by
         rw [Erlang.lists.«sort/1».eq_def]
-        cases comparison : Lynx.Term.compare (Lynx.Term.fuel x y) x y <;> simp [encode, select, Erlang.erlang.«=</2», comparison]
+        cases comparison : Lynx.Term.compare (Lynx.Term.fuel x y) x y <;> simp [↓Lynx.Except.withNext_eq, encode, select, Erlang.erlang.«=</2», comparison]
       have sortThree (x y z : Lynx.Term) : Erlang.lists.«sort/1» (encode [x,y,z]) = .ok (encode (small x y z)) := by
         rw [Erlang.lists.«sort/1».eq_def]
         cases a : Lynx.Term.compare (Lynx.Term.fuel x y) x y <;> cases b : Lynx.Term.compare (Lynx.Term.fuel y z) y z <;> cases c : Lynx.Term.compare (Lynx.Term.fuel x z) x z <;>
-          simp [encode, small, select, Erlang.erlang.«=</2», a, b, c]
+          simp [↓Lynx.Except.withNext_eq, encode, small, select, Erlang.erlang.«=</2», a, b, c]
       have sortMany (x y z w : Lynx.Term) (xs : List Lynx.Term) :
           Erlang.lists.«sort/1» (encode (x :: y :: z :: w :: xs)) =
             if select false x y then
@@ -967,7 +967,7 @@ defmodule ListsProofsTest do
             else start true x y (z :: w :: xs) [] [] := by
         rw [Erlang.lists.«sort/1».eq_def]
         cases comparison : Lynx.Term.compare (Lynx.Term.fuel x y) x y <;>
-          simp [encode, select, initial, start, pack, Erlang.erlang.«=</2», Erlang.erlang.«==/2», comparison]
+          simp [↓Lynx.Except.withNext_eq, encode, select, initial, start, pack, Erlang.erlang.«=</2», Erlang.erlang.«==/2», comparison]
       have sortModel (xs : List Lynx.Term) : good xs (Erlang.lists.«sort/1» (encode xs)) := by
         match xs with
         | [] =>
@@ -1112,7 +1112,7 @@ defmodule ListsProofsTest do
           Elixir.Enum.«sort/1» (encode xs) = Erlang.lists.«sort/1» (encode xs) := by
         have isList : Erlang.erlang.«is_list/1» (encode xs) = .ok Lynx.Term.true := by
           cases xs <;> rfl
-        simp [Elixir.Enum.«sort/1», isList]
+        simp [↓Lynx.Except.withNext_eq, Elixir.Enum.«sort/1», isList]
       have accepted : «proper_list/1» list = .ok Lynx.Term.true := by
         simpa only [«sort_contract_holds:requires/2»] using requires
       obtain ⟨xs, rfl⟩ := properModel list accepted
@@ -1191,7 +1191,7 @@ defmodule ListsProofsTest do
                 List.append_assoc] using returned
             · have small : n = 0 ∨ n = 1 := by omega
               rcases small with rfl | rfl <;>
-                simp [Erlang.erlang.«>=/2_integers», series, encode]
+                simp [↓Lynx.Except.withNext_eq, Erlang.erlang.«>=/2_integers», series, encode]
       have lengthModel (xs : List Int) :
           Erlang.erlang.«length/1» (encode xs) = .ok (.integer xs.length) := by
         induction xs with
@@ -1264,7 +1264,7 @@ defmodule ListsProofsTest do
           subst d
           subst b
           refine ⟨1, rfl, ?_⟩
-          simp [Erlang.lists.«seq/3», Erlang.erlang.«>/2»,
+          simp [↓Lynx.Except.withNext_eq, Erlang.lists.«seq/3», Erlang.erlang.«>/2»,
             Erlang.erlang.«and/2»,
             Erlang.erlang.«=:=/2», series, encode]
         · have nonneg : 0 ≤ (b-a+d).tdiv d := by
@@ -1280,13 +1280,13 @@ defmodule ListsProofsTest do
           rw [Int.mul_comm ((b-a+d).tdiv d - 1) d]
             at returned
           rcases domain with pos | neg | bad
-          · simp [Erlang.lists.«seq/3», Erlang.erlang.«>/2»,
+          · simp [↓Lynx.Except.withNext_eq, Erlang.lists.«seq/3», Erlang.erlang.«>/2»,
               Ordering.isGT_iff_eq_gt, Int.compare_eq_gt,
               Erlang.erlang.«and/2»,
               Erlang.erlang.«=:=/2», Erlang.erlang.«div/2», zero, pos.1, pos.2,
               show d * ((b-a+d).tdiv d-1) + a =
                 a + d * ((b-a+d).tdiv d-1) by omega, returned]
-          · simp [Erlang.lists.«seq/3», Erlang.erlang.«>/2»,
+          · simp [↓Lynx.Except.withNext_eq, Erlang.lists.«seq/3», Erlang.erlang.«>/2»,
               Ordering.isGT_iff_eq_gt, Int.compare_eq_gt,
               Erlang.erlang.«and/2»,
               Erlang.erlang.«=:=/2», Erlang.erlang.«div/2», zero, neg.1, neg.2,

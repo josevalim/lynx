@@ -202,7 +202,7 @@ defmodule CalendarProofsTest do
             (if p then (Except.ok a : Except Lynx.Exception Lynx.Term) else .ok b) = .ok (if p then a else b) := by split <;> rfl
         have iteInteger (p : Prop) [Decidable p] (a b : Int) :
             (if p then Lynx.Term.integer a else Lynx.Term.integer b) = Lynx.Term.integer (if p then a else b) := by split <;> rfl
-        simp (disch := decide) only [Erlang.calendar.«gregorian_days_to_date/1»,
+        simp (disch := decide) only [↓Lynx.Except.withNext_eq, Erlang.calendar.«gregorian_days_to_date/1»,
           Erlang.erlang.«+/2_integers», Erlang.erlang.«-/2_integers»,
           Erlang.erlang.«*/2_integers», divide, Erlang.erlang.«>=/2_integers»,
           Erlang.erlang.«</2_integers», Erlang.erlang.«=</2_integers», branch,
@@ -239,7 +239,7 @@ defmodule CalendarProofsTest do
         have greater (a b : Int) : Erlang.erlang.«>/2» (.integer a) (.integer b) =
             .ok (if b<a then Lynx.Term.true else Lynx.Term.false) := by
           simp [Erlang.erlang.«>/2», Ordering.isGT_iff_eq_gt, Int.compare_eq_gt]
-        simp (disch := decide) only [Erlang.calendar.«date_to_gregorian_days/1»,
+        simp (disch := decide) only [↓Lynx.Except.withNext_eq, Erlang.calendar.«date_to_gregorian_days/1»,
           Erlang.calendar.«date_to_gregorian_days/3»,
           Erlang.erlang.«+/2_integers», Erlang.erlang.«-/2_integers»,
           Erlang.erlang.«*/2_integers», divide, Erlang.erlang.«>=/2_integers», greater,

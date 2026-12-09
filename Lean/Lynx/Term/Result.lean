@@ -10,6 +10,16 @@ counterparts for pure code are in `Lynx.Term.Except`. -/
 
 namespace Lynx.Result
 
+/-- Run a body that may fall through to a shared continuation, as translated
+clauses do when a guard or a nested pattern fails (`Lynx.Except.withNext`). -/
+def withNext (body : (Unit → Result α) → Result α) (next : Unit → Result α) : Result α :=
+  body next
+
+/-- Proofs see the body with its continuation, as they would the applied
+lambda it stands for. -/
+@[simp] theorem withNext_eq (body : (Unit → Result α) → Result α) (next : Unit → Result α) :
+    withNext body next = body next := rfl
+
 /-- Erlang guards select their body only on the atom `true`. -/
 def guardPassed : Result → Bool
   | .ok (.atom value) => value == "true"

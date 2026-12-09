@@ -21,15 +21,9 @@ def «grouped/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
   | _3 => pure (Lynx.Term.atom "other")
 
 def «map_grouped/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
-  (fun {lynxValue : Type}
-        (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
-        (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
-      lynxBody lynxNext)
+  Lynx.Except.withNext
     (fun lynxLabel_map_group_33 =>
-      (fun {lynxValue : Type}
-            (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
-            (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
-          lynxBody lynxNext)
+      Lynx.Except.withNext
         (fun lynxMatchNext =>
           match (generalizing := false) _0 with
           | lynxMap73 =>
@@ -44,10 +38,7 @@ def «map_grouped/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
           match (generalizing := false) _0 with
           | _ => lynxLabel_map_group_33 ()))
     (fun (_ : Unit) =>
-      (fun {lynxValue : Type}
-            (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
-            (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
-          lynxBody lynxNext)
+      Lynx.Except.withNext
         (fun lynxMatchNext =>
           match (generalizing := false) _0 with
           | lynxMap38 =>
@@ -55,11 +46,7 @@ def «map_grouped/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
             | [vA] => pure (Lynx.Term.tuple #[Lynx.Term.atom "second", vA])
             | _ => lynxMatchNext ())
         (fun (_ : Unit) =>
-          (fun {lynxValue : Type}
-                (lynxBody :
-                  (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
-                (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
-              lynxBody lynxNext)
+          Lynx.Except.withNext
             (fun lynxMatchNext =>
               match (generalizing := false) _0 with
               | lynxMap48 =>
@@ -72,10 +59,7 @@ def «map_grouped/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
               | _2 => pure (Lynx.Term.atom "other"))))
 
 def «map_nested/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
-  (fun {lynxValue : Type}
-        (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
-        (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
-      lynxBody lynxNext)
+  Lynx.Except.withNext
     (fun lynxMatchNext =>
       match _0 with
       |
@@ -93,10 +77,7 @@ def «map_nested/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
 
 def «map_duplicate/3» (_0 : Lynx.Term) (_1 : Lynx.Term) (_2 : Lynx.Term) :
     Except Lynx.Exception Lynx.Term :=
-  (fun {lynxValue : Type}
-        (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
-        (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
-      lynxBody lynxNext)
+  Lynx.Except.withNext
     (fun lynxMatchNext =>
       match (generalizing := false) _2 with
       | lynxMap147 =>
@@ -108,25 +89,15 @@ def «map_duplicate/3» (_0 : Lynx.Term) (_1 : Lynx.Term) (_2 : Lynx.Term) :
       | _7 => pure (Lynx.Term.atom "missing"))
 
 def «map_computed/2» (_0 : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
-  (fun {lynxValue : Type}
-        (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
-        (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
-      lynxBody lynxNext)
+  Lynx.Except.withNext
     (fun «lynxLabel_label^0» =>
       match _1 with
       | _6@(Lynx.Term.map _) => do
         let (_11, _7) ←
           Lynx.Except.tryWith (Erlang.erlang.«+/2» _0 (Lynx.Term.integer 1))
               (fun _7 => pure (Lynx.Term.atom "true", _7))
-              (fun _8 =>
-                have _10 := Lynx.Exception.classTerm _8
-                have _9 := Lynx.Exception.reason _8
-                pure (Lynx.Term.atom "false", Lynx.Term.atom "false"))
-        (fun {lynxValue : Type}
-                (lynxBody :
-                  (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
-                (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
-              lynxBody lynxNext)
+              (fun _8 => pure (Lynx.Term.atom "false", Lynx.Term.atom "false"))
+        Lynx.Except.withNext
             (fun lynxMatchNext =>
               match _11, _6 with
               | Lynx.Term.atom "true", lynxMap200 =>
@@ -153,10 +124,7 @@ def «floats/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
           Lynx.Term.cons (Lynx.Term.float ⟨Bool.false, 0, 1⟩) Lynx.Term.nil]⟩ =>
     pure (Lynx.Term.atom "nested")
   | _0 =>
-    (fun {lynxValue : Type}
-          (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
-          (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
-        lynxBody lynxNext)
+    Lynx.Except.withNext
       (fun lynxMatchNext =>
         match (generalizing := false) _0 with
         | lynxMap248 =>
@@ -168,15 +136,9 @@ def «floats/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
         | _2 => pure (Lynx.Term.atom "other"))
 
 def «map_fallthrough/2» (vValue : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
-  (fun {lynxValue : Type}
-        (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
-        (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
-      lynxBody lynxNext)
+  Lynx.Except.withNext
     (fun lynxLabel_map_group_263 =>
-      (fun {lynxValue : Type}
-            (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
-            (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
-          lynxBody lynxNext)
+      Lynx.Except.withNext
         (fun lynxMatchNext =>
           match (generalizing := false) _1 with
           | lynxMap274 =>
@@ -186,22 +148,13 @@ def «map_fallthrough/2» (vValue : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.Ex
                 (fun _ => pure (Lynx.Term.atom "b")) lynxMatchNext
             | _ => lynxMatchNext ())
         (fun (_ : Unit) =>
-          (fun {lynxValue : Type}
-                (lynxBody :
-                  (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
-                (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
-              lynxBody lynxNext)
+          Lynx.Except.withNext
             (fun lynxMatchNext =>
               match (generalizing := false) _1 with
               | lynxMap282 =>
                 match (Lynx.Term.getMapKeys [Lynx.Term.atom "a"] lynxMap282) with
                 | [lynxMapGroup263_0] =>
-                  (fun {lynxValue : Type}
-                        (lynxBody :
-                          (Unit → Except Lynx.Exception lynxValue) →
-                            Except Lynx.Exception lynxValue)
-                        (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
-                      lynxBody lynxNext)
+                  Lynx.Except.withNext
                     (fun lynxMatchNext =>
                       match (generalizing := false) lynxMapGroup263_0 with
                       | vA =>

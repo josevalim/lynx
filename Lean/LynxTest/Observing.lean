@@ -39,8 +39,9 @@ def allowed : Array Name :=
 checking laws. -/
 def helpers : Array Name :=
   #[`Lynx.Except.andAlso, `Lynx.Except.guard, `Lynx.Except.orElse, `Lynx.Except.tryWith,
-    `Lynx.Result.andAlso, `Lynx.Result.guard, `Lynx.Result.ofExcept, `Lynx.Result.orElse,
-    `Lynx.Result.receiveWith, `Lynx.Result.toExceptRead, `Lynx.Result.tryWith,
+    `Lynx.Except.withNext, `Lynx.Result.andAlso, `Lynx.Result.guard, `Lynx.Result.ofExcept,
+    `Lynx.Result.orElse, `Lynx.Result.receiveWith, `Lynx.Result.toExceptRead, `Lynx.Result.tryWith,
+    `Lynx.Result.withNext,
     `Lynx.Dispatcher.call, `Lynx.Dispatcher.pure, `Lynx.Dispatcher.find, `Lynx.Dispatcher.ofTable,
     `Lynx.Exception.classTerm, `Lynx.Exception.reason, `Lynx.Exception.stacktrace,
     `Lynx.Exception.withReason, `Lynx.Term.FunEntry.apply, `Lynx.Term.getMapKeys,
