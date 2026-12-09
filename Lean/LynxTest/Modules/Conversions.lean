@@ -217,6 +217,109 @@ theorem list_to_tuple_elements :
     Erlang.erlang.«list_to_tuple/1» (.atom "a") = .error (.error (.atom "badarg")) := by
   refine ⟨rfl, rfl, rfl, rfl⟩
 
+private abbrev convertTime (time : Int) (source target : Term) :=
+  Erlang.erlang.«convert_time_unit/3» (.integer time) source target
+
+private abbrev integerResult (value : Int) : Except Exception Term := .ok (.integer value)
+
+private abbrev badarg : Except Exception Term := .error (.error (.atom "badarg"))
+
+-- Every expected value was produced by `erlang:convert_time_unit/3` on OTP 29.1.2.
+theorem convert_time_unit_fixed_units :
+    convertTime 5 (.atom "second") (.atom "millisecond") = integerResult 5000 ∧
+    convertTime 5 (.atom "second") (.atom "microsecond") = integerResult 5000000 ∧
+    convertTime 5 (.atom "second") (.atom "nanosecond") = integerResult 5000000000 ∧
+    convertTime 1500 (.atom "millisecond") (.atom "microsecond") = integerResult 1500000 ∧
+    convertTime 1 (.atom "microsecond") (.atom "nanosecond") = integerResult 1000 ∧
+    convertTime 5000 (.atom "millisecond") (.atom "second") = integerResult 5 ∧
+    convertTime 1999 (.atom "millisecond") (.atom "second") = integerResult 1 ∧
+    convertTime 1500000 (.atom "microsecond") (.atom "millisecond") = integerResult 1500 ∧
+    convertTime 1999999 (.atom "nanosecond") (.atom "microsecond") = integerResult 1999 ∧
+    convertTime 1999999999 (.atom "nanosecond") (.atom "second") = integerResult 1 ∧
+    convertTime 0 (.atom "second") (.atom "millisecond") = integerResult 0 := by
+  refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- Negative times round toward negative infinity, not toward zero. -/
+theorem convert_time_unit_floors :
+    convertTime (-1) (.atom "microsecond") (.atom "second") = integerResult (-1) ∧
+    convertTime (-1999) (.atom "millisecond") (.atom "second") = integerResult (-2) ∧
+    convertTime (-1000) (.atom "millisecond") (.atom "second") = integerResult (-1) ∧
+    convertTime (-1500) (.atom "microsecond") (.atom "millisecond") = integerResult (-2) ∧
+    convertTime (-1) (.atom "second") (.atom "millisecond") = integerResult (-1000) ∧
+    convertTime (-10) (.integer 3) (.integer 7) = integerResult (-24) := by
+  refine ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+theorem convert_time_unit_integer_units :
+    convertTime 7 (.atom "second") (.integer 3) = integerResult 21 ∧
+    convertTime 7 (.integer 3) (.atom "second") = integerResult 2 ∧
+    convertTime 10 (.integer 3) (.integer 7) = integerResult 23 ∧
+    convertTime 100 (.atom "millisecond") (.integer 1000000000000) = integerResult 100000000000 ∧
+    convertTime 5 (.integer 1) (.integer 1) = integerResult 5 := by
+  refine ⟨rfl, rfl, rfl, rfl, rfl⟩
+
+theorem convert_time_unit_deprecated_names :
+    convertTime 1 (.atom "seconds") (.atom "milli_seconds") = integerResult 1000 ∧
+    convertTime 1500 (.atom "milli_seconds") (.atom "seconds") = integerResult 1 ∧
+    convertTime 1500000 (.atom "micro_seconds") (.atom "nano_seconds") =
+      integerResult 1500000000 ∧
+    convertTime 1999999999 (.atom "nano_seconds") (.atom "micro_seconds") =
+      integerResult 1999999 := by
+  refine ⟨rfl, rfl, rfl, rfl⟩
+
+theorem convert_time_unit_bignums :
+    convertTime (2 ^ 70) (.atom "second") (.atom "millisecond") =
+      integerResult 1180591620717411303424000 ∧
+    convertTime (-(2 ^ 70) - 1) (.atom "millisecond") (.atom "second") =
+      integerResult (-1180591620717411304) ∧
+    convertTime (2 ^ 70) (.atom "nanosecond") (.atom "second") = integerResult 1180591620717 ∧
+    convertTime (2 ^ 70 + 1) (.atom "second") (.integer (2 ^ 65)) =
+      integerResult 43556142965880123323348843239413750169600 := by
+  refine ⟨rfl, rfl, rfl, rfl⟩
+
+theorem convert_time_unit_badarg :
+    convertTime 1 (.atom "foo") (.atom "second") = badarg ∧
+    convertTime 1 (.atom "second") (.atom "foo") = badarg ∧
+    convertTime 1 (.atom "second") (.integer 0) = badarg ∧
+    convertTime 1 (.integer 0) (.atom "second") = badarg ∧
+    convertTime 1 (.atom "second") (.integer (-1)) = badarg ∧
+    convertTime 1 (.integer (-1)) (.atom "second") = badarg ∧
+    convertTime 1 (.atom "second") (.tuple #[]) = badarg ∧
+    Erlang.erlang.«convert_time_unit/3» (.atom "foo") (.atom "second") (.atom "millisecond") =
+      badarg ∧
+    Erlang.erlang.«convert_time_unit/3» (.tuple #[]) (.atom "second") (.atom "millisecond") =
+      badarg ∧
+    -- Floats are not integer times or units.
+    Erlang.erlang.«convert_time_unit/3» (.float ⟨false, 1023, 2 ^ 51⟩) (.atom "second")
+      (.atom "millisecond") = badarg ∧
+    Erlang.erlang.«convert_time_unit/3» (.integer 1) (.float ⟨false, 1023, 0⟩) (.atom "second") =
+      badarg ∧
+    -- An invalid operand wins over the platform's units.
+    convertTime 1 (.atom "native") (.atom "foo") = badarg ∧
+    convertTime 1 (.atom "native") (.integer 0) = badarg ∧
+    convertTime 1 (.atom "foo") (.atom "native") = badarg ∧
+    convertTime 1 (.integer 0) (.atom "perf_counter") = badarg ∧
+    convertTime 0 (.atom "second") (.float ⟨false, 1023, 0⟩) = badarg ∧
+    Erlang.erlang.«convert_time_unit/3» (.atom "foo") (.atom "native") (.atom "second") =
+      badarg := by
+  refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- `native` and `perf_counter` depend on the platform, so they do not return, except
+where their rate cancels or the time is zero. -/
+theorem convert_time_unit_platform_units :
+    convertTime 1 (.atom "native") (.atom "second") = .error .exhausted ∧
+    convertTime 1 (.atom "second") (.atom "native") = .error .exhausted ∧
+    convertTime 1 (.atom "perf_counter") (.atom "second") = .error .exhausted ∧
+    convertTime 1 (.atom "native") (.atom "perf_counter") = .error .exhausted := by
+  refine ⟨rfl, rfl, rfl, rfl⟩
+
+-- The values OTP 29.1.2 returns, which no platform rate changes.
+theorem convert_time_unit_platform_exact :
+    convertTime 0 (.atom "native") (.atom "second") = integerResult 0 ∧
+    convertTime 0 (.atom "second") (.atom "native") = integerResult 0 ∧
+    convertTime 5 (.atom "native") (.atom "native") = integerResult 5 ∧
+    convertTime (-5) (.atom "perf_counter") (.atom "perf_counter") = integerResult (-5) := by
+  refine ⟨rfl, rfl, rfl, rfl⟩
+
 /-! `list_to_integer/1`, `binary_to_integer/1`, `integer_to_binary/2`, `iolist_size/1` and
 `list_to_bitstring/1`, checked against Erlang/OTP 29.1.2 on a 64-bit system, except
 for two OTP bugs where the cases expect `badarg`: OTP accepts a sign at the start of each

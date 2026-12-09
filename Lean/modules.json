@@ -147,6 +147,7 @@
   "div/2": {"pure": true},
   "demonitor/2": {"pure": false},
   "demonitor/1": {"pure": false},
+  "convert_time_unit/3": {"pure": true},
   "ceil/1": {"pure": true},
   "cancel_timer/2": {"pure": false, "marked": true},
   "cancel_timer/1": {"pure": false, "marked": true},
