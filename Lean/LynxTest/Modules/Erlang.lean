@@ -649,6 +649,35 @@ theorem «is_function/2_mismatch» :
     «is_function/2» (.atom "not_fun") (.integer 999) = .ok Term.false := by
   repeat' first | apply And.intro | (with_unfolding_all rfl)
 
+/-- A record is a tuple of its size whose first element is its tag. -/
+theorem «is_record/3_tuple» (tag : String) (fields : List Term) (small : fields.length + 1 < 2 ^ 59) :
+    «is_record/3» (.tuple ⟨.atom tag :: fields⟩) (.atom tag) (.integer (fields.length + 1)) =
+      .ok Term.true := by
+  have : ¬((fields.length : Int) + 1 < -2 ^ 59 ∨ 2 ^ 59 ≤ (fields.length : Int) + 1) := by omega
+  simp only [«is_record/3», this, if_false]
+  simp
+
+theorem «is_record/3_mismatch» :
+    «is_record/3» (.tuple #[.atom "a", .atom "b"]) (.atom "a") (.integer 1) = .ok Term.false ∧
+    «is_record/3» (.tuple #[.atom "a", .atom "b"]) (.atom "b") (.integer 2) = .ok Term.false ∧
+    «is_record/3» (.tuple #[]) (.atom "a") (.integer 0) = .ok Term.false ∧
+    «is_record/3» (.atom "a") (.atom "a") (.integer 1) = .ok Term.false ∧
+    «is_record/3» (.tuple #[.atom "a"]) (.atom "a") (.integer (2 ^ 59 - 1)) = .ok Term.false := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> simp [«is_record/3»]
+
+/-- A native record's name, an atom, is never a tuple's size. -/
+theorem «is_record/3_native» (input : Term) (tag name : String) :
+    «is_record/3» input (.atom tag) (.atom name) = .ok Term.false := by
+  simp [«is_record/3»]
+
+/-- The size must be a small integer and the tag an atom. -/
+theorem «is_record/3_badarg» (input : Term) :
+    «is_record/3» input (.atom "a") (.integer (2 ^ 59)) = .error (.error (.atom "badarg")) ∧
+    «is_record/3» input (.atom "a") (.integer (-2 ^ 59 - 1)) = .error (.error (.atom "badarg")) ∧
+    «is_record/3» input (.atom "a") .nil = .error (.error (.atom "badarg")) ∧
+    «is_record/3» input (.integer 1) (.integer 1) = .error (.error (.atom "badarg")) := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> simp [«is_record/3»]
+
 theorem «map_get/2_after_put» (entries : List (Term × Term)) (key value : Term) :
     (Erlang.maps.«put/3» key value (.map entries) >>= «map_get/2» key) = .ok value := by
   have lookup := Term.mapLookup_mapPut entries key value key

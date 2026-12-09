@@ -544,6 +544,22 @@ def «is_function/2» (input arity : Term) : Except Exception Term :=
       | _ => Term.false)
   | _ => throw (.error (.atom "badarg"))
 
+/-- Whether a term is a record with a tag and size, as guards such as
+`is_record(Term, Tag)` test for a record the module defines. A size that is an
+atom names a native record, of which there are none here, and any other size
+must be a small integer, as `is_record_3` in erl_bif_op.c checks. -/
+def «is_record/3» (input tag size : Term) : Except Exception Term :=
+  match tag, size with
+  | .atom _, .atom _ => .ok Term.false
+  | .atom name, .integer n =>
+    if n < -2 ^ 59 ∨ 2 ^ 59 ≤ n then throw (.error (.atom "badarg"))
+    else .ok (match input with
+      | .tuple entries => match entries.toList with
+        | .atom first :: _ => if (entries.size : Int) = n ∧ first = name then Term.true else Term.false
+        | _ => Term.false
+      | _ => Term.false)
+  | _, _ => throw (.error (.atom "badarg"))
+
 def «hd/1» : Term → Except Exception Term
   | .cons head _ => .ok head
   | _ => throw (.error (.atom "badarg"))
