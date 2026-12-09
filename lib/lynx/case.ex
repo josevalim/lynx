@@ -410,8 +410,11 @@ defmodule Lynx.Case do
       references, exhausts, failing the law. A process that receives in a
       loop of its own, rather than as a `GenServer`, spends call depth on
       every message, so it fails the law once it handled as many as the
-      depth allows. And `trust: :native` is in practice required, as checking
-      the exploration in the kernel takes too long.
+      depth allows. And `trust: :native` is required: unlike the checks of
+      laws over a number of turns, whose kernel checks skip the
+      configurations compiled code found checked already, the closure search
+      keeps the configurations it found in a hash map, which the kernel
+      cannot evaluate.
 
       With `bound: :infinity`, the law is over any number of
       clients of each role, each taking any number of turns, and any call
@@ -420,8 +423,10 @@ defmodule Lynx.Case do
       holds satisfies its invariant, for all arguments of the law that its
       `:requires` admits. The servers record their states instead of checking
       them, and the proof is an induction over runs rather than an
-      exploration of them. Given the law's arguments, that they are
-      canonical, and its `requires` hypothesis, if any, it states
+      exploration of them. The kernel checks it without `trust: :native`, but
+      it is written by hand, and in practice takes much more effort than
+      `lynx_check` does for the other laws. Given the law's arguments, that
+      they are canonical, and its `requires` hypothesis, if any, it states
 
           ∀ depth : Nat, ∀ turns instances : Lynx.Term,
             Lynx.Servers.invariably [invariant, ...]
