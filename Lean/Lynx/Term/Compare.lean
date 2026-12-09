@@ -122,7 +122,7 @@ private theorem exactFloatCompare_eq_slow (a b : FiniteFloat) :
     exact (Std.ReflCmp.compare_self (cmp := exactFloatCompareSlow)).symm
   · rfl
 
-private instance : Std.TransCmp exactFloatCompare where
+instance : Std.TransCmp exactFloatCompare where
   eq_swap := by
     intro a b
     rw [exactFloatCompare_eq_slow, exactFloatCompare_eq_slow]
@@ -132,10 +132,16 @@ private instance : Std.TransCmp exactFloatCompare where
     rw [exactFloatCompare_eq_slow] at ab bc ⊢
     exact Std.TransCmp.isLE_trans ab bc
 
-@[simp] private theorem exactFloatCompare_eq_iff (a b : FiniteFloat) :
+@[simp] theorem exactFloatCompare_eq_iff (a b : FiniteFloat) :
     exactFloatCompare a b = .eq ↔ a = b := by
   rw [exactFloatCompare_eq_slow]
   exact exactFloatCompareSlow_eq_iff a b
+
+/-- Exact float ordering is numeric first: a float of smaller value is smaller. -/
+theorem exactFloatCompare_of_toRat_lt {a b : FiniteFloat} (smaller : a.toRat < b.toRat) :
+    exactFloatCompare a b = .lt := by
+  rw [exactFloatCompare_eq_slow]
+  simp [exactFloatCompareSlow, compareLex, compareOn, ratCompare, compareOfLessAndEq, smaller]
 
 def compareMapViews (keyCmp valueCmp : α → α → Ordering) :
     List (α × α) → List (α × α) → Ordering :=
@@ -952,6 +958,13 @@ theorem cons_compareExact_eq (head tail a : Term) (equal : compareExact (fuel (.
     compareExact (fuel (.reference id) a) (.reference id) a = .eq ↔ a = .reference id := by
   rw [Std.OrientedCmp.eq_swap (cmp := exactOrder), Ordering.swap_eq_eq]
   exact compareExact_eq_reference a id
+
+/-- Floats compare exactly by `Compare.exactFloatCompare`: by value, then
+negative zero before positive zero. -/
+theorem compareExact_floats (a b : FiniteFloat) :
+    compareExact (fuel (.float a) (.float b)) (.float a) (.float b) = Compare.exactFloatCompare a b := by
+  rw [compareExact_step]
+  rfl
 
 @[simp] theorem compareExact_eq_float (a : Term) (n : FiniteFloat) :
     compareExact (fuel a (.float n)) a (.float n) = .eq ↔ a = .float n := by
