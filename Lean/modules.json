@@ -104,6 +104,7 @@
   "length/1": {"pure": true},
   "is_tuple/1": {"pure": true},
   "is_reference/1": {"pure": true},
+  "is_record/3": {"pure": true},
   "is_process_alive/1": {"pure": false},
   "is_port/1": {"pure": true},
   "is_pid/1": {"pure": true},
