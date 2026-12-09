@@ -1193,4 +1193,80 @@ public theorem ofBits_mul_finite (u v : UInt64) (fu : u.toNat / 2 ^ 52 % 2048 < 
     · exact Or.inl ⟨_, zero⟩
     · exact Or.inr ⟨_, _, _, _, eq, le⟩
 
+theorem finite_congr {s : Sign} {m m' : Nat} {e e' : Int} {h : 0 < m} {h' : 0 < m'}
+    (hm : m = m') (he : e = e') : UnpackedFloat.finite s m e h = .finite s m' e' h' := by
+  subst hm he
+  rfl
+
+/-- Bits assembled from a sign, an exponent field below 2047 and a fraction unpack to
+the value they encode. -/
+theorem unpack_fields {b : BitVec 64} {negative : Bool} {E R : Nat}
+    (bits : b.toNat = (if negative then 2 ^ 63 else 0) + E * 2 ^ 52 + R) (he : E < 2047)
+    (hr : R < 2 ^ 52) :
+    (E = 0 → R = 0 → unpack .binary64 b = .zero (if negative then .negative else .positive)) ∧
+    (E = 0 → ∀ h : 0 < R,
+      unpack .binary64 b = .finite (if negative then .negative else .positive) R (-1074) h) ∧
+    (0 < E → ∀ h : 0 < 2 ^ 52 + R, unpack .binary64 b =
+      .finite (if negative then .negative else .positive) (2 ^ 52 + R) ((E : Int) - 1075) h) := by
+  obtain ⟨fm, fe, fs⟩ := fields b
+  have mantissa : b.toNat % 2 ^ 52 = R := by rw [bits]; split <;> omega
+  have exponent : b.toNat / 2 ^ 52 % 2 ^ 11 = E := by rw [bits]; split <;> omega
+  have sign : b.toNat / 2 ^ 63 % 2 = if negative then 1 else 0 := by rw [bits]; split <;> omega
+  rw [mantissa] at fm
+  rw [exponent] at fe
+  rw [sign] at fs
+  have ofSign : Sign.ofBitVec (unpackSign (spec := .binary64) b) =
+      if negative then .negative else .positive := by
+    simp only [Sign.ofBitVec]
+    cases negative
+    · rw [ite_eq_left (BitVec.eq_of_toNat_eq (by rw [fs]; rfl))]; rfl
+    · rw [ite_eq_right (fun h => by rw [h] at fs; simp at fs)]; rfl
+  have notTop := exponent_not_top b (by rw [show (2048 : Nat) = 2 ^ 11 from rfl, exponent]; omega)
+  have bias : Format.binary64.exponentBias = 1023 := by decide
+  simp only [UnpackedFloat.unpack, ofSign]
+  rw [ite_eq_right_iff.mpr (fun h => absurd h notTop)]
+  refine ⟨fun e0 r0 => ?_, fun e0 h => ?_, fun e0 h => ?_⟩
+  · rw [ite_eq_left (BitVec.eq_of_toNat_eq (by rw [fe, e0]; rfl)),
+      dite_eq_left (BitVec.eq_of_toNat_eq (by rw [fm, r0]; rfl))]
+  · rw [ite_eq_left (BitVec.eq_of_toNat_eq (by rw [fe, e0]; rfl)),
+      dite_eq_right (fun z => by
+        have := congrArg BitVec.toNat z; rw [fm] at this; simp at this; omega)]
+    exact finite_congr fm (by rw [fe, e0, bias]; rfl)
+  · rw [ite_eq_right (fun z => by
+      have := congrArg BitVec.toNat z; rw [fe] at this; simp at this; omega)]
+    have append : (1#1 ++ unpackMantissa (spec := .binary64) b).toNat = 2 ^ 52 + R := by
+      rw [BitVec.toNat_append,
+        ← Nat.shiftLeft_add_eq_or_of_lt (unpackMantissa (spec := .binary64) b).isLt, fm]
+      simp [Nat.shiftLeft_eq]
+    exact finite_congr append (by rw [fe, bias]; rfl)
+
+/-- Bits assembled from a sign, an exponent field below 2047 and a fraction fit in 64 bits
+and are finite. -/
+theorem toNat_fields {n E R : Nat} {negative : Bool}
+    (bits : n = (if negative then 2 ^ 63 else 0) + E * 2 ^ 52 + R) (he : E < 2047) (hr : R < 2 ^ 52) :
+    (UInt64.ofNat n).toBitVec.toNat = n ∧ (UInt64.ofNat n).toNat / 2 ^ 52 % 2048 < 2047 := by
+  have lt : n < 2 ^ 64 := by rw [bits]; split <;> omega
+  have eq : (UInt64.ofNat n).toNat = n := by rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt lt]
+  refine ⟨eq, ?_⟩
+  rw [eq, bits]
+  split <;> omega
+
+/-- A value `F * 2 ^ Ef` with a 53-bit `F`, from `2 ^ (T + 52)` up, is a multiple of `2 ^ T`. -/
+theorem grid {F : Nat} {Ef T : Int} (hF : F < 2 ^ 53) (big : (2 : Rat) ^ (T + 52) ≤ F * 2 ^ Ef) :
+    ∃ k : Nat, (F : Rat) * 2 ^ Ef = k * 2 ^ T := by
+  have le : T ≤ Ef := by
+    apply Int.not_lt.mp
+    intro lt
+    have F53 : (F : Rat) < 2 ^ ((53 : Nat) : Int) := by
+      have : (F : Rat) < ((2 ^ 53 : Nat) : Rat) := Rat.natCast_lt_natCast.mpr hF
+      rwa [natCast_two_pow] at this
+    have := Rat.mul_lt_mul_of_pos_right F53 (two_zpow_pos Ef)
+    rw [← two_zpow_add] at this
+    have := Std.lt_of_lt_of_le this (two_zpow_le (show ((53 : Nat) : Int) + Ef ≤ T + 52 by omega))
+    exact Rat.lt_irrefl (Std.lt_of_le_of_lt big this)
+  refine ⟨F * 2 ^ (Ef - T).toNat, ?_⟩
+  rw [Rat.natCast_mul, natCast_two_pow, Rat.mul_assoc, ← two_zpow_add]
+  congr 2
+  omega
+
 end Lynx.Term.Rounding

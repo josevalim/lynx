@@ -1,6 +1,7 @@
 module
 
 import Lynx.Term.FiniteFloat.Rounding
+import Lynx.Term.FiniteFloat.Arithmetic
 
 @[expose] public section
 
@@ -136,10 +137,33 @@ public def magnitude (value : FiniteFloat) : Rat :=
     ((2 ^ 52 + value.fraction.val : Nat) : Rat) *
       (2 : Rat) ^ (Int.ofNat value.exponent.val - 1075)
 
+private theorem magnitude_grid (value : FiniteFloat) :
+    ∃ F : Nat, ∃ Ef : Int, F < 2 ^ 53 ∧ value.magnitude = F * 2 ^ Ef := by
+  have := value.fraction.isLt
+  unfold magnitude
+  split
+  · split
+    · exact ⟨0, 0, by decide, by rw [Rat.natCast_ofNat (a := 0), Rat.zero_mul]⟩
+    · exact ⟨value.fraction.val, -1074, by omega, rfl⟩
+  · exact ⟨2 ^ 52 + value.fraction.val, Int.ofNat value.exponent.val - 1075, by omega, rfl⟩
+
+private theorem magnitude_nonneg (value : FiniteFloat) : 0 ≤ value.magnitude := by
+  obtain ⟨F, Ef, -, h⟩ := magnitude_grid value
+  rw [h]
+  exact Rat.mul_nonneg Rat.natCast_nonneg (Rat.le_of_lt (Rat.zpow_pos (by decide)))
+
 /-- The exact mathematical value represented by this binary64 encoding.
 Positive and negative zero have the same value but remain distinct structures. -/
 public def toRat (value : FiniteFloat) : Rat :=
   if value.negative then -value.magnitude else value.magnitude
+
+/-- `value` is the binary64 value nearest `x`, the one with an even significand when two
+are equally near. -/
+public def Nearest (x : Rat) (value : FiniteFloat) : Prop :=
+  ∀ other : FiniteFloat,
+    (value.toRat - x) * (value.toRat - x) ≤ (other.toRat - x) * (other.toRat - x) ∧
+    ((value.toRat - x) * (value.toRat - x) = (other.toRat - x) * (other.toRat - x) →
+      other.toRat ≠ value.toRat → value.fraction.val % 2 = 0)
 
 @[simp] public theorem toRat_zero (negative : Bool) :
     toRat ⟨negative, 0, 0⟩ = 0 := by
@@ -258,6 +282,326 @@ public theorem ofScientific_magnitude (value : FiniteFloat) {m : Nat} {e : Int}
   cases negative
   · exact positive
   · exact ofScientific_neg positive
+
+private theorem magnitude_fields (value : FiniteFloat) :
+    value.magnitude = Rounding.fieldsValue value.exponent.val value.fraction.val := by
+  unfold magnitude Rounding.fieldsValue
+  by_cases e0 : value.exponent.val = 0
+  · rw [ite_eq_left e0, ite_eq_left e0, ite_eq_left e0]
+    by_cases r0 : value.fraction.val = 0
+    · rw [ite_eq_left r0, r0, Rat.natCast_ofNat (a := 0), Rat.zero_mul]
+    · rw [ite_eq_right r0]
+  · rw [ite_eq_right e0, ite_eq_right e0, ite_eq_right e0]
+    rfl
+
+private theorem ofModel_fields {value : Float.Model} {S : Bool} {E R : Nat}
+    (bits : value.toBits.toNat = (if S then 2 ^ 63 else 0) + E * 2 ^ 52 + R) (he : E < 2048)
+    (hr : R < 2 ^ 52) :
+    (∀ finite : E < 2047, ofModel value = some ⟨S, ⟨E, finite⟩, ⟨R, hr⟩⟩) ∧
+      (2047 ≤ E → ofModel value = none) := by
+  have exponent : value.toBits.toNat / 2 ^ 52 % 2048 = E := by rw [bits]; cases S <;> simp <;> omega
+  refine ⟨fun finite => ?_, fun big => ?_⟩
+  · rw [ofModel_bits bits (by rw [← bits, exponent]; exact finite)]
+    simp only [Option.some.injEq, FiniteFloat.mk.injEq]
+    refine ⟨by cases S <;> simp <;> omega, Fin.ext (by cases S <;> simp <;> omega),
+      Fin.ext (by cases S <;> simp <;> omega)⟩
+  · unfold ofModel
+    rw [dite_eq_right (by rw [exponent]; omega)]
+
+/-- The product of two floats as fields: finite below exponent field 2047, with the
+guarantees of rounding the product of the magnitudes. -/
+private theorem mul_cases (left right : FiniteFloat) :
+    ∃ E R : Nat, ∃ hr : R < 2 ^ 52,
+      (∀ finite : E < 2047,
+        left.mul right = some ⟨left.negative ^^ right.negative, ⟨E, finite⟩, ⟨R, hr⟩⟩) ∧
+      (2047 ≤ E → left.mul right = none) ∧
+      Rounding.Outcome (left.magnitude * right.magnitude) E R := by
+  obtain ⟨E, R, bits, he, hr, outcome⟩ := Rounding.toNat_mul (s₁ := left.negative)
+    (s₂ := right.negative) rfl left.exponent.isLt left.fraction.isLt rfl right.exponent.isLt
+    right.fraction.isLt
+  obtain ⟨finite, infinite⟩ := ofModel_fields (value := left.toModel * right.toModel) bits he hr
+  rw [magnitude_fields, magnitude_fields]
+  exact ⟨E, R, hr, finite, infinite, outcome⟩
+
+/-- An integer as fields: finite below exponent field 2047, with the guarantees of rounding
+its magnitude. -/
+private theorem ofInt_cases (value : Int) :
+    ∃ E R : Nat, ∃ hr : R < 2 ^ 52,
+      (∀ finite : E < 2047, ofInt value = some ⟨decide (value < 0), ⟨E, finite⟩, ⟨R, hr⟩⟩) ∧
+      (2047 ≤ E → ofInt value = none) ∧
+      Rounding.Outcome value.natAbs E R ∧ (value.natAbs < 2 ^ 1023 → E < 2047) ∧
+      (E < 2047 → (2 ^ 53 - 1) * (value.natAbs : Rat) ≤ 2 ^ 53 * Rounding.fieldsValue E R ∧
+        2 ^ 53 * Rounding.fieldsValue E R ≤ (2 ^ 53 + 1) * (value.natAbs : Rat) ∧
+        (value.natAbs ≤ 2 ^ 53 → Rounding.fieldsValue E R = value.natAbs)) := by
+  obtain ⟨E, R, bits, he, hr, outcome⟩ := Rounding.toNat_ofInt value
+  obtain ⟨finite, infinite⟩ := ofModel_fields (value := Float.Model.ofInt value) bits he hr
+  exact ⟨E, R, hr, finite, infinite, outcome⟩
+
+private theorem magnitude_canonical (value : FiniteFloat) :
+    ∃ F : Nat, ∃ Ef : Int, F < 2 ^ 53 ∧ -1074 ≤ Ef ∧ value.magnitude = F * 2 ^ Ef := by
+  have := value.fraction.isLt
+  unfold magnitude
+  split
+  · split
+    · exact ⟨0, 0, by decide, by decide, by rw [Rat.natCast_ofNat (a := 0), Rat.zero_mul]⟩
+    · exact ⟨value.fraction.val, -1074, by omega, by decide, rfl⟩
+  · exact ⟨2 ^ 52 + value.fraction.val, Int.ofNat value.exponent.val - 1075, by omega,
+      by simp only [Int.ofNat_eq_natCast]; omega, rfl⟩
+
+private theorem div_cases (left right : FiniteFloat) :
+    ∃ S : Bool, ∃ E R : Nat, ∃ hr : R < 2 ^ 52,
+      (∀ finite : E < 2047, left.div right = some ⟨S, ⟨E, finite⟩, ⟨R, hr⟩⟩) ∧
+      (2047 ≤ E → left.div right = none) ∧
+      (right.magnitude = 0 → 2047 ≤ E) ∧
+      (right.magnitude ≠ 0 → S = (left.negative ^^ right.negative) ∧
+        Rounding.Outcome (left.magnitude / right.magnitude) E R) := by
+  obtain ⟨S, E, R, bits, he, hr, zero, outcome⟩ := Rounding.toNat_div (s₁ := left.negative)
+    (s₂ := right.negative) rfl left.exponent.isLt left.fraction.isLt rfl right.exponent.isLt
+    right.fraction.isLt
+  obtain ⟨finite, infinite⟩ := ofModel_fields (value := left.toModel / right.toModel) bits he hr
+  rw [magnitude_fields, magnitude_fields]
+  exact ⟨S, E, R, hr, finite, infinite, zero, outcome⟩
+
+private theorem scientific_cases (negative : Bool) (mantissa : Nat) (exponent : Int) :
+    ∃ S : Bool, ∃ E R : Nat, ∃ hr : R < 2 ^ 52,
+      (∀ finite : E < 2047, ofScientific negative mantissa exponent = some ⟨S, ⟨E, finite⟩, ⟨R, hr⟩⟩) ∧
+      (2047 ≤ E → ofScientific negative mantissa exponent = none) ∧ (E < 2047 → S = negative) ∧
+      Rounding.Outcome ((mantissa : Rat) * 10 ^ exponent) E R := by
+  obtain ⟨S, E, R, bits, he, hr, sign, outcome⟩ := Rounding.toNat_ofScientific negative mantissa exponent
+  obtain ⟨finite, infinite⟩ := ofModel_fields bits he hr
+  exact ⟨S, E, R, hr, finite, infinite, sign, outcome⟩
+
+private theorem toRat_sign (value : FiniteFloat) :
+    value.toRat = if value.negative then -value.magnitude else value.magnitude := rfl
+
+private theorem int_sign (value : Int) :
+    (value : Rat) = if decide (value < 0) then -(value.natAbs : Rat) else value.natAbs := by
+  by_cases negative : value < 0
+  · rw [decide_eq_true negative]
+    show (value : Rat) = -(value.natAbs : Rat)
+    conv => lhs; rw [show value = -(value.natAbs : Int) by omega]
+    rw [Rat.intCast_neg, Rat.intCast_natCast]
+  · rw [decide_eq_false negative]
+    show (value : Rat) = (value.natAbs : Rat)
+    conv => lhs; rw [show value = (value.natAbs : Int) by omega]
+    rw [Rat.intCast_natCast]
+
+private theorem mul_sign (left right : FiniteFloat) :
+    left.toRat * right.toRat = if (left.negative ^^ right.negative) then
+      -(left.magnitude * right.magnitude) else left.magnitude * right.magnitude := by
+  unfold toRat
+  generalize left.negative = a
+  generalize right.negative = b
+  cases a <;> cases b <;> simp <;> grind
+
+private theorem div_sign (left right : FiniteFloat) :
+    left.toRat / right.toRat = if (left.negative ^^ right.negative) then
+      -(left.magnitude / right.magnitude) else left.magnitude / right.magnitude := by
+  unfold toRat
+  generalize left.negative = a
+  generalize right.negative = b
+  cases a <;> cases b <;> simp <;> grind
+
+/-- A float whose fields round `X ≥ 0` to nearest, ties to even, is nearest `X` with the
+float's sign. -/
+private theorem nearest_fields {x X : Rat} {value : FiniteFloat} (nonneg : 0 ≤ X)
+    (hx : x = if value.negative then -X else X)
+    (near : Rounding.NearestFields X value.exponent.val value.fraction.val) : Nearest x value := by
+  intro other
+  obtain ⟨F, Ef, hF, emin, hO⟩ := magnitude_canonical other
+  obtain ⟨le, tied⟩ := near F Ef hF emin
+  obtain ⟨le0, tied0⟩ := near 0 0 (by decide) (by decide)
+  rw [← magnitude_fields, ← hO] at le tied
+  rw [← magnitude_fields, Rat.natCast_ofNat (a := 0), Rat.zero_mul] at le0 tied0
+  have hV := magnitude_nonneg value
+  have hOn := magnitude_nonneg other
+  rw [toRat_sign value, toRat_sign other, hx]
+  generalize value.magnitude = V at *
+  generalize other.magnitude = O at *
+  generalize value.negative = a
+  generalize other.negative = b
+  have p1 := Rat.mul_nonneg hOn nonneg
+  have p2 := Rat.mul_nonneg hOn hOn
+  cases a <;> cases b <;> simp only [Bool.false_eq_true, ite_true, ite_false] <;>
+    refine ⟨by grind, fun eq ne => ?_⟩
+  · exact tied (by grind) (fun h => ne (by grind))
+  · have : O * O = 0 := by grind
+    have O0 : O = 0 := by rcases Rat.mul_eq_zero.mp this with h | h <;> exact h
+    subst O0
+    exact tied0 (by grind) (fun h => ne (by grind))
+  · have : O * O = 0 := by grind
+    have O0 : O = 0 := by rcases Rat.mul_eq_zero.mp this with h | h <;> exact h
+    subst O0
+    exact tied0 (by grind) (fun h => ne (by grind))
+  · exact tied (by grind) (fun h => ne (by grind))
+
+/-- Integers below `2 ^ 1023` in magnitude convert to a finite float. -/
+public theorem ofInt_isSome (value : Int) (small : value.natAbs < 2 ^ 1023) :
+    (ofInt value).isSome := by
+  obtain ⟨E, R, hr, finite, -, -, top, -⟩ := ofInt_cases value
+  rw [finite (top small)]
+  rfl
+
+/-- An integer converts to a float with its sign, within a relative `2 ^ -53` of it. -/
+public theorem ofInt_bounds {value : Int} {converted : FiniteFloat}
+    (h : ofInt value = some converted) :
+    (2 ^ 53 - 1) * (value.natAbs : Rat) ≤ 2 ^ 53 * converted.magnitude ∧
+    2 ^ 53 * converted.magnitude ≤ (2 ^ 53 + 1) * (value.natAbs : Rat) ∧
+    converted.negative = decide (value < 0) := by
+  obtain ⟨E, R, hr, finite, infinite, -, -, outcome⟩ := ofInt_cases value
+  by_cases he : E < 2047
+  · rw [finite he] at h
+    cases h
+    obtain ⟨low, high, -⟩ := outcome he
+    rw [magnitude_fields]
+    exact ⟨low, high, rfl⟩
+  · rw [infinite (by omega)] at h
+    cases h
+
+/-- Integers up to `2 ^ 53` in magnitude convert exactly. -/
+public theorem ofInt_exact (value : Int) (small : value.natAbs ≤ 2 ^ 53) :
+    ∃ converted, ofInt value = some converted ∧ converted.toRat = value := by
+  obtain ⟨E, R, hr, finite, -, -, top, outcome⟩ := ofInt_cases value
+  have he := top (by omega)
+  refine ⟨_, finite he, ?_⟩
+  obtain ⟨-, -, exact⟩ := outcome he
+  have magnitude := (magnitude_fields ⟨decide (value < 0), ⟨E, he⟩, ⟨R, hr⟩⟩).trans (exact small)
+  rw [toRat_sign, magnitude, int_sign value]
+
+/-- Products below `2 ^ 1023` in magnitude are finite. -/
+public theorem mul_isSome_of_lt (left right : FiniteFloat)
+    (small : left.magnitude * right.magnitude < 2 ^ 1023) : (left.mul right).isSome := by
+  obtain ⟨E, R, hr, finite, -, top, -⟩ := mul_cases left right
+  rw [finite (top small)]
+  rfl
+
+/-- A product from the smallest normal magnitude up is within a relative `2 ^ -53` of
+the exact product, and its sign is the exclusive or of the operands' signs. -/
+public theorem mul_bounds {left right product : FiniteFloat} (h : left.mul right = some product)
+    (normal : 2 ^ (-1022 : Int) ≤ left.magnitude * right.magnitude) :
+    (2 ^ 53 - 1) * (left.magnitude * right.magnitude) ≤ 2 ^ 53 * product.magnitude ∧
+    2 ^ 53 * product.magnitude ≤ (2 ^ 53 + 1) * (left.magnitude * right.magnitude) ∧
+    product.negative = (left.negative ^^ right.negative) := by
+  obtain ⟨E, R, hr, finite, infinite, -, outcome⟩ := mul_cases left right
+  by_cases he : E < 2047
+  · rw [finite he] at h
+    cases h
+    obtain ⟨bounds, -, -⟩ := outcome he
+    rw [magnitude_fields ⟨left.negative ^^ right.negative, ⟨E, he⟩, ⟨R, hr⟩⟩]
+    exact ⟨(bounds normal).1, (bounds normal).2, rfl⟩
+  · rw [infinite (by omega)] at h
+    cases h
+
+/-- A product that a float represents is that float's value. -/
+public theorem mul_exact {left right product : FiniteFloat} (h : left.mul right = some product)
+    (exact : FiniteFloat) (value : left.toRat * right.toRat = exact.toRat) :
+    product.toRat = exact.toRat := by
+  obtain ⟨E, R, hr, finite, infinite, -, outcome⟩ := mul_cases left right
+  by_cases he : E < 2047
+  · rw [finite he] at h
+    cases h
+    obtain ⟨-, represented, -⟩ := outcome he
+    have l := magnitude_nonneg left
+    have r := magnitude_nonneg right
+    have e := magnitude_nonneg exact
+    have lr := Rat.mul_nonneg l r
+    have same : left.magnitude * right.magnitude = exact.magnitude := by
+      unfold toRat at value
+      generalize left.negative = a at value
+      generalize right.negative = b at value
+      generalize exact.negative = c at value
+      cases a <;> cases b <;> cases c <;> simp at value <;> grind
+    obtain ⟨F, Ef, hF, emin, hx⟩ := magnitude_canonical exact
+    have magnitude := (magnitude_fields ⟨left.negative ^^ right.negative, ⟨E, he⟩, ⟨R, hr⟩⟩).trans
+      (represented F Ef hF emin (same.trans hx))
+    rw [← value]
+    unfold toRat
+    rw [magnitude]
+    show (if (left.negative ^^ right.negative) = true then _ else _) = _
+    generalize left.negative = a
+    generalize right.negative = b
+    cases a <;> cases b <;> simp <;> grind
+  · rw [infinite (by omega)] at h
+    cases h
+
+/-- Integer conversion rounds to nearest, ties to even. -/
+public theorem ofInt_nearest {value : Int} {converted : FiniteFloat}
+    (h : ofInt value = some converted) : Nearest value converted := by
+  obtain ⟨E, R, hr, finite, infinite, outcome, -, -⟩ := ofInt_cases value
+  by_cases he : E < 2047
+  · rw [finite he] at h
+    cases h
+    exact nearest_fields Rat.natCast_nonneg (int_sign value) (outcome.2 he).2.2
+  · rw [infinite (by omega)] at h
+    cases h
+
+/-- A product rounds to nearest, ties to even. -/
+public theorem mul_nearest {left right product : FiniteFloat} (h : left.mul right = some product) :
+    Nearest (left.toRat * right.toRat) product := by
+  obtain ⟨E, R, hr, finite, infinite, outcome⟩ := mul_cases left right
+  by_cases he : E < 2047
+  · rw [finite he] at h
+    cases h
+    exact nearest_fields (Rat.mul_nonneg (magnitude_nonneg left) (magnitude_nonneg right))
+      (mul_sign left right) (outcome.2 he).2.2
+  · rw [infinite (by omega)] at h
+    cases h
+
+/-- A quotient rounds to nearest, ties to even. -/
+public theorem div_nearest {left right quotient : FiniteFloat} (h : left.div right = some quotient) :
+    Nearest (left.toRat / right.toRat) quotient := by
+  obtain ⟨S, E, R, hr, finite, infinite, zero, outcome⟩ := div_cases left right
+  by_cases he : E < 2047
+  · rw [finite he] at h
+    cases h
+    have nonzero : right.magnitude ≠ 0 := fun z => absurd (zero z) (by omega)
+    obtain ⟨sign, quotient⟩ := outcome nonzero
+    subst sign
+    have positive : 0 < right.magnitude := Rat.lt_of_le_of_ne (magnitude_nonneg right) nonzero.symm
+    have nonneg : 0 ≤ left.magnitude / right.magnitude := by
+      rw [Rat.div_def]
+      exact Rat.mul_nonneg (magnitude_nonneg left) (Rat.le_of_lt (Rat.inv_pos.mpr positive))
+    exact nearest_fields nonneg (div_sign left right) (quotient.2 he).2.2
+  · rw [infinite (by omega)] at h
+    cases h
+
+/-- Quotients below `2 ^ 1023` in magnitude by a nonzero divisor are finite. -/
+public theorem div_isSome_of_lt (left right : FiniteFloat) (nonzero : right.toRat ≠ 0)
+    (small : left.magnitude < 2 ^ 1023 * right.magnitude) : (left.div right).isSome := by
+  obtain ⟨S, E, R, hr, finite, -, -, outcome⟩ := div_cases left right
+  have magnitude : right.magnitude ≠ 0 := fun z => nonzero (by
+    rw [toRat_sign, z]
+    cases right.negative
+    · rfl
+    · exact Rat.neg_zero)
+  have positive : 0 < right.magnitude := Rat.lt_of_le_of_ne (magnitude_nonneg right) magnitude.symm
+  obtain ⟨-, top, -⟩ := outcome magnitude
+  rw [finite (top ((Rat.div_lt_iff positive).mpr small))]
+  rfl
+
+/-- `mantissa * 10 ^ exponent` rounds to nearest, ties to even, with the given sign. -/
+public theorem ofScientific_nearest {negative : Bool} {mantissa : Nat} {exponent : Int}
+    {value : FiniteFloat} (h : ofScientific negative mantissa exponent = some value) :
+    Nearest (if negative then -((mantissa : Rat) * 10 ^ exponent) else (mantissa : Rat) * 10 ^ exponent)
+      value := by
+  obtain ⟨S, E, R, hr, finite, infinite, sign, outcome⟩ := scientific_cases negative mantissa exponent
+  by_cases he : E < 2047
+  · rw [finite he] at h
+    cases h
+    have sign := sign he
+    subst sign
+    exact nearest_fields (Rat.mul_nonneg Rat.natCast_nonneg (Rat.le_of_lt (Rat.zpow_pos (by decide))))
+      rfl (outcome.2 he).2.2
+  · rw [infinite (by omega)] at h
+    cases h
+
+/-- Values below `2 ^ 1023` convert to a finite float. -/
+public theorem ofScientific_isSome (negative : Bool) (mantissa : Nat) (exponent : Int)
+    (small : (mantissa : Rat) * 10 ^ exponent < 2 ^ 1023) :
+    (ofScientific negative mantissa exponent).isSome := by
+  obtain ⟨S, E, R, hr, finite, -, -, outcome⟩ := scientific_cases negative mantissa exponent
+  rw [finite (outcome.1 small)]
+  rfl
 
 end FiniteFloat
 end Lynx.Term
