@@ -1,6 +1,7 @@
 module
 
 public import Lynx.Term
+public import Lynx.Term.Marked
 
 @[expose] public section
 
@@ -53,6 +54,29 @@ def «keymember/3» (key position list : Term) : Except Exception Term :=
   match «keyfind/3» key position list with
   | .ok (.tuple _) => .ok Term.true
   | result => result
+
+/-- Sort a proper list by the term order. The sort is stable: terms that compare
+equal (`==`), such as `1` and `1.0`, keep their order. Anything else raises
+`function_clause`. OTP sorts by merging runs, which only differs in speed. -/
+def «sort/1» (list : Term) : Except Exception Term :=
+  match Term.properList? list with
+  | some elements => .ok (Term.list (Term.sort elements))
+  | none => .error (.error (.atom "function_clause"))
+
+/-- `sort/1`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
+def «sort/1_marked» (list : Term) : Except Exception Term :=
+  Lynx.Term.Marked.unobserved [list] fun _ => «sort/1» list
+
+/-- Sort a proper list by the term order, keeping the first of the terms that
+compare equal (`==`). Anything else raises `function_clause`. -/
+def «usort/1» (list : Term) : Except Exception Term :=
+  match Term.properList? list with
+  | some elements => .ok (Term.list (Term.usort elements))
+  | none => .error (.error (.atom "function_clause"))
+
+/-- `usort/1`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
+def «usort/1_marked» (list : Term) : Except Exception Term :=
+  Lynx.Term.Marked.unobserved [list] fun _ => «usort/1» list
 
 end Erlang.lists
 

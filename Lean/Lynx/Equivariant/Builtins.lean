@@ -572,6 +572,61 @@ namespace Lynx.Equivariance.Builtins
 
 open Lynx Lynx.Concurrent Lynx.Concurrent.Equivariant
 
+/-- The elements of a proper list without pids or references have none. -/
+private theorem properList_unnamed : ∀ {term : Term} {terms : List Term},
+    Term.Marked.hasPidOrRef term = false → Term.properList? term = some terms →
+    ∀ element ∈ terms, Term.Marked.hasPidOrRef element = false
+  | .nil, terms, _, listed, element, member => by
+    simp only [Term.properList?, Option.some.injEq] at listed; subst listed; cases member
+  | .cons head tail, terms, clean, listed, element, member => by
+    simp only [Term.properList?] at listed
+    cases tailed : Term.properList? tail with
+    | none => rw [tailed] at listed; cases listed
+    | some rest =>
+      rw [tailed, Option.map_some, Option.some.injEq] at listed
+      subst listed
+      simp only [Term.Marked.hasPidOrRef, Bool.or_eq_false_iff] at clean
+      rcases List.mem_cons.mp member with rfl | member
+      · exact clean.1
+      · exact properList_unnamed clean.2 tailed element member
+  | .function .., _, _, listed, _, _ | .tuple _, _, _, listed, _, _ | .map _, _, _, listed, _, _
+  | .reference _, _, _, listed, _, _ | .pid _, _, _, listed, _, _ | .atom _, _, _, listed, _, _
+  | .integer _, _, _, listed, _, _ | .float _, _, _, listed, _, _ | .bitstring .., _, _, listed, _, _ => by
+    simp [Term.properList?] at listed
+
+/-- A marked list function whose result lists some of the elements of an
+unnamed proper list, and that raises `function_clause` on anything else. -/
+private theorem lists_marked (ρ : Renaming) (input : Term) (f : Term → Except Exception Term)
+    (listed : ∀ terms, Term.properList? input = some terms →
+      ∃ kept : List Term, f input = .ok (Term.list kept) ∧ ∀ term ∈ kept, term ∈ terms)
+    (raises : Term.properList? input = none → f input = .error (.error (.atom "function_clause"))) :
+    XRel ρ (Term.Marked.unobserved [input] fun _ => f input)
+      (Term.Marked.unobserved [input.rename ρ] fun _ => f (input.rename ρ)) := by
+  refine unobserved_rel (by simp) fun clean => ?_
+  simp only [List.any_cons, List.any_nil, Bool.or_false] at clean
+  rw [rename_of_unnamed clean]
+  cases elements : Term.properList? input with
+  | some terms =>
+    obtain ⟨kept, listedAs, inside⟩ := listed terms elements
+    rw [listedAs]
+    exact x_ok (list_unnamed ρ fun term member =>
+      properList_unnamed clean elements term (inside term member)).symm
+  | none =>
+    rw [raises elements]
+    exact x_error (by simp [Renaming.exception])
+
+public theorem _root_.Erlang.lists.«sort/1_marked».equivariant (ρ : Renaming) (input : Term) :
+    XRel ρ (Erlang.lists.«sort/1_marked» input) (Erlang.lists.«sort/1_marked» (input.rename ρ)) :=
+  lists_marked ρ input Erlang.lists.«sort/1»
+    (fun terms elements => ⟨_, by simp [Erlang.lists.«sort/1», elements], fun _ member => Term.mem_sort.mp member⟩)
+    (fun elements => by simp [Erlang.lists.«sort/1», elements])
+
+public theorem _root_.Erlang.lists.«usort/1_marked».equivariant (ρ : Renaming) (input : Term) :
+    XRel ρ (Erlang.lists.«usort/1_marked» input) (Erlang.lists.«usort/1_marked» (input.rename ρ)) :=
+  lists_marked ρ input Erlang.lists.«usort/1»
+    (fun terms elements => ⟨_, by simp [Erlang.lists.«usort/1», elements], fun _ member => Term.mem_of_mem_usort member⟩)
+    (fun elements => by simp [Erlang.lists.«usort/1», elements])
+
 public theorem _root_.Erlang.lists.«keyfind/3».equivariant (ρ : Renaming) (key position : Term) :
     ∀ list : Term, XRel ρ (Erlang.lists.«keyfind/3» key position list)
       (Erlang.lists.«keyfind/3» (key.rename ρ) (position.rename ρ) (list.rename ρ))

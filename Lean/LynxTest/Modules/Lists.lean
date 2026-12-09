@@ -64,6 +64,36 @@ theorem member_improper :
 theorem member_non_list :
     «member/2» (.atom "a") (.atom "foo") = .error (.error (.atom "badarg")) := rfl
 
+/-- Sorting is stable: `1.0` and `1` compare equal (`==`) and keep their order,
+as `lists:sort([1.0, 1, 2, 1.0, 1])` returns `[1.0, 1, 1.0, 1, 2]` on OTP 29. -/
+theorem sort_stable :
+    «sort/1» (Term.list [.float floatOne, .integer 1, .integer 2, .float floatOne, .integer 1]) =
+      .ok (Term.list [.float floatOne, .integer 1, .float floatOne, .integer 1, .integer 2]) ∧
+    «sort/1» (Term.list [.integer 1, .float floatOne]) = .ok (Term.list [.integer 1, .float floatOne]) ∧
+    «sort/1» (Term.list [.atom "b", .integer 3, .tuple #[], .nil]) =
+      .ok (Term.list [.integer 3, .atom "b", .tuple #[], .nil]) := by
+  refine ⟨?_, ?_, ?_⟩ <;> cbv
+
+/-- `usort/1` keeps the first of the terms that compare equal (`==`):
+`lists:usort([1.0, 1, 2, 1])` is `[1.0, 2]` and `lists:usort([1, 1.0])` is `[1]`. -/
+theorem usort_keeps_first :
+    «usort/1» (Term.list [.float floatOne, .integer 1, .integer 2, .integer 1]) =
+      .ok (Term.list [.float floatOne, .integer 2]) ∧
+    «usort/1» (Term.list [.integer 1, .float floatOne]) = .ok (Term.list [.integer 1]) ∧
+    «usort/1» (Term.list [.atom "b", .atom "a", .atom "c", .atom "a"]) =
+      .ok (Term.list [.atom "a", .atom "b", .atom "c"]) := by
+  refine ⟨?_, ?_, ?_⟩ <;> cbv
+
+/-- Improper lists and other terms raise `function_clause`, whatever their elements. -/
+theorem sort_improper :
+    «sort/1» (.cons (.integer 1) (.cons (.integer 2) (.integer 3))) = .error (.error (.atom "function_clause")) ∧
+    «sort/1» (.atom "foo") = .error (.error (.atom "function_clause")) ∧
+    «usort/1» (.cons (.integer 1) (.cons (.integer 1) (.atom "x"))) =
+      .error (.error (.atom "function_clause")) ∧
+    «usort/1» (.atom "foo") = .error (.error (.atom "function_clause")) ∧
+    «sort/1» .nil = .ok .nil ∧ «usort/1» .nil = .ok .nil := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> cbv
+
 run_cmd do
   LynxTest.ProofAudit.checkModule `Lynx.Modules.Erlang.lists
   LynxTest.ProofAudit.checkModule `LynxTest.Modules.Lists

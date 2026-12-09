@@ -41,7 +41,9 @@
   "find/2": {"pure": true},
   "filter/2": {"pure": false, "marked": true}},
  "lists":
- {"reverse/2": {"pure": true},
+ {"usort/1": {"pure": true, "marked": true},
+  "sort/1": {"pure": true, "marked": true},
+  "reverse/2": {"pure": true},
   "member/2": {"pure": true},
   "keymember/3": {"pure": true},
   "keyfind/3": {"pure": true}},

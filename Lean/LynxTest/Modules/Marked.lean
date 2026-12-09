@@ -38,6 +38,12 @@ example : Erlang.maps.«keys/1_marked» (.map [(.atom "k", .integer 1)]) =
     Erlang.maps.«keys/1» (.map [(.atom "k", .integer 1)]) := rfl
 example : Erlang.sets.«subtract/2_marked» (.map [(pid, .nil)]) (.map []) = observes := rfl
 
+-- Sorting a list holding them exhausts, and other lists sort as usual.
+example : Erlang.lists.«sort/1_marked» (.cons (.integer 1) (.cons pid .nil)) = observes := rfl
+example : Erlang.lists.«usort/1_marked» (.cons (.tuple #[ref]) .nil) = observes := rfl
+example : Erlang.lists.«usort/1_marked» (.cons (.atom "b") (.cons (.atom "a") .nil)) =
+    Erlang.lists.«usort/1» (.cons (.atom "b") (.cons (.atom "a") .nil)) := rfl
+
 -- So do the other enumerations, which are the built-ins on maps without them.
 private def dispatcher : Dispatcher := Dispatcher.ofTable [] 0
 private def function3 : Term := .function false "test" "f" 3 #[]

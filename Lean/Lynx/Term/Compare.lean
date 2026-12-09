@@ -2118,3 +2118,158 @@ end
 
 end Lynx
 
+/-! ### Sorting by the term order -/
+
+namespace Lynx.Term
+
+/-- The term order as a test, `=<`. -/
+def sortLE (a b : Term) : Bool := (compare (fuel a b) a b).isLE
+
+/-- Merge two ascending lists, taking from the first on ties, so stably.
+Structural, for the kernel: `rest` merges the tail of the first list. -/
+def mergeAscending : List Term → List Term → List Term
+  | [], second => second
+  | head :: tail, second => mergeInto head (mergeAscending tail) second
+where
+  mergeInto (head : Term) (rest : List Term → List Term) : List Term → List Term
+    | [] => head :: rest []
+    | other :: others =>
+      if sortLE head other then head :: rest (other :: others) else other :: mergeInto head rest others
+
+/-- Sort, splitting in two contiguous halves, in at most `fuel` levels. -/
+def sortLevels : Nat → List Term → List Term
+  | _, [] => []
+  | _, [term] => [term]
+  | 0, terms => terms
+  | fuel + 1, first :: second :: rest =>
+    let half := ((first :: second :: rest).length + 1) / 2
+    mergeAscending (sortLevels fuel ((first :: second :: rest).take half))
+      (sortLevels fuel ((first :: second :: rest).drop half))
+
+/-- Sort by the term order, stably: terms that compare equal (`==`), such as `1`
+and `1.0`, keep their order. A top-down merge sort, structural for the kernel. -/
+def sort (terms : List Term) : List Term := sortLevels terms.length terms
+
+/-- Drop the terms that compare equal (`==`) to `previous`, or to a later kept term. -/
+def usortAfter (previous : Term) : List Term → List Term
+  | [] => []
+  | head :: rest =>
+    if compare (fuel previous head) previous head == .eq then usortAfter previous rest
+    else head :: usortAfter head rest
+
+/-- Sort by the term order, keeping the first of the terms that compare equal (`==`). -/
+def usort (terms : List Term) : List Term :=
+  match sort terms with
+  | [] => []
+  | head :: rest => head :: usortAfter head rest
+
+theorem mergeAscending_eq : ∀ first second : List Term,
+    mergeAscending first second = List.merge first second sortLE
+  | [], second => by simp [mergeAscending]
+  | head :: tail, second => by
+    simp only [mergeAscending]
+    induction second with
+    | nil => simp [mergeAscending.mergeInto, mergeAscending_eq tail]
+    | cons other others ih =>
+      simp only [mergeAscending.mergeInto, List.cons_merge_cons, mergeAscending_eq tail]
+      split <;> simp_all
+
+theorem sortLE_trans (a b c : Term) (first : sortLE a b) (second : sortLE b c) : sortLE a c :=
+  compare_isLE_trans first second
+
+theorem sortLE_total (a b : Term) : (sortLE a b || sortLE b a) = true := by
+  simp only [sortLE]
+  rw [compare_swap b a]
+  cases compare (fuel a b) a b <;> rfl
+
+theorem sortLevels_perm : ∀ (fuel : Nat) (terms : List Term), (sortLevels fuel terms).Perm terms
+  | _, [] | _, [_] | 0, _ :: _ :: _ => by simp only [sortLevels]; exact .refl _
+  | fuel + 1, first :: second :: rest => by
+    simp only [sortLevels, mergeAscending_eq]
+    refine (List.merge_perm_append sortLE).trans ?_
+    conv => rhs; rw [← List.take_append_drop (((first :: second :: rest).length + 1) / 2) (first :: second :: rest)]
+    exact (sortLevels_perm fuel _).append (sortLevels_perm fuel _)
+
+/-- Sorting permutes the terms. -/
+theorem sort_perm (terms : List Term) : (sort terms).Perm terms := sortLevels_perm _ _
+
+/-- Terms in ascending term order (`=<`). -/
+abbrev Ascending (terms : List Term) : Prop := terms.Pairwise fun a b => sortLE a b = true
+
+theorem ascending_sortLevels : ∀ (fuel : Nat) (terms : List Term), terms.length ≤ fuel →
+    Ascending (sortLevels fuel terms)
+  | _, [], _ => by simp [sortLevels]
+  | _, [_], _ => by simp [sortLevels]
+  | 0, _ :: _ :: _, short => by simp at short
+  | fuel + 1, first :: second :: rest, short => by
+    simp only [sortLevels, mergeAscending_eq]
+    simp only [List.length_cons] at short ⊢
+    exact List.pairwise_merge sortLE_trans sortLE_total _ _
+      (ascending_sortLevels fuel _ (by simp; omega)) (ascending_sortLevels fuel _ (by simp; omega))
+
+/-- Sorting gives terms in ascending term order. -/
+theorem ascending_sort (terms : List Term) : Ascending (sort terms) :=
+  ascending_sortLevels _ _ (Nat.le_refl _)
+
+@[simp] theorem mem_sort {term : Term} {terms : List Term} : term ∈ sort terms ↔ term ∈ terms :=
+  (sort_perm terms).mem_iff
+
+theorem mem_of_mem_usortAfter {term previous : Term} :
+    ∀ {terms : List Term}, term ∈ usortAfter previous terms → term ∈ terms
+  | [], member => by simp [usortAfter] at member
+  | head :: rest, member => by
+    unfold usortAfter at member
+    split at member
+    · exact List.mem_cons_of_mem _ (mem_of_mem_usortAfter member)
+    · rcases List.mem_cons.mp member with rfl | inner
+      · exact List.mem_cons_self
+      · exact List.mem_cons_of_mem _ (mem_of_mem_usortAfter inner)
+
+/-- Every term `usortAfter` drops compares equal (`==`) to `previous` or to a term it keeps. -/
+theorem usortAfter_covers {term : Term} :
+    ∀ {previous : Term} {terms : List Term}, term ∈ terms →
+      compare (fuel previous term) previous term = .eq ∨
+        ∃ kept ∈ usortAfter previous terms, compare (fuel kept term) kept term = .eq
+  | _, [], member => by simp at member
+  | previous, head :: rest, member => by
+    unfold usortAfter
+    split
+    · rename_i same
+      rcases List.mem_cons.mp member with rfl | inner
+      · exact .inl (by simpa using same)
+      · exact usortAfter_covers inner
+    · rcases List.mem_cons.mp member with rfl | inner
+      · exact .inr ⟨term, List.mem_cons_self, compare_self term⟩
+      · rcases usortAfter_covers (previous := head) inner with equal | ⟨kept, keptIn, equal⟩
+        · exact .inr ⟨head, List.mem_cons_self, equal⟩
+        · exact .inr ⟨kept, List.mem_cons_of_mem _ keptIn, equal⟩
+
+/-- `usort` keeps only terms it was given. -/
+theorem mem_of_mem_usort {term : Term} {terms : List Term} (member : term ∈ usort terms) : term ∈ terms := by
+  unfold usort at member
+  split at member
+  · simp at member
+  · rename_i head rest sorted
+    have : term ∈ sort terms := by
+      rw [sorted]
+      rcases List.mem_cons.mp member with rfl | inner
+      · exact List.mem_cons_self
+      · exact List.mem_cons_of_mem _ (mem_of_mem_usortAfter inner)
+    exact mem_sort.mp this
+
+/-- `usort` keeps, for every term it was given, one that compares equal (`==`) to it. -/
+theorem usort_covers {term : Term} {terms : List Term} (member : term ∈ terms) :
+    ∃ kept ∈ usort terms, compare (fuel kept term) kept term = .eq := by
+  have sorted : term ∈ sort terms := mem_sort.mpr member
+  unfold usort
+  split
+  · rename_i empty; rw [empty] at sorted; simp at sorted
+  · rename_i head rest split
+    rw [split] at sorted
+    rcases List.mem_cons.mp sorted with rfl | inner
+    · exact ⟨term, List.mem_cons_self, compare_self term⟩
+    · rcases usortAfter_covers (previous := head) inner with equal | ⟨kept, keptIn, equal⟩
+      · exact ⟨head, List.mem_cons_self, equal⟩
+      · exact ⟨kept, List.mem_cons_of_mem _ keptIn, equal⟩
+
+end Lynx.Term
