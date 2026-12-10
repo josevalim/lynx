@@ -348,25 +348,14 @@ defmodule Lynx do
 
     * Use `termination_suffix &Module.function/arity, ~LEAN"..."` inside a group
       when Lean cannot infer termination of a translated recursive function.
-      Supply a well-founded `termination_by` argument when appropriate, or use
-      `partial_fixpoint` when totality depends on the law's input domain. Lean
-      proves its monotonicity for translated code. Inputs on which the function
-      diverges raise `Lynx.Exception.exhausted`. Use the generated `.eq_def`
-      equation and induction on a decreasing measure to establish that calls
-      in the domain return. To prove a property of every value the function
-      returns, use its `fixpoint_induct` principle with
-      `Lynx.Except.admissible_returnsN` instead (see `Lynx.Case.termination_suffix/2`).
       The suffix alone does not prove totality, and does not change the
-      function's purity. Functions that are not pure, as those that use their
-      process or call function values, cannot be partial fixed points, and need
-      no suffix: when Lean cannot show that they terminate, their recursion is
-      bounded by the law's depth.
+      function's purity.
 
-    * Inspect the generated Lean before writing the proof. BEAM compilation
-      can inline helpers or replace arithmetic with bit operations. Prove
-      equations for the translated operations first, then reason about those
-      equations mathematically. Keep the implementation separate from its
-      specification instead of proving a rewritten substitute.
+      Functions which are pure can use `partial_fixpoint` when totality depends
+      on the law's input domain. Functions which are not pure, cannot have be
+      partial fixpoints, but Lynx automatically takes one level of the law's depth
+      on each call, just as receives do. A custom `termination_suffix` can change
+      the default behaviour. See `Lynx.Case.termination_suffix/3`.
 
     * The Erlang and Elixir functions Lynx models (`Erlang.*` and the Elixir
       modules under `Lynx/Modules`) expose their definitions so that the kernel
@@ -379,9 +368,15 @@ defmodule Lynx do
       folded otherwise, so hypotheses such as `is_list/1 xs = .ok true` still
       rewrite.
 
+    * Inspect the generated Lean before writing the proof. BEAM compilation
+      can inline helpers or replace arithmetic with bit operations. Prove
+      equations for the translated operations first, then reason about those
+      equations mathematically. Keep the implementation separate from its
+      specification instead of proving a rewritten substitute.
+
     * Reduce type checks and impossible branches early. Preserve shared
       continuations and introduce names for intermediate arithmetic values
-      before simplifying; expanding every bind and nested expression can make
+      before simplifying. Expanding every bind and nested expression can make
       a small property expensive to prove. For complex nonrecursive functions,
       `unfold` followed by selective simplification can avoid expensive
       generation of simplification equations.
@@ -392,7 +387,11 @@ defmodule Lynx do
       each use cost seconds.
 
     * Use `options: [maxHeartbeats: 1_000_000]` on a laws group when a proof
-      needs a larger Lean elaboration budget. It does not weaken kernel checking.
+      needs a larger Lean elaboration budget. Similarly, use
+      `options: [maxRecDepth: 10_000]` when Lean reports "maximum recursion depth
+      has been reached", usually on functions with many clauses. These do not weaken
+      kernel checking.
+
       Also consider optimizing your proofs by removing repeated expansion or
       unnecessary case splits. Measure verification with `LYNX_DEBUG=lean LYNX_CACHE=0`
       so cached results do not hide slow proofs. See "Profiling proofs" to find

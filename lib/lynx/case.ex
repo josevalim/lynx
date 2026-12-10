@@ -835,31 +835,19 @@ defmodule Lynx.Case do
   declaration, after its body. The suffix does not change the function's embedding
   (see the embedding levels in `Lynx`). With `partial_fixpoint`, inputs on which
   the function diverges raise `Lynx.Exception.exhausted`.
-  Raises if the target function is not translated by the group's laws.
-
-  When functions call each other in a cycle, such as `a/1` calling `b/1` and
-  `b/1` calling `a/1`, Lean proves their termination together, so they must
-  all use the same kind of suffix. With `recur: true`, the suffix also applies
-  to every function in the target's cycle that has no suffix of its own,
-  instead of declaring it for each one:
-
-      termination_suffix &Module.Types.Descr.unfold/1, ~LEAN"partial_fixpoint", recur: true
-
-  `partial_fixpoint` proves monotonicity by splitting the function's matches,
-  which takes too long for a match of many clauses, such as one per literal
-  argument. With `chunk_clauses: n`, every match of the function with more
-  than `n` clauses becomes a chain of matches of at most `n` clauses, each
-  ending with one that matches the rest:
-
-      termination_suffix &Decimal.pow10/1, ~LEAN"partial_fixpoint", chunk_clauses: 8
 
   Functions that are not pure, as those that use their process or call function
-  values, cannot be partial fixed points. They need no suffix: when Lean cannot show that they terminate, each
-  call to them takes one level of the law's depth, as receives do, and calls
-  beyond it raise `Lynx.Exception.exhausted`. Lynx reports which functions it
-  bounds this way.
+  values, and Lean cannot show that they terminate, automatically takes one level
+  of the law's depth, on each call, just as receives do. Calls beyond it raise
+  `Lynx.Exception.exhausted` with a reason. Lynx reports which functions it bounds
+  this way. Those functions cannot be partial fixpoints but they can have custom
+  termination suffixes.
 
-  A function with `partial_fixpoint` also gets a `fixpoint_induct` principle,
+  Raises if the target function is not translated by the group's laws.
+
+  ## Partial fixpoints
+
+  A function with `partial_fixpoint` gets a `fixpoint_induct` principle,
   which proves properties of every successful return without a termination
   measure, as returns on divergent inputs never happen. For a pure function of
   `n` arguments, `Lynx.Except.admissible_returnsN` discharges its admissibility
@@ -872,6 +860,23 @@ defmodule Lynx.Case do
   · intro f ih a b v returned
     ...
   ```
+
+  `partial_fixpoint` proves monotonicity by splitting the function's matches,
+  which takes too long for a match of many clauses, such as one per literal
+  argument. With `chunk_clauses: n`, every match of the function with more
+  than `n` clauses becomes a chain of matches of at most `n` clauses, each
+  ending with one that matches the rest:
+
+      termination_suffix &Decimal.pow10/1, ~LEAN"partial_fixpoint", chunk_clauses: 8
+
+  When functions call each other in a cycle, such as `a/1` calling `b/1` and
+  `b/1` calling `a/1`, Lean proves their termination together, so they must
+  all use the same kind of suffix. With `recur: true`, the suffix also applies
+  to every function in the target's cycle that has no suffix of its own,
+  instead of declaring it for each one:
+
+      termination_suffix &Module.Types.Descr.unfold/1, ~LEAN"partial_fixpoint", recur: true
+
   """
   defmacro termination_suffix(target, source, opts \\ []) do
     mfa =
