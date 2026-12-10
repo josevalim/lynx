@@ -1116,6 +1116,32 @@ public theorem iolist_to_binary_byte_cons (byte : Int) (tail : Term) (bytes : By
   subst bytes
   simp [«iolist_to_binary/1», iodataBytes, lower, upper, ht]
 
+private theorem charList_to_binary (bytes : List UInt8) :
+    «iolist_to_binary/1» (charList bytes) =
+      .ok (.bitstring ⟨bytes.toArray⟩ 0 (Term.Bitstring.valid_aligned _)) := by
+  induction bytes with
+  | nil => exact iolist_to_binary_nil
+  | cons byte bytes ih =>
+    have upper : (byte.toNat : Int) ≤ 255 := by
+      have := byte.toNat_lt
+      omega
+    change «iolist_to_binary/1» (.cons (.integer byte.toNat) (charList bytes)) = _
+    rw [iolist_to_binary_byte_cons _ _ _ (Int.natCast_nonneg _) upper ih]
+    rw [Int.toNat_natCast, UInt8.ofNat_toNat]
+    have packed : ByteArray.mk #[byte] ++ ⟨bytes.toArray⟩ = ⟨(byte :: bytes).toArray⟩ := by
+      apply ByteArray.ext
+      simp
+    rw [packed]
+
+/-- Converting a binary to its byte list and back preserves the packed bytes. -/
+public theorem binary_to_list_roundtrip (bytes : ByteArray) :
+    («binary_to_list/1» (.bitstring bytes 0 (Term.Bitstring.valid_aligned _)) >>=
+      «iolist_to_binary/1») = .ok (.bitstring bytes 0 (Term.Bitstring.valid_aligned _)) := by
+  cases bytes with
+  | mk data =>
+    change «iolist_to_binary/1» (charList data.toList) = _
+    simpa only [Array.toArray_toList] using charList_to_binary data.toList
+
 end Erlang.erlang
 
 end
