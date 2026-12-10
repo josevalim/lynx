@@ -437,6 +437,24 @@ theorem append_reduces (head tail right : Term) :
       («++/2» tail right >>= fun rest => .ok (.cons head rest)) :=
   rfl
 
+theorem append_lists (left right : List Term) :
+    «++/2» (Term.list left) (Term.list right) = .ok (Term.list (left ++ right)) ∧
+    «++/2» (Term.list left) .nil = .ok (Term.list left) := by
+  simp
+
+theorem append_any_tail (left : List Term) (last : Term) :
+    «++/2» (Term.list left) last = .ok (left.foldr .cons last) :=
+  «++/2_list» left last
+
+theorem append_returns_proper (left right : Term)
+    (appended : «++/2» left right = .ok .nil) : left = .nil ∧ right = .nil := by
+  obtain ⟨elements, rfl, empty⟩ := «++/2_eq_ok».mp appended
+  cases elements <;> simp_all
+
+theorem append_improper :
+    «++/2» (.cons (.integer 1) (.atom "tail")) .nil = .error (.error (.atom "badarg")) := by
+  simp [«++/2»]
+
 /-- List subtraction removes the first exactly equal element for each subtracted one,
 and both arguments must be proper lists. -/
 theorem list_subtraction :
@@ -627,6 +645,16 @@ theorem «tl/1_cons» (head tail : Term) :
 theorem «length/1_two_elements» (first second : Term) :
     «length/1» (.cons first (.cons second .nil)) = .ok (.integer 2) := by
   simp [«length/1»]
+
+theorem «length/1_lists» (left right : List Term) :
+    («++/2» (Term.list left) (Term.list right) >>= «length/1») =
+      .ok (.integer (left.length + right.length)) := by
+  simp
+
+theorem «length/1_returns_proper» (list : Term) (count : Int)
+    (counted : «length/1» list = .ok (.integer count)) : 0 ≤ count ∧ Term.properList? list ≠ none := by
+  obtain ⟨elements, rfl, returned⟩ := «length/1_eq_ok».mp counted
+  simp_all
 
 theorem list_guards_invalid :
     «hd/1» .nil = .error (.error (.atom "badarg")) ∧
