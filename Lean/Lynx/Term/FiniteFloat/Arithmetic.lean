@@ -169,11 +169,12 @@ values `F * 2 ^ Ef`, with an even fraction when another is equally near. -/
     ((fieldsValue E R - x) * (fieldsValue E R - x) = (F * 2 ^ Ef - x) * (F * 2 ^ Ef - x) →
       (F : Rat) * 2 ^ Ef ≠ fieldsValue E R → R % 2 = 0)
 
-/-- What rounding `x ≥ 0` to the fields `E` and `R` guarantees: values below `2 ^ 1023` stay
-finite, and a finite result is within a relative `2 ^ -53` of `x` from the smallest normal
-magnitude up, is `x` when a float represents `x`, and is nearest `x`, ties to even. -/
+/-- What rounding `x ≥ 0` to the fields `E` and `R` guarantees: the result is finite exactly
+below `2 ^ 1024 - 2 ^ 970`, halfway between the largest finite value and `2 ^ 1024`, and a
+finite result is within a relative `2 ^ -53` of `x` from the smallest normal magnitude up, is
+`x` when a float represents `x`, and is nearest `x`, ties to even. -/
 @[expose] public def Outcome (x : Rat) (E R : Nat) : Prop :=
-  (x < 2 ^ 1023 → E < 2047) ∧
+  (x < 2 ^ 1024 - 2 ^ 970 ↔ E < 2047) ∧
     (E < 2047 → (2 ^ (-1022 : Int) ≤ x →
         (2 ^ 53 - 1) * x ≤ 2 ^ 53 * fieldsValue E R ∧ 2 ^ 53 * fieldsValue E R ≤ (2 ^ 53 + 1) * x) ∧
       (∀ (F : Nat) (Ef : Int), F < 2 ^ 53 → -1074 ≤ Ef → x = F * 2 ^ Ef → fieldsValue E R = x) ∧
@@ -188,6 +189,22 @@ theorem pack_zero (S : Bool) :
       (if S then 2 ^ 63 else 0) + 0 * 2 ^ 52 + 0 := by
   simp only [UnpackedFloat.pack, packedZero, toNat_packComponents, sign_bit]
   rfl
+
+theorem pack_infinity (S : Bool) :
+    (UnpackedFloat.pack .binary64 (.infinity (if S then .negative else .positive))).toNat =
+      (if S then 2 ^ 63 else 0) + 2047 * 2 ^ 52 + 0 := by
+  simp only [UnpackedFloat.pack, packedInfinity, toNat_packComponents, sign_bit]
+  rfl
+
+/-- The midpoint between the largest finite value and `2 ^ 1024`, in integer powers. -/
+theorem midpoint_zpow : (2 : Rat) ^ (1024 : Int) - 2 ^ (970 : Int) = 2 ^ 1024 - 2 ^ 970 := by
+  rw [show (1024 : Int) = ((1024 : Nat) : Int) from rfl,
+    show (970 : Int) = ((970 : Nat) : Int) from rfl, Rat.zpow_natCast, Rat.zpow_natCast]
+
+theorem midpoint_pos : (0 : Rat) < 2 ^ 1024 - 2 ^ 970 := by
+  rw [← midpoint_zpow]
+  have := two_zpow_lt (show (970 : Int) < 1024 by omega)
+  grind
 
 /-- A canonical `F * 2 ^ E` packs to fields encoding it, or to infinity above exponent 971. -/
 theorem pack_canonical (S : Bool) {F : Nat} {E : Int} (h : 0 < F)
@@ -233,17 +250,36 @@ theorem good_lead {x : Rat} {T : Int} (good : Good .binary64 x T)
     exact normal
   · rwa [show T + ((53 : Nat) : Int) - 1 = T + 52 by omega] at lead
 
-/-- Below `2 ^ 1023`, the exponent the format gives `x` is at most 970. -/
-theorem good_top {x : Rat} {T : Int} (good : Good .binary64 x T)
-    (small : x < 2 ^ (1023 : Int)) : T ≤ 970 := by
+/-- Below `2 ^ 1024 - 2 ^ 970`, a canonical `F * 2 ^ E` that rounding picks for `x`, at most
+one exponent above the format's `T`, has exponent at most 971: at 972, `x` would be at least
+the midpoint. -/
+theorem round_top {x : Rat} {r F : Nat} {T E : Int} (good : Good .binary64 x T)
+    (below : 2 * ((r : Rat) * 2 ^ T) ≤ 2 * x + 2 ^ T) (value : (F : Rat) * 2 ^ E = r * 2 ^ T)
+    (top : E ≤ T + 1)
+    (canon : (2 ^ 52 ≤ F ∧ F < 2 ^ 53 ∧ -1074 ≤ E) ∨ (0 < F ∧ F < 2 ^ 52 ∧ E = -1074))
+    (small : x < 2 ^ (1024 : Int) - 2 ^ (970 : Int)) : E ≤ 971 := by
   obtain ⟨-, -, lead⟩ := good
   rw [minExponent_binary64, show Format.binary64.mantissaBits = 53 from rfl] at lead
-  rcases lead with lead | lead
+  have p := two_zpow_pos 970
+  have least : T ≤ 971 := by
+    rcases lead with lead | lead
+    · omega
+    · apply Int.not_lt.mp
+      intro big
+      have := two_zpow_le (show (1024 : Int) ≤ T + ((53 : Nat) : Int) - 1 by omega)
+      grind
+  apply Int.not_lt.mp
+  intro big
+  rcases canon with ⟨normal, -, -⟩ | ⟨-, -, sub⟩
+  · obtain rfl : E = 972 := by omega
+    obtain rfl : T = 971 := by omega
+    rw [← value] at below
+    have := Rat.mul_le_mul_of_nonneg_right (Rat.natCast_le_natCast.mpr normal)
+      (Rat.le_of_lt (two_zpow_pos 972))
+    rw [natCast_two_pow, ← two_zpow_add, show ((52 : Nat) : Int) + 972 = 1024 from rfl] at this
+    have := two_zpow_split (a := 971) (b := 970) 1 rfl
+    grind
   · omega
-  · apply Int.not_lt.mp
-    intro big
-    have := two_zpow_le (show (1023 : Int) ≤ T + ((53 : Nat) : Int) - 1 by omega)
-    exact Rat.lt_irrefl (Std.lt_of_lt_of_le small (Rat.le_trans this lead))
 
 /-- A value within `2 ^ T / 2` of `x`, from `2 ^ (T + 52)` up, is within a relative
 `2 ^ -53` of it. -/
@@ -371,13 +407,25 @@ theorem pack_round (S : Bool) {x : Rat} {n : Nat} {t : Int} {a : Accuracy}
     ∃ E R : Nat, (UnpackedFloat.pack .binary64
         (roundWithAccuracy .binary64 (if S then .negative else .positive) n t a)).toNat =
       (if S then 2 ^ 63 else 0) + E * 2 ^ 52 + R ∧ E < 2048 ∧ R < 2 ^ 52 ∧ Outcome x E R := by
+  -- From the midpoint up the result is infinite, so a finite result is below it.
+  have overflow (E R : Nat) (bits : (UnpackedFloat.pack .binary64
+      (roundWithAccuracy .binary64 (if S then .negative else .positive) n t a)).toNat =
+      (if S then 2 ^ 63 else 0) + E * 2 ^ 52 + R) (hr : R < 2 ^ 52) (finite : E < 2047) :
+      x < 2 ^ 1024 - 2 ^ 970 := by
+    rw [← midpoint_zpow]
+    apply Rat.not_le.mp
+    intro big
+    rw [pack_overflow input big, show packedInfinity .binary64 (if S then .negative else .positive) =
+      UnpackedFloat.pack .binary64 (.infinity (if S then .negative else .positive)) from rfl,
+      pack_infinity] at bits
+    split at bits <;> omega
   obtain ⟨r, T, good, below, above, tie, cases⟩ :=
     round_cases (if S then .negative else .positive) input
   have exact (F : Nat) (Ef : Int) (hF : F < 2 ^ 53) (emin : -1074 ≤ Ef) (hx : x = F * 2 ^ Ef) :=
     near_exact good below above hF emin hx
   rcases cases with ⟨r0, eq⟩ | ⟨F, E, h, eq, value, top, canon, parity⟩
-  · rw [eq]
-    refine ⟨0, 0, pack_zero S, by decide, by decide, fun _ => by decide,
+  · refine ⟨0, 0, by rw [eq]; exact pack_zero S, by decide, by decide,
+      ⟨fun _ => by decide, overflow 0 0 (by rw [eq]; exact pack_zero S) (by decide)⟩,
       fun _ => ⟨fun normal => ?_, fun F Ef hF emin hx => ?_, fun F Ef hF emin => ?_⟩⟩
     · exfalso
       have lead := good_lead good normal
@@ -392,11 +440,10 @@ theorem pack_round (S : Bool) {x : Rat} {n : Nat} {t : Int} {a : Accuracy}
       rw [r0, Rat.natCast_ofNat (a := 0), Rat.zero_mul] at near
       rw [fieldsValue_zero]
       exact ⟨near, fun _ _ => rfl⟩
-  · rw [eq]
-    obtain ⟨Ef, R, bits, he, hr, fin, inf⟩ := pack_canonical S h canon
-    refine ⟨Ef, R, bits, he, hr, fun small => (fin (by
-      have := good_top good (by rwa [show (1023 : Int) = ((1023 : Nat) : Int) from rfl, Rat.zpow_natCast])
-      omega)).1, fun finite => ?_⟩
+  · obtain ⟨Ef, R, bits, he, hr, fin, inf⟩ := pack_canonical S h canon
+    refine ⟨Ef, R, by rw [eq]; exact bits, he, hr,
+      ⟨fun small => (fin (round_top good below value top canon (by rwa [midpoint_zpow]))).1,
+        overflow Ef R (by rw [eq]; exact bits) hr⟩, fun finite => ?_⟩
     have le : E ≤ 971 := Int.not_lt.mp fun big => by have := inf big; omega
     obtain ⟨-, fv, even⟩ := fin le
     refine ⟨fun normal => ?_, fun F Ef hF emin hx => ?_, fun F Ef hF emin => ?_⟩
@@ -414,7 +461,7 @@ theorem pack_round (S : Bool) {x : Rat} {n : Nat} {t : Int} {a : Accuracy}
       · rw [parity]
 
 theorem outcome_zero : Outcome 0 0 0 := by
-  refine ⟨fun _ => by decide, fun _ => ⟨fun normal => ?_, fun _ _ _ _ _ => fieldsValue_zero,
+  refine ⟨iff_of_true midpoint_pos (by decide), fun _ => ⟨fun normal => ?_, fun _ _ _ _ _ => fieldsValue_zero,
     fun F Ef _ _ => ⟨?_, fun _ _ => rfl⟩⟩⟩
   · exact absurd normal (Rat.not_le.mpr (two_zpow_pos _))
   · rw [fieldsValue_zero]
@@ -539,15 +586,10 @@ theorem round_input {m : Nat} (hm : 0 < m) (e : Int) :
 
 /-- What rounding an integer's magnitude to the fields `E` and `R` guarantees. -/
 theorem int_outcome {k E R : Nat} (outcome : Outcome k E R) :
-    (k < 2 ^ 1023 → E < 2047) ∧
-      (E < 2047 → (2 ^ 53 - 1) * (k : Rat) ≤ 2 ^ 53 * fieldsValue E R ∧
-        2 ^ 53 * fieldsValue E R ≤ (2 ^ 53 + 1) * (k : Rat) ∧ (k ≤ 2 ^ 53 → fieldsValue E R = k)) := by
-  obtain ⟨small, finite⟩ := outcome
-  have cast (n : Nat) (lt : k < 2 ^ n) : (k : Rat) < 2 ^ n := by
-    have := Rat.natCast_lt_natCast.mpr lt
-    rwa [Rat.natCast_pow, Rat.natCast_ofNat] at this
-  refine ⟨fun lt => small (cast 1023 lt), fun he => ?_⟩
-  obtain ⟨bounds, exact, -⟩ := finite he
+    E < 2047 → (2 ^ 53 - 1) * (k : Rat) ≤ 2 ^ 53 * fieldsValue E R ∧
+      2 ^ 53 * fieldsValue E R ≤ (2 ^ 53 + 1) * (k : Rat) ∧ (k ≤ 2 ^ 53 → fieldsValue E R = k) := by
+  intro he
+  obtain ⟨bounds, exact, -⟩ := outcome.2 he
   have integer (h : k < 2 ^ 53) : fieldsValue E R = k :=
     exact k 0 h (by omega) (by rw [Rat.zpow_zero, Rat.mul_one])
   rcases Nat.eq_zero_or_pos k with k0 | k0
@@ -571,7 +613,7 @@ to positive zero. -/
 public theorem toNat_ofInt (value : Int) :
     ∃ E R : Nat, (Float.Model.ofInt value).toBits.toNat =
         (if decide (value < 0) then 2 ^ 63 else 0) + E * 2 ^ 52 + R ∧ E < 2048 ∧ R < 2 ^ 52 ∧
-      Outcome value.natAbs E R ∧ (value.natAbs < 2 ^ 1023 → E < 2047) ∧
+      Outcome value.natAbs E R ∧
       (E < 2047 → (2 ^ 53 - 1) * (value.natAbs : Rat) ≤ 2 ^ 53 * fieldsValue E R ∧
         2 ^ 53 * fieldsValue E R ≤ (2 ^ 53 + 1) * (value.natAbs : Rat) ∧
         (value.natAbs ≤ 2 ^ 53 → fieldsValue E R = value.natAbs)) := by
@@ -602,12 +644,6 @@ theorem sign_div (s₁ s₂ : Bool) :
     (if s₁ then Sign.negative else .positive) / (if s₂ then .negative else .positive) =
       if (s₁ ^^ s₂) then .negative else .positive := by
   cases s₁ <;> cases s₂ <;> rfl
-
-theorem pack_infinity (S : Bool) :
-    (UnpackedFloat.pack .binary64 (.infinity (if S then .negative else .positive))).toNat =
-      (if S then 2 ^ 63 else 0) + 2047 * 2 ^ 52 + 0 := by
-  simp only [UnpackedFloat.pack, packedInfinity, toNat_packComponents, sign_bit]
-  rfl
 
 theorem pack_nan :
     (UnpackedFloat.pack .binary64 .notANumber).toNat =
@@ -718,8 +754,11 @@ theorem outcome_underflow {x : Rat} (nonneg : 0 ≤ x) (small : x < 2 ^ (-1075 :
     have : (1 : Rat) ≤ F := by exact_mod_cast hF
     have := Rat.mul_le_mul_of_nonneg_right this (Rat.le_of_lt (two_zpow_pos Ef))
     grind
-  refine ⟨fun _ => by decide, fun _ => ⟨fun normal => ?_, fun F Ef _ emin hx => ?_,
+  refine ⟨iff_of_true ?_ (by decide), fun _ => ⟨fun normal => ?_, fun F Ef _ emin hx => ?_,
     fun F Ef _ emin => ?_⟩⟩
+  · rw [← midpoint_zpow, two_zpow_split (a := 1024) (b := 970) 54 rfl]
+    have := two_zpow_lt (show (-1075 : Int) < 970 by omega)
+    grind
   · have := two_zpow_le (show (-1075 : Int) ≤ -1022 by omega)
     exact absurd (Std.lt_of_lt_of_le small this) (Rat.not_lt.mpr normal)
   · rw [fieldsValue_zero]
@@ -776,11 +815,11 @@ public theorem toNat_ofScientific (negative : Bool) (m : Nat) (e : Int) :
       Rat.mul_nonneg Rat.natCast_nonneg (Rat.le_of_lt (Rat.zpow_pos (by decide)))
     rcases ofScientific_cases (m := m) (e := e) (by omega) with ⟨big, eq⟩ | ⟨small, eq⟩ | ⟨n, t, a, input, eq⟩
     · rw [eq]
-      refine ⟨2047, 0, pack_infinity false, by decide, by decide, fun small => ?_,
-        fun h => absurd h (by decide)⟩
-      have := two_zpow_lt (show (1023 : Int) < 1024 by omega)
-      rw [show (1023 : Int) = ((1023 : Nat) : Int) from rfl, Rat.zpow_natCast] at this
-      exact absurd (Std.lt_of_lt_of_le (Std.lt_trans small this) big) Rat.lt_irrefl
+      refine ⟨2047, 0, pack_infinity false, by decide, by decide,
+        iff_of_false (fun small => ?_) (by decide), fun h => absurd h (by decide)⟩
+      rw [← midpoint_zpow] at small
+      have := two_zpow_pos 970
+      grind
     · rw [eq]
       exact ⟨0, 0, pack_zero false, by decide, by decide, outcome_underflow nonneg small⟩
     · rw [eq]
@@ -808,40 +847,7 @@ public theorem toNat_ofScientific (negative : Bool) (m : Nat) (e : Int) :
           omega
         · simp [high]
           omega
-      · refine ⟨fun small => absurd (outcome.1 small) finite, fun h => absurd h (by decide)⟩
-
-/-- From `2 ^ 1024 - 2 ^ 970`, `ofScientific` gives exponent field 2047 with either sign. -/
-public theorem ofScientific_overflow (negative : Bool) {m : Nat} {e : Int}
-    (big : 2 ^ (1024 : Int) - 2 ^ (970 : Int) ≤ (m : Rat) * 10 ^ e) :
-    (if negative then (Float.Model.ofScientific m e).neg
-      else Float.Model.ofScientific m e).toBits.toNat / 2 ^ 52 % 2048 = 2047 := by
-  have below := two_zpow_le (show (-1075 : Int) ≤ 970 by omega)
-  have double : (2 : Rat) ^ (971 : Int) = 2 * 2 ^ (970 : Int) := by
-    rw [show (971 : Int) = 1 + 970 by omega, two_zpow_add, Rat.zpow_one]
-  have top := two_zpow_le (show (971 : Int) ≤ 1024 by omega)
-  have p := two_zpow_pos 970
-  have model : (Float.Model.ofScientific m e).toBits.toNat / 2 ^ 52 % 2048 = 2047 := by
-    rw [show (Float.Model.ofScientific m e).toBits.toNat =
-        (UnpackedFloat.pack .binary64 (UnpackedFloat.ofScientific .binary64 m e)).toNat from
-      UInt64.toNat_ofBitVec]
-    have hm : m ≠ 0 := by
-      intro zero
-      subst zero
-      rw [Rat.natCast_ofNat (a := 0), Rat.zero_mul] at big
-      grind
-    have infinity : UnpackedFloat.pack .binary64 (UnpackedFloat.ofScientific .binary64 m e) =
-        UnpackedFloat.pack .binary64 (.infinity (if false then .negative else .positive)) := by
-      rcases ofScientific_cases hm with ⟨-, eq⟩ | ⟨small, -⟩ | ⟨n, t, a, input, eq⟩
-      · rw [eq]
-        rfl
-      · exfalso
-        grind
-      · rw [eq]
-        exact pack_overflow_half input big
-    rw [infinity, pack_infinity]
-    rfl
-  cases negative
-  · exact model
-  · exact neg_nonfinite _ model
+      · exact ⟨iff_of_false (fun small => finite (outcome.1.mp small)) (by decide),
+          fun h => absurd h (by decide)⟩
 
 end Lynx.Term.Rounding

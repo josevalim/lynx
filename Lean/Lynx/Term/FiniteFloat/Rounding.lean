@@ -80,6 +80,11 @@ theorem two_zpow_pos (a : Int) : 0 < (2 : Rat) ^ a := Rat.zpow_pos (by decide)
 theorem two_zpow_add (a b : Int) : (2 : Rat) ^ (a + b) = 2 ^ a * 2 ^ b :=
   Rat.zpow_add (by decide) a b
 
+/-- Splits a power of two into `2 ^ k` and a power at `b`, as in
+`two_zpow_split (a := 1024) (b := 970) 54 rfl`. -/
+theorem two_zpow_split {a b : Int} (k : Nat) (h : a = k + b) : (2 : Rat) ^ a = 2 ^ k * 2 ^ b := by
+  rw [h, two_zpow_add, Rat.zpow_natCast]
+
 theorem one_le_two_pow (n : Nat) : (1 : Rat) ≤ 2 ^ n := by
   have : ((2 ^ n : Nat) : Rat) = (2 : Rat) ^ n := by simp [Rat.natCast_pow]
   rw [← this]
@@ -452,9 +457,12 @@ theorem finish_zero {spec : Format} {sign : Sign} {em : ExtendedMantissa} {e : I
 
 theorem minExponent_binary64 : Format.binary64.minExponent = -1074 := by decide
 
-/-- Values from `2 ^ 1024` round past the largest finite binary64 value. -/
+/-- Values from `2 ^ 1024 - 2 ^ 970`, halfway between the largest finite binary64 value
+`(2 ^ 53 - 1) * 2 ^ 971` and `2 ^ 1024`, round past the largest finite value: above the
+midpoint they are nearer `2 ^ 1024 = 2 ^ 53 * 2 ^ 971`, and at it ties to even pick that
+even mantissa `2 ^ 53`. -/
 theorem pack_overflow {sign : Sign} {x : Rat} {n : Nat} {t : Int} {a : Accuracy}
-    (input : Input .binary64 x n t a) (big : 2 ^ (1024 : Int) ≤ x) :
+    (input : Input .binary64 x n t a) (big : 2 ^ (1024 : Int) - 2 ^ (970 : Int) ≤ x) :
     UnpackedFloat.pack .binary64 (roundWithAccuracy .binary64 sign n t a) =
       packedInfinity .binary64 sign := by
   obtain ⟨d, eq, good⟩ := shape input
@@ -462,113 +470,85 @@ theorem pack_overflow {sign : Sign} {x : Rat} {n : Nat} {t : Int} {a : Accuracy}
   generalize (shiftToTargetExponent .binary64 n t a).1 = em at d
   generalize Format.binary64.targetExponent (totalExponent n t) = t' at d good
   obtain ⟨tmin, below, lead⟩ := good
-  have bits : Format.binary64.mantissaBits = 53 := rfl
-  rw [bits] at below lead
-  have large : 972 ≤ t' := by
-    by_cases h : 972 ≤ t'
-    · exact h
-    · have := two_zpow_le (show t' + ((53 : Nat) : Int) ≤ 1024 by omega)
-      grind
-  have lead : 2 ^ (t' + ((53 : Nat) : Int) - 1) ≤ x := by
-    rcases lead with h | h
-    · rw [minExponent_binary64] at h; omega
-    · exact h
-  obtain ⟨low, high, -, -⟩ := d
-  have pos : 1 ≤ em.mantissa := by
-    have scaled : (1 : Rat) ≤ x / 2 ^ t' := by
-      rw [show t' + ((53 : Nat) : Int) - 1 = t' + 52 by omega, two_zpow_add] at lead
-      have one := two_zpow_le (show (0 : Int) ≤ 52 by omega)
-      rw [Rat.zpow_zero] at one
-      have p := two_zpow_pos t'
-      have : 2 ^ t' ≤ x := by
-        have := Rat.mul_le_mul_of_nonneg_left one (Rat.le_of_lt p)
-        grind
-      have := Rat.mul_le_mul_of_nonneg_right this (Rat.le_of_lt (Rat.inv_pos.mpr p))
-      rw [Rat.mul_inv_cancel _ (Rat.ne_of_gt p), ← Rat.div_def] at this
-      exact this
-    have : (0 : Rat) < em.mantissa := by grind
-    have : 0 < em.mantissa := by exact_mod_cast this
-    omega
-  obtain ⟨m, fe, h, eq, le⟩ := finish_finite (spec := .binary64) (sign := sign) pos tmin
-  rw [eq]
-  simp only [UnpackedFloat.pack]
-  rw [ite_eq_left (by
-    simp only [Format.exponentBias]
-    omega)]
-
-/-- Values from `2 ^ 1024 - 2 ^ 970`, halfway between the largest finite binary64 value and
-`2 ^ 1024`, also round past it: from there the mantissa `2 ^ 53 - 1` at exponent 971 is odd,
-so it rounds up to `2 ^ 53`, which takes exponent 972. -/
-theorem pack_overflow_half {sign : Sign} {x : Rat} {n : Nat} {t : Int} {a : Accuracy}
-    (input : Input .binary64 x n t a) (big : 2 ^ (1024 : Int) - 2 ^ (970 : Int) ≤ x) :
-    UnpackedFloat.pack .binary64 (roundWithAccuracy .binary64 sign n t a) =
-      packedInfinity .binary64 sign := by
-  by_cases top : 2 ^ (1024 : Int) ≤ x
-  · exact pack_overflow input top
-  obtain ⟨d, eq, good⟩ := shape input
-  rw [roundWithAccuracy_finish, eq]
-  generalize (shiftToTargetExponent .binary64 n t a).1 = em at d
-  generalize Format.binary64.targetExponent (totalExponent n t) = t' at d good
-  obtain ⟨-, below, lead⟩ := good
   rw [show Format.binary64.mantissaBits = 53 from rfl] at below lead
   rw [minExponent_binary64] at lead
   have p := two_zpow_pos 970
-  have half : (2 : Rat) ^ (1024 : Int) = 2 ^ 54 * 2 ^ (970 : Int) := by
-    rw [show (1024 : Int) = ((54 : Nat) : Int) + 970 by omega, two_zpow_add, Rat.zpow_natCast]
-  have exponent : t' = 971 := by
-    have low : 971 ≤ t' := by
-      apply Int.not_lt.mp
-      intro small
-      have := two_zpow_le (show t' + ((53 : Nat) : Int) ≤ 1023 by omega)
-      have : (2 : Rat) ^ (1023 : Int) = 2 ^ 53 * 2 ^ (970 : Int) := by
-        rw [show (1023 : Int) = ((53 : Nat) : Int) + 970 by omega, two_zpow_add, Rat.zpow_natCast]
-      grind
-    rcases lead with lead | lead
-    · omega
-    · apply Int.le_antisymm _ low
-      apply Int.not_lt.mp
-      intro large
-      have := two_zpow_le (show (1024 : Int) ≤ t' + ((53 : Nat) : Int) - 1 by omega)
-      grind
-  subst exponent
-  obtain ⟨low, high, round, -⟩ := d
-  have scaled : (2 : Rat) ^ (971 : Int) = 2 * 2 ^ (970 : Int) := by
-    rw [show (971 : Int) = 1 + 970 by omega, two_zpow_add, Rat.zpow_one]
-  generalize (2 : Rat) ^ (970 : Int) = q at p half scaled big
-  generalize (2 : Rat) ^ (1024 : Int) = P at half top big
-  have top := Rat.not_le.mp top
-  have upper : x / 2 ^ (971 : Int) < 2 ^ 53 := by
-    rw [scaled, Rat.div_lt_iff (by grind)]
-    grind
-  have lower : 2 ^ 54 - 1 ≤ 2 * (x / 2 ^ (971 : Int)) := by
-    apply Rat.not_lt.mp
+  have half := two_zpow_split (a := 1024) (b := 970) 54 rfl
+  -- The midpoint is above `2 ^ 1023`, so the exponent is at least 971.
+  have least : 971 ≤ t' := by
+    apply Int.not_lt.mp
     intro small
-    have : x / 2 ^ (971 : Int) < (2 ^ 54 - 1) / 2 := by grind
-    rw [scaled, Rat.div_lt_iff (by grind)] at this
+    have := two_zpow_le (show t' + ((53 : Nat) : Int) ≤ 1023 by omega)
+    have := two_zpow_split (a := 1023) (b := 970) 53 rfl
     grind
-  generalize x / 2 ^ (971 : Int) = y at low high round upper lower
-  have mantissa : em.mantissa + 1 = 2 ^ 53 := by
-    have lt : (em.mantissa : Rat) < ((2 ^ 53 : Nat) : Rat) := by grind
-    have ge : ((2 ^ 54 : Nat) : Rat) < 2 * ((em.mantissa + 1 : Nat) : Rat) + 1 := by grind
-    have lt : em.mantissa < 2 ^ 53 := by exact_mod_cast lt
-    have ge : 2 ^ 54 < 2 * (em.mantissa + 1) + 1 := by exact_mod_cast ge
-    omega
-  have rounded : em.roundedMantissa = 2 ^ 53 := by
-    have cast : (em.mantissa : Rat) + 1 = ((2 ^ 53 : Nat) : Rat) := by exact_mod_cast mantissa
-    have bit : em.roundBit = true := round.mpr (by grind)
-    obtain ⟨m, r, s⟩ := em
-    simp only at mantissa bit
-    subst bit
-    rw [show m = 2 ^ 53 - 1 by omega]
-    cases s <;> rfl
-  have target : Format.binary64.targetExponent (totalExponent (2 ^ 53) 971) = 972 := by
-    simp only [Format.targetExponent, totalExponent, Nat.log2_two_pow, Format.mantissaBits,
-      minExponent_binary64]
-    omega
-  simp only [finish, rounded, shiftToTargetExponent, shiftToExponent, target]
-  rw [dite_eq_right (by rw [shift_mantissa, mantissa_ofMantissaAndAccuracy]; decide)]
-  simp only [UnpackedFloat.pack]
-  rw [ite_eq_left (by decide)]
+  have lead : 2 ^ (t' + 52) ≤ x := by
+    rcases lead with h | h
+    · omega
+    · rwa [show t' + ((53 : Nat) : Int) - 1 = t' + 52 by omega] at h
+  by_cases exponent : t' = 971
+  · -- At exponent 971 the value is at least `2 ^ 53 - 1 / 2` units, so its mantissa
+    -- `2 ^ 53 - 1` rounds up to `2 ^ 53`, which takes exponent 972.
+    subst exponent
+    obtain ⟨low, high, round, -⟩ := d
+    rw [show (971 : Int) + ((53 : Nat) : Int) = 1024 from rfl] at below
+    have scaled := two_zpow_split (a := 971) (b := 970) 1 rfl
+    generalize (2 : Rat) ^ (970 : Int) = q at p half scaled big
+    generalize (2 : Rat) ^ (1024 : Int) = P at half below big
+    have upper : x / 2 ^ (971 : Int) < 2 ^ 53 := by
+      rw [scaled, Rat.div_lt_iff (by grind)]
+      grind
+    have lower : 2 ^ 54 - 1 ≤ 2 * (x / 2 ^ (971 : Int)) := by
+      apply Rat.not_lt.mp
+      intro small
+      have : x / 2 ^ (971 : Int) < (2 ^ 54 - 1) / 2 := by grind
+      rw [scaled, Rat.div_lt_iff (by grind)] at this
+      grind
+    generalize x / 2 ^ (971 : Int) = y at low high round upper lower
+    have mantissa : em.mantissa + 1 = 2 ^ 53 := by
+      have lt : (em.mantissa : Rat) < ((2 ^ 53 : Nat) : Rat) := by grind
+      have ge : ((2 ^ 54 : Nat) : Rat) < 2 * ((em.mantissa + 1 : Nat) : Rat) + 1 := by grind
+      have lt : em.mantissa < 2 ^ 53 := by exact_mod_cast lt
+      have ge : 2 ^ 54 < 2 * (em.mantissa + 1) + 1 := by exact_mod_cast ge
+      omega
+    have rounded : em.roundedMantissa = 2 ^ 53 := by
+      have cast : (em.mantissa : Rat) + 1 = ((2 ^ 53 : Nat) : Rat) := by exact_mod_cast mantissa
+      have bit : em.roundBit = true := round.mpr (by grind)
+      obtain ⟨m, r, s⟩ := em
+      simp only at mantissa bit
+      subst bit
+      rw [show m = 2 ^ 53 - 1 by omega]
+      cases s <;> rfl
+    have target : Format.binary64.targetExponent (totalExponent (2 ^ 53) 971) = 972 := by
+      simp only [Format.targetExponent, totalExponent, Nat.log2_two_pow, Format.mantissaBits,
+        minExponent_binary64]
+      omega
+    simp only [finish, rounded, shiftToTargetExponent, shiftToExponent, target]
+    rw [dite_eq_right (by rw [shift_mantissa, mantissa_ofMantissaAndAccuracy]; decide)]
+    simp only [UnpackedFloat.pack]
+    rw [ite_eq_left (by decide)]
+  · -- From exponent 972 any nonzero mantissa is past the largest finite value.
+    obtain ⟨low, high, -, -⟩ := d
+    have pos : 1 ≤ em.mantissa := by
+      have scaled : (1 : Rat) ≤ x / 2 ^ t' := by
+        rw [two_zpow_add] at lead
+        have one := two_zpow_le (show (0 : Int) ≤ 52 by omega)
+        rw [Rat.zpow_zero] at one
+        have p := two_zpow_pos t'
+        have : 2 ^ t' ≤ x := by
+          have := Rat.mul_le_mul_of_nonneg_left one (Rat.le_of_lt p)
+          grind
+        have := Rat.mul_le_mul_of_nonneg_right this (Rat.le_of_lt (Rat.inv_pos.mpr p))
+        rw [Rat.mul_inv_cancel _ (Rat.ne_of_gt p), ← Rat.div_def] at this
+        exact this
+      have : (0 : Rat) < em.mantissa := by grind
+      have : 0 < em.mantissa := by exact_mod_cast this
+      omega
+    obtain ⟨m, fe, h, eq, le⟩ := finish_finite (spec := .binary64) (sign := sign) pos tmin
+    rw [eq]
+    simp only [UnpackedFloat.pack]
+    rw [ite_eq_left (by
+      simp only [Format.exponentBias]
+      omega)]
 
 /-- Values below half the smallest subnormal round to zero. -/
 theorem round_underflow {sign : Sign} {x : Rat} {n : Nat} {t : Int} {a : Accuracy}
@@ -704,6 +684,9 @@ theorem pack_ofScientific_congr {m₁ m₂ : Nat} {e₁ e₂ : Int}
       · exact z₁ (by exact_mod_cast h)
       · grind
     have apart : (2 : Rat) ^ (-1075 : Int) < 2 ^ (1024 : Int) := two_zpow_lt (by omega)
+    have under : (2 : Rat) ^ (1024 : Int) - 2 ^ (970 : Int) ≤ 2 ^ (1024 : Int) := by
+      have := two_zpow_pos 970
+      grind
     have c₁ := ofScientific_cases (e := e₁) z₁
     have c₂ := ofScientific_cases (e := e₂) z₂
     rw [h] at c₁
@@ -712,10 +695,10 @@ theorem pack_ofScientific_congr {m₁ m₂ : Nat} {e₁ e₂ : Int}
     rcases c₂ with ⟨b₂, eq₂⟩ | ⟨b₂, eq₂⟩ | ⟨n₂, t₂, a₂, i₂, eq₂⟩ <;>
     rw [eq₁, eq₂]
     · exfalso; grind
-    · exact (pack_overflow i₂ b₁).symm
+    · exact (pack_overflow i₂ (Rat.le_trans under b₁)).symm
     · exfalso; grind
     · rw [round_underflow i₂ b₁]
-    · exact pack_overflow i₁ b₂
+    · exact pack_overflow i₁ (Rat.le_trans under b₂)
     · rw [round_underflow i₁ b₂]
     · rw [roundWithAccuracy_congr i₁.1 i₂.1 i₁.2 i₂.2]
 

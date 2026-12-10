@@ -338,7 +338,7 @@ private theorem ofInt_cases (value : Int) :
     ∃ E R : Nat, ∃ hr : R < 2 ^ 52,
       (∀ finite : E < 2047, ofInt value = some ⟨decide (value < 0), ⟨E, finite⟩, ⟨R, hr⟩⟩) ∧
       (2047 ≤ E → ofInt value = none) ∧
-      Rounding.Outcome value.natAbs E R ∧ (value.natAbs < 2 ^ 1023 → E < 2047) ∧
+      Rounding.Outcome value.natAbs E R ∧
       (E < 2047 → (2 ^ 53 - 1) * (value.natAbs : Rat) ≤ 2 ^ 53 * Rounding.fieldsValue E R ∧
         2 ^ 53 * Rounding.fieldsValue E R ≤ (2 ^ 53 + 1) * (value.natAbs : Rat) ∧
         (value.natAbs ≤ 2 ^ 53 → Rounding.fieldsValue E R = value.natAbs)) := by
@@ -444,12 +444,29 @@ private theorem nearest_fields {x X : Rat} {value : FiniteFloat} (nonneg : 0 ≤
     exact tied0 (by grind) (fun h => ne (by grind))
   · exact tied (by grind) (fun h => ne (by grind))
 
-/-- Integers below `2 ^ 1023` in magnitude convert to a finite float. -/
-public theorem ofInt_isSome (value : Int) (small : value.natAbs < 2 ^ 1023) :
+set_option exponentiation.threshold 1024 in
+private theorem natCast_lt_midpoint {n : Nat} (small : n ≤ 2 ^ 53) :
+    (n : Rat) < 2 ^ 1024 - 2 ^ 970 := by
+  have : (n : Rat) ≤ 2 ^ 53 := by exact_mod_cast small
+  grind
+
+/-- Integers below `2 ^ 1024 - 2 ^ 970` in magnitude, halfway between the largest finite
+value and `2 ^ 1024`, convert to a finite float. -/
+public theorem ofInt_isSome (value : Int) (small : (value.natAbs : Rat) < 2 ^ 1024 - 2 ^ 970) :
     (ofInt value).isSome := by
-  obtain ⟨E, R, hr, finite, -, -, top, -⟩ := ofInt_cases value
-  rw [finite (top small)]
+  obtain ⟨E, R, hr, finite, -, outcome, -⟩ := ofInt_cases value
+  rw [finite (outcome.1.mp small)]
   rfl
+
+/-- An integer that converts to a float is below `2 ^ 1024 - 2 ^ 970` in magnitude: from
+there, ties included, the conversion overflows. -/
+public theorem ofInt_lt {value : Int} {converted : FiniteFloat}
+    (h : ofInt value = some converted) : (value.natAbs : Rat) < 2 ^ 1024 - 2 ^ 970 := by
+  obtain ⟨E, R, hr, finite, infinite, outcome, -⟩ := ofInt_cases value
+  by_cases he : E < 2047
+  · exact outcome.1.mpr he
+  · rw [infinite (by omega)] at h
+    cases h
 
 /-- An integer converts to a float with its sign, within a relative `2 ^ -53` of it. -/
 public theorem ofInt_bounds {value : Int} {converted : FiniteFloat}
@@ -457,11 +474,11 @@ public theorem ofInt_bounds {value : Int} {converted : FiniteFloat}
     (2 ^ 53 - 1) * (value.natAbs : Rat) ≤ 2 ^ 53 * converted.magnitude ∧
     2 ^ 53 * converted.magnitude ≤ (2 ^ 53 + 1) * (value.natAbs : Rat) ∧
     converted.negative = decide (value < 0) := by
-  obtain ⟨E, R, hr, finite, infinite, -, -, outcome⟩ := ofInt_cases value
+  obtain ⟨E, R, hr, finite, infinite, -, ints⟩ := ofInt_cases value
   by_cases he : E < 2047
   · rw [finite he] at h
     cases h
-    obtain ⟨low, high, -⟩ := outcome he
+    obtain ⟨low, high, -⟩ := ints he
     rw [magnitude_fields]
     exact ⟨low, high, rfl⟩
   · rw [infinite (by omega)] at h
@@ -470,19 +487,30 @@ public theorem ofInt_bounds {value : Int} {converted : FiniteFloat}
 /-- Integers up to `2 ^ 53` in magnitude convert exactly. -/
 public theorem ofInt_exact (value : Int) (small : value.natAbs ≤ 2 ^ 53) :
     ∃ converted, ofInt value = some converted ∧ converted.toRat = value := by
-  obtain ⟨E, R, hr, finite, -, -, top, outcome⟩ := ofInt_cases value
-  have he := top (by omega)
+  obtain ⟨E, R, hr, finite, -, outcome, ints⟩ := ofInt_cases value
+  have he := outcome.1.mp (natCast_lt_midpoint small)
   refine ⟨_, finite he, ?_⟩
-  obtain ⟨-, -, exact⟩ := outcome he
+  obtain ⟨-, -, exact⟩ := ints he
   have magnitude := (magnitude_fields ⟨decide (value < 0), ⟨E, he⟩, ⟨R, hr⟩⟩).trans (exact small)
   rw [toRat_sign, magnitude, int_sign value]
 
-/-- Products below `2 ^ 1023` in magnitude are finite. -/
+/-- Products below `2 ^ 1024 - 2 ^ 970` in magnitude, halfway between the largest finite
+value and `2 ^ 1024`, are finite. -/
 public theorem mul_isSome_of_lt (left right : FiniteFloat)
-    (small : left.magnitude * right.magnitude < 2 ^ 1023) : (left.mul right).isSome := by
-  obtain ⟨E, R, hr, finite, -, top, -⟩ := mul_cases left right
-  rw [finite (top small)]
+    (small : left.magnitude * right.magnitude < 2 ^ 1024 - 2 ^ 970) : (left.mul right).isSome := by
+  obtain ⟨E, R, hr, finite, -, outcome⟩ := mul_cases left right
+  rw [finite (outcome.1.mp small)]
   rfl
+
+/-- A finite product is below `2 ^ 1024 - 2 ^ 970` in magnitude: from there, ties included,
+the product overflows. -/
+public theorem mul_lt {left right product : FiniteFloat} (h : left.mul right = some product) :
+    left.magnitude * right.magnitude < 2 ^ 1024 - 2 ^ 970 := by
+  obtain ⟨E, R, hr, finite, infinite, outcome⟩ := mul_cases left right
+  by_cases he : E < 2047
+  · exact outcome.1.mpr he
+  · rw [infinite (by omega)] at h
+    cases h
 
 /-- A product from the smallest normal magnitude up is within a relative `2 ^ -53` of
 the exact product, and its sign is the exclusive or of the operands' signs. -/
@@ -536,7 +564,7 @@ public theorem mul_exact {left right product : FiniteFloat} (h : left.mul right 
 /-- Integer conversion rounds to nearest, ties to even. -/
 public theorem ofInt_nearest {value : Int} {converted : FiniteFloat}
     (h : ofInt value = some converted) : Nearest value converted := by
-  obtain ⟨E, R, hr, finite, infinite, outcome, -, -⟩ := ofInt_cases value
+  obtain ⟨E, R, hr, finite, infinite, outcome, -⟩ := ofInt_cases value
   by_cases he : E < 2047
   · rw [finite he] at h
     cases h
@@ -574,9 +602,10 @@ public theorem div_nearest {left right quotient : FiniteFloat} (h : left.div rig
   · rw [infinite (by omega)] at h
     cases h
 
-/-- Quotients below `2 ^ 1023` in magnitude by a nonzero divisor are finite. -/
+/-- Quotients below `2 ^ 1024 - 2 ^ 970` in magnitude, halfway between the largest finite
+value and `2 ^ 1024`, by a nonzero divisor are finite. -/
 public theorem div_isSome_of_lt (left right : FiniteFloat) (nonzero : right.toRat ≠ 0)
-    (small : left.magnitude < 2 ^ 1023 * right.magnitude) : (left.div right).isSome := by
+    (small : left.magnitude < (2 ^ 1024 - 2 ^ 970) * right.magnitude) : (left.div right).isSome := by
   obtain ⟨S, E, R, hr, finite, -, -, outcome⟩ := div_cases left right
   have magnitude : right.magnitude ≠ 0 := fun z => nonzero (by
     rw [toRat_sign, z]
@@ -585,8 +614,20 @@ public theorem div_isSome_of_lt (left right : FiniteFloat) (nonzero : right.toRa
     · exact Rat.neg_zero)
   have positive : 0 < right.magnitude := Rat.lt_of_le_of_ne (magnitude_nonneg right) magnitude.symm
   obtain ⟨-, top, -⟩ := outcome magnitude
-  rw [finite (top ((Rat.div_lt_iff positive).mpr small))]
+  rw [finite (top.mp ((Rat.div_lt_iff positive).mpr small))]
   rfl
+
+/-- A finite quotient is below `2 ^ 1024 - 2 ^ 970` in magnitude: from there, ties included,
+the quotient overflows. -/
+public theorem div_lt {left right quotient : FiniteFloat} (h : left.div right = some quotient) :
+    left.magnitude < (2 ^ 1024 - 2 ^ 970) * right.magnitude := by
+  obtain ⟨S, E, R, hr, finite, infinite, zero, outcome⟩ := div_cases left right
+  by_cases he : E < 2047
+  · have nonzero : right.magnitude ≠ 0 := fun z => absurd (zero z) (by omega)
+    have positive : 0 < right.magnitude := Rat.lt_of_le_of_ne (magnitude_nonneg right) nonzero.symm
+    exact (Rat.div_lt_iff positive).mp ((outcome nonzero).2.1.mpr he)
+  · rw [infinite (by omega)] at h
+    cases h
 
 /-- `mantissa * 10 ^ exponent` rounds to nearest, ties to even, with the given sign. -/
 public theorem ofScientific_nearest {negative : Bool} {mantissa : Nat} {exponent : Int}
@@ -604,25 +645,25 @@ public theorem ofScientific_nearest {negative : Bool} {mantissa : Nat} {exponent
   · rw [infinite (by omega)] at h
     cases h
 
-/-- Values below `2 ^ 1023` convert to a finite float. -/
+/-- Values below `2 ^ 1024 - 2 ^ 970`, halfway between the largest finite value and
+`2 ^ 1024`, convert to a finite float. -/
 public theorem ofScientific_isSome (negative : Bool) (mantissa : Nat) (exponent : Int)
-    (small : (mantissa : Rat) * 10 ^ exponent < 2 ^ 1023) :
+    (small : (mantissa : Rat) * 10 ^ exponent < 2 ^ 1024 - 2 ^ 970) :
     (ofScientific negative mantissa exponent).isSome := by
   obtain ⟨S, E, R, hr, finite, -, -, outcome⟩ := scientific_cases negative mantissa exponent
-  rw [finite (outcome.1 small)]
+  rw [finite (outcome.1.mp small)]
   rfl
 
-/-- A finite result is below `2 ^ 1024 - 2 ^ 970` in magnitude, halfway between the largest
-finite value and `2 ^ 1024`: from there, ties included, the conversion overflows. -/
+/-- A value that converts to a finite float is below `2 ^ 1024 - 2 ^ 970`: from there, ties
+included, the conversion overflows. -/
 public theorem ofScientific_lt {negative : Bool} {mantissa : Nat} {exponent : Int}
     {value : FiniteFloat} (h : ofScientific negative mantissa exponent = some value) :
     (mantissa : Rat) * 10 ^ exponent < 2 ^ 1024 - 2 ^ 970 := by
-  apply Rat.not_le.mp
-  intro big
-  have top := Rounding.ofScientific_overflow negative big
-  simp only [ofScientific, ofModel] at h
-  rw [dite_eq_right (by omega)] at h
-  cases h
+  obtain ⟨S, E, R, hr, finite, infinite, -, outcome⟩ := scientific_cases negative mantissa exponent
+  by_cases he : E < 2047
+  · exact outcome.1.mpr he
+  · rw [infinite (by omega)] at h
+    cases h
 
 private theorem toRat_grid (value : FiniteFloat) (nonneg : 0 ≤ value.toRat) :
     ∃ F : Nat, ∃ Ef : Int, F < 2 ^ 53 ∧ value.toRat = F * 2 ^ Ef := by
