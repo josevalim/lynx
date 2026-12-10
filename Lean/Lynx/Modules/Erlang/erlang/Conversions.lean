@@ -151,6 +151,36 @@ public def «list_to_tuple/1» (value : Term) : Except Exception Term :=
     if tuple.size < 2 ^ 24 then .ok (.tuple tuple) else .error (.error (.atom "badarg"))
   | none => .error (.error (.atom "badarg"))
 
+/-- The parts per second of a time unit of `convert_time_unit/3`: `some (some n)`
+for a fixed unit, `some none` for `native` and `perf_counter`, whose rates the
+platform decides, and `none` for anything else. -/
+def _root_.Lynx.Conversions.timeUnitRate : Term → Option (Option Int)
+  | .atom "second" | .atom "seconds" => some (some 1)
+  | .atom "millisecond" | .atom "milli_seconds" => some (some 1000)
+  | .atom "microsecond" | .atom "micro_seconds" => some (some 1000000)
+  | .atom "nanosecond" | .atom "nano_seconds" => some (some 1000000000)
+  | .atom "native" | .atom "perf_counter" => some none
+  | .integer parts => if 0 < parts then some (some parts) else none
+  | _ => none
+
+/-- Converts an integer time between units, rounding toward negative infinity,
+as OTP's `erlang.erl` does by adjusting negative times before its truncating
+`div`. A unit is a name, a deprecated name such as `milli_seconds`, or a
+positive integer of parts per second. Anything else, or a time that is not an
+integer, raises `badarg`. The platform decides the rates of `native` and
+`perf_counter`, so a conversion with them exhausts unless its result does not
+depend on them: the time is zero, or both units are the same one. -/
+public def «convert_time_unit/3» (time fromUnit toUnit : Term) : Except Exception Term :=
+  match time, timeUnitRate fromUnit, timeUnitRate toUnit with
+  | .integer value, some (some source), some (some target) => .ok (.integer (target * value / source))
+  | .integer value, some _, some _ =>
+    match fromUnit, toUnit with
+    | .atom "native", .atom "native" | .atom "perf_counter", .atom "perf_counter" => .ok (.integer value)
+    | _, _ =>
+      if value = 0 then .ok (.integer 0)
+      else .error (Exception.exhaustedBy "the native and perf_counter time units are not modeled")
+  | _, _, _ => .error (.error (.atom "badarg"))
+
 /-- The elements of a tuple, in order. -/
 public def «tuple_to_list/1» : Term → Except Exception Term
   | .tuple elements => .ok (Term.list elements.toList)

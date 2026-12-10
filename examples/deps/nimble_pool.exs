@@ -195,7 +195,6 @@ defmodule NimblePoolProofsTest do
     cutoff &IO.warn_once/3
     cutoff &:erlang.monotonic_time/0
     cutoff &System.monotonic_time/1
-    cutoff &System.convert_time_unit/3
     cutoff &NimblePool.check_idle_resources/2
     cutoff &IO.warn/1
     cutoff &Process.whereis/1
