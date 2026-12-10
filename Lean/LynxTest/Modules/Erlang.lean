@@ -654,7 +654,7 @@ theorem «is_record/3_tuple» (tag : String) (fields : List Term) (small : field
     «is_record/3» (.tuple ⟨.atom tag :: fields⟩) (.atom tag) (.integer (fields.length + 1)) =
       .ok Term.true := by
   have : ¬((fields.length : Int) + 1 < -2 ^ 59 ∨ 2 ^ 59 ≤ (fields.length : Int) + 1) := by omega
-  simp only [«is_record/3», this, if_false]
+  simp only [«is_record/3», this, ite_false]
   simp
 
 theorem «is_record/3_mismatch» :
