@@ -394,13 +394,13 @@ private theorem hash_congr : ∀ (n : Nat),
     have hpos := sizeOf_pos head
     have tpos := sizeOf_pos tail
     rw [hashList, hashList, byte_congr hh]
+    dsimp (config := { zeta := true }) only
     split
     · rename_i value _
-      simp only []
       generalize (if count = 3 then (hashWord (packed <<< 8 + value) (hconst 4) hash, (0 : UInt32), 0)
         else (hash, packed <<< 8 + value, count + 1)) = state
       obtain ⟨hash₂, packed₂, count₂⟩ := state
-      simp only []
+      try dsimp (config := { zeta := true }) only
       by_cases tc : ∃ next rest, tail = .cons next rest
       · obtain ⟨next, rest, rfl⟩ := tc
         obtain ⟨next', rest', rfl⟩ := Term.cons_compareExact_eq next rest tail' ht
