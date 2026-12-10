@@ -77,6 +77,24 @@ public def mathPow : Term → Term → Except Exception Term
       "math:pow/2 rounds as the platform's C library does, which Lean does not compute")
   | _, _ => .error (.error (.atom "badarg"))
 
+/-- The square root of a binary64 value, as C's `sqrt()` computes it for
+`math:sqrt/1`: correctly rounded (IEEE 754-2019 5.4.1), keeping the sign of
+`-0.0`, and NaN below zero, which OTP raises as `badarith`. -/
+public def sqrtFloat (value : Term.FiniteFloat) : Except Exception Term :=
+  value.sqrt.elim (.error (.error (.atom "badarith"))) fun root => .ok (.float root)
+
+/-- The square root of a number. Integers are converted to binary64 first, as
+`math_call_1` in OTP's `erts/emulator/beam/erl_math.c` converts them: those that
+round beyond the largest finite binary64 raise `badarith`, and other terms raise
+`badarg`. -/
+public def sqrtNumber : Term → Except Exception Term
+  | .float value => sqrtFloat value
+  | .integer value =>
+    match Term.FiniteFloat.ofInt value with
+    | some converted => sqrtFloat converted
+    | none => .error (.error (.atom "badarith"))
+  | _ => .error (.error (.atom "badarg"))
+
 end Lynx.Term
 
 namespace Erlang.math
@@ -103,6 +121,11 @@ public def «pow/2» (base exponent : Term) : Except Exception Term :=
     | .error exception => .error exception
     | .ok exponent => Term.mathPow base exponent
 
+/-- The correctly rounded square root, converting integers to binary64 first.
+Values below zero, but `-0.0`, raise `badarith`. -/
+public def «sqrt/1» (value : Term) : Except Exception Term :=
+  Term.sqrtNumber value
+
 /-- How `floor/1` rounds a float. Proofs use this rather than unfold `floor/1`. -/
 public theorem floor_float (value : Term.FiniteFloat) :
     «floor/1» (.float value) =
@@ -126,6 +149,27 @@ public theorem floor_large (value : Term.FiniteFloat) (large : 1075 ≤ value.ex
 
 public theorem ceil_large (value : Term.FiniteFloat) (large : 1075 ≤ value.exponent.val) :
     «ceil/1» (.float value) = .ok (.float value) := by simp [ceil_float, large]
+
+/-- How `sqrt/1` takes the root of a float. Proofs use this, and the lemmas of
+`Lynx.Term.FiniteFloat.sqrt`, rather than unfold `sqrt/1`. -/
+public theorem sqrt_float (value : Term.FiniteFloat) :
+    «sqrt/1» (.float value) =
+      match value.sqrt with
+      | some root => .ok (.float root)
+      | none => .error (.error (.atom "badarith")) := by
+  -- Splitting on the root, rather than reducing it, keeps external checkers
+  -- from evaluating `value.sqrt`, which exhausts their fuel.
+  rw [«sqrt/1», Term.sqrtNumber, Term.sqrtFloat]
+  cases value.sqrt <;> rfl
+
+/-- How `sqrt/1` converts an integer before taking its root. -/
+public theorem sqrt_integer (value : Int) :
+    «sqrt/1» (.integer value) =
+      match Term.FiniteFloat.ofInt value with
+      | some converted => «sqrt/1» (.float converted)
+      | none => .error (.error (.atom "badarith")) := by
+  rw [«sqrt/1», Term.sqrtNumber]
+  cases Term.FiniteFloat.ofInt value <;> rfl
 
 end Erlang.math
 

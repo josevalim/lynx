@@ -1,6 +1,7 @@
 module
 
 import all Lynx.Modules.Erlang.math
+import all Lynx.Term.FiniteFloat
 meta import LynxTest.ProofAudit
 
 namespace LynxTest.Modules.Math
@@ -128,6 +129,66 @@ theorem pow_overflow :
     (Erlang.math.«pow/2» (.integer (rounding - 1)) (.integer 0) matches
       .ok (.float ⟨false, 1023, 0⟩)) := by
   decide +kernel
+
+/-- `sqrt/1` keeps the sign of either zero, and raises `badarith` below zero,
+for the smallest subnormal as for integers, and `badarg` for other terms. -/
+theorem sqrt_signs :
+    (Erlang.math.«sqrt/1» (.float ⟨false, 0, 0⟩) matches .ok (.float ⟨false, 0, 0⟩)) ∧
+    (Erlang.math.«sqrt/1» (.float ⟨true, 0, 0⟩) matches .ok (.float ⟨true, 0, 0⟩)) ∧
+    (Erlang.math.«sqrt/1» (.integer 0) matches .ok (.float ⟨false, 0, 0⟩)) ∧
+    (Erlang.math.«sqrt/1» (.float ⟨true, 0, 1⟩) matches .error (.error (.atom "badarith"))) ∧
+    (Erlang.math.«sqrt/1» (.float ⟨true, 1023, 0⟩) matches .error (.error (.atom "badarith"))) ∧
+    (Erlang.math.«sqrt/1» (.integer (-1)) matches .error (.error (.atom "badarith"))) ∧
+    (Erlang.math.«sqrt/1» (.atom "a") matches .error (.error (.atom "badarg"))) := by
+  decide +kernel
+
+/-- Roots of exact squares are exact, for floats and for integers, and others
+round to nearest, as OTP 29 computes them: `2.0`, and `2 ^ 53 + 1`, which rounds
+to `2 ^ 53` before its root is taken. Next to `1.0` the roots lie within
+`2 ^ -105` of the midpoint between two floats. -/
+theorem sqrt_rounding :
+    (Erlang.math.«sqrt/1» (.float ⟨false, 1023, 0⟩) matches .ok (.float ⟨false, 1023, 0⟩)) ∧
+    (Erlang.math.«sqrt/1» (.float ⟨false, 1025, 0⟩) matches .ok (.float ⟨false, 1024, 0⟩)) ∧
+    (Erlang.math.«sqrt/1» (.float ⟨false, 1021, 0⟩) matches .ok (.float ⟨false, 1022, 0⟩)) ∧
+    (Erlang.math.«sqrt/1» (.integer 16) matches .ok (.float ⟨false, 1025, 0⟩)) ∧
+    (Erlang.math.«sqrt/1» (.float ⟨false, 1024, 0⟩) matches
+      .ok (.float ⟨false, 1023, 1865452045155277⟩)) ∧
+    (Erlang.math.«sqrt/1» (.integer 2) matches .ok (.float ⟨false, 1023, 1865452045155277⟩)) ∧
+    (Erlang.math.«sqrt/1» (.integer 9007199254740993) matches
+      .ok (.float ⟨false, 1049, 1865452045155277⟩)) ∧
+    (Erlang.math.«sqrt/1» (.float ⟨false, 1023, 1⟩) matches .ok (.float ⟨false, 1023, 0⟩)) ∧
+    (Erlang.math.«sqrt/1» (.float ⟨false, 1023, 2⟩) matches .ok (.float ⟨false, 1023, 1⟩)) ∧
+    (Erlang.math.«sqrt/1» (.float ⟨false, 1022, 2 ^ 52 - 1⟩) matches
+      .ok (.float ⟨false, 1022, 4503599627370495⟩)) ∧
+    (Erlang.math.«sqrt/1» (.float ⟨false, 1024, 2 ^ 52 - 1⟩) matches
+      .ok (.float ⟨false, 1023, 4503599627370495⟩)) ∧
+    (Erlang.math.«sqrt/1» (.float ⟨false, 1025, 1⟩) matches .ok (.float ⟨false, 1024, 0⟩)) := by
+  decide +kernel
+
+/-- The extremes: the smallest subnormal, the largest subnormal, the smallest
+normal and the largest finite float, `1.0e300`, and integers that round to the
+largest finite float or beyond it. -/
+theorem sqrt_extremes :
+    (Erlang.math.«sqrt/1» (.float ⟨false, 0, 1⟩) matches .ok (.float ⟨false, 486, 0⟩)) ∧
+    (Erlang.math.«sqrt/1» (.float ⟨false, 0, 2 ^ 52 - 1⟩) matches
+      .ok (.float ⟨false, 511, 4503599627370495⟩)) ∧
+    (Erlang.math.«sqrt/1» (.float ⟨false, 1, 0⟩) matches .ok (.float ⟨false, 512, 0⟩)) ∧
+    (Erlang.math.«sqrt/1» (.float ⟨false, 2046, 2 ^ 52 - 1⟩) matches
+      .ok (.float ⟨false, 1534, 4503599627370495⟩)) ∧
+    (Erlang.math.«sqrt/1» (.float ⟨false, 2019, 2221273467876764⟩) matches
+      .ok (.float ⟨false, 1521, 999684479948463⟩)) ∧
+    (Erlang.math.«sqrt/1» (.integer (rounding - 1)) matches
+      .ok (.float ⟨false, 1534, 4503599627370495⟩)) ∧
+    (Erlang.math.«sqrt/1» (.integer rounding) matches .error (.error (.atom "badarith"))) ∧
+    (Erlang.math.«sqrt/1» (.integer beyond) matches .error (.error (.atom "badarith"))) := by
+  decide +kernel
+
+/-- The root of a square is exact, through the public lemmas rather than evaluation. -/
+theorem sqrt_square (value root : Term.FiniteFloat) (h : value.sqrt = some root)
+    (other : Term.FiniteFloat) (nonneg : 0 ≤ other.toRat)
+    (square : value.toRat = other.toRat * other.toRat) :
+    Erlang.math.«sqrt/1» (.float value) = .ok (.float root) ∧ root.toRat = other.toRat := by
+  refine ⟨by simp [Erlang.math.sqrt_float, h], Term.FiniteFloat.sqrt_exact h other nonneg square⟩
 
 end LynxTest.Modules.Math
 

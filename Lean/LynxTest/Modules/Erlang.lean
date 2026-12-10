@@ -851,3 +851,4 @@ run_cmd do
   LynxTest.ProofAudit.checkModule `Lynx.Modules.Erlang.erlang.Process
   LynxTest.ProofAudit.checkModule `Lynx.Term.FiniteFloat
   LynxTest.ProofAudit.checkModule `Lynx.Term.FiniteFloat.Rounding
+  LynxTest.ProofAudit.checkModule `Lynx.Term.FiniteFloat.Sqrt
