@@ -806,6 +806,15 @@ public def ofExcept (reply : Except Exception α) : Result α :=
   | .ok value => .ok value
   | .error exception => .error exception
 
+attribute [coe] ofExcept
+
+/-- Embeds `Except` calls where a `Result` is expected, as `ofExcept`. A function
+that calls function values translates to `Except` or `Result` depending on its
+group, and the translator embeds its calls with `ofExcept` when it returns `Except`.
+Ascribing a call, as in `(f d x : Result Term)`, elaborates to the translator's
+term in either case, so a postlude shared by both groups can state it once. -/
+instance : Coe (Except Exception α) (Result α) := ⟨ofExcept⟩
+
 /-- Extract a completed call using a kernel-checked purity proof. -/
 public def toExcept (computation : Result α) (pure : IsPure computation) : Except Exception α :=
   match computation with
