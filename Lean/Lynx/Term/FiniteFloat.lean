@@ -611,6 +611,19 @@ public theorem ofScientific_isSome (negative : Bool) (mantissa : Nat) (exponent 
   obtain ⟨S, E, R, hr, finite, -, -, outcome⟩ := scientific_cases negative mantissa exponent
   rw [finite (outcome.1 small)]
   rfl
+
+/-- A finite result is below `2 ^ 1024 - 2 ^ 970` in magnitude, halfway between the largest
+finite value and `2 ^ 1024`: from there, ties included, the conversion overflows. -/
+public theorem ofScientific_lt {negative : Bool} {mantissa : Nat} {exponent : Int}
+    {value : FiniteFloat} (h : ofScientific negative mantissa exponent = some value) :
+    (mantissa : Rat) * 10 ^ exponent < 2 ^ 1024 - 2 ^ 970 := by
+  apply Rat.not_le.mp
+  intro big
+  have top := Rounding.ofScientific_overflow negative big
+  simp only [ofScientific, ofModel] at h
+  rw [dite_eq_right (by omega)] at h
+  cases h
+
 private theorem toRat_grid (value : FiniteFloat) (nonneg : 0 ≤ value.toRat) :
     ∃ F : Nat, ∃ Ef : Int, F < 2 ^ 53 ∧ value.toRat = F * 2 ^ Ef := by
   unfold toRat at nonneg ⊢
