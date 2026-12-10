@@ -18,7 +18,10 @@
   "get/1": {"pure": false},
   "erase/1": {"pure": false}},
  "math":
- {"pow/2": {"pure": true}, "floor/1": {"pure": true}, "ceil/1": {"pure": true}},
+ {"sqrt/1": {"pure": true},
+  "pow/2": {"pure": true},
+  "floor/1": {"pure": true},
+  "ceil/1": {"pure": true}},
  "maps":
  {"values/1": {"pure": true, "marked": true},
   "update/3": {"pure": true},

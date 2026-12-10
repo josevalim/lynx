@@ -17,7 +17,7 @@ namespace Lynx.Equivariance.Builtins
 -- once it finds that the reply is not the time a timer had left.
 lynx_internal_equivariant_lemmas
   Lynx.ReceiveTimeout.ofTerm Lynx.Term.sendAfter Lynx.Term.integralFloat Lynx.Term.integralNumber
-  Lynx.Term.mathFloat Lynx.Term.mathPow
+  Lynx.Term.mathFloat Lynx.Term.mathPow Lynx.Term.sqrtFloat Lynx.Term.sqrtNumber
   Erlang.erlang.«cancel_timer/2»
 
 end Lynx.Equivariance.Builtins
@@ -1761,7 +1761,7 @@ public meta def unexposed : Array Lean.Name :=
     `Lynx.Term.mapEnumeration, `Lynx.Hashing.hashIdentity,
     -- Float arithmetic.
     `Lynx.Term.FiniteFloat.add, `Lynx.Term.FiniteFloat.sub, `Lynx.Term.FiniteFloat.mul, `Lynx.Term.FiniteFloat.div,
-    `Lynx.Term.FiniteFloat.ofScientific,
+    `Lynx.Term.FiniteFloat.sqrt, `Lynx.Term.FiniteFloat.ofScientific,
     -- Lean's.
     `Min.leftLeaningOfLE, `Max.leftLeaningOfLE, `ByteArray.decidableLT,
     -- Memoization.
