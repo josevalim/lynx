@@ -160,6 +160,7 @@
   "bor/2": {"pure": true},
   "bnot/1": {"pure": true},
   "bit_size/1": {"pure": true},
+  "binary_to_list/1": {"pure": true},
   "binary_to_integer/1": {"pure": true},
   "binary_to_float/1": {"pure": true},
   "binary_to_atom/2": {"pure": true},

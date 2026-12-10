@@ -86,6 +86,12 @@ def _root_.Lynx.Conversions.signedRadix (base : Nat) (value : Int) : List UInt8 
 def _root_.Lynx.Conversions.charList (bytes : List UInt8) : Term :=
   Term.list (bytes.map fun byte => .integer byte.toNat)
 
+/-- The bytes of a binary, in order, as integers. Bitstrings whose size is not a
+multiple of eight bits, and terms that are not bitstrings, raise `badarg`. -/
+public def «binary_to_list/1» : Term → Except Exception Term
+  | .bitstring bytes 0 _ => .ok (charList bytes.data.toList)
+  | _ => .error (.error (.atom "badarg"))
+
 /-- An integer in a base from 2 to 36, with upper-case letter digits and a
 leading `-` when negative. -/
 public def «integer_to_binary/2» : Term → Term → Except Exception Term
@@ -1110,6 +1116,27 @@ public theorem iolist_to_binary_byte_cons (byte : Int) (tail : Term) (bytes : By
   cases ht : iodataBytes tail <;> simp [«iolist_to_binary/1», ht] at returned
   subst bytes
   simp [«iolist_to_binary/1», iodataBytes, lower, upper, ht]
+
+private theorem iolist_to_binary_charList (bytes : List UInt8) :
+    «iolist_to_binary/1» (charList bytes) =
+      .ok (.bitstring ⟨bytes.toArray⟩ 0 (Term.Bitstring.valid_aligned _)) := by
+  induction bytes with
+  | nil => exact iolist_to_binary_nil
+  | cons byte bytes ih =>
+    have upper : (byte.toNat : Int) ≤ 255 := by
+      have := byte.toNat_lt
+      omega
+    change «iolist_to_binary/1» (.cons (.integer byte.toNat) (charList bytes)) = _
+    rw [iolist_to_binary_byte_cons _ _ _ (Int.natCast_nonneg _) upper ih, Int.toNat_natCast,
+      UInt8.ofNat_toNat]
+    congr 3
+
+/-- `iolist_to_binary/1` turns the bytes of a binary back into it. -/
+public theorem iolist_to_binary_binary_to_list (bytes : ByteArray) :
+    («binary_to_list/1» (.bitstring bytes 0 (Term.Bitstring.valid_aligned _)) >>=
+      «iolist_to_binary/1») = .ok (.bitstring bytes 0 (Term.Bitstring.valid_aligned _)) := by
+  change «iolist_to_binary/1» (charList bytes.data.toList) = _
+  simpa only [Array.toArray_toList] using iolist_to_binary_charList bytes.data.toList
 
 end Erlang.erlang
 

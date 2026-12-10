@@ -144,6 +144,22 @@ private meta def shortOptionCases : List (Term × String) :=
 #guard rendered (Erlang.erlang.«float_to_binary/2» (.integer 1) (Term.list [.atom "short"])) ==
   "badarg"
 
+-- Expected values from `erlang:binary_to_list/1` on OTP 29.
+theorem binary_to_list_bytes :
+    Erlang.erlang.«binary_to_list/1»
+        (.bitstring ⟨#[0, 255, 128, 65]⟩ 0 (Term.Bitstring.valid_aligned _)) =
+      .ok (Term.list [.integer 0, .integer 255, .integer 128, .integer 65]) ∧
+    Erlang.erlang.«binary_to_list/1» (.bitstring ⟨#[]⟩ 0 (Term.Bitstring.valid_aligned _)) =
+      .ok .nil ∧
+    Erlang.erlang.«binary_to_list/1» (Term.Bitstring.ofBits [true]) =
+      .error (.error (.atom "badarg")) ∧
+    Erlang.erlang.«binary_to_list/1» (Term.Bitstring.ofBits (List.replicate 9 true)) =
+      .error (.error (.atom "badarg")) ∧
+    Erlang.erlang.«binary_to_list/1» (Term.list [.integer 1]) =
+      .error (.error (.atom "badarg")) ∧
+    Erlang.erlang.«binary_to_list/1» (.atom "abc") = .error (.error (.atom "badarg")) := by
+  refine ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+
 theorem atom_to_list_codepoints :
     Erlang.erlang.«atom_to_list/1» (.atom "aλ🙂") =
       .ok (Lynx.Term.list [.integer 97, .integer 955, .integer 128578]) ∧
