@@ -716,6 +716,18 @@ theorem numeric_conversion_boundaries :
     «abs/1» (.float ⟨true, 0, 0⟩) = .ok (.float ⟨false, 0, 0⟩) ∧
     «float/1» (.integer (2 ^ 53 + 1)) = .ok (.float ⟨false, 1076, 0⟩) ∧
     «float/1» (.integer (2 ^ 1024)) = .error (.error (.atom "badarg")) ∧
+    -- The midpoint between the largest finite float and `2 ^ 1024` ties to `2 ^ 1024`.
+    «float/1» (.integer (2 ^ 1024 - 2 ^ 970)) = .error (.error (.atom "badarg")) ∧
+    «float/1» (.integer (2 ^ 1024 - 2 ^ 970 - 1)) = .ok (.float ⟨false, 2046, 2 ^ 52 - 1⟩) ∧
+    «//2» (.integer (2 ^ 1024 - 2 ^ 970)) (.float ⟨false, 1023, 0⟩) =
+      .error (.error (.atom "badarith")) ∧
+    «//2» (.integer (2 ^ 1024 - 2 ^ 970 - 1)) (.float ⟨false, 1023, 0⟩) =
+      .ok (.float ⟨false, 2046, 2 ^ 52 - 1⟩) ∧
+    -- `6004799503160661.0 * 3.0 * 2 ^ 970` is exactly that midpoint, and overflows.
+    «*/2» (.float ⟨false, 1075, 1501199875790165⟩) (.float ⟨false, 1994, 2 ^ 51⟩) =
+      .error (.error (.atom "badarith")) ∧
+    «*/2» (.float ⟨false, 1075, 1501199875790164⟩) (.float ⟨false, 1994, 2 ^ 51⟩) =
+      .ok (.float ⟨false, 2046, 2 ^ 52 - 2⟩) ∧
     «trunc/1» (.float ⟨false, 0, 1⟩) = .ok (.integer 0) ∧
     «floor/1» (.float ⟨true, 0, 1⟩) = .ok (.integer (-1)) := by
   repeat' first | apply And.intro | (with_unfolding_all rfl)

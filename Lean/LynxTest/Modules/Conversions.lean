@@ -63,7 +63,9 @@ private meta def integerCases : List (String × String) := [  ("+12", "12"),
 #guard integerCases.all fun (input, expected) =>
   rendered (Erlang.erlang.«binary_to_integer/1» (binary input)) == expected
 
--- Float syntax, overflow to `badarg`, underflow, and rounding at the subnormal midpoint.
+-- Float syntax, overflow to `badarg`, underflow, and rounding at the subnormal midpoint and
+-- at the overflow midpoint `2 ^ 1024 - 2 ^ 970`, whose tie rounds to `2 ^ 1024`, as Erlang/OTP 29
+-- reads them.
 private meta def floatCases : List (String × String) := [
   ("1.0", "1.0"),
   ("1e5", "badarg"),
@@ -80,6 +82,13 @@ private meta def floatCases : List (String × String) := [
   ("0.1e1_0", "badarg"),
   ("1.7976931348623157e308", "1.7976931348623157e308"),
   ("1.7976931348623159e308", "badarg"),
+  ("1.797693134862316e308", "badarg"),
+  ("1.7976931348623158079e308", "1.7976931348623157e308"),
+  ("1.797693134862315808e308", "badarg"),
+  ("-1.797693134862315808e308", "badarg"),
+  ("179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017977587207096330286416692887910946555547851940402630657488671505820681908902000708383676273854845817711531764475730270069855571366959622842914819860834936475292719074168444365510704342711559699508093042880177904174497791.0", "1.7976931348623157e308"),
+  ("179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017977587207096330286416692887910946555547851940402630657488671505820681908902000708383676273854845817711531764475730270069855571366959622842914819860834936475292719074168444365510704342711559699508093042880177904174497792.0", "badarg"),
+  ("-179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017977587207096330286416692887910946555547851940402630657488671505820681908902000708383676273854845817711531764475730270069855571366959622842914819860834936475292719074168444365510704342711559699508093042880177904174497792.0", "badarg"),
   ("2.4703282292062327e-324", "0.0"),
   ("2.4703282292062328e-324", "5.0e-324"),
   ("00.10", "0.1")]
@@ -449,6 +458,17 @@ theorem float_binary_round_trip (value : Lynx.Term.FiniteFloat) :
     (Erlang.erlang.«float_to_binary/2» (.float value) (.cons (.atom "short") .nil) >>=
         Erlang.erlang.«binary_to_float/1») = .ok (.float value) :=
   Erlang.erlang.binary_to_float_float_to_binary value
+
+/-- The digits of the largest finite float convert, and `1.797693134862316e308`, the next
+shortest candidate above it, overflows: it lies past the midpoint between that float and
+`2 ^ 1024`. -/
+theorem largest_float_digits :
+    (Lynx.Term.FiniteFloat.ofScientific false 17976931348623157 292).isSome ∧
+      Lynx.Term.FiniteFloat.ofScientific false 1797693134862316 293 = none := by
+  refine ⟨Lynx.Term.FiniteFloat.ofScientific_isSome _ _ _ (by decide +kernel), ?_⟩
+  cases h : Lynx.Term.FiniteFloat.ofScientific false 1797693134862316 293 with
+  | none => rfl
+  | some _ => exact absurd (Lynx.Term.FiniteFloat.ofScientific_lt h) (by decide +kernel)
 
 /-- The part spanning a whole binary is the binary itself. -/
 theorem binary_part_of_whole :
