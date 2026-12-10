@@ -16,6 +16,8 @@ jobs:
       - uses: leanprover/lean-action@v1
         with:
           lake-package-directory: Lean
+          build-args: "--wfail"
+          test-args: "--wfail"
       - name: Check Erlang function manifest
         working-directory: Lean
         run: |
@@ -31,6 +33,7 @@ jobs:
         with:
           lake-package-directory: Lean
           test: "false"
+          build-args: "--wfail"
       - name: Install bubblewrap
         run: |
           sudo apt-get update
@@ -53,6 +56,7 @@ jobs:
         with:
           lake-package-directory: Lean
           test: "false"
+          build-args: "--wfail"
       - name: Install bubblewrap
         run: |
           sudo apt-get update
@@ -62,7 +66,7 @@ jobs:
       - name: Export the equivariance proofs
         working-directory: Lean
         run: |
-          lake build LynxEquivariant
+          lake build --wfail LynxEquivariant
           # Servers imports Builtins, so its export holds both.
           lake env leanexport Lynx.Equivariant.Servers > "$RUNNER_TEMP/equivariance.ndjson"
       # Without --paranoid: the export holds Lean's elaborator, on which the

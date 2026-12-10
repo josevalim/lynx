@@ -3599,7 +3599,7 @@ private theorem Config.forced_own_other {elapsed : PID → Nat → Nat} {config 
       have tagged := Config.tagged_own_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1 lookup₁
         (transition := Transition.mk (.internal processId) raw.normalize
           [(processId, ⟨next₀ (state.view processId), finish, none, loop⟩)] none false) (by simp [Task.own, view, kept']) rfl rfl
-      simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none, view] at tagged
+      simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none] at tagged
       rw [show raw.normalize.normalize = (raw.normalize.set processId (id (normRecord raw.gone processId process₁))).normalize
         by rw [id, State.set_self (Sorted.normalize within.1) record]] at tagged
       exact .inl ⟨_, tagged, by rw [id, normRecord_live live₁]; exact live₁,
@@ -4818,7 +4818,7 @@ private theorem Config.forced_own_handle {elapsed : PID → Nat → Nat} {config
       have tagged := Config.tagged_own_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1 lookup₁
         (transition := Transition.mk (.internal processId) raw.normalize
           [(processId, ⟨next₀ (state.view processId), finish, none, loop⟩)] none false) (by simp [Task.own, view, kept']) rfl rfl
-      simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none, view] at tagged
+      simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none] at tagged
       rw [show raw.normalize.normalize = (raw.normalize.set processId
           (ownChange id id id (normRecord raw.gone processId process₁))).normalize
         by rw [show ownChange id id id (normRecord raw.gone processId process₁) =
