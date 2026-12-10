@@ -184,6 +184,22 @@ example (computation : Lynx.Result α) (pure : Lynx.Result.IsPure computation) :
     Lynx.Result.ofExcept (Lynx.Result.toExcept computation pure) = computation := by
   simp
 
+-- Ascribing a call to `Result` elaborates to the translator's term whether the
+-- callee returns `Except` or `Result`, so postludes shared by groups that
+-- translate it differently can state it once.
+example (call : Except Lynx.Exception Lynx.Term) (next : Lynx.Term → Lynx.Result) :
+    (do let value ← (call : Lynx.Result); next value) =
+      (do let value ← Lynx.Result.ofExcept call; next value) := by
+  with_reducible rfl
+
+example (call : Lynx.Result) (next : Lynx.Term → Lynx.Result) :
+    (do let value ← (call : Lynx.Result); next value) = (do let value ← call; next value) := by
+  with_reducible rfl
+
+example (call : Except Lynx.Exception Lynx.Term) (value : Lynx.Term) :
+    (call : Lynx.Result) = .ok value ↔ call = .ok value := by
+  simp
+
 -- Table entries apply through the dispatcher, consuming depth unless pure.
 -- A sorted table finds the entry at each index, and the kernel decides its order.
 private def dispatchTable : Lynx.Term.FunTable :=
