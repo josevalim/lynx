@@ -811,6 +811,12 @@ theorem min_max_equal_returns_first :
     «max/2» (.integer 1) (.atom "a") = .ok (.atom "a") := by
   repeat' first | apply And.intro | (with_unfolding_all rfl)
 
+/-- Clamping integers simplifies to Lean's `min` and `max`. -/
+theorem min_max_integers_clamp (x low high : Int) :
+    («max/2» (.integer x) (.integer low) >>= fun raised => «min/2» raised (.integer high)) =
+      .ok (.integer (min (max x low) high)) := by
+  simp
+
 theorem local_node (pid : PID) (reference : List Nat) (input : Term) :
     «node/1» (.pid pid) = «node/0» ∧
     «node/1» (.reference reference) = «node/0» ∧

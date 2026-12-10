@@ -625,6 +625,14 @@ def «max/2» (left right : Term) : Except Exception Term :=
 def «max/2_marked» (left right : Term) : Except Exception Term :=
   Lynx.Term.Marked.unobserved [left, right] fun _ => «max/2» left right
 
+@[simp] theorem «min/2_integers» (x y : Int) :
+    «min/2» (.integer x) (.integer y) = .ok (.integer (min x y)) := by
+  by_cases le : x ≤ y <;> simp [«min/2», Int.isLE_compare, Int.min_def, le]
+
+@[simp] theorem «max/2_integers» (x y : Int) :
+    «max/2» (.integer x) (.integer y) = .ok (.integer (max x y)) := by
+  by_cases le : y ≤ x <;> simp [«max/2», Int.isGE_compare, Int.max_def, le] <;> omega
+
 /-- The runtime models a local node with distribution disabled. -/
 def «node/0» : Except Exception Term := .ok (.atom "nonode@nohost")
 
