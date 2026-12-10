@@ -21,9 +21,16 @@ def «impl_for/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
   | Lynx.Term.nil => pure (Lynx.Term.atom "Elixir.Lynx.Support.Size.List")
   | Lynx.Term.cons _v_Head _v_Tail => pure (Lynx.Term.atom "Elixir.Lynx.Support.Size.List")
   | vOther@(Lynx.Term.map _) =>
-    Lynx.Except.withNext
+    (fun {lynxValue : Type}
+          (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+          (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+        lynxBody lynxNext)
       (fun lynxLabel_map_group_19 =>
-        Lynx.Except.withNext
+        (fun {lynxValue : Type}
+              (lynxBody :
+                (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+              (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+            lynxBody lynxNext)
           (fun lynxMatchNext =>
             match (generalizing := false) _0 with
             | lynxMap30 =>

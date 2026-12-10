@@ -57,7 +57,10 @@ def «size_undefined_ensures/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.T
     (fun _3 =>
       have _5 := Lynx.Exception.classTerm _3
       have _4 := Lynx.Exception.reason _3
-      Lynx.Except.withNext
+      (fun {lynxValue : Type}
+            (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+            (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+          lynxBody lynxNext)
         (fun lynxMatchNext =>
           match _5, _4, _3 with
           | Lynx.Term.atom "error", lynxMap89, _9 =>

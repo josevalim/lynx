@@ -87,16 +87,21 @@ private meta def majorOf? (e : Expr) : MetaM (Option (Nat × Expr)) := do
       return if h : idx < args.size then some (idx, args[idx]) else none
     else return none
 
-/-- The translation's fall-through combinator, `withNext body next`, applied. -/
+/-- The translation's fall-through combinator, `fun {α} body next => body next`,
+applied. -/
 private meta def isFallthrough (e : Expr) : Bool :=
-  e.isAppOfArity ``Lynx.Except.withNext 3 || e.isAppOfArity ``Lynx.Result.withNext 3
+  e.getAppNumArgs == 3 && match e.getAppFn with
+    | .lam _ (.sort _) (.lam _ _ (.lam _ _ (.app (.bvar 1) (.bvar 0)) _) _) _ => true
+    | _ => false
 
-/-- Reduce the head by beta, zeta and iota steps. Definitions stay folded, so
-the fall-through combinator keeps the code it falls through to in one place. -/
+/-- Reduce the head by beta, zeta and iota steps, stopping at the fall-through
+combinator, which `whnfCore` would reduce, copying the code it falls through to
+into each failing arm. -/
 private meta partial def headReduce (e : Expr) : MetaM Expr := do
   let e := e.consumeMData
   if let .letE _ _ value body _ := e then return ← headReduce (body.instantiate1 value)
   if e.getAppFn.isLambda then
+    if isFallthrough e then return e
     let .lam _ _ body _ := e.getAppFn | return e
     let args := e.getAppArgs
     return ← headReduce (mkAppN (body.instantiate1 args[0]!) args[1:])
@@ -481,8 +486,6 @@ private meta partial def walk (g : MVarId) : WalkM Unit := g.withContext do
       if ← isDefEq decl.type tgt then g.assign decl.toExpr; return
     throwError "lynx_injected_equivariant: no hypothesis for{indentExpr tgt}"
   let some (L, R) := relParts? tgt | throwError "lynx_injected_equivariant: not a relation{indentExpr tgt}"
-  let L := norm L
-  let R := norm R
   -- The fall-through combinator, kept apart so the code it falls through to
   -- is walked once.
   if isFallthrough L && isFallthrough R then
@@ -502,6 +505,8 @@ private meta partial def walk (g : MVarId) : WalkM Unit := g.withContext do
     walk gb
     walk mvars[index `nexts]!.mvarId!
     return
+  let L := norm L
+  let R := norm R
   -- Falling through, or a match arm: its hypothesis relates it.
   -- A value against its own renaming.
   if isTRel tgt && L.isFVar then

@@ -98,7 +98,7 @@ defmodule ListsProofsTest do
                 List.append_assoc] using returned
             · have small : n = 0 ∨ n = 1 := by omega
               rcases small with rfl | rfl <;>
-                simp [↓Lynx.Except.withNext_eq, Erlang.erlang.«>=/2_integers», series, encode]
+                simp [Erlang.erlang.«>=/2_integers», series, encode]
       have lengthModel (xs : List Int) :
           Erlang.erlang.«length/1» (encode xs) = .ok (.integer xs.length) := by
         induction xs with
@@ -171,7 +171,7 @@ defmodule ListsProofsTest do
           subst d
           subst b
           refine ⟨1, rfl, ?_⟩
-          simp [↓Lynx.Except.withNext_eq, Erlang.lists.«seq/3», Erlang.erlang.«>/2»,
+          simp [Erlang.lists.«seq/3», Erlang.erlang.«>/2»,
             Erlang.erlang.«and/2»,
             Erlang.erlang.«=:=/2», series, encode]
         · have nonneg : 0 ≤ (b-a+d).tdiv d := by
@@ -187,13 +187,13 @@ defmodule ListsProofsTest do
           rw [Int.mul_comm ((b-a+d).tdiv d - 1) d]
             at returned
           rcases domain with pos | neg | bad
-          · simp [↓Lynx.Except.withNext_eq, Erlang.lists.«seq/3», Erlang.erlang.«>/2»,
+          · simp [Erlang.lists.«seq/3», Erlang.erlang.«>/2»,
               Ordering.isGT_iff_eq_gt, Int.compare_eq_gt,
               Erlang.erlang.«and/2»,
               Erlang.erlang.«=:=/2», Erlang.erlang.«div/2», zero, pos.1, pos.2,
               show d * ((b-a+d).tdiv d-1) + a =
                 a + d * ((b-a+d).tdiv d-1) by omega, returned]
-          · simp [↓Lynx.Except.withNext_eq, Erlang.lists.«seq/3», Erlang.erlang.«>/2»,
+          · simp [Erlang.lists.«seq/3», Erlang.erlang.«>/2»,
               Ordering.isGT_iff_eq_gt, Int.compare_eq_gt,
               Erlang.erlang.«and/2»,
               Erlang.erlang.«=:=/2», Erlang.erlang.«div/2», zero, neg.1, neg.2,

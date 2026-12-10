@@ -262,8 +262,7 @@ theorem rel_guard {c c' : Result Term} (computes : Rel ρ owner c c') {b n b' n'
 through to, which is related to its renamed self. -/
 theorem rel_fallthrough {body body' : (Unit → Result α) → Result α} {next next' : Unit → Result α}
     (bodies : ∀ n n', Rel ρ owner (n ()) (n' ()) → Rel ρ owner (body n) (body' n'))
-    (nexts : Rel ρ owner (next ()) (next' ())) :
-    Rel ρ owner (Result.withNext body next) (Result.withNext body' next') :=
+    (nexts : Rel ρ owner (next ()) (next' ())) : Rel ρ owner (body next) (body' next') :=
   bodies _ _ nexts
 
 theorem rel_dite {c c' : Prop} {inst : Decidable c} {inst' : Decidable c'} (same : c' = c)
@@ -328,8 +327,7 @@ theorem x_guard {c c' : Except Exception Term} (first : XRel ρ c c') {b n b' n'
 theorem x_fallthrough {body body' : (Unit → Except Exception α) → Except Exception α}
     {next next' : Unit → Except Exception α}
     (bodies : ∀ n n', XRel ρ (n ()) (n' ()) → XRel ρ (body n) (body' n'))
-    (nexts : XRel ρ (next ()) (next' ())) :
-    XRel ρ (Lynx.Except.withNext body next) (Lynx.Except.withNext body' next') :=
+    (nexts : XRel ρ (next ()) (next' ())) : XRel ρ (body next) (body' next') :=
   bodies _ _ nexts
 
 theorem x_dite {c c' : Prop} {inst : Decidable c} {inst' : Decidable c'} (same : c' = c)

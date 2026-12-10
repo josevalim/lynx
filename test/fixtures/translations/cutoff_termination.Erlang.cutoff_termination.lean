@@ -33,7 +33,11 @@ def «pow10/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
       | Lynx.Term.integer 3 => pure (Lynx.Term.integer 1000)
       | Lynx.Term.integer 4 => pure (Lynx.Term.integer 10000)
       | _0 =>
-        Lynx.Except.withNext
+        (fun {lynxValue : Type}
+              (lynxBody :
+                (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+              (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+            lynxBody lynxNext)
           (fun lynxMatchNext =>
             match (generalizing := false) _0 with
             | vN =>
@@ -63,7 +67,10 @@ def «pair/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
 partial_fixpoint
 
 def «shrink/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
-  Lynx.Except.withNext
+  (fun {lynxValue : Type}
+        (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+        (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+      lynxBody lynxNext)
     (fun lynxMatchNext =>
       match (generalizing := false) _0 with
       | vValue =>
@@ -83,7 +90,10 @@ def «shrink/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
 partial_fixpoint
 
 def «countdown/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
-  Lynx.Except.withNext
+  (fun {lynxValue : Type}
+        (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+        (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+      lynxBody lynxNext)
     (fun lynxMatchNext =>
       match (generalizing := false) _0 with
       | vN =>
