@@ -258,8 +258,10 @@ guarantees and properties. Improving one proof can slow another.
 Run examples with `LYNX_DEBUG=lean LYNX_CACHE=0 mix run examples/<name>.exs` to
 measure verification without cached results, except those in `examples/deps/`,
 which install their dependencies with `Mix.install/2` and must run with `elixir`
-instead of `mix run`. Run `lake test` from `Lean/` to
-check runtime proofs and axiom audits.
+instead of `mix run`. Run `lake build --wfail` and `lake test --wfail` from
+`Lean/` to check runtime proofs and axiom audits, and `mix test
+--warnings-as-errors` for the Elixir suite, so that warnings fail verification
+as they do in CI.
 
 **Proof performance is more important than executable runtime performance.**
 This priority concerns Lean's implementation and proof infrastructure.
