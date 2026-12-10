@@ -810,4 +810,38 @@ public theorem toNat_ofScientific (negative : Bool) (m : Nat) (e : Int) :
           omega
       · refine ⟨fun small => absurd (outcome.1 small) finite, fun h => absurd h (by decide)⟩
 
+/-- From `2 ^ 1024 - 2 ^ 970`, `ofScientific` gives exponent field 2047 with either sign. -/
+public theorem ofScientific_overflow (negative : Bool) {m : Nat} {e : Int}
+    (big : 2 ^ (1024 : Int) - 2 ^ (970 : Int) ≤ (m : Rat) * 10 ^ e) :
+    (if negative then (Float.Model.ofScientific m e).neg
+      else Float.Model.ofScientific m e).toBits.toNat / 2 ^ 52 % 2048 = 2047 := by
+  have below := two_zpow_le (show (-1075 : Int) ≤ 970 by omega)
+  have double : (2 : Rat) ^ (971 : Int) = 2 * 2 ^ (970 : Int) := by
+    rw [show (971 : Int) = 1 + 970 by omega, two_zpow_add, Rat.zpow_one]
+  have top := two_zpow_le (show (971 : Int) ≤ 1024 by omega)
+  have p := two_zpow_pos 970
+  have model : (Float.Model.ofScientific m e).toBits.toNat / 2 ^ 52 % 2048 = 2047 := by
+    rw [show (Float.Model.ofScientific m e).toBits.toNat =
+        (UnpackedFloat.pack .binary64 (UnpackedFloat.ofScientific .binary64 m e)).toNat from
+      UInt64.toNat_ofBitVec]
+    have hm : m ≠ 0 := by
+      intro zero
+      subst zero
+      rw [Rat.natCast_ofNat (a := 0), Rat.zero_mul] at big
+      grind
+    have infinity : UnpackedFloat.pack .binary64 (UnpackedFloat.ofScientific .binary64 m e) =
+        UnpackedFloat.pack .binary64 (.infinity (if false then .negative else .positive)) := by
+      rcases ofScientific_cases hm with ⟨-, eq⟩ | ⟨small, -⟩ | ⟨n, t, a, input, eq⟩
+      · rw [eq]
+        rfl
+      · exfalso
+        grind
+      · rw [eq]
+        exact pack_overflow_half input big
+    rw [infinity, pack_infinity]
+    rfl
+  cases negative
+  · exact model
+  · exact neg_nonfinite _ model
+
 end Lynx.Term.Rounding
