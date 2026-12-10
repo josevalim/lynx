@@ -47,6 +47,31 @@ theorem entries_arity (keys : List Term) (input : Term)
     (Term.getMapKeys keys input).length = keys.length :=
   Term.getMapKeys_arity keys input nonempty
 
+theorem entries_found (entries : List (Term × Term)) (first second third x y z : Term)
+    (hx : Term.mapLookup entries first = some x) (hy : Term.mapLookup entries second = some y)
+    (hz : Term.mapLookup entries third = some z) :
+    Term.getMapKeys [first, second, third] (.map entries) = [x, y, z] := by
+  simp [Term.getMapKeys_map, hx, hy, hz]
+
+theorem entries_one_missing (entries : List (Term × Term)) (first second x : Term)
+    (hx : Term.mapLookup entries first = some x) (missing : Term.mapLookup entries second = none) :
+    Term.getMapKeys [first, second] (.map entries) = [] := by
+  simp [Term.getMapKeys_map, hx, missing]
+
+theorem entries_matched {input first second third x y z : Term}
+    (matched : Term.getMapKeys [first, second, third] input = [x, y, z]) :
+    ∃ entries, input = .map entries ∧ Term.mapLookup entries first = some x ∧
+      Term.mapLookup entries second = some y ∧ Term.mapLookup entries third = some z := by
+  obtain ⟨entries, rfl, _, found⟩ := Term.getMapKeys_eq_cons matched
+  simp at found
+  exact ⟨entries, rfl, found⟩
+
+theorem entries_field {input key value : Term} (matched : Term.getMapKeys [key] input = [value]) :
+    ∃ entries, input = .map entries ∧ Term.mapLookup entries key = some value := by
+  obtain ⟨entries, rfl, _, found⟩ := Term.getMapKeys_eq_cons matched
+  simp at found
+  exact ⟨entries, rfl, found⟩
+
 end LynxTest.Term.Maps
 
 run_cmd do
