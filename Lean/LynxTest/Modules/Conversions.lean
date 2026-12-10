@@ -233,6 +233,55 @@ theorem list_to_tuple_elements :
     Erlang.erlang.«list_to_tuple/1» (.atom "a") = .error (.error (.atom "badarg")) := by
   refine ⟨rfl, rfl, rfl, rfl⟩
 
+private abbrev convertTime (time : Int) (fromUnit toUnit : Term) :=
+  Erlang.erlang.«convert_time_unit/3» (.integer time) fromUnit toUnit
+
+private abbrev timeBadarg : Except Exception Term := .error (.error (.atom "badarg"))
+
+-- Expected values from `erlang:convert_time_unit/3` on OTP 29.
+theorem convert_time_unit_values :
+    convertTime 5 (.atom "second") (.atom "millisecond") = .ok (.integer 5000) ∧
+    convertTime 1 (.atom "microsecond") (.atom "nanosecond") = .ok (.integer 1000) ∧
+    convertTime 1999 (.atom "millisecond") (.atom "second") = .ok (.integer 1) ∧
+    convertTime (-1) (.atom "microsecond") (.atom "second") = .ok (.integer (-1)) ∧
+    convertTime (-1000) (.atom "millisecond") (.atom "second") = .ok (.integer (-1)) ∧
+    convertTime (-1001) (.atom "millisecond") (.atom "second") = .ok (.integer (-2)) ∧
+    convertTime (-10) (.integer 3) (.integer 7) = .ok (.integer (-24)) ∧
+    convertTime 1 (.atom "seconds") (.atom "milli_seconds") = .ok (.integer 1000) ∧
+    convertTime 1 (.atom "nano_seconds") (.atom "micro_seconds") = .ok (.integer 0) ∧
+    convertTime (2 ^ 64 + 5) (.atom "second") (.atom "nanosecond") =
+      .ok (.integer 18446744073709551621000000000) ∧
+    convertTime (-(2 ^ 64) - 5) (.atom "nanosecond") (.atom "second") =
+      .ok (.integer (-18446744074)) := by
+  refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+-- A unit that is not one, or a time that is not an integer, raises badarg
+-- whatever the other operand is, `native` included.
+theorem convert_time_unit_badarg :
+    convertTime 1 (.atom "foo") (.atom "second") = timeBadarg ∧
+    convertTime 1 (.atom "second") (.integer 0) = timeBadarg ∧
+    convertTime 1 (.integer (-1)) (.atom "second") = timeBadarg ∧
+    convertTime 1 (.float ⟨false, 1023, 0⟩) (.atom "second") = timeBadarg ∧
+    convertTime 0 (.atom "native") (.tuple #[]) = timeBadarg ∧
+    convertTime 1 (.atom "native") (.atom "foo") = timeBadarg ∧
+    Erlang.erlang.«convert_time_unit/3» (.float ⟨false, 1023, 0⟩) (.atom "second")
+      (.atom "second") = timeBadarg ∧
+    Erlang.erlang.«convert_time_unit/3» (.atom "foo") (.atom "native") (.atom "native") =
+      timeBadarg := by
+  refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+-- The platform decides the rates of `native` and `perf_counter`: a conversion
+-- with them returns only where they cancel.
+theorem convert_time_unit_platform :
+    convertTime 0 (.atom "native") (.atom "second") = .ok (.integer 0) ∧
+    convertTime (-7) (.atom "native") (.atom "native") = .ok (.integer (-7)) ∧
+    convertTime 7 (.atom "perf_counter") (.atom "perf_counter") = .ok (.integer 7) ∧
+    convertTime 1 (.atom "native") (.atom "second") =
+      .error (Exception.exhaustedBy "the native and perf_counter time units are not modeled") ∧
+    convertTime 1 (.atom "native") (.atom "perf_counter") =
+      .error (Exception.exhaustedBy "the native and perf_counter time units are not modeled") := by
+  refine ⟨rfl, rfl, rfl, rfl, rfl⟩
+
 /-! `list_to_integer/1`, `binary_to_integer/1`, `integer_to_binary/2`, `iolist_size/1` and
 `list_to_bitstring/1`, checked against Erlang/OTP 29.1.2 on a 64-bit system, except
 for two OTP bugs where the cases expect `badarg`: OTP accepts a sign at the start of each
