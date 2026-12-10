@@ -112,7 +112,10 @@ mutual
   termination_by (sizeOf _12, (0, 0))
   def «-comprehension_mixed3/3-lc$^1/1-/5» (_14 : Lynx.Term) (_1 : Lynx.Term) (_2 : Lynx.Term)
       (_4 : Lynx.Term) (vX : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
-    Lynx.Except.withNext
+    (fun {lynxValue : Type}
+          (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+          (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+        lynxBody lynxNext)
       (fun lynxMatchNext =>
         match _14 with
         | Lynx.Term.tuple ⟨[vK, vV, _7]⟩ =>
@@ -291,7 +294,10 @@ mutual
   termination_by (sizeOf _9, (0, sizeOf _9))
   def «-comprehension_filtered_maps/2-lc$^1/1-/4» (_11 : Lynx.Term) (_1 : Lynx.Term)
       (_3 : Lynx.Term) (vX : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
-    Lynx.Except.withNext
+    (fun {lynxValue : Type}
+          (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+          (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+        lynxBody lynxNext)
       (fun lynxMatchNext =>
         match _11 with
         | Lynx.Term.tuple ⟨[vK, vV, _6]⟩ =>
@@ -315,7 +321,10 @@ mutual
 end
 
 def «-binary_generator/1-lc$^0/1-/1» (_2 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
-  Lynx.Except.withNext
+  (fun {lynxValue : Type}
+        (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+        (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+      lynxBody lynxNext)
     (fun lynxMatchNext =>
       Lynx.Term.Bitstring.extract
         (Lynx.Term.Bitstring.matchInteger _2 (Lynx.Term.integer 8) 1 Bool.false Bool.false)
@@ -329,7 +338,10 @@ def «-binary_generator/1-lc$^0/1-/1» (_2 : Lynx.Term) : Except Lynx.Exception 
           | _ => lynxMatchNext ())
         (fun _ => lynxMatchNext ()))
     (fun (_ : Unit) =>
-      Lynx.Except.withNext
+      (fun {lynxValue : Type}
+            (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+            (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+          lynxBody lynxNext)
         (fun lynxMatchNext =>
           Lynx.Term.Bitstring.extract
             (Lynx.Term.Bitstring.matchInteger _2 (Lynx.Term.integer 8) 1 Bool.false Bool.false)
@@ -341,7 +353,11 @@ def «-binary_generator/1-lc$^0/1-/1» (_2 : Lynx.Term) : Except Lynx.Exception 
               | _ => lynxMatchNext ())
             (fun _ => lynxMatchNext ()))
         (fun (_ : Unit) =>
-          Lynx.Except.withNext
+          (fun {lynxValue : Type}
+                (lynxBody :
+                  (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+                (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+              lynxBody lynxNext)
             (fun lynxMatchNext =>
               match (Lynx.Term.Bitstring.matchTail _2 (Lynx.Term.atom "all") 1) with
               | Bool.true =>
@@ -356,7 +372,10 @@ def «-binary_generator/1-lc$^0/1-/1» (_2 : Lynx.Term) : Except Lynx.Exception 
 termination_by sizeOf _2
 
 def «-bits_generator/1-lc$^0/1-/1» (_2 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
-  Lynx.Except.withNext
+  (fun {lynxValue : Type}
+        (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+        (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+      lynxBody lynxNext)
     (fun lynxMatchNext =>
       Lynx.Term.Bitstring.extract
         (Lynx.Term.Bitstring.matchInteger _2 (Lynx.Term.integer 3) 1 Bool.false Bool.false)
@@ -378,7 +397,10 @@ def «-bits_generator/1-lc$^0/1-/1» (_2 : Lynx.Term) : Except Lynx.Exception Ly
             (fun _ => lynxMatchNext ()))
         (fun _ => lynxMatchNext ()))
     (fun (_ : Unit) =>
-      Lynx.Except.withNext
+      (fun {lynxValue : Type}
+            (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+            (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+          lynxBody lynxNext)
         (fun lynxMatchNext =>
           Lynx.Term.Bitstring.extract
             (Lynx.Term.Bitstring.matchInteger _2 (Lynx.Term.integer 3) 1 Bool.false Bool.false)
@@ -395,7 +417,11 @@ def «-bits_generator/1-lc$^0/1-/1» (_2 : Lynx.Term) : Except Lynx.Exception Ly
                 (fun _ => lynxMatchNext ()))
             (fun _ => lynxMatchNext ()))
         (fun (_ : Unit) =>
-          Lynx.Except.withNext
+          (fun {lynxValue : Type}
+                (lynxBody :
+                  (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+                (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+              lynxBody lynxNext)
             (fun lynxMatchNext =>
               match (Lynx.Term.Bitstring.matchTail _2 (Lynx.Term.atom "all") 1) with
               | Bool.true =>
@@ -410,7 +436,10 @@ def «-bits_generator/1-lc$^0/1-/1» (_2 : Lynx.Term) : Except Lynx.Exception Ly
 termination_by sizeOf _2
 
 def «-binary_generator_strict/1-lc$^0/1-/1» (_2 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
-  Lynx.Except.withNext
+  (fun {lynxValue : Type}
+        (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+        (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+      lynxBody lynxNext)
     (fun lynxMatchNext =>
       Lynx.Term.Bitstring.extract
         (Lynx.Term.Bitstring.matchInteger _2 (Lynx.Term.integer 16) 1 Bool.false Bool.false)
@@ -424,13 +453,20 @@ def «-binary_generator_strict/1-lc$^0/1-/1» (_2 : Lynx.Term) : Except Lynx.Exc
           | _ => lynxMatchNext ())
         (fun _ => lynxMatchNext ()))
     (fun (_ : Unit) =>
-      Lynx.Except.withNext
+      (fun {lynxValue : Type}
+            (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+            (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+          lynxBody lynxNext)
         (fun lynxMatchNext =>
           match (Lynx.Term.Bitstring.matchEnd _2) with
           | Bool.true => pure Lynx.Term.nil
           | _ => lynxMatchNext ())
         (fun (_ : Unit) =>
-          Lynx.Except.withNext
+          (fun {lynxValue : Type}
+                (lynxBody :
+                  (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+                (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+              lynxBody lynxNext)
             (fun lynxMatchNext =>
               match (Lynx.Term.Bitstring.matchTail _2 (Lynx.Term.atom "all") 1) with
               | Bool.true =>
@@ -447,7 +483,10 @@ def «-binary_generator_strict/1-lc$^0/1-/1» (_2 : Lynx.Term) : Except Lynx.Exc
 termination_by sizeOf _2
 
 def «-utf8_generator/1-lc$^0/1-/1» (_2 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
-  Lynx.Except.withNext
+  (fun {lynxValue : Type}
+        (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+        (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+      lynxBody lynxNext)
     (fun lynxMatchNext =>
       Lynx.Term.Bitstring.extract (Lynx.Term.Bitstring.matchUtf8 _2)
         (fun vC lynxBits7 =>
@@ -460,7 +499,10 @@ def «-utf8_generator/1-lc$^0/1-/1» (_2 : Lynx.Term) : Except Lynx.Exception Ly
           | _ => lynxMatchNext ())
         (fun _ => lynxMatchNext ()))
     (fun (_ : Unit) =>
-      Lynx.Except.withNext
+      (fun {lynxValue : Type}
+            (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+            (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+          lynxBody lynxNext)
         (fun lynxMatchNext =>
           Lynx.Term.Bitstring.extract (Lynx.Term.Bitstring.matchUtf8 _2)
             (fun vC lynxBits8 =>
@@ -471,7 +513,11 @@ def «-utf8_generator/1-lc$^0/1-/1» (_2 : Lynx.Term) : Except Lynx.Exception Ly
               | _ => lynxMatchNext ())
             (fun _ => lynxMatchNext ()))
         (fun (_ : Unit) =>
-          Lynx.Except.withNext
+          (fun {lynxValue : Type}
+                (lynxBody :
+                  (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+                (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+              lynxBody lynxNext)
             (fun lynxMatchNext =>
               match (Lynx.Term.Bitstring.matchTail _2 (Lynx.Term.atom "all") 1) with
               | Bool.true =>
@@ -490,7 +536,10 @@ def «-sized_generator/2-lc$^0/1-/2» (_3 : Lynx.Term) (_0 : Lynx.Term) :
   if lynxNonzero : Lynx.Term.Bitstring.zeroWidth _0 = Bool.true then
     Except.error (Lynx.Exception.error (Lynx.Term.atom "badarg"))
   else
-    Lynx.Except.withNext
+    (fun {lynxValue : Type}
+          (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+          (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+        lynxBody lynxNext)
       (fun lynxMatchNext =>
         Lynx.Term.Bitstring.extract (Lynx.Term.Bitstring.matchBinary _3 _0 8)
           (fun vX lynxBits9 =>
@@ -503,7 +552,11 @@ def «-sized_generator/2-lc$^0/1-/2» (_3 : Lynx.Term) (_0 : Lynx.Term) :
             | _ => lynxMatchNext ())
           (fun _ => lynxMatchNext ()))
       (fun (_ : Unit) =>
-        Lynx.Except.withNext
+        (fun {lynxValue : Type}
+              (lynxBody :
+                (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+              (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+            lynxBody lynxNext)
           (fun lynxMatchNext =>
             Lynx.Term.Bitstring.extract (Lynx.Term.Bitstring.matchBinary _3 _0 8)
               (fun vX lynxBits10 =>
@@ -514,7 +567,11 @@ def «-sized_generator/2-lc$^0/1-/2» (_3 : Lynx.Term) (_0 : Lynx.Term) :
                 | _ => lynxMatchNext ())
               (fun _ => lynxMatchNext ()))
           (fun (_ : Unit) =>
-            Lynx.Except.withNext
+            (fun {lynxValue : Type}
+                  (lynxBody :
+                    (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+                  (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+                lynxBody lynxNext)
               (fun lynxMatchNext =>
                 match (Lynx.Term.Bitstring.matchTail _3 (Lynx.Term.atom "all") 1) with
                 | Bool.true =>
@@ -549,7 +606,10 @@ def «-binary_comprehension/1-lbc$^0/2-/2» (_5 : Lynx.Term) (_4 : Lynx.Term) :
 
 def «-binary_to_binary/1-lbc$^0/2-/2» (_4 : Lynx.Term) (_3 : Lynx.Term) :
     Except Lynx.Exception Lynx.Term :=
-  Lynx.Except.withNext
+  (fun {lynxValue : Type}
+        (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+        (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+      lynxBody lynxNext)
     (fun lynxMatchNext =>
       match (generalizing := false) _3 with
       | _7 =>
@@ -584,7 +644,10 @@ def «-binary_to_binary/1-lbc$^0/2-/2» (_4 : Lynx.Term) (_3 : Lynx.Term) :
               (fun _ => lynxMatchNext ()))
           (fun _ => lynxMatchNext ()))
     (fun (_ : Unit) =>
-      Lynx.Except.withNext
+      (fun {lynxValue : Type}
+            (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+            (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+          lynxBody lynxNext)
         (fun lynxMatchNext =>
           match (generalizing := false) _3 with
           | _7 =>
@@ -603,7 +666,11 @@ def «-binary_to_binary/1-lbc$^0/2-/2» (_4 : Lynx.Term) (_3 : Lynx.Term) :
                   (fun _ => lynxMatchNext ()))
               (fun _ => lynxMatchNext ()))
         (fun (_ : Unit) =>
-          Lynx.Except.withNext
+          (fun {lynxValue : Type}
+                (lynxBody :
+                  (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+                (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+              lynxBody lynxNext)
             (fun lynxMatchNext =>
               match (generalizing := false) _3 with
               | _7 =>
@@ -622,7 +689,10 @@ termination_by sizeOf _4
 mutual
   def «-binary_nested/2-lc$^0/1-/2» (_4 : Lynx.Term) (_1 : Lynx.Term) :
       Except Lynx.Exception Lynx.Term :=
-    Lynx.Except.withNext
+    (fun {lynxValue : Type}
+          (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+          (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+        lynxBody lynxNext)
       (fun lynxMatchNext =>
         Lynx.Term.Bitstring.extract
           (Lynx.Term.Bitstring.matchInteger _4 (Lynx.Term.integer 8) 1 Bool.false Bool.false)
@@ -634,7 +704,11 @@ mutual
             | _ => lynxMatchNext ())
           (fun _ => lynxMatchNext ()))
       (fun (_ : Unit) =>
-        Lynx.Except.withNext
+        (fun {lynxValue : Type}
+              (lynxBody :
+                (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+              (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+            lynxBody lynxNext)
           (fun lynxMatchNext =>
             Lynx.Term.Bitstring.extract
               (Lynx.Term.Bitstring.matchInteger _4 (Lynx.Term.integer 8) 1 Bool.false Bool.false)
@@ -646,7 +720,11 @@ mutual
                 | _ => lynxMatchNext ())
               (fun _ => lynxMatchNext ()))
           (fun (_ : Unit) =>
-            Lynx.Except.withNext
+            (fun {lynxValue : Type}
+                  (lynxBody :
+                    (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+                  (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+                lynxBody lynxNext)
               (fun lynxMatchNext =>
                 match (Lynx.Term.Bitstring.matchTail _4 (Lynx.Term.atom "all") 1) with
                 | Bool.true =>
@@ -662,7 +740,10 @@ mutual
   termination_by (sizeOf _4, (0, sizeOf _4))
   def «-binary_nested/2-lc$^1/1-/4» (_6 : Lynx.Term) (_1 : Lynx.Term) (_2 : Lynx.Term)
       (vX : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
-    Lynx.Except.withNext
+    (fun {lynxValue : Type}
+          (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+          (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+        lynxBody lynxNext)
       (fun lynxMatchNext =>
         Lynx.Term.Bitstring.extract
           (Lynx.Term.Bitstring.matchInteger _6 (Lynx.Term.integer 4) 1 Bool.false Bool.false)
@@ -676,7 +757,11 @@ mutual
             | _ => lynxMatchNext ())
           (fun _ => lynxMatchNext ()))
       (fun (_ : Unit) =>
-        Lynx.Except.withNext
+        (fun {lynxValue : Type}
+              (lynxBody :
+                (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+              (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+            lynxBody lynxNext)
           (fun lynxMatchNext =>
             Lynx.Term.Bitstring.extract
               (Lynx.Term.Bitstring.matchInteger _6 (Lynx.Term.integer 4) 1 Bool.false Bool.false)
@@ -688,7 +773,11 @@ mutual
                 | _ => lynxMatchNext ())
               (fun _ => lynxMatchNext ()))
           (fun (_ : Unit) =>
-            Lynx.Except.withNext
+            (fun {lynxValue : Type}
+                  (lynxBody :
+                    (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+                  (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+                lynxBody lynxNext)
               (fun lynxMatchNext =>
                 match (Lynx.Term.Bitstring.matchTail _6 (Lynx.Term.atom "all") 1) with
                 | Bool.true =>
@@ -706,7 +795,10 @@ end
 
 def «-binary_zip/2-zlc$^0/2-/2» (_5 : Lynx.Term) (_4 : Lynx.Term) :
     Except Lynx.Exception Lynx.Term :=
-  Lynx.Except.withNext
+  (fun {lynxValue : Type}
+        (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+        (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+      lynxBody lynxNext)
     (fun lynxMatchNext =>
       Lynx.Term.Bitstring.extract
         (Lynx.Term.Bitstring.matchInteger _5 (Lynx.Term.integer 8) 1 Bool.false Bool.false)
@@ -729,7 +821,10 @@ def «-binary_zip/2-zlc$^0/2-/2» (_5 : Lynx.Term) (_4 : Lynx.Term) :
           | _ => lynxMatchNext ())
         (fun _ => lynxMatchNext ()))
     (fun (_ : Unit) =>
-      Lynx.Except.withNext
+      (fun {lynxValue : Type}
+            (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+            (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+          lynxBody lynxNext)
         (fun lynxMatchNext =>
           Lynx.Term.Bitstring.extract
             (Lynx.Term.Bitstring.matchInteger _5 (Lynx.Term.integer 8) 1 Bool.false Bool.false)
@@ -751,7 +846,11 @@ def «-binary_zip/2-zlc$^0/2-/2» (_5 : Lynx.Term) (_4 : Lynx.Term) :
               | _ => lynxMatchNext ())
             (fun _ => lynxMatchNext ()))
         (fun (_ : Unit) =>
-          Lynx.Except.withNext
+          (fun {lynxValue : Type}
+                (lynxBody :
+                  (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+                (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+              lynxBody lynxNext)
             (fun lynxMatchNext =>
               match (Lynx.Term.Bitstring.matchTail _5 (Lynx.Term.atom "all") 1) with
               | Bool.true =>
@@ -775,7 +874,10 @@ termination_by sizeOf _5
 mutual
   def «-binary_list/2-lc$^0/1-/2» (_5 : Lynx.Term) (_1 : Lynx.Term) :
       Except Lynx.Exception Lynx.Term :=
-    Lynx.Except.withNext
+    (fun {lynxValue : Type}
+          (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+          (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+        lynxBody lynxNext)
       (fun lynxMatchNext =>
         Lynx.Term.Bitstring.extract
           (Lynx.Term.Bitstring.matchInteger _5 (Lynx.Term.integer 8) 1 Bool.false Bool.false)
@@ -787,7 +889,11 @@ mutual
             | _ => lynxMatchNext ())
           (fun _ => lynxMatchNext ()))
       (fun (_ : Unit) =>
-        Lynx.Except.withNext
+        (fun {lynxValue : Type}
+              (lynxBody :
+                (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+              (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+            lynxBody lynxNext)
           (fun lynxMatchNext =>
             Lynx.Term.Bitstring.extract
               (Lynx.Term.Bitstring.matchInteger _5 (Lynx.Term.integer 8) 1 Bool.false Bool.false)
@@ -799,7 +905,11 @@ mutual
                 | _ => lynxMatchNext ())
               (fun _ => lynxMatchNext ()))
           (fun (_ : Unit) =>
-            Lynx.Except.withNext
+            (fun {lynxValue : Type}
+                  (lynxBody :
+                    (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+                  (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+                lynxBody lynxNext)
               (fun lynxMatchNext =>
                 match (Lynx.Term.Bitstring.matchTail _5 (Lynx.Term.atom "all") 1) with
                 | Bool.true =>

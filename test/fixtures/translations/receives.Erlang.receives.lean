@@ -114,7 +114,11 @@ def «guarded/1» (lynxDispatch : Lynx.Dispatcher) (_0 : Lynx.Term) : Lynx.Resul
                         (do
                           let _1 ← Lynx.Result.ofExcept (Erlang.erlang.«byte_size/1» vX)
                           Lynx.Result.ofExcept (Erlang.erlang.«==/2» _1 (Lynx.Term.integer 1)))
-                        (fun vTry => pure vTry) (fun lynxException => pure (Lynx.Term.atom "false"))
+                        (fun vTry => pure vTry)
+                        (fun lynxException =>
+                          have vT := Lynx.Exception.classTerm lynxException
+                          have vR := Lynx.Exception.reason lynxException
+                          pure (Lynx.Term.atom "false"))
                   Lynx.Result.ofExcept (Erlang.erlang.«and/2» _6 _7))
                 _lynxReceiveEnv (by simp (config := { maxDischargeDepth := 64 }))) with
             | Except.ok (Lynx.Term.atom "true") => Option.some (Sum.inl vX)
@@ -149,7 +153,11 @@ def «self_guard/0» (lynxDispatch : Lynx.Dispatcher) : Lynx.Result Lynx.Term :=
                   (do
                     let _0 ← Erlang.erlang.«self/0» lynxDispatch
                     Lynx.Result.ofExcept (Erlang.erlang.«=:=/2» vPid _0))
-                  (fun vTry => pure vTry) (fun lynxException => pure (Lynx.Term.atom "false")))
+                  (fun vTry => pure vTry)
+                  (fun lynxException =>
+                    have vT := Lynx.Exception.classTerm lynxException
+                    have vR := Lynx.Exception.reason lynxException
+                    pure (Lynx.Term.atom "false")))
                 _lynxReceiveEnv (by simp (config := { maxDischargeDepth := 64 }))) with
             | Except.ok (Lynx.Term.atom "true") => Option.some vX
             | _ => lynxReceiveNext ()

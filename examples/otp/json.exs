@@ -2071,7 +2071,7 @@ defmodule JsonProofsTest do
           intro d orig skip acc stack len rest stops
           rcases stops with rfl | ⟨b, post, rfl, separator⟩
           · conv => lhs; unfold «number_frac_cont/7»
-            simp only [↓Lynx.Except.withNext_eq, matchInteger_byte_nil, extract_none]
+            simp only [matchInteger_byte_nil, extract_none]
           · have h69 : (b.toNat : Int) ≠ 69 := by omega
             have h101 : (b.toNat : Int) ≠ 101 := by omega
             conv => lhs; unfold «number_frac_cont/7»
@@ -2100,7 +2100,7 @@ defmodule JsonProofsTest do
           intro d orig skip acc stack len rest stops
           rcases stops with rfl | ⟨b, post, rfl, separator⟩
           · conv => lhs; unfold «number_exp_cont/7»
-            simp only [↓Lynx.Except.withNext_eq, matchInteger_byte_nil, extract_none]
+            simp only [matchInteger_byte_nil, extract_none]
           · conv => lhs; unfold «number_exp_cont/7»
             simp only [matchInteger_byte, extract_some]
             by_cases comma : b.toNat = 44

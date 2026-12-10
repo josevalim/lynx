@@ -27,7 +27,7 @@ macro_rules
   | `(tactic| peel $h:ident) => `(tactic| repeat' (first
     | contradiction
     | (subst $h:ident)
-    | (simp only [Lynx.Except.tryWith, ↓Lynx.Except.withNext_eq, Lynx.Except.bind_eq_ok, Lynx.Except.pure_eq_ok,
+    | (simp only [Lynx.Except.tryWith, Lynx.Except.bind_eq_ok, Lynx.Except.pure_eq_ok,
         Except.ok.injEq] at $h:ident)
     | (obtain ⟨_, bound, $h:ident⟩ := $h:ident; peel bound)
     | (split at $h:ident)))

@@ -64,7 +64,8 @@ theorem bitstring_byte_size_is_integer (input : Term)
 -- continuation contains one flat recursive suffix, whose functional induction
 -- sees the guard's cases.
 private def guardedSuffix (input : Term) : Except Exception Term :=
-  Except.withNext
+  (fun {α : Type} (body : (Unit → Except Exception α) → Except Exception α)
+      (next : Unit → Except Exception α) => body next)
   (fun next => Except.tryWith (Erlang.erlang.«is_integer/1» input)
     (fun value => match value with
       | .atom "true" => .ok (.integer 0)
@@ -79,7 +80,7 @@ theorem guardedSuffix_zero (input : Term) :
     guardedSuffix input = .ok (.integer 0) := by
   induction input using guardedSuffix.induct with
   | case1 input ih =>
-    unfold guardedSuffix Except.withNext
+    unfold guardedSuffix
     split at ih <;> simp_all [Erlang.erlang.«is_integer/1»]
     split <;> rfl
 
