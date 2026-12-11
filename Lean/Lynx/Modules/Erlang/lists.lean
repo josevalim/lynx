@@ -14,6 +14,24 @@ def «reverse/2» : Term → Term → Except Exception Term
   | .cons head rest, tail => «reverse/2» rest (.cons head tail)
   | _, _ => .error (.error (.atom "badarg"))
 
+/-- Reversing a proper list puts its elements, last first, before the tail,
+which may be any term. -/
+theorem «reverse/2_list» (elements : List Term) (tail : Term) :
+    «reverse/2» (Term.list elements) tail = .ok (elements.foldl (fun acc head => .cons head acc) tail) := by
+  induction elements generalizing tail <;> simp_all [«reverse/2»]
+
+@[simp] theorem «reverse/2_lists» (elements tail : List Term) :
+    «reverse/2» (Term.list elements) (Term.list tail) = .ok (Term.list (elements.reverse ++ tail)) := by
+  induction elements generalizing tail with
+  | nil => rfl
+  | cons head rest ih =>
+    simpa [«reverse/2»] using ih (head :: tail)
+
+/-- `Enum.reverse/1` reverses onto the empty list. -/
+@[simp] theorem «reverse/2_list_nil» (elements : List Term) :
+    «reverse/2» (Term.list elements) .nil = .ok (Term.list elements.reverse) := by
+  simpa using «reverse/2_lists» elements []
+
 /-- Test membership by exact equality, returning at the first match. Reaching an
 improper tail or a non-list raises `badarg`. -/
 def «member/2» : Term → Term → Except Exception Term
