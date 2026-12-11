@@ -96,6 +96,77 @@ def «usort/1» (list : Term) : Except Exception Term :=
 def «usort/1_marked» (list : Term) : Except Exception Term :=
   Lynx.Term.Marked.unobserved [list] fun _ => «usort/1» list
 
+/-- The first element of a nonempty proper list that compares less than or equal
+(`=<`) to all others: OTP keeps the least so far unless a later element compares
+less (`<`), so of `1` and `1.0` the first wins. Empty lists, improper lists and
+other terms raise `function_clause`. -/
+def «min/1» (list : Term) : Except Exception Term :=
+  match Term.properList? list with
+  | some (head :: tail) =>
+    .ok (tail.foldl (fun least x => if (Term.compare (Term.fuel x least) x least).isLT then x else least) head)
+  | _ => .error (.error (.atom "function_clause"))
+
+/-- `min/1`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
+def «min/1_marked» (list : Term) : Except Exception Term :=
+  Lynx.Term.Marked.unobserved [list] fun _ => «min/1» list
+
+/-- The first element of a nonempty proper list that compares greater than or
+equal (`>=`) to all others: OTP keeps the greatest so far unless a later element
+compares greater (`>`), so of `1` and `1.0` the first wins. Empty lists, improper
+lists and other terms raise `function_clause`. -/
+def «max/1» (list : Term) : Except Exception Term :=
+  match Term.properList? list with
+  | some (head :: tail) =>
+    .ok (tail.foldl (fun greatest x => if (Term.compare (Term.fuel x greatest) x greatest).isGT then x else greatest) head)
+  | _ => .error (.error (.atom "function_clause"))
+
+/-- `max/1`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
+def «max/1_marked» (list : Term) : Except Exception Term :=
+  Lynx.Term.Marked.unobserved [list] fun _ => «max/1» list
+
+private theorem foldl_min_integers (xs : List Int) (least : Int) :
+    (xs.map Term.integer).foldl
+        (fun least x => if (Term.compare (Term.fuel x least) x least).isLT then x else least) (.integer least) =
+      .integer (xs.foldl min least) := by
+  induction xs generalizing least with
+  | nil => rfl
+  | cons x xs ih =>
+    have step : (if (Term.compare (Term.fuel (.integer x) (.integer least)) (.integer x) (.integer least)).isLT
+        then Term.integer x else .integer least) = .integer (min least x) := by
+      simp only [Term.compare_integers]
+      split <;> rename_i ordered <;> simp [Ordering.isLT_iff_eq_lt, Int.compare_eq_lt] at ordered <;>
+        congr 1 <;> omega
+    rw [List.map_cons, List.foldl_cons, step, ih, List.foldl_cons]
+
+private theorem foldl_max_integers (xs : List Int) (greatest : Int) :
+    (xs.map Term.integer).foldl
+        (fun greatest x => if (Term.compare (Term.fuel x greatest) x greatest).isGT then x else greatest)
+        (.integer greatest) =
+      .integer (xs.foldl max greatest) := by
+  induction xs generalizing greatest with
+  | nil => rfl
+  | cons x xs ih =>
+    have step : (if (Term.compare (Term.fuel (.integer x) (.integer greatest)) (.integer x) (.integer greatest)).isGT
+        then Term.integer x else .integer greatest) = .integer (max greatest x) := by
+      simp only [Term.compare_integers]
+      split <;> rename_i ordered <;> simp [Ordering.isGT_iff_eq_gt, Int.compare_eq_gt] at ordered <;>
+        congr 1 <;> omega
+    rw [List.map_cons, List.foldl_cons, step, ih, List.foldl_cons]
+
+/-- On a nonempty list of integers, `min/1` is Lean's `min` over its elements. -/
+@[simp] theorem «min/1_integers» (x : Int) (xs : List Int) :
+    «min/1» (.cons (.integer x) (Term.list (xs.map .integer))) = .ok (.integer (xs.foldl min x)) := by
+  have decoded := Term.properList?_list ((x :: xs).map Term.integer)
+  simp only [List.map_cons] at decoded
+  simp only [«min/1», decoded, foldl_min_integers]
+
+/-- On a nonempty list of integers, `max/1` is Lean's `max` over its elements. -/
+@[simp] theorem «max/1_integers» (x : Int) (xs : List Int) :
+    «max/1» (.cons (.integer x) (Term.list (xs.map .integer))) = .ok (.integer (xs.foldl max x)) := by
+  have decoded := Term.properList?_list ((x :: xs).map Term.integer)
+  simp only [List.map_cons] at decoded
+  simp only [«max/1», decoded, foldl_max_integers]
+
 end Erlang.lists
 
 end

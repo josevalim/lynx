@@ -627,6 +627,62 @@ public theorem _root_.Erlang.lists.«usort/1_marked».equivariant (ρ : Renaming
     (fun terms elements => ⟨_, by simp [Erlang.lists.«usort/1», elements], fun _ member => Term.mem_of_mem_usort member⟩)
     (fun elements => by simp [Erlang.lists.«usort/1», elements])
 
+/-- A marked list function that returns one of the elements of an unnamed proper
+list, or raises `function_clause`. -/
+private theorem element_marked (ρ : Renaming) (input : Term) (f : Term → Except Exception Term)
+    (chosen : (∃ terms element, Term.properList? input = some terms ∧ element ∈ terms ∧ f input = .ok element) ∨
+      f input = .error (.error (.atom "function_clause"))) :
+    XRel ρ (Term.Marked.unobserved [input] fun _ => f input)
+      (Term.Marked.unobserved [input.rename ρ] fun _ => f (input.rename ρ)) := by
+  refine unobserved_rel (by simp) fun clean => ?_
+  simp only [List.any_cons, List.any_nil, Bool.or_false] at clean
+  rw [rename_of_unnamed clean]
+  rcases chosen with ⟨terms, element, elements, member, returned⟩ | raised
+  · rw [returned]
+    exact x_ok (rename_of_unnamed (properList_unnamed clean elements element member)).symm
+  · rw [raised]
+    exact x_error (by simp [Renaming.exception])
+
+/-- Keeping an element or taking the next one keeps one of the elements. -/
+private theorem foldl_choose_mem (choose : Term → Term → Bool) : ∀ (head : Term) (tail : List Term),
+    tail.foldl (fun kept x => if choose x kept then x else kept) head ∈ head :: tail
+  | _, [] => List.mem_cons_self
+  | head, x :: rest => by
+    simp only [List.foldl_cons]
+    split
+    · exact List.mem_cons_of_mem _ (foldl_choose_mem choose x rest)
+    · rcases List.mem_cons.mp (foldl_choose_mem choose head rest) with same | member
+      · rw [same]
+        exact List.mem_cons_self
+      · exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ member)
+
+/-- `min/1` and `max/1` return an element of a nonempty proper list, or raise `function_clause`. -/
+private theorem chosen_or_raises (input : Term) (choose : Term → Term → Bool) :
+    (∃ terms element, Term.properList? input = some terms ∧ element ∈ terms ∧
+        (match Term.properList? input with
+          | some (head :: tail) => Except.ok (tail.foldl (fun kept x => if choose x kept then x else kept) head)
+          | _ => .error (.error (.atom "function_clause")) : Except Exception Term) = .ok element) ∨
+      (match Term.properList? input with
+        | some (head :: tail) => Except.ok (tail.foldl (fun kept x => if choose x kept then x else kept) head)
+        | _ => .error (.error (.atom "function_clause")) : Except Exception Term) =
+        .error (.error (.atom "function_clause")) := by
+  cases Term.properList? input with
+  | none => exact .inr rfl
+  | some terms =>
+    cases terms with
+    | nil => exact .inr rfl
+    | cons head tail => exact .inl ⟨_, _, rfl, foldl_choose_mem choose head tail, rfl⟩
+
+public theorem _root_.Erlang.lists.«min/1_marked».equivariant (ρ : Renaming) (input : Term) :
+    XRel ρ (Erlang.lists.«min/1_marked» input) (Erlang.lists.«min/1_marked» (input.rename ρ)) :=
+  element_marked ρ input Erlang.lists.«min/1»
+    (chosen_or_raises input fun x kept => (Term.compare (Term.fuel x kept) x kept).isLT)
+
+public theorem _root_.Erlang.lists.«max/1_marked».equivariant (ρ : Renaming) (input : Term) :
+    XRel ρ (Erlang.lists.«max/1_marked» input) (Erlang.lists.«max/1_marked» (input.rename ρ)) :=
+  element_marked ρ input Erlang.lists.«max/1»
+    (chosen_or_raises input fun x kept => (Term.compare (Term.fuel x kept) x kept).isGT)
+
 public theorem _root_.Erlang.lists.«keyfind/3».equivariant (ρ : Renaming) (key position : Term) :
     ∀ list : Term, XRel ρ (Erlang.lists.«keyfind/3» key position list)
       (Erlang.lists.«keyfind/3» (key.rename ρ) (position.rename ρ) (list.rename ρ))

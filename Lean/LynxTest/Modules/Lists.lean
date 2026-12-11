@@ -105,6 +105,48 @@ theorem sort_improper :
     «sort/1» .nil = .ok .nil ∧ «usort/1» .nil = .ok .nil := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> cbv
 
+-- Expected values from `lists:min/1` and `lists:max/1` on OTP 29.
+theorem min_max_values :
+    «min/1» (Term.list [.integer 3]) = .ok (.integer 3) ∧
+    «max/1» (Term.list [.integer 3]) = .ok (.integer 3) ∧
+    «min/1» (Term.list [.integer 3, .integer 1, .integer 2]) = .ok (.integer 1) ∧
+    «max/1» (Term.list [.integer 3, .integer 1, .integer 2]) = .ok (.integer 3) ∧
+    «min/1» (Term.list [.integer (-1), .integer (-5), .integer 0]) = .ok (.integer (-5)) ∧
+    «max/1» (Term.list [.integer (-1), .integer (-5), .integer 0]) = .ok (.integer 0) ∧
+    «min/1» (Term.list [.atom "a", .integer 1, .tuple #[]]) = .ok (.integer 1) ∧
+    «max/1» (Term.list [.atom "a", .integer 1, .tuple #[]]) = .ok (.tuple #[]) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> cbv
+
+/-- Of terms that compare equal (`==`), the first wins: `lists:min([1, 1.0])` and
+`lists:max([1, 1.0])` are `1`, and `lists:min([2, 1.0, 1])` is `1.0`. -/
+theorem min_max_keep_first :
+    «min/1» (Term.list [.integer 1, .float floatOne]) = .ok (.integer 1) ∧
+    «max/1» (Term.list [.integer 1, .float floatOne]) = .ok (.integer 1) ∧
+    «min/1» (Term.list [.float floatOne, .integer 1]) = .ok (.float floatOne) ∧
+    «max/1» (Term.list [.float floatOne, .integer 1]) = .ok (.float floatOne) ∧
+    «min/1» (Term.list [.integer 2, .float floatOne, .integer 1]) = .ok (.float floatOne) ∧
+    «max/1» (Term.list [.integer 2, .float floatOne, .integer 1]) = .ok (.integer 2) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> cbv
+
+/-- Empty lists, improper lists and other terms raise `function_clause`. -/
+theorem min_max_raise :
+    «min/1» .nil = .error (.error (.atom "function_clause")) ∧
+    «max/1» .nil = .error (.error (.atom "function_clause")) ∧
+    «min/1» (.cons (.integer 1) (.integer 2)) = .error (.error (.atom "function_clause")) ∧
+    «max/1» (.cons (.integer 1) (.cons (.integer 2) (.integer 3))) =
+      .error (.error (.atom "function_clause")) ∧
+    «min/1» (.atom "foo") = .error (.error (.atom "function_clause")) ∧
+    «max/1» (.integer 5) = .error (.error (.atom "function_clause")) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> cbv
+
+theorem min_max_integers (x y z : Int) (xs : List Int) :
+    «min/1» (Term.list [.integer x, .integer y, .integer z]) = .ok (.integer (min (min x y) z)) ∧
+    «max/1» (Term.list [.integer x, .integer y, .integer z]) = .ok (.integer (max (max x y) z)) ∧
+    «min/1» (.cons (.integer x) (Term.list (xs.map .integer))) = .ok (.integer (xs.foldl min x)) := by
+  refine ⟨?_, ?_, by simp⟩
+  · simpa using «min/1_integers» x [y, z]
+  · simpa using «max/1_integers» x [y, z]
+
 run_cmd do
   LynxTest.ProofAudit.checkModule `Lynx.Modules.Erlang.lists
   LynxTest.ProofAudit.checkModule `LynxTest.Modules.Lists

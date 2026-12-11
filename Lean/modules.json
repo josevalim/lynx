@@ -47,7 +47,9 @@
  {"usort/1": {"pure": true, "marked": true},
   "sort/1": {"pure": true, "marked": true},
   "reverse/2": {"pure": true},
+  "min/1": {"pure": true, "marked": true},
   "member/2": {"pure": true},
+  "max/1": {"pure": true, "marked": true},
   "keymember/3": {"pure": true},
   "keyfind/3": {"pure": true}},
  "gen_server":
