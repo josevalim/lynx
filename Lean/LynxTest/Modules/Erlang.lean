@@ -651,6 +651,36 @@ theorem «length/1_lists» (left right : List Term) :
       .ok (.integer (left.length + right.length)) := by
   simp
 
+/-- On proper lists of integers, `erlang:'--'/2` erases the right list's elements one at a time. -/
+theorem «--/2_integers» (left right : List Int) :
+    «--/2» (Term.list (left.map .integer)) (Term.list (right.map .integer)) =
+      .ok (Term.list ((right.foldl List.erase left).map .integer)) := by
+  simp only [«--/2», Term.properList?_list, Term.equalExact_eq_decide]
+  congr 2
+  induction right generalizing left with
+  | nil => simp
+  | cons head rest ih =>
+    simp only [List.foldl_cons, List.map_cons, ← ih]
+    congr 1
+    rw [List.eraseP_map, List.erase_eq_eraseP]
+    congr 2
+    funext x
+    by_cases same : x = head
+    · simp [same]
+    · simp [same, Ne.symm same]
+
+/-- `erlang:'--'/2` erases only exactly equal elements, so floats do not erase integers. -/
+theorem «--/2_lists_exact» (integers : List Int) (floats : List Term.FiniteFloat) :
+    «--/2» (Term.list (integers.map .integer)) (Term.list (floats.map .float)) =
+      .ok (Term.list (integers.map .integer)) := by
+  simp only [«--/2», Term.properList?_list, Term.equalExact_eq_decide]
+  congr 2
+  induction floats with
+  | nil => rfl
+  | cons head rest ih =>
+    rw [List.map_cons, List.foldl_cons, List.eraseP_of_forall_not (by simp)]
+    exact ih
+
 theorem «length/1_returns_proper» (list : Term) (count : Int)
     (counted : «length/1» list = .ok (.integer count)) : 0 ≤ count ∧ Term.properList? list ≠ none := by
   obtain ⟨elements, rfl, returned⟩ := «length/1_eq_ok».mp counted
