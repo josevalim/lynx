@@ -69,6 +69,7 @@
   "trunc/1": {"pure": true},
   "tl/1": {"pure": true},
   "throw/1": {"pure": true},
+  "spawn_opt/2": {"pure": false},
   "spawn_monitor/1": {"pure": false},
   "spawn_link/1": {"pure": false},
   "spawn/1": {"pure": false},

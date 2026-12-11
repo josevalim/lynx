@@ -115,11 +115,113 @@ theorem spawn_other_terms_badarg :
     Lynx.sequential («spawn/1» dispatcher (.atom "returns")) =
       .error (.error (.atom "badarg")) := by cbv
 
+/-- A child spawned with `spawn_opt/2`, which raises at once, linked and
+monitored by a parent trapping exits: the reply holds the monitor's reference,
+and the parent gets both an `EXIT` and a `DOWN` message, as the link and the
+monitor exist before the child runs. They come in that order, as OTP's
+`erts_continue_exit_process` sends link exits before the `DOWN` of the
+monitor the spawn created, and signals between two processes keep their
+order. -/
+private def linkedAndMonitored (options : Term) : Result := do
+  let _ ← «process_flag/2» dispatcher (.atom "trap_exit") (.atom "true")
+  let reply ← «spawn_opt/2» dispatcher raises options
+  let first ← receiveAny
+  let second ← receiveAny
+  pure (.tuple #[reply, first, second])
+
+private def exitedAndDown (outcome : Outcome Term) : Bool :=
+  let reply := Term.tuple #[.pid [1], .reference [1]]
+  let exited := Term.tuple #[.atom "EXIT", .pid [1], .tuple #[.atom "boom", .nil]]
+  let downed := down [1] [1] (.tuple #[.atom "boom", .nil])
+  only (.ok (.tuple #[reply, exited, downed])) outcome
+
+/-- `spawn_opt/2` links and monitors as the options say, in the same step as it
+spawns, ignoring the options that change no reply, and replies the PID alone
+without `monitor`. A linked child that raises takes a parent that does not
+trap exits down with its reason. -/
+theorem spawn_opt_links_and_monitors :
+    Concurrent.check (exitedAndDown ·.outcome) 32
+        (.start {} (linkedAndMonitored (Term.list [.atom "link", .atom "monitor"]))) = true ∧
+      Concurrent.check (exitedAndDown ·.outcome) 32
+        (.start {} (linkedAndMonitored (Term.list [.tuple #[.atom "priority", .atom "high"],
+          .tuple #[.atom "monitor", .nil], .tuple #[.atom "fullsweep_after", .integer 0],
+          .tuple #[.atom "link", .nil], .tuple #[.atom "message_queue_data", .atom "off_heap"]]))) = true ∧
+      Concurrent.check (only (.ok (.pid [1])) ·.outcome) 32
+        (.start {} («spawn_opt/2» dispatcher returns
+          (Term.list [.tuple #[.atom "fullsweep_after", .integer (2 ^ 59 - 1)]]))) = true ∧
+      Concurrent.check (only (.error (.exit (.tuple #[.atom "boom", .nil]))) ·.outcome) 32
+        (.start {} (do
+          let _ ← «spawn_opt/2» dispatcher raises (Term.list [.atom "link"])
+          receiveAny)) = true := by
+  decide +kernel
+
+/-- OTP checks the function before the options. Invalid options raise `badarg`,
+even after an option that is not modeled, which otherwise does not return. -/
+theorem spawn_opt_rejects :
+    Lynx.sequential («spawn_opt/2» dispatcher (.atom "returns") (.atom "invalid")) =
+        .error (.error (.atom "badarg")) ∧
+      Lynx.sequential («spawn_opt/2» dispatcher returns (.cons (.atom "link") (.atom "tail"))) =
+        .error (.error (.atom "badarg")) ∧
+      Lynx.sequential («spawn_opt/2» dispatcher returns (Term.list [.atom "linked"])) =
+        .error (.error (.atom "badarg")) ∧
+      Lynx.sequential («spawn_opt/2» dispatcher returns
+        (Term.list [.tuple #[.atom "priority", .atom "urgent"]])) = .error (.error (.atom "badarg")) ∧
+      Lynx.sequential («spawn_opt/2» dispatcher returns
+        (Term.list [.tuple #[.atom "fullsweep_after", .integer (-1)]])) = .error (.error (.atom "badarg")) ∧
+      Lynx.sequential («spawn_opt/2» dispatcher returns
+        (Term.list [.tuple #[.atom "fullsweep_after", .integer (2 ^ 59)]])) = .error (.error (.atom "badarg")) ∧
+      Lynx.sequential («spawn_opt/2» dispatcher returns
+        (Term.list [.tuple #[.atom "reply", .atom "yes"]])) = .error (.error (.atom "badarg")) ∧
+      Lynx.sequential («spawn_opt/2» dispatcher returns
+        (Term.list [.tuple #[.atom "reply_tag", .atom "tag"]])) = .error (.error (.atom "badarg")) ∧
+      Lynx.sequential («spawn_opt/2» dispatcher returns
+        (Term.list [.tuple #[.atom "link", .cons (.atom "priority") (.atom "tail")]])) =
+        .error (.error (.atom "badarg")) ∧
+      Lynx.sequential («spawn_opt/2» dispatcher returns
+        (Term.list [.tuple #[.atom "monitor", Term.list [.atom "alias"]]])) = .error (.error (.atom "badarg")) ∧
+      Lynx.sequential («spawn_opt/2» dispatcher returns
+        (Term.list [.tuple #[.atom "min_heap_size", .integer 1000], .atom "linked"])) =
+        .error (.error (.atom "badarg")) ∧
+      Lynx.sequential («spawn_opt/2» dispatcher returns
+        (Term.list [.tuple #[.atom "min_heap_size", .integer 1000]])) = .error .exhausted ∧
+      Lynx.sequential («spawn_opt/2» dispatcher returns
+        (Term.list [.tuple #[.atom "min_bin_vheap_size", .integer (2 ^ 52)]])) = .error .exhausted ∧
+      Lynx.sequential («spawn_opt/2» dispatcher returns
+        (Term.list [.tuple #[.atom "monitor", Term.list [.tuple #[.atom "tag", .atom "tag"]]],
+          .atom "monitor"])) = .error .exhausted ∧
+      Lynx.sequential («spawn_opt/2» dispatcher returns
+        (Term.list [.tuple #[.atom "monitor", Term.list [.tuple #[.atom "alias", .atom "demonitor"]]]])) =
+        .error .exhausted := by
+  repeat' apply And.intro
+  all_goals rfl
+
 /-- Monitoring a process that does not exist reports `noproc`. -/
 theorem monitor_missing_process :
     Lynx.sequential (do
       let _ ← «monitor/2» dispatcher (.atom "process") (.pid [99])
       receiveAny) = .ok (down [1] [99] (.atom "noproc")) := by cbv
+
+/-- Registered names, on their own or with the local node, ports, and time
+offset monitors are not modeled. OTP raises `badarg` for another node, as
+distribution is disabled, and for other kinds. -/
+theorem monitor_targets_not_modeled :
+    Lynx.sequential («monitor/2» dispatcher (.atom "process")
+        (.tuple #[.atom "server", .atom "nonode@nohost"])) = .error .exhausted ∧
+      Lynx.sequential («monitor/2» dispatcher (.atom "port") (.atom "server")) = .error .exhausted ∧
+      Lynx.sequential («monitor/2» dispatcher (.atom "port")
+        (.tuple #[.atom "server", .atom "nonode@nohost"])) = .error .exhausted ∧
+      Lynx.sequential («monitor/2» dispatcher (.atom "time_offset") (.atom "clock_service")) =
+        .error .exhausted ∧
+      Lynx.sequential («monitor/3» dispatcher (.atom "port") (.atom "server") .nil) = .error .exhausted ∧
+      Lynx.sequential («monitor/2» dispatcher (.atom "process")
+        (.tuple #[.atom "server", .atom "other@host"])) = .error (.error (.atom "badarg")) ∧
+      Lynx.sequential («monitor/2» dispatcher (.atom "port")
+        (.tuple #[.atom "server", .atom "other@host"])) = .error (.error (.atom "badarg")) ∧
+      Lynx.sequential («monitor/2» dispatcher (.atom "time_offset") (.atom "other")) =
+        .error (.error (.atom "badarg")) ∧
+      Lynx.sequential («monitor/2» dispatcher (.atom "process") (.tuple #[.atom "server"])) =
+        .error (.error (.atom "badarg")) := by
+  cbv
 
 /-- Flushing removes the monitor's `DOWN` message. -/
 theorem demonitor_flushes_down :
@@ -322,6 +424,22 @@ theorem exit_signal_to_others :
         let _ ← «exit_signal/2» dispatcher pid (.atom "kill")
         receiveAny
       | _ => pure .nil)) = true := by decide +kernel
+
+/-- `monitor/3` accepts priority, tags, and every kind of alias, as OTP's
+`erts_monitor_opts` does, but models only `{alias, demonitor}`. The others do
+not return, unless another option is invalid, which raises `badarg`. -/
+theorem monitor_options_not_modeled :
+    Lynx.sequential («monitor/3» dispatcher (.atom "process") (.pid [99])
+        (Term.list [.atom "priority"])) = .error .exhausted ∧
+      Lynx.sequential («monitor/3» dispatcher (.atom "process") (.pid [99])
+        (Term.list [.tuple #[.atom "tag", .atom "down"], .tuple #[.atom "alias", .atom "demonitor"]])) =
+        .error .exhausted ∧
+      Lynx.sequential («monitor/3» dispatcher (.atom "process") (.pid [99])
+        (Term.list [.atom "priority", .atom "invalid"])) = .error (.error (.atom "badarg")) ∧
+      Lynx.sequential («monitor/3» dispatcher (.atom "process") (.pid [99])
+        (Term.list [.tuple #[.atom "alias", .atom "explicit_unalias"], .atom "invalid"])) =
+        .error (.error (.atom "badarg")) := by
+  cbv
 
 /-- An alias delivers to its owner until the monitor ends. -/
 theorem alias_ends_with_demonitor :

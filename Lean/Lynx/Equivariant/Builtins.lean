@@ -55,7 +55,7 @@ open Lynx in
       · cases first with
         | atom name =>
           by_cases tag : name = "tag"
-          · subst tag; simp [Lynx.Term.monitorAlias, Lynx.Term.rename_tuple]
+          · subst tag; simp [Lynx.Term.monitorAlias, Lynx.Term.rename_tuple, ih]
           by_cases alias : name = "alias"
           · subst alias
             cases second with
@@ -63,9 +63,9 @@ open Lynx in
               by_cases demonitor : option = "demonitor"
               · subst demonitor; simp [Lynx.Term.monitorAlias, Lynx.Term.rename_tuple, ih]
               by_cases unalias : option = "explicit_unalias"
-              · subst unalias; simp [Lynx.Term.monitorAlias, Lynx.Term.rename_tuple]
+              · subst unalias; simp [Lynx.Term.monitorAlias, Lynx.Term.rename_tuple, ih]
               by_cases reply : option = "reply_demonitor"
-              · subst reply; simp [Lynx.Term.monitorAlias, Lynx.Term.rename_tuple]
+              · subst reply; simp [Lynx.Term.monitorAlias, Lynx.Term.rename_tuple, ih]
               simp [Lynx.Term.monitorAlias, Lynx.Term.rename_tuple, demonitor, unalias, reply]
             | _ => simp [Lynx.Term.monitorAlias, Lynx.Term.rename, Lynx.Term.mapNames,
                 Lynx.Term.mapNamesList]
@@ -73,7 +73,17 @@ open Lynx in
         | _ => simp [Lynx.Term.monitorAlias, Lynx.Term.rename, Lynx.Term.mapNames,
             Lynx.Term.mapNamesList]
       · simp [Lynx.Term.monitorAlias, Lynx.Term.rename_tuple]
+    | atom name =>
+      by_cases priority : name = "priority"
+      · subst priority; simp [Lynx.Term.monitorAlias, ih]
+      · simp [Lynx.Term.monitorAlias, priority]
     | _ => simp [Lynx.Term.monitorAlias, Lynx.Term.rename, Lynx.Term.mapNames]
+
+public theorem _root_.Lynx.Term.monitorTarget.equivariant (ρ : Lynx.Concurrent.Renaming) (owner : Lynx.PID)
+    (kind target : Lynx.Term) (alias : Bool) :
+    Lynx.Concurrent.Equivariant.Rel ρ owner (Lynx.Term.monitorTarget kind target alias)
+      (Lynx.Term.monitorTarget (kind.rename ρ) (target.rename ρ) alias) := by
+  lynx_injected_equivariant
 
 public theorem _root_.Erlang.erlang.«monitor/3».equivariant (ρ : Lynx.Concurrent.Renaming) (owner : Lynx.PID)
     (dispatcher : Lynx.Dispatcher) (kind target options : Lynx.Term) :
@@ -86,40 +96,10 @@ public theorem _root_.Erlang.erlang.«monitor/3».equivariant (ρ : Lynx.Concurr
     cases Lynx.Term.properList? options <;> simp [monitorAlias_rename]
   rw [same]
   generalize (Lynx.Term.properList? options).map Lynx.Term.monitorAlias = alias
-  have atom : ∀ (term : Lynx.Term) (name : String), term.rename ρ = .atom name ↔ term = .atom name := by
-    intro term name
-    constructor
-    · intro same
-      rw [← Lynx.Term.rename_atom ρ name] at same
-      exact Lynx.Term.rename_injective ρ same
-    · intro same; subst same; rfl
-  by_cases process : kind = .atom "process"
-  · subst process
-    cases target with
-    | pid pid =>
-      cases alias with
-      | some result =>
-        cases result with
-        | ok alias =>
-          exact Lynx.Concurrent.Equivariant.rel_request rfl fun _ => Lynx.Concurrent.Equivariant.rel_ok rfl
-        | error exception => cases exception <;> exact Lynx.Concurrent.Equivariant.rel_error rfl
-      | none => exact Lynx.Concurrent.Equivariant.rel_error rfl
-    | atom name =>
-      rcases alias with _ | ⟨exception | alias⟩
-      · exact Lynx.Concurrent.Equivariant.rel_error rfl
-      · cases exception <;> exact Lynx.Concurrent.Equivariant.rel_error rfl
-      · exact Lynx.Concurrent.Equivariant.rel_error rfl
-    | _ =>
-      rcases alias with _ | ⟨exception | alias⟩
-      all_goals first
-        | exact Lynx.Concurrent.Equivariant.rel_error rfl
-        | (cases exception <;> exact Lynx.Concurrent.Equivariant.rel_error rfl)
-  · have renamed : kind.rename ρ ≠ .atom "process" := fun same => process ((atom _ _).mp same)
-    rcases alias with _ | ⟨exception | alias⟩
-    · split <;> rename_i same <;> (try simp_all) <;> exact Lynx.Concurrent.Equivariant.rel_error rfl
-    · cases exception
-      all_goals (split <;> rename_i same <;> (try simp_all) <;> exact Lynx.Concurrent.Equivariant.rel_error rfl)
-    · split <;> rename_i same <;> (try simp_all) <;> exact Lynx.Concurrent.Equivariant.rel_error rfl
+  rcases alias with _ | ⟨exception | alias⟩
+  · exact Lynx.Concurrent.Equivariant.rel_error rfl
+  · cases exception <;> exact Lynx.Concurrent.Equivariant.rel_error rfl
+  · exact Lynx.Term.monitorTarget.equivariant ρ owner kind target alias
 
 end Lynx.Equivariance.Builtins
 
@@ -1652,6 +1632,147 @@ public theorem _root_.Erlang.erlang.«spawn_monitor/1».equivariant (ρ : Renami
       exact rel_ok (by simp [Renaming.envOf, Renaming.ref, fits.owned])
     | succ => exact rel_error rfl
   | _ => exact rel_error rfl
+
+/-! Spawn options hold no names, so renaming them changes nothing they read. -/
+
+private theorem spawnListOptions_rename (ρ : Renaming) {valid : Term → Bool}
+    (renamed : ∀ option, valid (option.rename ρ) = valid option) (reason : String) :
+    ∀ options : List Term,
+      Term.spawnListOptions valid reason (Term.renameList ρ options) =
+        Term.spawnListOptions valid reason options
+  | [] => rfl
+  | option :: rest => by
+    simp only [Term.renameList_cons, Term.spawnListOptions, renamed,
+      spawnListOptions_rename ρ renamed reason rest]
+
+private theorem spawnNestedOptions_rename (ρ : Renaming) {valid : Term → Bool}
+    (renamed : ∀ option, valid (option.rename ρ) = valid option) (reason : String) (value : Term) :
+    Term.spawnNestedOptions valid reason (value.rename ρ) = Term.spawnNestedOptions valid reason value := by
+  unfold Term.spawnNestedOptions
+  rw [properList?_rename]
+  cases Term.properList? value with
+  | none => rfl
+  | some options =>
+    simp only [Option.map_some]
+    exact spawnListOptions_rename ρ renamed reason options
+
+private theorem spawnLinkOption_rename (ρ : Renaming) (option : Term) :
+    Term.spawnLinkOption (option.rename ρ) = Term.spawnLinkOption option := by
+  cases option with
+  | atom name => rw [Term.rename_atom]
+  | tuple elements => rcases elements with ⟨⟩; simp [Term.spawnLinkOption]
+  | function _ _ _ _ captures => rcases captures with ⟨⟩; simp [Term.spawnLinkOption]
+  | _ => simp [Term.spawnLinkOption]
+
+private theorem spawnMonitorOption_rename (ρ : Renaming) (option : Term) :
+    Term.spawnMonitorOption (option.rename ρ) = Term.spawnMonitorOption option := by
+  cases option with
+  | atom name => rw [Term.rename_atom]
+  | tuple elements =>
+    rcases elements with ⟨_ | ⟨first, _ | ⟨second, _ | ⟨third, more⟩⟩⟩⟩
+    · rfl
+    · simp [Term.spawnMonitorOption, Term.rename_tuple]
+    · cases first with
+      | atom name =>
+        by_cases tag : name = "tag"
+        · subst tag; simp [Term.spawnMonitorOption, Term.rename_tuple]
+        by_cases alias : name = "alias"
+        · subst alias
+          cases second with
+          | atom mode => simp [Term.rename_tuple]
+          | _ => simp [Term.spawnMonitorOption, Term.rename, Term.mapNames, Term.mapNamesList]
+        · simp [Term.spawnMonitorOption, Term.rename_tuple, tag, alias]
+      | _ => simp [Term.spawnMonitorOption, Term.rename, Term.mapNames, Term.mapNamesList]
+    · simp [Term.spawnMonitorOption, Term.rename_tuple]
+  | function _ _ _ _ captures => rcases captures with ⟨⟩; simp [Term.spawnMonitorOption]
+  | _ => simp [Term.spawnMonitorOption]
+
+private theorem spawnAtomOption_rename (ρ : Renaming) (names : List String) (value : Term) :
+    Term.spawnAtomOption names (value.rename ρ) = Term.spawnAtomOption names value := by
+  cases value with
+  | atom name => rw [Term.rename_atom]
+  | tuple elements => rcases elements with ⟨⟩; simp [Term.spawnAtomOption]
+  | function _ _ _ _ captures => rcases captures with ⟨⟩; simp [Term.spawnAtomOption]
+  | _ => simp [Term.spawnAtomOption]
+
+private theorem spawnSizeOption_rename (ρ : Renaming) (value : Term) :
+    Term.spawnSizeOption (value.rename ρ) = Term.spawnSizeOption value := by
+  cases value with
+  | integer n => rw [Term.rename_integer]
+  | tuple elements => rcases elements with ⟨⟩; simp [Term.spawnSizeOption]
+  | function _ _ _ _ captures => rcases captures with ⟨⟩; simp [Term.spawnSizeOption]
+  | _ => simp [Term.spawnSizeOption]
+
+private theorem spawnTupleOption_rename (ρ : Renaming) (name : String) (value : Term) :
+    Term.spawnTupleOption name (value.rename ρ) = Term.spawnTupleOption name value := by
+  unfold Term.spawnTupleOption
+  split <;> first
+    | rfl
+    | rw [spawnNestedOptions_rename ρ (spawnLinkOption_rename ρ)]
+    | rw [spawnNestedOptions_rename ρ (spawnMonitorOption_rename ρ)]
+    | rw [spawnAtomOption_rename]
+    | rw [spawnSizeOption_rename]
+
+private theorem spawnOption_rename (ρ : Renaming) (option : Term) :
+    Term.spawnOption (option.rename ρ) = Term.spawnOption option := by
+  cases option with
+  | atom name => rw [Term.rename_atom]
+  | tuple elements =>
+    rcases elements with ⟨_ | ⟨first, _ | ⟨second, _ | ⟨third, more⟩⟩⟩⟩
+    · rfl
+    · simp [Term.spawnOption, Term.rename_tuple]
+    · cases first with
+      | atom name => simp [Term.spawnOption, Term.rename_tuple, spawnTupleOption_rename]
+      | _ => simp [Term.spawnOption, Term.rename, Term.mapNames, Term.mapNamesList]
+    · simp [Term.spawnOption, Term.rename_tuple]
+  | function _ _ _ _ captures => rcases captures with ⟨⟩; simp [Term.spawnOption]
+  | _ => simp [Term.spawnOption]
+
+private theorem spawnOptions_rename (ρ : Renaming) : ∀ options : List Term,
+    Term.spawnOptions (Term.renameList ρ options) = Term.spawnOptions options
+  | [] => rfl
+  | option :: rest => by
+    simp only [Term.renameList_cons, Term.spawnOptions, spawnOption_rename, spawnOptions_rename ρ rest]
+
+private theorem spawnable_rename (ρ : Renaming) (child : Term) :
+    Term.spawnable (child.rename ρ) = Term.spawnable child := by
+  cases child with
+  | tuple elements =>
+    rcases elements with ⟨_ | ⟨first, _ | ⟨second, _ | ⟨third, more⟩⟩⟩⟩
+    · rfl
+    · simp [Term.spawnable, Term.rename_tuple]
+    · cases first <;> cases second <;>
+        simp [Term.spawnable, Term.rename, Term.mapNames, Term.mapNamesList]
+    · simp [Term.spawnable, Term.rename_tuple]
+  | function _ _ _ _ captures => rcases captures with ⟨⟩; simp [Term.spawnable]
+  | _ => simp [Term.spawnable]
+
+public theorem _root_.Erlang.erlang.«spawn_opt/2».equivariant (ρ : Renaming) (owner : PID)
+    (dispatcher : Dispatcher) (child options : Term) (dispatching : dispatcher.Equivariant ρ) :
+    Rel ρ owner (Erlang.erlang.«spawn_opt/2» dispatcher child options)
+      (Erlang.erlang.«spawn_opt/2» dispatcher (child.rename ρ) (options.rename ρ)) := by
+  have parsed : (Term.properList? (options.rename ρ)).map Term.spawnOptions =
+      (Term.properList? options).map Term.spawnOptions := by
+    rw [properList?_rename]
+    cases Term.properList? options <;> simp [spawnOptions_rename]
+  unfold Erlang.erlang.«spawn_opt/2»
+  rw [spawnable_rename, parsed]
+  by_cases spawnable : Term.spawnable child
+  · simp only [spawnable, ↓reduceIte]
+    generalize (Term.properList? options).map Term.spawnOptions = spawned
+    rcases spawned with _ | ⟨(_ | _) | spawn⟩
+    · exact rel_error rfl
+    · exact rel_error rfl
+    · exact rel_error rfl
+    · refine rel_schedule (fun pid => Dispatcher.call.equivariant dispatching pid _ #[]) fun pid => ?_
+      cases monitoring : spawn.monitor
+      · simp only [Bool.false_eq_true, ↓reduceIte]
+        exact rel_ok (by simp)
+      · simp only [↓reduceIte]
+        refine rel_bind_get fun env fits => ?_
+        exact rel_ok (by simp [Renaming.envOf, Renaming.ref, fits.owned])
+  · simp only [spawnable]
+    exact rel_error rfl
 
 /-- The errors decoding an atom name raises hold no names. -/
 private theorem utf8AtomChars_raises (ρ : Renaming) :
