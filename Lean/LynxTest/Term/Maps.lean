@@ -72,6 +72,35 @@ theorem entries_field {input key value : Term} (matched : Term.getMapKeys [key] 
   simp at found
   exact ⟨entries, rfl, found⟩
 
+theorem proper_list_decoded {input : Term} {elements : List Term}
+    (decoded : Term.properList? input = some elements) :
+    Term.properList? (.cons one input) = some (one :: elements) := by
+  obtain rfl := Term.properList?_eq_some.mp decoded
+  exact Term.properList?_list (one :: elements)
+
+theorem proper_list_improper (elements : List Term) :
+    Term.properList? (.cons one a) ≠ some elements := by
+  rw [Ne, Term.properList?_eq_some]
+  cases elements with
+  | nil => simp
+  | cons head rest => cases rest <;> simp [a]
+
+theorem lookup_reversed (key : Term) :
+    Term.mapLookup [(a, one), (b, two)].reverse key = Term.mapLookup [(a, one), (b, two)] key :=
+  Term.mapLookup_reverse _ (by simp [a, b]) key
+
+/-- Keys are distinct by exact equality, so `1` and `1.0` stay apart in reverse. -/
+theorem lookup_reversed_exact :
+    Term.mapLookup [(one, a), (.float floatOne, b)].reverse one = some a ∧
+    Term.mapLookup [(one, a), (.float floatOne, b)].reverse (.float floatOne) = some b := by
+  rw [Term.mapLookup_reverse _ (by simp [one]), Term.mapLookup_reverse _ (by simp [one])]
+  exact ⟨rfl, rfl⟩
+
+/-- With a repeated key, reversing finds the other binding. -/
+theorem lookup_reversed_repeated :
+    Term.mapLookup [(a, one), (a, two)].reverse a = some two ∧
+    Term.mapLookup [(a, one), (a, two)] a = some one := ⟨rfl, rfl⟩
+
 end LynxTest.Term.Maps
 
 run_cmd do

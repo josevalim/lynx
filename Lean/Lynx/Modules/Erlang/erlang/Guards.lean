@@ -666,6 +666,32 @@ def «map_get/2» (key input : Term) : Except Exception Term :=
     | none => throw (.error (.tuple #[.atom "badkey", key]))
   | _ => throw (.error (.tuple #[.atom "badmap", input]))
 
+/-- `map_get/2` returns the value a key looks up in a map. -/
+theorem «map_get/2_found» {key value : Term} {entries : List (Term × Term)}
+    (found : Term.mapLookup entries key = some value) : «map_get/2» key (.map entries) = .ok value := by
+  simp only [Term.mapLookup, Option.map_eq_some_iff] at found
+  obtain ⟨entry, hit, rfl⟩ := found
+  simp only [«map_get/2», hit]
+
+/-- `map_get/2` returns exactly for a map in which the key looks up the value. -/
+theorem «map_get/2_eq_ok» {key input value : Term} :
+    «map_get/2» key input = .ok value ↔
+      ∃ entries, input = .map entries ∧ Term.mapLookup entries key = some value := by
+  constructor
+  · intro returned
+    cases input with
+    | map entries =>
+      refine ⟨entries, rfl, ?_⟩
+      simp only [«map_get/2»] at returned
+      split at returned
+      · rename_i entry hit
+        cases returned
+        simp only [Term.mapLookup, hit, Option.map_some]
+      · cases returned
+    | _ => cases returned
+  · rintro ⟨entries, rfl, found⟩
+    exact «map_get/2_found» found
+
 def «is_map_key/2» (key input : Term) : Except Exception Term :=
   match input with
   | .map entries => .ok (if entries.any (fun entry => Term.equalExact (Term.fuel key entry.1) key entry.1)

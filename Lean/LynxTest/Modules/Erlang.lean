@@ -713,6 +713,22 @@ theorem «map_get/2_after_put» (entries : List (Term × Term)) (key value : Ter
   obtain ⟨entry, found, rfl⟩ := lookup
   simp only [Erlang.maps.«put/3», Except.ok_bind, «map_get/2», found]
 
+theorem «map_get/2_found_after_put» (entries : List (Term × Term)) (key value : Term) :
+    «map_get/2» key (.map (Term.mapPut key value entries)) = .ok value :=
+  «map_get/2_found» (by simp)
+
+theorem «map_get/2_returns_lookup» {input key value : Term} (got : «map_get/2» key input = .ok value) :
+    ∃ entries, input = .map entries ∧ Term.mapLookup entries key = some value :=
+  «map_get/2_eq_ok».mp got
+
+/-- `map_get/2` looks keys up exactly: the integer `1` does not find the key `1.0`. -/
+theorem «map_get/2_exact» (value : Term) :
+    «map_get/2» (.integer 1) (.map [(.float ⟨false, 1023, 0⟩, value)]) ≠ .ok value := by
+  rw [Ne, «map_get/2_eq_ok»]
+  rintro ⟨entries, same, found⟩
+  cases same
+  simp [Term.mapLookup] at found
+
 theorem «map_size/1_shadowed_and_exact_keys» :
     «map_size/1» (.map [(.integer 1, .nil), (.integer 1, .atom "new"),
       (.float ⟨false, 1023, 0⟩, .nil)]) = .ok (.integer 2) ∧

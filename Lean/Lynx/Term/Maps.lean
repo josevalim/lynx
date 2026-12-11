@@ -75,6 +75,50 @@ theorem getMapKeys_arity (keys : List Term) (input : Term)
 @[simp] theorem properList?_list (elements : List Term) : properList? (list elements) = some elements := by
   induction elements <;> simp_all [properList?]
 
+private theorem eq_list_of_properList? : (term : Term) → (elements : List Term) →
+    properList? term = some elements → term = list elements
+  | .nil, elements, decoded => by
+    simp only [properList?, Option.some.injEq] at decoded
+    simp [← decoded]
+  | .cons head tail, elements, decoded => by
+    cases rest : properList? tail with
+    | none => simp [properList?, rest] at decoded
+    | some others =>
+      simp only [properList?, rest, Option.map_some, Option.some.injEq] at decoded
+      subst decoded
+      simp [eq_list_of_properList? tail others rest]
+  | .integer _, _, decoded | .float _, _, decoded | .atom _, _, decoded
+  | .reference _, _, decoded | .function .., _, decoded | .pid _, _, decoded
+  | .tuple _, _, decoded | .map _, _, decoded | .bitstring .., _, decoded => by
+    simp [properList?] at decoded
+
+/-- A term decodes to elements exactly when it is the proper list of them. -/
+theorem properList?_eq_some {term : Term} {elements : List Term} :
+    properList? term = some elements ↔ term = list elements := by
+  constructor
+  · exact eq_list_of_properList? term elements
+  · rintro rfl
+    exact properList?_list elements
+
+/-- Reversing entries whose keys are distinct finds the same bindings, as
+building a map from a list it reversed does. -/
+theorem mapLookup_reverse (entries : List (Term × Term))
+    (distinct : entries.Pairwise fun a b => compareExact (fuel a.1 b.1) a.1 b.1 ≠ .eq) (key : Term) :
+    mapLookup entries.reverse key = mapLookup entries key := by
+  induction entries with
+  | nil => rfl
+  | cons entry rest ih =>
+    obtain ⟨apart, distinct⟩ := List.pairwise_cons.mp distinct
+    rw [List.reverse_cons, mapLookup_append, ih distinct]
+    by_cases same : compareExact (fuel key entry.1) key entry.1 = .eq
+    · have absent : mapLookup rest key = none := by
+        rw [mapLookup_congr same, ← Option.not_isSome_iff_eq_none, mapLookup_isSome]
+        rintro ⟨other, member, found⟩
+        exact apart other member found
+      rw [absent]
+      simp [mapLookup, same]
+    · simp [mapLookup, same]
+
 /-- Lists of pairs decode to their pairs. -/
 @[simp] theorem pairList?_list (pairs : List (Term × Term)) :
     pairList? (list (pairs.map fun pair => .tuple #[pair.1, pair.2])) = some pairs := by
