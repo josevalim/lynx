@@ -15,9 +15,11 @@ translation fixtures from the repository root as appropriate:
 
 If both change, regenerate JSON first, then Lean.
 
-Unit test relevant Core-to-JSON translation details directly in `test/lynx/core_to_leanj_test.exs`,
-The integration test should focus exclusively on the translation fixtures which
-validate Erlang code against the generated JSON and Lean sources (plus elaboration).
+Unit test relevant Core-to-JSON translation details directly in
+`test/lynx/core_to_leanj_test.exs`. The integration test should focus exclusively
+on the translation fixtures which validate Erlang code against the generated JSON
+and Lean sources (plus elaboration).
+
 Test Lean runtime features and their properties in Lean's `LynxTest/` suite,
 including kernel-checked proofs and axiom audits.
 
@@ -30,56 +32,41 @@ All package paths below are relative to `Lean/`.
 
 The Erlang Term definition and its general properties are defined
 in `Lynx/Term.lean` and within the `Lynx/Term/` directory.
-`Lynx.Term` re-exports `Term.induct` for structural proofs over nested term fields.
-Keep `Lynx.Term` focused on runtime definitions and foundational comparison,
-monad, and purity facts. Put laws about Erlang operations in the corresponding
-`Erlang.*` module.
 
 Public executable definitions in `Erlang.*` must correspond to existing Erlang
 functions. Put translation and runtime helpers in `Lynx.*`, such as `Lynx.Term`,
 instead of adding helper functions to `Erlang.maps` or other Erlang modules.
+`LynxTest/PublicApi.lean` checks that every public definition in `Erlang.*`
+names a function with its arity.
 
-Use Lean's `module` system with explicit `public` declarations and deliberate
-`public import` re-exports. Update `LynxTest/PublicApi.lean` for exported API
-changes. Its snapshot checks actual public declarations, except the runtime's
-(described below), which are public by default. Those of the concurrency model
-(`Lynx.Concurrent`) that are public only for the kernel to unfold are checked by
-count, and those that public statements outside it, the docs or the runner name
-are listed. Keep implementation details private.
+Use Lean's `module` system. Outside the runtime, declarations are private
+unless deliberately marked `public`, and modules re-export only through
+deliberate `public import`s. `LynxTest/PublicApi.lean` snapshots those public
+declarations, so update it when they change. The concurrency model
+(`Lynx.Concurrent`) is public so the kernel can unfold it, and the snapshot
+only counts its declarations, except for those that are part of its interface.
 
-Client code, translated programs, integration proofs, and benchmarks must use
-ordinary imports of the public Lynx and Erlang entry points. Do not use
-`import all` on runtime library modules to bypass their public proof interface.
-The runtime (`Lynx/Term.lean`, `Lynx/Term/**` but the runner and the float
-rounding proofs, and `Lynx/Modules/**`) is public and exposed by default: each
-module opens with `@[expose] public section`, so every function translated
-code can call, and every definition those reach, has a body the kernel unfolds
-as it evaluates programs. Helpers are therefore public, and so go in `Lynx.*`,
-named after the file they serve (`Lynx.Binary`, `Lynx.Conversions`,
-`Lynx.Hashing`, `Lynx.Sets`), which `LynxTest/PublicApi.lean` checks. Define
-them by structural recursion or fuel: the kernel reduces well-founded recursion
-only over a `Nat` measure (`WellFounded.Nat.fix`). Opt out explicitly, with
-`opaque` or `@[no_expose]`, and keep helpers only proofs use private.
-`lynx_internal_equivariant_remaining` checks that the kernel can unfold what
-the functions translated code calls and the concurrency model's checks reach,
-Lean's definitions included, and fails on a hidden definition that `unexposed`
-(`Lynx/Equivariant/Builtins.lean`) does not list: those opaque on purpose,
-float arithmetic and parsing, Lean's, and the hashes of memoization, which the
-kernel never computes. These bodies are exposed for evaluation, not as an
-interface for proofs: state public lemmas for what proofs need of them, and
-outside the module that defines them prefer those lemmas to unfolding them in
-new proofs, as `lib/lynx.ex` advises users. The equivariance automation, which
-walks their bodies, is the exception.
-`import all` is reserved for intentional dependencies within the implementation
-and for proof audits that inspect private declarations in test modules.
+The runtime (`Lynx/Term*`) is instead public and exposed by default: each module
+opens with `@[expose] public section`, so every function translated code can call,
+and every definition those reach, has a body the kernel unfolds as it evaluates programs.
+Its helpers are therefore public too, so name them after the file they serve
+(`Lynx.Binary`, `Lynx.Conversions`, etc), and define them by structural recursion
+or fuel. Opt out explicitly, with `opaque` or `@[no_expose]`, and keep helpers
+that only proofs use private. The floating point model is the exception.
+
+Client code, translated programs and integration proofs use ordinary imports
+of the public Lynx and Erlang entry points. Import only the `Std` modules you
+need, such as `Std.Data.HashMap`. `import all` is reserved for intentional
+dependencies within the implementation and for proof audits that inspect private
+declarations in test modules, never to bypass the runtime's proof interface.
 
 ### Erlang functions
 
 Model every Erlang function, and every change to one, from OTP's source (check
 sibling directories named `otp`), not its documentation, and validate it by reference
 testing against the BEAM before committing: write a throwaway script that runs the
-same inputs through `erl` and through the Lean model (`lake env lean` on a file that
-evaluates it), and compare every result, including errors. Generate the inputs:
+same inputs through `erl`/`elixir` and through the Lean model (`lake env lean` on a
+file that evaluates it), and compare every result, including errors. Generate the inputs:
 edge cases (signs, zeros, small and big integer boundaries, unaligned bitstrings,
 improper lists, empty and large maps, atom keys) as well as random ones.
 
@@ -88,36 +75,31 @@ consider reporting it upstream. Model the intended behavior, cite the issue or
 pull request in the docstring and tests, and tell the user about bugs that are
 not yet reported.
 
+### Equivariance
+
+`lynx_internal_equivariant_remaining` checks that the kernel can unfold what
+the functions translated code calls and the concurrency model's checks reach.
+These bodies are exposed for evaluation, not as an interface for proofs: state
+public lemmas for what proofs need of them. The equivariance automation, which
+walks their bodies, is the exception.
+
 Laws over any number of turns merge configurations that differ only by a
 renaming of pids and references, so the code they reach may compare pids and
 references for equality alone. Any built-in that exposes more of them, such as
-ordering or hashing them, enumerating a map holding them, encoding them,
-converting them to or from lists or strings, or reading the numbers they hold,
+ordering or hashing them, enumerating a map holding them, encoding them, etc.,
 must have a marked variant `«f/n_marked»` beside it, in the same module and
-namespace (see `Lynx.Term.Marked`). The variant exhausts when an operand holds
-a pid or reference (always, for built-ins that forge them), and otherwise is
-the built-in. `modules.json` lists which built-ins have one, and the translator
-calls the marked variants in code those laws reach. `LynxTest/Observing.lean`
-fails when a built-in, or a runtime helper translated code calls, reaches an
-opaque order, map enumeration or identity hash without a marked variant. Add
-to `allowed` in that test only definitions whose results provably do not
-depend on what they observe.
+namespace (see `Lynx.Term.Marked`). `modules.json` lists which built-ins have
+one, and the translator calls the marked variants in code those laws reach.
+`LynxTest/Observing.lean` fails when a built-in, or a runtime helper translated
+code calls, reaches an opaque order, map enumeration or identity hash without a
+marked variant. Add to `allowed` in that test only definitions whose results
+provably do not depend on what they observe.
 
 Those laws also relate each function their programs run to its run on renamed
-arguments, so every built-in, and every helper the decoder emits to build or
-match bitstrings but those the tactic below unfolds, needs an equivariance
-lemma, on its marked variant when it has one: `f.equivariant`, or
-`f.equivariantResult` and `f.equivariantExcept` for a built-in over any monad,
-which translated code runs in `Result` or `Except`. `lynx_internal_equivariant_remaining`, at the end of
-`Lynx/Equivariant/Builtins.lean` and `Lynx/Equivariant/Servers.lean`, proves
-one from its definition for each that has none, and for the helpers in
-`Lynx.Binary`, `Lynx.Conversions`, `Lynx.Hashing`, `Lynx.Sets` and
-`Lynx.Term.Bitstring` they call, and fails on one it cannot prove. It follows
-matches, `if`s, steps in `Except`, `Result` and `Option`, and calls with
-lemmas, so write helpers by structural recursion rather than with folds or
-`mapM`. Prove by hand, before the command, a function or helper it cannot
-prove, in `Lynx/Equivariant/Builtins.lean`, as `Lynx.Conversions.charList`,
-or in `Lynx/Equivariant/Servers.lean` for those of the modules after `later`.
+arguments, so every built-in, and every helper the decoder emits needs an
+equivariance lemma, on its marked variant when it has one: `f.equivariant`, or
+`f.equivariantResult` and `f.equivariantExcept` for a built-in over any monad.
+`lynx_internal_equivariant_remaining` also checks this property.
 
 ### Lemmas
 
@@ -140,8 +122,9 @@ states it.
 - Mark `@[simp]` only equations whose right side is simpler than their left,
   and check representative examples and their proof times after adding one.
 - Test a lemma on the inputs it rules in or out, such as exact against numeric
-  equality of keys, repeated keys or improper tails. Do not add tests that
-  only apply the lemma, restate it with `.mp`, or repeat an existing test.
+  equality of keys, repeated keys or improper tails. Do not add a test that
+  only applies the lemma, or one direction of it, nor one that repeats an
+  existing test.
 
 ### Concurrency
 
@@ -150,10 +133,11 @@ Processes are modeled by the labelled transition system in `Lynx/Concurrent.lean
 `Lynx.Concurrent.check` (`Lynx/Concurrent/Reduction.lean`), which explores with
 sleep sets and forced steps (`checkSleep`, `Lynx/Concurrent/Commute.lean`),
 through variants that skip the configurations they checked already
-(`checkMemo` and `checkGuided`, `Lynx/Concurrent/Memo.lean`). `checkSleep_sound` (`Lynx/Concurrent/Forced.lean`)
+(`checkMemo` and `checkGuided`, `Lynx/Concurrent/Memo.lean`).
+
+`checkSleep_sound` (`Lynx/Concurrent/Forced.lean`)
 proves it covers every run: steps apart by their frames commute
-(`Config.commutes_of_apart`, `Lynx/Concurrent/Frames.lean`, on
-`Lynx/Concurrent/Diamond.lean`), and every other step commutes with or absorbs a
+(`Config.commutes_of_apart`), and every other step commutes with or absorbs a
 forced step (`Config.forced_square`). Laws over any number of turns are proven
 by a closure search (`Lynx/Concurrent/Closure/Core.lean`, sound by `closed_sound`
 in `Lynx/Concurrent/Closure.lean`) over configurations up to renaming their pids
@@ -161,8 +145,7 @@ and references (`Lynx/Concurrent/Rename.lean`, `Lynx/Concurrent/Canonical.lean`)
 and the turns their loops have left (`Lynx/Concurrent/Turns.lean`). Laws over any
 number of clients and turns are proven from what each process records and sends
 (`Lynx/Concurrent/Publishes.lean`). Parity with OTP's behaviour is
-fundamental. Precision may be traded for proof performance, never parity.
-So a new process BIF, or a change to one, goes through every layer:
+fundamental. So a new process BIF, or a change to one, goes through every layer:
 
 1. Model OTP from its source, not its documentation, including the
    corner cases (dead targets, self-targets, exit signals racing the request,
@@ -176,17 +159,17 @@ So a new process BIF, or a change to one, goes through every layer:
    handles it (`State.handle`).
    Definitions that `check` evaluates use the list functions of
    `Lynx/Concurrent/Kernel.lean` rather than core's, as the kernel evaluates them
-   much faster; proofs rewrite them back with their `_eq` lemmas.
+   much faster. Proofs rewrite them back with their `_eq` lemmas.
 3. Give the request frames in `State.requestFrames`: for each process, once, the
    fields of its record the step reads and writes at the state, with `live` when
    it ends or starts the process, so that steps touching records apart commute
    without evaluating them. Frames are trusted only for steps `Config.confined`
    accepts: a step opts in once `Lynx/Concurrent/Frames.lean` proves it within
    its frames, and only where normalization (`State.normalize`) after it changes
-   no other record; other steps are compared by evaluating them. Frames that
-   declare too little are unsound; frames that declare too much, or unknown
-   frames, only cost exploration. Avoid steps that
-   read whether another process's queue is empty, which every signal changes.
+   no other record. Other steps are compared by evaluating them. Frames that
+   declare too little are unsound. Frames that declare too much, or unknown
+   frames, only cost exploration. Avoid steps that read whether another process's
+   queue is empty, which every signal changes.
    Termination (`Concurrent/Termination.lean`), traces (`Concurrent/Trace.lean`)
    and the runner (`Lynx/Term/Runner.lean`) must cover it too.
 4. Look for signals that do nothing now and never will. For example, a queued
@@ -233,7 +216,27 @@ So a new process BIF, or a change to one, goes through every layer:
 9. Measure the concurrent examples (`examples/concurrency`, `examples/elixir/task.exs`):
    explored configurations and kernel time, before and after.
 
-### Build time
+### Runner
+
+The runner (`Lynx/Runner`) decodes the JSON the translator sends into Lean,
+elaborates and audits the translated modules and their laws, and writes their
+artifacts. Laws with `trust: :native`, which some `server_law`s require, are
+checked in compiled code, so the runner links the runtime: `Lynx/Runner.lean`
+imports `Lynx.Modules`, which must import every model under `Lynx/Modules`
+(`LynxTest/PublicApi.lean` checks it).
+
+`lake check` exports the default `Lynx` target, with everything it imports, for
+the external checkers to replay and the runner is a separate target. Only the runner
+and equivariant targets can import Lean's elaborator (`Lean` and its submodules
+`Lean.Elab`, `Lean.Meta`, ...).
+
+## Building
+
+Run `lake build --wfail` and `lake test --wfail` from `Lean/` to check runtime
+proofs and axiom audits, and `mix test --warnings-as-errors` for the Elixir suite,
+so that warnings fail verification as they do in CI.
+
+### Build times
 
 Lean elaborates and kernel-checks a module's proofs in parallel, and Lake
 builds independent modules in parallel. Avoid what serializes or slows that
@@ -243,9 +246,8 @@ work:
   or `macro` after proofs. Lean waits for every proof before it to finish, so
   the cores idle while the slowest one does.
 - A module whose work runs one piece at a time: many proofs with large terms,
-  such as those `cbv` builds, whose kernel checks run in declaration order and
-  hold up any `decide +kernel` proof after them, or slow examples under
-  `#guard_msgs`, which elaborate on the main thread.
+  such as those `cbv` builds, whose kernel checks run in declaration order,
+  or slow examples under `#guard_msgs`, which elaborate on the main thread.
 - A module that imports what only a few of its declarations need. All of it
   waits for that import, though most of it could build alongside.
 - A module with much executable code. Lake compiles its code to C, and the C to
@@ -259,36 +261,17 @@ To see them, run `lake env lean -Dtrace.profiler=true
 CPU time, from `/usr/bin/time`, is close to its wall time runs one piece at a
 time.
 
-### Examples
+## Examples
 
-Do not add new examples unless explicitly requested. Existing examples may be
-run as regression checks.
-
-Integration examples go in `examples/` and use `Lynx.Case` to verify laws.
-Keep the implementation separate from its properties. Use `requires:` for input
-assumptions and `ensures:` for the expression to prove, with a `~LEAN` proof.
+Do not add new examples unless explicitly requested.
 
 When investigating a bug, state the intended general property and let verification
-fail on the buggy implementation. Do not replace it with a passing law asserting
-the incorrect behavior, or restrict its assumptions to exclude the bug. Concrete
-counterexamples belong in ordinary tests. Document intentional failing properties
-and the OTP version checked; do not use `sorry` or axioms to make them pass.
-
-Simplify or close impossible branches promptly after a case split. Preserve input
-variables needed for induction and avoid unnecessarily expanding shared binds.
-When adding simp rules or changing public proof interfaces, check representative
-guarantees and properties. Improving one proof can slow another.
+fail on the buggy implementation. Document intentional failing properties
+and the OTP version checked. Do not use `sorry` or axioms to make them pass.
 
 Run examples with `LYNX_DEBUG=lean LYNX_CACHE=0 mix run examples/<name>.exs` to
 measure verification without cached results, except those in `examples/deps/`,
 which install their dependencies with `Mix.install/2` and must run with `elixir`
-instead of `mix run`. Run `lake build --wfail` and `lake test --wfail` from
-`Lean/` to check runtime proofs and axiom audits, and `mix test
---warnings-as-errors` for the Elixir suite, so that warnings fail verification
-as they do in CI.
-
-**Proof performance is more important than executable runtime performance.**
-This priority concerns Lean's implementation and proof infrastructure.
-Integration examples may take time to verify.
+instead of `mix run`.
 
 **DO NOT ADD CO-AUTHORED TO ANY OF THE COMMITS. Use ASSISTED-BY attribution instead.**
