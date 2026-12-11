@@ -45,6 +45,7 @@ private meta def rendered : Except Exception Term → String
     | some text => text
     | none => String.ofList (bytes.toList.map fun byte => Char.ofNat byte.toNat)
   | .error (.error (.atom "badarg")) => "badarg"
+  | .error .exhausted => "exhausted"
   | _ => "invalid"
 
 private meta def integerCases : List (String × String) := [  ("+12", "12"),
@@ -121,8 +122,8 @@ private meta def shortCases : List (String × String) := [
   rendered (Erlang.erlang.«binary_to_float/1» (binary input)) == expected
 
 -- The last format selector wins, `compact` selects none, and a precision must be
--- a small integer. Formats other than `short` are outside the model and raise
--- `badarg` here, where OTP gives `1.00` for `[short, {decimals, 2}]` and
+-- a small integer. Formats other than `short` are not modeled and exhaust,
+-- where OTP gives `1.00` for `[short, {decimals, 2}]` and
 -- `1.00000000000000000000e+00` for `[]` and `[compact]`.
 private meta def shortOptionCases : List (Term × String) :=
   let short := Term.atom "short"
@@ -145,9 +146,10 @@ private meta def shortOptionCases : List (Term × String) :=
   (Term.list [.atom "foo", short], "badarg"),
   (.cons short compact, "badarg"),
   (short, "badarg"),
-  (Term.list [short, decimals 2], "badarg"),
-  (.nil, "badarg"),
-  (Term.list [compact], "badarg")]
+  (Term.list [short, decimals 2], "exhausted"),
+  (Term.list [scientific 3], "exhausted"),
+  (.nil, "exhausted"),
+  (Term.list [compact], "exhausted")]
 #guard shortOptionCases.all fun (options, expected) =>
   rendered (Erlang.erlang.«float_to_binary/2» (.float ⟨false, 1023, 0⟩) options) == expected
 #guard rendered (Erlang.erlang.«float_to_binary/2» (.integer 1) (Term.list [.atom "short"])) ==

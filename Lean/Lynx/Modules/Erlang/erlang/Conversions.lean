@@ -681,15 +681,29 @@ def _root_.Lynx.Conversions.shortOptions (short : Bool) : Term → Bool
       shortOptions false tail
   | _ => false
 
+/-- Whether `float_to_binary/2` accepts a proper list of options, whatever
+format they select: `short`, `compact`, and `{decimals, Digits}` and
+`{scientific, Digits}` with a small integer of 64-bit OTP. -/
+def _root_.Lynx.Conversions.floatOptions : Term → Bool
+  | .nil => true
+  | .cons (.atom "short") tail => floatOptions tail
+  | .cons (.atom "compact") tail => floatOptions tail
+  | .cons (.tuple ⟨[.atom mode, .integer digits]⟩) tail =>
+    (mode == "decimals" || mode == "scientific") && -2 ^ 59 ≤ digits && digits < 2 ^ 59 &&
+      floatOptions tail
+  | _ => false
+
 /-- `float_to_binary(Float, Options)` when the last format selector of
 `Options` is `short`, as `do_float_to_charbuf` in OTP's `erts/emulator/beam/bif.c`
 reads them. The other formats, the default one that `[]` and `[compact]` select,
-`{decimals, Digits}` and `{scientific, Digits}`, are outside this model and
-raise `badarg`, as do the options OTP rejects. -/
+`{decimals, Digits}` and `{scientific, Digits}`, are not modeled and do not
+return. Options OTP rejects raise `badarg`. -/
 public def «float_to_binary/2» : Term → Term → Except Exception Term
   | .float value, options =>
     if shortOptions false options then
       .ok (.bitstring ⟨(shortBytes value).toArray⟩ 0 (Term.Bitstring.valid_aligned _))
+    else if floatOptions options then
+      .error (Exception.exhaustedBy "float formats other than short are not modeled")
     else .error (.error (.atom "badarg"))
   | _, _ => .error (.error (.atom "badarg"))
 

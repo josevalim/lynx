@@ -19,16 +19,21 @@ which only spawning uses. -/
 namespace Lynx.Term
 
 /-- Whether monitor options create an alias. Aliases are only modeled with
-`demonitor`, and tags are not modeled; neither returns. -/
+`demonitor`. Other aliases, tags, and priority monitors are not modeled and do
+not return, unless another option is invalid, which OTP rejects first. -/
 def monitorAlias : List Term → Except Exception Bool
   | [] => .ok Bool.false
   | .tuple ⟨[.atom "alias", .atom "demonitor"]⟩ :: rest => (monitorAlias rest).map fun _ => Bool.true
-  | .tuple ⟨[.atom "alias", .atom "explicit_unalias"]⟩ :: _ =>
-    .error (Exception.exhaustedBy "monitor aliases other than demonitor are not modeled")
-  | .tuple ⟨[.atom "alias", .atom "reply_demonitor"]⟩ :: _ =>
-    .error (Exception.exhaustedBy "monitor aliases other than demonitor are not modeled")
-  | .tuple ⟨[.atom "tag", _]⟩ :: _ =>
-    .error (Exception.exhaustedBy "monitor tags are not modeled")
+  | .tuple ⟨[.atom "alias", .atom "explicit_unalias"]⟩ :: rest =>
+    (monitorAlias rest).bind fun _ =>
+      .error (Exception.exhaustedBy "monitor aliases other than demonitor are not modeled")
+  | .tuple ⟨[.atom "alias", .atom "reply_demonitor"]⟩ :: rest =>
+    (monitorAlias rest).bind fun _ =>
+      .error (Exception.exhaustedBy "monitor aliases other than demonitor are not modeled")
+  | .tuple ⟨[.atom "tag", _]⟩ :: rest =>
+    (monitorAlias rest).bind fun _ => .error (Exception.exhaustedBy "monitor tags are not modeled")
+  | .atom "priority" :: rest =>
+    (monitorAlias rest).bind fun _ => .error (Exception.exhaustedBy "priority monitors are not modeled")
   | _ :: _ => .error (.error (.atom "badarg"))
 
 /-- Checks `send/3` options. `noconnect` and `nosuspend` only change sends to
@@ -44,6 +49,116 @@ def sendOptions : List Term → Except Exception Unit
       (Exception.exhaustedBy
         "priority messages are not modeled")
   | _ :: _ => .error (.error (.atom "badarg"))
+
+/-! Spawn options, as OTP's `erts_parse_spawn_opts` reads them. An option
+fails with `none` when OTP rejects it, which raises `badarg`, and with the reason
+it is not modeled otherwise, which does not return unless another option is
+invalid, as OTP rejects those after reading every option. -/
+
+/-- Checks the elements of a list an option holds: `ok` when it is empty, the
+reason when each is `valid`, and `none` otherwise. -/
+def spawnListOptions (valid : Term → Bool) (reason : String) : List Term → Except (Option String) Unit
+  | [] => .ok ()
+  | option :: rest =>
+    if valid option then (spawnListOptions valid reason rest).bind fun _ => .error (some reason)
+    else .error none
+
+/-- The options `erts_monitor_opts` accepts. -/
+def spawnMonitorOption : Term → Bool
+  | .atom "priority" => true
+  | .tuple ⟨[.atom "alias", .atom "explicit_unalias"]⟩ => true
+  | .tuple ⟨[.atom "alias", .atom "demonitor"]⟩ => true
+  | .tuple ⟨[.atom "alias", .atom "reply_demonitor"]⟩ => true
+  | .tuple ⟨[.atom "tag", _]⟩ => true
+  | _ => false
+
+/-- The options `erts_link_opts` accepts. -/
+def spawnLinkOption : Term → Bool
+  | .atom "priority" => true
+  | _ => false
+
+/-- The value of an option that must be a proper list of options. -/
+def spawnNestedOptions (valid : Term → Bool) (reason : String) (value : Term) :
+    Except (Option String) Unit :=
+  match properList? value with
+  | some options => spawnListOptions valid reason options
+  | none => .error none
+
+/-- The value of an option that must be one of the given atoms. -/
+def spawnAtomOption (names : List String) : Term → Except (Option String) (SpawnOptions → SpawnOptions)
+  | .atom name => if names.contains name then .ok id else .error none
+  | _ => .error none
+
+/-- The value of `fullsweep_after`, a non-negative small integer, below
+`2 ^ 59` on 64-bit OTP. -/
+def spawnSizeOption : Term → Except (Option String) (SpawnOptions → SpawnOptions)
+  | .integer n => if 0 ≤ n ∧ n < 2 ^ 59 then .ok id else .error none
+  | _ => .error none
+
+/-- A `{Name, Value}` spawn option. Scheduling priorities, message queue
+placement, distribution, and full sweeps change no reply the model gives, so
+they change nothing. Heap sizes are not modeled: a maximum can kill the
+process, and a minimum beyond the largest heap OTP can grow to halts the
+runtime in `erts_next_heap_size`. Neither are schedulers, which depend on how
+many the runtime has. -/
+def spawnTupleOption (name : String) (value : Term) :
+    Except (Option String) (SpawnOptions → SpawnOptions) :=
+  match name with
+  | "link" => (spawnNestedOptions spawnLinkOption "priority links are not modeled" value).map
+    fun _ options => { options with link := true }
+  | "monitor" => (spawnNestedOptions spawnMonitorOption
+      "priority monitors, aliases, and tags of spawned processes are not modeled" value).map
+    fun _ options => { options with monitor := true }
+  | "priority" => spawnAtomOption ["low", "normal", "high", "max"] value
+  | "message_queue_data" => spawnAtomOption ["on_heap", "off_heap"] value
+  | "async_dist" => spawnAtomOption ["true", "false"] value
+  | "fullsweep_after" => spawnSizeOption value
+  | "min_heap_size" | "max_heap_size" | "min_bin_vheap_size" =>
+    .error (some "process heap sizes are not modeled")
+  | "scheduler" => .error (some "binding processes to schedulers is not modeled")
+  | _ => .error none
+
+/-- A spawn option. -/
+def spawnOption : Term → Except (Option String) (SpawnOptions → SpawnOptions)
+  | .atom "link" => .ok fun options => { options with link := true }
+  | .atom "monitor" => .ok fun options => { options with monitor := true }
+  | .tuple ⟨[.atom name, value]⟩ => spawnTupleOption name value
+  | _ => .error none
+
+/-- What `spawn/1` and `spawn_opt/2` spawn: a function value, or a
+`{Module, Function}` tuple. -/
+def spawnable : Term → Bool
+  | .function .. => true
+  | .tuple ⟨[.atom _, .atom _]⟩ => true
+  | _ => false
+
+/-- The options of `spawn_opt/2`, failing with `none` when one is invalid, and
+otherwise with the reason the first that is not modeled is not. -/
+def spawnOptions : List Term → Except (Option String) SpawnOptions
+  | [] => .ok {}
+  | option :: rest =>
+    match spawnOption option, spawnOptions rest with
+    | _, .error none => .error none
+    | .error none, _ => .error none
+    | .error reason, _ => .error reason
+    | .ok update, spawned => spawned.map update
+
+/-- Monitor a process, with an alias or not, as `monitor/2` and `monitor/3` do
+once their options are checked. Registered names, on their own or with the
+local node, ports, and time offset monitors are not modeled and do not return.
+Other nodes raise `badarg`, as distribution is disabled, and so do other
+targets and kinds. -/
+def monitorTarget (kind target : Term) (alias : Bool) : Result :=
+  match kind, target with
+  | .atom "process", .pid processId => .request (.monitor processId alias) .ok
+  | .atom "process", .atom _ | .atom "process", .tuple ⟨[.atom _, .atom "nonode@nohost"]⟩ => .error
+    (Exception.exhaustedBy
+      "processes registered by name are not modeled")
+  | .atom "port", .atom _ | .atom "port", .tuple ⟨[.atom _, .atom "nonode@nohost"]⟩ => .error
+    (Exception.exhaustedBy "ports are not modeled")
+  | .atom "time_offset", .atom "clock_service" => .error
+    (Exception.exhaustedBy "time offset monitors are not modeled")
+  | _, _ => .error (.error (.atom "badarg"))
 
 /-- Sending to a destination other than a pid or an alias. Registered names
 and `{Name, Node}` deliver, reply, or raise depending on what is registered and
@@ -197,28 +312,40 @@ def «spawn_monitor/1» (dispatcher : Dispatcher) (child : Term) : Result :=
         .ok (.tuple #[.pid pid, .reference (env.currentPid ++ [env.refCounter])])
   | _ => .error (.error (.atom "badarg"))
 
+/-- Spawn a function value, or a `{Module, Function}` tuple, applied to no
+arguments, as `spawn/1` does, linking or monitoring it in the same step as the
+options say (`Lynx.Term.spawnOptions`). With `monitor`, replies the child's
+PID and the monitor's reference, the caller's next one, and otherwise the PID.
+OTP checks the function before the options, and an invalid option raises
+`badarg`. -/
+def «spawn_opt/2» (dispatcher : Dispatcher) (child options : Term) : Result :=
+  if Term.spawnable child then
+    match (Term.properList? options).map Term.spawnOptions with
+    | some (.ok spawn) =>
+      .schedule spawn (dispatcher.call child #[]) fun pid =>
+        if spawn.monitor then do
+          let env ← get
+          .ok (.tuple #[.pid pid, .reference (env.currentPid ++ [env.refCounter])])
+        else .ok (.pid pid)
+    | some (.error (some reason)) => .error (Exception.exhaustedBy reason)
+    | _ => .error (.error (.atom "badarg"))
+  else .error (.error (.atom "badarg"))
+
 /-- Monitor a process. Monitoring a process that does not exist gets its
 `DOWN` message, with reason `noproc`, once the monitor signal is sent, which
 waits until the process is scheduled out or signals the same target again.
-Registered names are not modeled and do not return. -/
+Targets other than a pid are as in `Lynx.Term.monitorTarget`. -/
 def «monitor/2» (_ : Dispatcher) (kind target : Term) : Result :=
-  match kind, target with
-  | .atom "process", .pid pid => .request (.monitor pid false) .ok
-  | .atom "process", .atom _ => .error
-    (Exception.exhaustedBy
-      "processes registered by name are not modeled")
-  | _, _ => .error (.error (.atom "badarg"))
+  Term.monitorTarget kind target false
 
-/-- Monitor a process with options. With `{alias, demonitor}`, the reference
-also receives messages for the caller until the monitor ends. -/
+/-- Monitor a process with options, which OTP checks before the target. With
+`{alias, demonitor}`, the reference also receives messages for the caller until
+the monitor ends. -/
 def «monitor/3» (_ : Dispatcher) (kind target options : Term) : Result :=
-  match kind, target, (Term.properList? options).map Term.monitorAlias with
-  | .atom "process", .pid pid, some (.ok alias) => .request (.monitor pid alias) .ok
-  | .atom "process", .atom _, some (.ok _) => .error
-    (Exception.exhaustedBy
-      "processes registered by name are not modeled")
-  | _, _, some (.error .exhausted) => .error .exhausted
-  | _, _, _ => .error (.error (.atom "badarg"))
+  match (Term.properList? options).map Term.monitorAlias with
+  | some (.ok alias) => Term.monitorTarget kind target alias
+  | some (.error .exhausted) => .error .exhausted
+  | _ => .error (.error (.atom "badarg"))
 
 /-- End a monitor and its alias. -/
 def «demonitor/1» (_ : Dispatcher) (reference : Term) : Result :=

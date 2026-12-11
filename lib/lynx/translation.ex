@@ -24,6 +24,7 @@ defmodule Lynx.Translation do
     {:erlang, :spawn, 1} => {:concurrent, false},
     {:erlang, :spawn_link, 1} => {:concurrent, false},
     {:erlang, :spawn_monitor, 1} => {:concurrent, false},
+    {:erlang, :spawn_opt, 2} => {:concurrent, false},
     {:erlang, :send, 2} => {:concurrent, false},
     {:erlang, :send, 3} => {:concurrent, false},
     {:erlang, :monitor, 2} => {:concurrent, false},
