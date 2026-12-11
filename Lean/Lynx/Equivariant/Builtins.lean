@@ -1332,15 +1332,6 @@ public theorem _root_.Erlang.erlang.«map_size/1».equivariant (ρ : Renaming) (
     exact x_ok (Term.rename_integer _ _).symm
   | _ => exact x_error (by simp [Renaming.exception])
 
-public theorem _root_.Erlang.erlang.«is_map_key/2».equivariant (ρ : Renaming) (key input : Term) :
-    XRel ρ (Erlang.erlang.«is_map_key/2» key input) (Erlang.erlang.«is_map_key/2» (key.rename ρ) (input.rename ρ)) := by
-  cases input with
-  | map entries =>
-    simp only [Term.rename_map, Erlang.erlang.«is_map_key/2», Term.renameEntries_eq, List.any_map,
-      Function.comp_def, Term.fuel_rename, Term.equalExact_rename]
-    split <;> exact x_ok rfl
-  | _ => exact x_error (by simp [Renaming.exception])
-
 public theorem _root_.Erlang.sets.«size/1».equivariant (ρ : Renaming) (set : Term) :
     XRel ρ (Erlang.sets.«size/1» set) (Erlang.sets.«size/1» (set.rename ρ)) := by
   cases set with
