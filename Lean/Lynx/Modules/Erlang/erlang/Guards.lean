@@ -520,6 +520,45 @@ def «++/2» : Term → Term → Except Exception Term
       .ok (.cons head rest)
   | _, _ => throw (.error (.atom "badarg"))
 
+/-- Appending to a proper list puts its elements before the right operand,
+which may be any term. -/
+theorem «++/2_list» (elements : List Term) (right : Term) :
+    «++/2» (Term.list elements) right = .ok (elements.foldr .cons right) := by
+  induction elements <;> simp_all [«++/2»]
+
+@[simp] theorem «++/2_lists» (left right : List Term) :
+    «++/2» (Term.list left) (Term.list right) = .ok (Term.list (left ++ right)) := by
+  rw [«++/2_list»]
+  induction left <;> simp_all
+
+@[simp] theorem «++/2_list_nil» (elements : List Term) :
+    «++/2» (Term.list elements) .nil = .ok (Term.list elements) := by
+  simpa using «++/2_lists» elements []
+
+private theorem append_ok : (left right result : Term) → «++/2» left right = .ok result →
+    ∃ elements, left = Term.list elements ∧ result = elements.foldr .cons right
+  | .nil, _, _, returned => ⟨[], rfl, by simpa [«++/2»] using returned.symm⟩
+  | .cons head tail, right, result, returned => by
+    cases appended : «++/2» tail right with
+    | error => simp [«++/2», appended] at returned
+    | ok rest =>
+      obtain ⟨elements, rfl, rfl⟩ := append_ok tail right rest appended
+      simp [«++/2», appended] at returned
+      exact ⟨head :: elements, rfl, returned.symm⟩
+  | .integer _, _, _, returned | .float _, _, _, returned | .atom _, _, _, returned
+  | .reference _, _, _, returned | .function .., _, _, returned | .pid _, _, _, returned
+  | .tuple _, _, _, returned | .map _, _, _, returned | .bitstring .., _, _, returned => by
+    simp [«++/2»] at returned
+
+/-- Appending returns exactly when the left operand is a proper list. -/
+theorem «++/2_eq_ok» {left right result : Term} :
+    «++/2» left right = .ok result ↔
+      ∃ elements, left = Term.list elements ∧ result = elements.foldr .cons right := by
+  constructor
+  · exact append_ok left right result
+  · rintro ⟨elements, rfl, rfl⟩
+    exact «++/2_list» elements right
+
 /-- Removes, for each element of the right list, the first exactly equal element of the left one. -/
 def «--/2» (left right : Term) : Except Exception Term :=
   match Term.properList? left, Term.properList? right with
@@ -575,6 +614,34 @@ def «length/1» : Term → Except Exception Term
     let .integer n ← «length/1» tail | throw (.error (.atom "badarg"))
     .ok (.integer (n + 1))
   | _ => throw (.error (.atom "badarg"))
+
+@[simp] theorem «length/1_list» (elements : List Term) :
+    «length/1» (Term.list elements) = .ok (.integer elements.length) := by
+  induction elements <;> simp_all [«length/1»]
+
+private theorem length_ok : (list result : Term) → «length/1» list = .ok result →
+    ∃ elements, list = Term.list elements ∧ result = .integer elements.length
+  | .nil, _, returned => ⟨[], rfl, by simpa [«length/1»] using returned.symm⟩
+  | .cons head tail, result, returned => by
+    cases counted : «length/1» tail with
+    | error => simp [«length/1», counted] at returned
+    | ok count =>
+      obtain ⟨elements, rfl, rfl⟩ := length_ok tail count counted
+      simp [«length/1», counted] at returned
+      exact ⟨head :: elements, rfl, by simp [← returned]⟩
+  | .integer _, _, returned | .float _, _, returned | .atom _, _, returned
+  | .reference _, _, returned | .function .., _, returned | .pid _, _, returned
+  | .tuple _, _, returned | .map _, _, returned | .bitstring .., _, returned => by
+    simp [«length/1»] at returned
+
+/-- `length/1` returns exactly for proper lists, their number of elements. -/
+theorem «length/1_eq_ok» {list result : Term} :
+    «length/1» list = .ok result ↔
+      ∃ elements, list = Term.list elements ∧ result = .integer elements.length := by
+  constructor
+  · exact length_ok list result
+  · rintro ⟨elements, rfl, rfl⟩
+    exact «length/1_list» elements
 
 /-- Construct a tuple within the BEAM arity limit. -/
 def «make_tuple/2» (size value : Term) : Except Exception Term :=

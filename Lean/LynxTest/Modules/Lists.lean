@@ -16,6 +16,17 @@ theorem reverse_improper (a tail : Term) :
     «reverse/2» (.cons a (.atom "improper")) tail = .error (.error (.atom "badarg")) := by
   simp [«reverse/2»]
 
+theorem reverse_lists (elements tail : List Term) :
+    «reverse/2» (Term.list elements) .nil = .ok (Term.list elements.reverse) ∧
+    «reverse/2» (Term.list elements) (Term.list tail) = .ok (Term.list (elements.reverse ++ tail)) ∧
+    «reverse/2» (Term.list (elements ++ tail)) .nil =
+      .ok (Term.list (tail.reverse ++ elements.reverse)) := by
+  simp
+
+theorem reverse_onto_any_tail (elements : List Term) (last : Term) :
+    «reverse/2» (Term.list elements) last = .ok (elements.foldl (fun acc head => .cons head acc) last) :=
+  «reverse/2_list» elements last
+
 theorem keymember_finds_tuples :
     «keymember/3» (.atom "b") (.integer 1)
         (.cons (.atom "skipped") (.cons (.tuple #[.atom "b", .integer 2]) .nil)) = .ok Term.true ∧

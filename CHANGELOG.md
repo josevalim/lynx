@@ -23,6 +23,7 @@
 * Model `erlang:function_exported/3`, `erlang:module_loaded/1`, `erlang:send/3`, `erlang:list_to_tuple/1`, `erlang:atom_to_list/1`, `erlang:list_to_integer/1,2`, `erlang:integer_to_list/1,2`, `erlang:integer_to_binary/2`, `erlang:iolist_size/1`, `erlang:list_to_bitstring/1`, `erlang:binary_to_list/1`, `erlang:is_record/3`, `erlang:convert_time_unit/3`, `erts_internal:cmp_term/2`, `binary:copy/1,2`, `lists:sort/1`, `lists:usort/1`, `math:sqrt/1`, `sets:add_element/2`, `sets:del_element/2`, and `elixir_erl_pass` field access helpers
 * Model `demonitor` with `flush` in a single step, and on inactive monitors as Erlang/OTP does
 * State that float arithmetic, conversions, and square roots round to nearest, ties to even, with relative error bounds and exactness for representable results, and expose the lemmas of the exact float order
+* State what `erlang:length/1`, `erlang:'++'/2` and `lists:reverse/2` return on proper lists, and that `length/1` and `++/2` return only on proper lists
 * A call ascribed to `Result` elaborates whether the function translates to `Except` or `Result`, so postludes shared by groups can state its calls once
 * Speed up creating, appending, comparing, and matching byte-aligned bitstrings, and add a proof equation for little-endian integer fields
 * List the remote calls that reached translation errors in dependencies
