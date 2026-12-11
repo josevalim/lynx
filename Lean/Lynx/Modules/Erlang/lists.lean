@@ -40,6 +40,22 @@ def «member/2» : Term → Term → Except Exception Term
     if Term.equalExact (Term.fuel element head) element head then .ok Term.true else «member/2» element tail
   | _, _ => .error (.error (.atom "badarg"))
 
+/-- An element is a member of a proper list when one of its elements is exactly
+equal to it, which `simp` states as equality for integers, atoms and the other
+terms whose exact equality is structural. -/
+@[simp] theorem «member/2_list» (element : Term) (elements : List Term) :
+    «member/2» element (Term.list elements) =
+      .ok (if ∃ x ∈ elements, Term.compareExact (Term.fuel x element) x element = .eq
+        then Term.true else Term.false) := by
+  induction elements with
+  | nil => simp [«member/2»]
+  | cons head rest ih =>
+    by_cases same : Term.compareExact (Term.fuel head element) head element = .eq
+    · simp [«member/2», Term.compareExact_eq_symm same, same]
+    · have different : ¬Term.compareExact (Term.fuel element head) element head = .eq :=
+        fun equal => same (Term.compareExact_eq_symm equal)
+      simp [«member/2», same, different, ih]
+
 /-- The first tuple whose element at a position compares equal (`==`) to a key,
 or `false`. Elements that are not tuples, or are shorter, are skipped. Reaching
 an improper tail or a non-list raises `badarg`. The position must be a positive

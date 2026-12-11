@@ -75,6 +75,19 @@ theorem member_improper :
 theorem member_non_list :
     «member/2» (.atom "a") (.atom "foo") = .error (.error (.atom "badarg")) := rfl
 
+/-- On a proper list of integers or atoms, membership is `∈`. -/
+theorem member_lists (n : Int) (ns : List Int) (name : String) (names : List String) :
+    «member/2» (.integer n) (Term.list (ns.map .integer)) =
+        .ok (if n ∈ ns then Term.true else Term.false) ∧
+    «member/2» (.atom name) (Term.list (names.map .atom)) =
+        .ok (if name ∈ names then Term.true else Term.false) := by
+  simp
+
+/-- Membership in a proper list is still exact: no integer is a member of a list of floats. -/
+theorem member_list_exact (n : Int) (floats : List Term.FiniteFloat) :
+    «member/2» (.integer n) (Term.list (floats.map .float)) = .ok Term.false := by
+  simp
+
 /-- Sorting is stable: `1.0` and `1` compare equal (`==`) and keep their order,
 as `lists:sort([1.0, 1, 2, 1.0, 1])` returns `[1.0, 1, 1.0, 1, 2]` on OTP 29. -/
 theorem sort_stable :

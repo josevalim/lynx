@@ -140,6 +140,12 @@ attribute [simp]
   «is_binary/1».eq_1 «is_binary/1».eq_2
   «is_list/1».eq_1 «is_list/1».eq_2 «is_list/1».eq_3
 
+/-- A proper list is a list, empty or not, so `simp` evaluates the test without
+knowing its first constructor. -/
+@[simp] theorem «is_list/1_list» (elements : List Term) :
+    «is_list/1» (Term.list elements) = .ok Term.true := by
+  cases elements <;> rfl
+
 -- Convert a successful binary64 operation or raise badarith.
 private def floatResult (value : Option Term.FiniteFloat) : Except Exception Term :=
   value.elim (throw (.error (.atom "badarith"))) fun value => .ok (.float value)
