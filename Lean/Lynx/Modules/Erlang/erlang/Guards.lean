@@ -140,6 +140,17 @@ attribute [simp]
   «is_binary/1».eq_1 «is_binary/1».eq_2
   «is_list/1».eq_1 «is_list/1».eq_2 «is_list/1».eq_3
 
+/-- A proper list is a list, empty or not, so `simp` evaluates the test without
+knowing its first constructor. -/
+@[simp] theorem «is_list/1_list» (elements : List Term) :
+    «is_list/1» (Term.list elements) = .ok Term.true := by
+  cases elements <;> rfl
+
+/-- A proper list, empty or not, is not an atom. -/
+@[simp] theorem «is_atom/1_list» (elements : List Term) :
+    «is_atom/1» (Term.list elements) = .ok Term.false := by
+  cases elements <;> rfl
+
 -- Convert a successful binary64 operation or raise badarith.
 private def floatResult (value : Option Term.FiniteFloat) : Except Exception Term :=
   value.elim (throw (.error (.atom "badarith"))) fun value => .ok (.float value)
@@ -565,6 +576,14 @@ def «--/2» (left right : Term) : Except Exception Term :=
   | some xs, some ys =>
     .ok (Term.list (ys.foldl (fun acc y => acc.eraseP fun x => Term.equalExact (Term.fuel x y) x y) xs))
   | _, _ => throw (.error (.atom "badarg"))
+
+/-- Subtracting proper lists erases from the left one, for each element of the
+right one in turn, the first element exactly equal to it. -/
+@[simp] theorem «--/2_lists» (left right : List Term) :
+    «--/2» (Term.list left) (Term.list right) =
+      .ok (Term.list (right.foldl (fun acc y =>
+        acc.eraseP fun x => Term.compareExact (Term.fuel x y) x y = .eq) left)) := by
+  simp [«--/2»]
 
 def «xor/2» : Term → Term → Except Exception Term
   | .atom "true", .atom "false" | .atom "false", .atom "true" => .ok Term.true

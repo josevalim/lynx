@@ -29,6 +29,7 @@
 * Speed up creating, appending, comparing, and matching byte-aligned bitstrings, and add a proof equation for little-endian integer fields
 * List the remote calls that reached translation errors in dependencies
 * Relate map patterns, such as field access, to the lookups of each of their keys
+* State what `lists:member/2` and `erlang:'--'/2` return on proper lists, and that `erlang:is_list/1` and `erlang:is_atom/1` see a proper list as a list
 * Several performance improvements
 
 ### Potentially breaking changes
