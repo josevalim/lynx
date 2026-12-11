@@ -708,10 +708,13 @@ theorem «is_record/3_badarg» (input : Term) :
 
 theorem «map_get/2_after_put» (entries : List (Term × Term)) (key value : Term) :
     (Erlang.maps.«put/3» key value (.map entries) >>= «map_get/2» key) = .ok value := by
-  have lookup := Term.mapLookup_mapPut entries key value key
-  simp only [Std.ReflCmp.compare_self, ite_true, Term.mapLookup, Option.map_eq_some_iff] at lookup
-  obtain ⟨entry, found, rfl⟩ := lookup
-  simp only [Erlang.maps.«put/3», Except.ok_bind, «map_get/2», found]
+  simp [Erlang.maps.«put/3», «map_get/2», Term.mapLookup_mapPut]
+
+/-- `map_get/2` looks keys up exactly: the integer `1` does not find the key `1.0`. -/
+theorem «map_get/2_exact» (value : Term) :
+    «map_get/2» (.integer 1) (.map [(.float ⟨false, 1023, 0⟩, value)]) =
+      .error (.error (.tuple #[.atom "badkey", .integer 1])) := by
+  simp [«map_get/2», Term.mapLookup]
 
 theorem «map_size/1_shadowed_and_exact_keys» :
     «map_size/1» (.map [(.integer 1, .nil), (.integer 1, .atom "new"),
@@ -726,7 +729,7 @@ theorem map_guards_errors (key : Term) :
     «map_get/2» key .nil = .error (.error (.tuple #[.atom "badmap", .nil])) ∧
     «is_map_key/2» key .nil = .error (.error (.tuple #[.atom "badmap", .nil])) ∧
     «map_size/1» .nil = .error (.error (.tuple #[.atom "badmap", .nil])) := by
-  simp [«map_get/2», «is_map_key/2», «map_size/1»]
+  simp [«map_get/2», Term.mapLookup, «is_map_key/2», «map_size/1»]
 
 theorem numeric_rounding :
     «round/1» (.float half) = .ok (.integer 1) ∧

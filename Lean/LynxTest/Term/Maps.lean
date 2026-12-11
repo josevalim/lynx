@@ -72,6 +72,21 @@ theorem entries_field {input key value : Term} (matched : Term.getMapKeys [key] 
   simp at found
   exact ⟨entries, rfl, found⟩
 
+theorem proper_list_improper (elements : List Term) :
+    Term.properList? (.cons one a) ≠ some elements := by
+  rw [Ne, Term.properList?_eq_some]
+  cases elements with
+  | nil => simp
+  | cons head rest => cases rest <;> simp [a]
+
+/-- Keys are distinct by exact equality, so `1` and `1.0` stay apart in reverse. -/
+theorem lookup_reversed_exact :
+    Term.mapLookup [(one, a), (.float floatOne, b)].reverse one = some a ∧
+    Term.mapLookup [(one, a), (.float floatOne, b)].reverse (.float floatOne) = some b := by
+  have distinct : Term.keysDistinct [(one, a), (.float floatOne, b)] := rfl
+  rw [Term.mapLookup_reverse _ distinct, Term.mapLookup_reverse _ distinct]
+  exact ⟨rfl, rfl⟩
+
 end LynxTest.Term.Maps
 
 run_cmd do

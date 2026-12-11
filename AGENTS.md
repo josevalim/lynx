@@ -119,6 +119,30 @@ lemmas, so write helpers by structural recursion rather than with folds or
 prove, in `Lynx/Equivariant/Builtins.lean`, as `Lynx.Conversions.charList`,
 or in `Lynx/Equivariant/Servers.lean` for those of the modules after `later`.
 
+### Lemmas
+
+Add a public lemma only for what a proof cannot get by unfolding: an equation
+on structured inputs (`«length/1_list»`), what a result reveals about the
+inputs (`«length/1_eq_ok»`), or a law that relates operations
+(`Term.mapLookup_mapPut`). Before adding one, check that no existing lemma
+states it.
+
+- Define built-ins through the runtime helpers that already carry lemmas, such
+  as `Term.mapLookup`, `Term.properList?` and `Term.pairList?`, so that
+  unfolding them reaches those lemmas. Do not add lemmas that restate a
+  definition in terms of such a helper, and redefine the built-in instead.
+- State a fact once, at the most general definition it holds for. An inversion
+  about a decoder, such as `Term.properList?_eq_some`, covers every built-in
+  that decodes through it. A fact about lists that does not depend on terms
+  belongs to `List`, or follows from a core lemma.
+- Prove facts about a recursive definition with `fun_induction`, so that its
+  fallback arm is a single case. Do not list every `Term` constructor.
+- Mark `@[simp]` only equations whose right side is simpler than their left,
+  and check representative examples and their proof times after adding one.
+- Test a lemma on the inputs it rules in or out, such as exact against numeric
+  equality of keys, repeated keys or improper tails. Do not add tests that
+  only apply the lemma, restate it with `.mp`, or repeat an existing test.
+
 ### Concurrency
 
 Processes are modeled by the labelled transition system in `Lynx/Concurrent.lean`

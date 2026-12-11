@@ -535,27 +535,22 @@ theorem «++/2_list» (elements : List Term) (right : Term) :
     «++/2» (Term.list elements) .nil = .ok (Term.list elements) := by
   simpa using «++/2_lists» elements []
 
-private theorem append_ok : (left right result : Term) → «++/2» left right = .ok result →
-    ∃ elements, left = Term.list elements ∧ result = elements.foldr .cons right
-  | .nil, _, _, returned => ⟨[], rfl, by simpa [«++/2»] using returned.symm⟩
-  | .cons head tail, right, result, returned => by
-    cases appended : «++/2» tail right with
-    | error => simp [«++/2», appended] at returned
-    | ok rest =>
-      obtain ⟨elements, rfl, rfl⟩ := append_ok tail right rest appended
-      simp [«++/2», appended] at returned
-      exact ⟨head :: elements, rfl, returned.symm⟩
-  | .integer _, _, _, returned | .float _, _, _, returned | .atom _, _, _, returned
-  | .reference _, _, _, returned | .function .., _, _, returned | .pid _, _, _, returned
-  | .tuple _, _, _, returned | .map _, _, _, returned | .bitstring .., _, _, returned => by
-    simp [«++/2»] at returned
-
 /-- Appending returns exactly when the left operand is a proper list. -/
 theorem «++/2_eq_ok» {left right result : Term} :
     «++/2» left right = .ok result ↔
       ∃ elements, left = Term.list elements ∧ result = elements.foldr .cons right := by
   constructor
-  · exact append_ok left right result
+  · intro returned
+    fun_induction «++/2» left right generalizing result with
+    | case1 => exact ⟨[], rfl, by simpa using returned.symm⟩
+    | case2 head tail right ih =>
+      cases appended : «++/2» tail right with
+      | error => simp [appended] at returned
+      | ok rest =>
+        obtain ⟨elements, rfl, rfl⟩ := ih appended
+        simp [appended] at returned
+        exact ⟨head :: elements, rfl, returned.symm⟩
+    | case3 => simp at returned
   · rintro ⟨elements, rfl, rfl⟩
     exact «++/2_list» elements right
 
@@ -619,27 +614,22 @@ def «length/1» : Term → Except Exception Term
     «length/1» (Term.list elements) = .ok (.integer elements.length) := by
   induction elements <;> simp_all [«length/1»]
 
-private theorem length_ok : (list result : Term) → «length/1» list = .ok result →
-    ∃ elements, list = Term.list elements ∧ result = .integer elements.length
-  | .nil, _, returned => ⟨[], rfl, by simpa [«length/1»] using returned.symm⟩
-  | .cons head tail, result, returned => by
-    cases counted : «length/1» tail with
-    | error => simp [«length/1», counted] at returned
-    | ok count =>
-      obtain ⟨elements, rfl, rfl⟩ := length_ok tail count counted
-      simp [«length/1», counted] at returned
-      exact ⟨head :: elements, rfl, by simp [← returned]⟩
-  | .integer _, _, returned | .float _, _, returned | .atom _, _, returned
-  | .reference _, _, returned | .function .., _, returned | .pid _, _, returned
-  | .tuple _, _, returned | .map _, _, returned | .bitstring .., _, returned => by
-    simp [«length/1»] at returned
-
 /-- `length/1` returns exactly for proper lists, their number of elements. -/
 theorem «length/1_eq_ok» {list result : Term} :
     «length/1» list = .ok result ↔
       ∃ elements, list = Term.list elements ∧ result = .integer elements.length := by
   constructor
-  · exact length_ok list result
+  · intro returned
+    fun_induction «length/1» list generalizing result with
+    | case1 => exact ⟨[], rfl, by simpa using returned.symm⟩
+    | case2 head tail ih =>
+      cases counted : «length/1» tail with
+      | error => simp [counted] at returned
+      | ok count =>
+        obtain ⟨elements, rfl, rfl⟩ := ih counted
+        simp [counted] at returned
+        exact ⟨head :: elements, rfl, by simp [← returned]⟩
+    | case3 => simp at returned
   · rintro ⟨elements, rfl, rfl⟩
     exact «length/1_list» elements
 
@@ -661,15 +651,14 @@ def «size/1» : Term → Except Exception Term
 def «map_get/2» (key input : Term) : Except Exception Term :=
   match input with
   | .map entries =>
-    match entries.find? (fun entry => Term.equalExact (Term.fuel key entry.1) key entry.1) with
-    | some entry => .ok entry.2
+    match Term.mapLookup entries key with
+    | some value => .ok value
     | none => throw (.error (.tuple #[.atom "badkey", key]))
   | _ => throw (.error (.tuple #[.atom "badmap", input]))
 
 def «is_map_key/2» (key input : Term) : Except Exception Term :=
   match input with
-  | .map entries => .ok (if entries.any (fun entry => Term.equalExact (Term.fuel key entry.1) key entry.1)
-    then Term.true else Term.false)
+  | .map entries => .ok (if (Term.mapLookup entries key).isSome then Term.true else Term.false)
   | _ => throw (.error (.tuple #[.atom "badmap", input]))
 
 /-- The map representation retains shadowed entries, which count only once. -/

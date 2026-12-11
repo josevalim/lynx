@@ -30,6 +30,7 @@
 * Speed up creating, appending, comparing, and matching byte-aligned bitstrings, and add a proof equation for little-endian integer fields
 * List the remote calls that reached translation errors in dependencies
 * Relate map patterns, such as field access, to the lookups of each of their keys
+* State that a term decodes as a proper list exactly when it is one, and that reversing entries with distinct keys keeps their lookups
 * Several performance improvements
 
 ### Potentially breaking changes
