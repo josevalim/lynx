@@ -31,14 +31,14 @@ def getMapKeys (keys : List Term) (input : Term) : List Term :=
 @[simp] theorem getMapKeys_nil (input : Term) : getMapKeys [] input = [] := by
   cases input <;> rfl
 
-private theorem mapM_length (lookup : α → Option β) (keys : List α)
+private theorem mapM_some (lookup : α → Option β) (keys : List α)
     (values : List β) (returned : keys.mapM lookup = some values) :
-    values.length = keys.length := by
+    values.length = keys.length ∧ ∀ pair ∈ keys.zip values, lookup pair.1 = some pair.2 := by
   induction keys generalizing values with
   | nil =>
     simp [Pure.pure] at returned
     subst values
-    rfl
+    simp
   | cons key rest ih =>
     cases head : lookup key with
     | none => simp [head, Bind.bind, Option.bind] at returned
@@ -48,7 +48,11 @@ private theorem mapM_length (lookup : α → Option β) (keys : List α)
       | some remaining =>
         simp [head, tail, Bind.bind, Pure.pure, Option.bind] at returned
         subst values
-        simpa using ih remaining tail
+        obtain ⟨length, found⟩ := ih remaining tail
+        refine ⟨by simp [length], fun pair member => ?_⟩
+        rcases List.mem_cons.mp member with rfl | member
+        · exact head
+        · exact found pair member
 
 /-- A nonempty result contains exactly one value per requested key. -/
 theorem getMapKeys_arity (keys : List Term) (input : Term)
@@ -65,7 +69,7 @@ theorem getMapKeys_arity (keys : List Term) (input : Term)
   | none => simp [found] at nonempty
   | some values =>
     simp only [Option.getD_some]
-    exact mapM_length lookup keys values found
+    exact (mapM_some lookup keys values found).1
 
 /-- Proper lists decode to their elements. -/
 @[simp] theorem properList?_list (elements : List Term) : properList? (list elements) = some elements := by
@@ -91,5 +95,26 @@ theorem getMapKeys_mapPut (query key value : Term) (entries : List (Term × Term
       if compareExact (fuel query key) query key = .eq then [value] else getMapKeys [query] (.map entries) := by
   rw [getMapKeys_single, getMapKeys_single, mapLookup_mapPut]
   split <;> rfl
+
+/-- Matching keys looks up each of them, and matches none if one is missing. -/
+theorem getMapKeys_map (keys : List Term) (entries : List (Term × Term)) :
+    getMapKeys keys (.map entries) = (keys.mapM (mapLookup entries)).getD [] := rfl
+
+/-- A term that a map pattern matches is a map in which each key finds its value. -/
+theorem getMapKeys_eq_cons {keys : List Term} {input value : Term} {values : List Term}
+    (matched : getMapKeys keys input = value :: values) :
+    ∃ entries, input = .map entries ∧ values.length + 1 = keys.length ∧
+      ∀ pair ∈ keys.zip (value :: values), mapLookup entries pair.1 = some pair.2 := by
+  cases input with
+  | map entries =>
+    refine ⟨entries, rfl, ?_⟩
+    rw [getMapKeys_map] at matched
+    cases found : keys.mapM (mapLookup entries) with
+    | none => simp [found] at matched
+    | some found' =>
+      simp only [found, Option.getD_some] at matched
+      subst matched
+      exact mapM_some _ keys _ found
+  | _ => simp [getMapKeys] at matched
 
 end Lynx.Term
