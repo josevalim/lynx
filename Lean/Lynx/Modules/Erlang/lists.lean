@@ -27,7 +27,7 @@ theorem «reverse/2_list» (elements : List Term) (tail : Term) :
   | cons head rest ih =>
     simpa [«reverse/2»] using ih (head :: tail)
 
-/-- `Enum.reverse/1` reverses onto the empty list. -/
+/-- `lists:reverse/1` reverses onto the empty list. -/
 @[simp] theorem «reverse/2_list_nil» (elements : List Term) :
     «reverse/2» (Term.list elements) .nil = .ok (Term.list elements.reverse) := by
   simpa using «reverse/2_lists» elements []

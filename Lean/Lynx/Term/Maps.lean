@@ -111,7 +111,7 @@ theorem getMapKeys_eq_cons {keys : List Term} {input value : Term} {values : Lis
     rw [getMapKeys_map] at matched
     cases found : keys.mapM (mapLookup entries) with
     | none => simp [found] at matched
-    | some found' =>
+    | some looked =>
       simp only [found, Option.getD_some] at matched
       subst matched
       exact mapM_some _ keys _ found
