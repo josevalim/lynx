@@ -35,10 +35,17 @@ defmodule Lynx.Case do
   described in `Lynx`. Exporting bypasses the verification cache.
 
   You can also set Lean's own environment variables and they are forwarded
-  to Lean accordingly. For example, `lean`'s elaboration runs in parallel and
-  you can control the concurrency by setting `LEAN_NUM_THREADS=n`.
+  to Lean accordingly.
+
+  ## Parallelism
+
+  Set `LYNX_JOBS=n` to control how many modules are imported at once
+  (similar to `lake -j`). Inside each runner, `lean`'s elaboration runs
+  in parallel and you can control the concurrency by setting `LEAN_NUM_THREADS=m`.
+
   Note law groups may verify concurrently (according to the ExUnit async
-  configuration), each in its own process with its own threads.
+  configuration), each using N `LYNX_JOBS`, running on M `LEAN_NUM_THREADS`.
+  For those reasons, you likely don't want Lynx cases running concurrently.
   """
 
   @lean_dir Path.expand("../../Lean", __DIR__)

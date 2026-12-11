@@ -4,7 +4,7 @@ import Lynx
 import Lynx.Runner.Elab
 import Lynx.Runner.Native
 import Lean
-import Std.Sync.Mutex
+import Std.Sync.Semaphore
 import all Lynx.Runner.Terms
 import all Lynx.Runner.Declarations
 
@@ -16,9 +16,8 @@ constructs and escapes their Lean identifiers.
 
 Each verified file emits `{"status": "ok" | "error" | "skipped", "file": ..., "module": ...,
 "time_ms": ..., "import_ms": ..., "theorems": [...], "diagnostics": [...]}`. Time includes rendering,
-imports, elaboration, auditing, and artifact writing. Shared runtime loading is excluded.
-Import time is the part spent importing, including waiting for other files to import, as
-files take turns.
+imports, elaboration, auditing, and artifact writing. Starting a worker and loading the
+runtime are excluded. Import time is the part spent importing.
 Theorems report `name` (including `/arity`) and `time_ms` for each law, from its command
 until its proof is checked, while other laws elaborate alongside it.
 Cached and skipped files have no theorem timings because no elaboration occurs.
@@ -26,8 +25,13 @@ Files blocked by an unsuccessful input import are skipped without elaboration.
 A `{"status": "done"}` message terminates each completed request.
 Each newline-delimited request includes `"command": "verify"`.
 Files verify in parallel once the files they import have, and updates are flushed in
-the order of the files. The runner exits when stdin closes,
-abandoning any request in progress, as nobody reads its result.
+the order of the files. As Lake builds modules, each file not found in the cache verifies
+in a worker process of its own, the runner's executable run as `Lynx.Runner --worker`,
+which imports the compiled modules it needs from disk and exits once the file is done, so
+memory stays bounded by the largest import closure instead of growing with every file's.
+`LYNX_JOBS` bounds the workers running at once, by default the number of hardware threads.
+The runner exits when stdin closes, abandoning any request in progress, as nobody reads
+its result; its workers exit with it.
 Invalid input and runner failures return `{"status": "failure", "message": "..."}`, once
 every file has stopped verifying.
 Each verification diagnostic has `file`, `module`, nullable `declaration`, `severity`
@@ -734,6 +738,11 @@ private def cachedArtifacts (directory : System.FilePath) : ImportArtifacts :=
   .ofArrays #[#[path, path.withExtension "olean.server", path.withExtension "olean.private"],
     #[path.withExtension "ir.sig", path.withExtension "ir"]]
 
+/-- The compiled files of modules, given the directories they were written to. -/
+private def importArtifacts (directories : NameMap System.FilePath) : NameMap ImportArtifacts :=
+  directories.foldl (init := {}) fun artifacts module directory =>
+    artifacts.insert module (cachedArtifacts directory)
+
 /-- The indices of the commands a cached file elaborated bounded by the call depth. -/
 private def cachedBounded (directory : System.FilePath) : IO (Array Nat) := do
   try
@@ -903,11 +912,28 @@ private structure Verified where
   source? : Option (Name × String)
   /-- The module, when it verified. -/
   module? : Option Name
-  /-- Compiled artifacts of the module, when it verified, and of every module it imports. -/
-  artifacts : NameMap ImportArtifacts
+  /-- The directories of the compiled artifacts of the module, when it verified, and of
+  every module it imports. -/
+  artifacts : NameMap System.FilePath
   /-- The imports of a file found in the cache, which was neither imported nor decoded,
   to render its source only if it is needed. -/
   cachedImports? : Option (Array Import) := none
+
+/-- Workers send what they verified to the runner as JSON. -/
+private def Verified.encode (verified : Verified) : Json :=
+  Json.mkObj [("report", verified.report), ("source", toJson verified.source?),
+    ("module", toJson verified.module?),
+    ("artifacts", toJson (verified.artifacts.foldl (init := #[]) fun pairs module directory =>
+      pairs.push (module, directory.toString))),
+    ("cached_imports", toJson verified.cachedImports?)]
+
+private def Verified.decode (j : Json) : Except String Verified := do
+  let artifacts : Array (Name × String) ← j.getObjValAs? _ "artifacts"
+  return { report := ← field j "report", source? := ← j.getObjValAs? _ "source"
+           module? := ← j.getObjValAs? _ "module"
+           artifacts := artifacts.foldl (init := {}) fun directories (module, directory) =>
+             directories.insert module directory
+           cachedImports? := ← j.getObjValAs? _ "cached_imports" }
 
 /-- A file whose imports cannot be loaded, such as a header naming a module that does not
 exist, fails alone, so the files that do not import it still verify. -/
@@ -932,17 +958,27 @@ private def nativeAxiom (name : Name) : CoreM Bool := do
   let some (_, _, rhs) := info.type.eq? | return false
   return rhs.isConstOf ``Bool.true && ((← getEnv).getModuleIdxFor? name).isNone
 
-/-- Verify a file against the results of the files it imports, reusing only successfully
-audited module artifacts. -/
-private def verifyFile (files : Array Json) (entry : Json) (options : Array (TSyntax `command))
-    (runtime : Runtime) (cacheDirectory temporary : System.FilePath) (checkSource exporting : Bool)
-    (importing : Std.Mutex Unit) (imported : Array (String × Verified)) : IO Verified := do
+/-- What verifying a file needs before importing anything: the modules to import, the
+directories of their compiled artifacts, and whether an input file it imports did not
+verify, with a diagnostic for each. -/
+private structure Prepared where
+  started : Nat
+  moduleString : String
+  origin : String
+  artifacts : NameMap System.FilePath
+  imports : Array Import
+  missingImport : Bool
+  diagnostics : Array Json
+
+/-- Resolve a file's imports against the results of the files it imports. -/
+private def prepareFile (files : Array Json) (entry : Json) (runtime : Runtime)
+    (imported : Array (String × Verified)) : IO Prepared := do
   let started ← IO.monoMsNow
   let moduleString ← IO.ofExcept (str entry "module")
   let origin ← IO.ofExcept (str entry "file")
   let names ← IO.ofExcept (inputImports files entry runtime.env)
   let reexport := !(← IO.ofExcept (arr entry "contents")).isEmpty
-  let mut artifacts : NameMap ImportArtifacts := imported.foldl (init := {}) fun artifacts (_, verified) =>
+  let artifacts : NameMap System.FilePath := imported.foldl (init := {}) fun artifacts (_, verified) =>
     verified.artifacts.foldl (init := artifacts) fun artifacts name paths => artifacts.insert name paths
   let mut imports := runtimeImports
   -- Prelude and postlude files declare their imports in their headers, as written.
@@ -951,8 +987,6 @@ private def verifyFile (files : Array Json) (entry : Json) (options : Array (TSy
       imports := imports.push declared
   let mut missingImport := false
   let mut diagnostics := #[]
-  let mut cacheHit := false
-  let mut theorems := #[]
   for name in names do
     let moduleName ← IO.ofExcept <| (identifier name).run runtime.env |>.run' {}
     let moduleName := moduleName.getId
@@ -965,29 +999,49 @@ private def verifyFile (files : Array Json) (entry : Json) (options : Array (TSy
       imports := imports.push { module := moduleName, isExported := reexport }
   if ← IO.ofExcept (hasLaws entry) then
     imports := imports ++ lawImports imports
-  -- A file found in the cache needs neither importing nor decoding: its key covers its
-  -- entry and the keys of the files it imports.
-  if !missingImport && !checkSource && !exporting then
-    if let some key := (str entry "cache_key").toOption then
-      if let some saved ← cachedDiagnostics (cacheDirectory / key) then
-        let namespaceId ← IO.ofExcept <| (identifier moduleString).run runtime.env |>.run' {}
-        let moduleName := namespaceId.getId.toString
-        let mainModule := (← IO.ofExcept <| (identifier moduleName).run runtime.env |>.run' {}).getId
-        return {
-          report := Json.mkObj [
-            ("status", toJson "ok"), ("file", toJson origin), ("module", toJson moduleName),
-            ("time_ms", toJson ((← IO.monoMsNow) - started)), ("import_ms", toJson 0),
-            ("cached", toJson true), ("theorems", .arr #[]), ("diagnostics", .arr saved)]
-          source? := none, module? := some mainModule
-          artifacts := artifacts.insert mainModule (cachedArtifacts (cacheDirectory / key))
-          cachedImports? := some imports }
+  return { started, moduleString, origin, artifacts, imports, missingImport, diagnostics }
+
+/-- A file found in the cache needs neither importing nor decoding: its key covers its
+entry and the keys of the files it imports. -/
+private def cachedFile (entry : Json) (runtime : Runtime) (cacheDirectory : System.FilePath)
+    (checkSource exporting : Bool) (prepared : Prepared) : IO (Option Verified) := do
+  if prepared.missingImport || checkSource || exporting then return none
+  let some key := (str entry "cache_key").toOption | return none
+  let some saved ← cachedDiagnostics (cacheDirectory / key) | return none
+  let namespaceId ← IO.ofExcept <| (identifier prepared.moduleString).run runtime.env |>.run' {}
+  let moduleName := namespaceId.getId.toString
+  let mainModule := (← IO.ofExcept <| (identifier moduleName).run runtime.env |>.run' {}).getId
+  return some {
+    report := Json.mkObj [
+      ("status", toJson "ok"), ("file", toJson prepared.origin), ("module", toJson moduleName),
+      ("time_ms", toJson ((← IO.monoMsNow) - prepared.started)), ("import_ms", toJson 0),
+      ("cached", toJson true), ("theorems", .arr #[]), ("diagnostics", .arr saved)]
+    source? := none, module? := some mainModule
+    artifacts := prepared.artifacts.insert mainModule (cacheDirectory / key)
+    cachedImports? := some prepared.imports }
+
+/-- Verify a file against the results of the files it imports, reusing only successfully
+audited module artifacts. Workers verify one file each, so its imports are the only ones
+of the process. -/
+private def verifyFile (files : Array Json) (entry : Json) (options : Array (TSyntax `command))
+    (runtime : Runtime) (cacheDirectory temporary : System.FilePath) (checkSource exporting : Bool)
+    (imported : Array (String × Verified)) : IO Verified := do
+  let prepared ← prepareFile files entry runtime imported
+  if let some verified ← cachedFile entry runtime cacheDirectory checkSource exporting prepared then
+    return verified
+  let started := prepared.started
+  let imports := prepared.imports
+  let missingImport := prepared.missingImport
+  let mut artifacts := prepared.artifacts
+  let mut diagnostics := prepared.diagnostics
+  let mut cacheHit := false
+  let mut theorems := #[]
   -- Syntax extensions are available only after importing this file's declared
   -- dependencies. Never decode all proofs against the bare runtime up front.
-  -- Lean imports one module set at a time, so files take turns importing.
   let mut env := runtime.env
   let importStarted ← IO.monoMsNow
   unless missingImport do
-    try env ← importing.atomically (importFile runtime imports artifacts)
+    try env ← importFile runtime imports (importArtifacts artifacts)
     catch error => return unimportable entry error
   let importElapsed := (← IO.monoMsNow) - importStarted
   let mut file ← decodeFile files entry env options
@@ -1062,7 +1116,7 @@ private def verifyFile (files : Array Json) (entry : Json) (options : Array (TSy
           IO.FS.createDirAll directory
           writeModule state.env (directory / "module.olean")
     unless fileFailed do
-      artifacts := artifacts.insert mainModule (cachedArtifacts directory)
+      artifacts := artifacts.insert mainModule directory
       module? := some mainModule
   -- Sources show the definitions as elaborated, bounded by the call depth where Lean
   -- could not show that they terminate.
@@ -1083,14 +1137,117 @@ private def verifyFile (files : Array Json) (entry : Json) (options : Array (TSy
       ("diagnostics", .arr diagnostics)]
     source? := some (sourceModule.getId, source), module?, artifacts }
 
-/-- Verify files in order of their imports. Each file starts on its own thread once the
-files it imports are verified, so files that do not import each other verify in
-parallel, and reports are emitted in the order of the files. -/
-private def verify (files : Array Json) (options : Array (TSyntax `command)) (runtime : Runtime)
+/-- Render a file found in the cache, importing what it imports, unless its artifacts
+were since removed. -/
+private def renderCached (files : Array Json) (entry : Json) (options : Array (TSyntax `command))
+    (runtime : Runtime) (cacheDirectory : System.FilePath) (imports : Array Import)
+    (artifacts : NameMap System.FilePath) : IO (Option (Name × String)) := do
+  try
+    let env ← importFile runtime imports (importArtifacts artifacts)
+    let file ← decodeFile files entry env options
+    let bounded ← match file.cacheKey with
+      | some key => cachedBounded (cacheDirectory / key)
+      | none => pure #[]
+    let source ← renderFile { file with bounded } env
+    let module ← IO.ofExcept <| (identifier file.moduleName).run runtime.env |>.run' {}
+    return some (module.getId, source)
+  catch _ => return none
+
+/-- Carry out a worker's request: verify or render its `entry`, given the modules of every
+file of the request, which decide what its imports name, and what the runner shares with
+every worker. -/
+private def work (request : Json) : IO Json := do
+  let runtime ← getRuntime (← IO.mkRef none)
+  let entry ← IO.ofExcept (field request "entry")
+  let modules : Array String ← IO.ofExcept (request.getObjValAs? _ "modules")
+  let files := modules.map fun module => Json.mkObj [("module", toJson module)]
+  let options ← IO.ofExcept (optionCommands request)
+  let cacheDirectory := System.FilePath.mk (← IO.ofExcept (str request "cache_dir"))
+  match ← IO.ofExcept (str request "command") with
+  | "verify" =>
+    let temporary := System.FilePath.mk (← IO.ofExcept (str request "temporary"))
+    let checkSource ← IO.ofExcept (request.getObjValAs? Bool "check_source")
+    let exporting ← IO.ofExcept (request.getObjValAs? Bool "export")
+    let imported ← IO.ofExcept do
+      let imported : Array (String × Json) ← request.getObjValAs? _ "imported"
+      imported.mapM fun (module, verified) => return (module, ← Verified.decode verified)
+    let verified ← verifyFile files entry options runtime cacheDirectory temporary checkSource
+      exporting imported
+    return verified.encode
+  | "render" =>
+    let imports : Array Import ← IO.ofExcept (request.getObjValAs? _ "imports")
+    let artifacts : Array (Name × String) ← IO.ofExcept (request.getObjValAs? _ "artifacts")
+    let artifacts := artifacts.foldl (init := {}) fun artifacts (module, directory) =>
+      artifacts.insert module (System.FilePath.mk directory)
+    return toJson (← renderCached files entry options runtime cacheDirectory imports artifacts)
+  | command => throw (IO.userError s!"unsupported worker command '{command}'")
+
+/-- Serve one request as a worker: read it from stdin, write the result to stdout, and
+exit, which returns every imported module's memory at once. The runner keeps stdin open
+while it waits, so stdin closes only when the runner exits, and the worker with it. -/
+private def serveWorker : IO UInt32 := do
+  Lean.initSearchPath (← Lean.findSysroot)
+  let stdin ← IO.getStdin
+  let request ← stdin.getLine
+  let _ ← IO.asTask (prio := .dedicated) do
+    let _ ← stdin.getLine
+    (IO.Process.exit 1 : IO Unit)
+  let response ← try
+      let result ← work (← IO.ofExcept (Json.parse request))
+      pure (Json.mkObj [("status", toJson "ok"), ("result", result)])
+    catch err =>
+      pure (Json.mkObj [("status", toJson "failure"), ("message", toJson err.toString)])
+  -- The result is the last line, after anything evaluation may have printed.
+  let stdout ← IO.getStdout
+  stdout.putStrLn ("\n" ++ response.compress)
+  stdout.flush
+  IO.Process.exit 0
+
+/-- How many workers run at once: `LYNX_JOBS`, or the number of hardware threads. -/
+private def workerJobs : IO Nat := do
+  if let some jobs := (← IO.getEnv "LYNX_JOBS").bind (·.toNat?) then
+    if jobs > 0 then return jobs
+  return max 1 (System.Platform.Internal.getHardwareConcurrency ()).toNat
+
+/-- Run a request in a worker process, once one of the runner's workers is free. -/
+private def runWorker (workers : Std.Semaphore) (file : String) (request : Json) : IO Json := do
+  let _ ← IO.wait (← workers.acquire).result?
+  try
+    let child ← IO.Process.spawn {
+      cmd := (← IO.appPath).toString, args := #["--worker"],
+      stdin := .piped, stdout := .piped, stderr := .inherit }
+    child.stdin.putStrLn request.compress
+    child.stdin.flush
+    let output ← child.stdout.readToEnd
+    let status ← child.wait
+    let response := (output.splitOn "\n").reverse.find? (!·.isEmpty) |>.map Json.parse
+    match response with
+    | some (.ok response) =>
+      match str response "status" with
+      | .ok "ok" => IO.ofExcept (field response "result")
+      | _ => throw (IO.userError ((str response "message").toOption.getD s!"{file}: worker failed"))
+    | _ => throw (IO.userError s!"{file}: worker exited with status {status} without a result")
+  finally
+    workers.release
+
+/-- Verify files in order of their imports. Each file starts once the files it imports are
+verified, in a worker process of its own unless it is found in the cache, so files that do
+not import each other verify in parallel, and reports are emitted in the order of the
+files. -/
+private def verify (files : Array Json) (options : Json) (runtime : Runtime)
     (cacheDirectory : System.FilePath) (export? : Option System.FilePath)
     (debug? : Option Debug) (checkSource : Bool) (emit : Json → IO Unit) : IO Unit := do
   IO.FS.withTempDir fun temporary => do
-    let importing ← Std.Mutex.new ()
+    let workers ← Std.Semaphore.new (← workerJobs)
+    -- What every worker is given, besides its file.
+    let shared := Json.mkObj [
+      ("modules", toJson (files.filterMap fun entry => (str entry "module").toOption)),
+      ("options", options), ("cache_dir", toJson cacheDirectory.toString),
+      ("temporary", toJson temporary.toString), ("check_source", toJson checkSource),
+      ("export", toJson export?.isSome)]
+    let request (command : String) (entry : Json) (extra : List (String × Json)) : Json :=
+      extra.foldl (fun request (key, value) => request.setObjVal! key value)
+        ((shared.setObjVal! "command" (toJson command)).setObjVal! "entry" entry)
     let mut tasks : Array (String × Task (Except IO.Error Verified)) := #[]
     for entry in files do
       let names ← IO.ofExcept (inputImports files entry runtime.env)
@@ -1099,8 +1256,15 @@ private def verify (files : Array Json) (options : Array (TSyntax `command)) (ru
         fun results => do
           let imported ← (dependencies.zip results.toArray).mapM fun ((module, _), result) =>
             return (module, ← IO.ofExcept result)
-          verifyFile files entry options runtime cacheDirectory temporary checkSource export?.isSome importing
-            imported
+          let prepared ← prepareFile files entry runtime imported
+          if let some verified ← cachedFile entry runtime cacheDirectory checkSource export?.isSome prepared then
+            return verified
+          -- Workers need only what the files it imports give the files importing them.
+          let imported := imported.map fun (module, verified) =>
+            (module, { verified with report := .null, source? := none, cachedImports? := none }.encode)
+          let result ← runWorker workers prepared.origin
+            (request "verify" entry [("imported", toJson imported)])
+          IO.ofExcept (Verified.decode result)
       tasks := tasks.push (← IO.ofExcept (str entry "module"), task)
     -- Invalid input fails the request, once every file has stopped verifying.
     let mut results := #[]
@@ -1114,31 +1278,30 @@ private def verify (files : Array Json) (options : Array (TSyntax `command)) (ru
       | .error error => if failure.isNone then failure := some error
     if let some error := failure then throw error
     let exported := results.filterMap (·.module?)
-    let artifacts : NameMap ImportArtifacts := results.foldl (init := {}) fun artifacts verified =>
+    let directories : NameMap System.FilePath := results.foldl (init := {}) fun artifacts verified =>
       verified.artifacts.foldl (init := artifacts) fun artifacts name paths => artifacts.insert name paths
+    let artifacts := importArtifacts directories
     if let some path := export? then
       if exported.size == files.size then
         exportModules path exported artifacts temporary
     if let some debug := debug? then
       if debug.always || exported.size != files.size then
-        -- Files found in the cache are rendered only now that their sources are needed.
-        let mut sources := #[]
-        for (entry, verified) in files.zip results do
+        -- Files found in the cache are rendered only now that their sources are needed,
+        -- each by a worker, as rendering imports what the file imports.
+        let pairs := directories.foldl (init := #[]) fun pairs module directory =>
+          pairs.push (module, directory.toString)
+        let rendering ← (files.zip results).mapM fun (entry, verified) =>
           match verified.source?, verified.cachedImports? with
-          | some source, _ => sources := sources.push source
-          | none, some imports =>
-            -- A cached file whose artifacts were since removed is left without a source.
-            try
-              let env ← importFile runtime imports artifacts
-              let file ← decodeFile files entry env options
-              let bounded ← match file.cacheKey with
-                | some key => cachedBounded (cacheDirectory / key)
-                | none => pure #[]
-              let source ← renderFile { file with bounded } env
-              let module ← IO.ofExcept <| (identifier file.moduleName).run runtime.env |>.run' {}
-              sources := sources.push (module.getId, source)
-            catch _ => pure ()
-          | none, none => pure ()
+          | some source, _ => pure (Task.pure (.ok (some source)))
+          | none, some imports => IO.asTask (prio := .dedicated) do
+            let file := (str entry "file").toOption.getD ""
+            let result ← runWorker workers file
+              (request "render" entry [("imports", toJson imports), ("artifacts", toJson pairs)])
+            IO.ofExcept (fromJson? result : Except String (Option (Name × String)))
+          | none, none => pure (Task.pure (.ok none))
+        let mut sources := #[]
+        for task in rendering do
+          if let some source ← IO.ofExcept (← IO.wait task) then sources := sources.push source
         writeSources debug.dir sources
       if debug.mode matches .olean then
         layoutArtifacts debug.dir exported artifacts
@@ -1314,7 +1477,7 @@ private def runFiles (j : Json) (cache : IO.Ref (Option Runtime)) (emit : Json �
       | some directory => pure (withCacheKeys files,
           directory / s!"lean-{Lean.versionString}-{← runtimeFingerprint}{optionKey}")
       | none => pure (files, ".")
-    verify files options runtime directory export? debug? checkSource emit
+    verify files (j.getObjValD "options") runtime directory export? debug? checkSource emit
 
 private def run (request : String) (cache : IO.Ref (Option Runtime)) (emit : Json → IO Unit) : IO Unit := do
   try
@@ -1349,6 +1512,7 @@ public def serve (args : List String) : IO UInt32 := do
       if request.isEmpty then break
       pending ← IO.bindTask pending (fun _ => IO.asTask (run request cache emit) .dedicated)
     IO.Process.exit 0
+  | ["--worker"] => serveWorker
   | _ =>
     IO.println (Json.mkObj [("status", toJson "failure"),
       ("message", toJson "usage: Lynx.Runner")]).compress

@@ -2363,8 +2363,9 @@ defmodule Lynx.TranslationTest do
                %{"status" => "error", "cached" => false}
              ] = Lynx.Commands.runner!(lean_dir, changed_request)
 
-      assert Map.drop(cold_unrelated, ["cached", "time_ms"]) ==
-               Map.drop(warm_unrelated, ["cached", "time_ms"])
+      # Each file imports in a fresh worker, where even runtime modules take time to import.
+      assert Map.drop(cold_unrelated, ["cached", "time_ms", "import_ms"]) ==
+               Map.drop(warm_unrelated, ["cached", "time_ms", "import_ms"])
 
       # The changed source and its dependent are cached again, but failed proofs
       # must not leave reusable artifacts on disk.
