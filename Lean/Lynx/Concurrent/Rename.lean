@@ -544,7 +544,7 @@ as a renaming may permute PIDs. The time elapsed is read through the inverse
 of the renaming, which proofs alone use. -/
 @[expose] noncomputable def state (state : State) : State where
   processes := sortRecords (state.processes.map fun entry => (ρ.name entry.1, ρ.process entry.1 entry.2))
-  timers := sortTimers (state.timers.map ρ.timer)
+  timers := SortBy.sort (·.reference) refBefore (state.timers.map ρ.timer)
   persistent := ρ.persistent state.persistent
   atomics := SortBy.sort (·.reference) refBefore (state.atomics.map ρ.atomics)
   tables := SortBy.sort (·.reference) refBefore (state.tables.map ρ.table)
@@ -1019,15 +1019,16 @@ theorem sortPids_map_filter (keep keep' : PID → Bool) (same : ∀ processId, k
   intro processId _
   simp [same]
 
-/-- Renaming timers filtered and sorting them again filters the renamed timers
-sorted again. -/
-theorem sortTimers_map_filter (keep keep' : Timer → Bool) (same : ∀ timer, keep' (ρ.timer timer) = keep timer)
-    (timers : List Timer) :
-    sortTimers ((timers.filter keep).map ρ.timer) = (sortTimers (timers.map ρ.timer)).filter keep' := by
-  rw [← sortTimers_filter, List.filter_map]
+/-- Renaming entries filtered and sorting them again filters the renamed
+entries sorted again. -/
+theorem sort_map_filter {α : Type} (key : α → List Nat) (rename : α → α) (keep keep' : α → Bool)
+    (same : ∀ entry, keep' (rename entry) = keep entry) (entries : List α) :
+    SortBy.sort key refBefore ((entries.filter keep).map rename) =
+      (SortBy.sort key refBefore (entries.map rename)).filter keep' := by
+  rw [← SortBy.sort_filter refBefore_order, List.filter_map]
   congr 2
   apply List.filter_congr
-  intro timer _
+  intro entry _
   simp [same]
 
 /-! ### Monitors -/
@@ -1140,7 +1141,7 @@ theorem state_linkExit (state : State) (processId target : PID) (reason : Term) 
   · rw [state_send]; rfl
 
 theorem state_timers (state : State) (timers : List Timer) :
-    ρ.state { state with timers } = { ρ.state state with timers := sortTimers (timers.map ρ.timer) } := rfl
+    ρ.state { state with timers } = { ρ.state state with timers := SortBy.sort (·.reference) refBefore (timers.map ρ.timer) } := rfl
 
 @[simp] theorem timer_destination (timer : Timer) : (ρ.timer timer).destination = ρ.name timer.destination := rfl
 @[simp] theorem timer_reference (timer : Timer) : (ρ.timer timer).reference = ρ.ref timer.reference := rfl
@@ -1427,7 +1428,7 @@ private theorem state_dropOwned (state : State) (processId : PID) :
                            tables := Kernel.filter (·.owner != ρ.name processId) (ρ.state state).tables } := by
   simp only [Renaming.state, Kernel.filter_eq]
   congr 1
-  · exact sortTimers_map_filter ρ _ _ (fun timer => by simp [Renaming.timer, name_bne]) _
+  · exact Renaming.sort_map_filter (fun timer : Timer => timer.reference) ρ.timer _ _ (fun timer => by simp [Renaming.timer, name_bne]) _
   · rw [← SortBy.sort_filter refBefore_order, List.filter_map]
     congr 2
     refine List.filter_congr fun table _ => ?_
@@ -1648,20 +1649,14 @@ theorem sort_insert_map {α : Type} (key : α → List Nat) (rename : α → α)
   rw [equal, refBefore_order.irrefl] at later
   cases later
 
-/-- Renaming sorted timers with one inserted and sorting them again inserts it
-renamed in the renamed timers sorted again. -/
-theorem insertTimer_map (timer : Timer) {timers : List Timer} (sorted : TimersSorted timers) :
-    sortTimers ((insertTimer timer timers).map ρ.timer) = insertTimer (ρ.timer timer) (sortTimers (timers.map ρ.timer)) := by
-  rw [insertTimer_eq, insertTimer_eq]
-  exact ρ.sort_insert_map (fun timer : Timer => timer.reference) ρ.timer (fun _ => rfl) timer sorted
-
-theorem state_insertTimer (state : State) (timer : Timer) (sorted : TimersSorted state.timers) :
-    ρ.state { state with timers := insertTimer timer state.timers } =
-      { ρ.state state with timers := insertTimer (ρ.timer timer) (ρ.state state).timers } := by
+theorem state_insert_timer (state : State) (timer : Timer)
+    (sorted : SortBy.Sorted (·.reference) refBefore state.timers) :
+    ρ.state { state with timers := SortBy.insert (·.reference) refBefore timer state.timers } =
+      { ρ.state state with timers := SortBy.insert (·.reference) refBefore (ρ.timer timer) (ρ.state state).timers } := by
   unfold Renaming.state
-  rw [insertTimer_map ρ timer sorted]
+  rw [ρ.sort_insert_map (fun timer : Timer => timer.reference) ρ.timer (fun _ => rfl) timer sorted]
 
-theorem state_timers_sort (state : State) : (ρ.state state).timers = sortTimers (state.timers.map ρ.timer) := rfl
+theorem state_timers_sort (state : State) : (ρ.state state).timers = SortBy.sort (·.reference) refBefore (state.timers.map ρ.timer) := rfl
 
 /-- An operation on an array of atomics reads none of its references. -/
 theorem apply_atomics (array : Atomics) (op : AtomicsOp) : (ρ.atomics array).apply op = array.apply op := by
@@ -2080,7 +2075,7 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
   | startTimer destination message duration =>
     simp only [State.request, Renaming.request]
     rw [ρ.state_allocate state processId (ρ.allocate_shift fits alive)]
-    have sortedAllocated : TimersSorted (state.allocate processId).2.timers := by
+    have sortedAllocated : SortBy.Sorted (·.reference) refBefore (state.allocate processId).2.timers := by
       unfold State.allocate State.modify
       split <;> exact refsSorted.timers
     generalize state.allocate processId = allocated at sortedAllocated
@@ -2089,14 +2084,14 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
     split
     · rw [show Timer.mk (ρ.ref reference) (ρ.name destination) (message.rename ρ) duration =
           ρ.timer (Timer.mk reference destination message duration) from rfl,
-        ← ρ.state_insertTimer _ _ sortedAllocated]
+        ← ρ.state_insert_timer _ _ sortedAllocated]
       exact .reply (Term.reference reference) _
     · exact .reply (Term.reference reference) _
   | cancelTimer reference =>
     simp only [State.request, Renaming.request]
     rw [state_timers_sort]
     simp only [Kernel.find?_eq]
-    rw [find?_sortTimers, ρ.find?_map_ref (fun timer : Timer => timer.reference) ρ.timer (fun _ => rfl)]
+    rw [SortBy.find?_sort refBefore_order, ρ.find?_map_ref (fun timer : Timer => timer.reference) ρ.timer (fun _ => rfl)]
     cases found : List.find? (·.reference == reference) state.timers with
     | none =>
       simp only [Option.map_none]
@@ -2104,14 +2099,14 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
     | some timer =>
       simp only [Option.map_some, process_state, process_cancels, state_elapsed]
       have canceled : ({ ρ.state state with
-            timers := Kernel.filter (·.reference != ρ.ref reference) (sortTimers (state.timers.map ρ.timer))
+            timers := Kernel.filter (·.reference != ρ.ref reference) (SortBy.sort (·.reference) refBefore (state.timers.map ρ.timer))
             timerCanceled := true } : State) =
           ρ.state { state with
             timers := Kernel.filter (·.reference != reference) state.timers
             timerCanceled := true } := by
         simp only [Renaming.state, Kernel.filter_eq]
         congr 1
-        exact (sortTimers_map_filter ρ _ _ (fun timer => by simp [timer_reference, ref_bne]) _).symm
+        exact (Renaming.sort_map_filter (fun timer : Timer => timer.reference) ρ.timer _ _ (fun timer => by simp [timer_reference, ref_bne]) _).symm
       rw [canceled, ← ρ.state_modify _ processId (fun process => { process with cancels := process.cancels + 1 }) _
         fun _ _ => rfl]
       exact .reply (Term.integer _) _
@@ -2123,7 +2118,7 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
       rw [state_timers_sort]
       simp only [Renaming.state, Kernel.filter_eq]
       congr 1
-      exact (sortTimers_map_filter ρ _ _ (fun timer => by simp [timer_reference, ref_bne]) _).symm
+      exact (Renaming.sort_map_filter (fun timer : Timer => timer.reference) ρ.timer _ _ (fun timer => by simp [timer_reference, ref_bne]) _).symm
     rw [dropped]
     exact .reply (Term.atom "ok") _
   | atomicsNew signed size =>
@@ -3159,14 +3154,14 @@ theorem firing_state (state : State) : (state.firing.map ρ.timer).Perm (ρ.stat
   simp only [List.map_nil] at this
   simp only [State.firing, state_timers_sort]
   rw [← this]
-  exact (firstOfEach_sortTimers _).symm
+  exact (firstOfEach_sort _).symm
 
 theorem state_fire (state : State) (timer : Timer) : ρ.state (state.fire timer) = (ρ.state state).fire (ρ.timer timer) := by
   unfold State.fire
   rw [state_enqueue, name_clock, state_timers]
   simp only [Renaming.state, Kernel.filter_eq]
   congr 2
-  exact sortTimers_map_filter ρ _ _ (fun timer => by simp [timer_reference, ref_bne]) _
+  exact Renaming.sort_map_filter (fun timer : Timer => timer.reference) ρ.timer _ _ (fun timer => by simp [timer_reference, ref_bne]) _
 
 /-- Steps of configurations that differ by a renaming lead to configurations
 that differ by it, one for one, given that the renaming fits the state and that

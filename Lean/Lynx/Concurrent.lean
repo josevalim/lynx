@@ -852,14 +852,6 @@ a child's number, so renaming references and children apart keeps it. -/
     refBefore (first :: second :: rest) (first' :: second' :: rest') =
       (first < first' || (first == first' && refBefore (second :: rest) (second' :: rest'))) := rfl
 
-/-- Add a timer in the order of the references (`refBefore`), so the timers do
-not depend on the order in which processes started them. -/
-@[expose] def insertTimer (timer : Timer) : List Timer → List Timer
-  | [] => [timer]
-  | head :: rest =>
-      if refBefore timer.reference head.reference then timer :: head :: rest
-      else head :: insertTimer timer rest
-
 namespace Atomics
 
 /-- `2^64`, the number of 64-bit patterns. -/
@@ -1221,7 +1213,7 @@ theorem State.forgetMonitor_cases {holds : State → Prop} {state : State} (watc
       -- OTP destroys a timer for a process that is not alive at once.
       let (reference, state) := state.allocate processId
       .reply (.reference reference) (if state.alive destination then
-        { state with timers := insertTimer { reference, destination, message, duration } state.timers }
+        { state with timers := SortBy.insert (·.reference) refBefore { reference, destination, message, duration } state.timers }
         else state)
   | .cancelTimer reference =>
       -- Only a timer yet to fire is canceled. It reports the milliseconds left,
