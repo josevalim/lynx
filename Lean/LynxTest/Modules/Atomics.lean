@@ -129,7 +129,7 @@ theorem one_process :
         let plain ← «make_ref/0» dispatcher
         let named ← attempt (atomics.«get/2» dispatcher plain one)
         let unsigned ← atomics.«new/2» dispatcher (.integer 2) (.cons (.tuple #[.atom "signed", .atom "false"]) .nil)
-        let below ← atomics.«sub_get/3» dispatcher unsigned (.integer 2) one
+        let below ← atomics.«add_get/3» dispatcher unsigned (.integer 2) (.integer (-1))
         let info ← atomics.«info/1» dispatcher unsigned
         pure (.tuple #[wrapped, failed, swapped, previous, current, outside, large, named, below,
           .atom (if Term.equalExact (Term.fuel plain signed) plain signed then "true" else "false"), info]))) = true := by
@@ -300,7 +300,7 @@ private def worker (dispatcher : Dispatcher) (array : Term) : Result :=
     let request ← receiveAny
     let .tuple #[from_, _] := request | .ok .nil
     let value ← atomics.«add_get/3» dispatcher array one one
-    let _ ← atomics.«sub/3» dispatcher array one one
+    let _ ← atomics.«add/3» dispatcher array one (.integer (-1))
     let _ ← «send/2» dispatcher from_ value
     .request (.iterate 0 .nil) fun _ => .ok .nil
 

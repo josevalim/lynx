@@ -52,8 +52,6 @@ defmodule Lynx.Translation do
     {:atomics, :put, 3} => {:concurrent, false},
     {:atomics, :add, 3} => {:concurrent, false},
     {:atomics, :add_get, 3} => {:concurrent, false},
-    {:atomics, :sub, 3} => {:concurrent, false},
-    {:atomics, :sub_get, 3} => {:concurrent, false},
     {:atomics, :exchange, 3} => {:concurrent, false},
     {:atomics, :compare_exchange, 4} => {:concurrent, false},
     {:atomics, :info, 1} => {:concurrent, false},
@@ -809,16 +807,26 @@ defmodule Lynx.Translation do
 
         {purity, translation.funs, translation}
 
-      # Calls by module name reach only exported functions, as in OTP.
-      :error when module == caller ->
-        data = translation.modules[caller]
-
-        if exported?(data, function, arity),
-          do: :local,
-          else: {:undefined, translation.funs, translation}
-
       :error ->
-        translate_remote(translation, module, function, arity, span_anno)
+        # Built-ins OTP implements in C must be built into Lean, unless they
+        # are cut off. Their modules' sources hold only stubs for them.
+        if :erlang.is_builtin(module, function, arity) and
+             not cut?(translation, module, function, arity) do
+          location = fn -> source_location(span_anno, translation.modules[caller].file) end
+          raise_unsupported!(module, function, arity, location)
+        end
+
+        # Calls by module name reach only exported functions, as in OTP.
+        cond do
+          module != caller ->
+            translate_remote(translation, module, function, arity, span_anno)
+
+          exported?(translation.modules[caller], function, arity) ->
+            :local
+
+          true ->
+            {:undefined, translation.funs, translation}
+        end
     end
   end
 
@@ -830,23 +838,6 @@ defmodule Lynx.Translation do
          span_anno
        ) do
     location = fn -> source_location(span_anno, translation.modules[caller].file) end
-
-    # Preloaded modules have no BEAM to translate, so their functions must be built into Lean,
-    # unless they are cut off.
-    if not cut?(translation, module, function, arity) and preloaded?(translation, module) do
-      mfa = Exception.format_mfa(module, function, arity)
-
-      raise CompileError,
-            location.() ++
-              [
-                description:
-                  "unsupported built-in function #{mfa}. If the laws' inputs never reach it, " <>
-                    "cut it off with `cutoff &#{mfa}` in the laws group " <>
-                    "(cutoffs can also be supplied to Lynx.verify/3 as " <>
-                    "`cutoffs: [#{inspect({module, function, arity})}]`)"
-              ]
-    end
-
     {target, translation} = fetch_module!(translation, module, location)
 
     cond do
@@ -893,6 +884,20 @@ defmodule Lynx.Translation do
 
       put_in(translation.cut[{module, function, arity}], entry)
     end
+  end
+
+  defp raise_unsupported!(module, function, arity, location) do
+    mfa = Exception.format_mfa(module, function, arity)
+
+    raise CompileError,
+          location.() ++
+            [
+              description:
+                "unsupported built-in function #{mfa}. If the laws' inputs never reach it, " <>
+                  "cut it off with `cutoff &#{mfa}` in the laws group " <>
+                  "(cutoffs can also be supplied to Lynx.verify/3 as " <>
+                  "`cutoffs: [#{inspect({module, function, arity})}]`)"
+            ]
   end
 
   defp translate_defined(translation, module, function, arity, location) do
@@ -953,20 +958,8 @@ defmodule Lynx.Translation do
         {data, translation}
 
       %{} ->
-        data =
-          if :code.which(module) == :preloaded,
-            do: cutoff_module(translation, module),
-            else: load_module!(module, location)
-
+        data = load_module!(module, location)
         {data, put_in(translation.modules[module], data)}
-    end
-  end
-
-  # Modules without a BEAM, or holding only the functions cut off from one.
-  defp preloaded?(translation, module) do
-    case translation.modules do
-      %{^module => data} -> Map.get(data, :preloaded, false)
-      %{} -> :code.which(module) == :preloaded
     end
   end
 
@@ -974,30 +967,18 @@ defmodule Lynx.Translation do
     module in translation.cutoffs or {module, function, arity} in translation.cutoffs
   end
 
-  # Preloaded modules have no BEAM to translate, so programs reach only the
-  # functions cut off from them, which are defined apart from their modules.
-  # Their data exports just those: every export, except those built into Lean,
-  # when the module is cut off as a whole.
-  defp cutoff_module(translation, module) do
-    functions =
-      if module in translation.cutoffs do
-        for {function, arity} <- module.module_info(:exports),
-            lean_bif(module, function, arity) == :error,
-            do: {module, function, arity}
-      else
-        translation.cutoffs
-      end
-
-    exports =
-      for {^module, function, arity} <- Enum.sort(functions), do: :cerl.c_fname(function, arity)
-
-    core = :cerl.c_module(:cerl.c_atom(module), exports, [])
-    module_data("preloaded", core) |> Map.put(:preloaded, true)
+  # Where a module's BEAM is. The runtime loads preloaded modules from itself,
+  # but OTP also ships their BEAMs, which translate as any other module.
+  defp which_beam(module) do
+    case :code.which(module) do
+      :preloaded -> :code.where_is_file(~c"#{module}.beam")
+      other -> other
+    end
   end
 
   defp load_module!(module, location) do
     beam =
-      case :code.which(module) do
+      case which_beam(module) do
         # Modules compiled in memory, as in scripts, have no BEAM file.
         [] ->
           case Lynx.Recorder.fetch(module) do
@@ -1689,8 +1670,8 @@ defmodule Lynx.Translation do
   defp exports(%__MODULE__{exports?: false}), do: []
 
   # They are those of the translated modules, which always export
-  # module_info/0,1. Modules built into the runtime, which have no BEAM to
-  # translate, export what the running system does.
+  # module_info/0,1. Modules built into the runtime, which are not
+  # translated, export what the running system does.
   defp exports(%__MODULE__{dynamic: dynamic, modules: modules}) do
     for module <- Enum.uniq(for {module, _, _} <- dynamic, do: module),
         {function, arity} <- module_exports(modules, module),

@@ -209,9 +209,7 @@
   "copy/1": {"pure": true},
   "at/2": {"pure": true}},
  "atomics":
- {"sub_get/3": {"pure": false},
-  "sub/3": {"pure": false},
-  "put/3": {"pure": false},
+ {"put/3": {"pure": false},
   "new/2": {"pure": false},
   "info/1": {"pure": false},
   "get/2": {"pure": false},
