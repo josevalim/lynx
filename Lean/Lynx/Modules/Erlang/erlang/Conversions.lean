@@ -695,9 +695,7 @@ def _root_.Lynx.Conversions.floatOptions : Term → Bool
 
 /-- `float_to_binary(Float, Options)` when the last format selector of
 `Options` is `short`, as `do_float_to_charbuf` in OTP's `erts/emulator/beam/bif.c`
-reads them. The other formats, the default one that `[]` and `[compact]` select,
-`{decimals, Digits}` and `{scientific, Digits}`, are not modeled and do not
-return. Options OTP rejects raise `badarg`. -/
+reads them. Options OTP rejects raise `badarg`. -/
 public def «float_to_binary/2» : Term → Term → Except Exception Term
   | .float value, options =>
     if shortOptions false options then

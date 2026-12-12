@@ -809,21 +809,6 @@ private theorem State.Kept.stage {ok : Allowed} {base : State} {except : PID →
     .request (fun _ states => by cases states) (fun _ _ sent => by cases sent) (fun _ _ same => by cases same)
       fun _ => code _⟩
 
-private theorem mem_insertTimer {timer timer' : Timer} {timers : List Timer}
-    (mem : timer' ∈ insertTimer timer timers) : timer' = timer ∨ timer' ∈ timers := by
-  induction timers with
-  | nil => simpa [insertTimer] using mem
-  | cons head rest ih =>
-    simp only [insertTimer] at mem
-    split at mem
-    · simpa using mem
-    · simp only [List.mem_cons] at mem
-      rcases mem with rfl | mem
-      · exact .inr (.head _)
-      · rcases ih mem with eq | mem
-        · exact .inl eq
-        · exact .inr (.tail _ mem)
-
 private theorem State.Kept.request {ok : Allowed} {base : State} {except : PID → Prop} {state : State} (good : state.Kept ok base except)
     {β : Type} {processId : PID} {next : Term → Result β} {query : Request}
     (allowed : ∀ state, query.states state → ok processId state)
@@ -891,7 +876,7 @@ private theorem State.Kept.request {ok : Allowed} {base : State} {except : PID �
     split
     · have allocated := good.allocate processId
       refine ⟨⟨allocated.1.1, allocated.1.2.1, fun timer mem => ?_⟩, allocated.2⟩
-      rcases mem_insertTimer mem with rfl | mem
+      rcases SortBy.mem_insert mem with rfl | mem
       · exact sends _ _ ⟨rfl, rfl⟩
       · exact allocated.1.2.2 _ mem
     · exact good.allocate processId
@@ -908,6 +893,24 @@ private theorem State.Kept.request {ok : Allowed} {base : State} {except : PID �
     dsimp only
     exact ⟨⟨good.1.1, good.1.2.1, fun timer mem => good.1.2.2 _ (by
       simp only [Kernel.filter_eq, List.mem_filter] at mem; exact mem.1)⟩, good.2⟩
+  | atomicsNew signed size =>
+    unfold State.request
+    dsimp only
+    exact good.allocate processId
+  | atomics reference op =>
+    unfold State.request
+    dsimp only
+    repeat' split
+    all_goals exact good
+  | etsNew name =>
+    unfold State.request
+    dsimp only
+    exact good.allocate processId
+  | ets reference op =>
+    unfold State.request
+    dsimp only
+    repeat' split
+    all_goals exact good
   | _ =>
     unfold State.request
     dsimp only

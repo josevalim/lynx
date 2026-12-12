@@ -156,7 +156,7 @@ theorem spawn_opt_links_and_monitors :
   decide +kernel
 
 /-- OTP checks the function before the options. Invalid options raise `badarg`,
-even after an option that is not modeled, which otherwise does not return. -/
+even after an option that otherwise exhausts. -/
 theorem spawn_opt_rejects :
     Lynx.sequential («spawn_opt/2» dispatcher (.atom "returns") (.atom "invalid")) =
         .error (.error (.atom "badarg")) ∧
@@ -201,9 +201,8 @@ theorem monitor_missing_process :
       let _ ← «monitor/2» dispatcher (.atom "process") (.pid [99])
       receiveAny) = .ok (down [1] [99] (.atom "noproc")) := by cbv
 
-/-- Registered names, on their own or with the local node, ports, and time
-offset monitors are not modeled. OTP raises `badarg` for another node, as
-distribution is disabled, and for other kinds. -/
+/-- OTP raises `badarg` for another node, as distribution is disabled, and for
+other kinds. -/
 theorem monitor_targets_not_modeled :
     Lynx.sequential («monitor/2» dispatcher (.atom "process")
         (.tuple #[.atom "server", .atom "nonode@nohost"])) = .error .exhausted ∧
@@ -398,7 +397,7 @@ theorem exit_signal_self_ends_before_timeout :
       let _ ← «exit_signal/2» dispatcher me (.atom "alma")
       poll)) = true := by decide +kernel
 
-/-- Exit signals to aliases are not modeled. -/
+/-- Exit signals to aliases exhaust. -/
 theorem exit_alias_is_exhausted :
     Concurrent.check (only (.error .exhausted) ·.outcome) 32 (.start {} (do
       let _ ← «exit/2» dispatcher (.reference [0]) (.atom "alma")
@@ -517,7 +516,7 @@ theorem parked_monitor_before_poll :
 
 /-- Removing the monitor reports whether it was still active, which it is no
 longer once its `DOWN` was handled. While the `DOWN` is queued, OTP may handle
-it at any time: that race is not modeled. -/
+it at any time. -/
 theorem parked_monitor_before_demonitor :
     Concurrent.check ((fun outcome => only (.ok (.atom "true")) outcome || only (.ok (.atom "false")) outcome ||
         only (.error .exhausted) outcome) ·.outcome) 32

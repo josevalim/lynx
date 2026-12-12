@@ -27,8 +27,7 @@ def «cmp_term/2_marked» (a b : Term) : Except Exception Term :=
 /-- Starts a map generator in a comprehension. The iterator is returned fully
 expanded as nested `{Key, Value, Next}` tuples ending in `none`, in the
 unspecified order of `Term.mapEntries`. Other generators yield `[]`, which the
-compiled comprehension reports as `bad_generator`. Iterators from
-`maps:iterator/1` are not modeled. -/
+compiled comprehension reports as `bad_generator`. -/
 def «mc_iterator/1» : Term → Except Exception Term
   | .map entries =>
     .ok ((Term.mapEntries entries).foldr (fun entry rest => .tuple #[entry.1, entry.2, rest]) (.atom "none"))

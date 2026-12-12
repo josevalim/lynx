@@ -182,17 +182,33 @@ theorem expandAt_rootFixed {points : Array Nat} (fixed : rootFixed points = true
     simp only [Canonical.expandAt, ih, at_]
     split <;> split <;> omega
 
-/-- Whether timers are in the order of their references, as the model keeps
-them (`TimersSorted`). -/
-def timersSorted : List Timer → Bool
+/-- Whether entries are in the order of their references, as the model keeps
+its lists keyed by reference. -/
+def sortedByRef {α : Type} (reference : α → List Nat) : List α → Bool
   | [] => true
-  | timer :: rest => rest.all (fun other => !refBefore other.reference timer.reference) && timersSorted rest
+  | entry :: rest =>
+    rest.all (fun other => !refBefore (reference other) (reference entry)) && sortedByRef reference rest
 
-theorem timersSorted_spec : ∀ {timers : List Timer}, timersSorted timers = true → TimersSorted timers
-  | [], _ => TimersSorted.nil
-  | timer :: rest, sorted => by
-    simp only [timersSorted, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at sorted
-    exact List.Pairwise.cons sorted.1 (timersSorted_spec sorted.2)
+theorem sortedByRef_spec {α : Type} {reference : α → List Nat} :
+    ∀ {entries : List α}, sortedByRef reference entries = true → SortBy.Sorted reference refBefore entries
+  | [], _ => List.Pairwise.nil
+  | entry :: rest, sorted => by
+    simp only [sortedByRef, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at sorted
+    exact List.Pairwise.cons sorted.1 (sortedByRef_spec sorted.2)
+
+/-- Whether a state's lists keyed by reference are sorted (`State.RefsSorted`). -/
+def refsSorted (key : StateKey) : Bool :=
+  sortedByRef (·.reference) key.timers && sortedByRef (·.reference) key.atomics &&
+    sortedByRef (·.reference) key.tables
+
+theorem refsSorted_spec {key : StateKey} (sorted : refsSorted key = true) (elapsed : PID → Nat → Nat) :
+    (key.state elapsed).RefsSorted := by
+  simp only [refsSorted, Bool.and_eq_true] at sorted
+  exact ⟨sortedByRef_spec sorted.1.1, sortedByRef_spec sorted.1.2, sortedByRef_spec sorted.2⟩
+
+theorem refsSorted_state {state : State} (sorted : refsSorted state.key = true) : state.RefsSorted := by
+  simp only [refsSorted, Bool.and_eq_true] at sorted
+  exact ⟨sortedByRef_spec sorted.1.1, sortedByRef_spec sorted.1.2, sortedByRef_spec sorted.2⟩
 
 /-- Whether a renaming fits every environment a key's histories read, and
 its histories are as keys hold them. -/
@@ -207,12 +223,13 @@ def fixesFit (ρ : Renaming) (fixed : List (PID × Nat)) : Bool :=
   fixed.all fun (owner, upTo) => (List.range (upTo + 1)).all fun n => ρ.count owner n == n
 
 /-- A key fits the renaming of its expansion: every environment its histories
-read (`inputsFit`), its live state (`stateFits`), its timers' order (`timersSorted`), and the counts of `fixed`,
+read (`inputsFit`), its live state (`stateFits`), the order of its lists keyed by reference
+(`refsSorted`), and the counts of `fixed`,
 which it leaves as they are, as it does the root's children. Its histories are
 as keys hold them. -/
 def keyGuards (counts numbers : Canonical.Points) (fixed : List (PID × Nat)) (key : Canonical.Key) : Bool :=
   let expansion := Canonical.expansion counts numbers
-  timersSorted key.state.timers && stateFits counts numbers key.state && tasksFit expansion key &&
+  refsSorted key.state && stateFits counts numbers key.state && tasksFit expansion key &&
     fixesFit expansion fixed && rootFixed (numbers.getD [] #[])
 
 /-! ### Swapping clients
@@ -746,7 +763,7 @@ def chain (fixed : Fixed) : Nat → Config Term × Hist → Option Canonical.Key
       match fuel with
       | 0 => keyOf fixed pair.1 pair.2
       | fuel + 1 =>
-        match if timersSorted state.timers then forcedPick pair.1 pair.2 else none with
+        match if refsSorted state.key then forcedPick pair.1 pair.2 else none with
         | some step => chain fixed fuel (stepped pair.1 pair.2 step fixed.fresh)
         | none => keyOf fixed pair.1 pair.2
     | _ => none
@@ -1082,7 +1099,7 @@ structure KeyFits (elapsed : PID → Nat → Nat) (fixed : Fixed) (ρ : Renaming
     InputsFit ρ origin entry.1 inputs ∧ ∀ input ∈ inputs, input.eraseTurns = input ∧ input ≠ .wait (.choose [])
   fixes : ∀ entry ∈ fixed.counts, ∀ n ≤ entry.2, ρ.count entry.1 n = n
   rootSwaps : RootSwaps fixed.groups ρ
-  timers : TimersSorted (key.state.state elapsed).timers
+  refs : (key.state.state elapsed).RefsSorted
 
 /-- What every configuration a run of the program reaches satisfies, for a
 closed set of keys: a key in it, renamed, is its key erased. -/
@@ -1165,7 +1182,7 @@ inductive Chain (fixed : Fixed) : Nat → Config Term × Hist → Canonical.Key 
   | step {n : Nat} {pair : Config Term × Hist} {endKey : Canonical.Key} {state : State}
       {tasks : List (PID × Task Term)} {finished : Option (Except Exception Term)}
       {picked : Key × Event × Config Term × Bool} :
-      pair.1 = .running state tasks finished false → TimersSorted state.timers →
+      pair.1 = .running state tasks finished false → state.RefsSorted →
       forcedPick pair.1 pair.2 = some picked → Chain fixed n (stepped pair.1 pair.2 picked fixed.fresh) endKey →
       Chain fixed (n + 1) pair endKey
 
@@ -1292,7 +1309,7 @@ theorem chain_spec {fixed : Fixed} :
     | zero => exact ⟨0, Nat.le_refl _, .stop running chained⟩
     | succ fuel =>
       simp only at chained
-      cases sorted : timersSorted state.timers
+      cases sorted : refsSorted state.key
       · simp only [sorted, Bool.false_eq_true, ↓reduceIte] at chained
         exact ⟨0, Nat.zero_le _, .stop running chained⟩
       · simp only [sorted, ↓reduceIte] at chained
@@ -1303,7 +1320,7 @@ theorem chain_spec {fixed : Fixed} :
         | some step =>
           rw [picked] at chained
           obtain ⟨n, bound, rest⟩ := chain_spec chained
-          exact ⟨n + 1, Nat.succ_le_succ bound, .step rfl (timersSorted_spec sorted) picked rest⟩
+          exact ⟨n + 1, Nat.succ_le_succ bound, .step rfl (refsSorted_state sorted) picked rest⟩
 
 /-- Adding where a chain stopped grows the keys found, with its key numbered as
 before, or next if it is new. -/
@@ -2272,7 +2289,7 @@ steps, so that their histories stay alike. -/
 /-- A process renamed takes in the renamed input at its own step, as keys hold
 it. -/
 theorem ownInput_rename (ρ : Renaming) (state : State) (fits : ρ.Fits state)
-    (timersSorted : TimersSorted state.timers) (processId : PID) (alive : state.alive processId) {α : Type} {outcome : α → α → Prop} {task task' : Task α}
+    (refsSorted : state.RefsSorted) (processId : PID) (alive : state.alive processId) {α : Type} {outcome : α → α → Prop} {task task' : Task α}
     (renamed : TaskRenamed ρ processId outcome task task') :
     renameInput ρ (task.ownInput state processId) =
       (task'.ownInput (ρ.state state) (ρ.name processId)).eraseTurns := by
@@ -2310,7 +2327,7 @@ theorem ownInput_rename (ρ : Renaming) (state : State) (fits : ρ.Fits state)
   | request nexts =>
     rename_i query next next'
     simp only [Task.ownInput]
-    have answered := ρ.request_state state fits timersSorted processId alive nexts query
+    have answered := ρ.request_state state fits refsSorted processId alive nexts query
     revert answered
     generalize state.request processId next query = answer
     generalize (ρ.state state).request (ρ.name processId) next' (ρ.request query) = answer'
@@ -2320,7 +2337,8 @@ theorem ownInput_rename (ρ : Renaming) (state : State) (fits : ρ.Fits state)
       cases query
       case cancelTimer reference =>
         simp only [Renaming.request]
-        simp only [Renaming.state_timers_sort, Kernel.find?_eq, find?_sortTimers, Renaming.find?_timers]
+        simp only [Renaming.state_timers_sort, Kernel.find?_eq, find?_sort_reference (fun timer : Timer => timer.reference),
+          Renaming.find?_map_ref ρ (fun timer : Timer => timer.reference) ρ.timer (fun _ => rfl)]
         split <;> split <;> rename_i found found' <;> simp_all [renameInput_canceled, renameInput_reply,
           Loop.input, Input.eraseTurns, Renaming.process_state, Renaming.process_cancels, Renaming.timer]
         · rw [← found']
@@ -2850,7 +2868,7 @@ theorem forcedHead_rename (ρ : Renaming) {α : Type} {outcome : α → α → P
 /-- The tagged steps of a renamed configuration are those of the configuration,
 renamed, tag by tag. -/
 theorem taggedSteps_rename (ρ : Renaming) {α : Type} {outcome : α → α → Prop} (state : State) (fits : ρ.Fits state)
-    (timersSorted : TimersSorted state.timers)
+    (refsSorted : state.RefsSorted)
     {tasks tasks' : List (PID × Task α)} (alive : ∀ entry ∈ tasks, state.alive entry.1)
     (renamed : TasksRenamed ρ outcome tasks tasks') {finished finished' : Option (Except Exception α)}
     (finishes : Option.Rel (ExceptRenamed ρ outcome) finished finished') :
@@ -2889,7 +2907,7 @@ theorem taggedSteps_rename (ρ : Renaming) {α : Type} {outcome : α → α → 
     cases waits with
     | none =>
       simp only [Task.ownTagged, Kernel.map_eq]
-      exact ListRel.map (ρ.own_rename state fits timersSorted processId mine tasked₀)
+      exact ListRel.map (ρ.own_rename state fits refsSorted processId mine tasked₀)
         fun transition transition' rel => ⟨rfl, apply_rename ρ rel befores afters finishes,
           fun _ forced => ownFlag_rename ρ state processId rel forced⟩
     | some waited =>
@@ -3550,11 +3568,11 @@ theorem keyGuards_spec {counts numbers : Canonical.Points} {fixed : List (PID ×
       InputsFit (Canonical.expansion counts numbers) origin entry.1 inputs ∧
       ∀ input ∈ inputs, input.eraseTurns = input ∧ input ≠ .wait (.choose [])) ∧
     (∀ entry ∈ fixed, ∀ n ≤ entry.2, (Canonical.expansion counts numbers).count entry.1 n = n) ∧
-    (∀ n, (Canonical.expansion counts numbers).number [] n = n) ∧ TimersSorted (key.state.state elapsed).timers := by
+    (∀ n, (Canonical.expansion counts numbers).number [] n = n) ∧ (key.state.state elapsed).RefsSorted := by
   simp only [keyGuards, Bool.and_eq_true] at guarded
   obtain ⟨⟨⟨⟨timed, stated⟩, histories⟩, fixes⟩, rooted⟩ := guarded
   exact ⟨stateFits_spec stated elapsed, tasksFit_spec histories, fixesFit_spec fixes,
-    expandAt_rootFixed rooted, timersSorted_spec timed⟩
+    expandAt_rootFixed rooted, refsSorted_spec timed elapsed⟩
 
 /-! ### Keys and histories -/
 
@@ -4464,7 +4482,7 @@ theorem fresh_agree {elapsed : PID → Nat → Nat} {rootsR : List (PID × Task 
 /-- A step of a configuration and the same step of one it renames to, below
 another, keep their histories related, the spawned child's included. -/
 theorem histRel_step {counts : Counts} {ρ : Renaming} {stateD : State} {tasksD tasksX tasks : List (PID × Task Term)}
-    {histD hist : Hist} (fitsD : ρ.Fits stateD) (timersD : TimersSorted stateD.timers)
+    {histD hist : Hist} (fitsD : ρ.Fits stateD) (timersD : stateD.RefsSorted)
     (aliveD : ∀ entry ∈ tasksD, stateD.alive entry.1)
     (renamed : TasksRenamed ρ (ResultRenamed.Same ρ) tasksD tasksX)
     (rebuilt : ListRel (fun entry entry' => entry.1 = entry'.1 ∧ TaskBelow counts entry.2 entry'.2) tasks tasksX)
@@ -4886,7 +4904,7 @@ theorem keyOfAny_fits {fixed : Fixed} {state : State} {tasks : List (PID × Task
           · exact absurd rfl notRoot
           · exact spawnedAll group inside n member
         · rw [stateSwapped]
-          exact timersSorted_sortTimers _
+          exact ⟨SortBy.sorted_sort refBefore_order _, SortBy.sorted_sort refBefore_order _, SortBy.sorted_sort refBefore_order _⟩
         · intro entry inside
           obtain ⟨owner, process, member, named, counted⟩ := mem_rename_processes inside
           by_cases zero : process.children = 0
@@ -5566,7 +5584,7 @@ theorem Tracks.of_covered {elapsed : PID → Nat → Nat} (ignores : ∀ process
       Canonical.erase (Canonical.Key.ofMemo (MemoKey.of state tasks hist finished false)))
     {configD : Config Term} {histD : Hist} (rebuiltD : configOf elapsed roots keyK = some (configD, histD)) :
     ∃ tasksX stateD tasksD finishedD, configD = .running stateD tasksD finishedD false ∧
-      TimersSorted stateD.timers ∧
+      stateD.RefsSorted ∧
       Tracks elapsed rootsR fixed ρ rebuiltSlack state tasks finished hist tasksX stateD tasksD finishedD histD := by
   have within : state.elapsed = elapsed := reachable.1.1.2.1
   have distinct : tasks.Pairwise fun entry entry' => entry.1 ≠ entry'.1 := reachable.2.1
@@ -5589,7 +5607,7 @@ theorem Tracks.of_covered {elapsed : PID → Nat → Nat} (ignores : ∀ process
   subst tasksD_eq histD_eq
   obtain ⟨pidsD, historiesD⟩ := entries_spec elapsed roots foundEntries
   have fitsD : ρ.Fits stateD := stateD_eq ▸ fitsK.state
-  have timersD : TimersSorted stateD.timers := stateD_eq ▸ fitsK.timers
+  have timersD : stateD.RefsSorted := stateD_eq ▸ fitsK.refs
   have pidsX := pids_of_rel (first := fun entry : PID × Task Term => entry.1)
     (second := fun entry : PID × Task Term => entry.1) rebuiltTasks
   have aliveX : ∀ entry ∈ tasksX, (ρ.state stateD).alive entry.1 := by
@@ -5745,7 +5763,7 @@ theorem Tracks.forced {elapsed : PID → Nat → Nat} {rootsR : List (PID × Tas
     {finished : Option (Except Exception Term)} {hist : Hist} {tasksX : List (PID × Task Term)} {stateD : State}
     {tasksD : List (PID × Task Term)} {finishedD : Option (Except Exception Term)} {histD : Hist}
     (tracks : Tracks elapsed rootsR fixed ρ slack state tasks finished hist tasksX stateD tasksD finishedD histD)
-    (timersD : TimersSorted stateD.timers) {step : Key × Event × Config Term × Bool}
+    (timersD : stateD.RefsSorted) {step : Key × Event × Config Term × Bool}
     (picked : forcedPick (.running stateD tasksD finishedD false) histD = some step) :
     ∃ processId event next, (renameKey ρ step.1 = .own processId ∨ renameKey ρ step.1 = .handle processId) ∧
       (renameKey ρ step.1, event, next, true) ∈ (Config.running state tasks finished false).taggedSteps ∧
@@ -5891,7 +5909,7 @@ theorem idle_step {ρ : Renaming} {counts : Counts}
     (fresh : TasksFresh state tasks)
     (below : ListRel (fun entry entry' => entry.1 = entry'.1 ∧ TaskBelow counts entry.2 entry'.2) tasks tasksX)
     {stateD : State} {tasksD : List (PID × Task Term)} {histD : Hist}
-    (fitsD : ρ.Fits stateD) (timersD : TimersSorted stateD.timers) (aliveD : ∀ entry ∈ tasksD, stateD.alive entry.1)
+    (fitsD : ρ.Fits stateD) (timersD : stateD.RefsSorted) (aliveD : ∀ entry ∈ tasksD, stateD.alive entry.1)
     (renamed : TasksRenamed ρ (ResultRenamed.Same ρ) tasksD tasksX) (stateRenamed : state = ρ.state stateD)
     (tracked : ∀ processId ∈ tasksD.map (·.1), (histD.lookup processId).isSome)
     (idle : ∀ processId task taskX, (processId, task) ∈ tasks → (processId, taskX) ∈ tasksX → task.WaitsForever →

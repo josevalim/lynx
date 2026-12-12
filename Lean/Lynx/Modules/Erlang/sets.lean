@@ -8,8 +8,7 @@ public import Lynx.Term.Marked
 /-! Version 2 sets are maps from their elements to `[]`. Sets are always
 created as version 2 sets, whatever version the options ask for, and set
 operations are modeled on those maps directly, rather than through the
-iteration strategies OTP picks by size. Version 1 sets and maps holding other
-values are not modeled, so operations on them do not return. -/
+iteration strategies OTP picks by size. -/
 
 namespace Erlang.sets
 open Lynx

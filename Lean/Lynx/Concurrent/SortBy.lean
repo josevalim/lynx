@@ -3,10 +3,10 @@ module
 public import Init.Data.List.Lemmas
 
 /-! Sorting by keys under a strict total order, by inserting each element after
-those whose keys do not come after its own. The model keeps its records, timers
-and some PID lists sorted this way (`insertSorted`, `insertTimer`,
-`insertPid`), and a renaming that permutes PIDs sorts them again
-(`Lynx.Concurrent.Renaming.state`). The sort is stable, and inserting
+those whose keys do not come after its own. The model keeps its records and
+some PID lists sorted this way (`insertSorted`, `insertPid`), and its timers,
+arrays of atomics and ETS tables by reference, and a renaming that permutes
+PIDs sorts them again (`Lynx.Concurrent.Renaming.state`). The sort is stable, and inserting
 elements with different keys commutes, so it commutes with inserting,
 filtering and looking up, whatever order its input is in. -/
 
@@ -71,6 +71,10 @@ theorem perm_insert (x : α) : ∀ l : List α, (insert key before x l).Perm (x 
     split
     · exact .refl _
     · exact ((perm_insert x rest).cons y).trans (.swap x y rest)
+
+theorem mem_insert {key : α → K} {before : K → K → Bool} {x y : α} {l : List α}
+    (mem : y ∈ insert key before x l) : y = x ∨ y ∈ l :=
+  List.mem_cons.mp ((perm_insert x l).mem_iff.mp mem)
 
 theorem perm_sort (l : List α) : (sort key before l).Perm l := by
   induction l using reverse_induction with
@@ -265,6 +269,30 @@ theorem sort_map {β : Type u} {key' : β → K} (change : α → β) (keys : �
   | append_singleton l x ih =>
     rw [sort_append_singleton, map_insert change keys, ih, List.map_append, List.map_singleton,
       sort_append_singleton]
+
+/-- Inserting an element a search rejects keeps what it finds. -/
+theorem find?_insert_of_false {p : α → Bool} {x : α} (rejected : p x = false) :
+    ∀ l : List α, (insert key before x l).find? p = l.find? p
+  | [] => by simp [insert, rejected]
+  | y :: rest => by
+    rw [insert_cons]
+    split
+    · simp [List.find?_cons, rejected]
+    · simp only [List.find?_cons]
+      cases p y
+      · exact find?_insert_of_false rejected rest
+      · rfl
+
+/-- Changing elements, but not whether a search accepts them, nor those it
+accepts, keeps what it finds. -/
+theorem find?_map_of_fixed {p : α → Bool} {change : α → α} (keeps : ∀ a, p (change a) = p a)
+    (fixed : ∀ a, p a = true → change a = a) : ∀ l : List α, (l.map change).find? p = l.find? p
+  | [] => rfl
+  | a :: rest => by
+    simp only [List.map_cons, List.find?_cons, keeps]
+    cases accepted : p a
+    · exact find?_map_of_fixed keeps fixed rest
+    · rw [fixed a accepted]
 
 /-- The first element with a key, in a sorted list with one inserted. -/
 theorem find?_insert (order : Order before) [BEq K] [LawfulBEq K] (k : K) (x : α) :

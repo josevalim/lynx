@@ -92,12 +92,24 @@ attribute [local instance high] Kernel.pidBEq
 @[expose] def PersistentTerms.identical (first second : PersistentTerms) : Bool :=
   Term.identicalEntries first.table second.table && optionIdentical Update.identical first.staged second.staged
 
+/-- Whether two arrays of atomics are the same. -/
+@[expose] def Atomics.identical (first second : Atomics) : Bool :=
+  first.reference == second.reference && first.signed == second.signed && first.size == second.size &&
+    first.cells == second.cells
+
+/-- Whether two ETS tables are the same. -/
+@[expose] def Table.identical (first second : Table) : Bool :=
+  first.reference == second.reference && first.owner == second.owner && first.name == second.name &&
+    identicalLists Term.identical first.objects second.objects
+
 /-- Whether two states are the same, except for the time elapsed, which no step changes. -/
 @[expose] def State.identical (first second : State) : Bool :=
   identicalLists (fun record record' => record.1 == record'.1 && record.2.identical record'.2)
     first.processes second.processes &&
   identicalLists Timer.identical first.timers second.timers &&
-  first.persistent.identical second.persistent && first.timerCanceled == second.timerCanceled &&
+  first.persistent.identical second.persistent &&
+  identicalLists Atomics.identical first.atomics second.atomics &&
+  identicalLists Table.identical first.tables second.tables && first.timerCanceled == second.timerCanceled &&
   identicalLists (fun entry entry' => entry.1 == entry'.1 && entry.2.identical entry'.2)
     first.published second.published
 
@@ -453,8 +465,9 @@ are the same: the same processes and flags, and identical states. -/
 
 /-! ### Frames
 
-What a step reads and writes of each record, as masks of fields, so that steps
-touching records apart commute without being evaluated. A queue has a head,
+What a step reads and writes of each record, and of the shared state `clock`
+and references name, as masks of fields, so that steps touching them apart
+commute without being evaluated. A queue has a head,
 which handling pops, and a tail, which sending appends to: the two commute, as
 a queue being handled is never empty. Reading whether a queue is empty reads both. -/
 
@@ -481,9 +494,13 @@ namespace Field
 @[expose] def table : Nat := 131072
 /-- The staged persistent term update, a field of `clock`. -/
 @[expose] def staged : Nat := 262144
+/-- What a reference names outside records, an array of atomics or an ETS
+table, a field of the reference, which may also name a process, whose record
+only fields below it describe. -/
+@[expose] def referenced : Nat := 524288
 end Field
 
-/-- A process, and the fields of its record a step reads and writes. -/
+/-- A process, or `clock` or a reference, and the fields of it a step reads and writes. -/
 abbrev Frame := PID × Nat × Nat
 
 /-- The frames of appending a signal to a live queue: it reads only whether the
@@ -512,15 +529,15 @@ receiver is live, as a live receiver keeps every signal. -/
       else (source, Field.parked, 0) :: state.enqueueFrames source target signal
   | none => (source, Field.parked, 0) :: state.enqueueFrames source target signal
 
-/-- The frames of a request, and whether it uses the timers. -/
-@[expose] def State.requestFrames (state : State) (processId : PID) : Request → Option (List Frame × Bool)
+/-- The frames of a request. -/
+@[expose] def State.requestFrames (state : State) (processId : PID) : Request → Option (List Frame)
   | .monitor target _ =>
-      if target == processId then some ([(processId, Field.refCounter, Field.refCounter)], false) else
+      if target == processId then some ([(processId, Field.refCounter, Field.refCounter)]) else
       let fields := Field.refCounter ||| Field.parked ||| Field.monitoring ||| Field.aliases
       let unpark := match (state.process processId).parked with
         | some (parked, reference) => state.enqueueFrames processId parked (.monitor reference)
         | none => []
-      some ((processId, fields, fields) :: unpark, false)
+      some ((processId, fields, fields) :: unpark)
   | .demonitor reference .. =>
       let fields := Field.monitoring ||| Field.aliases ||| Field.parked
       -- The target forgets the monitor, the queued signal starting it, or, once
@@ -528,52 +545,66 @@ receiver is live, as a live receiver keeps every signal. -/
       let queue := Field.queueHead ||| Field.queueTail
       match (state.process processId).monitorTarget reference with
       | some target =>
-          if target == processId then some ([(processId, fields, fields)], false)
+          if target == processId then some ([(processId, fields, fields)])
           else some ([(processId, fields, fields),
-            (target, Field.monitors ||| queue ||| Field.exiting, Field.monitors ||| queue ||| Field.exiting)], false)
-      | none => some ([(processId, fields, fields)], false)
+            (target, Field.monitors ||| queue ||| Field.exiting, Field.monitors ||| queue ||| Field.exiting)])
+      | none => some ([(processId, fields, fields)])
   | .link target =>
-      if target == processId then some ([], false) else
+      if target == processId then some ([]) else
       let process := state.process processId
       let reads : List Frame := [(processId, Field.trapExit ||| Field.links, 0), (target, Field.live, 0)]
-      if !state.alive target && !process.trapExit then some (reads, false) else
+      if !state.alive target && !process.trapExit then some (reads) else
       match Kernel.lookup target process.links with
-      | some none => some (reads, false)
-      | _ => some ((processId, 0, Field.links) :: Kernel.append reads (state.sendFrames processId target .link), false)
+      | some none => some (reads)
+      | _ => some ((processId, 0, Field.links) :: Kernel.append reads (state.sendFrames processId target .link))
   | .unlink target =>
-      if target == processId then some ([], false) else
+      if target == processId then some ([]) else
       let process := state.process processId
       match Kernel.lookup target process.links with
       | some none =>
           some ((processId, Field.links ||| Field.unlinks, Field.links ||| Field.unlinks) ::
-            state.sendFrames processId target (.unlink (process.unlinks + 1)), false)
-      | _ => some ([(processId, Field.links, 0)], false)
+            state.sendFrames processId target (.unlink (process.unlinks + 1)))
+      | _ => some ([(processId, Field.links, 0)])
   | .exit target reason _ =>
-      some ((processId, Field.trapExit, 0) :: state.sendFrames processId target (.exit reason false false), false)
+      some ((processId, Field.trapExit, 0) :: state.sendFrames processId target (.exit reason false false))
   | .trapExit _ =>
-      some ([(processId, Field.trapExit ||| Field.eagerExits, Field.trapExit)], false)
+      some ([(processId, Field.trapExit ||| Field.eagerExits, Field.trapExit)])
   | .alive target =>
-      if target == processId then some ([], false)
-      else if state.alive target then some (state.enqueueFrames processId target .isAlive, false)
-      else some ([(target, Field.live, 0), (processId, Field.live, Field.queueTail)], false)
+      if target == processId then some ([])
+      else if state.alive target then some (state.enqueueFrames processId target .isAlive)
+      else some ([(target, Field.live, 0), (processId, Field.live, Field.queueTail)])
   | .processInfo target =>
-      if target == processId then some ([], false)
-      else if state.alive target then some (state.enqueueFrames processId target .isAlive, false)
-      else some ([(target, Field.live, 0)], false)
+      if target == processId then some ([])
+      else if state.alive target then some (state.enqueueFrames processId target .isAlive)
+      else some ([(target, Field.live, 0)])
   | .sendAlias alias message =>
-      some (state.sendFrames processId alias.dropLast (.aliasMessage alias message), false)
+      some (state.sendFrames processId alias.dropLast (.aliasMessage alias message))
+  -- Starting a timer writes the timer of the reference it allocates, reading
+  -- whether its destination is alive. Canceling one reads and writes it.
   | .startTimer destination _ _ =>
-      some ([(processId, Field.refCounter, Field.refCounter), (destination, Field.live, 0)], true)
-  | .cancelTimer _ => some ([(processId, Field.cancels, Field.cancels)], true)
+      some ([(processId, Field.refCounter, Field.refCounter), (destination, Field.live, 0),
+        (Kernel.append processId [(state.process processId).refCounter + 1], 0, Field.referenced)])
+  | .cancelTimer reference =>
+      some ([(processId, Field.cancels, Field.cancels), (reference, Field.referenced, Field.referenced)])
   -- Not yet proven within its frames (`Lynx.Concurrent.Config.confined`), so
   -- its steps are compared by evaluating them.
   | .dropTimer _ => none
   -- Persistent terms are fields of `clock`: lookups read the table, updates
   -- read it and stage, sending a parked monitor signal, and waiting reads what is staged.
-  | .persistentGet _ => some ([(clock, Field.table, 0)], false)
+  | .persistentGet _ => some ([(clock, Field.table, 0)])
   | .persistentPut .. | .persistentErase _ =>
-      some ([(clock, Field.table ||| Field.staged, Field.staged), (processId, Field.parked, 0)], false)
-  | .persistentAwait => some ([(clock, Field.staged, 0)], false)
+      some ([(clock, Field.table ||| Field.staged, Field.staged), (processId, Field.parked, 0)])
+  | .persistentAwait => some ([(clock, Field.staged, 0)])
+  -- Creating an array or a table reads and writes the reference counter and
+  -- writes what the reference it allocates names. An operation reads its array
+  -- or table, and writes it unless it only reads it.
+  | .atomicsNew .. | .etsNew _ =>
+      some ([(processId, Field.refCounter, Field.refCounter),
+        (Kernel.append processId [(state.process processId).refCounter + 1], 0, Field.referenced)])
+  | .atomics reference op =>
+      some ([(reference, Field.referenced, if op matches .get _ | .info then 0 else Field.referenced)])
+  | .ets reference op =>
+      some ([(reference, Field.referenced, if op matches .lookup _ then 0 else Field.referenced)])
   -- Recording is taken alone, so its frames are never compared.
   | .record _ => none
   -- Choosing steps on its own (`Task.choices`).
@@ -585,13 +616,13 @@ receiver is live, as a live receiver keeps every signal. -/
 @[expose] def Field.all : Nat := 131071
 
 /-- The frames of a process ending: its own record, whose recorded state it
-publishes, the link exits that only remove a link, and whether it cancels
-timers. No step reads the published states, and two steps that publish write
+publishes, and the link exits that only remove a link. No step reads the published states, and two steps that publish write
 the liveness of their processes, so steps apart publish for distinct
 processes.
-What normalization drops from other records once it is gone is not among them:
-such a step is not confined (`Config.confined`). -/
-@[expose] def State.endFrames (state : State) (processId : PID) : List Frame × Bool :=
+What normalization drops from other records once it is gone, and the timers to
+it and tables it owns, are not among them: such a step is not confined
+(`Config.confined`). -/
+@[expose] def State.endFrames (state : State) (processId : PID) : List Frame :=
   -- It applies the link exits that only remove a link.
   let process := state.process processId
   let eager := Kernel.filterMap (fun (target, unlinking) => if unlinking.isNone then
@@ -600,28 +631,27 @@ such a step is not confined (`Config.confined`). -/
       some (target, Field.live ||| Field.trapExit ||| (if linking then Field.queueHead else 0) ||| Field.links ||| Field.eagerExits,
         Field.links ||| Field.eagerExits)
     else none) process.links
-  ((processId, Field.all, Field.all) :: eager,
-    Kernel.any state.timers (·.destination == processId))
+  (processId, Field.all, Field.all) :: eager
 
 /-- The frames of a process's own step, `none` when it does not return. -/
-@[expose] def Task.ownFrames (state : State) (processId : PID) : Task α → Option (List Frame × Bool)
-  | ⟨_, _, some _, _⟩ => some ([], false)
+@[expose] def Task.ownFrames (state : State) (processId : PID) : Task α → Option (List Frame)
+  | ⟨_, _, some _, _⟩ => some ([])
   | ⟨computation, _, none, _⟩ =>
     let view := Field.pdict ||| Field.refCounter
     match computation with
     -- A read may take the write right after it along (`State.read`). A read
     -- is never confined, so these frames only describe what it changes.
-    | .get _ => some ([(processId, view, view)], false)
-    | .set .. => some ([(processId, Field.refCounter, view)], false)
+    | .get _ => some ([(processId, view, view)])
+    | .set .. => some ([(processId, Field.refCounter, view)])
     | .send destination message _ =>
-        some (state.sendFrames processId destination (.message message), false)
+        some (state.sendFrames processId destination (.message message))
     | .receive timeout select _ =>
         let reads := view ||| Field.mailbox ||| Field.live
         match selectMessage (select (state.view processId)) (state.process processId).mailbox with
-        | some _ => some ([(processId, reads, Field.mailbox)], false)
+        | some _ => some ([(processId, reads, Field.mailbox)])
         | none => match timeout with
-          | .infinity | .loop => some ([(processId, reads, 0)], false)
-          | _ => some ([(processId, reads ||| Field.queueHead ||| Field.queueTail, 0)], false)
+          | .infinity | .loop => some ([(processId, reads, 0)])
+          | _ => some ([(processId, reads ||| Field.queueHead ||| Field.queueTail, 0)])
     | .request query _ => state.requestFrames processId query
     | .ok _ => some (state.endFrames processId)
     | .error .exhausted => none
@@ -629,33 +659,33 @@ such a step is not confined (`Config.confined`). -/
     | Result.schedule _ _ _ =>
         let child := Kernel.append processId [(state.process processId).children + 1]
         let fields := Field.children ||| Field.refCounter ||| Field.links ||| Field.monitoring
-        some ([(processId, fields, fields), (child, Field.all, Field.all)], false)
+        some ([(processId, fields, fields), (child, Field.all, Field.all)])
 
 /-- The frames of handling the oldest queued signal. -/
-@[expose] def Task.handleFrames (state : State) (processId : PID) (task : Task α) : Option (List Frame × Bool) :=
+@[expose] def Task.handleFrames (state : State) (processId : PID) (task : Task α) : Option (List Frame) :=
   match (state.process processId).queue with
-  | [] => some ([], false)
+  | [] => some ([])
   | entry :: _ =>
     let own (reads writes : Nat) : Frame := (processId, Field.queueHead ||| reads, Field.queueHead ||| writes)
     match entry.signal with
-    | .message _ => some ([own 0 Field.mailbox], false)
-    | .aliasMessage .. => some ([own Field.aliases Field.mailbox], false)
+    | .message _ => some ([own 0 Field.mailbox])
+    | .aliasMessage .. => some ([own Field.aliases Field.mailbox])
     | .exit .. =>
         match task.handleView state processId with
-        | some (none, _) => some ([own (Field.links ||| Field.trapExit) (Field.links ||| Field.mailbox)], false)
+        | some (none, _) => some ([own (Field.links ||| Field.trapExit) (Field.links ||| Field.mailbox)])
         | _ => some (state.endFrames processId)
-    | .link | .unlinkAck _ => some ([own Field.links Field.links], false)
-    | .unlink id => some (own Field.links Field.links :: state.sendFrames processId entry.source (.unlinkAck id), false)
-    | .monitor _ => some ([own Field.monitors Field.monitors], false)
+    | .link | .unlinkAck _ => some ([own Field.links Field.links])
+    | .unlink id => some (own Field.links Field.links :: state.sendFrames processId entry.source (.unlinkAck id))
+    | .monitor _ => some ([own Field.monitors Field.monitors])
     | .down _ reason =>
         let eager := if isNormal reason then Field.eagerExits else 0
         let fields := Field.monitoring ||| Field.aliases ||| eager
-        some ([own fields (fields ||| Field.mailbox)], false)
-    | .isAlive => some (own 0 0 :: state.sendFrames processId entry.source (.reply (.atom "true")), false)
-    | .reply _ | .flush => some ([own 0 0], false)
+        some ([own fields (fields ||| Field.mailbox)])
+    | .isAlive => some (own 0 0 :: state.sendFrames processId entry.source (.reply (.atom "true")))
+    | .reply _ | .flush => some ([own 0 0])
 
 /-- The frames of the next phase of a process that ended once it signaled its links. -/
-@[expose] def State.phaseFrames (state : State) (processId : PID) : Option (List Frame × Bool) :=
+@[expose] def State.phaseFrames (state : State) (processId : PID) : Option (List Frame) :=
   match state.record processId with
   | some process =>
       match process.exiting with
@@ -666,20 +696,20 @@ such a step is not confined (`Config.confined`). -/
           match exiting.downs, process.queue with
           | (reference, watcher) :: rest, queue =>
               some (own Field.exiting Field.exiting (rest.isEmpty && queue.isEmpty) ::
-                state.sendFrames processId watcher (.down reference exiting.reason), false)
+                state.sendFrames processId watcher (.down reference exiting.reason))
           | [], entry :: rest =>
               some (own (Field.exiting ||| Field.queueHead) Field.queueHead rest.isEmpty :: match entry.signal with
                 | .link => state.sendFrames processId entry.source (.exit (.atom "noproc") true false)
                 | .monitor reference => state.sendFrames processId entry.source (.down reference (.atom "noproc"))
                 | .isAlive => state.sendFrames processId entry.source (.reply (.atom "false"))
-                | _ => [], false)
-          | [], [] => some ([own Field.exiting Field.exiting true], false)
+                | _ => [])
+          | [], [] => some ([own Field.exiting Field.exiting true])
       | none => none
   | none => none
 
-/-- The frames of a step, and whether it uses the timers; `none` when unknown,
-as for a process that does not return. -/
-@[expose] def Config.frames : Config α → Key → Option (List Frame × Bool)
+/-- The frames of a step, `none` when unknown, as for a process that does not
+return. -/
+@[expose] def Config.frames : Config α → Key → Option (List Frame)
   | .running state tasks _ false, .own processId =>
       (Kernel.lookup processId tasks).bind fun task => task.ownFrames state processId
   | .running state tasks _ false, .handle processId =>
@@ -688,14 +718,15 @@ as for a process that does not return. -/
   | .running state _ _ false, .unpark processId =>
       match (state.process processId).parked with
       | some (target, reference) =>
-          some ((processId, Field.parked, Field.parked) :: state.enqueueFrames processId target (.monitor reference), false)
+          some ((processId, Field.parked, Field.parked) :: state.enqueueFrames processId target (.monitor reference))
       | none => none
   | .running state _ _ false, .fire reference =>
       match Kernel.find? (·.reference == reference) state.firing with
-      | some timer => some (state.enqueueFrames clock timer.destination (.message timer.message), true)
+      | some timer => some ((reference, Field.referenced, Field.referenced) ::
+          state.enqueueFrames clock timer.destination (.message timer.message))
       | none => none
   | .running _ _ _ false, .commit =>
-      some ([(clock, Field.table ||| Field.staged, Field.table ||| Field.staged)], false)
+      some ([(clock, Field.table ||| Field.staged, Field.table ||| Field.staged)])
   | _, _ => none
 
 /-- Whether no frame of one step writes what a frame of the other reads or writes. -/
@@ -709,6 +740,10 @@ as for a process that does not return. -/
   match entry.signal with
   | .down reference' _ | .aliasMessage reference' _ => reference' == reference
   | _ => false
+
+/-- Whether a process has timers to it or owns ETS tables, which it drops as it ends. -/
+@[expose] def State.owns (state : State) (processId : PID) : Bool :=
+  Kernel.any state.timers (·.destination == processId) || Kernel.any state.tables (·.owner == processId)
 
 /-- Whether no other record holds what normalization drops once a process is
 gone: a live process drops the requests the process queued, which only it can
@@ -746,7 +781,8 @@ Other steps are compared by evaluating them. -/
           let process := state.process processId
           state.alive processId && state.parkedMonitored processId && match computation with
           | .error .exhausted => false
-          | .ok _ | .error _ => state.leavesOthers processId
+          -- A process dropping its timers or tables is compared by evaluating it.
+          | .ok _ | .error _ => state.leavesOthers processId && !state.owns processId
           | .send .. => true
           -- A matching receive is forced, as reading or replacing the environment, and
           -- recording, are.
@@ -756,14 +792,14 @@ Other steps are compared by evaluating them. -/
             -- A demonitor changes its target's record, as the target forgets the
             -- monitor (`State.forgetMonitor`), so it is compared by evaluating it.
             | .demonitor .. => false
-            | .monitor .. | .startTimer .. =>
+            | .monitor .. | .startTimer .. | .atomicsNew .. | .etsNew _ =>
                 !Kernel.any process.queue (·.carries (Kernel.append processId [process.refCounter + 1]))
             -- A message to an alias its receiver no longer holds is dropped once queued.
             | .sendAlias alias message => !(state.alive alias.dropLast &&
                 state.inertEntry alias.dropLast { source := processId, signal := .aliasMessage alias message })
             | .cancelTimer _ => true
             | .alive _ | .processInfo _ => true
-            | .persistentGet _ | .persistentAwait => true
+            | .persistentGet _ | .persistentAwait | .atomics .. | .ets .. => true
             -- An update that stages sends a parked monitor signal.
             | .persistentPut .. | .persistentErase _ => process.parked.isNone
             | _ => false
@@ -791,11 +827,11 @@ Other steps are compared by evaluating them. -/
   | .running _ _ _ false, .commit => true
   | _, _ => false
 
-/-- Whether two confined steps touch records apart and do not both use the timers. -/
+/-- Whether two confined steps touch records, and what references name, apart. -/
 @[expose] def Config.apart (config : Config α) (key other : Key) : Bool :=
   config.confined key && config.confined other &&
   match config.frames key, config.frames other with
-  | some (frames, timers), some (frames', timers') => !(timers && timers') && framesApart frames frames'
+  | some frames, some frames' => framesApart frames frames'
   | _, _ => false
 
 /-- Whether a step spawns no process, or one whose PID no process has yet,
