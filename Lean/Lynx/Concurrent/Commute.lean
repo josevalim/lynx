@@ -494,9 +494,10 @@ namespace Field
 @[expose] def table : Nat := 131072
 /-- The staged persistent term update, a field of `clock`. -/
 @[expose] def staged : Nat := 262144
-/-- An array of atomics, a field of its reference, which may also name a
-process, whose record only fields below it describe. -/
-@[expose] def atomics : Nat := 524288
+/-- What a reference names outside records, an array of atomics or an ETS
+table, a field of the reference, which may also name a process, whose record
+only fields below it describe. -/
+@[expose] def referenced : Nat := 524288
 end Field
 
 /-- A process, or `clock` or a reference, and the fields of it a step reads and writes. -/
@@ -590,17 +591,16 @@ receiver is live, as a live receiver keeps every signal. -/
   | .persistentPut .. | .persistentErase _ =>
       some ([(clock, Field.table ||| Field.staged, Field.staged), (processId, Field.parked, 0)], false)
   | .persistentAwait => some ([(clock, Field.staged, 0)], false)
-  -- Creating an array reads and writes the reference counter and writes the
-  -- array of the reference it allocates. An operation reads its array, and
-  -- writes it unless it only reads it.
-  | .atomicsNew .. =>
+  -- Creating an array or a table reads and writes the reference counter and
+  -- writes what the reference it allocates names. An operation reads its array
+  -- or table, and writes it unless it only reads it.
+  | .atomicsNew .. | .etsNew _ =>
       some ([(processId, Field.refCounter, Field.refCounter),
-        (Kernel.append processId [(state.process processId).refCounter + 1], 0, Field.atomics)], false)
+        (Kernel.append processId [(state.process processId).refCounter + 1], 0, Field.referenced)], false)
   | .atomics reference op =>
-      some ([(reference, Field.atomics, if op matches .get _ | .info then 0 else Field.atomics)], false)
-  -- Not yet given frames of their own, so their steps are compared by
-  -- evaluating them.
-  | .etsNew _ | .ets .. => none
+      some ([(reference, Field.referenced, if op matches .get _ | .info then 0 else Field.referenced)], false)
+  | .ets reference op =>
+      some ([(reference, Field.referenced, if op matches .lookup _ then 0 else Field.referenced)], false)
   -- Recording is taken alone, so its frames are never compared.
   | .record _ => none
   -- Choosing steps on its own (`Task.choices`).
@@ -737,6 +737,10 @@ as for a process that does not return. -/
   | .down reference' _ | .aliasMessage reference' _ => reference' == reference
   | _ => false
 
+/-- Whether a process owns ETS tables, which it deletes as it ends. -/
+@[expose] def State.ownsTables (state : State) (processId : PID) : Bool :=
+  Kernel.any state.tables (·.owner == processId)
+
 /-- Whether no other record holds what normalization drops once a process is
 gone: a live process drops the requests the process queued, which only it can
 queue, the links it was removing, and its monitors; a process that ended drops everything
@@ -773,7 +777,8 @@ Other steps are compared by evaluating them. -/
           let process := state.process processId
           state.alive processId && state.parkedMonitored processId && match computation with
           | .error .exhausted => false
-          | .ok _ | .error _ => state.leavesOthers processId
+          -- A process deleting the tables it owns is compared by evaluating it.
+          | .ok _ | .error _ => state.leavesOthers processId && !state.ownsTables processId
           | .send .. => true
           -- A matching receive is forced, as reading or replacing the environment, and
           -- recording, are.
@@ -783,14 +788,14 @@ Other steps are compared by evaluating them. -/
             -- A demonitor changes its target's record, as the target forgets the
             -- monitor (`State.forgetMonitor`), so it is compared by evaluating it.
             | .demonitor .. => false
-            | .monitor .. | .startTimer .. | .atomicsNew .. =>
+            | .monitor .. | .startTimer .. | .atomicsNew .. | .etsNew _ =>
                 !Kernel.any process.queue (·.carries (Kernel.append processId [process.refCounter + 1]))
             -- A message to an alias its receiver no longer holds is dropped once queued.
             | .sendAlias alias message => !(state.alive alias.dropLast &&
                 state.inertEntry alias.dropLast { source := processId, signal := .aliasMessage alias message })
             | .cancelTimer _ => true
             | .alive _ | .processInfo _ => true
-            | .persistentGet _ | .persistentAwait | .atomics .. => true
+            | .persistentGet _ | .persistentAwait | .atomics .. | .ets .. => true
             -- An update that stages sends a parked monitor signal.
             | .persistentPut .. | .persistentErase _ => process.parked.isNone
             | _ => false
