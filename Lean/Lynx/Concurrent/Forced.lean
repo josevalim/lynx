@@ -29,11 +29,11 @@ a tactic's syntax. -/
 local syntax "unshared" : tactic
 macro_rules
   | `(tactic| unshared) => `(tactic| first
-      | exact Effect.Unshared.empty | exact Effect.Unshared.modify _ _ | exact Effect.Unshared.put _ _
-      | exact Effect.Unshared.retime _ | exact State.sendEffect_unshared _ _ _ _
-      | exact State.enqueueEffect_unshared _ _ _ _ | exact State.unparkEffect_unshared _ _
-      | exact State.endEffect_unshared _ _ _ | rfl
-      | (refine Effect.Unshared.andThen ?_ ?_ <;> unshared)
+      | exact Effect.Leaves.empty | exact Effect.Leaves.modify _ _ | exact Effect.Leaves.put _ _
+      | exact Effect.Leaves.retime _ (by decide) | exact State.sendEffect_leaves _ _ _ _
+      | exact State.enqueueEffect_leaves _ _ _ _ | exact State.unparkEffect_leaves _ _
+      | exact State.endEffect_leaves _ _ _ (by decide) (by decide) (by decide) | rfl
+      | (refine Effect.Leaves.andThen ?_ ?_ <;> unshared)
       | (split <;> unshared))
 
 /-! ### Links with distinct processes
@@ -3340,45 +3340,45 @@ private theorem Config.forced_phase {state : State} {tasks : List (PID × Task �
 /-! ### Only its process stages a persistent term update -/
 
 private theorem State.spawnEffect_unshared (state : State) (processId : PID) (options : SpawnOptions) :
-    (state.spawnEffect processId options).Unshared := by
+    (state.spawnEffect processId options).Leaves .persistent := by
   unfold State.spawnEffect
-  refine Effect.Unshared.andThen (Effect.Unshared.andThen (Effect.Unshared.andThen (Effect.Unshared.put _ _)
-    (Effect.Unshared.put _ _)) ?_) ?_ <;> split <;> unshared
+  refine Effect.Leaves.andThen (Effect.Leaves.andThen (Effect.Leaves.andThen (Effect.Leaves.put _ _)
+    (Effect.Leaves.put _ _)) ?_) ?_ <;> split <;> unshared
 
 private theorem State.exitSignalEffect_unshared (state : State) (target source : PID) (reason : Term)
-    (linked normalKills : Bool) : (state.exitSignalEffect target source reason linked normalKills).Unshared := by
+    (linked normalKills : Bool) : (state.exitSignalEffect target source reason linked normalKills).Leaves .persistent := by
   unfold State.exitSignalEffect; dsimp only; unshared
 
 private theorem State.handleEffect_unshared (state : State) (processId : PID) (entry : Entry) :
-    (state.handleEffect processId entry).Unshared := by
+    (state.handleEffect processId entry).Leaves .persistent := by
   unfold State.handleEffect; dsimp only
   split
   case _ => unshared
   all_goals first | exact State.exitSignalEffect_unshared _ _ _ _ _ _ | unshared
 
 private theorem Task.handleEffect_unshared (state : State) (processId : PID) (task : Task α) :
-    (task.handleEffect state processId).Unshared := by
+    (task.handleEffect state processId).Leaves .persistent := by
   unfold Task.handleEffect; dsimp only
   split
-  · exact Effect.Unshared.empty
+  · exact Effect.Leaves.empty
   · split
-    · exact ((Effect.Unshared.modify _ _).andThen (State.handleEffect_unshared _ _ _)).andThen
-        (State.terminateEffect_unshared _ _ _)
-    · exact (Effect.Unshared.modify _ _).andThen (State.handleEffect_unshared _ _ _)
+    · exact ((Effect.Leaves.modify _ _).andThen (State.handleEffect_unshared _ _ _)).andThen
+        (State.terminateEffect_leaves _ _ _ (by decide) (by decide))
+    · exact (Effect.Leaves.modify _ _).andThen (State.handleEffect_unshared _ _ _)
 
-private theorem State.phaseEffect_unshared (state : State) (processId : PID) : (state.phaseEffect processId).Unshared := by
+private theorem State.phaseEffect_unshared (state : State) (processId : PID) : (state.phaseEffect processId).Leaves .persistent := by
   simp only [State.phaseEffect]
   split
   · split
-    · exact (Effect.Unshared.modify _ _).andThen (State.sendEffect_unshared _ _ _ _)
+    · exact (Effect.Leaves.modify _ _).andThen (State.sendEffect_leaves _ _ _ _)
     · split
       · rename_i entry rest _
-        refine (Effect.Unshared.modify _ _).andThen ?_
+        refine (Effect.Leaves.modify _ _).andThen ?_
         obtain ⟨source, signal⟩ := entry
         cases signal <;> simp only [State.answerEffect] <;>
-          first | exact State.sendEffect_unshared _ _ _ _ | exact Effect.Unshared.empty
-      · exact Effect.Unshared.empty
-  · exact Effect.Unshared.empty
+          first | exact State.sendEffect_leaves _ _ _ _ | exact Effect.Leaves.empty
+      · exact Effect.Leaves.empty
+  · exact Effect.Leaves.empty
 
 private theorem State.normalize_persistent (state : State) : state.normalize.persistent = state.persistent := rfl
 
@@ -3388,49 +3388,49 @@ private theorem State.set_persistent (state : State) (processId : PID) (process 
 private theorem State.linkExit_persistent (state : State) (processId target : PID) (reason : Term) :
     (state.linkExit processId target reason).persistent = state.persistent := by
   have linked := (Realizes.linkExit state processId target reason).persistent
-  have unshared : (state.linkExitEffect processId target reason).Unshared := by
+  have unshared : (state.linkExitEffect processId target reason).Leaves .persistent := by
     unfold State.linkExitEffect; unshared
-  rw [unshared.getD] at linked
+  rw [unshared.persistent_getD] at linked
   exact linked
 
 /-- A request leaves the persistent terms as they are, unless it stages an
 update of its own. -/
 private theorem State.requestEffect_staged (state : State) (processId : PID) (query : Request) :
-    (state.requestEffect processId query).Unshared ∨
+    (state.requestEffect processId query).Leaves .persistent ∨
       ∃ key value, state.requestEffect processId query = stageEffect state processId key value := by
   cases query
   case persistentPut | persistentErase =>
     simp only [State.requestEffect]
     repeat' split
-    all_goals first | exact .inl Effect.Unshared.empty | exact .inr ⟨_, _, rfl⟩
+    all_goals first | exact .inl Effect.Leaves.empty | exact .inr ⟨_, _, rfl⟩
   case monitor =>
     refine .inl ?_
     simp only [State.requestEffect, State.allocate]
-    exact (Effect.Unshared.modify _ _).andThen (Effect.Unshared.ite _ Effect.Unshared.empty
-      ((State.unparkEffect_unshared _ _).andThen (Effect.Unshared.modify _ _)))
+    exact (Effect.Leaves.modify _ _).andThen (Effect.Leaves.ite _ Effect.Leaves.empty
+      ((State.unparkEffect_leaves _ _).andThen (Effect.Leaves.modify _ _)))
   case startTimer =>
     refine .inl ?_
     simp only [State.requestEffect, State.allocate]
-    exact (Effect.Unshared.modify _ _).andThen (Effect.Unshared.ite _ (Effect.Unshared.retime _) Effect.Unshared.empty)
+    exact (Effect.Leaves.modify _ _).andThen (Effect.Leaves.ite _ (Effect.Leaves.retime _ (by decide)) Effect.Leaves.empty)
   case demonitor =>
     refine .inl ?_
     simp only [State.requestEffect]
-    exact (Effect.Unshared.modify _ _).andThen
-      (forgetEffect_cases Effect.Unshared.empty (fun _ => Effect.Unshared.modify _ _) _)
+    exact (Effect.Leaves.modify _ _).andThen
+      (forgetEffect_cases (holds := (Effect.Leaves · _)) Effect.Leaves.empty (fun _ => Effect.Leaves.modify _ _) _)
   all_goals (refine .inl ?_; simp only [State.requestEffect]; unshared)
 
 /-- A process's own step leaves the persistent terms as they are, unless it
 stages an update of its own. -/
 private theorem Task.ownEffect_staged (state : State) (processId : PID) (task : Task α) :
-    (task.ownEffect state processId).Unshared ∨
+    (task.ownEffect state processId).Leaves .persistent ∨
       ∃ key value, task.ownEffect state processId = stageEffect state processId key value := by
   obtain ⟨computation, finish, wait, loop⟩ := task
   cases wait with
-  | some => exact .inl Effect.Unshared.empty
+  | some => exact .inl Effect.Leaves.empty
   | none =>
   cases computation with
   | request query next => exact State.requestEffect_staged state processId query
-  | error exception => cases exception <;> exact .inl (by first | rfl | exact State.endEffect_unshared _ _ _)
+  | error exception => cases exception <;> exact .inl (by first | rfl | exact State.endEffect_leaves _ _ _ (by decide) (by decide) (by decide))
   | schedule => exact .inl (State.spawnEffect_unshared _ _ _)
   | _ => exact .inl (by simp only [Task.ownEffect]; unshared)
 
@@ -3438,17 +3438,17 @@ private theorem Task.ownEffect_staged (state : State) (processId : PID) (task : 
 of another process, stages no update the process owns that was not staged. -/
 private theorem staged_of_effect {effect : Effect} {before after : State} {processId other : PID}
     (realizes : Realizes effect before after)
-    (effects : effect.Unshared ∨ ∃ base key value, effect = stageEffect base other key value)
+    (effects : effect.Leaves .persistent ∨ ∃ base key value, effect = stageEffect base other key value)
     (differ : other ≠ processId)
     {update : Update} (staged : after.normalize.persistent.staged = some update) (owned : update.owner = processId) :
     before.persistent.staged = some update := by
   have staged : after.persistent.staged = some update := staged
   have persistent := realizes.persistent
   rcases effects with unshared | ⟨base, key, value, rfl⟩
-  · rw [unshared.getD] at persistent; rw [persistent] at staged; exact staged
+  · rw [unshared.persistent_getD] at persistent; rw [persistent] at staged; exact staged
   · rw [persistent] at staged
     simp only [stageEffect, Effect.andThen, show (base.unparkEffect other).persistent = none from
-      State.unparkEffect_unshared base other, Effect.reshare, Option.getD_some, Option.some.injEq] at staged
+      State.unparkEffect_leaves (component := .persistent) base other, Effect.reshare, Option.getD_some, Option.some.injEq] at staged
     subst staged; exact absurd owned differ
 
 /-- No step but a process's own stages a persistent term update that the
@@ -3495,13 +3495,13 @@ private theorem Config.stepOf_staged {state raw : State} {tasks tasks₁ : List 
     obtain ⟨-, -, -, step⟩ := Config.stepOf_unpark step
     simp only [Config.running.injEq] at step
     obtain ⟨rfl, -⟩ := step
-    exact staged_of_effect (other := processId ++ [0]) (Realizes.unpark _ _) (.inl (State.unparkEffect_unshared _ _))
+    exact staged_of_effect (other := processId ++ [0]) (Realizes.unpark _ _) (.inl (State.unparkEffect_leaves _ _))
       (by simp) staged owned
   | fire reference =>
     simp only [Config.stepOf, Option.map_eq_some_iff, Prod.mk.injEq, Config.running.injEq] at step
     obtain ⟨timer, -, -, rfl, -⟩ := step
     exact staged_of_effect (other := processId ++ [0]) (Realizes.fire _ _)
-      (.inl ((Effect.Unshared.retime _).andThen (State.enqueueEffect_unshared _ _ _ _))) (by simp) staged owned
+      (.inl ((Effect.Leaves.retime _ (by decide)).andThen (State.enqueueEffect_leaves _ _ _ _))) (by simp) staged owned
   | commit =>
     simp only [Config.stepOf, Option.map_eq_some_iff, Prod.mk.injEq, Config.running.injEq] at step
     obtain ⟨committed, found, -, rfl, -⟩ := step
