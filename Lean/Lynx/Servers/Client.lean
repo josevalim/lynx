@@ -9,8 +9,11 @@ The translator passes the callbacks the module defines as Lean functions,
 which the client calls directly instead of through the program table.
 
 A client calls `init/2` once, then `turn/1` for each of its turns, up to
-its budget of turns, and exits with reason `normal` once they are used. It records the state it ends
-with, marked as the state of a client that ended without failing (`exit`). -/
+its budget of turns, and exits with reason `normal` once they are used. A
+client with any number of turns may also exit with reason `normal` before any
+of them. It
+records the state it ends with, marked as the state of a client that ended
+without failing (`exit`). -/
 
 namespace Lynx.Servers.Client
 
@@ -124,8 +127,17 @@ the loop with one fewer left and the state it returns. A turn returning
 `{ok, State}` exits with `{bad_return_value, Return}`. Each turn of the loop
 starts with `Request.iterate`, so that a check compares clients between turns
 by their states. The loop is bounded by `bound` turns, which `loop` makes one
-more than the client's, as the last only exits. Given `{infinity, State}`, the
-client takes a turn on each turn of its loop, as many as it has. -/
+more than the client's, as the last only exits.
+
+Given `{infinity, State}`, the client chooses (`Request.choose`) on each turn
+of its loop, as many as it has, to take a turn or to stop, exiting with reason
+`normal` as when a turn returns `{stop, normal, State}`. The choice comes
+before every turn, the first included. So a client waiting forever, as for a
+lock that forgot it, makes the run where the other clients stop end without
+being done (`Lynx.Servers.done`), unless another process keeps taking steps.
+Laws over any
+number of turns state only what holds at every point of every run, and that a
+run with no steps left is done, which more runs only strengthen. -/
 @[expose] def turn (callbacks : Callbacks) : Nat → Term → Result
   | 0, _ => .error .exhausted
   | bound + 1, .tuple ⟨[.integer remaining, state]⟩ =>
@@ -135,12 +147,15 @@ client takes a turn on each turn of its loop, as many as it has. -/
       .request (.iterate 0 (.tuple #[.integer (remaining - 1), state])) (turn callbacks bound)
     | .tuple ⟨[.atom "stop", reason, state]⟩ => exit state reason
     | returned => .error (.exit (.tuple #[.atom "bad_return_value", returned]))
-  | bound + 1, .tuple ⟨[.atom "infinity", state]⟩ => do
-    match ← takeTurn callbacks state with
-    | .tuple ⟨[.atom "ok", state]⟩ =>
-      .request (.iterate 0 (.tuple #[.atom "infinity", state])) (turn callbacks bound)
-    | .tuple ⟨[.atom "stop", reason, state]⟩ => exit state reason
-    | returned => .error (.exit (.tuple #[.atom "bad_return_value", returned]))
+  | bound + 1, .tuple ⟨[.atom "infinity", state]⟩ =>
+    .request (.choose [.atom "continue", .atom "stop"]) fun
+      | .atom "stop" => exit state (.atom "normal")
+      | _ => do
+        match ← takeTurn callbacks state with
+        | .tuple ⟨[.atom "ok", state]⟩ =>
+          .request (.iterate 0 (.tuple #[.atom "infinity", state])) (turn callbacks bound)
+        | .tuple ⟨[.atom "stop", reason, state]⟩ => exit state reason
+        | returned => .error (.exit (.tuple #[.atom "bad_return_value", returned]))
   | _ + 1, _ => .error .exhausted
 
 /-- Take up to `turns` turns from `state`, each on a turn of a loop (`turn`),
@@ -149,7 +164,8 @@ then exit with reason `normal`. -/
   .request (.iterate turns (.tuple #[.integer turns, state])) (turn callbacks (turns + 1))
 
 /-- Take any number of turns from `state`, as many as `fuel` turns of a loop,
-or as the run sets (`Lynx.Concurrent.Loop.top`). -/
+or as the run sets (`Lynx.Concurrent.Loop.top`), stopping before any of them
+by choice (`turn`). -/
 @[expose] def loopForever (callbacks : Callbacks) (state : Term) (fuel : Nat) : Result :=
   .request (.iterate fuel (.tuple #[.atom "infinity", state])) (turn callbacks (fuel + 1))
 
