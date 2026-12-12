@@ -1,6 +1,6 @@
 # CHANGELOG
 
-## v0.3.0-dev
+## v0.3.0 (2026-12-12)
 
 ### Enhancements
 
@@ -9,8 +9,7 @@
   * Bounded clients, unbounded turns (`bound: [turns: :infinity, instances: n]`) explore every point of every run is safe and that no run gets stuck with work left, though not that every client makes progress
   * Unbounded laws (`bound: :infinity`) state invariants for any number of clients and turns, proven by induction with `Lynx.Servers.invariably_root`, or with `Lynx.Servers.invariably_of_receives` when they hold because of the messages servers receive
 * Add `Lynx.verify/3` and `Lynx.var/1`, a data centric API for verifying laws
-* Add `Lynx.translate/3`, which translates functions and their callees to Lean without laws and
-  writes the source of every translated module to a directory
+* Add `Lynx.translate/3`, which translates functions and their callees to Lean without laws and writes the source of every translated module to a directory
 * Add `Lynx.Recorder` to translate modules compiled in memory, such as those defined in scripts
 * Add `cutoff Module` and `cutoff_impls Protocol, except: [...]`
 * Add `chunk_clauses: n` to termination suffixes, which splits matches of many clauses into chains of at most `n`, so that `partial_fixpoint` proves them within its heartbeats
@@ -21,7 +20,7 @@
 * `simp` rewrites `erlang:min/2` and `erlang:max/2` on integers to Lean's `min` and `max`
 * Automatically bound by call depth the definitions that send messages or call function values when Lean cannot prove they terminate, and report them as information
 * Model `GenServer` and `gen_server` starts, calls, casts, replies, stops, and callbacks
-* Model `erlang:function_exported/3`, `erlang:module_loaded/1`, `erlang:send/3`, `erlang:list_to_tuple/1`, `erlang:atom_to_list/1`, `erlang:list_to_integer/1,2`, `erlang:integer_to_list/1,2`, `erlang:integer_to_binary/2`, `erlang:iolist_size/1`, `erlang:list_to_bitstring/1`, `erlang:binary_to_list/1`, `erlang:is_record/3`, `erlang:convert_time_unit/3`, `erts_internal:cmp_term/2`, `binary:copy/1,2`, `lists:sort/1`, `lists:usort/1`, `math:sqrt/1`, `sets:add_element/2`, `sets:del_element/2`, and `elixir_erl_pass` field access helpers
+* Model `erlang:function_exported/3`, `erlang:module_loaded/1`, `erlang:send/3`, `erlang:list_to_tuple/1`, `erlang:atom_to_list/1`, `erlang:list_to_integer/1,2`, `erlang:integer_to_list/1,2`, `erlang:integer_to_binary/2`, `erlang:iolist_size/1`, `erlang:list_to_bitstring/1`, `erlang:binary_to_list/1`, `erlang:is_record/3`, `erlang:convert_time_unit/3`, `erts_internal:cmp_term/2`, `binary:copy/1,2`, `lists:sort/1`, `lists:usort/1`, `math:sqrt/1`, `sets:add_element/2`, and `sets:del_element/2`
 * Model `atomics:new/2`, `atomics:get/2`, `atomics:put/3`, `atomics:add/3`, `atomics:add_get/3`, `atomics:sub/3`, `atomics:sub_get/3`, `atomics:exchange/3`, `atomics:compare_exchange/4`, and `atomics:info/1`. Arrays are shared by every process holding their reference and outlive the process that created them
 * Model ETS tables created with the default options (a protected `set`), with `ets:new/2`, `ets:insert/2`, `ets:lookup/2`, `ets:delete/1`, and `ets:delete/2`. Tables are deleted as their owner ends. Other options are reported as not modeled
 * Translate the Erlang code of preloaded modules, such as `atomics:sub/3`, so that only the functions Erlang/OTP implements in C must be built into Lean
@@ -32,9 +31,6 @@
 * A call ascribed to `Result` elaborates whether the function translates to `Except` or `Result`, so postludes shared by groups can state its calls once
 * Speed up creating, appending, comparing, and matching byte-aligned bitstrings, and add a proof equation for little-endian integer fields
 * List the remote calls that reached translation errors in dependencies
-* Relate map patterns, such as field access, to the lookups of each of their keys
-* State that a term decodes as a proper list exactly when it is one, and that reversing entries with distinct keys keeps their lookups
-* State what `lists:member/2` returns on proper lists, and that `erlang:is_list/1` sees a proper list as a list
 * Several performance improvements
 
 ### Potentially breaking changes
@@ -46,8 +42,6 @@ Changes to the translation and to the Lean runtime may break existing proofs:
 * `lynx_kernel` was renamed to `lynx_check`
 * Concurrent `ensures:` and `reaches:` properties are stated at some call depth (`∃ depth, …`) instead of at every depth from a bound (`∃ bound, ∀ depth, bound ≤ depth → …`), since a run that runs out of depth ends `exhausted`, which no law accepts
 * `Lynx.concurrent_of_raceFree` and `Lynx.concurrent_of_advance`, which proved programs without races from one run, were removed
-* `Lynx.reachable_of_witness` was replaced by `Lynx.reachable_of_schedule`, which takes the schedule
-* `Lynx.concurrent_of_check` takes a `Lynx.Concurrent.Checked`, such as `.everyElapsed checked`, and `Lynx.Concurrent.check` predicates receive the final configuration
 * Calls by module name, including `__MODULE__.f()`, reach only exported functions, as in Erlang/OTP. Calls to unexported functions raise `undef`
 * `elixir_erl_pass:no_parens_remote/2` and `parens_map_field/2` are now built into Lean, so they can no longer be cut off, and field access on atoms returns `{:badmap, atom}`
 * Cut off functions are defined in `<Module>._cutoffs` under their qualified names
@@ -58,7 +52,7 @@ Changes to the translation and to the Lean runtime may break existing proofs:
 * The Erlang and Elixir functions Lynx models expose their definitions, so that the kernel can evaluate the programs that call them. Proofs should prefer the lemmas their modules state to unfolding them, as their definitions change as Lynx models Erlang/OTP more closely. For example, `erlang:integer_to_binary/1` now writes its text with `Lynx.Conversions.signedRadix 10`, which the kernel evaluates, instead of `toString`
 * Changes to the concurrency model (`Task`, `State`, `Request`, frames, and forced steps) may break proofs that unfold its definitions
 * A variable matched more than once is rebound only at its first position in fallback alternatives
-* A demonitor that tells whether its monitor's `DOWN` was handled, while that `DOWN` is queued, no longer returns, as OTP may handle it at any time
+* `erlang:demonitor/1` and `erlang:demonitor/2`, except with `[flush]` alone, report not modeled (exhausted) while the monitor's DOWN is queued, as Erlang/OTP may handle that DOWN before or after the call
 
 ## v0.2.0 (2026-11-28)
 
