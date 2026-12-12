@@ -510,6 +510,21 @@ defmodule Lynx.CaseTest do
              end) == "law arguments must be unique"
     end
 
+    test "rejects a law with the name and arity of a function defined before it" do
+      assert_raise ArgumentError, ~r/law checked\/1 has the same name and arity/, fn ->
+        defmodule RefutableHelper do
+          use ExUnit.Case, register: false
+          use Lynx.Case
+
+          def checked(:skipped), do: true
+
+          laws "shadowed" do
+            law checked(x), ensures: x == x
+          end
+        end
+      end
+    end
+
     test "requires an ensures or reaches property and a Lean proof value" do
       assert description(fn ->
                defmodule InvalidOptions do

@@ -144,12 +144,21 @@ defmodule Lynx.Case do
   end
 
   @doc false
-  def __law__(module, law) do
+  def __law__(module, %{name: {name, vars}} = law) do
     case Module.get_attribute(module, :lynx_laws) do
       nil ->
         raise ArgumentError, "law must be defined inside a laws group"
 
       group_laws ->
+        # A law's function takes variables only, so it matches every call.
+        # Elixir warns when it comes before a function it would merge with,
+        # but not after one, whose clauses then run in its place.
+        if Module.defines?(module, {name, length(vars)}) do
+          raise ArgumentError,
+                "law #{name}/#{length(vars)} has the same name and arity as a function " <>
+                  "defined before it. Rename one of them"
+        end
+
         Module.put_attribute(module, :lynx_laws, [law | group_laws])
     end
   end
