@@ -2524,11 +2524,15 @@ private theorem Effect.record_retime (change : List Timer → List Timer) (proce
 private theorem Effect.record_cancelTimer (change : List Timer → List Timer) (processId : PID) :
     (Effect.cancelTimer change).record processId = id := rfl
 
-private theorem Effect.InFrames.cancelTimerStep (state : State) (processId : PID) (change : List Timer → List Timer) :
+private theorem Effect.InFrames.cancelTimerStep (state : State) (processId reference : PID)
+    (change : List Timer → List Timer) :
     ((Effect.cancelTimer change).andThen (.modify processId fun process => { process with cancels := process.cancels + 1 })).InFrames
-      [(processId, Field.cancels, Field.cancels)] state :=
-  (Effect.InFrames.single (state := state) (change := fun process => { process with cancels := process.cancels + 1 })
-    (fun _ => by framed_update) ⟨11, by decide, .inl (by decide)⟩ (by decide)).of_record
+      [(processId, Field.cancels, Field.cancels), (reference, Field.referenced, Field.referenced)] state :=
+  ((Effect.InFrames.single (state := state) (change := fun process => { process with cancels := process.cancels + 1 })
+    (fun _ => by framed_update) ⟨11, by decide, .inl (by decide)⟩ (by decide)).more
+    (more := [(reference, Field.referenced, Field.referenced)]) fun entry mem => by
+      simp only [List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false] at mem
+      rcases mem with rfl | rfl <;> (dsimp only; decide)).of_record
     fun processId => by rw [Effect.record_andThen, Effect.record_cancelTimer]; rfl
 
 private theorem Effect.InFrames.newStep (state : State) (processId fresh : PID) (reatomize : Effect)
@@ -2542,15 +2546,17 @@ private theorem Effect.InFrames.newStep (state : State) (processId fresh : PID) 
     rcases mem with rfl | rfl <;> (dsimp only; decide)
   · rw [Effect.record_andThen, untouched]; rfl
 
-private theorem Effect.InFrames.startTimerStep (state : State) (processId destination : PID) (retime : Effect)
+private theorem Effect.InFrames.startTimerStep (state : State) (processId destination fresh : PID) (retime : Effect)
     (untimed : ∀ processId, retime.record processId = id) :
     ((allocateEffect processId).andThen retime).InFrames
-      [(processId, Field.refCounter, Field.refCounter), (destination, Field.live, 0)] state := by
+      [(processId, Field.refCounter, Field.refCounter), (destination, Field.live, 0), (fresh, 0, Field.referenced)]
+      state := by
   have first : (allocateEffect processId).InFrames [(processId, Field.refCounter, Field.refCounter)] state :=
     Effect.InFrames.single (fun _ => by framed_update) ⟨4, by decide, .inl (by decide)⟩ (by decide)
-  refine (first.more (more := [(destination, Field.live, 0)]) fun entry mem => ?_).of_record fun other => ?_
+  refine (first.more (more := [(destination, Field.live, 0), (fresh, 0, Field.referenced)]) fun entry mem => ?_).of_record
+    fun other => ?_
   · simp only [List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false] at mem
-    rcases mem with rfl | rfl <;> (dsimp only; decide)
+    rcases mem with rfl | rfl | rfl <;> (dsimp only; decide)
   · rw [Effect.record_andThen, untimed]; rfl
 
 /-- Frames whose every field is a field of some entry of other frames for the same process. -/
@@ -3580,15 +3586,17 @@ private def stagedBit : Nat := 18
 /-- The bit of an array of atomics or an ETS table, a field of its reference. -/
 private def referencedBit : Nat := 19
 
-/-- Two states agreeing on the persistent terms, the arrays of atomics and the
-ETS tables that frames read. -/
+/-- Two states agreeing on the persistent terms, the arrays of atomics, the ETS
+tables and the timers that frames read. -/
 private def SharedAgree (frames : List Frame) (state other : State) : Prop :=
   (readsOf frames clock tableBit = true → other.persistent.table = state.persistent.table) ∧
   (readsOf frames clock stagedBit = true → other.persistent.staged = state.persistent.staged) ∧
   (∀ reference, readsOf frames reference referencedBit = true →
     entryOf (·.reference) reference other.atomics = entryOf (·.reference) reference state.atomics) ∧
   (∀ reference, readsOf frames reference referencedBit = true →
-    entryOf (·.reference) reference other.tables = entryOf (·.reference) reference state.tables)
+    entryOf (·.reference) reference other.tables = entryOf (·.reference) reference state.tables) ∧
+  (∀ reference, readsOf frames reference referencedBit = true →
+    entryOf (·.reference) reference other.timers = entryOf (·.reference) reference state.timers)
 
 /-- Two states agree on what frames read: the records the frames read exist in
 both or neither, and agree on the fields read. -/
@@ -3680,7 +3688,7 @@ private theorem Task.ownView_agree {state other : State} {tasks : List (PID × T
     {timers : Bool} (confined : Config.confined (.running state tasks finished false) (.own processId) = true)
     (lookup : Kernel.lookup processId tasks = some task)
     (found : task.ownFrames state processId = some (frames, timers)) (agree : Agree frames state other)
-    (shared : SharedAgree frames state other) (timed : timers = true → other.timers = state.timers)
+    (shared : SharedAgree frames state other)
     (awaited : readsOf frames processId tailBit → readsOf frames processId liveBit →
       Kernel.any (other.process processId).queue (other.awaitedEntry processId) =
         Kernel.any (state.process processId).queue (state.awaitedEntry processId)) :
@@ -3784,7 +3792,7 @@ private theorem Task.ownView_agree {state other : State} {tasks : List (PID × T
       simp only [Task.ownView, State.request, State.allocate, same, Answer.shape]
     | ets reference op =>
       simp only [Task.ownFrames, State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found
-      have table := shared.2.2.2 reference (by rw [← found.1]; exact readsOf_head _ _ _ _ _ (by decide))
+      have table := shared.2.2.2.1 reference (by rw [← found.1]; exact readsOf_head _ _ _ _ _ (by decide))
       simp only [entryOf] at table
       simp only [Task.ownView, State.request, table]
       repeat' split
@@ -3793,7 +3801,11 @@ private theorem Task.ownView_agree {state other : State} {tasks : List (PID × T
       simp only [Task.ownFrames, State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found
       have same := agree.get (head found.1.symm) .cancels (by dsimp only [Part.bit]; decide)
       simp only [ProcessState.get] at same
-      simp only [Task.ownView, same, timed found.2.symm]
+      have timer := shared.2.2.2.2 reference
+        (readsOf_of_mem (entry := (reference, Field.referenced, Field.referenced)) (by rw [← found.1]; simp)
+          (show Field.referenced.testBit referencedBit = true by decide))
+      simp only [entryOf] at timer
+      simp only [Task.ownView, same, timer]
     | alive target =>
       simp only [Task.ownFrames, State.requestFrames] at found
       simp only [Task.ownView, State.request]
@@ -4002,6 +4014,28 @@ private theorem Agree.process {frames : List Frame} {state other : State} (agree
   refine ProcessState.ext_get (agree.queue mem (by rw [all]; decide)) fun part => agree.get mem part ?_
   rw [all]; exact all_testBit part.bit_lt
 
+/-- What a confined process ending has, from its confinement: no timer to it and no table. -/
+private theorem Config.confined_owns {state : State} {tasks : List (PID × Task α)}
+    {finished : Option (Except Exception α)} {processId : PID} {β : Type} {computation : Result β}
+    {finish : Except Exception β → Option (Except Exception α)} {loop : Loop β}
+    (lookup : Kernel.lookup processId tasks = some ⟨computation, finish, none, loop⟩)
+    (confined : Config.confined (.running state tasks finished false) (.own processId) = true)
+    (ends : ⟨computation, finish, none, loop⟩ = (⟨computation, finish, none, loop⟩ : Task α) ∧
+      ((∃ value, computation = .ok value) ∨ ∃ exception, computation = .error exception)) :
+    Kernel.any state.timers (·.destination == processId) = false ∧
+      Kernel.any state.tables (·.owner == processId) = false := by
+  simp only [Config.confined, lookup, Bool.and_eq_true] at confined
+  rcases ends.2 with ⟨value, rfl⟩ | ⟨exception, rfl⟩
+  · have leaves := confined.2
+    simp only [Bool.and_eq_true, Bool.not_eq_true', State.owns, Bool.or_eq_false_iff] at leaves
+    exact leaves.2
+  · cases exception with
+    | exhausted => simp at confined
+    | _ =>
+      have leaves := confined.2
+      simp only [Bool.and_eq_true, Bool.not_eq_true', State.owns, Bool.or_eq_false_iff] at leaves
+      exact leaves.2
+
 /-- A confined own step has the same effect at a state agreeing on what its
 frames read, with the same timers when it uses them, where the process is
 alike alive, and where, when it ends, a timer is to it and each of its link
@@ -4011,9 +4045,10 @@ private theorem Task.ownEffect_agree {state other : State} {tasks : List (PID ×
     {timers : Bool} (confined : Config.confined (.running state tasks finished false) (.own processId) = true)
     (lookup : Kernel.lookup processId tasks = some task)
     (found : task.ownFrames state processId = some (frames, timers)) (agree : Agree frames state other)
-    (shared : SharedAgree frames state other) (timed : timers = true → other.timers = state.timers)
+    (shared : SharedAgree frames state other)
     (timedTo : state.endFrames processId = (frames, timers) →
-      Kernel.any other.timers (·.destination == processId) = Kernel.any state.timers (·.destination == processId))
+      Kernel.any state.timers (·.destination == processId) = false →
+        Kernel.any other.timers (·.destination == processId) = false)
     (eager : state.endFrames processId = (frames, timers) → ∀ target reason,
       (target, none) ∈ (state.process processId).links → target ≠ processId →
       other.eagerLink processId target reason = state.eagerLink processId target reason) :
@@ -4022,30 +4057,32 @@ private theorem Task.ownEffect_agree {state other : State} {tasks : List (PID ×
   cases wait with
   | some => rfl
   | none =>
+  have confined₀ := confined
   simp only [Config.confined, lookup] at confined
   have head : ∀ {reads writes : Nat} {rest : List Frame}, frames = (processId, reads, writes) :: rest →
       (processId, reads, writes) ∈ frames := fun equal => equal ▸ List.mem_cons_self
-  have ending : ∀ reason, state.endFrames processId = (frames, timers) →
+  have ending : ∀ reason, Kernel.any state.timers (·.destination == processId) = false →
+      state.endFrames processId = (frames, timers) →
       other.endEffect processId reason = state.endEffect processId reason := by
-    intro reason equal
+    intro reason none equal
     have inside : (processId, Field.all, Field.all) ∈ frames := by
       rw [show frames = (state.endFrames processId).1 by rw [equal], endFrames_eq]; exact List.mem_cons_self
     have same := agree.process inside rfl
     simp only [State.endEffect]
-    rw [State.terminateEffect_congr same (timedTo equal) fun target linked differ =>
+    rw [State.terminateEffect_congr same (by rw [timedTo equal none, none]) fun target linked differ =>
       eager equal target reason linked differ]
     simp only at same
     rw [same]
   cases computation with
   | ok =>
     simp only [Task.ownFrames, Option.some.injEq] at found
-    exact ending _ found
+    exact ending _ (Config.confined_owns lookup confined₀ ⟨rfl, .inl ⟨_, rfl⟩⟩).1 found
   | error exception =>
     cases exception with
     | exhausted => simp at confined
     | _ =>
       simp only [Task.ownFrames, Option.some.injEq] at found
-      exact ending _ found
+      exact ending _ (Config.confined_owns lookup confined₀ ⟨rfl, .inr ⟨_, rfl⟩⟩).1 found
   | send destination message =>
     simp only [Task.ownFrames, Option.some.injEq, Prod.mk.injEq] at found
     exact State.sendEffect_agree agree fun entry mem => found.1 ▸ mem
@@ -4150,7 +4187,11 @@ private theorem Task.ownEffect_agree {state other : State} {tasks : List (PID ×
       rfl
     | cancelTimer reference =>
       simp only [Task.ownFrames, State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found
-      simp only [Task.ownEffect, State.requestEffect, timed found.2.symm]
+      have timer := shared.2.2.2.2 reference
+        (readsOf_of_mem (entry := (reference, Field.referenced, Field.referenced)) (by rw [← found.1]; simp)
+          (show Field.referenced.testBit referencedBit = true by decide))
+      simp only [entryOf] at timer
+      simp only [Task.ownEffect, State.requestEffect, timer]
     | alive target =>
       simp only [Task.ownFrames, State.requestFrames] at found
       simp only [Task.ownEffect, State.requestEffect]
@@ -4221,7 +4262,7 @@ private theorem Task.ownEffect_agree {state other : State} {tasks : List (PID ×
       simp only [Task.ownEffect, State.requestEffect, State.allocate, same]
     | ets reference op =>
       simp only [Task.ownFrames, State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found
-      have table := shared.2.2.2 reference (by rw [← found.1]; exact readsOf_head _ _ _ _ _ (by decide))
+      have table := shared.2.2.2.1 reference (by rw [← found.1]; exact readsOf_head _ _ _ _ _ (by decide))
       simp only [entryOf] at table
       simp only [Task.ownEffect, State.requestEffect, table]
     | _ => simp at confined
@@ -4408,19 +4449,49 @@ private theorem State.phase_agree {state other : State} {processId : PID} {frame
             | rfl
             | exact sends _ keepsParked live fun entry mem => found.1 ▸ List.mem_cons_of_mem _ mem
 
-/-- Firing a timer is enabled alike and has the same effect at a state with the
-same timers agreeing on what its frames read. -/
-private theorem State.fire_agree {state other : State} {timer : Timer}
-    (timers : other.timers = state.timers)
-    (agree : Agree (state.enqueueFrames clock timer.destination (.message timer.message)) state other) :
-    other.firing = state.firing ∧ other.fireEffect timer = state.fireEffect timer := by
-  refine ⟨by simp [State.firing, timers], ?_⟩
-  obtain ⟨entry, mem, same, read⟩ := enqueueFrames_live state clock timer.destination (.message timer.message)
-  have alive := agree.alive mem read
-  rw [same] at alive
-  simp only [State.fireEffect]
-  congr 1
-  exact State.enqueueEffect_congr _ alive
+/-- The timer with a reference is the first that can fire with it. -/
+private theorem find?_firstOfEach (reference : List Nat) :
+    ∀ (seen : List (List Nat)) (timers : List Timer), reference ∉ seen →
+      Kernel.find? (·.reference == reference) (firstOfEach seen timers) =
+        Kernel.find? (·.reference == reference) timers
+  | _, [], _ => rfl
+  | seen, head :: rest, fresh => by
+    simp only [firstOfEach]
+    split
+    · rename_i inside
+      have differ : (head.reference == reference) = false := by
+        simp only [Kernel.contains_eq, List.contains_iff_mem] at inside
+        exact beq_false_of_ne fun same => fresh (same ▸ inside)
+      rw [find?_firstOfEach reference seen rest fresh]
+      simp only [Kernel.find?_eq, List.find?_cons, differ]
+    · simp only [Kernel.find?_eq, List.find?_cons]
+      split
+      · rfl
+      · rename_i differ
+        have := find?_firstOfEach reference (head.reference :: seen) rest (by
+          simp only [List.mem_cons, not_or]
+          exact ⟨fun same => by simp [same] at differ, fresh⟩)
+        simpa [Kernel.find?_eq] using this
+
+/-- Firing a timer, at a state agreeing on it and on the liveness of its destination. -/
+private theorem State.fire_agree {state other : State} {reference : List Nat} {timer : Timer}
+    (found : Kernel.find? (·.reference == reference) state.firing = some timer)
+    (timers : Kernel.find? (·.reference == reference) other.timers =
+      Kernel.find? (·.reference == reference) state.timers)
+    (agree : Agree ((reference, Field.referenced, Field.referenced) ::
+      state.enqueueFrames clock timer.destination (.message timer.message)) state other) :
+    Kernel.find? (·.reference == reference) other.firing = some timer ∧
+      other.fireEffect timer = state.fireEffect timer := by
+  refine ⟨?_, ?_⟩
+  · simp only [State.firing] at found ⊢
+    rw [find?_firstOfEach _ _ _ (by simp)] at found ⊢
+    rw [timers]; exact found
+  · obtain ⟨entry, mem, same, read⟩ := enqueueFrames_live state clock timer.destination (.message timer.message)
+    have alive := agree.alive (List.mem_cons_of_mem _ mem) read
+    rw [same] at alive
+    simp only [State.fireEffect]
+    congr 1
+    exact State.enqueueEffect_congr _ alive
 
 /-! ### Normalization after a confined step is local -/
 
@@ -5906,7 +5977,7 @@ private theorem Effect.InFrames.own {state : State} {tasks : List (PID × Task �
         simp only [Task.ownEffect, State.requestEffect, Task.ownFrames, State.requestFrames,
           Option.some.injEq, Prod.mk.injEq] at found ⊢
         rw [← found.1]
-        exact Effect.InFrames.startTimerStep state processId destination _ fun _ => by split <;> rfl
+        exact Effect.InFrames.startTimerStep state processId destination _ _ fun _ => by split <;> rfl
       | atomicsNew signed size =>
         simp only [Task.ownEffect, State.requestEffect, Task.ownFrames, State.requestFrames,
           Option.some.injEq, Prod.mk.injEq] at found ⊢
@@ -5922,7 +5993,7 @@ private theorem Effect.InFrames.own {state : State} {tasks : List (PID × Task �
           Option.some.injEq, Prod.mk.injEq] at found ⊢
         rw [← found.1]
         split
-        · exact Effect.InFrames.cancelTimerStep state processId _
+        · exact Effect.InFrames.cancelTimerStep state processId _ _
         · exact Effect.InFrames.empty _ _
       | alive target =>
         simp only [Task.ownEffect, State.requestEffect, Task.ownFrames, State.requestFrames] at found ⊢
@@ -6218,13 +6289,19 @@ private theorem Config.headSafe {state : State} {tasks : List (PID × Task α)}
           · exact empty
       | demonitor =>
         simp at confined
-      | startTimer | atomicsNew | etsNew =>
+      | atomicsNew | etsNew =>
         simp only [State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.1]
         exact HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide))
           (HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide)) empty)
+      | startTimer =>
+        simp only [State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.1]
+        exact HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide))
+          (HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide))
+            (HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide)) empty))
       | cancelTimer =>
         simp only [State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.1]
-        exact HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide)) empty
+        exact HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide))
+          (HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide)) empty)
       | alive target =>
         simp only [State.requestFrames] at found
         split at found
@@ -6310,7 +6387,8 @@ private theorem Config.headSafe {state : State} {tasks : List (PID × Task α)}
   | fire reference =>
     simp only [Config.frames] at found
     split at found
-    · simp only [Option.some.injEq, Prod.mk.injEq] at found; rw [← found.1]; exact enqueueFrames_headSafe _ _ _ _ _
+    · simp only [Option.some.injEq, Prod.mk.injEq] at found; rw [← found.1]
+      exact HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide)) (enqueueFrames_headSafe _ _ _ _ _)
     · simp at found
   | link => simp [Config.frames] at found
 
@@ -6918,239 +6996,6 @@ private theorem Effect.apply_timers (effect : Effect) (state : State) :
   unfold Effect.apply
   rw [kept]
 
-/-- What a step does to timers, by its frames: nothing when it does not use
-them, and otherwise it only removes timers or adds one to a process whose
-liveness it reads. -/
-private def TimersFramed (effect : Effect) (frames : List Frame) (timed : Bool) : Prop :=
-  (timed = false → effect.Leaves .timers) ∧
-    ∀ (timers : List Timer) (processId : PID), Kernel.any ((effect.timers.getD id) timers) (·.destination == processId) →
-      Kernel.any timers (·.destination == processId) ∨
-        ∃ entry ∈ frames, entry.1 = processId ∧ entry.2.1.testBit liveBit = true
-
-private theorem TimersFramed.untimed {effect : Effect} {frames : List Frame} (untimed : effect.Leaves .timers) :
-    TimersFramed effect frames false :=
-  ⟨fun _ => untimed, fun timers processId any => .inl (by
-    have none : effect.timers = none := untimed
-    rw [none] at any; exact any)⟩
-
-private theorem any_filter_of {timers : List Timer} {keep : Timer → Bool} {processId : PID}
-    (any : Kernel.any (Kernel.filter keep timers) (·.destination == processId) = true) :
-    Kernel.any timers (·.destination == processId) = true := by
-  simp only [Kernel.any_eq, Kernel.filter_eq, List.any_eq_true, List.mem_filter] at any ⊢
-  obtain ⟨timer, ⟨mem, -⟩, same⟩ := any
-  exact ⟨timer, mem, same⟩
-
-/-- What confined steps do to timers is as their frames say. -/
-private theorem Config.timersFramed {state : State} {tasks : List (PID × Task α)}
-    {finished : Option (Except Exception α)} {key : Key} {frames : List Frame} {timed : Bool}
-    (confined : Config.confined (.running state tasks finished false) key = true)
-    (found : (Config.running state tasks finished false).frames key = some (frames, timed)) :
-    TimersFramed ((Config.running state tasks finished false).effectOf key) frames timed := by
-  cases key with
-  | choose => simp [Config.confined] at confined
-  | commit =>
-    simp only [Config.frames, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.2]
-    exact TimersFramed.untimed rfl
-  | own processId =>
-    simp only [Config.frames, Option.bind_eq_some_iff] at found
-    obtain ⟨task, lookup, found⟩ := found
-    simp only [Config.effectOf, lookup]
-    obtain ⟨computation, finish, wait, loop⟩ := task
-    cases wait with
-    | some =>
-      simp only [Task.ownFrames, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.2]
-      exact TimersFramed.untimed Effect.Leaves.empty
-    | none =>
-    simp only [Config.confined, lookup, Bool.and_eq_true] at confined
-    have ending : ∀ reason, (state.endFrames processId) = (frames, timed) →
-        TimersFramed (state.endEffect processId reason) frames timed := by
-      intro reason equal
-      have flag : timed = Kernel.any state.timers (·.destination == processId) := (congrArg Prod.snd equal).symm
-      have alive := confined.1.1
-      have recorded : (Effect.publishRecorded processId (state.process processId).recorded).Leaves .timers := by
-        cases (state.process processId).recorded <;> rfl
-      unfold State.endEffect State.terminateEffect State.dropOwnedEffect
-      dsimp only
-      erw [chainEffect_eagerExit processId reason _ _ (by simp [State.alive, State.record_set])]
-      refine ⟨fun none => ?_, fun timers other any => ?_⟩
-      · rw [flag] at none
-        refine Effect.Leaves.andThen (Effect.Leaves.andThen (Effect.Leaves.andThen
-          (Effect.Leaves.andThen ?_ rfl) (Effect.Leaves.put _ _)) (eagerChain_leaves _ _ _)) recorded
-        rw [ite_eq_right (by rw [none]; exact Bool.false_ne_true)]; exact Effect.Leaves.empty
-      · rw [Effect.timers_andThen, Effect.timers_andThen, Effect.timers_andThen, Effect.timers_andThen,
-          recorded.timers_getD, (eagerChain_leaves _ _ _).timers_getD, (Effect.Leaves.put _ _).timers_getD,
-          (show (Effect.retable (Kernel.filter (·.owner != processId))).Leaves .timers from rfl).timers_getD] at any
-        simp only [Function.comp, id] at any
-        split at any
-        · exact .inl (any_filter_of any)
-        · exact .inl any
-    cases computation with
-    | ok => simp only [Task.ownFrames, Option.some.injEq] at found; exact ending _ found
-    | error exception =>
-      cases exception with
-      | exhausted => simp at confined
-      | _ => simp only [Task.ownFrames, Option.some.injEq] at found; exact ending _ found
-    | send =>
-      simp only [Task.ownFrames, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.2]
-      exact TimersFramed.untimed (State.sendEffect_leaves _ _ _ _)
-    | receive timeout select next =>
-      simp only [Task.ownFrames] at found
-      have untimed : (Task.ownEffect state processId ⟨Result.receive timeout select next, finish, none, loop⟩).Leaves .timers := by
-        simp only [Task.ownEffect]; split <;> first | exact Effect.Leaves.modify _ _ | exact Effect.Leaves.empty
-      repeat' split at found
-      all_goals (simp only [Option.some.injEq, Prod.mk.injEq] at found; rw [← found.2]; exact TimersFramed.untimed untimed)
-    | request query next =>
-      simp only [Task.ownFrames] at found
-      cases query with
-      | persistentGet | persistentPut | persistentErase | persistentAwait | atomics | ets =>
-        simp only [State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.2]
-        exact TimersFramed.untimed (State.requestEffect_recordless state processId rfl (fun _ => by simp_all)).2
-      | startTimer destination message duration =>
-        simp only [State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.1, ← found.2]
-        simp only [Task.ownEffect, State.requestEffect, State.allocate]
-        refine ⟨fun none => by simp at none, fun timers other any => ?_⟩
-        rw [Effect.timers_andThen, (show (allocateEffect processId).Leaves .timers from rfl).timers_getD] at any
-        simp only [Function.comp, id] at any
-        cases alive : (state.modify processId fun process =>
-            { process with refCounter := process.refCounter + 1 }).alive destination <;>
-          simp only [alive, Bool.false_eq_true, ↓reduceIte] at any
-        · exact .inl any
-        · simp only [Effect.retime, Option.getD_some, Kernel.any_eq, List.any_eq_true, beq_iff_eq] at any
-          obtain ⟨timer, mem, same⟩ := any
-          rcases SortBy.mem_insert mem with rfl | mem
-          · exact .inr ⟨(destination, Field.live, 0), by simp, same, by dsimp only; decide⟩
-          · exact .inl (by simp only [Kernel.any_eq, List.any_eq_true, beq_iff_eq]; exact ⟨timer, mem, same⟩)
-      | cancelTimer reference =>
-        simp only [State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.1, ← found.2]
-        simp only [Task.ownEffect, State.requestEffect]
-        refine ⟨fun none => by simp at none, fun timers other any => ?_⟩
-        split at any
-        · rw [Effect.timers_andThen, (Effect.Leaves.modify _ _).timers_getD] at any
-          exact .inl (any_filter_of any)
-        · exact .inl any
-      | monitor target alias =>
-        simp only [State.requestFrames] at found
-        have untimed : (Task.ownEffect state processId ⟨Result.request (.monitor target alias) next, finish, none, loop⟩).Leaves .timers := by
-          simp only [Task.ownEffect, State.requestEffect, State.allocate]
-          refine (Effect.Leaves.modify _ _).andThen (Effect.Leaves.ite _ Effect.Leaves.empty ?_)
-          exact (State.unparkEffect_leaves _ _).andThen (Effect.Leaves.modify _ _)
-        split at found <;> simp only [Option.some.injEq, Prod.mk.injEq] at found <;> rw [← found.2] <;>
-          exact TimersFramed.untimed untimed
-      | demonitor reference flush info =>
-        have untimed : (Task.ownEffect state processId
-            ⟨Result.request (.demonitor reference flush info) next, finish, none, loop⟩).Leaves .timers := by
-          simp only [Task.ownEffect, State.requestEffect]
-          exact (Effect.Leaves.modify _ _).andThen
-            (forgetEffect_cases (holds := (Effect.Leaves · _)) Effect.Leaves.empty (fun _ => Effect.Leaves.modify _ _) _)
-        simp only [State.requestFrames] at found
-        split at found
-        · split at found <;> simp only [Option.some.injEq, Prod.mk.injEq] at found <;> rw [← found.2] <;>
-            exact TimersFramed.untimed untimed
-        · simp only [Option.some.injEq, Prod.mk.injEq] at found; rw [← found.2]
-          exact TimersFramed.untimed untimed
-      | alive target =>
-        simp only [State.requestFrames] at found
-        have untimed : (Task.ownEffect state processId ⟨Result.request (.alive target) next, finish, none, loop⟩).Leaves .timers := by
-          simp only [Task.ownEffect, State.requestEffect]
-          exact Effect.Leaves.ite _ Effect.Leaves.empty
-            (Effect.Leaves.ite _ (State.enqueueEffect_leaves _ _ _ _) (State.enqueueEffect_leaves _ _ _ _))
-        repeat' split at found
-        all_goals (simp only [Option.some.injEq, Prod.mk.injEq] at found; rw [← found.2]; exact TimersFramed.untimed untimed)
-      | processInfo target =>
-        simp only [State.requestFrames] at found
-        have untimed : (Task.ownEffect state processId ⟨Result.request (.processInfo target) next, finish, none, loop⟩).Leaves .timers := by
-          simp only [Task.ownEffect, State.requestEffect]
-          exact Effect.Leaves.ite _ Effect.Leaves.empty
-            (Effect.Leaves.ite _ (State.enqueueEffect_leaves _ _ _ _) Effect.Leaves.empty)
-        repeat' split at found
-        all_goals (simp only [Option.some.injEq, Prod.mk.injEq] at found; rw [← found.2]; exact TimersFramed.untimed untimed)
-      | sendAlias =>
-        simp only [State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.2]
-        exact TimersFramed.untimed (State.sendEffect_leaves _ _ _ _)
-      | atomicsNew | etsNew =>
-        simp only [State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.2]
-        simp only [Task.ownEffect, State.requestEffect, State.allocate]
-        exact TimersFramed.untimed rfl
-      | _ => simp at confined
-    | _ => simp at confined
-  | handle processId =>
-    simp only [Config.frames, Option.bind_eq_some_iff] at found
-    obtain ⟨task, lookup, found⟩ := found
-    simp only [Task.handleFrames] at found
-    simp only [Config.effectOf, lookup]
-    simp only [Config.confined, Bool.and_eq_true] at confined
-    cases queue : (state.process processId).queue with
-    | nil => simp [queue] at confined
-    | cons entry rest =>
-      simp only [queue] at confined found
-      have kind : entry.signal.handledConfined = true := by
-        obtain ⟨source, signal⟩ := entry; cases signal <;> simp_all [Signal.handledConfined]
-      have flag : timed = false := by
-        obtain ⟨source, signal⟩ := entry
-        cases signal <;> simp only [Option.some.injEq, Prod.mk.injEq] at found <;>
-          first | exact found.2.symm | simp [Signal.handledConfined] at kind
-      rw [flag]
-      refine TimersFramed.untimed ?_
-      rw [Task.handleEffect_of_continues queue (by rw [State.handle_confined _ _ _ _ kind])]
-      refine (Effect.Leaves.modify _ _).andThen ?_
-      obtain ⟨source, signal⟩ := entry
-      cases signal <;> simp only [State.handleEffect, appendEffect] <;>
-        first
-          | exact Effect.Leaves.modify _ _
-          | exact Effect.Leaves.ite _ (Effect.Leaves.modify _ _) Effect.Leaves.empty
-          | exact (Effect.Leaves.ite _ (Effect.Leaves.modify _ _) Effect.Leaves.empty).andThen
-              (Effect.Leaves.ite _ ((Effect.Leaves.modify _ _).andThen (Effect.Leaves.modify _ _)) Effect.Leaves.empty)
-          | simp [Signal.handledConfined] at kind
-  | phase processId =>
-    have flag : timed = false := by
-      simp only [Config.frames] at found
-      unfold State.phaseFrames at found
-      cases record : state.record processId with
-      | none => simp [record] at found
-      | some process =>
-        simp only [record] at found
-        cases exits : process.exiting with
-        | none => simp [exits] at found
-        | some exiting =>
-          simp only [exits] at found
-          cases downs : exiting.downs <;> cases queue : process.queue <;>
-            simp only [downs, queue, Option.some.injEq, Prod.mk.injEq] at found <;> exact found.2.symm
-    rw [flag]
-    refine TimersFramed.untimed ?_
-    simp only [Config.effectOf, State.phaseEffect]
-    split
-    · split
-      · exact (Effect.Leaves.modify _ _).andThen (State.sendEffect_leaves _ _ _ _)
-      · split
-        · rename_i entry rest _
-          refine (Effect.Leaves.modify _ _).andThen ?_
-          obtain ⟨source, signal⟩ := entry
-          cases signal <;> simp only [State.answerEffect] <;>
-            first | exact Effect.Leaves.empty | exact State.sendEffect_leaves _ _ _ _
-        · exact Effect.Leaves.empty
-    · exact Effect.Leaves.empty
-  | unpark processId =>
-    have flag : timed = false := by
-      simp only [Config.frames] at found
-      split at found
-      · simp only [Option.some.injEq, Prod.mk.injEq] at found; exact found.2.symm
-      · simp at found
-    rw [flag]
-    exact TimersFramed.untimed (State.unparkEffect_leaves _ _)
-  | fire reference =>
-    simp only [Config.effectOf]
-    refine ⟨fun none => ?_, fun timers other any => ?_⟩
-    · simp only [Config.frames] at found
-      split at found
-      · simp only [Option.some.injEq, Prod.mk.injEq] at found; rw [← found.2] at none; simp at none
-      · simp at found
-    · split at any
-      · simp only [State.fireEffect] at any
-        rw [Effect.timers_andThen, (State.enqueueEffect_leaves _ _ _ _).timers_getD] at any
-        exact .inl (any_filter_of any)
-      · exact .inl any
-  | link => simp [Config.frames] at found
-
 /-! ### Assembling: locality by frames -/
 
 /-- Frames writing every field of a record. -/
@@ -7302,7 +7147,13 @@ private theorem Config.inFrames {state : State} {tasks : List (PID × Task α)}
     split at found
     · rename_i timer timerFound
       simp only [Option.some.injEq, Prod.mk.injEq] at found; rw [← found.1, timerFound]
-      exact Effect.InFrames.fire state timer
+      exact (Effect.InFrames.fire state timer).mono (readsOf_mono fun _ mem => List.mem_cons_of_mem _ mem)
+        (writesOf_mono fun _ mem => List.mem_cons_of_mem _ mem) (WellFramed.quiet fun entry mem => by
+          rcases List.mem_cons.mp mem with rfl | mem
+          · exact ⟨show Field.referenced.testBit headBit = false by decide,
+              show Field.referenced.testBit tailBit = false by decide,
+              show Field.referenced.testBit headBit = false by decide⟩
+          · exact enqueueFrames_quiet mem)
     · simp at found
   | link => simp [Config.frames] at found
 
@@ -7353,50 +7204,6 @@ private theorem State.inertEntry_of_normalized {state : State} (sorted : state.S
     (mem : entry ∈ process.queue) : state.inertEntry processId entry = false := by
   rw [State.inertEntry_eq, show state.process processId = process by simp [State.process, found]]
   exact ((Clean.of_normalized sorted normalized found).live_facts live).1 entry mem
-
-/-- A step apart from one using the timers, normalized after, leaves them as they were. -/
-private theorem Config.timers_after {state : State} {tasks : List (PID × Task α)}
-    {finished : Option (Except Exception α)} {key : Key} {frames : List Frame} {raw : State}
-    (confined : Config.confined (.running state tasks finished false) key = true)
-    (found : (Config.running state tasks finished false).frames key = some (frames, false))
-    (realizes : Realizes ((Config.running state tasks finished false).effectOf key) state raw) :
-    raw.normalize.timers = state.timers := by
-  have untimed := (Config.timersFramed confined found).1 rfl
-  show raw.timers = state.timers
-  rw [realizes.timers, untimed.timers_getD]; rfl
-
-/-- Whether a timer is to a process ending, after a step apart from its end,
-is as it was. -/
-private theorem Config.timersTo_after {state : State} {tasks : List (PID × Task α)}
-    {finished : Option (Except Exception α)} {key : Key} {frames : List Frame} {timers : Bool} {raw : State}
-    {processId : PID}
-    (confined : Config.confined (.running state tasks finished false) key = true)
-    (found : (Config.running state tasks finished false).frames key = some (frames, timers))
-    (apart : framesApart frames (state.endFrames processId).1 = true)
-    (notBoth : !(timers && (state.endFrames processId).2) = true)
-    (realizes : Realizes ((Config.running state tasks finished false).effectOf key) state raw) :
-    Kernel.any raw.normalize.timers (·.destination == processId) =
-      Kernel.any state.timers (·.destination == processId) := by
-  show Kernel.any raw.timers _ = _
-  rw [realizes.timers]
-  have framed := Config.timersFramed confined found
-  cases timed : timers
-  · rw [(framed.1 timed).timers_getD]; rfl
-  · have none : Kernel.any state.timers (·.destination == processId) = false := by
-      simpa [timed, State.endFrames] using notBoth
-    rw [none]
-    cases after : Kernel.any ((((Config.running state tasks finished false).effectOf key).timers.getD id)
-        state.timers) (·.destination == processId)
-    · rfl
-    · rcases framed.2 state.timers processId after with before | ⟨entry, mem, same, read⟩
-      · rw [none] at before; simp at before
-      · exfalso
-        have whole : (processId, Field.all, Field.all) ∈ (state.endFrames processId).1 := by
-          rw [endFrames_eq]; exact List.mem_cons_self
-        have := (apart_of_framesApart apart processId).2 liveBit
-          (List.any_eq_true.mpr ⟨_, whole, by simp [all_testBit (show liveBit < 17 by decide)]⟩)
-          (List.any_eq_true.mpr ⟨entry, mem, by simp [same, read]⟩)
-        exact this
 
 /-- No signal queued at a live process of a normalized state is inert, so
 whether a receive can time out reads only where the signals come from. -/
@@ -7818,6 +7625,12 @@ private theorem writesOf_head (rest : List Frame) (processId : PID) (reads write
     (set : writes.testBit bit = true) : writesOf ((processId, reads, writes) :: rest) processId bit = true := by
   simp [writesOf, set]
 
+/-- A process ending writes its liveness. -/
+private theorem endFrames_writesLive {state : State} {processId : PID} {frames : List Frame} {timers : Bool}
+    (equal : state.endFrames processId = (frames, timers)) : writesOf frames processId liveBit = true := by
+  rw [show frames = (state.endFrames processId).1 by rw [equal], endFrames_eq]
+  exact writesOf_head _ _ _ _ _ (by decide)
+
 /-! ### Lists kept by reference: confined steps change the entry their frames write -/
 
 /-- A change of a list kept by reference that gives a process no entry it owns
@@ -7826,6 +7639,13 @@ private def OwnsNoMore {α : Type} (owns : α → PID → Bool) (change : List �
   ∀ entries : List α, Kernel.any entries (owns · processId) = false →
     Kernel.any (change entries) (owns · processId) = false
 
+/-- Removing entries gives no process one. -/
+private theorem OwnsNoMore.filter {α : Type} {owns : α → PID → Bool} (keep : α → Bool) (processId : PID) :
+    OwnsNoMore owns (Kernel.filter keep) processId := by
+  intro entries none
+  simp only [Kernel.any_eq, Kernel.filter_eq, List.any_eq_false, List.mem_filter] at none ⊢
+  exact fun entry mem => none entry mem.1
+
 /-- Dropping the entries of a process that owns none changes nothing. -/
 private theorem filter_owns_of_none {α : Type} {owns : α → PID → Bool} {entries : List α} {processId : PID}
     (none : Kernel.any entries (owns · processId) = false) :
@@ -7833,19 +7653,22 @@ private theorem filter_owns_of_none {α : Type} {owns : α → PID → Bool} {en
   simp only [Kernel.filter_eq, Kernel.any_eq, Bool.not_eq_true, List.any_eq_false] at none ⊢
   exact List.filter_eq_self.mpr fun entry mem => by simpa using none entry mem
 
-/-- What a step does to a list kept by reference, the arrays of atomics or the
-ETS tables, by its frames: nothing, one change of the entry of a reference
-whose bit its frames write, which gives no process but the one stepping an
-entry it owns (`owns`), or dropping the entries of a process ending, which owns
-none. -/
+/-- What a step does to a list kept by reference, the arrays of atomics, the
+ETS tables or the timers, by its frames: nothing, one change of the entry of a
+reference whose bit its frames write, which gives an entry it owns (`owns`)
+only to the process stepping or to one whose liveness its frames read, or
+dropping the entries of a process ending, which owns none and whose liveness
+its frames write. -/
 private def KeyedFramed {α : Type} (key : α → List Nat) (owns : α → PID → Bool)
     (change : Option (List α → List α)) (frames : List Frame) (entries : List α) (stepper : Key) : Prop :=
   change = none ∨
   (∃ reference change', change = some change' ∧ KeyedChange key reference change' ∧
     writesOf frames reference referencedBit = true ∧
-    ∀ processId, stepper ≠ .own processId → OwnsNoMore owns change' processId) ∨
+    ∀ processId, stepper ≠ .own processId → readsOf frames processId liveBit = false →
+      OwnsNoMore owns change' processId) ∨
   (∃ processId, change.getD id = Kernel.filter (fun entry => !owns entry processId) ∧
-    Kernel.any entries (owns · processId) = false ∧ stepper = .own processId)
+    Kernel.any entries (owns · processId) = false ∧ stepper = .own processId ∧
+    writesOf frames processId liveBit = true)
 
 /-- A step keeps the entry of every reference that frames apart from its own read. -/
 private theorem KeyedFramed.entryOf_after {α : Type} {key : α → List Nat} {owns : α → PID → Bool}
@@ -7853,7 +7676,7 @@ private theorem KeyedFramed.entryOf_after {α : Type} {key : α → List Nat} {o
     (framed : KeyedFramed key owns change frames entries stepper) (apart : framesApart frames frames' = true)
     {reference : List Nat} (read : readsOf frames' reference referencedBit = true) :
     entryOf key reference ((change.getD id) entries) = entryOf key reference entries := by
-  rcases framed with none | ⟨reference', change', equal, changes, writes, -⟩ | ⟨processId, equal, owned, -⟩
+  rcases framed with none | ⟨reference', change', equal, changes, writes, -⟩ | ⟨processId, equal, owned, -, -⟩
   · rw [none]; rfl
   · have differ : reference ≠ reference' := by
       intro same; subst same
@@ -7870,10 +7693,11 @@ private theorem KeyedFramed.comm {α : Type} {key : α → List Nat} {owns : α 
     (distinct : ∀ processId, stepper = .own processId → other = .own processId → False)
     (sorted : SortBy.Sorted key refBefore entries) :
     (second.getD id) ((first.getD id) entries) = (first.getD id) ((second.getD id) entries) := by
-  rcases one with none | ⟨reference, change, equal, changes, writes, adds⟩ | ⟨processId, equal, owned, same⟩
+  rcases one with none | ⟨reference, change, equal, changes, writes, adds⟩ |
+    ⟨processId, equal, owned, same, live⟩
   · rw [none]; rfl
   · rcases two with none' | ⟨reference', change', equal', changes', writes', adds'⟩ |
-      ⟨processId', equal', owned', same'⟩
+      ⟨processId', equal', owned', same', live'⟩
     · rw [none']; rfl
     · have differ : reference ≠ reference' := by
         intro same; subst same
@@ -7881,13 +7705,21 @@ private theorem KeyedFramed.comm {α : Type} {key : α → List Nat} {owns : α 
       rw [equal, equal']
       exact changes.comm changes' differ sorted
     · -- The process ending owns none, and the change gives it none.
+      have unread : readsOf frames processId' liveBit = false := by
+        cases read : readsOf frames processId' liveBit
+        · rfl
+        · exact ((apart_of_framesApart apart processId').2 liveBit live' read).elim
       rw [equal, equal', Option.getD_some, filter_owns_of_none owned',
-        filter_owns_of_none (adds processId' (fun mine => distinct processId' mine same') _ owned')]
+        filter_owns_of_none (adds processId' (fun mine => distinct processId' mine same') unread _ owned')]
   · rcases two with none' | ⟨reference', change', equal', changes', writes', adds'⟩ |
-      ⟨processId', equal', owned', same'⟩
+      ⟨processId', equal', owned', same', live'⟩
     · rw [none']; rfl
-    · rw [equal, equal', Option.getD_some, filter_owns_of_none owned,
-        filter_owns_of_none (adds' processId (fun mine => distinct processId same mine) _ owned)]
+    · have unread : readsOf frames' processId liveBit = false := by
+        cases read : readsOf frames' processId liveBit
+        · rfl
+        · exact ((apart_of_framesApart apart processId).1 liveBit live (.inl read)).elim
+      rw [equal, equal', Option.getD_some, filter_owns_of_none owned,
+        filter_owns_of_none (adds' processId (fun mine => distinct processId same mine) unread _ owned)]
     · rw [equal, equal', filter_owns_of_none owned, filter_owns_of_none owned', filter_owns_of_none owned]
 
 /-! ### ETS tables: confined steps change the one their frames write -/
@@ -7923,18 +7755,24 @@ private theorem Config.tablesFramed {state : State} {tasks : List (PID × Task �
     simp only [Config.confined, lookup, Bool.and_eq_true] at confined
     cases computation with
     | ok =>
-      have owns : state.ownsTables processId = false := by
-        have leaves := confined.2; simp only [Bool.and_eq_true, Bool.not_eq_true'] at leaves; exact leaves.2
-      refine .inr (.inr ⟨processId, ?_, owns, rfl⟩)
+      have owns : Kernel.any state.tables (·.owner == processId) = false := by
+        have leaves := confined.2
+        simp only [Bool.and_eq_true, Bool.not_eq_true', State.owns, Bool.or_eq_false_iff] at leaves
+        exact leaves.2.2
+      simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, Option.some.injEq] at found
+      refine .inr (.inr ⟨processId, ?_, owns, rfl, endFrames_writesLive found⟩)
       simp only [Config.effectOf, lookup, Task.ownEffect]
       exact State.endEffect_tables _ _ _
     | error exception =>
       cases exception with
       | exhausted => simp at confined
       | _ =>
-        have owns : state.ownsTables processId = false := by
-          have leaves := confined.2; simp only [Bool.and_eq_true, Bool.not_eq_true'] at leaves; exact leaves.2
-        refine .inr (.inr ⟨processId, ?_, owns, rfl⟩)
+        have owns : Kernel.any state.tables (·.owner == processId) = false := by
+          have leaves := confined.2
+          simp only [Bool.and_eq_true, Bool.not_eq_true', State.owns, Bool.or_eq_false_iff] at leaves
+          exact leaves.2.2
+        simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, Option.some.injEq] at found
+        refine .inr (.inr ⟨processId, ?_, owns, rfl, endFrames_writesLive found⟩)
         simp only [Config.effectOf, lookup, Task.ownEffect]
         exact State.endEffect_tables _ _ _
     | request query next =>
@@ -7947,7 +7785,7 @@ private theorem Config.tablesFramed {state : State} {tasks : List (PID × Task �
         · simp only [Config.effectOf, lookup, Task.ownEffect, State.requestEffect, State.allocate, Effect.andThen,
             allocateEffect, Effect.modify, Effect.retable]
         · rw [← found.1]; simp [writesOf]; decide
-        · intro other differ tables none
+        · intro other differ _ tables none
           simp only [Kernel.any_eq, List.any_eq_false] at none ⊢
           intro table mem
           rcases SortBy.mem_insert mem with rfl | mem
@@ -7968,7 +7806,7 @@ private theorem Config.tablesFramed {state : State} {tasks : List (PID × Task �
               cases op <;> first
                 | (simp only [Table.apply] at applied; (repeat' split at applied) <;> simp at applied; done)
                 | (simp [writesOf]; decide)
-            · intro other _ tables none
+            · intro other _ _ tables none
               simp only [Kernel.any_eq, Kernel.map_eq, List.any_eq_false, List.mem_map] at none ⊢
               rintro _ ⟨table, mem, rfl⟩
               have := none table mem
@@ -7977,7 +7815,7 @@ private theorem Config.tablesFramed {state : State} {tasks : List (PID × Task �
             · rename_i dropping
               refine .inr (.inl ⟨reference, _, rfl, .remove reference, ?_, ?_⟩)
               · rw [← found.1]; simp [writesOf]; decide
-              · intro other _ tables none
+              · intro other _ _ tables none
                 simp only [Kernel.any_eq, Kernel.filter_eq, List.any_eq_false, List.mem_filter] at none ⊢
                 exact fun table mem => none table mem.1
             · exact .inl rfl
@@ -7989,6 +7827,147 @@ private theorem Config.tablesFramed {state : State} {tasks : List (PID × Task �
     cases equal : task.touches .tables
     · rfl
     · exact (touches ⟨processId, task, same, lookup, equal⟩).elim
+
+/-! ### Timers: confined steps change the one their frames write -/
+
+/-- Writing a field of an entry of frames writes it. -/
+private theorem writesOf_of_mem {frames : List Frame} {entry : Frame} (mem : entry ∈ frames) {bit : Nat}
+    (set : entry.2.2.testBit bit = true) : writesOf frames entry.1 bit :=
+  List.any_eq_true.mpr ⟨entry, mem, by simp [set]⟩
+
+/-- Firing a timer removes it. -/
+private theorem State.fireEffect_timers (state : State) (timer : Timer) :
+    (state.fireEffect timer).timers = some (Kernel.filter (·.reference != timer.reference)) := by
+  have leaves : ({ state with timers := Kernel.filter (·.reference != timer.reference) state.timers }.enqueueEffect
+      clock timer.destination (.message timer.message)).timers = none :=
+    State.enqueueEffect_leaves (component := .timers) _ _ _ _
+  simp only [State.fireEffect, Effect.andThen, Effect.retime, leaves]
+
+/-- A process ending with no timer to it leaves the timers. -/
+private theorem State.endEffect_untimed (state : State) (processId : PID) (reason : Term)
+    (none : Kernel.any state.timers (·.destination == processId) = false) :
+    (state.endEffect processId reason).Leaves .timers := by
+  unfold State.endEffect State.terminateEffect State.dropOwnedEffect
+  dsimp only
+  erw [chainEffect_eagerExit processId reason _ _ (by simp [State.alive, State.record_set])]
+  refine Effect.Leaves.andThen (Effect.Leaves.andThen (Effect.Leaves.andThen
+    (Effect.Leaves.andThen ?_ rfl) (Effect.Leaves.put _ _)) (eagerChain_leaves _ _ _))
+    (Effect.Leaves.publishRecorded _ _ (by decide))
+  rw [ite_eq_right (by rw [none]; exact Bool.false_ne_true)]; exact Effect.Leaves.empty
+
+/-- Confined steps change at most the timer whose bit their frames write:
+starting one, to a process whose liveness they read, canceling one, or firing
+it. A process ending has no timer to it. -/
+private theorem Config.timersKeyed {state : State} {tasks : List (PID × Task α)}
+    {finished : Option (Except Exception α)} {key : Key} {frames : List Frame} {timers : Bool}
+    (confined : Config.confined (.running state tasks finished false) key = true)
+    (found : (Config.running state tasks finished false).frames key = some (frames, timers)) :
+    KeyedFramed (·.reference) (fun timer processId => timer.destination == processId)
+      ((Config.running state tasks finished false).effectOf key).timers frames state.timers key := by
+  by_cases fire : ∃ reference, key = .fire reference
+  · obtain ⟨reference, rfl⟩ := fire
+    simp only [Config.frames] at found
+    split at found
+    · rename_i timer timerFound
+      simp only [Option.some.injEq, Prod.mk.injEq] at found
+      have same : timer.reference = reference := by
+        have := List.find?_some (by simpa [Kernel.find?_eq] using timerFound)
+        simpa using this
+      simp only [Config.effectOf, timerFound]
+      refine .inr (.inl ⟨timer.reference, _, State.fireEffect_timers _ _, .remove timer.reference, ?_,
+        fun other _ _ => OwnsNoMore.filter _ other⟩)
+      rw [same]
+      exact writesOf_of_mem (entry := (reference, Field.referenced, Field.referenced)) (by rw [← found.1]; simp)
+        (show Field.referenced.testBit referencedBit = true by decide)
+    · simp at found
+  by_cases touches : ∃ processId task, key = .own processId ∧ Kernel.lookup processId tasks = some task ∧
+      task.touches .timers = true
+  · obtain ⟨processId, ⟨computation, finish, wait, loop⟩, rfl, lookup, touches⟩ := touches
+    cases wait with
+    | some => simp [Task.touches, Task.ends, Task.requests] at touches
+    | none =>
+    cases computation with
+    | ok value =>
+      refine .inl ?_
+      simp only [Config.effectOf, lookup, Task.ownEffect]
+      exact State.endEffect_untimed _ _ _ (Config.confined_owns lookup confined ⟨rfl, .inl ⟨value, rfl⟩⟩).1
+    | error exception =>
+      refine .inl ?_
+      simp only [Config.effectOf, lookup, Task.ownEffect]
+      cases exception with
+      | exhausted => simp only [Config.confined, lookup, Bool.and_eq_true] at confined; simp at confined
+      | _ => exact State.endEffect_untimed _ _ _ (Config.confined_owns lookup confined ⟨rfl, .inr ⟨_, rfl⟩⟩).1
+    | request query next =>
+      cases query <;> simp [Task.touches, Task.ends, Task.requests] at touches
+      case startTimer destination message duration =>
+        simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, State.requestFrames,
+          Option.some.injEq, Prod.mk.injEq] at found
+        simp only [Config.effectOf, lookup, Task.ownEffect, State.requestEffect, State.allocate]
+        by_cases alive : (state.modify processId fun process =>
+            { process with refCounter := process.refCounter + 1 }).alive destination = true
+        · simp only [alive, ↓reduceIte]
+          refine .inr (.inl ⟨_, _, ?_,
+            .insert ⟨Kernel.append processId [(state.process processId).refCounter + 1], destination, message,
+              duration⟩, ?_, ?_⟩)
+          · simp only [Effect.andThen, allocateEffect, Effect.modify, Effect.retime]
+          · exact writesOf_of_mem (entry := (Kernel.append processId [(state.process processId).refCounter + 1], 0,
+              Field.referenced)) (by rw [← found.1]; simp) (show Field.referenced.testBit referencedBit = true by decide)
+          · intro other _ unread timers none
+            simp only [Kernel.any_eq, List.any_eq_false] at none ⊢
+            intro timer mem
+            rcases SortBy.mem_insert mem with rfl | mem
+            · intro same
+              simp only [beq_iff_eq] at same
+              have read := readsOf_of_mem (frames := frames) (entry := (destination, Field.live, 0))
+                (by rw [← found.1]; simp) (show Field.live.testBit liveBit = true by decide)
+              simp only at read
+              rw [same, unread] at read
+              cases read
+            · exact none timer mem
+        · simp only [Bool.not_eq_true] at alive
+          simp only [alive, Bool.false_eq_true, ↓reduceIte]; exact .inl rfl
+      case cancelTimer reference =>
+        simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, State.requestFrames,
+          Option.some.injEq, Prod.mk.injEq] at found
+        simp only [Config.effectOf, lookup, Task.ownEffect, State.requestEffect]
+        split
+        · refine .inr (.inl ⟨reference, _, rfl, .remove reference, ?_, fun other _ _ => OwnsNoMore.filter _ other⟩)
+          exact writesOf_of_mem (entry := (reference, Field.referenced, Field.referenced))
+            (by rw [← found.1]; simp) (show Field.referenced.testBit referencedBit = true by decide)
+        · exact .inl rfl
+      all_goals simp only [Config.confined, lookup, Bool.and_eq_true] at confined; simp at confined
+    | _ => simp [Task.touches, Task.ends, Task.requests] at touches
+  · refine .inl (Config.leaves (component := .timers) confined (fun _ => by decide)
+      (fun reference same => absurd ⟨reference, same⟩ fire) fun processId task same lookup => ?_)
+    cases equal : task.touches .timers
+    · rfl
+    · exact (touches ⟨processId, task, same, lookup, equal⟩).elim
+
+/-- A step apart from a process ending, which has no timer to it, gives it none. -/
+private theorem Config.timersTo_after {state : State} {tasks : List (PID × Task α)}
+    {finished : Option (Except Exception α)} {key : Key} {frames : List Frame} {timers : Bool} {raw : State}
+    {processId : PID}
+    (confined : Config.confined (.running state tasks finished false) key = true)
+    (found : (Config.running state tasks finished false).frames key = some (frames, timers))
+    (apart : framesApart frames (state.endFrames processId).1 = true) (notOwn : key ≠ .own processId)
+    (realizes : Realizes ((Config.running state tasks finished false).effectOf key) state raw)
+    (none : Kernel.any state.timers (·.destination == processId) = false) :
+    Kernel.any raw.normalize.timers (·.destination == processId) = false := by
+  show Kernel.any raw.timers _ = _
+  rw [realizes.timers]
+  have unread : readsOf frames processId liveBit = false := by
+    cases read : readsOf frames processId liveBit
+    · rfl
+    · exfalso
+      have whole : (processId, Field.all, Field.all) ∈ (state.endFrames processId).1 := by
+        rw [endFrames_eq]; exact List.mem_cons_self
+      exact (apart_of_framesApart apart processId).2 liveBit
+        (List.any_eq_true.mpr ⟨_, whole, by simp [all_testBit (show liveBit < 17 by decide)]⟩) read
+  rcases Config.timersKeyed confined found with unchanged | ⟨reference, change, equal, -, -, adds⟩ |
+    ⟨other, equal, -, -, -⟩
+  · rw [unchanged]; exact none
+  · rw [equal]; exact adds processId notOwn unread _ none
+  · rw [equal]; exact OwnsNoMore.filter _ processId _ none
 
 /-! ### Arrays of atomics: confined steps change the one their frames write -/
 
@@ -8014,7 +7993,7 @@ private theorem Config.atomicsFramed {state : State} {tasks : List (PID × Task 
           Option.some.injEq, Prod.mk.injEq] at found
         refine .inr (.inl ⟨_, _, ?_,
           .insert ⟨Kernel.append processId [(state.process processId).refCounter + 1], signed, size, []⟩, ?_,
-          fun _ _ _ _ => by simp [Kernel.any_eq]⟩)
+          fun _ _ _ _ _ => by simp [Kernel.any_eq]⟩)
         · simp only [Config.effectOf, lookup, Task.ownEffect, State.requestEffect, State.allocate, Effect.andThen,
             allocateEffect, Effect.modify, Effect.reatomize]
         · rw [← found.1]; simp [writesOf]; decide
@@ -8027,7 +8006,7 @@ private theorem Config.atomicsFramed {state : State} {tasks : List (PID × Task 
           · rename_i reply cells applied
             refine .inr (.inl ⟨reference, _, rfl,
               .update reference (fun other : Atomics => { other with cells }) (fun _ => rfl), ?_,
-              fun _ _ _ _ => by simp [Kernel.any_eq]⟩)
+              fun _ _ _ _ _ => by simp [Kernel.any_eq]⟩)
             -- Operations that only read an array change no cells.
             rw [← found.1]
             cases op <;> first
@@ -8251,9 +8230,9 @@ private theorem Config.own_after {elapsed : PID → Nat → Nat} {state state' :
     (step : (Config.running state tasks finished false).stepOf (.own processId) = some (event, next))
     (lookup : Kernel.lookup processId tasks = some task) (lookup' : Kernel.lookup processId tasks' = some task)
     (agree : Agree frames state state') (shared : SharedAgree frames state state')
-    (timed : timers = true → state'.timers = state.timers)
     (timedTo : state.endFrames processId = (frames, timers) →
-      Kernel.any state'.timers (·.destination == processId) = Kernel.any state.timers (·.destination == processId))
+      Kernel.any state.timers (·.destination == processId) = false →
+        Kernel.any state'.timers (·.destination == processId) = false)
     (eager : state.endFrames processId = (frames, timers) → ∀ target reason,
       (target, none) ∈ (state.process processId).links → target ≠ processId →
       state'.eagerLink processId target reason = state.eagerLink processId target reason) :
@@ -8268,7 +8247,7 @@ private theorem Config.own_after {elapsed : PID → Nat → Nat} {state state' :
   obtain ⟨task₁, transition, lookup₁, head, -⟩ := Config.stepOf_own step
   rw [lookup] at lookup₁; simp only [Option.some.injEq] at lookup₁; subst lookup₁
   have view : task.ownView state' processId = task.ownView state processId :=
-    Task.ownView_agree confined lookup found' agree shared timed fun tail live => by
+    Task.ownView_agree confined lookup found' agree shared fun tail live => by
       obtain ⟨entry, mem, same, set⟩ := readsOf_entry tail
       obtain ⟨entry', mem', same', set'⟩ := readsOf_entry live
       have queue := agree.queue mem set
@@ -8288,7 +8267,7 @@ private theorem Config.own_after {elapsed : PID → Nat → Nat} {state state' :
     rw [← shape.2.2]; exact Config.own_not_exhausted confined lookup head
   obtain ⟨before, after, split⟩ := splitAt_of_lookup lookup'
   have effect : task.ownEffect state' processId = task.ownEffect state processId :=
-    Task.ownEffect_agree confined lookup found' agree shared timed timedTo eager
+    Task.ownEffect_agree confined lookup found' agree shared timedTo eager
   refine ⟨transition'.event, transition'.state, Kernel.append (Kernel.append before transition'.tasks) after,
     transition'.finished.orElse fun _ => finished', ?_, ?_, within'.own (List.mem_of_head? head'), ?_⟩
   · simp [Config.stepOf, split, head', Transition.apply, exhausted]
@@ -8352,8 +8331,7 @@ private theorem Config.keeps_after {elapsed : PID → Nat → Nat} {state state'
     (confined : Config.confined (.running state tasks finished false) key = true)
     (found : (Config.running state tasks finished false).frames key = some (frames, timers))
     (step : (Config.running state tasks finished false).stepOf key = some (event, next))
-    (agree : Agree frames state state') (shared : SharedAgree frames state state')
-    (timed : timers = true → state'.timers = state.timers) :
+    (agree : Agree frames state state') (shared : SharedAgree frames state state') :
     ∃ event' raw',
       (Config.running state' tasks' finished' false).stepOf key =
         some (event', .running raw'.normalize tasks' finished' false) ∧
@@ -8392,10 +8370,10 @@ private theorem Config.keeps_after {elapsed : PID → Nat → Nat} {state state'
     split at found
     · rename_i timer timerFound
       simp only [Option.some.injEq, Prod.mk.injEq] at found
+      have timer' := shared.2.2.2.2 reference (by rw [← found.1]; exact readsOf_head _ _ _ _ _ (by decide))
+      simp only [entryOf] at timer'
       rw [← found.1] at agree
-      obtain ⟨firing, effect⟩ := State.fire_agree (timed found.2.symm) agree
-      have timerFound' : Kernel.find? (·.reference == reference) state'.firing = some timer := by
-        rw [firing]; exact timerFound
+      obtain ⟨timerFound', effect⟩ := State.fire_agree timerFound timer' agree
       refine ⟨Event.fire reference, state'.fire timer, by simp only [Config.stepOf, timerFound']; rfl, ?_,
         within'.fire timer, rfl⟩
       simp only [Config.effectOf, timerFound]; rw [← effect]; exact Realizes.fire state' timer
@@ -8640,7 +8618,8 @@ private theorem Config.sharedAgree_after {state : State} {tasks : List (PID × T
     SharedAgree frames' state raw.normalize := by
   have framed := Config.sharedFramed confined found
   have shared := realizes.persistent
-  refine ⟨fun read => ?_, fun read => ?_, fun reference read => ?_, fun reference read => ?_⟩
+  refine ⟨fun read => ?_, fun read => ?_, fun reference read => ?_, fun reference read => ?_,
+    fun reference read => ?_⟩
   · have kept : writesOf frames clock tableBit = false := by
       cases written : writesOf frames clock tableBit
       · rfl
@@ -8664,6 +8643,10 @@ private theorem Config.sharedAgree_after {state : State} {tasks : List (PID × T
     show entryOf (·.reference) reference raw.tables = entryOf (·.reference) reference state.tables
     rw [realizes.tables]
     exact (Config.tablesFramed confined found).entryOf_after apart read
+  · -- The step changes no timer other than one whose bit its frames write.
+    show entryOf (·.reference) reference raw.timers = entryOf (·.reference) reference state.timers
+    rw [realizes.timers]
+    exact (Config.timersKeyed confined found).entryOf_after apart read
 
 /-! ### Steps apart commute -/
 
@@ -8680,7 +8663,7 @@ private theorem Config.step_after {elapsed : PID → Nat → Nat} {state : State
     (confined' : Config.confined (.running state tasks finished false) other = true)
     (found : (Config.running state tasks finished false).frames key = some (frames, timers))
     (found' : (Config.running state tasks finished false).frames other = some (frames', timers'))
-    (notBoth : (timers && timers') = false) (apartFrames : framesApart frames frames' = true)
+    (apartFrames : framesApart frames frames' = true)
     (step : (Config.running state tasks finished false).stepOf key =
       some (event, .running raw.normalize tasks₁ finished₁ false))
     (realizes : Realizes ((Config.running state tasks finished false).effectOf key) state raw)
@@ -8696,10 +8679,6 @@ private theorem Config.step_after {elapsed : PID → Nat → Nat} {state : State
   have normalized₁ : raw.normalize.normalize = raw.normalize := State.normalize_normalize rawWithin.1
   have agree := Config.agree_after within.1 normalized confined found confined' found' apartFrames realizes rawWithin.1
   have shared := Config.sharedAgree_after confined found apartFrames realizes
-  have timed : timers' = true → raw.normalize.timers = state.timers := fun timed' => by
-    have untimed : timers = false := by simpa [timed'] using notBoth
-    rw [untimed] at found
-    exact Config.timers_after confined found realizes
   cases other with
   | choose => simp [Config.confined] at confined'
   | own processId =>
@@ -8709,12 +8688,10 @@ private theorem Config.step_after {elapsed : PID → Nat → Nat} {state : State
     simp only [Config.running.injEq] at equal
     obtain ⟨rfl, rfl, rfl, -⟩ := equal
     have timedTo : state.endFrames processId = (frames', timers') →
-        Kernel.any raw.normalize.timers (·.destination == processId) =
-          Kernel.any state.timers (·.destination == processId) := fun ending => by
+        Kernel.any state.timers (·.destination == processId) = false →
+          Kernel.any raw.normalize.timers (·.destination == processId) = false := fun ending none => by
       have frames'' : frames' = (state.endFrames processId).1 := by rw [ending]
-      have timers'' : timers' = (state.endFrames processId).2 := by rw [ending]
-      exact Config.timersTo_after confined found (frames'' ▸ apartFrames)
-        (by rw [← timers'', notBoth]; rfl) realizes
+      exact Config.timersTo_after confined found (frames'' ▸ apartFrames) notOwn realizes none
     have eager : state.endFrames processId = (frames', timers') → ∀ target reason,
         (target, none) ∈ (state.process processId).links → target ≠ processId →
         raw.normalize.eagerLink processId target reason = state.eagerLink processId target reason := by
@@ -8724,7 +8701,7 @@ private theorem Config.step_after {elapsed : PID → Nat → Nat} {state : State
       exact Config.eager_after within.1 normalized confined found confined' found' apartFrames realizes rawWithin.1
         reason linked
     exact Config.own_after within normalized within₁ normalized₁ confined' found' step' lookup lookup' agree shared
-      timed timedTo eager
+      timedTo eager
   | handle processId =>
     obtain ⟨task, transition, lookup, head, -⟩ := Config.stepOf_handle step'
     -- The process still has a task after the first step.
@@ -8783,7 +8760,6 @@ private theorem Config.step_after {elapsed : PID → Nat → Nat} {state : State
   | phase | unpark | fire | commit =>
     obtain ⟨event₃, raw₃, step₃, realizes₃, within₃, view⟩ :=
       Config.keeps_after (tasks' := tasks₁) (finished' := finished₁) within₁ rfl confined' found' step' agree shared
-        timed
     exact ⟨event₃, raw₃, tasks₁, finished₁, step₃, realizes₃, within₃, view⟩
   | link => simp [Config.confined] at confined'
 
@@ -8821,8 +8797,7 @@ private theorem Config.commutes_of_apart {elapsed : PID → Nat → Nat} {state 
   obtain ⟨frames, timers⟩ := pair
   obtain ⟨frames', timers'⟩ := pair'
   simp only [found, found', Bool.and_eq_true, Bool.not_eq_true'] at apart
-  obtain ⟨notBoth, apartFrames⟩ := apart
-  have notBoth' : (timers' && timers) = false := by rw [Bool.and_comm]; exact notBoth
+  obtain ⟨-, apartFrames⟩ := apart
   have owners' : (!(other.owner.isSome && other.owner == key.owner && other.isOwn == key.isOwn)) = true := by
     rw [Bool.beq_comm (a := other.isOwn)]
     cases equal : (key.owner == other.owner)
@@ -8832,10 +8807,10 @@ private theorem Config.commutes_of_apart {elapsed : PID → Nat → Nat} {state 
   obtain ⟨raw, tasks₁, finished₁, realizes, rawWithin, rfl⟩ := Config.stepOf_effect within confined step
   obtain ⟨raw', tasks₂, finished₂, realizes', rawWithin', rfl⟩ := Config.stepOf_effect within confined' step'
   obtain ⟨event₃, raw₃, tasks₃, finished₃, step₃, realizes₃, within₃, view'⟩ :=
-    Config.step_after within normalized owners fresh confined confined' found found' notBoth apartFrames step
+    Config.step_after within normalized owners fresh confined confined' found found' apartFrames step
       realizes rawWithin step'
   obtain ⟨event₄, raw₄, tasks₄, finished₄, step₄, realizes₄, within₄, view⟩ :=
-    Config.step_after within normalized owners' fresh' confined' confined found' found notBoth'
+    Config.step_after within normalized owners' fresh' confined' confined found' found
       (framesApart_symm apartFrames) step' realizes' rawWithin' step
   obtain ⟨tasks', finished', state₁, state₂, equal, equal'⟩ :=
     Config.processes_of_fallback within once owners (Config.chooser_of_confined confined)
@@ -8879,10 +8854,10 @@ private theorem Config.commutes_of_apart {elapsed : PID → Nat → Nat} {state 
       (Effect.apply_sorted _ (Effect.apply_sorted _ within.1)) ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
       fun processId => .inl (records processId)
     · simp only [Effect.apply_timers]
-      cases timed : timers
-      · rw [((Config.timersFramed confined (timed ▸ found)).1 rfl).timers_getD]; rfl
-      · have timed' : timers' = false := by rw [timed] at notBoth; simpa using notBoth
-        rw [((Config.timersFramed confined' (timed' ▸ found')).1 rfl).timers_getD]; rfl
+      -- Two steps apart change different timers, and a process ending has none.
+      exact (Config.timersKeyed confined found).comm (Config.timersKeyed confined' found') apartFrames
+        (fun processId mine mine' => by subst mine; subst mine'; simp [Key.owner, Key.isOwn] at owners)
+        within.2.2.2.timers
     · simp only [Effect.apply_elapsed]
     · simp only [Effect.apply_shared]
       -- Only one of two steps apart writes the staged update, and only it changes the persistent terms.
