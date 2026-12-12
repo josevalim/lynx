@@ -615,15 +615,20 @@ defmodule Lynx.Case do
 
   ### Limitations and caveats
 
-    * **Liveness / starvation** — unlike a finite turn bound, `turns: :infinity`
-      does not prove that every client makes progress. A permanently stuck
-      client goes unnoticed if another client keeps taking turns forever (since
-      the run never stalls). To catch this, give clients a choice in
-      `c:Lynx.Client.turn/1` that returns `{:stop, :normal, state}` (so a run
-      where the other clients stop hits a deadlock), or also check the law with
-      a finite turn bound. Likewise, a server that keeps handling messages
-      (such as self-sent messages) while a client waits on it forever will not
-      trigger a deadlock
+    * **Liveness / starvation** — with `turns: :infinity`, each client may
+      stop before any of its turns, as if `c:Lynx.Client.turn/1` returned
+      `{:stop, :normal, state}`. So a client stuck forever, such as one waiting
+      for a lock that forgot it, is caught: in the run where the other clients
+      stop, nothing can go on and the client never finishes. Consequently,
+      every client must be able to end cleanly before any of its turns: for
+      example, a process it started in `c:Lynx.Client.init/2` or in a turn,
+      and keeps across turns, must not outlive it. However, a client that could proceed but always loses
+      to others is not caught: with a wait queue that serves the most recent
+      caller first and three clients, two of them may keep overtaking the
+      third forever, and the third still finishes in the runs where the other
+      two stop. Likewise, a server that keeps handling messages (such as
+      self-sent messages) while a client waits on it forever does not
+      deadlock the run, as the server always has a step to take
 
     * **Infinite state spaces** — unbounded turns only terminates if server and
       client states, mailboxes, timers, monitors, and links are finite. For

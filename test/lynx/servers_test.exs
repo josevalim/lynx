@@ -30,11 +30,15 @@ end
 
 defmodule Lynx.ServersTest.TimingFlipper do
   # A flipper that also starts a timer on each bump and cancels it without
-  # asking what was left, so it may still tick.
+  # asking what was left, so it may still tick. It traps exits, so it stops
+  # once the process that started it ends, even normally.
   use Lynx.Recorder
   use GenServer
 
-  def init(state), do: {:ok, state}
+  def init(state) do
+    Process.flag(:trap_exit, true)
+    {:ok, state}
+  end
 
   def handle_call(:bump, _from, state) do
     timer = Process.send_after(self(), :tick, 1000)
@@ -231,6 +235,33 @@ defmodule Lynx.ServersTest.Pairer do
   end
 end
 
+defmodule Lynx.ServersTest.ForgettingLock do
+  # A lock granted to one caller at a time, which forgets the caller waiting
+  # for it when it is released, so that caller waits forever.
+  use Lynx.Recorder
+  use GenServer
+
+  def init(:ok), do: {:ok, %{holder: nil, waiting: nil}}
+
+  def handle_call(:lock, from, %{holder: nil} = state), do: {:reply, :ok, %{state | holder: from}}
+  def handle_call(:lock, from, state), do: {:noreply, %{state | waiting: from}}
+  def handle_call(:unlock, _from, _state), do: {:reply, :ok, %{holder: nil, waiting: nil}}
+end
+
+defmodule Lynx.ServersTest.Locker do
+  # Takes and releases the lock on each turn, and never stops on its own.
+  use Lynx.Recorder
+  use Lynx.Client
+
+  def init(%{lock: lock}, _arg), do: lock
+
+  def turn(lock) do
+    :ok = GenServer.call(lock, :lock, :infinity)
+    :ok = GenServer.call(lock, :unlock, :infinity)
+    {:ok, lock}
+  end
+end
+
 defmodule Lynx.ServersTest do
   use ExUnit.Case, async: true
   use Lynx.Case
@@ -250,6 +281,37 @@ defmodule Lynx.ServersTest do
     Pending,
     SeeingBumper
   }
+
+  # A client waiting forever deadlocks a run over any number of turns, as
+  # clients may stop between turns: here, once the other locker stops, though
+  # the lock's invariant holds throughout. Were the lockers unable to stop,
+  # the other could take turns forever, and every configuration would have
+  # steps left.
+  test "a client waiting forever fails a law over any number of turns" do
+    defmodule LostWakeup do
+      use ExUnit.Case, register: false
+      use Lynx.Case
+
+      alias Lynx.ServersTest.{ForgettingLock, Locker}
+
+      laws "lost wakeup" do
+        server_law lockers_never_stuck,
+          servers: [lock: {ForgettingLock, :ok}],
+          clients: [lockers: {Locker, nil}],
+          bound: [turns: :infinity, instances: 2],
+          invariants: [lock: state.holder != nil or state.waiting == nil],
+          trust: :native,
+          proof: ~LEAN"""
+          lynx_check
+          """
+      end
+    end
+
+    assert %ExUnit.MultiError{errors: [{:error, %ExUnit.AssertionError{message: message}, _}]} =
+             assert_raise(ExUnit.MultiError, fn -> LostWakeup."laws lost wakeup"(%{}) end)
+
+    assert message =~ "proof for law lockers_never_stuck() failed"
+  end
 
   test "server laws are not evaluated on the BEAM" do
     assert_raise RuntimeError, ~r"server law bumps_count/1 cannot be evaluated", fn ->

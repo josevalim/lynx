@@ -189,7 +189,7 @@ servers and roles, or of `[]` and `[]` for a law whose checks do not read them
 clients of each role, each taking up to `turns` turns. The root then waits
 forever while the servers and clients run. With `unlimited`, each client takes
 any number of turns, `turns` or as many as the run sets
-(`Lynx.Concurrent.Loop.top`). It is linked to every server, so a
+(`Lynx.Concurrent.Loop.top`), and may stop before any of them (`Client.turn`). It is linked to every server, so a
 server that crashes kills it. It is not linked to the clients: every client
 records the state it ends with as it ends without failing (`Client.exit`),
 which it publishes as it ends, so a run whose client failed does not settle,

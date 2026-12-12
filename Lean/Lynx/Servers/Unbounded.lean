@@ -756,11 +756,15 @@ private theorem turn_publishes (callbacks : Callbacks) (records : ∀ state, ok 
         · exact .iterate rfl (iterates _) fun _ _ => turn_publishes callbacks records iterates takes _ _
         · exact exit_publishes _ _ records
         · exact .error
-    · refine (takeTurn_publishes callbacks takes _).bind' fun returned => ?_
+    · refine .request (fun _ states => by cases states) (fun _ _ sent => by cases sent)
+        (fun _ _ same => by cases same) fun _ => ?_
       split
-      · exact .iterate rfl (iterates _) fun _ _ => turn_publishes callbacks records iterates takes _ _
       · exact exit_publishes _ _ records
-      · exact .error
+      · refine (takeTurn_publishes callbacks takes _).bind' fun returned => ?_
+        split
+        · exact .iterate rfl (iterates _) fun _ _ => turn_publishes callbacks records iterates takes _ _
+        · exact exit_publishes _ _ records
+        · exact .error
 
 private theorem loop_publishes (callbacks : Callbacks) (records : ∀ state, ok self state)
     (iterates : ∀ state, ok.iterates self state)
