@@ -208,6 +208,17 @@
   "copy/2": {"pure": true},
   "copy/1": {"pure": true},
   "at/2": {"pure": true}},
+ "atomics":
+ {"sub_get/3": {"pure": false},
+  "sub/3": {"pure": false},
+  "put/3": {"pure": false},
+  "new/2": {"pure": false},
+  "info/1": {"pure": false},
+  "get/2": {"pure": false},
+  "exchange/3": {"pure": false},
+  "compare_exchange/4": {"pure": false},
+  "add_get/3": {"pure": false},
+  "add/3": {"pure": false}},
  "Elixir.Lynx.Client":
  {"choose/1": {"pure": false}, "__choices__/1": {"pure": false}},
  "Elixir.GenServer":

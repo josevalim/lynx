@@ -92,12 +92,18 @@ attribute [local instance high] Kernel.pidBEq
 @[expose] def PersistentTerms.identical (first second : PersistentTerms) : Bool :=
   Term.identicalEntries first.table second.table && optionIdentical Update.identical first.staged second.staged
 
+/-- Whether two arrays of atomics are the same. -/
+@[expose] def Atomics.identical (first second : Atomics) : Bool :=
+  first.reference == second.reference && first.signed == second.signed && first.size == second.size &&
+    first.cells == second.cells
+
 /-- Whether two states are the same, except for the time elapsed, which no step changes. -/
 @[expose] def State.identical (first second : State) : Bool :=
   identicalLists (fun record record' => record.1 == record'.1 && record.2.identical record'.2)
     first.processes second.processes &&
   identicalLists Timer.identical first.timers second.timers &&
-  first.persistent.identical second.persistent && first.timerCanceled == second.timerCanceled &&
+  first.persistent.identical second.persistent &&
+  identicalLists Atomics.identical first.atomics second.atomics && first.timerCanceled == second.timerCanceled &&
   identicalLists (fun entry entry' => entry.1 == entry'.1 && entry.2.identical entry'.2)
     first.published second.published
 
@@ -574,6 +580,9 @@ receiver is live, as a live receiver keeps every signal. -/
   | .persistentPut .. | .persistentErase _ =>
       some ([(clock, Field.table ||| Field.staged, Field.staged), (processId, Field.parked, 0)], false)
   | .persistentAwait => some ([(clock, Field.staged, 0)], false)
+  -- Not yet given frames of their own, so their steps are compared by
+  -- evaluating them.
+  | .atomicsNew .. | .atomics .. => none
   -- Recording is taken alone, so its frames are never compared.
   | .record _ => none
   -- Choosing steps on its own (`Task.choices`).

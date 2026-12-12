@@ -26,6 +26,7 @@ private structure Effect where
   records : List (PID × (Option ProcessState → Option ProcessState)) := []
   timers : Option (List Timer → List Timer) := none
   persistent : Option (PersistentTerms → PersistentTerms) := none
+  atomics : Option (List Atomics → List Atomics) := none
   /-- Whether it cancels a timer yet to fire, whose reply reads the time elapsed. -/
   timerCanceled : Bool := false
   published : Option (List (PID × Term) → List (PID × Term)) := none
@@ -65,6 +66,7 @@ private def Effect.apply (effect : Effect) (state : State) : State :=
     { state with
       timers := (effect.timers.getD id) state.timers
       persistent := (effect.persistent.getD id) state.persistent
+      atomics := (effect.atomics.getD id) state.atomics
       timerCanceled := effect.timerCanceled || state.timerCanceled
       published := (effect.published.getD id) state.published }
 
@@ -104,6 +106,10 @@ private def Effect.andThen (first second : Effect) : Effect where
     | some change, some change' => some (change' ∘ change)
     | some change, none => some change
     | none, change' => change'
+  atomics := match first.atomics, second.atomics with
+    | some change, some change' => some (change' ∘ change)
+    | some change, none => some change
+    | none, change' => change'
   timerCanceled := first.timerCanceled || second.timerCanceled
   published := match first.published, second.published with
     | some change, some change' => some (change' ∘ change)
@@ -137,6 +143,11 @@ private theorem Effect.persistent_andThen (first second : Effect) :
     ((first.andThen second).persistent.getD id) = (second.persistent.getD id) ∘ (first.persistent.getD id) := by
   simp only [Effect.andThen]
   cases first.persistent <;> cases second.persistent <;> rfl
+
+private theorem Effect.atomics_andThen (first second : Effect) :
+    ((first.andThen second).atomics.getD id) = (second.atomics.getD id) ∘ (first.atomics.getD id) := by
+  simp only [Effect.andThen]
+  cases first.atomics <;> cases second.atomics <;> rfl
 
 private theorem Effect.published_andThen (first second : Effect) :
     ((first.andThen second).published.getD id) = (second.published.getD id) ∘ (first.published.getD id) := by
@@ -544,9 +555,10 @@ private structure Realizes (effect : Effect) (before after : State) : Prop where
   persistent : after.persistent = (effect.persistent.getD id) before.persistent
   timerCanceled : after.timerCanceled = (effect.timerCanceled || before.timerCanceled)
   published : after.published = (effect.published.getD id) before.published
+  atomics : after.atomics = (effect.atomics.getD id) before.atomics
 
 private theorem Realizes.refl (state : State) : Realizes {} state state :=
-  ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 private theorem Realizes.andThen {first second : Effect} {before middle after : State}
     (one : Realizes first before middle) (two : Realizes second middle after) :
@@ -556,11 +568,12 @@ private theorem Realizes.andThen {first second : Effect} {before middle after : 
     by rw [two.persistent, one.persistent, Effect.persistent_andThen]; rfl,
     by rw [two.timerCanceled, one.timerCanceled]; simp only [Effect.andThen]
        cases first.timerCanceled <;> cases second.timerCanceled <;> rfl,
-    by rw [two.published, one.published, Effect.published_andThen]; rfl⟩
+    by rw [two.published, one.published, Effect.published_andThen]; rfl,
+    by rw [two.atomics, one.atomics, Effect.atomics_andThen]; rfl⟩
 
 private theorem Realizes.modify (state : State) (processId : PID) (change : ProcessState → ProcessState) :
     Realizes (Effect.modify processId change) state (state.modify processId change) := by
-  refine ⟨fun other => ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨fun other => ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rw [Effect.record_modify]
     unfold State.modify
     split
@@ -573,6 +586,7 @@ private theorem Realizes.modify (state : State) (processId : PID) (change : Proc
       by_cases same : other = processId
       · subst same; simp [missing]
       · simp [same]
+  · unfold State.modify; split <;> rfl
   · unfold State.modify; split <;> rfl
   · unfold State.modify; split <;> rfl
   · unfold State.modify; split <;> rfl
@@ -593,7 +607,7 @@ private def Effect.retime (change : List Timer → List Timer) : Effect := { tim
 
 private theorem Realizes.retime (state : State) (change : List Timer → List Timer) :
     Realizes (Effect.retime change) state { state with timers := change state.timers } :=
-  ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Canceling a timer yet to fire: changing the timers, whose reply reads the time elapsed. -/
 private def Effect.cancelTimer (change : List Timer → List Timer) : Effect :=
@@ -602,7 +616,7 @@ private def Effect.cancelTimer (change : List Timer → List Timer) : Effect :=
 private theorem Realizes.cancelTimer (state : State) (change : List Timer → List Timer) :
     Realizes (Effect.cancelTimer change) state
       { state with timers := change state.timers, timerCanceled := true } :=
-  ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Publishing a state: changing only the published states. -/
 private def Effect.publish (processId : PID) (published : Term) : Effect :=
@@ -611,14 +625,21 @@ private def Effect.publish (processId : PID) (published : Term) : Effect :=
 
 private theorem Realizes.publish (state : State) (processId : PID) (published : Term) :
     Realizes (Effect.publish processId published) state (state.publish processId published) :=
-  ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Changing only the persistent terms. -/
 private def Effect.reshare (change : PersistentTerms → PersistentTerms) : Effect := { persistent := some change }
 
 private theorem Realizes.reshare (state : State) (change : PersistentTerms → PersistentTerms) :
     Realizes (Effect.reshare change) state { state with persistent := change state.persistent } :=
-  ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- Changing only the arrays of atomics. -/
+private def Effect.reatomize (change : List Atomics → List Atomics) : Effect := { atomics := some change }
+
+private theorem Realizes.reatomize (state : State) (change : List Atomics → List Atomics) :
+    Realizes (Effect.reatomize change) state { state with atomics := change state.atomics } :=
+  ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Queue a signal at a record. -/
 private def queueAt (source : PID) (signal : Signal) (process : ProcessState) : ProcessState :=
@@ -793,7 +814,7 @@ private def Effect.put (processId : PID) (process : ProcessState) : Effect :=
 
 private theorem Realizes.put (state : State) (processId : PID) (process : ProcessState) :
     Realizes (Effect.put processId process) state (state.set processId process) := by
-  refine ⟨fun other => ?_, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨fun other => ?_, rfl, rfl, rfl, rfl, rfl, rfl⟩
   rw [State.record_set]
   by_cases same : other = processId
   · subst same; simp [Effect.put, Effect.record, changeOf]
@@ -1009,6 +1030,17 @@ private def State.requestEffect (state : State) (processId : PID) : Request → 
       match state.persistent.lookup key with
       | some _ => stageEffect state processId key none
       | none => {}
+  | .atomicsNew signed size =>
+      let (reference, _) := state.allocate processId
+      (allocateEffect processId).andThen (.reatomize fun atomics => Kernel.append atomics [{ reference, signed, size }])
+  | .atomics reference op =>
+      match Kernel.find? (·.reference == reference) state.atomics with
+      | some array =>
+          match array.apply op with
+          | some (_, some cells) => .reatomize (Kernel.map fun other =>
+              if other.reference == reference then { other with cells } else other)
+          | _ => {}
+      | none => {}
   | .record recorded => .modify processId fun process => { process with recorded := some recorded }
   | .choose _ => {}
   | .iterate .. => {}
@@ -1092,6 +1124,19 @@ private theorem Realizes.request (state : State) (processId : PID) (next : Term 
     simp only [State.requestEffect, State.request]
     repeat' split
     all_goals exact Realizes.refl _
+  | atomicsNew signed size =>
+    simp only [State.requestEffect, State.request]
+    exact (Realizes.allocate _ _).andThen (Realizes.reatomize _ _)
+  | atomics reference op =>
+    simp only [State.requestEffect, State.request]
+    cases Kernel.find? (·.reference == reference) state.atomics with
+    | none => exact Realizes.refl _
+    | some array =>
+      simp only
+      rcases array.apply op with _ | ⟨reply, _ | cells⟩
+      · exact Realizes.refl _
+      · exact Realizes.refl _
+      · exact Realizes.reatomize _ _
   | persistentPut key value new =>
     simp only [State.requestEffect, State.request, State.stage]
     cases staged : state.persistent.staged.isSome
@@ -1344,7 +1389,7 @@ private theorem Realizes.fire (state : State) (timer : Timer) :
 private def State.commitEffect (state : State) : Effect := .reshare fun _ => state.commit.persistent
 
 private theorem Realizes.commit (state : State) : Realizes state.commitEffect state state.commit := by
-  refine ⟨fun _ => ?_, ?_, ?_, rfl, ?_, ?_⟩ <;> unfold State.commit <;> split <;> rfl
+  refine ⟨fun _ => ?_, ?_, ?_, rfl, ?_, ?_, ?_⟩ <;> unfold State.commit <;> split <;> rfl
 
 /-- Committing reads only the persistent terms. -/
 private theorem State.commitEffect_congr {state other : State} (table : other.persistent.table = state.persistent.table)
@@ -1416,7 +1461,7 @@ private def Task.ownEffect (state : State) (processId : PID) : Task α → Effec
 
 private theorem Realizes.remove (state : State) (processId : PID) :
     Realizes { records := [(processId, fun _ => none)] } state (state.remove processId) := by
-  refine ⟨fun other => ?_, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨fun other => ?_, rfl, rfl, rfl, rfl, rfl, rfl⟩
   rw [State.record_remove]
   by_cases same : other = processId
   · subst same; simp [Effect.record, changeOf]
@@ -6994,7 +7039,7 @@ already normalized with fewer processes gone, is normalizing the other. -/
 private theorem State.normalize_absorbs {state other : State} (sorted : state.Sorted) (sorted' : other.Sorted)
     (timers : other.timers = state.timers) (elapsed : other.elapsed = state.elapsed)
     (shared : other.persistent = state.persistent) (timerCanceled : other.timerCanceled = state.timerCanceled)
-    (published : other.published = state.published)
+    (published : other.published = state.published) (atomics : other.atomics = state.atomics)
     (gone : other.gone = state.gone)
     (records : ∀ processId, other.record processId = state.record processId ∨
       ∃ fewer : PID → Bool, (∀ processId, fewer processId → state.gone processId) ∧
@@ -7017,7 +7062,7 @@ private theorem State.normalize_absorbs {state other : State} (sorted : state.So
   have processes : other.normalize.processes = state.normalize.processes :=
     Sorted.ext (Sorted.normalize sorted') (Sorted.normalize sorted) fun processId => by
       have := same processId; simpa [State.record, Kernel.lookup_eq] using this
-  exact State.ext processes timers shared elapsed (by simpa [State.normalize] using timerCanceled)
+  exact State.ext processes timers shared atomics elapsed (by simpa [State.normalize] using timerCanceled)
     (by simpa [State.normalize] using published)
 
 /-! ### Assembling: effects keep records sorted, and revive no process -/
@@ -7426,6 +7471,187 @@ private theorem Config.unshared {state : State} {tasks : List (PID × Task α)}
     · exact (Effect.Unshared.retime _).andThen (State.enqueueEffect_unshared _ _ _ _)
     · exact Effect.Unshared.empty
   | link => exact Effect.Unshared.empty
+
+/-! ### Arrays of atomics: confined steps keep them -/
+
+private def Effect.Unatomic (effect : Effect) : Prop := effect.atomics = none
+
+private theorem Effect.Unatomic.empty : ({} : Effect).Unatomic := rfl
+
+private theorem Effect.Unatomic.modify (processId : PID) (change : ProcessState → ProcessState) :
+    (Effect.modify processId change).Unatomic := rfl
+
+private theorem Effect.Unatomic.retime (change : List Timer → List Timer) : (Effect.retime change).Unatomic := rfl
+
+private theorem Effect.Unatomic.cancelTimer (change : List Timer → List Timer) : (Effect.cancelTimer change).Unatomic := rfl
+
+private theorem Effect.Unatomic.put (processId : PID) (process : ProcessState) : (Effect.put processId process).Unatomic :=
+  rfl
+
+private theorem Effect.Unatomic.andThen {first second : Effect} (one : first.Unatomic) (two : second.Unatomic) :
+    (first.andThen second).Unatomic := by
+  simp only [Effect.Unatomic, Effect.andThen] at one two ⊢; rw [one, two]
+
+private theorem Effect.Unatomic.ite {first second : Effect} (condition : Prop) [Decidable condition]
+    (one : first.Unatomic) (two : second.Unatomic) : (if condition then first else second).Unatomic := by
+  split
+  · exact one
+  · exact two
+
+private theorem Effect.Unatomic.getD {effect : Effect} (unatomic : effect.Unatomic) : effect.atomics.getD id = id := by
+  have none : effect.atomics = none := unatomic
+  rw [none]; rfl
+
+private theorem State.enqueueEffect_unatomic (state : State) (source target : PID) (signal : Signal) :
+    (state.enqueueEffect source target signal).Unatomic := by
+  unfold State.enqueueEffect State.fallbackEffect
+  repeat' split
+  all_goals first | exact Effect.Unatomic.empty | exact Effect.Unatomic.modify _ _
+
+private theorem State.unparkEffect_unatomic (state : State) (processId : PID) : (state.unparkEffect processId).Unatomic := by
+  unfold State.unparkEffect
+  split
+  · exact (Effect.Unatomic.modify _ _).andThen (State.enqueueEffect_unatomic _ _ _ _)
+  · exact Effect.Unatomic.empty
+
+private theorem State.sendEffect_unatomic (state : State) (source target : PID) (signal : Signal) :
+    (state.sendEffect source target signal).Unatomic := by
+  unfold State.sendEffect
+  repeat' split
+  all_goals first
+    | exact (State.unparkEffect_unatomic _ _).andThen (State.enqueueEffect_unatomic _ _ _ _)
+    | exact State.enqueueEffect_unatomic _ _ _ _
+
+private theorem eagerChain_unatomic (processId : PID) (eager : PID → Bool) :
+    ∀ targets, (eagerChain processId eager targets).Unatomic
+  | [] => Effect.Unatomic.empty
+  | _ :: rest => (Effect.Unatomic.ite _ ((Effect.Unatomic.modify _ _).andThen (Effect.Unatomic.modify _ _))
+      Effect.Unatomic.empty).andThen (eagerChain_unatomic processId eager rest)
+
+private theorem State.terminateEffect_unatomic (state : State) (processId : PID) (reason : Term) :
+    (state.terminateEffect processId reason).Unatomic := by
+  unfold State.terminateEffect
+  dsimp only
+  erw [chainEffect_eagerExit processId reason _ _ (by simp [State.alive, State.record_set])]
+  exact ((Effect.Unatomic.ite _ (Effect.Unatomic.retime _) Effect.Unatomic.empty).andThen
+    (Effect.Unatomic.put _ _)).andThen (eagerChain_unatomic _ _ _)
+
+private theorem State.endEffect_unatomic (state : State) (processId : PID) (reason : Term) :
+    (state.endEffect processId reason).Unatomic :=
+  (State.terminateEffect_unatomic state processId reason).andThen (by
+    cases (state.process processId).recorded <;> rfl)
+
+/-- What confined steps do to the arrays of atomics: nothing. -/
+private theorem Config.unatomic {state : State} {tasks : List (PID × Task α)}
+    {finished : Option (Except Exception α)} {key : Key}
+    (confined : Config.confined (.running state tasks finished false) key = true) :
+    ((Config.running state tasks finished false).effectOf key).Unatomic := by
+  cases key with
+  | choose => simp [Config.confined] at confined
+  | commit => rfl
+  | own processId =>
+    simp only [Config.effectOf]
+    split
+    · rename_i task lookup
+      obtain ⟨computation, finish, wait, loop⟩ := task
+      cases wait with
+      | some => exact Effect.Unatomic.empty
+      | none =>
+      simp only [Config.confined, lookup, Bool.and_eq_true] at confined
+      cases computation with
+      | ok => exact State.endEffect_unatomic _ _ _
+      | error exception =>
+        cases exception with
+        | exhausted => simp at confined
+        | _ => exact State.endEffect_unatomic _ _ _
+      | send => exact State.sendEffect_unatomic _ _ _ _
+      | receive =>
+        simp only [Task.ownEffect]
+        split
+        · exact Effect.Unatomic.modify _ _
+        · exact Effect.Unatomic.empty
+      | request query next =>
+        cases query with
+        | persistentGet | persistentAwait =>
+          simp only [Task.ownEffect, State.requestEffect]
+          exact Effect.Unatomic.empty
+        | persistentPut | persistentErase =>
+          simp only [Task.ownEffect, State.requestEffect]
+          repeat' split
+          all_goals first | exact Effect.Unatomic.empty |
+            exact (State.unparkEffect_unatomic _ _).andThen rfl
+        | monitor target alias =>
+          simp only [Task.ownEffect, State.requestEffect, State.allocate]
+          exact (Effect.Unatomic.modify _ _).andThen (Effect.Unatomic.ite _ Effect.Unatomic.empty
+            ((State.unparkEffect_unatomic _ _).andThen (Effect.Unatomic.modify _ _)))
+        | demonitor =>
+          exact (Effect.Unatomic.modify _ _).andThen
+            (forgetEffect_cases Effect.Unatomic.empty (fun _ => Effect.Unatomic.modify _ _) _)
+        | startTimer =>
+          simp only [Task.ownEffect, State.requestEffect, State.allocate]
+          exact (Effect.Unatomic.modify _ _).andThen
+            (Effect.Unatomic.ite _ (Effect.Unatomic.retime _) Effect.Unatomic.empty)
+        | cancelTimer =>
+          simp only [Task.ownEffect, State.requestEffect]
+          split
+          · exact (Effect.Unatomic.cancelTimer _).andThen (Effect.Unatomic.modify _ _)
+          · exact Effect.Unatomic.empty
+        | alive target =>
+          simp only [Task.ownEffect, State.requestEffect]
+          exact Effect.Unatomic.ite _ Effect.Unatomic.empty (Effect.Unatomic.ite _
+            (State.enqueueEffect_unatomic _ _ _ _) (State.enqueueEffect_unatomic _ _ _ _))
+        | processInfo target =>
+          simp only [Task.ownEffect, State.requestEffect]
+          exact Effect.Unatomic.ite _ Effect.Unatomic.empty (Effect.Unatomic.ite _
+            (State.enqueueEffect_unatomic _ _ _ _) Effect.Unatomic.empty)
+        | sendAlias => exact State.sendEffect_unatomic _ _ _ _
+        | _ => simp at confined
+      | _ => simp at confined
+    · exact Effect.Unatomic.empty
+  | handle processId =>
+    simp only [Config.effectOf]
+    split
+    · simp only [Config.confined, Bool.and_eq_true] at confined
+      cases queue : (state.process processId).queue with
+      | nil => simp [queue] at confined
+      | cons entry rest =>
+        simp only [queue] at confined
+        have kind : entry.signal.handledConfined = true := by
+          obtain ⟨source, signal⟩ := entry; cases signal <;> simp_all [Signal.handledConfined]
+        rw [Task.handleEffect_of_continues queue (by rw [State.handle_confined _ _ _ _ kind])]
+        refine (Effect.Unatomic.modify _ _).andThen ?_
+        obtain ⟨source, signal⟩ := entry
+        cases signal with
+        | message => exact Effect.Unatomic.modify _ _
+        | aliasMessage =>
+          simp only [State.handleEffect]
+          exact Effect.Unatomic.ite _ (Effect.Unatomic.modify _ _) Effect.Unatomic.empty
+        | monitor => exact Effect.Unatomic.modify _ _
+        | down =>
+          simp only [State.handleEffect]
+          exact Effect.Unatomic.modify _ _
+        | _ => simp [Signal.handledConfined] at kind
+    · exact Effect.Unatomic.empty
+  | phase processId =>
+    simp only [Config.effectOf, State.phaseEffect]
+    split
+    · split
+      · exact (Effect.Unatomic.modify _ _).andThen (State.sendEffect_unatomic _ _ _ _)
+      · split
+        · rename_i entry rest _
+          refine (Effect.Unatomic.modify _ _).andThen ?_
+          obtain ⟨source, signal⟩ := entry
+          cases signal <;> simp only [State.answerEffect] <;>
+            first | exact Effect.Unatomic.empty | exact State.sendEffect_unatomic _ _ _ _
+        · exact Effect.Unatomic.empty
+    · exact Effect.Unatomic.empty
+  | unpark processId => exact State.unparkEffect_unatomic _ _
+  | fire reference =>
+    simp only [Config.effectOf]
+    split
+    · exact (Effect.Unatomic.retime _).andThen (State.enqueueEffect_unatomic _ _ _ _)
+    · exact Effect.Unatomic.empty
+  | link => exact Effect.Unatomic.empty
 
 
 /-! ### Published states: only ending publishes -/
@@ -8050,6 +8276,23 @@ private theorem Effect.apply_published (effect : Effect) (state : State) :
 
 /-- A step apart from a first one, taken after it, normalized, reaches both
 effects applied in order, normalized. -/
+private theorem Effect.apply_atomics (effect : Effect) (state : State) :
+    (effect.apply state).atomics = (effect.atomics.getD id) state.atomics := by
+  have kept : ∀ (pids : List PID) (start : State), (pids.foldl (fun changed processId =>
+      changed.put processId (effect.record processId (state.record processId))) start).atomics =
+        start.atomics := by
+    intro pids
+    induction pids with
+    | nil => intro _; rfl
+    | cons head rest ih =>
+      intro start
+      rw [List.foldl_cons, ih]
+      cases effect.record head (state.record head) <;> rfl
+  unfold Effect.apply
+  rw [kept]
+
+/-- A step apart from a first one, taken after it, normalized, reaches both
+effects applied in order, normalized. -/
 private theorem State.normalize_after {state raw raw' : State} {first second : Effect} {frames frames' : List Frame}
     (sorted : state.Sorted) (clean : CleanOutside (first.apply state) (WholeOf frames))
     (realizes : Realizes first state raw) (sortedRaw : raw.Sorted)
@@ -8086,7 +8329,7 @@ private theorem State.normalize_after {state raw raw' : State} {first second : E
       cases (second.apply (first.apply state)).record processId with
       | none => rfl
       | some process => exact State.liveOf_normalized
-  refine State.normalize_absorbs (Effect.apply_sorted _ (Effect.apply_sorted _ sorted)) sortedRaw' ?_ ?_ ?_ ?_ ?_ ?_ records
+  refine State.normalize_absorbs (Effect.apply_sorted _ (Effect.apply_sorted _ sorted)) sortedRaw' ?_ ?_ ?_ ?_ ?_ ?_ ?_ records
   · rw [realizes'.timers, Effect.apply_timers, Effect.apply_timers]
     show (second.timers.getD id) raw.timers = _
     rw [realizes.timers]
@@ -8101,6 +8344,9 @@ private theorem State.normalize_after {state raw raw' : State} {first second : E
   · rw [realizes'.published, Effect.apply_published, Effect.apply_published]
     show (second.published.getD id) raw.published = _
     rw [realizes.published]
+  · rw [realizes'.atomics, Effect.apply_atomics, Effect.apply_atomics]
+    show (second.atomics.getD id) raw.atomics = _
+    rw [realizes.atomics]
   · funext processId
     simp only [State.gone, State.alive]
     have := live processId
@@ -8400,7 +8646,7 @@ private theorem Config.commutes_of_apart {elapsed : PID → Nat → Nat} {state 
       (fun processId => (apart_of_framesApart apartFrames processId).2) processId).symm
   have states : (second.apply (first.apply state)).normalize = (first.apply (second.apply state)).normalize := by
     refine State.normalize_absorbs (Effect.apply_sorted _ (Effect.apply_sorted _ within.1))
-      (Effect.apply_sorted _ (Effect.apply_sorted _ within.1)) ?_ ?_ ?_ ?_ ?_ ?_ fun processId => .inl (records processId)
+      (Effect.apply_sorted _ (Effect.apply_sorted _ within.1)) ?_ ?_ ?_ ?_ ?_ ?_ ?_ fun processId => .inl (records processId)
     · simp only [Effect.apply_timers]
       cases timed : timers
       · rw [((Config.timersFramed confined (timed ▸ found)).1 rfl).getD]; rfl
@@ -8429,6 +8675,11 @@ private theorem Config.commutes_of_apart {elapsed : PID → Nat → Nat} {state 
             exact (apart_of_framesApart apartFrames processId).1 liveBit writes (.inr writes')
           rw [equal, equal']
           exact (Lynx.Concurrent.Sorted.insertRecord_comm within.2.2.1 differ published published').symm
+    · simp only [Effect.apply_atomics]
+      -- Confined steps keep the arrays of atomics.
+      have one : first.atomics.getD id = id := (Config.unatomic confined).getD
+      have two : second.atomics.getD id = id := (Config.unatomic confined').getD
+      rw [one, two]
     · funext processId
       simp only [State.gone, State.alive, records]
   rw [one, two, states]

@@ -51,6 +51,12 @@ process whose update changes the table stages it (`PersistentTerms.persistent.st
 until a step of its own makes it visible (`State.commit`), even if the process
 exits first, as OTP still makes it visible after thread progress.
 
+Arrays of atomics are shared by every process holding their reference
+(`State.atomics`), in the order they were created, and outlive the process that
+created them. Each operation on one is a single step, which reads and writes the
+array at once, as OTP's sequentially consistent atomics do. Their steps declare
+no frames, so they are compared by evaluating them.
+
 The scheduler owns the `State` of every process. A running process only
 observes and replaces its own `Environment`: its identity, its process
 dictionary, and the reference allocator. A process that does not return ends,
@@ -177,6 +183,18 @@ structure Timer where
   duration : Nat
 deriving Repr
 
+/-- An array of atomics, which every process holding its reference reaches
+(`erl_bif_atomics.c`): whether its atomics read as signed, how many it has,
+and those that are not `0`, by increasing index, as their 64-bit patterns, so
+that arrays holding the same atomics are equal. -/
+structure Atomics where
+  /-- The reference `atomics:new/2` replies, allocated by the process creating it. -/
+  reference : List Nat
+  signed : Bool
+  size : Nat
+  cells : List (Nat × Nat) := []
+deriving Repr
+
 /-- A persistent term update waiting to become visible: the key, and the value
 stored or `none` when erased. OTP makes it visible after thread progress,
 while the process that started it is suspended. -/
@@ -200,6 +218,8 @@ deriving Repr
   /-- Timers yet to fire, in the order of their references. -/
   timers : List Timer := []
   persistent : PersistentTerms := {}
+  /-- Arrays of atomics, in the order they were created. -/
+  atomics : List Atomics := []
   /-- The milliseconds elapsed when a process cancels a timer, by how many
   timers it canceled before. Elapsed time is not modeled: a run starts with any
   of these, and nothing changes them. -/
@@ -815,6 +835,74 @@ not depend on the order in which processes started them. -/
       if refBefore timer.reference head.reference then timer :: head :: rest
       else head :: insertTimer timer rest
 
+namespace Atomics
+
+/-- `2^64`, the number of 64-bit patterns. -/
+@[expose] def modulus : Nat := 18446744073709551616
+
+/-- The 64-bit pattern of an integer, wrapping around. -/
+@[expose] def pattern : Int → Nat
+  | .ofNat value => value % modulus
+  | .negSucc value => modulus - 1 - value % modulus
+
+/-- Whether a value is in the range of the array: from `-2^63` to `2^63 - 1`
+when signed, and from `0` to `2^64 - 1` otherwise (`get_value`). -/
+@[expose] def fits (array : Atomics) : Int → Bool
+  | .ofNat value => if array.signed then value < 9223372036854775808 else value < modulus
+  | .negSucc value => array.signed && value < 9223372036854775808
+
+/-- A 64-bit pattern as the array reads it (`bld_atomic`). -/
+@[expose] def read (array : Atomics) (pattern : Nat) : Int :=
+  if array.signed && 9223372036854775808 ≤ pattern then .negSucc (modulus - 1 - pattern) else .ofNat pattern
+
+/-- Whether an index is in the array, counting from 1. -/
+@[expose] def has (array : Atomics) (index : Nat) : Bool := 1 ≤ index && index ≤ array.size
+
+/-- The 64-bit pattern at an index. -/
+@[expose] def cell (array : Atomics) (index : Nat) : Nat :=
+  match Kernel.lookup index array.cells with
+  | some pattern => pattern
+  | none => 0
+
+/-- Set the 64-bit pattern at an index, keeping the cells in order and
+leaving out those that are `0`. -/
+@[expose] def setCell : List (Nat × Nat) → Nat → Nat → List (Nat × Nat)
+  | [], index, pattern => if pattern == 0 then [] else [(index, pattern)]
+  | (other, stored) :: rest, index, pattern =>
+      if other < index then (other, stored) :: setCell rest index pattern
+      else if other == index then (if pattern == 0 then rest else (index, pattern) :: rest)
+      else if pattern == 0 then (other, stored) :: rest
+      else (index, pattern) :: (other, stored) :: rest
+
+/-- Do an operation on the array (`erl_bif_atomics.c`): `none` when it raises
+`badarg`, and otherwise the reply and the cells it writes, if any. -/
+@[expose] def apply (array : Atomics) : AtomicsOp → Option (Term × Option (List (Nat × Nat)))
+  | .get index =>
+      if array.has index then some (.integer (array.read (array.cell index)), none) else none
+  | .put index value =>
+      if array.has index && array.fits value then
+        some (.atom "ok", some (setCell array.cells index (pattern value)))
+      else none
+  | .add index increment result =>
+      if array.has index then
+        let sum := (array.cell index + pattern increment) % modulus
+        some (if result then .integer (array.read sum) else .atom "ok", some (setCell array.cells index sum))
+      else none
+  | .exchange index value =>
+      if array.has index && array.fits value then
+        some (.integer (array.read (array.cell index)), some (setCell array.cells index (pattern value)))
+      else none
+  | .compareExchange index expected desired =>
+      if array.has index && array.fits expected && array.fits desired then
+        let was := array.cell index
+        if was == pattern expected then some (.atom "ok", some (setCell array.cells index (pattern desired)))
+        else some (.integer (array.read was), none)
+      else none
+  | .info =>
+      some (.cons (.atom (if array.signed then "true" else "false")) (.cons (.integer array.size) .nil), none)
+
+end Atomics
+
 /-- What a process waits for inside a request: a marker behind the signals
 queued before it, a reply from a process, the exit signal it sent itself, or
 which value of a domain it continues with (`Task.choices`). -/
@@ -1117,6 +1205,19 @@ theorem State.forgetMonitor_cases {holds : State → Prop} {state : State} (watc
       match state.persistent.staged with
       | some update => if update.owner == processId then .suspended else .reply (.atom "ok") state
       | none => .reply (.atom "ok") state
+  | .atomicsNew signed size =>
+      let (reference, state) := state.allocate processId
+      .reply (.reference reference) { state with atomics := Kernel.append state.atomics [{ reference, signed, size }] }
+  | .atomics reference op =>
+      match Kernel.find? (·.reference == reference) state.atomics with
+      | some array =>
+          match array.apply op with
+          | some (reply, some cells) =>
+              .reply (.cons reply .nil) { state with atomics := Kernel.map (fun other =>
+                if other.reference == reference then { other with cells } else other) state.atomics }
+          | some (reply, none) => .reply (.cons reply .nil) state
+          | none => .reply .nil state
+      | none => .reply .nil state
   | .record recorded =>
       .reply (.atom "ok") (state.modify processId fun process => { process with recorded := some recorded })
   -- The process then continues with each value as a step of its own (`Task.choices`).

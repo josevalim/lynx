@@ -19,6 +19,8 @@ lynx_internal_equivariant_lemmas
   Lynx.ReceiveTimeout.ofTerm Lynx.Term.sendAfter Lynx.Term.integralFloat Lynx.Term.integralNumber
   Lynx.Term.mathFloat Lynx.Term.mathPow Lynx.Term.sqrtFloat Lynx.Term.sqrtNumber
   Erlang.erlang.«cancel_timer/2»
+  Lynx.Atomics.signedOption Lynx.Atomics.word Lynx.Atomics.index Lynx.Atomics.increment Lynx.Atomics.negate
+  Lynx.Atomics.operate
 
 end Lynx.Equivariance.Builtins
 

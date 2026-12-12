@@ -129,12 +129,17 @@ def persistent (terms : PersistentTerms) : m PersistentTerms :=
     return { update with owner := ← names.pid update.owner, key := ← term names update.key,
                          value := ← update.value.mapM (term names) }⟩
 
+/-- An array of atomics, renamed. -/
+def atomics (array : Atomics) : m Atomics :=
+  return { array with reference := ← names.ref array.reference }
+
 /-- A state, renamed. -/
 def state (state : StateKey) : m StateKey :=
   return { state with
     processes := ← state.processes.mapM fun (pid, record) => return (← names.pid pid, ← process names pid record)
     timers := ← state.timers.mapM (timer names)
     persistent := ← persistent names state.persistent
+    atomics := ← state.atomics.mapM (atomics names)
     published := ← state.published.mapM fun (pid, published) => return (← names.pid pid, ← term names published) }
 
 /-- An environment, renamed, its counter by its process's map. The two
@@ -348,6 +353,7 @@ def state (points : Collected) (state : StateKey) : Collected :=
   let points := state.persistent.staged.elim points fun update =>
     let points := (points.pid update.owner).term update.key
     update.value.elim points points.term
+  let points := state.atomics.foldl (init := points) fun points array => points.ref array.reference
   state.published.foldl (init := points) fun points (pid, published) => (points.pid pid).term published
 
 def key (points : Collected) (key : Key) : Collected :=
@@ -611,7 +617,7 @@ theorem process_ofRenaming (ρ : Renaming) (owner : PID) (p : ProcessState) :
 theorem state_ofRenaming (ρ : Renaming) (s : State) :
     sortStateKey (Id.run (state (ofRenaming ρ) s.key)) = (ρ.state s).key := by
   simp [state, State.key, Renaming.state, timer, persistent, Renaming.persistent, sortStateKey,
-    List.map_map, Function.comp_def, process_ofRenaming]
+    List.map_map, Function.comp_def, process_ofRenaming, atomics, Renaming.atomics]
   exact ⟨rfl, rfl⟩
 
 theorem environment_ofRenaming (ρ : Renaming) (env : Environment) :
@@ -735,7 +741,7 @@ theorem process_comp (first second : Names Id) (owner : PID) (p : ProcessState)
 
 theorem state_comp (first second : Names Id) (s : StateKey) (kept : CountersKept first s) :
     Id.run (state second (Id.run (state first s))) = Id.run (state (first.comp second) s) := by
-  simp [state, timer, persistent] <;> simp [Id.run] <;> intro a b inside <;>
+  simp [state, timer, persistent, atomics] <;> simp [Id.run] <;> intro a b inside <;>
     exact process_comp first second a b (kept (a, b) inside)
 
 theorem environment_comp (first second : Names Id) (env : Environment) :
@@ -945,7 +951,8 @@ theorem mails_pure : ∀ ms : List Mail, Id.run (mails Names.unchanged ms) = ms
     rw [term_pure t, ih, sender_pure]
 
 theorem state_pure (s : StateKey) : Id.run (state Names.unchanged s) = s := by
-  simp [state, process, children_pure, entry, signal_pure, monitors, exiting, timer, persistent, mails_pure] <;>
+  simp [state, process, children_pure, entry, signal_pure, monitors, exiting, timer, persistent, mails_pure,
+    atomics] <;>
     simp [Id.run]
 
 theorem environment_pure (env : Environment) : Id.run (environment Names.unchanged env) = env := by
@@ -1217,11 +1224,17 @@ theorem persistent_undoes (undoes : Undoes check names) (t t' : PersistentTerms)
   simp only [Id.run] at *
   simp [table, staged]
 
+theorem atomics_undoes (undoes : Undoes check names) (a a' : Atomics) (found : atomics check a = some a') :
+    Id.run (atomics names a') = a := by
+  simp only [atomics, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at found
+  obtain ⟨reference, inner, rfl⟩ := found
+  simp [atomics, undoes.ref _ _ inner]
+
 theorem state_undoes (undoes : Undoes check names) (s s' : StateKey) (found : state check s = some s') :
     Id.run (state names s') = s := by
   simp only [state, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at found
-  obtain ⟨processes, processesFound, timers, timersFound, persistent', persistentFound, published, publishedFound,
-    rfl⟩ := found
+  obtain ⟨processes, processesFound, timers, timersFound, persistent', persistentFound, atomics', atomicsFound,
+    published, publishedFound, rfl⟩ := found
   have processes := mapM_undoes (g := fun x => ((names.pid x.1 : PID), (process names x.1 x.2 : ProcessState)))
     (fun ⟨p, record⟩ b found => by
       simp only [Option.bind_eq_some_iff, Option.some.injEq] at found
@@ -1234,9 +1247,10 @@ theorem state_undoes (undoes : Undoes check names) (s s' : StateKey) (found : st
       exact Prod.ext (undoes.pid _ _ inner) (term_undoes undoes _ _ inner')) publishedFound
   have timers := mapM_undoes (timer_undoes undoes) timersFound
   have persistent' := persistent_undoes undoes _ _ persistentFound
+  have atomics' := mapM_undoes (atomics_undoes undoes) atomicsFound
   simp only [state, Id.run_bind, Id.run_pure, List.idRun_mapM]
   simp only [Id.run] at *
-  simp [processes, timers, persistent', published]
+  simp [processes, timers, persistent', atomics', published]
 
 theorem environment_undoes (undoes : Undoes check names) (env env' : Environment)
     (found : environment check env = some env') : Id.run (environment names env') = env := by
