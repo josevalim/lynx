@@ -1220,12 +1220,18 @@ defmodule Lynx.Translation do
       # The cut off functions of each module, which import nothing, come first.
       cutoffs_files =
         for {name, defined} <- Enum.sort(cutoffs) do
-          %{
+          file = %{
             "module" => cutoffs_module(name),
             "file" => modules[name].file,
             "imports" => [],
             "contents" => defined
           }
+
+          # Laws over any number of turns reach cut off functions too, and the
+          # equivariance of their callers needs a lemma for each.
+          if MapSet.size(translation.marked) > 0,
+            do: Map.put(file, "equivariant", true),
+            else: file
         end
 
       files =
