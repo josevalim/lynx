@@ -18,6 +18,18 @@ defmodule Lynx.ServersTest.Flipper do
   def handle_call(:bump, _from, state), do: {:reply, state, not state}
 end
 
+defmodule Lynx.ServersTest.PowerFlipper do
+  # A flipper that also answers powers of two, which `Integer.pow/2` computes
+  # with a recursive helper that a law can cut off.
+  use Lynx.Recorder
+  use GenServer
+
+  def init(state), do: {:ok, state}
+
+  def handle_call(:bump, _from, state), do: {:reply, state, not state}
+  def handle_call({:power, n}, _from, state), do: {:reply, Integer.pow(2, n), state}
+end
+
 defmodule Lynx.ServersTest.Parity do
   # Collects the parity of a flipper's bumps, from the state it started with.
   use Lynx.Recorder
@@ -248,6 +260,7 @@ defmodule Lynx.ServersTest do
     Pairing,
     Parity,
     Pending,
+    PowerFlipper,
     SeeingBumper
   }
 
@@ -444,6 +457,23 @@ defmodule Lynx.ServersTest do
     server_law flipper_flips,
       servers: [counter: {Flipper, false}],
       clients: [bumpers: {CheckingBumper, :erlang}],
+      bound: [turns: :infinity, instances: 1],
+      invariants: [counter: is_boolean(state)],
+      trust: :native,
+      proof: ~LEAN"""
+      lynx_check
+      """
+  end
+
+  laws "flipper with a cutoff" do
+    # Tests: `bound: [turns: :infinity, instances: n]` over a server that can
+    # reach a cut off function, which then needs an equivariance lemma too.
+    # The clients only bump, so the law holds.
+    cutoff &Kernel.integer_pow/3
+
+    server_law power_flipper_flips,
+      servers: [counter: {PowerFlipper, false}],
+      clients: [bumpers: {Bumper, nil}],
       bound: [turns: :infinity, instances: 1],
       invariants: [counter: is_boolean(state)],
       trust: :native,

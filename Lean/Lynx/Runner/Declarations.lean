@@ -13,6 +13,16 @@ namespace Lynx.Runner
 open Lean
 open Lean.Parser.Term (doSeqItem)
 
+/-- The name of a definition. One of another module, as cut off functions
+are, keeps the namespace of that module. -/
+private def definitionName (j : Json) (arity : Nat) : DecodeM (TSyntax `ident) := do
+  let name := functionName (← str j "name") arity
+  match field j "module" with
+  | .error _ => pure name
+  | .ok module => do
+    let namespaceId ← identifier (← module.getStr?)
+    pure (mkIdent (`_root_ ++ namespaceId.getId ++ name.getId))
+
 private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
     DecodeM (TSyntax `command) := do
   let info ← span map j parent
@@ -267,13 +277,7 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
     fields j ["kind", "name", "params", "body", "purity", "dispatches", "span",
       "termination_suffix", "measure", "module"]
     let params ← (← arr j "params").mapM (param map info)
-    let name := functionName (← str j "name") params.size
-    -- Definitions of another module, as cut off functions are, keep its namespace.
-    let name ← match field j "module" with
-      | .error _ => pure name
-      | .ok module => do
-        let namespaceId ← identifier (← module.getStr?)
-        pure (mkIdent (`_root_ ++ namespaceId.getId ++ name.getId))
+    let name ← definitionName j params.size
     let termType := mkIdent ``Lynx.Term
     let level ← level j "purity" "dispatches"
     let resultType ← withPurity level (resultTypeOf termType)
@@ -489,10 +493,8 @@ private def equivariantCommand (map : FileMap) (j : Json) (declaration : TSyntax
   let dispatcherEquivariant := mkIdent `lynxEquivariant
   let mut theorems := #[]
   for (definition, suffix) in defs.zip suffixes do
-    -- Definitions of another module, as cut off functions, are not proven.
-    if (field definition "module").isOk then return none
     let params ← (← arr definition "params").mapM (param map info)
-    let name := functionName (← str definition "name") params.size
+    let name ← definitionName definition params.size
     let level ← level definition "purity" "dispatches"
     let effectful := !returnsExcept level
     let pure := level == "pure"

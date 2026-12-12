@@ -35,6 +35,7 @@
 * Relate map patterns, such as field access, to the lookups of each of their keys
 * State that a term decodes as a proper list exactly when it is one, and that reversing entries with distinct keys keeps their lookups
 * State what `lists:member/2` returns on proper lists, and that `erlang:is_list/1` sees a proper list as a list
+* Laws over any number of turns (`turns: :infinity`) accept programs that can reach cut off functions, which failed with `no lemma … equivariant`
 * Several performance improvements
 
 ### Potentially breaking changes

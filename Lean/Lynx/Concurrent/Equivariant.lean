@@ -690,6 +690,10 @@ theorem _root_.Lynx.Term.mapPut.equivariant (ρ : Renaming) (key value : Term) (
       Term.renameEntries ρ (Term.mapPut key value entries) :=
   mapPut_rename key value entries
 
+/-- A cut off function does not return, under any renaming. -/
+theorem _root_.Lynx.Except.cutoff.equivariant (ρ : Renaming) (function : String) :
+    XRel ρ (Lynx.Except.cutoff function : Except Exception Term) (Lynx.Except.cutoff function) := rfl
+
 /-! ### Options of process built-ins
 
 Options are read by their atoms and shapes, which renaming keeps. -/
