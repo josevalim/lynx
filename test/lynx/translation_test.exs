@@ -1567,6 +1567,24 @@ defmodule Lynx.TranslationTest do
                    end
     end
 
+    # OTP ships the BEAMs of preloaded modules with debug information, so
+    # their Erlang code translates, calling the built-ins Lean implements.
+    test "translates preloaded modules from their BEAMs" do
+      core =
+        cerl("""
+        -module(example).
+        -export([entry/2]).
+        entry(Array, Decrement) -> atomics:sub_get(Array, 1, Decrement).
+        """)
+
+      translation =
+        Translation.new()
+        |> Translation.add({"example.erl", core})
+        |> Translation.translate(:example, [{:entry, 2}])
+
+      assert %{purity: :concurrent} = translation.modules.atomics.translations[{:sub_get, 3}]
+    end
+
     # Cutting off a function of a preloaded module, or all of it, which keeps its
     # functions built into Lean, defines what the program reaches apart.
     test "defines cut-off functions of preloaded modules as cutoffs" do

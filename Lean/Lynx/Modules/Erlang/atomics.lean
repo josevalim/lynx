@@ -5,9 +5,11 @@ public import Lynx.Term
 @[expose] public section
 
 /-! Arrays of atomics, which every process holding their reference shares.
-Modeled after `atomics.erl` and `erl_bif_atomics.c` in OTP: each operation is
-one step every process sees at once, as OTP's atomics are sequentially
-consistent. Atomics are 64-bit integers, signed or unsigned, that wrap around.
+The built-ins of `erl_bif_atomics.c` in OTP: each operation is one step every
+process sees at once, as OTP's atomics are sequentially consistent. Atomics are
+64-bit integers, signed or unsigned, that wrap around. `new/2` is modeled as
+`atomics.erl` defines it, rather than through the internal built-in it calls,
+while `sub/3` and `sub_get/3` are translated from `atomics.erl`.
 
 OTP frees an array once no term refers to it, which no process observes, so
 arrays here are never freed. OTP aborts when it cannot allocate an array, which
@@ -48,14 +50,6 @@ raising `badarg`. -/
 def index : Term → Option Nat
   | .integer (.ofNat value) => if value < 18446744073709551616 then some value else none
   | _ => none
-
-/-- The negation `sub/3` and `sub_get/3` apply before adding: `badarith`
-unless it is a number. A float is kept as it is, as adding any float raises
-`badarg`. -/
-def negate : Term → Except Exception Term
-  | .integer value => .ok (.integer (-value))
-  | .float value => .ok (.float value)
-  | _ => .error (.error (.atom "badarith"))
 
 /-- An increment OTP accepts for any array, from `-2^63` to `2^64 - 1` (`get_incr`). -/
 def increment : Term → Option Int
@@ -111,20 +105,6 @@ def «add_get/3» (_ : Dispatcher) (ref ix incr : Term) : Result :=
   match index ix, increment incr with
   | some ix, some incr => operate ref (.add ix incr true)
   | _, _ => .error (.error (.atom "badarg"))
-
-/-- Subtract from the atomic at an index, wrapping around, returning `ok`, as
-OTP adds the negation. -/
-def «sub/3» (dispatcher : Dispatcher) (ref ix decr : Term) : Result :=
-  match negate decr with
-  | .ok incr => «add/3» dispatcher ref ix incr
-  | .error exception => .error exception
-
-/-- Subtract from the atomic at an index, wrapping around, returning the
-result, as OTP adds the negation. -/
-def «sub_get/3» (dispatcher : Dispatcher) (ref ix decr : Term) : Result :=
-  match negate decr with
-  | .ok incr => «add_get/3» dispatcher ref ix incr
-  | .error exception => .error exception
 
 /-- Set the atomic at an index, returning what it was. -/
 def «exchange/3» (_ : Dispatcher) (ref ix desired : Term) : Result :=
