@@ -1123,7 +1123,7 @@ private def State.requestEffect (state : State) (processId : PID) : Request → 
   | .startTimer destination message duration =>
       let (reference, allocated) := state.allocate processId
       (allocateEffect processId).andThen (if allocated.alive destination then
-        .retime (insertTimer { reference, destination, message, duration }) else {})
+        .retime (SortBy.insert (·.reference) refBefore { reference, destination, message, duration }) else {})
   | .cancelTimer reference =>
       match Kernel.find? (·.reference == reference) state.timers with
       | some _ =>
@@ -6822,20 +6822,6 @@ private theorem Effect.apply_timers (effect : Effect) (state : State) :
   unfold Effect.apply
   rw [kept]
 
-private theorem mem_insertTimer {timer other : Timer} :
-    ∀ {timers : List Timer}, other ∈ insertTimer timer timers → other = timer ∨ other ∈ timers
-  | [], mem => by simp [insertTimer] at mem; exact .inl mem
-  | head :: rest, mem => by
-    unfold insertTimer at mem
-    split at mem
-    · simpa using mem
-    · simp only [List.mem_cons] at mem
-      rcases mem with rfl | mem
-      · exact .inr List.mem_cons_self
-      · rcases mem_insertTimer mem with same | mem
-        · exact .inl same
-        · exact .inr (List.mem_cons_of_mem _ mem)
-
 /-- What a step does to timers, by its frames: nothing when it does not use
 them, and otherwise it only removes timers or adds one to a process whose
 liveness it reads. -/
@@ -6935,7 +6921,7 @@ private theorem Config.timersFramed {state : State} {tasks : List (PID × Task �
         · exact .inl any
         · simp only [Effect.retime, Option.getD_some, Kernel.any_eq, List.any_eq_true, beq_iff_eq] at any
           obtain ⟨timer, mem, same⟩ := any
-          rcases mem_insertTimer mem with rfl | mem
+          rcases SortBy.mem_insert mem with rfl | mem
           · exact .inr ⟨(destination, Field.live, 0), by simp, same, by dsimp only; decide⟩
           · exact .inl (by simp only [Kernel.any_eq, List.any_eq_true, beq_iff_eq]; exact ⟨timer, mem, same⟩)
       | cancelTimer reference =>

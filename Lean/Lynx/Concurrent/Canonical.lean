@@ -489,7 +489,7 @@ def sortProcess (process : ProcessState) : ProcessState :=
 state has them (`Lynx.Concurrent.Renaming.state`). -/
 def sortStateKey (state : StateKey) : StateKey :=
   { state with processes := sortRecords (state.processes.map fun entry => (entry.1, sortProcess entry.2))
-               timers := sortTimers state.timers
+               timers := SortBy.sort (·.reference) refBefore state.timers
                atomics := SortBy.sort (·.reference) refBefore state.atomics
                tables := SortBy.sort (·.reference) refBefore state.tables
                published := sortRecords state.published }
@@ -886,8 +886,7 @@ theorem sortStateKey_state (ρ : Renaming) (s : StateKey) :
     refine List.map_congr_left fun entry _ => ?_
     simp only [Prod.mk.injEq, true_and]
     exact sortProcess_process ρ entry.1 entry.2
-  · simp only [sortTimers]
-    exact SortBy.sort_map_sort refBefore_order _ (fun _ _ same => ρ.ref_injective (by simpa [timer] using same)) _
+  · exact SortBy.sort_map_sort refBefore_order _ (fun _ _ same => ρ.ref_injective (by simpa [timer] using same)) _
   · exact SortBy.sort_map_sort refBefore_order _ (fun _ _ same => ρ.ref_injective (by simpa [atomics] using same)) _
   · exact SortBy.sort_map_sort refBefore_order _ (fun _ _ same => ρ.ref_injective (by simpa [table] using same)) _
   · simp only [sortRecords]
@@ -1490,7 +1489,7 @@ theorem sortStateKey_sorted {s : StateKey} (sorted : stateSorted s = true) : sor
       rw [left] at exiting
       simp only [Option.all_some, decide_eq_true_eq] at exiting
       simp [sort_sorted exiting]
-  simp only [sortStateKey, kept, sortRecords, sortTimers, sort_sorted processes, sort_sorted timers,
+  simp only [sortStateKey, kept, sortRecords, sort_sorted processes, sort_sorted timers,
     sort_sorted arrays, sort_sorted tables, sort_sorted published]
 
 /-- The expansion of a canonical key's points renames it into the key it came

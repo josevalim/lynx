@@ -298,11 +298,11 @@ private theorem State.Within.normalize {state : State} (sorted : state.Within el
   ⟨Lynx.Concurrent.Sorted.normalize sorted.1, sorted.2⟩
 
 private theorem State.Within.timers {state : State} (sorted : state.Within elapsed) {timers : List Timer}
-    (timersSorted : TimersSorted timers) : ({ state with timers } : State).Within elapsed :=
+    (timersSorted : SortBy.Sorted (·.reference) refBefore timers) : ({ state with timers } : State).Within elapsed :=
   ⟨sorted.1, sorted.2.1, sorted.2.2.1, sorted.2.2.2.withTimers timersSorted⟩
 
 private theorem State.Within.canceled {state : State} (sorted : state.Within elapsed) {timers : List Timer}
-    (timersSorted : TimersSorted timers) (canceled : Bool) :
+    (timersSorted : SortBy.Sorted (·.reference) refBefore timers) (canceled : Bool) :
     ({ state with timers, timerCanceled := canceled } : State).Within elapsed :=
   ⟨sorted.1, sorted.2.1, sorted.2.2.1, sorted.2.2.2.withTimers timersSorted⟩
 
@@ -332,8 +332,8 @@ private theorem State.Within.filterTables {state : State} (sorted : state.Within
 private theorem State.Within.dropOwned {state : State} (sorted : state.Within elapsed) (processId : PID) :
     ({ state with timers := Kernel.filter (·.destination != processId) state.timers,
                   tables := Kernel.filter (·.owner != processId) state.tables } : State).Within elapsed :=
-  ⟨sorted.1, sorted.2.1, sorted.2.2.1, sorted.2.2.2.timers.filter _, sorted.2.2.2.atomics,
-    by rw [Kernel.filter_eq]; exact List.Pairwise.filter _ sorted.2.2.2.tables⟩
+  ⟨sorted.1, sorted.2.1, sorted.2.2.1, SortBy.Sorted.filter sorted.2.2.2.timers _, sorted.2.2.2.atomics,
+    SortBy.Sorted.filter sorted.2.2.2.tables _⟩
 
 private theorem State.Within.staged {state : State} (sorted : state.Within elapsed) (staged : Option Update) :
     ({ state with persistent.staged := staged } : State).Within elapsed := sorted
@@ -459,7 +459,7 @@ private theorem State.Within.phases {state next : State} (sorted : state.Within 
     · simp at mem
 
 private theorem State.Within.fire {state : State} (sorted : state.Within elapsed) (timer : Timer) : (state.fire timer).Within elapsed :=
-  (sorted.timers (sorted.2.2.2.timers.filter _)).enqueue _ _ _
+  (sorted.timers (SortBy.Sorted.filter sorted.2.2.2.timers _)).enqueue _ _ _
 
 private theorem State.Within.spawnWith {state : State} (sorted : state.Within elapsed) (processId : PID) (options : SpawnOptions) :
     (state.spawnWith processId options).2.Within elapsed := by
@@ -495,10 +495,10 @@ macro_rules
       | exact (State.Within.modify ‹_› _ _).append _ _ _
       | exact State.Within.allocate ‹_› _
       | exact ((State.Within.allocate ‹_› _).unpark _).modify _ _
-      | exact (State.Within.allocate ‹_› _).timers ((State.Within.allocate ‹_› _).2.2.2.timers.insertTimer _)
-      | exact (State.Within.timers ‹_› (‹State.Within _ _›.2.2.2.timers.filter _)).modify _ _
-      | exact State.Within.timers ‹_› (‹State.Within _ _›.2.2.2.timers.filter _)
-      | exact (State.Within.canceled ‹_› (‹State.Within _ _›.2.2.2.timers.filter _) _).modify _ _
+      | exact (State.Within.allocate ‹_› _).timers (SortBy.Sorted.insert refBefore_order _ (State.Within.allocate ‹_› _).2.2.2.timers)
+      | exact (State.Within.timers ‹_› (SortBy.Sorted.filter ‹State.Within _ _›.2.2.2.timers _)).modify _ _
+      | exact State.Within.timers ‹_› (SortBy.Sorted.filter ‹State.Within _ _›.2.2.2.timers _)
+      | exact (State.Within.canceled ‹_› (SortBy.Sorted.filter ‹State.Within _ _›.2.2.2.timers _) _).modify _ _
       | exact State.Within.staged ‹_› _
       | exact (State.Within.allocate ‹_› _).insertAtomics _
       | exact State.Within.mapAtomics ‹_› _ (fun _ => by split <;> rfl)
@@ -694,7 +694,7 @@ private theorem Config.Within.step {config next : Config α} {event : Event} (so
         · rw [Task.choices_state possible]; exact sorted
       unfold Transition.apply
       split
-      · exact ⟨.nil, this.2.1, .nil, TimersSorted.nil, .nil, .nil⟩
+      · exact ⟨.nil, this.2.1, .nil, List.Pairwise.nil, .nil, .nil⟩
       · exact this.normalize
     · obtain ⟨next', phase, same⟩ := phased
       simp only [Prod.mk.injEq] at same

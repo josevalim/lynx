@@ -2337,7 +2337,7 @@ theorem ownInput_rename (ρ : Renaming) (state : State) (fits : ρ.Fits state)
       cases query
       case cancelTimer reference =>
         simp only [Renaming.request]
-        simp only [Renaming.state_timers_sort, Kernel.find?_eq, find?_sortTimers,
+        simp only [Renaming.state_timers_sort, Kernel.find?_eq, find?_sort_reference (fun timer : Timer => timer.reference),
           Renaming.find?_map_ref ρ (fun timer : Timer => timer.reference) ρ.timer (fun _ => rfl)]
         split <;> split <;> rename_i found found' <;> simp_all [renameInput_canceled, renameInput_reply,
           Loop.input, Input.eraseTurns, Renaming.process_state, Renaming.process_cancels, Renaming.timer]
@@ -4904,7 +4904,7 @@ theorem keyOfAny_fits {fixed : Fixed} {state : State} {tasks : List (PID × Task
           · exact absurd rfl notRoot
           · exact spawnedAll group inside n member
         · rw [stateSwapped]
-          exact ⟨timersSorted_sortTimers _, SortBy.sorted_sort refBefore_order _, SortBy.sorted_sort refBefore_order _⟩
+          exact ⟨SortBy.sorted_sort refBefore_order _, SortBy.sorted_sort refBefore_order _, SortBy.sorted_sort refBefore_order _⟩
         · intro entry inside
           obtain ⟨owner, process, member, named, counted⟩ := mem_rename_processes inside
           by_cases zero : process.children = 0

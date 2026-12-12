@@ -4,10 +4,10 @@ public import Lynx.Concurrent
 public import Lynx.Concurrent.SortBy
 
 /-! The orders the model keeps its lists in: records and published states by
-PID (`insertSorted`), timers by reference (`insertTimer`), and some PIDs
-(`insertPid`), each a strict total order inserting as `SortBy.insert` does. A
-renaming that permutes PIDs sorts them again (`sortRecords`, `sortTimers`,
-`sortPids`). -/
+PID (`insertSorted`), timers, arrays of atomics and ETS tables by reference
+(`SortBy.insert` with `refBefore`), and some PIDs (`insertPid`), each a strict
+total order inserting as `SortBy.insert` does. A renaming that permutes PIDs
+sorts them again (`sortRecords`, `sortPids`, `SortBy.sort`). -/
 
 public section
 
@@ -112,20 +112,12 @@ theorem insertPid_eq (processId : PID) :
   | [] => rfl
   | other :: rest => by simp only [insertPid, SortBy.insert_cons, id, insertPid_eq processId rest]
 
-theorem insertTimer_eq (timer : Timer) :
-    ∀ timers : List Timer, insertTimer timer timers = SortBy.insert (·.reference) refBefore timer timers
-  | [] => rfl
-  | head :: rest => by simp only [insertTimer, SortBy.insert_cons, insertTimer_eq timer rest]
-
 /-- Entries sorted by PID, as the model inserts them. -/
 @[expose] def sortRecords {β : Type} (entries : List (PID × β)) : List (PID × β) :=
   SortBy.sort (·.1) pidBefore entries
 
 /-- PIDs sorted, as the model inserts them. -/
 @[expose] def sortPids (processIds : List PID) : List PID := SortBy.sort id pidBefore processIds
-
-/-- Timers sorted by their references, as the model inserts them. -/
-@[expose] def sortTimers (timers : List Timer) : List Timer := SortBy.sort (·.reference) refBefore timers
 
 @[simp] theorem sortPids_nil : sortPids [] = [] := rfl
 
@@ -135,40 +127,25 @@ theorem insertTimer_eq (timer : Timer) :
   rw [Bool.eq_iff_iff, List.contains_iff_mem, List.contains_iff_mem]
   exact SortBy.mem_sort
 
-/-- Sorting timers commutes with filtering them. -/
-theorem sortTimers_filter (keep : Timer → Bool) (timers : List Timer) :
-    sortTimers (timers.filter keep) = (sortTimers timers).filter keep :=
-  SortBy.sort_filter refBefore_order keep timers
-
 /-- Sorting PIDs commutes with filtering them. -/
 theorem sortPids_filter (keep : PID → Bool) (processIds : List PID) :
     sortPids (processIds.filter keep) = (sortPids processIds).filter keep :=
   SortBy.sort_filter pidBefore_order keep processIds
 
 
-/-- Timers sorted by reference, as the model keeps them. -/
-@[expose] def TimersSorted (timers : List Timer) : Prop := SortBy.Sorted (·.reference) refBefore timers
-
-theorem TimersSorted.nil : TimersSorted [] := List.Pairwise.nil
-
-theorem TimersSorted.insertTimer {timers : List Timer} (sorted : TimersSorted timers) (timer : Timer) :
-    TimersSorted (Lynx.Concurrent.insertTimer timer timers) := by
-  rw [insertTimer_eq]; exact SortBy.Sorted.insert refBefore_order timer sorted
-
-theorem TimersSorted.filter {timers : List Timer} (sorted : TimersSorted timers) (keep : Timer → Bool) :
-    TimersSorted (Kernel.filter keep timers) := by
+/-- Filtering a sorted list keeps it sorted. -/
+theorem SortBy.Sorted.filter {α K : Type} {key : α → K} {before : K → K → Bool} {entries : List α}
+    (sorted : SortBy.Sorted key before entries) (keep : α → Bool) :
+    SortBy.Sorted key before (Kernel.filter keep entries) := by
   rw [Kernel.filter_eq]; exact List.Pairwise.filter _ sorted
-
-theorem timersSorted_sortTimers (timers : List Timer) : TimersSorted (sortTimers timers) :=
-  SortBy.sorted_sort refBefore_order timers
 
 /-- The lists of a state that the model keeps sorted by reference, so that
 they do not depend on the order in which processes allocated their references. -/
 @[expose] def State.RefsSorted (state : State) : Prop :=
-  TimersSorted state.timers ∧ SortBy.Sorted (·.reference) refBefore state.atomics ∧
+  SortBy.Sorted (·.reference) refBefore state.timers ∧ SortBy.Sorted (·.reference) refBefore state.atomics ∧
     SortBy.Sorted (·.reference) refBefore state.tables
 
-theorem State.RefsSorted.timers {state : State} (sorted : state.RefsSorted) : TimersSorted state.timers := sorted.1
+theorem State.RefsSorted.timers {state : State} (sorted : state.RefsSorted) : SortBy.Sorted (·.reference) refBefore state.timers := sorted.1
 
 theorem State.RefsSorted.atomics {state : State} (sorted : state.RefsSorted) :
     SortBy.Sorted (·.reference) refBefore state.atomics := sorted.2.1
@@ -178,7 +155,7 @@ theorem State.RefsSorted.tables {state : State} (sorted : state.RefsSorted) :
 
 /-- Replacing the timers by sorted ones keeps the lists sorted. -/
 theorem State.RefsSorted.withTimers {state : State} (sorted : state.RefsSorted) {timers : List Timer}
-    (timersSorted : TimersSorted timers) : ({ state with timers } : State).RefsSorted := ⟨timersSorted, sorted.2⟩
+    (timersSorted : SortBy.Sorted (·.reference) refBefore timers) : ({ state with timers } : State).RefsSorted := ⟨timersSorted, sorted.2⟩
 
 /-- Replacing the arrays of atomics by sorted ones keeps the lists sorted. -/
 theorem State.RefsSorted.withAtomics {state : State} (sorted : state.RefsSorted) {atomics : List Atomics}
@@ -205,10 +182,8 @@ theorem State.RefsSorted.mapTables {state : State} (sorted : state.RefsSorted) (
 
 /-- Deleting ETS tables keeps them sorted. -/
 theorem State.RefsSorted.filterTables {state : State} (sorted : state.RefsSorted) (keep : Table → Bool) :
-    ({ state with tables := Kernel.filter keep state.tables } : State).RefsSorted := by
-  refine sorted.withTables ?_
-  rw [Kernel.filter_eq]
-  exact List.Pairwise.filter _ sorted.2.2
+    ({ state with tables := Kernel.filter keep state.tables } : State).RefsSorted :=
+  sorted.withTables (SortBy.Sorted.filter sorted.2.2 keep)
 
 /-- Inserting an array of atomics in the order of the references keeps them sorted. -/
 theorem State.RefsSorted.insertAtomics {state : State} (sorted : state.RefsSorted) (array : Atomics) :
@@ -225,7 +200,7 @@ theorem State.RefsSorted.mapAtomics {state : State} (sorted : state.RefsSorted) 
 
 theorem State.RefsSorted.initial (env : Environment) (elapsed : PID → Nat → Nat) :
     (State.initial env elapsed).RefsSorted :=
-  ⟨TimersSorted.nil, List.Pairwise.nil, List.Pairwise.nil⟩
+  ⟨List.Pairwise.nil, List.Pairwise.nil, List.Pairwise.nil⟩
 
 theorem sortPids_eq_nil (processIds : List PID) : sortPids processIds = [] ↔ processIds = [] := by
   constructor
@@ -243,10 +218,10 @@ theorem isEmpty_sortPids (processIds : List PID) : (sortPids processIds).isEmpty
   · rw [List.isEmpty_iff] at empty ⊢
     rw [empty]; rfl
 
-/-- Sorting timers by reference keeps which is first with each reference. -/
-theorem find?_sortTimers (reference : List Nat) (timers : List Timer) :
-    (sortTimers timers).find? (·.reference == reference) = timers.find? (·.reference == reference) :=
-  SortBy.find?_sort refBefore_order reference timers
+/-- Sorting by reference keeps which entry is first with each reference. -/
+theorem find?_sort_reference {α : Type} (key : α → List Nat) (reference : List Nat) (entries : List α) :
+    (SortBy.sort key refBefore entries).find? (key · == reference) = entries.find? (key · == reference) :=
+  SortBy.find?_sort refBefore_order reference entries
 
 /-- The timers that can fire: each the first with its reference. -/
 theorem firstOfEach_mem_iff {timer : Timer} :
@@ -312,13 +287,13 @@ theorem firstOfEach_nodup : ∀ {seen : List (List Nat)} {timers : List Timer},
         · exact fun found => unseen timer inside (List.mem_cons_of_mem _ found)
 
 /-- Sorting timers keeps the timers that can fire, in some order. -/
-theorem firstOfEach_sortTimers (timers : List Timer) :
-    (firstOfEach [] (sortTimers timers)).Perm (firstOfEach [] timers) := by
+theorem firstOfEach_sort (timers : List Timer) :
+    (firstOfEach [] (SortBy.sort (·.reference) refBefore timers)).Perm (firstOfEach [] timers) := by
   have nodup : ∀ timers : List Timer, (firstOfEach [] timers).Nodup := fun timers =>
     List.Pairwise.of_map (·.reference) (fun _ _ differ same => differ (by rw [same])) firstOfEach_nodup.1
   rw [List.perm_ext_iff_of_nodup (nodup _) (nodup _)]
   intro timer
-  rw [firstOfEach_mem_iff, firstOfEach_mem_iff, find?_sortTimers]
+  rw [firstOfEach_mem_iff, firstOfEach_mem_iff, find?_sort_reference]
 
 /-- Sorting entries by PID keeps the first entry of each PID. -/
 theorem find?_sortRecords {β : Type} (processId : PID) (entries : List (PID × β)) :

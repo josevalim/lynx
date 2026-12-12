@@ -3,10 +3,10 @@ module
 public import Init.Data.List.Lemmas
 
 /-! Sorting by keys under a strict total order, by inserting each element after
-those whose keys do not come after its own. The model keeps its records, timers
-and some PID lists sorted this way (`insertSorted`, `insertTimer`,
-`insertPid`), and a renaming that permutes PIDs sorts them again
-(`Lynx.Concurrent.Renaming.state`). The sort is stable, and inserting
+those whose keys do not come after its own. The model keeps its records and
+some PID lists sorted this way (`insertSorted`, `insertPid`), and its timers,
+arrays of atomics and ETS tables by reference, and a renaming that permutes
+PIDs sorts them again (`Lynx.Concurrent.Renaming.state`). The sort is stable, and inserting
 elements with different keys commutes, so it commutes with inserting,
 filtering and looking up, whatever order its input is in. -/
 
@@ -71,6 +71,10 @@ theorem perm_insert (x : α) : ∀ l : List α, (insert key before x l).Perm (x 
     split
     · exact .refl _
     · exact ((perm_insert x rest).cons y).trans (.swap x y rest)
+
+theorem mem_insert {key : α → K} {before : K → K → Bool} {x y : α} {l : List α}
+    (mem : y ∈ insert key before x l) : y = x ∨ y ∈ l :=
+  List.mem_cons.mp ((perm_insert x l).mem_iff.mp mem)
 
 theorem perm_sort (l : List α) : (sort key before l).Perm l := by
   induction l using reverse_induction with

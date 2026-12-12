@@ -107,8 +107,8 @@ theorem float_senders_return : check accept 60 (.start {} threeFloats fun _ _ =>
 
 /-- The kernel orders timers by their references, as it does once a run has
 more than one live. -/
-example : (insertTimer ⟨[0, 2], [], .nil, 1⟩ [⟨[0, 1], [], .nil, 1⟩, ⟨[1, 0, 1], [], .nil, 1⟩]).map
-    (·.reference) == [[0, 1], [0, 2], [1, 0, 1]] := by decide +kernel
+example : (SortBy.insert (·.reference) refBefore (⟨[0, 2], [], .nil, 1⟩ : Timer)
+    [⟨[0, 1], [], .nil, 1⟩, ⟨[1, 0, 1], [], .nil, 1⟩]).map (·.reference) == [[0, 1], [0, 2], [1, 0, 1]] := by decide +kernel
 
 /-- Children that send `ok` once the root canceled a timer yet to fire, whose
 reply depends on the time elapsed. -/
