@@ -52,7 +52,7 @@ theorem Tracks.step {elapsed : PID → Nat → Nat} {rootsR : List (PID × Task 
     {tasksX : List (PID × Task Term)} {stateD : State} {tasksD : List (PID × Task Term)}
     {finishedD : Option (Except Exception Term)} {histD : Hist}
     (tracks : Tracks elapsed rootsR fixed ρ (slack + 1) state tasks finished hist tasksX stateD tasksD finishedD histD)
-    (timersD : TimersSorted stateD.timers)
+    (timersD : stateD.RefsSorted)
     {key : Key} {event : Event} {next : Config Term} {forced : Bool}
     (mem : (key, event, next, forced) ∈ (Config.running state tasks finished false).taggedSteps)
     (runs : ∀ keyD eventD nextD forcedD, (keyD, eventD, nextD, forcedD) ∈
@@ -760,7 +760,7 @@ theorem Covered.stuck {elapsed : PID → Nat → Nat} (ignores : ∀ processId p
   subst tasksD_eq histD_eq
   obtain ⟨pidsD, -⟩ := entries_spec elapsed roots foundEntries
   have fitsD : ρ.Fits stateD := stateD_eq ▸ fitsK.state
-  have timersD : TimersSorted stateD.timers := stateD_eq ▸ fitsK.timers
+  have timersD : stateD.RefsSorted := stateD_eq ▸ fitsK.refs
   have pidsX := pids_of_rel (first := fun entry : PID × Task Term => entry.1)
     (second := fun entry : PID × Task Term => entry.1) rebuiltTasks
   have aliveX : ∀ entry ∈ tasksX, (ρ.state stateD).alive entry.1 := by

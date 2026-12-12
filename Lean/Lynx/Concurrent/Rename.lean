@@ -1604,22 +1604,31 @@ theorem state_normalize (state : State) : ρ.state state.normalize = (ρ.state s
 
 /-! ### Timers, persistent terms and forgotten monitors -/
 
-/-- Renaming sorted timers with one inserted and sorting them again inserts it
-renamed in the renamed timers sorted again. -/
-theorem insertTimer_map (timer : Timer) {timers : List Timer} (sorted : TimersSorted timers) :
-    sortTimers ((insertTimer timer timers).map ρ.timer) = insertTimer (ρ.timer timer) (sortTimers (timers.map ρ.timer)) := by
-  obtain ⟨first, second, same, inserted, after⟩ :=
-    SortBy.insert_split_sorted refBefore_order (key := fun timer : Timer => timer.reference) timer sorted
-  rw [insertTimer_eq, inserted, insertTimer_eq, same]
-  simp only [List.map_append, List.map_cons, sortTimers]
+/-- Renaming entries sorted by reference with one inserted, and sorting them
+again, inserts it renamed in the renamed entries sorted again. -/
+theorem sort_insert_map {α : Type} (key : α → List Nat) (rename : α → α)
+    (keys : ∀ entry, key (rename entry) = ρ.ref (key entry)) (entry : α) {entries : List α}
+    (sorted : SortBy.Sorted key refBefore entries) :
+    SortBy.sort key refBefore ((SortBy.insert key refBefore entry entries).map rename) =
+      SortBy.insert key refBefore (rename entry) (SortBy.sort key refBefore (entries.map rename)) := by
+  obtain ⟨first, second, same, inserted, after⟩ := SortBy.insert_split_sorted refBefore_order entry sorted
+  rw [inserted, same]
+  simp only [List.map_append, List.map_cons]
   rw [SortBy.sort_middle refBefore_order]
   intro renamed inside
   obtain ⟨original, member, rfl⟩ := List.mem_map.mp inside
   refine .inl fun equal => ?_
   have later := after original member
-  simp only [timer_reference, ref_inj] at equal
+  rw [keys, keys, ref_inj] at equal
   rw [equal, refBefore_order.irrefl] at later
   cases later
+
+/-- Renaming sorted timers with one inserted and sorting them again inserts it
+renamed in the renamed timers sorted again. -/
+theorem insertTimer_map (timer : Timer) {timers : List Timer} (sorted : TimersSorted timers) :
+    sortTimers ((insertTimer timer timers).map ρ.timer) = insertTimer (ρ.timer timer) (sortTimers (timers.map ρ.timer)) := by
+  rw [insertTimer_eq, insertTimer_eq]
+  exact ρ.sort_insert_map (fun timer : Timer => timer.reference) ρ.timer (fun _ => rfl) timer sorted
 
 theorem state_insertTimer (state : State) (timer : Timer) (sorted : TimersSorted state.timers) :
     ρ.state { state with timers := insertTimer timer state.timers } =
@@ -1881,7 +1890,7 @@ theorem state_elapsed (state : State) (processId : PID) :
   simp [Renaming.state, Term.unname_name]
 
 theorem request_state {β β' : Type} {related : β → β' → Prop} (state : State) (fits : ρ.Fits state)
-    (timersSorted : TimersSorted state.timers)
+    (refsSorted : state.RefsSorted)
     (processId : PID) (alive : state.alive processId) {next : Term → Result β} {next' : Term → Result β'}
     (nexts : ∀ value, ResultRenamed ρ processId related (next value) (next' (value.rename ρ)))
     (query : Request) :
@@ -1988,7 +1997,7 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
     rw [ρ.state_allocate state processId (ρ.allocate_shift fits alive)]
     have sortedAllocated : TimersSorted (state.allocate processId).2.timers := by
       unfold State.allocate State.modify
-      split <;> exact timersSorted
+      split <;> exact refsSorted.timers
     generalize state.allocate processId = allocated at sortedAllocated
     obtain ⟨reference, allocated⟩ := allocated
     simp only [alive_state]
@@ -2573,7 +2582,7 @@ theorem ownForced_rename (query : Request)
   cases query <;> cases reply <;> cases reply' <;> simp_all [request, Event.ownForced]
 
 theorem own_rename {α : Type} {outcome : α → α → Prop} (state : State) (fits : ρ.Fits state)
-    (timersSorted : TimersSorted state.timers) (processId : PID) (alive : state.alive processId) {task task' : Task α}
+    (refsSorted : state.RefsSorted) (processId : PID) (alive : state.alive processId) {task task' : Task α}
     (renamed : TaskRenamed ρ processId outcome task task') :
     ListRel (TransitionRenamed ρ outcome) (task.own state processId) (task'.own (ρ.state state) (ρ.name processId)) := by
   rcases task with @⟨β, computation, finish, wait, loop⟩
@@ -2669,7 +2678,7 @@ theorem own_rename {α : Type} {outcome : α → α → Prop} (state : State) (f
   | request nexts =>
     rename_i query next next'
     simp only [Task.own]
-    have answered := ρ.request_state state fits timersSorted processId alive nexts query
+    have answered := ρ.request_state state fits refsSorted processId alive nexts query
     revert answered
     generalize state.request processId next query = answer
     generalize (ρ.state state).request (ρ.name processId) next' (ρ.request query) = answer'
@@ -3001,7 +3010,7 @@ theorem state_fire (state : State) (timer : Timer) : ρ.state (state.fire timer)
 that differ by it, one for one, given that the renaming fits the state and that
 every process with a task is alive. -/
 theorem successors_rename {α : Type} {outcome : α → α → Prop} (state : State) (fits : ρ.Fits state)
-    (timersSorted : TimersSorted state.timers) {tasks tasks' : List (PID × Task α)}
+    (refsSorted : state.RefsSorted) {tasks tasks' : List (PID × Task α)}
     (alive : ∀ entry ∈ tasks, state.alive entry.1)
     (renamed : TasksRenamed ρ outcome tasks tasks') {finished finished' : Option (Except Exception α)}
     (finishes : Option.Rel (ExceptRenamed ρ outcome) finished finished') :
@@ -3020,7 +3029,7 @@ theorem successors_rename {α : Type} {outcome : α → α → Prop} (state : St
       exact alive (processId, task) (by rw [this]; simp)
     unfold Task.transitions
     simp only [Kernel.append_eq]
-    refine ListRel.map (((ρ.own_rename state fits timersSorted processId mine tasked).append
+    refine ListRel.map (((ρ.own_rename state fits refsSorted processId mine tasked).append
       (ρ.handle_rename state processId tasked)).append (ρ.choices_rename state processId tasked)) ?_
     intro transition transition' rel
     simp only [Transition.apply, rel.exhausted]
