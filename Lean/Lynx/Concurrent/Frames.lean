@@ -46,17 +46,18 @@ private def Effect.Leaves (effect : Effect) : Shared → Prop
   | .published => effect.published = none
 
 
-/-- How a step changes the arrays of atomics: creating one with its reference,
-or setting the cells of the one with a reference. -/
-private inductive AtomicsChange : List Nat → (List Atomics → List Atomics) → Prop
-  | insert (array : Atomics) : AtomicsChange array.reference (SortBy.insert (·.reference) refBefore array)
-  | update (reference : List Nat) (cells : List (Nat × Nat)) :
-      AtomicsChange reference (Kernel.map fun other =>
-        if other.reference == reference then { other with cells } else other)
+/-- How a step changes a list kept in the order of references, as the arrays
+of atomics and the ETS tables are: adding an entry with its reference, changing
+the one with a reference but not its reference, or removing it. -/
+private inductive KeyedChange {α : Type} (key : α → List Nat) : List Nat → (List α → List α) → Prop
+  | insert (entry : α) : KeyedChange key (key entry) (SortBy.insert key refBefore entry)
+  | update (reference : List Nat) (change : α → α) (keeps : ∀ entry, key (change entry) = key entry) :
+      KeyedChange key reference (Kernel.map fun other => if key other == reference then change other else other)
+  | remove (reference : List Nat) : KeyedChange key reference (Kernel.filter (key · != reference))
 
-/-- The array with a reference, as requests find it. -/
-private abbrev arrayOf (reference : List Nat) (atomics : List Atomics) : Option Atomics :=
-  Kernel.find? (·.reference == reference) atomics
+/-- The entry with a reference, as requests find it. -/
+private abbrev entryOf {α : Type} (key : α → List Nat) (reference : List Nat) (entries : List α) : Option α :=
+  Kernel.find? (key · == reference) entries
 
 /-- The first change of a process in a list of changes. -/
 private def changeOf : List (PID × (Option ProcessState → Option ProcessState)) → PID →
@@ -681,60 +682,101 @@ private theorem Realizes.reatomize (state : State) (change : List Atomics → Li
     Realizes (Effect.reatomize change) state { state with atomics := change state.atomics } :=
   ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-/-! ### Arrays of atomics: a change of one array -/
+/-! ### Keyed changes: a change of one entry -/
 
-private theorem arrayOf_insert {array : Atomics} {reference : List Nat} (differ : reference ≠ array.reference)
-    (atomics : List Atomics) : arrayOf reference (SortBy.insert (·.reference) refBefore array atomics) =
-      arrayOf reference atomics := by
-  simp only [arrayOf, Kernel.find?_eq]
-  exact SortBy.find?_insert_of_false (p := fun entry : Atomics => entry.reference == reference) (x := array)
-    (beq_false_of_ne (Ne.symm differ)) atomics
-
-/-- A change keeps the array of every other reference. -/
-private theorem AtomicsChange.arrayOf_other {reference other : List Nat} {change : List Atomics → List Atomics}
-    (changes : AtomicsChange reference change) (differ : other ≠ reference) (atomics : List Atomics) :
-    arrayOf other (change atomics) = arrayOf other atomics := by
+/-- A change keeps the entry of every other reference. -/
+private theorem KeyedChange.entryOf_other {α : Type} {key : α → List Nat} {reference other : List Nat}
+    {change : List α → List α} (changes : KeyedChange key reference change) (differ : other ≠ reference)
+    (entries : List α) : entryOf key other (change entries) = entryOf key other entries := by
   cases changes with
-  | insert array => exact arrayOf_insert differ atomics
-  | update reference cells =>
-    simp only [arrayOf, Kernel.find?_eq, Kernel.map_eq]
-    refine SortBy.find?_map_of_fixed (fun entry => by split <;> rfl) (fun entry found => ?_) atomics
-    have same : entry.reference = other := by simpa using found
-    have : (entry.reference == reference) = false := beq_false_of_ne (same ▸ differ)
+  | insert entry =>
+    simp only [entryOf, Kernel.find?_eq]
+    exact SortBy.find?_insert_of_false (p := fun entry => key entry == other)
+      (beq_false_of_ne (Ne.symm differ)) entries
+  | update reference change keeps =>
+    simp only [entryOf, Kernel.find?_eq, Kernel.map_eq]
+    refine SortBy.find?_map_of_fixed (fun entry => by split <;> simp [keeps]) (fun entry found => ?_) entries
+    have same : key entry = other := by simpa using found
+    have : (key entry == reference) = false := beq_false_of_ne (same ▸ differ)
     simp [this]
+  | remove reference =>
+    simp only [entryOf, Kernel.find?_eq, Kernel.filter_eq]
+    induction entries with
+    | nil => rfl
+    | cons head rest ih =>
+      by_cases same : key head = other
+      · have keep : (key head != reference) = true := by rw [same]; simpa using differ
+        rw [List.filter_cons_of_pos (p := fun entry => key entry != reference) keep]
+        have found : (key head == other) = true := by simp [same]
+        simp only [List.find?_cons, found]
+      · have skip : (key head == other) = false := beq_false_of_ne same
+        simp only [List.filter_cons]
+        split <;> simp only [List.find?_cons, skip, ih]
 
-/-- Changes of arrays with different references commute. -/
-private theorem AtomicsChange.comm {reference reference' : List Nat} {change change' : List Atomics → List Atomics}
-    (changes : AtomicsChange reference change) (changes' : AtomicsChange reference' change')
-    (differ : reference ≠ reference') (atomics : List Atomics) :
-    change' (change atomics) = change (change' atomics) := by
+/-- Changes of entries with different references commute. -/
+private theorem KeyedChange.comm {α : Type} {key : α → List Nat} {reference reference' : List Nat}
+    {change change' : List α → List α} (changes : KeyedChange key reference change)
+    (changes' : KeyedChange key reference' change') (differ : reference ≠ reference') {entries : List α}
+    (sorted : SortBy.Sorted key refBefore entries) :
+    change' (change entries) = change (change' entries) := by
+  have keepsOther : ∀ {reference : List Nat} {change : α → α}, (∀ entry, key (change entry) = key entry) →
+      ∀ entry, key ((fun other => if key other == reference then change other else other) entry) = key entry :=
+    fun keeps entry => by dsimp only; split <;> simp [keeps]
   cases changes with
-  | insert array =>
+  | insert entry =>
     cases changes' with
-    | insert array' =>
-      exact (SortBy.insert_comm refBefore_order (.inl (Ne.symm differ)) atomics)
-    | update reference' cells =>
+    | insert entry' => exact SortBy.insert_comm refBefore_order (.inl (Ne.symm differ)) entries
+    | update reference' change keeps =>
       simp only [Kernel.map_eq]
-      rw [SortBy.map_insert (key' := fun entry : Atomics => entry.reference) _ (fun entry => by split <;> rfl)]
+      rw [SortBy.map_insert (key' := key) _ (keepsOther keeps)]
       congr 1
-      simp only [beq_iff_eq, differ, ↓reduceIte]
-  | update reference cells =>
+      simp [differ]
+    | remove reference' =>
+      simp only [Kernel.filter_eq]
+      rw [SortBy.filter_insert refBefore_order _ _ sorted]
+      simp [differ]
+  | update reference change keeps =>
     cases changes' with
-    | insert array' =>
+    | insert entry' =>
       simp only [Kernel.map_eq]
-      rw [SortBy.map_insert (key' := fun entry : Atomics => entry.reference) _ (fun entry => by split <;> rfl)]
+      rw [SortBy.map_insert (key' := key) _ (keepsOther keeps)]
       congr 1
-      simp only [beq_iff_eq, Ne.symm differ, ↓reduceIte]
-    | update reference' cells' =>
+      simp [Ne.symm differ]
+    | update reference' change' keeps' =>
       simp only [Kernel.map_eq, List.map_map]
       refine List.map_congr_left fun entry _ => ?_
       simp only [Function.comp_def]
-      by_cases first : entry.reference = reference
-      · have second : entry.reference ≠ reference' := first ▸ differ
-        simp [first, differ]
-      · by_cases second : entry.reference = reference'
-        · simp [second, Ne.symm differ]
+      by_cases first : key entry = reference
+      · have second : key entry ≠ reference' := first ▸ differ
+        simp [first, differ, keeps]
+      · by_cases second : key entry = reference'
+        · simp [second, Ne.symm differ, keeps']
         · simp [first, second]
+    | remove reference' =>
+      simp only [Kernel.map_eq, Kernel.filter_eq, List.filter_map]
+      congr 1
+      apply List.filter_congr
+      intro entry _
+      simp only [Function.comp_def]
+      split <;> simp [keeps]
+  | remove reference =>
+    cases changes' with
+    | insert entry' =>
+      simp only [Kernel.filter_eq]
+      rw [SortBy.filter_insert refBefore_order _ _ sorted]
+      simp [Ne.symm differ]
+    | update reference' change' keeps' =>
+      simp only [Kernel.map_eq, Kernel.filter_eq, List.filter_map]
+      congr 1
+      apply List.filter_congr
+      intro entry _
+      simp only [Function.comp_def]
+      split <;> simp [keeps']
+    | remove reference' =>
+      simp only [Kernel.filter_eq, List.filter_filter]
+      apply List.filter_congr
+      intro entry _
+      rw [Bool.and_comm]
 
 /-- Changing only the ETS tables. -/
 private def Effect.retable (change : List Table → List Table) : Effect := { tables := some change }
@@ -3544,7 +3586,7 @@ private def SharedAgree (frames : List Frame) (state other : State) : Prop :=
   (readsOf frames clock tableBit = true → other.persistent.table = state.persistent.table) ∧
   (readsOf frames clock stagedBit = true → other.persistent.staged = state.persistent.staged) ∧
   (∀ reference, readsOf frames reference atomicsBit = true →
-    arrayOf reference other.atomics = arrayOf reference state.atomics)
+    entryOf (·.reference) reference other.atomics = entryOf (·.reference) reference state.atomics)
 
 /-- Two states agree on what frames read: the records the frames read exist in
 both or neither, and agree on the fields read. -/
@@ -3729,7 +3771,7 @@ private theorem Task.ownView_agree {state other : State} {tasks : List (PID × T
     | atomics reference op =>
       simp only [Task.ownFrames, State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found
       have array := shared.2.2 reference (by rw [← found.1]; exact readsOf_head _ _ _ _ _ (by decide))
-      simp only [arrayOf] at array
+      simp only [entryOf] at array
       simp only [Task.ownView, State.request, array]
       split
       · split <;> rfl
@@ -4157,7 +4199,7 @@ private theorem Task.ownEffect_agree {state other : State} {tasks : List (PID ×
     | atomics reference op =>
       simp only [Task.ownFrames, State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found
       have array := shared.2.2 reference (by rw [← found.1]; exact readsOf_head _ _ _ _ _ (by decide))
-      simp only [arrayOf] at array
+      simp only [entryOf] at array
       simp only [Task.ownEffect, State.requestEffect, array]
     | _ => simp at confined
   | _ => simp at confined
@@ -7797,7 +7839,8 @@ private theorem Config.tablesFiltered {state : State} {tasks : List (PID × Task
 /-- What a step does to the arrays of atomics, by its frames: nothing, or one
 change of the array of a reference whose bit its frames write. -/
 private def AtomicsFramed (effect : Effect) (frames : List Frame) : Prop :=
-  effect.Leaves .atomics ∨ ∃ reference change, effect.atomics = some change ∧ AtomicsChange reference change ∧
+  effect.Leaves .atomics ∨ ∃ reference change, effect.atomics = some change ∧
+    KeyedChange (·.reference) reference change ∧
     writesOf frames reference atomicsBit = true
 
 /-- Confined steps change at most one array of atomics, one whose bit their
@@ -7831,7 +7874,7 @@ private theorem Config.atomicsFramed {state : State} {tasks : List (PID × Task 
         split
         · split
           · rename_i reply cells applied
-            refine .inr ⟨reference, _, rfl, .update reference cells, ?_⟩
+            refine .inr ⟨reference, _, rfl, .update reference (fun other : Atomics => { other with cells }) (fun _ => rfl), ?_⟩
             -- Operations that only read an array change no cells.
             rw [← found.1]
             cases op <;> first
@@ -8460,7 +8503,7 @@ private theorem Config.sharedAgree_after {state : State} {tasks : List (PID × T
     rw [framed.2.1 kept] at staged
     exact staged
   · -- The step changes no array other than one whose bit its frames write.
-    show arrayOf reference raw.atomics = arrayOf reference state.atomics
+    show entryOf (·.reference) reference raw.atomics = entryOf (·.reference) reference state.atomics
     rw [realizes.atomics]
     rcases Config.atomicsFramed confined found with none | ⟨reference', change, equal, changes, writes⟩
     · rw [none.atomics_getD]; rfl
@@ -8468,7 +8511,7 @@ private theorem Config.sharedAgree_after {state : State} {tasks : List (PID × T
         intro same; subst same
         exact (apart_of_framesApart apart reference).1 atomicsBit writes (.inl read)
       rw [equal]
-      exact changes.arrayOf_other differ _
+      exact changes.entryOf_other differ _
 
 /-! ### Steps apart commute -/
 
@@ -8721,7 +8764,7 @@ private theorem Config.commutes_of_apart {elapsed : PID → Nat → Nat} {state 
             intro same; subst same
             exact (apart_of_framesApart apartFrames reference).1 atomicsBit writes (.inr writes')
           rw [equal, equal']
-          exact changes.comm changes' differ _
+          exact changes.comm changes' differ within.2.2.2.atomics
     · simp only [Effect.apply_tables]
       -- Confined steps filter the tables, and filters commute.
       obtain ⟨keep, one⟩ := Config.tablesFiltered confined
