@@ -59,6 +59,14 @@ array at once, as OTP's sequentially consistent atomics do. Each array is a
 frame of its reference (`Field.atomics`), so steps on different arrays, and
 reads of the same one, commute without being evaluated.
 
+ETS tables are shared the same way (`State.tables`), in the order of their
+references. Only tables created with the default options are modeled: a
+protected `set` that every process reads and only its owner writes. A table is
+deleted as its owner ends, with its timers and before its links and monitors
+are signaled, as OTP does in the `USING_DB` phase of
+`erts_continue_exit_process`. Their steps declare no frames yet, so they are
+compared by evaluating them.
+
 The scheduler owns the `State` of every process. A running process only
 observes and replaces its own `Environment`: its identity, its process
 dictionary, and the reference allocator. A process that does not return ends,
@@ -197,6 +205,18 @@ structure Atomics where
   cells : List (Nat × Nat) := []
 deriving Repr
 
+/-- An ETS table of type `set`, protected, created with default options: the
+process that owns it and the name it was given, which no lookup uses unless
+the table is named, and its objects, each a tuple keyed by its first element,
+in the order their keys were first inserted (`erl_db.c`). -/
+structure Table where
+  /-- The reference `ets:new/2` replies, allocated by the process creating it. -/
+  reference : List Nat
+  owner : PID
+  name : String
+  objects : List Term := []
+deriving Repr
+
 /-- A persistent term update waiting to become visible: the key, and the value
 stored or `none` when erased. OTP makes it visible after thread progress,
 while the process that started it is suspended. -/
@@ -222,6 +242,8 @@ deriving Repr
   persistent : PersistentTerms := {}
   /-- Arrays of atomics, in the order of their references. -/
   atomics : List Atomics := []
+  /-- ETS tables, in the order of their references. -/
+  tables : List Table := []
   /-- The milliseconds elapsed when a process cancels a timer, by how many
   timers it canceled before. Elapsed time is not modeled: a run starts with any
   of these, and nothing changes them. -/
@@ -627,7 +649,7 @@ has yet to handle a link from the process, which would come back otherwise. -/
   else state.send processId target (.exit reason true false)
 
 /-- A process ends: it is no longer alive, timers sending to it are canceled,
-its messages are dropped, and its queue keeps the requests it still answers.
+the ETS tables it owns are deleted, as they have no heir, its messages are dropped, and its queue keeps the requests it still answers.
 It applies at once the link exits that only remove a link (`State.eagerLink`),
 which nothing observes being sent, and has its other links and its watchers
 left to signal. -/
@@ -638,7 +660,8 @@ left to signal. -/
   let queue := Kernel.filter (fun entry => match entry.signal with
     | .link | .monitor _ | .isAlive => true
     | _ => false) process.queue
-  let state := { state with timers := Kernel.filter (·.destination != processId) state.timers }
+  let state := { state with timers := Kernel.filter (·.destination != processId) state.timers
+                            tables := Kernel.filter (·.owner != processId) state.tables }
   let state := state.set processId { process with
     mailbox := [], queue, parked := none, exiting := some { reason, links, downs := process.monitors } }
   Kernel.foldl (fun state target => if state.eagerLink processId target reason then
@@ -904,6 +927,38 @@ leaving out those that are `0`. -/
       some (.cons (.atom (if array.signed then "true" else "false")) (.cons (.integer array.size) .nil), none)
 
 end Atomics
+
+namespace Table
+
+/-- The key of an object, its first element. -/
+@[expose] def key : Term → Term
+  | .tuple ⟨first :: _⟩ => first
+  | object => object
+
+/-- Whether an object has a key, compared exactly. -/
+@[expose] def keyed (key : Term) (object : Term) : Bool :=
+  let stored := Table.key object
+  Term.equalExact (Term.fuel key stored) key stored
+
+/-- Insert an object in place of the one with its key, or after every object. -/
+@[expose] def put (object : Term) : List Term → List Term
+  | [] => [object]
+  | stored :: rest => if keyed (key object) stored then object :: rest else stored :: put object rest
+
+/-- Do an operation other than deleting the table (`erl_db.c`): `none` when it
+writes a table the requester does not own, which raises `badarg`, and
+otherwise the reply and the objects it writes, if any. -/
+@[expose] def apply (table : Table) (requester : PID) : EtsOp → Option (Term × Option (List Term))
+  | .lookup key => some ((Kernel.filter (keyed key) table.objects).foldr .cons .nil, none)
+  | .insert objects =>
+      if table.owner == requester then some (.atom "true", some (Kernel.foldl (fun objects object => put object objects) table.objects objects))
+      else none
+  | .delete key =>
+      if table.owner == requester then some (.atom "true", some (Kernel.filter (!keyed key ·) table.objects))
+      else none
+  | .drop => if table.owner == requester then some (.atom "true", none) else none
+
+end Table
 
 /-- What a process waits for inside a request: a marker behind the signals
 queued before it, a reply from a process, the exit signal it sent itself, or
@@ -1219,6 +1274,23 @@ theorem State.forgetMonitor_cases {holds : State → Prop} {state : State} (watc
               .reply (.cons reply .nil) { state with atomics := Kernel.map (fun other =>
                 if other.reference == reference then { other with cells } else other) state.atomics }
           | some (reply, none) => .reply (.cons reply .nil) state
+          | none => .reply .nil state
+      | none => .reply .nil state
+  | .etsNew name =>
+      let (reference, state) := state.allocate processId
+      .reply (.reference reference) { state with
+        tables := SortBy.insert (·.reference) refBefore { reference, owner := processId, name } state.tables }
+  | .ets reference op =>
+      match Kernel.find? (·.reference == reference) state.tables with
+      | some table =>
+          match table.apply processId op with
+          | some (reply, some objects) =>
+              .reply (.cons reply .nil) { state with tables := Kernel.map (fun other =>
+                if other.reference == reference then { other with objects } else other) state.tables }
+          | some (reply, none) =>
+              if op matches .drop then
+                .reply (.cons reply .nil) { state with tables := Kernel.filter (·.reference != reference) state.tables }
+              else .reply (.cons reply .nil) state
           | none => .reply .nil state
       | none => .reply .nil state
   | .record recorded =>
@@ -1644,8 +1716,8 @@ it may be sent first. Requests fall in three groups:
 - changes to the process's own monitors and links that read nothing else
   (`monitor/2`, which sends a parked signal itself, and `unlink/1`), and
   waiting for its own persistent term update, which follows staging it,
-  creating an array of atomics, which no process reaches before its reference
-  is sent, and recording its state for a law or choosing a value, which no
+  creating an array of atomics or an ETS table, which no process reaches
+  before its reference is sent, and recording its state for a law or choosing a value, which no
   process observes, so nothing is parked;
 - everything else, which reads other processes (`is_process_alive/1`,
   `process_info/2`, `link/1`), shared state (persistent terms, timers, arrays
@@ -1654,7 +1726,7 @@ it may be sent first. Requests fall in three groups:
 @[expose] def Request.observesParked (processId : PID) : Request → Bool
   | .exit target .. | .startTimer target .. => target == processId
   | .sendAlias alias _ => alias.dropLast == processId
-  | .monitor .. | .unlink _ | .persistentAwait | .atomicsNew .. | .record _ | .choose _ | .iterate .. => false
+  | .monitor .. | .unlink _ | .persistentAwait | .atomicsNew .. | .etsNew _ | .record _ | .choose _ | .iterate .. => false
   | _ => true
 
 /-- Whether a parked monitor signal of a process may be sent before its next

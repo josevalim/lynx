@@ -133,6 +133,11 @@ def persistent (terms : PersistentTerms) : m PersistentTerms :=
 def atomics (array : Atomics) : m Atomics :=
   return { array with reference := ← names.ref array.reference }
 
+/-- An ETS table, renamed. -/
+def table (table : Table) : m Table :=
+  return { table with reference := ← names.ref table.reference, owner := ← names.pid table.owner,
+                      objects := ← terms names table.objects }
+
 /-- A state, renamed. -/
 def state (state : StateKey) : m StateKey :=
   return { state with
@@ -140,6 +145,7 @@ def state (state : StateKey) : m StateKey :=
     timers := ← state.timers.mapM (timer names)
     persistent := ← persistent names state.persistent
     atomics := ← state.atomics.mapM (atomics names)
+    tables := ← state.tables.mapM (table names)
     published := ← state.published.mapM fun (pid, published) => return (← names.pid pid, ← term names published) }
 
 /-- An environment, renamed, its counter by its process's map. The two
@@ -354,6 +360,8 @@ def state (points : Collected) (state : StateKey) : Collected :=
     let points := (points.pid update.owner).term update.key
     update.value.elim points points.term
   let points := state.atomics.foldl (init := points) fun points array => points.ref array.reference
+  let points := state.tables.foldl (init := points) fun points table =>
+    ((points.ref table.reference).pid table.owner).terms table.objects
   state.published.foldl (init := points) fun points (pid, published) => (points.pid pid).term published
 
 def key (points : Collected) (key : Key) : Collected :=
@@ -483,6 +491,7 @@ def sortStateKey (state : StateKey) : StateKey :=
   { state with processes := sortRecords (state.processes.map fun entry => (entry.1, sortProcess entry.2))
                timers := sortTimers state.timers
                atomics := SortBy.sort (·.reference) refBefore state.atomics
+               tables := SortBy.sort (·.reference) refBefore state.tables
                published := sortRecords state.published }
 
 /-- A key renamed, its state's lists sorted again. -/
@@ -498,6 +507,7 @@ def stateSorted (state : StateKey) : Bool :=
       process.exiting.all fun exiting => decide (SortBy.Sorted id pidBefore exiting.links)) &&
     decide (SortBy.Sorted (·.reference) refBefore state.timers) &&
     decide (SortBy.Sorted (·.reference) refBefore state.atomics) &&
+    decide (SortBy.Sorted (·.reference) refBefore state.tables) &&
     decide (SortBy.Sorted (·.1) pidBefore state.published)
 
 /-- The canonical key of a key, and the points of the expansion that renames it
@@ -619,8 +629,8 @@ theorem process_ofRenaming (ρ : Renaming) (owner : PID) (p : ProcessState) :
 theorem state_ofRenaming (ρ : Renaming) (s : State) :
     sortStateKey (Id.run (state (ofRenaming ρ) s.key)) = (ρ.state s).key := by
   simp [state, State.key, Renaming.state, timer, persistent, Renaming.persistent, sortStateKey,
-    List.map_map, Function.comp_def, process_ofRenaming, atomics]
-  exact ⟨rfl, rfl, rfl⟩
+    List.map_map, Function.comp_def, process_ofRenaming, atomics, table]
+  exact ⟨rfl, rfl, rfl, rfl⟩
 
 theorem environment_ofRenaming (ρ : Renaming) (env : Environment) :
     Id.run (environment (ofRenaming ρ) env) = ρ.envOf env.currentPid env := by
@@ -743,7 +753,7 @@ theorem process_comp (first second : Names Id) (owner : PID) (p : ProcessState)
 
 theorem state_comp (first second : Names Id) (s : StateKey) (kept : CountersKept first s) :
     Id.run (state second (Id.run (state first s))) = Id.run (state (first.comp second) s) := by
-  simp [state, timer, persistent, atomics] <;> simp [Id.run] <;> intro a b inside <;>
+  simp [state, timer, persistent, atomics, table, terms_comp] <;> simp [Id.run] <;> intro a b inside <;>
     exact process_comp first second a b (kept (a, b) inside)
 
 theorem environment_comp (first second : Names Id) (env : Environment) :
@@ -879,6 +889,7 @@ theorem sortStateKey_state (ρ : Renaming) (s : StateKey) :
   · simp only [sortTimers]
     exact SortBy.sort_map_sort refBefore_order _ (fun _ _ same => ρ.ref_injective (by simpa [timer] using same)) _
   · exact SortBy.sort_map_sort refBefore_order _ (fun _ _ same => ρ.ref_injective (by simpa [atomics] using same)) _
+  · exact SortBy.sort_map_sort refBefore_order _ (fun _ _ same => ρ.ref_injective (by simpa [table] using same)) _
   · simp only [sortRecords]
     exact SortBy.sort_map_sort pidBefore_order _ (fun _ _ same => ρ.name_injective (by simpa using same)) _
 
@@ -955,7 +966,7 @@ theorem mails_pure : ∀ ms : List Mail, Id.run (mails Names.unchanged ms) = ms
 
 theorem state_pure (s : StateKey) : Id.run (state Names.unchanged s) = s := by
   simp [state, process, children_pure, entry, signal_pure, monitors, exiting, timer, persistent, mails_pure,
-    atomics] <;>
+    atomics, table, terms_pure] <;>
     simp [Id.run]
 
 theorem environment_pure (env : Environment) : Id.run (environment Names.unchanged env) = env := by
@@ -1233,11 +1244,17 @@ theorem atomics_undoes (undoes : Undoes check names) (a a' : Atomics) (found : a
   obtain ⟨reference, inner, rfl⟩ := found
   simp [atomics, undoes.ref _ _ inner]
 
+theorem table_undoes (undoes : Undoes check names) (t t' : Table) (found : table check t = some t') :
+    Id.run (table names t') = t := by
+  simp only [table, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at found
+  obtain ⟨reference, inner, owner, inner', objects, inner'', rfl⟩ := found
+  simp [table, undoes.ref _ _ inner, undoes.pid _ _ inner', terms_undoes undoes _ _ inner'']
+
 theorem state_undoes (undoes : Undoes check names) (s s' : StateKey) (found : state check s = some s') :
     Id.run (state names s') = s := by
   simp only [state, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at found
   obtain ⟨processes, processesFound, timers, timersFound, persistent', persistentFound, atomics', atomicsFound,
-    published, publishedFound, rfl⟩ := found
+    tables', tablesFound, published, publishedFound, rfl⟩ := found
   have processes := mapM_undoes (g := fun x => ((names.pid x.1 : PID), (process names x.1 x.2 : ProcessState)))
     (fun ⟨p, record⟩ b found => by
       simp only [Option.bind_eq_some_iff, Option.some.injEq] at found
@@ -1251,9 +1268,10 @@ theorem state_undoes (undoes : Undoes check names) (s s' : StateKey) (found : st
   have timers := mapM_undoes (timer_undoes undoes) timersFound
   have persistent' := persistent_undoes undoes _ _ persistentFound
   have atomics' := mapM_undoes (atomics_undoes undoes) atomicsFound
+  have tables' := mapM_undoes (table_undoes undoes) tablesFound
   simp only [state, Id.run_bind, Id.run_pure, List.idRun_mapM]
   simp only [Id.run] at *
-  simp [processes, timers, persistent', atomics', published]
+  simp [processes, timers, persistent', atomics', tables', published]
 
 theorem environment_undoes (undoes : Undoes check names) (env env' : Environment)
     (found : environment check env = some env') : Id.run (environment names env') = env := by
@@ -1459,7 +1477,7 @@ end Sorted
 
 theorem sortStateKey_sorted {s : StateKey} (sorted : stateSorted s = true) : sortStateKey s = s := by
   simp only [stateSorted, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at sorted
-  obtain ⟨⟨⟨⟨processes, each⟩, timers⟩, arrays⟩, published⟩ := sorted
+  obtain ⟨⟨⟨⟨⟨processes, each⟩, timers⟩, arrays⟩, tables⟩, published⟩ := sorted
   have kept : s.processes.map (fun entry => (entry.1, sortProcess entry.2)) = s.processes := by
     refine (List.map_congr_left fun entry mem => ?_).trans (List.map_id _)
     obtain ⟨eager, exiting⟩ := each entry mem
@@ -1473,7 +1491,7 @@ theorem sortStateKey_sorted {s : StateKey} (sorted : stateSorted s = true) : sor
       simp only [Option.all_some, decide_eq_true_eq] at exiting
       simp [sort_sorted exiting]
   simp only [sortStateKey, kept, sortRecords, sortTimers, sort_sorted processes, sort_sorted timers,
-    sort_sorted arrays, sort_sorted published]
+    sort_sorted arrays, sort_sorted tables, sort_sorted published]
 
 /-- The expansion of a canonical key's points renames it into the key it came
 from, with the turns its loops have left erased. -/

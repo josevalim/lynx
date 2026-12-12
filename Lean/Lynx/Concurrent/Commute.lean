@@ -97,13 +97,19 @@ attribute [local instance high] Kernel.pidBEq
   first.reference == second.reference && first.signed == second.signed && first.size == second.size &&
     first.cells == second.cells
 
+/-- Whether two ETS tables are the same. -/
+@[expose] def Table.identical (first second : Table) : Bool :=
+  first.reference == second.reference && first.owner == second.owner && first.name == second.name &&
+    identicalLists Term.identical first.objects second.objects
+
 /-- Whether two states are the same, except for the time elapsed, which no step changes. -/
 @[expose] def State.identical (first second : State) : Bool :=
   identicalLists (fun record record' => record.1 == record'.1 && record.2.identical record'.2)
     first.processes second.processes &&
   identicalLists Timer.identical first.timers second.timers &&
   first.persistent.identical second.persistent &&
-  identicalLists Atomics.identical first.atomics second.atomics && first.timerCanceled == second.timerCanceled &&
+  identicalLists Atomics.identical first.atomics second.atomics &&
+  identicalLists Table.identical first.tables second.tables && first.timerCanceled == second.timerCanceled &&
   identicalLists (fun entry entry' => entry.1 == entry'.1 && entry.2.identical entry'.2)
     first.published second.published
 
@@ -592,6 +598,9 @@ receiver is live, as a live receiver keeps every signal. -/
         (Kernel.append processId [(state.process processId).refCounter + 1], 0, Field.atomics)], false)
   | .atomics reference op =>
       some ([(reference, Field.atomics, if op matches .get _ | .info then 0 else Field.atomics)], false)
+  -- Not yet given frames of their own, so their steps are compared by
+  -- evaluating them.
+  | .etsNew _ | .ets .. => none
   -- Recording is taken alone, so its frames are never compared.
   | .record _ => none
   -- Choosing steps on its own (`Task.choices`).

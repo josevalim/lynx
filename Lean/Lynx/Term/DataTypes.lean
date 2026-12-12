@@ -247,6 +247,20 @@ inductive AtomicsOp where
   | info
 deriving Repr
 
+/-- An operation on an ETS table of type `set`, its objects tuples keyed by
+their first element, compared exactly (`erl_db.c`, `erl_db_hash.c`). -/
+inductive EtsOp where
+  /-- Insert objects, each replacing the one with its key, replying `true`.
+  Only the owner of a protected table writes it. -/
+  | insert (objects : List Term)
+  /-- Reply the objects with a key, as a list. -/
+  | lookup (key : Term)
+  /-- Delete the object with a key, replying `true`. -/
+  | delete (key : Term)
+  /-- Delete the table, replying `true`. -/
+  | drop
+deriving Repr
+
 /-- A request about other processes, which the scheduler answers with a term. -/
 inductive Request where
   /-- Monitor a process, replying with the monitor's reference. An alias also
@@ -318,6 +332,13 @@ inductive Request where
   or `[]` when the reference names no array, the index is not in it, or a value
   is not in its range, which raise `badarg`. -/
   | atomics (reference : List Nat) (op : AtomicsOp)
+  /-- Create an ETS table, owned by the requester, replying its reference, the
+  requester's next one. The table is deleted when its owner exits. -/
+  | etsNew (name : String)
+  /-- Do an operation on an ETS table, as one step that every process sees at
+  once. Replies `[Reply]`, or `[]` when the reference names no table, or the
+  operation writes a table the requester does not own, which raise `badarg`. -/
+  | ets (reference : List Nat) (op : EtsOp)
   /-- Keep a state in the requester's environment (`Environment.recorded`) for
   a law's checks to read at the end of a run, replying `ok`. No other process
   reads it, so every run takes the step alone. Only the library records, for

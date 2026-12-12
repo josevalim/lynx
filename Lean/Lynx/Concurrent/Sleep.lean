@@ -623,8 +623,9 @@ private theorem chainEffect_steady {step : State → γ → State} {effect : Sta
 
 private theorem State.terminateEffect_steady (state : State) (processId : PID) (reason : Term)
     {actor : PID → Prop} (inside : actor processId) : (state.terminateEffect processId reason).Steady actor := by
-  unfold State.terminateEffect
-  refine ((Effect.Steady.ite _ (Effect.Steady.retime _) Effect.Steady.empty).andThen
+  unfold State.terminateEffect State.dropOwnedEffect
+  refine (((Effect.Steady.ite _ (Effect.Steady.retime _) Effect.Steady.empty).andThen
+    fun _ _ process none => ⟨process, rfl, none, rfl⟩).andThen
     (Effect.Steady.put inside)).andThen (chainEffect_steady (fun state target => ?_) _ _)
   unfold State.eagerExitEffect
   split

@@ -155,6 +155,17 @@ private def showRequest (processId : PID) (reply : Option Term) : Request → St
       match reply with
       | some (.cons value .nil) => s!"{showPid processId} {shown}, getting {showTerm value}"
       | _ => s!"{showPid processId} {shown}, raising badarg"
+  | .etsNew name => s!"{showPid processId} creates ETS table {name}: {showReply reply}"
+  | .ets reference op =>
+      let table := showReference reference
+      let shown := match op with
+        | .insert objects => s!"inserts {objects.length} objects in {table}"
+        | .lookup key => s!"looks up {showTerm key} in {table}"
+        | .delete key => s!"deletes {showTerm key} from {table}"
+        | .drop => s!"deletes table {table}"
+      match reply with
+      | some (.cons value .nil) => s!"{showPid processId} {shown}, getting {showTerm value}"
+      | _ => s!"{showPid processId} {shown}, raising badarg"
 
 /-- A process handling a signal from its queue. -/
 private def showHandle (receiver : PID) (entry : Entry) : String :=
