@@ -77,6 +77,32 @@ defmodule Lynx.Case do
     end
 
     Module.put_attribute(module, :compile, :debug_info)
+    Module.register_attribute(module, :lynx_law_functions, accumulate: true)
+    Module.put_attribute(module, :before_compile, Lynx.Case)
+  end
+
+  # Each law defines a public function with its name and arity. Elixir merges
+  # any other function with the same name and arity into it, wherever the module
+  # defines that function, so calls to either run whichever clause comes first.
+  @doc false
+  defmacro __before_compile__(env) do
+    for {name, arity, line} <- Module.get_attribute(env.module, :lynx_law_functions) do
+      {_version, _kind, _meta, clauses} = Module.get_definition(env.module, {name, arity})
+
+      others =
+        for {meta, _args, _guards, _body} <- clauses, meta[:line] != line, do: meta[:line]
+
+      if others != [] do
+        raise CompileError,
+          file: env.file,
+          line: line,
+          description:
+            "law #{name}/#{arity} has the same name and arity as the function defined " <>
+              "at line #{Enum.join(Enum.uniq(others), ", ")}. Rename one of them"
+      end
+    end
+
+    nil
   end
 
   @doc """
@@ -127,30 +153,41 @@ defmodule Lynx.Case do
   given `:requires`, the given `:ensures` or `:reaches`, and return true when
   both predicates succeed, otherwise it will raise. This is useful to provide
   counter examples.
+
+  No other function in the module may have the law's name and arity. Elixir
+  would merge it with the law's function, so calls to either would run whichever
+  clause comes first. Lynx raises a compile error when it finds one.
   """
   defmacro law(call, opts) do
     {law, data, definition} = law_definition(__CALLER__, call, opts)
-    law_quote(law, data, definition)
+    law_quote(law, data, definition, __CALLER__)
   end
 
   # The law, with its options that are data evaluated in the module body, as
   # module attributes and other expressions may be.
-  defp law_quote(law, data, definition) do
+  defp law_quote(law, data, definition, env) do
     quote do
       @__law_opts__ unquote(data)
-      Lynx.Case.__law__(__MODULE__, Map.merge(unquote(law), Map.new(@__law_opts__)))
+
+      Lynx.Case.__law__(
+        __MODULE__,
+        Map.merge(unquote(law), Map.new(@__law_opts__)),
+        unquote(env.line)
+      )
+
       unquote(definition)
     end
   end
 
   @doc false
-  def __law__(module, law) do
+  def __law__(module, %{name: {name, vars}} = law, line) do
     case Module.get_attribute(module, :lynx_laws) do
       nil ->
         raise ArgumentError, "law must be defined inside a laws group"
 
       group_laws ->
         Module.put_attribute(module, :lynx_laws, [law | group_laws])
+        Module.put_attribute(module, :lynx_law_functions, {name, length(vars), line})
     end
   end
 
@@ -613,7 +650,7 @@ defmodule Lynx.Case do
   """
   defmacro server_law(call, opts) do
     {law, data, definition} = server_law_definition(__CALLER__, call, opts)
-    law_quote(law, data, definition)
+    law_quote(law, data, definition, __CALLER__)
   end
 
   defp server_law_definition(env, call, opts) do
