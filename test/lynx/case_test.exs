@@ -510,6 +510,86 @@ defmodule Lynx.CaseTest do
              end) == "law arguments must be unique"
     end
 
+    test "rejects a law with the name and arity of another function in its module" do
+      helper_before = __ENV__.line + 7
+
+      assert description(fn ->
+               defmodule HelperBefore do
+                 use ExUnit.Case, register: false
+                 use Lynx.Case
+
+                 def add_term(term), do: {:added, term}
+
+                 laws "shadowed" do
+                   law add_term(term), ensures: add_term(term) == {:added, term}
+                 end
+               end
+             end) ==
+               "law add_term/1 has the same name and arity as the function defined " <>
+                 "at line #{helper_before}. Rename one of them"
+
+      helper_after = __ENV__.line + 11
+
+      assert description(fn ->
+               defmodule HelperAfter do
+                 use ExUnit.Case, register: false
+                 use Lynx.Case
+
+                 laws "shadowing" do
+                   law add_term(term), ensures: true
+                 end
+
+                 def add_term(term), do: {:added, term}
+               end
+             end) ==
+               "law add_term/1 has the same name and arity as the function defined " <>
+                 "at line #{helper_after}. Rename one of them"
+
+      assert description(fn ->
+               defmodule SameLaws do
+                 use ExUnit.Case, register: false
+                 use Lynx.Case
+
+                 laws "first" do
+                   law checked(x), ensures: true
+                 end
+
+                 laws "second" do
+                   law checked(x), ensures: x == x
+                 end
+               end
+             end) =~ "law checked/1 has the same name and arity as the function defined at line"
+
+      assert description(fn ->
+               defmodule ServerLawHelper do
+                 use ExUnit.Case, register: false
+                 use Lynx.Case
+
+                 def checked, do: :helper
+
+                 laws "shadowed" do
+                   server_law checked,
+                     servers: [],
+                     clients: [],
+                     bound: [turns: 1, instances: 1],
+                     ensures: true
+                 end
+               end
+             end) =~ "law checked/0 has the same name and arity as the function defined at line"
+
+      # A function with the same name and a different arity is allowed.
+      defmodule OtherArity do
+        use ExUnit.Case, register: false
+        use Lynx.Case
+
+        def add_term(term, tag), do: {tag, term}
+
+        laws "other arity" do
+          law add_term(term), ensures: add_term(term, :added) == {:added, term}
+        end
+      end
+    end
+
     test "requires an ensures or reaches property and a Lean proof value" do
       assert description(fn ->
                defmodule InvalidOptions do
