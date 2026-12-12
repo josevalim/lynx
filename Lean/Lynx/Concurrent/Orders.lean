@@ -139,6 +139,13 @@ theorem SortBy.Sorted.filter {α K : Type} {key : α → K} {before : K → K �
     SortBy.Sorted key before (Kernel.filter keep entries) := by
   rw [Kernel.filter_eq]; exact List.Pairwise.filter _ sorted
 
+/-- Changing entries without changing their keys keeps them sorted. -/
+theorem SortBy.Sorted.map {α K : Type} {key : α → K} {before : K → K → Bool} {entries : List α}
+    (sorted : SortBy.Sorted key before entries) (change : α → α) (keeps : ∀ entry, key (change entry) = key entry) :
+    SortBy.Sorted key before (Kernel.map change entries) := by
+  rw [Kernel.map_eq]
+  exact List.Pairwise.map _ (fun first second before => by simp only [keeps]; exact before) sorted
+
 /-- The lists of a state that the model keeps sorted by reference, so that
 they do not depend on the order in which processes allocated their references. -/
 @[expose] def State.RefsSorted (state : State) : Prop :=
@@ -166,37 +173,6 @@ theorem State.RefsSorted.withAtomics {state : State} (sorted : state.RefsSorted)
 theorem State.RefsSorted.withTables {state : State} (sorted : state.RefsSorted) {tables : List Table}
     (tablesSorted : SortBy.Sorted (·.reference) refBefore tables) : ({ state with tables } : State).RefsSorted :=
   ⟨sorted.1, sorted.2.1, tablesSorted⟩
-
-/-- Inserting an ETS table in the order of the references keeps them sorted. -/
-theorem State.RefsSorted.insertTable {state : State} (sorted : state.RefsSorted) (table : Table) :
-    ({ state with tables := SortBy.insert (·.reference) refBefore table state.tables } : State).RefsSorted :=
-  sorted.withTables (SortBy.Sorted.insert refBefore_order table sorted.2.2)
-
-/-- Changing the objects of ETS tables keeps them sorted. -/
-theorem State.RefsSorted.mapTables {state : State} (sorted : state.RefsSorted) (change : Table → Table)
-    (keeps : ∀ table, (change table).reference = table.reference) :
-    ({ state with tables := Kernel.map change state.tables } : State).RefsSorted := by
-  refine sorted.withTables ?_
-  rw [Kernel.map_eq]
-  exact List.Pairwise.map _ (fun first second before => by simp only [keeps]; exact before) sorted.2.2
-
-/-- Deleting ETS tables keeps them sorted. -/
-theorem State.RefsSorted.filterTables {state : State} (sorted : state.RefsSorted) (keep : Table → Bool) :
-    ({ state with tables := Kernel.filter keep state.tables } : State).RefsSorted :=
-  sorted.withTables (SortBy.Sorted.filter sorted.2.2 keep)
-
-/-- Inserting an array of atomics in the order of the references keeps them sorted. -/
-theorem State.RefsSorted.insertAtomics {state : State} (sorted : state.RefsSorted) (array : Atomics) :
-    ({ state with atomics := SortBy.insert (·.reference) refBefore array state.atomics } : State).RefsSorted :=
-  sorted.withAtomics (SortBy.Sorted.insert refBefore_order array sorted.2.1)
-
-/-- Changing the cells of arrays of atomics keeps them sorted. -/
-theorem State.RefsSorted.mapAtomics {state : State} (sorted : state.RefsSorted) (change : Atomics → Atomics)
-    (keeps : ∀ array, (change array).reference = array.reference) :
-    ({ state with atomics := Kernel.map change state.atomics } : State).RefsSorted := by
-  refine sorted.withAtomics ?_
-  rw [Kernel.map_eq]
-  exact List.Pairwise.map _ (fun first second before => by simp only [keeps]; exact before) sorted.2.1
 
 theorem State.RefsSorted.initial (env : Environment) (elapsed : PID → Nat → Nat) :
     (State.initial env elapsed).RefsSorted :=
