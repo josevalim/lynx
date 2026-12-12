@@ -22,6 +22,9 @@
 * Automatically bound by call depth the definitions that send messages or call function values when Lean cannot prove they terminate, and report them as information
 * Model `GenServer` and `gen_server` starts, calls, casts, replies, stops, and callbacks
 * Model `erlang:function_exported/3`, `erlang:module_loaded/1`, `erlang:send/3`, `erlang:list_to_tuple/1`, `erlang:atom_to_list/1`, `erlang:list_to_integer/1,2`, `erlang:integer_to_list/1,2`, `erlang:integer_to_binary/2`, `erlang:iolist_size/1`, `erlang:list_to_bitstring/1`, `erlang:binary_to_list/1`, `erlang:is_record/3`, `erlang:convert_time_unit/3`, `erts_internal:cmp_term/2`, `binary:copy/1,2`, `lists:sort/1`, `lists:usort/1`, `math:sqrt/1`, `sets:add_element/2`, `sets:del_element/2`, and `elixir_erl_pass` field access helpers
+* Model `atomics:new/2`, `atomics:get/2`, `atomics:put/3`, `atomics:add/3`, `atomics:add_get/3`, `atomics:sub/3`, `atomics:sub_get/3`, `atomics:exchange/3`, `atomics:compare_exchange/4`, and `atomics:info/1`. Arrays are shared by every process holding their reference and outlive the process that created them
+* Model ETS tables created with the default options (a protected `set`), with `ets:new/2`, `ets:insert/2`, `ets:lookup/2`, `ets:delete/1`, and `ets:delete/2`. Tables are deleted as their owner ends. Other options are reported as not modeled
+* Translate the Erlang code of preloaded modules, such as `atomics:sub/3`, so that only the functions Erlang/OTP implements in C must be built into Lean
 * Model `demonitor` with `flush` in a single step, and on inactive monitors as Erlang/OTP does
 * State that float arithmetic, conversions, and square roots round to nearest, ties to even, with relative error bounds, exactness for representable results, and the magnitude from which they overflow
 * Expose the lemmas of the exact float order
