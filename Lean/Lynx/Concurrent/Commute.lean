@@ -579,9 +579,13 @@ receiver is live, as a live receiver keeps every signal. -/
       else some ([(target, Field.live, 0)], false)
   | .sendAlias alias message =>
       some (state.sendFrames processId alias.dropLast (.aliasMessage alias message), false)
+  -- Starting a timer writes the timer of the reference it allocates, reading
+  -- whether its destination is alive. Canceling one reads and writes it.
   | .startTimer destination _ _ =>
-      some ([(processId, Field.refCounter, Field.refCounter), (destination, Field.live, 0)], true)
-  | .cancelTimer _ => some ([(processId, Field.cancels, Field.cancels)], true)
+      some ([(processId, Field.refCounter, Field.refCounter), (destination, Field.live, 0),
+        (Kernel.append processId [(state.process processId).refCounter + 1], 0, Field.referenced)], false)
+  | .cancelTimer reference =>
+      some ([(processId, Field.cancels, Field.cancels), (reference, Field.referenced, Field.referenced)], false)
   -- Not yet proven within its frames (`Lynx.Concurrent.Config.confined`), so
   -- its steps are compared by evaluating them.
   | .dropTimer _ => none
@@ -627,8 +631,7 @@ such a step is not confined (`Config.confined`). -/
       some (target, Field.live ||| Field.trapExit ||| (if linking then Field.queueHead else 0) ||| Field.links ||| Field.eagerExits,
         Field.links ||| Field.eagerExits)
     else none) process.links
-  ((processId, Field.all, Field.all) :: eager,
-    Kernel.any state.timers (·.destination == processId))
+  ((processId, Field.all, Field.all) :: eager, false)
 
 /-- The frames of a process's own step, `none` when it does not return. -/
 @[expose] def Task.ownFrames (state : State) (processId : PID) : Task α → Option (List Frame × Bool)
@@ -719,7 +722,8 @@ as for a process that does not return. -/
       | none => none
   | .running state _ _ false, .fire reference =>
       match Kernel.find? (·.reference == reference) state.firing with
-      | some timer => some (state.enqueueFrames clock timer.destination (.message timer.message), true)
+      | some timer => some ((reference, Field.referenced, Field.referenced) ::
+          state.enqueueFrames clock timer.destination (.message timer.message), false)
       | none => none
   | .running _ _ _ false, .commit =>
       some ([(clock, Field.table ||| Field.staged, Field.table ||| Field.staged)], false)
@@ -737,9 +741,9 @@ as for a process that does not return. -/
   | .down reference' _ | .aliasMessage reference' _ => reference' == reference
   | _ => false
 
-/-- Whether a process owns ETS tables, which it deletes as it ends. -/
-@[expose] def State.ownsTables (state : State) (processId : PID) : Bool :=
-  Kernel.any state.tables (·.owner == processId)
+/-- Whether a process has timers to it or owns ETS tables, which it drops as it ends. -/
+@[expose] def State.owns (state : State) (processId : PID) : Bool :=
+  Kernel.any state.timers (·.destination == processId) || Kernel.any state.tables (·.owner == processId)
 
 /-- Whether no other record holds what normalization drops once a process is
 gone: a live process drops the requests the process queued, which only it can
@@ -777,8 +781,8 @@ Other steps are compared by evaluating them. -/
           let process := state.process processId
           state.alive processId && state.parkedMonitored processId && match computation with
           | .error .exhausted => false
-          -- A process deleting the tables it owns is compared by evaluating it.
-          | .ok _ | .error _ => state.leavesOthers processId && !state.ownsTables processId
+          -- A process dropping its timers or tables is compared by evaluating it.
+          | .ok _ | .error _ => state.leavesOthers processId && !state.owns processId
           | .send .. => true
           -- A matching receive is forced, as reading or replacing the environment, and
           -- recording, are.
