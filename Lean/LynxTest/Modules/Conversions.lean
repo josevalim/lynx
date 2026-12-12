@@ -122,7 +122,7 @@ private meta def shortCases : List (String × String) := [
   rendered (Erlang.erlang.«binary_to_float/1» (binary input)) == expected
 
 -- The last format selector wins, `compact` selects none, and a precision must be
--- a small integer. Formats other than `short` are not modeled and exhaust,
+-- a small integer. Formats other than `short` exhaust,
 -- where OTP gives `1.00` for `[short, {decimals, 2}]` and
 -- `1.00000000000000000000e+00` for `[]` and `[compact]`.
 private meta def shortOptionCases : List (Term × String) :=

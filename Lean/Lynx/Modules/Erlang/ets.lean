@@ -12,26 +12,25 @@ no heir. Tables are named only by the references `new/2` replies. -/
 
 namespace Lynx.Ets
 
-/-- Whether the options of `new/2` are the default ones (`some true`), some
-other option OTP accepts (`some false`), which is not modeled, or not a proper
-list of options (`none`), which raises `badarg`. -/
+/-- Whether the options of `new/2` are the default ones (`some true`), other
+options (`some false`), or a list OTP rejects (`none`), which raises `badarg`:
+not a proper list, or one with an atom OTP does not know (`erl_db.c`). -/
 def defaults : Term → Option Bool
   | .nil => some true
   | .cons (.atom "set") rest | .cons (.atom "protected") rest => defaults rest
   | .cons (.atom "bag") rest | .cons (.atom "duplicate_bag") rest | .cons (.atom "ordered_set") rest
   | .cons (.atom "public") rest | .cons (.atom "private") rest | .cons (.atom "named_table") rest
-  | .cons (.atom "compressed") rest | .cons (.tuple ⟨[.atom _, _]⟩) rest =>
+  | .cons (.atom "compressed") rest | .cons (.tuple _) rest =>
       (defaults rest).map fun _ => false
   | _ => none
 
-/-- A proper list of objects. -/
+/-- A proper list of objects, each a tuple with at least one element, its key. -/
 def objectList : Term → Option (List Term)
   | .nil => some []
   | .cons (.tuple elements) rest => if 0 < elements.size then (objectList rest).map (.tuple elements :: ·) else none
   | _ => none
 
-/-- The objects `insert/2` inserts: one object, or a proper list of them, each
-a tuple with at least one element, its key. -/
+/-- The objects `insert/2` inserts: one object, or a proper list of them. -/
 def objects : Term → Option (List Term)
   | .tuple elements => if 0 < elements.size then some [.tuple elements] else none
   | other => objectList other

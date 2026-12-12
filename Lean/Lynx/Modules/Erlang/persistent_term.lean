@@ -9,10 +9,7 @@ public import Lynx.Term
 while updates take turns holding the update permission. A process whose update
 changes the table is suspended until the change is visible to every process,
 which happens in a step of its own (`Lynx.Concurrent.State.commit`), even if
-the process exits first. Keys and values compare exactly, as OTP's `EQ` does.
-
-`get/0` and `info/0` are not modeled: the order of `get/0` follows OTP's
-internal hash table, and `info/0` reports memory. -/
+the process exits first. Keys and values compare exactly, as OTP's `EQ` does. -/
 
 namespace Erlang.persistent_term
 

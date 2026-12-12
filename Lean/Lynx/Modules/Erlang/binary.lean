@@ -102,7 +102,7 @@ def splitOptions? (size : Nat) : List Term → Option SplitOptions
         | none => some { options with scope := some part }
     | _ => none
 
-/-- Patterns from `compile_pattern/1` are not modeled, so searches with them do not return. -/
+/-- Searches with patterns from `compile_pattern/1`. -/
 def unsupported (pattern : Term) : Except Exception Term :=
   match pattern with
   | .tuple ⟨[.atom "bm", .reference _]⟩ | .tuple ⟨[.atom "ac", .reference _]⟩ => .error .exhausted

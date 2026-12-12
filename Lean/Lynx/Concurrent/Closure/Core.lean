@@ -2337,7 +2337,8 @@ theorem ownInput_rename (ρ : Renaming) (state : State) (fits : ρ.Fits state)
       cases query
       case cancelTimer reference =>
         simp only [Renaming.request]
-        simp only [Renaming.state_timers_sort, Kernel.find?_eq, find?_sortTimers, Renaming.find?_timers]
+        simp only [Renaming.state_timers_sort, Kernel.find?_eq, find?_sortTimers,
+          Renaming.find?_map_ref ρ (fun timer : Timer => timer.reference) ρ.timer (fun _ => rfl)]
         split <;> split <;> rename_i found found' <;> simp_all [renameInput_canceled, renameInput_reply,
           Loop.input, Input.eraseTurns, Renaming.process_state, Renaming.process_cancels, Renaming.timer]
         · rw [← found']

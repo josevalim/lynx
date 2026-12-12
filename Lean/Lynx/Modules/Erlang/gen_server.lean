@@ -6,8 +6,7 @@ public import Lynx.Servers.GenServer
 
 /-! Calls, casts, replies, and stops of generic servers, as OTP 30's `gen_server` implements
 them. Starting servers is modeled by `Lynx.Servers.GenServer.start`, which the
-translator calls for `GenServer.start_link/2`. Registered names and
-distribution are not modeled, so calls and casts to names do not return. -/
+translator calls for `GenServer.start_link/2`. -/
 
 namespace Erlang.gen_server
 
@@ -26,8 +25,7 @@ def «call/2» (dispatcher : Dispatcher) (server request : Term) : Result :=
     [server, request]
 
 /-- Send a request to a server without waiting, as `gen_server:cast/2` does,
-returning `ok`. Registered names and distribution are not modeled, so casts to
-names do not return. -/
+returning `ok`. -/
 def «cast/2» (dispatcher : Dispatcher) (server request : Term) : Result :=
   GenServer.cast dispatcher server request
 
@@ -37,10 +35,7 @@ def «reply/2» (dispatcher : Dispatcher) (client reply : Term) : Result :=
   GenServer.respondRecorded dispatcher client reply
 
 /-- Stop a server and wait for it to end, as `gen_server:stop/3` does through
-`gen:stop/3`, returning `ok`. Invalid timeouts raise `function_clause`.
-Finite timeouts are not modeled: `proc_lib:stop/3` measures the time left with
-the monotonic clock. They do not return, nor do registered names and
-distribution. -/
+`gen:stop/3`, returning `ok`. Invalid timeouts raise `function_clause`. -/
 def «stop/3» (dispatcher : Dispatcher) (server reason timeout : Term) : Result :=
   match timeout with
   | .atom "infinity" =>

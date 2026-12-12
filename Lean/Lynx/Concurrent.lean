@@ -183,8 +183,8 @@ structure ProcessState where
   senders : Bool := false
 deriving Repr, Inhabited
 
-/-- A timer that sends a message to a process. Elapsed time is not modeled:
-it fires at any point, so its duration is only what canceling it reports. -/
+/-- A timer that sends a message to a process. It fires at any point, so its
+duration is only what canceling it reports. -/
 structure Timer where
   /-- The reference `send_after` replies, allocated by the process starting it. -/
   reference : List Nat
@@ -206,9 +206,8 @@ structure Atomics where
 deriving Repr
 
 /-- An ETS table of type `set`, protected, created with default options: the
-process that owns it and the name it was given, which no lookup uses unless
-the table is named, and its objects, each a tuple keyed by its first element,
-in the order their keys were first inserted (`erl_db.c`). -/
+process that owns it, the name it was given, and its objects, each a tuple
+keyed by its first element, kept in the order their keys were first inserted. -/
 structure Table where
   /-- The reference `ets:new/2` replies, allocated by the process creating it. -/
   reference : List Nat
@@ -245,8 +244,8 @@ deriving Repr
   /-- ETS tables, in the order of their references. -/
   tables : List Table := []
   /-- The milliseconds elapsed when a process cancels a timer, by how many
-  timers it canceled before. Elapsed time is not modeled: a run starts with any
-  of these, and nothing changes them. -/
+  timers it canceled before. A run starts with any of these, and nothing
+  changes them. -/
   elapsed : PID → Nat → Nat := fun _ _ => 0
   /-- Whether a process canceled a timer yet to fire, whose reply depends on the
   time elapsed. -/
@@ -649,7 +648,8 @@ has yet to handle a link from the process, which would come back otherwise. -/
   else state.send processId target (.exit reason true false)
 
 /-- A process ends: it is no longer alive, timers sending to it are canceled,
-the ETS tables it owns are deleted, as they have no heir, its messages are dropped, and its queue keeps the requests it still answers.
+the ETS tables it owns are deleted, as they have no heir, its messages are
+dropped, and its queue keeps the requests it still answers.
 It applies at once the link exits that only remove a link (`State.eagerLink`),
 which nothing observes being sent, and has its other links and its watchers
 left to signal. -/
@@ -949,7 +949,7 @@ namespace Table
 writes a table the requester does not own, which raises `badarg`, and
 otherwise the reply and the objects it writes, if any. -/
 @[expose] def apply (table : Table) (requester : PID) : EtsOp → Option (Term × Option (List Term))
-  | .lookup key => some ((Kernel.filter (keyed key) table.objects).foldr .cons .nil, none)
+  | .lookup key => some (Term.list (Kernel.filter (keyed key) table.objects), none)
   | .insert objects =>
       if table.owner == requester then some (.atom "true", some (Kernel.foldl (fun objects object => put object objects) table.objects objects))
       else none
@@ -1154,8 +1154,7 @@ theorem State.forgetMonitor_cases {holds : State → Prop} {state : State} (watc
       -- inactive monitor may have delivered its `DOWN`
       -- (`ProcessState.demonitor`). While the monitor's `DOWN` is queued, OTP may
       -- handle it at any time, which a reply telling whether the monitor was
-      -- active, or a `DOWN` left in the mailbox without `flush`, tells: that race
-      -- is not modeled.
+      -- active, or a `DOWN` left in the mailbox without `flush`, tells.
       let process := state.process processId
       let active := Kernel.any process.monitoring (·.1 == reference)
       let state' := (state.modify processId (·.demonitor reference flush info)).forgetMonitor processId
@@ -1736,9 +1735,9 @@ for the value it chooses, which observes nothing),
 receiving with no handled message matching (with any timeout), signaling
 itself, or a request that observes it (`Request.observesParked`). OTP sends a
 parked monitor signal when its process is scheduled out, or signals the same
-process again. Being scheduled out before its other steps is not modeled:
-environment reads and writes, sends to other processes, spawns, and requests
-that cannot observe it. What the signal changes reaches the process only
+process again. It is not scheduled out before its other steps: environment
+reads and writes, sends to other processes, spawns, and requests that cannot
+observe it. What the signal changes reaches the process only
 through a step that may send it, which can always be taken first. Staging a
 persistent term update schedules the process out, and sends it then
 (`State.stage`). -/

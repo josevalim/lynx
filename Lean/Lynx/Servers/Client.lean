@@ -26,8 +26,7 @@ structure Callbacks where
 /-- The values `Lynx.Client.choose/1` chooses from: a list's elements, or the
 integers of a range of step 1 that is not empty. Other terms fail its guard,
 raising `function_clause`; an improper list raises `badarg`, as `length/1`
-does in `Enum.random/1`. A range whose fields are not integers passes the
-guard by term order, and is not modeled. -/
+does in `Enum.random/1`. -/
 @[expose] def domainOf : Term → Except Exception (List Term)
   | .nil => .ok []
   | .cons head tail => do

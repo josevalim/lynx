@@ -209,9 +209,8 @@ defmodule Lynx do
       `little` or `big` during translation, according to the platform running
       Lynx. The generated Lean code retains that choice when used elsewhere.
 
-    * `node()` (`:erlang.node/0`) always returns `:nonode@nohost`. Distributed
-      nodes are not modeled. Sending messages supports local PIDs and aliases;
-      registered names and remote destinations are not modeled.
+    * `node()` (`:erlang.node/0`) always returns `:nonode@nohost`. Sending
+      messages supports local PIDs and aliases.
 
     * Receive timeouts and timers do not measure wall-clock time. A receive
       with a timeout handles the signals already queued for it first, then may

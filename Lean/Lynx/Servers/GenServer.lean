@@ -14,8 +14,8 @@ directly instead of through the program table.
 The starter and the server take the steps OTP's `proc_lib:start_link/5` and
 `gen_server:init_it/6` take (OTP 30), from the same process operations, except
 that neither has steps of its own to read or update its environment, as other
-processes cannot observe them. Logging is not modeled: crash reports have no
-effect, and neither does `format_status`, which OTP only calls for them.
+processes cannot observe them. Crash reports have no effect, and neither does
+`format_status`, which OTP only calls for them.
 Started servers handle calls with `handle_call/3`, casts with `handle_cast/2`,
 other messages with `handle_info/2`, and continues with `handle_continue/2`,
 and end with `terminate/2`, also when stopped; other system messages are not
@@ -169,8 +169,7 @@ differently, so the module is not compared at run time. -/
   .tuple #[module, .atom "init", .integer 1]
 
 /-- A timeout action, as `gen_server:handle_timer/5` takes it once the time is
-valid: `none` when OTP exits with `bad_return_value`. Times that start a timer
-are not modeled and do not return. -/
+valid: `none` when OTP exits with `bad_return_value`. -/
 @[expose] def timer (time message : Term) (absolute : Bool) :
     Option (Except Exception Action) :=
   match time, absolute with
@@ -383,8 +382,7 @@ when the server traps exits, ends it with its reason. Calls go to
 `handle_info/2`; a server that does not define `handle_info/2` keeps its
 state, while the other callbacks raise `undef`. The system message
 `{terminate, Reason}`, which `sys:terminate/3` sends, replies `ok` and ends the
-server with the reason; other system messages are not modeled and do not
-return. -/
+server with the reason. -/
 @[expose] def handle (dispatcher : Dispatcher) (server : Server)
     (next : Term → Action → Result) (sender : Sender) (message : Term) : Result :=
   match message with
@@ -714,8 +712,7 @@ it, `[alias | Reference]`. -/
   | _ => False
 
 /-- The process a call reaches, as `gen:do_for_proc/2` finds it, or how the
-call ends. Registered names and distribution are not modeled, so names do not
-return; `{Name, node()}` names `Name` on this node. -/
+call ends. `{Name, node()}` names `Name` on this node. -/
 @[expose] def doForProc : Term → Except Exception Term
   | .pid pid => .ok (.pid pid)
   | .atom _ => .error (Exception.exhaustedBy "processes registered by name are not modeled")
@@ -732,9 +729,7 @@ return; `{Name, node()}` names `Name` on this node. -/
   | _ => .error (.error (.atom "function_clause"))
 
 /-- Call a process and wait for its reply, returning `{ok, Reply}`, as
-`gen:call/4` does: the timeout is checked first, then the process found.
-Registered names and distribution are not modeled, so calls to names do not
-return. -/
+`gen:call/4` does: the timeout is checked first, then the process found. -/
 @[expose] def genCall (dispatcher : Dispatcher) (process label request timeout : Term) : Result :=
   match timeout with
   | .integer duration =>
@@ -751,8 +746,7 @@ where
     | .error exception => .error exception
 
 /-- Send a request to a server without waiting, as `GenServer.cast/2` and
-`gen_server:cast/2` both do, returning `ok`. Registered names and distribution
-are not modeled, so casts to names do not return. -/
+`gen_server:cast/2` both do, returning `ok`. -/
 @[expose] def cast (dispatcher : Dispatcher) (server request : Term) : Result :=
   match server with
   | .tuple ⟨[.atom "global", _]⟩ | .tuple ⟨[.atom "via", _, _]⟩ => .error

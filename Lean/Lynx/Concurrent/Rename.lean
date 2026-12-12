@@ -1663,16 +1663,6 @@ theorem state_insertTimer (state : State) (timer : Timer) (sorted : TimersSorted
 
 theorem state_timers_sort (state : State) : (ρ.state state).timers = sortTimers (state.timers.map ρ.timer) := rfl
 
-theorem find?_timers (reference : List Nat) (timers : List Timer) :
-    List.find? (·.reference == ρ.ref reference) (timers.map ρ.timer) =
-      (List.find? (·.reference == reference) timers).map ρ.timer := by
-  simp only [List.find?_map, Function.comp_def, timer_reference, ref_beq']
-
-theorem find?_atomics (reference : List Nat) (atomics : List Atomics) :
-    List.find? (·.reference == ρ.ref reference) (atomics.map ρ.atomics) =
-      (List.find? (·.reference == reference) atomics).map ρ.atomics := by
-  simp only [List.find?_map, Function.comp_def, Renaming.atomics, ref_beq']
-
 /-- An operation on an array of atomics reads none of its references. -/
 theorem apply_atomics (array : Atomics) (op : AtomicsOp) : (ρ.atomics array).apply op = array.apply op := by
   cases op <;> rfl
@@ -1724,10 +1714,9 @@ theorem foldl_put_rename : ∀ (objects stored : List Term),
     rw [put_rename]
     exact ih
 
-theorem foldr_cons_rename : ∀ objects : List Term,
-    (objects.map (Term.rename ρ)).foldr Term.cons .nil = (objects.foldr Term.cons .nil).rename ρ
+theorem list_map_rename : ∀ terms : List Term, Term.list (terms.map (Term.rename ρ)) = (Term.list terms).rename ρ
   | [] => rfl
-  | object :: rest => by simp [foldr_cons_rename rest]
+  | term :: rest => by simp [Term.list, list_map_rename rest]
 
 /-- An operation on a renamed table, by a renamed requester, renames its reply
 and the objects it writes. -/
@@ -1739,7 +1728,7 @@ theorem apply_table (table : Table) (requester : PID) (op : EtsOp) :
   | lookup key =>
     simp only [Table.apply, Renaming.table, Renaming.etsOp, Kernel.filter_eq, Option.map_some]
     rw [List.filter_map]
-    simp only [Function.comp_def, keyed_rename, foldr_cons_rename, Option.map_none]
+    simp only [Function.comp_def, keyed_rename, list_map_rename, Option.map_none]
   | insert objects =>
     simp only [Table.apply, Renaming.table, Renaming.etsOp, name_beq', Term.renameList_eq]
     split
@@ -2107,7 +2096,7 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
     simp only [State.request, Renaming.request]
     rw [state_timers_sort]
     simp only [Kernel.find?_eq]
-    rw [find?_sortTimers, find?_timers]
+    rw [find?_sortTimers, ρ.find?_map_ref (fun timer : Timer => timer.reference) ρ.timer (fun _ => rfl)]
     cases found : List.find? (·.reference == reference) state.timers with
     | none =>
       simp only [Option.map_none]
@@ -2158,7 +2147,8 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
     simp only [State.request, Renaming.request]
     rw [show (ρ.state state).atomics = SortBy.sort (·.reference) refBefore (state.atomics.map ρ.atomics) from rfl]
     simp only [Kernel.find?_eq]
-    rw [SortBy.find?_sort refBefore_order, find?_atomics]
+    rw [SortBy.find?_sort refBefore_order, ρ.find?_map_ref (fun array : Atomics => array.reference) ρ.atomics
+      (fun _ => rfl)]
     cases found : List.find? (·.reference == reference) state.atomics with
     | none => exact .reply .nil _
     | some array =>

@@ -518,8 +518,7 @@ theorem call_self_is_calling_self :
       (.start {} (GenServer.genCall deep (.pid []) (.atom "$gen_call") (.atom "x") (.integer 10))) =
       true := by decide +kernel
 
-/-- Registered names and distribution are not modeled, so calls to names do
-not return, while `{Pid, node()}` names `Pid`. -/
+/-- Calls to names exhaust, while `{Pid, node()}` names `Pid`. -/
 private def exhausts (server : Term) : Bool :=
   Concurrent.check (only (.error .exhausted) ·.outcome) 64
     (.start {} (GenServer.genCall deep server (.atom "$gen_call") (.atom "x") (.integer 10)))
