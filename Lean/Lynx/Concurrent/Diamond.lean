@@ -315,6 +315,26 @@ private theorem State.Within.mapAtomics {state : State} (sorted : state.Within e
     ({ state with atomics := Kernel.map change state.atomics } : State).Within elapsed :=
   ⟨sorted.1, sorted.2.1, sorted.2.2.1, sorted.2.2.2.mapAtomics change keeps⟩
 
+private theorem State.Within.insertTable {state : State} (sorted : state.Within elapsed) (table : Table) :
+    ({ state with tables := SortBy.insert (·.reference) refBefore table state.tables } : State).Within elapsed :=
+  ⟨sorted.1, sorted.2.1, sorted.2.2.1, sorted.2.2.2.insertTable table⟩
+
+private theorem State.Within.mapTables {state : State} (sorted : state.Within elapsed) (change : Table → Table)
+    (keeps : ∀ table, (change table).reference = table.reference) :
+    ({ state with tables := Kernel.map change state.tables } : State).Within elapsed :=
+  ⟨sorted.1, sorted.2.1, sorted.2.2.1, sorted.2.2.2.mapTables change keeps⟩
+
+private theorem State.Within.filterTables {state : State} (sorted : state.Within elapsed) (keep : Table → Bool) :
+    ({ state with tables := Kernel.filter keep state.tables } : State).Within elapsed :=
+  ⟨sorted.1, sorted.2.1, sorted.2.2.1, sorted.2.2.2.filterTables keep⟩
+
+/-- An ending process drops its timers and the tables it owns. -/
+private theorem State.Within.dropOwned {state : State} (sorted : state.Within elapsed) (processId : PID) :
+    ({ state with timers := Kernel.filter (·.destination != processId) state.timers,
+                  tables := Kernel.filter (·.owner != processId) state.tables } : State).Within elapsed :=
+  ⟨sorted.1, sorted.2.1, sorted.2.2.1, sorted.2.2.2.timers.filter _, sorted.2.2.2.atomics,
+    by rw [Kernel.filter_eq]; exact List.Pairwise.filter _ sorted.2.2.2.tables⟩
+
 private theorem State.Within.staged {state : State} (sorted : state.Within elapsed) (staged : Option Update) :
     ({ state with persistent.staged := staged } : State).Within elapsed := sorted
 
@@ -394,7 +414,7 @@ private theorem State.Within.terminate {state : State} (sorted : state.Within el
   dsimp only
   generalize (Kernel.foldl _ [] _ : List PID) = links
   generalize hstate : State.set _ _ _ = start
-  have : start.Within elapsed := hstate ▸ (sorted.timers (sorted.2.2.2.timers.filter _)).set _ _
+  have : start.Within elapsed := hstate ▸ (State.Within.dropOwned sorted processId).set _ _
   clear hstate
   simp only [Kernel.foldl_eq]
   induction links generalizing start with
@@ -482,6 +502,9 @@ macro_rules
       | exact State.Within.staged ‹_› _
       | exact (State.Within.allocate ‹_› _).insertAtomics _
       | exact State.Within.mapAtomics ‹_› _ (fun _ => by split <;> rfl)
+      | exact (State.Within.allocate ‹_› _).insertTable _
+      | exact State.Within.mapTables ‹_› _ (fun _ => by split <;> rfl)
+      | exact State.Within.filterTables ‹_› _
       | exact State.Within.unpark ‹_› _
       | exact State.Within.staged (State.Within.unpark ‹_› _) _
       | exact (State.Within.modify ‹_› _ _).forgetMonitor _ _ _
@@ -671,7 +694,7 @@ private theorem Config.Within.step {config next : Config α} {event : Event} (so
         · rw [Task.choices_state possible]; exact sorted
       unfold Transition.apply
       split
-      · exact ⟨.nil, this.2.1, .nil, TimersSorted.nil, .nil⟩
+      · exact ⟨.nil, this.2.1, .nil, TimersSorted.nil, .nil, .nil⟩
       · exact this.normalize
     · obtain ⟨next', phase, same⟩ := phased
       simp only [Prod.mk.injEq] at same
@@ -781,6 +804,14 @@ private theorem Atomics.eq_of_identical {first second : Atomics} (same : first.i
   simp only [Atomics.identical, Bool.and_eq_true, beq_iff_eq] at same
   obtain ⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩ := same
   rfl
+
+private theorem Table.eq_of_identical {first second : Table} (same : first.identical second = true) :
+    first = second := by
+  obtain ⟨reference, owner, name, objects⟩ := first
+  obtain ⟨reference', owner', name', objects'⟩ := second
+  simp only [Table.identical, Bool.and_eq_true, beq_iff_eq] at same
+  obtain ⟨⟨⟨rfl, rfl⟩, rfl⟩, objects⟩ := same
+  rw [eq_of_identicalLists Term.eq_of_identical objects]
 
 /-! ### Normalizing twice -/
 
@@ -2091,11 +2122,11 @@ private theorem PersistentTerms.eq_of_identical {first second : PersistentTerms}
 private theorem State.eq_of_identical {first second : State} (same : first.identical second = true)
     (elapsed : first.elapsed = second.elapsed) : first = second := by
   simp only [State.identical, Bool.and_eq_true] at same
-  obtain ⟨⟨⟨⟨⟨same, timed⟩, persistent⟩, atomics⟩, timerCanceled⟩, published⟩ := same
+  obtain ⟨⟨⟨⟨⟨⟨same, timed⟩, persistent⟩, atomics⟩, tables⟩, timerCanceled⟩, published⟩ := same
   refine State.ext (eq_of_identicalLists (same := fun record record' : PID × ProcessState =>
       record.1 == record'.1 && record.2.identical record'.2) (fun {record record'} equal => ?_) same)
     (eq_of_identicalLists Timer.eq_of_identical timed) (PersistentTerms.eq_of_identical persistent)
-    (eq_of_identicalLists Atomics.eq_of_identical atomics) elapsed
+    (eq_of_identicalLists Atomics.eq_of_identical atomics) (eq_of_identicalLists Table.eq_of_identical tables) elapsed
     (by simpa using timerCanceled)
     (eq_of_identicalLists (same := fun entry entry' : PID × Term =>
       entry.1 == entry'.1 && entry.2.identical entry'.2) (fun {entry entry'} equal => ?_) published)

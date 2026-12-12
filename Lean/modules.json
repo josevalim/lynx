@@ -57,6 +57,12 @@
   "cast/2": {"pure": false},
   "call/3": {"pure": false},
   "call/2": {"pure": false}},
+ "ets":
+ {"new/2": {"pure": false},
+  "lookup/2": {"pure": false},
+  "insert/2": {"pure": false},
+  "delete/2": {"pure": false},
+  "delete/1": {"pure": false}},
  "erts_internal":
  {"mc_refill/1": {"pure": true},
   "mc_iterator/1": {"pure": true, "marked": true},

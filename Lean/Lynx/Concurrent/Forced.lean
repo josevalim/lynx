@@ -81,6 +81,9 @@ private theorem timers (distinct : state.Distinct) (timers : List Timer) : ({ st
 private theorem atomics (distinct : state.Distinct) (atomics : List Atomics) : ({ state with atomics }).Distinct :=
   distinct
 
+private theorem tables (distinct : state.Distinct) (tables : List Table) : ({ state with tables }).Distinct :=
+  distinct
+
 private theorem cancelTimer (distinct : state.Distinct) (timers : List Timer) :
     ({ state with timers, timerCanceled := true }).Distinct :=
   distinct
@@ -163,7 +166,7 @@ private theorem terminate (distinct : state.Distinct) (processId : PID) (reason 
   · split
     · refine (distinct'.same ?_).linkExit _ _ _; intro; rfl
     · exact distinct'
-  · refine (distinct.timers _).set ?_
+  · refine (show ({ state with timers := _, tables := _ } : State).Distinct from distinct).set ?_
     cases found : state.record processId with
     | none => simp [State.process, found]
     | some process => simpa [State.process, found] using distinct _ _ found
@@ -317,6 +320,15 @@ private theorem request (distinct : state.Distinct) (processId : PID) {β : Type
     simp only [State.request]
     repeat' split
     all_goals first | exact distinct | exact distinct.atomics _
+  | etsNew name =>
+    simp only [State.request]
+    generalize state.allocate processId = pair at allocated ⊢
+    obtain ⟨reference, after⟩ := pair
+    exact allocated.tables _
+  | ets reference op =>
+    simp only [State.request]
+    repeat' split
+    all_goals first | exact distinct | exact distinct.tables _
   | cancelTimer reference =>
     simp only [State.request]
     split
@@ -617,6 +629,7 @@ private structure State.Changes (processId : PID) (related : Option ProcessState
   sameTimerCanceled : state'.timerCanceled = state.timerCanceled
   samePublished : state'.published = state.published
   sameAtomics : state'.atomics = state.atomics
+  sameTables : state'.tables = state.tables
 
 /-- Two states that differ only in the record of a process, related by `related`. -/
 private abbrev State.Changed (processId : PID) (related : ProcessState → ProcessState → Prop)
@@ -676,7 +689,7 @@ private theorem process_get (changed : state.Changes processId related state') {
 
 private theorem set (changed : state.Changes processId related state') {other : PID} (differ : other ≠ processId)
     (process : ProcessState) : (state.set other process).Changes processId related (state'.set other process) := by
-  refine ⟨fun third differ' => ?_, ?_, changed.sameTimers, changed.sameElapsed, changed.samePersistent, changed.sameTimerCanceled, changed.samePublished, changed.sameAtomics⟩
+  refine ⟨fun third differ' => ?_, ?_, changed.sameTimers, changed.sameElapsed, changed.samePersistent, changed.sameTimerCanceled, changed.samePublished, changed.sameAtomics, changed.sameTables⟩
   · simp only [State.record_set]
     split
     · rfl
@@ -687,7 +700,7 @@ private theorem set (changed : state.Changes processId related state') {other : 
 private theorem setRelated (changed : state.Changes processId related state') {process process' : ProcessState}
     (related' : related (some process) (some process')) :
     (state.set processId process).Changes processId related (state'.set processId process') := by
-  refine ⟨fun third differ' => ?_, ?_, changed.sameTimers, changed.sameElapsed, changed.samePersistent, changed.sameTimerCanceled, changed.samePublished, changed.sameAtomics⟩
+  refine ⟨fun third differ' => ?_, ?_, changed.sameTimers, changed.sameElapsed, changed.samePersistent, changed.sameTimerCanceled, changed.samePublished, changed.sameAtomics, changed.sameTables⟩
   · simp only [State.record_set, differ', ↓reduceIte]
     exact changed.record_other differ'
   · simp only [State.record_set, ↓reduceIte]
@@ -695,7 +708,7 @@ private theorem setRelated (changed : state.Changes processId related state') {p
 
 private theorem remove (changed : state.Changes processId related state') {other : PID} (differ : other ≠ processId) :
     (state.remove other).Changes processId related (state'.remove other) := by
-  refine ⟨fun third differ' => ?_, ?_, changed.sameTimers, changed.sameElapsed, changed.samePersistent, changed.sameTimerCanceled, changed.samePublished, changed.sameAtomics⟩
+  refine ⟨fun third differ' => ?_, ?_, changed.sameTimers, changed.sameElapsed, changed.samePersistent, changed.sameTimerCanceled, changed.samePublished, changed.sameAtomics, changed.sameTables⟩
   · simp only [State.record_remove]
     split
     · rfl
@@ -716,7 +729,7 @@ private theorem modify (changed : state.Changes processId related state') {other
 private theorem modifyRelated (changed : state.Changes processId related state') {change : ProcessState → ProcessState}
     (keeps : related ((state.record processId).map change) ((state'.record processId).map change)) :
     (state.modify processId change).Changes processId related (state'.modify processId change) := by
-  refine ⟨fun third differ' => ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨fun third differ' => ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rw [State.record_modify, State.record_modify, ite_eq_right differ', ite_eq_right differ']
     exact changed.record_other differ'
   · rw [State.record_modify, State.record_modify, ite_eq_left rfl, ite_eq_left rfl]
@@ -727,26 +740,40 @@ private theorem modifyRelated (changed : state.Changes processId related state')
   · unfold State.modify; split <;> split <;> exact changed.sameTimerCanceled
   · unfold State.modify; split <;> split <;> exact changed.samePublished
   · unfold State.modify; split <;> split <;> exact changed.sameAtomics
+  · unfold State.modify; split <;> split <;> exact changed.sameTables
 
 private theorem atomics (changed : state.Changes processId related state') (atomics : List Atomics) :
     { state with atomics }.Changes processId related { state' with atomics } :=
   ⟨changed.others, changed.related, changed.sameTimers, changed.sameElapsed, changed.samePersistent,
-    changed.sameTimerCanceled, changed.samePublished, rfl⟩
+    changed.sameTimerCanceled, changed.samePublished, rfl, changed.sameTables⟩
+
+/-- Replacing the timers and the tables, in both. -/
+private theorem dropOwned (changed : state.Changes processId related state') (timers : List Timer)
+    (tables : List Table) :
+    { state with timers, tables }.Changes processId related { state' with timers, tables } :=
+  ⟨changed.others, changed.related, rfl, changed.sameElapsed, changed.samePersistent, changed.sameTimerCanceled,
+    changed.samePublished, changed.sameAtomics, rfl⟩
+
+private theorem tables (changed : state.Changes processId related state') (tables : List Table) :
+    { state with tables }.Changes processId related { state' with tables } :=
+  ⟨changed.others, changed.related, changed.sameTimers, changed.sameElapsed, changed.samePersistent,
+    changed.sameTimerCanceled, changed.samePublished, changed.sameAtomics, rfl⟩
 
 private theorem timers (changed : state.Changes processId related state') (timers : List Timer) :
     { state with timers }.Changes processId related { state' with timers } :=
-  ⟨changed.others, changed.related, rfl, changed.sameElapsed, changed.samePersistent, changed.sameTimerCanceled, changed.samePublished, changed.sameAtomics⟩
+  ⟨changed.others, changed.related, rfl, changed.sameElapsed, changed.samePersistent, changed.sameTimerCanceled, changed.samePublished, changed.sameAtomics, changed.sameTables⟩
 
 /-- Canceling a timer yet to fire, in both. -/
 private theorem cancelTimer (changed : state.Changes processId related state') (timers : List Timer) :
     { state with timers, timerCanceled := true }.Changes processId related { state' with timers, timerCanceled := true } :=
-  ⟨changed.others, changed.related, rfl, changed.sameElapsed, changed.samePersistent, rfl, changed.samePublished, changed.sameAtomics⟩
+  ⟨changed.others, changed.related, rfl, changed.sameElapsed, changed.samePersistent, rfl, changed.samePublished, changed.sameAtomics, changed.sameTables⟩
 
 /-- Publishing a state, in both. -/
 private theorem publish (changed : state.Changes processId related state') (other : PID) (published : Term) :
     (state.publish other published).Changes processId related (state'.publish other published) :=
   ⟨changed.others, changed.related, changed.sameTimers, changed.sameElapsed, changed.samePersistent,
-    changed.sameTimerCanceled, by simp only [State.publish, changed.samePublished], changed.sameAtomics⟩
+    changed.sameTimerCanceled, by simp only [State.publish, changed.samePublished], changed.sameAtomics,
+    changed.sameTables⟩
 
 /-- Publishing a recorded state, in both. -/
 private theorem publishRecorded (changed : state.Changes processId related state') (other : PID)
@@ -769,7 +796,7 @@ private theorem persistent (changed : state.Changes processId related state') (k
 private theorem stage (changed : state.Changes processId related state') (staged : Option Update) :
     { state with persistent.staged := staged }.Changes processId related { state' with persistent.staged := staged } :=
   ⟨changed.others, changed.related, changed.sameTimers, changed.sameElapsed, PersistentTerms.ext changed.table_eq rfl,
-    changed.sameTimerCanceled, changed.samePublished, changed.sameAtomics⟩
+    changed.sameTimerCanceled, changed.samePublished, changed.sameAtomics, changed.sameTables⟩
 
 private theorem commit (changed : state.Changes processId related state') :
     state.commit.Changes processId related state'.commit := by
@@ -777,7 +804,7 @@ private theorem commit (changed : state.Changes processId related state') :
   rw [changed.staged_eq]
   split
   · exact ⟨changed.others, changed.related, changed.sameTimers, changed.sameElapsed, by simp only [changed.table_eq],
-      changed.sameTimerCanceled, changed.samePublished, changed.sameAtomics⟩
+      changed.sameTimerCanceled, changed.samePublished, changed.sameAtomics, changed.sameTables⟩
   · exact changed
 
 /-- A signal falls back without changing the process, or only queues at it. -/
@@ -936,8 +963,8 @@ private theorem terminate (changed : state.Changes processId related state') (un
     {other : PID} (differ : other ≠ processId) (reason : Term) :
     (state.terminate other reason).Changes processId related (state'.terminate other reason) := by
   unfold State.terminate
-  simp only [changed.process_other differ, changed.sameTimers]
-  refine State.Changes.foldl (fun target changed' => ?_) _ ((changed.timers _).set differ _)
+  simp only [changed.process_other differ, changed.sameTimers, changed.sameTables]
+  refine State.Changes.foldl (fun target changed' => ?_) _ ((changed.dropOwned _ _).set differ _)
   rw [changed'.eagerLink unseen]
   split
   · exact (changed'.modify differ _).linkExit unseen _ _ _
@@ -1157,10 +1184,19 @@ private theorem request (changed : state.Changes processId related state') (unse
     obtain ⟨same, allocated⟩ := changed.allocate differ
     rw [same, allocated.sameAtomics]
     exact ⟨rfl, allocated.atomics _⟩
+  | etsNew name =>
+    simp only [State.request]
+    obtain ⟨same, allocated⟩ := changed.allocate differ
+    rw [same, allocated.sameTables]
+    exact ⟨rfl, allocated.tables _⟩
   | atomics reference op =>
     simp only [State.request, changed.sameAtomics]
     repeat' split
     all_goals first | exact ⟨rfl, changed⟩ | exact ⟨rfl, changed.atomics _⟩
+  | ets reference op =>
+    simp only [State.request, changed.sameTables]
+    repeat' split
+    all_goals first | exact ⟨rfl, changed⟩ | exact ⟨rfl, changed.tables _⟩
   | cancelTimer reference =>
     simp only [State.request, changed.sameTimers, changed.process_other differ]
     split
@@ -1847,12 +1883,13 @@ private theorem State.ext_records {state state' : State} (sorted : state.Sorted)
     (records : ∀ processId, state'.record processId = state.record processId)
     (timers : state'.timers = state.timers) (elapsed : state'.elapsed = state.elapsed)
     (shared : state'.persistent = state.persistent) (timerCanceled : state'.timerCanceled = state.timerCanceled)
-    (published : state'.published = state.published) (atomics : state'.atomics = state.atomics) :
+    (published : state'.published = state.published) (atomics : state'.atomics = state.atomics)
+    (tables : state'.tables = state.tables) :
     state' = state := by
   have processes : state'.processes = state.processes :=
     Sorted.ext sorted' sorted fun processId => by
       have := records processId; simpa [State.record, Kernel.lookup_eq] using this
-  exact State.ext processes timers shared atomics elapsed timerCanceled published
+  exact State.ext processes timers shared atomics tables elapsed timerCanceled published
 
 private theorem ProcessState.finished_live {process : ProcessState} (live : process.exiting = none) :
     process.finished = false := by
@@ -1906,7 +1943,7 @@ private theorem State.changed_forced {state : State} {processId : PID} {process 
     by_cases same : other = processId
     · subst same; simp [found, live, live']
     · simp [same]
-  refine ⟨fun other differ => ?_, ?_, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨fun other differ => ?_, ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   · rw [State.record_normalize' sorted', gone, State.record_set, ite_eq_right differ]
     conv => rhs; rw [← normalized]
     rw [State.record_normalize' sorted]
@@ -1929,7 +1966,7 @@ private theorem State.Changes.normalize_same {raw raw' : State} {processId : PID
   rw [found] at found'; cases found'
   refine State.ext_records (Sorted.normalize sorted) (Sorted.normalize sorted') (fun other => ?_)
     changed.sameTimers changed.sameElapsed changed.samePersistent changed.sameTimerCanceled changed.samePublished
-      changed.sameAtomics
+      changed.sameAtomics changed.sameTables
   rw [State.record_normalize' sorted', State.record_normalize' sorted, changed.gone unseen]
   by_cases equal : other = processId
   · subst equal
@@ -1966,7 +2003,7 @@ private theorem State.forced_close {raw raw' : State} {processId : PID} {process
       exact this
   refine (State.ext_records (Sorted.normalize sorted') (Sorted.normalize sortedSet) (fun other => ?_)
     changed.sameTimers.symm changed.sameElapsed.symm changed.samePersistent.symm changed.sameTimerCanceled.symm changed.samePublished.symm
-      changed.sameAtomics.symm)
+      changed.sameAtomics.symm changed.sameTables.symm)
   rw [State.record_normalize' sortedSet, gone, State.record_normalize' sorted', changed.gone unseen]
   by_cases equal : other = processId
   · subst equal
@@ -1986,12 +2023,12 @@ private theorem State.set_self {state : State} {processId : PID} {process : Proc
   State.ext_records sorted (Sorted.insertRecord sorted _ _) (fun other => by
     rw [State.record_set]; split
     · rename_i same; subst same; exact found.symm
-    · rfl) rfl rfl rfl rfl rfl rfl
+    · rfl) rfl rfl rfl rfl rfl rfl rfl
 
 private theorem State.set_set {state : State} {processId : PID} (sorted : state.Sorted)
     (first second : ProcessState) : (state.set processId first).set processId second = state.set processId second :=
   State.ext_records (Sorted.insertRecord sorted _ _) (Sorted.insertRecord (Sorted.insertRecord sorted _ _) _ _)
-    (fun other => by simp only [State.record_set]; split <;> rfl) rfl rfl rfl rfl rfl rfl
+    (fun other => by simp only [State.record_set]; split <;> rfl) rfl rfl rfl rfl rfl rfl rfl
 
 private theorem State.append_set {state : State} {processId : PID} (sorted : state.Sorted)
     (process : ProcessState) (source : PID) (message : Term) :
@@ -2539,7 +2576,7 @@ private theorem normalize_ended {change : ProcessState → ProcessState}
     (sorted : state.Sorted) (sorted' : state'.Sorted) : state'.normalize = state.normalize := by
   refine State.ext_records (Sorted.normalize sorted) (Sorted.normalize sorted') (fun other => ?_)
     changed.sameTimers changed.sameElapsed changed.samePersistent changed.sameTimerCanceled changed.samePublished
-      changed.sameAtomics
+      changed.sameAtomics changed.sameTables
   rw [State.record_normalize' sorted', State.record_normalize' sorted, changed.gone unseen]
   by_cases equal : other = processId
   · subst equal
@@ -2568,7 +2605,7 @@ private theorem terminateSelf
       by_cases equal : other = processId
       · subst equal; rw [missing, missing']
       · exact changed.record_other equal) changed.sameTimers changed.sameElapsed changed.samePersistent
-        changed.sameTimerCanceled changed.samePublished changed.sameAtomics
+        changed.sameTimerCanceled changed.samePublished changed.sameAtomics changed.sameTables
     rw [same]
   have processOf : state.process processId = process := by simp [State.process, found]
   have processOf' : state'.process processId = ownChange pdict refCounter mailbox process := by
@@ -2577,8 +2614,8 @@ private theorem terminateSelf
   have endedChanged : (state.terminate processId reason).Changed processId ended
       (state'.terminate processId reason) := by
     unfold State.terminate
-    simp only [processOf, processOf', changed.sameTimers]
-    refine State.Changes.foldl (fun target changed' => ?_) _ ⟨fun other differ => ?_, ?_, rfl, changed.sameElapsed, changed.samePersistent, changed.sameTimerCanceled, changed.samePublished, changed.sameAtomics⟩
+    simp only [processOf, processOf', changed.sameTimers, changed.sameTables]
+    refine State.Changes.foldl (fun target changed' => ?_) _ ⟨fun other differ => ?_, ?_, rfl, changed.sameElapsed, changed.samePersistent, changed.sameTimerCanceled, changed.samePublished, changed.sameAtomics, rfl⟩
     · rw [changed'.eagerLink unseen]
       split
       · refine (State.Changed.modifyRelated changed' fun {first second} related => ?_).linkExit unseen _ _ _
@@ -2912,10 +2949,19 @@ private theorem requestSelf
     obtain ⟨same, allocated⟩ := allocated
     rw [same, allocated.sameAtomics]
     exact ⟨rfl, allocated.atomics _⟩
+  | etsNew name =>
+    simp only [State.request]
+    obtain ⟨same, allocated⟩ := allocated
+    rw [same, allocated.sameTables]
+    exact ⟨rfl, allocated.tables _⟩
   | atomics reference op =>
     simp only [State.request, changed.sameAtomics]
     repeat' split
     all_goals first | exact ⟨rfl, changed⟩ | exact ⟨rfl, changed.atomics _⟩
+  | ets reference op =>
+    simp only [State.request, changed.sameTables]
+    repeat' split
+    all_goals first | exact ⟨rfl, changed⟩ | exact ⟨rfl, changed.tables _⟩
   | cancelTimer reference =>
     simp only [State.request, changed.sameTimers, processOf, processOf', queueChange]
     split
@@ -3016,7 +3062,7 @@ private theorem terminateQueue
       by_cases equal : other = processId
       · subst equal; rw [missing, missing']
       · exact changed.record_other equal) changed.sameTimers changed.sameElapsed changed.samePersistent
-        changed.sameTimerCanceled changed.samePublished changed.sameAtomics
+        changed.sameTimerCanceled changed.samePublished changed.sameAtomics changed.sameTables
     rw [same]
   have processOf : state.process processId = process := by simp [State.process, found]
   have processOf' : state'.process processId = queueChange queue mailbox links process := by
@@ -3024,11 +3070,11 @@ private theorem terminateQueue
   have endedChanged : (state.terminate processId reason).Changed processId ended
       (state'.terminate processId reason) := by
     unfold State.terminate
-    simp only [processOf, processOf', changed.sameTimers, queueChange, exitLinks]
+    simp only [processOf, processOf', changed.sameTimers, changed.sameTables, queueChange, exitLinks]
     obtain ⟨⟨rest, queued⟩, -⟩ := queued
     rw [queued, requests _ _ fun entry kept => by
       obtain ⟨_, signal⟩ := entry; cases signal <;> simp_all]
-    refine State.Changes.foldl (fun target changed' => ?_) _ ⟨fun other differ => ?_, ?_, rfl, changed.sameElapsed, changed.samePersistent, changed.sameTimerCanceled, changed.samePublished, changed.sameAtomics⟩
+    refine State.Changes.foldl (fun target changed' => ?_) _ ⟨fun other differ => ?_, ?_, rfl, changed.sameElapsed, changed.samePersistent, changed.sameTimerCanceled, changed.samePublished, changed.sameAtomics, rfl⟩
     · rw [changed'.eagerLink unseen]
       split
       · refine (State.Changed.modifyRelated changed' fun {first second} related => ?_).linkExit unseen _ _ _
@@ -4094,7 +4140,7 @@ private theorem State.normalize_set_clean {state : State} {processId : PID} {pro
     by_cases same : other = processId
     · subst same; simp [found, live, live']
     · simp [same]
-  refine State.ext_records sorted' (Sorted.normalize sorted') (fun other => ?_) rfl rfl rfl rfl rfl rfl
+  refine State.ext_records sorted' (Sorted.normalize sorted') (fun other => ?_) rfl rfl rfl rfl rfl rfl rfl
   rw [State.record_normalize' sorted', gone, State.record_set]
   by_cases same : other = processId
   · subst same
@@ -4506,7 +4552,7 @@ private theorem Config.forced_handle_other {elapsed : PID → Nat → Nat} {conf
             (by simp [State.record_set, Ne.symm differ, found])]
         refine (State.ext_records (Sorted.insertRecord (Sorted.insertRecord sorted _ _) _ _)
           (Sorted.insertRecord (Sorted.insertRecord (Sorted.insertRecord sorted _ _) _ _) _ _) (fun third => ?_)
-          rfl rfl rfl rfl rfl rfl)
+          rfl rfl rfl rfl rfl rfl rfl)
         simp only [State.record_set]
         by_cases atTarget : third = processId
         · subst atTarget
@@ -4592,7 +4638,7 @@ private theorem State.Changes.forced_of_same {state state' : State} {processId :
     (live : ∀ process, state.record processId = some process → process.exiting = none)
     (exiting : ∀ process, (change process).exiting = process.exiting) :
     state.Changed processId (ChangedAs processId ok change) state' := by
-  refine ⟨changed.others, ?_, changed.sameTimers, changed.sameElapsed, changed.samePersistent, changed.sameTimerCanceled, changed.samePublished, changed.sameAtomics⟩
+  refine ⟨changed.others, ?_, changed.sameTimers, changed.sameElapsed, changed.samePersistent, changed.sameTimerCanceled, changed.samePublished, changed.sameAtomics, changed.sameTables⟩
   rcases changed.records with ⟨first, second⟩ | ⟨process, process', first, second, ok', rfl⟩
   · rw [first, second]; exact .none
   · rw [first, second]
@@ -4653,7 +4699,7 @@ private theorem Config.own_handle_square {elapsed : PID → Nat → Nat} {state 
   have changed : state.Changed processId (Same (OwnOk ok (process.pdict, process.recorded) process.refCounter) change)
       (state.set processId (change process)) :=
     ⟨fun other differ => by rw [State.record_set, ite_eq_right differ],
-      by rw [State.record_set, ite_eq_left rfl, found]; exact .some ⟨⟨ok', rfl, rfl⟩, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl⟩
+      by rw [State.record_set, ite_eq_left rfl, found]; exact .some ⟨⟨ok', rfl, rfl⟩, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   obtain ⟨task₀, transition, lookup₀, head, rfl⟩ := Config.stepOf_handle step'
   rw [lookup] at lookup₀; cases lookup₀
   have processOf : state.process processId = process := by simp [State.process, found]
@@ -5239,6 +5285,8 @@ private theorem timers (unborn : state.Unborn) (timers : List Timer) : ({ state 
 
 private theorem atomics (unborn : state.Unborn) (atomics : List Atomics) : ({ state with atomics }).Unborn := unborn
 
+private theorem tables (unborn : state.Unborn) (tables : List Table) : ({ state with tables }).Unborn := unborn
+
 private theorem cancelTimer (unborn : state.Unborn) (timers : List Timer) :
     ({ state with timers, timerCanceled := true }).Unborn := unborn
 
@@ -5482,6 +5530,15 @@ private theorem request (unborn : state.Unborn) (processId : PID) {β : Type} (n
     simp only [State.request]
     repeat' split
     all_goals first | exact unborn | exact unborn.atomics _
+  | etsNew name =>
+    simp only [State.request]
+    generalize state.allocate processId = pair at allocated ⊢
+    obtain ⟨reference, after⟩ := pair
+    exact allocated.tables _
+  | ets reference op =>
+    simp only [State.request]
+    repeat' split
+    all_goals first | exact unborn | exact unborn.tables _
   | cancelTimer reference =>
     simp only [State.request]
     split
@@ -5963,6 +6020,9 @@ private theorem timers (covers : state.Covers watcher reference count) (timers :
 private theorem atomics (covers : state.Covers watcher reference count) (atomics : List Atomics) :
     ({ state with atomics }).Covers watcher reference count := covers
 
+private theorem tables (covers : state.Covers watcher reference count) (tables : List Table) :
+    ({ state with tables }).Covers watcher reference count := covers
+
 private theorem cancelTimer (covers : state.Covers watcher reference count) (timers : List Timer) :
     ({ state with timers, timerCanceled := true }).Covers watcher reference count := covers
 
@@ -6150,6 +6210,13 @@ private theorem request (covers : state.Covers watcher reference count) (shape :
     simp only [State.request]
     repeat' split
     all_goals first | exact covers | exact covers.atomics _
+  | etsNew name =>
+    simp only [State.request]
+    exact allocated.tables _
+  | ets reference' op =>
+    simp only [State.request]
+    repeat' split
+    all_goals first | exact covers | exact covers.tables _
   | cancelTimer reference' =>
     simp only [State.request]
     split
@@ -6499,7 +6566,7 @@ private theorem Config.handle_own_square {elapsed : PID → Nat → Nat} {state 
   let change' := queueChange queue mailbox links
   have changed : state.Changed processId (Same (Queued entry) change') (state.set processId (change' process)) :=
     ⟨fun other differ => by rw [State.record_set, ite_eq_right differ],
-      by rw [State.record_set, ite_eq_left rfl, found]; exact .some ⟨⟨⟨rest, queued⟩, bound⟩, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl⟩
+      by rw [State.record_set, ite_eq_left rfl, found]; exact .some ⟨⟨⟨rest, queued⟩, bound⟩, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   have unseen := change.unseen linking
   have within' : (state.set processId (change' process)).Within elapsed := within.set _ _
   have fresh : Kernel.append processId [process.children + 1] ≠ processId := by
@@ -7289,7 +7356,7 @@ private theorem State.normalize_push_inert {state : State} (sorted : state.Sorte
     · simp [State.gone, State.alive, State.record_set, same]
   have sorted' : (state.set processId { process with queue := Kernel.append process.queue [entry] }).Sorted :=
     Lynx.Concurrent.Sorted.insertRecord sorted processId _
-  refine State.ext_records (Sorted.normalize sorted) (Sorted.normalize sorted') (fun other => ?_) rfl rfl rfl rfl rfl rfl
+  refine State.ext_records (Sorted.normalize sorted) (Sorted.normalize sorted') (fun other => ?_) rfl rfl rfl rfl rfl rfl rfl
   rw [State.record_normalize' sorted', State.record_normalize' sorted, gone, State.record_set]
   split
   · rename_i same; subst same
@@ -7500,7 +7567,7 @@ private theorem Config.forced_phase_square {elapsed : PID → Nat → Nat} {conf
     eagerExit := by rintro _ _ source ⟨downs, rfl, -⟩ live; simp [liveRecord, withDowns] at live
     unpark := by rintro _ _ ⟨downs, rfl, -⟩ unparked; simp [withDowns, parked] at unparked }
   have changed : state.Changes processId related (state.set processId (popDown process)).normalize := by
-    refine ⟨fun other differ => ?_, ⟨rest, by rw [record, processDowns], ?_⟩, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    refine ⟨fun other differ => ?_, ⟨rest, by rw [record, processDowns], ?_⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
     · rw [records₀, ite_eq_right differ]
     · rw [records₀, ite_eq_left rfl, ← processDowns]
       simp only [Option.filter]
@@ -7575,7 +7642,7 @@ private theorem Config.forced_phase_square {elapsed : PID → Nat → Nat} {conf
     exact .inl ⟨event', by rw [← popped] at stepped; exact stepped⟩
   rw [rewriteTask_missing missing, rewriteTask_missing (lookup₁.trans missing), ← popped] at stepped
   have goneRaw : raw'.gone = raw.gone := changedRaw.gone unseen
-  obtain ⟨othersRaw, ⟨downs, foundRaw, foundRaw'⟩, timersRaw, elapsedRaw, sharedRaw, canceledRaw, publishedRaw, atomicsRaw⟩ :=
+  obtain ⟨othersRaw, ⟨downs, foundRaw, foundRaw'⟩, timersRaw, elapsedRaw, sharedRaw, canceledRaw, publishedRaw, atomicsRaw, tablesRaw⟩ :=
     changedRaw
   -- The record the phase pops, which may have forgotten `DOWN`s after the one it sends.
   let current := withDowns ((reference, watcher) :: downs)
@@ -7598,7 +7665,7 @@ private theorem Config.forced_phase_square {elapsed : PID → Nat → Nat} {conf
     rw [stepped]
     congr 3
     refine State.ext_records (Sorted.normalize withinRaw.1) (Sorted.normalize withinRaw'.1) (fun other => ?_)
-      timersRaw elapsedRaw sharedRaw canceledRaw publishedRaw atomicsRaw
+      timersRaw elapsedRaw sharedRaw canceledRaw publishedRaw atomicsRaw tablesRaw
     by_cases same : other = processId
     · subst same
       rw [afterRaw, State.record_normalize' withinRaw.1, foundRaw, Option.map_some,
@@ -7663,6 +7730,7 @@ private theorem Config.forced_phase_square {elapsed : PID → Nat → Nat} {conf
       (by simpa [State.normalize_eq, State.set] using canceledRaw)
       (by simpa [State.normalize_eq, State.set] using publishedRaw)
       (by simpa [State.normalize_eq, State.set] using atomicsRaw)
+      (by simpa [State.normalize_eq, State.set] using tablesRaw)
     rw [State.record_normalize' sortedPopped, gonePopped, State.record_set]
     split
     · rename_i same; subst same
@@ -7808,7 +7876,7 @@ private theorem unnoticed_eq : Unnoticed (fun first second : Option ProcessState
 
 private theorem State.Changes.self (state : State) (processId : PID) :
     state.Changes processId (fun first second => first = second) state :=
-  ⟨fun _ _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨fun _ _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 private theorem State.Changes.eq_self {state state' : State} {processId : PID} (sorted : state.Sorted)
     (sorted' : state'.Sorted) (changed : state.Changes processId (fun first second => first = second) state') :
@@ -7818,7 +7886,7 @@ private theorem State.Changes.eq_self {state state' : State} {processId : PID} (
       · subst same; exact changed.related.symm
       · exact changed.others other same)
     changed.sameTimers changed.sameElapsed changed.samePersistent changed.sameTimerCanceled changed.samePublished
-      changed.sameAtomics
+      changed.sameAtomics changed.sameTables
 
 private theorem State.handle_resumes_none (state : State) (processId : PID) (entry : Entry) :
     (state.handle processId none entry).2.1 = none := by

@@ -27,6 +27,7 @@ private structure Effect where
   timers : Option (List Timer → List Timer) := none
   persistent : Option (PersistentTerms → PersistentTerms) := none
   atomics : Option (List Atomics → List Atomics) := none
+  tables : Option (List Table → List Table) := none
   /-- Whether it cancels a timer yet to fire, whose reply reads the time elapsed. -/
   timerCanceled : Bool := false
   published : Option (List (PID × Term) → List (PID × Term)) := none
@@ -79,6 +80,7 @@ private def Effect.apply (effect : Effect) (state : State) : State :=
       timers := (effect.timers.getD id) state.timers
       persistent := (effect.persistent.getD id) state.persistent
       atomics := (effect.atomics.getD id) state.atomics
+      tables := (effect.tables.getD id) state.tables
       timerCanceled := effect.timerCanceled || state.timerCanceled
       published := (effect.published.getD id) state.published }
 
@@ -122,6 +124,10 @@ private def Effect.andThen (first second : Effect) : Effect where
     | some change, some change' => some (change' ∘ change)
     | some change, none => some change
     | none, change' => change'
+  tables := match first.tables, second.tables with
+    | some change, some change' => some (change' ∘ change)
+    | some change, none => some change
+    | none, change' => change'
   timerCanceled := first.timerCanceled || second.timerCanceled
   published := match first.published, second.published with
     | some change, some change' => some (change' ∘ change)
@@ -160,6 +166,11 @@ private theorem Effect.atomics_andThen (first second : Effect) :
     ((first.andThen second).atomics.getD id) = (second.atomics.getD id) ∘ (first.atomics.getD id) := by
   simp only [Effect.andThen]
   cases first.atomics <;> cases second.atomics <;> rfl
+
+private theorem Effect.tables_andThen (first second : Effect) :
+    ((first.andThen second).tables.getD id) = (second.tables.getD id) ∘ (first.tables.getD id) := by
+  simp only [Effect.andThen]
+  cases first.tables <;> cases second.tables <;> rfl
 
 private theorem Effect.published_andThen (first second : Effect) :
     ((first.andThen second).published.getD id) = (second.published.getD id) ∘ (first.published.getD id) := by
@@ -568,9 +579,10 @@ private structure Realizes (effect : Effect) (before after : State) : Prop where
   timerCanceled : after.timerCanceled = (effect.timerCanceled || before.timerCanceled)
   published : after.published = (effect.published.getD id) before.published
   atomics : after.atomics = (effect.atomics.getD id) before.atomics
+  tables : after.tables = (effect.tables.getD id) before.tables
 
 private theorem Realizes.refl (state : State) : Realizes {} state state :=
-  ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 private theorem Realizes.andThen {first second : Effect} {before middle after : State}
     (one : Realizes first before middle) (two : Realizes second middle after) :
@@ -581,11 +593,12 @@ private theorem Realizes.andThen {first second : Effect} {before middle after : 
     by rw [two.timerCanceled, one.timerCanceled]; simp only [Effect.andThen]
        cases first.timerCanceled <;> cases second.timerCanceled <;> rfl,
     by rw [two.published, one.published, Effect.published_andThen]; rfl,
-    by rw [two.atomics, one.atomics, Effect.atomics_andThen]; rfl⟩
+    by rw [two.atomics, one.atomics, Effect.atomics_andThen]; rfl,
+    by rw [two.tables, one.tables, Effect.tables_andThen]; rfl⟩
 
 private theorem Realizes.modify (state : State) (processId : PID) (change : ProcessState → ProcessState) :
     Realizes (Effect.modify processId change) state (state.modify processId change) := by
-  refine ⟨fun other => ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨fun other => ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rw [Effect.record_modify]
     unfold State.modify
     split
@@ -598,6 +611,7 @@ private theorem Realizes.modify (state : State) (processId : PID) (change : Proc
       by_cases same : other = processId
       · subst same; simp [missing]
       · simp [same]
+  · unfold State.modify; split <;> rfl
   · unfold State.modify; split <;> rfl
   · unfold State.modify; split <;> rfl
   · unfold State.modify; split <;> rfl
@@ -619,7 +633,7 @@ private def Effect.retime (change : List Timer → List Timer) : Effect := { tim
 
 private theorem Realizes.retime (state : State) (change : List Timer → List Timer) :
     Realizes (Effect.retime change) state { state with timers := change state.timers } :=
-  ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Canceling a timer yet to fire: changing the timers, whose reply reads the time elapsed. -/
 private def Effect.cancelTimer (change : List Timer → List Timer) : Effect :=
@@ -628,7 +642,7 @@ private def Effect.cancelTimer (change : List Timer → List Timer) : Effect :=
 private theorem Realizes.cancelTimer (state : State) (change : List Timer → List Timer) :
     Realizes (Effect.cancelTimer change) state
       { state with timers := change state.timers, timerCanceled := true } :=
-  ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Publishing a state: changing only the published states. -/
 private def Effect.publish (processId : PID) (published : Term) : Effect :=
@@ -637,21 +651,21 @@ private def Effect.publish (processId : PID) (published : Term) : Effect :=
 
 private theorem Realizes.publish (state : State) (processId : PID) (published : Term) :
     Realizes (Effect.publish processId published) state (state.publish processId published) :=
-  ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Changing only the persistent terms. -/
 private def Effect.reshare (change : PersistentTerms → PersistentTerms) : Effect := { persistent := some change }
 
 private theorem Realizes.reshare (state : State) (change : PersistentTerms → PersistentTerms) :
     Realizes (Effect.reshare change) state { state with persistent := change state.persistent } :=
-  ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Changing only the arrays of atomics. -/
 private def Effect.reatomize (change : List Atomics → List Atomics) : Effect := { atomics := some change }
 
 private theorem Realizes.reatomize (state : State) (change : List Atomics → List Atomics) :
     Realizes (Effect.reatomize change) state { state with atomics := change state.atomics } :=
-  ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-! ### Arrays of atomics: a change of one array -/
 
@@ -707,6 +721,13 @@ private theorem AtomicsChange.comm {reference reference' : List Nat} {change cha
       · by_cases second : entry.reference = reference'
         · simp [second, Ne.symm differ]
         · simp [first, second]
+
+/-- Changing only the ETS tables. -/
+private def Effect.retable (change : List Table → List Table) : Effect := { tables := some change }
+
+private theorem Realizes.retable (state : State) (change : List Table → List Table) :
+    Realizes (Effect.retable change) state { state with tables := change state.tables } :=
+  ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Queue a signal at a record. -/
 private def queueAt (source : PID) (signal : Signal) (process : ProcessState) : ProcessState :=
@@ -881,7 +902,7 @@ private def Effect.put (processId : PID) (process : ProcessState) : Effect :=
 
 private theorem Realizes.put (state : State) (processId : PID) (process : ProcessState) :
     Realizes (Effect.put processId process) state (state.set processId process) := by
-  refine ⟨fun other => ?_, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨fun other => ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   rw [State.record_set]
   by_cases same : other = processId
   · subst same; simp [Effect.put, Effect.record, changeOf]
@@ -936,6 +957,19 @@ private def State.eagerExitEffect (processId : PID) (reason : Term) (state : Sta
         { exiting with links := Kernel.filter (· != target) exiting.links } }).linkExitEffect processId target reason)
   else {}
 
+/-- What a process drops as it ends: the timers to it, changing them only when
+one is to it, as its frames say, and the ETS tables it owns. -/
+private def State.dropOwnedEffect (state : State) (processId : PID) : Effect :=
+  (if Kernel.any state.timers (·.destination == processId) then
+      Effect.retime (Kernel.filter (·.destination != processId)) else {}).andThen
+    (.retable (Kernel.filter (·.owner != processId)))
+
+private theorem State.dropOwnedEffect_record (state : State) (processId other : PID) :
+    (state.dropOwnedEffect processId).record other = id := by
+  unfold State.dropOwnedEffect
+  rw [Effect.record_andThen]
+  split <;> rfl
+
 /-- The effect of `State.terminate`. -/
 private def State.terminateEffect (state : State) (processId : PID) (reason : Term) : Effect :=
   let process := state.process processId
@@ -945,22 +979,20 @@ private def State.terminateEffect (state : State) (processId : PID) (reason : Te
     | .link | .monitor _ | .isAlive => true
     | _ => false) process.queue
   let retimed : State := { state with timers := Kernel.filter (·.destination != processId) state.timers }
+  let retimed : State := { retimed with tables := Kernel.filter (·.owner != processId) state.tables }
   let ended := retimed.set processId { process with
     mailbox := [], queue, parked := none, exiting := some { reason, links, downs := process.monitors } }
   let exit (state : State) (target : PID) : State := if state.eagerLink processId target reason then
       (state.modify processId fun process => { process with exiting := process.exiting.map fun exiting =>
         { exiting with links := Kernel.filter (· != target) exiting.links } }).linkExit processId target reason
     else state
-  -- It changes the timers only when one is to the process, as its frames say.
-  let retime := if Kernel.any state.timers (·.destination == processId) then
-      Effect.retime (Kernel.filter (·.destination != processId)) else {}
-  (retime.andThen (Effect.put processId { process with
+  ((state.dropOwnedEffect processId).andThen (Effect.put processId { process with
     mailbox := [], queue, parked := none, exiting := some { reason, links, downs := process.monitors } })).andThen
     (chainEffect exit (State.eagerExitEffect processId reason) ended links)
 
 private theorem Realizes.terminate (state : State) (processId : PID) (reason : Term) :
     Realizes (state.terminateEffect processId reason) state (state.terminate processId reason) := by
-  unfold State.terminateEffect State.terminate
+  unfold State.terminateEffect State.dropOwnedEffect State.terminate
   simp only [Kernel.foldl_eq]
   have retimed : Realizes (if Kernel.any state.timers (·.destination == processId) then
       Effect.retime (Kernel.filter (·.destination != processId)) else {}) state
@@ -972,7 +1004,8 @@ private theorem Realizes.terminate (state : State) (processId : PID) (reason : T
         simp only [Kernel.filter_eq, Kernel.any_eq, Bool.not_eq_true, List.any_eq_false] at none ⊢
         exact List.filter_eq_self.mpr fun timer mem => by simpa using none timer mem
       rw [kept]; exact Realizes.refl _
-  refine (retimed.andThen (Realizes.put _ _ _)).andThen (Realizes.foldl (fun state target => ?_) _ _)
+  refine ((retimed.andThen (Realizes.retable _ _)).andThen (Realizes.put _ _ _)).andThen
+    (Realizes.foldl (fun state target => ?_) _ _)
   unfold State.eagerExitEffect
   split
   · exact (Realizes.modify _ _ _).andThen (Realizes.linkExit _ _ _ _)
@@ -1109,6 +1142,19 @@ private def State.requestEffect (state : State) (processId : PID) : Request → 
               if other.reference == reference then { other with cells } else other)
           | _ => {}
       | none => {}
+  | .etsNew name =>
+      let (reference, _) := state.allocate processId
+      (allocateEffect processId).andThen
+        (.retable (SortBy.insert (·.reference) refBefore { reference, owner := processId, name }))
+  | .ets reference op =>
+      match Kernel.find? (·.reference == reference) state.tables with
+      | some table =>
+          match table.apply processId op with
+          | some (_, some objects) => .retable (Kernel.map fun other =>
+              if other.reference == reference then { other with objects } else other)
+          | some (_, none) => if op matches .drop then .retable (Kernel.filter (·.reference != reference)) else {}
+          | none => {}
+      | none => {}
   | .record recorded => .modify processId fun process => { process with recorded := some recorded }
   | .choose _ => {}
   | .iterate .. => {}
@@ -1195,6 +1241,19 @@ private theorem Realizes.request (state : State) (processId : PID) (next : Term 
   | atomicsNew signed size =>
     simp only [State.requestEffect, State.request]
     exact (Realizes.allocate _ _).andThen (Realizes.reatomize _ _)
+  | etsNew name =>
+    simp only [State.requestEffect, State.request]
+    exact (Realizes.allocate _ _).andThen (Realizes.retable _ _)
+  | ets reference op =>
+    simp only [State.requestEffect, State.request]
+    cases Kernel.find? (·.reference == reference) state.tables with
+    | none => exact Realizes.refl _
+    | some table =>
+      simp only
+      rcases table.apply processId op with _ | ⟨reply, _ | objects⟩
+      · exact Realizes.refl _
+      · cases op <;> dsimp only <;> first | exact Realizes.retable _ _ | exact Realizes.refl _
+      · exact Realizes.retable _ _
   | atomics reference op =>
     simp only [State.requestEffect, State.request]
     cases Kernel.find? (·.reference == reference) state.atomics with
@@ -1459,7 +1518,7 @@ private theorem Realizes.fire (state : State) (timer : Timer) :
 private def State.commitEffect (state : State) : Effect := .reshare fun _ => state.commit.persistent
 
 private theorem Realizes.commit (state : State) : Realizes state.commitEffect state state.commit := by
-  refine ⟨fun _ => ?_, ?_, ?_, rfl, ?_, ?_, ?_⟩ <;> unfold State.commit <;> split <;> rfl
+  refine ⟨fun _ => ?_, ?_, ?_, rfl, ?_, ?_, ?_, ?_⟩ <;> unfold State.commit <;> split <;> rfl
 
 /-- Committing reads only the persistent terms. -/
 private theorem State.commitEffect_congr {state other : State} (table : other.persistent.table = state.persistent.table)
@@ -1531,7 +1590,7 @@ private def Task.ownEffect (state : State) (processId : PID) : Task α → Effec
 
 private theorem Realizes.remove (state : State) (processId : PID) :
     Realizes { records := [(processId, fun _ => none)] } state (state.remove processId) := by
-  refine ⟨fun other => ?_, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨fun other => ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   rw [State.record_remove]
   by_cases same : other = processId
   · subst same; simp [Effect.record, changeOf]
@@ -3311,17 +3370,13 @@ private theorem Effect.InFrames.terminateStep (state : State) (processId : PID) 
     rw [Effect.record_andThen]
     have put : ∀ (process : ProcessState), (Effect.put processId process).record other = id := fun _ => by
       simp [Effect.put, Effect.record, changeOf, Ne.symm differ]
-    rw [put]
-    split <;> rfl
+    rw [put, State.dropOwnedEffect_record]; rfl
   case chain =>
     refine (Effect.InFrames.eagerExits processId reason exit realizes keepsEnded links _ ?dead).congr ?records
     case dead => simp [State.alive, State.record_set]
     case records =>
       intro other
-      rw [Effect.record_apply, Effect.record_andThen, State.record_set]
-      have retimed : (if Kernel.any state.timers (·.destination == processId) then
-          Effect.retime (Kernel.filter (·.destination != processId)) else {}).record other = id := by split <;> rfl
-      rw [retimed]
+      rw [Effect.record_apply, Effect.record_andThen, State.record_set, State.dropOwnedEffect_record]
       by_cases same : other = processId
       · subst same; simp [Effect.put, Effect.record, changeOf]
       · simp [Effect.put, Effect.record, changeOf, Ne.symm same, same, State.record]
@@ -3843,10 +3898,10 @@ private theorem State.terminateEffect_congr {state other : State} {processId : P
       other.eagerLink processId target reason = state.eagerLink processId target reason) :
     other.terminateEffect processId reason = state.terminateEffect processId reason := by
   -- The link exits are decided once the process ended, which changes only its own record.
-  have ended : ∀ (state : State) (timers : List Timer) (record : ProcessState), record.exiting.isSome →
-      ∀ target, ({ state with timers }.set processId record).eagerLink processId target reason =
-        if target = processId then false else state.eagerLink processId target reason := by
-    intro state timers record exiting target
+  have ended : ∀ (state : State) (timers : List Timer) (tables : List Table) (record : ProcessState),
+      record.exiting.isSome → ∀ target, ({ state with timers, tables }.set processId record).eagerLink processId target
+        reason = if target = processId then false else state.eagerLink processId target reason := by
+    intro state timers tables record exiting target
     split
     · rename_i same; subst same
       simp only [State.eagerLink, State.alive, State.record_set, ↓reduceIte]
@@ -3854,14 +3909,14 @@ private theorem State.terminateEffect_congr {state other : State} {processId : P
     · rename_i differ
       simp only [State.eagerLink, State.alive, State.process, State.record_set, differ, ↓reduceIte]
       rfl
-  unfold State.terminateEffect
+  unfold State.terminateEffect State.dropOwnedEffect
   dsimp only
   rw [process, timed]
   erw [chainEffect_eagerExit processId reason _ _ (by simp [State.alive, State.record_set]),
     chainEffect_eagerExit processId reason _ _ (by simp [State.alive, State.record_set])]
   congr 1
   refine eagerChain_congr fun target mem => ?_
-  rw [ended _ _ _ rfl, ended _ _ _ rfl]
+  rw [ended _ _ _ _ rfl, ended _ _ _ _ rfl]
   split
   · rfl
   · rename_i differ
@@ -5644,9 +5699,9 @@ private theorem State.terminateEffect_clean {state : State} {processId : PID} (r
   unfold State.terminateEffect
   dsimp only
   refine CleanOutside.andThen ?_
-  generalize hfirst : (if Kernel.any state.timers (·.destination == processId) = true then
-      Effect.retime (Kernel.filter (·.destination != processId)) else {}) = retime
-  have untimed : ∀ other, retime.record other = id := fun other => by rw [← hfirst]; split <;> rfl
+  generalize hfirst : state.dropOwnedEffect processId = retime
+  have untimed : ∀ other, retime.record other = id := fun other => by
+    rw [← hfirst]; exact State.dropOwnedEffect_record _ _ _
   -- After the process ends: its record is replaced by one that ended, and the others are as they were.
   have recordOf : ∀ (record : ProcessState) other, other ≠ processId →
       ((retime.andThen (Effect.put processId record)).apply state).record other = state.record other := by
@@ -6297,9 +6352,11 @@ private theorem NoNewLinks.terminate {state : State} {processId : PID} (reason :
   have same : state.process processId = process := by simp [State.process, found]
   unfold State.terminateEffect
   dsimp only
-  refine NoNewLinks.andThen (NoNewLinks.andThen (NoNewLinks.retimeIf _ _ _) ?_) ?_
+  refine NoNewLinks.andThen (NoNewLinks.andThen ?_ ?_) ?_
+  · unfold State.dropOwnedEffect
+    exact NoNewLinks.andThen (NoNewLinks.retimeIf _ _ _) (NoNewLinks.recordless rfl _)
   · refine NoNewLinks.put (original := process) ?_ fun entry mem _ => ?_
-    · split <;> simp only [Effect.record_apply, Effect.record_retime, id, found] <;> rfl
+    · simp only [Effect.record_apply, State.dropOwnedEffect_record, id, found]
     · simp only [Kernel.filter_eq, List.mem_filter, same] at mem; exact mem.1
   · erw [chainEffect_eagerExit processId reason _ _ (by simp [State.alive, State.record_set])]
     exact NoNewLinks.eagerChain _ _ _ _
@@ -6582,16 +6639,17 @@ private theorem Config.timersFramed {state : State} {tasks : List (PID × Task �
       have alive := confined.1.1
       have recorded : (Effect.publishRecorded processId (state.process processId).recorded).Untimed := by
         cases (state.process processId).recorded <;> rfl
-      unfold State.endEffect State.terminateEffect
+      unfold State.endEffect State.terminateEffect State.dropOwnedEffect
       dsimp only
       erw [chainEffect_eagerExit processId reason _ _ (by simp [State.alive, State.record_set])]
       refine ⟨fun none => ?_, fun timers other any => ?_⟩
       · rw [flag] at none
-        refine Effect.Untimed.andThen (Effect.Untimed.andThen (Effect.Untimed.andThen ?_ (Effect.Untimed.put _ _))
-          (eagerChain_untimed _ _ _)) recorded
+        refine Effect.Untimed.andThen (Effect.Untimed.andThen (Effect.Untimed.andThen
+          (Effect.Untimed.andThen ?_ rfl) (Effect.Untimed.put _ _)) (eagerChain_untimed _ _ _)) recorded
         rw [ite_eq_right (by rw [none]; exact Bool.false_ne_true)]; exact Effect.Untimed.empty
-      · rw [Effect.timers_andThen, Effect.timers_andThen, Effect.timers_andThen, recorded.getD,
-          (eagerChain_untimed _ _ _).getD, (Effect.Untimed.put _ _).getD] at any
+      · rw [Effect.timers_andThen, Effect.timers_andThen, Effect.timers_andThen, Effect.timers_andThen,
+          recorded.getD, (eagerChain_untimed _ _ _).getD, (Effect.Untimed.put _ _).getD,
+          (show (Effect.retable (Kernel.filter (·.owner != processId))).Untimed from rfl).getD] at any
         simp only [Function.comp, id] at any
         split at any
         · exact .inl (any_filter_of any)
@@ -7178,7 +7236,7 @@ private theorem State.normalize_absorbs {state other : State} (sorted : state.So
     (timers : other.timers = state.timers) (elapsed : other.elapsed = state.elapsed)
     (shared : other.persistent = state.persistent) (timerCanceled : other.timerCanceled = state.timerCanceled)
     (published : other.published = state.published) (atomics : other.atomics = state.atomics)
-    (gone : other.gone = state.gone)
+    (tables : other.tables = state.tables) (gone : other.gone = state.gone)
     (records : ∀ processId, other.record processId = state.record processId ∨
       ∃ fewer : PID → Bool, (∀ processId, fewer processId → state.gone processId) ∧
         other.record processId = ((state.record processId).map (normRecord fewer processId)).filter (!·.finished)) :
@@ -7200,7 +7258,7 @@ private theorem State.normalize_absorbs {state other : State} (sorted : state.So
   have processes : other.normalize.processes = state.normalize.processes :=
     Sorted.ext (Sorted.normalize sorted') (Sorted.normalize sorted) fun processId => by
       have := same processId; simpa [State.record, Kernel.lookup_eq] using this
-  exact State.ext processes timers shared atomics elapsed (by simpa [State.normalize] using timerCanceled)
+  exact State.ext processes timers shared atomics tables elapsed (by simpa [State.normalize] using timerCanceled)
     (by simpa [State.normalize] using published)
 
 /-! ### Assembling: effects keep records sorted, and revive no process -/
@@ -7269,7 +7327,9 @@ private theorem State.terminateEffect_noRevive (state : State) (processId : PID)
   dsimp only
   erw [chainEffect_eagerExit processId reason _ _ (by simp [State.alive, State.record_set])]
   refine (Effect.NoRevive.andThen (Effect.NoRevive.andThen ?_ ?_) (eagerChain_keepsAlive _ _ _).noRevive)
-  · exact (Effect.KeepsAlive.ite _ (Effect.KeepsAlive.retime _) Effect.KeepsAlive.empty).noRevive
+  · unfold State.dropOwnedEffect
+    exact ((Effect.KeepsAlive.ite _ (Effect.KeepsAlive.retime _) Effect.KeepsAlive.empty).andThen
+      (Effect.KeepsAlive.recordless rfl)).noRevive
   · intro other record live
     by_cases same : other = processId
     · subst same; simp [Effect.put, Effect.record, changeOf, liveOf] at live
@@ -7460,7 +7520,8 @@ private theorem State.terminateEffect_unshared (state : State) (processId : PID)
   unfold State.terminateEffect
   dsimp only
   erw [chainEffect_eagerExit processId reason _ _ (by simp [State.alive, State.record_set])]
-  exact ((Effect.Unshared.ite _ (Effect.Unshared.retime _) Effect.Unshared.empty).andThen
+  exact (((by unfold State.dropOwnedEffect; exact (Effect.Unshared.ite _ (Effect.Unshared.retime _) Effect.Unshared.empty).andThen rfl :
+      (state.dropOwnedEffect processId).Unshared)).andThen
     (Effect.Unshared.put _ _)).andThen (eagerChain_unshared _ _ _)
 
 private theorem State.endEffect_unshared (state : State) (processId : PID) (reason : Term) :
@@ -7681,7 +7742,8 @@ private theorem State.terminateEffect_unatomic (state : State) (processId : PID)
   unfold State.terminateEffect
   dsimp only
   erw [chainEffect_eagerExit processId reason _ _ (by simp [State.alive, State.record_set])]
-  exact ((Effect.Unatomic.ite _ (Effect.Unatomic.retime _) Effect.Unatomic.empty).andThen
+  exact (((by unfold State.dropOwnedEffect; exact (Effect.Unatomic.ite _ (Effect.Unatomic.retime _) Effect.Unatomic.empty).andThen rfl :
+      (state.dropOwnedEffect processId).Unatomic)).andThen
     (Effect.Unatomic.put _ _)).andThen (eagerChain_unatomic _ _ _)
 
 private theorem State.endEffect_unatomic (state : State) (processId : PID) (reason : Term) :
@@ -7814,6 +7876,220 @@ private theorem Config.unatomic {state : State} {tasks : List (PID × Task α)}
   | link => exact Effect.Unatomic.empty
 
 
+/-! ### ETS tables: confined steps filter them -/
+
+private def Effect.Untabled (effect : Effect) : Prop := effect.tables = none
+
+private theorem Effect.Untabled.empty : ({} : Effect).Untabled := rfl
+
+private theorem Effect.Untabled.modify (processId : PID) (change : ProcessState → ProcessState) :
+    (Effect.modify processId change).Untabled := rfl
+
+private theorem Effect.Untabled.retime (change : List Timer → List Timer) : (Effect.retime change).Untabled := rfl
+
+private theorem Effect.Untabled.cancelTimer (change : List Timer → List Timer) : (Effect.cancelTimer change).Untabled := rfl
+
+private theorem Effect.Untabled.put (processId : PID) (process : ProcessState) : (Effect.put processId process).Untabled :=
+  rfl
+
+private theorem Effect.Untabled.andThen {first second : Effect} (one : first.Untabled) (two : second.Untabled) :
+    (first.andThen second).Untabled := by
+  simp only [Effect.Untabled, Effect.andThen] at one two ⊢; rw [one, two]
+
+private theorem Effect.Untabled.ite {first second : Effect} (condition : Prop) [Decidable condition]
+    (one : first.Untabled) (two : second.Untabled) : (if condition then first else second).Untabled := by
+  split
+  · exact one
+  · exact two
+
+private theorem Effect.Untabled.getD {effect : Effect} (untabled : effect.Untabled) : effect.tables.getD id = id := by
+  have none : effect.tables = none := untabled
+  rw [none]; rfl
+
+private theorem State.enqueueEffect_untabled (state : State) (source target : PID) (signal : Signal) :
+    (state.enqueueEffect source target signal).Untabled := by
+  unfold State.enqueueEffect State.fallbackEffect
+  repeat' split
+  all_goals first | exact Effect.Untabled.empty | exact Effect.Untabled.modify _ _
+
+private theorem State.unparkEffect_untabled (state : State) (processId : PID) : (state.unparkEffect processId).Untabled := by
+  unfold State.unparkEffect
+  split
+  · exact (Effect.Untabled.modify _ _).andThen (State.enqueueEffect_untabled _ _ _ _)
+  · exact Effect.Untabled.empty
+
+private theorem State.sendEffect_untabled (state : State) (source target : PID) (signal : Signal) :
+    (state.sendEffect source target signal).Untabled := by
+  unfold State.sendEffect
+  repeat' split
+  all_goals first
+    | exact (State.unparkEffect_untabled _ _).andThen (State.enqueueEffect_untabled _ _ _ _)
+    | exact State.enqueueEffect_untabled _ _ _ _
+
+private theorem eagerChain_untabled (processId : PID) (eager : PID → Bool) :
+    ∀ targets, (eagerChain processId eager targets).Untabled
+  | [] => Effect.Untabled.empty
+  | _ :: rest => (Effect.Untabled.ite _ ((Effect.Untabled.modify _ _).andThen (Effect.Untabled.modify _ _))
+      Effect.Untabled.empty).andThen (eagerChain_untabled processId eager rest)
+
+/-- What a step does to the ETS tables: keep those a test keeps. -/
+private def Effect.TablesFiltered (effect : Effect) : Prop :=
+  ∃ keep : Table → Bool, ∀ tables, (effect.tables.getD id) tables = Kernel.filter keep tables
+
+private theorem Effect.TablesFiltered.of_untabled {effect : Effect} (untabled : effect.Untabled) :
+    effect.TablesFiltered :=
+  ⟨fun _ => true, fun tables => by
+    rw [untabled.getD, Kernel.filter_eq]; exact (List.filter_eq_self.mpr fun _ _ => rfl).symm⟩
+
+private theorem Effect.TablesFiltered.andThen {first second : Effect} (one : first.TablesFiltered)
+    (two : second.TablesFiltered) : (first.andThen second).TablesFiltered := by
+  obtain ⟨keep, one⟩ := one
+  obtain ⟨keep', two⟩ := two
+  refine ⟨fun table => keep' table && keep table, fun tables => ?_⟩
+  rw [Effect.tables_andThen, Function.comp_apply, one, two]
+  simp only [Kernel.filter_eq, List.filter_filter]
+
+private theorem State.dropOwnedEffect_tablesFiltered (state : State) (processId : PID) :
+    (state.dropOwnedEffect processId).TablesFiltered := by
+  refine ⟨(·.owner != processId), fun tables => ?_⟩
+  unfold State.dropOwnedEffect
+  rw [Effect.tables_andThen]
+  split <;> rfl
+
+private theorem State.terminateEffect_tablesFiltered (state : State) (processId : PID) (reason : Term) :
+    (state.terminateEffect processId reason).TablesFiltered := by
+  unfold State.terminateEffect
+  dsimp only
+  erw [chainEffect_eagerExit processId reason _ _ (by simp [State.alive, State.record_set])]
+  exact ((State.dropOwnedEffect_tablesFiltered _ _).andThen (.of_untabled (Effect.Untabled.put _ _))).andThen
+    (.of_untabled (eagerChain_untabled _ _ _))
+
+private theorem State.endEffect_tablesFiltered (state : State) (processId : PID) (reason : Term) :
+    (state.endEffect processId reason).TablesFiltered :=
+  (State.terminateEffect_tablesFiltered state processId reason).andThen (.of_untabled (by
+    cases (state.process processId).recorded <;> rfl))
+
+/-- What confined steps do to the ETS tables: filter them, as a process
+ending deletes those it owns. -/
+private theorem Config.tablesFiltered {state : State} {tasks : List (PID × Task α)}
+    {finished : Option (Except Exception α)} {key : Key}
+    (confined : Config.confined (.running state tasks finished false) key = true) :
+    ((Config.running state tasks finished false).effectOf key).TablesFiltered := by
+  cases key with
+  | choose => simp [Config.confined] at confined
+  | commit => exact .of_untabled rfl
+  | own processId =>
+    simp only [Config.effectOf]
+    split
+    · rename_i task lookup
+      obtain ⟨computation, finish, wait, loop⟩ := task
+      cases wait with
+      | some => exact Effect.TablesFiltered.of_untabled <| Effect.Untabled.empty
+      | none =>
+      simp only [Config.confined, lookup, Bool.and_eq_true] at confined
+      cases computation with
+      | ok => exact State.endEffect_tablesFiltered _ _ _
+      | error exception =>
+        cases exception with
+        | exhausted => simp at confined
+        | _ => exact State.endEffect_tablesFiltered _ _ _
+      | send => exact Effect.TablesFiltered.of_untabled <| State.sendEffect_untabled _ _ _ _
+      | receive =>
+        simp only [Task.ownEffect]
+        split
+        · exact Effect.TablesFiltered.of_untabled <| Effect.Untabled.modify _ _
+        · exact Effect.TablesFiltered.of_untabled <| Effect.Untabled.empty
+      | request query next =>
+        cases query with
+        | persistentGet | persistentAwait =>
+          simp only [Task.ownEffect, State.requestEffect]
+          exact Effect.TablesFiltered.of_untabled <| Effect.Untabled.empty
+        | persistentPut | persistentErase =>
+          simp only [Task.ownEffect, State.requestEffect]
+          repeat' split
+          all_goals first | exact Effect.TablesFiltered.of_untabled <| Effect.Untabled.empty |
+            exact Effect.TablesFiltered.of_untabled <| (State.unparkEffect_untabled _ _).andThen rfl
+        | monitor target alias =>
+          simp only [Task.ownEffect, State.requestEffect, State.allocate]
+          exact Effect.TablesFiltered.of_untabled <| (Effect.Untabled.modify _ _).andThen (Effect.Untabled.ite _ Effect.Untabled.empty
+            ((State.unparkEffect_untabled _ _).andThen (Effect.Untabled.modify _ _)))
+        | demonitor =>
+          exact Effect.TablesFiltered.of_untabled <| (Effect.Untabled.modify _ _).andThen
+            (forgetEffect_cases Effect.Untabled.empty (fun _ => Effect.Untabled.modify _ _) _)
+        | startTimer =>
+          simp only [Task.ownEffect, State.requestEffect, State.allocate]
+          exact Effect.TablesFiltered.of_untabled <| (Effect.Untabled.modify _ _).andThen
+            (Effect.Untabled.ite _ (Effect.Untabled.retime _) Effect.Untabled.empty)
+        | atomicsNew =>
+          simp only [Task.ownEffect, State.requestEffect, State.allocate]
+          exact Effect.TablesFiltered.of_untabled <| (Effect.Untabled.modify _ _).andThen rfl
+        | atomics =>
+          simp only [Task.ownEffect, State.requestEffect]
+          repeat' split
+          all_goals exact Effect.TablesFiltered.of_untabled rfl
+        | cancelTimer =>
+          simp only [Task.ownEffect, State.requestEffect]
+          split
+          · exact Effect.TablesFiltered.of_untabled <| (Effect.Untabled.cancelTimer _).andThen (Effect.Untabled.modify _ _)
+          · exact Effect.TablesFiltered.of_untabled <| Effect.Untabled.empty
+        | alive target =>
+          simp only [Task.ownEffect, State.requestEffect]
+          exact Effect.TablesFiltered.of_untabled <| Effect.Untabled.ite _ Effect.Untabled.empty (Effect.Untabled.ite _
+            (State.enqueueEffect_untabled _ _ _ _) (State.enqueueEffect_untabled _ _ _ _))
+        | processInfo target =>
+          simp only [Task.ownEffect, State.requestEffect]
+          exact Effect.TablesFiltered.of_untabled <| Effect.Untabled.ite _ Effect.Untabled.empty (Effect.Untabled.ite _
+            (State.enqueueEffect_untabled _ _ _ _) Effect.Untabled.empty)
+        | sendAlias => exact Effect.TablesFiltered.of_untabled <| State.sendEffect_untabled _ _ _ _
+        | _ => simp at confined
+      | _ => simp at confined
+    · exact Effect.TablesFiltered.of_untabled <| Effect.Untabled.empty
+  | handle processId =>
+    simp only [Config.effectOf]
+    split
+    · simp only [Config.confined, Bool.and_eq_true] at confined
+      cases queue : (state.process processId).queue with
+      | nil => simp [queue] at confined
+      | cons entry rest =>
+        simp only [queue] at confined
+        have kind : entry.signal.handledConfined = true := by
+          obtain ⟨source, signal⟩ := entry; cases signal <;> simp_all [Signal.handledConfined]
+        rw [Task.handleEffect_of_continues queue (by rw [State.handle_confined _ _ _ _ kind])]
+        refine (Effect.TablesFiltered.of_untabled (Effect.Untabled.modify _ _)).andThen ?_
+        obtain ⟨source, signal⟩ := entry
+        cases signal with
+        | message => exact Effect.TablesFiltered.of_untabled <| Effect.Untabled.modify _ _
+        | aliasMessage =>
+          simp only [State.handleEffect]
+          exact Effect.TablesFiltered.of_untabled <| Effect.Untabled.ite _ (Effect.Untabled.modify _ _) Effect.Untabled.empty
+        | monitor => exact Effect.TablesFiltered.of_untabled <| Effect.Untabled.modify _ _
+        | down =>
+          simp only [State.handleEffect]
+          exact Effect.TablesFiltered.of_untabled <| Effect.Untabled.modify _ _
+        | _ => simp [Signal.handledConfined] at kind
+    · exact Effect.TablesFiltered.of_untabled <| Effect.Untabled.empty
+  | phase processId =>
+    simp only [Config.effectOf, State.phaseEffect]
+    split
+    · split
+      · exact Effect.TablesFiltered.of_untabled <| (Effect.Untabled.modify _ _).andThen (State.sendEffect_untabled _ _ _ _)
+      · split
+        · rename_i entry rest _
+          refine (Effect.TablesFiltered.of_untabled (Effect.Untabled.modify _ _)).andThen ?_
+          obtain ⟨source, signal⟩ := entry
+          cases signal <;> simp only [State.answerEffect] <;>
+            first | exact Effect.TablesFiltered.of_untabled <| Effect.Untabled.empty | exact Effect.TablesFiltered.of_untabled <| State.sendEffect_untabled _ _ _ _
+        · exact Effect.TablesFiltered.of_untabled <| Effect.Untabled.empty
+    · exact Effect.TablesFiltered.of_untabled <| Effect.Untabled.empty
+  | unpark processId => exact Effect.TablesFiltered.of_untabled <| State.unparkEffect_untabled _ _
+  | fire reference =>
+    simp only [Config.effectOf]
+    split
+    · exact Effect.TablesFiltered.of_untabled <| (Effect.Untabled.retime _).andThen (State.enqueueEffect_untabled _ _ _ _)
+    · exact Effect.TablesFiltered.of_untabled <| Effect.Untabled.empty
+  | link => exact Effect.TablesFiltered.of_untabled <| Effect.Untabled.empty
+
+
 /-- What a step does to the arrays of atomics, by its frames: nothing, or one
 change of the array of a reference whose bit its frames write. -/
 private def AtomicsFramed (effect : Effect) (frames : List Frame) : Prop :=
@@ -7929,7 +8205,8 @@ private theorem State.terminateEffect_unpublished (state : State) (processId : P
   unfold State.terminateEffect
   dsimp only
   erw [chainEffect_eagerExit processId reason _ _ (by simp [State.alive, State.record_set])]
-  exact ((Effect.Unpublished.ite _ (Effect.Unpublished.retime _) Effect.Unpublished.empty).andThen
+  exact (((by unfold State.dropOwnedEffect; exact (Effect.Unpublished.ite _ (Effect.Unpublished.retime _) Effect.Unpublished.empty).andThen rfl :
+      (state.dropOwnedEffect processId).Unpublished)).andThen
     (Effect.Unpublished.put _ _)).andThen (eagerChain_unpublished _ _ _)
 
 /-- Staging publishes nothing. -/
@@ -8511,6 +8788,23 @@ private theorem Effect.apply_atomics (effect : Effect) (state : State) :
 
 /-- A step apart from a first one, taken after it, normalized, reaches both
 effects applied in order, normalized. -/
+private theorem Effect.apply_tables (effect : Effect) (state : State) :
+    (effect.apply state).tables = (effect.tables.getD id) state.tables := by
+  have kept : ∀ (pids : List PID) (start : State), (pids.foldl (fun changed processId =>
+      changed.put processId (effect.record processId (state.record processId))) start).tables =
+        start.tables := by
+    intro pids
+    induction pids with
+    | nil => intro _; rfl
+    | cons head rest ih =>
+      intro start
+      rw [List.foldl_cons, ih]
+      cases effect.record head (state.record head) <;> rfl
+  unfold Effect.apply
+  rw [kept]
+
+/-- A step apart from a first one, taken after it, normalized, reaches both
+effects applied in order, normalized. -/
 private theorem State.normalize_after {state raw raw' : State} {first second : Effect} {frames frames' : List Frame}
     (sorted : state.Sorted) (clean : CleanOutside (first.apply state) (WholeOf frames))
     (realizes : Realizes first state raw) (sortedRaw : raw.Sorted)
@@ -8547,7 +8841,7 @@ private theorem State.normalize_after {state raw raw' : State} {first second : E
       cases (second.apply (first.apply state)).record processId with
       | none => rfl
       | some process => exact State.liveOf_normalized
-  refine State.normalize_absorbs (Effect.apply_sorted _ (Effect.apply_sorted _ sorted)) sortedRaw' ?_ ?_ ?_ ?_ ?_ ?_ ?_ records
+  refine State.normalize_absorbs (Effect.apply_sorted _ (Effect.apply_sorted _ sorted)) sortedRaw' ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ records
   · rw [realizes'.timers, Effect.apply_timers, Effect.apply_timers]
     show (second.timers.getD id) raw.timers = _
     rw [realizes.timers]
@@ -8565,6 +8859,9 @@ private theorem State.normalize_after {state raw raw' : State} {first second : E
   · rw [realizes'.atomics, Effect.apply_atomics, Effect.apply_atomics]
     show (second.atomics.getD id) raw.atomics = _
     rw [realizes.atomics]
+  · rw [realizes'.tables, Effect.apply_tables, Effect.apply_tables]
+    show (second.tables.getD id) raw.tables = _
+    rw [realizes.tables]
   · funext processId
     simp only [State.gone, State.alive]
     have := live processId
@@ -8874,7 +9171,8 @@ private theorem Config.commutes_of_apart {elapsed : PID → Nat → Nat} {state 
       (fun processId => (apart_of_framesApart apartFrames processId).2) processId).symm
   have states : (second.apply (first.apply state)).normalize = (first.apply (second.apply state)).normalize := by
     refine State.normalize_absorbs (Effect.apply_sorted _ (Effect.apply_sorted _ within.1))
-      (Effect.apply_sorted _ (Effect.apply_sorted _ within.1)) ?_ ?_ ?_ ?_ ?_ ?_ ?_ fun processId => .inl (records processId)
+      (Effect.apply_sorted _ (Effect.apply_sorted _ within.1)) ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+      fun processId => .inl (records processId)
     · simp only [Effect.apply_timers]
       cases timed : timers
       · rw [((Config.timersFramed confined (timed ▸ found)).1 rfl).getD]; rfl
@@ -8914,6 +9212,16 @@ private theorem Config.commutes_of_apart {elapsed : PID → Nat → Nat} {state 
             exact (apart_of_framesApart apartFrames reference).1 atomicsBit writes (.inr writes')
           rw [equal, equal']
           exact changes.comm changes' differ _
+    · simp only [Effect.apply_tables]
+      -- Confined steps filter the tables, and filters commute.
+      obtain ⟨keep, one⟩ := Config.tablesFiltered confined
+      obtain ⟨keep', two⟩ := Config.tablesFiltered confined'
+      repeat rw [one]
+      repeat rw [two]
+      simp only [Kernel.filter_eq, List.filter_filter]
+      congr 1
+      funext table
+      rw [Bool.and_comm]
     · funext processId
       simp only [State.gone, State.alive, records]
   rw [one, two, states]

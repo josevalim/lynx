@@ -21,6 +21,7 @@ lynx_internal_equivariant_lemmas
   Erlang.erlang.«cancel_timer/2»
   Lynx.Atomics.signedOption Lynx.Atomics.word Lynx.Atomics.index Lynx.Atomics.increment
   Lynx.Atomics.operate
+  Lynx.Ets.defaults Lynx.Ets.objectList Lynx.Ets.objects Lynx.Ets.answer
 
 end Lynx.Equivariance.Builtins
 
