@@ -37,7 +37,9 @@ every file has stopped verifying.
 Each verification diagnostic has `file`, `module`, nullable `declaration`, `severity`
 (error/warning/information), and `message`, with `line` and `column` included only when known.
 Requests may include `options`, an object of Lean options set at the top of every
-translated module. Values are natural numbers, Booleans, or strings.
+translated module. Workers also finalize their imports with them, so they apply to what
+Lean realizes on demand from imported modules. Values are natural numbers, Booleans, or
+strings.
 Requests with a `cache_dir` cache verified files there; without one, every file verifies
 from scratch. The runner keys each file by its entry, including the source of prelude and
 postlude files, and the keys of the request's modules it imports, so changing a file
@@ -410,20 +412,30 @@ private def DecodedFile.elaborated (file : DecodedFile) : Array (TSyntax `comman
 private structure Runtime where
   env : Lean.Environment
   imports : ImportState
+  /-- The options the imports are finalized with. -/
+  options : Options
 
 private def runtimeImports : Array Import :=
   #[{ module := `Lynx, isExported := true }, { module := `Lynx.Runner.Elab, isExported := true }]
 
+/-- Import the runtime. Lean realizes some constants of imported modules on demand, such
+as a function's `induct` principle and its equations, under the options the imports were
+finalized with. No `set_option` in a file changes those. -/
+private def importRuntime (options : Options) : IO Runtime := do
+  unsafe enableInitializersExecution
+  withImporting do
+    let (_, state) ← (importModulesCore runtimeImports (globalLevel := .exported)).run
+    let env ← finalizeImport state runtimeImports options 0 false true (level := .exported)
+    pure { env, imports := state, options }
+
+/-- The runtime of the runner, which elaborates no file, imported once. -/
 private def getRuntime (cache : IO.Ref (Option Runtime)) : IO Runtime := do
   if let some runtime ← cache.get then return runtime
-  unsafe enableInitializersExecution
-  let runtime ← withImporting do
-    let (_, state) ← (importModulesCore runtimeImports (globalLevel := .exported)).run
-    let env ← finalizeImport state runtimeImports {} 0 false true (level := .exported)
-    pure ({ env, imports := state } : Runtime)
+  let runtime ← importRuntime {}
   cache.set (some runtime)
   return runtime
 
+/-- Import a file's imports, with the runtime's options. -/
 private def importFile (runtime : Runtime) (imports : Array Import)
     (artifacts : NameMap ImportArtifacts) : IO Lean.Environment := do
   if imports == runtimeImports then return runtime.env
@@ -431,7 +443,7 @@ private def importFile (runtime : Runtime) (imports : Array Import)
   withImporting do
     -- Each file extends the runtime's import state, never a preceding file's state.
     let (_, state) ← (importModulesCore imports (globalLevel := .exported) (arts := artifacts)).run runtime.imports
-    finalizeImport state imports {} 0 false true (level := .exported)
+    finalizeImport state imports runtime.options 0 false true (level := .exported)
 
 /-- Reserve synthetic offsets for supplied spans and embedded proof locations. -/
 private partial def sourceExtent (j : Json) : Nat × Nat := Id.run do
@@ -484,21 +496,33 @@ private def inputImports (files : Array Json) (entry : Json) (env : Lean.Environ
     return (imports.push "Lynx.Equivariant.Builtins").push "Lynx.Equivariant.Servers"
   return imports
 
-/-- Lean options set at the top of every translated module. -/
-private def optionCommands (j : Json) : Except String (Array (TSyntax `command)) := do
+/-- The request's Lean options: natural numbers, Booleans, or strings. -/
+private def requestOptions (j : Json) : Except String (Array (Name × DataValue)) := do
   let .ok (.obj options) := j.getObjVal? "options" | return #[]
   options.toArray.mapM fun (name, value) => do
-    let id := mkIdent name.toName
     match value with
     | .num number =>
       unless number.exponent == 0 && number.mantissa ≥ 0 do
         throw s!"option {name} must be a natural number"
-      let value := Syntax.mkNumLit (toString number.mantissa)
-      pure (Unhygienic.run `(set_option $id:ident $value:num))
-    | .bool true => pure (Unhygienic.run `(set_option $id:ident true))
-    | .bool false => pure (Unhygienic.run `(set_option $id:ident false))
-    | .str string => pure (Unhygienic.run `(set_option $id:ident $(Syntax.mkStrLit string):str))
+      pure (name.toName, .ofNat number.mantissa.toNat)
+    | .bool flag => pure (name.toName, .ofBool flag)
+    | .str string => pure (name.toName, .ofString string)
     | _ => throw s!"option {name} must be a number, Boolean, or string"
+
+/-- Lean options set at the top of every translated module. -/
+private def optionCommands (j : Json) : Except String (Array (TSyntax `command)) := do
+  (← requestOptions j).mapM fun (name, value) => do
+    let id := mkIdent name
+    match value with
+    | .ofNat number => pure (Unhygienic.run `(set_option $id:ident $(Syntax.mkNumLit (toString number)):num))
+    | .ofBool true => pure (Unhygienic.run `(set_option $id:ident true))
+    | .ofBool false => pure (Unhygienic.run `(set_option $id:ident false))
+    | .ofString string => pure (Unhygienic.run `(set_option $id:ident $(Syntax.mkStrLit string):str))
+    | _ => throw s!"option {name} must be a number, Boolean, or string"
+
+/-- The request's options as Lean `Options`, which workers import with. -/
+private def importOptions (j : Json) : Except String Options := do
+  return (← requestOptions j).foldl (init := {}) fun options (name, value) => options.insert name value
 
 /-- `Unhygienic.run` gives every quoted identifier the same macro scope, which source
 rendering would print as `name✝`. Erasing it elaborates the same program as rendered. -/
@@ -1157,7 +1181,7 @@ private def renderCached (files : Array Json) (entry : Json) (options : Array (T
 file of the request, which decide what its imports name, and what the runner shares with
 every worker. -/
 private def work (request : Json) : IO Json := do
-  let runtime ← getRuntime (← IO.mkRef none)
+  let runtime ← importRuntime (← IO.ofExcept (importOptions request))
   let entry ← IO.ofExcept (field request "entry")
   let modules : Array String ← IO.ofExcept (request.getObjValAs? _ "modules")
   let files := modules.map fun module => Json.mkObj [("module", toJson module)]
