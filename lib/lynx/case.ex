@@ -279,69 +279,138 @@ defmodule Lynx.Case do
     {expected, reaches?, proof}
   end
 
-  @doc """
-  Defines a law over `GenServer` and `Lynx.Client` processes and includes it in
-  the current `laws` group.
+  @doc ~S'''
+  Defines a law over servers (`GenServer`) and clients (`Lynx.Client`).
 
-      server_law exclusive(n),
-        requires: is_integer(n) and n >= 0,
-        servers: [lock: {Lock, :ok}],
-        clients: [lockers: {Locker, n}],
-        bound: [turns: 3, instances: 2],
-        ensures: length(clients.lockers) == 2,
-        proof: ~LEAN"..."
+  ## Example
 
-  ## Execution model
+  Let's start with an example.
 
-  Each server law runs under a root process that:
+  Consider a `Shop` `GenServer` with limited stock where `Buyer` clients
+  reserve an item and then either confirm the purchase or crash. The shop
+  monitors each buyer between the two calls so an item reserved by a buyer who
+  crashes goes back on the shelf:
 
-    1. Starts each server in `:servers`, linked to the root, in order.
-    2. Starts `instances` unlinked client processes for each role in `:clients`,
-       in order, passing them a map of server pids keyed by server name.
-    3. Waits indefinitely while the servers and clients run.
+      defmodule Shop do
+        use GenServer
 
-  Each client executes up to `turns` turns unless it stops early by returning
-  `{:stop, reason, state}`. A run finishes once no process has any remaining
-  work.
+        def init(stock), do: {:ok, stock}
 
-  A run fails if any of the following occurs:
+        def handle_call(:reserve, _from, 0), do: {:reply, :sold_out, 0}
 
-    * A server fails to start or exits for any reason (even if unlinked from
-      the root).
-    * A client raises, returns anything other than `{:ok, state}` or
-      `{:stop, reason, state}`, exits mid-step (e.g. `exit(:normal)`), or is
-      killed by an exit signal.
-    * A client never finishes.
-    * A server is left outside its receive loop (for example, blocked in a
-      callback).
-    * Any other process (such as one spawned by a server or client) remains
-      alive.
+        def handle_call(:reserve, {buyer, _tag}, stock) do
+          ref = Process.monitor(buyer)
+          {:reply, {:ok, ref}, stock - 1}
+        end
 
-  A client that stops by returning `{:stop, reason, state}` does not fail the
-  run, regardless of `reason`. Linked and monitoring processes still observe
-  that exit reason, so laws can test how servers handle clients terminating
-  with arbitrary reasons.
+        def handle_call({:confirm, ref}, _from, stock) do
+          Process.demonitor(ref, [:flush])
+          {:reply, :ok, stock}
+        end
+
+        def handle_info({:DOWN, _ref, :process, _buyer, _reason}, stock) do
+          {:noreply, stock + 1}
+        end
+      end
+
+  With Lynx, we can prove different properties about the server. The first step
+  is to define a client:
+
+      defmodule Buyer do
+        use Lynx.Client
+
+        def init(%{shop: shop}, _arg), do: %{shop: shop, bought: 0}
+
+        def turn(state) do
+          case GenServer.call(state.shop, :reserve, :infinity) do
+            {:ok, ref} ->
+              choices do
+                :alive ->
+                  :ok = GenServer.call(state.shop, {:confirm, ref}, :infinity)
+                  {:ok, %{state | bought: state.bought + 1}}
+
+                :dead ->
+                  {:stop, :crashed, state}
+              end
+
+            :sold_out ->
+              {:ok, state}
+          end
+        end
+      end
+
+  The client will receive the shop as argument and it will store how many
+  items it bought. To make sure we explore different scenarios, we use
+  `choices` to model different outcomes. All choices are always explored.
+
+  With these modules in place, we can write `every_item_accounted` law that
+  checks a bounded run of two buyers taking two turns each:
+
+      defmodule ShopProofsTest do
+        use ExUnit.Case
+        use Lynx.Case
+
+        laws "shop" do
+          def sold([]), do: 0
+          def sold([%{state: buyer} | buyers]), do: buyer.bought + sold(buyers)
+          def accounted?([%{state: stock}], buyers), do: stock + sold(buyers) == 2
+
+          server_law every_item_accounted,
+            # Specifies how the server is started
+            servers: [shop: {Shop, 2}],
+            # Specifies how clients are started
+            clients: [buyers: {Buyer, nil}],
+            # How many clients taking how many turns
+            bound: [turns: 2, instances: 2],
+            # Invariant: the stock never goes negative
+            invariants: [shop: state >= 0],
+            # At the end of the run, every item is either on the shelf or with a buyer
+            ensures: accounted?(servers.shop, clients.buyers),
+            # Proofs are mostly automated
+            proof: ~LEAN"""
+            first | lynx_check (depth := 16) | lynx_counterexample (depth := 16)
+            """
+        end
+      end
+
+  Given the law has no parameter, the proof automatically explores all
+  possible interleavings of clients and servers for the given amount of
+  turns, modelled according to Erlang/OTP semantics. For example, what
+  happens if we forget to monitor the buyer? Because the server is no
+  longer notified of crashes, not all items will be accounted for, and
+  the proof fails. Luckily `lynx_counterexample` will show the schedule
+  where it broke: one buyer confirms its item, the other dies right after
+  reserving, and its item never came back. The shop ends with one item
+  sold and nothing on the shelf.
+
+  A law can state a few different kinds of conditions:
+
+    * `:ensures` - holds at the end of every run, as in the example above
+    * `:reaches` - holds at the end of some run, which shows an outcome is
+      possible, such as each side of a race
+    * `:invariants` - holds of each server every time one of its callbacks
+      returns, reading its state and, optionally, its history (more on that later)
+
+  Let's learn each option in detail.
 
   ## Options
 
     * `:servers` (required) — a keyword list of `name: {module, argument}` with
       unique names, mapping each server to its `GenServer` module and
-      `c:GenServer.init/1` argument. Evaluated when the laws group verifies,
-      with law arguments bound to `Lynx.Var` values that may only be passed
-      through as server or client arguments.
+      `c:GenServer.init/1` argument. It may receive law arguments in its
+      specification (such arguments are `Lynx.Var values`)
 
     * `:clients` (required) — a keyword list of `role: {module, argument}` with
       unique names, mapping each client role to its `Lynx.Client` module and
-      `c:Lynx.Client.init/2` argument. Evaluated under the same rules as
-      `:servers`.
+      `c:Lynx.Client.init/2` argument. It may receive law arguments in its
+      specification (such arguments are `Lynx.Var values`)
 
     * `:bound` (required) — controls how many turns and client instances are
       verified. Evaluated at compile time (so it cannot reference law
-      arguments) and validated when the laws group verifies. Accepts three
-      forms, each detailed in its own section below:
+      arguments). Accepts three forms, each detailed in its own section below:
 
-        * `[turns: k, instances: n]` (keys in either order) — finite turns and
-          instances, exploring every run to completion.
+        * `[turns: k, instances: n]` — finite turns and instances, exploring
+          every run to completion.
         * `[turns: :infinity, instances: n]` — any number of turns for `n`
           instances per role, checking safety and deadlock freedom by
           state-space closure.
@@ -358,200 +427,182 @@ defmodule Lynx.Case do
       Invariants must not depend on process state (`self/0`, `make_ref/0`, the
       process dictionary, or sending/receiving messages).
 
-      In bounded and unbounded-turn laws, each server checks its invariant on
-      the state returned by `c:GenServer.init/1` and after every callback,
-      before sending the callback's return reply or stopping (replies sent with
-      `GenServer.reply/2` are sent during the callback). If the invariant does
-      not evaluate to `true`, the server exits immediately with
-      `{:lynx_invariant, value}` without calling `c:GenServer.terminate/2`;
-      raising crashes the server as usual. Either fails the run alongside
-      `:ensures` or `:reaches`. Checking invariants inline adds no scheduling
-      steps, though enabling `:history` does (recording at the end of each
-      callback and on each `GenServer.reply/2` adds forced steps).
-
     * `:history` (optional) — enables per-server event histories, exposed as
       `history` in `:invariants` and under the `:history` key of each server
-      entry in `:ensures` and `:reaches`. Referencing `history` without this
-      option is a compile error. Must be one of (checked at compile time):
+      entry in `:ensures` and `:reaches`. See "Unbounded turns and history"
+      section below. Must be one of:
 
         * `true` — records the full list of server events, most recent first
           (see `Lynx.Collector` for event shapes).
         * `{collector, argument}` — folds events with a `Lynx.Collector` module
           starting from `argument`. Like `:servers` and `:clients`, the tuple
-          is evaluated at verification time so `argument` may pass through law
+          is evaluated at verification time so `argument` may pass receive law
           arguments.
 
-      Laws with `bound: [turns: :infinity, instances: n]` require a collector
-      (raw event lists grow without bound), and the collector's state must be
-      finite up to pid/reference renaming. Laws with `bound: :infinity` do not
-      support `:history` yet.
+    * `:ensures` and `:reaches` — as in `law/2`. Additionally, they receive two
+      variables, `servers` and `clients`, with the following types (with an
+      additional `:history` key when `:history` is enabled):
 
-      Keeping histories splits configurations that reach the same server state
-      via different message sequences, increasing both the number of explored
-      configurations and term sizes. Using a collector that retains only what
-      the law needs keeps the state space smaller.
+          servers :: %{role: [%{pid: pid, state: state}, ...]}
+          clients :: %{role: [%{pid: pid, state: state}, ...]}
 
-    * `:requires`, `:ensures`, `:reaches`, `:proof`, and `:trust` — as in
-      `law/2`, with the following additions for `:ensures` and `:reaches`:
+      At settlement, `servers` holds each server's latest callback state
+      and `clients` holds each client's final state.
 
-      Both properties are evaluated once a run settles and have `servers` and
-      `clients` in scope, mapping each name to a list of instance maps in spawn
-      order:
+    * `:requires`, `:proof`, and `:trust` — as in `law/2`.
 
-          servers = %{lock: [%{pid: pid, state: state}]}
-          clients = %{lockers: [%{pid: pid, state: state}, ...]}
+  ## Execution model
 
-      Each server maps to a single-element list (with an additional `:history`
-      key when `:history` is enabled). Servers record each state returned by a
-      callback; clients record their final state when their turns run out or
-      `c:Lynx.Client.turn/1` stops them (unobserved by other processes until
-      the client exits). At settlement, `servers` holds each server's latest
-      callback state and `clients` holds each client's final state.
+  Each server law runs under a root process that:
 
-      Recording adds forced steps (steps taken alone without interleaving), so
-      servers only record states when `:ensures`/`:reaches` references
-      `servers` or `clients`, or when `:history` is enabled. Clients always
-      record so the run can verify they ended cleanly. When `:ensures` or
-      `:reaches` reads `servers` or `clients`, the root also checks that the
-      servers and clients are its first spawned children, failing with
-      `{:lynx_pids, pids}` otherwise (for example, if a server spawns a child
-      process inside `c:GenServer.init/1`).
+    1. Starts each server in `:servers`, linked to the root, in order.
+    2. Starts `instances` client processes for each role in `:clients`,
+       in order, passing them a map of server pids keyed by server name.
+    3. Waits indefinitely while the servers and clients run.
 
-      In Lean, the translated arities of `ensures` and `reaches` increase by
-      two (for `servers` and `clients`). Like invariants, they may only depend
-      on `servers`, `clients`, and the law's arguments. They may call
-      higher-order functions such as `Enum`, and a run satisfies them only if
-      they return `true` without raising, exhausting call depth, or calling a
-      function value that requires a process.
+  Each client executes up to `turns` turns unless it stops early by returning
+  `{:stop, reason, state}`. A run finishes once no process has any remaining
+  work.
 
-  ## Bounded turns and instances (`bound: [turns: k, instances: n]`)
+  A run fails if any of the following occurs:
 
-  Because the root process `«name:server/n»` waits forever after spawning its
-  children, runs never terminate with a return value. Instead, the law is
-  stated over terminal configurations (configurations with no enabled steps).
-  A run *settles* (`Lynx.Servers.settled`) when:
+    * A server fails to start or exits for any reason.
+    * A client raises, returns anything other than `{:ok, state}` or
+      `{:stop, reason, state}`, exits mid-step (e.g. `exit(:normal)`), or is
+      killed by an exit signal.
+    * A client never finishes.
+    * A server hangs outside its receive loop (for example, blocked in a
+      callback).
+    * Any other process (such as one spawned by a server or client) remains
+      alive.
 
-    * the root is still waiting after having spawned all servers and clients,
-    * the only remaining processes besides the root are the servers, each
-      waiting in its receive loop for its next message, and
-    * `:ensures` or `:reaches` holds on the final states (`Lynx.Servers.meets`).
+  A client that stops by returning `{:stop, reason, state}` does not fail the
+  run, regardless of `reason`. Linked and monitoring processes still observe
+  that exit reason, so laws can test how servers handle clients terminating
+  with arbitrary reasons.
 
-  With, for example, 1 server and 2 total clients, an `:ensures` law states
-  that every run settles (analogous to `Lynx.concurrent`), and a `:reaches` law
-  states that some run settles (analogous to `Lynx.reachable`):
+  Server laws run under the concurrent embedding explained in `Lynx` module
+  documentation. Like concurrent laws, if the law has no symbolic value, the
+  law can be proven by `lynx_check`, as seen in the example above:
 
   ```lean
-  ∃ depth : Nat, Lynx.Servers.concurrent 1 2 (Lynx.Servers.meets ...)
-    (Lynx.apply «name:server/0» [] depth)
-
-  ∃ depth : Nat, Lynx.Servers.reachable 1 2 (Lynx.Servers.meets ...)
-    (Lynx.apply «name:server/0» [] depth)
+  first | lynx_check (depth := 16) | lynx_counterexample (depth := 16)
   ```
 
-  When `:history` is enabled, `Lynx.applyRecording` is used instead so the
-  dispatcher records replies sent via `GenServer.reply/2`.
+  You are only required to specify the depth.
 
-  ### Proving
+  ## Types of server laws
 
-  Both `:ensures` and `:reaches` laws are proved with `lynx_check`:
+  Broadly speaking, there are three types of server laws:
 
-  ```lean
-  lynx_check
-  ```
+    * Bounded turns and instances (`bound: [turns: k, instances: n]`)
+    * Unbounded turns (`bound: [turns: :infinity, instances: n]`)
+    * Unbounded clients and turns (`bound: :infinity`)
 
-  `lynx_check` uses a default call depth of 8 (override with
-  `lynx_check (depth := 16)`), proving `:ensures` via
-  `Lynx.Servers.concurrent_of_check` and `:reaches` via
-  `Lynx.Servers.reachable_of_schedule` (from a schedule found in compiled
-  code). Because the settlement checks are part of the theorem statement,
-  proofs do not need to repeat them.
+  Our shop example used bounded turns and instances. That's a classical
+  bounded model checker, where laws state `:invariants`, checked on every
+  step, and `:ensures` and `:reaches` at the end, with every client done
+  and every server in its main loop. That's the most accessible and general
+  shape.
 
-  To inspect a run that fails to settle, combine with `lynx_counterexample`,
-  which prints the processes left behind:
+  Unbounded turns allows us to prove `:invariants` hold however long the
+  clients run but it imposes restrictions on the state and the properties
+  we can assert, let's learn more.
 
-  ```lean
-  first | lynx_check | lynx_counterexample
-  ```
+  ## Unbounded turns and history
 
-  With `trust: :native`, `lynx_check` checks runs for a single elapsed time in
-  compiled code, provided the program never inspects the remaining time of an
-  unfired timer (such as `Process.cancel_timer/1` without `info: false`).
+  We can specify `bound: [turns: :infinity, instances: n]` to provide laws
+  of N clients over any number of turns. These laws are useful because they
+  state safety properties: nothing bad happens at any point, however long
+  the clients run, and no clients get stuck, and no server waits outside of
+  its loop. On the other hand, such laws cannot use `:ensures` or `:reaches`,
+  as the runs may never end. Instead, they can only state `:invariants`.
 
-  ## Unbounded turns (`bound: [turns: :infinity, instances: n]`)
+  However, if our laws only saw the server state, we would not be able to
+  verify much about our programs. For example, we can state for the shop that
+  `state >= 0`, but we can't state anything about the stock that is in transit.
 
-  With `turns: :infinity`, `n` instances of each client role may take any
-  number of turns. Because runs need not terminate, `:ensures` and `:reaches`
-  are not allowed. Instead, the law states two properties over all runs:
+  This is where histories come in. With `history:`, each server keeps a history
+  of its conversation: the calls it answered, the casts and messages it handled,
+  and who sent them. Invariants read it as `history`, so a law can compare a
+  server's state against everything the server did, without changing the server.
 
-    * **Safety at every step** — the root never exits, every started server
-      stays alive and satisfies its `:invariants` after each callback, and
-      every client is either running or stopped cleanly.
-    * **No stuck runs** — any configuration with no enabled steps has started
-      every server and client, every client has stopped cleanly, and the only
-      remaining processes besides the root are the servers waiting in their
-      receive loops. This catches hanging `c:GenServer.init/1`, clients
-      deadlocked waiting for replies, servers stuck in callbacks, and leaked
-      child processes left waiting forever.
+  For our shop example above, we keep the purchases confirmed and the reservations
+  still pending:
 
-  The Lean theorem statement is:
+      defmodule Sales do
+        use Lynx.Collector
 
-  ```lean
-  ∃ depth : Nat, Lynx.Servers.safely servers roles
-    (Lynx.apply «name:server/0» Erlang.program.fun_table depth)
-  ```
+        def init(_arg), do: %{confirmed: 0, reserved: []}
 
-  where `servers` is the server count and `roles` is the list of instance
-  counts per role (e.g. `Lynx.Servers.safely 1 [3]` for one server and one role
-  with three instances). Laws with `:history` use `Lynx.applyRecording`.
+        def collect({:call, :reserve, {:ok, ref}, _from}, sales),
+          do: %{sales | reserved: [ref | sales.reserved]}
 
-  `Lynx.Servers.safely` quantifies over all loop turn counts for the servers
-  and clients. `depth` only bounds receives and higher-order calls within a
-  single callback, as well as the turns of any *other* processes spawned inside
-  a callback (such as a server spawned by a client, which fails once it hits
-  the depth limit).
+        def collect({:call, {:confirm, ref}, :ok, _from}, sales),
+          do: %{sales | confirmed: sales.confirmed + 1, reserved: sales.reserved -- [ref]}
 
-  ### How closure exploration works
+        def collect({:info, {:DOWN, ref, :process, _buyer, _reason}, _sender}, sales),
+          do: %{sales | reserved: sales.reserved -- [ref]}
 
-  The proof explores reachable configurations modulo pid/reference renaming and
-  remaining loop turns until no new configuration is found
-  (`Lynx.Servers.safely_of_closed`). Because instances of the same role start
-  identically, configurations that differ only by which instance of a role is
-  in which state are explored once; the proof also verifies by evaluation that
-  the root behaves identically regardless of the pids assigned to spawned
-  instances.
+        def collect(_event, sales), do: sales
+      end
 
-  To make renaming sound, the entire `laws` group (including other laws in the
-  same group) is translated with marked built-ins, which do not return if they
-  order, hash, or enumerate pids or references. Every function the group calls
-  is automatically proven equivariant during translation, and `safely_of_closed`
-  uses that equivariance (including through function values and dynamic calls)
-  to relate the root to its renamings.
+  And now we can prove the shop accounts for every item, however
+  many items the buyers reserve, confirm, or abandon by dying:
 
-  ### Proving
+      server_law every_item_tracked,
+        servers: [shop: {Shop, 2}],
+        clients: [buyers: {Buyer, nil}],
+        bound: [turns: :infinity, instances: 2],
+        history: {Sales, nil},
+        invariants: [shop: state + history.confirmed + length(history.reserved) == 2],
+        trust: :native,
+        proof: ~LEAN"""
+        first | lynx_check (depth := 16) | lynx_counterexample (depth := 16)
+        """
 
-  Prove with `lynx_check` and `trust: :native`:
+  At every point of every run, each item is on the shelf, reserved, or
+  confirmed. Once the shop sells out, no more reservations go through,
+  and there are no new interleavings to explore.
 
-  ```lean
-  lynx_check
-  ```
+  However, this law does not catch the monitor bug! If the shop forgets
+  to monitor its buyers, a buyer that dies after reserving leaves its
+  reservation in `reserved` forever, and the invariant still holds: as
+  far as the shop knows, the item is still reserved, neither returned
+  nor lost. The bug is that the reservation is never resolved, and no
+  condition about a single point of a run can say that something
+  eventually happens. That's a liveness property, and only `:ensures`
+  and `:reaches`, which look at how runs end, can state it. That's exactly
+  what our earlier bounded law does: every run must end with each item
+  on the shelf or confirmed, which catches the missing monitor.
 
-  `trust: :native` is required because the closure search stores visited
-  configurations in a hash map that Lean's kernel cannot evaluate. By default,
-  `lynx_check` gives up after exploring 100,000 configurations (modulo renaming
-  and loop turns); override with `lynx_check (budget := n)`.
+  Furthermore, because laws with unbounded turns must prove that at some
+  point we must not have any new interleaving, you must guarantee all
+  client state, server state, and history (your collector implementation)
+  converges. For example, imagine if instead of a shop, you had a ticket
+  dispenser, which hands out the next number on every call. Because we
+  have a counter that increments on every call, every turn reaches a
+  new state we have never seen before, so we never revisit a state.
 
-  When the law has arguments, the theorem quantifies over canonical arguments
-  satisfying `:requires` and applies `«name:server/n» Erlang.program.fun_table
-  depth args`. Because exploration runs per concrete value, `:requires` must
-  admit finitely many values and the proof splits on them. For example, for
-  `server_law name(start), requires: start in [0, 1], ...`:
+  So the two kinds of `server_law`s complement each other. Laws with
+  bounded turns can state how runs end, but only for runs of a given
+  length. Laws with unbounded turns hold however long the clients run,
+  but only state safety properties, and they apply to fewer programs:
+  the servers and clients must have finitely many states (and histories).
+  In practice, you will often mix both: unbounded turns for what must
+  hold at every point forever, such as accounting and exclusivity, and
+  bounded turns for what every run must eventually do, such as giving
+  every item back.
 
-  ```lean
-  have : start = .integer 0 ∨ start = .integer 1 := by
-    simpa [«name:requires/1», Lynx.Term.true, Classical.or_iff_not_imp_left]
-      using requires
-  rcases this with rfl | rfl <;> lynx_check
-  ```
+  > If you squint, the collector is a small model of the shop: as it
+  > receives the same messages the server does. This is how specifications
+  > are related to implementations in tools like TLA+. Given the simplicity
+  > of the shop, the shop and collector end-up similar, but often the
+  > collector is considerably simpler than the implementation.
+
+  > Also note the `trust: :native` option in our server law for unbounded
+  > turns. For efficiency reasons, we must evaluate those laws natively,
+  > which expand your trust base beyond Lean's kernel and also into compiled code.
 
   ### Limitations and caveats
 
@@ -563,30 +614,33 @@ defmodule Lynx.Case do
       where the other clients stop hits a deadlock), or also check the law with
       a finite turn bound. Likewise, a server that keeps handling messages
       (such as self-sent messages) while a client waits on it forever will not
-      trigger a deadlock.
-    * **Infinite state spaces** — closure only terminates if server and client
-      states, mailboxes, timers, monitors, and links are finite once pids and
-      references are renamed. For example, a client that casts to a server on
-      every turn without waiting allows the server's mailbox to grow without
-      bound, so exploration never closes.
+      trigger a deadlock
+
+    * **Infinite state spaces** — unbounded turns only terminates if server and
+      client states, mailboxes, timers, monitors, and links are finite. For
+      example, a client that casts to a server on every turn without waiting
+      allows the server's mailbox to grow without bound, so exploration never
+      closes
+
     * **Inspecting pid/reference identity** — code that orders, hashes, or
       enumerates pids or references (such as listing the keys of a map keyed by
-      monitor references) exhausts under marked built-ins and fails the law.
+      monitor references) exhausts under marked built-ins and fails the law
+
     * **Timer elapsed time** — `Process.cancel_timer(timer, info: false)` is
       supported because it reads no elapsed time. `Process.cancel_timer(timer)`
-      exhausts, as its reply depends on elapsed time and renaming cannot shift
-      cancel counts.
+      exhausts, as its reply depends on elapsed time
+
     * **Custom receive loops** — a process receiving in its own loop rather
       than as a `GenServer` spends call `depth` on every message and fails once
-      it exceeds the depth limit.
+      it exceeds the depth limit
 
-  ## Unbounded clients and turns (`bound: :infinity`)
+  ## Unbounded clients and turns
 
   With `bound: :infinity`, the law quantifies over any number of client
   instances per role, any number of turns, and any call depth, for all law
   arguments admitted by `:requires`. It states only `:invariants` (which must
-  be provided; `:history` is not supported yet): in every run, every state each
-  server holds satisfies its invariant.
+  be provided): in every run, every state each server holds satisfies its
+  invariant.
 
   Rather than exploring states, servers record their states and the proof is
   written manually by induction over runs. This requires significantly more
@@ -625,25 +679,26 @@ defmodule Lynx.Case do
       establishes a (possibly stronger) invariant that implies the law's
       invariant, and every callback preserves it (`Lynx.Servers.GenServer.Keeps`),
       regardless of what clients send. `Keeps` requires no proof for callbacks
-      the server does not define.
+      the server does not define
+
     * `Lynx.Servers.invariably_of_receives` (or
       `Lynx.Servers.invariably_of_receives_single` for a single server) — use
       when an invariant depends on what messages clients actually send (for
       example, that a lock's holder is a caller). You provide stronger
-      invariants and a per-server message predicate
-      (`Lynx.Servers.serversAllowed`). Server callbacks may then assume
-      incoming messages satisfy that predicate, are runtime `EXIT`/`DOWN`
-      messages, or are replies to callers; in return, server callbacks and
-      client `c:Lynx.Client.init/2` / `c:Lynx.Client.turn/1` must only send
-      allowed messages.
+      invariants and a per-server message predicate (`Lynx.Servers.serversAllowed`).
+      Server callbacks may then assume incoming messages satisfy that predicate,
+      are runtime `EXIT`/`DOWN` messages, or are replies to callers. In return,
+      server callbacks and client `c:Lynx.Client.init/2` / `c:Lynx.Client.turn/1`
+      must only send allowed messages.
 
       Supporting lemmas are `Lynx.Servers.serversAllowed_call`,
       `Lynx.Servers.serversAllowed_replies`, and
       `Lynx.Servers.serversAllowed_receives`. Note that a reply tagged
-      `:"$gen_cast"` is a cast, so a predicate permitting arbitrary caller tags
-      also permits arbitrary casts unless every server's predicate restricts
-      tags to call tags (`Lynx.Servers.GenServer.CallTag`). See
-      `examples/model_checker/lock.exs` for a worked example.
+      `:"$gen_cast"` is a cast, so a predicate permitting arbitrary caller
+      tags also permits arbitrary casts unless every server's predicate
+      restricts tags to call tags (`Lynx.Servers.GenServer.CallTag`).
+      See `examples/model_checker/lock.exs` for a worked example.
+
     * `Lynx.Servers.invariably_of_allowed` — the most general form, proving
       the law from any `Lynx.Concurrent.Allowed` specification of what each
       process may record and receive.
@@ -655,13 +710,15 @@ defmodule Lynx.Case do
 
     1. It runs the law at small bounds and reports a schedule if a server
        records a state that violates its invariant.
+
     2. Otherwise, it replays messages each server received against states it
        waited in and reports any message that breaks an invariant from a valid
        state. Because both the state and message occurred in real runs, neither
        `invariably_root` nor `invariably_of_receives` can prove the law with
-       any invariant — either the law fails at larger bounds, or it holds only
+       any invariant: either the law fails at larger bounds, or it holds only
        because of message ordering across clients, which those theorems cannot
        capture.
+
     3. If neither check finds a counterexample, it lists the remaining
        possibilities: an error in the proof itself, an unreachable state that a
        stronger invariant must exclude, an unsent message that the proof must
@@ -671,7 +728,7 @@ defmodule Lynx.Case do
 
   Like `law/2`, `server_law/2` also defines a public function `name/n`, though
   it currently raises instead of emulating a run.
-  """
+  '''
   defmacro server_law(call, opts) do
     {law, data, definition} = server_law_definition(__CALLER__, call, opts)
     law_quote(law, data, definition)

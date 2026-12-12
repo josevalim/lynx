@@ -49,28 +49,27 @@ started or ask your coding agent to run `mix help Lynx`.
 
   * **Exceptions and termination** - exceptions are part of a function's
     result, and proving a law also proves its computation returns. Recursive
-    functions can declare their termination with `termination_by` or
-    `partial_fixpoint`, and `cutoff` excludes dependencies your inputs are
-    proven to never reach
+    functions can declare their termination with `termination_suffix`, and
+    `cutoff` excludes dependencies your inputs are proven to never reach
 
-  * **Purity tracking** - every function is classified as pure, higher-order,
+  * **Embedding levels** - every function is classified as pure, higher-order,
     sequential, or concurrent, and each law is stated in the simplest form its
-    purity allows
+    embedding in Lean allows
 
   * **Concurrency** - spawning, sending and receiving messages, links, monitors,
-    exit signals, and timers are modeled after OTP. Concurrent laws hold for every
-    interleaving of processes and every point at which timers fire, and steps
-    that commute are explored only once. `lynx_counterexample` prints a failing
-    run of a concurrent program, one step per line. It is also possible to validate
+    exit signals, and timers are modeled after Erlang/OTP. Concurrent laws hold for
+    every interleaving of processes and steps that commute are explored only once.
+    `lynx_check` automates proofs of concrete programs and `lynx_counterexample`
+    prints a failing run, one step per line. It is also possible to validate
     a given outcome in a concurrent program is possible within one of its executions
     (instead of all of its executions) by using `reaches:` instead of `ensures:`
 
-  * **Servers** - `server_law` checks GenServers together with the clients that
-    use them. Bounded laws define a number of clients and of turns and can check
-    individual and final states of every run. A law with any number of turns
-    checks that every point of every run is safe and that no run gets stuck.
-    Unbounded laws states invariants of the servers' states over any number
-    of clients and turns
+  * **Servers** (aka model checking) - `server_law` checks GenServers together
+    with the clients that use them. Bounded laws define a number of clients and
+    of turns and can check invariants and final states of every run. A law with
+    any number of turns checks that every point of every run is safe and that
+    no run gets stuck. Unbounded laws states invariants of the servers' states
+    over any number of clients and turns via proofs
 
   * **Profiling** - `LYNX_DEBUG=lean` reports the time each module and law takes
     to verify, and translated sources can be profiled with Lean's built-in profiler
