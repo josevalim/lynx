@@ -459,8 +459,9 @@ are the same: the same processes and flags, and identical states. -/
 
 /-! ### Frames
 
-What a step reads and writes of each record, as masks of fields, so that steps
-touching records apart commute without being evaluated. A queue has a head,
+What a step reads and writes of each record, and of the shared state `clock`
+and references name, as masks of fields, so that steps touching them apart
+commute without being evaluated. A queue has a head,
 which handling pops, and a tail, which sending appends to: the two commute, as
 a queue being handled is never empty. Reading whether a queue is empty reads both. -/
 
@@ -492,7 +493,7 @@ process, whose record only fields below it describe. -/
 @[expose] def atomics : Nat := 524288
 end Field
 
-/-- A process, and the fields of its record a step reads and writes. -/
+/-- A process, or `clock` or a reference, and the fields of it a step reads and writes. -/
 abbrev Frame := PID × Nat × Nat
 
 /-- The frames of appending a signal to a live queue: it reads only whether the

@@ -308,6 +308,31 @@ theorem seen_write_after_monitor :
   Lynx.reachable_of_schedule writesWhileMonitoring (exactly (.tuple #[one, .atom "killed"])) (fun _ _ => 0)
     (by lynx_concurrent_reaches (budget := 100000)) fun _ => eq_of_exactly
 
+/-- Creating an array observes no monitor signal its process parked, which
+waits until the array's reference is sent: the process killing the monitored
+one may still find it before the monitor does, or after. -/
+private def createsWhileMonitoring : Result := do
+  let root ← «self/0» monitors
+  let target ← «spawn/1» monitors (child "waits" #[])
+  let _ ← «monitor/2» monitors (.atom "process") target
+  let array ← atomics.«new/2» monitors one .nil
+  let _ ← atomics.«put/3» monitors array one one
+  let _ ← «spawn/1» monitors (child "kills" #[array, root, target])
+  let reason ← Result.receive .infinity (fun _ _ message => match message with
+    | .tuple ⟨[.atom "DOWN", _, _, _, reason]⟩ => some reason
+    | _ => none) fun
+      | some reason => .ok reason
+      | none => .ok .nil
+  pure reason
+
+theorem created_before_monitor : Lynx.reachable createsWhileMonitoring (.ok (.atom "noproc")) :=
+  Lynx.reachable_of_schedule createsWhileMonitoring (exactly (.atom "noproc")) (fun _ _ => 0)
+    (by lynx_concurrent_reaches (budget := 100000)) fun _ => eq_of_exactly
+
+theorem created_after_monitor : Lynx.reachable createsWhileMonitoring (.ok (.atom "killed")) :=
+  Lynx.reachable_of_schedule createsWhileMonitoring (exactly (.atom "killed")) (fun _ _ => 0)
+    (by lynx_concurrent_reaches (budget := 100000)) fun _ => eq_of_exactly
+
 /-! ### Any number of turns -/
 
 /-- The root process is still running. -/
