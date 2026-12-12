@@ -55,8 +55,9 @@ exits first, as OTP still makes it visible after thread progress.
 Arrays of atomics are shared by every process holding their reference
 (`State.atomics`), in the order of their references, and outlive the process that
 created them. Each operation on one is a single step, which reads and writes the
-array at once, as OTP's sequentially consistent atomics do. Their steps declare
-no frames, so they are compared by evaluating them.
+array at once, as OTP's sequentially consistent atomics do. Each array is a
+frame of its reference (`Field.atomics`), so steps on different arrays, and
+reads of the same one, commute without being evaluated.
 
 The scheduler owns the `State` of every process. A running process only
 observes and replaces its own `Environment`: its identity, its process
