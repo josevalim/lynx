@@ -56,7 +56,7 @@ Arrays of atomics are shared by every process holding their reference
 (`State.atomics`), in the order of their references, and outlive the process that
 created them. Each operation on one is a single step, which reads and writes the
 array at once, as OTP's sequentially consistent atomics do. Each array is a
-frame of its reference (`Field.atomics`), so steps on different arrays, and
+frame of its reference (`Field.referenced`), so steps on different arrays, and
 reads of the same one, commute without being evaluated.
 
 ETS tables are shared the same way (`State.tables`), in the order of their
@@ -64,8 +64,9 @@ references. Only tables created with the default options are modeled: a
 protected `set` that every process reads and only its owner writes. A table is
 deleted as its owner ends, with its timers and before its links and monitors
 are signaled, as OTP does in the `USING_DB` phase of
-`erts_continue_exit_process`. Their steps declare no frames yet, so they are
-compared by evaluating them.
+`erts_continue_exit_process`. Each table is a frame of its reference, as an
+array is, and a process that owns tables ends in a step compared by evaluating
+it.
 
 The scheduler owns the `State` of every process. A running process only
 observes and replaces its own `Environment`: its identity, its process
