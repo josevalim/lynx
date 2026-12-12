@@ -48,9 +48,12 @@ private def functions : Term.FunTable := [
   { module := "test", name := "writes", arity := 0, entry := .effectful fun dispatcher captures _ =>
       match captures.toList with
       | [table, root] => do
-        let reply ← Result.handle (ets.«insert/2» dispatcher table (object a (.integer 2)))
+        let attempt := fun computation : Result => Result.handle computation
           fun exception => .ok (.tuple #[.atom "error", exception.reason])
-        «send/2» dispatcher root reply
+        let inserted ← attempt (ets.«insert/2» dispatcher table (object a (.integer 2)))
+        let deleted ← attempt (ets.«delete/2» dispatcher table a)
+        let dropped ← attempt (ets.«delete/1» dispatcher table)
+        «send/2» dispatcher root (.tuple #[inserted, deleted, dropped])
       | _ => .error .exhausted },
   { module := "test", name := "creates", arity := 0, entry := .effectful fun dispatcher captures _ =>
       match captures.toList with
@@ -94,19 +97,24 @@ private def list (terms : List Term) : Term := terms.foldr .cons .nil
 /-! ### One process -/
 
 /-- Operations on one table, as `erl_db.c` answers them: an object replaces
-the one with its key, keys compare exactly, a list inserts every object,
-deleting a key removes its object, and a deleted table, a plain reference or
-an improper list raise `badarg`. -/
+the one with its key, keys compare exactly, a list inserts every object, the
+last of those with the same key winning, inserting `[]` returns `true`,
+deleting a key removes its object, and a deleted table, a plain reference, an
+improper list or an empty tuple raise `badarg`, as do `new/2` with a name that
+is not an atom or options that are not a proper list of known options. -/
 theorem one_process :
     Concurrent.check (only (list [
-        list [object a (.integer 2)], .nil, list [object b (.integer 3)], .nil,
+        list [object a (.integer 2)], .nil, list [object b (.integer 4)], .nil,
+        .tuple #[.atom "error", .atom "badarg"], .tuple #[.atom "error", .atom "badarg"],
+        .tuple #[.atom "error", .atom "badarg"], .atom "true", .tuple #[.atom "error", .atom "badarg"],
         .tuple #[.atom "error", .atom "badarg"], .tuple #[.atom "error", .atom "badarg"],
         .tuple #[.atom "error", .atom "badarg"]]) ·.outcome) 64
       (.start {} (do
         let table ← ets.«new/2» dispatcher (.atom "t") .nil
         let _ ← ets.«insert/2» dispatcher table (object a (.integer 1))
         let _ ← ets.«insert/2» dispatcher table (object a (.integer 2))
-        let _ ← ets.«insert/2» dispatcher table (list [object b (.integer 3), object (.integer 1) .nil])
+        let _ ← ets.«insert/2» dispatcher table
+          (list [object b (.integer 3), object (.integer 1) .nil, object b (.integer 4)])
         let replaced ← ets.«lookup/2» dispatcher table a
         -- 1.0 is not the key 1.
         let inexact ← ets.«lookup/2» dispatcher table
@@ -117,17 +125,35 @@ theorem one_process :
         let improper ← attempt (ets.«insert/2» dispatcher table (.cons (object a .nil) (object b .nil)))
         let plain ← «make_ref/0» dispatcher
         let unnamed ← attempt (ets.«lookup/2» dispatcher plain a)
+        let empty ← ets.«insert/2» dispatcher table .nil
+        let noKey ← attempt (ets.«insert/2» dispatcher table (.tuple #[]))
         let _ ← ets.«delete/1» dispatcher table
         let dropped ← attempt (ets.«lookup/2» dispatcher table a)
-        pure (list [replaced, inexact, listed, deleted, improper, unnamed, dropped]))) = true := by
+        let named ← attempt (ets.«new/2» dispatcher (.integer 1) .nil)
+        let improperOptions ← attempt (ets.«new/2» dispatcher (.atom "t") (.cons (.atom "set") (.atom "set")))
+        let unknown ← attempt (ets.«new/2» dispatcher (.atom "t") (list [.atom "foo"]))
+        pure (list [replaced, inexact, listed, deleted, improper, unnamed, dropped, empty, noKey, named,
+          improperOptions, unknown]))) = true := by
+  decide +kernel
+
+/-- Options OTP accepts other than the defaults, such as an heir with data,
+exhaust. -/
+theorem other_options_exhaust :
+    Concurrent.check (fun config => match config.outcome with
+        | .error .exhausted => true
+        | _ => false) 64
+      (.start {} (do
+        let me ← «self/0» dispatcher
+        ets.«new/2» dispatcher (.atom "t") (list [.tuple #[.atom "heir", me, .nil]]))) = true := by
   decide +kernel
 
 /-! ### Processes -/
 
-/-- Another process reads a protected table, but writing it raises `badarg`. -/
+/-- Another process reads a protected table, but inserting, deleting an object
+or deleting the table raise `badarg`. -/
 theorem protected_from_others :
-    Concurrent.check (only (.tuple #[list [object a (.integer 1)], .tuple #[.atom "error", .atom "badarg"]])
-      ·.outcome) 64
+    Concurrent.check (only (.tuple #[list [object a (.integer 1)], .tuple #[.tuple #[.atom "error", .atom "badarg"],
+      .tuple #[.atom "error", .atom "badarg"], .tuple #[.atom "error", .atom "badarg"]]]) ·.outcome) 64
       (.start {} (do
         let root ← «self/0» dispatcher
         let table ← ets.«new/2» dispatcher (.atom "t") .nil
@@ -172,6 +198,30 @@ theorem deleted_before_down :
         let table ← receiveAny
         let _ ← receiveAny
         attempt (ets.«lookup/2» dispatcher table a))) = true := by
+  decide +kernel
+
+/-- Two owners ending independently each delete their own table. -/
+theorem owners_end_apart :
+    Concurrent.check (only (.tuple #[.tuple #[.atom "error", .atom "badarg"], .tuple #[.atom "error", .atom "badarg"]])
+      ·.outcome) 128
+      (.start {} (do
+        let root ← «self/0» dispatcher
+        let _ ← «spawn_monitor/1» dispatcher (child "creates" #[root])
+        let _ ← «spawn_monitor/1» dispatcher (child "creates" #[root])
+        let tables := fun message : Term => match message with
+          | .reference _ => some message
+          | _ => none
+        let first ← Result.receive .infinity (fun _ _ message => tables message) fun
+          | some table => .ok table
+          | none => .ok .nil
+        let second ← Result.receive .infinity (fun _ _ message => tables message) fun
+          | some table => .ok table
+          | none => .ok .nil
+        let _ ← receiveAny
+        let _ ← receiveAny
+        let one ← attempt (ets.«lookup/2» dispatcher first a)
+        let two ← attempt (ets.«lookup/2» dispatcher second a)
+        pure (.tuple #[one, two]))) = true := by
   decide +kernel
 
 end LynxTest.Modules.Ets

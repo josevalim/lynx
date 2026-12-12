@@ -147,8 +147,7 @@ theorem send_with_options_to_self :
       (list [.atom "noconnect", .atom "nosuspend"]))) =
       .ok (.tuple #[.atom "ok", list [.integer 7]]) := by cbv
 
-/-- Registered names and `{Name, Node}` depend on what is registered and
-connected, which is not modeled. -/
+/-- Sending to registered names and `{Name, Node}` exhausts. -/
 theorem send_to_names :
     («send/2» noFunctions (.atom "logger") .nil,
       «send/2» noFunctions (.tuple #[.atom "logger", .atom "nonode@nohost"]) .nil,
@@ -164,7 +163,7 @@ theorem send_with_options_to_missing_pid :
       .ok (.atom "ok") := by cbv
 
 /-- Options must be a proper list of known atoms, which OTP checks before the
-destination. Priority messages are not modeled, unless another option is invalid. -/
+destination. -/
 theorem send_options_rejected :
     («send/3» noFunctions (.pid []) .nil (.cons (.atom "noconnect") (.atom "nosuspend")),
       «send/3» noFunctions (.pid []) .nil (list [.atom "noconnect", .atom "unknown"]),

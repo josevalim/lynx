@@ -42,7 +42,7 @@ theorem creation :
   refine ⟨rfl, ?_, rfl⟩
   simp only [Erlang.sets.«from_list/2», Erlang.sets.«from_list/1»]; rfl
 
-/-- Version 1 sets and maps holding other values are not modeled. -/
+/-- Version 1 sets and maps holding other values exhaust. -/
 theorem unmodeled :
     Erlang.sets.«union/2» (.tuple #[.atom "set"]) (set []) = .error .exhausted ∧
     Erlang.sets.«subtract/2» (.map [(a, a)]) (set []) = .error .exhausted := by

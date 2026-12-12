@@ -12,9 +12,8 @@ process sees at once, as OTP's atomics are sequentially consistent. Atomics are
 while `sub/3` and `sub_get/3` are translated from `atomics.erl`.
 
 OTP frees an array once no term refers to it, which no process observes, so
-arrays here are never freed. OTP aborts when it cannot allocate an array, which
-is not modeled: an array of any size below `2^61 - 2` is created. `info/1`
-reports memory as OTP does on 64-bit builds. -/
+arrays here are never freed. An array of any size below `2^61 - 2` is created.
+`info/1` reports memory as OTP does on 64-bit builds. -/
 
 namespace Lynx.Atomics
 

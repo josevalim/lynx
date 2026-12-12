@@ -177,8 +177,7 @@ theorem send_after_negative_time :
     Lynx.sequential («send_after/3» dispatcher (.integer (-1)) (.pid []) tick) =
       .error (.error (.atom "badarg")) := by cbv
 
-/-- Relative times are the default, and the last `abs` option wins; absolute
-times are not modeled. -/
+/-- Relative times are the default, and the last `abs` option wins. -/
 theorem send_after_options :
     Concurrent.check (oneOf [tick] ·.outcome) 32 (.start {} (do
       let self ← «self/0» dispatcher
@@ -194,8 +193,7 @@ theorem send_after_options :
       (.list [.tuple #[.atom "info", .atom "true"]])) = .error (.error (.atom "badarg")) := by
   refine ⟨?_, ?_, ?_, ?_⟩ <;> cbv
 
-/-- Times outside 64 bits are rejected; whether longer times are accepted
-depends on OTP's clock, so they are not modeled. -/
+/-- Times outside 64 bits are rejected. -/
 theorem send_after_long_times :
     Lynx.sequential («send_after/3» dispatcher (.integer (2 ^ 63)) (.pid []) tick) =
       .error (.error (.atom "badarg")) ∧

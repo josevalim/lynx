@@ -75,6 +75,11 @@ consider reporting it upstream. Model the intended behavior, cite the issue or
 pull request in the docstring and tests, and tell the user about bugs that are
 not yet reported.
 
+When OTP accepts an input the model does not support (an option, a type), raise
+Exception.exhaustedBy "… is not modeled". Never raise badarg for it. Raise badarg
+only when it matches the OTP behaviour. Do not document what is not modelled:
+the code says it.
+
 ### Equivariance
 
 `lynx_internal_equivariant_remaining` checks that the kernel can unfold what

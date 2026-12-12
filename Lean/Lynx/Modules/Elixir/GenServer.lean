@@ -16,8 +16,7 @@ open Lynx Lynx.Servers
 /-- Call a server and wait for its reply, as `GenServer.call/3` does: invalid
 timeouts raise `function_clause`, servers are found as `GenServer.whereis/1`
 finds them, and exits of the call are wrapped as
-`{Reason, {GenServer, call, [Server, Request, Timeout]}}`. Registered names
-and distribution are not modeled, so calls to names do not return. -/
+`{Reason, {GenServer, call, [Server, Request, Timeout]}}`. -/
 def «call/3» (dispatcher : Dispatcher) (server request timeout : Term) : Result :=
   match timeout with
   | .integer duration =>
@@ -32,8 +31,7 @@ def «call/2» (dispatcher : Dispatcher) (server request : Term) : Result :=
   «call/3» dispatcher server request (.integer 5000)
 
 /-- Send a request to a server without waiting, as `GenServer.cast/2` does,
-returning `ok`. Registered names and distribution are not modeled, so casts to
-names do not return. -/
+returning `ok`. -/
 def «cast/2» (dispatcher : Dispatcher) (server request : Term) : Result :=
   GenServer.cast dispatcher server request
 
@@ -46,9 +44,7 @@ def «reply/2» (dispatcher : Dispatcher) (client reply : Term) : Result :=
 returning `ok`: a server stopping itself exits with `calling_self`, and exits
 of `proc_lib:stop/3` are wrapped as
 `{Reason, {GenServer, stop, [Server, Reason, Timeout]}}`. Invalid timeouts
-raise `function_clause` once `proc_lib:stop/3` monitored the server. Finite
-timeouts are not modeled: `proc_lib:stop/3` measures the time left with the monotonic
-clock. They do not return, nor do registered names and distribution. -/
+raise `function_clause` once `proc_lib:stop/3` monitored the server. -/
 def «stop/3» (dispatcher : Dispatcher) (server reason timeout : Term) : Result :=
   let wrap (exited : Term) : Exception :=
     .exit (.tuple #[exited, .tuple #[.atom "Elixir.GenServer", .atom "stop",

@@ -18,9 +18,8 @@ which only spawning uses. -/
 
 namespace Lynx.Term
 
-/-- Whether monitor options create an alias. Aliases are only modeled with
-`demonitor`. Other aliases, tags, and priority monitors are not modeled and do
-not return, unless another option is invalid, which OTP rejects first. -/
+/-- Whether monitor options create an alias, with `demonitor`. An invalid
+option raises `badarg` first, as OTP rejects it first. -/
 def monitorAlias : List Term → Except Exception Bool
   | [] => .ok Bool.false
   | .tuple ⟨[.atom "alias", .atom "demonitor"]⟩ :: rest => (monitorAlias rest).map fun _ => Bool.true
@@ -37,9 +36,8 @@ def monitorAlias : List Term → Except Exception Bool
   | _ :: _ => .error (.error (.atom "badarg"))
 
 /-- Checks `send/3` options. `noconnect` and `nosuspend` only change sends to
-other nodes and to busy ports, which are not modeled, so they change nothing.
-Priority messages are not modeled and do not return, unless another option
-is invalid, which OTP rejects first. -/
+other nodes and to busy ports, so they change nothing. An invalid option raises
+`badarg` first, as OTP rejects it first. -/
 def sendOptions : List Term → Except Exception Unit
   | [] => .ok ()
   | .atom "noconnect" :: rest => sendOptions rest
@@ -51,9 +49,8 @@ def sendOptions : List Term → Except Exception Unit
   | _ :: _ => .error (.error (.atom "badarg"))
 
 /-! Spawn options, as OTP's `erts_parse_spawn_opts` reads them. An option
-fails with `none` when OTP rejects it, which raises `badarg`, and with the reason
-it is not modeled otherwise, which does not return unless another option is
-invalid, as OTP rejects those after reading every option. -/
+fails with `none` when OTP rejects it, which raises `badarg` even after another
+option fails otherwise, as OTP rejects those after reading every option. -/
 
 /-- Checks the elements of a list an option holds: `ok` when it is empty, the
 reason when each is `valid`, and `none` otherwise. -/
@@ -97,10 +94,7 @@ def spawnSizeOption : Term → Except (Option String) (SpawnOptions → SpawnOpt
 
 /-- A `{Name, Value}` spawn option. Scheduling priorities, message queue
 placement, distribution, and full sweeps change no reply the model gives, so
-they change nothing. Heap sizes are not modeled: a maximum can kill the
-process, and a minimum beyond the largest heap OTP can grow to halts the
-runtime in `erts_next_heap_size`. Neither are schedulers, which depend on how
-many the runtime has. -/
+they change nothing. -/
 def spawnTupleOption (name : String) (value : Term) :
     Except (Option String) (SpawnOptions → SpawnOptions) :=
   match name with
@@ -132,8 +126,7 @@ def spawnable : Term → Bool
   | .tuple ⟨[.atom _, .atom _]⟩ => true
   | _ => false
 
-/-- The options of `spawn_opt/2`, failing with `none` when one is invalid, and
-otherwise with the reason the first that is not modeled is not. -/
+/-- The options of `spawn_opt/2`, failing with `none` when one is invalid. -/
 def spawnOptions : List Term → Except (Option String) SpawnOptions
   | [] => .ok {}
   | option :: rest =>
@@ -144,10 +137,8 @@ def spawnOptions : List Term → Except (Option String) SpawnOptions
     | .ok update, spawned => spawned.map update
 
 /-- Monitor a process, with an alias or not, as `monitor/2` and `monitor/3` do
-once their options are checked. Registered names, on their own or with the
-local node, ports, and time offset monitors are not modeled and do not return.
-Other nodes raise `badarg`, as distribution is disabled, and so do other
-targets and kinds. -/
+once their options are checked. Other nodes raise `badarg`, as distribution is
+disabled. -/
 def monitorTarget (kind target : Term) (alias : Bool) : Result :=
   match kind, target with
   | .atom "process", .pid processId => .request (.monitor processId alias) .ok
@@ -160,10 +151,7 @@ def monitorTarget (kind target : Term) (alias : Bool) : Result :=
     (Exception.exhaustedBy "time offset monitors are not modeled")
   | _, _ => .error (.error (.atom "badarg"))
 
-/-- Sending to a destination other than a pid or an alias. Registered names
-and `{Name, Node}` deliver, reply, or raise depending on what is registered and
-connected, which is not modeled, so they do not return. Other terms raise
-`badarg`. -/
+/-- Sending to a destination other than a pid or an alias. -/
 def sendElsewhere {α : Type} : Term → Result α
   | .atom _ => .error (Exception.exhaustedBy "processes registered by name are not modeled")
   | .tuple ⟨[.atom _, .atom _]⟩ => .error
@@ -274,9 +262,8 @@ def «self/0» (_ : Dispatcher) : Result := do
   trivial
 
 /-- Send to a local PID or an alias and return the message. A nonexistent or
-terminated PID, or an inactive alias, silently discards the message. Registered
-names and remote destinations are not modeled. Sending is a scheduler boundary,
-even to self or a dead PID. -/
+terminated PID, or an inactive alias, silently discards the message. Sending is
+a scheduler boundary, even to self or a dead PID. -/
 def «send/2» (_ : Dispatcher) (destination message : Term) : Result :=
   match destination with
   | .pid pid => .send pid message (.ok message)
@@ -368,7 +355,7 @@ scheduler's choices. -/
 def «send_after/3» (_ : Dispatcher) (time destination message : Term) : Result :=
   Term.sendAfter time destination message
 
-/-- Like `send_after/3`. Absolute times are not modeled and do not return. -/
+/-- Like `send_after/3`. -/
 def «send_after/4» (_ : Dispatcher) (time destination message options : Term) : Result :=
   match (Term.properList? options).bind (Term.timerAbsolute Bool.false) with
   | some false => Term.sendAfter time destination message
@@ -378,7 +365,7 @@ def «send_after/4» (_ : Dispatcher) (time destination message options : Term) 
 /-- Cancel a timer as `cancel_timer/1` does, or with `{info, false}` reply
 `ok` whether or not the timer was yet to fire, which reads no time elapsed.
 Options are checked before the reference, as in OTP's `cancel_timer_2`.
-Asynchronous cancels are not modeled. Every reference Lynx makes is local, so
+Every reference Lynx makes is local, so
 none replies `false` with `{info, false}`, as OTP's references from other
 nodes do. -/
 def «cancel_timer/2» (_ : Dispatcher) (reference options : Term) : Result :=
@@ -393,9 +380,8 @@ def «cancel_timer/2» (_ : Dispatcher) (reference options : Term) : Result :=
     | _ => .error (.error (.atom "badarg"))
 
 /-- Cancel a timer, replying the milliseconds left, any number up to its
-duration as elapsed time is not modeled, or `false` once it expired, was
-canceled, or its destination exited. An expired timer's message may still be
-on its way. Timers paused by the debugger are not modeled. -/
+duration, or `false` once it expired, was canceled, or its destination exited.
+An expired timer's message may still be on its way. -/
 def «cancel_timer/1» (_ : Dispatcher) (reference : Term) : Result :=
   match reference with
   | .reference id => .request (.cancelTimer id) .ok
@@ -437,8 +423,7 @@ def «unlink/1» (_ : Dispatcher) (target : Term) : Result :=
 /-- Send an exit signal. `kill` cannot be trapped, and `normal` is ignored
 unless the target traps exits or is the caller. The target acts on the signal
 when it handles it. A caller sending itself `kill`, or any reason while not
-trapping exits, first handles the signals queued before it and ends. Exit
-signals to aliases are not modeled and do not return. -/
+trapping exits, first handles the signals queued before it and ends. -/
 def «exit/2» (_ : Dispatcher) (target reason : Term) : Result :=
   match target with
   | .pid pid => .request (.exit pid reason true) .ok
@@ -446,8 +431,7 @@ def «exit/2» (_ : Dispatcher) (target reason : Term) : Result :=
   | _ => .error (.error (.atom "badarg"))
 
 /-- Send an exit signal, as `exit/2` does, except that a process sending itself
-one handles it later, against its flags by then. Exit signals to aliases are
-not modeled and do not return. -/
+one handles it later, against its flags by then. -/
 def «exit_signal/2» (_ : Dispatcher) (target reason : Term) : Result :=
   match target with
   | .pid pid => .request (.exit pid reason false) .ok
@@ -455,7 +439,7 @@ def «exit_signal/2» (_ : Dispatcher) (target reason : Term) : Result :=
   | _ => .error (.error (.atom "badarg"))
 
 /-- Set whether exit signals arrive as `EXIT` messages, returning the previous
-value. Other flags are not modeled and do not return. -/
+value. -/
 def «process_flag/2» (_ : Dispatcher) (flag value : Term) : Result :=
   match flag, value with
   | .atom "trap_exit", .atom "true" => .request (.trapExit true) .ok

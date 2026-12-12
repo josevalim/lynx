@@ -170,7 +170,7 @@ def _root_.Lynx.Hashing.hashTerm (hash : UInt32) : Term → UInt32
     let hash := hashWord (UInt32.ofNat view.length) (hconst 16) hash
     if view.length = 0 then hash else hashWord pairs (hconst 19) hash
   | .bitstring bytes lastBits _ => hashBitstring bytes lastBits hash
-  -- Functions hash their captures as the BEAM does, after their unmodeled identity.
+  -- Functions hash their captures as the BEAM does, after their identity.
   | .function external module name arity captures =>
     captures.attach.foldl (fun hash capture => hashTerm hash capture.val)
       (hashIdentity (.function external module name arity #[]) hash)

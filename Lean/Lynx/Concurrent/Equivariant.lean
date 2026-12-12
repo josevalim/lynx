@@ -647,9 +647,8 @@ theorem isMember_rename (value : Term) : ∀ terms : List Term,
 @[simp] theorem length_renameList (terms : List Term) : (Term.renameList ρ terms).length = terms.length := by
   simp [Term.renameList_eq]
 
-theorem list_rename : ∀ terms : List Term, Term.list (Term.renameList ρ terms) = (Term.list terms).rename ρ
-  | [] => rfl
-  | head :: rest => by simp [Term.list, list_rename rest]
+theorem list_rename (terms : List Term) : Term.list (Term.renameList ρ terms) = (Term.list terms).rename ρ := by
+  rw [Term.renameList_eq, ρ.list_map_rename]
 
 theorem properList?_rename : ∀ term : Term,
     Term.properList? (term.rename ρ) = (Term.properList? term).map (Term.renameList ρ)
