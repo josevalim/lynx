@@ -18,17 +18,35 @@ defmodule Lynx.Runner.PreludesTest do
         @[expose] public section
 
         def value := @Erlang.maps.«new/0»
+        """,
+        # Lean builds `List.zipWith.induct` on demand, which workers do with the
+        # request's options, though they are set only in translated modules.
+        "Realized.lean" => """
+        module
+        public import Lynx
+
+        public section
+
+        theorem realized : True := by
+          have := @List.zipWith.induct.{0, 0}
+          trivial
         """
       })
 
     debug_dir = Path.join(tmp_dir, "debug")
 
-    assert [%{status: :ok, module: "Rendered", file: file}] =
+    assert [
+             %{status: :error, module: "Realized", diagnostics: [%{message: message}]},
+             %{status: :ok, module: "Rendered", file: file}
+           ] =
              Lynx.Commands.verify!(@lean_dir, [],
                prelude: prelude,
+               options: [maxRecDepth: 1],
                debug_dir: debug_dir,
                debug: :lean
              )
+
+    assert message =~ "maximum recursion depth"
 
     assert file == Path.join(prelude, "Rendered.lean")
 

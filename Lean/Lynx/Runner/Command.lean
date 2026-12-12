@@ -496,34 +496,33 @@ private def inputImports (files : Array Json) (entry : Json) (env : Lean.Environ
     return (imports.push "Lynx.Equivariant.Builtins").push "Lynx.Equivariant.Servers"
   return imports
 
-/-- Lean options set at the top of every translated module. -/
-private def optionCommands (j : Json) : Except String (Array (TSyntax `command)) := do
+/-- The request's Lean options: natural numbers, Booleans, or strings. -/
+private def requestOptions (j : Json) : Except String (Array (Name × DataValue)) := do
   let .ok (.obj options) := j.getObjVal? "options" | return #[]
   options.toArray.mapM fun (name, value) => do
-    let id := mkIdent name.toName
     match value with
     | .num number =>
       unless number.exponent == 0 && number.mantissa ≥ 0 do
         throw s!"option {name} must be a natural number"
-      let value := Syntax.mkNumLit (toString number.mantissa)
-      pure (Unhygienic.run `(set_option $id:ident $value:num))
-    | .bool true => pure (Unhygienic.run `(set_option $id:ident true))
-    | .bool false => pure (Unhygienic.run `(set_option $id:ident false))
-    | .str string => pure (Unhygienic.run `(set_option $id:ident $(Syntax.mkStrLit string):str))
+      pure (name.toName, .ofNat number.mantissa.toNat)
+    | .bool flag => pure (name.toName, .ofBool flag)
+    | .str string => pure (name.toName, .ofString string)
+    | _ => throw s!"option {name} must be a number, Boolean, or string"
+
+/-- Lean options set at the top of every translated module. -/
+private def optionCommands (j : Json) : Except String (Array (TSyntax `command)) := do
+  (← requestOptions j).mapM fun (name, value) => do
+    let id := mkIdent name
+    match value with
+    | .ofNat number => pure (Unhygienic.run `(set_option $id:ident $(Syntax.mkNumLit (toString number)):num))
+    | .ofBool true => pure (Unhygienic.run `(set_option $id:ident true))
+    | .ofBool false => pure (Unhygienic.run `(set_option $id:ident false))
+    | .ofString string => pure (Unhygienic.run `(set_option $id:ident $(Syntax.mkStrLit string):str))
     | _ => throw s!"option {name} must be a number, Boolean, or string"
 
 /-- The request's options as Lean `Options`, which workers import with. -/
 private def importOptions (j : Json) : Except String Options := do
-  let .ok (.obj options) := j.getObjVal? "options" | return {}
-  options.toArray.foldlM (init := {}) fun opts (name, value) => do
-    match value with
-    | .num number =>
-      unless number.exponent == 0 && number.mantissa ≥ 0 do
-        throw s!"option {name} must be a natural number"
-      pure (opts.set name.toName number.mantissa.toNat)
-    | .bool flag => pure (opts.setBool name.toName flag)
-    | .str string => pure (opts.set name.toName string)
-    | _ => throw s!"option {name} must be a number, Boolean, or string"
+  return (← requestOptions j).foldl (init := {}) fun options (name, value) => options.insert name value
 
 /-- `Unhygienic.run` gives every quoted identifier the same macro scope, which source
 rendering would print as `name✝`. Erasing it elaborates the same program as rendered. -/
