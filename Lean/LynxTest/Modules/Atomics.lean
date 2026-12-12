@@ -227,6 +227,28 @@ theorem second_exchange_wins : Lynx.reachable exchanges (.ok (.tuple #[.integer 
   Lynx.reachable_of_schedule exchanges (exactly (.tuple #[.integer 2, .atom "ok"])) (fun _ _ => 0)
     (by lynx_concurrent_reaches (budget := 100000)) fun _ => eq_of_exactly
 
+/-- Three processes creating arrays at once each get their own, and the arrays
+are kept in the order of their references, so every order of creating them
+reaches the same state. -/
+private def createsThree : Result := do
+  let root ← «self/0» dispatcher
+  let _ ← «spawn/1» dispatcher (child "creates" #[root])
+  let _ ← «spawn/1» dispatcher (child "creates" #[root])
+  let _ ← «spawn/1» dispatcher (child "creates" #[root])
+  let first ← receiveAny
+  let second ← receiveAny
+  let third ← receiveAny
+  let _ ← atomics.«add/3» dispatcher first one one
+  let a ← atomics.«get/2» dispatcher first one
+  let b ← atomics.«get/2» dispatcher second one
+  let c ← atomics.«get/2» dispatcher third one
+  pure (.tuple #[a, b, c])
+
+theorem creates_three :
+    Concurrent.check (only (.tuple #[.integer 8, .integer 7, .integer 7]) ·.outcome) 128
+      (.start {} createsThree) = true := by
+  decide +kernel
+
 /-- An array outlives the process that created it. -/
 theorem outlives_creator :
     Concurrent.check (only (.integer 7) ·.outcome) 64

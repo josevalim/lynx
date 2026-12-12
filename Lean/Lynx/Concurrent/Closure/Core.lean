@@ -182,27 +182,32 @@ theorem expandAt_rootFixed {points : Array Nat} (fixed : rootFixed points = true
     simp only [Canonical.expandAt, ih, at_]
     split <;> split <;> omega
 
-/-- Whether timers are in the order of their references, as the model keeps
-them (`TimersSorted`). -/
-def timersSorted : List Timer → Bool
+/-- Whether entries are in the order of their references, as the model keeps
+its lists keyed by reference. -/
+def sortedByRef {α : Type} (reference : α → List Nat) : List α → Bool
   | [] => true
-  | timer :: rest => rest.all (fun other => !refBefore other.reference timer.reference) && timersSorted rest
+  | entry :: rest =>
+    rest.all (fun other => !refBefore (reference other) (reference entry)) && sortedByRef reference rest
 
-theorem timersSorted_spec : ∀ {timers : List Timer}, timersSorted timers = true → TimersSorted timers
-  | [], _ => TimersSorted.nil
-  | timer :: rest, sorted => by
-    simp only [timersSorted, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at sorted
-    exact List.Pairwise.cons sorted.1 (timersSorted_spec sorted.2)
+theorem sortedByRef_spec {α : Type} {reference : α → List Nat} :
+    ∀ {entries : List α}, sortedByRef reference entries = true → SortBy.Sorted reference refBefore entries
+  | [], _ => List.Pairwise.nil
+  | entry :: rest, sorted => by
+    simp only [sortedByRef, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at sorted
+    exact List.Pairwise.cons sorted.1 (sortedByRef_spec sorted.2)
 
 /-- Whether a state's lists keyed by reference are sorted (`State.RefsSorted`). -/
-def refsSorted (key : StateKey) : Bool := timersSorted key.timers
+def refsSorted (key : StateKey) : Bool :=
+  sortedByRef (·.reference) key.timers && sortedByRef (·.reference) key.atomics
 
 theorem refsSorted_spec {key : StateKey} (sorted : refsSorted key = true) (elapsed : PID → Nat → Nat) :
-    (key.state elapsed).RefsSorted :=
-  timersSorted_spec sorted
+    (key.state elapsed).RefsSorted := by
+  simp only [refsSorted, Bool.and_eq_true] at sorted
+  exact ⟨sortedByRef_spec sorted.1, sortedByRef_spec sorted.2⟩
 
-theorem refsSorted_state {state : State} (sorted : refsSorted state.key = true) : state.RefsSorted :=
-  timersSorted_spec sorted
+theorem refsSorted_state {state : State} (sorted : refsSorted state.key = true) : state.RefsSorted := by
+  simp only [refsSorted, Bool.and_eq_true] at sorted
+  exact ⟨sortedByRef_spec sorted.1, sortedByRef_spec sorted.2⟩
 
 /-- Whether a renaming fits every environment a key's histories read, and
 its histories are as keys hold them. -/
@@ -4897,7 +4902,7 @@ theorem keyOfAny_fits {fixed : Fixed} {state : State} {tasks : List (PID × Task
           · exact absurd rfl notRoot
           · exact spawnedAll group inside n member
         · rw [stateSwapped]
-          exact timersSorted_sortTimers _
+          exact ⟨timersSorted_sortTimers _, SortBy.sorted_sort refBefore_order _⟩
         · intro entry inside
           obtain ⟨owner, process, member, named, counted⟩ := mem_rename_processes inside
           by_cases zero : process.children = 0

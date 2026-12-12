@@ -306,6 +306,15 @@ private theorem State.Within.canceled {state : State} (sorted : state.Within ela
     ({ state with timers, timerCanceled := canceled } : State).Within elapsed :=
   ⟨sorted.1, sorted.2.1, sorted.2.2.1, sorted.2.2.2.withTimers timersSorted⟩
 
+private theorem State.Within.insertAtomics {state : State} (sorted : state.Within elapsed) (array : Atomics) :
+    ({ state with atomics := SortBy.insert (·.reference) refBefore array state.atomics } : State).Within elapsed :=
+  ⟨sorted.1, sorted.2.1, sorted.2.2.1, sorted.2.2.2.insertAtomics array⟩
+
+private theorem State.Within.mapAtomics {state : State} (sorted : state.Within elapsed) (change : Atomics → Atomics)
+    (keeps : ∀ array, (change array).reference = array.reference) :
+    ({ state with atomics := Kernel.map change state.atomics } : State).Within elapsed :=
+  ⟨sorted.1, sorted.2.1, sorted.2.2.1, sorted.2.2.2.mapAtomics change keeps⟩
+
 private theorem State.Within.staged {state : State} (sorted : state.Within elapsed) (staged : Option Update) :
     ({ state with persistent.staged := staged } : State).Within elapsed := sorted
 
@@ -385,7 +394,7 @@ private theorem State.Within.terminate {state : State} (sorted : state.Within el
   dsimp only
   generalize (Kernel.foldl _ [] _ : List PID) = links
   generalize hstate : State.set _ _ _ = start
-  have : start.Within elapsed := hstate ▸ (sorted.timers (sorted.2.2.2.filter _)).set _ _
+  have : start.Within elapsed := hstate ▸ (sorted.timers (sorted.2.2.2.timers.filter _)).set _ _
   clear hstate
   simp only [Kernel.foldl_eq]
   induction links generalizing start with
@@ -430,7 +439,7 @@ private theorem State.Within.phases {state next : State} (sorted : state.Within 
     · simp at mem
 
 private theorem State.Within.fire {state : State} (sorted : state.Within elapsed) (timer : Timer) : (state.fire timer).Within elapsed :=
-  (sorted.timers (sorted.2.2.2.filter _)).enqueue _ _ _
+  (sorted.timers (sorted.2.2.2.timers.filter _)).enqueue _ _ _
 
 private theorem State.Within.spawnWith {state : State} (sorted : state.Within elapsed) (processId : PID) (options : SpawnOptions) :
     (state.spawnWith processId options).2.Within elapsed := by
@@ -471,6 +480,8 @@ macro_rules
       | exact State.Within.timers ‹_› (‹State.Within _ _›.2.2.2.timers.filter _)
       | exact (State.Within.canceled ‹_› (‹State.Within _ _›.2.2.2.timers.filter _) _).modify _ _
       | exact State.Within.staged ‹_› _
+      | exact (State.Within.allocate ‹_› _).insertAtomics _
+      | exact State.Within.mapAtomics ‹_› _ (fun _ => by split <;> rfl)
       | exact State.Within.unpark ‹_› _
       | exact State.Within.staged (State.Within.unpark ‹_› _) _
       | exact (State.Within.modify ‹_› _ _).forgetMonitor _ _ _
@@ -660,7 +671,7 @@ private theorem Config.Within.step {config next : Config α} {event : Event} (so
         · rw [Task.choices_state possible]; exact sorted
       unfold Transition.apply
       split
-      · exact ⟨.nil, this.2.1, .nil, TimersSorted.nil⟩
+      · exact ⟨.nil, this.2.1, .nil, TimersSorted.nil, .nil⟩
       · exact this.normalize
     · obtain ⟨next', phase, same⟩ := phased
       simp only [Prod.mk.injEq] at same
