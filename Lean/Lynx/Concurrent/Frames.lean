@@ -7818,30 +7818,79 @@ private theorem writesOf_head (rest : List Frame) (processId : PID) (reads write
     (set : writes.testBit bit = true) : writesOf ((processId, reads, writes) :: rest) processId bit = true := by
   simp [writesOf, set]
 
-/-! ### ETS tables: confined steps change the one their frames write -/
+/-! ### Lists kept by reference: confined steps change the entry their frames write -/
 
-/-- A change of the ETS tables that gives a process none when it had none. -/
-private def OwnsNoMore (change : List Table → List Table) (processId : PID) : Prop :=
-  ∀ tables : List Table, Kernel.any tables (·.owner == processId) = false →
-    Kernel.any (change tables) (·.owner == processId) = false
+/-- A change of a list kept by reference that gives a process no entry it owns
+(`owns`) when it owned none. -/
+private def OwnsNoMore {α : Type} (owns : α → PID → Bool) (change : List α → List α) (processId : PID) : Prop :=
+  ∀ entries : List α, Kernel.any entries (owns · processId) = false →
+    Kernel.any (change entries) (owns · processId) = false
 
-/-- Deleting the tables of a process that owns none changes nothing. -/
-private theorem filter_owner_of_none {tables : List Table} {processId : PID}
-    (none : Kernel.any tables (·.owner == processId) = false) :
-    Kernel.filter (·.owner != processId) tables = tables := by
+/-- Dropping the entries of a process that owns none changes nothing. -/
+private theorem filter_owns_of_none {α : Type} {owns : α → PID → Bool} {entries : List α} {processId : PID}
+    (none : Kernel.any entries (owns · processId) = false) :
+    Kernel.filter (fun entry => !owns entry processId) entries = entries := by
   simp only [Kernel.filter_eq, Kernel.any_eq, Bool.not_eq_true, List.any_eq_false] at none ⊢
-  exact List.filter_eq_self.mpr fun table mem => by simpa using none table mem
+  exact List.filter_eq_self.mpr fun entry mem => by simpa using none entry mem
 
-/-- What a step does to the ETS tables, by its frames: nothing, one change of
-the table of a reference whose bit its frames write, which gives no process but
-the one stepping a table, or deleting the tables of a process ending, which
-owns none. -/
-private def TablesFramed (effect : Effect) (frames : List Frame) (state : State) (key : Key) : Prop :=
-  effect.Leaves .tables ∨
-  (∃ reference change, effect.tables = some change ∧ KeyedChange (·.reference) reference change ∧
-    writesOf frames reference referencedBit = true ∧ ∀ processId, key ≠ .own processId → OwnsNoMore change processId) ∨
-  (∃ processId, effect.tables.getD id = Kernel.filter (·.owner != processId) ∧ state.ownsTables processId = false ∧
-    key = .own processId)
+/-- What a step does to a list kept by reference, the arrays of atomics or the
+ETS tables, by its frames: nothing, one change of the entry of a reference
+whose bit its frames write, which gives no process but the one stepping an
+entry it owns (`owns`), or dropping the entries of a process ending, which owns
+none. -/
+private def KeyedFramed {α : Type} (key : α → List Nat) (owns : α → PID → Bool)
+    (change : Option (List α → List α)) (frames : List Frame) (entries : List α) (stepper : Key) : Prop :=
+  change = none ∨
+  (∃ reference change', change = some change' ∧ KeyedChange key reference change' ∧
+    writesOf frames reference referencedBit = true ∧
+    ∀ processId, stepper ≠ .own processId → OwnsNoMore owns change' processId) ∨
+  (∃ processId, change.getD id = Kernel.filter (fun entry => !owns entry processId) ∧
+    Kernel.any entries (owns · processId) = false ∧ stepper = .own processId)
+
+/-- A step keeps the entry of every reference that frames apart from its own read. -/
+private theorem KeyedFramed.entryOf_after {α : Type} {key : α → List Nat} {owns : α → PID → Bool}
+    {change : Option (List α → List α)} {frames frames' : List Frame} {entries : List α} {stepper : Key}
+    (framed : KeyedFramed key owns change frames entries stepper) (apart : framesApart frames frames' = true)
+    {reference : List Nat} (read : readsOf frames' reference referencedBit = true) :
+    entryOf key reference ((change.getD id) entries) = entryOf key reference entries := by
+  rcases framed with none | ⟨reference', change', equal, changes, writes, -⟩ | ⟨processId, equal, owned, -⟩
+  · rw [none]; rfl
+  · have differ : reference ≠ reference' := by
+      intro same; subst same
+      exact (apart_of_framesApart apart reference).1 referencedBit writes (.inl read)
+    rw [equal]
+    exact changes.entryOf_other differ _
+  · rw [equal, filter_owns_of_none owned]
+
+/-- The changes of two steps apart commute. -/
+private theorem KeyedFramed.comm {α : Type} {key : α → List Nat} {owns : α → PID → Bool}
+    {first second : Option (List α → List α)} {frames frames' : List Frame} {entries : List α}
+    {stepper other : Key} (one : KeyedFramed key owns first frames entries stepper)
+    (two : KeyedFramed key owns second frames' entries other) (apart : framesApart frames frames' = true)
+    (distinct : ∀ processId, stepper = .own processId → other = .own processId → False)
+    (sorted : SortBy.Sorted key refBefore entries) :
+    (second.getD id) ((first.getD id) entries) = (first.getD id) ((second.getD id) entries) := by
+  rcases one with none | ⟨reference, change, equal, changes, writes, adds⟩ | ⟨processId, equal, owned, same⟩
+  · rw [none]; rfl
+  · rcases two with none' | ⟨reference', change', equal', changes', writes', adds'⟩ |
+      ⟨processId', equal', owned', same'⟩
+    · rw [none']; rfl
+    · have differ : reference ≠ reference' := by
+        intro same; subst same
+        exact (apart_of_framesApart apart reference).1 referencedBit writes (.inr writes')
+      rw [equal, equal']
+      exact changes.comm changes' differ sorted
+    · -- The process ending owns none, and the change gives it none.
+      rw [equal, equal', Option.getD_some, filter_owns_of_none owned',
+        filter_owns_of_none (adds processId' (fun mine => distinct processId' mine same') _ owned')]
+  · rcases two with none' | ⟨reference', change', equal', changes', writes', adds'⟩ |
+      ⟨processId', equal', owned', same'⟩
+    · rw [none']; rfl
+    · rw [equal, equal', Option.getD_some, filter_owns_of_none owned,
+        filter_owns_of_none (adds' processId (fun mine => distinct processId same mine) _ owned)]
+    · rw [equal, equal', filter_owns_of_none owned, filter_owns_of_none owned', filter_owns_of_none owned]
+
+/-! ### ETS tables: confined steps change the one their frames write -/
 
 /-- A process ending deletes the tables it owns. -/
 private theorem State.endEffect_tables (state : State) (processId : PID) (reason : Term) :
@@ -7863,7 +7912,8 @@ private theorem Config.tablesFramed {state : State} {tasks : List (PID × Task �
     {finished : Option (Except Exception α)} {key : Key} {frames : List Frame} {timers : Bool}
     (confined : Config.confined (.running state tasks finished false) key = true)
     (found : (Config.running state tasks finished false).frames key = some (frames, timers)) :
-    TablesFramed ((Config.running state tasks finished false).effectOf key) frames state key := by
+    KeyedFramed (·.reference) (fun table processId => table.owner == processId)
+      ((Config.running state tasks finished false).effectOf key).tables frames state.tables key := by
   by_cases touches : ∃ processId task, key = .own processId ∧ Kernel.lookup processId tasks = some task ∧
       task.touches .tables = true
   · obtain ⟨processId, ⟨computation, finish, wait, loop⟩, rfl, lookup, touches⟩ := touches
@@ -7934,51 +7984,13 @@ private theorem Config.tablesFramed {state : State} {tasks : List (PID × Task �
           · exact .inl rfl
         · exact .inl rfl
     | _ => simp [Task.touches, Task.ends, Task.requests] at touches
-  · refine .inl (Config.leaves confined (fun _ => by decide) (fun _ _ => by decide)
+  · refine .inl (Config.leaves (component := .tables) confined (fun _ => by decide) (fun _ _ => by decide)
       fun processId task same lookup => ?_)
     cases equal : task.touches .tables
     · rfl
     · exact (touches ⟨processId, task, same, lookup, equal⟩).elim
 
-/-- The changes of the ETS tables of two steps apart commute. -/
-private theorem TablesFramed.comm {first second : Effect} {frames frames' : List Frame} {state : State}
-    {key other : Key} (one : TablesFramed first frames state key) (two : TablesFramed second frames' state other)
-    (apart : framesApart frames frames' = true)
-    (distinct : ∀ processId, key = .own processId → other = .own processId → False)
-    (sorted : SortBy.Sorted (·.reference) refBefore state.tables) :
-    (second.tables.getD id) ((first.tables.getD id) state.tables) =
-      (first.tables.getD id) ((second.tables.getD id) state.tables) := by
-  rcases one with none | ⟨reference, change, equal, changes, writes, adds⟩ | ⟨processId, equal, owns, same⟩
-  · rw [none.tables_getD]; rfl
-  · rcases two with none' | ⟨reference', change', equal', changes', writes', adds'⟩ |
-      ⟨processId', equal', owns', same'⟩
-    · rw [none'.tables_getD]; rfl
-    · have differ : reference ≠ reference' := by
-        intro same; subst same
-        exact (apart_of_framesApart apart reference).1 referencedBit writes (.inr writes')
-      rw [equal, equal']
-      exact changes.comm changes' differ sorted
-    · -- The process ending owns none, and the change gives it none.
-      have none : Kernel.any state.tables (·.owner == processId') = false := owns'
-      rw [equal, equal', Option.getD_some, filter_owner_of_none none,
-        filter_owner_of_none (adds processId' (fun mine => distinct processId' mine same') _ none)]
-  · have none : Kernel.any state.tables (·.owner == processId) = false := owns
-    rcases two with none' | ⟨reference', change', equal', changes', writes', adds'⟩ |
-      ⟨processId', equal', owns', same'⟩
-    · rw [none'.tables_getD]; rfl
-    · rw [equal, equal', Option.getD_some, filter_owner_of_none none,
-        filter_owner_of_none (adds' processId (fun mine => distinct processId same mine) _ none)]
-    · have none' : Kernel.any state.tables (·.owner == processId') = false := owns'
-      rw [equal, equal', filter_owner_of_none none, filter_owner_of_none none', filter_owner_of_none none]
-
 /-! ### Arrays of atomics: confined steps change the one their frames write -/
-
-/-- What a step does to the arrays of atomics, by its frames: nothing, or one
-change of the array of a reference whose bit its frames write. -/
-private def AtomicsFramed (effect : Effect) (frames : List Frame) : Prop :=
-  effect.Leaves .atomics ∨ ∃ reference change, effect.atomics = some change ∧
-    KeyedChange (·.reference) reference change ∧
-    writesOf frames reference referencedBit = true
 
 /-- Confined steps change at most one array of atomics, one whose bit their
 frames write. -/
@@ -7986,7 +7998,8 @@ private theorem Config.atomicsFramed {state : State} {tasks : List (PID × Task 
     {finished : Option (Except Exception α)} {key : Key} {frames : List Frame} {timers : Bool}
     (confined : Config.confined (.running state tasks finished false) key = true)
     (found : (Config.running state tasks finished false).frames key = some (frames, timers)) :
-    AtomicsFramed ((Config.running state tasks finished false).effectOf key) frames := by
+    KeyedFramed (·.reference) (fun _ _ => false)
+      ((Config.running state tasks finished false).effectOf key).atomics frames state.atomics key := by
   by_cases atomic : ∃ processId task, key = .own processId ∧ Kernel.lookup processId tasks = some task ∧
       task.touches .atomics = true
   · obtain ⟨processId, ⟨computation, finish, wait, loop⟩, rfl, lookup, atomic⟩ := atomic
@@ -7999,8 +8012,9 @@ private theorem Config.atomicsFramed {state : State} {tasks : List (PID × Task 
       · rename_i signed size
         simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, State.requestFrames,
           Option.some.injEq, Prod.mk.injEq] at found
-        refine .inr ⟨_, _, ?_,
-          .insert ⟨Kernel.append processId [(state.process processId).refCounter + 1], signed, size, []⟩, ?_⟩
+        refine .inr (.inl ⟨_, _, ?_,
+          .insert ⟨Kernel.append processId [(state.process processId).refCounter + 1], signed, size, []⟩, ?_,
+          fun _ _ _ _ => by simp [Kernel.any_eq]⟩)
         · simp only [Config.effectOf, lookup, Task.ownEffect, State.requestEffect, State.allocate, Effect.andThen,
             allocateEffect, Effect.modify, Effect.reatomize]
         · rw [← found.1]; simp [writesOf]; decide
@@ -8011,7 +8025,9 @@ private theorem Config.atomicsFramed {state : State} {tasks : List (PID × Task 
         split
         · split
           · rename_i reply cells applied
-            refine .inr ⟨reference, _, rfl, .update reference (fun other : Atomics => { other with cells }) (fun _ => rfl), ?_⟩
+            refine .inr (.inl ⟨reference, _, rfl,
+              .update reference (fun other : Atomics => { other with cells }) (fun _ => rfl), ?_,
+              fun _ _ _ _ => by simp [Kernel.any_eq]⟩)
             -- Operations that only read an array change no cells.
             rw [← found.1]
             cases op <;> first
@@ -8020,7 +8036,7 @@ private theorem Config.atomicsFramed {state : State} {tasks : List (PID × Task 
           · exact .inl rfl
         · exact .inl rfl
     | _ => simp [Task.touches, Task.requests] at atomic
-  · refine .inl (Config.leaves confined (fun _ => by decide) (fun _ _ => by decide)
+  · refine .inl (Config.leaves (component := .atomics) confined (fun _ => by decide) (fun _ _ => by decide)
       fun processId task same lookup => ?_)
     cases equal : task.touches .atomics
     · rfl
@@ -8642,26 +8658,12 @@ private theorem Config.sharedAgree_after {state : State} {tasks : List (PID × T
   · -- The step changes no array other than one whose bit its frames write.
     show entryOf (·.reference) reference raw.atomics = entryOf (·.reference) reference state.atomics
     rw [realizes.atomics]
-    rcases Config.atomicsFramed confined found with none | ⟨reference', change, equal, changes, writes⟩
-    · rw [none.atomics_getD]; rfl
-    · have differ : reference ≠ reference' := by
-        intro same; subst same
-        exact (apart_of_framesApart apart reference).1 referencedBit writes (.inl read)
-      rw [equal]
-      exact changes.entryOf_other differ _
+    exact (Config.atomicsFramed confined found).entryOf_after apart read
   · -- The step changes no table other than one whose bit its frames write, and a
     -- process ending owns none.
     show entryOf (·.reference) reference raw.tables = entryOf (·.reference) reference state.tables
     rw [realizes.tables]
-    rcases Config.tablesFramed confined found with none | ⟨reference', change, equal, changes, writes, -⟩ |
-      ⟨processId, equal, owns, -⟩
-    · rw [none.tables_getD]; rfl
-    · have differ : reference ≠ reference' := by
-        intro same; subst same
-        exact (apart_of_framesApart apart reference).1 referencedBit writes (.inl read)
-      rw [equal]
-      exact changes.entryOf_other differ _
-    · rw [equal, filter_owner_of_none owns]
+    exact (Config.tablesFramed confined found).entryOf_after apart read
 
 /-! ### Steps apart commute -/
 
@@ -8906,15 +8908,9 @@ private theorem Config.commutes_of_apart {elapsed : PID → Nat → Nat} {state 
           exact (Lynx.Concurrent.Sorted.insertRecord_comm within.2.2.1 differ published published').symm
     · simp only [Effect.apply_atomics]
       -- Two steps apart change the arrays of different references, if any.
-      rcases Config.atomicsFramed confined found with none | ⟨reference, change, equal, changes, writes⟩
-      · rw [none.atomics_getD]; rfl
-      · rcases Config.atomicsFramed confined' found' with none' | ⟨reference', change', equal', changes', writes'⟩
-        · rw [none'.atomics_getD]; rfl
-        · have differ : reference ≠ reference' := by
-            intro same; subst same
-            exact (apart_of_framesApart apartFrames reference).1 referencedBit writes (.inr writes')
-          rw [equal, equal']
-          exact changes.comm changes' differ within.2.2.2.atomics
+      exact (Config.atomicsFramed confined found).comm (Config.atomicsFramed confined' found') apartFrames
+        (fun processId mine mine' => by subst mine; subst mine'; simp [Key.owner, Key.isOwn] at owners)
+        within.2.2.2.atomics
     · simp only [Effect.apply_tables]
       -- Two steps apart change different tables, and a process ending owns none.
       exact (Config.tablesFramed confined found).comm (Config.tablesFramed confined' found') apartFrames
