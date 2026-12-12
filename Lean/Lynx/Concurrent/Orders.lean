@@ -162,6 +162,20 @@ theorem TimersSorted.filter {timers : List Timer} (sorted : TimersSorted timers)
 theorem timersSorted_sortTimers (timers : List Timer) : TimersSorted (sortTimers timers) :=
   SortBy.sorted_sort refBefore_order timers
 
+/-- The lists of a state that the model keeps sorted by reference, so that
+they do not depend on the order in which processes allocated their references. -/
+@[expose] def State.RefsSorted (state : State) : Prop := TimersSorted state.timers
+
+theorem State.RefsSorted.timers {state : State} (sorted : state.RefsSorted) : TimersSorted state.timers := sorted
+
+/-- Replacing the timers by sorted ones keeps the lists sorted. -/
+theorem State.RefsSorted.withTimers {state : State} (_sorted : state.RefsSorted) {timers : List Timer}
+    (timersSorted : TimersSorted timers) : ({ state with timers } : State).RefsSorted := timersSorted
+
+theorem State.RefsSorted.initial (env : Environment) (elapsed : PID → Nat → Nat) :
+    (State.initial env elapsed).RefsSorted :=
+  TimersSorted.nil
+
 theorem sortPids_eq_nil (processIds : List PID) : sortPids processIds = [] ↔ processIds = [] := by
   constructor
   · intro empty
