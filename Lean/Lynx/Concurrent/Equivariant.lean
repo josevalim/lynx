@@ -116,6 +116,16 @@ abbrev Rel (ρ : Renaming) (owner : PID) (r r' : Result α) : Prop :=
 /-- Pure computations related by a renaming: the second is the renamed first. -/
 abbrev XRel (ρ : Renaming) (x x' : Except Exception α) : Prop := x' = rex ρ x
 
+/-- Related computations are admissible, so a function defined by
+`partial_fixpoint` is proven equivariant by relating its fixed point on the
+arguments to its fixed point on their renamings (`Lynx.Order.fix_rel`). -/
+theorem admissible_xrel (ρ : Renaming) :
+    Lean.Order.admissible (fun q : Except Exception α ×' Except Exception α => XRel ρ q.1 q.2) :=
+  Lynx.Except.admissible_graph (rex ρ) rfl fun x renamed => by
+    cases x with
+    | ok value => simp [rex] at renamed
+    | error exception => cases exception <;> simp_all [rex, Renaming.exception]
+
 /-- Values related by a renaming, as computed. -/
 abbrev TRel (ρ : Renaming) (v v' : α) : Prop := v' = Renames.rename ρ v
 
@@ -302,6 +312,46 @@ theorem x_bind {c c' : Except Exception α} (first : XRel ρ c c') {k k' : α �
 
 theorem x_bind' {c c' : Except Exception α} (first : XRel ρ c c') {k k' : α → Except Exception β}
     (rest : ∀ v, XRel ρ (k v) (k' (Renames.rename ρ v))) : XRel ρ (c.bind k) (c'.bind k') := x_bind first rest
+
+/-- A choice of functions, applied: matches whose motive takes the recursive
+reference, as well-founded recursion compiles them, choose functions of it. -/
+theorem dite_apply {c : Prop} [Decidable c] {α : Sort u} {β : α → Sort v}
+    (t : c → (a : α) → β a) (e : ¬c → (a : α) → β a) (a : α) :
+    (dite c t e) a = dite c (fun h => t h a) (fun h => e h a) := by
+  split <;> rfl
+
+/-- `dite_apply` for `ite`. -/
+theorem ite_apply {c : Prop} [Decidable c] {α : Sort u} {β : α → Sort v}
+    (t e : (a : α) → β a) (a : α) : (ite c t e) a = ite c (t a) (e a) := by
+  split <;> rfl
+
+/-- A bind that passes its equation on, as preprocessing for well-founded
+recursion makes binds (`Lynx.Except.bind_wf`). -/
+theorem x_bindWith {c c' : Except Exception α} (first : XRel ρ c c')
+    {k : (v : α) → c = .ok v → Except Exception β} {k' : (v : α) → c' = .ok v → Except Exception β}
+    (rest : ∀ v h h', XRel ρ (k v h) (k' (Renames.rename ρ v) h')) :
+    XRel ρ (Lynx.Except.bindWith c k) (Lynx.Except.bindWith c' k') := by
+  unfold XRel at first; subst first
+  cases c with
+  | ok v => exact rest v rfl rfl
+  | error e => rfl
+
+/-- Whether a computation exhausts, which renaming keeps, as guards
+preprocessed for well-founded recursion branch on (`Lynx.Except.guard_wf`). -/
+theorem isExhausted_xrel {c c' : Except Exception α} (first : XRel ρ c c') :
+    (Lynx.Except.isExhausted c' = true) = (Lynx.Except.isExhausted c = true) := by
+  unfold XRel at first; subst first
+  cases c with
+  | ok v => rfl
+  | error e => cases e <;> rfl
+
+/-- Whether a guard passes, which renaming keeps. -/
+theorem guardPassed_xrel {c c' : Except Exception Term} (first : XRel ρ c c') :
+    (Lynx.Except.guardPassed c' = true) = (Lynx.Except.guardPassed c = true) := by
+  unfold XRel at first; subst first
+  cases c with
+  | ok v => cases v <;> simp [rex, Renames.rename, Lynx.Except.guardPassed]
+  | error e => rfl
 
 theorem x_tryWith {c c' : Except Exception α} (first : XRel ρ c c') {k k' : α → Except Exception β}
     (nexts : ∀ v, XRel ρ (k v) (k' (Renames.rename ρ v))) {h h' : Exception → Except Exception β}
@@ -689,6 +739,10 @@ theorem _root_.Lynx.Term.mapPut.equivariant (ρ : Renaming) (key value : Term) (
     Term.mapPut (key.rename ρ) (value.rename ρ) (Term.renameEntries ρ entries) =
       Term.renameEntries ρ (Term.mapPut key value entries) :=
   mapPut_rename key value entries
+
+/-- A cut off function does not return, under any renaming. -/
+theorem _root_.Lynx.Except.cutoff.equivariant (ρ : Renaming) (function : String) :
+    XRel ρ (Lynx.Except.cutoff function : Except Exception Term) (Lynx.Except.cutoff function) := rfl
 
 /-! ### Options of process built-ins
 

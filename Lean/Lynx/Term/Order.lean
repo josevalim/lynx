@@ -20,6 +20,121 @@ theorem rel_pprod {α : Sort u} {β : Sort v} [PartialOrder α] [PartialOrder β
     (left right : α ×' β) : PartialOrder.rel left right ↔
       PartialOrder.rel left.1 right.1 ∧ PartialOrder.rel left.2 right.2 := Iff.rfl
 
+private theorem csup_congr {α : Sort u} [CCPO α] {c c' : α → Prop} (same : c = c')
+    (hc : chain c) (hc' : chain c') : CCPO.csup hc = CCPO.csup hc' := by
+  subst same; rfl
+
+/-- Two least fixed points are related when their functionals preserve an
+admissible relation. -/
+theorem fix_rel {α : Sort u} [CCPO α] {F G : α → α} (hF : monotone F) (hG : monotone G)
+    (R : α → α → Prop) (admissible_R : admissible (fun q : α ×' α => R q.1 q.2))
+    (step : ∀ a b, R a b → R (F a) (G b)) : R (fix F hF) (fix G hG) := by
+  let H := fun q : α ×' α => (⟨F q.1, G q.2⟩ : α ×' α)
+  have hH : monotone H := fun _ _ below => ⟨hF _ _ below.1, hG _ _ below.2⟩
+  have related := fix_induct hH (fun q => R q.1 q.2) admissible_R fun q => step q.1 q.2
+  have below_le : ∀ p : α ×' α, admissible (· ⊑ p) := fun _ c hc h => csup_le hc h
+  have below_le' : ∀ p : α, admissible (· ⊑ p) := fun _ c hc h => csup_le hc h
+  have unfold := fix_eq hH
+  suffices fix H hH = ⟨fix F hF, fix G hG⟩ by rw [this] at related; exact related
+  apply PartialOrder.rel_antisymm
+  · apply fix_induct hH _ (below_le _)
+    intro q below
+    refine PartialOrder.rel_trans (hH _ _ below) ?_
+    exact PartialOrder.rel_of_eq (show (⟨F (fix F hF), G (fix G hG)⟩ : α ×' α) = _ by rw [← fix_eq hF, ← fix_eq hG])
+  · constructor
+    · show fix F hF ⊑ (fix H hH).1
+      apply fix_induct hF _ (below_le' _)
+      intro a below
+      refine PartialOrder.rel_trans (hF _ _ below) (PartialOrder.rel_of_eq ?_)
+      exact (congrArg PProd.fst unfold).symm
+    · show fix G hG ⊑ (fix H hH).2
+      apply fix_induct hG _ (below_le' _)
+      intro a below
+      refine PartialOrder.rel_trans (hG _ _ below) (PartialOrder.rel_of_eq ?_)
+      exact (congrArg PProd.snd unfold).symm
+
+/-- Two functions defined by well-founded recursion, each equal to its
+functional applied to itself, are related at an argument and its image under
+`rn` when their functionals relate their results from recursive calls so related.
+The recursive calls on the original side decrease, by its relation, and the
+proofs the renamed side carries for its own are not needed. -/
+theorem wfFix_rel {α : Sort u} {β : Sort v} {r r' : α → α → Prop} (wf : WellFounded r)
+    (F : ∀ x, (∀ y, r y x → β) → β) (G : ∀ x, (∀ y, r' y x → β) → β)
+    (left right : α → β) (unfoldLeft : ∀ x, left x = F x fun y _ => left y)
+    (unfoldRight : ∀ x, right x = G x fun y _ => right y) (rn : α → α) (R : β → β → Prop)
+    (step : ∀ x (f : ∀ y, r y x → β) (g : ∀ y, r' y (rn x) → β),
+      (∀ y (decreasing : r y x) (decreasing' : r' (rn y) (rn x)), R (f y decreasing) (g (rn y) decreasing')) →
+        R (F x f) (G (rn x) g)) :
+    ∀ x, R (left x) (right (rn x)) := by
+  intro x
+  induction x using wf.induction with
+  | _ x ih =>
+    rw [unfoldLeft, unfoldRight]
+    exact step x _ _ fun y decreasing _ => ih y decreasing
+
+/-- `wfFix_rel` for `WellFounded.fix`. -/
+theorem wellFoundedFix_rel {α : Sort u} {β : Sort v} {r r' : α → α → Prop} (wf : WellFounded r)
+    (wf' : WellFounded r') (F : ∀ x, (∀ y, r y x → β) → β) (G : ∀ x, (∀ y, r' y x → β) → β)
+    (rn : α → α) (R : β → β → Prop)
+    (step : ∀ x (f : ∀ y, r y x → β) (g : ∀ y, r' y (rn x) → β),
+      (∀ y (decreasing : r y x) (decreasing' : r' (rn y) (rn x)), R (f y decreasing) (g (rn y) decreasing')) →
+        R (F x f) (G (rn x) g)) :
+    ∀ x, R (wf.fix (C := fun _ => β) F x) (wf'.fix (C := fun _ => β) G (rn x)) :=
+  wfFix_rel wf F G _ _ (wf.fix_eq F) (wf'.fix_eq G) rn R step
+
+/-- `wfFix_rel` for `WellFounded.Nat.fix`, which recursion on a measure in `Nat` uses. -/
+theorem natFix_rel {α : Sort u} {β : Sort v} (h h' : α → Nat)
+    (F : ∀ x, (∀ y, InvImage (· < ·) h y x → β) → β) (G : ∀ x, (∀ y, InvImage (· < ·) h' y x → β) → β)
+    (rn : α → α) (R : β → β → Prop)
+    (step : ∀ x (f : ∀ y, InvImage (· < ·) h y x → β) (g : ∀ y, InvImage (· < ·) h' y (rn x) → β),
+      (∀ y (decreasing : InvImage (· < ·) h y x) (decreasing' : InvImage (· < ·) h' (rn y) (rn x)),
+        R (f y decreasing) (g (rn y) decreasing')) →
+        R (F x f) (G (rn x) g)) :
+    ∀ x, R (WellFounded.Nat.fix (motive := fun _ => β) h F x)
+      (WellFounded.Nat.fix (motive := fun _ => β) h' G (rn x)) :=
+  wfFix_rel (InvImage.wf h Nat.lt_wfRel.wf) F G _ _ (WellFounded.Nat.fix_eq h F)
+    (WellFounded.Nat.fix_eq h' G) rn R step
+
+/-- A relation between functions that holds of their values at each argument
+and its image under `r` is admissible when the relation on values is. -/
+theorem admissible_pair_pi {X : Sort u} {β : Sort v} [CCPO β] (r : X → X) (Q : β → β → Prop)
+    (admissible_Q : admissible (fun q : β ×' β => Q q.1 q.2)) :
+    admissible (fun q : (X → β) ×' (X → β) => ∀ x, Q (q.1 x) (q.2 (r x))) := by
+  intro c hc h x
+  rw [← prod_csup_eq]
+  dsimp only [prod_csup]
+  rw [← fun_csup_eq, ← fun_csup_eq]
+  unfold fun_csup
+  let d : β ×' β → Prop := fun p => ∃ q, c q ∧ p = ⟨q.1 x, q.2 (r x)⟩
+  have hd : chain d := by
+    rintro _ _ ⟨q, hq, rfl⟩ ⟨q', hq', rfl⟩
+    rcases hc q q' hq hq' with below | below
+    · exact .inl ⟨below.1 x, below.2 (r x)⟩
+    · exact .inr ⟨below.1 x, below.2 (r x)⟩
+  have related := admissible_Q d hd (by rintro _ ⟨q, hq, rfl⟩; exact h q hq x)
+  rw [← prod_csup_eq] at related
+  dsimp only [prod_csup] at related
+  have fst : PProd.chain.fst d = fun y => ∃ f, PProd.chain.fst c f ∧ f x = y := by
+    funext y
+    apply propext
+    constructor
+    · rintro ⟨a, q, hq, same⟩
+      cases same
+      exact ⟨q.1, ⟨q.2, hq⟩, rfl⟩
+    · rintro ⟨g, ⟨a, hq⟩, rfl⟩
+      exact ⟨a (r x), ⟨g, a⟩, hq, rfl⟩
+  have snd : PProd.chain.snd d = fun y => ∃ f, PProd.chain.snd c f ∧ f (r x) = y := by
+    funext y
+    apply propext
+    constructor
+    · rintro ⟨a, q, hq, same⟩
+      cases same
+      exact ⟨q.2, ⟨q.1, hq⟩, rfl⟩
+    · rintro ⟨g, ⟨a, hq⟩, rfl⟩
+      exact ⟨a x, ⟨a, g⟩, hq, rfl⟩
+  rwa [csup_congr fst _ (chain_apply (PProd.chain.chain_fst hc) x),
+    csup_congr snd _ (chain_apply (PProd.chain.chain_snd hc) (r x))] at related
+
 end Lynx.Order
 
 namespace Lynx.Result
@@ -190,6 +305,36 @@ private theorem rel_cases {left right : Except Exception α} (below : left ⊑ r
 
 private theorem bot_rel (computation : Except Exception α) :
     (.error .exhausted : Except Exception α) ⊑ computation := FlatOrder.rel.bot
+
+/-- The graph of a map that keeps exactly the computations that do not return,
+as renaming does, is admissible. -/
+theorem admissible_graph (r : Except Exception α → Except Exception β)
+    (bottom : r (.error .exhausted) = .error .exhausted)
+    (reflects : ∀ x, r x = .error .exhausted → x = .error .exhausted) :
+    admissible (fun q : Except Exception α ×' Except Exception β => q.2 = r q.1) := by
+  intro c hc h
+  rw [← prod_csup_eq]
+  dsimp only [prod_csup]
+  by_cases returns : ∃ a b, c ⟨a, b⟩ ∧ a ≠ .error .exhausted
+  · obtain ⟨a, b, hab, ne⟩ := returns
+    have same : b = r a := h _ hab
+    rcases rel_cases (le_csup (PProd.chain.chain_fst hc) ⟨b, hab⟩) with bot | first
+    · exact absurd bot ne
+    rcases rel_cases (le_csup (PProd.chain.chain_snd hc) ⟨a, hab⟩) with bot | second
+    · exact absurd (reflects a (same ▸ bot)) ne
+    rw [← first, ← second, same]
+  · have first : CCPO.csup (PProd.chain.chain_fst hc) = .error .exhausted := by
+      apply PartialOrder.rel_antisymm _ FlatOrder.rel.bot
+      apply csup_le
+      rintro a ⟨b, hab⟩
+      rw [Classical.not_not.mp fun ne => returns ⟨a, b, hab, ne⟩]
+      exact FlatOrder.rel.bot
+    rw [first, bottom]
+    apply PartialOrder.rel_antisymm _ FlatOrder.rel.bot
+    apply csup_le
+    rintro b ⟨a, hab⟩
+    rw [show b = r a from h _ hab, Classical.not_not.mp fun ne => returns ⟨a, b, hab, ne⟩, bottom]
+    exact FlatOrder.rel.bot
 
 @[partial_fixpoint_monotone] theorem monotone_tryWith [PartialOrder γ]
     (computation : γ → Except Exception α) (next : γ → α → Except Exception β)

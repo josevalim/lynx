@@ -202,6 +202,13 @@ private meta partial def structuralRoot? : Expr → Option FVarId
 private meta def pair (f : FVarId) (renamed : Expr) : WalkM Unit := do
   (← read).pairs.modify (·.push (f, renamed))
 
+/-- Pair the variables a split renews, as the recursive references whose types
+mention the split variable, as their originals were. -/
+private meta def renew (subst : FVarSubst) : WalkM Unit := do
+  for (f, renamed) in ← (← read).pairs.get do
+    let f' := subst.apply (.fvar f)
+    if f'.isFVar && f'.fvarId! != f then pair f'.fvarId! (subst.apply renamed)
+
 /-- Replace the goal by one relating a reduced original side to its renaming,
 which the kernel checks is the renamed side reduced the same way. -/
 private meta def advance (g : MVarId) (tgt L' : Expr) : WalkM MVarId := g.withContext do
@@ -442,6 +449,21 @@ private meta partial def relateEq (g : MVarId) : WalkM Unit := g.withContext do
 /-- Relate a computation to its run on renamed arguments. -/
 private meta partial def walk (g : MVarId) : WalkM Unit := g.withContext do
   let tgt ← instantiateMVars (← g.getType)
+  -- The conditions of guards preprocessed for well-founded recursion, on
+  -- related computations.
+  if let some (type, lhs, _) := tgt.eq? then
+    if type.isProp then
+      let condition? : Option Name :=
+        if lhs.isAppOfArity ``Eq 3 && (lhs.getArg! 1).isAppOfArity ``Lynx.Except.isExhausted 2 then
+          some ``Lynx.Concurrent.Equivariant.isExhausted_xrel
+        else if lhs.isAppOfArity ``Eq 3 && (lhs.getArg! 1).isAppOfArity ``Lynx.Except.guardPassed 1 then
+          some ``Lynx.Concurrent.Equivariant.guardPassed_xrel
+        else none
+      if let some lemma := condition? then
+        if let some gs ← (observing? (g.apply (← mkConstWithFreshMVarLevels lemma)) : MetaM _) then
+          for g in gs do
+            unless ← g.isAssigned do walk g
+          return
   if let some (type, lhs, rhs) := tgt.eq? then
     -- A computed term that branches: relate it as a value.
     -- Terms renamed through the class, renamed directly.
@@ -547,6 +569,27 @@ private meta partial def walk (g : MVarId) : WalkM Unit := g.withContext do
         isCasesOnRecursor (← getEnv) name || (match (← getEnv).find? name with | some (.recInfo _) => true | _ => false) do
       return ← relateEq (← g.replaceTargetDefEq (← mkEq R (← mkAppM ``Lynx.Concurrent.Equivariant.Renames.rename #[rhoOf tgt, L])))
   let .const name _ := L.getAppFn | throwError "lynx_injected_equivariant: unexpected{indentExpr L}"
+  -- A choice of functions, applied: its arguments pass into each branch.
+  if (name == ``dite || name == ``ite) && L.getAppNumArgs > 5 && R.isAppOf name && R.getAppNumArgs == L.getAppNumArgs then
+    let lemma := if name == ``dite then ``Lynx.Concurrent.Equivariant.dite_apply
+      else ``Lynx.Concurrent.Equivariant.ite_apply
+    let push (e : Expr) : MetaM (Expr × Expr) := do
+      let mut e := e
+      let mut proof ← mkEqRefl e
+      while e.getAppNumArgs > 5 do
+        let args := e.getAppArgs
+        let step ← mkAppM lemma #[args[3]!, args[4]!, args[5]!]
+        let pushed := (← inferType step).eq?.get!.2.2
+        let pushed := mkAppN pushed (args.extract 6 args.size)
+        let stepAll ← (args.extract 6 args.size).foldlM (fun p a => mkCongrFun p a) step
+        proof ← mkEqTrans proof stepAll
+        e := pushed
+      return (e, proof)
+    let (L', pL) ← push L
+    let (R', pR) ← push R
+    let partial_ := mkAppN tgt.getAppFn (tgt.getAppArgs.extract 0 (tgt.getAppNumArgs - 2))
+    let eq ← mkCongr (← mkCongrArg partial_ pL) pR
+    return ← walk (← g.replaceTargetEq (setParts tgt L' R') eq)
   let combinators : List (Name × Name) := if isRel tgt then
       [(``Bind.bind, ``Lynx.Concurrent.Equivariant.rel_bind), (``Lynx.Result.bind, ``Lynx.Concurrent.Equivariant.rel_bind'),
        (``Pure.pure, ``Lynx.Concurrent.Equivariant.rel_pure), (``Lynx.Result.ok, ``Lynx.Concurrent.Equivariant.rel_ok),
@@ -570,6 +613,7 @@ private meta partial def walk (g : MVarId) : WalkM Unit := g.withContext do
        (``MonadExcept.throw, ``Lynx.Concurrent.Equivariant.x_throw),
        (``MonadExceptOf.throw, ``Lynx.Concurrent.Equivariant.x_throw'),
        (``Lynx.Except.guard, ``Lynx.Concurrent.Equivariant.x_guard),
+       (``Lynx.Except.bindWith, ``Lynx.Concurrent.Equivariant.x_bindWith),
        (``Lynx.Except.tryWith, ``Lynx.Concurrent.Equivariant.x_tryWith),
        (``dite, ``Lynx.Concurrent.Equivariant.x_dite), (``ite, ``Lynx.Concurrent.Equivariant.x_ite),
        (``Option.elim, ``Lynx.Concurrent.Equivariant.x_option_elim)]
@@ -630,7 +674,9 @@ private meta partial def matchStep (g : MVarId) (tgt L R : Expr) : WalkM Unit :=
         -- A field of a pair or structure: split the variable it comes from.
         if let some f := structuralRoot? d then
           if !(← isProp (← inferType d)) then
-            for sg in ← g.cases f do walk sg.mvarId
+            for sg in ← g.cases f do
+              renew sg.subst
+              walk sg.mvarId
             return
         let type ← inferType d
         let some renamer ← renamerFor? (rhoOf tgt) type | do
@@ -775,6 +821,7 @@ private meta partial def splitMajor (g : MVarId) (L : Expr) : WalkM Unit := g.wi
         pure (fvars[0]!, g'')
   let subgoals ← g.cases fvar
   for sg in subgoals do
+    renew sg.subst
     -- The numbers of a pid or reference are renamed as names.
     if sg.ctorName == ``Lynx.Term.pid || sg.ctorName == ``Lynx.Term.reference then
       if let some (e : Expr) := sg.fields[0]? then
@@ -787,9 +834,201 @@ private meta partial def splitMajor (g : MVarId) (L : Expr) : WalkM Unit := g.wi
 
 end
 
+/-- Prove a pure function defined by `partial_fixpoint` equivariant, when the
+goal relates one: both sides unfold to fixed points, `fix F … ys` and
+`fix G … ys'`, which differ in the parameters the definition fixes, so they are
+related by `Lynx.Order.fix_rel`, with the relation that each argument's renaming
+gives the renamed result. Its step walks the body, relating the recursive
+reference on one side to the other's. -/
+private meta def proveFixpoint? (g : MVarId) : MetaM Bool := g.withContext do
+  let tgt ← instantiateMVars (← g.getType)
+  unless tgt.isAppOfArity ``Lynx.Concurrent.Equivariant.XRel 5 do return false
+  let some (L, R) := relParts? tgt | return false
+  let .const name levels := L.getAppFn | return false
+  let some (.defnInfo info) := (← getEnv).find? name | return false
+  let unfoldFix (e : Expr) : MetaM (Option (Array Expr × Array Expr)) := do
+    unless e.getAppFn == L.getAppFn do return none
+    let value ← instantiateValueLevelParams (.defnInfo info) levels
+    let body := value.beta e.getAppArgs
+    -- Mutual definitions are fixed points of tuples, which this does not relate.
+    unless body.isAppOf ``Lean.Order.fix && body.getAppNumArgs ≥ 4 do return none
+    let args := body.getAppArgs
+    return some (args[:4].toArray, args[4:].toArray)
+  let some (fixL, ys) ← unfoldFix L | return false
+  let some (fixR, ys') ← unfoldFix R | return false
+  unless ys.size == ys'.size && ys.all (·.isFVar) && !ys.isEmpty do return false
+  -- Each varying argument is renamed on its own.
+  for i in [:ys.size] do
+    for j in [:ys.size] do
+      if i != j && ys'[i]!.containsFVar ys[j]!.fvarId! then return false
+  let ρ := rhoOf tgt
+  let xrel (l r : Expr) : Expr := mkAppN tgt.getAppFn (tgt.getAppArgs.set! 3 l |>.set! 4 r)
+  let α := fixL[0]!
+  let types ← ys.mapM inferType
+  -- `Q k u v`: for the arguments from the `k`-th on, `XRel ρ (u zs) (v zs')`.
+  let relation (k : Nat) (u v : Expr) : MetaM Expr := do
+    let decls := (types.extract k types.size).mapIdx fun i type =>
+      (Name.mkSimple s!"z{k + i}", fun _ => pure type)
+    withLocalDeclsD decls fun zs => do
+      let renamed := zs.mapIdx fun i z => ys'[k + i]!.replaceFVar ys[k + i]! z
+      mkForallFVars zs (xrel (mkAppN u zs) (mkAppN v renamed))
+  let typeAt (k : Nat) : MetaM Expr := do
+    let mut type := α
+    for _ in [:k] do
+      let .forallE _ _ body _ ← whnfD type | throwError "lynx_injected_equivariant: not a function{indentExpr type}"
+      type := body
+    return type
+  -- `admissible (fun q => Q k q.1 q.2)`, from the result back to the arguments.
+  let mut adm ← mkAppOptM ``Lynx.Concurrent.Equivariant.admissible_xrel
+    #[tgt.getArg! 0, tgt.getArg! 1, ρ]
+  for k' in [:ys.size] do
+    let k := ys.size - 1 - k'
+    let β ← typeAt (k + 1)
+    let r ← withLocalDeclD `z types[k]! fun z => mkLambdaFVars #[z] (ys'[k]!.replaceFVar ys[k]! z)
+    let Q ← withLocalDeclD `u β fun u => withLocalDeclD `v β fun v => do
+      mkLambdaFVars #[u, v] (← relation (k + 1) u v)
+    adm ← mkAppOptM ``Lynx.Order.admissible_pair_pi #[types[k]!, β, none, r, Q, adm]
+  let R ← withLocalDeclD `a α fun a => withLocalDeclD `b α fun b => do
+    mkLambdaFVars #[a, b] (← relation 0 a b)
+  -- The step: from related recursive references, related bodies.
+  let step ← withLocalDeclD `a α fun a => withLocalDeclD `b α fun b => do
+    withLocalDeclD `ih (← relation 0 a b) fun ih => do
+      let zs ← types.mapIdxM fun k type => pure (`z ++ Name.mkSimple (toString k), type)
+      withLocalDeclsDND zs fun zs => do
+        let renamed := (List.range ys.size).toArray.map fun k =>
+          (List.range ys.size).foldl (fun e i => e.replaceFVar ys[i]! zs[i]!) ys'[k]!
+        let left := (mkAppN (mkApp fixL[2]! a) zs).headBeta
+        let right := (mkAppN (mkApp fixR[2]! b) renamed).headBeta
+        let goal ← mkFreshExprSyntheticOpaqueMVar (xrel left right)
+        let ref ← IO.mkRef #[(a.fvarId!, b)]
+        walk goal.mvarId! |>.run { pairs := ref, recursive := false }
+        mkLambdaFVars (#[a, b, ih] ++ zs) (← instantiateMVars goal)
+  let proof ← mkAppOptM ``Lynx.Order.fix_rel
+    #[α, fixL[1]!, fixL[2]!, fixR[2]!, fixL[3]!, fixR[3]!, R, adm, step]
+  g.assign (mkAppN proof ys)
+  return true
+
+/-- Reduce the projections of packed arguments, `PSigma.fst ⟨a, b⟩` to `a`. -/
+private meta def reducePackedProjections (e : Expr) : MetaM Expr :=
+  Meta.transform e (post := fun e => do
+    if e.isAppOfArity ``PSigma.fst 3 || e.isAppOfArity ``PSigma.snd 3 then
+      let reduced ← whnfR e
+      if reduced != e then return .visit reduced
+    return .continue)
+
+/-- The fixed point a function defined by well-founded recursion unfolds to,
+through its packing of several arguments (`f._unary`). -/
+private meta def unfoldWellFounded (name : Name) : Nat → Expr → MetaM (Option Expr)
+  | 0, _ => return none
+  | fuel + 1, e => do
+    if e.isAppOfArity ``WellFounded.fix 6 || e.isAppOfArity ``WellFounded.Nat.fix 5 then return some e
+    let .const callee levels := e.getAppFn | return none
+    unless callee == name || callee == name ++ `_unary do return none
+    let some (.defnInfo info) := (← getEnv).find? callee | return none
+    let value ← instantiateValueLevelParams (.defnInfo info) levels
+    unfoldWellFounded name fuel (value.beta e.getAppArgs).headBeta
+
+/-- The arguments packed into one, each with its projection out of `path`. -/
+private meta partial def packedComponents (e path : Expr) : MetaM (Option (Array (Expr × Expr))) := do
+  if e.isFVar then return some #[(e, path)]
+  unless e.isAppOfArity ``PSigma.mk 4 do return none
+  let some first ← packedComponents (e.getArg! 2) (← mkAppM ``PSigma.fst #[path]) | return none
+  let some rest ← packedComponents (e.getArg! 3) (← mkAppM ``PSigma.snd #[path]) | return none
+  return some (first ++ rest)
+
+/-- Prove a pure function defined by well-founded recursion equivariant, when
+the goal relates one: both sides unfold to fixed points, `WellFounded.fix … x`
+or `WellFounded.Nat.fix … x`, of their arguments packed into one (`x`), which
+are related by `Lynx.Order.wellFoundedFix_rel` or `Lynx.Order.natFix_rel`. The
+original side's recursive calls carry their decreasing proofs, so the theorem
+needs no termination proof of its own. Its step walks the body, relating each
+recursive call by the induction hypothesis. -/
+private meta def proveWellFounded? (g : MVarId) : MetaM Bool := g.withContext do
+  let tgt ← instantiateMVars (← g.getType)
+  unless tgt.isAppOfArity ``Lynx.Concurrent.Equivariant.XRel 5 do return false
+  let some (L, R) := relParts? tgt | return false
+  let .const name _ := L.getAppFn | return false
+  let some fixL ← unfoldWellFounded name 3 L | return false
+  let some fixR ← unfoldWellFounded name 3 R | return false
+  unless fixL.getAppFn == fixR.getAppFn do return false
+  let nat := fixL.isAppOf ``WellFounded.Nat.fix
+  let argsL := fixL.getAppArgs
+  let argsR := fixR.getAppArgs
+  let packed := argsL.back!
+  let packed' := argsR.back!
+  let α := argsL[0]!
+  let rn? ← withLocalDeclD `x α fun x => do
+    let some parts ← packedComponents packed x | return none
+    let ys := parts.map (·.1)
+    let body := packed'.replaceFVars ys (parts.map (·.2))
+    if body.hasAnyFVar (ys.contains <| .fvar ·) then return none
+    return some (← mkLambdaFVars #[x] body)
+  let some rn := rn? | return false
+  let xrel (l r : Expr) : Expr := mkAppN tgt.getAppFn (tgt.getAppArgs.set! 3 l |>.set! 4 r)
+  let β ← inferType L
+  let rel ← withLocalDeclD `a β fun a => withLocalDeclD `b β fun b => mkLambdaFVars #[a, b] (xrel a b)
+  let (F, G) := if nat then (argsL[3]!, argsR[3]!) else (argsL[4]!, argsR[4]!)
+  let recursiveType (functional x : Expr) : MetaM Expr := do
+    let .forallE _ _ body _ ← whnfD (← inferType functional) | throwError "lynx_injected_equivariant: not a functional{indentExpr functional}"
+    let .forallE _ domain _ _ := body.instantiate1 x | throwError "lynx_injected_equivariant: not a functional{indentExpr functional}"
+    return domain
+  -- The step: from related recursive calls, related bodies.
+  let step ← withLocalDeclD `x α fun x => do
+    withLocalDeclD `f (← recursiveType F x) fun f => do
+    withLocalDeclD `g (← recursiveType G (rn.beta #[x]).headBeta) fun g => do
+    let ihType ← withLocalDeclD `y α fun y => do
+      let decreasingOf (reference argument : Expr) : MetaM Expr := do
+        let .forallE _ _ body _ ← whnfD (← inferType reference)
+          | throwError "lynx_injected_equivariant: not a recursive reference{indentExpr reference}"
+        let .forallE _ decreasing _ _ := body.instantiate1 argument
+          | throwError "lynx_injected_equivariant: not a recursive reference{indentExpr reference}"
+        return decreasing
+      let decreasing ← decreasingOf f y
+      let decreasing' ← decreasingOf g (rn.beta #[y]).headBeta
+      withLocalDeclD `decreasing decreasing fun d => withLocalDeclD `decreasing' decreasing' fun d' => do
+        mkForallFVars #[y, d, d'] (xrel (mkApp2 f y d) (mkApp2 g (rn.beta #[y]).headBeta d'))
+    withLocalDeclD `ih ihType fun ih => do
+      let goalType := xrel (mkApp2 F x f).headBeta (mkApp2 G (rn.beta #[x]).headBeta g).headBeta
+      let goal ← mkFreshExprSyntheticOpaqueMVar goalType
+      -- Split the packed argument into the function's own.
+      -- Each goal with its recursive references, which splitting renews.
+      let mut goals := #[(goal.mvarId!, f, g)]
+      let mut done := #[]
+      while !goals.isEmpty do
+        let (current, f, g) := goals.back!
+        goals := goals.pop
+        let some packedVar ← current.withContext do
+            (← getLCtx).findDeclRevM? fun decl => do
+              if decl.isImplementationDetail then return none
+              let type ← whnfR decl.type
+              return if type.isAppOf ``PSigma && (← current.getType).containsFVar decl.fvarId then
+                some decl.fvarId else none
+          | done := done.push (current, f, g); continue
+        for sub in ← current.cases packedVar do
+          goals := goals.push (sub.mvarId, sub.subst.apply f, sub.subst.apply g)
+      for (current, f, g) in done do
+        current.withContext do
+          let tgt ← instantiateMVars (← current.getType)
+          let some (l, r) := relParts? tgt | throwError "lynx_injected_equivariant: not a relation{indentExpr tgt}"
+          let current ← current.replaceTargetDefEq
+            (setParts tgt (← reducePackedProjections l).headBeta (← reducePackedProjections r).headBeta)
+          -- Arms stay in place, so that each receives its side's recursive reference.
+          let ref ← IO.mkRef #[(f.fvarId!, g)]
+          walk current |>.run { pairs := ref, recursive := true }
+      mkLambdaFVars #[x, f, g, ih] (← instantiateMVars goal)
+  let lemma := if nat then
+      mkAppOptM ``Lynx.Order.natFix_rel #[α, β, argsL[2]!, argsR[2]!, F, G, rn, rel, step]
+    else
+      mkAppOptM ``Lynx.Order.wellFoundedFix_rel
+        #[α, β, argsL[2]!, argsR[2]!, argsL[3]!, argsR[3]!, F, G, rn, rel, step]
+  g.assign (mkApp (← lemma) packed)
+  return true
+
 /-- Prove a goal relating a function's application to its application on
 renamed arguments, unfolding the function once on both sides by its equation. -/
 meta def prove (g : MVarId) : MetaM Unit := do
+  if ← proveFixpoint? g then return
+  if ← proveWellFounded? g then return
   -- A function's renamed value, `f renamed = renamer (f original)`, related as
   -- such (`TRel`), so that the function unfolds below.
   let g ← g.withContext do

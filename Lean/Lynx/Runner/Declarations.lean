@@ -13,6 +13,16 @@ namespace Lynx.Runner
 open Lean
 open Lean.Parser.Term (doSeqItem)
 
+/-- The name of a definition. One of another module, as cut off functions
+are, keeps the namespace of that module. -/
+private def definitionName (j : Json) (arity : Nat) : DecodeM (TSyntax `ident) := do
+  let name := functionName (← str j "name") arity
+  match field j "module" with
+  | .error _ => pure name
+  | .ok module => do
+    let namespaceId ← identifier (← module.getStr?)
+    pure (mkIdent (`_root_ ++ namespaceId.getId ++ name.getId))
+
 private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
     DecodeM (TSyntax `command) := do
   let info ← span map j parent
@@ -267,13 +277,7 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
     fields j ["kind", "name", "params", "body", "purity", "dispatches", "span",
       "termination_suffix", "measure", "module"]
     let params ← (← arr j "params").mapM (param map info)
-    let name := functionName (← str j "name") params.size
-    -- Definitions of another module, as cut off functions are, keep its namespace.
-    let name ← match field j "module" with
-      | .error _ => pure name
-      | .ok module => do
-        let namespaceId ← identifier (← module.getStr?)
-        pure (mkIdent (`_root_ ++ namespaceId.getId ++ name.getId))
+    let name ← definitionName j params.size
     let termType := mkIdent ``Lynx.Term
     let level ← level j "purity" "dispatches"
     let resultType ← withPurity level (resultTypeOf termType)
@@ -489,10 +493,8 @@ private def equivariantCommand (map : FileMap) (j : Json) (declaration : TSyntax
   let dispatcherEquivariant := mkIdent `lynxEquivariant
   let mut theorems := #[]
   for (definition, suffix) in defs.zip suffixes do
-    -- Definitions of another module, as cut off functions, are not proven.
-    if (field definition "module").isOk then return none
     let params ← (← arr definition "params").mapM (param map info)
-    let name := functionName (← str definition "name") params.size
+    let name ← definitionName definition params.size
     let level ← level definition "purity" "dispatches"
     let effectful := !returnsExcept level
     let pure := level == "pure"
@@ -515,9 +517,14 @@ private def equivariantCommand (map : FileMap) (j : Json) (declaration : TSyntax
     let theorem_ : TSyntax `command := Unhygienic.run
       `(theorem $lemma $binders:bracketedBinder* : $goal := by lynx_injected_equivariant)
     -- The same termination as the definition's, unless it fell back to the
-    -- call depth, by which the theorem then recurses structurally too.
+    -- call depth, by which the theorem then recurses structurally too. A
+    -- pure definition by a partial or well-founded fixed point is related by
+    -- induction on it instead, so only structural recursion carries over.
     let definition := theorem_.raw[1]
-    let value := if withSuffix then definition[3].setArg 2 suffix else definition[3]
+    let partialFixpoint := (suffix.find? (·.isOfKind ``Lean.Parser.Termination.partialFixpoint)).isSome
+    let structural := (suffix.find? fun s => s.isAtom && s.getAtomVal.trimAscii.toString == "structural").isSome
+    let copy := withSuffix && !partialFixpoint && (defs.size > 1 || structural || effectful)
+    let value := if copy then definition[3].setArg 2 suffix else definition[3]
     theorems := theorems.push (⟨theorem_.raw.setArg 1 (definition.setArg 3 value)⟩ : TSyntax `command)
   let result : TSyntax `command := if theorems.size == 1 then theorems[0]!
     else Unhygienic.run `(mutual $theorems:command* end)
