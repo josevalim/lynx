@@ -1032,7 +1032,8 @@ private def State.requestEffect (state : State) (processId : PID) : Request → 
       | none => {}
   | .atomicsNew signed size =>
       let (reference, _) := state.allocate processId
-      (allocateEffect processId).andThen (.reatomize fun atomics => Kernel.append atomics [{ reference, signed, size }])
+      (allocateEffect processId).andThen
+        (.reatomize (SortBy.insert (·.reference) refBefore { reference, signed, size }))
   | .atomics reference op =>
       match Kernel.find? (·.reference == reference) state.atomics with
       | some array =>

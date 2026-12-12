@@ -534,7 +534,7 @@ of the renaming, which proofs alone use. -/
   processes := sortRecords (state.processes.map fun entry => (ρ.name entry.1, ρ.process entry.1 entry.2))
   timers := sortTimers (state.timers.map ρ.timer)
   persistent := ρ.persistent state.persistent
-  atomics := state.atomics.map ρ.atomics
+  atomics := SortBy.sort (·.reference) refBefore (state.atomics.map ρ.atomics)
   elapsed := fun processId => state.elapsed (Term.unname ρ processId)
   timerCanceled := state.timerCanceled
   published := sortRecords (state.published.map fun entry => (ρ.name entry.1, entry.2.rename ρ))
@@ -1660,9 +1660,6 @@ theorem apply_reply {array : Atomics} {op : AtomicsOp} {reply : Term} {cells : O
     simp only [Option.some.injEq, Prod.mk.injEq, reduceCtorEq] at found <;> obtain ⟨rfl, -⟩ := found <;>
     simp
 
-theorem state_atomics (state : State) (atomics : List Atomics) :
-    ρ.state { state with atomics } = { ρ.state state with atomics := atomics.map ρ.atomics } := rfl
-
 theorem lookup_persistent (terms : PersistentTerms) (key : Term) :
     (ρ.persistent terms).lookup (key.rename ρ) = (terms.lookup key).map (Term.rename ρ) := by
   simp only [PersistentTerms.lookup, Renaming.persistent, pairs, Kernel.find?_eq, List.find?_map,
@@ -2044,18 +2041,25 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
   | atomicsNew signed size =>
     simp only [State.request, Renaming.request]
     rw [ρ.state_allocate state processId (ρ.allocate_shift fits alive)]
-    generalize state.allocate processId = allocated
+    have sortedAllocated : SortBy.Sorted (·.reference) refBefore (state.allocate processId).2.atomics := by
+      unfold State.allocate State.modify
+      split <;> exact refsSorted.atomics
+    generalize state.allocate processId = allocated at sortedAllocated
     obtain ⟨reference, allocated⟩ := allocated
     rw [show ({ ρ.state allocated with
-          atomics := Kernel.append (ρ.state allocated).atomics [{ reference := ρ.ref reference, signed, size }] } : State) =
-        ρ.state { allocated with atomics := Kernel.append allocated.atomics [{ reference, signed, size }] } by
-      simp [Renaming.state, Kernel.append_eq, Renaming.atomics]]
+          atomics := (SortBy.insert (·.reference) refBefore { reference := ρ.ref reference, signed, size }
+            (ρ.state allocated).atomics) } : State) =
+        ρ.state { allocated with atomics := (SortBy.insert (·.reference) refBefore { reference, signed, size }
+          allocated.atomics) } by
+      simp only [Renaming.state]
+      rw [ρ.sort_insert_map (fun array : Atomics => array.reference) ρ.atomics (fun _ => rfl) _ sortedAllocated]
+      rfl]
     exact .reply (Term.reference reference) _
   | atomics reference op =>
     simp only [State.request, Renaming.request]
-    rw [show (ρ.state state).atomics = state.atomics.map ρ.atomics from rfl]
+    rw [show (ρ.state state).atomics = SortBy.sort (·.reference) refBefore (state.atomics.map ρ.atomics) from rfl]
     simp only [Kernel.find?_eq]
-    rw [find?_atomics]
+    rw [SortBy.find?_sort refBefore_order, find?_atomics]
     cases found : List.find? (·.reference == reference) state.atomics with
     | none => exact .reply .nil _
     | some array =>
@@ -2075,11 +2079,14 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
           simp only
           rw [show ({ ρ.state state with atomics := (Kernel.map (fun other =>
                 if other.reference == ρ.ref reference then { other with cells } else other)
-                (state.atomics.map ρ.atomics)) } : State) =
+                (SortBy.sort (·.reference) refBefore (state.atomics.map ρ.atomics))) } : State) =
               ρ.state { state with atomics := (Kernel.map (fun other =>
                 if other.reference == reference then { other with cells } else other) state.atomics) } by
-            simp only [Renaming.state, Kernel.map_eq, List.map_map]
-            congr 1
+            simp only [Renaming.state, Kernel.map_eq]
+            rw [SortBy.sort_map (key := fun array : Atomics => array.reference)
+              (key' := fun array : Atomics => array.reference) _ (fun other => by split <;> rfl),
+              List.map_map, List.map_map]
+            congr 2
             refine List.map_congr_left fun other _ => ?_
             simp only [Function.comp_def, Renaming.atomics, ref_beq']
             split <;> rfl]

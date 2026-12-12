@@ -164,17 +164,39 @@ theorem timersSorted_sortTimers (timers : List Timer) : TimersSorted (sortTimers
 
 /-- The lists of a state that the model keeps sorted by reference, so that
 they do not depend on the order in which processes allocated their references. -/
-@[expose] def State.RefsSorted (state : State) : Prop := TimersSorted state.timers
+@[expose] def State.RefsSorted (state : State) : Prop :=
+  TimersSorted state.timers ∧ SortBy.Sorted (·.reference) refBefore state.atomics
 
-theorem State.RefsSorted.timers {state : State} (sorted : state.RefsSorted) : TimersSorted state.timers := sorted
+theorem State.RefsSorted.timers {state : State} (sorted : state.RefsSorted) : TimersSorted state.timers := sorted.1
+
+theorem State.RefsSorted.atomics {state : State} (sorted : state.RefsSorted) :
+    SortBy.Sorted (·.reference) refBefore state.atomics := sorted.2
 
 /-- Replacing the timers by sorted ones keeps the lists sorted. -/
-theorem State.RefsSorted.withTimers {state : State} (_sorted : state.RefsSorted) {timers : List Timer}
-    (timersSorted : TimersSorted timers) : ({ state with timers } : State).RefsSorted := timersSorted
+theorem State.RefsSorted.withTimers {state : State} (sorted : state.RefsSorted) {timers : List Timer}
+    (timersSorted : TimersSorted timers) : ({ state with timers } : State).RefsSorted := ⟨timersSorted, sorted.2⟩
+
+/-- Replacing the arrays of atomics by sorted ones keeps the lists sorted. -/
+theorem State.RefsSorted.withAtomics {state : State} (sorted : state.RefsSorted) {atomics : List Atomics}
+    (atomicsSorted : SortBy.Sorted (·.reference) refBefore atomics) : ({ state with atomics } : State).RefsSorted :=
+  ⟨sorted.1, atomicsSorted⟩
+
+/-- Inserting an array of atomics in the order of the references keeps them sorted. -/
+theorem State.RefsSorted.insertAtomics {state : State} (sorted : state.RefsSorted) (array : Atomics) :
+    ({ state with atomics := SortBy.insert (·.reference) refBefore array state.atomics } : State).RefsSorted :=
+  sorted.withAtomics (SortBy.Sorted.insert refBefore_order array sorted.2)
+
+/-- Changing the cells of arrays of atomics keeps them sorted. -/
+theorem State.RefsSorted.mapAtomics {state : State} (sorted : state.RefsSorted) (change : Atomics → Atomics)
+    (keeps : ∀ array, (change array).reference = array.reference) :
+    ({ state with atomics := Kernel.map change state.atomics } : State).RefsSorted := by
+  refine sorted.withAtomics ?_
+  rw [Kernel.map_eq]
+  exact List.Pairwise.map _ (fun first second before => by simp only [keeps]; exact before) sorted.2
 
 theorem State.RefsSorted.initial (env : Environment) (elapsed : PID → Nat → Nat) :
     (State.initial env elapsed).RefsSorted :=
-  TimersSorted.nil
+  ⟨TimersSorted.nil, List.Pairwise.nil⟩
 
 theorem sortPids_eq_nil (processIds : List PID) : sortPids processIds = [] ↔ processIds = [] := by
   constructor

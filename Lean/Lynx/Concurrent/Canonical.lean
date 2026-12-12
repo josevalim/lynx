@@ -482,6 +482,7 @@ state has them (`Lynx.Concurrent.Renaming.state`). -/
 def sortStateKey (state : StateKey) : StateKey :=
   { state with processes := sortRecords (state.processes.map fun entry => (entry.1, sortProcess entry.2))
                timers := sortTimers state.timers
+               atomics := SortBy.sort (·.reference) refBefore state.atomics
                published := sortRecords state.published }
 
 /-- A key renamed, its state's lists sorted again. -/
@@ -496,6 +497,7 @@ def stateSorted (state : StateKey) : Bool :=
     state.processes.all (fun (_, process) => decide (SortBy.Sorted id pidBefore process.eagerExits) &&
       process.exiting.all fun exiting => decide (SortBy.Sorted id pidBefore exiting.links)) &&
     decide (SortBy.Sorted (·.reference) refBefore state.timers) &&
+    decide (SortBy.Sorted (·.reference) refBefore state.atomics) &&
     decide (SortBy.Sorted (·.1) pidBefore state.published)
 
 /-- The canonical key of a key, and the points of the expansion that renames it
@@ -617,8 +619,8 @@ theorem process_ofRenaming (ρ : Renaming) (owner : PID) (p : ProcessState) :
 theorem state_ofRenaming (ρ : Renaming) (s : State) :
     sortStateKey (Id.run (state (ofRenaming ρ) s.key)) = (ρ.state s).key := by
   simp [state, State.key, Renaming.state, timer, persistent, Renaming.persistent, sortStateKey,
-    List.map_map, Function.comp_def, process_ofRenaming, atomics, Renaming.atomics]
-  exact ⟨rfl, rfl⟩
+    List.map_map, Function.comp_def, process_ofRenaming, atomics]
+  exact ⟨rfl, rfl, rfl⟩
 
 theorem environment_ofRenaming (ρ : Renaming) (env : Environment) :
     Id.run (environment (ofRenaming ρ) env) = ρ.envOf env.currentPid env := by
@@ -876,6 +878,7 @@ theorem sortStateKey_state (ρ : Renaming) (s : StateKey) :
     exact sortProcess_process ρ entry.1 entry.2
   · simp only [sortTimers]
     exact SortBy.sort_map_sort refBefore_order _ (fun _ _ same => ρ.ref_injective (by simpa [timer] using same)) _
+  · exact SortBy.sort_map_sort refBefore_order _ (fun _ _ same => ρ.ref_injective (by simpa [atomics] using same)) _
   · simp only [sortRecords]
     exact SortBy.sort_map_sort pidBefore_order _ (fun _ _ same => ρ.name_injective (by simpa using same)) _
 
@@ -1456,7 +1459,7 @@ end Sorted
 
 theorem sortStateKey_sorted {s : StateKey} (sorted : stateSorted s = true) : sortStateKey s = s := by
   simp only [stateSorted, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at sorted
-  obtain ⟨⟨⟨processes, each⟩, timers⟩, published⟩ := sorted
+  obtain ⟨⟨⟨⟨processes, each⟩, timers⟩, arrays⟩, published⟩ := sorted
   have kept : s.processes.map (fun entry => (entry.1, sortProcess entry.2)) = s.processes := by
     refine (List.map_congr_left fun entry mem => ?_).trans (List.map_id _)
     obtain ⟨eager, exiting⟩ := each entry mem
@@ -1470,7 +1473,7 @@ theorem sortStateKey_sorted {s : StateKey} (sorted : stateSorted s = true) : sor
       simp only [Option.all_some, decide_eq_true_eq] at exiting
       simp [sort_sorted exiting]
   simp only [sortStateKey, kept, sortRecords, sortTimers, sort_sorted processes, sort_sorted timers,
-    sort_sorted published]
+    sort_sorted arrays, sort_sorted published]
 
 /-- The expansion of a canonical key's points renames it into the key it came
 from, with the turns its loops have left erased. -/

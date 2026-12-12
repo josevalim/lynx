@@ -3,6 +3,7 @@ module
 public import Lynx.Term.DataTypes
 public import Lynx.Term.Compare
 public import Lynx.Concurrent.Kernel
+public import Lynx.Concurrent.SortBy
 
 /-! Interleaving semantics of local processes, as a labelled transition system.
 
@@ -52,7 +53,7 @@ until a step of its own makes it visible (`State.commit`), even if the process
 exits first, as OTP still makes it visible after thread progress.
 
 Arrays of atomics are shared by every process holding their reference
-(`State.atomics`), in the order they were created, and outlive the process that
+(`State.atomics`), in the order of their references, and outlive the process that
 created them. Each operation on one is a single step, which reads and writes the
 array at once, as OTP's sequentially consistent atomics do. Their steps declare
 no frames, so they are compared by evaluating them.
@@ -218,7 +219,7 @@ deriving Repr
   /-- Timers yet to fire, in the order of their references. -/
   timers : List Timer := []
   persistent : PersistentTerms := {}
-  /-- Arrays of atomics, in the order they were created. -/
+  /-- Arrays of atomics, in the order of their references. -/
   atomics : List Atomics := []
   /-- The milliseconds elapsed when a process cancels a timer, by how many
   timers it canceled before. Elapsed time is not modeled: a run starts with any
@@ -1207,7 +1208,8 @@ theorem State.forgetMonitor_cases {holds : State → Prop} {state : State} (watc
       | none => .reply (.atom "ok") state
   | .atomicsNew signed size =>
       let (reference, state) := state.allocate processId
-      .reply (.reference reference) { state with atomics := Kernel.append state.atomics [{ reference, signed, size }] }
+      .reply (.reference reference)
+        { state with atomics := SortBy.insert (·.reference) refBefore { reference, signed, size } state.atomics }
   | .atomics reference op =>
       match Kernel.find? (·.reference == reference) state.atomics with
       | some array =>
@@ -1640,16 +1642,18 @@ it may be sent first. Requests fall in three groups:
   observe it;
 - changes to the process's own monitors and links that read nothing else
   (`monitor/2`, which sends a parked signal itself, and `unlink/1`), and
-  waiting for its own persistent term update, which follows staging it, and
-  recording its state for a law or choosing a value, which no process
-  observes, so nothing is parked;
+  waiting for its own persistent term update, which follows staging it,
+  creating an array of atomics, which no process reaches before its reference
+  is sent, and recording its state for a law or choosing a value, which no
+  process observes, so nothing is parked;
 - everything else, which reads other processes (`is_process_alive/1`,
-  `process_info/2`, `link/1`), shared state (persistent terms, timers), or
+  `process_info/2`, `link/1`), shared state (persistent terms, timers, arrays
+  of atomics), or
   what the process's monitors and links did (`demonitor/2`, `process_flag/2`). -/
 @[expose] def Request.observesParked (processId : PID) : Request → Bool
   | .exit target .. | .startTimer target .. => target == processId
   | .sendAlias alias _ => alias.dropLast == processId
-  | .monitor .. | .unlink _ | .persistentAwait | .record _ | .choose _ | .iterate .. => false
+  | .monitor .. | .unlink _ | .persistentAwait | .atomicsNew .. | .record _ | .choose _ | .iterate .. => false
   | _ => true
 
 /-- Whether a parked monitor signal of a process may be sent before its next
