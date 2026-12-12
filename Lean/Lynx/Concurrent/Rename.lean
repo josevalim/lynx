@@ -1670,6 +1670,25 @@ theorem apply_reply {array : Atomics} {op : AtomicsOp} {reply : Term} {cells : O
     simp only [Option.some.injEq, Prod.mk.injEq, reduceCtorEq] at found <;> obtain ⟨rfl, -⟩ := found <;>
     simp
 
+/-- Renaming entries with the one at a reference changed, and sorting them
+again, changes the one at the renamed reference in the renamed entries sorted
+again. -/
+theorem sort_map_update {α : Type} (key : α → List Nat) (rename : α → α)
+    (keys : ∀ entry, key (rename entry) = ρ.ref (key entry)) (reference : List Nat) (change change' : α → α)
+    (keeps : ∀ entry, key (change' entry) = key entry)
+    (renamed : ∀ entry, change' (rename entry) = rename (change entry)) (entries : List α) :
+    Kernel.map (fun other => if key other == ρ.ref reference then change' other else other)
+        (SortBy.sort key refBefore (entries.map rename)) =
+      SortBy.sort key refBefore
+        ((Kernel.map (fun other => if key other == reference then change other else other) entries).map rename) := by
+  simp only [Kernel.map_eq]
+  rw [SortBy.sort_map (key := key) (key' := key) _ (fun other => by split <;> first | rfl | exact keeps _),
+    List.map_map, List.map_map]
+  congr 1
+  refine List.map_congr_left fun other _ => ?_
+  simp only [Function.comp_def, keys, ref_beq']
+  split <;> simp [renamed]
+
 /-- Finding by reference in entries renamed with their references. -/
 theorem find?_map_ref {α : Type} (key : α → List Nat) (rename : α → α)
     (keys : ∀ entry, key (rename entry) = ρ.ref (key entry)) (reference : List Nat) (entries : List α) :
@@ -2166,14 +2185,9 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
                 (SortBy.sort (·.reference) refBefore (state.atomics.map ρ.atomics))) } : State) =
               ρ.state { state with atomics := (Kernel.map (fun other =>
                 if other.reference == reference then { other with cells } else other) state.atomics) } by
-            simp only [Renaming.state, Kernel.map_eq]
-            rw [SortBy.sort_map (key := fun array : Atomics => array.reference)
-              (key' := fun array : Atomics => array.reference) _ (fun other => by split <;> rfl),
-              List.map_map, List.map_map]
-            congr 2
-            refine List.map_congr_left fun other _ => ?_
-            simp only [Function.comp_def, Renaming.atomics, ref_beq']
-            split <;> rfl]
+            simp only [Renaming.state]
+            rw [ρ.sort_map_update (fun array : Atomics => array.reference) ρ.atomics (fun _ => rfl) reference
+              (fun other => { other with cells }) (fun other => { other with cells }) (fun _ => rfl) (fun _ => rfl)]]
           have answer := AnswerRenamed.reply (ρ := ρ) (owner := processId) (related := related) (.cons reply .nil)
             { state with atomics := (Kernel.map (fun other =>
                 if other.reference == reference then { other with cells } else other) state.atomics) }
@@ -2235,14 +2249,10 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
                 else other) (SortBy.sort (·.reference) refBefore (state.tables.map ρ.table))) } : State) =
               ρ.state { state with tables := (Kernel.map (fun other =>
                 if other.reference == reference then { other with objects } else other) state.tables) } by
-            simp only [Renaming.state, Kernel.map_eq]
-            rw [SortBy.sort_map (key := fun table : Table => table.reference)
-              (key' := fun table : Table => table.reference) _ (fun other => by split <;> rfl),
-              List.map_map, List.map_map]
-            congr 2
-            refine List.map_congr_left fun other _ => ?_
-            simp only [Function.comp_def, Renaming.table, ref_beq']
-            split <;> rfl]
+            simp only [Renaming.state]
+            rw [ρ.sort_map_update (fun table : Table => table.reference) ρ.table (fun _ => rfl) reference
+              (fun other => { other with objects }) (fun other => { other with objects := objects.map (Term.rename ρ) })
+              (fun _ => rfl) (fun _ => rfl)]]
           exact .reply _ _
   | persistentGet key =>
     simp only [State.request, Renaming.request]

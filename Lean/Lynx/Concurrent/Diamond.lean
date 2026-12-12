@@ -306,27 +306,13 @@ private theorem State.Within.canceled {state : State} (sorted : state.Within ela
     ({ state with timers, timerCanceled := canceled } : State).Within elapsed :=
   ⟨sorted.1, sorted.2.1, sorted.2.2.1, sorted.2.2.2.withTimers timersSorted⟩
 
-private theorem State.Within.insertAtomics {state : State} (sorted : state.Within elapsed) (array : Atomics) :
-    ({ state with atomics := SortBy.insert (·.reference) refBefore array state.atomics } : State).Within elapsed :=
-  ⟨sorted.1, sorted.2.1, sorted.2.2.1, sorted.2.2.2.insertAtomics array⟩
+private theorem State.Within.atomics {state : State} (sorted : state.Within elapsed) {atomics : List Atomics}
+    (atomicsSorted : SortBy.Sorted (·.reference) refBefore atomics) : ({ state with atomics } : State).Within elapsed :=
+  ⟨sorted.1, sorted.2.1, sorted.2.2.1, sorted.2.2.2.withAtomics atomicsSorted⟩
 
-private theorem State.Within.mapAtomics {state : State} (sorted : state.Within elapsed) (change : Atomics → Atomics)
-    (keeps : ∀ array, (change array).reference = array.reference) :
-    ({ state with atomics := Kernel.map change state.atomics } : State).Within elapsed :=
-  ⟨sorted.1, sorted.2.1, sorted.2.2.1, sorted.2.2.2.mapAtomics change keeps⟩
-
-private theorem State.Within.insertTable {state : State} (sorted : state.Within elapsed) (table : Table) :
-    ({ state with tables := SortBy.insert (·.reference) refBefore table state.tables } : State).Within elapsed :=
-  ⟨sorted.1, sorted.2.1, sorted.2.2.1, sorted.2.2.2.insertTable table⟩
-
-private theorem State.Within.mapTables {state : State} (sorted : state.Within elapsed) (change : Table → Table)
-    (keeps : ∀ table, (change table).reference = table.reference) :
-    ({ state with tables := Kernel.map change state.tables } : State).Within elapsed :=
-  ⟨sorted.1, sorted.2.1, sorted.2.2.1, sorted.2.2.2.mapTables change keeps⟩
-
-private theorem State.Within.filterTables {state : State} (sorted : state.Within elapsed) (keep : Table → Bool) :
-    ({ state with tables := Kernel.filter keep state.tables } : State).Within elapsed :=
-  ⟨sorted.1, sorted.2.1, sorted.2.2.1, sorted.2.2.2.filterTables keep⟩
+private theorem State.Within.tables {state : State} (sorted : state.Within elapsed) {tables : List Table}
+    (tablesSorted : SortBy.Sorted (·.reference) refBefore tables) : ({ state with tables } : State).Within elapsed :=
+  ⟨sorted.1, sorted.2.1, sorted.2.2.1, sorted.2.2.2.withTables tablesSorted⟩
 
 /-- An ending process drops its timers and the tables it owns. -/
 private theorem State.Within.dropOwned {state : State} (sorted : state.Within elapsed) (processId : PID) :
@@ -500,11 +486,13 @@ macro_rules
       | exact State.Within.timers ‹_› (SortBy.Sorted.filter ‹State.Within _ _›.2.2.2.timers _)
       | exact (State.Within.canceled ‹_› (SortBy.Sorted.filter ‹State.Within _ _›.2.2.2.timers _) _).modify _ _
       | exact State.Within.staged ‹_› _
-      | exact (State.Within.allocate ‹_› _).insertAtomics _
-      | exact State.Within.mapAtomics ‹_› _ (fun _ => by split <;> rfl)
-      | exact (State.Within.allocate ‹_› _).insertTable _
-      | exact State.Within.mapTables ‹_› _ (fun _ => by split <;> rfl)
-      | exact State.Within.filterTables ‹_› _
+      | exact (State.Within.allocate ‹_› _).atomics
+          (SortBy.Sorted.insert refBefore_order _ (State.Within.allocate ‹_› _).2.2.2.atomics)
+      | exact State.Within.atomics ‹_› (SortBy.Sorted.map ‹State.Within _ _›.2.2.2.atomics _ (fun _ => by split <;> rfl))
+      | exact (State.Within.allocate ‹_› _).tables
+          (SortBy.Sorted.insert refBefore_order _ (State.Within.allocate ‹_› _).2.2.2.tables)
+      | exact State.Within.tables ‹_› (SortBy.Sorted.map ‹State.Within _ _›.2.2.2.tables _ (fun _ => by split <;> rfl))
+      | exact State.Within.tables ‹_› (SortBy.Sorted.filter ‹State.Within _ _›.2.2.2.tables _)
       | exact State.Within.unpark ‹_› _
       | exact State.Within.staged (State.Within.unpark ‹_› _) _
       | exact (State.Within.modify ‹_› _ _).forgetMonitor _ _ _
