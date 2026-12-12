@@ -327,6 +327,15 @@ public theorem eq_of_timer : ∀ a b : Timer, timer a b = true → a = b
     obtain ⟨⟨⟨hr, hd⟩, hm⟩, hn⟩ := same
     rw [eq_of_pid _ _ hr, eq_of_pid _ _ hd, Term.eq_of_same _ _ hm, eq_of_nat _ _ hn]
 
+@[expose] public def atomics (a b : Atomics) : Bool :=
+  pid a.reference b.reference && a.signed == b.signed && a.size == b.size && a.cells == b.cells
+
+public theorem eq_of_atomics : ∀ a b : Atomics, atomics a b = true → a = b
+  | ⟨r, s, n, c⟩, ⟨r', s', n', c'⟩, same => by
+    simp only [atomics, Bool.and_eq_true, beq_iff_eq] at same
+    obtain ⟨⟨⟨hr, rfl⟩, rfl⟩, rfl⟩ := same
+    rw [eq_of_pid _ _ hr]
+
 @[expose] public def update (a b : Update) : Bool :=
   pid a.owner b.owner && Term.same a.key b.key && option Term.same a.value b.value
 
@@ -375,6 +384,8 @@ public theorem process_refl (a : ProcessState) : process a a = true := by
 
 public theorem timer_refl (a : Timer) : timer a a = true := by simp [timer, pid_refl, Term.same_refl]
 
+public theorem atomics_refl (a : Atomics) : atomics a a = true := by simp [atomics, pid_refl]
+
 public theorem update_refl (a : Update) : update a a = true := by
   simp [update, pid_refl, Term.same_refl, option_refl Term.same_refl]
 
@@ -396,6 +407,7 @@ public instance : DecidableEq Entry := Same.decEqOf Same.entry Same.eq_of_entry 
 public instance : DecidableEq Exiting := Same.decEqOf Same.exiting Same.eq_of_exiting Same.exiting_refl
 public instance : DecidableEq ProcessState := Same.decEqOf Same.process Same.eq_of_process Same.process_refl
 public instance : DecidableEq Timer := Same.decEqOf Same.timer Same.eq_of_timer Same.timer_refl
+public instance : DecidableEq Atomics := Same.decEqOf Same.atomics Same.eq_of_atomics Same.atomics_refl
 public instance : DecidableEq Update := Same.decEqOf Same.update Same.eq_of_update Same.update_refl
 public instance : DecidableEq PersistentTerms := Same.decEqOf Same.persistent Same.eq_of_persistent Same.persistent_refl
 
@@ -410,6 +422,7 @@ deriving instance Hashable for Entry
 deriving instance Hashable for Exiting
 deriving instance Hashable for ProcessState
 deriving instance Hashable for Timer
+deriving instance Hashable for Atomics
 deriving instance Hashable for Update
 deriving instance Hashable for PersistentTerms
 
@@ -421,6 +434,7 @@ public structure StateKey where
   processes : List (PID × ProcessState)
   timers : List Timer
   persistent : PersistentTerms
+  atomics : List Atomics
   timerCanceled : Bool
   published : List (PID × Term)
 deriving Hashable
@@ -429,18 +443,19 @@ namespace Same
 
 @[expose] public def stateKey (a b : StateKey) : Bool :=
   list (pair pid process) a.processes b.processes && list timer a.timers b.timers &&
-    persistent a.persistent b.persistent && a.timerCanceled == b.timerCanceled &&
+    persistent a.persistent b.persistent && list atomics a.atomics b.atomics && a.timerCanceled == b.timerCanceled &&
     list (pair pid Term.same) a.published b.published
 
 public theorem eq_of_stateKey : ∀ a b : StateKey, stateKey a b = true → a = b
-  | ⟨p, t, s, c, u⟩, ⟨p', t', s', c', u'⟩, same => by
+  | ⟨p, t, s, a, c, u⟩, ⟨p', t', s', a', c', u'⟩, same => by
     simp only [stateKey, Bool.and_eq_true] at same
-    obtain ⟨⟨⟨⟨hp, ht⟩, hs⟩, hc⟩, hu⟩ := same
+    obtain ⟨⟨⟨⟨⟨hp, ht⟩, hs⟩, ha⟩, hc⟩, hu⟩ := same
     rw [eq_of_list (eq_of_pair eq_of_pid eq_of_process) _ _ hp, eq_of_list eq_of_timer _ _ ht,
-      eq_of_persistent _ _ hs, eq_of_bool _ _ hc, eq_of_list (eq_of_pair eq_of_pid Term.eq_of_same) _ _ hu]
+      eq_of_persistent _ _ hs, eq_of_list eq_of_atomics _ _ ha, eq_of_bool _ _ hc, eq_of_list (eq_of_pair eq_of_pid Term.eq_of_same) _ _ hu]
 
 public theorem stateKey_refl (a : StateKey) : stateKey a a = true := by
   simp [stateKey, list_refl (pair_refl pid_refl process_refl), list_refl timer_refl, persistent_refl,
+    list_refl atomics_refl,
     list_refl (pair_refl pid_refl Term.same_refl)]
 
 end Same
@@ -449,11 +464,11 @@ public instance : DecidableEq StateKey := Same.decEqOf Same.stateKey Same.eq_of_
 
 /-- A state without the time elapsed. -/
 @[expose] public def State.key (state : State) : StateKey :=
-  ⟨state.processes, state.timers, state.persistent, state.timerCanceled, state.published⟩
+  ⟨state.processes, state.timers, state.persistent, state.atomics, state.timerCanceled, state.published⟩
 
 /-- The state of a key, with the time elapsed. -/
 def StateKey.state (key : StateKey) (elapsed : PID → Nat → Nat) : State :=
-  { processes := key.processes, timers := key.timers, persistent := key.persistent,
+  { processes := key.processes, timers := key.timers, persistent := key.persistent, atomics := key.atomics,
     timerCanceled := key.timerCanceled, published := key.published, elapsed }
 
 /-- What a process's computation takes in at a step. -/
@@ -590,7 +605,7 @@ can compare them. -/
 @[expose] public def MemoKey.sameContent [DecidableEq α] (a b : MemoKey α) : Bool :=
   (recordsEq a.state.processes b.state.processes).1 &&
     decide (a.state.timers = b.state.timers) && decide (a.state.persistent = b.state.persistent) &&
-    decide (a.state.timerCanceled = b.state.timerCanceled) && decide (a.state.published = b.state.published) &&
+    decide (a.state.atomics = b.state.atomics) && decide (a.state.timerCanceled = b.state.timerCanceled) && decide (a.state.published = b.state.published) &&
     Same.list taskContentEq a.tasks b.tasks && decide (a.finished = b.finished) && decide (a.exhausted = b.exhausted)
 
 /-- Keys compared by their hash first, which tells most apart, then by what
@@ -2055,18 +2070,18 @@ private theorem tasksContentEq_of_eq : ∀ {a b : List (PID × Option (PID × Li
 
 theorem MemoKey.content_eq_of_sameContent [DecidableEq α] {a b : MemoKey α} (same : a.sameContent b = true) :
     a.content = b.content := by
-  obtain ⟨d, ⟨p, t, s, c, u⟩, k, f, e⟩ := a
-  obtain ⟨d', ⟨p', t', s', c', u'⟩, k', f', e'⟩ := b
+  obtain ⟨d, ⟨p, t, s, a, c, u⟩, k, f, e⟩ := a
+  obtain ⟨d', ⟨p', t', s', a', c', u'⟩, k', f', e'⟩ := b
   simp only [MemoKey.sameContent, (recordsEq p p').2, Bool.and_eq_true, decide_eq_true_eq] at same
-  obtain ⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, rfl⟩, tasks⟩, rfl⟩, rfl⟩ := same
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, tasks⟩, rfl⟩, rfl⟩ := same
   simp only [MemoKey.content, tasksContent_eq tasks]
 
 theorem MemoKey.sameContent_of_content_eq [DecidableEq α] {a b : MemoKey α} (same : a.content = b.content) :
     a.sameContent b = true := by
-  obtain ⟨d, ⟨p, t, s, c, u⟩, k, f, e⟩ := a
-  obtain ⟨d', ⟨p', t', s', c', u'⟩, k', f', e'⟩ := b
+  obtain ⟨d, ⟨p, t, s, a, c, u⟩, k, f, e⟩ := a
+  obtain ⟨d', ⟨p', t', s', a', c', u'⟩, k', f', e'⟩ := b
   simp only [MemoKey.content, Prod.mk.injEq, StateKey.mk.injEq] at same
-  obtain ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, tasks, rfl, rfl⟩ := same
+  obtain ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, tasks, rfl, rfl⟩ := same
   simp [MemoKey.sameContent, (recordsEq p p).2, tasksContentEq_of_eq tasks]
 
 private theorem MemoKey.beq_iff [DecidableEq α] {a b : MemoKey α} :
@@ -2155,8 +2170,8 @@ private theorem Config.eq_of_content [Hashable α] {elapsed : PID → Nat → Na
   have states : state = state' := by
     have elapsed : state.elapsed = state'.elapsed := within.2.1.trans within'.2.1.symm
     simp only [State.key, StateKey.mk.injEq] at stateKey
-    obtain ⟨processes, timers, persistent, canceled, published⟩ := stateKey
-    exact State.ext processes timers persistent elapsed canceled published
+    obtain ⟨processes, timers, persistent, atomics, canceled, published⟩ := stateKey
+    exact State.ext processes timers persistent atomics elapsed canceled published
   subst states
   simp only [Config.tasks] at explained explained'
   rw [tasks_eq_of_content explained explained' tasksKey]

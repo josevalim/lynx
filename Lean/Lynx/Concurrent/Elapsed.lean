@@ -263,6 +263,11 @@ private theorem State.retime_request (processId : PID) (next : Term → Result �
   case demonitor reference flush info =>
     simp only [State.request, State.retime_modify, State.retime_forgetMonitor, State.process_retime]
     split <;> rfl
+  case atomics reference op =>
+    simp only [State.request, show (state.retime elapsed).atomics = state.atomics from rfl]
+    split
+    · split <;> rfl
+    · rfl
   all_goals
     simp only [State.request, State.retime_modify, State.retime_send, State.retime_enqueue,
       State.retime_unpark, State.retime_allocate, State.retime_stage, State.process_retime,

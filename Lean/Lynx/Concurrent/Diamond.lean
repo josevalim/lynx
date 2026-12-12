@@ -763,6 +763,14 @@ private theorem Timer.eq_of_identical {first second : Timer} (same : first.ident
   obtain ⟨⟨⟨rfl, rfl⟩, same⟩, rfl⟩ := same
   rw [Term.eq_of_identical same]
 
+private theorem Atomics.eq_of_identical {first second : Atomics} (same : first.identical second = true) :
+    first = second := by
+  obtain ⟨reference, signed, size, cells⟩ := first
+  obtain ⟨reference', signed', size', cells'⟩ := second
+  simp only [Atomics.identical, Bool.and_eq_true, beq_iff_eq] at same
+  obtain ⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩ := same
+  rfl
+
 /-! ### Normalizing twice -/
 
 private theorem lookup_map_snd (change : PID → ProcessState → ProcessState) (processId : PID) :
@@ -2072,10 +2080,11 @@ private theorem PersistentTerms.eq_of_identical {first second : PersistentTerms}
 private theorem State.eq_of_identical {first second : State} (same : first.identical second = true)
     (elapsed : first.elapsed = second.elapsed) : first = second := by
   simp only [State.identical, Bool.and_eq_true] at same
-  obtain ⟨⟨⟨⟨same, timed⟩, persistent⟩, timerCanceled⟩, published⟩ := same
+  obtain ⟨⟨⟨⟨⟨same, timed⟩, persistent⟩, atomics⟩, timerCanceled⟩, published⟩ := same
   refine State.ext (eq_of_identicalLists (same := fun record record' : PID × ProcessState =>
       record.1 == record'.1 && record.2.identical record'.2) (fun {record record'} equal => ?_) same)
-    (eq_of_identicalLists Timer.eq_of_identical timed) (PersistentTerms.eq_of_identical persistent) elapsed
+    (eq_of_identicalLists Timer.eq_of_identical timed) (PersistentTerms.eq_of_identical persistent)
+    (eq_of_identicalLists Atomics.eq_of_identical atomics) elapsed
     (by simpa using timerCanceled)
     (eq_of_identicalLists (same := fun entry entry' : PID × Term =>
       entry.1 == entry'.1 && entry.2.identical entry'.2) (fun {entry entry'} equal => ?_) published)

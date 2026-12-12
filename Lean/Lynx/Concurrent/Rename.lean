@@ -516,6 +516,9 @@ spawned, the last included, while it lives. -/
   { timer with reference := ρ.ref timer.reference, destination := ρ.name timer.destination
                message := timer.message.rename ρ }
 
+/-- A renamed array of atomics. -/
+@[expose] def atomics (array : Atomics) : Atomics := { array with reference := ρ.ref array.reference }
+
 /-- A renamed persistent term update. -/
 @[expose] def update (update : Update) : Update :=
   { update with owner := ρ.name update.owner, key := update.key.rename ρ, value := update.value.map (Term.rename ρ) }
@@ -531,6 +534,7 @@ of the renaming, which proofs alone use. -/
   processes := sortRecords (state.processes.map fun entry => (ρ.name entry.1, ρ.process entry.1 entry.2))
   timers := sortTimers (state.timers.map ρ.timer)
   persistent := ρ.persistent state.persistent
+  atomics := state.atomics.map ρ.atomics
   elapsed := fun processId => state.elapsed (Term.unname ρ processId)
   timerCanceled := state.timerCanceled
   published := sortRecords (state.published.map fun entry => (ρ.name entry.1, entry.2.rename ρ))
@@ -1630,6 +1634,26 @@ theorem find?_timers (reference : List Nat) (timers : List Timer) :
       (List.find? (·.reference == reference) timers).map ρ.timer := by
   simp only [List.find?_map, Function.comp_def, timer_reference, ref_beq']
 
+theorem find?_atomics (reference : List Nat) (atomics : List Atomics) :
+    List.find? (·.reference == ρ.ref reference) (atomics.map ρ.atomics) =
+      (List.find? (·.reference == reference) atomics).map ρ.atomics := by
+  simp only [List.find?_map, Function.comp_def, Renaming.atomics, ref_beq']
+
+/-- An operation on an array of atomics reads none of its references. -/
+theorem apply_atomics (array : Atomics) (op : AtomicsOp) : (ρ.atomics array).apply op = array.apply op := by
+  cases op <;> rfl
+
+/-- An operation on an array of atomics replies integers and atoms, which
+renaming keeps. -/
+theorem apply_reply {array : Atomics} {op : AtomicsOp} {reply : Term} {cells : Option (List (Nat × Nat))}
+    (found : array.apply op = some (reply, cells)) : reply.rename ρ = reply := by
+  cases op <;> simp only [Atomics.apply] at found <;> (repeat' split at found) <;>
+    simp only [Option.some.injEq, Prod.mk.injEq, reduceCtorEq] at found <;> obtain ⟨rfl, -⟩ := found <;>
+    simp
+
+theorem state_atomics (state : State) (atomics : List Atomics) :
+    ρ.state { state with atomics } = { ρ.state state with atomics := atomics.map ρ.atomics } := rfl
+
 theorem lookup_persistent (terms : PersistentTerms) (key : Term) :
     (ρ.persistent terms).lookup (key.rename ρ) = (terms.lookup key).map (Term.rename ρ) := by
   simp only [PersistentTerms.lookup, Renaming.persistent, pairs, Kernel.find?_eq, List.find?_map,
@@ -1702,6 +1726,8 @@ theorem state_forgetMonitor (state : State) (watcher : PID) (target : Option PID
   | .persistentPut key value new => .persistentPut (key.rename ρ) (value.rename ρ) new
   | .persistentErase key => .persistentErase (key.rename ρ)
   | .persistentAwait => .persistentAwait
+  | .atomicsNew signed size => .atomicsNew signed size
+  | .atomics reference op => .atomics (ρ.ref reference) op
   | .record recorded => .record (recorded.rename ρ)
   | .choose domain => .choose (domain.map (Term.rename ρ))
   | .iterate fuel argument => .iterate fuel (argument.rename ρ)
@@ -2006,6 +2032,52 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
       exact (sortTimers_map_filter ρ _ _ (fun timer => by simp [timer_reference, ref_bne]) _).symm
     rw [dropped]
     exact .reply (Term.atom "ok") _
+  | atomicsNew signed size =>
+    simp only [State.request, Renaming.request]
+    rw [ρ.state_allocate state processId (ρ.allocate_shift fits alive)]
+    generalize state.allocate processId = allocated
+    obtain ⟨reference, allocated⟩ := allocated
+    rw [show ({ ρ.state allocated with
+          atomics := Kernel.append (ρ.state allocated).atomics [{ reference := ρ.ref reference, signed, size }] } : State) =
+        ρ.state { allocated with atomics := Kernel.append allocated.atomics [{ reference, signed, size }] } by
+      simp [Renaming.state, Kernel.append_eq, Renaming.atomics]]
+    exact .reply (Term.reference reference) _
+  | atomics reference op =>
+    simp only [State.request, Renaming.request]
+    rw [show (ρ.state state).atomics = state.atomics.map ρ.atomics from rfl]
+    simp only [Kernel.find?_eq]
+    rw [find?_atomics]
+    cases found : List.find? (·.reference == reference) state.atomics with
+    | none => exact .reply .nil _
+    | some array =>
+      simp only [Option.map_some, apply_atomics]
+      cases applied : array.apply op with
+      | none => exact .reply .nil _
+      | some result =>
+        obtain ⟨reply, cells⟩ := result
+        have renamed : (Term.cons reply .nil).rename ρ = .cons reply .nil := by
+          rw [Term.rename_cons, apply_reply ρ applied, Term.rename_nil]
+        cases cells with
+        | none =>
+          simp only
+          have answer := AnswerRenamed.reply (ρ := ρ) (owner := processId) (related := related) (.cons reply .nil) state
+          rwa [renamed] at answer
+        | some cells =>
+          simp only
+          rw [show ({ ρ.state state with atomics := (Kernel.map (fun other =>
+                if other.reference == ρ.ref reference then { other with cells } else other)
+                (state.atomics.map ρ.atomics)) } : State) =
+              ρ.state { state with atomics := (Kernel.map (fun other =>
+                if other.reference == reference then { other with cells } else other) state.atomics) } by
+            simp only [Renaming.state, Kernel.map_eq, List.map_map]
+            congr 1
+            refine List.map_congr_left fun other _ => ?_
+            simp only [Function.comp_def, Renaming.atomics, ref_beq']
+            split <;> rfl]
+          have answer := AnswerRenamed.reply (ρ := ρ) (owner := processId) (related := related) (.cons reply .nil)
+            { state with atomics := (Kernel.map (fun other =>
+                if other.reference == reference then { other with cells } else other) state.atomics) }
+          rwa [renamed] at answer
   | persistentGet key =>
     simp only [State.request, Renaming.request]
     rw [show (ρ.state state).persistent = ρ.persistent state.persistent from rfl, lookup_persistent]
@@ -3321,6 +3393,14 @@ private theorem request {β : Type} (processId : PID) (next : Term → Result β
   | dropTimer reference =>
     simp only [State.request, answerState, Option.some.injEq] at found; subst found
     exact of_processes (next := { state with timers := _ }) rfl
+  | atomicsNew signed size =>
+    simp only [State.request, answerState, Option.some.injEq] at found; subst found
+    exact (allocate _).trans' (of_processes rfl)
+  | atomics reference op =>
+    simp only [State.request] at found
+    repeat' split at found
+    all_goals (simp only [answerState, Option.some.injEq] at found; subst found)
+    all_goals first | exact refl _ _ | exact of_processes (next := { state with atomics := _ }) rfl
   | persistentGet key =>
     simp only [State.request, answerState, Option.some.injEq] at found; subst found; exact refl _ _
   | persistentPut key value new =>

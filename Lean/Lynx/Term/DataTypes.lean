@@ -227,6 +227,26 @@ structure SpawnOptions where
   senders : Bool := false
 deriving Repr, Inhabited
 
+/-- An operation on one atomic of an array, by its index, counting from 1.
+Answering it checks that values are in the range of the array, as signed or
+unsigned 64-bit integers. Increments wrap around, so callers check that they are
+from `-2^63` to `2^64 - 1`, as `get_incr` in `erl_bif_atomics.c` does. -/
+inductive AtomicsOp where
+  /-- Reply the atomic. -/
+  | get (index : Nat)
+  /-- Set the atomic, replying `ok`. -/
+  | put (index : Nat) (value : Int)
+  /-- Add to the atomic, wrapping around, replying `ok`, or the result with `read`. -/
+  | add (index : Nat) (increment : Int) (read : Bool)
+  /-- Set the atomic, replying what it was. -/
+  | exchange (index : Nat) (value : Int)
+  /-- Set the atomic to `desired` if it is `expected`, replying `ok`, or
+  otherwise what it is. -/
+  | compareExchange (index : Nat) (expected desired : Int)
+  /-- Reply `[Signed, Size]` of the array, which never change. -/
+  | info
+deriving Repr
+
 /-- A request about other processes, which the scheduler answers with a term. -/
 inductive Request where
   /-- Monitor a process, replying with the monitor's reference. An alias also
@@ -288,6 +308,16 @@ inductive Request where
   | persistentErase (key : Term)
   /-- Wait until the requester's staged persistent update is visible. Replies `ok`. -/
   | persistentAwait
+  /-- Create an array of `size` atomics, which every process can reach through its
+  reference, all `0`, replying the reference, the requester's next one. Arrays
+  outlive the process that created them, as OTP only frees them once no term
+  refers to them, which no process observes. -/
+  | atomicsNew (signed : Bool) (size : Nat)
+  /-- Do an operation on an array of atomics, as one step that every process
+  sees at once, as OTP's sequentially consistent atomics do. Replies `[Reply]`,
+  or `[]` when the reference names no array, the index is not in it, or a value
+  is not in its range, which raise `badarg`. -/
+  | atomics (reference : List Nat) (op : AtomicsOp)
   /-- Keep a state in the requester's environment (`Environment.recorded`) for
   a law's checks to read at the end of a run, replying `ok`. No other process
   reads it, so every run takes the step alone. Only the library records, for

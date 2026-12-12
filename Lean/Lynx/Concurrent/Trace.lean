@@ -140,6 +140,21 @@ private def showRequest (processId : PID) (reply : Option Term) : Request → St
       | some _ => s!"{showPid processId} finds no persistent term {showTerm key} to erase"
       | none => s!"{showPid processId} stages erasing persistent term {showTerm key}"
   | .persistentAwait => s!"{showPid processId} resumes after its persistent term update"
+  | .atomicsNew signed size =>
+      s!"{showPid processId} creates {if signed then "signed" else "unsigned"} atomics of size {size}: {showReply reply}"
+  | .atomics reference op =>
+      let array := showReference reference
+      let shown := match op with
+        | .get index => s!"reads atomic {index} of {array}"
+        | .put index value => s!"puts {value} in atomic {index} of {array}"
+        | .add index increment _ => s!"adds {increment} to atomic {index} of {array}"
+        | .exchange index value => s!"exchanges atomic {index} of {array} for {value}"
+        | .compareExchange index expected desired =>
+            s!"compares atomic {index} of {array} with {expected} to exchange for {desired}"
+        | .info => s!"reads the information of atomics {array}"
+      match reply with
+      | some (.cons value .nil) => s!"{showPid processId} {shown}, getting {showTerm value}"
+      | _ => s!"{showPid processId} {shown}, raising badarg"
 
 /-- A process handling a signal from its queue. -/
 private def showHandle (receiver : PID) (entry : Entry) : String :=

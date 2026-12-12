@@ -2,6 +2,7 @@ module
 
 public import Lynx.Modules.Elixir.GenServer
 public import Lynx.Modules.Elixir.Lynx.Client
+public import Lynx.Modules.Erlang.atomics
 public import Lynx.Modules.Erlang.binary
 public import Lynx.Modules.Erlang.elixir_erl_pass
 public import Lynx.Modules.Erlang.erlang
