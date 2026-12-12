@@ -487,6 +487,9 @@ namespace Field
 @[expose] def table : Nat := 131072
 /-- The staged persistent term update, a field of `clock`. -/
 @[expose] def staged : Nat := 262144
+/-- An array of atomics, a field of its reference, which may also name a
+process, whose record only fields below it describe. -/
+@[expose] def atomics : Nat := 524288
 end Field
 
 /-- A process, and the fields of its record a step reads and writes. -/
@@ -580,9 +583,14 @@ receiver is live, as a live receiver keeps every signal. -/
   | .persistentPut .. | .persistentErase _ =>
       some ([(clock, Field.table ||| Field.staged, Field.staged), (processId, Field.parked, 0)], false)
   | .persistentAwait => some ([(clock, Field.staged, 0)], false)
-  -- Not yet given frames of their own, so their steps are compared by
-  -- evaluating them.
-  | .atomicsNew .. | .atomics .. => none
+  -- Creating an array reads and writes the reference counter and writes the
+  -- array of the reference it allocates. An operation reads its array, and
+  -- writes it unless it only reads it.
+  | .atomicsNew .. =>
+      some ([(processId, Field.refCounter, Field.refCounter),
+        (Kernel.append processId [(state.process processId).refCounter + 1], 0, Field.atomics)], false)
+  | .atomics reference op =>
+      some ([(reference, Field.atomics, if op matches .get _ | .info then 0 else Field.atomics)], false)
   -- Recording is taken alone, so its frames are never compared.
   | .record _ => none
   -- Choosing steps on its own (`Task.choices`).
@@ -765,14 +773,14 @@ Other steps are compared by evaluating them. -/
             -- A demonitor changes its target's record, as the target forgets the
             -- monitor (`State.forgetMonitor`), so it is compared by evaluating it.
             | .demonitor .. => false
-            | .monitor .. | .startTimer .. =>
+            | .monitor .. | .startTimer .. | .atomicsNew .. =>
                 !Kernel.any process.queue (·.carries (Kernel.append processId [process.refCounter + 1]))
             -- A message to an alias its receiver no longer holds is dropped once queued.
             | .sendAlias alias message => !(state.alive alias.dropLast &&
                 state.inertEntry alias.dropLast { source := processId, signal := .aliasMessage alias message })
             | .cancelTimer _ => true
             | .alive _ | .processInfo _ => true
-            | .persistentGet _ | .persistentAwait => true
+            | .persistentGet _ | .persistentAwait | .atomics .. => true
             -- An update that stages sends a parked monitor signal.
             | .persistentPut .. | .persistentErase _ => process.parked.isNone
             | _ => false

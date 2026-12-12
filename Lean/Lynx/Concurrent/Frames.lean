@@ -641,6 +641,91 @@ private theorem Realizes.reatomize (state : State) (change : List Atomics → Li
     Realizes (Effect.reatomize change) state { state with atomics := change state.atomics } :=
   ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
+/-! ### Arrays of atomics: a change of one array -/
+
+/-- How a step changes the arrays of atomics: creating one with its reference,
+or setting the cells of the one with a reference. -/
+private inductive AtomicsChange : List Nat → (List Atomics → List Atomics) → Prop
+  | insert (array : Atomics) : AtomicsChange array.reference (SortBy.insert (·.reference) refBefore array)
+  | update (reference : List Nat) (cells : List (Nat × Nat)) :
+      AtomicsChange reference (Kernel.map fun other =>
+        if other.reference == reference then { other with cells } else other)
+
+/-- The array with a reference, as requests find it. -/
+private abbrev arrayOf (reference : List Nat) (atomics : List Atomics) : Option Atomics :=
+  Kernel.find? (·.reference == reference) atomics
+
+private theorem arrayOf_insert {array : Atomics} {reference : List Nat} (differ : reference ≠ array.reference) :
+    ∀ atomics : List Atomics, arrayOf reference (SortBy.insert (·.reference) refBefore array atomics) =
+      arrayOf reference atomics
+  | [] => by simp [arrayOf, SortBy.insert, Ne.symm differ]
+  | head :: rest => by
+    have ih := arrayOf_insert differ rest
+    simp only [arrayOf, Kernel.find?_eq] at ih ⊢
+    rw [SortBy.insert_cons]
+    split
+    · simp [Ne.symm differ]
+    · simp only [List.find?_cons]; rw [ih]
+
+/-- A change keeps the array of every other reference. -/
+private theorem AtomicsChange.arrayOf_other {reference other : List Nat} {change : List Atomics → List Atomics}
+    (changes : AtomicsChange reference change) (differ : other ≠ reference) (atomics : List Atomics) :
+    arrayOf other (change atomics) = arrayOf other atomics := by
+  cases changes with
+  | insert array => exact arrayOf_insert differ atomics
+  | update reference cells =>
+    simp only [arrayOf, Kernel.find?_eq, Kernel.map_eq]
+    induction atomics with
+    | nil => rfl
+    | cons head rest ih =>
+      by_cases mine : head.reference = reference
+      · have skip : (head.reference == other) = false := by
+          rw [mine]; exact beq_false_of_ne (Ne.symm differ)
+        have changed : ((if (head.reference == reference) = true then { head with cells } else head).reference
+            == other) = false := by
+          split <;> exact skip
+        rw [List.map_cons, List.find?_cons, List.find?_cons, changed, skip]
+        exact ih
+      · have keep : (if (head.reference == reference) = true then { head with cells } else head) = head := by
+          simp [mine]
+        rw [List.map_cons, keep, List.find?_cons, List.find?_cons]
+        split
+        · rfl
+        · exact ih
+
+/-- Changes of arrays with different references commute. -/
+private theorem AtomicsChange.comm {reference reference' : List Nat} {change change' : List Atomics → List Atomics}
+    (changes : AtomicsChange reference change) (changes' : AtomicsChange reference' change')
+    (differ : reference ≠ reference') (atomics : List Atomics) :
+    change' (change atomics) = change (change' atomics) := by
+  cases changes with
+  | insert array =>
+    cases changes' with
+    | insert array' =>
+      exact (SortBy.insert_comm refBefore_order (.inl (Ne.symm differ)) atomics)
+    | update reference' cells =>
+      simp only [Kernel.map_eq]
+      rw [SortBy.map_insert (key' := fun entry : Atomics => entry.reference) _ (fun entry => by split <;> rfl)]
+      congr 1
+      simp only [beq_iff_eq, differ, ↓reduceIte]
+  | update reference cells =>
+    cases changes' with
+    | insert array' =>
+      simp only [Kernel.map_eq]
+      rw [SortBy.map_insert (key' := fun entry : Atomics => entry.reference) _ (fun entry => by split <;> rfl)]
+      congr 1
+      simp only [beq_iff_eq, Ne.symm differ, ↓reduceIte]
+    | update reference' cells' =>
+      simp only [Kernel.map_eq, List.map_map]
+      refine List.map_congr_left fun entry _ => ?_
+      simp only [Function.comp_def]
+      by_cases first : entry.reference = reference
+      · have second : entry.reference ≠ reference' := first ▸ differ
+        simp [first, differ]
+      · by_cases second : entry.reference = reference'
+        · simp [second, Ne.symm differ]
+        · simp [first, second]
+
 /-- Queue a signal at a record. -/
 private def queueAt (source : PID) (signal : Signal) (process : ProcessState) : ProcessState :=
   { process with queue := Kernel.append process.queue [{ source, signal }] }
@@ -1172,7 +1257,8 @@ private theorem Realizes.request (state : State) (processId : PID) (next : Term 
 
 /-- A persistent term request changes neither records nor timers. -/
 private theorem State.requestEffect_recordless (state : State) (processId : PID) {query : Request}
-    (persistent : (query matches .persistentGet _ | .persistentPut .. | .persistentErase _ | .persistentAwait) = true)
+    (persistent : (query matches .persistentGet _ | .persistentPut .. | .persistentErase _ | .persistentAwait |
+      .atomics ..) = true)
     (unparked : (query matches .persistentPut .. | .persistentErase _) = true →
       (state.process processId).parked = none) :
     (state.requestEffect processId query).records = [] ∧ (state.requestEffect processId query).timers = none := by
@@ -2347,6 +2433,17 @@ private theorem Effect.InFrames.cancelTimerStep (state : State) (processId : PID
     (fun _ => by framed_update) ⟨11, by decide, .inl (by decide)⟩ (by decide)).of_record
     fun processId => by rw [Effect.record_andThen, Effect.record_cancelTimer]; rfl
 
+private theorem Effect.InFrames.atomicsNewStep (state : State) (processId fresh : PID) (reatomize : Effect)
+    (untouched : ∀ processId, reatomize.record processId = id) :
+    ((allocateEffect processId).andThen reatomize).InFrames
+      [(processId, Field.refCounter, Field.refCounter), (fresh, 0, Field.atomics)] state := by
+  have first : (allocateEffect processId).InFrames [(processId, Field.refCounter, Field.refCounter)] state :=
+    Effect.InFrames.single (fun _ => by framed_update) ⟨4, by decide, .inl (by decide)⟩ (by decide)
+  refine (first.more (more := [(fresh, 0, Field.atomics)]) fun entry mem => ?_).of_record fun other => ?_
+  · simp only [List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false] at mem
+    rcases mem with rfl | rfl <;> (dsimp only; decide)
+  · rw [Effect.record_andThen, untouched]; rfl
+
 private theorem Effect.InFrames.startTimerStep (state : State) (processId destination : PID) (retime : Effect)
     (untimed : ∀ processId, retime.record processId = id) :
     ((allocateEffect processId).andThen retime).InFrames
@@ -3386,11 +3483,16 @@ private theorem handleViewIdentical_refl (view : Option (Option Term × Option T
 /-- The bits of `clock`'s frames for the persistent terms and their staged update. -/
 private def tableBit : Nat := 17
 private def stagedBit : Nat := 18
+/-- The bit of an array of atomics, a field of its reference. -/
+private def atomicsBit : Nat := 19
 
-/-- Two states agreeing on the persistent terms that frames read. -/
+/-- Two states agreeing on the persistent terms and the arrays of atomics that
+frames read. -/
 private def SharedAgree (frames : List Frame) (state other : State) : Prop :=
   (readsOf frames clock tableBit = true → other.persistent.table = state.persistent.table) ∧
-  (readsOf frames clock stagedBit = true → other.persistent.staged = state.persistent.staged)
+  (readsOf frames clock stagedBit = true → other.persistent.staged = state.persistent.staged) ∧
+  (∀ reference, readsOf frames reference atomicsBit = true →
+    arrayOf reference other.atomics = arrayOf reference state.atomics)
 
 /-- Two states agree on what frames read: the records the frames read exist in
 both or neither, and agree on the fields read. -/
@@ -3541,13 +3643,13 @@ private theorem Task.ownView_agree {state other : State} {tasks : List (PID × T
     | persistentPut | persistentErase =>
       simp only [Task.ownFrames, State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found
       have table := shared.1 (by rw [← found.1]; exact readsOf_head _ _ _ _ _ (by decide))
-      have staged := shared.2 (by rw [← found.1]; exact readsOf_head _ _ _ _ _ (by decide))
+      have staged := shared.2.1 (by rw [← found.1]; exact readsOf_head _ _ _ _ _ (by decide))
       simp only [Task.ownView, State.request, PersistentTerms.lookup, State.stage, table, staged]
       repeat' split
       all_goals rfl
     | persistentAwait =>
       simp only [Task.ownFrames, State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found
-      have staged := shared.2 (by rw [← found.1]; exact readsOf_head _ _ _ _ _ (by decide))
+      have staged := shared.2.1 (by rw [← found.1]; exact readsOf_head _ _ _ _ _ (by decide))
       simp only [Task.ownView, State.request, staged]
       repeat' split
       all_goals rfl
@@ -3568,6 +3670,18 @@ private theorem Task.ownView_agree {state other : State} {tasks : List (PID × T
       have same := counter found.1.symm (by decide)
       simp only [Task.ownView, State.request, State.allocate, same]
       split <;> simp [Answer.shape]
+    | atomicsNew signed size =>
+      simp only [Task.ownFrames, State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found
+      have same := counter found.1.symm (by decide)
+      simp only [Task.ownView, State.request, State.allocate, same, Answer.shape]
+    | atomics reference op =>
+      simp only [Task.ownFrames, State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found
+      have array := shared.2.2 reference (by rw [← found.1]; exact readsOf_head _ _ _ _ _ (by decide))
+      simp only [arrayOf] at array
+      simp only [Task.ownView, State.request, array]
+      split
+      · split <;> rfl
+      · rfl
     | cancelTimer reference =>
       simp only [Task.ownFrames, State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found
       have same := agree.get (head found.1.symm) .cancels (by dsimp only [Part.bit]; decide)
@@ -3862,7 +3976,7 @@ private theorem Task.ownEffect_agree {state other : State} {tasks : List (PID ×
     | persistentPut | persistentErase =>
       simp only [Task.ownFrames, State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found
       have table := shared.1 (by rw [← found.1]; exact readsOf_head _ _ _ _ _ (by decide))
-      have staged := shared.2 (by rw [← found.1]; exact readsOf_head _ _ _ _ _ (by decide))
+      have staged := shared.2.1 (by rw [← found.1]; exact readsOf_head _ _ _ _ _ (by decide))
       have unparked : (state.process processId).parked = none := by simp at confined; exact confined.2
       have parked := agree.get (entry := (processId, Field.parked, 0)) (by rw [← found.1]; simp) .parked
         (by dsimp only [Part.bit]; decide)
@@ -3983,6 +4097,16 @@ private theorem Task.ownEffect_agree {state other : State} {tasks : List (PID ×
     | sendAlias alias message =>
       simp only [Task.ownFrames, State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found
       exact State.sendEffect_agree agree fun entry mem => found.1 ▸ mem
+    | atomicsNew signed size =>
+      simp only [Task.ownFrames, State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found
+      have same := counter found.1.symm (by decide)
+      try simp only [ProcessState.get] at same
+      simp only [Task.ownEffect, State.requestEffect, State.allocate, same]
+    | atomics reference op =>
+      simp only [Task.ownFrames, State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found
+      have array := shared.2.2 reference (by rw [← found.1]; exact readsOf_head _ _ _ _ _ (by decide))
+      simp only [arrayOf] at array
+      simp only [Task.ownEffect, State.requestEffect, array]
     | _ => simp at confined
   | _ => simp at confined
 
@@ -4875,6 +4999,13 @@ private theorem CleanOutside.retime {state : State} {except : PID → Prop} (cha
   rw [Effect.record_apply, Effect.record_retime] at found
   exact clean processId outside process found
 
+private theorem CleanOutside.reatomize {state : State} {except : PID → Prop} (change : List Atomics → List Atomics)
+    (clean : CleanOutside state except) : CleanOutside ((Effect.reatomize change).apply state) except := by
+  intro processId outside process found
+  rw [(Effect.KeepsAlive.recordless (effect := Effect.reatomize change) rfl).gone]
+  rw [Effect.record_apply, Effect.record_recordless (effect := Effect.reatomize change) rfl] at found
+  exact clean processId outside process found
+
 private theorem CleanOutside.cancelTimer {state : State} {except : PID → Prop} (change : List Timer → List Timer)
     (clean : CleanOutside state except) : CleanOutside ((Effect.cancelTimer change).apply state) except := by
   intro processId outside process found
@@ -4988,7 +5119,7 @@ private theorem Task.ownEffect_clean {state : State} {tasks : List (PID × Task 
     simpa [Effect.apply_empty] using clean
   | request query next =>
     cases query with
-    | persistentGet | persistentPut | persistentErase | persistentAwait =>
+    | persistentGet | persistentPut | persistentErase | persistentAwait | atomics =>
       simp only [Task.ownEffect]
       exact CleanOutside.recordless (State.requestEffect_recordless state processId rfl (fun _ => by simp_all)).1 sorted normalized
     | demonitor reference flush info =>
@@ -5080,6 +5211,17 @@ private theorem Task.ownEffect_clean {state : State} {tasks : List (PID × Task 
       simp only [Task.ownEffect, State.requestEffect, State.allocate]
       refine CleanOutside.andThen ?_
       exact CleanOutside.retimeIf _ _ allocated
+    | atomicsNew signed size =>
+      simp only [Kernel.any_eq, Bool.not_eq_true', List.any_eq_false, Bool.not_eq_true] at confined
+      let allocate := fun process : ProcessState => { process with refCounter := process.refCounter + 1 }
+      have allocated : CleanOutside ((allocateEffect processId).apply state) (fun _ => False) :=
+        CleanOutside.modify (change := allocate) (fun _ => rfl) clean fun _ process' found' => by
+          rw [found] at found'; cases found'
+          exact (clean processId (by simp) process found).allocate live fun entry mem => by
+            have := confined entry (same ▸ mem); simpa [same] using this
+      simp only [Task.ownEffect, State.requestEffect, State.allocate]
+      refine CleanOutside.andThen ?_
+      exact CleanOutside.reatomize _ allocated
     | _ => simp at confined
 
 /-- A change neutral to inertness applied to a live process keeps a state clean. -/
@@ -5606,7 +5748,7 @@ private theorem Effect.InFrames.own {state : State} {tasks : List (PID × Task �
         exact Effect.InFrames.empty _ _
     | request query =>
       cases query with
-      | persistentGet | persistentPut | persistentErase | persistentAwait =>
+      | persistentGet | persistentPut | persistentErase | persistentAwait | atomics =>
         simp only [Task.ownEffect]
         exact Effect.InFrames.recordless (State.requestEffect_recordless state processId rfl (fun _ => by simp_all)).1
       | demonitor reference flush info =>
@@ -5630,6 +5772,11 @@ private theorem Effect.InFrames.own {state : State} {tasks : List (PID × Task �
           Option.some.injEq, Prod.mk.injEq] at found ⊢
         rw [← found.1]
         exact Effect.InFrames.startTimerStep state processId destination _ fun _ => by split <;> rfl
+      | atomicsNew signed size =>
+        simp only [Task.ownEffect, State.requestEffect, Task.ownFrames, State.requestFrames,
+          Option.some.injEq, Prod.mk.injEq] at found ⊢
+        rw [← found.1]
+        exact Effect.InFrames.atomicsNewStep state processId _ _ fun _ => rfl
       | cancelTimer reference =>
         simp only [Task.ownEffect, State.requestEffect, Task.ownFrames, State.requestFrames,
           Option.some.injEq, Prod.mk.injEq] at found ⊢
@@ -5914,7 +6061,7 @@ private theorem Config.headSafe {state : State} {tasks : List (PID × Task α)}
       simp only [Task.ownFrames] at found
       have empty : HeadSafe ([] : List Frame) state := fun _ mem => by simp at mem
       cases query with
-      | persistentGet | persistentPut | persistentErase | persistentAwait =>
+      | persistentGet | persistentPut | persistentErase | persistentAwait | atomics =>
         simp only [State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.1]
         exact HeadSafe.quiet fun entry mem => by
           simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
@@ -5931,7 +6078,7 @@ private theorem Config.headSafe {state : State} {tasks : List (PID × Task α)}
           · exact empty
       | demonitor =>
         simp at confined
-      | startTimer =>
+      | startTimer | atomicsNew =>
         simp only [State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.1]
         exact HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide))
           (HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide)) empty)
@@ -6223,7 +6370,7 @@ private theorem Config.noNewLinks {state : State} {tasks : List (PID × Task α)
         · exact NoNewLinks.empty state
       | request query next =>
         cases query with
-        | persistentGet | persistentPut | persistentErase | persistentAwait =>
+        | persistentGet | persistentPut | persistentErase | persistentAwait | atomics =>
           simp only [Task.ownEffect]
           exact NoNewLinks.recordless (State.requestEffect_recordless state processId rfl (fun _ => by simp_all)).1 state
         | monitor target alias =>
@@ -6241,6 +6388,9 @@ private theorem Config.noNewLinks {state : State} {tasks : List (PID × Task α)
         | startTimer =>
           simp only [Task.ownEffect, State.requestEffect, State.allocate]
           exact NoNewLinks.andThen (NoNewLinks.modify state _ fun _ _ mem _ => mem) (NoNewLinks.retimeIf _ _ _)
+        | atomicsNew =>
+          simp only [Task.ownEffect, State.requestEffect, State.allocate]
+          exact NoNewLinks.andThen (NoNewLinks.modify state _ fun _ _ mem _ => mem) (NoNewLinks.recordless rfl _)
         | cancelTimer =>
           simp only [Task.ownEffect, State.requestEffect]
           split
@@ -6481,7 +6631,7 @@ private theorem Config.timersFramed {state : State} {tasks : List (PID × Task �
     | request query next =>
       simp only [Task.ownFrames] at found
       cases query with
-      | persistentGet | persistentPut | persistentErase | persistentAwait =>
+      | persistentGet | persistentPut | persistentErase | persistentAwait | atomics =>
         simp only [State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.2]
         exact TimersFramed.untimed (State.requestEffect_recordless state processId rfl (fun _ => by simp_all)).2
       | startTimer destination message duration =>
@@ -6546,6 +6696,10 @@ private theorem Config.timersFramed {state : State} {tasks : List (PID × Task �
       | sendAlias =>
         simp only [State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.2]
         exact TimersFramed.untimed (State.sendEffect_untimed _ _ _ _)
+      | atomicsNew =>
+        simp only [State.requestFrames, Option.some.injEq, Prod.mk.injEq] at found; rw [← found.2]
+        simp only [Task.ownEffect, State.requestEffect, State.allocate]
+        exact TimersFramed.untimed rfl
       | _ => simp at confined
     | _ => simp at confined
   | handle processId =>
@@ -7177,7 +7331,7 @@ private theorem Config.noRevive {state : State} {tasks : List (PID × Task α)}
       | request query next =>
         refine Effect.KeepsAlive.noRevive ?_
         cases query with
-        | persistentGet | persistentPut | persistentErase | persistentAwait =>
+        | persistentGet | persistentPut | persistentErase | persistentAwait | atomics =>
           exact Effect.KeepsAlive.recordless (State.requestEffect_recordless state processId rfl (fun _ => by simp_all)).1
         | monitor target alias =>
           simp only [Task.ownEffect, State.requestEffect, State.allocate]
@@ -7192,6 +7346,9 @@ private theorem Config.noRevive {state : State} {tasks : List (PID × Task α)}
           simp only [Task.ownEffect, State.requestEffect, State.allocate]
           exact Effect.KeepsAlive.andThen (Effect.KeepsAlive.of_modify)
             (Effect.KeepsAlive.ite _ (Effect.KeepsAlive.retime _) Effect.KeepsAlive.empty)
+        | atomicsNew =>
+          simp only [Task.ownEffect, State.requestEffect, State.allocate]
+          exact Effect.KeepsAlive.andThen (Effect.KeepsAlive.of_modify) (Effect.KeepsAlive.recordless rfl)
         | cancelTimer =>
           simp only [Task.ownEffect, State.requestEffect]
           split
@@ -7400,6 +7557,10 @@ private theorem Config.unshared {state : State} {tasks : List (PID × Task α)}
         | persistentGet | persistentPut | persistentErase | persistentAwait =>
           have := plain processId _ rfl lookup
           simp [Task.persistent] at this
+        | atomics =>
+          simp only [Task.ownEffect, State.requestEffect]
+          repeat' split
+          all_goals rfl
         | monitor target alias =>
           simp only [Task.ownEffect, State.requestEffect, State.allocate]
           exact (Effect.Unshared.modify _ _).andThen (Effect.Unshared.ite _ Effect.Unshared.empty
@@ -7411,6 +7572,9 @@ private theorem Config.unshared {state : State} {tasks : List (PID × Task α)}
           simp only [Task.ownEffect, State.requestEffect, State.allocate]
           exact (Effect.Unshared.modify _ _).andThen
             (Effect.Unshared.ite _ (Effect.Unshared.retime _) Effect.Unshared.empty)
+        | atomicsNew =>
+          simp only [Task.ownEffect, State.requestEffect, State.allocate]
+          exact (Effect.Unshared.modify _ _).andThen rfl
         | cancelTimer =>
           simp only [Task.ownEffect, State.requestEffect]
           split
@@ -7542,10 +7706,19 @@ private theorem State.endEffect_unatomic (state : State) (processId : PID) (reas
   (State.terminateEffect_unatomic state processId reason).andThen (by
     cases (state.process processId).recorded <;> rfl)
 
-/-- What confined steps do to the arrays of atomics: nothing. -/
+/-- Whether a process's computation is a request about arrays of atomics. -/
+private def Task.atomics (task : Task α) : Bool :=
+  task.wait.isNone && match task.computation with
+    | .request query _ => (query matches .atomicsNew .. | .atomics ..)
+    | _ => false
+
+/-- What confined steps other than requests about arrays of atomics do to
+the arrays: nothing. -/
 private theorem Config.unatomic {state : State} {tasks : List (PID × Task α)}
     {finished : Option (Except Exception α)} {key : Key}
-    (confined : Config.confined (.running state tasks finished false) key = true) :
+    (confined : Config.confined (.running state tasks finished false) key = true)
+    (plain : ∀ processId task, key = .own processId → Kernel.lookup processId tasks = some task →
+      task.atomics = false) :
     ((Config.running state tasks finished false).effectOf key).Unatomic := by
   cases key with
   | choose => simp [Config.confined] at confined
@@ -7592,6 +7765,9 @@ private theorem Config.unatomic {state : State} {tasks : List (PID × Task α)}
           simp only [Task.ownEffect, State.requestEffect, State.allocate]
           exact (Effect.Unatomic.modify _ _).andThen
             (Effect.Unatomic.ite _ (Effect.Unatomic.retime _) Effect.Unatomic.empty)
+        | atomicsNew | atomics =>
+          have := plain processId _ rfl lookup
+          simp [Task.atomics] at this
         | cancelTimer =>
           simp only [Task.ownEffect, State.requestEffect]
           split
@@ -7654,6 +7830,57 @@ private theorem Config.unatomic {state : State} {tasks : List (PID × Task α)}
     · exact Effect.Unatomic.empty
   | link => exact Effect.Unatomic.empty
 
+
+/-- What a step does to the arrays of atomics, by its frames: nothing, or one
+change of the array of a reference whose bit its frames write. -/
+private def AtomicsFramed (effect : Effect) (frames : List Frame) : Prop :=
+  effect.Unatomic ∨ ∃ reference change, effect.atomics = some change ∧ AtomicsChange reference change ∧
+    writesOf frames reference atomicsBit = true
+
+/-- Confined steps change at most one array of atomics, one whose bit their
+frames write. -/
+private theorem Config.atomicsFramed {state : State} {tasks : List (PID × Task α)}
+    {finished : Option (Except Exception α)} {key : Key} {frames : List Frame} {timers : Bool}
+    (confined : Config.confined (.running state tasks finished false) key = true)
+    (found : (Config.running state tasks finished false).frames key = some (frames, timers)) :
+    AtomicsFramed ((Config.running state tasks finished false).effectOf key) frames := by
+  by_cases atomic : ∃ processId task, key = .own processId ∧ Kernel.lookup processId tasks = some task ∧
+      task.atomics = true
+  · obtain ⟨processId, ⟨computation, finish, wait, loop⟩, rfl, lookup, atomic⟩ := atomic
+    cases wait with
+    | some => simp [Task.atomics] at atomic
+    | none =>
+    cases computation with
+    | request query next =>
+      cases query <;> simp [Task.atomics] at atomic
+      · rename_i signed size
+        simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, State.requestFrames,
+          Option.some.injEq, Prod.mk.injEq] at found
+        refine .inr ⟨_, _, ?_,
+          .insert ⟨Kernel.append processId [(state.process processId).refCounter + 1], signed, size, []⟩, ?_⟩
+        · simp only [Config.effectOf, lookup, Task.ownEffect, State.requestEffect, State.allocate, Effect.andThen,
+            allocateEffect, Effect.modify, Effect.reatomize]
+        · rw [← found.1]; simp [writesOf]; decide
+      · rename_i reference op
+        simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, State.requestFrames,
+          Option.some.injEq, Prod.mk.injEq] at found
+        simp only [Config.effectOf, lookup, Task.ownEffect, State.requestEffect]
+        split
+        · split
+          · rename_i reply cells applied
+            refine .inr ⟨reference, _, rfl, .update reference cells, ?_⟩
+            -- Operations that only read an array change no cells.
+            rw [← found.1]
+            cases op <;> first
+              | (simp only [Atomics.apply] at applied; (repeat' split at applied) <;> simp at applied; done)
+              | (simp [writesOf]; decide)
+          · exact .inl rfl
+        · exact .inl rfl
+    | _ => simp [Task.atomics] at atomic
+  · refine .inl (Config.unatomic confined fun processId task same lookup => ?_)
+    cases equal : task.atomics
+    · rfl
+    · exact (atomic ⟨processId, task, same, lookup, equal⟩).elim
 
 /-! ### Published states: only ending publishes -/
 
@@ -7769,6 +7996,13 @@ private theorem Config.unpublished {state : State} {tasks : List (PID × Task α
       | request query next =>
         cases query with
         | persistentGet | persistentAwait => exact Effect.Unpublished.empty
+        | atomics =>
+          simp only [Task.ownEffect, State.requestEffect]
+          repeat' split
+          all_goals rfl
+        | atomicsNew =>
+          simp only [Task.ownEffect, State.requestEffect, State.allocate]
+          exact (Effect.Unpublished.modify _ _).andThen rfl
         | persistentPut | persistentErase =>
           simp only [Task.ownEffect, State.requestEffect]
           repeat' split
@@ -8165,7 +8399,7 @@ private theorem Config.keeps_after {elapsed : PID → Nat → Nat} {state state'
   | commit =>
     simp only [Config.frames, Option.some.injEq, Prod.mk.injEq] at found
     have table := shared.1 (by rw [← found.1]; exact readsOf_head _ _ _ _ _ (by decide))
-    have staged := shared.2 (by rw [← found.1]; exact readsOf_head _ _ _ _ _ (by decide))
+    have staged := shared.2.1 (by rw [← found.1]; exact readsOf_head _ _ _ _ _ (by decide))
     simp only [Config.stepOf, Option.map_eq_some_iff, Prod.mk.injEq] at step
     obtain ⟨update, staging, -, -⟩ := step
     refine ⟨Event.commit update.owner, state'.commit, by simp [Config.stepOf, staged, staging], ?_,
@@ -8420,7 +8654,7 @@ private theorem Config.sharedAgree_after {state : State} {tasks : List (PID × T
     SharedAgree frames' state raw.normalize := by
   have framed := Config.sharedFramed confined found
   have shared := realizes.persistent
-  refine ⟨fun read => ?_, fun read => ?_⟩
+  refine ⟨fun read => ?_, fun read => ?_, fun reference read => ?_⟩
   · have kept : writesOf frames clock tableBit = false := by
       cases written : writesOf frames clock tableBit
       · rfl
@@ -8435,6 +8669,16 @@ private theorem Config.sharedAgree_after {state : State} {tasks : List (PID × T
     have staged := congrArg PersistentTerms.staged shared
     rw [framed.2.1 kept] at staged
     exact staged
+  · -- The step changes no array other than one whose bit its frames write.
+    show arrayOf reference raw.atomics = arrayOf reference state.atomics
+    rw [realizes.atomics]
+    rcases Config.atomicsFramed confined found with none | ⟨reference', change, equal, changes, writes⟩
+    · rw [none.getD]; rfl
+    · have differ : reference ≠ reference' := by
+        intro same; subst same
+        exact (apart_of_framesApart apart reference).1 atomicsBit writes (.inl read)
+      rw [equal]
+      exact changes.arrayOf_other differ _
 
 /-! ### Steps apart commute -/
 
@@ -8677,10 +8921,16 @@ private theorem Config.commutes_of_apart {elapsed : PID → Nat → Nat} {state 
           rw [equal, equal']
           exact (Lynx.Concurrent.Sorted.insertRecord_comm within.2.2.1 differ published published').symm
     · simp only [Effect.apply_atomics]
-      -- Confined steps keep the arrays of atomics.
-      have one : first.atomics.getD id = id := (Config.unatomic confined).getD
-      have two : second.atomics.getD id = id := (Config.unatomic confined').getD
-      rw [one, two]
+      -- Two steps apart change the arrays of different references, if any.
+      rcases Config.atomicsFramed confined found with none | ⟨reference, change, equal, changes, writes⟩
+      · rw [none.getD]; rfl
+      · rcases Config.atomicsFramed confined' found' with none' | ⟨reference', change', equal', changes', writes'⟩
+        · rw [none'.getD]; rfl
+        · have differ : reference ≠ reference' := by
+            intro same; subst same
+            exact (apart_of_framesApart apartFrames reference).1 atomicsBit writes (.inr writes')
+          rw [equal, equal']
+          exact changes.comm changes' differ _
     · funext processId
       simp only [State.gone, State.alive, records]
   rw [one, two, states]
