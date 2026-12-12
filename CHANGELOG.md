@@ -32,6 +32,7 @@
 * Relate map patterns, such as field access, to the lookups of each of their keys
 * State that a term decodes as a proper list exactly when it is one, and that reversing entries with distinct keys keeps their lookups
 * State what `lists:member/2` returns on proper lists, and that `erlang:is_list/1` sees a proper list as a list
+* Apply a group's `options` to what Lean builds on demand from imported modules, such as a function's `induct` principle and equations
 * Several performance improvements
 
 ### Potentially breaking changes
