@@ -114,9 +114,14 @@ defmodule Lynx do
       references, or `self()`. Code at the level and beyond returns `Lynx.Result`,
       a resumable computation that extends Except with requests to the runtime.
 
-    * `concurrent` — may spawn processes, send messages, or receive them, or
-      act on other processes through links, monitors, and exit signals, such
-      as `Process.monitor/1`, `Process.exit/2`, or `Process.alive?/1`.
+    * `concurrent` — may spawn processes, send or receive messages, set up link
+      and monitors, as well as use `ets`, `atomics`, and other forms of shared
+      mutable state
+
+    * `server_laws` (aka model checking) — state how a GenServer behaves in
+      combination of its clients. It supports bounded clients with bounded turns,
+      bounded clients with infinite turns, and unbounded clients with unbounded
+      turns. See `Lynx.Case.server_law/2`
 
   Code at the `apply` level and above receives the dispatcher as its first
   parameter. Laws pass it through `Lynx.apply helper table depth`, where `table`
@@ -152,11 +157,8 @@ defmodule Lynx do
       ```
 
     * Concurrent code is stated through `Lynx.concurrent`, which holds when every
-      run of the code ends with the outcome: every interleaving of its
-      processes, every point at which its timers fire and its persistent
-      term updates become visible, and every time left that canceling a
-      timer may report. All processes must terminate and both the precondition
-      and the postcondition must hold in every run:
+      interleaving of the code ends with the outcome. All processes must terminate
+      and both the precondition and the postcondition must hold in every run:
 
       ```lean
       (requires : ∃ bound : Nat, ∀ depth : Nat, bound ≤ depth →
@@ -398,10 +400,12 @@ defmodule Lynx do
 
   ### Proving concurrent laws
 
-  A concurrent law must hold in every run. `Lynx.Concurrent` describes every
-  interleaving of a program's processes. As in Erlang/OTP, a signal joins
+  A concurrent law must hold in every interleaving. `Lynx.Concurrent` describes
+  every interleaving of a program's processes. As in Erlang/OTP, a signal joins
   its receiver's queue when it is sent, and the receiver handles its queue in order,
-  against its state at that time.
+  against its state at that time. Signals that commute are only explored once.
+  All processes spawned during concurrent laws must terminate. To verify long
+  running servers, see `Lynx.Case.server_law/2`.
 
   PIDs are paths from the process that runs the law, which is `[]`: a process's
   n-th child extends its PID with `n`, so `[1]` is its first child. References
@@ -418,11 +422,10 @@ defmodule Lynx do
 
   How a law is proven depends on how its runs use those values.
 
-  When the runs never inspect them, as when a parameter is only passed along
-  and never read, every run can be evaluated with them unknown. `lynx_check`
-  proves such a law: it reads the law's statement, checks every run in Lean's
-  kernel, typically an order of magnitude faster than `cbv`, and proves the law
-  from the check.
+  When the runs never inspect them, every run can be evaluated with them unknown.
+  `lynx_check` proves such laws: it reads the law's statement, checks every run
+  in Lean's kernel, typically an order of magnitude faster than `cbv`, and proves
+  the law from the check.
 
   See `examples/concurrency/workers.exs`, where two workers race:
 
@@ -433,10 +436,6 @@ defmodule Lynx do
   We use `first | lynx_check | lynx_counterexample` so we get an explanation
   whenever a check fails, for a law without parameters, or with them made
   concrete. `lynx_counterexample` proves nothing itself.
-
-  The check follows one run of those that differ only in the order of steps
-  that commute, so its cost grows with the races of the program rather than
-  with every interleaving.
 
   Both `lynx_check` and `lynx_counterexample` have a call depth of 8.
   A run that needs more ends `exhausted`, which the check rejects.
