@@ -12,11 +12,10 @@ namespace LynxTest.Concurrent.Progress.Lifo
 open LynxTest.Concurrent.Progress
 
 /-- info: Lynx.Concurrent.Closure.Verdict.starves
-  { keys := 5963, edges := 16326, nodes := 16172, productEdges := 42080, components := 125 }
+  { keys := 4362, edges := 11708, nodes := 11713, productEdges := 29613, components := 94 }
   [3]
-  [3770, 3830, 3877, 3940, 3942, 4096, 4100, 4163, 4206, 4266, 4269, 4399, 4403, 4462, 4489, 4536, 4548, 4549, 4644,
-   4646, 4657, 4658, 4703, 4728, 4769, 4771, 4780, 4853, 4854, 4957, 4958, 5037, 5135, 5204, 5307, 5308, 5371, 5372,
-   5474] -/
+  [2733, 2789, 2882, 2951, 3005, 3061, 3164, 3219, 3256, 3296, 3298, 3305, 3376, 3377, 3387, 3422, 3453, 3485, 3487,
+   3559, 3560, 3646, 3720, 3792, 3872, 3873, 3932] -/
 #guard_msgs in #eval progress [lifo] lockers 3
 
 end LynxTest.Concurrent.Progress.Lifo

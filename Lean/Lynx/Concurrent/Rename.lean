@@ -1903,6 +1903,15 @@ theorem ResultRenamed.pastWrite {ρ : Renaming} {owner : PID} {β β' : Type} {r
   | set env next => exact next
   | _ => exact kept
 
+theorem ResultRenamed.pastSend {ρ : Renaming} {owner : PID} {β β' : Type} {related : β → β' → Prop}
+    {computation : Result β} {computation' : Result β'}
+    (renamed : ResultRenamed ρ owner related computation computation') :
+    ResultRenamed ρ owner related (pastSend computation) (pastSend computation') := by
+  have kept := renamed
+  cases renamed with
+  | send target message next => exact next
+  | _ => exact kept
+
 /-- Answers to renamed requests of a process. -/
 inductive AnswerRenamed (ρ : Renaming) (owner : PID) {β β' : Type} (related : β → β' → Prop) :
     Answer β → Answer β' → Prop
@@ -2705,6 +2714,46 @@ theorem returned_rename {α γ γ' : Type} {outcome : α → α → Prop} {relat
   exhausted := rfl
   kind := kind
 
+private theorem name_pidBEq (a b : PID) :
+    @BEq.beq _ Kernel.pidBEq (ρ.name a) (ρ.name b) = @BEq.beq _ Kernel.pidBEq a b := by
+  rw [Bool.eq_iff_iff, beq_iff_eq, beq_iff_eq, name_inj]
+
+/-- A monitor is taken with the send after it alike in renamed states, with
+renamed targets and messages and related continuations. -/
+private theorem fusedSend_rename {β β' : Type} {related : β → β' → Prop} {owner : PID} (state : State) (processId : PID)
+    (query : Request) {computation : Result β} {computation' : Result β'}
+    (renamed : ResultRenamed ρ owner related computation computation') :
+    match state.fusedSend processId query computation,
+      (ρ.state state).fusedSend (ρ.name processId) (ρ.request query) computation' with
+    | some (alias, target, message, rest), some (alias', target', message', rest') =>
+        alias' = alias ∧ target' = ρ.name target ∧ message' = message.rename ρ ∧
+          ResultRenamed ρ owner related rest rest'
+    | none, none => True
+    | _, _ => False := by
+  cases query
+  case monitor target alias =>
+    cases renamed
+    case send destination message next next' rest =>
+      simp only [State.fusedSend, request, process_state, process_parked, Option.isNone_map]
+      rw [name_pidBEq, name_pidBEq]
+      by_cases holds : (destination == target && !(target == processId) &&
+          (state.process processId).parked.isNone) = true
+      · rw [ite_eq_left holds, ite_eq_left holds]; exact ⟨rfl, rfl, rfl, rest⟩
+      · rw [ite_eq_right holds, ite_eq_right holds]; trivial
+    all_goals trivial
+  all_goals trivial
+
+/-- A monitor is taken with the send after it in renamed states exactly when it is. -/
+theorem fusedSend_isSome_rename {β β' : Type} {related : β → β' → Prop} {owner : PID} (state : State)
+    (processId : PID) (query : Request) {computation : Result β} {computation' : Result β'}
+    (renamed : ResultRenamed ρ owner related computation computation') :
+    ((ρ.state state).fusedSend (ρ.name processId) (ρ.request query) computation').isSome =
+      (state.fusedSend processId query computation).isSome := by
+  have fused := ρ.fusedSend_rename state processId query renamed
+  revert fused
+  cases state.fusedSend processId query computation <;>
+    cases (ρ.state state).fusedSend (ρ.name processId) (ρ.request query) computation' <;> simp
+
 theorem continue_rename {β β' : Type} {related : β → β' → Prop} {owner : PID} {loop : Loop β} {loop' : Loop β'}
     (loops : LoopRenamed ρ owner related loop loop') (query : Request)
     {next : Term → Result β} {next' : Term → Result β'}
@@ -2851,10 +2900,24 @@ theorem own_rename {α : Type} {outcome : α → α → Prop} (state : State) (f
     generalize (ρ.state state).request (ρ.name processId) next' (ρ.request query) = answer'
     intro answered
     cases answered with
-    | reply value state =>
+    | reply value replied =>
       have continued := ρ.continue_rename loops query nexts value
-      exact .cons ⟨rfl, .cons ⟨rfl, related, continued.1, finishes, .none, continued.2⟩ .nil, .none, rfl,
-        ownForced_rename ρ query rfl⟩ .nil
+      have fused := ρ.fusedSend_rename state processId query continued.1
+      dsimp only
+      revert fused
+      generalize state.fusedSend processId query (loop.continue query next value).1 = found
+      generalize (ρ.state state).fusedSend (ρ.name processId) (ρ.request query)
+        (loop'.continue (ρ.request query) next' (value.rename ρ)).1 = found'
+      intro fused
+      rcases found with _ | ⟨alias, target, message, rest⟩ <;>
+        rcases found' with _ | ⟨alias', target', message', rest'⟩ <;> simp only at fused
+      · dsimp only
+        exact .cons ⟨rfl, .cons ⟨rfl, related, continued.1, finishes, .none, continued.2⟩ .nil, .none, rfl,
+          ownForced_rename ρ query rfl⟩ .nil
+      · obtain ⟨rfl, rfl, rfl, rests⟩ := fused
+        dsimp only
+        exact .cons ⟨(ρ.state_send replied processId target (.message message)).symm,
+          .cons ⟨rfl, related, rests, finishes, .none, continued.2⟩ .nil, .none, rfl, rfl⟩ .nil
     | «continue» state computes =>
       exact .cons (proceed _ _ _ (ownForced_rename ρ query rfl) computes) .nil
     | wait wait state =>
@@ -3774,7 +3837,9 @@ private theorem own {α : Type} (processId : PID) (alive : state.alive processId
     have grows := request (state := state) (spawned := Spawnable state) processId next query
     split at mem
     · rename_i value state' found
-      simp only [List.mem_singleton] at mem; subst mem; exact grows _ (by rw [found]; rfl)
+      split at mem <;> simp only [List.mem_singleton] at mem <;> subst mem
+      · exact (grows _ (by rw [found]; rfl)).trans' (send _ _ _)
+      · exact grows _ (by rw [found]; rfl)
     · rename_i computation state' found
       simp only [List.mem_singleton] at mem; subst mem; exact grows _ (by rw [found]; rfl)
     · rename_i wait state' found

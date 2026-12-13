@@ -800,7 +800,12 @@ private theorem Task.ownEffect_steady {state : State} {processId : PID} {task : 
       split
       · steady_modify
       · exact Effect.Steady.empty
-    | request => exact all (State.requestEffect_steady _ _ _)
+    | request query next =>
+      refine all ?_
+      simp only [Task.ownEffect]
+      split
+      · exact (State.requestEffect_steady _ _ _).andThen (State.sendEffect_steady _ _ _ _)
+      · exact State.requestEffect_steady _ _ _
 
 private theorem append_ne_self (processId : PID) (index : Nat) : Kernel.append processId [index] ≠ processId := by
   intro same

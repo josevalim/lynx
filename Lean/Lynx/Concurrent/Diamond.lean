@@ -598,7 +598,13 @@ private theorem State.Within.own {state : State} (sorted : state.Within elapsed)
     | request query next =>
       have := sorted.request processId next query
       simp only [Task.own] at mem
-      split at mem <;> simp only [List.mem_singleton, List.not_mem_nil] at mem <;> subst mem <;>
+      split at mem
+      · rename_i value replied found
+        have replied : replied.Within elapsed := by simpa [found, Answer.state] using this
+        split at mem <;> simp only [List.mem_singleton] at mem <;> subst mem
+        · exact replied.send _ _ _
+        · exact replied
+      all_goals simp only [List.mem_singleton, List.not_mem_nil] at mem <;> subst mem <;>
         rename_i found <;> simpa [found, Answer.state] using this
 
 private theorem State.Within.handleStep {state : State} (sorted : state.Within elapsed) {processId : PID} {task : Task α}
@@ -1141,7 +1147,20 @@ private theorem Task.own_shape {state state' : State} {processId : PID} {task : 
           cases found' : Kernel.find? (·.reference == reference) state'.timers <;>
           rw [found, found'] at duration <;> simp only [Option.map_none, Option.map_some, reduceCtorEq,
             Option.some.injEq] at duration <;>
-          simp [Transition.Shape, Transition.Shapes, duration, cancels]
+          simp [Transition.Shape, Transition.Shapes, duration, cancels, State.fusedSend]
+      case monitor target alias =>
+        simp only [Task.ownView, OwnView.identical, Bool.and_eq_true, beq_iff_eq] at view
+        obtain ⟨view, parked⟩ := view
+        simp only [Task.own, State.fusedSend_congr parked]
+        generalize found : state.request processId next _ = answer at view ⊢
+        generalize found' : state'.request processId next _ = answer' at view ⊢
+        cases answer <;> cases answer' <;>
+          simp only [Answer.shape, Answer.Shape.identical, Bool.false_eq_true] at view <;>
+          first
+            | (rw [Term.eq_of_identical view]; split <;> split <;> simp_all [Transition.Shape, Transition.Shapes])
+            | simp [Transition.Shape, Transition.Shapes, Wait.eq_of_identical view]
+            | simp [Transition.Shape, Transition.Shapes, State.request_continue found found']
+            | simp [Transition.Shapes]
       all_goals
         simp only [Task.ownView, OwnView.identical] at view
         simp only [Task.own]
@@ -1150,7 +1169,7 @@ private theorem Task.own_shape {state state' : State} {processId : PID} {task : 
         cases answer <;> cases answer' <;>
           simp only [Answer.shape, Answer.Shape.identical, Bool.false_eq_true] at view <;>
           first
-            | simp [Transition.Shape, Transition.Shapes, Term.eq_of_identical view]
+            | simp [Transition.Shape, Transition.Shapes, Term.eq_of_identical view, State.fusedSend]
             | simp [Transition.Shape, Transition.Shapes, Wait.eq_of_identical view]
             | simp [Transition.Shape, Transition.Shapes, State.request_continue found found']
             | simp [Transition.Shapes]

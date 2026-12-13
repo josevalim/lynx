@@ -387,6 +387,9 @@ inductive OwnView where
   to fire, and how many timers the process canceled before. The reply itself
   depends on the elapsed time, which evaluation leaves unknown. -/
   | cancel (duration : Option Nat) (cancels : Nat)
+  /-- What monitoring replies, and whether the process has no monitor signal
+  parked, so that it takes the send right after along (`State.fusedSend`). -/
+  | monitor (shape : Answer.Shape) (unparked : Bool)
 
 @[expose] def environmentIdentical (first second : Environment) : Bool :=
   first.currentPid == second.currentPid && first.refCounter == second.refCounter &&
@@ -401,6 +404,7 @@ inductive OwnView where
       environmentIdentical first second && optionIdentical mailIdentical message message' && timesOut == timesOut'
   | .answer shape, .answer shape' => shape.identical shape'
   | .cancel duration cancels, .cancel duration' cancels' => duration == duration' && cancels == cancels'
+  | .monitor shape unparked, .monitor shape' unparked' => shape.identical shape' && unparked == unparked'
   | _, _ => false
 
 /-- What a process's own step reads from the state to continue. -/
@@ -420,6 +424,9 @@ inductive OwnView where
     | .request (.cancelTimer reference) _ =>
         .cancel ((Kernel.find? (·.reference == reference) state.timers).map (·.duration))
           (state.process processId).cancels
+    | .request (.monitor target alias) next =>
+        .monitor (state.request processId next (.monitor target alias)).shape
+          (state.process processId).parked.isNone
     | .request query next => .answer (state.request processId next query).shape
     | _ => .none
 
@@ -532,7 +539,9 @@ receiver is live, as a live receiver keeps every signal. -/
 /-- The frames of a request. -/
 @[expose] def State.requestFrames (state : State) (processId : PID) : Request → Option (List Frame)
   | .monitor target _ =>
-      if target == processId then some ([(processId, Field.refCounter, Field.refCounter)]) else
+      -- It reads whether a monitor signal is parked, which decides whether it
+      -- is taken with the send after it (`State.fusedSend`).
+      if target == processId then some ([(processId, Field.refCounter ||| Field.parked, Field.refCounter)]) else
       let fields := Field.refCounter ||| Field.parked ||| Field.monitoring ||| Field.aliases
       let unpark := match (state.process processId).parked with
         | some (parked, reference) => state.enqueueFrames processId parked (.monitor reference)
@@ -636,7 +645,7 @@ it and tables it owns, are not among them: such a step is not confined
 /-- The frames of a process's own step, `none` when it does not return. -/
 @[expose] def Task.ownFrames (state : State) (processId : PID) : Task α → Option (List Frame)
   | ⟨_, _, some _, _⟩ => some ([])
-  | ⟨computation, _, none, _⟩ =>
+  | ⟨computation, _, none, loop⟩ =>
     let view := Field.pdict ||| Field.refCounter
     match computation with
     -- A read may take the write right after it along (`State.read`). A read
@@ -652,7 +661,15 @@ it and tables it owns, are not among them: such a step is not confined
         | none => match timeout with
           | .infinity | .loop => some ([(processId, reads, 0)])
           | _ => some ([(processId, reads ||| Field.queueHead ||| Field.queueTail, 0)])
-    | .request query _ => state.requestFrames processId query
+    | .request query next =>
+        -- A monitor taken with the send right after (`State.fusedSend`) sends
+        -- the monitor signal and the message.
+        let reference := Kernel.append processId [(state.process processId).refCounter + 1]
+        match state.fusedSend processId query (loop.continue query next (.reference reference)).1 with
+        | some (_, target, message, _) => (state.requestFrames processId query).map fun frames =>
+            Kernel.append frames (Kernel.append (state.enqueueFrames processId target (.monitor reference))
+              (state.enqueueFrames processId target (.message message)))
+        | none => state.requestFrames processId query
     | .ok _ => some (state.endFrames processId)
     | .error .exhausted => none
     | .error _ => some (state.endFrames processId)

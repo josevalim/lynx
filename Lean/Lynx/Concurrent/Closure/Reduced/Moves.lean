@@ -378,7 +378,8 @@ theorem own_ne_nil_congr {state state' : State} {processId : PID} {task : Task T
     have same := request_suspended_congr staged processId next query
     simp only [Task.own]
     revert same
-    cases state'.request processId next query <;> cases state.request processId next query <;> simp
+    cases state'.request processId next query <;> cases state.request processId next query <;> simp <;>
+      (repeat' split) <;> simp
   | error exception => cases exception <;> simp [Task.own]
   | _ => simp [Task.own]
 
@@ -1369,7 +1370,7 @@ theorem own_shift {α : Type} (slack : Nat) (state : State) (processId : PID) (t
   | request query next =>
     simp only [Task.shift, Task.own]
     split
-    · rw [Loop.continue_shift' slack shiftable]; rfl
+    · rw [Loop.continue_shift' slack shiftable]; dsimp only; split <;> rfl
     all_goals rfl
   | receive timeout select next =>
     simp only [Task.shift, Task.own]
@@ -1845,7 +1846,7 @@ theorem own_iterating_changes {state : State} {processId : PID} {task : Task Ter
   | request query next =>
     cases query with
     | iterate fuel argument =>
-      simp only [Task.own, State.request, List.mem_singleton] at mem
+      simp only [Task.own, State.request, State.fusedSend, List.mem_singleton] at mem
       subst mem
       refine ⟨_, rfl, fun same => ?_, rfl, rfl⟩
       simp only [Task.mk.injEq] at same

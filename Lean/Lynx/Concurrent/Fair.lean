@@ -60,7 +60,8 @@ instance : BEq Actor := ⟨Actor.beq⟩
 /-- Who takes a step with an event. -/
 @[expose] def Event.actor : Event → Actor
   | .internal processId | .spawn processId _ | .send processId _ _ | .receive processId _ _
-  | .timeout processId | .exit processId _ | .request processId _ _ => .own processId
+  | .timeout processId | .exit processId _ | .request processId _ _ | .monitorSend processId .. =>
+      .own processId
   | .handle processId _ => .handle processId
   | .phase processId => .ended processId
   | .unpark processId => .unpark processId

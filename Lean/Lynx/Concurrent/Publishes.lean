@@ -1244,7 +1244,7 @@ private theorem Task.publishes_own {α : Type} {ok : Allowed} {state : State} (g
   | iterate unknown carried next =>
     rename_i argument _ _
     subst unknown
-    simp only [Task.own, State.request, List.mem_singleton] at mem; subst mem
+    simp only [Task.own, State.request, State.fusedSend, List.mem_singleton] at mem; subst mem
     obtain ⟨published, looped'⟩ := continue_iterate_publishes (value := argument) carried next looped
     exact Transition.publishes_proceed sorted counted steady _ published _ looped'
   | request states messages unlooped next =>
@@ -1255,9 +1255,20 @@ private theorem Task.publishes_own {α : Type} {ok : Allowed} {state : State} (g
     split at mem
     · rename_i value state' answer
       rw [answer] at answered
-      simp only [List.mem_singleton] at mem; subst mem
-      rw [continue_unlooped unlooped]
-      exact Transition.publishes_proceed sorted counted answered _ (next value) _ looped
+      split at mem
+      · rename_i alias target message rest fused
+        simp only [List.mem_singleton] at mem; subst mem
+        rw [continue_unlooped unlooped] at fused ⊢
+        obtain ⟨-, sent, -, -⟩ := State.fusedSend_eq_some fused
+        have code := next value
+        simp only at sent
+        rw [sent] at code
+        cases code with
+        | send delivered code =>
+          exact Transition.publishes_proceed sorted counted (answered.send _ _ _ delivered) _ code _ looped
+      · simp only [List.mem_singleton] at mem; subst mem
+        rw [continue_unlooped unlooped]
+        exact Transition.publishes_proceed sorted counted answered _ (next value) _ looped
     · rename_i computation' state' answer
       rw [answer] at answered
       simp only [List.mem_singleton] at mem; subst mem

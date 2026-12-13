@@ -186,6 +186,7 @@ def input : Input → m Input
   | .receive env from' message =>
     return .receive (← environment names env) (← sender names from') (← term names message)
   | .reply value => return .reply (← term names value)
+  | .fused value => return .fused (← term names value)
   | .wait w => return .wait (← wait names w)
   | .spawn child => return .spawn (← names.pid child)
   | .start _ argument => return .start turnsLeft (← term names argument)
@@ -343,7 +344,7 @@ def environment (points : Collected) (env : Environment) : Collected :=
 def input (points : Collected) : Input → Collected
   | .env env => points.environment env
   | .receive env from' message => ((points.environment env).sender from').term message
-  | .reply value | .start _ value | .turn _ value | .idle value => points.term value
+  | .reply value | .fused value | .start _ value | .turn _ value | .idle value => points.term value
   | .wait (.flush reply) => points.term reply
   | .wait (.reply source) => points.pid source
   | .wait (.choose domain) => points.terms domain
@@ -1303,7 +1304,7 @@ theorem input_undoes (undoes : Undoes check names) (i i' : Input) (found : input
     obtain ⟨view, inner, sender, inner', message, inner'', rfl⟩ := found
     simp [input, eraseInput, environment_undoes undoes _ _ inner, sender_undoes undoes _ _ inner',
       term_undoes undoes _ _ inner'']
-  case reply | start | turn | idle =>
+  case reply | fused | start | turn | idle =>
     obtain ⟨value, inner, rfl⟩ := found; simp [input, eraseInput, term_undoes undoes _ _ inner]
   case wait => obtain ⟨w, inner, rfl⟩ := found; simp [input, eraseInput, wait_undoes undoes _ _ inner]
   case spawn | canceled => obtain ⟨pid, inner, rfl⟩ := found; simp [input, eraseInput, undoes.pid _ _ inner]

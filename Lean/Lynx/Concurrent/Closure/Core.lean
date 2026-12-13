@@ -1714,6 +1714,14 @@ theorem replay_choosesNone {α β : Type} (elapsed : PID → Nat → Nat) {compu
         have notIterating : ¬ loop.Iterating := fun iterating => (continues iterating).1 value rfl
         cases loops <;> simp_all [Loop.Iterating, Task.replay, Input.eraseTurns, Loop.continue]
       all_goals first | exact chooses | (rw [choosesNone_loop] at chooses; exact chooses) | (split <;> first | exact chooses | (rw [choosesNone_loop] at chooses; exact chooses) | (revert chooses; split <;> split <;> simp_all) | (simp_all [Task.choosesNone]; done)) | (simp only [Task.replay] at chooses ⊢; first | exact chooses | (rw [choosesNone_loop] at chooses; exact chooses) | (split at chooses <;> simp_all [Task.choosesNone]))
+  case fused value =>
+    cases wait <;> cases computation <;> simp only [Task.replay, Input.eraseTurns] at chooses ⊢ <;>
+      first
+        | exact chooses
+        | (rw [choosesNone_loop _ _ _ loop loop'] at chooses; exact chooses)
+        | (rename_i query next
+           cases query <;> simp only at chooses ⊢ <;>
+             first | exact chooses | (rw [choosesNone_loop _ _ _ loop loop'] at chooses; exact chooses))
   case canceled processId count duration =>
     cases wait with
     | some waiting =>
@@ -1833,6 +1841,14 @@ theorem replay_below {α : Type} (elapsed : PID → Nat → Nat) {task task' : T
   case turn remaining argument => exact replay_below_turn elapsed below remaining argument settles
   case continued staged => exact replay_below_continued elapsed below staged settles
   case idle argument => exact replay_below_idle elapsed below argument settles
+  case fused value =>
+    cases below with
+    | idle waits => exact absurd (settles (.mk waits)) notWait
+    | @same β computation finish wait loop loop' loops =>
+      cases computation <;> cases wait <;> simp only [Task.replay, Input.eraseTurns]
+      all_goals first
+        | exact .same loops
+        | (rename_i query next; cases query <;> exact .same loops)
   all_goals cases below with
     | idle waits => exact absurd (settles (.mk waits)) notWait
     | @same β computation finish wait loop loop' loops =>
@@ -1899,6 +1915,10 @@ theorem renameInput_receive (ρ : Renaming) (view : Environment) (sender : Sende
 /-- Renaming a reply renames its value. -/
 theorem renameInput_reply (ρ : Renaming) (value : Term) : renameInput ρ (.reply value) = .reply (value.rename ρ) :=
   congrArg Input.reply (Canonical.term_ofRenaming ρ value)
+
+/-- Renaming a monitor's reply taken with the send after it renames its value. -/
+private theorem renameInput_fused (ρ : Renaming) (value : Term) : renameInput ρ (.fused value) = .fused (value.rename ρ) :=
+  congrArg Input.fused (Canonical.term_ofRenaming ρ value)
 
 /-- Renaming what a process waits for. -/
 theorem renameInput_wait (ρ : Renaming) (w : Wait) : renameInput ρ (.wait w) = .wait (ρ.wait w) :=
@@ -1967,9 +1987,10 @@ theorem wait_injective (ρ : Renaming) {a b : Wait} (same : ρ.wait a = ρ.wait 
 theorem renameInput_injective (ρ : Renaming) {a b : Input} (erasedA : a.eraseTurns = a) (erasedB : b.eraseTurns = b)
     (same : renameInput ρ a = renameInput ρ b) : a = b := by
   cases a <;> cases b <;>
-    simp only [renameInput_env, renameInput_receive, renameInput_reply, renameInput_wait, renameInput_spawn,
-      renameInput_start, renameInput_turn, renameInput_idle, renameInput_canceled, Input.env.injEq,
-      Input.receive.injEq, Input.reply.injEq, Input.wait.injEq, Input.spawn.injEq, Input.start.injEq,
+    simp only [renameInput_env, renameInput_receive, renameInput_reply, renameInput_fused, renameInput_wait,
+      renameInput_spawn, renameInput_start, renameInput_turn, renameInput_idle, renameInput_canceled, Input.env.injEq,
+      Input.receive.injEq, Input.reply.injEq, Input.fused.injEq, Input.wait.injEq, Input.spawn.injEq,
+      Input.start.injEq,
       Input.turn.injEq, Input.canceled.injEq, Input.eraseTurns, reduceCtorEq, Term.rename_inj,
       Renaming.name_inj] at same erasedA erasedB ⊢ <;>
     first
@@ -2079,6 +2100,18 @@ theorem replay_rename (elapsed : PID → Nat → Nat) (ignores : ∀ processId p
         rename_i query _ _
         have continued := ρ.continue_rename loops query nexts value
         exact ⟨related, continued.1, finishes, .none, continued.2⟩
+      | _ => cases loops <;> exact renamed₀
+  case fused value =>
+    rw [renameInput_fused]
+    cases waits with
+    | some => cases computes <;> cases loops <;> exact renamed₀
+    | none =>
+      cases computes with
+      | request nexts =>
+        rename_i query _ _
+        cases query
+        case monitor target alias => exact ⟨related, (nexts value).pastSend, finishes, .none, loops⟩
+        all_goals cases loops <;> exact renamed₀
       | _ => cases loops <;> exact renamed₀
   case canceled processId count duration =>
     rw [renameInput_canceled]
@@ -2395,11 +2428,20 @@ theorem ownInput_rename (ρ : Renaming) (state : State) (fits : ρ.Fits state)
       case iterate fuel argument =>
         simp only [Renaming.request]
         cases loops with
-        | top => simp only [Loop.input, renameInput_start, Input.eraseTurns]
+        | top => simp only [Loop.input, renameInput_start, Input.eraseTurns, State.fusedSend, Option.isSome_none,
+            Bool.false_eq_true, ↓reduceIte]
         | turns remaining bodies =>
-          cases remaining <;> simp only [Loop.input, renameInput_turn, renameInput_idle, Input.eraseTurns]
-        | within => simp only [Loop.input, renameInput_reply, Input.eraseTurns]
-      all_goals simp only [Loop.input, renameInput_reply, Renaming.request, Input.eraseTurns]
+          cases remaining <;> simp only [Loop.input, renameInput_turn, renameInput_idle, Input.eraseTurns,
+            State.fusedSend, Option.isSome_none, Bool.false_eq_true, ↓reduceIte]
+        | within => simp only [Loop.input, renameInput_reply, Input.eraseTurns, State.fusedSend, Option.isSome_none,
+            Bool.false_eq_true, ↓reduceIte]
+      case monitor target alias =>
+        have continued := ρ.continue_rename loops (.monitor target alias) nexts value
+        dsimp only
+        rw [ρ.fusedSend_isSome_rename state processId (.monitor target alias) continued.1]
+        split <;> simp only [Loop.input, renameInput_reply, renameInput_fused, Input.eraseTurns, Renaming.request]
+      all_goals simp only [Loop.input, renameInput_reply, Renaming.request, Input.eraseTurns, State.fusedSend,
+        Option.isSome_none, Bool.false_eq_true, ↓reduceIte]
     | wait w answeredState => rw [renameInput_wait]; rfl
     | «continue» answeredState computes =>
       cases computes <;> rfl
@@ -2461,10 +2503,10 @@ theorem ownInput_same (state : State) (processId : PID) {α β : Type} {computat
       (Task.ownInput state processId ⟨computation, finish, wait, loop'⟩).eraseTurns := by
   cases computation <;> try rfl
   rename_i query next
-  simp only [Task.ownInput]
+  simp only [Task.ownInput, State.fusedSend_continue]
   split <;> try rfl
   repeat' split
-  all_goals first | rfl | exact loopInput_below loops _ _
+  all_goals first | rfl | exact loopInput_below loops _ _ | simp_all
 
 /-- Handling a signal resumes no process waiting for a choice from no values. -/
 theorem handle_idle_resumed (state : State) (processId : PID) (entry : Entry) :
@@ -4333,7 +4375,7 @@ theorem input_keeps (keeps : NamesKept check names) (i i' : Input) (turnless : i
     obtain ⟨rfl, same''⟩ := term_keeps keeps _ _ inner''
     exact ⟨rfl, by simp only [Canonical.input, Id.run_bind, Id.run_pure]; rw [show Id.run _ = _ from same,
       show Id.run _ = _ from same', show Id.run _ = _ from same'']⟩
-  | reply value =>
+  | reply value | fused value =>
     simp only [Canonical.input, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at found
     obtain ⟨value', inner, rfl⟩ := found
     obtain ⟨rfl, same⟩ := term_keeps keeps _ _ inner

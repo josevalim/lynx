@@ -44,7 +44,10 @@ processes observe reaches it only through such a step. Staging a persistent
 term update also schedules it out, sending the signal then (`State.stage`). A
 parked monitor signal of a process that ends, or of a monitor it removes, is
 dropped: its target would only remove the monitor again, and a `DOWN` it
-answers with only reaches a process that drops it.
+answers with only reaches a process that drops it. A monitor of another process
+followed at once by a message to it is one step, sending both, as OTP sends a
+parked monitor signal ahead of the next signal to the same process
+(`State.fusedSend`).
 
 Persistent terms are shared by every process (`State.persistent`). Lookups
 read them at once. Updates take turns, as OTP's update permission does: a
@@ -1468,6 +1471,10 @@ inductive Event where
   | phase : PID → Event
   /-- A parked monitor signal is sent. -/
   | unpark : PID → Event
+  /-- A process monitors a process, with an alias or not, getting the
+  monitor's reference, and sends it a message right after, as one step
+  (`State.fusedSend`). -/
+  | monitorSend (sender receiver : PID) (alias : Bool) (reference message : Term) : Event
   /-- A timer fires, so its message is queued. -/
   | fire (reference : List Nat) : Event
   /-- The persistent term update a process staged becomes visible. -/
@@ -1539,6 +1546,102 @@ theorem State.read_fst {P : State → Prop} {state : State} {processId : PID} (c
     (kept : P state) (stored : ∀ env, P (state.store processId env)) : P (state.read processId computation).1 := by
   cases computation <;> first | exact kept | exact stored _
 
+/-- What a monitor request continues with when the process sends a message to
+the monitored process right after: whether the monitor has an alias, the
+target, the message, and the computation after the send. The monitor and the
+send are then one step (`Task.own`), as OTP flushes the monitor signal it
+parks with the next signal to the same process (`prepend_pending_sig_maybe` in
+`erl_message.c`), so that both arrive together.
+
+This loses no run. While its signal is parked, the monitor only changes the
+process's own record, which no step of another process reads, so every such
+step commutes with it. A step of the process itself in between handles a
+signal: ending the process drops the parked signal and forgets the monitor, as
+if it had ended before monitoring, and answering the target (`is_process_alive`,
+`unlink`) sends the monitor signal first. Any run where the target handles the
+monitor signal before the message is matched by one taking both at the point
+after the last signal the target handled before them, and after its last
+timeout, but before any signal it handles after them: queues are handled in
+order, a timeout needs no awaited signal queued, and the target's handling of
+the monitor signal is observed only once it ends, by a step of its own or a
+signal it handles later. A monitor signal parked before is sent as the monitor
+is requested, so a process with one does not fuse its monitor: another process
+may signal its target, and the target of the new monitor, between the two
+signals. A monitor of the process itself parks nothing, so there is nothing to
+take along. -/
+@[expose] def State.fusedSend (state : State) (processId : PID) :
+    Request → Result β → Option (Bool × PID × Term × Result β)
+  | .monitor target alias, .send destination message next =>
+      if destination == target && !(target == processId) && (state.process processId).parked.isNone then
+        some (alias, target, message, next)
+      else none
+  | _, _ => none
+
+/-- Whether a monitor is taken with the send after it reads of the state only
+whether the process has a monitor signal parked. -/
+theorem State.fusedSend_congr {state state' : State} {processId : PID}
+    (parked : (state.process processId).parked.isNone = (state'.process processId).parked.isNone)
+    (query : Request) (computation : Result β) :
+    state.fusedSend processId query computation = state'.fusedSend processId query computation := by
+  unfold State.fusedSend
+  split <;> simp only [parked]
+
+/-- A monitor taken with the send after it, to a process other than its own,
+while it has no monitor signal parked. -/
+theorem State.fusedSend_eq_some {state : State} {processId : PID} {query : Request}
+    {computation : Result β} {alias : Bool} {target : PID} {message : Term} {rest : Result β}
+    (fused : state.fusedSend processId query computation = some (alias, target, message, rest)) :
+    query = .monitor target alias ∧ computation = .send target message rest ∧ target ≠ processId ∧
+      (state.process processId).parked = none := by
+  unfold State.fusedSend at fused
+  split at fused
+  · split at fused
+    · rename_i holds
+      simp only [Option.some.injEq, Prod.mk.injEq] at fused
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := fused
+      simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, beq_eq_false_iff_ne,
+        Option.isNone_iff_eq_none] at holds
+      obtain ⟨⟨rfl, other⟩, parked⟩ := holds
+      exact ⟨rfl, rfl, other, parked⟩
+    · simp at fused
+  · simp at fused
+
+/-- A monitor replies the reference its process allocates next. -/
+theorem State.request_monitor (state : State) (processId : PID) (next : Term → Result β) (target : PID)
+    (alias : Bool) : ∃ replied, state.request processId next (.monitor target alias) =
+      .reply (.reference (Kernel.append processId [(state.process processId).refCounter + 1])) replied := by
+  simp only [State.request, State.allocate]
+  split <;> exact ⟨_, rfl⟩
+
+/-- Whether a request is taken with the send after it reads its reply only
+through the reference a monitor allocates. -/
+theorem State.fusedSend_reply {state replied : State} {processId : PID} {next : Term → Result β}
+    {query : Request} {value : Term} (found : state.request processId next query = .reply value replied)
+    (computation : Term → Result γ) :
+    state.fusedSend processId query
+        (computation (.reference (Kernel.append processId [(state.process processId).refCounter + 1]))) =
+      state.fusedSend processId query (computation value) := by
+  cases query
+  case monitor target alias =>
+    obtain ⟨replied', found'⟩ := State.request_monitor state processId next target alias
+    rw [found] at found'
+    cases found'
+    rfl
+  all_goals rfl
+
+/-- Whether a request is taken with the send after it does not depend on the
+loop the process continues, as only a monitor is, which takes no turn. -/
+theorem State.fusedSend_continue (state : State) (processId : PID) (query : Request) (loop : Loop β)
+    (next : Term → Result β) (value : Term) :
+    state.fusedSend processId query (loop.continue query next value).1 =
+      state.fusedSend processId query (next value) := by
+  cases query <;> rfl
+
+/-- What a computation continues with past a send it starts with. -/
+@[expose] def pastSend : Result β → Result β
+  | .send _ _ next => next
+  | continued => continued
+
 /-- The steps of a process itself: none while blocked, waiting, including for
 the value it chooses (`Task.choices`), or suspended, one otherwise. A receive
 without a match and with a timeout steps by timing out,
@@ -1547,7 +1650,9 @@ first. A positive timeout starts once the process waits after handling its
 queue, and what is queued after it starts can be taken as queued after it
 expires, as sending to a process does not observe whether its timer expired.
 A read of the process's own environment takes the write right after it along
-(`State.read`), as nothing else observes the environment in between. -/
+(`State.read`), as nothing else observes the environment in between, and a
+monitor takes the message to its target right after it along
+(`State.fusedSend`). -/
 @[expose] def Task.own (state : State) (processId : PID) : Task α → List (Transition α)
   | ⟨_, _, some _, _⟩ => []
   | ⟨computation, finish, none, loop⟩ =>
@@ -1587,10 +1692,16 @@ A read of the process's own environment takes the write right after it along
             | _ => if Kernel.any process.queue (state.awaitedEntry processId) then [] else [timedOut]
     | .request query next =>
         match state.request processId next query with
-        | .reply value state =>
+        | .reply value replied =>
             let continued := loop.continue query next value
-            [{ event := .request processId query (some value), state,
-               tasks := [(processId, ⟨continued.1, finish, none, continued.2⟩)] }]
+            match state.fusedSend processId query continued.1 with
+            | some (alias, target, message, rest) =>
+                [{ event := .monitorSend processId target alias value message
+                   state := replied.send processId target (.message message)
+                   tasks := [(processId, ⟨rest, finish, none, continued.2⟩)] }]
+            | none =>
+                [{ event := .request processId query (some value), state := replied,
+                   tasks := [(processId, ⟨continued.1, finish, none, continued.2⟩)] }]
         | .continue computation state => [proceed (.request processId query none) state computation]
         | .wait wait state =>
             [{ event := .request processId query none, state

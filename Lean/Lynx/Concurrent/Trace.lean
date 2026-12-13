@@ -189,8 +189,9 @@ private def showHandle (receiver : PID) (entry : Entry) : String :=
 
 /-- One step of a run, or `none` for environment accesses, recorded states,
 and a process starting to choose, which other processes cannot observe. -/
-private def showEvent : Event → Option String
+private def showStep : Event → Option String
   | .internal _ | .request _ (.record _) _ | .request _ (.choose _) none | .request _ (.iterate ..) _ => none
+  | .monitorSend .. => none
   | .spawn parent child => some s!"{showPid parent} spawns {showPid child}"
   | .send sender receiver message =>
       some s!"{showPid sender} sends {showTerm message} to {showPid receiver}"
@@ -203,6 +204,14 @@ private def showEvent : Event → Option String
   | .unpark processId => some s!"{showPid processId}'s monitor signal is sent"
   | .fire reference => some s!"timer {showReference reference} fires"
   | .commit owner => some s!"the persistent term update of {showPid owner} becomes visible"
+
+/-- The lines of one step of a run: those of `showStep`, and for a monitor
+taken with the send after it, a line for each. -/
+private def showEvent : Event → List String
+  | .monitorSend sender receiver alias reference message =>
+      [showRequest sender (some reference) (.monitor receiver alias),
+        s!"{showPid sender} sends {showTerm message} to {showPid receiver}"]
+  | event => (showStep event).toList
 
 private def showException : Exception → String
   | .error reason => s!"raises error {showTerm reason}"
@@ -256,7 +265,7 @@ private def describe (depth : Nat) (found : Option (List Event × Failure Term))
     let header := match failure with
       | .rejected last => s!"Found a schedule where the program {showFinal last}:"
       | .unfinished => s!"Found a schedule that takes more than {depth} steps; increase the depth:"
-    let steps := events.filterMap showEvent
+    let steps := events.flatMap showEvent
     let numbered := (List.range steps.length).zip steps |>.map fun (index, step) =>
       s!"  {index + 1}. {step}"
     let because := if reasons.isEmpty || !stopped events failure then [] else
