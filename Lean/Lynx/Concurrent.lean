@@ -36,15 +36,14 @@ links in any order and `DOWN` messages to its watchers in order, one at a time,
 then answers the requests still queued, one at a time. Monitor signals wait, as OTP's scheduler parks them,
 until their sender is scheduled out or signals the same process again, except
 by `is_process_alive/1` and `process_info/2`, which OTP may answer without a
-signal. A sender is only scheduled out here, with no signal to handle, before a
-step that may observe the signal's effect (`Task.unparks`): waiting, receiving
-with nothing matching, signaling itself, or a request that reads other
-processes or shared state. Its other steps cannot observe it, and what other
-processes observe reaches it only through such a step. Staging a persistent
-term update also schedules it out, sending the signal then (`State.stage`). A
-parked monitor signal of a process that ends, or of a monitor it removes, is
-dropped: its target would only remove the monitor again, and a `DOWN` it
-answers with only reaches a process that drops it. A monitor of another process
+signal. OTP schedules a process out after any reduction, as preemption may, and
+sends the parked signal then (`schedule` in `erl_process.c`), so a parked
+signal may be sent before any step of its sender (`Event.unpark`). Staging a
+persistent term update schedules it out, sending the signal then
+(`State.stage`). A parked monitor signal of a process that ends, or of a
+monitor it removes, is dropped: its target would only remove the monitor
+again, and a `DOWN` it answers with only reaches a process that drops it. A
+monitor of another process
 followed at once by a message to it is one step, sending both, as OTP sends a
 parked monitor signal ahead of the next signal to the same process
 (`State.fusedSend`).
@@ -1558,13 +1557,15 @@ process's own record, which no step of another process reads, so every such
 step commutes with it. A step of the process itself in between handles a
 signal: ending the process drops the parked signal and forgets the monitor, as
 if it had ended before monitoring, and answering the target (`is_process_alive`,
-`unlink`) sends the monitor signal first. Any run where the target handles the
-monitor signal before the message is matched by one taking both at the point
-after the last signal the target handled before them, and after its last
-timeout, but before any signal it handles after them: queues are handled in
-order, a timeout needs no awaited signal queued, and the target's handling of
-the monitor signal is observed only once it ends, by a step of its own or a
-signal it handles later. A monitor signal parked before is sent as the monitor
+`unlink`) sends the monitor signal first. Sending the parked signal alone in
+between (`Event.unpark`), as OTP does when it schedules the process out, only
+lets the target handle it ahead of signals other processes send it before the
+message, which is observed only once the target ends, as below. Any run where
+the target handles the monitor signal before the message is matched by one
+taking both just before the target handles the message, or before the step or
+signal that ends it if it never does: queues are handled in order, a timeout
+needs no awaited signal queued, and the target's handling of the monitor signal
+is observed only once it ends. A monitor signal parked before is sent as the monitor
 is requested, so a process with one does not fuse its monitor: another process
 may signal its target, and the target of the new monitor, between the two
 signals. A monitor of the process itself parks nothing, so there is nothing to
@@ -1810,52 +1811,6 @@ what the process waits for, which evaluating its computation is not needed for. 
   Kernel.append (Kernel.append (task.own state processId) (task.handle state processId))
     (task.choices state processId)
 
-/-- Whether a process's request may observe a monitor signal it parked, so that
-it may be sent first. Requests fall in three groups:
-- signals to other processes (`exit/2`, messages to aliases, timers), which
-  cannot tell when the monitor signal reached its target (a signal to that
-  target through `State.send` sends it first); one to the process itself may
-  observe it;
-- changes to the process's own monitors and links that read nothing else
-  (`monitor/2`, which sends a parked signal itself, and `unlink/1`), and
-  waiting for its own persistent term update, which follows staging it,
-  creating an array of atomics or an ETS table, which no process reaches
-  before its reference is sent, and recording its state for a law or choosing a value, which no
-  process observes, so nothing is parked;
-- everything else, which reads other processes (`is_process_alive/1`,
-  `process_info/2`, `link/1`), shared state (persistent terms, timers, arrays
-  of atomics), or
-  what the process's monitors and links did (`demonitor/2`, `process_flag/2`). -/
-@[expose] def Request.observesParked (processId : PID) : Request → Bool
-  | .exit target .. | .startTimer target .. => target == processId
-  | .sendAlias alias _ => alias.dropLast == processId
-  | .monitor .. | .unlink _ | .persistentAwait | .atomicsNew .. | .etsNew _ | .record _ | .choose _ | .iterate .. => false
-  | _ => true
-
-/-- Whether a parked monitor signal of a process may be sent before its next
-step: it has no signal to handle, and its next step may observe the signal's
-effect. That is waiting (for a reply, a marker, or its own exit signal, not
-for the value it chooses, which observes nothing),
-receiving with no handled message matching (with any timeout), signaling
-itself, or a request that observes it (`Request.observesParked`). OTP sends a
-parked monitor signal when its process is scheduled out, or signals the same
-process again. It is not scheduled out before its other steps: environment
-reads and writes, sends to other processes, spawns, and requests that cannot
-observe it. What the signal changes reaches the process only
-through a step that may send it, which can always be taken first. Staging a
-persistent term update schedules the process out, and sends it then
-(`State.stage`). -/
-@[expose] def Task.unparks (state : State) (processId : PID) (task : Task α) : Bool :=
-  (state.process processId).queue.isEmpty && match task.wait with
-    | some (.choose _, _) => false
-    | some _ => true
-    | none => match task.computation with
-      | .receive _ select _ =>
-          (selectMessage (select (state.view processId)) (state.process processId).mailbox).isNone
-      | .send target _ _ => target == processId
-      | .request query _ => Request.observesParked processId query
-      | _ => false
-
 /-- Whether a computation starts with a process request, which hands it to the scheduler. -/
 @[expose] def isRequest : Result α → Bool
   | Result.schedule .. | .send .. | .receive .. | .request .. => true
@@ -1933,11 +1888,9 @@ from has none. -/
           Kernel.map (fun next => (.phase processId, .running next.normalize tasks finished false))
             (state.phases processId))
           state.processes))
-        (Kernel.filterMap (fun (processId, task) =>
-          if task.unparks state processId then
-            (state.process processId).parked.map fun _ =>
-              (.unpark processId, .running (state.unpark processId).normalize tasks finished false)
-          else none)
+        (Kernel.filterMap (fun (processId, _) =>
+          (state.process processId).parked.map fun _ =>
+            (.unpark processId, .running (state.unpark processId).normalize tasks finished false))
           tasks))
         (Kernel.map (fun timer =>
           (.fire timer.reference, .running (state.fire timer).normalize tasks finished false)) state.firing))

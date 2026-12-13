@@ -11,9 +11,7 @@ meta import Lynx.Modules.Erlang.erlang
 meta import Lynx.Modules.Erlang.persistent_term
 
 /-! The progress check over laws whose clients take any number of turns: every
-client ends or starts its next turn from any point of every fair path. Three
-lockers are checked in `LynxTest.Concurrent.Progress.Fifo` and
-`LynxTest.Concurrent.Progress.Lifo`. -/
+client ends or starts its next turn from any point of every fair path. -/
 
 namespace LynxTest.Concurrent.Progress
 open Lynx Lynx.Concurrent Lynx.Servers Lynx.Concurrent.Closure Erlang.erlang
@@ -78,13 +76,11 @@ private def parked (actors : List Actor) (rename : List (PID × PID) := [([1], [
     Config Term × List Actor × List Edge :=
   (.running {} [([1], ended), ([2], ended)] none false, [.unpark [2]], [⟨0, actors, [], rename, []⟩])
 
--- The sending of a parked monitor signal is kept along an edge that renames its process, and that takes
--- neither its process's own steps nor its handling of signals, which the closure graph may take early.
+-- The sending of a parked monitor signal is kept along an edge that renames its process and does not
+-- send it, even one that takes its process's own steps or its handling of signals.
 #guard Certificate.verify [[1]] [parked []] ⟨#[[([1], 0, [.unpark [2]])]]⟩
-#guard Certificate.verify [[1]] [parked [.own [1], .handle [1]]] ⟨#[[([1], 0, [.unpark [2]])]]⟩
+#guard Certificate.verify [[1]] [parked [.own [2], .handle [2]]] ⟨#[[([1], 0, [.unpark [2]])]]⟩
 #guard !Certificate.verify [[1]] [parked [.unpark [2]]] ⟨#[[([1], 0, [.unpark [2]])]]⟩
-#guard !Certificate.verify [[1]] [parked [.own [2]]] ⟨#[[([1], 0, [.unpark [2]])]]⟩
-#guard !Certificate.verify [[1]] [parked [.handle [2]]] ⟨#[[([1], 0, [.unpark [2]])]]⟩
 #guard !Certificate.verify [[1]] [parked [] [([1], [1])]] ⟨#[[([1], 0, [.unpark [2]])]]⟩
 
 /-! ### Locks -/
@@ -261,9 +257,8 @@ private def isDown : Term → Bool
   | _ => false
 
 /-- Clients that spawn a process that ends at once, and on their first turn
-monitor it and wait for its `DOWN`, doing nothing on later turns. The monitor
-signal waits until the client waits (`Lynx.Concurrent.Task.unparks`), and
-sending it then stays able until it is sent, however many turns the other
+monitor it and wait for its `DOWN`, doing nothing on later turns. Sending the
+monitor signal stays able until it is sent, however many turns the other
 client takes. -/
 private def monitors : Role :=
   ⟨.atom "monitors",
@@ -281,11 +276,10 @@ private def monitors : Role :=
 
 /-- A server that spawns a process that ends at once, and on each call monitors
 it and replies once it handles its `DOWN`, but keeps sending itself a `tick`,
-which it handles with a receive that times out at once. Its monitor signal
-waits until it waits or sends itself a message with nothing queued, and each
-turn of its loop starts with the `tick` handled and matching, so sending the
-signal is never able throughout, and a fair path may never send it: the caller
-waits forever. -/
+which it handles with a receive that times out at once. It never waits, but
+sending its monitor signal stays able until it is sent, as OTP sends it when
+preemption schedules the server out, so every fair path sends it, and the
+caller progresses. -/
 private def watching : GenServer.Callbacks :=
   { «init/1» := some fun _ => .schedule {} (pure .nil) fun watched => do
       let me ← «self/0» deep
@@ -308,10 +302,8 @@ private def watching : GenServer.Callbacks :=
             pure (.tuple #[.atom "noreply", state])
       | _ => pure (.tuple #[.atom "noreply", state]) }
 
-/-- info: Lynx.Concurrent.Closure.Verdict.starves
-  { keys := 250, edges := 462, nodes := 204, productEdges := 351, components := 29 }
-  [2]
-  [102, 105, 110] -/
+/-- info: Lynx.Concurrent.Closure.Verdict.progresses
+  { keys := 252, edges := 470, nodes := 206, productEdges := 359, components := 29 } -/
 #guard_msgs in #eval progress [⟨.atom "watching", .atom "watching", watching, .nil⟩] callers 1
 
 /-- Clients that store their pid as a persistent term on their first turn,

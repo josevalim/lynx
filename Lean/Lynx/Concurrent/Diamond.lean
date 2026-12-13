@@ -694,9 +694,7 @@ private theorem Config.Within.step {config next : Config α} {event : Event} (so
       simp only [Prod.mk.injEq] at same
       obtain ⟨-, rfl⟩ := same
       exact (sorted.phases phase).normalize
-    · split at unparked
-      case isFalse => cases unparked
-      cases parked : (state.process processId).parked with
+    · cases parked : (state.process processId).parked with
       | none => simp [parked] at unparked
       | some _ =>
         simp only [parked, Option.map_some, Option.some.injEq, Prod.mk.injEq] at unparked
@@ -1009,9 +1007,7 @@ private theorem Config.Normalized.step {config next : Config α} {event : Event}
       simp only [Prod.mk.injEq] at same
       obtain ⟨-, rfl⟩ := same
       exact State.normalize_normalize (sorted.phases phase).1
-    · split at unparked
-      case isFalse => cases unparked
-      cases parked : (state.process processId).parked with
+    · cases parked : (state.process processId).parked with
       | none => simp [parked] at unparked
       | some _ =>
         simp only [parked, Option.map_some, Option.some.injEq, Prod.mk.injEq] at unparked
@@ -1346,14 +1342,11 @@ private theorem Config.step_of_stepOf {config next : Config α} {key : Key} {eve
   | .running state tasks finished false, .unpark processId =>
     simp only [Config.stepOf, Option.bind_eq_some_iff] at found
     obtain ⟨task, lookup, found⟩ := found
-    split at found
-    case isFalse => cases found
-    rename_i waiting
     simp only [Option.map_eq_some_iff, Prod.mk.injEq] at found
     obtain ⟨parked, found, rfl, rfl⟩ := found
     simp only [Step, Config.successors, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
       List.mem_append, List.mem_filterMap]
-    exact .inl (.inl (.inr ⟨(processId, task), mem_of_lookup lookup, by simp [waiting, found]⟩))
+    exact .inl (.inl (.inr ⟨(processId, task), mem_of_lookup lookup, by simp [found]⟩))
   | .running state tasks finished false, .fire reference =>
     simp only [Config.stepOf, Option.map_eq_some_iff, Prod.mk.injEq] at found
     obtain ⟨timer, found, rfl, rfl⟩ := found
@@ -1501,9 +1494,7 @@ private theorem Config.FinishesOnce.step {config next : Config α} {event : Even
       simp only [Prod.mk.injEq] at same
       obtain ⟨-, rfl⟩ := same
       exact once
-    · split at unparked
-      case isFalse => cases unparked
-      cases parked : (state.process processId).parked with
+    · cases parked : (state.process processId).parked with
       | none => simp [parked] at unparked
       | some _ =>
         simp only [parked, Option.map_some, Option.some.injEq, Prod.mk.injEq] at unparked
@@ -1599,11 +1590,9 @@ private theorem Config.stepOf_keeps {state : State} {tasks : List (PID × Task �
   case unpark processId =>
     simp only [Config.stepOf, Option.bind_eq_some_iff] at found
     obtain ⟨_, _, found⟩ := found
-    split at found
-    · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at found
-      obtain ⟨_, _, -, rfl⟩ := found
-      exact ⟨_, rfl⟩
-    · cases found
+    simp only [Option.map_eq_some_iff, Prod.mk.injEq] at found
+    obtain ⟨_, _, -, rfl⟩ := found
+    exact ⟨_, rfl⟩
   all_goals
     simp only [Config.stepOf, Option.map_eq_some_iff, Prod.mk.injEq] at found
     obtain ⟨_, _, -, rfl⟩ := found

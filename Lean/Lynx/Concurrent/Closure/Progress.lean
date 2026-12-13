@@ -42,15 +42,10 @@ check is sound (`Lynx.Concurrent.Closure.progress_sound`). The closure graph
 then takes forced steps earlier than a run may. Those steps change only their
 own process's record and task, so the actors that only the state enables
 (timers, processes that ended, the staged update) are able in a run whenever
-they are at the key, and a process's own steps, its handling of signals, and
-the sending of a monitor signal it parked, which reads only its record and
-task (`Task.unparks`), stay able in a run until it takes the steps of its own
-or the handling of signals the graph took early (`takes`). A process able to
-send a parked monitor signal at a key may wait forever, out of turns, in a run
-with fewer turns, where it cannot send it. A fair run that never runs out of
-turns (`Lynx.Concurrent.Path.Unspent`) never keeps such a process waiting
-while it runs: its own step, which would leave it out of turns, stays enabled,
-and the run never takes it. -/
+they are at the key. So is the sending of a monitor signal a process parked,
+which reads only whether it has one, which forced steps keep. A process's own
+steps and its handling of signals stay able in a run until it takes the steps
+of its own or the handling of signals the graph took early (`takes`). -/
 
 namespace Lynx.Concurrent.Closure
 
@@ -181,9 +176,7 @@ def edgesOf (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (f
 /-! ### The certificate -/
 
 /-- Whether an edge takes an actor, as the certificate counts it: a step of the
-actor is along it, or, for a process's own steps, its handling of a signal,
-or, for the sending of a monitor signal a process parked, its own steps or its
-handling of a signal.
+actor is along it, or, for a process's own steps, its handling of a signal.
 
 A process's own steps stay able in a run until it takes one, but for timing out
 (`Task.own`): a receive with a timeout and nothing matching only times out with
@@ -199,18 +192,10 @@ those signals in finite time, as handling them stays able until then, and
 from then on it can time out wherever the graph can, as the proof of the check
 shows (`Lynx.Concurrent.Closure.progress_sound`). Exploring every step of every
 key (`Fixed.reduce` off), no signal is handled early, and counting handling as
-taking a process's own steps only makes the check report more.
-
-Sending a parked monitor signal waits until the process has no signal queued
-and its next step may observe it (`Task.unparks`). The closure graph may have
-handled the process's signals, or taken its own steps, that a run still holds,
-so a run may not send it at a node where the graph can, until it takes those
-steps, each on an edge that takes the process's own steps or its handling of
-signals. -/
+taking a process's own steps only makes the check report more. -/
 def takes (actors : List Actor) (actor : Actor) : Bool :=
   Kernel.contains actors actor || match actor with
     | .own processId => Kernel.contains actors (.handle processId)
-    | .unpark processId => Kernel.contains actors (.own processId) || Kernel.contains actors (.handle processId)
     | _ => false
 
 /-- An actor renamed along an edge, if it is still there at the edge's end:

@@ -335,11 +335,9 @@ theorem tagged_actor {config : Config Term} {key : Key} {event : Event} {next : 
       obtain ⟨rfl, rfl, rfl, -⟩ := phase
       rfl
     · cases phase
-  · split at unpark
-    · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
-      obtain ⟨_, -, rfl, rfl, rfl, -⟩ := unpark
-      rfl
-    · cases unpark
+  · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
+    obtain ⟨_, -, rfl, rfl, rfl, -⟩ := unpark
+    rfl
   · rfl
   · rfl
 
@@ -615,11 +613,9 @@ theorem tagged_choose_none {state : State} {tasks : List (PID × Task Term)} {fi
       obtain ⟨-, event, -⟩ := phase
       cases event
     · cases phase
-  · split at unpark
-    · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
-      obtain ⟨_, -, -, event, -⟩ := unpark
-      cases event
-    · cases unpark
+  · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
+    obtain ⟨_, -, -, event, -⟩ := unpark
+    cases event
   · cases event
   · cases event
 
@@ -783,11 +779,9 @@ theorem tagged_iterates {state : State} {tasks : List (PID × Task Term)} {finis
       obtain ⟨-, rfl, -⟩ := phase
       simp [Event.iterates] at iterates
     · cases phase
-  · split at unpark
-    · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
-      obtain ⟨_, -, -, rfl, -⟩ := unpark
-      simp [Event.iterates] at iterates
-    · cases unpark
+  · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
+    obtain ⟨_, -, -, rfl, -⟩ := unpark
+    simp [Event.iterates] at iterates
   · simp [Event.iterates] at iterates
   · simp [Event.iterates] at iterates
 
@@ -828,11 +822,9 @@ theorem tagged_own {state : State} {tasks : List (PID × Task Term)} {finished :
          obtain ⟨key, -⟩ := phase
          cases key
        · cases phase)
-    | (split at unpark
-       · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
-         obtain ⟨_, -, key, -⟩ := unpark
-         cases key
-       · cases unpark)
+    | (simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
+       obtain ⟨_, -, key, -⟩ := unpark
+       cases key)
     | cases key
 
 /-- No step of a trail starts waiting for a choice from no values, which would
@@ -1117,11 +1109,9 @@ theorem tagged_task {state : State} {tasks : List (PID × Task Term)} {finished 
       obtain ⟨rfl, -⟩ := phase
       exact none (by intros; simp) (by intros; simp) (by intros; simp)
     · cases phase
-  · split at unpark
-    · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
-      obtain ⟨_, -, rfl, -⟩ := unpark
-      exact none (by intros; simp) (by intros; simp) (by intros; simp)
-    · cases unpark
+  · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
+    obtain ⟨_, -, rfl, -⟩ := unpark
+    exact none (by intros; simp) (by intros; simp) (by intros; simp)
   · exact none (by intros; simp) (by intros; simp) (by intros; simp)
   · exact none (by intros; simp) (by intros; simp) (by intros; simp)
 

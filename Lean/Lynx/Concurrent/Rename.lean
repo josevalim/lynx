@@ -3005,44 +3005,6 @@ theorem choices_rename {α : Type} {outcome : α → α → Prop} (state : State
       exact general domain _ _ fun _ => rfl
     | _ => exact .nil
 
-theorem observesParked_rename (query : Request) (processId : PID) :
-    Request.observesParked (ρ.name processId) (ρ.request query) = Request.observesParked processId query := by
-  cases query <;> simp [Request.observesParked, Renaming.request, name_beq']
-
-theorem unparks_rename {α : Type} {outcome : α → α → Prop} (state : State) (fits : ρ.Fits state) (processId : PID)
-    (alive : state.alive processId) {task task' : Task α} (renamed : TaskRenamed ρ processId outcome task task') :
-    task'.unparks (ρ.state state) (ρ.name processId) = task.unparks state processId := by
-  rcases task with @⟨β, computation, finish, wait, loop⟩
-  rcases task' with @⟨β', computation', finish', wait', loop'⟩
-  obtain ⟨related, computes, finishes, waits, loops⟩ := renamed
-  simp only at computes finishes waits loops
-  simp only [Task.unparks, process_state, process_queue, List.isEmpty_map]
-  congr 1
-  cases waits with
-  | some waiting =>
-    rename_i w w'
-    obtain ⟨w, next⟩ := w
-    obtain ⟨w', next'⟩ := w'
-    obtain ⟨same, -⟩ := waiting
-    simp only at same
-    subst same
-    cases w <;> rfl
-  | none =>
-    cases computes with
-    | receive timeout matched selects continues =>
-      rename_i select select' next next'
-      simp only [view_state, process_mailbox]
-      have found := ρ.selectMessage_rename (select := select (state.view processId))
-        (select' := select' (ρ.envOf processId (state.view processId)))
-        (fun sender message => selects _ sender message (ρ.view_fits fits alive)) (state.process processId).mailbox
-      generalize selectMessage (select (state.view processId)) (state.process processId).mailbox = selected at found ⊢
-      generalize selectMessage (select' (ρ.envOf processId (state.view processId)))
-        ((state.process processId).mailbox.map ρ.mail) = selected' at found ⊢
-      cases found <;> rfl
-    | send target message next => simp [name_beq']
-    | request nexts => exact ρ.observesParked_rename _ processId
-    | _ => rfl
-
 theorem waits_rename {α : Type} {outcome : α → α → Prop} {owner : PID} {task task' : Task α}
     (renamed : TaskRenamed ρ owner outcome task task') : task'.waits = task.waits := by
   rcases task with @⟨β, computation, finish, wait, loop⟩
@@ -3303,13 +3265,10 @@ theorem successors_rename {α : Type} {outcome : α → α → Prop} (state : St
     rintro ⟨processId, task⟩ ⟨processId', task'⟩ inside ⟨same, tasked⟩
     simp only at same tasked ⊢
     subst same
-    have mine : state.alive processId := alive _ inside
-    rw [ρ.unparks_rename state fits processId mine tasked, process_state, process_parked]
-    split
-    · cases (state.process processId).parked with
-      | none => exact .none
-      | some _ => exact .some ⟨by rw [← state_unpark, ← state_normalize], renamed, finishes, rfl⟩
-    · exact .none
+    rw [process_state, process_parked]
+    cases (state.process processId).parked with
+    | none => exact .none
+    | some _ => exact .some ⟨by rw [← state_unpark, ← state_normalize], renamed, finishes, rfl⟩
   · -- The timers that can fire, sorted again.
     refine PermRel.perm (PermRel.of (ListRel.map_self (l := state.firing)
       (g := fun timer => (Event.fire (ρ.timer timer).reference,
@@ -3909,14 +3868,12 @@ private theorem successors {α : Type} (state : State) {tasks : List (PID × Tas
       intro _ _ mem _; simp at mem
     · cases same; exact grows.trans' (normalize _)
   · cases same; exact (phases phased).trans' (normalize _)
-  · split at unparked
-    · cases hparked : (state.process processId).parked with
-      | none => simp [hparked] at unparked
-      | some _ =>
-        simp only [hparked, Option.map_some, Option.some.injEq] at unparked
-        subst unparked; cases same
-        exact (unpark _).trans' (normalize _)
-    · cases unparked
+  · cases hparked : (state.process processId).parked with
+    | none => simp [hparked] at unparked
+    | some _ =>
+      simp only [hparked, Option.map_some, Option.some.injEq] at unparked
+      subst unparked; cases same
+      exact (unpark _).trans' (normalize _)
   · cases same; exact (fire _).trans' (normalize _)
   · cases same; exact (commit _).trans' (normalize _)
 
@@ -3989,13 +3946,11 @@ theorem Config.successors_running {α : Type} {state : State} {tasks : List (PID
   · simp only [Transition.apply]
     split <;> exact ⟨_, _, _, _, rfl⟩
   · exact ⟨_, _, _, _, rfl⟩
-  · split at unparked
-    · cases hparked : (state.process processId).parked with
-      | none => simp [hparked] at unparked
-      | some _ =>
-        simp only [hparked, Option.map_some, Option.some.injEq] at unparked
-        subst unparked; exact ⟨_, _, _, _, rfl⟩
-    · cases unparked
+  · cases hparked : (state.process processId).parked with
+    | none => simp [hparked] at unparked
+    | some _ =>
+      simp only [hparked, Option.map_some, Option.some.injEq] at unparked
+      subst unparked; exact ⟨_, _, _, _, rfl⟩
   · exact ⟨_, _, _, _, rfl⟩
   · exact ⟨_, _, _, _, rfl⟩
 

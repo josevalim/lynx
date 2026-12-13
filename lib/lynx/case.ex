@@ -631,12 +631,12 @@ defmodule Lynx.Case do
   whatever can take a step from some point on eventually takes it. This is
   known as weak fairness. It is per actor, not per process: a process's own
   steps, its handling of the signals queued for it, the monitor signal
-  `Process.monitor/1` holds back until the process waits, signals itself,
-  or makes a request that may observe it, the signals of a process that
-  ended, each timer, and the staged `:persistent_term` update are separate
-  actors, as OTP runs a process's code however many signals reach it. So a server that keeps handling self-sent messages and never replies
-  to a client starves it, and so does a lock that lets two clients overtake
-  a third forever.
+  `Process.monitor/1` holds back until the process is scheduled out, the
+  signals of a process that ended, each timer, and the staged
+  `:persistent_term` update are separate actors, as OTP runs a process's
+  code however many signals reach it. So a server that keeps handling
+  self-sent messages and never replies to a client starves it, and so does
+  a lock that lets two clients overtake a third forever.
 
   For example, with a lock that grants itself in the order callers ask for
   it, and lockers that take and release it on each turn:
@@ -664,12 +664,7 @@ defmodule Lynx.Case do
   keep reaching it may be reported.
 
   Progress rests on fairness, which the BEAM's preemptive scheduler
-  guarantees. Weak fairness covers less than preemption in one case: the
-  monitor signal `Process.monitor/1` holds back can be sent only on and
-  off when its sender never waits, such as a server that keeps sending
-  itself a message and handling it, so a fair run may never send it and
-  the check may report a client waiting on it, while on the BEAM
-  preemption schedules the sender out and sends it. With `bound: [turns: :infinity, instances: n, fairness: false]`,
+  guarantees. With `bound: [turns: :infinity, instances: n, fairness: false]`,
   nothing is assumed about scheduling, so no client can be shown to progress,
   and the law states safety alone. Use it when the check reports a client no
   fair run starves, as above, or to save its cost.
