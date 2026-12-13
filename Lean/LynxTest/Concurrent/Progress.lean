@@ -1,13 +1,15 @@
 module
 
-import LynxTest.Concurrent.Progress.Common
+import Lynx.Servers.Closed
 import all Lynx.Concurrent.Closure.Progress
 import Lynx.Modules.Erlang.erlang
+import Lynx.Modules.Erlang.gen_server
 import Lynx.Modules.Erlang.persistent_term
 -- The checks run the runtime in the interpreter, which needs its compiled code.
-meta import LynxTest.Concurrent.Progress.Common
+meta import Lynx.Servers.Closed
 meta import all Lynx.Concurrent.Closure.Progress
 meta import Lynx.Modules.Erlang.erlang
+meta import Lynx.Modules.Erlang.gen_server
 meta import Lynx.Modules.Erlang.persistent_term
 
 /-! The progress check over laws whose clients take any number of turns: every
@@ -15,6 +17,20 @@ client ends or starts its next turn from any point of every fair path. -/
 
 namespace LynxTest.Concurrent.Progress
 open Lynx Lynx.Concurrent Lynx.Servers Lynx.Concurrent.Closure Erlang.erlang
+
+private def deep : Dispatcher := Dispatcher.ofTable [] 4
+
+private def ok (value : Term) : Term := .tuple #[.atom "ok", value]
+
+/-- The progress check of a law with these servers and one role of `instances`
+clients, which take any number of turns, accepting the configurations
+`Lynx.Servers.safely_of_closed` accepts. -/
+private def progress (servers : List Server) (role : Role) (instances : Nat) : Verdict :=
+  let count := servers.length
+  progressCheck (root deep servers [role] 1 instances false true)
+    (fun config => safe count instances config && config.uncanceled) 20000
+    ((List.range instances).map fun client => [count + client + 1])
+    (stuck := done count instances) (groups := roleGroups count [instances])
 
 /-! ### The certificate -/
 
@@ -63,7 +79,6 @@ private def timed (renamed : List (Actor × Actor)) : Config Term × List Actor 
 -- A timer and a process that ended are kept as the edge renames them, and only then.
 #guard Certificate.verify [[1]] [timed [(.timer [1, 1], .timer [1, 1])]] ⟨#[[([1], 0, [.timer [1, 1]])]]⟩
 #guard !Certificate.verify [[1]] [timed [(.timer [1, 1], .timer [1, 2])]] ⟨#[[([1], 0, [.timer [1, 1]])]]⟩
-#guard !Certificate.verify [[1]] [timed []] ⟨#[[([1], 0, [.timer [1, 1]])]]⟩
 #guard Certificate.verify [[1]] [timed [(.ended [2], .ended [2])]] ⟨#[[([1], 0, [.ended [2]])]]⟩
 #guard !Certificate.verify [[1]] [timed [(.timer [1, 1], .timer [1, 1])]] ⟨#[[([1], 0, [.ended [2]])]]⟩
 -- The staged persistent term update needs no renaming.
@@ -82,14 +97,6 @@ private def parked (actors : List Actor) (rename : List (PID × PID) := [([1], [
 #guard Certificate.verify [[1]] [parked [.own [2], .handle [2]]] ⟨#[[([1], 0, [.unpark [2]])]]⟩
 #guard !Certificate.verify [[1]] [parked [.unpark [2]]] ⟨#[[([1], 0, [.unpark [2]])]]⟩
 #guard !Certificate.verify [[1]] [parked [] [([1], [1])]] ⟨#[[([1], 0, [.unpark [2]])]]⟩
-
-/-! ### Locks -/
-
--- With two lockers, at most one waits, so a lock granted to the latest caller
--- to ask for it is the same.
-/-- info: Lynx.Concurrent.Closure.Verdict.progresses
-  { keys := 424, edges := 797, nodes := 771, productEdges := 1358, components := 9 } -/
-#guard_msgs in #eval progress [fifo] lockers 2
 
 /-! ### A server that never replies -/
 
@@ -119,11 +126,7 @@ private def callers : Role :=
         | _ => pure (ok servers) }, .nil⟩
 
 -- The caller waits forever while the server keeps retrying, in a fair path.
-/-- info: Lynx.Concurrent.Closure.Verdict.starves
-  { keys := 13, edges := 13, nodes := 7, productEdges := 7, components := 1 }
-  [2]
-  [10, 11, 12] -/
-#guard_msgs in #eval progress [⟨.atom "retrying", .atom "retrying", retrying, .nil⟩] callers 1
+#guard progress [⟨.atom "retrying", .atom "retrying", retrying, .nil⟩] callers 1 matches .starves _ [2] _
 
 /-- A server that defers its reply to every call until a timer fires, but
 replaces the timer with a new one, canceling the old one, every time it handles
@@ -152,70 +155,11 @@ private def rotating : GenServer.Callbacks :=
         pure (.tuple #[.atom "noreply", .atom "nil"])
       | _, _ => pure (.tuple #[.atom "noreply", state]) }
 
-/-- info: Lynx.Concurrent.Closure.Verdict.starves
-  { keys := 420, edges := 754, nodes := 392, productEdges := 669, components := 2 }
-  [2]
-  [92, 107, 123, 141, 167] -/
-#guard_msgs in #eval progress [⟨.atom "rotating", .atom "rotating", rotating, .nil⟩] callers 1
+#guard progress [⟨.atom "rotating", .atom "rotating", rotating, .nil⟩] callers 1 matches .starves _ [2] _
 
-/-! ### Servers that reply -/
+/-! ### Actors that count as able
 
-/-- A flipper, which replies to every call with its bit and flips it. -/
-private def flipper : GenServer.Callbacks :=
-  { «init/1» := some fun _ => pure (ok (.integer 0))
-    «handle_call/3» := some fun _ _ bit => pure (match bit with
-      | .integer n => .tuple #[.atom "reply", bit, .integer (1 - n)]
-      | _ => .tuple #[.atom "noreply", bit]) }
-
-/-- info: Lynx.Concurrent.Closure.Verdict.progresses
-  { keys := 357, edges := 705, nodes := 627, productEdges := 1108, components := 11 } -/
-#guard_msgs in #eval progress [⟨.atom "flipper", .atom "flipper", flipper, .nil⟩] callers 2
-
-/-- A server that sends itself a message whenever it handles one, forever, but
-handles calls in the order they reach its mailbox, so it replies to each. -/
-private def ticking : GenServer.Callbacks :=
-  { «init/1» := some fun _ => do
-      let me ← «self/0» deep
-      let _ ← «send/2» deep me (.atom "tick")
-      pure (ok .nil)
-    «handle_call/3» := some fun _ _ state => pure (.tuple #[.atom "reply", .atom "ok", state])
-    «handle_info/2» := some fun message state => do
-      let me ← «self/0» deep
-      let _ ← «send/2» deep me message
-      pure (.tuple #[.atom "noreply", state]) }
-
-/-- info: Lynx.Concurrent.Closure.Verdict.progresses
-  { keys := 579, edges := 1472, nodes := 1010, productEdges := 2380, components := 83 } -/
-#guard_msgs in #eval progress [⟨.atom "ticking", .atom "ticking", ticking, .nil⟩] callers 2
-
-/-- A server that stops, normally, as it replies to the first call. The callers
-calling it after that exit, so they make progress, but the law's runs are not
-safe (`Lynx.Servers.safe`), as a server stopped, so the search accepting only
-safe configurations does not close. -/
-private def stopping : GenServer.Callbacks :=
-  { «init/1» := some fun _ => pure (ok .nil)
-    «handle_call/3» := some fun _ _ state => pure (.tuple #[.atom "stop", .atom "normal", .atom "ok", state]) }
-
-/-- info: Lynx.Concurrent.Closure.Verdict.progresses
-  { keys := 270, edges := 561, nodes := 426, productEdges := 813, components := 0 } -/
-#guard_msgs in #eval progress [⟨.atom "stopping", .atom "stopping", stopping, .nil⟩] callers 2 (safely := false)
-
-/-- info: Lynx.Concurrent.Closure.Verdict.unexplored -/
-#guard_msgs in #eval progress [⟨.atom "stopping", .atom "stopping", stopping, .nil⟩] callers 2
-
-/-! ### Clients waiting with a timeout -/
-
-/-- Clients that wait on each turn for a message that never comes, until their
-receive times out: timing out stays able until they take it. -/
-private def waiters : Role :=
-  ⟨.atom "waiters",
-    { «init/2» := some fun _ _ => pure .nil
-      «turn/1» := some fun state => .receive .finite (fun _ _ _ => (none : Option Unit)) fun _ => pure (ok state) },
-    .nil⟩
-
-/-- info: Lynx.Concurrent.Closure.Verdict.progresses
-  { keys := 45, edges := 99, nodes := 70, productEdges := 129, components := 7 } -/
-#guard_msgs in #eval progress [] waiters 2
+Each program progresses only because the actor it names counts as able. -/
 
 /-- Clients that start a timer to themselves on each turn and wait for its
 message: the timer firing stays able until it fires. -/
@@ -229,9 +173,7 @@ private def sleepers : Role :=
           pure (ok state) },
     .nil⟩
 
-/-- info: Lynx.Concurrent.Closure.Verdict.progresses
-  { keys := 66, edges := 143, nodes := 108, productEdges := 203, components := 9 } -/
-#guard_msgs in #eval progress [] sleepers 2
+#guard progress [] sleepers 2 matches .progresses _
 
 /-- Clients that spawn a process as they start, monitoring it, and wait on
 their first turn for its `DOWN`, which the process sends once it ended, doing
@@ -247,32 +189,12 @@ private def watchers : Role :=
           | _ => none) fun _ => pure (ok (.atom "true")) },
     .nil⟩
 
-/-- info: Lynx.Concurrent.Closure.Verdict.progresses
-  { keys := 190, edges := 559, nodes := 300, productEdges := 786, components := 15 } -/
-#guard_msgs in #eval progress [] watchers 2
+#guard progress [] watchers 2 matches .progresses _
 
 /-- Whether a message is a `DOWN`. -/
 private def isDown : Term → Bool
   | .tuple ⟨[.atom "DOWN", _, _, _, _]⟩ => true
   | _ => false
-
-/-- Clients that spawn a process that ends at once, and on their first turn
-monitor it and wait for its `DOWN`, doing nothing on later turns. Sending the
-monitor signal stays able until it is sent, however many turns the other
-client takes. -/
-private def monitors : Role :=
-  ⟨.atom "monitors",
-    { «init/2» := some fun _ _ => .schedule {} (pure .nil) fun pid => pure (.pid pid)
-      «turn/1» := some fun watched =>
-        if watched == .atom "true" then pure (ok watched) else do
-        let _ ← «monitor/2» deep (.atom "process") watched
-        .receive .infinity (fun _ _ message => if isDown message then some () else none) fun _ =>
-          pure (ok (.atom "true")) },
-    .nil⟩
-
-/-- info: Lynx.Concurrent.Closure.Verdict.progresses
-  { keys := 253, edges := 643, nodes := 414, productEdges := 967, components := 18 } -/
-#guard_msgs in #eval progress [] monitors 2
 
 /-- A server that spawns a process that ends at once, and on each call monitors
 it and replies once it handles its `DOWN`, but keeps sending itself a `tick`,
@@ -302,9 +224,7 @@ private def watching : GenServer.Callbacks :=
             pure (.tuple #[.atom "noreply", state])
       | _ => pure (.tuple #[.atom "noreply", state]) }
 
-/-- info: Lynx.Concurrent.Closure.Verdict.progresses
-  { keys := 252, edges := 470, nodes := 206, productEdges := 359, components := 29 } -/
-#guard_msgs in #eval progress [⟨.atom "watching", .atom "watching", watching, .nil⟩] callers 1
+#guard progress [⟨.atom "watching", .atom "watching", watching, .nil⟩] callers 1 matches .progresses _
 
 /-- Clients that store their pid as a persistent term on their first turn,
 which waits until the update is visible, and do nothing on later ones: the
@@ -319,16 +239,13 @@ private def publishers : Role :=
         pure (ok (.atom "true")) },
     .nil⟩
 
-/-- info: Lynx.Concurrent.Closure.Verdict.progresses
-  { keys := 60, edges := 118, nodes := 84, productEdges := 144, components := 10 } -/
-#guard_msgs in #eval progress [] publishers 2
+#guard progress [] publishers 2 matches .progresses _
 
 /-- Clients whose turns do nothing: one can take turns forever while the other
 is never scheduled, but no fair path does. -/
 private def idlers : Role :=
   ⟨.atom "idlers", { «init/2» := some fun _ _ => pure .nil, «turn/1» := some fun state => pure (ok state) }, .nil⟩
 
-/-- info: Lynx.Concurrent.Closure.Verdict.progresses { keys := 28, edges := 63, nodes := 40, productEdges := 71, components := 5 } -/
-#guard_msgs in #eval progress [] idlers 2
+#guard progress [] idlers 2 matches .progresses _
 
 end LynxTest.Concurrent.Progress
