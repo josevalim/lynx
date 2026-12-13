@@ -99,11 +99,6 @@ defmodule Lynx.Translation do
                       {String.to_atom(module), String.to_atom(function), String.to_integer(arity)}
                     end)
 
-  @doc """
-  The built-ins that observe pids or references beyond equality, as
-  `{module, function, arity}`, which have marked variants (see `new/1`).
-  Code reached by laws over any number of turns calls all of them.
-  """
   def marked_builtins, do: MapSet.new(@marked_builtins)
 
   for {module, functions} <- @modules,
@@ -164,7 +159,6 @@ defmodule Lynx.Translation do
     }
   end
 
-  @doc "Adds a BEAM binary or {file, Core Erlang module} as source to avoid disk lookup."
   def add(%__MODULE__{} = translation, {file, core}) when is_binary(file) do
     name = core |> :cerl.module_name() |> :cerl.atom_val()
     put_in(translation.modules[name], module_data(file, core))
@@ -175,22 +169,6 @@ defmodule Lynx.Translation do
     put_in(translation.modules[name], module)
   end
 
-  @doc """
-  Translates the given laws of a module and their reachable helpers.
-
-  Each law is a map with `:name` (`{name, vars}`, with `Lynx.Var` arguments),
-  one of `:ensures` and `:reaches` (the predicate function name), an
-  optional `:requires` (the precondition function name), and `:proof` (a binary
-  or `Lynx.Lean`). Laws over servers also have `:servers` and `:clients`, keyword
-  lists from names to `{module, argument}`, `:bound` (`[turns: k,
-  instances: n]`, `[turns: :infinity, instances: n]` or `:infinity`, both for
-  a law stating no property of its own, the former with an optional
-  `fairness: false` to state only that its runs are safe, and not that its
-  clients progress in every fair run), and optional `:invariants`, a list of
-  `{server name, function name}`, each a property of that server's state
-  checked by its loop.
-  Laws keep their order, so proofs may use the laws before them.
-  """
   def verify(%__MODULE__{} = translation, name, laws) when is_atom(name) and is_list(laws) do
     laws = Enum.map(laws, &law!/1)
 

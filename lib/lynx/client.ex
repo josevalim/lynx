@@ -4,9 +4,7 @@ defmodule Lynx.Client do
 
   A client is a process that runs its module's callbacks: `c:init/2` once, then
   `c:turn/1` for each of its turns, up to its budget of turns. It exits with
-  reason `:normal` once they are used. In a law over any number of turns, a
-  client may also exit with reason `:normal` before any of its turns, which the
-  law checks along with every other choice.
+  reason `:normal` once they are used.
 
   `use Lynx.Client` declares the behaviour and imports `choose/1` and
   `choices/1`, which a client uses to try every alternative in a law.
@@ -34,14 +32,9 @@ defmodule Lynx.Client do
   Takes one turn of the client from its state.
 
   Return `{:ok, state}` to continue with the new state, or
-  `{:stop, reason, state}` to exit with `reason`. Any other return exits with
-  `{:bad_return_value, value}`. In a law, stopping is never a failure, whatever
-  the reason, while raising or any other return fails the law.
-
-  A law over a finite number of turns runs every client for all of them. A
-  client that may stop earlier says so, which the law then checks along with
-  every other choice (a law over any number of turns already lets each client
-  stop with reason `:normal` before any of its turns):
+  `{:stop, reason, state}` to exit with `reason`. In a law, stopping is never
+  a failure, whatever the reason, while raising or any other return fails the law.
+  Any other return exits with `{:bad_return_value, value}`. 
 
       choices do
         :work -> {:ok, work(state)}
