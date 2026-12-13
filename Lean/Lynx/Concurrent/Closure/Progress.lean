@@ -35,11 +35,10 @@ the others out only makes the check report more. The verdict comes with a
 certificate (`Certificate`), which a small check of its own accepts
 (`Certificate.verify`).
 
-Exploring every step of every key (`Fixed.reduce` off), as `progressChecked`
-does, the check is sound (`Lynx.Concurrent.Closure.progress_sound`). With
-`reduce`, the closure graph takes forced steps earlier than a run may, and
-nothing proves the check sound yet: these two actors are the ones that would
-stay able in a run until it takes those steps too (`takes`). -/
+Taking forced steps alone (`Fixed.reduce`), as `progressChecked` does, the
+check is sound (`Lynx.Concurrent.Closure.progress_sound`). The closure graph
+then takes forced steps earlier than a run may, and these two actors are the
+ones that stay able in a run until it takes those steps too (`takes`). -/
 
 namespace Lynx.Concurrent.Closure
 
@@ -156,10 +155,10 @@ Other processes' steps that the graph takes earlier, forced ones, send no
 signal, so they queue nothing it awaits. Along a path that takes neither its
 own steps nor its handling, from some node on, a fair run therefore handles
 those signals in finite time, as handling them stays able until then, and
-from then on it can time out wherever the graph can. This is what a proof of
-the check with `Fixed.reduce` must show of timing out. Exploring every step of
-every key, as the proven check does, no signal is handled early, and counting
-handling as taking a process's own steps only makes the check report more. -/
+from then on it can time out wherever the graph can, as the proof of the check
+shows (`Lynx.Concurrent.Closure.progress_sound`). Exploring every step of every
+key (`Fixed.reduce` off), no signal is handled early, and counting handling as
+taking a process's own steps only makes the check report more. -/
 def takes (actors : List Actor) (actor : Actor) : Bool :=
   Kernel.contains actors actor || match actor with
     | .own processId => Kernel.contains actors (.handle processId)
@@ -369,12 +368,12 @@ def productVerdict (clients : List PID) (keys : Array (Config Term × List Actor
 /-- Whether every client of `clients` progresses in every fair path of a
 program (`Lynx.Concurrent.Path.Fair`), over its closure graph, as `closed`
 explores it from where `withStart` starts it, finding at most `budget` keys:
-its verdict. Only its verdict exploring every step of every key, the default,
-is proven sound (`progressChecked`). With `reduce`, it takes forced steps
-alone, which nothing proves sound yet. -/
+its verdict. It takes forced steps alone, unless `reduce` is off, when it
+explores every step of every key, as the audit of the reduction compares. Its
+verdict taking them alone is proven sound (`progressChecked`). -/
 public def progressCheck (computation : Result Term) (accept : Config Term → Bool) (budget : Nat)
     (clients : List PID) (time : Nat → Nat := fun _ => 0) (stuck : Config Term → Bool := fun _ => true)
-    (groups : List (List Nat) := []) (reduce : Bool := false) : Verdict :=
+    (groups : List (List Nat) := []) (reduce : Bool := true) : Verdict :=
   withStart computation time groups reduce .unexplored
     (fun checked verdict => if checked then verdict else .unexplored)
     fun elapsed roots fixed start =>
@@ -395,8 +394,8 @@ public def progressCheck (computation : Result Term) (accept : Config Term → B
 
 /-- Whether the progress check finds that every client of `clients`
 progresses (`progressCheck`), which proves that the closure search closes
-over the program's runs exploring every step of every key, and that every
-client progresses in every fair path (`Lynx.Servers.progressing_of_closed`). -/
+over the program's runs, and that every client progresses in every fair path
+(`Lynx.Servers.progressing_of_closed`). -/
 public def progressChecked (computation : Result Term) (accept : Config Term → Bool) (budget : Nat)
     (clients : List PID) (time : Nat → Nat := fun _ => 0) (stuck : Config Term → Bool := fun _ => true)
     (groups : List (List Nat) := []) : Bool :=

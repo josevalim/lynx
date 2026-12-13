@@ -7,9 +7,11 @@ meta import LynxTest.Concurrent.Progress.Common
 meta import Lynx.Modules.Erlang.erlang
 
 /-! An executable audit of the forced-step reduction for the progress check:
-exploring every step of every key and taking forced steps alone
-(`Lynx.Concurrent.Closure.Fixed.reduce`) reach the same verdict on small
-laws, starving or progressing. -/
+taking forced steps alone (`Lynx.Concurrent.Closure.Fixed.reduce`), as the
+proven check does, and exploring every step of every key reach the same
+verdict on small laws, starving or progressing. The proof covers the verdicts
+that every client progresses, and this audit that the reduction finds starving
+clients alike. -/
 
 namespace LynxTest.Concurrent.Progress.Reduction
 open Lynx Lynx.Concurrent Lynx.Servers Lynx.Concurrent.Closure Erlang.erlang LynxTest.Concurrent.Progress
@@ -74,9 +76,9 @@ private def idlers : Role :=
   ⟨.atom "idlers", { «init/2» := some fun _ _ => pure .nil, «turn/1» := some fun state => pure (ok state) }, .nil⟩
 
 #guard agree (progress [⟨.atom "retrying", .atom "retrying", retrying, .nil⟩] callers 1)
-  (progress [⟨.atom "retrying", .atom "retrying", retrying, .nil⟩] callers 1 (reduce := true))
-#guard agree (progress [] waiters 2) (progress [] waiters 2 (reduce := true))
-#guard agree (progress [] sleepers 2) (progress [] sleepers 2 (reduce := true))
-#guard agree (progress [] idlers 2) (progress [] idlers 2 (reduce := true))
+  (progress [⟨.atom "retrying", .atom "retrying", retrying, .nil⟩] callers 1 (reduce := false))
+#guard agree (progress [] waiters 2) (progress [] waiters 2 (reduce := false))
+#guard agree (progress [] sleepers 2) (progress [] sleepers 2 (reduce := false))
+#guard agree (progress [] idlers 2) (progress [] idlers 2 (reduce := false))
 
 end LynxTest.Concurrent.Progress.Reduction

@@ -468,17 +468,21 @@ private def shortestPath {α : Type} [BEq α] [Hashable α] (successors : α →
       search parents fuel queue next
   search {} 10000000 [source] []
 
-/-- Follow, from a configuration, one step for each choice of `picks`: the
-first step whose edge (`Lynx.Concurrent.Closure.edgeOf`) the choice accepts.
-Gives the events of the steps and where they end, unless a choice accepts
-none. -/
+/-- Follow, from a configuration, one edge for each choice of `picks`: the
+first step whose edge (`Lynx.Concurrent.Closure.edgeOf`) the choice accepts,
+and the forced steps of its chain. Gives the events of the steps and where
+they end, unless a choice accepts none. -/
 private def replay (fixed : Fixed) (seen : Std.HashMap Canonical.Key Nat) :
     Config Term × Hist → List (Edge → Bool) → List Event → Option (List Event × Config Term × Hist)
   | pair, [], events => some (events.reverse, pair)
   | (config, hist), pick :: picks, events =>
     match config.taggedSteps.find? fun step =>
         (Closure.edgeOf fixed seen config hist step).any fun (edge, _) => pick edge with
-    | some step => replay fixed seen (Closure.stepped config hist step fixed.fresh) picks (step.2.1 :: events)
+    | some step =>
+      -- The step, then the forced steps of its chain, as the edge takes them.
+      match Closure.chainTrace fixed fixed.chainFuel (Closure.stepped config hist step fixed.fresh) [] with
+      | some (latest, last) => replay fixed seen last picks (latest ++ step.2.1 :: events)
+      | none => none
     | none => none
 
 /-- Steps, one per line and numbered, but those other processes cannot observe. -/
@@ -546,13 +550,11 @@ does not hold, or `none` when every client progresses. -/
 def reportProgress (computation : Result Term) (accept : Config Term → Bool) (budget : Nat)
     (clients : List PID) (time : Nat → Nat := fun _ => 0) (stuck : Config Term → Bool := fun _ => true)
     (groups : List (List Nat) := []) : Option String :=
-  let unexplored := s!"The progress check explores every step of every configuration, rather than taking \
-    alone the steps every run can take first, and its closure search did not close. It fails, as \
+  let unexplored := s!"The progress check's closure search did not close. It fails, as \
     `Lynx.Servers.safely_of_closed` does, when a configuration it reaches is not accepted, or when it finds \
-    more than its budget of {budget} keys: if the law holds without `progress: true`, give it a larger \
-    budget, as `(budget := n)`."
+    more than its budget of {budget} keys: give it a larger budget, as `(budget := n)`."
   -- One exploration, for the verdict and the run, as `progressCheck` computes it.
-  Closure.withStart computation time groups false (some unexplored)
+  Closure.withStart computation time groups true (some unexplored)
     (fun checked report => if checked then report else some unexplored)
     fun elapsed roots fixed startKey =>
       match Closure.explore elapsed roots fixed accept stuck budget (budget + 1) [startKey]

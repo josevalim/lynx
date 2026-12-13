@@ -228,14 +228,8 @@ theorem forced_keeps {elapsed : PID → Nat → Nat} {state : State} {tasks : Li
       ListRel (fun entry entry' => entry.1 = entry'.1 ∧ (entry.2.loop.spent = true → entry'.2.loop.spent = true))
         tasks tasks' := by
   obtain ⟨processId, kind⟩ := Key.kind_of_takenAlone alone
-  obtain ⟨process, process', task, task', found, children, lookup, spent, rfl⟩ :
-      ∃ process process' task task', state.record processId = some process ∧ process'.children = process.children ∧
-        Kernel.lookup processId tasks = some task ∧ (task.loop.spent = true → task'.loop.spent = true) ∧
-        next = .running (state.set processId process') (rewriteTask processId (fun _ => [(processId, task')]) tasks)
-          finished false := by
-    rcases kind with rfl | rfl
-    · exact Config.own_forced_next reachable forced
-    · exact Config.handle_forced_next reachable forced
+  obtain ⟨process, process', task, task', found, children, lookup, spent, rfl, -⟩ :=
+    Config.alone_forced_next reachable forced kind
   refine ⟨_, _, rfl, rfl, ?_, rewriteTask_spent spent lookup⟩
   simp only [State.process, State.record_set]
   split

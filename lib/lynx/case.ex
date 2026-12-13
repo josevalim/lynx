@@ -647,10 +647,10 @@ defmodule Lynx.Case do
   the lock in turn forever while the third waits, and `lynx_counterexample`
   reports the starved client and the steps that repeat forever.
 
-  The check explores every step of every configuration, rather than taking
-  the steps every run can take first alone, so it explores more
-  configurations than the safety check alone, and may need a larger
-  `(budget := n)`. It also counts only a process's own steps and its handling
+  The check explores the configurations the safety check explores, taking
+  alone the steps every run can take first, and then searches the graph of
+  their steps for a client that may wait forever, so it takes longer than the
+  safety check alone. It counts only a process's own steps and its handling
   of signals as actors fairness makes step, so it may report a client that a
   fair run serves through another actor: a client waiting on a timer that
   never fires, on an exit signal or `DOWN` from a process that ended, which

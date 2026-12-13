@@ -5,6 +5,7 @@ public import Lynx.Concurrent.Closure.Progress
 import all Lynx.Servers.Closed
 import all Lynx.Concurrent.Closure
 import all Lynx.Concurrent.Closure.Fairness
+import all Lynx.Concurrent.Closure.Reduced
 
 public section
 
@@ -24,10 +25,9 @@ servers. -/
 
 /-- A law's runs are safe, and its clients progress in every fair path
 (`progressing`), when the progress check (`Lynx.Concurrent.Closure.progressCheck`)
-finds that they do, exploring every step of every key, accepting only
-configurations that are safe and never read the time a timer yet to fire had
-left, and finding those without steps done, with the root's equivariance and
-ghosts as `safely_of_closed` needs them. -/
+finds that they do, accepting only configurations that are safe and never read
+the time a timer yet to fire had left, and finding those without steps done,
+with the root's equivariance and ghosts as `safely_of_closed` needs them. -/
 theorem progressing_of_closed {computation : Result} {servers : Nat} {roles : List Nat} {budget : Nat}
     (checks : Closure.progressChecked computation
       (fun config => safe servers roles.sum config && config.uncanceled) budget (clientsOf servers roles.sum)
