@@ -646,8 +646,9 @@ defmodule Lynx.TranslationTest do
       refute Map.has_key?(second, "invariant")
 
       # What a law whose clients take any number of turns states each server
-      # settles into is encoded with the server as its invariant is.
-      settling = settling(law, b: :invariant)
+      # settles into, or returns to, is encoded with the server as its
+      # invariant is.
+      settling = law |> settling(b: :invariant) |> settling([b: :invariant], :infinitely_often)
 
       files =
         Translation.new()
@@ -663,7 +664,8 @@ defmodule Lynx.TranslationTest do
                    "servers" => [
                      %{
                        "invariant" => %{"name" => "invariant"},
-                       "eventually_always" => %{"name" => "invariant", "purity" => "pure"}
+                       "eventually_always" => %{"name" => "invariant", "purity" => "pure"},
+                       "infinitely_often" => %{"name" => "invariant", "purity" => "pure"}
                      },
                      second
                    ]
@@ -677,6 +679,7 @@ defmodule Lynx.TranslationTest do
                )
 
       refute Map.has_key?(second, "eventually_always")
+      refute Map.has_key?(second, "infinitely_often")
 
       concurrent =
         cerl("""
@@ -697,8 +700,12 @@ defmodule Lynx.TranslationTest do
       for {laws, purity} <- [{concurrent, "concurrent"}, {sequential, "sequential"}],
           {law, what} <- [
             {law, ":invariants"},
-            {Map.delete(%{settling | servers: [b: {:server, nil}]}, :invariants),
-             ":eventually_always"}
+            {Map.drop(%{settling | servers: [b: {:server, nil}]}, [:invariants, :infinitely_often]),
+             ":eventually_always"},
+            {Map.drop(%{settling | servers: [b: {:server, nil}]}, [
+               :invariants,
+               :eventually_always
+             ]), ":infinitely_often"}
           ] do
         assert_raise CompileError, ~r/#{what} invariant may only .* but it is #{purity}$/, fn ->
           Translation.new()
@@ -811,6 +818,12 @@ defmodule Lynx.TranslationTest do
                | bound: [turns: :infinity, instances: 2, fairness: false]
              },
              "law law :eventually_always requires bound [turns: :infinity, instances: n], " <>
+               "without fairness: false"},
+            {settling(law, [other: :invariant], :infinitely_often),
+             "law law :infinitely_often must map names in its :servers to function names, " <>
+               "got: {:other, :invariant}"},
+            {Map.put(law, :infinitely_often, counter: :invariant),
+             "law law :infinitely_often requires bound [turns: :infinity, instances: n], " <>
                "without fairness: false"}
           ] do
         assert_raise ArgumentError, message, fn ->
@@ -2492,11 +2505,13 @@ defmodule Lynx.TranslationTest do
     on_exit(fn -> :code.del_path(path) end)
   end
 
-  # A law over any number of turns stating what its servers settle into.
-  defp settling(law, settles) do
+  # A law over any number of turns stating what its servers settle into, or
+  # return to with `:infinitely_often`.
+  defp settling(law, settles, option \\ :eventually_always) do
     law
     |> Map.delete(:ensures)
-    |> Map.merge(%{bound: [turns: :infinity, instances: 2], eventually_always: settles})
+    |> Map.merge(%{bound: [turns: :infinity, instances: 2]})
+    |> Map.put(option, settles)
   end
 
   defp server_core do

@@ -12,6 +12,7 @@
 * A monitor of another process followed at once by a message to it is one step, as Erlang/OTP sends the monitor signal ahead of the message, which explores fewer configurations in laws over `GenServer` calls
 * Laws over any number of turns prove functions of many clauses that match on maps equivariant in time and memory linear in their clauses, which grew exponentially
 * Server laws with `bound: [turns: :infinity, instances: n]` accept `eventually_always: [server: expression]`, which states that the server's latest state satisfies the expression from some point on, forever, in every fair run, and when a run ends, as `history.reserved == []` catches a shop that forgets to monitor its buyers. `lynx_counterexample` reports a violation as a run that ends with the server in a state the expression rejects, or as the steps to a loop the run may repeat forever and the loop, naming the server and its state
+* Server laws with `bound: [turns: :infinity, instances: n]` accept `infinitely_often: [server: expression]`, which states that the server's latest state satisfies the expression again and again in every fair run, and when a run ends, for systems that never settle, such as a lock that must be free again and again. `lynx_counterexample` reports a violation as a run that ends with the server in a state the expression rejects, or as the steps to a loop the run may repeat forever and the loop, in which the server is never again in a state the expression accepts
 
 ### Potentially breaking changes
 

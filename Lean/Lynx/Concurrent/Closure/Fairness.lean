@@ -162,14 +162,15 @@ theorem _root_.List.mapM_getElem?_some {γ δ : Type _} {f : γ → Option δ} :
       exact List.mapM_getElem?_some rest' found
 
 /-- What a certificate checks of one key's entry for a client. -/
-private theorem verify_entry {clients : List PID} {keys : List (Config Term × List Actor × List Edge)}
-    {certificate : Certificate} (verified : certificate.verify clients keys = true) {index : Nat}
+private theorem verify_entry {nodes : Config Term → PID → Bool} {skips : Edge → List PID}
+    {keys : List (Config Term × List Actor × List Edge)}
+    {certificate : Certificate} (verified : certificate.verify nodes skips keys = true) {index : Nat}
     {config : Config Term} {able : List Actor} {edges : List Edge}
     (found : keys[index]? = some (config, able, edges)) :
-    (∀ client ∈ pidsOf config, client ∈ clients →
+    (∀ client ∈ pidsOf config, nodes config client = true →
       ∃ entry, List.lookup client (certificate.entries.getD index []) = some entry) ∧
     ∀ client rank starved, List.lookup client (certificate.entries.getD index []) = some (rank, starved) →
-      (∀ actor ∈ starved, actor ∈ able) ∧ ∀ edge ∈ edges, client ∉ edge.iterates →
+      (∀ actor ∈ starved, actor ∈ able) ∧ ∀ edge ∈ edges, client ∉ skips edge →
         ∀ client', List.lookup client edge.rename = some client' →
           ∀ rank' starved', List.lookup client' (certificate.entries.getD edge.target []) = some (rank', starved') →
             rank' ≤ rank ∧ (rank' = rank → starved ≠ [] ∧ ∀ actor ∈ starved, takes edge.actors actor = false ∧
@@ -182,7 +183,7 @@ private theorem verify_entry {clients : List PID} {keys : List (Config Term × L
   obtain ⟨complete, entries⟩ := each
   refine ⟨fun client alive member => ?_, fun client rank starved lookup => ?_⟩
   · rcases complete client alive with outside | present
-    · exact absurd member (by simpa using outside)
+    · rw [member] at outside; cases outside
     · exact present
   · obtain ⟨starvedAble, edged⟩ := entries (client, rank, starved) (mem_of_lookup lookup)
     refine ⟨starvedAble, fun edge inside waiting client' renames rank' starved' lookup' => ?_⟩
@@ -200,18 +201,19 @@ private theorem verify_entry {clients : List PID} {keys : List (Config Term × L
     | none => simp
     | some renamed => simp only [List.contains_iff_mem]; exact fun ⟨a, b⟩ => ⟨a, _, rfl, b⟩
 
-/-- A walk of a client's nodes of the product of the closure graph, along
-edges where it does not start its next turn, keeps, from some node on, an
-actor able at every node it passes, taken along none of its edges, and renamed
-along each into the next. -/
-theorem Certificate.walk {clients : List PID} {keys : List (Config Term × List Actor × List Edge)}
-    {certificate : Certificate} (verified : certificate.verify clients keys = true)
+/-- A walk of a process's nodes of the product of the closure graph, along
+edges that do not skip it, keeps, from some node on, an actor able at every
+node it passes, taken along none of its edges, and renamed along each into the
+next. -/
+theorem Certificate.walk {nodes : Config Term → PID → Bool} {skips : Edge → List PID}
+    {keys : List (Config Term × List Actor × List Edge)}
+    {certificate : Certificate} (verified : certificate.verify nodes skips keys = true)
     (index : Nat → Nat) (client : Nat → PID) (edge : Nat → Edge)
     (config : Nat → Config Term) (able : Nat → List Actor) (edges : Nat → List Edge)
     (found : ∀ n, keys[index n]? = some (config n, able n, edges n))
     (along : ∀ n, edge n ∈ edges n) (target : ∀ n, (edge n).target = index (n + 1))
-    (alive : ∀ n, client n ∈ pidsOf (config n)) (isClient : ∀ n, client n ∈ clients)
-    (waits : ∀ n, client n ∉ (edge n).iterates)
+    (alive : ∀ n, client n ∈ pidsOf (config n)) (isClient : ∀ n, nodes (config n) (client n) = true)
+    (waits : ∀ n, client n ∉ skips (edge n))
     (renamed : ∀ n, List.lookup (client n) (edge n).rename = some (client (n + 1))) :
     ∃ start, ∃ actor : Nat → Actor, ∀ n, start ≤ n → actor n ∈ able n ∧
       takes (edge n).actors (actor n) = false ∧ renameActor (edge n) (actor n) = some (actor (n + 1)) := by
@@ -919,26 +921,27 @@ theorem tagged_own {state : State} {tasks : List (PID × Task Term)} {finished :
        cases key)
     | cases key
 
-/-- Whether a request starts a loop's next turn with a state that has not
-settled, as the step that answers it shows (`Lynx.Concurrent.Event.unsettled`). -/
-def _root_.Lynx.Request.unsettling (query : Request) : Bool :=
-  (Event.request [] query (some .nil)).unsettled
+/-- Whether a request starts a loop's next turn with an argument `select`
+picks, as the step that answers it shows (`Lynx.Concurrent.Event.marks`). -/
+def _root_.Lynx.Request.starting (select : Term → Bool) (query : Request) : Bool :=
+  (Event.request [] query (some .nil)).marks select
 
-/-- Whether a process is about to start its loop's next turn with a state that
-has not settled. -/
-def _root_.Lynx.Concurrent.Task.unsettling {α : Type} (task : Task α) : Bool :=
+/-- Whether a process is about to start its loop's next turn with an argument
+`select` picks. -/
+def _root_.Lynx.Concurrent.Task.starting {α : Type} (select : Term → Bool) (task : Task α) : Bool :=
   match task.wait, task.computation with
-  | none, .request query _ => query.unsettling
+  | none, .request query _ => query.starting select
   | _, _ => false
 
-theorem request_unsettled (processId : PID) (query : Request) (reply : Option Term) :
-    (Event.request processId query reply).unsettled = (query.unsettling && reply.isSome) := by
-  cases query <;> cases reply <;> simp [Event.unsettled, Request.unsettling]
+theorem request_marks (select : Term → Bool) (processId : PID) (query : Request) (reply : Option Term) :
+    (Event.request processId query reply).marks select = (query.starting select && reply.isSome) := by
+  cases query <;> cases reply <;> simp [Event.marks, Request.starting]
 
-/-- A process's own step starts its next turn with a state that has not
-settled exactly when it is about to. -/
-theorem own_unsettled {state : State} {processId : PID} {task : Task Term} {transition : Transition Term}
-    (mem : transition ∈ task.own state processId) : transition.event.unsettled = task.unsettling := by
+/-- A process's own step starts its next turn with an argument `select`
+picks exactly when it is about to. -/
+theorem own_marks {select : Term → Bool}
+    {state : State} {processId : PID} {task : Task Term} {transition : Transition Term}
+    (mem : transition ∈ task.own state processId) : transition.event.marks select = task.starting select := by
   rcases task with ⟨computation, finish, wait, loop⟩
   cases wait with
   | some w => simp [Task.own] at mem
@@ -946,7 +949,7 @@ theorem own_unsettled {state : State} {processId : PID} {task : Task Term} {tran
   cases computation with
   | request query next =>
     simp only [Task.own] at mem
-    have plain : (⟨.request query next, finish, none, loop⟩ : Task Term).unsettling = query.unsettling := rfl
+    have plain : (⟨.request query next, finish, none, loop⟩ : Task Term).starting select = query.starting select := rfl
     rw [plain]
     split at mem
     · split at mem
@@ -955,33 +958,35 @@ theorem own_unsettled {state : State} {processId : PID} {task : Task Term} {tran
         obtain ⟨rfl, -⟩ := State.fusedSend_eq_some fused
         rfl
       simp only [List.mem_singleton] at mem; subst mem
-      show (Event.request processId query (some _)).unsettled = _
-      rw [request_unsettled]
+      show (Event.request processId query (some _)).marks select = _
+      rw [request_marks]
       simp
     all_goals first
       | (simp only [List.mem_singleton] at mem; subst mem
          rename_i answered
-         show (Event.request processId query none).unsettled = _
-         rw [request_unsettled]
+         show (Event.request processId query none).marks select = _
+         rw [request_marks]
          simp only [Option.isSome_none, Bool.and_false]
-         cases query <;> simp_all [Request.unsettling, Event.unsettled, State.request])
+         cases query <;> simp_all [Request.starting, Event.marks, State.request])
       | (simp at mem)
-  | receive timeout select next =>
+  | receive timeout selector next =>
     simp only [Task.own] at mem
     split at mem
-    · simp at mem; subst mem; simp [Event.unsettled, Task.unsettling]
+    · simp at mem; subst mem; simp [Event.marks, Task.starting]
     · repeat' split at mem
       all_goals first
         | simp at mem; done
-        | (simp at mem; subst mem; simp [Event.unsettled, Task.unsettling])
+        | (simp at mem; subst mem; simp [Event.marks, Task.starting])
   | error e => cases e <;> simp [Task.own, Task.returned, Task.ended] at mem <;> subst mem <;>
-      simp [Event.unsettled, Task.unsettling]
-  | _ => simp [Task.own, Task.returned, Task.ended] at mem <;> subst mem <;> simp [Event.unsettled, Task.unsettling]
+      simp [Event.marks, Task.starting]
+  | _ => simp [Task.own, Task.returned, Task.ended] at mem <;> subst mem <;> simp [Event.marks, Task.starting]
 
-/-- A process renamed is about to start its next turn with a state that has not
-settled as the other is. -/
-theorem unsettling_renamed {ρ : Renaming} {owner : PID} {outcome : Term → Term → Prop} {task task' : Task Term}
-    (renamed : TaskRenamed ρ owner outcome task task') : task'.unsettling = task.unsettling := by
+/-- A process renamed is about to start its next turn with an argument `select`
+picks as the other is. -/
+theorem starting_renamed {select : Term → Bool}
+    {ρ : Renaming} {owner : PID} {outcome : Term → Term → Prop} {task task' : Task Term}
+    (keeps : Renaming.Keeps select) (renamed : TaskRenamed ρ owner outcome task task') :
+    task'.starting select = task.starting select := by
   obtain ⟨computation, finish, wait, loop⟩ := task
   obtain ⟨computation', finish', wait', loop'⟩ := task'
   obtain ⟨related, computes, -, waits, -⟩ := renamed
@@ -989,38 +994,41 @@ theorem unsettling_renamed {ρ : Renaming} {owner : PID} {outcome : Term → Ter
   cases waits with
   | some => rfl
   | none =>
-    cases computes <;> simp_all [Task.unsettling, Renaming.request]
+    cases computes <;> simp_all [Task.starting, Renaming.request]
     rename_i query _ _ _
-    cases query <;> simp_all [Request.unsettling, Event.unsettled, unsettledArgument_rename]
+    cases query <;> simp_all [Request.starting, Event.marks]
+    exact keeps _ _
 
 /-- A process below another is about to start its next turn with a state that
 has not settled only if the other is. -/
-theorem unsettling_below {counts : Counts} {task task' : Task Term} (below : TaskBelow counts task task')
-    (unsettling : task.unsettling = true) : task'.unsettling = true := by
+theorem starting_below {select : Term → Bool}
+    {counts : Counts} {task task' : Task Term} (below : TaskBelow counts task task')
+    (starting : task.starting select = true) : task'.starting select = true := by
   cases below with
   | same =>
-    revert unsettling
+    revert starting
     rename_i computation _ wait _ _ _
     rcases wait with _ | ⟨_, _⟩ <;> cases computation <;> exact id
   | idle waits =>
-    rcases waits with rfl | rfl <;> simp [Task.unsettling, Request.unsettling, Event.unsettled] at unsettling
+    rcases waits with rfl | rfl <;> simp [Task.starting, Request.starting, Event.marks] at starting
 
-/-- A step whose event starts a process's next turn with a state that has not
-settled is that process's own step, which is about to. -/
-theorem tagged_unsettled {state : State} {tasks : List (PID × Task Term)} {finished : Option (Except Exception Term)}
+/-- A step whose event starts a process's next turn with an argument `select`
+picks is that process's own step, which is about to. -/
+theorem tagged_marks {select : Term → Bool}
+    {state : State} {tasks : List (PID × Task Term)} {finished : Option (Except Exception Term)}
     {key : Key} {event : Event} {next : Config Term} {forced : Bool}
     (mem : (key, event, next, forced) ∈ (Config.running state tasks finished false).taggedSteps)
-    (unsettled : event.unsettled = true) :
-    ∃ processId task, key = .own processId ∧ (processId, task) ∈ tasks ∧ task.unsettling = true := by
+    (marked : event.marks select = true) :
+    ∃ processId task, key = .own processId ∧ (processId, task) ∈ tasks ∧ task.starting select = true := by
   simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
     Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap,
     Prod.mk.injEq] at mem
   rcases mem with ((((⟨⟨before, ⟨processId', task⟩, after⟩, split, (own | choose) | handle⟩ |
     ⟨⟨_, _⟩, -, link | phase⟩) | ⟨⟨_, _⟩, -, unpark⟩) | ⟨_, -, -, rfl, -⟩) | ⟨_, -, -, rfl, -⟩)
   · obtain ⟨transition, inside, rfl, rfl, -, -⟩ := own
-    rw [own_unsettled inside] at unsettled
+    rw [own_marks inside] at marked
     exact ⟨processId', task, rfl, by rw [eq_of_mem_splits split]; exact List.mem_append_right _ List.mem_cons_self,
-      unsettled⟩
+      marked⟩
   · obtain ⟨⟨transition, index⟩, inside, -, rfl, -⟩ := choose
     rcases task with ⟨computation, finish, wait, loop⟩
     rcases wait with _ | ⟨_ | _ | _ | domain, next⟩
@@ -1028,34 +1036,34 @@ theorem tagged_unsettled {state : State} {tasks : List (PID × Task Term)} {fini
     have found := List.mem_zipIdx_iff_getElem?.mp inside
     simp only [List.getElem?_map, Option.map_eq_some_iff] at found
     obtain ⟨value, -, rfl⟩ := found
-    simp [Event.unsettled] at unsettled
+    simp [Event.marks] at marked
   · obtain ⟨transition, inside, -, rfl, -⟩ := handle
     have := handle_actor inside
-    revert unsettled this
-    cases transition.event <;> simp [Event.unsettled, Event.actor]
+    revert marked this
+    cases transition.event <;> simp [Event.marks, Event.actor]
   · obtain ⟨_, -, found⟩ := link
     simp only [Option.map_eq_some_iff, Prod.mk.injEq] at found
     obtain ⟨_, -, -, rfl, -⟩ := found
-    simp [Event.unsettled] at unsettled
+    simp [Event.marks] at marked
   · split at phase
     · simp only [List.mem_singleton, Prod.mk.injEq] at phase
       obtain ⟨-, rfl, -⟩ := phase
-      simp [Event.unsettled] at unsettled
+      simp [Event.marks] at marked
     · cases phase
   · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
     obtain ⟨_, -, -, rfl, -⟩ := unpark
-    simp [Event.unsettled] at unsettled
-  · simp [Event.unsettled] at unsettled
-  · simp [Event.unsettled] at unsettled
+    simp [Event.marks] at marked
+  · simp [Event.marks] at marked
+  · simp [Event.marks] at marked
 
 /-- A process's own step is the step of one of its tasks, which is about to
-start its next turn with a state that has not settled exactly when the step
+start its next turn with an argument `select` picks exactly when the step
 does. -/
-theorem tagged_own_task {state : State} {tasks : List (PID × Task Term)}
+theorem tagged_own_task {select : Term → Bool} {state : State} {tasks : List (PID × Task Term)}
     {finished : Option (Except Exception Term)} {processId : PID} {event : Event} {next : Config Term}
     {forced : Bool}
     (mem : (.own processId, event, next, forced) ∈ (Config.running state tasks finished false).taggedSteps) :
-    ∃ task, (processId, task) ∈ tasks ∧ event.unsettled = task.unsettling := by
+    ∃ task, (processId, task) ∈ tasks ∧ event.marks select = task.starting select := by
   simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
     Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap,
     Prod.mk.injEq] at mem
@@ -1065,7 +1073,7 @@ theorem tagged_own_task {state : State} {tasks : List (PID × Task Term)}
     simp only [Key.own.injEq] at keyed
     subst keyed
     exact ⟨task', by rw [eq_of_mem_splits split]; exact List.mem_append_right _ List.mem_cons_self,
-      own_unsettled possible⟩
+      own_marks possible⟩
   all_goals first
     | (obtain ⟨_, -, key, -⟩ := choose; cases key)
     | (obtain ⟨_, -, key, -⟩ := handle; cases key)
@@ -1083,13 +1091,13 @@ theorem tagged_own_task {state : State} {tasks : List (PID × Task Term)}
        cases key)
     | cases key
 
-/-- A process's own step starts its next turn with a state that has not
-settled exactly when the process is about to. -/
-theorem tagged_own_unsettled {state : State} {tasks : List (PID × Task Term)}
+/-- A process's own step starts its next turn with an argument `select`
+picks exactly when the process is about to. -/
+theorem tagged_own_marks {select : Term → Bool} {state : State} {tasks : List (PID × Task Term)}
     {finished : Option (Except Exception Term)} {processId : PID} {event : Event} {next : Config Term}
     {forced : Bool} {task : Task Term} (distinct : tasks.Pairwise fun entry entry' => entry.1 ≠ entry'.1)
     (mem : (.own processId, event, next, forced) ∈ (Config.running state tasks finished false).taggedSteps)
-    (inside : (processId, task) ∈ tasks) : event.unsettled = task.unsettling := by
+    (inside : (processId, task) ∈ tasks) : event.marks select = task.starting select := by
   obtain ⟨task', inside', same⟩ := tagged_own_task mem
   have := (lookup_of_mem distinct inside').symm.trans (lookup_of_mem distinct inside)
   simp only [Option.some.injEq] at this
@@ -1435,14 +1443,14 @@ theorem enables_of_task {state : State} {tasks : List (PID × Task Term)} {finis
 /-- The progress check finding that every client progresses closes the
 closure search over the program's runs. -/
 theorem closed_of_progressChecked {computation : Result Term} {accept stuck : Config Term → Bool} {budget : Nat}
-    {time : Nat → Nat} {clients : List PID} {groups : List (List Nat)} {settle : Bool}
-    (checks : progressChecked computation accept budget clients time stuck groups settle = true) :
+    {time : Nat → Nat} {clients : List PID} {groups : List (List Nat)} {settle recur : Bool}
+    (checks : progressChecked computation accept budget clients time stuck groups settle recur = true) :
     closed computation accept budget time stuck groups = true := by
   unfold progressChecked at checks
-  have holds : ∃ stats, progressCheck computation accept budget clients time stuck groups settle =
+  have holds : ∃ stats, progressCheck computation accept budget clients time stuck groups settle recur =
       .progresses stats := by
     revert checks
-    cases progressCheck computation accept budget clients time stuck groups settle <;> simp
+    cases progressCheck computation accept budget clients time stuck groups settle recur <;> simp
   unfold progressCheck at holds
   unfold closed
   refine withStart_imp (fun verdict : Verdict => ∃ stats, verdict = .progresses stats) (· = true)

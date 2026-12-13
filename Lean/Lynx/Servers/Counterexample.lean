@@ -506,17 +506,21 @@ private def reachableFrom {α : Type} [BEq α] [Hashable α] (successors : α �
 steps from `start` to that key, and those of a loop back to it through every
 node of its strongly connected component of the product of the keys of `loop`
 with the client's names, along which the client neither ends nor starts its
-next turn. Gives the client's pid in the run with them. -/
+next turn. Gives the client's pid in the run with them. The same for a process
+that stays in turns it started with a state its law's `infinitely_often`
+rejects, whose nodes are the keys where it is in such turns (`isNode`), along
+edges that do not start its turn with a state the predicate accepts (`skips`). -/
 private def starvingRun (fixed : Fixed) (seen : Std.HashMap Canonical.Key Nat) (start : Config Term × Hist)
-    (edges : Array (List Edge)) (client : PID) (loop : List Nat) : Option (PID × List Event × List Event) :=
+    (edges : Array (List Edge)) (client : PID) (loop : List Nat) (skips : Edge → List PID := Edge.iterates)
+    (isNode : Nat → PID → Bool := fun _ _ => true) : Option (PID × List Event × List Event) :=
   match loop with
   | [] => none
   | key :: _ =>
   -- The product of the keys of the loop with the client's names.
   let successors := fun ((key, name) : Nat × PID) =>
     (edges.getD key []).filterMap fun (edge : Edge) =>
-      if !loop.contains edge.target || edge.iterates.contains name then none else
-      (edge.rename.lookup name).map (edge.target, ·)
+      if !loop.contains edge.target || (skips edge).contains name then none else
+      (edge.rename.lookup name).bind fun name' => if isNode edge.target name' then some (edge.target, name') else none
   let source : Nat × PID := (key, client)
   -- Its component: the nodes it reaches that reach it back.
   let component := (reachableFrom successors source).filter fun node =>
@@ -537,7 +541,7 @@ private def starvingRun (fixed : Fixed) (seen : Std.HashMap Canonical.Key Nat) (
       | some (_, named) =>
         let pid := named.name client
         let picks := (steps ++ back).map fun (target, name) (edge : Edge) =>
-          edge.target == target && !edge.iterates.contains pid && edge.rename.lookup pid == some name
+          edge.target == target && !(skips edge).contains pid && edge.rename.lookup pid == some name
         (replay fixed seen (reached, reachedHist) picks []).map fun (loopEvents, _) => (pid, stemEvents, loopEvents)
       | none => none
     | _, _ => none
@@ -579,15 +583,20 @@ private def unsettledRun (fixed : Fixed) (seen : Std.HashMap Canonical.Key Nat) 
     | _, _ => none
   | _, _ => none
 
+/-- The state a loop's turn argument holds, `{State, Action, ...}`. -/
+private def stateOf : Term → Option Term
+  | .tuple ⟨state :: _ :: _⟩ => some state
+  | _ => none
+
+/-- A process of a configuration in a turn it started with an argument
+`select` picks, and the state it started it with. -/
+private def markedServer (select : Term → Bool) (config : Config Term) : Option (PID × Term) :=
+  config.tasks.findSome? fun (pid, task) =>
+    if task.loop.marks select then (task.loop.argument.bind stateOf).map (pid, ·) else none
+
 /-- A process of a configuration in a turn it started with a state that has
 not settled, and that state. -/
-private def unsettledServer (config : Config Term) : Option (PID × Term) :=
-  config.tasks.findSome? fun (pid, task) =>
-    if task.loop.unsettled then
-      match task.loop.argument with
-      | some (.tuple ⟨[state, _, _]⟩) => some (pid, state)
-      | _ => none
-    else none
+private def unsettledServer (config : Config Term) : Option (PID × Term) := markedServer unsettledArgument config
 
 /-- The process and the state of the first step of `events` that starts a
 turn with a state that has not settled (`Lynx.Concurrent.Event.unsettled`). -/
@@ -595,19 +604,21 @@ private def unsettledStep (events : List Event) : Option (PID × Term) :=
   events.findSome? fun event =>
     if event.unsettled then
       match event with
-      | .request processId (.iterate _ (.tuple ⟨[state, _, _]⟩)) (some _) => some (processId, state)
+      | .request processId (.iterate _ argument) (some _) => (stateOf argument).map (processId, ·)
       | _ => none
     else none
 
 /-- A run of a law that can go no further, as the closure search finds when it
 accepts every configuration without steps whose servers' states have not
-settled, in a configuration without steps that `stuck` rejects: its steps, and
-a server it stops with in a state that has not settled, with that state. -/
+settled or are not ones their law's `infinitely_often` accepts, in a
+configuration without steps that `stuck` rejects: its steps, and a server it
+stops with in such a state, with that state and the option that rejects it. -/
 private def endingRun (computation : Result Term) (accept stuck : Config Term → Bool) (budget : Nat)
-    (time : Nat → Nat) (groups : List (List Nat)) : Option (List Event × Option (PID × Term)) :=
+    (time : Nat → Nat) (groups : List (List Nat)) : Option (List Event × Option (PID × Term × String)) :=
   Closure.withStart computation time groups true none (fun checked found => if checked then found else none)
     fun elapsed roots fixed startKey =>
-      let relaxed := fun config => stuck config || !config.settled
+      let relaxed := fun config => stuck config || !config.settled ||
+        config.tasks.any fun (_, task) => task.loop.lapsed
       match Closure.explore elapsed roots fixed accept relaxed budget (budget + 1) [startKey]
           (({} : Std.HashMap Canonical.Key Nat).insert startKey 0) with
       | none => none
@@ -630,21 +641,27 @@ private def endingRun (computation : Result Term) (accept stuck : Config Term �
             match path, Closure.started computation elapsed with
             | some path, some config@(.running _ tasks _ _) =>
               (replay fixed seen (config, Hist.initial tasks) (path.map fun target (edge : Edge) => edge.target == target)
-                []).map fun (events, reached, _) => (events, unsettledServer reached)
+                []).map fun (events, reached, _) => (events,
+                  match unsettledServer reached with
+                  | some (pid, state) => some (pid, state, "eventually_always")
+                  | none => (markedServer lapsedArgument reached).map fun (pid, state) =>
+                    (pid, state, "infinitely_often"))
             | _, _ => none
 
 /-- Why the progress check of a law (`Lynx.Concurrent.Closure.progressCheck`),
 given the same arguments, does not find that every client progresses, and,
 with `settle`, that every fair path is, from some point on, where every
-server's state has settled: a client that starves, with a run to a loop in
-which it neither ends nor starts its next turn, or a run to a loop in which a
-server is again and again in a state its law's `eventually_always` rejects, a
-run that can go no further with a server in such a state, or that the closure
-search did not close, or that the certificate found does not hold, or `none`
-when the check finds so. -/
+server's state has settled, and with `recur`, that no server stays in states
+its law's `infinitely_often` rejects: a client that starves, with a run to a
+loop in which it neither ends nor starts its next turn, a run to a loop in
+which a server is again and again in a state its law's `eventually_always`
+rejects, or one in which a server is never again in a state its law's
+`infinitely_often` accepts, a run that can go no further with a server in a
+state either rejects, or that the closure search did not close, or that the
+certificate found does not hold, or `none` when the check finds so. -/
 def reportProgress (computation : Result Term) (accept : Config Term → Bool) (budget : Nat)
     (clients : List PID) (time : Nat → Nat := fun _ => 0) (stuck : Config Term → Bool := fun _ => true)
-    (groups : List (List Nat) := []) (settle : Bool := false) : Option String :=
+    (groups : List (List Nat) := []) (settle recur : Bool := false) : Option String :=
   let unexplored := s!"The progress check's closure search did not close. It fails, as \
     `Lynx.Servers.safely_of_closed` does, when a configuration it reaches is not accepted, or when it finds \
     more than its budget of {budget} keys: give it a larger budget, as `(budget := n)`."
@@ -662,7 +679,7 @@ def reportProgress (computation : Result Term) (accept : Config Term → Bool) (
         match ordered.toList.mapM fun (key : Option Canonical.Key) => key.bind (Closure.edgesOf elapsed roots fixed seen) with
         | none => none
         | some keys =>
-          match Closure.verdictOf clients settle keys.toArray with
+          match Closure.verdictOf clients settle recur keys.toArray with
           | .progresses _ => some none
           | .unexplored => none
           | .uncertified => some <| some "The progress check found no client that starves, but the certificate it found \
@@ -705,17 +722,36 @@ def reportProgress (computation : Result Term) (accept : Config Term → Bool) (
                   references, where the check found no actor that stays able throughout without ever being taken. \
                   A loop through all of them, which the run may repeat forever:"] ++ numberedEvents cycle)
             | none => some header
+          | .lapses stats processId loop =>
+            let header := s!"The progress check, over {stats.keys} keys, found that a server may stay forever, \
+              in a fair run, in states its law's `infinitely_often` rejects: the process named \
+              {showPid processId} in the loop of the keys {loop}."
+            let found := match Closure.started computation elapsed with
+              | some config@(.running _ tasks _ _) =>
+                starvingRun fixed seen (config, Hist.initial tasks) (keys.toArray.map (·.2.2)) processId loop
+                  Edge.recurs fun key name => Closure.lapsedNodes (keys.getD key (config, [], [])).1 name
+              | _ => none
+            some <| match found with
+            | some (pid, stem, cycle) =>
+              some <| "\n".intercalate ([s!"The progress check, over {stats.keys} keys, found a fair run in which \
+                  server {showPid pid} is never again in a state its law's `infinitely_often` accepts, with the \
+                  history it keeps, if any. The run takes these steps:"] ++ numberedEvents stem ++
+                [s!"and then stays forever among {loop.length} configurations, up to renaming pids and \
+                  references, in which {showPid pid} is in a state its law's `infinitely_often` rejects, and \
+                  where the check found no actor that stays able throughout without ever being taken. A loop \
+                  through all of them, which the run may repeat forever:"] ++ numberedEvents cycle)
+            | none => some header
   match report with
   | some report => report
   | none =>
     -- A run that can go no further with a server's state not settled, which the closure search rejects.
-    let ending := if !settle then none else
+    let ending := if !settle && !recur then none else
       (endingRun computation accept stuck budget time groups).map fun (events, server) =>
-        let named := match server with
-          | some (pid, state) => s!"server {showPid pid} in the state {showTerm state}"
-          | none => "a server in a state"
+        let (named, option) := match server with
+          | some (pid, state, option) => (s!"server {showPid pid} in the state {showTerm state}", option)
+          | none => ("a server in a state", if settle then "eventually_always" else "infinitely_often")
         "\n".intercalate ([s!"A run of the law can go no further with {named}, which its law's \
-          `eventually_always` rejects, with the history it keeps, if any. The run takes these steps:"] ++
+          `{option}` rejects, with the history it keeps, if any. The run takes these steps:"] ++
           numberedEvents events)
     some (ending.getD unexplored)
 

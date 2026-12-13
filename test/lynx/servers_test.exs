@@ -345,8 +345,9 @@ defmodule Lynx.ServersTest do
   # Granted to the latest first, two lockers may take the lock in turn forever
   # while the third waits, though no run deadlocks, which `lynx_counterexample`
   # reports. With `fairness: false`, the law states only that every run is
-  # safe, which holds.
-  test "clients may starve in a fair run over any number of turns" do
+  # safe, which holds. A single locker leaves the lock free again and again,
+  # but two may hand it to each other forever, so it is never free again.
+  test "clients may starve, and a lock never be free again, in a fair run over any number of turns" do
     defmodule Starving do
       use ExUnit.Case, register: false
       use Lynx.Case
@@ -371,17 +372,46 @@ defmodule Lynx.ServersTest do
           proof: ~LEAN"""
           lynx_check
           """
+
+        server_law stack_is_free_again,
+          servers: [lock: {StackLock, :ok}],
+          clients: [lockers: {Locker, nil}],
+          bound: [turns: :infinity, instances: 1],
+          infinitely_often: [lock: elem(state, 0) == nil],
+          trust: :native,
+          proof: ~LEAN"""
+          lynx_check
+          """
+
+        server_law handed_stack_is_free_again,
+          servers: [lock: {StackLock, :ok}],
+          clients: [lockers: {Locker, nil}],
+          bound: [turns: :infinity, instances: 2],
+          infinitely_often: [lock: elem(state, 0) == nil],
+          trust: :native,
+          proof: ~LEAN"""
+          lynx_counterexample
+          """
       end
     end
 
-    assert %ExUnit.MultiError{errors: [{:error, %ExUnit.AssertionError{message: message}, _}]} =
-             assert_raise(ExUnit.MultiError, fn -> Starving."laws stack progress"(%{}) end)
+    assert %ExUnit.MultiError{
+             errors: [
+               {:error, %ExUnit.AssertionError{message: message}, _},
+               {:error, %ExUnit.AssertionError{message: handed}, _}
+             ]
+           } = assert_raise(ExUnit.MultiError, fn -> Starving."laws stack progress"(%{}) end)
 
     assert message =~ "proof for law stack_serves_all() failed"
     assert message =~ ~r"found that client <0\.[234]> may wait forever in a fair run"
 
     assert message =~
              ~r"stays forever among \d+ configurations, .* A loop through all of them, .*:\n  1\. "s
+
+    assert handed =~ "proof for law handed_stack_is_free_again() failed"
+
+    assert handed =~
+             ~r"found a fair run in which server <0\.1> is never again in a state its law's `infinitely_often` accepts.*A loop through all of them, .*:\n  1\. "s
   end
 
   # A stall that does not monitor its buyer keeps its item reserved forever

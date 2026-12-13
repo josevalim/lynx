@@ -141,11 +141,11 @@ private theorem checkedCounter_keeps (invariants : List (Term → Prop)) (index 
     (found : invariants[index]? = some Counted) :
     GenServer.Keeps (.ofRecords (serversOk invariants) (serversCarry invariants)) [index + 1] checkedCounter Counted :=
   match counter_keeps invariants index found with
-  | ⟨allowed, replies, _, call, cast, info, continued, terminate, noHistory, unsettled⟩ =>
+  | ⟨allowed, replies, _, call, cast, info, continued, terminate, noHistory, unsettled, unrecurring⟩ =>
     ⟨allowed, replies, fun check found state => by
       simp only [checkedCounter, Option.some.injEq] at found
       subst found
-      exact .ok, call, cast, info, continued, terminate, noHistory, unsettled⟩
+      exact .ok, call, cast, info, continued, terminate, noHistory, unsettled, unrecurring⟩
 
 /-- With a law's invariant of the counter, which the counter checks as it
 runs, the servers still only record states their invariants hold of. -/

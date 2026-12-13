@@ -617,7 +617,7 @@ defmodule Lynx.CaseTest do
              end) == "server law requires the :bound option to be given"
     end
 
-    test "requires invariants and eventually_always to map server names to properties" do
+    test "requires server predicates to map server names to properties" do
       assert description(fn ->
                defmodule InvalidInvariants do
                  use ExUnit.Case, register: false
@@ -667,6 +667,22 @@ defmodule Lynx.CaseTest do
                end
              end) ==
                "server law :eventually_always must be a keyword list from server names to properties"
+
+      assert description(fn ->
+               defmodule InvalidRecurs do
+                 use ExUnit.Case, register: false
+                 use Lynx.Case
+
+                 laws "invalid" do
+                   server_law checked,
+                     servers: [],
+                     clients: [],
+                     bound: [turns: :infinity, instances: 1],
+                     infinitely_often: [lock: true, lock: false]
+                 end
+               end
+             end) ==
+               "server law :infinitely_often must be a keyword list from server names to properties"
 
       assert description(fn ->
                defmodule InvalidHistory do

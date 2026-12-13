@@ -1253,7 +1253,8 @@ private partial def termServersRoot (map : FileMap) (info : Span)
       let dispatcher ← requireDispatcher "run servers"
       if (← get).pureContext then throw "computations returning Except cannot run servers"
       let servers ← (← arr j "servers").mapM fun server => do
-        fields server ["name", "module", "callbacks", "argument", "invariant", "eventually_always"]
+        fields server ["name", "module", "callbacks", "argument", "invariant", "eventually_always",
+          "infinitely_often"]
         let name ← term map info false (← field server "name")
         let module ← term map info false (← field server "module")
         -- A predicate of this server's state and history, given as
@@ -1268,16 +1269,19 @@ private partial def termServersRoot (map : FileMap) (info : Span)
             pure (some (Unhygienic.run `($(mkIdent ``Option.some) (fun $var:ident $history:ident => $body))))
           | .error _ => pure none
         -- The law's invariant of this server's state, which its loop checks,
-        -- and what it states the server's states settle into, which its loop
-        -- returns at the start of each turn.
+        -- and what it states the server's states settle into and return to,
+        -- which its loop returns at the start of each turn.
         let invariant := match ← predicate "invariant" with
           | some value => #[Unhygienic.run `(Lean.Parser.Term.structInstField| invariant := $value)]
           | none => #[]
         let settles := match ← predicate "eventually_always" with
           | some value => #[Unhygienic.run `(Lean.Parser.Term.structInstField| settles := $value)]
           | none => #[]
+        let recurs := match ← predicate "infinitely_often" with
+          | some value => #[Unhygienic.run `(Lean.Parser.Term.structInstField| recurs := $value)]
+          | none => #[]
         let callbacks ← behaviourCallbacks map info `Lynx.Servers.GenServer.Callbacks
-          (← arr server "callbacks") (term map info false) (invariant ++ settles)
+          (← arr server "callbacks") (term map info false) (invariant ++ settles ++ recurs)
         let argument ← term map info false (← field server "argument")
         let server := mkIdent `Lynx.Servers.Server.mk
         pure (Unhygienic.run `($server $name $module $callbacks $argument))
