@@ -19,9 +19,9 @@ import all Init.Data.List.Basic
 import all Init.Data.List.Control
 import all Init.Data.Ord.String
 
-/-! ETS tables created with the default options: a protected `set` that every
-process reads, that only its owner writes, and that is deleted when its owner
-exits. -/
+/-! ETS tables created with options that only tune performance: a protected
+`set` that every process reads, that only its owner writes, and that is deleted
+when its owner exits. -/
 
 namespace LynxTest.Modules.Ets
 open Lynx Erlang Erlang.erlang
@@ -37,8 +37,9 @@ private def a : Term := .atom "a"
 private def b : Term := .atom "b"
 
 /-- Children that each take a table and the root's PID: one looks up `a` and
-sends what it found, one inserts `{a, 2}` and sends what it got back, and one
-creates a table holding `{a, 1}`, sends it, and ends. -/
+sends what it found, one writes the table in every way and sends what it got
+back, one sends whether `b` is a key and the second element of the object with
+key `a`, and one creates a table holding `{a, 1}`, sends it, and ends. -/
 private def functions : Term.FunTable := [
   { module := "test", name := "reads", arity := 0, entry := .effectful fun dispatcher captures _ =>
       match captures.toList with
@@ -54,7 +55,18 @@ private def functions : Term.FunTable := [
         let inserted ← attempt (ets.«insert/2» dispatcher table (object a (.integer 2)))
         let deleted ← attempt (ets.«delete/2» dispatcher table a)
         let dropped ← attempt (ets.«delete/1» dispatcher table)
-        «send/2» dispatcher root (.tuple #[inserted, deleted, dropped])
+        let insertedNew ← attempt (ets.«insert_new/2» dispatcher table (object b (.integer 2)))
+        let updated ← attempt (ets.«update_element/3» dispatcher table b (.tuple #[.integer 2, .nil]))
+        let deletedObject ← attempt (ets.«delete_object/2» dispatcher table (object a (.integer 1)))
+        let none ← attempt (ets.«insert_new/2» dispatcher table .nil)
+        «send/2» dispatcher root (.tuple #[inserted, deleted, dropped, insertedNew, updated, deletedObject, none])
+      | _ => .error .exhausted },
+  { module := "test", name := "inspects", arity := 0, entry := .effectful fun dispatcher captures _ =>
+      match captures.toList with
+      | [table, root] => do
+        let member ← ets.«member/2» dispatcher table b
+        let element ← ets.«lookup_element/4» dispatcher table a (.integer 2) .nil
+        «send/2» dispatcher root (.tuple #[member, element])
       | _ => .error .exhausted },
   { module := "test", name := "creates", arity := 0, entry := .effectful fun dispatcher captures _ =>
       match captures.toList with
@@ -137,6 +149,89 @@ theorem one_process :
           improperOptions, unknown]))) = true := by
   decide_check
 
+private def badarg : Term := .tuple #[.atom "error", .atom "badarg"]
+
+private def one : Term := .float ⟨false, ⟨1023, by decide⟩, ⟨0, by decide⟩⟩
+
+/-- The other operations on a `set`, as `erl_db.c` answers them, on a table
+created with options that only tune performance: `insert_new/2` inserts
+nothing when one key is taken, and otherwise every object, the last with a key
+winning; `lookup_element` raises `badarg` for positions below `1` or beyond the
+object, and for a missing key unless given a default; `update_element/3`
+replies `false` for a missing key whatever the updates, applies repeated
+positions in order, and raises `badarg`, changing nothing, for the key's
+position or one beyond the object; `delete_object/2` deletes only an exactly
+equal object. Malformed performance options raise `badarg`, as do fixed locks
+for an `ordered_set`, and the last key position and heir given decide. -/
+theorem set_operations :
+    Concurrent.check (only (list [
+        .atom "true", .atom "false", .atom "false", .atom "true", .integer 3, badarg, .atom "default",
+        badarg, badarg, .atom "false", .atom "true", badarg, badarg, list [object b (.atom "y")],
+        .atom "true", .atom "false", .atom "true", badarg, badarg, badarg, .atom "false", .atom "true",
+        .atom "true"])
+        ·.outcome) 64
+      (.start {} (do
+        let table ← ets.«new/2» dispatcher (.atom "t") (list [.tuple #[.atom "read_concurrency", .atom "true"],
+          .tuple #[.atom "write_concurrency", .atom "auto"], .atom "compressed", .tuple #[.atom "keypos", .integer 1],
+          .tuple #[.atom "heir", .atom "none"]])
+        let new ← ets.«insert_new/2» dispatcher table (object a (.integer 1))
+        let taken ← ets.«insert_new/2» dispatcher table (list [object b (.integer 2), object a (.integer 3)])
+        let notInserted ← ets.«member/2» dispatcher table b
+        let repeated ← ets.«insert_new/2» dispatcher table (list [object b (.integer 2), object b (.integer 3)])
+        let element ← ets.«lookup_element/3» dispatcher table b (.integer 2)
+        let missing ← attempt (ets.«lookup_element/3» dispatcher table (.atom "c") (.integer 2))
+        let defaulted ← ets.«lookup_element/4» dispatcher table (.atom "c") (.integer 2) (.atom "default")
+        let beyond ← attempt (ets.«lookup_element/4» dispatcher table a (.integer 3) (.atom "default"))
+        let zero ← attempt (ets.«lookup_element/4» dispatcher table (.atom "c") (.integer 0) (.atom "default"))
+        let absent ← ets.«update_element/3» dispatcher table (.atom "c") (.atom "foo")
+        let updated ← ets.«update_element/3» dispatcher table b
+          (list [.tuple #[.integer 2, .atom "x"], .tuple #[.integer 2, .atom "y"]])
+        let keyPosition ← attempt (ets.«update_element/3» dispatcher table b (.tuple #[.integer 1, .atom "z"]))
+        let partly ← attempt (ets.«update_element/3» dispatcher table b
+          (list [.tuple #[.integer 2, .atom "z"], .tuple #[.integer 3, .atom "w"]]))
+        let unchanged ← ets.«lookup/2» dispatcher table b
+        let _ ← ets.«delete_object/2» dispatcher table (object a one)
+        let kept ← ets.«member/2» dispatcher table a
+        let _ ← ets.«delete_object/2» dispatcher table (object a (.integer 1))
+        let deleted ← ets.«member/2» dispatcher table a
+        let single ← ets.«insert/2» dispatcher table (list [object a (.integer 1)])
+        let malformed ← attempt (ets.«new/2» dispatcher (.atom "t") (list [.tuple #[.atom "read_concurrency", .atom "x"]]))
+        let locks ← attempt (ets.«new/2» dispatcher (.atom "t") (list [.atom "ordered_set",
+          .tuple #[.atom "write_concurrency", .tuple #[.atom "debug_hash_fixed_number_of_locks", .integer 4]]]))
+        let big ← attempt (ets.«lookup_element/4» dispatcher table (.atom "c") (.integer (2 ^ 59)) (.atom "default"))
+        let improper ← ets.«update_element/3» dispatcher table (.atom "c") (.cons (.tuple #[.integer 2, .atom "x"]) (.atom "y"))
+        -- The last key position and heir given decide.
+        let keypos ← ets.«new/2» dispatcher (.atom "t") (list [.tuple #[.atom "keypos", .integer 2],
+          .tuple #[.atom "keypos", .integer 1]])
+        let keyed ← ets.«insert/2» dispatcher keypos (.tuple #[a])
+        let me ← «self/0» dispatcher
+        let heir ← ets.«new/2» dispatcher (.atom "t") (list [.tuple #[.atom "heir", me], .tuple #[.atom "heir", .atom "none"]])
+        let inherited ← ets.«insert/2» dispatcher heir (.tuple #[a])
+        pure (list [new, taken, notInserted, repeated, element, missing, defaulted, beyond, zero, absent, updated,
+          keyPosition, partly, unchanged, kept, deleted, single, malformed, locks, big, improper, keyed,
+          inherited]))) = true := by
+  decide_check
+
+/-- `protected` does not undo `public` given before it (`ets_new_2`), so the
+table is public, which is not modeled. -/
+theorem public_then_protected_exhausts :
+    Concurrent.check (fun config => match config.outcome with
+        | .error .exhausted => true
+        | _ => false) 64
+      (.start {} (ets.«new/2» dispatcher (.atom "t") (list [.atom "public", .atom "protected"]))) = true := by
+  decide_check
+
+/-- A later `write_concurrency` undoes the fixed locks OTP rejects for an
+`ordered_set`, which is not modeled. -/
+theorem ordered_set_without_fixed_locks_exhausts :
+    Concurrent.check (fun config => match config.outcome with
+        | .error .exhausted => true
+        | _ => false) 64
+      (.start {} (ets.«new/2» dispatcher (.atom "t") (list [.atom "ordered_set",
+        .tuple #[.atom "write_concurrency", .tuple #[.atom "debug_hash_fixed_number_of_locks", .integer 4]],
+        .tuple #[.atom "write_concurrency", .atom "true"]]))) = true := by
+  decide_check
+
 /-- Options OTP accepts other than the defaults, such as an heir with data,
 exhaust. -/
 theorem other_options_exhaust :
@@ -150,11 +245,11 @@ theorem other_options_exhaust :
 
 /-! ### Processes -/
 
-/-- Another process reads a protected table, but inserting, deleting an object
-or deleting the table raise `badarg`. -/
+/-- Another process reads a protected table, but every write raises `badarg`,
+even updating a key the table does not hold or inserting no objects. -/
 theorem protected_from_others :
-    Concurrent.check (only (.tuple #[list [object a (.integer 1)], .tuple #[.tuple #[.atom "error", .atom "badarg"],
-      .tuple #[.atom "error", .atom "badarg"], .tuple #[.atom "error", .atom "badarg"]]]) ·.outcome) 64
+    Concurrent.check (only (.tuple #[list [object a (.integer 1)], .tuple #[badarg, badarg, badarg, badarg, badarg,
+      badarg, badarg]]) ·.outcome) 64
       (.start {} (do
         let root ← «self/0» dispatcher
         let table ← ets.«new/2» dispatcher (.atom "t") .nil
@@ -186,6 +281,37 @@ theorem reads_before_write : Lynx.reachable readsWhileWriting (.ok (list [object
 
 theorem reads_after_write : Lynx.reachable readsWhileWriting (.ok (list [object a (.integer 2)])) :=
   Lynx.reachable_of_schedule readsWhileWriting (exactly (list [object a (.integer 2)])) (fun _ _ => 0)
+    (by lynx_concurrent_reaches (budget := 100000)) fun _ => eq_of_exactly
+
+/-- A reader racing the owner's update of `a` and then insertion of `b` sees
+each write at once and in order: once it finds `b`, it finds `a` updated. -/
+private def inspectsWhileWriting : Result := do
+  let root ← «self/0» dispatcher
+  let table ← ets.«new/2» dispatcher (.atom "t") .nil
+  let _ ← ets.«insert/2» dispatcher table (object a (.integer 1))
+  let _ ← «spawn/1» dispatcher (child "inspects" #[table, root])
+  let _ ← ets.«update_element/3» dispatcher table a (.tuple #[.integer 2, .integer 2])
+  let _ ← ets.«insert_new/2» dispatcher table (object b .nil)
+  receiveAny
+
+theorem inspects_while_writing :
+    Concurrent.check (oneOf [.tuple #[.atom "false", .integer 1], .tuple #[.atom "false", .integer 2],
+      .tuple #[.atom "true", .integer 2]] ·.outcome) 64 (.start {} inspectsWhileWriting) = true := by
+  decide_check
+
+theorem inspects_before_writes :
+    Lynx.reachable inspectsWhileWriting (.ok (.tuple #[.atom "false", .integer 1])) :=
+  Lynx.reachable_of_schedule inspectsWhileWriting (exactly (.tuple #[.atom "false", .integer 1])) (fun _ _ => 0)
+    (by lynx_concurrent_reaches (budget := 100000)) fun _ => eq_of_exactly
+
+theorem inspects_between_writes :
+    Lynx.reachable inspectsWhileWriting (.ok (.tuple #[.atom "false", .integer 2])) :=
+  Lynx.reachable_of_schedule inspectsWhileWriting (exactly (.tuple #[.atom "false", .integer 2])) (fun _ _ => 0)
+    (by lynx_concurrent_reaches (budget := 100000)) fun _ => eq_of_exactly
+
+theorem inspects_after_writes :
+    Lynx.reachable inspectsWhileWriting (.ok (.tuple #[.atom "true", .integer 2])) :=
+  Lynx.reachable_of_schedule inspectsWhileWriting (exactly (.tuple #[.atom "true", .integer 2])) (fun _ _ => 0)
     (by lynx_concurrent_reaches (budget := 100000)) fun _ => eq_of_exactly
 
 /-- A table is deleted as its owner ends, before the owner's `DOWN` is sent

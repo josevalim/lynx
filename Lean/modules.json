@@ -58,9 +58,15 @@
   "call/3": {"pure": false},
   "call/2": {"pure": false}},
  "ets":
- {"new/2": {"pure": false},
+ {"update_element/3": {"pure": false},
+  "new/2": {"pure": false},
+  "member/2": {"pure": false},
+  "lookup_element/4": {"pure": false},
+  "lookup_element/3": {"pure": false},
   "lookup/2": {"pure": false},
+  "insert_new/2": {"pure": false},
   "insert/2": {"pure": false},
+  "delete_object/2": {"pure": false},
   "delete/2": {"pure": false},
   "delete/1": {"pure": false}},
  "erts_internal":

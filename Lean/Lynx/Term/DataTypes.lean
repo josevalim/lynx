@@ -253,10 +253,20 @@ inductive EtsOp where
   /-- Insert objects, each replacing the one with its key, replying `true`.
   Only the owner of a protected table writes it. -/
   | insert (objects : List Term)
+  /-- Insert objects, as `insert` does, unless the table holds an object with
+  the key of one of them, replying whether it inserted them. -/
+  | insertNew (objects : List Term)
   /-- Reply the objects with a key, as a list. -/
   | lookup (key : Term)
+  /-- Replace elements of the object with a key, each position, from `2`, with
+  its value, in order, replying `true`, or `false` when no object has the key.
+  When one has it, updates that are `none`, as OTP rejects them, or a position
+  that is the key's or beyond the object, raise `badarg` and change nothing. -/
+  | updateElement (key : Term) (updates : Option (List (Term × Term)))
   /-- Delete the object with a key, replying `true`. -/
   | delete (key : Term)
+  /-- Delete the object exactly equal to an object, replying `true`. -/
+  | deleteObject (object : Term)
   /-- Delete the table, replying `true`. -/
   | drop
 deriving Repr
