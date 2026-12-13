@@ -5107,7 +5107,7 @@ private theorem Config.own_forced_next {elapsed : PID → Nat → Nat} {state : 
     ∃ process process' task task', state.record processId = some process ∧ process'.children = process.children ∧
       Kernel.lookup processId tasks = some task ∧ (task.loop.spent = true → task'.loop.spent = true) ∧
       next = .running (state.set processId process') (rewriteTask processId (fun _ => [(processId, task')]) tasks)
-        finished false := by
+        finished false ∧ process'.exiting = none ∧ process'.queue = process.queue := by
   have step := reachable.stepOf forced
   obtain ⟨task, transition, lookup, head, -⟩ := Config.stepOf_own step
   have flagged := Config.forced_own reachable.2.1 lookup head forced
@@ -5148,11 +5148,11 @@ private theorem Config.own_forced_next {elapsed : PID → Nat → Nat} {state : 
         State.modify_found found _, stored,
         State.normalize_set_clean (process' := ownChange (fun _ => (updated.pdict, updated.recorded)) id id process) sorted normalized found
           live live (cleanOwn _ _)]
-      exact ⟨_, _, _, _, found, by rfl, lookup, by exact id, rfl⟩
+      exact ⟨_, _, _, _, found, by rfl, lookup, by exact id, rfl, live, rfl⟩
     · simp only [kept'] at counter ⊢
       simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
       rw [same]
-      exact ⟨_, _, _, _, found, by rfl, lookup, by exact id, rfl⟩
+      exact ⟨_, _, _, _, found, by rfl, lookup, by exact id, rfl, live, rfl⟩
   | set updated next₀ =>
     simp only [Task.own, List.head?_cons, Option.some.injEq] at head; subst head
     simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
@@ -5166,7 +5166,7 @@ private theorem Config.own_forced_next {elapsed : PID → Nat → Nat} {state : 
       State.modify_found found _, stored,
       State.normalize_set_clean (process' := ownChange (fun _ => (updated.pdict, updated.recorded)) id id process) sorted normalized found
         live live (cleanOwn _ _)]
-    exact ⟨_, _, _, _, found, by rfl, lookup, by exact id, rfl⟩
+    exact ⟨_, _, _, _, found, by rfl, lookup, by exact id, rfl, live, rfl⟩
   | receive timeout select next₀ =>
     have mailbox : (state.process processId).mailbox = process.mailbox := by simp [processOf]
     cases selected : selectMessage (select (state.view processId)) process.mailbox with
@@ -5186,7 +5186,7 @@ private theorem Config.own_forced_next {elapsed : PID → Nat → Nat} {state : 
       rw [received, State.normalize_set_clean
         (process' := ownChange id id (selectFrom (select (state.view processId))) process) sorted normalized found
         live live (cleanOwn _ _)]
-      exact ⟨_, _, _, _, found, by rfl, lookup, by exact id, rfl⟩
+      exact ⟨_, _, _, _, found, by rfl, lookup, by exact id, rfl, live, rfl⟩
   | ok value =>
     simp only [Task.own, List.head?_cons, Option.some.injEq] at head; subst head
     simp [Event.local, Task.returned, Task.ended] at isLocal
@@ -5210,7 +5210,7 @@ private theorem Config.own_forced_next {elapsed : PID → Nat → Nat} {state : 
         state.set processId { process with recorded := some recorded } from State.modify_found found _,
         recordedChange, State.normalize_set_clean (process' := ownChange (fun dict => (dict.1, some recorded)) id id process)
           sorted normalized found live live (cleanOwn _ _)]
-      exact ⟨_, _, _, _, found, by rfl, lookup, by exact id, rfl⟩
+      exact ⟨_, _, _, _, found, by rfl, lookup, by exact id, rfl, live, rfl⟩
     case persistentAwait =>
       have enabled : ∀ update, state.persistent.staged = some update → update.owner ≠ processId := by
         intro update staged same
@@ -5228,17 +5228,17 @@ private theorem Config.own_forced_next {elapsed : PID → Nat → Nat} {state : 
       simp only [Task.own, Loop.continue, reply state enabled, List.head?_cons, Option.some.injEq] at head; subst head
       simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
       rw [same]
-      exact ⟨_, _, _, _, found, by rfl, lookup, by exact id, rfl⟩
+      exact ⟨_, _, _, _, found, by rfl, lookup, by exact id, rfl, live, rfl⟩
     case choose domain =>
       simp only [Task.own, State.request, List.head?_cons, Option.some.injEq] at head; subst head
       simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
       rw [same]
-      exact ⟨_, _, _, _, found, by rfl, lookup, by exact id, rfl⟩
+      exact ⟨_, _, _, _, found, by rfl, lookup, by exact id, rfl, live, rfl⟩
     case iterate fuel argument =>
       simp only [Task.own, State.request, List.head?_cons, Option.some.injEq] at head; subst head
       simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
       rw [same]
-      refine ⟨_, _, _, _, found, by rfl, lookup, ?_, rfl⟩
+      refine ⟨_, _, _, _, found, by rfl, lookup, ?_, rfl, live, rfl⟩
       intro spent
       rcases loop with _ | _ | ⟨_ | ⟨_ | _⟩⟩ <;> simp_all [Loop.spent, Loop.continue]
     all_goals
@@ -7168,7 +7168,7 @@ private theorem Config.handle_forced_next {elapsed : PID → Nat → Nat} {state
     ∃ process process' task task', state.record processId = some process ∧ process'.children = process.children ∧
       Kernel.lookup processId tasks = some task ∧ (task.loop.spent = true → task'.loop.spent = true) ∧
       next = .running (state.set processId process') (rewriteTask processId (fun _ => [(processId, task')]) tasks)
-        finished false := by
+        finished false ∧ process'.exiting = none := by
   have step := reachable.stepOf forced
   obtain ⟨task, transition, lookup, head, -⟩ := Config.stepOf_handle step
   have flagged := Config.forced_handle reachable.2.1 lookup forced
@@ -7206,7 +7206,7 @@ private theorem Config.handle_forced_next {elapsed : PID → Nat → Nat} {state
     simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
     rw [State.normalize_set_clean (process' := messageChange source message process) sorted normalized found live live
       (messaged source message)]
-    refine ⟨_, _, _, _, found, ?_, lookup, fun spent => spent, rfl⟩
+    refine ⟨_, _, _, _, found, ?_, lookup, fun spent => spent, rfl, live⟩
     rfl
   | aliasMessage alias message =>
     rw [Task.handle_alias sorted found queue] at head
@@ -7222,7 +7222,7 @@ private theorem Config.handle_forced_next {elapsed : PID → Nat → Nat} {state
       · exact popped
     rw [State.normalize_set_clean (process' := aliasChange source alias message process) sorted normalized found live
       live' clean']
-    refine ⟨_, _, _, _, found, ?_, lookup, fun spent => spent, rfl⟩
+    refine ⟨_, _, _, _, found, ?_, lookup, fun spent => spent, rfl, live'⟩
     unfold aliasChange; split <;> rfl
   | monitor reference =>
     have notGone : state.gone source = false := by
@@ -7240,7 +7240,7 @@ private theorem Config.handle_forced_next {elapsed : PID → Nat → Nat} {state
       · exact notGone
     rw [State.normalize_set_clean (process' := monitorChange reference source process) sorted normalized found live
       live cleanChange]
-    refine ⟨_, _, _, _, found, ?_, lookup, fun spent => spent, rfl⟩
+    refine ⟨_, _, _, _, found, ?_, lookup, fun spent => spent, rfl, live⟩
     rfl
   | unlinkAck id =>
     rw [Task.handle_ack sorted found queue] at head
@@ -7249,7 +7249,7 @@ private theorem Config.handle_forced_next {elapsed : PID → Nat → Nat} {state
     simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
     rw [State.normalize_set_clean (process' := ackChange source id process) sorted normalized found live
       ((ackChange_fields source id process).1.trans live) (ackChange_clean clean live)]
-    refine ⟨_, _, _, _, found, ?_, lookup, fun spent => spent, rfl⟩
+    refine ⟨_, _, _, _, found, ?_, lookup, fun spent => spent, rfl, (ackChange_fields source id process).1.trans live⟩
     unfold ackChange ackedChange popChange; split <;> rfl
   | reply value =>
     rw [Task.handle_quiet (task := task) found queue rfl] at head
@@ -7257,7 +7257,7 @@ private theorem Config.handle_forced_next {elapsed : PID → Nat → Nat} {state
     subst head
     simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
     rw [State.normalize_set_clean (process' := popChange process) sorted normalized found live live popped]
-    refine ⟨_, _, _, _, found, ?_, lookup, ?_, rfl⟩
+    refine ⟨_, _, _, _, found, ?_, lookup, ?_, rfl, live⟩
     · rfl
     · exact fun spent => by rw [resumeTask_spent]; exact spent
   | flush =>
@@ -7266,10 +7266,31 @@ private theorem Config.handle_forced_next {elapsed : PID → Nat → Nat} {state
     subst head
     simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
     rw [State.normalize_set_clean (process' := popChange process) sorted normalized found live live popped]
-    refine ⟨_, _, _, _, found, ?_, lookup, ?_, rfl⟩
+    refine ⟨_, _, _, _, found, ?_, lookup, ?_, rfl, live⟩
     · rfl
     · exact fun spent => by rw [resumeTask_spent]; exact spent
   | _ => simp [Task.forcedHead, notInert] at flagged
+
+/-- A process's own forced step or forced handling of a signal, the steps the
+closure search takes alone, changes only its own record, other than its
+children, and its task, keeps it alive and its loop spent if it was, and keeps
+its queue when it is its own step. -/
+private theorem Config.alone_forced_next {elapsed : PID → Nat → Nat} {state : State} {tasks : List (PID × Task α)}
+    {finished : Option (Except Exception α)} {key : Key} {processId : PID} {event : Event} {next : Config α}
+    (reachable : (Config.running state tasks finished false).Reachable elapsed)
+    (forced : (key, event, next, true) ∈ (Config.running state tasks finished false).taggedSteps)
+    (kind : key = .own processId ∨ key = .handle processId) :
+    ∃ process process' task task', state.record processId = some process ∧ process'.children = process.children ∧
+      Kernel.lookup processId tasks = some task ∧ (task.loop.spent = true → task'.loop.spent = true) ∧
+      next = .running (state.set processId process') (rewriteTask processId (fun _ => [(processId, task')]) tasks)
+        finished false ∧ process'.exiting = none ∧ (key = .own processId → process'.queue = process.queue) := by
+  rcases kind with rfl | rfl
+  · obtain ⟨process, process', task, task', found, children, lookup, spent, same, live, queue⟩ :=
+      Config.own_forced_next reachable forced
+    exact ⟨process, process', task, task', found, children, lookup, spent, same, live, fun _ => queue⟩
+  · obtain ⟨process, process', task, task', found, children, lookup, spent, same, live⟩ :=
+      Config.handle_forced_next reachable forced
+    exact ⟨process, process', task, task', found, children, lookup, spent, same, live, nofun⟩
 
 /-- Only own steps, handling and phases are forced. -/
 private theorem Config.forced_keys {config : Config α} {key : Key} {event : Event} {next : Config α}

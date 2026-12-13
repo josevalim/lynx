@@ -23,8 +23,8 @@ handles its signals. Fairness per process would not do for a closure search that
 takes forced steps alone (`Lynx.Concurrent.Closure.Fixed.reduce`): a process
 handling signals forever could then never take its own step, which the search
 takes alone, first, when every run can take it first
-(`Lynx.Concurrent.Config.taggedSteps`). The check proven so far explores every
-step instead, and the proof of the reducing one needs these actors. -/
+(`Lynx.Concurrent.Config.taggedSteps`). The proof of the progress check, which
+takes forced steps alone, needs these actors. -/
 
 public section
 

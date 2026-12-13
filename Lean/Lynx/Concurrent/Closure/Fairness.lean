@@ -18,23 +18,17 @@ import all Lynx.Concurrent.Elapsed
 import all Lynx.Concurrent.Forced
 import all Lynx.Concurrent.Fair
 
-/-! The soundness of the progress check (`progressCheck`), exploring every
-step of every key (`Fixed.reduce` off): every client of a program the check
-accepts ends or starts its next turn from any point of every fair path in
-which no loop runs out of turns (`progress_sound`).
+/-! Fair paths against the closure graph, for the soundness of the progress
+check (`progress_sound`, `Lynx/Concurrent/Closure/Reduced.lean`).
 
 A path's configurations from its first running one on (`Trail`), retimed to
 the time elapsed the search takes, which they read nowhere as they cancel no
 timer yet to fire, are each below one a run with more turns reaches, with
-histories alike once keys erase them (`Shadow`), which a key covers whenever
-the trail's configuration is covered by it (`Inv.covered`, `Inv.of_covered`).
-Each step of the trail is then along an edge of the key covering it, to the
-key covering the next (`Inv.step`), and the actors able at the key are able in
-the trail's configuration, renamed (`Inv.enables`). A client that waits from
-some point on walks the product graph along edges where it does not start its
-next turn, so the certificate keeps an actor able at every node and taken
-along none of its edges (`Certificate.walk`): one actor of the path, enabled
-from then on and never taken, which fairness rules out. -/
+histories alike once keys erase them, which takes the trail's steps alike
+(`Shadow.step`). A client that waits from some point on walks the product
+graph along edges where it does not start its next turn, so the certificate
+keeps an actor able at every node and taken along none of its edges
+(`Certificate.walk`). -/
 
 namespace Lynx.Concurrent.Closure
 
@@ -82,14 +76,6 @@ structure Shadow (trail : Trail) (fixed : Fixed) (computation : Result Term) (el
   below : ConfigBelow (.above slack) (trail.config n) config
   erased : HistErased hist (trail.hist fixed.fresh n)
 
-/-- Where a trail's configuration is covered by a key, renamed: its key erased
-is the key renamed. -/
-def Inv (trail : Trail) (elapsed : PID → Nat → Nat) (fixed : Fixed) (keys : Std.HashMap Canonical.Key Nat)
-    (n : Nat) (key : Canonical.Key) (ρ : Renaming) : Prop :=
-  key ∈ keys ∧ KeyFits elapsed fixed ρ key ∧ ∃ state tasks finished, trail.config n = .running state tasks finished false ∧
-    ∃ tasks', tasks.Perm tasks' ∧ Canonical.rename ρ key =
-      Canonical.erase (Canonical.Key.ofMemo (MemoKey.of state tasks' (trail.hist fixed.fresh n) finished false))
-
 /-! ### Facts about lists and numbers -/
 
 /-- A sequence of numbers that never increases is constant from some point on. -/
@@ -116,6 +102,16 @@ theorem _root_.Nat.eventually_constant {f : Nat → Nat} (antitone : ∀ n, f (n
       obtain ⟨n, le', differs⟩ := stays
       have := below start n le'
       exact ih n (by omega)
+
+/-- A property that holds somewhere holds first somewhere. -/
+theorem _root_.Nat.exists_least {P : Nat → Prop} :
+    ∀ bound n, n ≤ bound → P n → ∃ least, P least ∧ ∀ earlier < least, ¬ P earlier
+  | 0, n, _, holds => ⟨n, holds, fun _ lt => absurd lt (by omega)⟩
+  | bound + 1, n, le, holds => by
+    by_cases before : ∃ earlier < n, P earlier
+    · obtain ⟨earlier, lt, holds'⟩ := before
+      exact Nat.exists_least bound earlier (by omega) holds'
+    · exact ⟨n, holds, fun earlier lt holds' => before ⟨earlier, lt, holds'⟩⟩
 
 theorem _root_.List.mapM_some_mem {γ δ : Type _} {f : γ → Option δ} :
     ∀ {l : List γ} {l' : List δ}, l.mapM f = some l' → ∀ {x}, x ∈ l → ∃ y ∈ l', f x = some y
@@ -352,17 +348,6 @@ theorem tagged_actor {config : Config Term} {key : Key} {event : Event} {next : 
     · cases unpark
   · rfl
   · rfl
-
-/-- A step of a configuration with the key of an actor enables the actor. -/
-theorem enables_of_stepOf {config next : Config Term} {key : Key} {event : Event}
-    (found : config.stepOf key = some (event, next)) : config.Enables key.actor := by
-  refine ⟨event, next, Config.step_of_stepOf found, ?_⟩
-  match config, found with
-  | .running state tasks finished false, found =>
-    obtain ⟨forced, mem⟩ := Config.tagged_of_stepOf found
-    exact tagged_actor mem
-  | .start .., found => simp [Config.stepOf] at found
-  | .running _ _ _ true, found => simp [Config.stepOf] at found
 
 /-! ### Paths from their first running configuration -/
 
@@ -881,43 +866,6 @@ theorem keyOfAny_namedKey (fixed : Fixed) (config : Config Term) (hist : Hist) :
   split <;> try rfl
   split <;> rfl
 
-/-- An edge of a key, without forced steps taken alone: the step to a running
-configuration whose key the search found, renamed as `namedKey` names it. -/
-theorem edgeOf_spec {fixed : Fixed} (unreduced : fixed.reduce = false) {seen : Std.HashMap Canonical.Key Nat}
-    {config : Config Term} {hist : Hist} {step : Key × Event × Config Term × Bool} {edge : Edge}
-    {endKey : Canonical.Key} (found : edgeOf fixed seen config hist step = some (edge, endKey)) :
-    ∃ state tasks finished keyA back, (stepped config hist step fixed.fresh).1 = .running state tasks finished false ∧
-      namedKey fixed (stepped config hist step fixed.fresh).1 (stepped config hist step fixed.fresh).2 =
-        some (keyA, back) ∧ endKey = sortTasks keyA ∧ seen.get? endKey = some edge.target ∧
-      edge.actors = [step.2.1.actor] ∧
-      edge.iterates = (pidsOf (stepped config hist step fixed.fresh).1).filter (fun processId =>
-        step.2.1.iterates processId) ∧
-      edge.rename = keyA.tasks.map fun entry => (back entry.1, entry.1) := by
-  have fuel : fixed.chainFuel = 0 := by simp [Fixed.chainFuel, unreduced]
-  unfold edgeOf at found
-  rw [fuel] at found
-  generalize stepped config hist step fixed.fresh = pair at found ⊢
-  obtain ⟨last, lastHist⟩ := pair
-  rcases last with _ | ⟨state, tasks, finished, _ | _⟩
-  · simp [chainTrace] at found
-  rotate_left
-  · simp [chainTrace] at found
-  simp only [chainTrace] at found
-  split at found
-  · cases found
-  rename_i keyA back named
-  split at found
-  · cases found
-  rename_i target foundKey
-  split at found
-  · cases found
-  simp only [Option.some.injEq, Prod.mk.injEq] at found
-  obtain ⟨rfl, rfl⟩ := found
-  refine ⟨state, tasks, finished, keyA, back, rfl, named, rfl, foundKey, ?_, ?_, ?_⟩
-  · simp
-  · simp
-  · rfl
-
 theorem Shadow.step {trail : Trail} {fixed : Fixed} {computation : Result Term} {elapsed : PID → Nat → Nat}
     {rootsR : List (PID × Task Term)} {turns slack n : Nat} {config : Config Term} {hist : Hist}
     (ghosts : GhostsFit elapsed rootsR fixed)
@@ -984,17 +932,6 @@ theorem Shadow.step {trail : Trail} {fixed : Fixed} {computation : Result Term} 
     obtain ⟨entry, member, idle⟩ := tagged_choose_none memPath
     exact absurd unspent (by rw [spent_of_refilled refilled member idle]; simp)
 
-theorem Shadow.later {trail : Trail} {fixed : Fixed} {computation : Result Term} {elapsed : PID → Nat → Nat}
-    {rootsR : List (PID × Task Term)} {turns : Nat} (ghosts : GhostsFit elapsed rootsR fixed) :
-    ∀ n slack config hist, Shadow trail fixed computation elapsed rootsR turns (slack + n) 0 config hist →
-      ∃ config' hist', Shadow trail fixed computation elapsed rootsR turns slack n config' hist'
-  | 0, _, config, hist, shadow => ⟨config, hist, shadow⟩
-  | n + 1, slack, config, hist, shadow => by
-    obtain ⟨config', hist', shadow'⟩ := Shadow.later ghosts n (slack + 1) config hist
-      (by rw [show slack + 1 + n = slack + (n + 1) by omega]; exact shadow)
-    obtain ⟨_, next, -, shadow''⟩ := shadow'.step ghosts
-    exact ⟨_, _, shadow''⟩
-
 /-- Keys see only the processes' pids, and their histories erased. -/
 theorem erase_ofMemo_congr {state : State} {tasks tasks' : List (PID × Task Term)} {hist hist' : Hist}
     {finished : Option (Except Exception Term)} {exhausted : Bool} (pids : tasks.map (·.1) = tasks'.map (·.1))
@@ -1015,50 +952,6 @@ theorem erase_ofMemo_congr {state : State} {tasks tasks' : List (PID × Task Ter
   congr 2
   funext processId
   rw [erased processId]
-
-theorem Inv.covered {trail : Trail} {fixed : Fixed} {computation : Result Term} {elapsed : PID → Nat → Nat}
-    {rootsR : List (PID × Task Term)} {turns slack n : Nat} {config : Config Term} {hist : Hist}
-    {keys : Std.HashMap Canonical.Key Nat} {key : Canonical.Key} {ρ : Renaming}
-    (inv : Inv trail elapsed fixed keys n key ρ)
-    (shadow : Shadow trail fixed computation elapsed rootsR turns slack n config hist) :
-    CoveredAt elapsed rootsR fixed key ρ config hist := by
-  obtain ⟨-, fits, state, tasks, finished, same, tasks', perm, renamed⟩ := inv
-  have below := shadow.below
-  rw [same] at below
-  rcases config with _ | ⟨stateR, tasksR, finishedR, exhaustedR⟩
-  · exact absurd below id
-  obtain ⟨sameState, tasksBelow, sameFinished, sameExhausted⟩ := below
-  subst sameState sameFinished sameExhausted
-  have pids := pids_of_rel (first := fun entry : PID × Task Term => entry.1)
-    (second := fun entry : PID × Task Term => entry.1) tasksBelow
-  obtain ⟨tasksR', permR, pidsR⟩ := exists_perm_of_map (fun entry : PID × Task Term => entry.1)
-    (perm.map (·.1)) pids.symm
-  refine ⟨shadow.ready.1, shadow.explained, fits, _, tasksR, _, rfl, tasksR', permR, ?_⟩
-  rw [renamed]
-  exact erase_ofMemo_congr pidsR.symm shadow.erased.symm
-
-theorem Inv.of_covered {trail : Trail} {fixed : Fixed} {computation : Result Term} {elapsed : PID → Nat → Nat}
-    {rootsR : List (PID × Task Term)} {turns slack n : Nat} {config : Config Term} {hist : Hist}
-    {keys : Std.HashMap Canonical.Key Nat} {key : Canonical.Key} {ρ : Renaming}
-    (member : key ∈ keys) (covered : CoveredAt elapsed rootsR fixed key ρ config hist)
-    (shadow : Shadow trail fixed computation elapsed rootsR turns slack n config hist) :
-    Inv trail elapsed fixed keys n key ρ := by
-  obtain ⟨-, -, fits, stateR, tasksR, finishedR, rfl, tasksR', permR, renamed⟩ := covered
-  have below := shadow.below
-  rcases current : trail.config n with _ | ⟨state, tasks, finished, exhausted⟩
-  all_goals rw [current] at below
-  · exact absurd below id
-  obtain ⟨sameState, tasksBelow, sameFinished, sameExhausted⟩ := below
-  subst sameState sameFinished sameExhausted
-  have pids := pids_of_rel (first := fun entry : PID × Task Term => entry.1)
-    (second := fun entry : PID × Task Term => entry.1) tasksBelow
-  obtain ⟨tasks', perm, pids'⟩ := exists_perm_of_map (fun entry : PID × Task Term => entry.1)
-    (permR.map (·.1)) pids
-  refine ⟨member, fits, _, tasks, _, current, tasks', perm, ?_⟩
-  rw [renamed]
-  exact erase_ofMemo_congr pids'.symm shadow.erased
-
-
 
 /-- What holds of where `withStart` starts a search, given its checks, holds
 of another search from there. -/
@@ -1085,18 +978,6 @@ theorem withStart_imp {β γ : Type} {computation : Result Term} {time : Nat →
     · exact each _ _ _ _ inner
     · exact absurd inner failed
   · exact absurd holds failed
-
-/-- What the progress check computes of each key it numbered: the configuration
-it stands for, the actors able there, and its edges, one for each of its steps
-(`edgesOf`, without `Fixed.reduce`). -/
-def KeyData (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (fixed : Fixed)
-    (seen : Std.HashMap Canonical.Key Nat) (keys : List (Config Term × List Actor × List Edge)) : Prop :=
-  ∀ key index, seen.get? key = some index → ∃ config hist edges, configOf elapsed roots key = some (config, hist) ∧
-    keys[index]? = some (config, able config.taggedSteps, edges) ∧
-    config.taggedSteps.mapM (fun step => (edgeOf fixed seen config hist step).map (·.1)) = some edges
-
-theorem get?_some_mem {seen : Std.HashMap Canonical.Key Nat} {key : Canonical.Key} {index : Nat}
-    (found : seen.get? key = some index) : key ∈ seen := mem_of_get? found
 
 theorem lookup_map_back {γ : Type _} {back : PID → PID} :
     ∀ {l : List (PID × γ)} {processId processId' : PID},
@@ -1281,263 +1162,12 @@ theorem enables_of_task {state : State} {tasks : List (PID × Task Term)} {finis
       exact .inl (.inl (.inl (.inl ⟨_, split, .inr ⟨transition, possible, rfl, rfl, rfl, rfl⟩⟩)))⟩
     exact taggedOf mem
 
-section Step
-
-variable {trail : Trail} {computation : Result Term} {elapsed : PID → Nat → Nat}
-  {roots rootsR : List (PID × Task Term)} {fixed : Fixed}
-  {seen : Std.HashMap Canonical.Key Nat} {keys : List (Config Term × List Actor × List Edge)}
-
-/-- At a step of a trail a key covers, the actors able in the configuration the
-key stands for are able in the trail's, renamed, and the processes alive in the
-trail's are those of the key, renamed. -/
-theorem Inv.enables (ignores : ∀ processId processId' count, elapsed processId count = elapsed processId' count)
-    (rooted : ∀ ρ : Renaming, (∀ entry ∈ fixed.counts, ∀ n ≤ entry.2, ρ.count entry.1 n = n) → RootSwaps fixed.groups ρ →
-      ∀ origin root, roots.lookup origin = some root → ∃ root', roots.lookup (ρ.name origin) = some root' ∧
-        TaskRenamed ρ origin (ResultRenamed.Same ρ) root root')
-    (rootsBelow : RootsBelow rootsR roots)
-    (rootsChoose : ∀ origin rootR root, rootsR.lookup origin = some rootR → roots.lookup origin = some root →
-      rootR.choosesNone = true → root.choosesNone = true)
-    {turns slack n : Nat} {key : Canonical.Key} {ρ : Renaming} (inv : Inv trail elapsed fixed seen n key ρ)
-    {config : Config Term} {hist : Hist} (shadow : Shadow trail fixed computation elapsed rootsR turns slack n config hist)
-    {configK : Config Term} {histK : Hist} (rebuilt : configOf elapsed roots key = some (configK, histK)) :
-    (∀ actor ∈ able configK.taggedSteps, (trail.config n).Enables (actor.rename ρ)) ∧
-      ∀ processId, (trail.config n).runs processId = true → ∃ processId' ∈ pidsOf configK, ρ.name processId' = processId := by
-  have covered := inv.covered shadow
-  obtain ⟨reachable, explained, fitsK, state, tasks, finished, sameR, tasksV, permV, renamedK⟩ := covered
-  subst sameR
-  have ready := shadow.ready
-  have readyV := Config.Ready.perm ready permV
-  obtain ⟨tasksX, stateD, tasksD, finishedD, rfl, timersD, tracks⟩ := Tracks.of_covered ignores rooted rootsBelow
-    rootsChoose readyV.1 (Explained.perm explained permV) fitsK renamedK rebuilt
-  have distinct : tasks.Pairwise fun entry entry' => entry.1 ≠ entry'.1 := ready.1.2.1
-  have below := shadow.below
-  have unspent := trail.unspent n
-  revert below unspent
-  generalize trail.config n = current
-  intro below unspent
-  rcases current with _ | ⟨stateP, tasksP, finishedP, exhaustedP⟩
-  · exact absurd below id
-  obtain ⟨sameState, belowP, sameFinished, sameExhausted⟩ := below
-  subst sameState sameFinished sameExhausted
-  have pidsP := pids_of_rel (first := fun entry : PID × Task Term => entry.1)
-    (second := fun entry : PID × Task Term => entry.1) belowP
-  have distinctP : tasksP.Pairwise fun entry entry' => entry.1 ≠ entry'.1 := by
-    have mapped := List.pairwise_map.mpr distinct
-    rw [← pidsP] at mapped
-    exact List.pairwise_map.mp mapped
-  have positive : ∀ {slack remaining remaining' : Nat}, Counts.above slack remaining remaining' →
-      Counts.positive remaining remaining' := fun more _ => by
-    simp only [Counts.above] at more; omega
-  -- A process of the key's configuration, renamed, and the trail's.
-  have locate : ∀ {processId task}, (processId, task) ∈ tasksD → ∃ taskX taskV taskP,
-      (ρ.name processId, taskX) ∈ tasksX ∧ TaskRenamed ρ processId (ResultRenamed.Same ρ) task taskX ∧
-      (ρ.name processId, taskV) ∈ tasksV ∧ TaskBelow (.slack rebuiltSlack) taskV taskX ∧
-      (ρ.name processId, taskP) ∈ tasksP ∧ TaskBelow (.above slack) taskP taskV := by
-    intro processId task insideD
-    obtain ⟨⟨processX, taskX⟩, insideX, sameX, renamedX⟩ := ListRel.mem tracks.renamed _ insideD
-    simp only at sameX renamedX
-    subst sameX
-    obtain ⟨⟨processV, taskV⟩, insideV, sameV, belowV⟩ := ListRel.mem' tracks.below _ insideX
-    simp only at sameV belowV
-    subst sameV
-    obtain ⟨⟨processP, taskP⟩, insideP, sameP, belowPV⟩ := ListRel.mem' belowP _ (permV.mem_iff.mpr insideV)
-    simp only at sameP belowPV
-    subst sameP
-    exact ⟨taskX, taskV, taskP, insideX, renamedX, insideV, belowV, insideP, belowPV⟩
-  have notIdle : ∀ {processId task}, (processId, task) ∈ tasksP → task.idle = false := by
-    intro processId task inside
-    simp only [Config.unspent, Kernel.all_eq, List.all_eq_true] at unspent
-    have := unspent _ inside
-    simp only [Task.unspent, Bool.and_eq_true, Bool.not_eq_true'] at this
-    exact this.1
-  -- A process waiting forever in the trail starts to.
-  have waiting : ∀ {processId task}, (processId, task) ∈ tasksP → task.WaitsForever →
-      (Config.running state tasksP finished false).Enables (.own processId) := by
-    intro processId task inside forever
-    have idle := notIdle inside
-    rcases forever with @⟨β, finish, loop, next, wait, waits⟩
-    rcases waits with rfl | rfl
-    · exact (enables_of_task distinctP inside).1 (by simp [Task.own, State.request])
-    · simp [Task.idle] at idle
-  refine ⟨fun actor member => ?_, fun processId running => ?_⟩
-  · obtain ⟨⟨keyS, eventS, nextS, forcedS⟩, inStep, processId, choice⟩ := mem_able member
-    obtain ⟨owns, chooses, handles⟩ := tagged_task inStep
-    rcases choice with ⟨rfl, keyed⟩ | ⟨rfl, keyed⟩
-    · simp only at keyed
-      have nonempty : ∃ task, (processId, task) ∈ tasksD ∧ (task.own stateD processId ≠ [] ∨
-          task.choices stateD processId ≠ []) := by
-        rcases keyed with keyed | ⟨index, keyed⟩
-        · obtain ⟨task, inside, own⟩ := owns processId keyed
-          exact ⟨task, inside, .inl own⟩
-        · obtain ⟨task, inside, choices⟩ := chooses processId index keyed
-          exact ⟨task, inside, .inr choices⟩
-      obtain ⟨task, insideD, steps⟩ := nonempty
-      obtain ⟨taskX, taskV, taskP, -, renamedX, -, belowV, insideP, belowPV⟩ := locate insideD
-      show (Config.running state tasksP finished false).Enables (.own (ρ.name processId))
-      by_cases forever : taskP.WaitsForever
-      · exact waiting insideP forever
-      cases belowPV with
-      | idle waits => exact absurd (.mk waits) forever
-      | same loopsP =>
-      cases belowV with
-      | idle waits => exact absurd (.mk waits) forever
-      | same loopsV =>
-      rw [tracks.stateRenamed]
-      rcases steps with own | choices
-      · have ownX := ListRel.ne_nil (ρ.own_rename stateD tracks.fitsD timersD processId (tracks.aliveD _ insideD) renamedX) own
-        have ownV := ListRel.ne_nil' (own_same (ρ.state stateD) (ρ.name processId)
-          (loopsV.mono Counts.slack_positive) Counts.Steps.anyAfter) ownX
-        have ownP := ListRel.ne_nil' (own_same (ρ.state stateD) (ρ.name processId) (loopsP.mono positive)
-          Counts.Steps.anyAfter) ownV
-        rw [← tracks.stateRenamed] at ownP ⊢
-        exact (enables_of_task distinctP insideP).1 ownP
-      · have choicesX := ListRel.ne_nil (ρ.choices_rename stateD processId renamedX) choices
-        have choicesV := ListRel.ne_nil' (choices_same (ρ.state stateD) (ρ.name processId) loopsV) choicesX
-        have choicesP := ListRel.ne_nil' (choices_same (ρ.state stateD) (ρ.name processId) loopsP) choicesV
-        rw [← tracks.stateRenamed] at choicesP ⊢
-        exact (enables_of_task distinctP insideP).2.1 choicesP
-    · simp only at keyed
-      obtain ⟨task, insideD, queued⟩ := handles processId keyed
-      obtain ⟨taskX, taskV, taskP, -, -, -, -, insideP, -⟩ := locate insideD
-      show (Config.running state tasksP finished false).Enables (.handle (ρ.name processId))
-      refine (enables_of_task distinctP insideP).2.2 ?_
-      rw [tracks.stateRenamed, Renaming.process_state, Renaming.process_queue]
-      simpa using queued
-  · simp only [Config.runs, Kernel.any_eq, List.any_eq_true] at running
-    obtain ⟨⟨processId₀, task⟩, inside, same⟩ := running
-    have : processId ∈ tasksP.map (·.1) := by
-      rw [show processId = processId₀ from (Kernel.pidEq_iff _ _).mp same |>.symm]
-      exact List.mem_map_of_mem inside
-    rw [pidsP, (permV.map (·.1)).mem_iff, pids_of_rel (first := fun entry : PID × Task Term => entry.1)
-      (second := fun entry : PID × Task Term => entry.1) tracks.below, pids_of_renamed tracks.renamed] at this
-    obtain ⟨entry, insideD, named⟩ := List.mem_map.mp this
-    exact ⟨entry.1, List.mem_map_of_mem insideD, named⟩
-
-/-- A step of a trail a key covers is along an edge of the key, to a key that
-covers the trail's next configuration: its actor is that of the edge, renamed,
-the processes alive at its end are named as the edge renames them, and each
-process that starts its next turn along the edge starts it in the trail. -/
-theorem Inv.step (ignores : ∀ processId processId' count, elapsed processId count = elapsed processId' count)
-    (unreduced : fixed.reduce = false) (rootPids : ∀ entry ∈ fixed.counts, entry.1 = [])
-    (rooted : ∀ ρ : Renaming, (∀ entry ∈ fixed.counts, ∀ n ≤ entry.2, ρ.count entry.1 n = n) → RootSwaps fixed.groups ρ →
-      ∀ origin root, roots.lookup origin = some root → ∃ root', roots.lookup (ρ.name origin) = some root' ∧
-        TaskRenamed ρ origin (ResultRenamed.Same ρ) root root')
-    (rootsBelow : RootsBelow rootsR roots)
-    (rootsChoose : ∀ origin rootR root, rootsR.lookup origin = some rootR → roots.lookup origin = some root →
-      rootR.choosesNone = true → root.choosesNone = true)
-    (ghosts : GhostsFit elapsed rootsR fixed) (data : KeyData elapsed roots fixed seen keys)
-    {turns n : Nat} {key : Canonical.Key} {ρ : Renaming} (inv : Inv trail elapsed fixed seen n key ρ)
-    {config : Config Term} {hist : Hist} (shadow : Shadow trail fixed computation elapsed rootsR turns 1 n config hist) :
-    ∃ index configK edges edge key' ρ', seen.get? key = some index ∧
-      keys[index]? = some (configK, able configK.taggedSteps, edges) ∧ edge ∈ edges ∧
-      seen.get? key' = some edge.target ∧ Inv trail elapsed fixed seen (n + 1) key' ρ' ∧
-      (∃ actor ∈ edge.actors, (trail.event n).actor = actor.rename ρ) ∧
-      (∀ processId processId', List.lookup processId edge.rename = some processId' →
-        ρ'.name processId' = ρ.name processId) ∧
-      (∀ processId' ∈ key'.tasks.map (·.1), ∃ processId, List.lookup processId edge.rename = some processId') ∧
-      ∀ processId ∈ edge.iterates, (trail.event n).iterates (ρ.name processId) = true := by
-  have covered := inv.covered shadow
-  obtain ⟨index, indexed⟩ := get?_of_mem inv.1
-  obtain ⟨configK, histK, edges, rebuilt, foundK, mapped⟩ := data key index indexed
-  obtain ⟨forcedR, nextR, memR, shadow'⟩ := shadow.step ghosts
-  obtain ⟨reachable, explained, fitsK, state, tasks, finished, sameR, tasksV, permV, renamedK⟩ := covered
-  subst sameR
-  have ready := shadow.ready
-  have readyV := Config.Ready.perm ready permV
-  obtain ⟨tasksX, stateD, tasksD, finishedD, rfl, timersD, tracks⟩ := Tracks.of_covered ignores rooted rootsBelow
-    rootsChoose readyV.1 (Explained.perm explained permV) fitsK renamedK rebuilt
-  have distinct : tasks.Pairwise fun entry entry' => entry.1 ≠ entry'.1 := ready.1.2.1
-  have distinctV : tasksV.Pairwise fun entry entry' => entry.1 ≠ entry'.1 := readyV.1.2.1
-  obtain ⟨⟨keyV, eventV, nextV, forcedV⟩, memV, sameKey, sameEvent, permNext, -⟩ :=
-    PermRel.mem (TaskPerm.taggedSteps_perm (finished := finished) distinct permV) _ memR
-  simp only at sameKey sameEvent permNext
-  subst sameKey sameEvent
-  -- Every step of the key's configuration has an edge, to a running configuration.
-  have edgeFor : ∀ {step}, step ∈ (Config.running stateD tasksD finishedD false).taggedSteps →
-      ∃ edge ∈ edges, ∃ endKey, edgeOf fixed seen (.running stateD tasksD finishedD false) histK step =
-        some (edge, endKey) := by
-    intro step inside
-    obtain ⟨edge, member, found⟩ := List.mapM_some_mem mapped inside
-    revert found
-    cases edgeOf fixed seen (.running stateD tasksD finishedD false) histK step with
-    | none => simp
-    | some pair => simp only [Option.map_some, Option.some.injEq]; intro same; exact ⟨edge, member, pair.2, by rw [← same]⟩
-  have runs : ∀ keyD eventD nextD forcedD, (keyD, eventD, nextD, forcedD) ∈
-      (Config.running stateD tasksD finishedD false).taggedSteps → trail.key n = renameKey ρ keyD →
-        ∃ state' tasks' finished', nextD = .running state' tasks' finished' false := by
-    intro keyD eventD nextD forcedD inside _
-    obtain ⟨edge, -, endKey, found⟩ := edgeFor inside
-    obtain ⟨state', tasks', finished', -, -, running, -⟩ := edgeOf_spec unreduced found
-    exact ⟨state', tasks', finished', running⟩
-  rcases Tracks.step ghosts tracks timersD memV runs with
-    ⟨keyD, eventD, nextD, forcedD, memD, keyEq, state', tasks', finished', tasksX', stateD', tasksD', finishedD',
-      nextEq, nextDEq, tracks'⟩ | ⟨processId, task, keyEq, inside, forever, -⟩
-  rotate_left
-  · exfalso
-    rw [keyEq] at memV
-    exact trail.never_idles n processId ((tagged_own distinctV memV inside).2 forever)
-  obtain ⟨edge, edgeIn, endKey, foundE⟩ := edgeFor memD
-  obtain ⟨stateE, tasksE, finishedE, keyA, back, running, named, rfl, target, actors, iterates, rename⟩ :=
-    edgeOf_spec unreduced foundE
-  have keyed : keyOf fixed nextD (histK.step stateD tasksD keyD eventD fixed.fresh) = some (sortTasks keyA) := by
-    simp only [keyOf, keyOfAny_namedKey]
-    rw [show namedKey fixed nextD (histK.step stateD tasksD keyD eventD fixed.fresh) = some (keyA, back) from named]
-    rfl
-  rw [nextDEq] at keyed
-  obtain ⟨ρ', coveredV, keyA', back', -, named', names⟩ := tracks'.covered ignores rootPids keyed
-  rw [← nextDEq] at named'
-  have sameNamed := named'.symm.trans named
-  simp only [Option.some.injEq, Prod.mk.injEq] at sameNamed
-  obtain ⟨-, sameBack⟩ := sameNamed
-  rw [sameBack] at names
-  -- The next configuration of the shadow is covered at the edge's end.
-  rw [nextEq] at permNext
-  rcases nextR with _ | ⟨stateN, tasksN, finishedN, exhaustedN⟩
-  · simp [TaskPerm.ConfigPerm] at permNext
-  obtain ⟨sameState, permTasks, sameFinished, sameExhausted⟩ := permNext
-  subst sameState sameFinished sameExhausted
-  have coveredR := CoveredAt.perm coveredV permTasks.symm
-  rw [← step_perm hist state distinct permV] at coveredR
-  have inv' := Inv.of_covered (get?_some_mem target) coveredR shadow'
-  have backInjective : ∀ p q, back p = back q → p = q := fun p q same => by
-    have := (names p).trans ((congrArg ρ.name same).trans (names q).symm)
-    exact Renaming.name_injective _ this
-  refine ⟨index, _, edges, edge, _, ρ', indexed, foundK, edgeIn, target, inv', ?_, ?_, ?_, ?_⟩
-  · refine ⟨eventD.actor, by rw [actors]; exact List.mem_singleton_self _, ?_⟩
-    rw [tagged_actor memV, keyEq, renameKey_actor, ← tagged_actor memD]
-  · intro processId processId' found
-    rw [rename] at found
-    obtain ⟨same, -⟩ := lookup_map_back found
-    rw [names, same]
-  · intro processId' inside
-    rw [rename]
-    refine ⟨back processId', lookup_back backInjective ?_⟩
-    simp only [sortTasks] at inside
-    exact (List.Perm.map _ (SortBy.perm_sort _)).mem_iff.mp inside
-  · intro processId inside
-    rw [iterates, stepped] at inside
-    obtain ⟨-, iteratesD⟩ := List.mem_filter.mp inside
-    obtain ⟨rfl, taskD, insideD, iteratingD⟩ := tagged_iterates memD iteratesD
-    obtain ⟨⟨processX, taskX⟩, insideX, sameX, renamedX⟩ := ListRel.mem tracks.renamed _ insideD
-    simp only at sameX renamedX
-    subst sameX
-    obtain ⟨⟨processV, taskV⟩, insideV, sameV, belowV⟩ := ListRel.mem' tracks.below _ insideX
-    simp only at sameV belowV
-    subst sameV
-    simp only [renameKey] at keyEq
-    rw [keyEq] at memV
-    rcases iterating_below belowV (iterating_renamed renamedX iteratingD) with iteratingV | forever
-    · exact (tagged_own distinctV memV insideV).1 iteratingV
-    · exact absurd ((tagged_own distinctV memV insideV).2 forever) (trail.never_idles n _)
-
-end Step
-
 /-- The progress check finding that every client progresses closes the
-closure search over the program's runs, exploring every step of every key. -/
+closure search over the program's runs. -/
 theorem closed_of_progressChecked {computation : Result Term} {accept stuck : Config Term → Bool} {budget : Nat}
     {time : Nat → Nat} {clients : List PID} {groups : List (List Nat)}
     (checks : progressChecked computation accept budget clients time stuck groups = true) :
-    closed computation accept budget time stuck groups false = true := by
+    closed computation accept budget time stuck groups = true := by
   unfold progressChecked at checks
   have holds : ∃ stats, progressCheck computation accept budget clients time stuck groups = .progresses stats := by
     revert checks
@@ -1727,71 +1357,6 @@ theorem cancelsTimer_below {counts : Counts} {config config' : Config Term} (bel
   | idle waits =>
     rcases waits with rfl | rfl <;> simp [Task.cancelsTimer, requestCancelsTimer] at cancelsTask
 
-/-- What the progress check finding every client progresses computes from the
-keys it explored. -/
-theorem progress_data {elapsed : PID → Nat → Nat} {roots : List (PID × Task Term)} {fixed : Fixed}
-    (unreduced : fixed.reduce = false) {clients : List PID} {seen : Std.HashMap Canonical.Key Nat} {stats : ProgressStats}
-    (found : (let ordered := seen.fold (init := Array.replicate seen.size none) fun ordered key index =>
-          ordered.set! index (some key)
-        let numbered := seen.fold (init := true) fun numbered key index =>
-          numbered && match ordered[index]? with
-            | some (some key') => decide (key' = key)
-            | _ => false
-        match ordered.toList.mapM fun key => key.bind (edgesOf elapsed roots fixed seen) with
-        | some keys => if numbered then productVerdict clients keys.toArray else .unexplored
-        | none => .unexplored) = .progresses stats) :
-    ∃ keys, ∃ certificate : Certificate, KeyData elapsed roots fixed seen keys ∧
-      certificate.verify clients keys = true := by
-  simp only at found
-  generalize orderedEq : seen.fold (init := Array.replicate seen.size none) (fun ordered key index =>
-    ordered.set! index (some key)) = ordered at found
-  split at found
-  · rename_i keys mapped
-    split at found
-    · rename_i numbered
-      rw [Std.HashMap.fold_eq_foldl_toList] at numbered
-      have each := List.foldl_and_true (fun (entry : Canonical.Key × Nat) => match ordered[entry.2]? with
-        | some (some key') => decide (key' = entry.1)
-        | _ => false) _ _ numbered
-      obtain ⟨certificate, verified⟩ : ∃ certificate : Certificate, certificate.verify clients keys = true := by
-        unfold productVerdict at found
-        simp only at found
-        split at found
-        · cases found
-        · split at found
-          · rename_i verified
-            exact ⟨_, by simpa using verified⟩
-          · cases found
-      refine ⟨keys, certificate, ?_, verified⟩
-      · intro key index indexed
-        have entry := each (key, index) (Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr (by
-          rw [← Std.HashMap.get?_eq_getElem?]; exact indexed))
-        simp only at entry
-        split at entry
-        · rename_i key' at'
-          simp only [decide_eq_true_eq] at entry
-          subst entry
-          have listed : ordered.toList[index]? = some (some key') := by simpa using at'
-          obtain ⟨data, edged, foundData⟩ := List.mapM_getElem?_some mapped listed
-          simp only [Option.bind_some] at edged
-          unfold edgesOf at edged
-          rw [indexed] at edged
-          simp only [unreduced, Bool.false_eq_true, ↓reduceIte] at edged
-          split at edged
-          · rename_i config hist _ rebuilt
-            revert edged
-            cases mapping : config.taggedSteps.mapM fun step => (edgeOf fixed seen config hist step).map (·.1) with
-            | none => simp
-            | some edges =>
-              simp only [Option.map_some, Option.some.injEq]
-              intro same
-              subst same
-              exact ⟨config, hist, edges, rebuilt, by simpa using foundData, mapping⟩
-          · cases edged
-        · cases entry
-    · cases found
-  · cases found
-
 /-- The configuration where the start phase ends, given more turns, is below
 one with any number of turns above `slack`. -/
 theorem below_start {state : State} {computation₀ : Result Term} {turns : Nat} {config : Config Term}
@@ -1892,400 +1457,5 @@ theorem step_retime {config next : Config Term} {event : Event} {elapsed : PID �
   unfold Step at step ⊢
   rw [Config.retime_successors _ _ quiet]
   exact List.mem_map.mpr ⟨_, step, rfl⟩
-
-/-- Every client of `clients` progresses in every fair path of a program, in
-which no loop runs out of turns, when the progress check finds that it does:
-from any point on, the client ends, or starts its next turn. Clients are named
-alike in every configuration the renamings of the search relate. The runs of
-the program, as the closure search proves, never cancel a timer yet to fire,
-whatever the time elapsed. -/
-theorem progress_sound {groups : List (List Nat)} {computation : Result Term} {accept stuck : Config Term → Bool}
-    {budget : Nat} {time : Nat → Nat} {clients : List PID}
-    (checks : progressChecked computation accept budget clients time stuck groups = true)
-    (equivariant : ∀ ρ : Renaming, RootSwaps groups ρ → Equivariant.Rel ρ [] computation computation)
-    (alike : GhostsAlike computation time groups)
-    (uncanceled : ∀ turns elapsed events config, Run (.start {} computation elapsed turns) events config →
-      config.uncanceled = true)
-    (clientsRenamed : ∀ ρ : Renaming, RootSwaps groups ρ → ∀ processId, ρ.name processId ∈ clients →
-      processId ∈ clients) :
-    ∀ turns elapsed (path : Path (.start {} computation elapsed (some turns))), path.Fair → path.Unspent →
-      ∀ client ∈ clients, ∀ index, ∃ later, index ≤ later ∧
-        ((path.config later).runs client = false ∨ (path.event later).iterates client = true) := by
-  intro turns elapsedP path fair unspent client member index
-  apply Classical.byContradiction
-  intro starving
-  simp only [not_exists, not_and, not_or, Bool.not_eq_false, Bool.not_eq_true] at starving
-  -- The search, as the check ran it.
-  obtain ⟨stats, verdict⟩ : ∃ stats, progressCheck computation accept budget clients time stuck groups =
-      .progresses stats := by
-    unfold progressChecked at checks
-    revert checks
-    cases progressCheck computation accept budget clients time stuck groups <;> simp
-  have ignores : ∀ processId processId' count,
-      (fun (_ : PID) count => time count) processId count = (fun (_ : PID) count => time count) processId' count :=
-    fun _ _ _ => rfl
-  unfold progressCheck withStart at verdict
-  simp only at verdict
-  unfold GhostsAlike at alike
-  simp only at alike
-  generalize (fun (_ : PID) count => time count) = elapsed at verdict alike ignores
-  cases found : started computation elapsed with
-  | none => rw [found] at verdict; cases verdict
-  | some first =>
-  rw [found] at verdict
-  obtain ⟨state, processId, computation₀, rfl, -⟩ := started_go_turns (turns := some turns) 1000 {} computation _ found
-  simp only at verdict
-  generalize ghostsFor computation elapsed groups = ghosts at verdict alike
-  generalize countsEq : keepRoot (fixedOf state) (ghostBound ghosts) = counts at verdict
-  split at verdict
-  case isFalse => cases verdict
-  rename_i checked
-  simp only [Bool.and_eq_true, List.all_eq_true, beq_iff_eq] at checked
-  obtain ⟨⟨rootPids, starts⟩, checkedGhosts⟩ := checked
-  let identity : Renaming := ⟨fun _ n => n, fun _ _ _ same => same, fun _ => rfl, fun _ n => n,
-    fun _ _ _ less => less, fun _ => rfl⟩
-  have identitySwaps : RootSwaps groups identity := ⟨fun _ _ _ => Iff.rfl, fun _ _ => rfl⟩
-  have rooted₀ := rooted_of_equivariant found starts equivariant
-  obtain ⟨env', computation', same, owned, -⟩ := start_phase (ρ := identity) (fun _ _ => rfl) 1000 {} computation _
-    found starts (equivariant identity identitySwaps) (envOf_empty identity)
-  simp only [Config.running.injEq, List.cons.injEq, Prod.mk.injEq, and_true] at same
-  obtain ⟨sameState, samePid, -⟩ := same
-  rw [owned] at samePid
-  subst samePid
-  have within : state.elapsed = elapsed := by rw [sameState]; rfl
-  have rootRenamed : ∀ ρ : Renaming, (∀ entry ∈ counts, ∀ n ≤ entry.2, ρ.count entry.1 n = n) → RootSwaps groups ρ →
-      TaskRenamed ρ [] (ResultRenamed.Same ρ) (Task.root computation₀ (some Canonical.turnsLeft))
-        (Task.root computation₀ (some Canonical.turnsLeft)) := fun ρ fixes swaps =>
-    (rooted₀ ρ fixes swaps [] _ (by simp)).2
-  have boundFixed : ∀ ρ : Renaming, (∀ entry ∈ counts, ∀ n ≤ entry.2, ρ.count entry.1 n = n) →
-      ∀ n ≤ (counts.lookup []).getD 0, ρ.count [] n = n := by
-    intro ρ fixes n le
-    cases bound : counts.lookup [] with
-    | none => rw [bound] at le; simp only [Option.getD_none, Nat.le_zero] at le; subst le; exact ρ.countZero []
-    | some upTo => rw [bound] at le; exact fixes ([], upTo) (mem_of_lookup bound) n le
-  have ghostRootIs : ghostRoot computation elapsed = some (Task.root computation₀ (some Canonical.turnsLeft)) := by
-    unfold ghostRoot
-    rw [found]
-  rw [ghostRootIs] at alike
-  simp only [Option.map_some, Option.some.injEq, List.map_inj_left, Prod.mk.injEq] at alike
-  have alike' : ∀ ghost ∈ ghosts, (∀ pid, (replayAll elapsed (Task.root computation₀ (some Canonical.turnsLeft))
-        ghost.2).replay elapsed (.spawn pid) =
-      (replayAll elapsed (Task.root computation₀ (some Canonical.turnsLeft)) ghost.2).replay elapsed (.spawn [0])) ∧
-      replayAll elapsed (Task.root computation₀ (some Canonical.turnsLeft)) (.child :: ghost.2) =
-        replayAll elapsed (Task.root computation₀ (some Canonical.turnsLeft))
-          (.child :: (representative groups ghosts ghost).2) := fun ghost inside =>
-    ⟨fun pid => congrFun (alike ghost inside).1 pid, (alike ghost inside).2⟩
-  -- The roots of the runs with each number of turns.
-  have soundGhosts := fun (bigger : Nat) => ghosts_sound (reduce := false) (rootR := Task.root computation₀ (some bigger))
-    ignores (.same (.top _ _ fun fuel => by rw [Option.getD_some, Option.getD_some]; exact slack_turnsLeft _))
-    (fun chooses => (choosesNone_loop computation₀ some none (.top (some bigger))
-      (.top (some Canonical.turnsLeft))).symm.trans chooses) rootRenamed boundFixed checkedGhosts alike'
-  obtain ⟨rooted, -, -, -⟩ := soundGhosts 1
-  revert verdict
-  cases keyed : keyOf ⟨counts, groups, ghosts, false⟩
-    (.running state [([], Task.root computation₀ (some Canonical.turnsLeft))] none false)
-    (Hist.initial [([], Task.root computation₀ (some Canonical.turnsLeft))]) with
-  | none => intro verdict; cases verdict
-  | some start =>
-  intro verdict
-  simp only at verdict
-  revert verdict
-  cases searched : explore elapsed ([([], Task.root computation₀ (some Canonical.turnsLeft))] ++
-      ghostRoots elapsed [([], Task.root computation₀ (some Canonical.turnsLeft))] ghosts)
-    ⟨counts, groups, ghosts, false⟩ accept stuck budget (budget + 1) [start]
-    (({} : Std.HashMap Canonical.Key Nat).insert start 0) with
-  | none => intro verdict; cases verdict
-  | some seen =>
-  intro verdict
-  simp only at verdict
-  obtain ⟨keysL, certificate, data, verified⟩ := progress_data (fixed := ⟨counts, groups, ghosts, false⟩) rfl verdict
-  obtain ⟨startMember, -⟩ := explore_start searched
-  -- The start phase, for every number of turns and every time elapsed.
-  have startedAt : ∀ turns', started.go (.start {} computation elapsed turns') 1000 =
-      some (.running state [([], Task.root computation₀ turns')] none false) := by
-    intro turns'
-    obtain ⟨state', processId', computation', same', foundT⟩ :=
-      started_go_turns (turns := turns') 1000 {} computation _ found
-    simp only [Config.running.injEq, List.cons.injEq, Prod.mk.injEq, and_true] at same'
-    obtain ⟨rfl, rfl, sameRoot⟩ := same'
-    simp only [Task.root, Task.mk.injEq] at sameRoot
-    obtain ⟨-, sameComputation, -⟩ := sameRoot
-    rw [foundT]
-    congr
-    exact (eq_of_heq sameComputation).symm
-  have startedP : ∀ turns', started.go (.start {} computation elapsedP turns') 1000 =
-      some (.running { state with elapsed := elapsedP } [([], Task.root computation₀ turns')] none false) := by
-    intro turns'
-    have := started_go_retime elapsedP 1000 (.start {} computation elapsed turns')
-    simp only [Config.withElapsed] at this
-    rw [this, startedAt]
-    rfl
-  -- The path through the start phase.
-  have pathStart := startedP (some turns)
-  rw [← path.starts] at pathStart
-  obtain ⟨m, -, starting, refilledM⟩ := path_starts path 1000 0 _ pathStart
-  have later : m ≤ index := by
-    apply Classical.byContradiction
-    intro early
-    obtain ⟨env, computation', elapsed', turns', same⟩ := starting index (Nat.zero_le _) (by omega)
-    have := (starving index (Nat.le_refl _)).1
-    rw [same] at this
-    cases this
-  obtain ⟨stateM, tasksM, finishedM, exhaustedM, runningM⟩ : ∃ stateM tasksM finishedM exhaustedM,
-      path.config m = .running stateM tasksM finishedM exhaustedM := by
-    revert refilledM
-    rcases path.config m with _ | ⟨stateM, tasksM, finishedM, exhaustedM⟩
-    · simp [Config.Refilled]
-    · exact fun _ => ⟨_, _, _, _, rfl⟩
-  obtain ⟨trail₀, next₀, configs₀, events₀, nexts₀, steps₀⟩ := trail_of_path path unspent runningM
-  -- No configuration of the path cancels a timer yet to fire.
-  have quiet : ∀ n, (trail₀.config n).cancelsTimer = false := by
-    intro n
-    obtain ⟨⟨eventsR, runR⟩, -⟩ := started_go 1000 {} computation (startedP (some (n + 1)))
-    have below₀ : ConfigBelow (.above (0 + n)) (trail₀.config 0)
-        (.running { state with elapsed := elapsedP } [([], Task.root computation₀ (some (n + 1)))] none false) := by
-      rw [configs₀, Nat.add_zero]
-      exact below_start refilledM (by omega)
-    obtain ⟨configR, ⟨eventsR', runR'⟩, belowR⟩ := runShadow_later n 0 _ ⟨_, runR⟩ below₀
-    cases cancels : (trail₀.config n).cancelsTimer
-    · rfl
-    · have cancelsR := cancelsTimer_below belowR cancels
-      obtain ⟨event, next, step, canceled⟩ := Config.timerCanceled_of_cancelsTimer cancelsR
-      have := uncanceled _ _ _ _ (runR'.join (.single step))
-      rcases next with _ | ⟨stateN, tasksN, finishedN, _ | _⟩
-      · exact absurd canceled id
-      · simp only [Config.TimerCanceled] at canceled
-        simp [Config.uncanceled, canceled] at this
-      · simp [Config.uncanceled] at this
-  -- The path for the time elapsed the search takes.
-  obtain ⟨trail, configs, events, -⟩ := Trail.ofSteps (fun n => (trail₀.config n).withElapsed elapsed)
-    (fun n => trail₀.event n) (fun n => (next₀ n).withElapsed elapsed)
-    (fun n => by
-      have := steps₀ n
-      rw [← configs₀, ← events₀] at this
-      exact step_retime (quiet n) this)
-    (fun n => by rw [← nexts₀]; exact Config.Refilled.retime (trail₀.refilled n) elapsed)
-    (fun n => by rw [unspent_retime]; exact trail₀.unspent n)
-    (fun n => by
-      obtain ⟨state', tasks', finished', same'⟩ : ∃ state' tasks' finished',
-          trail₀.config n = .running state' tasks' finished' false := by
-        obtain ⟨forced, mem⟩ := trail₀.tagged n
-        revert mem
-        rcases trail₀.config n with _ | ⟨state', tasks', finished', _ | _⟩
-        · simp [Config.taggedSteps]
-        · exact fun _ => ⟨_, _, _, rfl⟩
-        · simp [Config.taggedSteps]
-      rw [same']
-      exact ⟨_, _, _, rfl⟩)
-  -- Runs with more turns above the trail, each covered where the trail is.
-  have stateBack : ({ { state with elapsed := elapsedP } with elapsed := elapsed } : State) = state := by
-    rw [← within]
-  have initial : ∀ bigger slack, slack < bigger →
-      Shadow trail ⟨counts, groups, ghosts, false⟩ computation elapsed
-        (([], Task.root computation₀ (some bigger)) :: ghostRootsR elapsed (Task.root computation₀ (some bigger)) ghosts)
-        bigger slack 0 (.running state [([], Task.root computation₀ (some bigger))] none false)
-        (Hist.initial [([], Task.root computation₀ (some bigger))]) := by
-    intro bigger slack more
-    obtain ⟨⟨eventsS, runS⟩, -⟩ := started_go 1000 {} computation (startedAt (some bigger))
-    have readyS := Config.Ready.run' (⟨⟨⟨rfl, trivial, trivial⟩, trivial⟩, trivial, trivial⟩ :
-      (Config.start {} computation elapsed (some bigger) : Config Term).Ready elapsed) runS
-    have belowS : ConfigBelow (.above slack) (trail.config 0)
-        (.running state [([], Task.root computation₀ (some bigger))] none false) := by
-      rw [configs]
-      simp only
-      rw [configs₀, Nat.add_zero]
-      have refilled := Config.Refilled.retime refilledM elapsed
-      simp only [Config.withElapsed, stateBack] at refilled
-      exact below_start refilled more
-    refine ⟨⟨_, runS⟩, Explained.mono (roots := [([], Task.root computation₀ (some bigger))])
-      (Explained.initial readyS.1.2.1) (fun origin root found => by
-        simp only [List.lookup_cons, List.lookup_nil] at found ⊢
-        split at found
-        · exact found
-        · cases found), belowS, ?_⟩
-    have pids := belowS
-    revert pids
-    show _ → HistErased _ (Hist.initial (trail.config 0).tasks)
-    rcases trail.config 0 with _ | ⟨state', tasks', finished', exhausted'⟩
-    · exact fun below => absurd below id
-    intro below
-    obtain ⟨-, tasksBelow, -, -⟩ := below
-    have same := pids_of_rel (first := fun entry : PID × Task Term => entry.1)
-      (second := fun entry : PID × Task Term => entry.1) tasksBelow
-    intro processId
-    have initialPids : ∀ (l : List (PID × Task Term)), Hist.initial l =
-        (l.map (·.1)).map fun processId => (processId, processId, ([] : List Input), hash processId) := by
-      intro l; simp [Hist.initial, List.map_map, Function.comp_def]
-    simp only [Config.tasks]
-    rw [initialPids, initialPids, same]
-  obtain ⟨τ, tasksStart, permStart, renamedStart, fitsStart, -⟩ := keyOf_fits keyed ignores
-  rw [List.singleton_perm] at permStart
-  subst permStart
-  have inv₀ : Inv trail elapsed ⟨counts, groups, ghosts, false⟩ seen 0 start τ := by
-    have shadow₀ := initial 1 0 (by omega)
-    have sameKey : MemoKey.of state [([], Task.root computation₀ (some 1))]
-        (Hist.initial [([], Task.root computation₀ (some 1))]) none false =
-        MemoKey.of state [([], Task.root computation₀ (some Canonical.turnsLeft))]
-          (Hist.initial [([], Task.root computation₀ (some Canonical.turnsLeft))]) none false := by
-      simp only [MemoKey.of, Hist.initial, List.map_cons, List.map_nil]
-    exact Inv.of_covered startMember ⟨shadow₀.ready.1, shadow₀.explained, fitsStart, state, _, none, rfl, _,
-      .refl _, by rw [sameKey]; exact renamedStart⟩ shadow₀
-  -- Shadows with a turn of slack at each step.
-  have shadowAt : ∀ n, ∃ config hist, Shadow trail ⟨counts, groups, ghosts, false⟩ computation elapsed
-      (([], Task.root computation₀ (some (n + 2))) ::
-        ghostRootsR elapsed (Task.root computation₀ (some (n + 2))) ghosts) (n + 2) 1 n config hist := by
-    intro n
-    exact Shadow.later (soundGhosts (n + 2)).2.2.1 n 1 _ _ (initial (n + 2) (1 + n) (by omega))
-  -- The walk of keys covering the trail.
-  let Link : Nat → Canonical.Key × Renaming → Canonical.Key × Renaming → Prop := fun n here there =>
-    ∃ index configK edges edge, seen.get? here.1 = some index ∧
-      keysL[index]? = some (configK, able configK.taggedSteps, edges) ∧ edge ∈ edges ∧
-      seen.get? there.1 = some edge.target ∧
-      (∃ actor ∈ edge.actors, (trail.event n).actor = actor.rename here.2) ∧
-      (∀ processId processId', List.lookup processId edge.rename = some processId' →
-        there.2.name processId' = here.2.name processId) ∧
-      (∀ processId' ∈ there.1.tasks.map (·.1), ∃ processId, List.lookup processId edge.rename = some processId') ∧
-      ∀ processId ∈ edge.iterates, (trail.event n).iterates (here.2.name processId) = true
-  have advance : ∀ n (here : {here : Canonical.Key × Renaming //
-      Inv trail elapsed ⟨counts, groups, ghosts, false⟩ seen n here.1 here.2}),
-      ∃ there : {there : Canonical.Key × Renaming //
-        Inv trail elapsed ⟨counts, groups, ghosts, false⟩ seen (n + 1) there.1 there.2}, Link n here.1 there.1 := by
-    intro n ⟨⟨key, ρ⟩, inv⟩
-    obtain ⟨config, hist, shadow⟩ := shadowAt n
-    obtain ⟨-, rootsBelow, ghostsFit, rootsChoose⟩ := soundGhosts (n + 2)
-    obtain ⟨index, configK, edges, edge, key', ρ', indexed, foundK, edgeIn, target, inv', actor, names, pids,
-      iterates⟩ := Inv.step ignores rfl rootPids rooted rootsBelow rootsChoose ghostsFit data inv shadow
-    exact ⟨⟨(key', ρ'), inv'⟩, index, configK, edges, edge, indexed, foundK, edgeIn, target, actor, names, pids,
-      iterates⟩
-  let walk : (n : Nat) → {here : Canonical.Key × Renaming //
-      Inv trail elapsed ⟨counts, groups, ghosts, false⟩ seen n here.1 here.2} := fun n =>
-    Nat.rec (motive := fun n => {here : Canonical.Key × Renaming //
-      Inv trail elapsed ⟨counts, groups, ghosts, false⟩ seen n here.1 here.2})
-      ⟨(start, τ), inv₀⟩ (fun n here => Classical.choose (advance n here)) n
-  have link : ∀ n, Link n (walk n).1 (walk (n + 1)).1 := fun n => Classical.choose_spec (advance n (walk n))
-  -- The trail's steps are the path's.
-  have trailConfig : ∀ k, trail.config k = (path.config (m + k)).withElapsed elapsed := by
-    intro k; rw [configs]; simp only; rw [configs₀]
-  have trailEvent : ∀ k, trail.event k = path.event (m + k) := by
-    intro k; rw [events]; simp only; rw [events₀]
-  have quietP : ∀ k, (path.config (m + k)).cancelsTimer = false := fun k => by rw [← configs₀]; exact quiet k
-  -- From the starving client on, each step along an edge where it waits, named at each key.
-  have each : ∀ k, ∃ entry : Nat × Config Term × List Edge × Edge × PID,
-      seen.get? (walk (index - m + k)).1.1 = some entry.1 ∧
-      keysL[entry.1]? = some (entry.2.1, able entry.2.1.taggedSteps, entry.2.2.1) ∧ entry.2.2.2.1 ∈ entry.2.2.1 ∧
-      seen.get? (walk (index - m + k + 1)).1.1 = some entry.2.2.2.1.target ∧
-      (∃ actor ∈ entry.2.2.2.1.actors, (trail.event (index - m + k)).actor = actor.rename (walk (index - m + k)).1.2) ∧
-      (∀ processId processId', List.lookup processId entry.2.2.2.1.rename = some processId' →
-        (walk (index - m + k + 1)).1.2.name processId' = (walk (index - m + k)).1.2.name processId) ∧
-      (∀ processId' ∈ (walk (index - m + k + 1)).1.1.tasks.map (·.1), ∃ processId,
-        List.lookup processId entry.2.2.2.1.rename = some processId') ∧
-      (∀ processId ∈ entry.2.2.2.1.iterates,
-        (trail.event (index - m + k)).iterates ((walk (index - m + k)).1.2.name processId) = true) ∧
-      (∃ hist, configOf elapsed ([([], Task.root computation₀ (some Canonical.turnsLeft))] ++
-        ghostRoots elapsed [([], Task.root computation₀ (some Canonical.turnsLeft))] ghosts)
-          (walk (index - m + k)).1.1 = some (entry.2.1, hist)) ∧
-      entry.2.2.2.2 ∈ pidsOf entry.2.1 ∧ (walk (index - m + k)).1.2.name entry.2.2.2.2 = client := by
-    intro k
-    obtain ⟨index', configK, edges, edge, indexed, foundK, edgeIn, target, actor, names, pids, iterates⟩ :=
-      link (index - m + k)
-    obtain ⟨config', hist', edges', rebuilt, found', -⟩ := data _ _ indexed
-    rw [foundK] at found'
-    simp only [Option.some.injEq, Prod.mk.injEq] at found'
-    obtain ⟨rfl, -, -⟩ := found'
-    obtain ⟨configS, histS, shadow⟩ := shadowAt (index - m + k)
-    obtain ⟨-, rootsBelow, -, rootsChoose⟩ := soundGhosts (index - m + k + 2)
-    obtain ⟨-, alive⟩ := Inv.enables ignores rooted rootsBelow rootsChoose (walk (index - m + k)).2 shadow rebuilt
-    have runs := (starving (m + (index - m + k)) (by omega)).1
-    rw [← runs_retime _ elapsed, ← trailConfig] at runs
-    obtain ⟨name, inside, named⟩ := alive client runs
-    exact ⟨(index', configK, edges, edge, name), indexed, foundK, edgeIn, target, actor, names, pids, iterates,
-      ⟨hist', rebuilt⟩, inside, named⟩
-  let entry := fun k => Classical.choose (each k)
-  have entrySpec := fun k => Classical.choose_spec (each k)
-  have clientAt : ∀ k, (entry k).2.2.2.2 ∈ clients := by
-    intro k
-    obtain ⟨-, -, -, -, -, -, -, -, -, -, named⟩ := entrySpec k
-    exact clientsRenamed _ (walk (index - m + k)).2.2.1.rootSwaps _ (by rw [named]; exact member)
-  obtain ⟨first₀, actor, along⟩ := Certificate.walk verified (fun k => (entry k).1) (fun k => (entry k).2.2.2.2)
-    (fun k => (entry k).2.2.2.1) (fun k => (entry k).2.1) (fun k => able (entry k).2.1.taggedSteps)
-    (fun k => (entry k).2.2.1) (fun k => (entrySpec k).2.1) (fun k => (entrySpec k).2.2.1)
-    (fun k => by
-      obtain ⟨-, -, -, target, -⟩ := entrySpec k
-      obtain ⟨indexed, -⟩ := entrySpec (k + 1)
-      have indexed' : seen.get? (walk (index - m + k + 1)).1.1 = some (entry (k + 1)).1 := indexed
-      rw [target] at indexed'
-      exact Option.some.inj indexed')
-    (fun k => (entrySpec k).2.2.2.2.2.2.2.2.2.1) clientAt
-    (fun k waiting => by
-      obtain ⟨-, -, -, -, -, -, -, iterates, -, -, named⟩ := entrySpec k
-      have := iterates _ waiting
-      rw [named, trailEvent] at this
-      rw [(starving (m + (index - m + k)) (by omega)).2] at this
-      cases this)
-    (fun k => by
-      obtain ⟨-, -, -, -, -, names, -, -, -, -, named⟩ := entrySpec k
-      obtain ⟨-, -, -, -, -, -, -, -, ⟨hist', rebuilt⟩, inside', named'⟩ := entrySpec (k + 1)
-      have rebuilt' : configOf elapsed ([([], Task.root computation₀ (some Canonical.turnsLeft))] ++
-          ghostRoots elapsed [([], Task.root computation₀ (some Canonical.turnsLeft))] ghosts)
-          (walk (index - m + k + 1)).1.1 = some ((entry (k + 1)).2.1, hist') := rebuilt
-      have named'' : (walk (index - m + k + 1)).1.2.name (entry (k + 1)).2.2.2.2 = client := named'
-      rw [pidsOf_configOf rebuilt'] at inside'
-      obtain ⟨_, -, -, -, -, -, pids, -⟩ := entrySpec k
-      obtain ⟨processId, found⟩ := pids _ inside'
-      have same := names _ _ found
-      rw [named'', ← named] at same
-      rw [← Renaming.name_injective _ same] at found
-      exact found)
-  -- The actor kept along the walk is one process's, named alike all along.
-  have renamedAlong : ∀ k, first₀ ≤ k → (actor k).rename (walk (index - m + k)).1.2 =
-      (actor first₀).rename (walk (index - m + first₀)).1.2 := by
-    intro k le
-    induction le with
-    | refl => rfl
-    | @step k le ih =>
-      rw [← ih]
-      obtain ⟨-, -, renamedK⟩ := along k le
-      obtain ⟨-, -, -, -, -, names, -⟩ := entrySpec k
-      show (actor (k + 1)).rename (walk (index - m + k + 1)).1.2 = _
-      revert renamedK
-      cases actor k with
-      | own processId =>
-        simp only [renameActor, Kernel.lookup_eq, Option.map_eq_some_iff]
-        rw [Kernel.pidBEq_eq]
-        rintro ⟨processId', found, same⟩
-        rw [← same]
-        simp only [Actor.rename, names _ _ found]
-      | handle processId =>
-        simp only [renameActor, Kernel.lookup_eq, Option.map_eq_some_iff]
-        rw [Kernel.pidBEq_eq]
-        rintro ⟨processId', found, same⟩
-        rw [← same]
-        simp only [Actor.rename, names _ _ found]
-      | _ => simp [renameActor]
-  -- It stays able, and fairness takes it, against its edges.
-  have able' : ∀ later, m + (index - m) + first₀ ≤ later →
-      (path.config later).Enables ((actor first₀).rename (walk (index - m + first₀)).1.2) := by
-    intro later le
-    obtain ⟨k, rfl⟩ : ∃ k, later = m + (index - m + k) := ⟨later - m - (index - m), by omega⟩
-    have firstLe : first₀ ≤ k := by omega
-    obtain ⟨configS, histS, shadow⟩ := shadowAt (index - m + k)
-    obtain ⟨-, rootsBelow, -, rootsChoose⟩ := soundGhosts (index - m + k + 2)
-    obtain ⟨-, -, -, -, -, -, -, -, ⟨hist', rebuilt⟩, -⟩ := entrySpec k
-    obtain ⟨enables, -⟩ := Inv.enables ignores rooted rootsBelow rootsChoose (walk (index - m + k)).2 shadow rebuilt
-    have := enables _ (along k firstLe).1
-    rw [renamedAlong k firstLe, trailConfig] at this
-    exact enables_of_retime (quietP _) this
-  obtain ⟨later, le, taken⟩ := fair _ _ able'
-  obtain ⟨k, rfl⟩ : ∃ k, later = m + (index - m + k) := ⟨later - m - (index - m), by omega⟩
-  have firstLe : first₀ ≤ k := by omega
-  obtain ⟨-, -, -, -, ⟨actor', inside, same⟩, -⟩ := entrySpec k
-  rw [trailEvent, taken, ← renamedAlong k firstLe] at same
-  have := Actor.rename_inj _ same
-  subst this
-  have notTaken := (along k firstLe).2.1
-  simp only [takes, Kernel.contains_eq, Bool.or_eq_false_iff] at notTaken
-  have := notTaken.1
-  rw [List.contains_iff_mem.mpr inside] at this
-  cases this
 
 end Lynx.Concurrent.Closure

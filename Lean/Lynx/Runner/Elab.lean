@@ -760,9 +760,8 @@ kernel, which finds them alike much faster than the elaborator unifies them. -/
       throwError "lynx_concurrent_native evaluates closed goals, but this one depends on {names.toList}"
     return if lhs.getAppFn.isConstOf ``Lynx.Concurrent.Closure.closed then some true
       else if lhs.getAppFn.isConstOf ``Lynx.Concurrent.Closure.progressChecked then some false else none
-  let explanation := if closure == some false then "The progress check fails when the closure search, \
-        exploring every step of every configuration, fails, as it does for \
-        `Lynx.Servers.safely_of_closed`, or when a client may wait forever in a fair run. \
+  let explanation := if closure == some false then "The progress check fails when the closure search \
+        fails, as it does for `Lynx.Servers.safely_of_closed`, or when a client may wait forever in a fair run. \
         `lynx_counterexample` reports which."
     else if closure == some true then "The closure search fails when a configuration it reaches is not \
         accepted. For `Lynx.Servers.safely_of_closed`, that is when the root ends, a server stops, even \

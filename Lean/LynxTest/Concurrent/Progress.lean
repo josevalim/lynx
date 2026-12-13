@@ -60,7 +60,7 @@ private def empty : Config Term × List Actor × List Edge := (.running {} [] no
 -- With two lockers, at most one waits, so a lock granted to the latest caller
 -- to ask for it is the same.
 /-- info: Lynx.Concurrent.Closure.Verdict.progresses
-  { keys := 2964, edges := 7203, nodes := 5624, productEdges := 13216, components := 23 } -/
+  { keys := 533, edges := 1014, nodes := 980, productEdges := 1763, components := 11 } -/
 #guard_msgs in #eval progress [fifo] lockers 2
 
 /-! ### A server that never replies -/
@@ -92,9 +92,9 @@ private def callers : Role :=
 
 -- The caller waits forever while the server keeps retrying, in a fair path.
 /-- info: Lynx.Concurrent.Closure.Verdict.starves
-  { keys := 46, edges := 63, nodes := 32, productEdges := 42, components := 1 }
+  { keys := 14, edges := 14, nodes := 8, productEdges := 8, components := 1 }
   [2]
-  [39, 41, 42, 43, 44, 45] -/
+  [11, 12, 13] -/
 #guard_msgs in #eval progress [⟨.atom "retrying", .atom "retrying", retrying, .nil⟩] callers 1
 
 /-! ### Servers that reply -/
@@ -107,7 +107,7 @@ private def flipper : GenServer.Callbacks :=
       | _ => .tuple #[.atom "noreply", bit]) }
 
 /-- info: Lynx.Concurrent.Closure.Verdict.progresses
-  { keys := 2883, edges := 7171, nodes := 5379, productEdges := 12732, components := 31 } -/
+  { keys := 431, edges := 855, nodes := 767, productEdges := 1379, components := 13 } -/
 #guard_msgs in #eval progress [⟨.atom "flipper", .atom "flipper", flipper, .nil⟩] callers 2
 
 /-- A server that sends itself a message whenever it handles one, forever, but
@@ -124,7 +124,7 @@ private def ticking : GenServer.Callbacks :=
       pure (.tuple #[.atom "noreply", state]) }
 
 /-- info: Lynx.Concurrent.Closure.Verdict.progresses
-  { keys := 5397, edges := 16196, nodes := 9930, productEdges := 28625, components := 441 } -/
+  { keys := 706, edges := 1830, nodes := 1250, productEdges := 3036, components := 112 } -/
 #guard_msgs in #eval progress [⟨.atom "ticking", .atom "ticking", ticking, .nil⟩] callers 2
 
 /-- A server that stops, normally, as it replies to the first call. The callers
@@ -136,7 +136,7 @@ private def stopping : GenServer.Callbacks :=
     «handle_call/3» := some fun _ _ state => pure (.tuple #[.atom "stop", .atom "normal", .atom "ok", state]) }
 
 /-- info: Lynx.Concurrent.Closure.Verdict.progresses
-  { keys := 898, edges := 2049, nodes := 1559, productEdges := 3419, components := 0 } -/
+  { keys := 322, edges := 679, nodes := 520, productEdges := 1020, components := 0 } -/
 #guard_msgs in #eval progress [⟨.atom "stopping", .atom "stopping", stopping, .nil⟩] callers 2 (safely := false)
 
 /-- info: Lynx.Concurrent.Closure.Verdict.unexplored -/
@@ -153,7 +153,7 @@ private def waiters : Role :=
     .nil⟩
 
 /-- info: Lynx.Concurrent.Closure.Verdict.progresses
-  { keys := 120, edges := 255, nodes := 208, productEdges := 383, components := 13 } -/
+  { keys := 45, edges := 99, nodes := 70, productEdges := 129, components := 7 } -/
 #guard_msgs in #eval progress [] waiters 2
 
 /-- Clients that start a timer to themselves on each turn and wait for its
@@ -171,9 +171,9 @@ private def sleepers : Role :=
     .nil⟩
 
 /-- info: Lynx.Concurrent.Closure.Verdict.starves
-  { keys := 276, edges := 575, nodes := 504, productEdges := 959, components := 21 }
+  { keys := 66, edges := 143, nodes := 108, productEdges := 203, components := 9 }
   [1]
-  [129, 136, 159, 171, 184, 199, 206, 223] -/
+  [30, 41, 47, 51] -/
 #guard_msgs in #eval progress [] sleepers 2
 
 /-- Clients whose turns do nothing: one can take turns forever while the other
@@ -181,8 +181,7 @@ is never scheduled, but no fair path does. -/
 private def idlers : Role :=
   ⟨.atom "idlers", { «init/2» := some fun _ _ => pure .nil, «turn/1» := some fun state => pure (ok state) }, .nil⟩
 
-/-- info: Lynx.Concurrent.Closure.Verdict.progresses
-  { keys := 91, edges := 195, nodes := 154, productEdges := 279, components := 11 } -/
+/-- info: Lynx.Concurrent.Closure.Verdict.progresses { keys := 28, edges := 63, nodes := 40, productEdges := 71, components := 5 } -/
 #guard_msgs in #eval progress [] idlers 2
 
 end LynxTest.Concurrent.Progress

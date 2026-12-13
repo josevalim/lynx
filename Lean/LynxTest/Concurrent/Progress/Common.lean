@@ -18,7 +18,7 @@ open Lynx Lynx.Servers Lynx.Concurrent.Closure
 clients, which take any number of turns, accepting the configurations
 `Lynx.Servers.safely_of_closed` accepts, or, unless `safely`, every one. -/
 @[expose] public def progress (servers : List Server) (role : Role) (instances : Nat) (safely : Bool := true)
-    (budget : Nat := 20000) (reduce : Bool := false) : Verdict :=
+    (budget : Nat := 20000) (reduce : Bool := true) : Verdict :=
   let count := servers.length
   progressCheck (root deep servers [role] 1 instances false true)
     (fun config => !safely || safe count instances config && config.uncanceled) budget

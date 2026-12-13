@@ -350,8 +350,7 @@ defmodule Lynx.ServersTest do
   end
 
   # With `progress: true`, every locker takes the lock again in every fair
-  # run of a lock granted in the order lockers ask for it. The check explores
-  # tens of thousands of configurations, so it takes a while.
+  # run of a lock granted in the order lockers ask for it.
   @tag timeout: 600_000
   laws "queue progress" do
     server_law queue_serves_all,
