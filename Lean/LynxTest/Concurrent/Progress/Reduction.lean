@@ -1,0 +1,82 @@
+module
+
+import LynxTest.Concurrent.Progress.Common
+import Lynx.Modules.Erlang.erlang
+-- The checks run the runtime in the interpreter, which needs its compiled code.
+meta import LynxTest.Concurrent.Progress.Common
+meta import Lynx.Modules.Erlang.erlang
+
+/-! An executable audit of the forced-step reduction for the progress check:
+exploring every step of every key and taking forced steps alone
+(`Lynx.Concurrent.Closure.Fixed.reduce`) reach the same verdict on small
+laws, starving or progressing. -/
+
+namespace LynxTest.Concurrent.Progress.Reduction
+open Lynx Lynx.Concurrent Lynx.Servers Lynx.Concurrent.Closure Erlang.erlang LynxTest.Concurrent.Progress
+
+/-- Whether two verdicts agree on whether every client progresses. -/
+private def agree : Verdict → Verdict → Bool
+  | .progresses _, .progresses _ | .starves .., .starves .. => true
+  | _, _ => false
+
+/-- A server that defers its reply to every call and retries it forever,
+sending itself `{retry, From}`, without ever replying, while it still handles
+other messages. -/
+private def retrying : GenServer.Callbacks :=
+  { «init/1» := some fun _ => pure (ok .nil)
+    «handle_call/3» := some fun _ caller state => do
+      let me ← «self/0» deep
+      let _ ← «send/2» deep me (.tuple #[.atom "retry", caller])
+      pure (.tuple #[.atom "noreply", state])
+    «handle_info/2» := some fun message state => do
+      let me ← «self/0» deep
+      let _ ← «send/2» deep me message
+      pure (.tuple #[.atom "noreply", state]) }
+
+/-- Callers that call the server on each turn. -/
+private def callers : Role :=
+  ⟨.atom "callers",
+    { «init/2» := some fun servers _ => pure servers
+      «turn/1» := some fun servers => do
+        match servers with
+        | .map [(_, server)] =>
+          let _ ← Erlang.gen_server.«call/3» deep server (.atom "request") (.atom "infinity")
+          pure (ok servers)
+        | _ => pure (ok servers) }, .nil⟩
+
+-- The caller waits forever while the server keeps retrying, in a fair path.
+
+/-- Clients that wait on each turn for a message that never comes, until their
+receive times out: timing out stays able until they take it. -/
+private def waiters : Role :=
+  ⟨.atom "waiters",
+    { «init/2» := some fun _ _ => pure .nil
+      «turn/1» := some fun state => .receive .finite (fun _ _ _ => (none : Option Unit)) fun _ => pure (ok state) },
+    .nil⟩
+
+/-- Clients that start a timer to themselves on each turn and wait for its
+message. A timer firing is not an actor the check counts as able, so a fair
+path where it never fires is not ruled out, and the check reports a client
+starving that never does. -/
+private def sleepers : Role :=
+  ⟨.atom "sleepers",
+    { «init/2» := some fun _ _ => pure .nil
+      «turn/1» := some fun state => do
+        let me ← «self/0» deep
+        let _ ← «send_after/3» deep (.integer 10) me (.atom "wake")
+        .receive .infinity (fun _ _ message => if message == .atom "wake" then some () else none) fun _ =>
+          pure (ok state) },
+    .nil⟩
+
+/-- Clients whose turns do nothing: one can take turns forever while the other
+is never scheduled, but no fair path does. -/
+private def idlers : Role :=
+  ⟨.atom "idlers", { «init/2» := some fun _ _ => pure .nil, «turn/1» := some fun state => pure (ok state) }, .nil⟩
+
+#guard agree (progress [⟨.atom "retrying", .atom "retrying", retrying, .nil⟩] callers 1)
+  (progress [⟨.atom "retrying", .atom "retrying", retrying, .nil⟩] callers 1 (reduce := true))
+#guard agree (progress [] waiters 2) (progress [] waiters 2 (reduce := true))
+#guard agree (progress [] sleepers 2) (progress [] sleepers 2 (reduce := true))
+#guard agree (progress [] idlers 2) (progress [] idlers 2 (reduce := true))
+
+end LynxTest.Concurrent.Progress.Reduction
