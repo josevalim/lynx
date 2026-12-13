@@ -93,12 +93,14 @@ def eraseStep (input : Input) : Option Input :=
 /-- What the closure search keeps of a run: the counts each root holds before
 the run starts, which renamings keep (`counts`), and the groups of the root's
 children it may permute, each among itself, as the clients of a role
-(`groups`), and the ghosts each child of the groups the root spawns starts
-fresh from (`ghosts`). -/
+(`groups`), the ghosts each child of the groups the root spawns starts
+fresh from (`ghosts`), and whether it takes forced steps alone and follows
+them from each successor (`reduce`), or explores every step of every key. -/
 structure Fixed where
   counts : List (PID × Nat)
   groups : List (List Nat) := []
   ghosts : List (PID × List Input) := []
+  reduce : Bool := true
 
 /-- Whether a child starts fresh (`Hist.step`): the root spawns it, the child
 of a ghost, with the inputs, as keys erase them, that the ghost gives. -/
@@ -627,6 +629,27 @@ def keyOfAny (fixed : Fixed) (config : Config Term) (hist : Hist) : Option Canon
     | none => none
   | .start .. => none
 
+/-- The key of a configuration, as `keyOfAny` gives it, with the renaming of
+its names into the configuration's: the expansion of its canonical key, after
+the swaps that made it one with the keys it was renamed to undone. -/
+def namedKey (fixed : Fixed) (config : Config Term) (hist : Hist) : Option (Canonical.Key × (PID → PID)) :=
+  match config with
+  | .running state tasks finished exhausted =>
+    let memo := Canonical.Key.ofMemo (MemoKey.of state tasks hist finished exhausted)
+    match Canonical.canonicalPoints memo fixed.counts with
+    | some (canonicalKey, counts, numbers) =>
+      if keyGuards counts numbers fixed.counts canonicalKey then
+        let expansion := Canonical.expansion counts numbers
+        match symmetric fixed.groups canonicalKey with
+        | none => some (canonicalKey, expansion.name)
+        | some (swaps, swapped) =>
+          if swapGuards fixed swaps expansion swapped then
+            some (swapped, ((swapsRenaming fixed.groups swaps.reverse).comp expansion).name)
+          else none
+      else none
+    | none => none
+  | .start .. => none
+
 /-- The canonical key of a configuration reached with histories `hist`, if the
 expansion renames it back and fits it (`keyGuards`): the keys the search trusts
 are those it checks. Keys of configurations that differ by a permutation of the
@@ -751,6 +774,13 @@ abbrev Found := List Canonical.Key × Std.HashMap Canonical.Key Nat
 where it stopped. -/
 def chainSteps : Nat := 64
 
+/-- How many forced steps the search follows from a successor: none, when it
+explores every step of every key. -/
+def Fixed.chainFuel (fixed : Fixed) : Nat := if fixed.reduce then chainSteps else 0
+
+theorem Fixed.chainFuel_le (fixed : Fixed) : fixed.chainFuel ≤ chainSteps := by
+  unfold Fixed.chainFuel; split <;> decide
+
 /-- Follows a successor's forced steps (`forcedPick`), up to `fuel` of them,
 without keying the configurations it passes, and gives the key where it
 stopped. It fails unless every configuration it passes runs and does not
@@ -776,7 +806,7 @@ def addEnd (found : Found) (endKey : Canonical.Key) : Found :=
 /-- Adds a successor of a configuration a key stands for to the keys found,
 following its forced steps (`chain`) and adding where it stopped (`addEnd`). -/
 def addChild (fixed : Fixed) (found : Option Found) (child : Config Term × Hist) : Option Found :=
-  found.bind fun found => (chain fixed chainSteps child).map (addEnd found)
+  found.bind fun found => (chain fixed fixed.chainFuel child).map (addEnd found)
 
 /-- Whether the configuration a key stands for takes no forced step alone. -/
 def unforced (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (key : Canonical.Key) : Bool :=
@@ -789,8 +819,9 @@ it stands for rebuilds, does not exhaust, is accepted, meets `stuck` if it has
 no successors, and its successors are added (`addChild`), or only that of its
 forced step (`forcedPick`), when its chain stops at a key that is new, found
 after the key's, or whose configuration takes no forced step alone (`unforced`),
-so that following forced steps alone never comes back to a key. The search
-fails when a check fails. -/
+so that following forced steps alone never comes back to a key. Without
+`Fixed.reduce`, it adds every successor. The search fails when a check
+fails. -/
 def visit (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (fixed : Fixed)
     (accept stuck : Config Term → Bool) (found : Option Found) (key : Canonical.Key) : Option Found :=
   found.bind fun (next, seen) =>
@@ -802,7 +833,7 @@ def visit (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (fix
       if key.exhausted || !accept config || (tagged.isEmpty && !stuck config) then none else
       let all := fun (_ : Unit) =>
         (tagged.map fun step => stepped config hist step fixed.fresh).foldl (addChild fixed) (some (next, seen))
-      match tagged.find? (forcedPick.pickable config hist) with
+      match if fixed.reduce then tagged.find? (forcedPick.pickable config hist) else none with
       | some step =>
         match chain fixed chainSteps (stepped config hist step fixed.fresh) with
         | some endKey =>
@@ -988,14 +1019,14 @@ spawns start fresh from ghosts (`ghostsFor`), whose inputs the renamings keep
 (`ghostsChecked`). It is `fail` unless renamings keep the root's pid, which the
 run starts at, and the ghosts are checked, as `guard` combines these checks
 with what `explore` gives. -/
-def withStart {β : Type} (computation : Result Term) (time : Nat → Nat) (groups : List (List Nat)) (fail : β)
-    (guard : Bool → β → β)
+def withStart {β : Type} (computation : Result Term) (time : Nat → Nat) (groups : List (List Nat)) (reduce : Bool)
+    (fail : β) (guard : Bool → β → β)
     (explored : (PID → Nat → Nat) → List (PID × Task Term) → Fixed → Canonical.Key → β) : β :=
   let elapsed : PID → Nat → Nat := fun _ count => time count
   match started computation elapsed with
   | some (.running state tasks finished exhausted) =>
     let ghosts := ghostsFor computation elapsed groups
-    let fixed : Fixed := ⟨keepRoot (fixedOf state) (ghostBound ghosts), groups, ghosts⟩
+    let fixed : Fixed := ⟨keepRoot (fixedOf state) (ghostBound ghosts), groups, ghosts, reduce⟩
     -- Renamings keep the root's pid, so the run must start at it.
     guard (fixed.counts.all (·.1 == []) &&
       startsAt ((fixed.counts.lookup []).getD 0) (.start {} computation elapsed (some Canonical.turnsLeft)) 1000 &&
@@ -1009,11 +1040,12 @@ def withStart {β : Type} (computation : Result Term) (time : Nat → Nat) (grou
 finds a closed set of keys whose configurations `accept` holds of, from where
 `withStart` starts it. Configurations without successors also meet `stuck`.
 Keys of configurations that differ by a permutation of each group of `groups`
-of the root's children among itself are made one (`symmetric`). -/
+of the root's children among itself are made one (`symmetric`). Without
+`reduce`, it explores every step of every key (`Fixed.reduce`). -/
 public def closed (computation : Result Term) (accept : Config Term → Bool) (budget : Nat)
     (time : Nat → Nat := fun _ => 0) (stuck : Config Term → Bool := fun _ => true)
-    (groups : List (List Nat) := []) : Bool :=
-  withStart computation time groups false (· && ·) fun elapsed roots fixed start =>
+    (groups : List (List Nat) := []) (reduce : Bool := true) : Bool :=
+  withStart computation time groups reduce false (· && ·) fun elapsed roots fixed start =>
     (explore elapsed roots fixed accept stuck budget (budget + 1) [start]
       (({} : Std.HashMap Canonical.Key Nat).insert start 0)).isSome
 
@@ -1022,11 +1054,11 @@ configuration, for diagnostics. It finds none when it exceeds its budget, or a
 configuration it reaches exhausts, does not rebuild from its key, or has no key
 where a chain stops. -/
 def closureSize (computation : Result Term) (budget : Nat) (elapsed : PID → Nat → Nat := fun _ _ => 0)
-    (groups : List (List Nat) := []) : Option Nat :=
+    (groups : List (List Nat) := []) (reduce : Bool := true) : Option Nat :=
   match started computation elapsed with
   | some (.running state tasks finished exhausted) =>
     let ghosts := ghostsFor computation elapsed groups
-    let fixed : Fixed := ⟨keepRoot (fixedOf state) (ghostBound ghosts), groups, ghosts⟩
+    let fixed : Fixed := ⟨keepRoot (fixedOf state) (ghostBound ghosts), groups, ghosts, reduce⟩
     match keyOf fixed (.running state tasks finished exhausted) (Hist.initial tasks) with
     | some start =>
       (explore elapsed (tasks ++ ghostRoots elapsed tasks ghosts) fixed (fun _ => true) (fun _ => true) budget
@@ -1393,14 +1425,14 @@ theorem addChild_spec {fixed : Fixed} {found found' : Found} {child : Config Ter
     (added : addChild fixed (some found) child = some found') :
     Grows found found' ∧ ChildOk fixed found'.2 child := by
   simp only [addChild, Option.bind_some] at added
-  cases chained : chain fixed chainSteps child with
+  cases chained : chain fixed fixed.chainFuel child with
   | none => rw [chained] at added; cases added
   | some endKey =>
     rw [chained] at added
     simp only [Option.map_some, Option.some.injEq] at added
     obtain ⟨grows, member, -⟩ := addEnd_spec added
     obtain ⟨n, bound, chain'⟩ := chain_spec chained
-    exact ⟨grows, endKey, n, bound, chain', member⟩
+    exact ⟨grows, endKey, n, Nat.le_trans bound fixed.chainFuel_le, chain', member⟩
 
 /-- Adding successors grows the keys found, with every successor checked. -/
 theorem addChildren_spec {fixed : Fixed} :
@@ -1462,11 +1494,15 @@ theorem visit_spec {elapsed : PID → Nat → Nat} {roots : List (PID × Task Te
     obtain ⟨grows, oks⟩ := addChildren_spec added
     exact ⟨grows, ⟨config, hist, index, grows.keeps key index indexed, rebuilt, exhausted, accepted, stops',
       .inl fun child mem => oks child mem⟩⟩
-  cases picked : forcedPick config hist with
+  cases picked : (if fixed.reduce then forcedPick config hist else none) with
   | none => rw [picked] at visited; exact full visited
   | some step =>
     rw [picked] at visited
     simp only at visited
+    replace picked : forcedPick config hist = some step := by
+      split at picked
+      · exact picked
+      · cases picked
     cases chained : chain fixed chainSteps (stepped config hist step fixed.fresh) with
     | none => rw [chained] at visited; cases visited
     | some endKey =>
@@ -4867,31 +4903,43 @@ theorem keyOfAny_fits {fixed : Fixed} {state : State} {tasks : List (PID × Task
     (ignores : ∀ processId processId' count, elapsed processId count = elapsed processId' count) :
     ∃ τ : Renaming, Canonical.rename τ key =
         Canonical.erase (Canonical.Key.ofMemo (MemoKey.of state tasks hist finished exhausted)) ∧
-      KeyFits elapsed fixed τ key ∧ Canonical.CountersKept (Canonical.ofRenaming τ) key.state := by
+      KeyFits elapsed fixed τ key ∧ Canonical.CountersKept (Canonical.ofRenaming τ) key.state ∧
+      namedKey fixed (.running state tasks finished exhausted) hist = some (key, τ.name) := by
   simp only [keyOfAny] at keyed
   split at keyed
-  · rename_i keyC counts numbers found
-    have renamed := Canonical.rename_checked found
+  · rename_i keyC counts numbers foundC
+    have renamed := Canonical.rename_checked foundC
     split at keyed
     case isFalse => cases keyed
     rename_i guarded
     obtain ⟨fitsτ, historiesτ, fixesτ, rootτ, timersτ⟩ := keyGuards_spec guarded elapsed
     split at keyed
-    · simp only [Option.some.injEq] at keyed
+    · rename_i unswapped
+      simp only [Option.some.injEq] at keyed
       subst keyed
       exact ⟨_, renamed, ⟨fitsτ, historiesτ, fixesτ, RootSwaps.of_fixed rootτ, timersτ⟩,
-        countersKept_expansion _ _ _⟩
+        countersKept_expansion _ _ _, by simp only [namedKey, foundC, guarded, ↓reduceIte, unswapped]⟩
     · rename_i swaps swapped found
       split at keyed
       · rename_i swapGuarded
         simp only [Option.some.injEq] at keyed
         subst keyed
+        have named : namedKey fixed (.running state tasks finished exhausted) hist = some (swapped,
+            ((swapsRenaming fixed.groups swaps.reverse).comp (Canonical.expansion counts numbers)).name) := by
+          simp only [namedKey, foundC, guarded, ↓reduceIte, found, swapGuarded]
+        refine ⟨(swapsRenaming fixed.groups swaps.reverse).comp (Canonical.expansion counts numbers), ?_⟩
+        suffices Canonical.rename ((swapsRenaming fixed.groups swaps.reverse).comp (Canonical.expansion counts numbers))
+              swapped = Canonical.erase (Canonical.Key.ofMemo (MemoKey.of state tasks hist finished exhausted)) ∧
+            KeyFits elapsed fixed ((swapsRenaming fixed.groups swaps.reverse).comp (Canonical.expansion counts numbers))
+              swapped ∧ Canonical.CountersKept (Canonical.ofRenaming
+                ((swapsRenaming fixed.groups swaps.reverse).comp (Canonical.expansion counts numbers))) swapped.state from
+          ⟨this.1, this.2.1, this.2.2, named⟩
         obtain ⟨rfl, spawned⟩ := symmetric_spec found
         simp only [swapGuards, Bool.and_eq_true] at swapGuarded
         have stateSwapped : (Canonical.rename (swapsRenaming fixed.groups swaps) keyC).state.state elapsed =
             (swapsRenaming fixed.groups swaps).state (keyC.state.state elapsed) := by
           rw [rename_state, renameState_key elapsed ignores]
-        refine ⟨(swapsRenaming fixed.groups swaps.reverse).comp (Canonical.expansion counts numbers), ?_,
+        refine ⟨?_,
           ⟨?_, tasksFit_spec swapGuarded.1, fixesFit_spec swapGuarded.2,
             RootSwaps.comp (swapsRenaming_swaps _ _) (RootSwaps.of_fixed rootτ), ?_⟩, ?_⟩
         · refine (Canonical.rename_comp _ _ _ fun entry inside => ?_).trans ?_
@@ -5023,10 +5071,11 @@ theorem keyOf_fits {fixed : Fixed} {state : State} {tasks : List (PID × Task Te
     (ignores : ∀ processId processId' count, elapsed processId count = elapsed processId' count) :
     ∃ τ : Renaming, ∃ tasks', tasks.Perm tasks' ∧ Canonical.rename τ key =
         Canonical.erase (Canonical.Key.ofMemo (MemoKey.of state tasks' hist finished exhausted)) ∧
-      KeyFits elapsed fixed τ key ∧ Canonical.CountersKept (Canonical.ofRenaming τ) key.state := by
+      KeyFits elapsed fixed τ key ∧ Canonical.CountersKept (Canonical.ofRenaming τ) key.state ∧
+      ∃ keyA, key = sortTasks keyA ∧ namedKey fixed (.running state tasks finished exhausted) hist = some (keyA, τ.name) := by
   simp only [keyOf, Option.map_eq_some_iff] at keyed
   obtain ⟨keyA, keyedA, rfl⟩ := keyed
-  obtain ⟨τ, renamed, ⟨fitsτ, historiesτ, fixesτ, rootτ, timersτ⟩, counters⟩ := keyOfAny_fits keyedA ignores
+  obtain ⟨τ, renamed, ⟨fitsτ, historiesτ, fixesτ, rootτ, timersτ⟩, counters, named⟩ := keyOfAny_fits keyedA ignores
   have sortedPerm : (sortRecords keyA.tasks).Perm keyA.tasks := SortBy.perm_sort _
   have permMapped : (Canonical.rename τ (sortTasks keyA)).tasks.Perm (Canonical.rename τ keyA).tasks := by
     rw [sortTasks, rename_withTasks, rename_tasks]
@@ -5037,7 +5086,7 @@ theorem keyOf_fits {fixed : Fixed} {state : State} {tasks : List (PID × Task Te
     (fun entry : PID × Task Term => (entry.1, (hist.lookup entry.1).map fun history =>
       (history.1, eraseInputs history.2.1))) permMapped.symm rfl
   refine ⟨τ, tasks', perm, ?_, ⟨fitsτ, fun entry inside => historiesτ entry (sortedPerm.mem_iff.mp inside),
-    fixesτ, rootτ, timersτ⟩, counters⟩
+    fixesτ, rootτ, timersτ⟩, counters, keyA, rfl, named⟩
   have whole : ∀ k : Canonical.Key, Canonical.rename τ k = ⟨(Canonical.rename τ k).state, (Canonical.rename τ k).tasks,
       (Canonical.rename τ k).finished, (Canonical.rename τ k).exhausted⟩ := fun _ => rfl
   have sameState := congrArg Canonical.Key.state (rename_withTasks τ keyA (sortRecords keyA.tasks))
@@ -5707,14 +5756,17 @@ theorem Tracks.covered {elapsed : PID → Nat → Nat} (ignores : ∀ processId 
     {tasksD : List (PID × Task Term)} {finishedD : Option (Except Exception Term)} {histD : Hist}
     (tracks : Tracks elapsed rootsR fixed ρ slack state tasks finished hist tasksX stateD tasksD finishedD histD)
     {key : Canonical.Key} (keyed : keyOf fixed (.running stateD tasksD finishedD false) histD = some key) :
-    ∃ ρ', CoveredAt elapsed rootsR fixed key ρ' (.running state tasks finished false) hist := by
+    ∃ ρ', CoveredAt elapsed rootsR fixed key ρ' (.running state tasks finished false) hist ∧
+      ∃ keyA back, key = sortTasks keyA ∧ namedKey fixed (.running stateD tasksD finishedD false) histD = some (keyA, back) ∧
+        ∀ processId, ρ'.name processId = ρ.name (back processId) := by
   have within : state.elapsed = elapsed := tracks.reachable.1.1.2.1
   have withinD : stateD.elapsed = elapsed := by
     funext processId count
     rw [← ρ.state_elapsed stateD processId, ← tracks.stateRenamed, within, ignores]
-  obtain ⟨τ, tasksD', permD, renamedK, ⟨fitsτ, historiesτ, fixesτ, rootτ, timersτ⟩, countersτ⟩ :=
+  obtain ⟨τ, tasksD', permD, renamedK, ⟨fitsτ, historiesτ, fixesτ, rootτ, timersτ⟩, countersτ, keyA, sorted, named⟩ :=
     keyOf_fits keyed ignores
-  refine ⟨τ.comp ρ, tracks.reachable, tracks.explained, ⟨?_, ?_, ?_, ?_, timersτ⟩, ?_⟩
+  refine ⟨τ.comp ρ, ⟨tracks.reachable, tracks.explained, ⟨?_, ?_, ?_, ?_, timersτ⟩, ?_⟩, keyA, τ.name, sorted, named,
+    fun _ => Renaming.comp_name _ _ _⟩
   · refine Fits.comp fitsτ ?_
     rw [state_of_rename ignores renamedK withinD]
     exact tracks.fitsD

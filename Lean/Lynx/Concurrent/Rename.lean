@@ -3006,6 +3006,16 @@ namespace ListRel
 
 variable {γ : Type u} {δ : Type v} {ε : Type w} {ζ : Type x} {related : γ → δ → Prop}
 
+theorem ne_nil {l : List γ} {l' : List δ} (rel : ListRel related l l') (nonempty : l ≠ []) : l' ≠ [] := by
+  cases rel with
+  | nil => exact absurd rfl nonempty
+  | cons => simp
+
+theorem ne_nil' {l : List γ} {l' : List δ} (rel : ListRel related l l') (nonempty : l' ≠ []) : l ≠ [] := by
+  cases rel with
+  | nil => exact absurd rfl nonempty
+  | cons => simp
+
 theorem append {first first' second second'} (firsts : ListRel related first first')
     (seconds : ListRel related second second') : ListRel related (first ++ second) (first' ++ second') := by
   induction firsts with

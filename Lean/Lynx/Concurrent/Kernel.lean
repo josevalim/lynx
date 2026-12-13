@@ -189,5 +189,12 @@ instance pidRefl : @ReflBEq (List Nat) pidBEq :=
 instance pidLawful : @LawfulBEq (List Nat) pidBEq :=
   @LawfulBEq.mk (List Nat) pidBEq pidRefl (fun h => (pidEq_iff _ _).1 h)
 
+/-- Pids compared in evaluation compare as they do in proofs. -/
+theorem pidBEq_eq : pidBEq = (inferInstance : BEq (List Nat)) := by
+  show (⟨pidEq⟩ : BEq (List Nat)) = ⟨fun first second => first == second⟩
+  congr
+  funext first second
+  rw [Bool.eq_iff_iff, pidEq_iff, beq_iff_eq]
+
 end Lynx.Concurrent.Kernel
 end

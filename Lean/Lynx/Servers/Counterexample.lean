@@ -1,13 +1,20 @@
 module
 
 public import Lynx.Servers.Unbounded
+public import Lynx.Concurrent.Closure.Progress
 import Std.Data.HashSet
 import all Lynx.Concurrent.Memo
 import all Lynx.Concurrent.Trace
+import all Lynx.Concurrent.Closure.Core
+import all Lynx.Concurrent.Closure.Progress
 
 /-! Counterexamples to laws over any number of clients and turns, which
 `lynx_counterexample` reports when their proofs fail: runs of the law's root,
-at small bounds, in which a server records a state its invariant rejects. -/
+at small bounds, in which a server records a state its invariant rejects.
+
+Also counterexamples to the progress of clients in laws over any number of
+turns (`reportProgress`): a run in which a client waits forever, though every
+process able to step keeps stepping. -/
 
 public section
 
@@ -429,5 +436,162 @@ unsafe def findBrokenInvariant (invariants : List (Nat × String × (Term → Op
         its invariant, exploring the law with:" :: searched ++
         ["Delivering the messages each server received in runs of the law to the states it waited in:"] ++
         summary ++ remains)
+
+/-! ### Clients that starve -/
+
+section Progress
+
+attribute [local instance high] Kernel.pidBEq
+
+open Lynx.Concurrent.Closure (Edge Fixed)
+
+/-- The shortest path of a graph from `source` to `target`, of at least one
+edge: the nodes after `source`. -/
+private def shortestPath {α : Type} [BEq α] [Hashable α] (successors : α → List α) (source target : α) :
+    Option (List α) :=
+  let rec back (parents : Std.HashMap α α) (node : α) (path : List α) : Nat → List α
+    | 0 => path
+    | fuel + 1 =>
+      if node == source then path else
+      match parents.get? node with
+      | some parent => back parents parent (node :: path) fuel
+      | none => path
+  let rec search (parents : Std.HashMap α α) : Nat → List α → List α → Option (List α)
+    | 0, _, _ => none
+    | _ + 1, [], [] => none
+    | fuel + 1, [], next => search parents fuel next.reverse []
+    | fuel + 1, node :: queue, next =>
+      let out := successors node
+      if out.contains target then some (back parents node [] (parents.size + 1) ++ [target]) else
+      let (parents, next) := out.foldl (init := (parents, next)) fun (parents, next) child =>
+        if child == source || parents.contains child then (parents, next) else (parents.insert child node, child :: next)
+      search parents fuel queue next
+  search {} 10000000 [source] []
+
+/-- Follow, from a configuration, one step for each choice of `picks`: the
+first step whose edge (`Lynx.Concurrent.Closure.edgeOf`) the choice accepts.
+Gives the events of the steps and where they end, unless a choice accepts
+none. -/
+private def replay (fixed : Fixed) (seen : Std.HashMap Canonical.Key Nat) :
+    Config Term × Hist → List (Edge → Bool) → List Event → Option (List Event × Config Term × Hist)
+  | pair, [], events => some (events.reverse, pair)
+  | (config, hist), pick :: picks, events =>
+    match config.taggedSteps.find? fun step =>
+        (Closure.edgeOf fixed seen config hist step).any fun (edge, _) => pick edge with
+    | some step => replay fixed seen (Closure.stepped config hist step fixed.fresh) picks (step.2.1 :: events)
+    | none => none
+
+/-- Steps, one per line and numbered, but those other processes cannot observe. -/
+private def numberedEvents (events : List Event) : List String :=
+  let steps := events.filterMap showEvent
+  ((List.range steps.length).zip steps).map fun (index, step) => s!"  {index + 1}. {step}"
+
+/-- The nodes a node reaches, itself included. -/
+private def reachableFrom {α : Type} [BEq α] [Hashable α] (successors : α → List α) (source : α) : List α :=
+  let rec go (seen : Std.HashSet α) (found : List α) : Nat → List α → List α
+    | 0, _ => found.reverse
+    | _ + 1, [] => found.reverse
+    | fuel + 1, node :: queue =>
+      let fresh := (successors node).filter fun child => !seen.contains child
+      let seen := fresh.foldl (·.insert ·) seen
+      go seen (fresh.reverse ++ found) fuel (queue ++ fresh)
+  go (({} : Std.HashSet α).insert source) [source] 10000000 [source]
+
+/-- A run in which `client`, as the first key of `loop` names it, starves: the
+steps from `start` to that key, and those of a loop back to it through every
+node of its strongly connected component of the product of the keys of `loop`
+with the client's names, along which the client neither ends nor starts its
+next turn. Gives the client's pid in the run with them. -/
+private def starvingRun (fixed : Fixed) (seen : Std.HashMap Canonical.Key Nat) (start : Config Term × Hist)
+    (edges : Array (List Edge)) (client : PID) (loop : List Nat) : Option (PID × List Event × List Event) :=
+  match loop with
+  | [] => none
+  | key :: _ =>
+  -- The product of the keys of the loop with the client's names.
+  let successors := fun ((key, name) : Nat × PID) =>
+    (edges.getD key []).filterMap fun (edge : Edge) =>
+      if !loop.contains edge.target || edge.iterates.contains name then none else
+      (edge.rename.lookup name).map (edge.target, ·)
+  let source : Nat × PID := (key, client)
+  -- Its component: the nodes it reaches that reach it back.
+  let component := (reachableFrom successors source).filter fun node =>
+    node == source || (shortestPath successors node source).isSome
+  -- A tour of the component, from the source back to it.
+  let tour := (component.filter (· != source)).foldl (init := some (source, ([] : List (Nat × PID))))
+    fun tour node => tour.bind fun (current, steps) =>
+      (shortestPath successors current node).map fun path => (node, steps ++ path)
+  let stem := if key == 0 then some [] else
+    shortestPath (fun key => (edges.getD key []).map (·.target)) 0 key
+  match tour, stem with
+  | some (last, steps), some stem =>
+    match shortestPath successors last source,
+        replay fixed seen start (stem.map fun target (edge : Edge) => edge.target == target) [] with
+    | some back, some (stemEvents, reached, reachedHist) =>
+      -- The client's pid in the run, which the key names `client`.
+      match Closure.namedKey fixed reached reachedHist with
+      | some (_, named) =>
+        let pid := named client
+        let picks := (steps ++ back).map fun (target, name) (edge : Edge) =>
+          edge.target == target && !edge.iterates.contains pid && edge.rename.lookup pid == some name
+        (replay fixed seen (reached, reachedHist) picks []).map fun (loopEvents, _) => (pid, stemEvents, loopEvents)
+      | none => none
+    | _, _ => none
+  | _, _ => none
+
+/-- Why the progress check of a law (`Lynx.Concurrent.Closure.progressCheck`),
+given the same arguments, does not find that every client progresses: a client
+that starves, with a run to a loop in which it neither ends nor starts its next
+turn, or that the closure search did not close, or that the certificate found
+does not hold, or `none` when every client progresses. -/
+def reportProgress (computation : Result Term) (accept : Config Term → Bool) (budget : Nat)
+    (clients : List PID) (time : Nat → Nat := fun _ => 0) (stuck : Config Term → Bool := fun _ => true)
+    (groups : List (List Nat) := []) : Option String :=
+  let unexplored := s!"The progress check explores every step of every configuration, rather than taking \
+    alone the steps every run can take first, and its closure search did not close. It fails, as \
+    `Lynx.Servers.safely_of_closed` does, when a configuration it reaches is not accepted, or when it finds \
+    more than its budget of {budget} keys: if the law holds without `progress: true`, give it a larger \
+    budget, as `(budget := n)`."
+  -- One exploration, for the verdict and the run, as `progressCheck` computes it.
+  Closure.withStart computation time groups false (some unexplored)
+    (fun checked report => if checked then report else some unexplored)
+    fun elapsed roots fixed startKey =>
+      match Closure.explore elapsed roots fixed accept stuck budget (budget + 1) [startKey]
+          (({} : Std.HashMap Canonical.Key Nat).insert startKey 0) with
+      | none => some unexplored
+      | some seen =>
+        let ordered := seen.fold (init := Array.replicate seen.size none) fun ordered key index =>
+          ordered.set! index (some key)
+        match ordered.toList.mapM fun (key : Option Canonical.Key) => key.bind (Closure.edgesOf elapsed roots fixed seen) with
+        | none => some unexplored
+        | some keys =>
+          match Closure.productVerdict clients keys.toArray with
+          | .progresses _ => none
+          | .unexplored => some unexplored
+          | .uncertified => some "The progress check found no client that starves, but the certificate it found \
+              does not hold, which is a bug of the check."
+          | .starves stats client loop =>
+            let header := s!"The progress check, over {stats.keys} keys, found that a client may wait forever in \
+              a fair run, neither ending nor starting its next turn: the client named {showPid client} in the \
+              loop of the keys {loop}."
+            let found := match Closure.started computation elapsed with
+              | some config@(.running _ tasks _ _) =>
+                starvingRun fixed seen (config, Hist.initial tasks) (keys.toArray.map (·.2.2)) client loop
+              | _ => none
+            match found with
+            | some (pid, stem, cycle) =>
+              some <| "\n".intercalate ([s!"The progress check, over {stats.keys} keys, found that client \
+                  {showPid pid} may wait forever in a fair run, neither ending nor starting its next turn. The run \
+                  takes these steps:"] ++ numberedEvents stem ++
+                [s!"and then stays forever among {loop.length} configurations, up to renaming pids and \
+                  references, in which {showPid pid} never starts its next turn, and where the check found no \
+                  process's own steps nor handling of signals that stay able throughout without ever being taken. \
+                  A loop through all of them, which the run may repeat forever:"] ++ numberedEvents cycle ++
+                ["The check counts as able to step only a process's own steps and its handling of signals. If \
+                  the run only goes on so because a timer never fires, a process that ended never sends its exit \
+                  signals or `DOWN`s, a parked `DOWN` is never sent, or a persistent term update never becomes \
+                  visible, no fair run does, and the client may not starve."])
+            | none => some header
+
+end Progress
 
 end Lynx.Servers

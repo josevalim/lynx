@@ -30,12 +30,16 @@ computes, at each node, the greatest such set of actors (`starvedSets`), and
 reports a component where it is empty. Such a component may still hold no
 fair path, so the check may report a client that never starves.
 
-Only a process's own steps and its handling of signals count as able. The
-closure graph takes forced steps earlier than a run may, and these two are
-the actors that stay able in the run until it takes those steps too
-(`takes`). Leaving the others out only makes the check report more. The
-verdict comes with a certificate (`Certificate`), which a small check of its
-own accepts (`Certificate.verify`). -/
+Only a process's own steps and its handling of signals count as able. Leaving
+the others out only makes the check report more. The verdict comes with a
+certificate (`Certificate`), which a small check of its own accepts
+(`Certificate.verify`).
+
+Exploring every step of every key (`Fixed.reduce` off), as `progressChecked`
+does, the check is sound (`Lynx.Concurrent.Closure.progress_sound`). With
+`reduce`, the closure graph takes forced steps earlier than a run may, and
+nothing proves the check sound yet: these two actors are the ones that would
+stay able in a run until it takes those steps too (`takes`). -/
 
 namespace Lynx.Concurrent.Closure
 
@@ -72,27 +76,6 @@ def chainTrace (fixed : Fixed) : Nat → Config Term × Hist → List Event → 
         | none => some (events, pair)
     | _ => none
 
-/-- The key of a configuration, as `keyOfAny` gives it, with the renaming of
-its names into the configuration's: the expansion of its canonical key, after
-the swaps that made it one with the keys it was renamed to undone. -/
-def namedKey (fixed : Fixed) (config : Config Term) (hist : Hist) : Option (Canonical.Key × (PID → PID)) :=
-  match config with
-  | .running state tasks finished exhausted =>
-    let memo := Canonical.Key.ofMemo (MemoKey.of state tasks hist finished exhausted)
-    match Canonical.canonicalPoints memo fixed.counts with
-    | some (canonicalKey, counts, numbers) =>
-      if keyGuards counts numbers fixed.counts canonicalKey then
-        let expansion := Canonical.expansion counts numbers
-        match symmetric fixed.groups canonicalKey with
-        | none => some (canonicalKey, expansion.name)
-        | some (swaps, swapped) =>
-          if swapGuards fixed swaps expansion swapped then
-            some (swapped, ((swapsRenaming fixed.groups swaps.reverse).comp expansion).name)
-          else none
-      else none
-    | none => none
-  | .start .. => none
-
 /-- The processes of a configuration, in order. -/
 def pidsOf : Config Term → List PID
   | .running _ tasks _ _ => tasks.map (·.1)
@@ -107,7 +90,7 @@ ends at: the step, then its chain. It fails unless the chain stops at a key
 found, and the renaming names each process alive where it stops once. -/
 def edgeOf (fixed : Fixed) (seen : Std.HashMap Canonical.Key Nat) (config : Config Term) (hist : Hist)
     (step : Key × Event × Config Term × Bool) : Option (Edge × Canonical.Key) :=
-  match chainTrace fixed chainSteps (stepped config hist step fixed.fresh) [] with
+  match chainTrace fixed fixed.chainFuel (stepped config hist step fixed.fresh) [] with
   | none => none
   | some (latest, last, lastHist) =>
     match namedKey fixed last lastHist with
@@ -148,7 +131,7 @@ def edgesOf (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (f
     let tagged := config.taggedSteps
     let all := fun (_ : Unit) =>
       (tagged.mapM fun step => (edgeOf fixed seen config hist step).map (·.1)).map (config, able tagged, ·)
-    match tagged.find? (forcedPick.pickable config hist) with
+    match if fixed.reduce then tagged.find? (forcedPick.pickable config hist) else none with
     | some step =>
       match edgeOf fixed seen config hist step with
       | some (edge, endKey) =>
@@ -173,8 +156,10 @@ Other processes' steps that the graph takes earlier, forced ones, send no
 signal, so they queue nothing it awaits. Along a path that takes neither its
 own steps nor its handling, from some node on, a fair run therefore handles
 those signals in finite time, as handling them stays able until then, and
-from then on it can time out wherever the graph can. This is what the
-soundness of the check must prove of timing out. -/
+from then on it can time out wherever the graph can. This is what a proof of
+the check with `Fixed.reduce` must show of timing out. Exploring every step of
+every key, as the proven check does, no signal is handled early, and counting
+handling as taking a process's own steps only makes the check report more. -/
 def takes (actors : List Actor) (actor : Actor) : Bool :=
   Kernel.contains actors actor || match actor with
     | .own processId => Kernel.contains actors (.handle processId)
@@ -195,37 +180,42 @@ structure Node where
   able : List Actor
   edges : List (Nat × List Actor × List (PID × PID))
 
-/-- For each node, a rank, which no edge increases, and the actors it starves:
-able there, taken along no edge to a node of the same rank, and renamed along
-each such edge into those its target starves. A path that keeps to nodes of
-one rank from some node on, as every infinite path does, never takes those of
-that node, though they stay able at every node it passes. -/
+/-- For each key, by number, and each client alive there, a rank, which no
+edge of the product increases, and the actors the client's node starves: able
+there, taken along no edge to a node of the same rank, and renamed along each
+such edge into those its target starves. A path that keeps to nodes of one rank
+from some node on, as every infinite path does, never takes those of that
+node, though they stay able at every node it passes. -/
 structure Certificate where
-  ranks : Array (Nat × List Actor)
+  entries : Array (List (PID × Nat × List Actor))
 
-/-- Whether a certificate holds of the nodes of a product graph: no edge
-increases the rank, every node with an edge to one of the same rank starves
-some actor, and the actors each node starves are able there, taken along no
-edge to a node of the same rank, and renamed along each such edge into those
-its target starves. -/
-def Certificate.verify (nodes : List Node) (certificate : Certificate) : Bool :=
-  nodes.length == certificate.ranks.size &&
-  Kernel.all (Kernel.zipIdx nodes) fun (node, index) =>
-    match certificate.ranks[index]? with
-    | none => false
-    | some (rank, starved) =>
-      Kernel.all starved (fun actor => Kernel.contains node.able actor) &&
-      Kernel.all node.edges (fun (target, actors, rename) =>
-        match certificate.ranks[target]? with
-        | none => false
-        | some (rank', starved') =>
-          decide (rank' ≤ rank) && (rank' != rank ||
-            Kernel.all starved fun actor => !takes actors actor &&
-              match renameActor rename actor with
-              | some renamed => Kernel.contains starved' renamed
-              | none => false)) &&
-      (!Kernel.any node.edges (fun (target, _, _) => certificate.ranks[target]?.any (·.1 == rank)) ||
-        !starved.isEmpty)
+/-- Whether a certificate holds of the keys of a closure graph, each with its
+configuration, the actors able there and its edges, for the clients
+`clients`: each client alive at a key has an entry there, whose starved actors
+are able there, and along each edge the client is alive at the end of, without
+starting its next turn, the rank does not increase, and when it stays, the
+client's node starves some actor, none taken along the edge, each renamed into
+those its node at the end starves. -/
+def Certificate.verify (clients : List PID) (keys : List (Config Term × List Actor × List Edge))
+    (certificate : Certificate) : Bool :=
+  Kernel.all (Kernel.zipIdx keys) fun ((config, able, edges), index) =>
+    let entries := certificate.entries.getD index []
+    Kernel.all (pidsOf config) (fun client => !Kernel.contains clients client || (Kernel.lookup client entries).isSome) &&
+    Kernel.all entries fun (client, rank, starved) =>
+      Kernel.all starved (fun actor => Kernel.contains able actor) &&
+      Kernel.all edges fun edge =>
+        Kernel.contains edge.iterates client ||
+        match Kernel.lookup client edge.rename with
+        | none => true
+        | some client' =>
+          match Kernel.lookup client' (certificate.entries.getD edge.target []) with
+          | none => true
+          | some (rank', starved') =>
+            decide (rank' ≤ rank) && (rank' != rank || (!starved.isEmpty &&
+              Kernel.all starved fun actor => !takes edge.actors actor &&
+                match renameActor edge.rename actor with
+                | some renamed => Kernel.contains starved' renamed
+                | none => false))
 
 /-! ### Finding a certificate -/
 
@@ -325,7 +315,8 @@ public structure ProgressStats where
 deriving Repr
 
 /-- The verdict of the progress check: every client progresses, a client
-starves in a component of the product graph, given by its keys' numbers, or
+starves in a component of the product graph, given by its keys' numbers,
+the first the one where the client has the name given, or
 the closure search did not close, or the certificate found does not hold. -/
 public inductive Verdict where
   | progresses (stats : ProgressStats)
@@ -366,29 +357,51 @@ def productVerdict (clients : List PID) (keys : Array (Config Term × List Actor
     let component := rank.getD index 0
     let keysOf := ((List.range nodes.size).filter (rank.getD · 0 == component)).map fun node =>
       (pairs.getD node (0, [])).1
+    -- The key the client is named at first.
     .starves stats (pairs.getD index (0, [])).2 (keysOf.foldl (fun found key =>
-      if found.contains key then found else found ++ [key]) [])
+      if found.contains key then found else found ++ [key]) [(pairs.getD index (0, [])).1])
   | none =>
-    let certificate : Certificate := ⟨(Array.range nodes.size).map fun index => (rank.getD index 0, starved.getD index [])⟩
-    if certificate.verify nodes.toList then .progresses stats else .uncertified
+    let entries := (List.range nodes.size).foldl (init := Array.replicate keys.size []) fun entries index =>
+      let (key, client) := pairs.getD index (0, [])
+      entries.modify key (· ++ [(client, rank.getD index 0, starved.getD index [])])
+    if Certificate.verify clients keys.toList ⟨entries⟩ then .progresses stats else .uncertified
 
 /-- Whether every client of `clients` progresses in every fair path of a
 program (`Lynx.Concurrent.Path.Fair`), over its closure graph, as `closed`
 explores it from where `withStart` starts it, finding at most `budget` keys:
-its verdict. -/
+its verdict. Only its verdict exploring every step of every key, the default,
+is proven sound (`progressChecked`). With `reduce`, it takes forced steps
+alone, which nothing proves sound yet. -/
 public def progressCheck (computation : Result Term) (accept : Config Term → Bool) (budget : Nat)
     (clients : List PID) (time : Nat → Nat := fun _ => 0) (stuck : Config Term → Bool := fun _ => true)
-    (groups : List (List Nat) := []) : Verdict :=
-  withStart computation time groups .unexplored (fun checked verdict => if checked then verdict else .unexplored)
+    (groups : List (List Nat) := []) (reduce : Bool := false) : Verdict :=
+  withStart computation time groups reduce .unexplored
+    (fun checked verdict => if checked then verdict else .unexplored)
     fun elapsed roots fixed start =>
       match explore elapsed roots fixed accept stuck budget (budget + 1) [start]
           (({} : Std.HashMap Canonical.Key Nat).insert start 0) with
       | some seen =>
         let ordered := seen.fold (init := Array.replicate seen.size none) fun ordered key index =>
           ordered.set! index (some key)
+        -- Each key is where its number says, as the proof of the check needs.
+        let numbered := seen.fold (init := true) fun numbered key index =>
+          numbered && match ordered[index]? with
+            | some (some key') => decide (key' = key)
+            | _ => false
         match ordered.toList.mapM fun key => key.bind (edgesOf elapsed roots fixed seen) with
-        | some keys => productVerdict clients keys.toArray
+        | some keys => if numbered then productVerdict clients keys.toArray else .unexplored
         | none => .unexplored
       | none => .unexplored
+
+/-- Whether the progress check finds that every client of `clients`
+progresses (`progressCheck`), which proves that the closure search closes
+over the program's runs exploring every step of every key, and that every
+client progresses in every fair path (`Lynx.Servers.progressing_of_closed`). -/
+public def progressChecked (computation : Result Term) (accept : Config Term → Bool) (budget : Nat)
+    (clients : List PID) (time : Nat → Nat := fun _ => 0) (stuck : Config Term → Bool := fun _ => true)
+    (groups : List (List Nat) := []) : Bool :=
+  match progressCheck computation accept budget clients time stuck groups with
+  | .progresses _ => true
+  | _ => false
 
 end Lynx.Concurrent.Closure

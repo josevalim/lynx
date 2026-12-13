@@ -186,7 +186,9 @@ defmodule Lynx.Translation do
   instances: n]`, `[turns: :infinity, instances: n]` or `:infinity`, both for
   a law stating no property of its own), optional `:invariants`, a list of
   `{server name, function name}`, each a property of that server's state
-  checked by its loop.
+  checked by its loop, and an optional `:progress`, a boolean, which a law
+  whose clients take any number of turns sets to also state that they
+  progress.
   Laws keep their order, so proofs may use the laws before them.
   """
   def verify(%__MODULE__{} = translation, name, laws) when is_atom(name) and is_list(laws) do
@@ -238,7 +240,7 @@ defmodule Lynx.Translation do
 
   defp law!(%{name: {name, params}} = law) when is_atom(name) and is_list(params) do
     for key <- Map.keys(law),
-        key not in ~w(name requires ensures reaches invariants publishes history proof servers clients bound trust)a do
+        key not in ~w(name requires ensures reaches invariants publishes history proof servers clients bound progress trust)a do
       raise ArgumentError, "unknown law key #{inspect(key)} in #{inspect(law)}"
     end
 
@@ -408,6 +410,25 @@ defmodule Lynx.Translation do
           raise ArgumentError,
                 "law #{name} :history must be true or {collector, argument} with :servers, " <>
                   "got: #{inspect(other)}"
+
+        %{} ->
+          server
+      end
+
+    # A law whose clients take any number of turns may also state that they
+    # progress in every fair run.
+    server =
+      case law do
+        %{progress: progress} when is_boolean(progress) and server != nil and unlimited? ->
+          if progress, do: Map.put(server, :progress, true), else: server
+
+        %{progress: progress} when is_boolean(progress) ->
+          raise ArgumentError,
+                "law #{name} accepts :progress only with :servers, :clients and " <>
+                  "bound: [turns: :infinity, instances: n], got bound: #{inspect(law[:bound])}"
+
+        %{progress: other} ->
+          raise ArgumentError, "law #{name} :progress must be a boolean, got: #{inspect(other)}"
 
         %{} ->
           server
@@ -590,6 +611,7 @@ defmodule Lynx.Translation do
         encoded = if dispatches, do: Map.put(encoded, "dispatches", true), else: encoded
         encoded = if server[:publishes], do: Map.put(encoded, "publishes", true), else: encoded
         encoded = if server[:histories], do: Map.put(encoded, "histories", true), else: encoded
+        encoded = if server[:progress], do: Map.put(encoded, "progress", true), else: encoded
 
         encoded =
           if encoded_collector == :none,
