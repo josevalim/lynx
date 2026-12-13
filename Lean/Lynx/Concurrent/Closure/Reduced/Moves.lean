@@ -28,7 +28,9 @@ forced step a key takes alone, or takes the trail's step, which takes a forced
 step pending (`Pushed`) or goes along an edge of the key. The moves take every
 step of the trail and edges again and again, no forced step pending is kept
 first forever, and an actor able at a key, renamed, is enabled in the trail
-unless a forced step pending is its process's (`Micro.enables`).
+unless a forced step pending is its process's, or it sends a monitor signal a
+process parked that waits forever in the trail (`Micro.enables`), which a fair
+trail does not keep doing while the process runs (`Trail.stops_of_forever`).
 
 The structures and inductive propositions come first, ahead of every proof, so
 that none waits for the proofs before it. -/
@@ -264,16 +266,15 @@ open Lynx
 
 /-- A step of another key leaves a process that does not wait as it is, or
 ends it. -/
-theorem task_kept {elapsed : PID → Nat → Nat} {state : State} {tasks : List (PID × Task Term)}
+theorem task_kept {state : State} {tasks : List (PID × Task Term)}
     {finished : Option (Except Exception Term)} {key : Key} {event : Event} {next : Config Term}
-    (reachable : (Config.running state tasks finished false).Reachable elapsed)
+    (fresh : (Config.running state tasks finished false).Fresh)
     (found : (Config.running state tasks finished false).stepOf key = some (event, next))
     {processId : PID} {task : Task Term} (lookup : Kernel.lookup processId tasks = some task)
     (notWaiting : task.wait = none) (notOwn : key ≠ .own processId) :
     ∀ state' tasks' finished' exhausted', next = .running state' tasks' finished' exhausted' →
       Kernel.lookup processId tasks' = none ∨ Kernel.lookup processId tasks' = some task := by
   intro state' tasks' finished' exhausted' same
-  have fresh := reachable.2
   -- Rewriting another process's task by entries that are not the process keeps it.
   have other : ∀ {other : PID} {entries : List (PID × Task Term)}, other ≠ processId →
       (∀ entry ∈ entries, entry.1 ≠ processId) →
@@ -312,7 +313,7 @@ theorem task_kept {elapsed : PID → Nat → Nat} {state : State} {tasks : List 
       rw [changed]
       unfold handleChange
       split
-      · exact .inl (lookup_rewriteTask_remove reachable.2.1)
+      · exact .inl (lookup_rewriteTask_remove fresh.1)
       · obtain ⟨computation, finish, wait, loop⟩ := task
         simp only at notWaiting
         subst notWaiting
@@ -409,7 +410,9 @@ theorem choices_ne_nil_congr (state state' : State) (processId : PID) (task : Ta
 
 /-- Which actors a configuration has a step of, for a process's own steps
 and its handling of signals: a process with a step of its own or a choice, or
-with a signal queued, and for those its state alone enables: a process that
+with a signal queued, for the sending of a monitor signal a process parked: a
+process that parked one and may send it before its next step
+(`Task.unparks`), and for those its state alone enables: a process that
 ended with links or watchers left to signal or requests left to answer, a
 timer, or a staged persistent term update. -/
 def Able : Config Term → Actor → Prop
@@ -417,6 +420,9 @@ def Able : Config Term → Actor → Prop
       ∃ task, (processId, task) ∈ tasks ∧ (task.own state processId ≠ [] ∨ task.choices state processId ≠ [])
   | .running state tasks _ false, .handle processId =>
       ∃ task, (processId, task) ∈ tasks ∧ (state.process processId).queue ≠ []
+  | .running state tasks _ false, .unpark processId =>
+      ∃ task, (processId, task) ∈ tasks ∧ task.unparks state processId = true ∧
+        (state.process processId).parked.isSome = true
   | .running state _ _ false, .ended processId =>
       ∃ process exiting, state.record processId = some process ∧ process.exiting = some exiting ∧
         (exiting.links ≠ [] ∨ exiting.downs ≠ [] ∨ process.queue ≠ [])
@@ -502,6 +508,61 @@ theorem able_of_stateStep {state : State} {tasks : List (PID × Task Term)} {fin
     | none => simp [found] at staged
     | some _ => rfl
 
+/-- Whether a process may send the monitor signal it parked reads only its
+record and its task. -/
+theorem unparks_congr {state state' : State} {processId : PID} (same : state'.process processId = state.process processId)
+    (task : Task Term) : task.unparks state' processId = task.unparks state processId := by
+  simp only [Task.unparks, State.view, same]
+
+/-- A step sending a monitor signal a process parked makes its actor able. -/
+theorem able_of_unparkStep {state : State} {tasks : List (PID × Task Term)} {finished : Option (Except Exception Term)}
+    {processId : PID} {event : Event} {next : Config Term} {forced : Bool}
+    (mem : (Key.unpark processId, event, next, forced) ∈ (Config.running state tasks finished false).taggedSteps) :
+    Able (.running state tasks finished false) (.unpark processId) := by
+  simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
+    Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap,
+    Prod.mk.injEq] at mem
+  rcases mem with ((((⟨⟨before, ⟨processId', task⟩, after⟩, split, (own | choose) | handle⟩ |
+    ⟨⟨_, _⟩, -, link | phase⟩) | ⟨⟨processId', task⟩, inside, unpark⟩) | ⟨_, -, key, -⟩) | ⟨_, -, key, -⟩)
+  · obtain ⟨_, -, key, -⟩ := own
+    cases key
+  · obtain ⟨_, -, key, -⟩ := choose
+    cases key
+  · obtain ⟨_, -, key, -⟩ := handle
+    cases key
+  · obtain ⟨_, -, found⟩ := link
+    simp only [Option.map_eq_some_iff, Prod.mk.injEq] at found
+    obtain ⟨_, -, key, -⟩ := found
+    cases key
+  · split at phase
+    · simp only [List.mem_singleton, Prod.mk.injEq] at phase
+      obtain ⟨key, -⟩ := phase
+      cases key
+    · cases phase
+  · split at unpark
+    · rename_i unparks
+      simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
+      obtain ⟨_, parked, key, -⟩ := unpark
+      cases key
+      exact ⟨task, inside, unparks, by simp [parked]⟩
+    · cases unpark
+  · cases key
+  · cases key
+
+/-- A configuration that has a step sending a monitor signal a process parked
+has its actor able. -/
+theorem able_of_enables_unpark {state : State} {tasks : List (PID × Task Term)}
+    {finished : Option (Except Exception Term)} {processId : PID}
+    (enables : (Config.running state tasks finished false).Enables (.unpark processId)) :
+    Able (.running state tasks finished false) (.unpark processId) := by
+  obtain ⟨event, next, step, actor⟩ := enables
+  obtain ⟨key, forced, mem⟩ := Config.tagged_of_step step
+  have keyed := tagged_actor mem
+  rw [actor] at keyed
+  cases key <;> simp only [Key.actor, reduceCtorEq, Actor.unpark.injEq] at keyed
+  subst keyed
+  exact able_of_unparkStep mem
+
 theorem Able.enables {config : Config Term} {actor : Actor} (able : Able config actor)
     (distinct : ∀ state tasks finished, config = .running state tasks finished false →
       tasks.Pairwise fun entry entry' => entry.1 ≠ entry'.1) : config.Enables actor := by
@@ -513,6 +574,16 @@ theorem Able.enables {config : Config Term} {actor : Actor} (able : Able config 
   | .running state tasks finished false, .handle processId, able =>
     obtain ⟨task, inside, queued⟩ := able
     exact (enables_of_task (distinct _ _ _ rfl) inside).2.2 queued
+  | .running state tasks finished false, .unpark processId, able =>
+    obtain ⟨task, inside, unparks, parked⟩ := able
+    obtain ⟨target, found⟩ := Option.isSome_iff_exists.mp parked
+    have mem : (Key.unpark processId, Event.unpark processId,
+        Config.running (state.unpark processId).normalize tasks finished false, false) ∈
+        (Config.running state tasks finished false).taggedSteps := by
+      simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
+        List.mem_append, List.mem_filterMap]
+      exact .inl (.inl (.inr ⟨_, inside, by simp [unparks, found]⟩))
+    exact ⟨_, _, Config.step_of_stepOf (Config.stepOf_of_tagged (distinct _ _ _ rfl) mem), tagged_actor mem⟩
   | .running state tasks finished false, .ended processId, able =>
     obtain ⟨process, exiting, found, exits, left⟩ := able
     have taggedOf : ∀ {key event next forced}, (key, event, next, forced) ∈
@@ -580,7 +651,8 @@ theorem able_back {elapsed : PID → Nat → Nat} {config next : Config Term} (r
     {keyF : Key} {eventF : Event} (forced : (keyF, eventF, next, true) ∈ config.taggedSteps) {processF : PID}
     (kind : keyF = .own processF ∨ keyF = .handle processF) {actor : Actor} (able : Able next actor)
     (differ : ∀ processId, (actor = .own processId → processId ≠ processF) ∧
-      (actor = .handle processId → keyF ≠ .handle processId)) : Able config actor := by
+      (actor = .handle processId → keyF ≠ .handle processId) ∧ (actor = .unpark processId → processId ≠ processF)) :
+    Able config actor := by
   obtain ⟨state, tasks, finished, rfl⟩ := Config.Reachable.running forced
   obtain ⟨process, process', task, task', found, -, lookup, -, rfl, live', queue'⟩ :=
     Config.alone_forced_next reachable forced kind
@@ -621,7 +693,7 @@ theorem able_back {elapsed : PID → Nat → Nat} {config next : Config Term} (r
       have own : keyF = .own processId := by
         rcases kind with own | handle
         · exact own
-        · exact absurd handle ((differ processId).2 rfl)
+        · exact absurd handle ((differ processId).2.1 rfl)
       have record : (state.set processId process').process processId = process' := by
         simp [State.process, State.record_set]
       have record₀ : state.process processId = process := by simp [State.process, found]
@@ -629,6 +701,13 @@ theorem able_back {elapsed : PID → Nat → Nat} {config next : Config Term} (r
       rw [record₀]
       exact queued
     · exact ⟨otherTask, taskOther _ _ same inside, by rw [← processOther _ same]; exact queued⟩
+  | .unpark processId, ⟨otherTask, inside, unparks, parked⟩ =>
+    have differ' := (differ processId).2.2 rfl
+    refine ⟨otherTask, taskOther _ _ differ' inside, ?_, ?_⟩
+    · rw [← unparks_congr (processOther _ differ') otherTask]
+      exact unparks
+    · rw [← processOther _ differ']
+      exact parked
   | .ended processId, ⟨process₀, exiting, found₀, exits, left⟩ =>
     by_cases same : processId = processF
     · subst same
@@ -646,6 +725,7 @@ fewer turns, none of whose processes waits forever. -/
 theorem able_below {slack : Nat} {state : State} {tasks tasks' : List (PID × Task Term)}
     {finished : Option (Except Exception Term)} (below : TasksBelow (.above slack) tasks tasks')
     (busy : ∀ entry ∈ tasks, entry.2.idle = false) {actor : Actor}
+    (notForever : ∀ processId, actor = .unpark processId → ∀ task, (processId, task) ∈ tasks → ¬ task.WaitsForever)
     (able : Able (.running state tasks' finished false) actor) : Able (.running state tasks finished false) actor := by
   have positive : ∀ {remaining remaining' : Nat}, Counts.above slack remaining remaining' →
       Counts.positive remaining remaining' := fun more _ => by
@@ -671,6 +751,14 @@ theorem able_below {slack : Nat} {state : State} {tasks tasks' : List (PID × Ta
     simp only at same
     subst same
     exact ⟨task, inside, queued⟩
+  | .unpark processId, ⟨task', inside', unparks, parked⟩ =>
+    obtain ⟨⟨processId₀, task⟩, inside, same, tasked⟩ := ListRel.mem' below _ inside'
+    simp only at same tasked
+    subst same
+    refine ⟨task, inside, ?_, parked⟩
+    cases tasked with
+    | same => exact (Task.unparks_loop _ _).trans unparks
+    | idle waits => exact absurd (.mk waits) (notForever _ rfl _ inside)
   | .ended _, able => exact able
   | .timer _, able => exact able
   | .commit, able => exact able
@@ -698,8 +786,9 @@ theorem able_of_covered (ignores : ∀ processId processId' count, elapsed proce
     {key : Canonical.Key} {ρ : Renaming} {config : Config Term} {hist : Hist}
     (covered : CoveredAt elapsed rootsR fixed key ρ config hist)
     {configK : Config Term} {histK : Hist} (rebuilt : configOf elapsed roots key = some (configK, histK)) :
-    (∀ actor ∈ able configK.taggedSteps, (∀ processId, actor = .own processId → ∀ state tasks finished task,
-        config = .running state tasks finished false → (ρ.name processId, task) ∈ tasks → ¬ task.WaitsForever) →
+    (∀ actor ∈ able configK.taggedSteps, (∀ processId, (actor = .own processId ∨ actor = .unpark processId) →
+        ∀ state tasks finished task, config = .running state tasks finished false → (ρ.name processId, task) ∈ tasks →
+          ¬ task.WaitsForever) →
       Able config (actor.rename ρ)) ∧
       ∀ processId, config.runs processId = true → ∃ processId' ∈ pidsOf configK, ρ.name processId' = processId := by
   obtain ⟨reachable, explained, fitsK, state, tasks, finished, rfl, tasksV, permV, renamedK⟩ := covered
@@ -721,8 +810,8 @@ theorem able_of_covered (ignores : ∀ processId processId' count, elapsed proce
   refine ⟨fun actor member busy => ?_, fun processId running => ?_⟩
   · obtain ⟨⟨keyS, eventS, nextS, forcedS⟩, inStep, processId, choice⟩ := mem_able member
     obtain ⟨owns, chooses, handles⟩ := tagged_task inStep
-    rcases choice with ⟨rfl, keyed⟩ | ⟨rfl, keyed⟩ | stateOnly
-    rotate_left 2
+    rcases choice with ⟨rfl, keyed⟩ | ⟨rfl, keyed⟩ | ⟨rfl, keyed⟩ | stateOnly
+    rotate_left 3
     · -- A step its state alone enables, which the renamed configuration has, renamed.
       have shared : ∀ {keyS : Key} {eventS : Event} {nextS : Config Term} {forcedS : Bool},
           (keyS, eventS, nextS, forcedS) ∈ (Config.running stateD tasksD finishedD false).taggedSteps →
@@ -757,7 +846,7 @@ theorem able_of_covered (ignores : ∀ processId processId' count, elapsed proce
       show Able (.running state tasks finished false) (.own (ρ.name processId))
       refine ⟨taskV, insideV, ?_⟩
       cases belowV with
-      | idle waits => exact absurd (.mk waits) (busy processId rfl _ _ _ _ rfl insideV)
+      | idle waits => exact absurd (.mk waits) (busy processId (.inl rfl) _ _ _ _ rfl insideV)
       | same loopsV =>
       rw [tracks.stateRenamed]
       rcases steps with own | choices
@@ -772,6 +861,22 @@ theorem able_of_covered (ignores : ∀ processId processId' count, elapsed proce
       refine ⟨taskV, insideV, ?_⟩
       rw [tracks.stateRenamed, Renaming.process_state, Renaming.process_queue]
       simpa using queued
+    · -- The sending of a parked monitor signal, which the renamed configuration has, renamed, and so the covered
+      -- one, unless its process waits forever there.
+      simp only at keyed
+      obtain ⟨⟨keyX, eventX, nextX, forcedX⟩, memX, sameX, -⟩ := PermRel.mem (taggedSteps_rename ρ stateD
+        tracks.fitsD timersD tracks.aliveD tracks.renamed tracks.finishes) _ inStep
+      simp only at sameX
+      subst sameX keyed
+      obtain ⟨taskX, insideX, unparks, parked⟩ := able_of_unparkStep memX
+      obtain ⟨⟨_, taskV⟩, insideV, rfl, belowV⟩ := ListRel.mem' tracks.below _ insideX
+      have insideV' := permV.mem_iff.mpr insideV
+      show Able (.running state tasks finished false) (.unpark (ρ.name processId))
+      rw [← tracks.stateRenamed] at unparks parked
+      refine ⟨taskV, insideV', ?_, parked⟩
+      cases belowV with
+      | idle waits => exact absurd (.mk waits) (busy processId (.inr rfl) _ _ _ _ rfl insideV')
+      | same => exact (Task.unparks_loop _ _).trans unparks
   · simp only [Config.runs, Kernel.any_eq, List.any_eq_true] at running
     obtain ⟨⟨processId₀, task⟩, inside, same⟩ := running
     have : processId ∈ tasksV.map (·.1) := by
@@ -1721,7 +1826,7 @@ theorem own_task_kept {elapsed : PID → Nat → Nat} {config middle next last :
     cases wait with
     | none => rfl
     | some => simp [Task.own] at owns
-  rcases task_kept reachable step' (klookup_of_mem reachable.2.1 inside) notWaiting
+  rcases task_kept reachable.2 step' (klookup_of_mem reachable.2.1 inside) notWaiting
       (fun same => differ same) _ _ _ _ rfl with gone | kept
   · rw [klookup_of_mem reachable'.2.1 inside'] at gone; cases gone
   · exact ⟨task, inside, mem_of_klookup kept⟩
@@ -1785,9 +1890,9 @@ theorem absorbed_iterate_gone {elapsed : PID → Nat → Nat} {config next middl
   · simp [Config.tasks] at insideM
   have reachableM := reachable.step (Config.step_of_stepOf step')
   have lookupM := klookup_of_mem reachableM.2.1 insideM
-  rcases task_kept reachable step' lookupT notWaiting differ _ _ _ _ rfl with gone | kept
+  rcases task_kept reachable.2 step' lookupT notWaiting differ _ _ _ _ rfl with gone | kept
   · rw [lookupM] at gone; cases gone
-  rcases task_kept reachableN absorbing (lookup_rewriteTask_self lookupT) waitNone differ _ _ _ _ rfl with gone | kept'
+  rcases task_kept reachableN.2 absorbing (lookup_rewriteTask_self lookupT) waitNone differ _ _ _ _ rfl with gone | kept'
   · rw [lookupM] at gone; cases gone
   rw [lookupM] at kept kept'
   cases kept
@@ -2494,7 +2599,7 @@ theorem iterates_back {elapsed : PID → Nat → Nat} {config next1 next next' :
     cases wait with
     | none => rfl
     | some => simp [Task.own] at owns
-  rcases task_kept reachable (reachable.stepOf memF) (klookup_of_mem reachable.2.1 inside) notWaiting
+  rcases task_kept reachable.2 (reachable.stepOf memF) (klookup_of_mem reachable.2.1 inside) notWaiting
       (fun same => differ same.symm) _ _ _ _ rfl with gone | kept
   · rw [klookup_of_mem reachable1.2.1 inside1] at gone; cases gone
   · rw [klookup_of_mem reachable1.2.1 inside1] at kept
@@ -2938,7 +3043,7 @@ theorem PendingChain.task_same {elapsed : PID → Nat → Nat} {first last : Con
     obtain ⟨stateN, tasksN, finishedN, exhaustedN, rfl⟩ := Config.successors_running _
       (Config.step_of_stepOf step)
     have lookup := klookup_of_mem reachable.2.1 inside
-    rcases task_kept reachable step lookup idle (notOwn pend (List.mem_cons_self ..)) _ _ _ _ rfl with gone | kept
+    rcases task_kept reachable.2 step lookup idle (notOwn pend (List.mem_cons_self ..)) _ _ _ _ rfl with gone | kept
     · exfalso
       cases rest' with
       | nil =>
@@ -3496,31 +3601,78 @@ theorem able_of_tagged {config next : Config Term} {key : Key} {event : Event} {
   · obtain ⟨task, inside, queued⟩ := (tagged_task mem).2.2 processId rfl
     exact ⟨task, inside, queued⟩
 
+/-- Freshness reads only the state and the processes' pids. -/
+theorem tasksFresh_of_pids {state : State} {tasks tasks' : List (PID × Task Term)}
+    (pids : tasks.map (·.1) = tasks'.map (·.1)) (fresh : TasksFresh state tasks') : TasksFresh state tasks := by
+  have back : ∀ entry ∈ tasks, ∃ entry' ∈ tasks', entry'.1 = entry.1 := fun entry inside => by
+    have : entry.1 ∈ tasks'.map (·.1) := by rw [← pids]; exact List.mem_map_of_mem inside
+    exact List.mem_map.mp this
+  obtain ⟨distinct, alive, children⟩ := fresh
+  refine ⟨?_, fun entry inside => ?_, fun entry inside entry' inside' index fewer => ?_⟩
+  · have : (tasks'.map (·.1)).Pairwise (· ≠ ·) := List.pairwise_map.mpr distinct
+    rw [← pids] at this
+    exact List.pairwise_map.mp this
+  · obtain ⟨other, insideO, same⟩ := back entry inside
+    rw [← same]
+    exact alive other insideO
+  · obtain ⟨other, insideO, same⟩ := back entry inside
+    obtain ⟨other', insideO', same'⟩ := back entry' inside'
+    rw [← same, ← same']
+    exact children other insideO other' insideO' index (by rw [same]; exact fewer)
+
+/-- A configuration below a fresh one is fresh. -/
+theorem fresh_of_below {counts : Counts} {config config' : Config Term} (below : ConfigBelow counts config config')
+    (fresh : config'.Fresh) : config.Fresh := by
+  rcases config with _ | ⟨state, tasks, finished, exhausted⟩
+  · exact absurd below id
+  rcases config' with _ | ⟨state', tasks', finished', exhausted'⟩
+  · exact absurd below id
+  obtain ⟨rfl, tasksBelow, -, -⟩ := below
+  exact tasksFresh_of_pids (pids_of_rel (first := fun entry : PID × Task Term => entry.1)
+    (second := fun entry : PID × Task Term => entry.1) tasksBelow) fresh
+
+/-- No process of a configuration with turns left waits forever yet. -/
+theorem busy_of_unspent {config : Config Term} (unspent : config.unspent = true) :
+    ∀ entry ∈ config.tasks, entry.2.idle = false := by
+  intro entry inside
+  rcases config with _ | ⟨state, tasks, finished, exhausted⟩
+  · simp [Config.tasks] at inside
+  simp only [Config.unspent, Kernel.all_eq, List.all_eq_true] at unspent
+  have := unspent _ inside
+  simp only [Task.unspent, Bool.and_eq_true, Bool.not_eq_true'] at this
+  exact this.1
+
+/-- No process of a trail's configuration waits forever yet. -/
+theorem Trail.busy (trail : Trail) (n : Nat) : ∀ entry ∈ (trail.config n).tasks, entry.2.idle = false :=
+  busy_of_unspent (trail.unspent n)
+
+/-- A process waiting forever, but not yet, has its own step, and no choice. -/
+theorem _root_.Lynx.Concurrent.Task.WaitsForever.own_ne_nil {state : State} {processId : PID} {task : Task Term}
+    (forever : task.WaitsForever) (busy : task.idle = false) :
+    task.own state processId ≠ [] ∧ task.choices state processId = [] := by
+  refine ⟨?_, forever.choices⟩
+  rcases forever with @⟨β, finish, loop, next, wait, waits⟩
+  rcases waits with rfl | rfl
+  · simp [Task.own, State.request]
+  · simp [Task.idle] at busy
+
 /-- An actor able in a configuration above a trail's is enabled in the trail's. -/
 theorem enables_of_below {elapsed : PID → Nat → Nat} {slack : Nat} {config shadow : Config Term}
-    (below : ConfigBelow (.above slack) config shadow) (reachable : shadow.Reachable elapsed) (unspent : config.unspent = true) {actor : Actor} (able : Able shadow actor) :
-    config.Enables actor := by
+    (below : ConfigBelow (.above slack) config shadow) (reachable : shadow.Reachable elapsed) (unspent : config.unspent = true) {actor : Actor}
+    (notForever : ∀ processId, actor = .unpark processId → ∀ task, (processId, task) ∈ config.tasks → ¬ task.WaitsForever)
+    (able : Able shadow actor) : config.Enables actor := by
+  have busy := busy_of_unspent unspent
+  have fresh := fresh_of_below below reachable.2
   rcases config with _ | ⟨state, tasks, finished, exhausted⟩
   · exact absurd below id
   rcases shadow with _ | ⟨state', tasks', finished', exhausted'⟩
   · exact absurd below id
   obtain ⟨rfl, tasksBelow, rfl, rfl⟩ := below
-  have busy : ∀ entry ∈ tasks, entry.2.idle = false := by
-    intro entry inside
-    simp only [Config.unspent, Kernel.all_eq, List.all_eq_true] at unspent
-    have := unspent _ inside
-    simp only [Task.unspent, Bool.and_eq_true, Bool.not_eq_true'] at this
-    exact this.1
-  have pids := pids_of_rel (first := fun entry : PID × Task Term => entry.1)
-    (second := fun entry : PID × Task Term => entry.1) tasksBelow
-  have distinctT : tasks.Pairwise fun entry entry' => entry.1 ≠ entry'.1 := by
-    have : (tasks'.map (·.1)).Pairwise (· ≠ ·) := List.pairwise_map.mpr reachable.2.1
-    rw [← pids] at this
-    exact List.pairwise_map.mp this
+  have distinctT : tasks.Pairwise fun entry entry' => entry.1 ≠ entry'.1 := fresh.1
   cases exhausted' with
   | true => cases actor <;> simp [Able] at able
   | false =>
-    exact (able_below tasksBelow busy able).enables fun s t f same => by
+    exact (able_below tasksBelow busy notForever able).enables fun s t f same => by
       simp only [Config.running.injEq] at same
       obtain ⟨-, rfl, -⟩ := same
       exact distinctT
@@ -3624,7 +3776,8 @@ theorem Micro.not_kept_forever (setting : Setting elapsed roots rootsR fixed com
     intro k le
     obtain ⟨i, le', rfl, -⟩ := Micro.hits setting valid moves le
     obtain ⟨event, next, processId, mem, kind⟩ := forcedAt i le'
-    exact enables_of_below (valid i).1.below (reachableAt i) (trail.unspent _) (able_of_tagged mem kind)
+    exact enables_of_below (valid i).1.below (reachableAt i) (trail.unspent _)
+      (fun _ unpark => by rcases kind with key | key <;> rw [key] at unpark <;> cases unpark) (able_of_tagged mem kind)
   obtain ⟨k, le, taken⟩ := fair _ _ enabled
   obtain ⟨i, le', atK, nextK⟩ := Micro.hits setting valid moves le
   obtain ⟨pend₁, rest₁, -, -, same₁, -, -, differ⟩ := kept i le'
@@ -3906,20 +4059,42 @@ theorem PendingChain.runs_back {elapsed : PID → Nat → Nat} {first last : Con
 theorem PendingChain.able_back {elapsed : PID → Nat → Nat} {first last : Config Term} {pends : List Pend}
     (pending : PendingChain first pends last) (reachable : first.Reachable elapsed) {actor : Actor}
     (others : ∀ pend ∈ pends, ∀ processId, (actor = .own processId → pend.key ≠ .own processId ∧
-      pend.key ≠ .handle processId) ∧ (actor = .handle processId → pend.key ≠ .handle processId))
+      pend.key ≠ .handle processId) ∧ (actor = .handle processId → pend.key ≠ .handle processId) ∧
+      (actor = .unpark processId → pend.key ≠ .own processId ∧ pend.key ≠ .handle processId))
     (able : Able last actor) : Able first actor := by
   induction pending with
   | nil => exact able
   | @forced config next last pend rest processF kind mem busy rest' ih =>
     have reachable' := reachable.step (Config.step_of_stepOf (reachable.stepOf mem))
     have able' := ih reachable' (fun pend' inside => others pend' (List.mem_cons_of_mem _ inside)) able
-    refine Lynx.Concurrent.Closure.able_back reachable mem kind able' fun processId => ⟨fun own same => ?_, fun handle => ?_⟩
+    refine Lynx.Concurrent.Closure.able_back reachable mem kind able' fun processId =>
+      ⟨fun own same => ?_, fun handle => ?_, fun unpark same => ?_⟩
     · subst same
       obtain ⟨notOwn, notHandle⟩ := (others pend (List.mem_cons_self ..) processId).1 own
       rcases kind with key | key
       · exact notOwn key
       · exact notHandle key
-    · exact (others pend (List.mem_cons_self ..) processId).2 handle
+    · exact (others pend (List.mem_cons_self ..) processId).2.1 handle
+    · subst same
+      obtain ⟨notOwn, notHandle⟩ := (others pend (List.mem_cons_self ..) processId).2.2 unpark
+      rcases kind with key | key
+      · exact notOwn key
+      · exact notHandle key
+
+/-- A process of a configuration below another waits forever where it does. -/
+theorem forever_of_below {counts : Counts} {config shadow : Config Term} (below : ConfigBelow counts config shadow)
+    {processId : PID} {task : Task Term} (inside : (processId, task) ∈ shadow.tasks) (forever : task.WaitsForever) :
+    ∃ task', (processId, task') ∈ config.tasks ∧ task'.WaitsForever := by
+  rcases config with _ | ⟨state, tasks, finished, exhausted⟩
+  · exact absurd below id
+  rcases shadow with _ | ⟨state', tasks', finished', exhausted'⟩
+  · exact absurd below id
+  obtain ⟨-, tasksBelow, -, -⟩ := below
+  obtain ⟨⟨other, taskT⟩, insideT, rfl, belowT⟩ := ListRel.mem' tasksBelow _ inside
+  refine ⟨taskT, insideT, ?_⟩
+  cases belowT with
+  | same => cases forever with | mk waits => exact .mk waits
+  | idle waits => exact .mk waits
 
 /-- A process of a trail's configuration that waits forever starts to. -/
 theorem enables_of_forever {elapsed : PID → Nat → Nat} {slack : Nat} {config shadow : Config Term}
@@ -3928,37 +4103,118 @@ theorem enables_of_forever {elapsed : PID → Nat → Nat} {slack : Nat} {config
     (reachable : shadow.Reachable elapsed)
     {processId : PID} {task : Task Term} (inside : (processId, task) ∈ shadow.tasks) (forever : task.WaitsForever) :
     config.Enables (.own processId) := by
-  rcases config with _ | ⟨state, tasks, finished, exhausted⟩
-  · exact absurd below id
-  rcases shadow with _ | ⟨state', tasks', finished', exhausted'⟩
-  · exact absurd below id
-  obtain ⟨rfl, tasksBelow, rfl, rfl⟩ := below
-  have pids := pids_of_rel (first := fun entry : PID × Task Term => entry.1)
-    (second := fun entry : PID × Task Term => entry.1) tasksBelow
-  have distinctT : tasks.Pairwise fun entry entry' => entry.1 ≠ entry'.1 := by
-    have : (tasks'.map (·.1)).Pairwise (· ≠ ·) := List.pairwise_map.mpr reachable.2.1
-    rw [← pids] at this
-    exact List.pairwise_map.mp this
-  obtain ⟨⟨other, taskT⟩, insideT, rfl, belowT⟩ := ListRel.mem' tasksBelow _ inside
-  have foreverT : taskT.WaitsForever := by
-    cases belowT with
-    | same => cases forever; exact .mk (by assumption)
-    | idle waits => exact .mk waits
-  have idle : taskT.idle = false := by
-    simp only [Config.unspent, Kernel.all_eq, List.all_eq_true] at unspent
-    have := unspent _ insideT
-    simp only [Task.unspent, Bool.and_eq_true, Bool.not_eq_true'] at this
-    exact this.1
-  cases exhausted' with
-  | true => obtain ⟨_, _, _, same⟩ := running; cases same
-  | false =>
-    rcases foreverT with @⟨β, finish, loop, next, wait, waits⟩
+  have busy := busy_of_unspent unspent
+  have fresh := fresh_of_below below reachable.2
+  obtain ⟨taskT, insideT, foreverT⟩ := forever_of_below below inside forever
+  obtain ⟨state, tasks, finished, rfl⟩ := running
+  exact (enables_of_task fresh.1 insideT).1 (foreverT.own_ne_nil (busy _ insideT)).1
+
+/-- A process of a trail waiting forever, out of turns, keeps waiting forever
+while it runs: its own step would leave it waiting forever, which the trail never
+does (`Trail.never_idles`), and other steps leave it as it is. -/
+theorem Trail.forever_kept (trail : Trail) {n : Nat} (fresh : (trail.config n).Fresh)
+    (fresh' : (trail.config (n + 1)).Fresh) {processId : PID} {task : Task Term}
+    (inside : (processId, task) ∈ (trail.config n).tasks) (forever : task.WaitsForever) {task' : Task Term}
+    (inside' : (processId, task') ∈ (trail.config (n + 1)).tasks) : task'.WaitsForever := by
+  have busy := trail.busy n _ inside
+  obtain ⟨forced, mem⟩ := trail.tagged n
+  obtain ⟨state, tasks, finished, same⟩ := Config.Reachable.running mem
+  rw [same] at mem fresh inside
+  have distinct : tasks.Pairwise fun entry entry' => entry.1 ≠ entry'.1 := fresh.1
+  have notWaiting : task.wait = none := by
+    rcases forever with @⟨β, finish, loop, next, wait, waits⟩
     rcases waits with rfl | rfl
-    · exact (enables_of_task distinctT insideT).1 (by simp [Task.own, State.request])
-    · simp [Task.idle] at idle
+    · rfl
+    · simp [Task.idle] at busy
+  by_cases own : trail.key n = .own processId
+  · rw [own] at mem
+    exact absurd ((tagged_own distinct mem inside).2 forever) (trail.never_idles n processId)
+  have step := Config.stepOf_of_tagged distinct mem
+  have refilled := trail.refilled n
+  rcases nextEq : trail.next n with _ | ⟨stateN, tasksN, finishedN, exhaustedN⟩
+  · rw [nextEq] at refilled
+    simp only [Config.Refilled] at refilled
+    rw [← refilled] at inside'
+    simp [Config.tasks] at inside'
+  rw [nextEq] at step refilled
+  rcases configEq : trail.config (n + 1) with _ | ⟨state', tasks', finished', exhausted'⟩
+  · rw [configEq] at inside'
+    simp [Config.tasks] at inside'
+  rw [configEq] at refilled inside' fresh'
+  obtain ⟨-, tasksRel, -, -⟩ := refilled
+  obtain ⟨⟨_, taskN⟩, insideN, rfl, refill⟩ := ListRel.mem' tasksRel _ inside'
+  have distinctN : tasksN.Pairwise fun entry entry' => entry.1 ≠ entry'.1 :=
+    (tasksFresh_of_pids (pids_of_rel (first := fun entry : PID × Task Term => entry.1)
+      (second := fun entry : PID × Task Term => entry.1) tasksRel) fresh').1
+  rcases task_kept fresh step (klookup_of_mem distinct inside) notWaiting own _ _ _ _ rfl with gone | kept
+  · rw [klookup_of_mem distinctN insideN] at gone
+    cases gone
+  · rw [klookup_of_mem distinctN insideN] at kept
+    cases kept
+    cases refill
+    cases forever with | mk waits => exact .mk waits
+
+/-- A process of a fair trail waiting forever, out of turns, stops running: its
+own step stays enabled while it runs, but the trail never takes it
+(`Trail.never_idles`). -/
+theorem Trail.stops_of_forever (trail : Trail)
+    (fair : ∀ actor start, (∀ k, start ≤ k → (trail.config k).Enables actor) →
+      ∃ k, start ≤ k ∧ (trail.event k).actor = actor)
+    {n : Nat} (fresh : ∀ k, n ≤ k → (trail.config k).Fresh) {processId : PID} {task : Task Term}
+    (inside : (processId, task) ∈ (trail.config n).tasks) (forever : task.WaitsForever) :
+    ∃ k, n ≤ k ∧ ∀ task, (processId, task) ∉ (trail.config k).tasks := by
+  apply Classical.byContradiction
+  intro stays
+  have runs : ∀ k, n ≤ k → ∃ task, (processId, task) ∈ (trail.config k).tasks := fun k le =>
+    Classical.byContradiction fun gone => stays ⟨k, le, fun task inside => gone ⟨task, inside⟩⟩
+  have waits : ∀ k, n ≤ k → ∃ task, (processId, task) ∈ (trail.config k).tasks ∧ task.WaitsForever := by
+    intro k le
+    induction le with
+    | refl => exact ⟨task, inside, forever⟩
+    | @step k le ih =>
+      obtain ⟨task₀, inside₀, forever₀⟩ := ih
+      obtain ⟨task', inside'⟩ := runs (k + 1) (Nat.le_succ_of_le le)
+      exact ⟨task', inside', trail.forever_kept (fresh k le) (fresh (k + 1) (Nat.le_succ_of_le le)) inside₀ forever₀
+        inside'⟩
+  -- Where the trail is at a step, with its process waiting forever.
+  have at_ : ∀ k, n ≤ k → ∃ state tasks finished task, trail.config k = .running state tasks finished false ∧
+      tasks.Pairwise (fun entry entry' => entry.1 ≠ entry'.1) ∧ (processId, task) ∈ tasks ∧
+      task.own state processId ≠ [] ∧ task.choices state processId = [] := by
+    intro k le
+    obtain ⟨task', inside', forever'⟩ := waits k le
+    have busy := trail.busy k _ inside'
+    obtain ⟨forced, mem⟩ := trail.tagged k
+    obtain ⟨state, tasks, finished, same⟩ := Config.Reachable.running mem
+    have distinct := fresh k le
+    rw [same] at inside' distinct
+    exact ⟨state, tasks, finished, task', same, distinct.1, inside', forever'.own_ne_nil busy⟩
+  obtain ⟨k, le, taken⟩ := fair (.own processId) n fun k le => by
+    obtain ⟨state, tasks, finished, task', same, distinct, inside', own, -⟩ := at_ k le
+    rw [same]
+    exact (enables_of_task distinct inside').1 own
+  obtain ⟨state, tasks, finished, task', same, distinct, inside', -, choices⟩ := at_ k le
+  obtain ⟨forced, mem⟩ := trail.tagged k
+  rw [tagged_actor mem] at taken
+  rw [same] at mem
+  cases keyEq : trail.key k <;> rw [keyEq] at taken mem <;>
+    simp only [Key.actor, reduceCtorEq, Actor.own.injEq] at taken <;> subst taken
+  · obtain ⟨-, -, forever'⟩ := waits k le
+    exact trail.never_idles k _ ((tagged_own distinct mem inside').2 (by
+      obtain ⟨task'', inside'', forever''⟩ := waits k le
+      rw [same] at inside''
+      have := lookup_of_mem distinct inside''
+      rw [lookup_of_mem distinct inside'] at this
+      cases this
+      exact forever''))
+  · obtain ⟨taskC, insideC, choicesC⟩ := (tagged_task mem).2.1 _ _ rfl
+    have := lookup_of_mem distinct insideC
+    rw [lookup_of_mem distinct inside'] at this
+    cases this
+    exact choicesC choices
 
 /-- An actor able at a stage's key, renamed, is enabled in the trail, unless a
-forced step pending is its process's. -/
+forced step pending is its process's, or it sends the monitor signal a process
+parked, and the process waits forever in the trail, out of turns. -/
 theorem Micro.enables {elapsed : PID → Nat → Nat} {roots : List (PID × Task Term)}
     {rootsR : Nat → List (PID × Task Term)} {fixed : Fixed} {computation : Result Term}
     {base : Nat → Config Term × Hist} {seen : Std.HashMap Canonical.Key Nat}
@@ -3968,8 +4224,10 @@ theorem Micro.enables {elapsed : PID → Nat → Nat} {roots : List (PID × Task
     (rebuilt : configOf elapsed roots s.key = some (configK, histK)) {actor : Actor}
     (member : actor ∈ able configK.taggedSteps)
     (others : ∀ pend ∈ s.pends, ∀ processId, (actor.rename s.ρ = .own processId → pend.key ≠ .own processId ∧
-      pend.key ≠ .handle processId) ∧ (actor.rename s.ρ = .handle processId → pend.key ≠ .handle processId)) :
-    (trail.config s.n).Enables (actor.rename s.ρ) := by
+      pend.key ≠ .handle processId) ∧ (actor.rename s.ρ = .handle processId → pend.key ≠ .handle processId) ∧
+      (actor.rename s.ρ = .unpark processId → pend.key ≠ .own processId ∧ pend.key ≠ .handle processId)) :
+    (trail.config s.n).Enables (actor.rename s.ρ) ∨ ∃ processId task, actor.rename s.ρ = .unpark processId ∧
+      (processId, task) ∈ (trail.config s.n).tasks ∧ task.WaitsForever := by
   obtain ⟨stage, -⟩ := valid
   have readyS := stage.shadowPath.steps.ready (setting.readyBase _)
   obtain ⟨ableC, -⟩ := able_of_covered setting.ignores setting.rooted (setting.rootsBelow s.turns)
@@ -3983,9 +4241,25 @@ theorem Micro.enables {elapsed : PID → Nat → Nat} {roots : List (PID × Task
     obtain ⟨task₀, inside₀⟩ := stage.pending.runs_back readyS.1 ⟨task, inside⟩
     have same := stage.pending.task_other readyS.1 (fun pend mem => (others pend mem processId).1 own) inside₀ inside
     rw [own]
-    exact enables_of_forever stage.below (trail.unspent _) runningT readyS.1 inside₀ (same ▸ forever)
-  · have able := ableC actor member fun processId own state tasks finished task same inside forever' =>
-      forever ⟨s.ρ.name processId, task, by rw [own]; rfl, by rw [same]; exact inside, forever'⟩
-    exact enables_of_below stage.below readyS.1 (trail.unspent _) (stage.pending.able_back readyS.1 others able)
+    exact .inl (enables_of_forever stage.below (trail.unspent _) runningT readyS.1 inside₀ (same ▸ forever))
+  by_cases foreverT : ∃ processId task, actor.rename s.ρ = .unpark processId ∧ (processId, task) ∈ (trail.config s.n).tasks ∧
+      task.WaitsForever
+  · exact .inr foreverT
+  -- A process that sends a parked monitor signal and waits forever where the key covers, its task kept by the
+  -- forced steps pending, waits forever in the trail.
+  have coveredForever : ∀ processId task, actor.rename s.ρ = .unpark processId → (processId, task) ∈ s.covered.1.tasks →
+      ¬ task.WaitsForever := by
+    intro processId task unpark inside forever'
+    obtain ⟨task₀, inside₀⟩ := stage.pending.runs_back readyS.1 ⟨task, inside⟩
+    have same := stage.pending.task_other readyS.1 (fun pend mem => (others pend mem processId).2.2 unpark) inside₀ inside
+    obtain ⟨taskT, insideT, foreverT'⟩ := forever_of_below stage.below inside₀ (same ▸ forever')
+    exact foreverT ⟨processId, taskT, unpark, insideT, foreverT'⟩
+  have able := ableC actor member fun processId kind state tasks finished task same inside forever' => by
+    rcases kind with own | unpark
+    · exact forever ⟨s.ρ.name processId, task, by rw [own]; rfl, by rw [same]; exact inside, forever'⟩
+    · exact coveredForever (s.ρ.name processId) task (by rw [unpark]; rfl) (by rw [same]; exact inside) forever'
+  exact .inl (enables_of_below stage.below readyS.1 (trail.unspent _)
+    (fun processId unpark task inside forever' => foreverT ⟨processId, task, unpark, inside, forever'⟩)
+    (stage.pending.able_back readyS.1 others able))
 
 end Lynx.Concurrent.Closure

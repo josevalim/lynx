@@ -587,10 +587,7 @@ def reportProgress (computation : Result Term) (accept : Config Term → Bool) (
                 [s!"and then stays forever among {loop.length} configurations, up to renaming pids and \
                   references, in which {showPid pid} never starts its next turn, and where the check found no \
                   actor that stays able throughout without ever being taken. A loop through all of them, which \
-                  the run may repeat forever:"] ++ numberedEvents cycle ++
-                ["The check does not count as able to step the sending of a monitor signal a process parked. If \
-                  the run only goes on so because a parked monitor signal is never sent, no fair run does, and \
-                  the client may not starve."])
+                  the run may repeat forever:"] ++ numberedEvents cycle)
             | none => some header
 
 end Progress

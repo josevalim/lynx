@@ -82,6 +82,48 @@ private def watchers : Role :=
           | _ => none) fun _ => pure (ok (.atom "true")) },
     .nil⟩
 
+/-- Whether a message is a `DOWN`. -/
+private def isDown : Term → Bool
+  | .tuple ⟨[.atom "DOWN", _, _, _, _]⟩ => true
+  | _ => false
+
+/-- Clients that spawn a process that ends at once, and on their first turn
+monitor it and wait for its `DOWN`, doing nothing on later turns. -/
+private def monitors : Role :=
+  ⟨.atom "monitors",
+    { «init/2» := some fun _ _ => .schedule {} (pure .nil) fun pid => pure (.pid pid)
+      «turn/1» := some fun watched =>
+        if watched == .atom "true" then pure (ok watched) else do
+        let _ ← «monitor/2» deep (.atom "process") watched
+        .receive .infinity (fun _ _ message => if isDown message then some () else none) fun _ =>
+          pure (ok (.atom "true")) },
+    .nil⟩
+
+/-- A server that monitors a process that ended on each call and replies once
+it handles its `DOWN`, but keeps sending itself a `tick`, so it may never send
+its parked monitor signal. -/
+private def watching : GenServer.Callbacks :=
+  { «init/1» := some fun _ => .schedule {} (pure .nil) fun watched => do
+      let me ← «self/0» deep
+      let _ ← «send/2» deep me (.atom "tick")
+      pure (ok (.tuple #[.pid watched, .atom "nil"]))
+    «handle_call/3» := some fun _ caller state => match state with
+      | .tuple ⟨[watched, _]⟩ => do
+        let _ ← «monitor/2» deep (.atom "process") watched
+        pure (.tuple #[.atom "noreply", .tuple #[watched, caller]])
+      | _ => pure (.tuple #[.atom "noreply", state])
+    «handle_info/2» := some fun message state => match state with
+      | .tuple ⟨[watched, caller]⟩ =>
+        if isDown message then do
+          let _ ← GenServer.respond deep caller (.atom "ok")
+          pure (.tuple #[.atom "noreply", .tuple #[watched, .atom "nil"]])
+        else do
+          let me ← «self/0» deep
+          let _ ← «send/2» deep me message
+          Result.receive .immediate (fun _ _ _ => (none : Option Unit)) fun _ =>
+            pure (.tuple #[.atom "noreply", state])
+      | _ => pure (.tuple #[.atom "noreply", state]) }
+
 /-- Clients that store their pid as a persistent term on their first turn,
 which waits until the update is visible, and do nothing on later ones. -/
 private def publishers : Role :=
@@ -104,6 +146,9 @@ private def idlers : Role :=
 #guard agree (progress [] waiters 2) (progress [] waiters 2 (reduce := false))
 #guard agree (progress [] sleepers 2) (progress [] sleepers 2 (reduce := false))
 #guard agree (progress [] watchers 2) (progress [] watchers 2 (reduce := false))
+#guard agree (progress [] monitors 2) (progress [] monitors 2 (reduce := false))
+#guard agree (progress [⟨.atom "watching", .atom "watching", watching, .nil⟩] callers 1)
+  (progress [⟨.atom "watching", .atom "watching", watching, .nil⟩] callers 1 (reduce := false))
 #guard agree (progress [] publishers 2) (progress [] publishers 2 (reduce := false))
 #guard agree (progress [] idlers 2) (progress [] idlers 2 (reduce := false))
 

@@ -630,10 +630,11 @@ defmodule Lynx.Case do
   A run is fair when nothing that stays able to step is ignored forever:
   whatever can take a step from some point on eventually takes it. This is
   known as weak fairness. It is per actor, not per process: a process's own
-  steps, its handling of the signals queued for it, the signals of a process
-  that ended, each timer, and the staged `:persistent_term` update are
-  separate actors, as OTP runs a process's code however many signals reach
-  it. So a server that keeps handling self-sent messages and never replies
+  steps, its handling of the signals queued for it, the monitor signal
+  `Process.monitor/1` holds back until the process waits, signals itself,
+  or makes a request that may observe it, the signals of a process that
+  ended, each timer, and the staged `:persistent_term` update are separate
+  actors, as OTP runs a process's code however many signals reach it. So a server that keeps handling self-sent messages and never replies
   to a client starves it, and so does a lock that lets two clients overtake
   a third forever.
 
@@ -658,15 +659,17 @@ defmodule Lynx.Case do
   The check explores the configurations the safety check explores, and then
   searches the graph of their steps for a client that may wait forever, so
   it takes about twice as long as the safety check alone. It is sufficient,
-  not necessary: it may report a client that no fair run starves. It does
-  not count as an actor the monitor signal `Process.monitor/1` holds back
-  until the process waits, so a client that monitors a process and waits
-  for its `DOWN` without sending it anything else may be reported, and the
-  report says so. Likewise, a client waiting in `receive ... after` while
-  other messages keep reaching it may be reported.
+  not necessary: it may report a client that no fair run starves. For
+  example, a client waiting in `receive ... after` while other messages
+  keep reaching it may be reported.
 
   Progress rests on fairness, which the BEAM's preemptive scheduler
-  guarantees. With `bound: [turns: :infinity, instances: n, fairness: false]`,
+  guarantees. Weak fairness covers less than preemption in one case: the
+  monitor signal `Process.monitor/1` holds back can be sent only on and
+  off when its sender never waits, such as a server that keeps sending
+  itself a message and handling it, so a fair run may never send it and
+  the check may report a client waiting on it, while on the BEAM
+  preemption schedules the sender out and sends it. With `bound: [turns: :infinity, instances: n, fairness: false]`,
   nothing is assumed about scheduling, so no client can be shown to progress,
   and the law states safety alone. Use it when the check reports a client no
   fair run starves, as above, or to save its cost.
