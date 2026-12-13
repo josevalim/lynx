@@ -170,7 +170,7 @@ private theorem verify_entry {clients : List PID} {keys : List (Config Term × L
         ∀ client', List.lookup client edge.rename = some client' →
           ∀ rank' starved', List.lookup client' (certificate.entries.getD edge.target []) = some (rank', starved') →
             rank' ≤ rank ∧ (rank' = rank → starved ≠ [] ∧ ∀ actor ∈ starved, takes edge.actors actor = false ∧
-              ∃ renamed, renameActor edge.rename actor = some renamed ∧ renamed ∈ starved') := by
+              ∃ renamed, renameActor edge actor = some renamed ∧ renamed ∈ starved') := by
   simp only [Certificate.verify, Kernel.all_eq, Kernel.zipIdx_eq, List.all_eq_true] at verified
   rw [Kernel.pidBEq_eq] at verified
   have each := verified ((config, able, edges), index) (List.mem_zipIdx_iff_getElem?.mpr found)
@@ -193,7 +193,7 @@ private theorem verify_entry {clients : List PID} {keys : List (Config Term × L
     refine ⟨le, fun _ => ⟨nonempty, fun actor member => ?_⟩⟩
     have := each actor member
     revert this
-    cases renameActor edge.rename actor with
+    cases renameActor edge actor with
     | none => simp
     | some renamed => simp only [List.contains_iff_mem]; exact fun ⟨a, b⟩ => ⟨a, _, rfl, b⟩
 
@@ -211,7 +211,7 @@ theorem Certificate.walk {clients : List PID} {keys : List (Config Term × List 
     (waits : ∀ n, client n ∉ (edge n).iterates)
     (renamed : ∀ n, List.lookup (client n) (edge n).rename = some (client (n + 1))) :
     ∃ start, ∃ actor : Nat → Actor, ∀ n, start ≤ n → actor n ∈ able n ∧
-      takes (edge n).actors (actor n) = false ∧ renameActor (edge n).rename (actor n) = some (actor (n + 1)) := by
+      takes (edge n).actors (actor n) = false ∧ renameActor (edge n) (actor n) = some (actor (n + 1)) := by
   have entryOf : ∀ n, ∃ rank starved,
       List.lookup (client n) (certificate.entries.getD (index n) []) = some (rank, starved) := fun n => by
     obtain ⟨⟨rank, starved⟩, found'⟩ := (verify_entry verified (found n)).1 _ (alive n) (isClient n)
@@ -227,8 +227,8 @@ theorem Certificate.walk {clients : List PID} {keys : List (Config Term × List 
   have same : ∀ n, start ≤ n → rank (n + 1) = rank n := fun n le =>
     (constant (n + 1) (by omega)).trans (constant n le).symm
   obtain ⟨first, firstMem⟩ := List.exists_mem_of_ne_nil _ ((step start).2 (same start (Nat.le_refl _))).1
-  let seq : Nat → Actor := fun k => Nat.rec first (fun k actor => (renameActor (edge (start + k)).rename actor).getD actor) k
-  have seq_succ : ∀ k, seq (k + 1) = (renameActor (edge (start + k)).rename (seq k)).getD (seq k) := fun _ => rfl
+  let seq : Nat → Actor := fun k => Nat.rec first (fun k actor => (renameActor (edge (start + k)) actor).getD actor) k
+  have seq_succ : ∀ k, seq (k + 1) = (renameActor (edge (start + k)) (seq k)).getD (seq k) := fun _ => rfl
   have inside : ∀ k, seq k ∈ starved (start + k) := by
     intro k
     induction k with
@@ -237,7 +237,7 @@ theorem Certificate.walk {clients : List PID} {keys : List (Config Term × List 
       obtain ⟨-, renamed', h, mem⟩ := ((step (start + k)).2 (same _ (by omega))).2 _ ih
       rw [seq_succ, h]
       exact mem
-  have along' : ∀ k, renameActor (edge (start + k)).rename (seq k) = some (seq (k + 1)) ∧
+  have along' : ∀ k, renameActor (edge (start + k)) (seq k) = some (seq (k + 1)) ∧
       takes (edge (start + k)).actors (seq k) = false := by
     intro k
     obtain ⟨taken, renamed', h, -⟩ := ((step (start + k)).2 (same _ (by omega))).2 _ (inside k)
@@ -258,15 +258,6 @@ def _root_.Lynx.Concurrent.Key.actor : Key → Actor
   | .link processId _ | .phase processId => .ended processId
   | .unpark processId => .unpark processId
   | .fire reference => .timer reference
-  | .commit => .commit
-
-/-- An actor renamed. -/
-def _root_.Lynx.Concurrent.Actor.rename (ρ : Renaming) : Actor → Actor
-  | .own processId => .own (ρ.name processId)
-  | .handle processId => .handle (ρ.name processId)
-  | .ended processId => .ended (ρ.name processId)
-  | .unpark processId => .unpark (ρ.name processId)
-  | .timer reference => .timer (ρ.ref reference)
   | .commit => .commit
 
 theorem renameKey_actor (ρ : Renaming) (key : Key) : (renameKey ρ key).actor = key.actor.rename ρ := by
@@ -1034,19 +1025,29 @@ theorem mem_collect {γ : Type _} (pick : γ → Option Actor) {actor : Actor} :
       exact .inr ⟨y, List.mem_cons_of_mem _ inside, picked⟩
 
 /-- An actor `able` counts is a process's own step, choice, or handling of a
-signal, among the steps. -/
+signal, a phase of a process that ended, a timer firing, or the staged
+persistent term update becoming visible, among the steps. -/
 theorem mem_able {tagged : List (Key × Event × Config Term × Bool)} {actor : Actor} (inside : actor ∈ able tagged) :
     ∃ step ∈ tagged, ∃ processId, (actor = .own processId ∧ (step.1 = .own processId ∨ ∃ index, step.1 = .choose processId index)) ∨
-      (actor = .handle processId ∧ step.1 = .handle processId) := by
+      (actor = .handle processId ∧ step.1 = .handle processId) ∨
+      (actor = .ended processId ∧ (step.1 = .phase processId ∨ ∃ target, step.1 = .link processId target)) ∨
+      (∃ reference, actor = .timer reference ∧ step.1 = .fire reference) ∨ (actor = .commit ∧ step.1 = .commit) := by
   rcases mem_collect (fun step : Key × Event × Config Term × Bool => match step.1 with
       | .own processId | .choose processId _ => some (.own processId)
       | .handle processId => some (.handle processId)
-      | _ => none) tagged [] inside with none | ⟨⟨key, event, next, forced⟩, member, picked⟩
+      | .link processId _ | .phase processId => some (.ended processId)
+      | .fire reference => some (.timer reference)
+      | .commit => some .commit
+      | .unpark _ => none) tagged [] inside with none | ⟨⟨key, event, next, forced⟩, member, picked⟩
   · cases none
   refine ⟨_, member, ?_⟩
   cases key <;> simp only [Option.some.injEq, reduceCtorEq] at picked <;> subst picked
   · exact ⟨_, .inl ⟨rfl, .inl rfl⟩⟩
-  · exact ⟨_, .inr ⟨rfl, rfl⟩⟩
+  · exact ⟨_, .inr (.inl ⟨rfl, rfl⟩)⟩
+  · exact ⟨_, .inr (.inr (.inl ⟨rfl, .inr ⟨_, rfl⟩⟩))⟩
+  · exact ⟨_, .inr (.inr (.inl ⟨rfl, .inl rfl⟩))⟩
+  · exact ⟨[], .inr (.inr (.inr (.inl ⟨_, rfl, rfl⟩)))⟩
+  · exact ⟨[], .inr (.inr (.inr (.inr ⟨rfl, rfl⟩)))⟩
   · exact ⟨_, .inl ⟨rfl, .inr ⟨_, rfl⟩⟩⟩
 
 /-- What a step with a process's key says of the process's task. -/

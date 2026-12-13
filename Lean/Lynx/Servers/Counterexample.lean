@@ -534,7 +534,7 @@ private def starvingRun (fixed : Fixed) (seen : Std.HashMap Canonical.Key Nat) (
       -- The client's pid in the run, which the key names `client`.
       match Closure.namedKey fixed reached reachedHist with
       | some (_, named) =>
-        let pid := named client
+        let pid := named.name client
         let picks := (steps ++ back).map fun (target, name) (edge : Edge) =>
           edge.target == target && !edge.iterates.contains pid && edge.rename.lookup pid == some name
         (replay fixed seen (reached, reachedHist) picks []).map fun (loopEvents, _) => (pid, stemEvents, loopEvents)
@@ -586,12 +586,11 @@ def reportProgress (computation : Result Term) (accept : Config Term → Bool) (
                   takes these steps:"] ++ numberedEvents stem ++
                 [s!"and then stays forever among {loop.length} configurations, up to renaming pids and \
                   references, in which {showPid pid} never starts its next turn, and where the check found no \
-                  process's own steps nor handling of signals that stay able throughout without ever being taken. \
-                  A loop through all of them, which the run may repeat forever:"] ++ numberedEvents cycle ++
-                ["The check counts as able to step only a process's own steps and its handling of signals. If \
-                  the run only goes on so because a timer never fires, a process that ended never sends its exit \
-                  signals or `DOWN`s, a parked `DOWN` is never sent, or a persistent term update never becomes \
-                  visible, no fair run does, and the client may not starve."])
+                  actor that stays able throughout without ever being taken. A loop through all of them, which \
+                  the run may repeat forever:"] ++ numberedEvents cycle ++
+                ["The check does not count as able to step the sending of a monitor signal a process parked. If \
+                  the run only goes on so because a parked monitor signal is never sent, no fair run does, and \
+                  the client may not starve."])
             | none => some header
 
 end Progress

@@ -3,10 +3,12 @@ module
 import LynxTest.Concurrent.Progress.Common
 import all Lynx.Concurrent.Closure.Progress
 import Lynx.Modules.Erlang.erlang
+import Lynx.Modules.Erlang.persistent_term
 -- The checks run the runtime in the interpreter, which needs its compiled code.
 meta import LynxTest.Concurrent.Progress.Common
 meta import all Lynx.Concurrent.Closure.Progress
 meta import Lynx.Modules.Erlang.erlang
+meta import Lynx.Modules.Erlang.persistent_term
 
 /-! The progress check over laws whose clients take any number of turns: every
 client ends or starts its next turn from any point of every fair path. Three
@@ -26,7 +28,7 @@ are able, with an edge to the key at `target`, along which `actors` step, and
 which renames `[1]` to itself. -/
 private def loop (actors : List Actor) (target : Nat := 0) (iterates : List PID := []) :
     Config Term × List Actor × List Edge :=
-  (.running {} [([1], ended)] none false, [.own [1], .handle [1]], [⟨target, actors, iterates, [([1], [1])]⟩])
+  (.running {} [([1], ended)] none false, [.own [1], .handle [1]], [⟨target, actors, iterates, [([1], [1])], []⟩])
 
 /-- A key where nothing is alive, without edges. -/
 private def empty : Config Term × List Actor × List Edge := (.running {} [] none false, [], [])
@@ -53,7 +55,21 @@ private def empty : Config Term × List Actor × List Edge := (.running {} [] no
 #guard Certificate.verify [[1]] [loop [] 1, empty] ⟨#[[([1], 0, [])], []]⟩
 -- An actor whose process an edge does not rename is not kept.
 #guard !Certificate.verify [[1]] [(.running {} [([1], ended), ([2], ended)] none false, [.own [2]],
-  [⟨0, [], [], [([1], [1])]⟩])] ⟨#[[([1], 0, [.own [2]])]]⟩
+  [⟨0, [], [], [([1], [1])], []⟩])] ⟨#[[([1], 0, [.own [2]])]]⟩
+
+/-- A key where the client `[1]` is alive and a timer and a process that ended
+are able, with an edge to itself that renames them as `renamed` says. -/
+private def timed (renamed : List (Actor × Actor)) : Config Term × List Actor × List Edge :=
+  (.running {} [([1], ended)] none false, [.timer [1, 1], .ended [2], .commit], [⟨0, [], [], [([1], [1])], renamed⟩])
+
+-- A timer and a process that ended are kept as the edge renames them, and only then.
+#guard Certificate.verify [[1]] [timed [(.timer [1, 1], .timer [1, 1])]] ⟨#[[([1], 0, [.timer [1, 1]])]]⟩
+#guard !Certificate.verify [[1]] [timed [(.timer [1, 1], .timer [1, 2])]] ⟨#[[([1], 0, [.timer [1, 1]])]]⟩
+#guard !Certificate.verify [[1]] [timed []] ⟨#[[([1], 0, [.timer [1, 1]])]]⟩
+#guard Certificate.verify [[1]] [timed [(.ended [2], .ended [2])]] ⟨#[[([1], 0, [.ended [2]])]]⟩
+#guard !Certificate.verify [[1]] [timed [(.timer [1, 1], .timer [1, 1])]] ⟨#[[([1], 0, [.ended [2]])]]⟩
+-- The staged persistent term update needs no renaming.
+#guard Certificate.verify [[1]] [timed []] ⟨#[[([1], 0, [.commit])]]⟩
 
 /-! ### Locks -/
 
@@ -96,6 +112,39 @@ private def callers : Role :=
   [2]
   [11, 12, 13] -/
 #guard_msgs in #eval progress [⟨.atom "retrying", .atom "retrying", retrying, .nil⟩] callers 1
+
+/-- A server that defers its reply to every call until a timer fires, but
+replaces the timer with a new one, canceling the old one, every time it handles
+the `retry` it keeps sending itself, so it may never reply in a fair path:
+each timer is canceled before it fires. Edges rename each timer only to
+itself, so the timers of one key are not taken for those of the next. -/
+private def rotating : GenServer.Callbacks :=
+  let quietly : Term := .cons (.tuple #[.atom "info", .atom "false"]) .nil
+  { «init/1» := some fun _ => pure (ok (.atom "nil"))
+    «handle_call/3» := some fun _ caller _ => do
+      let me ← «self/0» deep
+      let timer ← «send_after/3» deep (.integer 10) me (.atom "tock")
+      let _ ← «send/2» deep me (.atom "retry")
+      pure (.tuple #[.atom "noreply", .tuple #[caller, timer]])
+    «handle_info/2» := some fun message state => do
+      let me ← «self/0» deep
+      match message, state with
+      | .atom "retry", .tuple ⟨[caller, old]⟩ =>
+        let timer ← «send_after/3» deep (.integer 10) me (.atom "tock")
+        let _ ← «cancel_timer/2» deep old quietly
+        let _ ← «send/2» deep me (.atom "retry")
+        pure (.tuple #[.atom "noreply", .tuple #[caller, timer]])
+      | .atom "tock", .tuple ⟨[caller, old]⟩ =>
+        let _ ← «cancel_timer/2» deep old quietly
+        let _ ← GenServer.respond deep caller (.atom "ok")
+        pure (.tuple #[.atom "noreply", .atom "nil"])
+      | _, _ => pure (.tuple #[.atom "noreply", state]) }
+
+/-- info: Lynx.Concurrent.Closure.Verdict.starves
+  { keys := 443, edges := 800, nodes := 415, productEdges := 715, components := 2 }
+  [2]
+  [93, 108, 124, 143, 169] -/
+#guard_msgs in #eval progress [⟨.atom "rotating", .atom "rotating", rotating, .nil⟩] callers 1
 
 /-! ### Servers that reply -/
 
@@ -157,9 +206,7 @@ private def waiters : Role :=
 #guard_msgs in #eval progress [] waiters 2
 
 /-- Clients that start a timer to themselves on each turn and wait for its
-message. A timer firing is not an actor the check counts as able, so a fair
-path where it never fires is not ruled out, and the check reports a client
-starving that never does. -/
+message: the timer firing stays able until it fires. -/
 private def sleepers : Role :=
   ⟨.atom "sleepers",
     { «init/2» := some fun _ _ => pure .nil
@@ -170,11 +217,44 @@ private def sleepers : Role :=
           pure (ok state) },
     .nil⟩
 
-/-- info: Lynx.Concurrent.Closure.Verdict.starves
-  { keys := 66, edges := 143, nodes := 108, productEdges := 203, components := 9 }
-  [1]
-  [30, 41, 47, 51] -/
+/-- info: Lynx.Concurrent.Closure.Verdict.progresses
+  { keys := 66, edges := 143, nodes := 108, productEdges := 203, components := 9 } -/
 #guard_msgs in #eval progress [] sleepers 2
+
+/-- Clients that spawn a process as they start, monitoring it, and wait on
+their first turn for its `DOWN`, which the process sends once it ended, doing
+nothing on later turns: the phases of a process that ended stay able until it
+sends it. -/
+private def watchers : Role :=
+  ⟨.atom "watchers",
+    { «init/2» := some fun _ _ => .schedule { monitor := true } (pure .nil) fun _ => pure (.atom "false")
+      «turn/1» := some fun watched =>
+        if watched == .atom "true" then pure (ok watched) else
+        .receive .infinity (fun _ _ message => match message with
+          | .tuple ⟨[.atom "DOWN", _, _, _, _]⟩ => some ()
+          | _ => none) fun _ => pure (ok (.atom "true")) },
+    .nil⟩
+
+/-- info: Lynx.Concurrent.Closure.Verdict.progresses
+  { keys := 190, edges := 559, nodes := 300, productEdges := 786, components := 15 } -/
+#guard_msgs in #eval progress [] watchers 2
+
+/-- Clients that store their pid as a persistent term on their first turn,
+which waits until the update is visible, and do nothing on later ones: the
+staged update becoming visible stays able until it does. -/
+private def publishers : Role :=
+  ⟨.atom "publishers",
+    { «init/2» := some fun _ _ => pure (.atom "false")
+      «turn/1» := some fun published => do
+        if published == .atom "true" then pure (ok published) else
+        let me ← «self/0» deep
+        let _ ← Erlang.persistent_term.«put/2» deep (.atom "key") me
+        pure (ok (.atom "true")) },
+    .nil⟩
+
+/-- info: Lynx.Concurrent.Closure.Verdict.progresses
+  { keys := 60, edges := 118, nodes := 84, productEdges := 144, components := 10 } -/
+#guard_msgs in #eval progress [] publishers 2
 
 /-- Clients whose turns do nothing: one can take turns forever while the other
 is never scheduled, but no fair path does. -/

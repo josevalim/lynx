@@ -409,13 +409,98 @@ theorem choices_ne_nil_congr (state state' : State) (processId : PID) (task : Ta
 
 /-- Which actors a configuration has a step of, for a process's own steps
 and its handling of signals: a process with a step of its own or a choice, or
-with a signal queued. -/
+with a signal queued, and for those its state alone enables: a process that
+ended with links or watchers left to signal or requests left to answer, a
+timer, or a staged persistent term update. -/
 def Able : Config Term → Actor → Prop
   | .running state tasks _ false, .own processId =>
       ∃ task, (processId, task) ∈ tasks ∧ (task.own state processId ≠ [] ∨ task.choices state processId ≠ [])
   | .running state tasks _ false, .handle processId =>
       ∃ task, (processId, task) ∈ tasks ∧ (state.process processId).queue ≠ []
+  | .running state _ _ false, .ended processId =>
+      ∃ process exiting, state.record processId = some process ∧ process.exiting = some exiting ∧
+        (exiting.links ≠ [] ∨ exiting.downs ≠ [] ∨ process.queue ≠ [])
+  | .running state _ _ false, .timer reference => ∃ timer ∈ state.timers, timer.reference = reference
+  | .running state _ _ false, .commit => state.persistent.staged.isSome
   | _, _ => False
+
+/-- A timer of the state has one with its reference among those that can fire. -/
+theorem firstOfEach_mem {timer : Timer} {timers : List Timer} (inside : timer ∈ timers) :
+    ∃ first ∈ firstOfEach [] timers, first.reference = timer.reference := by
+  obtain ⟨first, found⟩ := Option.isSome_iff_exists.mp
+    (List.find?_isSome.mpr ⟨timer, inside, beq_self_eq_true _⟩ : (timers.find? (·.reference == timer.reference)).isSome)
+  have named : first.reference = timer.reference := beq_iff_eq.mp (List.find?_some (p := fun other : Timer => other.reference == timer.reference) found)
+  refine ⟨first, firstOfEach_mem_iff.mpr ⟨by simp, ?_⟩, named⟩
+  rw [named]
+  exact found
+
+/-- A step of a process that ended, of a timer, or of the staged persistent
+term update makes its actor able, with any tasks: its state alone enables it. -/
+theorem able_of_stateStep {state : State} {tasks : List (PID × Task Term)} {finished : Option (Except Exception Term)}
+    {key : Key} {event : Event} {next : Config Term} {forced : Bool}
+    (mem : (key, event, next, forced) ∈ (Config.running state tasks finished false).taggedSteps)
+    (kind : match key with
+      | .phase _ | .link .. | .fire _ | .commit => True
+      | _ => False)
+    (tasks' : List (PID × Task Term)) (finished' : Option (Except Exception Term)) :
+    Able (.running state tasks' finished' false) key.actor := by
+  simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
+    Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap,
+    Prod.mk.injEq] at mem
+  rcases mem with ((((⟨⟨before, ⟨processId', task⟩, after⟩, split, (own | choose) | handle⟩ |
+    ⟨⟨processId, _⟩, -, link | phase⟩) | ⟨⟨_, _⟩, -, unpark⟩) | ⟨timer, firing, rfl, -⟩) | ⟨update, staged, rfl, -⟩)
+  · obtain ⟨_, -, rfl, -⟩ := own
+    exact kind.elim
+  · obtain ⟨_, -, rfl, -⟩ := choose
+    exact kind.elim
+  · obtain ⟨_, -, rfl, -⟩ := handle
+    exact kind.elim
+  · obtain ⟨target, -, found⟩ := link
+    simp only [Option.map_eq_some_iff, Prod.mk.injEq] at found
+    obtain ⟨_, linked, rfl, -⟩ := found
+    simp only [State.linkPhase] at linked
+    split at linked
+    · rename_i process found
+      split at linked
+      · rename_i exiting exits
+        split at linked
+        · rename_i contained
+          refine ⟨process, exiting, found, exits, .inl fun empty => ?_⟩
+          simp [empty, Kernel.contains_eq] at contained
+        · cases linked
+      · cases linked
+    · cases linked
+  · split at phase
+    · rename_i next phased
+      simp only [List.mem_singleton, Prod.mk.injEq] at phase
+      obtain ⟨rfl, -⟩ := phase
+      simp only [State.phase] at phased
+      split at phased
+      · rename_i process found
+        split at phased
+        · rename_i exiting exits
+          refine ⟨process, exiting, found, exits, ?_⟩
+          split at phased
+          · cases phased
+          · rename_i downs
+            exact .inr (.inl (by simp [downs]))
+          · split at phased
+            · rename_i queued
+              exact .inr (.inr (by simp [queued]))
+            · cases phased
+        · cases phased
+      · cases phased
+    · cases phase
+  · split at unpark
+    · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
+      obtain ⟨_, -, rfl, -⟩ := unpark
+      exact kind.elim
+    · cases unpark
+  · exact ⟨timer, mem_firstOfEach firing, rfl⟩
+  · show state.persistent.staged.isSome = true
+    cases found : state.persistent.staged with
+    | none => simp [found] at staged
+    | some _ => rfl
 
 theorem Able.enables {config : Config Term} {actor : Actor} (able : Able config actor)
     (distinct : ∀ state tasks finished, config = .running state tasks finished false →
@@ -428,6 +513,65 @@ theorem Able.enables {config : Config Term} {actor : Actor} (able : Able config 
   | .running state tasks finished false, .handle processId, able =>
     obtain ⟨task, inside, queued⟩ := able
     exact (enables_of_task (distinct _ _ _ rfl) inside).2.2 queued
+  | .running state tasks finished false, .ended processId, able =>
+    obtain ⟨process, exiting, found, exits, left⟩ := able
+    have taggedOf : ∀ {key event next forced}, (key, event, next, forced) ∈
+        (Config.running state tasks finished false).taggedSteps →
+        (Config.running state tasks finished false).Enables key.actor :=
+      fun mem => ⟨_, _, Config.step_of_stepOf (Config.stepOf_of_tagged (distinct _ _ _ rfl) mem), tagged_actor mem⟩
+    have recorded : (processId, process) ∈ state.processes := mem_of_klookup found
+    have processed : state.process processId = process := by simp [State.process, found]
+    by_cases linked : exiting.links = []
+    · have next : ∃ next, state.phase processId = some next := by
+        simp only [State.phase, found, exits, linked]
+        cases downsEq : exiting.downs with
+        | cons => exact ⟨_, rfl⟩
+        | nil =>
+          cases queueEq : process.queue with
+          | cons => exact ⟨_, rfl⟩
+          | nil =>
+            rcases left with links | downs | queued
+            · exact absurd linked links
+            · exact absurd downsEq downs
+            · exact absurd queueEq queued
+      obtain ⟨next, phased⟩ := next
+      refine taggedOf (key := .phase processId) (event := .phase processId)
+        (next := .running next.normalize tasks finished false) (forced := state.dropsDown processId) ?_
+      simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
+        List.mem_append, List.mem_flatMap]
+      exact .inl (.inl (.inl (.inr ⟨_, recorded, .inr (by rw [phased]; exact List.mem_singleton_self _)⟩)))
+    · obtain ⟨target, rest, links⟩ := List.exists_cons_of_ne_nil linked
+      have linking : ∃ next, state.linkPhase processId target = some next := by
+        simp only [State.linkPhase, found, exits, links, Kernel.contains_eq, List.contains_cons, beq_self_eq_true,
+          Bool.true_or, ↓reduceIte]
+        exact ⟨_, rfl⟩
+      obtain ⟨next, linked'⟩ := linking
+      refine taggedOf (key := .link processId target) (event := .phase processId)
+        (next := .running next.normalize tasks finished false) (forced := false) ?_
+      simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
+        List.mem_append, List.mem_flatMap, List.mem_filterMap, Option.map_eq_some_iff]
+      refine .inl (.inl (.inl (.inr ⟨_, recorded, .inl ⟨target, ?_, next, linked', rfl⟩⟩)))
+      simp [State.exitLinks, processed, exits, links]
+  | .running state tasks finished false, .timer reference, able =>
+    obtain ⟨timer, inside, rfl⟩ := able
+    obtain ⟨first, firing, named⟩ := firstOfEach_mem inside
+    have mem : (Key.fire first.reference, Event.fire first.reference,
+        Config.running (state.fire first).normalize tasks finished false, false) ∈
+        (Config.running state tasks finished false).taggedSteps := by
+      simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
+        List.mem_append, List.mem_map]
+      exact .inl (.inr ⟨first, firing, rfl⟩)
+    rw [← named]
+    exact ⟨_, _, Config.step_of_stepOf (Config.stepOf_of_tagged (distinct _ _ _ rfl) mem), tagged_actor mem⟩
+  | .running state tasks finished false, .commit, able =>
+    obtain ⟨update, staged⟩ := Option.isSome_iff_exists.mp able
+    have mem : (Key.commit, Event.commit update.owner,
+        Config.running state.commit.normalize tasks finished false, false) ∈
+        (Config.running state tasks finished false).taggedSteps := by
+      simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
+        List.mem_append, List.mem_map, staged]
+      exact .inr ⟨update, by simp, rfl⟩
+    exact ⟨_, _, Config.step_of_stepOf (Config.stepOf_of_tagged (distinct _ _ _ rfl) mem), tagged_actor mem⟩
 
 /-- A process's own forced step or forced handling of a signal changes only
 its record and task: the actors of other processes able after it are able
@@ -485,6 +629,17 @@ theorem able_back {elapsed : PID → Nat → Nat} {config next : Config Term} (r
       rw [record₀]
       exact queued
     · exact ⟨otherTask, taskOther _ _ same inside, by rw [← processOther _ same]; exact queued⟩
+  | .ended processId, ⟨process₀, exiting, found₀, exits, left⟩ =>
+    by_cases same : processId = processF
+    · subst same
+      simp only [State.record_set, ↓reduceIte, Option.some.injEq] at found₀
+      subst found₀
+      rw [live'] at exits
+      cases exits
+    · simp only [State.record_set, same, ↓reduceIte] at found₀
+      exact ⟨process₀, exiting, found₀, exits, left⟩
+  | .timer _, able => exact able
+  | .commit, able => exact able
 
 /-- An actor able in a configuration is able in one below it, alike but for
 fewer turns, none of whose processes waits forever. -/
@@ -516,6 +671,9 @@ theorem able_below {slack : Nat} {state : State} {tasks tasks' : List (PID × Ta
     simp only at same
     subst same
     exact ⟨task, inside, queued⟩
+  | .ended _, able => exact able
+  | .timer _, able => exact able
+  | .commit, able => exact able
 
 end Lynx.Concurrent.Closure
 
@@ -563,7 +721,29 @@ theorem able_of_covered (ignores : ∀ processId processId' count, elapsed proce
   refine ⟨fun actor member busy => ?_, fun processId running => ?_⟩
   · obtain ⟨⟨keyS, eventS, nextS, forcedS⟩, inStep, processId, choice⟩ := mem_able member
     obtain ⟨owns, chooses, handles⟩ := tagged_task inStep
-    rcases choice with ⟨rfl, keyed⟩ | ⟨rfl, keyed⟩
+    rcases choice with ⟨rfl, keyed⟩ | ⟨rfl, keyed⟩ | stateOnly
+    rotate_left 2
+    · -- A step its state alone enables, which the renamed configuration has, renamed.
+      have shared : ∀ {keyS : Key} {eventS : Event} {nextS : Config Term} {forcedS : Bool},
+          (keyS, eventS, nextS, forcedS) ∈ (Config.running stateD tasksD finishedD false).taggedSteps →
+          (match keyS with
+            | .phase _ | .link .. | .fire _ | .commit => True
+            | _ => False) →
+          Able (.running state tasks finished false) (keyS.actor.rename ρ) := by
+        intro keyS eventS nextS forcedS inStep kind
+        obtain ⟨⟨keyX, eventX, nextX, forcedX⟩, memX, sameX, -⟩ := PermRel.mem (taggedSteps_rename ρ stateD
+          tracks.fitsD timersD tracks.aliveD tracks.renamed tracks.finishes) _ inStep
+        simp only at sameX
+        subst sameX
+        have renamedAble := able_of_stateStep memX (by revert kind; cases keyS <;> simp [renameKey]) tasks finished
+        rw [renameKey_actor, ← tracks.stateRenamed] at renamedAble
+        exact renamedAble
+      rcases stateOnly with ⟨same, keyed | ⟨target, keyed⟩⟩ | ⟨reference, same, keyed⟩ | ⟨same, keyed⟩ <;>
+        simp only at keyed <;> subst keyed <;> subst same
+      · exact shared inStep trivial
+      · exact shared inStep trivial
+      · exact shared inStep trivial
+      · exact shared inStep trivial
     · simp only at keyed
       have nonempty : ∃ task, (processId, task) ∈ tasksD ∧ (task.own stateD processId ≠ [] ∨
           task.choices stateD processId ≠ []) := by
@@ -820,6 +1000,22 @@ theorem chainTrace_spec {fixed : Fixed} :
           rw [latestEq]
           simp
 
+/-- An actor an edge renames, as `edgeOf` lists them, is named alike through
+the renaming back and the source's. -/
+theorem lookup_renamed {back ρ : Renaming} :
+    ∀ {actors : List Actor} {actor actor' : Actor},
+      List.lookup actor (actors.map fun actor => (actor.rename back, actor)) = some actor' →
+        actor'.rename (back.comp ρ) = actor.rename ρ
+  | [], _, _, found => by simp at found
+  | first :: rest, actor, actor', found => by
+    simp only [List.map_cons, List.lookup_cons] at found
+    split at found
+    · rename_i same
+      simp only [Option.some.injEq] at found
+      subst found
+      rw [beq_iff_eq.mp same, Actor.rename_comp]
+    · exact lookup_renamed found
+
 /-- An edge of a key: the step, then the forced steps its chain follows, to a
 running configuration whose key the search found, renamed as `namedKey`
 names it. -/
@@ -832,7 +1028,8 @@ theorem edgeOf_chain {fixed : Fixed} {seen : Std.HashMap Canonical.Key Nat}
       seen.get? endKey = some edge.target ∧
       edge.actors = (step.2.1 :: steps.map (·.2)).map Event.actor ∧
       edge.iterates = (pidsOf last).filter (fun processId => (step.2.1 :: steps.map (·.2)).any (·.iterates processId)) ∧
-      edge.rename = keyA.tasks.map fun entry => (back entry.1, entry.1) := by
+      edge.rename = keyA.tasks.map (fun entry => (back.name entry.1, entry.1)) ∧
+      edge.renamed = (namedActors keyA.state).map fun actor => (actor.rename back, actor) := by
   unfold edgeOf at found
   cases traced : chainTrace fixed fixed.chainFuel (stepped config hist step fixed.fresh) [] with
   | none => rw [traced] at found; cases found
@@ -852,11 +1049,11 @@ theorem edgeOf_chain {fixed : Fixed} {seen : Std.HashMap Canonical.Key Nat}
   simp only [Option.some.injEq, Prod.mk.injEq] at found
   obtain ⟨rfl, rfl⟩ := found
   rw [latestEq, List.append_nil, List.reverse_reverse]
-  exact ⟨steps, last, lastHist, keyA, back, chained, bound, running, named, rfl, foundKey, rfl, rfl, rfl⟩
+  exact ⟨steps, last, lastHist, keyA, back, chained, bound, running, named, rfl, foundKey, rfl, rfl, rfl, rfl⟩
 
 /-- The key of a configuration is the one `namedKey` names, sorted. -/
 theorem keyOf_of_named {fixed : Fixed} {config : Config Term} {hist : Hist} {keyA : Canonical.Key}
-    {back : PID → PID} (named : namedKey fixed config hist = some (keyA, back)) :
+    {back : Renaming} (named : namedKey fixed config hist = some (keyA, back)) :
     keyOf fixed config hist = some (sortTasks keyA) := by
   simp only [keyOf, keyOfAny_namedKey]
   rw [named]
@@ -900,7 +1097,7 @@ theorem chain_pendingTo {elapsed : PID → Nat → Nat} (ignores : ∀ processId
     {rootsR : List (PID × Task Term)} (ghosts : GhostsFit elapsed rootsR fixed) (tag : Nat) :
     ∀ {pairD : Config Term × Hist} {stepsD : List (Key × Event)} {lastD : Config Term × Hist},
       ChainTo fixed pairD stepsD lastD →
-      ∀ {keyA : Canonical.Key} {back : PID → PID}, namedKey fixed lastD.1 lastD.2 = some (keyA, back) →
+      ∀ {keyA : Canonical.Key} {back : Renaming}, namedKey fixed lastD.1 lastD.2 = some (keyA, back) →
       ∀ {ρ : Renaming} {slack : Nat} {state : State} {tasks : List (PID × Task Term)}
         {finished : Option (Except Exception Term)} {hist : Hist} {tasksX : List (PID × Task Term)} {stateD : State}
         {tasksD : List (PID × Task Term)} {finishedD : Option (Except Exception Term)}, stepsD.length ≤ slack →
@@ -910,7 +1107,7 @@ theorem chain_pendingTo {elapsed : PID → Nat → Nat} (ignores : ∀ processId
         ∃ pends ρ', PendingTo elapsed rootsR fixed (sortTasks keyA) ρ' (.running state tasks finished false) hist pends ∧
           ListRel (fun (pend : Pend) (step : Key × Event) => pend.key = renameKey ρ step.1 ∧ pend.tag = tag ∧
             ∀ processId, step.2.iterates processId = true → pend.event.iterates (ρ.name processId) = true) pends stepsD ∧
-          ∀ processId, ρ'.name processId = ρ.name (back processId) := by
+          ρ' = back.comp ρ := by
   intro pairD stepsD lastD chained
   induction chained with
   | stop _ =>
@@ -1823,11 +2020,12 @@ theorem CoveredAt.hop {elapsed : PID → Nat → Nat} (ignores : ∀ processId p
       edge.actors = steps.map (·.2.actor) ∧ steps.length ≤ fixed.chainFuel + 1 ∧ seen.get? endKey = some edge.target ∧
       (∀ processId processId', List.lookup processId edge.rename = some processId' →
         ρ'.name processId' = ρ.name processId) ∧
+      (∀ actor actor', List.lookup actor edge.renamed = some actor' → actor'.rename ρ' = actor.rename ρ) ∧
       (∀ processId' ∈ endKey.tasks.map (·.1), ∃ processId, List.lookup processId edge.rename = some processId') ∧
       (∀ processId ∈ edge.iterates, ∃ step ∈ steps, step.2.iterates processId = true) ∧
       (∀ step ∈ steps, step.2.actor = step.1.actor) := by
-  obtain ⟨steps, last, lastHist, keyA, back, chained, bound, -, named, rfl, target, actors, iteratesE, rename⟩ :=
-    edgeOf_chain found
+  obtain ⟨steps, last, lastHist, keyA, back, chained, bound, -, named, rfl, target, actors, iteratesE, rename,
+    renamedE⟩ := edgeOf_chain found
   obtain ⟨reachable, explained, fitsK, state, tasks, finished, rfl, tasksV, permV, renamedK⟩ := covered
   have readyV := Config.Ready.perm ready permV
   obtain ⟨tasksX, stateD, tasksD, finishedD, rfl, timersD, tracks⟩ := Tracks.of_covered ignores rooted rootsBelow
@@ -1838,17 +2036,18 @@ theorem CoveredAt.hop {elapsed : PID → Nat → Nat} (ignores : ∀ processId p
     Nat.le_trans (Nat.succ_le_succ fixed.chainFuel_le) (by decide)
   obtain ⟨pends, ρ', pending, related, names⟩ := chain_pendingTo ignores rootPids ghosts tag chainedAll named
     (by simp only [List.length_cons]; omega) rfl tracks readyV
-  have backInjective : ∀ p q, back p = back q → p = q := fun p q same => by
-    have := (names p).trans ((congrArg ρ.name same).trans (names q).symm)
-    exact Renaming.name_injective _ this
+  have backInjective : ∀ p q, back.name p = back.name q → p = q := fun _ _ same => Renaming.name_injective _ same
   refine ⟨pends, ρ', (step.1, step.2.1) :: steps, PendingTo.perm pending readyV.1 ⟨rfl, permV.symm, rfl, rfl⟩,
-    related, by rw [actors]; simp, by simp; omega, target, fun processId processId' looked => ?_, fun processId' inside => ?_,
-    fun processId inside => ?_, chainedAll.actors⟩
+    related, by rw [actors]; simp, by simp; omega, target, fun processId processId' looked => ?_,
+    fun actor actor' looked => ?_, fun processId' inside => ?_, fun processId inside => ?_, chainedAll.actors⟩
   · rw [rename] at looked
     obtain ⟨same, -⟩ := lookup_map_back looked
-    rw [names, same]
+    rw [names, Renaming.comp_name, same]
+  · rw [renamedE] at looked
+    rw [names]
+    exact lookup_renamed looked
   · rw [rename]
-    refine ⟨back processId', lookup_back backInjective ?_⟩
+    refine ⟨back.name processId', lookup_back backInjective ?_⟩
     simp only [sortTasks] at inside
     exact (List.Perm.map _ (SortBy.perm_sort _)).mem_iff.mp inside
   · rw [iteratesE] at inside
@@ -1887,12 +2086,13 @@ theorem Stage.hop {elapsed : PID → Nat → Nat} (ignores : ∀ processId proce
       edge.actors = steps.map (·.2.actor) ∧ seen.get? endKey = some edge.target ∧
       (∀ processId processId', List.lookup processId edge.rename = some processId' →
         ρ'.name processId' = ρ.name processId) ∧
+      (∀ actor actor', List.lookup actor edge.renamed = some actor' → actor'.rename ρ' = actor.rename ρ) ∧
       (∀ processId' ∈ endKey.tasks.map (·.1), ∃ processId, List.lookup processId edge.rename = some processId') ∧
       (∀ processId ∈ edge.iterates, ∃ step ∈ steps, step.2.iterates processId = true) ∧
       (∀ step ∈ steps, step.2.actor = step.1.actor) := by
   have readyShadow := stage.shadowPath.steps.ready (readyBase turns)
   have readyCovered := stage.coveredPath.steps.ready (readyBase turns)
-  obtain ⟨more, ρ', steps, pending, related, actors, bound, target, renames, named, iteratesE, actorsE⟩ :=
+  obtain ⟨more, ρ', steps, pending, related, actors, bound, target, renames, renamedA, named, iteratesE, actorsE⟩ :=
     CoveredAt.hop ignores rootPids rooted (rootsBelow turns) (ghosts turns) (rootsChoose turns) stage.coveredAt readyCovered rebuilt picked
       found tag
   have length : more.length ≤ fixed.chainFuel + 1 := by
@@ -1902,7 +2102,7 @@ theorem Stage.hop {elapsed : PID → Nat → Nat} (ignores : ∀ processId proce
     (m := fixed.chainFuel + 1 + margin - more.length) (by rwa [Nat.add_sub_cancel' (by omega)])
   refine ⟨more, ρ', steps, (last, lastHist), fixed.chainFuel + 1 + margin - more.length, by omega,
     ⟨stage.shadowPath, stage.coveredPath.trans path, ?_, stage.below, stage.erased, stage.pending.append chain,
-      coveredAt⟩, related, actors, target, renames, named, iteratesE, actorsE⟩
+      coveredAt⟩, related, actors, target, renames, renamedA, named, iteratesE, actorsE⟩
   have := stage.above
   simp only [List.length_append]
   rwa [Nat.add_assoc, Nat.add_sub_cancel' (by omega)]
@@ -1942,6 +2142,7 @@ theorem CoveredAt.through {elapsed : PID → Nat → Nat} (ignores : ∀ process
       steps.length ≤ fixed.chainFuel ∧ seen.get? endKey = some edge.target ∧
       (∀ processId processId', List.lookup processId edge.rename = some processId' →
         ρ'.name processId' = ρ.name processId) ∧
+      (∀ actor actor', List.lookup actor edge.renamed = some actor' → actor'.rename ρ' = actor.rename ρ) ∧
       (∀ processId' ∈ endKey.tasks.map (·.1), ∃ processId, List.lookup processId edge.rename = some processId') ∧
       (∀ processId ∈ edge.iterates, eventD.iterates processId = true ∨ ∃ step ∈ steps, step.2.iterates processId = true) ∧ (∀ step ∈ steps, step.2.actor = step.1.actor) ∧
       ∀ processId, eventD.iterates processId = true → event.iterates (ρ.name processId) = true ∨ Idles config keyS) ∨
@@ -1977,25 +2178,26 @@ theorem CoveredAt.through {elapsed : PID → Nat → Nat} (ignores : ∀ process
     ⟨keyD, eventD, nextD, forcedD, memD, keyEq, state', tasks', finished', tasksX', stateD', tasksD', finishedD', rfl,
       nextDEq, tracks'⟩ | ⟨processId, task, rfl, inside, forever, tasks', rfl, tracks'⟩
   · obtain ⟨edge, edgeIn, endKey, foundE⟩ := edgeFor memD
-    obtain ⟨steps, last, lastHist, keyA, back, chained, bound, -, named, rfl, target, actors, iteratesE, rename⟩ :=
-      edgeOf_chain foundE
+    obtain ⟨steps, last, lastHist, keyA, back, chained, bound, -, named, rfl, target, actors, iteratesE, rename,
+      renamedE⟩ := edgeOf_chain foundE
     obtain ⟨pends, ρ', pending, related, names⟩ := chain_pendingTo ignores rootPids ghosts tag chained named
       (Nat.le_trans bound (Nat.le_trans fixed.chainFuel_le enough)) nextDEq tracks' readyNextV
-    have backInjective : ∀ p q, back p = back q → p = q := fun p q same => by
-      have := (names p).trans ((congrArg ρ.name same).trans (names q).symm)
-      exact Renaming.name_injective _ this
+    have backInjective : ∀ p q, back.name p = back.name q → p = q := fun _ _ same => Renaming.name_injective _ same
     refine .inl ⟨edge, edgeIn, _, pends, ρ', eventD, steps, ?_, related, actors, ?_, bound, target,
-      fun processId processId' looked => ?_, fun processId' inside => ?_, fun processId inside => ?_,
-      chained.actors, fun processId iterates => ?_⟩
+      fun processId processId' looked => ?_, fun actor actor' looked => ?_, fun processId' inside => ?_,
+      fun processId inside => ?_, chained.actors, fun processId iterates => ?_⟩
     · simp only [histStep]
       rw [histSame]
       exact PendingTo.perm pending readyNextV.1 (TaskPerm.configPerm_symm permNext)
     · rw [tagged_actor memV, keyEq, renameKey_actor, ← tagged_actor memD]
     · rw [rename] at looked
       obtain ⟨same, -⟩ := lookup_map_back looked
-      rw [names, same]
+      rw [names, Renaming.comp_name, same]
+    · rw [renamedE] at looked
+      rw [names]
+      exact lookup_renamed looked
     · rw [rename]
-      refine ⟨back processId', lookup_back backInjective ?_⟩
+      refine ⟨back.name processId', lookup_back backInjective ?_⟩
       simp only [sortTasks] at inside
       exact (List.Perm.map _ (SortBy.perm_sort _)).mem_iff.mp inside
     · rw [iteratesE] at inside
@@ -2586,6 +2788,7 @@ theorem Stage.through {elapsed : PID → Nat → Nat} (ignores : ∀ processId p
       seen.get? endKey = some edge.target ∧
       (∀ processId processId', List.lookup processId edge.rename = some processId' →
         ρ'.name processId' = ρ.name processId) ∧
+      (∀ actor actor', List.lookup actor edge.renamed = some actor' → actor'.rename ρ' = actor.rename ρ) ∧
       (∀ processId' ∈ endKey.tasks.map (·.1), ∃ processId, List.lookup processId edge.rename = some processId') ∧
       (∀ processId ∈ edge.iterates, eventD.iterates processId = true ∨ ∃ step ∈ steps, step.2.iterates processId = true) ∧ (∀ step ∈ steps, step.2.actor = step.1.actor) ∧
       ∀ processId, eventD.iterates processId = true → event.iterates (ρ.name processId) = true ∨ Idles covered.1 keyS) ∨
@@ -2607,7 +2810,7 @@ theorem Stage.through {elapsed : PID → Nat → Nat} (ignores : ∀ processId p
     stage.coveredPath.trans (.step aboveCovered.shiftable mem (.refl _))
   rcases CoveredAt.through ignores rootPids rooted (rootsBelow turns) (ghosts turns) (rootsChoose turns) stage.coveredAt readyCovered rebuilt
       mapped mem tag with
-    ⟨edge, edgeIn, endKey, more, ρ', eventD, steps, pending, related, actors, actor, bound, target, renames, named,
+    ⟨edge, edgeIn, endKey, more, ρ', eventD, steps, pending, related, actors, actor, bound, target, renames, renamedA, named,
       iteratesE, actorsE, iterates⟩ | ⟨idles, coveredAt⟩
   · have length : more.length ≤ fixed.chainFuel := by rw [ListRel.length related]; exact bound
     obtain ⟨last', lastHist, chain', coveredAt', path, -⟩ := pending.chain readyLast.1
@@ -2615,7 +2818,7 @@ theorem Stage.through {elapsed : PID → Nat → Nat} (ignores : ∀ processId p
     refine .inl ⟨edge, edgeIn, endKey, more, ρ', eventD, steps, (last', lastHist),
       fixed.chainFuel + margin - more.length, by omega,
       ⟨shadowPath, coveredPath'.trans path, ?_, below, erased, chain.append chain', coveredAt'⟩,
-      related, actors, actor, target, renames, named, iteratesE, actorsE, iterates⟩
+      related, actors, actor, target, renames, renamedA, named, iteratesE, actorsE, iterates⟩
     simp only [List.length_append]
     rwa [Nat.add_assoc, Nat.add_sub_cancel' (by omega)]
   · exact .inr ⟨idles, _, shadowPath, coveredPath', above, below, erased, chain, coveredAt⟩
@@ -2867,6 +3070,7 @@ def Micro.Link (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term))
     keys[s.index]? = some (configK, able configK.taggedSteps, edges) ∧ edge ∈ edges ∧ edge.target = s'.index ∧
     (∀ processId processId', List.lookup processId edge.rename = some processId' →
       s'.ρ.name processId' = s.ρ.name processId) ∧
+    (∀ actor actor', List.lookup actor edge.renamed = some actor' → actor'.rename s'.ρ = actor.rename s.ρ) ∧
     (∀ processId' ∈ s'.key.tasks.map (·.1), ∃ processId, List.lookup processId edge.rename = some processId')
 
 /-- The forced steps an edge adds as pending, tagged with the move. -/
@@ -2965,13 +3169,13 @@ theorem Micro.move {elapsed : PID → Nat → Nat} {roots : List (PID × Task Te
           setting.rootsChoose setting.readyBase shifted rebuilt all atCovered shadowPath above' below erased chain
           tag with
         ⟨edge, edgeIn, endKey, more, ρ', eventD, steps, covered', margin', -, stage', related, actors, actor, target,
-          renames, named, iteratesE, actorsE, iterates⟩ | ⟨idles, -⟩
+          renames, renamedA, named, iteratesE, actorsE, iterates⟩ | ⟨idles, -⟩
       · obtain ⟨newPends, newIterates⟩ := newPends_of_rel related actorsE (fun step inside => by
           rw [actors]; exact List.mem_map.mpr ⟨step.2, List.mem_cons_of_mem _ (List.mem_map.mpr ⟨step, inside, rfl⟩),
             rfl⟩)
         refine ⟨⟨s.n + 1, _, margin', _, _, covered', pends' ++ more, endKey, ρ', edge.target⟩, ⟨stage', target⟩,
           ?_, .inr (.inr ⟨rfl, edge, pends', more, ⟨configK, edges, ⟨histK, rebuilt⟩, foundK, edgeIn, rfl, renames,
-            named⟩, pushed, rfl, newPends, ⟨eventD.actor, by rw [actors]; exact List.mem_cons_self .., ?_⟩,
+            renamedA, named⟩, pushed, rfl, newPends, ⟨eventD.actor, by rw [actors]; exact List.mem_cons_self .., ?_⟩,
             fun processId inside => ?_⟩)⟩
         · intro processId index stops runs
           rcases moves processId index (stopsShift _ _ stops) runs with iterates | ⟨index', stops', le, less | kept⟩
@@ -2998,14 +3202,14 @@ theorem Micro.move {elapsed : PID → Nat → Nat} {roots : List (PID × Task Te
     obtain ⟨step, edge, endKey, picked, foundE, rfl, later⟩ := single
     have marginEq : s.margin + (fixed.chainFuel + 2) = fixed.chainFuel + 1 + (s.margin + 1) := by omega
     rw [marginEq] at shifted
-    obtain ⟨more, ρ', steps, covered', margin', -, stage', related, actors, target, renames, named, iteratesE,
+    obtain ⟨more, ρ', steps, covered', margin', -, stage', related, actors, target, renames, renamedA, named, iteratesE,
       actorsE⟩ := Stage.hop setting.ignores setting.rootPids setting.rooted setting.rootsBelow setting.ghosts
         setting.rootsChoose setting.readyBase shifted rebuilt picked foundE tag
     obtain ⟨newPends, newIterates⟩ := newPends_of_rel related actorsE (fun step inside => by
       rw [actors]; exact List.mem_map.mpr ⟨step, inside, rfl⟩)
     refine ⟨⟨s.n, _, margin', _, _, covered', s.pends ++ more, endKey, ρ', edge.target⟩, ⟨stage', target⟩, ?_,
       .inl ⟨rfl, allEdges, ?_, edge, more, ⟨configK, [edge], ⟨histK, rebuilt⟩, foundK, List.mem_singleton_self _, rfl,
-        renames, named⟩, rfl, newPends, fun processId inside => newIterates processId (iteratesE processId inside)⟩⟩
+        renames, renamedA, named⟩, rfl, newPends, fun processId inside => newIterates processId (iteratesE processId inside)⟩⟩
     · intro processId index stops _
       obtain ⟨before, pend, after, middle, nextS, same, -⟩ := id stops
       refine .inr ⟨index, Nat.le_refl _, (stopsShift _ _ stops).append more, .inr ?_⟩

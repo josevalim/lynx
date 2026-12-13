@@ -306,7 +306,7 @@ theorem Setting.progress (setting : Setting elapsed roots rootsR fixed computati
         rw [← same] at stops
         exact noStops _ (by have := linksLate k; omega) index stops)
     (fun k => by
-      obtain ⟨-, -, -, -, -, -, names, pids⟩ := (along k).1
+      obtain ⟨-, -, -, -, -, -, names, -, pids⟩ := (along k).1
       obtain ⟨rebuilt', -, -, inside', named'⟩ := entrySpec (k + 1)
       rw [pidsOf_configOf rebuilt'] at inside'
       obtain ⟨processId, found⟩ := pids _ (by rw [← (reach k).1]; exact inside')
@@ -323,7 +323,7 @@ theorem Setting.progress (setting : Setting elapsed roots rootsR fixed computati
     | @step k le ih =>
       rw [← ih]
       obtain ⟨-, -, renamedK⟩ := walked k le
-      obtain ⟨-, -, -, -, -, -, names, -⟩ := (along k).1
+      obtain ⟨-, -, -, -, -, -, names, renamedE, -⟩ := (along k).1
       show (actor (k + 1)).rename (micro (linkAt (k + 1))).ρ = _
       rw [(reach k).2.1]
       revert renamedK
@@ -340,7 +340,18 @@ theorem Setting.progress (setting : Setting elapsed roots rootsR fixed computati
         rintro ⟨processId', found, same⟩
         rw [← same]
         simp only [Actor.rename, names _ _ found]
-      | _ => simp [renameActor]
+      | ended processId =>
+        simp only [renameActor, Kernel.lookup_eq]
+        exact fun found => renamedE _ _ found
+      | timer reference =>
+        simp only [renameActor, Kernel.lookup_eq]
+        exact fun found => renamedE _ _ found
+      | commit =>
+        simp only [renameActor, Option.some.injEq]
+        intro same
+        rw [← same]
+        rfl
+      | unpark processId => simp [renameActor]
   -- No edge of the walk takes it, nor, for a process's own steps, its handling of signals.
   have notTaken : ∀ k, first₀ ≤ k → ∀ actor' ∈ (edge k).actors,
       actor'.rename (micro (linkAt k)).ρ ≠ (actor first₀).rename (micro (linkAt first₀)).ρ ∧
