@@ -632,7 +632,7 @@ def keyOfAny (fixed : Fixed) (config : Config Term) (hist : Hist) : Option Canon
 /-- The key of a configuration, as `keyOfAny` gives it, with the renaming of
 its names into the configuration's: the expansion of its canonical key, after
 the swaps that made it one with the keys it was renamed to undone. -/
-def namedKey (fixed : Fixed) (config : Config Term) (hist : Hist) : Option (Canonical.Key × (PID → PID)) :=
+def namedKey (fixed : Fixed) (config : Config Term) (hist : Hist) : Option (Canonical.Key × Renaming) :=
   match config with
   | .running state tasks finished exhausted =>
     let memo := Canonical.Key.ofMemo (MemoKey.of state tasks hist finished exhausted)
@@ -641,10 +641,10 @@ def namedKey (fixed : Fixed) (config : Config Term) (hist : Hist) : Option (Cano
       if keyGuards counts numbers fixed.counts canonicalKey then
         let expansion := Canonical.expansion counts numbers
         match symmetric fixed.groups canonicalKey with
-        | none => some (canonicalKey, expansion.name)
+        | none => some (canonicalKey, expansion)
         | some (swaps, swapped) =>
           if swapGuards fixed swaps expansion swapped then
-            some (swapped, ((swapsRenaming fixed.groups swaps.reverse).comp expansion).name)
+            some (swapped, (swapsRenaming fixed.groups swaps.reverse).comp expansion)
           else none
       else none
     | none => none
@@ -4904,7 +4904,7 @@ theorem keyOfAny_fits {fixed : Fixed} {state : State} {tasks : List (PID × Task
     ∃ τ : Renaming, Canonical.rename τ key =
         Canonical.erase (Canonical.Key.ofMemo (MemoKey.of state tasks hist finished exhausted)) ∧
       KeyFits elapsed fixed τ key ∧ Canonical.CountersKept (Canonical.ofRenaming τ) key.state ∧
-      namedKey fixed (.running state tasks finished exhausted) hist = some (key, τ.name) := by
+      namedKey fixed (.running state tasks finished exhausted) hist = some (key, τ) := by
   simp only [keyOfAny] at keyed
   split at keyed
   · rename_i keyC counts numbers foundC
@@ -4925,7 +4925,7 @@ theorem keyOfAny_fits {fixed : Fixed} {state : State} {tasks : List (PID × Task
         simp only [Option.some.injEq] at keyed
         subst keyed
         have named : namedKey fixed (.running state tasks finished exhausted) hist = some (swapped,
-            ((swapsRenaming fixed.groups swaps.reverse).comp (Canonical.expansion counts numbers)).name) := by
+            (swapsRenaming fixed.groups swaps.reverse).comp (Canonical.expansion counts numbers)) := by
           simp only [namedKey, foundC, guarded, ↓reduceIte, found, swapGuarded]
         refine ⟨(swapsRenaming fixed.groups swaps.reverse).comp (Canonical.expansion counts numbers), ?_⟩
         suffices Canonical.rename ((swapsRenaming fixed.groups swaps.reverse).comp (Canonical.expansion counts numbers))
@@ -5072,7 +5072,7 @@ theorem keyOf_fits {fixed : Fixed} {state : State} {tasks : List (PID × Task Te
     ∃ τ : Renaming, ∃ tasks', tasks.Perm tasks' ∧ Canonical.rename τ key =
         Canonical.erase (Canonical.Key.ofMemo (MemoKey.of state tasks' hist finished exhausted)) ∧
       KeyFits elapsed fixed τ key ∧ Canonical.CountersKept (Canonical.ofRenaming τ) key.state ∧
-      ∃ keyA, key = sortTasks keyA ∧ namedKey fixed (.running state tasks finished exhausted) hist = some (keyA, τ.name) := by
+      ∃ keyA, key = sortTasks keyA ∧ namedKey fixed (.running state tasks finished exhausted) hist = some (keyA, τ) := by
   simp only [keyOf, Option.map_eq_some_iff] at keyed
   obtain ⟨keyA, keyedA, rfl⟩ := keyed
   obtain ⟨τ, renamed, ⟨fitsτ, historiesτ, fixesτ, rootτ, timersτ⟩, counters, named⟩ := keyOfAny_fits keyedA ignores
@@ -5758,15 +5758,14 @@ theorem Tracks.covered {elapsed : PID → Nat → Nat} (ignores : ∀ processId 
     {key : Canonical.Key} (keyed : keyOf fixed (.running stateD tasksD finishedD false) histD = some key) :
     ∃ ρ', CoveredAt elapsed rootsR fixed key ρ' (.running state tasks finished false) hist ∧
       ∃ keyA back, key = sortTasks keyA ∧ namedKey fixed (.running stateD tasksD finishedD false) histD = some (keyA, back) ∧
-        ∀ processId, ρ'.name processId = ρ.name (back processId) := by
+        ρ' = back.comp ρ := by
   have within : state.elapsed = elapsed := tracks.reachable.1.1.2.1
   have withinD : stateD.elapsed = elapsed := by
     funext processId count
     rw [← ρ.state_elapsed stateD processId, ← tracks.stateRenamed, within, ignores]
   obtain ⟨τ, tasksD', permD, renamedK, ⟨fitsτ, historiesτ, fixesτ, rootτ, timersτ⟩, countersτ, keyA, sorted, named⟩ :=
     keyOf_fits keyed ignores
-  refine ⟨τ.comp ρ, ⟨tracks.reachable, tracks.explained, ⟨?_, ?_, ?_, ?_, timersτ⟩, ?_⟩, keyA, τ.name, sorted, named,
-    fun _ => Renaming.comp_name _ _ _⟩
+  refine ⟨τ.comp ρ, ⟨tracks.reachable, tracks.explained, ⟨?_, ?_, ?_, ?_, timersτ⟩, ?_⟩, keyA, τ, sorted, named, rfl⟩
   · refine Fits.comp fitsτ ?_
     rw [state_of_rename ignores renamedK withinD]
     exact tracks.fitsD

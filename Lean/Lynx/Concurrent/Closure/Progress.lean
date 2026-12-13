@@ -30,15 +30,24 @@ computes, at each node, the greatest such set of actors (`starvedSets`), and
 reports a component where it is empty. Such a component may still hold no
 fair path, so the check may report a client that never starves.
 
-Only a process's own steps and its handling of signals count as able. Leaving
-the others out only makes the check report more. The verdict comes with a
+A process's own steps, its handling of signals, the phases of a process that
+ended, each timer, and the staged persistent term update count as able, and
+edges rename timers and processes that ended as they rename processes alive
+(`Edge.renamed`). The sending of a monitor signal a process parked does not:
+it waits for the process's queue to be empty (`Task.unparks`), which the
+forced handling of signals the closure graph takes early changes, and it stops
+as the process is about to wait forever with fewer turns left than the key's.
+Leaving it out only makes the check report more. The verdict comes with a
 certificate (`Certificate`), which a small check of its own accepts
 (`Certificate.verify`).
 
 Taking forced steps alone (`Fixed.reduce`), as `progressChecked` does, the
 check is sound (`Lynx.Concurrent.Closure.progress_sound`). The closure graph
-then takes forced steps earlier than a run may, and these two actors are the
-ones that stay able in a run until it takes those steps too (`takes`). -/
+then takes forced steps earlier than a run may. Those steps change only their
+own process's record and task, so the actors that only the state enables
+(timers, processes that ended, the staged update) are able in a run whenever
+they are at the key, and a process's own steps and its handling of
+signals stay able in a run until it takes those steps too (`takes`). -/
 
 namespace Lynx.Concurrent.Closure
 
@@ -53,13 +62,34 @@ open Lynx
 /-- A step of the closure graph, from a key to the key at `target`, by
 `visit`'s numbering: the actors of its steps, in the source key's names, the
 processes alive at its end that started their next turn along it
-(`Lynx.Concurrent.Event.iterates`), and, for each process alive
-at its end, its name in the source key and in the target key. -/
+(`Lynx.Concurrent.Event.iterates`), for each process alive
+at its end, its name in the source key and in the target key, and likewise
+for the actors of each timer and each process that ended at its end. -/
 structure Edge where
   target : Nat
   actors : List Actor
   iterates : List PID
   rename : List (PID × PID)
+  renamed : List (Actor × Actor)
+
+/-- An actor renamed. -/
+def _root_.Lynx.Concurrent.Actor.rename (ρ : Renaming) : Actor → Actor
+  | .own processId => .own (ρ.name processId)
+  | .handle processId => .handle (ρ.name processId)
+  | .ended processId => .ended (ρ.name processId)
+  | .unpark processId => .unpark (ρ.name processId)
+  | .timer reference => .timer (ρ.ref reference)
+  | .commit => .commit
+
+theorem _root_.Lynx.Concurrent.Actor.rename_comp (first second : Renaming) (actor : Actor) :
+    actor.rename (first.comp second) = (actor.rename first).rename second := by
+  cases actor <;> simp [Actor.rename, Renaming.comp_name, Renaming.comp_ref]
+
+/-- The actors of the timers and of the processes that ended of a key's state,
+which `Edge.renamed` renames. -/
+def namedActors (state : StateKey) : List Actor :=
+  state.timers.map (fun timer => .timer timer.reference) ++
+    state.processes.filterMap fun (processId, process) => process.exiting.map fun _ => .ended processId
 
 /-- Follows a successor's forced steps as `chain` does, with the events it
 takes, latest first, and where it stopped, instead of its key. -/
@@ -99,20 +129,25 @@ def edgeOf (fixed : Fixed) (seen : Std.HashMap Canonical.Key Nat) (config : Conf
       match seen.get? endKey with
       | none => none
       | some target =>
-        let rename := key.tasks.map fun (processId, _) => (back processId, processId)
+        let rename := key.tasks.map fun (processId, _) => (back.name processId, processId)
         if !samePids (rename.map (·.1)) (pidsOf last) then none else
         let events := step.2.1 :: latest.reverse
-        some ({ target, actors := events.map Event.actor, iterates := (pidsOf last).filter fun processId => events.any (·.iterates processId), rename }, endKey)
+        some ({ target, actors := events.map Event.actor, iterates := (pidsOf last).filter fun processId => events.any (·.iterates processId), rename
+                renamed := (namedActors key.state).map fun actor => (actor.rename back, actor) }, endKey)
 
 /-- The actors that count as able to step among a configuration's steps: a
-process's own steps, choices and timing out included, and its handling of
-signals. -/
+process's own steps, choices and timing out included, its handling of
+signals, the phases of a process that ended, a timer firing, and the staged
+persistent term update becoming visible. -/
 def able (tagged : List (Key × Event × Config Term × Bool)) : List Actor :=
   tagged.foldl (fun found (key, _, _, _) =>
     let actor : Option Actor := match key with
       | .own processId | .choose processId _ => some (.own processId)
       | .handle processId => some (.handle processId)
-      | _ => none
+      | .link processId _ | .phase processId => some (.ended processId)
+      | .fire reference => some (.timer reference)
+      | .commit => some .commit
+      | .unpark _ => none
     match actor with
     | some actor => if found.contains actor then found else found ++ [actor]
     | none => found) []
@@ -164,20 +199,23 @@ def takes (actors : List Actor) (actor : Actor) : Bool :=
     | .own processId => Kernel.contains actors (.handle processId)
     | _ => false
 
-/-- An actor renamed along an edge, if its process is alive at the edge's end.
-Only the actors `able` counts are renamed. -/
-def renameActor (rename : List (PID × PID)) : Actor → Option Actor
-  | .own processId => (Kernel.lookup processId rename).map .own
-  | .handle processId => (Kernel.lookup processId rename).map .handle
-  | _ => none
+/-- An actor renamed along an edge, if it is still there at the edge's end:
+its process alive, its timer yet to fire, or its process ended. Only the actors
+`able` counts are renamed. -/
+def renameActor (edge : Edge) : Actor → Option Actor
+  | .own processId => (Kernel.lookup processId edge.rename).map .own
+  | .handle processId => (Kernel.lookup processId edge.rename).map .handle
+  | .commit => some .commit
+  | .unpark _ => none
+  | actor => Kernel.lookup actor edge.renamed
 
 /-- A node of the product of the closure graph with a client's name: the
 actors able to step at its key, and its edges, those along which the client
 does not start its next turn and is alive at their end, each with its target
-node, its actors and its renaming. -/
+node and the edge. -/
 structure Node where
   able : List Actor
-  edges : List (Nat × List Actor × List (PID × PID))
+  edges : List (Nat × Edge)
 
 /-- For each key, by number, and each client alive there, a rank, which no
 edge of the product increases, and the actors the client's node starves: able
@@ -212,7 +250,7 @@ def Certificate.verify (clients : List PID) (keys : List (Config Term × List Ac
           | some (rank', starved') =>
             decide (rank' ≤ rank) && (rank' != rank || (!starved.isEmpty &&
               Kernel.all starved fun actor => !takes edge.actors actor &&
-                match renameActor edge.rename actor with
+                match renameActor edge actor with
                 | some renamed => Kernel.contains starved' renamed
                 | none => false))
 
@@ -286,17 +324,17 @@ drop, until none is dropped, those an edge to a node of the same rank does not
 rename into those its target starves. -/
 def starvedSets (nodes : Array Node) (rank : Array Nat) : Array (List Actor) :=
   let internal := fun (index : Nat) (node : Node) =>
-    node.edges.filter fun (target, _, _) => rank.getD target 0 == rank.getD index 0
+    node.edges.filter fun (target, _) => rank.getD target 0 == rank.getD index 0
   let initial := nodes.mapIdx fun index node =>
     let edges := internal index node
     if edges.isEmpty then [] else
-    node.able.filter fun actor => edges.all fun (_, actors, _) => !takes actors actor
+    node.able.filter fun actor => edges.all fun (_, edge) => !takes edge.actors actor
   let rec shrink : Nat → Array (List Actor) → Array (List Actor)
     | 0, starved => starved
     | fuel + 1, starved =>
       let next := nodes.mapIdx fun index node =>
-        (starved.getD index []).filter fun actor => (internal index node).all fun (target, _, rename) =>
-          match renameActor rename actor with
+        (starved.getD index []).filter fun actor => (internal index node).all fun (target, edge) =>
+          match renameActor edge actor with
           | some renamed => (starved.getD target []).contains renamed
           | none => false
       if next.foldl (· + ·.length) 0 == starved.foldl (· + ·.length) 0 then next else shrink fuel next
@@ -340,10 +378,10 @@ def productVerdict (clients : List PID) (keys : Array (Config Term × List Actor
       edges := edges.filterMap fun edge =>
         if edge.iterates.contains client then none else
         (edge.rename.lookup client).bind fun renamed =>
-          (numbers.get? (edge.target, renamed)).map (·, edge.actors, edge.rename) }
+          (numbers.get? (edge.target, renamed)).map (·, edge) }
   let rank := components (nodes.map fun node => (node.edges.map (·.1)).toArray)
   let starved := starvedSets nodes rank
-  let inside := fun (index : Nat) (node : Node) => node.edges.any fun (target, _, _) => rank.getD target 0 == rank.getD index 0
+  let inside := fun (index : Nat) (node : Node) => node.edges.any fun (target, _) => rank.getD target 0 == rank.getD index 0
   let stats : ProgressStats :=
     { keys := keys.size, edges := keys.foldl (· + ·.2.2.length) 0, nodes := nodes.size
       productEdges := nodes.foldl (· + ·.edges.length) 0

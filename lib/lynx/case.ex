@@ -625,7 +625,8 @@ defmodule Lynx.Case do
   weakly fair when every actor able to step from some point on steps again
   from there. Fairness is per actor, not per process: a process's own steps,
   its handling of the signals queued for it, the signals of a process that
-  ended, and each timer are separate actors, as OTP runs a process's code
+  ended, each timer, and the staged `:persistent_term` update are separate
+  actors, as OTP runs a process's code
   however many signals reach it. So a server that keeps handling self-sent
   messages and never replies to a client starves it, and so does a lock that
   lets two clients overtake a third forever.
@@ -650,13 +651,12 @@ defmodule Lynx.Case do
   The check explores the configurations the safety check explores, taking
   alone the steps every run can take first, and then searches the graph of
   their steps for a client that may wait forever, so it takes longer than the
-  safety check alone. It counts only a process's own steps and its handling
-  of signals as actors fairness makes step, so it may report a client that a
-  fair run serves through another actor: a client waiting on a timer that
-  never fires, on an exit signal or `DOWN` from a process that ended, which
-  the ended process sends, on a `DOWN` the runtime parked until the monitor
-  is set up, or on a `:persistent_term` update becoming visible, although a
-  fair run delivers each of them.
+  safety check alone. The check is sufficient, not necessary: it may report a
+  client that no fair run starves. For example, it does not count as an actor
+  the monitor signal `Process.monitor/1` holds back until the process waits,
+  so a client that monitors a process and waits for its `DOWN` without
+  sending it anything else may be reported, and a process handling a signal
+  may count as taking its own steps.
 
   ### Limitations and caveats
 

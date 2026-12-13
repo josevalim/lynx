@@ -2,9 +2,11 @@ module
 
 import LynxTest.Concurrent.Progress.Common
 import Lynx.Modules.Erlang.erlang
+import Lynx.Modules.Erlang.persistent_term
 -- The checks run the runtime in the interpreter, which needs its compiled code.
 meta import LynxTest.Concurrent.Progress.Common
 meta import Lynx.Modules.Erlang.erlang
+meta import Lynx.Modules.Erlang.persistent_term
 
 /-! An executable audit of the forced-step reduction for the progress check:
 taking forced steps alone (`Lynx.Concurrent.Closure.Fixed.reduce`), as the
@@ -57,9 +59,7 @@ private def waiters : Role :=
     .nil⟩
 
 /-- Clients that start a timer to themselves on each turn and wait for its
-message. A timer firing is not an actor the check counts as able, so a fair
-path where it never fires is not ruled out, and the check reports a client
-starving that never does. -/
+message. -/
 private def sleepers : Role :=
   ⟨.atom "sleepers",
     { «init/2» := some fun _ _ => pure .nil
@@ -68,6 +68,30 @@ private def sleepers : Role :=
         let _ ← «send_after/3» deep (.integer 10) me (.atom "wake")
         .receive .infinity (fun _ _ message => if message == .atom "wake" then some () else none) fun _ =>
           pure (ok state) },
+    .nil⟩
+
+/-- Clients that spawn a process as they start, monitoring it, and wait on
+their first turn for its `DOWN`, doing nothing on later turns. -/
+private def watchers : Role :=
+  ⟨.atom "watchers",
+    { «init/2» := some fun _ _ => .schedule { monitor := true } (pure .nil) fun _ => pure (.atom "false")
+      «turn/1» := some fun watched =>
+        if watched == .atom "true" then pure (ok watched) else
+        .receive .infinity (fun _ _ message => match message with
+          | .tuple ⟨[.atom "DOWN", _, _, _, _]⟩ => some ()
+          | _ => none) fun _ => pure (ok (.atom "true")) },
+    .nil⟩
+
+/-- Clients that store their pid as a persistent term on their first turn,
+which waits until the update is visible, and do nothing on later ones. -/
+private def publishers : Role :=
+  ⟨.atom "publishers",
+    { «init/2» := some fun _ _ => pure (.atom "false")
+      «turn/1» := some fun published => do
+        if published == .atom "true" then pure (ok published) else
+        let me ← «self/0» deep
+        let _ ← Erlang.persistent_term.«put/2» deep (.atom "key") me
+        pure (ok (.atom "true")) },
     .nil⟩
 
 /-- Clients whose turns do nothing: one can take turns forever while the other
@@ -79,6 +103,8 @@ private def idlers : Role :=
   (progress [⟨.atom "retrying", .atom "retrying", retrying, .nil⟩] callers 1 (reduce := false))
 #guard agree (progress [] waiters 2) (progress [] waiters 2 (reduce := false))
 #guard agree (progress [] sleepers 2) (progress [] sleepers 2 (reduce := false))
+#guard agree (progress [] watchers 2) (progress [] watchers 2 (reduce := false))
+#guard agree (progress [] publishers 2) (progress [] publishers 2 (reduce := false))
 #guard agree (progress [] idlers 2) (progress [] idlers 2 (reduce := false))
 
 end LynxTest.Concurrent.Progress.Reduction
