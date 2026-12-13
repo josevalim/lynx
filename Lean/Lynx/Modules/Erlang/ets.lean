@@ -4,24 +4,45 @@ public import Lynx.Term
 
 @[expose] public section
 
-/-! ETS tables, modeled after `erl_db.c` in OTP: only tables created with the
-default options, a `set` of tuples keyed by their first element, compared
-exactly, that only their owner writes (`protected`). Each operation is one step
-every process sees at once. A table is deleted when its owner exits, as it has
-no heir. Tables are named only by the references `new/2` replies. -/
+/-! ETS tables, modeled after `erl_db.c` in OTP: only a `set` of tuples keyed
+by their first element, compared exactly, that only their owner writes
+(`protected`), as `new/2` creates with options that only tune its performance.
+Each operation is one step every process sees at once. A table is deleted when
+its owner exits, as it has no heir. Tables are named only by the references
+`new/2` replies. -/
 
 namespace Lynx.Ets
 
-/-- Whether the options of `new/2` are the default ones (`some true`), other
-options (`some false`), or a list OTP rejects (`none`), which raises `badarg`:
-not a proper list, or one with an atom OTP does not know (`erl_db.c`). -/
-def defaults : Term → Option Bool
-  | .nil => some true
-  | .cons (.atom "set") rest | .cons (.atom "protected") rest => defaults rest
-  | .cons (.atom "bag") rest | .cons (.atom "duplicate_bag") rest | .cons (.atom "ordered_set") rest
-  | .cons (.atom "public") rest | .cons (.atom "private") rest | .cons (.atom "named_table") rest
-  | .cons (.atom "compressed") rest | .cons (.tuple _) rest =>
-      (defaults rest).map fun _ => false
+/-- The options of `new/2`, as `ets_new_2` reads them: `none` when OTP rejects
+them, which raises `badarg`, `some true` when the table they make is a
+protected `set` keyed by its first element and without an heir, and `some
+false` otherwise. Options that only tune performance are accepted and change
+nothing, as do `set` and `protected`, so a type or access given before them
+stays. `tree` is whether the last type given is `ordered_set`, and `locks`
+whether the last `write_concurrency` fixes the number of locks, which OTP
+rejects for it, `other` whether another type, access or a name was given, and
+`keypos` and `heir` whether the last key position and heir given are not the
+defaults. -/
+def options (tree locks other keypos heir : Bool) : Term → Option Bool
+  | .nil => if tree && locks then none else some (!other && !keypos && !heir)
+  | .cons option rest =>
+      match option with
+      | .atom "set" | .atom "protected" | .atom "compressed" => options tree locks other keypos heir rest
+      | .atom "bag" | .atom "duplicate_bag" => options false locks true keypos heir rest
+      | .atom "ordered_set" => options true locks true keypos heir rest
+      | .atom "public" | .atom "private" | .atom "named_table" => options tree locks true keypos heir rest
+      | .tuple ⟨[.atom "keypos", .integer position]⟩ =>
+          if 1 ≤ position ∧ position < 2 ^ 59 then options tree locks other (position != 1) heir rest else none
+      | .tuple ⟨[.atom "write_concurrency", .atom "true"]⟩ | .tuple ⟨[.atom "write_concurrency", .atom "false"]⟩
+      | .tuple ⟨[.atom "write_concurrency", .atom "auto"]⟩ => options tree false other keypos heir rest
+      | .tuple ⟨[.atom "write_concurrency", .tuple ⟨[.atom "debug_hash_fixed_number_of_locks", .integer count]⟩]⟩ =>
+          if 1 ≤ count ∧ count ≤ 32768 then options tree true other keypos heir rest else none
+      | .tuple ⟨[.atom "read_concurrency", .atom "true"]⟩ | .tuple ⟨[.atom "read_concurrency", .atom "false"]⟩
+      | .tuple ⟨[.atom "decentralized_counters", .atom "true"]⟩
+      | .tuple ⟨[.atom "decentralized_counters", .atom "false"]⟩ => options tree locks other keypos heir rest
+      | .tuple ⟨[.atom "heir", .atom "none"]⟩ => options tree locks other keypos false rest
+      | .tuple ⟨[.atom "heir", .pid _]⟩ | .tuple ⟨[.atom "heir", .pid _, _]⟩ => options tree locks other keypos true rest
+      | _ => none
   | _ => none
 
 /-- A proper list of objects, each a tuple with at least one element, its key. -/
@@ -36,11 +57,58 @@ def objects : Term → Option (List Term)
   | other => objectList other
 
 /-- The reply of an operation on a table: `badarg` when the reference names no
-table, or the operation writes a table the requester does not own. -/
+table, the operation writes a table the requester does not own, or updates
+elements OTP rejects. -/
 def answer (reply : Term) : Result :=
   match reply with
   | .cons reply _ => .ok reply
   | _ => .error (.error (.atom "badarg"))
+
+/-- Whether a lookup found an object. -/
+def member (reply : Term) : Result :=
+  match reply with
+  | .cons .nil _ => .ok (.atom "false")
+  | .cons _ _ => .ok (.atom "true")
+  | _ => .error (.error (.atom "badarg"))
+
+/-- A position OTP reads as a small integer from `1` (`ets_lookup_element_3`). -/
+def position : Term → Option Nat
+  | .integer position => if 1 ≤ position ∧ position < 2 ^ 59 then some position.toNat else none
+  | _ => none
+
+/-- An element of the object a lookup found: `badarg` when the object has no
+such position, and the default, if any, when there is no object. -/
+def element (position : Nat) (default : Option Term) (reply : Term) : Result :=
+  match reply with
+  | .cons (.cons (.tuple elements) _) _ =>
+      match elements.toList[position - 1]? with
+      | some element => .ok element
+      | none => .error (.error (.atom "badarg"))
+  | .cons .nil _ =>
+      match default with
+      | some default => .ok default
+      | none => .error (.error (.atom "badarg"))
+  | _ => .error (.error (.atom "badarg"))
+
+/-- An update `{Pos, Value}` of `update_element/3`. -/
+def update : Term → Option (Term × Term)
+  | .tuple ⟨[position, value]⟩ => some (position, value)
+  | _ => none
+
+/-- A proper list of updates. -/
+def updateList : Term → Option (List (Term × Term))
+  | .nil => some []
+  | .cons update rest =>
+      match Lynx.Ets.update update, updateList rest with
+      | some update, some rest => some (update :: rest)
+      | _, _ => none
+  | _ => none
+
+/-- The updates of `update_element/3`: one tuple, or a proper list of them
+(`do_update_element`), `none` otherwise. -/
+def updates : Term → Option (List (Term × Term))
+  | .tuple elements => updateList (.cons (.tuple elements) .nil)
+  | other => updateList other
 
 end Lynx.Ets
 
@@ -48,14 +116,12 @@ namespace Erlang.ets
 
 open Lynx Lynx.Ets
 
-/-- Create a table with the default options, owned by the caller, returning
-its reference. A name that is not an atom, or options that are not a proper
-list, raise `badarg`, and options other than `set` and `protected` are not
-modeled. -/
+/-- Create a table, owned by the caller, returning its reference. A name that
+is not an atom, or options OTP rejects, raise `badarg`. -/
 def «new/2» (_ : Dispatcher) (name options : Term) : Result :=
-  match name, defaults options with
+  match name, Lynx.Ets.options false false false false false options with
   | .atom name, some true => .request (.etsNew name) .ok
-  | .atom _, some false => .error (Exception.exhaustedBy "ETS options other than set and protected are not modeled")
+  | .atom _, some false => .error (Exception.exhaustedBy "ETS tables other than protected sets keyed by their first element, without a name or an heir, are not modeled")
   | _, _ => .error (.error (.atom "badarg"))
 
 /-- Insert an object, or a list of them, each replacing the one with its key,
@@ -65,10 +131,48 @@ def «insert/2» (_ : Dispatcher) (tab objects : Term) : Result :=
   | .reference reference, some objects => .request (.ets reference (.insert objects)) answer
   | _, _ => .error (.error (.atom "badarg"))
 
+/-- Insert an object, or a list of them, as `insert/2` does, unless the table
+holds an object with the key of one of them, returning whether it did. -/
+def «insert_new/2» (_ : Dispatcher) (tab objects : Term) : Result :=
+  match tab, Lynx.Ets.objects objects with
+  | .reference reference, some objects => .request (.ets reference (.insertNew objects)) answer
+  | _, _ => .error (.error (.atom "badarg"))
+
 /-- The objects with a key, as a list. -/
 def «lookup/2» (_ : Dispatcher) (tab key : Term) : Result :=
   match tab with
   | .reference reference => .request (.ets reference (.lookup key)) answer
+  | _ => .error (.error (.atom "badarg"))
+
+/-- Whether an object has a key. -/
+def «member/2» (_ : Dispatcher) (tab key : Term) : Result :=
+  match tab with
+  | .reference reference => .request (.ets reference (.lookup key)) member
+  | _ => .error (.error (.atom "badarg"))
+
+/-- The element at a position of the object with a key, raising `badarg` when
+there is no such object or position. -/
+def «lookup_element/3» (_ : Dispatcher) (tab key position : Term) : Result :=
+  match tab, Lynx.Ets.position position with
+  | .reference reference, some position => .request (.ets reference (.lookup key)) (element position none)
+  | _, _ => .error (.error (.atom "badarg"))
+
+/-- The element at a position of the object with a key, or the default when
+there is no such object. -/
+def «lookup_element/4» (_ : Dispatcher) (tab key position default : Term) : Result :=
+  match tab, Lynx.Ets.position position with
+  | .reference reference, some position => .request (.ets reference (.lookup key)) (element position (some default))
+  | _, _ => .error (.error (.atom "badarg"))
+
+/-- Replace elements of the object with a key, given as one `{Pos, Value}` or a
+list of them, returning `true`, or `false` when there is no such object,
+whatever the updates. -/
+def «update_element/3» (_ : Dispatcher) (tab key updates : Term) : Result :=
+  match tab with
+  | .reference reference =>
+      match Lynx.Ets.updates updates with
+      | some updates => .request (.ets reference (.updateElement key (some updates))) answer
+      | none => .request (.ets reference (.updateElement key none)) answer
   | _ => .error (.error (.atom "badarg"))
 
 /-- Delete the object with a key, returning `true`. -/
@@ -76,6 +180,14 @@ def «delete/2» (_ : Dispatcher) (tab key : Term) : Result :=
   match tab with
   | .reference reference => .request (.ets reference (.delete key)) answer
   | _ => .error (.error (.atom "badarg"))
+
+/-- Delete the object exactly equal to an object, returning `true`. -/
+def «delete_object/2» (_ : Dispatcher) (tab object : Term) : Result :=
+  match tab, object with
+  | .reference reference, .tuple elements =>
+      if 0 < elements.size then .request (.ets reference (.deleteObject (.tuple elements))) answer
+      else .error (.error (.atom "badarg"))
+  | _, _ => .error (.error (.atom "badarg"))
 
 /-- Delete the table, returning `true`. -/
 def «delete/1» (_ : Dispatcher) (tab : Term) : Result :=

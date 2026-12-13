@@ -161,7 +161,10 @@ private def showRequest (processId : PID) (reply : Option Term) : Request → St
       let shown := match op with
         | .insert objects => s!"inserts {objects.length} objects in {table}"
         | .lookup key => s!"looks up {showTerm key} in {table}"
+        | .insertNew objects => s!"inserts {objects.length} new objects in {table}"
+        | .updateElement key _ => s!"updates elements of {showTerm key} in {table}"
         | .delete key => s!"deletes {showTerm key} from {table}"
+        | .deleteObject object => s!"deletes {showTerm object} from {table}"
         | .drop => s!"deletes table {table}"
       match reply with
       | some (.cons value .nil) => s!"{showPid processId} {shown}, getting {showTerm value}"

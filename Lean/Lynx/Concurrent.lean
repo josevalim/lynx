@@ -63,8 +63,9 @@ frame of its reference (`Field.referenced`), so steps on different arrays, and
 reads of the same one, commute without being evaluated.
 
 ETS tables are shared the same way (`State.tables`), in the order of their
-references. Only tables created with the default options are modeled: a
-protected `set` that every process reads and only its owner writes. A table is
+references. Only protected `set` tables keyed by their first element, which
+`ets:new/2` creates with options that only tune its performance, are modeled:
+every process reads them and only their owner writes them. A table is
 deleted as its owner ends, with its timers and before its links and monitors
 are signaled, as OTP does in the `USING_DB` phase of
 `erts_continue_exit_process`. Each table is a frame of its reference, as an
@@ -209,7 +210,7 @@ structure Atomics where
   cells : List (Nat × Nat) := []
 deriving Repr
 
-/-- An ETS table of type `set`, protected, created with default options: the
+/-- An ETS table of type `set`, protected and keyed by its first element: the
 process that owns it, the name it was given, and its objects, each a tuple
 keyed by its first element, kept in the order their keys were first inserted. -/
 structure Table where
@@ -941,16 +942,57 @@ namespace Table
   | [] => [object]
   | stored :: rest => if keyed (key object) stored then object :: rest else stored :: put object rest
 
+/-- The number of elements of an object. -/
+@[expose] def size : Term → Nat
+  | .tuple elements => elements.size
+  | _ => 0
+
+/-- Whether a position is an integer from `2`, past the key, to a size. -/
+@[expose] def within (size : Nat) : Term → Bool
+  | .integer position => 2 ≤ position && position ≤ size
+  | _ => false
+
+/-- Replace the element at an integer position, from `1`, with a value. -/
+@[expose] def change (elements : List Term) (replacement : Term × Term) : List Term :=
+  match replacement.1 with
+  | .integer position => elements.set (position.toNat - 1) replacement.2
+  | _ => elements
+
+/-- Replace elements of an object, each position with its value, in order. -/
+@[expose] def update (updates : List (Term × Term)) : Term → Term
+  | .tuple elements => .tuple ⟨Kernel.foldl change elements.toList updates⟩
+  | object => object
+
 /-- Do an operation other than deleting the table (`erl_db.c`): `none` when it
-writes a table the requester does not own, which raises `badarg`, and
-otherwise the reply and the objects it writes, if any. -/
+writes a table the requester does not own, or updates elements OTP rejects,
+which raises `badarg`, and otherwise the reply and the objects it writes, if
+any. -/
 @[expose] def apply (table : Table) (requester : PID) : EtsOp → Option (Term × Option (List Term))
   | .lookup key => some (Term.list (Kernel.filter (keyed key) table.objects), none)
   | .insert objects =>
       if table.owner == requester then some (.atom "true", some (Kernel.foldl (fun objects object => put object objects) table.objects objects))
       else none
+  | .insertNew objects =>
+      if table.owner == requester then
+        if Kernel.any objects fun object => Kernel.any table.objects (keyed (key object)) then
+          some (.atom "false", none)
+        else some (.atom "true", some (Kernel.foldl (fun objects object => put object objects) table.objects objects))
+      else none
+  | .updateElement key updates =>
+      if table.owner == requester then
+        match Kernel.find? (keyed key) table.objects, updates with
+        | none, _ => some (.atom "false", none)
+        | some object, some updates =>
+            if Kernel.all updates (fun change => within (size object) change.1) then some (.atom "true", some (put (update updates object) table.objects))
+            else none
+        | some _, none => none
+      else none
   | .delete key =>
       if table.owner == requester then some (.atom "true", some (Kernel.filter (!keyed key ·) table.objects))
+      else none
+  | .deleteObject object =>
+      if table.owner == requester then
+        some (.atom "true", some (Kernel.filter (fun stored => !Term.equalExact (Term.fuel object stored) object stored) table.objects))
       else none
   | .drop => if table.owner == requester then some (.atom "true", none) else none
 

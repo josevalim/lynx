@@ -528,7 +528,10 @@ spawned, the last included, while it lives. -/
 @[expose] def etsOp : EtsOp → EtsOp
   | .insert objects => .insert (Term.renameList ρ objects)
   | .lookup key => .lookup (key.rename ρ)
+  | .insertNew objects => .insertNew (Term.renameList ρ objects)
+  | .updateElement key updates => .updateElement (key.rename ρ) (updates.map (Term.renameEntries ρ))
   | .delete key => .delete (key.rename ρ)
+  | .deleteObject object => .deleteObject (object.rename ρ)
   | .drop => .drop
 
 /-- A renamed persistent term update. -/
@@ -1732,6 +1735,37 @@ theorem list_map_rename : ∀ terms : List Term, Term.list (terms.map (Term.rena
   | [] => rfl
   | term :: rest => by simp [Term.list, list_map_rename rest]
 
+theorem size_rename (object : Term) : Table.size (object.rename ρ) = Table.size object := by
+  cases object <;> simp [Table.size, Term.renameList_eq]
+
+theorem within_rename (size : Nat) (position : Term) :
+    Table.within size (position.rename ρ) = Table.within size position := by
+  cases position <;> simp [Table.within]
+
+theorem all_within_rename (size : Nat) (updates : List (Term × Term)) :
+    ((Term.renameEntries ρ updates).all fun change => Table.within size change.1) =
+      updates.all fun change => Table.within size change.1 := by
+  simp only [Term.renameEntries_eq, List.all_map, Function.comp_def, within_rename]
+
+theorem update_rename (object : Term) (updates : List (Term × Term)) :
+    Table.update (Term.renameEntries ρ updates) (object.rename ρ) = (Table.update updates object).rename ρ := by
+  have sets : ∀ (updates : List (Term × Term)) (elements : List Term),
+      Kernel.foldl Table.change (elements.map (Term.rename ρ)) (Term.renameEntries ρ updates) =
+        (Kernel.foldl Table.change elements updates).map (Term.rename ρ) := by
+    intro updates
+    induction updates with
+    | nil => intro _; rfl
+    | cons update rest ih =>
+      intro elements
+      rcases update with ⟨position, value⟩
+      simp only [Kernel.foldl_eq, Term.renameEntries_cons, List.foldl_cons] at ih ⊢
+      cases position <;> simp only [Table.change, Term.rename_integer, Term.rename_atom, Term.rename_float,
+        Term.rename_nil, Term.rename_cons, Term.rename_tuple, Term.rename_map, Term.rename_reference,
+        Term.rename_pid, Term.rename_function, Term.rename_bitstring] <;> first | (rw [← List.map_set, ih]) | exact ih _
+  cases object with
+  | tuple elements => simp only [Table.update, Term.rename_tuple, Term.renameList_eq, sets]
+  | _ => simp [Table.update]
+
 /-- An operation on a renamed table, by a renamed requester, renames its reply
 and the objects it writes. -/
 theorem apply_table (table : Table) (requester : PID) (op : EtsOp) :
@@ -1753,6 +1787,35 @@ theorem apply_table (table : Table) (requester : PID) (op : EtsOp) :
     split
     · simp only [Option.map_some, Term.rename_atom, Kernel.filter_eq, List.filter_map, Function.comp_def,
         keyed_rename]
+    · rfl
+  | insertNew objects =>
+    simp only [Table.apply, Renaming.table, Renaming.etsOp, name_beq', Term.renameList_eq, Kernel.any_eq,
+      List.any_map, Function.comp_def, key_rename, keyed_rename]
+    split
+    · split
+      · rfl
+      · simp only [Option.map_some, Term.rename_atom, foldl_put_rename]
+    · rfl
+  | updateElement key updates =>
+    simp only [Table.apply, Renaming.table, Renaming.etsOp, name_beq', Kernel.find?_eq, List.find?_map,
+      Function.comp_def, keyed_rename]
+    split
+    · cases List.find? (Table.keyed key) table.objects with
+      | none => rfl
+      | some object =>
+        cases updates with
+        | none => rfl
+        | some updates =>
+          simp only [Option.map_some, Kernel.all_eq, size_rename, all_within_rename]
+          split
+          · simp only [Option.map_some, Term.rename_atom, update_rename, put_rename]
+          · rfl
+    · rfl
+  | deleteObject object =>
+    simp only [Table.apply, Renaming.table, Renaming.etsOp, name_beq']
+    split
+    · simp only [Option.map_some, Term.rename_atom, Kernel.filter_eq, List.filter_map, Function.comp_def,
+        Term.fuel_rename, Term.equalExact_rename]
     · rfl
   | drop =>
     simp only [Table.apply, Renaming.table, Renaming.etsOp, name_beq']
