@@ -422,9 +422,7 @@ defmodule Lynx.Case do
           every run to completion.
         * `[turns: :infinity, instances: n]` — any number of turns for `n`
           instances per role, checking safety, deadlock freedom, and the
-          progress of every client by state-space closure. It also accepts
-          `fairness: false`, to check safety and deadlock freedom alone (see
-          "Progress and fairness" below).
+          progress of every client (see "Progress and fairness" below).
         * `:infinity` — any number of turns, instances, and call depth, proving
           `:invariants` by manual induction.
 
@@ -524,7 +522,7 @@ defmodule Lynx.Case do
 
   We can specify `bound: [turns: :infinity, instances: n]` to provide laws
   of N clients over any number of turns. These laws are useful because they
-  state safety properties: nothing bad happens at any point, however long
+  state *safety* properties: nothing bad happens at any point, however long
   the clients run, no clients get stuck, and no server waits outside of
   its loop. They also state that every client keeps making progress (see
   "Progress and fairness" below). On the other hand, such laws cannot use
@@ -584,12 +582,11 @@ defmodule Lynx.Case do
   far as the shop knows, the item is still reserved, neither returned
   nor lost. The bug is that the reservation is never resolved, and no
   condition about a single point of a run can say that something
-  eventually happens. That's a liveness property. The progress these laws
-  check is about clients, which keep taking turns, not about the server's
-  data, so only `:ensures` and `:reaches`, which look at how runs end, can
-  state it. That's exactly what our earlier bounded law does: every run
-  must end with each item on the shelf or confirmed, which catches the
-  missing monitor.
+  eventually happens. That's a liveness property over the server's data,
+  which we currently do not support. Only `:ensures` and `:reaches`,
+  which look at how runs end, can state it. That's exactly what our
+  earlier bounded law does: every run must end with each item on the
+  shelf or confirmed, which catches the missing monitor.
 
   Furthermore, because laws with unbounded turns must prove that at some
   point we must not have any new interleaving, you must guarantee all
@@ -603,8 +600,9 @@ defmodule Lynx.Case do
   bounded turns can state how runs end, but only for runs of a given
   length. Laws with unbounded turns hold however long the clients run,
   but only state safety properties and the progress of their clients,
-  and they apply to fewer programs:
-  the servers and clients must have finitely many states (and histories).
+  and they apply to programs where servers and clients must have finitely
+  many states (and histories).
+
   In practice, you will often mix both: unbounded turns for what must
   hold at every point forever, such as accounting and exclusivity, and
   bounded turns for what every run must eventually do, such as giving
@@ -623,26 +621,53 @@ defmodule Lynx.Case do
   ### Progress and fairness
 
   By default, a law with `bound: [turns: :infinity, instances: n]` also
-  states that its clients make progress: in every fair run that goes on
-  forever, every client either ends or completes infinitely many turns. In
-  other words, no client waits forever while the others keep going.
+  states that its clients make progress: no client waits forever while the
+  others keep going. Every client either ends or keeps completing turns,
+  as with Erlang/OTP's preemptive scheduler. Progress is a *liveness*
+  property: it states that something good eventually happens.
 
-  A run is fair when nothing that stays able to step is ignored forever:
-  whatever can take a step from some point on eventually takes it. This is
-  known as weak fairness. It is per actor, not per process: a process's own
-  steps, its handling of the signals queued for it, the monitor signal
-  `Process.monitor/1` holds back until the process is scheduled out, the
-  signals of a process that ended, each timer, and the staged
-  `:persistent_term` update are separate actors, as OTP runs a process's
-  code however many signals reach it. So a server that keeps handling
-  self-sent messages and never replies to a client starves it, and so does
-  a lock that lets two clients overtake a third forever.
+  For example, take a lock that, when released, hands itself to the most
+  recent caller waiting for it:
 
-  For example, with a lock that grants itself in the order callers ask for
-  it, and lockers that take and release it on each turn:
+      defmodule StackLock do
+        use GenServer
+
+        def init(:ok), do: {:ok, {nil, []}}
+
+        def handle_call(:lock, from, {nil, []}),
+          do: {:reply, :ok, {from, []}}
+
+        def handle_call(:lock, from, {holder, waiting}),
+          do: {:noreply, {holder, [from | waiting]}}
+
+        def handle_call(:unlock, _from, {_, []}),
+          do: {:reply, :ok, {nil, []}}
+
+        def handle_call(:unlock, _from, {_, [next | rest]}) do
+          GenServer.reply(next, :ok)
+          {:reply, :ok, {next, rest}}
+        end
+      end
+
+  and lockers that take and release it on each turn:
+
+      defmodule Locker do
+        use Lynx.Client
+
+        def init(%{lock: lock}, _arg), do: lock
+
+        def turn(lock) do
+          :ok = GenServer.call(lock, :lock, :infinity)
+          :ok = GenServer.call(lock, :unlock, :infinity)
+          {:ok, lock}
+        end
+      end
+
+  The lock is safe: it is only ever held by one locker. But with three
+  lockers, it is not fair:
 
       server_law lockers_take_turns,
-        servers: [lock: {Lock, :ok}],
+        servers: [lock: {StackLock, :ok}],
         clients: [lockers: {Locker, nil}],
         bound: [turns: :infinity, instances: 3],
         trust: :native,
@@ -650,48 +675,44 @@ defmodule Lynx.Case do
         first | lynx_check | lynx_counterexample
         """
 
-  With a lock that serves the most recent caller first, two lockers may take
-  the lock in turn forever while the third waits. `lynx_counterexample`
-  reports the starved client as a lasso: the steps that lead to a loop, and
-  the steps of the loop, which the run repeats forever while the client
-  never starts its next turn.
+  The law fails: while one locker waits, the other two can keep asking for
+  the lock and handing it to each other, forever. `lynx_counterexample`
+  reports the locker that waits, the steps that lead to the loop, and the
+  loop itself, which the run repeats forever. Serving callers in the order
+  they asked, with `waiting ++ [from]` instead of `[from | waiting]`, makes
+  the law pass.
 
-  The check explores the configurations the safety check explores, and then
-  searches the graph of their steps for a client that may wait forever, so
-  it takes about twice as long as the safety check alone. It is sufficient,
-  not necessary: it may report a client that no fair run starves.
+  Patterns the check reports:
 
-  A client waiting in `receive ... after` while other signals keep reaching
-  it may be reported. When those are messages, OTP may not time it out
-  either: it starts a receive's timer only once the receive has looked at
-  every message in the mailbox and found none it matches, so a client whose
-  receive starts with messages queued, and that keeps receiving others
-  faster than it gets through them, may never time out. When they are other
-  signals, such as monitors or `is_process_alive/1` requests from another
-  process, OTP times it out, as its receive found nothing and started its
-  timer, so such a report is one no fair run gives.
+    * **Overtaking** — a client could proceed but others always go first,
+      such as a wait queue that serves the latest caller first, or a server
+      that always prefers some messages over others
 
-  Progress rests on fairness, which the BEAM's preemptive scheduler
-  guarantees. With `bound: [turns: :infinity, instances: n, fairness: false]`,
-  nothing is assumed about scheduling, so no client can be shown to progress,
-  and the law states safety alone. Use it when the check reports a client no
-  fair run starves, or to save its cost.
+    * **Livelock** — a server stays busy forever, for example with messages
+      it sends to itself, and never answers a client waiting on it
+
+    * **Lost wakeups** — a client waits for something that never comes, such
+      as a lock that forgets a waiting caller
+
+    * **Floods** — a client in `receive ... after` that keeps receiving other
+      messages (or signals) faster than it handles them. This is a real risk
+      on the Erlang/OTP too: a receive starts its timer only once it has looked
+      at every message without finding one it matches, so a receive that starts
+      with messages queued and keeps receiving more may never time out
+
+  To check safety alone, give `fairness: false` in the bound:
+  `bound: [turns: :infinity, instances: n, fairness: false]`, although you
+  will give up the guarnatees above. A stuck client will still fails the law
+  though.
 
   ### Limitations and caveats
 
-    * **Liveness / starvation** — with `turns: :infinity`, each client may
-      stop before any of its turns, as if `c:Lynx.Client.turn/1` returned
-      `{:stop, :normal, state}`. So a client stuck forever, such as one waiting
-      for a lock that forgot it, is caught: in the run where the other clients
-      stop, nothing can go on and the client never finishes. Consequently,
-      every client must be able to end cleanly before any of its turns: for
-      example, a process it started in `c:Lynx.Client.init/2` or in a turn,
-      and keeps across turns, must not outlive it. A client that could
-      proceed but always loses to others (overtaking), or that waits on a
-      server busy forever with other messages (livelock), is caught by the
-      progress check, unless the law sets `fairness: false`. Properties that
-      something eventually happens to the servers' data, rather than to the
-      clients, need bounded turns (see "Unbounded turns and history")
+    * **Starvation** — laws over any number of turns check that no client
+      waits forever, whether it is stuck or waiting on a server kept busy
+      by other messages (see "Progress and fairness"). Every client must
+      be able to end cleanly before any of its turns. Consequently, any process
+      a client starts must end in the same turn. With `fairness: false`,
+      clients waiting forever are only reported if they are stuck
 
     * **Infinite state spaces** — unbounded turns only terminates if server and
       client states, mailboxes, timers, monitors, and links are finite. For
@@ -821,12 +842,7 @@ defmodule Lynx.Case do
     # Whether a law states a property depends on its bound, which is evaluated
     # in the module body, so the translator checks it.
     {expected, reaches?, proof} =
-      law_options(
-        env,
-        opts,
-        [:servers, :clients, :bound, :invariants, :history],
-        false
-      )
+      law_options(env, opts, [:servers, :clients, :bound, :invariants, :history], false)
 
     for param <- [:state, :history, :servers, :clients, :lynx_turns, :lynx_instances],
         param in params do
