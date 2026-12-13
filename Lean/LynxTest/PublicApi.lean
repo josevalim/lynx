@@ -12,6 +12,7 @@ public import Lynx.Servers.Unbounded
 public import Lynx.Equivariant.Servers
 public import Lynx.Concurrent.Rename
 public import Lynx.Concurrent.Equivariant
+public import Lynx.Concurrent.Closure.Progress
 public import Lynx.Runner.Equivariant
 
 -- Keep constructor and table adapter signatures part of the API check.
@@ -261,6 +262,13 @@ namespace LynxTest.PublicApi
 open Lean Elab Command
 
 private def expectedDeclarations : Array String := #[
+  "Lynx.Concurrent.Actor",
+  "Lynx.Concurrent.Actor.commit",
+  "Lynx.Concurrent.Actor.ended",
+  "Lynx.Concurrent.Actor.handle",
+  "Lynx.Concurrent.Actor.own",
+  "Lynx.Concurrent.Actor.timer",
+  "Lynx.Concurrent.Actor.unpark",
   "Lynx.Concurrent.Allowed",
   "Lynx.Concurrent.Allowed.iterates",
   "Lynx.Concurrent.Allowed.ofRecords",
@@ -268,11 +276,27 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Concurrent.Allowed.records",
   "Lynx.Concurrent.Checked",
   "Lynx.Concurrent.Closure.GhostsAlike",
+  "Lynx.Concurrent.Closure.ProgressStats",
+  "Lynx.Concurrent.Closure.ProgressStats.components",
+  "Lynx.Concurrent.Closure.ProgressStats.edges",
+  "Lynx.Concurrent.Closure.ProgressStats.keys",
+  "Lynx.Concurrent.Closure.ProgressStats.mk",
+  "Lynx.Concurrent.Closure.ProgressStats.nodes",
+  "Lynx.Concurrent.Closure.ProgressStats.productEdges",
+  "Lynx.Concurrent.Closure.Verdict",
+  "Lynx.Concurrent.Closure.Verdict.progresses",
+  "Lynx.Concurrent.Closure.Verdict.starves",
+  "Lynx.Concurrent.Closure.Verdict.uncertified",
+  "Lynx.Concurrent.Closure.Verdict.unexplored",
   "Lynx.Concurrent.Closure.closed",
+  "Lynx.Concurrent.Closure.progressCheck",
   "Lynx.Concurrent.Config",
+  "Lynx.Concurrent.Config.Enables",
+  "Lynx.Concurrent.Config.Refilled",
   "Lynx.Concurrent.Config.outcome",
   "Lynx.Concurrent.Config.reaches",
   "Lynx.Concurrent.Config.running",
+  "Lynx.Concurrent.Config.runs",
   "Lynx.Concurrent.Config.start",
   "Lynx.Concurrent.Config.successors",
   "Lynx.Concurrent.Equivariant.Holds",
@@ -284,11 +308,19 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Concurrent.Equivariant.renameArray",
   "Lynx.Concurrent.Equivariant.rex",
   "Lynx.Concurrent.Event",
+  "Lynx.Concurrent.Event.actor",
+  "Lynx.Concurrent.Event.iterates",
   "Lynx.Concurrent.Loop.spent",
   "Lynx.Concurrent.MemoHint",
   "Lynx.Concurrent.MemoHint.explore",
   "Lynx.Concurrent.MemoHint.hit",
   "Lynx.Concurrent.MemoHint.save",
+  "Lynx.Concurrent.Path",
+  "Lynx.Concurrent.Path.Fair",
+  "Lynx.Concurrent.Path.Unspent",
+  "Lynx.Concurrent.Path.config",
+  "Lynx.Concurrent.Path.event",
+  "Lynx.Concurrent.Path.mk",
   "Lynx.Concurrent.Received",
   "Lynx.Concurrent.Renaming",
   "Lynx.Concurrent.Renaming.name",
@@ -492,6 +524,8 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Servers.left",
   "Lynx.Servers.meets",
   "Lynx.Servers.pidList",
+  "Lynx.Servers.progresses",
+  "Lynx.Servers.progressing",
   "Lynx.Servers.publishedOf",
   "Lynx.Servers.reachable",
   "Lynx.Servers.roleGroups",
@@ -537,7 +571,7 @@ public declarations outside it, which proofs are about, and those the docs and
 the runner name. Proofs that unfold the model may still name counted ones. -/
 private def kernelNamespace : String := "Lynx.Concurrent."
 
-private def expectedKernelCount : Nat := 587
+private def expectedKernelCount : Nat := 606
 
 private def sorted (items : List String) : Array String :=
   (items.mergeSort (fun left right => left < right)).toArray
