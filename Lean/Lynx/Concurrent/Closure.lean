@@ -1399,7 +1399,7 @@ theorem closed_sound {groups : List (List Nat)} {computation : Result Term} {acc
   have ignores : ∀ processId processId' count,
       (fun (_ : PID) count => time count) processId count = (fun (_ : PID) count => time count) processId' count :=
     fun _ _ _ => rfl
-  unfold closed at closes
+  unfold closed withStart at closes
   simp only at closes
   unfold GhostsAlike at alike
   simp only at alike

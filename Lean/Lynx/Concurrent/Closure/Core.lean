@@ -979,33 +979,43 @@ def ghostsChecked (groups : List (List Nat)) (bound : Nat) (elapsed : PID → Na
       (replayAll elapsed root ghost.2).spawning
   | _ => false
 
-/-- Whether the closure search of a program, finding at most `budget` keys,
-finds a closed set of keys whose configurations `accept` holds of. Timers a process
-cancels had `time count` milliseconds elapsed, by how many it canceled before,
-whichever process it is, as renaming changes which pid the time is asked for.
-Configurations without successors also meet `stuck`. Keys of configurations
-that differ by a permutation of each group of `groups` of the root's children
-among itself are made one (`symmetric`). The children of the groups the root
+/-- What the closure search of a program starts from, given to `explore`: the
+time elapsed when timers are canceled, `time count` milliseconds by how many a
+process canceled before, whichever process it is, as renaming changes which
+pid the time is asked for, the roots every history starts from, what the
+search keeps of a run, and the first key. The children of the groups the root
 spawns start fresh from ghosts (`ghostsFor`), whose inputs the renamings keep
-(`ghostsChecked`). -/
-public def closed (computation : Result Term) (accept : Config Term → Bool) (budget : Nat)
-    (time : Nat → Nat := fun _ => 0) (stuck : Config Term → Bool := fun _ => true)
-    (groups : List (List Nat) := []) : Bool :=
+(`ghostsChecked`). It is `fail` unless renamings keep the root's pid, which the
+run starts at, and the ghosts are checked, as `guard` combines these checks
+with what `explore` gives. -/
+def withStart {β : Type} (computation : Result Term) (time : Nat → Nat) (groups : List (List Nat)) (fail : β)
+    (guard : Bool → β → β)
+    (explored : (PID → Nat → Nat) → List (PID × Task Term) → Fixed → Canonical.Key → β) : β :=
   let elapsed : PID → Nat → Nat := fun _ count => time count
   match started computation elapsed with
   | some (.running state tasks finished exhausted) =>
     let ghosts := ghostsFor computation elapsed groups
     let fixed : Fixed := ⟨keepRoot (fixedOf state) (ghostBound ghosts), groups, ghosts⟩
     -- Renamings keep the root's pid, so the run must start at it.
-    fixed.counts.all (·.1 == []) &&
-    startsAt ((fixed.counts.lookup []).getD 0) (.start {} computation elapsed (some Canonical.turnsLeft)) 1000 &&
-    ghostsChecked groups ((fixed.counts.lookup []).getD 0) elapsed tasks ghosts &&
+    guard (fixed.counts.all (·.1 == []) &&
+      startsAt ((fixed.counts.lookup []).getD 0) (.start {} computation elapsed (some Canonical.turnsLeft)) 1000 &&
+      ghostsChecked groups ((fixed.counts.lookup []).getD 0) elapsed tasks ghosts) <|
     match keyOf fixed (.running state tasks finished exhausted) (Hist.initial tasks) with
-    | some start =>
-      (explore elapsed (tasks ++ ghostRoots elapsed tasks ghosts) fixed accept stuck budget (budget + 1) [start]
-        (({} : Std.HashMap Canonical.Key Nat).insert start 0)).isSome
-    | none => false
-  | _ => false
+    | some start => explored elapsed (tasks ++ ghostRoots elapsed tasks ghosts) fixed start
+    | none => fail
+  | _ => fail
+
+/-- Whether the closure search of a program, finding at most `budget` keys,
+finds a closed set of keys whose configurations `accept` holds of, from where
+`withStart` starts it. Configurations without successors also meet `stuck`.
+Keys of configurations that differ by a permutation of each group of `groups`
+of the root's children among itself are made one (`symmetric`). -/
+public def closed (computation : Result Term) (accept : Config Term → Bool) (budget : Nat)
+    (time : Nat → Nat := fun _ => 0) (stuck : Config Term → Bool := fun _ => true)
+    (groups : List (List Nat) := []) : Bool :=
+  withStart computation time groups false (· && ·) fun elapsed roots fixed start =>
+    (explore elapsed roots fixed accept stuck budget (budget + 1) [start]
+      (({} : Std.HashMap Canonical.Key Nat).insert start 0)).isSome
 
 /-- How many keys the closure search of a program finds, accepting every
 configuration, for diagnostics. It finds none when it exceeds its budget, or a

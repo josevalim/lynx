@@ -4,6 +4,7 @@ public import Lynx.Servers
 public import Lynx.Concurrent.Elapsed
 public import Lynx.Concurrent.Equivariant
 public import Lynx.Concurrent.Closure
+public import Lynx.Concurrent.Fair
 import all Lynx.Concurrent.Closure
 import all Lynx.Concurrent.Rename
 
@@ -66,6 +67,25 @@ def safely (servers : Nat) (roles : List Nat) (computation : Result) : Prop :=
     safe servers roles.sum last = true ∧
     ∀ state tasks finished, last = .running state tasks finished false → (∀ entry ∈ tasks, entry.2.idle = false) →
       (∀ event next, ¬ Step last event next) → done servers roles.sum last = true
+
+/-- Every client of a law with `servers` servers and roles of `roles` instances
+each makes progress in every fair path (`Lynx.Concurrent.Path.Fair`) along
+which no loop runs out of turns (`Lynx.Concurrent.Path.Unspent`): from any
+point on, it ends, or starts its next turn (`Lynx.Concurrent.Event.iterates`).
+A client the root has not started yet has no task, so it holds of it until
+then. Paths stand for runs in which the loops of the servers and clients take
+any number of turns, as each may be given more after any step
+(`Lynx.Concurrent.Config.Refilled`). -/
+def progresses (servers : Nat) (roles : List Nat) (computation : Result) : Prop :=
+  ∀ (turns : Nat) elapsed (path : Path (.start {} computation elapsed (some turns))), path.Fair → path.Unspent →
+    ∀ client, client < roles.sum → ∀ index, ∃ later, index ≤ later ∧
+      ((path.config later).runs [servers + client + 1] = false ∨
+        (path.event later).iterates [servers + client + 1] = true)
+
+/-- A law's runs are safe (`safely`), and its clients make progress in every
+fair path (`progresses`). -/
+def progressing (servers : Nat) (roles : List Nat) (computation : Result) : Prop :=
+  safely servers roles computation ∧ progresses servers roles computation
 
 /-- The groups of a law's clients the closure search permutes: the instances
 of each role with more than one, which the root spawns in turn after its
