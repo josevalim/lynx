@@ -1,23 +1,22 @@
 # CHANGELOG
 
-## v0.4.0-dev
+## v0.3.1
 
 ### Enhancements
 
-* Laws over any number of turns accept code that can reach cut off functions, or functions defined by `partial_fixpoint` or well-founded recursion, whose equivariance proofs failed
-* Apply a group's `options` to what Lean builds on demand from imported modules, such as a function's `induct` principle and equations
+* Introduce fairness (enabled by default) and liveness properties (`:infinitely_often` and `:eventually_always`) to `server_law` with infinite turns
 * Raise when a law has the name and arity of a function defined before it in its module
-* Server laws with `bound: [turns: :infinity, instances: n]` prove that every client makes progress: in every fair run that goes on forever, every client either ends or completes infinitely many turns. This catches clients overtaken forever, such as by a lock that serves the most recent caller first, and servers that never reply while busy with other messages. Fairness is weak and per actor: a process's own steps, its handling of the signals queued for it, the signals of a process that ended, each timer, sending a parked monitor signal, and the staged `:persistent_term` update. The check explores the same configurations as the safety check, and `lynx_counterexample` reports a starved client as the steps that lead to a loop and the loop the run repeats forever. Give `fairness: false` in the bound to assume nothing about scheduling and state safety alone
-* With `bound: [turns: :infinity, instances: n]`, each client may stop before any of its turns, so a client waiting forever, such as for a lock that forgot it, fails the law
-* A monitor of another process followed at once by a message to it is one step, as Erlang/OTP sends the monitor signal ahead of the message, which explores fewer configurations in laws over `GenServer` calls
+* A monitor followed at once by a message to the same process is now one step, as in Erlang/OTP, which explores fewer configurations in laws over `GenServer` calls
+
+### Bug fixes
+
+* Fix equivariance proof for code that reach cut off functions or functions defined by `partial_fixpoint` or well-founded recursion
+* Apply a group's `options` to what Lean builds on demand from imported modules, such as a function's `induct` principle and equations
+* Forbid starvation on server laws with unbounded turns
 * Laws over any number of turns prove functions of many clauses that match on maps equivariant in time and memory linear in their clauses, which grew exponentially
-* Server laws with `bound: [turns: :infinity, instances: n]` accept `eventually_always: [server: expression]`, which states that the server's latest state satisfies the expression from some point on, forever, in every fair run, and when a run ends, as `history.reserved == []` catches a shop that forgets to monitor its buyers. `lynx_counterexample` reports a violation as a run that ends with the server in a state the expression rejects, or as the steps to a loop the run may repeat forever and the loop, naming the server and its state
-* Server laws with `bound: [turns: :infinity, instances: n]` accept `infinitely_often: [server: expression]`, which states that the server's latest state satisfies the expression again and again in every fair run, and when a run ends, for systems that never settle, such as a lock that must be free again and again. `lynx_counterexample` reports a violation as a run that ends with the server in a state the expression rejects, or as the steps to a loop the run may repeat forever and the loop, in which the server is never again in a state the expression accepts
-
-### Potentially breaking changes
-
-* With `bound: [turns: :infinity, instances: n]`, every client must be able to end cleanly before any of its turns: a process it started and keeps across turns must not outlive it
-* Server laws with `bound: [turns: :infinity, instances: n]` state `Lynx.Servers.progressing` instead of `Lynx.Servers.safely`, unless their bound sets `fairness: false`
+* A parked monitor signal may be sent before any step of its sender, as Erlang/OTP sends it whenever the scheduler schedules its sender out
+* A receive with a positive timeout sends its process's parked monitor signal as it times out, as Erlang/OTP does, so a monitor ending later no longer gives a `DOWN` with `noproc` that Erlang/OTP never gives
+* Fix Runner workers getting stuck on Linux with glibc 2.39 or later
 
 ## v0.3.0 (2026-12-12)
 

@@ -2,7 +2,7 @@ defmodule Lynx.MixProject do
   use Mix.Project
 
   @source_url "https://github.com/josevalim/lynx"
-  @version "0.3.0"
+  @version "0.3.1"
 
   def project do
     [
