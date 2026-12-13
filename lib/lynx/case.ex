@@ -448,9 +448,10 @@ defmodule Lynx.Case do
           is evaluated at verification time so `argument` may pass receive law
           arguments.
 
-    * `:ensures` and `:reaches` — as in `law/2`. Additionally, they receive two
-      variables, `servers` and `clients`, with the following types (with an
-      additional `:history` key when `:history` is enabled):
+    * `:ensures` and `:reaches` (optional) — as in `law/2`. Additionally,
+      they receive two variables, `servers` and `clients`, with the
+      following types (and an additional `:history` key when `:history`
+      is enabled):
 
           servers :: %{role: [%{pid: pid, state: state}, ...]}
           clients :: %{role: [%{pid: pid, state: state}, ...]}
@@ -459,17 +460,10 @@ defmodule Lynx.Case do
       and `clients` holds each client's final state. By definition, they
       are only supported for bounded turns.
 
-    * `:eventually_always` (optional) — supported for laws with bounded
-      clients and unbounded turns, a keyword list mapping server names to
-      boolean expressions over `state` and `history`, as `:invariants`, which
-      must hold of the server's latest state from some point on, forever, in
-      every fair run, and when a run ends (see "Unbounded turns and history").
-
-    * `:infinitely_often` (optional) — supported for laws with bounded
-      clients and unbounded turns, a keyword list mapping server names to
-      boolean expressions over `state` and `history`, as `:invariants`, which
-      must hold of the server's latest state again and again, in every fair
-      run, and when a run ends (see "Unbounded turns and history").
+    * `:infinitely_often` and `:eventually_always` (optional) — supported for
+      laws with bounded clients and unbounded turns. A keyword list mapping
+      server names to boolean expressions over `state` and `history`, as
+      `:invariants`. See "Unbounded turns and history".
 
     * `:requires`, `:proof`, and `:trust` — as in `law/2`.
 
@@ -528,9 +522,9 @@ defmodule Lynx.Case do
   shape.
 
   Unbounded turns allows us to prove `:invariants` hold however long the
-  clients run as well as `:eventually_always` properties, which may be
-  false for a while and then become true forever (in every fair run), and
-  `:infinitely_often` properties, which must become true again and again.
+  clients run as well as `:infinitely_often` (a condition which must
+  become true again and again) and `:eventually_always` (a condition
+  which may be false for a while and then become true forever).
   On the flip side, it imposes restrictions on the state, let's learn more.
 
   ## Unbounded turns and history
@@ -594,20 +588,73 @@ defmodule Lynx.Case do
   reservation in `reserved` forever, and the invariant still holds: as
   far as the shop knows, the item is still reserved, neither returned
   nor lost. Therefore, we must state a liveness property instead:
-  eventually the shop sells all items and none remain reserved.
+  eventually, no reservation stays open.
 
-  We do so with `:eventually_always` which we can add to the law above as:
+  One way to state such a property is with `:infinitely_often`. It must
+  hold again and again over infinite turns: the shop keeps returning to a
+  moment where every reservation has been either confirmed or returned,
+  even if more reservations come later:
+
+      infinitely_often: [shop: history.reserved == []],
+
+  Without the monitor, a buyer that dies after reserving leaves its
+  reservation pending forever, so the property never holds again and the
+  law fails.
+
+  However, because the stock is limited, we can state an even stronger
+  property. In every fair run, eventually the stock is sold out or no
+  buyers are left, so no new reservations are made, and every existing
+  one is confirmed or returned. From then on, none are open. We state
+  this with `:eventually_always`:
 
       eventually_always: [shop: history.reserved == []],
 
   The property above may be false for a while, but from some point on it
-  must hold of the shop's state forever, in every fair run, and when a run
-  ends. Without the monitor, a buyer that dies after reserving leaves its
-  reservation pending forever, so the law fails.
+  must hold for the shop's state forever, in every fair run, and at the
+  end of a run that ends. Without the monitor, the law fails for the same
+  reason.
 
-  Because laws with unbounded turns must prove that at some point we must
-  not have any new interleaving, you must guarantee all client state,
-  server state, and history (your collector implementation) converges.
+  Server laws with unbounded turns support the following properties,
+  all stated over the server state and its history:
+
+    * `:invariants` — holds of each server every time one of its callbacks
+      returns. This must always be true.
+
+    * `:infinitely_often` — in every fair run, the server's state returned
+      by its latest callback, satisfies the given expression again and
+      again: whatever happened so far, it eventually does once more. A run
+      that ends must leave the server in a state that satisfies it.
+      It may keep alternating between holding and failing forever.
+
+    * `:eventually_always` — in every fair run, from some point on, the
+      server's state returned by its latest callback, satisfies the given
+      expression, and so does the server state of a run that ends.
+      This may be false for a while and then must become true forever.
+
+  Use `:eventually_always` for systems that settle and `:infinitely_often` for
+  systems that never settle but keep coming back to a good state. A shop that
+  sells out settles with nothing reserved. A shop that restocks forever never
+  settles, but it can still state that its reservations are again and again
+  all resolved. For example, a lock should never be taken (or available) forever,
+  but we can state that it becomes available again and again (infinitely often).
+
+  > If you squint, the collector is a small model of the shop: as it
+  > receives the same messages the server does. This is how specifications
+  > are related to implementations in tools like TLA+. Given the simplicity
+  > of the shop, the shop and collector end up similar, but often the
+  > collector is considerably simpler than the implementation.
+
+  > Also note the `trust: :native` option in our server law for unbounded
+  > turns. For efficiency reasons, we must evaluate those laws natively,
+  > which expand your trust base beyond Lean's kernel and also into compiled code.
+
+  ### Convergence
+
+  In order to prove such laws, Lynx has to prove the client states, the
+  server states (and their history) eventually converge and there won't
+  be any new interleavings that it has not seen before. The convergence
+  must be a property guaranteed by your implementations.
+
   For example, imagine if instead of a shop, you had a ticket dispenser,
   which hands out the next number on every call. Because we have a counter
   that increments on every call, every turn reaches a new state we have
@@ -622,43 +669,6 @@ defmodule Lynx.Case do
   to programs where servers and clients must have finitely many states
   (and histories). Given those trade-offs, you may end up mixing both
   in practice.
-
-  Server laws with unbounded turns support the following properties,
-  all stated over the server state and its history:
-
-    * `:invariants` — holds of each server every time one of its callbacks
-      returns.
-      This must always be true.
-
-    * `:eventually_always` — in every fair run, from some point on, the
-      server's state, as its latest callback returned it, satisfies the given
-      expression, and so does the state a run that ends leaves the server in.
-      This may be false for a while and then must become true forever.
-
-    * `:infinitely_often` — in every fair run, the server's state, as its
-      latest callback returned it, satisfies the given expression again and
-      again: whatever happened so far, it eventually does once more. A run
-      that ends must leave the server in a state that satisfies it.
-      It may keep alternating between holding and failing forever.
-
-  Use `:eventually_always` for systems that settle and `:infinitely_often` for
-  systems that never settle but keep coming back to a good state. A shop that
-  sells out settles with nothing reserved. A shop that restocks forever never
-  settles, but it can still state that its reservations are again and again
-  all resolved, with `infinitely_often: [shop: history.reserved == []]`.
-  Similarly, a lock may be taken and released forever, and
-  `infinitely_often: [lock: elem(state, 0) == nil]` states that it is free
-  again and again.
-
-  > If you squint, the collector is a small model of the shop: as it
-  > receives the same messages the server does. This is how specifications
-  > are related to implementations in tools like TLA+. Given the simplicity
-  > of the shop, the shop and collector end up similar, but often the
-  > collector is considerably simpler than the implementation.
-
-  > Also note the `trust: :native` option in our server law for unbounded
-  > turns. For efficiency reasons, we must evaluate those laws natively,
-  > which expand your trust base beyond Lean's kernel and also into compiled code.
 
   ### Progress and fairness
 
@@ -742,10 +752,10 @@ defmodule Lynx.Case do
       with messages queued and keeps receiving more may never time out
 
   To check safety alone, give `fairness: false` in the bound:
-  `bound: [turns: :infinity, instances: n, fairness: false]`. Doing so gives
-  up the guarantees above, so a law with `:eventually_always` or
-  `:infinitely_often` cannot set it.
-  Note a stuck client will still fail the law though.
+  `bound: [turns: :infinity, instances: n, fairness: false]`.
+  Doing so gives up the guarantees above, so a law with `:eventually_always`
+  or `:infinitely_often` cannot set it. Note a stuck client will still
+  fail the law though.
 
   ### Limitations and caveats
 
