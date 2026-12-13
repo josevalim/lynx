@@ -353,7 +353,7 @@ meeting the law's `ensures` or `reaches` property at the end. -/
 private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
   let .ok server := field j "server" | return none
   fields server ["servers", "roles", "turns", "instances", "module", "dispatches", "publishes", "histories",
-    "collector", "progress"]
+    "collector", "fairness"]
   let name ← str j "name"
   let var (name : Json) : Json := Json.mkObj [("kind", "var"), ("name", name), ("span", Json.arr #[])]
   let params := (← arr j "params").map var
@@ -401,12 +401,14 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
   if histories && unlimited && !(field server "collector").isOk then
     throw "a law whose clients take any number of turns keeps histories only with a collector"
   -- Whether a law whose clients take any number of turns also states that
-  -- they progress in every fair run.
-  let progress ← match field server "progress" with
-    | .ok progress => progress.getBool?
-    | .error _ => pure false
-  if progress && !unlimited then
-    throw "only a law whose clients take any number of turns states that they progress"
+  -- they progress in every fair run, which it does unless it gives
+  -- `fairness: false`.
+  let progress ← match field server "fairness" with
+    | .ok fairness => do
+      unless unlimited do
+        throw "only a law whose clients take any number of turns assumes fairness"
+      fairness.getBool?
+    | .error _ => pure unlimited
   let invariants := servers.map fun target => (field target "invariant").toOption
   let lawParams := params
   let params := if unbounded then params ++ #[var (toJson "lynx_turns"), var (toJson "lynx_instances")]

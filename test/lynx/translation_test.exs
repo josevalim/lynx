@@ -799,7 +799,7 @@ defmodule Lynx.TranslationTest do
                Translation.verify(translation, :laws, [law]) |> Translation.assemble()
     end
 
-    test "encode progress only when given", %{translation: translation, law: law} do
+    test "encode fairness only when opting out", %{translation: translation, law: law} do
       law = law |> Map.delete(:ensures) |> Map.put(:bound, turns: :infinity, instances: 2)
 
       servers = fn law ->
@@ -808,12 +808,12 @@ defmodule Lynx.TranslationTest do
             do: server
       end
 
-      assert [%{"turns" => "infinity", "progress" => true}] =
-               servers.(Map.put(law, :progress, true))
+      assert [%{"turns" => "infinity", "fairness" => false}] =
+               servers.(%{law | bound: [turns: :infinity, instances: 2, fairness: false]})
 
-      for law <- [law, Map.put(law, :progress, false)] do
-        assert [server] = servers.(law)
-        refute Map.has_key?(server, "progress")
+      for law <- [law, %{law | bound: [turns: :infinity, instances: 2, fairness: true]}] do
+        assert [%{"turns" => "infinity"} = server] = servers.(law)
+        refute Map.has_key?(server, "fairness")
       end
     end
 
@@ -829,13 +829,15 @@ defmodule Lynx.TranslationTest do
                "got: [callers: {:client, nil}, callers: {:client, nil}]"},
             {%{law | bound: [turns: 1]},
              "law law :bound must be [turns: k, instances: n] with non-negative integers, " <>
-               "[turns: :infinity, instances: n], or :infinity, got: [turns: 1]"},
+               "[turns: :infinity, instances: n] with an optional boolean :fairness, " <>
+               "or :infinity, got: [turns: 1]"},
             {%{law | bound: [turns: :infinity, instances: 2]},
              "law law runs its clients for any number of turns, so it states that " <>
                "every point of every run is safe, and accepts no :ensures"},
             {%{law | bound: [1]},
              "law law :bound must be [turns: k, instances: n] with non-negative integers, " <>
-               "[turns: :infinity, instances: n], or :infinity, got: [1]"},
+               "[turns: :infinity, instances: n] with an optional boolean :fairness, " <>
+               "or :infinity, got: [1]"},
             {%{law | bound: :infinity},
              "law law with bound :infinity states only its :invariants, so it accepts no :ensures"},
             {Map.put(
@@ -878,22 +880,23 @@ defmodule Lynx.TranslationTest do
              "law law accepts :bound only with :servers and :clients"},
             {Map.delete(law, :bound),
              "law law :bound must be [turns: k, instances: n] with non-negative integers, " <>
-               "[turns: :infinity, instances: n], or :infinity, got: nil"},
+               "[turns: :infinity, instances: n] with an optional boolean :fairness, " <>
+               "or :infinity, got: nil"},
             {Map.put(law, :trust, :compiler),
              "law law :trust must be :kernel or :native, got: :compiler"},
             {Map.put(law, :publishes, :yes),
              "law law :publishes must be a boolean with :servers, got: :yes"},
-            {Map.put(law, :progress, true),
-             "law law accepts :progress only with :servers, :clients and " <>
-               "bound: [turns: :infinity, instances: n], got bound: [turns: 2, instances: 3]"},
-            {Map.put(Map.delete(%{law | bound: :infinity}, :ensures), :progress, false),
-             "law law accepts :progress only with :servers, :clients and " <>
-               "bound: [turns: :infinity, instances: n], got bound: :infinity"},
-            {Map.put(
-               Map.delete(%{law | bound: [turns: :infinity, instances: 2]}, :ensures),
-               :progress,
-               :yes
-             ), "law law :progress must be a boolean, got: :yes"}
+            {%{law | bound: [turns: 2, instances: 3, fairness: false]},
+             "law law :bound must be [turns: k, instances: n] with non-negative integers, " <>
+               "[turns: :infinity, instances: n] with an optional boolean :fairness, " <>
+               "or :infinity, got: [turns: 2, instances: 3, fairness: false]"},
+            {Map.delete(
+               %{law | bound: [turns: :infinity, instances: 2, fairness: :yes]},
+               :ensures
+             ),
+             "law law :bound must be [turns: k, instances: n] with non-negative integers, " <>
+               "[turns: :infinity, instances: n] with an optional boolean :fairness, " <>
+               "or :infinity, got: [turns: :infinity, instances: 2, fairness: :yes]"}
           ] do
         assert_raise ArgumentError, message, fn ->
           Translation.verify(translation, :laws, [law])
