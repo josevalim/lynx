@@ -1253,22 +1253,31 @@ private partial def termServersRoot (map : FileMap) (info : Span)
       let dispatcher ← requireDispatcher "run servers"
       if (← get).pureContext then throw "computations returning Except cannot run servers"
       let servers ← (← arr j "servers").mapM fun server => do
-        fields server ["name", "module", "callbacks", "argument", "invariant"]
+        fields server ["name", "module", "callbacks", "argument", "invariant", "eventually_always"]
         let name ← term map info false (← field server "name")
         let module ← term map info false (← field server "module")
-        -- The law's invariant of this server's state, which its loop checks.
-        let invariant ← match field server "invariant" with
-          | .ok invariant => do
-            fields invariant ["var", "history", "body"]
-            let var ← param map info (← field invariant "var")
-            let history ← param map info (← field invariant "history")
-            let body ← term map info false (← field invariant "body")
-            let value : TSyntax `term :=
-              Unhygienic.run `($(mkIdent ``Option.some) (fun $var:ident $history:ident => $body))
-            pure #[Unhygienic.run `(Lean.Parser.Term.structInstField| invariant := $value)]
-          | .error _ => pure #[]
+        -- A predicate of this server's state and history, given as
+        -- `{var, history, body}`.
+        let predicate (key : String) : DecodeM (Option (TSyntax `term)) := do
+          match field server key with
+          | .ok predicate => do
+            fields predicate ["var", "history", "body"]
+            let var ← param map info (← field predicate "var")
+            let history ← param map info (← field predicate "history")
+            let body ← term map info false (← field predicate "body")
+            pure (some (Unhygienic.run `($(mkIdent ``Option.some) (fun $var:ident $history:ident => $body))))
+          | .error _ => pure none
+        -- The law's invariant of this server's state, which its loop checks,
+        -- and what it states the server's states settle into, which its loop
+        -- returns at the start of each turn.
+        let invariant := match ← predicate "invariant" with
+          | some value => #[Unhygienic.run `(Lean.Parser.Term.structInstField| invariant := $value)]
+          | none => #[]
+        let settles := match ← predicate "eventually_always" with
+          | some value => #[Unhygienic.run `(Lean.Parser.Term.structInstField| settles := $value)]
+          | none => #[]
         let callbacks ← behaviourCallbacks map info `Lynx.Servers.GenServer.Callbacks
-          (← arr server "callbacks") (term map info false) invariant
+          (← arr server "callbacks") (term map info false) (invariant ++ settles)
         let argument ← term map info false (← field server "argument")
         let server := mkIdent `Lynx.Servers.Server.mk
         pure (Unhygienic.run `($server $name $module $callbacks $argument))

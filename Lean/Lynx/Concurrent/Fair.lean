@@ -24,7 +24,13 @@ takes forced steps alone (`Lynx.Concurrent.Closure.Fixed.reduce`): a process
 handling signals forever could then never take its own step, which the search
 takes alone, first, when every run can take it first
 (`Lynx.Concurrent.Config.taggedSteps`). The proof of the progress check, which
-takes forced steps alone, needs these actors. -/
+takes forced steps alone, needs these actors.
+
+Servers of a law that states what their states settle into start each turn
+of their loop with what the law's predicate returned of their state, which
+the turn keeps (`Loop.argument`), so a configuration shows whether a server's
+state has settled (`Config.settled`), and a step whether it starts a turn with
+a state that has not (`Event.unsettled`). -/
 
 public section
 
@@ -72,6 +78,66 @@ instance : BEq Actor := ⟨Actor.beq⟩
 @[expose] def Event.iterates (processId : PID) : Event → Bool
   | .request other (.iterate ..) (some _) => other == processId
   | _ => false
+
+/-- Whether the argument a loop starts a turn with says its state has not
+settled: `{State, Action, Verdict}`, with a verdict other than `true`, as a
+server of a law with `eventually_always` starts each turn with what the law's
+predicate returned of its state and history (`Lynx.Servers.GenServer.turn`).
+Only those servers start turns with three elements. -/
+@[expose] def unsettledArgument : Term → Bool
+  | .tuple ⟨[_, _, .atom "true"]⟩ => false
+  | .tuple ⟨[_, _, _]⟩ => true
+  | _ => false
+
+/-- Whether a loop is in a turn it started with a state that has not settled
+(`unsettledArgument`). -/
+@[expose] def Loop.unsettled {β : Type} (loop : Loop β) : Bool :=
+  match loop.argument with
+  | some argument => unsettledArgument argument
+  | none => false
+
+/-- Whether every process of a configuration in a turn of its loop started it
+with a state that has settled (`Loop.unsettled`). -/
+@[expose] def Config.settled : Config α → Bool
+  | .running _ tasks _ _ => Kernel.all tasks fun entry => !entry.2.loop.unsettled
+  | .start .. => true
+
+/-- Whether an event is a process starting the next turn of its loop with a
+state that has not settled (`unsettledArgument`). -/
+@[expose] def Event.unsettled : Event → Bool
+  | .request _ (.iterate _ argument) (some _) => unsettledArgument argument
+  | _ => false
+
+/-- Renaming pids and references keeps whether a state has settled. -/
+theorem unsettledArgument_rename (ρ : Renaming) (argument : Term) :
+    unsettledArgument (argument.rename ρ) = unsettledArgument argument := by
+  cases argument with
+  | tuple elements =>
+    obtain ⟨elements⟩ := elements
+    simp only [Term.rename_tuple, Term.renameList_eq]
+    match elements with
+    | [] => rfl
+    | [_] => rfl
+    | [_, _] => rfl
+    | [_, _, verdict] =>
+      cases verdict with
+      | atom name =>
+        simp only [List.map_cons, List.map_nil, Term.rename_atom]
+        by_cases true : name = "true"
+        · subst true; rfl
+        · simp [unsettledArgument, true]
+      | _ => rfl
+    | _ :: _ :: _ :: _ :: _ => simp [unsettledArgument]
+  | _ => rfl
+
+/-- A loop renamed is in a turn it started with a state that has settled
+exactly when the loop is. -/
+theorem LoopRenamed.unsettled {ρ : Renaming} {owner : PID} {β β' : Type} {related : β → β' → Prop}
+    {loop : Loop β} {loop' : Loop β'} (loops : LoopRenamed ρ owner related loop loop') :
+    loop'.unsettled = loop.unsettled := by
+  cases loops with
+  | turns remaining argument => exact unsettledArgument_rename ρ argument
+  | _ => rfl
 
 /-- Whether a configuration has a step of an actor. -/
 def Config.Enables (config : Config α) (actor : Actor) : Prop :=
@@ -130,7 +196,7 @@ theorem Config.Refilled.refl : (config : Config α) → config.Refilled config
 nor does it wait forever, as a loop out of turns does (`Loop.idle`). -/
 @[expose] def Task.unspent (task : Task α) : Bool :=
   !task.idle && match task.loop with
-    | .turns 0 _ => false
+    | .turns 0 .. => false
     | _ => true
 
 /-- Whether every process of a configuration has turns left. -/

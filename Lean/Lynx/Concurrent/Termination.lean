@@ -587,7 +587,7 @@ turns left, each turn lowers the count, and a process spawned in a loop is
 below every count. -/
 private def Loop.rank : Loop β → Nat × Nat
   | .top _ => (1, 0)
-  | .turns remaining _ => (0, remaining + 1)
+  | .turns remaining .. => (0, remaining + 1)
   | .within _ => (0, 0)
 
 private abbrev rank (task : Task α) : Nat × Nat := task.loop.rank

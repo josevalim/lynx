@@ -1357,12 +1357,13 @@ Returns the message, the selector's bindings, and the remaining mailbox. -/
 Laws over any number of turns set them for each number, as the run
 holds them and the program does not. Once started, each turn continues with the
 loop's first continuation, counting the turns left down (`turns`), which a
-check compares as data. A process spawned while another loops continues each
+check compares as data, with the argument the turn started from, which a law
+reads as the process's state. A process spawned while another loops continues each
 turn with its request's continuation (`within`), so that runs still end however
 processes spawn while looping, and its turns are those of its request's fuel. -/
 inductive Loop (β : Type) : Type 1 where
   | top (turns : Option Nat := none)
-  | turns (remaining : Nat) (body : Term → Result β)
+  | turns (remaining : Nat) (body : Term → Result β) (argument : Term)
   | within (remaining : Option Nat)
 
 /-- A live process. The root returns the run's value; spawned children return
@@ -1423,13 +1424,19 @@ its continuation each turn, counting turns as well. -/
   match query with
   | .iterate fuel argument =>
     match loop with
-    | .top chosen => (next argument, .turns (chosen.getD fuel) next)
-    | .turns (remaining + 1) body => (body argument, .turns remaining body)
-    | .turns 0 body => (Loop.idle, .turns 0 body)
+    | .top chosen => (next argument, .turns (chosen.getD fuel) next argument)
+    | .turns (remaining + 1) body _ => (body argument, .turns remaining body argument)
+    | .turns 0 body _ => (Loop.idle, .turns 0 body argument)
     | .within none => (next argument, .within (some fuel))
     | .within (some (remaining + 1)) => (next argument, .within (some remaining))
     | .within (some 0) => (Loop.idle, .within (some 0))
   | _ => (next value, loop)
+
+/-- The argument the turn a loop is in started from (`Loop.turns`), if it
+started one. -/
+@[expose] def Loop.argument : Loop β → Option Term
+  | .turns _ _ argument => some argument
+  | _ => none
 
 /-- Whether a process spawned in another's turn takes its last turn, after
 which it waits forever (`Loop.idle`). Such a process counts its turns from the

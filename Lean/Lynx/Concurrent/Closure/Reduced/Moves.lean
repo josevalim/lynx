@@ -95,7 +95,7 @@ def KeyDataR (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (
 /-- A loop with `slack` more turns, before and after its first turn. -/
 def _root_.Lynx.Concurrent.Loop.shift {β : Type} (slack : Nat) : Loop β → Loop β
   | .top (some turns) => .top (some (turns + slack))
-  | .turns remaining body => .turns (remaining + slack) body
+  | .turns remaining body argument => .turns (remaining + slack) body argument
   | loop => loop
 
 /-- A process with its loop shifted by `slack` turns. -/
@@ -118,7 +118,7 @@ def _root_.Lynx.Concurrent.Config.shift {α : Type} (slack : Nat) : Config α �
 left. -/
 def _root_.Lynx.Concurrent.Loop.Shiftable {β : Type} : Loop β → Prop
   | .top none => False
-  | .turns 0 _ => False
+  | .turns 0 .. => False
   | _ => True
 
 /-- A process whose loop shifts exactly, or that waits forever, which no
@@ -141,7 +141,7 @@ inductive ShiftSteps (fresh : PID → List Input → PID → Bool) : Config Term
 def _root_.Lynx.Concurrent.Loop.Above {β : Type} (m : Nat) : Loop β → Prop
   | .top (some turns) => m < turns
   | .top none => False
-  | .turns remaining _ => m < remaining
+  | .turns remaining .. => m < remaining
   | .within _ => True
 
 /-- A process whose loop has more than `m` turns left, or that waits forever. -/
@@ -178,6 +178,7 @@ inductive Pushed (key : Key) : Bool → List Pend → List Pend → Prop
   | pop {pend : Pend} {rest : List Pend} : pend.key = key → Pushed key true (pend :: rest) rest
   | keep {pend pend' : Pend} {rest rest' : List Pend} {popped : Bool} : pend.key ≠ key → pend'.key = pend.key →
       pend'.tag = pend.tag → (∀ processId, pend.event.iterates processId = true → pend'.event.iterates processId = true) →
+      (pend'.event.unsettled = true → pend.event.unsettled = true) →
       Pushed key popped rest rest' → Pushed key popped (pend :: rest) (pend' :: rest')
   | drop {pend : Pend} {rest rest' : List Pend} {popped : Bool} : pend.key ≠ key → Pushed key popped rest rest' →
       Pushed key popped (pend :: rest) rest'
@@ -914,12 +915,14 @@ theorem _root_.Lynx.Concurrent.TaskBelow.plus {slack more : Nat} {task task₁ t
         | turns _ le' => exact .turns body (Nat.lt_of_lt_of_le (Nat.add_lt_add_right le more) le')
       | withinNone => cases loops'; exact .withinNone
       | withinSome remaining => cases loops'; exact .withinSome remaining
-    | idle waits spent fresh => exact .idle waits (fun spent' => spent (loops.spent spent')) fresh
-  | idle waits spent fresh =>
+    | idle waits spent fresh argument =>
+      exact .idle waits (fun spent' => spent (loops.spent spent')) fresh (loops.argument.trans argument)
+  | idle waits spent fresh argument =>
     cases plus with
     | same loops' =>
-      exact .idle waits (fun spent' => loops'.spent (spent spent')) fresh
-    | idle waits' spent' fresh' => exact .idle waits (fun s => spent' (spent s)) fresh'
+      exact .idle waits (fun spent' => loops'.spent (spent spent')) fresh (argument.trans loops'.argument)
+    | idle waits' spent' fresh' argument' =>
+      exact .idle waits (fun s => spent' (spent s)) fresh' (argument.trans argument')
 
 theorem _root_.Lynx.Concurrent.ConfigBelow.plus {slack more : Nat} {config config₁ config₂ : Config Term}
     (below : ConfigBelow (.above slack) config config₁) (plus : ConfigBelow (.plus more) config₁ config₂) :
@@ -1104,7 +1107,8 @@ theorem edgeOf_chain {fixed : Fixed} {seen : Std.HashMap Canonical.Key Nat}
       edge.actors = (step.2.1 :: steps.map (·.2)).map Event.actor ∧
       edge.iterates = (pidsOf last).filter (fun processId => (step.2.1 :: steps.map (·.2)).any (·.iterates processId)) ∧
       edge.rename = keyA.tasks.map (fun entry => (back.name entry.1, entry.1)) ∧
-      edge.renamed = (namedActors keyA.state).map fun actor => (actor.rename back, actor) := by
+      edge.renamed = (namedActors keyA.state).map (fun actor => (actor.rename back, actor)) ∧
+      edge.unsettled = (step.2.1 :: steps.map (·.2)).any Event.unsettled := by
   unfold edgeOf at found
   cases traced : chainTrace fixed fixed.chainFuel (stepped config hist step fixed.fresh) [] with
   | none => rw [traced] at found; cases found
@@ -1124,7 +1128,7 @@ theorem edgeOf_chain {fixed : Fixed} {seen : Std.HashMap Canonical.Key Nat}
   simp only [Option.some.injEq, Prod.mk.injEq] at found
   obtain ⟨rfl, rfl⟩ := found
   rw [latestEq, List.append_nil, List.reverse_reverse]
-  exact ⟨steps, last, lastHist, keyA, back, chained, bound, running, named, rfl, foundKey, rfl, rfl, rfl, rfl⟩
+  exact ⟨steps, last, lastHist, keyA, back, chained, bound, running, named, rfl, foundKey, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- The key of a configuration is the one `namedKey` names, sorted. -/
 theorem keyOf_of_named {fixed : Fixed} {config : Config Term} {hist : Hist} {keyA : Canonical.Key}
@@ -1163,6 +1167,38 @@ theorem iterates_of_tracks {elapsed : PID → Nat → Nat} {rootsR : List (PID �
   · exact (tagged_own distinct mem insideV).1 iteratingV
   · exact absurd ((tagged_own distinct mem insideV).2 forever) (notIdle _ insideV forever)
 
+/-- A process's own step, of a process about to start its next turn with a
+state that has not settled, below one renamed, starts it so there too. -/
+theorem unsettled_of_tracks {elapsed : PID → Nat → Nat} {rootsR : List (PID × Task Term)} {fixed : Fixed}
+    {ρ : Renaming} {slack : Nat} {state : State} {tasks : List (PID × Task Term)}
+    {finished : Option (Except Exception Term)} {hist : Hist} {tasksX : List (PID × Task Term)} {stateD : State}
+    {tasksD : List (PID × Task Term)} {finishedD : Option (Except Exception Term)} {histD : Hist}
+    (tracks : Tracks elapsed rootsR fixed ρ slack state tasks finished hist tasksX stateD tasksD finishedD histD)
+    {keyD : Key} {eventD : Event} {nextD : Config Term} {forcedD : Bool}
+    (memD : (keyD, eventD, nextD, forcedD) ∈ (Config.running stateD tasksD finishedD false).taggedSteps)
+    {event : Event} {next : Config Term} {forced : Bool}
+    (mem : (renameKey ρ keyD, event, next, forced) ∈ (Config.running state tasks finished false).taggedSteps)
+    (unsettled : event.unsettled = true) : eventD.unsettled = true := by
+  have distinct : tasks.Pairwise fun entry entry' => entry.1 ≠ entry'.1 := tracks.reachable.2.1
+  obtain ⟨processId, task, keyed, inside, unsettling⟩ := tagged_unsettled mem unsettled
+  cases keyD with
+  | own processD =>
+    simp only [renameKey, Key.own.injEq] at keyed
+    subst keyed
+    obtain ⟨taskD, insideD, same⟩ := tagged_own_task memD
+    obtain ⟨⟨processX, taskX⟩, insideX, sameX, renamedX⟩ := ListRel.mem tracks.renamed _ insideD
+    simp only at sameX renamedX
+    subst sameX
+    obtain ⟨⟨processV, taskV⟩, insideV, sameV, belowV⟩ := ListRel.mem' tracks.below _ insideX
+    simp only at sameV belowV
+    subst sameV
+    have equal := (lookup_of_mem distinct insideV).symm.trans (lookup_of_mem distinct inside)
+    simp only [Option.some.injEq] at equal
+    subst equal
+    rw [same, ← unsettling_renamed renamedX]
+    exact unsettling_below belowV unsettling
+  | _ => simp [renameKey] at keyed
+
 /-- A configuration a run reaches that tracks one from which `chain`'s forced
 steps go, with as much slack as they take, takes those steps, renamed, as
 forced steps pending toward one covered at the key they stop at. -/
@@ -1181,7 +1217,8 @@ theorem chain_pendingTo {elapsed : PID → Nat → Nat} (ignores : ∀ processId
         (Config.running state tasks finished false).Ready elapsed →
         ∃ pends ρ', PendingTo elapsed rootsR fixed (sortTasks keyA) ρ' (.running state tasks finished false) hist pends ∧
           ListRel (fun (pend : Pend) (step : Key × Event) => pend.key = renameKey ρ step.1 ∧ pend.tag = tag ∧
-            ∀ processId, step.2.iterates processId = true → pend.event.iterates (ρ.name processId) = true) pends stepsD ∧
+            (∀ processId, step.2.iterates processId = true → pend.event.iterates (ρ.name processId) = true) ∧
+            (pend.event.unsettled = true → step.2.unsettled = true)) pends stepsD ∧
           ρ' = back.comp ρ := by
   intro pairD stepsD lastD chained
   induction chained with
@@ -1226,7 +1263,8 @@ theorem chain_pendingTo {elapsed : PID → Nat → Nat} (ignores : ∀ processId
       refine ⟨⟨renameKey ρ picked.1, eventF, tag⟩ :: pends, ρ', .forced kind memF (fun state₀ tasks₀ finished₀ same₀ => by
           simp only [Config.running.injEq, and_true] at same₀
           obtain ⟨rfl, rfl, rfl⟩ := same₀
-          exact notForever) pending, .cons ⟨rfl, rfl, fun processId' iterates => ?_⟩ related, names⟩
+          exact notForever) pending, .cons ⟨rfl, rfl, fun processId' iterates => ?_,
+          fun unsettled => unsettled_of_tracks tracks memD memF unsettled⟩ related, names⟩
       have named' : ρ.name processId' = processId := by
         obtain ⟨keyed, -⟩ := tagged_iterates memD iterates
         rw [keyed] at kind
@@ -1290,15 +1328,15 @@ histories (`ShiftSteps`), are taken alike from the configuration shifted
 its next turn alike with more turns. -/
 theorem Loop.continue_shift {β : Type} (slack : Nat) (loop : Loop β) (query : Request) (next : Term → Result β)
     (value : Term) (chosen : ∀ fuel, loop ≠ .top none ∨ ∀ fuel', query ≠ .iterate fuel' fuel)
-    (positive : ∀ body, loop ≠ .turns 0 body) :
+    (positive : ∀ body argument, loop ≠ .turns 0 body argument) :
     (loop.shift slack).continue query next value =
       ((loop.continue query next value).1, (loop.continue query next value).2.shift slack) := by
   cases query
   case iterate fuel argument =>
-    rcases loop with ⟨_ | turns⟩ | ⟨_ | remaining, body⟩ | ⟨_ | _ | remaining⟩
+    rcases loop with ⟨_ | turns⟩ | ⟨_ | remaining, body, argument₀⟩ | ⟨_ | _ | remaining⟩
     · exact absurd (chosen argument) (by simp)
     · simp [Loop.shift, Loop.continue]
-    · exact absurd (positive body) (by simp)
+    · exact absurd (positive body argument₀) (by simp)
     · simp only [Loop.shift, Loop.continue]
       rw [show remaining + 1 + slack = (remaining + slack) + 1 by omega]
     all_goals rfl
@@ -1315,7 +1353,7 @@ theorem Loop.continue_shift' {β : Type} (slack : Nat) {loop : Loop β} (shiftab
       ((loop.continue query next value).1, (loop.continue query next value).2.shift slack) :=
   Loop.continue_shift slack loop query next value
     (fun _ => .inl fun same => by subst same; exact shiftable)
-    (fun body same => by subst same; exact shiftable)
+    (fun body argument same => by subst same; exact shiftable)
 
 theorem own_shift {α : Type} (slack : Nat) (state : State) (processId : PID) (task : Task α)
     (shiftable : task.Shiftable) :
@@ -1487,6 +1525,7 @@ theorem taskBelow_shift (slack : Nat) {α : Type} {task : Task α} (shiftable : 
   · cases forever with
     | @mk β finish loop next wait waits =>
       refine .idle waits (fun spent => ?_) (waits.imp id fun same => ⟨next, same⟩)
+        (by rcases loop with ⟨_ | _⟩ | _ | _ <;> rfl)
       rcases loop with ⟨_ | _⟩ | ⟨_ | _, _⟩ | ⟨_ | _⟩ <;> first | exact spent | simp [Loop.spent] at spent
 
 theorem tasksBelow_shift (slack : Nat) {α : Type} :
@@ -1499,11 +1538,11 @@ theorem tasksBelow_shift (slack : Nat) {α : Type} :
 
 theorem Loop.shiftable_shift (slack : Nat) {β : Type} {loop : Loop β} (shiftable : loop.Shiftable) :
     (loop.shift slack).Shiftable := by
-  rcases loop with ⟨_ | turns⟩ | ⟨_ | remaining, body⟩ | ⟨_ | remaining⟩
+  rcases loop with ⟨_ | turns⟩ | ⟨_ | remaining, body, argument⟩ | ⟨_ | remaining⟩
   · exact absurd shiftable id
   · trivial
   · exact absurd shiftable id
-  · show Loop.Shiftable (.turns (remaining + 1 + slack) body)
+  · show Loop.Shiftable (.turns (remaining + 1 + slack) body argument)
     rw [show remaining + 1 + slack = (remaining + slack) + 1 by omega]
     trivial
   all_goals trivial
@@ -1634,7 +1673,7 @@ theorem taskBelow_eqAbove {α : Type} {m : Nat} {task : Task α} (above : task.A
   · obtain ⟨computation, finish, wait, loop⟩ := task
     exact .same (loopBelow_eqAbove above)
   · cases forever with
-    | mk waits => exact .idle waits id (waits.imp id fun same => ⟨_, same⟩)
+    | mk waits => exact .idle waits id (waits.imp id fun same => ⟨_, same⟩) rfl
 
 theorem tasksBelow_eqAbove {α : Type} {m : Nat} :
     ∀ {tasks : List (PID × Task α)}, (∀ entry ∈ tasks, entry.2.Above m) → TasksBelow (eqAbove m) tasks tasks
@@ -2088,16 +2127,18 @@ theorem CoveredAt.hop {elapsed : PID → Nat → Nat} (ignores : ∀ processId p
     (found : edgeOf fixed seen configK histK step = some (edge, endKey)) (tag : Nat) :
     ∃ pends ρ' steps, PendingTo elapsed rootsR fixed endKey ρ' config hist pends ∧
       ListRel (fun (pend : Pend) (step : Key × Event) => pend.key = renameKey ρ step.1 ∧ pend.tag = tag ∧
-        ∀ processId, step.2.iterates processId = true → pend.event.iterates (ρ.name processId) = true) pends steps ∧
+        (∀ processId, step.2.iterates processId = true → pend.event.iterates (ρ.name processId) = true) ∧
+        (pend.event.unsettled = true → step.2.unsettled = true)) pends steps ∧
       edge.actors = steps.map (·.2.actor) ∧ steps.length ≤ fixed.chainFuel + 1 ∧ seen.get? endKey = some edge.target ∧
       (∀ processId processId', List.lookup processId edge.rename = some processId' →
         ρ'.name processId' = ρ.name processId) ∧
       (∀ actor actor', List.lookup actor edge.renamed = some actor' → actor'.rename ρ' = actor.rename ρ) ∧
       (∀ processId' ∈ endKey.tasks.map (·.1), ∃ processId, List.lookup processId edge.rename = some processId') ∧
       (∀ processId ∈ edge.iterates, ∃ step ∈ steps, step.2.iterates processId = true) ∧
-      (∀ step ∈ steps, step.2.actor = step.1.actor) := by
+      (∀ step ∈ steps, step.2.actor = step.1.actor) ∧
+      (∀ step ∈ steps, step.2.unsettled = true → edge.unsettled = true) := by
   obtain ⟨steps, last, lastHist, keyA, back, chained, bound, -, named, rfl, target, actors, iteratesE, rename,
-    renamedE⟩ := edgeOf_chain found
+    renamedE, unsettledE⟩ := edgeOf_chain found
   obtain ⟨reachable, explained, fitsK, state, tasks, finished, rfl, tasksV, permV, renamedK⟩ := covered
   have readyV := Config.Ready.perm ready permV
   obtain ⟨tasksX, stateD, tasksD, finishedD, rfl, timersD, tracks⟩ := Tracks.of_covered ignores rooted rootsBelow
@@ -2111,7 +2152,8 @@ theorem CoveredAt.hop {elapsed : PID → Nat → Nat} (ignores : ∀ processId p
   have backInjective : ∀ p q, back.name p = back.name q → p = q := fun _ _ same => Renaming.name_injective _ same
   refine ⟨pends, ρ', (step.1, step.2.1) :: steps, PendingTo.perm pending readyV.1 ⟨rfl, permV.symm, rfl, rfl⟩,
     related, by rw [actors]; simp, by simp; omega, target, fun processId processId' looked => ?_,
-    fun actor actor' looked => ?_, fun processId' inside => ?_, fun processId inside => ?_, chainedAll.actors⟩
+    fun actor actor' looked => ?_, fun processId' inside => ?_, fun processId inside => ?_, chainedAll.actors,
+    fun step' inside unsettled => ?_⟩
   · rw [rename] at looked
     obtain ⟨same, -⟩ := lookup_map_back looked
     rw [names, Renaming.comp_name, same]
@@ -2128,6 +2170,10 @@ theorem CoveredAt.hop {elapsed : PID → Nat → Nat} (ignores : ∀ processId p
     rcases inside.2 with first | ⟨step', mem, iterates⟩
     · exact ⟨_, List.mem_cons_self .., first⟩
     · exact ⟨_, List.mem_cons_of_mem _ mem, iterates⟩
+  · rw [unsettledE, List.any_eq_true]
+    rcases List.mem_cons.mp inside with rfl | later
+    · exact ⟨_, List.mem_cons_self .., unsettled⟩
+    · exact ⟨_, List.mem_cons_of_mem _ (List.mem_map.mpr ⟨_, later, rfl⟩), unsettled⟩
 
 /-- A stage whose key takes its forced step alone, with turns enough for its
 edge, moves to the key the edge leads to, the edge's steps pending after the
@@ -2154,17 +2200,20 @@ theorem Stage.hop {elapsed : PID → Nat → Nat} (ignores : ∀ processId proce
     ∃ more ρ' steps covered' margin', margin ≤ margin' ∧
       Stage trail elapsed rootsR fixed base n turns margin' slack shadow covered' (pends ++ more) endKey ρ' ∧
       ListRel (fun (pend : Pend) (step : Key × Event) => pend.key = renameKey ρ step.1 ∧ pend.tag = tag ∧
-        ∀ processId, step.2.iterates processId = true → pend.event.iterates (ρ.name processId) = true) more steps ∧
+        (∀ processId, step.2.iterates processId = true → pend.event.iterates (ρ.name processId) = true) ∧
+        (pend.event.unsettled = true → step.2.unsettled = true)) more steps ∧
       edge.actors = steps.map (·.2.actor) ∧ seen.get? endKey = some edge.target ∧
       (∀ processId processId', List.lookup processId edge.rename = some processId' →
         ρ'.name processId' = ρ.name processId) ∧
       (∀ actor actor', List.lookup actor edge.renamed = some actor' → actor'.rename ρ' = actor.rename ρ) ∧
       (∀ processId' ∈ endKey.tasks.map (·.1), ∃ processId, List.lookup processId edge.rename = some processId') ∧
       (∀ processId ∈ edge.iterates, ∃ step ∈ steps, step.2.iterates processId = true) ∧
-      (∀ step ∈ steps, step.2.actor = step.1.actor) := by
+      (∀ step ∈ steps, step.2.actor = step.1.actor) ∧
+      (∀ step ∈ steps, step.2.unsettled = true → edge.unsettled = true) := by
   have readyShadow := stage.shadowPath.steps.ready (readyBase turns)
   have readyCovered := stage.coveredPath.steps.ready (readyBase turns)
-  obtain ⟨more, ρ', steps, pending, related, actors, bound, target, renames, renamedA, named, iteratesE, actorsE⟩ :=
+  obtain ⟨more, ρ', steps, pending, related, actors, bound, target, renames, renamedA, named, iteratesE, actorsE,
+    unsettledE⟩ :=
     CoveredAt.hop ignores rootPids rooted (rootsBelow turns) (ghosts turns) (rootsChoose turns) stage.coveredAt readyCovered rebuilt picked
       found tag
   have length : more.length ≤ fixed.chainFuel + 1 := by
@@ -2174,7 +2223,7 @@ theorem Stage.hop {elapsed : PID → Nat → Nat} (ignores : ∀ processId proce
     (m := fixed.chainFuel + 1 + margin - more.length) (by rwa [Nat.add_sub_cancel' (by omega)])
   refine ⟨more, ρ', steps, (last, lastHist), fixed.chainFuel + 1 + margin - more.length, by omega,
     ⟨stage.shadowPath, stage.coveredPath.trans path, ?_, stage.below, stage.erased, stage.pending.append chain,
-      coveredAt⟩, related, actors, target, renames, renamedA, named, iteratesE, actorsE⟩
+      coveredAt⟩, related, actors, target, renames, renamedA, named, iteratesE, actorsE, unsettledE⟩
   have := stage.above
   simp only [List.length_append]
   rwa [Nat.add_assoc, Nat.add_sub_cancel' (by omega)]
@@ -2209,7 +2258,8 @@ theorem CoveredAt.through {elapsed : PID → Nat → Nat} (ignores : ∀ process
     (∃ edge ∈ edges, ∃ endKey pends ρ' eventD steps,
       PendingTo elapsed rootsR fixed endKey ρ' next (histStep config hist keyS event fixed.fresh) pends ∧
       ListRel (fun (pend : Pend) (step : Key × Event) => pend.key = renameKey ρ step.1 ∧ pend.tag = tag ∧
-        ∀ processId, step.2.iterates processId = true → pend.event.iterates (ρ.name processId) = true) pends steps ∧
+        (∀ processId, step.2.iterates processId = true → pend.event.iterates (ρ.name processId) = true) ∧
+        (pend.event.unsettled = true → step.2.unsettled = true)) pends steps ∧
       edge.actors = (eventD :: steps.map (·.2)).map Event.actor ∧ event.actor = eventD.actor.rename ρ ∧
       steps.length ≤ fixed.chainFuel ∧ seen.get? endKey = some edge.target ∧
       (∀ processId processId', List.lookup processId edge.rename = some processId' →
@@ -2217,7 +2267,9 @@ theorem CoveredAt.through {elapsed : PID → Nat → Nat} (ignores : ∀ process
       (∀ actor actor', List.lookup actor edge.renamed = some actor' → actor'.rename ρ' = actor.rename ρ) ∧
       (∀ processId' ∈ endKey.tasks.map (·.1), ∃ processId, List.lookup processId edge.rename = some processId') ∧
       (∀ processId ∈ edge.iterates, eventD.iterates processId = true ∨ ∃ step ∈ steps, step.2.iterates processId = true) ∧ (∀ step ∈ steps, step.2.actor = step.1.actor) ∧
-      ∀ processId, eventD.iterates processId = true → event.iterates (ρ.name processId) = true ∨ Idles config keyS) ∨
+      (∀ processId, eventD.iterates processId = true → event.iterates (ρ.name processId) = true ∨ Idles config keyS) ∧
+      (event.unsettled = true → edge.unsettled = true) ∧
+      (∀ step ∈ steps, step.2.unsettled = true → edge.unsettled = true)) ∨
     Idles config keyS ∧ CoveredAt elapsed rootsR fixed key ρ next (histStep config hist keyS event fixed.fresh) := by
   obtain ⟨reachable, explained, fitsK, state, tasks, finished, rfl, tasksV, permV, renamedK⟩ := covered
   have distinct : tasks.Pairwise fun entry entry' => entry.1 ≠ entry'.1 := reachable.2.1
@@ -2251,13 +2303,14 @@ theorem CoveredAt.through {elapsed : PID → Nat → Nat} (ignores : ∀ process
       nextDEq, tracks'⟩ | ⟨processId, task, rfl, inside, forever, tasks', rfl, tracks'⟩
   · obtain ⟨edge, edgeIn, endKey, foundE⟩ := edgeFor memD
     obtain ⟨steps, last, lastHist, keyA, back, chained, bound, -, named, rfl, target, actors, iteratesE, rename,
-      renamedE⟩ := edgeOf_chain foundE
+      renamedE, unsettledE⟩ := edgeOf_chain foundE
     obtain ⟨pends, ρ', pending, related, names⟩ := chain_pendingTo ignores rootPids ghosts tag chained named
       (Nat.le_trans bound (Nat.le_trans fixed.chainFuel_le enough)) nextDEq tracks' readyNextV
     have backInjective : ∀ p q, back.name p = back.name q → p = q := fun _ _ same => Renaming.name_injective _ same
     refine .inl ⟨edge, edgeIn, _, pends, ρ', eventD, steps, ?_, related, actors, ?_, bound, target,
       fun processId processId' looked => ?_, fun actor actor' looked => ?_, fun processId' inside => ?_,
-      fun processId inside => ?_, chained.actors, fun processId iterates => ?_⟩
+      fun processId inside => ?_, chained.actors, fun processId iterates => ?_, fun unsettled => ?_,
+      fun step' inside unsettled => ?_⟩
     · simp only [histStep]
       rw [histSame]
       exact PendingTo.perm pending readyNextV.1 (TaskPerm.configPerm_symm permNext)
@@ -2281,6 +2334,10 @@ theorem CoveredAt.through {elapsed : PID → Nat → Nat} (ignores : ∀ process
       refine .inl (iterates_of_tracks tracks memD (keyEq ▸ memV) (fun task inside forever same => idles ?_) iterates)
       obtain ⟨rfl, -⟩ := tagged_iterates memD iterates
       exact ⟨_, task, keyEq, permV.mem_iff.mpr inside, forever⟩
+    · rw [unsettledE, List.any_eq_true]
+      exact ⟨_, List.mem_cons_self .., unsettled_of_tracks tracks memD (keyEq ▸ memV) unsettled⟩
+    · rw [unsettledE, List.any_eq_true]
+      exact ⟨_, List.mem_cons_of_mem _ (List.mem_map.mpr ⟨_, inside, rfl⟩), unsettled⟩
   · -- A process waiting forever starts waiting: the key covers the configuration reached.
     have found : tasksV.lookup processId = some task := lookup_of_mem readyV.1.2.1 inside
     have stepped : hist.step state tasksV (.own processId) event fixed.fresh =
@@ -2573,19 +2630,48 @@ theorem iterates_back {elapsed : PID → Nat → Nat} {config next1 next next' :
     cases kept
     exact (tagged_own reachable.2.1 mem inside).1 iterating
 
+/-- A process's own step that starts its next turn with a state that has not
+settled still does after another forced step: the other step keeps its task. -/
+theorem unsettled_forth {elapsed : PID → Nat → Nat} {config next1 next next' : Config Term} {pend : Pend}
+    (reachable : config.Reachable elapsed) (memF : (pend.key, pend.event, next1, true) ∈ config.taggedSteps)
+    {key : Key} {event event' : Event} (step : config.stepOf key = some (event, next)) (differ : key ≠ pend.key)
+    (step' : next1.stepOf key = some (event', next')) (unsettled : event.unsettled = true) :
+    event'.unsettled = true := by
+  obtain ⟨state, tasks, finished, rfl⟩ := Config.Reachable.running memF
+  have reachable1 := reachable.step (Config.step_of_stepOf (reachable.stepOf memF))
+  obtain ⟨state1, tasks1, finished1, rfl⟩ := Config.running_of_stepOf step'
+  obtain ⟨forced, mem⟩ := Config.tagged_of_stepOf step
+  obtain ⟨forced', mem'⟩ := Config.tagged_of_stepOf step'
+  obtain ⟨processId, task, rfl, inside, unsettling⟩ := tagged_unsettled mem unsettled
+  obtain ⟨task1, inside1, same1⟩ := tagged_own_task mem'
+  have notWaiting : task.wait = none := by
+    obtain ⟨computation, finish, wait, loop⟩ := task
+    cases wait with
+    | none => rfl
+    | some => simp [Task.unsettling] at unsettling
+  rcases task_kept reachable.2 (reachable.stepOf memF) (klookup_of_mem reachable.2.1 inside) notWaiting
+      (fun same => differ same.symm) _ _ _ _ rfl with gone | kept
+  · rw [klookup_of_mem reachable1.2.1 inside1] at gone; cases gone
+  · rw [klookup_of_mem reachable1.2.1 inside1] at kept
+    cases kept
+    rw [same1]
+    exact unsettling
+
 /-- `PendingChain.push`, with where the steps pending end a process. -/
 theorem PendingChain.pushStop {elapsed : PID → Nat → Nat} {first last : Config Term} {pends : List Pend}
     (pending : PendingChain first pends last) :
     first.Ready elapsed → ∀ {key : Key} {event : Event} {next : Config Term},
       first.stepOf key = some (event, next) →
       (∃ pends', Pushed key true pends pends' ∧ PendingChain next pends' last ∧
-        StopMoves first pends key event next pends') ∨
+        StopMoves first pends key event next pends' ∧
+        (event.unsettled = true → ∃ pend ∈ pends, pend.key = key ∧ pend.event.unsettled = true)) ∨
       (∃ pends' event' last', Pushed key false pends pends' ∧ PendingChain next pends' last' ∧
-        last.stepOf key = some (event', last') ∧ StopMoves first pends key event next pends') := by
+        last.stepOf key = some (event', last') ∧ StopMoves first pends key event next pends' ∧
+        (event.unsettled = true → event'.unsettled = true)) := by
   induction pending with
   | nil =>
     intro _ key event next step
-    refine .inr ⟨[], event, next, .nil, .nil _, step, fun _ _ stops => ?_⟩
+    refine .inr ⟨[], event, next, .nil, .nil _, step, fun _ _ stops => ?_, id⟩
     obtain ⟨before, pend, after, -, -, same, -⟩ := stops
     simp at same
   | @forced config next1 last pend rest processId kind memF busy chain ih =>
@@ -2597,7 +2683,8 @@ theorem PendingChain.pushStop {elapsed : PID → Nat → Nat} {first last : Conf
       rw [stepF] at step
       simp only [Option.some.injEq, Prod.mk.injEq] at step
       obtain ⟨rfl, rfl⟩ := step
-      refine .inl ⟨rest, .pop rfl, chain, fun x index stops runs => ?_⟩
+      refine .inl ⟨rest, .pop rfl, chain, fun x index stops runs => ?_,
+        fun unsettled => ⟨pend, List.mem_cons_self .., rfl, unsettled⟩⟩
       rcases Stops.tail ready.1 memF stops with ⟨-, -, notRuns | iterates⟩ | ⟨index', rfl, stops'⟩
       · exact absurd runs notRuns
       · exact .inl iterates
@@ -2618,10 +2705,13 @@ theorem PendingChain.pushStop {elapsed : PID → Nat → Nat} {first last : Conf
         · rcases moves x index' stops' runs with iterates | ⟨index'', stops'', le, -⟩
           · exact .inl (iterates_back ready.1 memF step same stepped1 iterates)
           · exact .inr ⟨index'', stops'', by omega, .inl (by omega)⟩
-      rcases ih ready1 stepped1 with ⟨pends', pushed, chain', moves'⟩ |
-          ⟨pends', event', last', pushed, chain', atLast, moves'⟩
-      · exact .inl ⟨pends', .drop (Ne.symm same) pushed, chain', moves moves'⟩
-      · exact .inr ⟨pends', event', last', .drop (Ne.symm same) pushed, chain', atLast, moves moves'⟩
+      rcases ih ready1 stepped1 with ⟨pends', pushed, chain', moves', unsettledP⟩ |
+          ⟨pends', event', last', pushed, chain', atLast, moves', unsettledT⟩
+      · refine .inl ⟨pends', .drop (Ne.symm same) pushed, chain', moves moves', fun unsettled => ?_⟩
+        obtain ⟨found, mem, keyed, unsettled'⟩ := unsettledP (unsettled_forth ready.1 memF step same stepped1 unsettled)
+        exact ⟨found, List.mem_cons_of_mem _ mem, keyed, unsettled'⟩
+      · exact .inr ⟨pends', event', last', .drop (Ne.symm same) pushed, chain', atLast, moves moves',
+          fun unsettled => unsettledT (unsettled_forth ready.1 memF step same stepped1 unsettled)⟩
     · -- The step and the pending one commute: the pending one stays forced after the step.
       have keeps : (∀ processId', pend.event.iterates processId' = true → event''.iterates processId' = true) ∧
           (pend.key = .own processId → ∀ state tasks finished, next = .running state tasks finished false →
@@ -2653,6 +2743,20 @@ theorem PendingChain.pushStop {elapsed : PID → Nat → Nat} {first last : Conf
             rcases kind with k | k <;> rw [k] at own ⊢
             · exact absurd rfl own
             · simp)
+      have keepsU : event''.unsettled = true → pend.event.unsettled = true := by
+        intro unsettled
+        obtain ⟨stateN, tasksN, finishedN, rfl⟩ := Config.Reachable.running memLast
+        obtain ⟨processId', task', own', inside', unsettling⟩ := tagged_unsettled memLast unsettled
+        have memF' := memF
+        have memLast' := memLast
+        rw [own'] at memF' memLast'
+        obtain ⟨task, inside, insideN⟩ := own_task_kept ready.1 memF' step (own' ▸ same) memLast'
+        have reachableN := ready.1.step (Config.step_of_stepOf step)
+        obtain ⟨state, tasks, finished, rfl⟩ := Config.Reachable.running memF'
+        have equal := (lookup_of_mem reachableN.2.1 insideN).symm.trans (lookup_of_mem reachableN.2.1 inside')
+        simp only [Option.some.injEq] at equal
+        rw [tagged_own_unsettled ready.1.2.1 memF' inside, equal]
+        exact unsettling
       have moves : ∀ {pends'}, StopMoves next1 rest key other middle pends' →
           StopMoves config (pend :: rest) key event next (⟨pend.key, event'', pend.tag⟩ :: pends') := by
         intro pends' moves x index stops runs
@@ -2678,12 +2782,15 @@ theorem PendingChain.pushStop {elapsed : PID → Nat → Nat} {first last : Conf
             refine .inr ⟨index'' + 1, ⟨⟨pend.key, event'', pend.tag⟩ :: before, pend', after, middle', next', by rw [same']; rfl,
               by simp [length], .forced kind memLast keeps.2 chain', runs', mem', notRuns'⟩, by omega, .inr kept⟩
           · exact .inr ⟨0, stops0, by omega, .inl (by omega)⟩
-      rcases ih ready1 stepped1 with ⟨pends', pushed, chain', moves'⟩ |
-          ⟨pends', event', last', pushed, chain', atLast, moves'⟩
-      · exact .inl ⟨⟨pend.key, event'', pend.tag⟩ :: pends', .keep (Ne.symm same) rfl rfl keeps.1 pushed,
-          .forced kind memLast keeps.2 chain', moves moves'⟩
+      rcases ih ready1 stepped1 with ⟨pends', pushed, chain', moves', unsettledP⟩ |
+          ⟨pends', event', last', pushed, chain', atLast, moves', unsettledT⟩
+      · refine .inl ⟨⟨pend.key, event'', pend.tag⟩ :: pends', .keep (Ne.symm same) rfl rfl keeps.1 keepsU pushed,
+          .forced kind memLast keeps.2 chain', moves moves', fun unsettled => ?_⟩
+        obtain ⟨found, mem, keyed, unsettled'⟩ := unsettledP (unsettled_forth ready.1 memF step same stepped1 unsettled)
+        exact ⟨found, List.mem_cons_of_mem _ mem, keyed, unsettled'⟩
       · exact .inr ⟨⟨pend.key, event'', pend.tag⟩ :: pends', event', last',
-          .keep (Ne.symm same) rfl rfl keeps.1 pushed, .forced kind memLast keeps.2 chain', atLast, moves moves'⟩
+          .keep (Ne.symm same) rfl rfl keeps.1 keepsU pushed, .forced kind memLast keeps.2 chain', atLast, moves moves',
+          fun unsettled => unsettledT (unsettled_forth ready.1 memF step same stepped1 unsettled)⟩
 
 theorem runs_shift (slack : Nat) (config : Config Term) (processId : PID) :
     (config.shift slack).Runs processId ↔ config.Runs processId := by
@@ -2761,7 +2868,7 @@ theorem Pushed.length {key : Key} {popped : Bool} {pends pends' : List Pend} (pu
   induction pushed with
   | nil => simp
   | pop => simp
-  | keep _ _ _ _ _ ih => simp only [List.length_cons]; omega
+  | keep _ _ _ _ _ _ ih => simp only [List.length_cons]; omega
   | drop _ _ ih => simp only [List.length_cons]; omega
 
 theorem Steps.run {elapsed : PID → Nat → Nat} {fresh : PID → List Input → PID → Bool}
@@ -2792,13 +2899,15 @@ theorem Stage.advance {elapsed : PID → Nat → Nat} {rootsR : Nat → List (PI
       let shadow' := (next, histStep shadow.1 shadow.2 (trail.key n) (trail.event n) fixed.fresh)
       ((∃ pends', Pushed (trail.key n) true pends pends' ∧
         StopMoves shadow.1 pends (trail.key n) (trail.event n) next pends' ∧
-        Stage trail elapsed rootsR fixed base (n + 1) turns margin slack shadow' covered pends' key ρ) ∨
+        Stage trail elapsed rootsR fixed base (n + 1) turns margin slack shadow' covered pends' key ρ ∧
+        ((trail.event n).unsettled = true → ∃ pend ∈ pends, pend.key = trail.key n ∧ pend.event.unsettled = true)) ∨
       (∃ pends' event' last, Pushed (trail.key n) false pends pends' ∧
         StopMoves shadow.1 pends (trail.key n) (trail.event n) next pends' ∧
         covered.1.stepOf (trail.key n) = some (event', last) ∧
         ShiftSteps fixed.fresh (base turns) shadow' ∧ shadow'.1.Above (pends'.length + margin) ∧
         ConfigBelow (.above slack) (trail.config (n + 1)) shadow'.1 ∧
-        HistErased shadow'.2 (trail.hist fixed.fresh (n + 1)) ∧ PendingChain shadow'.1 pends' last)) := by
+        HistErased shadow'.2 (trail.hist fixed.fresh (n + 1)) ∧ PendingChain shadow'.1 pends' last ∧
+        ((trail.event n).unsettled = true → event'.unsettled = true))) := by
   have readyShadow := stage.shadowPath.steps.ready (readyBase turns)
   obtain ⟨eventsB, runB⟩ := baseRun turns
   obtain ⟨eventsS, runS⟩ := stage.shadowPath.steps.run (readyBase turns)
@@ -2813,15 +2922,15 @@ theorem Stage.advance {elapsed : PID → Nat → Nat} {rootsR : Nat → List (PI
   have above' : next.Above (pends.length + margin) :=
     Config.Above.step (by simpa [Nat.add_assoc] using stage.above) readyShadow.1 mem
   rcases stage.pending.pushStop readyShadow (readyShadow.1.stepOf mem) with
-    ⟨pends', pushed, chain, moves⟩ | ⟨pends', event', last, pushed, chain, atLast, moves⟩
+    ⟨pends', pushed, chain, moves, unsettledP⟩ | ⟨pends', event', last, pushed, chain, atLast, moves, unsettledT⟩
   · have length := pushed.length
     simp only [↓reduceIte] at length
-    exact .inl ⟨pends', pushed, moves, shadowPath', stage.coveredPath, above'.mono (by omega), shadowed'.below,
-      shadowed'.erased, chain, stage.coveredAt⟩
+    exact .inl ⟨pends', pushed, moves, ⟨shadowPath', stage.coveredPath, above'.mono (by omega), shadowed'.below,
+      shadowed'.erased, chain, stage.coveredAt⟩, unsettledP⟩
   · have length := pushed.length
     simp only [Bool.false_eq_true, ↓reduceIte, Nat.add_zero] at length
     exact .inr ⟨pends', event', last, pushed, moves, atLast, shadowPath', above'.mono (by omega), shadowed'.below,
-      shadowed'.erased, chain⟩
+      shadowed'.erased, chain, unsettledT⟩
 
 /-- A trail's step that goes through the forced steps pending, at a stage
 whose key explores every successor, with turns enough for an edge's chain:
@@ -2855,7 +2964,8 @@ theorem Stage.through {elapsed : PID → Nat → Nat} (ignores : ∀ processId p
     (∃ edge ∈ edges, ∃ endKey more ρ' eventD steps covered' margin', margin ≤ margin' ∧
       Stage trail elapsed rootsR fixed base (n + 1) turns margin' slack' shadow' covered' (pends' ++ more) endKey ρ' ∧
       ListRel (fun (pend : Pend) (step : Key × Event) => pend.key = renameKey ρ step.1 ∧ pend.tag = tag ∧
-        ∀ processId, step.2.iterates processId = true → pend.event.iterates (ρ.name processId) = true) more steps ∧
+        (∀ processId, step.2.iterates processId = true → pend.event.iterates (ρ.name processId) = true) ∧
+        (pend.event.unsettled = true → step.2.unsettled = true)) more steps ∧
       edge.actors = (eventD :: steps.map (·.2)).map Event.actor ∧ event.actor = eventD.actor.rename ρ ∧
       seen.get? endKey = some edge.target ∧
       (∀ processId processId', List.lookup processId edge.rename = some processId' →
@@ -2863,7 +2973,9 @@ theorem Stage.through {elapsed : PID → Nat → Nat} (ignores : ∀ processId p
       (∀ actor actor', List.lookup actor edge.renamed = some actor' → actor'.rename ρ' = actor.rename ρ) ∧
       (∀ processId' ∈ endKey.tasks.map (·.1), ∃ processId, List.lookup processId edge.rename = some processId') ∧
       (∀ processId ∈ edge.iterates, eventD.iterates processId = true ∨ ∃ step ∈ steps, step.2.iterates processId = true) ∧ (∀ step ∈ steps, step.2.actor = step.1.actor) ∧
-      ∀ processId, eventD.iterates processId = true → event.iterates (ρ.name processId) = true ∨ Idles covered.1 keyS) ∨
+      (∀ processId, eventD.iterates processId = true → event.iterates (ρ.name processId) = true ∨ Idles covered.1 keyS) ∧
+      (event.unsettled = true → edge.unsettled = true) ∧
+      (∀ step ∈ steps, step.2.unsettled = true → edge.unsettled = true)) ∨
     Idles covered.1 keyS ∧ (∃ covered', Stage trail elapsed rootsR fixed base (n + 1) turns (fixed.chainFuel + margin) slack' shadow' covered'
       pends' key ρ) := by
   have readyShadow' := shadowPath.steps.ready (readyBase turns)
@@ -2883,14 +2995,14 @@ theorem Stage.through {elapsed : PID → Nat → Nat} (ignores : ∀ processId p
   rcases CoveredAt.through ignores rootPids rooted (rootsBelow turns) (ghosts turns) (rootsChoose turns) stage.coveredAt readyCovered rebuilt
       mapped mem tag with
     ⟨edge, edgeIn, endKey, more, ρ', eventD, steps, pending, related, actors, actor, bound, target, renames, renamedA, named,
-      iteratesE, actorsE, iterates⟩ | ⟨idles, coveredAt⟩
+      iteratesE, actorsE, iterates, unsettledD, unsettledS⟩ | ⟨idles, coveredAt⟩
   · have length : more.length ≤ fixed.chainFuel := by rw [ListRel.length related]; exact bound
     obtain ⟨last', lastHist, chain', coveredAt', path, -⟩ := pending.chain readyLast.1
       (m := fixed.chainFuel + margin - more.length) (by rwa [Nat.add_sub_cancel' (by omega)])
     refine .inl ⟨edge, edgeIn, endKey, more, ρ', eventD, steps, (last', lastHist),
       fixed.chainFuel + margin - more.length, by omega,
       ⟨shadowPath, coveredPath'.trans path, ?_, below, erased, chain.append chain', coveredAt'⟩,
-      related, actors, actor, target, renames, renamedA, named, iteratesE, actorsE, iterates⟩
+      related, actors, actor, target, renames, renamedA, named, iteratesE, actorsE, iterates, unsettledD, unsettledS⟩
     simp only [List.length_append]
     rwa [Nat.add_assoc, Nat.add_sub_cancel' (by omega)]
   · exact .inr ⟨idles, _, shadowPath, coveredPath', above, below, erased, chain, coveredAt⟩
@@ -2916,7 +3028,7 @@ theorem Pushed.differs {key : Key} {pends pends' : List Pend} (pushed : Pushed k
   induction pushed with
   | nil => simp
   | pop => cases unpopped
-  | keep differ _ _ _ _ ih =>
+  | keep differ _ _ _ _ _ ih =>
     intro pend mem
     rcases List.mem_cons.mp mem with rfl | mem
     · exact differ
@@ -3042,7 +3154,8 @@ theorem PendingChain.through {elapsed : PID → Nat → Nat} {first last : Confi
     (mem : (key, event, next, forced) ∈ first.taggedSteps)
     (busy : ∀ processId, event ≠ .request processId (.choose []) none)
     {event' : Event} {last' : Config Term} (atLast : last.stepOf key = some (event', last')) :
-    ¬ Idles last key ∧ ∀ processId, event'.iterates processId = true → event.iterates processId = true := by
+    ¬ Idles last key ∧ (∀ processId, event'.iterates processId = true → event.iterates processId = true) ∧
+      (event.unsettled = true → event'.unsettled = true) := by
   obtain ⟨state, tasks, finished, rfl⟩ := Config.Reachable.running mem
   obtain ⟨stateL, tasksL, finishedL, rfl⟩ := Config.running_of_stepOf atLast
   obtain ⟨forcedL, memL⟩ := Config.tagged_of_stepOf atLast
@@ -3059,10 +3172,18 @@ theorem PendingChain.through {elapsed : PID → Nat → Nat} {first last : Confi
       | some => simp [Task.own] at owns
     rw [pending.task_same reachable (pushed.differs) insideS idle inside]
     exact insideS
-  refine ⟨fun ⟨processId, task, own, inside, forever⟩ => ?_, fun processId iterates => ?_⟩
+  refine ⟨fun ⟨processId, task, own, inside, forever⟩ => ?_, fun processId iterates => ?_, fun unsettled => ?_⟩
   · exact busy processId ((tagged_own reachable.2.1 (own ▸ mem) (same processId own task inside)).2 forever)
   · obtain ⟨own, task, inside, iterating⟩ := tagged_iterates memL iterates
     exact (tagged_own reachable.2.1 (own ▸ mem) (same processId own task inside)).1 iterating
+  · obtain ⟨processId, task, own, inside, unsettling⟩ := tagged_unsettled mem unsettled
+    subst own
+    obtain ⟨taskL, insideL, sameL⟩ := tagged_own_task memL
+    have equal := (lookup_of_mem reachable.2.1 (same processId rfl taskL insideL)).symm.trans
+      (lookup_of_mem reachable.2.1 inside)
+    simp only [Option.some.injEq] at equal
+    rw [sameL, equal]
+    exact unsettling
 
 /-- A process keeps its task through forced steps pending, none of them its
 own step or its handling of a signal. -/
@@ -3147,7 +3268,8 @@ def Micro.Link (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term))
 
 /-- The forced steps an edge adds as pending, tagged with the move. -/
 def NewPends (tag : Nat) (ρ : Renaming) (edge : Edge) (more : List Pend) : Prop :=
-  ∀ pend ∈ more, pend.tag = tag ∧ ∃ actor ∈ edge.actors, pend.key.actor = actor.rename ρ
+  ∀ pend ∈ more, pend.tag = tag ∧ (pend.event.unsettled = true → edge.unsettled = true) ∧
+    ∃ actor ∈ edge.actors, pend.key.actor = actor.rename ρ
 
 /-- The first forced step pending is kept, with its key, which the trail's
 step, if the move takes one, does not have. -/
@@ -3173,26 +3295,31 @@ def Moves (trail : Trail) (elapsed : PID → Nat → Nat) (roots : List (PID × 
       ∃ edge more, Micro.Link elapsed roots keys s s' edge ∧ s'.pends = s.pends ++ more ∧ NewPends tag s.ρ edge more ∧
         ∀ processId ∈ edge.iterates, ∃ pend ∈ more, pend.event.iterates (s.ρ.name processId) = true) ∨
     (s'.n = s.n + 1 ∧ s'.key = s.key ∧ s'.ρ = s.ρ ∧ s'.index = s.index ∧
-      Pushed (trail.key s.n) true s.pends s'.pends) ∨
+      Pushed (trail.key s.n) true s.pends s'.pends ∧
+      ((trail.event s.n).unsettled = true → ∃ pend ∈ s.pends, pend.key = trail.key s.n ∧ pend.event.unsettled = true)) ∨
     (s'.n = s.n + 1 ∧ ∃ edge pends' more, Micro.Link elapsed roots keys s s' edge ∧
       Pushed (trail.key s.n) false s.pends pends' ∧ s'.pends = pends' ++ more ∧ NewPends tag s.ρ edge more ∧
       (∃ actor ∈ edge.actors, (trail.event s.n).actor = actor.rename s.ρ) ∧
-      ∀ processId ∈ edge.iterates, (trail.event s.n).iterates (s.ρ.name processId) = true ∨
-        ∃ pend ∈ more, pend.event.iterates (s.ρ.name processId) = true))
+      (∀ processId ∈ edge.iterates, (trail.event s.n).iterates (s.ρ.name processId) = true ∨
+        ∃ pend ∈ more, pend.event.iterates (s.ρ.name processId) = true) ∧
+      ((trail.event s.n).unsettled = true → edge.unsettled = true)))
 
 /-- The steps an edge adds as pending, related to its steps. -/
 theorem newPends_of_rel {tag : Nat} {ρ : Renaming} {edge : Edge} {more : List Pend} {steps : List (Key × Event)}
     (related : ListRel (fun (pend : Pend) (step : Key × Event) => pend.key = renameKey ρ step.1 ∧ pend.tag = tag ∧
-      ∀ processId, step.2.iterates processId = true → pend.event.iterates (ρ.name processId) = true) more steps)
+      (∀ processId, step.2.iterates processId = true → pend.event.iterates (ρ.name processId) = true) ∧
+      (pend.event.unsettled = true → step.2.unsettled = true)) more steps)
     (actorsE : ∀ step ∈ steps, step.2.actor = step.1.actor)
-    (actors : ∀ step ∈ steps, step.2.actor ∈ edge.actors) :
+    (actors : ∀ step ∈ steps, step.2.actor ∈ edge.actors)
+    (unsettledE : ∀ step ∈ steps, step.2.unsettled = true → edge.unsettled = true) :
     NewPends tag ρ edge more ∧ ∀ processId, (∃ step ∈ steps, step.2.iterates processId = true) →
       ∃ pend ∈ more, pend.event.iterates (ρ.name processId) = true := by
   refine ⟨fun pend inside => ?_, fun processId ⟨step, inside, iterates⟩ => ?_⟩
-  · obtain ⟨step, inside', key, tagged, -⟩ := ListRel.mem related pend inside
-    refine ⟨tagged, step.2.actor, actors step inside', ?_⟩
+  · obtain ⟨step, inside', key, tagged, -, unsettledR⟩ := ListRel.mem related pend inside
+    refine ⟨tagged, fun unsettled => unsettledE step inside' (unsettledR unsettled), step.2.actor,
+      actors step inside', ?_⟩
     rw [key, renameKey_actor, actorsE step inside']
-  · obtain ⟨pend, inside', -, -, iterates'⟩ := ListRel.mem' related step inside
+  · obtain ⟨pend, inside', -, -, iterates', -⟩ := ListRel.mem' related step inside
     exact ⟨pend, inside', iterates' processId iterates⟩
 
 /-- Every stage moves: hopping when its key takes a forced step alone, else
@@ -3220,17 +3347,18 @@ theorem Micro.move {elapsed : PID → Nat → Nat} {roots : List (PID × Task Te
     have readyShifted := shifted.shadowPath.steps.ready (setting.readyBase _)
     obtain ⟨next, forced, mem, popped | through⟩ := Stage.advance setting.ghosts setting.baseRun setting.readyBase
       setting.explainedBase shifted
-    · obtain ⟨pends', pushed, moves, stage'⟩ := popped
+    · obtain ⟨pends', pushed, moves, stage', unsettledP⟩ := popped
       refine ⟨⟨s.n + 1, _, _, _, _, _, pends', s.key, s.ρ, s.index⟩, ⟨stage', indexed⟩, ?_,
-        .inr (.inl ⟨rfl, rfl, rfl, rfl, pushed⟩)⟩
+        .inr (.inl ⟨rfl, rfl, rfl, rfl, pushed, unsettledP⟩)⟩
       intro processId index stops runs
       rcases moves processId index (stopsShift _ _ stops) runs with iterates | ⟨index', stops', le, less | kept⟩
       · exact .inl ⟨rfl, iterates⟩
       · exact .inr ⟨index', le, stops', .inl less⟩
       · obtain ⟨pend, rest, pend', rest', same, same', differ, key⟩ := kept
         exact .inr ⟨index', le, stops', .inr ⟨pend, rest, pend', rest', same, same', key, fun _ => differ⟩⟩
-    · obtain ⟨pends', event', last, pushed, moves, atCovered, shadowPath, above, below, erased, chain⟩ := through
-      obtain ⟨notIdle, iteratesBack⟩ := shifted.pending.through readyShifted.1 pushed mem
+    · obtain ⟨pends', event', last, pushed, moves, atCovered, shadowPath, above, below, erased, chain,
+        unsettledT⟩ := through
+      obtain ⟨notIdle, iteratesBack, unsettledBack⟩ := shifted.pending.through readyShifted.1 pushed mem
         (fun processId => trail.never_idles s.n processId) atCovered
       have marginT : s.margin + fixed.chainFuel + 1 + 1 = fixed.chainFuel + (s.margin + 1) + 1 := by omega
       rw [marginT] at shifted
@@ -3241,14 +3369,14 @@ theorem Micro.move {elapsed : PID → Nat → Nat} {roots : List (PID × Task Te
           setting.rootsChoose setting.readyBase shifted rebuilt all atCovered shadowPath above' below erased chain
           tag with
         ⟨edge, edgeIn, endKey, more, ρ', eventD, steps, covered', margin', -, stage', related, actors, actor, target,
-          renames, renamedA, named, iteratesE, actorsE, iterates⟩ | ⟨idles, -⟩
+          renames, renamedA, named, iteratesE, actorsE, iterates, unsettledD, unsettledS⟩ | ⟨idles, -⟩
       · obtain ⟨newPends, newIterates⟩ := newPends_of_rel related actorsE (fun step inside => by
           rw [actors]; exact List.mem_map.mpr ⟨step.2, List.mem_cons_of_mem _ (List.mem_map.mpr ⟨step, inside, rfl⟩),
-            rfl⟩)
+            rfl⟩) unsettledS
         refine ⟨⟨s.n + 1, _, margin', _, _, covered', pends' ++ more, endKey, ρ', edge.target⟩, ⟨stage', target⟩,
           ?_, .inr (.inr ⟨rfl, edge, pends', more, ⟨configK, edges, ⟨histK, rebuilt⟩, foundK, edgeIn, rfl, renames,
             renamedA, named⟩, pushed, rfl, newPends, ⟨eventD.actor, by rw [actors]; exact List.mem_cons_self .., ?_⟩,
-            fun processId inside => ?_⟩)⟩
+            fun processId inside => ?_, fun unsettled => unsettledD (unsettledT unsettled)⟩)⟩
         · intro processId index stops runs
           rcases moves processId index (stopsShift _ _ stops) runs with iterates | ⟨index', stops', le, less | kept⟩
           · exact .inl ⟨rfl, iterates⟩
@@ -3275,10 +3403,10 @@ theorem Micro.move {elapsed : PID → Nat → Nat} {roots : List (PID × Task Te
     have marginEq : s.margin + (fixed.chainFuel + 2) = fixed.chainFuel + 1 + (s.margin + 1) := by omega
     rw [marginEq] at shifted
     obtain ⟨more, ρ', steps, covered', margin', -, stage', related, actors, target, renames, renamedA, named, iteratesE,
-      actorsE⟩ := Stage.hop setting.ignores setting.rootPids setting.rooted setting.rootsBelow setting.ghosts
+      actorsE, unsettledE⟩ := Stage.hop setting.ignores setting.rootPids setting.rooted setting.rootsBelow setting.ghosts
         setting.rootsChoose setting.readyBase shifted rebuilt picked foundE tag
     obtain ⟨newPends, newIterates⟩ := newPends_of_rel related actorsE (fun step inside => by
-      rw [actors]; exact List.mem_map.mpr ⟨step, inside, rfl⟩)
+      rw [actors]; exact List.mem_map.mpr ⟨step, inside, rfl⟩) unsettledE
     refine ⟨⟨s.n, _, margin', _, _, covered', s.pends ++ more, endKey, ρ', edge.target⟩, ⟨stage', target⟩, ?_,
       .inl ⟨rfl, allEdges, ?_, edge, more, ⟨configK, [edge], ⟨histK, rebuilt⟩, foundK, List.mem_singleton_self _, rfl,
         renames, renamedA, named⟩, rfl, newPends, fun processId inside => newIterates processId (iteratesE processId inside)⟩⟩
@@ -3303,7 +3431,8 @@ step pending was added by an edge taken before. -/
 
 /-- A move that takes a forced step pending, at the same key. -/
 def Micro.Pop (trail : Trail) (s s' : Micro) : Prop :=
-  s'.n = s.n + 1 ∧ s'.key = s.key ∧ s'.ρ = s.ρ ∧ s'.index = s.index ∧ Pushed (trail.key s.n) true s.pends s'.pends
+  s'.n = s.n + 1 ∧ s'.key = s.key ∧ s'.ρ = s.ρ ∧ s'.index = s.index ∧ Pushed (trail.key s.n) true s.pends s'.pends ∧
+    ((trail.event s.n).unsettled = true → ∃ pend ∈ s.pends, pend.key = trail.key s.n ∧ pend.event.unsettled = true)
 
 /-- A move along an edge of the key: the edge has the actor of the trail's
 step, when the move takes one, each process that starts its next turn along it
@@ -3315,6 +3444,7 @@ def Micro.Along (trail : Trail) (elapsed : PID → Nat → Nat) (roots : List (P
     (s'.n = s.n + 1 → ∃ actor ∈ edge.actors, (trail.event s.n).actor = actor.rename s.ρ) ∧
     (∀ processId ∈ edge.iterates, (s'.n = s.n + 1 ∧ (trail.event s.n).iterates (s.ρ.name processId) = true) ∨
       ∃ pend ∈ s'.pends, pend.event.iterates (s.ρ.name processId) = true) ∧
+    (s'.n = s.n + 1 → (trail.event s.n).unsettled = true → edge.unsettled = true) ∧
     ∃ pends' more, (pends' = s.pends ∨ Pushed (trail.key s.n) false s.pends pends') ∧ s'.pends = pends' ++ more ∧
       NewPends tag s.ρ edge more
 
@@ -3329,13 +3459,14 @@ theorem Moves.taken {trail : Trail} {elapsed : PID → Nat → Nat} {roots : Lis
     {s s' : Micro} (moves : Moves trail elapsed roots fixed seen keys tag s s') :
     ∃ choice, Micro.Taken trail elapsed roots keys tag s s' choice := by
   obtain ⟨-, ⟨same, -, -, edge, more, link, sameP, newPends, iterates⟩ | pop |
-    ⟨same, edge, pends', more, link, pushed, sameP, newPends, actor, iterates⟩⟩ := moves
-  · refine ⟨some edge, link, fun next => by omega, fun processId inside => .inr ?_, s.pends, more, .inl rfl, sameP,
-      newPends⟩
+    ⟨same, edge, pends', more, link, pushed, sameP, newPends, actor, iterates, unsettled⟩⟩ := moves
+  · refine ⟨some edge, link, fun next => by omega, fun processId inside => .inr ?_, fun next => absurd next (by omega),
+      s.pends, more, .inl rfl, sameP, newPends⟩
     obtain ⟨pend, mem, iterates'⟩ := iterates processId inside
     exact ⟨pend, by rw [sameP]; exact List.mem_append_right _ mem, iterates'⟩
   · exact ⟨none, pop⟩
-  · refine ⟨some edge, link, fun _ => actor, fun processId inside => ?_, pends', more, .inr pushed, sameP, newPends⟩
+  · refine ⟨some edge, link, fun _ => actor, fun processId inside => ?_, fun _ => unsettled, pends', more, .inr pushed,
+      sameP, newPends⟩
     rcases iterates processId inside with first | ⟨pend, mem, iterates'⟩
     · exact .inl ⟨same, first⟩
     · exact .inr ⟨pend, by rw [sameP]; exact List.mem_append_right _ mem, iterates'⟩
@@ -3366,14 +3497,15 @@ theorem Micro.moves {elapsed : PID → Nat → Nat} {roots : List (PID × Task T
 /-- The forced steps pending after a step pushed through them were pending
 before it, with their keys and tags. -/
 theorem Pushed.kept {key : Key} {popped : Bool} {pends pends' : List Pend} (pushed : Pushed key popped pends pends') :
-    ∀ pend' ∈ pends', ∃ pend ∈ pends, pend.key = pend'.key ∧ pend.tag = pend'.tag := by
+    ∀ pend' ∈ pends', ∃ pend ∈ pends, pend.key = pend'.key ∧ pend.tag = pend'.tag ∧
+      (pend'.event.unsettled = true → pend.event.unsettled = true) := by
   induction pushed with
   | nil => simp
-  | pop => exact fun pend' inside => ⟨pend', List.mem_cons_of_mem _ inside, rfl, rfl⟩
-  | keep _ key tag _ _ ih =>
+  | pop => exact fun pend' inside => ⟨pend', List.mem_cons_of_mem _ inside, rfl, rfl, id⟩
+  | keep _ key tag _ unsettled _ ih =>
     intro pend' inside
     rcases List.mem_cons.mp inside with rfl | inside
-    · exact ⟨_, List.mem_cons_self .., key.symm, tag.symm⟩
+    · exact ⟨_, List.mem_cons_self .., key.symm, tag.symm, unsettled⟩
     · obtain ⟨pend, inside', same⟩ := ih pend' inside
       exact ⟨pend, List.mem_cons_of_mem _ inside', same⟩
   | drop _ _ ih =>
@@ -3394,6 +3526,7 @@ theorem Micro.tags {edgeAt : Nat → Option Edge}
     (taken : ∀ i, Micro.Taken trail elapsed roots keys i (micro i) (micro (i + 1)) (edgeAt i))
     (empty : (micro 0).pends = []) :
     ∀ i, ∀ pend ∈ (micro i).pends, pend.tag < i ∧ ∃ edge, edgeAt pend.tag = some edge ∧
+      (pend.event.unsettled = true → edge.unsettled = true) ∧
       ∃ actor ∈ edge.actors, pend.key.actor = actor.rename (micro pend.tag).ρ := by
   intro i
   induction i with
@@ -3402,29 +3535,32 @@ theorem Micro.tags {edgeAt : Nat → Option Edge}
     intro pend inside
     have older : ∀ pends', (pends' = (micro i).pends ∨ ∃ popped, Pushed (trail.key (micro i).n) popped
         (micro i).pends pends') → pend ∈ pends' → pend.tag < i + 1 ∧ ∃ edge, edgeAt pend.tag = some edge ∧
+          (pend.event.unsettled = true → edge.unsettled = true) ∧
           ∃ actor ∈ edge.actors, pend.key.actor = actor.rename (micro pend.tag).ρ := by
       intro pends' kept mem
-      obtain ⟨pend', inside', key, tag⟩ : ∃ pend' ∈ (micro i).pends, pend'.key = pend.key ∧ pend'.tag = pend.tag := by
+      obtain ⟨pend', inside', key, tag, unsettledK⟩ : ∃ pend' ∈ (micro i).pends, pend'.key = pend.key ∧
+          pend'.tag = pend.tag ∧ (pend.event.unsettled = true → pend'.event.unsettled = true) := by
         rcases kept with rfl | ⟨popped, pushed⟩
-        · exact ⟨pend, mem, rfl, rfl⟩
+        · exact ⟨pend, mem, rfl, rfl, id⟩
         · exact pushed.kept pend mem
-      obtain ⟨less, rest⟩ := ih pend' inside'
+      obtain ⟨less, edge, chosenE, unsettledE, rest⟩ := ih pend' inside'
       rw [key, tag] at rest
-      exact ⟨by omega, rest⟩
+      rw [tag] at chosenE
+      exact ⟨by omega, edge, chosenE, fun unsettled => unsettledE (unsettledK unsettled), rest⟩
     have taken' := taken i
     revert taken'
     cases chosen : edgeAt i with
     | none =>
       intro pop
-      exact older _ (.inr ⟨true, pop.2.2.2.2⟩) inside
+      exact older _ (.inr ⟨true, pop.2.2.2.2.1⟩) inside
     | some edge =>
-      rintro ⟨-, -, -, pends', more, kept, same, newPends⟩
+      rintro ⟨-, -, -, -, pends', more, kept, same, newPends⟩
       rw [same] at inside
       rcases List.mem_append.mp inside with old | new
       · exact older pends' (kept.imp_right fun pushed => ⟨false, pushed⟩) old
-      · obtain ⟨tagged, actor, inside', named⟩ := newPends pend new
+      · obtain ⟨tagged, unsettledN, actor, inside', named⟩ := newPends pend new
         rw [tagged]
-        exact ⟨by omega, edge, chosen, actor, inside', named⟩
+        exact ⟨by omega, edge, chosen, unsettledN, actor, inside', named⟩
 
 /-- Each move takes the trail one step at most. -/
 theorem Micro.n_succ (moves : ∀ i, Moves trail elapsed roots fixed seen keys i (micro i) (micro (i + 1))) (i : Nat) :
@@ -3506,7 +3642,7 @@ theorem Micro.links {edgeAt : Nat → Option Edge}
     intro i le
     have pop := taken i
     rw [popped i le] at pop
-    simpa using pop.2.2.2.2.length
+    simpa using pop.2.2.2.2.1.length
   have descends : ∀ k, (micro (start + k)).pends.length + k ≤ (micro start).pends.length := by
     intro k
     induction k with
@@ -3811,7 +3947,7 @@ theorem Pushed.lastOld {key : Key} {popped : Bool} {pends pends' : List Pend} (p
       obtain ⟨rfl, rfl⟩ := same
       simp only [List.length_cons] at length
       exact .inr ⟨others.length, by omega, ⟨others, last, after, rfl, rfl, older, newer⟩, .inl (by omega)⟩
-  | @keep pend pend' rest rest' popped' differ key' tag' _ pushed' ih =>
+  | @keep pend pend' rest rest' popped' differ key' tag' _ _ pushed' ih =>
     obtain ⟨before, last, after, same, length, older, newer⟩ := old
     cases before with
     | nil =>
@@ -3819,7 +3955,7 @@ theorem Pushed.lastOld {key : Key} {popped : Bool} {pends pends' : List Pend} (p
       obtain ⟨rfl, rfl⟩ := same
       refine .inr ⟨0, by omega, ⟨[], pend', rest', rfl, rfl, by rw [tag']; exact older, fun q inside => ?_⟩,
         .inr ⟨pend, rest, pend', rest', rfl, rfl, differ, key'⟩⟩
-      obtain ⟨q', inside', -, same⟩ := pushed'.kept q inside
+      obtain ⟨q', inside', -, same, -⟩ := pushed'.kept q inside
       rw [← same]; exact newer q' inside'
     | cons first others =>
       simp only [List.cons_append, List.cons.injEq] at same
@@ -3843,7 +3979,7 @@ theorem Pushed.lastOld {key : Key} {popped : Bool} {pends pends' : List Pend} (p
       simp only [List.nil_append, List.cons.injEq] at same
       obtain ⟨rfl, rfl⟩ := same
       refine .inl fun q inside => ?_
-      obtain ⟨q', inside', -, same⟩ := pushed'.kept q inside
+      obtain ⟨q', inside', -, same, -⟩ := pushed'.kept q inside
       rw [← same]; exact newer q' inside'
     | cons first others =>
       simp only [List.cons_append, List.cons.injEq] at same
@@ -3879,17 +4015,17 @@ theorem Micro.flush (setting : Setting elapsed roots rootsR fixed computation ba
   have origin : ∀ i, ∀ pend' ∈ (micro (i + 1)).pends,
       (∃ pend ∈ (micro i).pends, pend.tag = pend'.tag) ∨ pend'.tag = i := by
     intro i pend' inside
-    obtain ⟨-, ⟨-, -, -, edge, more, -, same, newPends, -⟩ | ⟨-, -, -, -, pushed⟩ |
+    obtain ⟨-, ⟨-, -, -, edge, more, -, same, newPends, -⟩ | ⟨-, -, -, -, pushed, -⟩ |
       ⟨-, edge, pends', more, -, pushed, same, newPends, -⟩⟩ := moves i
     · rw [same] at inside
       rcases List.mem_append.mp inside with old | new
       · exact .inl ⟨pend', old, rfl⟩
       · exact .inr (newPends pend' new).1
-    · obtain ⟨pend, inside', -, tagged⟩ := pushed.kept pend' inside
+    · obtain ⟨pend, inside', -, tagged, -⟩ := pushed.kept pend' inside
       exact .inl ⟨pend, inside', tagged⟩
     · rw [same] at inside
       rcases List.mem_append.mp inside with old | new
-      · obtain ⟨pend, inside', -, tagged⟩ := pushed.kept pend' old
+      · obtain ⟨pend, inside', -, tagged, -⟩ := pushed.kept pend' old
         exact .inl ⟨pend, inside', tagged⟩
       · exact .inr (newPends pend' new).1
   have stays : ∀ i, tag ≤ i → (∀ pend ∈ (micro i).pends, tag ≤ pend.tag) →
@@ -3904,7 +4040,7 @@ theorem Micro.flush (setting : Setting elapsed roots rootsR fixed computation ba
       intro i le index old
       have newer : ∀ edge more, NewPends i (micro i).ρ edge more → ∀ pend ∈ more, tag ≤ pend.tag :=
         fun edge more newPends pend inside => by rw [(newPends pend inside).1]; exact le
-      obtain ⟨-, ⟨same, -, -, edge, more, -, sameP, newPends, -⟩ | ⟨same, -, -, -, pushed⟩ |
+      obtain ⟨-, ⟨same, -, -, edge, more, -, sameP, newPends, -⟩ | ⟨same, -, -, -, pushed, -⟩ |
         ⟨same, edge, pends', more, -, pushed, sameP, newPends, -⟩⟩ := moves i
       · refine .inr ⟨index, Nat.le_refl _, by rw [sameP]; exact old.append (newer edge more newPends), .inr ?_⟩
         obtain ⟨before, last, after, sameO, -⟩ := old

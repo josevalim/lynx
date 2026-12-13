@@ -126,9 +126,9 @@ theorem handleCall_locked (d : Dispatcher) (plain : d.histories = false) (reques
 
 /-- The law's invariant holds of `Locked` states. -/
 theorem locked_holds {state : Term} (most : Term) (holds : Locked state) :
-    Elixir.LockProofsTest.«queues_only_while_held:invariant:lock/3» most state .nil = .ok Term.true := by
+    Elixir.LockProofsTest.«queues_only_while_held:invariants:lock/3» most state .nil = .ok Term.true := by
   obtain ⟨entries, holder, waiting, rfl, holderOf, waitingOf, empty, held, froms⟩ := holds
-  unfold Elixir.LockProofsTest.«queues_only_while_held:invariant:lock/3»
+  unfold Elixir.LockProofsTest.«queues_only_while_held:invariants:lock/3»
   dsimp only
   simp only [holderOf, waitingOf]
   rcases held with rfl | ⟨pid, tag, rfl⟩

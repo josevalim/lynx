@@ -773,7 +773,7 @@ inductive Task.WaitsForever : Task α → Prop
 has turns left. -/
 def Loop.Turning : Loop β → Prop
   | .top _ => True
-  | .turns (_ + 1) _ => True
+  | .turns (_ + 1) .. => True
   | _ => False
 
 /-- Whether a loop iterates by turns: it has not started, or is in its turns,
@@ -860,14 +860,14 @@ theorem State.request_continue {β : Type} {state state' : State} {processId : P
     | task => task
   | .start remaining argument => match task with
     | ⟨.request query next, finish, none, .top _⟩ => match query with
-      | .iterate _ _ => ⟨next argument, finish, none, .turns remaining next⟩
+      | .iterate _ _ => ⟨next argument, finish, none, .turns remaining next argument⟩
       | _ => task
     | task => task
   | .turn remaining argument => match task with
-    | ⟨_, finish, _, .turns _ body⟩ => ⟨body argument, finish, none, .turns remaining body⟩
+    | ⟨_, finish, _, .turns _ body _⟩ => ⟨body argument, finish, none, .turns remaining body argument⟩
     | task => task
-  | .idle _ => match task with
-    | ⟨_, finish, _, .turns _ body⟩ => ⟨Loop.idle, finish, none, .turns 0 body⟩
+  | .idle argument => match task with
+    | ⟨_, finish, _, .turns _ body _⟩ => ⟨Loop.idle, finish, none, .turns 0 body argument⟩
     | task => task
 
 theorem selectMessage_select {select : Sender → Term → Option β} :
@@ -888,8 +888,8 @@ when the request starts one, or the value. -/
 @[expose] public def Loop.input (loop : Loop β) (query : Request) (value : Term) : Input :=
   match query, loop with
   | .iterate fuel argument, .top chosen => .start (chosen.getD fuel) argument
-  | .iterate _ argument, .turns (remaining + 1) _ => .turn remaining argument
-  | .iterate _ argument, .turns 0 _ => .idle argument
+  | .iterate _ argument, .turns (remaining + 1) .. => .turn remaining argument
+  | .iterate _ argument, .turns 0 .. => .idle argument
   | _, _ => .reply value
 
 /-- What a process takes in at its own step. -/
@@ -1184,7 +1184,7 @@ public abbrev Hist := List (PID × PID × List Input × UInt64)
   inputs.foldr (fun input task => task.replay elapsed input) root
 
 /-- Whether a task is in the turns of its loop. -/
-def Task.Looping (task : Task α) : Prop := ∃ remaining body, task.loop = .turns remaining body
+def Task.Looping (task : Task α) : Prop := ∃ remaining body argument, task.loop = .turns remaining body argument
 
 /-- The inputs from the turn that started a process's loop, since the process
 was spawned: those before its latest later turn, or from its first turn. -/
@@ -1235,18 +1235,18 @@ def Anchored (elapsed : PID → Nat → Nat) (root : Task α) (inputs : List Inp
 /-- A later turn of a task in the turns of its loop goes on from its body. -/
 private theorem replay_turn (elapsed : PID → Nat → Nat) {β : Type} {computation : Result β}
     {finish : Except Exception β → Option (Except Exception α)} {wait : Option (Wait × (Term → Result β))}
-    {remaining₀ : Nat} {body : Term → Result β} (remaining : Nat) (argument : Term) :
-    Task.replay elapsed ⟨computation, finish, wait, .turns remaining₀ body⟩ (.turn remaining argument) =
-      ⟨body argument, finish, none, .turns remaining body⟩ := by
+    {remaining₀ : Nat} {body : Term → Result β} {argument₀ : Term} (remaining : Nat) (argument : Term) :
+    Task.replay elapsed ⟨computation, finish, wait, .turns remaining₀ body argument₀⟩ (.turn remaining argument) =
+      ⟨body argument, finish, none, .turns remaining body argument⟩ := by
   cases computation <;> cases wait <;> rfl
 
 /-- A later turn of a task that is not in the turns of its loop does nothing. -/
 private theorem replay_turn_other (elapsed : PID → Nat → Nat) {task : Task α}
-    (other : ∀ remaining body, task.loop ≠ .turns remaining body) (remaining : Nat) (argument : Term) :
-    task.replay elapsed (.turn remaining argument) = task := by
+    (other : ∀ remaining body argument, task.loop ≠ .turns remaining body argument) (remaining : Nat)
+    (argument : Term) : task.replay elapsed (.turn remaining argument) = task := by
   rcases task with ⟨computation, finish, wait, loop⟩
   cases loop with
-  | turns remaining₀ body => exact absurd rfl (other remaining₀ body)
+  | turns remaining₀ body argument₀ => exact absurd rfl (other remaining₀ body argument₀)
   | top => cases computation <;> cases wait <;> rfl
   | within => cases computation <;> cases wait <;> rfl
 
@@ -1257,34 +1257,34 @@ private theorem replay_turn_turn (elapsed : PID → Nat → Nat) (task : Task α
       task.replay elapsed (.turn remaining' argument') := by
   rcases task with ⟨computation, finish, wait, loop⟩
   cases loop with
-  | turns remaining₀ body => rw [replay_turn, replay_turn, replay_turn]
+  | turns remaining₀ body argument₀ => rw [replay_turn, replay_turn, replay_turn]
   | top =>
-    rw [replay_turn_other (task := ⟨computation, finish, wait, .top _⟩) elapsed (by intro _ _ same; cases same)]
+    rw [replay_turn_other (task := ⟨computation, finish, wait, .top _⟩) elapsed (by intro _ _ _ same; cases same)]
   | within =>
-    rw [replay_turn_other (task := ⟨computation, finish, wait, .within _⟩) elapsed (by intro _ _ same; cases same)]
+    rw [replay_turn_other (task := ⟨computation, finish, wait, .within _⟩) elapsed (by intro _ _ _ same; cases same)]
 
 /-- Other inputs than a spawn's keep a task in the turns of its loop, with
 the same body and end. -/
 private theorem replay_keeps_loop (elapsed : PID → Nat → Nat) {β : Type} {computation : Result β}
     {finish : Except Exception β → Option (Except Exception α)} {wait : Option (Wait × (Term → Result β))}
-    {remaining₀ : Nat} {body : Term → Result β} {input : Input} (notChild : input ≠ .child) :
-    ∃ computation' wait' remaining',
-      Task.replay elapsed ⟨computation, finish, wait, .turns remaining₀ body⟩ input =
-        ⟨computation', finish, wait', .turns remaining' body⟩ := by
+    {remaining₀ : Nat} {body : Term → Result β} {argument₀ : Term} {input : Input} (notChild : input ≠ .child) :
+    ∃ computation' wait' remaining' argument',
+      Task.replay elapsed ⟨computation, finish, wait, .turns remaining₀ body argument₀⟩ input =
+        ⟨computation', finish, wait', .turns remaining' body argument'⟩ := by
   cases input
   case child => exact absurd rfl notChild
   case continued staged =>
-    cases staged <;> cases computation <;> cases wait <;> exact ⟨_, _, _, rfl⟩
+    cases staged <;> cases computation <;> cases wait <;> exact ⟨_, _, _, _, rfl⟩
   all_goals
     cases computation <;> cases wait <;>
       first
-        | exact ⟨_, _, _, rfl⟩
+        | exact ⟨_, _, _, _, rfl⟩
         | skip
   all_goals
     rename_i query next
     first
-      | (cases query <;> first | exact ⟨_, _, _, rfl⟩ | (rcases remaining₀ with _ | _ <;> exact ⟨_, _, _, rfl⟩))
-      | (simp only [Task.replay]; first | exact ⟨_, _, _, rfl⟩ | (split <;> exact ⟨_, _, _, rfl⟩))
+      | (cases query <;> first | exact ⟨_, _, _, _, rfl⟩ | (rcases remaining₀ with _ | _ <;> exact ⟨_, _, _, _, rfl⟩))
+      | (simp only [Task.replay]; first | exact ⟨_, _, _, _, rfl⟩ | (split <;> exact ⟨_, _, _, _, rfl⟩))
 
 /-- Other inputs than a spawn's keep a task in the turns of its loop, with
 the same body to go on from. -/
@@ -1295,13 +1295,14 @@ private theorem replay_looping (elapsed : PID → Nat → Nat) {task : Task α} 
         task.replay elapsed (.turn remaining argument) := by
   rcases task with ⟨computation, finish, wait, loop⟩
   cases loop with
-  | top => obtain ⟨_, _, same⟩ := looping; cases same
-  | within => obtain ⟨_, _, same⟩ := looping; cases same
-  | turns remaining₀ body =>
-  obtain ⟨computation', wait', remaining', replayed⟩ := replay_keeps_loop elapsed
-    (computation := computation) (finish := finish) (wait := wait) (remaining₀ := remaining₀) (body := body) notChild
+  | top => obtain ⟨_, _, _, same⟩ := looping; cases same
+  | within => obtain ⟨_, _, _, same⟩ := looping; cases same
+  | turns remaining₀ body argument₀ =>
+  obtain ⟨computation', wait', remaining', argument', replayed⟩ := replay_keeps_loop elapsed
+    (computation := computation) (finish := finish) (wait := wait) (remaining₀ := remaining₀) (body := body)
+    (argument₀ := argument₀) notChild
   rw [replayed]
-  exact ⟨⟨_, _, rfl⟩, fun _ _ => by rw [replay_turn, replay_turn]⟩
+  exact ⟨⟨_, _, _, rfl⟩, fun _ _ => by rw [replay_turn, replay_turn]⟩
 
 /-- Every task is its first task replaying the inputs its history holds. -/
 def Explained (elapsed : PID → Nat → Nat) (roots : List (PID × Task α)) (tasks : List (PID × Task α))
@@ -1509,7 +1510,7 @@ private theorem Task.continues_ownInput (state : State) (processId : PID) (task 
 /-- A process in the turns of its loop, waiting forever with its turn's end
 and body. -/
 def Task.idleOf : Task α → Task α
-  | ⟨_, finish, _, .turns _ body⟩ => ⟨Loop.idle, finish, none, .turns 0 body⟩
+  | ⟨_, finish, _, .turns _ body argument⟩ => ⟨Loop.idle, finish, none, .turns 0 body argument⟩
   | task => task
 
 /-- A turn with none left goes on as a turn does, but waits forever. -/
@@ -1526,11 +1527,11 @@ private theorem replay_idle_looping (elapsed : PID → Nat → Nat) {task : Task
         task.replay elapsed (.turn remaining argument') := by
   rcases task with ⟨computation, finish, wait, loop⟩
   cases loop with
-  | turns remaining₀ body =>
-    exact ⟨by cases computation <;> cases wait <;> exact ⟨0, body, rfl⟩,
+  | turns remaining₀ body argument₀ =>
+    exact ⟨by cases computation <;> cases wait <;> exact ⟨0, body, argument, rfl⟩,
       fun _ _ => by cases computation <;> cases wait <;> rfl⟩
-  | top => obtain ⟨_, _, same⟩ := looping; cases same
-  | within => obtain ⟨_, _, same⟩ := looping; cases same
+  | top => obtain ⟨_, _, _, same⟩ := looping; cases same
+  | within => obtain ⟨_, _, _, same⟩ := looping; cases same
 
 /-- Only a choice is answered by waiting for one. -/
 private theorem State.request_wait_choose {β : Type} {state state' : State} {processId : PID}

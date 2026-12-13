@@ -392,12 +392,12 @@ defmodule Lynx.Case do
   reserving, and its item never came back. The shop ends with one item
   sold and nothing on the shelf.
 
-  A law can state a few different kinds of conditions:
+  Bounded laws can state a few different kinds of conditions:
 
-    * `:ensures` - holds at the end of every run, as in the example above
-    * `:reaches` - holds at the end of some run, which shows an outcome is
+    * `:ensures` — holds at the end of every run, as in the example above
+    * `:reaches` — holds at the end of some run, which shows an outcome is
       possible, such as each side of a race
-    * `:invariants` - holds of each server every time one of its callbacks
+    * `:invariants` — holds of each server every time one of its callbacks
       returns, reading its state and, optionally, its history (more on that later)
 
   Let's learn each option in detail.
@@ -426,7 +426,7 @@ defmodule Lynx.Case do
         * `:infinity` — any number of turns, instances, and call depth, proving
           `:invariants` by manual induction.
 
-    * `:invariants` (optional; required for `bound: :infinity`) — a keyword
+    * `:invariants` (required for `bound: :infinity`) — a keyword
       list mapping server names to boolean expressions over that server's
       `state`, its `history` (when `:history` is enabled), and the law's
       arguments:
@@ -437,9 +437,9 @@ defmodule Lynx.Case do
       process dictionary, or sending/receiving messages).
 
     * `:history` (optional) — enables per-server event histories, exposed as
-      `history` in `:invariants` and under the `:history` key of each server
-      entry in `:ensures` and `:reaches`. See "Unbounded turns and history"
-      section below. Must be one of:
+      `history` in server properties, such as `:invariants`, as well as under
+      the `:history` key of each server entry in `:ensures` and `:reaches`.
+      Must be one of:
 
         * `true` — records the full list of server events, most recent first
           (see `Lynx.Collector` for event shapes).
@@ -455,8 +455,15 @@ defmodule Lynx.Case do
           servers :: %{role: [%{pid: pid, state: state}, ...]}
           clients :: %{role: [%{pid: pid, state: state}, ...]}
 
-      At settlement, `servers` holds each server's latest callback state
-      and `clients` holds each client's final state.
+      At the end, `servers` holds each server's latest callback state
+      and `clients` holds each client's final state. By definition, they
+      are only supported for bounded turns.
+
+    * `:eventually_always` (optional) — supported for laws with bounded
+      clients and unbounded turns, a keyword list mapping server names to
+      boolean expressions over `state` and `history`, as `:invariants`, which
+      must hold of the server's latest state from some point on, forever, in
+      every fair run, and when a run ends (see "Unbounded turns and history").
 
     * `:requires`, `:proof`, and `:trust` — as in `law/2`.
 
@@ -515,28 +522,26 @@ defmodule Lynx.Case do
   shape.
 
   Unbounded turns allows us to prove `:invariants` hold however long the
-  clients run but it imposes restrictions on the state and the properties
-  we can assert, let's learn more.
+  clients run as well as `:eventually_always` properties, which may be
+  false for a while and then become true forever (in every fair run).
+  On the flip side, it imposes restrictions on the state, let's learn more.
 
   ## Unbounded turns and history
 
   We can specify `bound: [turns: :infinity, instances: n]` to provide laws
   of N clients over any number of turns. These laws are useful because they
-  state *safety* properties: nothing bad happens at any point, however long
-  the clients run, no clients get stuck, and no server waits outside of
-  its loop. They also state that every client keeps making progress (see
-  "Progress and fairness" below). On the other hand, such laws cannot use
-  `:ensures` or `:reaches`, as the runs may never end. Instead, they can
-  only state `:invariants`.
+  can state both *safety* (nothing bad happens at any point) and *liveness*
+  (something good eventually happens) properties.
 
-  However, if our laws only saw the server state, we would not be able to
-  verify much about our programs. For example, we can state for the shop that
-  `state >= 0`, but we can't state anything about the stock that is in transit.
+  Those properties are stated over the server state and the history of
+  messages seen by the server. The server state is already available (it is the
+  state returned by the GenServer callback), so we only need to collect the
+  history by specifying the `:history` option.
 
-  This is where histories come in. With `history:`, each server keeps a history
-  of its conversation: the calls it answered, the casts and messages it handled,
-  and who sent them. Invariants read it as `history`, so a law can compare a
-  server's state against everything the server did, without changing the server.
+  With `history:`, each server keeps a history of its conversation: the calls
+  it answered, the casts and messages it handled, and who sent them. Server
+  properties read it as `history`, so a law can compare a server's state against
+  everything the server did, without changing the server.
 
   For our shop example above, we keep the purchases confirmed and the reservations
   still pending:
@@ -572,7 +577,8 @@ defmodule Lynx.Case do
         first | lynx_check (depth := 16) | lynx_counterexample (depth := 16)
         """
 
-  At every point of every run, each item is on the shelf, reserved, or
+  The `server_law` above states an invariant (a safety property):
+  at every point of every run, each item is on the shelf, reserved, or
   confirmed. Once the shop sells out, no more reservations go through,
   and there are no new interleavings to explore.
 
@@ -580,38 +586,52 @@ defmodule Lynx.Case do
   to monitor its buyers, a buyer that dies after reserving leaves its
   reservation in `reserved` forever, and the invariant still holds: as
   far as the shop knows, the item is still reserved, neither returned
-  nor lost. The bug is that the reservation is never resolved, and no
-  condition about a single point of a run can say that something
-  eventually happens. That's a liveness property over the server's data,
-  which we currently do not support. Only `:ensures` and `:reaches`,
-  which look at how runs end, can state it. That's exactly what our
-  earlier bounded law does: every run must end with each item on the
-  shelf or confirmed, which catches the missing monitor.
+  nor lost. Therefore, we must state a liveness property instead:
+  eventually the shop sells all items and none remain reserved.
 
-  Furthermore, because laws with unbounded turns must prove that at some
-  point we must not have any new interleaving, you must guarantee all
-  client state, server state, and history (your collector implementation)
-  converges. For example, imagine if instead of a shop, you had a ticket
-  dispenser, which hands out the next number on every call. Because we
-  have a counter that increments on every call, every turn reaches a
-  new state we have never seen before, so we never revisit a state.
+  We do so with `:eventually_always` which we can add to the law above as:
+
+      eventually_always: [shop: history.reserved == []],
+
+  The property above may be false for a while, but from some point on it
+  must hold of the shop's state forever, in every fair run, and when a run
+  ends. Without the monitor, a buyer that dies after reserving leaves its
+  reservation pending forever, so the law fails.
+
+  Because laws with unbounded turns must prove that at some point we must
+  not have any new interleaving, you must guarantee all client state,
+  server state, and history (your collector implementation) converges.
+  For example, imagine if instead of a shop, you had a ticket dispenser,
+  which hands out the next number on every call. Because we have a counter
+  that increments on every call, every turn reaches a new state we have
+  never seen before, so we never revisit a state.
 
   So the two kinds of `server_law`s complement each other. Laws with
-  bounded turns can state how runs end, but only for runs of a given
-  length. Laws with unbounded turns hold however long the clients run,
-  but only state safety properties and the progress of their clients,
-  and they apply to programs where servers and clients must have finitely
-  many states (and histories).
+  bounded turns can state how runs end, comparing both server and client
+  states, but only for runs of a given length.
 
-  In practice, you will often mix both: unbounded turns for what must
-  hold at every point forever, such as accounting and exclusivity, and
-  bounded turns for what every run must eventually do, such as giving
-  every item back.
+  Laws with unbounded turns hold however long the clients run but only
+  state properties over the server state and its history. And they apply
+  to programs where servers and clients must have finitely many states
+  (and histories). Given those trade-offs, you may end up mixing both
+  in practice.
+
+  Server laws with unbounded turns support the following properties,
+  both stated over the server state and its history:
+
+    * `:invariants` — holds of each server every time one of its callbacks
+      returns.
+      This must always be true.
+
+    * `:eventually_always` — in every fair run, from some point on, the
+      server's state, as its latest callback returned it, satisfies the given
+      expression, and so does the state a run that ends leaves the server in.
+      This may be false for a while and then must become true forever.
 
   > If you squint, the collector is a small model of the shop: as it
   > receives the same messages the server does. This is how specifications
   > are related to implementations in tools like TLA+. Given the simplicity
-  > of the shop, the shop and collector end-up similar, but often the
+  > of the shop, the shop and collector end up similar, but often the
   > collector is considerably simpler than the implementation.
 
   > Also note the `trust: :native` option in our server law for unbounded
@@ -623,8 +643,7 @@ defmodule Lynx.Case do
   By default, a law with `bound: [turns: :infinity, instances: n]` also
   states that its clients make progress: no client waits forever while the
   others keep going. Every client either ends or keeps completing turns,
-  as with Erlang/OTP's preemptive scheduler. Progress is a *liveness*
-  property: it states that something good eventually happens.
+  as with Erlang/OTP's preemptive scheduler.
 
   For example, take a lock that, when released, hands itself to the most
   recent caller waiting for it:
@@ -701,9 +720,9 @@ defmodule Lynx.Case do
       with messages queued and keeps receiving more may never time out
 
   To check safety alone, give `fairness: false` in the bound:
-  `bound: [turns: :infinity, instances: n, fairness: false]`, although you
-  will give up the guarnatees above. A stuck client will still fails the law
-  though.
+  `bound: [turns: :infinity, instances: n, fairness: false]`. Doing so will
+  give up the guarantees above and disable `:eventually_always` checks.
+  Note a stuck client will still fail the law though.
 
   ### Limitations and caveats
 
@@ -758,7 +777,7 @@ defmodule Lynx.Case do
   any). A pure invariant has the form:
 
   ```lean
-  fun state => «name:invariant:server/n» args state .nil = Except.ok Lynx.Term.true
+  fun state => «name:invariants:server/n» args state .nil = Except.ok Lynx.Term.true
   ```
 
   An invariant that applies function values (which consumes call depth) takes
@@ -832,6 +851,8 @@ defmodule Lynx.Case do
     law_quote(law, data, definition)
   end
 
+  @law_options [:servers, :clients, :bound, :invariants, :eventually_always, :history]
+
   defp server_law_definition(env, call, opts) do
     {name, args, params} = law_call(env, call)
 
@@ -841,24 +862,30 @@ defmodule Lynx.Case do
 
     # Whether a law states a property depends on its bound, which is evaluated
     # in the module body, so the translator checks it.
-    {expected, reaches?, proof} =
-      law_options(env, opts, [:servers, :clients, :bound, :invariants, :history], false)
+    {expected, reaches?, proof} = law_options(env, opts, @law_options, false)
 
     for param <- [:state, :history, :servers, :clients, :lynx_turns, :lynx_instances],
         param in params do
       compile_error!(env, "server law arguments cannot be named #{param}")
     end
 
-    # Each invariant reads a server's state as `state`, validated against the
-    # servers as the law is encoded.
-    invariants = Keyword.get(opts, :invariants, [])
+    # Each invariant, and what the law states each server settles into, reads
+    # a server's state as `state`, validated against the servers as the law is
+    # encoded.
+    predicates =
+      for key <- [:invariants, :eventually_always] do
+        predicates = Keyword.get(opts, key, [])
 
-    if not (Keyword.keyword?(invariants) and invariants == Enum.uniq_by(invariants, &elem(&1, 0))) do
-      compile_error!(
-        env,
-        "server law :invariants must be a keyword list from server names to properties"
-      )
-    end
+        if not (Keyword.keyword?(predicates) and
+                  predicates == Enum.uniq_by(predicates, &elem(&1, 0))) do
+          compile_error!(
+            env,
+            "server law #{inspect(key)} must be a keyword list from server names to properties"
+          )
+        end
+
+        {key, predicates}
+      end
 
     # The servers and clients are evaluated with the law's arguments, each
     # by a helper, when the laws group verifies.
@@ -908,19 +935,27 @@ defmodule Lynx.Case do
     executable_message =
       "server law #{name}/#{length(args)} cannot be evaluated: server laws are only verified by Lynx"
 
-    invariants =
-      for {server, expression} <- invariants,
-          do: {server, :"#{name}:invariant:#{server}", expression}
-
     law =
       Map.new(entries, fn {key, helper, _} -> {key, helper} end)
       |> Map.put(:name, {name, Enum.map(params, &Lynx.var/1)})
 
-    law =
-      if invariants != [],
-        do:
-          Map.put(law, :invariants, for({server, helper, _} <- invariants, do: {server, helper})),
-        else: law
+    # Each predicate is a helper, `name:invariants:server` or
+    # `name:eventually_always:server`, which the law names by server.
+    {predicates, law} =
+      Enum.flat_map_reduce(predicates, law, fn {key, predicates}, law ->
+        kind = Atom.to_string(key)
+
+        helpers =
+          for {server, expression} <- predicates,
+              do: {server, :"#{name}:#{kind}:#{server}", expression}
+
+        law =
+          if helpers == [],
+            do: law,
+            else: Map.put(law, key, for({server, helper, _} <- helpers, do: {server, helper}))
+
+        {helpers, law}
+      end)
 
     law = if Keyword.get(opts, :history) == true, do: Map.put(law, :history, true), else: law
 
@@ -962,9 +997,9 @@ defmodule Lynx.Case do
         end
       end
 
-    invariants =
-      for {_server, helper, expression} <- invariants do
-        # An invariant of a law that keeps no histories is given `history` out
+    predicate_helpers =
+      for {_server, helper, expression} <- predicates do
+        # A predicate of a law that keeps no histories is given `history` out
         # of reach, so reading it fails to compile.
         history =
           if law_history?,
@@ -1007,7 +1042,7 @@ defmodule Lynx.Case do
     definition =
       quote generated: true do
         unquote(requires)
-        unquote_splicing(invariants)
+        unquote_splicing(predicate_helpers)
         unquote(ensures)
 
         unquote_splicing(

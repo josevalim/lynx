@@ -983,7 +983,7 @@ theorem State.Publishes.weaken {ok ok' : Allowed} {state : State} (good : state.
 /-- A loop whose turns publish only what `ok` allows, whatever children they
 start from. -/
 private def Loop.Publishes {β : Type} (ok : Allowed) (processId : PID) : Loop β → Prop
-  | .turns _ body => ∀ argument, ok.iterates processId argument →
+  | .turns _ body _ => ∀ argument, ok.iterates processId argument →
       Result.Publishes ok processId none (body argument)
   | _ => True
 
@@ -1157,7 +1157,7 @@ private theorem continue_iterate_publishes {β : Type} {ok : Allowed} {processId
       Loop.Publishes ok processId (loop.continue (.iterate fuel argument) next value).2 := by
   cases loop with
   | top => exact ⟨code _ carried, code⟩
-  | turns remaining body =>
+  | turns remaining body _ =>
     cases remaining with
     | zero => exact ⟨idle_publishes, looped⟩
     | succ remaining => exact ⟨looped _ carried, looped⟩

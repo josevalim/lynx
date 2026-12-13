@@ -20,7 +20,8 @@ of `check`'s, which rests on it, of laws over servers, of
 reaching an outcome by following a schedule, and of
 runs of configurations that differ by a renaming of pids and references,
 their canonical keys, the closure search over them, and the progress check of
-clients over fair paths, which takes forced steps alone. -/
+clients over fair paths, and of what servers' states settle into, which takes
+forced steps alone. -/
 
 run_cmd do
   LynxTest.ProofAudit.checkModule `Lynx.Concurrent

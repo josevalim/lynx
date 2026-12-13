@@ -266,6 +266,62 @@ defmodule Lynx.ServersTest.Locker do
   end
 end
 
+defmodule Lynx.ServersTest.Stall do
+  # Holds one item, which a buyer reserves until it confirms it. Given `true`,
+  # it monitors the buyer, so the item goes back on the shelf once the buyer
+  # ends without confirming. Otherwise the item stays reserved forever.
+  use Lynx.Recorder
+  use GenServer
+
+  def init(monitors?), do: {:ok, {monitors?, :shelf}}
+
+  def handle_call(:reserve, {buyer, _tag}, {true, :shelf}),
+    do: {:reply, :ok, {true, {:reserved, Process.monitor(buyer)}}}
+
+  def handle_call(:reserve, _from, {false, :shelf}), do: {:reply, :ok, {false, {:reserved, nil}}}
+  def handle_call(:reserve, _from, state), do: {:reply, :sold_out, state}
+
+  def handle_call(:confirm, _from, {monitors?, {:reserved, ref}}) do
+    if monitors?, do: Process.demonitor(ref, [:flush])
+    {:reply, :ok, {monitors?, :sold}}
+  end
+
+  def handle_info({:DOWN, ref, :process, _, _}, {true, {:reserved, ref}}),
+    do: {:noreply, {true, :shelf}}
+end
+
+defmodule Lynx.ServersTest.StallBuyer do
+  # Reserves the item on each turn, then confirms it or ends without confirming.
+  # Given `:keeps`, it keeps the item it reserves instead, and does nothing on
+  # every turn after.
+  use Lynx.Recorder
+  use Lynx.Client
+
+  def init(%{stall: stall}, arg), do: {stall, arg}
+
+  def turn({_stall, :kept} = state), do: {:ok, state}
+
+  def turn({stall, arg} = state) do
+    case GenServer.call(stall, :reserve, :infinity) do
+      :ok when arg == :keeps ->
+        {:ok, {stall, :kept}}
+
+      :ok ->
+        choices do
+          :confirms ->
+            :ok = GenServer.call(stall, :confirm, :infinity)
+            {:ok, state}
+
+          :leaves ->
+            {:stop, :normal, state}
+        end
+
+      :sold_out ->
+        {:ok, state}
+    end
+  end
+end
+
 defmodule Lynx.ServersTest do
   use ExUnit.Case, async: true
   use Lynx.Case
@@ -326,6 +382,69 @@ defmodule Lynx.ServersTest do
 
     assert message =~
              ~r"stays forever among \d+ configurations, .* A loop through all of them, .*:\n  1\. "s
+  end
+
+  # A stall that does not monitor its buyer keeps its item reserved forever
+  # once the buyer leaves without confirming, and the run ends there, which
+  # `lynx_counterexample` reports. Monitoring its buyer, the item is
+  # eventually on the shelf or sold for good. Unless the buyer keeps the
+  # item and runs forever, which `lynx_counterexample` reports too.
+  test "servers' states may never settle in a run over any number of turns" do
+    defmodule Unsettled do
+      use ExUnit.Case, register: false
+      use Lynx.Case
+
+      alias Lynx.ServersTest.{Stall, StallBuyer}
+
+      laws "stall settles" do
+        server_law unmonitored_stall_settles,
+          servers: [stall: {Stall, false}],
+          clients: [buyer: {StallBuyer, nil}],
+          bound: [turns: :infinity, instances: 1],
+          eventually_always: [stall: elem(state, 1) in [:shelf, :sold]],
+          trust: :native,
+          proof: ~LEAN"""
+          lynx_counterexample
+          """
+
+        server_law monitored_stall_settles,
+          servers: [stall: {Stall, true}],
+          clients: [buyer: {StallBuyer, nil}],
+          bound: [turns: :infinity, instances: 1],
+          eventually_always: [stall: elem(state, 1) in [:shelf, :sold]],
+          trust: :native,
+          proof: ~LEAN"""
+          lynx_check
+          """
+
+        server_law kept_stall_settles,
+          servers: [stall: {Stall, true}],
+          clients: [keeper: {StallBuyer, :keeps}],
+          bound: [turns: :infinity, instances: 1],
+          eventually_always: [stall: elem(state, 1) in [:shelf, :sold]],
+          trust: :native,
+          proof: ~LEAN"""
+          lynx_counterexample
+          """
+      end
+    end
+
+    assert %ExUnit.MultiError{
+             errors: [
+               {:error, %ExUnit.AssertionError{message: ending}, _},
+               {:error, %ExUnit.AssertionError{message: kept}, _}
+             ]
+           } = assert_raise(ExUnit.MultiError, fn -> Unsettled."laws stall settles"(%{}) end)
+
+    assert ending =~ "proof for law unmonitored_stall_settles() failed"
+
+    assert ending =~
+             ~r"A run of the law can go no further with server <0\.1> in the state \{false, \{reserved, nil\}\}, which .*:\n  1\. "s
+
+    assert kept =~ "proof for law kept_stall_settles() failed"
+
+    assert kept =~
+             ~r"found a fair run in which server <0\.1> is again and again in the state \{true, \{reserved, .*A loop through all of them, .*:\n  1\. "s
   end
 
   test "server laws are not evaluated on the BEAM" do
@@ -422,16 +541,16 @@ defmodule Lynx.ServersTest do
       invariants: [counter: is_integer(state) and state >= 0],
       proof: ~LEAN"""
       intro depth turns instances
-      have counted : ∀ state, «counter_counts:invariant:counter/3» start state .nil = .ok Lynx.Term.true ↔
+      have counted : ∀ state, «counter_counts:invariants:counter/3» start state .nil = .ok Lynx.Term.true ↔
           ∃ count : Int, 0 ≤ count ∧ state = .integer count := by
         intro state
-        cases state <;> simp [«counter_counts:invariant:counter/3», Lynx.Except.andAlso, Lynx.Term.true]
+        cases state <;> simp [«counter_counts:invariants:counter/3», Lynx.Except.andAlso, Lynx.Term.true]
       have started : ∃ count : Int, 0 ≤ count ∧ start = .integer count := by
         cases start <;> simp_all [«counter_counts:requires/1», Erlang.erlang.«is_integer/1»,
           Lynx.Except.andAlso, Lynx.Term.true]
       refine Lynx.Servers.invariably_of_allowed _ _ _ _ _ _
         (.ofRecords (Lynx.Servers.serversOk _) (Lynx.Servers.serversCarry _))
-        (fun _ _ => id) (.single (invariant := fun state => «counter_counts:invariant:counter/3» start state .nil = _)
+        (fun _ _ => id) (.single (invariant := fun state => «counter_counts:invariants:counter/3» start state .nil = _)
           { allowed := fun _ holds => Lynx.Servers.serversOk_self (index := 0) rfl holds
             replies := fun _ _ _ _ _ => trivial
             call := fun _ found request caller state holds _ => ?_ }
@@ -458,11 +577,11 @@ defmodule Lynx.ServersTest do
       bound: :infinity,
       invariants: [counter: :lists.all(fn x -> :lists.all(&is_integer/1, [x]) end, [state])],
       proof: ~LEAN"""
-      have integer : ∀ n : Int, ∃ d : Nat, Lynx.apply «counter_stays_integer:invariant:counter/2»
+      have integer : ∀ n : Int, ∃ d : Nat, Lynx.apply «counter_stays_integer:invariants:counter/2»
           Erlang.program.fun_table d (.integer n) .nil = Lynx.Result.ok Lynx.Term.true :=
         fun n => ⟨2, by rfl⟩
       have other : ∀ (state : Lynx.Term) (d : Nat), (∀ n : Int, state ≠ .integer n) →
-          Lynx.apply «counter_stays_integer:invariant:counter/2» Erlang.program.fun_table d
+          Lynx.apply «counter_stays_integer:invariants:counter/2» Erlang.program.fun_table d
             state .nil ≠ Lynx.Result.ok Lynx.Term.true := by
         intro state d notInteger
         cases d with
@@ -470,11 +589,11 @@ defmodule Lynx.ServersTest do
         | succ d =>
           cases state <;> first
             | exact absurd rfl (notInteger _)
-            | simp [«counter_stays_integer:invariant:counter/2», Erlang.lists.«all/2»,
-                «-counter_stays_integer:invariant:counter/2-fun-0-/1», «erlang:is_integer/1»,
+            | simp [«counter_stays_integer:invariants:counter/2», Erlang.lists.«all/2»,
+                «-counter_stays_integer:invariants:counter/2-fun-0-/1», «erlang:is_integer/1»,
                 Erlang.erlang.«is_function/2», Erlang.erlang.«is_integer/1», Lynx.Result.ofExcept,
                 Lynx.Result.tryWith, Lynx.Result.handle, Lynx.Result.bind]
-      have integers : ∀ state, (∃ d : Nat, Lynx.apply «counter_stays_integer:invariant:counter/2»
+      have integers : ∀ state, (∃ d : Nat, Lynx.apply «counter_stays_integer:invariants:counter/2»
           Erlang.program.fun_table d state .nil = Lynx.Result.ok Lynx.Term.true) ↔
           ∃ n : Int, state = .integer n := by
         intro state
@@ -486,7 +605,7 @@ defmodule Lynx.ServersTest do
       refine Lynx.Servers.invariably_of_allowed _ _ _ _ _ _
         (.ofRecords (Lynx.Servers.serversOk _) (Lynx.Servers.serversCarry _))
         (fun _ _ => id) (.single (invariant := fun state => ∃ d : Nat,
-            Lynx.apply «counter_stays_integer:invariant:counter/2» Erlang.program.fun_table d
+            Lynx.apply «counter_stays_integer:invariants:counter/2» Erlang.program.fun_table d
               state .nil = _)
           { allowed := fun _ holds => Lynx.Servers.serversOk_self (index := 0) rfl holds
             replies := fun _ _ _ _ _ => trivial

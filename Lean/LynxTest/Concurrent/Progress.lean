@@ -42,7 +42,7 @@ are able, with an edge to the key at `target`, along which `actors` step, and
 which renames `[1]` to itself. -/
 private def loop (actors : List Actor) (target : Nat := 0) (iterates : List PID := []) :
     Config Term × List Actor × List Edge :=
-  (.running {} [([1], ended)] none false, [.own [1], .handle [1]], [⟨target, actors, iterates, [([1], [1])], []⟩])
+  (.running {} [([1], ended)] none false, [.own [1], .handle [1]], [⟨target, actors, iterates, [([1], [1])], [], false⟩])
 
 /-- A key where nothing is alive, without edges. -/
 private def empty : Config Term × List Actor × List Edge := (.running {} [] none false, [], [])
@@ -69,12 +69,12 @@ private def empty : Config Term × List Actor × List Edge := (.running {} [] no
 #guard Certificate.verify [[1]] [loop [] 1, empty] ⟨#[[([1], 0, [])], []]⟩
 -- An actor whose process an edge does not rename is not kept.
 #guard !Certificate.verify [[1]] [(.running {} [([1], ended), ([2], ended)] none false, [.own [2]],
-  [⟨0, [], [], [([1], [1])], []⟩])] ⟨#[[([1], 0, [.own [2]])]]⟩
+  [⟨0, [], [], [([1], [1])], [], false⟩])] ⟨#[[([1], 0, [.own [2]])]]⟩
 
 /-- A key where the client `[1]` is alive and a timer and a process that ended
 are able, with an edge to itself that renames them as `renamed` says. -/
 private def timed (renamed : List (Actor × Actor)) : Config Term × List Actor × List Edge :=
-  (.running {} [([1], ended)] none false, [.timer [1, 1], .ended [2], .commit], [⟨0, [], [], [([1], [1])], renamed⟩])
+  (.running {} [([1], ended)] none false, [.timer [1, 1], .ended [2], .commit], [⟨0, [], [], [([1], [1])], renamed, false⟩])
 
 -- A timer and a process that ended are kept as the edge renames them, and only then.
 #guard Certificate.verify [[1]] [timed [(.timer [1, 1], .timer [1, 1])]] ⟨#[[([1], 0, [.timer [1, 1]])]]⟩
@@ -89,7 +89,7 @@ sending of a monitor signal `[2]` parked is able, with an edge to itself along
 which `actors` step, and which renames processes as `rename` says. -/
 private def parked (actors : List Actor) (rename : List (PID × PID) := [([1], [1]), ([2], [2])]) :
     Config Term × List Actor × List Edge :=
-  (.running {} [([1], ended), ([2], ended)] none false, [.unpark [2]], [⟨0, actors, [], rename, []⟩])
+  (.running {} [([1], ended), ([2], ended)] none false, [.unpark [2]], [⟨0, actors, [], rename, [], false⟩])
 
 -- The sending of a parked monitor signal is kept along an edge that renames its process and does not
 -- send it, even one that takes its process's own steps or its handling of signals.
@@ -97,6 +97,33 @@ private def parked (actors : List Actor) (rename : List (PID × PID) := [([1], [
 #guard Certificate.verify [[1]] [parked [.own [2], .handle [2]]] ⟨#[[([1], 0, [.unpark [2]])]]⟩
 #guard !Certificate.verify [[1]] [parked [.unpark [2]]] ⟨#[[([1], 0, [.unpark [2]])]]⟩
 #guard !Certificate.verify [[1]] [parked [] [([1], [1])]] ⟨#[[([1], 0, [.unpark [2]])]]⟩
+
+/-! ### The settle certificate -/
+
+/-- A server in a turn it started with a state its law rejects. -/
+private def unsettledServer : Concurrent.Task Term :=
+  ⟨(Result.ok Term.nil : Result Term), fun _ => none, none,
+    .turns 1 (fun _ => Result.ok Term.nil) (.tuple #[.nil, .nil, .atom "false"])⟩
+
+/-- A key where `[1]` is alive, in a turn it started with a state that has not
+settled when `stays` says so, and its own steps and handling are able, with an
+edge to the key at `target`, along which `actors` step, and along which a
+process starts its next turn with a state that has not settled when `starts`
+says so. -/
+private def settling (actors : List Actor) (starts stays : Bool) (target : Nat := 0) :
+    Config Term × List Actor × List Edge :=
+  (.running {} [([1], if stays then unsettledServer else ended)] none false, [.own [1], .handle [1]],
+    [⟨target, actors, [], [([1], [1])], [], starts⟩])
+
+-- A cycle along which a server starts turns that do not settle, or through a key where one is in such a
+-- turn, starves an actor able there and taken along none of its edges.
+#guard SettleCertificate.verify [settling [] true false] ⟨#[(0, [.own [1]])]⟩
+#guard !SettleCertificate.verify [settling [] true false] ⟨#[(0, [])]⟩
+#guard !SettleCertificate.verify [settling [] false true] ⟨#[(0, [])]⟩
+#guard !SettleCertificate.verify [settling [.own [1]] false true] ⟨#[(0, [.own [1]])]⟩
+-- A cycle that settles starves none, and edges to a lower rank need not keep actors.
+#guard SettleCertificate.verify [settling [] false false] ⟨#[(0, [])]⟩
+#guard SettleCertificate.verify [settling [] true true 1, settling [] false false 1] ⟨#[(1, []), (0, [])]⟩
 
 /-! ### A server that never replies -/
 

@@ -65,8 +65,8 @@ processes spawned inside a turn keep their counts, which keys do not erase. -/
 inductive LoopBelow (counts : Counts) {β : Type} : Loop β → Loop β → Prop
   | top (chosen chosen' : Option Nat) (le : ∀ fuel, counts (chosen.getD fuel) (chosen'.getD fuel)) :
       LoopBelow counts (.top chosen) (.top chosen')
-  | turns {remaining remaining' : Nat} (body : Term → Result β) (le : counts remaining remaining') :
-      LoopBelow counts (.turns remaining body) (.turns remaining' body)
+  | turns {remaining remaining' : Nat} (body : Term → Result β) {argument : Term} (le : counts remaining remaining') :
+      LoopBelow counts (.turns remaining body argument) (.turns remaining' body argument)
   | withinNone : LoopBelow counts (.within none) (.within none)
   | withinSome (remaining : Nat) : LoopBelow counts (.within (some remaining)) (.within (some remaining))
 
@@ -74,7 +74,7 @@ inductive LoopBelow (counts : Counts) {β : Type} : Loop β → Loop β → Prop
 the first waiting forever for a choice from no values, as a loop out of turns
 does (`Loop.idle`), where the second took that turn and goes on, with any
 computation, waiting for nothing or for a choice from no values, as it took no
-other step since. The second ends by a signal
+other step since, from the turn the first took. The second ends by a signal
 as the first would, with the same result, and its own steps are never needed to
 match the first's. -/
 inductive TaskBelow (counts : Counts) {α : Type} : Task α → Task α → Prop
@@ -84,7 +84,7 @@ inductive TaskBelow (counts : Counts) {α : Type} : Task α → Task α → Prop
   | idle {β : Type} {finish : Except Exception β → Option (Except Exception α)} {loop loop' : Loop β}
       {next : Term → Result β} {wait wait' : Option (Wait × (Term → Result β))} {computation' : Result β}
       (waits : wait = none ∨ wait = some (.choose [], next)) (spent : loop.spent = true → loop'.spent = true)
-      (fresh : wait' = none ∨ ∃ next', wait' = some (.choose [], next')) :
+      (fresh : wait' = none ∨ ∃ next', wait' = some (.choose [], next')) (argument : loop.argument = loop'.argument) :
       TaskBelow counts ⟨.request (.choose []) next, finish, wait, loop⟩ ⟨computation', finish, wait', loop'⟩
 
 /-- Processes alike, in order, each below the other's. -/
@@ -100,7 +100,7 @@ def ConfigBelow (counts : Counts) {α : Type} : Config α → Config α → Prop
 theorem LoopBelow.le_refl {β : Type} : (loop : Loop β) →
     LoopBelow (fun remaining remaining' => remaining ≤ remaining') loop loop
   | .top chosen => .top chosen chosen fun _ => Nat.le_refl _
-  | .turns _ body => .turns body (Nat.le_refl _)
+  | .turns _ body _ => .turns body (Nat.le_refl _)
   | .within none => .withinNone
   | .within (some remaining) => .withinSome remaining
 
@@ -120,7 +120,7 @@ theorem TaskBelow.mono {counts counts' : Counts} {α : Type} {task task' : Task 
     (weaker : ∀ {remaining remaining'}, counts remaining remaining' → counts' remaining remaining') :
     TaskBelow counts task task' → TaskBelow counts' task task'
   | .same loops => .same (loops.mono weaker)
-  | .idle waits spent fresh => .idle waits spent fresh
+  | .idle waits spent fresh argument => .idle waits spent fresh argument
 
 theorem TaskBelow.any {counts : Counts} {α : Type} {task task' : Task α} :
     TaskBelow counts task task' → TaskBelow .any task task' :=
@@ -137,6 +137,18 @@ theorem TaskBelow.spent {counts : Counts} {α : Type} {task task' : Task α} (be
   cases below with
   | same loops => exact loops.spent spent
   | idle _ spents _ => exact spents spent
+
+/-- Loops alike start their turns from the same argument. -/
+theorem LoopBelow.argument {counts : Counts} {β : Type} {loop loop' : Loop β} (below : LoopBelow counts loop loop') :
+    loop.argument = loop'.argument := by
+  cases below <;> rfl
+
+/-- A process below another is in a turn started from the same argument. -/
+theorem TaskBelow.argument {counts : Counts} {α : Type} {task task' : Task α} (below : TaskBelow counts task task') :
+    task.loop.argument = task'.loop.argument := by
+  cases below with
+  | same loops => exact loops.argument
+  | idle _ _ _ argument => exact argument
 
 theorem TasksBelow.mono {counts counts' : Counts} {α : Type} {tasks tasks' : List (PID × Task α)}
     (weaker : ∀ {remaining remaining'}, counts remaining remaining' → counts' remaining remaining')
@@ -164,7 +176,7 @@ theorem LoopBelow.continue {counts counts' : Counts} {β : Type} {loop loop' : L
     cases below with
     | top chosen chosen' le => exact .inl ⟨rfl, by simp only [Loop.continue]; exact .turns _ (steps.weaker (le fuel))⟩
     | turns body le =>
-      rename_i remaining remaining'
+      rename_i remaining remaining' _
       cases remaining with
       | zero => exact .inr ⟨fuel, argument, rfl, rfl⟩
       | succ remaining =>
@@ -189,11 +201,25 @@ theorem LoopBelow.continue_spent {counts : Counts} {β : Type} {loop loop' : Loo
     cases below with
     | top => simp [Loop.continue, Loop.spent] at spent
     | turns body le =>
-      rename_i remaining remaining'
+      rename_i remaining remaining' _
       cases remaining <;> simp [Loop.continue, Loop.spent] at spent
     | withinNone => exact spent
     | withinSome remaining => exact spent
   all_goals simp only [Loop.continue] at spent ⊢; exact below.spent spent
+
+/-- Loops alike continue from the same argument. -/
+theorem LoopBelow.continue_argument {counts : Counts} {β : Type} {loop loop' : Loop β}
+    (below : LoopBelow counts loop loop') (query : Request) (next : Term → Result β) (value : Term) :
+    (loop.continue query next value).2.argument = (loop'.continue query next value).2.argument := by
+  cases query
+  case iterate fuel argument =>
+    cases below with
+    | turns body le =>
+      rename_i remaining remaining' _
+      cases remaining <;> cases remaining' <;> rfl
+    | withinSome remaining => cases remaining <;> rfl
+    | _ => rfl
+  all_goals exact below.argument
 
 /-- A spawned child's loop is alike. -/
 theorem LoopBelow.child {counts counts' : Counts} {β : Type} {loop loop' : Loop β}
@@ -213,7 +239,7 @@ def TransitionBelow (counts : Counts) {α : Type} (transition transition' : Tran
 
 theorem LoopBelow.refl {β : Type} : (loop : Loop β) → LoopBelow .any loop loop
   | .top chosen => .top chosen chosen fun _ => trivial
-  | .turns _ body => .turns body trivial
+  | .turns _ body _ => .turns body trivial
   | .within none => .withinNone
   | .within (some remaining) => .withinSome remaining
 
@@ -253,7 +279,7 @@ private theorem own_same {counts counts' : Counts} {α β : Type} (state : State
       · simp only [State.fusedSend]
         rw [idle]
         exact .cons ⟨rfl, rfl, .cons ⟨rfl, .idle (.inl rfl) (‹LoopBelow counts _ _›.continue_spent _ next _)
-          (.inl rfl)⟩ .nil, rfl, rfl⟩ .nil
+          (.inl rfl) (‹LoopBelow counts _ _›.continue_argument _ next _)⟩ .nil, rfl, rfl⟩ .nil
     all_goals first | exact .nil | exact .cons (proceed (loops.mono steps.weaker)) .nil
   | receive timeout select next =>
     simp only [Task.own]
@@ -304,7 +330,8 @@ private theorem handle_idle_below {counts : Counts} {α β : Type} (state : Stat
     {finish : Except Exception β → Option (Except Exception α)} {loop loop' : Loop β}
     {wait wait' : Option (Wait × (Term → Result β))} {computation' : Result β}
     {next : Term → Result β} (waits : wait = none ∨ wait = some (.choose [], next))
-    (spent : loop.spent = true → loop'.spent = true) (fresh : wait' = none ∨ ∃ next', wait' = some (.choose [], next')) :
+    (spent : loop.spent = true → loop'.spent = true) (fresh : wait' = none ∨ ∃ next', wait' = some (.choose [], next'))
+    (argument : loop.argument = loop'.argument) :
     ListRel (TransitionBelow counts) (Task.handle state processId ⟨.request (.choose []) next, finish, wait, loop⟩)
       (Task.handle state processId ⟨computation', finish, wait', loop'⟩) := by
   simp only [Task.handle]
@@ -326,12 +353,12 @@ private theorem handle_idle_below {counts : Counts} {α β : Type} (state : Stat
     subst same exits resumed
     rcases exitsX with _ | reason
     · have tasks : TasksBelow counts [(processId, (⟨.request (.choose []) next, finish, wait, loop⟩ : Task α))]
-          [(processId, (⟨computation', finish, wait', loop'⟩ : Task α))] := .cons ⟨rfl, .idle waits spent fresh⟩ .nil
+          [(processId, (⟨computation', finish, wait', loop'⟩ : Task α))] := .cons ⟨rfl, .idle waits spent fresh argument⟩ .nil
       rcases resumed' with _ | value
       · exact .cons ⟨rfl, rfl, tasks, rfl, rfl⟩ .nil
       · rcases wait' with _ | ⟨_, next⟩
         · exact .cons ⟨rfl, rfl, tasks, rfl, rfl⟩ .nil
-        · exact .cons ⟨rfl, rfl, .cons ⟨rfl, .idle waits spent (.inl rfl)⟩ .nil, rfl, rfl⟩ .nil
+        · exact .cons ⟨rfl, rfl, .cons ⟨rfl, .idle waits spent (.inl rfl) argument⟩ .nil, rfl, rfl⟩ .nil
     · exact .cons ⟨rfl, rfl, .nil, rfl, rfl⟩ .nil
 
 /-- Each step of a process below another is a step of the other, or the
@@ -349,16 +376,16 @@ theorem TaskBelow.transitions {counts counts' : Counts} {α : Type} {task task' 
     simp only [Task.transitions, Kernel.append_eq]
     exact ((own_same state processId loops steps).append (handle_same state processId (loops.mono steps.weaker))).append
       (choices_same state processId (loops.mono steps.weaker))
-  | idle waits spent fresh =>
+  | idle waits spent fresh argument =>
     simp only [Task.transitions, Kernel.append_eq, List.mem_append] at mem
     rcases mem with (own | handled) | chosen
     · rcases waits with rfl | rfl
       · simp only [Task.own, State.request, List.mem_singleton] at own
         subst own
-        exact .inr ⟨rfl, rfl, rfl, .cons ⟨rfl, .idle (.inr rfl) spent fresh⟩ .nil⟩
+        exact .inr ⟨rfl, rfl, rfl, .cons ⟨rfl, .idle (.inr rfl) spent fresh argument⟩ .nil⟩
       · simp [Task.own] at own
     · refine .inl ?_
-      obtain ⟨transition', mem', below⟩ := ListRel.mem (handle_idle_below state processId waits spent fresh) _ handled
+      obtain ⟨transition', mem', below⟩ := ListRel.mem (handle_idle_below state processId waits spent fresh argument) _ handled
       exact ⟨transition', by simp only [Task.transitions, Kernel.append_eq, List.mem_append]; exact .inl (.inr mem'),
         below⟩
     · rcases waits with rfl | rfl <;> simp [Task.choices, Kernel.map_eq] at chosen

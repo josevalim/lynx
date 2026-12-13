@@ -37,8 +37,22 @@ processes that ended as they rename processes alive (`Edge.renamed`). The
 verdict comes with a certificate (`Certificate`), which a small check of its
 own accepts (`Certificate.verify`).
 
+The check also finds, with `settle`, whether a fair path may be, again and
+again, where a process is in a turn it started with a state that has not
+settled (`Lynx.Concurrent.Config.settled`), as at a key whose configuration is
+not settled, or along an edge where a process starts such a turn
+(`Lynx.Concurrent.Event.unsettled`), which the search may take inside a chain of
+forced steps (`settleVerdict`). Such a path stays, from some point on, in one
+strongly connected component of the closure graph, with no client product
+needed, and the check reports a component with such an edge, or an edge
+leaving such a key, that leaves a key that starves no actor, with a certificate
+of its own otherwise (`SettleCertificate`). With an empty starved set, a walk
+that goes round the whole component is fair, so the check reports exactly the
+components a fair walk of the graph may stay in.
+
 Taking forced steps alone (`Fixed.reduce`), as `progressChecked` does, the
-check is sound (`Lynx.Concurrent.Closure.progress_sound`). The closure graph
+check is sound (`Lynx.Concurrent.Closure.progress_sound`,
+`Lynx.Concurrent.Closure.settle_sound`). The closure graph
 then takes forced steps earlier than a run may. Those steps change only their
 own process's record and task, so the actors that only the state enables
 (timers, processes that ended, the staged update) are able in a run whenever
@@ -62,13 +76,16 @@ open Lynx
 processes alive at its end that started their next turn along it
 (`Lynx.Concurrent.Event.iterates`), for each process alive
 at its end, its name in the source key and in the target key, and likewise
-for the actors of each timer and each process that ended at its end. -/
+for the actors of each timer and each process that ended at its end, and
+whether a process starts its next turn along it with a state that has not
+settled (`Lynx.Concurrent.Event.unsettled`). -/
 structure Edge where
   target : Nat
   actors : List Actor
   iterates : List PID
   rename : List (PID × PID)
   renamed : List (Actor × Actor)
+  unsettled : Bool
 
 /-- An actor renamed. -/
 def _root_.Lynx.Concurrent.Actor.rename (ρ : Renaming) : Actor → Actor
@@ -131,7 +148,8 @@ def edgeOf (fixed : Fixed) (seen : Std.HashMap Canonical.Key Nat) (config : Conf
         if !samePids (rename.map (·.1)) (pidsOf last) then none else
         let events := step.2.1 :: latest.reverse
         some ({ target, actors := events.map Event.actor, iterates := (pidsOf last).filter fun processId => events.any (·.iterates processId), rename
-                renamed := (namedActors key.state).map fun actor => (actor.rename back, actor) }, endKey)
+                renamed := (namedActors key.state).map fun actor => (actor.rename back, actor)
+                unsettled := events.any Event.unsettled }, endKey)
 
 /-- The actors that count as able to step among a configuration's steps: a
 process's own steps, choices and timing out included, its handling of
@@ -252,6 +270,42 @@ def Certificate.verify (clients : List PID) (keys : List (Config Term × List Ac
                 | some renamed => Kernel.contains starved' renamed
                 | none => false))
 
+/-- For each key, by number, a rank, which no edge increases, and the actors
+it starves: able there, taken along no edge to a key of the same rank, and
+renamed along each such edge into those its target starves. An edge to a key
+of the same rank that leaves a key whose configuration is not settled
+(`Lynx.Concurrent.Config.settled`), or along which a process starts its next
+turn with a state that has not settled (`Edge.unsettled`), leaves a key that
+starves some actor. A path that takes such edges again and again keeps, from
+some key on, to keys of one rank, and never takes the actors one of them
+starves, though they stay able at every key it passes: no fair path does. -/
+structure SettleCertificate where
+  entries : Array (Nat × List Actor)
+
+/-- The rank of a key, by number, and the actors it starves. -/
+def SettleCertificate.entry (certificate : SettleCertificate) (index : Nat) : Nat × List Actor :=
+  certificate.entries.getD index (0, [])
+
+/-- Whether a settle certificate holds of the keys of a closure graph, each
+with its configuration, the actors able there and its edges: the actors each
+key starves are able there, and along each edge the rank does not increase,
+and when it stays, the key starves some actor if its configuration is not
+settled or a process starts its next turn along the edge with a state that has
+not, and none of the actors it starves is taken along the edge, each renamed
+into those the edge's target starves. -/
+def SettleCertificate.verify (keys : List (Config Term × List Actor × List Edge))
+    (certificate : SettleCertificate) : Bool :=
+  Kernel.all (Kernel.zipIdx keys) fun ((config, able, edges), index) =>
+    Kernel.all (certificate.entry index).2 (fun actor => Kernel.contains able actor) &&
+    Kernel.all edges fun edge =>
+      decide ((certificate.entry edge.target).1 ≤ (certificate.entry index).1) &&
+      ((certificate.entry edge.target).1 != (certificate.entry index).1 ||
+        ((!edge.unsettled && config.settled || !(certificate.entry index).2.isEmpty) &&
+          Kernel.all (certificate.entry index).2 fun actor => !takes edge.actors actor &&
+            match renameActor edge actor with
+            | some renamed => Kernel.contains (certificate.entry edge.target).2 renamed
+            | none => false))
+
 /-! ### Finding a certificate -/
 
 /-- Tarjan's search for strongly connected components, without recursion:
@@ -351,11 +405,16 @@ deriving Repr
 
 /-- The verdict of the progress check: every client progresses, a client
 starves in a component of the product graph, given by its keys' numbers,
-the first the one where the client has the name given, or
-the closure search did not close, or the certificate found does not hold. -/
+the first the one where the client has the name given, a fair path may be
+again and again where a process is in a turn it started with a state that has
+not settled, in a component of the closure graph given by its keys' numbers,
+the first a key that is not settled or that an edge where a process starts
+such a turn leaves, or the closure search did not close, or the certificate
+found does not hold. -/
 public inductive Verdict where
   | progresses (stats : ProgressStats)
   | starves (stats : ProgressStats) (client : PID) (keys : List Nat)
+  | unsettles (stats : ProgressStats) (keys : List Nat)
   | unexplored
   | uncertified
 deriving Repr
@@ -401,6 +460,44 @@ def productVerdict (clients : List PID) (keys : Array (Config Term × List Actor
       entries.modify key (· ++ [(client, rank.getD index 0, starved.getD index [])])
     if Certificate.verify clients keys.toList ⟨entries⟩ then .progresses stats else .uncertified
 
+/-- Whether no fair path is, again and again, where a process is in a turn it
+started with a state that has not settled, given what the progress check found:
+such a path stays, from some point on, in one strongly connected component of
+the graph, taking again and again an edge inside it that leaves a key whose
+configuration is not settled (`Lynx.Concurrent.Config.settled`), or along which a
+process starts such a turn (`Edge.unsettled`). No fair path stays in a
+component that has an actor able at each of its keys and taken along none of
+its edges, named at each key as the edges rename it, as for the progress of
+clients (`starvedSets`), so the check reports a component with such an edge
+leaving a key that starves no actor, and otherwise gives a certificate
+(`SettleCertificate`). -/
+def settleVerdict (stats : ProgressStats) (keys : Array (Config Term × List Actor × List Edge)) : Verdict :=
+  let nodes : Array Node := keys.map fun (_, able, edges) =>
+    { able, edges := edges.map fun edge => (edge.target, edge) }
+  let rank := components (nodes.map fun node => (node.edges.map (·.1)).toArray)
+  let starved := starvedSets nodes rank
+  let unsettledInside := fun (index : Nat) => match keys[index]? with
+    | some (config, _, edges) =>
+      edges.any fun edge => (edge.unsettled || !config.settled) && rank.getD edge.target 0 == rank.getD index 0
+    | none => false
+  match (List.range nodes.size).find? fun index => unsettledInside index && (starved.getD index []).isEmpty with
+  | some index =>
+    let component := rank.getD index 0
+    .unsettles stats (index :: (List.range nodes.size).filter fun key => key != index && rank.getD key 0 == component)
+  | none =>
+    let certificate : SettleCertificate :=
+      ⟨(List.range keys.size).toArray.map fun index => (rank.getD index 0, starved.getD index [])⟩
+    if certificate.verify keys.toList then .progresses stats else .uncertified
+
+/-- The verdict of the progress check from the keys of the closure graph:
+whether every client of `clients` progresses (`productVerdict`), and, with
+`settle`, whether no fair path is again and again where a process is in a turn
+it started with a state that has not settled (`settleVerdict`). -/
+def verdictOf (clients : List PID) (settle : Bool) (keys : Array (Config Term × List Actor × List Edge)) : Verdict :=
+  match productVerdict clients keys with
+  | .progresses stats => if settle then settleVerdict stats keys else .progresses stats
+  | verdict => verdict
+
 /-- Whether every client of `clients` progresses in every fair path of a
 program (`Lynx.Concurrent.Path.Fair`), over its closure graph, as `closed`
 explores it from where `withStart` starts it, finding at most `budget` keys:
@@ -409,7 +506,7 @@ explores every step of every key, as the audit of the reduction compares. Its
 verdict taking them alone is proven sound (`progressChecked`). -/
 public def progressCheck (computation : Result Term) (accept : Config Term → Bool) (budget : Nat)
     (clients : List PID) (time : Nat → Nat := fun _ => 0) (stuck : Config Term → Bool := fun _ => true)
-    (groups : List (List Nat) := []) (reduce : Bool := true) : Verdict :=
+    (groups : List (List Nat) := []) (settle : Bool := false) (reduce : Bool := true) : Verdict :=
   withStart computation time groups reduce .unexplored
     (fun checked verdict => if checked then verdict else .unexplored)
     fun elapsed roots fixed start =>
@@ -424,18 +521,20 @@ public def progressCheck (computation : Result Term) (accept : Config Term → B
             | some (some key') => decide (key' = key)
             | _ => false
         match ordered.toList.mapM fun key => key.bind (edgesOf elapsed roots fixed seen) with
-        | some keys => if numbered then productVerdict clients keys.toArray else .unexplored
+        | some keys => if numbered then verdictOf clients settle keys.toArray else .unexplored
         | none => .unexplored
       | none => .unexplored
 
 /-- Whether the progress check finds that every client of `clients`
 progresses (`progressCheck`), which proves that the closure search closes
 over the program's runs, and that every client progresses in every fair path
-(`Lynx.Servers.progressing_of_closed`). -/
+(`Lynx.Servers.progressing_of_closed`), and, with `settle`, that every fair
+path is, from some point on, where every process in a turn of its loop started
+it with a state that has settled (`Lynx.Servers.settling_of_closed`). -/
 public def progressChecked (computation : Result Term) (accept : Config Term → Bool) (budget : Nat)
     (clients : List PID) (time : Nat → Nat := fun _ => 0) (stuck : Config Term → Bool := fun _ => true)
-    (groups : List (List Nat) := []) : Bool :=
-  match progressCheck computation accept budget clients time stuck groups with
+    (groups : List (List Nat) := []) (settle : Bool := false) : Bool :=
+  match progressCheck computation accept budget clients time stuck groups settle with
   | .progresses _ => true
   | _ => false
 
