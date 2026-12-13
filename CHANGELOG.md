@@ -10,6 +10,7 @@
 * Server laws with `bound: [turns: :infinity, instances: n]` prove that every client makes progress: in every fair run that goes on forever, every client either ends or completes infinitely many turns. This catches clients overtaken forever, such as by a lock that serves the most recent caller first, and servers that never reply while busy with other messages. Fairness is weak and per actor: a process's own steps, its handling of the signals queued for it, the signals of a process that ended, each timer, sending a parked monitor signal, and the staged `:persistent_term` update. The check explores the same configurations as the safety check, and `lynx_counterexample` reports a starved client as the steps that lead to a loop and the loop the run repeats forever. Give `fairness: false` in the bound to assume nothing about scheduling and state safety alone
 * With `bound: [turns: :infinity, instances: n]`, each client may stop before any of its turns, so a client waiting forever, such as for a lock that forgot it, fails the law
 * A monitor of another process followed at once by a message to it is one step, as Erlang/OTP sends the monitor signal ahead of the message, which explores fewer configurations in laws over `GenServer` calls
+* Laws over any number of turns prove functions of many clauses that match on maps equivariant in time and memory linear in their clauses, which grew exponentially
 
 ### Potentially breaking changes
 
