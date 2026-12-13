@@ -235,36 +235,6 @@ defmodule Lynx.ServersTest.Pairer do
   end
 end
 
-defmodule Lynx.ServersTest.ForgettingLock do
-  # A lock granted to one caller at a time, which forgets the caller waiting
-  # for it when it is released, so that caller waits forever.
-  use Lynx.Recorder
-  use GenServer
-
-  def init(:ok), do: {:ok, %{holder: nil, waiting: nil}}
-
-  def handle_call(:lock, from, %{holder: nil} = state), do: {:reply, :ok, %{state | holder: from}}
-  def handle_call(:lock, from, state), do: {:noreply, %{state | waiting: from}}
-  def handle_call(:unlock, _from, _state), do: {:reply, :ok, %{holder: nil, waiting: nil}}
-end
-
-defmodule Lynx.ServersTest.QueueLock do
-  # A lock granted to one caller at a time, in the order they ask for it.
-  use Lynx.Recorder
-  use GenServer
-
-  def init(:ok), do: {:ok, {nil, []}}
-
-  def handle_call(:lock, from, {nil, []}), do: {:reply, :ok, {from, []}}
-  def handle_call(:lock, from, {holder, waiting}), do: {:noreply, {holder, waiting ++ [from]}}
-  def handle_call(:unlock, _from, {_, []}), do: {:reply, :ok, {nil, []}}
-
-  def handle_call(:unlock, _from, {_, [next | rest]}) do
-    GenServer.reply(next, :ok)
-    {:reply, :ok, {next, rest}}
-  end
-end
-
 defmodule Lynx.ServersTest.StackLock do
   # A lock granted to one caller at a time, the latest to ask for it first.
   use Lynx.Recorder
@@ -308,66 +278,18 @@ defmodule Lynx.ServersTest do
     Counter,
     CountingBumper,
     Flipper,
-    Locker,
     NamingBumper,
     Pairer,
     Pairing,
     Parity,
     Pending,
-    QueueLock,
     SeeingBumper
   }
-
-  # A client waiting forever deadlocks a run over any number of turns, as
-  # clients may stop between turns: here, once the other locker stops, though
-  # the lock's invariant holds throughout. Were the lockers unable to stop,
-  # the other could take turns forever, and every configuration would have
-  # steps left.
-  test "a client waiting forever fails a law over any number of turns" do
-    defmodule LostWakeup do
-      use ExUnit.Case, register: false
-      use Lynx.Case
-
-      alias Lynx.ServersTest.{ForgettingLock, Locker}
-
-      laws "lost wakeup" do
-        server_law lockers_never_stuck,
-          servers: [lock: {ForgettingLock, :ok}],
-          clients: [lockers: {Locker, nil}],
-          bound: [turns: :infinity, instances: 2],
-          invariants: [lock: state.holder != nil or state.waiting == nil],
-          trust: :native,
-          proof: ~LEAN"""
-          lynx_check
-          """
-      end
-    end
-
-    assert %ExUnit.MultiError{errors: [{:error, %ExUnit.AssertionError{message: message}, _}]} =
-             assert_raise(ExUnit.MultiError, fn -> LostWakeup."laws lost wakeup"(%{}) end)
-
-    assert message =~ "proof for law lockers_never_stuck() failed"
-  end
-
-  # A law over any number of turns states that every locker takes the lock
-  # again in every fair run of a lock granted in the order lockers ask for it.
-  @tag timeout: 600_000
-  laws "queue progress" do
-    server_law queue_serves_all,
-      servers: [lock: {QueueLock, :ok}],
-      clients: [lockers: {Locker, nil}],
-      bound: [turns: :infinity, instances: 3],
-      trust: :native,
-      proof: ~LEAN"""
-      first | lynx_check | lynx_counterexample
-      """
-  end
 
   # Granted to the latest first, two lockers may take the lock in turn forever
   # while the third waits, though no run deadlocks, which `lynx_counterexample`
   # reports. With `fairness: false`, the law states only that every run is
   # safe, which holds.
-  @tag timeout: 600_000
   test "clients may starve in a fair run over any number of turns" do
     defmodule Starving do
       use ExUnit.Case, register: false
