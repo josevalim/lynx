@@ -4,6 +4,7 @@ import Lynx.Modules.Erlang.erlang
 import Lynx.Modules.Erlang.atomics
 meta import LynxTest.ProofAudit
 import Lynx
+import LynxTest.Decide
 import Lynx.Runner.Elab
 import all Lynx.Concurrent.Closure
 -- The reaches search runs the runtime in compiled code, which needs its imports compiled.
@@ -133,7 +134,7 @@ theorem one_process :
         let info ← atomics.«info/1» dispatcher unsigned
         pure (.tuple #[wrapped, failed, swapped, previous, current, outside, large, named, below,
           .atom (if Term.equalExact (Term.fuel plain signed) plain signed then "true" else "false"), info]))) = true := by
-  decide +kernel
+  decide_check
 
 /-- `new/2` reads its options before its arity: invalid options, including an
 improper list, raise `badarg` whatever the arity, an arity of `0` raises
@@ -152,7 +153,7 @@ theorem new_errors :
         let wide ← reason (atomics.«new/2» dispatcher (.integer 18446744073709551616) .nil)
         let overflowing ← reason (atomics.«new/2» dispatcher (.integer 2305843009213693950) .nil)
         pure (.tuple #[improper, zero, negative, wide, overflowing]))) = true := by
-  decide +kernel
+  decide_check
 
 /-! ### Races -/
 
@@ -170,7 +171,7 @@ private def addsTwice : Result := do
 
 theorem adds_twice :
     Concurrent.check (oneOf [.tuple #[.integer 1, .integer 2, .integer 2], .tuple #[.integer 2, .integer 1, .integer 2]]
-      ·.outcome) 64 (.start {} addsTwice) = true := by decide +kernel
+      ·.outcome) 64 (.start {} addsTwice) = true := by decide_check
 
 theorem adds_twice_in_order : Lynx.reachable addsTwice (.ok (.tuple #[.integer 1, .integer 2, .integer 2])) :=
   Lynx.reachable_of_schedule addsTwice (exactly (.tuple #[.integer 1, .integer 2, .integer 2])) (fun _ _ => 0)
@@ -192,7 +193,7 @@ private def readsThenWritesTwice : Result := do
 
 theorem reads_then_writes_twice :
     Concurrent.check (oneOf [.integer 1, .integer 2] ·.outcome) 64 (.start {} readsThenWritesTwice) = true := by
-  decide +kernel
+  decide_check
 
 theorem reads_then_writes_loses : Lynx.reachable readsThenWritesTwice (.ok (.integer 1)) :=
   Lynx.reachable_of_schedule readsThenWritesTwice (exactly (.integer 1)) (fun _ _ => 0)
@@ -217,7 +218,7 @@ private def exchanges : Result := do
 theorem one_exchange_wins :
     Concurrent.check (oneOf [.tuple #[.atom "ok", .integer 1], .tuple #[.integer 2, .atom "ok"]] ·.outcome) 64
       (.start {} exchanges) = true := by
-  decide +kernel
+  decide_check
 
 theorem first_exchange_wins : Lynx.reachable exchanges (.ok (.tuple #[.atom "ok", .integer 1])) :=
   Lynx.reachable_of_schedule exchanges (exactly (.tuple #[.atom "ok", .integer 1])) (fun _ _ => 0)
@@ -247,7 +248,7 @@ private def createsThree : Result := do
 theorem creates_three :
     Concurrent.check (only (.tuple #[.integer 8, .integer 7, .integer 7]) ·.outcome) 128
       (.start {} createsThree) = true := by
-  decide +kernel
+  decide_check
 
 /-- An array outlives the process that created it. -/
 theorem outlives_creator :
@@ -258,7 +259,7 @@ theorem outlives_creator :
         let array ← receiveAny
         let _ ← receiveAny
         atomics.«get/2» dispatcher array one)) = true := by
-  decide +kernel
+  decide_check
 
 /-- A monitor signal waits until its sender is scheduled out, and writing an
 atomic does not schedule it out: a process that sees the write and kills the

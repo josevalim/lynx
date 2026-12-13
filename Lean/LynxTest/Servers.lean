@@ -3,6 +3,7 @@ module
 import Lynx.Modules.Erlang.erlang
 import Lynx.Modules.Erlang.gen_server
 import Lynx
+import LynxTest.Decide
 import Lynx.Servers
 import LynxTest.Servers.Common
 import all Lynx.Term
@@ -44,14 +45,14 @@ theorem checks_read_final_states :
         same (.map [(.atom "callers",
           entries [([2], .map [(.atom "counter", .pid [1])]), ([3], .map [(.atom "counter", .pid [1])])])]) clients))
       128 (.start {} (Lynx.Servers.root deep [⟨.atom "counter", .atom "counter", counter, .integer 0⟩]
-        [⟨.atom "callers", caller, .nil⟩] 1 2 true)) = true := by decide +kernel
+        [⟨.atom "callers", caller, .nil⟩] 1 2 true)) = true := by decide_check
 
 /-- A check that does not hold at the end keeps every run from settling. -/
 theorem false_check_fails :
     Concurrent.check (fun last => !settled 1 1 (counterStates 1 fun _ _ => false) last) 64
       (.start {} (Lynx.Servers.root deep [⟨.atom "counter", .atom "counter", counter, .integer 0⟩]
         [⟨.atom "callers", caller, .nil⟩] 1 1 true)) = true := by
-  decide +kernel
+  decide_check
 
 /-- A client that crashes records no state as it ends, so the run does not
 settle, though the root is left waiting with only the server. -/
@@ -60,7 +61,7 @@ theorem client_crash_fails :
       (.start {} (root counter
         { «init/2» := some fun _ _ => pure .nil
           «turn/1» := some fun _ => .error (.error (.atom "badarg")) } 1 1)) = true := by
-  decide +kernel
+  decide_check
 
 /-- A client blocked in a call nobody answers is left, so the run does not
 settle. -/
@@ -68,7 +69,7 @@ theorem blocked_client_is_left :
     Concurrent.check (leaves [[], [1], [2]]) 64
       (.start {} (root { counter with «init/1» := some fun _ => pure (ok (.atom "held")) }
         caller 1 1)) = true := by
-  decide +kernel
+  decide_check
 
 /-- A server whose `init/1` never returns leaves the root starting it, so the
 run does not settle. -/
@@ -78,7 +79,7 @@ theorem blocked_init_does_not_settle :
         { «init/1» := some fun _ =>
             Result.receive .infinity (fun _ _ _ => (none : Option Unit)) fun _ => pure (ok .nil) }
         caller 1 1)) = true := by
-  decide +kernel
+  decide_check
 
 /-- A server that replies, then waits in its callback for a message that never
 comes, is stuck outside its loop, so the run does not settle, nor is it done
@@ -91,7 +92,7 @@ private def stuckInCallback : GenServer.Callbacks :=
 theorem stuck_in_callback_does_not_settle :
     Concurrent.check (fun last => !settled 1 1 anything last && !Lynx.Servers.done 1 1 last) 64
       (.start {} (root stuckInCallback caller 1 1)) = true := by
-  decide +kernel
+  decide_check
 
 /-- A server that starts a process waiting forever leaves it, so the run does
 not settle, nor is it done. -/
@@ -103,13 +104,13 @@ private def leavesHelper : GenServer.Callbacks :=
 theorem left_helper_does_not_settle :
     Concurrent.check (fun last => !settled 1 1 anything last && !Lynx.Servers.done 1 1 last) 64
       (.start {} (root leavesHelper caller 1 1)) = true := by
-  decide +kernel
+  decide_check
 
 /-- Runs of a healthy server end with it waiting in its loop, done. -/
 theorem healthy_is_done :
     Concurrent.check (fun last => settled 1 1 anything last && Lynx.Servers.done 1 1 last) 64
       (.start {} (root counter caller 1 1)) = true := by
-  decide +kernel
+  decide_check
 
 /-- A server that crashes kills the root through its link. -/
 theorem server_crash_fails :
@@ -117,13 +118,13 @@ theorem server_crash_fails :
       (.start {} (root
         { counter with «handle_call/3» := some fun _ _ _ => .error (.error (.atom "badarg")) }
         caller 1 1)) = true := by
-  decide +kernel
+  decide_check
 
 /-- A server that does not start fails the run. -/
 theorem ignored_server_fails :
     Concurrent.check (rootEnds (.error (.error (.tuple #[.atom "badmatch", .atom "ignore"])))) 64
       (.start {} (root { «init/1» := some fun _ => pure (.atom "ignore") } caller 1 1)) = true := by
-  decide +kernel
+  decide_check
 
 /-- Servers start in order and roles are spawned in order, so pids follow the
 configuration. -/
@@ -139,7 +140,7 @@ theorem roots_start_in_order :
          ⟨.atom "second", .atom "counter", counter, .integer 0⟩]
         [⟨.atom "a", { «init/2» := some fun _ _ => pure .nil }, .nil⟩,
          ⟨.atom "b", { «init/2» := some fun _ _ => pure .nil }, .nil⟩] 0 1 true)) = true := by
-  decide +kernel
+  decide_check
 
 /-- A client that stops with `normal` before its turns are used settles as one
 that used them. -/
@@ -149,7 +150,7 @@ theorem stop_normal_settles :
         { «init/2» := some fun _ _ => pure .nil
           «turn/1» := some fun state => pure (.tuple #[.atom "stop", .atom "normal", state]) }
         3 1)) = true := by
-  decide +kernel
+  decide_check
 
 /-- A client that stops with another reason settles too: stopping is not a
 failure, whatever the reason. -/
@@ -159,7 +160,7 @@ theorem stop_reason_settles :
         { «init/2» := some fun _ _ => pure .nil
           «turn/1» := some fun state => pure (.tuple #[.atom "stop", .atom "done", state]) }
         3 2)) = true := by
-  decide +kernel
+  decide_check
 
 /-- A client that raises fails the law: the run does not settle, though the
 root is left waiting with only the server. -/
@@ -169,7 +170,7 @@ theorem raising_client_fails :
         { «init/2» := some fun _ _ => pure .nil
           «turn/1» := some fun _ => .error (.error (.atom "boom")) }
         3 1)) = true := by
-  decide +kernel
+  decide_check
 
 /-- A server that stops normally does not kill the root, but every server
 must run until the end, so the run does not settle. -/
@@ -180,7 +181,7 @@ theorem server_stopping_normally_fails :
           «handle_call/3» := some fun _ _ count =>
             pure (.tuple #[.atom "stop", .atom "normal", .atom "ok", count]) }
         caller 1 1)) = true := by
-  decide +kernel
+  decide_check
 
 /-- A counter whose loop checks the invariant that its count stays below
 `limit`. -/
@@ -192,21 +193,21 @@ private def bounded (limit : Int) : GenServer.Callbacks :=
 /-- Two callers bump the count to 2, which stays below 3, so the run settles. -/
 theorem invariant_holds_settles :
     Concurrent.check (settled 1 2 anything) 128 (.start {} (root (bounded 3) caller 1 2)) = true := by
-  decide +kernel
+  decide_check
 
 /-- The second bump returns a count of 2, so the counter exits with
 `{lynx_invariant, false}`, which kills the root through the link. -/
 theorem invariant_violation_fails :
     Concurrent.check (rootEnds (.error (.exit (.tuple #[.atom "lynx_invariant", .atom "false"])))) 128
       (.start {} (root (bounded 2) caller 1 2)) = true := by
-  decide +kernel
+  decide_check
 
 /-- The state `init/1` returns is checked too, before the server is started,
 so the run does not settle. -/
 theorem invariant_checks_init :
     Concurrent.check (fun last => !settled 1 1 anything last) 64
       (.start {} (root (bounded 0) caller 1 1)) = true := by
-  decide +kernel
+  decide_check
 
 /-- A client that casts `bump` to the counter on each turn. -/
 private def caster : Client.Callbacks :=
@@ -234,7 +235,7 @@ theorem invariant_violation_skips_terminate :
             | .integer 0 => .atom "true"
             | _ => .atom "nope") }
         caster 1 1)) = true := by
-  decide +kernel
+  decide_check
 
 /-- A server that unlinks from the root before it crashes on a cast does not
 kill the root, and the casting client ends normally, but the run does not
@@ -246,7 +247,7 @@ theorem unlinked_server_crash_fails :
             let _ ← «unlink/1» deep (.pid [])
             .error (.error (.atom "badarg")) }
         caster 1 1)) = true := by
-  decide +kernel
+  decide_check
 
 /-- Clients that count their bumps of the counter in their state, next to the
 servers' map. -/
@@ -275,7 +276,7 @@ theorem returned_publishes_recorded :
         | _ => false) 16
       (.start {} (.schedule {} (.get fun env => .set { env with recorded := some (.integer 5) } (.ok .nil))
         fun _ => idle)) = true := by
-  decide +kernel
+  decide_check
 
 /-- A process records its state with `Request.record`, as servers and clients
 do, and publishes it as it returns. -/
@@ -286,7 +287,7 @@ theorem record_request_publishes :
           | _ => false
         | _ => false) 16
       (.start {} (.schedule {} (.request (.record (.integer 5)) fun _ => .ok .nil) fun _ => idle)) = true := by
-  decide +kernel
+  decide_check
 
 /-- A process publishes the state it recorded as it raises, as a client
 exiting does. -/
@@ -298,7 +299,7 @@ theorem raised_publishes_recorded :
         | _ => false) 16
       (.start {} (.schedule {} (.get fun env => .set { env with recorded := some (.integer 5) }
         (.error (.exit (.atom "normal")))) fun _ => idle)) = true := by
-  decide +kernel
+  decide_check
 
 /-- A process an exit signal ends publishes nothing, even after recording a
 state: otherwise recording, a step every run takes alone, would race with the
@@ -311,7 +312,7 @@ theorem killed_publishes_nothing :
         fun child => do
           let _ ← «exit/2» deep (.pid child) (.atom "kill")
           idle)) = true := by
-  decide +kernel
+  decide_check
 
 /-- The checks read at the end the state each client exits with: after two
 turns, the counter counted every bump the caller counted. -/
@@ -322,7 +323,7 @@ theorem checks_read_last_states :
         | _ => false))
       1024 (.start {} (Lynx.Servers.root deep [⟨.atom "counter", .atom "counter", counter, .integer 0⟩]
         [⟨.atom "callers", counting, .nil⟩] 2 1 true)) = true := by
-  decide +kernel
+  decide_check
 
 /-- A client that exits with reason `normal` in the middle of a turn, as
 `exit(normal)` does, records no state, so the run does not settle, though the
@@ -334,7 +335,7 @@ theorem exit_in_turn_does_not_settle :
             «turn/1» := some fun
               | .integer 0 => pure (ok (.integer 1))
               | _ => .error (.exit (.atom "normal")) } 3 1)) = true := by
-  decide +kernel
+  decide_check
 
 /-! ### Histories -/
 
@@ -378,7 +379,7 @@ theorem histories_record_timeouts :
             .tuple #[.atom "cast", .atom "bump", .pid [2]]]) servers then "true" else "false"))]))
       128 (.start {} (Lynx.Servers.root recording [⟨.atom "counter", .atom "counter", timing, .integer 0⟩]
         [⟨.atom "callers", castingClient, .nil⟩] 1 1 true false true)) = true := by
-  decide +kernel
+  decide_check
 
 /-- A server whose casts reach handle a `tick` at once, as a
 `{timeout, 0, tick}` action does, without `handle_info/2`. -/
@@ -411,7 +412,7 @@ theorem histories_record_timers :
             same (history [timer (.atom "tick"), cast, timer (.atom "hello")]) servers then "true" else "false"))]))
       128 (.start {} (Lynx.Servers.root recording [⟨.atom "counter", .atom "counter", ticking, .integer 0⟩]
         [⟨.atom "callers", timingClient, .nil⟩] 1 1 true false true)) = true := by
-  decide +kernel
+  decide_check
 
 /-- A collector keeping the events after the head of its argument. -/
 private def tally : GenServer.Collector :=
@@ -429,6 +430,6 @@ theorem histories_collect :
             .tuple #[.atom "cast", .atom "bump", .pid [2]], .atom "start"]) servers then "true" else "false"))]))
       128 (.start {} (Lynx.Servers.root recording [⟨.atom "counter", .atom "counter", casting, .integer 0⟩]
         [⟨.atom "callers", castingClient, .nil⟩] 1 1 true false true (some tally))) = true := by
-  decide +kernel
+  decide_check
 
 end LynxTest.Servers

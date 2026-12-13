@@ -4,6 +4,7 @@ import Lynx.Modules.Erlang.erlang
 import Lynx.Modules.Erlang.ets
 meta import LynxTest.ProofAudit
 import Lynx
+import LynxTest.Decide
 import Lynx.Runner.Elab
 -- The reaches search runs the runtime in compiled code, which needs its imports compiled.
 meta import Lynx.Modules.Erlang.erlang
@@ -134,7 +135,7 @@ theorem one_process :
         let unknown ← attempt (ets.«new/2» dispatcher (.atom "t") (list [.atom "foo"]))
         pure (list [replaced, inexact, listed, deleted, improper, unnamed, dropped, empty, noKey, named,
           improperOptions, unknown]))) = true := by
-  decide +kernel
+  decide_check
 
 /-- Options OTP accepts other than the defaults, such as an heir with data,
 exhaust. -/
@@ -145,7 +146,7 @@ theorem other_options_exhaust :
       (.start {} (do
         let me ← «self/0» dispatcher
         ets.«new/2» dispatcher (.atom "t") (list [.tuple #[.atom "heir", me, .nil]]))) = true := by
-  decide +kernel
+  decide_check
 
 /-! ### Processes -/
 
@@ -163,7 +164,7 @@ theorem protected_from_others :
         let _ ← «spawn/1» dispatcher (child "reads" #[table, root])
         let read ← receiveAny
         pure (.tuple #[read, written]))) = true := by
-  decide +kernel
+  decide_check
 
 /-- A reader racing the owner's write finds the object before or after it. -/
 private def readsWhileWriting : Result := do
@@ -177,7 +178,7 @@ private def readsWhileWriting : Result := do
 theorem reads_while_writing :
     Concurrent.check (oneOf [list [object a (.integer 1)], list [object a (.integer 2)]] ·.outcome) 64
       (.start {} readsWhileWriting) = true := by
-  decide +kernel
+  decide_check
 
 theorem reads_before_write : Lynx.reachable readsWhileWriting (.ok (list [object a (.integer 1)])) :=
   Lynx.reachable_of_schedule readsWhileWriting (exactly (list [object a (.integer 1)])) (fun _ _ => 0)
@@ -198,7 +199,7 @@ theorem deleted_before_down :
         let table ← receiveAny
         let _ ← receiveAny
         attempt (ets.«lookup/2» dispatcher table a))) = true := by
-  decide +kernel
+  decide_check
 
 /-- Two owners ending independently each delete their own table. -/
 theorem owners_end_apart :
@@ -222,7 +223,7 @@ theorem owners_end_apart :
         let one ← attempt (ets.«lookup/2» dispatcher first a)
         let two ← attempt (ets.«lookup/2» dispatcher second a)
         pure (.tuple #[one, two]))) = true := by
-  decide +kernel
+  decide_check
 
 end LynxTest.Modules.Ets
 

@@ -3,6 +3,7 @@ module
 import Lynx.Modules.Erlang.erlang
 import Lynx.Modules.Erlang.gen_server
 import Lynx
+import LynxTest.Decide
 import Lynx.Runner.Elab
 import Lynx.Servers
 import LynxTest.Servers.Common
@@ -45,7 +46,7 @@ private def downWith (reason : Term) (last : Concurrent.Config Term) : Bool :=
 
 theorem stop_reason_is_seen :
     Concurrent.check (downWith (.atom "crashed")) 64 (.start {} monitoredStopper) = true := by
-  decide +kernel
+  decide_check
 
 /-- A process linked to a client, which does not trap exits, ends with the
 reason the client stops with, and survives it stopping with `normal`. -/
@@ -58,7 +59,7 @@ theorem linked_sees_stop_reason :
     Concurrent.check (·.outcome matches .error (.exit (.atom "crashed"))) 64
       (.start {} (linkedStopper (.atom "crashed"))) = true ∧
     Concurrent.check (downWith (.atom "normal")) 64 (.start {} (linkedStopper (.atom "normal"))) = true := by
-  constructor <;> decide +kernel
+  constructor <;> decide_check
 
 /-- A client that stops with `kill` sends its link a `kill` exit signal it can
 trap, as any reason a process ends with, and unlike `exit/2` with `kill`. -/
@@ -74,7 +75,7 @@ private def killingStopper : Result :=
 
 theorem stop_kill_is_trapped :
     Concurrent.check (oneOf [.tuple #[.atom "EXIT", .pid [1], .atom "kill"]]) 64 (.start {} killingStopper) = true := by
-  decide +kernel
+  decide_check
 
 /-- A client that returns something else from a turn fails the law: the run
 does not settle, though the root is left waiting with only the server. -/
@@ -83,15 +84,15 @@ theorem bad_return_fails :
       (.start {} (root counter
         { «init/2» := some fun _ _ => pure .nil
           «turn/1» := some fun _ => pure (.atom "weird") } 1 1)) = true := by
-  decide +kernel
+  decide_check
 
 /-- Settled runs prove the law over every run. -/
 example : Lynx.Servers.concurrent 1 2 anything (root counter caller 1 2) :=
   Lynx.Servers.concurrent_of_check _ 1 2 128 (by lynx_counterexample; lynx_check)
 
-/-- And some run settles: here, always taking the first step. -/
+/-- And some run settles. -/
 example : Lynx.Servers.reachable 1 1 anything (root counter caller 1 1) :=
-  Lynx.Servers.reachable_of_schedule _ 1 1 (fun _ _ => 0) (schedule := List.replicate 26 0) (by decide +kernel)
+  Lynx.Servers.reachable_of_schedule _ 1 1 (fun _ _ => 0) (by lynx_concurrent_reaches (budget := 100000))
 
 /-- Checking runs for one elapsed time in compiled code proves the law too. -/
 example : Lynx.Servers.concurrent 1 2 anything (root counter caller 1 2) :=
