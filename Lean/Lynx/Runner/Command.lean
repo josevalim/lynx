@@ -1208,14 +1208,16 @@ private def work (request : Json) : IO Json := do
 
 /-- Serve one request as a worker: read it from stdin, write the result to stdout, and
 exit, which returns every imported module's memory at once. The runner keeps stdin open
-while it waits, so stdin closes only when the runner exits, and the worker with it. -/
+while it waits, so stdin closes only when the runner exits, and the worker with it.
+It exits with `forceExit`, as `exit` flushes stdio and, since glibc 2.39, waits for the
+lock on stdin that the task reading it holds (#85). -/
 private def serveWorker : IO UInt32 := do
   Lean.initSearchPath (← Lean.findSysroot)
   let stdin ← IO.getStdin
   let request ← stdin.getLine
   let _ ← IO.asTask (prio := .dedicated) do
     let _ ← stdin.getLine
-    (IO.Process.exit 1 : IO Unit)
+    (IO.Process.forceExit 1 : IO Unit)
   let response ← try
       let result ← work (← IO.ofExcept (Json.parse request))
       pure (Json.mkObj [("status", toJson "ok"), ("result", result)])
@@ -1225,7 +1227,7 @@ private def serveWorker : IO UInt32 := do
   let stdout ← IO.getStdout
   stdout.putStrLn ("\n" ++ response.compress)
   stdout.flush
-  IO.Process.exit 0
+  IO.Process.forceExit 0
 
 /-- How many workers run at once: `LYNX_JOBS`, or the number of hardware threads. -/
 private def workerJobs : IO Nat := do
@@ -1535,7 +1537,7 @@ public def serve (args : List String) : IO UInt32 := do
       let request ← stdin.getLine
       if request.isEmpty then break
       pending ← IO.bindTask pending (fun _ => IO.asTask (run request cache emit) .dedicated)
-    IO.Process.exit 0
+    IO.Process.forceExit 0
   | ["--worker"] => serveWorker
   | _ =>
     IO.println (Json.mkObj [("status", toJson "failure"),
