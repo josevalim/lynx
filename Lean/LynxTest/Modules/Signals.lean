@@ -859,6 +859,170 @@ theorem process_info_after_kill_is_undefined :
       let _ ← «exit/2» dispatcher child (.atom "kill")
       «process_info/2» dispatcher child (.atom "registered_name"))) = true := by decide +kernel
 
+/-! ### Monitors taken with the send after them
+
+OTP flushes a monitor signal its scheduler holds with the next signal to the
+same process, so a monitor and a message to its target right after arrive
+together (`Concurrent.State.fusedSend`): one step, unless the process has
+another monitor signal parked, which the monitor sends first. -/
+
+/-- The kinds of the root's own steps: a spawn (0), a monitor taken with the send
+after it (1), another request (2), a send (3), or anything else (4). -/
+private def rootSteps : Nat → Concurrent.Config Term → List Nat
+  | 0, _ => []
+  | fuel + 1, config =>
+    match config.stepOf (.own []) with
+    | some (event, next) => (match event with
+        | .spawn .. => 0
+        | .monitorSend .. => 1
+        | .request .. => 2
+        | .send .. => 3
+        | _ => 4) :: rootSteps fuel next
+    | none => []
+
+private def rootStepsOf (computation : Result) : List Nat :=
+  rootSteps 8 (.running (Concurrent.State.initial {}) [([], Concurrent.Task.root computation)] none false)
+
+/-- A monitor and a message to its target are one step, as is waiting for its
+`DOWN`. A message to another process, or to the process itself, is not, and a
+monitor signal parked before keeps the next monitor apart. -/
+theorem monitor_joins_send_to_target :
+    rootStepsOf (do
+      let target ← «spawn/1» dispatcher waits
+      let _ ← «monitor/2» dispatcher (.atom "process") target
+      let _ ← «send/2» dispatcher target (.atom "hi")
+      receiveMatch isDown) = [0, 1] ∧
+    rootStepsOf (do
+      let target ← «spawn/1» dispatcher waits
+      let other ← «spawn/1» dispatcher waits
+      let _ ← «monitor/2» dispatcher (.atom "process") target
+      let _ ← «send/2» dispatcher other (.atom "hi")
+      receiveMatch isDown) = [0, 0, 2, 3] ∧
+    rootStepsOf (do
+      let me ← «self/0» dispatcher
+      let _ ← «monitor/2» dispatcher (.atom "process") me
+      let _ ← «send/2» dispatcher me (.atom "hi")
+      receiveMatch isDown) = [4, 2, 3] ∧
+    rootStepsOf (do
+      let first ← «spawn/1» dispatcher waits
+      let second ← «spawn/1» dispatcher waits
+      let _ ← «monitor/2» dispatcher (.atom "process") first
+      let _ ← «monitor/2» dispatcher (.atom "process") second
+      let _ ← «send/2» dispatcher second (.atom "hi")
+      receiveMatch isDown) = [0, 0, 2, 2, 3] := by
+  decide +kernel
+
+/-- A process that kills the process it receives. -/
+private def killing : Dispatcher := Dispatcher.ofTable (functions ++ [
+  { module := "test", name := "kills", arity := 0, entry := .effectful fun _ _ _ => do
+      let target ← receiveAny
+      «exit/2» plain target (.atom "kill") }]) 1
+
+private def kills : Term := .function false "test" "kills" 0 #[]
+
+/-- Monitor a waiting process and send it a message right after, while another
+process kills it: whether the `DOWN` reports `reason`. -/
+private def monitorThenSend (reason : String) : Result := do
+  let target ← «spawn/1» killing waits
+  let killer ← «spawn/1» killing kills
+  let _ ← «send/2» killing killer target
+  let _ ← «monitor/2» killing (.atom "process") target
+  let _ ← «send/2» killing target (.atom "hi")
+  let down ← receiveMatch isDown
+  pure (match down with
+    | .tuple ⟨[_, _, _, _, .atom found]⟩ => if found == reason then Term.true else Term.false
+    | _ => Term.false)
+
+/-- The `DOWN` reports the kill, `noproc` when the target is gone before the
+monitor reaches it, or `normal` when the target returns first. -/
+theorem monitor_then_send_races_kill :
+    Concurrent.check (fun config => match config.outcome with
+        | .ok (.tuple ⟨[_, _, _, _, .atom "killed"]⟩) | .ok (.tuple ⟨[_, _, _, _, .atom "noproc"]⟩)
+        | .ok (.tuple ⟨[_, _, _, _, .atom "normal"]⟩) => true
+        | _ => false) 64 (.start {} (do
+      let target ← «spawn/1» killing waits
+      let killer ← «spawn/1» killing kills
+      let _ ← «send/2» killing killer target
+      let _ ← «monitor/2» killing (.atom "process") target
+      let _ ← «send/2» killing target (.atom "hi")
+      receiveMatch isDown)) = true := by
+  decide +kernel
+
+theorem monitor_then_send_may_see_kill : Lynx.reachable (monitorThenSend "killed") (.ok Term.true) :=
+  Lynx.reachable_of_schedule (monitorThenSend "killed") Lynx.Outcome.isTrue (fun _ _ => 0)
+    (by lynx_concurrent_reaches (budget := 100000)) fun _ => Lynx.Outcome.eq_of_isTrue
+
+theorem monitor_then_send_may_see_noproc : Lynx.reachable (monitorThenSend "noproc") (.ok Term.true) :=
+  Lynx.reachable_of_schedule (monitorThenSend "noproc") Lynx.Outcome.isTrue (fun _ _ => 0)
+    (by lynx_concurrent_reaches (budget := 100000)) fun _ => Lynx.Outcome.eq_of_isTrue
+
+theorem monitor_then_send_may_see_return : Lynx.reachable (monitorThenSend "normal") (.ok Term.true) :=
+  Lynx.reachable_of_schedule (monitorThenSend "normal") Lynx.Outcome.isTrue (fun _ _ => 0)
+    (by lynx_concurrent_reaches (budget := 100000)) fun _ => Lynx.Outcome.eq_of_isTrue
+
+/-- A process that asks whether the root is alive, then takes a message or
+times out at once, ending with what it got. -/
+private def asking : Dispatcher := Dispatcher.ofTable (functions ++ [
+  { module := "test", name := "asks", arity := 0, entry := .effectful fun _ _ _ => do
+      let _ ← «is_process_alive/1» plain (.pid [])
+      let got ← pollMatch fun _ => true
+      .error (.exit got) }]) 1
+
+/-- The root monitors the asking process and messages it right after. The
+answer to its question may reach it between the two signals only in runs the
+step taken alone covers: it gets the message, or times out before the monitor
+reaches it, or after. -/
+theorem monitor_then_send_races_answer :
+    Concurrent.check (fun config => match config.outcome with
+        | .ok (.tuple ⟨[_, _, _, _, .atom "hi"]⟩) | .ok (.tuple ⟨[_, _, _, _, .atom "timeout"]⟩)
+        | .ok (.tuple ⟨[_, _, _, _, .atom "noproc"]⟩) => true
+        | _ => false) 64 (.start {} (do
+      let target ← «spawn/1» asking (.function false "test" "asks" 0 #[])
+      let _ ← «monitor/2» asking (.atom "process") target
+      let _ ← «send/2» asking target (.atom "hi")
+      receiveMatch isDown)) = true := by
+  decide +kernel
+
+/-- Whether the `DOWN` of the asking process, monitored and messaged right
+after, reports `reason`. -/
+private def answerRace (reason : String) : Result := do
+  let target ← «spawn/1» asking (.function false "test" "asks" 0 #[])
+  let _ ← «monitor/2» asking (.atom "process") target
+  let _ ← «send/2» asking target (.atom "hi")
+  let down ← receiveMatch isDown
+  pure (match down with
+    | .tuple ⟨[_, _, _, _, .atom found]⟩ => if found == reason then Term.true else Term.false
+    | _ => Term.false)
+
+theorem monitor_then_send_may_answer_hi : Lynx.reachable (answerRace "hi") (.ok Term.true) :=
+  Lynx.reachable_of_schedule (answerRace "hi") Lynx.Outcome.isTrue (fun _ _ => 0)
+    (by lynx_concurrent_reaches (budget := 100000)) fun _ => Lynx.Outcome.eq_of_isTrue
+
+theorem monitor_then_send_may_answer_timeout : Lynx.reachable (answerRace "timeout") (.ok Term.true) :=
+  Lynx.reachable_of_schedule (answerRace "timeout") Lynx.Outcome.isTrue (fun _ _ => 0)
+    (by lynx_concurrent_reaches (budget := 100000)) fun _ => Lynx.Outcome.eq_of_isTrue
+
+theorem monitor_then_send_may_answer_noproc : Lynx.reachable (answerRace "noproc") (.ok Term.true) :=
+  Lynx.reachable_of_schedule (answerRace "noproc") Lynx.Outcome.isTrue (fun _ _ => 0)
+    (by lynx_concurrent_reaches (budget := 100000)) fun _ => Lynx.Outcome.eq_of_isTrue
+
+/-- Monitor a waiting process, then ask another to kill it: the monitor signal
+stays parked while the request goes out, so the kill may reach the target
+first, and the `DOWN` then reports `noproc`. -/
+private def monitorThenKiller : Result := do
+  let target ← «spawn/1» killing waits
+  let killer ← «spawn/1» killing kills
+  let _ ← «monitor/2» killing (.atom "process") target
+  let _ ← «send/2» killing killer target
+  let down ← receiveMatch isDown
+  pure (match down with
+    | .tuple ⟨[_, _, _, _, .atom "noproc"]⟩ => Term.true
+    | _ => Term.false)
+
+theorem parked_monitor_may_find_target_killed : Lynx.reachable monitorThenKiller (.ok Term.true) :=
+  Lynx.reachable_of_schedule monitorThenKiller Lynx.Outcome.isTrue (fun _ _ => 0)
+    (by lynx_concurrent_reaches (budget := 100000)) fun _ => Lynx.Outcome.eq_of_isTrue
+
 /-! ### Senders
 
 A process spawned to keep senders (`SpawnOptions.senders`), as a server

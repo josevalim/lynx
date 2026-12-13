@@ -460,6 +460,10 @@ private inductive Follows : (Σ β, Result β) → (Σ β, Result β) → Prop w
   | send : Follows ⟨β, next⟩ ⟨β, .send destination message next⟩
   | receive : Follows ⟨β, next value⟩ ⟨β, .receive timeout select next⟩
   | request : Follows ⟨β, next reply⟩ ⟨β, .request query next⟩
+  /-- A monitor taken with the send right after it (`State.fusedSend`). -/
+  | requestSend {β : Type} {query : Request} {next : Term → Result β} {reply message : Term}
+      {destination : PID} {rest : Result β} (sent : next reply = .send destination message rest) :
+      Follows ⟨β, rest⟩ ⟨β, .request query next⟩
   | requestReceive {γ : Type} {select : Environment → Sender → Term → Option γ} :
       Follows ⟨β, .receive timeout select fun _ => next reply⟩ ⟨β, .request query next⟩
   | requestError : Follows ⟨β, .error exception⟩ ⟨β, .request query next⟩
@@ -475,6 +479,7 @@ private theorem Follows.request_any {item : Σ β, Result β} {query : Request} 
     Follows item ⟨β, .request query next⟩ := by
   cases follows with
   | request => exact .request
+  | requestSend sent => exact .requestSend sent
   | requestReceive => exact .requestReceive
   | requestError => exact .requestError
   | requestAwait => exact .requestAwait staging
@@ -489,12 +494,14 @@ private theorem idle_acc {β : Type} : Acc Follows ⟨β, (Loop.idle : Result β
   refine ⟨_, fun _ follows => ?_⟩
   cases follows with
   | request => exact error _
+  | requestSend sent => cases sent
   | requestReceive => exact receives _ _ _
   | requestError => exact error _
   | requestAwait =>
     refine ⟨_, fun _ follows => ?_⟩
     cases follows with
     | request => exact error _
+    | requestSend sent => cases sent
     | requestReceive => exact receives _ _ _
     | requestError => exact error _
     | requestAwait staging => exact absurd rfl staging
@@ -520,6 +527,10 @@ private theorem follows_acc {β : Type} (computation : Result β) :
     refine ⟨_, fun _ follows => ?_⟩
     cases follows with
     | request => exact ih _
+    | @requestSend _ _ _ reply _ _ _ sent =>
+      have acc := ih reply
+      rw [sent] at acc
+      exact acc.inv .send
     | requestReceive => exact ⟨_, fun _ follows => by cases follows; exact ih _⟩
     | requestError => exact ⟨_, fun _ follows => by cases follows⟩
     | requestIdle => exact idle_acc
@@ -527,6 +538,12 @@ private theorem follows_acc {β : Type} (computation : Result β) :
       refine ⟨_, fun _ follows => ?_⟩
       cases follows with
       | request => exact ih _
+      | @requestSend _ _ _ reply _ _ _ sent =>
+        simp only at sent
+        rename_i outer _ _ _ _
+        have acc := ih outer
+        rw [sent] at acc
+        exact acc.inv .send
       | requestReceive => exact ⟨_, fun _ follows => by cases follows; exact ih _⟩
       | requestError => exact ⟨_, fun _ follows => by cases follows⟩
       | requestAwait staging => exact absurd rfl staging
@@ -686,9 +703,12 @@ private theorem own_below {state : State} {processId : PID} {task : Task α} {tr
     | request query next =>
       simp only [Task.own] at possible
       split at possible
-      · simp only [List.mem_singleton] at possible; subst possible
-        simp only [List.mem_singleton, forall_eq]
-        exact continue_down
+      · split at possible <;> simp only [List.mem_singleton] at possible <;> subst possible <;>
+          simp only [List.mem_singleton, forall_eq]
+        · rename_i alias target message rest fused
+          obtain ⟨rfl, sent, -, -⟩ := State.fusedSend_eq_some fused
+          exact down_of_below (by rfl) (by simp only [entry]; exact Below.step (.requestSend sent))
+        · exact continue_down
       · rename_i computation answered continued
         simp only [List.mem_singleton] at possible; subst possible
         simp only [List.mem_singleton, forall_eq]

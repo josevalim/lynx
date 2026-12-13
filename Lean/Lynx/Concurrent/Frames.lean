@@ -1617,7 +1617,7 @@ private theorem Realizes.ended {γ : Type} (finish : Except Exception γ → Opt
 /-- The effect of a process's own step, given its computation. -/
 private def Task.ownEffect (state : State) (processId : PID) : Task α → Effect
   | ⟨_, _, some _, _⟩ => {}
-  | ⟨computation, _, none, _⟩ =>
+  | ⟨computation, _, none, loop⟩ =>
     match computation with
     | .error .exhausted => { records := [(processId, fun _ => none)] }
     | .ok _ => state.endEffect processId (.atom "normal")
@@ -1642,7 +1642,14 @@ private def Task.ownEffect (state : State) (processId : PID) : Task α → Effec
         match selectMessage (select (state.view processId)) (state.process processId).mailbox with
         | some (_, _, remaining) => .modify processId fun process => { process with mailbox := remaining }
         | none => {}
-    | .request query _ => state.requestEffect processId query
+    | .request query next =>
+        -- A monitor taken with the send right after (`State.fusedSend`).
+        let reference := Kernel.append processId [(state.process processId).refCounter + 1]
+        match state.fusedSend processId query (loop.continue query next (.reference reference)).1,
+          state.request processId next query with
+        | some (_, target, message, _), .reply _ replied =>
+            (state.requestEffect processId query).andThen (replied.sendEffect processId target (.message message))
+        | _, _ => state.requestEffect processId query
 
 private theorem Realizes.remove (state : State) (processId : PID) :
     Realizes { records := [(processId, fun _ => none)] } state (state.remove processId) := by
@@ -1697,8 +1704,17 @@ private theorem Realizes.own {state : State} {processId : PID} {task : Task α} 
     | request query next =>
       have := Realizes.request state processId next query
       simp only [Task.own] at mem
-      split at mem <;> simp only [List.mem_singleton, List.not_mem_nil] at mem <;> subst mem <;> rename_i found <;>
-        simpa [Task.ownEffect, found, Answer.state] using this
+      split at mem
+      · rename_i value replied found
+        have requested : Realizes (state.requestEffect processId query) state replied := by
+          simpa [found, Answer.state] using this
+        have same := State.fusedSend_reply found fun value => (loop.continue query next value).1
+        simp only [Task.ownEffect, same, found]
+        split at mem <;> rename_i fused <;> simp only [fused] <;> simp only [List.mem_singleton] at mem <;> subst mem
+        · exact requested.andThen (Realizes.send _ _ _ _)
+        · exact requested
+      all_goals simp only [List.mem_singleton, List.not_mem_nil] at mem <;> subst mem <;> rename_i found <;>
+        simpa [Task.ownEffect, found, Answer.state, State.fusedSend_reply] using this
 
 /-- The effect of handling the oldest queued signal. -/
 private def Task.handleEffect (state : State) (processId : PID) (task : Task α) : Effect :=
@@ -3572,6 +3588,12 @@ private theorem OwnView.identical_refl (view : OwnView) : view.identical view = 
     | wait waiting => cases waiting <;> simp [OwnView.identical, Answer.Shape.identical, Wait.identical, Term.identical_refl,
         Term.identicalList_refl _ fun term _ => Term.identical_refl term]
     | «continue» | suspended => rfl
+  | monitor shape unparked =>
+    cases shape with
+    | reply value => simp [OwnView.identical, Answer.Shape.identical, Term.identical_refl]
+    | wait waiting => cases waiting <;> simp [OwnView.identical, Answer.Shape.identical, Wait.identical, Term.identical_refl,
+        Term.identicalList_refl _ fun term _ => Term.identical_refl term]
+    | «continue» | suspended => simp [OwnView.identical, Answer.Shape.identical]
   | _ => simp [OwnView.identical]
 
 private theorem handleViewIdentical_refl (view : Option (Option Term × Option Term)) :
@@ -3740,45 +3762,54 @@ private theorem Task.ownView_agree {state other : State} {tasks : List (PID × T
       fun equal set => agree.get (head equal) .refCounter set
     cases query with
     | persistentGet key =>
-      simp only [Task.ownFrames, State.requestFrames, Option.some.injEq] at found
+      simp only [Task.ownFrames, State.fusedSend, State.requestFrames, Option.some.injEq] at found
       have table := shared.1 (by rw [← found]; exact readsOf_head _ _ _ _ _ (by decide))
       simp only [Task.ownView, State.request, PersistentTerms.lookup, table, Answer.shape]
     | persistentPut | persistentErase =>
-      simp only [Task.ownFrames, State.requestFrames, Option.some.injEq] at found
+      simp only [Task.ownFrames, State.fusedSend, State.requestFrames, Option.some.injEq] at found
       have table := shared.1 (by rw [← found]; exact readsOf_head _ _ _ _ _ (by decide))
       have staged := shared.2.1 (by rw [← found]; exact readsOf_head _ _ _ _ _ (by decide))
       simp only [Task.ownView, State.request, PersistentTerms.lookup, State.stage, table, staged]
       repeat' split
       all_goals rfl
     | persistentAwait =>
-      simp only [Task.ownFrames, State.requestFrames, Option.some.injEq] at found
+      simp only [Task.ownFrames, State.fusedSend, State.requestFrames, Option.some.injEq] at found
       have staged := shared.2.1 (by rw [← found]; exact readsOf_head _ _ _ _ _ (by decide))
       simp only [Task.ownView, State.request, staged]
       repeat' split
       all_goals rfl
     | monitor target alias =>
-      simp only [Task.ownFrames, State.requestFrames] at found
-      have same : (other.process processId).refCounter = (state.process processId).refCounter := by
+      -- Its first frame reads the reference counter and the parked monitor signal.
+      have headOf : ∃ reads writes rest, frames = (processId, reads, writes) :: rest ∧
+          reads.testBit 4 = true ∧ reads.testBit 13 = true := by
+        simp only [Task.ownFrames] at found
         split at found
-        · simp only [Option.some.injEq] at found
-          exact counter found.symm (by decide)
-        · simp only [Option.some.injEq] at found
-          exact counter found.symm (by decide)
-      simp only [Task.ownView, State.request, State.allocate, same]
+        · simp only [State.requestFrames, Option.map_eq_some_iff] at found
+          obtain ⟨frames', found', rfl⟩ := found
+          split at found' <;> simp only [Option.some.injEq] at found' <;> subst found' <;>
+            exact ⟨_, _, _, rfl, by decide, by decide⟩
+        · simp only [State.requestFrames] at found
+          split at found <;> simp only [Option.some.injEq] at found <;> subst found <;>
+            exact ⟨_, _, _, rfl, by decide, by decide⟩
+      obtain ⟨reads, writes, rest, equal, readsCounter, readsParked⟩ := headOf
+      have same := counter equal readsCounter
+      have parked := agree.get (head equal) .parked readsParked
+      simp only [ProcessState.get] at parked
+      simp only [Task.ownView, State.request, State.allocate, same, parked]
       split <;> rfl
     | demonitor reference flush info =>
       simp at confined
     | startTimer destination message duration =>
-      simp only [Task.ownFrames, State.requestFrames, Option.some.injEq] at found
+      simp only [Task.ownFrames, State.fusedSend, State.requestFrames, Option.some.injEq] at found
       have same := counter found.symm (by decide)
       simp only [Task.ownView, State.request, State.allocate, same]
       split <;> simp [Answer.shape]
     | atomicsNew signed size =>
-      simp only [Task.ownFrames, State.requestFrames, Option.some.injEq] at found
+      simp only [Task.ownFrames, State.fusedSend, State.requestFrames, Option.some.injEq] at found
       have same := counter found.symm (by decide)
       simp only [Task.ownView, State.request, State.allocate, same, Answer.shape]
     | atomics reference op =>
-      simp only [Task.ownFrames, State.requestFrames, Option.some.injEq] at found
+      simp only [Task.ownFrames, State.fusedSend, State.requestFrames, Option.some.injEq] at found
       have array := shared.2.2.1 reference (by rw [← found]; exact readsOf_head _ _ _ _ _ (by decide))
       simp only [entryOf] at array
       simp only [Task.ownView, State.request, array]
@@ -3786,18 +3817,18 @@ private theorem Task.ownView_agree {state other : State} {tasks : List (PID × T
       · split <;> rfl
       · rfl
     | etsNew name =>
-      simp only [Task.ownFrames, State.requestFrames, Option.some.injEq] at found
+      simp only [Task.ownFrames, State.fusedSend, State.requestFrames, Option.some.injEq] at found
       have same := counter found.symm (by decide)
       simp only [Task.ownView, State.request, State.allocate, same, Answer.shape]
     | ets reference op =>
-      simp only [Task.ownFrames, State.requestFrames, Option.some.injEq] at found
+      simp only [Task.ownFrames, State.fusedSend, State.requestFrames, Option.some.injEq] at found
       have table := shared.2.2.2.1 reference (by rw [← found]; exact readsOf_head _ _ _ _ _ (by decide))
       simp only [entryOf] at table
       simp only [Task.ownView, State.request, table]
       repeat' split
       all_goals rfl
     | cancelTimer reference =>
-      simp only [Task.ownFrames, State.requestFrames, Option.some.injEq] at found
+      simp only [Task.ownFrames, State.fusedSend, State.requestFrames, Option.some.injEq] at found
       have same := agree.get (head found.symm) .cancels (by dsimp only [Part.bit]; decide)
       simp only [ProcessState.get] at same
       have timer := shared.2.2.2.2 reference
@@ -3806,7 +3837,7 @@ private theorem Task.ownView_agree {state other : State} {tasks : List (PID × T
       simp only [entryOf] at timer
       simp only [Task.ownView, same, timer]
     | alive target =>
-      simp only [Task.ownFrames, State.requestFrames] at found
+      simp only [Task.ownFrames, State.fusedSend, State.requestFrames] at found
       simp only [Task.ownView, State.request]
       by_cases self : target = processId
       · subst self; simp [Answer.shape]
@@ -3824,7 +3855,7 @@ private theorem Task.ownView_agree {state other : State} {tasks : List (PID × T
         rw [alive]
         split <;> simp [Answer.shape]
     | processInfo target =>
-      simp only [Task.ownFrames, State.requestFrames] at found
+      simp only [Task.ownFrames, State.fusedSend, State.requestFrames] at found
       simp only [Task.ownView, State.request]
       by_cases self : target = processId
       · subst self; simp [Answer.shape]
@@ -4033,6 +4064,113 @@ private theorem Config.confined_owns {state : State} {tasks : List (PID × Task 
       simp only [Bool.and_eq_true, Bool.not_eq_true', State.owns, Bool.or_eq_false_iff] at leaves
       exact leaves.2
 
+/-- A monitor of another process, with no monitor signal parked, parks its
+signal and keeps which processes are alive. -/
+private theorem State.request_monitor_parks {state replied : State} {processId target : PID} {alias : Bool}
+    {next : Term → Result β} {value : Term} (other : target ≠ processId)
+    (unparked : (state.process processId).parked = none) (recorded : (state.record processId).isSome = true)
+    (found : state.request processId next (.monitor target alias) = .reply value replied) :
+    (replied.process processId).parked =
+        some (target, Kernel.append processId [(state.process processId).refCounter + 1]) ∧
+      (∀ pid, replied.alive pid = state.alive pid) ∧ replied.parkedMonitored processId = true := by
+  simp only [State.request, State.allocate, other, ↓reduceIte, Answer.reply.injEq] at found
+  obtain ⟨-, rfl⟩ := found
+  have keep : ((state.modify processId fun process => { process with refCounter := process.refCounter + 1 }).process
+      processId).parked = none :=
+    (State.process_modify_keeps (change := fun process => { process with refCounter := process.refCounter + 1 })
+      (get := (·.parked)) fun _ => rfl).trans unparked
+  simp only [State.unpark, keep]
+  obtain ⟨process, recorded⟩ := Option.isSome_iff_exists.mp recorded
+  refine ⟨?_, fun pid => (State.alive_modify _ _ _ _ (by intro; rfl)).trans
+    (State.alive_modify _ _ _ _ (by intro; rfl)), ?_⟩
+  · simp [State.modify, State.process, State.record_set, recorded]
+  · simp [State.parkedMonitored, State.modify, State.process, State.record_set, recorded, Kernel.any_eq,
+      Kernel.append_eq]
+
+/-- A monitor taken with the send after it is within the monitor's frame and
+those of queueing its signal and the message. -/
+private theorem Effect.InFrames.fusedStep {state replied : State} {processId target : PID} {alias : Bool}
+    {next : Term → Result β} {value message : Term} (other : target ≠ processId)
+    (unparked : (state.process processId).parked = none) (recorded : (state.record processId).isSome = true)
+    (found : state.request processId next (.monitor target alias) = .reply value replied) :
+    ((state.requestEffect processId (.monitor target alias)).andThen
+      (replied.sendEffect processId target (.message message))).InFrames
+      (Kernel.append [(processId, Field.refCounter ||| Field.parked ||| Field.monitoring ||| Field.aliases,
+          Field.refCounter ||| Field.parked ||| Field.monitoring ||| Field.aliases)]
+        (Kernel.append (state.enqueueFrames processId target
+            (.monitor (Kernel.append processId [(state.process processId).refCounter + 1])))
+          (state.enqueueFrames processId target (.message message)))) state := by
+  have parks := State.request_monitor_parks other unparked recorded found
+  have realizes : Realizes (state.requestEffect processId (.monitor target alias)) state replied := by
+    simpa [found, Answer.state] using Realizes.request state processId next (.monitor target alias)
+  have first := Effect.InFrames.monitorStep state processId target alias other
+  simp only [unparked] at first
+  have second := (Effect.InFrames.send replied processId target (.message message)).congr
+    fun pid => (Effect.record_apply _ _ _).trans (realizes.record pid).symm
+  have sent : replied.sendFrames processId target (.message message) =
+      (processId, Field.parked, Field.parked) :: Kernel.append (state.enqueueFrames processId target
+        (.monitor (Kernel.append processId [(state.process processId).refCounter + 1])))
+        (state.enqueueFrames processId target (.message message)) := by
+    simp only [State.sendFrames, parks.1, beq_self_eq_true, ↓reduceIte,
+      State.enqueueFrames_congr _ (parks.2.1 target)]
+  rw [sent] at second
+  have quietHead : ∀ entry ∈ [(processId, Field.refCounter ||| Field.parked ||| Field.monitoring ||| Field.aliases,
+      Field.refCounter ||| Field.parked ||| Field.monitoring ||| Field.aliases)],
+      entry.2.1.testBit headBit = false ∧ entry.2.1.testBit tailBit = false ∧ entry.2.2.testBit headBit = false := by
+    intro entry mem; simp only [List.mem_singleton] at mem; subst mem; dsimp only; decide
+  have quietSent : ∀ entry ∈ (processId, Field.parked, Field.parked) :: Kernel.append (state.enqueueFrames processId
+      target (.monitor (Kernel.append processId [(state.process processId).refCounter + 1])))
+      (state.enqueueFrames processId target (.message message)),
+      entry.2.1.testBit headBit = false ∧ entry.2.1.testBit tailBit = false ∧ entry.2.2.testBit headBit = false := by
+    intro entry mem
+    simp only [List.mem_cons, Kernel.append_eq, List.mem_append] at mem
+    rcases mem with rfl | mem | mem
+    · dsimp only; decide
+    · exact enqueueFrames_quiet mem
+    · exact enqueueFrames_quiet mem
+  have total := first.andThen second
+    (WellFramed.quiet fun entry mem => by
+      rcases List.mem_append.mp mem with mem | mem
+      · exact quietHead entry mem
+      · exact quietSent entry mem)
+    (fun pid _ written => (noPop (fun entry mem => (quietHead entry mem).2.2) pid written).elim)
+    (fun pid written _ => (noPop (fun entry mem => (quietHead entry mem).2.2) pid written).elim)
+    (fun pid _ written => (noPop (fun entry mem => (quietSent entry mem).2.2) pid written).elim)
+  have head : (processId, Field.refCounter ||| Field.parked ||| Field.monitoring ||| Field.aliases,
+      Field.refCounter ||| Field.parked ||| Field.monitoring ||| Field.aliases) ∈
+      Kernel.append [(processId, Field.refCounter ||| Field.parked ||| Field.monitoring ||| Field.aliases,
+          Field.refCounter ||| Field.parked ||| Field.monitoring ||| Field.aliases)]
+        (Kernel.append (state.enqueueFrames processId target
+            (.monitor (Kernel.append processId [(state.process processId).refCounter + 1])))
+          (state.enqueueFrames processId target (.message message))) := by
+    simp [Kernel.append_eq]
+  refine total.cover (fun entry mem bit => ?_) (WellFramed.quiet fun entry mem => ?_)
+  · simp only [List.mem_append, List.mem_cons, Kernel.append_eq, List.not_mem_nil,
+      false_or, or_assoc] at mem
+    rcases mem with rfl | rfl | mem | mem
+    · exact ⟨fun set => ⟨_, head, rfl, set⟩, fun set => ⟨_, head, rfl, set⟩⟩
+    · exact ⟨fun set => ⟨_, head, rfl, by dsimp only at set ⊢; mask_bits⟩,
+        fun set => ⟨_, head, rfl, by dsimp only at set ⊢; mask_bits⟩⟩
+    · have inside : entry ∈ Kernel.append [(processId, Field.refCounter ||| Field.parked ||| Field.monitoring |||
+          Field.aliases, Field.refCounter ||| Field.parked ||| Field.monitoring ||| Field.aliases)]
+          (Kernel.append (state.enqueueFrames processId target
+            (.monitor (Kernel.append processId [(state.process processId).refCounter + 1])))
+          (state.enqueueFrames processId target (.message message))) := by
+        simp only [Kernel.append_eq, List.mem_append] at mem ⊢; exact .inr (.inl mem)
+      exact ⟨fun set => ⟨entry, inside, rfl, set⟩, fun set => ⟨entry, inside, rfl, set⟩⟩
+    · have inside : entry ∈ Kernel.append [(processId, Field.refCounter ||| Field.parked ||| Field.monitoring |||
+          Field.aliases, Field.refCounter ||| Field.parked ||| Field.monitoring ||| Field.aliases)]
+          (Kernel.append (state.enqueueFrames processId target
+            (.monitor (Kernel.append processId [(state.process processId).refCounter + 1])))
+          (state.enqueueFrames processId target (.message message))) := by
+        simp only [Kernel.append_eq, List.mem_append] at mem ⊢; exact .inr (.inr mem)
+      exact ⟨fun set => ⟨entry, inside, rfl, set⟩, fun set => ⟨entry, inside, rfl, set⟩⟩
+  · simp only [Kernel.append_eq, List.mem_append, List.mem_singleton] at mem
+    rcases mem with rfl | mem | mem
+    · dsimp only; decide
+    · exact enqueueFrames_quiet mem
+    · exact enqueueFrames_quiet mem
+
 /-- A confined own step has the same effect at a state agreeing on what its
 frames read, where the process is alike alive, and where, when it ends, no
 timer is to it if none was and each of its link exits is applied as it is sent
@@ -4115,62 +4253,121 @@ private theorem Task.ownEffect_agree {state other : State} {tasks : List (PID ×
     cases query with
     | persistentGet | persistentAwait => rfl
     | persistentPut | persistentErase =>
-      simp only [Task.ownFrames, State.requestFrames, Option.some.injEq] at found
+      simp only [Task.ownFrames, State.fusedSend, State.requestFrames, Option.some.injEq] at found
       have table := shared.1 (by rw [← found]; exact readsOf_head _ _ _ _ _ (by decide))
       have staged := shared.2.1 (by rw [← found]; exact readsOf_head _ _ _ _ _ (by decide))
       have unparked : (state.process processId).parked = none := by simp at confined; exact confined.2
       have parked := agree.get (entry := (processId, Field.parked, 0)) (by rw [← found]; simp) .parked
         (by dsimp only [Part.bit]; decide)
       simp only [ProcessState.get] at parked
-      simp only [Task.ownEffect, State.requestEffect, PersistentTerms.lookup, table, staged, stageEffect,
+      simp only [Task.ownEffect, State.fusedSend, State.requestEffect, PersistentTerms.lookup, table, staged, stageEffect,
         State.unparkEffect, parked, unparked]
     | monitor target alias =>
-      simp only [Task.ownFrames, State.requestFrames] at found
-      simp only [Task.ownEffect, State.requestEffect, State.allocate]
-      by_cases self : target = processId
-      · subst self
-        simp only [beq_self_eq_true, ↓reduceIte, Option.some.injEq] at found
-        have same := counter found.symm (by decide)
-        simp only [↓reduceIte]
-      · have differ : (target == processId) = false := by simpa using self
-        simp only [differ, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at found
-        have same := counter found.symm (by decide)
-        have parked := agree.get (head found.symm) .parked (by dsimp only [Part.bit]; decide)
-        simp only [ProcessState.get] at parked
-        simp only [self, ↓reduceIte, same]
-        -- Allocating keeps the parked monitor signal, and whether its target is alive.
-        let allocate := fun process : ProcessState => { process with refCounter := process.refCounter + 1 }
-        have unparked : (other.modify processId allocate).unparkEffect processId =
-            (state.modify processId allocate).unparkEffect processId := by
-          refine State.unparkEffect_congr ?_ fun parkedTarget reference found' => ?_
-          · exact (State.process_modify_keeps (change := allocate) (get := (·.parked)) fun _ => rfl).trans
-              (parked.trans (State.process_modify_keeps (change := allocate) (get := (·.parked)) fun _ => rfl).symm)
-          · rw [State.process_modify_keeps (state := state) (change := allocate) (get := (·.parked))
-              (fun _ => rfl)] at found'
-            have inside : ∃ entry ∈ frames, entry.1 = parkedTarget ∧ entry.2.1.testBit liveBit = true := by
-              obtain ⟨entry, mem, same, read⟩ := enqueueFrames_live state processId parkedTarget (.monitor reference)
-              refine ⟨entry, ?_, same, read⟩
-              rw [← found]; simp only [found']; exact List.mem_cons_of_mem _ mem
-            obtain ⟨entry, mem, sameTarget, read⟩ := inside
-            have alive := agree.alive mem read
-            rw [sameTarget] at alive
-            refine (State.alive_modify _ _ _ _ ?_).trans ((State.alive_modify _ _ _ _ ?_).trans
-              (alive.trans ((State.alive_modify _ _ _ _ ?_).trans (State.alive_modify _ _ _ _ ?_)).symm)) <;>
-              intro process <;> rfl
-        rw [unparked]
+      -- Monitoring alone decides the same at a state agreeing on what its frames read.
+      have requested : ∀ base, state.requestFrames processId (.monitor target alias) = some base →
+          (∀ entry ∈ base, entry ∈ frames) →
+          other.requestEffect processId (.monitor target alias) = state.requestEffect processId (.monitor target alias) := by
+        intro base found sub
+        simp only [State.requestFrames] at found
+        simp only [State.requestEffect, State.allocate]
+        by_cases self : target = processId
+        · subst self
+          simp only [↓reduceIte]
+        · have differ : (target == processId) = false := by simpa using self
+          simp only [differ, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at found
+          subst found
+          have same := agree.get (sub _ List.mem_cons_self) .refCounter (by dsimp only [Part.bit]; decide)
+          have parked := agree.get (sub _ List.mem_cons_self) .parked (by dsimp only [Part.bit]; decide)
+          simp only [ProcessState.get] at same parked
+          simp only [self, ↓reduceIte, same]
+          -- Allocating keeps the parked monitor signal, and whether its target is alive.
+          let allocate := fun process : ProcessState => { process with refCounter := process.refCounter + 1 }
+          have unparked : (other.modify processId allocate).unparkEffect processId =
+              (state.modify processId allocate).unparkEffect processId := by
+            refine State.unparkEffect_congr ?_ fun parkedTarget reference found' => ?_
+            · exact (State.process_modify_keeps (change := allocate) (get := (·.parked)) fun _ => rfl).trans
+                (parked.trans (State.process_modify_keeps (change := allocate) (get := (·.parked)) fun _ => rfl).symm)
+            · rw [State.process_modify_keeps (state := state) (change := allocate) (get := (·.parked))
+                (fun _ => rfl)] at found'
+              have inside : ∃ entry ∈ frames, entry.1 = parkedTarget ∧ entry.2.1.testBit liveBit = true := by
+                obtain ⟨entry, mem, same, read⟩ := enqueueFrames_live state processId parkedTarget (.monitor reference)
+                refine ⟨entry, sub _ ?_, same, read⟩
+                simp only [found']; exact List.mem_cons_of_mem _ mem
+              obtain ⟨entry, mem, sameTarget, read⟩ := inside
+              have alive := agree.alive mem read
+              rw [sameTarget] at alive
+              refine (State.alive_modify _ _ _ _ ?_).trans ((State.alive_modify _ _ _ _ ?_).trans
+                (alive.trans ((State.alive_modify _ _ _ _ ?_).trans (State.alive_modify _ _ _ _ ?_)).symm)) <;>
+                intro process <;> rfl
+          rw [unparked]
+      -- Its first frame reads the reference counter and the parked monitor signal.
+      have headOf : ∃ reads writes rest, frames = (processId, reads, writes) :: rest ∧
+          reads.testBit 4 = true ∧ reads.testBit 13 = true := by
+        simp only [Task.ownFrames] at found
+        split at found
+        · simp only [State.requestFrames, Option.map_eq_some_iff] at found
+          obtain ⟨frames', found', rfl⟩ := found
+          split at found' <;> simp only [Option.some.injEq] at found' <;> subst found' <;>
+            exact ⟨_, _, _, rfl, by decide, by decide⟩
+        · simp only [State.requestFrames] at found
+          split at found <;> simp only [Option.some.injEq] at found <;> subst found <;>
+            exact ⟨_, _, _, rfl, by decide, by decide⟩
+      obtain ⟨reads, writes, rest, equal, readsCounter, readsParked⟩ := headOf
+      have same := counter equal readsCounter
+      have parked := agree.get (head equal) .parked readsParked
+      have recorded := (agree processId ⟨13, by decide, readsOf_of_mem (head equal) readsParked⟩).1
+      simp only [ProcessState.get] at parked
+      have unparked : (other.process processId).parked.isNone = (state.process processId).parked.isNone := by
+        rw [parked]
+      simp only [Task.ownFrames] at found
+      simp only [Task.ownEffect, same, State.fusedSend_congr unparked]
+      split at found
+      · rename_i alias' target' message rest' fused
+        obtain ⟨queryEq, -, differ, unparkedState⟩ := State.fusedSend_eq_some fused
+        simp only [Request.monitor.injEq] at queryEq
+        obtain ⟨rfl, rfl⟩ := queryEq
+        simp only [Option.map_eq_some_iff] at found
+        obtain ⟨base, found, rfl⟩ := found
+        rw [requested base found fun entry mem => by simp [Kernel.append_eq, mem]]
+        simp only [fused]
+        obtain ⟨repliedOther, foundOther⟩ := State.request_monitor other processId next target alias
+        obtain ⟨repliedState, foundState⟩ := State.request_monitor state processId next target alias
+        rw [foundOther, foundState]
+        have alive := confined₀
+        simp only [Config.confined, lookup, Bool.and_eq_true] at alive
+        have recordedState : (state.record processId).isSome = true := by
+          have := alive.1.1
+          unfold State.alive at this
+          split at this <;> simp_all
+        have parksState := State.request_monitor_parks differ unparkedState recordedState foundState
+        have parksOther := State.request_monitor_parks differ (parked.trans unparkedState)
+          (recorded.trans recordedState) foundOther
+        have targetAlive : other.alive target = state.alive target := by
+          obtain ⟨entry, mem, sameTarget, read⟩ := enqueueFrames_live state processId target (.monitor
+            (Kernel.append processId [(state.process processId).refCounter + 1]))
+          have := agree.alive (entry := entry) (by
+            simp only [Kernel.append_eq, List.mem_append] at mem ⊢; exact .inr (.inl mem)) read
+          rwa [sameTarget] at this
+        dsimp only
+        rw [State.sendEffect_congr (state := repliedState) (other := repliedOther) _
+          (by simp only [parksOther.1, parksState.1, same])
+          (by simp only [parksOther.2.1, parksState.2.1, targetAlive])]
+      · rename_i unfused
+        rw [requested _ found fun _ mem => mem]
+        simp only [unfused]
     | demonitor reference flush info =>
       -- The target forgets the monitor its watcher held, which the watcher's frames read.
       have inside : (processId, Field.monitoring ||| Field.aliases ||| Field.parked,
           Field.monitoring ||| Field.aliases ||| Field.parked) ∈ frames := by
-        simp only [Task.ownFrames, State.requestFrames] at found
+        simp only [Task.ownFrames, State.fusedSend, State.requestFrames] at found
         split at found
         · split at found <;> simp only [Option.some.injEq] at found <;> rw [← found] <;> simp
         · simp only [Option.some.injEq] at found; rw [← found]; simp
       have monitoring := agree.get inside .monitoring (by dsimp only [Part.bit]; decide)
       simp only [ProcessState.get] at monitoring
-      simp only [Task.ownEffect, State.requestEffect, ProcessState.monitorTarget, monitoring]
+      simp only [Task.ownEffect, State.fusedSend, State.requestEffect, ProcessState.monitorTarget, monitoring]
     | startTimer destination message duration =>
-      simp only [Task.ownFrames, State.requestFrames, Option.some.injEq] at found
+      simp only [Task.ownFrames, State.fusedSend, State.requestFrames, Option.some.injEq] at found
       have same := counter found.symm (by decide)
       have alive : other.alive destination = state.alive destination :=
         agree.alive (entry := (destination, Field.live, 0)) (by rw [← found]; simp) (by dsimp only; decide)
@@ -4180,18 +4377,18 @@ private theorem Task.ownEffect_agree {state other : State} {tasks : List (PID ×
         refine (State.alive_modify _ _ _ _ ?_).trans (alive.trans (State.alive_modify _ _ _ _ ?_).symm) <;>
           intro process <;> rfl
       try simp only [ProcessState.get] at same
-      simp only [Task.ownEffect, State.requestEffect, State.allocate, same, alive']
+      simp only [Task.ownEffect, State.fusedSend, State.requestEffect, State.allocate, same, alive']
       rfl
     | cancelTimer reference =>
-      simp only [Task.ownFrames, State.requestFrames, Option.some.injEq] at found
+      simp only [Task.ownFrames, State.fusedSend, State.requestFrames, Option.some.injEq] at found
       have timer := shared.2.2.2.2 reference
         (readsOf_of_mem (entry := (reference, Field.referenced, Field.referenced)) (by rw [← found]; simp)
           (show Field.referenced.testBit referencedBit = true by decide))
       simp only [entryOf] at timer
-      simp only [Task.ownEffect, State.requestEffect, timer]
+      simp only [Task.ownEffect, State.fusedSend, State.requestEffect, timer]
     | alive target =>
-      simp only [Task.ownFrames, State.requestFrames] at found
-      simp only [Task.ownEffect, State.requestEffect]
+      simp only [Task.ownFrames, State.fusedSend, State.requestFrames] at found
+      simp only [Task.ownEffect, State.fusedSend, State.requestEffect]
       by_cases same : target = processId
       · simp [same]
       · have differ : (target == processId) = false := by simpa using same
@@ -4217,8 +4414,8 @@ private theorem Task.ownEffect_agree {state other : State} {tasks : List (PID ×
               (by rw [← found]; simp) (by dsimp only; decide)
           exact State.enqueueEffect_congr _ self
     | processInfo target =>
-      simp only [Task.ownFrames, State.requestFrames] at found
-      simp only [Task.ownEffect, State.requestEffect]
+      simp only [Task.ownFrames, State.fusedSend, State.requestFrames] at found
+      simp only [Task.ownEffect, State.fusedSend, State.requestEffect]
       by_cases same : target = processId
       · simp [same]
       · have differ : (target == processId) = false := by simpa using same
@@ -4240,28 +4437,28 @@ private theorem Task.ownEffect_agree {state other : State} {tasks : List (PID ×
           rw [alive]
           simp [targetDead]
     | sendAlias alias message =>
-      simp only [Task.ownFrames, State.requestFrames, Option.some.injEq] at found
+      simp only [Task.ownFrames, State.fusedSend, State.requestFrames, Option.some.injEq] at found
       exact State.sendEffect_agree agree fun entry mem => found ▸ mem
     | atomicsNew signed size =>
-      simp only [Task.ownFrames, State.requestFrames, Option.some.injEq] at found
+      simp only [Task.ownFrames, State.fusedSend, State.requestFrames, Option.some.injEq] at found
       have same := counter found.symm (by decide)
       try simp only [ProcessState.get] at same
-      simp only [Task.ownEffect, State.requestEffect, State.allocate, same]
+      simp only [Task.ownEffect, State.fusedSend, State.requestEffect, State.allocate, same]
     | atomics reference op =>
-      simp only [Task.ownFrames, State.requestFrames, Option.some.injEq] at found
+      simp only [Task.ownFrames, State.fusedSend, State.requestFrames, Option.some.injEq] at found
       have array := shared.2.2.1 reference (by rw [← found]; exact readsOf_head _ _ _ _ _ (by decide))
       simp only [entryOf] at array
-      simp only [Task.ownEffect, State.requestEffect, array]
+      simp only [Task.ownEffect, State.fusedSend, State.requestEffect, array]
     | etsNew name =>
-      simp only [Task.ownFrames, State.requestFrames, Option.some.injEq] at found
+      simp only [Task.ownFrames, State.fusedSend, State.requestFrames, Option.some.injEq] at found
       have same := counter found.symm (by decide)
       try simp only [ProcessState.get] at same
-      simp only [Task.ownEffect, State.requestEffect, State.allocate, same]
+      simp only [Task.ownEffect, State.fusedSend, State.requestEffect, State.allocate, same]
     | ets reference op =>
-      simp only [Task.ownFrames, State.requestFrames, Option.some.injEq] at found
+      simp only [Task.ownFrames, State.fusedSend, State.requestFrames, Option.some.injEq] at found
       have table := shared.2.2.2.1 reference (by rw [← found]; exact readsOf_head _ _ _ _ _ (by decide))
       simp only [entryOf] at table
-      simp only [Task.ownEffect, State.requestEffect, table]
+      simp only [Task.ownEffect, State.fusedSend, State.requestEffect, table]
     | _ => simp at confined
   | _ => simp at confined
 
@@ -5312,12 +5509,12 @@ private theorem Task.ownEffect_clean {state : State} {tasks : List (PID × Task 
   | request query next =>
     cases query with
     | persistentGet | persistentPut | persistentErase | persistentAwait | atomics | ets =>
-      simp only [Task.ownEffect]
+      simp only [Task.ownEffect, State.fusedSend]
       exact CleanOutside.recordless (State.requestEffect_recordless state processId rfl (fun _ => by simp_all)).1 sorted normalized
     | demonitor reference flush info =>
       simp at confined
     | cancelTimer reference =>
-      simp only [Task.ownEffect, State.requestEffect]
+      simp only [Task.ownEffect, State.fusedSend, State.requestEffect]
       split
       · refine CleanOutside.andThen (CleanOutside.modify (fun _ => rfl) (CleanOutside.cancelTimer _ clean)
           fun _ process' found' => ?_)
@@ -5326,7 +5523,7 @@ private theorem Task.ownEffect_clean {state : State} {tasks : List (PID × Task 
         exact (clean processId (by simp) process found).neutral live live rfl rfl rfl rfl rfl fun _ mem => .inl mem
       · simpa [Effect.apply_empty] using clean
     | alive target =>
-      simp only [Task.ownEffect, State.requestEffect]
+      simp only [Task.ownEffect, State.fusedSend, State.requestEffect]
       split
       · simpa [Effect.apply_empty] using clean
       · split
@@ -5338,7 +5535,7 @@ private theorem Task.ownEffect_clean {state : State} {tasks : List (PID × Task 
             (fun _ _ equal => by simp at equal)
           rw [alive] at dead; simp at dead
     | processInfo target =>
-      simp only [Task.ownEffect, State.requestEffect]
+      simp only [Task.ownEffect, State.fusedSend, State.requestEffect]
       split
       · simpa [Effect.apply_empty] using clean
       · split
@@ -5348,7 +5545,7 @@ private theorem Task.ownEffect_clean {state : State} {tasks : List (PID × Task 
           rw [targetAlive] at dead; simp at dead
         · simpa [Effect.apply_empty] using clean
     | sendAlias alias message =>
-      simp only [Task.ownEffect, State.requestEffect]
+      simp only [Task.ownEffect, State.fusedSend, State.requestEffect]
       refine CleanOutside.send clean (by simp) alive monitored (fun process' found' live' => ?_) (by simp) (by simp)
       simp only [Bool.not_eq_true', Bool.and_eq_false_iff] at confined
       have alive' : state.alive alias.dropLast = true := by simp [State.alive, found', live']
@@ -5359,39 +5556,58 @@ private theorem Task.ownEffect_clean {state : State} {tasks : List (PID × Task 
         rw [this] at notInert
         rwa [inert_congr (process' := queueAt _ _ process') (process := process') rfl rfl rfl rfl]
     | monitor target alias =>
-      simp only [Kernel.any_eq, Bool.not_eq_true', List.any_eq_false, Bool.not_eq_true] at confined
-      let allocate := fun process : ProcessState => { process with refCounter := process.refCounter + 1 }
-      have allocated : CleanOutside ((allocateEffect processId).apply state) (fun _ => False) :=
-        CleanOutside.modify (change := allocate) (fun _ => rfl) clean fun _ process' found' => by
-          rw [found] at found'; cases found'
-          exact (clean processId (by simp) process found).allocate live fun entry mem => by
-            have := confined entry (same ▸ mem); simpa [same] using this
-      simp only [Task.ownEffect, State.requestEffect, State.allocate]
-      refine CleanOutside.andThen ?_
+      have monitorClean : CleanOutside ((state.requestEffect processId (.monitor target alias)).apply state)
+          (fun _ => False) := by
+        simp only [Kernel.any_eq, Bool.not_eq_true', List.any_eq_false, Bool.not_eq_true] at confined
+        let allocate := fun process : ProcessState => { process with refCounter := process.refCounter + 1 }
+        have allocated : CleanOutside ((allocateEffect processId).apply state) (fun _ => False) :=
+          CleanOutside.modify (change := allocate) (fun _ => rfl) clean fun _ process' found' => by
+            rw [found] at found'; cases found'
+            exact (clean processId (by simp) process found).allocate live fun entry mem => by
+              have := confined entry (same ▸ mem); simpa [same] using this
+        simp only [State.requestEffect, State.allocate]
+        refine CleanOutside.andThen ?_
+        split
+        · simpa [Effect.apply_empty] using allocated
+        · refine CleanOutside.andThen ?_
+          have records := Effect.apply_modify_record state processId (change := allocate)
+          rw [← State.unparkEffect_records processId records]
+          have aliveAllocated : ((allocateEffect processId).apply state).alive processId = true := by
+            unfold allocateEffect
+            rw [Effect.apply_modify_alive]
+            exact (State.alive_modify _ _ _ allocate fun _ => rfl).trans alive
+          have monitoredAllocated : ((allocateEffect processId).apply state).parkedMonitored processId = true := by
+            unfold allocateEffect
+            rw [Effect.apply_modify_parkedMonitored]
+            refine (State.parkedMonitored_modify state processId processId _ ?_ ?_).trans monitored <;>
+              intro process <;> rfl
+          have unparked := CleanOutside.unpark allocated (by simp) aliveAllocated monitoredAllocated
+          refine CleanOutside.modify (fun _ => rfl) unparked fun _ process' found' => ?_
+          have live' : process'.exiting = none :=
+            Effect.KeepsAlive.live_of_record (State.unparkEffect_keepsAlive _ _) found' (by
+              first
+                | exact aliveAllocated
+                | (rw [Effect.apply_modify_alive]; exact (State.alive_modify _ _ _ _ fun _ => rfl).trans alive))
+          refine (unparked processId (by simp) process' found').grow live' live' rfl rfl
+            (fun entry mem => by simp [Kernel.append_eq, mem]) (fun alias' mem => ?_) rfl (fun _ mem => .inl mem)
+          split <;> simp [Kernel.append_eq, mem]
+      simp only [Task.ownEffect]
       split
-      · simpa [Effect.apply_empty] using allocated
-      · refine CleanOutside.andThen ?_
-        have records := Effect.apply_modify_record state processId (change := allocate)
-        rw [← State.unparkEffect_records processId records]
-        have aliveAllocated : ((allocateEffect processId).apply state).alive processId = true := by
-          unfold allocateEffect
-          rw [Effect.apply_modify_alive]
-          exact (State.alive_modify _ _ _ allocate fun _ => rfl).trans alive
-        have monitoredAllocated : ((allocateEffect processId).apply state).parkedMonitored processId = true := by
-          unfold allocateEffect
-          rw [Effect.apply_modify_parkedMonitored]
-          refine (State.parkedMonitored_modify state processId processId _ ?_ ?_).trans monitored <;>
-            intro process <;> rfl
-        have unparked := CleanOutside.unpark allocated (by simp) aliveAllocated monitoredAllocated
-        refine CleanOutside.modify (fun _ => rfl) unparked fun _ process' found' => ?_
-        have live' : process'.exiting = none :=
-          Effect.KeepsAlive.live_of_record (State.unparkEffect_keepsAlive _ _) found' (by
-            first
-              | exact aliveAllocated
-              | (rw [Effect.apply_modify_alive]; exact (State.alive_modify _ _ _ _ fun _ => rfl).trans alive))
-        refine (unparked processId (by simp) process' found').grow live' live' rfl rfl
-          (fun entry mem => by simp [Kernel.append_eq, mem]) (fun alias' mem => ?_) rfl (fun _ mem => .inl mem)
-        split <;> simp [Kernel.append_eq, mem]
+      · rename_i alias' target' message rest' value replied fused found'
+        obtain ⟨queryEq, -, differ, unparked⟩ := State.fusedSend_eq_some fused
+        simp only [Request.monitor.injEq] at queryEq
+        obtain ⟨rfl, -⟩ := queryEq
+        have realizes : Realizes (state.requestEffect processId (.monitor target alias)) state replied := by
+          simpa [found', Answer.state] using Realizes.request state processId next (.monitor target alias)
+        have parks := State.request_monitor_parks differ unparked (by simp [found]) found'
+        have repliedClean := CleanOutside.ofRecords (fun pid => (realizes.record pid).trans
+          (Effect.record_apply _ _ _).symm) monitorClean
+        have sent := CleanOutside.send (target := target) (signal := .message message) repliedClean (by simp) ((parks.2.1 processId).trans alive) parks.2.2
+          (fun _ _ _ => by simp [inert]) (by simp) (by simp)
+        refine CleanOutside.ofRecords (fun pid => ?_) sent
+        rw [Effect.apply_andThen_record, Effect.record_apply, Effect.record_apply, Effect.record_apply,
+          realizes.record]
+      · exact monitorClean
     | startTimer destination message duration =>
       simp only [Kernel.any_eq, Bool.not_eq_true', List.any_eq_false, Bool.not_eq_true] at confined
       let allocate := fun process : ProcessState => { process with refCounter := process.refCounter + 1 }
@@ -5400,7 +5616,7 @@ private theorem Task.ownEffect_clean {state : State} {tasks : List (PID × Task 
           rw [found] at found'; cases found'
           exact (clean processId (by simp) process found).allocate live fun entry mem => by
             have := confined entry (same ▸ mem); simpa [same] using this
-      simp only [Task.ownEffect, State.requestEffect, State.allocate]
+      simp only [Task.ownEffect, State.fusedSend, State.requestEffect, State.allocate]
       refine CleanOutside.andThen ?_
       exact CleanOutside.retimeIf _ _ allocated
     | atomicsNew signed size =>
@@ -5411,7 +5627,7 @@ private theorem Task.ownEffect_clean {state : State} {tasks : List (PID × Task 
           rw [found] at found'; cases found'
           exact (clean processId (by simp) process found).allocate live fun entry mem => by
             have := confined entry (same ▸ mem); simpa [same] using this
-      simp only [Task.ownEffect, State.requestEffect, State.allocate]
+      simp only [Task.ownEffect, State.fusedSend, State.requestEffect, State.allocate]
       refine CleanOutside.andThen ?_
       exact CleanOutside.reatomize _ allocated
     | etsNew name =>
@@ -5422,7 +5638,7 @@ private theorem Task.ownEffect_clean {state : State} {tasks : List (PID × Task 
           rw [found] at found'; cases found'
           exact (clean processId (by simp) process found).allocate live fun entry mem => by
             have := confined entry (same ▸ mem); simpa [same] using this
-      simp only [Task.ownEffect, State.requestEffect, State.allocate]
+      simp only [Task.ownEffect, State.fusedSend, State.requestEffect, State.allocate]
       refine CleanOutside.andThen ?_
       exact CleanOutside.retable _ allocated
     | _ => simp at confined
@@ -5949,51 +6165,75 @@ private theorem Effect.InFrames.own {state : State} {tasks : List (PID × Task �
       · rename_i none
         simp only [none]
         exact Effect.InFrames.empty _ _
-    | request query =>
+    | request query next =>
       cases query with
       | persistentGet | persistentPut | persistentErase | persistentAwait | atomics | ets =>
-        simp only [Task.ownEffect]
+        simp only [Task.ownEffect, State.fusedSend]
         exact Effect.InFrames.recordless (State.requestEffect_recordless state processId rfl (fun _ => by simp_all)).1
       | demonitor reference flush info =>
         simp at confined
       | monitor target alias =>
-        simp only [Task.ownEffect, Task.ownFrames, State.requestFrames] at found ⊢
-        by_cases self : target = processId
-        · subst self
-          simp only [beq_self_eq_true, ↓reduceIte, Option.some.injEq] at found
-          rw [← found]
-          have first : (allocateEffect target).InFrames [(target, Field.refCounter, Field.refCounter)] state :=
-            Effect.InFrames.single (fun _ => by framed_update) ⟨4, by decide, .inl (by decide)⟩ (by decide)
-          refine first.of_record fun other => ?_
-          simp only [State.requestEffect, ↓reduceIte, Effect.record_andThen]; rfl
-        · have : (target == processId) = false := by simpa using self
-          simp only [this, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at found
-          rw [← found]
-          exact Effect.InFrames.monitorStep state processId target alias self
+        have alone : ∀ base, state.requestFrames processId (.monitor target alias) = some base →
+            (state.requestEffect processId (.monitor target alias)).InFrames base state := by
+          intro base found
+          simp only [State.requestFrames] at found
+          by_cases self : target = processId
+          · subst self
+            simp only [beq_self_eq_true, ↓reduceIte, Option.some.injEq] at found
+            rw [← found]
+            have first : (allocateEffect target).InFrames [(target, Field.refCounter ||| Field.parked, Field.refCounter)] state :=
+              Effect.InFrames.single (fun _ => by framed_update) ⟨4, by decide, .inl (by decide)⟩ (by decide)
+            refine first.of_record fun other => ?_
+            simp only [State.requestEffect, ↓reduceIte, Effect.record_andThen]; rfl
+          · have : (target == processId) = false := by simpa using self
+            simp only [this, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at found
+            rw [← found]
+            exact Effect.InFrames.monitorStep state processId target alias self
+        simp only [Task.ownEffect, Task.ownFrames] at found ⊢
+        split at found
+        · rename_i alias' target' message rest fused
+          obtain ⟨queryEq, -, differ, unparked⟩ := State.fusedSend_eq_some fused
+          simp only [Request.monitor.injEq] at queryEq
+          obtain ⟨rfl, -⟩ := queryEq
+          simp only [Option.map_eq_some_iff] at found
+          obtain ⟨base, found, rfl⟩ := found
+          have differ' : (target == processId) = false := by simpa using differ
+          simp only [State.requestFrames, differ', Bool.false_eq_true, ↓reduceIte, unparked,
+            Option.some.injEq] at found
+          subst found
+          obtain ⟨replied, foundReplied⟩ := State.request_monitor state processId next target alias
+          simp only [fused, foundReplied]
+          have recorded : (state.record processId).isSome = true := by
+            unfold State.alive at alive
+            split at alive <;> simp_all
+          exact Effect.InFrames.fusedStep differ unparked recorded foundReplied
+        · rename_i unfused
+          simp only [unfused]
+          exact alone _ found
       | startTimer destination message duration =>
-        simp only [Task.ownEffect, State.requestEffect, Task.ownFrames, State.requestFrames,
+        simp only [Task.ownEffect, State.requestEffect, Task.ownFrames, State.fusedSend, State.requestFrames,
           Option.some.injEq] at found ⊢
         rw [← found]
         exact Effect.InFrames.startTimerStep state processId destination _ _ fun _ => by split <;> rfl
       | atomicsNew signed size =>
-        simp only [Task.ownEffect, State.requestEffect, Task.ownFrames, State.requestFrames,
+        simp only [Task.ownEffect, State.requestEffect, Task.ownFrames, State.fusedSend, State.requestFrames,
           Option.some.injEq] at found ⊢
         rw [← found]
         exact Effect.InFrames.newStep state processId _ _ fun _ => rfl
       | etsNew name =>
-        simp only [Task.ownEffect, State.requestEffect, Task.ownFrames, State.requestFrames,
+        simp only [Task.ownEffect, State.requestEffect, Task.ownFrames, State.fusedSend, State.requestFrames,
           Option.some.injEq] at found ⊢
         rw [← found]
         exact Effect.InFrames.newStep state processId _ _ fun _ => rfl
       | cancelTimer reference =>
-        simp only [Task.ownEffect, State.requestEffect, Task.ownFrames, State.requestFrames,
+        simp only [Task.ownEffect, State.requestEffect, Task.ownFrames, State.fusedSend, State.requestFrames,
           Option.some.injEq] at found ⊢
         rw [← found]
         split
         · exact Effect.InFrames.cancelTimerStep state processId _ _
         · exact Effect.InFrames.empty _ _
       | alive target =>
-        simp only [Task.ownEffect, State.requestEffect, Task.ownFrames, State.requestFrames] at found ⊢
+        simp only [Task.ownEffect, State.requestEffect, Task.ownFrames, State.fusedSend, State.requestFrames] at found ⊢
         by_cases self : target = processId
         · simp only [self, ↓reduceIte]; exact Effect.InFrames.empty _ _
         · have : (target == processId) = false := by simpa using self
@@ -6008,7 +6248,7 @@ private theorem Effect.InFrames.own {state : State} {tasks : List (PID × Task �
             rw [← found]
             exact Effect.InFrames.flushStep state processId target alive
       | processInfo target =>
-        simp only [Task.ownEffect, State.requestEffect, Task.ownFrames, State.requestFrames] at found ⊢
+        simp only [Task.ownEffect, State.requestEffect, Task.ownFrames, State.fusedSend, State.requestFrames] at found ⊢
         by_cases self : target = processId
         · simp only [self, ↓reduceIte]; exact Effect.InFrames.empty _ _
         · have : (target == processId) = false := by simpa using self
@@ -6023,7 +6263,7 @@ private theorem Effect.InFrames.own {state : State} {tasks : List (PID × Task �
             rw [← found]
             exact Effect.InFrames.empty _ _
       | sendAlias alias message =>
-        simp only [Task.ownEffect, State.requestEffect, Task.ownFrames, State.requestFrames,
+        simp only [Task.ownEffect, State.requestEffect, Task.ownFrames, State.fusedSend, State.requestFrames,
           Option.some.injEq] at found ⊢
         rw [← found]
         exact Effect.InFrames.send state processId _ _
@@ -6270,37 +6510,50 @@ private theorem Config.headSafe {state : State} {tasks : List (PID × Task α)}
       have empty : HeadSafe ([] : List Frame) state := fun _ mem => by simp at mem
       cases query with
       | persistentGet | persistentPut | persistentErase | persistentAwait | atomics | ets =>
-        simp only [State.requestFrames, Option.some.injEq] at found; rw [← found]
+        simp only [State.fusedSend, State.requestFrames, Option.some.injEq] at found; rw [← found]
         exact HeadSafe.quiet fun entry mem => by
           simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
           rcases mem with rfl | rfl <;> dsimp only <;> exact ⟨by decide, by decide⟩
       | monitor target alias =>
-        simp only [State.requestFrames] at found
+        have alone : ∀ base, state.requestFrames processId (.monitor target alias) = some base →
+            HeadSafe base state := by
+          intro base found
+          simp only [State.requestFrames] at found
+          split at found
+          · simp only [Option.some.injEq] at found; rw [← found]
+            exact HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide)) empty
+          · simp only [Option.some.injEq] at found; rw [← found]
+            refine HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide)) ?_
+            split
+            · exact enqueueFrames_headSafe _ _ _ _ _
+            · exact empty
         split at found
-        · simp only [Option.some.injEq] at found; rw [← found]
-          exact HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide)) empty
-        · simp only [Option.some.injEq] at found; rw [← found]
-          refine HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide)) ?_
-          split
-          · exact enqueueFrames_headSafe _ _ _ _ _
-          · exact empty
+        · simp only [Option.map_eq_some_iff] at found
+          obtain ⟨base, found, rfl⟩ := found
+          intro entry mem
+          simp only [Kernel.append_eq, List.mem_append] at mem
+          rcases mem with mem | mem | mem
+          · exact alone base found entry mem
+          · exact enqueueFrames_headSafe _ _ _ _ _ entry mem
+          · exact enqueueFrames_headSafe _ _ _ _ _ entry mem
+        · exact alone _ found
       | demonitor =>
         simp at confined
       | atomicsNew | etsNew =>
-        simp only [State.requestFrames, Option.some.injEq] at found; rw [← found]
+        simp only [State.fusedSend, State.requestFrames, Option.some.injEq] at found; rw [← found]
         exact HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide))
           (HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide)) empty)
       | startTimer =>
-        simp only [State.requestFrames, Option.some.injEq] at found; rw [← found]
+        simp only [State.fusedSend, State.requestFrames, Option.some.injEq] at found; rw [← found]
         exact HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide))
           (HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide))
             (HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide)) empty))
       | cancelTimer =>
-        simp only [State.requestFrames, Option.some.injEq] at found; rw [← found]
+        simp only [State.fusedSend, State.requestFrames, Option.some.injEq] at found; rw [← found]
         exact HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide))
           (HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide)) empty)
       | alive target =>
-        simp only [State.requestFrames] at found
+        simp only [State.fusedSend, State.requestFrames] at found
         split at found
         · simp only [Option.some.injEq] at found; rw [← found]; exact empty
         · split at found <;> simp only [Option.some.injEq] at found <;> rw [← found]
@@ -6310,7 +6563,7 @@ private theorem Config.headSafe {state : State} {tasks : List (PID × Task α)}
           · exact HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide))
               (HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide)) empty)
       | processInfo target =>
-        simp only [State.requestFrames] at found
+        simp only [State.fusedSend, State.requestFrames] at found
         split at found
         · simp only [Option.some.injEq] at found; rw [← found]; exact empty
         · split at found <;> simp only [Option.some.injEq] at found <;> rw [← found]
@@ -6319,7 +6572,7 @@ private theorem Config.headSafe {state : State} {tasks : List (PID × Task α)}
             exact HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide)) empty
           · exact HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide)) empty
       | sendAlias =>
-        simp only [State.requestFrames, Option.some.injEq] at found; rw [← found]
+        simp only [State.fusedSend, State.requestFrames, Option.some.injEq] at found; rw [← found]
         exact sendFrames_headSafe _ _ _ _ _
       | _ => simp at confined
     | _ => simp at confined
@@ -6588,14 +6841,19 @@ private theorem Config.noNewLinks {state : State} {tasks : List (PID × Task α)
       | request query next =>
         cases query with
         | persistentGet | persistentPut | persistentErase | persistentAwait | atomics | ets =>
-          simp only [Task.ownEffect]
+          simp only [Task.ownEffect, State.fusedSend]
           exact NoNewLinks.recordless (State.requestEffect_recordless state processId rfl (fun _ => by simp_all)).1 state
         | monitor target alias =>
-          simp only [Task.ownEffect, State.requestEffect, State.allocate]
-          refine NoNewLinks.andThen (NoNewLinks.modify state _ fun _ _ mem _ => mem) ?_
+          have alone : NoNewLinks state ((state.requestEffect processId (.monitor target alias)).apply state) := by
+            simp only [State.requestEffect, State.allocate]
+            refine NoNewLinks.andThen (NoNewLinks.modify state _ fun _ _ mem _ => mem) ?_
+            split
+            · exact NoNewLinks.empty _
+            · exact NoNewLinks.andThen (NoNewLinks.unpark _ _ _) (NoNewLinks.modify _ _ fun _ _ mem _ => mem)
+          simp only [Task.ownEffect]
           split
-          · exact NoNewLinks.empty _
-          · exact NoNewLinks.andThen (NoNewLinks.unpark _ _ _) (NoNewLinks.modify _ _ fun _ _ mem _ => mem)
+          · exact NoNewLinks.andThen alone (NoNewLinks.send _ _ _ _ _ (by simp))
+          · exact alone
         | demonitor reference flush info =>
           exact NoNewLinks.andThen (NoNewLinks.modify state _ fun process _ mem _ =>
               (ProcessState.demonitor_keeps reference flush info process).1 _ mem)
@@ -6603,25 +6861,25 @@ private theorem Config.noNewLinks {state : State} {tasks : List (PID × Task α)
               NoNewLinks.empty (fun _ state => NoNewLinks.modify state _ fun process _ mem _ =>
                 (ProcessState.forgetFrom_keeps _ _ process).1 _ mem) _ _)
         | startTimer =>
-          simp only [Task.ownEffect, State.requestEffect, State.allocate]
+          simp only [Task.ownEffect, State.fusedSend, State.requestEffect, State.allocate]
           exact NoNewLinks.andThen (NoNewLinks.modify state _ fun _ _ mem _ => mem) (NoNewLinks.retimeIf _ _ _)
         | atomicsNew | etsNew =>
-          simp only [Task.ownEffect, State.requestEffect, State.allocate]
+          simp only [Task.ownEffect, State.fusedSend, State.requestEffect, State.allocate]
           exact NoNewLinks.andThen (NoNewLinks.modify state _ fun _ _ mem _ => mem) (NoNewLinks.recordless rfl _)
         | cancelTimer =>
-          simp only [Task.ownEffect, State.requestEffect]
+          simp only [Task.ownEffect, State.fusedSend, State.requestEffect]
           split
           · exact NoNewLinks.andThen (NoNewLinks.cancelTimer _ _) (NoNewLinks.modify _ _ fun _ _ mem _ => mem)
           · exact NoNewLinks.empty state
         | alive target =>
-          simp only [Task.ownEffect, State.requestEffect]
+          simp only [Task.ownEffect, State.fusedSend, State.requestEffect]
           split
           · exact NoNewLinks.empty state
           · split
             · exact NoNewLinks.enqueue _ _ _ _ _ (by simp)
             · exact NoNewLinks.enqueue _ _ _ _ _ (by simp)
         | processInfo target =>
-          simp only [Task.ownEffect, State.requestEffect]
+          simp only [Task.ownEffect, State.fusedSend, State.requestEffect]
           split
           · exact NoNewLinks.empty state
           · split
@@ -6880,51 +7138,56 @@ private theorem Config.leaves {state : State} {tasks : List (PID × Task α)}
       | request query next =>
         cases query with
         | persistentGet | persistentAwait =>
-          simp only [Task.ownEffect, State.requestEffect]
+          simp only [Task.ownEffect, State.fusedSend, State.requestEffect]
           exact Effect.Leaves.empty
         | persistentPut | persistentErase =>
-          simp only [Task.ownEffect, State.requestEffect]
+          simp only [Task.ownEffect, State.fusedSend, State.requestEffect]
           repeat' split
           all_goals first | exact Effect.Leaves.empty |
             exact stageEffect_leaves _ _ _ _ (Task.touches_ne plain rfl)
         | atomicsNew =>
-          simp only [Task.ownEffect, State.requestEffect, State.allocate]
+          simp only [Task.ownEffect, State.fusedSend, State.requestEffect, State.allocate]
           exact (Effect.Leaves.modify _ _).andThen (Effect.Leaves.reatomize _ (Task.touches_ne plain rfl))
         | atomics =>
-          simp only [Task.ownEffect, State.requestEffect]
+          simp only [Task.ownEffect, State.fusedSend, State.requestEffect]
           repeat' split
           all_goals first | exact Effect.Leaves.empty |
             exact Effect.Leaves.reatomize _ (Task.touches_ne plain rfl)
         | etsNew =>
-          simp only [Task.ownEffect, State.requestEffect, State.allocate]
+          simp only [Task.ownEffect, State.fusedSend, State.requestEffect, State.allocate]
           exact (Effect.Leaves.modify _ _).andThen (Effect.Leaves.retable _ (Task.touches_ne plain rfl))
         | ets =>
-          simp only [Task.ownEffect, State.requestEffect]
+          simp only [Task.ownEffect, State.fusedSend, State.requestEffect]
           repeat' split
           all_goals first | exact Effect.Leaves.empty |
             exact Effect.Leaves.retable _ (Task.touches_ne plain rfl)
         | monitor target alias =>
-          simp only [Task.ownEffect, State.requestEffect, State.allocate]
-          exact (Effect.Leaves.modify _ _).andThen (Effect.Leaves.ite _ Effect.Leaves.empty
-            ((State.unparkEffect_leaves _ _).andThen (Effect.Leaves.modify _ _)))
+          have alone : (state.requestEffect processId (.monitor target alias)).Leaves component := by
+            simp only [State.requestEffect, State.allocate]
+            exact (Effect.Leaves.modify _ _).andThen (Effect.Leaves.ite _ Effect.Leaves.empty
+              ((State.unparkEffect_leaves _ _).andThen (Effect.Leaves.modify _ _)))
+          simp only [Task.ownEffect]
+          split
+          · exact alone.andThen (State.sendEffect_leaves _ _ _ _)
+          · exact alone
         | demonitor =>
           exact (Effect.Leaves.modify _ _).andThen
             (forgetEffect_cases (holds := (Effect.Leaves · _)) Effect.Leaves.empty (fun _ => Effect.Leaves.modify _ _) _)
         | startTimer =>
-          simp only [Task.ownEffect, State.requestEffect, State.allocate]
+          simp only [Task.ownEffect, State.fusedSend, State.requestEffect, State.allocate]
           exact (Effect.Leaves.modify _ _).andThen
             (Effect.Leaves.ite _ (Effect.Leaves.retime _ (Task.touches_ne plain rfl)) Effect.Leaves.empty)
         | cancelTimer =>
-          simp only [Task.ownEffect, State.requestEffect]
+          simp only [Task.ownEffect, State.fusedSend, State.requestEffect]
           split
           · exact (Effect.Leaves.cancelTimer _ (Task.touches_ne plain rfl)).andThen (Effect.Leaves.modify _ _)
           · exact Effect.Leaves.empty
         | alive target =>
-          simp only [Task.ownEffect, State.requestEffect]
+          simp only [Task.ownEffect, State.fusedSend, State.requestEffect]
           exact Effect.Leaves.ite _ Effect.Leaves.empty (Effect.Leaves.ite _
             (State.enqueueEffect_leaves _ _ _ _) (State.enqueueEffect_leaves _ _ _ _))
         | processInfo target =>
-          simp only [Task.ownEffect, State.requestEffect]
+          simp only [Task.ownEffect, State.fusedSend, State.requestEffect]
           exact Effect.Leaves.ite _ Effect.Leaves.empty (Effect.Leaves.ite _
             (State.enqueueEffect_leaves _ _ _ _) Effect.Leaves.empty)
         | sendAlias => exact State.sendEffect_leaves _ _ _ _
@@ -7511,32 +7774,37 @@ private theorem Config.noRevive {state : State} {tasks : List (PID × Task α)}
         | persistentGet | persistentPut | persistentErase | persistentAwait | atomics | ets =>
           exact Effect.KeepsAlive.recordless (State.requestEffect_recordless state processId rfl (fun _ => by simp_all)).1
         | monitor target alias =>
-          simp only [Task.ownEffect, State.requestEffect, State.allocate]
-          exact Effect.KeepsAlive.andThen (Effect.KeepsAlive.of_modify) (Effect.KeepsAlive.ite _ Effect.KeepsAlive.empty
-            ((State.unparkEffect_keepsAlive _ _).andThen (Effect.KeepsAlive.of_modify)))
+          have alone : (state.requestEffect processId (.monitor target alias)).KeepsAlive := by
+            simp only [State.requestEffect, State.allocate]
+            exact Effect.KeepsAlive.andThen (Effect.KeepsAlive.of_modify) (Effect.KeepsAlive.ite _ Effect.KeepsAlive.empty
+              ((State.unparkEffect_keepsAlive _ _).andThen (Effect.KeepsAlive.of_modify)))
+          simp only [Task.ownEffect]
+          split
+          · exact alone.andThen (State.sendEffect_keepsAlive _ _ _ _)
+          · exact alone
         | demonitor reference flush info =>
           exact (Effect.KeepsAlive.modify fun process => by
               rw [(ProcessState.demonitor_keeps reference flush info process).2.2.2.2.2.1]).andThen
             (forgetEffect_cases Effect.KeepsAlive.empty (fun _ => Effect.KeepsAlive.modify fun process => by
               rw [(ProcessState.forgetFrom_keeps _ _ process).2.1]) _)
         | startTimer =>
-          simp only [Task.ownEffect, State.requestEffect, State.allocate]
+          simp only [Task.ownEffect, State.fusedSend, State.requestEffect, State.allocate]
           exact Effect.KeepsAlive.andThen (Effect.KeepsAlive.of_modify)
             (Effect.KeepsAlive.ite _ (Effect.KeepsAlive.retime _) Effect.KeepsAlive.empty)
         | atomicsNew | etsNew =>
-          simp only [Task.ownEffect, State.requestEffect, State.allocate]
+          simp only [Task.ownEffect, State.fusedSend, State.requestEffect, State.allocate]
           exact Effect.KeepsAlive.andThen (Effect.KeepsAlive.of_modify) (Effect.KeepsAlive.recordless rfl)
         | cancelTimer =>
-          simp only [Task.ownEffect, State.requestEffect]
+          simp only [Task.ownEffect, State.fusedSend, State.requestEffect]
           split
           · exact (Effect.KeepsAlive.cancelTimer _).andThen (Effect.KeepsAlive.of_modify)
           · exact Effect.KeepsAlive.empty
         | alive target =>
-          simp only [Task.ownEffect, State.requestEffect]
+          simp only [Task.ownEffect, State.fusedSend, State.requestEffect]
           exact Effect.KeepsAlive.ite _ Effect.KeepsAlive.empty (Effect.KeepsAlive.ite _
             (State.enqueueEffect_keepsAlive _ _ _ _) (State.enqueueEffect_keepsAlive _ _ _ _))
         | processInfo target =>
-          simp only [Task.ownEffect, State.requestEffect]
+          simp only [Task.ownEffect, State.fusedSend, State.requestEffect]
           exact Effect.KeepsAlive.ite _ Effect.KeepsAlive.empty (Effect.KeepsAlive.ite _
             (State.enqueueEffect_keepsAlive _ _ _ _) Effect.KeepsAlive.empty)
         | sendAlias => exact State.sendEffect_keepsAlive _ _ _ _
@@ -7756,7 +8024,7 @@ private theorem Config.tablesFramed {state : State} {tasks : List (PID × Task �
         have leaves := confined.2
         simp only [Bool.and_eq_true, Bool.not_eq_true', State.owns, Bool.or_eq_false_iff] at leaves
         exact leaves.2.2
-      simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, Option.some.injEq] at found
+      simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, State.fusedSend, Option.some.injEq] at found
       refine .inr (.inr ⟨processId, ?_, owns, rfl, endFrames_writesLive found⟩)
       simp only [Config.effectOf, lookup, Task.ownEffect]
       exact State.endEffect_tables _ _ _
@@ -7768,18 +8036,18 @@ private theorem Config.tablesFramed {state : State} {tasks : List (PID × Task �
           have leaves := confined.2
           simp only [Bool.and_eq_true, Bool.not_eq_true', State.owns, Bool.or_eq_false_iff] at leaves
           exact leaves.2.2
-        simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, Option.some.injEq] at found
+        simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, State.fusedSend, Option.some.injEq] at found
         refine .inr (.inr ⟨processId, ?_, owns, rfl, endFrames_writesLive found⟩)
         simp only [Config.effectOf, lookup, Task.ownEffect]
         exact State.endEffect_tables _ _ _
     | request query next =>
       cases query <;> simp [Task.touches, Task.ends, Task.requests] at touches
       · rename_i name
-        simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, State.requestFrames,
+        simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, State.fusedSend, State.requestFrames,
           Option.some.injEq] at found
         refine .inr (.inl ⟨_, _, ?_,
           .insert ⟨Kernel.append processId [(state.process processId).refCounter + 1], processId, name, []⟩, ?_, ?_⟩)
-        · simp only [Config.effectOf, lookup, Task.ownEffect, State.requestEffect, State.allocate, Effect.andThen,
+        · simp only [Config.effectOf, lookup, Task.ownEffect, State.fusedSend, State.requestEffect, State.allocate, Effect.andThen,
             allocateEffect, Effect.modify, Effect.retable]
         · rw [← found]; simp [writesOf]; decide
         · intro other differ _ tables none
@@ -7790,9 +8058,9 @@ private theorem Config.tablesFramed {state : State} {tasks : List (PID × Task �
             exact differ (by simp only [beq_iff_eq] at same; rw [same])
           · exact none table mem
       · rename_i reference op
-        simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, State.requestFrames,
+        simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, State.fusedSend, State.requestFrames,
           Option.some.injEq] at found
-        simp only [Config.effectOf, lookup, Task.ownEffect, State.requestEffect]
+        simp only [Config.effectOf, lookup, Task.ownEffect, State.fusedSend, State.requestEffect]
         split
         · split
           · rename_i reply objects applied
@@ -7890,16 +8158,16 @@ private theorem Config.timersKeyed {state : State} {tasks : List (PID × Task α
       exact State.endEffect_untimed _ _ _ (Config.confined_owns lookup confined ⟨rfl, .inl ⟨value, rfl⟩⟩).1
     | error exception =>
       refine .inl ?_
-      simp only [Config.effectOf, lookup, Task.ownEffect]
+      simp only [Config.effectOf, lookup, Task.ownEffect, State.fusedSend]
       cases exception with
       | exhausted => simp only [Config.confined, lookup, Bool.and_eq_true] at confined; simp at confined
       | _ => exact State.endEffect_untimed _ _ _ (Config.confined_owns lookup confined ⟨rfl, .inr ⟨_, rfl⟩⟩).1
     | request query next =>
       cases query <;> simp [Task.touches, Task.ends, Task.requests] at touches
       case startTimer destination message duration =>
-        simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, State.requestFrames,
+        simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, State.fusedSend, State.requestFrames,
           Option.some.injEq] at found
-        simp only [Config.effectOf, lookup, Task.ownEffect, State.requestEffect, State.allocate]
+        simp only [Config.effectOf, lookup, Task.ownEffect, State.fusedSend, State.requestEffect, State.allocate]
         by_cases alive : (state.modify processId fun process =>
             { process with refCounter := process.refCounter + 1 }).alive destination = true
         · simp only [alive, ↓reduceIte]
@@ -7924,9 +8192,9 @@ private theorem Config.timersKeyed {state : State} {tasks : List (PID × Task α
         · simp only [Bool.not_eq_true] at alive
           simp only [alive, Bool.false_eq_true, ↓reduceIte]; exact .inl rfl
       case cancelTimer reference =>
-        simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, State.requestFrames,
+        simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, State.fusedSend, State.requestFrames,
           Option.some.injEq] at found
-        simp only [Config.effectOf, lookup, Task.ownEffect, State.requestEffect]
+        simp only [Config.effectOf, lookup, Task.ownEffect, State.fusedSend, State.requestEffect]
         split
         · refine .inr (.inl ⟨reference, _, rfl, .remove reference, ?_, fun other _ _ => OwnsNoMore.filter _ other⟩)
           exact writesOf_of_mem (entry := (reference, Field.referenced, Field.referenced))
@@ -7986,18 +8254,18 @@ private theorem Config.atomicsFramed {state : State} {tasks : List (PID × Task 
     | request query next =>
       cases query <;> simp [Task.touches, Task.requests] at atomic
       · rename_i signed size
-        simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, State.requestFrames,
+        simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, State.fusedSend, State.requestFrames,
           Option.some.injEq] at found
         refine .inr (.inl ⟨_, _, ?_,
           .insert ⟨Kernel.append processId [(state.process processId).refCounter + 1], signed, size, []⟩, ?_,
           fun _ _ _ _ _ => by simp [Kernel.any_eq]⟩)
-        · simp only [Config.effectOf, lookup, Task.ownEffect, State.requestEffect, State.allocate, Effect.andThen,
+        · simp only [Config.effectOf, lookup, Task.ownEffect, State.fusedSend, State.requestEffect, State.allocate, Effect.andThen,
             allocateEffect, Effect.modify, Effect.reatomize]
         · rw [← found]; simp [writesOf]; decide
       · rename_i reference op
-        simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, State.requestFrames,
+        simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, State.fusedSend, State.requestFrames,
           Option.some.injEq] at found
-        simp only [Config.effectOf, lookup, Task.ownEffect, State.requestEffect]
+        simp only [Config.effectOf, lookup, Task.ownEffect, State.fusedSend, State.requestEffect]
         split
         · split
           · rename_i reply cells applied
@@ -8038,23 +8306,23 @@ private theorem Config.sharedFramed {state : State} {tasks : List (PID × Task �
     cases computation with
     | request query next =>
       cases query <;> simp [Task.touches, Task.requests] at persistent
-      · simp only [Config.effectOf, lookup, Task.ownEffect, State.requestEffect]
+      · simp only [Config.effectOf, lookup, Task.ownEffect, State.fusedSend, State.requestEffect]
         exact SharedFramed.of_leaves Effect.Leaves.empty frames
-      · simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, State.requestFrames,
+      · simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, State.fusedSend, State.requestFrames,
           Option.some.injEq] at found
         have writes : writesOf frames clock stagedBit = true := by
           rw [← found]; exact writesOf_head _ _ _ _ _ (by decide)
-        simp only [Config.effectOf, lookup, Task.ownEffect, State.requestEffect]
+        simp only [Config.effectOf, lookup, Task.ownEffect, State.fusedSend, State.requestEffect]
         repeat' split
         all_goals first | exact SharedFramed.of_leaves Effect.Leaves.empty frames | exact stageEffect_framed _ _ _ _ writes
-      · simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, State.requestFrames,
+      · simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, State.fusedSend, State.requestFrames,
           Option.some.injEq] at found
         have writes : writesOf frames clock stagedBit = true := by
           rw [← found]; exact writesOf_head _ _ _ _ _ (by decide)
-        simp only [Config.effectOf, lookup, Task.ownEffect, State.requestEffect]
+        simp only [Config.effectOf, lookup, Task.ownEffect, State.fusedSend, State.requestEffect]
         repeat' split
         all_goals first | exact SharedFramed.of_leaves Effect.Leaves.empty frames | exact stageEffect_framed _ _ _ _ writes
-      · simp only [Config.effectOf, lookup, Task.ownEffect, State.requestEffect]
+      · simp only [Config.effectOf, lookup, Task.ownEffect, State.fusedSend, State.requestEffect]
         exact SharedFramed.of_leaves Effect.Leaves.empty frames
     | _ => simp [Task.touches, Task.requests] at persistent
   · refine SharedFramed.of_leaves (Config.leaves confined (absurd · commit) (fun _ _ => by decide)
@@ -8101,7 +8369,7 @@ private theorem Config.publishedFramed {state : State} {tasks : List (PID × Tas
     | none =>
     cases computation with
     | ok =>
-      simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, Option.some.injEq] at found
+      simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, State.fusedSend, Option.some.injEq] at found
       simp only [Config.effectOf, lookup, Task.ownEffect]
       rw [show frames = (state.endFrames processId) by rw [found]]
       exact State.endEffect_publishedFramed _ _ _
@@ -8109,7 +8377,7 @@ private theorem Config.publishedFramed {state : State} {tasks : List (PID × Tas
       cases exception with
       | exhausted => simp [Task.touches, Task.ends] at publishes
       | _ =>
-        simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, Option.some.injEq] at found
+        simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, State.fusedSend, Option.some.injEq] at found
         simp only [Config.effectOf, lookup, Task.ownEffect]
         rw [show frames = (state.endFrames processId) by rw [found]]
         exact State.endEffect_publishedFramed _ _ _

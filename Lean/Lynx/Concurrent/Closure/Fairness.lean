@@ -285,7 +285,10 @@ theorem own_actor {state : State} {processId : PID} {task : Task Term} {transiti
         | (simp at mem; subst mem; rfl)
   | request query next =>
     simp only [Task.own] at mem
-    split at mem <;> simp at mem <;> subst mem <;> rfl
+    repeat' split at mem
+    all_goals first
+      | (simp at mem; done)
+      | (simp at mem; subst mem; rfl)
   | error e => cases e <;> simp [Task.own, Task.returned, Task.ended] at mem <;> subst mem <;> rfl
   | _ => simp [Task.own, Task.returned, Task.ended] at mem <;> subst mem <;> rfl
 
@@ -538,7 +541,8 @@ theorem own_choose_none {state : State} {processId : PID} {task : Task Term} {tr
   | request query next =>
     simp only [Task.own] at mem
     split at mem
-    · simp only [List.mem_singleton] at mem; subst mem
+    · split at mem <;> simp only [List.mem_singleton] at mem <;> subst mem
+      · cases event
       simp only [Event.request.injEq] at event
       obtain ⟨-, rfl, reply⟩ := event
       cases reply
@@ -684,7 +688,12 @@ theorem own_iterates {state : State} {processId other : PID} {task : Task Term} 
     have plain : (⟨.request query next, finish, none, loop⟩ : Task Term).iterating = query.isIterate := rfl
     rw [plain]
     split at mem
-    · simp only [List.mem_singleton] at mem; subst mem
+    · split at mem
+      · rename_i fused
+        simp only [List.mem_singleton] at mem; subst mem
+        obtain ⟨rfl, -⟩ := State.fusedSend_eq_some fused
+        simp [Event.iterates, Request.isIterate]
+      simp only [List.mem_singleton] at mem; subst mem
       show (Event.request processId query (some _)).iterates other = true ↔ _
       rw [request_iterates]
       simp only [Option.isSome_some, Bool.and_true, Bool.and_eq_true, decide_eq_true_eq]

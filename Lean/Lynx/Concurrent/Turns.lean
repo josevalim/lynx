@@ -245,10 +245,14 @@ private theorem own_same {counts counts' : Counts} {α β : Type} (state : State
   | request query next =>
     simp only [Task.own]
     split
-    · rcases loops.continue steps query next ‹_› with ⟨same, loops⟩ | ⟨fuel, argument, -, idle⟩
-      · rw [same]; exact .cons (proceed loops) .nil
-      · rw [idle]
-        exact .cons ⟨rfl, rfl, .cons ⟨rfl, .idle (.inl rfl) (‹LoopBelow counts _ _›.continue_spent query next _)
+    · rcases loops.continue steps query next ‹_› with ⟨same, loops⟩ | ⟨fuel, argument, rfl, idle⟩
+      · rw [same]
+        split
+        · exact .cons (proceed loops) .nil
+        · exact .cons (proceed loops) .nil
+      · simp only [State.fusedSend]
+        rw [idle]
+        exact .cons ⟨rfl, rfl, .cons ⟨rfl, .idle (.inl rfl) (‹LoopBelow counts _ _›.continue_spent _ next _)
           (.inl rfl)⟩ .nil, rfl, rfl⟩ .nil
     all_goals first | exact .nil | exact .cons (proceed (loops.mono steps.weaker)) .nil
   | receive timeout select next =>

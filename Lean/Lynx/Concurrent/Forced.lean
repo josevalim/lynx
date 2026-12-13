@@ -471,7 +471,13 @@ private theorem Task.own_distinct {state : State} {processId : PID} {task : Task
   | request query next =>
     have requested := distinct.request processId next query
     simp only [Task.own] at mem
-    split at mem <;> rename_i answer <;> simp only [List.mem_singleton, List.not_mem_nil] at mem <;> subst mem <;>
+    split at mem
+    · rename_i answer
+      simp only [answer, Answer.state] at requested
+      split at mem <;> simp only [List.mem_singleton] at mem <;> subst mem
+      · exact requested.send _ _ _
+      · exact requested
+    all_goals rename_i answer <;> simp only [List.mem_singleton, List.not_mem_nil] at mem <;> subst mem <;>
       simp only [answer, Answer.state] at requested <;> exact requested
 
 private theorem Task.handle_distinct {state : State} {processId : PID} {task : Task α} {transition : Transition α}
@@ -1406,6 +1412,14 @@ private theorem own (changed : state.Changes processId related state') (unseen :
     intro answered
     cases answer <;> cases answer' <;> simp only [Answer.Changes] at answered
     case suspended.suspended => exact .none
+    case reply.reply =>
+      obtain ⟨rfl, answered⟩ := answered
+      dsimp only
+      rw [State.fusedSend_congr (state' := state') (by rw [changed.process_other differ])]
+      split
+      · exact .some ⟨rfl, rfl, rfl, rfl,
+          answered.send unseen (fun same => absurd same differ) fun same => absurd same differ⟩
+      · exact .some ⟨rfl, rfl, rfl, rfl, answered⟩
     all_goals obtain ⟨rfl, answered⟩ := answered
     all_goals exact .some ⟨rfl, rfl, rfl, rfl, answered⟩
 
@@ -3221,6 +3235,15 @@ private theorem ownSelf
     generalize state'.request processId next query = answer'
     intro head answered
     cases answer <;> cases answer' <;> unfold Answer.Changes at answered
+    case reply.reply =>
+      obtain ⟨rfl, answered⟩ := answered
+      have parked : (state'.process processId).parked.isNone = (state.process processId).parked.isNone := by
+        rw [processOf, processOf']; rfl
+      dsimp only at head ⊢
+      rw [State.fusedSend_congr (state := state') (state' := state) parked]
+      split at head <;> simp only [List.head?_cons, Option.some.injEq] at head <;> subst head
+      · exact ⟨_, rfl, rfl, rfl, rfl, rfl, .inl ⟨State.Changed.send answered unseen fun _ _ => by simp, _, _, rfl⟩⟩
+      · exact ⟨_, rfl, rfl, rfl, rfl, rfl, .inl ⟨answered, _, _, rfl⟩⟩
     all_goals first
       | exact answered.elim
       | (obtain ⟨rfl, answered⟩ := answered
@@ -3429,7 +3452,15 @@ private theorem Task.ownEffect_staged (state : State) (processId : PID) (task : 
   | some => exact .inl Effect.Leaves.empty
   | none =>
   cases computation with
-  | request query next => exact State.requestEffect_staged state processId query
+  | request query next =>
+    simp only [Task.ownEffect]
+    split
+    · rename_i alias target message rest value replied fused found
+      obtain ⟨rfl, -⟩ := State.fusedSend_eq_some fused
+      have alone : (state.requestEffect processId (.monitor target alias)).Leaves .persistent := by
+        simp only [State.requestEffect]; unshared
+      exact .inl (alone.andThen (State.sendEffect_leaves _ _ _ _))
+    · exact State.requestEffect_staged state processId query
   | error exception => cases exception <;> exact .inl (by first | rfl | exact State.endEffect_leaves _ _ _ (by decide) (by decide) (by decide))
   | schedule => exact .inl (State.spawnEffect_unshared _ _ _)
   | _ => exact .inl (by simp only [Task.ownEffect]; unshared)
@@ -3767,7 +3798,7 @@ private theorem Config.forced_own_other {elapsed : PID → Nat → Nat} {config 
     cases query
     case record recorded =>
       -- Recording changes only the process's own record, which no other step reads.
-      simp only [Task.own, Loop.continue, State.request, List.head?_cons, Option.some.injEq] at head; subst head
+      simp only [Task.own, State.fusedSend, Loop.continue, State.request, List.head?_cons, Option.some.injEq] at head; subst head
       simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
       rw [show (state.modify processId fun process => { process with recorded := some recorded }) =
         state.set processId (recordChange recorded process) from State.modify_found found _]
@@ -3781,7 +3812,7 @@ private theorem Config.forced_own_other {elapsed : PID → Nat → Nat} {config 
         (transition := Transition.mk (.request processId (.record recorded) (some (.atom "ok")))
           (raw.normalize.modify processId fun process => { process with recorded := some recorded })
           [(processId, ⟨next₀ (.atom "ok"), finish, none, loop⟩)] none false)
-        (by simp [Task.own, Loop.continue, State.request]) rfl (by
+        (by simp [Task.own, State.fusedSend, Loop.continue, State.request]) rfl (by
           simp only [State.process, State.modify_found record, State.record_set, ↓reduceIte, Option.getD_some,
             record])
       simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none] at tagged
@@ -3805,7 +3836,7 @@ private theorem Config.forced_own_other {elapsed : PID → Nat → Nat} {config 
           have differ : (update.owner == processId) = false := by simpa using free update staged
           simp [differ]
         · rfl
-      simp only [Task.own, Loop.continue, reply state enabled, List.head?_cons, Option.some.injEq] at head; subst head
+      simp only [Task.own, State.fusedSend, Loop.continue, reply state enabled, List.head?_cons, Option.some.injEq] at head; subst head
       simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
       rw [show state.normalize = (state.set processId (id process)).normalize by rw [id, State.set_self sorted found]]
       refine Config.forced_other (key := .own processId) reachable lookup found live ⟨rfl, rfl, rfl, rfl⟩
@@ -3817,7 +3848,7 @@ private theorem Config.forced_own_other {elapsed : PID → Nat → Nat} {config 
       have tagged := Config.tagged_own_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1 lookup₁
         (transition := Transition.mk (.request processId .persistentAwait (some (.atom "ok"))) raw.normalize
           [(processId, ⟨next₀ (.atom "ok"), finish, none, loop⟩)] none false)
-        (by simp only [Task.own, Loop.continue, reply raw.normalize free, List.head?_cons]) rfl rfl
+        (by simp only [Task.own, State.fusedSend, Loop.continue, reply raw.normalize free, List.head?_cons]) rfl rfl
       simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none] at tagged
       rw [show raw.normalize.normalize =
           (raw.normalize.set processId (id (normRecord raw.gone processId process₁))).normalize
@@ -3846,7 +3877,7 @@ private theorem Config.forced_own_other {elapsed : PID → Nat → Nat} {config 
         normRecord_normRecord (fun _ gone => gone) _ _⟩
     case iterate fuel argument =>
       -- Starting a turn of its loop changes only the process's task, which no other step reads.
-      simp only [Task.own, State.request, List.head?_cons, Option.some.injEq] at head; subst head
+      simp only [Task.own, State.fusedSend, State.request, List.head?_cons, Option.some.injEq] at head; subst head
       simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
       rw [show state.normalize = (state.set processId (id process)).normalize by rw [id, State.set_self sorted found]]
       refine Config.forced_other (key := .own processId) reachable lookup found live ⟨rfl, rfl, rfl, rfl⟩
@@ -3858,7 +3889,7 @@ private theorem Config.forced_own_other {elapsed : PID → Nat → Nat} {config 
         (transition := Transition.mk (.request processId (.iterate fuel argument) (some argument)) raw.normalize
           [(processId, ⟨(loop.continue (.iterate fuel argument) next₀ argument).1, finish, none,
             (loop.continue (.iterate fuel argument) next₀ argument).2⟩)] none false)
-        (by simp only [Task.own, State.request, List.head?_cons]) rfl rfl
+        (by simp only [Task.own, State.fusedSend, State.request, List.head?_cons]) rfl rfl
       simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none] at tagged
       rw [show raw.normalize.normalize =
           (raw.normalize.set processId (id (normRecord raw.gone processId process₁))).normalize
@@ -3867,8 +3898,10 @@ private theorem Config.forced_own_other {elapsed : PID → Nat → Nat} {config 
         normRecord_normRecord (fun _ gone => gone) _ _⟩
     all_goals
       simp only [Task.own] at head
-      split at head <;> simp only [List.head?_cons, List.head?_nil, Option.some.injEq, reduceCtorEq] at head <;>
-        subst head <;> simp [Event.local] at isLocal
+      repeat' split at head
+      all_goals
+        simp only [List.head?_cons, List.head?_nil, Option.some.injEq, reduceCtorEq] at head
+        try (subst head; simp [Event.local] at isLocal)
 
 private theorem Config.tagged_handle_forced {state : State} {tasks : List (PID × Task α)}
     {finished : Option (Except Exception α)} {processId : PID} {task : Task α} {transition : Transition α}
@@ -4168,7 +4201,7 @@ private theorem Task.own_demonitor {state : State} {processId : PID} {task : Tas
   subst computation running
   by_cases exhausted : ((info || !flush) && (state.process processId).downQueued reference) = true
   · simp only [Task.own, State.request, exhausted, ↓reduceIte]
-  · simp only [Task.own, Loop.continue, State.request, exhausted, ↓reduceIte, Bool.false_eq_true]
+  · simp only [Task.own, State.fusedSend, Loop.continue, State.request, exhausted, ↓reduceIte, Bool.false_eq_true]
 
 /-- Handling a monitor signal and then forgetting the monitor forgets it as if
 the signal had not been handled. -/
@@ -4992,7 +5025,7 @@ private theorem Config.forced_own_handle {elapsed : PID → Nat → Nat} {config
   | request query next₀ =>
     cases query
     case record recorded =>
-      simp only [Task.own, Loop.continue, State.request, List.head?_cons, Option.some.injEq] at head; subst head
+      simp only [Task.own, State.fusedSend, Loop.continue, State.request, List.head?_cons, Option.some.injEq] at head; subst head
       simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
       have recordedChange : { process with recorded := some recorded } =
           ownChange (fun dict => (dict.1, some recorded)) id id process := by simp [ownChange]
@@ -5008,7 +5041,7 @@ private theorem Config.forced_own_handle {elapsed : PID → Nat → Nat} {config
         (transition := Transition.mk (.request processId (.record recorded) (some (.atom "ok")))
           (raw.normalize.modify processId fun process => { process with recorded := some recorded })
           [(processId, ⟨next₀ (.atom "ok"), finish, none, loop⟩)] none false)
-        (by simp [Task.own, Loop.continue, State.request]) rfl (by
+        (by simp [Task.own, State.fusedSend, Loop.continue, State.request]) rfl (by
           simp only [State.process, State.modify_found record, State.record_set, ↓reduceIte, Option.getD_some,
             record])
       simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none] at tagged
@@ -5032,7 +5065,7 @@ private theorem Config.forced_own_handle {elapsed : PID → Nat → Nat} {config
           have differ : (update.owner == processId) = false := by simpa using free update staged
           simp [differ]
         · rfl
-      simp only [Task.own, Loop.continue, reply state enabled, List.head?_cons, Option.some.injEq] at head; subst head
+      simp only [Task.own, State.fusedSend, Loop.continue, reply state enabled, List.head?_cons, Option.some.injEq] at head; subst head
       simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
       rw [show state.normalize = state.set processId (ownChange id id id process) by
         rw [normalized]; exact (State.set_self sorted found).symm]
@@ -5045,7 +5078,7 @@ private theorem Config.forced_own_handle {elapsed : PID → Nat → Nat} {config
       have tagged := Config.tagged_own_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1 lookup₁
         (transition := Transition.mk (.request processId .persistentAwait (some (.atom "ok"))) raw.normalize
           [(processId, ⟨next₀ (.atom "ok"), finish, none, loop⟩)] none false)
-        (by simp only [Task.own, Loop.continue, reply raw.normalize free, List.head?_cons]) rfl rfl
+        (by simp only [Task.own, State.fusedSend, Loop.continue, reply raw.normalize free, List.head?_cons]) rfl rfl
       simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none] at tagged
       rw [show raw.normalize.normalize = (raw.normalize.set processId
           (ownChange id id id (normRecord raw.gone processId process₁))).normalize
@@ -5073,7 +5106,7 @@ private theorem Config.forced_own_handle {elapsed : PID → Nat → Nat} {config
             normRecord raw.gone processId process₁ from rfl, State.set_self (Sorted.normalize within.1) record]] at tagged
       exact ⟨_, tagged⟩
     case iterate fuel argument =>
-      simp only [Task.own, State.request, List.head?_cons, Option.some.injEq] at head; subst head
+      simp only [Task.own, State.fusedSend, State.request, List.head?_cons, Option.some.injEq] at head; subst head
       simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
       rw [show state.normalize = state.set processId (ownChange id id id process) by
         rw [normalized]; exact (State.set_self sorted found).symm]
@@ -5086,7 +5119,7 @@ private theorem Config.forced_own_handle {elapsed : PID → Nat → Nat} {config
         (transition := Transition.mk (.request processId (.iterate fuel argument) (some argument)) raw.normalize
           [(processId, ⟨(loop.continue (.iterate fuel argument) next₀ argument).1, finish, none,
             (loop.continue (.iterate fuel argument) next₀ argument).2⟩)] none false)
-        (by simp only [Task.own, State.request, List.head?_cons]) rfl rfl
+        (by simp only [Task.own, State.fusedSend, State.request, List.head?_cons]) rfl rfl
       simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none] at tagged
       rw [show raw.normalize.normalize = (raw.normalize.set processId
           (ownChange id id id (normRecord raw.gone processId process₁))).normalize
@@ -5095,8 +5128,10 @@ private theorem Config.forced_own_handle {elapsed : PID → Nat → Nat} {config
       exact ⟨_, tagged⟩
     all_goals
       simp only [Task.own] at head
-      split at head <;> simp only [List.head?_cons, List.head?_nil, Option.some.injEq, reduceCtorEq] at head <;>
-        subst head <;> simp [Event.local] at isLocal
+      repeat' split at head
+      all_goals
+        simp only [List.head?_cons, List.head?_nil, Option.some.injEq, reduceCtorEq] at head
+        try (subst head; simp [Event.local] at isLocal)
 
 /-- A process's own forced step changes only its own fields, other than its
 children, and keeps its loop spent if it was. -/
@@ -5202,7 +5237,7 @@ private theorem Config.own_forced_next {elapsed : PID → Nat → Nat} {state : 
   | request query next₀ =>
     cases query
     case record recorded =>
-      simp only [Task.own, Loop.continue, State.request, List.head?_cons, Option.some.injEq] at head; subst head
+      simp only [Task.own, State.fusedSend, Loop.continue, State.request, List.head?_cons, Option.some.injEq] at head; subst head
       simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
       have recordedChange : { process with recorded := some recorded } =
           ownChange (fun dict => (dict.1, some recorded)) id id process := by simp [ownChange]
@@ -5225,7 +5260,7 @@ private theorem Config.own_forced_next {elapsed : PID → Nat → Nat} {state : 
           have differ : (update.owner == processId) = false := by simpa using free update staged
           simp [differ]
         · rfl
-      simp only [Task.own, Loop.continue, reply state enabled, List.head?_cons, Option.some.injEq] at head; subst head
+      simp only [Task.own, State.fusedSend, Loop.continue, reply state enabled, List.head?_cons, Option.some.injEq] at head; subst head
       simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
       rw [same]
       exact ⟨_, _, _, _, found, by rfl, lookup, by exact id, rfl, live, rfl⟩
@@ -5235,7 +5270,7 @@ private theorem Config.own_forced_next {elapsed : PID → Nat → Nat} {state : 
       rw [same]
       exact ⟨_, _, _, _, found, by rfl, lookup, by exact id, rfl, live, rfl⟩
     case iterate fuel argument =>
-      simp only [Task.own, State.request, List.head?_cons, Option.some.injEq] at head; subst head
+      simp only [Task.own, State.fusedSend, State.request, List.head?_cons, Option.some.injEq] at head; subst head
       simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
       rw [same]
       refine ⟨_, _, _, _, found, by rfl, lookup, ?_, rfl, live, rfl⟩
@@ -5243,8 +5278,10 @@ private theorem Config.own_forced_next {elapsed : PID → Nat → Nat} {state : 
       rcases loop with _ | _ | ⟨_ | ⟨_ | _⟩⟩ <;> simp_all [Loop.spent, Loop.continue]
     all_goals
       simp only [Task.own] at head
-      split at head <;> simp only [List.head?_cons, List.head?_nil, Option.some.injEq, reduceCtorEq] at head <;>
-        subst head <;> simp [Event.local] at isLocal
+      repeat' split at head
+      all_goals
+        simp only [List.head?_cons, List.head?_nil, Option.some.injEq, reduceCtorEq] at head
+        try (subst head; simp [Event.local] at isLocal)
 
 /-! ### Unborn children
 
@@ -5829,7 +5866,13 @@ private theorem Task.own_unborn {state : State} {processId : PID} {task : Task �
   | request query next =>
     have requested := unborn.request processId next query
     simp only [Task.own] at mem
-    split at mem <;> rename_i answer <;> simp only [List.mem_singleton, List.not_mem_nil] at mem <;> subst mem <;>
+    split at mem
+    · rename_i answer
+      simp only [answer, Answer.state] at requested
+      split at mem <;> simp only [List.mem_singleton] at mem <;> subst mem
+      · exact requested.send _ _ _
+      · exact requested
+    all_goals rename_i answer <;> simp only [List.mem_singleton, List.not_mem_nil] at mem <;> subst mem <;>
       simp only [answer, Answer.state] at requested <;> exact requested
 
 private theorem Task.handle_unborn {state : State} {processId : PID} {task : Task α} {transition : Transition α}
@@ -6381,7 +6424,13 @@ private theorem Task.own_covers {state : State} {processId watcher : PID} {refer
   | request query next =>
     have requested := covers.request shape found live next query
     simp only [Task.own] at mem
-    split at mem <;> rename_i answer <;> simp only [List.mem_singleton, List.not_mem_nil] at mem <;> subst mem <;>
+    split at mem
+    · rename_i answer
+      simp only [answer, Answer.state] at requested
+      split at mem <;> simp only [List.mem_singleton] at mem <;> subst mem
+      · exact requested.send _ _ _
+      · exact requested
+    all_goals rename_i answer <;> simp only [List.mem_singleton, List.not_mem_nil] at mem <;> subst mem <;>
       simp only [answer, Answer.state] at requested <;> exact requested
 
 private theorem Task.handle_covers {state : State} {processId watcher : PID} {reference : List Nat} {count : Nat}

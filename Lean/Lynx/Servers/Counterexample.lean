@@ -101,7 +101,8 @@ private def turning (pid : PID) : List Event → Bool
   | .request processId query _ :: rest =>
     if processId == pid then query matches .iterate .. else turning pid rest
   | .receive processId _ _ :: rest | .send processId _ _ :: rest | .exit processId _ :: rest
-  | .spawn processId _ :: rest => if processId == pid then false else turning pid rest
+  | .spawn processId _ :: rest | .monitorSend processId .. :: rest =>
+      if processId == pid then false else turning pid rest
   | _ :: rest => turning pid rest
 
 /-- Whether a server waits for a message in its loop, with none queued or in
@@ -224,7 +225,7 @@ private def describeBroken (broken : Broken) (instances turns : Nat) : String :=
   else
     let header := s!"Found a schedule where {name} records a state that breaks its invariant, \
       {showTerm broken.state}, with {describeBounds instances turns}:"
-    let steps := broken.events.filterMap showEvent
+    let steps := broken.events.flatMap showEvent
     let numbered := (List.range steps.length).zip steps |>.map fun (index, step) => s!"  {index + 1}. {step}"
     "\n".intercalate (header :: numbered)
 
@@ -487,7 +488,7 @@ private def replay (fixed : Fixed) (seen : Std.HashMap Canonical.Key Nat) :
 
 /-- Steps, one per line and numbered, but those other processes cannot observe. -/
 private def numberedEvents (events : List Event) : List String :=
-  let steps := events.filterMap showEvent
+  let steps := events.flatMap showEvent
   ((List.range steps.length).zip steps).map fun (index, step) => s!"  {index + 1}. {step}"
 
 /-- The nodes a node reaches, itself included. -/

@@ -92,7 +92,7 @@ private def parked (actors : List Actor) (rename : List (PID × PID) := [([1], [
 -- With two lockers, at most one waits, so a lock granted to the latest caller
 -- to ask for it is the same.
 /-- info: Lynx.Concurrent.Closure.Verdict.progresses
-  { keys := 533, edges := 1014, nodes := 980, productEdges := 1763, components := 11 } -/
+  { keys := 424, edges := 797, nodes := 771, productEdges := 1358, components := 9 } -/
 #guard_msgs in #eval progress [fifo] lockers 2
 
 /-! ### A server that never replies -/
@@ -124,9 +124,9 @@ private def callers : Role :=
 
 -- The caller waits forever while the server keeps retrying, in a fair path.
 /-- info: Lynx.Concurrent.Closure.Verdict.starves
-  { keys := 14, edges := 14, nodes := 8, productEdges := 8, components := 1 }
+  { keys := 13, edges := 13, nodes := 7, productEdges := 7, components := 1 }
   [2]
-  [11, 12, 13] -/
+  [10, 11, 12] -/
 #guard_msgs in #eval progress [⟨.atom "retrying", .atom "retrying", retrying, .nil⟩] callers 1
 
 /-- A server that defers its reply to every call until a timer fires, but
@@ -157,9 +157,9 @@ private def rotating : GenServer.Callbacks :=
       | _, _ => pure (.tuple #[.atom "noreply", state]) }
 
 /-- info: Lynx.Concurrent.Closure.Verdict.starves
-  { keys := 443, edges := 800, nodes := 415, productEdges := 715, components := 2 }
+  { keys := 420, edges := 754, nodes := 392, productEdges := 669, components := 2 }
   [2]
-  [93, 108, 124, 143, 169] -/
+  [92, 107, 123, 141, 167] -/
 #guard_msgs in #eval progress [⟨.atom "rotating", .atom "rotating", rotating, .nil⟩] callers 1
 
 /-! ### Servers that reply -/
@@ -172,7 +172,7 @@ private def flipper : GenServer.Callbacks :=
       | _ => .tuple #[.atom "noreply", bit]) }
 
 /-- info: Lynx.Concurrent.Closure.Verdict.progresses
-  { keys := 431, edges := 855, nodes := 767, productEdges := 1379, components := 13 } -/
+  { keys := 357, edges := 705, nodes := 627, productEdges := 1108, components := 11 } -/
 #guard_msgs in #eval progress [⟨.atom "flipper", .atom "flipper", flipper, .nil⟩] callers 2
 
 /-- A server that sends itself a message whenever it handles one, forever, but
@@ -189,7 +189,7 @@ private def ticking : GenServer.Callbacks :=
       pure (.tuple #[.atom "noreply", state]) }
 
 /-- info: Lynx.Concurrent.Closure.Verdict.progresses
-  { keys := 706, edges := 1830, nodes := 1250, productEdges := 3036, components := 112 } -/
+  { keys := 579, edges := 1472, nodes := 1010, productEdges := 2380, components := 83 } -/
 #guard_msgs in #eval progress [⟨.atom "ticking", .atom "ticking", ticking, .nil⟩] callers 2
 
 /-- A server that stops, normally, as it replies to the first call. The callers
@@ -201,7 +201,7 @@ private def stopping : GenServer.Callbacks :=
     «handle_call/3» := some fun _ _ state => pure (.tuple #[.atom "stop", .atom "normal", .atom "ok", state]) }
 
 /-- info: Lynx.Concurrent.Closure.Verdict.progresses
-  { keys := 322, edges := 679, nodes := 520, productEdges := 1020, components := 0 } -/
+  { keys := 270, edges := 561, nodes := 426, productEdges := 813, components := 0 } -/
 #guard_msgs in #eval progress [⟨.atom "stopping", .atom "stopping", stopping, .nil⟩] callers 2 (safely := false)
 
 /-- info: Lynx.Concurrent.Closure.Verdict.unexplored -/
@@ -309,9 +309,9 @@ private def watching : GenServer.Callbacks :=
       | _ => pure (.tuple #[.atom "noreply", state]) }
 
 /-- info: Lynx.Concurrent.Closure.Verdict.starves
-  { keys := 269, edges := 505, nodes := 223, productEdges := 394, components := 34 }
+  { keys := 250, edges := 462, nodes := 204, productEdges := 351, components := 29 }
   [2]
-  [110, 115, 120] -/
+  [102, 105, 110] -/
 #guard_msgs in #eval progress [⟨.atom "watching", .atom "watching", watching, .nil⟩] callers 1
 
 /-- Clients that store their pid as a persistent term on their first turn,

@@ -355,7 +355,10 @@ private theorem Task.retime_own (state : State) (elapsed : PID → Nat → Nat) 
       simp only [Task.cancelsTimer] at quiet
       simp only [Task.own]
       rw [State.retime_request _ _ _ _ _ quiet]
-      cases state.request processId next query <;> rfl
+      simp only [State.fusedSend_congr (state := state.retime elapsed) (state' := state) rfl]
+      cases state.request processId next query <;> try rfl
+      simp only [Answer.retime]
+      split <;> simp only [List.map_cons, List.map_nil, State.retime_send] <;> rfl
 
 private theorem Task.retime_handle (state : State) (elapsed : PID → Nat → Nat) (processId : PID)
     (task : Task α) :
@@ -511,7 +514,8 @@ private theorem Config.timerCanceled_of_cancelsTimer {config : Config α}
       refine .inl (.inl (.inl (.inl ⟨(before, (processId, ⟨.request (.cancelTimer reference) next, finish, none, loop⟩),
         after), ?_, transition, ?_, rfl⟩)))
       · rw [split]; exact mem_splits
-      · simp only [Task.transitions, Kernel.append_eq, List.mem_append, Task.own, State.request, found]
+      · simp only [Task.transitions, Kernel.append_eq, List.mem_append, Task.own, State.request, found,
+          State.fusedSend]
         exact .inl (.inl (by simp [transition, Loop.continue]))
     · show transition.state.normalize.timerCanceled = true
       simp only [transition, State.modify]

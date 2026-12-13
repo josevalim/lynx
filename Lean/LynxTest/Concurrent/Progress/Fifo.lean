@@ -11,7 +11,7 @@ namespace LynxTest.Concurrent.Progress.Fifo
 open LynxTest.Concurrent.Progress
 
 /-- info: Lynx.Concurrent.Closure.Verdict.progresses
-  { keys := 5923, edges := 16250, nodes := 16056, productEdges := 41860, components := 123 } -/
+  { keys := 4326, edges := 11640, nodes := 11609, productEdges := 29417, components := 92 } -/
 #guard_msgs in #eval progress [fifo] lockers 3
 
 end LynxTest.Concurrent.Progress.Fifo

@@ -496,6 +496,9 @@ public inductive Input where
   | receive (view : Environment) (sender : Sender) (message : Term)
   | timeout
   | reply (value : Term)
+  /-- A monitor request returning its reference, taken with the send to its
+  target right after (`State.fusedSend`). -/
+  | fused (value : Term)
   | wait (wait : Wait)
   /-- A request answered by continuing with a computation, which is waiting for
   the persistent term update the process staged, then replying (`staged`), or
@@ -523,7 +526,7 @@ namespace Same
   | .next, .next | .timeout, .timeout | .child, .child => true
   | .spawn a, .spawn b => pid a b
   | .receive a p m, .receive b q n => environment a b && sender p q && Term.same m n
-  | .reply a, .reply b => Term.same a b
+  | .reply a, .reply b | .fused a, .fused b => Term.same a b
   | .wait a, .wait b => wait a b
   | .continued a, .continued b => a == b
   | .start n a, .start m b | .turn n a, .turn m b => n == m && Term.same a b
@@ -537,6 +540,7 @@ public theorem eq_of_input : ∀ a b : Input, input a b = true → a = b := by
   · rw [eq_of_environment _ _ same]
   · rw [eq_of_pid _ _ same]
   · rw [eq_of_environment _ _ same.1.1, eq_of_sender _ _ same.1.2, Term.eq_of_same _ _ same.2]
+  · rw [Term.eq_of_same _ _ same]
   · rw [Term.eq_of_same _ _ same]
   · rw [eq_of_wait _ _ same]
   · rw [eq_of_bool _ _ same]
@@ -836,6 +840,11 @@ theorem State.request_continue {β : Type} {state state' : State} {processId : P
       ⟨(loop.continue query next value).1, finish, none, (loop.continue query next value).2⟩
     | ⟨_, finish, some (_, next), loop⟩ => ⟨next value, finish, none, loop⟩
     | task => task
+  | .fused value => match task with
+    | ⟨.request query next, finish, none, loop⟩ => match query with
+      | .monitor .. => ⟨pastSend (next value), finish, none, loop⟩
+      | _ => ⟨.request query next, finish, none, loop⟩
+    | task => task
   | .canceled processId count duration => match task with
     | ⟨.request query next, finish, none, loop⟩ =>
       let value := .integer ((duration : Int) - (elapsed processId count : Int))
@@ -901,7 +910,9 @@ when the request starts one, or the value. -/
             match Kernel.find? (fun timer => @BEq.beq _ Kernel.pidBEq timer.reference reference) state.timers with
             | some timer => .canceled processId (state.process processId).cancels timer.duration
             | none => loop.input query value
-          | _ => loop.input query value
+          | _ =>
+            if (state.fusedSend processId query (loop.continue query next value).1).isSome then .fused value
+            else loop.input query value
         | .wait wait _ => .wait wait
         | .continue computation _ =>
           .continued (match computation with
@@ -964,10 +975,22 @@ theorem Task.own_replay {state : State} {processId : PID} {task : Task α} {tran
     simp only [Task.own] at mem
     split at mem
     · rename_i value state' answer
+      split at mem
+      · rename_i alias target message rest fused
+        simp at mem; subst mem; simp at member; subst member
+        left; refine ⟨rfl, ?_⟩
+        obtain ⟨rfl, sent, -, -⟩ := State.fusedSend_eq_some fused
+        simp only [Loop.continue] at sent fused
+        simp only [Task.ownInput, answer, Loop.continue, fused, Option.isSome_some, ↓reduceIte, Task.replay]
+        rw [sent]; rfl
+      rename_i unfused
       simp at mem; subst mem; simp at member; subst member
       left; refine ⟨rfl, ?_⟩
       simp only [Task.ownInput, answer]
       cases query
+      case monitor target alias =>
+        simp only [unfused, Option.isSome_none, Bool.false_eq_true, ↓reduceIte]
+        rfl
       case iterate fuel argument =>
         simp only [State.request, Answer.reply.injEq] at answer
         obtain ⟨rfl, -⟩ := answer
@@ -1412,7 +1435,8 @@ private theorem anchorOf_suffix : ∀ {inputs anchor : List Input}, anchorOf inp
     simp only [anchorOf, Option.some.injEq] at found; subst found; exact ⟨[], rfl⟩
   | .env _ :: rest, _, found | .next :: rest, _, found | .spawn _ :: rest, _, found
   | .receive .. :: rest, _, found | .timeout :: rest, _, found | .reply _ :: rest, _, found
-  | .wait _ :: rest, _, found | .continued _ :: rest, _, found | .canceled .. :: rest, _, found => by
+  | .wait _ :: rest, _, found | .continued _ :: rest, _, found | .canceled .. :: rest, _, found
+  | .fused _ :: rest, _, found => by
     simp only [anchorOf] at found
     obtain ⟨earlier, rfl⟩ := anchorOf_suffix found
     exact ⟨_ :: earlier, rfl⟩
@@ -1478,7 +1502,7 @@ private theorem Task.continues_ownInput (state : State) (processId : PID) (task 
   cases query <;> try trivial
   cases wait
   · intro iterating
-    simp only [Task.ownInput, State.request, Loop.input]
+    simp only [Task.ownInput, State.request, Loop.input, State.fusedSend]
     rcases loop with _ | ⟨_ | _, _⟩ | _ <;> simp_all [Loop.Iterating]
   · trivial
 
@@ -1642,11 +1666,11 @@ private theorem ownInput_valid (elapsed : PID → Nat → Nat) {state : State} {
     · cases query
       case iterate fuel argument =>
         rcases loop with _ | ⟨_ | remaining, body⟩ | remaining <;>
-          simp [Loop.input, Task.replay, Task.Looping]
+          simp [Loop.input, Task.replay, Task.Looping, State.fusedSend]
       case cancelTimer reference =>
         simp only
         split <;> simp [Loop.input]
-      all_goals simp [Loop.input]
+      all_goals (split <;> (try split) <;> simp_all [Loop.input])
     all_goals simp
   case receive =>
     simp only [Task.ownInput]
@@ -1746,10 +1770,18 @@ private theorem Task.ownInput_spawn {state : State} {processId child : PID} {tas
         | simp at mem; done
         | (simp at mem; subst mem; simp [Task.ownInput, *])
   | request query next =>
-    simp only [Task.own] at mem
-    simp only [Task.ownInput]
-    split at mem <;> simp at mem <;> subst mem <;> rename_i answered <;> simp only [answered] <;>
-      (repeat' split) <;> simp [Loop.input] <;> split <;> simp
+    have never : Task.ownInput state processId ⟨.request query next, finish, none, loop⟩ ≠ .spawn child := by
+      simp only [Task.ownInput]
+      repeat' split
+      all_goals simp only [Loop.input, ne_eq, reduceCtorEq, not_false_eq_true]
+      all_goals (repeat' split) <;> simp
+    have event : transition.event ≠ .spawn processId child := by
+      simp only [Task.own] at mem
+      repeat' split at mem
+      all_goals first
+        | (simp at mem; done)
+        | (simp at mem; subst mem; simp)
+    exact iff_of_false never event
   | error e => cases e <;> simp [Task.own, Task.returned, Task.ended] at mem <;> subst mem <;> simp [Task.ownInput]
   | _ => simp [Task.own, Task.returned, Task.ended] at mem <;> subst mem <;> simp [Task.ownInput]
 
@@ -1773,7 +1805,10 @@ private theorem Task.own_spawning {state : State} {processId parent child : PID}
         | (simp at mem; subst mem; simp at spawned)
   | request query next =>
     simp only [Task.own] at mem
-    split at mem <;> simp at mem <;> subst mem <;> simp at spawned
+    repeat' split at mem
+    all_goals first
+      | (simp at mem; done)
+      | (simp at mem; subst mem; simp at spawned)
   | error e => cases e <;> simp [Task.own, Task.returned, Task.ended] at mem <;> subst mem <;> simp at spawned
   | _ => simp [Task.own, Task.returned, Task.ended] at mem <;> subst mem <;> simp at spawned
 
@@ -1802,7 +1837,10 @@ private theorem Task.own_spawn {state : State} {processId parent child : PID} {t
         | (simp at mem; subst mem; simp at spawned)
   | request query next =>
     simp only [Task.own] at mem
-    split at mem <;> simp at mem <;> subst mem <;> simp at spawned
+    repeat' split at mem
+    all_goals first
+      | (simp at mem; done)
+      | (simp at mem; subst mem; simp at spawned)
   | error e => cases e <;> simp [Task.own, Task.returned, Task.ended] at mem <;> subst mem <;> simp at spawned
   | _ => simp [Task.own, Task.returned, Task.ended] at mem <;> subst mem <;> simp at spawned
 
