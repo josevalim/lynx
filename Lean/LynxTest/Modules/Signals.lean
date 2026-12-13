@@ -1000,6 +1000,45 @@ theorem parked_monitor_may_find_target_killed : Lynx.reachable monitorThenKiller
   Lynx.reachable_of_schedule monitorThenKiller Lynx.Outcome.isTrue (fun _ _ => 0)
     (by lynx_concurrent_reaches (budget := 50)) fun _ => Lynx.Outcome.eq_of_isTrue
 
+/-- A target exiting with the first message it receives, and a relay that
+receives it, then `go`, and sends it `bye`. -/
+private def relaying : Dispatcher := Dispatcher.ofTable (functions ++ [
+  { module := "test", name := "exitsWith", arity := 0, entry := .effectful fun _ _ _ => do
+      let reason ← receiveAny
+      .error (.exit reason) },
+  { module := "test", name := "relays", arity := 0, entry := .effectful fun _ _ _ => do
+      let target ← receiveAny
+      let _ ← receiveAny
+      «send/2» plain target (.atom "bye") }]) 1
+
+/-- Monitor the target, time out, and only then have the relay stop it:
+whether the `DOWN` reports `reason`. -/
+private def stopsAfter (timeout : ReceiveTimeout) (reason : String) : Result := do
+  let target ← «spawn/1» relaying (.function false "test" "exitsWith" 0 #[])
+  let relay ← «spawn/1» relaying (.function false "test" "relays" 0 #[])
+  let _ ← «send/2» relaying relay target
+  let _ ← «monitor/2» relaying (.atom "process") target
+  let _ ← Result.receive timeout (fun _ _ _ => (none : Option Term)) fun _ => .ok Term.nil
+  let _ ← «send/2» relaying relay (.atom "go")
+  let down ← receiveMatch isDown
+  pure (match down with
+    | .tuple ⟨[_, _, _, _, .atom found]⟩ => if found == reason then Term.true else Term.false
+    | _ => Term.false)
+
+/-- A positive timeout expires only once the process waits, which sends its
+parked monitor signal (`wait` in OTP's msg_instrs.tab), so the target exits
+after the monitor reached it. `after 0` returns without waiting, so the
+target may exit first, and the `DOWN` then reports `noproc`. -/
+theorem positive_timeout_sends_parked_monitor :
+    Concurrent.check (only (.ok Term.true) ·.outcome) 40 (.start {} (stopsAfter .finite "bye")) = true ∧
+    Lynx.reachable (stopsAfter .immediate "bye") (.ok Term.true) ∧
+    Lynx.reachable (stopsAfter .immediate "noproc") (.ok Term.true) :=
+  ⟨by decide_check,
+   Lynx.reachable_of_schedule (stopsAfter .immediate "bye") Lynx.Outcome.isTrue (fun _ _ => 0)
+    (by lynx_concurrent_reaches (budget := 50)) fun _ => Lynx.Outcome.eq_of_isTrue,
+   Lynx.reachable_of_schedule (stopsAfter .immediate "noproc") Lynx.Outcome.isTrue (fun _ _ => 0)
+    (by lynx_concurrent_reaches (budget := 50)) fun _ => Lynx.Outcome.eq_of_isTrue⟩
+
 /-! ### Senders
 
 A process spawned to keep senders (`SpawnOptions.senders`), as a server

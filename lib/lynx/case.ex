@@ -659,15 +659,23 @@ defmodule Lynx.Case do
   The check explores the configurations the safety check explores, and then
   searches the graph of their steps for a client that may wait forever, so
   it takes about twice as long as the safety check alone. It is sufficient,
-  not necessary: it may report a client that no fair run starves. For
-  example, a client waiting in `receive ... after` while other messages
-  keep reaching it may be reported.
+  not necessary: it may report a client that no fair run starves.
+
+  A client waiting in `receive ... after` while other signals keep reaching
+  it may be reported. When those are messages, OTP may not time it out
+  either: it starts a receive's timer only once the receive has looked at
+  every message in the mailbox and found none it matches, so a client whose
+  receive starts with messages queued, and that keeps receiving others
+  faster than it gets through them, may never time out. When they are other
+  signals, such as monitors or `is_process_alive/1` requests from another
+  process, OTP times it out, as its receive found nothing and started its
+  timer, so such a report is one no fair run gives.
 
   Progress rests on fairness, which the BEAM's preemptive scheduler
   guarantees. With `bound: [turns: :infinity, instances: n, fairness: false]`,
   nothing is assumed about scheduling, so no client can be shown to progress,
   and the law states safety alone. Use it when the check reports a client no
-  fair run starves, as above, or to save its cost.
+  fair run starves, or to save its cost.
 
   ### Limitations and caveats
 

@@ -1241,6 +1241,9 @@ private theorem Task.publishes_own {α : Type} {ok : Allowed} {state : State} (g
         | simp at mem; done
         | (simp only [List.mem_singleton] at mem; subst mem
            exact Transition.publishes_proceed sorted counted steady _ (next _ fun _ found => by cases found) _ looped)
+        | (simp only [List.mem_singleton] at mem; subst mem
+           exact Transition.publishes_proceed sorted counted (steady.unpark processId) _
+             (next _ fun _ found => by cases found) _ looped)
   | iterate unknown carried next =>
     rename_i argument _ _
     subst unknown

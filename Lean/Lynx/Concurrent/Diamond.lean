@@ -595,6 +595,7 @@ private theorem State.Within.own {state : State} (sorted : state.Within elapsed)
         all_goals first
           | simp at mem; done
           | (simp only [List.mem_singleton] at mem; subst mem; exact sorted)
+          | (simp only [List.mem_singleton] at mem; subst mem; exact sorted.unpark _)
     | request query next =>
       have := sorted.request processId next query
       simp only [Task.own] at mem

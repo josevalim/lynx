@@ -654,7 +654,14 @@ it and tables it owns, are not among them: such a step is not confined
         | some _ => some ([(processId, reads, Field.mailbox)])
         | none => match timeout with
           | .infinity | .loop => some ([(processId, reads, 0)])
-          | _ => some ([(processId, reads ||| Field.queueHead ||| Field.queueTail, 0)])
+          | .immediate => some ([(processId, reads ||| Field.queueHead ||| Field.queueTail, 0)])
+          -- A positive timeout sends a parked monitor signal.
+          | .finite =>
+            let reads := reads ||| Field.queueHead ||| Field.queueTail ||| Field.parked
+            match (state.process processId).parked with
+            | some (target, reference) =>
+                some ((processId, reads, Field.parked) :: state.enqueueFrames processId target (.monitor reference))
+            | none => some ([(processId, reads, 0)])
     | .request query next =>
         -- A monitor taken with the send right after (`State.fusedSend`) sends
         -- the monitor signal and the message.
@@ -798,7 +805,9 @@ Other steps are compared by evaluating them. -/
           -- A matching receive is forced, as reading or replacing the environment, and
           -- recording, are.
           | .get _ | .set .. => false
-          | .receive _ select _ => (selectMessage (select (state.view processId)) process.mailbox).isNone
+          -- A positive timeout sends a parked monitor signal.
+          | .receive timeout select _ => (selectMessage (select (state.view processId)) process.mailbox).isNone &&
+              (timeout matches .infinity | .loop | .immediate || process.parked.isNone)
           | .request query _ => match query with
             -- A demonitor changes its target's record, as the target forgets the
             -- monitor (`State.forgetMonitor`), so it is compared by evaluating it.

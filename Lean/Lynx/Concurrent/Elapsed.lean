@@ -350,7 +350,7 @@ private theorem Task.retime_own (state : State) (elapsed : PID → Nat → Nat) 
         show (state.retime elapsed).awaitedEntry processId = state.awaitedEntry processId from rfl]
       split
       · simp only [State.retime_modify, List.map_cons, List.map_nil]; rfl
-      · (repeat' split) <;> rfl
+      · (repeat' split) <;> first | rfl | (simp only [State.retime_unpark, List.map_cons, List.map_nil]; rfl)
     | request query next =>
       simp only [Task.cancelsTimer] at quiet
       simp only [Task.own]
