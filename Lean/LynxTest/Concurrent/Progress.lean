@@ -71,6 +71,22 @@ private def timed (renamed : List (Actor × Actor)) : Config Term × List Actor 
 -- The staged persistent term update needs no renaming.
 #guard Certificate.verify [[1]] [timed []] ⟨#[[([1], 0, [.commit])]]⟩
 
+/-- A key where the client `[1]` and the process `[2]` are alive, and the
+sending of a monitor signal `[2]` parked is able, with an edge to itself along
+which `actors` step, and which renames processes as `rename` says. -/
+private def parked (actors : List Actor) (rename : List (PID × PID) := [([1], [1]), ([2], [2])]) :
+    Config Term × List Actor × List Edge :=
+  (.running {} [([1], ended), ([2], ended)] none false, [.unpark [2]], [⟨0, actors, [], rename, []⟩])
+
+-- The sending of a parked monitor signal is kept along an edge that renames its process, and that takes
+-- neither its process's own steps nor its handling of signals, which the closure graph may take early.
+#guard Certificate.verify [[1]] [parked []] ⟨#[[([1], 0, [.unpark [2]])]]⟩
+#guard Certificate.verify [[1]] [parked [.own [1], .handle [1]]] ⟨#[[([1], 0, [.unpark [2]])]]⟩
+#guard !Certificate.verify [[1]] [parked [.unpark [2]]] ⟨#[[([1], 0, [.unpark [2]])]]⟩
+#guard !Certificate.verify [[1]] [parked [.own [2]]] ⟨#[[([1], 0, [.unpark [2]])]]⟩
+#guard !Certificate.verify [[1]] [parked [.handle [2]]] ⟨#[[([1], 0, [.unpark [2]])]]⟩
+#guard !Certificate.verify [[1]] [parked [] [([1], [1])]] ⟨#[[([1], 0, [.unpark [2]])]]⟩
+
 /-! ### Locks -/
 
 -- With two lockers, at most one waits, so a lock granted to the latest caller
@@ -238,6 +254,65 @@ private def watchers : Role :=
 /-- info: Lynx.Concurrent.Closure.Verdict.progresses
   { keys := 190, edges := 559, nodes := 300, productEdges := 786, components := 15 } -/
 #guard_msgs in #eval progress [] watchers 2
+
+/-- Whether a message is a `DOWN`. -/
+private def isDown : Term → Bool
+  | .tuple ⟨[.atom "DOWN", _, _, _, _]⟩ => true
+  | _ => false
+
+/-- Clients that spawn a process that ends at once, and on their first turn
+monitor it and wait for its `DOWN`, doing nothing on later turns. The monitor
+signal waits until the client waits (`Lynx.Concurrent.Task.unparks`), and
+sending it then stays able until it is sent, however many turns the other
+client takes. -/
+private def monitors : Role :=
+  ⟨.atom "monitors",
+    { «init/2» := some fun _ _ => .schedule {} (pure .nil) fun pid => pure (.pid pid)
+      «turn/1» := some fun watched =>
+        if watched == .atom "true" then pure (ok watched) else do
+        let _ ← «monitor/2» deep (.atom "process") watched
+        .receive .infinity (fun _ _ message => if isDown message then some () else none) fun _ =>
+          pure (ok (.atom "true")) },
+    .nil⟩
+
+/-- info: Lynx.Concurrent.Closure.Verdict.progresses
+  { keys := 253, edges := 643, nodes := 414, productEdges := 967, components := 18 } -/
+#guard_msgs in #eval progress [] monitors 2
+
+/-- A server that spawns a process that ends at once, and on each call monitors
+it and replies once it handles its `DOWN`, but keeps sending itself a `tick`,
+which it handles with a receive that times out at once. Its monitor signal
+waits until it waits or sends itself a message with nothing queued, and each
+turn of its loop starts with the `tick` handled and matching, so sending the
+signal is never able throughout, and a fair path may never send it: the caller
+waits forever. -/
+private def watching : GenServer.Callbacks :=
+  { «init/1» := some fun _ => .schedule {} (pure .nil) fun watched => do
+      let me ← «self/0» deep
+      let _ ← «send/2» deep me (.atom "tick")
+      pure (ok (.tuple #[.pid watched, .atom "nil"]))
+    «handle_call/3» := some fun _ caller state => match state with
+      | .tuple ⟨[watched, _]⟩ => do
+        let _ ← «monitor/2» deep (.atom "process") watched
+        pure (.tuple #[.atom "noreply", .tuple #[watched, caller]])
+      | _ => pure (.tuple #[.atom "noreply", state])
+    «handle_info/2» := some fun message state => match state with
+      | .tuple ⟨[watched, caller]⟩ =>
+        if isDown message then do
+          let _ ← GenServer.respond deep caller (.atom "ok")
+          pure (.tuple #[.atom "noreply", .tuple #[watched, .atom "nil"]])
+        else do
+          let me ← «self/0» deep
+          let _ ← «send/2» deep me message
+          Result.receive .immediate (fun _ _ _ => (none : Option Unit)) fun _ =>
+            pure (.tuple #[.atom "noreply", state])
+      | _ => pure (.tuple #[.atom "noreply", state]) }
+
+/-- info: Lynx.Concurrent.Closure.Verdict.starves
+  { keys := 269, edges := 505, nodes := 223, productEdges := 394, components := 34 }
+  [2]
+  [110, 115, 120] -/
+#guard_msgs in #eval progress [⟨.atom "watching", .atom "watching", watching, .nil⟩] callers 1
 
 /-- Clients that store their pid as a persistent term on their first turn,
 which waits until the update is visible, and do nothing on later ones: the

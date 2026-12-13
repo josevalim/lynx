@@ -30,24 +30,27 @@ computes, at each node, the greatest such set of actors (`starvedSets`), and
 reports a component where it is empty. Such a component may still hold no
 fair path, so the check may report a client that never starves.
 
-A process's own steps, its handling of signals, the phases of a process that
-ended, each timer, and the staged persistent term update count as able, and
-edges rename timers and processes that ended as they rename processes alive
-(`Edge.renamed`). The sending of a monitor signal a process parked does not:
-it waits for the process's queue to be empty (`Task.unparks`), which the
-forced handling of signals the closure graph takes early changes, and it stops
-as the process is about to wait forever with fewer turns left than the key's.
-Leaving it out only makes the check report more. The verdict comes with a
-certificate (`Certificate`), which a small check of its own accepts
-(`Certificate.verify`).
+A process's own steps, its handling of signals, the sending of a monitor
+signal it parked, the phases of a process that ended, each timer, and the
+staged persistent term update count as able, and edges rename timers and
+processes that ended as they rename processes alive (`Edge.renamed`). The
+verdict comes with a certificate (`Certificate`), which a small check of its
+own accepts (`Certificate.verify`).
 
 Taking forced steps alone (`Fixed.reduce`), as `progressChecked` does, the
 check is sound (`Lynx.Concurrent.Closure.progress_sound`). The closure graph
 then takes forced steps earlier than a run may. Those steps change only their
 own process's record and task, so the actors that only the state enables
 (timers, processes that ended, the staged update) are able in a run whenever
-they are at the key, and a process's own steps and its handling of
-signals stay able in a run until it takes those steps too (`takes`). -/
+they are at the key, and a process's own steps, its handling of signals, and
+the sending of a monitor signal it parked, which reads only its record and
+task (`Task.unparks`), stay able in a run until it takes the steps of its own
+or the handling of signals the graph took early (`takes`). A process able to
+send a parked monitor signal at a key may wait forever, out of turns, in a run
+with fewer turns, where it cannot send it. A fair run that never runs out of
+turns (`Lynx.Concurrent.Path.Unspent`) never keeps such a process waiting
+while it runs: its own step, which would leave it out of turns, stays enabled,
+and the run never takes it. -/
 
 namespace Lynx.Concurrent.Closure
 
@@ -137,8 +140,9 @@ def edgeOf (fixed : Fixed) (seen : Std.HashMap Canonical.Key Nat) (config : Conf
 
 /-- The actors that count as able to step among a configuration's steps: a
 process's own steps, choices and timing out included, its handling of
-signals, the phases of a process that ended, a timer firing, and the staged
-persistent term update becoming visible. -/
+signals, the sending of a monitor signal it parked, the phases of a process
+that ended, a timer firing, and the staged persistent term update becoming
+visible. -/
 def able (tagged : List (Key × Event × Config Term × Bool)) : List Actor :=
   tagged.foldl (fun found (key, _, _, _) =>
     let actor : Option Actor := match key with
@@ -147,7 +151,7 @@ def able (tagged : List (Key × Event × Config Term × Bool)) : List Actor :=
       | .link processId _ | .phase processId => some (.ended processId)
       | .fire reference => some (.timer reference)
       | .commit => some .commit
-      | .unpark _ => none
+      | .unpark processId => some (.unpark processId)
     match actor with
     | some actor => if found.contains actor then found else found ++ [actor]
     | none => found) []
@@ -177,7 +181,9 @@ def edgesOf (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (f
 /-! ### The certificate -/
 
 /-- Whether an edge takes an actor, as the certificate counts it: a step of the
-actor is along it, or, for a process's own steps, its handling of a signal.
+actor is along it, or, for a process's own steps, its handling of a signal,
+or, for the sending of a monitor signal a process parked, its own steps or its
+handling of a signal.
 
 A process's own steps stay able in a run until it takes one, but for timing out
 (`Task.own`): a receive with a timeout and nothing matching only times out with
@@ -193,20 +199,27 @@ those signals in finite time, as handling them stays able until then, and
 from then on it can time out wherever the graph can, as the proof of the check
 shows (`Lynx.Concurrent.Closure.progress_sound`). Exploring every step of every
 key (`Fixed.reduce` off), no signal is handled early, and counting handling as
-taking a process's own steps only makes the check report more. -/
+taking a process's own steps only makes the check report more.
+
+Sending a parked monitor signal waits until the process has no signal queued
+and its next step may observe it (`Task.unparks`). The closure graph may have
+handled the process's signals, or taken its own steps, that a run still holds,
+so a run may not send it at a node where the graph can, until it takes those
+steps, each on an edge that takes the process's own steps or its handling of
+signals. -/
 def takes (actors : List Actor) (actor : Actor) : Bool :=
   Kernel.contains actors actor || match actor with
     | .own processId => Kernel.contains actors (.handle processId)
+    | .unpark processId => Kernel.contains actors (.own processId) || Kernel.contains actors (.handle processId)
     | _ => false
 
 /-- An actor renamed along an edge, if it is still there at the edge's end:
-its process alive, its timer yet to fire, or its process ended. Only the actors
-`able` counts are renamed. -/
+its process alive, its timer yet to fire, or its process ended. -/
 def renameActor (edge : Edge) : Actor → Option Actor
   | .own processId => (Kernel.lookup processId edge.rename).map .own
   | .handle processId => (Kernel.lookup processId edge.rename).map .handle
+  | .unpark processId => (Kernel.lookup processId edge.rename).map .unpark
   | .commit => some .commit
-  | .unpark _ => none
   | actor => Kernel.lookup actor edge.renamed
 
 /-- A node of the product of the closure graph with a client's name: the

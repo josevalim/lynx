@@ -48,7 +48,11 @@ without starting its next turn from some point on, nor starts that turn
 along edges then walk the product of the closure graph with the client, which
 keeps an actor able at every key and taken along none of its edges
 (`Certificate.walk`). Once no step pending is its process's, the actor is
-enabled in the trail at every step (`Micro.enables`). Fairness takes it, as a
+enabled in the trail at every step (`Micro.enables`), but for the sending of a
+monitor signal a process parked while the process waits forever in the trail,
+out of turns. A fair trail, which never runs out of turns, never keeps such a
+process waiting while it runs: its own step stays enabled, and taking it would
+leave it out of turns (`Trail.never_idles`, `Trail.stops_of_forever`). Fairness takes it, as a
 step pending, which an edge of the walk added and so takes, or along an edge of
 the walk, which does not take it: a contradiction. -/
 
@@ -351,17 +355,25 @@ theorem Setting.progress (setting : Setting elapsed roots rootsR fixed computati
         intro same
         rw [← same]
         rfl
-      | unpark processId => simp [renameActor]
-  -- No edge of the walk takes it, nor, for a process's own steps, its handling of signals.
+      | unpark processId =>
+        simp only [renameActor, Kernel.lookup_eq, Option.map_eq_some_iff]
+        rw [Kernel.pidBEq_eq]
+        rintro ⟨processId', found, same⟩
+        rw [← same]
+        simp only [Actor.rename, names _ _ found]
+  -- No edge of the walk takes it, nor, for a process's own steps, its handling of signals, nor, for the sending
+  -- of a monitor signal a process parked, its own steps or its handling of signals.
   have notTaken : ∀ k, first₀ ≤ k → ∀ actor' ∈ (edge k).actors,
       actor'.rename (micro (linkAt k)).ρ ≠ (actor first₀).rename (micro (linkAt first₀)).ρ ∧
-      ∀ processId, (actor first₀).rename (micro (linkAt first₀)).ρ = .own processId →
-        actor'.rename (micro (linkAt k)).ρ ≠ .handle processId := by
+      (∀ processId, (actor first₀).rename (micro (linkAt first₀)).ρ = .own processId →
+        actor'.rename (micro (linkAt k)).ρ ≠ .handle processId) ∧
+      ∀ processId, (actor first₀).rename (micro (linkAt first₀)).ρ = .unpark processId →
+        actor'.rename (micro (linkAt k)).ρ ≠ .own processId ∧ actor'.rename (micro (linkAt k)).ρ ≠ .handle processId := by
     intro k le actor' inside
     have taken' := (walked k le).2.1
     simp only [takes, Kernel.contains_eq, Bool.or_eq_false_iff] at taken'
     rw [← renamedAlong k le]
-    refine ⟨fun same => ?_, fun processId own same => ?_⟩
+    refine ⟨fun same => ?_, fun processId own same => ?_, fun processId unpark => ⟨fun same => ?_, fun same => ?_⟩⟩
     · have := Actor.rename_inj _ same
       subst this
       have := taken'.1
@@ -382,6 +394,36 @@ theorem Setting.progress (setting : Setting elapsed roots rootsR fixed computati
           cases this
         | _ => simp [Actor.rename] at same
       | _ => rw [named] at own; simp [Actor.rename] at own
+    · cases named : actor k with
+      | unpark processId' =>
+        rw [named] at unpark taken'
+        simp only [Actor.rename, Actor.unpark.injEq] at unpark
+        cases actor' with
+        | own processId'' =>
+          simp only [Actor.rename, Actor.own.injEq] at same
+          have := Renaming.name_injective _ (same.trans unpark.symm)
+          subst this
+          have := taken'.2
+          simp only [Bool.or_eq_false_iff] at this
+          rw [List.contains_iff_mem.mpr inside] at this
+          cases this.1
+        | _ => simp [Actor.rename] at same
+      | _ => rw [named] at unpark; simp [Actor.rename] at unpark
+    · cases named : actor k with
+      | unpark processId' =>
+        rw [named] at unpark taken'
+        simp only [Actor.rename, Actor.unpark.injEq] at unpark
+        cases actor' with
+        | handle processId'' =>
+          simp only [Actor.rename, Actor.handle.injEq] at same
+          have := Renaming.name_injective _ (same.trans unpark.symm)
+          subst this
+          have := taken'.2
+          simp only [Bool.or_eq_false_iff] at this
+          rw [List.contains_iff_mem.mpr inside] at this
+          cases this.2
+        | _ => simp [Actor.rename] at same
+      | _ => rw [named] at unpark; simp [Actor.rename] at unpark
   -- Where every move from the walk's start stands on it.
   have interval : ∀ i, linkAt first₀ ≤ i → ∃ k, first₀ ≤ k ∧ linkAt k ≤ i ∧ i < linkAt (k + 1) := by
     intro i le
@@ -411,7 +453,9 @@ theorem Setting.progress (setting : Setting elapsed roots rootsR fixed computati
   obtain ⟨settled, newer⟩ := Micro.flush setting valid moves fair (linkAt first₀)
   have others : ∀ i, settled ≤ i → ∀ pend ∈ (micro i).pends,
       pend.key.actor ≠ (actor first₀).rename (micro (linkAt first₀)).ρ ∧
-      ∀ processId, (actor first₀).rename (micro (linkAt first₀)).ρ = .own processId → pend.key ≠ .handle processId := by
+      (∀ processId, (actor first₀).rename (micro (linkAt first₀)).ρ = .own processId → pend.key ≠ .handle processId) ∧
+      ∀ processId, (actor first₀).rename (micro (linkAt first₀)).ρ = .unpark processId →
+        pend.key ≠ .own processId ∧ pend.key ≠ .handle processId := by
     intro i le pend inside
     obtain ⟨-, e, chosenE, actor', inside', named'⟩ := Micro.tags taken empty i pend inside
     obtain ⟨k, le', atK⟩ := onlyWalk pend.tag (newer i le pend inside) (by rw [chosenE]; rfl)
@@ -421,26 +465,53 @@ theorem Setting.progress (setting : Setting elapsed roots rootsR fixed computati
       exact Option.some.inj this
     subst sameE
     rw [← atK] at named'
-    obtain ⟨differ, notHandle⟩ := notTaken k le' actor' inside'
-    refine ⟨fun same => differ (named' ▸ same), fun processId own same => notHandle processId own ?_⟩
-    rw [← named', same]
-    rfl
-  -- So the actor is enabled in the trail from then on.
-  have enabled : ∀ p, (micro (settled + linkAt first₀)).n ≤ p →
-      (trail.config p).Enables ((actor first₀).rename (micro (linkAt first₀)).ρ) := by
+    obtain ⟨differ, notHandle, notOwnHandle⟩ := notTaken k le' actor' inside'
+    refine ⟨fun same => differ (named' ▸ same), fun processId own same => notHandle processId own ?_,
+      fun processId unpark => ⟨fun same => (notOwnHandle processId unpark).1 ?_,
+        fun same => (notOwnHandle processId unpark).2 ?_⟩⟩ <;> rw [← named', same] <;> rfl
+  -- So the actor is enabled in the trail from then on, unless it sends the monitor signal a process parked, and
+  -- the process waits forever in the trail.
+  have enabledOr : ∀ p, (micro (settled + linkAt first₀)).n ≤ p →
+      (trail.config p).Enables ((actor first₀).rename (micro (linkAt first₀)).ρ) ∨
+        ∃ processId task, (actor first₀).rename (micro (linkAt first₀)).ρ = .unpark processId ∧
+          (processId, task) ∈ (trail.config p).tasks ∧ task.WaitsForever := by
     intro p le
     obtain ⟨i, le', rfl, -⟩ := Micro.hits setting valid moves le
     obtain ⟨k, le'', sameKey, sameρ⟩ := onWalk i (by omega)
     have rebuilt : configOf elapsed roots (micro i).key = some ((entry k).1, (entry k).2.2.1) := by
       rw [sameKey]; exact (entrySpec k).1
     have := Micro.enables setting (valid i) rebuilt (walked k le'').1 fun pend inside processId => by
-      obtain ⟨differ, notHandle⟩ := others i (by omega) pend inside
+      obtain ⟨differ, notHandle, notOwnHandle⟩ := others i (by omega) pend inside
       rw [sameρ, renamedAlong k le'']
-      refine ⟨fun own => ⟨fun same => differ ?_, notHandle processId own⟩, fun handle same => differ ?_⟩
+      refine ⟨fun own => ⟨fun same => differ ?_, notHandle processId own⟩, fun handle same => differ ?_,
+        notOwnHandle processId⟩
       · rw [same, own]; rfl
       · rw [same, handle]; rfl
     rw [sameρ, renamedAlong k le''] at this
     exact this
+  -- A process waiting forever in the fair trail stops running (`Trail.stops_of_forever`), but the sending of the
+  -- monitor signal it parked needs it running, so the actor is enabled in the trail from then on.
+  have fresh : ∀ p, (micro (settled + linkAt first₀)).n ≤ p → (trail.config p).Fresh := by
+    intro p le
+    obtain ⟨i, -, rfl, -⟩ := Micro.hits setting valid moves le
+    exact fresh_of_below (valid i).1.below (reachable i).2
+  have enabled : ∀ p, (micro (settled + linkAt first₀)).n ≤ p →
+      (trail.config p).Enables ((actor first₀).rename (micro (linkAt first₀)).ρ) := by
+    intro p le
+    rcases enabledOr p le with enables | ⟨processId, task, unpark, inside, forever⟩
+    · exact enables
+    exfalso
+    obtain ⟨k, later, gone⟩ := trail.stops_of_forever fair (fun k le' => fresh k (by omega)) inside forever
+    rcases enabledOr k (by omega) with enables | ⟨processId', task', unpark', inside', -⟩
+    · rw [unpark] at enables
+      obtain ⟨forced, mem⟩ := trail.tagged k
+      obtain ⟨state, tasks, finished, same⟩ := Config.Reachable.running mem
+      rw [same] at enables gone
+      obtain ⟨task', inside', -⟩ := able_of_enables_unpark enables
+      exact gone _ inside'
+    · rw [unpark, Actor.unpark.injEq] at unpark'
+      subst unpark'
+      exact gone _ inside'
   -- Fairness takes it, against the walk.
   obtain ⟨p, le, takenA⟩ := fair _ _ enabled
   obtain ⟨i, le', atP, nextP⟩ := Micro.hits setting valid moves le

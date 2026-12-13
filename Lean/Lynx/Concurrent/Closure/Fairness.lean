@@ -1025,11 +1025,12 @@ theorem mem_collect {γ : Type _} (pick : γ → Option Actor) {actor : Actor} :
       exact .inr ⟨y, List.mem_cons_of_mem _ inside, picked⟩
 
 /-- An actor `able` counts is a process's own step, choice, or handling of a
-signal, a phase of a process that ended, a timer firing, or the staged
-persistent term update becoming visible, among the steps. -/
+signal, the sending of a monitor signal it parked, a phase of a process that
+ended, a timer firing, or the staged persistent term update becoming visible,
+among the steps. -/
 theorem mem_able {tagged : List (Key × Event × Config Term × Bool)} {actor : Actor} (inside : actor ∈ able tagged) :
     ∃ step ∈ tagged, ∃ processId, (actor = .own processId ∧ (step.1 = .own processId ∨ ∃ index, step.1 = .choose processId index)) ∨
-      (actor = .handle processId ∧ step.1 = .handle processId) ∨
+      (actor = .handle processId ∧ step.1 = .handle processId) ∨ (actor = .unpark processId ∧ step.1 = .unpark processId) ∨
       (actor = .ended processId ∧ (step.1 = .phase processId ∨ ∃ target, step.1 = .link processId target)) ∨
       (∃ reference, actor = .timer reference ∧ step.1 = .fire reference) ∨ (actor = .commit ∧ step.1 = .commit) := by
   rcases mem_collect (fun step : Key × Event × Config Term × Bool => match step.1 with
@@ -1038,16 +1039,17 @@ theorem mem_able {tagged : List (Key × Event × Config Term × Bool)} {actor : 
       | .link processId _ | .phase processId => some (.ended processId)
       | .fire reference => some (.timer reference)
       | .commit => some .commit
-      | .unpark _ => none) tagged [] inside with none | ⟨⟨key, event, next, forced⟩, member, picked⟩
+      | .unpark processId => some (.unpark processId)) tagged [] inside with none | ⟨⟨key, event, next, forced⟩, member, picked⟩
   · cases none
   refine ⟨_, member, ?_⟩
-  cases key <;> simp only [Option.some.injEq, reduceCtorEq] at picked <;> subst picked
+  cases key <;> simp only [Option.some.injEq] at picked <;> subst picked
   · exact ⟨_, .inl ⟨rfl, .inl rfl⟩⟩
   · exact ⟨_, .inr (.inl ⟨rfl, rfl⟩)⟩
-  · exact ⟨_, .inr (.inr (.inl ⟨rfl, .inr ⟨_, rfl⟩⟩))⟩
-  · exact ⟨_, .inr (.inr (.inl ⟨rfl, .inl rfl⟩))⟩
-  · exact ⟨[], .inr (.inr (.inr (.inl ⟨_, rfl, rfl⟩)))⟩
-  · exact ⟨[], .inr (.inr (.inr (.inr ⟨rfl, rfl⟩)))⟩
+  · exact ⟨_, .inr (.inr (.inr (.inl ⟨rfl, .inr ⟨_, rfl⟩⟩)))⟩
+  · exact ⟨_, .inr (.inr (.inr (.inl ⟨rfl, .inl rfl⟩)))⟩
+  · exact ⟨_, .inr (.inr (.inl ⟨rfl, rfl⟩))⟩
+  · exact ⟨[], .inr (.inr (.inr (.inr (.inl ⟨_, rfl, rfl⟩))))⟩
+  · exact ⟨[], .inr (.inr (.inr (.inr (.inr ⟨rfl, rfl⟩))))⟩
   · exact ⟨_, .inl ⟨rfl, .inr ⟨_, rfl⟩⟩⟩
 
 /-- What a step with a process's key says of the process's task. -/

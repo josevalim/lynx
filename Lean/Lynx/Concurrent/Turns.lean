@@ -361,18 +361,20 @@ theorem TaskBelow.transitions {counts counts' : Counts} {α : Type} {task task' 
 
 /-! ### Configurations -/
 
+/-- Whether a process may send the monitor signal it parked does not read its loop. -/
+private theorem Task.unparks_loop {α β : Type} {state : State} {processId : PID} {computation : Result β}
+    {finish : Except Exception β → Option (Except Exception α)} {wait : Option (Wait × (Term → Result β))}
+    (loop loop' : Loop β) :
+    Task.unparks state processId (⟨computation, finish, wait, loop⟩ : Task α) =
+      Task.unparks state processId (⟨computation, finish, wait, loop'⟩ : Task α) := by
+  unfold Task.unparks
+  rcases wait with _ | ⟨_ | _ | _ | _, _⟩ <;> (try cases computation) <;> rfl
+
 /-- A process below another unparks only if the other does. -/
 theorem TaskBelow.unparks {counts : Counts} {α : Type} {task task' : Task α} (below : TaskBelow counts task task') (state : State)
     (processId : PID) (unparks : task.unparks state processId = true) : task'.unparks state processId = true := by
   cases below with
-  | @same β computation finish wait loop loop' _ =>
-    have : ∀ loop : Loop β, Task.unparks state processId (⟨computation, finish, wait, loop⟩ : Task α) =
-        Task.unparks state processId (⟨computation, finish, wait, .top none⟩ : Task α) := by
-      intro _
-      unfold Task.unparks
-      rcases wait with _ | ⟨_ | _ | _ | _, _⟩ <;> (try cases computation) <;> rfl
-    rw [this] at unparks ⊢
-    exact unparks
+  | same => exact (Task.unparks_loop _ _).trans unparks
   | idle waits =>
     rcases waits with rfl | rfl <;>
       simp [Task.unparks, Request.observesParked] at unparks
@@ -475,13 +477,7 @@ theorem TaskBelow.back {α : Type} {task task' : Task α} (below : TaskBelow .po
           (choices_same state processId loops.any)
       obtain ⟨transition, possible, -⟩ := ListRel.mem' related _ possible'
       exact ⟨transition, possible⟩
-    · have : ∀ loop : Loop β, Task.unparks state processId (⟨computation, finish, wait, loop⟩ : Task α) =
-          Task.unparks state processId (⟨computation, finish, wait, .top none⟩ : Task α) := by
-        intro _
-        unfold Task.unparks
-        rcases wait with _ | ⟨_ | _ | _ | _, _⟩ <;> (try cases computation) <;> rfl
-      rw [this] at unparks ⊢
-      exact unparks
+    · exact (Task.unparks_loop _ _).trans unparks
   | @idle β finish loop loop' next wait wait' computation' waits spent =>
     rcases waits with rfl | rfl
     · have possible : ∃ transition, transition ∈ Task.transitions state processId
