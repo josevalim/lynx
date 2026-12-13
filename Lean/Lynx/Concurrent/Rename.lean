@@ -2879,11 +2879,17 @@ theorem own_rename {α : Type} {outcome : α → α → Prop} (state : State) (f
     | none =>
       cases timeout with
       | infinity | loop => exact .nil
-      | immediate | finite =>
+      | immediate =>
         simp only
         split
         · exact .nil
         · exact .cons (proceed _ _ _ (by rfl) (continues _ _ .none)) .nil
+      | finite =>
+        simp only
+        split
+        · exact .nil
+        · rw [← state_unpark]
+          exact .cons (proceed _ _ _ (by rfl) (continues _ _ .none)) .nil
     | some found =>
       rename_i selected selected'
       obtain ⟨-, values, remaining⟩ := found
@@ -3791,6 +3797,7 @@ private theorem own {α : Type} (processId : PID) (alive : state.alive processId
       all_goals first
         | simp at mem; done
         | (simp only [List.mem_singleton] at mem; subst mem; exact refl _ _)
+        | (simp only [List.mem_singleton] at mem; subst mem; exact unpark _)
   | request query next =>
     unfold Task.own at mem; dsimp only at mem
     have grows := request (state := state) (spawned := Spawnable state) processId next query

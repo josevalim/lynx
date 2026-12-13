@@ -467,7 +467,7 @@ private theorem Task.own_distinct {state : State} {processId : PID} {task : Task
     all_goals simp only [List.mem_singleton, List.not_mem_nil] at mem
     all_goals subst mem
     · exact distinct.modify fun _ _ nodup => nodup
-    all_goals exact distinct
+    all_goals first | exact distinct | exact distinct.unpark _
   | request query next =>
     have requested := distinct.request processId next query
     simp only [Task.own] at mem
@@ -1401,7 +1401,10 @@ private theorem own (changed : state.Changes processId related state') (unseen :
         simp only [State.awaitedEntry, changed.inertEntry unseen differ]
       rw [awaited]
       repeat' split
-      all_goals first | exact .none | exact .some ⟨rfl, rfl, rfl, rfl, changed⟩
+      all_goals first
+        | exact .none
+        | exact .some ⟨rfl, rfl, rfl, rfl, changed⟩
+        | exact .some ⟨rfl, rfl, rfl, rfl, changed.unpark unseen other⟩
   | request query next =>
     simp only [Task.own]
     have answered := changed.request unseen differ next query fun reference flush info same =>
@@ -3214,8 +3217,12 @@ private theorem ownSelf
             cases more : Kernel.any (queue process.queue) (state'.awaitedEntry processId)
             · rfl
             · rw [awaited more] at quiet; cases quiet
-          refine ⟨Transition.mk (.timeout processId) state' [(processId, ⟨next none, finish, none, loop⟩)] none false,
-            ?_, rfl, rfl, rfl, rfl, .inl ⟨changed, _, _, rfl⟩⟩
+          first
+            | refine ⟨Transition.mk (.timeout processId) state' [(processId, ⟨next none, finish, none, loop⟩)] none false,
+                ?_, rfl, rfl, rfl, rfl, .inl ⟨changed, _, _, rfl⟩⟩
+            | refine ⟨Transition.mk (.timeout processId) (state'.unpark processId)
+                [(processId, ⟨next none, finish, none, loop⟩)] none false,
+                ?_, rfl, rfl, rfl, rfl, .inl ⟨changed.unpark unseen processId, _, _, rfl⟩⟩
           have quietE' : ¬∃ entry, entry ∈ queue process.queue ∧ state'.awaitedEntry processId entry = true := by
             simpa [Kernel.any_eq, List.any_eq_true] using quiet'
           simp [queueChange, noMatch _ selected quiet, quietE']
@@ -5847,7 +5854,7 @@ private theorem Task.own_unborn {state : State} {processId : PID} {task : Task �
     all_goals simp only [List.mem_singleton, List.not_mem_nil] at mem
     all_goals subst mem
     · exact unborn.keep fun _ => ⟨rfl, rfl⟩
-    all_goals exact unborn
+    all_goals first | exact unborn | exact unborn.unpark _
   | request query next =>
     have requested := unborn.request processId next query
     simp only [Task.own] at mem
@@ -6403,7 +6410,7 @@ private theorem Task.own_covers {state : State} {processId watcher : PID} {refer
     all_goals simp only [List.mem_singleton, List.not_mem_nil] at mem
     all_goals subst mem
     · exact covers.same (fun _ => rfl) (fun _ => rfl) (fun _ => rfl)
-    all_goals exact covers
+    all_goals first | exact covers | exact covers.unpark _
   | request query next =>
     have requested := covers.request shape found live next query
     simp only [Task.own] at mem

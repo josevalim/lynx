@@ -1638,10 +1638,10 @@ private def Task.ownEffect (state : State) (processId : PID) : Task α → Effec
           refCounter := max process.refCounter updated.refCounter }
     | Result.schedule options _ _ => state.spawnEffect processId options
     | .send destination message _ => state.sendEffect processId destination (.message message)
-    | .receive _ select _ =>
+    | .receive timeout select _ =>
         match selectMessage (select (state.view processId)) (state.process processId).mailbox with
         | some (_, _, remaining) => .modify processId fun process => { process with mailbox := remaining }
-        | none => {}
+        | none => if timeout matches .finite then state.unparkEffect processId else {}
     | .request query next =>
         -- A monitor taken with the send right after (`State.fusedSend`).
         let reference := Kernel.append processId [(state.process processId).refCounter + 1]
@@ -1701,6 +1701,7 @@ private theorem Realizes.own {state : State} {processId : PID} {task : Task α} 
         all_goals first
           | simp at mem; done
           | (simp only [List.mem_singleton] at mem; subst mem; exact Realizes.refl _)
+          | (simp only [List.mem_singleton] at mem; subst mem; exact Realizes.unpark _ _)
     | request query next =>
       have := Realizes.request state processId next query
       simp only [Task.own] at mem
@@ -3743,12 +3744,15 @@ private theorem Task.ownView_agree {state other : State} {tasks : List (PID × T
         obtain ⟨samePdict, sameRecorded⟩ := Prod.ext_iff.mp samePdict
         exact ⟨by simp [State.view, sameCounter]; exact ⟨samePdict, sameRecorded⟩,
           congrArg (fun pair : List Mail × Bool => pair.1) sameMailbox⟩
+      have parkedNone : timeout = .finite → (state.process processId).parked = none := by
+        rintro rfl; simp [selected] at confined; simp_all
       cases timeout with
       | infinity | loop =>
         simp only [Option.some.injEq] at found
         obtain ⟨view, mailbox⟩ := facts found.symm (by decide) (by decide) (by decide)
         simp only [Task.ownView, view, mailbox]
       | _ =>
+        (try simp only [parkedNone rfl] at found)
         simp only [Option.some.injEq] at found
         obtain ⟨view, mailbox⟩ := facts found.symm (by decide) (by decide) (by decide)
         have tail : readsOf frames processId tailBit := by
@@ -4241,11 +4245,21 @@ private theorem Task.ownEffect_agree {state other : State} {tasks : List (PID ×
         obtain ⟨samePdict, sameRecorded⟩ := Prod.ext_iff.mp samePdict
         exact ⟨by simp [State.view, sameCounter]; exact ⟨samePdict, sameRecorded⟩,
           congrArg (fun pair : List Mail × Bool => pair.1) sameMailbox⟩
+      have parkedNone : timeout = .finite → (state.process processId).parked = none := by
+        rintro rfl; simp [selected] at confined; simp_all
       have same : other.view processId = state.view processId ∧
           (other.process processId).mailbox = (state.process processId).mailbox := by
-        cases timeout <;> simp only [Option.some.injEq] at found <;>
+        cases timeout <;> (try simp only [parkedNone rfl] at found) <;> simp only [Option.some.injEq] at found <;>
           exact facts found.symm (by decide) (by decide) (by decide)
       simp only [Task.ownEffect, same.1, same.2, selected]
+      cases timeout with
+      | finite =>
+        simp only [parkedNone rfl, Option.some.injEq] at found
+        subst found
+        have parkedSame := agree.get List.mem_cons_self .parked (by dsimp only; decide)
+        simp only [ProcessState.get] at parkedSame
+        simp [State.unparkEffect, parkedSame, parkedNone rfl]
+      | _ => rfl
   | request query next =>
     have counter : ∀ {reads writes : Nat} {rest : List Frame}, frames = (processId, reads, writes) :: rest →
         reads.testBit 4 = true → (other.process processId).refCounter = (state.process processId).refCounter :=
@@ -5504,8 +5518,10 @@ private theorem Task.ownEffect_clean {state : State} {tasks : List (PID × Task 
   | receive timeout select next =>
     simp only at confined
     simp only [Task.ownEffect]
-    rw [show selectMessage (select (state.view processId)) (state.process processId).mailbox = none by simpa using confined]
-    simpa [Effect.apply_empty] using clean
+    rw [show selectMessage (select (state.view processId)) (state.process processId).mailbox = none by simp_all]
+    cases timeout with
+    | finite => exact clean.unpark (by simp) alive monitored
+    | _ => simpa [Effect.apply_empty] using clean
   | request query next =>
     cases query with
     | persistentGet | persistentPut | persistentErase | persistentAwait | atomics | ets =>
@@ -6162,9 +6178,15 @@ private theorem Effect.InFrames.own {state : State} {tasks : List (PID × Task �
         rw [← found]
         simp only [selected]
         exact Effect.InFrames.receiveStep state processId _ _ (by decide) (by decide)
-      · rename_i none
-        simp only [none]
-        exact Effect.InFrames.empty _ _
+      · rename_i unselected
+        simp only [unselected]
+        cases timeout with
+        | finite =>
+          have parked : (state.process processId).parked = none := by
+            simp [unselected] at confined; simp_all
+          simp only [State.unparkEffect, parked]
+          exact Effect.InFrames.empty _ _
+        | _ => exact Effect.InFrames.empty _ _
     | request query next =>
       cases query with
       | persistentGet | persistentPut | persistentErase | persistentAwait | atomics | ets =>
@@ -6501,10 +6523,18 @@ private theorem Config.headSafe {state : State} {tasks : List (PID × Task α)}
       split at found
       · simp only [Option.some.injEq] at found; rw [← found]
         exact HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide)) (fun _ mem => by simp at mem)
-      · cases timeout <;> simp only [Option.some.injEq] at found <;> rw [← found]
-        · exact HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide)) (fun _ mem => by simp at mem)
-        · exact HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide)) (fun _ mem => by simp at mem)
-        all_goals exact HeadSafe.cons (HeadSafe.bothFrame (by decide) (by decide)) (fun _ mem => by simp at mem)
+      · rename_i unselected
+        have both : ∀ {reads : Nat}, reads.testBit headBit = true → reads.testBit tailBit = true →
+            HeadSafe [(processId, reads, 0)] state :=
+          fun head tail => HeadSafe.cons (HeadSafe.bothFrame head tail) (fun _ mem => by simp at mem)
+        cases timeout with
+        | infinity | loop =>
+          simp only [Option.some.injEq] at found; rw [← found]
+          exact HeadSafe.cons (HeadSafe.quietFrame (by decide) (by decide)) (fun _ mem => by simp at mem)
+        | immediate => simp only [Option.some.injEq] at found; rw [← found]; exact both (by decide) (by decide)
+        | finite =>
+          have parked : (state.process processId).parked = none := by simp_all
+          simp only [parked, Option.some.injEq] at found; rw [← found]; exact both (by decide) (by decide)
     | request query next =>
       simp only [Task.ownFrames] at found
       have empty : HeadSafe ([] : List Frame) state := fun _ mem => by simp at mem
@@ -6837,7 +6867,9 @@ private theorem Config.noNewLinks {state : State} {tasks : List (PID × Task α)
         simp only [Task.ownEffect]
         split
         · exact NoNewLinks.modify state _ fun _ _ mem _ => mem
-        · exact NoNewLinks.empty state
+        · split
+          · exact NoNewLinks.unpark _ _ _
+          · exact NoNewLinks.empty state
       | request query next =>
         cases query with
         | persistentGet | persistentPut | persistentErase | persistentAwait | atomics | ets =>
@@ -7134,7 +7166,9 @@ private theorem Config.leaves {state : State} {tasks : List (PID × Task α)}
         simp only [Task.ownEffect]
         split
         · exact Effect.Leaves.modify _ _
-        · exact Effect.Leaves.empty
+        · split
+          · exact State.unparkEffect_leaves _ _
+          · exact Effect.Leaves.empty
       | request query next =>
         cases query with
         | persistentGet | persistentAwait =>
@@ -7767,7 +7801,9 @@ private theorem Config.noRevive {state : State} {tasks : List (PID × Task α)}
         simp only [Task.ownEffect]
         split
         · exact Effect.KeepsAlive.noRevive (Effect.KeepsAlive.of_modify)
-        · exact Effect.KeepsAlive.empty.noRevive
+        · split
+          · exact (State.unparkEffect_keepsAlive _ _).noRevive
+          · exact Effect.KeepsAlive.empty.noRevive
       | request query next =>
         refine Effect.KeepsAlive.noRevive ?_
         cases query with

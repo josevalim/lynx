@@ -789,7 +789,9 @@ private theorem Task.ownEffect_steady {state : State} {processId : PID} {task : 
       simp only [Task.ownEffect]
       split
       · steady_modify
-      · exact Effect.Steady.empty
+      · split
+        · exact State.unparkEffect_steady _ _
+        · exact Effect.Steady.empty
     | request query next =>
       refine all ?_
       simp only [Task.ownEffect]

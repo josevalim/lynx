@@ -40,7 +40,8 @@ signal. OTP schedules a process out after any reduction, as preemption may, and
 sends the parked signal then (`schedule` in `erl_process.c`), so a parked
 signal may be sent before any step of its sender (`Event.unpark`). Staging a
 persistent term update schedules it out, sending the signal then
-(`State.stage`). A parked monitor signal of a process that ends, or of a
+(`State.stage`), as does waiting for a positive receive timeout to expire
+(`Task.own`). A parked monitor signal of a process that ends, or of a
 monitor it removes, is dropped: its target would only remove the monitor
 again, and a `DOWN` it answers with only reaches a process that drops it. A
 monitor of another process
@@ -1650,6 +1651,9 @@ only with nothing left to handle (`State.awaitedEntry`), which it handles
 first. A positive timeout starts once the process waits after handling its
 queue, and what is queued after it starts can be taken as queued after it
 expires, as sending to a process does not observe whether its timer expired.
+Waiting schedules the process out, which sends its parked monitor signal
+(`wait` in msg_instrs.tab), so a positive timeout sends it as it expires,
+while `after 0` returns without waiting.
 A read of the process's own environment takes the write right after it along
 (`State.read`), as nothing else observes the environment in between, and a
 monitor takes the message to its target right after it along
@@ -1687,10 +1691,12 @@ monitor takes the message to its target right after it along
               (state.modify processId fun process => { process with mailbox := remaining })
               (next (some value))]
         | none =>
-            let timedOut := proceed (.timeout processId) state (next none)
+            let timedOut (state : State) := proceed (.timeout processId) state (next none)
             match timeout with
             | .infinity | .loop => []
-            | _ => if Kernel.any process.queue (state.awaitedEntry processId) then [] else [timedOut]
+            | .immediate => if Kernel.any process.queue (state.awaitedEntry processId) then [] else [timedOut state]
+            | .finite => if Kernel.any process.queue (state.awaitedEntry processId) then []
+                else [timedOut (state.unpark processId)]
     | .request query next =>
         match state.request processId next query with
         | .reply value replied =>
