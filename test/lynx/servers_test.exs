@@ -349,15 +349,14 @@ defmodule Lynx.ServersTest do
     assert message =~ "proof for law lockers_never_stuck() failed"
   end
 
-  # With `progress: true`, every locker takes the lock again in every fair
-  # run of a lock granted in the order lockers ask for it.
+  # A law over any number of turns states that every locker takes the lock
+  # again in every fair run of a lock granted in the order lockers ask for it.
   @tag timeout: 600_000
   laws "queue progress" do
     server_law queue_serves_all,
       servers: [lock: {QueueLock, :ok}],
       clients: [lockers: {Locker, nil}],
       bound: [turns: :infinity, instances: 3],
-      progress: true,
       trust: :native,
       proof: ~LEAN"""
       first | lynx_check | lynx_counterexample
@@ -366,7 +365,8 @@ defmodule Lynx.ServersTest do
 
   # Granted to the latest first, two lockers may take the lock in turn forever
   # while the third waits, though no run deadlocks, which `lynx_counterexample`
-  # reports.
+  # reports. With `fairness: false`, the law states only that every run is
+  # safe, which holds.
   @tag timeout: 600_000
   test "clients may starve in a fair run over any number of turns" do
     defmodule Starving do
@@ -380,10 +380,18 @@ defmodule Lynx.ServersTest do
           servers: [lock: {StackLock, :ok}],
           clients: [lockers: {Locker, nil}],
           bound: [turns: :infinity, instances: 3],
-          progress: true,
           trust: :native,
           proof: ~LEAN"""
           lynx_counterexample
+          """
+
+        server_law stack_is_safe,
+          servers: [lock: {StackLock, :ok}],
+          clients: [lockers: {Locker, nil}],
+          bound: [turns: :infinity, instances: 3, fairness: false],
+          trust: :native,
+          proof: ~LEAN"""
+          lynx_check
           """
       end
     end

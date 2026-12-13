@@ -184,11 +184,11 @@ defmodule Lynx.Translation do
   or `Lynx.Lean`). Laws over servers also have `:servers` and `:clients`, keyword
   lists from names to `{module, argument}`, `:bound` (`[turns: k,
   instances: n]`, `[turns: :infinity, instances: n]` or `:infinity`, both for
-  a law stating no property of its own), optional `:invariants`, a list of
+  a law stating no property of its own, the former with an optional
+  `fairness: false` to state only that its runs are safe, and not that its
+  clients progress in every fair run), and optional `:invariants`, a list of
   `{server name, function name}`, each a property of that server's state
-  checked by its loop, and an optional `:progress`, a boolean, which a law
-  whose clients take any number of turns sets to also state that they
-  progress.
+  checked by its loop.
   Laws keep their order, so proofs may use the laws before them.
   """
   def verify(%__MODULE__{} = translation, name, laws) when is_atom(name) and is_list(laws) do
@@ -240,7 +240,7 @@ defmodule Lynx.Translation do
 
   defp law!(%{name: {name, params}} = law) when is_atom(name) and is_list(params) do
     for key <- Map.keys(law),
-        key not in ~w(name requires ensures reaches invariants publishes history proof servers clients bound progress trust)a do
+        key not in ~w(name requires ensures reaches invariants publishes history proof servers clients bound trust)a do
       raise ArgumentError, "unknown law key #{inspect(key)} in #{inspect(law)}"
     end
 
@@ -415,25 +415,6 @@ defmodule Lynx.Translation do
           server
       end
 
-    # A law whose clients take any number of turns may also state that they
-    # progress in every fair run.
-    server =
-      case law do
-        %{progress: progress} when is_boolean(progress) and server != nil and unlimited? ->
-          if progress, do: Map.put(server, :progress, true), else: server
-
-        %{progress: progress} when is_boolean(progress) ->
-          raise ArgumentError,
-                "law #{name} accepts :progress only with :servers, :clients and " <>
-                  "bound: [turns: :infinity, instances: n], got bound: #{inspect(law[:bound])}"
-
-        %{progress: other} ->
-          raise ArgumentError, "law #{name} :progress must be a boolean, got: #{inspect(other)}"
-
-        %{} ->
-          server
-      end
-
     if kind != nil and law[:bound] == :infinity do
       raise ArgumentError,
             "law #{name} with bound :infinity states only its :invariants, " <>
@@ -503,24 +484,31 @@ defmodule Lynx.Translation do
     end
 
     # Either order of the bound's options is accepted.
-    bound = if is_list(bound) and Keyword.keyword?(bound), do: Enum.sort(bound), else: bound
+    sorted = if is_list(bound) and Keyword.keyword?(bound), do: Enum.sort(bound), else: bound
 
-    {turns, instances} =
-      case bound do
+    # A law whose clients take any number of turns also states that they
+    # progress in every fair run, unless it gives `fairness: false`.
+    {turns, instances, fairness} =
+      case sorted do
         :infinity ->
-          {"infinity", "infinity"}
+          {"infinity", "infinity", true}
+
+        [fairness: fairness, instances: instances, turns: :infinity]
+        when is_boolean(fairness) and is_integer(instances) and instances >= 0 ->
+          {"infinity", instances, fairness}
 
         [instances: instances, turns: :infinity] when is_integer(instances) and instances >= 0 ->
-          {"infinity", instances}
+          {"infinity", instances, true}
 
         [instances: instances, turns: turns]
         when is_integer(turns) and turns >= 0 and is_integer(instances) and instances >= 0 ->
-          {turns, instances}
+          {turns, instances, true}
 
         _ ->
           raise ArgumentError,
                 "law #{name} :bound must be [turns: k, instances: n] with non-negative " <>
-                  "integers, [turns: :infinity, instances: n], or :infinity, got: #{inspect(bound)}"
+                  "integers, [turns: :infinity, instances: n] with an optional boolean " <>
+                  ":fairness, or :infinity, got: #{inspect(bound)}"
       end
 
     vars = Map.new(names, fn var -> {var, :cerl.c_var(var)} end)
@@ -552,7 +540,8 @@ defmodule Lynx.Translation do
       names: Map.new(servers, fn {entry, _} -> {entry, true} end),
       invariants: %{},
       turns: turns,
-      instances: instances
+      instances: instances,
+      fairness: fairness
     }
   end
 
@@ -611,7 +600,11 @@ defmodule Lynx.Translation do
         encoded = if dispatches, do: Map.put(encoded, "dispatches", true), else: encoded
         encoded = if server[:publishes], do: Map.put(encoded, "publishes", true), else: encoded
         encoded = if server[:histories], do: Map.put(encoded, "histories", true), else: encoded
-        encoded = if server[:progress], do: Map.put(encoded, "progress", true), else: encoded
+
+        encoded =
+          if server.fairness,
+            do: encoded,
+            else: Map.put(encoded, "fairness", false)
 
         encoded =
           if encoded_collector == :none,
