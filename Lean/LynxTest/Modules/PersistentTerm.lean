@@ -4,6 +4,7 @@ import Lynx.Modules.Erlang.erlang
 import Lynx.Modules.Erlang.persistent_term
 meta import LynxTest.ProofAudit
 import Lynx
+import LynxTest.Decide
 import Lynx.Runner.Elab
 -- The reaches search runs the runtime in compiled code, which needs its imports compiled.
 meta import Lynx.Modules.Erlang.erlang
@@ -89,27 +90,27 @@ private theorem eq_of_exactly {expected : Term} {outcome : Outcome Term}
 theorem put_then_get :
     Concurrent.check (only (.ok (.atom "one")) ·.outcome) 32 (.start {} (do
       let _ ← persistent_term.«put/2» dispatcher key (.atom "one")
-      persistent_term.«get/1» dispatcher key)) = true := by decide +kernel
+      persistent_term.«get/1» dispatcher key)) = true := by decide_check
 
 theorem get_missing_raises :
     Concurrent.check (only (.error (.error (.atom "badarg"))) ·.outcome) 32 (.start {} (persistent_term.«get/1» dispatcher key)) = true := by
-  decide +kernel
+  decide_check
 
 theorem get_missing_default :
-    Concurrent.check (only (.ok undefined) ·.outcome) 32 (.start {} (read dispatcher)) = true := by decide +kernel
+    Concurrent.check (only (.ok undefined) ·.outcome) 32 (.start {} (read dispatcher)) = true := by decide_check
 
 /-- `put_new/2` raises when another value is stored, and returns `ok` for the same one. -/
 theorem put_new_other_raises :
     Concurrent.check (only (.error (.error (.atom "badarg"))) ·.outcome) 32 (.start {} (do
       let _ ← persistent_term.«put/2» dispatcher key (.atom "one")
-      persistent_term.«put_new/2» dispatcher key (.atom "two"))) = true := by decide +kernel
+      persistent_term.«put_new/2» dispatcher key (.atom "two"))) = true := by decide_check
 
 theorem put_new_same :
     Concurrent.check (only (.ok (.tuple #[.atom "ok", .atom "one"])) ·.outcome) 32 (.start {} (do
       let _ ← persistent_term.«put/2» dispatcher key (.atom "one")
       let stored ← persistent_term.«put_new/2» dispatcher key (.atom "one")
       let value ← persistent_term.«get/1» dispatcher key
-      pure (.tuple #[stored, value]))) = true := by decide +kernel
+      pure (.tuple #[stored, value]))) = true := by decide_check
 
 theorem erase_reports :
     Concurrent.check (only (.ok (.tuple #[.atom "true", undefined, .atom "false"])) ·.outcome) 32 (.start {} (do
@@ -117,7 +118,7 @@ theorem erase_reports :
       let erased ← persistent_term.«erase/1» dispatcher key
       let value ← read dispatcher
       let again ← persistent_term.«erase/1» dispatcher key
-      pure (.tuple #[erased, value, again]))) = true := by decide +kernel
+      pure (.tuple #[erased, value, again]))) = true := by decide_check
 
 /-! ### Races -/
 
@@ -128,7 +129,7 @@ private def racingRead : Result := do
   receiveAny
 
 theorem racing_read :
-    Concurrent.check (oneOf [undefined, .atom "one"] ·.outcome) 32 (.start {} racingRead) = true := by decide +kernel
+    Concurrent.check (oneOf [undefined, .atom "one"] ·.outcome) 32 (.start {} racingRead) = true := by decide_check
 
 theorem racing_read_old : Lynx.reachable racingRead (.ok undefined) :=
   Lynx.reachable_of_schedule racingRead (exactly undefined) (fun _ _ => 0) (by lynx_concurrent_reaches (budget := 100000))
@@ -143,7 +144,7 @@ theorem read_after_put :
     Concurrent.check (only (.ok (.atom "one")) ·.outcome) 32 (.start {} (do
       let _ ← persistent_term.«put/2» dispatcher key (.atom "one")
       let _ ← «spawn/1» dispatcher reads
-      receiveAny)) = true := by decide +kernel
+      receiveAny)) = true := by decide_check
 
 /-- Two updates of the same key take turns, in either order. -/
 private def racingPuts : Result := do
@@ -154,7 +155,7 @@ private def racingPuts : Result := do
   persistent_term.«get/1» dispatcher key
 
 theorem racing_puts :
-    Concurrent.check (oneOf [.atom "one", .atom "two"] ·.outcome) 64 (.start {} racingPuts) = true := by decide +kernel
+    Concurrent.check (oneOf [.atom "one", .atom "two"] ·.outcome) 64 (.start {} racingPuts) = true := by decide_check
 
 theorem racing_puts_one : Lynx.reachable racingPuts (.ok (.atom "one")) :=
   Lynx.reachable_of_schedule racingPuts (exactly (.atom "one")) (fun _ _ => 0) (by lynx_concurrent_reaches (budget := 100000))
@@ -187,7 +188,7 @@ theorem put_new_missing :
     Concurrent.check (only (.ok (.tuple #[.atom "ok", .atom "one"])) ·.outcome) 32 (.start {} (do
       let stored ← persistent_term.«put_new/2» dispatcher key (.atom "one")
       let value ← persistent_term.«get/1» dispatcher key
-      pure (.tuple #[stored, value]))) = true := by decide +kernel
+      pure (.tuple #[stored, value]))) = true := by decide_check
 
 /-- A reader racing an erase reads either value, and both are reachable. -/
 private def racingErase : Result := do
@@ -197,7 +198,7 @@ private def racingErase : Result := do
   receiveAny
 
 theorem racing_erase :
-    Concurrent.check (oneOf [undefined, .atom "one"] ·.outcome) 32 (.start {} racingErase) = true := by decide +kernel
+    Concurrent.check (oneOf [undefined, .atom "one"] ·.outcome) 32 (.start {} racingErase) = true := by decide_check
 
 theorem racing_erase_old : Lynx.reachable racingErase (.ok (.atom "one")) :=
   Lynx.reachable_of_schedule racingErase (exactly (.atom "one")) (fun _ _ => 0) (by lynx_concurrent_reaches (budget := 100000))
@@ -219,7 +220,7 @@ theorem erase_takes_turns :
         let erased ← persistent_term.«erase/1» dispatcher key
         let value ← read dispatcher
         let _ ← receiveAny
-        pure (.tuple #[erased, value]))) = true := by decide +kernel
+        pure (.tuple #[erased, value]))) = true := by decide_check
 
 /-- A process that stages an update is scheduled out, which sends its parked
 monitor signal before the update is visible: a process that kills the monitored
@@ -249,7 +250,7 @@ theorem staging_sends_parked_monitor :
           | none => do
             let _ ← «exit/2» staging child (.atom "kill")
             .ok (.atom "timeout"))) = true := by
-  decide +kernel
+  decide_check
 
 end LynxTest.Modules.PersistentTerm
 

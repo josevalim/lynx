@@ -3,6 +3,7 @@ module
 import Lynx.Modules.Erlang.erlang
 meta import LynxTest.ProofAudit
 import Lynx
+import LynxTest.Decide
 import all Lynx.Term
 import all Lynx.Term.DataTypes
 import all Lynx.Term.Compare
@@ -182,7 +183,7 @@ theorem two_senders_every_run {events : List Concurrent.Event} {last : Concurren
   have checked := Concurrent.check_sound (accept := fun last => match last.outcome with
       | .ok (.tuple ⟨[.atom "left", .atom "right"]⟩) => true
       | .ok (.tuple ⟨[.atom "right", .atom "left"]⟩) => true
-      | _ => false) (depth := 32) (by decide +kernel) run terminal.successors_eq_nil
+      | _ => false) (depth := 32) (by decide_check) run terminal.successors_eq_nil
   rw [terminal.outcome_eq] at checked
   split at checked
   · exact .inl rfl
@@ -193,7 +194,7 @@ theorem two_senders_every_run {events : List Concurrent.Event} {last : Concurren
 theorem two_senders_check_rejects_one_order :
     Concurrent.check ((fun
       | .ok (.tuple ⟨[.atom "left", .atom "right"]⟩) => true
-      | _ => false) ·.outcome) 32 (.start {} twoSenders) = false := by decide +kernel
+      | _ => false) ·.outcome) 32 (.start {} twoSenders) = false := by decide_check
 
 /-- A deadlocked computation cannot have a successful return. -/
 theorem deadlock_cannot_accept (computation : Result) (env final : Environment)

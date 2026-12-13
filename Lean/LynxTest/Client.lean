@@ -3,6 +3,7 @@ module
 import Lynx.Modules.Erlang.erlang
 import Lynx.Servers.Client
 import Lynx
+import LynxTest.Decide
 import all Lynx.Term
 import all Lynx.Term.DataTypes
 import all Lynx.Term.Compare
@@ -49,11 +50,11 @@ private def counter : Client.Callbacks :=
 
 /-- A client exits `normal` once its turns are used. -/
 theorem budget_exits_normal :
-    runs (.error (.exit (.atom "normal"))) counter 2 = true := by decide +kernel
+    runs (.error (.exit (.atom "normal"))) counter 2 = true := by decide_check
 
 /-- A turn returning `{stop, Reason, State}` exits with its reason. -/
 theorem stop_exits_with_reason :
-    runs (.error (.exit (.atom "done"))) counter 3 = true := by decide +kernel
+    runs (.error (.exit (.atom "done"))) counter 3 = true := by decide_check
 
 /-- `init/2` receives the servers and the argument, and its return is the
 first turn's state. -/
@@ -61,26 +62,26 @@ theorem init_receives_servers_and_argument :
     runs (.error (.exit (pair servers (.atom "arg"))))
       { «init/2» := some fun servers argument => pure (pair servers argument)
         «turn/1» := some fun state => pure (.tuple #[.atom "stop", state, state]) }
-      1 (.atom "arg") = true := by decide +kernel
+      1 (.atom "arg") = true := by decide_check
 
 /-- With no turns, `turn/1` is never called. -/
 theorem no_turns_never_call_turn :
     runs (.error (.exit (.atom "normal"))) { «init/2» := some fun _ _ => pure .nil }
-      0 = true := by decide +kernel
+      0 = true := by decide_check
 
 /-- A module that does not define a callback raises `undef` once it is called. -/
 theorem undefined_init_is_undef :
-    runs (.error (.error (.atom "undef"))) {} 0 = true := by decide +kernel
+    runs (.error (.error (.atom "undef"))) {} 0 = true := by decide_check
 
 theorem undefined_step_is_undef :
     runs (.error (.error (.atom "undef"))) { «init/2» := some fun _ _ => pure .nil }
-      1 = true := by decide +kernel
+      1 = true := by decide_check
 
 /-- Any other return exits with `{bad_return_value, Return}`. -/
 theorem bad_return_exits :
     runs (.error (.exit (pair (.atom "bad_return_value") (.atom "ok"))))
       { «init/2» := some fun _ _ => pure .nil, «turn/1» := some fun _ => pure (.atom "ok") }
-      1 = true := by decide +kernel
+      1 = true := by decide_check
 
 /-- Returns close to a valid one exit with `{bad_return_value, Return}`, too. -/
 theorem extra_element_exits :
@@ -88,19 +89,19 @@ theorem extra_element_exits :
         (.tuple #[.atom "ok", .nil, .nil]))))
       { «init/2» := some fun _ _ => pure .nil
         «turn/1» := some fun state => pure (.tuple #[.atom "ok", state, state]) }
-      1 = true := by decide +kernel
+      1 = true := by decide_check
 
 theorem stop_without_state_exits :
     runs (.error (.exit (pair (.atom "bad_return_value") (pair (.atom "stop") (.atom "done")))))
       { «init/2» := some fun _ _ => pure .nil
         «turn/1» := some fun _ => pure (pair (.atom "stop") (.atom "done")) }
-      1 = true := by decide +kernel
+      1 = true := by decide_check
 
 /-- An exception in a callback ends the client with it. -/
 theorem turn_exception_propagates :
     runs (.error (.error (.atom "badarg")))
       { «init/2» := some fun _ _ => pure .nil, «turn/1» := some fun _ => .error (.error (.atom "badarg")) }
-      1 = true := by decide +kernel
+      1 = true := by decide_check
 
 /-- A client spawned in its own process sends to the root on each turn, and
 its monitor reports `normal` once its turns are used. -/
@@ -129,7 +130,7 @@ theorem spawned_client_takes_turns_then_exits :
         let first ← receiveAny
         let second ← receiveAny
         let down ← receiveAny
-        pure (.tuple #[first, second, down]))) = true := by decide +kernel
+        pure (.tuple #[first, second, down]))) = true := by decide_check
 
 /-! ### Choosing values -/
 
@@ -146,38 +147,38 @@ private def oneOf (values : List Term) (outcome : Outcome Term) : Bool :=
 /-- A range's values are explored. -/
 theorem choose_range :
     Concurrent.check (oneOf [.integer 1, .integer 2, .integer 3] ·.outcome) 8
-      (.start {} (Client.choose (range 1 3 1))) = true := by decide +kernel
+      (.start {} (Client.choose (range 1 3 1))) = true := by decide_check
 
 theorem choose_range_reaches_every_value :
     Concurrent.check (oneOf [.integer 1, .integer 2] ·.outcome) 8
-      (.start {} (Client.choose (range 1 3 1))) = false := by decide +kernel
+      (.start {} (Client.choose (range 1 3 1))) = false := by decide_check
 
 /-- A range is found by its fields, in any order, as a struct updated by key is. -/
 theorem choose_range_fields_in_any_order :
     Concurrent.check (oneOf [.integer 1, .integer 2] ·.outcome) 8
       (.start {} (Client.choose (.map [(.atom "__struct__", .atom "Elixir.Range"), (.atom "step", .integer 1),
-        (.atom "last", .integer 2), (.atom "first", .integer 1)]))) = true := by decide +kernel
+        (.atom "last", .integer 2), (.atom "first", .integer 1)]))) = true := by decide_check
 
 /-- Lists, of any terms, are chosen from. -/
 theorem choose_list :
     Concurrent.check (oneOf [.atom "a", .integer 1] ·.outcome) 8
-      (.start {} (Client.choose (.cons (.atom "a") (.cons (.integer 1) .nil)))) = true := by decide +kernel
+      (.start {} (Client.choose (.cons (.atom "a") (.cons (.integer 1) .nil)))) = true := by decide_check
 
 /-- Ranges of other steps, empty ranges, and other terms fail the guard. -/
 theorem choose_guard :
     [range 3 1 (-1), range 1 5 2, range 1 0 1, .map [(.atom "a", .integer 1)], .integer 1].all
       (fun term => Concurrent.check (only (.error (.error (.atom "function_clause"))) ·.outcome) 8
-        (.start {} (Client.choose term))) = true := by decide +kernel
+        (.start {} (Client.choose term))) = true := by decide_check
 
 /-- An empty list raises `Enum.EmptyError`, as `Enum.random/1` does. -/
 theorem choose_empty_list :
     Concurrent.check (only (.error (.error Client.emptyError)) ·.outcome) 8
-      (.start {} (Client.choose .nil)) = true := by decide +kernel
+      (.start {} (Client.choose .nil)) = true := by decide_check
 
 /-- An improper list raises `badarg`, as `length/1` does in `Enum.random/1`. -/
 theorem choose_improper_list :
     Concurrent.check (only (.error (.error (.atom "badarg"))) ·.outcome) 8
-      (.start {} (Client.choose (.cons (.integer 1) (.integer 2)))) = true := by decide +kernel
+      (.start {} (Client.choose (.cons (.integer 1) (.integer 2)))) = true := by decide_check
 
 private def clause (name : String) (index : Int) (condition : Term) : Term :=
   .tuple #[.atom name, .integer index, condition]
@@ -190,18 +191,18 @@ private def clauses : Term :=
 `false` and `nil` do not, and raises `Enum.EmptyError` without one. -/
 theorem choices_index :
     Concurrent.check (oneOf [.integer 0, .integer 1] ·.outcome) 8 (.start {} (Client.choices clauses)) = true := by
-  decide +kernel
+  decide_check
 
 theorem choices_reaches_every_index :
     Concurrent.check (oneOf [.integer 0] ·.outcome) 8 (.start {} (Client.choices clauses)) = false := by
-  decide +kernel
+  decide_check
 
 theorem choices_reaches_first_index :
     Concurrent.check (oneOf [.integer 1] ·.outcome) 8 (.start {} (Client.choices clauses)) = false := by
-  decide +kernel
+  decide_check
 
 theorem choices_none_available :
     Concurrent.check (only (.error (.error Client.emptyError)) ·.outcome) 8
-      (.start {} (Client.choices (.cons (clause "never" 0 (.atom "false")) .nil))) = true := by decide +kernel
+      (.start {} (Client.choices (.cons (clause "never" 0 (.atom "false")) .nil))) = true := by decide_check
 
 end LynxTest.Client

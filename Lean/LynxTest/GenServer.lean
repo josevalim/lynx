@@ -4,6 +4,7 @@ import Lynx.Modules.Erlang.erlang
 import Lynx.Modules.Erlang.gen_server
 import Lynx.Modules.Elixir.GenServer
 import Lynx
+import LynxTest.Decide
 import all Lynx.Term
 import all Lynx.Term.DataTypes
 import all Lynx.Term.Compare
@@ -70,11 +71,11 @@ theorem ok_starts :
       let started ← launch fun _ => pure (ok .nil)
       let left ← poll
       let _ ← shutdown started
-      pure (pair started left))) = true := by decide +kernel
+      pure (pair started left))) = true := by decide_check
 
 theorem ok_keeps_running :
     Concurrent.check (only .deadlock ·.outcome) 64 (.start {} (do
-      launch fun _ => pure (ok .nil))) = true := by decide +kernel
+      launch fun _ => pure (ok .nil))) = true := by decide_check
 
 /-- A valid action starts the server, too. -/
 theorem ok_hibernate_starts :
@@ -82,7 +83,7 @@ theorem ok_hibernate_starts :
       let started ← launch fun _ => pure (.tuple #[.atom "ok", .nil, .atom "hibernate"])
       let _ ← shutdown started
       pure started)) = true := by
-  decide +kernel
+  decide_check
 
 /-- Timeout actions with options start the server unless they start a timer,
 and invalid times or options end it with `bad_return_value`. -/
@@ -95,7 +96,7 @@ theorem timeout_options_start :
         pure (.tuple #[.atom "ok", .nil, .tuple #[.atom "hibernate", .atom "infinity", .nil,
           .tuple #[.atom "abs", .atom "true"]]])
       let _ ← shutdown second
-      pure (pair first second))) = true := by decide +kernel
+      pure (pair first second))) = true := by decide_check
 
 theorem timeout_options_trapping_are_checked :
     Concurrent.check (only (.ok (pair
@@ -111,14 +112,14 @@ theorem timeout_options_trapping_are_checked :
         let second ← launch fun _ =>
           pure (.tuple #[.atom "ok", .nil, .tuple #[.atom "timeout", .integer 10, .nil,
             .cons (.atom "bad") .nil]])
-        pure (pair first second))) = true := by decide +kernel
+        pure (pair first second))) = true := by decide_check
 
 /-- A throw from `init/1` is its return value. -/
 theorem throw_is_returned :
     Concurrent.check (only (.ok (ok (.pid [1]))) ·.outcome) 64 (.start {} (do
       let started ← launch fun _ => .error (.throw (ok .nil))
       let _ ← shutdown started
-      pure started)) = true := by decide +kernel
+      pure started)) = true := by decide_check
 
 /-- `ignore` and `{error, Reason}` end the server normally, so the link
 spares the starter, and leave no `EXIT` or `DOWN` message, even when the
@@ -127,27 +128,27 @@ theorem ignore_is_returned :
     Concurrent.check (only (.ok (pair (.atom "ignore") (.atom "timeout"))) ·.outcome) 64 (.start {} (do
       let started ← launch fun _ => pure (.atom "ignore")
       let left ← poll
-      pure (pair started left))) = true := by decide +kernel
+      pure (pair started left))) = true := by decide_check
 
 theorem ignore_trapping_leaves_no_message :
     Concurrent.check (only (.ok (pair (.atom "ignore") (.atom "timeout"))) ·.outcome) 64 (.start {} (do
       let _ ← trap
       let started ← launch fun _ => pure (.atom "ignore")
       let left ← poll
-      pure (pair started left))) = true := by decide +kernel
+      pure (pair started left))) = true := by decide_check
 
 theorem error_trapping_is_returned :
     Concurrent.check (only (.ok (pair (error (.atom "no")) (.atom "timeout"))) ·.outcome) 64 (.start {} (do
       let _ ← trap
       let started ← launch fun _ => pure (error (.atom "no"))
       let left ← poll
-      pure (pair started left))) = true := by decide +kernel
+      pure (pair started left))) = true := by decide_check
 
 /-- `{stop, Reason}` ends the server with that reason, and the link takes the
 starter down with it. -/
 theorem stop_kills_starter :
     Concurrent.check (only (.error (.exit (.atom "no"))) ·.outcome) 64 (.start {} (do
-      launch fun _ => pure (.tuple #[.atom "stop", .atom "no"]))) = true := by decide +kernel
+      launch fun _ => pure (.tuple #[.atom "stop", .atom "no"]))) = true := by decide_check
 
 /-- A starter trapping exits gets `{error, Reason}`, and its `EXIT` and `DOWN`
 messages are consumed. -/
@@ -156,7 +157,7 @@ theorem stop_trapping_is_returned :
       let _ ← trap
       let started ← launch fun _ => pure (.tuple #[.atom "stop", .atom "no"])
       let left ← poll
-      pure (pair started left))) = true := by decide +kernel
+      pure (pair started left))) = true := by decide_check
 
 /-- An error raised by `init/1` ends the server as an uncaught one would. -/
 theorem raise_trapping_is_returned :
@@ -165,7 +166,7 @@ theorem raise_trapping_is_returned :
         let _ ← trap
         let started ← launch fun _ => .error (.error (.atom "boom"))
         let left ← poll
-        pure (pair started left))) = true := by decide +kernel
+        pure (pair started left))) = true := by decide_check
 
 /-- A module without `init/1` fails to start with `undef`. -/
 theorem undefined_init_trapping_is_returned :
@@ -174,7 +175,7 @@ theorem undefined_init_trapping_is_returned :
         let _ ← trap
         let started ← GenServer.start dispatcher module {} .nil
         let left ← poll
-        pure (pair started left))) = true := by decide +kernel
+        pure (pair started left))) = true := by decide_check
 
 /-- Other returns end the server with `bad_return_value`, as do invalid
 actions. -/
@@ -182,7 +183,7 @@ theorem bad_return_trapping_is_returned :
     Concurrent.check (only (.ok (error (pair (.atom "bad_return_value") (.atom "nope")))) ·.outcome) 64
       (.start {} (do
         let _ ← trap
-        launch fun _ => pure (.atom "nope"))) = true := by decide +kernel
+        launch fun _ => pure (.atom "nope"))) = true := by decide_check
 
 theorem bad_action_trapping_is_returned :
     Concurrent.check (only (.ok (error (pair (.atom "bad_return_value")
@@ -190,7 +191,7 @@ theorem bad_action_trapping_is_returned :
       (.start {} (do
         let _ ← trap
         launch fun _ => pure (.tuple #[.atom "ok", .nil, .integer (-1)]))) = true := by
-  decide +kernel
+  decide_check
 
 /-- `init/1` runs with its initial call and the starter as its only ancestor
 in its process dictionary. -/
@@ -205,7 +206,7 @@ theorem init_sees_process_dictionary :
           pure (ok .nil)
         let started ← receiveAny
         let _ ← shutdown (pair .nil (.pid [1]))
-        pure started)) = true := by decide +kernel
+        pure started)) = true := by decide_check
 
 /-! Handling messages with `handle_info/2`, and ending with `terminate/2`. -/
 
@@ -257,14 +258,14 @@ theorem info_updates_state :
       let first ← receiveAny
       let second ← receiveAny
       let _ ← shutdown started
-      pure (pair first second))) = true := by decide +kernel
+      pure (pair first second))) = true := by decide_check
 
 /-- A server that does not define `handle_info/2` keeps its state, and keeps
 running. -/
 theorem info_undefined_keeps_running :
     Concurrent.check (only .deadlock ·.outcome) 64 (.start {} (do
       let started ← serve { «init/1» := some keep }
-      sendTo started (.atom "hello"))) = true := by decide +kernel
+      sendTo started (.atom "hello"))) = true := by decide_check
 
 /-- A throw from `handle_info/2` is its return value. -/
 theorem info_throw_is_returned :
@@ -279,7 +280,7 @@ theorem info_throw_is_returned :
       let _ ← receiveAny
       let second ← receiveAny
       let _ ← shutdown started
-      pure second)) = true := by decide +kernel
+      pure second)) = true := by decide_check
 
 /-- `{stop, Reason, State}` calls `terminate/2` with the new state, then ends
 the server with the reason, which the link spares when it is `normal`. -/
@@ -293,7 +294,7 @@ theorem info_stop_terminates :
       let _ ← sendTo started (.atom "bye")
       let handled ← receiveAny
       let terminated ← receiveAny
-      pure (pair handled terminated))) = true := by decide +kernel
+      pure (pair handled terminated))) = true := by decide_check
 
 /-- Other reasons take a starter trapping exits a message, after
 `terminate/2` ran. -/
@@ -308,7 +309,7 @@ theorem info_stop_exits_linked :
       let _ ← sendTo started (.atom "bye")
       let terminated ← receiveAny
       let exited ← receiveAny
-      pure (pair terminated exited))) = true := by decide +kernel
+      pure (pair terminated exited))) = true := by decide_check
 
 /-- An error from `handle_info/2` reaches `terminate/2` with an empty stack
 trace, and ends the server as an uncaught error would. -/
@@ -323,7 +324,7 @@ theorem info_raise_terminates :
       let _ ← sendTo started (.atom "bye")
       let terminated ← receiveAny
       let exited ← receiveAny
-      pure (pair terminated exited))) = true := by decide +kernel
+      pure (pair terminated exited))) = true := by decide_check
 
 /-- Other returns, and invalid actions, end the server with `bad_return_value`
 and the state before the message. -/
@@ -340,7 +341,7 @@ theorem info_bad_return_terminates :
         let _ ← sendTo started (.atom "bye")
         let terminated ← receiveAny
         let exited ← receiveAny
-        pure (pair terminated exited))) = true := by decide +kernel
+        pure (pair terminated exited))) = true := by decide_check
 
 /-- What `terminate/2` raises replaces the reason, and a throw from it is
 ignored. -/
@@ -353,7 +354,7 @@ theorem terminate_raise_replaces_reason :
             «handle_info/2» := some (fun _ state => pure (stop (.atom "boom") state))
             «terminate/2» := some (fun _ _ => .error (.exit (.atom "other"))) }
         let _ ← sendTo started (.atom "bye")
-        receiveAny)) = true := by decide +kernel
+        receiveAny)) = true := by decide_check
 
 theorem terminate_throw_is_ignored :
     Concurrent.check (only (.ok (.tuple #[.atom "EXIT", .pid [1], .atom "boom"])) ·.outcome) 64
@@ -364,7 +365,7 @@ theorem terminate_throw_is_ignored :
             «handle_info/2» := some (fun _ state => pure (stop (.atom "boom") state))
             «terminate/2» := some (fun _ _ => .error (.throw (.atom "other"))) }
         let _ ← sendTo started (.atom "bye")
-        receiveAny)) = true := by decide +kernel
+        receiveAny)) = true := by decide_check
 
 /-- A timeout of `0` handles `timeout` at once when no message is queued, and
 `{timeout, 0, Message}` handles the message. -/
@@ -375,7 +376,7 @@ theorem init_timeout_zero_handles_timeout :
           «handle_info/2» := some (report fun _ state => noreply state) }
       let handled ← receiveAny
       let _ ← shutdown started
-      pure handled)) = true := by decide +kernel
+      pure handled)) = true := by decide_check
 
 theorem init_timeout_message_is_handled :
     Concurrent.check (only (.ok (pair (.atom "ping") .nil)) ·.outcome) 64 (.start {} (do
@@ -385,7 +386,7 @@ theorem init_timeout_message_is_handled :
           «handle_info/2» := some (report fun _ state => noreply state) }
       let handled ← receiveAny
       let _ ← shutdown started
-      pure handled)) = true := by decide +kernel
+      pure handled)) = true := by decide_check
 
 /-- A server trapping exits ends with its parent's reason, calling
 `terminate/2`, once its parent's `EXIT` message arrives. The root traps exits
@@ -404,7 +405,7 @@ theorem parent_exit_terminates :
       (.start {} (do
         let _ ← trap
         let _ ← «spawn/1» (Dispatcher.ofTable parentOf 1) (.function false "test" "parent" 0 #[])
-        receiveAny)) = true := by decide +kernel
+        receiveAny)) = true := by decide_check
 
 /-! Calls with `handle_call/3`, and casts with `handle_cast/2`. -/
 
@@ -438,7 +439,7 @@ theorem call_replies :
       let started ← serve answering
       let reply ← call started (.atom "hi") (.atom "infinity")
       let _ ← shutdown started
-      pure reply)) = true := by decide +kernel
+      pure reply)) = true := by decide_check
 
 theorem call_with_timeout_replies_or_times_out :
     Concurrent.check ((fun outcome =>
@@ -450,7 +451,7 @@ theorem call_with_timeout_replies_or_times_out :
         -- A reply after the timeout is dropped, as it goes to the alias.
         let left ← poll
         let _ ← shutdown started
-        pure (pair reply left))) = true := by decide +kernel
+        pure (pair reply left))) = true := by decide_check
 
 /-- A reply can come later, from another callback. -/
 theorem call_replies_later :
@@ -461,7 +462,7 @@ theorem call_replies_later :
           pure (noreply caller) }
       let reply ← call started (.atom "later") (.atom "infinity")
       let _ ← shutdown started
-      pure reply)) = true := by decide +kernel
+      pure reply)) = true := by decide_check
 
 /-- `GenServer.reply/2` and `gen_server:reply/2` reply later through the
 call's alias. -/
@@ -477,7 +478,7 @@ theorem reply_replies_later :
             pure (noreply caller) }
         let reply ← call started (.atom "later") (.atom "infinity")
         let _ ← shutdown started
-        pure reply))) = true := by decide +kernel
+        pure reply))) = true := by decide_check
 
 /-- Replying to a caller that is not `{To, Tag}` raises `function_clause`,
 and errors sending to `To` are ignored, as `gen:reply/2` does. -/
@@ -491,7 +492,7 @@ theorem reply_checks_callers :
       let ignored ← attempt (pair (.integer 1) (.atom "tag"))
       let _ ← attempt (pair (.pid []) (.atom "tag"))
       let received ← receiveAny
-      pure (GenServer.list [bad, ignored, received]))) = true := by decide +kernel
+      pure (GenServer.list [bad, ignored, received]))) = true := by decide_check
 
 /-- `{stop, Reason, Reply, State}` replies after `terminate/2` ran. -/
 theorem call_stop_replies_after_terminate :
@@ -502,7 +503,7 @@ theorem call_stop_replies_after_terminate :
       let reply ← call started (.atom "stop") (.atom "infinity")
       let terminated ← receiveAny
       let _ ← receiveAny
-      pure (pair reply terminated))) = true := by decide +kernel
+      pure (pair reply terminated))) = true := by decide_check
 
 /-- Calling a server that ended exits with `noproc`, and calling oneself with
 `calling_self`. -/
@@ -511,12 +512,12 @@ theorem call_dead_is_noproc :
       (.start {} (do
         let started ← serve answering
         let _ ← shutdown started
-        call started (.atom "x") (.atom "infinity"))) = true := by decide +kernel
+        call started (.atom "x") (.atom "infinity"))) = true := by decide_check
 
 theorem call_self_is_calling_self :
     Concurrent.check (only (callExit (.atom "calling_self")) ·.outcome) 64
       (.start {} (GenServer.genCall deep (.pid []) (.atom "$gen_call") (.atom "x") (.integer 10))) =
-      true := by decide +kernel
+      true := by decide_check
 
 /-- Calls to names exhaust, while `{Pid, node()}` names `Pid`. -/
 private def exhausts (server : Term) : Bool :=
@@ -527,12 +528,12 @@ theorem call_names_are_exhausted :
     [.atom "nobody", .tuple #[.atom "global", .atom "nobody"],
       .tuple #[.atom "via", .atom "registry", .atom "nobody"],
       .tuple #[.atom "nobody", .atom "nonode@nohost"],
-      .tuple #[.atom "nobody", .atom "other@host"]].all exhausts = true := by decide +kernel
+      .tuple #[.atom "nobody", .atom "other@host"]].all exhausts = true := by decide_check
 
 theorem call_pid_on_this_node :
     Concurrent.check (only (callExit (.atom "calling_self")) ·.outcome) 64
       (.start {} (GenServer.genCall deep (.tuple #[.pid [], .atom "nonode@nohost"])
-        (.atom "$gen_call") (.atom "x") (.integer 10))) = true := by decide +kernel
+        (.atom "$gen_call") (.atom "x") (.integer 10))) = true := by decide_check
 
 /-- Invalid timeouts raise `function_clause` before the process is looked up,
 and so do servers that are not processes or names. Timeouts past 2^32 - 1
@@ -551,7 +552,7 @@ theorem call_invalid_arguments :
       let third ← Result.tryWith (call started (.atom "hi") (.integer 4294967296))
         pure fun exception => pure exception.reason
       let _ ← shutdown started
-      pure (GenServer.list [first, second, third]))) = true := by decide +kernel
+      pure (GenServer.list [first, second, third]))) = true := by decide_check
 
 /-- `GenServer.call/3` returns the reply, and wraps how the call exited with
 `{GenServer, call, [Server, Request, Timeout]}`. Invalid timeouts raise
@@ -576,20 +577,20 @@ theorem elixir_call_wraps_exits :
       let invalid ← attempt server (.atom "never")
       let _ ← shutdown started
       let dead ← attempt server (.atom "infinity")
-      pure (GenServer.list [replied, itself, invalid, dead]))) = true := by decide +kernel
+      pure (GenServer.list [replied, itself, invalid, dead]))) = true := by decide_check
 
 theorem elixir_call_names_are_exhausted :
     [.atom "nobody", .tuple #[.atom "global", .atom "nobody"],
         .tuple #[.atom "nobody", .atom "other@host"]].all (fun server =>
       Concurrent.check (only (.error .exhausted) ·.outcome) 64
-        (.start {} (Elixir.GenServer.«call/2» deep server (.atom "x")))) = true := by decide +kernel
+        (.start {} (Elixir.GenServer.«call/2» deep server (.atom "x")))) = true := by decide_check
 
 /-- Casts to names do not return. -/
 theorem cast_names_are_exhausted :
     [.atom "nobody", .tuple #[.atom "global", .atom "nobody"],
         .tuple #[.atom "nobody", .atom "other@host"]].all (fun server =>
       Concurrent.check (only (.error .exhausted) ·.outcome) 64
-        (.start {} (Erlang.gen_server.«cast/2» deep server (.atom "x")))) = true := by decide +kernel
+        (.start {} (Erlang.gen_server.«cast/2» deep server (.atom "x")))) = true := by decide_check
 
 /-- A cast reaches `handle_cast/2`. -/
 theorem cast_is_handled :
@@ -601,7 +602,7 @@ theorem cast_is_handled :
           | _ => pure .nil
         let cast ← receiveAny
         let _ ← shutdown started
-        pure (pair sent cast))) = true := by decide +kernel
+        pure (pair sent cast))) = true := by decide_check
 
 /-- A server without `handle_call/3` or `handle_cast/2` ends with `undef` when
 one arrives. -/
@@ -614,7 +615,7 @@ theorem call_undefined_is_undef :
         let exited ← receiveAny
         match exited with
         | .tuple ⟨[tag, _, reason]⟩ => pure (pair tag reason)
-        | other => pure other)) = true := by decide +kernel
+        | other => pure other)) = true := by decide_check
 
 theorem cast_undefined_is_undef :
     Concurrent.check (only (.ok (.tuple #[.atom "EXIT", .pid [1], pair (.atom "undef") .nil])) ·.outcome) 64
@@ -624,7 +625,7 @@ theorem cast_undefined_is_undef :
         let _ ← match started with
           | .tuple ⟨[_, server]⟩ => Erlang.gen_server.«cast/2» deep server (.atom "c")
           | _ => pure .nil
-        receiveAny)) = true := by decide +kernel
+        receiveAny)) = true := by decide_check
 
 /-- A call whose caller is not `{To, Tag}` ends the server with
 `function_clause`, without calling `terminate/2`. -/
@@ -634,7 +635,7 @@ theorem call_bad_caller_is_function_clause :
         let _ ← trap
         let started ← serve answering
         let _ ← sendTo started (.tuple #[.atom "$gen_call", .atom "bad", .atom "hi"])
-        receiveAny)) = true := by decide +kernel
+        receiveAny)) = true := by decide_check
 
 /-! Continues with `handle_continue/2`. -/
 
@@ -655,7 +656,7 @@ theorem init_continue_runs :
         let first ← receiveAny
         let second ← receiveAny
         let _ ← shutdown started
-        pure (pair first second))) = true := by decide +kernel
+        pure (pair first second))) = true := by decide_check
 
 /-- A continue from `handle_info/2` runs before the next message, with the
 state it returned. -/
@@ -676,7 +677,7 @@ theorem info_continue_runs_before_next_message :
         let second ← receiveAny
         let third ← receiveAny
         let _ ← shutdown started
-        pure (.cons first (.cons second (.cons third .nil))))) = true := by decide +kernel
+        pure (.cons first (.cons second (.cons third .nil))))) = true := by decide_check
 
 /-- A module that does not define `handle_continue/2` ends with `undef` when
 it continues, calling `terminate/2`. -/
@@ -691,7 +692,7 @@ theorem continue_undefined_is_undef :
             «terminate/2» := some reportTerminate }
         let terminated ← receiveAny
         let exited ← receiveAny
-        pure (pair terminated exited))) = true := by decide +kernel
+        pure (pair terminated exited))) = true := by decide_check
 
 /-- `handle_continue/2` may stop the server. -/
 theorem continue_stop_terminates :
@@ -707,7 +708,7 @@ theorem continue_stop_terminates :
             «terminate/2» := some reportTerminate }
         let terminated ← receiveAny
         let exited ← receiveAny
-        pure (pair terminated exited))) = true := by decide +kernel
+        pure (pair terminated exited))) = true := by decide_check
 
 /-- A call that continues gets its reply before `handle_continue/2` runs,
 even when the continue stops the server. -/
@@ -726,7 +727,7 @@ theorem call_continue_replies_first :
         let reply ← GenServer.genCall deep server (.atom "$gen_call") (.atom "hi") (.atom "infinity")
         let terminated ← receiveAny
         pure (pair reply terminated)
-      | _ => pure .nil)) = true := by decide +kernel
+      | _ => pure .nil)) = true := by decide_check
 
 /-- A bad return from `handle_continue/2` ends the server with
 `bad_return_value` and the state before the continue. -/
@@ -743,7 +744,7 @@ theorem continue_bad_return_terminates :
             «terminate/2» := some reportTerminate } (.atom "kept")
         let terminated ← receiveAny
         let exited ← receiveAny
-        pure (pair terminated exited))) = true := by decide +kernel
+        pure (pair terminated exited))) = true := by decide_check
 
 /-! Stopping servers. -/
 
@@ -766,7 +767,7 @@ theorem stop_terminates :
         let stopped ← Elixir.GenServer.«stop/1» deep (serverOf started)
         let terminated ← receiveAny
         let left ← poll
-        pure (.tuple #[stopped, terminated, left]))) = true := by decide +kernel
+        pure (.tuple #[stopped, terminated, left]))) = true := by decide_check
 
 /-- Other reasons reach the caller through the link, as an `EXIT` message
 when it traps exits. -/
@@ -777,13 +778,13 @@ theorem stop_reason_exits_linked :
         let started ← serve { «init/1» := some keep }
         let stopped ← Elixir.GenServer.«stop/2» deep (serverOf started) (.atom "bye")
         let exited ← receiveAny
-        pure (pair stopped exited))) = true := by decide +kernel
+        pure (pair stopped exited))) = true := by decide_check
 
 theorem stop_reason_kills_linked :
     Concurrent.check (only (.error (.exit (.atom "bye"))) ·.outcome) 64 (.start {} (do
       let started ← serve { «init/1» := some keep }
       Elixir.GenServer.«stop/2» deep (serverOf started) (.atom "bye"))) = true := by
-  decide +kernel
+  decide_check
 
 /-- A server that ends with another reason, here from `terminate/2`, makes
 the stop exit with it. -/
@@ -794,7 +795,7 @@ theorem stop_other_reason_exits :
         let _ ← trap
         let started ← serve
           { «init/1» := some keep, «terminate/2» := some fun _ _ => .error (.exit (.atom "other")) }
-        Elixir.GenServer.«stop/1» deep (serverOf started))) = true := by decide +kernel
+        Elixir.GenServer.«stop/1» deep (serverOf started))) = true := by decide_check
 
 /-- Stopping a server that ended raises `noproc`, which Elixir wraps, and
 stopping oneself raises `calling_self`. -/
@@ -810,7 +811,7 @@ theorem stop_dead_is_noproc :
           (fun exception => pure (GenServer.caught exception))
         let elixir ← Result.tryWith (Elixir.GenServer.«stop/1» deep (serverOf started)) pure
           (fun exception => pure (GenServer.caught exception))
-        pure (pair erlang elixir))) = true := by decide +kernel
+        pure (pair erlang elixir))) = true := by decide_check
 
 theorem stop_self_is_calling_self :
     Concurrent.check (only (.ok (pair
@@ -822,7 +823,7 @@ theorem stop_self_is_calling_self :
           (fun exception => pure (GenServer.caught exception))
         let elixir ← Result.tryWith (Elixir.GenServer.«stop/1» deep root) pure
           (fun exception => pure (GenServer.caught exception))
-        pure (pair erlang elixir))) = true := by decide +kernel
+        pure (pair erlang elixir))) = true := by decide_check
 
 /-- A process that answers `sys:terminate/3` with something other than `ok`
 makes the stop raise `try_clause`, leaving its monitor, whose `DOWN` arrives
@@ -847,7 +848,7 @@ theorem stop_other_reply_is_try_clause :
         let stopped ← Result.tryWith (Elixir.GenServer.«stop/1» deep fake) pure
           (fun exception => pure (GenServer.caught exception))
         let down ← receiveAny
-        pure (pair stopped down))) = true := by decide +kernel
+        pure (pair stopped down))) = true := by decide_check
 
 /-- An invalid timeout raises `function_clause` once `proc_lib:stop/3`
 monitored the server. -/
@@ -862,6 +863,6 @@ theorem stop_invalid_timeout_is_function_clause :
           (fun exception => pure (GenServer.caught exception))
         let _ ← shutdown started
         let down ← receiveAny
-        pure (pair stopped down))) = true := by decide +kernel
+        pure (pair stopped down))) = true := by decide_check
 
 end LynxTest.GenServer

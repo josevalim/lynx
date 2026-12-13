@@ -3,6 +3,7 @@ module
 import Lynx.Modules.Erlang.erlang
 import Lynx.Modules.Erlang.maps
 import Lynx
+import LynxTest.Decide
 import Lynx.Runner.Elab
 -- Hints are computed in the interpreter, which needs the runtime's compiled
 -- code, including the private declarations it calls.
@@ -189,8 +190,8 @@ example : check (fun last => match last.outcome with | .ok (.cons (.atom "a") .n
 
 -- Wrong hints never skip a configuration not saved.
 example : checkGuided accept 60 (.save 0 [.hit 0, .hit 7, .save 3 [.hit 3]]) (.start {} two fun _ _ => 0) = true := by
-  decide +kernel
+  decide_check
 example : checkGuided (fun _ => false) 60 (.save 0 [.hit 0, .hit 0]) (.start {} two fun _ _ => 0) = false := by
-  decide +kernel
+  decide_check
 
 end LynxTest.Concurrent.Guided
