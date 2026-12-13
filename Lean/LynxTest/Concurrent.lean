@@ -9,13 +9,16 @@ import Lynx.Concurrent.Rename
 import Lynx.Concurrent.Canonical
 import Lynx.Concurrent.Closure
 import Lynx.Servers.Closed
+import Lynx.Servers.Progress
+import Lynx.Concurrent.Closure.Fairness
 import Lynx.Equivariant.Servers
 
 /-! Axiom audits of the concurrent model, of `checkSleep`'s soundness proof,
 of `check`'s, which rests on it, of laws over servers, of
 reaching an outcome by following a schedule, and of
 runs of configurations that differ by a renaming of pids and references,
-their canonical keys, and the closure search over them. -/
+their canonical keys, the closure search over them, and the progress check of
+clients over fair paths. -/
 
 run_cmd do
   LynxTest.ProofAudit.checkModule `Lynx.Concurrent
@@ -47,7 +50,9 @@ run_cmd do
   LynxTest.ProofAudit.checkModule `Lynx.Concurrent.Canonical
   LynxTest.ProofAudit.checkModule `Lynx.Concurrent.Closure
   LynxTest.ProofAudit.checkModule `Lynx.Concurrent.Closure.Core
+  LynxTest.ProofAudit.checkModule `Lynx.Concurrent.Closure.Fairness
   LynxTest.ProofAudit.checkModule `Lynx.Servers.Closed
+  LynxTest.ProofAudit.checkModule `Lynx.Servers.Progress
   LynxTest.ProofAudit.checkModule `Lynx.Equivariant.Servers
   LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Renaming.run_rename
   LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Renaming.run_unrename

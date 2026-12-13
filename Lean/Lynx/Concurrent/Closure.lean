@@ -372,7 +372,7 @@ theorem Chain.pending {elapsed : PID → Nat → Nat} (ignores : ∀ processId p
   | stop running keyed =>
     intro member ρ slack state tasks finished hist tasksX stateD tasksD finishedD _ same tracks _
     rw [same] at keyed
-    obtain ⟨ρ', covered⟩ := tracks.covered ignores rootPids keyed
+    obtain ⟨ρ', covered, -⟩ := tracks.covered ignores rootPids keyed
     exact .covered member covered
   | @step n pair endKey stateD' tasksD' finishedD' picked running sorted picked' rest ih =>
     intro member ρ slack state tasks finished hist tasksX stateD tasksD finishedD bound same tracks ready
@@ -1171,7 +1171,7 @@ child it should fresh. -/
 theorem ghosts_sound {elapsed : PID → Nat → Nat} (ignores : ∀ processId processId' count,
       elapsed processId count = elapsed processId' count)
     {groups : List (List Nat)} {counts : List (PID × Nat)} {bound : Nat} {ghosts : List (PID × List Input)}
-    {rootR rootTL : Task Term} (rebuiltRoot : Rebuilt rootR rootTL)
+    {reduce : Bool} {rootR rootTL : Task Term} (rebuiltRoot : Rebuilt rootR rootTL)
     (choosesRoot : rootR.choosesNone = true → rootTL.choosesNone = true)
     (rootRenamed : ∀ ρ : Renaming, (∀ entry ∈ counts, ∀ n ≤ entry.2, ρ.count entry.1 n = n) → RootSwaps groups ρ →
       TaskRenamed ρ [] (ResultRenamed.Same ρ) rootTL rootTL)
@@ -1187,7 +1187,7 @@ theorem ghosts_sound {elapsed : PID → Nat → Nat} (ignores : ∀ processId pr
         ∃ root', (([], rootTL) :: ghostRoots elapsed [([], rootTL)] ghosts).lookup (ρ.name origin) = some root' ∧
           TaskRenamed ρ origin (ResultRenamed.Same ρ) root root') ∧
     RootsBelow (([], rootR) :: ghostRootsR elapsed rootR ghosts) (([], rootTL) :: ghostRoots elapsed [([], rootTL)] ghosts) ∧
-    GhostsFit elapsed (([], rootR) :: ghostRootsR elapsed rootR ghosts) ⟨counts, groups, ghosts⟩ ∧
+    GhostsFit elapsed (([], rootR) :: ghostRootsR elapsed rootR ghosts) ⟨counts, groups, ghosts, reduce⟩ ∧
     (∀ origin root root', (([], rootR) :: ghostRootsR elapsed rootR ghosts).lookup origin = some root →
       (([], rootTL) :: ghostRoots elapsed [([], rootTL)] ghosts).lookup origin = some root' →
       root.choosesNone = true → root'.choosesNone = true) := by
@@ -1369,7 +1369,8 @@ So `accept` can state what holds at every point of a run, such as of the
 states servers recorded, but not what holds once a run ends, as a run that
 ends may be below one that does not. -/
 theorem closed_sound {groups : List (List Nat)} {computation : Result Term} {accept stuck : Config Term → Bool}
-    {budget : Nat} {time : Nat → Nat} (closes : closed computation accept budget time stuck groups = true)
+    {budget : Nat} {time : Nat → Nat} {reduce : Bool}
+    (closes : closed computation accept budget time stuck groups reduce = true)
     (equivariant : ∀ ρ : Renaming, RootSwaps groups ρ → Equivariant.Rel ρ [] computation computation)
     (alike : GhostsAlike computation time groups)
     (startAccepted : ∀ env computation' turns, accept (.start env computation' (fun _ count => time count) turns) = true)
@@ -1460,10 +1461,10 @@ theorem closed_sound {groups : List (List Nat)} {computation : Result Term} {acc
         replayAll elapsed (Task.root computation₀ (some Canonical.turnsLeft))
           (.child :: (representative groups ghosts ghost).2) := fun ghost inside =>
     ⟨fun pid => congrFun (alike ghost inside).1 pid, (alike ghost inside).2⟩
-  obtain ⟨rooted, rootsBelow, ghostsFit, rootsChoose⟩ := ghosts_sound ignores rebuiltRoot choosesRoot rootRenamed
-    boundFixed checkedGhosts alike'
+  obtain ⟨rooted, rootsBelow, ghostsFit, rootsChoose⟩ := ghosts_sound (reduce := reduce) ignores rebuiltRoot
+    choosesRoot rootRenamed boundFixed checkedGhosts alike'
   revert closes
-  cases keyed : keyOf ⟨counts, groups, ghosts⟩ (.running state [([], Task.root computation₀ (some Canonical.turnsLeft))]
+  cases keyed : keyOf ⟨counts, groups, ghosts, reduce⟩ (.running state [([], Task.root computation₀ (some Canonical.turnsLeft))]
     none false) (Hist.initial [([], Task.root computation₀ (some Canonical.turnsLeft))]) with
   | none => intro closes; cases closes
   | some start =>
@@ -1472,7 +1473,7 @@ theorem closed_sound {groups : List (List Nat)} {computation : Result Term} {acc
   revert closes
   cases searched : explore elapsed ([([], Task.root computation₀ (some Canonical.turnsLeft))] ++
       ghostRoots elapsed [([], Task.root computation₀ (some Canonical.turnsLeft))] ghosts)
-    ⟨counts, groups, ghosts⟩
+    ⟨counts, groups, ghosts, reduce⟩
     (fun config => accept config) stuck budget (budget + 1) [start]
     (({} : Std.HashMap Canonical.Key Nat).insert start 0) with
   | none => intro closes; cases closes
@@ -1496,7 +1497,7 @@ theorem closed_sound {groups : List (List Nat)} {computation : Result Term} {acc
         (Hist.initial [([], Task.root computation₀ (some Canonical.turnsLeft))]) none false := by
     simp only [MemoKey.of, Hist.initial, List.map_cons, List.map_nil]
   have covered : Covered elapsed (([], Task.root computation₀ turns) ::
-        ghostRootsR elapsed (Task.root computation₀ turns) ghosts) ⟨counts, groups, ghosts⟩ keys
+        ghostRootsR elapsed (Task.root computation₀ turns) ghosts) ⟨counts, groups, ghosts, reduce⟩ keys
       (.running state [([], Task.root computation₀ turns)] none false)
       (Hist.initial [([], Task.root computation₀ turns)]) :=
     ⟨reachableS, Explained.mono (roots := [([], Task.root computation₀ turns)]) (Explained.initial reachableS.2.1)
@@ -1525,8 +1526,9 @@ left, is the same step for another time. No step forgets a timer it canceled,
 so a process's own forced step or forced handling of a signal keeps that part
 of acceptance, taken backwards. -/
 theorem closed_sound_uncanceled {groups : List (List Nat)} {computation : Result Term}
-    {accept stuck : Config Term → Bool} {budget : Nat} {time : Nat → Nat}
-    (closes : closed computation (fun config => accept config && config.uncanceled) budget time stuck groups = true)
+    {accept stuck : Config Term → Bool} {budget : Nat} {time : Nat → Nat} {reduce : Bool}
+    (closes : closed computation (fun config => accept config && config.uncanceled) budget time stuck groups reduce =
+      true)
     (equivariant : ∀ ρ : Renaming, RootSwaps groups ρ → Equivariant.Rel ρ [] computation computation)
     (alike : GhostsAlike computation time groups)
     (startAccepted : ∀ env computation' turns,
@@ -1554,7 +1556,7 @@ theorem closed_sound_uncanceled {groups : List (List Nat)} {computation : Result
       (key, event, next, true) ∈ (Config.running state tasks finished false).taggedSteps →
       accept next = true → accept (.running state tasks finished false) = true) :
     ∀ turns elapsed events config, Run (.start {} computation elapsed turns) events config →
-      accept config = true ∧ StuckMeets stuck config := by
+      accept config = true ∧ config.uncanceled = true ∧ StuckMeets stuck config := by
   have sound := closed_sound closes equivariant alike
     (fun env computation' turns => by simp [startAccepted, Config.uncanceled])
     (fun ρ state tasks finished exhausted config' fits children alive renamed accepted => by
@@ -1603,7 +1605,8 @@ theorem closed_sound_uncanceled {groups : List (List Nat)} {computation : Result
   intro turns elapsed events config run
   suffices mirrored : ∀ {first events last}, Run first events last →
       (∃ events₀, Run (.start {} computation (fun _ count => time count) turns) events₀
-        (first.withElapsed fun _ count => time count)) → accept last = true ∧ StuckMeets stuck last from
+        (first.withElapsed fun _ count => time count)) →
+      accept last = true ∧ last.uncanceled = true ∧ StuckMeets stuck last from
     mirrored run ⟨[], .refl⟩
   intro first events last run reached
   induction run with
@@ -1611,7 +1614,10 @@ theorem closed_sound_uncanceled {groups : List (List Nat)} {computation : Result
     obtain ⟨events₀, run₀⟩ := reached
     obtain ⟨accepted, stops⟩ := sound _ _ _ run₀
     rw [Bool.and_eq_true] at accepted
-    refine ⟨by rw [← ignores]; exact accepted.1, ?_⟩
+    refine ⟨by rw [← ignores]; exact accepted.1, ?_, ?_⟩
+    · rcases current with _ | ⟨state, tasks, finished, exhausted⟩
+      · rfl
+      · cases exhausted <;> simpa [Config.uncanceled, Config.withElapsed] using accepted.2
     intro state tasks finished same busy still
     subst same
     -- Without steps, it cancels no timer, so it has none for the other time either.

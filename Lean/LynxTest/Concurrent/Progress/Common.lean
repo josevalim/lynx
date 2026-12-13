@@ -17,13 +17,14 @@ open Lynx Lynx.Servers Lynx.Concurrent.Closure
 /-- The progress check of a law with these servers and one role of `instances`
 clients, which take any number of turns, accepting the configurations
 `Lynx.Servers.safely_of_closed` accepts, or, unless `safely`, every one. -/
-@[expose] public def progress (servers : List Server) (role : Role) (instances : Nat) (safely : Bool := true) :
-    Verdict :=
+@[expose] public def progress (servers : List Server) (role : Role) (instances : Nat) (safely : Bool := true)
+    (budget : Nat := 20000) (reduce : Bool := false) : Verdict :=
   let count := servers.length
   progressCheck (root deep servers [role] 1 instances false true)
-    (fun config => !safely || safe count instances config && config.uncanceled) 20000
+    (fun config => !safely || safe count instances config && config.uncanceled) budget
     ((List.range instances).map fun client => [count + client + 1])
     (stuck := fun config => !safely || done count instances config) (groups := roleGroups count [instances])
+    (reduce := reduce)
 
 /-- Append a caller to a list. -/
 @[expose] public def snoc (caller : Term) : Term → Term

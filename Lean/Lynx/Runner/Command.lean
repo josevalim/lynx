@@ -396,7 +396,6 @@ structure DecodedFile where
   private theorems : Array (Name × Span)
   private nativeTheorems : Array Name
   private proofSources : Array (Name × String)
-  private reexportImports : Bool
   /-- The source of a prelude or postlude file, which is elaborated as written. -/
   private source? : Option String
 
@@ -545,7 +544,7 @@ private def decodeFile (files : Array Json) (entry : Json) (env : Lean.Environme
     let source? := (str entry "source").toOption
     -- Prelude and postlude files are elaborated from their own source.
     let map := if source?.isSome then FileMap.ofString "" else sourceMap entry
-    let (moduleName, imports, commands, state, reexportImports, alternatives) ← IO.ofExcept do
+    let (moduleName, imports, commands, state, alternatives) ← IO.ofExcept do
       fields entry ["file", "module", "imports", "contents", "cache_key", "source",
         "dispatcher_purity", "equivariant"]
       let equivariant := (field entry "equivariant").toOption == some (.bool true)
@@ -559,7 +558,6 @@ private def decodeFile (files : Array Json) (entry : Json) (env : Lean.Environme
       let namespaceId ← (identifier moduleName).run env |>.run' {}
       let imports ← inputImports files entry env
       let contents ← arr entry "contents"
-      let reexportImports := !contents.isEmpty || source?.isSome
       -- Calls embed pure callees in other computations, so collect every purity first.
       let mut purities : Std.HashMap String String := {}
       for content in contents do
@@ -615,14 +613,14 @@ private def decodeFile (files : Array Json) (entry : Json) (env : Lean.Environme
       let stop := Unhygienic.run `(end $namespaceId)
       let prefixSize := 1 + options.size + 1
       pure (namespaceId.getId.toString, imports,
-        #[visibility] ++ options ++ #[start] ++ sectionCommands ++ #[stop], state, reexportImports,
+        #[visibility] ++ options ++ #[start] ++ sectionCommands ++ #[stop], state,
         Array.replicate prefixSize none ++ alternatives ++
           Array.replicate (sectionCommands.size - alternatives.size + 1) none)
     let commands := commands.map fun command => ⟨eraseScopes command.raw⟩
     let alternatives := alternatives.map (·.map fun command => ⟨eraseScopes command.raw⟩)
     return ⟨file, moduleName, imports, map, commands, alternatives, #[], key,
       state.spans, state.diagnostics, state.theorems, state.nativeTheorems, state.proofSources,
-      reexportImports, source?⟩
+      source?⟩
   catch err => throw (IO.userError s!"{file}: {err}")
 
 private def parsingDiagnostics (file : DecodedFile) : Array Json :=
@@ -679,9 +677,9 @@ private def renderFile (file : DecodedFile) (env : Lean.Environment) : IO String
         | return (← PrettyPrinter.ppCommand cmd).pretty 100
       return insertProofSource (file.proofSources[index]!.2)
         ((← PrettyPrinter.ppCommand cmd).pretty 100)
-    -- Exposed definitions and public law types mention imported operations.
-    let importPrefix := if file.reexportImports then "public import " else "import "
-    let imports := file.imports.toList.map (importPrefix ++ ·)
+    -- Exposed definitions and public law types mention imported operations,
+    -- as do the laws of a module without definitions, in its `_laws` file.
+    let imports := file.imports.toList.map ("public import " ++ ·)
     -- Laws also import their dependencies for evaluation, see `lawImports`.
     let imports := if file.theorems.isEmpty then imports else
       imports ++ file.imports.toList.map ("meta import " ++ ·)
@@ -1001,7 +999,6 @@ private def prepareFile (files : Array Json) (entry : Json) (runtime : Runtime)
   let moduleString ← IO.ofExcept (str entry "module")
   let origin ← IO.ofExcept (str entry "file")
   let names ← IO.ofExcept (inputImports files entry runtime.env)
-  let reexport := !(← IO.ofExcept (arr entry "contents")).isEmpty
   let artifacts : NameMap System.FilePath := imported.foldl (init := {}) fun artifacts (_, verified) =>
     verified.artifacts.foldl (init := artifacts) fun artifacts name paths => artifacts.insert name paths
   let mut imports := runtimeImports
@@ -1020,7 +1017,9 @@ private def prepareFile (files : Array Json) (entry : Json) (runtime : Runtime)
       diagnostics := diagnostics.push (diagnostic origin moduleString "error"
         s!"import '{name}' must precede this file and verify successfully")
     unless imports.any (·.module == moduleName) do
-      imports := imports.push { module := moduleName, isExported := reexport }
+      -- Exposed definitions and public law types mention imported operations,
+      -- as do the laws of a module without definitions, in its `_laws` file.
+      imports := imports.push { module := moduleName, isExported := true }
   if ← IO.ofExcept (hasLaws entry) then
     imports := imports ++ lawImports imports
   return { started, moduleString, origin, artifacts, imports, missingImport, diagnostics }

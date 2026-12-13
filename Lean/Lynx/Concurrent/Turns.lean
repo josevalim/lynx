@@ -97,6 +97,13 @@ def ConfigBelow (counts : Counts) {α : Type} : Config α → Config α → Prop
       state' = state ∧ TasksBelow counts tasks tasks' ∧ finished' = finished ∧ exhausted' = exhausted
   | _, _ => False
 
+theorem LoopBelow.le_refl {β : Type} : (loop : Loop β) →
+    LoopBelow (fun remaining remaining' => remaining ≤ remaining') loop loop
+  | .top chosen => .top chosen chosen fun _ => Nat.le_refl _
+  | .turns _ body => .turns body (Nat.le_refl _)
+  | .within none => .withinNone
+  | .within (some remaining) => .withinSome remaining
+
 theorem LoopBelow.mono {counts counts' : Counts} {β : Type} {loop loop' : Loop β}
     (weaker : ∀ {remaining remaining'}, counts remaining remaining' → counts' remaining remaining') :
     LoopBelow counts loop loop' → LoopBelow counts' loop loop'

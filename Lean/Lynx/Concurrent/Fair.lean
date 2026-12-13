@@ -19,10 +19,12 @@ phases of a process that ended, the sending of the monitor signals it parked,
 a timer, or the persistent term update staged (`Event.actor`). A process's own
 steps and its handling of signals are separate actors, as OTP runs a process's
 code however many signals reach it, and a process taking its own steps still
-handles its signals. Fairness per process would not do: a process handling
-signals forever could then never take its own step, which the closure search
+handles its signals. Fairness per process would not do for a closure search that
+takes forced steps alone (`Lynx.Concurrent.Closure.Fixed.reduce`): a process
+handling signals forever could then never take its own step, which the search
 takes alone, first, when every run can take it first
-(`Lynx.Concurrent.Config.taggedSteps`). -/
+(`Lynx.Concurrent.Config.taggedSteps`). The check proven so far explores every
+step instead, and the proof of the reducing one needs these actors. -/
 
 public section
 
@@ -106,6 +108,17 @@ instance : LawfulBEq Actor where
     cases actor <;> simp [Actor.beq]
 
 instance : DecidableEq Actor := fun first second => decidable_of_iff (first == second) beq_iff_eq
+
+/-- A configuration refills itself. -/
+theorem Config.Refilled.refl : (config : Config α) → config.Refilled config
+  | .running state tasks finished exhausted => by
+    refine ⟨rfl, ?_, rfl, rfl⟩
+    induction tasks with
+    | nil => exact .nil
+    | cons entry rest ih =>
+      obtain ⟨processId, ⟨computation, finish, wait, loop⟩⟩ := entry
+      exact .cons ⟨rfl, .refill (LoopBelow.le_refl loop)⟩ ih
+  | .start .. => rfl
 
 /-- Whether a process has a live task in a configuration. -/
 @[expose] def Config.runs (processId : PID) : Config α → Bool

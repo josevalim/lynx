@@ -541,17 +541,19 @@ private theorem done_perm (servers clients : Nat) {state : State} {tasks tasks' 
       done servers clients (.running state tasks' finished exhausted) := by
   simp only [done, perm.all_eq, perm.any_eq]
 
-private theorem safely_of_closed_groups {computation : Result} {servers : Nat} {roles : List Nat} {budget : Nat}
-    (groups : List (List Nat))
+/-- What `Lynx.Concurrent.Closure.closed_sound_uncanceled` gives of a law's runs. -/
+private theorem accepted_of_closed_groups {computation : Result} {servers : Nat} {roles : List Nat} {budget : Nat}
+    {reduce : Bool} (groups : List (List Nat))
     (closes : Closure.closed computation
       (fun config => safe servers roles.sum config && config.uncanceled) budget
-      (stuck := done servers roles.sum) (groups := groups) = true)
+      (stuck := done servers roles.sum) (groups := groups) (reduce := reduce) = true)
     (grouped : ∀ group ∈ groups, ∀ n ∈ group, servers < n ∧ n ≤ servers + roles.sum)
     (equivariant : ∀ ρ : Renaming, (∀ n, (∀ group ∈ groups, n ∉ group) → ρ.number [] n = n) →
       Equivariant.Rel ρ [] computation computation)
     (alike : Closure.GhostsAlike computation (fun _ => 0) groups) :
-    safely servers roles computation := fun turns elapsed events last run => by
-  obtain ⟨accepted, stops⟩ := Closure.closed_sound_uncanceled closes
+    ∀ turns elapsed events config, Run (.start {} computation elapsed turns) events config →
+      safe servers roles.sum config = true ∧ config.uncanceled = true ∧ Closure.StuckMeets (done servers roles.sum) config :=
+  Closure.closed_sound_uncanceled closes
     (fun ρ swaps => equivariant ρ swaps.2) alike (fun _ _ _ => by simp [safe])
     (fun _ _ _ _ _ _ fits swaps alive renamed accepted =>
       safe_renamed servers roles.sum grouped fits swaps alive renamed accepted)
@@ -564,7 +566,19 @@ private theorem safely_of_closed_groups {computation : Result} {servers : Nat} {
     (fun _ _ _ _ _ perm done' => (done_perm servers roles.sum perm).trans done')
     (fun _ _ _ _ _ _ reachable alone forced accepted =>
       safe_forced servers roles.sum reachable alone forced accepted)
-    (some turns) elapsed events last run
+
+private theorem safely_of_closed_groups {computation : Result} {servers : Nat} {roles : List Nat} {budget : Nat}
+    {reduce : Bool} (groups : List (List Nat))
+    (closes : Closure.closed computation
+      (fun config => safe servers roles.sum config && config.uncanceled) budget
+      (stuck := done servers roles.sum) (groups := groups) (reduce := reduce) = true)
+    (grouped : ∀ group ∈ groups, ∀ n ∈ group, servers < n ∧ n ≤ servers + roles.sum)
+    (equivariant : ∀ ρ : Renaming, (∀ n, (∀ group ∈ groups, n ∉ group) → ρ.number [] n = n) →
+      Equivariant.Rel ρ [] computation computation)
+    (alike : Closure.GhostsAlike computation (fun _ => 0) groups) :
+    safely servers roles computation := fun turns elapsed events last run => by
+  obtain ⟨accepted, -, stops⟩ := accepted_of_closed_groups groups closes grouped equivariant alike (some turns) elapsed
+    events last run
   exact ⟨accepted, stops⟩
 
 /-- A law's runs are all safe, and done once they have no steps, when the

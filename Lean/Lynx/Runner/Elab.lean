@@ -9,6 +9,7 @@ public import Lynx.Servers.Counterexample
 public import Lynx.Runner.Equivariant
 import Lynx.Concurrent.Closure
 import Lynx.Servers.Closed
+import Lynx.Servers.Progress
 
 /-! Elaborators and simplification procedures for translated programs and their proofs.
 
@@ -239,17 +240,24 @@ private meta def checkOptions (tactic : String) (allowed : List String) (options
 /-- The statement of a law `lynx_check` proves, as the runner states it
 (`Lynx.Runner.Declarations`), with which it must be kept in step: `∃ depth, statement` for one
 of `Lynx.concurrent`, `Lynx.reachable`, `Lynx.Servers.concurrent`,
-`Lynx.Servers.reachable` or `Lynx.Servers.safely`, whose name it gives. -/
+`Lynx.Servers.reachable`, `Lynx.Servers.safely` or `Lynx.Servers.progressing`,
+whose name it gives. -/
 private meta def lawStatement? (type : Expr) : MetaM (Option Name) := do
   let_expr Exists _ body := type | return none
   let .lam _ _ statement _ := body | return none
   let some name := statement.getAppFn.constName? | return none
   return if [``Lynx.concurrent, ``Lynx.reachable, ``Lynx.Servers.concurrent, ``Lynx.Servers.reachable,
-    ``Lynx.Servers.safely].contains name then some name else none
+    ``Lynx.Servers.safely, ``Lynx.Servers.progressing].contains name then some name else none
+
+/-- Whether a law is over any number of turns, which the closure search proves
+in compiled code only. -/
+private meta def overTurns (law : Name) : Bool :=
+  law == ``Lynx.Servers.safely || law == ``Lynx.Servers.progressing
 
 /-- Reduce a law's statement at a call depth, by the theorem for its statement,
 to a check of every run (`Lynx.Concurrent.Checked`) or a closure
-(`Lynx.Concurrent.Closure.closed`), or prove it from the schedule of a run
+(`Lynx.Concurrent.Closure.closed`), or a progress check
+(`Lynx.Concurrent.Closure.progressChecked`), or prove it from the schedule of a run
 `lynx_concurrent_reaches` finds. Laws over every run expect `true` (`Lynx.Outcome.isTrue`),
 and runs reaching one take no time to elapse before timers are canceled. -/
 private meta def introduceLaw (law : Name) (depth budget : Nat) : TacticM Unit := do
@@ -271,8 +279,10 @@ private meta def introduceLaw (law : Name) (depth budget : Nat) : TacticM Unit :
   else if law == ``Lynx.Servers.reachable then
     evalTactic (← `(tactic|
       refine Lynx.Servers.reachable_of_schedule _ _ _ (fun _ _ => 0) (by lynx_concurrent_reaches (budget := $budget))))
-  else
+  else if law == ``Lynx.Servers.safely then
     evalTactic (← `(tactic| refine Lynx.Servers.safely_of_closed (budget := $(⟨budget.raw⟩)) ?_))
+  else
+    evalTactic (← `(tactic| refine Lynx.Servers.progressing_of_closed (budget := $(⟨budget.raw⟩)) ?_))
 
 end Laws
 
@@ -303,7 +313,10 @@ The goal may also be a law's statement, as the runner states it and
 some run, or over any number of turns, is searched again as `lynx_check`
 searches it, with the same budget, 100000 unless given as `(budget := n)`, and
 fails with its error, so that `first | lynx_check | lynx_counterexample`
-explains every failure, at the cost of a second search. When the search
+explains every failure, at the cost of a second search. A law that its
+clients also progress, `∃ depth, Lynx.Servers.progressing …`, fails with a
+client that may wait forever in a fair run, the steps to a loop in which it
+does, and one of those loops (`Lynx.Servers.reportProgress`). When the search
 succeeds, the goal is left as it is.
 
 The goal may also be that of a law over any number of clients and turns,
@@ -440,6 +453,24 @@ private meta def searchUnbounded : TacticM Unit := do
       `_lynx_counterexample (mkConst ``String) search (safety := .unsafe)
     throwError report
 
+/-- `lynx_counterexample` for a law that its clients progress, once
+`introduceLaw` reduced it to `Lynx.Concurrent.Closure.progressChecked … = true`:
+fail with why the check does not find that they do
+(`Lynx.Servers.reportProgress`), or leave the goal as it is. -/
+private meta def searchStarving : TacticM Unit := do
+  let goal ← instantiateMVars (← getMainTarget)
+  let expected := "lynx_counterexample expects a goal `Lynx.Concurrent.Closure.progressChecked … = true`"
+  let some (_, check, _) := goal.eq? | throwError expected
+  unless check.isAppOfArity ``Lynx.Concurrent.Closure.progressChecked 7 do throwError expected
+  let fvars := (collectFVars {} check).fvarIds
+  unless fvars.isEmpty do
+    let names ← fvars.mapM (·.getUserName)
+    throwError "lynx_counterexample runs closed programs, but this one depends on {names.toList}"
+  let report := mkAppN (mkConst ``Lynx.Servers.reportProgress) check.getAppArgs
+  let found ← unsafe evaluateApart (Option String) "lynx_counterexample" "check" (← Term.getDeclName?)
+    `_lynx_counterexample (← mkAppM ``Option #[mkConst ``String]) report (safety := .unsafe)
+  if let some message := found then throwError message
+
 @[tactic counterexampleTactic] public meta def evalCounterexample : Tactic := fun stx => do
   let options ← checkOptions "lynx_counterexample" ["depth", "budget"] stx[1].getArgs
   -- A law over any number of clients and turns is searched at small bounds.
@@ -456,7 +487,7 @@ private meta def searchUnbounded : TacticM Unit := do
       throwError "lynx_counterexample takes a budget for laws over some run or over any number of turns, \
         which search, not for laws over every run"
     -- As `lynx_check` fails for such a law, whatever the search finds.
-    if law == ``Lynx.Servers.safely && !(← trustsNative) then
+    if overTurns law && !(← trustsNative) then
       throwError "lynx_check proves laws over any number of turns in compiled code only: give the law \
         `trust: :native`"
     let saved ← saveState
@@ -470,9 +501,12 @@ private meta def searchUnbounded : TacticM Unit := do
         evalTactic (← `(tactic| refine Lynx.Concurrent.Checked.everyElapsed fun $elapsed => ?_))
         (← getMainGoal).withContext searchCounterexample
       -- A law over some run fails with the search for it, which `introduceLaw`
-      -- runs, and one over any number of turns with the closure search.
+      -- runs, one over any number of turns with the closure search, and one
+      -- that its clients progress with a run in which one starves.
       else if law == ``Lynx.Servers.safely then
         evalTactic (← `(tactic| lynx_concurrent_native))
+      else if law == ``Lynx.Servers.progressing then
+        (← getMainGoal).withContext searchStarving
     finally saved.restore
     return
   if !options.isEmpty then
@@ -724,8 +758,13 @@ kernel, which finds them alike much faster than the elaborator unifies them. -/
     unless fvars.isEmpty do
       let names ← fvars.mapM (·.getUserName)
       throwError "lynx_concurrent_native evaluates closed goals, but this one depends on {names.toList}"
-    return lhs.getAppFn.isConstOf ``Lynx.Concurrent.Closure.closed
-  let explanation := if closure then "The closure search fails when a configuration it reaches is not \
+    return if lhs.getAppFn.isConstOf ``Lynx.Concurrent.Closure.closed then some true
+      else if lhs.getAppFn.isConstOf ``Lynx.Concurrent.Closure.progressChecked then some false else none
+  let explanation := if closure == some false then "The progress check fails when the closure search, \
+        exploring every step of every configuration, fails, as it does for \
+        `Lynx.Servers.safely_of_closed`, or when a client may wait forever in a fair run. \
+        `lynx_counterexample` reports which."
+    else if closure == some true then "The closure search fails when a configuration it reaches is not \
         accepted. For `Lynx.Servers.safely_of_closed`, that is when the root ends, a server stops, even \
         normally, a server's invariant does not hold, a client fails, a process started in another's \
         turn takes the last turn the call depth \
@@ -805,6 +844,9 @@ compiled code (`lynx_concurrent_native`) when it trusts native evaluation
 * `∃ depth, Lynx.Servers.safely servers roles computation`, over any number of
   turns, is proven by the closure search (`Lynx.Servers.safely_of_closed`), in
   compiled code, so the law must trust it.
+* `∃ depth, Lynx.Servers.progressing servers roles computation`, over any
+  number of turns, is proven by the progress check
+  (`Lynx.Servers.progressing_of_closed`), in compiled code too.
 
 The call depth is 8 unless given as `(depth := n)`, and the searches give up
 after 100000 visits to configurations, unless given as `(budget := n)`. A law's
@@ -826,7 +868,7 @@ syntax (name := checkTactic) "lynx_check" (ppSpace "(" ident " := " num ")")* : 
         search, not for laws over every run"
     -- The closure search keeps what it found in a hash map, which the kernel
     -- cannot evaluate.
-    if law == ``Lynx.Servers.safely && !native then
+    if overTurns law && !native then
       throwError "lynx_check proves laws over any number of turns in compiled code only: give the law \
         `trust: :native`"
     introduceLaw law (options.getD "depth" defaultDepth) budget

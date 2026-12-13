@@ -9,6 +9,7 @@ public import Lynx.Servers.GenServer
 public import Lynx.Servers
 public import Lynx.Servers.Unbounded
 public import Lynx.Servers.Closed
+public import Lynx.Servers.Progress
 
 @[expose] public section
 

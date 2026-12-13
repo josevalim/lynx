@@ -799,6 +799,24 @@ defmodule Lynx.TranslationTest do
                Translation.verify(translation, :laws, [law]) |> Translation.assemble()
     end
 
+    test "encode progress only when given", %{translation: translation, law: law} do
+      law = law |> Map.delete(:ensures) |> Map.put(:bound, turns: :infinity, instances: 2)
+
+      servers = fn law ->
+        for file <- translation |> Translation.verify(:laws, [law]) |> Translation.assemble(),
+            %{"kind" => "theorem", "server" => server} <- file["contents"],
+            do: server
+      end
+
+      assert [%{"turns" => "infinity", "progress" => true}] =
+               servers.(Map.put(law, :progress, true))
+
+      for law <- [law, Map.put(law, :progress, false)] do
+        assert [server] = servers.(law)
+        refute Map.has_key?(server, "progress")
+      end
+    end
+
     test "reject invalid servers, clients and bounds", %{translation: translation, law: law} do
       for {law, message} <- [
             {Map.delete(law, :clients), "law law runs servers, so it requires :clients"},
@@ -864,7 +882,18 @@ defmodule Lynx.TranslationTest do
             {Map.put(law, :trust, :compiler),
              "law law :trust must be :kernel or :native, got: :compiler"},
             {Map.put(law, :publishes, :yes),
-             "law law :publishes must be a boolean with :servers, got: :yes"}
+             "law law :publishes must be a boolean with :servers, got: :yes"},
+            {Map.put(law, :progress, true),
+             "law law accepts :progress only with :servers, :clients and " <>
+               "bound: [turns: :infinity, instances: n], got bound: [turns: 2, instances: 3]"},
+            {Map.put(Map.delete(%{law | bound: :infinity}, :ensures), :progress, false),
+             "law law accepts :progress only with :servers, :clients and " <>
+               "bound: [turns: :infinity, instances: n], got bound: :infinity"},
+            {Map.put(
+               Map.delete(%{law | bound: [turns: :infinity, instances: 2]}, :ensures),
+               :progress,
+               :yes
+             ), "law law :progress must be a boolean, got: :yes"}
           ] do
         assert_raise ArgumentError, message, fn ->
           Translation.verify(translation, :laws, [law])
