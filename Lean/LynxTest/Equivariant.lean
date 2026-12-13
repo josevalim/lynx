@@ -41,6 +41,64 @@ theorem fallthrough.equivariant (ρ : Renaming) (x y : Term) :
     XRel ρ (fallthrough x y) (fallthrough (x.rename ρ) (y.rename ρ)) := by
   lynx_injected_equivariant
 
+/-- Clauses that match on a map, with a guard, each falling through to the
+next clause, nested as the translation writes them. The proof walks the code
+each one falls through to once, and holds each arm's proof once, so its cost
+is linear in the clauses: walking it once per fall-through, or copying arm
+proofs, takes more than twice these heartbeats. -/
+def scaled (_0 _1 : Term) : Except Exception Term :=
+  (fun {lynxValue : Type}
+      (lynxBody : (Unit → Except Exception lynxValue) → Except Exception lynxValue)
+      (lynxNext : Unit → Except Exception lynxValue) => lynxBody lynxNext)
+    (fun lynxMatchNext =>
+      match _0, _1 with
+      | Term.integer 0, map =>
+        match Term.getMapKeys [Term.atom "unit"] map with
+        | [unit] =>
+          Lynx.Except.guard (Erlang.erlang.«>=/2_marked» unit (Term.integer 1))
+            (fun _ => pure unit) lynxMatchNext
+        | _ => lynxMatchNext ()
+      | _, _ => lynxMatchNext ())
+    (fun (_ : Unit) =>
+      match _0, _1 with
+      | Term.integer 0, _ => pure (Term.integer 1)
+      | _, _ => (fun {lynxValue : Type}
+            (lynxBody : (Unit → Except Exception lynxValue) → Except Exception lynxValue)
+            (lynxNext : Unit → Except Exception lynxValue) => lynxBody lynxNext)
+          (fun lynxMatchNext =>
+            match _0, _1 with
+            | Term.integer 1, map =>
+              match Term.getMapKeys [Term.atom "unit"] map with
+              | [unit] =>
+                Lynx.Except.guard (Erlang.erlang.«>=/2_marked» unit (Term.integer 1))
+                  (fun _ => pure unit) lynxMatchNext
+              | _ => lynxMatchNext ()
+            | _, _ => lynxMatchNext ())
+          (fun (_ : Unit) =>
+            match _0, _1 with
+            | Term.integer 1, _ => pure (Term.integer 10)
+            | _, _ => (fun {lynxValue : Type}
+                  (lynxBody : (Unit → Except Exception lynxValue) → Except Exception lynxValue)
+                  (lynxNext : Unit → Except Exception lynxValue) => lynxBody lynxNext)
+                (fun lynxMatchNext =>
+                  match _0, _1 with
+                  | Term.integer 2, map =>
+                    match Term.getMapKeys [Term.atom "unit"] map with
+                    | [unit] =>
+                      Lynx.Except.guard (Erlang.erlang.«>=/2_marked» unit (Term.integer 1))
+                        (fun _ => pure unit) lynxMatchNext
+                    | _ => lynxMatchNext ()
+                  | _, _ => lynxMatchNext ())
+                (fun (_ : Unit) =>
+                  match _0, _1 with
+                  | Term.integer 2, _ => pure (Term.integer 100)
+                  | _, _ => pure (Term.integer 0))))
+
+set_option maxHeartbeats 2000 in
+theorem scaled.equivariant (ρ : Renaming) (x y : Term) :
+    XRel ρ (scaled x y) (scaled (x.rename ρ) (y.rename ρ)) := by
+  lynx_injected_equivariant
+
 /-- Structural recursion over a list. -/
 def count : Term → Except Exception Term
   | Term.nil => pure (Term.integer 0)
