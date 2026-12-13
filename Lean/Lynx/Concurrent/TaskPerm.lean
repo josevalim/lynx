@@ -182,11 +182,9 @@ theorem taggedSteps_perm {α : Type} {state : State} {tasks tasks' : List (PID �
     refine ⟨_, ListRel.filterMap (ListRel.self (related := Eq) fun _ _ => rfl) fun entry entry' _ same' => ?_,
       List.Perm.filterMap _ perm⟩
     subst same'
-    split
-    · cases (state.process entry.1).parked with
-      | none => exact .none
-      | some _ => exact .some ⟨rfl, rfl, ⟨rfl, perm, rfl, rfl⟩, rfl⟩
-    · exact .none
+    cases (state.process entry.1).parked with
+    | none => exact .none
+    | some _ => exact .some ⟨rfl, rfl, ⟨rfl, perm, rfl, rfl⟩, rfl⟩
   case fire => exact PermRel.of (ListRel.map_self fun _ _ => ⟨rfl, rfl, ⟨rfl, perm, rfl, rfl⟩, rfl⟩)
   case commit => exact PermRel.of (ListRel.map_self fun _ _ => ⟨rfl, rfl, ⟨rfl, perm, rfl, rfl⟩, rfl⟩)
 

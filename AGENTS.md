@@ -193,8 +193,6 @@ fundamental. So a new process BIF, or a change to one, goes through every layer:
      the BIF's equivariance (`f.equivariant`, `Lynx/Equivariant/Builtins.lean`),
      on its marked variant when it observes more of them than equality (see
      "Erlang functions"), for laws over any number of turns.
-   - Whether it observes the monitor signals processes park
-     (`Request.observesParked`, `Lynx/Concurrent.lean`).
    - What it records or sends (`Lynx/Concurrent/Publishes.lean`), for laws over
      any number of clients and turns.
    - How it keeps the time elapsed, which only canceling a timer yet to fire

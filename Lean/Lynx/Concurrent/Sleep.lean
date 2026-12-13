@@ -156,15 +156,11 @@ private theorem Config.stepOf_of_tagged {state : State} {tasks : List (PID × Ta
       obtain ⟨rfl, rfl, rfl, -⟩ := phase
       simp [Config.stepOf, found]
     · simp at phase
-  · split at unpark
-    case isFalse => cases unpark
-    rename_i waiting
-    simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
+  · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
     obtain ⟨_, parked, rfl, rfl, rfl, -⟩ := unpark
     have lookup := lookup_of_pairwise_mem pairwise mem
     simp only [Kernel.lookup_eq] at lookup
-    simp only at waiting
-    simp [Config.stepOf, Kernel.lookup_eq, lookup, waiting, parked]
+    simp [Config.stepOf, Kernel.lookup_eq, lookup, parked]
   · have found := find?_firstOfEach (seen := []) (timers := state.timers) firing
     simp only [Config.stepOf, State.firing, found, Option.map_some]
   · simp only [Option.mem_toList] at staged
@@ -197,12 +193,9 @@ private theorem Config.tagged_of_step {state : State} {tasks : List (PID × Task
         simp only [List.mem_singleton] at found; subst found
         exact ⟨.phase processId, state.dropsDown processId, .inl (.inl (.inl (.inr ⟨_, mem, .inr (by simp [found'])⟩)))⟩
       · simp at found
-  · split at unpark
-    case isFalse => cases unpark
-    rename_i waiting
-    simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
+  · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
     obtain ⟨parked, found, rfl, rfl⟩ := unpark
-    exact ⟨.unpark processId, false, .inl (.inl (.inr ⟨_, mem, by simp [waiting, found]⟩))⟩
+    exact ⟨.unpark processId, false, .inl (.inl (.inr ⟨_, mem, by simp [found]⟩))⟩
   · exact ⟨_, _, .inl (.inr ⟨timer, firing, rfl, rfl, rfl, rfl⟩)⟩
   · exact ⟨_, _, .inr ⟨update, staged, rfl, rfl, rfl, rfl⟩⟩
 
@@ -247,12 +240,9 @@ private theorem Config.tagged_of_stepOf {state : State} {tasks : List (PID × Ta
   | unpark processId =>
     simp only [Config.stepOf, Option.bind_eq_some_iff] at found
     obtain ⟨task, lookup, found⟩ := found
-    split at found
-    case isFalse => cases found
-    rename_i waiting
     simp only [Option.map_eq_some_iff, Prod.mk.injEq] at found
     obtain ⟨parked, found, rfl, rfl⟩ := found
-    exact ⟨false, .inl (.inl (.inr ⟨(processId, task), mem_of_lookup lookup, by simp [waiting, found]⟩))⟩
+    exact ⟨false, .inl (.inl (.inr ⟨(processId, task), mem_of_lookup lookup, by simp [found]⟩))⟩
   | fire reference =>
     simp only [Config.stepOf, Option.map_eq_some_iff, Prod.mk.injEq] at found
     obtain ⟨timer, found, rfl, rfl⟩ := found

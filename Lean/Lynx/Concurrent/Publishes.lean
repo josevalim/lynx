@@ -1461,12 +1461,10 @@ private theorem Config.publishes_step {α : Type} {ok : Allowed} {elapsed : PID 
         · exact ((codes entry (by simp [mem'])).steady kept.2 (others entry (by simp [mem']))).normalize
     · cases eq
       exact steadyTasks _ ((State.Kept.refl good _).phases processId phase)
-    · split at unparked
-      · simp only [Option.map_eq_some_iff] at unparked
-        obtain ⟨-, -, eq⟩ := unparked
-        cases eq
-        exact steadyTasks _ ((State.Kept.refl good _).unpark processId)
-      · cases unparked
+    · simp only [Option.map_eq_some_iff] at unparked
+      obtain ⟨-, -, eq⟩ := unparked
+      cases eq
+      exact steadyTasks _ ((State.Kept.refl good _).unpark processId)
     · cases eq
       exact steadyTasks _ ((State.Kept.refl good _).fire timer (good.2.2 _ (firstOfEach_mem firing)))
     · cases eq

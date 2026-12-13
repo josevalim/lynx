@@ -2776,19 +2776,16 @@ theorem taggedStep_below {counts counts' : Counts} {α : Type} {state : State} {
       simp only [found, List.mem_singleton]
     · simp at phase
   · -- unparking
-    split at unpark
-    · rename_i unparks
-      simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
-      obtain ⟨parked, isParked, rfl, rfl, rfl, rfl⟩ := unpark
-      obtain ⟨⟨processId', task'⟩, inside', same, tasked⟩ := ListRel.mem below _ inside
-      simp only at same tasked
-      subst same
-      refine .inl ⟨_, false, ?_, ConfigBelow.running (below.mono steps.weaker), fun _ same => by cases same⟩
-      simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
-        List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.mk.injEq]
-      refine .inl (.inl (.inr ⟨(processId, task'), inside', ?_⟩))
-      simp [tasked.unparks state processId unparks, isParked]
-    · cases unpark
+    simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
+    obtain ⟨parked, isParked, rfl, rfl, rfl, rfl⟩ := unpark
+    obtain ⟨⟨processId', task'⟩, inside', same, -⟩ := ListRel.mem below _ inside
+    simp only at same
+    subst same
+    refine .inl ⟨_, false, ?_, ConfigBelow.running (below.mono steps.weaker), fun _ same => by cases same⟩
+    simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
+      List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.mk.injEq]
+    refine .inl (.inl (.inr ⟨(processId, task'), inside', ?_⟩))
+    simp [isParked]
   · -- a timer fires
     refine .inl ⟨_, false, ?_, ConfigBelow.running (below.mono steps.weaker), fun _ same => by cases same⟩
     simp only [Config.taggedSteps, Kernel.append_eq, Kernel.map_eq, List.mem_append, List.mem_map, Prod.mk.injEq]
@@ -3045,14 +3042,11 @@ theorem taggedSteps_rename (ρ : Renaming) {α : Type} {outcome : α → α → 
     rintro ⟨processId, task⟩ ⟨processId', task'⟩ inside ⟨same, tasked⟩
     simp only at same tasked ⊢
     subst same
-    have mine : state.alive processId := alive _ inside
-    rw [ρ.unparks_rename state fits processId mine tasked, Renaming.process_state, Renaming.process_parked]
-    split
-    · cases (state.process processId).parked with
-      | none => exact .none
-      | some _ => exact .some ⟨rfl, ⟨by rw [← Renaming.state_unpark, ← Renaming.state_normalize], renamed,
-          finishes, rfl⟩, fun alone _ => by simp [Key.takenAlone] at alone⟩
-    · exact .none
+    rw [Renaming.process_state, Renaming.process_parked]
+    cases (state.process processId).parked with
+    | none => exact .none
+    | some _ => exact .some ⟨rfl, ⟨by rw [← Renaming.state_unpark, ← Renaming.state_normalize], renamed,
+        finishes, rfl⟩, fun alone _ => by simp [Key.takenAlone] at alone⟩
   · -- The timers that can fire, sorted again.
     refine PermRel.perm (PermRel.of (ListRel.map_self (l := state.firing)
       (g := fun timer => (Key.fire (ρ.timer timer).reference, Event.fire (ρ.timer timer).reference,
@@ -4045,11 +4039,9 @@ theorem step_pids {α : Type} {state : State} {tasks : List (PID × Task α)} {f
       obtain ⟨rfl, rfl, rfl, -⟩ := phase
       exact fun entry inside => .inl (List.mem_map_of_mem inside)
     · simp at phase
-  · split at unpark
-    · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
-      obtain ⟨_, -, rfl, rfl, rfl, -⟩ := unpark
-      exact fun entry inside => .inl (List.mem_map_of_mem inside)
-    · cases unpark
+  · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
+    obtain ⟨_, -, rfl, rfl, rfl, -⟩ := unpark
+    exact fun entry inside => .inl (List.mem_map_of_mem inside)
   · exact fun entry inside => .inl (List.mem_map_of_mem inside)
   · exact fun entry inside => .inl (List.mem_map_of_mem inside)
 
@@ -5568,11 +5560,9 @@ theorem step_entries {α : Type} {state : State} {tasks : List (PID × Task α)}
       obtain ⟨rfl, rfl, rfl, -⟩ := phase
       exact fun entry inside => .inl ⟨by simp [Key.owner], inside⟩
     · simp at phase
-  · split at unpark
-    · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
-      obtain ⟨_, -, rfl, rfl, rfl, -⟩ := unpark
-      exact fun entry inside => .inl ⟨by simp [Key.owner], inside⟩
-    · cases unpark
+  · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
+    obtain ⟨_, -, rfl, rfl, rfl, -⟩ := unpark
+    exact fun entry inside => .inl ⟨by simp [Key.owner], inside⟩
   · exact fun entry inside => .inl ⟨by simp [Key.owner], inside⟩
   · exact fun entry inside => .inl ⟨by simp [Key.owner], inside⟩
 

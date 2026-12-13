@@ -467,10 +467,9 @@ private theorem Config.retime_successors (config : Config α) (elapsed : PID →
       rfl
     · refine flatMap_congr fun ⟨processId, _⟩ _ => ?_
       simp only [State.retime_phases, List.map_map, Function.comp_def, State.retime_normalize]
-    · refine filterMap_congr fun ⟨processId, task⟩ _ => ?_
-      simp only [show task.unparks (state.retime elapsed) processId = task.unparks state processId from rfl,
-        State.process_retime, State.retime_unpark, State.retime_normalize]
-      split <;> cases (state.process processId).parked <;> rfl
+    · refine filterMap_congr fun ⟨processId, _⟩ _ => ?_
+      simp only [State.process_retime, State.retime_unpark, State.retime_normalize]
+      cases (state.process processId).parked <;> rfl
     · simp only [show (state.retime elapsed).firing = state.firing from rfl, State.retime_fire,
         State.retime_normalize]
     · simp only [State.persistent_retime, State.retime_commit, State.retime_normalize]

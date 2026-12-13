@@ -278,12 +278,10 @@ chunks for compiled checks, which stop at the first forced one. -/
                   state.dropsDown processId)]
               | none => []))
           state.processes))
-        (Kernel.filterMap (fun (processId, task) =>
-          if task.unparks state processId then
-            (state.process processId).parked.map fun _ =>
-              (Key.unpark processId, Event.unpark processId,
-                .running (state.unpark processId).normalize tasks finished false, false)
-          else none)
+        (Kernel.filterMap (fun (processId, _) =>
+          (state.process processId).parked.map fun _ =>
+            (Key.unpark processId, Event.unpark processId,
+              .running (state.unpark processId).normalize tasks finished false, false))
           tasks))
         (Kernel.map (fun timer =>
           (Key.fire timer.reference, Event.fire timer.reference,
@@ -317,11 +315,9 @@ chunks for compiled checks, which stop at the first forced one. -/
   | .running state tasks finished false, .phase processId =>
       (state.phase processId).map fun next => (Event.phase processId, .running next.normalize tasks finished false)
   | .running state tasks finished false, .unpark processId =>
-      (Kernel.lookup processId tasks).bind fun task =>
-        if task.unparks state processId then
-          (state.process processId).parked.map fun _ =>
-            (Event.unpark processId, .running (state.unpark processId).normalize tasks finished false)
-        else none
+      (Kernel.lookup processId tasks).bind fun _ =>
+        (state.process processId).parked.map fun _ =>
+          (Event.unpark processId, .running (state.unpark processId).normalize tasks finished false)
   | .running state tasks finished false, .fire reference =>
       (Kernel.find? (·.reference == reference) state.firing).map fun timer =>
         (Event.fire reference, .running (state.fire timer).normalize tasks finished false)
@@ -341,9 +337,7 @@ theorem Config.stepOf_unpark {state : State} {tasks : List (PID × Task α)}
       Config.running (state.unpark processId).normalize tasks finished false = next := by
   simp only [Config.stepOf, Option.bind_eq_some_iff] at found
   obtain ⟨task, -, found⟩ := found
-  split at found
-  · simpa only [Option.map_eq_some_iff, Prod.mk.injEq] using found
-  · cases found
+  simpa only [Option.map_eq_some_iff, Prod.mk.injEq] using found
 
 /-! ### What a process continues with -/
 

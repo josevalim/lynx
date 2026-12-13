@@ -2058,11 +2058,9 @@ theorem Explained.step {elapsed : PID → Nat → Nat} {roots : List (PID × Tas
       obtain ⟨rfl, rfl, rfl, -⟩ := phase
       exact explained
     · simp at phase
-  · split at unpark
-    · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
-      obtain ⟨_, -, rfl, rfl, rfl, -⟩ := unpark
-      exact explained
-    · cases unpark
+  · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
+    obtain ⟨_, -, rfl, rfl, rfl, -⟩ := unpark
+    exact explained
   · exact explained
   · exact explained
 
@@ -2495,12 +2493,10 @@ process's own steps and its handling of a signal, then the others. A copy of
                   state.dropsDown processId)]
               | none => []))
           state.processes)
-        (Kernel.filterMap (fun (processId, task) =>
-          if task.unparks state processId then
-            (state.process processId).parked.map fun _ =>
-              (Key.unpark processId, Event.unpark processId,
-                .running (state.unpark processId).normalize tasks finished false, false)
-          else none)
+        (Kernel.filterMap (fun (processId, _) =>
+          (state.process processId).parked.map fun _ =>
+            (Key.unpark processId, Event.unpark processId,
+              .running (state.unpark processId).normalize tasks finished false, false))
           tasks))
         (Kernel.map (fun timer =>
           (Key.fire timer.reference, Event.fire timer.reference,

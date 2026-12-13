@@ -9246,9 +9246,7 @@ theorem Config.TimerCanceled.step {config next : Config α} {event : Event} (tim
           simp only [List.mem_singleton] at phased; subst phased
           exact (Realizes.phase phase).keepsTimerCanceled timerCanceled
         · simp at phased
-    · split at unparked
-      case isFalse => cases unparked
-      cases parked : (state.process processId).parked with
+    · cases parked : (state.process processId).parked with
       | none => simp [parked] at unparked
       | some _ =>
         simp only [parked, Option.map_some, Option.some.injEq, Prod.mk.injEq] at unparked
