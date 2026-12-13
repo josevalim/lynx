@@ -49,6 +49,35 @@ defmodule Lynx.ServersTest.TimingFlipper do
   def handle_info(:tick, state), do: {:noreply, state}
 end
 
+defmodule Lynx.ServersTest.Cycle do
+  # Replies to each bump with its status and moves to the next one. Each
+  # clause that matches on the state map falls through to the clauses below it.
+  use Lynx.Recorder
+  use GenServer
+
+  def init(state), do: {:ok, state}
+
+  def handle_call(:bump, _from, %{status: status} = state),
+    do: {:reply, status, step(status, state)}
+
+  def step(:s1, %{retries: retries} = state) when retries >= 1, do: %{state | status: :s2}
+  def step(:s1, state), do: state
+  def step(:s2, %{retries: retries} = state) when retries >= 1, do: %{state | status: :s3}
+  def step(:s2, state), do: state
+  def step(:s3, %{retries: retries} = state) when retries >= 1, do: %{state | status: :s4}
+  def step(:s3, state), do: state
+  def step(:s4, %{retries: retries} = state) when retries >= 1, do: %{state | status: :s5}
+  def step(:s4, state), do: state
+  def step(:s5, %{retries: retries} = state) when retries >= 1, do: %{state | status: :s6}
+  def step(:s5, state), do: state
+  def step(:s6, %{retries: retries} = state) when retries >= 1, do: %{state | status: :s7}
+  def step(:s6, state), do: state
+  def step(:s7, %{retries: retries} = state) when retries >= 1, do: %{state | status: :s8}
+  def step(:s7, state), do: state
+  def step(:s8, %{retries: retries} = state) when retries >= 1, do: %{state | status: :s1}
+  def step(:s8, state), do: state
+end
+
 defmodule Lynx.ServersTest.Bumper do
   # Bumps the counter on each turn.
   use Lynx.Recorder
@@ -277,6 +306,7 @@ defmodule Lynx.ServersTest do
     ChoosingBumper,
     Counter,
     CountingBumper,
+    Cycle,
     Flipper,
     NamingBumper,
     Pairer,
@@ -589,6 +619,21 @@ defmodule Lynx.ServersTest do
       history: {Pending, []},
       invariants: [pairing: history == if(state == nil, do: [], else: [state])],
       ensures: match?([%{history: []}], servers.pairing),
+      proof: ~LEAN"""
+      lynx_check
+      """
+  end
+
+  laws "cycle" do
+    # Tests: a function of many clauses that match on a map, each falling
+    # through to the clauses below it, whose equivariance proof walks the
+    # code it falls through to once, and holds each arm's proof once.
+    server_law cycle_keeps_map,
+      servers: [counter: {Cycle, %{status: :s1, retries: 1}}],
+      clients: [bumpers: {Bumper, nil}],
+      bound: [turns: :infinity, instances: 1],
+      invariants: [counter: is_map(state)],
+      trust: :native,
       proof: ~LEAN"""
       lynx_check
       """

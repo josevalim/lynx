@@ -173,8 +173,11 @@ private meta def sigma (ρ : Expr) (e : Expr) (owner? : Option Expr := none) : W
         target := target.push (mkApp3 (mkConst ``Lynx.Concurrent.Renaming.envOf) ρ owner (.fvar f))
   return e.replaceFVars source target
 
+/-- Reduce the head by beta steps, stopping at the fall-through combinator, as
+`headReduce` does. -/
 private meta partial def norm (e : Expr) : Expr :=
-  let e' := e.consumeMData.headBeta
+  let e' := e.consumeMData
+  let e' := if isFallthrough e' then e' else e'.headBeta
   if e' == e then e else norm e'
 
 /-- The applications of a constructor to a variable in an expression. -/
@@ -508,6 +511,8 @@ private meta partial def walk (g : MVarId) : WalkM Unit := g.withContext do
       if ← isDefEq decl.type tgt then g.assign decl.toExpr; return
     throwError "lynx_injected_equivariant: no hypothesis for{indentExpr tgt}"
   let some (L, R) := relParts? tgt | throwError "lynx_injected_equivariant: not a relation{indentExpr tgt}"
+  let L := norm L
+  let R := norm R
   -- The fall-through combinator, kept apart so the code it falls through to
   -- is walked once.
   if isFallthrough L && isFallthrough R then
@@ -527,8 +532,6 @@ private meta partial def walk (g : MVarId) : WalkM Unit := g.withContext do
     walk gb
     walk mvars[index `nexts]!.mvarId!
     return
-  let L := norm L
-  let R := norm R
   -- Falling through, or a match arm: its hypothesis relates it.
   -- A value against its own renaming.
   if isTRel tgt && L.isFVar then
@@ -776,11 +779,13 @@ private meta partial def abstractAlts (g : MVarId) (tgt : Expr) (mL mR : Matcher
     let pm ← mkFreshExprMVar (← armStatement tgt mL.alts[i]! mR.alts[i]!)
     walk pm.mvarId!
     proofs := proofs.push pm
-  g.assign (mkAppN gm (mL.alts ++ mR.alts ++ proofs))
   let (fvars, g') ← gm.mvarId!.introN (3 * n)
   for i in [0:n] do
     pair fvars[i]! (.fvar fvars[n + i]!)
   walk g'
+  -- Applied by its value: instantiating the metavariable applied would
+  -- beta-reduce, copying each arm's proof into every leaf it closes.
+  g.assign (mkAppN (← instantiateMVars gm) (mL.alts ++ mR.alts ++ proofs))
 
 /-- Split the major the original side is stuck on. A computed major is first
 related through its callee's lemma and generalized on both sides. -/
