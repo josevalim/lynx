@@ -42,61 +42,61 @@ are able, with an edge to the key at `target`, along which `actors` step, and
 which renames `[1]` to itself. -/
 private def loop (actors : List Actor) (target : Nat := 0) (iterates : List PID := []) :
     Config Term × List Actor × List Edge :=
-  (.running {} [([1], ended)] none false, [.own [1], .handle [1]], [⟨target, actors, iterates, [([1], [1])], [], false⟩])
+  (.running {} [([1], ended)] none false, [.own [1], .handle [1]], [⟨target, actors, iterates, [([1], [1])], [], false, []⟩])
 
 /-- A key where nothing is alive, without edges. -/
 private def empty : Config Term × List Actor × List Edge := (.running {} [] none false, [], [])
 
 -- A client's node on a cycle starves an actor able there and taken along none of its edges.
-#guard Certificate.verify [[1]] [loop []] ⟨#[[([1], 0, [.own [1]])]]⟩
+#guard Certificate.verify (clientNodes [[1]]) Edge.iterates [loop []] ⟨#[[([1], 0, [.own [1]])]]⟩
 -- Only actors able there.
-#guard !Certificate.verify [[1]] [loop []] ⟨#[[([1], 0, [.own [2]])]]⟩
+#guard !Certificate.verify (clientNodes [[1]]) Edge.iterates [loop []] ⟨#[[([1], 0, [.own [2]])]]⟩
 -- Not one taken along an edge, nor a process's own steps along an edge where it handles a signal.
-#guard !Certificate.verify [[1]] [loop [.own [1]]] ⟨#[[([1], 0, [.own [1]])]]⟩
-#guard Certificate.verify [[1]] [loop [.own [1]]] ⟨#[[([1], 0, [.handle [1]])]]⟩
-#guard !Certificate.verify [[1]] [loop [.handle [1]]] ⟨#[[([1], 0, [.own [1]])]]⟩
+#guard !Certificate.verify (clientNodes [[1]]) Edge.iterates [loop [.own [1]]] ⟨#[[([1], 0, [.own [1]])]]⟩
+#guard Certificate.verify (clientNodes [[1]]) Edge.iterates [loop [.own [1]]] ⟨#[[([1], 0, [.handle [1]])]]⟩
+#guard !Certificate.verify (clientNodes [[1]]) Edge.iterates [loop [.handle [1]]] ⟨#[[([1], 0, [.own [1]])]]⟩
 -- A node on a cycle starves some actor.
-#guard !Certificate.verify [[1]] [loop []] ⟨#[[([1], 0, [])]]⟩
+#guard !Certificate.verify (clientNodes [[1]]) Edge.iterates [loop []] ⟨#[[([1], 0, [])]]⟩
 -- Unless the client starts its next turn along the edge.
-#guard Certificate.verify [[1]] [loop [] 0 [[1]]] ⟨#[[([1], 0, [])]]⟩
+#guard Certificate.verify (clientNodes [[1]]) Edge.iterates [loop [] 0 [[1]]] ⟨#[[([1], 0, [])]]⟩
 -- Every client alive has an entry, but other processes need none.
-#guard !Certificate.verify [[1]] [loop []] ⟨#[[]]⟩
-#guard Certificate.verify [[2]] [loop []] ⟨#[[]]⟩
+#guard !Certificate.verify (clientNodes [[1]]) Edge.iterates [loop []] ⟨#[[]]⟩
+#guard Certificate.verify (clientNodes [[2]]) Edge.iterates [loop []] ⟨#[[]]⟩
 -- Edges keep or lower ranks, and those to a lower rank need not keep actors.
-#guard Certificate.verify [[1]] [loop [] 1, loop [] 1] ⟨#[[([1], 1, [])], [([1], 0, [.own [1]])]]⟩
-#guard !Certificate.verify [[1]] [loop [] 1, loop [] 1] ⟨#[[([1], 0, [])], [([1], 1, [.own [1]])]]⟩
+#guard Certificate.verify (clientNodes [[1]]) Edge.iterates [loop [] 1, loop [] 1] ⟨#[[([1], 1, [])], [([1], 0, [.own [1]])]]⟩
+#guard !Certificate.verify (clientNodes [[1]]) Edge.iterates [loop [] 1, loop [] 1] ⟨#[[([1], 0, [])], [([1], 1, [.own [1]])]]⟩
 -- An edge to a key where the client is not alive is not one of the product.
-#guard Certificate.verify [[1]] [loop [] 1, empty] ⟨#[[([1], 0, [])], []]⟩
+#guard Certificate.verify (clientNodes [[1]]) Edge.iterates [loop [] 1, empty] ⟨#[[([1], 0, [])], []]⟩
 -- An actor whose process an edge does not rename is not kept.
-#guard !Certificate.verify [[1]] [(.running {} [([1], ended), ([2], ended)] none false, [.own [2]],
-  [⟨0, [], [], [([1], [1])], [], false⟩])] ⟨#[[([1], 0, [.own [2]])]]⟩
+#guard !Certificate.verify (clientNodes [[1]]) Edge.iterates [(.running {} [([1], ended), ([2], ended)] none false, [.own [2]],
+  [⟨0, [], [], [([1], [1])], [], false, []⟩])] ⟨#[[([1], 0, [.own [2]])]]⟩
 
 /-- A key where the client `[1]` is alive and a timer and a process that ended
 are able, with an edge to itself that renames them as `renamed` says. -/
 private def timed (renamed : List (Actor × Actor)) : Config Term × List Actor × List Edge :=
-  (.running {} [([1], ended)] none false, [.timer [1, 1], .ended [2], .commit], [⟨0, [], [], [([1], [1])], renamed, false⟩])
+  (.running {} [([1], ended)] none false, [.timer [1, 1], .ended [2], .commit], [⟨0, [], [], [([1], [1])], renamed, false, []⟩])
 
 -- A timer and a process that ended are kept as the edge renames them, and only then.
-#guard Certificate.verify [[1]] [timed [(.timer [1, 1], .timer [1, 1])]] ⟨#[[([1], 0, [.timer [1, 1]])]]⟩
-#guard !Certificate.verify [[1]] [timed [(.timer [1, 1], .timer [1, 2])]] ⟨#[[([1], 0, [.timer [1, 1]])]]⟩
-#guard Certificate.verify [[1]] [timed [(.ended [2], .ended [2])]] ⟨#[[([1], 0, [.ended [2]])]]⟩
-#guard !Certificate.verify [[1]] [timed [(.timer [1, 1], .timer [1, 1])]] ⟨#[[([1], 0, [.ended [2]])]]⟩
+#guard Certificate.verify (clientNodes [[1]]) Edge.iterates [timed [(.timer [1, 1], .timer [1, 1])]] ⟨#[[([1], 0, [.timer [1, 1]])]]⟩
+#guard !Certificate.verify (clientNodes [[1]]) Edge.iterates [timed [(.timer [1, 1], .timer [1, 2])]] ⟨#[[([1], 0, [.timer [1, 1]])]]⟩
+#guard Certificate.verify (clientNodes [[1]]) Edge.iterates [timed [(.ended [2], .ended [2])]] ⟨#[[([1], 0, [.ended [2]])]]⟩
+#guard !Certificate.verify (clientNodes [[1]]) Edge.iterates [timed [(.timer [1, 1], .timer [1, 1])]] ⟨#[[([1], 0, [.ended [2]])]]⟩
 -- The staged persistent term update needs no renaming.
-#guard Certificate.verify [[1]] [timed []] ⟨#[[([1], 0, [.commit])]]⟩
+#guard Certificate.verify (clientNodes [[1]]) Edge.iterates [timed []] ⟨#[[([1], 0, [.commit])]]⟩
 
 /-- A key where the client `[1]` and the process `[2]` are alive, and the
 sending of a monitor signal `[2]` parked is able, with an edge to itself along
 which `actors` step, and which renames processes as `rename` says. -/
 private def parked (actors : List Actor) (rename : List (PID × PID) := [([1], [1]), ([2], [2])]) :
     Config Term × List Actor × List Edge :=
-  (.running {} [([1], ended), ([2], ended)] none false, [.unpark [2]], [⟨0, actors, [], rename, [], false⟩])
+  (.running {} [([1], ended), ([2], ended)] none false, [.unpark [2]], [⟨0, actors, [], rename, [], false, []⟩])
 
 -- The sending of a parked monitor signal is kept along an edge that renames its process and does not
 -- send it, even one that takes its process's own steps or its handling of signals.
-#guard Certificate.verify [[1]] [parked []] ⟨#[[([1], 0, [.unpark [2]])]]⟩
-#guard Certificate.verify [[1]] [parked [.own [2], .handle [2]]] ⟨#[[([1], 0, [.unpark [2]])]]⟩
-#guard !Certificate.verify [[1]] [parked [.unpark [2]]] ⟨#[[([1], 0, [.unpark [2]])]]⟩
-#guard !Certificate.verify [[1]] [parked [] [([1], [1])]] ⟨#[[([1], 0, [.unpark [2]])]]⟩
+#guard Certificate.verify (clientNodes [[1]]) Edge.iterates [parked []] ⟨#[[([1], 0, [.unpark [2]])]]⟩
+#guard Certificate.verify (clientNodes [[1]]) Edge.iterates [parked [.own [2], .handle [2]]] ⟨#[[([1], 0, [.unpark [2]])]]⟩
+#guard !Certificate.verify (clientNodes [[1]]) Edge.iterates [parked [.unpark [2]]] ⟨#[[([1], 0, [.unpark [2]])]]⟩
+#guard !Certificate.verify (clientNodes [[1]]) Edge.iterates [parked [] [([1], [1])]] ⟨#[[([1], 0, [.unpark [2]])]]⟩
 
 /-! ### The settle certificate -/
 
@@ -113,7 +113,7 @@ says so. -/
 private def settling (actors : List Actor) (starts stays : Bool) (target : Nat := 0) :
     Config Term × List Actor × List Edge :=
   (.running {} [([1], if stays then unsettledServer else ended)] none false, [.own [1], .handle [1]],
-    [⟨target, actors, [], [([1], [1])], [], starts⟩])
+    [⟨target, actors, [], [([1], [1])], [], starts, []⟩])
 
 -- A cycle along which a server starts turns that do not settle, or through a key where one is in such a
 -- turn, starves an actor able there and taken along none of its edges.
@@ -124,6 +124,39 @@ private def settling (actors : List Actor) (starts stays : Bool) (target : Nat :
 -- A cycle that settles starves none, and edges to a lower rank need not keep actors.
 #guard SettleCertificate.verify [settling [] false false] ⟨#[(0, [])]⟩
 #guard SettleCertificate.verify [settling [] true true 1, settling [] false false 1] ⟨#[(1, []), (0, [])]⟩
+
+/-! ### The certificate of what servers return to -/
+
+-- A server of a law with `infinitely_often` starts its turns with the verdicts of both predicates.
+#guard lapsedArgument (.tuple #[.nil, .nil, .atom "true", .atom "false"])
+#guard !unsettledArgument (.tuple #[.nil, .nil, .atom "true", .atom "false"])
+#guard unsettledArgument (.tuple #[.nil, .nil, .atom "false", .atom "true"])
+#guard !lapsedArgument (.tuple #[.nil, .nil, .atom "false"])
+
+/-- A server in a turn it started with a state its law's `infinitely_often`
+rejects. -/
+private def lapsedServer : Concurrent.Task Term :=
+  ⟨(Result.ok Term.nil : Result Term), fun _ => none, none,
+    .turns 1 (fun _ => Result.ok Term.nil) (.tuple #[.nil, .nil, .atom "true", .atom "false"])⟩
+
+/-- A key where `[1]` is alive, in a turn it started with a state its law's
+`infinitely_often` rejects when `lapses` says so, and its own steps and
+handling are able, with an edge to itself, along which `actors` step, and along
+which the processes `recurs` start a turn with a state their predicate accepts. -/
+private def recurring (actors : List Actor) (recurs : List PID) (lapses : Bool := true) :
+    Config Term × List Actor × List Edge :=
+  (.running {} [([1], if lapses then lapsedServer else ended)] none false, [.own [1], .handle [1]],
+    [⟨0, actors, [], [([1], [1])], [], false, recurs⟩])
+
+-- A server that stays in such turns on a cycle starves an actor able there and taken along none of its edges.
+#guard Certificate.verify lapsedNodes Edge.recurs [recurring [] []] ⟨#[[([1], 0, [.own [1]])]]⟩
+#guard !Certificate.verify lapsedNodes Edge.recurs [recurring [] []] ⟨#[[([1], 0, [])]]⟩
+#guard !Certificate.verify lapsedNodes Edge.recurs [recurring [.own [1]] []] ⟨#[[([1], 0, [.own [1]])]]⟩
+-- Unless it starts a turn with a state its predicate accepts along the edge.
+#guard Certificate.verify lapsedNodes Edge.recurs [recurring [] [[1]]] ⟨#[[([1], 0, [])]]⟩
+-- Only a server in such a turn needs an entry.
+#guard !Certificate.verify lapsedNodes Edge.recurs [recurring [] []] ⟨#[[]]⟩
+#guard Certificate.verify lapsedNodes Edge.recurs [recurring [] [] false] ⟨#[[]]⟩
 
 /-! ### A server that never replies -/
 

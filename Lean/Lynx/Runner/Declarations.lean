@@ -187,11 +187,12 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
     -- configuration of every run is safe (`Lynx.Servers.safely`), at some call
     -- depth, given its servers and the instances of each of its roles, and,
     -- with `progress`, also that its clients progress in every fair run
-    -- (`Lynx.Servers.progressing`), and, with `settles`, also that its
-    -- servers' states settle (`Lynx.Servers.settling`).
+    -- (`Lynx.Servers.progressing`), and, with `settles` or `recurs`, also
+    -- that its servers' states settle, or return to states their predicates
+    -- accept (`Lynx.Servers.settling`).
     let unlimitedGoal ← match field j "unlimited" with
       | .ok unlimited => do
-        fields unlimited ["server", "servers", "roles", "histories", "progress", "settles"]
+        fields unlimited ["server", "servers", "roles", "histories", "progress", "settles", "recurs"]
         let server := functionName (← str unlimited "server") arity
         -- Servers that keep their histories record replies through the dispatcher.
         let apply := if (field unlimited "histories").isOk then mkIdent ``Lynx.applyRecording else apply
@@ -199,10 +200,16 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
         let roles ← (← arr unlimited "roles").mapM fun role => do
           pure (Syntax.mkNumLit (toString (← role.getNat?)) : TSyntax `term)
         let root : TSyntax `term := Unhygienic.run `($apply $server $table $depth $args*)
-        let stated := if (field unlimited "settles").isOk then `Lynx.Servers.settling
-          else if (field unlimited "progress").isOk then `Lynx.Servers.progressing else `Lynx.Servers.safely
-        pure (some (someDepth (Unhygienic.run
-          `($(mkIdent stated) $servers [$roles,*] $root))))
+        let settles := (field unlimited "settles").isOk
+        let recurs := (field unlimited "recurs").isOk
+        let flag (on : Bool) : TSyntax `term := mkIdent (if on then `Bool.true else `Bool.false)
+        if settles || recurs then
+          pure (some (someDepth (Unhygienic.run
+            `($(mkIdent `Lynx.Servers.settling) $servers [$roles,*] $(flag settles) $(flag recurs) $root))))
+        else
+          let stated := if (field unlimited "progress").isOk then `Lynx.Servers.progressing else `Lynx.Servers.safely
+          pure (some (someDepth (Unhygienic.run
+            `($(mkIdent stated) $servers [$roles,*] $root))))
       | .error _ => pure none
     let goal ← if let some goal := unlimitedGoal then pure goal else
       match field j "unbounded", field j "servers" with
@@ -412,27 +419,32 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
       fairness.getBool?
     | .error _ => pure unlimited
   let invariants := servers.map fun target => (field target "invariant").toOption
-  -- Whether a law states what its servers' states settle into, which only
-  -- one whose clients take any number of turns, and progress, does.
+  -- Whether a law states what its servers' states settle into, or return to
+  -- again and again, which only one whose clients take any number of turns,
+  -- and progress, does.
   let settles := servers.any fun target => (field target "eventually_always").isOk
+  let recurs := servers.any fun target => (field target "infinitely_often").isOk
   if settles && !(unlimited && progress) then
     throw "only a law whose clients take any number of turns, and that assumes fairness, states \
       :eventually_always"
+  if recurs && !(unlimited && progress) then
+    throw "only a law whose clients take any number of turns, and that assumes fairness, states \
+      :infinitely_often"
   let lawParams := params
   let params := if unbounded then params ++ #[var (toJson "lynx_turns"), var (toJson "lynx_instances")]
     else params
   -- A server's invariant is checked by its loop, called with the law's
   -- variables and the server's state.
   let servers ← servers.mapM fun target => do
-    -- What a law states a server's states settle into is returned by its loop,
-    -- called as its invariant is.
+    -- What a law states a server's states settle into, or return to, is
+    -- returned by its loop, called as its invariant is.
     let state := var (toJson "state")
     let history := var (toJson "history")
-    let target ← match field target "eventually_always" with
-      | .ok settles => do
-        let call ← callOf settles ((lawParams.push state).push history)
-        pure (target.setObjVal! "eventually_always"
-          (Json.mkObj [("var", state), ("history", history), ("body", call)]))
+    let target ← ["eventually_always", "infinitely_often"].foldlM (init := target) fun target key =>
+      match field target key with
+      | .ok predicate => do
+        let call ← callOf predicate ((lawParams.push state).push history)
+        pure (target.setObjVal! key (Json.mkObj [("var", state), ("history", history), ("body", call)]))
       | .error _ => pure target
     let .ok invariant := field target "invariant" | pure target
     if unbounded then return match target with
@@ -485,6 +497,7 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
     let unlimitedJson := if histories then unlimitedJson.setObjVal! "histories" (toJson true) else unlimitedJson
     let unlimitedJson := if progress then unlimitedJson.setObjVal! "progress" (toJson true) else unlimitedJson
     let unlimitedJson := if settles then unlimitedJson.setObjVal! "settles" (toJson true) else unlimitedJson
+    let unlimitedJson := if recurs then unlimitedJson.setObjVal! "recurs" (toJson true) else unlimitedJson
     let statement := statement.setObjVal! "unlimited" unlimitedJson
     return some (definition, statement)
   let accept := Json.mkObj [("servers", Json.arr (← names servers)),

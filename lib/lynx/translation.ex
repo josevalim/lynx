@@ -190,7 +190,8 @@ defmodule Lynx.Translation do
     invariants =
       for {{_, arity}, _, server} <- laws,
           server != nil,
-          {_, invariant} <- Enum.concat(server.invariants, server.eventually_always),
+          {_, invariant} <-
+            Enum.concat([server.invariants, server.eventually_always, server.infinitely_often]),
           do: {invariant, arity + 2}
 
     helpers = Enum.uniq(helpers ++ invariants)
@@ -219,7 +220,7 @@ defmodule Lynx.Translation do
 
   defp law!(%{name: {name, params}} = law) when is_atom(name) and is_list(params) do
     for key <- Map.keys(law),
-        key not in ~w(name requires ensures reaches invariants eventually_always publishes history proof servers clients bound trust)a do
+        key not in ~w(name requires ensures reaches invariants eventually_always infinitely_often publishes history proof servers clients bound trust)a do
       raise ArgumentError, "unknown law key #{inspect(key)} in #{inspect(law)}"
     end
 
@@ -320,24 +321,24 @@ defmodule Lynx.Translation do
           server
       end
 
-    # What a law states its servers' states settle into is returned by the loop
-    # of the server it names, in a law whose clients take any number of turns
-    # and progress.
+    # What a law states its servers' states settle into, or return to again
+    # and again, is returned by the loop of the server it names, in a law whose
+    # clients take any number of turns and progress.
     server =
-      case law do
-        %{eventually_always: _} when server != nil and not (unlimited? and server.fairness) ->
-          raise ArgumentError,
-                "law #{name} :eventually_always requires bound [turns: :infinity, instances: n], " <>
-                  "without fairness: false"
+      for option <- [:eventually_always, :infinitely_often], reduce: server do
+        server ->
+          case law do
+            %{^option => _} when server != nil and not (unlimited? and server.fairness) ->
+              raise ArgumentError,
+                    "law #{name} #{inspect(option)} requires bound " <>
+                      "[turns: :infinity, instances: n], without fairness: false"
 
-        %{eventually_always: settles} ->
-          %{
-            server
-            | eventually_always: server_predicates!(name, :eventually_always, settles, server)
-          }
+            %{^option => predicates} ->
+              Map.put(server, option, server_predicates!(name, option, predicates, server))
 
-        %{} ->
-          server
+            %{} ->
+              server
+          end
       end
 
     server =
@@ -542,6 +543,7 @@ defmodule Lynx.Translation do
       names: Map.new(servers, fn {entry, _} -> {entry, true} end),
       invariants: %{},
       eventually_always: %{},
+      infinitely_often: %{},
       turns: turns,
       instances: instances,
       fairness: fairness
@@ -571,7 +573,8 @@ defmodule Lynx.Translation do
          ) do
       {:ok, encoded_servers, roles, encoded_collector, dispatches, funs, translation} ->
         # Each invariant is encoded with the server whose loop checks it, and
-        # what the law states it settles into with the server whose loop returns it.
+        # what the law states it settles into or returns to with the server
+        # whose loop returns it.
         servers =
           for {{entry, _, _}, encoded} <- Enum.zip(server.servers, encoded_servers) do
             encoded =
@@ -583,12 +586,17 @@ defmodule Lynx.Translation do
                   encoded
               end
 
-            case server.eventually_always do
-              %{^entry => settles} ->
-                Map.put(encoded, "eventually_always", %{"name" => Atom.to_string(settles)})
+            for option <- [:eventually_always, :infinitely_often], reduce: encoded do
+              encoded ->
+                case Map.fetch!(server, option) do
+                  %{^entry => predicate} ->
+                    Map.put(encoded, Atom.to_string(option), %{
+                      "name" => Atom.to_string(predicate)
+                    })
 
-              %{} ->
-                encoded
+                  %{} ->
+                    encoded
+                end
             end
           end
 
@@ -1358,7 +1366,8 @@ defmodule Lynx.Translation do
                     get_in(law, ["server", "dispatches"]) ||
                     Enum.any?(get_in(law, ["server", "servers"]) || [], fn server ->
                       get_in(server, ["invariant", "dispatches"]) ||
-                        get_in(server, ["eventually_always", "dispatches"])
+                        get_in(server, ["eventually_always", "dispatches"]) ||
+                        get_in(server, ["infinitely_often", "dispatches"])
                     end)
                 end)
 
@@ -1552,7 +1561,7 @@ defmodule Lynx.Translation do
       end
 
       # A server checks its state within one step, so its invariant, and what
-      # the law states it settles into, may not read or change the server's
+      # the law states it settles into or returns to, may not read or change the server's
       # process, as sequential and concurrent code do.
       law =
         case law do
@@ -1561,7 +1570,8 @@ defmodule Lynx.Translation do
               for server <- servers do
                 for {key, what} <- [
                       {"invariant", ":invariants"},
-                      {"eventually_always", ":eventually_always"}
+                      {"eventually_always", ":eventually_always"},
+                      {"infinitely_often", ":infinitely_often"}
                     ],
                     reduce: server do
                   server ->

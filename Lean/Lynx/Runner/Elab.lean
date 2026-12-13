@@ -320,10 +320,12 @@ explains every failure, at the cost of a second search. A law that its
 clients also progress, `∃ depth, Lynx.Servers.progressing …`, fails with a
 client that may wait forever in a fair run, the steps to a loop in which it
 does, and one of those loops (`Lynx.Servers.reportProgress`). One whose
-servers' states also settle, `∃ depth, Lynx.Servers.settling …`, also fails
-with a server that may be, again and again in a fair run, in a state its
-predicate rejects, the steps to a loop in which it is, and one of those loops,
-or with a run that ends with a server in such a state. When
+servers' states also settle, or return to states their predicates accept,
+`∃ depth, Lynx.Servers.settling …`, also fails with a server that may be,
+again and again in a fair run, in a state its `eventually_always` rejects, or
+never again in one its `infinitely_often` accepts, the steps to a loop in which
+it is, and one of those loops, or with a run that ends with a server in a state
+either rejects. When
 the search succeeds, the goal is left as it is.
 
 The goal may also be that of a law over any number of clients and turns,
@@ -469,7 +471,7 @@ private meta def searchStarving : TacticM Unit := do
   let goal ← instantiateMVars (← getMainTarget)
   let expected := "lynx_counterexample expects a goal `Lynx.Concurrent.Closure.progressChecked … = true`"
   let some (_, check, _) := goal.eq? | throwError expected
-  unless check.isAppOfArity ``Lynx.Concurrent.Closure.progressChecked 8 do throwError expected
+  unless check.isAppOfArity ``Lynx.Concurrent.Closure.progressChecked 9 do throwError expected
   let fvars := (collectFVars {} check).fvarIds
   unless fvars.isEmpty do
     let names ← fvars.mapM (·.getUserName)
@@ -771,14 +773,15 @@ kernel, which finds them alike much faster than the elaborator unifies them. -/
   let explanation := if closure == some false then "The progress check fails when the closure search \
         fails, as it does for `Lynx.Servers.safely_of_closed`, when a client may wait forever in a fair run, \
         or, for `Lynx.Servers.settling_of_closed`, when a server may be, again and again in a fair run, in a \
-        state its law's `eventually_always` rejects. `lynx_counterexample` reports which."
+        state its law's `eventually_always` rejects, or never again in one its `infinitely_often` accepts. \
+        `lynx_counterexample` reports which."
     else if closure == some true then "The closure search fails when a configuration it reaches is not \
         accepted. For `Lynx.Servers.safely_of_closed`, that is when the root ends, a server stops, even \
         normally, a server's invariant does not hold, a client fails, a process started in another's \
         turn takes the last turn the call depth \
         gives it, a process reads the time a timer yet to fire had left, or nothing can go on before every server and client started, every client ended, and every \
         process left but the root is a server waiting in its loop, with a state its law's \
-        `eventually_always`, if any, accepts. \
+        `eventually_always` and `infinitely_often`, if any, accept. \
         It also fails when a process does not return, \
         as when it runs out of call depth or orders, hashes or enumerates pids or references, when a \
         configuration has no key it trusts, or when it finds more keys than its budget, \
@@ -856,7 +859,7 @@ compiled code (`lynx_concurrent_native`) when it trusts native evaluation
 * `∃ depth, Lynx.Servers.progressing servers roles computation`, over any
   number of turns, is proven by the progress check
   (`Lynx.Servers.progressing_of_closed`), in compiled code too, and so is
-  `∃ depth, Lynx.Servers.settling servers roles computation`
+  `∃ depth, Lynx.Servers.settling servers roles settle recur computation`
   (`Lynx.Servers.settling_of_closed`).
 
 The call depth is 8 unless given as `(depth := n)`, and the searches give up

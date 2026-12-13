@@ -24,12 +24,12 @@ servers. -/
   (List.range clients).map fun client => [servers + client + 1]
 
 /-- `progressing_of_closed`, whether or not the check also finds that the
-servers' states settle. -/
+servers' states settle, or return to states their predicates accept. -/
 private theorem progressing_of_checked {computation : Result} {servers : Nat} {roles : List Nat} {budget : Nat}
-    {settle : Bool}
+    {settle recur : Bool}
     (checks : Closure.progressChecked computation
       (fun config => safe servers roles.sum config && config.uncanceled) budget (clientsOf servers roles.sum)
-      (stuck := done servers roles.sum) (groups := roleGroups servers roles) (settle := settle) = true)
+      (stuck := done servers roles.sum) (groups := roleGroups servers roles) (settle := settle) (recur := recur) = true)
     (equivariant : ∀ ρ : Renaming, (∀ n, (∀ group ∈ roleGroups servers roles, n ∉ group) → ρ.number [] n = n) →
       Equivariant.Rel ρ [] computation computation := by lynx_injected_root_equivariant)
     (alike : Closure.GhostsAlike computation (fun _ => 0) (roleGroups servers roles) := by lynx_injected_ghosts_alike) :
@@ -78,22 +78,27 @@ theorem progressing_of_closed {computation : Result} {servers : Nat} {roles : Li
   progressing_of_checked checks equivariant alike
 
 /-- A law's runs are safe, its clients progress in every fair path
-(`progressing_of_closed`), and its servers' states settle (`settles`), when
-the progress check, with `settle`, finds so. -/
+(`progressing_of_closed`), with `settle`, its servers' states settle
+(`settles`), and with `recur`, they return again and again to states their
+`infinitely_often` predicates accept (`recurs`), when the progress check, with
+`settle` and `recur`, finds so. -/
 theorem settling_of_closed {computation : Result} {servers : Nat} {roles : List Nat} {budget : Nat}
+    {settle recur : Bool}
     (checks : Closure.progressChecked computation
       (fun config => safe servers roles.sum config && config.uncanceled) budget (clientsOf servers roles.sum)
-      (stuck := done servers roles.sum) (groups := roleGroups servers roles) (settle := true) = true)
+      (stuck := done servers roles.sum) (groups := roleGroups servers roles) (settle := settle) (recur := recur) = true)
     (equivariant : ∀ ρ : Renaming, (∀ n, (∀ group ∈ roleGroups servers roles, n ∉ group) → ρ.number [] n = n) →
       Equivariant.Rel ρ [] computation computation := by lynx_injected_root_equivariant)
     (alike : Closure.GhostsAlike computation (fun _ => 0) (roleGroups servers roles) := by lynx_injected_ghosts_alike) :
-    settling servers roles computation := by
+    settling servers roles settle recur computation := by
   have closes := Closure.closed_of_progressChecked checks
-  refine ⟨progressing_of_checked checks equivariant alike, ?_⟩
-  intro turns elapsed path fair unspent
-  exact Closure.settle_sound checks (fun ρ swaps => equivariant ρ swaps.2) alike
-    (fun turns elapsed events config run => (accepted_of_closed_groups _ closes (roleGroups_clients servers roles)
-      equivariant alike turns elapsed events config run).2.1) turns elapsed path fair unspent
+  have uncanceled := fun turns elapsed events config run => (accepted_of_closed_groups _ closes
+    (roleGroups_clients servers roles) equivariant alike turns elapsed events config run).2.1
+  refine ⟨progressing_of_checked checks equivariant alike, fun settles => ?_, fun recurs => ?_⟩
+  · subst settles
+    exact Closure.settle_sound checks (fun ρ swaps => equivariant ρ swaps.2) alike uncanceled
+  · subst recurs
+    exact Closure.recur_sound checks (fun ρ swaps => equivariant ρ swaps.2) alike uncanceled
 
 end Lynx.Servers
 

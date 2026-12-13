@@ -294,6 +294,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Concurrent.Config",
   "Lynx.Concurrent.Config.Enables",
   "Lynx.Concurrent.Config.Refilled",
+  "Lynx.Concurrent.Config.lapsed",
   "Lynx.Concurrent.Config.outcome",
   "Lynx.Concurrent.Config.reaches",
   "Lynx.Concurrent.Config.running",
@@ -313,6 +314,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Concurrent.Event.actor",
   "Lynx.Concurrent.Event.iterates",
   "Lynx.Concurrent.Event.unsettled",
+  "Lynx.Concurrent.Loop.lapsed",
   "Lynx.Concurrent.Loop.spent",
   "Lynx.Concurrent.Loop.unsettled",
   "Lynx.Concurrent.MemoHint",
@@ -403,6 +405,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Servers.GenServer.Callbacks.invariant",
   "Lynx.Servers.GenServer.Callbacks.mk",
   "Lynx.Servers.GenServer.Callbacks.publishes",
+  "Lynx.Servers.GenServer.Callbacks.recurs",
   "Lynx.Servers.GenServer.Callbacks.settles",
   "Lynx.Servers.GenServer.Callbacks.«handle_call/3»",
   "Lynx.Servers.GenServer.Callbacks.«handle_cast/2»",
@@ -535,6 +538,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Servers.progressing",
   "Lynx.Servers.publishedOf",
   "Lynx.Servers.reachable",
+  "Lynx.Servers.recurs",
   "Lynx.Servers.reportProgress",
   "Lynx.Servers.roleGroups",
   "Lynx.Servers.roleStates",
@@ -581,7 +585,7 @@ public declarations outside it, which proofs are about, and those the docs and
 the runner name. Proofs that unfold the model may still name counted ones. -/
 private def kernelNamespace : String := "Lynx.Concurrent."
 
-private def expectedKernelCount : Nat := 612
+private def expectedKernelCount : Nat := 619
 
 private def sorted (items : List String) : Array String :=
   (items.mergeSort (fun left right => left < right)).toArray

@@ -98,6 +98,9 @@ structure Keeps (ok : Allowed) (self : PID) (callbacks : Callbacks) (invariant :
   /-- The server states nothing its states settle into, as laws over any
   number of clients and turns accept no `:eventually_always`. -/
   unsettled : callbacks.settles = none := by rfl
+  /-- The server states nothing its states return to, as laws over any
+  number of clients and turns accept no `:infinitely_often`. -/
+  unrecurring : callbacks.recurs = none := by rfl
 
 /-- `send/2` publishes nothing, sends only a message `ok` allows any process
 to receive, and throws nothing. -/
@@ -216,8 +219,8 @@ theorem Keeps.law {callbacks : Callbacks} {invariant : Term → Prop} (keeps : K
     (publishes : Bool) (collector : Option Collector := none) :
     Keeps ok self { callbacks with publishes, histories := false, collector } invariant :=
   match keeps with
-  | ⟨allowed, replies, checks, call, cast, info, continued, terminate, _, unsettled⟩ =>
-    ⟨allowed, replies, checks, call, cast, info, continued, terminate, rfl, unsettled⟩
+  | ⟨allowed, replies, checks, call, cast, info, continued, terminate, _, unsettled, unrecurring⟩ =>
+    ⟨allowed, replies, checks, call, cast, info, continued, terminate, rfl, unsettled, unrecurring⟩
 
 private theorem observed_publishes {callbacks : Callbacks} {invariant : Term → Prop}
     (keeps : Keeps ok self callbacks invariant) {state : Term} (holding : invariant state) {next : Result}
@@ -434,7 +437,8 @@ private theorem turn_publishes {callbacks : Callbacks} {invariant : Term → Pro
       | none => .error .exhausted)
     rw [ofTerm_toTerm]
     have plain : server.callbacks.settles = none := same ▸ Keeps.unsettled keeps
-    simp only [iterating, plain]
+    have plain' : server.callbacks.recurs = none := same ▸ Keeps.unrecurring keeps
+    simp only [iterating, plain, plain']
     refine act_publishes (server := { server with state }) keeps dispatcher same holding
       (fun state' action' holding' delivers' => ?_) delivers
     exact .iterate rfl ((carries _).2 ⟨_, _, rfl, holding', delivers'⟩)
@@ -461,7 +465,8 @@ theorem serve_publishes {callbacks : Callbacks} {invariant : Term → Prop}
   unfold serve
   split
   · have plain : server.callbacks.settles = none := same ▸ Keeps.unsettled keeps
-    simp only [iterating, plain]
+    have plain' : server.callbacks.recurs = none := same ▸ Keeps.unrecurring keeps
+    simp only [iterating, plain, plain']
     exact .iterate rfl ((carries _).2 ⟨_, _, rfl, holding, delivered⟩)
       fun argument allowed => turn_publishes keeps carries dispatcher _ server argument same allowed
   · exact .error

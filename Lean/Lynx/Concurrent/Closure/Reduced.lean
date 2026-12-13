@@ -62,7 +62,15 @@ the key of every stage then shows, once no forced step pending starts its next
 turn (`settled_of_covered`). Either way the moves take again and again edges
 the settle certificate marks (`Setting.settles`), which keeps an actor able
 along their walk and taken along none of its edges
-(`SettleCertificate.walk`). -/
+(`SettleCertificate.walk`).
+
+So does the walk of the product with a process that stays, from some step of
+the trail on, in turns it started with a state its law's `infinitely_often`
+rejects (`recur_sound`): the trail never starts its turn with a state the
+predicate accepts, so eventually no forced step pending does either, nor ends
+it (`Micro.no_stops`, with the selection of such states), and the process is
+in such a turn at every key the moves reach, along edges that do not start its
+turn with a state the predicate accepts (`Setting.recurs`). -/
 
 namespace Lynx.Concurrent.Closure
 
@@ -110,7 +118,7 @@ theorem Pushed.popped {key : Key} {pends pends' : List Pend} (pushed : Pushed ke
 /-- What the progress check finding every client progresses computes from the
 keys it explored, taking forced steps alone. -/
 theorem progress_data {elapsed : PID → Nat → Nat} {roots : List (PID × Task Term)} {fixed : Fixed}
-    (reduced : fixed.reduce = true) {clients : List PID} {settle : Bool} {seen : Std.HashMap Canonical.Key Nat}
+    (reduced : fixed.reduce = true) {clients : List PID} {settle recur : Bool} {seen : Std.HashMap Canonical.Key Nat}
     {stats : ProgressStats}
     (found : (let ordered := seen.fold (init := Array.replicate seen.size none) fun ordered key index =>
           ordered.set! index (some key)
@@ -119,9 +127,9 @@ theorem progress_data {elapsed : PID → Nat → Nat} {roots : List (PID × Task
             | some (some key') => decide (key' = key)
             | _ => false
         match ordered.toList.mapM fun key => key.bind (edgesOf elapsed roots fixed seen) with
-        | some keys => if numbered then verdictOf clients settle keys.toArray else .unexplored
+        | some keys => if numbered then verdictOf clients settle recur keys.toArray else .unexplored
         | none => .unexplored) = .progresses stats) :
-    ∃ keys, KeyDataR elapsed roots fixed seen keys ∧ verdictOf clients settle keys.toArray = .progresses stats := by
+    ∃ keys, KeyDataR elapsed roots fixed seen keys ∧ verdictOf clients settle recur keys.toArray = .progresses stats := by
   simp only at found
   generalize orderedEq : seen.fold (init := Array.replicate seen.size none) (fun ordered key index =>
     ordered.set! index (some key)) = ordered at found
@@ -184,53 +192,96 @@ theorem progress_data {elapsed : PID → Nat → Nat} {roots : List (PID × Task
     · cases found
   · cases found
 
-/-- The progress check's verdict that every client progresses comes with a
-certificate that holds. -/
-theorem verdictOf_certificate {clients : List PID} {settle : Bool}
-    {keys : List (Config Term × List Actor × List Edge)} {stats : ProgressStats}
-    (verdict : verdictOf clients settle keys.toArray = .progresses stats) :
-    ∃ certificate : Certificate, certificate.verify clients keys = true := by
+/-- What the progress check's verdict that every client progresses requires
+of each part of the check. -/
+theorem verdictOf_progresses {clients : List PID} {settle recur : Bool}
+    {keys : Array (Config Term × List Actor × List Edge)} {stats : ProgressStats}
+    (verdict : verdictOf clients settle recur keys = .progresses stats) :
+    (∃ stats, clientVerdict clients keys = .progresses stats) ∧
+    (settle = true → ∃ stats stats', settleVerdict stats keys = .progresses stats') ∧
+    (recur = true → ∃ stats stats', recurVerdict stats keys = .progresses stats') := by
   unfold verdictOf at verdict
   split at verdict
-  · rename_i product
-    unfold productVerdict at product
-    simp only at product
-    split at product
-    · cases product
-    · split at product
-      · rename_i verified
-        exact ⟨_, by simpa using verified⟩
-      · cases product
+  · rename_i stats₀ clientsHold
+    split at verdict
+    · rename_i stats₁ settled
+      refine ⟨⟨_, clientsHold⟩, fun settles => ⟨stats₀, stats₁, by simpa [settles] using settled⟩,
+        fun recurs => ⟨stats₁, stats, by simpa [recurs] using verdict⟩⟩
+    · rename_i other
+      exact absurd verdict (other _)
   · rename_i other
     exact absurd verdict (other _)
+
+/-- A product's verdict that no process stays in one of its components comes
+with a certificate that holds. -/
+theorem productVerdict_certificate {candidates : Config Term → List PID} {isNode : Config Term → PID → Bool}
+    {skips : Edge → List PID} {fails : ProgressStats → PID → List Nat → Verdict}
+    (never : ∀ stats processId keys stats', fails stats processId keys ≠ .progresses stats')
+    {keys : List (Config Term × List Actor × List Edge)} {stats : ProgressStats}
+    (verdict : productVerdict candidates isNode skips fails keys.toArray = .progresses stats) :
+    ∃ certificate : Certificate, certificate.verify isNode skips keys = true := by
+  unfold productVerdict at verdict
+  simp only at verdict
+  split at verdict
+  · exact absurd verdict (never _ _ _ _)
+  · split at verdict
+    · rename_i verified
+      exact ⟨_, by simpa using verified⟩
+    · cases verdict
+
+/-- The progress check's verdict that every client progresses comes with a
+certificate that holds. -/
+theorem verdictOf_certificate {clients : List PID} {settle recur : Bool}
+    {keys : List (Config Term × List Actor × List Edge)} {stats : ProgressStats}
+    (verdict : verdictOf clients settle recur keys.toArray = .progresses stats) :
+    ∃ certificate : Certificate,
+      certificate.verify (clientNodes clients) Edge.iterates keys = true := by
+  obtain ⟨⟨stats, clientsHold⟩, -, -⟩ := verdictOf_progresses verdict
+  rw [clientVerdict] at clientsHold
+  exact productVerdict_certificate (fails := .starves) (fun _ _ _ _ same => by cases same) clientsHold
 
 /-- The progress check's verdict, with `settle`, that no fair path takes edges
 along which a process starts its next turn with a state that has not settled
 again and again comes with a settle certificate that holds. -/
-theorem verdictOf_settle {clients : List PID} {keys : List (Config Term × List Actor × List Edge)}
-    {stats : ProgressStats} (verdict : verdictOf clients true keys.toArray = .progresses stats) :
+theorem verdictOf_settle {clients : List PID} {recur : Bool} {keys : List (Config Term × List Actor × List Edge)}
+    {stats : ProgressStats} (verdict : verdictOf clients true recur keys.toArray = .progresses stats) :
     ∃ certificate : SettleCertificate, certificate.verify keys = true := by
-  unfold verdictOf at verdict
-  split at verdict
-  · simp only [↓reduceIte] at verdict
-    unfold settleVerdict at verdict
-    simp only at verdict
-    split at verdict
-    · cases verdict
-    · split at verdict
-      · rename_i verified
-        exact ⟨_, by simpa using verified⟩
-      · cases verdict
-  · rename_i other
-    exact absurd verdict (other _)
+  obtain ⟨stats₀, stats₁, settled⟩ := (verdictOf_progresses verdict).2.1 rfl
+  unfold settleVerdict at settled
+  simp only at settled
+  split at settled
+  · cases settled
+  · split at settled
+    · rename_i verified
+      exact ⟨_, by simpa using verified⟩
+    · cases settled
 
-/-! ### Turns started with a state that has not settled
+/-- The progress check's verdict, with `recur`, that no process stays in turns
+it started with a state its law's `infinitely_often` predicate rejects comes
+with a certificate of the product with the processes in such turns that
+holds. -/
+theorem verdictOf_recur {clients : List PID} {settle : Bool} {keys : List (Config Term × List Actor × List Edge)}
+    {stats : ProgressStats} (verdict : verdictOf clients settle true keys.toArray = .progresses stats) :
+    ∃ certificate : Certificate,
+      certificate.verify lapsedNodes Edge.recurs keys = true := by
+  obtain ⟨stats₀, stats₁, recurs⟩ := (verdictOf_progresses verdict).2.2 rfl
+  unfold recurVerdict at recurs
+  split at recurs
+  · rename_i stats₂ product
+    exact productVerdict_certificate (fails := .lapses) (fun _ _ _ _ same => by cases same) product
+  · rename_i other
+    exact absurd recurs (other _)
+
+/-! ### Turns started with an argument a selection picks
 
 A process stays in the turn its loop is in until its own step starts the next
-one, with the state the step shows (`step_loop`), and forced steps pending that
-do not start it keep it there (`PendingChain.unsettled`), as does a key's
-configuration where a configuration it covers is there
-(`settled_of_covered`). -/
+one, with the argument the step shows (`step_loop`), and forced steps pending
+that do not start it keep it there (`PendingChain.unsettled`), or start it
+with an argument the selection picks too (`PendingChain.marked`), as does a
+key's configuration where a configuration it covers is there
+(`marked_of_covered`). The selections are those of a state that has not
+settled (`unsettledArgument`) and of one a law's `infinitely_often` rejects
+(`lapsedArgument`). -/
 
 section Turns
 
@@ -240,25 +291,36 @@ theorem continue_loop_other {β : Type} (loop : Loop β) (query : Request) (next
     (other : ∀ fuel argument, query ≠ .iterate fuel argument) : (loop.continue query next value).2 = loop := by
   cases query <;> first | rfl | exact absurd rfl (other _ _)
 
-theorem continue_loop_unsettled {β : Type} (loop : Loop β) (fuel : Nat) (argument : Term) (next : Term → Result β)
-    (value : Term) (unsettled : (loop.continue (.iterate fuel argument) next value).2.unsettled = true) :
-    unsettledArgument argument = true := by
+theorem continue_loop_marks {select : Term → Bool} {β : Type} (loop : Loop β) (fuel : Nat) (argument : Term)
+    (next : Term → Result β) (value : Term)
+    (marked : (loop.continue (.iterate fuel argument) next value).2.marks select = true) :
+    select argument = true := by
   rcases loop with _ | ⟨_ | _, _, _⟩ | ⟨_ | _ | _⟩ <;>
-    simp [Loop.continue, Loop.unsettled, Loop.argument] at unsettled ⊢ <;> exact unsettled
+    simp [Loop.continue, Loop.marks, Loop.argument] at marked ⊢ <;> exact marked
 
-theorem child_loop_settled {β : Type} (loop : Loop β) : loop.child.unsettled = false := by
+/-- A loop in a turn starts the next with the argument it is given. -/
+theorem continue_loop_marks_forth {select : Term → Bool} {β : Type} (loop : Loop β) (fuel : Nat) (argument : Term)
+    (next : Term → Result β) (value : Term) (marked : loop.marks select = true) (picked : select argument = true) :
+    (loop.continue (.iterate fuel argument) next value).2.marks select = true := by
+  rcases loop with _ | ⟨_ | _, _, _⟩ | ⟨_ | _ | _⟩ <;>
+    simp [Loop.continue, Loop.marks, Loop.argument] at marked ⊢ <;> exact picked
+
+theorem child_loop_marks {select : Term → Bool} {β : Type} (loop : Loop β) : loop.child.marks select = false := by
   cases loop <;> rfl
 
 /-- A process's own step changes the turn its loop is in only as it starts
 its next turn, with the state the step shows, and starts no process in a turn. -/
-theorem own_loop {state : State} {processId : PID} {task : Task Term} {transition : Transition Term}
+theorem own_loop {select : Term → Bool}
+    {state : State} {processId : PID} {task : Task Term} {transition : Transition Term}
     (mem : transition ∈ task.own state processId) :
     ∀ entry ∈ transition.tasks, (entry.1 = processId →
-      (transition.event.iterates processId = false → entry.2.loop.unsettled = task.loop.unsettled) ∧
-      (entry.2.loop.unsettled = true → task.loop.unsettled = true ∨ transition.event.unsettled = true) ∧
-      (transition.event.iterates processId = true → entry.2.loop.unsettled = true →
-        transition.event.unsettled = true)) ∧
-      (entry.1 ≠ processId → entry.2.loop.unsettled = false) := by
+      (transition.event.iterates processId = false → entry.2.loop.marks select = task.loop.marks select) ∧
+      (entry.2.loop.marks select = true → task.loop.marks select = true ∨ transition.event.marks select = true) ∧
+      (transition.event.iterates processId = true → entry.2.loop.marks select = true →
+        transition.event.marks select = true) ∧
+      (transition.event.iterates processId = true → task.loop.marks select = true →
+        transition.event.marks select = true → entry.2.loop.marks select = true)) ∧
+      (entry.1 ≠ processId → entry.2.loop.marks select = false) := by
   rcases task with ⟨computation, finish, wait, loop⟩
   cases wait with
   | some w => simp [Task.own] at mem
@@ -274,7 +336,8 @@ theorem own_loop {state : State} {processId : PID} {task : Task Term} {transitio
         obtain ⟨rfl, -⟩ := State.fusedSend_eq_some fused
         intro entry inside
         simp only [List.mem_singleton] at inside; subst inside
-        refine ⟨fun _ => ⟨fun _ => ?_, fun unsettled => .inl ?_, fun iterates => by simp [Event.iterates] at iterates⟩,
+        refine ⟨fun _ => ⟨fun _ => ?_, fun unsettled => .inl ?_, fun iterates => by simp [Event.iterates] at iterates,
+          fun iterates => by simp [Event.iterates] at iterates⟩,
           fun differ => absurd rfl differ⟩
         · rw [continue_loop_other _ _ _ _ (by intro _ _ same; cases same)]
         · rwa [continue_loop_other _ _ _ _ (by intro _ _ same; cases same)] at unsettled
@@ -287,29 +350,33 @@ theorem own_loop {state : State} {processId : PID} {task : Task Term} {transitio
         cases query
         case iterate =>
           refine ⟨fun iterates => by simp [Event.iterates] at iterates, fun unsettled => .inr ?_,
-            fun _ unsettled => ?_⟩ <;>
-            simpa [Event.unsettled] using continue_loop_unsettled _ _ _ _ _ unsettled
+            fun _ unsettled => ?_, fun _ marked picked =>
+              continue_loop_marks_forth _ _ _ _ _ marked (by simpa [Event.marks] using picked)⟩ <;>
+            simpa [Event.marks] using continue_loop_marks _ _ _ _ _ unsettled
         all_goals
           rw [continue_loop_other _ _ _ _ (by intro _ _ same; cases same)]
-          exact ⟨fun _ => rfl, .inl, fun iterates => by simp [Event.iterates] at iterates⟩
+          exact ⟨fun _ => rfl, .inl, fun iterates => by simp [Event.iterates] at iterates,
+          fun iterates => by simp [Event.iterates] at iterates⟩
     all_goals first
       | (simp at mem; done)
       | (simp only [List.mem_singleton] at mem; subst mem
          intro entry inside
          simp only [List.mem_singleton] at inside; subst inside
-         exact ⟨fun _ => ⟨fun _ => rfl, .inl, fun iterates => by simp [Event.iterates] at iterates⟩,
+         exact ⟨fun _ => ⟨fun _ => rfl, .inl, fun iterates => by simp [Event.iterates] at iterates,
+          fun iterates => by simp [Event.iterates] at iterates⟩,
            fun differ => absurd rfl differ⟩)
   | schedule options child next =>
     simp only [Task.own, List.mem_singleton] at mem; subst mem
     intro entry inside
     simp only [List.mem_cons, List.not_mem_nil, or_false] at inside
     rcases inside with rfl | rfl
-    · exact ⟨fun _ => ⟨fun _ => rfl, .inl, fun iterates => by simp [Event.iterates] at iterates⟩,
+    · exact ⟨fun _ => ⟨fun _ => rfl, .inl, fun iterates => by simp [Event.iterates] at iterates,
+          fun iterates => by simp [Event.iterates] at iterates⟩,
            fun differ => absurd rfl differ⟩
-    · refine ⟨fun same => ?_, fun _ => child_loop_settled loop⟩
+    · refine ⟨fun same => ?_, fun _ => child_loop_marks loop⟩
       have := congrArg List.length same
       simp [State.spawnWith, Kernel.append_eq] at this
-  | receive timeout select next =>
+  | receive timeout selector next =>
     simp only [Task.own] at mem
     repeat' split at mem
     all_goals first
@@ -317,16 +384,18 @@ theorem own_loop {state : State} {processId : PID} {task : Task Term} {transitio
       | (simp only [List.mem_singleton] at mem; subst mem
          intro entry inside
          simp only [List.mem_singleton] at inside; subst inside
-         exact ⟨fun _ => ⟨fun _ => rfl, .inl, fun iterates => by simp [Event.iterates] at iterates⟩,
+         exact ⟨fun _ => ⟨fun _ => rfl, .inl, fun iterates => by simp [Event.iterates] at iterates,
+          fun iterates => by simp [Event.iterates] at iterates⟩,
            fun differ => absurd rfl differ⟩)
   | error e => cases e <;> simp [Task.own, Task.returned, Task.ended] at mem <;> subst mem <;> simp
   | _ =>
-    simp [Task.own, Task.returned, Task.ended] at mem <;> subst mem <;> simp [Event.unsettled, Event.iterates]
+    simp [Task.own, Task.returned, Task.ended] at mem <;> subst mem <;> simp [Event.marks, Event.iterates]
 
 /-- Handling a signal keeps the turn a process's loop is in. -/
-theorem handle_loop {state : State} {processId : PID} {task : Task Term} {transition : Transition Term}
+theorem handle_loop {select : Term → Bool}
+    {state : State} {processId : PID} {task : Task Term} {transition : Transition Term}
     (mem : transition ∈ task.handle state processId) :
-    ∀ entry ∈ transition.tasks, entry.1 = processId ∧ entry.2.loop.unsettled = task.loop.unsettled := by
+    ∀ entry ∈ transition.tasks, entry.1 = processId ∧ entry.2.loop.marks select = task.loop.marks select := by
   obtain ⟨view, -, changed, -⟩ := Task.handle_change mem
   rw [changed]
   intro entry inside
@@ -380,7 +449,8 @@ theorem mem_rewriteTask {processId : PID} {change : Task Term → List (PID × T
 /-- A step leaves each process in the turn its loop was in, unless the step is
 the process's own starting its next turn, which it does with the state the
 step shows, and starts no process in a turn. -/
-theorem step_loop {state : State} {tasks : List (PID × Task Term)} {finished : Option (Except Exception Term)}
+theorem step_loop {select : Term → Bool}
+    {state : State} {tasks : List (PID × Task Term)} {finished : Option (Except Exception Term)}
     {key : Key} {event : Event} {state' : State} {tasks' : List (PID × Task Term)}
     {finished' : Option (Except Exception Term)} {exhausted' : Bool}
     (fresh : (Config.running state tasks finished false).Fresh)
@@ -388,17 +458,22 @@ theorem step_loop {state : State} {tasks : List (PID × Task Term)} {finished : 
       some (event, .running state' tasks' finished' exhausted'))
     {processId : PID} {task' : Task Term} (inside' : (processId, task') ∈ tasks') :
     (∃ task, (processId, task) ∈ tasks ∧
-      (event.iterates processId = false → task'.loop.unsettled = task.loop.unsettled) ∧
-      (task'.loop.unsettled = true → task.loop.unsettled = true ∨ event.unsettled = true) ∧
-      (key = .own processId → event.iterates processId = true → task'.loop.unsettled = true →
-        event.unsettled = true)) ∨
-    (task'.loop.unsettled = false ∧ ∀ task, (processId, task) ∉ tasks) := by
+      (event.iterates processId = false → task'.loop.marks select = task.loop.marks select) ∧
+      (task'.loop.marks select = true → task.loop.marks select = true ∨ event.marks select = true) ∧
+      (key = .own processId → event.iterates processId = true → task'.loop.marks select = true →
+        event.marks select = true) ∧
+      (key = .own processId → event.iterates processId = true → task.loop.marks select = true →
+        event.marks select = true → task'.loop.marks select = true)) ∨
+    (task'.loop.marks select = false ∧ ∀ task, (processId, task) ∉ tasks) := by
   have kept : (processId, task') ∈ tasks → key ≠ .own processId → ∃ task, (processId, task) ∈ tasks ∧
-      (event.iterates processId = false → task'.loop.unsettled = task.loop.unsettled) ∧
-      (task'.loop.unsettled = true → task.loop.unsettled = true ∨ event.unsettled = true) ∧
-      (key = .own processId → event.iterates processId = true → task'.loop.unsettled = true →
-        event.unsettled = true) :=
-    fun inside other => ⟨task', inside, fun _ => rfl, .inl, fun same => absurd same other⟩
+      (event.iterates processId = false → task'.loop.marks select = task.loop.marks select) ∧
+      (task'.loop.marks select = true → task.loop.marks select = true ∨ event.marks select = true) ∧
+      (key = .own processId → event.iterates processId = true → task'.loop.marks select = true →
+        event.marks select = true) ∧
+      (key = .own processId → event.iterates processId = true → task.loop.marks select = true →
+        event.marks select = true → task'.loop.marks select = true) :=
+    fun inside other => ⟨task', inside, fun _ => rfl, .inl, fun same => absurd same other,
+      fun same => absurd same other⟩
   cases key with
   | own other =>
     simp only [Config.stepOf, Option.bind_eq_some_iff, Option.map_eq_some_iff, Prod.mk.injEq] at found
@@ -417,8 +492,8 @@ theorem step_loop {state : State} {tasks : List (PID × Task Term)} {finished : 
       have lookup := lookup_of_splitAt split
       by_cases same : processId = other
       · subst same
-        obtain ⟨iterates, unsettled, settles⟩ := own rfl
-        exact .inl ⟨task, mem_of_klookup lookup, iterates, unsettled, fun _ => settles⟩
+        obtain ⟨iterates, unsettled, settles, forth⟩ := own rfl
+        exact .inl ⟨task, mem_of_klookup lookup, iterates, unsettled, fun _ => settles, fun _ => forth⟩
       · refine .inr ⟨child same, fun task₀ inside₀ => ?_⟩
         rcases Task.own_pids mem _ here with equal | ⟨equal, -⟩
         · exact same equal
@@ -440,7 +515,7 @@ theorem step_loop {state : State} {tasks : List (PID × Task Term)} {finished : 
       simp only at same
       subst same
       exact .inl ⟨task, mem_of_klookup (lookup_of_splitAt split), fun _ => unsettled, fun unsettled' =>
-        .inl (unsettled ▸ unsettled'), nofun⟩
+        .inl (unsettled ▸ unsettled'), nofun, nofun⟩
   | choose other index =>
     obtain ⟨task, domain, resume, value, lookup, -, -, -, applied⟩ := Config.stepOf_choose found
     simp only [Config.running.injEq] at applied
@@ -452,22 +527,23 @@ theorem step_loop {state : State} {tasks : List (PID × Task Term)} {finished : 
       have := klookup_of_mem fresh.1 inside₀
       rw [lookup] at this
       cases this
-      exact .inl ⟨task, mem_of_klookup lookup, fun _ => rfl, .inl, nofun⟩
+      exact .inl ⟨task, mem_of_klookup lookup, fun _ => rfl, .inl, nofun, nofun⟩
   | _ =>
     obtain ⟨state'', same⟩ := Config.stepOf_keeps rfl found
     simp only [Config.running.injEq] at same
     obtain ⟨-, rfl, -⟩ := same
     exact .inl (kept inside' nofun)
 
-/-- Whether a process of a configuration is in a turn its loop started with a
-state that has not settled. -/
-def _root_.Lynx.Concurrent.Config.Unsettled (config : Config Term) (processId : PID) : Prop :=
-  ∃ task, (processId, task) ∈ config.tasks ∧ task.loop.unsettled = true
+/-- Whether a process of a configuration is in a turn its loop started with an
+argument `select` picks. -/
+def _root_.Lynx.Concurrent.Config.Marked (select : Term → Bool) (config : Config Term) (processId : PID) : Prop :=
+  ∃ task, (processId, task) ∈ config.tasks ∧ task.loop.marks select = true
 
-theorem settled_iff {config : Config Term} : config.settled = false ↔ ∃ processId, config.Unsettled processId := by
+theorem settled_iff {config : Config Term} :
+    config.settled = false ↔ ∃ processId, config.Marked unsettledArgument processId := by
   rcases config with _ | ⟨state, tasks, finished, exhausted⟩
-  · simp [Config.settled, Config.Unsettled, Config.tasks]
-  · simp only [Config.settled, Kernel.all_eq, Config.Unsettled, Config.tasks]
+  · simp [Config.settled, Config.Marked, Config.tasks]
+  · simp only [Config.settled, Kernel.all_eq, Config.Marked, Config.tasks]
     constructor
     · intro unsettled
       obtain ⟨⟨processId, task⟩, inside, unsettled⟩ := List.all_eq_false.mp unsettled
@@ -476,8 +552,9 @@ theorem settled_iff {config : Config Term} : config.settled = false ↔ ∃ proc
       exact List.all_eq_false.mpr ⟨(processId, task), inside, by simp [unsettled]⟩
 
 /-- A configuration below another has its processes in turns started alike. -/
-theorem unsettled_below {counts : Counts} {config config' : Config Term} (below : ConfigBelow counts config config')
-    {processId : PID} : config.Unsettled processId ↔ config'.Unsettled processId := by
+theorem unsettled_below {select : Term → Bool}
+    {counts : Counts} {config config' : Config Term} (below : ConfigBelow counts config config')
+    {processId : PID} : config.Marked select processId ↔ config'.Marked select processId := by
   rcases config with _ | ⟨state, tasks, finished, exhausted⟩
   · exact absurd below id
   rcases config' with _ | ⟨state', tasks', finished', exhausted'⟩
@@ -488,15 +565,15 @@ theorem unsettled_below {counts : Counts} {config config' : Config Term} (below 
     obtain ⟨⟨other, task'⟩, inside', same, tasked⟩ := ListRel.mem tasksBelow _ inside
     simp only at same tasked
     subst same
-    exact ⟨task', inside', by rw [Loop.unsettled, ← tasked.argument]; exact unsettled⟩
+    exact ⟨task', inside', by rw [Loop.marks, ← tasked.argument]; exact unsettled⟩
   · rintro ⟨task', inside', unsettled⟩
     obtain ⟨⟨other, task⟩, inside, same, tasked⟩ := ListRel.mem' tasksBelow _ inside'
     simp only at same tasked
     subst same
-    exact ⟨task, inside, by rw [Loop.unsettled, tasked.argument]; exact unsettled⟩
+    exact ⟨task, inside, by rw [Loop.marks, tasked.argument]; exact unsettled⟩
 
-theorem refilled_unsettled {config config' : Config Term} (refilled : config.Refilled config')
-    {processId : PID} : config.Unsettled processId ↔ config'.Unsettled processId := by
+theorem refilled_unsettled {select : Term → Bool} {config config' : Config Term} (refilled : config.Refilled config')
+    {processId : PID} : config.Marked select processId ↔ config'.Marked select processId := by
   rcases config with _ | ⟨state, tasks, finished, exhausted⟩ <;>
     rcases config' with _ | ⟨state', tasks', finished', exhausted'⟩
   all_goals simp only [Config.Refilled] at refilled
@@ -504,10 +581,10 @@ theorem refilled_unsettled {config config' : Config Term} (refilled : config.Ref
   · cases refilled
   · cases refilled
   obtain ⟨-, related, -, -⟩ := refilled
-  have each : ∀ (task task' : Task Term), task.Refilled task' → task'.loop.unsettled = task.loop.unsettled := by
+  have each : ∀ (task task' : Task Term), task.Refilled task' → task'.loop.marks select = task.loop.marks select := by
     intro task task' refilled
     cases refilled with
-    | refill loops => simp only [Loop.unsettled, loops.argument]
+    | refill loops => simp only [Loop.marks, loops.argument]
   constructor
   · rintro ⟨task, inside, unsettled⟩
     obtain ⟨⟨other, task'⟩, inside', same, tasked⟩ := ListRel.mem related _ inside
@@ -522,39 +599,41 @@ theorem refilled_unsettled {config config' : Config Term} (refilled : config.Ref
 
 /-- A step that does not start a process's next turn keeps it in the turn it
 was in, if it keeps it running. -/
-theorem unsettled_forth {state : State} {tasks : List (PID × Task Term)} {finished : Option (Except Exception Term)}
+theorem unsettled_forth {select : Term → Bool}
+    {state : State} {tasks : List (PID × Task Term)} {finished : Option (Except Exception Term)}
     {key : Key} {event : Event} {next : Config Term} {forced : Bool}
     (fresh : (Config.running state tasks finished false).Fresh)
     (mem : (key, event, next, forced) ∈ (Config.running state tasks finished false).taggedSteps)
-    {processId : PID} (unsettled : (Config.running state tasks finished false).Unsettled processId)
-    (waits : event.iterates processId = false) (runs : next.Runs processId) : next.Unsettled processId := by
+    {processId : PID} (unsettled : (Config.running state tasks finished false).Marked select processId)
+    (waits : event.iterates processId = false) (runs : next.Runs processId) : next.Marked select processId := by
   have found := Config.stepOf_of_tagged fresh.1 mem
   obtain ⟨task, inside, unsettledT⟩ := unsettled
   rcases next with _ | ⟨state', tasks', finished', exhausted'⟩
   · obtain ⟨_, inside'⟩ := runs; cases inside'
   obtain ⟨task', inside'⟩ := runs
-  rcases step_loop fresh found inside' with ⟨task₀, inside₀, kept, -, -⟩ | ⟨-, missing⟩
+  rcases step_loop fresh found inside' with ⟨task₀, inside₀, kept, -, -, -⟩ | ⟨-, missing⟩
   · have same := (lookup_of_mem fresh.1 inside₀).symm.trans (lookup_of_mem fresh.1 inside)
     simp only [Option.some.injEq] at same
     subst same
     exact ⟨task', inside', by rw [kept waits]; exact unsettledT⟩
   · exact absurd inside (missing task)
 
-/-- A process in a turn it started with a state that has not settled after a
+/-- A process in a turn it started with an argument `select` picks after a
 step was before it, and the step did not start its next turn, unless the step
-starts a turn with a state that has not settled. -/
-theorem unsettled_back {state : State} {tasks : List (PID × Task Term)} {finished : Option (Except Exception Term)}
+starts a turn with an argument `select` picks. -/
+theorem unsettled_back {select : Term → Bool}
+    {state : State} {tasks : List (PID × Task Term)} {finished : Option (Except Exception Term)}
     {key : Key} {event : Event} {next : Config Term} {forced : Bool}
     (fresh : (Config.running state tasks finished false).Fresh)
     (mem : (key, event, next, forced) ∈ (Config.running state tasks finished false).taggedSteps)
-    {processId : PID} (unsettled : next.Unsettled processId) :
-    event.unsettled = true ∨
-      ((Config.running state tasks finished false).Unsettled processId ∧ event.iterates processId = false) := by
+    {processId : PID} (unsettled : next.Marked select processId) :
+    event.marks select = true ∨
+      ((Config.running state tasks finished false).Marked select processId ∧ event.iterates processId = false) := by
   have found := Config.stepOf_of_tagged fresh.1 mem
   obtain ⟨task', inside', unsettled'⟩ := unsettled
   rcases next with _ | ⟨state', tasks', finished', exhausted'⟩
   · cases inside'
-  rcases step_loop fresh found inside' with ⟨task, inside, kept, -, settles⟩ | ⟨settled, -⟩
+  rcases step_loop fresh found inside' with ⟨task, inside, kept, -, settles, -⟩ | ⟨settled, -⟩
   · cases iterates : event.iterates processId
     · exact .inr ⟨⟨task, inside, by rw [← kept iterates]; exact unsettled'⟩, rfl⟩
     · exact .inl (settles (tagged_iterates mem iterates).1 iterates unsettled')
@@ -562,10 +641,11 @@ theorem unsettled_back {state : State} {tasks : List (PID × Task Term)} {finish
 
 /-- Forced steps pending, none of which starts a process's next turn, keep it
 in the turn it was in, if they keep it running. -/
-theorem PendingChain.unsettled {elapsed : PID → Nat → Nat} {first last : Config Term} {pends : List Pend}
+theorem PendingChain.unsettled {select : Term → Bool}
+    {elapsed : PID → Nat → Nat} {first last : Config Term} {pends : List Pend}
     (pending : PendingChain first pends last) (reachable : first.Reachable elapsed) {processId : PID}
-    (unsettled : first.Unsettled processId) (waits : ∀ pend ∈ pends, pend.event.iterates processId = false)
-    (runs : last.Runs processId) : last.Unsettled processId := by
+    (unsettled : first.Marked select processId) (waits : ∀ pend ∈ pends, pend.event.iterates processId = false)
+    (runs : last.Runs processId) : last.Marked select processId := by
   induction pending with
   | nil => exact unsettled
   | @forced config next last pend rest processF kind mem busy rest' ih =>
@@ -575,7 +655,94 @@ theorem PendingChain.unsettled {elapsed : PID → Nat → Nat} {first last : Con
         (rest'.runs_back reachable' runs))
       (fun pend' inside => waits pend' (List.mem_cons_of_mem _ inside)) runs
 
+/-- A step keeps a process in a turn it started with an argument `select`
+picks, if it keeps it running, unless it starts the process's next turn with
+an argument `select` does not pick. -/
+theorem marked_step {select : Term → Bool} {state : State} {tasks : List (PID × Task Term)}
+    {finished : Option (Except Exception Term)} {key : Key} {event : Event} {next : Config Term} {forced : Bool}
+    (fresh : (Config.running state tasks finished false).Fresh)
+    (mem : (key, event, next, forced) ∈ (Config.running state tasks finished false).taggedSteps)
+    {processId : PID} (marked : (Config.running state tasks finished false).Marked select processId)
+    (picks : event.iterates processId = true → event.marks select = true) (runs : next.Runs processId) :
+    next.Marked select processId := by
+  have found := Config.stepOf_of_tagged fresh.1 mem
+  obtain ⟨task, inside, markedT⟩ := marked
+  rcases next with _ | ⟨state', tasks', finished', exhausted'⟩
+  · obtain ⟨_, inside'⟩ := runs; cases inside'
+  obtain ⟨task', inside'⟩ := runs
+  rcases step_loop fresh found inside' with ⟨task₀, inside₀, kept, -, -, forth⟩ | ⟨-, missing⟩
+  · have same := (lookup_of_mem fresh.1 inside₀).symm.trans (lookup_of_mem fresh.1 inside)
+    simp only [Option.some.injEq] at same
+    subst same
+    cases iterates : event.iterates processId
+    · exact ⟨task', inside', by rw [kept iterates]; exact markedT⟩
+    · exact ⟨task', inside', forth (tagged_iterates mem iterates).1 iterates markedT (picks iterates)⟩
+  · exact absurd inside (missing task)
+
+/-- Forced steps pending, none of which starts a process's next turn with an
+argument `select` does not pick, keep it in a turn it started with one it
+picks, if they keep it running. -/
+theorem PendingChain.marked {select : Term → Bool} {elapsed : PID → Nat → Nat} {first last : Config Term}
+    {pends : List Pend} (pending : PendingChain first pends last) (reachable : first.Reachable elapsed)
+    {processId : PID} (marked : first.Marked select processId)
+    (picks : ∀ pend ∈ pends, pend.event.iterates processId = true → pend.event.marks select = true)
+    (runs : last.Runs processId) : last.Marked select processId := by
+  induction pending with
+  | nil => exact marked
+  | @forced config next last pend rest processF kind mem busy rest' ih =>
+    obtain ⟨state, tasks, finished, rfl⟩ := Config.Reachable.running mem
+    have reachable' := reachable.step (Config.step_of_stepOf (reachable.stepOf mem))
+    exact ih reachable' (marked_step reachable.2 mem marked (picks pend List.mem_cons_self)
+        (rest'.runs_back reachable' runs))
+      (fun pend' inside => picks pend' (List.mem_cons_of_mem _ inside)) runs
+
+theorem lapsed_iff {config : Config Term} {processId : PID} :
+    config.lapsed processId = true ↔ config.Marked lapsedArgument processId := by
+  rcases config with _ | ⟨state, tasks, finished, exhausted⟩
+  · simp [Config.lapsed, Config.Marked, Config.tasks]
+  · simp only [Config.lapsed, Kernel.any_eq, List.any_eq_true, Bool.and_eq_true, Config.Marked, Config.tasks]
+    constructor
+    · rintro ⟨⟨other, task⟩, inside, same, lapsed⟩
+      have := (Kernel.pidEq_iff _ _).mp same
+      simp only at this
+      subst this
+      exact ⟨task, inside, lapsed⟩
+    · rintro ⟨task, inside, lapsed⟩
+      exact ⟨(processId, task), inside, (Kernel.pidEq_iff _ _).mpr rfl, lapsed⟩
+
 end Turns
+
+/-- A configuration a key covers in which a process is in a turn it started
+with an argument a selection that renaming keeps picks has the process, as the
+key names it, in such a turn there too. -/
+theorem marked_of_covered {select : Term → Bool} (keeps : Renaming.Keeps select)
+    {elapsed : PID → Nat → Nat} {roots : List (PID × Task Term)} {fixed : Fixed}
+    (ignores : ∀ processId processId' count, elapsed processId count = elapsed processId' count)
+    (rooted : ∀ ρ : Renaming, (∀ entry ∈ fixed.counts, ∀ n ≤ entry.2, ρ.count entry.1 n = n) → RootSwaps fixed.groups ρ →
+      ∀ origin root, roots.lookup origin = some root → ∃ root', roots.lookup (ρ.name origin) = some root' ∧
+        TaskRenamed ρ origin (ResultRenamed.Same ρ) root root')
+    {rootsR : List (PID × Task Term)} (rootsBelow : RootsBelow rootsR roots)
+    (rootsChoose : ∀ origin rootR root, rootsR.lookup origin = some rootR → roots.lookup origin = some root →
+      rootR.choosesNone = true → root.choosesNone = true)
+    {key : Canonical.Key} {ρ : Renaming} {config : Config Term} {hist : Hist}
+    (covered : CoveredAt elapsed rootsR fixed key ρ config hist)
+    {configK : Config Term} {histK : Hist} (rebuilt : configOf elapsed roots key = some (configK, histK))
+    {processId : PID} (unsettled : config.Marked select processId) :
+    ∃ processD, configK.Marked select processD ∧ ρ.name processD = processId := by
+  obtain ⟨reachable, explained, fitsK, state, tasks, finished, rfl, tasksV, permV, renamedK⟩ := covered
+  have readyV := Config.Reachable.perm reachable permV
+  obtain ⟨tasksX, stateD, tasksD, finishedD, rfl, timersD, tracks⟩ := Tracks.of_covered ignores rooted rootsBelow
+    rootsChoose readyV (Explained.perm explained permV) fitsK renamedK rebuilt
+  obtain ⟨task, inside, unsettledT⟩ := unsettled
+  obtain ⟨⟨processX, taskX⟩, insideX, sameX, belowX⟩ := ListRel.mem tracks.below _ (permV.mem_iff.mp inside)
+  simp only at sameX belowX
+  subst sameX
+  obtain ⟨⟨processD, taskD⟩, insideD, named, renamedD⟩ := ListRel.mem' tracks.renamed _ insideX
+  simp only at renamedD named
+  obtain ⟨related, -, -, -, loops⟩ := renamedD
+  refine ⟨processD, ⟨taskD, insideD, ?_⟩, named.symm⟩
+  rw [← loops.marks keeps, Loop.marks, ← belowX.argument]
+  exact unsettledT
 
 /-- A configuration a key covers in which a process is in a turn it started
 with a state that has not settled has the key's configuration not settled. -/
@@ -590,21 +757,10 @@ theorem settled_of_covered {elapsed : PID → Nat → Nat} {roots : List (PID ×
     {key : Canonical.Key} {ρ : Renaming} {config : Config Term} {hist : Hist}
     (covered : CoveredAt elapsed rootsR fixed key ρ config hist)
     {configK : Config Term} {histK : Hist} (rebuilt : configOf elapsed roots key = some (configK, histK))
-    {processId : PID} (unsettled : config.Unsettled processId) : configK.settled = false := by
-  obtain ⟨reachable, explained, fitsK, state, tasks, finished, rfl, tasksV, permV, renamedK⟩ := covered
-  have readyV := Config.Reachable.perm reachable permV
-  obtain ⟨tasksX, stateD, tasksD, finishedD, rfl, timersD, tracks⟩ := Tracks.of_covered ignores rooted rootsBelow
-    rootsChoose readyV (Explained.perm explained permV) fitsK renamedK rebuilt
-  obtain ⟨task, inside, unsettledT⟩ := unsettled
-  obtain ⟨⟨processX, taskX⟩, insideX, sameX, belowX⟩ := ListRel.mem tracks.below _ (permV.mem_iff.mp inside)
-  simp only at sameX belowX
-  subst sameX
-  obtain ⟨⟨processD, taskD⟩, insideD, -, renamedD⟩ := ListRel.mem' tracks.renamed _ insideX
-  simp only at renamedD
-  obtain ⟨related, -, -, -, loops⟩ := renamedD
-  refine settled_iff.mpr ⟨processD, taskD, insideD, ?_⟩
-  rw [← loops.unsettled, Loop.unsettled, ← belowX.argument]
-  exact unsettledT
+    {processId : PID} (unsettled : config.Marked unsettledArgument processId) : configK.settled = false := by
+  obtain ⟨processD, marked, -⟩ := marked_of_covered unsettledArgument_rename ignores rooted rootsBelow rootsChoose
+    covered rebuilt unsettled
+  exact settled_iff.mpr ⟨processD, marked⟩
 
 
 section Moves
@@ -864,7 +1020,8 @@ theorem Setting.progress (setting : Setting elapsed roots rootsR fixed computati
     (fair : ∀ actor start, (∀ k, start ≤ k → (trail.config k).Enables actor) →
       ∃ k, start ≤ k ∧ (trail.event k).actor = actor)
     {first : Micro} (valid : first.Valid trail elapsed rootsR fixed base seen) (empty : first.pends = [])
-    {clients : List PID} {certificate : Certificate} (verified : certificate.verify clients keys = true)
+    {clients : List PID} {certificate : Certificate}
+    (verified : certificate.verify (clientNodes clients) Edge.iterates keys = true)
     (clientsRenamed : ∀ ρ : Renaming, RootSwaps fixed.groups ρ → ∀ processId, ρ.name processId ∈ clients →
       processId ∈ clients)
     {client : PID} (member : client ∈ clients) (since : Nat)
@@ -878,7 +1035,8 @@ theorem Setting.progress (setting : Setting elapsed roots rootsR fixed computati
     ((valid i).1.shadowPath.steps.ready (setting.readyBase _)).1
   have runsShadow : ∀ i, i₀ ≤ i → (micro i).shadow.1.Runs client := fun i le =>
     runs_of_below (valid i).1.below (runs _ (late i le))
-  have noStops := Micro.no_stops setting valid moves fair runsShadow fun i le => waits _ (late i le)
+  have noStops := Micro.no_stops (select := fun _ => false) setting valid moves fair runsShadow
+    fun i le iterates => by rw [waits _ (late i le)] at iterates; cases iterates
   have runsCovered : ∀ i, i₀ ≤ i → (micro i).covered.1.Runs client := by
     intro i le
     apply Classical.byContradiction
@@ -923,8 +1081,10 @@ theorem Setting.progress (setting : Setting elapsed roots rootsR fixed computati
       obtain ⟨-, -, -, -, -, target, -⟩ := (along k).1
       rw [target, (reach k).2.2])
     (fun k => (entrySpec k).2.2.2.1)
-    (fun k => clientsRenamed _ (valid (linkAt k)).1.coveredAt.fits.rootSwaps _ (by
-      rw [(entrySpec k).2.2.2.2]; exact member))
+    (fun k => by
+      rw [clientNodes, Kernel.contains_eq, Kernel.pidBEq_eq, List.contains_iff_mem]
+      exact clientsRenamed _ (valid (linkAt k)).1.coveredAt.fits.rootSwaps _ (by
+        rw [(entrySpec k).2.2.2.2]; exact member))
     (fun k inside => by
       have name := (entrySpec k).2.2.2.2
       rcases (along k).2.2.1 _ inside with ⟨-, iterates⟩ | ⟨pend, mem, iterates⟩
@@ -935,7 +1095,7 @@ theorem Setting.progress (setting : Setting elapsed roots rootsR fixed computati
         have chain := (valid (linkAt k + 1)).1.pending
         rw [same] at chain
         obtain ⟨index, stops⟩ := Stops.of_iterates chain (reachable _)
-          (runsShadow _ (by have := linksLate k; omega)) iterates
+          (runsShadow _ (by have := linksLate k; omega)) iterates (marks_none _)
         rw [← same] at stops
         exact noStops _ (by have := linksLate k; omega) index stops)
     (fun k => by
@@ -950,6 +1110,146 @@ theorem Setting.progress (setting : Setting elapsed roots rootsR fixed computati
   exact setting.unfair fair valid moves taken empty linksAscend noEdgeBetween chosen (fun k => (entrySpec k).1)
     walked
 
+/-- No fair trail keeps a process, from some step on, in turns of its loop it
+started with a state its law's `infinitely_often` predicate rejects
+(`Lynx.Concurrent.Config.lapsed`), when a certificate of the product with the
+processes in such turns the search's keys verify says so. The trail never
+starts the process's next turn with a state the predicate accepts, as the
+configuration after it would not be in such a turn, so eventually no forced
+step pending does either, nor ends it (`Micro.no_stops`): the process is in
+such a turn at every configuration covered (`PendingChain.marked`), and at every
+key the moves reach, as the key names it (`marked_of_covered`). The moves along
+edges then walk the product, along edges that do not start its next turn with
+a state the predicate accepts, which keeps an actor able at every key and taken
+along none of its edges (`Certificate.walk`), which no fair trail does
+(`Setting.unfair`). -/
+theorem Setting.recurs (setting : Setting elapsed roots rootsR fixed computation base seen keys) {trail : Trail}
+    (fair : ∀ actor start, (∀ k, start ≤ k → (trail.config k).Enables actor) →
+      ∃ k, start ≤ k ∧ (trail.event k).actor = actor)
+    {first : Micro} (valid : first.Valid trail elapsed rootsR fixed base seen) (empty : first.pends = [])
+    {certificate : Certificate} (verified : certificate.verify lapsedNodes Edge.recurs keys = true)
+    {processId : PID} (since : Nat)
+    (lapsed : ∀ k, since ≤ k → (trail.config k).Marked lapsedArgument processId) : False := by
+  obtain ⟨micro, edgeAt, rfl, valid, moves, taken⟩ := Micro.moves setting valid
+  -- From some move on, the process is in such a turn at every shadow.
+  obtain ⟨i₀, big⟩ := Micro.n_unbounded setting valid moves (max since (micro 0).n)
+  have late : ∀ i, i₀ ≤ i → max since (micro 0).n ≤ (micro i).n := fun i le =>
+    Nat.le_trans big (Micro.n_mono moves le)
+  have reachable : ∀ i, (micro i).shadow.1.Reachable elapsed := fun i =>
+    ((valid i).1.shadowPath.steps.ready (setting.readyBase _)).1
+  have lapsedShadow : ∀ i, i₀ ≤ i → (micro i).shadow.1.Marked lapsedArgument processId := fun i le =>
+    (unsettled_below (valid i).1.below).mp (lapsed _ (by have := late i le; omega))
+  have runsShadow : ∀ i, i₀ ≤ i → (micro i).shadow.1.Runs processId := fun i le => by
+    obtain ⟨task, inside, -⟩ := lapsedShadow i le
+    exact ⟨task, inside⟩
+  -- The trail never starts the process's next turn with a state the predicate accepts.
+  have never : ∀ k, max since (micro 0).n ≤ k → (trail.event k).iterates processId = true →
+      (trail.event k).marks lapsedArgument = true := by
+    intro k le iterates
+    obtain ⟨i, -, atK, -⟩ := Micro.hits setting valid moves (show (micro 0).n ≤ k by omega)
+    have freshK := fresh_of_below (valid i).1.below
+      ((valid i).1.shadowPath.steps.ready (setting.readyBase _)).1.2
+    rw [atK] at freshK
+    obtain ⟨forced, mem⟩ := trail.tagged k
+    obtain ⟨state, tasks, finished, same⟩ := Config.Reachable.running mem
+    rw [same] at freshK mem
+    rcases unsettled_back freshK mem ((refilled_unsettled (trail.refilled k)).mpr
+        (lapsed (k + 1) (by omega))) with marked | ⟨-, waits⟩
+    · exact marked
+    · rw [waits] at iterates; cases iterates
+  have noStops := Micro.no_stops setting valid moves fair runsShadow fun i le => never _ (late i le)
+  -- So the process is in such a turn at every configuration covered, and at every key.
+  have named : ∀ i, i₀ ≤ i → ∀ configK histK, configOf elapsed roots (micro i).key = some (configK, histK) →
+      ∃ processD ∈ pidsOf configK, lapsedNodes configK processD = true ∧ (micro i).ρ.name processD = processId := by
+    intro i le configK histK rebuilt
+    have runsCovered : (micro i).covered.1.Runs processId := by
+      apply Classical.byContradiction
+      intro notRuns
+      obtain ⟨state, tasks, finished, same, -⟩ := (valid i).1.coveredAt.keyed
+      obtain ⟨index, stops⟩ := Stops.of_gone (valid i).1.pending (reachable i) (runsShadow i le) notRuns
+        ⟨state, tasks, finished, same⟩
+      exact noStops i le index stops
+    have picks : ∀ pend ∈ (micro i).pends, pend.event.iterates processId = true →
+        pend.event.marks lapsedArgument = true := by
+      intro pend inside iterates
+      cases marked : pend.event.marks lapsedArgument
+      · obtain ⟨before, after, same⟩ := List.append_of_mem inside
+        have chain := (valid i).1.pending
+        rw [same] at chain
+        obtain ⟨index, stops⟩ := Stops.of_iterates chain (reachable i) (runsShadow i le) iterates marked
+        rw [← same] at stops
+        exact absurd stops (noStops i le index)
+      · rfl
+    obtain ⟨processD, markedD, nameD⟩ := marked_of_covered lapsedArgument_rename setting.ignores setting.rooted
+      (setting.rootsBelow _) (setting.rootsChoose _) (valid i).1.coveredAt rebuilt
+      ((valid i).1.pending.marked (reachable i) (lapsedShadow i le) picks runsCovered)
+    refine ⟨processD, ?_, lapsed_iff.mpr markedD, nameD⟩
+    obtain ⟨task, insideD, -⟩ := markedD
+    rcases configK with _ | ⟨stateK, tasksK, finishedK, exhaustedK⟩
+    · cases insideD
+    · exact List.mem_map.mpr ⟨_, insideD, rfl⟩
+  -- The moves along edges, one after another, from then on.
+  obtain ⟨linkAt, linkStart, linked, linksAscend, noEdgeBetween⟩ := Micro.linksFrom taken i₀
+  have linksLate : ∀ k, i₀ ≤ linkAt k := by
+    intro k
+    induction k with
+    | zero => exact linkStart
+    | succ k ih => have := linksAscend k; omega
+  have reach := Micro.reach taken linksAscend noEdgeBetween
+  let edge : Nat → Edge := fun k => (edgeAt (linkAt k)).get (linked k)
+  have chosen : ∀ k, edgeAt (linkAt k) = some (edge k) := fun k => (Option.some_get _).symm
+  have along : ∀ k, Micro.Along trail elapsed roots keys (linkAt k) (micro (linkAt k)) (micro (linkAt k + 1)) (edge k) :=
+    fun k => by
+      have := taken (linkAt k)
+      rw [chosen k] at this
+      exact this
+  have each : ∀ k, ∃ entry : Config Term × List Edge × Hist × PID,
+      configOf elapsed roots (micro (linkAt k)).key = some (entry.1, entry.2.2.1) ∧
+      keys[(micro (linkAt k)).index]? = some (entry.1, able entry.1.taggedSteps, entry.2.1) ∧ edge k ∈ entry.2.1 ∧
+      entry.2.2.2 ∈ pidsOf entry.1 ∧ lapsedNodes entry.1 entry.2.2.2 = true ∧
+      (micro (linkAt k)).ρ.name entry.2.2.2 = processId := by
+    intro k
+    obtain ⟨configK, edges, ⟨histK, rebuilt⟩, foundK, edgeIn, -⟩ := (along k).1
+    obtain ⟨processD, inside, node, name⟩ := named (linkAt k) (linksLate k) configK histK rebuilt
+    exact ⟨(configK, edges, histK, processD), rebuilt, foundK, edgeIn, inside, node, name⟩
+  let entry := fun k => Classical.choose (each k)
+  have entrySpec := fun k => Classical.choose_spec (each k)
+  obtain ⟨first₀, actor, walked⟩ := Certificate.walk verified (fun k => (micro (linkAt k)).index)
+    (fun k => (entry k).2.2.2) edge (fun k => (entry k).1) (fun k => able (entry k).1.taggedSteps)
+    (fun k => (entry k).2.1) (fun k => (entrySpec k).2.1) (fun k => (entrySpec k).2.2.1)
+    (fun k => by
+      obtain ⟨-, -, -, -, -, target, -⟩ := (along k).1
+      rw [target, (reach k).2.2])
+    (fun k => (entrySpec k).2.2.2.1) (fun k => (entrySpec k).2.2.2.2.1)
+    (fun k inside => by
+      have name := (entrySpec k).2.2.2.2.2
+      rcases (along k).2.2.2.1 _ inside with ⟨step, recurs⟩ | ⟨pend, mem, recurs⟩
+      · rw [name] at recurs
+        simp only [Event.recurs, Bool.and_eq_true, Bool.not_eq_true'] at recurs
+        have le := late _ (linksLate k)
+        rw [never _ le recurs.1] at recurs
+        cases recurs.2
+      · rw [name] at recurs
+        simp only [Event.recurs, Bool.and_eq_true, Bool.not_eq_true'] at recurs
+        obtain ⟨before, after, same⟩ := List.append_of_mem mem
+        have chain := (valid (linkAt k + 1)).1.pending
+        rw [same] at chain
+        obtain ⟨index, stops⟩ := Stops.of_iterates chain (reachable _)
+          (runsShadow _ (by have := linksLate k; omega)) recurs.1 recurs.2
+        rw [← same] at stops
+        exact noStops _ (by have := linksLate k; omega) index stops)
+    (fun k => by
+      obtain ⟨-, -, -, -, -, -, names, -, pids⟩ := (along k).1
+      obtain ⟨rebuilt', -, -, inside', -, named'⟩ := entrySpec (k + 1)
+      rw [pidsOf_configOf rebuilt'] at inside'
+      obtain ⟨processId', found⟩ := pids _ (by rw [← (reach k).1]; exact inside')
+      have same := names _ _ found
+      rw [← (reach k).2.1, named', ← (entrySpec k).2.2.2.2.2] at same
+      rw [← Renaming.name_injective _ same] at found
+      exact found)
+  exact setting.unfair fair valid moves taken empty linksAscend noEdgeBetween chosen (fun k => (entrySpec k).1)
+    walked
+
 /-- A process that stays, from some step of a trail on, in a turn it started
 with a state that has not settled, when no step after it starts a turn with
 such a state: the processes in such turns only leave them from then on, and
@@ -959,7 +1259,7 @@ theorem Setting.unsettled_forever (setting : Setting elapsed roots rootsR fixed 
     (moves : ∀ i, Moves trail elapsed roots fixed seen keys i (micro i) (micro (i + 1)))
     {quietFrom : Nat} (quiet : ∀ k, quietFrom ≤ k → (trail.event k).unsettled = false)
     (states : ∀ since, ∃ k, since ≤ k ∧ (trail.config k).settled = false) :
-    ∃ start processId, ∀ k, start ≤ k → (trail.config k).Unsettled processId ∧
+    ∃ start processId, ∀ k, start ≤ k → (trail.config k).Marked unsettledArgument processId ∧
       (trail.event k).iterates processId = false := by
   let start := max quietFrom (micro 0).n
   -- Each configuration of the trail from the first move on is fresh: a shadow is above it.
@@ -975,26 +1275,27 @@ theorem Setting.unsettled_forever (setting : Setting elapsed roots rootsR fixed 
     rw [same] at freshK
     exact ⟨state, tasks, finished, same, freshK⟩
   -- A process in such a turn after a step was before it, and the step did not start its next one.
-  have back : ∀ k processId, start ≤ k → (trail.config (k + 1)).Unsettled processId →
-      (trail.config k).Unsettled processId ∧ (trail.event k).iterates processId = false := by
+  have back : ∀ k processId, start ≤ k → (trail.config (k + 1)).Marked unsettledArgument processId →
+      (trail.config k).Marked unsettledArgument processId ∧ (trail.event k).iterates processId = false := by
     intro k processId le unsettled
     obtain ⟨state, tasks, finished, same, freshK⟩ := fresh k le
     obtain ⟨forced, mem⟩ := trail.tagged k
     rw [same] at mem
-    rcases unsettled_back freshK mem ((refilled_unsettled (trail.refilled k)).mpr unsettled) with loud | kept
-    · rw [quiet k (by omega)] at loud; cases loud
+    rcases unsettled_back (select := unsettledArgument) freshK mem
+        ((refilled_unsettled (select := unsettledArgument) (trail.refilled k)).mpr unsettled) with loud | kept
+    · rw [show (trail.event k).marks unsettledArgument = false from quiet k (by omega)] at loud; cases loud
     · rw [same]; exact kept
-  have backs : ∀ d k processId, start ≤ k → (trail.config (k + d)).Unsettled processId →
-      (trail.config k).Unsettled processId := by
+  have backs : ∀ d k processId, start ≤ k → (trail.config (k + d)).Marked unsettledArgument processId →
+      (trail.config k).Marked unsettledArgument processId := by
     intro d
     induction d with
     | zero => exact fun _ _ _ unsettled => unsettled
     | succ d ih => exact fun k processId le unsettled => ih k processId le (back (k + d) processId (by omega) unsettled).1
   -- Some process is in such a turn from `start` on: otherwise each one leaves it, and none is later.
-  have forever : ∃ processId, ∀ k, start ≤ k → (trail.config k).Unsettled processId := by
+  have forever : ∃ processId, ∀ k, start ≤ k → (trail.config k).Marked unsettledArgument processId := by
     apply Classical.byContradiction
     intro none
-    have leaves : ∀ processId, ∃ k, start ≤ k ∧ ¬ (trail.config k).Unsettled processId := fun processId =>
+    have leaves : ∀ processId, ∃ k, start ≤ k ∧ ¬ (trail.config k).Marked unsettledArgument processId := fun processId =>
       Classical.byContradiction fun stays => none ⟨processId, fun k le =>
         Classical.byContradiction fun left => stays ⟨k, le, left⟩⟩
     let leave := fun processId => Classical.choose (leaves processId)
@@ -1115,7 +1416,7 @@ theorem Setting.settles (setting : Setting elapsed roots rootsR fixed computatio
           exact ⟨pend.tag, newer i (by omega) pend inside, e, chosenE, unsettledE unsettledP⟩
         | some e =>
           rw [chosenI] at takenI
-          obtain ⟨-, -, -, unsettledA, -⟩ := takenI
+          obtain ⟨-, -, -, -, unsettledA, -⟩ := takenI
           exact ⟨i, by omega, e, chosenI, unsettledA (by rw [atK, nextK]) (by rw [atK]; exact unsettled)⟩
       obtain ⟨i, le, e, chosenE, unsettledE⟩ := bad
       have : linkAt 0 ≤ linkAt m := by
@@ -1141,12 +1442,13 @@ theorem Setting.settles (setting : Setting elapsed roots rootsR fixed computatio
       have late : ∀ i, i₀ ≤ i → start ≤ (micro i).n := fun i le => Nat.le_trans big (Micro.n_mono moves le)
       have reachable : ∀ i, (micro i).shadow.1.Reachable elapsed := fun i =>
         ((valid i).1.shadowPath.steps.ready (setting.readyBase _)).1
-      have unsettledShadow : ∀ i, i₀ ≤ i → (micro i).shadow.1.Unsettled processId := fun i le =>
-        (unsettled_below (valid i).1.below).mp (stays _ (late i le)).1
+      have unsettledShadow : ∀ i, i₀ ≤ i → (micro i).shadow.1.Marked unsettledArgument processId := fun i le =>
+        (unsettled_below (select := unsettledArgument) (valid i).1.below).mp (stays _ (late i le)).1
       have runsShadow : ∀ i, i₀ ≤ i → (micro i).shadow.1.Runs processId := fun i le => by
         obtain ⟨task, inside, -⟩ := unsettledShadow i le
         exact ⟨task, inside⟩
-      have noStops := Micro.no_stops setting valid moves fair runsShadow fun i le => (stays _ (late i le)).2
+      have noStops := Micro.no_stops (select := fun _ => false) setting valid moves fair runsShadow
+        fun i le iterates => by rw [(stays _ (late i le)).2] at iterates; cases iterates
       have unsettledKey : ∀ i, i₀ ≤ i → ∀ configK histK,
           configOf elapsed roots (micro i).key = some (configK, histK) → configK.settled = false := by
         intro i le configK histK rebuilt
@@ -1164,7 +1466,7 @@ theorem Setting.settles (setting : Setting elapsed roots rootsR fixed computatio
           · obtain ⟨before, after, same⟩ := List.append_of_mem inside
             have chain := (valid i).1.pending
             rw [same] at chain
-            obtain ⟨index, stops⟩ := Stops.of_iterates chain (reachable i) (runsShadow i le) iterates
+            obtain ⟨index, stops⟩ := Stops.of_iterates chain (reachable i) (runsShadow i le) iterates (marks_none _)
             rw [← same] at stops
             exact absurd stops (noStops i le index)
         exact settled_of_covered setting.ignores setting.rooted (setting.rootsBelow _) (setting.rootsChoose _)
@@ -1190,8 +1492,8 @@ retimed to the time elapsed the search takes, the setting of the moves over
 the keys the search explored, with a first stage at the trail's start, and
 the verdict the check computed from those keys. -/
 theorem checked_trail {groups : List (List Nat)} {computation : Result Term} {accept stuck : Config Term → Bool}
-    {budget : Nat} {time : Nat → Nat} {clients : List PID} {settle : Bool} {stats : ProgressStats}
-    (verdict : progressCheck computation accept budget clients time stuck groups settle = .progresses stats)
+    {budget : Nat} {time : Nat → Nat} {clients : List PID} {settle recur : Bool} {stats : ProgressStats}
+    (verdict : progressCheck computation accept budget clients time stuck groups settle recur = .progresses stats)
     (equivariant : ∀ ρ : Renaming, RootSwaps groups ρ → Equivariant.Rel ρ [] computation computation)
     (alike : GhostsAlike computation time groups)
     (uncanceled : ∀ turns elapsed events config, Run (.start {} computation elapsed turns) events config →
@@ -1203,7 +1505,7 @@ theorem checked_trail {groups : List (List Nat)} {computation : Result Term} {ac
       (keys : List (Config Term × List Actor × List Edge)) (trail : Trail) (first : Micro) (m : Nat),
       Setting elapsed roots rootsR fixed computation base seen keys ∧ fixed.groups = groups ∧
       first.Valid trail elapsed rootsR fixed base seen ∧ first.pends = [] ∧
-      verdictOf clients settle keys.toArray = .progresses stats ∧
+      verdictOf clients settle recur keys.toArray = .progresses stats ∧
       (∀ actor start, (∀ k, start ≤ k → (trail.config k).Enables actor) →
         ∃ k, start ≤ k ∧ (trail.event k).actor = actor) ∧
       (∀ k, trail.config k = (path.config (m + k)).withElapsed elapsed) ∧
@@ -1467,8 +1769,8 @@ alike in every configuration the renamings of the search relate. The runs of
 the program, as the closure search proves, never cancel a timer yet to fire,
 whatever the time elapsed. -/
 theorem progress_sound {groups : List (List Nat)} {computation : Result Term} {accept stuck : Config Term → Bool}
-    {budget : Nat} {time : Nat → Nat} {clients : List PID} {settle : Bool}
-    (checks : progressChecked computation accept budget clients time stuck groups settle = true)
+    {budget : Nat} {time : Nat → Nat} {clients : List PID} {settle recur : Bool}
+    (checks : progressChecked computation accept budget clients time stuck groups settle recur = true)
     (equivariant : ∀ ρ : Renaming, RootSwaps groups ρ → Equivariant.Rel ρ [] computation computation)
     (alike : GhostsAlike computation time groups)
     (uncanceled : ∀ turns elapsed events config, Run (.start {} computation elapsed turns) events config →
@@ -1482,11 +1784,11 @@ theorem progress_sound {groups : List (List Nat)} {computation : Result Term} {a
   apply Classical.byContradiction
   intro starving
   simp only [not_exists, not_and, not_or, Bool.not_eq_false, Bool.not_eq_true] at starving
-  obtain ⟨stats, verdict⟩ : ∃ stats, progressCheck computation accept budget clients time stuck groups settle =
+  obtain ⟨stats, verdict⟩ : ∃ stats, progressCheck computation accept budget clients time stuck groups settle recur =
       .progresses stats := by
     unfold progressChecked at checks
     revert checks
-    cases progressCheck computation accept budget clients time stuck groups settle <;> simp
+    cases progressCheck computation accept budget clients time stuck groups settle recur <;> simp
   obtain ⟨elapsed, roots, rootsR, fixed, base, seen, keys, trail, first, m, setting, sameGroups, valid₀, empty,
     verdictK, fairT, trailConfig, trailEvent, starting⟩ := checked_trail verdict equivariant alike uncanceled path fair
     unspent
@@ -1513,8 +1815,8 @@ state that has settled (`Lynx.Concurrent.Config.settled`), when the progress
 check, with `settle`, finds so. The runs of the program, as the closure search
 proves, never cancel a timer yet to fire, whatever the time elapsed. -/
 theorem settle_sound {groups : List (List Nat)} {computation : Result Term} {accept stuck : Config Term → Bool}
-    {budget : Nat} {time : Nat → Nat} {clients : List PID}
-    (checks : progressChecked computation accept budget clients time stuck groups true = true)
+    {budget : Nat} {time : Nat → Nat} {clients : List PID} {recur : Bool}
+    (checks : progressChecked computation accept budget clients time stuck groups true recur = true)
     (equivariant : ∀ ρ : Renaming, RootSwaps groups ρ → Equivariant.Rel ρ [] computation computation)
     (alike : GhostsAlike computation time groups)
     (uncanceled : ∀ turns elapsed events config, Run (.start {} computation elapsed turns) events config →
@@ -1529,11 +1831,11 @@ theorem settle_sound {groups : List (List Nat)} {computation : Result Term} {acc
       cases settled : (path.config later).settled
       · exact absurd ⟨later, le, settled⟩ none
       · rfl⟩
-  obtain ⟨stats, verdict⟩ : ∃ stats, progressCheck computation accept budget clients time stuck groups true =
+  obtain ⟨stats, verdict⟩ : ∃ stats, progressCheck computation accept budget clients time stuck groups true recur =
       .progresses stats := by
     unfold progressChecked at checks
     revert checks
-    cases progressCheck computation accept budget clients time stuck groups true <;> simp
+    cases progressCheck computation accept budget clients time stuck groups true recur <;> simp
   obtain ⟨elapsed, roots, rootsR, fixed, base, seen, keys, trail, first, m, setting, -, valid₀, empty,
     verdictK, fairT, trailConfig, -, -⟩ := checked_trail verdict equivariant alike uncanceled path fair unspent
   obtain ⟨certificate, verified⟩ := verdictOf_settle verdictK
@@ -1543,5 +1845,38 @@ theorem settle_sound {groups : List (List Nat)} {computation : Result Term} {acc
     rw [trailConfig, show m + (later - m) = later by omega]
     revert unsettled
     rcases path.config later with _ | ⟨state, tasks, finished, exhausted⟩ <;> exact id
+
+/-- No process of a fair path of a program in which no loop runs out of
+turns stays, from some point on, in turns of its loop it started with a state
+its law's `infinitely_often` predicate rejects (`Lynx.Concurrent.Config.lapsed`),
+when the progress check, with `recur`, finds so. The runs of the program, as
+the closure search proves, never cancel a timer yet to fire, whatever the time
+elapsed. -/
+theorem recur_sound {groups : List (List Nat)} {computation : Result Term} {accept stuck : Config Term → Bool}
+    {budget : Nat} {time : Nat → Nat} {clients : List PID} {settle : Bool}
+    (checks : progressChecked computation accept budget clients time stuck groups settle true = true)
+    (equivariant : ∀ ρ : Renaming, RootSwaps groups ρ → Equivariant.Rel ρ [] computation computation)
+    (alike : GhostsAlike computation time groups)
+    (uncanceled : ∀ turns elapsed events config, Run (.start {} computation elapsed turns) events config →
+      config.uncanceled = true) :
+    ∀ turns elapsed (path : Path (.start {} computation elapsed (some turns))), path.Fair → path.Unspent →
+      ∀ processId index, ∃ later, index ≤ later ∧ (path.config later).lapsed processId = false := by
+  intro turns elapsedP path fair unspent processId index
+  apply Classical.byContradiction
+  intro lapsing
+  simp only [not_exists, not_and, Bool.not_eq_false] at lapsing
+  obtain ⟨stats, verdict⟩ : ∃ stats, progressCheck computation accept budget clients time stuck groups settle true =
+      .progresses stats := by
+    unfold progressChecked at checks
+    revert checks
+    cases progressCheck computation accept budget clients time stuck groups settle true <;> simp
+  obtain ⟨elapsed, roots, rootsR, fixed, base, seen, keys, trail, first, m, setting, -, valid₀, empty,
+    verdictK, fairT, trailConfig, -, -⟩ := checked_trail verdict equivariant alike uncanceled path fair unspent
+  obtain ⟨certificate, verified⟩ := verdictOf_recur verdictK
+  exact setting.recurs fairT valid₀ empty verified index fun k le => by
+    have := lapsing (m + k) (by omega)
+    rw [trailConfig]
+    revert this
+    rcases path.config (m + k) with _ | ⟨state, tasks, finished, exhausted⟩ <;> exact lapsed_iff.mp
 
 end Lynx.Concurrent.Closure

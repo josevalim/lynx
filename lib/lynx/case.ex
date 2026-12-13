@@ -465,6 +465,12 @@ defmodule Lynx.Case do
       must hold of the server's latest state from some point on, forever, in
       every fair run, and when a run ends (see "Unbounded turns and history").
 
+    * `:infinitely_often` (optional) — supported for laws with bounded
+      clients and unbounded turns, a keyword list mapping server names to
+      boolean expressions over `state` and `history`, as `:invariants`, which
+      must hold of the server's latest state again and again, in every fair
+      run, and when a run ends (see "Unbounded turns and history").
+
     * `:requires`, `:proof`, and `:trust` — as in `law/2`.
 
   ## Execution model
@@ -523,7 +529,8 @@ defmodule Lynx.Case do
 
   Unbounded turns allows us to prove `:invariants` hold however long the
   clients run as well as `:eventually_always` properties, which may be
-  false for a while and then become true forever (in every fair run).
+  false for a while and then become true forever (in every fair run), and
+  `:infinitely_often` properties, which must become true again and again.
   On the flip side, it imposes restrictions on the state, let's learn more.
 
   ## Unbounded turns and history
@@ -617,7 +624,7 @@ defmodule Lynx.Case do
   in practice.
 
   Server laws with unbounded turns support the following properties,
-  both stated over the server state and its history:
+  all stated over the server state and its history:
 
     * `:invariants` — holds of each server every time one of its callbacks
       returns.
@@ -627,6 +634,21 @@ defmodule Lynx.Case do
       server's state, as its latest callback returned it, satisfies the given
       expression, and so does the state a run that ends leaves the server in.
       This may be false for a while and then must become true forever.
+
+    * `:infinitely_often` — in every fair run, the server's state, as its
+      latest callback returned it, satisfies the given expression again and
+      again: whatever happened so far, it eventually does once more. A run
+      that ends must leave the server in a state that satisfies it.
+      It may keep alternating between holding and failing forever.
+
+  Use `:eventually_always` for systems that settle and `:infinitely_often` for
+  systems that never settle but keep coming back to a good state. A shop that
+  sells out settles with nothing reserved. A shop that restocks forever never
+  settles, but it can still state that its reservations are again and again
+  all resolved, with `infinitely_often: [shop: history.reserved == []]`.
+  Similarly, a lock may be taken and released forever, and
+  `infinitely_often: [lock: elem(state, 0) == nil]` states that it is free
+  again and again.
 
   > If you squint, the collector is a small model of the shop: as it
   > receives the same messages the server does. This is how specifications
@@ -720,8 +742,9 @@ defmodule Lynx.Case do
       with messages queued and keeps receiving more may never time out
 
   To check safety alone, give `fairness: false` in the bound:
-  `bound: [turns: :infinity, instances: n, fairness: false]`. Doing so will
-  give up the guarantees above and disable `:eventually_always` checks.
+  `bound: [turns: :infinity, instances: n, fairness: false]`. Doing so gives
+  up the guarantees above, so a law with `:eventually_always` or
+  `:infinitely_often` cannot set it.
   Note a stuck client will still fail the law though.
 
   ### Limitations and caveats
@@ -851,7 +874,15 @@ defmodule Lynx.Case do
     law_quote(law, data, definition)
   end
 
-  @law_options [:servers, :clients, :bound, :invariants, :eventually_always, :history]
+  @law_options [
+    :servers,
+    :clients,
+    :bound,
+    :invariants,
+    :eventually_always,
+    :infinitely_often,
+    :history
+  ]
 
   defp server_law_definition(env, call, opts) do
     {name, args, params} = law_call(env, call)
@@ -869,11 +900,11 @@ defmodule Lynx.Case do
       compile_error!(env, "server law arguments cannot be named #{param}")
     end
 
-    # Each invariant, and what the law states each server settles into, reads
-    # a server's state as `state`, validated against the servers as the law is
-    # encoded.
+    # Each invariant, and what the law states each server settles into or
+    # returns to, reads a server's state as `state`, validated against the
+    # servers as the law is encoded.
     predicates =
-      for key <- [:invariants, :eventually_always] do
+      for key <- [:invariants, :eventually_always, :infinitely_often] do
         predicates = Keyword.get(opts, key, [])
 
         if not (Keyword.keyword?(predicates) and
@@ -939,8 +970,9 @@ defmodule Lynx.Case do
       Map.new(entries, fn {key, helper, _} -> {key, helper} end)
       |> Map.put(:name, {name, Enum.map(params, &Lynx.var/1)})
 
-    # Each predicate is a helper, `name:invariants:server` or
-    # `name:eventually_always:server`, which the law names by server.
+    # Each predicate is a helper, `name:invariants:server`,
+    # `name:eventually_always:server` or `name:infinitely_often:server`, which
+    # the law names by server.
     {predicates, law} =
       Enum.flat_map_reduce(predicates, law, fn {key, predicates}, law ->
         kind = Atom.to_string(key)
