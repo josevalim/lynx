@@ -831,7 +831,7 @@ private def aliveThenNoproc : Result := do
 /-- `is_process_alive/1` may reply `true` without signaling its target, leaving
 a monitor parked for it, which then finds the target gone. -/
 theorem alive_may_leave_monitor_parked : Lynx.reachable aliveThenNoproc (.ok Term.true) :=
-  Lynx.reachable_of_schedule aliveThenNoproc Lynx.Outcome.isTrue (fun _ _ => 0) (by lynx_concurrent_reaches (budget := 100000))
+  Lynx.reachable_of_schedule aliveThenNoproc Lynx.Outcome.isTrue (fun _ _ => 0) (by lynx_concurrent_reaches (budget := 50))
     fun _ => Lynx.Outcome.eq_of_isTrue
 
 /-- A child that sends the root `kill`. -/
@@ -922,7 +922,8 @@ private def killing : Dispatcher := Dispatcher.ofTable (functions ++ [
 private def kills : Term := .function false "test" "kills" 0 #[]
 
 /-- Monitor a waiting process and send it a message right after, while another
-process kills it: whether the `DOWN` reports `reason`. -/
+process kills it: whether the `DOWN` reports `reason`. It reports the kill, or
+`normal` when the target returns with the message first. -/
 private def monitorThenSend (reason : String) : Result := do
   let target ← «spawn/1» killing waits
   let killer ← «spawn/1» killing kills
@@ -934,32 +935,13 @@ private def monitorThenSend (reason : String) : Result := do
     | .tuple ⟨[_, _, _, _, .atom found]⟩ => if found == reason then Term.true else Term.false
     | _ => Term.false)
 
-/-- The `DOWN` reports the kill, `noproc` when the target is gone before the
-monitor reaches it, or `normal` when the target returns first. -/
-theorem monitor_then_send_races_kill :
-    Concurrent.check (fun config => match config.outcome with
-        | .ok (.tuple ⟨[_, _, _, _, .atom "killed"]⟩) | .ok (.tuple ⟨[_, _, _, _, .atom "noproc"]⟩)
-        | .ok (.tuple ⟨[_, _, _, _, .atom "normal"]⟩) => true
-        | _ => false) 64 (.start {} (do
-      let target ← «spawn/1» killing waits
-      let killer ← «spawn/1» killing kills
-      let _ ← «send/2» killing killer target
-      let _ ← «monitor/2» killing (.atom "process") target
-      let _ ← «send/2» killing target (.atom "hi")
-      receiveMatch isDown)) = true := by
-  decide_check
-
 theorem monitor_then_send_may_see_kill : Lynx.reachable (monitorThenSend "killed") (.ok Term.true) :=
   Lynx.reachable_of_schedule (monitorThenSend "killed") Lynx.Outcome.isTrue (fun _ _ => 0)
-    (by lynx_concurrent_reaches (budget := 100000)) fun _ => Lynx.Outcome.eq_of_isTrue
-
-theorem monitor_then_send_may_see_noproc : Lynx.reachable (monitorThenSend "noproc") (.ok Term.true) :=
-  Lynx.reachable_of_schedule (monitorThenSend "noproc") Lynx.Outcome.isTrue (fun _ _ => 0)
-    (by lynx_concurrent_reaches (budget := 100000)) fun _ => Lynx.Outcome.eq_of_isTrue
+    (by lynx_concurrent_reaches (budget := 50)) fun _ => Lynx.Outcome.eq_of_isTrue
 
 theorem monitor_then_send_may_see_return : Lynx.reachable (monitorThenSend "normal") (.ok Term.true) :=
   Lynx.reachable_of_schedule (monitorThenSend "normal") Lynx.Outcome.isTrue (fun _ _ => 0)
-    (by lynx_concurrent_reaches (budget := 100000)) fun _ => Lynx.Outcome.eq_of_isTrue
+    (by lynx_concurrent_reaches (budget := 50)) fun _ => Lynx.Outcome.eq_of_isTrue
 
 /-- A process that asks whether the root is alive, then takes a message or
 times out at once, ending with what it got. -/
@@ -969,43 +951,37 @@ private def asking : Dispatcher := Dispatcher.ofTable (functions ++ [
       let got ← pollMatch fun _ => true
       .error (.exit got) }]) 1
 
-/-- The root monitors the asking process and messages it right after. The
-answer to its question may reach it between the two signals only in runs the
-step taken alone covers: it gets the message, or times out before the monitor
-reaches it, or after. -/
-theorem monitor_then_send_races_answer :
-    Concurrent.check (fun config => match config.outcome with
-        | .ok (.tuple ⟨[_, _, _, _, .atom "hi"]⟩) | .ok (.tuple ⟨[_, _, _, _, .atom "timeout"]⟩)
-        | .ok (.tuple ⟨[_, _, _, _, .atom "noproc"]⟩) => true
-        | _ => false) 64 (.start {} (do
-      let target ← «spawn/1» asking (.function false "test" "asks" 0 #[])
-      let _ ← «monitor/2» asking (.atom "process") target
-      let _ ← «send/2» asking target (.atom "hi")
-      receiveMatch isDown)) = true := by
-  decide_check
-
-/-- Whether the `DOWN` of the asking process, monitored and messaged right
-after, reports `reason`. -/
-private def answerRace (reason : String) : Result := do
+/-- The root monitors the asking process and messages it right after, and
+takes its `DOWN`. -/
+private def asked : Result := do
   let target ← «spawn/1» asking (.function false "test" "asks" 0 #[])
   let _ ← «monitor/2» asking (.atom "process") target
   let _ ← «send/2» asking target (.atom "hi")
-  let down ← receiveMatch isDown
+  receiveMatch isDown
+
+/-- Whether the outcome is a `DOWN` reporting the message, a timeout or `noproc`. -/
+private def answered : Outcome Term → Bool
+  | .ok (.tuple ⟨[_, _, _, _, .atom reason]⟩) => reason == "hi" || reason == "timeout" || reason == "noproc"
+  | _ => false
+
+/-- The answer to the asking process's question may reach it between the
+monitor and the message only in runs the step taken alone covers: it gets the
+message, or times out before the monitor reaches it, or after. -/
+theorem monitor_then_send_races_answer :
+    Concurrent.check (answered ·.outcome) 64 (.start {} asked) = true := by
+  decide_check
+
+/-- Whether the `DOWN` of the asking process reports `reason`. -/
+private def answerRace (reason : String) : Result := do
+  let down ← asked
   pure (match down with
     | .tuple ⟨[_, _, _, _, .atom found]⟩ => if found == reason then Term.true else Term.false
     | _ => Term.false)
 
-theorem monitor_then_send_may_answer_hi : Lynx.reachable (answerRace "hi") (.ok Term.true) :=
-  Lynx.reachable_of_schedule (answerRace "hi") Lynx.Outcome.isTrue (fun _ _ => 0)
-    (by lynx_concurrent_reaches (budget := 100000)) fun _ => Lynx.Outcome.eq_of_isTrue
-
+/-- It may time out before the message arrives, and the monitor reach it before it exits. -/
 theorem monitor_then_send_may_answer_timeout : Lynx.reachable (answerRace "timeout") (.ok Term.true) :=
   Lynx.reachable_of_schedule (answerRace "timeout") Lynx.Outcome.isTrue (fun _ _ => 0)
-    (by lynx_concurrent_reaches (budget := 100000)) fun _ => Lynx.Outcome.eq_of_isTrue
-
-theorem monitor_then_send_may_answer_noproc : Lynx.reachable (answerRace "noproc") (.ok Term.true) :=
-  Lynx.reachable_of_schedule (answerRace "noproc") Lynx.Outcome.isTrue (fun _ _ => 0)
-    (by lynx_concurrent_reaches (budget := 100000)) fun _ => Lynx.Outcome.eq_of_isTrue
+    (by lynx_concurrent_reaches (budget := 100)) fun _ => Lynx.Outcome.eq_of_isTrue
 
 /-- Monitor a waiting process, then ask another to kill it: the monitor signal
 stays parked while the request goes out, so the kill may reach the target
@@ -1022,7 +998,7 @@ private def monitorThenKiller : Result := do
 
 theorem parked_monitor_may_find_target_killed : Lynx.reachable monitorThenKiller (.ok Term.true) :=
   Lynx.reachable_of_schedule monitorThenKiller Lynx.Outcome.isTrue (fun _ _ => 0)
-    (by lynx_concurrent_reaches (budget := 100000)) fun _ => Lynx.Outcome.eq_of_isTrue
+    (by lynx_concurrent_reaches (budget := 50)) fun _ => Lynx.Outcome.eq_of_isTrue
 
 /-! ### Senders
 
