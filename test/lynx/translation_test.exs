@@ -645,6 +645,39 @@ defmodule Lynx.TranslationTest do
       assert {%{"value" => "a"}, %{"value" => "b"}} = {a, b}
       refute Map.has_key?(second, "invariant")
 
+      # What a law whose clients take any number of turns states each server
+      # settles into is encoded with the server as its invariant is.
+      settling = settling(law, b: :invariant)
+
+      files =
+        Translation.new()
+        |> Translation.add({"server.erl", server_core()})
+        |> Translation.add({"client.erl", client_core()})
+        |> Translation.add({"laws.erl", laws})
+        |> Translation.verify(:laws, [settling])
+        |> Translation.assemble()
+
+      assert [
+               %{
+                 "server" => %{
+                   "servers" => [
+                     %{
+                       "invariant" => %{"name" => "invariant"},
+                       "eventually_always" => %{"name" => "invariant", "purity" => "pure"}
+                     },
+                     second
+                   ]
+                 }
+               }
+             ] =
+               for(
+                 %{"contents" => contents} <- files,
+                 %{"kind" => "theorem"} = law <- contents,
+                 do: law
+               )
+
+      refute Map.has_key?(second, "eventually_always")
+
       concurrent =
         cerl("""
         -module(laws).
@@ -661,8 +694,13 @@ defmodule Lynx.TranslationTest do
         invariant(_, State, _History) -> put(last, State), true.
         """)
 
-      for {laws, purity} <- [{concurrent, "concurrent"}, {sequential, "sequential"}] do
-        assert_raise CompileError, ~r/invariant invariant may only .* but it is #{purity}$/, fn ->
+      for {laws, purity} <- [{concurrent, "concurrent"}, {sequential, "sequential"}],
+          {law, what} <- [
+            {law, ":invariants"},
+            {Map.delete(%{settling | servers: [b: {:server, nil}]}, :invariants),
+             ":eventually_always"}
+          ] do
+        assert_raise CompileError, ~r/#{what} invariant may only .* but it is #{purity}$/, fn ->
           Translation.new()
           |> Translation.add({"server.erl", server_core()})
           |> Translation.add({"client.erl", client_core()})
@@ -758,7 +796,22 @@ defmodule Lynx.TranslationTest do
              "law law runs servers, so no variable may be named state"},
             {Map.drop(law, [:servers, :clients, :bound]),
              "law law :invariants must map names in its :servers to function names, " <>
-               "got: [counter: :invariant]"}
+               "got: [counter: :invariant]"},
+            {settling(law, other: :invariant),
+             "law law :eventually_always must map names in its :servers to function names, " <>
+               "got: {:other, :invariant}"},
+            {Map.put(law, :eventually_always, counter: :invariant),
+             "law law :eventually_always requires bound [turns: :infinity, instances: n], " <>
+               "without fairness: false"},
+            {%{settling(law, counter: :invariant) | bound: :infinity},
+             "law law :eventually_always requires bound [turns: :infinity, instances: n], " <>
+               "without fairness: false"},
+            {%{
+               settling(law, counter: :invariant)
+               | bound: [turns: :infinity, instances: 2, fairness: false]
+             },
+             "law law :eventually_always requires bound [turns: :infinity, instances: n], " <>
+               "without fairness: false"}
           ] do
         assert_raise ArgumentError, message, fn ->
           Translation.verify(translation, :laws, [law])
@@ -2437,6 +2490,13 @@ defmodule Lynx.TranslationTest do
     path = String.to_charlist(directory)
     assert :code.add_patha(path) == true
     on_exit(fn -> :code.del_path(path) end)
+  end
+
+  # A law over any number of turns stating what its servers settle into.
+  defp settling(law, settles) do
+    law
+    |> Map.delete(:ensures)
+    |> Map.merge(%{bound: [turns: :infinity, instances: 2], eventually_always: settles})
   end
 
   defp server_core do

@@ -298,6 +298,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Concurrent.Config.reaches",
   "Lynx.Concurrent.Config.running",
   "Lynx.Concurrent.Config.runs",
+  "Lynx.Concurrent.Config.settled",
   "Lynx.Concurrent.Config.start",
   "Lynx.Concurrent.Config.successors",
   "Lynx.Concurrent.Equivariant.Holds",
@@ -311,7 +312,9 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Concurrent.Event",
   "Lynx.Concurrent.Event.actor",
   "Lynx.Concurrent.Event.iterates",
+  "Lynx.Concurrent.Event.unsettled",
   "Lynx.Concurrent.Loop.spent",
+  "Lynx.Concurrent.Loop.unsettled",
   "Lynx.Concurrent.MemoHint",
   "Lynx.Concurrent.MemoHint.explore",
   "Lynx.Concurrent.MemoHint.hit",
@@ -400,6 +403,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Servers.GenServer.Callbacks.invariant",
   "Lynx.Servers.GenServer.Callbacks.mk",
   "Lynx.Servers.GenServer.Callbacks.publishes",
+  "Lynx.Servers.GenServer.Callbacks.settles",
   "Lynx.Servers.GenServer.Callbacks.«handle_call/3»",
   "Lynx.Servers.GenServer.Callbacks.«handle_cast/2»",
   "Lynx.Servers.GenServer.Callbacks.«handle_continue/2»",
@@ -470,6 +474,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Servers.GenServer.instRenamesAction",
   "Lynx.Servers.GenServer.instRenamesAnswer",
   "Lynx.Servers.GenServer.instRenamesStarted",
+  "Lynx.Servers.GenServer.iterating",
   "Lynx.Servers.GenServer.list",
   "Lynx.Servers.GenServer.observed",
   "Lynx.Servers.GenServer.procStop",
@@ -541,6 +546,8 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Servers.serversCarry",
   "Lynx.Servers.serversOk",
   "Lynx.Servers.settled",
+  "Lynx.Servers.settles",
+  "Lynx.Servers.settling",
   "Lynx.Servers.spawnRole",
   "Lynx.Servers.spawnRoles",
   "Lynx.Servers.startServers",
@@ -574,7 +581,7 @@ public declarations outside it, which proofs are about, and those the docs and
 the runner name. Proofs that unfold the model may still name counted ones. -/
 private def kernelNamespace : String := "Lynx.Concurrent."
 
-private def expectedKernelCount : Nat := 609
+private def expectedKernelCount : Nat := 612
 
 private def sorted (items : List String) : Array String :=
   (items.mergeSort (fun left right => left < right)).toArray

@@ -23,15 +23,13 @@ servers. -/
 @[expose] def clientsOf (servers clients : Nat) : List PID :=
   (List.range clients).map fun client => [servers + client + 1]
 
-/-- A law's runs are safe, and its clients progress in every fair path
-(`progressing`), when the progress check (`Lynx.Concurrent.Closure.progressCheck`)
-finds that they do, accepting only configurations that are safe and never read
-the time a timer yet to fire had left, and finding those without steps done,
-with the root's equivariance and ghosts as `safely_of_closed` needs them. -/
-theorem progressing_of_closed {computation : Result} {servers : Nat} {roles : List Nat} {budget : Nat}
+/-- `progressing_of_closed`, whether or not the check also finds that the
+servers' states settle. -/
+private theorem progressing_of_checked {computation : Result} {servers : Nat} {roles : List Nat} {budget : Nat}
+    {settle : Bool}
     (checks : Closure.progressChecked computation
       (fun config => safe servers roles.sum config && config.uncanceled) budget (clientsOf servers roles.sum)
-      (stuck := done servers roles.sum) (groups := roleGroups servers roles) = true)
+      (stuck := done servers roles.sum) (groups := roleGroups servers roles) (settle := settle) = true)
     (equivariant : ∀ ρ : Renaming, (∀ n, (∀ group ∈ roleGroups servers roles, n ∉ group) → ρ.number [] n = n) →
       Equivariant.Rel ρ [] computation computation := by lynx_injected_root_equivariant)
     (alike : Closure.GhostsAlike computation (fun _ => 0) (roleGroups servers roles) := by lynx_injected_ghosts_alike) :
@@ -63,6 +61,39 @@ theorem progressing_of_closed {computation : Result} {servers : Nat} {roles : Li
       exact ⟨n - servers - 1, by omega, by simp only [List.cons.injEq, and_true]; omega⟩
     · have fixed := swaps.2 n fun group inside member => inGroup ⟨group, inside, member⟩
       exact ⟨client', lt', by rw [← fixed, number]⟩
+
+/-- A law's runs are safe, and its clients progress in every fair path
+(`progressing`), when the progress check (`Lynx.Concurrent.Closure.progressCheck`)
+finds that they do, accepting only configurations that are safe and never read
+the time a timer yet to fire had left, and finding those without steps done,
+with the root's equivariance and ghosts as `safely_of_closed` needs them. -/
+theorem progressing_of_closed {computation : Result} {servers : Nat} {roles : List Nat} {budget : Nat}
+    (checks : Closure.progressChecked computation
+      (fun config => safe servers roles.sum config && config.uncanceled) budget (clientsOf servers roles.sum)
+      (stuck := done servers roles.sum) (groups := roleGroups servers roles) = true)
+    (equivariant : ∀ ρ : Renaming, (∀ n, (∀ group ∈ roleGroups servers roles, n ∉ group) → ρ.number [] n = n) →
+      Equivariant.Rel ρ [] computation computation := by lynx_injected_root_equivariant)
+    (alike : Closure.GhostsAlike computation (fun _ => 0) (roleGroups servers roles) := by lynx_injected_ghosts_alike) :
+    progressing servers roles computation :=
+  progressing_of_checked checks equivariant alike
+
+/-- A law's runs are safe, its clients progress in every fair path
+(`progressing_of_closed`), and its servers' states settle (`settles`), when
+the progress check, with `settle`, finds so. -/
+theorem settling_of_closed {computation : Result} {servers : Nat} {roles : List Nat} {budget : Nat}
+    (checks : Closure.progressChecked computation
+      (fun config => safe servers roles.sum config && config.uncanceled) budget (clientsOf servers roles.sum)
+      (stuck := done servers roles.sum) (groups := roleGroups servers roles) (settle := true) = true)
+    (equivariant : ∀ ρ : Renaming, (∀ n, (∀ group ∈ roleGroups servers roles, n ∉ group) → ρ.number [] n = n) →
+      Equivariant.Rel ρ [] computation computation := by lynx_injected_root_equivariant)
+    (alike : Closure.GhostsAlike computation (fun _ => 0) (roleGroups servers roles) := by lynx_injected_ghosts_alike) :
+    settling servers roles computation := by
+  have closes := Closure.closed_of_progressChecked checks
+  refine ⟨progressing_of_checked checks equivariant alike, ?_⟩
+  intro turns elapsed path fair unspent
+  exact Closure.settle_sound checks (fun ρ swaps => equivariant ρ swaps.2) alike
+    (fun turns elapsed events config run => (accepted_of_closed_groups _ closes (roleGroups_clients servers roles)
+      equivariant alike turns elapsed events config run).2.1) turns elapsed path fair unspent
 
 end Lynx.Servers
 

@@ -46,6 +46,10 @@ structure Callbacks where
   the events of its conversation, most recent first, or what the law's
   collector keeps of them (`holds`). -/
   invariant : Option (Term → Term → Result) := none
+  /-- Not a callback: what a law states the server's state and history settle
+  into (`eventually_always`), which the server returns at the start of each
+  turn of its loop (`iterating`). -/
+  settles : Option (Term → Term → Result) := none
   /-- Not a callback: whether the server records its states for a law whose
   checks read them at the end (`holds`). -/
   publishes : Bool := false
@@ -445,18 +449,35 @@ return is handled as `handle_info/2`'s is. -/
     run dispatcher server (handleContinue server.callbacks continuation server.state)
       (replied dispatcher server next (.tuple #[.atom "continue", continuation]))
 
-/-- A turn of the server loop, given `{State, Action}`: act, and
-start the next turn with the state and action the server continues with. Each
-turn starts with `Request.iterate`, so that a check compares servers between
-messages by their states. The loop is bounded by `bound` turns, which `serve`
-makes enough for its fuel. -/
+/-- Start a turn of the server loop with the state and action the server
+continues with, `{State, Action}`. For a law that states what the server's
+states settle into (`Callbacks.settles`), the turn starts with what the
+predicate returns of the state and the history the server keeps, if any,
+`{State, Action, Verdict}`, which shows in the step
+(`Lynx.Concurrent.Event.unsettled`). -/
+@[expose] def iterating (callbacks : Callbacks) (fuel : Nat) (state : Term) (action : Action)
+    (next : Term → Result) : Result :=
+  match callbacks.settles with
+  | none => .request (.iterate fuel (.tuple #[state, action.toTerm])) next
+  | some settles =>
+    let start (history : Term) : Result := do
+      let verdict ← settles state history
+      .request (.iterate fuel (.tuple #[state, action.toTerm, verdict])) next
+    if callbacks.histories then .get fun env => start (historyOf env.recorded).1 else start .nil
+
+/-- A turn of the server loop, given `{State, Action}`, or
+`{State, Action, Verdict}` (`iterating`): act, and start the next turn with the
+state and action the server continues with. Each turn starts with
+`Request.iterate`, so that a check compares servers between messages by their
+states. The loop is bounded by `bound` turns, which `serve` makes enough for
+its fuel. -/
 @[expose] def turn (dispatcher : Dispatcher) (server : Server) : Nat → Term → Result
   | 0, _ => .error .exhausted
-  | bound + 1, .tuple ⟨[state, action]⟩ =>
+  | bound + 1, .tuple ⟨[state, action]⟩ | bound + 1, .tuple ⟨[state, action, _]⟩ =>
     match Action.ofTerm action with
     | some action =>
       act dispatcher { server with state } (fun state action =>
-        .request (.iterate 0 (.tuple #[state, action.toTerm])) (turn dispatcher server bound)) action
+        iterating server.callbacks 0 state action (turn dispatcher server bound)) action
     | none => .error .exhausted
   | _ + 1, _ => .error .exhausted
 
@@ -468,8 +489,7 @@ and then waits forever (`Loop.idle`), which no run of a law ends in
 (`Lynx.Servers.settled`). -/
 @[expose] def serve (dispatcher : Dispatcher) (server : Server) (action : Action) : Result :=
   match depth dispatcher with
-  | fuel + 1 =>
-    .request (.iterate fuel (.tuple #[server.state, action.toTerm])) (turn dispatcher server (fuel + 1))
+  | fuel + 1 => iterating server.callbacks fuel server.state action (turn dispatcher server (fuel + 1))
   | 0 => .error
     (Exception.exhaustedBy
       "the depth ran out, as each receive and each call of a function value takes one level; prove the law at a larger depth")

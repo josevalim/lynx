@@ -141,6 +141,8 @@ histories, take the renamed steps. -/
     Rel ρ owner (terminate reason state) (terminate (reason.rename ρ) (state.rename ρ))) ∧
   (∀ invariant, callbacks.invariant = some invariant → ∀ owner state history,
     Rel ρ owner (invariant state history) (invariant (state.rename ρ) (history.rename ρ))) ∧
+  (∀ settles, callbacks.settles = some settles → ∀ owner state history,
+    Rel ρ owner (settles state history) (settles (state.rename ρ) (history.rename ρ))) ∧
   (∀ collector, callbacks.collector = some collector → collector.Equivariant ρ)
 
 /-- Callbacks stay equivariant with another collector that is. -/
@@ -149,7 +151,7 @@ theorem Callbacks.Equivariant.collected {ρ : Renaming} {callbacks : Callbacks} 
     (collected : ∀ found, collector = some found → found.Equivariant ρ) :
     ({ callbacks with publishes, histories, collector } : Callbacks).Equivariant ρ :=
   ⟨equivariant.1, equivariant.2.1, equivariant.2.2.1, equivariant.2.2.2.1, equivariant.2.2.2.2.1,
-    equivariant.2.2.2.2.2.1, equivariant.2.2.2.2.2.2.1, collected⟩
+    equivariant.2.2.2.2.2.1, equivariant.2.2.2.2.2.2.1, equivariant.2.2.2.2.2.2.2.1, collected⟩
 
 theorem observed.equivariant {ρ : Renaming} (callbacks : Callbacks) (owner : PID) (state : Term) {next next' : Result} (rest : Rel ρ owner next next') :
     Rel ρ owner (observed callbacks state next) (observed callbacks (state.rename ρ) next') := by
@@ -202,7 +204,7 @@ theorem initialHistory.equivariant {ρ : Renaming} {callbacks : Callbacks} (equi
     cases init : collector.«init/1» with
     | none => exact rel_error (by simp [Renaming.exception, Term.rename_atom])
     | some init' =>
-      obtain ⟨fixed, inits, -⟩ := equivariant.2.2.2.2.2.2.2 collector found
+      obtain ⟨fixed, inits, -⟩ := equivariant.2.2.2.2.2.2.2.2 collector found
       have related := inits init' init owner collector.argument
       rwa [fixed] at related
 
@@ -217,7 +219,7 @@ theorem collect.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant
     unfold callback
     cases collect : collector.«collect/2» with
     | none => exact rel_error (by simp [Renaming.exception, Term.rename_atom])
-    | some collect' => exact (equivariant.2.2.2.2.2.2.2 collector found).2.2 collect' collect owner event history
+    | some collect' => exact (equivariant.2.2.2.2.2.2.2.2 collector found).2.2 collect' collect owner event history
 
 theorem collectFresh.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant : callbacks.Equivariant ρ)
     (owner : PID) : ∀ history fresh : Term,
@@ -614,6 +616,32 @@ theorem act.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Dispatcher)
 theorem Action.ofTerm.equivariant (ρ : Renaming) (term : Term) :
     TRel ρ (Action.ofTerm term) (Action.ofTerm (term.rename ρ)) := by
   lynx_injected_equivariant
+
+theorem iterating.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant : callbacks.Equivariant ρ)
+    (owner : PID) (fuel : Nat) (state : Term) (action : Action) {next next' : Term → Result}
+    (rest : ∀ argument, Rel ρ owner (next argument) (next' (argument.rename ρ))) :
+    Rel ρ owner (iterating callbacks fuel state action next)
+      (iterating callbacks fuel (state.rename ρ) (Renames.rename ρ action) next') := by
+  unfold iterating
+  cases found : callbacks.settles with
+  | none =>
+    exact rel_request (by simp [Renaming.request, Term.rename_tuple, Term.renameList_cons]) fun _ => rest _
+  | some settles =>
+    have start : ∀ history, Rel ρ owner
+        (do
+          let verdict ← settles state history
+          .request (.iterate fuel (.tuple #[state, action.toTerm, verdict])) next)
+        (do
+          let verdict ← settles (state.rename ρ) (history.rename ρ)
+          .request (.iterate fuel (.tuple #[state.rename ρ, (Renames.rename ρ action).toTerm, verdict])) next') :=
+      fun history => rel_bind (equivariant.2.2.2.2.2.2.2.1 settles found owner state history) fun verdict =>
+        rel_request (by simp [Renaming.request, Term.rename_tuple, Term.renameList_cons]) fun _ => rest _
+    dsimp only
+    split
+    · refine rel_get fun env _ => ?_
+      simp only [Renaming.envOf, historyOf_rename]
+      exact start _
+    · exact start .nil
 
 theorem turn.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Dispatcher)
     (dispatching : dispatcher.Equivariant ρ) (server : Server) (equivariant : server.callbacks.Equivariant ρ) :

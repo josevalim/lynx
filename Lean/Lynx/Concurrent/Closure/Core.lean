@@ -1752,12 +1752,13 @@ theorem continue_below {α β : Type} {query : Request} {next : Term → Result 
   cases query
   case iterate fuel argument =>
     have notTurning := turning fuel argument rfl
+    have arguments := loops.continue_argument (.iterate fuel argument) next value
     cases loops with
     | top => exact absurd trivial notTurning
     | turns body le =>
-      rename_i remaining remaining'
+      rename_i remaining remaining' _
       cases remaining with
-      | zero => exact .idle (.inl rfl) (by simp [Loop.continue, Loop.spent]) (.inl rfl)
+      | zero => exact .idle (.inl rfl) (by simp [Loop.continue, Loop.spent]) (.inl rfl) arguments
       | succ => exact absurd trivial notTurning
     | withinNone => exact .same (.withinSome _)
     | withinSome remaining =>
@@ -1824,7 +1825,7 @@ private theorem replay_below_idle {α : Type} (elapsed : PID → Nat → Nat) {t
   | @same β computation finish wait loop loop' loops =>
     cases loops <;> cases computation <;> cases wait <;> simp only [Task.replay, Input.eraseTurns] <;>
       first
-        | exact .idle (.inl rfl) (by simp [Loop.spent]) (.inl rfl)
+        | exact .idle (.inl rfl) (by simp [Loop.spent]) (.inl rfl) rfl
         | exact .same (.top _ _ ‹_›)
         | exact .same .withinNone
         | exact .same (.withinSome _)
@@ -1873,8 +1874,8 @@ theorem replay_wait_below {α : Type} (elapsed : PID → Nat → Nat) {task task
     cases below <;> exact ⟨.rfl, _, _, _, rfl⟩
   obtain ⟨-, c, w, l, rfl⟩ := result
   rcases waits with rfl | rfl
-  · exact .idle (.inr rfl) below.spent waiting
-  · exact .idle (.inr rfl) below.spent waiting
+  · exact .idle (.inr rfl) below.spent waiting below.argument
+  · exact .idle (.inr rfl) below.spent waiting below.argument
 
 /-- A process replaying its history as keys hold it, from a root above its
 own, is above the process replaying it as it took it in. -/
@@ -2149,7 +2150,7 @@ theorem replay_rename (elapsed : PID → Nat → Nat) (ignores : ∀ processId p
         cases query
         case iterate fuel argument₀ =>
           cases loops with
-          | top => exact ⟨related, nexts argument, finishes, .none, .turns _ nexts⟩
+          | top => exact ⟨related, nexts argument, finishes, .none, .turns _ argument nexts⟩
           | _ => exact renamed₀
         all_goals cases loops <;> exact renamed₀
       | _ => cases loops <;> exact renamed₀
@@ -2158,8 +2159,8 @@ theorem replay_rename (elapsed : PID → Nat → Nat) (ignores : ∀ processId p
     subst counted
     rw [renameInput_turn]
     cases loops with
-    | turns _ bodies =>
-      cases waits <;> cases computes <;> exact ⟨related, bodies argument, finishes, .none, .turns _ bodies⟩
+    | turns _ _ bodies =>
+      cases waits <;> cases computes <;> exact ⟨related, bodies argument, finishes, .none, .turns _ argument bodies⟩
     | _ => cases waits <;> cases computes <;> exact renamed₀
 
 /-- A state key renamed, with the time elapsed, when it does not depend on the
@@ -2485,7 +2486,7 @@ theorem loopInput_below {β : Type} {loop loop' : Loop β} (loops : LoopBelow .p
   cases loops with
   | top => rfl
   | turns body le =>
-    rename_i remaining remaining'
+    rename_i remaining remaining' _
     cases remaining with
     | zero => cases remaining' <;> rfl
     | succ => cases remaining' with
@@ -2706,7 +2707,7 @@ theorem taggedStep_below {counts counts' : Counts} {α : Type} {state : State} {
           exact ⟨_, _, by rw [eq_of_mem_splits split]; exact List.mem_append_right _ List.mem_cons_self,
             by rw [eq_of_mem_splits split']; exact List.mem_append_right _ List.mem_cons_self,
             ownInput_same state processId (loops.mono steps.positive)⟩⟩
-    | idle waits spent fresh =>
+    | idle waits spent fresh argument =>
       rcases waits with rfl | rfl
       · simp only [Task.own, State.request, List.mem_singleton] at possible
         subst possible
@@ -2715,7 +2716,7 @@ theorem taggedStep_below {counts counts' : Counts} {α : Type} {state : State} {
         rw [eq_of_mem_splits split']
         simp only [Transition.apply, normal, Kernel.append_eq, Option.orElse, Bool.false_eq_true, ↓reduceIte]
         simp only [List.append_assoc, List.singleton_append]
-        exact ⟨rfl, befores.append (.cons ⟨rfl, .idle (.inr rfl) spent fresh⟩ afters), rfl, rfl⟩
+        exact ⟨rfl, befores.append (.cons ⟨rfl, .idle (.inr rfl) spent fresh argument⟩ afters), rfl, rfl⟩
       · simp [Task.own] at possible
   · -- a choice
     obtain ⟨⟨transition, index⟩, possible, rfl, rfl, rfl, -⟩ := choose
@@ -2746,7 +2747,7 @@ theorem taggedStep_below {counts counts' : Counts} {α : Type} {state : State} {
     have handled : ListRel (TransitionBelow counts') (task.handle state processId) (task'.handle state processId) := by
       cases tasked with
       | same loops => exact handle_same state processId (loops.mono steps.weaker)
-      | idle waits spent fresh => exact handle_idle_below state processId waits spent fresh
+      | idle waits spent fresh argument => exact handle_idle_below state processId waits spent fresh argument
     obtain ⟨transition', possible', transitioned⟩ := ListRel.mem handled _ possible
     exact .inl ⟨_, _, by
       simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
@@ -5959,7 +5960,7 @@ theorem choosesNone_replay_wait {α : Type} (elapsed : PID → Nat → Nat) (tas
 no values. -/
 theorem choosesNone_replay_idle {α : Type} (elapsed : PID → Nat → Nat) {task : Task α} (looping : task.Looping)
     (argument : Term) : (task.replay elapsed (.idle argument)).choosesNone = true := by
-  obtain ⟨remaining, body, same⟩ := looping
+  obtain ⟨remaining, body, argument₀, same⟩ := looping
   rcases task with ⟨computation, finish, wait, loop⟩
   cases loop <;> simp only [Loop.turns.injEq, reduceCtorEq] at same
   cases computation <;> cases wait <;> rfl

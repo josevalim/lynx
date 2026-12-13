@@ -543,34 +543,129 @@ private def starvingRun (fixed : Fixed) (seen : Std.HashMap Canonical.Key Nat) (
     | _, _ => none
   | _, _ => none
 
+/-- A run that is again and again where a process is in a turn it started with
+a state that has not settled: the steps from `start` to the first key of
+`loop`, and those of a loop back to it, first along an edge inside the
+strongly connected component of the keys of `loop` that leaves a key whose
+configuration is not settled or along which a process starts such a turn,
+then through every other key of it. Gives where the loop starts with them. -/
+private def unsettledRun (fixed : Fixed) (seen : Std.HashMap Canonical.Key Nat) (start : Config Term × Hist)
+    (keys : Array (Config Term × List Actor × List Edge)) (loop : List Nat) :
+    Option (List Event × List Event × Config Term) :=
+  match loop with
+  | [] => none
+  | key :: _ =>
+  let edgesOf := fun key => (keys.getD key (start.1, [], [])).2.2
+  let settled := (keys.getD key (start.1, [], [])).1.settled
+  let successors := fun key => ((edgesOf key).filter (loop.contains ·.target)).map (·.target)
+  match (edgesOf key).find? fun edge => (edge.unsettled || !settled) && loop.contains edge.target with
+  | none => none
+  | some first =>
+  -- A tour of the component from the first edge's target, back to the key.
+  let tour := (loop.filter (· != first.target)).foldl (init := some (first.target, ([] : List Nat)))
+    fun tour node => tour.bind fun (current, steps) =>
+      if current == node then some (current, steps) else
+      (shortestPath successors current node).map fun path => (node, steps ++ path)
+  let stem := if key == 0 then some [] else
+    shortestPath (fun key => (edgesOf key).map (·.target)) 0 key
+  match tour, stem with
+  | some (last, steps), some stem =>
+    let back := if last == key then some [] else shortestPath successors last key
+    match back, replay fixed seen start (stem.map fun target (edge : Edge) => edge.target == target) [] with
+    | some back, some (stemEvents, reached, reachedHist) =>
+      let picks := (fun (edge : Edge) => (edge.unsettled || !settled) && edge.target == first.target) ::
+        (steps ++ back).map fun target (edge : Edge) => edge.target == target
+      (replay fixed seen (reached, reachedHist) picks []).map fun (loopEvents, _) => (stemEvents, loopEvents, reached)
+    | _, _ => none
+  | _, _ => none
+
+/-- A process of a configuration in a turn it started with a state that has
+not settled, and that state. -/
+private def unsettledServer (config : Config Term) : Option (PID × Term) :=
+  config.tasks.findSome? fun (pid, task) =>
+    if task.loop.unsettled then
+      match task.loop.argument with
+      | some (.tuple ⟨[state, _, _]⟩) => some (pid, state)
+      | _ => none
+    else none
+
+/-- The process and the state of the first step of `events` that starts a
+turn with a state that has not settled (`Lynx.Concurrent.Event.unsettled`). -/
+private def unsettledStep (events : List Event) : Option (PID × Term) :=
+  events.findSome? fun event =>
+    if event.unsettled then
+      match event with
+      | .request processId (.iterate _ (.tuple ⟨[state, _, _]⟩)) (some _) => some (processId, state)
+      | _ => none
+    else none
+
+/-- A run of a law that can go no further, as the closure search finds when it
+accepts every configuration without steps whose servers' states have not
+settled, in a configuration without steps that `stuck` rejects: its steps, and
+a server it stops with in a state that has not settled, with that state. -/
+private def endingRun (computation : Result Term) (accept stuck : Config Term → Bool) (budget : Nat)
+    (time : Nat → Nat) (groups : List (List Nat)) : Option (List Event × Option (PID × Term)) :=
+  Closure.withStart computation time groups true none (fun checked found => if checked then found else none)
+    fun elapsed roots fixed startKey =>
+      let relaxed := fun config => stuck config || !config.settled
+      match Closure.explore elapsed roots fixed accept relaxed budget (budget + 1) [startKey]
+          (({} : Std.HashMap Canonical.Key Nat).insert startKey 0) with
+      | none => none
+      | some seen =>
+        let ordered := seen.fold (init := Array.replicate seen.size none) fun ordered key index =>
+          ordered.set! index (some key)
+        match ordered.toList.mapM fun (key : Option Canonical.Key) =>
+            key.bind (Closure.edgesOf elapsed roots fixed seen) with
+        | none => none
+        | some keys =>
+          let keys := keys.toArray
+          match (List.range keys.size).find? fun index =>
+              match keys[index]? with
+              | some (config, _, edges) => edges.isEmpty && config.taggedSteps.isEmpty && !stuck config
+              | none => false with
+          | none => none
+          | some index =>
+            let path := if index == 0 then some [] else
+              shortestPath (fun key => ((keys.getD key (.start {} (.ok .nil), [], [])).2.2).map (·.target)) 0 index
+            match path, Closure.started computation elapsed with
+            | some path, some config@(.running _ tasks _ _) =>
+              (replay fixed seen (config, Hist.initial tasks) (path.map fun target (edge : Edge) => edge.target == target)
+                []).map fun (events, reached, _) => (events, unsettledServer reached)
+            | _, _ => none
+
 /-- Why the progress check of a law (`Lynx.Concurrent.Closure.progressCheck`),
-given the same arguments, does not find that every client progresses: a client
-that starves, with a run to a loop in which it neither ends nor starts its next
-turn, or that the closure search did not close, or that the certificate found
-does not hold, or `none` when every client progresses. -/
+given the same arguments, does not find that every client progresses, and,
+with `settle`, that every fair path is, from some point on, where every
+server's state has settled: a client that starves, with a run to a loop in
+which it neither ends nor starts its next turn, or a run to a loop in which a
+server is again and again in a state its law's `eventually_always` rejects, a
+run that can go no further with a server in such a state, or that the closure
+search did not close, or that the certificate found does not hold, or `none`
+when the check finds so. -/
 def reportProgress (computation : Result Term) (accept : Config Term → Bool) (budget : Nat)
     (clients : List PID) (time : Nat → Nat := fun _ => 0) (stuck : Config Term → Bool := fun _ => true)
-    (groups : List (List Nat) := []) : Option String :=
+    (groups : List (List Nat) := []) (settle : Bool := false) : Option String :=
   let unexplored := s!"The progress check's closure search did not close. It fails, as \
     `Lynx.Servers.safely_of_closed` does, when a configuration it reaches is not accepted, or when it finds \
     more than its budget of {budget} keys: give it a larger budget, as `(budget := n)`."
-  -- One exploration, for the verdict and the run, as `progressCheck` computes it.
-  Closure.withStart computation time groups true (some unexplored)
-    (fun checked report => if checked then report else some unexplored)
+  -- One exploration, for the verdict and the run, as `progressCheck` computes it, or `none` when the
+  -- closure search does not close.
+  let report := Closure.withStart computation time groups true none
+    (fun checked report => if checked then report else none)
     fun elapsed roots fixed startKey =>
       match Closure.explore elapsed roots fixed accept stuck budget (budget + 1) [startKey]
           (({} : Std.HashMap Canonical.Key Nat).insert startKey 0) with
-      | none => some unexplored
+      | none => none
       | some seen =>
         let ordered := seen.fold (init := Array.replicate seen.size none) fun ordered key index =>
           ordered.set! index (some key)
         match ordered.toList.mapM fun (key : Option Canonical.Key) => key.bind (Closure.edgesOf elapsed roots fixed seen) with
-        | none => some unexplored
+        | none => none
         | some keys =>
-          match Closure.productVerdict clients keys.toArray with
-          | .progresses _ => none
-          | .unexplored => some unexplored
-          | .uncertified => some "The progress check found no client that starves, but the certificate it found \
+          match Closure.verdictOf clients settle keys.toArray with
+          | .progresses _ => some none
+          | .unexplored => none
+          | .uncertified => some <| some "The progress check found no client that starves, but the certificate it found \
               does not hold, which is a bug of the check."
           | .starves stats client loop =>
             let header := s!"The progress check, over {stats.keys} keys, found that a client may wait forever in \
@@ -580,7 +675,7 @@ def reportProgress (computation : Result Term) (accept : Config Term → Bool) (
               | some config@(.running _ tasks _ _) =>
                 starvingRun fixed seen (config, Hist.initial tasks) (keys.toArray.map (·.2.2)) client loop
               | _ => none
-            match found with
+            some <| match found with
             | some (pid, stem, cycle) =>
               some <| "\n".intercalate ([s!"The progress check, over {stats.keys} keys, found that client \
                   {showPid pid} may wait forever in a fair run, neither ending nor starting its next turn. The run \
@@ -590,6 +685,39 @@ def reportProgress (computation : Result Term) (accept : Config Term → Bool) (
                   actor that stays able throughout without ever being taken. A loop through all of them, which \
                   the run may repeat forever:"] ++ numberedEvents cycle)
             | none => some header
+          | .unsettles stats loop =>
+            let header := s!"The progress check, over {stats.keys} keys, found that a server may be, again and \
+              again in a fair run, in a state its law's `eventually_always` rejects: in the loop of the keys {loop}."
+            let found := match Closure.started computation elapsed with
+              | some config@(.running _ tasks _ _) =>
+                unsettledRun fixed seen (config, Hist.initial tasks) keys.toArray loop
+              | _ => none
+            some <| match found with
+            | some (stem, cycle, reached) =>
+              let named := match unsettledServer reached, unsettledStep cycle with
+                | some (pid, state), _ | none, some (pid, state) =>
+                  s!"server {showPid pid} is again and again in the state {showTerm state}"
+                | none, none => "a server is again and again in a state"
+              some <| "\n".intercalate ([s!"The progress check, over {stats.keys} keys, found a fair run in which \
+                  {named}, which its law's `eventually_always` rejects, with the history it keeps, if any. The \
+                  run takes these steps:"] ++ numberedEvents stem ++
+                [s!"and then stays forever among {loop.length} configurations, up to renaming pids and \
+                  references, where the check found no actor that stays able throughout without ever being taken. \
+                  A loop through all of them, which the run may repeat forever:"] ++ numberedEvents cycle)
+            | none => some header
+  match report with
+  | some report => report
+  | none =>
+    -- A run that can go no further with a server's state not settled, which the closure search rejects.
+    let ending := if !settle then none else
+      (endingRun computation accept stuck budget time groups).map fun (events, server) =>
+        let named := match server with
+          | some (pid, state) => s!"server {showPid pid} in the state {showTerm state}"
+          | none => "a server in a state"
+        "\n".intercalate ([s!"A run of the law can go no further with {named}, which its law's \
+          `eventually_always` rejects, with the history it keeps, if any. The run takes these steps:"] ++
+          numberedEvents events)
+    some (ending.getD unexplored)
 
 end Progress
 

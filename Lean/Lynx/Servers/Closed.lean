@@ -40,17 +40,22 @@ a client starts, that takes the last turn the call depth gives it
   | .start .. => true
 
 /-- Whether a process may be left once a law's run has nothing left to do:
-the root, or a server waiting in its loop (`Lynx.Concurrent.Task.inLoop`). -/
+the root, or a server waiting in its loop (`Lynx.Concurrent.Task.inLoop`), in
+a turn it started with a state that has settled, for a law that states what
+its servers' states settle into (`Lynx.Concurrent.Loop.unsettled`). -/
 @[expose] def left (servers : Nat) (entry : PID × Concurrent.Task Term) : Bool :=
-  entry.1 == [] || ((List.range servers).any (fun server => entry.1 == [server + 1]) && entry.2.inLoop)
+  entry.1 == [] || ((List.range servers).any (fun server => entry.1 == [server + 1]) && entry.2.inLoop &&
+    !entry.2.loop.unsettled)
 
 /-- Whether a configuration of a law with `servers` servers and `clients`
 clients has nothing left to do once it has no steps: the root started every
 server and client, every client ended, and the processes left are the root,
-still running, and the servers, each waiting in its loop for its next message. One with no steps
-otherwise deadlocks, as when a server's `c:GenServer.init/1` never returns,
-every client waits for a reply that never comes, a server waits in a
-callback, or a process a server or client started waits forever. -/
+still running, and the servers, each waiting in its loop for its next message,
+with a state that has settled, for a law that states what it settles into. One
+with no steps otherwise deadlocks, as when a server's `c:GenServer.init/1` never
+returns, every client waits for a reply that never comes, a server waits in a
+callback, or a process a server or client started waits forever, or ends with
+a server whose state has not settled. -/
 @[expose] def done (servers clients : Nat) : Config Term → Bool
   | .running state tasks _ _ => (state.process []).children == servers + clients && tasks.any (·.1 == []) &&
       ((List.range clients).all fun client => !tasks.any (·.1 == [servers + client + 1])) &&
@@ -86,6 +91,26 @@ def progresses (servers : Nat) (roles : List Nat) (computation : Result) : Prop 
 fair path (`progresses`). -/
 def progressing (servers : Nat) (roles : List Nat) (computation : Result) : Prop :=
   safely servers roles computation ∧ progresses servers roles computation
+
+/-- In every fair path (`Lynx.Concurrent.Path.Fair`) along which no loop runs
+out of turns (`Lynx.Concurrent.Path.Unspent`), from some point on, always, the
+state of every server of a law satisfies what the law states it settles into:
+every configuration is settled (`Lynx.Concurrent.Config.settled`), as no server
+is in a turn of its loop it started with a state its law's `eventually_always`
+predicate, given the state and the server's history, does not return `true`
+of. Each server of such a law starts each turn with what the predicate
+returned, which its turn keeps (`Lynx.Servers.GenServer.turn`), so its state
+is the one its latest callback returned. A run that ends does so with its
+servers' states settled (`done`). -/
+def settles (computation : Result) : Prop :=
+  ∀ (turns : Nat) elapsed (path : Path (.start {} computation elapsed (some turns))), path.Fair → path.Unspent →
+    ∃ index, ∀ later, index ≤ later → (path.config later).settled = true
+
+/-- A law's runs are safe, ending only with its servers' states settled, its
+clients make progress in every fair path (`progressing`), and its servers'
+states settle in every fair path (`settles`). -/
+def settling (servers : Nat) (roles : List Nat) (computation : Result) : Prop :=
+  progressing servers roles computation ∧ settles computation
 
 /-- The groups of a law's clients the closure search permutes: the instances
 of each role with more than one, which the root spawns in turn after its
@@ -377,11 +402,15 @@ private theorem left_renamed (servers : Nat) {ρ : Renaming}
   obtain ⟨pid, task⟩ := entry
   obtain ⟨pid', task'⟩ := entry'
   obtain ⟨rfl, tasked⟩ := renamed
-  simp only [left, Bool.or_eq_true, Bool.and_eq_true, List.any_eq_true, List.mem_range, beq_iff_eq] at left' ⊢
-  rcases left' with root | ⟨⟨server, inside, same⟩, inLoop⟩
+  simp only [left, Bool.or_eq_true, Bool.and_eq_true, List.any_eq_true, List.mem_range, beq_iff_eq,
+    Bool.not_eq_true'] at left' ⊢
+  rcases left' with root | ⟨⟨⟨server, inside, same⟩, inLoop⟩, settled⟩
   · subst root; exact .inl (Renaming.name_nil ρ)
   · subst same
-    refine .inr ⟨⟨server, inside, ?_⟩, inLoop_renamed tasked inLoop⟩
+    have same : task'.loop.unsettled = task.loop.unsettled := by
+      obtain ⟨_, _, _, _, loops⟩ := tasked
+      exact loops.unsettled
+    refine .inr ⟨⟨⟨server, inside, ?_⟩, inLoop_renamed tasked inLoop⟩, by rw [same]; exact settled⟩
     show [ρ.number [] server.succ] = _
     rw [serverFixed server inside]
 
@@ -403,10 +432,10 @@ private theorem done_below (servers clients : Nat) {config config' : Config Term
   obtain ⟨same, below⟩ := related
   simp only at same below
   subst same
-  simp only [left, Bool.or_eq_true, Bool.and_eq_true] at left' ⊢
-  rcases left' with root | ⟨server, inLoop⟩
+  simp only [left, Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at left' ⊢
+  rcases left' with root | ⟨⟨server, inLoop⟩, settled⟩
   · exact .inl root
-  · exact .inr ⟨server, inLoop_below below inLoop⟩
+  · exact .inr ⟨⟨server, inLoop_below below inLoop⟩, by rw [Loop.unsettled, below.argument]; exact settled⟩
 
 /-- What a renaming that fits a configuration's state and permutes each group
 of the root's clients among itself does to the configuration, while the root

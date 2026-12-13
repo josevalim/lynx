@@ -45,7 +45,7 @@ private def «gate:server/2» (dispatcher : Dispatcher) (turns instances : Term)
   root dispatcher [⟨.atom "gate", .atom "gate", gate, .nil⟩] [⟨.atom "visitors", visitor, .nil⟩]
     (count turns) (count instances) true
 
-private def «gate:invariant:gate/1» (state : Term) : Except Exception Term :=
+private def «gate:invariants:gate/1» (state : Term) : Except Exception Term :=
   match state with
   | .integer n => .ok (if 0 ≤ n then Term.true else .atom "false")
   | _ => .ok (.atom "false")
@@ -72,7 +72,7 @@ No run where a server records a state that breaks its invariant was found, explo
 -/
 #guard_msgs in
 example : ∀ depth : Nat, ∀ turns instances : Term,
-    invariably [fun state => «gate:invariant:gate/1» state = Except.ok Term.true]
+    invariably [fun state => «gate:invariants:gate/1» state = Except.ok Term.true]
       (Lynx.apply «gate:server/2» [] depth turns instances) := by
   lynx_counterexample
 

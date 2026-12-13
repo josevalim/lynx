@@ -44,7 +44,7 @@ private def «countdown:server/3» (dispatcher : Dispatcher) (start turns instan
     [⟨.atom "callers", caller, .nil⟩] (count turns) (count instances) true
 
 /-- The counter's invariant as the runner states it: a nonnegative count. -/
-private def «countdown:invariant:counter/2» (_start state : Term) : Except Exception Term :=
+private def «countdown:invariants:counter/2» (_start state : Term) : Except Exception Term :=
   match state with
   | .integer n => .ok (if 0 ≤ n then Term.true else .atom "false")
   | _ => .ok (.atom "false")
@@ -75,14 +75,14 @@ error: Found a schedule where counter records a state that breaks its invariant,
 -/
 #guard_msgs in
 example : ∀ depth : Nat, ∀ turns instances : Term,
-    invariably [fun state => «countdown:invariant:counter/2» (.integer 1) state = Except.ok Term.true]
+    invariably [fun state => «countdown:invariants:counter/2» (.integer 1) state = Except.ok Term.true]
       (Lynx.apply «countdown:server/3» [] depth (.integer 1) turns instances) := by
   lynx_counterexample
 
 /-- error: counter's init/1 returns a state that breaks its invariant, -1. -/
 #guard_msgs in
 example : ∀ depth : Nat, ∀ turns instances : Term,
-    invariably [fun state => «countdown:invariant:counter/2» (.integer (-1)) state = Except.ok Term.true]
+    invariably [fun state => «countdown:invariants:counter/2» (.integer (-1)) state = Except.ok Term.true]
       (Lynx.apply «countdown:server/3» [] depth (.integer (-1)) turns instances) := by
   intro depth turns instances
   lynx_counterexample
@@ -90,7 +90,7 @@ example : ∀ depth : Nat, ∀ turns instances : Term,
 /-- error: lynx_counterexample runs closed programs, but this law depends on [start] -/
 #guard_msgs in
 example (start : Term) : ∀ depth : Nat, ∀ turns instances : Term,
-    invariably [fun state => «countdown:invariant:counter/2» start state = Except.ok Term.true]
+    invariably [fun state => «countdown:invariants:counter/2» start state = Except.ok Term.true]
       (Lynx.apply «countdown:server/3» [] depth start turns instances) := by
   lynx_counterexample
 
@@ -111,7 +111,7 @@ where
         | _ => pure (.tuple #[.atom "ok", servers]) }
 
 /-- The counter's invariant, applying function values: a nonnegative count. -/
-private def «pair:invariant:counter/2» (_dispatcher : Dispatcher) (_start state : Term) : Result :=
+private def «pair:invariants:counter/2» (_dispatcher : Dispatcher) (_start state : Term) : Result :=
   match state with
   | .integer n => .ok (if 0 ≤ n then Term.true else .atom "false")
   | _ => .ok (.atom "false")
@@ -124,7 +124,7 @@ error: counter's init/1 returns a state that breaks its invariant, -1.
 example : ∀ depth : Nat, ∀ turns instances : Term,
     invariably [fun _ => True,
       fun state => ∃ invariantDepth : Nat,
-        Lynx.apply «pair:invariant:counter/2» [] invariantDepth (.integer (-1)) state = Result.ok Term.true]
+        Lynx.apply «pair:invariants:counter/2» [] invariantDepth (.integer (-1)) state = Result.ok Term.true]
       (Lynx.apply «pair:server/3» [] depth (.integer (-1)) turns instances) := by
   lynx_counterexample
 
@@ -147,7 +147,7 @@ So the invariants look inductive over the messages the clients send. What may re
 -/
 #guard_msgs in
 example : ∀ depth : Nat, ∀ turns instances : Term,
-    invariably [fun state => «countdown:invariant:counter/2» (.integer 10) state = Except.ok Term.true]
+    invariably [fun state => «countdown:invariants:counter/2» (.integer 10) state = Except.ok Term.true]
       (Lynx.apply «countdown:server/3» [] depth (.integer 10) turns instances) := by
   lynx_counterexample
 

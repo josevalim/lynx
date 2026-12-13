@@ -2616,9 +2616,9 @@ inductive ExceptRenamed (ρ : Renaming) {γ γ' : Type} (related : γ → γ' �
 /-- Loops of a process that continue with related computations. -/
 inductive LoopRenamed (ρ : Renaming) (owner : PID) {β β' : Type} (related : β → β' → Prop) : Loop β → Loop β' → Prop
   | top (chosen : Option Nat) : LoopRenamed ρ owner related (.top chosen) (.top chosen)
-  | turns (remaining : Nat) {body body'} :
+  | turns (remaining : Nat) {body body'} (argument : Term) :
       (∀ value, ResultRenamed ρ owner related (body value) (body' (value.rename ρ))) →
-      LoopRenamed ρ owner related (.turns remaining body) (.turns remaining body')
+      LoopRenamed ρ owner related (.turns remaining body argument) (.turns remaining body' (argument.rename ρ))
   | within (remaining : Option Nat) : LoopRenamed ρ owner related (.within remaining) (.within remaining)
 
 /-- Processes that take the same steps up to renaming, whose results reach the
@@ -2766,12 +2766,12 @@ theorem continue_rename {β β' : Type} {related : β → β' → Prop} {owner :
   | iterate fuel argument =>
     simp only [request]
     cases loops with
-    | top => exact ⟨by simpa [Loop.continue] using nexts argument, .turns _ nexts⟩
-    | turns remaining bodies =>
+    | top => exact ⟨by simpa [Loop.continue] using nexts argument, .turns _ argument nexts⟩
+    | turns remaining _ bodies =>
       cases remaining with
-      | zero => exact ⟨.request fun _ => .error .exhausted, .turns _ bodies⟩
+      | zero => exact ⟨.request fun _ => .error .exhausted, .turns _ argument bodies⟩
       | succ remaining =>
-        exact ⟨by simpa [Loop.continue] using bodies argument, .turns _ bodies⟩
+        exact ⟨by simpa [Loop.continue] using bodies argument, .turns _ argument bodies⟩
     | within remaining =>
       rcases remaining with _ | _ | remaining
       · exact ⟨by simpa [Loop.continue] using nexts argument, .within _⟩
