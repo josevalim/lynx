@@ -10,6 +10,7 @@ public import Lynx.Term
 access: its owner reads and writes it, and other processes read and write it
 when it is `public`, only read it when it is `protected`, and neither when it
 is `private`.
+`setopts/2` changes a table's access.
 Each operation is one step every process sees at once. A table is deleted when
 its owner exits, as it has no heir. Tables are named only by the references
 `new/2` replies. -/
@@ -55,6 +56,36 @@ def options (type : Option TableType) (access : TableAccess) (tree locks named k
       | .tuple ⟨[.atom "heir", .pid _]⟩ | .tuple ⟨[.atom "heir", .pid _, _]⟩ => options type access tree locks named keypos true rest
       | _ => none
   | _ => none
+
+/-- A proper list of options of `setopts/2`, as `ets_setopts_2` reads them:
+`none` when OTP rejects them, which raises `badarg`, and otherwise the access
+given, if any, and whether a process was given as heir. Each of `heir` and
+`protection` is given at most once, and no other option is. `access` and
+`heir` are those given before, `heir` `some false` for `{heir, none}`. -/
+def setoptList (access : Option TableAccess) (heir : Option Bool) : Term → Option (Option TableAccess × Bool)
+  | .nil => some (access, heir == some true)
+  | .cons option rest =>
+      match option, access, heir with
+      | .tuple ⟨[.atom "heir", .atom "none"]⟩, _, none => setoptList access (some false) rest
+      | .tuple ⟨[.atom "heir", .pid _]⟩, _, none | .tuple ⟨[.atom "heir", .pid _, _]⟩, _, none =>
+          setoptList access (some true) rest
+      | .tuple ⟨[.atom "protection", .atom "public"]⟩, none, _ => setoptList (some .«public») heir rest
+      | .tuple ⟨[.atom "protection", .atom "protected"]⟩, none, _ => setoptList (some .«protected») heir rest
+      | .tuple ⟨[.atom "protection", .atom "private"]⟩, none, _ => setoptList (some .«private») heir rest
+      | _, _, _ => none
+  | _ => none
+
+/-- The options of `setopts/2`: one tuple, or a proper list of them. -/
+def setopts : Term → Option (Option TableAccess × Bool)
+  | .tuple elements => setoptList none none (.cons (.tuple elements) .nil)
+  | other => setoptList none none other
+
+/-- The reply of `setopts/2` once a process is given as heir: `badarg` when
+the reference names no table the caller owns. -/
+def heir (reply : Term) : Result :=
+  match reply with
+  | .cons _ _ => .error (Exception.exhaustedBy "ETS heirs are not modeled")
+  | _ => .error (.error (.atom "badarg"))
 
 /-- A proper list of objects, each a tuple with at least one element, its key. -/
 def objectList : Term → Option (List Term)
@@ -200,6 +231,16 @@ def «delete_object/2» (_ : Dispatcher) (tab object : Term) : Result :=
   | .reference reference, .tuple elements =>
       if 0 < elements.size then .request (.ets reference (.deleteObject (.tuple elements))) answer
       else .error (.error (.atom "badarg"))
+  | _, _ => .error (.error (.atom "badarg"))
+
+/-- Set the options of a table its caller owns, one `{Option, Value}` or a
+list of them, returning `true`: its access, `{protection, Access}`, and its
+heir, `{heir, none}`. A repeated or other option raises `badarg`, as does a
+caller that does not own the table, even when the table is public. -/
+def «setopts/2» (_ : Dispatcher) (tab options : Term) : Result :=
+  match tab, Lynx.Ets.setopts options with
+  | .reference reference, some (access, false) => .request (.ets reference (.protect access)) answer
+  | .reference reference, some (_, true) => .request (.ets reference (.protect none)) heir
   | _, _ => .error (.error (.atom "badarg"))
 
 /-- Delete the table, returning `true`. -/

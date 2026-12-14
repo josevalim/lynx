@@ -299,6 +299,9 @@ inductive EtsOp where
   | delete (key : Term)
   /-- Delete the objects exactly equal to an object, replying `true`. -/
   | deleteObject (object : Term)
+  /-- Set the table's access, if given, replying `true`, when the requester
+  owns the table (`ets_setopts_2`). -/
+  | protect (access : Option TableAccess)
   /-- Delete the table, replying `true`. -/
   | drop
 deriving Repr

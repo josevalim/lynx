@@ -533,6 +533,7 @@ spawned, the last included, while it lives. -/
   | .updateElement key updates => .updateElement (key.rename ρ) (updates.map (Term.renameEntries ρ))
   | .delete key => .delete (key.rename ρ)
   | .deleteObject object => .deleteObject (object.rename ρ)
+  | .protect access => .protect access
   | .drop => .drop
 
 /-- A renamed persistent term update. -/
@@ -1884,6 +1885,11 @@ theorem apply_table (table : Table) (requester : PID) (op : EtsOp) :
     · simp only [Option.map_some, Term.rename_atom, Kernel.filter_eq, List.filter_map, Function.comp_def,
         Term.fuel_rename, Term.equalExact_rename]
     · rfl
+  | protect access =>
+    simp only [Table.apply, Renaming.etsOp, Renaming.table, name_beq']
+    split
+    · simp only [Option.map_some, Term.rename_atom, Option.map_none]
+    · rfl
   | drop =>
     simp only [Table.apply, writes_table, Renaming.etsOp]
     split
@@ -2369,7 +2375,7 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
           simp only [Option.map_none]
           cases op with
           | drop =>
-            simp only [Renaming.etsOp, ↓reduceIte]
+            simp only [Renaming.etsOp]
             rw [renamed, show ({ ρ.state state with tables := (Kernel.filter (·.reference != ρ.ref reference)
                   (SortBy.sort (·.reference) refBefore (state.tables.map ρ.table))) } : State) =
                 ρ.state { state with tables := (Kernel.filter (·.reference != reference) state.tables) } by
@@ -2377,8 +2383,26 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
               rw [← SortBy.sort_filter refBefore_order, List.filter_map]
               simp only [Function.comp_def, Renaming.table, ref_bne]]
             exact .reply _ _
+          | protect access =>
+            cases access with
+            | none =>
+              simp only [Renaming.etsOp]
+              rw [renamed]
+              exact .reply _ _
+            | some access =>
+              simp only [Renaming.etsOp]
+              rw [renamed, show ({ ρ.state state with tables := (Kernel.map (fun other =>
+                    if other.reference == ρ.ref reference then { other with access } else other)
+                    (SortBy.sort (·.reference) refBefore (state.tables.map ρ.table))) } : State) =
+                  ρ.state { state with tables := (Kernel.map (fun other =>
+                    if other.reference == reference then { other with access } else other) state.tables) } by
+                simp only [Renaming.state]
+                rw [ρ.sort_map_update (fun table : Table => table.reference) ρ.table (fun _ => rfl) reference
+                  (fun other => { other with access }) (fun other => { other with access })
+                  (fun _ => rfl) (fun _ => rfl)]]
+              exact .reply _ _
           | _ =>
-            simp only [Renaming.etsOp, Bool.false_eq_true, ↓reduceIte]
+            simp only [Renaming.etsOp]
             rw [renamed]
             exact .reply _ _
         | some objects =>
