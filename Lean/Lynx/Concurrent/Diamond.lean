@@ -434,13 +434,28 @@ private theorem State.Within.phase {state next : State} (sorted : state.Within e
     | (simp only [Option.some.injEq] at phase; subst phase; exact sorted.terminate _ _)
     | simp at phase
 
+private theorem State.Within.bequeath {state : State} (sorted : state.Within elapsed) (processId : PID)
+    (reference : List Nat) : (state.bequeath processId reference).Within elapsed := by
+  unfold State.bequeath State.release
+  repeat' split
+  all_goals first
+    | exact sorted
+    | exact sorted.tables (SortBy.Sorted.filter sorted.2.2.2.tables _)
+    | exact (State.Within.tables sorted (SortBy.Sorted.map sorted.2.2.2.tables _ (fun _ => by
+        split
+        · rw [Table.inherit_eq]
+        · rfl))).send _ _ _
+    | exact State.Within.tables sorted (SortBy.Sorted.map sorted.2.2.2.tables _ (fun _ => by
+        split
+        · rw [Table.inherit_eq]
+        · rfl))
+
 private theorem State.Within.releasePhase {state next : State} (sorted : state.Within elapsed) {processId : PID}
     {reference : List Nat} (phase : state.releasePhase processId reference = some next) : next.Within elapsed := by
   unfold State.releasePhase at phase
   repeat' split at phase
   all_goals first
-    | (simp only [Option.some.injEq] at phase; subst phase
-       exact sorted.tables (SortBy.Sorted.filter sorted.2.2.2.tables _))
+    | (simp only [Option.some.injEq] at phase; subst phase; exact sorted.bequeath _ _)
     | simp at phase
 
 private theorem State.Within.phases {state next : State} (sorted : state.Within elapsed) {processId : PID}
@@ -825,11 +840,17 @@ private theorem Atomics.eq_of_identical {first second : Atomics} (same : first.i
 
 private theorem Table.eq_of_identical {first second : Table} (same : first.identical second = true) :
     first = second := by
-  obtain ⟨reference, owner, name, type, access, objects⟩ := first
-  obtain ⟨reference', owner', name', type', access', objects'⟩ := second
+  obtain ⟨reference, owner, name, type, access, objects, heir⟩ := first
+  obtain ⟨reference', owner', name', type', access', objects', heir'⟩ := second
   simp only [Table.identical, Bool.and_eq_true, beq_iff_eq] at same
-  obtain ⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, rfl⟩, objects⟩ := same
-  rw [eq_of_identicalLists Term.eq_of_identical objects]
+  obtain ⟨⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, rfl⟩, objects⟩, heirs⟩ := same
+  have heirs : heir = heir' := eq_of_optionIdentical (fun {first second} same => by
+    obtain ⟨pid, data⟩ := first
+    obtain ⟨pid', data'⟩ := second
+    simp only [Bool.and_eq_true, beq_iff_eq] at same
+    obtain ⟨rfl, data⟩ := same
+    rw [eq_of_optionIdentical Term.eq_of_identical data]) heirs
+  rw [eq_of_identicalLists Term.eq_of_identical objects, heirs]
 
 /-! ### Normalizing twice -/
 

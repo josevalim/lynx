@@ -46,14 +46,19 @@ instance Allowed.instCoeFun : CoeFun Allowed (fun _ => PID → Term → Prop) :=
 
 /-- The messages a request of a process sends, to the process that receives
 them: through an alias, to the alias's owner, as a timer, to its destination,
-or giving a table away, the `ETS-TRANSFER` message to its new owner. Exit and
-monitor signals reach processes as the `EXIT` and `DOWN` messages every
-`Allowed` allows. -/
+or giving a table away, the `ETS-TRANSFER` message to its new owner. Naming
+an heir with data may send the heir that message from whichever process owns
+the table as it exits. Exit and monitor signals reach processes as the `EXIT`
+and `DOWN` messages every `Allowed` allows. -/
 @[expose] def _root_.Lynx.Request.messages : Request → PID → PID → Term → Prop
   | .sendAlias alias sent, _, target, message => target = alias.dropLast ∧ message = sent
   | .startTimer destination sent _, _, target, message => target = destination ∧ message = sent
   | .etsGiveAway reference destination gift, self, target, message =>
       target = destination ∧ message = Table.transfer reference self gift
+  | .etsNew _ _ _ (some (heir, some data)), _, target, message =>
+      target = heir ∧ ∃ reference giver, message = Table.transfer reference giver data
+  | .ets reference (.protect _ (some (some (heir, some data)))), _, target, message =>
+      target = heir ∧ ∃ giver, message = Table.transfer reference giver data
   | _, _, _, _ => False
 
 /-- A value a receive selects from a message `ok` allows its process to receive. -/
@@ -309,12 +314,20 @@ signals and handled messages `ok` allows its process to receive. -/
     (∀ entry ∈ process.queue, SignalOk ok processId entry.signal) ∧
     ∀ message ∈ process.mailbox, ok.receives processId message.2
 
+/-- Tables whose heirs, if given data, may receive it as any owner leaves
+them the table. -/
+@[expose] def HeirsOk (ok : Allowed) (tables : List Table) : Prop :=
+  ∀ table ∈ tables, ∀ heir data, table.heir = some (heir, some data) →
+    ∀ giver, ok.receives heir (Table.transfer table.reference giver data)
+
 /-- Every published state, every state a record keeps, every signal queued,
-every message handled, and every timer's message, satisfies `ok`. -/
+every message handled, every timer's message, and every message a table's heir
+may receive, satisfies `ok`. -/
 @[expose] def State.Publishes (ok : Allowed) (state : State) : Prop :=
   (∀ processId published, (processId, published) ∈ state.published → ok processId published) ∧
     (∀ processId process, (processId, process) ∈ state.processes → RecordOk ok processId process) ∧
-    ∀ timer ∈ state.timers, ok.receives timer.destination timer.message
+    (∀ timer ∈ state.timers, ok.receives timer.destination timer.message) ∧
+    HeirsOk ok state.tables
 
 /-- Every record, but those of processes `except` holds of, has as many children
 as it had at `base`. -/
@@ -451,23 +464,55 @@ private theorem State.Kept.remove {ok : Allowed} {base : State} {except : PID �
   · simp only [State.remove, Kernel.filter_eq, List.mem_filter] at mem
     exact good.2 other found excepted' mem.1
 
-/-- Changing neither the records, the published states nor the timers. -/
+/-- Changing neither the records, the published states, the timers nor the
+tables' heirs. -/
 private theorem State.Kept.same {ok : Allowed} {base : State} {except : PID → Prop} {state state' : State} (good : state.Kept ok base except)
     (processes : state'.processes = state.processes) (published : state'.published = state.published)
-    (timers : state'.timers = state.timers) :
+    (timers : state'.timers = state.timers)
+    (tables : ∀ table ∈ state'.tables, ∃ before ∈ state.tables,
+      before.reference = table.reference ∧ before.heir = table.heir := by
+      intro table mem; exact ⟨table, mem, rfl, rfl⟩) :
     state'.Kept ok base except := by
-  refine ⟨⟨fun processId found mem => ?_, fun processId found mem => ?_, fun timer mem => ?_⟩,
-    fun processId found excepted mem => ?_⟩
+  refine ⟨⟨fun processId found mem => ?_, fun processId found mem => ?_, fun timer mem => ?_,
+    fun table mem heir data found giver => ?_⟩, fun processId found excepted mem => ?_⟩
   · rw [published] at mem; exact good.1.1 _ _ mem
   · rw [processes] at mem; exact good.1.2.1 _ _ mem
-  · rw [timers] at mem; exact good.1.2.2 _ mem
+  · rw [timers] at mem; exact good.1.2.2.1 _ mem
+  · obtain ⟨before, mem, reference, heir'⟩ := tables table mem
+    rw [← reference]
+    exact good.1.2.2.2 before mem heir data (heir'.trans found) giver
   · rw [processes] at mem; exact good.2 _ _ excepted mem
+
+/-- Changing the tables, keeping the heir of each. -/
+private theorem State.Kept.retable {ok : Allowed} {base : State} {except : PID → Prop} {state : State}
+    (good : state.Kept ok base except) {tables : List Table}
+    (keeps : ∀ table ∈ tables, ∃ before ∈ state.tables, before.reference = table.reference ∧ before.heir = table.heir) :
+    ({ state with tables }).Kept ok base except :=
+  good.same rfl rfl rfl keeps
+
+/-- Changing some of the tables, keeping their references and heirs. -/
+private theorem State.Kept.mapTables {ok : Allowed} {base : State} {except : PID → Prop} {state : State}
+    (good : state.Kept ok base except) (change : Table → Table)
+    (keeps : ∀ table, (change table).reference = table.reference ∧ (change table).heir = table.heir) :
+    ({ state with tables := Kernel.map change state.tables }).Kept ok base except :=
+  good.retable fun table mem => by
+    simp only [Kernel.map_eq, List.mem_map] at mem
+    obtain ⟨before, mem, rfl⟩ := mem
+    exact ⟨before, mem, (keeps before).1.symm, (keeps before).2.symm⟩
+
+/-- Keeping some of the tables. -/
+private theorem State.Kept.filterTables {ok : Allowed} {base : State} {except : PID → Prop} {state : State}
+    (good : state.Kept ok base except) (keep : Table → Bool) :
+    ({ state with tables := Kernel.filter keep state.tables }).Kept ok base except :=
+  good.retable fun table mem => by
+    simp only [Kernel.filter_eq, List.mem_filter] at mem
+    exact ⟨table, mem.1, rfl, rfl⟩
 
 /-- Keeping some of the timers. -/
 private theorem State.Kept.timers {ok : Allowed} {base : State} {except : PID → Prop} {state : State}
     (good : state.Kept ok base except) {timers : List Timer} (sub : ∀ timer ∈ timers, timer ∈ state.timers) :
     ({ state with timers }).Kept ok base except :=
-  ⟨⟨good.1.1, good.1.2.1, fun _ mem => good.1.2.2 _ (sub _ mem)⟩, good.2⟩
+  ⟨⟨good.1.1, good.1.2.1, fun _ mem => good.1.2.2.1 _ (sub _ mem), good.1.2.2.2⟩, good.2⟩
 
 private theorem State.Kept.record {ok : Allowed} {base : State} {except : PID → Prop} {state : State} (good : state.Kept ok base except)
     {processId : PID} {process : ProcessState} (found : state.record processId = some process) :
@@ -587,12 +632,12 @@ private theorem State.Kept.terminate {ok : Allowed} {base : State} {except : PID
     · refine State.Kept.linkExit ?_ _ _ _
       exact holds.modify' fun _ => ⟨rfl, rfl, rfl, rfl⟩
     · exact holds
-  · refine (good.timers fun timer mem => ?_).set ((good.process processId).sub (.inl rfl) (fun entry mem => ?_)
-      (fun _ mem => by cases mem)) (.inl excepted)
+  · refine ((good.filterTables (·.owner != processId)).timers fun timer mem => ?_).set
+      ((good.process processId).sub (.inl rfl) (fun entry mem => ?_) (fun _ mem => by cases mem)) (.inl excepted)
     · simp only [Kernel.filter_eq, List.mem_filter] at mem; exact mem.1
     · simp only [Kernel.filter_eq, List.mem_filter] at mem; exact mem.1
 
-/-- A process that ended, which has a record, ends once it deleted its tables. -/
+/-- A process that ended, which has a record, ends once its tables are gone. -/
 private theorem State.Kept.terminateFound {ok : Allowed} {base : State} {except : PID → Prop} {state : State}
     (good : state.Kept ok base except) {processId : PID} {process : ProcessState}
     (found : state.record processId = some process) (reason : Term) :
@@ -606,10 +651,77 @@ private theorem State.Kept.terminateFound {ok : Allowed} {base : State} {except 
     · refine State.Kept.linkExit ?_ _ _ _
       exact holds.modify' fun _ => ⟨rfl, rfl, rfl, rfl⟩
     · exact holds
-  · refine (good.timers fun timer mem => ?_).set ((good.process processId).sub (.inl rfl) (fun entry mem => ?_)
-      (fun _ mem => by cases mem)) (.inr ⟨process, State.mem_of_record found, by rw [processOf]⟩)
+  · refine ((good.filterTables (·.owner != processId)).timers fun timer mem => ?_).set
+      ((good.process processId).sub (.inl rfl) (fun entry mem => ?_) (fun _ mem => by cases mem)) (.inr ⟨process, State.mem_of_record found, by rw [processOf]⟩)
     · simp only [Kernel.filter_eq, List.mem_filter] at mem; exact mem.1
     · simp only [Kernel.filter_eq, List.mem_filter] at mem; exact mem.1
+
+/-- Adding a table whose heir, if given data, may receive it. -/
+private theorem State.Kept.insertTable {ok : Allowed} {base : State} {except : PID → Prop} {state : State}
+    (good : state.Kept ok base except) (table : Table)
+    (allowed : ∀ heir data, table.heir = some (heir, some data) →
+      ∀ giver, ok.receives heir (Table.transfer table.reference giver data)) :
+    ({ state with tables := SortBy.insert (·.reference) refBefore table state.tables }).Kept ok base except :=
+  ⟨⟨good.1.1, good.1.2.1, good.1.2.2.1, fun other mem => by
+    rcases SortBy.mem_insert mem with rfl | mem
+    · exact allowed
+    · exact good.1.2.2.2 other mem⟩, good.2⟩
+
+/-- Setting the options of a table, naming an heir that may receive its data. -/
+private theorem State.Kept.setopts {ok : Allowed} {base : State} {except : PID → Prop} {state : State}
+    (good : state.Kept ok base except) (reference : List Nat) (access : Option TableAccess)
+    (heir : Option (Option (PID × Option Term)))
+    (allowed : ∀ pid data, heir = some (some (pid, some data)) →
+      ∀ giver, ok.receives pid (Table.transfer reference giver data)) :
+    ({ state with tables := Kernel.map (fun other =>
+      if other.reference == reference then other.setopts access heir else other : Table → Table) state.tables }).Kept
+        ok base except := by
+  refine ⟨⟨good.1.1, good.1.2.1, good.1.2.2.1, fun table mem pid data found giver => ?_⟩, good.2⟩
+  simp only [Kernel.map_eq, List.mem_map] at mem
+  obtain ⟨before, mem, rfl⟩ := mem
+  rw [show (if before.reference == reference then before.setopts access heir else before).reference =
+    before.reference by split <;> rfl]
+  split at found
+  · rename_i same
+    simp only [beq_iff_eq] at same
+    cases heir with
+    | none => exact good.1.2.2.2 before mem pid data found giver
+    | some heir =>
+      simp only [Table.setopts, Option.getD_some] at found
+      rw [same]
+      exact allowed pid data (by rw [found]) giver
+  · exact good.1.2.2.2 before mem pid data found giver
+
+/-- A process ending gives a table it owns to its heir, which may receive its
+data, or deletes it. -/
+private theorem State.Kept.bequeath {ok : Allowed} {base : State} {except : PID → Prop} {state : State}
+    (good : state.Kept ok base except) (processId : PID) (reference : List Nat) :
+    (state.bequeath processId reference).Kept ok base except := by
+  unfold State.bequeath State.release
+  split
+  · rename_i table found
+    have mem : table ∈ state.tables := List.mem_of_find?_eq_some (by simpa [Kernel.find?_eq] using found)
+    split
+    · rename_i heir gift heirOf
+      split
+      · have inherited := good.mapTables (fun other : Table =>
+            if other.reference == reference then other.inherit processId else other)
+          (fun other => by
+            split
+            · rw [Table.inherit_eq]; exact ⟨rfl, rfl⟩
+            · exact ⟨rfl, rfl⟩)
+        split
+        · rename_i data
+          have same : table.reference = reference := by
+            have := List.find?_some (by simpa [Kernel.find?_eq] using found)
+            simpa using this
+          refine inherited.send processId heir _ ?_
+          rw [← same]
+          exact good.1.2.2.2 table mem heir data heirOf processId
+        · exact inherited
+      · exact good.filterTables _
+    · exact good.filterTables _
+  · exact good
 
 /-- A process starting to end owning tables keeps what it queued, and no message. -/
 private theorem State.Kept.die {ok : Allowed} {base : State} {except : PID → Prop} {state : State}
@@ -684,7 +796,7 @@ private theorem State.Kept.phases {ok : Allowed} {base : State} {except : PID �
     split at phase
     · split at phase
       · cases phase
-        exact ⟨good.1, good.2⟩
+        exact good.bequeath _ _
       · cases phase
     · cases phase
 
@@ -927,24 +1039,24 @@ private theorem State.Kept.request {ok : Allowed} {base : State} {except : PID �
     show State.Kept _ ok base except
     split
     · have allocated := good.allocate processId
-      refine ⟨⟨allocated.1.1, allocated.1.2.1, fun timer mem => ?_⟩, allocated.2⟩
+      refine ⟨⟨allocated.1.1, allocated.1.2.1, fun timer mem => ?_, allocated.1.2.2.2⟩, allocated.2⟩
       rcases SortBy.mem_insert mem with rfl | mem
       · exact sends _ _ ⟨rfl, rfl⟩
-      · exact allocated.1.2.2 _ mem
+      · exact allocated.1.2.2.1 _ mem
     · exact good.allocate processId
   | cancelTimer reference =>
     unfold State.request
     dsimp only
     split
     · refine State.Kept.modify' ?_ fun _ => ⟨rfl, rfl, rfl, rfl⟩
-      exact ⟨⟨good.1.1, good.1.2.1, fun timer mem => good.1.2.2 _ (by
-        simp only [Kernel.filter_eq, List.mem_filter] at mem; exact mem.1)⟩, good.2⟩
+      exact ⟨⟨good.1.1, good.1.2.1, fun timer mem => good.1.2.2.1 _ (by
+        simp only [Kernel.filter_eq, List.mem_filter] at mem; exact mem.1), good.1.2.2.2⟩, good.2⟩
     · exact good
   | dropTimer reference =>
     unfold State.request
     dsimp only
-    exact ⟨⟨good.1.1, good.1.2.1, fun timer mem => good.1.2.2 _ (by
-      simp only [Kernel.filter_eq, List.mem_filter] at mem; exact mem.1)⟩, good.2⟩
+    exact ⟨⟨good.1.1, good.1.2.1, fun timer mem => good.1.2.2.1 _ (by
+      simp only [Kernel.filter_eq, List.mem_filter] at mem; exact mem.1), good.1.2.2.2⟩, good.2⟩
   | atomicsNew signed size =>
     unfold State.request
     dsimp only
@@ -954,15 +1066,24 @@ private theorem State.Kept.request {ok : Allowed} {base : State} {except : PID �
     dsimp only
     repeat' split
     all_goals exact good
-  | etsNew name type access =>
+  | etsNew name type access heir =>
     unfold State.request
     dsimp only
-    exact good.allocate processId
+    refine (good.allocate processId).insertTable _ fun heir' data found giver => sends _ _ ?_
+    simp only at found
+    subst found
+    exact ⟨rfl, _, giver, rfl⟩
   | ets reference op =>
     unfold State.request
     dsimp only
     repeat' split
-    all_goals exact good
+    all_goals first
+      | exact good
+      | (refine good.setopts _ _ _ fun pid data found giver => sends _ _ ?_
+         subst found
+         exact ⟨rfl, giver, rfl⟩)
+      | exact good.mapTables _ fun _ => by split <;> exact ⟨rfl, rfl⟩
+      | exact good.filterTables _
   | etsGiveAway reference target gift =>
     unfold State.request
     dsimp only
@@ -971,7 +1092,7 @@ private theorem State.Kept.request {ok : Allowed} {base : State} {except : PID �
       | exact good
       | (refine State.Kept.send ?_ processId target (.message (Table.transfer reference processId gift))
           (sends _ _ ⟨rfl, rfl⟩)
-         exact good.same rfl rfl rfl)
+         exact good.mapTables _ fun _ => by split <;> exact ⟨rfl, rfl⟩)
   | _ =>
     unfold State.request
     dsimp only
@@ -1033,7 +1154,8 @@ theorem State.Publishes.weaken {ok ok' : Allowed} {state : State} (good : state.
     (receives : ∀ processId message, ok.receives processId message → ok'.receives processId message) :
     state.Publishes ok' := by
   refine ⟨fun processId published mem => records _ _ (good.1 _ _ mem), fun processId process mem => ?_,
-    fun timer mem => receives _ _ (good.2.2 _ mem)⟩
+    fun timer mem => receives _ _ (good.2.2.1 _ mem),
+    fun table mem heir data found giver => receives _ _ (good.2.2.2 table mem heir data found giver)⟩
   obtain ⟨recorded, queue, mailbox⟩ := good.2.1 _ _ mem
   refine ⟨fun state found => records _ _ (recorded _ found), fun entry mem => ?_,
     fun message mem => receives _ _ (mailbox _ mem)⟩
@@ -1468,7 +1590,8 @@ private theorem Config.publishes_step {α : Type} {ok : Allowed} {elapsed : PID 
       | schedule | send | receive | request =>
         simp only [isRequest, ite_true, List.mem_singleton, Prod.mk.injEq] at step
         obtain ⟨-, rfl⟩ := step
-        refine ⟨⟨fun _ _ mem => (by cases mem), fun processId process mem => ?_, fun _ mem => (by cases mem)⟩, ?_⟩
+        refine ⟨⟨fun _ _ mem => (by cases mem), fun processId process mem => ?_, fun _ mem => (by cases mem),
+          fun _ mem => (by cases mem)⟩, ?_⟩
         · simp only [State.initial, List.mem_singleton, Prod.mk.injEq] at mem
           obtain ⟨rfl, rfl⟩ := mem
           exact ⟨recorded, fun _ mem => (by cases mem), fun _ mem => (by cases mem)⟩
@@ -1515,7 +1638,8 @@ private theorem Config.publishes_step {α : Type} {ok : Allowed} {elapsed : PID 
       unfold Transition.apply
       by_cases exhausted : transition.exhausted = true
       · rw [ite_eq_left exhausted]
-        exact ⟨⟨fun _ _ mem => (by cases mem), fun _ _ mem => (by cases mem), fun _ mem => (by cases mem)⟩, by simp⟩
+        exact ⟨⟨fun _ _ mem => (by cases mem), fun _ _ mem => (by cases mem), fun _ mem => (by cases mem),
+          fun _ mem => (by cases mem)⟩, by simp⟩
       · rw [ite_eq_right exhausted]
         refine ⟨kept.normalize.1, fun entry mem' => ?_⟩
         simp only [Kernel.append_eq, List.mem_append] at mem'
@@ -1530,7 +1654,7 @@ private theorem Config.publishes_step {α : Type} {ok : Allowed} {elapsed : PID 
       cases eq
       exact steadyTasks _ ((State.Kept.refl good _).unpark processId)
     · cases eq
-      exact steadyTasks _ ((State.Kept.refl good _).fire timer (good.2.2 _ (firstOfEach_mem firing)))
+      exact steadyTasks _ ((State.Kept.refl good _).fire timer (good.2.2.1 _ (firstOfEach_mem firing)))
     · cases eq
       exact steadyTasks _ (State.Kept.refl good _).commit
 

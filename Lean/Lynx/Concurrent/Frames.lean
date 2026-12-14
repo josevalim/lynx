@@ -231,7 +231,7 @@ private def Part.type : Part → Type
 
 /-- A field of a record. Whether the process keeps senders, which only
 spawning sets, is part of its mailbox, as appending to the mailbox reads it,
-and the reason of a process ending once it deleted its tables is part of how
+and the reason of a process ending once its tables are gone is part of how
 it ends. -/
 private def ProcessState.get (process : ProcessState) : (part : Part) → part.type
   | .mailbox => (process.mailbox, process.senders) | .pdict => (process.pdict, process.recorded)
@@ -1246,10 +1246,10 @@ private def State.requestEffect (state : State) (processId : PID) : Request → 
               if other.reference == reference then { other with cells } else other)
           | _ => {}
       | none => {}
-  | .etsNew name type access =>
+  | .etsNew name type access heir =>
       let (reference, _) := state.allocate processId
       (allocateEffect processId).andThen
-        (.retable (SortBy.insert (·.reference) refBefore { reference, owner := processId, name, type, access }))
+        (.retable (SortBy.insert (·.reference) refBefore { reference, owner := processId, name, type, access, heir }))
   | .ets reference op =>
       match Kernel.find? (·.reference == reference) state.tables with
       | some table =>
@@ -1259,8 +1259,8 @@ private def State.requestEffect (state : State) (processId : PID) : Request → 
           | some (_, none) =>
               match op with
               | .drop => .retable (Kernel.filter (·.reference != reference))
-              | .protect (some access) => .retable (Kernel.map fun other =>
-                  if other.reference == reference then { other with access } else other)
+              | .protect access heir => .retable (Kernel.map fun other =>
+                  if other.reference == reference then other.setopts access heir else other)
               | _ => {}
           | none => {}
       | none => {}
@@ -1360,7 +1360,7 @@ private theorem Realizes.request (state : State) (processId : PID) (next : Term 
   | atomicsNew signed size =>
     simp only [State.requestEffect, State.request]
     exact (Realizes.allocate _ _).andThen (Realizes.reatomize _ _)
-  | etsNew name type access =>
+  | etsNew name type access heir =>
     simp only [State.requestEffect, State.request]
     exact (Realizes.allocate _ _).andThen (Realizes.retable _ _)
   | ets reference op =>
@@ -1372,7 +1372,6 @@ private theorem Realizes.request (state : State) (processId : PID) (next : Term 
       rcases table.apply processId op with _ | ⟨reply, _ | objects⟩
       · exact Realizes.refl _
       · cases op
-        case protect access => cases access <;> dsimp only <;> first | exact Realizes.retable _ _ | exact Realizes.refl _
         all_goals dsimp only; first | exact Realizes.retable _ _ | exact Realizes.refl _
       · exact Realizes.retable _ _
   | etsGiveAway reference target gift =>
@@ -3927,7 +3926,7 @@ private theorem Task.ownView_agree {state other : State} {tasks : List (PID × T
       split
       · split <;> rfl
       · rfl
-    | etsNew name type access =>
+    | etsNew name type access heir =>
       simp only [Task.ownFrames, State.fusedSend, State.requestFrames, Option.some.injEq] at found
       have same := counter found.symm (by decide)
       simp only [Task.ownView, State.request, State.allocate, same, Answer.shape]
@@ -4592,7 +4591,7 @@ private theorem Task.ownEffect_agree {state other : State} {tasks : List (PID ×
       have array := shared.2.2.1 reference (by rw [← found]; exact readsOf_head _ _ _ _ _ (by decide))
       simp only [entryOf] at array
       simp only [Task.ownEffect, State.fusedSend, State.requestEffect, array]
-    | etsNew name type access =>
+    | etsNew name type access heir =>
       simp only [Task.ownFrames, State.fusedSend, State.requestFrames, Option.some.injEq] at found
       have same := counter found.symm (by decide)
       try simp only [ProcessState.get] at same
@@ -5776,7 +5775,7 @@ private theorem Task.ownEffect_clean {state : State} {tasks : List (PID × Task 
       simp only [Task.ownEffect, State.fusedSend, State.requestEffect, State.allocate]
       refine CleanOutside.andThen ?_
       exact CleanOutside.reatomize _ allocated
-    | etsNew name type access =>
+    | etsNew name type access heir =>
       simp only [Kernel.any_eq, Bool.not_eq_true', List.any_eq_false, Bool.not_eq_true] at confined
       let allocate := fun process : ProcessState => { process with refCounter := process.refCounter + 1 }
       have allocated : CleanOutside ((allocateEffect processId).apply state) (fun _ => False) :=
@@ -6374,7 +6373,7 @@ private theorem Effect.InFrames.own {state : State} {tasks : List (PID × Task �
           Option.some.injEq] at found ⊢
         rw [← found]
         exact Effect.InFrames.newStep state processId _ _ fun _ => rfl
-      | etsNew name type access =>
+      | etsNew name type access heir =>
         simp only [Task.ownEffect, State.requestEffect, Task.ownFrames, State.fusedSend, State.requestFrames,
           Option.some.injEq] at found ⊢
         rw [← found]
@@ -8262,11 +8261,11 @@ private theorem Config.tablesFramed {state : State} {tasks : List (PID × Task �
         exact State.endEffect_tables _ _ _ owns
     | request query next =>
       cases query <;> simp [Task.touches, Task.ends, Task.requests] at touches
-      · rename_i name type access
+      · rename_i name type access heir
         simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, State.fusedSend, State.requestFrames,
           Option.some.injEq] at found
         refine .inr (.inl ⟨_, _, ?_,
-          .insert ⟨Kernel.append processId [(state.process processId).refCounter + 1], processId, name, type, access, []⟩, ?_, ?_⟩)
+          .insert ⟨Kernel.append processId [(state.process processId).refCounter + 1], processId, name, type, access, [], heir⟩, ?_, ?_⟩)
         · simp only [Config.effectOf, lookup, Task.ownEffect, State.fusedSend, State.requestEffect, State.allocate, Effect.andThen,
             allocateEffect, Effect.modify, Effect.retable]
         · rw [← found]; simp [writesOf]; decide
@@ -8302,10 +8301,10 @@ private theorem Config.tablesFramed {state : State} {tasks : List (PID × Task �
               · intro other _ _ tables none
                 simp only [Kernel.any_eq, Kernel.filter_eq, List.any_eq_false, List.mem_filter] at none ⊢
                 exact fun table mem => none table mem.1
-            · -- Changing a table's access keeps its owner.
-              rename_i access _
+            · -- Changing a table's access and heir keeps its owner.
+              rename_i access heir _
               refine .inr (.inl ⟨reference, _, rfl,
-                .update reference (fun other : Table => { other with access }) (fun _ => rfl), ?_, ?_⟩)
+                .update reference (fun other : Table => other.setopts access heir) (fun _ => rfl), ?_, ?_⟩)
               · rw [← found]; simp [writesOf]; decide
               · intro other _ _ tables none
                 simp only [Kernel.any_eq, Kernel.map_eq, List.any_eq_false, List.mem_map] at none ⊢
@@ -9521,7 +9520,12 @@ theorem Config.TimerCanceled.step {config next : Config α} {event : Event} (tim
       · unfold State.releasePhase at released
         repeat' split at released
         all_goals first
-          | (simp only [Option.some.injEq] at released; subst released; exact timerCanceled)
+          | (simp only [Option.some.injEq] at released; subst released
+             unfold State.bequeath State.release
+             repeat' split
+             all_goals first
+               | exact timerCanceled
+               | exact (Realizes.send _ _ _ _).keepsTimerCanceled timerCanceled)
           | simp at released
     · cases parked : (state.process processId).parked with
       | none => simp [parked] at unparked

@@ -603,7 +603,7 @@ theorem Able.enables {config : Config Term} {actor : Actor} (able : Able config 
         obtain ⟨table, inside, owner⟩ : ∃ table ∈ state.tables, table.owner = processId := by
           simpa [State.ownsTables] using owns
         refine taggedOf (key := .release processId table.reference) (event := .phase processId)
-          (next := .running (state.release table.reference).normalize tasks finished false) (forced := false) ?_
+          (next := .running (state.bequeath processId table.reference).normalize tasks finished false) (forced := false) ?_
         simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
           List.mem_append, List.mem_flatMap, List.mem_filterMap, Option.map_eq_some_iff]
         refine .inl (.inl (.inl (.inr ⟨_, recorded, .inr ⟨table.reference, ?_, _, ?_, rfl⟩⟩)))

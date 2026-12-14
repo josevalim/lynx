@@ -220,7 +220,14 @@ private theorem State.retime_releasePhase (processId : PID) (reference : List Na
   | some process =>
     rw [show (state.retime elapsed).tables = state.tables from rfl]
     simp only
-    split <;> rfl
+    split
+    · simp only [Option.map_some, Option.some.injEq]
+      unfold State.bequeath State.release
+      simp only [show (state.retime elapsed).tables = state.tables from rfl,
+        show ∀ heir, (state.retime elapsed).running heir = state.running heir from fun _ => rfl]
+      repeat' split
+      all_goals first | rfl | exact State.retime_send { state with tables := _ } elapsed processId _ _
+    · rfl
 
 private theorem State.retime_phases (processId : PID) :
     (state.retime elapsed).phases processId = (state.phases processId).map (·.retime elapsed) := by

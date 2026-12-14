@@ -19,12 +19,13 @@ import all Init.Data.List.Basic
 import all Init.Data.List.Control
 import all Init.Data.Ord.String
 
-/-! ETS tables created with options that only tune performance or choose its
-access: a `set`, `bag` or `duplicate_bag` that its owner reads and writes,
-that other processes read and write when public, only read when protected,
-and neither when private, whose access its owner changes with `setopts/2`,
-which its owner gives to another process with `give_away/3`, and that is
-deleted when its owner exits. -/
+/-! ETS tables created with options that only tune performance, choose its
+access or name its heir: a `set`, `bag` or `duplicate_bag` that its owner
+reads and writes, that other processes read and write when public, only read
+when protected, and neither when private, whose access and heir its owner
+changes with `setopts/2`, which its owner gives to another process with
+`give_away/3`, and that goes to its heir, or is deleted, when its owner
+exits. -/
 
 namespace LynxTest.Modules.Ets
 open Lynx Erlang Erlang.erlang
@@ -39,6 +40,13 @@ private def object (key value : Term) : Term := .tuple #[key, value]
 private def a : Term := .atom "a"
 private def b : Term := .atom "b"
 
+/-- Options with the atom `me` as heir naming the process reading them. -/
+private def withSelf (me : Term) : Term → Term
+  | .cons (.tuple #[key, .atom "me", data]) rest => .cons (.tuple #[key, me, data]) (withSelf me rest)
+  | .cons (.tuple #[key, .atom "me"]) rest => .cons (.tuple #[key, me]) (withSelf me rest)
+  | .cons option rest => .cons option (withSelf me rest)
+  | other => other
+
 /-- Children that each take a table and the root's PID: one looks up `a` and
 sends what it found, one writes the table in every way and sends what it got
 back, one sends whether `b` is a key and the second element of the object with
@@ -50,8 +58,9 @@ ends, one gives the table to a process and sends what it got back, one takes a
 table given to it, writes and reads it, sends what it got and ends once told
 to, one creates a table holding `{a, 1}`, gives it to the root and ends, one
 ends at once, one creates a public table holding `{a, 1}`, sends it and waits,
-and one receives three messages and sends them, each transfer of a table as
-`transfer`. -/
+one receives three messages and sends them, each transfer of a table as
+`transfer`, and one creates a table with options, inserts `{a, 1}`, sets other
+options, gives it to a process, if any, and sends it. -/
 private def functions : Term.FunTable := [
   { module := "test", name := "reads", arity := 0, entry := .effectful fun dispatcher captures _ =>
       match captures.toList with
@@ -173,11 +182,26 @@ private def functions : Term.FunTable := [
         let second ← receiveAny
         let third ← receiveAny
         «send/2» dispatcher root (Term.cons (shown first) (.cons (shown second) (.cons (shown third) .nil)))
+      | _ => .error .exhausted },
+  { module := "test", name := "bequeaths", arity := 0, entry := .effectful fun dispatcher captures _ =>
+      match captures.toList with
+      | [root, options, extra, target] => do
+        let me ← «self/0» dispatcher
+        let table ← ets.«new/2» dispatcher (.atom "t") (withSelf me options)
+        let _ ← ets.«insert/2» dispatcher table (object a (.integer 1))
+        let _ ← match extra with
+          | .nil => pure Term.nil
+          | extra => ets.«setopts/2» dispatcher table (withSelf me extra)
+        let _ ← match target with
+          | .nil => pure Term.nil
+          | target => ets.«give_away/3» dispatcher table target (.atom "gift")
+        «send/2» dispatcher root table
       | _ => .error .exhausted }]
 
 private def dispatcher : Dispatcher := Dispatcher.ofTable functions 1
 
 private def child (name : String) (captures : Array Term) : Term := .function false "test" name 0 captures
+
 
 /-- Accept exactly one outcome, for proofs over every schedule. -/
 private def only (expected : Term) : Outcome Term → Bool
@@ -415,27 +439,12 @@ theorem ordered_set_without_fixed_locks_exhausts :
         .tuple #[.atom "write_concurrency", .atom "true"]]))) = true := by
   decide_check
 
-/-- Options OTP accepts other than the defaults, such as an heir with data,
-exhaust. -/
+/-- Options OTP accepts other than the defaults, such as a name, exhaust. -/
 theorem other_options_exhaust :
     Concurrent.check (fun config => match config.outcome with
         | .error .exhausted => true
         | _ => false) 64
-      (.start {} (do
-        let me ← «self/0» dispatcher
-        ets.«new/2» dispatcher (.atom "t") (list [.tuple #[.atom "heir", me, .nil]]))) = true := by
-  decide_check
-
-/-- A process given as heir by the owner exhausts, once OTP would set it. -/
-theorem setopts_heir_exhausts :
-    Concurrent.check (fun config => match config.outcome with
-        | .error .exhausted => true
-        | _ => false) 64
-      (.start {} (do
-        let me ← «self/0» dispatcher
-        let table ← ets.«new/2» dispatcher (.atom "t") .nil
-        ets.«setopts/2» dispatcher table (list [.tuple #[.atom "protection", .atom "public"],
-          .tuple #[.atom "heir", me, .nil]]))) = true := by
+      (.start {} (ets.«new/2» dispatcher (.atom "t") (list [.atom "named_table"]))) = true := by
   decide_check
 
 /-! ### Processes -/
@@ -447,8 +456,7 @@ access, with one option or a list of them, `{heir, none}` among them, and other
 processes then use the table as the new access lets them. Another process
 raises `badarg` even on a public table, as does a repeated option, an option
 other than `heir` and `protection` or a malformed one, an improper list, and a
-deleted table. A process given as heir raises `badarg` where OTP does: when
-another option is malformed, or another process sets it. -/
+deleted table. -/
 theorem setopts_options :
     Concurrent.check (only (list [
         .atom "true", .tuple #[list [object a (.integer 1)], .atom "true"],
@@ -833,6 +841,187 @@ theorem owners_end_apart :
         let two ← attempt (ets.«lookup/2» dispatcher second a)
         pure (.tuple #[one, two]))) = true := by
   decide_check
+
+/-! ### Heirs -/
+
+private def heir (pid : Term) (data : Option Term := none) : Term :=
+  match data with
+  | some data => .tuple #[.atom "heir", pid, data]
+  | none => .tuple #[.atom "heir", pid]
+
+private def pair : Term → Term × Term
+  | .tuple #[first, second] => (first, second)
+  | other => (other, other)
+
+private def awaitDown (watch : Term) : Result :=
+  Result.receive .infinity (fun _ _ message => match message with
+    | .tuple #[.atom "DOWN", found, _, _, _] =>
+        if Term.equalExact (Term.fuel found watch) found watch then some () else none
+    | _ => none) fun _ => .ok Term.nil
+
+private def same (expected actual : Term) : Bool := Term.equalExact (Term.fuel expected actual) expected actual
+
+/-- The messages held, without waiting, each `{'ETS-TRANSFER', Table, Giver,
+Data}` as `{transfer, Data}`. -/
+private def held (table giver : Term) : Nat → List Term → Result
+  | 0, _ => .error .exhausted
+  | fuel + 1, acc =>
+    .receive .immediate (fun _ _ message => some message) fun
+      | some (.tuple #[.atom "ETS-TRANSFER", tab, from', data]) =>
+          held table giver fuel ((if same table tab && same giver from' then .tuple #[.atom "transfer", data]
+            else .atom "other") :: acc)
+      | some message => held table giver fuel (message :: acc)
+      | none => .ok (list acc.reverse)
+
+/-- A process creates a table with options, sets others, gives it to a
+target, sends it and ends: the messages the caller then holds, and whether it
+writes the table, which it does once it owns it. -/
+private def inherits (options extra target : Term) : Result := do
+  let root ← «self/0» dispatcher
+  let (owner, watch) := pair (← «spawn_monitor/1» dispatcher (child "bequeaths" #[root, options, extra, target]))
+  let table ← receiveAny
+  let _ ← awaitDown watch
+  let messages ← held table owner 4 []
+  let inserted ← attempt (ets.«insert/2» dispatcher table (object b (.integer 1)))
+  pure (.tuple #[messages, inserted])
+
+/-- An heir as `give_away_to_heir` takes a table: the last heir given to
+`new/2` or `setopts/2`, alive and not the owner, becomes its owner as the owner
+exits, sent `{'ETS-TRANSFER', Tab, FromPid, HeirData}` if data was given and no
+message otherwise. Otherwise the table is deleted: with no heir, `{heir, none}`
+given last, the owner as heir, or an heir that ended. -/
+theorem heirs_inherit :
+    Concurrent.check (only (list [
+        .tuple #[list [.tuple #[.atom "transfer", .atom "d"]], .atom "true"],
+        .tuple #[list [], .atom "true"],
+        .tuple #[list [], badarg],
+        .tuple #[list [.tuple #[.atom "transfer", .atom "s"]], .atom "true"],
+        .tuple #[list [], badarg],
+        .tuple #[list [], badarg],
+        .tuple #[list [], badarg]]) ·.outcome) 512
+      (.start {} (do
+        let root ← «self/0» dispatcher
+        let (dead, watch) := pair (← «spawn_monitor/1» dispatcher (child "ends" #[]))
+        let _ ← awaitDown watch
+        let withData ← inherits (list [heir root (some (.atom "d"))]) .nil .nil
+        let withoutData ← inherits (list [.atom "protected", heir root]) .nil .nil
+        let noneLast ← inherits (list [heir root (some (.atom "x")), heir (.atom "none")]) .nil .nil
+        let setLater ← inherits .nil (list [protection "public", heir root (some (.atom "s"))]) .nil
+        let setNone ← inherits (list [heir root (some (.atom "d"))]) (heir (.atom "none")) .nil
+        let itself ← inherits (list [heir (.atom "me") (some (.atom "d"))]) .nil .nil
+        let ended ← inherits (list [heir dead (some (.atom "d"))]) .nil .nil
+        pure (list [withData, withoutData, noneLast, setLater, setNone, itself, ended]))) = true := by
+  decide_check
+
+/-- Giving a table away keeps its heir, which takes it from the new owner as
+that exits, and an heir that took a table keeps naming itself, so the table is
+deleted as it exits in turn. -/
+theorem heir_after_owners :
+    Concurrent.check (only (list [
+        .tuple #[.atom "true", .atom "true", list [object a (.integer 1)]],
+        .tuple #[list [.tuple #[.atom "transfer", .atom "d"]], .atom "true"],
+        .tuple #[.atom "true", .atom "true", list [object a (.integer 1)]],
+        badarg]) ·.outcome) 512
+      (.start {} (do
+        let root ← «self/0» dispatcher
+        let taken := fun (table giver : Term) => Result.receive .infinity (fun _ _ message => match message with
+          | .tuple #[.tuple #[.atom "ETS-TRANSFER", tab, from', _], inserted, found] =>
+              if same table tab && same giver from' then some (.tuple #[.atom "true", inserted, found]) else none
+          | _ => none) fun
+          | some got => .ok got
+          | none => .ok Term.nil
+        let isTable := fun message : Term => match message with
+          | .reference _ => some message
+          | _ => none
+        let receiveTable := Result.receive .infinity (fun _ _ message => isTable message) fun
+          | some table => .ok table
+          | none => .ok Term.nil
+        -- The owner gives the table away: the heir takes it from the new owner.
+        let (target, watchTarget) := pair (← «spawn_monitor/1» dispatcher (child "takes" #[root]))
+        let (owner, watchOwner) := pair (← «spawn_monitor/1» dispatcher
+          (child "bequeaths" #[root, list [heir root (some (.atom "d"))], .nil, target]))
+        let table ← receiveTable
+        let _ ← awaitDown watchOwner
+        let given ← taken table owner
+        let _ ← «send/2» dispatcher target (.atom "stop")
+        let _ ← awaitDown watchTarget
+        let messages ← held table target 4 []
+        let inserted ← attempt (ets.«insert/2» dispatcher table (object b (.integer 1)))
+        -- The heir takes the table and exits: the table is deleted.
+        let (heirs, watchHeir) := pair (← «spawn_monitor/1» dispatcher (child "takes" #[root]))
+        let (owner', watchOwner') := pair (← «spawn_monitor/1» dispatcher
+          (child "bequeaths" #[root, list [.atom "public", heir heirs (some (.atom "d"))], .nil, .nil]))
+        let table' ← receiveTable
+        let _ ← awaitDown watchOwner'
+        let inherited ← taken table' owner'
+        let _ ← «send/2» dispatcher heirs (.atom "stop")
+        let _ ← awaitDown watchHeir
+        let deleted ← attempt (ets.«lookup/2» dispatcher table' a)
+        pure (list [given, .tuple #[messages, inserted], inherited, deleted]))) = true := by
+  decide_check
+
+/-- As its owner exits, the table goes to its heir before the owner's links
+and monitors are signaled (the `USING_DB` phase of `erts_continue_exit_process`
+precedes them): the heir receives `ETS-TRANSFER` before the `EXIT` of a linked
+owner, and before the `DOWN` of a monitored one. -/
+theorem transfer_before_exit :
+    Concurrent.check (only (list [list [.atom "table", .atom "transfer", .atom "EXIT"],
+      list [.atom "table", .atom "transfer", .atom "DOWN"]]) ·.outcome) 128
+      (.start {} (do
+        let root ← «self/0» dispatcher
+        let _ ← «process_flag/2» dispatcher (.atom "trap_exit") (.atom "true")
+        let shown := fun message : Term => match message with
+          | .reference _ => Term.atom "table"
+          | .tuple #[.atom "ETS-TRANSFER", _, _, _] => .atom "transfer"
+          | .tuple #[.atom "DOWN", _, _, _, _] => .atom "DOWN"
+          | .tuple #[.atom "EXIT", _, _] => .atom "EXIT"
+          | other => other
+        let three : Result := do
+          let first ← receiveAny
+          let second ← receiveAny
+          let third ← receiveAny
+          pure (list [shown first, shown second, shown third])
+        let _ ← «spawn_link/1» dispatcher (child "bequeaths" #[root, list [heir root (some (.atom "d"))], .nil, .nil])
+        let linked ← three
+        let _ ← «spawn_monitor/1» dispatcher
+          (child "bequeaths" #[root, list [heir root (some (.atom "d"))], .nil, .nil])
+        let monitored ← three
+        pure (list [linked, monitored]))) = true := by
+  decide_check
+
+/-- An owner and its heir exiting together: the heir takes the table if it is
+still alive as the owner exits, and the table is deleted as the heir exits, or
+it already exited, and the table is deleted with the owner. -/
+private def heirEndsWithOwner : Result := do
+  let root ← «self/0» dispatcher
+  let (heirs, watchHeir) := pair (← «spawn_monitor/1» dispatcher (child "ends" #[]))
+  let (_, watchOwner) := pair (← «spawn_monitor/1» dispatcher
+    (child "bequeaths" #[root, list [.atom "public", heir heirs (some (.atom "d"))], .nil, .nil]))
+  let table ← Result.receive .infinity (fun _ _ message => match message with
+    | .reference _ => some message
+    | _ => none) fun
+    | some table => .ok table
+    | none => .ok Term.nil
+  let _ ← awaitDown watchOwner
+  let found ← attempt (ets.«lookup/2» dispatcher table a)
+  let _ ← awaitDown watchHeir
+  let deleted ← attempt (ets.«lookup/2» dispatcher table a)
+  pure (.tuple #[found, deleted])
+
+theorem heir_ends_with_owner :
+    Concurrent.check (oneOf [.tuple #[list [object a (.integer 1)], badarg], .tuple #[badarg, badarg]] ·.outcome) 128
+      (.start {} heirEndsWithOwner) = true := by
+  decide_check
+
+theorem heir_outlives_owner :
+    Lynx.reachable heirEndsWithOwner (.ok (.tuple #[list [object a (.integer 1)], badarg])) :=
+  Lynx.reachable_of_schedule heirEndsWithOwner (exactly (.tuple #[list [object a (.integer 1)], badarg]))
+    (fun _ _ => 0) (by lynx_concurrent_reaches (budget := 100000)) fun _ => eq_of_exactly
+
+theorem heir_ends_first :
+    Lynx.reachable heirEndsWithOwner (.ok (.tuple #[badarg, badarg])) :=
+  Lynx.reachable_of_schedule heirEndsWithOwner (exactly (.tuple #[badarg, badarg]))
+    (fun _ _ => 0) (by lynx_concurrent_reaches (budget := 100000)) fun _ => eq_of_exactly
 
 end LynxTest.Modules.Ets
 
