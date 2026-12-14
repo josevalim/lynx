@@ -138,8 +138,8 @@ private theorem Config.stepOf_of_tagged {state : State} {tasks : List (PID × Ta
   simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
     Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.mk.injEq] at mem
   rcases mem with ((((⟨⟨before, ⟨processId, task⟩, after⟩, split, (own | choose) | handle⟩ |
-    ⟨⟨processId, _⟩, -, link | phase⟩) | ⟨⟨processId, task⟩, mem, unpark⟩) | ⟨timer, firing, rfl, rfl, rfl, -⟩) |
-    ⟨update, staged, rfl, rfl, rfl, -⟩)
+    ⟨⟨processId, _⟩, -, (link | phase) | release⟩) | ⟨⟨processId, task⟩, mem, unpark⟩) |
+    ⟨timer, firing, rfl, rfl, rfl, -⟩) | ⟨update, staged, rfl, rfl, rfl, -⟩)
   · obtain ⟨transition, mem, rfl, rfl, rfl, -⟩ := own
     simp [Config.stepOf, splitAt_of_mem pairwise split, head?_of_length mem (Task.own_length ..)]
   · obtain ⟨⟨transition, index⟩, mem, rfl, rfl, rfl, -⟩ := choose
@@ -156,6 +156,10 @@ private theorem Config.stepOf_of_tagged {state : State} {tasks : List (PID × Ta
       obtain ⟨rfl, rfl, rfl, -⟩ := phase
       simp [Config.stepOf, found]
     · simp at phase
+  · obtain ⟨reference, -, found⟩ := release
+    simp only [Option.map_eq_some_iff, Prod.mk.injEq] at found
+    obtain ⟨phased, released, rfl, rfl, rfl, -⟩ := found
+    simp [Config.stepOf, released]
   · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
     obtain ⟨_, parked, rfl, rfl, rfl, -⟩ := unpark
     have lookup := lookup_of_pairwise_mem pairwise mem
@@ -186,13 +190,17 @@ private theorem Config.tagged_of_step {state : State} {tasks : List (PID × Task
       exact ⟨_, _, .inl (.inl (.inl (.inl ⟨_, split, .inl (.inr ⟨(transition, index),
         List.mem_zipIdx_iff_getElem?.mpr chosen, rfl, rfl, rfl, rfl⟩)⟩)))⟩
   · simp only [State.phases, Kernel.append_eq, Kernel.filterMap_eq, List.mem_append, List.mem_filterMap] at phases
-    rcases phases with ⟨target, linked, found⟩ | found
-    · exact ⟨.link processId target, false, .inl (.inl (.inl (.inr ⟨_, mem, .inl ⟨target, linked, by simp [found]⟩⟩)))⟩
+    rcases phases with (⟨target, linked, found⟩ | found) | ⟨reference, owned, found⟩
+    · exact ⟨.link processId target, false,
+        .inl (.inl (.inl (.inr ⟨_, mem, .inl (.inl ⟨target, linked, by simp [found]⟩)⟩)))⟩
     · split at found
       · rename_i phased' found'
         simp only [List.mem_singleton] at found; subst found
-        exact ⟨.phase processId, state.dropsDown processId, .inl (.inl (.inl (.inr ⟨_, mem, .inr (by simp [found'])⟩)))⟩
+        exact ⟨.phase processId, state.dropsDown processId,
+          .inl (.inl (.inl (.inr ⟨_, mem, .inl (.inr (by simp [found']))⟩)))⟩
       · simp at found
+    · exact ⟨.release processId reference, false,
+        .inl (.inl (.inl (.inr ⟨_, mem, .inr ⟨reference, owned, by simp [found]⟩⟩)))⟩
   · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
     obtain ⟨parked, found, rfl, rfl⟩ := unpark
     exact ⟨.unpark processId, false, .inl (.inl (.inr ⟨_, mem, by simp [found]⟩))⟩
@@ -230,13 +238,19 @@ private theorem Config.tagged_of_stepOf {state : State} {tasks : List (PID × Ta
     obtain ⟨next', phase, rfl, rfl⟩ := found
     obtain ⟨process, record, linked⟩ := State.record_of_linkPhase phase
     obtain ⟨record', mem⟩ := State.mem_processes_of_record record
-    exact ⟨false, .inl (.inl (.inl (.inr ⟨(processId, record'), mem, .inl ⟨target, linked, by simp [phase]⟩⟩)))⟩
+    exact ⟨false, .inl (.inl (.inl (.inr ⟨(processId, record'), mem, .inl (.inl ⟨target, linked, by simp [phase]⟩)⟩)))⟩
   | phase processId =>
     simp only [Config.stepOf, Option.map_eq_some_iff, Prod.mk.injEq] at found
     obtain ⟨next', phase, rfl, rfl⟩ := found
     obtain ⟨process, record⟩ := State.record_of_phase phase
     obtain ⟨record', mem⟩ := State.mem_processes_of_record record
-    exact ⟨state.dropsDown processId, .inl (.inl (.inl (.inr ⟨(processId, record'), mem, .inr (by simp [phase])⟩)))⟩
+    exact ⟨state.dropsDown processId, .inl (.inl (.inl (.inr ⟨(processId, record'), mem, .inl (.inr (by simp [phase]))⟩)))⟩
+  | release processId reference =>
+    simp only [Config.stepOf, Option.map_eq_some_iff, Prod.mk.injEq] at found
+    obtain ⟨next', phase, rfl, rfl⟩ := found
+    obtain ⟨process, record, owned⟩ := State.record_of_releasePhase phase
+    obtain ⟨record', mem⟩ := State.mem_processes_of_record record
+    exact ⟨false, .inl (.inl (.inl (.inr ⟨(processId, record'), mem, .inr ⟨reference, owned, by simp [phase]⟩⟩)))⟩
   | unpark processId =>
     simp only [Config.stepOf, Option.bind_eq_some_iff] at found
     obtain ⟨task, lookup, found⟩ := found
@@ -289,7 +303,7 @@ private theorem Config.next_of_keepsTasks {state : State} {tasks : List (PID × 
       simp only [handleTaskChange, handleFinished, Option.orElse_none]
       rw [rewriteTask_of_lookup lookup, same, ← rewriteTask_of_lookup (change := fun task => [(processId, task)])
         lookup, rewriteTask_keep]
-  | link | phase | unpark | fire | commit =>
+  | link | phase | release | unpark | fire | commit =>
     obtain ⟨state', rfl⟩ := Config.changes_keeps rfl step
     exact ⟨state', rfl⟩
 
@@ -346,7 +360,7 @@ private theorem Config.absorbs {elapsed : PID → Nat → Nat} {state : State} {
     simp only [Option.some.injEq] at lookup₂ lookup₃
     subst lookup₂ lookup₃
     exact finish rfl rfl
-  | link | phase | unpark | fire | commit =>
+  | link | phase | release | unpark | fire | commit =>
     obtain ⟨state₂, rfl⟩ := Config.changes_keeps rfl step'
     obtain ⟨state₃, rfl⟩ := Config.changes_keeps rfl after
     exact finish rfl rfl
@@ -492,12 +506,27 @@ configuration a run reaches, not only of those it checks. A child's PID
 extends its parent's with the parent's count of children, which only spawning
 changes; so no task's PID extends a PID its parent has not spawned yet. -/
 
+/-- A record's count of children and whether it is ending owning tables,
+which only spawning and ending change. -/
+private def ProcessState.census (process : ProcessState) : Nat × Option Term := (process.children, process.dying)
+
 /-- An effect that keeps every live record live and with the same count of
-children, except those of `actor`. -/
+children, ending as it was, except those of `actor`. -/
 private def Effect.Steady (effect : Effect) (actor : PID → Prop) : Prop :=
   ∀ processId, ¬actor processId → ∀ process : ProcessState, process.exiting = none →
     ∃ process', effect.record processId (some process) = some process' ∧ process'.exiting = none ∧
-      process'.children = process.children
+      process'.census = process.census
+
+/-- A record with the same count of children, ending as it was. -/
+private theorem ProcessState.census_of {process process' : ProcessState} (children : process'.children = process.children)
+    (dying : process'.dying = process.dying) : process'.census = process.census := by
+  simp only [ProcessState.census, children, dying]
+
+private theorem ProcessState.children_of_census {process process' : ProcessState}
+    (census : process'.census = process.census) : process'.children = process.children := congrArg Prod.fst census
+
+private theorem ProcessState.dying_of_census {process process' : ProcessState}
+    (census : process'.census = process.census) : process'.dying = process.dying := congrArg Prod.snd census
 
 private theorem Effect.Steady.empty {actor : PID → Prop} : ({} : Effect).Steady actor :=
   fun _ _ process none => ⟨process, rfl, none, rfl⟩
@@ -527,7 +556,7 @@ private theorem Effect.Steady.mono {effect : Effect} {actor actor' : PID → Pro
 
 private theorem Effect.Steady.modify {processId : PID} {change : ProcessState → ProcessState} {actor : PID → Prop}
     (keeps : ∀ process : ProcessState, process.exiting = none →
-      (change process).exiting = none ∧ (change process).children = process.children) :
+      (change process).exiting = none ∧ (change process).census = process.census) :
     (Effect.modify processId change).Steady actor := by
   intro other _ process none
   rw [Effect.record_modify]
@@ -552,7 +581,7 @@ private theorem Effect.Steady.put {processId : PID} {process : ProcessState} {ac
 local syntax "steady_modify" : tactic
 macro_rules
   | `(tactic| steady_modify) => `(tactic|
-      (refine Effect.Steady.modify fun process none => ?_; simp [none, queueAt, setDowns]))
+      (refine Effect.Steady.modify fun process none => ?_; simp [none, queueAt, setDowns, ProcessState.census]))
 
 local syntax "steady" : tactic
 macro_rules
@@ -621,14 +650,31 @@ private theorem State.terminateEffect_steady (state : State) (processId : PID) (
   split
   · refine Effect.Steady.andThen ?_ (State.linkExitEffect_steady _ _ _ _)
     refine Effect.Steady.modify fun process none => ?_
-    simp [none]
+    simp [none, ProcessState.census]
   · exact Effect.Steady.empty
+
+private theorem State.dieEffect_steady (state : State) (processId : PID) (reason : Term)
+    {actor : PID → Prop} (inside : actor processId) : (state.dieEffect processId reason).Steady actor := by
+  unfold State.dieEffect
+  refine (Effect.Steady.ite _ (Effect.Steady.retime _) Effect.Steady.empty).andThen ?_
+  intro other outside process none
+  have differ : other ≠ processId := fun same => outside (same ▸ inside)
+  rw [Effect.record_modify]
+  simp only [differ, ↓reduceIte]
+  exact ⟨process, rfl, none, rfl⟩
+
+private theorem State.stopEffect_steady (state : State) (processId : PID) (reason : Term)
+    {actor : PID → Prop} (inside : actor processId) : (state.stopEffect processId reason).Steady actor := by
+  unfold State.stopEffect
+  split
+  · exact State.dieEffect_steady state processId reason inside
+  · exact State.terminateEffect_steady state processId reason inside
 
 private theorem State.endEffect_steady (state : State) (processId : PID) (reason : Term)
     {actor : PID → Prop} (inside : actor processId) : (state.endEffect processId reason).Steady actor :=
   fun other outside process live => by
     simp only [State.endEffect, Effect.record_andThen, Effect.record_publishRecorded, Function.id_comp]
-    exact State.terminateEffect_steady state processId reason inside other outside process live
+    exact State.stopEffect_steady state processId reason inside other outside process live
 
 private theorem State.requestEffect_steady (state : State) (processId : PID) (query : Request)
     {actor : PID → Prop} : (state.requestEffect processId query).Steady actor := by
@@ -640,9 +686,17 @@ private theorem State.requestEffect_steady (state : State) (processId : PID) (qu
     refine Effect.Steady.andThen (Effect.Steady.modify fun process none => ?_)
       (forgetEffect_cases (holds := fun effect => effect.Steady actor) Effect.Steady.empty
         (fun _ => Effect.Steady.modify fun process none =>
-          ⟨(ProcessState.forgetFrom_exiting_none _ _ process).mpr none, (ProcessState.forgetFrom_keeps _ _ process).2.2.2.1⟩) _)
+          ⟨(ProcessState.forgetFrom_exiting_none _ _ process).mpr none,
+            ProcessState.census_of (ProcessState.forgetFrom_keeps _ _ process).2.2.2.1 (by
+              simp only [forgetChange, ProcessState.forgetFrom, ProcessState.forget]; (repeat' split) <;> rfl)⟩) _)
     obtain ⟨-, -, -, children, -, exiting, -⟩ := ProcessState.demonitor_keeps reference flush info process
-    exact ⟨exiting.trans none, children⟩
+    exact ⟨exiting.trans none, ProcessState.census_of children (by
+      have flushed : ∀ process : ProcessState, (process.flushMonitor reference).dying = process.dying := by
+        intro process; unfold ProcessState.flushMonitor; split <;> rfl
+      unfold ProcessState.demonitor
+      split
+      · rw [flushed]; rfl
+      · rfl)⟩
   · repeat' split
     all_goals first
       | exact Effect.Steady.empty
@@ -721,18 +775,20 @@ private theorem State.handleEffect_steady (state : State) (processId : PID) (ent
   · rename_i reference reason
     refine Effect.Steady.modify fun process none => ?_
     obtain ⟨-, -, -, children, -, exiting, -⟩ := ProcessState.down_keeps source reference reason process
-    exact ⟨exiting.trans none, children⟩
+    exact ⟨exiting.trans none, ProcessState.census_of children (by
+      unfold ProcessState.down; (repeat' split) <;> rfl)⟩
   · exact State.sendEffect_steady _ _ _ _
   · exact Effect.Steady.empty
   · exact Effect.Steady.empty
 
-private theorem State.phaseEffect_steady (state : State) (processId : PID) {actor : PID → Prop} :
-    (state.phaseEffect processId).Steady actor := by
+private theorem State.phaseEffect_steady (state : State) (processId : PID) {actor : PID → Prop}
+    (inside : actor processId) : (state.phaseEffect processId).Steady actor := by
   unfold State.phaseEffect
   dsimp only
   repeat' split
   all_goals first
     | exact Effect.Steady.empty
+    | exact State.terminateEffect_steady _ _ _ inside
     | (refine Effect.Steady.andThen ?_ (State.sendEffect_steady _ _ _ _); steady_modify)
     | (refine Effect.Steady.andThen ?_ (State.answerEffect_steady _ _ _); steady_modify)
 
@@ -809,13 +865,13 @@ private theorem append_ne_self (processId : PID) (index : Nat) : Kernel.append p
 that keep live records. -/
 private theorem putTwice_records {first second rest rest' : Effect} {processId child : PID}
     {process fresh : ProcessState} (put : first = Effect.put processId process) (put' : second = Effect.put child fresh)
-    (freshLive : fresh.exiting = none)
+    (freshLive : fresh.exiting = none) (freshDead : fresh.dying = none)
     (steady : rest.Steady fun _ => False) (steady' : rest'.Steady fun _ => False) (differ : child ≠ processId)
     (live : process.exiting = none) (record record' : Option ProcessState) :
     (∃ process', (((first.andThen second).andThen rest).andThen rest').record processId record = some process' ∧
-      process'.exiting = none ∧ process'.children = process.children) ∧
+      process'.exiting = none ∧ process'.census = process.census) ∧
     ∃ process', (((first.andThen second).andThen rest).andThen rest').record child record' = some process' ∧
-      process'.exiting = none := by
+      process'.exiting = none ∧ process'.dying = none := by
   subst put put'
   simp only [Effect.record_andThen, Function.comp]
   have atParent : (Effect.put processId process).record processId record = some process := by
@@ -830,24 +886,24 @@ private theorem putTwice_records {first second rest rest' : Effect} {processId c
     obtain ⟨process₂, found₂, live₂, children₂⟩ := steady' processId id process₁ live₁
     exact ⟨process₂, by simp [found₁, found₂], live₂, children₂.trans children₁⟩
   · rw [atChild]
-    obtain ⟨process₁, found₁, live₁, -⟩ := steady child id fresh freshLive
-    obtain ⟨process₂, found₂, live₂, -⟩ := steady' child id process₁ live₁
-    exact ⟨process₂, by simp [found₁, found₂], live₂⟩
+    obtain ⟨process₁, found₁, live₁, census₁⟩ := steady child id fresh freshLive
+    obtain ⟨process₂, found₂, live₂, census₂⟩ := steady' child id process₁ live₁
+    exact ⟨process₂, by simp [found₁, found₂], live₂, (ProcessState.dying_of_census (census₂.trans census₁)).trans freshDead⟩
 
 /-- Spawning leaves the parent live, with one more child, and the child live. -/
 private theorem State.spawnEffect_records (state : State) (processId : PID) (options : SpawnOptions)
     {process : ProcessState} (found : state.record processId = some process) (live : process.exiting = none)
     (record : Option ProcessState) :
     (∃ process', (state.spawnEffect processId options).record processId (some process) = some process' ∧
-      process'.exiting = none ∧ process'.children = process.children + 1) ∧
+      process'.exiting = none ∧ process'.census = { process with children := process.children + 1 }.census) ∧
     ∃ process', (state.spawnEffect processId options).record
       (Kernel.append processId [(state.process processId).children + 1]) record = some process' ∧
-      process'.exiting = none := by
+      process'.exiting = none ∧ process'.dying = none := by
   have same : state.process processId = process := by simp [State.process, found]
   unfold State.spawnEffect
   dsimp only
   rw [same]
-  refine putTwice_records (process := { process with children := process.children + 1 }) rfl rfl rfl ?_ ?_
+  refine putTwice_records (process := { process with children := process.children + 1 }) rfl rfl rfl rfl ?_ ?_
     (append_ne_self _ _) live _ _
   · steady
   · unfold allocateEffect; steady
@@ -857,7 +913,7 @@ count of children, except those of `actor`. -/
 private def State.KeepsLive (state next : State) (actor : PID → Prop) : Prop :=
   ∀ processId, ¬actor processId → ∀ process, state.record processId = some process → process.exiting = none →
     ∃ process', next.record processId = some process' ∧ process'.exiting = none ∧
-      process'.children = process.children
+      process'.census = process.census
 
 private theorem Realizes.keepsLive {effect : Effect} {state next : State} {actor : PID → Prop}
     (realizes : Realizes effect state next) (steady : effect.Steady actor) : state.KeepsLive next actor := by
@@ -889,7 +945,8 @@ private theorem State.keepsLive_normalize {state : State} (sorted : state.Sorted
     · rfl
     · have := ProcessState.finished_exiting equal
       simp [normRecord, live] at this
-  refine ⟨normRecord state.gone processId process, ?_, by simp [normRecord, live], by simp [normRecord, live]⟩
+  refine ⟨normRecord state.gone processId process, ?_, by simp [normRecord, live],
+    by simp [normRecord, live, ProcessState.census]⟩
   simp [Option.filter, finished]
 
 /-- Handling a signal keeps every live record but the process's, and its own
@@ -913,7 +970,7 @@ private theorem Task.handleEffect_steady {state : State} {processId : PID} {task
     cases exits with
     | some reason =>
       simp only [List.mem_singleton] at mem; subst mem
-      exact ⟨(handled _).andThen (State.terminateEffect_steady _ _ _ rfl),
+      exact ⟨(handled _).andThen (State.stopEffect_steady _ _ _ rfl),
         fun ⟨_, inside⟩ => by simp [Task.ended] at inside⟩
     | none => exact ⟨handled _, fun _ => handled _⟩
 
@@ -940,11 +997,13 @@ private theorem State.linkPhase_keepsLive {state next : State} {processId target
   · simp at phase
 
 /-- No process has two tasks, every process with a task is live, and no
-task's PID extends a PID its parent has not spawned yet. -/
+task's PID extends a PID its parent has not spawned yet. No process with a
+task is ending owning tables. -/
 private def TasksFresh (state : State) (tasks : List (PID × Task α)) : Prop :=
   tasks.Pairwise (fun entry entry' => entry.1 ≠ entry'.1) ∧ (∀ entry ∈ tasks, state.alive entry.1 = true) ∧
-    ∀ entry ∈ tasks, ∀ entry' ∈ tasks, ∀ index, (state.process entry.1).children < index →
-      ¬Kernel.append entry.1 [index] <+: entry'.1
+    (∀ entry ∈ tasks, ∀ entry' ∈ tasks, ∀ index, (state.process entry.1).children < index →
+      ¬Kernel.append entry.1 [index] <+: entry'.1) ∧
+    ∀ entry ∈ tasks, (state.process entry.1).dying = none
 
 private theorem not_append_prefix (processId : PID) (index : Nat) : ¬processId ++ [index] <+: processId :=
   fun extended => by have := extended.length_le; simp at this; omega
@@ -971,14 +1030,15 @@ private theorem TasksFresh.replace {state state' : State} {before after replacem
     (keeps : state.KeepsLive state' fun other => other = processId ∨
       other = Kernel.append processId [(state.process processId).children + 1])
     (own : ∀ entry ∈ replacement, entry.1 = processId → state'.alive processId = true ∧
+      (state'.process processId).dying = none ∧
       (state.process processId).children ≤ (state'.process processId).children ∧
       (∀ entry' ∈ replacement, entry'.1 = Kernel.append processId [(state.process processId).children + 1] →
         (state.process processId).children < (state'.process processId).children))
     (spawned : ∀ entry ∈ replacement,
       entry.1 = Kernel.append processId [(state.process processId).children + 1] →
-      state'.alive entry.1 = true) :
+      state'.alive entry.1 = true ∧ (state'.process entry.1).dying = none) :
     TasksFresh state' (before ++ replacement ++ after) := by
-  obtain ⟨pairwise, alive, extends'⟩ := fresh
+  obtain ⟨pairwise, alive, extends', dead⟩ := fresh
   generalize hc : (state.process processId).children = count at pids keeps own spawned
   generalize hchild : Kernel.append processId [count + 1] = child at pids keeps own spawned
   have mine : (processId, task) ∈ before ++ (processId, task) :: after := by simp
@@ -1004,13 +1064,17 @@ private theorem TasksFresh.replace {state state' : State} {before after replacem
     · exact pairwise.2.1.1 entry mem same.symm
   -- The other tasks keep their processes live, with the same children.
   have kept : ∀ entry ∈ before ++ after, ∃ process process', state.record entry.1 = some process ∧
-      state'.record entry.1 = some process' ∧ process'.exiting = none ∧ process'.children = process.children := by
+      state'.record entry.1 = some process' ∧ process'.exiting = none ∧ process'.children = process.children ∧
+      process'.dying = none := by
     intro entry mem
     obtain ⟨old, notMine, notChild⟩ := others entry mem
     obtain ⟨process, found, live⟩ := State.alive_iff.mp (alive entry old)
-    obtain ⟨process', found', live', children⟩ :=
+    obtain ⟨process', found', live', census⟩ :=
       keeps entry.1 (fun inside => inside.elim notMine notChild) process found live
-    exact ⟨process, process', found, found', live', children⟩
+    have dying := dead entry old
+    rw [State.process_of_record found] at dying
+    exact ⟨process, process', found, found', live', ProcessState.children_of_census census,
+      (ProcessState.dying_of_census census).trans dying⟩
   have membership : ∀ entry ∈ before ++ replacement ++ after, entry ∈ before ++ after ∨ entry ∈ replacement := by
     intro entry mem
     simp only [List.mem_append] at mem ⊢
@@ -1027,7 +1091,7 @@ private theorem TasksFresh.replace {state state' : State} {before after replacem
     · rcases pids entry mem with same | same
       · exact .inl ⟨(processId, task), mine, same.symm⟩
       · exact .inr ⟨same, mem⟩
-  refine ⟨?_, fun entry mem => ?_, fun entry mem entry' mem' index above => ?_⟩
+  refine ⟨?_, fun entry mem => ?_, fun entry mem entry' mem' index above => ?_, fun entry mem => ?_⟩
   · simp only [List.pairwise_append, List.pairwise_cons, List.mem_cons] at pairwise ⊢
     obtain ⟨pairBefore, ⟨headAfter, pairAfter⟩, cross⟩ := pairwise
     refine ⟨⟨pairBefore, distinct, fun entry mem entry' mem' => ?_⟩, pairAfter, fun entry mem entry' mem' => ?_⟩
@@ -1042,11 +1106,11 @@ private theorem TasksFresh.replace {state state' : State} {before after replacem
       exact State.alive_iff.mpr ⟨process', found', live'⟩
     · rcases pids entry mem with same | same
       · rw [same]; exact (own entry mem same).1
-      · exact spawned entry mem same
+      · exact (spawned entry mem same).1
   · simp only [Kernel.append_eq] at above ⊢ hchild extends'
     rcases membership entry mem with other | mine'
     · -- A task of another process keeps its children.
-      obtain ⟨process, process', found, found', -, children⟩ := kept entry other
+      obtain ⟨process, process', found, found', -, children, -⟩ := kept entry other
       rw [State.process_of_record found', children] at above
       have above' : (state.process entry.1).children < index := by rw [State.process_of_record found]; exact above
       have old := (others entry other).1
@@ -1059,7 +1123,7 @@ private theorem TasksFresh.replace {state state' : State} {before after replacem
         · exact extends' entry old (processId, task) mine index above' (by simpa using extended)
     · rcases pids entry mine' with same | same
       · -- The process itself has at least as many children.
-        obtain ⟨-, atLeast, more⟩ := own entry mine' same
+        obtain ⟨-, -, atLeast, more⟩ := own entry mine' same
         rw [same] at above ⊢
         rcases targets entry' mem' with ⟨old', inside, same'⟩ | ⟨same', inside⟩
         · rw [← same']
@@ -1078,25 +1142,37 @@ private theorem TasksFresh.replace {state state' : State} {before after replacem
           exact unspawned old' inside ((List.prefix_append child [index]).trans extended)
         · rw [same']
           exact not_append_prefix child index
+  · rcases membership entry mem with other | mem
+    · obtain ⟨process, process', -, found', -, -, dying⟩ := kept entry other
+      rw [State.process_of_record found']; exact dying
+    · rcases pids entry mem with same | same
+      · rw [same]; exact (own entry mem same).2.1
+      · exact (spawned entry mem same).2
 
 /-- A step that keeps the tasks keeps them fresh, when it keeps every live
 record of a process with a task. -/
 private theorem TasksFresh.keep {state state' : State} {tasks : List (PID × Task α)} {actor : PID → Prop}
     (fresh : TasksFresh state tasks) (keeps : state.KeepsLive state' actor)
     (holders : ∀ entry ∈ tasks, ¬actor entry.1) : TasksFresh state' tasks := by
-  obtain ⟨pairwise, alive, extends'⟩ := fresh
+  obtain ⟨pairwise, alive, extends', dead⟩ := fresh
   have kept : ∀ entry ∈ tasks, ∃ process process', state.record entry.1 = some process ∧
-      state'.record entry.1 = some process' ∧ process'.exiting = none ∧ process'.children = process.children := by
+      state'.record entry.1 = some process' ∧ process'.exiting = none ∧ process'.children = process.children ∧
+      process'.dying = none := by
     intro entry mem
     obtain ⟨process, found, live⟩ := State.alive_iff.mp (alive entry mem)
-    obtain ⟨process', found', live', children⟩ := keeps entry.1 (holders entry mem) process found live
-    exact ⟨process, process', found, found', live', children⟩
-  refine ⟨pairwise, fun entry mem => ?_, fun entry mem entry' mem' index above => ?_⟩
+    obtain ⟨process', found', live', census⟩ := keeps entry.1 (holders entry mem) process found live
+    have dying := dead entry mem
+    rw [State.process_of_record found] at dying
+    exact ⟨process, process', found, found', live', ProcessState.children_of_census census,
+      (ProcessState.dying_of_census census).trans dying⟩
+  refine ⟨pairwise, fun entry mem => ?_, fun entry mem entry' mem' index above => ?_, fun entry mem => ?_⟩
   · obtain ⟨-, process', -, found', live', -⟩ := kept entry mem
     exact State.alive_iff.mpr ⟨process', found', live'⟩
-  · obtain ⟨process, process', found, found', -, children⟩ := kept entry mem
+  · obtain ⟨process, process', found, found', -, children, -⟩ := kept entry mem
     rw [State.process_of_record found', children] at above
     exact extends' entry mem entry' mem' index (by rw [State.process_of_record found]; exact above)
+  · obtain ⟨-, process', -, found', -, -, dying⟩ := kept entry mem
+    rw [State.process_of_record found']; exact dying
 
 /-- A process with a task is not one that ended. -/
 private theorem TasksFresh.not_exiting {state : State} {tasks : List (PID × Task α)} (fresh : TasksFresh state tasks)
@@ -1164,12 +1240,14 @@ private theorem TasksFresh.own {elapsed : PID → Nat → Nat} {state : State} {
   have normal := State.keepsLive_normalize (within.own mem).1
   have mine : (processId, task) ∈ before ++ (processId, task) :: after := by simp
   obtain ⟨process, found, live⟩ := State.alive_iff.mp (fresh.2.1 _ mine)
+  have dead : process.dying = none := by
+    have := fresh.2.2.2 _ mine; rwa [State.process_of_record found] at this
   have spawnedLive : ∀ options child next, task.computation = .schedule options child next →
       (∃ parent, transition.state.normalize.record processId = some parent ∧ parent.exiting = none ∧
-        parent.children = process.children + 1) ∧
+        parent.children = process.children + 1 ∧ parent.dying = none) ∧
       ∃ started, transition.state.normalize.record
         (Kernel.append processId [(state.process processId).children + 1]) = some started ∧
-        started.exiting = none := by
+        started.exiting = none ∧ started.dying = none := by
     intro options child next computes
     have effect : task.ownEffect state processId = state.spawnEffect processId options := by
       have waiting := Task.own_waiting head
@@ -1178,7 +1256,7 @@ private theorem TasksFresh.own {elapsed : PID → Nat → Nat} {state : State} {
       subst waiting
       simp only [Task.ownEffect, computes]
     rw [effect] at realizes
-    obtain ⟨⟨parent, atParent, liveParent, childrenParent⟩, started, atChild, liveChild⟩ :=
+    obtain ⟨⟨parent, atParent, liveParent, childrenParent⟩, started, atChild, liveChild, deadChild⟩ :=
       State.spawnEffect_records state processId options found live
         (state.record (Kernel.append processId [(state.process processId).children + 1]))
     have rawParent : transition.state.record processId = some parent := by
@@ -1187,8 +1265,10 @@ private theorem TasksFresh.own {elapsed : PID → Nat → Nat} {state : State} {
         some started := by
       rw [realizes.record]; exact atChild
     obtain ⟨parent', atParent', liveParent', childrenParent'⟩ := normal processId id parent rawParent liveParent
-    obtain ⟨started', atChild', liveChild', -⟩ := normal _ id started rawChild liveChild
-    exact ⟨⟨parent', atParent', liveParent', childrenParent'.trans childrenParent⟩, started', atChild', liveChild'⟩
+    obtain ⟨started', atChild', liveChild', censusChild⟩ := normal _ id started rawChild liveChild
+    have census := childrenParent'.trans childrenParent
+    exact ⟨⟨parent', atParent', liveParent', ProcessState.children_of_census census, (ProcessState.dying_of_census census).trans dead⟩,
+      started', atChild', liveChild', (ProcessState.dying_of_census censusChild).trans deadChild⟩
   refine TasksFresh.replace fresh (fun entry inside => ?_) (Task.own_pairwise mem)
     (((realizes.keepsLive steady).trans normal).mono fun _ inside => inside.elim id False.elim)
     (fun entry inside same => ?_) (fun entry inside same => ?_)
@@ -1197,25 +1277,26 @@ private theorem TasksFresh.own {elapsed : PID → Nat → Nat} {state : State} {
     · exact .inr same
   · by_cases spawns : ∃ options child next, task.computation = .schedule options child next
     · obtain ⟨options, child, next, computes⟩ := spawns
-      obtain ⟨⟨parent, atParent, liveParent, childrenParent⟩, -⟩ := spawnedLive options child next computes
+      obtain ⟨⟨parent, atParent, liveParent, childrenParent, deadParent⟩, -⟩ := spawnedLive options child next computes
       rw [State.process_of_record atParent, childrenParent, State.process_of_record found]
-      exact ⟨State.alive_iff.mpr ⟨parent, atParent, liveParent⟩, by omega, fun _ _ _ => by omega⟩
+      exact ⟨State.alive_iff.mpr ⟨parent, atParent, liveParent⟩, deadParent, by omega, fun _ _ _ => by omega⟩
     · have notSpawn : ∀ options child next, task.computation ≠ .schedule options child next :=
         fun options child next computes => spawns ⟨options, child, next, computes⟩
-      obtain ⟨process', found', live', children⟩ :=
+      obtain ⟨process', found', live', census⟩ :=
         ((realizes.keepsLive (steadyKept (entry_of_pid inside same) notSpawn)).trans normal) processId
           (fun inside => inside.elim id id) process found live
-      rw [State.process_of_record found', children, State.process_of_record found]
-      refine ⟨State.alive_iff.mpr ⟨process', found', live'⟩, Nat.le_refl _, fun entry' inside' same' => ?_⟩
+      rw [State.process_of_record found', ProcessState.children_of_census census, State.process_of_record found]
+      refine ⟨State.alive_iff.mpr ⟨process', found', live'⟩, (ProcessState.dying_of_census census).trans dead, Nat.le_refl _,
+        fun entry' inside' same' => ?_⟩
       exfalso
       rcases Task.own_pids mem entry' inside' with same'' | ⟨-, options, child, next, computes⟩
       · rw [same''] at same'; exact append_ne_self _ _ same'.symm
       · exact notSpawn options child next computes
   · rcases Task.own_pids mem entry inside with same' | ⟨-, options, child, next, computes⟩
     · exfalso; rw [same'] at same; exact append_ne_self _ _ same.symm
-    · obtain ⟨-, started, atChild, liveChild⟩ := spawnedLive options child next computes
-      rw [same]
-      exact State.alive_iff.mpr ⟨started, atChild, liveChild⟩
+    · obtain ⟨-, started, atChild, liveChild, deadChild⟩ := spawnedLive options child next computes
+      rw [same, State.process_of_record atChild]
+      exact ⟨State.alive_iff.mpr ⟨started, atChild, liveChild⟩, deadChild⟩
 
 /-- Choosing keeps the tasks fresh. -/
 private theorem TasksFresh.choose {elapsed : PID → Nat → Nat} {state : State} {tasks : List (PID × Task α)}
@@ -1231,9 +1312,12 @@ private theorem TasksFresh.choose {elapsed : PID → Nat → Nat} {state : State
   refine TasksFresh.replace fresh (fun entry inside => ?_) (List.pairwise_singleton _ _)
     (normal.mono fun _ inside => inside.elim) (fun entry inside _ => ?_) (fun entry inside same => ?_)
   · simp only [List.mem_singleton] at inside; subst inside; exact .inl rfl
-  · obtain ⟨process', found', live', children⟩ := normal processId id process found live
-    rw [State.process_of_record found', children, State.process_of_record found]
-    refine ⟨State.alive_iff.mpr ⟨process', found', live'⟩, Nat.le_refl _, fun entry' inside' same' => ?_⟩
+  · obtain ⟨process', found', live', census⟩ := normal processId id process found live
+    have dead : process.dying = none := by
+      have := fresh.2.2.2 _ mine; rwa [State.process_of_record found] at this
+    rw [State.process_of_record found', ProcessState.children_of_census census, State.process_of_record found]
+    refine ⟨State.alive_iff.mpr ⟨process', found', live'⟩, (ProcessState.dying_of_census census).trans dead, Nat.le_refl _,
+      fun entry' inside' same' => ?_⟩
     simp only [List.mem_singleton] at inside'; subst inside'
     exact (append_ne_self _ _ same'.symm).elim
   · simp only [List.mem_singleton] at inside; subst inside
@@ -1258,11 +1342,14 @@ private theorem TasksFresh.handle {elapsed : PID → Nat → Nat} {state : State
   refine TasksFresh.replace fresh (fun entry inside => .inl (pids entry inside)) distinct
     (((realizes.keepsLive steady).trans normal).mono fun _ inside => inside.elim .inl False.elim)
     (fun entry inside same => ?_) (fun entry inside same => ?_)
-  · obtain ⟨process', found', live', children⟩ :=
+  · obtain ⟨process', found', live', census⟩ :=
       ((realizes.keepsLive (steadyKept (entry_of_pid inside same))).trans normal) processId
         (fun inside => inside.elim id id) process found live
-    rw [State.process_of_record found', children, State.process_of_record found]
-    refine ⟨State.alive_iff.mpr ⟨process', found', live'⟩, Nat.le_refl _, fun entry' inside' same' => ?_⟩
+    have dead : process.dying = none := by
+      have := fresh.2.2.2 _ mine; rwa [State.process_of_record found] at this
+    rw [State.process_of_record found', ProcessState.children_of_census census, State.process_of_record found]
+    refine ⟨State.alive_iff.mpr ⟨process', found', live'⟩, (ProcessState.dying_of_census census).trans dead, Nat.le_refl _,
+      fun entry' inside' same' => ?_⟩
     exfalso
     rw [pids entry' inside'] at same'
     exact append_ne_self _ _ same'.symm
@@ -1276,7 +1363,7 @@ private def Config.Fresh : Config α → Prop
   | .running state tasks _ _ => TasksFresh state tasks
 
 private theorem TasksFresh.nil (state : State) : TasksFresh state ([] : List (PID × Task α)) :=
-  ⟨.nil, by simp, by simp⟩
+  ⟨.nil, by simp, by simp, by simp⟩
 
 /-- Every step keeps each process with one task. -/
 private theorem Config.Fresh.step {elapsed : PID → Nat → Nat} {config next : Config α} {event : Event}
@@ -1290,11 +1377,14 @@ private theorem Config.Fresh.step {elapsed : PID → Nat → Nat} {config next :
     · split at step
       · simp only [List.mem_singleton, Prod.mk.injEq] at step
         obtain ⟨-, rfl⟩ := step
-        refine ⟨List.pairwise_singleton _ _, fun entry mem => ?_, fun entry mem entry' mem' index _ => ?_⟩
+        refine ⟨List.pairwise_singleton _ _, fun entry mem => ?_, fun entry mem entry' mem' index _ => ?_,
+          fun entry mem => ?_⟩
         · simp only [List.mem_singleton] at mem; subst mem
           simp [State.alive, State.initial, State.record, Kernel.lookup_eq]
         · simp only [List.mem_singleton] at mem mem'; subst mem mem'
           exact not_append_prefix _ _ ∘ (by simpa using ·)
+        · simp only [List.mem_singleton] at mem; subst mem
+          simp [State.process, State.initial, State.record, Kernel.lookup_eq]
       · simp at step
   | .running _ _ _ true => simp [Step, Config.successors] at step
   | .running state tasks finished false =>
@@ -1332,8 +1422,37 @@ private theorem Config.Fresh.step {elapsed : PID → Nat → Nat} {config next :
     | phase processId =>
       simp only [Config.stepOf, Option.map_eq_some_iff, Prod.mk.injEq] at found
       obtain ⟨phased, phase, -, rfl⟩ := found
-      exact fresh.keep (((Realizes.phase phase).keepsLive (State.phaseEffect_steady _ _ (actor := fun _ => False))).trans
-        (State.keepsLive_normalize (within.phase phase).1)) fun _ _ inside => inside.elim id id
+      -- The process ended or is ending, so it has no task.
+      have holders : ∀ entry ∈ tasks, ¬entry.1 = processId := by
+        intro entry mem same
+        have alive := fresh.2.1 entry mem
+        have dead := fresh.2.2.2 entry mem
+        rw [same] at alive dead
+        unfold State.phase at phase
+        split at phase
+        · rename_i process found'
+          rw [State.process_of_record found'] at dead
+          simp only [State.alive, found'] at alive
+          split at phase
+          · rename_i exiting exits; rw [exits] at alive; simp at alive
+          · rw [dead] at phase; simp at phase
+        · simp at phase
+      exact fresh.keep (((Realizes.phase phase).keepsLive
+        (State.phaseEffect_steady _ _ (actor := (· = processId)) rfl)).trans
+        (State.keepsLive_normalize (within.phase phase).1)) fun entry mem inside => inside.elim (holders entry mem) id
+    | release processId reference =>
+      simp only [Config.stepOf, Option.map_eq_some_iff, Prod.mk.injEq] at found
+      obtain ⟨phased, phase, -, rfl⟩ := found
+      have same : phased.processes = state.processes := by
+        unfold State.releasePhase at phase
+        repeat' split at phase
+        all_goals first | (simp only [Option.some.injEq] at phase; subst phase; rfl) | simp at phase
+      have keeps : state.KeepsLive phased fun _ => False := by
+        intro processId' _ process found' live
+        exact ⟨process, by rw [show phased.record processId' = state.record processId' by
+          simp only [State.record, same]]; exact found', live, rfl⟩
+      exact fresh.keep (keeps.trans (State.keepsLive_normalize (within.releasePhase phase).1))
+        fun _ _ inside => inside.elim id id
     | unpark processId =>
       obtain ⟨-, -, -, rfl⟩ := Config.stepOf_unpark found
       exact fresh.keep (((Realizes.unpark state processId).keepsLive

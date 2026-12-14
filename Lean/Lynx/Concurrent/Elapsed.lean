@@ -138,11 +138,28 @@ private theorem State.retime_terminate (state : State) (elapsed : PID → Nat �
   · rw [State.retime_modify, State.retime_linkExit]
   · rfl
 
+private theorem State.retime_die (state : State) (elapsed : PID → Nat → Nat) (processId : PID) (reason : Term) :
+    (state.retime elapsed).die processId reason = (state.die processId reason).retime elapsed := by
+  unfold State.die
+  exact State.retime_modify { state with timers := Kernel.filter (·.destination != processId) state.timers }
+    elapsed processId _
+
+private theorem State.retime_stop (state : State) (elapsed : PID → Nat → Nat) (processId : PID) (reason : Term) :
+    (state.retime elapsed).stop processId reason = (state.stop processId reason).retime elapsed := by
+  unfold State.stop
+  rw [show (state.retime elapsed).ownsTables processId = state.ownsTables processId from rfl]
+  split
+  · exact State.retime_die ..
+  · exact State.retime_terminate ..
+
 section
 variable (state : State) (elapsed : PID → Nat → Nat)
 
 @[simp] private theorem State.alive_retime (processId : PID) :
     (state.retime elapsed).alive processId = state.alive processId := rfl
+
+@[simp] private theorem State.running_retime (processId : PID) :
+    (state.retime elapsed).running processId = state.running processId := rfl
 
 @[simp] private theorem State.timers_retime : (state.retime elapsed).timers = state.timers := rfl
 
@@ -186,16 +203,36 @@ private theorem State.retime_phase (processId : PID) :
       · split
         · rw [State.retime_set, State.retime_answer]; rfl
         · rfl
-    · rfl
+    · split
+      · rw [show (state.retime elapsed).ownsTables processId = state.ownsTables processId from rfl]
+        split
+        · rfl
+        · rw [State.retime_terminate]; rfl
+      · rfl
+
+private theorem State.retime_releasePhase (processId : PID) (reference : List Nat) :
+    (state.retime elapsed).releasePhase processId reference =
+      (state.releasePhase processId reference).map (·.retime elapsed) := by
+  unfold State.releasePhase
+  rw [State.record_retime]
+  cases state.record processId with
+  | none => rfl
+  | some process =>
+    rw [show (state.retime elapsed).tables = state.tables from rfl]
+    simp only
+    split <;> rfl
 
 private theorem State.retime_phases (processId : PID) :
     (state.retime elapsed).phases processId = (state.phases processId).map (·.retime elapsed) := by
   unfold State.phases
   have links : (state.retime elapsed).linkPhase processId = fun target =>
       (state.linkPhase processId target).map (·.retime elapsed) := funext (State.retime_linkPhase _ _ _)
+  have releases : (state.retime elapsed).releasePhase processId = fun reference =>
+      (state.releasePhase processId reference).map (·.retime elapsed) := funext (State.retime_releasePhase _ _ _)
   simp only [show (state.retime elapsed).exitLinks processId = state.exitLinks processId from rfl,
-    State.retime_phase, links, Kernel.append_eq, Kernel.filterMap_eq, List.map_append, List.map_filterMap]
-  congr 1
+    show (state.retime elapsed).releases processId = state.releases processId from rfl,
+    State.retime_phase, links, releases, Kernel.append_eq, Kernel.filterMap_eq, List.map_append, List.map_filterMap]
+  congr 2
   cases state.phase processId <;> rfl
 
 private theorem State.retime_normalize : (state.retime elapsed).normalize = state.normalize.retime elapsed := rfl
@@ -273,7 +310,8 @@ private theorem State.retime_request (processId : PID) (next : Term → Result �
     repeat' split
     all_goals rfl
   case etsGiveAway reference target gift =>
-    simp only [State.request, show (state.retime elapsed).tables = state.tables from rfl, State.alive_retime]
+    simp only [State.request, show (state.retime elapsed).tables = state.tables from rfl,
+      show (state.retime elapsed).running target = state.running target from rfl]
     split
     · split
       · exact congrArg (Answer.reply _) (State.retime_send { state with tables := _ } elapsed processId target _)
@@ -282,7 +320,7 @@ private theorem State.retime_request (processId : PID) (next : Term → Result �
   all_goals
     simp only [State.request, State.retime_modify, State.retime_send, State.retime_enqueue,
       State.retime_unpark, State.retime_allocate, State.retime_stage, State.process_retime,
-      State.alive_retime, State.persistent_retime]
+      State.alive_retime, State.persistent_retime, State.running_retime]
     (repeat' split) <;> simp_all [Answer.retime] <;> rfl
 
 private theorem State.retime_exitSignal (target source : PID) (reason : Term) (linked normalKills : Bool) :
@@ -321,14 +359,14 @@ private theorem Task.retime_ended {γ : Type} (finish : Except Exception γ → 
     (result : Except Exception γ) :
     Task.ended finish event (state.retime elapsed) processId reason result =
       (Task.ended finish event state processId reason result).retime elapsed := by
-  simp only [Task.ended, State.retime_terminate]; rfl
+  simp only [Task.ended, State.retime_stop]; rfl
 
 private theorem Task.retime_returned {γ : Type} (finish : Except Exception γ → Option (Except Exception α))
     (event : Event) (state : State) (elapsed : PID → Nat → Nat) (processId : PID) (reason : Term)
     (result : Except Exception γ) :
     Task.returned finish event (state.retime elapsed) processId reason result =
       (Task.returned finish event state processId reason result).retime elapsed := by
-  simp only [Task.returned, Task.ended, State.retime_terminate]
+  simp only [Task.returned, Task.ended, State.retime_stop]
   rw [show (state.retime elapsed).process processId = state.process processId from rfl]
   cases (state.process processId).recorded <;> rfl
 

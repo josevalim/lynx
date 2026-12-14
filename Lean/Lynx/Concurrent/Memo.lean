@@ -300,14 +300,15 @@ public theorem eq_of_exiting : ∀ a b : Exiting, exiting a b = true → a = b
     list (pair pid (option (· == ·))) a.links b.links && list (pair pid pid) a.monitors b.monitors &&
     list (pair pid pid) a.monitoring b.monitoring && list pid a.aliases b.aliases && a.trapExit == b.trapExit &&
     a.cancels == b.cancels && a.unlinks == b.unlinks && option (pair pid pid) a.parked b.parked &&
-    list pid a.eagerExits b.eagerExits && option exiting a.exiting b.exiting && a.senders == b.senders
+    list pid a.eagerExits b.eagerExits && option exiting a.exiting b.exiting && option Term.same a.dying b.dying &&
+    a.senders == b.senders
 
 public theorem eq_of_process : ∀ a b : ProcessState, process a b = true → a = b
-  | ⟨q, m, d, r, c, n, l, mo, mi, al, tr, ca, un, pa, ea, ex, se⟩,
-    ⟨q', m', d', r', c', n', l', mo', mi', al', tr', ca', un', pa', ea', ex', se'⟩, same => by
+  | ⟨q, m, d, r, c, n, l, mo, mi, al, tr, ca, un, pa, ea, ex, dy, se⟩,
+    ⟨q', m', d', r', c', n', l', mo', mi', al', tr', ca', un', pa', ea', ex', dy', se'⟩, same => by
     simp only [process, Bool.and_eq_true] at same
-    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hq, hm⟩, hd⟩, hr⟩, hc⟩, hn⟩, hl⟩, hmo⟩, hmi⟩, hal⟩, htr⟩, hca⟩, hun⟩, hpa⟩, hea⟩, hex⟩,
-      hse⟩ := same
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hq, hm⟩, hd⟩, hr⟩, hc⟩, hn⟩, hl⟩, hmo⟩, hmi⟩, hal⟩, htr⟩, hca⟩, hun⟩, hpa⟩, hea⟩, hex⟩,
+      hdy⟩, hse⟩ := same
     rw [eq_of_list eq_of_entry _ _ hq, eq_of_list (eq_of_pair eq_of_sender Term.eq_of_same) _ _ hm,
       Term.eq_of_samePairs _ _ hd,
       eq_of_option Term.eq_of_same _ _ hr, eq_of_nat _ _ hc, eq_of_nat _ _ hn,
@@ -315,7 +316,7 @@ public theorem eq_of_process : ∀ a b : ProcessState, process a b = true → a 
       eq_of_list (eq_of_pair eq_of_pid eq_of_pid) _ _ hmo, eq_of_list (eq_of_pair eq_of_pid eq_of_pid) _ _ hmi,
       eq_of_list eq_of_pid _ _ hal, eq_of_bool _ _ htr, eq_of_nat _ _ hca, eq_of_nat _ _ hun,
       eq_of_option (eq_of_pair eq_of_pid eq_of_pid) _ _ hpa, eq_of_list eq_of_pid _ _ hea,
-      eq_of_option eq_of_exiting _ _ hex, eq_of_bool _ _ hse]
+      eq_of_option eq_of_exiting _ _ hex, eq_of_option Term.eq_of_same _ _ hdy, eq_of_bool _ _ hse]
 
 @[expose] public def timer (a b : Timer) : Bool :=
   pid a.reference b.reference && pid a.destination b.destination && Term.same a.message b.message &&
@@ -1877,7 +1878,8 @@ theorem Explained.step {elapsed : PID → Nat → Nat} {roots : List (PID × Tas
     Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap,
     Prod.mk.injEq] at mem
   rcases mem with ((((⟨⟨before, ⟨processId, task⟩, after⟩, split, (own | choose) | handle⟩ |
-    ⟨⟨processId, _⟩, -, link | phase⟩) | ⟨⟨processId, task⟩, -, unpark⟩) | ⟨timer, -, rfl, rfl, rfl, -⟩) |
+    ⟨⟨processId, _⟩, -, (link | phase) | release⟩) | ⟨⟨processId, task⟩, -, unpark⟩) |
+    ⟨timer, -, rfl, rfl, rfl, -⟩) |
     ⟨update, -, rfl, rfl, rfl, -⟩)
   · obtain ⟨transition, possible, rfl, rfl, rfl, -⟩ := own
     simp only at possible distinctNext ⊢
@@ -2062,6 +2064,10 @@ theorem Explained.step {elapsed : PID → Nat → Nat} {roots : List (PID × Tas
       obtain ⟨rfl, rfl, rfl, -⟩ := phase
       exact explained
     · simp at phase
+  · obtain ⟨reference, -, found⟩ := release
+    simp only [Option.map_eq_some_iff, Prod.mk.injEq] at found
+    obtain ⟨_, -, rfl, rfl, rfl, -⟩ := found
+    exact explained
   · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
     obtain ⟨_, -, rfl, rfl, rfl, -⟩ := unpark
     exact explained
@@ -2489,13 +2495,18 @@ process's own steps and its handling of a signal, then the others. A copy of
       [fun (_ : Unit) => Kernel.append (Kernel.append (Kernel.append
         (Kernel.flatMap (fun (processId, _) =>
           Kernel.append
-            (Kernel.filterMap (fun target => (state.linkPhase processId target).map fun next =>
-              (Key.link processId target, Event.phase processId, .running next.normalize tasks finished false, false))
-              (state.exitLinks processId))
-            (match state.phase processId with
-              | some next => [(Key.phase processId, Event.phase processId, .running next.normalize tasks finished false,
-                  state.dropsDown processId)]
-              | none => []))
+            (Kernel.append
+              (Kernel.filterMap (fun target => (state.linkPhase processId target).map fun next =>
+                (Key.link processId target, Event.phase processId, .running next.normalize tasks finished false, false))
+                (state.exitLinks processId))
+              (match state.phase processId with
+                | some next => [(Key.phase processId, Event.phase processId, .running next.normalize tasks finished false,
+                    state.dropsDown processId)]
+                | none => []))
+            (Kernel.filterMap (fun reference => (state.releasePhase processId reference).map fun next =>
+              (Key.release processId reference, Event.phase processId, .running next.normalize tasks finished false,
+                false))
+              (state.releases processId)))
           state.processes)
         (Kernel.filterMap (fun (processId, _) =>
           (state.process processId).parked.map fun _ =>

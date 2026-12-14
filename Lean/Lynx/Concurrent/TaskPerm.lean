@@ -169,7 +169,7 @@ theorem taggedSteps_perm {α : Type} {state : State} {tasks tasks' : List (PID �
     obtain ⟨processId, task⟩ := entry
     exact processSteps_perm state processId task (whole ▸ whole' ▸ perm) finished _
   case phases =>
-    refine PermRel.of (ListRel.flatMap_self fun entry _ => ListRel.append ?_ ?_)
+    refine PermRel.of (ListRel.flatMap_self fun entry _ => ListRel.append (ListRel.append ?_ ?_) ?_)
     · refine ListRel.filterMap (ListRel.self (related := Eq) fun _ _ => rfl) fun target target' _ same' => ?_
       subst same'
       cases state.linkPhase entry.1 target with
@@ -178,6 +178,11 @@ theorem taggedSteps_perm {α : Type} {state : State} {tasks tasks' : List (PID �
     · cases state.phase entry.1 with
       | none => exact .nil
       | some next => exact .cons ⟨rfl, rfl, ⟨rfl, perm, rfl, rfl⟩, rfl⟩ .nil
+    · refine ListRel.filterMap (ListRel.self (related := Eq) fun _ _ => rfl) fun reference reference' _ same' => ?_
+      subst same'
+      cases state.releasePhase entry.1 reference with
+      | none => exact .none
+      | some next => exact .some ⟨rfl, rfl, ⟨rfl, perm, rfl, rfl⟩, rfl⟩
   case unpark =>
     refine ⟨_, ListRel.filterMap (ListRel.self (related := Eq) fun _ _ => rfl) fun entry entry' _ same' => ?_,
       List.Perm.filterMap _ perm⟩

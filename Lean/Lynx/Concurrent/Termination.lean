@@ -18,18 +18,27 @@ open Lynx
 
 attribute [local instance high] Kernel.pidBEq
 
-/-- The steps a signal has left: requests are answered with one more signal. -/
+/-- The steps a signal has left: requests are answered with one more signal,
+and a link or a monitor handled adds what a process ending signals. -/
 @[expose] def Signal.weight : Signal → Nat
-  | .link | .monitor _ | .isAlive | .unlink _ => 2
+  | .link | .monitor _ => 3
+  | .isAlive | .unlink _ => 2
   | _ => 1
+
+/-- The phases a process ending will take once it deleted its ETS tables: its
+links and watchers to signal. -/
+@[expose] def ProcessState.dyingWeight (process : ProcessState) : Nat :=
+  match process.dying with
+  | some _ => 2 * (process.links.length + process.monitors.length) + 2
+  | none => 0
 
 /-- The steps a record has left outside its process's own steps: its queued
 signals, its parked monitor signal, and the phases of a process that ended. -/
 @[expose] def ProcessState.weight (process : ProcessState) : Nat :=
-  (process.queue.map (·.signal.weight)).sum + (if process.parked.isSome then 3 else 0) +
+  (process.queue.map (·.signal.weight)).sum + (if process.parked.isSome then 4 else 0) +
     match process.exiting with
     | some exiting => 2 * (exiting.links.length + exiting.downs.length) + 1
-    | none => 0
+    | none => process.dyingWeight
 
 /-- The weight of a list of records. -/
 @[expose] def recordsWeight (records : List (PID × ProcessState)) : Nat := (records.map (·.2.weight)).sum
@@ -38,7 +47,8 @@ signals, its parked monitor signal, and the phases of a process that ended. -/
 have left: a timer fires and its message is then handled, and an update
 becomes visible. -/
 @[expose] def State.weight (state : State) : Nat :=
-  recordsWeight state.processes + 2 * state.timers.length + (if state.persistent.staged.isSome then 1 else 0)
+  recordsWeight state.processes + 2 * state.timers.length + (if state.persistent.staged.isSome then 1 else 0) +
+    state.tables.length
 
 /-! ### Records -/
 
@@ -83,9 +93,15 @@ theorem State.weight_set (state : State) (processId : PID) (process : ProcessSta
   simp only [State.weight, State.set, insertRecord, Kernel.insertSorted_eq, recordsWeight_insertSorted, Kernel.filter_eq]
   simp only [State.process, State.record, Kernel.lookup_eq]
   cases found : state.processes.lookup processId with
-  | none => simp only [found, Option.map_none, Option.getD_none] at filtered; simp [ProcessState.weight]; omega
+  | none => simp only [found, Option.map_none, Option.getD_none] at filtered; simp [ProcessState.weight, ProcessState.dyingWeight]; omega
   | some record => simp only [found, Option.map_some, Option.getD_some] at filtered; simp; omega
 
+
+/-- Replacing a record by a lighter one lowers the weight. -/
+private theorem State.weight_set_lt {state : State} {processId : PID} {process : ProcessState}
+    (lighter : process.weight < (state.process processId).weight) : (state.set processId process).weight < state.weight := by
+  have := state.weight_set processId process
+  omega
 
 /-- A change that adds at most `extra` to a record adds at most that to the state. -/
 theorem State.weight_modify (state : State) (processId : PID) (change : ProcessState → ProcessState)
@@ -103,32 +119,56 @@ theorem State.weight_modify (state : State) (processId : PID) (change : ProcessS
 /-- A change that keeps a record's queue, parked signal and phases keeps the weight. -/
 theorem State.weight_modify_same (state : State) (processId : PID) (change : ProcessState → ProcessState)
     (same : ∀ process, (change process).queue = process.queue ∧ (change process).parked = process.parked ∧
-      (change process).exiting = process.exiting) :
+      (change process).exiting = process.exiting ∧ (change process).dyingWeight ≤ process.dyingWeight) :
     (state.modify processId change).weight ≤ state.weight := by
   have := state.weight_modify (extra := 0) processId change fun process => by
-    obtain ⟨queue, parked, exiting⟩ := same process
-    simp [ProcessState.weight, queue, parked, exiting]
+    obtain ⟨queue, parked, exiting, dying⟩ := same process
+    unfold ProcessState.weight
+    rw [queue, parked, exiting]
+    cases process.exiting <;> dsimp only <;> omega
   simpa using this
+
+/-- Removing links keeps a record's dying weight or lowers it. -/
+private theorem ProcessState.dyingWeight_links (process : ProcessState) (keep : PID × Option Nat → Bool) (eager : List PID) :
+    ({ process with links := Kernel.filter keep process.links, eagerExits := eager } : ProcessState).dyingWeight ≤
+      process.dyingWeight := by
+  have := List.length_filter_le keep process.links
+  simp only [ProcessState.dyingWeight, Kernel.filter_eq]
+  split <;> omega
+
+/-- Removing links keeps a record's dying weight or lowers it. -/
+private theorem ProcessState.dyingWeight_filter (process : ProcessState) (keep : PID × Option Nat → Bool) :
+    ({ process with links := Kernel.filter keep process.links } : ProcessState).dyingWeight ≤
+      process.dyingWeight :=
+  process.dyingWeight_links keep process.eagerExits
+
+/-- Adding a link or a monitor adds at most two to a record's dying weight. -/
+private theorem ProcessState.dyingWeight_add (process : ProcessState) (links : List (PID × Option Nat))
+    (monitors : List (List Nat × PID)) (grows : links.length + monitors.length ≤ process.links.length + process.monitors.length + 1) :
+    ({ process with links, monitors } : ProcessState).dyingWeight ≤ process.dyingWeight + 2 := by
+  simp only [ProcessState.dyingWeight]
+  split <;> omega
+
 
 theorem State.weight_append (state : State) (processId source : PID) (message : Term) :
     (state.append processId source message).weight ≤ state.weight :=
-  state.weight_modify_same processId _ fun _ => ⟨rfl, rfl, rfl⟩
+  state.weight_modify_same processId _ fun _ => ⟨rfl, rfl, rfl, Nat.le_of_eq rfl⟩
 
 /-- The weight of a queue. -/
 @[expose] def queueWeight (queue : List Entry) : Nat := (queue.map (·.signal.weight)).sum
 
 theorem ProcessState.weight_eq (process : ProcessState) :
-    process.weight = queueWeight process.queue + (if process.parked.isSome then 3 else 0) +
+    process.weight = queueWeight process.queue + (if process.parked.isSome then 4 else 0) +
       match process.exiting with
       | some exiting => 2 * (exiting.links.length + exiting.downs.length) + 1
-      | none => 0 := rfl
+      | none => process.dyingWeight := rfl
 
 /-- Adding a signal to a record's queue adds its weight. -/
 theorem State.weight_push (state : State) (processId : PID) (entry : Entry) :
     (state.modify processId fun process => { process with queue := Kernel.append process.queue [entry] }).weight ≤
       state.weight + entry.signal.weight :=
   state.weight_modify processId _ fun process => by
-    simp [ProcessState.weight_eq, queueWeight, Kernel.append_eq]; omega
+    simp [ProcessState.weight_eq, queueWeight, Kernel.append_eq, ProcessState.dyingWeight]; omega
 
 /-- Queueing a signal adds at most its weight, as does falling back. -/
 theorem State.weight_fallback (state : State) (source target : PID) (signal : Signal) :
@@ -139,7 +179,7 @@ theorem State.weight_fallback (state : State) (source target : PID) (signal : Si
   · refine Nat.le_trans (state.weight_push source _) ?_; simp [Signal.weight]
   · have := state.weight_modify_same source
       (fun process => { process with links := Kernel.filter (·.1 != target) process.links })
-      fun _ => ⟨rfl, rfl, rfl⟩
+      fun process => ⟨rfl, rfl, rfl, process.dyingWeight_filter _⟩
     omega
   · refine Nat.le_trans (state.weight_push source _) ?_; simp [Signal.weight]
   · omega
@@ -155,7 +195,7 @@ theorem State.weight_enqueue (state : State) (source target : PID) (signal : Sig
       have heavier : ({ process with queue := Kernel.append process.queue [{ source, signal }] } : ProcessState).weight =
           process.weight + signal.weight := by
         simp only [ProcessState.weight_eq, queueWeight, Kernel.append_eq, List.map_append, List.map_cons,
-          List.map_nil, List.sum_append, List.sum_cons, List.sum_nil]
+          List.map_nil, List.sum_append, List.sum_cons, List.sum_nil, ProcessState.dyingWeight]
         omega
       omega
     · exact state.weight_fallback source target signal
@@ -169,7 +209,7 @@ theorem State.weight_unpark (state : State) (processId : PID) :
   | some found =>
     obtain ⟨target, reference⟩ := found
     simp only [State.unpark, parked, Option.isSome_some, ↓reduceIte]
-    have modified : (state.modify processId fun process => { process with parked := none }).weight + 3 ≤
+    have modified : (state.modify processId fun process => { process with parked := none }).weight + 4 ≤
         state.weight := by
       unfold State.modify
       split
@@ -177,9 +217,9 @@ theorem State.weight_unpark (state : State) (processId : PID) :
         have set := state.weight_set processId { process with parked := none }
         have equal : state.process processId = process := by simp [State.process, found]
         rw [equal] at set parked
-        have lighter : ({ process with parked := none } : ProcessState).weight + 3 = process.weight := by
+        have lighter : ({ process with parked := none } : ProcessState).weight + 4 = process.weight := by
           simp only [ProcessState.weight_eq, parked, Option.isSome_some, ↓reduceIte, Option.isSome_none,
-            Bool.false_eq_true]
+            Bool.false_eq_true, ProcessState.dyingWeight]
           omega
         dsimp only
         omega
@@ -236,8 +276,10 @@ theorem ProcessState.weight_normalizeRecord (state : State) (processId : PID) (p
     simp only [ProcessState.weight_eq, queueWeight, found]
     split <;> simp_all <;> omega
   · rename_i none
-    simp only [ProcessState.weight_eq, queueWeight, none]
-    omega
+    have := List.length_filter_le (fun link : PID × Option Nat => !(link.2.isSome && state.gone link.1)) process.links
+    have := List.length_filter_le (fun monitor : List Nat × PID => !state.gone monitor.2) process.monitors
+    simp only [ProcessState.weight_eq, queueWeight, none, ProcessState.dyingWeight]
+    cases process.dying <;> dsimp only <;> omega
 
 theorem State.weight_normalize (state : State) : state.normalize.weight ≤ state.weight := by
   simp only [State.normalize_eq, State.weight, recordsWeight, Kernel.map_eq, Kernel.filter_eq]
@@ -254,7 +296,8 @@ theorem State.weight_normalize (state : State) : state.normalize.weight ≤ stat
 theorem State.weight_exitSignal (state : State) (target source : PID) (reason : Term) (linked normalKills : Bool) :
     (state.exitSignal target source reason linked normalKills).1.weight ≤ state.weight := by
   have links := state.weight_modify_same target
-    (fun process => { process with links := Kernel.filter (·.1 != source) process.links }) fun _ => ⟨rfl, rfl, rfl⟩
+    (fun process => { process with links := Kernel.filter (·.1 != source) process.links })
+    fun process => ⟨rfl, rfl, rfl, process.dyingWeight_filter _⟩
   have appended := State.weight_append (state.modify target fun process =>
     { process with links := Kernel.filter (·.1 != source) process.links }) target source
     (.tuple #[.atom "EXIT", .pid source, reason])
@@ -269,8 +312,17 @@ theorem State.weight_handle (state : State) (processId : PID) (waiting : Option 
     (state.handle processId waiting entry).1.weight + 1 ≤ state.weight + entry.signal.weight := by
   obtain ⟨source, signal⟩ := entry
   have same := fun (change : ProcessState → ProcessState) (keeps : ∀ process, (change process).queue = process.queue ∧
-      (change process).parked = process.parked ∧ (change process).exiting = process.exiting) =>
+      (change process).parked = process.parked ∧ (change process).exiting = process.exiting ∧
+      (change process).dyingWeight ≤ process.dyingWeight) =>
     state.weight_modify_same processId change keeps
+  have grows := fun (change : ProcessState → ProcessState) (keeps : ∀ process, (change process).queue = process.queue ∧
+      (change process).parked = process.parked ∧ (change process).exiting = process.exiting ∧
+      (change process).dyingWeight ≤ process.dyingWeight + 2) =>
+    state.weight_modify (extra := 2) processId change fun process => by
+      obtain ⟨queue, parked, exiting, dying⟩ := keeps process
+      unfold ProcessState.weight
+      rw [queue, parked, exiting]
+      cases process.exiting <;> dsimp only <;> omega
   cases signal with
   | message message => have := state.weight_append processId source message; simp [State.handle, Signal.weight]; omega
   | aliasMessage alias message =>
@@ -280,27 +332,27 @@ theorem State.weight_handle (state : State) (processId : PID) (waiting : Option 
     have := state.weight_exitSignal processId source reason linked normalKills
     simp only [State.handle, Signal.weight]; omega
   | link =>
-    have := same (fun process => { process with links := Kernel.append process.links [(source, none)] })
-      fun _ => ⟨rfl, rfl, rfl⟩
+    have := grows (fun process => { process with links := Kernel.append process.links [(source, none)] })
+      fun process => ⟨rfl, rfl, rfl, process.dyingWeight_add _ _ (by simp [Kernel.append_eq]; omega)⟩
     simp only [State.handle, Signal.weight]; split <;> (try dsimp only) <;> omega
   | unlink id =>
     have removed := same (fun process => { process with links := Kernel.filter (·.1 != source) process.links })
-      fun _ => ⟨rfl, rfl, rfl⟩
+      fun process => ⟨rfl, rfl, rfl, process.dyingWeight_filter _⟩
     have sent := state.weight_send processId source (.unlinkAck id)
     have sent' := (state.modify processId fun process =>
       { process with links := Kernel.filter (·.1 != source) process.links }).weight_send processId source (.unlinkAck id)
     simp only [State.handle, Signal.weight] at *; split <;> (try dsimp only) <;> omega
   | unlinkAck id =>
     have := same (fun process => { process with links := Kernel.filter (fun link => !(link.1 == source && link.2 == some id)) process.links })
-      fun _ => ⟨rfl, rfl, rfl⟩
+      fun process => ⟨rfl, rfl, rfl, process.dyingWeight_filter _⟩
     simp only [State.handle, Signal.weight]; split <;> (try dsimp only) <;> omega
   | monitor reference =>
-    have := same (fun process => { process with monitors := Kernel.append process.monitors [(reference, source)] })
-      fun _ => ⟨rfl, rfl, rfl⟩
+    have := grows (fun process => { process with monitors := Kernel.append process.monitors [(reference, source)] })
+      fun process => ⟨rfl, rfl, rfl, process.dyingWeight_add _ _ (by simp [Kernel.append_eq]; omega)⟩
     simp only [State.handle, Signal.weight]; omega
   | down reference reason =>
     have := same (·.down source reference reason) fun process => by
-      unfold ProcessState.down; dsimp only; split <;> (try split) <;> exact ⟨rfl, rfl, rfl⟩
+      unfold ProcessState.down; dsimp only; split <;> (try split) <;> exact ⟨rfl, rfl, rfl, Nat.le_of_eq rfl⟩
     simp only [State.handle, State.down, Signal.weight]; omega
   | isAlive =>
     have := state.weight_send processId source (.reply (.atom "true"))
@@ -327,13 +379,21 @@ theorem State.weight_linkExit (state : State) (processId target : PID) (reason :
     (fun other => { other with
       links := Kernel.filter (·.1 != processId) other.links
       eagerExits := insertPid processId other.eagerExits })
-    fun _ => ⟨rfl, rfl, rfl⟩
+    fun other => ⟨rfl, rfl, rfl, other.dyingWeight_links _ _⟩
   have sent := state.weight_send processId target (.exit reason true false)
   simp only [Signal.weight] at sent
   unfold State.linkExit
   split
   · have := eager state; omega
   · omega
+
+/-- A link exit that only removes a link keeps the weight or lowers it. -/
+private theorem State.weight_linkExit_eager (state : State) (processId target : PID) (reason : Term)
+    (eager : state.eagerLink processId target reason = true) :
+    (state.linkExit processId target reason).weight ≤ state.weight := by
+  unfold State.linkExit
+  simp only [eager, ↓reduceIte]
+  exact state.weight_modify_same target _ fun other => ⟨rfl, rfl, rfl, other.dyingWeight_links _ _⟩
 
 /-- A phase signaling a link lowers the weight. -/
 theorem State.weight_linkPhase {state next : State} {processId target : PID}
@@ -363,6 +423,180 @@ theorem State.weight_linkPhase {state next : State} {processId target : PID}
     · simp at phase
   · simp at phase
 
+/-- Deleting a table lowers the weight. -/
+private theorem State.weight_release {state : State} {table : Table} (mem : table ∈ state.tables) :
+    (state.release table.reference).weight < state.weight := by
+  have shorter : (state.tables.filter (·.reference != table.reference)).length < state.tables.length :=
+    List.length_filter_lt_length_iff_exists.mpr ⟨table, mem, by simp⟩
+  simp only [State.release, State.weight, Kernel.filter_eq]
+  omega
+
+/-- Inserting a PID adds one. -/
+private theorem length_insertPid (processId : PID) : ∀ pids : List PID, (insertPid processId pids).length = pids.length + 1
+  | [] => rfl
+  | other :: rest => by
+    simp only [insertPid]
+    split
+    · simp
+    · simp [length_insertPid processId rest]
+
+/-- Folding a list with a step that adds at most one adds at most its length. -/
+private theorem length_foldl_le (insert : List PID → PID × Option Nat → List PID)
+    (grows : ∀ links link, (insert links link).length ≤ links.length + 1) :
+    ∀ (links : List (PID × Option Nat)) (start : List PID),
+      (links.foldl insert start).length ≤ start.length + links.length
+  | [], _ => by simp
+  | link :: rest, start => by
+    simp only [List.foldl_cons, List.length_cons]
+    have := length_foldl_le insert grows rest (insert start link)
+    have := grows start link
+    omega
+
+/-- Looking up another process past inserting a record. -/
+private theorem lookup_insertSorted_other {β : Type} {processId other : PID} (differ : other ≠ processId) (process : β) :
+    ∀ records : List (PID × β), (insertSorted processId process records).lookup other = records.lookup other
+  | [] => by
+    have ne : (other == processId) = false := beq_eq_false_iff_ne.mpr differ
+    simp [insertSorted, List.lookup, ne]
+  | (first, record) :: rest => by
+    have ne : (other == processId) = false := beq_eq_false_iff_ne.mpr differ
+    simp only [insertSorted]
+    split
+    · simp [List.lookup, ne]
+    · simp only [List.lookup]
+      split
+      · rfl
+      · exact lookup_insertSorted_other differ process rest
+
+/-- Looking up the process past inserting its record, once no other has its PID. -/
+private theorem lookup_insertSorted_self {β : Type} (processId : PID) (process : β) :
+    ∀ records : List (PID × β), (insertSorted processId process (records.filter (·.1 != processId))).lookup
+      processId = some process
+  | [] => by simp [insertSorted]
+  | (first, record) :: rest => by
+    by_cases same : first = processId
+    · subst same
+      simp only [List.filter_cons, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
+      exact lookup_insertSorted_self first process rest
+    · simp only [List.filter_cons, show (first != processId) = true by simp [same], ↓reduceIte, insertSorted]
+      have ne : (processId == first) = false := beq_eq_false_iff_ne.mpr (Ne.symm same)
+      split
+      · simp [List.lookup]
+      · simp only [List.lookup, ne]
+        exact lookup_insertSorted_self processId process rest
+
+/-- Looking up another process past removing a record. -/
+private theorem lookup_filter_other {β : Type} {processId other : PID} (differ : other ≠ processId) :
+    ∀ records : List (PID × β), (records.filter (·.1 != processId)).lookup other = records.lookup other
+  | [] => rfl
+  | (first, record) :: rest => by
+    simp only [List.filter_cons]
+    by_cases same : first = processId
+    · subst same
+      have : (other == first) = false := by simp [differ]
+      simp [List.lookup, this, lookup_filter_other differ rest]
+    · simp only [show (first != processId) = true by simp [same], ↓reduceIte, List.lookup]
+      split
+      · rfl
+      · exact lookup_filter_other differ rest
+
+/-- Changing a record keeps the others. -/
+private theorem State.record_modify_other (state : State) {processId other : PID} (differ : other ≠ processId)
+    (change : ProcessState → ProcessState) : (state.modify processId change).record other = state.record other := by
+  unfold State.modify
+  split
+  · simp only [State.record, State.set, insertRecord, Kernel.insertSorted_eq, Kernel.filter_eq, Kernel.lookup_eq,
+      lookup_insertSorted_other differ, lookup_filter_other differ]
+  · rfl
+
+/-- Applying the link exits that only remove a link keeps the weight or lowers it. -/
+private theorem State.weight_eagerLinks (processId : PID) (reason : Term) :
+    ∀ (links : List PID) (state : State), (links.foldl (fun state target =>
+      if state.eagerLink processId target reason then
+        (state.modify processId fun process => { process with exiting := process.exiting.map fun exiting =>
+          { exiting with links := Kernel.filter (· != target) exiting.links } }).linkExit processId target reason
+      else state) state).weight ≤ state.weight
+  | [], _ => Nat.le_refl _
+  | target :: rest, state => by
+    simp only [List.foldl_cons]
+    refine Nat.le_trans (State.weight_eagerLinks processId reason rest _) ?_
+    split
+    · rename_i eager
+      have removed := state.weight_modify processId (extra := 0) (fun process => { process with
+          exiting := process.exiting.map fun exiting =>
+            { exiting with links := Kernel.filter (· != target) exiting.links } }) fun process => by
+        cases found : process.exiting with
+        | none => simp [ProcessState.weight_eq, found, ProcessState.dyingWeight]
+        | some exiting =>
+          have := List.length_filter_le (· != target) exiting.links
+          simp only [ProcessState.weight_eq, found, Option.map_some, Kernel.filter_eq]
+          omega
+      have eager' : (state.modify processId fun process => { process with
+          exiting := process.exiting.map fun exiting =>
+            { exiting with links := Kernel.filter (· != target) exiting.links } }).eagerLink processId target
+            reason = true := by
+        rw [← eager]
+        by_cases same : target = processId
+        · subst same
+          unfold State.modify
+          split
+          · rename_i process found
+            have set : ∀ change : ProcessState, (state.set target change).record target = some change := by
+              intro change
+              simp only [State.record, State.set, insertRecord, Kernel.insertSorted_eq, Kernel.filter_eq,
+                Kernel.lookup_eq]
+              exact lookup_insertSorted_self target change _
+            simp only [State.eagerLink, State.alive, State.process, set, found, Option.isNone_map,
+              Option.getD_some]
+          · rfl
+        · have keeps := state.record_modify_other same (fun process => { process with
+              exiting := process.exiting.map fun exiting =>
+                { exiting with links := Kernel.filter (· != target) exiting.links } })
+          simp only [State.eagerLink, State.alive, State.process, keeps]
+      have := (state.modify processId _).weight_linkExit_eager processId target reason eager'
+      simp only [Nat.add_zero] at removed
+      omega
+    · exact Nat.le_refl _
+
+/-- The record of a process ending once it deleted its tables is lighter. -/
+private theorem ProcessState.weight_terminated (process : ProcessState) (keep : Entry → Bool) (reason : Term)
+    (insert : List PID → PID × Option Nat → List PID) (grows : ∀ links link, (insert links link).length ≤ links.length + 1)
+    (dying : process.dying.isSome) (live : process.exiting = none) :
+    ({ process with
+        mailbox := [], queue := Kernel.filter keep process.queue, parked := none
+        exiting := some { reason, links := List.foldl insert [] process.links, downs := process.monitors } } :
+      ProcessState).weight < process.weight := by
+  have queue := sum_filter_le (·.signal.weight) keep process.queue
+  have links := length_foldl_le insert grows process.links []
+  obtain ⟨reason', dying⟩ := Option.isSome_iff_exists.mp dying
+  simp only [ProcessState.weight_eq, queueWeight, live, ProcessState.dyingWeight, dying, Kernel.filter_eq,
+    Option.isSome_none, Bool.false_eq_true, ↓reduceIte, List.length_nil, Nat.zero_add] at queue links ⊢
+  split <;> omega
+
+/-- A process ending once it deleted its tables lowers the weight. -/
+private theorem State.weight_terminate_dying {state : State} {processId : PID} {process : ProcessState} {reason : Term}
+    (found : state.record processId = some process) (dying : process.dying.isSome)
+    (live : process.exiting = none) :
+    (state.terminate processId reason).weight < state.weight := by
+  unfold State.terminate
+  dsimp only
+  have equal : state.process processId = process := by simp [State.process, found]
+  rw [equal, Kernel.foldl_eq]
+  refine Nat.lt_of_le_of_lt (State.weight_eagerLinks processId reason _ _) ?_
+  refine Nat.lt_of_lt_of_le (State.weight_set_lt ?_) ?_
+  · show _ < (state.process processId).weight
+    rw [equal]
+    refine ProcessState.weight_terminated process _ reason _ ?_ dying live
+    intro links ⟨peer, unlinking⟩
+    dsimp only
+    split
+    · rw [length_insertPid]; exact Nat.le_refl _
+    · omega
+  · have timers := List.length_filter_le (·.destination != processId) state.timers
+    have tables := List.length_filter_le (·.owner != processId) state.tables
+    simp only [State.weight, Kernel.filter_eq] at timers tables ⊢
+    omega
+
 /-- A phase sending a `DOWN` or answering a request lowers the weight. -/
 theorem State.weight_phase {state next : State} {processId : PID} (phase : state.phase processId = some next) :
     next.weight < state.weight := by
@@ -372,7 +606,7 @@ theorem State.weight_phase {state next : State} {processId : PID} (phase : state
     have equal : state.process processId = process := by simp [State.process, found]
     split at phase
     · rename_i exiting exits
-      have weight : process.weight = queueWeight process.queue + (if process.parked.isSome then 3 else 0) +
+      have weight : process.weight = queueWeight process.queue + (if process.parked.isSome then 4 else 0) +
           (2 * (exiting.links.length + exiting.downs.length) + 1) := by
         simp [ProcessState.weight_eq, exits]
       split at phase
@@ -394,10 +628,35 @@ theorem State.weight_phase {state next : State} {processId : PID} (phase : state
           rw [equal] at set
           have lighter : ({ process with queue := rest } : ProcessState).weight + entry.signal.weight =
               process.weight := by
-            simp only [ProcessState.weight_eq, queueWeight, queue, List.map_cons, List.sum_cons]; omega
+            simp only [ProcessState.weight_eq, queueWeight, queue, List.map_cons, List.sum_cons,
+              ProcessState.dyingWeight]; omega
           have answered := (state.set processId { process with queue := rest }).weight_answer processId entry
           omega
         · simp at phase
+    · rename_i live
+      split at phase
+      · rename_i reason dying
+        split at phase
+        · simp at phase
+        · simp only [Option.some.injEq] at phase; subst phase
+          exact State.weight_terminate_dying found (by simp [dying]) live
+      · simp at phase
+  · simp at phase
+
+/-- Deleting a table of a process ending lowers the weight. -/
+private theorem State.weight_releasePhase {state next : State} {processId : PID} {reference : List Nat}
+    (phase : state.releasePhase processId reference = some next) : next.weight < state.weight := by
+  unfold State.releasePhase at phase
+  split at phase
+  · split at phase
+    · rename_i owned
+      simp only [Option.some.injEq] at phase; subst phase
+      simp only [Bool.and_eq_true, Kernel.any_eq, List.any_eq_true] at owned
+      obtain ⟨table, mem, same⟩ := owned.2
+      simp only [beq_iff_eq] at same
+      have := State.weight_release (state := state) (table := table) mem
+      rw [same.1] at this
+      exact this
     · simp at phase
   · simp at phase
 
@@ -405,13 +664,14 @@ theorem State.weight_phase {state next : State} {processId : PID} (phase : state
 theorem State.weight_phases {state next : State} {processId : PID} (mem : next ∈ state.phases processId) :
     next.weight < state.weight := by
   simp only [State.phases, Kernel.append_eq, Kernel.filterMap_eq, List.mem_append, List.mem_filterMap] at mem
-  rcases mem with ⟨target, -, phase⟩ | mem
+  rcases mem with (⟨target, -, phase⟩ | mem) | ⟨reference, -, phase⟩
   · exact state.weight_linkPhase phase
   · split at mem
     · rename_i found
       simp only [List.mem_singleton] at mem; subst mem
       exact state.weight_phase found
     · simp at mem
+  · exact state.weight_releasePhase phase
 
 theorem mem_firstOfEach {seen : List (List Nat)} {timers : List Timer} {timer : Timer}
     (mem : timer ∈ firstOfEach seen timers) : timer ∈ timers := by
@@ -739,7 +999,8 @@ private theorem handle_tasks {state : State} {processId : PID} {task : Task α} 
       processId (Option.map (·.1) task.wait) entry'
     have lighter : ({ state.process processId with queue := rest } : ProcessState).weight + entry'.signal.weight =
         (state.process processId).weight := by
-      simp only [ProcessState.weight_eq, queueWeight, queue, List.map_cons, List.sum_cons]; omega
+      simp only [ProcessState.weight_eq, queueWeight, queue, List.map_cons, List.sum_cons,
+        ProcessState.dyingWeight]; omega
     generalize handled : (state.set processId { state.process processId with queue := rest }).handle processId
       (Option.map (·.1) task.wait) entry' = result at possible weighed
     obtain ⟨handledState, resumed, exits⟩ := result

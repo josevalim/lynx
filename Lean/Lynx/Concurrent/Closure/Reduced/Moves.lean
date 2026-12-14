@@ -422,8 +422,9 @@ def Able : Config Term → Actor → Prop
   | .running state tasks _ false, .unpark processId =>
       ∃ task, (processId, task) ∈ tasks ∧ (state.process processId).parked.isSome = true
   | .running state _ _ false, .ended processId =>
-      ∃ process exiting, state.record processId = some process ∧ process.exiting = some exiting ∧
-        (exiting.links ≠ [] ∨ exiting.downs ≠ [] ∨ process.queue ≠ [])
+      (∃ process exiting, state.record processId = some process ∧ process.exiting = some exiting ∧
+        (exiting.links ≠ [] ∨ exiting.downs ≠ [] ∨ process.queue ≠ [])) ∨
+      ∃ process, state.record processId = some process ∧ process.exiting = none ∧ process.dying.isSome
   | .running state _ _ false, .timer reference => ∃ timer ∈ state.timers, timer.reference = reference
   | .running state _ _ false, .commit => state.persistent.staged.isSome
   | _, _ => False
@@ -444,7 +445,7 @@ theorem able_of_stateStep {state : State} {tasks : List (PID × Task Term)} {fin
     {key : Key} {event : Event} {next : Config Term} {forced : Bool}
     (mem : (key, event, next, forced) ∈ (Config.running state tasks finished false).taggedSteps)
     (kind : match key with
-      | .phase _ | .link .. | .fire _ | .commit => True
+      | .phase _ | .link .. | .release .. | .fire _ | .commit => True
       | _ => False)
     (tasks' : List (PID × Task Term)) (finished' : Option (Except Exception Term)) :
     Able (.running state tasks' finished' false) key.actor := by
@@ -452,7 +453,8 @@ theorem able_of_stateStep {state : State} {tasks : List (PID × Task Term)} {fin
     Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap,
     Prod.mk.injEq] at mem
   rcases mem with ((((⟨⟨before, ⟨processId', task⟩, after⟩, split, (own | choose) | handle⟩ |
-    ⟨⟨processId, _⟩, -, link | phase⟩) | ⟨⟨_, _⟩, -, unpark⟩) | ⟨timer, firing, rfl, -⟩) | ⟨update, staged, rfl, -⟩)
+    ⟨⟨processId, _⟩, -, (link | phase) | release⟩) | ⟨⟨_, _⟩, -, unpark⟩) | ⟨timer, firing, rfl, -⟩) |
+    ⟨update, staged, rfl, -⟩)
   · obtain ⟨_, -, rfl, -⟩ := own
     exact kind.elim
   · obtain ⟨_, -, rfl, -⟩ := choose
@@ -469,7 +471,7 @@ theorem able_of_stateStep {state : State} {tasks : List (PID × Task Term)} {fin
       · rename_i exiting exits
         split at linked
         · rename_i contained
-          refine ⟨process, exiting, found, exits, .inl fun empty => ?_⟩
+          refine .inl ⟨process, exiting, found, exits, .inl fun empty => ?_⟩
           simp [empty, Kernel.contains_eq] at contained
         · cases linked
       · cases linked
@@ -483,7 +485,7 @@ theorem able_of_stateStep {state : State} {tasks : List (PID × Task Term)} {fin
       · rename_i process found
         split at phased
         · rename_i exiting exits
-          refine ⟨process, exiting, found, exits, ?_⟩
+          refine .inl ⟨process, exiting, found, exits, ?_⟩
           split at phased
           · cases phased
           · rename_i downs
@@ -492,9 +494,25 @@ theorem able_of_stateStep {state : State} {tasks : List (PID × Task Term)} {fin
             · rename_i queued
               exact .inr (.inr (by simp [queued]))
             · cases phased
-        · cases phased
+        · rename_i live
+          split at phased
+          · rename_i reason dying
+            exact .inr ⟨process, found, live, by simp [dying]⟩
+          · cases phased
       · cases phased
     · cases phase
+  · obtain ⟨reference, -, found⟩ := release
+    simp only [Option.map_eq_some_iff, Prod.mk.injEq] at found
+    obtain ⟨_, released, rfl, -⟩ := found
+    simp only [State.releasePhase] at released
+    split at released
+    · rename_i process found
+      split at released
+      · rename_i ending
+        simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at ending
+        exact .inr ⟨process, found, ending.1.1, ending.1.2⟩
+      · cases released
+    · cases released
   · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
     obtain ⟨_, -, rfl, -⟩ := unpark
     exact kind.elim
@@ -513,7 +531,8 @@ theorem able_of_unparkStep {state : State} {tasks : List (PID × Task Term)} {fi
     Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap,
     Prod.mk.injEq] at mem
   rcases mem with ((((⟨⟨before, ⟨processId', task⟩, after⟩, split, (own | choose) | handle⟩ |
-    ⟨⟨_, _⟩, -, link | phase⟩) | ⟨⟨processId', task⟩, inside, unpark⟩) | ⟨_, -, key, -⟩) | ⟨_, -, key, -⟩)
+    ⟨⟨_, _⟩, -, (link | phase) | release⟩) | ⟨⟨processId', task⟩, inside, unpark⟩) | ⟨_, -, key, -⟩) |
+    ⟨_, -, key, -⟩)
   · obtain ⟨_, -, key, -⟩ := own
     cases key
   · obtain ⟨_, -, key, -⟩ := choose
@@ -529,6 +548,10 @@ theorem able_of_unparkStep {state : State} {tasks : List (PID × Task Term)} {fi
       obtain ⟨key, -⟩ := phase
       cases key
     · cases phase
+  · obtain ⟨_, -, found⟩ := release
+    simp only [Option.map_eq_some_iff, Prod.mk.injEq] at found
+    obtain ⟨_, -, key, -⟩ := found
+    cases key
   · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
     obtain ⟨_, parked, key, -⟩ := unpark
     cases key
@@ -558,11 +581,41 @@ theorem Able.enables {config : Config Term} {actor : Actor} (able : Able config 
       exact .inl (.inl (.inr ⟨_, inside, by simp [found]⟩))
     exact ⟨_, _, Config.step_of_stepOf (Config.stepOf_of_tagged (distinct _ _ _ rfl) mem), tagged_actor mem⟩
   | .running state tasks finished false, .ended processId, able =>
-    obtain ⟨process, exiting, found, exits, left⟩ := able
     have taggedOf : ∀ {key event next forced}, (key, event, next, forced) ∈
         (Config.running state tasks finished false).taggedSteps →
         (Config.running state tasks finished false).Enables key.actor :=
       fun mem => ⟨_, _, Config.step_of_stepOf (Config.stepOf_of_tagged (distinct _ _ _ rfl) mem), tagged_actor mem⟩
+    rcases able with ⟨process, exiting, found, exits, left⟩ | ⟨process, found, live, dying⟩
+    rotate_left
+    · -- A process ending owning tables deletes one, or ends once it owns none.
+      have recorded : (processId, process) ∈ state.processes := mem_of_klookup found
+      obtain ⟨reason, dying⟩ := Option.isSome_iff_exists.mp dying
+      cases owns : state.ownsTables processId with
+      | false =>
+        refine taggedOf (key := .phase processId) (event := .phase processId)
+          (next := .running (state.terminate processId reason).normalize tasks finished false)
+          (forced := state.dropsDown processId) ?_
+        simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
+          List.mem_append, List.mem_flatMap]
+        refine .inl (.inl (.inl (.inr ⟨_, recorded, .inl (.inr ?_)⟩)))
+        simp [State.phase, found, live, dying, owns]
+      | true =>
+        obtain ⟨table, inside, owner⟩ : ∃ table ∈ state.tables, table.owner = processId := by
+          simpa [State.ownsTables] using owns
+        refine taggedOf (key := .release processId table.reference) (event := .phase processId)
+          (next := .running (state.release table.reference).normalize tasks finished false) (forced := false) ?_
+        simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
+          List.mem_append, List.mem_flatMap, List.mem_filterMap, Option.map_eq_some_iff]
+        refine .inl (.inl (.inl (.inr ⟨_, recorded, .inr ⟨table.reference, ?_, _, ?_, rfl⟩⟩)))
+        · simp only [State.releases, found, live, dying, Option.isNone_none, Option.isSome_some, Bool.and_self,
+            ↓reduceIte, Kernel.map_eq, Kernel.filter_eq, List.mem_map, List.mem_filter]
+          exact ⟨table, ⟨inside, by simp [owner]⟩, rfl⟩
+        · have owned : Kernel.any state.tables (fun other => other.reference == table.reference &&
+              other.owner == processId) = true := by
+            simp only [Kernel.any_eq, List.any_eq_true, Bool.and_eq_true, beq_iff_eq]
+            exact ⟨table, inside, rfl, owner⟩
+          simp only [State.releasePhase, found, live, dying, Option.isNone_none, Option.isSome_some, Bool.true_and,
+            owned, ↓reduceIte]
     have recorded : (processId, process) ∈ state.processes := mem_of_klookup found
     have processed : state.process processId = process := by simp [State.process, found]
     by_cases linked : exiting.links = []
@@ -583,7 +636,7 @@ theorem Able.enables {config : Config Term} {actor : Actor} (able : Able config 
         (next := .running next.normalize tasks finished false) (forced := state.dropsDown processId) ?_
       simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
         List.mem_append, List.mem_flatMap]
-      exact .inl (.inl (.inl (.inr ⟨_, recorded, .inr (by rw [phased]; exact List.mem_singleton_self _)⟩)))
+      exact .inl (.inl (.inl (.inr ⟨_, recorded, .inl (.inr (by rw [phased]; exact List.mem_singleton_self _))⟩)))
     · obtain ⟨target, rest, links⟩ := List.exists_cons_of_ne_nil linked
       have linking : ∃ next, state.linkPhase processId target = some next := by
         simp only [State.linkPhase, found, exits, links, Kernel.contains_eq, List.contains_cons, beq_self_eq_true,
@@ -594,7 +647,7 @@ theorem Able.enables {config : Config Term} {actor : Actor} (able : Able config 
         (next := .running next.normalize tasks finished false) (forced := false) ?_
       simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
         List.mem_append, List.mem_flatMap, List.mem_filterMap, Option.map_eq_some_iff]
-      refine .inl (.inl (.inl (.inr ⟨_, recorded, .inl ⟨target, ?_, next, linked', rfl⟩⟩)))
+      refine .inl (.inl (.inl (.inr ⟨_, recorded, .inl (.inl ⟨target, ?_, next, linked', rfl⟩)⟩)))
       simp [State.exitLinks, processed, exits, links]
   | .running state tasks finished false, .timer reference, able =>
     obtain ⟨timer, inside, rfl⟩ := able
@@ -687,7 +740,7 @@ theorem able_back {elapsed : PID → Nat → Nat} {config next : Config Term} (r
       rw [record₀]
       exact parked
     · exact ⟨otherTask, taskOther _ _ same inside, by rw [← processOther _ same]; exact parked⟩
-  | .ended processId, ⟨process₀, exiting, found₀, exits, left⟩ =>
+  | .ended processId, .inl ⟨process₀, exiting, found₀, exits, left⟩ =>
     by_cases same : processId = processF
     · subst same
       simp only [State.record_set, ↓reduceIte, Option.some.injEq] at found₀
@@ -695,7 +748,19 @@ theorem able_back {elapsed : PID → Nat → Nat} {config next : Config Term} (r
       rw [live'] at exits
       cases exits
     · simp only [State.record_set, same, ↓reduceIte] at found₀
-      exact ⟨process₀, exiting, found₀, exits, left⟩
+      exact .inl ⟨process₀, exiting, found₀, exits, left⟩
+  | .ended processId, .inr ⟨process₀, found₀, live₀, dying₀⟩ =>
+    by_cases same : processId = processF
+    · subst same
+      simp only [State.record_set, ↓reduceIte, Option.some.injEq] at found₀
+      subst found₀
+      -- The forced process keeps a task, so it is not ending.
+      have dead := reachable'.2.2.2.2 (processId, _) (lookup_rewriteTask_self lookup |> mem_of_klookup)
+      simp [State.process, State.record_set] at dead
+      rw [dead] at dying₀
+      cases dying₀
+    · simp only [State.record_set, same, ↓reduceIte] at found₀
+      exact .inr ⟨process₀, found₀, live₀, dying₀⟩
   | .timer _, able => exact able
   | .commit, able => exact able
 
@@ -791,7 +856,7 @@ theorem able_of_covered (ignores : ∀ processId processId' count, elapsed proce
       have shared : ∀ {keyS : Key} {eventS : Event} {nextS : Config Term} {forcedS : Bool},
           (keyS, eventS, nextS, forcedS) ∈ (Config.running stateD tasksD finishedD false).taggedSteps →
           (match keyS with
-            | .phase _ | .link .. | .fire _ | .commit => True
+            | .phase _ | .link .. | .release .. | .fire _ | .commit => True
             | _ => False) →
           Able (.running state tasks finished false) (keyS.actor.rename ρ) := by
         intro keyS eventS nextS forcedS inStep kind
@@ -802,8 +867,10 @@ theorem able_of_covered (ignores : ∀ processId processId' count, elapsed proce
         have renamedAble := able_of_stateStep memX (by revert kind; cases keyS <;> simp [renameKey]) tasks finished
         rw [renameKey_actor, ← tracks.stateRenamed] at renamedAble
         exact renamedAble
-      rcases stateOnly with ⟨same, keyed | ⟨target, keyed⟩⟩ | ⟨reference, same, keyed⟩ | ⟨same, keyed⟩ <;>
+      rcases stateOnly with ⟨same, keyed | ⟨target, keyed⟩ | ⟨reference, keyed⟩⟩ | ⟨reference, same, keyed⟩ |
+          ⟨same, keyed⟩ <;>
         simp only at keyed <;> subst keyed <;> subst same
+      · exact shared inStep trivial
       · exact shared inStep trivial
       · exact shared inStep trivial
       · exact shared inStep trivial
@@ -2512,7 +2579,7 @@ theorem children_kept {elapsed : PID → Nat → Nat} {state : State} {tasks : L
       (State.keepsLive_normalize (within.own mem).1)
     obtain ⟨process', found', -, children⟩ := keeps other (fun inside => inside.elim
       (fun inside' => inside'.elim differ fun child => fresh.child lookup' lookup child.symm) id) process atOther live
-    rw [State.process_of_record found', children, State.process_of_record atOther]
+    rw [State.process_of_record found', ProcessState.children_of_census children, State.process_of_record atOther]
   · obtain ⟨task', transition, lookup', head, rfl⟩ := Config.stepOf_handle found
     have mem := List.mem_of_head? head
     split at same
@@ -2522,7 +2589,7 @@ theorem children_kept {elapsed : PID → Nat → Nat} {state : State} {tasks : L
     have keeps := ((Realizes.handleStep mem).keepsLive (Task.handleEffect_steady mem).1).trans
       (State.keepsLive_normalize (within.handleStep mem).1)
     obtain ⟨process', found', -, children⟩ := keeps other (fun inside => inside.elim differ id) process atOther live
-    rw [State.process_of_record found', children, State.process_of_record atOther]
+    rw [State.process_of_record found', ProcessState.children_of_census children, State.process_of_record atOther]
 
 /-- A step that starts a process starts its own next child. -/
 theorem added_child {state : State} {tasks : List (PID × Task Term)}
@@ -3863,8 +3930,8 @@ theorem tasksFresh_of_pids {state : State} {tasks tasks' : List (PID × Task Ter
   have back : ∀ entry ∈ tasks, ∃ entry' ∈ tasks', entry'.1 = entry.1 := fun entry inside => by
     have : entry.1 ∈ tasks'.map (·.1) := by rw [← pids]; exact List.mem_map_of_mem inside
     exact List.mem_map.mp this
-  obtain ⟨distinct, alive, children⟩ := fresh
-  refine ⟨?_, fun entry inside => ?_, fun entry inside entry' inside' index fewer => ?_⟩
+  obtain ⟨distinct, alive, children, dead⟩ := fresh
+  refine ⟨?_, fun entry inside => ?_, fun entry inside entry' inside' index fewer => ?_, fun entry inside => ?_⟩
   · have : (tasks'.map (·.1)).Pairwise (· ≠ ·) := List.pairwise_map.mpr distinct
     rw [← pids] at this
     exact List.pairwise_map.mp this
@@ -3875,6 +3942,9 @@ theorem tasksFresh_of_pids {state : State} {tasks tasks' : List (PID × Task Ter
     obtain ⟨other', insideO', same'⟩ := back entry' inside'
     rw [← same, ← same']
     exact children other insideO other' insideO' index (by rw [same]; exact fewer)
+  · obtain ⟨other, insideO, same⟩ := back entry inside
+    rw [← same]
+    exact dead other insideO
 
 /-- A configuration below a fresh one is fresh. -/
 theorem fresh_of_below {counts : Counts} {config config' : Config Term} (below : ConfigBelow counts config config')

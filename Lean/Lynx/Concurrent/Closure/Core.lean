@@ -2685,7 +2685,8 @@ theorem taggedStep_below {counts counts' : Counts} {α : Type} {state : State} {
     Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap,
     Prod.mk.injEq] at mem
   rcases mem with ((((⟨⟨before, ⟨processId, task⟩, after⟩, split, (own | choose) | handle⟩ |
-    ⟨⟨processId, _⟩, records, link | phase⟩) | ⟨⟨processId, task⟩, inside, unpark⟩) | ⟨timer, fires, rfl, rfl, rfl, -⟩) |
+    ⟨⟨processId, _⟩, records, (link | phase) | release⟩) | ⟨⟨processId, task⟩, inside, unpark⟩) |
+    ⟨timer, fires, rfl, rfl, rfl, -⟩) |
     ⟨update, staged, rfl, rfl, rfl, -⟩)
   · -- a process's own step
     obtain ⟨transition, possible, rfl, rfl, rfl, -⟩ := own
@@ -2763,7 +2764,7 @@ theorem taggedStep_below {counts counts' : Counts} {α : Type} {state : State} {
     refine .inl ⟨_, false, ?_, ConfigBelow.running (below.mono steps.weaker), fun _ same => by cases same⟩
     simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
       List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.mk.injEq, Option.map_eq_some_iff]
-    exact .inl (.inl (.inl (.inr ⟨_, records, .inl ⟨target, links, phased, phases, by simp⟩⟩)))
+    exact .inl (.inl (.inl (.inr ⟨_, records, .inl (.inl ⟨target, links, phased, phases, by simp⟩)⟩)))
   · -- a phase
     split at phase
     · simp only [List.mem_singleton, Prod.mk.injEq] at phase
@@ -2773,9 +2774,17 @@ theorem taggedStep_below {counts counts' : Counts} {α : Type} {state : State} {
         fun _ same => by cases same⟩
       simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
         List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.mk.injEq]
-      refine .inl (.inl (.inl (.inr ⟨_, records, .inr ?_⟩)))
+      refine .inl (.inl (.inl (.inr ⟨_, records, .inl (.inr ?_)⟩)))
       simp only [found, List.mem_singleton]
     · simp at phase
+  · -- deleting a table of a process ending
+    obtain ⟨reference, owned, found⟩ := release
+    simp only [Option.map_eq_some_iff, Prod.mk.injEq] at found
+    obtain ⟨released, phases, rfl, rfl, rfl, -⟩ := found
+    refine .inl ⟨_, false, ?_, ConfigBelow.running (below.mono steps.weaker), fun _ same => by cases same⟩
+    simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
+      List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.mk.injEq, Option.map_eq_some_iff]
+    exact .inl (.inl (.inl (.inr ⟨_, records, .inr ⟨reference, owned, released, phases, by simp⟩⟩)))
   · -- unparking
     simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
     obtain ⟨parked, isParked, rfl, rfl, rfl, rfl⟩ := unpark
@@ -2804,6 +2813,7 @@ def renameKey (ρ : Renaming) : Key → Key
   | .handle processId => .handle (ρ.name processId)
   | .link processId target => .link (ρ.name processId) (ρ.name target)
   | .phase processId => .phase (ρ.name processId)
+  | .release processId reference => .release (ρ.name processId) (ρ.ref reference)
   | .unpark processId => .unpark (ρ.name processId)
   | .fire reference => .fire (ρ.ref reference)
   | .commit => .commit
@@ -3016,7 +3026,7 @@ theorem taggedSteps_rename (ρ : Renaming) {α : Type} {outcome : α → α → 
     rw [List.flatMap_map]
     refine PermRel.flatMap (ListRel.self (related := Eq) fun _ _ => rfl) fun entry entry' _ same => ?_
     subst same
-    refine PermRel.append ?_ (PermRel.of ?_)
+    refine PermRel.append (PermRel.append ?_ (PermRel.of ?_)) ?_
     · rw [← Renaming.state_exitLinks]
       refine PermRel.perm (l' := List.filterMap (fun target => Option.map (fun next =>
           (Key.link (ρ.name entry.1) target, Event.phase (ρ.name entry.1), Config.running next.normalize tasks' finished' false,
@@ -3039,6 +3049,21 @@ theorem taggedSteps_rename (ρ : Renaming) {α : Type} {outcome : α → α → 
         exact .cons ⟨rfl, (⟨(Renaming.state_normalize ρ next).symm, renamed, finishes, rfl⟩ :
           ConfigRenamed ρ outcome (.running next.normalize tasks finished false)
             (.running (ρ.state next).normalize tasks' finished' false)), fun alone _ => by simp [Key.takenAlone] at alone⟩ .nil
+    · refine PermRel.perm (l' := List.filterMap (fun reference => Option.map (fun next =>
+          (Key.release (ρ.name entry.1) reference, Event.phase (ρ.name entry.1),
+            Config.running next.normalize tasks' finished' false, false))
+          ((ρ.state state).releasePhase (ρ.name entry.1) reference)) ((state.releases entry.1).map ρ.ref))
+        (PermRel.of ?_) ((Renaming.state_releases ρ state entry.1).filterMap _)
+      rw [List.filterMap_map]
+      refine ListRel.filterMap_self fun reference _ => ?_
+      simp only [Function.comp_apply]
+      rw [← Renaming.state_releasePhase, Option.map_map]
+      cases state.releasePhase entry.1 reference with
+      | none => exact .none
+      | some next =>
+        exact .some ⟨rfl, (⟨(Renaming.state_normalize ρ next).symm, renamed, finishes, rfl⟩ :
+          ConfigRenamed ρ outcome (.running next.normalize tasks finished false)
+            (.running (ρ.state next).normalize tasks' finished' false)), fun alone _ => by simp [Key.takenAlone] at alone⟩
   · refine ListRel.filterMap renamed ?_
     rintro ⟨processId, task⟩ ⟨processId', task'⟩ inside ⟨same, tasked⟩
     simp only at same tasked ⊢
@@ -4014,8 +4039,8 @@ theorem step_pids {α : Type} {state : State} {tasks : List (PID × Task α)} {f
         · exact .inr ⟨processId, task, keyed, by rw [shape]; simp, spawned⟩
       · exact .inl (List.mem_map.mpr ⟨entry, by rw [shape]; simp [inside], rfl⟩)
   rcases mem with ((((⟨⟨before, ⟨processId, task⟩, after⟩, split, (own | choose) | handle⟩ |
-    ⟨⟨processId, _⟩, -, link | phase⟩) | ⟨⟨processId, task⟩, -, unpark⟩) | ⟨timer, -, rfl, rfl, rfl, -⟩) |
-    ⟨update, -, rfl, rfl, rfl, -⟩)
+    ⟨⟨processId, _⟩, -, (link | phase) | release⟩) | ⟨⟨processId, task⟩, -, unpark⟩) |
+    ⟨timer, -, rfl, rfl, rfl, -⟩) | ⟨update, -, rfl, rfl, rfl, -⟩)
   · obtain ⟨transition, possible, rfl, rfl, rfl, -⟩ := own
     refine kept before after transition processId task split fun entry inside => ?_
     rcases Task.own_replay possible entry inside with ⟨same, -⟩ | ⟨-, spawned, -⟩
@@ -4040,6 +4065,10 @@ theorem step_pids {α : Type} {state : State} {tasks : List (PID × Task α)} {f
       obtain ⟨rfl, rfl, rfl, -⟩ := phase
       exact fun entry inside => .inl (List.mem_map_of_mem inside)
     · simp at phase
+  · obtain ⟨reference, -, found⟩ := release
+    simp only [Option.map_eq_some_iff, Prod.mk.injEq] at found
+    obtain ⟨_, -, rfl, rfl, rfl, -⟩ := found
+    exact fun entry inside => .inl (List.mem_map_of_mem inside)
   · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
     obtain ⟨_, -, rfl, rfl, rfl, -⟩ := unpark
     exact fun entry inside => .inl (List.mem_map_of_mem inside)
@@ -5037,11 +5066,12 @@ theorem Config.Reachable.perm {elapsed : PID → Nat → Nat} {state : State} {t
     {finished : Option (Except Exception Term)} {exhausted : Bool}
     (reachable : (Config.running state tasks finished exhausted).Reachable elapsed) (perm : tasks.Perm tasks') :
     (Config.running state tasks' finished exhausted).Reachable elapsed := by
-  obtain ⟨⟨within, normalized, once⟩, distinct, alive, unborn⟩ := reachable
+  obtain ⟨⟨within, normalized, once⟩, distinct, alive, unborn, dead⟩ := reachable
   refine ⟨⟨within, by cases exhausted <;> exact normalized, fun entry inside entry' inside' => once entry (perm.mem_iff.mpr inside) entry'
     (perm.mem_iff.mpr inside')⟩, (perm.pairwise_iff fun differ => Ne.symm differ).mp distinct,
     fun entry inside => alive entry (perm.mem_iff.mpr inside), fun entry inside entry' inside' =>
-      unborn entry (perm.mem_iff.mpr inside) entry' (perm.mem_iff.mpr inside')⟩
+      unborn entry (perm.mem_iff.mpr inside) entry' (perm.mem_iff.mpr inside'),
+    fun entry inside => dead entry (perm.mem_iff.mpr inside)⟩
 
 theorem Explained.perm {elapsed : PID → Nat → Nat} {roots : List (PID × Task Term)} {tasks tasks' : List (PID × Task Term)}
     {hist : Hist} (explained : Explained elapsed roots tasks hist) (perm : tasks.Perm tasks') :
@@ -5516,7 +5546,8 @@ theorem step_entries {α : Type} {state : State} {tasks : List (PID × Task α)}
     intro before after processId task split
     rw [eq_of_mem_splits split]; simp
   rcases mem with ((((⟨⟨before, ⟨processId, task⟩, after⟩, split, (own | choose) | handle⟩ |
-    ⟨⟨processId, _⟩, -, link | phase⟩) | ⟨⟨processId, task⟩, -, unpark⟩) | ⟨timer, -, rfl, rfl, rfl, -⟩) |
+    ⟨⟨processId, _⟩, -, (link | phase) | release⟩) | ⟨⟨processId, task⟩, -, unpark⟩) |
+    ⟨timer, -, rfl, rfl, rfl, -⟩) |
     ⟨update, -, rfl, rfl, rfl, -⟩)
   · obtain ⟨transition, possible, rfl, rfl, rfl, -⟩ := own
     intro entry inside
@@ -5561,6 +5592,10 @@ theorem step_entries {α : Type} {state : State} {tasks : List (PID × Task α)}
       obtain ⟨rfl, rfl, rfl, -⟩ := phase
       exact fun entry inside => .inl ⟨by simp [Key.owner], inside⟩
     · simp at phase
+  · obtain ⟨reference, -, found⟩ := release
+    simp only [Option.map_eq_some_iff, Prod.mk.injEq] at found
+    obtain ⟨_, -, rfl, rfl, rfl, -⟩ := found
+    exact fun entry inside => .inl ⟨by simp [Key.owner], inside⟩
   · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
     obtain ⟨_, -, rfl, rfl, rfl, -⟩ := unpark
     exact fun entry inside => .inl ⟨by simp [Key.owner], inside⟩
@@ -6044,7 +6079,7 @@ theorem idle_step {ρ : Renaming} {counts : Counts}
       ∀ entry ∈ tasks, entry.1 ≠ child := by
     intro owner task child inside spawned entry insideE same
     have named := ownInput_spawn_child spawned
-    refine fresh.2.2 (owner, task) inside entry insideE ((state.process owner).children + 1) (Nat.lt_succ_self _) ?_
+    refine fresh.2.2.1 (owner, task) inside entry insideE ((state.process owner).children + 1) (Nat.lt_succ_self _) ?_
     rw [Kernel.append_eq, same, named]
     exact List.prefix_refl _
   -- A child spawned above is spawned below.

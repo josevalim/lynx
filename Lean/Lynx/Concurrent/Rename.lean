@@ -509,7 +509,8 @@ spawned, the last included, while it lives. -/
     aliases := process.aliases.map ρ.ref
     parked := process.parked.map fun parked => (ρ.name parked.1, ρ.ref parked.2)
     eagerExits := sortPids (process.eagerExits.map ρ.name)
-    exiting := process.exiting.map ρ.exiting }
+    exiting := process.exiting.map ρ.exiting
+    dying := process.dying.map (Term.rename ρ) }
 
 /-- A renamed timer. -/
 @[expose] def timer (timer : Timer) : Timer :=
@@ -745,6 +746,8 @@ theorem state_processes (state : State) :
 
 @[simp] theorem process_exiting (owner : PID) (p : ProcessState) :
     (ρ.process owner p).exiting = p.exiting.map ρ.exiting := rfl
+@[simp] theorem process_dying (owner : PID) (p : ProcessState) :
+    (ρ.process owner p).dying = p.dying.map (Term.rename ρ) := rfl
 @[simp] theorem process_queue (owner : PID) (p : ProcessState) : (ρ.process owner p).queue = p.queue.map ρ.entry := rfl
 @[simp] theorem process_mailbox (owner : PID) (p : ProcessState) :
     (ρ.process owner p).mailbox = p.mailbox.map ρ.mail := rfl
@@ -775,6 +778,11 @@ theorem state_processes (state : State) :
 @[simp] theorem alive_state (state : State) (processId : PID) :
     (ρ.state state).alive (ρ.name processId) = state.alive processId := by
   simp only [State.alive, record_state]
+  cases state.record processId <;> simp [Option.isNone_map]
+
+@[simp] theorem running_state (state : State) (processId : PID) :
+    (ρ.state state).running (ρ.name processId) = state.running processId := by
+  simp only [State.running, record_state]
   cases state.record processId <;> simp [Option.isNone_map]
 
 @[simp] theorem gone_state (state : State) (processId : PID) :
@@ -1480,6 +1488,98 @@ theorem state_terminate (state : State) (processId : PID) (reason : Term) :
     rw [ih, state_terminateStep]
 
 
+theorem process_ending (owner : PID) (process : ProcessState) (reason : Term) :
+    ρ.process owner (process.ending reason) = (ρ.process owner process).ending (reason.rename ρ) := by
+  simp only [Renaming.process, ProcessState.ending, List.map_nil, Option.map_none, Option.map_some, Renaming.pairs]
+  congr 1
+  · simp only [Kernel.filter_eq, List.filter_map]
+    congr 1
+    refine List.filter_congr fun entry _ => ?_
+    obtain ⟨source, signal⟩ := entry
+    cases signal <;> rfl
+  · simp only [Kernel.filter_eq, List.filter_map]
+    rfl
+
+/-- The timers but those to a process, renamed. -/
+private theorem state_retimed (state : State) (processId : PID) :
+    ρ.state { state with timers := Kernel.filter (·.destination != processId) state.timers } =
+      { ρ.state state with timers := Kernel.filter (·.destination != ρ.name processId) (ρ.state state).timers } := by
+  simp only [Renaming.state, Kernel.filter_eq]
+  congr 1
+  exact Renaming.sort_map_filter (fun timer : Timer => timer.reference) ρ.timer _ _
+    (fun timer => by simp [Renaming.timer, name_bne]) _
+
+theorem state_die (state : State) (processId : PID) (reason : Term) :
+    ρ.state (state.die processId reason) = (ρ.state state).die (ρ.name processId) (reason.rename ρ) := by
+  unfold State.die
+  rw [ρ.state_modify _ processId (·.ending reason) (·.ending (reason.rename ρ))
+    fun process _ => (ρ.process_ending processId process reason).symm, state_retimed]
+
+/-- Whether any table is owned by a process does not depend on the names. -/
+theorem ownsTables_state (state : State) (processId : PID) :
+    (ρ.state state).ownsTables (ρ.name processId) = state.ownsTables processId := by
+  simp only [State.ownsTables, Renaming.state, Kernel.any_eq]
+  rw [(SortBy.perm_sort _).any_eq, List.any_map]
+  congr 1
+  funext table
+  simp [Renaming.table]
+
+theorem state_stop (state : State) (processId : PID) (reason : Term) :
+    ρ.state (state.stop processId reason) = (ρ.state state).stop (ρ.name processId) (reason.rename ρ) := by
+  unfold State.stop
+  rw [ownsTables_state]
+  split
+  · exact ρ.state_die state processId reason
+  · exact ρ.state_terminate state processId reason
+
+theorem state_release (state : State) (reference : List Nat) :
+    ρ.state (state.release reference) = (ρ.state state).release (ρ.ref reference) := by
+  simp only [State.release, Renaming.state, Kernel.filter_eq]
+  congr 1
+  exact Renaming.sort_map_filter (fun table : Table => table.reference) ρ.table _ _
+    (fun table => by simp [Renaming.table, ref_bne]) _
+
+theorem state_releasePhase (state : State) (processId : PID) (reference : List Nat) :
+    (state.releasePhase processId reference).map ρ.state =
+      (ρ.state state).releasePhase (ρ.name processId) (ρ.ref reference) := by
+  unfold State.releasePhase
+  rw [record_state]
+  have owned : Kernel.any (ρ.state state).tables (fun table => table.reference == ρ.ref reference &&
+        table.owner == ρ.name processId) =
+      Kernel.any state.tables (fun table => table.reference == reference && table.owner == processId) := by
+    simp only [Renaming.state, Kernel.any_eq]
+    rw [(SortBy.perm_sort _).any_eq, List.any_map]
+    congr 1
+    funext table
+    simp [Renaming.table]
+  cases state.record processId with
+  | none => rfl
+  | some process =>
+    simp only [Option.map_some, process_exiting, process_dying, Option.isNone_map, Option.isSome_map, owned]
+    split
+    · simp only [Option.map_some, state_release]
+    · rfl
+
+theorem state_releases (state : State) (processId : PID) :
+    ((state.releases processId).map ρ.ref).Perm ((ρ.state state).releases (ρ.name processId)) := by
+  unfold State.releases
+  rw [record_state]
+  cases state.record processId with
+  | none => exact .refl _
+  | some process =>
+    simp only [Option.map_some, process_exiting, process_dying, Option.isNone_map, Option.isSome_map]
+    split
+    · simp only [Renaming.state, Kernel.map_eq, Kernel.filter_eq, List.map_map]
+      refine List.Perm.trans ?_ (((SortBy.perm_sort _).filter _).map _).symm
+      rw [List.filter_map, List.map_map]
+      refine List.Perm.of_eq ?_
+      have keep : ((fun table : Table => table.owner == ρ.name processId) ∘ ρ.table) =
+          (fun table : Table => table.owner == processId) := by
+        funext table; simp [Renaming.table]
+      rw [keep]
+      rfl
+    · exact .refl _
+
 theorem state_answer (state : State) (processId : PID) (entry : Entry) :
     ρ.state (state.answer processId entry) = (ρ.state state).answer (ρ.name processId) (ρ.entry entry) := by
   obtain ⟨source, signal⟩ := entry
@@ -1517,7 +1617,15 @@ theorem state_phase (state : State) (processId : PID) :
   | some process =>
     simp only [Option.map_some, process_exiting]
     cases process.exiting with
-    | none => rfl
+    | none =>
+      simp only [Option.map_none, process_dying]
+      cases process.dying with
+      | none => rfl
+      | some reason =>
+        simp only [Option.map_some, ownsTables_state]
+        split
+        · rfl
+        · simp only [Option.map_some, state_terminate]
     | some exiting =>
       obtain ⟨reason, links, downs⟩ := exiting
       simp only [Option.map_some, exiting_links, exiting_downs, exiting_reason, monitors]
@@ -1557,14 +1665,22 @@ theorem state_phases (state : State) (processId : PID) :
   unfold State.phases
   rw [← state_exitLinks, ← state_phase]
   simp only [Kernel.append_eq, Kernel.filterMap_eq, List.map_append]
-  refine List.Perm.append ?_ (by cases state.phase processId <;> exact .refl _)
-  have renamed : (List.filterMap (state.linkPhase processId) (state.exitLinks processId)).map ρ.state =
-      List.filterMap ((ρ.state state).linkPhase (ρ.name processId)) ((state.exitLinks processId).map ρ.name) := by
-    rw [List.map_filterMap, List.filterMap_map]
-    congr 1; funext target
-    rw [Function.comp_apply, ← state_linkPhase]
-  rw [renamed]
-  exact ((SortBy.perm_sort _).symm).filterMap _
+  refine List.Perm.append (List.Perm.append ?_ (by cases state.phase processId <;> exact .refl _)) ?_
+  · have renamed : (List.filterMap (state.linkPhase processId) (state.exitLinks processId)).map ρ.state =
+        List.filterMap ((ρ.state state).linkPhase (ρ.name processId)) ((state.exitLinks processId).map ρ.name) := by
+      rw [List.map_filterMap, List.filterMap_map]
+      congr 1; funext target
+      rw [Function.comp_apply, ← state_linkPhase]
+    rw [renamed]
+    exact ((SortBy.perm_sort _).symm).filterMap _
+  · have renamed : (List.filterMap (state.releasePhase processId) (state.releases processId)).map ρ.state =
+        List.filterMap ((ρ.state state).releasePhase (ρ.name processId))
+          ((state.releases processId).map ρ.ref) := by
+      rw [List.map_filterMap, List.filterMap_map]
+      congr 1; funext reference
+      rw [Function.comp_apply, ← state_releasePhase]
+    rw [renamed]
+    exact (ρ.state_releases state processId).filterMap _
 
 /-! ### Normalization -/
 
@@ -2167,7 +2283,7 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
     · exact .continue _ (.error _)
     · exact .reply (Term.atom _) _
   | link target =>
-    simp only [State.request, Renaming.request, name_eq_iff, alive_state, process_state, process_trapExit,
+    simp only [State.request, Renaming.request, name_eq_iff, running_state, process_state, process_trapExit,
       process_links, lookup_links]
     split
     · exact .reply (Term.atom "true") _
@@ -2245,7 +2361,7 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
       split <;> exact refsSorted.timers
     generalize state.allocate processId = allocated at sortedAllocated
     obtain ⟨reference, allocated⟩ := allocated
-    simp only [alive_state]
+    simp only [running_state]
     split
     · rw [show Timer.mk (ρ.ref reference) (ρ.name destination) (message.rename ρ) duration =
           ρ.timer (Timer.mk reference destination message duration) from rfl,
@@ -2427,7 +2543,7 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
     cases found : List.find? (·.reference == reference) state.tables with
     | none => exact .reply .nil _
     | some table =>
-      simp only [Option.map_some, Renaming.table, name_beq', name_bne, alive_state]
+      simp only [Option.map_some, Renaming.table, name_beq', name_bne, running_state]
       split
       · rw [show ({ ρ.state state with tables := (Kernel.map (fun other : Table =>
               if other.reference == ρ.ref reference then { other with owner := ρ.name target } else other)
@@ -2892,7 +3008,7 @@ theorem returned_rename {α γ γ' : Type} {outcome : α → α → Prop} {relat
       (Task.returned finish' event' (ρ.state state) (ρ.name processId) (reason.rename ρ) result') where
   state := by
     simp only [Task.returned, Task.ended]
-    rw [← state_terminate, process_state, process_recorded, ← state_publishRecorded]
+    rw [← state_stop, process_state, process_recorded, ← state_publishRecorded]
   tasks := .nil
   finished := finishes _ _ results
   exhausted := rfl
@@ -3146,7 +3262,7 @@ theorem handle_rename {α : Type} {outcome : α → α → Prop} (state : State)
   cases exits with
   | some reason =>
     simp only [Option.map_some]
-    exact .cons ⟨by simp [Task.ended, state_terminate], .nil, finishes _ _ (.error (.exit reason)), rfl, rfl⟩ .nil
+    exact .cons ⟨by simp [Task.ended, state_stop], .nil, finishes _ _ (.error (.exit reason)), rfl, rfl⟩ .nil
   | none =>
     simp only [Option.map_none]
     cases resumed with
@@ -3636,6 +3752,27 @@ private theorem terminate (processId : PID) (reason : Term) : Grows state (state
       exact fun process live => ⟨by simpa using live, Nat.le_refl _, Nat.le_refl _⟩
     · exact refl _ _
 
+private theorem die (processId : PID) (reason : Term) : Grows state (state.die processId reason) spawned := by
+  unfold State.die
+  exact (of_processes (next := { state with timers := _ }) rfl).trans'
+    (modify fun process live => ⟨live, Nat.le_refl _, Nat.le_refl _⟩)
+
+private theorem stop (processId : PID) (reason : Term) : Grows state (state.stop processId reason) spawned := by
+  unfold State.stop
+  split
+  · exact die _ _
+  · exact terminate _ _
+
+private theorem releasePhase {processId : PID} {reference : List Nat} {next : State}
+    (phase : state.releasePhase processId reference = some next) : Grows state next spawned := by
+  unfold State.releasePhase at phase
+  split at phase
+  · split at phase
+    · cases phase
+      exact of_processes (next := { state with tables := _ }) rfl
+    · cases phase
+  · cases phase
+
 private theorem answer (processId : PID) (entry : Entry) : Grows state (state.answer processId entry) spawned := by
   unfold State.answer
   split <;> first | exact send _ _ _ | exact refl _ _
@@ -3665,17 +3802,23 @@ private theorem phase {processId : PID} {next : State} (phase : state.phase proc
         · cases phase
           exact (set_record fun live => by simp_all).trans' (answer _ _)
         · cases phase
-    · cases phase
+    · split at phase
+      · split at phase
+        · cases phase
+        · cases phase
+          exact terminate _ _
+      · cases phase
   · cases phase
 
 private theorem phases {processId : PID} {next : State} (mem : next ∈ state.phases processId) : Grows state next spawned := by
   unfold State.phases at mem
   simp only [Kernel.append_eq, Kernel.filterMap_eq, List.mem_append, List.mem_filterMap] at mem
-  rcases mem with ⟨target, -, found⟩ | mem
+  rcases mem with (⟨target, -, found⟩ | mem) | ⟨reference, -, found⟩
   · exact linkPhase found
   · split at mem
     · rename_i found; simp at mem; subst mem; exact phase found
     · simp at mem
+  · exact releasePhase found
 
 private theorem store (processId : PID) (env : Environment) : Grows state (state.store processId env) spawned :=
   modify (growsRecord_keeps (fun _ => rfl) (fun _ => Nat.le_max_left _ _) (fun _ => Nat.le_refl _))
@@ -3954,7 +4097,7 @@ private theorem own {α : Type} (processId : PID) (alive : state.alive processId
   | ok value =>
     unfold Task.own at mem; dsimp only at mem
     simp only [List.mem_singleton] at mem; subst mem
-    exact (terminate _ _).trans' (publishRecorded _ _)
+    exact (stop _ _).trans' (publishRecorded _ _)
   | error exception =>
     cases exception with
     | exhausted =>
@@ -3963,7 +4106,7 @@ private theorem own {α : Type} (processId : PID) (alive : state.alive processId
     | _ =>
       unfold Task.own at mem; dsimp only at mem
       simp only [List.mem_singleton] at mem; subst mem
-      exact (terminate _ _).trans' (publishRecorded _ _)
+      exact (stop _ _).trans' (publishRecorded _ _)
   | get next =>
     unfold Task.own at mem; dsimp only at mem
     simp only [List.mem_singleton] at mem; subst mem
@@ -4026,7 +4169,7 @@ private theorem handleTask {α : Type} (processId : PID) (task : Task α) :
     simp only at handled mem
     split at mem
     · simp only [List.mem_singleton] at mem; subst mem
-      exact handled.trans' (terminate _ _)
+      exact handled.trans' (stop _ _)
     · split at mem <;> (simp only [List.mem_singleton] at mem; subst mem; exact handled)
 
 private theorem choicesTask {α : Type} (processId : PID) (task : Task α) :

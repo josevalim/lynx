@@ -76,7 +76,7 @@ attribute [local instance high] Kernel.pidBEq
     first.trapExit == second.trapExit && first.cancels == second.cancels &&
     first.unlinks == second.unlinks && first.parked == second.parked &&
     first.eagerExits == second.eagerExits && optionIdentical Exiting.identical first.exiting second.exiting &&
-    first.senders == second.senders
+    optionIdentical Term.identical first.dying second.dying && first.senders == second.senders
 
 /-- Whether two timers are the same. -/
 @[expose] def Timer.identical (first second : Timer) : Bool :=
@@ -125,6 +125,7 @@ inductive Key where
   | handle (processId : PID)
   | link (processId target : PID)
   | phase (processId : PID)
+  | release (processId : PID) (reference : List Nat)
   | unpark (processId : PID)
   | fire (reference : List Nat)
   | commit
@@ -135,6 +136,7 @@ inductive Key where
   | .own processId, .own processId' | .handle processId, .handle processId'
   | .phase processId, .phase processId' | .unpark processId, .unpark processId' => processId == processId'
   | .link processId target, .link processId' target' => processId == processId' && target == target'
+  | .release processId reference, .release processId' reference' => processId == processId' && reference == reference'
   | .fire reference, .fire reference' => reference == reference'
   | .commit, .commit => true
   | .choose processId index, .choose processId' index' => processId == processId' && index == index'
@@ -270,13 +272,18 @@ chunks for compiled checks, which stop at the first forced one. -/
           (splits tasks))
         (Kernel.flatMap (fun (processId, _) =>
           Kernel.append
-            (Kernel.filterMap (fun target => (state.linkPhase processId target).map fun next =>
-              (Key.link processId target, Event.phase processId, .running next.normalize tasks finished false, false))
-              (state.exitLinks processId))
-            (match state.phase processId with
-              | some next => [(Key.phase processId, Event.phase processId, .running next.normalize tasks finished false,
-                  state.dropsDown processId)]
-              | none => []))
+            (Kernel.append
+              (Kernel.filterMap (fun target => (state.linkPhase processId target).map fun next =>
+                (Key.link processId target, Event.phase processId, .running next.normalize tasks finished false, false))
+                (state.exitLinks processId))
+              (match state.phase processId with
+                | some next => [(Key.phase processId, Event.phase processId, .running next.normalize tasks finished false,
+                    state.dropsDown processId)]
+                | none => []))
+            (Kernel.filterMap (fun reference => (state.releasePhase processId reference).map fun next =>
+              (Key.release processId reference, Event.phase processId, .running next.normalize tasks finished false,
+                false))
+              (state.releases processId)))
           state.processes))
         (Kernel.filterMap (fun (processId, _) =>
           (state.process processId).parked.map fun _ =>
@@ -314,6 +321,9 @@ chunks for compiled checks, which stop at the first forced one. -/
         (Event.phase processId, .running next.normalize tasks finished false)
   | .running state tasks finished false, .phase processId =>
       (state.phase processId).map fun next => (Event.phase processId, .running next.normalize tasks finished false)
+  | .running state tasks finished false, .release processId reference =>
+      (state.releasePhase processId reference).map fun next =>
+        (Event.phase processId, .running next.normalize tasks finished false)
   | .running state tasks finished false, .unpark processId =>
       (Kernel.lookup processId tasks).bind fun _ =>
         (state.process processId).parked.map fun _ =>
@@ -583,9 +593,9 @@ receiver is live, as a live receiver keeps every signal. -/
   | .sendAlias alias message =>
       some (state.sendFrames processId alias.dropLast (.aliasMessage alias message))
   -- Starting a timer writes the timer of the reference it allocates, reading
-  -- whether its destination is alive. Canceling one reads and writes it.
+  -- whether its destination runs. Canceling one reads and writes it.
   | .startTimer destination _ _ =>
-      some ([(processId, Field.refCounter, Field.refCounter), (destination, Field.live, 0),
+      some ([(processId, Field.refCounter, Field.refCounter), (destination, Field.live ||| Field.exiting, 0),
         (Kernel.append processId [(state.process processId).refCounter + 1], 0, Field.referenced)])
   | .cancelTimer reference =>
       some ([(processId, Field.cancels, Field.cancels), (reference, Field.referenced, Field.referenced)])
