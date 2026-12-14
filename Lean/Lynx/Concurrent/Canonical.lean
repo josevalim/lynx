@@ -114,7 +114,8 @@ def process (owner : PID) (process : ProcessState) : m ProcessState :=
     aliases := ← process.aliases.mapM names.ref
     parked := ← process.parked.mapM fun (pid, reference) => return (← names.pid pid, ← names.ref reference)
     eagerExits := ← process.eagerExits.mapM names.pid
-    exiting := ← process.exiting.mapM (exiting names) }
+    exiting := ← process.exiting.mapM (exiting names)
+    dying := ← process.dying.mapM (term names) }
 
 /-- A timer, renamed. -/
 def timer (timer : Timer) : m Timer :=
@@ -332,6 +333,7 @@ def process (points : Collected) (owner : PID) (process : ProcessState) : Collec
   let points := process.aliases.foldl (init := points) ref
   let points := process.parked.elim points fun (pid, reference) => (points.pid pid).ref reference
   let points := process.eagerExits.foldl (init := points) pid
+  let points := process.dying.elim points points.term
   process.exiting.elim points fun exiting =>
     ((exiting.links.foldl (init := points.term exiting.reason) pid).monitors exiting.downs)
 
@@ -1186,7 +1188,7 @@ theorem process_undoes (undoes : Undoes check names) {owner owner' : PID} (p p' 
   simp only [process, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at found
   obtain ⟨queue, queueFound, mailbox, mailboxFound, pdict, pdictFound, recorded, recordedFound, refCounter,
     refFound, kids, kidsFound, links, linksFound, monitors', monitorsFound, monitoring, monitoringFound, aliases,
-    aliasesFound, parked, parkedFound, eagerExits, eagerFound, exiting', exitingFound, rfl⟩ := found
+    aliasesFound, parked, parkedFound, eagerExits, eagerFound, exiting', exitingFound, dying, dyingFound, rfl⟩ := found
   have queue := mapM_undoes (entry_undoes undoes) queueFound
   have recorded := optionMapM_undoes (term_undoes undoes) recordedFound
   have links := mapM_undoes (g := fun x => ((names.pid x.1 : PID), x.2))
@@ -1202,6 +1204,7 @@ theorem process_undoes (undoes : Undoes check names) {owner owner' : PID} (p p' 
       exact Prod.ext (undoes.pid _ _ inner) (undoes.ref _ _ inner')) parkedFound
   have eagerExits := mapM_undoes (g := names.pid) undoes.pid eagerFound
   have exiting' := optionMapM_undoes (exiting_undoes undoes) exitingFound
+  have dying := optionMapM_undoes (term_undoes undoes) dyingFound
   have mailbox := mails_undoes undoes _ _ mailboxFound
   have pdict := pairs_undoes undoes _ _ pdictFound
   have refCounter := undoes.count _ _ _ _ named refFound
@@ -1211,7 +1214,7 @@ theorem process_undoes (undoes : Undoes check names) {owner owner' : PID} (p p' 
   simp only [process, Id.run_bind, Id.run_pure, List.idRun_mapM, option_idRun_mapM]
   simp only [Id.run] at *
   simp only [queue, mailbox, pdict, recorded, refCounter, kids, links, monitors', monitoring, aliases, parked,
-    eagerExits, exiting']
+    eagerExits, exiting', dying]
 
 theorem timer_undoes (undoes : Undoes check names) (t t' : Timer) (found : timer check t = some t') :
     Id.run (timer names t') = t := by

@@ -49,8 +49,9 @@ what it got back, one creates a table holding `{a, 1}`, sends it, and
 ends, one gives the table to a process and sends what it got back, one takes a
 table given to it, writes and reads it, sends what it got and ends once told
 to, one creates a table holding `{a, 1}`, gives it to the root and ends, one
-ends at once, and one receives three messages and sends them, each transfer of
-a table as `transfer`. -/
+ends at once, one creates a public table holding `{a, 1}`, sends it and waits,
+and one receives three messages and sends them, each transfer of a table as
+`transfer`. -/
 private def functions : Term.FunTable := [
   { module := "test", name := "reads", arity := 0, entry := .effectful fun dispatcher captures _ =>
       match captures.toList with
@@ -154,6 +155,14 @@ private def functions : Term.FunTable := [
         ets.«give_away/3» dispatcher table root (.atom "gift")
       | _ => .error .exhausted },
   { module := "test", name := "ends", arity := 0, entry := .effectful fun _ _ _ => .ok (.atom "ok") },
+  { module := "test", name := "shares", arity := 0, entry := .effectful fun dispatcher captures _ =>
+      match captures.toList with
+      | [root] => do
+        let table ← ets.«new/2» dispatcher (.atom "t") (.cons (.atom "public") .nil)
+        let _ ← ets.«insert/2» dispatcher table (object a (.integer 1))
+        let _ ← «send/2» dispatcher root table
+        receiveAny
+      | _ => .error .exhausted },
   { module := "test", name := "collects", arity := 0, entry := .effectful fun dispatcher captures _ =>
       match captures.toList with
       | [root] => do
@@ -490,7 +499,7 @@ theorem protected_from_others :
     Concurrent.check (only (list [list [object a (.integer 1)], .tuple #[badarg, badarg, badarg, badarg, badarg,
       badarg, badarg], list [object a (.integer 1), object a (.integer 2)], .tuple #[badarg, badarg, badarg, badarg,
       badarg, badarg, badarg], list [object a (.integer 1), object a (.integer 1)], .tuple #[badarg, badarg,
-      badarg, badarg, badarg, badarg, badarg]]) ·.outcome) 64
+      badarg, badarg, badarg, badarg, badarg]]) ·.outcome) 72
       (.start {} (do
         let root ← «self/0» dispatcher
         let table ← ets.«new/2» dispatcher (.atom "t") .nil
@@ -775,6 +784,31 @@ theorem deleted_before_down :
         let _ ← receiveAny
         attempt (ets.«lookup/2» dispatcher table a))) = true := by
   decide_check
+
+/-- An owner killed is exiting before it deletes its tables, in the `USING_DB`
+phase of `erts_continue_exit_process`: OTP finds it no longer alive
+(`erts_pid2proc`), so giving it a table raises `badarg`, while another
+process still reads its public table. -/
+private def seesEnding : Result := do
+  let root ← «self/0» dispatcher
+  let owner ← «spawn/1» dispatcher (child "shares" #[root])
+  let table ← receiveAny
+  let mine ← ets.«new/2» dispatcher (.atom "t") .nil
+  let _ ← «exit/2» dispatcher owner (.atom "kill")
+  let given ← attempt (ets.«give_away/3» dispatcher mine owner .nil)
+  let found ← attempt (ets.«lookup/2» dispatcher table a)
+  pure (.tuple #[given, found])
+
+theorem sees_ending :
+    Concurrent.check (oneOf [.tuple #[.atom "true", list [object a (.integer 1)]], .tuple #[.atom "true", badarg],
+      .tuple #[badarg, list [object a (.integer 1)]], .tuple #[badarg, badarg]] ·.outcome) 64
+      (.start {} seesEnding) = true := by
+  decide_check
+
+theorem exiting_owner_keeps_tables :
+    Lynx.reachable seesEnding (.ok (.tuple #[badarg, list [object a (.integer 1)]])) :=
+  Lynx.reachable_of_schedule seesEnding (exactly (.tuple #[badarg, list [object a (.integer 1)]]))
+    (fun _ _ => 0) (by lynx_concurrent_reaches (budget := 100000)) fun _ => eq_of_exactly
 
 /-- Two owners ending independently each delete their own table. -/
 theorem owners_end_apart :

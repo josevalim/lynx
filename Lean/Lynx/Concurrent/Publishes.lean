@@ -592,6 +592,43 @@ private theorem State.Kept.terminate {ok : Allowed} {base : State} {except : PID
     · simp only [Kernel.filter_eq, List.mem_filter] at mem; exact mem.1
     · simp only [Kernel.filter_eq, List.mem_filter] at mem; exact mem.1
 
+/-- A process that ended, which has a record, ends once it deleted its tables. -/
+private theorem State.Kept.terminateFound {ok : Allowed} {base : State} {except : PID → Prop} {state : State}
+    (good : state.Kept ok base except) {processId : PID} {process : ProcessState}
+    (found : state.record processId = some process) (reason : Term) :
+    (state.terminate processId reason).Kept ok base except := by
+  have processOf : state.process processId = process := by
+    simp [State.process, found]
+  unfold State.terminate
+  simp only [Kernel.foldl_eq]
+  refine foldl_preserves (P := (·.Kept ok base except)) (fun state target holds => ?_) _ _ ?_
+  · split
+    · refine State.Kept.linkExit ?_ _ _ _
+      exact holds.modify' fun _ => ⟨rfl, rfl, rfl, rfl⟩
+    · exact holds
+  · refine (good.timers fun timer mem => ?_).set ((good.process processId).sub (.inl rfl) (fun entry mem => ?_)
+      (fun _ mem => by cases mem)) (.inr ⟨process, State.mem_of_record found, by rw [processOf]⟩)
+    · simp only [Kernel.filter_eq, List.mem_filter] at mem; exact mem.1
+    · simp only [Kernel.filter_eq, List.mem_filter] at mem; exact mem.1
+
+/-- A process starting to end owning tables keeps what it queued, and no message. -/
+private theorem State.Kept.die {ok : Allowed} {base : State} {except : PID → Prop} {state : State}
+    (good : state.Kept ok base except) (processId : PID) (reason : Term) :
+    (state.die processId reason).Kept ok base except := by
+  unfold State.die
+  exact (good.timers fun timer mem => by simp only [Kernel.filter_eq, List.mem_filter] at mem; exact mem.1).modify
+    (fun process record => record.sub (.inr rfl) (fun entry mem => by
+      simp only [ProcessState.ending, Kernel.filter_eq, List.mem_filter] at mem; exact mem.1)
+      fun _ mem => by cases mem) fun _ => rfl
+
+private theorem State.Kept.stop {ok : Allowed} {base : State} {except : PID → Prop} {state : State}
+    (good : state.Kept ok base except) (processId : PID) (reason : Term) (excepted : except processId) :
+    (state.stop processId reason).Kept ok base except := by
+  unfold State.stop
+  split
+  · exact good.die processId reason
+  · exact good.terminate processId reason excepted
+
 private theorem State.Kept.answer {ok : Allowed} {base : State} {except : PID → Prop} {state : State} (good : state.Kept ok base except)
     (processId : PID) (entry : Entry) : (state.answer processId entry).Kept ok base except := by
   unfold State.answer
@@ -601,7 +638,7 @@ private theorem State.Kept.phases {ok : Allowed} {base : State} {except : PID �
     (processId : PID) {next : State} (mem : next ∈ state.phases processId) : next.Kept ok base except := by
   unfold State.phases at mem
   simp only [Kernel.append_eq, Kernel.filterMap_eq, List.mem_append, List.mem_filterMap] at mem
-  rcases mem with ⟨target, -, phase⟩ | mem
+  rcases mem with (⟨target, -, phase⟩ | mem) | ⟨reference, -, phase⟩
   · unfold State.linkPhase at phase
     split at phase
     · rename_i process found
@@ -635,9 +672,21 @@ private theorem State.Kept.phases {ok : Allowed} {base : State} {except : PID �
               exact good.set ((good.record found).sub (.inl rfl) (fun entry mem => by rw [queue]; exact .tail _ mem)
                 fun _ mem => mem) (.inr ⟨process, State.mem_of_record found, rfl⟩)
             · cases phased
-        · cases phased
+        · split at phased
+          · split at phased
+            · cases phased
+            · cases phased
+              exact good.terminateFound found _
+          · cases phased
       · cases phased
     · cases mem
+  · unfold State.releasePhase at phase
+    split at phase
+    · split at phase
+      · cases phase
+        exact ⟨good.1, good.2⟩
+      · cases phase
+    · cases phase
 
 private theorem State.Kept.normalize {ok : Allowed} {base : State} {except : PID → Prop} {state : State} (good : state.Kept ok base except) : state.normalize.Kept ok base except := by
   have source : ∀ processId process, (processId, process) ∈ state.normalize.processes →
@@ -1048,9 +1097,9 @@ private theorem Task.publishes_returned {α γ : Type} {ok : Allowed} {state : S
     (reason : Term) (result : Except Exception γ) :
     (Task.returned finish event state processId reason result).Publishes ok state processId := by
   refine ⟨fun other => other = processId, fun _ same => .inl same, ?_, by simp [Task.returned, Task.ended]⟩
-  show ((state.terminate processId reason).publishRecorded processId (state.process processId).recorded).Kept
+  show ((state.stop processId reason).publishRecorded processId (state.process processId).recorded).Kept
     ok state fun other => other = processId
-  exact ((State.Kept.refl good fun other => other = processId).terminate processId reason rfl).publishRecorded
+  exact ((State.Kept.refl good fun other => other = processId).stop processId reason rfl).publishRecorded
     ((State.Kept.refl good fun other => other = processId).process processId).1
 
 /-- A process's count of children carries over to a state where its record kept them. -/
@@ -1320,7 +1369,7 @@ private theorem Task.publishes_handle {α : Type} {ok : Allowed} {state : State}
     split at mem
     · simp only [List.mem_singleton] at mem; subst mem
       exact ⟨fun other => other = processId, fun _ same => .inl same,
-        (handled _).terminate _ _ rfl, by simp [Task.ended]⟩
+        (handled _).stop _ _ rfl, by simp [Task.ended]⟩
     · split at mem
       · simp only [List.mem_singleton] at mem; subst mem
         refine ⟨fun _ => False, fun _ excepted => excepted.elim, handled _, ?_⟩
@@ -1461,7 +1510,7 @@ private theorem Config.publishes_step {α : Type} {ok : Allowed} {elapsed : PID 
         · rcases List.mem_append.mp mem' with mem' | mem'
           · exact pairwise_before fresh.1 mem' same
           · exact pairwise_after fresh.1 mem' same.symm
-        · exact fresh.2.2 (processId, task) (by simp) entry inside _ (Nat.lt_succ_self _)
+        · exact fresh.2.2.1 (processId, task) (by simp) entry inside _ (Nat.lt_succ_self _)
             (same ▸ List.prefix_refl _)
       unfold Transition.apply
       by_cases exhausted : transition.exhausted = true

@@ -347,7 +347,7 @@ theorem SettleCertificate.walk {keys : List (Config Term × List Actor × List E
 def _root_.Lynx.Concurrent.Key.actor : Key → Actor
   | .own processId | .choose processId _ => .own processId
   | .handle processId => .handle processId
-  | .link processId _ | .phase processId => .ended processId
+  | .link processId _ | .phase processId | .release processId _ => .ended processId
   | .unpark processId => .unpark processId
   | .fire reference => .timer reference
   | .commit => .commit
@@ -404,7 +404,7 @@ theorem tagged_actor {config : Config Term} {key : Key} {event : Event} {next : 
     Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap,
     Prod.mk.injEq] at mem
   rcases mem with ((((⟨⟨before, ⟨processId, task⟩, after⟩, split, (own | choose) | handle⟩ |
-    ⟨⟨processId, _⟩, -, link | phase⟩) | ⟨⟨processId, task⟩, -, unpark⟩) | ⟨timer, -, rfl, rfl, rfl, -⟩) |
+    ⟨⟨processId, _⟩, -, (link | phase) | release⟩) | ⟨⟨processId, task⟩, -, unpark⟩) | ⟨timer, -, rfl, rfl, rfl, -⟩) |
     ⟨update, -, rfl, rfl, rfl, -⟩)
   · obtain ⟨transition, inside, rfl, rfl, rfl, -⟩ := own
     exact own_actor inside
@@ -427,6 +427,10 @@ theorem tagged_actor {config : Config Term} {key : Key} {event : Event} {next : 
       obtain ⟨rfl, rfl, rfl, -⟩ := phase
       rfl
     · cases phase
+  · obtain ⟨target, -, found⟩ := release
+    simp only [Option.map_eq_some_iff, Prod.mk.injEq] at found
+    obtain ⟨_, -, rfl, rfl, rfl, -⟩ := found
+    rfl
   · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
     obtain ⟨_, -, rfl, rfl, rfl, -⟩ := unpark
     rfl
@@ -673,7 +677,7 @@ theorem tagged_choose_none {state : State} {tasks : List (PID × Task Term)} {fi
     Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap,
     Prod.mk.injEq] at mem
   rcases mem with ((((⟨⟨before, ⟨processId', task⟩, after⟩, split, (own | choose) | handle⟩ |
-    ⟨⟨_, _⟩, -, link | phase⟩) | ⟨⟨_, _⟩, -, unpark⟩) | ⟨_, -, -, event, -⟩) | ⟨_, -, -, event, -⟩)
+    ⟨⟨_, _⟩, -, (link | phase) | release⟩) | ⟨⟨_, _⟩, -, unpark⟩) | ⟨_, -, -, event, -⟩) | ⟨_, -, -, event, -⟩)
   · obtain ⟨transition, inside, -, event, rfl, -⟩ := own
     have same : processId' = processId := by
       have := own_actor inside
@@ -707,6 +711,10 @@ theorem tagged_choose_none {state : State} {tasks : List (PID × Task Term)} {fi
       obtain ⟨-, event, -⟩ := phase
       cases event
     · cases phase
+  · obtain ⟨_, -, found⟩ := release
+    simp only [Option.map_eq_some_iff, Prod.mk.injEq] at found
+    obtain ⟨_, -, -, event, -⟩ := found
+    cases event
   · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
     obtain ⟨_, -, -, event, -⟩ := unpark
     cases event
@@ -848,7 +856,7 @@ theorem tagged_iterates {state : State} {tasks : List (PID × Task Term)} {finis
     Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap,
     Prod.mk.injEq] at mem
   rcases mem with ((((⟨⟨before, ⟨processId', task⟩, after⟩, split, (own | choose) | handle⟩ |
-    ⟨⟨_, _⟩, -, link | phase⟩) | ⟨⟨_, _⟩, -, unpark⟩) | ⟨_, -, -, rfl, -⟩) | ⟨_, -, -, rfl, -⟩)
+    ⟨⟨_, _⟩, -, (link | phase) | release⟩) | ⟨⟨_, _⟩, -, unpark⟩) | ⟨_, -, -, rfl, -⟩) | ⟨_, -, -, rfl, -⟩)
   · obtain ⟨transition, inside, rfl, rfl, -, -⟩ := own
     obtain ⟨rfl, iterating⟩ := (own_iterates inside).mp iterates
     exact ⟨rfl, task, by rw [eq_of_mem_splits split]; exact List.mem_append_right _ List.mem_cons_self, iterating⟩
@@ -873,6 +881,10 @@ theorem tagged_iterates {state : State} {tasks : List (PID × Task Term)} {finis
       obtain ⟨-, rfl, -⟩ := phase
       simp [Event.iterates] at iterates
     · cases phase
+  · obtain ⟨_, -, found⟩ := release
+    simp only [Option.map_eq_some_iff, Prod.mk.injEq] at found
+    obtain ⟨_, -, -, rfl, -⟩ := found
+    simp [Event.iterates] at iterates
   · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
     obtain ⟨_, -, -, rfl, -⟩ := unpark
     simp [Event.iterates] at iterates
@@ -892,7 +904,7 @@ theorem tagged_own {state : State} {tasks : List (PID × Task Term)} {finished :
     Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap,
     Prod.mk.injEq] at mem
   rcases mem with ((((⟨⟨before, ⟨processId', task'⟩, after⟩, split, (own | choose) | handle⟩ |
-    ⟨⟨_, _⟩, -, link | phase⟩) | ⟨⟨_, _⟩, -, unpark⟩) | ⟨_, -, key, -⟩) | ⟨_, -, key, -⟩)
+    ⟨⟨_, _⟩, -, (link | phase) | release⟩) | ⟨⟨_, _⟩, -, unpark⟩) | ⟨_, -, key, -⟩) | ⟨_, -, key, -⟩)
   · obtain ⟨transition, possible, keyed, rfl, -, -⟩ := own
     simp only [Key.own.injEq] at keyed
     subst keyed
@@ -916,6 +928,10 @@ theorem tagged_own {state : State} {tasks : List (PID × Task Term)} {finished :
          obtain ⟨key, -⟩ := phase
          cases key
        · cases phase)
+    | (obtain ⟨_, -, found⟩ := release
+       simp only [Option.map_eq_some_iff, Prod.mk.injEq] at found
+       obtain ⟨_, -, key, -⟩ := found
+       cases key)
     | (simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
        obtain ⟨_, -, key, -⟩ := unpark
        cases key)
@@ -1024,7 +1040,7 @@ theorem tagged_marks {select : Term → Bool}
     Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap,
     Prod.mk.injEq] at mem
   rcases mem with ((((⟨⟨before, ⟨processId', task⟩, after⟩, split, (own | choose) | handle⟩ |
-    ⟨⟨_, _⟩, -, link | phase⟩) | ⟨⟨_, _⟩, -, unpark⟩) | ⟨_, -, -, rfl, -⟩) | ⟨_, -, -, rfl, -⟩)
+    ⟨⟨_, _⟩, -, (link | phase) | release⟩) | ⟨⟨_, _⟩, -, unpark⟩) | ⟨_, -, -, rfl, -⟩) | ⟨_, -, -, rfl, -⟩)
   · obtain ⟨transition, inside, rfl, rfl, -, -⟩ := own
     rw [own_marks inside] at marked
     exact ⟨processId', task, rfl, by rw [eq_of_mem_splits split]; exact List.mem_append_right _ List.mem_cons_self,
@@ -1050,6 +1066,10 @@ theorem tagged_marks {select : Term → Bool}
       obtain ⟨-, rfl, -⟩ := phase
       simp [Event.marks] at marked
     · cases phase
+  · obtain ⟨_, -, found⟩ := release
+    simp only [Option.map_eq_some_iff, Prod.mk.injEq] at found
+    obtain ⟨_, -, -, rfl, -⟩ := found
+    simp [Event.marks] at marked
   · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
     obtain ⟨_, -, -, rfl, -⟩ := unpark
     simp [Event.marks] at marked
@@ -1068,7 +1088,7 @@ theorem tagged_own_task {select : Term → Bool} {state : State} {tasks : List (
     Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap,
     Prod.mk.injEq] at mem
   rcases mem with ((((⟨⟨before, ⟨processId', task'⟩, after⟩, split, (own | choose) | handle⟩ |
-    ⟨⟨_, _⟩, -, link | phase⟩) | ⟨⟨_, _⟩, -, unpark⟩) | ⟨_, -, key, -⟩) | ⟨_, -, key, -⟩)
+    ⟨⟨_, _⟩, -, (link | phase) | release⟩) | ⟨⟨_, _⟩, -, unpark⟩) | ⟨_, -, key, -⟩) | ⟨_, -, key, -⟩)
   · obtain ⟨transition, possible, keyed, rfl, -, -⟩ := own
     simp only [Key.own.injEq] at keyed
     subst keyed
@@ -1086,6 +1106,10 @@ theorem tagged_own_task {select : Term → Bool} {state : State} {tasks : List (
          obtain ⟨key, -⟩ := phase
          cases key
        · cases phase)
+    | (obtain ⟨_, -, found⟩ := release
+       simp only [Option.map_eq_some_iff, Prod.mk.injEq] at found
+       obtain ⟨_, -, key, -⟩ := found
+       cases key)
     | (simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
        obtain ⟨_, -, key, -⟩ := unpark
        cases key)
@@ -1308,12 +1332,13 @@ among the steps. -/
 theorem mem_able {tagged : List (Key × Event × Config Term × Bool)} {actor : Actor} (inside : actor ∈ able tagged) :
     ∃ step ∈ tagged, ∃ processId, (actor = .own processId ∧ (step.1 = .own processId ∨ ∃ index, step.1 = .choose processId index)) ∨
       (actor = .handle processId ∧ step.1 = .handle processId) ∨ (actor = .unpark processId ∧ step.1 = .unpark processId) ∨
-      (actor = .ended processId ∧ (step.1 = .phase processId ∨ ∃ target, step.1 = .link processId target)) ∨
+      (actor = .ended processId ∧ (step.1 = .phase processId ∨ (∃ target, step.1 = .link processId target) ∨
+        ∃ reference, step.1 = .release processId reference)) ∨
       (∃ reference, actor = .timer reference ∧ step.1 = .fire reference) ∨ (actor = .commit ∧ step.1 = .commit) := by
   rcases mem_collect (fun step : Key × Event × Config Term × Bool => match step.1 with
       | .own processId | .choose processId _ => some (.own processId)
       | .handle processId => some (.handle processId)
-      | .link processId _ | .phase processId => some (.ended processId)
+      | .link processId _ | .phase processId | .release processId _ => some (.ended processId)
       | .fire reference => some (.timer reference)
       | .commit => some .commit
       | .unpark processId => some (.unpark processId)) tagged [] inside with none | ⟨⟨key, event, next, forced⟩, member, picked⟩
@@ -1322,8 +1347,9 @@ theorem mem_able {tagged : List (Key × Event × Config Term × Bool)} {actor : 
   cases key <;> simp only [Option.some.injEq] at picked <;> subst picked
   · exact ⟨_, .inl ⟨rfl, .inl rfl⟩⟩
   · exact ⟨_, .inr (.inl ⟨rfl, rfl⟩)⟩
-  · exact ⟨_, .inr (.inr (.inr (.inl ⟨rfl, .inr ⟨_, rfl⟩⟩)))⟩
+  · exact ⟨_, .inr (.inr (.inr (.inl ⟨rfl, .inr (.inl ⟨_, rfl⟩)⟩)))⟩
   · exact ⟨_, .inr (.inr (.inr (.inl ⟨rfl, .inl rfl⟩)))⟩
+  · exact ⟨_, .inr (.inr (.inr (.inl ⟨rfl, .inr (.inr ⟨_, rfl⟩)⟩)))⟩
   · exact ⟨_, .inr (.inr (.inl ⟨rfl, rfl⟩))⟩
   · exact ⟨[], .inr (.inr (.inr (.inr (.inl ⟨_, rfl, rfl⟩))))⟩
   · exact ⟨[], .inr (.inr (.inr (.inr (.inr ⟨rfl, rfl⟩))))⟩
@@ -1354,7 +1380,7 @@ theorem tagged_task {state : State} {tasks : List (PID × Task Term)} {finished 
     fun own choose handle => ⟨fun p same => absurd same (own p), fun p i same => absurd same (choose p i),
       fun p same => absurd same (handle p)⟩
   rcases mem with ((((⟨⟨before, ⟨processId', task⟩, after⟩, split, (own | choose) | handle⟩ |
-    ⟨⟨_, _⟩, -, link | phase⟩) | ⟨⟨_, _⟩, -, unpark⟩) | ⟨_, -, rfl, -⟩) | ⟨_, -, rfl, -⟩)
+    ⟨⟨_, _⟩, -, (link | phase) | release⟩) | ⟨⟨_, _⟩, -, unpark⟩) | ⟨_, -, rfl, -⟩) | ⟨_, -, rfl, -⟩)
   · obtain ⟨transition, possible, rfl, -⟩ := own
     refine ⟨fun processId same => ?_, fun _ _ same => ?_, fun _ same => ?_⟩
     · cases same
@@ -1385,6 +1411,10 @@ theorem tagged_task {state : State} {tasks : List (PID × Task Term)} {finished 
       obtain ⟨rfl, -⟩ := phase
       exact none (by intros; simp) (by intros; simp) (by intros; simp)
     · cases phase
+  · obtain ⟨_, -, found⟩ := release
+    simp only [Option.map_eq_some_iff, Prod.mk.injEq] at found
+    obtain ⟨_, -, rfl, -⟩ := found
+    exact none (by intros; simp) (by intros; simp) (by intros; simp)
   · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
     obtain ⟨_, -, rfl, -⟩ := unpark
     exact none (by intros; simp) (by intros; simp) (by intros; simp)

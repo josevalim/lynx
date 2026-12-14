@@ -431,18 +431,29 @@ private theorem State.Within.phase {state next : State} (sorted : state.Within e
   all_goals first
     | (simp only [Option.some.injEq] at phase; subst phase; exact (sorted.set _ _).send _ _ _)
     | (simp only [Option.some.injEq] at phase; subst phase; exact (sorted.set _ _).answer _ _)
+    | (simp only [Option.some.injEq] at phase; subst phase; exact sorted.terminate _ _)
+    | simp at phase
+
+private theorem State.Within.releasePhase {state next : State} (sorted : state.Within elapsed) {processId : PID}
+    {reference : List Nat} (phase : state.releasePhase processId reference = some next) : next.Within elapsed := by
+  unfold State.releasePhase at phase
+  repeat' split at phase
+  all_goals first
+    | (simp only [Option.some.injEq] at phase; subst phase
+       exact sorted.tables (SortBy.Sorted.filter sorted.2.2.2.tables _))
     | simp at phase
 
 private theorem State.Within.phases {state next : State} (sorted : state.Within elapsed) {processId : PID}
     (mem : next ∈ state.phases processId) : next.Within elapsed := by
   simp only [State.phases, Kernel.append_eq, Kernel.filterMap_eq, List.mem_append, List.mem_filterMap] at mem
-  rcases mem with ⟨_, -, phase⟩ | mem
+  rcases mem with (⟨_, -, phase⟩ | mem) | ⟨_, -, phase⟩
   · exact sorted.linkPhase phase
   · split at mem
     · rename_i found
       simp only [List.mem_singleton] at mem; subst mem
       exact sorted.phase found
     · simp at mem
+  · exact sorted.releasePhase phase
 
 private theorem State.Within.fire {state : State} (sorted : state.Within elapsed) (timer : Timer) : (state.fire timer).Within elapsed :=
   (sorted.timers (SortBy.Sorted.filter sorted.2.2.2.timers _)).enqueue _ _ _
@@ -555,10 +566,22 @@ private theorem State.Within.handle {state : State} (sorted : state.Within elaps
   · dsimp only; split <;> sorted_exact
   · dsimp only; split <;> sorted_exact
 
+/-- A process that owns tables starts ending: it drops its timers. -/
+private theorem State.Within.die {state : State} (sorted : state.Within elapsed) (processId : PID) (reason : Term) :
+    (state.die processId reason).Within elapsed :=
+  (sorted.timers (SortBy.Sorted.filter sorted.2.2.2.timers _)).modify _ _
+
+private theorem State.Within.stop {state : State} (sorted : state.Within elapsed) (processId : PID) (reason : Term) :
+    (state.stop processId reason).Within elapsed := by
+  unfold State.stop
+  split
+  · exact sorted.die _ _
+  · exact sorted.terminate _ _
+
 private theorem State.Within.ended {state : State} (sorted : state.Within elapsed) {γ : Type}
     (finish : Except Exception γ → Option (Except Exception α)) (event : Event) (processId : PID)
     (reason : Term) (result : Except Exception γ) :
-    (Task.ended finish event state processId reason result).state.Within elapsed := sorted.terminate _ _
+    (Task.ended finish event state processId reason result).state.Within elapsed := sorted.stop _ _
 
 private theorem State.Within.returned {state : State} (sorted : state.Within elapsed) {γ : Type}
     (finish : Except Exception γ → Option (Except Exception α)) (event : Event) (processId : PID)
@@ -566,8 +589,8 @@ private theorem State.Within.returned {state : State} (sorted : state.Within ela
     (Task.returned finish event state processId reason result).state.Within elapsed := by
   simp only [Task.returned, Task.ended, State.publishRecorded]
   split
-  · exact (sorted.terminate _ _).publish _ _
-  · exact sorted.terminate _ _
+  · exact (sorted.stop _ _).publish _ _
+  · exact sorted.stop _ _
 
 private theorem State.Within.own {state : State} (sorted : state.Within elapsed) {processId : PID} {task : Task α}
     {transition : Transition α} (mem : transition ∈ task.own state processId) : transition.state.Within elapsed := by
@@ -778,11 +801,11 @@ private theorem ProcessState.eq_of_identical {first second : ProcessState} (same
     first = second := by
   cases first; cases second
   simp only [ProcessState.identical, Bool.and_eq_true, beq_iff_eq] at same
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨queue, mailbox⟩, pdict⟩, recorded⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩,
-    rfl⟩, rfl⟩, rfl⟩, exiting⟩, rfl⟩ := same
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨queue, mailbox⟩, pdict⟩, recorded⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩,
+    rfl⟩, rfl⟩, rfl⟩, exiting⟩, dying⟩, rfl⟩ := same
   rw [eq_of_identicalLists Entry.eq_of_identical queue, eq_of_identicalLists mail_eq_of_identical mailbox,
     Term.eq_of_identicalEntries pdict, eq_of_optionIdentical Term.eq_of_identical recorded,
-    eq_of_optionIdentical Exiting.eq_of_identical exiting]
+    eq_of_optionIdentical Exiting.eq_of_identical exiting, eq_of_optionIdentical Term.eq_of_identical dying]
 
 private theorem Timer.eq_of_identical {first second : Timer} (same : first.identical second = true) :
     first = second := by
@@ -1277,6 +1300,24 @@ private theorem State.record_of_linkPhase {state next : State} {processId target
     · simp at phase
   · simp at phase
 
+private theorem State.record_of_releasePhase {state next : State} {processId : PID} {reference : List Nat}
+    (phase : state.releasePhase processId reference = some next) :
+    ∃ process, state.record processId = some process ∧ reference ∈ state.releases processId := by
+  unfold State.releasePhase at phase
+  split at phase
+  · rename_i process found
+    split at phase
+    · rename_i owned
+      refine ⟨process, found, ?_⟩
+      simp only [Bool.and_eq_true] at owned
+      simp only [State.releases, found, owned.1, ↓reduceIte, Bool.and_self, Kernel.map_eq, Kernel.filter_eq,
+        List.mem_map, List.mem_filter]
+      simp only [Kernel.any_eq, List.any_eq_true, Bool.and_eq_true, beq_iff_eq] at owned
+      obtain ⟨table, mem, rfl, owner⟩ := owned.2
+      exact ⟨table, ⟨mem, by simp [owner]⟩, rfl⟩
+    · simp at phase
+  · simp at phase
+
 private theorem State.record_of_phase {state next : State} {processId : PID}
     (phase : state.phase processId = some next) : ∃ process, state.record processId = some process := by
   unfold State.phase at phase
@@ -1331,7 +1372,7 @@ private theorem Config.step_of_stepOf {config next : Config α} {key : Key} {eve
       List.mem_flatMap, List.mem_map]
     refine .inl (.inl (.inl (.inr ⟨(processId, record'), mem, next', ?_, rfl⟩)))
     simp only [State.phases, Kernel.append_eq, Kernel.filterMap_eq, List.mem_append, List.mem_filterMap]
-    exact .inl ⟨target, linked, phase⟩
+    exact .inl (.inl ⟨target, linked, phase⟩)
   | .running state tasks finished false, .phase processId =>
     simp only [Config.stepOf, Option.map_eq_some_iff, Prod.mk.injEq] at found
     obtain ⟨next', phase, rfl, rfl⟩ := found
@@ -1341,7 +1382,17 @@ private theorem Config.step_of_stepOf {config next : Config α} {key : Key} {eve
       List.mem_flatMap, List.mem_map]
     refine .inl (.inl (.inl (.inr ⟨(processId, record'), mem, next', ?_, rfl⟩)))
     simp only [State.phases, Kernel.append_eq, Kernel.filterMap_eq, List.mem_append, List.mem_filterMap]
-    exact .inr (by simp [phase])
+    exact .inl (.inr (by simp [phase]))
+  | .running state tasks finished false, .release processId reference =>
+    simp only [Config.stepOf, Option.map_eq_some_iff, Prod.mk.injEq] at found
+    obtain ⟨next', phase, rfl, rfl⟩ := found
+    obtain ⟨process, record, owned⟩ := State.record_of_releasePhase phase
+    obtain ⟨record', mem⟩ := State.mem_processes_of_record record
+    simp only [Step, Config.successors, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, List.mem_append,
+      List.mem_flatMap, List.mem_map]
+    refine .inl (.inl (.inl (.inr ⟨(processId, record'), mem, next', ?_, rfl⟩)))
+    simp only [State.phases, Kernel.append_eq, Kernel.filterMap_eq, List.mem_append, List.mem_filterMap]
+    exact .inr ⟨reference, owned, phase⟩
   | .running state tasks finished false, .unpark processId =>
     simp only [Config.stepOf, Option.bind_eq_some_iff] at found
     obtain ⟨task, lookup, found⟩ := found
@@ -2258,7 +2309,7 @@ private theorem Config.processes_own {state : State} {tasks : List (PID × Task 
           simp only [Option.some.injEq] at found found'; subst found; subst found'
           exact differ (once _ (mem_of_lookup lookup) _ (mem_of_lookup lookup')
             (Config.own_finishes head finishes) (handleFinishes finishes')))
-  | link _ _ | phase _ | unpark _ | fire _ | commit =>
+  | link _ _ | phase _ | release _ _ | unpark _ | fire _ | commit =>
     have keeps' := Config.changes_keeps rfl step'
     have keeps₁ := Config.changes_keeps rfl after
     have keeps₂ := keeps'
@@ -2319,7 +2370,7 @@ private theorem Config.processes_of_fallback {state : State} {tasks : List (PID 
           simp only [Option.some.injEq] at found found'; subst found; subst found'
           exact differ (once _ (mem_of_lookup lookup) _ (mem_of_lookup lookup')
             (handleFinishes finishes) (handleFinishes finishes')))
-    | link _ _ | phase _ | unpark _ | fire _ | commit =>
+    | link _ _ | phase _ | release _ _ | unpark _ | fire _ | commit =>
       have keeps' := Config.changes_keeps rfl step'
       obtain ⟨_, _, _, rfl⟩ := Config.running_of_stepOf after
       have keeps₁ := Config.changes_keeps rfl after
@@ -2331,7 +2382,7 @@ private theorem Config.processes_of_fallback {state : State} {tasks : List (PID 
       exact Config.changes_comm_keeps changes keeps' keeps₁ changes₂
     | choose => simp [Key.chooser] at alone'
   | choose => simp [Key.chooser] at alone
-  | link _ _ | phase _ | unpark _ | fire _ | commit =>
+  | link _ _ | phase _ | release _ _ | unpark _ | fire _ | commit =>
     have keeps := Config.changes_keeps rfl step
     obtain ⟨_, _, _, rfl⟩ := Config.running_of_stepOf after'
     have keeps₂ := Config.changes_keeps rfl after'
@@ -2346,7 +2397,7 @@ private theorem Config.processes_of_fallback {state : State} {tasks : List (PID 
     | handle other =>
       obtain ⟨task, read, lookup, -, changes', changes₁⟩ := Config.changes_handle_transfer step' after view'
       exact swapped (Config.changes_comm_keeps changes' keeps keeps₂ changes₁)
-    | link _ _ | phase _ | unpark _ | fire _ | commit =>
+    | link _ _ | phase _ | release _ _ | unpark _ | fire _ | commit =>
       have keeps' := Config.changes_keeps rfl step'
       have keeps₁ := Config.changes_keeps rfl after
       exact Config.changes_comm_none keeps keeps' keeps₁ keeps₂

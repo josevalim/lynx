@@ -33,7 +33,10 @@ modeled.
 
 A process ends in phases: it stops being alive, then sends exit signals to its
 links in any order and `DOWN` messages to its watchers in order, one at a time,
-then answers the requests still queued, one at a time. Monitor signals wait, as OTP's scheduler parks them,
+then answers the requests still queued, one at a time. A process that owns ETS
+tables first stops running, while signals still join its queue, deletes its
+tables one at a time, and only then stops being alive
+(`ProcessState.dying`). Monitor signals wait, as OTP's scheduler parks them,
 until their sender is scheduled out or signals the same process again, except
 by `is_process_alive/1` and `process_info/2`, which OTP may answer without a
 signal. OTP schedules a process out after any reduction, as preemption may, and
@@ -70,11 +73,15 @@ table, and other processes read and write a public one, read a protected one,
 and neither read nor write a private one. Only its owner changes its access,
 or gives it to another live process, which becomes its owner and is sent an
 `ETS-TRANSFER` message in the same step, as `ets_give_away_3` does holding the
-lock of the new owner. A table is deleted as its owner ends, with its timers
-and before its links and monitors are signaled, as OTP does in the `USING_DB`
-phase of `erts_continue_exit_process`. Each table is a frame of its reference,
-as an array is, and a process that owns tables ends in a step compared by
-evaluating it, as is giving a table away.
+lock of the new owner. As OTP's `erts_continue_exit_process` does, a process
+that owns tables marks itself exiting and cancels its timers, then deletes its
+tables in the `USING_DB` phase, one at a time and other processes running in
+between, and only then leaves the process table and signals its links and
+monitors (`State.stop`, `State.releasePhase`). Meanwhile other processes find
+it exiting (`State.running`), while their signals to it still wait in its queue
+and `is_process_alive/1` waits for it to end. Each table is a frame of its
+reference, as an array is, and the steps of a process that owns tables ending
+are compared by evaluating them, as is giving a table away.
 
 The scheduler owns the `State` of every process. A running process only
 observes and replaces its own `Environment`: its identity, its process
@@ -185,6 +192,12 @@ structure ProcessState where
   eagerExits : List PID := []
   /-- Set once the process ended. -/
   exiting : Option Exiting := none
+  /-- The reason of a process that ended owning ETS tables, until it has
+  deleted them (`State.releasePhase`): it no longer runs (`State.running`), but
+  signals still join its queue, which it answers once it ends
+  (`State.terminate`), as OTP's process table still finds a process that is
+  exiting until `ERTS_CONTINUE_EXIT_FREE`. -/
+  dying : Option Term := none
   /-- Whether the process keeps the sender of each message it handles, set as
   it is spawned (`SpawnOptions.senders`): a server keeping its history does,
   and other processes see every sender as `untracked`, so that runs whose
@@ -345,10 +358,18 @@ published. -/
   | some process => state.set processId (change process)
   | none => state
 
-/-- Whether a process is alive: it has a record and has not ended. -/
+/-- Whether a process is alive: it has a record and has not ended, or is
+still deleting its ETS tables, so that signals join its queue. -/
 @[expose] def State.alive (state : State) (processId : PID) : Bool :=
   match state.record processId with
   | some process => process.exiting.isNone
+  | none => false
+
+/-- Whether a process runs: it is alive and has not started ending, as OTP
+finds a process that is not exiting (`erts_proc_lookup`, `erts_pid2proc`). -/
+@[expose] def State.running (state : State) (processId : PID) : Bool :=
+  match state.record processId with
+  | some process => process.exiting.isNone && process.dying.isNone
   | none => false
 
 /-- What the process observes when it runs, including in receive guards. -/
@@ -660,8 +681,9 @@ has yet to handle a link from the process, which would come back otherwise. -/
   else state.send processId target (.exit reason true false)
 
 /-- A process ends: it is no longer alive, timers sending to it are canceled,
-the ETS tables it owns are deleted, as they have no heir, its messages are
-dropped, and its queue keeps the requests it still answers.
+the ETS tables it owns are deleted, which, ending through `State.stop`, it owns
+none of by then, its messages are dropped, and its queue keeps the requests it
+still answers.
 It applies at once the link exits that only remove a link (`State.eagerLink`),
 which nothing observes being sent, and has its other links and its watchers
 left to signal. -/
@@ -680,6 +702,42 @@ left to signal. -/
       (state.modify processId fun process => { process with exiting := process.exiting.map fun exiting =>
         { exiting with links := Kernel.filter (· != target) exiting.links } }).linkExit processId target reason
     else state) state links
+
+/-- Whether a process owns ETS tables. -/
+@[expose] def State.ownsTables (state : State) (processId : PID) : Bool :=
+  Kernel.any state.tables (·.owner == processId)
+
+/-- The record of a process that starts ending while it owns ETS tables
+(`State.die`). -/
+@[expose] def ProcessState.ending (process : ProcessState) (reason : Term) : ProcessState :=
+  { queue := Kernel.filter (fun entry => match entry.signal with
+      | .link | .monitor _ | .isAlive => true
+      | _ => false) process.queue
+    refCounter := process.refCounter
+    children := process.children
+    links := Kernel.filter (·.2.isNone) process.links
+    monitors := process.monitors
+    monitoring := process.monitoring
+    exiting := process.exiting
+    dying := some reason }
+
+/-- A process that owns ETS tables starts ending: it no longer runs, and
+timers sending to it are canceled. Its record keeps only what it answers and
+signals once it ends, as `State.terminate` does: the requests queued, its links
+that it is not removing, its watchers, and how many references and children it
+allocated and the monitors it holds, which tell what is queued to it apart.
+Signals still join its queue. -/
+@[expose] def State.die (state : State) (processId : PID) (reason : Term) : State :=
+  { state with timers := Kernel.filter (·.destination != processId) state.timers }.modify processId
+    (·.ending reason)
+
+/-- A process ends with a reason: at once (`State.terminate`), or, when it owns
+ETS tables, once it deleted them (`State.die`), as OTP's
+`erts_continue_exit_process` cancels its timers, then deletes its tables in
+the `USING_DB` phase, then leaves the process table and signals its links and
+monitors. -/
+@[expose] def State.stop (state : State) (processId : PID) (reason : Term) : State :=
+  if state.ownsTables processId then state.die processId reason else state.terminate processId reason
 
 /-- Answer a request queued at a process that ended: a link with an exit
 signal `noproc`, a monitor with a `DOWN` `noproc`, and `is_process_alive` with `false`. -/
@@ -706,8 +764,9 @@ processes run in between. -/
   | none => none
 
 /-- The next phase of a process that ended once it signaled its links: a
-`DOWN` to a watcher, or answering the oldest request still queued.
-Normalization removes the record once nothing is left. -/
+`DOWN` to a watcher, or answering the oldest request still queued, or of a
+process ending once it deleted its ETS tables (`ProcessState.dying`): ending
+(`State.terminate`). Normalization removes the record once nothing is left. -/
 @[expose] def State.phase (state : State) (processId : PID) : Option State :=
   match state.record processId with
   | some process =>
@@ -722,8 +781,37 @@ Normalization removes the record once nothing is left. -/
           match process.queue with
           | entry :: rest => some ((state.set processId { process with queue := rest }).answer processId entry)
           | [] => none
-    | none => none
+    | none =>
+      match process.dying with
+      | some reason => if state.ownsTables processId then none else some (state.terminate processId reason)
+      | none => none
   | none => none
+
+/-- Delete an ETS table a process that is ending owns. -/
+@[expose] def State.release (state : State) (reference : List Nat) : State :=
+  { state with tables := Kernel.filter (·.reference != reference) state.tables }
+
+/-- A phase of a process ending while it owns ETS tables
+(`ProcessState.dying`): deleting one of them. They are deleted in any order,
+other processes running in between, while OTP deletes them in the order the
+process came to own them. -/
+@[expose] def State.releasePhase (state : State) (processId : PID) (reference : List Nat) : Option State :=
+  match state.record processId with
+  | some process =>
+      if process.exiting.isNone && process.dying.isSome &&
+          Kernel.any state.tables (fun table => table.reference == reference && table.owner == processId) then
+        some (state.release reference)
+      else none
+  | none => none
+
+/-- The ETS tables a process ending has left to delete. -/
+@[expose] def State.releases (state : State) (processId : PID) : List (List Nat) :=
+  match state.record processId with
+  | some process =>
+      if process.exiting.isNone && process.dying.isSome then
+        Kernel.map (·.reference) (Kernel.filter (·.owner == processId) state.tables)
+      else []
+  | none => []
 
 /-- The links a process that ended has left to signal. -/
 @[expose] def State.exitLinks (state : State) (processId : PID) : List PID :=
@@ -733,10 +821,11 @@ Normalization removes the record once nothing is left. -/
 
 /-- Every next phase of a process that ended. -/
 @[expose] def State.phases (state : State) (processId : PID) : List State :=
-  Kernel.append (Kernel.filterMap (state.linkPhase processId) (state.exitLinks processId))
+  Kernel.append (Kernel.append (Kernel.filterMap (state.linkPhase processId) (state.exitLinks processId))
     (match state.phase processId with
       | some next => [next]
-      | none => [])
+      | none => []))
+    (Kernel.filterMap (state.releasePhase processId) (state.releases processId))
 
 /-! ### Normalization
 
@@ -1271,7 +1360,7 @@ theorem State.forgetMonitor_cases {holds : State → Prop} {state : State} (watc
       let process := state.process processId
       -- OTP finds no exiting target before looking at the links (link_opt in
       -- bif.c), so this also covers a link whose exit was applied as it was sent.
-      if !state.alive target && !process.trapExit then .reply (.atom "noproc") state else
+      if !state.running target && !process.trapExit then .reply (.atom "noproc") state else
       match Kernel.lookup target process.links with
       | some none => .reply (.atom "true") state
       | _ =>
@@ -1321,9 +1410,9 @@ theorem State.forgetMonitor_cases {holds : State → Prop} {state : State} (watc
   | .sendAlias alias message =>
       .reply message (state.send processId alias.dropLast (.aliasMessage alias message))
   | .startTimer destination message duration =>
-      -- OTP destroys a timer for a process that is not alive at once.
+      -- OTP destroys a timer for a process that is exiting at once.
       let (reference, state) := state.allocate processId
-      .reply (.reference reference) (if state.alive destination then
+      .reply (.reference reference) (if state.running destination then
         { state with timers := SortBy.insert (·.reference) refBefore { reference, destination, message, duration } state.timers }
         else state)
   | .cancelTimer reference =>
@@ -1407,7 +1496,7 @@ theorem State.forgetMonitor_cases {holds : State → Prop} {state : State} (watc
       -- signal parked for the target (`send_ets_transfer_message`).
       match Kernel.find? (·.reference == reference) state.tables with
       | some table =>
-          if table.owner == processId && target != processId && state.alive target then
+          if table.owner == processId && target != processId && state.running target then
             .reply (.cons (.atom "true") .nil)
               ({ state with tables := Kernel.map (fun other : Table =>
                   if other.reference == reference then { other with owner := target } else other) state.tables }.send
@@ -1637,7 +1726,7 @@ the root. -/
 @[expose] def Task.ended {γ : Type} (finish : Except Exception γ → Option (Except Exception α))
     (event : Event) (state : State) (processId : PID) (reason : Term) (result : Except Exception γ) :
     Transition α :=
-  { event, state := state.terminate processId reason, tasks := [], finished := finish result }
+  { event, state := state.stop processId reason, tasks := [], finished := finish result }
 
 /-- A process returns or raises, ending with a reason (`Task.ended`). The state
 it recorded is published as it ends, as its record does not outlive it. A
@@ -1647,7 +1736,7 @@ recording a state, could otherwise race with the signal. -/
     (event : Event) (state : State) (processId : PID) (reason : Term) (result : Except Exception γ) :
     Transition α :=
   { Task.ended finish event state processId reason result with
-    state := (state.terminate processId reason).publishRecorded processId (state.process processId).recorded }
+    state := (state.stop processId reason).publishRecorded processId (state.process processId).recorded }
 
 /-- What a process's read of its own environment continues with: a write of
 its environment right after the read is taken with it, as one step
