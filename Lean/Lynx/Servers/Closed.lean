@@ -43,11 +43,11 @@ a client starts, that takes the last turn the call depth gives it
 the root, or a server waiting in its loop (`Lynx.Concurrent.Task.inLoop`), in
 a turn it started with a state that has settled, for a law that states what
 its servers' states settle into (`Lynx.Concurrent.Loop.unsettled`), and that
-its law's `infinitely_often` predicate accepts, for a law that states what its
-servers' states return to (`Lynx.Concurrent.Loop.lapsed`). -/
+each of its law's `infinitely_often` predicates accepts, for a law that states
+what its servers' states return to (`Lynx.Concurrent.Loop.lapsing`). -/
 @[expose] def left (servers : Nat) (entry : PID × Concurrent.Task Term) : Bool :=
   entry.1 == [] || ((List.range servers).any (fun server => entry.1 == [server + 1]) && entry.2.inLoop &&
-    !entry.2.loop.unsettled && !entry.2.loop.lapsed)
+    !entry.2.loop.unsettled && !entry.2.loop.lapsing)
 
 /-- Whether a configuration of a law with `servers` servers and `clients`
 clients has nothing left to do once it has no steps: the root started every
@@ -111,17 +111,18 @@ def settles (computation : Result) : Prop :=
 
 /-- In every fair path (`Lynx.Concurrent.Path.Fair`) along which no loop runs
 out of turns (`Lynx.Concurrent.Path.Unspent`), the state of every server of a
-law satisfies again and again what the law states it returns to: no process
-stays, from some point on, in turns of its loop it started with a state its
-law's `infinitely_often` predicate, given the state and the server's history,
-does not return `true` of (`Lynx.Concurrent.Config.lapsed`). Each server of
-such a law starts each turn with what the predicate returned, which its turn
-keeps (`Lynx.Servers.GenServer.turn`), and only those servers start turns
-with such a verdict. A run that ends does so with its servers' states
-satisfying their predicates (`done`), as the run then stays there. -/
+law satisfies again and again each of what the law states it returns to,
+apart: no process stays, from some point on, in turns of its loop it started
+with a state the `obligation`-th of its law's `infinitely_often` predicates for
+it, from zero, given the state and the server's history, does not return
+`true` of (`Lynx.Concurrent.Config.lapsed`). Each server of such a law starts
+each turn with what each of those predicates returned, in order, which its turn
+keeps (`Lynx.Servers.GenServer.turn`), and only those servers start turns with
+such verdicts. A run that ends does so with its servers' states satisfying
+their predicates (`done`), as the run then stays there. -/
 def recurs (computation : Result) : Prop :=
   ∀ (turns : Nat) elapsed (path : Path (.start {} computation elapsed (some turns))), path.Fair → path.Unspent →
-    ∀ processId index, ∃ later, index ≤ later ∧ (path.config later).lapsed processId = false
+    ∀ processId obligation index, ∃ later, index ≤ later ∧ (path.config later).lapsed processId obligation = false
 
 /-- A law's runs are safe, ending only with its servers in states their
 predicates accept, its clients make progress in every fair path
@@ -430,7 +431,7 @@ private theorem left_renamed (servers : Nat) {ρ : Renaming}
     obtain ⟨_, _, _, _, loops⟩ := id tasked
     refine .inr ⟨⟨⟨⟨server, inside, ?_⟩, inLoop_renamed tasked inLoop⟩,
       by rw [show task'.loop.unsettled = task.loop.unsettled from loops.marks unsettledArgument_rename]; exact settled⟩,
-      by rw [show task'.loop.lapsed = task.loop.lapsed from loops.marks lapsedArgument_rename]; exact recurred⟩
+      by rw [show task'.loop.lapsing = task.loop.lapsing from loops.marks lapsingArgument_rename]; exact recurred⟩
     show [ρ.number [] server.succ] = _
     rw [serverFixed server inside]
 

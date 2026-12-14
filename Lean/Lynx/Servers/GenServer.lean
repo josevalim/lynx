@@ -51,9 +51,9 @@ structure Callbacks where
   turn of its loop (`iterating`). -/
   settles : Option (Term → Term → Result) := none
   /-- Not a callback: what a law states the server's state and history return
-  to again and again (`infinitely_often`), which the server returns at the
-  start of each turn of its loop (`iterating`). -/
-  recurs : Option (Term → Term → Result) := none
+  to again and again (`infinitely_often`), each apart, in order, which the
+  server returns at the start of each turn of its loop (`iterating`). -/
+  recurs : List (Term → Term → Result) := []
   /-- Not a callback: whether the server records its states for a law whose
   checks read them at the end (`holds`). -/
   publishes : Bool := false
@@ -113,6 +113,14 @@ oldest first. -/
     let history ← collectFresh callbacks history rest
     collect callbacks history reply
   | _ => .ok history
+
+/-- The verdict of two of a law's predicates of the same kind for a server,
+as a law that gives a server several of them states it: the first's, unless it
+is `true`, and the second's otherwise. -/
+@[expose] def conjoin (first second : Result) : Result := do
+  match ← first with
+  | .atom "true" => second
+  | verdict => .ok verdict
 
 /-- Continue with `next` when the state a callback returned, and the history,
 satisfy the law's invariant of the server (`Callbacks.invariant`), and
@@ -453,31 +461,39 @@ return is handled as `handle_info/2`'s is. -/
     run dispatcher server (handleContinue server.callbacks continuation server.state)
       (replied dispatcher server next (.tuple #[.atom "continue", continuation]))
 
+/-- The verdicts of a law's predicates of a server's state and history, in
+order, each what its predicate returned (`iterating`). -/
+@[expose] def verdicts (state history : Term) : List (Term → Term → Result) → (List Term → Result) → Result
+  | [], next => next []
+  | predicate :: predicates, next => do
+    let verdict ← predicate state history
+    verdicts state history predicates fun rest => next (verdict :: rest)
+
 /-- Start a turn of the server loop with the state and action the server
 continues with, `{State, Action}`. For a law that states what the server's
 states settle into (`Callbacks.settles`), the turn starts with what the
 predicate returns of the state and the history the server keeps, if any,
 `{State, Action, Verdict}`, which shows in the step
 (`Lynx.Concurrent.Event.unsettled`). For a law that states what they return to
-again and again (`Callbacks.recurs`), it starts with what that predicate
-returns too, `{State, Action, Verdict, Recurs}`, with `true` for `Verdict`
-without the first (`Lynx.Concurrent.Config.lapsed`). -/
+again and again (`Callbacks.recurs`), it starts with what each of those
+predicates returns too, in order, `{State, Action, Verdict, Recurs, ...}`, with
+`true` for `Verdict` without the first (`Lynx.Concurrent.Config.lapsed`). -/
 @[expose] def iterating (callbacks : Callbacks) (fuel : Nat) (state : Term) (action : Action)
     (next : Term → Result) : Result :=
   match callbacks.settles, callbacks.recurs with
-  | none, none => .request (.iterate fuel (.tuple #[state, action.toTerm])) next
-  | some settles, none =>
+  | none, [] => .request (.iterate fuel (.tuple #[state, action.toTerm])) next
+  | some settles, [] =>
     let start (history : Term) : Result := do
       let verdict ← settles state history
       .request (.iterate fuel (.tuple #[state, action.toTerm, verdict])) next
     if callbacks.histories then .get fun env => start (historyOf env.recorded).1 else start .nil
-  | settles, some recurs =>
+  | settles, recurs =>
     let start (history : Term) : Result := do
       let verdict ← match settles with
         | some settles => settles state history
         | none => .ok (.atom "true")
-      let again ← recurs state history
-      .request (.iterate fuel (.tuple #[state, action.toTerm, verdict, again])) next
+      verdicts state history recurs fun again =>
+        .request (.iterate fuel (.tuple ⟨state :: action.toTerm :: verdict :: again⟩)) next
     if callbacks.histories then .get fun env => start (historyOf env.recorded).1 else start .nil
 
 /-- A turn of the server loop, given `{State, Action}`, with the verdicts of
@@ -488,8 +504,7 @@ states. The loop is bounded by `bound` turns, which `serve` makes enough for
 its fuel. -/
 @[expose] def turn (dispatcher : Dispatcher) (server : Server) : Nat → Term → Result
   | 0, _ => .error .exhausted
-  | bound + 1, .tuple ⟨[state, action]⟩ | bound + 1, .tuple ⟨[state, action, _]⟩
-  | bound + 1, .tuple ⟨[state, action, _, _]⟩ =>
+  | bound + 1, .tuple ⟨state :: action :: _⟩ =>
     match Action.ofTerm action with
     | some action =>
       act dispatcher { server with state } (fun state action =>

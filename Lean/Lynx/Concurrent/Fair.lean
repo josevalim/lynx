@@ -32,9 +32,10 @@ the turn keeps (`Loop.argument`), so a configuration shows whether a server's
 state has settled (`Config.settled`), and a step whether it starts a turn with
 a state that has not (`Event.unsettled`). Servers of a law that states what
 their states return to again and again (`infinitely_often`) start each turn
-with what that law's predicate returned too, so a configuration shows whether
-a server is in a state the predicate rejects (`Config.lapsed`), and a step
-whether it starts a turn with one it accepts (`Event.recurs`). -/
+with what each of that law's predicates for them returned too, so a
+configuration shows whether a server is in a state one of them rejects
+(`Config.lapsed`), and a step whether it starts a turn with one it accepts
+(`Event.recurs`). -/
 
 public section
 
@@ -90,22 +91,37 @@ but `true`. -/
   | _ => true
 
 /-- Whether the argument a loop starts a turn with says its state has not
-settled: `{State, Action, Verdict}`, or `{State, Action, Verdict, Recurs}`,
-with a verdict other than `true`, as a server of a law with `eventually_always`
-starts each turn with what the law's predicate returned of its state and history
-(`Lynx.Servers.GenServer.turn`). Only those servers, and those of a law with
-`infinitely_often` (`lapsedArgument`), start turns with three or four elements. -/
+settled: `{State, Action, Verdict, ...}`, with a verdict other than `true`, as a
+server of a law with `eventually_always` starts each turn with what the law's
+predicate returned of its state and history (`Lynx.Servers.GenServer.turn`).
+Only those servers, and those of a law with `infinitely_often`
+(`lapsedArgument`), start turns with three or more elements. -/
 @[expose] def unsettledArgument : Term → Bool
-  | .tuple ⟨[_, _, verdict]⟩ | .tuple ⟨[_, _, verdict, _]⟩ => rejects verdict
+  | .tuple ⟨_ :: _ :: verdict :: _⟩ => rejects verdict
+  | _ => false
+
+/-- Whether the verdict at a position of a list of verdicts rejects a state,
+or `false` when the list has none there. -/
+@[expose] def rejectsAt : Nat → List Term → Bool
+  | _, [] => false
+  | 0, verdict :: _ => rejects verdict
+  | obligation + 1, _ :: verdicts => rejectsAt obligation verdicts
+
+/-- Whether the argument a loop starts a turn with says its state is not one
+the `obligation`-th of its law's `infinitely_often` predicates, from zero,
+accepts: `{State, Action, Settles, Verdict, ...}`, with a verdict at that
+position other than `true`, as a server of a law with `infinitely_often` starts
+each turn with what each of the law's predicates for it returned of its state
+and history, in order (`Lynx.Servers.GenServer.turn`). Only those servers start
+turns with four or more elements. -/
+@[expose] def lapsedArgument (obligation : Nat) : Term → Bool
+  | .tuple ⟨_ :: _ :: _ :: verdicts⟩ => rejectsAt obligation verdicts
   | _ => false
 
 /-- Whether the argument a loop starts a turn with says its state is not one
-its law's `infinitely_often` predicate accepts: `{State, Action, Settles, Verdict}`
-with a verdict other than `true`, as a server of a law with `infinitely_often`
-starts each turn with what the law's predicate returned of its state and history
-(`Lynx.Servers.GenServer.turn`). Only those servers start turns with four elements. -/
-@[expose] def lapsedArgument : Term → Bool
-  | .tuple ⟨[_, _, _, verdict]⟩ => rejects verdict
+some of its law's `infinitely_often` predicates accepts (`lapsedArgument`). -/
+@[expose] def lapsingArgument : Term → Bool
+  | .tuple ⟨_ :: _ :: _ :: verdicts⟩ => Kernel.any verdicts rejects
   | _ => false
 
 /-- Whether a loop is in a turn it started with an argument that `select`
@@ -119,9 +135,13 @@ picks, as `unsettledArgument` and `lapsedArgument` do. -/
 (`unsettledArgument`). -/
 abbrev Loop.unsettled {β : Type} (loop : Loop β) : Bool := loop.marks unsettledArgument
 
-/-- Whether a loop is in a turn it started with a state its law's
-`infinitely_often` predicate rejects (`lapsedArgument`). -/
-abbrev Loop.lapsed {β : Type} (loop : Loop β) : Bool := loop.marks lapsedArgument
+/-- Whether a loop is in a turn it started with a state the `obligation`-th of
+its law's `infinitely_often` predicates rejects (`lapsedArgument`). -/
+abbrev Loop.lapsed {β : Type} (obligation : Nat) (loop : Loop β) : Bool := loop.marks (lapsedArgument obligation)
+
+/-- Whether a loop is in a turn it started with a state some of its law's
+`infinitely_often` predicates rejects (`lapsingArgument`). -/
+abbrev Loop.lapsing {β : Type} (loop : Loop β) : Bool := loop.marks lapsingArgument
 
 /-- Whether every process of a configuration in a turn of its loop started it
 with a state that has settled (`Loop.unsettled`). -/
@@ -130,9 +150,10 @@ with a state that has settled (`Loop.unsettled`). -/
   | .start .. => true
 
 /-- Whether a process of a configuration is in a turn of its loop it started
-with a state its law's `infinitely_often` predicate rejects (`Loop.lapsed`). -/
-@[expose] def Config.lapsed (processId : PID) : Config α → Bool
-  | .running _ tasks _ _ => Kernel.any tasks fun entry => entry.1 == processId && entry.2.loop.lapsed
+with a state the `obligation`-th of its law's `infinitely_often` predicates
+rejects (`Loop.lapsed`). -/
+@[expose] def Config.lapsed (processId : PID) (obligation : Nat) : Config α → Bool
+  | .running _ tasks _ _ => Kernel.any tasks fun entry => entry.1 == processId && entry.2.loop.lapsed obligation
   | .start .. => false
 
 /-- Whether an event is a process starting the next turn of its loop with an
@@ -146,10 +167,10 @@ state that has not settled (`unsettledArgument`). -/
 abbrev Event.unsettled (event : Event) : Bool := event.marks unsettledArgument
 
 /-- Whether an event is a process starting the next turn of its loop with a
-state its law's `infinitely_often` predicate does not reject
-(`lapsedArgument`). -/
-@[expose] def Event.recurs (processId : PID) (event : Event) : Bool :=
-  event.iterates processId && !event.marks lapsedArgument
+state the `obligation`-th of its law's `infinitely_often` predicates does not
+reject (`lapsedArgument`). -/
+@[expose] def Event.recurs (processId : PID) (obligation : Nat) (event : Event) : Bool :=
+  event.iterates processId && !event.marks (lapsedArgument obligation)
 
 /-- A selection of loop arguments that renaming pids and references keeps. -/
 def Renaming.Keeps (select : Term → Bool) : Prop := ∀ (ρ : Renaming) (argument : Term),
@@ -167,22 +188,41 @@ theorem unsettledArgument_rename : Renaming.Keeps unsettledArgument := by
     simp only [Term.rename_tuple, Term.renameList_eq]
     match elements with
     | [] | [_] | [_, _] => rfl
-    | [_, _, _] | [_, _, _, _] => simp [unsettledArgument, rejects_rename]
-    | _ :: _ :: _ :: _ :: _ :: _ => simp [unsettledArgument]
+    | _ :: _ :: _ :: _ => simp [unsettledArgument, rejects_rename]
   | _ => rfl
 
-/-- Renaming pids and references keeps whether a state is one a law's
-`infinitely_often` predicate rejects. -/
-theorem lapsedArgument_rename : Renaming.Keeps lapsedArgument := by
+theorem rejectsAt_rename (ρ : Renaming) : ∀ (obligation : Nat) (verdicts : List Term),
+    rejectsAt obligation (verdicts.map (Term.rename ρ)) = rejectsAt obligation verdicts
+  | _, [] => rfl
+  | 0, verdict :: _ => rejects_rename ρ verdict
+  | obligation + 1, _ :: verdicts => rejectsAt_rename ρ obligation verdicts
+
+/-- Renaming pids and references keeps whether a state is one the
+`obligation`-th of a law's `infinitely_often` predicates rejects. -/
+theorem lapsedArgument_rename (obligation : Nat) : Renaming.Keeps (lapsedArgument obligation) := by
   intro ρ argument
   cases argument with
   | tuple elements =>
     obtain ⟨elements⟩ := elements
     simp only [Term.rename_tuple, Term.renameList_eq]
     match elements with
-    | [] | [_] | [_, _] | [_, _, _] => rfl
-    | [_, _, _, _] => simp [lapsedArgument, rejects_rename]
-    | _ :: _ :: _ :: _ :: _ :: _ => simp [lapsedArgument]
+    | [] | [_] | [_, _] => rfl
+    | _ :: _ :: _ :: verdicts => simp [lapsedArgument, rejectsAt_rename]
+  | _ => rfl
+
+/-- Renaming pids and references keeps whether a state is one some of a law's
+`infinitely_often` predicates rejects. -/
+theorem lapsingArgument_rename : Renaming.Keeps lapsingArgument := by
+  intro ρ argument
+  cases argument with
+  | tuple elements =>
+    obtain ⟨elements⟩ := elements
+    simp only [Term.rename_tuple, Term.renameList_eq]
+    match elements with
+    | [] | [_] | [_, _] => rfl
+    | _ :: _ :: _ :: verdicts =>
+      simp only [lapsingArgument, Kernel.any_eq, List.map_cons, List.any_map]
+      exact congrArg verdicts.any (funext (rejects_rename ρ))
   | _ => rfl
 
 /-- A loop renamed is in a turn it started with an argument a selection that

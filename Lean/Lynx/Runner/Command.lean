@@ -86,9 +86,10 @@ servers and clients settles (`Lynx.Servers.concurrent`, or
 with the names of its servers and roles, its instances, whether it publishes,
 and its `checks`, the `ensures` or `reaches` helper, called with the
 final states (`Lynx.Servers.meets`). The run is a definition,
-`name:server`. A server of a law may also have an `invariant`, the `name` of
-a helper of the law's variables and its state, which its loop checks
-(`GenServer.Callbacks.invariant`). Its statement is unchanged. A theorem with
+`name:server`. A server of a law may also have `invariants`, a list of
+`{"name"}` objects naming helpers of the law's variables, its state and its
+history, which its loop checks together (`GenServer.Callbacks.invariant`),
+and likewise `eventually_always` and `infinitely_often`. Its statement is unchanged. A theorem with
 `trust: "native"` may prove `lhs = true` goals by compiled evaluation
 (`lynx_concurrent_native`), whose axioms its audit then accepts, and cannot be
 exported. `"kernel"`, the default, accepts only the kernel's. An absent

@@ -447,6 +447,26 @@ defmodule Lynx.CaseTest do
       refute {:"pair:ensures", 2} in functions
       refute Keyword.has_key?(Reflection.__info__(:attributes), :law)
     end
+
+    test "names the predicates of a server given several times apart from other servers'" do
+      defmodule Repeated do
+        use ExUnit.Case, register: false
+        use Lynx.Case
+
+        laws "repeated" do
+          server_law checked,
+            servers: [lock: {:lock, nil}, "lock:1": {:lock, nil}],
+            clients: [],
+            bound: [turns: 1, instances: 1],
+            invariants: [lock: true, lock: :second, "lock:1": :other],
+            ensures: true
+        end
+      end
+
+      assert Repeated."checked:invariants#1:lock"(nil, nil) == true
+      assert Repeated."checked:invariants#2:lock"(nil, nil) == :second
+      assert Repeated."checked:invariants:lock:1"(nil, nil) == :other
+    end
   end
 
   describe "errors" do
@@ -636,7 +656,7 @@ defmodule Lynx.CaseTest do
                "server law :invariants must be a keyword list from server names to properties"
 
       assert description(fn ->
-               defmodule InvalidInvariants do
+               defmodule RepeatedInvariants do
                  use ExUnit.Case, register: false
                  use Lynx.Case
 
@@ -646,11 +666,11 @@ defmodule Lynx.CaseTest do
                      clients: [],
                      bound: [turns: 1, instances: 1],
                      ensures: true,
-                     invariants: [lock: true, lock: false]
+                     invariants: [lock: true],
+                     invariants: [lock: false]
                  end
                end
-             end) ==
-               "server law :invariants must be a keyword list from server names to properties"
+             end) == "law option :invariants is given more than once"
 
       assert description(fn ->
                defmodule InvalidSettles do
@@ -678,7 +698,7 @@ defmodule Lynx.CaseTest do
                      servers: [],
                      clients: [],
                      bound: [turns: :infinity, instances: 1],
-                     infinitely_often: [lock: true, lock: false]
+                     infinitely_often: [:lock]
                  end
                end
              end) ==

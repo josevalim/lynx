@@ -384,7 +384,9 @@ private meta partial def applyLemma (g : MVarId) (lemma : Expr) (original : Expr
 conjunct `∀ f, field = some f → P f` through `Holds` of the field
 (`Lynx.Concurrent.Equivariant.Holds`), which reduces to `True` when the record
 does not give the callback, and otherwise to the callback's statement, which is
-walked. -/
+walked, and each conjunct `∀ f ∈ field, P f` through `HoldsAll` of the field
+(`Lynx.Concurrent.Equivariant.HoldsAll`), which reduces to the statement of
+each function the record gives. -/
 private meta partial def callbacks (g : MVarId) : WalkM Unit := g.withContext do
   let type ← whnfD (← instantiateMVars (← g.getType))
   if type.isAppOfArity ``And 2 then
@@ -392,17 +394,32 @@ private meta partial def callbacks (g : MVarId) : WalkM Unit := g.withContext do
   else if type.isConstOf ``True then
     g.assign (mkConst ``True.intro)
   else
+    let cannot : WalkM Unit := throwError "lynx_injected_equivariant: cannot prove callbacks{indentExpr type}"
     let lemma ← mkConstWithFreshMVarLevels ``Lynx.Concurrent.Equivariant.forall_of_holds
-    let some gs ← (observing? (g.apply lemma) : MetaM _)
-      | throwError "lynx_injected_equivariant: cannot prove callbacks{indentExpr type}"
-    let some g := gs.head? | throwError "lynx_injected_equivariant: cannot prove callbacks{indentExpr type}"
-    let held ← whnfD (← instantiateMVars (← g.getType))
-    if held.isConstOf ``True then
-      g.assign (mkConst ``True.intro)
-    else if held.isForall then
-      walk (← g.change held)
-    else
-      throwError "lynx_injected_equivariant: callbacks that are not given as a record{indentExpr held}"
+    if let some gs ← (observing? (g.apply lemma) : MetaM _) then
+      let some g := gs.head? | cannot
+      let held ← whnfD (← instantiateMVars (← g.getType))
+      if held.isConstOf ``True then
+        g.assign (mkConst ``True.intro)
+      else if held.isForall then
+        walk (← g.change held)
+      else
+        throwError "lynx_injected_equivariant: callbacks that are not given as a record{indentExpr held}"
+      return
+    let lemma ← mkConstWithFreshMVarLevels ``Lynx.Concurrent.Equivariant.forall_mem_of_holdsAll
+    let some gs ← (observing? (g.apply lemma) : MetaM _) | cannot
+    let some g := gs.head? | cannot
+    let rec each (g : MVarId) : WalkM Unit := do
+      let held ← whnfD (← instantiateMVars (← g.getType))
+      if held.isAppOfArity ``And 2 then
+        for g in ← g.apply (mkConst ``And.intro) do each g
+      else if held.isConstOf ``True then
+        g.assign (mkConst ``True.intro)
+      else if held.isForall then
+        walk (← g.change held)
+      else
+        throwError "lynx_injected_equivariant: callbacks that are not given as a record{indentExpr held}"
+    each g
 
 /-- Close `a' = renamer a` by a pure call's lemma, or by unfolding. -/
 private meta partial def relateEq (g : MVarId) : WalkM Unit := g.withContext do

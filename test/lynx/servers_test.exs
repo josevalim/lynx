@@ -252,6 +252,17 @@ defmodule Lynx.ServersTest.StackLock do
   end
 end
 
+defmodule Lynx.ServersTest.Grants do
+  # Collects the parity of the times a lock was granted, from the one given.
+  use Lynx.Recorder
+  use Lynx.Collector
+
+  def init(parity), do: parity
+  def collect({:call, :lock, :ok, _from}, parity), do: 1 - parity
+  def collect({:reply, _from, :ok}, parity), do: 1 - parity
+  def collect(_event, parity), do: parity
+end
+
 defmodule Lynx.ServersTest.Locker do
   # Takes and releases the lock on each turn, and never stops on its own.
   use Lynx.Recorder
@@ -346,13 +357,17 @@ defmodule Lynx.ServersTest do
   # while the third waits, though no run deadlocks, which `lynx_counterexample`
   # reports. With `fairness: false`, the law states only that every run is
   # safe, which holds. A single locker leaves the lock free again and again,
-  # but two may hand it to each other forever, so it is never free again.
+  # but two may hand it to each other forever, so it is never free again,
+  # which the last of its `infinitely_often` predicates states. Yet each of
+  # the two keeps being granted it, at even and at odd grants, which its
+  # other two predicates state each apart, as they do not hold at once, and
+  # its several invariants and `eventually_always` predicates hold together.
   test "clients may starve, and a lock never be free again, in a fair run over any number of turns" do
     defmodule Starving do
       use ExUnit.Case, register: false
       use Lynx.Case
 
-      alias Lynx.ServersTest.{Locker, StackLock}
+      alias Lynx.ServersTest.{Grants, Locker, StackLock}
 
       laws "stack progress" do
         server_law stack_serves_all,
@@ -387,7 +402,14 @@ defmodule Lynx.ServersTest do
           servers: [lock: {StackLock, :ok}],
           clients: [lockers: {Locker, nil}],
           bound: [turns: :infinity, instances: 2],
-          infinitely_often: [lock: elem(state, 0) == nil],
+          history: {Grants, 0},
+          invariants: [lock: is_tuple(state), lock: is_list(elem(state, 1))],
+          eventually_always: [lock: history in [0, 1], lock: is_tuple(state)],
+          infinitely_often: [
+            lock: elem(state, 0) == nil or history == 0,
+            lock: elem(state, 0) == nil or history == 1,
+            lock: elem(state, 0) == nil
+          ],
           trust: :native,
           proof: ~LEAN"""
           lynx_counterexample
@@ -411,7 +433,7 @@ defmodule Lynx.ServersTest do
     assert handed =~ "proof for law handed_stack_is_free_again() failed"
 
     assert handed =~
-             ~r"found a fair run in which server <0\.1> is never again in a state its law's `infinitely_often` accepts.*A loop through all of them, .*:\n  1\. "s
+             ~r"found a fair run in which server <0\.1> is never again in a state its law's `infinitely_often` predicate 3 of 3 accepts.*A loop through all of them, .*:\n  1\. "s
   end
 
   # A stall that does not monitor its buyer keeps its item reserved forever

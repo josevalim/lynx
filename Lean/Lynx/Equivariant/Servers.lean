@@ -143,7 +143,7 @@ histories, take the renamed steps. -/
     Rel ρ owner (invariant state history) (invariant (state.rename ρ) (history.rename ρ))) ∧
   (∀ settles, callbacks.settles = some settles → ∀ owner state history,
     Rel ρ owner (settles state history) (settles (state.rename ρ) (history.rename ρ))) ∧
-  (∀ recurs, callbacks.recurs = some recurs → ∀ owner state history,
+  (∀ recurs ∈ callbacks.recurs, ∀ owner state history,
     Rel ρ owner (recurs state history) (recurs (state.rename ρ) (history.rename ρ))) ∧
   (∀ collector, callbacks.collector = some collector → collector.Equivariant ρ)
 
@@ -620,31 +620,69 @@ theorem Action.ofTerm.equivariant (ρ : Renaming) (term : Term) :
     TRel ρ (Action.ofTerm term) (Action.ofTerm (term.rename ρ)) := by
   lynx_injected_equivariant
 
+theorem verdicts.equivariant {ρ : Renaming} {owner : PID} (state history : Term) :
+    ∀ {predicates : List (Term → Term → Result)},
+    (∀ predicate ∈ predicates, ∀ owner state history,
+      Rel ρ owner (predicate state history) (predicate (state.rename ρ) (history.rename ρ))) →
+    ∀ {next next' : List Term → Result}, (∀ again, Rel ρ owner (next again) (next' (again.map (Term.rename ρ)))) →
+    Rel ρ owner (verdicts state history predicates next)
+      (verdicts (state.rename ρ) (history.rename ρ) predicates next')
+  | [], _, _, _, rest => rest []
+  | predicate :: _, related, _, _, rest =>
+    rel_bind (related predicate List.mem_cons_self owner state history) fun verdict =>
+      verdicts.equivariant state history (fun other inside => related other (List.mem_cons_of_mem _ inside))
+        fun again => rest (verdict :: again)
+
+theorem conjoin.equivariant {ρ : Renaming} {owner : PID} {first first' second second' : Result}
+    (firsts : Rel ρ owner first first') (seconds : Rel ρ owner second second') :
+    Rel ρ owner (conjoin first second) (conjoin first' second') := by
+  unfold conjoin
+  refine rel_bind firsts fun verdict => ?_
+  simp only [rename_term]
+  cases verdict with
+  | atom name =>
+    simp only [Term.rename_atom]
+    by_cases accepted : name = "true"
+    · subst accepted; exact seconds
+    split <;> rename_i same
+    · cases same; exact absurd rfl accepted
+    · exact rel_ok (by simp [Renames.rename, Term.rename_atom])
+  | _ => exact rel_ok rfl
+
 theorem iterating.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant : callbacks.Equivariant ρ)
     (owner : PID) (fuel : Nat) (state : Term) (action : Action) {next next' : Term → Result}
     (rest : ∀ argument, Rel ρ owner (next argument) (next' (argument.rename ρ))) :
     Rel ρ owner (iterating callbacks fuel state action next)
       (iterating callbacks fuel (state.rename ρ) (Renames.rename ρ action) next') := by
+  have related := equivariant.2.2.2.2.2.2.2.2.1
   unfold iterating
+  -- A turn that starts with what each `infinitely_often` predicate returns.
+  have recurring : ∀ (verdict : Term) (history : Term), Rel ρ owner
+      (verdicts state history callbacks.recurs fun again =>
+        .request (.iterate fuel (.tuple ⟨state :: action.toTerm :: verdict :: again⟩)) next)
+      (verdicts (state.rename ρ) (history.rename ρ) callbacks.recurs fun again =>
+        .request (.iterate fuel (.tuple ⟨state.rename ρ :: (Renames.rename ρ action).toTerm ::
+          verdict.rename ρ :: again⟩)) next') := fun verdict history =>
+    verdicts.equivariant state history related fun again =>
+      rel_request (by simp [Renaming.request, Term.rename_tuple, Term.renameList_eq]) fun _ => rest _
   cases settled : callbacks.settles with
   | none =>
-    cases recurring : callbacks.recurs with
-    | none =>
+    cases recurs : callbacks.recurs with
+    | nil =>
       exact rel_request (by simp [Renaming.request, Term.rename_tuple, Term.renameList_cons]) fun _ => rest _
-    | some recurs =>
+    | cons first others =>
+      rw [recurs] at recurring
       have start : ∀ history, Rel ρ owner
           (do
             let verdict ← Result.ok (Term.atom "true")
-            let again ← recurs state history
-            .request (.iterate fuel (.tuple #[state, action.toTerm, verdict, again])) next)
+            verdicts state history (first :: others) fun again =>
+              .request (.iterate fuel (.tuple ⟨state :: action.toTerm :: verdict :: again⟩)) next)
           (do
             let verdict ← Result.ok (Term.atom "true")
-            let again ← recurs (state.rename ρ) (history.rename ρ)
-            .request (.iterate fuel (.tuple #[state.rename ρ, (Renames.rename ρ action).toTerm, verdict, again]))
-              next') :=
-        fun history => rel_bind (rel_pure (by simp)) fun verdict =>
-          rel_bind (equivariant.2.2.2.2.2.2.2.2.1 recurs recurring owner state history) fun again =>
-            rel_request (by simp [Renaming.request, Term.rename_tuple, Term.renameList_cons]) fun _ => rest _
+            verdicts (state.rename ρ) (history.rename ρ) (first :: others) fun again =>
+              .request (.iterate fuel (.tuple ⟨state.rename ρ :: (Renames.rename ρ action).toTerm ::
+                verdict :: again⟩)) next') :=
+        fun history => rel_bind (rel_pure (by simp)) fun verdict => recurring verdict history
       dsimp only
       split
       · refine rel_get fun env _ => ?_
@@ -652,8 +690,8 @@ theorem iterating.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivaria
         exact start _
       · exact start .nil
   | some settles =>
-    cases recurring : callbacks.recurs with
-    | none =>
+    cases recurs : callbacks.recurs with
+    | nil =>
       have start : ∀ history, Rel ρ owner
           (do
             let verdict ← settles state history
@@ -669,20 +707,20 @@ theorem iterating.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivaria
         simp only [Renaming.envOf, historyOf_rename]
         exact start _
       · exact start .nil
-    | some recurs =>
+    | cons first others =>
+      rw [recurs] at recurring
       have start : ∀ history, Rel ρ owner
           (do
             let verdict ← settles state history
-            let again ← recurs state history
-            .request (.iterate fuel (.tuple #[state, action.toTerm, verdict, again])) next)
+            verdicts state history (first :: others) fun again =>
+              .request (.iterate fuel (.tuple ⟨state :: action.toTerm :: verdict :: again⟩)) next)
           (do
             let verdict ← settles (state.rename ρ) (history.rename ρ)
-            let again ← recurs (state.rename ρ) (history.rename ρ)
-            .request (.iterate fuel (.tuple #[state.rename ρ, (Renames.rename ρ action).toTerm, verdict, again]))
-              next') :=
+            verdicts (state.rename ρ) (history.rename ρ) (first :: others) fun again =>
+              .request (.iterate fuel (.tuple ⟨state.rename ρ :: (Renames.rename ρ action).toTerm ::
+                verdict :: again⟩)) next') :=
         fun history => rel_bind (equivariant.2.2.2.2.2.2.2.1 settles settled owner state history) fun verdict =>
-          rel_bind (equivariant.2.2.2.2.2.2.2.2.1 recurs recurring owner state history) fun again =>
-            rel_request (by simp [Renaming.request, Term.rename_tuple, Term.renameList_cons]) fun _ => rest _
+          recurring verdict history
       dsimp only
       split
       · refine rel_get fun env _ => ?_
@@ -1127,7 +1165,11 @@ macro_rules
          | (simp only [Option.some.injEq] at found
             subst found
             intros
-            lynx_injected_equivariant))))
+            lynx_injected_equivariant))
+    -- The callbacks a record gives as a list, each walked apart.
+    | (simp only [List.forall_mem_cons, List.not_mem_nil, false_imp_iff, implies_true, and_true]
+       repeat' apply And.intro
+       all_goals (intros; lynx_injected_equivariant))))
 
 end
 

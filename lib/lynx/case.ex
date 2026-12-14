@@ -89,6 +89,8 @@ defmodule Lynx.Case do
 
   ## Options
 
+  Each option may be given at most once.
+
     * `:requires` (optional) — an Elixir expression describing the precondition.
       It must evaluate to exactly `true` for the `:ensures` or `:reaches`
       property to be evaluated. Defaults to `true`.
@@ -262,6 +264,12 @@ defmodule Lynx.Case do
       compile_error!(env, "unknown law option #{inspect(key)}")
     end
 
+    keys = Keyword.keys(opts)
+
+    for key <- keys -- Enum.uniq(keys) do
+      compile_error!(env, "law option #{inspect(key)} is given more than once")
+    end
+
     {expected, reaches?} =
       case {Keyword.fetch(opts, :ensures), Keyword.fetch(opts, :reaches)} do
         {{:ok, expression}, :error} ->
@@ -404,6 +412,8 @@ defmodule Lynx.Case do
 
   ## Options
 
+  Each option may be given at most once.
+
     * `:servers` (required) — a keyword list of `name: {module, argument}` with
       unique names, mapping each server to its `GenServer` module and
       `c:GenServer.init/1` argument. It may receive law arguments in its
@@ -433,8 +443,9 @@ defmodule Lynx.Case do
 
           invariants: [lock: state.holder != nil or state.waiting == []]
 
-      Invariants must not depend on process state (`self/0`, `make_ref/0`, the
-      process dictionary, or sending/receiving messages).
+      A server may be given several times, and each of its invariants must
+      hold. Invariants must not depend on process state (`self/0`,
+      `make_ref/0`, the process dictionary, or sending/receiving messages).
 
     * `:history` (optional) — enables per-server event histories, exposed as
       `history` in server properties, such as `:invariants`, as well as under
@@ -463,7 +474,11 @@ defmodule Lynx.Case do
     * `:infinitely_often` and `:eventually_always` (optional) — supported for
       laws with bounded clients and unbounded turns. A keyword list mapping
       server names to boolean expressions over `state` and `history`, as
-      `:invariants`. See "Unbounded turns and history".
+      `:invariants`. A server may be given several times: each of its
+      `:eventually_always` expressions must eventually hold forever, and each
+      of its `:infinitely_often` expressions must hold again and again, each
+      on its own, not necessarily at the same time. See "Unbounded turns and
+      history".
 
     * `:requires`, `:proof`, and `:trust` — as in `law/2`.
 
@@ -592,8 +607,7 @@ defmodule Lynx.Case do
 
   One way to state such a property is with `:infinitely_often`. It must
   hold again and again over infinite turns: the shop keeps returning to a
-  moment where every reservation has been either confirmed or returned,
-  even if more reservations come later:
+  moment with nothing reserved, even if more reservations come later:
 
       infinitely_often: [shop: history.reserved == []],
 
@@ -634,9 +648,10 @@ defmodule Lynx.Case do
   Use `:eventually_always` for systems that settle and `:infinitely_often` for
   systems that never settle but keep coming back to a good state. A shop that
   sells out settles with nothing reserved. A shop that restocks forever never
-  settles, but it can still state that its reservations are again and again
-  all resolved. For example, a lock should never be taken (or available) forever,
-  but we can state that it becomes available again and again (infinitely often).
+  settles, but it can still state that it keeps returning to a moment with
+  nothing reserved. For example, a lock should never be taken (or available)
+  forever, but we can state that it becomes available again and again
+  (infinitely often).
 
   > If you squint, the collector is a small model of the shop: as it
   > receives the same messages the server does. This is how specifications
@@ -821,7 +836,14 @@ defmodule Lynx.Case do
   ```
 
   using `Lynx.Result.ok` when a function value in the program may require a
-  process.
+  process. A server given several times in `:invariants` has the conjunction
+  of its invariants, in order, each over its own helper,
+  `«name:invariants#1:server/n»`, `«name:invariants#2:server/n»`, and so on:
+
+  ```lean
+  fun state => «name:invariants#1:server/n» args state .nil = Except.ok Lynx.Term.true ∧
+    «name:invariants#2:server/n» args state .nil = Except.ok Lynx.Term.true
+  ```
 
   ### Proof strategies
 
@@ -912,13 +934,12 @@ defmodule Lynx.Case do
 
     # Each invariant, and what the law states each server settles into or
     # returns to, reads a server's state as `state`, validated against the
-    # servers as the law is encoded.
+    # servers as the law is encoded. A server may be given several of each.
     predicates =
       for key <- [:invariants, :eventually_always, :infinitely_often] do
         predicates = Keyword.get(opts, key, [])
 
-        if not (Keyword.keyword?(predicates) and
-                  predicates == Enum.uniq_by(predicates, &elem(&1, 0))) do
+        if not Keyword.keyword?(predicates) do
           compile_error!(
             env,
             "server law #{inspect(key)} must be a keyword list from server names to properties"
@@ -982,14 +1003,25 @@ defmodule Lynx.Case do
 
     # Each predicate is a helper, `name:invariants:server`,
     # `name:eventually_always:server` or `name:infinitely_often:server`, which
-    # the law names by server.
+    # the law names by server. A server given several times in an option has
+    # one for each, `name:infinitely_often#1:server` and so on, in order, which
+    # no server's name gives, as a `:` follows the kind of the others.
     {predicates, law} =
       Enum.flat_map_reduce(predicates, law, fn {key, predicates}, law ->
         kind = Atom.to_string(key)
+        counts = Enum.frequencies_by(predicates, &elem(&1, 0))
 
-        helpers =
-          for {server, expression} <- predicates,
-              do: {server, :"#{name}:#{kind}:#{server}", expression}
+        {helpers, _} =
+          Enum.map_reduce(predicates, %{}, fn {server, expression}, seen ->
+            seen = Map.update(seen, server, 1, &(&1 + 1))
+
+            helper =
+              if counts[server] == 1,
+                do: :"#{name}:#{kind}:#{server}",
+                else: :"#{name}:#{kind}##{seen[server]}:#{server}"
+
+            {{server, helper, expression}, seen}
+          end)
 
         law =
           if helpers == [],

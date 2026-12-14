@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## v0.4.0-dev
+
+### Enhancements
+
+* A `server_law` may give the same server several times in `:invariants`, `:eventually_always`, and `:infinitely_often`. Each `:infinitely_often` predicate holds on its own, and `law/2` and `server_law` raise when an option is given more than once
+
 ## v0.3.1
 
 ### Enhancements

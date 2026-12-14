@@ -51,13 +51,13 @@ that goes round the whole component is fair, so the check reports exactly the
 components a fair walk of the graph may stay in.
 
 With `recur`, it also finds whether a process may stay, from some point of a
-fair path on, in turns of its loop it started with a state its law's
-`infinitely_often` predicate rejects (`Lynx.Concurrent.Config.lapsed`). Such a
-path follows, from some point on, a cycle of the product of the closure graph
-with the process's name, whose nodes are where it is in such a turn, without
-edges where it starts its next turn with a state the predicate accepts
-(`Edge.recurs`), as for clients, and the check reports a component of that
-product where no actor starves (`recurVerdict`).
+fair path on, in turns of its loop it started with a state one of its law's
+`infinitely_often` predicates rejects (`Lynx.Concurrent.Config.lapsed`), each
+predicate apart. Such a path follows, from some point on, a cycle of the
+product of the closure graph with the process's name, whose nodes are where it
+is in such a turn, without edges where it starts its next turn with a state the
+predicate accepts (`Edge.recursAt`), as for clients, and the check reports a
+component of that product where no actor starves (`recurVerdict`).
 
 Taking forced steps alone (`Fixed.reduce`), as `progressChecked` does, the
 check is sound (`Lynx.Concurrent.Closure.progress_sound`,
@@ -87,9 +87,12 @@ processes alive at its end that started their next turn along it
 at its end, its name in the source key and in the target key, and likewise
 for the actors of each timer and each process that ended at its end,
 whether a process starts its next turn along it with a state that has not
-settled (`Lynx.Concurrent.Event.unsettled`), and the processes alive at its
-end that started their next turn along it with a state their law's
-`infinitely_often` predicate does not reject (`Lynx.Concurrent.Event.recurs`). -/
+settled (`Lynx.Concurrent.Event.unsettled`), and, for each position of its
+law's `infinitely_often` predicates up to the most verdicts a turn started
+along it holds, the processes alive at its end that started their next turn
+along it with a state the predicate at that position does not reject
+(`Lynx.Concurrent.Event.recurs`). Past those positions, they are the processes
+that started their next turn along it (`Edge.recursAt`). -/
 structure Edge where
   target : Nat
   actors : List Actor
@@ -97,7 +100,33 @@ structure Edge where
   rename : List (PID × PID)
   renamed : List (Actor × Actor)
   unsettled : Bool
-  recurs : List PID
+  recurs : List (List PID)
+
+/-- How many verdicts of `infinitely_often` predicates a loop argument holds
+(`Lynx.Concurrent.lapsedArgument`). -/
+def verdictCount : Term → Nat
+  | .tuple ⟨_ :: _ :: _ :: verdicts⟩ => verdicts.length
+  | _ => 0
+
+/-- How many verdicts of `infinitely_often` predicates the turn an event starts
+holds, if it starts one. -/
+def eventObligations : Event → Nat
+  | .request _ (.iterate _ argument) (some _) => verdictCount argument
+  | _ => 0
+
+/-- For each position up to the most verdicts a turn the events start holds,
+the processes of `pids` that start their next turn along them with a state the
+predicate at that position does not reject. -/
+def recursOf (pids : List PID) (events : List Event) : List (List PID) :=
+  (List.range (events.foldr (fun event most => max (eventObligations event) most) 0)).map fun obligation =>
+    pids.filter fun processId => events.any (·.recurs processId obligation)
+
+/-- The processes alive at an edge's end that started their next turn along it
+with a state the `obligation`-th of their law's `infinitely_often` predicates
+does not reject: past the positions the edge keeps, every process that started
+its next turn along it, as no such turn holds a verdict there. -/
+def Edge.recursAt (edge : Edge) (obligation : Nat) : List PID :=
+  edge.recurs.getD obligation edge.iterates
 
 /-- An actor renamed. -/
 def _root_.Lynx.Concurrent.Actor.rename (ρ : Renaming) : Actor → Actor
@@ -162,7 +191,7 @@ def edgeOf (fixed : Fixed) (seen : Std.HashMap Canonical.Key Nat) (config : Conf
         some ({ target, actors := events.map Event.actor, iterates := (pidsOf last).filter fun processId => events.any (·.iterates processId), rename
                 renamed := (namedActors key.state).map fun actor => (actor.rename back, actor)
                 unsettled := events.any Event.unsettled
-                recurs := (pidsOf last).filter fun processId => events.any (·.recurs processId) }, endKey)
+                recurs := recursOf (pidsOf last) events }, endKey)
 
 /-- The actors that count as able to step among a configuration's steps: a
 process's own steps, choices and timing out included, its handling of
@@ -259,7 +288,7 @@ structure Certificate where
 configuration, the actors able there and its edges, for the product whose nodes
 are the processes alive at a key that `nodes` picks there: the clients, alive,
 or the processes in a turn of their loop they started with a state their law's
-`infinitely_often` predicate rejects (`Lynx.Concurrent.Config.lapsed`). Each
+`infinitely_often` predicates rejects (`Lynx.Concurrent.Config.lapsed`). Each
 node has an entry, whose starved actors are able at its key, and along each
 edge whose end the process is a node at, unless the process is among those the
 edge `skips` (those that start their next turn along it, or start it with a
@@ -424,8 +453,8 @@ deriving Repr
 starves in a component of the product graph, given by its keys' numbers,
 the first the one where the client has the name given, a process may stay in
 a component of the product graph with its name where it is in a turn it
-started with a state its law's `infinitely_often` predicate rejects, given
-likewise, a fair path may be
+started with a state the `obligation`-th of its law's `infinitely_often`
+predicates rejects, given likewise, a fair path may be
 again and again where a process is in a turn it started with a state that has
 not settled, in a component of the closure graph given by its keys' numbers,
 the first a key that is not settled or that an edge where a process starts
@@ -435,7 +464,7 @@ public inductive Verdict where
   | progresses (stats : ProgressStats)
   | starves (stats : ProgressStats) (client : PID) (keys : List Nat)
   | unsettles (stats : ProgressStats) (keys : List Nat)
-  | lapses (stats : ProgressStats) (processId : PID) (keys : List Nat)
+  | lapses (stats : ProgressStats) (processId : PID) (obligation : Nat) (keys : List Nat)
   | unexplored
   | uncertified
 deriving Repr
@@ -519,9 +548,10 @@ def settleVerdict (stats : ProgressStats) (keys : Array (Config Term × List Act
 def clientNodes (clients : List PID) (_ : Config Term) (client : PID) : Bool := Kernel.contains clients client
 
 /-- The nodes of the product with the names of processes in turns of their
-loop they started with a state their law's `infinitely_often` predicate rejects
-(`Lynx.Concurrent.Config.lapsed`). -/
-def lapsedNodes (config : Config Term) (processId : PID) : Bool := config.lapsed processId
+loop they started with a state the `obligation`-th of their law's
+`infinitely_often` predicates rejects (`Lynx.Concurrent.Config.lapsed`). -/
+def lapsedNodes (obligation : Nat) (config : Config Term) (processId : PID) : Bool :=
+  config.lapsed processId obligation
 
 /-- The product of the closure graph with the names of its clients
 (`productVerdict`), each a node where it is alive, skipping edges along which it
@@ -530,25 +560,63 @@ def clientVerdict (clients : List PID) (keys : Array (Config Term × List Actor 
   productVerdict (fun config => clients.filter fun client => (pidsOf config).contains client)
     (clientNodes clients) Edge.iterates .starves keys
 
+/-- How many verdicts of `infinitely_often` predicates the argument a task's
+loop started its turn with holds. -/
+def loopObligations (task : Task Term) : Nat :=
+  match task.loop.argument with
+  | some argument => verdictCount argument
+  | none => 0
+
+/-- The most verdicts of `infinitely_often` predicates the argument of a
+process of a configuration holds (`loopObligations`). -/
+def configObligations (config : Config Term) : Nat :=
+  config.tasks.foldr (fun entry most => max (loopObligations entry.2) most) 0
+
+/-- The most verdicts of `infinitely_often` predicates the argument of a
+process of the keys' configurations holds (`configObligations`): no process is
+in a turn it started with a state a predicate at a later position rejects. -/
+def obligationsOf (keys : Array (Config Term × List Actor × List Edge)) : Nat :=
+  keys.toList.foldr (fun entry most => max (configObligations entry.1) most) 0
+
 /-- Whether no process stays, in a fair path, from some point on, in turns of
-its loop it started with a state its law's `infinitely_often` predicate rejects
-(`Lynx.Concurrent.Config.lapsed`), given what the progress check found: such a
-path stays, from some point on, in one strongly connected component of the
-product of the closure graph with the process's name, whose nodes are where it
-is in such a turn, and whose edges do not start its next turn with a state the
-predicate accepts (`Edge.recurs`), as for the progress of clients. -/
-def recurVerdict (stats : ProgressStats) (keys : Array (Config Term × List Actor × List Edge)) : Verdict :=
-  match productVerdict (fun config => (pidsOf config).filter (lapsedNodes config)) lapsedNodes Edge.recurs .lapses
-      keys with
+its loop it started with a state the `obligation`-th of its law's
+`infinitely_often` predicates rejects (`Lynx.Concurrent.Config.lapsed`), given
+what the progress check found: such a path stays, from some point on, in one
+strongly connected component of the product of the closure graph with the
+process's name, whose nodes are where it is in such a turn, and whose edges do
+not start its next turn with a state the predicate accepts (`Edge.recursAt`), as
+for the progress of clients. -/
+def recurVerdictAt (obligation : Nat) (stats : ProgressStats) (keys : Array (Config Term × List Actor × List Edge)) :
+    Verdict :=
+  match productVerdict (fun config => (pidsOf config).filter (lapsedNodes obligation config))
+      (lapsedNodes obligation) (Edge.recursAt · obligation)
+      (fun stats processId keys => .lapses stats processId obligation keys) keys with
   | .progresses _ => .progresses stats
   | verdict => verdict
+
+/-- `recurVerdictAt` for each position of `obligations`, in order, until one
+does not progress. -/
+def recurVerdicts (stats : ProgressStats) (keys : Array (Config Term × List Actor × List Edge)) :
+    List Nat → Verdict
+  | [] => .progresses stats
+  | obligation :: rest =>
+    match recurVerdictAt obligation stats keys with
+    | .progresses _ => recurVerdicts stats keys rest
+    | verdict => verdict
+
+/-- Whether no process stays, in a fair path, from some point on, in turns of
+its loop it started with a state one of its law's `infinitely_often` predicates
+rejects (`recurVerdictAt`), each apart, up to the most a process of the keys
+has (`obligationsOf`). -/
+def recurVerdict (stats : ProgressStats) (keys : Array (Config Term × List Actor × List Edge)) : Verdict :=
+  recurVerdicts stats keys (List.range (obligationsOf keys))
 
 /-- The verdict of the progress check from the keys of the closure graph:
 whether every client of `clients` progresses (`clientVerdict`), with `settle`,
 whether no fair path is again and again where a process is in a turn it started
 with a state that has not settled (`settleVerdict`), and with `recur`, whether
-no process stays in turns it started with a state its law's `infinitely_often`
-predicate rejects (`recurVerdict`). -/
+no process stays in turns it started with a state one of its law's
+`infinitely_often` predicates rejects (`recurVerdict`). -/
 def verdictOf (clients : List PID) (settle recur : Bool) (keys : Array (Config Term × List Actor × List Edge)) :
     Verdict :=
   match clientVerdict clients keys with
@@ -591,8 +659,8 @@ over the program's runs, and that every client progresses in every fair path
 (`Lynx.Servers.progressing_of_closed`), and, with `settle`, that every fair
 path is, from some point on, where every process in a turn of its loop started
 it with a state that has settled, and, with `recur`, that no process stays in
-turns it started with a state its law's `infinitely_often` predicate rejects
-(`Lynx.Servers.settling_of_closed`). -/
+turns it started with a state one of its law's `infinitely_often` predicates
+rejects (`Lynx.Servers.settling_of_closed`). -/
 public def progressChecked (computation : Result Term) (accept : Config Term → Bool) (budget : Nat)
     (clients : List PID) (time : Nat → Nat := fun _ => 0) (stuck : Config Term → Bool := fun _ => true)
     (groups : List (List Nat) := []) (settle recur : Bool := false) : Bool :=

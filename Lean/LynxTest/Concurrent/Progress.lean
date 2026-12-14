@@ -127,11 +127,18 @@ private def settling (actors : List Actor) (starts stays : Bool) (target : Nat :
 
 /-! ### The certificate of what servers return to -/
 
--- A server of a law with `infinitely_often` starts its turns with the verdicts of both predicates.
-#guard lapsedArgument (.tuple #[.nil, .nil, .atom "true", .atom "false"])
+-- A server of a law with `infinitely_often` starts its turns with the verdicts of both kinds of predicates.
+#guard lapsedArgument 0 (.tuple #[.nil, .nil, .atom "true", .atom "false"])
 #guard !unsettledArgument (.tuple #[.nil, .nil, .atom "true", .atom "false"])
 #guard unsettledArgument (.tuple #[.nil, .nil, .atom "false", .atom "true"])
-#guard !lapsedArgument (.tuple #[.nil, .nil, .atom "false"])
+#guard !lapsedArgument 0 (.tuple #[.nil, .nil, .atom "false"])
+-- With several `infinitely_often` predicates, each verdict apart, in order.
+#guard !lapsedArgument 0 (.tuple #[.nil, .nil, .atom "false", .atom "true", .atom "false"])
+#guard lapsedArgument 1 (.tuple #[.nil, .nil, .atom "true", .atom "true", .atom "false"])
+#guard !lapsedArgument 2 (.tuple #[.nil, .nil, .atom "true", .atom "true", .atom "false"])
+#guard unsettledArgument (.tuple #[.nil, .nil, .atom "false", .atom "true", .atom "true"])
+#guard lapsingArgument (.tuple #[.nil, .nil, .atom "true", .atom "true", .atom "false"])
+#guard !lapsingArgument (.tuple #[.nil, .nil, .atom "false", .atom "true", .atom "true"])
 
 /-- A server in a turn it started with a state its law's `infinitely_often`
 rejects. -/
@@ -146,17 +153,22 @@ which the processes `recurs` start a turn with a state their predicate accepts. 
 private def recurring (actors : List Actor) (recurs : List PID) (lapses : Bool := true) :
     Config Term × List Actor × List Edge :=
   (.running {} [([1], if lapses then lapsedServer else ended)] none false, [.own [1], .handle [1]],
-    [⟨0, actors, [], [([1], [1])], [], false, recurs⟩])
+    [⟨0, actors, [], [([1], [1])], [], false, [recurs]⟩])
 
 -- A server that stays in such turns on a cycle starves an actor able there and taken along none of its edges.
-#guard Certificate.verify lapsedNodes Edge.recurs [recurring [] []] ⟨#[[([1], 0, [.own [1]])]]⟩
-#guard !Certificate.verify lapsedNodes Edge.recurs [recurring [] []] ⟨#[[([1], 0, [])]]⟩
-#guard !Certificate.verify lapsedNodes Edge.recurs [recurring [.own [1]] []] ⟨#[[([1], 0, [.own [1]])]]⟩
+#guard Certificate.verify (lapsedNodes 0) (Edge.recursAt · 0) [recurring [] []] ⟨#[[([1], 0, [.own [1]])]]⟩
+#guard !Certificate.verify (lapsedNodes 0) (Edge.recursAt · 0) [recurring [] []] ⟨#[[([1], 0, [])]]⟩
+#guard !Certificate.verify (lapsedNodes 0) (Edge.recursAt · 0) [recurring [.own [1]] []] ⟨#[[([1], 0, [.own [1]])]]⟩
 -- Unless it starts a turn with a state its predicate accepts along the edge.
-#guard Certificate.verify lapsedNodes Edge.recurs [recurring [] [[1]]] ⟨#[[([1], 0, [])]]⟩
+#guard Certificate.verify (lapsedNodes 0) (Edge.recursAt · 0) [recurring [] [[1]]] ⟨#[[([1], 0, [])]]⟩
 -- Only a server in such a turn needs an entry.
-#guard !Certificate.verify lapsedNodes Edge.recurs [recurring [] []] ⟨#[[]]⟩
-#guard Certificate.verify lapsedNodes Edge.recurs [recurring [] [] false] ⟨#[[]]⟩
+#guard !Certificate.verify (lapsedNodes 0) (Edge.recursAt · 0) [recurring [] []] ⟨#[[]]⟩
+#guard Certificate.verify (lapsedNodes 0) (Edge.recursAt · 0) [recurring [] [] false] ⟨#[[]]⟩
+-- Past the positions an edge keeps, the processes that start their next turn along it start it accepted.
+#guard (Edge.recursAt ⟨0, [], [[1]], [], [], false, [[]]⟩ 0).isEmpty &&
+  Edge.recursAt ⟨0, [], [[1]], [], [], false, [[]]⟩ 1 == [[1]]
+-- The check covers each position up to the most predicates a server at a key has.
+#guard obligationsOf #[recurring [] []] == 1 && obligationsOf #[recurring [] [] false] == 0
 
 /-! ### A server that never replies -/
 
