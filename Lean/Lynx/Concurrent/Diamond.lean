@@ -800,10 +800,10 @@ private theorem Atomics.eq_of_identical {first second : Atomics} (same : first.i
 
 private theorem Table.eq_of_identical {first second : Table} (same : first.identical second = true) :
     first = second := by
-  obtain ⟨reference, owner, name, objects⟩ := first
-  obtain ⟨reference', owner', name', objects'⟩ := second
+  obtain ⟨reference, owner, name, type, objects⟩ := first
+  obtain ⟨reference', owner', name', type', objects'⟩ := second
   simp only [Table.identical, Bool.and_eq_true, beq_iff_eq] at same
-  obtain ⟨⟨⟨rfl, rfl⟩, rfl⟩, objects⟩ := same
+  obtain ⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, objects⟩ := same
   rw [eq_of_identicalLists Term.eq_of_identical objects]
 
 /-! ### Normalizing twice -/

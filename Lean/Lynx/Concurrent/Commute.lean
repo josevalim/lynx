@@ -100,7 +100,7 @@ attribute [local instance high] Kernel.pidBEq
 /-- Whether two ETS tables are the same. -/
 @[expose] def Table.identical (first second : Table) : Bool :=
   first.reference == second.reference && first.owner == second.owner && first.name == second.name &&
-    identicalLists Term.identical first.objects second.objects
+    first.type == second.type && identicalLists Term.identical first.objects second.objects
 
 /-- Whether two states are the same, except for the time elapsed, which no step changes. -/
 @[expose] def State.identical (first second : State) : Bool :=
@@ -601,13 +601,13 @@ receiver is live, as a live receiver keeps every signal. -/
   -- Creating an array or a table reads and writes the reference counter and
   -- writes what the reference it allocates names. An operation reads its array
   -- or table, and writes it unless it only reads it.
-  | .atomicsNew .. | .etsNew _ =>
+  | .atomicsNew .. | .etsNew .. =>
       some ([(processId, Field.refCounter, Field.refCounter),
         (Kernel.append processId [(state.process processId).refCounter + 1], 0, Field.referenced)])
   | .atomics reference op =>
       some ([(reference, Field.referenced, if op matches .get _ | .info then 0 else Field.referenced)])
   | .ets reference op =>
-      some ([(reference, Field.referenced, if op matches .lookup _ then 0 else Field.referenced)])
+      some ([(reference, Field.referenced, if op matches .lookup _ | .lookupElement .. then 0 else Field.referenced)])
   -- Recording is taken alone, so its frames are never compared.
   | .record _ => none
   -- Choosing steps on its own (`Task.choices`).
@@ -812,7 +812,7 @@ Other steps are compared by evaluating them. -/
             -- A demonitor changes its target's record, as the target forgets the
             -- monitor (`State.forgetMonitor`), so it is compared by evaluating it.
             | .demonitor .. => false
-            | .monitor .. | .startTimer .. | .atomicsNew .. | .etsNew _ =>
+            | .monitor .. | .startTimer .. | .atomicsNew .. | .etsNew .. =>
                 !Kernel.any process.queue (·.carries (Kernel.append processId [process.refCounter + 1]))
             -- A message to an alias its receiver no longer holds is dropped once queued.
             | .sendAlias alias message => !(state.alive alias.dropLast &&

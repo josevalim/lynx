@@ -63,8 +63,9 @@ frame of its reference (`Field.referenced`), so steps on different arrays, and
 reads of the same one, commute without being evaluated.
 
 ETS tables are shared the same way (`State.tables`), in the order of their
-references. Only protected `set` tables keyed by their first element, which
-`ets:new/2` creates with options that only tune its performance, are modeled:
+references. Only protected `set` and `bag` tables keyed by their first
+element, which `ets:new/2` creates with options that only tune its performance,
+are modeled:
 every process reads them and only their owner writes them. A table is
 deleted as its owner ends, with its timers and before its links and monitors
 are signaled, as OTP does in the `USING_DB` phase of
@@ -210,14 +211,16 @@ structure Atomics where
   cells : List (Nat × Nat) := []
 deriving Repr
 
-/-- An ETS table of type `set`, protected and keyed by its first element: the
-process that owns it, the name it was given, and its objects, each a tuple
-keyed by its first element, kept in the order their keys were first inserted. -/
+/-- An ETS table, protected and keyed by its first element: the process that
+owns it, the name it was given, its type, and its objects, each a tuple keyed
+by its first element. Objects with a key are kept in the order they were
+first inserted, and the order of objects with different keys is not observed. -/
 structure Table where
   /-- The reference `ets:new/2` replies, allocated by the process creating it. -/
   reference : List Nat
   owner : PID
   name : String
+  type : TableType
   objects : List Term := []
 deriving Repr
 
@@ -942,6 +945,32 @@ namespace Table
   | [] => [object]
   | stored :: rest => if keyed (key object) stored then object :: rest else stored :: put object rest
 
+/-- Insert an object after every object, unless one is exactly equal to it. -/
+@[expose] def add (object : Term) : List Term → List Term
+  | [] => [object]
+  | stored :: rest =>
+      if Term.equalExact (Term.fuel object stored) object stored then stored :: rest else stored :: add object rest
+
+/-- Insert an object in a table of a type (`db_put_hash`): in a `set`, in place
+of the object with its key, and in a `bag`, unless one is exactly equal to it. -/
+@[expose] def insert (type : TableType) (objects : List Term) (object : Term) : List Term :=
+  match type with
+  | .set => put object objects
+  | .bag => add object objects
+
+/-- The element at a position, from `1`, of an object, if it has one. -/
+@[expose] def element (position : Nat) : Term → Option Term
+  | .tuple elements => elements.toList[position - 1]?
+  | _ => none
+
+/-- The elements at a position of objects, if each has one. -/
+@[expose] def elements (position : Nat) : List Term → Option (List Term)
+  | [] => some []
+  | object :: rest =>
+      match element position object, elements position rest with
+      | some element, some elements => some (element :: elements)
+      | _, _ => none
+
 /-- The number of elements of an object. -/
 @[expose] def size : Term → Nat
   | .tuple elements => elements.size
@@ -964,28 +993,34 @@ namespace Table
   | object => object
 
 /-- Do an operation other than deleting the table (`erl_db.c`): `none` when it
-writes a table the requester does not own, or updates elements OTP rejects,
-which raises `badarg`, and otherwise the reply and the objects it writes, if
-any. -/
+writes a table the requester does not own, reads a position beyond an object,
+or updates elements OTP rejects, which raises `badarg`, and otherwise the
+reply and the objects it writes, if any. -/
 @[expose] def apply (table : Table) (requester : PID) : EtsOp → Option (Term × Option (List Term))
   | .lookup key => some (Term.list (Kernel.filter (keyed key) table.objects), none)
+  | .lookupElement key position =>
+      match Kernel.filter (keyed key) table.objects, table.type with
+      | [], _ => some (.nil, none)
+      | object :: _, .set => (element position object).map fun element => (.cons element .nil, none)
+      | found, .bag => (elements position found).map fun elements => (.cons (Term.list elements) .nil, none)
   | .insert objects =>
-      if table.owner == requester then some (.atom "true", some (Kernel.foldl (fun objects object => put object objects) table.objects objects))
+      if table.owner == requester then some (.atom "true", some (Kernel.foldl (insert table.type) table.objects objects))
       else none
   | .insertNew objects =>
       if table.owner == requester then
         if Kernel.any objects fun object => Kernel.any table.objects (keyed (key object)) then
           some (.atom "false", none)
-        else some (.atom "true", some (Kernel.foldl (fun objects object => put object objects) table.objects objects))
+        else some (.atom "true", some (Kernel.foldl (insert table.type) table.objects objects))
       else none
   | .updateElement key updates =>
       if table.owner == requester then
-        match Kernel.find? (keyed key) table.objects, updates with
-        | none, _ => some (.atom "false", none)
-        | some object, some updates =>
+        match table.type, Kernel.find? (keyed key) table.objects, updates with
+        | .bag, _, _ => none
+        | .set, none, _ => some (.atom "false", none)
+        | .set, some object, some updates =>
             if Kernel.all updates (fun change => within (size object) change.1) then some (.atom "true", some (put (update updates object) table.objects))
             else none
-        | some _, none => none
+        | .set, some _, none => none
       else none
   | .delete key =>
       if table.owner == requester then some (.atom "true", some (Kernel.filter (!keyed key ·) table.objects))
@@ -1313,10 +1348,10 @@ theorem State.forgetMonitor_cases {holds : State → Prop} {state : State} (watc
           | some (reply, none) => .reply (.cons reply .nil) state
           | none => .reply .nil state
       | none => .reply .nil state
-  | .etsNew name =>
+  | .etsNew name type =>
       let (reference, state) := state.allocate processId
       .reply (.reference reference) { state with
-        tables := SortBy.insert (·.reference) refBefore { reference, owner := processId, name } state.tables }
+        tables := SortBy.insert (·.reference) refBefore { reference, owner := processId, name, type } state.tables }
   | .ets reference op =>
       match Kernel.find? (·.reference == reference) state.tables with
       | some table =>
