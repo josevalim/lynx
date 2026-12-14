@@ -259,13 +259,24 @@ inductive TableType where
   | duplicateBag
 deriving Repr
 
+/-- Which processes other than its owner may use an ETS table, as `ets:new/2`
+fixes it. Its owner reads and writes it whatever its access. -/
+inductive TableAccess where
+  /-- Every process reads and writes the table. -/
+  | «public»
+  /-- Every process reads the table. -/
+  | «protected»
+  /-- No other process reads or writes the table. -/
+  | «private»
+deriving Repr
+
 /-- An operation on an ETS table, its objects tuples keyed by their first
 element, compared exactly (`erl_db.c`, `erl_db_hash.c`). -/
 inductive EtsOp where
   /-- Insert objects, replying `true`: in a `set`, each replacing the object
   with its key, in a `bag`, each after the objects with its key, unless one
-  is exactly equal to it, and in a `duplicate_bag`, each after them. Only the
-  owner of a protected table writes it. -/
+  is exactly equal to it, and in a `duplicate_bag`, each after them, when the
+  table's access lets the requester write it. -/
   | insert (objects : List Term)
   /-- Insert objects, as `insert` does, unless the table holds an object with
   the key of one of them, replying whether it inserted them. -/
@@ -363,14 +374,14 @@ inductive Request where
   or `[]` when the reference names no array, the index is not in it, or a value
   is not in its range, which raise `badarg`. -/
   | atomics (reference : List Nat) (op : AtomicsOp)
-  /-- Create an ETS table of a type, owned by the requester, replying its
-  reference, the requester's next one. The table is deleted when its owner
-  exits. -/
-  | etsNew (name : String) (type : TableType)
+  /-- Create an ETS table of a type and access, owned by the requester,
+  replying its reference, the requester's next one. The table is deleted when
+  its owner exits. -/
+  | etsNew (name : String) (type : TableType) (access : TableAccess)
   /-- Do an operation on an ETS table, as one step that every process sees at
   once. Replies `[Reply]`, or `[]` when the reference names no table, the
-  operation writes a table the requester does not own, or `Table.apply`
-  rejects it otherwise, which raise `badarg`. -/
+  table's access does not let the requester read or write it as the operation
+  does, or `Table.apply` rejects it otherwise, which raise `badarg`. -/
   | ets (reference : List Nat) (op : EtsOp)
   /-- Keep a state in the requester's environment (`Environment.recorded`) for
   a law's checks to read at the end of a run, replying `ok`. No other process
@@ -935,5 +946,20 @@ instance : LawfulBEq TableType where
   rfl {type} := by
     change TableType.beq type type = true
     cases type <;> simp [TableType.beq]
+
+/-- Compare table accesses in evaluation. -/
+def TableAccess.beq : TableAccess → TableAccess → Bool
+  | .«public», .«public» | .«protected», .«protected» | .«private», .«private» => true
+  | _, _ => false
+
+instance : BEq TableAccess := ⟨TableAccess.beq⟩
+
+instance : LawfulBEq TableAccess where
+  eq_of_beq {first second} equal := by
+    change TableAccess.beq first second = true at equal
+    cases first <;> cases second <;> simp_all [TableAccess.beq]
+  rfl {access} := by
+    change TableAccess.beq access access = true
+    cases access <;> simp [TableAccess.beq]
 
 end Lynx

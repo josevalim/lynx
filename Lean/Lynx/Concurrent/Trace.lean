@@ -155,12 +155,16 @@ private def showRequest (processId : PID) (reply : Option Term) : Request → St
       match reply with
       | some (.cons value .nil) => s!"{showPid processId} {shown}, getting {showTerm value}"
       | _ => s!"{showPid processId} {shown}, raising badarg"
-  | .etsNew name type =>
+  | .etsNew name type access =>
       let type := match type with
         | .set => "set"
         | .bag => "bag"
         | .duplicateBag => "duplicate_bag"
-      s!"{showPid processId} creates ETS {type} {name}: {showReply reply}"
+      let access := match access with
+        | .«public» => "public"
+        | .«protected» => "protected"
+        | .«private» => "private"
+      s!"{showPid processId} creates ETS {access} {type} {name}: {showReply reply}"
   | .ets reference op =>
       let table := showReference reference
       let shown := match op with

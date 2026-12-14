@@ -902,7 +902,7 @@ private theorem State.Kept.request {ok : Allowed} {base : State} {except : PID â
     dsimp only
     repeat' split
     all_goals exact good
-  | etsNew name type =>
+  | etsNew name type access =>
     unfold State.request
     dsimp only
     exact good.allocate processId

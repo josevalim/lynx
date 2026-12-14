@@ -5,9 +5,11 @@ public import Lynx.Term
 @[expose] public section
 
 /-! ETS tables, modeled after `erl_db.c` in OTP: only a `set`, `bag` or
-`duplicate_bag` of tuples keyed by their first element, compared exactly, that
-only their owner writes (`protected`), as `new/2` creates with options that
-only tune its performance.
+`duplicate_bag` of tuples keyed by their first element, compared exactly, as
+`new/2` creates with options that only tune its performance or choose its
+access: its owner reads and writes it, and other processes read and write it
+when it is `public`, only read it when it is `protected`, and neither when it
+is `private`.
 Each operation is one step every process sees at once. A table is deleted when
 its owner exits, as it has no heir. Tables are named only by the references
 `new/2` replies. -/
@@ -15,35 +17,42 @@ its owner exits, as it has no heir. Tables are named only by the references
 namespace Lynx.Ets
 
 /-- The options of `new/2`, as `ets_new_2` reads them: `none` when OTP rejects
-them, which raises `badarg`, `some (some type)` when the table they make is a
-protected `set`, `bag` or `duplicate_bag` keyed by its first element and
-without an heir, and `some none` otherwise. Options that only tune
+them, which raises `badarg`, `some (some (type, access))` when the table they
+make is a `set`, `bag` or `duplicate_bag` keyed by its first element, without
+a name or an heir, and `some none` otherwise. Options that only tune
 performance are accepted and change nothing, as do `set` and `protected`, so a
 type or access given before them stays. `type` is the last type given, `none`
-when it is not modeled, `tree` whether it is `ordered_set`, and `locks` whether
-the last `write_concurrency` fixes the number of locks, which OTP rejects for
-it, `other` whether another access or a name was given, and `keypos` and
-`heir` whether the last key position and heir given are not the defaults. -/
-def options (type : Option TableType) (tree locks other keypos heir : Bool) : Term → Option (Option TableType)
-  | .nil => if tree && locks then none else some (if other || keypos || heir then none else type)
+when it is not modeled, `tree` whether it is `ordered_set`, `access` the last
+of `public` and `private` given, `protected` until then, `locks` whether the
+last `write_concurrency` fixes the number of locks, which OTP rejects for an
+`ordered_set` whatever its access, `named` whether a name was given, and
+`keypos` and `heir` whether the last key position and heir given are not the
+defaults. -/
+def options (type : Option TableType) (access : TableAccess) (tree locks named keypos heir : Bool) :
+    Term → Option (Option (TableType × TableAccess))
+  | .nil =>
+      if tree && locks then none
+      else some (if named || keypos || heir then none else type.map (·, access))
   | .cons option rest =>
       match option with
-      | .atom "set" | .atom "protected" | .atom "compressed" => options type tree locks other keypos heir rest
-      | .atom "bag" => options (some .bag) false locks other keypos heir rest
-      | .atom "duplicate_bag" => options (some .duplicateBag) false locks other keypos heir rest
-      | .atom "ordered_set" => options none true locks other keypos heir rest
-      | .atom "public" | .atom "private" | .atom "named_table" => options type tree locks true keypos heir rest
+      | .atom "set" | .atom "protected" | .atom "compressed" => options type access tree locks named keypos heir rest
+      | .atom "bag" => options (some .bag) access false locks named keypos heir rest
+      | .atom "duplicate_bag" => options (some .duplicateBag) access false locks named keypos heir rest
+      | .atom "ordered_set" => options none access true locks named keypos heir rest
+      | .atom "public" => options type .«public» tree locks named keypos heir rest
+      | .atom "private" => options type .«private» tree locks named keypos heir rest
+      | .atom "named_table" => options type access tree locks true keypos heir rest
       | .tuple ⟨[.atom "keypos", .integer position]⟩ =>
-          if 1 ≤ position ∧ position < 2 ^ 59 then options type tree locks other (position != 1) heir rest else none
+          if 1 ≤ position ∧ position < 2 ^ 59 then options type access tree locks named (position != 1) heir rest else none
       | .tuple ⟨[.atom "write_concurrency", .atom "true"]⟩ | .tuple ⟨[.atom "write_concurrency", .atom "false"]⟩
-      | .tuple ⟨[.atom "write_concurrency", .atom "auto"]⟩ => options type tree false other keypos heir rest
+      | .tuple ⟨[.atom "write_concurrency", .atom "auto"]⟩ => options type access tree false named keypos heir rest
       | .tuple ⟨[.atom "write_concurrency", .tuple ⟨[.atom "debug_hash_fixed_number_of_locks", .integer count]⟩]⟩ =>
-          if 1 ≤ count ∧ count ≤ 32768 then options type tree true other keypos heir rest else none
+          if 1 ≤ count ∧ count ≤ 32768 then options type access tree true named keypos heir rest else none
       | .tuple ⟨[.atom "read_concurrency", .atom "true"]⟩ | .tuple ⟨[.atom "read_concurrency", .atom "false"]⟩
       | .tuple ⟨[.atom "decentralized_counters", .atom "true"]⟩
-      | .tuple ⟨[.atom "decentralized_counters", .atom "false"]⟩ => options type tree locks other keypos heir rest
-      | .tuple ⟨[.atom "heir", .atom "none"]⟩ => options type tree locks other keypos false rest
-      | .tuple ⟨[.atom "heir", .pid _]⟩ | .tuple ⟨[.atom "heir", .pid _, _]⟩ => options type tree locks other keypos true rest
+      | .tuple ⟨[.atom "decentralized_counters", .atom "false"]⟩ => options type access tree locks named keypos heir rest
+      | .tuple ⟨[.atom "heir", .atom "none"]⟩ => options type access tree locks named keypos false rest
+      | .tuple ⟨[.atom "heir", .pid _]⟩ | .tuple ⟨[.atom "heir", .pid _, _]⟩ => options type access tree locks named keypos true rest
       | _ => none
   | _ => none
 
@@ -59,8 +68,9 @@ def objects : Term → Option (List Term)
   | other => objectList other
 
 /-- The reply of an operation on a table: `badarg` when the reference names no
-table, the operation writes a table the requester does not own, or updates
-elements of a `bag`, a `duplicate_bag` or ones OTP rejects. -/
+table, the table's access does not let the requester read or write it as the
+operation does, or the operation updates elements of a `bag`, a
+`duplicate_bag` or ones OTP rejects. -/
 def answer (reply : Term) : Result :=
   match reply with
   | .cons reply _ => .ok reply
@@ -118,9 +128,9 @@ open Lynx Lynx.Ets
 /-- Create a table, owned by the caller, returning its reference. A name that
 is not an atom, or options OTP rejects, raise `badarg`. -/
 def «new/2» (_ : Dispatcher) (name options : Term) : Result :=
-  match name, Lynx.Ets.options (some .set) false false false false false options with
-  | .atom name, some (some type) => .request (.etsNew name type) .ok
-  | .atom _, some none => .error (Exception.exhaustedBy "ETS tables other than protected sets, bags or duplicate bags keyed by their first element, without a name or an heir, are not modeled")
+  match name, Lynx.Ets.options (some .set) .«protected» false false false false false options with
+  | .atom name, some (some (type, access)) => .request (.etsNew name type access) .ok
+  | .atom _, some none => .error (Exception.exhaustedBy "ETS tables other than sets, bags or duplicate bags keyed by their first element, without a name or an heir, are not modeled")
   | _, _ => .error (.error (.atom "badarg"))
 
 /-- Insert an object, or a list of them, returning `true`: in a `set`, each
