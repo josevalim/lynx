@@ -40,6 +40,16 @@ signals, its parked monitor signal, and the phases of a process that ended. -/
     | some exiting => 2 * (exiting.links.length + exiting.downs.length) + 1
     | none => process.dyingWeight
 
+/-- The steps a table has left: its owner may still end and leave it to its
+heir, which then owns it. -/
+@[expose] def Table.weight (table : Table) : Nat :=
+  match table.heir with
+  | some (heir, _) => if heir == table.owner then 1 else 3
+  | none => 1
+
+/-- The weight of a list of tables. -/
+@[expose] def tablesWeight (tables : List Table) : Nat := (tables.map Table.weight).sum
+
 /-- The weight of a list of records. -/
 @[expose] def recordsWeight (records : List (PID × ProcessState)) : Nat := (records.map (·.2.weight)).sum
 
@@ -48,7 +58,7 @@ have left: a timer fires and its message is then handled, and an update
 becomes visible. -/
 @[expose] def State.weight (state : State) : Nat :=
   recordsWeight state.processes + 2 * state.timers.length + (if state.persistent.staged.isSome then 1 else 0) +
-    state.tables.length
+    tablesWeight state.tables
 
 /-! ### Records -/
 
@@ -423,13 +433,130 @@ theorem State.weight_linkPhase {state next : State} {processId target : PID}
     · simp at phase
   · simp at phase
 
+/-- Removing a table lowers the weight of a list of tables. -/
+private theorem tablesWeight_filter_lt {tables : List Table} {table : Table} (mem : table ∈ tables)
+    (keep : Table → Bool) (dropped : keep table = false) :
+    tablesWeight (tables.filter keep) < tablesWeight tables := by
+  induction tables with
+  | nil => cases mem
+  | cons first rest ih =>
+    have positive : ∀ table : Table, 0 < table.weight := by
+      intro table; unfold Table.weight; split
+      · split <;> omega
+      · omega
+    have le := sum_filter_le Table.weight keep rest
+    simp only [tablesWeight, List.filter_cons, List.map_cons, List.sum_cons] at ih le ⊢
+    rcases List.mem_cons.mp mem with rfl | inside
+    · simp only [dropped, Bool.false_eq_true, ↓reduceIte]; have := positive table; omega
+    · have := ih inside
+      split <;> (try simp only [List.map_cons, List.sum_cons]) <;> omega
+
+/-- Changing tables without raising any table's weight keeps their weight or lowers it. -/
+private theorem tablesWeight_map_le (tables : List Table) (change : Table → Table)
+    (lighter : ∀ table, (change table).weight ≤ table.weight) :
+    tablesWeight (tables.map change) ≤ tablesWeight tables := by
+  induction tables with
+  | nil => simp [tablesWeight]
+  | cons first rest ih =>
+    have := lighter first
+    simp only [tablesWeight, List.map_map, List.map_cons, List.sum_cons] at ih ⊢
+    simp only [Function.comp_def] at ih ⊢
+    omega
+
+/-- Changing tables, one of them to a lighter one and none to a heavier one,
+lowers their weight by the difference. -/
+private theorem tablesWeight_map_lt {tables : List Table} {table : Table} (mem : table ∈ tables)
+    (change : Table → Table) (lighter : ∀ table, (change table).weight ≤ table.weight)
+    (lower : (change table).weight + 2 ≤ table.weight) :
+    tablesWeight (tables.map change) + 2 ≤ tablesWeight tables := by
+  induction tables with
+  | nil => cases mem
+  | cons first rest ih =>
+    have rest' := tablesWeight_map_le rest change lighter
+    simp only [tablesWeight, List.map_map, List.map_cons, List.sum_cons, Function.comp_def] at ih rest' ⊢
+    rcases List.mem_cons.mp mem with rfl | inside
+    · omega
+    · have := ih inside; have := lighter first; omega
+
 /-- Deleting a table lowers the weight. -/
 private theorem State.weight_release {state : State} {table : Table} (mem : table ∈ state.tables) :
     (state.release table.reference).weight < state.weight := by
-  have shorter : (state.tables.filter (·.reference != table.reference)).length < state.tables.length :=
-    List.length_filter_lt_length_iff_exists.mpr ⟨table, mem, by simp⟩
+  have shorter := tablesWeight_filter_lt mem (·.reference != table.reference) (by simp)
   simp only [State.release, State.weight, Kernel.filter_eq]
   omega
+
+/-- A table given to its heir is lighter, and no other is heavier. -/
+private theorem Table.weight_inherit (table : Table) (processId : PID) :
+    (table.inherit processId).weight ≤ table.weight ∧
+      (∀ heir gift, table.heir = some (heir, gift) → table.owner = processId → heir ≠ processId →
+        (table.inherit processId).weight + 2 ≤ table.weight) := by
+  unfold Table.inherit
+  cases found : table.heir with
+  | none => simp
+  | some pair =>
+    obtain ⟨heir, gift⟩ := pair
+    simp only
+    split
+    · rename_i changes
+      simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq] at changes
+      have differ : (heir == processId) = false := by simp [changes.2]
+      simp only [Table.weight, found, beq_self_eq_true, ↓reduceIte, changes.1, differ, Bool.false_eq_true]
+      refine ⟨by omega, fun heir' gift' same _ _ => ?_⟩
+      simp only [Option.some.injEq, Prod.mk.injEq] at same
+      obtain ⟨rfl, rfl⟩ := same
+      omega
+    · rename_i keeps
+      refine ⟨Nat.le_refl _, fun heir' gift' same owner differ => ?_⟩
+      simp only [Option.some.injEq, Prod.mk.injEq] at same
+      obtain ⟨rfl, rfl⟩ := same
+      simp [owner, differ] at keeps
+
+/-- A process ending gives a table it owns to its heir, or deletes it,
+lowering the weight. -/
+private theorem State.weight_bequeath {state : State} {processId : PID} {reference : List Nat}
+    (owned : Kernel.any state.tables (fun table => table.reference == reference && table.owner == processId) = true) :
+    (state.bequeath processId reference).weight < state.weight := by
+  have found : ∃ table, Kernel.find? (·.reference == reference) state.tables = some table := by
+    simp only [Kernel.find?_eq, Kernel.any_eq, List.any_eq_true, Bool.and_eq_true] at owned ⊢
+    obtain ⟨table, mem, same, _⟩ := owned
+    exact Option.isSome_iff_exists.mp (List.find?_isSome.mpr ⟨table, mem, same⟩)
+  obtain ⟨table, found⟩ := found
+  have mem := List.mem_of_find?_eq_some (by simpa [Kernel.find?_eq] using found)
+  have same := List.find?_some (by simpa [Kernel.find?_eq] using found)
+  simp only [beq_iff_eq] at same
+  subst same
+  have released := State.weight_release mem
+  unfold State.bequeath
+  rw [found]
+  dsimp only
+  split
+  · rename_i heir gift heirOf
+    split
+    · rename_i inherits
+      simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, beq_iff_eq] at inherits
+      obtain ⟨⟨owner, inherits⟩, running⟩ := inherits
+      have lighter := tablesWeight_map_lt mem (fun other : Table =>
+        if other.reference == table.reference then other.inherit processId else other)
+        (fun other => by
+          split
+          · exact (Table.weight_inherit other processId).1
+          · exact Nat.le_refl _)
+        (by simp only [beq_self_eq_true, ↓reduceIte]
+            exact (Table.weight_inherit table processId).2 heir gift heirOf owner inherits)
+      have inherited : ({ state with tables := Kernel.map (fun other : Table =>
+          if other.reference == table.reference then other.inherit processId else other) state.tables } : State).weight + 2
+            ≤ state.weight := by
+        simp only [State.weight, Kernel.map_eq]; omega
+      split
+      · rename_i gift'
+        have sent := ({ state with tables := Kernel.map (fun other : Table =>
+          if other.reference == table.reference then other.inherit processId else other) state.tables } : State).weight_send
+          processId heir (.message (Table.transfer table.reference processId gift'))
+        simp only [Signal.weight] at sent
+        omega
+      · omega
+    · exact released
+  · exact released
 
 /-- Inserting a PID adds one. -/
 private theorem length_insertPid (processId : PID) : ∀ pids : List PID, (insertPid processId pids).length = pids.length + 1
@@ -558,7 +685,7 @@ private theorem State.weight_eagerLinks (processId : PID) (reason : Term) :
       omega
     · exact Nat.le_refl _
 
-/-- The record of a process ending once it deleted its tables is lighter. -/
+/-- The record of a process ending once its tables are gone is lighter. -/
 private theorem ProcessState.weight_terminated (process : ProcessState) (keep : Entry → Bool) (reason : Term)
     (insert : List PID → PID × Option Nat → List PID) (grows : ∀ links link, (insert links link).length ≤ links.length + 1)
     (dying : process.dying.isSome) (live : process.exiting = none) :
@@ -573,7 +700,7 @@ private theorem ProcessState.weight_terminated (process : ProcessState) (keep : 
     Option.isSome_none, Bool.false_eq_true, ↓reduceIte, List.length_nil, Nat.zero_add] at queue links ⊢
   split <;> omega
 
-/-- A process ending once it deleted its tables lowers the weight. -/
+/-- A process ending once its tables are gone lowers the weight. -/
 private theorem State.weight_terminate_dying {state : State} {processId : PID} {process : ProcessState} {reason : Term}
     (found : state.record processId = some process) (dying : process.dying.isSome)
     (live : process.exiting = none) :
@@ -593,8 +720,8 @@ private theorem State.weight_terminate_dying {state : State} {processId : PID} {
     · rw [length_insertPid]; exact Nat.le_refl _
     · omega
   · have timers := List.length_filter_le (·.destination != processId) state.timers
-    have tables := List.length_filter_le (·.owner != processId) state.tables
-    simp only [State.weight, Kernel.filter_eq] at timers tables ⊢
+    have tables := sum_filter_le Table.weight (·.owner != processId) state.tables
+    simp only [State.weight, tablesWeight, Kernel.filter_eq] at timers tables ⊢
     omega
 
 /-- A phase sending a `DOWN` or answering a request lowers the weight. -/
@@ -651,12 +778,8 @@ private theorem State.weight_releasePhase {state next : State} {processId : PID}
   · split at phase
     · rename_i owned
       simp only [Option.some.injEq] at phase; subst phase
-      simp only [Bool.and_eq_true, Kernel.any_eq, List.any_eq_true] at owned
-      obtain ⟨table, mem, same⟩ := owned.2
-      simp only [beq_iff_eq] at same
-      have := State.weight_release (state := state) (table := table) mem
-      rw [same.1] at this
-      exact this
+      simp only [Bool.and_eq_true] at owned
+      exact State.weight_bequeath owned.2
     · simp at phase
   · simp at phase
 

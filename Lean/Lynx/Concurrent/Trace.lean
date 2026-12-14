@@ -155,7 +155,7 @@ private def showRequest (processId : PID) (reply : Option Term) : Request → St
       match reply with
       | some (.cons value .nil) => s!"{showPid processId} {shown}, getting {showTerm value}"
       | _ => s!"{showPid processId} {shown}, raising badarg"
-  | .etsNew name type access =>
+  | .etsNew name type access heir =>
       let type := match type with
         | .set => "set"
         | .bag => "bag"
@@ -164,7 +164,10 @@ private def showRequest (processId : PID) (reply : Option Term) : Request → St
         | .«public» => "public"
         | .«protected» => "protected"
         | .«private» => "private"
-      s!"{showPid processId} creates ETS {access} {type} {name}: {showReply reply}"
+      let heir := match heir with
+        | some (pid, _) => s!" with heir {showPid pid}"
+        | none => ""
+      s!"{showPid processId} creates ETS {access} {type} {name}{heir}: {showReply reply}"
   | .ets reference op =>
       let table := showReference reference
       let shown := match op with
@@ -175,10 +178,19 @@ private def showRequest (processId : PID) (reply : Option Term) : Request → St
         | .updateElement key _ => s!"updates elements of {showTerm key} in {table}"
         | .delete key => s!"deletes {showTerm key} from {table}"
         | .deleteObject object => s!"deletes {showTerm object} from {table}"
-        | .protect none => s!"sets the options of {table}"
-        | .protect (some .«public») => s!"makes {table} public"
-        | .protect (some .«protected») => s!"makes {table} protected"
-        | .protect (some .«private») => s!"makes {table} private"
+        | .protect access heir =>
+            let access := match access with
+              | some .«public» => [s!"makes {table} public"]
+              | some .«protected» => [s!"makes {table} protected"]
+              | some .«private» => [s!"makes {table} private"]
+              | none => []
+            let heir := match heir with
+              | some (some (pid, _)) => [s!"names {showPid pid} heir of {table}"]
+              | some none => [s!"leaves {table} without an heir"]
+              | none => []
+            match access ++ heir with
+            | [] => s!"sets the options of {table}"
+            | shown => " and ".intercalate shown
         | .drop => s!"deletes table {table}"
       match reply with
       | some (.cons value .nil) => s!"{showPid processId} {shown}, getting {showTerm value}"
@@ -222,7 +234,7 @@ private def showStep : Event → Option String
   | .exit processId reason => some s!"{showPid processId} exits with {showTerm reason}"
   | .request processId query reply => some (showRequest processId reply query)
   | .handle receiver entry => some (showHandle receiver entry)
-  | .phase processId => some s!"{showPid processId}, which ended, signals its links, watchers or requesters"
+  | .phase processId => some s!"{showPid processId}, which ended, signals its links, watchers or requesters, or gives a table to its heir or deletes it"
   | .unpark processId => some s!"{showPid processId}'s monitor signal is sent"
   | .fire reference => some s!"timer {showReference reference} fires"
   | .commit owner => some s!"the persistent term update of {showPid owner} becomes visible"

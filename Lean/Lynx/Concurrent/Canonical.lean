@@ -137,7 +137,8 @@ def atomics (array : Atomics) : m Atomics :=
 /-- An ETS table, renamed. -/
 def table (table : Table) : m Table :=
   return { table with reference := ← names.ref table.reference, owner := ← names.pid table.owner,
-                      objects := ← terms names table.objects }
+                      objects := ← terms names table.objects,
+                      heir := ← table.heir.mapM fun (pid, data) => return (← names.pid pid, ← data.mapM (term names)) }
 
 /-- A state, renamed. -/
 def state (state : StateKey) : m StateKey :=
@@ -364,7 +365,8 @@ def state (points : Collected) (state : StateKey) : Collected :=
     update.value.elim points points.term
   let points := state.atomics.foldl (init := points) fun points array => points.ref array.reference
   let points := state.tables.foldl (init := points) fun points table =>
-    ((points.ref table.reference).pid table.owner).terms table.objects
+    let points := ((points.ref table.reference).pid table.owner).terms table.objects
+    table.heir.elim points fun (pid, data) => data.elim (points.pid pid) (points.pid pid).term
   state.published.foldl (init := points) fun points (pid, published) => (points.pid pid).term published
 
 def key (points : Collected) (key : Key) : Collected :=
@@ -1250,8 +1252,21 @@ theorem atomics_undoes (undoes : Undoes check names) (a a' : Atomics) (found : a
 theorem table_undoes (undoes : Undoes check names) (t t' : Table) (found : table check t = some t') :
     Id.run (table names t') = t := by
   simp only [table, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at found
-  obtain ⟨reference, inner, owner, inner', objects, inner'', rfl⟩ := found
-  simp [table, undoes.ref _ _ inner, undoes.pid _ _ inner', terms_undoes undoes _ _ inner'']
+  obtain ⟨reference, inner, owner, inner', objects, inner'', heir, heirFound, rfl⟩ := found
+  have heir := optionMapM_undoes
+    (g := fun x => ((names.pid x.1 : PID), x.2.map (term names ·)))
+    (fun ⟨p, d⟩ b found => by
+      simp only [Option.bind_eq_some_iff, Option.some.injEq] at found
+      obtain ⟨p', inner, d', inner', rfl⟩ := found
+      have data := optionMapM_undoes (term_undoes undoes) inner'
+      simp only [Id.run] at *
+      exact Prod.ext (undoes.pid _ _ inner) data) heirFound
+  have reference := undoes.ref _ _ inner
+  have owner := undoes.pid _ _ inner'
+  have objects := terms_undoes undoes _ _ inner''
+  simp only [table, Id.run_bind, Id.run_pure, option_idRun_mapM]
+  simp only [Id.run] at *
+  simp [reference, owner, objects, heir]
 
 theorem state_undoes (undoes : Undoes check names) (s s' : StateKey) (found : state check s = some s') :
     Id.run (state names s') = s := by

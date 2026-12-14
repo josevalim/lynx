@@ -299,9 +299,10 @@ inductive EtsOp where
   | delete (key : Term)
   /-- Delete the objects exactly equal to an object, replying `true`. -/
   | deleteObject (object : Term)
-  /-- Set the table's access, if given, replying `true`, when the requester
-  owns the table (`ets_setopts_2`). -/
-  | protect (access : Option TableAccess)
+  /-- Set the table's access and its heir, each if given, replying `true`,
+  when the requester owns the table (`ets_setopts_2`). An heir is a process,
+  and the data sent with the table, if any, or `none`. -/
+  | protect (access : Option TableAccess) (heir : Option (Option (PID × Option Term)))
   /-- Delete the table, replying `true`. -/
   | drop
 deriving Repr
@@ -377,10 +378,10 @@ inductive Request where
   or `[]` when the reference names no array, the index is not in it, or a value
   is not in its range, which raise `badarg`. -/
   | atomics (reference : List Nat) (op : AtomicsOp)
-  /-- Create an ETS table of a type and access, owned by the requester,
-  replying its reference, the requester's next one. The table is deleted when
-  its owner exits. -/
-  | etsNew (name : String) (type : TableType) (access : TableAccess)
+  /-- Create an ETS table of a type and access, owned by the requester, with
+  an heir and the data sent with the table, if any, replying its reference,
+  the requester's next one. -/
+  | etsNew (name : String) (type : TableType) (access : TableAccess) (heir : Option (PID × Option Term))
   /-- Do an operation on an ETS table, as one step that every process sees at
   once. Replies `[Reply]`, or `[]` when the reference names no table, the
   table's access does not let the requester read or write it as the operation

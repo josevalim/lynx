@@ -195,7 +195,12 @@ private theorem releasePhase (distinct : state.Distinct) {processId : PID} {refe
     (phase : state.releasePhase processId reference = some next) : next.Distinct := by
   unfold State.releasePhase at phase
   repeat' split at phase
-  all_goals first | (simp only [Option.some.injEq] at phase; subst phase; exact distinct.tables _) | simp at phase
+  all_goals first
+    | (simp only [Option.some.injEq] at phase; subst phase
+       unfold State.bequeath State.release
+       repeat' split
+       all_goals first | exact distinct | exact distinct.tables _ | exact (distinct.tables _).send _ _ _)
+    | simp at phase
 
 end State.Distinct
 
@@ -341,7 +346,7 @@ private theorem request (distinct : state.Distinct) (processId : PID) {β : Type
     simp only [State.request]
     repeat' split
     all_goals first | exact distinct | exact distinct.atomics _
-  | etsNew name type access =>
+  | etsNew name type access heir =>
     simp only [State.request]
     generalize state.allocate processId = pair at allocated ⊢
     obtain ⟨reference, after⟩ := pair
@@ -1245,7 +1250,7 @@ private theorem request (changed : state.Changes processId related state') (unse
     obtain ⟨same, allocated⟩ := changed.allocate differ
     rw [same, allocated.sameAtomics]
     exact ⟨rfl, allocated.atomics _⟩
-  | etsNew name type access =>
+  | etsNew name type access heir =>
     simp only [State.request]
     obtain ⟨same, allocated⟩ := changed.allocate differ
     rw [same, allocated.sameTables]
@@ -1384,14 +1389,21 @@ private theorem phase (changed : state.Changes processId related state') (unseen
       · exact .none
   · exact .none
 
-private theorem releasePhase (changed : state.Changes processId related state') {other : PID}
-    (differ : other ≠ processId) (reference : List Nat) :
+private theorem releasePhase (changed : state.Changes processId related state') (unseen : Unnoticed related)
+    {other : PID} (differ : other ≠ processId) (reference : List Nat) :
     Option.Rel (State.Changes processId related) (state.releasePhase other reference)
       (state'.releasePhase other reference) := by
-  simp only [State.releasePhase, State.release, changed.record_other differ, changed.sameTables]
+  simp only [State.releasePhase, changed.record_other differ, changed.sameTables]
   split
   · split
-    · exact .some (changed.tables _)
+    · refine .some ?_
+      unfold State.bequeath State.release
+      simp only [changed.sameTables, changed.running unseen]
+      repeat' split
+      all_goals first
+        | exact changed
+        | exact changed.tables _
+        | exact (changed.tables _).send unseen (fun same => absurd same differ) fun same => absurd same differ
     · exact .none
   · exact .none
 
@@ -1747,7 +1759,7 @@ private theorem Config.step_changed {state state' : State} {tasks : List (PID ×
   | release other reference =>
     by_cases same : other = processId
     · subst same; exact (quiet (target := other) (.inr (.inr rfl))).elim
-    · exact kept (changed.releasePhase same reference) (fun _ found => within.releasePhase found)
+    · exact kept (changed.releasePhase unseen same reference) (fun _ found => within.releasePhase found)
         (fun _ found => within'.releasePhase found) step
   | unpark other =>
     simp only [Config.stepOf, Option.bind_eq_some_iff] at step
@@ -3102,7 +3114,7 @@ private theorem requestSelf
     obtain ⟨same, allocated⟩ := allocated
     rw [same, allocated.sameAtomics]
     exact ⟨rfl, allocated.atomics _⟩
-  | etsNew name type access =>
+  | etsNew name type access heir =>
     simp only [State.request]
     obtain ⟨same, allocated⟩ := allocated
     rw [same, allocated.sameTables]
@@ -3709,7 +3721,21 @@ private theorem Config.stepOf_staged {state raw : State} {tasks tasks₁ : List 
     repeat' split at phase
     all_goals simp only [Option.some.injEq, reduceCtorEq] at phase
     subst phase
-    exact staged
+    have kept : ∀ (base : State) (tables : List Table) (source target : PID) (signal : Signal),
+        (({ base with tables } : State).send source target signal).persistent = base.persistent := by
+      intro base tables source target signal
+      have sent := (Realizes.send ({ base with tables } : State) source target signal).persistent
+      have unshared : (State.sendEffect ({ base with tables } : State) source target signal).Leaves .persistent := by
+        unfold State.sendEffect; unshared
+      rw [unshared.persistent_getD] at sent
+      exact sent
+    revert staged
+    unfold State.bequeath State.release
+    repeat' split
+    all_goals first
+      | exact id
+      | (intro staged; exact staged)
+      | (intro staged; simp only [State.normalize_persistent, kept] at staged; exact staged)
   | unpark other =>
     obtain ⟨-, -, -, step⟩ := Config.stepOf_unpark step
     simp only [Config.running.injEq] at step
@@ -5631,7 +5657,12 @@ private theorem releasePhase (unborn : state.Unborn) {processId : PID} {referenc
     (phase : state.releasePhase processId reference = some next) : next.Unborn := by
   unfold State.releasePhase at phase
   repeat' split at phase
-  all_goals first | (simp only [Option.some.injEq] at phase; subst phase; exact unborn.tables _) | simp at phase
+  all_goals first
+    | (simp only [Option.some.injEq] at phase; subst phase
+       unfold State.bequeath State.release
+       repeat' split
+       all_goals first | exact unborn | exact unborn.tables _ | exact (unborn.tables _).send _ _ _)
+    | simp at phase
 
 private theorem allocated (unborn : state.Unborn) (processId : PID) : (state.allocate processId).2.Unborn :=
   State.Unborn.same (change := fun process => { process with refCounter := process.refCounter + 1 }) unborn
@@ -5779,7 +5810,7 @@ private theorem request (unborn : state.Unborn) (processId : PID) {β : Type} (n
     simp only [State.request]
     repeat' split
     all_goals first | exact unborn | exact unborn.atomics _
-  | etsNew name type access =>
+  | etsNew name type access heir =>
     simp only [State.request]
     generalize state.allocate processId = pair at allocated ⊢
     obtain ⟨reference, after⟩ := pair
@@ -6368,7 +6399,12 @@ private theorem releasePhase (covers : state.Covers watcher reference count) {pr
     next.Covers watcher reference count := by
   unfold State.releasePhase at phase
   repeat' split at phase
-  all_goals first | (simp only [Option.some.injEq] at phase; subst phase; exact covers.tables _) | simp at phase
+  all_goals first
+    | (simp only [Option.some.injEq] at phase; subst phase
+       unfold State.bequeath State.release
+       repeat' split
+       all_goals first | exact covers | exact covers.tables _ | exact (covers.tables _).send _ _ _)
+    | simp at phase
 
 private theorem allocated (covers : state.Covers watcher reference count) (processId : PID) :
     (state.allocate processId).2.Covers watcher reference count :=
@@ -6488,7 +6524,7 @@ private theorem request (covers : state.Covers watcher reference count) (shape :
     simp only [State.request]
     repeat' split
     all_goals first | exact covers | exact covers.atomics _
-  | etsNew name type access =>
+  | etsNew name type access heir =>
     simp only [State.request]
     exact allocated.tables _
   | ets reference' op =>

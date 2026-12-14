@@ -1443,14 +1443,26 @@ private theorem Config.Fresh.step {elapsed : PID → Nat → Nat} {config next :
     | release processId reference =>
       simp only [Config.stepOf, Option.map_eq_some_iff, Prod.mk.injEq] at found
       obtain ⟨phased, phase, -, rfl⟩ := found
-      have same : phased.processes = state.processes := by
+      -- Changing only the tables keeps every record.
+      have tablesOnly : ∀ (base : State) (tables : List Table),
+          base.KeepsLive { base with tables } fun _ => False := fun base tables processId' _ process found' live =>
+        ⟨process, found', live, rfl⟩
+      have keeps : state.KeepsLive phased fun _ => False := by
         unfold State.releasePhase at phase
         repeat' split at phase
-        all_goals first | (simp only [Option.some.injEq] at phase; subst phase; rfl) | simp at phase
-      have keeps : state.KeepsLive phased fun _ => False := by
-        intro processId' _ process found' live
-        exact ⟨process, by rw [show phased.record processId' = state.record processId' by
-          simp only [State.record, same]]; exact found', live, rfl⟩
+        all_goals first
+          | (simp only [Option.some.injEq] at phase; subst phase
+             unfold State.bequeath State.release
+             repeat' split
+             all_goals first
+               | exact tablesOnly _ _
+               | exact (tablesOnly _ _).mono fun _ inside => inside.elim
+               | exact ((tablesOnly state _).trans ((Realizes.send _ _ _ _).keepsLive
+                   (State.sendEffect_steady _ _ _ _ (actor := fun _ => False)))).mono
+                   fun _ inside => inside.elim id id
+               | exact State.KeepsLive.mono (fun processId' _ process found' live => ⟨process, found', live, rfl⟩)
+                   fun _ inside => inside.elim)
+          | simp at phase
       exact fresh.keep (keeps.trans (State.keepsLive_normalize (within.releasePhase phase).1))
         fun _ _ inside => inside.elim id id
     | unpark processId =>

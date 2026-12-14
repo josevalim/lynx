@@ -10,30 +10,31 @@ public import Lynx.Term
 access: its owner reads and writes it, and other processes read and write it
 when it is `public`, only read it when it is `protected`, and neither when it
 is `private`.
-`setopts/2` changes a table's access, and `give_away/3` its owner.
-Each operation is one step every process sees at once. A table is deleted when
-its owner exits, as it has no heir. Tables are named only by the references
-`new/2` replies. -/
+`setopts/2` changes a table's access and its heir, and `give_away/3` its
+owner. Each operation is one step every process sees at once. When its owner
+exits, a table goes to its heir, if any, alive and another process, which is
+sent `{'ETS-TRANSFER', Tab, FromPid, HeirData}` when data was given, and is
+deleted otherwise. Tables are named only by the references `new/2` replies. -/
 
 namespace Lynx.Ets
 
 /-- The options of `new/2`, as `ets_new_2` reads them: `none` when OTP rejects
-them, which raises `badarg`, `some (some (type, access))` when the table they
-make is a `set`, `bag` or `duplicate_bag` keyed by its first element, without
-a name or an heir, and `some none` otherwise. Options that only tune
-performance are accepted and change nothing, as do `set` and `protected`, so a
-type or access given before them stays. `type` is the last type given, `none`
-when it is not modeled, `tree` whether it is `ordered_set`, `access` the last
-of `public` and `private` given, `protected` until then, `locks` whether the
-last `write_concurrency` fixes the number of locks, which OTP rejects for an
-`ordered_set` whatever its access, `named` whether a name was given, and
-`keypos` and `heir` whether the last key position and heir given are not the
-defaults. -/
-def options (type : Option TableType) (access : TableAccess) (tree locks named keypos heir : Bool) :
-    Term → Option (Option (TableType × TableAccess))
+them, which raises `badarg`, `some (some (type, access, heir))` when the table
+they make is a `set`, `bag` or `duplicate_bag` keyed by its first element,
+without a name, and `some none` otherwise. Options that only tune performance
+are accepted and change nothing, as do `set` and `protected`, so a type or
+access given before them stays. `type` is the last type given, `none` when it
+is not modeled, `tree` whether it is `ordered_set`, `access` the last of
+`public` and `private` given, `protected` until then, `locks` whether the last
+`write_concurrency` fixes the number of locks, which OTP rejects for an
+`ordered_set` whatever its access, `named` whether a name was given, `keypos`
+whether the last key position given is not the default, and `heir` the last
+heir given, a process and its data, if any. -/
+def options (type : Option TableType) (access : TableAccess) (tree locks named keypos : Bool)
+    (heir : Option (Term × Option Term)) : Term → Option (Option (TableType × TableAccess × Option (Term × Option Term)))
   | .nil =>
       if tree && locks then none
-      else some (if named || keypos || heir then none else type.map (·, access))
+      else some (if named || keypos then none else type.map (·, access, heir))
   | .cons option rest =>
       match option with
       | .atom "set" | .atom "protected" | .atom "compressed" => options type access tree locks named keypos heir rest
@@ -52,23 +53,26 @@ def options (type : Option TableType) (access : TableAccess) (tree locks named k
       | .tuple ⟨[.atom "read_concurrency", .atom "true"]⟩ | .tuple ⟨[.atom "read_concurrency", .atom "false"]⟩
       | .tuple ⟨[.atom "decentralized_counters", .atom "true"]⟩
       | .tuple ⟨[.atom "decentralized_counters", .atom "false"]⟩ => options type access tree locks named keypos heir rest
-      | .tuple ⟨[.atom "heir", .atom "none"]⟩ => options type access tree locks named keypos false rest
-      | .tuple ⟨[.atom "heir", .pid _]⟩ | .tuple ⟨[.atom "heir", .pid _, _]⟩ => options type access tree locks named keypos true rest
+      | .tuple ⟨[.atom "heir", .atom "none"]⟩ => options type access tree locks named keypos none rest
+      | .tuple ⟨[.atom "heir", .pid pid]⟩ => options type access tree locks named keypos (some (.pid pid, none)) rest
+      | .tuple ⟨[.atom "heir", .pid pid, data]⟩ =>
+          options type access tree locks named keypos (some (.pid pid, some data)) rest
       | _ => none
   | _ => none
 
 /-- A proper list of options of `setopts/2`, as `ets_setopts_2` reads them:
 `none` when OTP rejects them, which raises `badarg`, and otherwise the access
-given, if any, and whether a process was given as heir. Each of `heir` and
-`protection` is given at most once, and no other option is. `access` and
-`heir` are those given before, `heir` `some false` for `{heir, none}`. -/
-def setoptList (access : Option TableAccess) (heir : Option Bool) : Term → Option (Option TableAccess × Bool)
-  | .nil => some (access, heir == some true)
+and the heir given, if any, an heir being a process and its data, if any, or
+`none`. Each of `heir` and `protection` is given at most once, and no other
+option is. `access` and `heir` are those given before. -/
+def setoptList (access : Option TableAccess) (heir : Option (Option (Term × Option Term))) :
+    Term → Option (Option TableAccess × Option (Option (Term × Option Term)))
+  | .nil => some (access, heir)
   | .cons option rest =>
       match option, access, heir with
-      | .tuple ⟨[.atom "heir", .atom "none"]⟩, _, none => setoptList access (some false) rest
-      | .tuple ⟨[.atom "heir", .pid _]⟩, _, none | .tuple ⟨[.atom "heir", .pid _, _]⟩, _, none =>
-          setoptList access (some true) rest
+      | .tuple ⟨[.atom "heir", .atom "none"]⟩, _, none => setoptList access (some none) rest
+      | .tuple ⟨[.atom "heir", .pid pid]⟩, _, none => setoptList access (some (some (.pid pid, none))) rest
+      | .tuple ⟨[.atom "heir", .pid pid, data]⟩, _, none => setoptList access (some (some (.pid pid, some data))) rest
       | .tuple ⟨[.atom "protection", .atom "public"]⟩, none, _ => setoptList (some .«public») heir rest
       | .tuple ⟨[.atom "protection", .atom "protected"]⟩, none, _ => setoptList (some .«protected») heir rest
       | .tuple ⟨[.atom "protection", .atom "private"]⟩, none, _ => setoptList (some .«private») heir rest
@@ -76,16 +80,9 @@ def setoptList (access : Option TableAccess) (heir : Option Bool) : Term → Opt
   | _ => none
 
 /-- The options of `setopts/2`: one tuple, or a proper list of them. -/
-def setopts : Term → Option (Option TableAccess × Bool)
+def setopts : Term → Option (Option TableAccess × Option (Option (Term × Option Term)))
   | .tuple elements => setoptList none none (.cons (.tuple elements) .nil)
   | other => setoptList none none other
-
-/-- The reply of `setopts/2` once a process is given as heir: `badarg` when
-the reference names no table the caller owns. -/
-def heir (reply : Term) : Result :=
-  match reply with
-  | .cons _ _ => .error (Exception.exhaustedBy "ETS heirs are not modeled")
-  | _ => .error (.error (.atom "badarg"))
 
 /-- A proper list of objects, each a tuple with at least one element, its key. -/
 def objectList : Term → Option (List Term)
@@ -156,12 +153,16 @@ namespace Erlang.ets
 
 open Lynx Lynx.Ets
 
-/-- Create a table, owned by the caller, returning its reference. A name that
-is not an atom, or options OTP rejects, raise `badarg`. -/
+/-- Create a table, owned by the caller, returning its reference, with the
+last heir given, `{heir, Pid}` or `{heir, Pid, HeirData}`, if any, which
+inherits the table when the caller exits. A name that is not an atom, or
+options OTP rejects, raise `badarg`. -/
 def «new/2» (_ : Dispatcher) (name options : Term) : Result :=
-  match name, Lynx.Ets.options (some .set) .«protected» false false false false false options with
-  | .atom name, some (some (type, access)) => .request (.etsNew name type access) .ok
-  | .atom _, some none => .error (Exception.exhaustedBy "ETS tables other than sets, bags or duplicate bags keyed by their first element, without a name or an heir, are not modeled")
+  match name, Lynx.Ets.options (some .set) .«protected» false false false false none options with
+  | .atom name, some (some (type, access, none)) => .request (.etsNew name type access none) .ok
+  | .atom name, some (some (type, access, some (.pid heir, data))) =>
+      .request (.etsNew name type access (some (heir, data))) .ok
+  | .atom _, some none => .error (Exception.exhaustedBy "ETS tables other than sets, bags or duplicate bags keyed by their first element, without a name, are not modeled")
   | _, _ => .error (.error (.atom "badarg"))
 
 /-- Insert an object, or a list of them, returning `true`: in a `set`, each
@@ -235,12 +236,15 @@ def «delete_object/2» (_ : Dispatcher) (tab object : Term) : Result :=
 
 /-- Set the options of a table its caller owns, one `{Option, Value}` or a
 list of them, returning `true`: its access, `{protection, Access}`, and its
-heir, `{heir, none}`. A repeated or other option raises `badarg`, as does a
-caller that does not own the table, even when the table is public. -/
+heir, `{heir, none}`, `{heir, Pid}` or `{heir, Pid, HeirData}`. A repeated or
+other option raises `badarg`, as does a caller that does not own the table,
+even when the table is public. -/
 def «setopts/2» (_ : Dispatcher) (tab options : Term) : Result :=
   match tab, Lynx.Ets.setopts options with
-  | .reference reference, some (access, false) => .request (.ets reference (.protect access)) answer
-  | .reference reference, some (_, true) => .request (.ets reference (.protect none)) heir
+  | .reference reference, some (access, none) => .request (.ets reference (.protect access none)) answer
+  | .reference reference, some (access, some none) => .request (.ets reference (.protect access (some none))) answer
+  | .reference reference, some (access, some (some (.pid heir, data))) =>
+      .request (.ets reference (.protect access (some (some (heir, data))))) answer
   | _, _ => .error (.error (.atom "badarg"))
 
 /-- Give a table the caller owns to another live process, returning `true`:

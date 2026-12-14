@@ -330,13 +330,14 @@ public theorem eq_of_timer : ∀ a b : Timer, timer a b = true → a = b
 
 @[expose] public def table (a b : Table) : Bool :=
   pid a.reference b.reference && pid a.owner b.owner && a.name == b.name && a.type == b.type &&
-    a.access == b.access && Term.sameList a.objects b.objects
+    a.access == b.access && Term.sameList a.objects b.objects && option (pair pid (option Term.same)) a.heir b.heir
 
 public theorem eq_of_table : ∀ a b : Table, table a b = true → a = b
-  | ⟨r, o, n, t, x, c⟩, ⟨r', o', n', t', x', c'⟩, same => by
+  | ⟨r, o, n, t, x, c, h⟩, ⟨r', o', n', t', x', c', h'⟩, same => by
     simp only [table, Bool.and_eq_true, beq_iff_eq] at same
-    obtain ⟨⟨⟨⟨⟨hr, ho⟩, rfl⟩, rfl⟩, rfl⟩, hc⟩ := same
-    rw [eq_of_pid _ _ hr, eq_of_pid _ _ ho, Term.eq_of_sameList _ _ hc]
+    obtain ⟨⟨⟨⟨⟨⟨hr, ho⟩, rfl⟩, rfl⟩, rfl⟩, hc⟩, hh⟩ := same
+    rw [eq_of_pid _ _ hr, eq_of_pid _ _ ho, Term.eq_of_sameList _ _ hc,
+      eq_of_option (eq_of_pair eq_of_pid (eq_of_option Term.eq_of_same)) _ _ hh]
 
 @[expose] public def atomics (a b : Atomics) : Bool :=
   pid a.reference b.reference && a.signed == b.signed && a.size == b.size && a.cells == b.cells
@@ -397,7 +398,8 @@ public theorem timer_refl (a : Timer) : timer a a = true := by simp [timer, pid_
 
 public theorem atomics_refl (a : Atomics) : atomics a a = true := by simp [atomics, pid_refl]
 
-public theorem table_refl (a : Table) : table a a = true := by simp [table, pid_refl, Term.sameList_refl]
+public theorem table_refl (a : Table) : table a a = true := by
+  simp [table, pid_refl, Term.sameList_refl, option_refl (pair_refl pid_refl (option_refl Term.same_refl))]
 
 public theorem update_refl (a : Update) : update a a = true := by
   simp [update, pid_refl, Term.same_refl, option_refl Term.same_refl]

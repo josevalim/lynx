@@ -74,9 +74,9 @@ and neither read nor write a private one. Only its owner changes its access,
 or gives it to another live process, which becomes its owner and is sent an
 `ETS-TRANSFER` message in the same step, as `ets_give_away_3` does holding the
 lock of the new owner. As OTP's `erts_continue_exit_process` does, a process
-that owns tables marks itself exiting and cancels its timers, then deletes its
-tables in the `USING_DB` phase, one at a time and other processes running in
-between, and only then leaves the process table and signals its links and
+that owns tables marks itself exiting and cancels its timers, then gives each
+of its tables to its heir or deletes it in the `USING_DB` phase, one at a time
+and other processes running in between, and only then leaves the process table and signals its links and
 monitors (`State.stop`, `State.releasePhase`). Meanwhile other processes find
 it exiting (`State.running`), while their signals to it still wait in its queue
 and `is_process_alive/1` waits for it to end. Each table is a frame of its
@@ -193,7 +193,7 @@ structure ProcessState where
   /-- Set once the process ended. -/
   exiting : Option Exiting := none
   /-- The reason of a process that ended owning ETS tables, until it has
-  deleted them (`State.releasePhase`): it no longer runs (`State.running`), but
+  given them to their heirs or deleted them (`State.releasePhase`): it no longer runs (`State.running`), but
   signals still join its queue, which it answers once it ends
   (`State.terminate`), as OTP's process table still finds a process that is
   exiting until `ERTS_CONTINUE_EXIT_FREE`. -/
@@ -228,9 +228,10 @@ structure Atomics where
 deriving Repr
 
 /-- An ETS table, keyed by its first element: the process that owns it, the
-name it was given, its type, its access, and its objects, each a tuple keyed
-by its first element. Objects with a key are kept in the order they were
-first inserted, and the order of objects with different keys is not observed. -/
+name it was given, its type, its access, its objects, each a tuple keyed by
+its first element, and its heir. Objects with a key are kept in the order they
+were first inserted, and the order of objects with different keys is not
+observed. -/
 structure Table where
   /-- The reference `ets:new/2` replies, allocated by the process creating it. -/
   reference : List Nat
@@ -239,7 +240,31 @@ structure Table where
   type : TableType
   access : TableAccess
   objects : List Term := []
+  /-- The process the table goes to when its owner exits, with the data sent
+  along, if any (`set_heir`). OTP keeps no heir that is not alive as it is
+  set, which nothing tells apart from keeping it, as no process comes back to
+  life: the heir is alive as its owner exits only if it was as it was set. -/
+  heir : Option (PID × Option Term) := none
 deriving Repr
+
+/-- A table a process owns, given to its heir, another process. -/
+@[expose] def Table.inherit (table : Table) (processId : PID) : Table :=
+  match table.heir with
+  | some (heir, _) => if table.owner == processId && heir != processId then { table with owner := heir } else table
+  | none => table
+
+/-- A table given to its heir keeps everything but its owner. -/
+theorem Table.inherit_eq (table : Table) (processId : PID) :
+    table.inherit processId = { table with owner := (table.inherit processId).owner } := by
+  unfold Table.inherit
+  split
+  · split <;> rfl
+  · rfl
+
+/-- The message giving a table away, or leaving it to an heir, sends its new
+owner, `{'ETS-TRANSFER', Tab, FromPid, GiftData}` (`send_ets_transfer_message`). -/
+@[expose] def Table.transfer (reference : List Nat) (giver : PID) (gift : Term) : Term :=
+  .tuple #[.atom "ETS-TRANSFER", .reference reference, .pid giver, gift]
 
 /-- A persistent term update waiting to become visible: the key, and the value
 stored or `none` when erased. OTP makes it visible after thread progress,
@@ -732,9 +757,9 @@ Signals still join its queue. -/
     (·.ending reason)
 
 /-- A process ends with a reason: at once (`State.terminate`), or, when it owns
-ETS tables, once it deleted them (`State.die`), as OTP's
-`erts_continue_exit_process` cancels its timers, then deletes its tables in
-the `USING_DB` phase, then leaves the process table and signals its links and
+ETS tables, once it gave them to their heirs or deleted them (`State.die`), as
+OTP's `erts_continue_exit_process` cancels its timers, then gives away or
+deletes its tables in the `USING_DB` phase, then leaves the process table and signals its links and
 monitors. -/
 @[expose] def State.stop (state : State) (processId : PID) (reason : Term) : State :=
   if state.ownsTables processId then state.die processId reason else state.terminate processId reason
@@ -791,20 +816,39 @@ process ending once it deleted its ETS tables (`ProcessState.dying`): ending
 @[expose] def State.release (state : State) (reference : List Nat) : State :=
   { state with tables := Kernel.filter (·.reference != reference) state.tables }
 
+/-- A process ending gives a table it owns to its heir, an alive process other
+than itself, which is sent `{'ETS-TRANSFER', Tab, FromPid, HeirData}` when
+data was given, or else deletes it (`give_away_to_heir`). The heir keeps naming
+the new owner, so the table is deleted as it ends, unless given away again. -/
+@[expose] def State.bequeath (state : State) (processId : PID) (reference : List Nat) : State :=
+  match Kernel.find? (·.reference == reference) state.tables with
+  | some table =>
+      match table.heir with
+      | some (heir, gift) =>
+          if table.owner == processId && heir != processId && state.running heir then
+            let inherited := { state with tables := Kernel.map (fun other : Table =>
+              if other.reference == reference then other.inherit processId else other) state.tables }
+            match gift with
+            | some gift => inherited.send processId heir (.message (Table.transfer reference processId gift))
+            | none => inherited
+          else state.release reference
+      | none => state.release reference
+  | none => state
+
 /-- A phase of a process ending while it owns ETS tables
-(`ProcessState.dying`): deleting one of them. They are deleted in any order,
-other processes running in between, while OTP deletes them in the order the
-process came to own them. -/
+(`ProcessState.dying`): giving one of them to its heir, or deleting it
+(`State.bequeath`). They go in any order, other processes running in between,
+while OTP takes them in the order the process came to own them. -/
 @[expose] def State.releasePhase (state : State) (processId : PID) (reference : List Nat) : Option State :=
   match state.record processId with
   | some process =>
       if process.exiting.isNone && process.dying.isSome &&
           Kernel.any state.tables (fun table => table.reference == reference && table.owner == processId) then
-        some (state.release reference)
+        some (state.bequeath processId reference)
       else none
   | none => none
 
-/-- The ETS tables a process ending has left to delete. -/
+/-- The ETS tables a process ending has left to give to their heirs or delete. -/
 @[expose] def State.releases (state : State) (processId : PID) : List (List Nat) :=
   match state.record processId with
   | some process =>
@@ -1142,13 +1186,13 @@ if any, which deleting the table or changing its access does not. -/
       if table.writes requester then
         some (.atom "true", some (Kernel.filter (fun stored => !Term.equalExact (Term.fuel object stored) object stored) table.objects))
       else none
-  | .protect _ => if table.owner == requester then some (.atom "true", none) else none
+  | .protect .. => if table.owner == requester then some (.atom "true", none) else none
   | .drop => if table.writes requester then some (.atom "true", none) else none
 
-/-- The message giving a table away sends its new owner,
-`{'ETS-TRANSFER', Tab, FromPid, GiftData}` (`send_ets_transfer_message`). -/
-@[expose] def transfer (reference : List Nat) (giver : PID) (gift : Term) : Term :=
-  .tuple #[.atom "ETS-TRANSFER", .reference reference, .pid giver, gift]
+/-- Set the access and the heir of a table, each if given (`ets_setopts_2`). -/
+@[expose] def setopts (table : Table) (access : Option TableAccess) (heir : Option (Option (PID × Option Term))) :
+    Table :=
+  { table with access := access.getD table.access, heir := heir.getD table.heir }
 
 end Table
 
@@ -1467,10 +1511,10 @@ theorem State.forgetMonitor_cases {holds : State → Prop} {state : State} (watc
           | some (reply, none) => .reply (.cons reply .nil) state
           | none => .reply .nil state
       | none => .reply .nil state
-  | .etsNew name type access =>
+  | .etsNew name type access heir =>
       let (reference, state) := state.allocate processId
       .reply (.reference reference) { state with
-        tables := SortBy.insert (·.reference) refBefore { reference, owner := processId, name, type, access }
+        tables := SortBy.insert (·.reference) refBefore { reference, owner := processId, name, type, access, heir }
           state.tables }
   | .ets reference op =>
       match Kernel.find? (·.reference == reference) state.tables with
@@ -1483,9 +1527,9 @@ theorem State.forgetMonitor_cases {holds : State → Prop} {state : State} (watc
               match op with
               | .drop =>
                   .reply (.cons reply .nil) { state with tables := Kernel.filter (·.reference != reference) state.tables }
-              | .protect (some access) =>
+              | .protect access heir =>
                   .reply (.cons reply .nil) { state with tables := Kernel.map (fun other =>
-                    if other.reference == reference then { other with access } else other) state.tables }
+                    if other.reference == reference then other.setopts access heir else other) state.tables }
               | _ => .reply (.cons reply .nil) state
           | none => .reply .nil state
       | none => .reply .nil state

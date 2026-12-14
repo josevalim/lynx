@@ -23,7 +23,7 @@ lynx_internal_equivariant_lemmas
   Lynx.Atomics.operate
   Lynx.Ets.options Lynx.Ets.objectList Lynx.Ets.objects Lynx.Ets.answer Lynx.Ets.member Lynx.Ets.position
   Lynx.Ets.element Lynx.Ets.update Lynx.Ets.updateList Lynx.Ets.updates Lynx.Ets.setoptList
-  Lynx.Ets.setopts Lynx.Ets.heir
+  Lynx.Ets.setopts
 
 end Lynx.Equivariance.Builtins
 

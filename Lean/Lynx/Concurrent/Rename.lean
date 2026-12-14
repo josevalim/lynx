@@ -520,10 +520,14 @@ spawned, the last included, while it lives. -/
 /-- A renamed array of atomics. -/
 @[expose] def atomics (array : Atomics) : Atomics := { array with reference := ρ.ref array.reference }
 
+/-- A renamed heir of an ETS table, and the data sent with the table. -/
+@[expose] def heir (heir : PID × Option Term) : PID × Option Term :=
+  (ρ.name heir.1, heir.2.map (Term.rename ρ))
+
 /-- A renamed ETS table. -/
 @[expose] def table (table : Table) : Table :=
   { table with reference := ρ.ref table.reference, owner := ρ.name table.owner,
-               objects := table.objects.map (Term.rename ρ) }
+               objects := table.objects.map (Term.rename ρ), heir := table.heir.map ρ.heir }
 
 /-- A renamed operation on an ETS table. -/
 @[expose] def etsOp : EtsOp → EtsOp
@@ -534,7 +538,7 @@ spawned, the last included, while it lives. -/
   | .updateElement key updates => .updateElement (key.rename ρ) (updates.map (Term.renameEntries ρ))
   | .delete key => .delete (key.rename ρ)
   | .deleteObject object => .deleteObject (object.rename ρ)
-  | .protect access => .protect access
+  | .protect access heir => .protect access (heir.map (·.map ρ.heir))
   | .drop => .drop
 
 /-- A renamed persistent term update. -/
@@ -1539,6 +1543,79 @@ theorem state_release (state : State) (reference : List Nat) :
   exact Renaming.sort_map_filter (fun table : Table => table.reference) ρ.table _ _
     (fun table => by simp [Renaming.table, ref_bne]) _
 
+/-- Renaming entries with the one at a reference changed, and sorting them
+again, changes the one at the renamed reference in the renamed entries sorted
+again. -/
+theorem sort_map_update {α : Type} (key : α → List Nat) (rename : α → α)
+    (keys : ∀ entry, key (rename entry) = ρ.ref (key entry)) (reference : List Nat) (change change' : α → α)
+    (keeps : ∀ entry, key (change' entry) = key entry)
+    (renamed : ∀ entry, change' (rename entry) = rename (change entry)) (entries : List α) :
+    Kernel.map (fun other => if key other == ρ.ref reference then change' other else other)
+        (SortBy.sort key refBefore (entries.map rename)) =
+      SortBy.sort key refBefore
+        ((Kernel.map (fun other => if key other == reference then change other else other) entries).map rename) := by
+  simp only [Kernel.map_eq]
+  rw [SortBy.sort_map (key := key) (key' := key) _ (fun other => by split <;> first | rfl | exact keeps _),
+    List.map_map, List.map_map]
+  congr 1
+  refine List.map_congr_left fun other _ => ?_
+  simp only [Function.comp_def, keys, ref_beq']
+  split <;> simp [renamed]
+
+/-- Finding by reference in entries renamed with their references. -/
+theorem find?_map_ref {α : Type} (key : α → List Nat) (rename : α → α)
+    (keys : ∀ entry, key (rename entry) = ρ.ref (key entry)) (reference : List Nat) (entries : List α) :
+    List.find? (key · == ρ.ref reference) (entries.map rename) =
+      (List.find? (key · == reference) entries).map rename := by
+  simp only [List.find?_map, Function.comp_def, keys, ref_beq']
+
+/-- A renamed table given to a renamed heir. -/
+theorem table_inherit (table : Table) (processId : PID) :
+    (ρ.table table).inherit (ρ.name processId) = ρ.table (table.inherit processId) := by
+  unfold Table.inherit
+  cases found : table.heir with
+  | none => simp [Renaming.table, found]
+  | some pair =>
+    obtain ⟨heir, gift⟩ := pair
+    simp only [Renaming.table, found, Option.map_some, Renaming.heir, name_beq', name_bne]
+    split <;> simp [found, Renaming.heir]
+
+theorem state_bequeath (state : State) (processId : PID) (reference : List Nat) :
+    ρ.state (state.bequeath processId reference) = (ρ.state state).bequeath (ρ.name processId) (ρ.ref reference) := by
+  unfold State.bequeath
+  rw [show (ρ.state state).tables = SortBy.sort (·.reference) refBefore (state.tables.map ρ.table) from rfl]
+  simp only [Kernel.find?_eq]
+  rw [SortBy.find?_sort refBefore_order, ρ.find?_map_ref (fun table : Table => table.reference) ρ.table
+    (fun _ => rfl)]
+  cases found : List.find? (·.reference == reference) state.tables with
+  | none => rfl
+  | some table =>
+    have released := state_release (ρ := ρ) state reference
+    simp only [Option.map_some]
+    cases heirOf : table.heir with
+    | none => simpa [Renaming.table, heirOf] using released
+    | some pair =>
+      obtain ⟨heir, gift⟩ := pair
+      simp only [Renaming.table, heirOf, Option.map_some, Renaming.heir, name_beq', name_bne, running_state]
+      split
+      · have inherited : ({ ρ.state state with tables := (Kernel.map (fun other : Table =>
+              if other.reference == ρ.ref reference then other.inherit (ρ.name processId) else other)
+              (SortBy.sort (·.reference) refBefore (state.tables.map ρ.table))) } : State) =
+            ρ.state { state with tables := (Kernel.map (fun other : Table =>
+              if other.reference == reference then other.inherit processId else other) state.tables) } := by
+          simp only [Renaming.state]
+          rw [ρ.sort_map_update (fun table : Table => table.reference) ρ.table (fun _ => rfl) reference
+            (fun other => other.inherit processId) (fun other => other.inherit (ρ.name processId))
+            (fun other => by rw [Table.inherit_eq]) (fun other => ρ.table_inherit other processId)]
+        cases gift with
+        | none => simp only [Option.map_none]; exact inherited.symm
+        | some gift =>
+          simp only [Option.map_some]
+          rw [inherited, show Signal.message (Table.transfer (ρ.ref reference) (ρ.name processId) (gift.rename ρ)) =
+              ρ.signal (.message (Table.transfer reference processId gift)) by
+            simp [Renaming.signal, Table.transfer], ← state_send]
+      · simpa using released
+
 theorem state_releasePhase (state : State) (processId : PID) (reference : List Nat) :
     (state.releasePhase processId reference).map ρ.state =
       (ρ.state state).releasePhase (ρ.name processId) (ρ.ref reference) := by
@@ -1557,7 +1634,7 @@ theorem state_releasePhase (state : State) (processId : PID) (reference : List N
   | some process =>
     simp only [Option.map_some, process_exiting, process_dying, Option.isNone_map, Option.isSome_map, owned]
     split
-    · simp only [Option.map_some, state_release]
+    · simp only [Option.map_some, state_bequeath]
     · rfl
 
 theorem state_releases (state : State) (processId : PID) :
@@ -1791,31 +1868,6 @@ theorem apply_reply {array : Atomics} {op : AtomicsOp} {reply : Term} {cells : O
     simp only [Option.some.injEq, Prod.mk.injEq, reduceCtorEq] at found <;> obtain ⟨rfl, -⟩ := found <;>
     simp
 
-/-- Renaming entries with the one at a reference changed, and sorting them
-again, changes the one at the renamed reference in the renamed entries sorted
-again. -/
-theorem sort_map_update {α : Type} (key : α → List Nat) (rename : α → α)
-    (keys : ∀ entry, key (rename entry) = ρ.ref (key entry)) (reference : List Nat) (change change' : α → α)
-    (keeps : ∀ entry, key (change' entry) = key entry)
-    (renamed : ∀ entry, change' (rename entry) = rename (change entry)) (entries : List α) :
-    Kernel.map (fun other => if key other == ρ.ref reference then change' other else other)
-        (SortBy.sort key refBefore (entries.map rename)) =
-      SortBy.sort key refBefore
-        ((Kernel.map (fun other => if key other == reference then change other else other) entries).map rename) := by
-  simp only [Kernel.map_eq]
-  rw [SortBy.sort_map (key := key) (key' := key) _ (fun other => by split <;> first | rfl | exact keeps _),
-    List.map_map, List.map_map]
-  congr 1
-  refine List.map_congr_left fun other _ => ?_
-  simp only [Function.comp_def, keys, ref_beq']
-  split <;> simp [renamed]
-
-/-- Finding by reference in entries renamed with their references. -/
-theorem find?_map_ref {α : Type} (key : α → List Nat) (rename : α → α)
-    (keys : ∀ entry, key (rename entry) = ρ.ref (key entry)) (reference : List Nat) (entries : List α) :
-    List.find? (key · == ρ.ref reference) (entries.map rename) =
-      (List.find? (key · == reference) entries).map rename := by
-  simp only [List.find?_map, Function.comp_def, keys, ref_beq']
 
 theorem key_rename (object : Term) : Table.key (object.rename ρ) = (Table.key object).rename ρ := by
   cases object with
@@ -2086,7 +2138,7 @@ theorem state_forgetMonitor (state : State) (watcher : PID) (target : Option PID
   | .persistentAwait => .persistentAwait
   | .atomicsNew signed size => .atomicsNew signed size
   | .atomics reference op => .atomics (ρ.ref reference) op
-  | .etsNew name type access => .etsNew name type access
+  | .etsNew name type access heir => .etsNew name type access (heir.map ρ.heir)
   | .ets reference op => .ets (ρ.ref reference) (ρ.etsOp op)
   | .etsGiveAway reference target gift => .etsGiveAway (ρ.ref reference) (ρ.name target) (gift.rename ρ)
   | .record recorded => .record (recorded.rename ρ)
@@ -2454,7 +2506,7 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
             { state with atomics := (Kernel.map (fun other =>
                 if other.reference == reference then { other with cells } else other) state.atomics) }
           rwa [renamed] at answer
-  | etsNew name type access =>
+  | etsNew name type access heir =>
     simp only [State.request, Renaming.request]
     rw [ρ.state_allocate state processId (ρ.allocate_shift fits alive)]
     have sortedAllocated : SortBy.Sorted (·.reference) refBefore (state.allocate processId).2.tables := by
@@ -2464,9 +2516,10 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
     obtain ⟨reference, allocated⟩ := allocated
     rw [show ({ ρ.state allocated with
           tables := (SortBy.insert (·.reference) refBefore
-            { reference := ρ.ref reference, owner := ρ.name processId, name, type, access } (ρ.state allocated).tables) } : State) =
+            { reference := ρ.ref reference, owner := ρ.name processId, name, type, access, heir := heir.map ρ.heir }
+            (ρ.state allocated).tables) } : State) =
         ρ.state { allocated with tables := (SortBy.insert (·.reference) refBefore
-          { reference, owner := processId, name, type, access } allocated.tables) } by
+          { reference, owner := processId, name, type, access, heir } allocated.tables) } by
       simp only [Renaming.state]
       rw [ρ.sort_insert_map (fun table : Table => table.reference) ρ.table (fun _ => rfl) _ sortedAllocated]
       rfl]
@@ -2500,24 +2553,22 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
               rw [← SortBy.sort_filter refBefore_order, List.filter_map]
               simp only [Function.comp_def, Renaming.table, ref_bne]]
             exact .reply _ _
-          | protect access =>
-            cases access with
-            | none =>
-              simp only [Renaming.etsOp]
-              rw [renamed]
-              exact .reply _ _
-            | some access =>
-              simp only [Renaming.etsOp]
-              rw [renamed, show ({ ρ.state state with tables := (Kernel.map (fun other =>
-                    if other.reference == ρ.ref reference then { other with access } else other)
-                    (SortBy.sort (·.reference) refBefore (state.tables.map ρ.table))) } : State) =
-                  ρ.state { state with tables := (Kernel.map (fun other =>
-                    if other.reference == reference then { other with access } else other) state.tables) } by
-                simp only [Renaming.state]
-                rw [ρ.sort_map_update (fun table : Table => table.reference) ρ.table (fun _ => rfl) reference
-                  (fun other => { other with access }) (fun other => { other with access })
-                  (fun _ => rfl) (fun _ => rfl)]]
-              exact .reply _ _
+          | protect access heir =>
+            simp only [Renaming.etsOp]
+            rw [renamed, show ({ ρ.state state with tables := (Kernel.map (fun other =>
+                  if other.reference == ρ.ref reference then other.setopts access (heir.map (·.map ρ.heir))
+                  else other)
+                  (SortBy.sort (·.reference) refBefore (state.tables.map ρ.table))) } : State) =
+                ρ.state { state with tables := (Kernel.map (fun other =>
+                  if other.reference == reference then other.setopts access heir else other) state.tables) } by
+              simp only [Renaming.state]
+              rw [ρ.sort_map_update (fun table : Table => table.reference) ρ.table (fun _ => rfl) reference
+                (fun other => other.setopts access heir) (fun other => other.setopts access (heir.map (·.map ρ.heir)))
+                (fun _ => rfl) (fun other => by
+                  cases heir with
+                  | none => rfl
+                  | some heir => cases heir <;> simp [Table.setopts, Renaming.table])]]
+            exact .reply _ _
           | _ =>
             simp only [Renaming.etsOp]
             rw [renamed]
@@ -3769,7 +3820,12 @@ private theorem releasePhase {processId : PID} {reference : List Nat} {next : St
   split at phase
   · split at phase
     · cases phase
-      exact of_processes (next := { state with tables := _ }) rfl
+      unfold State.bequeath State.release
+      repeat' split
+      all_goals first
+        | exact refl _ _
+        | exact of_processes (next := { state with tables := _ }) rfl
+        | exact (of_processes (next := { state with tables := _ }) rfl).trans' (send _ _ _)
     · cases phase
   · cases phase
 
@@ -3942,7 +3998,7 @@ private theorem request {β : Type} (processId : PID) (next : Term → Result β
     repeat' split at found
     all_goals (simp only [answerState, Option.some.injEq] at found; subst found)
     all_goals first | exact refl _ _ | exact of_processes (next := { state with atomics := _ }) rfl
-  | etsNew name type access =>
+  | etsNew name type access heir =>
     simp only [State.request, answerState, Option.some.injEq] at found; subst found
     exact (allocate _).trans' (of_processes rfl)
   | ets reference op =>
