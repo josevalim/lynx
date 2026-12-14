@@ -603,7 +603,7 @@ defmodule Lynx.TranslationTest do
                %{
                  "server" => %{
                    "servers" => [
-                     %{"invariant" => %{"name" => "invariant", "purity" => "pure"}}
+                     %{"invariants" => [%{"name" => "invariant", "purity" => "pure"}]}
                    ]
                  }
                }
@@ -630,7 +630,7 @@ defmodule Lynx.TranslationTest do
                %{
                  "server" => %{
                    "servers" => [
-                     %{"name" => b, "invariant" => %{"name" => "invariant"}},
+                     %{"name" => b, "invariants" => [%{"name" => "invariant"}]},
                      %{"name" => a} = second
                    ]
                  }
@@ -643,12 +643,15 @@ defmodule Lynx.TranslationTest do
                )
 
       assert {%{"value" => "a"}, %{"value" => "b"}} = {a, b}
-      refute Map.has_key?(second, "invariant")
+      refute Map.has_key?(second, "invariants")
 
       # What a law whose clients take any number of turns states each server
       # settles into, or returns to, is encoded with the server as its
-      # invariant is.
-      settling = law |> settling(b: :invariant) |> settling([b: :invariant], :infinitely_often)
+      # invariant is, as the list of helpers the law gives the server.
+      settling =
+        law
+        |> settling(b: :invariant)
+        |> settling([b: :invariant, b: :ensures], :infinitely_often)
 
       files =
         Translation.new()
@@ -663,9 +666,12 @@ defmodule Lynx.TranslationTest do
                  "server" => %{
                    "servers" => [
                      %{
-                       "invariant" => %{"name" => "invariant"},
-                       "eventually_always" => %{"name" => "invariant", "purity" => "pure"},
-                       "infinitely_often" => %{"name" => "invariant", "purity" => "pure"}
+                       "invariants" => [%{"name" => "invariant"}],
+                       "eventually_always" => [%{"name" => "invariant", "purity" => "pure"}],
+                       "infinitely_often" => [
+                         %{"name" => "invariant", "purity" => "pure"},
+                         %{"name" => "ensures", "purity" => "pure"}
+                       ]
                      },
                      second
                    ]

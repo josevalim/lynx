@@ -100,7 +100,7 @@ structure Keeps (ok : Allowed) (self : PID) (callbacks : Callbacks) (invariant :
   unsettled : callbacks.settles = none := by rfl
   /-- The server states nothing its states return to, as laws over any
   number of clients and turns accept no `:infinitely_often`. -/
-  unrecurring : callbacks.recurs = none := by rfl
+  unrecurring : callbacks.recurs = [] := by rfl
 
 /-- `send/2` publishes nothing, sends only a message `ok` allows any process
 to receive, and throws nothing. -/
@@ -437,7 +437,7 @@ private theorem turn_publishes {callbacks : Callbacks} {invariant : Term → Pro
       | none => .error .exhausted)
     rw [ofTerm_toTerm]
     have plain : server.callbacks.settles = none := same ▸ Keeps.unsettled keeps
-    have plain' : server.callbacks.recurs = none := same ▸ Keeps.unrecurring keeps
+    have plain' : server.callbacks.recurs = [] := same ▸ Keeps.unrecurring keeps
     simp only [iterating, plain, plain']
     refine act_publishes (server := { server with state }) keeps dispatcher same holding
       (fun state' action' holding' delivers' => ?_) delivers
@@ -465,7 +465,7 @@ theorem serve_publishes {callbacks : Callbacks} {invariant : Term → Prop}
   unfold serve
   split
   · have plain : server.callbacks.settles = none := same ▸ Keeps.unsettled keeps
-    have plain' : server.callbacks.recurs = none := same ▸ Keeps.unrecurring keeps
+    have plain' : server.callbacks.recurs = [] := same ▸ Keeps.unrecurring keeps
     simp only [iterating, plain, plain']
     exact .iterate rfl ((carries _).2 ⟨_, _, rfl, holding, delivered⟩)
       fun argument allowed => turn_publishes keeps carries dispatcher _ server argument same allowed

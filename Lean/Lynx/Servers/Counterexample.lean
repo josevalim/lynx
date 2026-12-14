@@ -46,6 +46,9 @@ def holdsResult : Result → Option Bool
 private structure Check where
   index : Nat
   name : String
+  /-- The invariant, as reports name it: `invariant`, or `invariant 2 of 3`
+  for a server its law gives several. -/
+  invariant : String
   holds : Term → Option Bool
 
 /-- A state a law's server recorded that its invariant rejects, with the
@@ -220,10 +223,11 @@ private def describeBounds (instances turns : Nat) : String :=
 /-- How a broken invariant is reported, with the bounds the run took. -/
 private def describeBroken (broken : Broken) (instances turns : Nat) : String :=
   let name := broken.check.name
+  let invariant := broken.check.invariant
   if broken.first then
-    s!"{name}'s init/1 returns a state that breaks its invariant, {showTerm broken.state}."
+    s!"{name}'s init/1 returns a state that breaks its {invariant}, {showTerm broken.state}."
   else
-    let header := s!"Found a schedule where {name} records a state that breaks its invariant, \
+    let header := s!"Found a schedule where {name} records a state that breaks its {invariant}, \
       {showTerm broken.state}, with {describeBounds instances turns}:"
     let steps := broken.events.flatMap showEvent
     let numbered := (List.range steps.length).zip steps |>.map fun (index, step) => s!"  {index + 1}. {step}"
@@ -345,18 +349,18 @@ private def numberedMessages (messages : List Term) : List String :=
   (List.range messages.length).zip messages |>.map fun (index, message) => s!"    {index + 1}. {showTerm message}"
 
 /-- How a step that breaks a server's invariant is reported. -/
-private def describeStep (name : String) (step : Step) : List String :=
+private def describeStep (name invariant : String) (step : Step) : List String :=
   let held := if step.before.isEmpty then [s!"  {name} holds {showTerm step.state} before receiving any message."]
     else s!"  {name} holds {showTerm step.state} after receiving:" :: numberedMessages step.before
   let then_ := if step.earlier.isEmpty then
       [s!"  Then it receives {showTerm step.message}, which it received first in a run,"]
     else s!"  Then it receives {showTerm step.message}, which it received in a run after:" ::
       numberedMessages step.earlier
-  held ++ then_ ++ [s!"  and holds {showTerm step.result}, which breaks its invariant."]
+  held ++ then_ ++ [s!"  and holds {showTerm step.result}, which breaks its {invariant}."]
 
 /-- How the steps that break a server's invariant are reported, the first of
 each kind of message in full. -/
-private def describeSteps (name : String) (steps : List Step) : List String :=
+private def describeSteps (name invariant : String) (steps : List Step) : List String :=
   let kinds := steps.foldl (fun kinds step => if kinds.contains (kind step.message) then kinds
     else kinds ++ [kind step.message]) []
   kinds.flatMap fun kind' =>
@@ -367,7 +371,7 @@ private def describeSteps (name : String) (steps : List Step) : List String :=
         | 0 => []
         | 1 => [s!"  (1 more pair of a state and a {kind'} breaks it.)"]
         | count => [s!"  ({count} more pairs of a state and a {kind'} break it.)"]
-      describeStep name first ++ more
+      describeStep name invariant first ++ more
 
 /-- Search the runs of a law's root, `law turns instances`, at growing bounds,
 for a state a server records that its invariant rejects, each run taking at
@@ -375,12 +379,13 @@ most `limit` steps, and the search stopping after `budget` milliseconds or
 `cap` configurations. When it finds none, deliver each message a server
 received to each state it waited in, satisfying its invariant, for at most
 `budget` milliseconds more, for a step that breaks its invariant. `invariants`
-are the servers' invariants, by their index and name, telling whether they
+are the servers' invariants, by their index, their name and how reports name
+the invariant (`Check.invariant`), telling whether they
 hold of a state, or `none` when they cannot tell. Describes what it found, or
 else what was explored. -/
-unsafe def findBrokenInvariant (invariants : List (Nat × String × (Term → Option Bool)))
+unsafe def findBrokenInvariant (invariants : List (Nat × String × String × (Term → Option Bool)))
     (law : Nat → Nat → Result) (limit budget cap : Nat) : String :=
-  let checks := invariants.map fun (index, name, holds) => (⟨index, name, holds⟩ : Check)
+  let checks := invariants.map fun (index, name, invariant, holds) => (⟨index, name, invariant, holds⟩ : Check)
   let started := elapsedSince 0 limit
   match explore checks law limit started budget cap bounds #[] (checks.map fun _ => {}) with
   | (some found, _, _, _) => found
@@ -395,8 +400,8 @@ unsafe def findBrokenInvariant (invariants : List (Nat × String × (Term → Op
     let broken := delivered.filter fun (_, _, delivered) => !delivered.steps.isEmpty
     if !broken.isEmpty then
       "\n".intercalate (broken.flatMap (fun (check, _, delivered) =>
-          s!"{check.name}'s invariant is not inductive: handling a message from a state that satisfies it \
-            breaks it." :: describeSteps check.name delivered.steps.reverse) ++
+          s!"{check.name}'s {check.invariant} is not inductive: handling a message from a state that \
+            satisfies it breaks it." :: describeSteps check.name check.invariant delivered.steps.reverse) ++
         ["The state was reached and the message was sent in runs of the law, so no invariant proves the \
             law with Lynx.Servers.invariably_root or Lynx.Servers.invariably_of_receives, which consider \
             each server alone. Either:",
@@ -413,7 +418,7 @@ unsafe def findBrokenInvariant (invariants : List (Nat × String × (Term → Op
           else s!"{delivered.tried} of the {counted pairs "pair" "pairs"}"
         let unknown := if delivered.unknown == 0 then "" else s!", except {counted delivered.unknown "pair" "pairs"} \
           where it waited for another process"
-        s!"  * {check.name} keeps its invariant handling each of the {counted seen.messageCount "message" "messages"} \
+        s!"  * {check.name} keeps its {check.invariant} handling each of the {counted seen.messageCount "message" "messages"} \
           it received in each of the {counted seen.stateCount "state" "states"} it waited in ({tried}){unknown}."
       let unknown := delivered.any fun (_, _, delivered) => delivered.unknown != 0
       let partial_ := stopped.isSome || delivered.any fun (_, seen, delivered) =>
@@ -608,6 +613,31 @@ private def unsettledStep (events : List Event) : Option (PID × Term) :=
       | _ => none
     else none
 
+/-- The `infinitely_often` predicate at a position, from zero, among `count`
+a law gives a server, as a report names it: by its position, from one, when
+the law gives the server several. -/
+private def recurName (count obligation : Nat) : String :=
+  if count ≤ 1 then "`infinitely_often`" else s!"`infinitely_often` predicate {obligation + 1} of {count}"
+
+/-- A process of a configuration in a turn it started with a state some of its
+law's `infinitely_often` predicates rejects, the state it started it with, and
+the first such predicate (`recurName`). -/
+private def lapsingServer (config : Config Term) : Option (PID × Term × String) :=
+  config.tasks.findSome? fun (pid, task) =>
+    match task.loop.argument with
+    | some argument@(.tuple ⟨_ :: _ :: _ :: verdicts⟩) =>
+      if lapsingArgument argument then
+        (stateOf argument).map fun state => (pid, state, recurName verdicts.length (verdicts.findIdx rejects))
+      else none
+    | _ => none
+
+/-- How many `infinitely_often` predicates the law gives a process of a
+configuration, as the argument it started its turn with holds their verdicts. -/
+private def obligationsAt (config : Config Term) (processId : PID) : Nat :=
+  match config.tasks.find? (·.1 == processId) with
+  | some (_, task) => Closure.loopObligations task
+  | none => 0
+
 /-- A run of a law that can go no further, as the closure search finds when it
 accepts every configuration without steps whose servers' states have not
 settled or are not ones their law's `infinitely_often` accepts, in a
@@ -618,7 +648,7 @@ private def endingRun (computation : Result Term) (accept stuck : Config Term �
   Closure.withStart computation time groups true none (fun checked found => if checked then found else none)
     fun elapsed roots fixed startKey =>
       let relaxed := fun config => stuck config || !config.settled ||
-        config.tasks.any fun (_, task) => task.loop.lapsed
+        config.tasks.any fun (_, task) => task.loop.lapsing
       match Closure.explore elapsed roots fixed accept relaxed budget (budget + 1) [startKey]
           (({} : Std.HashMap Canonical.Key Nat).insert startKey 0) with
       | none => none
@@ -643,9 +673,8 @@ private def endingRun (computation : Result Term) (accept stuck : Config Term �
               (replay fixed seen (config, Hist.initial tasks) (path.map fun target (edge : Edge) => edge.target == target)
                 []).map fun (events, reached, _) => (events,
                   match unsettledServer reached with
-                  | some (pid, state) => some (pid, state, "eventually_always")
-                  | none => (markedServer lapsedArgument reached).map fun (pid, state) =>
-                    (pid, state, "infinitely_often"))
+                  | some (pid, state) => some (pid, state, "`eventually_always`")
+                  | none => lapsingServer reached)
             | _, _ => none
 
 /-- Why the progress check of a law (`Lynx.Concurrent.Closure.progressCheck`),
@@ -722,22 +751,26 @@ def reportProgress (computation : Result Term) (accept : Config Term → Bool) (
                   references, where the check found no actor that stays able throughout without ever being taken. \
                   A loop through all of them, which the run may repeat forever:"] ++ numberedEvents cycle)
             | none => some header
-          | .lapses stats processId loop =>
+          | .lapses stats processId obligation loop =>
+            let predicate := recurName (match loop.head?.bind (keys[·]?) with
+              | some (config, _, _) => obligationsAt config processId
+              | none => 0) obligation
             let header := s!"The progress check, over {stats.keys} keys, found that a server may stay forever, \
-              in a fair run, in states its law's `infinitely_often` rejects: the process named \
+              in a fair run, in states its law's {predicate} rejects: the process named \
               {showPid processId} in the loop of the keys {loop}."
             let found := match Closure.started computation elapsed with
               | some config@(.running _ tasks _ _) =>
                 starvingRun fixed seen (config, Hist.initial tasks) (keys.toArray.map (·.2.2)) processId loop
-                  Edge.recurs fun key name => Closure.lapsedNodes (keys.getD key (config, [], [])).1 name
+                  (Edge.recursAt · obligation) fun key name =>
+                    Closure.lapsedNodes obligation (keys.getD key (config, [], [])).1 name
               | _ => none
             some <| match found with
             | some (pid, stem, cycle) =>
               some <| "\n".intercalate ([s!"The progress check, over {stats.keys} keys, found a fair run in which \
-                  server {showPid pid} is never again in a state its law's `infinitely_often` accepts, with the \
+                  server {showPid pid} is never again in a state its law's {predicate} accepts, with the \
                   history it keeps, if any. The run takes these steps:"] ++ numberedEvents stem ++
                 [s!"and then stays forever among {loop.length} configurations, up to renaming pids and \
-                  references, in which {showPid pid} is in a state its law's `infinitely_often` rejects, and \
+                  references, in which {showPid pid} is in a state its law's {predicate} rejects, and \
                   where the check found no actor that stays able throughout without ever being taken. A loop \
                   through all of them, which the run may repeat forever:"] ++ numberedEvents cycle)
             | none => some header
@@ -749,9 +782,9 @@ def reportProgress (computation : Result Term) (accept : Config Term → Bool) (
       (endingRun computation accept stuck budget time groups).map fun (events, server) =>
         let (named, option) := match server with
           | some (pid, state, option) => (s!"server {showPid pid} in the state {showTerm state}", option)
-          | none => ("a server in a state", if settle then "eventually_always" else "infinitely_often")
+          | none => ("a server in a state", if settle then "`eventually_always`" else "`infinitely_often`")
         "\n".intercalate ([s!"A run of the law can go no further with {named}, which its law's \
-          `{option}` rejects, with the history it keeps, if any. The run takes these steps:"] ++
+          {option} rejects, with the history it keeps, if any. The run takes these steps:"] ++
           numberedEvents events)
     some (ending.getD unexplored)
 

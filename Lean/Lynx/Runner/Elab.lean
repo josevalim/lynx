@@ -389,34 +389,46 @@ runs its servers and invariants at. -/
 private meta def unboundedDepth : Nat := 16
 
 /-- The name of a law's server, from its invariant's helper
-`«law:invariants:server/n»`. -/
+`«law:invariants:server/n»`, or `«law:invariants#i:server/n»` for the `i`-th of
+several invariants the law gives the server. -/
 private meta def invariantServer (helper : Expr) : Option String := do
   let .str _ name := helper.getAppFn.constName? |>.getD .anonymous | none
-  let parts := name.splitOn ":invariants:"
+  let parts := name.splitOn ":invariants"
   guard (parts.length ≥ 2)
-  let server := parts.getLast!
+  -- What follows the kind, `:server/n` or `#i:server/n`, after its first `:`.
+  let rest := ":invariants".intercalate parts.tail
+  let server := ":".intercalate (rest.splitOn ":").tail
   let pieces := server.splitOn "/"
   guard (pieces.length ≥ 2)
   return "/".intercalate pieces.dropLast
 
+/-- The checks of a conjunction of invariants of a server, given the variables
+of the state, each with the server's name (`invariantChecks`). -/
+private meta partial def conjunctChecks (invariant : Expr) (states : Array Expr) (holds : Expr) :
+    MetaM (List (String × Expr)) := do
+  let holds ← whnfR holds
+  if holds.isConstOf ``True then return []
+  if let some (first, second) := holds.and? then
+    return (← conjunctChecks invariant states first) ++ (← conjunctChecks invariant states second)
+  let unsupported : MetaM (List (String × Expr)) :=
+    throwError "lynx_counterexample does not recognize the invariant{indentExpr invariant}"
+  -- An invariant that may apply function values holds at some depth of its own.
+  let holds ← match_expr holds with
+    | Exists _ body => pure (body.beta #[mkNatLit unboundedDepth])
+    | _ => pure holds
+  let some (_, value, expected) := holds.eq? | unsupported
+  let helper := if value.isAppOf ``Lynx.apply then value.getAppArgs[1]! else value
+  let some name := invariantServer helper | unsupported
+  let check := if expected.isAppOf ``Lynx.Result.ok then ``Lynx.Servers.holdsResult
+    else ``Lynx.Servers.holdsExcept
+  return [(name, ← mkLambdaFVars states (mkApp (mkConst check) value))]
+
 /-- A law's invariant of a server, `fun state => ...` as the runner states it,
-as a check of states, with the server's name, or `none` for a server without one. -/
-private meta def invariantCheck (invariant : Expr) : MetaM (Option (String × Expr)) :=
-  lambdaTelescope invariant fun states holds => do
-    let holds ← whnfR holds
-    if holds.isConstOf ``True then return none
-    let unsupported : MetaM (Option (String × Expr)) :=
-      throwError "lynx_counterexample does not recognize the invariant{indentExpr invariant}"
-    -- An invariant that may apply function values holds at some depth of its own.
-    let holds ← match_expr holds with
-      | Exists _ body => pure (body.beta #[mkNatLit unboundedDepth])
-      | _ => pure holds
-    let some (_, value, expected) := holds.eq? | unsupported
-    let helper := if value.isAppOf ``Lynx.apply then value.getAppArgs[1]! else value
-    let some name := invariantServer helper | unsupported
-    let check := if expected.isAppOf ``Lynx.Result.ok then ``Lynx.Servers.holdsResult
-      else ``Lynx.Servers.holdsExcept
-    return some (name, ← mkLambdaFVars states (mkApp (mkConst check) value))
+as checks of states, each with the server's name: one for each invariant a law
+gives the server, which the runner states as their conjunction, and none for
+a server without one. -/
+private meta def invariantChecks (invariant : Expr) : MetaM (List (String × Expr)) :=
+  lambdaTelescope invariant fun states holds => conjunctChecks invariant states holds
 
 /-- `lynx_counterexample` for a law over any number of clients and turns,
 `∀ depth turns instances, Lynx.Servers.invariably [invariant, ...] computation`:
@@ -441,8 +453,12 @@ private meta def searchUnbounded : TacticM Unit := do
       | throwError "lynx_counterexample expects a list of invariants{indentExpr invariants}"
     let mut checks := #[]
     for h : index in [:invariants.size] do
-      if let some (name, holds) ← invariantCheck invariants[index] then
-        checks := checks.push (← mkAppM ``Prod.mk #[mkNatLit index, ← mkAppM ``Prod.mk #[mkStrLit name, holds]])
+      -- A server the law gives several invariants has a check of each, named by position.
+      let found ← invariantChecks invariants[index]
+      for ((name, holds), position) in found.zipIdx do
+        let invariant := if found.length == 1 then "invariant" else s!"invariant {position + 1} of {found.length}"
+        checks := checks.push (← mkAppM ``Prod.mk #[mkNatLit index, ← mkAppM ``Prod.mk #[mkStrLit name,
+          ← mkAppM ``Prod.mk #[mkStrLit invariant, holds]]])
     let law ← withLocalDeclD `turns (mkConst ``Nat) fun turns' => withLocalDeclD `instances (mkConst ``Nat)
         fun instances' => do
       let integer (count : Expr) := mkApp (mkConst ``Lynx.Term.integer) (mkApp (mkConst ``Int.ofNat) count)
@@ -456,7 +472,8 @@ private meta def searchUnbounded : TacticM Unit := do
       throwError "lynx_counterexample runs closed programs, but this law depends on {names.toList}"
     let search := mkApp5 (mkConst ``Lynx.Servers.findBrokenInvariant)
       (← mkListLit (← mkAppM ``Prod #[mkConst ``Nat, ← mkAppM ``Prod #[mkConst ``String,
-        ← mkArrow (mkConst ``Lynx.Term) (← mkAppM ``Option #[mkConst ``Bool])]]) checks.toList) law
+        ← mkAppM ``Prod #[mkConst ``String, ← mkArrow (mkConst ``Lynx.Term) (← mkAppM ``Option #[mkConst ``Bool])]]])
+        checks.toList) law
       (mkNatLit 1000) (mkNatLit 30000) (mkNatLit 1000000)
     let report ← unsafe evaluateApart String "lynx_counterexample" "search" (← Term.getDeclName?)
       `_lynx_counterexample (mkConst ``String) search (safety := .unsafe)

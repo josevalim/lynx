@@ -196,8 +196,9 @@ defmodule Lynx.Translation do
     invariants =
       for {{_, arity}, _, server} <- laws,
           server != nil,
-          {_, invariant} <-
+          {_, functions} <-
             Enum.concat([server.invariants, server.eventually_always, server.infinitely_often]),
+          invariant <- functions,
           do: {invariant, arity + 2}
 
     helpers = Enum.uniq(helpers ++ invariants)
@@ -456,14 +457,15 @@ defmodule Lynx.Translation do
           "law must be a map with :name as {name, params}, got: #{inspect(law)}"
   end
 
-  # A server option mapping names in the law's :servers to function names.
+  # A server option mapping names in the law's :servers to function names, as
+  # each server's functions in order, as a server may be given several times.
   defp server_predicates!(name, option, entries, server)
        when is_list(entries) and server != nil do
-    for entry <- entries, into: %{} do
+    for entry <- entries do
       case entry do
         {target, function}
         when is_atom(target) and is_atom(function) and is_map_key(server.names, target) ->
-          {target, function}
+          :ok
 
         _ ->
           raise ArgumentError,
@@ -471,6 +473,8 @@ defmodule Lynx.Translation do
                   "function names, got: #{inspect(entry)}"
       end
     end
+
+    Enum.group_by(entries, &elem(&1, 0), &elem(&1, 1))
   end
 
   defp server_predicates!(name, option, entries, _server) do
@@ -580,25 +584,18 @@ defmodule Lynx.Translation do
       {:ok, encoded_servers, roles, encoded_collector, dispatches, funs, translation} ->
         # Each invariant is encoded with the server whose loop checks it, and
         # what the law states it settles into or returns to with the server
-        # whose loop returns it.
+        # whose loop returns it, as the list of helpers the law gives the server.
         servers =
           for {{entry, _, _}, encoded} <- Enum.zip(server.servers, encoded_servers) do
-            encoded =
-              case server.invariants do
-                %{^entry => invariant} ->
-                  Map.put(encoded, "invariant", %{"name" => Atom.to_string(invariant)})
-
-                %{} ->
-                  encoded
-              end
-
-            for option <- [:eventually_always, :infinitely_often], reduce: encoded do
+            for option <- [:invariants, :eventually_always, :infinitely_often],
+                reduce: encoded do
               encoded ->
                 case Map.fetch!(server, option) do
-                  %{^entry => predicate} ->
-                    Map.put(encoded, Atom.to_string(option), %{
-                      "name" => Atom.to_string(predicate)
-                    })
+                  %{^entry => predicates} ->
+                    names =
+                      for predicate <- predicates, do: %{"name" => Atom.to_string(predicate)}
+
+                    Map.put(encoded, Atom.to_string(option), names)
 
                   %{} ->
                     encoded
@@ -1371,9 +1368,9 @@ defmodule Lynx.Translation do
                   Enum.any?(@helper_keys, &get_in(law, [&1, "dispatches"])) ||
                     get_in(law, ["server", "dispatches"]) ||
                     Enum.any?(get_in(law, ["server", "servers"]) || [], fn server ->
-                      get_in(server, ["invariant", "dispatches"]) ||
-                        get_in(server, ["eventually_always", "dispatches"]) ||
-                        get_in(server, ["infinitely_often", "dispatches"])
+                      Enum.any?(["invariants", "eventually_always", "infinitely_often"], fn key ->
+                        Enum.any?(server[key] || [], & &1["dispatches"])
+                      end)
                     end)
                 end)
 
@@ -1574,26 +1571,29 @@ defmodule Lynx.Translation do
           %{"server" => %{"servers" => servers}} ->
             servers =
               for server <- servers do
-                for {key, what} <- [
-                      {"invariant", ":invariants"},
-                      {"eventually_always", ":eventually_always"},
-                      {"infinitely_often", ":infinitely_often"}
-                    ],
+                for option <- [:invariants, :eventually_always, :infinitely_often],
                     reduce: server do
                   server ->
+                    key = Atom.to_string(option)
+
                     case server do
-                      %{^key => entry} ->
-                        entry = with_helper_purity(entry, translations, arity + 2)
+                      %{^key => entries} ->
+                        entries =
+                          for entry <- entries do
+                            entry = with_helper_purity(entry, translations, arity + 2)
 
-                        if entry["purity"] in ["sequential", "concurrent"] do
-                          raise CompileError,
-                            description:
-                              "law #{law["name"]} checks servers' states, so its #{what} " <>
-                                "#{entry["name"]} may only depend on a state, a history and the " <>
-                                "law's arguments, but it is #{entry["purity"]}"
-                        end
+                            if entry["purity"] in ["sequential", "concurrent"] do
+                              raise CompileError,
+                                description:
+                                  "law #{law["name"]} checks servers' states, so its #{inspect(option)} " <>
+                                    "#{entry["name"]} may only depend on a state, a history and " <>
+                                    "the law's arguments, but it is #{entry["purity"]}"
+                            end
 
-                        Map.put(server, key, entry)
+                            entry
+                          end
+
+                        Map.put(server, key, entries)
 
                       %{} ->
                         server

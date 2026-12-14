@@ -1094,6 +1094,77 @@ theorem lookup_renamed {back ρ : Renaming} :
       rw [beq_iff_eq.mp same, Actor.rename_comp]
     · exact lookup_renamed found
 
+theorem le_foldr_max {α : Type u} (f : α → Nat) {l : List α} {x : α} (inside : x ∈ l) :
+    f x ≤ l.foldr (fun entry most => max (f entry) most) 0 := by
+  induction l with
+  | nil => cases inside
+  | cons y l ih =>
+    rcases List.mem_cons.mp inside with rfl | later
+    · exact Nat.le_max_left _ _
+    · exact Nat.le_trans (ih later) (Nat.le_max_right _ _)
+
+theorem any_congr_mem {α : Type u} {l : List α} {f g : α → Bool} (same : ∀ x ∈ l, f x = g x) :
+    l.any f = l.any g := by
+  induction l with
+  | nil => rfl
+  | cons y l ih =>
+    simp only [List.any_cons, same y List.mem_cons_self,
+      ih fun x inside => same x (List.mem_cons_of_mem _ inside)]
+
+/-- A loop argument whose verdict at a position rejects its state holds more
+verdicts than that position. -/
+theorem lt_verdictCount {obligation : Nat} {argument : Term} (lapsed : lapsedArgument obligation argument = true) :
+    obligation < verdictCount argument := by
+  have rejects : ∀ (n : Nat) (verdicts : List Term), rejectsAt n verdicts = true → n < verdicts.length := by
+    intro n verdicts
+    induction verdicts generalizing n with
+    | nil => simp [rejectsAt]
+    | cons verdict verdicts ih =>
+      cases n with
+      | zero => intro; simp
+      | succ n => intro held; have := ih n held; simp only [List.length_cons]; omega
+  unfold lapsedArgument at lapsed
+  split at lapsed
+  · exact rejects _ _ lapsed
+  · cases lapsed
+
+/-- No turn an event starts with fewer verdicts than a position is rejected
+at that position. -/
+theorem marks_lapsed_of_le {event : Event} {obligation : Nat} (le : eventObligations event ≤ obligation) :
+    event.marks (lapsedArgument obligation) = false := by
+  unfold Event.marks
+  split
+  · rename_i argument _
+    simp only [eventObligations] at le
+    cases lapsed : lapsedArgument obligation argument
+    · rfl
+    · have := lt_verdictCount lapsed; omega
+  · rfl
+
+/-- The processes an edge built by `recursOf` keeps at each position start
+their next turn along it with a state the predicate at that position does not
+reject, past those it keeps too. -/
+theorem recursAt_recursOf {pids : List PID} {events : List Event} {edge : Edge}
+    (iterates : edge.iterates = pids.filter (fun processId => events.any (·.iterates processId)))
+    (recurs : edge.recurs = recursOf pids events) (obligation : Nat) :
+    edge.recursAt obligation = pids.filter (fun processId => events.any (·.recurs processId obligation)) := by
+  rw [Edge.recursAt, iterates, recurs]
+  unfold recursOf
+  simp only [List.getD_eq_getElem?_getD, List.getElem?_map]
+  by_cases below : obligation < (events.foldr (fun event most => max (eventObligations event) most) 0)
+  · rw [List.getElem?_range below]
+    rfl
+  · rw [List.getElem?_eq_none (by simp only [List.length_range]; omega)]
+    simp only [Option.map_none, Option.getD_none]
+    congr 1
+    funext processId
+    apply any_congr_mem
+    intro event inside
+    simp only [Event.recurs,
+      marks_lapsed_of_le (Nat.le_trans (le_foldr_max eventObligations inside) (Nat.le_of_not_lt below)),
+      Bool.not_false,
+      Bool.and_true]
+
 /-- An edge of a key: the step, then the forced steps its chain follows, to a
 running configuration whose key the search found, renamed as `namedKey`
 names it. -/
@@ -1109,7 +1180,8 @@ theorem edgeOf_chain {fixed : Fixed} {seen : Std.HashMap Canonical.Key Nat}
       edge.rename = keyA.tasks.map (fun entry => (back.name entry.1, entry.1)) ∧
       edge.renamed = (namedActors keyA.state).map (fun actor => (actor.rename back, actor)) ∧
       edge.unsettled = (step.2.1 :: steps.map (·.2)).any Event.unsettled ∧
-      edge.recurs = (pidsOf last).filter (fun processId => (step.2.1 :: steps.map (·.2)).any (·.recurs processId)) := by
+      ∀ obligation, edge.recursAt obligation =
+        (pidsOf last).filter (fun processId => (step.2.1 :: steps.map (·.2)).any (·.recurs processId obligation)) := by
   unfold edgeOf at found
   cases traced : chainTrace fixed fixed.chainFuel (stepped config hist step fixed.fresh) [] with
   | none => rw [traced] at found; cases found
@@ -1129,7 +1201,8 @@ theorem edgeOf_chain {fixed : Fixed} {seen : Std.HashMap Canonical.Key Nat}
   simp only [Option.some.injEq, Prod.mk.injEq] at found
   obtain ⟨rfl, rfl⟩ := found
   rw [latestEq, List.append_nil, List.reverse_reverse]
-  exact ⟨steps, last, lastHist, keyA, back, chained, bound, running, named, rfl, foundKey, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  exact ⟨steps, last, lastHist, keyA, back, chained, bound, running, named, rfl, foundKey, rfl, rfl, rfl, rfl, rfl,
+    recursAt_recursOf rfl rfl⟩
 
 /-- The key of a configuration is the one `namedKey` names, sorted. -/
 theorem keyOf_of_named {fixed : Fixed} {config : Config Term} {hist : Hist} {keyA : Canonical.Key}
@@ -2140,7 +2213,7 @@ theorem CoveredAt.hop {elapsed : PID → Nat → Nat} (ignores : ∀ processId p
       (∀ processId ∈ edge.iterates, ∃ step ∈ steps, step.2.iterates processId = true) ∧
       (∀ step ∈ steps, step.2.actor = step.1.actor) ∧
       (∀ step ∈ steps, step.2.unsettled = true → edge.unsettled = true) ∧
-      (∀ processId ∈ edge.recurs, ∃ step ∈ steps, step.2.recurs processId = true) := by
+      (∀ obligation, ∀ processId ∈ edge.recursAt obligation, ∃ step ∈ steps, step.2.recurs processId obligation = true) := by
   obtain ⟨steps, last, lastHist, keyA, back, chained, bound, -, named, rfl, target, actors, iteratesE, rename,
     renamedE, unsettledE, recursE⟩ := edgeOf_chain found
   obtain ⟨reachable, explained, fitsK, state, tasks, finished, rfl, tasksV, permV, renamedK⟩ := covered
@@ -2157,7 +2230,7 @@ theorem CoveredAt.hop {elapsed : PID → Nat → Nat} (ignores : ∀ processId p
   refine ⟨pends, ρ', (step.1, step.2.1) :: steps, PendingTo.perm pending readyV.1 ⟨rfl, permV.symm, rfl, rfl⟩,
     related, by rw [actors]; simp, by simp; omega, target, fun processId processId' looked => ?_,
     fun actor actor' looked => ?_, fun processId' inside => ?_, fun processId inside => ?_, chainedAll.actors,
-    fun step' inside unsettled => ?_, fun processId inside => ?_⟩
+    fun step' inside unsettled => ?_, fun obligation processId inside => ?_⟩
   · rw [rename] at looked
     obtain ⟨same, -⟩ := lookup_map_back looked
     rw [names, Renaming.comp_name, same]
@@ -2178,7 +2251,7 @@ theorem CoveredAt.hop {elapsed : PID → Nat → Nat} (ignores : ∀ processId p
     rcases List.mem_cons.mp inside with rfl | later
     · exact ⟨_, List.mem_cons_self .., unsettled⟩
     · exact ⟨_, List.mem_cons_of_mem _ (List.mem_map.mpr ⟨_, later, rfl⟩), unsettled⟩
-  · rw [recursE] at inside
+  · rw [recursE obligation] at inside
     simp only [List.mem_filter, List.any_cons, List.any_map, Bool.or_eq_true, List.any_eq_true,
       Function.comp_apply] at inside
     rcases inside.2 with first | ⟨step', mem, recurs⟩
@@ -2220,7 +2293,7 @@ theorem Stage.hop {elapsed : PID → Nat → Nat} (ignores : ∀ processId proce
       (∀ processId ∈ edge.iterates, ∃ step ∈ steps, step.2.iterates processId = true) ∧
       (∀ step ∈ steps, step.2.actor = step.1.actor) ∧
       (∀ step ∈ steps, step.2.unsettled = true → edge.unsettled = true) ∧
-      (∀ processId ∈ edge.recurs, ∃ step ∈ steps, step.2.recurs processId = true) := by
+      (∀ obligation, ∀ processId ∈ edge.recursAt obligation, ∃ step ∈ steps, step.2.recurs processId obligation = true) := by
   have readyShadow := stage.shadowPath.steps.ready (readyBase turns)
   have readyCovered := stage.coveredPath.steps.ready (readyBase turns)
   obtain ⟨more, ρ', steps, pending, related, actors, bound, target, renames, renamedA, named, iteratesE, actorsE,
@@ -2282,7 +2355,7 @@ theorem CoveredAt.through {elapsed : PID → Nat → Nat} (ignores : ∀ process
       (event.unsettled = true → edge.unsettled = true) ∧
       (∀ step ∈ steps, step.2.unsettled = true → edge.unsettled = true) ∧
       (∀ select, Renaming.Keeps select → event.marks select = true → eventD.marks select = true) ∧
-      (∀ processId ∈ edge.recurs, eventD.recurs processId = true ∨ ∃ step ∈ steps, step.2.recurs processId = true)) ∨
+      (∀ obligation, ∀ processId ∈ edge.recursAt obligation, eventD.recurs processId obligation = true ∨ ∃ step ∈ steps, step.2.recurs processId obligation = true)) ∨
     Idles config keyS ∧ CoveredAt elapsed rootsR fixed key ρ next (histStep config hist keyS event fixed.fresh) := by
   obtain ⟨reachable, explained, fitsK, state, tasks, finished, rfl, tasksV, permV, renamedK⟩ := covered
   have distinct : tasks.Pairwise fun entry entry' => entry.1 ≠ entry'.1 := reachable.2.1
@@ -2324,7 +2397,7 @@ theorem CoveredAt.through {elapsed : PID → Nat → Nat} (ignores : ∀ process
       fun processId processId' looked => ?_, fun actor actor' looked => ?_, fun processId' inside => ?_,
       fun processId inside => ?_, chained.actors, fun processId iterates => ?_, fun unsettled => ?_,
       fun step' inside unsettled => ?_, fun _ keeps marked => marks_of_tracks keeps tracks memD (keyEq ▸ memV) marked,
-      fun processId inside => ?_⟩
+      fun obligation processId inside => ?_⟩
     · simp only [histStep]
       rw [histSame]
       exact PendingTo.perm pending readyNextV.1 (TaskPerm.configPerm_symm permNext)
@@ -2352,7 +2425,7 @@ theorem CoveredAt.through {elapsed : PID → Nat → Nat} (ignores : ∀ process
       exact ⟨_, List.mem_cons_self .., marks_of_tracks unsettledArgument_rename tracks memD (keyEq ▸ memV) unsettled⟩
     · rw [unsettledE, List.any_eq_true]
       exact ⟨_, List.mem_cons_of_mem _ (List.mem_map.mpr ⟨_, inside, rfl⟩), unsettled⟩
-    · rw [recursE] at inside
+    · rw [recursE obligation] at inside
       simp only [List.mem_filter, List.any_cons, List.any_map, Bool.or_eq_true, List.any_eq_true,
         Function.comp_apply] at inside
       exact inside.2
@@ -3021,7 +3094,7 @@ theorem Stage.through {elapsed : PID → Nat → Nat} (ignores : ∀ processId p
       (event.unsettled = true → edge.unsettled = true) ∧
       (∀ step ∈ steps, step.2.unsettled = true → edge.unsettled = true) ∧
       (∀ select, Renaming.Keeps select → event.marks select = true → eventD.marks select = true) ∧
-      (∀ processId ∈ edge.recurs, eventD.recurs processId = true ∨ ∃ step ∈ steps, step.2.recurs processId = true)) ∨
+      (∀ obligation, ∀ processId ∈ edge.recursAt obligation, eventD.recurs processId obligation = true ∨ ∃ step ∈ steps, step.2.recurs processId obligation = true)) ∨
     Idles covered.1 keyS ∧ (∃ covered', Stage trail elapsed rootsR fixed base (n + 1) turns (fixed.chainFuel + margin) slack' shadow' covered'
       pends' key ρ) := by
   have readyShadow' := shadowPath.steps.ready (readyBase turns)
@@ -3342,7 +3415,7 @@ def Moves (trail : Trail) (elapsed : PID → Nat → Nat) (roots : List (PID × 
       (s.index < s'.index ∨ unforced elapsed roots s'.key = true) ∧
       ∃ edge more, Micro.Link elapsed roots keys s s' edge ∧ s'.pends = s.pends ++ more ∧ NewPends tag s.ρ edge more ∧
         (∀ processId ∈ edge.iterates, ∃ pend ∈ more, pend.event.iterates (s.ρ.name processId) = true) ∧
-        ∀ processId ∈ edge.recurs, ∃ pend ∈ more, pend.event.recurs (s.ρ.name processId) = true) ∨
+        ∀ obligation, ∀ processId ∈ edge.recursAt obligation, ∃ pend ∈ more, pend.event.recurs (s.ρ.name processId) obligation = true) ∨
     (s'.n = s.n + 1 ∧ s'.key = s.key ∧ s'.ρ = s.ρ ∧ s'.index = s.index ∧
       Pushed (trail.key s.n) true s.pends s'.pends ∧
       ((trail.event s.n).unsettled = true → ∃ pend ∈ s.pends, pend.key = trail.key s.n ∧ pend.event.unsettled = true)) ∨
@@ -3352,8 +3425,8 @@ def Moves (trail : Trail) (elapsed : PID → Nat → Nat) (roots : List (PID × 
       (∀ processId ∈ edge.iterates, (trail.event s.n).iterates (s.ρ.name processId) = true ∨
         ∃ pend ∈ more, pend.event.iterates (s.ρ.name processId) = true) ∧
       ((trail.event s.n).unsettled = true → edge.unsettled = true) ∧
-      (∀ processId ∈ edge.recurs, (trail.event s.n).recurs (s.ρ.name processId) = true ∨
-        ∃ pend ∈ more, pend.event.recurs (s.ρ.name processId) = true)))
+      (∀ obligation, ∀ processId ∈ edge.recursAt obligation, (trail.event s.n).recurs (s.ρ.name processId) obligation = true ∨
+        ∃ pend ∈ more, pend.event.recurs (s.ρ.name processId) obligation = true)))
 
 /-- The steps an edge adds as pending, related to its steps. -/
 theorem newPends_of_rel {tag : Nat} {ρ : Renaming} {edge : Edge} {more : List Pend} {steps : List (Key × Event)}
@@ -3365,10 +3438,10 @@ theorem newPends_of_rel {tag : Nat} {ρ : Renaming} {edge : Edge} {more : List P
     (unsettledE : ∀ step ∈ steps, step.2.unsettled = true → edge.unsettled = true) :
     NewPends tag ρ edge more ∧ (∀ processId, (∃ step ∈ steps, step.2.iterates processId = true) →
       ∃ pend ∈ more, pend.event.iterates (ρ.name processId) = true) ∧
-    ∀ processId, (∃ step ∈ steps, step.2.recurs processId = true) →
-      ∃ pend ∈ more, pend.event.recurs (ρ.name processId) = true := by
+    ∀ obligation processId, (∃ step ∈ steps, step.2.recurs processId obligation = true) →
+      ∃ pend ∈ more, pend.event.recurs (ρ.name processId) obligation = true := by
   refine ⟨fun pend inside => ?_, fun processId ⟨step, inside, iterates⟩ => ?_,
-    fun processId ⟨step, inside, recurs⟩ => ?_⟩
+    fun obligation processId ⟨step, inside, recurs⟩ => ?_⟩
   · obtain ⟨step, inside', key, tagged, -, unsettledR⟩ := ListRel.mem related pend inside
     refine ⟨tagged, fun unsettled => unsettledE step inside' (unsettledR _ unsettledArgument_rename unsettled),
       step.2.actor, actors step inside', ?_⟩
@@ -3378,9 +3451,9 @@ theorem newPends_of_rel {tag : Nat} {ρ : Renaming} {edge : Edge} {more : List P
   · obtain ⟨pend, inside', -, -, iterates', marks⟩ := ListRel.mem' related step inside
     simp only [Event.recurs, Bool.and_eq_true, Bool.not_eq_true'] at recurs ⊢
     refine ⟨pend, inside', iterates' processId recurs.1, ?_⟩
-    cases marked : pend.event.marks lapsedArgument
+    cases marked : pend.event.marks (lapsedArgument obligation)
     · rfl
-    · rw [marks _ lapsedArgument_rename marked] at recurs; exact recurs.2
+    · rw [marks _ (lapsedArgument_rename obligation) marked] at recurs; exact recurs.2
 
 /-- Every stage moves: hopping when its key takes a forced step alone, else
 taking the trail's step, which never starts waiting forever. -/
@@ -3436,7 +3509,7 @@ theorem Micro.move {elapsed : PID → Nat → Nat} {roots : List (PID × Task Te
         refine ⟨⟨s.n + 1, _, margin', _, _, covered', pends' ++ more, endKey, ρ', edge.target⟩, ⟨stage', target⟩,
           ?_, .inr (.inr ⟨rfl, edge, pends', more, ⟨configK, edges, ⟨histK, rebuilt⟩, foundK, edgeIn, rfl, renames,
             renamedA, named⟩, pushed, rfl, newPends, ⟨eventD.actor, by rw [actors]; exact List.mem_cons_self .., ?_⟩,
-            fun processId inside => ?_, fun unsettled => unsettledD (unsettledT unsettled), fun processId inside => ?_⟩)⟩
+            fun processId inside => ?_, fun unsettled => unsettledD (unsettledT unsettled), fun obligation processId inside => ?_⟩)⟩
         · intro select processId index stops runs
           rcases moves select processId index (stopsShift _ _ _ stops) runs with iterates | ⟨index', stops', le, less | kept⟩
           · exact .inl ⟨rfl, iterates⟩
@@ -3455,16 +3528,16 @@ theorem Micro.move {elapsed : PID → Nat → Nat} {roots : List (PID × Task Te
             · exact .inl (iteratesBack _ iterates')
             · exact absurd idles notIdle
           · exact .inr (newIterates processId later)
-        · rcases recursE processId inside with first | later
+        · rcases recursE obligation processId inside with first | later
           · simp only [Event.recurs, Bool.and_eq_true, Bool.not_eq_true'] at first ⊢
             refine .inl ⟨?_, ?_⟩
             · rcases iterates processId first.1 with iterates' | idles
               · exact iteratesBack _ iterates'
               · exact absurd idles notIdle
-            · cases marked : (trail.event s.n).marks lapsedArgument
+            · cases marked : (trail.event s.n).marks (lapsedArgument obligation)
               · rfl
-              · rw [marksD _ lapsedArgument_rename (unsettledBack _ marked)] at first; exact first.2
-          · exact .inr (newRecurs processId later)
+              · rw [marksD _ (lapsedArgument_rename obligation) (unsettledBack _ marked)] at first; exact first.2
+          · exact .inr (newRecurs obligation processId later)
       · exact absurd idles notIdle
   · -- The key takes a forced step alone: a hop.
     obtain ⟨configK, histK, edges, rebuilt, foundK, all | single⟩ := setting.data s.key s.index indexed
@@ -3480,7 +3553,7 @@ theorem Micro.move {elapsed : PID → Nat → Nat} {roots : List (PID × Task Te
     refine ⟨⟨s.n, _, margin', _, _, covered', s.pends ++ more, endKey, ρ', edge.target⟩, ⟨stage', target⟩, ?_,
       .inl ⟨rfl, allEdges, ?_, edge, more, ⟨configK, [edge], ⟨histK, rebuilt⟩, foundK, List.mem_singleton_self _, rfl,
         renames, renamedA, named⟩, rfl, newPends, fun processId inside => newIterates processId (iteratesE processId inside),
-        fun processId inside => newRecurs processId (recursE processId inside)⟩⟩
+        fun obligation processId inside => newRecurs obligation processId (recursE obligation processId inside)⟩⟩
     · intro select processId index stops _
       obtain ⟨before, pend, after, middle, nextS, same, -⟩ := id stops
       refine .inr ⟨index, Nat.le_refl _, (stopsShift _ _ _ stops).append more, .inr ?_⟩
@@ -3515,8 +3588,8 @@ def Micro.Along (trail : Trail) (elapsed : PID → Nat → Nat) (roots : List (P
     (s'.n = s.n + 1 → ∃ actor ∈ edge.actors, (trail.event s.n).actor = actor.rename s.ρ) ∧
     (∀ processId ∈ edge.iterates, (s'.n = s.n + 1 ∧ (trail.event s.n).iterates (s.ρ.name processId) = true) ∨
       ∃ pend ∈ s'.pends, pend.event.iterates (s.ρ.name processId) = true) ∧
-    (∀ processId ∈ edge.recurs, (s'.n = s.n + 1 ∧ (trail.event s.n).recurs (s.ρ.name processId) = true) ∨
-      ∃ pend ∈ s'.pends, pend.event.recurs (s.ρ.name processId) = true) ∧
+    (∀ obligation, ∀ processId ∈ edge.recursAt obligation, (s'.n = s.n + 1 ∧ (trail.event s.n).recurs (s.ρ.name processId) obligation = true) ∨
+      ∃ pend ∈ s'.pends, pend.event.recurs (s.ρ.name processId) obligation = true) ∧
     (s'.n = s.n + 1 → (trail.event s.n).unsettled = true → edge.unsettled = true) ∧
     ∃ pends' more, (pends' = s.pends ∨ Pushed (trail.key s.n) false s.pends pends') ∧ s'.pends = pends' ++ more ∧
       NewPends tag s.ρ edge more
@@ -3533,19 +3606,21 @@ theorem Moves.taken {trail : Trail} {elapsed : PID → Nat → Nat} {roots : Lis
     ∃ choice, Micro.Taken trail elapsed roots keys tag s s' choice := by
   obtain ⟨-, ⟨same, -, -, edge, more, link, sameP, newPends, iterates, recurs⟩ | pop |
     ⟨same, edge, pends', more, link, pushed, sameP, newPends, actor, iterates, unsettled, recurs⟩⟩ := moves
-  · refine ⟨some edge, link, fun next => by omega, fun processId inside => .inr ?_, fun processId inside => .inr ?_,
+  · refine ⟨some edge, link, fun next => by omega, fun processId inside => .inr ?_,
+      fun obligation processId inside => .inr ?_,
       fun next => absurd next (by omega), s.pends, more, .inl rfl, sameP, newPends⟩
     · obtain ⟨pend, mem, iterates'⟩ := iterates processId inside
       exact ⟨pend, by rw [sameP]; exact List.mem_append_right _ mem, iterates'⟩
-    · obtain ⟨pend, mem, recurs'⟩ := recurs processId inside
+    · obtain ⟨pend, mem, recurs'⟩ := recurs obligation processId inside
       exact ⟨pend, by rw [sameP]; exact List.mem_append_right _ mem, recurs'⟩
   · exact ⟨none, pop⟩
-  · refine ⟨some edge, link, fun _ => actor, fun processId inside => ?_, fun processId inside => ?_, fun _ => unsettled,
+  · refine ⟨some edge, link, fun _ => actor, fun processId inside => ?_, fun obligation processId inside => ?_,
+      fun _ => unsettled,
       pends', more, .inr pushed, sameP, newPends⟩
     · rcases iterates processId inside with first | ⟨pend, mem, iterates'⟩
       · exact .inl ⟨same, first⟩
       · exact .inr ⟨pend, by rw [sameP]; exact List.mem_append_right _ mem, iterates'⟩
-    · rcases recurs processId inside with first | ⟨pend, mem, recurs'⟩
+    · rcases recurs obligation processId inside with first | ⟨pend, mem, recurs'⟩
       · exact .inl ⟨same, first⟩
       · exact .inr ⟨pend, by rw [sameP]; exact List.mem_append_right _ mem, recurs'⟩
 

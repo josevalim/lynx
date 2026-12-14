@@ -256,21 +256,85 @@ theorem verdictOf_settle {clients : List PID} {recur : Bool} {keys : List (Confi
       exact ⟨_, by simpa using verified⟩
     · cases settled
 
+/-- `recurVerdicts` finds that no process stays in turns it started with a
+state rejected by the predicate at each position it checks. -/
+theorem recurVerdicts_progresses {keys : Array (Config Term × List Actor × List Edge)} {stats : ProgressStats} :
+    ∀ {obligations : List Nat} {stats' : ProgressStats}, recurVerdicts stats keys obligations = .progresses stats' →
+      ∀ obligation ∈ obligations, ∃ stats'', recurVerdictAt obligation stats keys = .progresses stats''
+  | [], _, _, _, inside => by cases inside
+  | first :: rest, stats', verdict, obligation, inside => by
+    unfold recurVerdicts at verdict
+    split at verdict
+    · rename_i stats'' held
+      rcases List.mem_cons.mp inside with rfl | later
+      · exact ⟨_, held⟩
+      · exact recurVerdicts_progresses verdict obligation later
+    · rename_i other
+      exact absurd verdict (other _)
+
+/-- A configuration of the keys in which a process is in a turn it started
+with a state the `obligation`-th of its law's `infinitely_often` predicates
+rejects has that many verdicts at least (`obligationsOf`). -/
+theorem lt_obligationsOf {keys : List (Config Term × List Actor × List Edge)} {config : Config Term}
+    {able : List Actor} {edges : List Edge} (inside : (config, able, edges) ∈ keys) {obligation : Nat}
+    {processId : PID} (lapsed : lapsedNodes obligation config processId = true) :
+    obligation < obligationsOf keys.toArray := by
+  rcases config with _ | ⟨state, tasks, finished, exhausted⟩
+  · simp [lapsedNodes, Config.lapsed] at lapsed
+  simp only [lapsedNodes, Config.lapsed, Kernel.any_eq, List.any_eq_true, Bool.and_eq_true] at lapsed
+  obtain ⟨⟨other, task⟩, member, -, marked⟩ := lapsed
+  have counted : obligation < loopObligations task := by
+    simp only [Loop.lapsed, Loop.marks] at marked
+    unfold loopObligations
+    split at marked
+    · rename_i argument found
+      rw [found]
+      exact lt_verdictCount marked
+    · cases marked
+  have inConfig : loopObligations task ≤ configObligations (.running state tasks finished exhausted) :=
+    le_foldr_max (fun entry : PID × Task Term => loopObligations entry.2) member
+  have inKeys : configObligations (.running state tasks finished exhausted) ≤ obligationsOf keys.toArray :=
+    le_foldr_max (fun entry : Config Term × List Actor × List Edge => configObligations entry.1) inside
+  omega
+
+/-- An empty certificate holds of keys at which no process is a node. -/
+theorem Certificate.verify_empty {nodes : Config Term → PID → Bool} {skips : Edge → List PID}
+    {keys : List (Config Term × List Actor × List Edge)}
+    (none : ∀ config able edges, (config, able, edges) ∈ keys → ∀ processId, nodes config processId = false) :
+    Certificate.verify nodes skips keys ⟨#[]⟩ = true := by
+  unfold Certificate.verify
+  simp only [Kernel.all_eq, List.all_eq_true, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true']
+  intro entry inside
+  obtain ⟨⟨config, able, edges⟩, index⟩ := entry
+  have member : (config, able, edges) ∈ keys := by
+    rw [Kernel.zipIdx_eq] at inside
+    exact List.fst_mem_of_mem_zipIdx inside
+  refine ⟨fun processId _ => .inl (none config able edges member processId), ?_⟩
+  simp
+
 /-- The progress check's verdict, with `recur`, that no process stays in turns
-it started with a state its law's `infinitely_often` predicate rejects comes
-with a certificate of the product with the processes in such turns that
-holds. -/
+it started with a state one of its law's `infinitely_often` predicates rejects
+comes, for each position of those predicates, with a certificate of the
+product with the processes in turns they started with a state the predicate
+at that position rejects that holds: the one the check found up to the most
+predicates a process of the keys has, and an empty one past it. -/
 theorem verdictOf_recur {clients : List PID} {settle : Bool} {keys : List (Config Term × List Actor × List Edge)}
-    {stats : ProgressStats} (verdict : verdictOf clients settle true keys.toArray = .progresses stats) :
-    ∃ certificate : Certificate,
-      certificate.verify lapsedNodes Edge.recurs keys = true := by
+    {stats : ProgressStats} (verdict : verdictOf clients settle true keys.toArray = .progresses stats)
+    (obligation : Nat) : ∃ certificate : Certificate,
+      certificate.verify (lapsedNodes obligation) (Edge.recursAt · obligation) keys = true := by
   obtain ⟨stats₀, stats₁, recurs⟩ := (verdictOf_progresses verdict).2.2 rfl
-  unfold recurVerdict at recurs
-  split at recurs
-  · rename_i stats₂ product
-    exact productVerdict_certificate (fails := .lapses) (fun _ _ _ _ same => by cases same) product
-  · rename_i other
-    exact absurd recurs (other _)
+  by_cases below : obligation < obligationsOf keys.toArray
+  · obtain ⟨stats₂, held⟩ := recurVerdicts_progresses recurs obligation (List.mem_range.mpr below)
+    unfold recurVerdictAt at held
+    split at held
+    · rename_i stats₃ product
+      exact productVerdict_certificate (fun _ _ _ _ same => by cases same) product
+    · rename_i other
+      exact absurd held (other _)
+  · refine ⟨⟨#[]⟩, Certificate.verify_empty fun config able edges inside processId => ?_⟩
+    cases lapsed : lapsedNodes obligation config processId
+    · rfl
+    · exact absurd (lt_obligationsOf inside lapsed) below
 
 /-! ### Turns started with an argument a selection picks
 
@@ -696,8 +760,8 @@ theorem PendingChain.marked {select : Term → Bool} {elapsed : PID → Nat → 
         (rest'.runs_back reachable' runs))
       (fun pend' inside => picks pend' (List.mem_cons_of_mem _ inside)) runs
 
-theorem lapsed_iff {config : Config Term} {processId : PID} :
-    config.lapsed processId = true ↔ config.Marked lapsedArgument processId := by
+theorem lapsed_iff {config : Config Term} {processId : PID} {obligation : Nat} :
+    config.lapsed processId obligation = true ↔ config.Marked (lapsedArgument obligation) processId := by
   rcases config with _ | ⟨state, tasks, finished, exhausted⟩
   · simp [Config.lapsed, Config.Marked, Config.tasks]
   · simp only [Config.lapsed, Kernel.any_eq, List.any_eq_true, Bool.and_eq_true, Config.Marked, Config.tasks]
@@ -1127,9 +1191,9 @@ theorem Setting.recurs (setting : Setting elapsed roots rootsR fixed computation
     (fair : ∀ actor start, (∀ k, start ≤ k → (trail.config k).Enables actor) →
       ∃ k, start ≤ k ∧ (trail.event k).actor = actor)
     {first : Micro} (valid : first.Valid trail elapsed rootsR fixed base seen) (empty : first.pends = [])
-    {certificate : Certificate} (verified : certificate.verify lapsedNodes Edge.recurs keys = true)
+    {obligation : Nat} {certificate : Certificate} (verified : certificate.verify (lapsedNodes obligation) (Edge.recursAt · obligation) keys = true)
     {processId : PID} (since : Nat)
-    (lapsed : ∀ k, since ≤ k → (trail.config k).Marked lapsedArgument processId) : False := by
+    (lapsed : ∀ k, since ≤ k → (trail.config k).Marked (lapsedArgument obligation) processId) : False := by
   obtain ⟨micro, edgeAt, rfl, valid, moves, taken⟩ := Micro.moves setting valid
   -- From some move on, the process is in such a turn at every shadow.
   obtain ⟨i₀, big⟩ := Micro.n_unbounded setting valid moves (max since (micro 0).n)
@@ -1137,14 +1201,14 @@ theorem Setting.recurs (setting : Setting elapsed roots rootsR fixed computation
     Nat.le_trans big (Micro.n_mono moves le)
   have reachable : ∀ i, (micro i).shadow.1.Reachable elapsed := fun i =>
     ((valid i).1.shadowPath.steps.ready (setting.readyBase _)).1
-  have lapsedShadow : ∀ i, i₀ ≤ i → (micro i).shadow.1.Marked lapsedArgument processId := fun i le =>
+  have lapsedShadow : ∀ i, i₀ ≤ i → (micro i).shadow.1.Marked (lapsedArgument obligation) processId := fun i le =>
     (unsettled_below (valid i).1.below).mp (lapsed _ (by have := late i le; omega))
   have runsShadow : ∀ i, i₀ ≤ i → (micro i).shadow.1.Runs processId := fun i le => by
     obtain ⟨task, inside, -⟩ := lapsedShadow i le
     exact ⟨task, inside⟩
   -- The trail never starts the process's next turn with a state the predicate accepts.
   have never : ∀ k, max since (micro 0).n ≤ k → (trail.event k).iterates processId = true →
-      (trail.event k).marks lapsedArgument = true := by
+      (trail.event k).marks (lapsedArgument obligation) = true := by
     intro k le iterates
     obtain ⟨i, -, atK, -⟩ := Micro.hits setting valid moves (show (micro 0).n ≤ k by omega)
     have freshK := fresh_of_below (valid i).1.below
@@ -1160,7 +1224,7 @@ theorem Setting.recurs (setting : Setting elapsed roots rootsR fixed computation
   have noStops := Micro.no_stops setting valid moves fair runsShadow fun i le => never _ (late i le)
   -- So the process is in such a turn at every configuration covered, and at every key.
   have named : ∀ i, i₀ ≤ i → ∀ configK histK, configOf elapsed roots (micro i).key = some (configK, histK) →
-      ∃ processD ∈ pidsOf configK, lapsedNodes configK processD = true ∧ (micro i).ρ.name processD = processId := by
+      ∃ processD ∈ pidsOf configK, lapsedNodes obligation configK processD = true ∧ (micro i).ρ.name processD = processId := by
     intro i le configK histK rebuilt
     have runsCovered : (micro i).covered.1.Runs processId := by
       apply Classical.byContradiction
@@ -1170,9 +1234,9 @@ theorem Setting.recurs (setting : Setting elapsed roots rootsR fixed computation
         ⟨state, tasks, finished, same⟩
       exact noStops i le index stops
     have picks : ∀ pend ∈ (micro i).pends, pend.event.iterates processId = true →
-        pend.event.marks lapsedArgument = true := by
+        pend.event.marks (lapsedArgument obligation) = true := by
       intro pend inside iterates
-      cases marked : pend.event.marks lapsedArgument
+      cases marked : pend.event.marks (lapsedArgument obligation)
       · obtain ⟨before, after, same⟩ := List.append_of_mem inside
         have chain := (valid i).1.pending
         rw [same] at chain
@@ -1180,7 +1244,7 @@ theorem Setting.recurs (setting : Setting elapsed roots rootsR fixed computation
         rw [← same] at stops
         exact absurd stops (noStops i le index)
       · rfl
-    obtain ⟨processD, markedD, nameD⟩ := marked_of_covered lapsedArgument_rename setting.ignores setting.rooted
+    obtain ⟨processD, markedD, nameD⟩ := marked_of_covered (lapsedArgument_rename obligation) setting.ignores setting.rooted
       (setting.rootsBelow _) (setting.rootsChoose _) (valid i).1.coveredAt rebuilt
       ((valid i).1.pending.marked (reachable i) (lapsedShadow i le) picks runsCovered)
     refine ⟨processD, ?_, lapsed_iff.mpr markedD, nameD⟩
@@ -1206,7 +1270,7 @@ theorem Setting.recurs (setting : Setting elapsed roots rootsR fixed computation
   have each : ∀ k, ∃ entry : Config Term × List Edge × Hist × PID,
       configOf elapsed roots (micro (linkAt k)).key = some (entry.1, entry.2.2.1) ∧
       keys[(micro (linkAt k)).index]? = some (entry.1, able entry.1.taggedSteps, entry.2.1) ∧ edge k ∈ entry.2.1 ∧
-      entry.2.2.2 ∈ pidsOf entry.1 ∧ lapsedNodes entry.1 entry.2.2.2 = true ∧
+      entry.2.2.2 ∈ pidsOf entry.1 ∧ lapsedNodes obligation entry.1 entry.2.2.2 = true ∧
       (micro (linkAt k)).ρ.name entry.2.2.2 = processId := by
     intro k
     obtain ⟨configK, edges, ⟨histK, rebuilt⟩, foundK, edgeIn, -⟩ := (along k).1
@@ -1223,7 +1287,7 @@ theorem Setting.recurs (setting : Setting elapsed roots rootsR fixed computation
     (fun k => (entrySpec k).2.2.2.1) (fun k => (entrySpec k).2.2.2.2.1)
     (fun k inside => by
       have name := (entrySpec k).2.2.2.2.2
-      rcases (along k).2.2.2.1 _ inside with ⟨step, recurs⟩ | ⟨pend, mem, recurs⟩
+      rcases (along k).2.2.2.1 obligation _ inside with ⟨step, recurs⟩ | ⟨pend, mem, recurs⟩
       · rw [name] at recurs
         simp only [Event.recurs, Bool.and_eq_true, Bool.not_eq_true'] at recurs
         have le := late _ (linksLate k)
@@ -1860,8 +1924,8 @@ theorem recur_sound {groups : List (List Nat)} {computation : Result Term} {acce
     (uncanceled : ∀ turns elapsed events config, Run (.start {} computation elapsed turns) events config →
       config.uncanceled = true) :
     ∀ turns elapsed (path : Path (.start {} computation elapsed (some turns))), path.Fair → path.Unspent →
-      ∀ processId index, ∃ later, index ≤ later ∧ (path.config later).lapsed processId = false := by
-  intro turns elapsedP path fair unspent processId index
+      ∀ processId obligation index, ∃ later, index ≤ later ∧ (path.config later).lapsed processId obligation = false := by
+  intro turns elapsedP path fair unspent processId obligation index
   apply Classical.byContradiction
   intro lapsing
   simp only [not_exists, not_and, Bool.not_eq_false] at lapsing
@@ -1872,7 +1936,7 @@ theorem recur_sound {groups : List (List Nat)} {computation : Result Term} {acce
     cases progressCheck computation accept budget clients time stuck groups settle true <;> simp
   obtain ⟨elapsed, roots, rootsR, fixed, base, seen, keys, trail, first, m, setting, -, valid₀, empty,
     verdictK, fairT, trailConfig, -, -⟩ := checked_trail verdict equivariant alike uncanceled path fair unspent
-  obtain ⟨certificate, verified⟩ := verdictOf_recur verdictK
+  obtain ⟨certificate, verified⟩ := verdictOf_recur verdictK obligation
   exact setting.recurs fairT valid₀ empty verified index fun k le => by
     have := lapsing (m + k) (by omega)
     rw [trailConfig]

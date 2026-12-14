@@ -218,20 +218,20 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
         -- for every call depth, keeps each server's states within its
         -- invariant, a pure helper given the law's variables and the state.
         -- `lynx_counterexample` reads these invariants as they are stated here
-        -- (`invariantCheck` in `Lynx/Runner/Elab.lean`): keep them in step.
+        -- (`invariantChecks` in `Lynx/Runner/Elab.lean`): keep them in step.
         fields unbounded ["server", "invariants"]
         let state := fresh "state"
         let turns := fresh "turns"
         let instances := fresh "instances"
-        let invariants ← (← arr unbounded "invariants").mapM fun invariant => do
-          if invariant.isNull then return Unhygienic.run `(fun _ => True)
+        -- A law that gives a server several invariants states their conjunction.
+        let holdsOf (invariant : Json) : DecodeM (TSyntax `term) := do
           fields invariant ["name", "purity", "dispatches"]
           let level ← level invariant "purity" "dispatches"
           -- Its servers keep no history, so the invariant reads an empty one.
           let callee := functionName (← str invariant "name") (arity + 2)
           let nil := mkIdent ``Lynx.Term.nil
           if level == "pure" then
-            return Unhygienic.run `(fun $state:ident => $callee $args* $state $nil = $exceptOk $trueTerm)
+            return Unhygienic.run `($callee $args* $state $nil = $exceptOk $trueTerm)
           -- An invariant applying function values holds of a state when it returns
           -- `true` at some call depth of its own, whatever depth the servers run
           -- at, as applying a function value that dispatches further takes one
@@ -240,8 +240,13 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
           -- process, and then holds when it returns `true` at once.
           let invariantDepth := fresh "invariantDepth"
           let holds := mkIdent (if returnsExcept level then ``Except.ok else ``Lynx.Result.ok)
-          pure (Unhygienic.run `(fun $state:ident => ∃ $invariantDepth:ident : $natType,
+          pure (Unhygienic.run `(∃ $invariantDepth:ident : $natType,
             $apply $callee $table $invariantDepth $args* $state $nil = $holds $trueTerm))
+        let invariants ← (← arr unbounded "invariants").mapM fun invariants => do
+          let parts ← (← invariants.getArr?).mapM holdsOf
+          let some first := parts[0]? | return Unhygienic.run `(fun _ => True)
+          let body := parts[1:].foldl (init := first) fun body part => Unhygienic.run `(($body) ∧ ($part))
+          pure (Unhygienic.run `(fun $state:ident => $body))
         let server := functionName (← str unbounded "server") (arity + 2)
         let invariably := mkIdent `Lynx.Servers.invariably
         pure (Unhygienic.run `(∀ $depth:ident : $natType, ∀ $turns:ident $instances:ident : $termType,
@@ -418,7 +423,7 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
         throw "only a law whose clients take any number of turns assumes fairness"
       fairness.getBool?
     | .error _ => pure unlimited
-  let invariants := servers.map fun target => (field target "invariant").toOption
+  let invariants := servers.map fun target => (field target "invariants").toOption
   -- Whether a law states what its servers' states settle into, or return to
   -- again and again, which only one whose clients take any number of turns,
   -- and progress, does.
@@ -437,21 +442,24 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
   -- variables and the server's state.
   let servers ← servers.mapM fun target => do
     -- What a law states a server's states settle into, or return to, is
-    -- returned by its loop, called as its invariant is.
+    -- returned by its loop, called as its invariant is. A law gives a server
+    -- a list of predicates of each kind, each a call with the same variables,
+    -- `{var, history, bodies}`.
     let state := var (toJson "state")
     let history := var (toJson "history")
+    let predicates (predicates : Json) : Except String Json := do
+      let args := (lawParams.push state).push history
+      let calls ← (← predicates.getArr?).mapM (callOf · args)
+      pure (Json.mkObj [("var", state), ("history", history), ("bodies", Json.arr calls)])
     let target ← ["eventually_always", "infinitely_often"].foldlM (init := target) fun target key =>
       match field target key with
-      | .ok predicate => do
-        let call ← callOf predicate ((lawParams.push state).push history)
-        pure (target.setObjVal! key (Json.mkObj [("var", state), ("history", history), ("body", call)]))
+      | .ok found => do pure (target.setObjVal! key (← predicates found))
       | .error _ => pure target
-    let .ok invariant := field target "invariant" | pure target
+    let .ok invariants := field target "invariants" | pure target
     if unbounded then return match target with
-      | .obj entries => .obj (entries.erase "invariant")
+      | .obj entries => .obj (entries.erase "invariants")
       | other => other
-    let call ← callOf invariant ((lawParams.push state).push history)
-    pure (target.setObjVal! "invariant" (Json.mkObj [("var", state), ("history", history), ("body", call)]))
+    pure (target.setObjVal! "invariants" (← predicates invariants))
   let roles ← arr server "roles"
   let count (key : String) : Except String Json := do
     if unbounded then return var (toJson s!"lynx_{key}")
@@ -486,7 +494,7 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
     entries.mapM (field · "name")
   if unbounded then
     -- The statement names the server's run, and each server's invariant.
-    let invariants := invariants.map fun invariant => invariant.getD Json.null
+    let invariants := invariants.map fun invariants => invariants.getD (Json.arr #[])
     let statement := statement.setObjVal! "unbounded" (Json.mkObj [("server", toJson s!"{name}:server"),
       ("invariants", Json.arr invariants)])
     return some (definition, statement)

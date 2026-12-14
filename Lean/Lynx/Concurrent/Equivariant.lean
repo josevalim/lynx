@@ -917,6 +917,23 @@ theorem forall_of_holds {α : Type u} {option : Option α} {property : α → Pr
     ∀ value, option = some value → property value := by
   intro value same; subst same; exact holds
 
+/-- What holds of each value of a list. Reducing it on a record's field shows
+the values it gives, and what holds of each. -/
+@[expose] def HoldsAll {α : Type u} (values : List α) (property : α → Prop) : Prop :=
+  match values with
+  | [] => True
+  | value :: rest => property value ∧ HoldsAll rest property
+
+theorem forall_mem_of_holdsAll {α : Type u} {values : List α} {property : α → Prop}
+    (holds : HoldsAll values property) : ∀ value ∈ values, property value := by
+  induction values with
+  | nil => intro _ inside; cases inside
+  | cons first rest ih =>
+    intro value inside
+    rcases List.mem_cons.mp inside with rfl | later
+    · exact holds.1
+    · exact ih holds.2 value later
+
 theorem foldr_cons_rename : ∀ terms : List Term,
     (terms.foldr Term.cons Term.nil).rename ρ = (Term.renameList ρ terms).foldr Term.cons Term.nil
   | [] => rfl
