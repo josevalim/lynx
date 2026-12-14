@@ -320,7 +320,7 @@ private theorem request (distinct : state.Distinct) (processId : PID) {β : Type
     simp only [State.request]
     repeat' split
     all_goals first | exact distinct | exact distinct.atomics _
-  | etsNew name =>
+  | etsNew name type =>
     simp only [State.request]
     generalize state.allocate processId = pair at allocated ⊢
     obtain ⟨reference, after⟩ := pair
@@ -1190,7 +1190,7 @@ private theorem request (changed : state.Changes processId related state') (unse
     obtain ⟨same, allocated⟩ := changed.allocate differ
     rw [same, allocated.sameAtomics]
     exact ⟨rfl, allocated.atomics _⟩
-  | etsNew name =>
+  | etsNew name type =>
     simp only [State.request]
     obtain ⟨same, allocated⟩ := changed.allocate differ
     rw [same, allocated.sameTables]
@@ -2959,7 +2959,7 @@ private theorem requestSelf
     obtain ⟨same, allocated⟩ := allocated
     rw [same, allocated.sameAtomics]
     exact ⟨rfl, allocated.atomics _⟩
-  | etsNew name =>
+  | etsNew name type =>
     simp only [State.request]
     obtain ⟨same, allocated⟩ := allocated
     rw [same, allocated.sameTables]
@@ -5561,7 +5561,7 @@ private theorem request (unborn : state.Unborn) (processId : PID) {β : Type} (n
     simp only [State.request]
     repeat' split
     all_goals first | exact unborn | exact unborn.atomics _
-  | etsNew name =>
+  | etsNew name type =>
     simp only [State.request]
     generalize state.allocate processId = pair at allocated ⊢
     obtain ⟨reference, after⟩ := pair
@@ -6243,7 +6243,7 @@ private theorem request (covers : state.Covers watcher reference count) (shape :
     simp only [State.request]
     repeat' split
     all_goals first | exact covers | exact covers.atomics _
-  | etsNew name =>
+  | etsNew name type =>
     simp only [State.request]
     exact allocated.tables _
   | ets reference' op =>

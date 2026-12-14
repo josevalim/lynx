@@ -247,25 +247,41 @@ inductive AtomicsOp where
   | info
 deriving Repr
 
-/-- An operation on an ETS table of type `set`, its objects tuples keyed by
-their first element, compared exactly (`erl_db.c`, `erl_db_hash.c`). -/
+/-- The type of an ETS table, which `ets:new/2` fixes. -/
+inductive TableType where
+  /-- One object per key. -/
+  | set
+  /-- Objects with a key, each once, as compared exactly, in the order they
+  were first inserted. -/
+  | bag
+deriving Repr
+
+/-- An operation on an ETS table, its objects tuples keyed by their first
+element, compared exactly (`erl_db.c`, `erl_db_hash.c`). -/
 inductive EtsOp where
-  /-- Insert objects, each replacing the one with its key, replying `true`.
-  Only the owner of a protected table writes it. -/
+  /-- Insert objects, replying `true`: in a `set`, each replacing the object
+  with its key, and in a `bag`, each after the objects with its key, unless
+  one is exactly equal to it. Only the owner of a protected table writes it. -/
   | insert (objects : List Term)
   /-- Insert objects, as `insert` does, unless the table holds an object with
   the key of one of them, replying whether it inserted them. -/
   | insertNew (objects : List Term)
   /-- Reply the objects with a key, as a list. -/
   | lookup (key : Term)
-  /-- Replace elements of the object with a key, each position, from `2`, with
-  its value, in order, replying `true`, or `false` when no object has the key.
-  When one has it, updates that are `none`, as OTP rejects them, or a position
-  that is the key's or beyond the object, raise `badarg` and change nothing. -/
+  /-- Reply `[Element]`, the element at a position, from `1`, of the object
+  with a key in a `set`, or the list of those of each object with the key in
+  a `bag`, or `[]` when no object has the key. A position beyond an object
+  raises `badarg`. -/
+  | lookupElement (key : Term) (position : Nat)
+  /-- Replace elements of the object with a key in a `set`, each position,
+  from `2`, with its value, in order, replying `true`, or `false` when no
+  object has the key. When one has it, updates that are `none`, as OTP
+  rejects them, or a position that is the key's or beyond the object, raise
+  `badarg` and change nothing. In a `bag`, it raises `badarg`. -/
   | updateElement (key : Term) (updates : Option (List (Term × Term)))
-  /-- Delete the object with a key, replying `true`. -/
+  /-- Delete the objects with a key, replying `true`. -/
   | delete (key : Term)
-  /-- Delete the object exactly equal to an object, replying `true`. -/
+  /-- Delete the objects exactly equal to an object, replying `true`. -/
   | deleteObject (object : Term)
   /-- Delete the table, replying `true`. -/
   | drop
@@ -342,12 +358,14 @@ inductive Request where
   or `[]` when the reference names no array, the index is not in it, or a value
   is not in its range, which raise `badarg`. -/
   | atomics (reference : List Nat) (op : AtomicsOp)
-  /-- Create an ETS table, owned by the requester, replying its reference, the
-  requester's next one. The table is deleted when its owner exits. -/
-  | etsNew (name : String)
+  /-- Create an ETS table of a type, owned by the requester, replying its
+  reference, the requester's next one. The table is deleted when its owner
+  exits. -/
+  | etsNew (name : String) (type : TableType)
   /-- Do an operation on an ETS table, as one step that every process sees at
-  once. Replies `[Reply]`, or `[]` when the reference names no table, or the
-  operation writes a table the requester does not own, which raise `badarg`. -/
+  once. Replies `[Reply]`, or `[]` when the reference names no table, the
+  operation writes a table the requester does not own, or `Table.apply`
+  rejects it otherwise, which raise `badarg`. -/
   | ets (reference : List Nat) (op : EtsOp)
   /-- Keep a state in the requester's environment (`Environment.recorded`) for
   a law's checks to read at the end of a run, replying `ok`. No other process
@@ -895,3 +913,22 @@ public def toExcept (computation : Result α) (pure : IsPure computation) : Exce
   cases computation <;> first | rfl | exact False.elim pure
 
 end Lynx.Result
+
+namespace Lynx
+
+/-- Compare table types in evaluation. -/
+def TableType.beq : TableType → TableType → Bool
+  | .set, .set | .bag, .bag => true
+  | _, _ => false
+
+instance : BEq TableType := ⟨TableType.beq⟩
+
+instance : LawfulBEq TableType where
+  eq_of_beq {first second} equal := by
+    change TableType.beq first second = true at equal
+    cases first <;> cases second <;> simp_all [TableType.beq]
+  rfl {type} := by
+    change TableType.beq type type = true
+    cases type <;> simp [TableType.beq]
+
+end Lynx

@@ -1198,10 +1198,10 @@ private def State.requestEffect (state : State) (processId : PID) : Request → 
               if other.reference == reference then { other with cells } else other)
           | _ => {}
       | none => {}
-  | .etsNew name =>
+  | .etsNew name type =>
       let (reference, _) := state.allocate processId
       (allocateEffect processId).andThen
-        (.retable (SortBy.insert (·.reference) refBefore { reference, owner := processId, name }))
+        (.retable (SortBy.insert (·.reference) refBefore { reference, owner := processId, name, type }))
   | .ets reference op =>
       match Kernel.find? (·.reference == reference) state.tables with
       | some table =>
@@ -1297,7 +1297,7 @@ private theorem Realizes.request (state : State) (processId : PID) (next : Term 
   | atomicsNew signed size =>
     simp only [State.requestEffect, State.request]
     exact (Realizes.allocate _ _).andThen (Realizes.reatomize _ _)
-  | etsNew name =>
+  | etsNew name type =>
     simp only [State.requestEffect, State.request]
     exact (Realizes.allocate _ _).andThen (Realizes.retable _ _)
   | ets reference op =>
@@ -3820,7 +3820,7 @@ private theorem Task.ownView_agree {state other : State} {tasks : List (PID × T
       split
       · split <;> rfl
       · rfl
-    | etsNew name =>
+    | etsNew name type =>
       simp only [Task.ownFrames, State.fusedSend, State.requestFrames, Option.some.injEq] at found
       have same := counter found.symm (by decide)
       simp only [Task.ownView, State.request, State.allocate, same, Answer.shape]
@@ -4463,7 +4463,7 @@ private theorem Task.ownEffect_agree {state other : State} {tasks : List (PID ×
       have array := shared.2.2.1 reference (by rw [← found]; exact readsOf_head _ _ _ _ _ (by decide))
       simp only [entryOf] at array
       simp only [Task.ownEffect, State.fusedSend, State.requestEffect, array]
-    | etsNew name =>
+    | etsNew name type =>
       simp only [Task.ownFrames, State.fusedSend, State.requestFrames, Option.some.injEq] at found
       have same := counter found.symm (by decide)
       try simp only [ProcessState.get] at same
@@ -5646,7 +5646,7 @@ private theorem Task.ownEffect_clean {state : State} {tasks : List (PID × Task 
       simp only [Task.ownEffect, State.fusedSend, State.requestEffect, State.allocate]
       refine CleanOutside.andThen ?_
       exact CleanOutside.reatomize _ allocated
-    | etsNew name =>
+    | etsNew name type =>
       simp only [Kernel.any_eq, Bool.not_eq_true', List.any_eq_false, Bool.not_eq_true] at confined
       let allocate := fun process : ProcessState => { process with refCounter := process.refCounter + 1 }
       have allocated : CleanOutside ((allocateEffect processId).apply state) (fun _ => False) :=
@@ -6242,7 +6242,7 @@ private theorem Effect.InFrames.own {state : State} {tasks : List (PID × Task �
           Option.some.injEq] at found ⊢
         rw [← found]
         exact Effect.InFrames.newStep state processId _ _ fun _ => rfl
-      | etsNew name =>
+      | etsNew name type =>
         simp only [Task.ownEffect, State.requestEffect, Task.ownFrames, State.fusedSend, State.requestFrames,
           Option.some.injEq] at found ⊢
         rw [← found]
@@ -7121,7 +7121,7 @@ private def Task.touches (task : Task α) : Shared → Bool
   | .persistent =>
       task.requests (· matches .persistentGet _ | .persistentPut .. | .persistentErase _ | .persistentAwait)
   | .atomics => task.requests (· matches .atomicsNew .. | .atomics ..)
-  | .tables => task.ends || task.requests (· matches .etsNew _ | .ets ..)
+  | .tables => task.ends || task.requests (· matches .etsNew .. | .ets ..)
   | .published => task.ends
 
 private theorem Task.touches_ne {task : Task α} {component other : Shared} (plain : task.touches component = false)
@@ -8078,11 +8078,11 @@ private theorem Config.tablesFramed {state : State} {tasks : List (PID × Task �
         exact State.endEffect_tables _ _ _
     | request query next =>
       cases query <;> simp [Task.touches, Task.ends, Task.requests] at touches
-      · rename_i name
+      · rename_i name type
         simp only [Config.frames, lookup, Option.bind_some, Task.ownFrames, State.fusedSend, State.requestFrames,
           Option.some.injEq] at found
         refine .inr (.inl ⟨_, _, ?_,
-          .insert ⟨Kernel.append processId [(state.process processId).refCounter + 1], processId, name, []⟩, ?_, ?_⟩)
+          .insert ⟨Kernel.append processId [(state.process processId).refCounter + 1], processId, name, type, []⟩, ?_, ?_⟩)
         · simp only [Config.effectOf, lookup, Task.ownEffect, State.fusedSend, State.requestEffect, State.allocate, Effect.andThen,
             allocateEffect, Effect.modify, Effect.retable]
         · rw [← found]; simp [writesOf]; decide
