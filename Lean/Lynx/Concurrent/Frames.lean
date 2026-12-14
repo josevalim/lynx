@@ -1208,7 +1208,12 @@ private def State.requestEffect (state : State) (processId : PID) : Request → 
           match table.apply processId op with
           | some (_, some objects) => .retable (Kernel.map fun other =>
               if other.reference == reference then { other with objects } else other)
-          | some (_, none) => if op matches .drop then .retable (Kernel.filter (·.reference != reference)) else {}
+          | some (_, none) =>
+              match op with
+              | .drop => .retable (Kernel.filter (·.reference != reference))
+              | .protect (some access) => .retable (Kernel.map fun other =>
+                  if other.reference == reference then { other with access } else other)
+              | _ => {}
           | none => {}
       | none => {}
   | .record recorded => .modify processId fun process => { process with recorded := some recorded }
@@ -1308,7 +1313,9 @@ private theorem Realizes.request (state : State) (processId : PID) (next : Term 
       simp only
       rcases table.apply processId op with _ | ⟨reply, _ | objects⟩
       · exact Realizes.refl _
-      · cases op <;> dsimp only <;> first | exact Realizes.retable _ _ | exact Realizes.refl _
+      · cases op
+        case protect access => cases access <;> dsimp only <;> first | exact Realizes.retable _ _ | exact Realizes.refl _
+        all_goals dsimp only; first | exact Realizes.retable _ _ | exact Realizes.refl _
       · exact Realizes.retable _ _
   | atomics reference op =>
     simp only [State.requestEffect, State.request]
@@ -8113,12 +8120,21 @@ private theorem Config.tablesFramed {state : State} {tasks : List (PID × Task �
               have := none table mem
               split <;> exact this
           · split
-            · rename_i dropping
-              refine .inr (.inl ⟨reference, _, rfl, .remove reference, ?_, ?_⟩)
+            · refine .inr (.inl ⟨reference, _, rfl, .remove reference, ?_, ?_⟩)
               · rw [← found]; simp [writesOf]; decide
               · intro other _ _ tables none
                 simp only [Kernel.any_eq, Kernel.filter_eq, List.any_eq_false, List.mem_filter] at none ⊢
                 exact fun table mem => none table mem.1
+            · -- Changing a table's access keeps its owner.
+              rename_i access _
+              refine .inr (.inl ⟨reference, _, rfl,
+                .update reference (fun other : Table => { other with access }) (fun _ => rfl), ?_, ?_⟩)
+              · rw [← found]; simp [writesOf]; decide
+              · intro other _ _ tables none
+                simp only [Kernel.any_eq, Kernel.map_eq, List.any_eq_false, List.mem_map] at none ⊢
+                rintro _ ⟨table, mem, rfl⟩
+                have := none table mem
+                split <;> exact this
             · exact .inl rfl
           · exact .inl rfl
         · exact .inl rfl

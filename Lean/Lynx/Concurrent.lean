@@ -67,8 +67,9 @@ references. Only `set`, `bag` and `duplicate_bag` tables keyed by their first
 element, which `ets:new/2` creates with options that only tune their
 performance or choose their access, are modeled: its owner reads and writes a
 table, and other processes read and write a public one, read a protected one,
-and neither read nor write a private one. A table is deleted as its owner
-ends, with its timers and before its links and monitors are signaled, as OTP does in the `USING_DB` phase of
+and neither read nor write a private one. Only its owner changes its access.
+A table is deleted as its owner ends, with its timers and before its links and
+monitors are signaled, as OTP does in the `USING_DB` phase of
 `erts_continue_exit_process`. Each table is a frame of its reference, as an
 array is, and a process that owns tables ends in a step compared by evaluating
 it.
@@ -1011,9 +1012,10 @@ does, and so does any other when the table is public. -/
 
 /-- Do an operation (`erl_db.c`): `none` when the table's access does not let
 the requester read or write it as the operation does, which `db_get_table`
-checks first, or the operation reads a position beyond an object, or updates
-elements OTP rejects, which raises `badarg`, and otherwise the reply and the
-objects it writes, if any, which deleting the table does not. -/
+checks first, or the operation reads a position beyond an object, updates
+elements OTP rejects, or changes the access of a table the requester does not
+own, which raises `badarg`, and otherwise the reply and the objects it writes,
+if any, which deleting the table or changing its access does not. -/
 @[expose] def apply (table : Table) (requester : PID) : EtsOp → Option (Term × Option (List Term))
   | .lookup key =>
       if table.reads requester then some (Term.list (Kernel.filter (keyed key) table.objects), none) else none
@@ -1049,6 +1051,7 @@ objects it writes, if any, which deleting the table does not. -/
       if table.writes requester then
         some (.atom "true", some (Kernel.filter (fun stored => !Term.equalExact (Term.fuel object stored) object stored) table.objects))
       else none
+  | .protect _ => if table.owner == requester then some (.atom "true", none) else none
   | .drop => if table.writes requester then some (.atom "true", none) else none
 
 end Table
@@ -1381,9 +1384,13 @@ theorem State.forgetMonitor_cases {holds : State → Prop} {state : State} (watc
               .reply (.cons reply .nil) { state with tables := Kernel.map (fun other =>
                 if other.reference == reference then { other with objects } else other) state.tables }
           | some (reply, none) =>
-              if op matches .drop then
-                .reply (.cons reply .nil) { state with tables := Kernel.filter (·.reference != reference) state.tables }
-              else .reply (.cons reply .nil) state
+              match op with
+              | .drop =>
+                  .reply (.cons reply .nil) { state with tables := Kernel.filter (·.reference != reference) state.tables }
+              | .protect (some access) =>
+                  .reply (.cons reply .nil) { state with tables := Kernel.map (fun other =>
+                    if other.reference == reference then { other with access } else other) state.tables }
+              | _ => .reply (.cons reply .nil) state
           | none => .reply .nil state
       | none => .reply .nil state
   | .record recorded =>

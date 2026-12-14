@@ -22,7 +22,8 @@ import all Init.Data.Ord.String
 /-! ETS tables created with options that only tune performance or choose its
 access: a `set`, `bag` or `duplicate_bag` that its owner reads and writes,
 that other processes read and write when public, only read when protected,
-and neither when private, and that is deleted when its owner exits. -/
+and neither when private, whose access its owner changes with `setopts/2`, and
+that is deleted when its owner exits. -/
 
 namespace LynxTest.Modules.Ets
 open Lynx Erlang Erlang.erlang
@@ -41,8 +42,10 @@ private def b : Term := .atom "b"
 sends what it found, one writes the table in every way and sends what it got
 back, one sends whether `b` is a key and the second element of the object with
 key `a`, one reads and writes the table in every way and sends what it got
-back, one inserts `{a, Value}` and sends `ok`, and one creates a table
-holding `{a, 1}`, sends it, and ends. -/
+back, one inserts `{a, Value}` and sends `ok`, one looks up `a`, inserts
+`{b, 1}` and sends what it got back, one sets options of the table and sends
+what it got back, and one creates a table holding `{a, 1}`, sends it, and
+ends. -/
 private def functions : Term.FunTable := [
   { module := "test", name := "reads", arity := 0, entry := .effectful fun dispatcher captures _ =>
       match captures.toList with
@@ -95,6 +98,22 @@ private def functions : Term.FunTable := [
       | [table, root, value] => do
         let _ ← ets.«insert/2» dispatcher table (object a value)
         «send/2» dispatcher root (.atom "ok")
+      | _ => .error .exhausted },
+  { module := "test", name := "accesses", arity := 0, entry := .effectful fun dispatcher captures _ =>
+      match captures.toList with
+      | [table, root] => do
+        let attempt := fun computation : Result => Result.handle computation
+          fun exception => .ok (.tuple #[.atom "error", exception.reason])
+        let found ← attempt (ets.«lookup/2» dispatcher table a)
+        let inserted ← attempt (ets.«insert/2» dispatcher table (object b (.integer 1)))
+        «send/2» dispatcher root (.tuple #[found, inserted])
+      | _ => .error .exhausted },
+  { module := "test", name := "protects", arity := 0, entry := .effectful fun dispatcher captures _ =>
+      match captures.toList with
+      | [table, root, options] => do
+        let set ← Result.handle (ets.«setopts/2» dispatcher table options)
+          fun exception => .ok (.tuple #[.atom "error", exception.reason])
+        «send/2» dispatcher root set
       | _ => .error .exhausted },
   { module := "test", name := "creates", arity := 0, entry := .effectful fun dispatcher captures _ =>
       match captures.toList with
@@ -355,7 +374,71 @@ theorem other_options_exhaust :
         ets.«new/2» dispatcher (.atom "t") (list [.tuple #[.atom "heir", me, .nil]]))) = true := by
   decide_check
 
+/-- A process given as heir by the owner exhausts, once OTP would set it. -/
+theorem setopts_heir_exhausts :
+    Concurrent.check (fun config => match config.outcome with
+        | .error .exhausted => true
+        | _ => false) 64
+      (.start {} (do
+        let me ← «self/0» dispatcher
+        let table ← ets.«new/2» dispatcher (.atom "t") .nil
+        ets.«setopts/2» dispatcher table (list [.tuple #[.atom "protection", .atom "public"],
+          .tuple #[.atom "heir", me, .nil]]))) = true := by
+  decide_check
+
 /-! ### Processes -/
+
+private def protection (access : String) : Term := .tuple #[.atom "protection", .atom access]
+
+/-- `setopts/2` as `ets_setopts_2` answers it: its owner changes a table's
+access, with one option or a list of them, `{heir, none}` among them, and other
+processes then use the table as the new access lets them. Another process
+raises `badarg` even on a public table, as does a repeated option, an option
+other than `heir` and `protection` or a malformed one, an improper list, and a
+deleted table. A process given as heir raises `badarg` where OTP does: when
+another option is malformed, or another process sets it. -/
+theorem setopts_options :
+    Concurrent.check (only (list [
+        .atom "true", .tuple #[list [object a (.integer 1)], .atom "true"],
+        .atom "true", .tuple #[badarg, badarg],
+        .atom "true", .tuple #[list [object a (.integer 1)], badarg],
+        badarg, badarg, badarg,
+        list [badarg, badarg, badarg, badarg, badarg, badarg, badarg, badarg, .atom "true"],
+        list [object b (.integer 1)], badarg]) ·.outcome) 64
+      (.start {} (do
+        let root ← «self/0» dispatcher
+        let table ← ets.«new/2» dispatcher (.atom "t") (list [.atom "bag"])
+        let _ ← ets.«insert/2» dispatcher table (object a (.integer 1))
+        let toPublic ← ets.«setopts/2» dispatcher table (protection "public")
+        let _ ← «spawn/1» dispatcher (child "accesses" #[table, root])
+        let fromPublic ← receiveAny
+        let toPrivate ← ets.«setopts/2» dispatcher table
+          (list [protection "private", .tuple #[.atom "heir", .atom "none"]])
+        let _ ← «spawn/1» dispatcher (child "accesses" #[table, root])
+        let fromPrivate ← receiveAny
+        let toProtected ← ets.«setopts/2» dispatcher table (list [protection "protected"])
+        let _ ← «spawn/1» dispatcher (child "accesses" #[table, root])
+        let fromProtected ← receiveAny
+        let _ ← ets.«setopts/2» dispatcher table (protection "public")
+        let _ ← «spawn/1» dispatcher (child "protects" #[table, root, protection "private"])
+        let byOther ← receiveAny
+        let _ ← «spawn/1» dispatcher (child "protects" #[table, root, .tuple #[.atom "heir", root]])
+        let heirByOther ← receiveAny
+        let _ ← «spawn/1» dispatcher (child "protects" #[table, root, .tuple #[.atom "heir", .atom "none"]])
+        let noneByOther ← receiveAny
+        let rejected ← [list [protection "public", protection "public"],
+            list [.tuple #[.atom "heir", .atom "none"], .tuple #[.atom "heir", .atom "none"]],
+            .cons (protection "public") (.atom "tail"), protection "shared",
+            .tuple #[.atom "protection", .atom "public", .nil], .tuple #[.atom "keypos", .integer 1],
+            .tuple #[.atom "heir", .atom "none", .nil],
+            list [.tuple #[.atom "heir", root], .tuple #[.atom "protection", .atom "shared"]],
+            .nil].mapM fun options => attempt (ets.«setopts/2» dispatcher table options)
+        let kept ← ets.«lookup/2» dispatcher table b
+        let _ ← ets.«delete/1» dispatcher table
+        let deleted ← attempt (ets.«setopts/2» dispatcher table (protection "public"))
+        pure (list [toPublic, fromPublic, toPrivate, fromPrivate, toProtected, fromProtected, byOther,
+          heirByOther, noneByOther, list rejected, kept, deleted]))) = true := by
+  decide_check
 
 /-- Another process reads a protected `set`, `bag` or `duplicate_bag`, but
 every write raises `badarg`, even updating a key the table does not hold or
@@ -492,6 +575,39 @@ theorem inspects_after_writes :
     Lynx.reachable inspectsWhileWriting (.ok (.tuple #[.atom "true", .integer 2])) :=
   Lynx.reachable_of_schedule inspectsWhileWriting (exactly (.tuple #[.atom "true", .integer 2])) (fun _ _ => 0)
     (by lynx_concurrent_reaches (budget := 100000)) fun _ => eq_of_exactly
+
+/-- A process reading and then writing a protected table while its owner makes
+it public and then private: it reads the table unless it is private by then,
+and writes it only while it is public. -/
+private def accessesWhileProtecting : Result := do
+  let root ← «self/0» dispatcher
+  let table ← ets.«new/2» dispatcher (.atom "t") .nil
+  let _ ← ets.«insert/2» dispatcher table (object a (.integer 1))
+  let _ ← «spawn/1» dispatcher (child "accesses" #[table, root])
+  let _ ← ets.«setopts/2» dispatcher table (protection "public")
+  let _ ← ets.«setopts/2» dispatcher table (protection "private")
+  receiveAny
+
+theorem accesses_while_protecting :
+    Concurrent.check (oneOf [.tuple #[list [object a (.integer 1)], badarg],
+      .tuple #[list [object a (.integer 1)], .atom "true"], .tuple #[badarg, badarg]] ·.outcome) 64
+      (.start {} accessesWhileProtecting) = true := by
+  decide_check
+
+theorem writes_while_public :
+    Lynx.reachable accessesWhileProtecting (.ok (.tuple #[list [object a (.integer 1)], .atom "true"])) :=
+  Lynx.reachable_of_schedule accessesWhileProtecting (exactly (.tuple #[list [object a (.integer 1)], .atom "true"]))
+    (fun _ _ => 0) (by lynx_concurrent_reaches (budget := 100000)) fun _ => eq_of_exactly
+
+theorem reads_only_while_protected :
+    Lynx.reachable accessesWhileProtecting (.ok (.tuple #[list [object a (.integer 1)], badarg])) :=
+  Lynx.reachable_of_schedule accessesWhileProtecting (exactly (.tuple #[list [object a (.integer 1)], badarg]))
+    (fun _ _ => 0) (by lynx_concurrent_reaches (budget := 100000)) fun _ => eq_of_exactly
+
+theorem neither_once_private :
+    Lynx.reachable accessesWhileProtecting (.ok (.tuple #[badarg, badarg])) :=
+  Lynx.reachable_of_schedule accessesWhileProtecting (exactly (.tuple #[badarg, badarg]))
+    (fun _ _ => 0) (by lynx_concurrent_reaches (budget := 100000)) fun _ => eq_of_exactly
 
 /-- A table is deleted as its owner ends, before the owner's `DOWN` is sent
 (the `USING_DB` phase of `erts_continue_exit_process` precedes its monitors):

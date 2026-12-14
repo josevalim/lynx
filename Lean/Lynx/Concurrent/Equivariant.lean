@@ -52,6 +52,7 @@ class Renames (α : Type) where
 @[reducible] instance : Renames Term.FiniteFloat := ⟨fun _ value => value⟩
 @[reducible] instance : Renames TableType := ⟨fun _ value => value⟩
 @[reducible] instance : Renames TableAccess := ⟨fun _ value => value⟩
+@[reducible] instance : Renames (Option TableAccess) := ⟨fun _ value => value⟩
 
 variable {ρ : Renaming} {owner : PID} {α β : Type} [Renames α] [Renames β]
 
