@@ -63,12 +63,11 @@ frame of its reference (`Field.referenced`), so steps on different arrays, and
 reads of the same one, commute without being evaluated.
 
 ETS tables are shared the same way (`State.tables`), in the order of their
-references. Only protected `set` and `bag` tables keyed by their first
-element, which `ets:new/2` creates with options that only tune its performance,
-are modeled:
-every process reads them and only their owner writes them. A table is
-deleted as its owner ends, with its timers and before its links and monitors
-are signaled, as OTP does in the `USING_DB` phase of
+references. Only protected `set`, `bag` and `duplicate_bag` tables keyed by
+their first element, which `ets:new/2` creates with options that only tune its
+performance, are modeled: every process reads them and only their owner writes
+them. A table is deleted as its owner ends, with its timers and before its
+links and monitors are signaled, as OTP does in the `USING_DB` phase of
 `erts_continue_exit_process`. Each table is a frame of its reference, as an
 array is, and a process that owns tables ends in a step compared by evaluating
 it.
@@ -952,11 +951,13 @@ namespace Table
       if Term.equalExact (Term.fuel object stored) object stored then stored :: rest else stored :: add object rest
 
 /-- Insert an object in a table of a type (`db_put_hash`): in a `set`, in place
-of the object with its key, and in a `bag`, unless one is exactly equal to it. -/
+of the object with its key, in a `bag`, unless one is exactly equal to it, and
+in a `duplicate_bag`, after every object. -/
 @[expose] def insert (type : TableType) (objects : List Term) (object : Term) : List Term :=
   match type with
   | .set => put object objects
   | .bag => add object objects
+  | .duplicateBag => Kernel.append objects [object]
 
 /-- The element at a position, from `1`, of an object, if it has one. -/
 @[expose] def element (position : Nat) : Term → Option Term
@@ -1002,7 +1003,7 @@ reply and the objects it writes, if any. -/
       match Kernel.filter (keyed key) table.objects, table.type with
       | [], _ => some (.nil, none)
       | object :: _, .set => (element position object).map fun element => (.cons element .nil, none)
-      | found, .bag => (elements position found).map fun elements => (.cons (Term.list elements) .nil, none)
+      | found, _ => (elements position found).map fun elements => (.cons (Term.list elements) .nil, none)
   | .insert objects =>
       if table.owner == requester then some (.atom "true", some (Kernel.foldl (insert table.type) table.objects objects))
       else none
@@ -1015,12 +1016,11 @@ reply and the objects it writes, if any. -/
   | .updateElement key updates =>
       if table.owner == requester then
         match table.type, Kernel.find? (keyed key) table.objects, updates with
-        | .bag, _, _ => none
         | .set, none, _ => some (.atom "false", none)
         | .set, some object, some updates =>
             if Kernel.all updates (fun change => within (size object) change.1) then some (.atom "true", some (put (update updates object) table.objects))
             else none
-        | .set, some _, none => none
+        | _, _, _ => none
       else none
   | .delete key =>
       if table.owner == requester then some (.atom "true", some (Kernel.filter (!keyed key ·) table.objects))

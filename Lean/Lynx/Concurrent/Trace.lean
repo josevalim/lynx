@@ -159,6 +159,7 @@ private def showRequest (processId : PID) (reply : Option Term) : Request → St
       let type := match type with
         | .set => "set"
         | .bag => "bag"
+        | .duplicateBag => "duplicate_bag"
       s!"{showPid processId} creates ETS {type} {name}: {showReply reply}"
   | .ets reference op =>
       let table := showReference reference

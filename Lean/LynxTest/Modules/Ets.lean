@@ -20,8 +20,8 @@ import all Init.Data.List.Control
 import all Init.Data.Ord.String
 
 /-! ETS tables created with options that only tune performance: a protected
-`set` or `bag` that every process reads, that only its owner writes, and that
-is deleted when its owner exits. -/
+`set`, `bag` or `duplicate_bag` that every process reads, that only its owner
+writes, and that is deleted when its owner exits. -/
 
 namespace LynxTest.Modules.Ets
 open Lynx Erlang Erlang.erlang
@@ -212,17 +212,18 @@ theorem set_operations :
           inherited]))) = true := by
   decide_check
 
-/-- The operations on a `bag`, as `erl_db_hash.c` answers them: `set` does not
-undo `bag` given before it; an object exactly equal to one with its key is
-not inserted again, from a list too, but one with an equal key that is not
-exactly equal is, and `lookup/2` replies the objects with a key in the order
-they were inserted; `lookup_element` replies the elements of each object with
-the key, in that order, and raises `badarg` when one has no such position,
-even with a default; `insert_new/2` inserts nothing when a key is taken, and
-otherwise every object, except those exactly equal to one before; and
-`update_element/3` raises `badarg`, even for a missing key. `delete_object/2`
-deletes only the exactly equal object, and inserting it again puts it after
-the others, and `delete/2` deletes every object with the key. -/
+/-- The operations on a `bag`, as `erl_db_hash.c` answers them. `bag` undoes
+`duplicate_bag` given before it, and `set` does not undo `bag`. An object
+exactly equal to one with its key is not inserted again, from a list too, but
+one with an equal key that is not exactly equal is, and `lookup/2` replies the
+objects with a key in the order they were inserted. `lookup_element` replies
+the elements of each object with the key, in that order, and raises `badarg`
+when one has no such position, even with a default. `insert_new/2` inserts
+nothing when a key is taken, and otherwise every object, except those exactly
+equal to one before. `update_element/3` raises `badarg`, even for a missing
+key. `delete_object/2` deletes only the exactly equal object, and inserting it
+again puts it after the others, and `delete/2` deletes every object with the
+key. -/
 theorem bag_operations :
     Concurrent.check (only (list [
         list [object a (.integer 1), object a (.integer 2), object a one],
@@ -232,7 +233,7 @@ theorem bag_operations :
         badarg, badarg, list [object a (.integer 2), object a one, object a (.integer 1)], .atom "false"])
         ·.outcome) 64
       (.start {} (do
-        let table ← ets.«new/2» dispatcher (.atom "t") (list [.atom "bag", .atom "set"])
+        let table ← ets.«new/2» dispatcher (.atom "t") (list [.atom "duplicate_bag", .atom "bag", .atom "set"])
         let _ ← ets.«insert/2» dispatcher table (object a (.integer 1))
         let _ ← ets.«insert/2» dispatcher table (object a (.integer 2))
         let _ ← ets.«insert/2» dispatcher table (object a (.integer 1))
@@ -260,12 +261,48 @@ theorem bag_operations :
           present, reinserted, deleted]))) = true := by
   decide_check
 
-/-- A `duplicate_bag` is not modeled, even after a `bag`. -/
-theorem duplicate_bag_exhausts :
-    Concurrent.check (fun config => match config.outcome with
-        | .error .exhausted => true
-        | _ => false) 64
-      (.start {} (ets.«new/2» dispatcher (.atom "t") (list [.atom "bag", .atom "duplicate_bag"]))) = true := by
+/-- The operations on a `duplicate_bag`, as `erl_db_hash.c` answers them.
+`duplicate_bag` undoes `bag` given before it, and `set` does not undo it.
+Every object is inserted after those with its key, exact copies too, from a
+list too, and `lookup/2` replies them in the order they were inserted.
+`lookup_element` replies the elements of each object with the key, copies
+included, and raises `badarg` when one has no such position, even with a
+default. `insert_new/2` inserts nothing when a key is taken, and otherwise
+every object, copies included. `update_element/3` raises `badarg`, even for a
+missing key. `delete_object/2` deletes every copy of the object, and
+inserting it again puts it after the others. -/
+theorem duplicate_bag_operations :
+    Concurrent.check (only (list [
+        list [object a (.integer 1), object a (.integer 2), object a (.integer 1), object a one],
+        list [object b (.integer 1), object b (.integer 1), .tuple #[b, .integer 2, .atom "x"]],
+        list [.integer 1, .integer 1, .integer 2], badarg, badarg,
+        .atom "true", list [object (.atom "c") (.integer 1), object (.atom "c") (.integer 1)], .atom "false",
+        badarg, badarg, list [object a (.integer 2), object a one, object a (.integer 1)]])
+        ·.outcome) 64
+      (.start {} (do
+        let table ← ets.«new/2» dispatcher (.atom "t") (list [.atom "bag", .atom "duplicate_bag", .atom "set"])
+        let _ ← ets.«insert/2» dispatcher table (object a (.integer 1))
+        let _ ← ets.«insert/2» dispatcher table (object a (.integer 2))
+        let _ ← ets.«insert/2» dispatcher table (object a (.integer 1))
+        let _ ← ets.«insert/2» dispatcher table (object a one)
+        let inserted ← ets.«lookup/2» dispatcher table a
+        let _ ← ets.«insert/2» dispatcher table
+          (list [object b (.integer 1), object b (.integer 1), .tuple #[b, .integer 2, .atom "x"]])
+        let listed ← ets.«lookup/2» dispatcher table b
+        let elements ← ets.«lookup_element/3» dispatcher table b (.integer 2)
+        let beyond ← attempt (ets.«lookup_element/3» dispatcher table b (.integer 3))
+        let beyondDefault ← attempt (ets.«lookup_element/4» dispatcher table b (.integer 3) (.atom "default"))
+        let new ← ets.«insert_new/2» dispatcher table
+          (list [object (.atom "c") (.integer 1), object (.atom "c") (.integer 1)])
+        let newListed ← ets.«lookup/2» dispatcher table (.atom "c")
+        let taken ← ets.«insert_new/2» dispatcher table (object a (.integer 9))
+        let absent ← attempt (ets.«update_element/3» dispatcher table (.atom "d") (.tuple #[.integer 2, .nil]))
+        let present ← attempt (ets.«update_element/3» dispatcher table a (.tuple #[.integer 2, .nil]))
+        let _ ← ets.«delete_object/2» dispatcher table (object a (.integer 1))
+        let _ ← ets.«insert/2» dispatcher table (object a (.integer 1))
+        let reinserted ← ets.«lookup/2» dispatcher table a
+        pure (list [inserted, listed, elements, beyond, beyondDefault, new, newListed, taken, absent, present,
+          reinserted]))) = true := by
   decide_check
 
 /-- `protected` does not undo `public` given before it (`ets_new_2`), so the
@@ -301,13 +338,14 @@ theorem other_options_exhaust :
 
 /-! ### Processes -/
 
-/-- Another process reads a protected `set` or `bag`, but every write raises
-`badarg`, even updating a key the table does not hold or inserting no
-objects. -/
+/-- Another process reads a protected `set`, `bag` or `duplicate_bag`, but
+every write raises `badarg`, even updating a key the table does not hold or
+inserting no objects. -/
 theorem protected_from_others :
     Concurrent.check (only (list [list [object a (.integer 1)], .tuple #[badarg, badarg, badarg, badarg, badarg,
       badarg, badarg], list [object a (.integer 1), object a (.integer 2)], .tuple #[badarg, badarg, badarg, badarg,
-      badarg, badarg, badarg]]) ·.outcome) 64
+      badarg, badarg, badarg], list [object a (.integer 1), object a (.integer 1)], .tuple #[badarg, badarg,
+      badarg, badarg, badarg, badarg, badarg]]) ·.outcome) 64
       (.start {} (do
         let root ← «self/0» dispatcher
         let table ← ets.«new/2» dispatcher (.atom "t") .nil
@@ -322,7 +360,13 @@ theorem protected_from_others :
         let writtenBag ← receiveAny
         let _ ← «spawn/1» dispatcher (child "reads" #[bag, root])
         let readBag ← receiveAny
-        pure (list [read, written, readBag, writtenBag]))) = true := by
+        let duplicates ← ets.«new/2» dispatcher (.atom "t") (list [.atom "duplicate_bag"])
+        let _ ← ets.«insert/2» dispatcher duplicates (list [object a (.integer 1), object a (.integer 1)])
+        let _ ← «spawn/1» dispatcher (child "writes" #[duplicates, root])
+        let writtenDuplicates ← receiveAny
+        let _ ← «spawn/1» dispatcher (child "reads" #[duplicates, root])
+        let readDuplicates ← receiveAny
+        pure (list [read, written, readBag, writtenBag, readDuplicates, writtenDuplicates]))) = true := by
   decide_check
 
 /-- A reader racing the owner's write finds the object before or after it. -/

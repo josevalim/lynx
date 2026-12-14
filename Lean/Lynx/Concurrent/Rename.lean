@@ -1742,7 +1742,8 @@ theorem foldl_insert_rename (type : TableType) : ∀ (objects stored : List Term
         (Table.insert type stored object).map (Term.rename ρ) by
       cases type
       · exact put_rename ρ object stored
-      · exact add_rename ρ object stored]
+      · exact add_rename ρ object stored
+      · simp [Table.insert, Kernel.append_eq, List.map_append]]
     exact ih
 
 theorem element_rename (position : Nat) (object : Term) :
@@ -1811,9 +1812,11 @@ theorem apply_table (table : Table) (requester : PID) (op : EtsOp) :
     | nil => rfl
     | cons object rest =>
       cases table.type
-      · simp only [List.map_cons, element_rename]
+      case set =>
+        simp only [List.map_cons, element_rename]
         cases Table.element position object <;> simp
-      · simp only [List.map_cons]
+      all_goals
+        simp only [List.map_cons]
         rw [← List.map_cons, elements_rename]
         cases Table.elements position (object :: rest) <;> simp [list_map_rename]
   | insert objects =>
@@ -1840,7 +1843,7 @@ theorem apply_table (table : Table) (requester : PID) (op : EtsOp) :
       Function.comp_def, keyed_rename]
     split
     · cases table.type
-      case bag => rfl
+      case bag | duplicateBag => rfl
       cases List.find? (Table.keyed key) table.objects with
       | none => rfl
       | some object =>
