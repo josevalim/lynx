@@ -5,6 +5,12 @@
 ### Enhancements
 
 * A `server_law` may give the same server several times in `:invariants`, `:eventually_always`, and `:infinitely_often`. Each `:infinitely_often` predicate holds on its own, and `law/2` and `server_law` raise when an option is given more than once
+* Model `ets:insert_new/2`, `ets:lookup_element/3,4`, `ets:member/2`, `ets:update_element/3`, `ets:delete_object/2`, `ets:setopts/2`, and `ets:give_away/3`
+* Model ETS tables of type `bag` and `duplicate_bag`, `public` and `private` tables, and heirs (`{heir, Pid}` and `{heir, Pid, Data}`). `ets:new/2` accepts and ignores options that only tune performance, such as `read_concurrency` and `write_concurrency`
+
+### Bug fixes
+
+* A process ending while it owns ETS tables releases them after it is no longer alive, as in Erlang/OTP, so other processes may still use its public tables after seeing it exit
 
 ## v0.3.1
 
