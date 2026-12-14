@@ -44,14 +44,17 @@ what `iterates` allows between turns of their loops. -/
 
 instance Allowed.instCoeFun : CoeFun Allowed (fun _ => PID → Term → Prop) := ⟨Allowed.records⟩
 
-/-- The messages a request sends, to the process that receives them: through
-an alias, to the alias's owner, or as a timer, to its destination. Exit and
+/-- The messages a request of a process sends, to the process that receives
+them: through an alias, to the alias's owner, as a timer, to its destination,
+or giving a table away, the `ETS-TRANSFER` message to its new owner. Exit and
 monitor signals reach processes as the `EXIT` and `DOWN` messages every
 `Allowed` allows. -/
-@[expose] def _root_.Lynx.Request.messages : Request → PID → Term → Prop
-  | .sendAlias alias sent, target, message => target = alias.dropLast ∧ message = sent
-  | .startTimer destination sent _, target, message => target = destination ∧ message = sent
-  | _, _, _ => False
+@[expose] def _root_.Lynx.Request.messages : Request → PID → PID → Term → Prop
+  | .sendAlias alias sent, _, target, message => target = alias.dropLast ∧ message = sent
+  | .startTimer destination sent _, _, target, message => target = destination ∧ message = sent
+  | .etsGiveAway reference destination gift, self, target, message =>
+      target = destination ∧ message = Table.transfer reference self gift
+  | _, _, _, _ => False
 
 /-- A value a receive selects from a message `ok` allows its process to receive. -/
 @[expose] def Received {β : Type} (ok : Allowed) (self : PID) (select : Environment → Sender → Term → Option β)
@@ -87,7 +90,7 @@ inductive _root_.Lynx.Result.Publishes (ok : Allowed) :
   | receive (next : ∀ reply, Received ok self select reply → Result.Publishes ok self count (continuation reply)) :
       Result.Publishes ok self count (.receive timeout select continuation)
   | request (states : ∀ state, query.states state → ok self state)
-      (messages : ∀ target message, query.messages target message → ok.receives target message)
+      (messages : ∀ target message, query.messages self target message → ok.receives target message)
       (unlooped : ∀ fuel argument, query ≠ .iterate fuel argument)
       (next : ∀ reply, Result.Publishes ok self count (continuation reply)) :
       Result.Publishes ok self count (.request query continuation)
@@ -170,7 +173,7 @@ inductive _root_.Lynx.Result.Yields (ok : Allowed) :
       Result.Yields ok self returns throwing (continuation reply)) :
       Result.Yields ok self returns throwing (.receive timeout select continuation)
   | request (states : ∀ state, query.states state → ok self state)
-      (messages : ∀ target message, query.messages target message → ok.receives target message)
+      (messages : ∀ target message, query.messages self target message → ok.receives target message)
       (unlooped : ∀ fuel argument, query ≠ .iterate fuel argument)
       (next : ∀ reply, Result.Yields ok self returns throwing (continuation reply)) :
       Result.Yields ok self returns throwing (.request query continuation)
@@ -812,7 +815,7 @@ private theorem State.Kept.stage {ok : Allowed} {base : State} {except : PID →
 private theorem State.Kept.request {ok : Allowed} {base : State} {except : PID → Prop} {state : State} (good : state.Kept ok base except)
     {β : Type} {processId : PID} {next : Term → Result β} {query : Request}
     (allowed : ∀ state, query.states state → ok processId state)
-    (sends : ∀ target message, query.messages target message → ok.receives target message)
+    (sends : ∀ target message, query.messages processId target message → ok.receives target message)
     {count : Option Nat} (code : ∀ reply, Result.Publishes ok processId count (next reply)) :
     (state.request processId next query).Kept ok base except processId count := by
   cases query with
@@ -911,6 +914,15 @@ private theorem State.Kept.request {ok : Allowed} {base : State} {except : PID �
     dsimp only
     repeat' split
     all_goals exact good
+  | etsGiveAway reference target gift =>
+    unfold State.request
+    dsimp only
+    repeat' split
+    all_goals first
+      | exact good
+      | (refine State.Kept.send ?_ processId target (.message (Table.transfer reference processId gift))
+          (sends _ _ ⟨rfl, rfl⟩)
+         exact good.same rfl rfl rfl)
   | _ =>
     unfold State.request
     dsimp only
@@ -1504,7 +1516,7 @@ inductive _root_.Lynx.Result.Childless (ok : Allowed) (self : PID) : {β : Type}
   | receive (next : ∀ reply, Received ok self select reply → Result.Childless ok self (continuation reply)) :
       Result.Childless ok self (.receive timeout select continuation)
   | request (states : ∀ state, query.states state → ok self state)
-      (messages : ∀ target message, query.messages target message → ok.receives target message)
+      (messages : ∀ target message, query.messages self target message → ok.receives target message)
       (unlooped : ∀ fuel argument, query ≠ .iterate fuel argument)
       (next : ∀ reply, Result.Childless ok self (continuation reply)) :
       Result.Childless ok self (.request query continuation)

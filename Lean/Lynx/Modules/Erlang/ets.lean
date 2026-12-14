@@ -10,7 +10,7 @@ public import Lynx.Term
 access: its owner reads and writes it, and other processes read and write it
 when it is `public`, only read it when it is `protected`, and neither when it
 is `private`.
-`setopts/2` changes a table's access.
+`setopts/2` changes a table's access, and `give_away/3` its owner.
 Each operation is one step every process sees at once. A table is deleted when
 its owner exits, as it has no heir. Tables are named only by the references
 `new/2` replies. -/
@@ -241,6 +241,15 @@ def «setopts/2» (_ : Dispatcher) (tab options : Term) : Result :=
   match tab, Lynx.Ets.setopts options with
   | .reference reference, some (access, false) => .request (.ets reference (.protect access)) answer
   | .reference reference, some (_, true) => .request (.ets reference (.protect none)) heir
+  | _, _ => .error (.error (.atom "badarg"))
+
+/-- Give a table the caller owns to another live process, returning `true`:
+the process becomes its owner, and is sent `{'ETS-TRANSFER', Tab, FromPid,
+GiftData}`. A caller that does not own the table, even a public one, or a
+target that is the caller, is not alive, or is not a pid, raises `badarg`. -/
+def «give_away/3» (_ : Dispatcher) (tab pid giftData : Term) : Result :=
+  match tab, pid with
+  | .reference reference, .pid target => .request (.etsGiveAway reference target giftData) answer
   | _, _ => .error (.error (.atom "badarg"))
 
 /-- Delete the table, returning `true`. -/

@@ -608,6 +608,13 @@ receiver is live, as a live receiver keeps every signal. -/
       some ([(reference, Field.referenced, if op matches .get _ | .info then 0 else Field.referenced)])
   | .ets reference op =>
       some ([(reference, Field.referenced, if op matches .lookup _ | .lookupElement .. then 0 else Field.referenced)])
+  -- Giving a table away reads and writes it, reads whether its target is
+  -- alive and sends it a message. It is not confined
+  -- (`Lynx.Concurrent.Config.confined`), so its steps are compared by
+  -- evaluating them.
+  | .etsGiveAway reference target gift =>
+      some ((reference, Field.referenced, Field.referenced) :: (target, Field.live, 0) ::
+        state.sendFrames processId target (.message (Table.transfer reference processId gift)))
   -- Recording is taken alone, so its frames are never compared.
   | .record _ => none
   -- Choosing steps on its own (`Task.choices`).
@@ -820,6 +827,9 @@ Other steps are compared by evaluating them. -/
             | .cancelTimer _ => true
             | .alive _ | .processInfo _ => true
             | .persistentGet _ | .persistentAwait | .atomics .. | .ets .. => true
+            -- Giving a table away changes who owns it, and so which process
+            -- ending deletes it, so it is compared by evaluating it.
+            | .etsGiveAway .. => false
             -- An update that stages sends a parked monitor signal.
             | .persistentPut .. | .persistentErase _ => process.parked.isNone
             | _ => false

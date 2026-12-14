@@ -67,6 +67,7 @@
   "lookup/2": {"pure": false},
   "insert_new/2": {"pure": false},
   "insert/2": {"pure": false},
+  "give_away/3": {"pure": false},
   "delete_object/2": {"pure": false},
   "delete/2": {"pure": false},
   "delete/1": {"pure": false}},

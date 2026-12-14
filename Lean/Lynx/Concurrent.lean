@@ -67,12 +67,14 @@ references. Only `set`, `bag` and `duplicate_bag` tables keyed by their first
 element, which `ets:new/2` creates with options that only tune their
 performance or choose their access, are modeled: its owner reads and writes a
 table, and other processes read and write a public one, read a protected one,
-and neither read nor write a private one. Only its owner changes its access.
-A table is deleted as its owner ends, with its timers and before its links and
-monitors are signaled, as OTP does in the `USING_DB` phase of
-`erts_continue_exit_process`. Each table is a frame of its reference, as an
-array is, and a process that owns tables ends in a step compared by evaluating
-it.
+and neither read nor write a private one. Only its owner changes its access,
+or gives it to another live process, which becomes its owner and is sent an
+`ETS-TRANSFER` message in the same step, as `ets_give_away_3` does holding the
+lock of the new owner. A table is deleted as its owner ends, with its timers
+and before its links and monitors are signaled, as OTP does in the `USING_DB`
+phase of `erts_continue_exit_process`. Each table is a frame of its reference,
+as an array is, and a process that owns tables ends in a step compared by
+evaluating it, as is giving a table away.
 
 The scheduler owns the `State` of every process. A running process only
 observes and replaces its own `Environment`: its identity, its process
@@ -1054,6 +1056,11 @@ if any, which deleting the table or changing its access does not. -/
   | .protect _ => if table.owner == requester then some (.atom "true", none) else none
   | .drop => if table.writes requester then some (.atom "true", none) else none
 
+/-- The message giving a table away sends its new owner,
+`{'ETS-TRANSFER', Tab, FromPid, GiftData}` (`send_ets_transfer_message`). -/
+@[expose] def transfer (reference : List Nat) (giver : PID) (gift : Term) : Term :=
+  .tuple #[.atom "ETS-TRANSFER", .reference reference, .pid giver, gift]
+
 end Table
 
 /-- What a process waits for inside a request: a marker behind the signals
@@ -1392,6 +1399,20 @@ theorem State.forgetMonitor_cases {holds : State → Prop} {state : State} (watc
                     if other.reference == reference then { other with access } else other) state.tables }
               | _ => .reply (.cons reply .nil) state
           | none => .reply .nil state
+      | none => .reply .nil state
+  | .etsGiveAway reference target gift =>
+      -- OTP finds no target that is exiting (`erts_pid2proc`), changes the
+      -- owner and queues the message while it holds the target's lock, and
+      -- sends the message as any other from the requester, after a monitor
+      -- signal parked for the target (`send_ets_transfer_message`).
+      match Kernel.find? (·.reference == reference) state.tables with
+      | some table =>
+          if table.owner == processId && target != processId && state.alive target then
+            .reply (.cons (.atom "true") .nil)
+              ({ state with tables := Kernel.map (fun other : Table =>
+                  if other.reference == reference then { other with owner := target } else other) state.tables }.send
+                processId target (.message (Table.transfer reference processId gift)))
+          else .reply .nil state
       | none => .reply .nil state
   | .record recorded =>
       .reply (.atom "ok") (state.modify processId fun process => { process with recorded := some recorded })

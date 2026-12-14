@@ -386,6 +386,12 @@ inductive Request where
   table's access does not let the requester read or write it as the operation
   does, or `Table.apply` rejects it otherwise, which raise `badarg`. -/
   | ets (reference : List Nat) (op : EtsOp)
+  /-- Give an ETS table the requester owns to another live process, as
+  `ets_give_away_3` does, replying `[true]`: in one step, the target becomes
+  its owner and is sent `{'ETS-TRANSFER', Tab, Requester, Gift}`. Replies `[]`,
+  which raises `badarg`, when the reference names no table, the requester does
+  not own it, or the target is the requester or is not alive. -/
+  | etsGiveAway (reference : List Nat) (target : PID) (gift : Term)
   /-- Keep a state in the requester's environment (`Environment.recorded`) for
   a law's checks to read at the end of a run, replying `ok`. No other process
   reads it, so every run takes the step alone. Only the library records, for

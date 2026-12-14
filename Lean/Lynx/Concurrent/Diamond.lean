@@ -493,6 +493,8 @@ macro_rules
           (SortBy.Sorted.insert refBefore_order _ (State.Within.allocate ‹_› _).2.2.2.tables)
       | exact State.Within.tables ‹_› (SortBy.Sorted.map ‹State.Within _ _›.2.2.2.tables _ (fun _ => by split <;> rfl))
       | exact State.Within.tables ‹_› (SortBy.Sorted.filter ‹State.Within _ _›.2.2.2.tables _)
+      | exact (State.Within.tables ‹_› (SortBy.Sorted.map ‹State.Within _ _›.2.2.2.tables _
+          (fun _ => by split <;> rfl))).send _ _ _
       | exact State.Within.unpark ‹_› _
       | exact State.Within.staged (State.Within.unpark ‹_› _) _
       | exact (State.Within.modify ‹_› _ _).forgetMonitor _ _ _

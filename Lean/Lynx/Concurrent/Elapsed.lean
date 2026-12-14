@@ -272,6 +272,13 @@ private theorem State.retime_request (processId : PID) (next : Term → Result �
     simp only [State.request, show (state.retime elapsed).tables = state.tables from rfl]
     repeat' split
     all_goals rfl
+  case etsGiveAway reference target gift =>
+    simp only [State.request, show (state.retime elapsed).tables = state.tables from rfl, State.alive_retime]
+    split
+    · split
+      · exact congrArg (Answer.reply _) (State.retime_send { state with tables := _ } elapsed processId target _)
+      · rfl
+    · rfl
   all_goals
     simp only [State.request, State.retime_modify, State.retime_send, State.retime_enqueue,
       State.retime_unpark, State.retime_allocate, State.retime_stage, State.process_retime,
