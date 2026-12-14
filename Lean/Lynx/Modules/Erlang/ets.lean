@@ -4,10 +4,10 @@ public import Lynx.Term
 
 @[expose] public section
 
-/-! ETS tables, modeled after `erl_db.c` in OTP: only a `set` or a `bag` of
-tuples keyed by their first element, compared exactly, that only their owner
-writes (`protected`), as `new/2` creates with options that only tune its
-performance.
+/-! ETS tables, modeled after `erl_db.c` in OTP: only a `set`, `bag` or
+`duplicate_bag` of tuples keyed by their first element, compared exactly, that
+only their owner writes (`protected`), as `new/2` creates with options that
+only tune its performance.
 Each operation is one step every process sees at once. A table is deleted when
 its owner exits, as it has no heir. Tables are named only by the references
 `new/2` replies. -/
@@ -16,21 +16,21 @@ namespace Lynx.Ets
 
 /-- The options of `new/2`, as `ets_new_2` reads them: `none` when OTP rejects
 them, which raises `badarg`, `some (some type)` when the table they make is a
-protected `set` or `bag` keyed by its first element and without an heir, and
-`some none` otherwise. Options that only tune performance are accepted and
-change nothing, as do `set` and `protected`, so a type or access given before
-them stays. `type` is the last type given, `none` when it is not modeled,
-`tree` whether it is `ordered_set`, and `locks` whether the last
-`write_concurrency` fixes the number of locks, which OTP rejects for it,
-`other` whether another access or a name was given, and `keypos` and `heir`
-whether the last key position and heir given are not the defaults. -/
+protected `set`, `bag` or `duplicate_bag` keyed by its first element and
+without an heir, and `some none` otherwise. Options that only tune
+performance are accepted and change nothing, as do `set` and `protected`, so a
+type or access given before them stays. `type` is the last type given, `none`
+when it is not modeled, `tree` whether it is `ordered_set`, and `locks` whether
+the last `write_concurrency` fixes the number of locks, which OTP rejects for
+it, `other` whether another access or a name was given, and `keypos` and
+`heir` whether the last key position and heir given are not the defaults. -/
 def options (type : Option TableType) (tree locks other keypos heir : Bool) : Term → Option (Option TableType)
   | .nil => if tree && locks then none else some (if other || keypos || heir then none else type)
   | .cons option rest =>
       match option with
       | .atom "set" | .atom "protected" | .atom "compressed" => options type tree locks other keypos heir rest
       | .atom "bag" => options (some .bag) false locks other keypos heir rest
-      | .atom "duplicate_bag" => options none false locks other keypos heir rest
+      | .atom "duplicate_bag" => options (some .duplicateBag) false locks other keypos heir rest
       | .atom "ordered_set" => options none true locks other keypos heir rest
       | .atom "public" | .atom "private" | .atom "named_table" => options type tree locks true keypos heir rest
       | .tuple ⟨[.atom "keypos", .integer position]⟩ =>
@@ -60,7 +60,7 @@ def objects : Term → Option (List Term)
 
 /-- The reply of an operation on a table: `badarg` when the reference names no
 table, the operation writes a table the requester does not own, or updates
-elements of a `bag` or ones OTP rejects. -/
+elements of a `bag`, a `duplicate_bag` or ones OTP rejects. -/
 def answer (reply : Term) : Result :=
   match reply with
   | .cons reply _ => .ok reply
@@ -120,12 +120,12 @@ is not an atom, or options OTP rejects, raise `badarg`. -/
 def «new/2» (_ : Dispatcher) (name options : Term) : Result :=
   match name, Lynx.Ets.options (some .set) false false false false false options with
   | .atom name, some (some type) => .request (.etsNew name type) .ok
-  | .atom _, some none => .error (Exception.exhaustedBy "ETS tables other than protected sets or bags keyed by their first element, without a name or an heir, are not modeled")
+  | .atom _, some none => .error (Exception.exhaustedBy "ETS tables other than protected sets, bags or duplicate bags keyed by their first element, without a name or an heir, are not modeled")
   | _, _ => .error (.error (.atom "badarg"))
 
 /-- Insert an object, or a list of them, returning `true`: in a `set`, each
-replacing the object with its key, and in a `bag`, each unless an object is
-exactly equal to it. -/
+replacing the object with its key, in a `bag`, each unless an object is
+exactly equal to it, and in a `duplicate_bag`, each. -/
 def «insert/2» (_ : Dispatcher) (tab objects : Term) : Result :=
   match tab, Lynx.Ets.objects objects with
   | .reference reference, some objects => .request (.ets reference (.insert objects)) answer
@@ -151,8 +151,9 @@ def «member/2» (_ : Dispatcher) (tab key : Term) : Result :=
   | _ => .error (.error (.atom "badarg"))
 
 /-- The element at a position of the object with a key in a `set`, or the
-list of those of each object with the key in a `bag`, raising `badarg` when
-there is no such object or an object has no such position. -/
+list of those of each object with the key in a `bag` or `duplicate_bag`,
+raising `badarg` when there is no such object or an object has no such
+position. -/
 def «lookup_element/3» (_ : Dispatcher) (tab key position : Term) : Result :=
   match tab, Lynx.Ets.position position with
   | .reference reference, some position => .request (.ets reference (.lookupElement key position)) (element none)
@@ -167,8 +168,8 @@ def «lookup_element/4» (_ : Dispatcher) (tab key position default : Term) : Re
 
 /-- Replace elements of the object with a key in a `set`, given as one `{Pos,
 Value}` or a list of them, returning `true`, or `false` when there is no such
-object, whatever the updates. A `bag` raises `badarg`, whatever the key and
-updates. -/
+object, whatever the updates. A `bag` or `duplicate_bag` raises `badarg`,
+whatever the key and updates. -/
 def «update_element/3» (_ : Dispatcher) (tab key updates : Term) : Result :=
   match tab with
   | .reference reference =>

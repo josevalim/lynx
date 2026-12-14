@@ -254,14 +254,18 @@ inductive TableType where
   /-- Objects with a key, each once, as compared exactly, in the order they
   were first inserted. -/
   | bag
+  /-- Objects with a key, exact copies included, in the order they were
+  inserted. -/
+  | duplicateBag
 deriving Repr
 
 /-- An operation on an ETS table, its objects tuples keyed by their first
 element, compared exactly (`erl_db.c`, `erl_db_hash.c`). -/
 inductive EtsOp where
   /-- Insert objects, replying `true`: in a `set`, each replacing the object
-  with its key, and in a `bag`, each after the objects with its key, unless
-  one is exactly equal to it. Only the owner of a protected table writes it. -/
+  with its key, in a `bag`, each after the objects with its key, unless one
+  is exactly equal to it, and in a `duplicate_bag`, each after them. Only the
+  owner of a protected table writes it. -/
   | insert (objects : List Term)
   /-- Insert objects, as `insert` does, unless the table holds an object with
   the key of one of them, replying whether it inserted them. -/
@@ -270,14 +274,15 @@ inductive EtsOp where
   | lookup (key : Term)
   /-- Reply `[Element]`, the element at a position, from `1`, of the object
   with a key in a `set`, or the list of those of each object with the key in
-  a `bag`, or `[]` when no object has the key. A position beyond an object
-  raises `badarg`. -/
+  a `bag` or `duplicate_bag`, or `[]` when no object has the key. A position
+  beyond an object raises `badarg`. -/
   | lookupElement (key : Term) (position : Nat)
   /-- Replace elements of the object with a key in a `set`, each position,
   from `2`, with its value, in order, replying `true`, or `false` when no
   object has the key. When one has it, updates that are `none`, as OTP
   rejects them, or a position that is the key's or beyond the object, raise
-  `badarg` and change nothing. In a `bag`, it raises `badarg`. -/
+  `badarg` and change nothing. In a `bag` or `duplicate_bag`, it raises
+  `badarg`. -/
   | updateElement (key : Term) (updates : Option (List (Term × Term)))
   /-- Delete the objects with a key, replying `true`. -/
   | delete (key : Term)
@@ -918,7 +923,7 @@ namespace Lynx
 
 /-- Compare table types in evaluation. -/
 def TableType.beq : TableType → TableType → Bool
-  | .set, .set | .bag, .bag => true
+  | .set, .set | .bag, .bag | .duplicateBag, .duplicateBag => true
   | _, _ => false
 
 instance : BEq TableType := ⟨TableType.beq⟩
