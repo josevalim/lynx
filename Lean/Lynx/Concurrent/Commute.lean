@@ -100,7 +100,7 @@ attribute [local instance high] Kernel.pidBEq
 /-- Whether two ETS tables are the same. -/
 @[expose] def Table.identical (first second : Table) : Bool :=
   first.reference == second.reference && first.owner == second.owner && first.name == second.name &&
-    first.type == second.type && identicalLists Term.identical first.objects second.objects
+    first.type == second.type && first.access == second.access && identicalLists Term.identical first.objects second.objects
 
 /-- Whether two states are the same, except for the time elapsed, which no step changes. -/
 @[expose] def State.identical (first second : State) : Bool :=

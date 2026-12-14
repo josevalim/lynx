@@ -329,12 +329,12 @@ public theorem eq_of_timer : ∀ a b : Timer, timer a b = true → a = b
 
 @[expose] public def table (a b : Table) : Bool :=
   pid a.reference b.reference && pid a.owner b.owner && a.name == b.name && a.type == b.type &&
-    Term.sameList a.objects b.objects
+    a.access == b.access && Term.sameList a.objects b.objects
 
 public theorem eq_of_table : ∀ a b : Table, table a b = true → a = b
-  | ⟨r, o, n, t, c⟩, ⟨r', o', n', t', c'⟩, same => by
+  | ⟨r, o, n, t, x, c⟩, ⟨r', o', n', t', x', c'⟩, same => by
     simp only [table, Bool.and_eq_true, beq_iff_eq] at same
-    obtain ⟨⟨⟨⟨hr, ho⟩, rfl⟩, rfl⟩, hc⟩ := same
+    obtain ⟨⟨⟨⟨⟨hr, ho⟩, rfl⟩, rfl⟩, rfl⟩, hc⟩ := same
     rw [eq_of_pid _ _ hr, eq_of_pid _ _ ho, Term.eq_of_sameList _ _ hc]
 
 @[expose] public def atomics (a b : Atomics) : Bool :=
@@ -437,6 +437,7 @@ deriving instance Hashable for ProcessState
 deriving instance Hashable for Timer
 deriving instance Hashable for Atomics
 deriving instance Hashable for TableType
+deriving instance Hashable for TableAccess
 deriving instance Hashable for Table
 deriving instance Hashable for Update
 deriving instance Hashable for PersistentTerms

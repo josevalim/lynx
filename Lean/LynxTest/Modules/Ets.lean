@@ -19,9 +19,10 @@ import all Init.Data.List.Basic
 import all Init.Data.List.Control
 import all Init.Data.Ord.String
 
-/-! ETS tables created with options that only tune performance: a protected
-`set`, `bag` or `duplicate_bag` that every process reads, that only its owner
-writes, and that is deleted when its owner exits. -/
+/-! ETS tables created with options that only tune performance or choose its
+access: a `set`, `bag` or `duplicate_bag` that its owner reads and writes,
+that other processes read and write when public, only read when protected,
+and neither when private, and that is deleted when its owner exits. -/
 
 namespace LynxTest.Modules.Ets
 open Lynx Erlang Erlang.erlang
@@ -39,7 +40,9 @@ private def b : Term := .atom "b"
 /-- Children that each take a table and the root's PID: one looks up `a` and
 sends what it found, one writes the table in every way and sends what it got
 back, one sends whether `b` is a key and the second element of the object with
-key `a`, and one creates a table holding `{a, 1}`, sends it, and ends. -/
+key `a`, one reads and writes the table in every way and sends what it got
+back, one inserts `{a, Value}` and sends `ok`, and one creates a table
+holding `{a, 1}`, sends it, and ends. -/
 private def functions : Term.FunTable := [
   { module := "test", name := "reads", arity := 0, entry := .effectful fun dispatcher captures _ =>
       match captures.toList with
@@ -67,6 +70,31 @@ private def functions : Term.FunTable := [
         let member ← ets.«member/2» dispatcher table b
         let element ← ets.«lookup_element/4» dispatcher table a (.integer 2) .nil
         «send/2» dispatcher root (.tuple #[member, element])
+      | _ => .error .exhausted },
+  { module := "test", name := "probes", arity := 0, entry := .effectful fun dispatcher captures _ =>
+      match captures.toList with
+      | [table, root] => do
+        let attempt := fun computation : Result => Result.handle computation
+          fun exception => .ok (.tuple #[.atom "error", exception.reason])
+        let found ← attempt (ets.«lookup/2» dispatcher table a)
+        let member ← attempt (ets.«member/2» dispatcher table a)
+        let element ← attempt (ets.«lookup_element/3» dispatcher table a (.integer 2))
+        let defaulted ← attempt (ets.«lookup_element/4» dispatcher table (.atom "c") (.integer 2) .nil)
+        let inserted ← attempt (ets.«insert/2» dispatcher table (object b (.integer 1)))
+        let insertedNew ← attempt (ets.«insert_new/2» dispatcher table (object (.atom "c") (.integer 1)))
+        let updated ← attempt (ets.«update_element/3» dispatcher table a (.tuple #[.integer 2, .atom "x"]))
+        let deletedObject ← attempt (ets.«delete_object/2» dispatcher table (object (.atom "c") (.integer 1)))
+        let deleted ← attempt (ets.«delete/2» dispatcher table b)
+        let after ← attempt (ets.«lookup/2» dispatcher table a)
+        let dropped ← attempt (ets.«delete/1» dispatcher table)
+        «send/2» dispatcher root (.tuple #[found, member, element, defaulted, inserted, insertedNew, updated,
+          deletedObject, deleted, after, dropped])
+      | _ => .error .exhausted },
+  { module := "test", name := "inserts", arity := 0, entry := .effectful fun dispatcher captures _ =>
+      match captures.toList with
+      | [table, root, value] => do
+        let _ ← ets.«insert/2» dispatcher table (object a value)
+        «send/2» dispatcher root (.atom "ok")
       | _ => .error .exhausted },
   { module := "test", name := "creates", arity := 0, entry := .effectful fun dispatcher captures _ =>
       match captures.toList with
@@ -162,7 +190,7 @@ replies `false` for a missing key whatever the updates, applies repeated
 positions in order, and raises `badarg`, changing nothing, for the key's
 position or one beyond the object; `delete_object/2` deletes only an exactly
 equal object. Malformed performance options raise `badarg`, as do fixed locks
-for an `ordered_set`, and the last key position and heir given decide. -/
+for an `ordered_set`, even a private one, and the last key position and heir given decide. -/
 theorem set_operations :
     Concurrent.check (only (list [
         .atom "true", .atom "false", .atom "false", .atom "true", .integer 3, badarg, .atom "default",
@@ -196,7 +224,7 @@ theorem set_operations :
         let deleted ← ets.«member/2» dispatcher table a
         let single ← ets.«insert/2» dispatcher table (list [object a (.integer 1)])
         let malformed ← attempt (ets.«new/2» dispatcher (.atom "t") (list [.tuple #[.atom "read_concurrency", .atom "x"]]))
-        let locks ← attempt (ets.«new/2» dispatcher (.atom "t") (list [.atom "ordered_set",
+        let locks ← attempt (ets.«new/2» dispatcher (.atom "t") (list [.atom "ordered_set", .atom "private",
           .tuple #[.atom "write_concurrency", .tuple #[.atom "debug_hash_fixed_number_of_locks", .integer 4]]]))
         let big ← attempt (ets.«lookup_element/4» dispatcher table (.atom "c") (.integer (2 ^ 59)) (.atom "default"))
         let improper ← ets.«update_element/3» dispatcher table (.atom "c") (.cons (.tuple #[.integer 2, .atom "x"]) (.atom "y"))
@@ -305,15 +333,6 @@ theorem duplicate_bag_operations :
           reinserted]))) = true := by
   decide_check
 
-/-- `protected` does not undo `public` given before it (`ets_new_2`), so the
-table is public, which is not modeled. -/
-theorem public_then_protected_exhausts :
-    Concurrent.check (fun config => match config.outcome with
-        | .error .exhausted => true
-        | _ => false) 64
-      (.start {} (ets.«new/2» dispatcher (.atom "t") (list [.atom "public", .atom "protected"]))) = true := by
-  decide_check
-
 /-- A later `write_concurrency` undoes the fixed locks OTP rejects for an
 `ordered_set`, which is not modeled. -/
 theorem ordered_set_without_fixed_locks_exhausts :
@@ -368,6 +387,58 @@ theorem protected_from_others :
         let readDuplicates ← receiveAny
         pure (list [read, written, readBag, writtenBag, readDuplicates, writtenDuplicates]))) = true := by
   decide_check
+
+/-- Another process reads and writes a public table in every way, deleting it
+too, while it neither reads nor writes a private one, getting `badarg` even
+where the table holds no object with the key, as `db_get_table` checks access
+first. `protected` does not undo `public` or `private` given before it
+(`ets_new_2`), and the last of those decides. -/
+theorem access_from_others :
+    Concurrent.check (only (list [
+        .tuple #[list [object a (.integer 1)], .atom "true", .integer 1, .nil, .atom "true", .atom "true",
+          .atom "true", .atom "true", .atom "true", list [object a (.atom "x")], .atom "true"],
+        badarg,
+        .tuple #[badarg, badarg, badarg, badarg, badarg, badarg, badarg, badarg, badarg, badarg, badarg],
+        list [object a (.integer 1)]]) ·.outcome) 64
+      (.start {} (do
+        let root ← «self/0» dispatcher
+        let shared ← ets.«new/2» dispatcher (.atom "t") (list [.atom "private", .atom "public", .atom "protected"])
+        let _ ← ets.«insert/2» dispatcher shared (object a (.integer 1))
+        let _ ← «spawn/1» dispatcher (child "probes" #[shared, root])
+        let fromPublic ← receiveAny
+        let dropped ← attempt (ets.«lookup/2» dispatcher shared a)
+        let owned ← ets.«new/2» dispatcher (.atom "t") (list [.atom "bag", .atom "public", .atom "private",
+          .atom "protected"])
+        let _ ← ets.«insert/2» dispatcher owned (object a (.integer 1))
+        let _ ← «spawn/1» dispatcher (child "probes" #[owned, root])
+        let fromPrivate ← receiveAny
+        let kept ← ets.«lookup/2» dispatcher owned a
+        pure (list [fromPublic, dropped, fromPrivate, kept]))) = true := by
+  decide_check
+
+/-- Two processes racing to insert an object with the same key in a public
+`set`: the last one wins, and each can be last. -/
+private def writersRace : Result := do
+  let root ← «self/0» dispatcher
+  let table ← ets.«new/2» dispatcher (.atom "t") (list [.atom "public"])
+  let _ ← «spawn/1» dispatcher (child "inserts" #[table, root, .integer 1])
+  let _ ← «spawn/1» dispatcher (child "inserts" #[table, root, .integer 2])
+  let _ ← receiveAny
+  let _ ← receiveAny
+  ets.«lookup/2» dispatcher table a
+
+theorem writers_race :
+    Concurrent.check (oneOf [list [object a (.integer 1)], list [object a (.integer 2)]] ·.outcome) 64
+      (.start {} writersRace) = true := by
+  decide_check
+
+theorem first_writer_last : Lynx.reachable writersRace (.ok (list [object a (.integer 1)])) :=
+  Lynx.reachable_of_schedule writersRace (exactly (list [object a (.integer 1)])) (fun _ _ => 0)
+    (by lynx_concurrent_reaches (budget := 100000)) fun _ => eq_of_exactly
+
+theorem second_writer_last : Lynx.reachable writersRace (.ok (list [object a (.integer 2)])) :=
+  Lynx.reachable_of_schedule writersRace (exactly (list [object a (.integer 2)])) (fun _ _ => 0)
+    (by lynx_concurrent_reaches (budget := 100000)) fun _ => eq_of_exactly
 
 /-- A reader racing the owner's write finds the object before or after it. -/
 private def readsWhileWriting : Result := do

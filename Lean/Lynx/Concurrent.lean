@@ -63,11 +63,12 @@ frame of its reference (`Field.referenced`), so steps on different arrays, and
 reads of the same one, commute without being evaluated.
 
 ETS tables are shared the same way (`State.tables`), in the order of their
-references. Only protected `set`, `bag` and `duplicate_bag` tables keyed by
-their first element, which `ets:new/2` creates with options that only tune its
-performance, are modeled: every process reads them and only their owner writes
-them. A table is deleted as its owner ends, with its timers and before its
-links and monitors are signaled, as OTP does in the `USING_DB` phase of
+references. Only `set`, `bag` and `duplicate_bag` tables keyed by their first
+element, which `ets:new/2` creates with options that only tune their
+performance or choose their access, are modeled: its owner reads and writes a
+table, and other processes read and write a public one, read a protected one,
+and neither read nor write a private one. A table is deleted as its owner
+ends, with its timers and before its links and monitors are signaled, as OTP does in the `USING_DB` phase of
 `erts_continue_exit_process`. Each table is a frame of its reference, as an
 array is, and a process that owns tables ends in a step compared by evaluating
 it.
@@ -210,8 +211,8 @@ structure Atomics where
   cells : List (Nat × Nat) := []
 deriving Repr
 
-/-- An ETS table, protected and keyed by its first element: the process that
-owns it, the name it was given, its type, and its objects, each a tuple keyed
+/-- An ETS table, keyed by its first element: the process that owns it, the
+name it was given, its type, its access, and its objects, each a tuple keyed
 by its first element. Objects with a key are kept in the order they were
 first inserted, and the order of objects with different keys is not observed. -/
 structure Table where
@@ -220,6 +221,7 @@ structure Table where
   owner : PID
   name : String
   type : TableType
+  access : TableAccess
   objects : List Term := []
 deriving Repr
 
@@ -993,28 +995,46 @@ in a `duplicate_bag`, after every object. -/
   | .tuple elements => .tuple ⟨Kernel.foldl change elements.toList updates⟩
   | object => object
 
-/-- Do an operation other than deleting the table (`erl_db.c`): `none` when it
-writes a table the requester does not own, reads a position beyond an object,
-or updates elements OTP rejects, which raises `badarg`, and otherwise the
-reply and the objects it writes, if any. -/
+/-- Whether a process reads a table (`DB_READ` in `db_get_table`): its owner
+does, and so does any other unless the table is private. -/
+@[expose] def reads (table : Table) (requester : PID) : Bool :=
+  match table.access with
+  | .«private» => table.owner == requester
+  | _ => true
+
+/-- Whether a process writes a table (`DB_WRITE` in `db_get_table`): its owner
+does, and so does any other when the table is public. -/
+@[expose] def writes (table : Table) (requester : PID) : Bool :=
+  match table.access with
+  | .«public» => true
+  | _ => table.owner == requester
+
+/-- Do an operation (`erl_db.c`): `none` when the table's access does not let
+the requester read or write it as the operation does, which `db_get_table`
+checks first, or the operation reads a position beyond an object, or updates
+elements OTP rejects, which raises `badarg`, and otherwise the reply and the
+objects it writes, if any, which deleting the table does not. -/
 @[expose] def apply (table : Table) (requester : PID) : EtsOp → Option (Term × Option (List Term))
-  | .lookup key => some (Term.list (Kernel.filter (keyed key) table.objects), none)
+  | .lookup key =>
+      if table.reads requester then some (Term.list (Kernel.filter (keyed key) table.objects), none) else none
   | .lookupElement key position =>
-      match Kernel.filter (keyed key) table.objects, table.type with
-      | [], _ => some (.nil, none)
-      | object :: _, .set => (element position object).map fun element => (.cons element .nil, none)
-      | found, _ => (elements position found).map fun elements => (.cons (Term.list elements) .nil, none)
+      if table.reads requester then
+        match Kernel.filter (keyed key) table.objects, table.type with
+        | [], _ => some (.nil, none)
+        | object :: _, .set => (element position object).map fun element => (.cons element .nil, none)
+        | found, _ => (elements position found).map fun elements => (.cons (Term.list elements) .nil, none)
+      else none
   | .insert objects =>
-      if table.owner == requester then some (.atom "true", some (Kernel.foldl (insert table.type) table.objects objects))
+      if table.writes requester then some (.atom "true", some (Kernel.foldl (insert table.type) table.objects objects))
       else none
   | .insertNew objects =>
-      if table.owner == requester then
+      if table.writes requester then
         if Kernel.any objects fun object => Kernel.any table.objects (keyed (key object)) then
           some (.atom "false", none)
         else some (.atom "true", some (Kernel.foldl (insert table.type) table.objects objects))
       else none
   | .updateElement key updates =>
-      if table.owner == requester then
+      if table.writes requester then
         match table.type, Kernel.find? (keyed key) table.objects, updates with
         | .set, none, _ => some (.atom "false", none)
         | .set, some object, some updates =>
@@ -1023,13 +1043,13 @@ reply and the objects it writes, if any. -/
         | _, _, _ => none
       else none
   | .delete key =>
-      if table.owner == requester then some (.atom "true", some (Kernel.filter (!keyed key ·) table.objects))
+      if table.writes requester then some (.atom "true", some (Kernel.filter (!keyed key ·) table.objects))
       else none
   | .deleteObject object =>
-      if table.owner == requester then
+      if table.writes requester then
         some (.atom "true", some (Kernel.filter (fun stored => !Term.equalExact (Term.fuel object stored) object stored) table.objects))
       else none
-  | .drop => if table.owner == requester then some (.atom "true", none) else none
+  | .drop => if table.writes requester then some (.atom "true", none) else none
 
 end Table
 
@@ -1348,10 +1368,11 @@ theorem State.forgetMonitor_cases {holds : State → Prop} {state : State} (watc
           | some (reply, none) => .reply (.cons reply .nil) state
           | none => .reply .nil state
       | none => .reply .nil state
-  | .etsNew name type =>
+  | .etsNew name type access =>
       let (reference, state) := state.allocate processId
       .reply (.reference reference) { state with
-        tables := SortBy.insert (·.reference) refBefore { reference, owner := processId, name, type } state.tables }
+        tables := SortBy.insert (·.reference) refBefore { reference, owner := processId, name, type, access }
+          state.tables }
   | .ets reference op =>
       match Kernel.find? (·.reference == reference) state.tables with
       | some table =>
