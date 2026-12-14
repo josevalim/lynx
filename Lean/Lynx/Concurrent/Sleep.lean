@@ -675,6 +675,7 @@ private theorem State.requestEffect_steady (state : State) (processId : PID) (qu
       | exact Effect.Steady.empty
       | exact Effect.Steady.reshare
       | exact (State.unparkEffect_steady _ _).andThen Effect.Steady.reshare
+      | exact Effect.Steady.andThen Effect.Steady.empty (State.sendEffect_steady _ _ _ _)
       | steady_modify
 
 /-- Spawning keeps every live record but the parent's and the child's. -/

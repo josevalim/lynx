@@ -22,8 +22,9 @@ import all Init.Data.Ord.String
 /-! ETS tables created with options that only tune performance or choose its
 access: a `set`, `bag` or `duplicate_bag` that its owner reads and writes,
 that other processes read and write when public, only read when protected,
-and neither when private, whose access its owner changes with `setopts/2`, and
-that is deleted when its owner exits. -/
+and neither when private, whose access its owner changes with `setopts/2`,
+which its owner gives to another process with `give_away/3`, and that is
+deleted when its owner exits. -/
 
 namespace LynxTest.Modules.Ets
 open Lynx Erlang Erlang.erlang
@@ -44,8 +45,12 @@ back, one sends whether `b` is a key and the second element of the object with
 key `a`, one reads and writes the table in every way and sends what it got
 back, one inserts `{a, Value}` and sends `ok`, one looks up `a`, inserts
 `{b, 1}` and sends what it got back, one sets options of the table and sends
-what it got back, and one creates a table holding `{a, 1}`, sends it, and
-ends. -/
+what it got back, one creates a table holding `{a, 1}`, sends it, and
+ends, one gives the table to a process and sends what it got back, one takes a
+table given to it, writes and reads it, sends what it got and ends once told
+to, one creates a table holding `{a, 1}`, gives it to the root and ends, one
+ends at once, and one receives three messages and sends them, each transfer of
+a table as `transfer`. -/
 private def functions : Term.FunTable := [
   { module := "test", name := "reads", arity := 0, entry := .effectful fun dispatcher captures _ =>
       match captures.toList with
@@ -121,6 +126,44 @@ private def functions : Term.FunTable := [
         let table ← ets.«new/2» dispatcher (.atom "t") .nil
         let _ ← ets.«insert/2» dispatcher table (object a (.integer 1))
         «send/2» dispatcher root table
+      | _ => .error .exhausted },
+  { module := "test", name := "gives", arity := 0, entry := .effectful fun dispatcher captures _ =>
+      match captures.toList with
+      | [table, target, root] => do
+        let given ← Result.handle (ets.«give_away/3» dispatcher table target .nil)
+          fun exception => .ok (.tuple #[.atom "error", exception.reason])
+        «send/2» dispatcher root given
+      | _ => .error .exhausted },
+  { module := "test", name := "takes", arity := 0, entry := .effectful fun dispatcher captures _ =>
+      match captures.toList with
+      | [root] => do
+        let message ← receiveAny
+        match message with
+        | .tuple #[_, table, _, _] =>
+          let inserted ← ets.«insert/2» dispatcher table (object b (.integer 1))
+          let found ← ets.«lookup/2» dispatcher table a
+          let _ ← «send/2» dispatcher root (.tuple #[message, inserted, found])
+          receiveAny
+        | _ => .error .exhausted
+      | _ => .error .exhausted },
+  { module := "test", name := "owns", arity := 0, entry := .effectful fun dispatcher captures _ =>
+      match captures.toList with
+      | [root] => do
+        let table ← ets.«new/2» dispatcher (.atom "t") .nil
+        let _ ← ets.«insert/2» dispatcher table (object a (.integer 1))
+        ets.«give_away/3» dispatcher table root (.atom "gift")
+      | _ => .error .exhausted },
+  { module := "test", name := "ends", arity := 0, entry := .effectful fun _ _ _ => .ok (.atom "ok") },
+  { module := "test", name := "collects", arity := 0, entry := .effectful fun dispatcher captures _ =>
+      match captures.toList with
+      | [root] => do
+        let shown := fun message : Term => match message with
+          | .tuple #[.atom "ETS-TRANSFER", _, _, _] => Term.atom "transfer"
+          | other => other
+        let first ← receiveAny
+        let second ← receiveAny
+        let third ← receiveAny
+        «send/2» dispatcher root (Term.cons (shown first) (.cons (shown second) (.cons (shown third) .nil)))
       | _ => .error .exhausted }]
 
 private def dispatcher : Dispatcher := Dispatcher.ofTable functions 1
@@ -608,6 +651,117 @@ theorem neither_once_private :
     Lynx.reachable accessesWhileProtecting (.ok (.tuple #[badarg, badarg])) :=
   Lynx.reachable_of_schedule accessesWhileProtecting (exactly (.tuple #[badarg, badarg]))
     (fun _ _ => 0) (by lynx_concurrent_reaches (budget := 100000)) fun _ => eq_of_exactly
+
+/-- `give_away/3` as `ets_give_away_3` answers it: its owner gives a table to
+another live process, which becomes its owner and is sent `{'ETS-TRANSFER',
+Tab, FromPid, GiftData}` in the same step, and the table is then deleted as the
+new owner ends, not as the old one does. A process that does not own the
+table, even a public one, raises `badarg`, as does giving it to the caller, to
+a process that ended, or to a term that is not a pid, or giving a deleted
+table or a plain reference. The old owner then only reads the protected table. -/
+theorem give_away_behaviors :
+    Concurrent.check (only (list [
+        list [badarg, badarg, badarg, badarg, badarg], .atom "true", .atom "true", .atom "true",
+        list [object a (.integer 1)], badarg, list [object a (.integer 1)], badarg, badarg,
+        badarg, .atom "true", .atom "true", .atom "true", badarg]) ·.outcome) 64
+      (.start {} (do
+        let root ← «self/0» dispatcher
+        let table ← ets.«new/2» dispatcher (.atom "t") (list [.atom "bag"])
+        let _ ← ets.«insert/2» dispatcher table (object a (.integer 1))
+        let (dead, watch) := match ← «spawn_monitor/1» dispatcher (child "ends" #[]) with
+          | .tuple #[dead, watch] => (dead, watch)
+          | other => (other, other)
+        let _ ← Result.receive .infinity (fun _ _ message => match message with
+          | .tuple #[.atom "DOWN", found, _, _, _] =>
+              if Term.equalExact (Term.fuel found watch) found watch then some () else none
+          | _ => none) fun _ => .ok Term.nil
+        let plain ← «make_ref/0» dispatcher
+        let (target, watchTarget) := match ← «spawn_monitor/1» dispatcher (child "takes" #[root]) with
+          | .tuple #[target, watchTarget] => (target, watchTarget)
+          | other => (other, other)
+        let _ ← ets.«setopts/2» dispatcher table (.tuple #[.atom "protection", .atom "public"])
+        let _ ← «spawn/1» dispatcher (child "gives" #[table, root, root])
+        let byOther ← receiveAny
+        let rejected ← [(root, table), (dead, table), (.atom "x", table), (target, plain)].mapM
+          fun (to, tab) => attempt (ets.«give_away/3» dispatcher tab to .nil)
+        let _ ← ets.«setopts/2» dispatcher table (.tuple #[.atom "protection", .atom "protected"])
+        let given ← ets.«give_away/3» dispatcher table target (.atom "gift")
+        let taken ← receiveAny
+        let (transferred, inserted, found) := match taken with
+          | .tuple #[message, inserted, found] =>
+              let expected := Term.tuple #[.atom "ETS-TRANSFER", table, root, .atom "gift"]
+              (Term.atom (if Term.equalExact (Term.fuel expected message) expected message then "true" else "false"),
+                inserted, found)
+          | other => (other, other, other)
+        let mine ← attempt (ets.«insert/2» dispatcher table (object a (.integer 2)))
+        let read ← ets.«lookup/2» dispatcher table a
+        let again ← attempt (ets.«give_away/3» dispatcher table root .nil)
+        let protect ← attempt (ets.«setopts/2» dispatcher table (.tuple #[.atom "protection", .atom "public"]))
+        let _ ← «send/2» dispatcher target (.atom "stop")
+        let _ ← Result.receive .infinity (fun _ _ message => match message with
+          | .tuple #[.atom "DOWN", found, _, _, _] =>
+              if Term.equalExact (Term.fuel found watchTarget) found watchTarget then some () else none
+          | _ => none) fun _ => .ok Term.nil
+        let ended ← attempt (ets.«lookup/2» dispatcher table a)
+        -- An old owner that ends leaves the table it gave away.
+        let (_, watchOwner) := match ← «spawn_monitor/1» dispatcher (child "owns" #[root]) with
+          | .tuple #[owner, watchOwner] => (owner, watchOwner)
+          | other => (other, other)
+        let gift ← Result.receive .infinity (fun _ _ message => match message with
+          | .tuple #[.atom "ETS-TRANSFER", tab, _, _] => some tab
+          | _ => none) fun
+          | some tab => .ok tab
+          | none => .ok .nil
+        let _ ← Result.receive .infinity (fun _ _ message => match message with
+          | .tuple #[.atom "DOWN", found, _, _, _] =>
+              if Term.equalExact (Term.fuel found watchOwner) found watchOwner then some () else none
+          | _ => none) fun _ => .ok Term.nil
+        let kept ← ets.«insert/2» dispatcher gift (object b (.integer 2))
+        let _ ← ets.«delete/1» dispatcher gift
+        let deleted ← attempt (ets.«give_away/3» dispatcher gift target .nil)
+        pure (list [.cons byOther (list rejected), given, transferred, inserted, found, mine, read, again, protect,
+          ended, kept, .atom "true", .atom "true", deleted]))) = true := by
+  decide_check
+
+/-- Giving a table to a process that is ending: either it ended, and giving
+raises `badarg`, or it takes the table, which it deletes as it ends. -/
+private def givesToEnding : Result := do
+  let table ← ets.«new/2» dispatcher (.atom "t") .nil
+  let target ← «spawn/1» dispatcher (child "ends" #[])
+  let given ← attempt (ets.«give_away/3» dispatcher table target .nil)
+  let found ← attempt (ets.«lookup/2» dispatcher table a)
+  pure (.tuple #[given, found])
+
+theorem gives_to_ending :
+    Concurrent.check (oneOf [.tuple #[badarg, .nil], .tuple #[.atom "true", .nil],
+      .tuple #[.atom "true", badarg]] ·.outcome) 64 (.start {} givesToEnding) = true := by
+  decide_check
+
+theorem gives_to_ended :
+    Lynx.reachable givesToEnding (.ok (.tuple #[badarg, .nil])) :=
+  Lynx.reachable_of_schedule givesToEnding (exactly (.tuple #[badarg, .nil]))
+    (fun _ _ => 0) (by lynx_concurrent_reaches (budget := 100000)) fun _ => eq_of_exactly
+
+theorem deleted_with_new_owner :
+    Lynx.reachable givesToEnding (.ok (.tuple #[.atom "true", badarg])) :=
+  Lynx.reachable_of_schedule givesToEnding (exactly (.tuple #[.atom "true", badarg]))
+    (fun _ _ => 0) (by lynx_concurrent_reaches (budget := 100000)) fun _ => eq_of_exactly
+
+/-- The `ETS-TRANSFER` message is sent as the giver's other messages are, in
+order between those it sent before and after, even with a monitor of the
+target parked, which is sent ahead of it. -/
+theorem transfer_in_order :
+    Concurrent.check (only (list [.atom "m1", .atom "transfer", .atom "m2"]) ·.outcome) 64
+      (.start {} (do
+        let root ← «self/0» dispatcher
+        let table ← ets.«new/2» dispatcher (.atom "t") .nil
+        let target ← «spawn/1» dispatcher (child "collects" #[root])
+        let _ ← «send/2» dispatcher target (.atom "m1")
+        let _ ← «monitor/2» dispatcher (.atom "process") target
+        let _ ← ets.«give_away/3» dispatcher table target .nil
+        let _ ← «send/2» dispatcher target (.atom "m2")
+        receiveAny)) = true := by
+  decide_check
 
 /-- A table is deleted as its owner ends, before the owner's `DOWN` is sent
 (the `USING_DB` phase of `erts_continue_exit_process` precedes its monitors):

@@ -67,6 +67,7 @@ defmodule Lynx.Translation do
     {:ets, :update_element, 3} => {:concurrent, false},
     {:ets, :delete_object, 2} => {:concurrent, false},
     {:ets, :setopts, 2} => {:concurrent, false},
+    {:ets, :give_away, 3} => {:concurrent, false},
     {:gen_server, :call, 2} => {:concurrent, false},
     {:gen_server, :call, 3} => {:concurrent, false},
     {:gen_server, :cast, 2} => {:concurrent, false},

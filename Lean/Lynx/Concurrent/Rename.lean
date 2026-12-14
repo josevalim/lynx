@@ -1972,6 +1972,7 @@ theorem state_forgetMonitor (state : State) (watcher : PID) (target : Option PID
   | .atomics reference op => .atomics (ρ.ref reference) op
   | .etsNew name type access => .etsNew name type access
   | .ets reference op => .ets (ρ.ref reference) (ρ.etsOp op)
+  | .etsGiveAway reference target gift => .etsGiveAway (ρ.ref reference) (ρ.name target) (gift.rename ρ)
   | .record recorded => .record (recorded.rename ρ)
   | .choose domain => .choose (domain.map (Term.rename ρ))
   | .iterate fuel argument => .iterate fuel (argument.rename ρ)
@@ -2417,6 +2418,35 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
               (fun other => { other with objects }) (fun other => { other with objects := objects.map (Term.rename ρ) })
               (fun _ => rfl) (fun _ => rfl)]]
           exact .reply _ _
+  | etsGiveAway reference target gift =>
+    simp only [State.request, Renaming.request]
+    rw [show (ρ.state state).tables = SortBy.sort (·.reference) refBefore (state.tables.map ρ.table) from rfl]
+    simp only [Kernel.find?_eq]
+    rw [SortBy.find?_sort refBefore_order, ρ.find?_map_ref (fun table : Table => table.reference) ρ.table
+      (fun _ => rfl)]
+    cases found : List.find? (·.reference == reference) state.tables with
+    | none => exact .reply .nil _
+    | some table =>
+      simp only [Option.map_some, Renaming.table, name_beq', name_bne, alive_state]
+      split
+      · rw [show ({ ρ.state state with tables := (Kernel.map (fun other : Table =>
+              if other.reference == ρ.ref reference then { other with owner := ρ.name target } else other)
+              (SortBy.sort (·.reference) refBefore (state.tables.map ρ.table))) } : State) =
+            ρ.state { state with tables := (Kernel.map (fun other : Table =>
+              if other.reference == reference then { other with owner := target } else other) state.tables) } by
+          simp only [Renaming.state]
+          rw [ρ.sort_map_update (fun table : Table => table.reference) ρ.table (fun _ => rfl) reference
+            (fun other => { other with owner := target }) (fun other => { other with owner := ρ.name target })
+            (fun _ => rfl) (fun _ => rfl)],
+          show Signal.message (Table.transfer (ρ.ref reference) (ρ.name processId) (gift.rename ρ)) =
+            ρ.signal (.message (Table.transfer reference processId gift)) by
+            simp [Renaming.signal, Table.transfer], ← state_send]
+        have answer := AnswerRenamed.reply (ρ := ρ) (owner := processId) (related := related)
+          (.cons (.atom "true") .nil) ({ state with tables := (Kernel.map (fun other : Table =>
+            if other.reference == reference then { other with owner := target } else other) state.tables) }.send
+            processId target (.message (Table.transfer reference processId gift)))
+        simpa using answer
+      · exact .reply .nil _
   | persistentGet key =>
     simp only [State.request, Renaming.request]
     rw [show (ρ.state state).persistent = ρ.persistent state.persistent from rfl, lookup_persistent]
@@ -3777,6 +3807,11 @@ private theorem request {β : Type} (processId : PID) (next : Term → Result β
     repeat' split at found
     all_goals (simp only [answerState, Option.some.injEq] at found; subst found)
     all_goals first | exact refl _ _ | exact of_processes (next := { state with tables := _ }) rfl
+  | etsGiveAway reference target gift =>
+    simp only [State.request] at found
+    repeat' split at found
+    all_goals (simp only [answerState, Option.some.injEq] at found; subst found)
+    all_goals first | exact refl _ _ | exact (of_processes (next := { state with tables := _ }) rfl).trans' (send _ _ _)
   | persistentGet key =>
     simp only [State.request, answerState, Option.some.injEq] at found; subst found; exact refl _ _
   | persistentPut key value new =>

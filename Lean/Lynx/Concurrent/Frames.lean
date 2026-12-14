@@ -1216,6 +1216,16 @@ private def State.requestEffect (state : State) (processId : PID) : Request → 
               | _ => {}
           | none => {}
       | none => {}
+  | .etsGiveAway reference target gift =>
+      match Kernel.find? (·.reference == reference) state.tables with
+      | some table =>
+          if table.owner == processId && target != processId && state.alive target then
+            let change := Kernel.map fun other : Table =>
+              if other.reference == reference then { other with owner := target } else other
+            (Effect.retable change).andThen ({ state with tables := change state.tables }.sendEffect processId target
+              (.message (Table.transfer reference processId gift)))
+          else {}
+      | none => {}
   | .record recorded => .modify processId fun process => { process with recorded := some recorded }
   | .choose _ => {}
   | .iterate .. => {}
@@ -1317,6 +1327,15 @@ private theorem Realizes.request (state : State) (processId : PID) (next : Term 
         case protect access => cases access <;> dsimp only <;> first | exact Realizes.retable _ _ | exact Realizes.refl _
         all_goals dsimp only; first | exact Realizes.retable _ _ | exact Realizes.refl _
       · exact Realizes.retable _ _
+  | etsGiveAway reference target gift =>
+    simp only [State.requestEffect, State.request]
+    cases Kernel.find? (·.reference == reference) state.tables with
+    | none => exact Realizes.refl _
+    | some table =>
+      dsimp only
+      split
+      · exact (Realizes.retable _ _).andThen (Realizes.send _ _ _ _)
+      · exact Realizes.refl _
   | atomics reference op =>
     simp only [State.requestEffect, State.request]
     cases Kernel.find? (·.reference == reference) state.atomics with

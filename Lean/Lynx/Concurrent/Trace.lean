@@ -183,6 +183,11 @@ private def showRequest (processId : PID) (reply : Option Term) : Request → St
       match reply with
       | some (.cons value .nil) => s!"{showPid processId} {shown}, getting {showTerm value}"
       | _ => s!"{showPid processId} {shown}, raising badarg"
+  | .etsGiveAway reference target gift =>
+      let shown := s!"gives table {showReference reference} to {showPid target} with {showTerm gift}"
+      match reply with
+      | some (.cons _ .nil) => s!"{showPid processId} {shown}"
+      | _ => s!"{showPid processId} {shown}, raising badarg"
 
 /-- A process handling a signal from its queue. -/
 private def showHandle (receiver : PID) (entry : Entry) : String :=

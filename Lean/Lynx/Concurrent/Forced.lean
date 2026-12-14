@@ -329,6 +329,10 @@ private theorem request (distinct : state.Distinct) (processId : PID) {β : Type
     simp only [State.request]
     repeat' split
     all_goals first | exact distinct | exact distinct.tables _
+  | etsGiveAway reference target gift =>
+    simp only [State.request]
+    repeat' split
+    all_goals first | exact distinct | exact (distinct.tables _).send _ _ _
   | cancelTimer reference =>
     simp only [State.request]
     split
@@ -1203,6 +1207,12 @@ private theorem request (changed : state.Changes processId related state') (unse
     simp only [State.request, changed.sameTables]
     repeat' split
     all_goals first | exact ⟨rfl, changed⟩ | exact ⟨rfl, changed.tables _⟩
+  | etsGiveAway reference target gift =>
+    simp only [State.request, changed.sameTables, changed.alive unseen]
+    repeat' split
+    all_goals first
+      | exact ⟨rfl, changed⟩
+      | exact ⟨rfl, (changed.tables _).send unseen (fun same => absurd same differ) fun same => absurd same differ⟩
   | cancelTimer reference =>
     simp only [State.request, changed.sameTimers, changed.process_other differ]
     split
@@ -2972,6 +2982,10 @@ private theorem requestSelf
     simp only [State.request, changed.sameTables]
     repeat' split
     all_goals first | exact ⟨rfl, changed⟩ | exact ⟨rfl, changed.tables _⟩
+  | etsGiveAway reference target gift =>
+    simp only [State.request, changed.sameTables, changed.alive unseen]
+    repeat' split
+    all_goals first | exact ⟨rfl, changed⟩ | exact ⟨rfl, State.Changed.send (changed.tables _) unseen fun _ _ => by simp⟩
   | cancelTimer reference =>
     simp only [State.request, changed.sameTimers, processOf, processOf', queueChange]
     split
@@ -5570,6 +5584,10 @@ private theorem request (unborn : state.Unborn) (processId : PID) {β : Type} (n
     simp only [State.request]
     repeat' split
     all_goals first | exact unborn | exact unborn.tables _
+  | etsGiveAway reference target gift =>
+    simp only [State.request]
+    repeat' split
+    all_goals first | exact unborn | exact (unborn.tables _).send _ _ _
   | cancelTimer reference =>
     simp only [State.request]
     split
@@ -6250,6 +6268,10 @@ private theorem request (covers : state.Covers watcher reference count) (shape :
     simp only [State.request]
     repeat' split
     all_goals first | exact covers | exact covers.tables _
+  | etsGiveAway reference' target gift =>
+    simp only [State.request]
+    repeat' split
+    all_goals first | exact covers | exact (covers.tables _).send _ _ _
   | cancelTimer reference' =>
     simp only [State.request]
     split
