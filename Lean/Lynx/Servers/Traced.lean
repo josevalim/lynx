@@ -182,7 +182,7 @@ invariant holds of, with the turns it has left, as `Client.Keeps` requires. -/
 
 /-- Callbacks that keep `invariant` of a server's own history and state,
 which `ok` allows as recorded: every event the server takes that sends no
-message satisfies `g` and keeps the invariant, and so does every reply it
+message of its own (`RuntimeOnly`) satisfies `g` and keeps the invariant, and so does every reply it
 sends from a callback's return. Each callback is traced from a history and
 state the invariant holds of, given the message it handles, received last
 when it is a call or a cast, and returns or throws what keeps the invariant. The server
@@ -721,14 +721,15 @@ private theorem initialized_traced (keeps : Server.Keeps ok g self callbacks arg
        exact .send (acks _ _).2 (keeps.neutral _ _ (.acknowledges (.inr rfl))) .error)
 
 /-- A server process, traced, when its callbacks keep an invariant of its own
-history and state that `init/1` establishes, and its answers to its starter
-satisfy `g`. -/
+history and state that `init/1` establishes, and `ok` lets its starter
+receive its acknowledgement, which this proves itself of `ok`s that allow
+every message but system ones. -/
 theorem Server.traced (keeps : Server.Keeps ok g self callbacks argument invariant) (dispatcher : Dispatcher)
     (module : Term) (starter : PID) (tag parent ancestors : Term)
     (acks : Lynx.Servers.GenServer.Acks ok starter := by
       first
         | exact fun _ _ => ⟨trivial, trivial⟩
-        | exact fun _ _ => ⟨by simp [Allowed.withoutSystem], by simp [Allowed.withoutSystem]⟩) :
+        | exact fun _ _ => ⟨fun _ _ same => by simp at same, fun _ _ same => by simp at same⟩) :
     Traced ok g self none [] (server dispatcher module callbacks argument starter tag parent ancestors) := by
   unfold server
   refine .get fun env pid recorded => .set recorded ?_
@@ -988,6 +989,53 @@ theorem traced {callbacks : Callbacks} {servers argument : Term} {invariant : Li
 
 end Lynx.Concurrent.Always.Client
 
+namespace Lynx.Concurrent.Always
+
+open Lynx Lynx.Servers
+
+/-! ### Parts by role -/
+
+/-- What a law's server guarantees: an invariant of its own history and
+state, which its loop carries, and what it sends. -/
+structure ServerPart where
+  invariant : List Event → Term → Prop
+  sends : List Event → Term → Prop
+
+/-- What a client of a law's role guarantees: an invariant of its own
+history and state, which its loop carries, what it sends, and what the
+states it carries say. -/
+structure ClientPart where
+  invariant : List Event → Term → Prop
+  sends : List Event → Term → Prop
+  carries : List Event → Term → Prop
+
+/-- The pids of the clients of the `position`-th role, after `servers`
+servers, `instances` of each role. -/
+@[expose] def rolePids (servers position instances : Nat) : List PID :=
+  (List.range instances).map fun copy => [servers + instances * position + copy + 1]
+
+/-- The servers of a law, from the `index`-th, keep the invariants of their
+parts. -/
+inductive ServersKeep (ok : Allowed) (g : Guarantee) : Nat → List Server → List ServerPart → Prop
+  | nil {index : Nat} : ServersKeep ok g index [] []
+  | cons {index : Nat} {server : Server} {servers : List Server} {part : ServerPart} {parts : List ServerPart} :
+      Server.Keeps ok g [index + 1] { server.callbacks with publishes := true, histories := false, collector := none }
+        server.argument part.invariant →
+      ServersKeep ok g (index + 1) servers parts → ServersKeep ok g index (server :: servers) (part :: parts)
+
+/-- The clients of a law's roles, from the `position`-th, keep the invariants
+of their parts, whatever servers the root gives them. -/
+inductive RolesKeep (ok : Allowed) (g : Guarantee) (servers instances : Nat) :
+    Nat → List Role → List (PID → ClientPart) → Prop
+  | nil {position : Nat} : RolesKeep ok g servers instances position [] []
+  | cons {position : Nat} {role : Role} {roles : List Role} {part : PID → ClientPart} {parts : List (PID → ClientPart)} :
+      (∀ pid ∈ rolePids servers position instances, ∀ started,
+        Client.Keeps ok g pid role.callbacks started role.argument (part pid).invariant) →
+      RolesKeep ok g servers instances (position + 1) roles parts →
+      RolesKeep ok g servers instances position (role :: roles) (part :: parts)
+
+end Lynx.Concurrent.Always
+
 namespace Lynx.Servers
 
 open Lynx Lynx.Concurrent Lynx.Concurrent.Always Erlang.erlang GenServer Lynx.Concurrent.Kernel
@@ -1090,24 +1138,28 @@ private theorem spawnRole_traced (neutral : ∀ history event, sendsMessage even
     exact rest _ _
 
 private theorem spawnRoles_traced (neutral : ∀ history event, sendsMessage event = false → g.holds self history event)
-    (servers : Term) (turns instances : Nat) (unlimited : Bool) {base limit : Nat} {spawned : List Role}
-    (clients : ∀ (role : Role), role ∈ spawned → ∀ index, base < index → index ≤ limit →
-      Traced ok g (self ++ [index]) none [] (Client.run role.callbacks servers role.argument turns unlimited)) :
+    (servers : Term) (turns instances : Nat) (unlimited : Bool) :
     ∀ (roles : List Role) (offset : Nat) {history : List Event} {next : List (Term × List PID) → Result},
-    (∀ role ∈ roles, role ∈ spawned) → base ≤ offset → offset + roles.length * instances ≤ limit →
+    (∀ position role, roles[position]? = some role → ∀ copy, copy < instances →
+      Traced ok g (self ++ [offset + position * instances + copy + 1]) none []
+        (Client.run role.callbacks servers role.argument turns unlimited)) →
     (∀ value history', Traced ok g self (some (offset + roles.length * instances)) history' (next value)) →
     Traced ok g self (some offset) history (spawnRoles servers turns instances unlimited roles >>= next)
-  | [], offset, history, _, _, _, _, rest => by
+  | [], offset, history, _, _, rest => by
     have := rest [] history; simp only [List.length_nil, Nat.zero_mul, Nat.add_zero] at this; exact this
-  | role :: roles, offset, history, next, inside, above, below, rest => by
+  | role :: roles, offset, history, next, clients, rest => by
     unfold spawnRoles
     simp only [bind_assoc]
-    have below' : offset + instances + roles.length * instances ≤ limit := by
-      simp only [List.length_cons, Nat.succ_mul] at below; omega
-    refine spawnRole_traced neutral role servers turns unlimited (clients role (inside _ (.head _))) instances offset
-      above (by omega) fun pids history' => ?_
-    refine spawnRoles_traced neutral servers turns instances unlimited clients roles (offset + instances)
-      (fun role mem => inside _ (.tail _ mem)) (by omega) below' fun spawned history'' => ?_
+    refine spawnRole_traced (base := offset) (limit := offset + instances) neutral role servers turns unlimited
+      (fun index above below => by
+        have := clients 0 role rfl (index - offset - 1) (by omega)
+        rwa [show offset + 0 * instances + (index - offset - 1) + 1 = index by rw [Nat.zero_mul]; omega] at this)
+      instances offset (Nat.le_refl _) (Nat.le_refl _) fun pids history' => ?_
+    refine spawnRoles_traced neutral servers turns instances unlimited roles (offset + instances)
+      (fun position role' found copy below => by
+        have := clients (position + 1) role' (by simpa using found) copy below
+        rwa [show offset + (position + 1) * instances + copy + 1 = offset + instances + position * instances + copy + 1
+          by rw [Nat.succ_mul]; omega] at this) fun spawned history'' => ?_
     have := rest ((role.name, pids) :: spawned) history''
     rw [List.length_cons, show offset + (roles.length + 1) * instances =
       offset + instances + roles.length * instances by rw [Nat.succ_mul]; omega] at this
@@ -1122,8 +1174,9 @@ theorem _root_.Lynx.Concurrent.Always.root_traced (neutral : ∀ history event, 
         (GenServer.server dispatcher server.module
           { server.callbacks with publishes := publishes, histories := false, collector := none }
           server.argument [] tag parent ancestors))
-    (clients : ∀ role ∈ roles, ∀ index, servers.length < index → index ≤ servers.length + roles.length * instances →
-      ∀ started, Traced ok g [index] none [] (Client.run role.callbacks started role.argument turns false)) :
+    (clients : ∀ position role, roles[position]? = some role → ∀ copy, copy < instances → ∀ started,
+      Traced ok g [servers.length + position * instances + copy + 1] none []
+        (Client.run role.callbacks started role.argument turns false)) :
     Traced ok g [] (some 0) [] (root dispatcher servers roles turns instances publishes) := by
   unfold root
   refine startServers_traced (self := []) neutral dispatcher _ 0 (fun index server found tag parent ancestors => ?_)
@@ -1132,10 +1185,8 @@ theorem _root_.Lynx.Concurrent.Always.root_traced (neutral : ∀ history event, 
     obtain ⟨original, found, rfl⟩ := found
     simpa using serving index original found tag parent ancestors
   · simp only [Concurrent.Kernel.map_eq, List.length_map, Nat.zero_add]
-    refine spawnRoles_traced (self := []) (base := servers.length) (limit := servers.length + roles.length * instances)
-      (spawned := roles) neutral _ _ _ _
-      (fun role mem index above below => by simpa using clients role mem index above below _) roles _ (fun _ mem => mem)
-      (Nat.le_refl _) (Nat.le_refl _) fun spawned history' => ?_
+    refine spawnRoles_traced (self := []) neutral _ _ _ _ roles _
+      (fun position role found copy below => by simpa using clients position role found copy below _) fun spawned history' => ?_
     split
     · exact .error
     · exact .receive (fun _ _ _ => neutral _ _ rfl) (fun _ _ _ _ _ _ found => by cases found) (neutral _ _ rfl) .ok
@@ -1152,8 +1203,9 @@ theorem _root_.Lynx.Concurrent.Always.root_run_traced (neutral : ∀ history eve
         (GenServer.server dispatcher server.module
           { server.callbacks with publishes := publishes, histories := false, collector := none }
           server.argument [] tag parent ancestors))
-    (clients : ∀ role ∈ roles, ∀ index, servers.length < index → index ≤ servers.length + roles.length * instances →
-      ∀ started, Traced ok g [index] none [] (Client.run role.callbacks started role.argument turns false))
+    (clients : ∀ position role, roles[position]? = some role → ∀ copy, copy < instances → ∀ started,
+      Traced ok g [servers.length + position * instances + copy + 1] none []
+        (Client.run role.callbacks started role.argument turns false))
     {events : List Event} (trace : Trace (root dispatcher servers roles turns instances publishes) events) :
     (∀ processId, g.Valid processId (ownHistory processId events.reverse)) ∧ Causal events.reverse ∧
       Counted events.reverse :=
@@ -1244,7 +1296,8 @@ open Lynx Lynx.Servers
 attribute [local instance high] Kernel.pidBEq
 
 /-- A guarantee stated by what each process sends and carries: every message
-an event of `pid` delivers satisfies `sends pid before`, and every state it
+an event of `pid` delivers, other than one the runtime makes (`RuntimeMade`),
+satisfies `sends pid before`, and every state it
 carries as a client (`Lynx.Concurrent.Always.Client.Carries`) satisfies
 `carries pid before`, at its own history `before`. Its loops carry what
 `iterates` holds of. It is stated here, with the servers and clients whose
@@ -1399,8 +1452,9 @@ theorem of_traced {ok : Allowed} {g : Guarantee}
         (GenServer.server dispatcher server.module
           { server.callbacks with publishes := publishes, histories := false, collector := none }
           server.argument [] tag parent ancestors))
-    (clients : ∀ role ∈ roles, ∀ index, servers.length < index → index ≤ servers.length + roles.length * instances →
-      ∀ started, Traced ok g [index] none [] (Client.run role.callbacks started role.argument turns false))
+    (clients : ∀ position role, roles[position]? = some role → ∀ copy, copy < instances → ∀ started,
+      Traced ok g [servers.length + position * instances + copy + 1] none []
+        (Client.run role.callbacks started role.argument turns false))
     {names roleNames : List Term} {checks : List (Term → Term → Except Exception Term)}
     (holds : ∀ past, (∀ pid, g.Valid pid (ownHistory pid past)) → Causal past → Counted past →
       holdsAlways names roleNames instances checks past = true) :
@@ -1465,5 +1519,151 @@ each of its `instances`. -/
 theorem clientPids_single (count : Nat) (role : Term) (instances : Nat) :
     clientPids count [role] instances = [(role, (List.range instances).map fun copy => [count + copy + 1])] := by
   simp [clientPids]
+
+/-! ### Guarantees by role -/
+
+/-- The part of each process of a law: its servers, `[1]`, `[2]`, and so on,
+by `servers`, and its clients after them, role by role, `instances` of each,
+by `clients`, given their pids (`rolePids`). The root has none. -/
+@[expose] def Guarantee.roleParts (ok : Allowed) (servers : List ServerPart) (clients : List (PID → ClientPart))
+    (instances : Nat) : PID → Option Part
+  | [index] =>
+    if index = 0 then none
+    else if index ≤ servers.length then
+      (servers[index - 1]?).map fun part => .server ok [index] part.invariant part.sends
+    else if instances = 0 then none
+    else (clients[(index - servers.length - 1) / instances]?).map fun part =>
+      .client (part [index]).invariant (part [index]).sends (part [index]).carries
+  | _ => none
+
+/-- The guarantee of a law's processes, by the part of each of its servers
+and client roles. -/
+abbrev Guarantee.ofRoles (ok : Allowed) (servers : List ServerPart) (clients : List (PID → ClientPart))
+    (instances : Nat) : Guarantee :=
+  .ofParts (Guarantee.roleParts ok servers clients instances)
+
+variable {ok : Allowed} {serverParts : List ServerPart} {clientParts : List (PID → ClientPart)} {instances : Nat}
+
+theorem rolePids_mem {servers position : Nat} {pid : PID} :
+    pid ∈ rolePids servers position instances ↔
+      ∃ copy, copy < instances ∧ pid = [servers + instances * position + copy + 1] := by
+  simp [rolePids, eq_comm]
+
+/-- A role has as many clients as the law's instances. -/
+@[simp] theorem rolePids_length (servers position : Nat) : (rolePids servers position instances).length = instances := by
+  simp [rolePids]
+
+/-- The `index`-th server, `[index + 1]`, has its part. -/
+theorem Guarantee.roleParts_server {index : Nat} {part : ServerPart} (found : serverParts[index]? = some part) :
+    Guarantee.roleParts ok serverParts clientParts instances [index + 1] =
+      some (.server ok [index + 1] part.invariant part.sends) := by
+  have below : index < serverParts.length := (List.getElem?_eq_some_iff.mp found).1
+  simp [Guarantee.roleParts, show index + 1 ≤ serverParts.length by omega, found]
+
+/-- Each client of the `position`-th role has its role's part. -/
+theorem Guarantee.roleParts_client {position : Nat} {part : PID → ClientPart} {pid : PID}
+    (found : clientParts[position]? = some part) (member : pid ∈ rolePids serverParts.length position instances) :
+    Guarantee.roleParts ok serverParts clientParts instances pid =
+      some (.client (part pid).invariant (part pid).sends (part pid).carries) := by
+  obtain ⟨copy, below, rfl⟩ := rolePids_mem.mp member
+  have role : (serverParts.length + instances * position + copy + 1 - serverParts.length - 1) / instances = position := by
+    rw [show serverParts.length + instances * position + copy + 1 - serverParts.length - 1 = copy + instances * position
+      by omega, Nat.add_mul_div_left _ _ (by omega), Nat.div_eq_of_lt below, Nat.zero_add]
+  simp [Guarantee.roleParts, role, found, show instances ≠ 0 by omega,
+    show ¬serverParts.length + instances * position + copy + 1 ≤ serverParts.length by omega]
+
+/-- The part of a process that sends: a server's, or a client's of its role. -/
+theorem Guarantee.roleParts_sends {pid : PID} {before : List Event} {message : Term}
+    (sent : ∃ part, Guarantee.roleParts ok serverParts clientParts instances pid = some part ∧ part.sends before message) :
+    (∃ index part, pid = [index + 1] ∧ serverParts[index]? = some part ∧ part.sends before message) ∨
+    ∃ position part, pid ∈ rolePids serverParts.length position instances ∧ clientParts[position]? = some part ∧
+      (part pid).sends before message := by
+  obtain ⟨found, parted, sends⟩ := sent
+  match pid with
+  | [] => simp [Guarantee.roleParts] at parted
+  | _ :: _ :: _ => simp [Guarantee.roleParts] at parted
+  | [index] =>
+    by_cases zero : index = 0
+    · simp [Guarantee.roleParts, zero] at parted
+    by_cases server : index ≤ serverParts.length
+    · simp only [Guarantee.roleParts, zero, server, ite_false, ite_true] at parted
+      obtain ⟨part, partFound, rfl⟩ := Option.map_eq_some_iff.mp parted
+      exact .inl ⟨index - 1, part, by congr 1; omega, partFound, sends⟩
+    by_cases empty : instances = 0
+    · simp [Guarantee.roleParts, zero, server, empty] at parted
+    simp only [Guarantee.roleParts, zero, server, empty, ite_false] at parted
+    obtain ⟨part, partFound, rfl⟩ := Option.map_eq_some_iff.mp parted
+    refine .inr ⟨_, part, rolePids_mem.mpr ⟨(index - serverParts.length - 1) % instances, Nat.mod_lt _ (by omega), ?_⟩,
+      partFound, sends⟩
+    have split := Nat.div_add_mod (index - serverParts.length - 1) instances
+    generalize instances * ((index - serverParts.length - 1) / instances) = quotient at split ⊢
+    congr 1
+    omega
+
+theorem ServersKeep.get {g : Guarantee} {index : Nat} {servers : List Server} {parts : List ServerPart}
+    (keeps : ServersKeep ok g index servers parts) :
+    ∀ {position : Nat} {server : Server}, servers[position]? = some server → ∃ part, parts[position]? = some part ∧
+      Server.Keeps ok g [index + position + 1]
+        { server.callbacks with publishes := true, histories := false, collector := none } server.argument
+        part.invariant := by
+  induction keeps with
+  | nil => intro _ _ found; simp at found
+  | @cons index _ _ _ _ first _ rest =>
+    intro position server found
+    cases position with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at found
+      subst found
+      exact ⟨_, rfl, first⟩
+    | succ position =>
+      obtain ⟨part, partFound, keeps⟩ := rest (position := position) (by simpa using found)
+      refine ⟨part, by simpa using partFound, ?_⟩
+      rwa [show index + 1 + position + 1 = index + (position + 1) + 1 by omega] at keeps
+
+theorem RolesKeep.get {g : Guarantee} {servers : Nat} {base : Nat} {roles : List Role}
+    {parts : List (PID → ClientPart)} (keeps : RolesKeep ok g servers instances base roles parts) :
+    ∀ {position : Nat} {role : Role}, roles[position]? = some role → ∃ part, parts[position]? = some part ∧
+      ∀ pid ∈ rolePids servers (base + position) instances, ∀ started,
+        Client.Keeps ok g pid role.callbacks started role.argument (part pid).invariant := by
+  induction keeps with
+  | nil => intro _ _ found; simp at found
+  | @cons base _ _ _ _ first _ rest =>
+    intro position role found
+    cases position with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at found
+      subst found
+      exact ⟨_, rfl, first⟩
+    | succ position =>
+      obtain ⟨part, partFound, keeps⟩ := rest (position := position) (by simpa using found)
+      refine ⟨part, by simpa using partFound, ?_⟩
+      rwa [show base + 1 + position = base + (position + 1) by omega] at keeps
+
+/-- A law's `always:` holds when its servers and the clients of its roles
+keep the invariants of their parts (`Guarantee.ofRoles`), and its checks
+hold at every point of a run where every process kept its guarantee,
+received only messages delivered earlier, and received no message more
+times than events delivered it. -/
+theorem of_roles (dispatcher : Dispatcher) (servers : List Server) (roles : List Role) (turns instances : Nat)
+    (serving : ServersKeep ok (Guarantee.ofRoles ok serverParts clientParts instances) 0 servers serverParts)
+    (clients : RolesKeep ok (Guarantee.ofRoles ok serverParts clientParts instances) servers.length instances 0
+      roles clientParts)
+    {names roleNames : List Term} {checks : List (Term → Term → Except Exception Term)}
+    (holds : ∀ past, (∀ pid, (Guarantee.ofRoles ok serverParts clientParts instances).Valid pid (ownHistory pid past)) →
+      Causal past → Counted past → holdsAlways names roleNames instances checks past = true)
+    (acks : Lynx.Servers.GenServer.Acks ok [] := by
+      first
+        | exact fun _ _ => ⟨trivial, trivial⟩
+        | exact fun _ _ => ⟨fun _ _ same => by simp at same, fun _ _ same => by simp at same⟩) :
+    always names roleNames instances checks (root dispatcher servers roles turns instances true) := by
+  refine of_traced (ok := ok) (Guarantee.ofParts_root rfl) dispatcher servers roles turns instances true
+    (fun index server found tag parent ancestors => ?_) (fun position role found copy below started => ?_) holds
+  · obtain ⟨part, -, keeps⟩ := serving.get found
+    rw [Nat.zero_add] at keeps
+    exact Server.traced keeps dispatcher _ [] tag parent ancestors acks
+  · obtain ⟨part, -, keeps⟩ := clients.get found
+    have member : [servers.length + position * instances + copy + 1] ∈ rolePids servers.length (0 + position) instances :=
+      rolePids_mem.mpr ⟨copy, below, by rw [Nat.zero_add, Nat.mul_comm]⟩
+    exact Client.traced (keeps _ member started) turns
 
 end Lynx.Concurrent.Always

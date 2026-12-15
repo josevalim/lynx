@@ -108,7 +108,7 @@ private theorem handleInfo (d : Dispatcher) (msg : Term) (inv : TMInvariant n h 
     lynx_traced [tmState, set]
     all_goals exact TMInvariant.decided ps decision set safe
 
-private theorem server_keeps (d : Dispatcher) (n : Nat) :
+public theorem server_keeps (d : Dispatcher) (n : Nat) :
     Server.Keeps (allowed n) (guarantee n) tm («consistent_any:server:tm/0» d) (.integer n)
       (TMInvariant n) where
   init := by
@@ -143,11 +143,5 @@ private theorem server_keeps (d : Dispatcher) (n : Nat) :
     intro callback found message state history inv _
     cases found
     exact handleInfo d message inv
-
-public theorem server_traced (d : Dispatcher) (n : Nat) (tag parent ancestors : Term) :
-    Traced (allowed n) (guarantee n) tm none []
-      (Servers.GenServer.server d (.atom "Elixir.TransactionManager")
-        («consistent_any:server:tm/0» d) (.integer n) [] tag parent ancestors) :=
-  Server.traced (server_keeps d n) d _ [] tag parent ancestors
 
 end TwoPhaseCommit
