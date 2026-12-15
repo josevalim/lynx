@@ -652,8 +652,56 @@ theorem format_status_abnormal_exit_exhausts :
           «handle_event/4» := some fun _ _ _ _ => pure (pair (.atom "stop") (.atom "boom"))
         } .nil
         let _ ← sendTo started (.atom "go")
+        receiveAny)) = true ∧
+    Concurrent.Kernel.check (only (.ok (.tuple #[.atom "EXIT", .pid [1], .atom "boom"])) ·.outcome) 128
+      (.start {} (do
+        let _ ← trap
+        let started ← GenStatem.start (Dispatcher.ofTable [] 8) module {
+          «callback_mode/0» := some handleEventMode
+          «init/1» := some fun _ => pure (ok2 (.atom "s0") .nil)
+          «handle_event/4» := some fun _ _ _ _ => pure (pair (.atom "stop") (.atom "boom"))
+          hasFormatStatus := some false
+        } .nil
+        let _ ← sendTo started (.atom "go")
+        receiveAny)) = true ∧
+    Concurrent.Kernel.check (only (.error .exhausted) ·.outcome) 128
+      (.start {} (do
+        let _ ← trap
+        let started ← GenStatem.start deep module {
+          «callback_mode/0» := some handleEventMode
+          «init/1» := some fun _ => pure (ok2 (.atom "s0") .nil)
+          «handle_event/4» := some fun _ _ _ _ => pure (pair (.atom "stop") (.atom "boom"))
+          hasFormatStatus := some true
+        } .nil
+        let _ ← sendTo started (.atom "go")
         receiveAny)) = true :=
-  ⟨by decide_check, by decide_check⟩
+  ⟨by decide_check, by decide_check, by decide_check, by decide_check⟩
+
+theorem startWithOptions_cases :
+    Concurrent.Kernel.check (only (.ok (okPid [1])) ·.outcome) 64 (.start {} (do
+      let started ← GenStatem.startWithOptions dispatcher module {
+        «callback_mode/0» := some handleEventMode
+        «init/1» := some fun _ => pure (ok2 (.atom "s0") .nil)
+        hasFormatStatus := some false
+      } .nil .nil
+      let _ ← shutdown started
+      pure started)) = true ∧
+    Concurrent.Kernel.check (only (.error .exhausted) ·.outcome) 64 (.start {} (
+      GenStatem.startWithOptions dispatcher module {
+        «callback_mode/0» := some handleEventMode
+        «init/1» := some fun _ => pure (ok2 (.atom "s0") .nil)
+      } .nil (.cons (pair (.atom "timeout") (.integer 100)) .nil))) = true ∧
+    Concurrent.Kernel.check (only (.error (.error (.atom "badarg"))) ·.outcome) 64 (.start {} (
+      GenStatem.startWithOptions dispatcher module {
+        «callback_mode/0» := some handleEventMode
+        «init/1» := some fun _ => pure (ok2 (.atom "s0") .nil)
+      } .nil (.atom "not_a_list"))) = true ∧
+    Concurrent.Kernel.check (only (.error (.error (.atom "badarg"))) ·.outcome) 64 (.start {} (
+      GenStatem.startWithOptions dispatcher (.integer 1) {
+        «callback_mode/0» := some handleEventMode
+        «init/1» := some fun _ => pure (ok2 (.atom "s0") .nil)
+      } .nil (.cons (.atom "opt") .nil))) = true :=
+  ⟨by decide_check, by decide_check, by decide_check, by decide_check⟩
 
 theorem format_status_init_failures_exhaust_when_error_info_runs :
     Concurrent.Kernel.check (only (.error .exhausted) ·.outcome) 128
@@ -1198,6 +1246,20 @@ private def startMinimalStatem (d : Dispatcher) (arg : Term) : Result :=
 theorem startMinimalStatem.equivariant (ρ : Concurrent.Kernel.Renaming) (owner : PID)
     (d : Dispatcher) (dispatching : d.Equivariant ρ) (arg : Term) :
     Concurrent.Equivariant.Rel ρ owner (startMinimalStatem d arg) (startMinimalStatem d (arg.rename ρ)) := by
+  lynx_injected_equivariant
+
+private def startStatemWithOptions (d : Dispatcher) (arg opts : Term) : Result :=
+  GenStatem.startWithOptions d (.atom "statem") {
+    «callback_mode/0» := some (pure (.atom "handle_event_function"))
+    «init/1» := some fun initArg => pure (.tuple #[.atom "ok", .atom "s0", initArg])
+    «handle_event/4» := some fun _ _ _ _ => pure (.atom "keep_state_and_data")
+    hasFormatStatus := some false
+  } arg opts
+
+theorem startStatemWithOptions.equivariant (ρ : Concurrent.Kernel.Renaming) (owner : PID)
+    (d : Dispatcher) (dispatching : d.Equivariant ρ) (arg opts : Term) :
+    Concurrent.Equivariant.Rel ρ owner (startStatemWithOptions d arg opts)
+      (startStatemWithOptions d (arg.rename ρ) (opts.rename ρ)) := by
   lynx_injected_equivariant
 
 theorem callbacks_collected_equivariant (ρ : Concurrent.Kernel.Renaming) (callbacks : GenStatem.Callbacks)

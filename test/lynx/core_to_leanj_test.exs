@@ -426,6 +426,248 @@ defmodule Lynx.CoreToLeanjTest do
     assert message =~ "starting supervisor servers is not supported"
   end
 
+  test "starting a gen_statem passes only modeled callbacks as direct calls" do
+    body = gen_statem_start_link([:cerl.c_atom(:other), :cerl.c_var(0), :cerl.c_nil()])
+    purity = %{{:other, :init, 1} => :pure, {:gen_statem, :start_link, 3} => :concurrent}
+
+    assert {:ok,
+            %{
+              {:entry, 1} => %{
+                purity: :concurrent,
+                translation: %{
+                  "body" =>
+                    %{
+                      "kind" => "gen_statem",
+                      "module" => %{"kind" => "atom", "value" => "other"},
+                      "callbacks" => [
+                        %{
+                          "name" => "init",
+                          "arity" => 1,
+                          "vars" => [%{"kind" => "var", "name" => "lynx_callback_1"} = var],
+                          "call" => %{
+                            "kind" => "remote_call",
+                            "module" => "Erlang.other",
+                            "name" => "init",
+                            "args" => [var],
+                            "purity" => "pure"
+                          }
+                        },
+                        %{"name" => "callback_mode", "arity" => 0, "vars" => []},
+                        %{"name" => "handle_event", "arity" => 4, "vars" => [_, _, _, _]},
+                        %{"name" => "terminate", "arity" => 3, "vars" => [_, _, _]}
+                      ],
+                      "argument" => %{"kind" => "var", "name" => 0},
+                      "span" => []
+                    } = node
+                }
+              }
+            }, calls} = translate(definitions([definition(:entry, body)]), %{}, purity)
+
+    refute Map.has_key?(node, "has_format_status")
+    refute Map.has_key?(node, "options")
+    assert {:gen_statem, :start_link, 3, []} in calls
+    assert {:other, :init, 1, []} in calls
+
+    refute Enum.any?(calls, fn {_, name, _, _} ->
+             name in [:format_status, :code_change, :StateName]
+           end)
+  end
+
+  test "starting a gen_statem of this module passes local callbacks and records format_status without translating it" do
+    body = gen_statem_start_link([:cerl.c_atom(:example), :cerl.c_nil(), :cerl.c_nil()])
+
+    callbacks = [
+      {:cerl.c_fname(:callback_mode, 0), :cerl.c_fun([], :cerl.c_atom(:handle_event_function))},
+      {:cerl.c_fname(:init, 1), :cerl.c_fun([:cerl.c_var(1)], :cerl.c_atom(:ignore))},
+      {:cerl.c_fname(:format_status, 1),
+       :cerl.c_fun([:cerl.c_var(1)], :cerl.c_primop(:cerl.c_atom(:unsupported), []))}
+    ]
+
+    assert {:ok,
+            %{
+              {:entry, 1} => %{
+                purity: :concurrent,
+                translation: %{
+                  "body" => %{
+                    "kind" => "gen_statem",
+                    "module" => %{"kind" => "atom", "value" => "example"},
+                    "has_format_status" => true,
+                    "callbacks" => [
+                      %{
+                        "name" => "init",
+                        "arity" => 1,
+                        "call" => %{"kind" => "local_call", "args" => [_]}
+                      },
+                      %{
+                        "name" => "callback_mode",
+                        "arity" => 0,
+                        "call" => %{"kind" => "local_call", "args" => []}
+                      }
+                    ],
+                    "argument" => %{"kind" => "nil"},
+                    "span" => []
+                  }
+                }
+              }
+            } = functions, _} =
+             translate(definitions([definition(:entry, body) | callbacks]), %{}, %{
+               {:gen_statem, :start_link, 3} => :concurrent
+             })
+
+    refute Map.has_key?(functions, {:format_status, 1})
+  end
+
+  test "starting a gen_statem with format_status/2 sets has_format_status" do
+    body = gen_statem_start_link([:cerl.c_atom(:other), :cerl.c_nil(), :cerl.c_nil()])
+
+    purity = %{
+      {:gen_statem, :start_link, 3} => :concurrent,
+      {:other, {:exported, :format_status}, 2} => true
+    }
+
+    assert {:ok,
+            %{
+              {:entry, 1} => %{
+                translation: %{
+                  "body" => %{
+                    "kind" => "gen_statem",
+                    "has_format_status" => true,
+                    "callbacks" => [
+                      %{"name" => "init", "arity" => 1},
+                      %{"name" => "callback_mode", "arity" => 0},
+                      %{"name" => "handle_event", "arity" => 4},
+                      %{"name" => "terminate", "arity" => 3}
+                    ]
+                  }
+                }
+              }
+            }, _} = translate(definitions([definition(:entry, body)]), %{}, purity)
+  end
+
+  test "starting a gen_statem with non-empty or dynamic options includes options in evaluation order" do
+    arg_call = :cerl.c_call(:cerl.c_atom(:other), :cerl.c_atom(:make_arg), [])
+    opts_call = :cerl.c_call(:cerl.c_atom(:other), :cerl.c_atom(:make_opts), [])
+    body = gen_statem_start_link([:cerl.c_atom(:other), arg_call, opts_call])
+
+    assert {:ok,
+            %{
+              {:entry, 1} => %{
+                purity: :concurrent,
+                translation: %{
+                  "body" => %{
+                    "kind" => "bind",
+                    "vars" => [%{"kind" => "var", "name" => %{"generated" => 0}} = arg_var],
+                    "computation" => %{"kind" => "remote_call", "name" => "make_arg"},
+                    "body" => %{
+                      "kind" => "bind",
+                      "vars" => [%{"kind" => "var", "name" => %{"generated" => 1}} = opts_var],
+                      "computation" => %{"kind" => "remote_call", "name" => "make_opts"},
+                      "body" => %{
+                        "kind" => "gen_statem",
+                        "module" => %{"kind" => "atom", "value" => "other"},
+                        "argument" => arg_var,
+                        "options" => opts_var
+                      }
+                    }
+                  }
+                }
+              }
+            }, _} =
+             translate(definitions([definition(:entry, body)]), %{}, %{
+               {:gen_statem, :start_link, 3} => :concurrent
+             })
+  end
+
+  test "starting a gen_statem requires a module known at compile time and forwards non-atom literals to runtime badarg" do
+    body = gen_statem_start_link([:cerl.c_var(0), :cerl.c_nil(), :cerl.c_nil()])
+    assert {:error, _, message} = translate(definitions([definition(:entry, body)]))
+    assert message =~ "gen_statem:start_link/3 expects a module known at compile time"
+
+    arg_call = :cerl.c_call(:cerl.c_atom(:other), :cerl.c_atom(:make_arg), [])
+    opts_call = :cerl.c_call(:cerl.c_atom(:other), :cerl.c_atom(:make_opts), [])
+    literal_bad = gen_statem_start_link([:cerl.c_int(123), arg_call, opts_call])
+
+    assert {:ok,
+            %{
+              {:entry, 1} => %{
+                purity: :concurrent,
+                translation: %{
+                  "body" => %{
+                    "kind" => "bind",
+                    "vars" => [%{"kind" => "var", "name" => %{"generated" => 0}} = arg_var],
+                    "computation" => %{"kind" => "remote_call", "name" => "make_arg"},
+                    "body" => %{
+                      "kind" => "bind",
+                      "vars" => [%{"kind" => "var", "name" => %{"generated" => 1}} = opts_var],
+                      "computation" => %{"kind" => "remote_call", "name" => "make_opts"},
+                      "body" => %{
+                        "kind" => "gen_statem",
+                        "module" => %{"kind" => "integer", "value" => 123},
+                        "callbacks" => [],
+                        "argument" => arg_var,
+                        "options" => opts_var
+                      }
+                    }
+                  }
+                }
+              }
+            }, _} =
+             translate(definitions([definition(:entry, literal_bad)]), %{}, %{
+               {:gen_statem, :start_link, 3} => :concurrent
+             })
+
+    bad_opts = gen_statem_start_link([:cerl.c_atom(:missing), :cerl.c_var(0), :cerl.c_atom(:bad)])
+
+    assert {:ok,
+            %{
+              {:entry, 1} => %{
+                purity: :concurrent,
+                translation: %{
+                  "body" => %{
+                    "kind" => "gen_statem",
+                    "module" => %{"kind" => "atom", "value" => "missing"},
+                    "callbacks" => [],
+                    "argument" => %{"kind" => "var", "name" => 0},
+                    "options" => %{"kind" => "atom", "value" => "bad"}
+                  }
+                }
+              }
+            }, calls} =
+             translate(definitions([definition(:entry, bad_opts)]), %{}, %{
+               {:gen_statem, :start_link, 3} => :concurrent
+             })
+
+    assert calls == [{:gen_statem, :start_link, 3, []}]
+  end
+
+  test "cutting off gen_statem:start_link/3 translates as a remote call without requiring a literal module or loading callbacks" do
+    dynamic = gen_statem_start_link([:cerl.c_var(0), :cerl.c_nil(), :cerl.c_nil()])
+    literal = gen_statem_start_link([:cerl.c_atom(:missing), :cerl.c_var(0), :cerl.c_nil()])
+
+    for body <- [dynamic, literal] do
+      assert {:ok,
+              %{
+                {:entry, 1} => %{
+                  purity: :pure,
+                  translation: %{
+                    "body" => %{
+                      "kind" => "remote_call",
+                      "module" => "Erlang.gen_statem",
+                      "name" => "start_link",
+                      "args" => [_, _, _]
+                    }
+                  }
+                }
+              }, calls} =
+               translate(definitions([definition(:entry, body)]), %{}, %{
+                 {:gen_statem, {:cut, :start_link}, 3} => true,
+                 {:gen_statem, :start_link, 3} => :pure
+               })
+
+      assert calls == [{:gen_statem, :start_link, 3, []}]
+    end
+  end
+
   test "server laws encode their servers, client roles and collector" do
     servers = [{:counter, :other, :cerl.c_var(:n)}]
     roles = [{:callers, :caller, :cerl.c_nil()}]
@@ -2188,21 +2430,33 @@ defmodule Lynx.CoreToLeanjTest do
   # modules' functions have the given purity, or are pure.
   defp remote_callback(definitions, purity) do
     fn calls, module, function, arity, span_anno, funs ->
-      cond do
-        module == :example and Map.has_key?(definitions, {function, arity}) ->
-          :local
+      case function do
+        {:exported, name} when module == :example ->
+          {Map.has_key?(definitions, {name, arity}), funs, calls}
 
-        module == :example ->
-          {:undefined, funs, calls}
+        {:exported, _name} ->
+          {Map.get(purity, {module, function, arity}, false), funs, calls}
 
-        true ->
-          callee =
-            case Map.get(purity, {module, function, arity}, :pure) do
-              {_purity, _dispatches} = callee -> callee
-              purity -> {purity, false}
-            end
+        {:cut, _name} ->
+          {Map.get(purity, {module, function, arity}, false), funs, calls}
 
-          {callee, funs, [{module, function, arity, span_anno} | calls]}
+        _ ->
+          cond do
+            module == :example and Map.has_key?(definitions, {function, arity}) ->
+              :local
+
+            module == :example ->
+              {:undefined, funs, calls}
+
+            true ->
+              callee =
+                case Map.get(purity, {module, function, arity}, :pure) do
+                  {_purity, _dispatches} = callee -> callee
+                  purity -> {purity, false}
+                end
+
+              {callee, funs, [{module, function, arity, span_anno} | calls]}
+          end
       end
     end
   end
@@ -2270,6 +2524,9 @@ defmodule Lynx.CoreToLeanjTest do
 
   defp start_link(args),
     do: :cerl.c_call(:cerl.c_atom(GenServer), :cerl.c_atom(:start_link), args)
+
+  defp gen_statem_start_link(args),
+    do: :cerl.c_call(:cerl.c_atom(:gen_statem), :cerl.c_atom(:start_link), args)
 
   defp definition(name, body), do: {:cerl.c_fname(name, 1), :cerl.c_fun([:cerl.c_var(0)], body)}
   defp call(name), do: :cerl.c_apply(:cerl.c_fname(name, 1), [:cerl.c_var(0)])

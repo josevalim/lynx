@@ -778,9 +778,9 @@ theorem applyTimeouts.equivariant {ρ : Renaming} (owner self : PID) :
   cases module <;> simp [hasFormatStatus, Term.rename, Term.mapNames]
 
 theorem terminate.finish.equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher)
-    (module : Term) (ex : Exception) (alwaysReport : Bool) :
-    Rel ρ owner (terminate.finish dispatcher module ex alwaysReport)
-      (terminate.finish dispatcher (module.rename ρ) (ρ.exception ex) alwaysReport) := by
+    (module : Term) (callbacks : Callbacks) (ex : Exception) (alwaysReport : Bool) :
+    Rel ρ owner (terminate.finish dispatcher module callbacks ex alwaysReport)
+      (terminate.finish dispatcher (module.rename ρ) callbacks (ρ.exception ex) alwaysReport) := by
   unfold terminate.finish
   cases ex with
   | exhausted => exact rel_error rfl
@@ -814,17 +814,17 @@ theorem terminate.callTerminate.equivariant {ρ : Renaming} {callbacks : Callbac
         (ρ.exception exception)) := by
   unfold terminate.callTerminate
   cases found : callbacks.«terminate/3» with
-  | none => exact terminate.finish.equivariant ρ owner dispatcher module exception false
+  | none => exact terminate.finish.equivariant ρ owner dispatcher module callbacks exception false
   | some termFn =>
     have calls := equivariant.2.2.2.1 termFn found owner exception.reason state data
     rw [← reason_rename] at calls
     refine rel_tryWith calls
-      (fun _ => terminate.finish.equivariant ρ owner dispatcher module exception false) fun raised => ?_
+      (fun _ => terminate.finish.equivariant ρ owner dispatcher module callbacks exception false) fun raised => ?_
     cases raised with
-    | throw _ => exact terminate.finish.equivariant ρ owner dispatcher module exception false
-    | error _ => exact terminate.finish.equivariant ρ owner dispatcher module _ true
-    | exit _ => exact terminate.finish.equivariant ρ owner dispatcher module _ true
-    | exhausted => exact terminate.finish.equivariant ρ owner dispatcher module .exhausted true
+    | throw _ => exact terminate.finish.equivariant ρ owner dispatcher module callbacks exception false
+    | error _ => exact terminate.finish.equivariant ρ owner dispatcher module callbacks _ true
+    | exit _ => exact terminate.finish.equivariant ρ owner dispatcher module callbacks _ true
+    | exhausted => exact terminate.finish.equivariant ρ owner dispatcher module callbacks .exhausted true
 
 theorem terminate.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Dispatcher)
     (dispatching : dispatcher.Equivariant ρ) (server : Server) (equivariant : server.callbacks.Equivariant ρ)
@@ -1953,10 +1953,10 @@ theorem initialized.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Disp
       (initialized dispatcher (module.rename ρ) callbacks (ρ.name starter) (ρ.name self) (returned.rename ρ)) := by
   unfold initialized
   have hBad : Rel ρ owner
-      (if hasFormatStatus dispatcher module then
+      (if callbacks.hasFormatStatus.getD (hasFormatStatus dispatcher module) then
         (.error (Exception.exhaustedBy "format_status callbacks are not modeled") : Result)
       else .error (.exit (.tuple #[.atom "bad_return_from_init", returned])))
-      (if hasFormatStatus dispatcher (module.rename ρ) then
+      (if callbacks.hasFormatStatus.getD (hasFormatStatus dispatcher (module.rename ρ)) then
         (.error (Exception.exhaustedBy "format_status callbacks are not modeled") : Result)
       else .error (.exit (.tuple #[.atom "bad_return_from_init", returned.rename ρ]))) := by
     rw [hasFormatStatus_rename]
@@ -2117,6 +2117,28 @@ theorem start.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Dispatcher
     have spawning := start.spawning.equivariant owner dispatcher dispatching (.atom name) callbacks equivariant
       argument env.currentPid (env.currentPid ++ [env.refCounter + 1]) (GenServer.ancestors env.pdict)
     simpa [Renaming.envOf, monitor, ancestry] using spawning
+  | _ =>
+    simp only [Term.rename, Term.mapNames]
+    exact rel_error rfl
+
+theorem startWithOptions.equivariant {ρ : Renaming} (owner : PID) (dispatcher : Dispatcher)
+    (dispatching : dispatcher.Equivariant ρ) (module : Term) (callbacks : Callbacks)
+    (equivariant : callbacks.Equivariant ρ) (argument options : Term) :
+    Rel ρ owner (startWithOptions dispatcher module callbacks argument options)
+      (startWithOptions dispatcher (module.rename ρ) callbacks (argument.rename ρ) (options.rename ρ)) := by
+  unfold startWithOptions
+  cases module with
+  | atom name =>
+    simp only [Term.rename_atom]
+    cases options with
+    | nil =>
+      exact start.equivariant owner dispatcher dispatching (.atom name) callbacks equivariant argument
+    | cons _ _ =>
+      simp only [Term.rename_cons]
+      exact rel_error rfl
+    | _ =>
+      simp only [Term.rename, Term.mapNames]
+      exact rel_error rfl
   | _ =>
     simp only [Term.rename, Term.mapNames]
     exact rel_error rfl

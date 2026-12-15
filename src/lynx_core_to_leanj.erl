@@ -314,8 +314,8 @@ purity_rank(concurrent) -> 3.
 %% definitions, and those of its functions that are cut off.
 -spec translate(module(), #{{atom(), arity()} => {function | cutoff, cerl:c_fun()}}, [{atom(), arity()}], map(),
                 #{term() => binary()}, map(), [{atom(), arity()}], [mfa()],
-                {term(), fun((term(), module(), atom(), arity(), list(), map()) ->
-                    {{purity(), boolean()}, map(), term()} | local)},
+                {term(), fun((term(), module(), atom() | {exported, atom()}, arity(), list(), map()) ->
+                    {{purity(), boolean()} | undefined | boolean(), map(), term()} | local)},
                 none | {module(), map(), [{atom(), arity()}]}) ->
     {ok, map(), map(), map(), term()} | {error, list(), binary()}.
 translate(Module, Definitions, Names, Translated, Literals, Funs, Suffixed, Dynamic, Remote, Dispatch) ->
@@ -707,6 +707,20 @@ computation(#c_call{module = #c_literal{val = 'Elixir.GenServer'},
 computation(#c_call{module = #c_literal{val = 'Elixir.GenServer'},
                     name = #c_literal{val = start_link}, args = [_, _]} = Core, _State) ->
     gen_server_error(Core, <<"GenServer.start_link/2 expects a module known at compile time">>);
+%% Erlang: gen_statem:start_link(Module, Arg, Opts), with a literal Module
+%% Lean: Lynx.Servers.GenStatem.start dispatcher (atom Module)
+%%         { «init/1» := some (fun v1 => ...), ..., hasFormatStatus := some false } vArg
+%% (or Lynx.Servers.GenStatem.startWithOptions when Opts is not literal []).
+%% When cut off, translate as an ordinary remote call to its cutoff stub.
+computation(#c_call{anno = Anno, module = #c_literal{val = gen_statem},
+                    name = #c_literal{val = start_link},
+                    args = [Module, Arg, Opts]} = Core, State0) ->
+    case cut_off(gen_statem, start_link, 3, Anno, State0) of
+        {true, State1} ->
+            remote_computation(Core, State1);
+        {false, State1} ->
+            gen_statem_call(Core, Module, Arg, Opts, State1)
+    end;
 %% Erlang: P ! M
 %% Lean: as erlang:send(P, M), which the operator is an alias of
 computation(#c_call{module = #c_literal{val = erlang}, name = #c_literal{val = '!'} = Name,
@@ -819,6 +833,54 @@ gen_server_start(#c_call{anno = Anno} = Core, Module, Arg, State0) ->
 gen_server_error(Core, Reason) ->
     core_error(Core, Reason).
 
+%% Starts a gen_statem of a literal module, see the computation clause for
+%% gen_statem:start_link/3. Only modeled callbacks are translated; exporting
+%% format_status/1 or format_status/2 is recorded without translating them.
+gen_statem_start(#c_call{anno = Anno} = Core, Module, Arg, Opts, State0) ->
+    {Callbacks, State1} = behaviour_callbacks(Anno, gen_statem, Module, State0),
+    {HasFormatStatus1, State2} = exported(Module, format_status, 1, Anno, State1),
+    {HasFormatStatus2, State3} = exported(Module, format_status, 2, Anno, State2),
+    {TranslatedModule, State4} = value(#c_literal{anno = Anno, val = Module}, State3),
+    {TranslatedArg, State5} = value(Arg, State4),
+    Fields0 = #{~"module" => TranslatedModule,
+                ~"callbacks" => Callbacks,
+                ~"argument" => TranslatedArg},
+    Fields1 = case HasFormatStatus1 orelse HasFormatStatus2 of
+        true -> Fields0#{~"has_format_status" => true};
+        false -> Fields0
+    end,
+    {Fields, State6} = gen_statem_options(Opts, Fields1, State5),
+    {node(~"gen_statem", Anno, Fields),
+     intercepted_purity(Core, State6)}.
+
+gen_statem_call(Core, Module, Arg, #c_literal{val = Opts} = OptsCore, State)
+        when not is_list(Opts) ->
+    gen_statem_invalid(Core, Module, Arg, OptsCore, State);
+gen_statem_call(Core, #c_literal{val = Module} = ModCore, Arg, Opts, State)
+        when not is_atom(Module) ->
+    gen_statem_invalid(Core, ModCore, Arg, Opts, State);
+gen_statem_call(Core, #c_literal{val = Module}, Arg, Opts, State)
+        when is_atom(Module) ->
+    gen_statem_start(Core, Module, Arg, Opts, State);
+gen_statem_call(Core, _Module, _Arg, _Opts, _State) ->
+    gen_server_error(Core, <<"gen_statem:start_link/3 expects a module known at compile time">>).
+
+gen_statem_invalid(#c_call{anno = Anno} = Core, Module, Arg, Opts, State0) ->
+    {TranslatedModule, State1} = value(Module, State0),
+    {TranslatedArg, State2} = value(Arg, State1),
+    Fields0 = #{~"module" => TranslatedModule,
+                ~"callbacks" => [],
+                ~"argument" => TranslatedArg},
+    {Fields, State3} = gen_statem_options(Opts, Fields0, State2),
+    {node(~"gen_statem", Anno, Fields),
+     intercepted_purity(Core, State3)}.
+
+gen_statem_options(#c_literal{val = []}, Fields, State) ->
+    {Fields, State};
+gen_statem_options(Opts, Fields, State0) ->
+    {TranslatedOpts, State1} = value(Opts, State0),
+    {Fields#{~"options" => TranslatedOpts}, State1}.
+
 %% The callbacks of Behaviour a module exports, translated so that Lean builds
 %% the process from them. The remote callback leaves out those `use GenServer`
 %% injected. OTP calls callbacks only once it needs them, so those
@@ -826,8 +888,18 @@ gen_server_error(Core, Reason) ->
 behaviour_callbacks(Anno, Behaviour, Module, State0) ->
     {Callbacks, State1} = lists:mapfoldl(fun(Callback, Acc) ->
         behaviour_callback(Anno, Module, Callback, Acc)
-    end, State0, Behaviour:behaviour_info(callbacks)),
+    end, State0, behaviour_callback_list(Behaviour)),
     {[C || C <- Callbacks, C =/= none], State1}.
+
+behaviour_callback_list(gen_statem) ->
+    %% Only translate callbacks that Lynx.Servers.GenStatem invokes; unmodeled
+    %% callbacks (format_status/1,2, code_change/4, 'StateName'/3) are skipped
+    %% so their bodies need not translate.
+    [Callback || Callback <- gen_statem:behaviour_info(callbacks),
+                 lists:member(Callback, [{init, 1}, {callback_mode, 0},
+                                         {handle_event, 4}, {terminate, 3}])];
+behaviour_callback_list(Behaviour) ->
+    Behaviour:behaviour_info(callbacks).
 
 %% A callback the module defines, as a call to it from fresh variables, or none.
 behaviour_callback(Anno, Module, {Name, Arity}, State0) ->
@@ -903,6 +975,20 @@ remote_computation(#c_call{anno = Anno, module = #c_literal{val = Module},
         _ ->
             remote_call(Module, Name, Args, Anno, State0)
     end.
+
+%% Whether a module exports a function without translating its body.
+exported(Module, Name, Arity, Anno, State) ->
+    {Context, Callback} = State#state.remote,
+    {Exported, Funs, NewContext} =
+        Callback(Context, Module, {exported, Name}, Arity, Anno, State#state.funs),
+    {Exported, State#state{funs = Funs, remote = {NewContext, Callback}}}.
+
+%% Whether a remote function is cut off by the translation.
+cut_off(Module, Name, Arity, Anno, State) ->
+    {Context, Callback} = State#state.remote,
+    {Cut, Funs, NewContext} =
+        Callback(Context, Module, {cut, Name}, Arity, Anno, State#state.funs),
+    {Cut, State#state{funs = Funs, remote = {NewContext, Callback}}}.
 
 %% Whether a module exports a function, which OTP requires to call it by
 %% name. The remote callback loads other modules, and reports functions they

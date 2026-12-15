@@ -870,7 +870,74 @@ defmodule Lynx.Translation do
     {{:concurrent, false}, translation.funs, translation}
   end
 
+  # :gen_statem.start_link/3 is replaced by Lynx.Servers.GenStatem.start (or
+  # startWithOptions), which the runtime module of gen_statem exports, so its
+  # callers import that module. When cut off, fall through to the cutoff path.
   defp remote_call(
+         %__MODULE__{stack: [caller | _]} = translation,
+         :gen_statem,
+         :start_link,
+         3,
+         span_anno,
+         funs
+       ) do
+    if cut?(translation, :gen_statem, :start_link, 3) do
+      remote_call_regular(translation, :gen_statem, :start_link, 3, span_anno, funs)
+    else
+      translation =
+        update_in(%{translation | funs: funs}.external_calls[caller], fn
+          nil -> MapSet.new([:gen_statem])
+          set -> MapSet.put(set, :gen_statem)
+        end)
+
+      # The runtime module of gen_statem is imported even when gen_statem has no file.
+      translation = put_in(translation.builtin_modules[:gen_statem], true)
+
+      {{:concurrent, false}, translation.funs, translation}
+    end
+  end
+
+  # Check whether a remote function is cut off without loading or translating it.
+  defp remote_call(
+         %__MODULE__{} = translation,
+         module,
+         {:cut, function},
+         arity,
+         _,
+         funs
+       ) do
+    translation = %{translation | funs: funs}
+    {cut?(translation, module, function, arity), translation.funs, translation}
+  end
+
+  # Check whether a module exports a function without translating its body or
+  # adding a module dependency (used for gen_statem format_status/1,2 checks).
+  defp remote_call(
+         %__MODULE__{stack: [caller | _]} = translation,
+         module,
+         {:exported, function},
+         arity,
+         span_anno,
+         funs
+       ) do
+    translation = %{translation | funs: funs}
+    location = fn -> source_location(span_anno, translation.modules[caller].file) end
+    {target, translation} = fetch_module!(translation, module, location)
+    {MapSet.member?(target.beam_exports, {function, arity}), translation.funs, translation}
+  end
+
+  defp remote_call(
+         %__MODULE__{stack: [_caller | _]} = translation,
+         module,
+         function,
+         arity,
+         span_anno,
+         funs
+       ) do
+    remote_call_regular(translation, module, function, arity, span_anno, funs)
+  end
+
+  defp remote_call_regular(
          %__MODULE__{stack: [caller | _]} = translation,
          module,
          function,

@@ -718,7 +718,7 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
     return id
   let info ← span map j parent
   let kind ← str j "kind"
-  if pattern && kind ∈ ["local_call", "remote_call", "fun_call", "gen_server", "servers_root", "bind", "return", "raise", "raise_dynamic", "reraise", "nonzero_width", "orelse", "andalso", "in", "match", "receive", "try", "stacktrace", "label", "jump"] then
+  if pattern && kind ∈ ["local_call", "remote_call", "fun_call", "gen_server", "gen_statem", "servers_root", "bind", "return", "raise", "raise_dynamic", "reraise", "nonzero_width", "orelse", "andalso", "in", "match", "receive", "try", "stacktrace", "label", "jump"] then
     throw s!"{kind} is not valid in patterns"
   let result ← match kind with
   | "$type" => do
@@ -886,6 +886,28 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
     let argument ← term map info false (← field j "argument")
     let start := mkIdent `Lynx.Servers.GenServer.start
     pure (Unhygienic.run `($start $dispatcher $module $callbacks $argument))
+  | "gen_statem" => do
+    fields j ["kind", "module", "callbacks", "argument", "has_format_status", "options", "span"]
+    let dispatcher ← requireDispatcher "start servers"
+    if (← get).pureContext then throw "computations returning Except cannot start servers"
+    let module ← term map info false (← field j "module")
+    let hasFormatStatus ← match field j "has_format_status" with
+      | .ok value => value.getBool?
+      | .error _ => pure false
+    let flag := mkIdent (if hasFormatStatus then ``Bool.true else ``Bool.false)
+    let extra := #[Unhygienic.run `(Lean.Parser.Term.structInstField|
+      hasFormatStatus := $(mkIdent ``Option.some) $flag)]
+    let callbacks ← behaviourCallbacks map info `Lynx.Servers.GenStatem.Callbacks
+      (← arr j "callbacks") (term map info false) extra
+    let argument ← term map info false (← field j "argument")
+    match field j "options" with
+    | .ok options => do
+      let options ← term map info false options
+      let start := mkIdent `Lynx.Servers.GenStatem.startWithOptions
+      pure (Unhygienic.run `($start $dispatcher $module $callbacks $argument $options))
+    | .error _ =>
+      let start := mkIdent `Lynx.Servers.GenStatem.start
+      pure (Unhygienic.run `($start $dispatcher $module $callbacks $argument))
   | "servers_root" => return ← termServersRoot map info j
   -- The callbacks of a law's server or client role, and a call of the
   -- definition that holds them.

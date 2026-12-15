@@ -41,6 +41,10 @@ structure Callbacks where
   publishes : Bool := false
   /-- Not a callback: whether the server keeps its history. -/
   histories : Bool := false
+  /-- Not a callback: whether the callback module exports `format_status/1` or
+  `format_status/2`, when known statically at translation time (`none` falls
+  back to `dispatcher.exports`). -/
+  hasFormatStatus : Option Bool := none
   /-- Not a callback: the law's collector of the server's history, if any. -/
   collector : Option GenServer.Collector := none
 
@@ -476,25 +480,26 @@ skipped. -/
     let _ ← «process_info/2» dispatcher (.pid server.self) (.atom "registered_name")
   callTerminate dispatcher server.module server.callbacks state data exception
 where
-  finish (dispatcher : Dispatcher) (module : Term) (ex : Exception) (alwaysReport : Bool) : Result :=
+  finish (dispatcher : Dispatcher) (module : Term) (callbacks : Callbacks) (ex : Exception)
+      (alwaysReport : Bool) : Result :=
     match ex with
     | .exhausted => .error .exhausted
     | _ =>
       let reports := alwaysReport || match ex.reason with
         | .atom "normal" | .atom "shutdown" | .tuple ⟨[.atom "shutdown", _]⟩ => false
         | _ => true
-      if reports && hasFormatStatus dispatcher module then
+      if reports && callbacks.hasFormatStatus.getD (hasFormatStatus dispatcher module) then
         .error (Exception.exhaustedBy "format_status callbacks are not modeled")
       else .error ex
   callTerminate (dispatcher : Dispatcher) (module : Term) (callbacks : Callbacks)
       (state data : Term) (exception : Exception) : Result :=
     match callbacks.«terminate/3» with
-    | none => finish dispatcher module exception false
+    | none => finish dispatcher module callbacks exception false
     | some terminate =>
       Result.tryWith (terminate exception.reason state data)
-        (fun _ => finish dispatcher module exception false) fun
-        | .throw _ => finish dispatcher module exception false
-        | raised => finish dispatcher module raised true
+        (fun _ => finish dispatcher module callbacks exception false) fun
+        | .throw _ => finish dispatcher module callbacks exception false
+        | raised => finish dispatcher module callbacks raised true
 
 /-- Send replies for `{stop_and_reply, Reason, Replies [, NewData]}` before
 calling `terminate/3` (`gen_statem:do_reply_then_terminate/8`). -/
@@ -928,7 +933,7 @@ before sending `init_ack` with the child PID (`{ack, self(), {ok, self()}}`). -/
     let _ ← GenServer.reply dispatcher starter (.pid self) "nack" returned
     .error (.exit (.atom "normal"))
   | returned =>
-    if hasFormatStatus dispatcher module then
+    if callbacks.hasFormatStatus.getD (hasFormatStatus dispatcher module) then
       .error (Exception.exhaustedBy "format_status callbacks are not modeled")
     else .error (.exit (.tuple #[.atom "bad_return_from_init", returned]))
 
@@ -948,13 +953,13 @@ where
       (initialized dispatcher module callbacks starter self) fun
       | .throw returned => initialized dispatcher module callbacks starter self returned
       | .error reason =>
-        if hasFormatStatus dispatcher module then
+        if callbacks.hasFormatStatus.getD (hasFormatStatus dispatcher module) then
           .error (Exception.exhaustedBy "format_status callbacks are not modeled")
         else do
           let _ ← GenServer.reply dispatcher starter (.pid self) "nack" (.tuple #[.atom "error", reason])
           .error (.exit (.tuple #[reason, .nil]))
       | .exit reason =>
-        if hasFormatStatus dispatcher module then
+        if callbacks.hasFormatStatus.getD (hasFormatStatus dispatcher module) then
           .error (Exception.exhaustedBy "format_status callbacks are not modeled")
         else do
           let _ ← GenServer.reply dispatcher starter (.pid self) "nack" (.tuple #[.atom "error", reason])
@@ -1010,6 +1015,18 @@ where
           let _ ← GenServer.flushExit dispatcher child
           pure (.tuple #[.atom "error", reason])
         | none => .error .exhausted
+
+/-- Start a `gen_statem` linked to the caller with runtime `options`, as
+`gen_statem:start_link/3` does: empty `[]` delegates to `start`, non-empty
+lists exhaust as unmodeled, and non-atom modules or non-list options raise
+`badarg`. -/
+@[expose] def startWithOptions (dispatcher : Dispatcher) (module : Term) (callbacks : Callbacks)
+    (argument options : Term) : Result :=
+  match module, options with
+  | .atom _, .nil => start dispatcher module callbacks argument
+  | .atom _, .cons _ _ =>
+    .error (Exception.exhaustedBy "gen_statem:start_link/3 options are not modeled")
+  | _, _ => .error (.error (.atom "badarg"))
 
 /-! ### Client helpers (`Erlang.gen_statem`) -/
 

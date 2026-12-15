@@ -2240,6 +2240,180 @@ defmodule Lynx.TranslationTest do
                for(%{"name" => "start"} = definition <- contents, do: definition)
     end
 
+    test "passes gen_statem only exported modeled callbacks and records format_status without translating it" do
+      starter =
+        cerl("""
+        -module(starter).
+        -export([start/1]).
+        start(X) -> gen_statem:start_link(statem, X, []).
+        """)
+
+      statem =
+        cerl("""
+        -module(statem).
+        -export([callback_mode/0, init/1, format_status/1, code_change/4]).
+        callback_mode() -> handle_event_function.
+        init(X) -> {ok, s0, X}.
+        handle_event(_, _, _, _) -> keep_state_and_data.
+        format_status(_) -> erlang:system_info(otp_release).
+        code_change(_, S, D, _) -> {ok, S, D}.
+        """)
+
+      files =
+        Translation.new()
+        |> Translation.add({"starter.erl", starter})
+        |> Translation.add({"statem.erl", statem})
+        |> Translation.translate(:starter, [{:start, 1}])
+        |> Translation.assemble()
+
+      assert [
+               %{
+                 "imports" => ["Erlang.gen_statem", "Erlang.statem"],
+                 "contents" => [
+                   %{
+                     "name" => "start",
+                     "purity" => "concurrent",
+                     "body" => %{
+                       "kind" => "gen_statem",
+                       "has_format_status" => true,
+                       "callbacks" => [
+                         %{"name" => "init", "arity" => 1},
+                         %{"name" => "callback_mode", "arity" => 0}
+                       ]
+                     }
+                   }
+                 ]
+               }
+             ] = for(%{"module" => "Erlang.starter"} = file <- files, do: file)
+
+      assert [%{"contents" => statem_defs}] =
+               for(%{"module" => "Erlang.statem"} = file <- files, do: file)
+
+      assert Enum.sort(Enum.map(statem_defs, & &1["name"])) == ["callback_mode", "init"]
+    end
+
+    test "private format_status does not set has_format_status" do
+      statem =
+        cerl("""
+        -module(statem).
+        -export([start/1, callback_mode/0, init/1]).
+        start(X) -> gen_statem:start_link(statem, X, []).
+        callback_mode() -> handle_event_function.
+        init(X) -> {ok, s0, X}.
+        format_status(_) -> erlang:system_info(otp_release).
+        """)
+
+      [%{"imports" => ["Erlang.gen_statem"], "contents" => contents}] =
+        Translation.new()
+        |> Translation.add({"statem.erl", statem})
+        |> Translation.translate(:statem, [{:start, 1}])
+        |> Translation.assemble()
+
+      assert [%{"body" => %{"kind" => "gen_statem"} = body}] =
+               for(%{"name" => "start"} = definition <- contents, do: definition)
+
+      refute Map.has_key?(body, "has_format_status")
+    end
+
+    test "statically invalid gen_statem start options skip loading the callback module" do
+      caller =
+        cerl("""
+        -module(caller).
+        -export([start/1]).
+        start(X) -> gen_statem:start_link(nonexistent_statem_mod, X, not_a_list).
+        """)
+
+      [%{"imports" => ["Erlang.gen_statem"], "contents" => contents}] =
+        Translation.new()
+        |> Translation.add({"caller.erl", caller})
+        |> Translation.translate(:caller, [{:start, 1}])
+        |> Translation.assemble()
+
+      assert [
+               %{
+                 "body" => %{
+                   "kind" => "gen_statem",
+                   "module" => %{"kind" => "atom", "value" => "nonexistent_statem_mod"},
+                   "callbacks" => [],
+                   "options" => %{"kind" => "atom", "value" => "not_a_list"}
+                 }
+               }
+             ] = for(%{"name" => "start"} = definition <- contents, do: definition)
+    end
+
+    test "cutting off gen_statem:start_link/3 emits a cutoff stub instead of intercepting" do
+      caller =
+        cerl("""
+        -module(caller).
+        -export([dynamic_start/2, literal_start/1, mixed/2]).
+        dynamic_start(Mod, X) -> gen_statem:start_link(Mod, X, []).
+        literal_start(X) -> gen_statem:start_link(nonexistent_statem_mod, X, []).
+        mixed(Pid, Mod) ->
+          case Pid of
+            none -> gen_statem:start_link(Mod, ok, []);
+            _ -> gen_statem:call(Pid, ping)
+          end.
+        """)
+
+      for cutoffs <- [[{:gen_statem, :start_link, 3}], [:gen_statem]] do
+        files =
+          Translation.new(cutoffs: cutoffs)
+          |> Translation.add({"caller.erl", caller})
+          |> Translation.translate(:caller, [
+            {:dynamic_start, 2},
+            {:literal_start, 1},
+            {:mixed, 2}
+          ])
+          |> Translation.assemble()
+
+        assert [
+                 %{
+                   "module" => "Erlang.gen_statem._cutoffs",
+                   "contents" => [
+                     %{
+                       "kind" => "def",
+                       "module" => "Erlang.gen_statem",
+                       "name" => "start_link",
+                       "body" => %{
+                         "kind" => "cutoff",
+                         "function" => ":gen_statem.start_link/3"
+                       }
+                     }
+                   ]
+                 }
+               ] =
+                 for(%{"module" => "Erlang.gen_statem._cutoffs"} = file <- files, do: file)
+
+        assert [%{"imports" => imports, "contents" => contents}] =
+                 for(%{"module" => "Erlang.caller"} = file <- files, do: file)
+
+        assert "Erlang.gen_statem._cutoffs" in imports
+        assert "Erlang.gen_statem" in imports
+
+        assert [
+                 %{
+                   "name" => "dynamic_start",
+                   "body" => %{
+                     "kind" => "remote_call",
+                     "module" => "Erlang.gen_statem",
+                     "name" => "start_link"
+                   }
+                 }
+               ] = for(%{"name" => "dynamic_start"} = definition <- contents, do: definition)
+
+        assert [
+                 %{
+                   "name" => "literal_start",
+                   "body" => %{
+                     "kind" => "remote_call",
+                     "module" => "Erlang.gen_statem",
+                     "name" => "start_link"
+                   }
+                 }
+               ] = for(%{"name" => "literal_start"} = definition <- contents, do: definition)
+      end
+    end
+
     test "leaves out the callbacks use GenServer injected, in any module" do
       starter =
         cerl("""
