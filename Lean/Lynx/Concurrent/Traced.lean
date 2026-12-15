@@ -78,6 +78,16 @@ own history before it. -/
   | [] => True
   | event :: history => g.holds self history event ∧ g.Valid self history
 
+/-- Whether a process may go on from a request without an event of its own
+replying to it: it waits for the reply, which handling a signal or choosing
+resumes it with, or continues without one, once a staged update is visible
+or as it runs out of steps. Every other request is answered at once, by its
+event. -/
+@[expose] def _root_.Lynx.Request.defers : Request → Bool
+  | .demonitor .. | .exit .. | .trapExit _ | .alive _ | .processInfo _ | .persistentPut .. | .persistentErase _
+  | .persistentAwait | .choose _ => true
+  | _ => false
+
 /-- The values a request may be answered with: one of a choice's values, or
 any. -/
 @[expose] def _root_.Lynx.Request.replies : Request → Term → Prop
@@ -123,7 +133,8 @@ inductive _root_.Lynx.Result.Traced (ok : Allowed) (g : Guarantee) :
       (messages : ∀ target message, query.messages self target message → ok.receives target message)
       (unlooped : ∀ fuel argument, query ≠ .iterate fuel argument)
       (guarantee : ∀ reply, query.replies reply → g.Holds self history ((Event.request self query (some reply)).own self))
-      (next : ∀ reply history', (history' = history ∨ history' = ownAfter self (.request self query (some reply)) history) →
+      (next : ∀ reply history', (history' = history ∧ query.defers ∨
+          history' = ownAfter self (.request self query (some reply)) history) →
         Result.Traced ok g self count history' (continuation reply)) :
       Result.Traced ok g self count history (.request query continuation)
   /-- A turn of a loop carries what `g` allows of the own history up to its
@@ -355,6 +366,13 @@ private theorem State.request_choose {β : Type} {state state' : State} {process
   cases query <;> simp only [State.request, State.stage] at answered <;> (repeat' split at answered) <;>
     simp_all
 
+/-- A request answered by waiting or continuing is one that defers. -/
+private theorem State.request_defers {β : Type} {state : State} {processId : PID} {next : Term → Result β}
+    {query : Request} (unreplied : ∀ value state', state.request processId next query ≠ .reply value state') :
+    query.defers := by
+  cases query <;> simp only [Request.defers] <;> simp only [State.request] at unreplied <;>
+    (repeat' split at unreplied) <;> simp_all
+
 /-- A request answered at once is not one to choose. -/
 private theorem State.request_replies {β : Type} {state state' : State} {processId : PID} {next : Term → Result β}
     {query : Request} {value : Term}
@@ -474,11 +492,11 @@ private theorem Task.traced_request {α β : Type} {ok : Allowed} {g : Guarantee
             (fun _ _ same => by cases same) (fun _ _ => by simp [Event.own, Request.isPersistentAwait, Guarantee.Holds])
             fun _ history' same => ?_
           have : history' = own := by
-            rcases same with rfl | rfl
+            rcases same with ⟨rfl, -⟩ | rfl
             · rfl
             · simp [ownAfter, Event.own, Request.isPersistentAwait]
           subst this
-          exact code _ _ (.inl rfl)
+          exact code _ _ (.inl ⟨rfl, State.request_defers fun _ _ same => by rw [answered] at same; cases same⟩)
       · simp [Event.own, Guarantee.Holds]
       · intro other different
         exact (Event.own_ne different).2.2.2.2.2.1 _ _
@@ -502,7 +520,9 @@ private theorem Task.traced_request {α β : Type} {ok : Allowed} {g : Guarantee
       · simp only [Option.some.injEq, Prod.mk.injEq]
         rintro _ _ ⟨rfl, rfl⟩
         rw [ownHistory_cons, unchanged, history]
-        refine ⟨fun reply => code reply _ (.inl rfl), fun domain same value mem => ?_⟩
+        refine ⟨fun reply => code reply _
+          (.inl ⟨rfl, State.request_defers fun _ _ same => by rw [answered] at same; cases same⟩),
+          fun domain same value mem => ?_⟩
         subst same
         have := State.request_choose answered
         subst this
@@ -1189,7 +1209,8 @@ inductive _root_.Lynx.Result.Returns (ok : Allowed) (g : Guarantee) :
       (messages : ∀ target message, query.messages self target message → ok.receives target message)
       (unlooped : ∀ fuel argument, query ≠ .iterate fuel argument)
       (guarantee : ∀ reply, query.replies reply → g.Holds self history ((Event.request self query (some reply)).own self))
-      (next : ∀ reply history', (history' = history ∨ history' = ownAfter self (.request self query (some reply)) history) →
+      (next : ∀ reply history', (history' = history ∧ query.defers ∨
+          history' = ownAfter self (.request self query (some reply)) history) →
         Result.Returns ok g self history' returns raising (continuation reply)) :
       Result.Returns ok g self history returns raising (.request query continuation)
 
