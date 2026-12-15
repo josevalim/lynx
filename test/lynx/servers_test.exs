@@ -373,7 +373,8 @@ defmodule Lynx.ServersTest do
         server_law stack_serves_all,
           servers: [lock: {StackLock, :ok}],
           clients: [lockers: {Locker, nil}],
-          bound: [turns: :infinity, instances: 3],
+          turns: :infinity,
+          instances: 3,
           trust: :native,
           proof: ~LEAN"""
           lynx_counterexample
@@ -382,7 +383,9 @@ defmodule Lynx.ServersTest do
         server_law stack_is_safe,
           servers: [lock: {StackLock, :ok}],
           clients: [lockers: {Locker, nil}],
-          bound: [turns: :infinity, instances: 3, fairness: false],
+          turns: :infinity,
+          instances: 3,
+          fairness: false,
           trust: :native,
           proof: ~LEAN"""
           lynx_check
@@ -391,7 +394,8 @@ defmodule Lynx.ServersTest do
         server_law stack_is_free_again,
           servers: [lock: {StackLock, :ok}],
           clients: [lockers: {Locker, nil}],
-          bound: [turns: :infinity, instances: 1],
+          turns: :infinity,
+          instances: 1,
           infinitely_often: [lock: elem(state, 0) == nil],
           trust: :native,
           proof: ~LEAN"""
@@ -401,7 +405,8 @@ defmodule Lynx.ServersTest do
         server_law handed_stack_is_free_again,
           servers: [lock: {StackLock, :ok}],
           clients: [lockers: {Locker, nil}],
-          bound: [turns: :infinity, instances: 2],
+          turns: :infinity,
+          instances: 2,
           history: {Grants, 0},
           invariants: [lock: is_tuple(state), lock: is_list(elem(state, 1))],
           eventually_always: [lock: history in [0, 1], lock: is_tuple(state)],
@@ -452,7 +457,8 @@ defmodule Lynx.ServersTest do
         server_law unmonitored_stall_settles,
           servers: [stall: {Stall, false}],
           clients: [buyer: {StallBuyer, nil}],
-          bound: [turns: :infinity, instances: 1],
+          turns: :infinity,
+          instances: 1,
           eventually_always: [stall: elem(state, 1) in [:shelf, :sold]],
           trust: :native,
           proof: ~LEAN"""
@@ -462,7 +468,8 @@ defmodule Lynx.ServersTest do
         server_law monitored_stall_settles,
           servers: [stall: {Stall, true}],
           clients: [buyer: {StallBuyer, nil}],
-          bound: [turns: :infinity, instances: 1],
+          turns: :infinity,
+          instances: 1,
           eventually_always: [stall: elem(state, 1) in [:shelf, :sold]],
           trust: :native,
           proof: ~LEAN"""
@@ -472,7 +479,8 @@ defmodule Lynx.ServersTest do
         server_law kept_stall_settles,
           servers: [stall: {Stall, true}],
           clients: [keeper: {StallBuyer, :keeps}],
-          bound: [turns: :infinity, instances: 1],
+          turns: :infinity,
+          instances: 1,
           eventually_always: [stall: elem(state, 1) in [:shelf, :sold]],
           trust: :native,
           proof: ~LEAN"""
@@ -532,7 +540,8 @@ defmodule Lynx.ServersTest do
     server_law bumps_count(argument),
       servers: [counter: {Counter, 0}],
       clients: [bumpers: {ChoosingBumper, argument}],
-      bound: [turns: 1, instances: 2],
+      turns: 1,
+      instances: 2,
       ensures: counted?(servers.counter, clients.bumpers),
       proof: ~LEAN"""
       lynx_check
@@ -544,7 +553,8 @@ defmodule Lynx.ServersTest do
     server_law clients_see_behind,
       servers: [counter: {Counter, 0}],
       clients: [bumpers: {SeeingBumper, nil}],
-      bound: [turns: 1, instances: 2],
+      turns: 1,
+      instances: 2,
       invariants: [counter: is_integer(state) and state >= 0],
       ensures: behind?(servers.counter, clients.bumpers),
       trust: :native,
@@ -559,7 +569,8 @@ defmodule Lynx.ServersTest do
     server_law bumpers_may_bump,
       servers: [counter: {Counter, 0}],
       clients: [bumpers: {ChoosingBumper, nil}],
-      bound: [turns: 1, instances: 2],
+      turns: 1,
+      instances: 2,
       reaches: match?([_, %{state: %{bumps: 1}}], clients.bumpers),
       proof: ~LEAN"""
       lynx_check
@@ -573,7 +584,8 @@ defmodule Lynx.ServersTest do
       requires: most in [1, 2],
       servers: [counter: {Counter, 0}],
       clients: [bumpers: {CountingBumper, %CountingBumper{most: most}}],
-      bound: [turns: 1, instances: 2],
+      turns: 1,
+      instances: 2,
       reaches: true,
       proof: ~LEAN"""
       have : most = .integer 1 ∨ most = .integer 2 := by
@@ -675,7 +687,7 @@ defmodule Lynx.ServersTest do
   end
 
   laws "flipper" do
-    # Tests: `bound: [turns: :infinity, instances: n]`, proven by the closure
+    # Tests: `turns: :infinity, instances: n`, proven by the closure
     # search for any number of turns, with a server invariant the closure
     # relates to its renamings, with clients calling function values
     # and calling by name, from their process (`apply/3`,
@@ -690,7 +702,8 @@ defmodule Lynx.ServersTest do
     server_law flipper_flips,
       servers: [counter: {Flipper, false}],
       clients: [bumpers: {CheckingBumper, :erlang}],
-      bound: [turns: :infinity, instances: 1],
+      turns: :infinity,
+      instances: 1,
       invariants: [counter: is_boolean(state)],
       trust: :native,
       proof: ~LEAN"""
@@ -739,7 +752,8 @@ defmodule Lynx.ServersTest do
     server_law pairing_pairs,
       servers: [pairing: {Pairing, nil}],
       clients: [pairers: {Pairer, nil}],
-      bound: [turns: 1, instances: 2],
+      turns: 1,
+      instances: 2,
       history: true,
       invariants: [
         pairing: pending(history) == if(state == nil, do: [], else: [state]) and signed?(history)
@@ -754,7 +768,8 @@ defmodule Lynx.ServersTest do
     server_law pairing_pends,
       servers: [pairing: {Pairing, nil}],
       clients: [pairers: {Pairer, nil}],
-      bound: [turns: 1, instances: 2],
+      turns: 1,
+      instances: 2,
       history: {Pending, []},
       invariants: [pairing: history == if(state == nil, do: [], else: [state])],
       ensures: match?([%{history: []}], servers.pairing),
@@ -778,7 +793,8 @@ defmodule Lynx.ServersTest do
       requires: start in [false, true],
       servers: [counter: {Flipper, start}],
       clients: [bumpers: {NamingBumper, GenServer}],
-      bound: [turns: :infinity, instances: 2],
+      turns: :infinity,
+      instances: 2,
       history: {Parity, start},
       invariants: [counter: history == state],
       trust: :native,

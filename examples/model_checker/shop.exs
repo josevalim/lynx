@@ -97,7 +97,7 @@ defmodule ShopProofsTest do
     server_law every_item_accounted,
       servers: [shop: {Shop, 2}],
       clients: [buyers: {Buyer, nil}],
-      bound: [turns: 2, instances: 2],
+      turns: 2, instances: 2,
       invariants: [shop: state >= 0],
       ensures: accounted?(servers.shop, clients.buyers),
       proof: ~LEAN"""
@@ -111,7 +111,7 @@ defmodule ShopProofsTest do
     server_law every_item_tracked,
       servers: [shop: {Shop, 2}],
       clients: [buyers: {Buyer, nil}],
-      bound: [turns: :infinity, instances: 2],
+      turns: :infinity, instances: 2,
       history: {Sales, nil},
       invariants: [shop: state + history.confirmed + length(history.reserved) == 2],
       trust: :native,
