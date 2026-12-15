@@ -231,7 +231,7 @@ defmodule Lynx.Translation do
 
   defp law!(%{name: {name, params}} = law) when is_atom(name) and is_list(params) do
     for key <- Map.keys(law),
-        key not in ~w(name requires ensures reaches always invariants eventually_always infinitely_often publishes history proof servers clients turns instances fairness trust)a do
+        key not in ~w(name requires ensures reaches always invariants eventually_always infinitely_often history proof servers clients turns instances fairness trust)a do
       raise ArgumentError, "unknown law key #{inspect(key)} in #{inspect(law)}"
     end
 
@@ -356,18 +356,12 @@ defmodule Lynx.Translation do
           end
       end
 
+    # Servers and clients record their states for a law that reads them, which
+    # its `ensures`, `reaches` and `always` properties may.
     server =
-      case law do
-        %{publishes: publishes} when is_boolean(publishes) and server != nil ->
-          Map.put(server, :publishes, publishes)
-
-        %{publishes: other} ->
-          raise ArgumentError,
-                "law #{name} :publishes must be a boolean with :servers, got: #{inspect(other)}"
-
-        %{} ->
-          server
-      end
+      if server != nil and (kind != nil or Map.has_key?(law, :always)),
+        do: Map.put(server, :publishes, true),
+        else: server
 
     # A history is the list of events, or what the law's collector keeps, from
     # its argument. Laws whose clients take any number of turns keep one only

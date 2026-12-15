@@ -680,7 +680,6 @@ defmodule Lynx do
           optional(:instances) => pos_integer(),
           optional(:fairness) => boolean(),
           optional(:invariants) => [{atom(), atom()}],
-          optional(:publishes) => boolean(),
           optional(:history) => true | {module(), term()},
           optional(:trust) => :kernel | :native,
           required(:proof) => String.t() | Lynx.Lean.t()
@@ -862,7 +861,7 @@ defmodule Lynx do
       `module`. Omit it for an unconditional law.
 
     * `:servers`, `:clients`, `:turns`, `:instances`, `:fairness`,
-      `:invariants`, `:history`, `:publishes`, `:eventually_always`,
+      `:invariants`, `:history`, `:eventually_always`,
       `:infinitely_often` and `:always` (optional) — set these fields for
       server laws, which check runs between clients and servers.
       See `Lynx.Case.server_law/2` and `Lynx.Case.unbounded_server_law/2` for

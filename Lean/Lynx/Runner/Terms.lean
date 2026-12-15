@@ -1298,8 +1298,11 @@ private partial def serverCallbacks (map : FileMap) (info : Span) (server : Json
   let recurs := match ← predicates "infinitely_often" with
     | #[] => #[]
     | found => #[Unhygienic.run `(Lean.Parser.Term.structInstField| recurs := [$found,*])]
+  let publishes := match field server "publishes" with
+    | .ok (.bool true) => #[Unhygienic.run `(Lean.Parser.Term.structInstField| publishes := $(mkIdent ``true))]
+    | _ => #[]
   behaviourCallbacks map info `Lynx.Servers.GenServer.Callbacks
-    (← arr server "callbacks") (term map info false) (invariant ++ settles ++ recurs)
+    (← arr server "callbacks") (term map info false) (invariant ++ settles ++ recurs ++ publishes)
 
 /-- Decodes a `servers_root` term, as `term` does. -/
 private partial def termServersRoot (map : FileMap) (info : Span)

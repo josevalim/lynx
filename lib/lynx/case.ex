@@ -1130,19 +1130,17 @@ defmodule Lynx.Case do
 
   The law's run is a definition of the test module, `«name:server/2»`, which
   takes the dispatcher, the law's variables, if any, and the turns and the
-  instances. So are the callbacks the run gives each server and client role,
-  `«name:server:tm/0»` and `«name:client:rms/0»` for a server `tm` and a role
-  `rms`, which take the dispatcher and the law's variables. The root sets
-  whether a server publishes its states, so the server's premise of
-  `of_traced` is about its callbacks `with publishes := true`, and
-  `Lynx.Servers.count` turns the instances back into a number. A postlude
-  that imports the test module, such as
-  `Elixir.MyTest`, states the law about them and proves it in four parts: the
-  guarantee, what each server keeps, what each client keeps, and what holds
-  at a point of a run. The excerpts below come from the postlude of
-  `examples/model_checker/two_phase_commit.exs`. Its guarantee gives the transaction manager, `[1]`, a server part,
-  and each resource manager a client part, whose invariant also says what
-  the states it carries mean:
+  instances.
+
+  Often a postlude that imports the test module, such as `Elixir.MyTest`,
+  states the law about the run and proves it in four parts: the guarantee,
+  what each server keeps, what each client keeps, and what holds at a
+  point of a run.
+
+  The excerpts below come from the postlude of
+  `examples/model_checker/two_phase_commit.exs`. Its guarantee gives the
+  transaction manager, `[1]`, a server part, and each resource manager a
+  client part, whose invariant also says what the states it carries mean:
 
   ```lean
   def parts (n : Nat) (p : PID) : Option Part :=
@@ -1159,7 +1157,7 @@ defmodule Lynx.Case do
 
   ```lean
   theorem server_keeps (d : Dispatcher) (n : Nat) :
-      Server.Keeps (allowed n) (guarantee n) tm { «consistent_any:server:tm/0» d with publishes := true }
+      Server.Keeps (allowed n) (guarantee n) tm («consistent_any:server:tm/0» d)
         (TMInvariant n) where
     allowed _ _ _ := trivial
     replies := by
@@ -1191,9 +1189,7 @@ defmodule Lynx.Case do
   theorem always_consistent (d : Dispatcher) (turns : Term) (n : Nat) :
       Servers.always [.atom "tm"] [.atom "rms"] n [fun servers clients => «consistent_any:always/2» servers clients]
         («consistent_any:server/2» d turns (.integer n)) := by
-    have count : Servers.count (.integer n) = n := by simp [Servers.count]
     unfold «consistent_any:server/2»
-    rw [count]
     refine of_traced (ok := allowed n) (g := guarantee n) (Guarantee.ofParts_root parts_root) d _ _ _ n true ?_ ?_ ?_
     · intro index srv found
       cases index with
@@ -1208,7 +1204,7 @@ defmodule Lynx.Case do
     · exact fun _ valid causal _ => holds valid causal
   ```
 
-  whose law's proof is `exact TwoPhaseCommit.always_consistent _ turns instances`.
+  whose law's proof is `exact ExtensiveTwoPhaseCommitProof.always_consistent _ turns instances`.
 
   `Lynx.Concurrent.Always.Server.traced` proves the server's premise of
   `of_traced` from `Server.Keeps`, from what `init/1` returns
@@ -1398,10 +1394,6 @@ defmodule Lynx.Case do
     always_name = :"#{name}:always"
     law = if Keyword.has_key?(opts, :always), do: Map.put(law, :always, always_name), else: law
 
-    # Servers record their states only for a property that reads them.
-    law_publishes? = reads_states?(expected)
-    law = Map.put(law, :publishes, law_publishes?)
-
     law =
       cond do
         expected == nil -> law
@@ -1456,13 +1448,7 @@ defmodule Lynx.Case do
         end
       end
 
-    # A property that reads neither `servers` nor `clients` is given `[]` for
-    # both, so they are bound out of reach, and a macro reading them fails to
-    # compile.
-    {servers, clients} =
-      if law_publishes?,
-        do: {{:servers, [generated: true], nil}, {:clients, [generated: true], nil}},
-        else: {Macro.unique_var(:servers, __MODULE__), Macro.unique_var(:clients, __MODULE__)}
+    {servers, clients} = {{:servers, [generated: true], nil}, {:clients, [generated: true], nil}}
 
     # The property of a law that gives `:ensures` or `:reaches`.
     ensures =
@@ -1518,20 +1504,6 @@ defmodule Lynx.Case do
       end
 
     {law, Keyword.take(opts, [:trust, :turns, :instances, :fairness]), definition}
-  end
-
-  # Whether an expression reads the `servers` or `clients` variable.
-  defp reads_states?(expression) do
-    {_, found?} =
-      Macro.prewalk(expression, false, fn
-        {var, _, context} = ast, _found? when var in [:servers, :clients] and is_atom(context) ->
-          {ast, true}
-
-        ast, found? ->
-          {ast, found?}
-      end)
-
-    found?
   end
 
   @doc false

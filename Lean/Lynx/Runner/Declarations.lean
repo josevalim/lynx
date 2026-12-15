@@ -505,13 +505,20 @@ private def serverLaw (j : Json) : Except String (Option (Array Json × Json)) :
       | .obj entries => .obj (entries.erase "invariants")
       | other => other
     pure (target.setObjVal! "invariants" (← predicates invariants))
+  let publishes ← match field server "publishes" with
+    | .ok publishes => publishes.getBool?
+    | .error _ => pure false
+  let publishes := publishes || unbounded
   -- The callbacks of each server and client role are definitions of their
   -- own, `name:server:tm` or `name:client:rms`, which the run calls, so that
   -- proofs can name them.
   let callbacksOf (kind : String) (entry : Json) : Except String (Json × Json) := do
     let entryName ← str (← field entry "name") "value"
     let callbacksName := s!"{name}:{kind}:{entryName}"
-    let body := Json.mkObj [("kind", toJson s!"{kind}_callbacks"), ("entry", entry), ("span", Json.arr #[])]
+    -- A server's callbacks say whether it publishes, as the root sets, so that
+    -- they are the ones its process runs.
+    let given := if kind == "server" then entry.setObjVal! "publishes" (toJson publishes) else entry
+    let body := Json.mkObj [("kind", toJson s!"{kind}_callbacks"), ("entry", given), ("span", Json.arr #[])]
     let definition := Json.mkObj [("kind", "def"), ("name", toJson callbacksName), ("params", Json.arr lawParams),
       ("body", body), ("purity", "concurrent"), ("result", toJson kind), ("span", Json.arr #[])]
     let reference := Json.mkObj [("kind", "callbacks_ref"), ("name", toJson callbacksName),
@@ -527,10 +534,6 @@ private def serverLaw (j : Json) : Except String (Option (Array Json × Json)) :
     if unlimited && key == "turns" then return toJson "depth"
     pure (toJson (← (← field server key).getNat?))
   let instances ← count "instances"
-  let publishes ← match field server "publishes" with
-    | .ok publishes => publishes.getBool?
-    | .error _ => pure false
-  let publishes := publishes || unbounded
   let body := Json.mkObj [("kind", "servers_root"), ("servers", Json.arr servers),
     ("roles", Json.arr roles), ("turns", ← count "turns"),
     ("instances", instances), ("publishes", toJson publishes), ("span", Json.arr #[])]

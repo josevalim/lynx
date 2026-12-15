@@ -840,36 +840,6 @@ defmodule Lynx.CaseTest do
                    fn -> AttributeOptions."laws bound"(%{}) end
     end
 
-    test "binds servers and clients only for properties that read them" do
-      defmodule HiddenStates do
-        defmacro servers, do: quote(do: var!(servers))
-      end
-
-      # The postcondition mentions neither `servers` nor `clients`, so nothing
-      # publishes and a macro reading them cannot see them.
-      diagnostics =
-        ExUnit.CaptureIO.capture_io(:stderr, fn ->
-          assert_raise CompileError, fn ->
-            defmodule InvalidHiddenStates do
-              use ExUnit.Case, register: false
-              use Lynx.Case
-              require HiddenStates
-
-              laws "invalid" do
-                server_law checked,
-                  servers: [],
-                  clients: [],
-                  turns: 1,
-                  instances: 1,
-                  ensures: HiddenStates.servers() == []
-              end
-            end
-          end
-        end)
-
-      assert diagnostics =~ ~s(undefined variable "servers")
-    end
-
     test "binds history only in laws that keep histories" do
       diagnostics =
         ExUnit.CaptureIO.capture_io(:stderr, fn ->

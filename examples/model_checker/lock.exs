@@ -160,7 +160,7 @@ defmodule LockProofsTest do
       proof: ~LEAN"""
       intro depth turns instances
       refine Lynx.Concurrent.Invariably.of_receives_single _ _ _ _ _ _ Locked Called
-        (fun _ => locked_holds _) (lock_keeps _ (by simp)) (.ok lock_init) fun role inside _ => ?_
+        (fun _ => locked_holds _) (lock_keeps _ most (by simp)) (.ok lock_init) fun role inside _ => ?_
       simp only [List.mem_singleton] at inside
       subst inside
       exact ⟨fun _ found _ => by cases found; exact .ofExcept _,
