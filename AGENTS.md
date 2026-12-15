@@ -42,13 +42,16 @@ names a function with its arity.
 Use Lean's `module` system. Outside the runtime, declarations are private
 unless deliberately marked `public`, and modules re-export only through
 deliberate `public import`s. `LynxTest/PublicApi.lean` snapshots those public
-declarations, so update it when they change. What the kernel unfolds as it
-evaluates checks of runs, the concurrency model and its exploration, is public
-in `Lynx.Concurrent.Kernel` so the kernel can unfold it, and the snapshot only
-counts its declarations. Whatever proofs call or see stays in
-`Lynx.Concurrent`: events and what they carry, `Allowed`, traces and outcomes
-(`Trace`, `Ends`), and the proof APIs `Always` and `Invariably`. Laws are stated
-over traces and outcomes, so their statements never name a configuration.
+declarations, so update it when they change. Whatever proofs neither call nor
+see is in `Lynx.Concurrent.Kernel`: the concurrency model and its exploration,
+public so that the kernel can unfold them as it evaluates checks of runs, and
+the runner's state for them. The snapshot only counts its declarations.
+Whatever proofs call or see stays in `Lynx.Concurrent`: events and what they
+carry, `Allowed`, traces and outcomes (`Trace`, `Ends`), and the proof APIs
+`Always` and `Invariably`. `Lynx.concurrent`, `Lynx.reachable` and
+`Lynx.Servers.always` are stated over traces and outcomes. The server laws that
+read how a run settles, and `Lynx.Servers.invariably`, still unfold to
+`Kernel.Run`, as do the theorems that prove laws from checks.
 
 The runtime (`Lynx/Term*`) is instead public and exposed by default: each module
 opens with `@[expose] public section`, so every function translated code can call,

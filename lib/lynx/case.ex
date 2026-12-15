@@ -836,11 +836,13 @@ defmodule Lynx.Case do
 
   Both describe what processes may record and receive with
   `Lynx.Concurrent.Allowed`, and what processes do with
-  `Lynx.Concurrent.Event`. Proofs step through callbacks with `lynx_traced`,
-  from `Lynx.Runner.Traced`, and a law can be tested first at small bounds
-  with `lynx_counterexample`, which finds a run where it does not hold. The
-  model the runs come from, `Lynx.Concurrent.Kernel`, is what the kernel
-  unfolds, and these proofs do not reason about it.
+  `Lynx.Concurrent.Event`, and a law can be tested first at small bounds with
+  `lynx_counterexample`, which finds a run where it does not hold. `:always`
+  proofs step through callbacks with `lynx_traced`, from `Lynx.Runner.Traced`.
+  The model the runs come from, `Lynx.Concurrent.Kernel`, is what the kernel
+  unfolds, and these proofs reason about it only where a statement uses the
+  list functions the kernel evaluates fast, such as `Kernel.map` in
+  `Lynx.Servers.holdsAlways`, which they rewrite with `Kernel.map_eq`.
 
   Given canonical law arguments and `:requires` (if any), the theorem states:
 
@@ -968,7 +970,7 @@ defmodule Lynx.Case do
     2. Otherwise, it replays messages each server received against states it
        waited in and reports any message that breaks an invariant from a valid
        state. Because both the state and message occurred in real runs, neither
-       `invariably_root` nor `invariably_of_receives` can prove the law with
+       `Invariably.root` nor `Invariably.of_receives` can prove the law with
        any invariant: either the law fails at larger bounds, or it holds only
        because of message ordering across clients, which those theorems cannot
        capture.

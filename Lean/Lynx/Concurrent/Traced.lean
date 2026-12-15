@@ -1262,8 +1262,6 @@ end Lynx.Concurrent.Always
 
 namespace Lynx.Concurrent.Always.Returns
 
-open Lynx.Concurrent.Kernel
-
 open Lynx.Concurrent Lynx.Concurrent.Kernel
 
 variable {ok : Allowed} {g : Guarantee} {self : PID}
