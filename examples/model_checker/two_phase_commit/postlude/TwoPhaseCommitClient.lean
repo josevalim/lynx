@@ -1,6 +1,6 @@
 module
 
-public import TwoPhaseCommit.Protocol
+public import TwoPhaseCommitProtocol
 public import Elixir.TwoPhaseCommitProofsTest
 import Lynx.Runner.Traced
 
