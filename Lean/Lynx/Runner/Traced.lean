@@ -113,7 +113,8 @@ private meta def runtime : List Name :=
   [``Elixir.GenServer.«cast/2», ``Lynx.Servers.GenServer.cast, ``Elixir.Lynx.Client.«__choices__/1»,
     ``Elixir.Lynx.Client.«choose/1»,
     ``Lynx.Servers.Client.choices, ``Lynx.Servers.Client.choices.available, ``Lynx.Servers.Client.choose,
-    ``Lynx.Servers.Client.domainOf, ``Lynx.Servers.Client.domainOf.elements]
+    ``Lynx.Servers.Client.domainOf, ``Lynx.Servers.Client.domainOf.elements,
+    ``Lynx.Servers.Client.domainOf.integers]
 
 private meta def lemmas : List Name :=
   stepping ++ mapPatterns ++ guards ++ processes ++ runtime
@@ -123,7 +124,7 @@ simplification procedures that tell constructors and literals apart. -/
 private meta def learned : List Name :=
   [``List.cons.injEq, ``List.nil_eq, ``Lynx.Term.atom.injEq, ``Lynx.Term.tuple.injEq, ``Array.mk.injEq, ``and_true,
     ``true_and, ``ite_eq_left_iff, ``ite_eq_right_iff, ``imp_false, ``Classical.not_not, ``Option.some.injEq,
-    ``Sum.inl.injEq, ``Sum.inr.injEq]
+    ``Sum.inl.injEq, ``Sum.inr.injEq, ``Except.ok.injEq]
 
 /-- The hypotheses of a goal other than `before`. -/
 private meta def added (goal : MVarId) (before : FVarIdSet) : MetaM (Array LocalDecl) := goal.withContext do
@@ -253,13 +254,16 @@ private meta def tryOn (goal : MVarId) (tactic : TacticM Unit) : TacticM (Option
         -- request answered at once does not. A choice goes on with each value
         -- of its domain.
         let replies := mkIdent `lynx_replies
-        let chosen := mkIdent `rfl
+        let chosen := mkIdent `lynx_chosen
         some do evalTactic (← `(tactic| refine Lynx.Concurrent.Always.Returns.request ?_ ?_ ?_ ?_
           fun _ $(mkIdent `lynx_history):ident $replies:ident same => ?_
           <;> (try ((rcases same with ⟨same, defers⟩ | same) <;> subst $(mkIdent `lynx_history):ident))
           <;> (try (simp only [Lynx.Request.defers, Bool.false_eq_true] at defers))
           <;> (try (simp only [Lynx.Request.replies, List.mem_cons, List.not_mem_nil, or_false] at $replies:ident))
-          <;> (try (repeat' (obtain $chosen:ident | $replies:ident := $replies:ident)))))
+          <;> (try (repeat' (obtain $chosen:ident | $replies:ident := $replies:ident)))
+          -- Each value replaces the reply, never a variable of the domain.
+          <;> (try (replace $chosen:ident := Eq.symm $chosen:ident; subst $chosen:ident))
+          <;> (try (replace $replies:ident := Eq.symm $replies:ident; subst $replies:ident))))
       else none
     -- Pure steps first, then the effect or match at the head.
     if !simplified.contains goal then

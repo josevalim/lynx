@@ -89,6 +89,21 @@ example (dispatcher : Dispatcher) (self : PID) :
   lynx_traced
   all_goals first | exact Guarantee.ofSends_quiet rfl | simp
 
+-- A choice from a domain with a variable keeps the variable's name, and a
+-- choice from a range goes on with each of its integers.
+example (dispatcher : Dispatcher) (self : PID) (other : Term) :
+    Returns anything pings self [] (fun _ value => value = .atom "x" ∨ value = other) (fun _ _ => True)
+      (Elixir.Lynx.Client.«choose/1» dispatcher (Term.list [.atom "x", other])) := by
+  lynx_traced
+  all_goals first | exact Guarantee.ofSends_quiet rfl | exact .inl rfl | exact .inr rfl
+
+example (dispatcher : Dispatcher) (self : PID) :
+    Returns anything pings self [] (fun _ value => value = .integer 1 ∨ value = .integer 2) (fun _ _ => True)
+      (Elixir.Lynx.Client.«choose/1» dispatcher (.map [(.atom "__struct__", .atom "Elixir.Range"),
+        (.atom "first", .integer 1), (.atom "last", .integer 2), (.atom "step", .integer 1)])) := by
+  lynx_traced
+  all_goals first | exact Guarantee.ofSends_quiet rfl | simp
+
 -- Without system messages, a server may be cast to but never stopped.
 example (pid : PID) (caller request : Term) :
     (Allowed.withoutSystem fun _ _ => True).receives pid (.tuple #[.atom "$gen_cast", request]) ∧
