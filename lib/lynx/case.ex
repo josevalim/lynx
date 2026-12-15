@@ -1023,7 +1023,8 @@ defmodule Lynx.Case do
       (`Lynx.Concurrent.Event.delivering`), and what each process carries
       between its turns (`Guarantee.iterates`). The `ofParts` lemmas below
       do not apply to it, and `received_from` finds the send of a message
-      received
+      received. See `examples/model_checker/mutex.exs`, whose server grants
+      the lock only to one worker at a time
 
   Besides the guarantee, `of_traced`, `Server.Keeps` and `Client.Keeps` take
   an `ok` (a `Lynx.Concurrent.Allowed`): what each process may record and
