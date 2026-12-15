@@ -46,19 +46,32 @@ theorem sendsMessage_of_sends {self : PID} {event : Event} {message : Term} (sen
   · rfl
   · cases query <;> simp [Request.messages] at delivers <;> rfl
 
+/-- Whether an event of `self` sends nothing of the process's own: it sends
+nothing, or it is the acknowledgement `GenServer` sends a server's starter,
+`{ack, Tag, Return}` or `{nack, Tag, Return}`. -/
+@[expose] def RuntimeOnly (self : PID) (event : Event) : Prop :=
+  sendsMessage event = false ∨ ∃ starter kind tag returned, (kind = "ack" ∨ kind = "nack") ∧
+    event = .send self starter (.tuple #[.atom kind, tag, returned])
+
 /-- An event that sends nothing sends nothing of the process's own. -/
 theorem RuntimeOnly.silent {self : PID} {event : Event} (silent : sendsMessage event = false) :
     RuntimeOnly self event :=
-  fun _ found => absurd (sendsMessage_of_sends found) (by simp [silent])
+  .inl silent
 
 /-- A server's acknowledgement to its starter, `{ack, Tag, Return}` or
 `{nack, Tag, Return}`, is the runtime's. -/
 theorem RuntimeOnly.acknowledges {self starter : PID} {kind : String} {tag returned : Term}
     (acknowledgement : kind = "ack" ∨ kind = "nack") :
-    RuntimeOnly self (.send self starter (.tuple #[.atom kind, tag, returned])) := by
-  intro message found
-  rcases found with ⟨_, same⟩ | ⟨_, _, _, same, -⟩ <;> cases same
-  exact .inr (.inr (.inr ⟨kind, tag, returned, acknowledgement, rfl⟩))
+    RuntimeOnly self (.send self starter (.tuple #[.atom kind, tag, returned])) :=
+  .inr ⟨starter, kind, tag, returned, acknowledgement, rfl⟩
+
+/-- What an event that sends nothing of its own sends, the runtime makes. -/
+theorem RuntimeOnly.runtimeMade {self : PID} {event : Event} {message : Term} (runtime : RuntimeOnly self event)
+    (sent : Sends self event message) : RuntimeMade message := by
+  rcases runtime with silent | ⟨_, kind, tag, returned, acknowledgement, rfl⟩
+  · exact absurd (sendsMessage_of_sends sent) (by simp [silent])
+  · rcases sent with ⟨_, same⟩ | ⟨_, _, _, same, -⟩ <;> cases same
+    exact .inr (.inr (.inr ⟨kind, tag, returned, acknowledgement, rfl⟩))
 
 
 /-- An event of `send/2` from `self`: a message to a process, or through an alias. -/
@@ -1334,7 +1347,7 @@ theorem Guarantee.ofSends_runtime {pid : PID} {before : List Event} {event : Eve
     (runtime : RuntimeOnly pid event)
     (carried : ∀ state, Client.Carries pid event state → carries pid before state) :
     (Guarantee.ofSends sends carries iterates).holds pid before event :=
-  ⟨fun _ found plain => absurd (runtime _ found) plain, carried⟩
+  ⟨fun _ found plain => absurd (runtime.runtimeMade found) plain, carried⟩
 
 /-- An event that neither sends nor carries a state satisfies a guarantee by
 what processes send. -/

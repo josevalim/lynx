@@ -33,12 +33,6 @@ runtime's too. -/
   (∃ reference giver gift, message = Table.transfer reference giver gift) ∨
   ∃ kind tag returned, (kind = "ack" ∨ kind = "nack") ∧ message = .tuple #[.atom kind, tag, returned]
 
-/-- Whether every message an event of `self` sends is one the runtime makes,
-as a server's acknowledgement to its starter is: such an event sends
-nothing of the process's own. -/
-@[expose] def RuntimeOnly (self : PID) (event : Event) : Prop :=
-  ∀ message, Sends self event message → RuntimeMade message
-
 /-- Whether an event delivers to `target` a message `p` holds of: a send, a
 monitor taken with a send, or a request that sends through an alias or
 starts a timer. -/
