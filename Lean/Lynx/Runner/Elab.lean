@@ -446,7 +446,10 @@ private meta def searchUnbounded : TacticM Unit := do
       throwError "lynx_counterexample expects the computation of a law's root{indentExpr computation}"
     let depth := arguments[3]!
     let turns := arguments[arguments.size - 2]!
-    let instances := arguments[arguments.size - 1]!
+    -- The root takes the instances of each role as `.integer instances`.
+    let instances := match_expr arguments[arguments.size - 1]! with
+      | Lynx.Term.integer count => count.cleanupAnnotations.getAppArgs.back?.getD count
+      | _ => arguments[arguments.size - 1]!
     unless turns.isFVar && instances.isFVar do
       throwError "lynx_counterexample expects the law's turns and instances as variables, as the runner states them"
     let some (_, invariants) := invariants.listLit?.map fun (type, items) => (type, items.toArray)
@@ -462,7 +465,8 @@ private meta def searchUnbounded : TacticM Unit := do
     let law ← withLocalDeclD `turns (mkConst ``Nat) fun turns' => withLocalDeclD `instances (mkConst ``Nat)
         fun instances' => do
       let integer (count : Expr) := mkApp (mkConst ``Lynx.Term.integer) (mkApp (mkConst ``Int.ofNat) count)
-      let replaced := [(depth, mkNatLit unboundedDepth), (turns, integer turns'), (instances, integer instances')]
+      let counted := if (← inferType instances).isConstOf ``Nat then instances' else integer instances'
+      let replaced := [(depth, mkNatLit unboundedDepth), (turns, integer turns'), (instances, counted)]
         |>.filter (·.1.isFVar)
       let body := computation.replaceFVars (replaced.map (·.1)).toArray (replaced.map (·.2)).toArray
       mkLambdaFVars #[turns', instances'] body
@@ -502,6 +506,9 @@ private meta def searchStarving : TacticM Unit := do
   let options ← checkOptions "lynx_counterexample" ["depth", "budget"] stx[1].getArgs
   -- A law over any number of clients and turns is searched at small bounds.
   let target ← instantiateMVars (← getMainTarget)
+  if ← forallTelescope target fun _ body => return body.isAppOf `Lynx.Servers.always ||
+      (body.isAppOf ``And && (body.getArg! 1).isAppOf `Lynx.Servers.always) then
+    throwError "lynx_counterexample does not search laws that state :always"
   if ← forallTelescope target fun _ body => return body.isAppOf ``Lynx.Servers.invariably then
     unless options.isEmpty do
       throwError "lynx_counterexample chooses the bounds of a law over any number of clients and turns"

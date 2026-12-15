@@ -71,9 +71,9 @@ No run where a server records a state that breaks its invariant was found, explo
   * 3 clients of each role, each taking up to 2 turns: 35564 configurations
 -/
 #guard_msgs in
-example : ∀ depth : Nat, ∀ turns instances : Term,
+example : ∀ depth : Nat, ∀ turns : Term, ∀ instances : Nat,
     invariably [fun state => «gate:invariants:gate/1» state = Except.ok Term.true]
-      (Lynx.apply «gate:server/2» [] depth turns instances) := by
+      (Lynx.apply «gate:server/2» [] depth turns (.integer instances)) := by
   lynx_counterexample
 
 end LynxTest.Counterexample
