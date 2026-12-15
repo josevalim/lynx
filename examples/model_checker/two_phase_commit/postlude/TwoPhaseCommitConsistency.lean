@@ -28,9 +28,9 @@ private theorem occurs_mem {history : List Event} (atEvent : Occurs history e h)
   simp
 
 -- Both a vote and an outcome are pairs. None of the runtime-generated
--- messages (EXIT, DOWN, ETS-TRANSFER) has that shape.
+-- messages (EXIT, DOWN, ETS-TRANSFER, a server's acknowledgement) has that shape.
 private theorem pair_plain (a b : Term) : ¬RuntimeMade (.tuple #[a, b]) := by
-  rintro (⟨_, _, eq⟩ | ⟨_, _, _, eq⟩ | ⟨_, _, _, eq⟩) <;> cases eq
+  simp [RuntimeMade, Table.transfer]
 
 -- Each process sends what its part allows: `sends`, at its own pid.
 private theorem parts_sends {q : PID} {h : List Event} {msg : Term} :

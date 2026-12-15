@@ -22,12 +22,20 @@ attribute [local instance high] Kernel.pidBEq
 
 /-- Whether a message has the shape of one the runtime makes: an `EXIT` or
 `DOWN` message, or the `ETS-TRANSFER` of a table, whose events are not the
-sender's. -/
+sender's, or the acknowledgement `GenServer` sends a server's starter,
+`{ack, Tag, Return}` or `{nack, Tag, Return}`, which only the root receives. -/
 @[expose] def RuntimeMade (message : Term) : Prop :=
   (∃ source reason, message = .tuple #[.atom "EXIT", .pid source, reason]) ∨
   (∃ reference source reason,
     message = .tuple #[.atom "DOWN", .reference reference, .atom "process", .pid source, reason]) ∨
-  ∃ reference giver gift, message = Table.transfer reference giver gift
+  (∃ reference giver gift, message = Table.transfer reference giver gift) ∨
+  ∃ kind tag returned, (kind = "ack" ∨ kind = "nack") ∧ message = .tuple #[.atom kind, tag, returned]
+
+/-- Whether every message an event of `self` sends is one the runtime makes,
+as a server's acknowledgement to its starter is: such an event sends
+nothing of the process's own. -/
+@[expose] def RuntimeOnly (self : PID) (event : Event) : Prop :=
+  ∀ message, Sends self event message → RuntimeMade message
 
 /-- Whether an event delivers to `target` a message `p` holds of: a send, a
 monitor taken with a send, or a request that sends through an alias or
@@ -337,7 +345,7 @@ private theorem plain_transfer (reference : List Nat) (giver : PID) (gift : Term
     p (Table.transfer reference giver gift) = false := by
   cases found : p (Table.transfer reference giver gift)
   · rfl
-  · exact absurd (.inr (.inr ⟨_, _, _, rfl⟩)) (plain _ found)
+  · exact absurd (.inr (.inr (.inl ⟨_, _, _, rfl⟩))) (plain _ found)
 
 omit plain in
 private theorem removeMonitorMessage_sublist (reference : List Nat) :
@@ -1395,7 +1403,7 @@ theorem Sends.unique {self : PID} {event : Event} {message message' : Term} (fir
       rcases messages_shape delivers with ⟨alias, rfl⟩ | ⟨destination, duration, rfl⟩ | ⟨reference, giver, gift, rfl⟩
       · exact delivers.2.trans delivers'.2.symm
       · exact delivers.2.trans delivers'.2.symm
-      · exact (plain (.inr (.inr ⟨_, _, _, rfl⟩))).elim
+      · exact (plain (.inr (.inr (.inl ⟨_, _, _, rfl⟩)))).elim
 
 end Lynx.Concurrent.Always
 

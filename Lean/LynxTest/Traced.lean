@@ -35,7 +35,7 @@ example (dispatcher : Dispatcher) (self : PID) (count : Int) (positive : 0 < cou
   unfold echo
   lynx_traced [positive]
   all_goals first
-    | exact Guarantee.ofSends_send.mpr rfl
+    | exact (Guarantee.ofSends_send).mpr rfl
     | exact fun _ _ _ => Guarantee.ofSends_silent rfl fun _ _ => trivial
     | exact Guarantee.ofSends_silent rfl fun _ _ => trivial
     | exact .inl ⟨rfl, _, rfl⟩
@@ -55,7 +55,7 @@ private theorem pingAll_returns (dispatcher : Dispatcher) (self : PID) (pids : T
   | cons head rest _ ih =>
     intro history
     cases head <;> unfold pingAll <;> lynx_traced using [ih _]
-    all_goals first | exact Guarantee.ofSends_send.mpr rfl | trivial
+    all_goals first | exact (Guarantee.ofSends_send).mpr rfl | trivial
   | _ => intro history; unfold pingAll; lynx_traced
 
 -- A recursive call is judged by a lemma about it, and what follows goes on
