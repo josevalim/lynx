@@ -149,10 +149,9 @@ defmodule LockProofsTest do
     # (lock/postlude/LockProof.lean): its holder and those waiting are
     # callers, `{Pid, Tag}`, which holds because every call names its caller,
     # as the lockers' code shows.
-    server_law queues_only_while_held(most),
+    unbounded_server_law queues_only_while_held(most),
       servers: [lock: {Lock, :ok}],
       clients: [lockers: {Locker, most}],
-      bound: :infinity,
       invariants: [lock: state.holder != nil or state.waiting == []],
       proof: ~LEAN"""
       intro depth turns instances

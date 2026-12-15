@@ -431,7 +431,8 @@ defmodule Lynx.Translation do
           raise ArgumentError, "law #{name} :always requires bound :infinity"
 
         %{always: other} ->
-          raise ArgumentError, "law #{name} :always must be a function name, got: #{inspect(other)}"
+          raise ArgumentError,
+                "law #{name} :always must be a function name, got: #{inspect(other)}"
 
         %{} ->
           %{}
@@ -1345,7 +1346,8 @@ defmodule Lynx.Translation do
             # The runs of the module's server laws are definitions of its own
             # file, after its functions, so that postludes can state what their
             # laws prove about them.
-            server_laws = Enum.filter(Map.get(laws_contents, name, []), &Map.has_key?(&1, "server"))
+            server_laws =
+              Enum.filter(Map.get(laws_contents, name, []), &Map.has_key?(&1, "server"))
 
             file = %{
               "module" => :lynx_core_to_leanj.module_name(name),

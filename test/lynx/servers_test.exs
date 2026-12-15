@@ -582,14 +582,13 @@ defmodule Lynx.ServersTest do
       rcases this with rfl | rfl <;> lynx_check
       """
 
-    # Tests: `bound: :infinity`, proven for any number of clients, each taking
+    # Tests: `unbounded_server_law`, proven for any number of clients, each taking
     # any number of turns, and any call depth, from any start that
     # `requires:` admits.
-    server_law counter_counts(start),
+    unbounded_server_law counter_counts(start),
       requires: is_integer(start) and start >= 0,
       servers: [counter: {Counter, start}],
       clients: [bumpers: {Bumper, nil}],
-      bound: :infinity,
       invariants: [counter: is_integer(state) and state >= 0],
       proof: ~LEAN"""
       intro depth turns instances
@@ -619,14 +618,13 @@ defmodule Lynx.ServersTest do
       · exact (counted _).mpr started
       """
 
-    # Tests: a law over no arguments under `bound: :infinity`, and an
+    # Tests: an unbounded server law over no arguments, and an
     # invariant applying a function
     # value that applies another, in a program whose function values may call
     # the counter, so it holds only from a call depth of its own.
-    server_law counter_stays_integer,
+    unbounded_server_law counter_stays_integer,
       servers: [counter: {Counter, 0}],
       clients: [bumpers: {CallingBumper, nil}],
-      bound: :infinity,
       invariants: [counter: :lists.all(fn x -> :lists.all(&is_integer/1, [x]) end, [state])],
       proof: ~LEAN"""
       have integer : ∀ n : Int, ∃ d : Nat, Lynx.apply «counter_stays_integer:invariants:counter/2»

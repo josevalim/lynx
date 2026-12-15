@@ -49,7 +49,7 @@ defmodule Lynx.Client do
   @doc """
   Records the state the client is in, in the middle of a turn, and returns it.
 
-  A law that states `:always` (see `Lynx.Case.server_law/2`) reads the state
+  A law that states `:always` (see `Lynx.Case.unbounded_server_law/2`) reads the state
   each turn starts with and the state each client ends with. Updating the
   state records it before what comes next in the turn, so the law reads it
   from then on:

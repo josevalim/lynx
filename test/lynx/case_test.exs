@@ -637,6 +637,85 @@ defmodule Lynx.CaseTest do
              end) == "server law requires the :bound option to be given"
     end
 
+    test "separates laws for any number of clients" do
+      assert description(fn ->
+               defmodule InfiniteBound do
+                 use ExUnit.Case, register: false
+                 use Lynx.Case
+
+                 laws "invalid" do
+                   server_law checked, servers: [], clients: [], bound: :infinity, invariants: []
+                 end
+               end
+             end) ==
+               "server law cannot be bound: :infinity, use unbounded_server_law/2 " <>
+                 "for any number of clients and turns"
+
+      assert description(fn ->
+               defmodule BoundedAlways do
+                 use ExUnit.Case, register: false
+                 use Lynx.Case
+
+                 laws "invalid" do
+                   server_law checked,
+                     servers: [],
+                     clients: [],
+                     bound: [turns: 1, instances: 1],
+                     always: true
+                 end
+               end
+             end) == "server law does not accept :always, use unbounded_server_law/2"
+
+      assert_raise ArgumentError, ~r/server law cannot be bound: :infinity/, fn ->
+        defmodule ComputedBound do
+          use ExUnit.Case, register: false
+          use Lynx.Case
+
+          @bound :infinity
+
+          laws "invalid" do
+            server_law checked, servers: [], clients: [], bound: @bound, invariants: []
+          end
+        end
+      end
+
+      assert description(fn ->
+               defmodule UnboundedBound do
+                 use ExUnit.Case, register: false
+                 use Lynx.Case
+
+                 laws "invalid" do
+                   unbounded_server_law checked,
+                     servers: [],
+                     clients: [],
+                     bound: [turns: 1, instances: 1]
+                 end
+               end
+             end) == "unbounded server law takes no :bound, as it holds for any"
+
+      assert description(fn ->
+               defmodule UnboundedEnsures do
+                 use ExUnit.Case, register: false
+                 use Lynx.Case
+
+                 laws "invalid" do
+                   unbounded_server_law checked, servers: [], clients: [], ensures: true
+                 end
+               end
+             end) == "unknown unbounded server law option :ensures"
+
+      assert description(fn ->
+               defmodule UnboundedHistory do
+                 use ExUnit.Case, register: false
+                 use Lynx.Case
+
+                 laws "invalid" do
+                   unbounded_server_law checked, servers: [], clients: [], history: true
+                 end
+               end
+             end) == "unknown unbounded server law option :history"
+    end
+
     test "requires server predicates to map server names to properties" do
       assert description(fn ->
                defmodule InvalidInvariants do
@@ -759,7 +838,7 @@ defmodule Lynx.CaseTest do
         use Lynx.Case
 
         @trust :compiler
-        @bound :infinity
+        @bound [turns: -1, instances: 1]
 
         laws "trust" do
           law checked, ensures: true, trust: @trust
@@ -781,8 +860,7 @@ defmodule Lynx.CaseTest do
                    end
 
       assert_raise ArgumentError,
-                   "law unbounded with bound :infinity states only its :invariants and :always, " <>
-                     "so it accepts no :ensures",
+                   ~r/law unbounded :bound must be \[turns: k, instances: n\]/,
                    fn -> AttributeOptions."laws bound"(%{}) end
     end
 

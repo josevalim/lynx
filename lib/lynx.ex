@@ -119,9 +119,10 @@ defmodule Lynx do
       mutable state
 
     * `server_laws` (aka model checking) — state how a GenServer behaves in
-      combination of its clients. It supports bounded clients with bounded turns,
-      bounded clients with infinite turns, and unbounded clients with unbounded
-      turns. See `Lynx.Case.server_law/2`
+      combination of its clients. `Lynx.Case.server_law/2` checks a given
+      number of clients, taking a given or any number of turns, and
+      `Lynx.Case.unbounded_server_law/2` proves a law for any number of
+      clients, each taking any number of turns
 
   Code at the `apply` level and above receives the dispatcher as its first
   parameter. Laws pass it through `Lynx.apply helper table depth`, where `table`
@@ -605,7 +606,7 @@ defmodule Lynx do
   its laws state things about is in `Elixir.MyTest`, which a failing proof
   leaves verified: the laws' helpers and, for a server law, its run,
   `«name:server/n»`, which takes the dispatcher and the law's variables, and,
-  with `bound: :infinity`, the turns and the instances, and the callbacks it
+  for an unbounded server law, the turns and the instances, and the callbacks it
   gives each of its servers and client roles, such as `«name:server:tm/m»`
   and `«name:client:rms/m»`, which take the dispatcher and the law's
   variables. State the law about them, as
@@ -858,21 +859,11 @@ defmodule Lynx do
     * `:requires` (optional) — the name of the precondition function of
       `module`. Omit it for an unconditional law.
 
-    * `:servers`, `:clients` and `:bound` (optional) — set these fields for
-      server laws, which check runs between clients and servers. `:servers`
-      is a keyword list `[name: {module, arg}]` of the servers, started in
-      that order, and `:clients` a keyword list `[role: {module, arg}]` of
-      the client roles, where arguments may contain the law's variables.
-      `:bound` is `[turns: k, instances: n]`, for `n` clients of each role
-      taking at most `k` turns each. Their `:ensures` or `:reaches` receives
-      the final states of the servers and of the clients, at the end of a
-      run, as two arguments after the law's. They may also set `:invariants`, a list of
-      server names and the names of properties of their states and
-      histories, `:publishes`, whether the servers record their states for
-      the law's properties, and `:history`, `true` or `{collector, arg}`,
-      for the servers to keep their histories, where `arg` may contain the
-      law's variables. Without publishing, `:ensures` and `:reaches` receive `[]`
-      for both. See `Lynx.Case.server_law/2` for more information.
+    * `:servers`, `:clients`, `:bound`, `:invariants`, `:history`,
+      `:publishes`, `:eventually_always`, `:infinitely_often` and `:always`
+      (optional) — set these fields for server laws, which check runs between
+      clients and servers. See `Lynx.Case.server_law/2` and
+      `Lynx.Case.unbounded_server_law/2` for more information.
 
     * `:proof` (required) — the Lean tactic proof, as a binary or as a
       `Lynx.Lean` value, usually built with `~LEAN`. Diagnostics point to the

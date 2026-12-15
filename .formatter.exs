@@ -3,6 +3,7 @@ locals_without_parens = [
   law: 2,
   laws: 2,
   server_law: 2,
+  unbounded_server_law: 2,
   termination_suffix: 2,
   termination_suffix: 3,
   dynamic: 1,
