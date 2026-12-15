@@ -49,40 +49,73 @@ private meta def judged? (goal : MVarId) : MetaM (Option Expr) := do
   unless target.isAppOf `Lynx.Concurrent.Always.Returns do return none
   return target.getAppArgs.back?
 
-private meta def lemmas : List Name :=
+/-- How `Result` and `Except` computations step, and the history after a request. -/
+private meta def stepping : List Name :=
   [``Lynx.Result.ok_bind, ``Lynx.Result.error_bind, ``Lynx.Result.get_bind, ``Lynx.Result.set_bind,
     ``Lynx.Result.send_bind, ``Lynx.Result.request_bind, ``Lynx.Result.receive_bind,
     ``Lynx.Result.schedule_bind, ``Lynx.Result.pure_eq_ok, ``Lynx.Result.ofExcept_ok,
     ``Lynx.Result.ofExcept_error, ``Lynx.Result.guard_eq, ``Lynx.Result.tryWith_ok,
-    ``Lynx.Result.tryWith_error, ``Lynx.Term.true, ``Lynx.Term.false, ``Erlang.erlang.«self/0»,
-    ``Erlang.erlang.«is_map/1», ``Erlang.erlang.«length/1_list», ``Erlang.erlang.«length/1»,
-    ``Erlang.maps.«update/3»,
-    -- Comparisons of integers become comparisons of Lean integers, and other
-    -- equalities a comparison returning `.eq`.
-    ``Erlang.erlang.«==/2_integers», ``Erlang.erlang.«/=/2_integers», ``Erlang.erlang.«=:=/2_integers»,
+    ``Lynx.Result.tryWith_error, ``Lynx.Result.get_eq, ``Lynx.Result.receiveWith, ``Lynx.Result.throw_eq,
+    ``Lynx.ReceiveTimeout.ofTerm, ``Lynx.Except.ok_bind, ``Lynx.Except.error_bind,
+    ``Lynx.Except.pure_eq_ok, ``Lynx.Except.throw_eq_error, ``Lynx.Term.true, ``Lynx.Term.false,
+    ``List.mapM_cons, ``List.mapM_nil, ``Option.pure_def, ``Option.bind_eq_bind, ``Option.bind_some,
+    ``Option.getD_some, ``Option.isSome_some, ``String.reduceEq, ``decide_eq_true_eq, ``Lynx.Term.atom.injEq,
+    ``Lynx.Concurrent.Always.ownAfter, ``Lynx.Concurrent.Event.own, ``beq_self_eq_true, ``Request.isPersistentAwait,
+    ``Bool.not_false, ``Bool.and_self, ``ite_true, ``ite_false, ``List.reverse_singleton, ``List.singleton_append]
+
+/-- How patterns read maps: the keys a pattern names, looked up in a map
+written out or updated. -/
+private meta def mapPatterns : List Name :=
+  [``Lynx.Term.getMapKeys_map, ``Lynx.Term.mapLookup_mapPut, ``Lynx.Term.mapLookup_cons, ``Lynx.Term.mapLookup_nil,
+    ``Lynx.Term.isMember, ``Lynx.Term.equalExact_eq_decide, ``Lynx.Term.compareExact_eq_atom,
+    ``Option.map_some, ``Option.map_none, ``Erlang.maps.«update/3»]
+
+/-- Erlang's guard built-ins, by their lemmas, or else by their definitions:
+comparisons and arithmetic of integers become those of Lean integers, and
+other equalities a comparison returning `.eq`. -/
+private meta def guards : List Name :=
+  [``Erlang.erlang.«==/2_integers», ``Erlang.erlang.«/=/2_integers», ``Erlang.erlang.«=:=/2_integers»,
     ``Erlang.erlang.«=/=/2_integers», ``Erlang.erlang.«</2_integers», ``Erlang.erlang.«=</2_integers»,
     ``Erlang.erlang.«>/2_integers», ``Erlang.erlang.«>=/2_integers», ``Erlang.erlang.«==/2»,
     ``Lynx.Term.equal_eq_decide, ``Lynx.Term.integer_compare_integer_eq, ``Int.ofNat_inj,
-    ``Lynx.Term.getMapKeys_map, ``Lynx.Term.mapLookup_mapPut, ``List.mapM_cons, ``List.mapM_nil,
-    ``Option.pure_def, ``Option.bind_eq_bind, ``Option.bind_some, ``Option.getD_some, ``Option.isSome_some,
-    ``String.reduceEq, ``Lynx.Term.isMember, ``Lynx.Term.equalExact_eq_decide, ``Lynx.Term.compareExact_eq_atom,
-    ``decide_eq_true_eq, ``Lynx.Term.atom.injEq, ``Lynx.Result.get_eq, ``Lynx.Result.receiveWith,
-    ``Lynx.ReceiveTimeout.ofTerm, ``Lynx.Except.ok_bind, ``Lynx.Except.error_bind,
-    ``Lynx.Except.pure_eq_ok, ``Lynx.Except.throw_eq_error, ``Lynx.Result.throw_eq,
-    -- The history after a request.
-    ``Lynx.Concurrent.Always.ownAfter, ``Lynx.Concurrent.Event.own, ``beq_self_eq_true, ``Request.isPersistentAwait,
-    ``Bool.not_false, ``Bool.and_self, ``ite_true, ``List.reverse_singleton, ``List.singleton_append,
-    -- Sends unfold to the cases of their destination.
-    `Erlang.erlang.«send/2».eq_def, `Lynx.Term.sendElsewhere.eq_def,
-    -- Lookups in maps written out compare the key with each entry.
-    ``Lynx.Term.mapLookup_cons, ``Lynx.Term.mapLookup_nil, ``ite_false, ``Option.map_some, ``Option.map_none,
-    -- Casts send, and a choice of a client waits for its value.
-    ``Elixir.GenServer.«cast/2», ``Lynx.Servers.GenServer.cast, ``Elixir.Lynx.Client.«__choices__/1»,
-    ``Lynx.Servers.Client.choices, `Lynx.Servers.Client.choices.available, ``Lynx.Servers.Client.choose,
-    ``Lynx.Servers.Client.domainOf, `Lynx.Servers.Client.domainOf.elements,
-    -- Timers start by a request, through Elixir's `Process`, translated with the program, or Erlang's.
-    `Elixir.Process.«send_after/3», `Elixir.Process.«send_after/4», ``Erlang.erlang.«send_after/3»,
-    ``Erlang.erlang.«send_after/4», ``Lynx.Term.timerAbsolute, ``Lynx.Term.sendAfter, ``Lynx.Term.properList?]
+    ``Erlang.erlang.«+/2_integers», ``Erlang.erlang.«-/2_integers», ``Erlang.erlang.«*/2_integers»,
+    ``Erlang.erlang.«-/1_integer», ``Erlang.erlang.«div/2_integers», ``Erlang.erlang.«rem/2_integers»,
+    ``Erlang.erlang.«max/2_integers», ``Erlang.erlang.«min/2_integers»,
+    ``Erlang.erlang.«length/1_list», ``Erlang.erlang.«length/1», ``Erlang.erlang.«is_list/1_list»,
+    ``Erlang.erlang.«is_atom/1», ``Erlang.erlang.«is_integer/1», ``Erlang.erlang.«is_map/1»,
+    ``Erlang.erlang.«is_tuple/1», ``Erlang.erlang.«is_pid/1», ``Erlang.erlang.«is_reference/1»,
+    ``Erlang.erlang.«is_boolean/1», ``Erlang.erlang.«is_binary/1», ``Erlang.erlang.«is_number/1»,
+    ``Erlang.erlang.«is_float/1», ``Erlang.erlang.«is_function/1», ``Erlang.erlang.«hd/1»,
+    ``Erlang.erlang.«tl/1», ``Erlang.erlang.«map_size/1», ``Erlang.erlang.«tuple_size/1»,
+    ``Erlang.erlang.«is_map_key/2», ``Erlang.erlang.«map_get/2», ``Erlang.erlang.«and/2»,
+    ``Erlang.erlang.«or/2», ``Erlang.erlang.«not/1», ``Erlang.erlang.«xor/2»]
+
+/-- Erlang's process built-ins, by their definitions, down to the requests
+they make, which the tactic then follows. Sends unfold to the cases of their
+destination. -/
+private meta def processes : List Name :=
+  [``Erlang.erlang.«self/0», ``Erlang.erlang.«make_ref/0», `Erlang.erlang.«send/2».eq_def,
+    `Lynx.Term.sendElsewhere.eq_def, ``Erlang.erlang.«send/3», ``Erlang.erlang.«spawn/1»,
+    ``Erlang.erlang.«spawn_link/1», ``Erlang.erlang.«spawn_monitor/1», ``Erlang.erlang.«spawn_opt/2»,
+    ``Erlang.erlang.«monitor/2», ``Erlang.erlang.«monitor/3», ``Erlang.erlang.«demonitor/1»,
+    ``Erlang.erlang.«demonitor/2», ``Erlang.erlang.«send_after/3», ``Erlang.erlang.«send_after/4»,
+    ``Erlang.erlang.«cancel_timer/1», ``Erlang.erlang.«cancel_timer/2», ``Erlang.erlang.«cancel_timer/1_marked»,
+    ``Erlang.erlang.«cancel_timer/2_marked», ``Erlang.erlang.«link/1», ``Erlang.erlang.«unlink/1»,
+    ``Erlang.erlang.«exit/2», ``Erlang.erlang.«exit_signal/2», ``Erlang.erlang.«process_flag/2»,
+    ``Erlang.erlang.«is_process_alive/1», ``Erlang.erlang.«process_info/2», ``Erlang.erlang.«get/0»,
+    ``Erlang.erlang.«get/1», ``Erlang.erlang.«get_keys/0», ``Erlang.erlang.«get_keys/1»,
+    ``Erlang.erlang.«put/2», ``Erlang.erlang.«erase/0», ``Erlang.erlang.«erase/1»,
+    ``Lynx.Term.timerAbsolute, ``Lynx.Term.sendAfter, ``Lynx.Term.properList?]
+
+/-- The runtime of servers and clients: casts send, and a choice of a client
+waits for its value. -/
+private meta def runtime : List Name :=
+  [``Elixir.GenServer.«cast/2», ``Lynx.Servers.GenServer.cast, ``Elixir.Lynx.Client.«__choices__/1»,
+    ``Lynx.Servers.Client.choices, ``Lynx.Servers.Client.choices.available, ``Lynx.Servers.Client.choose,
+    ``Lynx.Servers.Client.domainOf, ``Lynx.Servers.Client.domainOf.elements]
+
+private meta def lemmas : List Name :=
+  stepping ++ mapPatterns ++ guards ++ processes ++ runtime
 
 /-- What a case's equations of constructors simplify by, besides the
 simplification procedures that tell constructors and literals apart. -/
@@ -134,10 +167,7 @@ private meta def tryOn (goal : MVarId) (tactic : TacticM Unit) : TacticM (Option
 @[tactic tracedTactic] public meta def evalTraced : Tactic := fun stx => do
   let extra : Array Syntax := if stx[1].isNone then #[] else stx[1][1].getSepArgs
   let byLemmas : Array (TSyntax `term) := if stx[2].isNone then #[] else stx[2][2].getSepArgs.map (⟨·⟩)
-  let env ← getEnv
-  -- `eq_def` equations are made on demand, from the definitions they unfold.
-  let known := fun (name : Name) => env.contains name || name.isStr && name.getString! == "eq_def"
-  let base ← (lemmas.filter known).toArray.mapM fun name => `(Lean.Parser.Tactic.simpLemma| $(mkIdent name):term)
+  let base ← lemmas.toArray.mapM fun name => `(Lean.Parser.Tactic.simpLemma| $(mkIdent name):term)
   let simpLemmas : Array (TSyntax ``Lean.Parser.Tactic.simpLemma) := base ++ extra.map (⟨·⟩)
   -- What a split learns of a match: equations of constructors, which it
   -- substitutes, or tells apart.
