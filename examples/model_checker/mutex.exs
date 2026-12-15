@@ -90,7 +90,7 @@ defmodule MutexProofsTest do
       always: holders(clients.workers) <= 1,
       proof: ~LEAN"""
       intro depth turns instances
-      exact MutexProof.always_root _ (.integer instances)
+      exact MutexProof.always_exclusive _ turns instances
       """
   end
 end

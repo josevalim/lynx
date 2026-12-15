@@ -107,11 +107,12 @@ private meta def processes : List Name :=
     ``Erlang.erlang.«put/2», ``Erlang.erlang.«erase/0», ``Erlang.erlang.«erase/1»,
     ``Lynx.Term.timerAbsolute, ``Lynx.Term.sendAfter, ``Lynx.Term.properList?]
 
-/-- The runtime of servers and clients: casts send, and a choice of a client,
-with `choose/1` or `choices`, waits for its value. -/
+/-- The runtime of servers and clients: casts send, a choice of a client,
+with `choose/1` or `choices`, waits for its value, and `update/1` records
+the client's state. -/
 private meta def runtime : List Name :=
   [``Elixir.GenServer.«cast/2», ``Lynx.Servers.GenServer.cast, ``Elixir.Lynx.Client.«__choices__/1»,
-    ``Elixir.Lynx.Client.«choose/1»,
+    ``Elixir.Lynx.Client.«choose/1», ``Elixir.Lynx.Client.«update/1», ``Lynx.Servers.Client.update,
     ``Lynx.Servers.Client.choices, ``Lynx.Servers.Client.choices.available, ``Lynx.Servers.Client.choose,
     ``Lynx.Servers.Client.domainOf, ``Lynx.Servers.Client.domainOf.elements,
     ``Lynx.Servers.Client.domainOf.integers]
@@ -124,7 +125,7 @@ simplification procedures that tell constructors and literals apart. -/
 private meta def learned : List Name :=
   [``List.cons.injEq, ``List.nil_eq, ``Lynx.Term.atom.injEq, ``Lynx.Term.tuple.injEq, ``Array.mk.injEq, ``and_true,
     ``true_and, ``ite_eq_left_iff, ``ite_eq_right_iff, ``imp_false, ``Classical.not_not, ``Option.some.injEq,
-    ``Sum.inl.injEq, ``Sum.inr.injEq, ``Except.ok.injEq]
+    ``Sum.inl.injEq, ``Sum.inr.injEq, ``Except.ok.injEq, ``Lynx.Term.cons.injEq]
 
 /-- The hypotheses of a goal other than `before`. -/
 private meta def added (goal : MVarId) (before : FVarIdSet) : MetaM (Array LocalDecl) := goal.withContext do

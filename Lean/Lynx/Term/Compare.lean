@@ -959,6 +959,15 @@ theorem cons_compareExact_eq (head tail a : Term) (equal : compareExact (fuel (.
   rw [Std.OrientedCmp.eq_swap (cmp := exactOrder), Ordering.swap_eq_eq]
   exact compareExact_eq_reference a id
 
+@[simp] theorem compareExact_eq_pid (a : Term) (pid : List Nat) :
+    compareExact (fuel a (.pid pid)) a (.pid pid) = .eq ↔ a = .pid pid := by
+  cases a <;> rw [compareExact_step] <;> simp [Compare.compareStep]
+
+@[simp] theorem pid_compareExact_eq (pid : List Nat) (a : Term) :
+    compareExact (fuel (.pid pid) a) (.pid pid) a = .eq ↔ a = .pid pid := by
+  rw [Std.OrientedCmp.eq_swap (cmp := exactOrder), Ordering.swap_eq_eq]
+  exact compareExact_eq_pid a pid
+
 /-- Floats compare exactly by `Compare.exactFloatCompare`: by value, then
 negative zero before positive zero. -/
 theorem compareExact_floats (a b : FiniteFloat) :
