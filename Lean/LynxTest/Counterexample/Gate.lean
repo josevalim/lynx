@@ -59,7 +59,7 @@ error: gate's invariant is not inductive: handling a message from a state that s
     1. {'$gen_call', {<0.2>, #Ref<0.2.1>}, open}
   and holds -1, which breaks its invariant.
   (5 more pairs of a state and a call break it.)
-The state was reached and the message was sent in runs of the law, so no invariant proves the law with Lynx.Servers.invariably_root or Lynx.Servers.invariably_of_receives, which consider each server alone. Either:
+The state was reached and the message was sent in runs of the law, so no invariant proves the law with Lynx.Concurrent.Invariably.root or Lynx.Concurrent.Invariably.of_receives, which consider each server alone. Either:
   * the law fails in a run with more clients or turns than the bounds explored, which went up to 3 clients of each role, each taking up to 2 turns, in which the state meets the message,
   * or the law holds only because of the order in which clients send their messages, which a proof must show of the clients and servers together.
 No run where a server records a state that breaks its invariant was found, exploring the law with:

@@ -68,7 +68,7 @@ run_cmd do
   LynxTest.ProofAudit.checkModule `Lynx.Concurrent.Delivery
   LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Run.counted
   LynxTest.ProofAudit.checkModule `Lynx.Servers.Traced
-  LynxTest.ProofAudit.checkDeclaration ``Lynx.Servers.root_run_traced
+  LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Always.root_run_traced
   LynxTest.ProofAudit.checkModule `Lynx.Servers.Always
   LynxTest.ProofAudit.checkModule `Lynx.Equivariant.Servers
   LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Renaming.run_rename

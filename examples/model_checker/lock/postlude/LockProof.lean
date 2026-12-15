@@ -9,7 +9,7 @@ public import Elixir.Locker
 /-! The lock keeps its state `Locked` for any number of lockers, each taking
 any number of turns: the lemmas `queues_only_while_held` needs. -/
 
-open Lynx Lynx.Concurrent Lynx.Servers
+open Lynx Lynx.Concurrent Lynx.Servers Lynx.Concurrent.Invariably
 
 namespace Elixir.LockProofsTest
 
@@ -67,8 +67,8 @@ a `{Pid, Tag}` caller, and sends only replies. -/
 theorem handleCall_locked (d : Dispatcher) (plain : d.histories = false) (request caller state : Term)
     (holds : Locked state)
     (received : lockAllowed.receives [1] (.tuple #[.atom "$gen_call", caller, request])) :
-    Result.Yields lockAllowed [1] (GenServer.CallReturn Locked (lockAllowed.receives [1]))
-      (GenServer.CallReturn Locked (lockAllowed.receives [1]))
+    Result.Yields lockAllowed [1] (Server.CallReturn Locked (lockAllowed.receives [1]))
+      (Server.CallReturn Locked (lockAllowed.receives [1]))
       (Elixir.Lock.«handle_call/3» d request caller state) := by
   have from' : IsFrom caller := serversAllowed_call (index := 0) rfl received caller request rfl
   obtain ⟨entries, holder, waiting, rfl, holderOf, waitingOf, empty, held, froms⟩ := holds
@@ -112,7 +112,7 @@ theorem handleCall_locked (d : Dispatcher) (plain : d.histories = false) (reques
             subst same
             rename_i next rest _
             obtain ⟨first, others⟩ := froms
-            refine (GenServer.respondRecorded_yields _ plain _ _ fun _ _ _ _ =>
+            refine (respondRecorded_yields _ plain _ _ fun _ _ _ _ =>
               serversAllowed_single fun _ _ same => by simp at same).bind fun _ _ => ?_
             simp only [Erlang.erlang.«is_map/1», Erlang.maps.update_of_getMapKeys holderOf, Erlang.maps.update_of_getMapKeys ((waiting_holder ..).trans waitingOf),
               Result.ofExcept_ok, Result.guard_eq, Result.tryWith_ok, Term.true, Result.ok_bind, pure]
@@ -147,9 +147,9 @@ private theorem call_called {self target : PID} {tag request : Term} :
 private theorem lockOnce_publishes {self : PID} (d : Dispatcher) (lock : Term) :
     Result.Publishes lockAllowed self none (Elixir.Locker.«lock_once/1» d lock) := by
   unfold Elixir.Locker.«lock_once/1»
-  refine (GenServer.elixirCall_publishes _ _ _ _ fun _ _ _ _ => call_called).bind' fun _ => ?_
+  refine (elixirCall_publishes _ _ _ _ fun _ _ _ _ => call_called).bind' fun _ => ?_
   split
-  · refine (GenServer.elixirCall_publishes _ _ _ _ fun _ _ _ _ => call_called).bind' fun _ => ?_
+  · refine (elixirCall_publishes _ _ _ _ fun _ _ _ _ => call_called).bind' fun _ => ?_
     split
     · exact .ok
     · exact .error
@@ -183,7 +183,7 @@ theorem locker_publishes {self : PID} (d : Dispatcher) (state : Term) :
 
 /-- The lock's callbacks, as a law starts them, keep it `Locked`. -/
 theorem lock_keeps (d : Dispatcher) (plain : d.histories = false) :
-    GenServer.Keeps lockAllowed [0 + 1]
+    Server.Keeps lockAllowed [0 + 1]
       { «init/1» := some fun argument => Result.ofExcept (Elixir.Lock.«init/1» argument),
         «handle_call/3» := some fun request caller state => Elixir.Lock.«handle_call/3» d request caller state }
       Locked where
@@ -194,7 +194,7 @@ theorem lock_keeps (d : Dispatcher) (plain : d.histories = false) :
     exact handleCall_locked _ plain _ _ _ holds received
 
 /-- The lock's `init/1` starts it `Locked`. -/
-theorem lock_init : GenServer.InitReturn Locked (lockAllowed.receives [1])
+theorem lock_init : Server.InitReturn Locked (lockAllowed.receives [1])
     (.tuple #[.atom "ok", .map [(.atom "holder", .atom "nil"), (.atom "waiting", .nil)]]) :=
   ⟨_, .atom "nil", .nil, rfl, rfl, rfl, fun _ => rfl, .inl rfl, trivial⟩
 

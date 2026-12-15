@@ -600,13 +600,13 @@ defmodule Lynx.ServersTest do
       have started : ∃ count : Int, 0 ≤ count ∧ start = .integer count := by
         cases start <;> simp_all [«counter_counts:requires/1», Erlang.erlang.«is_integer/1»,
           Lynx.Except.andAlso, Lynx.Term.true]
-      refine Lynx.Servers.invariably_of_allowed _ _ _ _ _ _
-        (.ofRecords (Lynx.Servers.serversOk _) (Lynx.Servers.serversCarry _))
+      refine Lynx.Concurrent.Invariably.of_allowed _ _ _ _ _ _
+        (.ofRecords (Lynx.Concurrent.Invariably.serversOk _) (Lynx.Concurrent.Invariably.serversCarry _))
         (fun _ _ => id) (.single (invariant := fun state => «counter_counts:invariants:counter/3» start state .nil = _)
-          { allowed := fun _ holds => Lynx.Servers.serversOk_self (index := 0) rfl holds
+          { allowed := fun _ holds => Lynx.Concurrent.Invariably.serversOk_self (index := 0) rfl holds
             replies := fun _ _ _ _ _ => trivial
             call := fun _ found request caller state holds _ => ?_ }
-          (Lynx.Servers.serversCarry_carries (index := 0) rfl) (.ok ?_))
+          (Lynx.Concurrent.Invariably.serversCarry_carries (index := 0) rfl) (.ok ?_))
         (fun _ _ => ⟨trivial, trivial⟩) .any
       · cases found
         obtain ⟨count, nonnegative, rfl⟩ := (counted state).mp holds
@@ -654,15 +654,15 @@ defmodule Lynx.ServersTest do
           | exact ⟨_, rfl⟩
           | exact absurd holds (other _ d fun _ same => by cases same)
       intro depth turns instances
-      refine Lynx.Servers.invariably_of_allowed _ _ _ _ _ _
-        (.ofRecords (Lynx.Servers.serversOk _) (Lynx.Servers.serversCarry _))
+      refine Lynx.Concurrent.Invariably.of_allowed _ _ _ _ _ _
+        (.ofRecords (Lynx.Concurrent.Invariably.serversOk _) (Lynx.Concurrent.Invariably.serversCarry _))
         (fun _ _ => id) (.single (invariant := fun state => ∃ d : Nat,
             Lynx.apply «counter_stays_integer:invariants:counter/2» Erlang.program.fun_table d
               state .nil = _)
-          { allowed := fun _ holds => Lynx.Servers.serversOk_self (index := 0) rfl holds
+          { allowed := fun _ holds => Lynx.Concurrent.Invariably.serversOk_self (index := 0) rfl holds
             replies := fun _ _ _ _ _ => trivial
             call := fun _ found request caller state holds _ => ?_ }
-          (Lynx.Servers.serversCarry_carries (index := 0) rfl) (.ok ?_))
+          (Lynx.Concurrent.Invariably.serversCarry_carries (index := 0) rfl) (.ok ?_))
         (fun _ _ => ⟨trivial, trivial⟩) .any
       · cases found
         obtain ⟨n, rfl⟩ := (integers state).mp holds

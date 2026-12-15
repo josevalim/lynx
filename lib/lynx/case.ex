@@ -854,63 +854,67 @@ defmodule Lynx.Case do
 
   ### Proof strategies
 
-    * `Lynx.Servers.invariably_root` — use when each server's `init/1`
+  What these proofs use is in `Lynx.Concurrent.Invariably`, which they open.
+
+    * `Lynx.Concurrent.Invariably.root` — use when each server's `init/1`
       establishes a (possibly stronger) invariant that implies the law's
-      invariant, and every callback preserves it (`Lynx.Servers.GenServer.Keeps`),
+      invariant, and every callback preserves it (`Lynx.Concurrent.Invariably.Server.Keeps`),
       regardless of what clients send. `Keeps` requires no proof for callbacks
       the server does not define
 
-    * `Lynx.Servers.invariably_of_receives` (or
-      `Lynx.Servers.invariably_of_receives_single` for a single server) — use
+    * `Lynx.Concurrent.Invariably.of_receives` (or
+      `Lynx.Concurrent.Invariably.of_receives_single` for a single server) — use
       when an invariant depends on what messages clients actually send (for
       example, that a lock's holder is a caller). You provide stronger
-      invariants and a per-server message predicate (`Lynx.Servers.serversAllowed`).
+      invariants and a per-server message predicate (`Lynx.Concurrent.Invariably.serversAllowed`).
       Server callbacks may then assume incoming messages satisfy that predicate,
       are runtime `EXIT`/`DOWN` messages, or are replies to callers. In return,
       server callbacks and client `c:Lynx.Client.init/2` / `c:Lynx.Client.turn/1`
       must only send allowed messages.
 
-      Supporting lemmas are `Lynx.Servers.serversAllowed_call`,
-      `Lynx.Servers.serversAllowed_replies`, and
-      `Lynx.Servers.serversAllowed_receives`. Note that a reply tagged
+      Supporting lemmas are `Lynx.Concurrent.Invariably.serversAllowed_call`,
+      `Lynx.Concurrent.Invariably.serversAllowed_replies`, and
+      `Lynx.Concurrent.Invariably.serversAllowed_receives`. Note that a reply tagged
       `:"$gen_cast"` is a cast, so a predicate permitting arbitrary caller
       tags also permits arbitrary casts unless every server's predicate
       restricts tags to call tags (`Lynx.Servers.GenServer.CallTag`).
       See `examples/model_checker/lock.exs` for a worked example.
 
-    * `Lynx.Servers.invariably_of_allowed` — the most general form, proving
+    * `Lynx.Concurrent.Invariably.of_allowed` — the most general form, proving
       the law from any `Lynx.Concurrent.Allowed` specification of what each
       process may record and receive.
 
   ### Relating processes with `:always`
 
+  What these proofs use is in `Lynx.Concurrent.Always`, which they open.
+
   A property of several processes, such as no two clients deciding
   differently, follows from what each process does and the messages between
   them. `Lynx.Concurrent.Run.traced` proves, of every run, that every event of
-  every process satisfies a guarantee (`Lynx.Concurrent.Guarantee`) of what that
-  process did before (`Lynx.Concurrent.ownHistory`), when its code says so
-  (`Lynx.Result.Traced`), and that every message received was delivered earlier
-  (`Lynx.Concurrent.Causal`). A guarantee is usually stated by what each process
-  sends and carries (`Lynx.Concurrent.Guarantee.ofSends`).
+  every process satisfies a guarantee (`Lynx.Concurrent.Always.Guarantee`) of what that
+  process did before (`Lynx.Concurrent.Always.ownHistory`), when its code says so
+  (`Lynx.Concurrent.Always.Traced`), and that every message received was delivered earlier
+  (`Lynx.Concurrent.Always.Causal`). A guarantee is usually stated by what each process
+  sends and carries (`Lynx.Concurrent.Always.Guarantee.ofSends`).
 
-  `Lynx.Servers.always_of_traced` reduces a law's `:always` to its servers,
+  `Lynx.Concurrent.Always.of_traced` reduces a law's `:always` to its servers,
   whose callbacks keep an invariant of their own history and state
-  (`Lynx.Servers.GenServer.TracedKeeps`), and its clients
-  (`Lynx.Servers.Client.TracedKeeps`), and to what the guarantees imply at a
+  (`Lynx.Concurrent.Always.Server.Keeps`), and its clients
+  (`Lynx.Concurrent.Always.Client.Keeps`), and to what the guarantees imply at a
   point of a run. There, each state a client carried is an event of its own
-  history (`Lynx.Servers.Client.clientCarried_occurs`), each message received
+  history (`Lynx.Concurrent.Always.Client.clientCarried_occurs`), each message received
   was sent by an event of the sender's own history, which satisfied its
-  guarantee (`Lynx.Concurrent.received_from`), and of two events of one
-  process, one came first (`Lynx.Concurrent.Occurs.order`).
+  guarantee (`Lynx.Concurrent.Always.received_from`), and of two events of one
+  process, one came first (`Lynx.Concurrent.Always.Occurs.order`).
 
   That a message was sent before it was received does not say how many times
   it was received. When a kind of message repeats, such as an unlock a client
   sends once per turn, a proof counts them: no process received more
-  messages of a kind than events delivered to it (`Lynx.Concurrent.Counted`,
+  messages of a kind than events delivered to it (`Lynx.Concurrent.Always.Counted`,
   which `always_of_traced` also gives). A process's receipts are in its own
-  history (`Lynx.Concurrent.receivedCount_ownHistory`), and when the
+  history (`Lynx.Concurrent.Always.receivedCount_ownHistory`), and when the
   guarantees say only one process sends a kind of message, so are the
-  deliveries (`Lynx.Concurrent.deliveredCount_le_ownHistory`). A guarantee
+  deliveries (`Lynx.Concurrent.Always.deliveredCount_le_ownHistory`). A guarantee
   that depends on who receives a message is stated by what each event
   delivers to whom (`Lynx.Concurrent.Event.delivering`).
 
@@ -924,8 +928,8 @@ defmodule Lynx.Case do
   invariant says of each state returned, and calls of recursive functions,
   which lemmas about them handle, given after `using`. It knows the lemmas
   of `GenServer.call/3` with timeout `:infinity`, which returns a reply
-  received by an event the call added (`Lynx.Servers.GenServer.call_returns`),
-  and of `GenServer.reply/2` (`Lynx.Servers.GenServer.reply_returns`). See
+  received by an event the call added (`Lynx.Concurrent.Always.call_returns`),
+  and of `GenServer.reply/2` (`Lynx.Concurrent.Always.reply_returns`). See
   `examples/model_checker/two_phase_commit.exs`, which proves two-phase commit
   consistent for any number of resource managers.
 

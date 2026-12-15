@@ -11,7 +11,7 @@ receive only messages delivered earlier. -/
 
 namespace TPC
 
-open Lynx Lynx.Concurrent Lynx.Servers
+open Lynx Lynx.Concurrent Lynx.Servers Lynx.Concurrent.Always
 
 /-- A cast `prepared`, `{'$gen_cast', {prepared, Pid}}`. -/
 def prepared (pid : Term) : Term := .tuple #[.atom "$gen_cast", .tuple #[.atom "prepared", pid]]

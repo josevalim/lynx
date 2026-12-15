@@ -412,7 +412,7 @@ unsafe def findBrokenInvariant (invariants : List (Nat × String × String × (T
           s!"{check.name}'s {check.invariant} is not inductive: handling a message from a state that \
             satisfies it breaks it." :: describeSteps check.name check.invariant delivered.steps.reverse) ++
         ["The state was reached and the message was sent in runs of the law, so no invariant proves the \
-            law with Lynx.Servers.invariably_root or Lynx.Servers.invariably_of_receives, which consider \
+            law with Lynx.Concurrent.Invariably.root or Lynx.Concurrent.Invariably.of_receives, which consider \
             each server alone. Either:",
           s!"  * the law fails in a run with more clients or turns than the bounds explored, which went \
             up to {largest}, in which the state meets the message,",
@@ -434,13 +434,13 @@ unsafe def findBrokenInvariant (invariants : List (Nat × String × String × (T
         delivered.tried < seen.stateCount * seen.messageCount
       let remains :=
         ["So the invariants look inductive over the messages the clients send. What may remain:",
-          "  * the proof: Lynx.Servers.invariably_root with these invariants, showing that each server's \
+          "  * the proof: Lynx.Concurrent.Invariably.root with these invariants, showing that each server's \
             init/1 establishes its invariant and that each of its callbacks keeps it, from any state that \
-            satisfies it and for any message (Lynx.Servers.GenServer.Keeps),",
+            satisfies it and for any message (Lynx.Concurrent.Invariably.Server.Keeps),",
           "  * a state no run reached that satisfies an invariant, from which a callback breaks it: then \
             prove a stronger invariant that excludes such states and implies the law's,",
           "  * a message no run sent at these bounds, from which a callback may break an invariant: the proof \
-            must handle it too, or restrict what the server receives with Lynx.Servers.invariably_of_receives when the \
+            must handle it too, or restrict what the server receives with Lynx.Concurrent.Invariably.of_receives when the \
             clients never send it,"] ++
         (if unknown then ["  * the pairs where a server waited for another process, which were not checked,"]
           else []) ++
@@ -888,7 +888,7 @@ unsafe def findBrokenAlways (names roles : List Term) (checks : List (Term → T
         | some reason => [s!"The search of runs stopped there, as {reason}."]
         | none => []) ++
       ["So what may remain:",
-        "  * the proof: Lynx.Servers.always_of_traced, with what each process guarantees of its own \
+        "  * the proof: Lynx.Concurrent.Always.of_traced, with what each process guarantees of its own \
           events, and what they imply at a point of a run,",
         s!"  * or the law fails in a run with more clients or turns than the bounds explored, which went up \
           to {largest}."])

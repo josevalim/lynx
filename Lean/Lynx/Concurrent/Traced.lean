@@ -8,14 +8,14 @@ import all Lynx.Concurrent.Diamond
 public section
 
 /-! What each process does, as the events of its own code, along every run,
-when its code says so (`Result.Traced`): every event a process's code takes
+when its code says so (`Always.Traced`): every event a process's code takes
 satisfies a guarantee of the history of the process's own events before it
 (`Guarantee.Valid`), and every message a process receives was delivered by an
 earlier event of the run (`Causal`). Guarantees about one process thus only
 read what that process did, and facts relating processes follow from the
 messages between them. -/
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Always
 
 open Lynx
 
@@ -34,7 +34,7 @@ first: what its code sent, received, spawned and requested, with the reply. A
 monitor taken with the send after it (`Event.monitorSend`) is the request and
 the send. Reading or writing the environment, waiting, waiting for a staged
 update, handling signals, and ending contribute none. -/
-@[expose] def Event.own (self : PID) : Event → List Event
+@[expose] def _root_.Lynx.Concurrent.Event.own (self : PID) : Event → List Event
   | .send sender receiver message =>
     if sender == self then [.send sender receiver message] else []
   | .monitorSend sender receiver alias reference message =>
@@ -98,45 +98,45 @@ any. -/
 whose every event satisfies `g` at the own history before it, given that its
 own history so far is `history`, most recent first. Receives may assume the
 messages they select are ones `ok` allows. Its children start with no history. -/
-inductive _root_.Lynx.Result.Traced (ok : Allowed) (g : Guarantee) :
+inductive Traced (ok : Allowed) (g : Guarantee) :
     (self : PID) → (count : Option Nat) → (history : List Event) → {β : Type} → Result β → Prop where
   | ok {self : PID} {count : Option Nat} {history : List Event} {β : Type} {value : β} :
-      Result.Traced ok g self count history (.ok value)
+      Always.Traced ok g self count history (.ok value)
   | error {self : PID} {count : Option Nat} {history : List Event} {β : Type} {exception : Exception} :
-      Result.Traced ok g self count history (.error (α := β) exception)
+      Always.Traced ok g self count history (.error (α := β) exception)
   | get (next : ∀ env : Environment, env.currentPid = self → (∀ state, env.recorded = some state → ok self state) →
-      Result.Traced ok g self count history (continuation env)) :
-      Result.Traced ok g self count history (.get continuation)
+      Always.Traced ok g self count history (continuation env)) :
+      Always.Traced ok g self count history (.get continuation)
   | set (recorded : ∀ state, env.recorded = some state → ok self state)
-      (next : Result.Traced ok g self count history continuation) :
-      Result.Traced ok g self count history (.set env continuation)
+      (next : Always.Traced ok g self count history continuation) :
+      Always.Traced ok g self count history (.set env continuation)
   | schedule (child : ∀ index, (∀ spawned, count = some spawned → index = spawned + 1) →
-        Result.Traced ok g (self ++ [index]) none [] spawned)
+        Always.Traced ok g (self ++ [index]) none [] spawned)
       (guarantee : ∀ pid, g.holds self history (.spawn self pid))
-      (next : ∀ pid, Result.Traced ok g self (count.map (· + 1)) (.spawn self pid :: history) (continuation pid)) :
-      Result.Traced ok g self count history (.schedule options spawned continuation)
+      (next : ∀ pid, Always.Traced ok g self (count.map (· + 1)) (.spawn self pid :: history) (continuation pid)) :
+      Always.Traced ok g self count history (.schedule options spawned continuation)
   | send (sent : ok.receives destination message)
       (guarantee : g.holds self history (.send self destination message))
-      (next : Result.Traced ok g self count (.send self destination message :: history) continuation) :
-      Result.Traced ok g self count history (.send destination message continuation)
+      (next : Always.Traced ok g self count (.send self destination message :: history) continuation) :
+      Always.Traced ok g self count history (.send destination message continuation)
   | receive {self : PID} {count : Option Nat} {history : List Event} {β γ : Type}
       {timeout : ReceiveTimeout} {select : Environment → Sender → Term → Option γ}
       {continuation : Option γ → Result β}
       (guarantee : ∀ sender message, ok.receives self message → g.holds self history (.receive self sender message))
       (next : ∀ env sender message value, env.currentPid = self → ok.receives self message →
         select env sender message = some value →
-        Result.Traced ok g self count (.receive self sender message :: history) (continuation (some value)))
+        Always.Traced ok g self count (.receive self sender message :: history) (continuation (some value)))
       (timeoutGuarantee : g.holds self history (.timeout self))
-      (timedOut : Result.Traced ok g self count (.timeout self :: history) (continuation none)) :
-      Result.Traced ok g self count history (.receive timeout select continuation)
+      (timedOut : Always.Traced ok g self count (.timeout self :: history) (continuation none)) :
+      Always.Traced ok g self count history (.receive timeout select continuation)
   | request (states : ∀ state, query.states state → ok self state)
       (messages : ∀ target message, query.messages self target message → ok.receives target message)
       (unlooped : ∀ fuel argument, query ≠ .iterate fuel argument)
       (guarantee : ∀ reply, query.replies reply → g.Holds self history ((Event.request self query (some reply)).own self))
       (next : ∀ reply history', (history' = history ∧ query.defers ∨
           history' = ownAfter self (.request self query (some reply)) history) →
-        Result.Traced ok g self count history' (continuation reply)) :
-      Result.Traced ok g self count history (.request query continuation)
+        Always.Traced ok g self count history' (continuation reply)) :
+      Always.Traced ok g self count history (.request query continuation)
   /-- A turn of a loop carries what `g` allows of the own history up to its
   start, and the loop goes on from anything it allows: once the loop starts,
   its later turns go on with the continuation of the first. -/
@@ -144,16 +144,16 @@ inductive _root_.Lynx.Result.Traced (ok : Allowed) (g : Guarantee) :
       (guarantee : g.holds self history (.request self (.iterate fuel argument) (some argument)))
       (carried : g.iterates self (.request self (.iterate fuel argument) (some argument) :: history) argument)
       (next : ∀ argument' history', g.iterates self history' argument' →
-        Result.Traced ok g self none history' (continuation argument')) :
-      Result.Traced ok g self count history (.request (.iterate fuel argument) continuation)
+        Always.Traced ok g self none history' (continuation argument')) :
+      Always.Traced ok g self count history (.request (.iterate fuel argument) continuation)
 
 /-- Binding traced code to continuations that are traced from any history the
 code returns at. -/
-theorem _root_.Lynx.Result.Traced.bind {ok : Allowed} {g : Guarantee} {self : PID} {β γ : Type}
+theorem Traced.bind {ok : Allowed} {g : Guarantee} {self : PID} {β γ : Type}
     {history : List Event} {code : Result β} {next : β → Result γ}
-    (first : Result.Traced ok g self none history code)
-    (rest : ∀ (value : β) (history' : List Event), Result.Traced ok g self none history' (next value)) :
-    Result.Traced ok g self none history (Result.bind code next) := by
+    (first : Always.Traced ok g self none history code)
+    (rest : ∀ (value : β) (history' : List Event), Always.Traced ok g self none history' (next value)) :
+    Always.Traced ok g self none history (Result.bind code next) := by
   generalize unknown : (none : Option Nat) = known at first
   induction first with
   | ok => subst unknown; exact rest _ _
@@ -172,9 +172,9 @@ theorem _root_.Lynx.Result.Traced.bind {ok : Allowed} {g : Guarantee} {self : PI
   | iterate isNone guarantee carried _ ih =>
     exact .iterate isNone guarantee carried fun argument history' allowed => ih argument history' allowed rest rfl
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Always
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Always
 
 open Lynx
 
@@ -185,7 +185,7 @@ attribute [local instance high] Kernel.pidBEq
 /-- What an event delivers to a process: what it sends, directly, with a
 monitor, or as a request answered at once does (`Request.messages`), as every
 request that sends is (`State.request_sends_reply`). -/
-@[expose] def Event.Delivers : Event → PID → Term → Prop
+@[expose] def _root_.Lynx.Concurrent.Event.Delivers : Event → PID → Term → Prop
   | .send _ receiver message, target, delivered => receiver = target ∧ message = delivered
   | .monitorSend _ receiver _ _ message, target, delivered => receiver = target ∧ message = delivered
   | .request processId query (some _), target, delivered => query.messages processId target delivered
@@ -207,7 +207,7 @@ theorem Sent.cons {past : List Event} {target : PID} {message : Term} (sent : Se
   · exact .inr (.inr ⟨found, .tail _ mem, delivers⟩)
 
 /-- What `ok` allows, of messages also delivered by an event of a history. -/
-private def Allowed.sentIn (ok : Allowed) (past : List Event) : Allowed where
+private def _root_.Lynx.Concurrent.Allowed.sentIn (ok : Allowed) (past : List Event) : Allowed where
   records := ok.records
   receives target message := ok.receives target message ∧ Sent past target message
   exits target source reason := ⟨ok.exits target source reason, .inl ⟨source, reason, rfl⟩⟩
@@ -222,9 +222,9 @@ by an earlier event (`Sent`). -/
   | event :: past => (∀ receiver sender message, event = .receive receiver sender message →
       Sent past receiver message) ∧ Causal past
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Always
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Always
 
 open Lynx
 
@@ -235,7 +235,7 @@ attribute [local instance high] Kernel.pidBEq
 /-- Two answers to a request, the first with continuation `next`, the second
 with another: they differ only in a computation they continue with, which is
 the first's continuation after a staged update, or an exhaustion. -/
-private def Answer.Alike {β : Type} (next : Term → Result β) (query : Request) : Answer β → Answer β → Prop
+private def _root_.Lynx.Concurrent.Answer.Alike {β : Type} (next : Term → Result β) (query : Request) : Answer β → Answer β → Prop
   | .reply value state, .reply value' state' => value = value' ∧ state = state'
   | .wait waited state, .wait waited' state' => waited = waited' ∧ state = state'
   | .continue computation state, .continue _ state' => state = state' ∧
@@ -245,7 +245,7 @@ private def Answer.Alike {β : Type} (next : Term → Result β) (query : Reques
   | _, _ => False
 
 /-- A request is answered alike whatever the process continues with. -/
-private theorem State.request_alike {β : Type} (state : State) (processId : PID) (next : Term → Result β)
+private theorem _root_.Lynx.Concurrent.State.request_alike {β : Type} (state : State) (processId : PID) (next : Term → Result β)
     (query : Request) :
     Answer.Alike next query (state.request processId next query)
       (state.request processId (fun _ => .error .exhausted) query) := by
@@ -255,27 +255,27 @@ theorem ownHistory_cons (self : PID) (event : Event) (past : List Event) :
     ownHistory self (event :: past) = ownAfter self event (ownHistory self past) := rfl
 
 /-- A loop whose turns are traced from any own history its invariant holds of. -/
-private def Loop.Traced {β : Type} (ok : Allowed) (g : Guarantee) (processId : PID) : Loop β → Prop
+private def _root_.Lynx.Concurrent.Loop.Traced {β : Type} (ok : Allowed) (g : Guarantee) (processId : PID) : Loop β → Prop
   | .turns _ body _ => ∀ argument history, g.iterates processId history argument →
-      Result.Traced ok g processId none history (body argument)
+      Always.Traced ok g processId none history (body argument)
   | _ => True
 
 /-- A task traced from its own history: its code, what it continues with
 once resumed, by a signal, or with a value it chooses, and its loop. -/
-private def Task.Traced {α : Type} (ok : Allowed) (g : Guarantee) (processId : PID) (count : Option Nat)
+private def _root_.Lynx.Concurrent.Task.Traced {α : Type} (ok : Allowed) (g : Guarantee) (processId : PID) (count : Option Nat)
     (history : List Event) (task : Task α) : Prop :=
-  Result.Traced ok g processId count history task.computation ∧
+  Always.Traced ok g processId count history task.computation ∧
     (∀ wait next, task.wait = some (wait, next) →
-      (∀ reply, Result.Traced ok g processId count history (next reply)) ∧
+      (∀ reply, Always.Traced ok g processId count history (next reply)) ∧
       ∀ domain, wait = .choose domain → ∀ value ∈ domain,
         g.holds processId history (.request processId (.choose domain) (some value)) ∧
-        Result.Traced ok g processId count (.request processId (.choose domain) (some value) :: history)
+        Always.Traced ok g processId count (.request processId (.choose domain) (some value) :: history)
           (next value)) ∧
     Loop.Traced ok g processId task.loop
 
 /-- A task traced from its process's own history in `past`, with as many
 children as its record says, if it counts them. -/
-private def Task.TracedCounted {α : Type} (ok : Allowed) (g : Guarantee) (state : State) (past : List Event)
+private def _root_.Lynx.Concurrent.Task.TracedCounted {α : Type} (ok : Allowed) (g : Guarantee) (state : State) (past : List Event)
     (entry : PID × Task α) : Prop :=
   ∃ count, Task.Traced ok g entry.1 count (ownHistory entry.1 past) entry.2 ∧
     ∀ spawned, count = some spawned → ∀ process, (entry.1, process) ∈ state.processes → process.children = spawned
@@ -286,7 +286,7 @@ but the process's and its next child's, and the process's own children at
 least, whose tasks are traced, whose own events satisfy `g`, which no other
 process's history takes in, and whose receive takes a message delivered
 earlier. -/
-private def Transition.Traced {α : Type} (ok : Allowed) (g : Guarantee) (state : State) (past : List Event)
+private def _root_.Lynx.Concurrent.Transition.Traced {α : Type} (ok : Allowed) (g : Guarantee) (state : State) (past : List Event)
     (processId : PID) (transition : Transition α) : Prop :=
   (∃ except : PID → Prop,
     (∀ other, except other → other = processId ∨
@@ -302,11 +302,11 @@ private def Transition.Traced {α : Type} (ok : Allowed) (g : Guarantee) (state 
     entry.1 = Kernel.append processId [(state.process processId).children + 1]
 
 /-- A step keeping the process with the same count, to a state kept with no exception. -/
-private theorem Transition.traced_proceed {α β : Type} {ok : Allowed} {g : Guarantee} {state next : State}
+private theorem _root_.Lynx.Concurrent.Transition.traced_proceed {α β : Type} {ok : Allowed} {g : Guarantee} {state next : State}
     {past : List Event} (sorted : state.Sorted) {processId : PID} {count : Option Nat}
     (counted : ∀ spawned, count = some spawned → (state.process processId).children = spawned)
     {event : Event} (kept : next.Kept (ok.sentIn (event :: past)) state fun _ => False) {code : Result β}
-    (traced : Result.Traced ok g processId count (ownAfter processId event (ownHistory processId past)) code)
+    (traced : Always.Traced ok g processId count (ownAfter processId event (ownHistory processId past)) code)
     (finish : Except Exception β → Option (Except Exception α)) {loop : Loop β}
     (looped : Loop.Traced ok g processId loop)
     (holds : g.Holds processId (ownHistory processId past) (event.own processId))
@@ -324,16 +324,16 @@ private theorem Transition.traced_proceed {α β : Type} {ok : Allowed} {g : Gua
   rw [same, ← State.process_of_mem sorted mem']
   exact Nat.le_refl _
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Always
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Always
 
 open Lynx
 
 attribute [local instance high] Kernel.pidBEq
 
 /-- An event of one process contributes nothing to another's history. -/
-private theorem Event.own_ne {self other : PID} (different : other ≠ self) :
+private theorem _root_.Lynx.Concurrent.Event.own_ne {self other : PID} (different : other ≠ self) :
     (∀ receiver message, (Event.send self receiver message).own other = []) ∧
     (∀ receiver alias reference message, (Event.monitorSend self receiver alias reference message).own other = []) ∧
     (∀ sender message, (Event.receive self sender message).own other = []) ∧
@@ -352,7 +352,7 @@ private theorem Event.own_ne {self other : PID} (different : other ≠ self) :
   · cases reply <;> simp [Event.own, this]
 
 /-- A request that sends a message is answered at once. -/
-private theorem State.request_sends_reply {β : Type} {state : State} {processId target : PID}
+private theorem _root_.Lynx.Concurrent.State.request_sends_reply {β : Type} {state : State} {processId target : PID}
     {next : Term → Result β} {query : Request} {message : Term} (sends : query.messages processId target message) :
     (∀ waited state', state.request processId next query ≠ .wait waited state') ∧
       ∀ computation state', state.request processId next query ≠ .continue computation state' := by
@@ -360,21 +360,21 @@ private theorem State.request_sends_reply {β : Type} {state : State} {processId
     (try split) <;> (try split) <;> (try split) <;> (try split) <;> simp
 
 /-- A request that waits to choose waits for a choice request. -/
-private theorem State.request_choose {β : Type} {state state' : State} {processId : PID} {next : Term → Result β}
+private theorem _root_.Lynx.Concurrent.State.request_choose {β : Type} {state state' : State} {processId : PID} {next : Term → Result β}
     {query : Request} {domain : List Term}
     (answered : state.request processId next query = .wait (.choose domain) state') : query = .choose domain := by
   cases query <;> simp only [State.request, State.stage] at answered <;> (repeat' split at answered) <;>
     simp_all
 
 /-- A request answered by waiting or continuing is one that defers. -/
-private theorem State.request_defers {β : Type} {state : State} {processId : PID} {next : Term → Result β}
+private theorem _root_.Lynx.Concurrent.State.request_defers {β : Type} {state : State} {processId : PID} {next : Term → Result β}
     {query : Request} (unreplied : ∀ value state', state.request processId next query ≠ .reply value state') :
     query.defers := by
   cases query <;> simp only [Request.defers] <;> simp only [State.request] at unreplied <;>
     (repeat' split at unreplied) <;> simp_all
 
 /-- A request answered at once is not one to choose. -/
-private theorem State.request_replies {β : Type} {state state' : State} {processId : PID} {next : Term → Result β}
+private theorem _root_.Lynx.Concurrent.State.request_replies {β : Type} {state state' : State} {processId : PID} {next : Term → Result β}
     {query : Request} {value : Term}
     (answered : state.request processId next query = .reply value state') : query.replies value := by
   cases query <;> simp only [Request.replies]
@@ -384,9 +384,9 @@ private theorem Guarantee.holds_single {g : Guarantee} {self : PID} {history : L
     g.Holds self history [event] ↔ g.holds self history event := by
   simp [Guarantee.Holds]
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Always
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Always
 
 open Lynx
 
@@ -394,7 +394,7 @@ attribute [local instance high] Kernel.pidBEq
 
 /-- A state reached by a request with any continuation, kept as by one with a
 continuation that only exhausts. -/
-private theorem State.Kept.requestAlike {β : Type} {ok : Allowed} {base state : State} {except : PID → Prop}
+private theorem _root_.Lynx.Concurrent.State.Kept.requestAlike {β : Type} {ok : Allowed} {base state : State} {except : PID → Prop}
     (good : state.Kept ok base except) {processId : PID} {next : Term → Result β} {query : Request}
     (allowed : ∀ state, query.states state → ok processId state)
     (sends : ∀ target message, query.messages processId target message → ok.receives target message)
@@ -415,12 +415,12 @@ private theorem State.Kept.requestAlike {β : Type} {ok : Allowed} {base state :
       | trivial
 
 /-- A process's own request step, traced. -/
-private theorem Task.traced_request {α β : Type} {ok : Allowed} {g : Guarantee} {state : State}
+private theorem _root_.Lynx.Concurrent.Task.traced_request {α β : Type} {ok : Allowed} {g : Guarantee} {state : State}
     {past : List Event} (good : ∀ event : Event, state.Publishes (ok.sentIn (event :: past)))
     (sorted : state.Sorted) {processId : PID} {count : Option Nat}
     (counted : ∀ spawned, count = some spawned → (state.process processId).children = spawned)
     {query : Request} {next : Term → Result β}
-    (code : Result.Traced ok g processId count (ownHistory processId past) (.request query next))
+    (code : Always.Traced ok g processId count (ownHistory processId past) (.request query next))
     {finish : Except Exception β → Option (Except Exception α)} {loop : Loop β}
     (looped : Loop.Traced ok g processId loop)
     {transition : Transition α} (mem : transition ∈ (⟨.request query next, finish, none, loop⟩ : Task α).own state processId) :
@@ -514,7 +514,7 @@ private theorem Task.traced_request {α β : Type} {ok : Allowed} {g : Guarantee
       have unchanged : ownAfter processId (.request processId query none) (ownHistory processId past) =
           ownHistory processId past := rfl
       refine ⟨⟨count, ⟨?_, ?_, looped⟩, counted_of_steady sorted kept.2 id counted⟩, fun process mem _ => ?_⟩
-      · show Result.Traced ok g processId count (ownHistory processId (_ :: past)) (.request query next)
+      · show Always.Traced ok g processId count (ownHistory processId (_ :: past)) (.request query next)
         rw [ownHistory_cons, unchanged, history]
         exact .request states messages unlooped guarantee code
       · simp only [Option.some.injEq, Prod.mk.injEq]
@@ -542,10 +542,10 @@ private theorem Task.traced_request {α β : Type} {ok : Allowed} {g : Guarantee
         (ownHistory processId past) =
         .request processId (.iterate fuel argument) (some argument) :: ownHistory processId past := by
       simp [ownAfter, Event.own, Request.isPersistentAwait]
-    have idle : ∀ history', Result.Traced ok g processId none history' (Loop.idle : Result β) := fun _ =>
+    have idle : ∀ history', Always.Traced ok g processId none history' (Loop.idle : Result β) := fun _ =>
       .request (fun _ found => by cases found) (fun _ _ found => by cases found) (fun _ _ same => by cases same)
         (fun _ mem => by cases mem) fun _ _ _ => .error
-    have continued : Result.Traced ok g processId none
+    have continued : Always.Traced ok g processId none
           (ownAfter processId (.request processId (.iterate fuel argument) (some argument)) (ownHistory processId past))
           (loop.continue (.iterate fuel argument) next argument).1 ∧
         Loop.Traced ok g processId (loop.continue (.iterate fuel argument) next argument).2 := by
@@ -565,16 +565,16 @@ private theorem Task.traced_request {α β : Type} {ok : Allowed} {g : Guarantee
       (by simpa [Event.own, Request.isPersistentAwait, Guarantee.Holds] using guarantee)
       (fun other different => (Event.own_ne different).2.2.2.2.2.1 _ _) fun _ _ _ same => by cases same
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Always
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Always
 
 open Lynx
 
 attribute [local instance high] Kernel.pidBEq
 
 /-- A process that returns or raises, traced: it takes no event of its own. -/
-private theorem Task.traced_returned {α γ : Type} {ok : Allowed} {g : Guarantee} {state : State}
+private theorem _root_.Lynx.Concurrent.Task.traced_returned {α γ : Type} {ok : Allowed} {g : Guarantee} {state : State}
     {past : List Event} (good : ∀ event : Event, state.Publishes (ok.sentIn (event :: past)))
     (finish : Except Exception γ → Option (Except Exception α)) (processId : PID)
     (reason : Term) (result : Except Exception γ) :
@@ -590,7 +590,7 @@ private theorem Task.traced_returned {α γ : Type} {ok : Allowed} {g : Guarante
   exact (base.stop processId reason rfl).publishRecorded (base.process processId).1
 
 /-- A process's own step, traced, when the child it may spawn has no history yet. -/
-private theorem Task.traced_own {α : Type} {ok : Allowed} {g : Guarantee} {state : State} {past : List Event}
+private theorem _root_.Lynx.Concurrent.Task.traced_own {α : Type} {ok : Allowed} {g : Guarantee} {state : State} {past : List Event}
     (good : ∀ event : Event, state.Publishes (ok.sentIn (event :: past)))
     (current : state.Publishes (ok.sentIn past))
     (sorted : state.Sorted) {processId : PID} {task : Task α} {count : Option Nat}
@@ -665,7 +665,7 @@ private theorem Task.traced_own {α : Type} {ok : Allowed} {g : Guarantee} {stat
     simp only [List.mem_cons, List.mem_nil_iff, or_false]
     rintro entry (rfl | rfl)
     · refine ⟨⟨count.map (· + 1), ⟨?_, by simp, looped⟩, fun spawned found process mem => ?_⟩, fun process mem _ => ?_⟩
-      · show Result.Traced ok g processId _ (ownHistory processId (_ :: past)) _
+      · show Always.Traced ok g processId _ (ownHistory processId (_ :: past)) _
         rw [ownHistory_cons, own]
         exact next _
       · rw [spawnWith_children current processId _ mem]
@@ -678,7 +678,7 @@ private theorem Task.traced_own {α : Type} {ok : Allowed} {g : Guarantee} {stat
         exact Nat.le_succ _
     · refine ⟨⟨none, ⟨?_, by simp [Task.child], by cases loop <;> trivial⟩, fun _ found => by cases found⟩,
         fun _ _ same => absurd same.symm parent⟩
-      show Result.Traced ok g _ _ (ownHistory childPid (_ :: past)) _
+      show Always.Traced ok g _ _ (ownHistory childPid (_ :: past)) _
       rw [ownHistory_cons, show ownAfter childPid (.spawn processId childPid) (ownHistory childPid past) =
         ownHistory childPid past by simp [ownAfter, (Event.own_ne (Ne.symm parent)).2.2.2.2.1 childPid], unborn]
       simp only [Task.child, Kernel.append_eq]
@@ -725,15 +725,15 @@ private theorem Task.traced_own {α : Type} {ok : Allowed} {g : Guarantee} {stat
   | iterate unknown guarantee carried next =>
     exact Task.traced_request good sorted counted (.iterate unknown guarantee carried next) looped mem
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Always
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Always
 
 open Lynx
 
 attribute [local instance high] Kernel.pidBEq
 
-private theorem Task.traced_handle {α : Type} {ok : Allowed} {g : Guarantee} {state : State} {past : List Event}
+private theorem _root_.Lynx.Concurrent.Task.traced_handle {α : Type} {ok : Allowed} {g : Guarantee} {state : State} {past : List Event}
     (good : ∀ event : Event, state.Publishes (ok.sentIn (event :: past)))
     (sorted : state.Sorted) {processId : PID} {task : Task α} {count : Option Nat}
     (present : (processId, state.process processId) ∈ state.processes)
@@ -773,7 +773,7 @@ private theorem Task.traced_handle {α : Type} {ok : Allowed} {g : Guarantee} {s
         rintro entry' rfl
         refine ⟨⟨count, ⟨?_, by simp, code.2.2⟩, counted_of_steady sorted (handled fun _ => False).2 id counted⟩,
           fun process mem _ => ?_⟩
-        · show Result.Traced ok g processId count (ownHistory processId (_ :: past)) _
+        · show Always.Traced ok g processId count (ownHistory processId (_ :: past)) _
           rw [ownHistory_cons, unchanged]
           exact (code.2.1 _ _ rfl).1 _
         · obtain ⟨before, mem', same⟩ := (handled fun _ => False).2 _ _ id mem
@@ -794,7 +794,7 @@ private theorem Task.traced_handle {α : Type} {ok : Allowed} {g : Guarantee} {s
           rw [same, ← State.process_of_mem sorted mem']
           exact Nat.le_refl _
 
-private theorem Task.traced_choices {α : Type} {ok : Allowed} {g : Guarantee} {state : State} {past : List Event}
+private theorem _root_.Lynx.Concurrent.Task.traced_choices {α : Type} {ok : Allowed} {g : Guarantee} {state : State} {past : List Event}
     (good : ∀ event : Event, state.Publishes (ok.sentIn (event :: past))) (sorted : state.Sorted)
     {processId : PID} {task : Task α} {count : Option Nat}
     (code : Task.Traced ok g processId count (ownHistory processId past) task)
@@ -812,7 +812,7 @@ private theorem Task.traced_choices {α : Type} {ok : Allowed} {g : Guarantee} {
       (fun other different => (Event.own_ne different).2.2.2.2.2.1 _ _) fun _ _ _ same => by cases same
   · simp at mem
 
-private theorem Task.traced_transitions {α : Type} {ok : Allowed} {g : Guarantee} {state : State}
+private theorem _root_.Lynx.Concurrent.Task.traced_transitions {α : Type} {ok : Allowed} {g : Guarantee} {state : State}
     {past : List Event} (good : ∀ event : Event, state.Publishes (ok.sentIn (event :: past)))
     (current : state.Publishes (ok.sentIn past)) (sorted : state.Sorted) {processId : PID} {task : Task α}
     {count : Option Nat} (present : (processId, state.process processId) ∈ state.processes)
@@ -827,9 +827,9 @@ private theorem Task.traced_transitions {α : Type} {ok : Allowed} {g : Guarante
   · exact Task.traced_handle good sorted present code counted mem
   · exact Task.traced_choices good sorted code counted mem
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Always
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Always
 
 open Lynx
 
@@ -854,17 +854,17 @@ private def OwnersFresh {α : Type} (state : State) (tasks : List (PID × Task �
 own events so far satisfied `g`, whose receives took messages delivered
 earlier, whose states keep what `ok` allows of messages delivered, and whose
 tasks are traced from their own histories. -/
-private def Config.TracedInv {α : Type} (ok : Allowed) (g : Guarantee) (elapsed : PID → Nat → Nat)
+private def _root_.Lynx.Concurrent.Config.TracedInv {α : Type} (ok : Allowed) (g : Guarantee) (elapsed : PID → Nat → Nat)
     (past : List Event) (config : Config α) : Prop :=
   config.Within elapsed ∧ config.Fresh ∧ (∀ processId, g.Valid processId (ownHistory processId past)) ∧
     Causal past ∧ match config with
   | .start env computation _ _ =>
-      Result.Traced ok g env.currentPid (some 0) [] computation ∧ StartsAs env.currentPid computation ∧
+      Always.Traced ok g env.currentPid (some 0) [] computation ∧ StartsAs env.currentPid computation ∧
         (∀ state, env.recorded = some state → ok env.currentPid state) ∧ ∀ processId, ownHistory processId past = []
   | .running state tasks _ _ => state.Publishes (ok.sentIn past) ∧
       (∀ entry ∈ tasks, Task.TracedCounted ok g state past entry) ∧ OwnersFresh state tasks past
 
-private theorem Task.TracedCounted.steady {α : Type} {ok : Allowed} {g : Guarantee} {state next : State}
+private theorem _root_.Lynx.Concurrent.Task.TracedCounted.steady {α : Type} {ok : Allowed} {g : Guarantee} {state next : State}
     {past past' : List Event} {except : PID → Prop} {entry : PID × Task α}
     (counted : Task.TracedCounted ok g state past entry) (steady : State.Steady state next except)
     (kept : ¬except entry.1) (same : ownHistory entry.1 past' = ownHistory entry.1 past) :
@@ -874,7 +874,7 @@ private theorem Task.TracedCounted.steady {α : Type} {ok : Allowed} {g : Guaran
   obtain ⟨before, mem', same⟩ := steady _ _ kept mem
   rw [same]; exact children _ found _ mem'
 
-private theorem Task.TracedCounted.normalize {α : Type} {ok : Allowed} {g : Guarantee} {state : State}
+private theorem _root_.Lynx.Concurrent.Task.TracedCounted.normalize {α : Type} {ok : Allowed} {g : Guarantee} {state : State}
     {past : List Event} {entry : PID × Task α} (counted : Task.TracedCounted ok g state past entry) :
     Task.TracedCounted ok g state.normalize past entry := by
   obtain ⟨count, code, children⟩ := counted
@@ -948,9 +948,9 @@ private theorem OwnersFresh.step {α : Type} {state : State} {before after : Lis
     · exact owners owner had entry old index lt extended
     · exact fresh.2.2.1 entry old _ mine index lt extended
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Always
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Always
 
 open Lynx
 
@@ -958,13 +958,13 @@ attribute [local instance high] Kernel.pidBEq
 
 /-- A state that keeps what `ok` allows of messages delivered keeps it after
 any later event. -/
-private theorem State.Publishes.sentLater {ok : Allowed} {state : State} {past : List Event}
+private theorem _root_.Lynx.Concurrent.State.Publishes.sentLater {ok : Allowed} {state : State} {past : List Event}
     (good : state.Publishes (ok.sentIn past)) (event : Event) : state.Publishes (ok.sentIn (event :: past)) :=
   good.weaken (fun _ _ found => found) fun _ _ found => ⟨found.1, found.2.cons event⟩
 
 /-- A step that changes no task keeps the invariant, given what it keeps of
 the state. -/
-private theorem Config.traced_steady {α : Type} {ok : Allowed} {g : Guarantee} {state next : State}
+private theorem _root_.Lynx.Concurrent.Config.traced_steady {α : Type} {ok : Allowed} {g : Guarantee} {state next : State}
     {tasks : List (PID × Task α)} {past : List Event} {event : Event} (sorted : state.Sorted)
     (none : ∀ processId, event.own processId = [])
     (kept : next.Kept (ok.sentIn (event :: past)) state fun _ => False)
@@ -982,7 +982,7 @@ private theorem Config.traced_steady {α : Type} {ok : Allowed} {g : Guarantee} 
   exact owners owner nonempty entry mem index lt extended
 
 /-- Every step keeps the invariant. -/
-private theorem Config.traced_step {α : Type} {ok : Allowed} {g : Guarantee} {elapsed : PID → Nat → Nat}
+private theorem _root_.Lynx.Concurrent.Config.traced_step {α : Type} {ok : Allowed} {g : Guarantee} {elapsed : PID → Nat → Nat}
     {past : List Event} {first next : Config α} {event : Event}
     (good : first.TracedInv ok g elapsed past) (step : Step first event next) :
     next.TracedInv ok g elapsed (event :: past) := by
@@ -1031,7 +1031,7 @@ private theorem Config.traced_step {α : Type} {ok : Allowed} {g : Guarantee} {e
         · simp only [List.mem_singleton]
           rintro entry rfl
           refine ⟨some 0, ⟨?_, by simp [Task.root], trivial⟩, fun spawned found process mem => ?_⟩
-          · show Result.Traced ok g env.currentPid (some 0) (ownHistory env.currentPid _) _
+          · show Always.Traced ok g env.currentPid (some 0) (ownHistory env.currentPid _) _
             rw [internal]
             constructor <;> assumption
           · simp only [State.initial, List.mem_singleton, Prod.mk.injEq] at mem
@@ -1142,7 +1142,7 @@ private theorem Config.traced_step {α : Type} {ok : Allowed} {g : Guarantee} {e
         (State.Kept.refl (current.sentLater _) _).commit (aliveOf fresh')
 
 /-- The invariant along a run, after a history of its earlier events. -/
-private theorem Run.tracedInv {α : Type} {ok : Allowed} {g : Guarantee} {elapsed : PID → Nat → Nat}
+private theorem _root_.Lynx.Concurrent.Run.tracedInv {α : Type} {ok : Allowed} {g : Guarantee} {elapsed : PID → Nat → Nat}
     {first last : Config α} {events : List Event} (run : Run first events last) :
     ∀ {past : List Event}, first.TracedInv ok g elapsed past →
       last.TracedInv ok g elapsed (events.reverse ++ past) := by
@@ -1153,11 +1153,11 @@ private theorem Run.tracedInv {α : Type} {ok : Allowed} {g : Guarantee} {elapse
     have := ih (Config.traced_step good step)
     simpa [List.reverse_cons, List.append_assoc] using this
 
-/-- Every run from code traced from no history (`Result.Traced`) has every own
+/-- Every run from code traced from no history (`Always.Traced`) has every own
 event of every process satisfy `g` at the process's own history before it, and
 every message received delivered by an earlier event. -/
-theorem Run.traced {α : Type} {ok : Allowed} {g : Guarantee} {env : Environment} {computation : Result α}
-    {elapsed : PID → Nat → Nat} (code : Result.Traced ok g env.currentPid (some 0) [] computation)
+theorem _root_.Lynx.Concurrent.Run.traced {α : Type} {ok : Allowed} {g : Guarantee} {env : Environment} {computation : Result α}
+    {elapsed : PID → Nat → Nat} (code : Always.Traced ok g env.currentPid (some 0) [] computation)
     (starts : StartsAs env.currentPid computation)
     (recorded : ∀ state, env.recorded = some state → ok env.currentPid state)
     {events : List Event} {last : Config α} (run : Run (.start env computation elapsed) events last) :
@@ -1168,58 +1168,58 @@ theorem Run.traced {α : Type} {ok : Allowed} {g : Guarantee} {env : Environment
   simp only [List.append_nil] at last
   exact ⟨last.2.2.1, last.2.2.2.1⟩
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Always
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Always
 
-/-- Traced code (`Result.Traced`) that spawns or loops in none of its own
+/-- Traced code (`Always.Traced`) that spawns or loops in none of its own
 steps, returning only values `returns` holds of, and raising only exceptions
 `raising` holds of, at the own history it ends with. -/
-inductive _root_.Lynx.Result.Returns (ok : Allowed) (g : Guarantee) :
+inductive Returns (ok : Allowed) (g : Guarantee) :
     (self : PID) → (history : List Event) → {β : Type} → (List Event → β → Prop) →
       (List Event → Exception → Prop) → Result β → Prop where
   | ok {self : PID} {history : List Event} {β : Type} {returns : List Event → β → Prop}
       {raising : List Event → Exception → Prop} {value : β}
-      (returned : returns history value) : Result.Returns ok g self history returns raising (.ok value)
+      (returned : returns history value) : Returns ok g self history returns raising (.ok value)
   | error {self : PID} {history : List Event} {β : Type} {returns : List Event → β → Prop}
       {raising : List Event → Exception → Prop} {exception : Exception}
       (raised : raising history exception) :
-      Result.Returns ok g self history returns raising (.error (α := β) exception)
+      Returns ok g self history returns raising (.error (α := β) exception)
   | get (next : ∀ env : Environment, env.currentPid = self → (∀ state, env.recorded = some state → ok self state) →
-      Result.Returns ok g self history returns raising (continuation env)) :
-      Result.Returns ok g self history returns raising (.get continuation)
+      Returns ok g self history returns raising (continuation env)) :
+      Returns ok g self history returns raising (.get continuation)
   | set (recorded : ∀ state, env.recorded = some state → ok self state)
-      (next : Result.Returns ok g self history returns raising continuation) :
-      Result.Returns ok g self history returns raising (.set env continuation)
+      (next : Returns ok g self history returns raising continuation) :
+      Returns ok g self history returns raising (.set env continuation)
   | send (sent : ok.receives destination message)
       (guarantee : g.holds self history (.send self destination message))
-      (next : Result.Returns ok g self (.send self destination message :: history) returns raising continuation) :
-      Result.Returns ok g self history returns raising (.send destination message continuation)
+      (next : Returns ok g self (.send self destination message :: history) returns raising continuation) :
+      Returns ok g self history returns raising (.send destination message continuation)
   | receive {self : PID} {history : List Event} {β γ : Type} {returns : List Event → β → Prop}
       {raising : List Event → Exception → Prop} {timeout : ReceiveTimeout}
       {select : Environment → Sender → Term → Option γ} {continuation : Option γ → Result β}
       (guarantee : ∀ sender message, ok.receives self message → g.holds self history (.receive self sender message))
       (next : ∀ env sender message value, env.currentPid = self → ok.receives self message →
         select env sender message = some value →
-        Result.Returns ok g self (.receive self sender message :: history) returns raising (continuation (some value)))
+        Returns ok g self (.receive self sender message :: history) returns raising (continuation (some value)))
       (timeoutGuarantee : g.holds self history (.timeout self))
-      (timedOut : Result.Returns ok g self (.timeout self :: history) returns raising (continuation none)) :
-      Result.Returns ok g self history returns raising (.receive timeout select continuation)
+      (timedOut : Returns ok g self (.timeout self :: history) returns raising (continuation none)) :
+      Returns ok g self history returns raising (.receive timeout select continuation)
   | request (states : ∀ state, query.states state → ok self state)
       (messages : ∀ target message, query.messages self target message → ok.receives target message)
       (unlooped : ∀ fuel argument, query ≠ .iterate fuel argument)
       (guarantee : ∀ reply, query.replies reply → g.Holds self history ((Event.request self query (some reply)).own self))
       (next : ∀ reply history', (history' = history ∧ query.defers ∨
           history' = ownAfter self (.request self query (some reply)) history) →
-        Result.Returns ok g self history' returns raising (continuation reply)) :
-      Result.Returns ok g self history returns raising (.request query continuation)
+        Returns ok g self history' returns raising (continuation reply)) :
+      Returns ok g self history returns raising (.request query continuation)
 
 /-- Code that spawns nothing returns anything at any history, for a process
 whose every event `g` holds of. -/
 theorem _root_.Lynx.Result.Childless.returns {ok : Allowed} {g : Guarantee} {self : PID} {β : Type}
     {code : Result β} (childless : Result.Childless ok self code) (holds : ∀ history event, g.holds self history event)
     (history : List Event) :
-    Result.Returns ok g self history (fun _ _ => True) (fun _ _ => True) code := by
+    Returns ok g self history (fun _ _ => True) (fun _ _ => True) code := by
   have all : ∀ history events, g.Holds self history events := by
     intro history events
     induction events generalizing history with
@@ -1238,9 +1238,9 @@ theorem _root_.Lynx.Result.Childless.returns {ok : Allowed} {g : Guarantee} {sel
   | request states messages unlooped _ ih =>
     exact .request states messages unlooped (fun _ _ => all _ _) fun reply history' _ => ih reply _
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Always
 
-namespace Lynx.Result.Returns
+namespace Lynx.Concurrent.Always.Returns
 
 open Lynx.Concurrent
 
@@ -1249,9 +1249,9 @@ variable {ok : Allowed} {g : Guarantee} {self : PID}
 /-- Code that returns at some history, followed by traced code from it. -/
 theorem traced {β γ : Type} {history : List Event} {returns : List Event → β → Prop}
     {raising : List Event → Exception → Prop} {code : Result β} {next : β → Result γ} {count : Option Nat}
-    (first : Result.Returns ok g self history returns raising code)
-    (rest : ∀ history' value, returns history' value → Result.Traced ok g self count history' (next value)) :
-    Result.Traced ok g self count history (Result.bind code next) := by
+    (first : Returns ok g self history returns raising code)
+    (rest : ∀ history' value, returns history' value → Always.Traced ok g self count history' (next value)) :
+    Always.Traced ok g self count history (Result.bind code next) := by
   induction first with
   | ok returned => exact rest _ _ returned
   | error => exact .error
@@ -1266,9 +1266,9 @@ theorem traced {β γ : Type} {history : List Event} {returns : List Event → �
 
 theorem bind {β γ : Type} {history : List Event} {returns : List Event → β → Prop}
     {returns' : List Event → γ → Prop} {raising : List Event → Exception → Prop} {code : Result β}
-    {next : β → Result γ} (first : Result.Returns ok g self history returns raising code)
-    (rest : ∀ history' value, returns history' value → Result.Returns ok g self history' returns' raising (next value)) :
-    Result.Returns ok g self history returns' raising (Result.bind code next) := by
+    {next : β → Result γ} (first : Returns ok g self history returns raising code)
+    (rest : ∀ history' value, returns history' value → Returns ok g self history' returns' raising (next value)) :
+    Returns ok g self history returns' raising (Result.bind code next) := by
   induction first with
   | ok returned => exact rest _ _ returned
   | error raised => exact .error raised
@@ -1284,11 +1284,11 @@ theorem bind {β γ : Type} {history : List Event} {returns : List Event → β 
 /-- Handling the exceptions of code with a handler, which `Exception.exhausted` skips. -/
 theorem handle {β : Type} {history : List Event} {returns : List Event → β → Prop}
     {raising raising' : List Event → Exception → Prop} {code : Result β} {handler : Exception → Result β}
-    (first : Result.Returns ok g self history returns raising code)
+    (first : Returns ok g self history returns raising code)
     (exhausted : ∀ history', raising history' .exhausted → raising' history' .exhausted)
     (handled : ∀ history' exception, exception ≠ .exhausted → raising history' exception →
-      Result.Returns ok g self history' returns raising' (handler exception)) :
-    Result.Returns ok g self history returns raising' (Result.handle code handler) := by
+      Returns ok g self history' returns raising' (handler exception)) :
+    Returns ok g self history returns raising' (Result.handle code handler) := by
   induction first with
   | ok returned => exact .ok returned
   | error raised =>
@@ -1310,12 +1310,12 @@ theorem handle {β : Type} {history : List Event} {returns : List Event → β �
 theorem tryWith {β γ : Type} {history : List Event} {returns : List Event → β → Prop}
     {returns' : List Event → γ → Prop} {raising raising' : List Event → Exception → Prop}
     {code : Result β} {next : β → Result γ} {handler : Exception → Result γ}
-    (first : Result.Returns ok g self history returns raising code)
+    (first : Returns ok g self history returns raising code)
     (exhausted : ∀ history', raising history' .exhausted → raising' history' .exhausted)
-    (rest : ∀ history' value, returns history' value → Result.Returns ok g self history' returns' raising' (next value))
+    (rest : ∀ history' value, returns history' value → Returns ok g self history' returns' raising' (next value))
     (handled : ∀ history' exception, exception ≠ .exhausted → raising history' exception →
-      Result.Returns ok g self history' returns' raising' (handler exception)) :
-    Result.Returns ok g self history returns' raising' (Result.tryWith code next handler) := by
+      Returns ok g self history' returns' raising' (handler exception)) :
+    Returns ok g self history returns' raising' (Result.tryWith code next handler) := by
   unfold Result.tryWith
   refine bind (returns := fun history' reply => match reply with
       | .ok value => returns history' value
@@ -1330,8 +1330,8 @@ theorem tryWith {β γ : Type} {history : List Event} {returns : List Event → 
 /-- Code that returns is traced, at any count. -/
 theorem toTraced {β : Type} {history : List Event} {returns : List Event → β → Prop}
     {raising : List Event → Exception → Prop} {code : Result β} {count : Option Nat}
-    (first : Result.Returns ok g self history returns raising code) :
-    Result.Traced ok g self count history code := by
+    (first : Returns ok g self history returns raising code) :
+    Always.Traced ok g self count history code := by
   induction first with
   | ok => exact .ok
   | error => exact .error
@@ -1345,11 +1345,11 @@ theorem toTraced {β : Type} {history : List Event} {returns : List Event → β
 theorem tryWithTraced {β γ : Type} {history : List Event} {returns : List Event → β → Prop}
     {raising : List Event → Exception → Prop} {code : Result β} {next : β → Result γ}
     {handler : Exception → Result γ} {count : Option Nat}
-    (first : Result.Returns ok g self history returns raising code)
-    (rest : ∀ history' value, returns history' value → Result.Traced ok g self count history' (next value))
+    (first : Returns ok g self history returns raising code)
+    (rest : ∀ history' value, returns history' value → Always.Traced ok g self count history' (next value))
     (handled : ∀ history' exception, exception ≠ .exhausted → raising history' exception →
-      Result.Traced ok g self count history' (handler exception)) :
-    Result.Traced ok g self count history (Result.tryWith code next handler) := by
+      Always.Traced ok g self count history' (handler exception)) :
+    Always.Traced ok g self count history (Result.tryWith code next handler) := by
   unfold Result.tryWith
   refine traced (raising := raising) (returns := fun history' reply => match reply with
       | .ok value => returns history' value
@@ -1365,10 +1365,10 @@ theorem tryWithTraced {β γ : Type} {history : List Event} {returns : List Even
 /-- Code returns and raises what any laxer predicates allow. -/
 theorem weaken {β : Type} {history : List Event} {returns returns' : List Event → β → Prop}
     {raising raising' : List Event → Exception → Prop} {code : Result β}
-    (first : Result.Returns ok g self history returns raising code)
+    (first : Returns ok g self history returns raising code)
     (returned : ∀ history' value, returns history' value → returns' history' value)
     (raised : ∀ history' exception, raising history' exception → raising' history' exception) :
-    Result.Returns ok g self history returns' raising' code := by
+    Returns ok g self history returns' raising' code := by
   induction first with
   | ok holds => exact .ok (returned _ _ holds)
   | error holds => exact .error (raised _ _ holds)
@@ -1388,14 +1388,14 @@ theorem ofExcept {β : Type} {history : List Event} {returns : List Event → β
     {raising : List Event → Exception → Prop} {reply : Except Exception β}
     (returned : ∀ value, reply = .ok value → returns history value)
     (raised : ∀ exception, reply = .error exception → raising history exception) :
-    Result.Returns ok g self history returns raising (Result.ofExcept reply) := by
+    Returns ok g self history returns raising (Result.ofExcept reply) := by
   cases reply with
   | ok value => exact .ok (returned value rfl)
   | error exception => exact .error (raised exception rfl)
 
-end Lynx.Result.Returns
+end Lynx.Concurrent.Always.Returns
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Always
 
 open Lynx
 
@@ -1466,9 +1466,9 @@ theorem own_mem_ownHistory {self : PID} {event global : Event} {middle earlier :
   rw [same, ownHistory_cons, ownAfter]
   exact List.mem_append_right _ (List.mem_append_left _ (List.mem_reverse.mpr mem))
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Always
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Always
 
 open Lynx
 
@@ -1561,9 +1561,9 @@ theorem received_delivered {past later earlier : List Event} {self : PID} {sende
   · obtain ⟨later', earlier', rfl⟩ := List.append_of_mem mem
     exact ⟨later', delivering, earlier', rfl, delivers⟩
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Always
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Always
 
 open Lynx
 
@@ -1708,4 +1708,4 @@ variable {self : PID} {message : Term}
     · exact ⟨sender, .inl rfl⟩
     · exact ⟨sender, .inr mem⟩
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Always

@@ -142,9 +142,9 @@ error: lynx_counterexample found no run where a server records a state that brea
 Delivering the messages each server received in runs of the law to the states it waited in:
   * counter keeps its invariant handling each of the 6 messages it received in each of the 7 states it waited in (42 pairs).
 So the invariants look inductive over the messages the clients send. What may remain:
-  * the proof: Lynx.Servers.invariably_root with these invariants, showing that each server's init/1 establishes its invariant and that each of its callbacks keeps it, from any state that satisfies it and for any message (Lynx.Servers.GenServer.Keeps),
+  * the proof: Lynx.Concurrent.Invariably.root with these invariants, showing that each server's init/1 establishes its invariant and that each of its callbacks keeps it, from any state that satisfies it and for any message (Lynx.Concurrent.Invariably.Server.Keeps),
   * a state no run reached that satisfies an invariant, from which a callback breaks it: then prove a stronger invariant that excludes such states and implies the law's,
-  * a message no run sent at these bounds, from which a callback may break an invariant: the proof must handle it too, or restrict what the server receives with Lynx.Servers.invariably_of_receives when the clients never send it,
+  * a message no run sent at these bounds, from which a callback may break an invariant: the proof must handle it too, or restrict what the server receives with Lynx.Concurrent.Invariably.of_receives when the clients never send it,
   * or the law fails in a run with more clients or turns than the bounds explored, which went up to 3 clients of each role, each taking up to 2 turns.
 -/
 #guard_msgs in
@@ -213,7 +213,7 @@ error: lynx_counterexample found no run where the law's always: does not hold, e
   * 3 clients of each role, each taking up to 1 turn: 321 configurations
   * 3 clients of each role, each taking up to 2 turns: 527 configurations
 So what may remain:
-  * the proof: Lynx.Servers.always_of_traced, with what each process guarantees of its own events, and what they imply at a point of a run,
+  * the proof: Lynx.Concurrent.Always.of_traced, with what each process guarantees of its own events, and what they imply at a point of a run,
   * or the law fails in a run with more clients or turns than the bounds explored, which went up to 3 clients of each role, each taking up to 2 turns.
 -/
 #guard_msgs in

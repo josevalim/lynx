@@ -14,9 +14,9 @@ before, when its callbacks keep an invariant of its own history and state
 (`GenServer.TracedKeeps`). Facts relating processes then follow from the
 messages between them (`Lynx.Concurrent.Run.traced`). -/
 
-namespace Lynx.Servers.GenServer
+namespace Lynx.Concurrent.Always
 
-open Lynx Lynx.Concurrent Erlang.erlang
+open Lynx Lynx.Concurrent Lynx.Servers.GenServer Erlang.erlang
 
 /-- Whether an event may deliver a message (`Lynx.Concurrent.Event.Delivers`):
 a send, through an alias or not, a timer, or a request about a table, which may
@@ -90,7 +90,7 @@ loop gives it: one `ok` allows it to receive, other than a call or a cast. -/
 /-- A return of `handle_cast/2`, `handle_info/2` or `handle_continue/2` that
 keeps `invariant` of any state it continues or stops with, at the history it
 returns at, and whose action handles only a message it may be given. -/
-@[expose] def TracedInfoReturn (ok : Allowed) (self : PID) (invariant : List Event → Term → Prop)
+@[expose] def Server.InfoReturn (ok : Allowed) (self : PID) (invariant : List Event → Term → Prop)
     (history : List Event) : Term → Prop
   | .tuple ⟨[.atom "noreply", state]⟩ => invariant history state
   | .tuple ⟨[.atom "noreply", state, returned]⟩ =>
@@ -102,7 +102,7 @@ returns at, and whose action handles only a message it may be given. -/
 the server may send to `caller`: from the history it returns at, extended by
 events that deliver nothing (`Quietly`), where the invariant holds, or, as it
 stops, from any history. -/
-@[expose] def TracedCallOnly (ok : Allowed) (g : Guarantee) (self : PID) (invariant : List Event → Term → Prop)
+@[expose] def Server.CallOnly (ok : Allowed) (g : Guarantee) (self : PID) (invariant : List Event → Term → Prop)
     (caller : Term) (history : List Event) : Term → Prop
   | .tuple ⟨[.atom "reply", reply, state]⟩ => invariant history state ∧
       ∀ history', Quietly history history' → invariant history' state →
@@ -115,10 +115,10 @@ stops, from any history. -/
       ∀ history', ReplyOk g self invariant history' state caller reply
   | _ => True
 
-/-- A return of `handle_call/3` from `caller`, traced (`TracedCallOnly`). -/
-@[expose] def TracedCallReturn (ok : Allowed) (g : Guarantee) (self : PID) (invariant : List Event → Term → Prop)
+/-- A return of `handle_call/3` from `caller`, traced (`Server.CallOnly`). -/
+@[expose] def Server.CallReturn (ok : Allowed) (g : Guarantee) (self : PID) (invariant : List Event → Term → Prop)
     (caller : Term) (history : List Event) (returned : Term) : Prop :=
-  TracedInfoReturn ok self invariant history returned ∧ TracedCallOnly ok g self invariant caller history returned
+  Server.InfoReturn ok self invariant history returned ∧ Server.CallOnly ok g self invariant caller history returned
 
 /-- What a callback may raise: anything, throwing only a value `returns`
 holds of, as a thrown value is the callback's return. -/
@@ -127,7 +127,7 @@ holds of, as a thrown value is the callback's return. -/
 
 /-- What a server's action delivers: a message it may be given (`Injected`),
 or `timeout`. -/
-@[expose] def TracedDelivers (ok : Allowed) (self : PID) : Action → Prop
+@[expose] def Server.Delivers (ok : Allowed) (self : PID) : Action → Prop
   | .message message => Injected ok self message
   | .timeout _ => ok.receives self (.atom "timeout")
   | _ => True
@@ -139,7 +139,7 @@ sends from a callback's return. Each callback is traced from a history and
 state the invariant holds of, given the message it handles, received last
 when it is a call or a cast, and returns or throws what keeps the invariant. The server
 carries exactly such states and actions between the turns of its loop. -/
-structure TracedKeeps (ok : Allowed) (g : Guarantee) (processId : PID) (callbacks : Callbacks)
+structure Server.Keeps (ok : Allowed) (g : Guarantee) (processId : PID) (callbacks : Callbacks)
     (invariant : List Event → Term → Prop) : Prop where
   allowed : ∀ history state, invariant history state → ok processId state
   /-- The server replies `{Tag, Reply}` to the callers `{To, Tag}` it was asked by. -/
@@ -148,34 +148,34 @@ structure TracedKeeps (ok : Allowed) (g : Guarantee) (processId : PID) (callback
   stable : ∀ history state event, invariant history state → sendsMessage event = false →
     invariant (event :: history) state
   carries : ∀ history argument, g.iterates processId history argument ↔
-    ∃ state action, argument = .tuple #[state, action.toTerm] ∧ invariant history state ∧ TracedDelivers ok processId action
+    ∃ state action, argument = .tuple #[state, action.toTerm] ∧ invariant history state ∧ Server.Delivers ok processId action
   system : ∀ history state caller reason, invariant history state →
     ok.receives processId (.tuple #[.atom "system", caller, .tuple #[.atom "terminate", reason]]) →
     ReplyOk g processId invariant history state caller (.atom "ok")
   call : ∀ handleCall, callbacks.«handle_call/3» = some handleCall → ∀ request caller state history sender,
     invariant history state → ok.receives processId (.tuple #[.atom "$gen_call", caller, request]) →
-    Result.Returns ok g processId (.receive processId sender (.tuple #[.atom "$gen_call", caller, request]) :: history)
-      (TracedCallReturn ok g processId invariant caller) (Throwing (TracedCallReturn ok g processId invariant caller))
+    Returns ok g processId (.receive processId sender (.tuple #[.atom "$gen_call", caller, request]) :: history)
+      (Server.CallReturn ok g processId invariant caller) (Throwing (Server.CallReturn ok g processId invariant caller))
       (handleCall request caller state) := by
     intro _ found; cases found
   cast : ∀ handleCast, callbacks.«handle_cast/2» = some handleCast → ∀ request state history sender,
     invariant history state → ok.receives processId (.tuple #[.atom "$gen_cast", request]) →
-    Result.Returns ok g processId (.receive processId sender (.tuple #[.atom "$gen_cast", request]) :: history)
-      (TracedInfoReturn ok processId invariant) (Throwing (TracedInfoReturn ok processId invariant))
+    Returns ok g processId (.receive processId sender (.tuple #[.atom "$gen_cast", request]) :: history)
+      (Server.InfoReturn ok processId invariant) (Throwing (Server.InfoReturn ok processId invariant))
       (handleCast request state) := by
     intro _ found; cases found
   info : ∀ handleInfo, callbacks.«handle_info/2» = some handleInfo → ∀ message state history,
     invariant history state → ok.receives processId message →
-    Result.Returns ok g processId history (TracedInfoReturn ok processId invariant) (Throwing (TracedInfoReturn ok processId invariant))
+    Returns ok g processId history (Server.InfoReturn ok processId invariant) (Throwing (Server.InfoReturn ok processId invariant))
       (handleInfo message state) := by
     intro _ found; cases found
   continued : ∀ handleContinue, callbacks.«handle_continue/2» = some handleContinue → ∀ continuation state history,
     invariant history state →
-    Result.Returns ok g processId history (TracedInfoReturn ok processId invariant) (Throwing (TracedInfoReturn ok processId invariant))
+    Returns ok g processId history (Server.InfoReturn ok processId invariant) (Throwing (Server.InfoReturn ok processId invariant))
       (handleContinue continuation state) := by
     intro _ found; cases found
   terminate : ∀ terminate, callbacks.«terminate/2» = some terminate → ∀ reason state history,
-    Result.Returns ok g processId history (fun _ _ => True) (fun _ _ => True) (terminate reason state) := by
+    Returns ok g processId history (fun _ _ => True) (fun _ _ => True) (terminate reason state) := by
     intro _ found; cases found
   /-- The loop checks no invariant of its own, as the servers of a law over
   any number of clients and turns do not. -/
@@ -207,7 +207,7 @@ theorem send_returns (dispatcher : Dispatcher) (destination message : Term) {his
     (allowed : ∀ target, (destination = .pid target ∨ ∃ alias, destination = .reference alias ∧
       target = alias.dropLast) → ok.receives target message)
     (guarantee : ∀ event, SendEvent self destination message event → g.holds self history event) :
-    Result.Returns ok g self history
+    Returns ok g self history
       (fun history' _ => ∃ event, SendEvent self destination message event ∧ history' = event :: history)
       (fun history' exception => history' = history ∧ ∀ value, exception ≠ .throw value)
       («send/2» dispatcher destination message) := by
@@ -230,7 +230,7 @@ which `g` must hold of, and returns at the history after it. -/
 theorem respond_returns (dispatcher : Dispatcher) (caller reply : Term) {history : List Event}
     (allowed : ∀ to tag, caller = .tuple #[to, tag] → ∀ target, ok.receives target (.tuple #[tag, reply]))
     (guarantee : ∀ event, ReplyEvent self caller reply event → g.holds self history event) :
-    Result.Returns ok g self history
+    Returns ok g self history
       (fun history' _ => history' = history ∨ ∃ event, ReplyEvent self caller reply event ∧ history' = event :: history)
       (fun history' exception => history' = history ∧ ∀ value, exception ≠ .throw value)
       (respond dispatcher caller reply) := by
@@ -240,7 +240,7 @@ theorem respond_returns (dispatcher : Dispatcher) (caller reply : Term) {history
     have sent : ∀ (to' : Term) (shape : ∀ event, SendEvent self to' (.tuple #[tag, reply]) event →
           ReplyEvent self (.tuple #[to, tag]) reply event),
         (∀ target, ok.receives target (.tuple #[tag, reply])) →
-        Result.Returns ok g self history
+        Returns ok g self history
           (fun history' _ => history' = history ∨ ∃ event, ReplyEvent self (.tuple #[to, tag]) reply event ∧
             history' = event :: history)
           (fun history' exception => history' = history ∧ ∀ value, exception ≠ .throw value)
@@ -252,7 +252,7 @@ theorem respond_returns (dispatcher : Dispatcher) (caller reply : Term) {history
       exact .inr ⟨event, shape event sent, rfl⟩
     have aliased : ∀ alias, (tag = .cons (.atom "alias") (.reference alias) ∨
         ∃ rest, tag = .cons (.cons (.atom "alias") (.reference alias)) rest) →
-        Result.Returns ok g self history
+        Returns ok g self history
           (fun history' _ => history' = history ∨ ∃ event, ReplyEvent self (.tuple #[to, tag]) reply event ∧
             history' = event :: history)
           (fun history' exception => history' = history ∧ ∀ value, exception ≠ .throw value)
@@ -264,7 +264,7 @@ theorem respond_returns (dispatcher : Dispatcher) (caller reply : Term) {history
     split
     · exact aliased _ (.inl rfl)
     · exact aliased _ (.inr ⟨_, rfl⟩)
-    · refine Result.Returns.tryWith (sent _ (fun event sent => ⟨_, _, rfl, .inr sent⟩) (allowed _ _ rfl))
+    · refine Returns.tryWith (sent _ (fun event sent => ⟨_, _, rfl, .inr sent⟩) (allowed _ _ rfl))
         (fun _ same => by obtain ⟨rfl, -⟩ := same; exact ⟨rfl, fun _ same => by cases same⟩)
         (fun _ _ returned => .ok returned) fun _ _ _ same => ?_
       obtain ⟨rfl, -⟩ := same
@@ -277,7 +277,7 @@ theorem reply_returns (dispatcher : Dispatcher) (caller reply : Term) {history :
     (records : ∀ state, ok self state)
     (allowed : ∀ to tag, caller = .tuple #[to, tag] → ∀ target, ok.receives target (.tuple #[tag, reply]))
     (guarantee : ∀ event, ReplyEvent self caller reply event → g.holds self history event) :
-    Result.Returns ok g self history
+    Returns ok g self history
       (fun history' _ => history' = history ∨ ∃ event, ReplyEvent self caller reply event ∧ history' = event :: history)
       (fun history' exception => history' = history ∧ ∀ value, exception ≠ .throw value)
       (Elixir.GenServer.«reply/2» dispatcher caller reply) := by
@@ -293,7 +293,7 @@ attribute [local instance high] Concurrent.Kernel.pidBEq
 
 /-- A return of `init/1` that keeps `invariant` of any state it starts with,
 at the history it returns at. -/
-@[expose] def TracedInitReturn (ok : Allowed) (self : PID) (invariant : List Event → Term → Prop)
+@[expose] def Server.InitReturn (ok : Allowed) (self : PID) (invariant : List Event → Term → Prop)
     (history : List Event) : Term → Prop
   | .tuple ⟨[.atom "ok", state]⟩ => invariant history state
   | .tuple ⟨[.atom "ok", state, returned]⟩ => invariant history state ∧ ActionDelivers (Injected ok self) returned
@@ -312,7 +312,7 @@ private theorem holds_quiet {query : Request} (neutral : ∀ history event, send
   split <;> simp [Guarantee.Holds, neutral _ _ (quiet reply)]
 
 /-- A request that sends nothing keeps the invariant. -/
-private theorem stable_quiet (keeps : TracedKeeps ok g self callbacks invariant) {query : Request}
+private theorem stable_quiet (keeps : Server.Keeps ok g self callbacks invariant) {query : Request}
     (quiet : ∀ reply, sendsMessage (.request self query (some reply)) = false) {history : List Event}
     {state : Term} (holding : invariant history state) (reply : Term) :
     invariant (ownAfter self (.request self query (some reply)) history) state := by
@@ -330,15 +330,15 @@ private theorem unsent_of_quiet {query : Request} (quiet : ∀ reply, sendsMessa
 
 /-- A request that neither sends nor loops, traced, from a history the
 invariant holds at. -/
-private theorem request_quiet (keeps : TracedKeeps ok g self callbacks invariant) {query : Request} {β : Type}
+private theorem request_quiet (keeps : Server.Keeps ok g self callbacks invariant) {query : Request} {β : Type}
     {next : Term → Result β} {count : Option Nat}
     (quiet : ∀ reply, sendsMessage (.request self query (some reply)) = false)
     (states : ∀ state, query.states state → ok self state)
     (unlooped : ∀ fuel argument, query ≠ .iterate fuel argument) {history : List Event} {state : Term}
     (holding : invariant history state)
     (rest : ∀ reply history', Quietly history history' → invariant history' state →
-      Result.Traced ok g self count history' (next reply)) :
-    Result.Traced ok g self count history (.request query next) :=
+      Traced ok g self count history' (next reply)) :
+    Traced ok g self count history (.request query next) :=
   .request states (fun _ _ sends => absurd sends (unsent_of_quiet quiet _ _)) unlooped
     (fun reply _ => holds_quiet keeps.neutral quiet _ reply) fun reply history' same => rest reply history' (by
       rcases same with ⟨rfl, -⟩ | rfl
@@ -357,7 +357,7 @@ private theorem request_quiet (keeps : TracedKeeps ok g self callbacks invariant
 /-- `process_info/2`, traced: one request, which sends nothing. -/
 private theorem processInfo_returns (neutral : ∀ history event, sendsMessage event = false → g.holds self history event)
     (dispatcher : Dispatcher) (target item : Term) (history : List Event) :
-    Result.Returns ok g self history (fun _ _ => True) (fun _ _ => True) («process_info/2» dispatcher target item) := by
+    Returns ok g self history (fun _ _ => True) (fun _ _ => True) («process_info/2» dispatcher target item) := by
   unfold «process_info/2»
   split
   · exact .request (fun _ states => by cases states) (fun _ _ sent => by cases sent) (fun _ _ same => by cases same)
@@ -367,12 +367,12 @@ private theorem processInfo_returns (neutral : ∀ history event, sendsMessage e
 
 /-- Ending a server, traced from any history: it sends nothing but what its
 `terminate/2` sends. -/
-private theorem terminate_traced (keeps : TracedKeeps ok g self callbacks invariant) (dispatcher : Dispatcher)
+private theorem terminate_traced (keeps : Server.Keeps ok g self callbacks invariant) (dispatcher : Dispatcher)
     {server : Server} (same : server.callbacks = callbacks) (state : Term) (exception : Exception) (stacktrace : Bool)
     (history : List Event) :
-    Result.Returns ok g self history (fun _ (_ : Term) => True) (fun _ _ => True)
+    Returns ok g self history (fun _ (_ : Term) => True) (fun _ _ => True)
       (terminate dispatcher server state exception stacktrace) := by
-  have calls : ∀ history', Result.Returns ok g self history' (fun _ (_ : Term) => True) (fun _ _ => True)
+  have calls : ∀ history', Returns ok g self history' (fun _ (_ : Term) => True) (fun _ _ => True)
       (terminate.callTerminate server.callbacks state exception) := by
     intro history'
     unfold terminate.callTerminate
@@ -380,7 +380,7 @@ private theorem terminate_traced (keeps : TracedKeeps ok g self callbacks invari
     · exact .error trivial
     · rename_i terminate found
       rw [same] at found
-      exact Result.Returns.tryWith (keeps.terminate _ found _ _ history') (fun _ _ => trivial)
+      exact Returns.tryWith (keeps.terminate _ found _ _ history') (fun _ _ => trivial)
         (fun _ _ _ => .error trivial) fun _ _ _ _ => by split <;> exact .error trivial
   unfold terminate
   dsimp only
@@ -390,18 +390,18 @@ private theorem terminate_traced (keeps : TracedKeeps ok g self callbacks invari
 
 private theorem delivers_of_actionT {action' : Term} {started : Action}
     (delivers : ActionDelivers (Injected ok self) action') (found : action action' = some (.ok started)) :
-    TracedDelivers ok self started := by
+    Server.Delivers ok self started := by
   cases started with
   | message message => exact delivers.1 message found
   | timeout duration => exact (delivers.2 duration found).1
   | _ => trivial
 
 /-- Recording a state, as a server that publishes does, traced. -/
-private theorem holds_traced (keeps : TracedKeeps ok g self callbacks invariant) {state : Term}
+private theorem holds_traced (keeps : Server.Keeps ok g self callbacks invariant) {state : Term}
     {history : List Event} (holding : invariant history state) {event : Option Term} {next : Result}
     (rest : ∀ history', Quietly history history' → invariant history' state →
-      Result.Traced ok g self none history' next) :
-    Result.Traced ok g self none history (holds callbacks state event next) := by
+      Traced ok g self none history' next) :
+    Traced ok g self none history (holds callbacks state event next) := by
   unfold holds
   simp only [keeps.noHistory, Bool.false_eq_true, ↓reduceIte]
   unfold checked
@@ -414,12 +414,12 @@ private theorem holds_traced (keeps : TracedKeeps ok g self callbacks invariant)
       fun _ history' quietly holding' => rest _ quietly holding'
   · exact rest _ ⟨[], rfl, fun _ mem => absurd mem List.not_mem_nil⟩ holding
 
-private theorem replied_traced (keeps : TracedKeeps ok g self callbacks invariant) (dispatcher : Dispatcher)
+private theorem replied_traced (keeps : Server.Keeps ok g self callbacks invariant) (dispatcher : Dispatcher)
     {server : Server} (same : server.callbacks = callbacks) {next : Term → Action → Result}
-    (rest : ∀ history state action, invariant history state → TracedDelivers ok self action →
-      Result.Traced ok g self none history (next state action))
-    {event returned : Term} {history : List Event} (holding : TracedInfoReturn ok self invariant history returned) :
-    Result.Traced ok g self none history (replied dispatcher server next event returned) := by
+    (rest : ∀ history state action, invariant history state → Server.Delivers ok self action →
+      Traced ok g self none history (next state action))
+    {event returned : Term} {history : List Event} (holding : Server.InfoReturn ok self invariant history returned) :
+    Traced ok g self none history (replied dispatcher server next event returned) := by
   subst same
   unfold replied
   split
@@ -441,23 +441,23 @@ private theorem respond_traced (dispatcher : Dispatcher)
     (replies : ReplyOk g self invariant history state caller reply)
     (allowed : ∀ to tag, caller = .tuple #[to, tag] → ∀ target, ok.receives target (.tuple #[tag, reply]))
     {next : Term → Result}
-    (rest : ∀ history' value, invariant history' state → Result.Traced ok g self none history' (next value)) :
-    Result.Traced ok g self none history (respond dispatcher caller reply >>= next) := by
+    (rest : ∀ history' value, invariant history' state → Traced ok g self none history' (next value)) :
+    Traced ok g self none history (respond dispatcher caller reply >>= next) := by
   refine (respond_returns dispatcher caller reply allowed fun event sent => (replies event sent).1).traced
     fun history' _ found => rest _ _ ?_
   rcases found with rfl | ⟨event, sent, rfl⟩
   · exact holding
   · exact (replies event sent).2
 
-private theorem called_traced (keeps : TracedKeeps ok g self callbacks invariant) (dispatcher : Dispatcher)
+private theorem called_traced (keeps : Server.Keeps ok g self callbacks invariant) (dispatcher : Dispatcher)
     {server : Server} (same : server.callbacks = callbacks) {next : Term → Action → Result}
-    (rest : ∀ history state action, invariant history state → TracedDelivers ok self action →
-      Result.Traced ok g self none history (next state action))
+    (rest : ∀ history state action, invariant history state → Server.Delivers ok self action →
+      Traced ok g self none history (next state action))
     (caller : Term) (allowed : ∀ reply to tag, caller = .tuple #[to, tag] → ∀ target,
       ok.receives target (.tuple #[tag, reply]))
     {request returned : Term} {history : List Event}
-    (holding : TracedCallReturn ok g self invariant caller history returned) :
-    Result.Traced ok g self none history (called dispatcher server next caller request returned) := by
+    (holding : Server.CallReturn ok g self invariant caller history returned) :
+    Traced ok g self none history (called dispatcher server next caller request returned) := by
   obtain ⟨info, call⟩ := holding
   unfold called
   split
@@ -478,7 +478,7 @@ private theorem called_traced (keeps : TracedKeeps ok g self callbacks invariant
   · rw [same]
     obtain ⟨holding, replies⟩ := call
     refine holds_traced keeps holding fun history' _ _ => ?_
-    refine Result.Returns.tryWithTraced (terminate_traced keeps dispatcher (by simp) _ _ _ history')
+    refine Returns.tryWithTraced (terminate_traced keeps dispatcher (by simp) _ _ _ history')
       (fun history'' _ _ => ?_) fun history'' _ _ _ => ?_
     · exact (respond_returns dispatcher _ _ (allowed _) fun event sent => (replies history'' event sent).1).traced
         fun _ _ _ => .ok
@@ -486,13 +486,13 @@ private theorem called_traced (keeps : TracedKeeps ok g self callbacks invariant
         fun _ _ _ => .error
   · exact replied_traced keeps dispatcher same rest info
 
-private theorem run_traced (keeps : TracedKeeps ok g self callbacks invariant) (dispatcher : Dispatcher)
+private theorem run_traced (keeps : Server.Keeps ok g self callbacks invariant) (dispatcher : Dispatcher)
     {server : Server} (same : server.callbacks = callbacks) {returns : List Event → Term → Prop} {call : Result}
-    {history : List Event} (yields : Result.Returns ok g self history returns (Throwing returns) call)
-    {next : Term → Result} (rest : ∀ history' value, returns history' value → Result.Traced ok g self none history' (next value)) :
-    Result.Traced ok g self none history (run dispatcher server call next) := by
+    {history : List Event} (yields : Returns ok g self history returns (Throwing returns) call)
+    {next : Term → Result} (rest : ∀ history' value, returns history' value → Traced ok g self none history' (next value)) :
+    Traced ok g self none history (run dispatcher server call next) := by
   unfold run
-  refine Result.Returns.tryWithTraced yields rest fun history' exception _ thrown => ?_
+  refine Returns.tryWithTraced yields rest fun history' exception _ thrown => ?_
   split
   · exact rest _ _ (thrown _ rfl)
   · exact (terminate_traced keeps dispatcher same _ _ _ _).toTraced
@@ -500,8 +500,8 @@ private theorem run_traced (keeps : TracedKeeps ok g self callbacks invariant) (
 private theorem callback_returns {α : Type 1} {history : List Event} {returns : List Event → Term → Prop}
     {function : Option α} {apply : α → Result}
     (applied : ∀ found, function = some found →
-      Result.Returns ok g self history returns (Throwing returns) (apply found)) :
-    Result.Returns ok g self history returns (Throwing returns) (callback function apply) := by
+      Returns ok g self history returns (Throwing returns) (apply found)) :
+    Returns ok g self history returns (Throwing returns) (callback function apply) := by
   unfold callback
   split
   · exact applied _ rfl
@@ -509,10 +509,10 @@ private theorem callback_returns {α : Type 1} {history : List Event} {returns :
 
 /-- Handling a message the server may handle, traced, from a history the
 invariant holds at for its state, where a call or a cast was received last. -/
-private theorem handle_traced (keeps : TracedKeeps ok g self callbacks invariant) (dispatcher : Dispatcher)
+private theorem handle_traced (keeps : Server.Keeps ok g self callbacks invariant) (dispatcher : Dispatcher)
     {server : Server} (same : server.callbacks = callbacks) {next : Term → Action → Result}
-    (rest : ∀ history state action, invariant history state → TracedDelivers ok self action →
-      Result.Traced ok g self none history (next state action))
+    (rest : ∀ history state action, invariant history state → Server.Delivers ok self action →
+      Traced ok g self none history (next state action))
     (replies : ∀ caller request reply to tag,
       ok.receives self (.tuple #[.atom "$gen_call", caller, request]) → caller = .tuple #[to, tag] →
         ∀ target, ok.receives target (.tuple #[tag, reply]))
@@ -523,8 +523,8 @@ private theorem handle_traced (keeps : TracedKeeps ok g self callbacks invariant
     (systemReplies : ∀ caller reason to tag, message = .tuple #[.atom "system", caller,
       .tuple #[.atom "terminate", reason]] → caller = .tuple #[to, tag] → ∀ target,
         ok.receives target (.tuple #[tag, .atom "ok"])) :
-    Result.Traced ok g self none history (handle dispatcher server next sender message) := by
-  have info : Result.Traced ok g self none history (info dispatcher server next sender message) := by
+    Traced ok g self none history (handle dispatcher server next sender message) := by
+  have info : Traced ok g self none history (info dispatcher server next sender message) := by
     unfold info
     split
     · simp only [same, keeps.noHistory, Bool.false_eq_true, ↓reduceIte]
@@ -558,10 +558,10 @@ private theorem handle_traced (keeps : TracedKeeps ok g self callbacks invariant
   · exact info
 
 /-- An action of the server loop, traced. -/
-private theorem act_traced (keeps : TracedKeeps ok g self callbacks invariant) (dispatcher : Dispatcher)
+private theorem act_traced (keeps : Server.Keeps ok g self callbacks invariant) (dispatcher : Dispatcher)
     {server : Server} (same : server.callbacks = callbacks) {next : Term → Action → Result}
-    (rest : ∀ history state action, invariant history state → TracedDelivers ok self action →
-      Result.Traced ok g self none history (next state action))
+    (rest : ∀ history state action, invariant history state → Server.Delivers ok self action →
+      Traced ok g self none history (next state action))
     (replies : ∀ caller request reply to tag,
       ok.receives self (.tuple #[.atom "$gen_call", caller, request]) → caller = .tuple #[to, tag] →
         ∀ target, ok.receives target (.tuple #[tag, reply]))
@@ -569,10 +569,10 @@ private theorem act_traced (keeps : TracedKeeps ok g self callbacks invariant) (
       ok.receives self (.tuple #[.atom "system", caller, .tuple #[.atom "terminate", reason]]) →
       caller = .tuple #[to, tag] → ∀ target, ok.receives target (.tuple #[tag, .atom "ok"]))
     {history : List Event} (holding : invariant history server.state)
-    {action : Action} (delivers : TracedDelivers ok self action) :
-    Result.Traced ok g self none history (act dispatcher server next action) := by
+    {action : Action} (delivers : Server.Delivers ok self action) :
+    Traced ok g self none history (act dispatcher server next action) := by
   have received : ∀ sender message, ok.receives self message →
-      Result.Traced ok g self none (.receive self sender message :: history)
+      Traced ok g self none (.receive self sender message :: history)
         (handle dispatcher server next sender message) := fun sender message allowed =>
     handle_traced keeps dispatcher same rest replies sender (keeps.stable _ _ _ holding rfl) allowed
       (fun _ => ⟨_, rfl, holding⟩) fun caller reason to tag shape => by subst shape; exact systemReplies _ _ _ _ allowed
@@ -584,7 +584,7 @@ private theorem act_traced (keeps : TracedKeeps ok g self callbacks invariant) (
     exact received sender message allowed
   | timeout duration =>
     unfold act
-    have timeouts : Result.Returns ok g self history (fun history' _ => history' = history) (fun _ _ => True)
+    have timeouts : Returns ok g self history (fun history' _ => history' = history) (fun _ _ => True)
         (ReceiveTimeout.ofTerm duration) := by
       unfold ReceiveTimeout.ofTerm
       repeat (first | exact .ok rfl | exact .error trivial | split)
@@ -608,13 +608,13 @@ private theorem act_traced (keeps : TracedKeeps ok g self callbacks invariant) (
     exact keeps.continued _ found _ _ _ holding
 
 /-- The turns of the server loop, traced, from what the server carries. -/
-private theorem turn_traced (keeps : TracedKeeps ok g self callbacks invariant) (dispatcher : Dispatcher) :
+private theorem turn_traced (keeps : Server.Keeps ok g self callbacks invariant) (dispatcher : Dispatcher) :
     ∀ bound (server : Server) argument history, server.callbacks = callbacks → g.iterates self history argument →
-      Result.Traced ok g self none history (turn dispatcher server bound argument)
+      Traced ok g self none history (turn dispatcher server bound argument)
   | 0, _, _, _, _, _ => .error
   | bound + 1, server, argument, history, same, allowed => by
     obtain ⟨state, action, rfl, holding, delivers⟩ := (keeps.carries _ _).1 allowed
-    show Result.Traced ok g self none history (match Action.ofTerm action.toTerm with
+    show Traced ok g self none history (match Action.ofTerm action.toTerm with
       | some action => act dispatcher { server with state } (fun state action =>
           iterating server.callbacks 0 state action (turn dispatcher server bound)) action
       | none => .error .exhausted)
@@ -632,10 +632,10 @@ private theorem turn_traced (keeps : TracedKeeps ok g self callbacks invariant) 
       fun argument history'' allowed' => turn_traced keeps dispatcher bound server argument history'' same allowed'
 
 /-- The server loop, traced, from a history and state the invariant holds of. -/
-theorem serve_traced (keeps : TracedKeeps ok g self callbacks invariant) (dispatcher : Dispatcher)
+theorem Server.serve_traced (keeps : Server.Keeps ok g self callbacks invariant) (dispatcher : Dispatcher)
     (server : Server) (same : server.callbacks = callbacks) {history : List Event}
-    (holding : invariant history server.state) (action : Action) (delivers : TracedDelivers ok self action) :
-    Result.Traced ok g self none history (serve dispatcher server action) := by
+    (holding : invariant history server.state) (action : Action) (delivers : Server.Delivers ok self action) :
+    Traced ok g self none history (serve dispatcher server action) := by
   unfold serve
   split
   · have plain : server.callbacks.settles = none := same ▸ keeps.unsettled
@@ -647,20 +647,20 @@ theorem serve_traced (keeps : TracedKeeps ok g self callbacks invariant) (dispat
 
 /-- What a server's starter receives as it starts, from `self`, satisfies `g`,
 and its `ack` keeps the invariant. -/
-@[expose] def TracedAcks (ok : Allowed) (g : Guarantee) (self starter : PID) (invariant : List Event → Term → Prop) : Prop :=
-  Acks ok starter ∧
+@[expose] def Server.Acks (ok : Allowed) (g : Guarantee) (self starter : PID) (invariant : List Event → Term → Prop) : Prop :=
+  Lynx.Servers.GenServer.Acks ok starter ∧
   (∀ history tag value, g.holds self history (.send self starter (.tuple #[.atom "nack", tag, value]))) ∧
   ∀ history state tag value, invariant history state →
     g.holds self history (.send self starter (.tuple #[.atom "ack", tag, value])) ∧
     invariant (.send self starter (.tuple #[.atom "ack", tag, value]) :: history) state
 
-private theorem initialized_traced (keeps : TracedKeeps ok g self callbacks invariant) (dispatcher : Dispatcher)
-    (module : Term) (starter : PID) (tag : Term) (acks : TracedAcks ok g self starter invariant) {history : List Event}
-    {returned : Term} (holding : TracedInitReturn ok self invariant history returned) :
-    Result.Traced ok g self none history (initialized dispatcher module callbacks starter self tag returned) := by
+private theorem initialized_traced (keeps : Server.Keeps ok g self callbacks invariant) (dispatcher : Dispatcher)
+    (module : Term) (starter : PID) (tag : Term) (acks : Server.Acks ok g self starter invariant) {history : List Event}
+    {returned : Term} (holding : Server.InitReturn ok self invariant history returned) :
+    Traced ok g self none history (initialized dispatcher module callbacks starter self tag returned) := by
   have acked : ∀ (history : List Event) (state value : Term) {next : Term → Result}, invariant history state →
-      (∀ history' value', invariant history' state → Result.Traced ok g self none history' (next value')) →
-      Result.Traced ok g self none history (reply dispatcher starter tag "ack" value >>= next) := by
+      (∀ history' value', invariant history' state → Traced ok g self none history' (next value')) →
+      Traced ok g self none history (reply dispatcher starter tag "ack" value >>= next) := by
     intro history state value next holding rest
     unfold reply «send/2»
     exact .send (acks.1 _ _).1 (acks.2.2 _ _ _ _ holding).1 (rest _ _ (acks.2.2 _ _ _ _ holding).2)
@@ -668,12 +668,12 @@ private theorem initialized_traced (keeps : TracedKeeps ok g self callbacks inva
   split
   · have holding : invariant _ _ := holding
     exact holds_traced keeps holding fun history' _ holding' => acked _ _ _ holding' fun _ _ holding'' =>
-      serve_traced keeps dispatcher _ rfl holding'' _ trivial
+      Server.serve_traced keeps dispatcher _ rfl holding'' _ trivial
   · obtain ⟨holding, delivers⟩ := holding
     split
     · rename_i started found
       exact holds_traced keeps holding fun history' _ holding' => acked _ _ _ holding' fun _ _ holding'' =>
-        serve_traced keeps dispatcher _ rfl holding'' _ (delivers_of_actionT delivers found)
+        Server.serve_traced keeps dispatcher _ rfl holding'' _ (delivers_of_actionT delivers found)
     · exact .error
     · exact .error
   all_goals first
@@ -684,17 +684,17 @@ private theorem initialized_traced (keeps : TracedKeeps ok g self callbacks inva
 /-- A server process, traced, when its callbacks keep an invariant of its own
 history and state that `init/1` establishes, and its answers to its starter
 satisfy `g`. -/
-theorem server_traced (keeps : TracedKeeps ok g self callbacks invariant) (dispatcher : Dispatcher)
+theorem Server.traced (keeps : Server.Keeps ok g self callbacks invariant) (dispatcher : Dispatcher)
     (module argument : Term)
-    (init : Result.Returns ok g self [] (TracedInitReturn ok self invariant) (Throwing (TracedInitReturn ok self invariant))
+    (init : Returns ok g self [] (Server.InitReturn ok self invariant) (Throwing (Server.InitReturn ok self invariant))
       (callback callbacks.«init/1» (· argument)))
-    (starter : PID) (acks : TracedAcks ok g self starter invariant) (tag parent ancestors : Term) :
-    Result.Traced ok g self none [] (server dispatcher module callbacks argument starter tag parent ancestors) := by
+    (starter : PID) (acks : Server.Acks ok g self starter invariant) (tag parent ancestors : Term) :
+    Traced ok g self none [] (server dispatcher module callbacks argument starter tag parent ancestors) := by
   unfold server
   refine .get fun env pid recorded => .set recorded ?_
   unfold server.initializing
   rw [pid]
-  refine Result.Returns.tryWithTraced init (fun _ _ returned => initialized_traced keeps _ _ _ _ acks returned)
+  refine Returns.tryWithTraced init (fun _ _ returned => initialized_traced keeps _ _ _ _ acks returned)
     fun history' exception _ thrown => ?_
   split
   · exact initialized_traced keeps _ _ _ _ acks (thrown _ rfl)
@@ -708,7 +708,7 @@ end Loop
 /-- `demonitor/2`, traced: one request, which sends nothing. -/
 private theorem demonitor_returns (neutral : ∀ history event, quietEvent event = true → g.holds self history event)
     (dispatcher : Dispatcher) (reference options : Term) (history : List Event) :
-    Result.Returns ok g self history (fun after _ => ∃ extra, after = extra ++ history ∧ Undelivering extra)
+    Returns ok g self history (fun after _ => ∃ extra, after = extra ++ history ∧ Undelivering extra)
       (fun after _ => after = history) («demonitor/2» dispatcher reference options) := by
   unfold «demonitor/2»
   split
@@ -742,14 +742,14 @@ theorem doCall_returns (neutral : ∀ history event, quietEvent event = true →
     (sent : ∀ reference, ok.receives server (.tuple #[label, .tuple #[.pid self, .reference reference], request]))
     (guarantee : ∀ reference monitored, g.holds self (.request self (.monitor server false) (some monitored) :: history)
       (.send self server (.tuple #[label, .tuple #[.pid self, .reference reference], request]))) :
-    Result.Returns ok g self history (CallReplied self label request history) (fun _ _ => True)
+    Returns ok g self history (CallReplied self label request history) (fun _ _ => True)
       (doCall dispatcher server label request (.atom "infinity")) := by
   unfold doCall
   refine .get fun env pid _ => ?_
   split
   · exact .error trivial
   · rw [pid]
-    show Result.Returns ok g self history (CallReplied self label request history) (fun _ _ => True)
+    show Returns ok g self history (CallReplied self label request history) (fun _ _ => True)
       (Term.monitorTarget (.atom "process") (.pid server) false >>= fun monitor => match monitor with
         | .reference reference => doCall.awaitReply dispatcher server label request (.pid self) monitor reference
         | _ => doCall.awaitReply dispatcher server label request (.pid self) monitor [])
@@ -764,11 +764,11 @@ theorem doCall_returns (neutral : ∀ history event, quietEvent event = true →
     have monitoring : ∃ first, before = first ++ history ∧ Undelivering first :=
       ⟨[_], same', fun event mem _ _ delivers => by
         simp only [List.mem_singleton] at mem; subst mem; exact delivers⟩
-    have awaits : ∀ reference, Result.Returns ok g self before (CallReplied self label request history)
+    have awaits : ∀ reference, Returns ok g self before (CallReplied self label request history)
         (fun _ _ => True) (doCall.awaitReply dispatcher server label request (.pid self) monitored reference) := by
       intro reference
       unfold doCall.awaitReply
-      refine Result.Returns.bind (Result.Returns.weaken (send_returns dispatcher _ _ (fun target found => by
+      refine Returns.bind (Returns.weaken (send_returns dispatcher _ _ (fun target found => by
         rcases found with found | ⟨_, found, -⟩
         · cases found; exact sent reference
         · cases found)
@@ -794,7 +794,7 @@ theorem doCall_returns (neutral : ∀ history event, quietEvent event = true →
         · split at selected
           · simp only [Option.some.injEq] at selected
             subst selected
-            refine Result.Returns.bind (Result.Returns.weaken (demonitor_returns neutral _ _ _ _)
+            refine Returns.bind (Returns.weaken (demonitor_returns neutral _ _ _ _)
               (fun _ _ found => found) fun _ _ _ => trivial) fun after _ found => .ok fun reply same => ?_
             obtain ⟨extra, rfl, quiet⟩ := found
             cases same
@@ -828,14 +828,14 @@ theorem call_returns (neutral : ∀ history event, quietEvent event = true → g
     (guarantee : ∀ pid reference monitored, server = .pid pid →
       g.holds self (.request self (.monitor pid false) (some monitored) :: history)
         (.send self pid (.tuple #[.atom "$gen_call", .tuple #[.pid self, .reference reference], request]))) :
-    Result.Returns ok g self history
+    Returns ok g self history
       (fun after reply => CallReplied self (.atom "$gen_call") request history after (.tuple #[.atom "ok", reply]))
       (fun _ _ => True)
       (Elixir.GenServer.«call/3» dispatcher server request (.atom "infinity")) := by
   match server with
   | .pid server =>
     unfold Elixir.GenServer.«call/3» elixirCall
-    refine Result.Returns.tryWith (doCall_returns neutral dispatcher server _ request (fun _ => sent _ _ rfl)
+    refine Returns.tryWith (doCall_returns neutral dispatcher server _ request (fun _ => sent _ _ rfl)
       fun _ _ => guarantee _ _ _ rfl) (fun _ _ => trivial) (fun after returned replied => ?_) fun _ exception _ _ => ?_
     · split
       · exact .ok fun reply' same => by cases same; exact replied _ rfl
@@ -844,13 +844,13 @@ theorem call_returns (neutral : ∀ history event, quietEvent event = true → g
   | .integer _ | .float _ | .atom _ | .reference _ | .function .. | .tuple _ | .map _ | .nil | .cons ..
   | .bitstring .. =>
     simp only [Elixir.GenServer.«call/3», elixirCall]
-    (repeat' split) <;> first | (apply Result.Returns.error; trivial) | (exfalso; simp_all)
+    (repeat' split) <;> first | (apply Returns.error; trivial) | (exfalso; simp_all)
 
-end Lynx.Servers.GenServer
+end Lynx.Concurrent.Always
 
-namespace Lynx.Servers.Client
+namespace Lynx.Concurrent.Always.Client
 
-open Lynx Lynx.Concurrent
+open Lynx Lynx.Concurrent Lynx.Concurrent.Always Lynx.Servers Lynx.Servers.Client
 
 variable {ok : Allowed} {g : Guarantee} {self : PID}
 
@@ -870,7 +870,7 @@ record any state, carries between its turns exactly the states the invariant
 holds of with the turns it has left, each turn's start satisfies `g` and
 keeps the invariant, and so does the state it records as it ends. Its
 callbacks start it in such a state and keep it. -/
-structure TracedKeeps (ok : Allowed) (g : Guarantee) (processId : PID) (callbacks : Callbacks)
+structure Keeps (ok : Allowed) (g : Guarantee) (processId : PID) (callbacks : Callbacks)
     (servers argument : Term) (invariant : List Event → Term → Prop) : Prop where
   records : ∀ state, ok processId state
   carries : ∀ history argument, g.iterates processId history argument ↔
@@ -882,9 +882,9 @@ structure TracedKeeps (ok : Allowed) (g : Guarantee) (processId : PID) (callback
       (some (.tuple #[.integer remaining, state])) :: history) state
   ended : ∀ history state reply, invariant history state →
     g.holds processId history (.request processId (.record (done state)) (some reply))
-  init : Result.Returns ok g processId [] invariant (fun _ _ => True) (Client.init callbacks servers argument)
+  init : Returns ok g processId [] invariant (fun _ _ => True) (Client.init callbacks servers argument)
   takes : ∀ found, callbacks.«turn/1» = some found → ∀ history state, invariant history state →
-    Result.Returns ok g processId history (TurnReturn invariant) (fun _ _ => True) (found state)
+    Returns ok g processId history (TurnReturn invariant) (fun _ _ => True) (found state)
 
 /-- A turn that returns an atom neither continues nor stops with a state. -/
 theorem TurnReturn.atom {invariant : List Event → Term → Prop} {history : List Event} {name : String} :
@@ -898,9 +898,9 @@ theorem TurnReturn.stop {invariant : List Event → Term → Prop} {history : Li
     fun _ _ same => by simp only [Term.tuple.injEq, List.cons.injEq, Array.mk.injEq] at same; exact same.2.2.1 ▸ holding⟩
 
 private theorem exit_traced {callbacks : Callbacks} {servers argument : Term} {invariant : List Event → Term → Prop}
-    (keeps : TracedKeeps ok g self callbacks servers argument invariant) {history : List Event} {state : Term}
+    (keeps : Keeps ok g self callbacks servers argument invariant) {history : List Event} {state : Term}
     (holding : invariant history state) (reason : Term) :
-    Result.Traced ok g self none history (exit state reason) := by
+    Traced ok g self none history (exit state reason) := by
   unfold exit
   exact .request (fun _ found => by cases found; exact keeps.records _) (fun _ _ sent => by cases sent)
     (fun _ _ same => by cases same)
@@ -908,16 +908,16 @@ private theorem exit_traced {callbacks : Callbacks} {servers argument : Term} {i
     fun _ _ _ => .error
 
 private theorem turn_traced {callbacks : Callbacks} {servers argument : Term} {invariant : List Event → Term → Prop}
-    (keeps : TracedKeeps ok g self callbacks servers argument invariant) :
+    (keeps : Keeps ok g self callbacks servers argument invariant) :
     ∀ bound carried history, g.iterates self history carried →
-      Result.Traced ok g self none history (turn callbacks bound carried)
+      Traced ok g self none history (turn callbacks bound carried)
   | 0, _, _, _ => .error
   | bound + 1, carried, history, allowed => by
     obtain ⟨remaining, state, rfl, holding⟩ := (keeps.carries _ _).1 allowed
     unfold turn
     split
     · exact exit_traced keeps holding _
-    · have taken : Result.Returns ok g self history (TurnReturn invariant) (fun _ _ => True)
+    · have taken : Returns ok g self history (TurnReturn invariant) (fun _ _ => True)
           (takeTurn callbacks state) := by
         unfold takeTurn
         split
@@ -935,9 +935,9 @@ private theorem turn_traced {callbacks : Callbacks} {servers argument : Term} {i
 
 /-- A client taking up to `turns` turns, traced from no history, when its
 callbacks keep an invariant of its own history and state. -/
-theorem run_traced {callbacks : Callbacks} {servers argument : Term} {invariant : List Event → Term → Prop}
-    (keeps : TracedKeeps ok g self callbacks servers argument invariant) (turns : Nat) :
-    Result.Traced ok g self none [] (run callbacks servers argument turns) := by
+theorem traced {callbacks : Callbacks} {servers argument : Term} {invariant : List Event → Term → Prop}
+    (keeps : Keeps ok g self callbacks servers argument invariant) (turns : Nat) :
+    Traced ok g self none [] (run callbacks servers argument turns) := by
   unfold run
   refine keeps.init.traced fun history state holding => ?_
   simp only [Bool.false_eq_true, ↓reduceIte]
@@ -946,11 +946,11 @@ theorem run_traced {callbacks : Callbacks} {servers argument : Term} {invariant 
     ((keeps.carries _ _).2 ⟨_, _, rfl, (keeps.iterated _ _ _ _ holding).2⟩)
     fun carried history' allowed => turn_traced keeps _ carried history' allowed
 
-end Lynx.Servers.Client
+end Lynx.Concurrent.Always.Client
 
 namespace Lynx.Servers
 
-open Lynx Lynx.Concurrent Erlang.erlang GenServer
+open Lynx Lynx.Concurrent Lynx.Concurrent.Always Erlang.erlang GenServer
 
 attribute [local instance high] Concurrent.Kernel.pidBEq
 
@@ -958,15 +958,15 @@ variable {ok : Allowed} {g : Guarantee} {self : PID}
 
 private theorem flushExit_returns (neutral : ∀ history event, sendsMessage event = false → g.holds self history event)
     (dispatcher : Dispatcher) (child : PID) (history : List Event) :
-    Result.Returns ok g self history (fun _ _ => True) (fun _ _ => True) (flushExit dispatcher child) := by
+    Returns ok g self history (fun _ _ => True) (fun _ _ => True) (flushExit dispatcher child) := by
   unfold flushExit «unlink/1»
   refine .request (fun _ states => by cases states) (fun _ _ sent => by cases sent) (fun _ _ same => by cases same)
-    (fun reply _ => GenServer.holds_quiet neutral (fun _ => rfl) _ reply) fun _ _ _ => ?_
+    (fun reply _ => holds_quiet neutral (fun _ => rfl) _ reply) fun _ _ _ => ?_
   exact .receive (fun _ _ _ => neutral _ _ rfl) (fun _ _ _ _ _ _ _ => .ok trivial) (neutral _ _ rfl) (.ok trivial)
 
 private theorem awaitDown_returns (neutral : ∀ history event, sendsMessage event = false → g.holds self history event)
     (monitor : List Nat) (child : PID) (history : List Event) :
-    Result.Returns ok g self history (fun _ _ => True) (fun _ _ => True) (awaitDown monitor child) := by
+    Returns ok g self history (fun _ _ => True) (fun _ _ => True) (awaitDown monitor child) := by
   unfold awaitDown
   refine .receive (fun _ _ _ => neutral _ _ rfl) (fun _ _ _ _ _ _ _ => .ok trivial) (neutral _ _ rfl) (.error trivial)
 
@@ -975,10 +975,10 @@ as its next child, which must be traced, and sends nothing. -/
 private theorem start_traced (neutral : ∀ history event, sendsMessage event = false → g.holds self history event)
     (dispatcher : Dispatcher) (module : Term) (callbacks : Callbacks) (argument : Term) {count : Nat}
     {history : List Event}
-    (server : ∀ tag parent ancestors, Result.Traced ok g (self ++ [count + 1]) none []
+    (server : ∀ tag parent ancestors, Traced ok g (self ++ [count + 1]) none []
       (GenServer.server dispatcher module callbacks argument self tag parent ancestors))
-    {next : Term → Result} (rest : ∀ value history', Result.Traced ok g self (some (count + 1)) history' (next value)) :
-    Result.Traced ok g self (some count) history (start dispatcher module callbacks argument >>= next) := by
+    {next : Term → Result} (rest : ∀ value history', Traced ok g self (some (count + 1)) history' (next value)) :
+    Traced ok g self (some count) history (start dispatcher module callbacks argument >>= next) := by
   unfold start
   refine .get fun env pid recorded => ?_
   refine .set recorded ?_
@@ -1006,11 +1006,11 @@ private theorem startServers_traced (neutral : ∀ history event, sendsMessage e
     (dispatcher : Dispatcher) :
     ∀ (servers : List Server) (offset : Nat) {history : List Event},
     (∀ index server, servers[index]? = some server → ∀ tag parent ancestors,
-      Result.Traced ok g (self ++ [offset + index + 1]) none []
+      Traced ok g (self ++ [offset + index + 1]) none []
         (GenServer.server dispatcher server.module server.callbacks server.argument self tag parent ancestors)) →
     ∀ {next : List (Term × Term) → Result},
-    (∀ value history', Result.Traced ok g self (some (offset + servers.length)) history' (next value)) →
-    Result.Traced ok g self (some offset) history (startServers dispatcher servers >>= next)
+    (∀ value history', Traced ok g self (some (offset + servers.length)) history' (next value)) →
+    Traced ok g self (some offset) history (startServers dispatcher servers >>= next)
   | [], offset, history, _, _, rest => by
     have := rest [] history; simp only [List.length_nil, Nat.add_zero] at this; exact this
   | server :: servers, offset, history, spawned, next, rest => by
@@ -1031,17 +1031,17 @@ private theorem startServers_traced (neutral : ∀ history event, sendsMessage e
 
 private theorem spawnRole_traced (neutral : ∀ history event, sendsMessage event = false → g.holds self history event)
     (role : Role) (servers : Term) (turns : Nat) (unlimited : Bool) {base limit : Nat}
-    (clients : ∀ index, base < index → index ≤ limit → Result.Traced ok g (self ++ [index]) none []
+    (clients : ∀ index, base < index → index ≤ limit → Traced ok g (self ++ [index]) none []
       (Client.run role.callbacks servers role.argument turns unlimited)) :
     ∀ (count offset : Nat) {history : List Event} {next : List PID → Result}, base ≤ offset → offset + count ≤ limit →
-    (∀ value history', Result.Traced ok g self (some (offset + count)) history' (next value)) →
-    Result.Traced ok g self (some offset) history (spawnRole role servers turns unlimited count >>= next)
+    (∀ value history', Traced ok g self (some (offset + count)) history' (next value)) →
+    Traced ok g self (some offset) history (spawnRole role servers turns unlimited count >>= next)
   | 0, offset, history, _, _, _, rest => by have := rest [] history; simp only [Nat.add_zero] at this; exact this
   | count + 1, offset, history, next, above, below, rest => by
     unfold spawnRole
     refine .schedule (fun index found => clients index (by have := found _ rfl; omega) (by have := found _ rfl; omega))
       (fun _ => neutral _ _ rfl) fun pid => ?_
-    show Result.Traced ok g self (some (offset + 1)) _
+    show Traced ok g self (some (offset + 1)) _
       ((spawnRole role servers turns unlimited count >>= fun pids => .ok (pid :: pids)) >>= next)
     simp only [bind_assoc]
     refine spawnRole_traced neutral role servers turns unlimited clients count (offset + 1) (by omega) (by omega)
@@ -1052,11 +1052,11 @@ private theorem spawnRole_traced (neutral : ∀ history event, sendsMessage even
 private theorem spawnRoles_traced (neutral : ∀ history event, sendsMessage event = false → g.holds self history event)
     (servers : Term) (turns instances : Nat) (unlimited : Bool) {base limit : Nat} {spawned : List Role}
     (clients : ∀ (role : Role), role ∈ spawned → ∀ index, base < index → index ≤ limit →
-      Result.Traced ok g (self ++ [index]) none [] (Client.run role.callbacks servers role.argument turns unlimited)) :
+      Traced ok g (self ++ [index]) none [] (Client.run role.callbacks servers role.argument turns unlimited)) :
     ∀ (roles : List Role) (offset : Nat) {history : List Event} {next : List (Term × List PID) → Result},
     (∀ role ∈ roles, role ∈ spawned) → base ≤ offset → offset + roles.length * instances ≤ limit →
-    (∀ value history', Result.Traced ok g self (some (offset + roles.length * instances)) history' (next value)) →
-    Result.Traced ok g self (some offset) history (spawnRoles servers turns instances unlimited roles >>= next)
+    (∀ value history', Traced ok g self (some (offset + roles.length * instances)) history' (next value)) →
+    Traced ok g self (some offset) history (spawnRoles servers turns instances unlimited roles >>= next)
   | [], offset, history, _, _, _, _, rest => by
     have := rest [] history; simp only [List.length_nil, Nat.zero_mul, Nat.add_zero] at this; exact this
   | role :: roles, offset, history, next, inside, above, below, rest => by
@@ -1075,16 +1075,16 @@ private theorem spawnRoles_traced (neutral : ∀ history event, sendsMessage eve
 
 /-- A law's root, traced from no history: it sends nothing, and spawns its
 servers and clients, which must be traced. -/
-theorem root_traced (neutral : ∀ history event, sendsMessage event = false → g.holds [] history event)
+theorem _root_.Lynx.Concurrent.Always.root_traced (neutral : ∀ history event, sendsMessage event = false → g.holds [] history event)
     (dispatcher : Dispatcher) (servers : List Server) (roles : List Role) (turns instances : Nat) (publishes : Bool)
     (serving : ∀ index server, servers[index]? = some server → ∀ tag parent ancestors,
-      Result.Traced ok g [index + 1] none []
+      Traced ok g [index + 1] none []
         (GenServer.server dispatcher server.module
           { server.callbacks with publishes := publishes, histories := false, collector := none }
           server.argument [] tag parent ancestors))
     (clients : ∀ role ∈ roles, ∀ index, servers.length < index → index ≤ servers.length + roles.length * instances →
-      ∀ started, Result.Traced ok g [index] none [] (Client.run role.callbacks started role.argument turns false)) :
-    Result.Traced ok g [] (some 0) [] (root dispatcher servers roles turns instances publishes) := by
+      ∀ started, Traced ok g [index] none [] (Client.run role.callbacks started role.argument turns false)) :
+    Traced ok g [] (some 0) [] (root dispatcher servers roles turns instances publishes) := by
   unfold root
   refine startServers_traced (self := []) neutral dispatcher _ 0 (fun index server found tag parent ancestors => ?_)
     fun started history => ?_
@@ -1104,15 +1104,15 @@ theorem root_traced (neutral : ∀ history event, sendsMessage event = false →
 `g` at the process's own history before it, and every message received was
 delivered by an earlier event (`Lynx.Concurrent.Run.traced`), when the root
 sends nothing, and its servers and clients are traced. -/
-theorem root_run_traced (neutral : ∀ history event, sendsMessage event = false → g.holds [] history event)
+theorem _root_.Lynx.Concurrent.Always.root_run_traced (neutral : ∀ history event, sendsMessage event = false → g.holds [] history event)
     (dispatcher : Dispatcher) (servers : List Server) (roles : List Role) (turns instances : Nat) (publishes : Bool)
     (serving : ∀ index server, servers[index]? = some server → ∀ tag parent ancestors,
-      Result.Traced ok g [index + 1] none []
+      Traced ok g [index + 1] none []
         (GenServer.server dispatcher server.module
           { server.callbacks with publishes := publishes, histories := false, collector := none }
           server.argument [] tag parent ancestors))
     (clients : ∀ role ∈ roles, ∀ index, servers.length < index → index ≤ servers.length + roles.length * instances →
-      ∀ started, Result.Traced ok g [index] none [] (Client.run role.callbacks started role.argument turns false))
+      ∀ started, Traced ok g [index] none [] (Client.run role.callbacks started role.argument turns false))
     {elapsed : PID → Nat → Nat} {events : List Event} {last : Config Term}
     (run : Run (.start {} (root dispatcher servers roles turns instances publishes) elapsed) events last) :
     (∀ processId, g.Valid processId (ownHistory processId events.reverse)) ∧ Causal events.reverse :=
@@ -1121,9 +1121,9 @@ theorem root_run_traced (neutral : ∀ history event, sendsMessage event = false
 
 end Lynx.Servers
 
-namespace Lynx.Servers.Client
+namespace Lynx.Concurrent.Always.Client
 
-open Lynx Lynx.Concurrent
+open Lynx Lynx.Concurrent Lynx.Concurrent.Always Lynx.Servers Lynx.Servers.Client
 
 attribute [local instance high] Concurrent.Kernel.pidBEq
 
@@ -1144,8 +1144,8 @@ theorem Carries.own {self : PID} {event : Event} {state : Term} (carries : Carri
 theorem Carries.not_sends {self : PID} {event : Event} {state message : Term} (carries : Carries self event state) :
     ¬Sends self event message := by
   intro sends
-  have := GenServer.sendsMessage_of_sends sends
-  rcases carries with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, -⟩ <;> simp [GenServer.sendsMessage] at this
+  have := sendsMessage_of_sends sends
+  rcases carries with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, -⟩ <;> simp [sendsMessage] at this
 
 /-- Whether every state `self` carried in a history satisfies `holds`. -/
 @[expose] def CarriedOnly (self : PID) (holds : Term → Prop) (history : List Event) : Prop :=
@@ -1161,10 +1161,10 @@ theorem Carries.not_sends {self : PID} {event : Event} {state message : Term} (c
 
 /-- An event that carries no state keeps what the states carried before hold. -/
 theorem CarriedOnly.cons {self : PID} {holds : Term → Prop} {event : Event} {history : List Event}
-    (only : CarriedOnly self holds history) (quiet : GenServer.carriesState event = false) :
+    (only : CarriedOnly self holds history) (quiet : carriesState event = false) :
     CarriedOnly self holds (event :: history) :=
   carriedOnly_cons.mpr ⟨fun _ carries => by
-    rcases carries with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, -⟩ <;> simp [GenServer.carriesState] at quiet, only⟩
+    rcases carries with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, -⟩ <;> simp [carriesState] at quiet, only⟩
 
 /-- The state a client last carried at a point of a run was carried by an
 event of its own history. -/
@@ -1190,9 +1190,9 @@ theorem clientCarried_occurs {self : PID} {state : Term} {past : List Event}
   obtain ⟨before, occurs⟩ := own_occurs split (by rw [carries.own]; exact List.mem_singleton_self _)
   exact ⟨event, before, occurs, carries⟩
 
-end Lynx.Servers.Client
+end Lynx.Concurrent.Always.Client
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Always
 
 open Lynx Lynx.Servers
 
@@ -1200,7 +1200,7 @@ attribute [local instance high] Kernel.pidBEq
 
 /-- A guarantee stated by what each process sends and carries: every message
 an event of `pid` delivers satisfies `sends pid before`, and every state it
-carries as a client (`Lynx.Servers.Client.Carries`) satisfies
+carries as a client (`Lynx.Concurrent.Always.Client.Carries`) satisfies
 `carries pid before`, at its own history `before`. Its loops carry what
 `iterates` holds of. It is stated here, with the servers and clients whose
 states it reads, though its namespace is the concurrency model's. -/
@@ -1222,18 +1222,18 @@ variable {sends carries iterates : PID → List Event → Term → Prop}
 /-- An event that sends nothing satisfies a guarantee by what processes send,
 when the states it carries do. -/
 theorem Guarantee.ofSends_silent {pid : PID} {before : List Event} {event : Event}
-    (silent : GenServer.sendsMessage event = false)
+    (silent : sendsMessage event = false)
     (carried : ∀ state, Client.Carries pid event state → carries pid before state) :
     (Guarantee.ofSends sends carries iterates).holds pid before event :=
-  ⟨fun _ found => absurd (GenServer.sendsMessage_of_sends found) (by simp [silent]), carried⟩
+  ⟨fun _ found => absurd (sendsMessage_of_sends found) (by simp [silent]), carried⟩
 
 /-- An event that neither sends nor carries a state satisfies a guarantee by
 what processes send. -/
 theorem Guarantee.ofSends_quiet {pid : PID} {before : List Event} {event : Event}
-    (quiet : GenServer.quietEvent event = true) : (Guarantee.ofSends sends carries iterates).holds pid before event := by
-  simp only [GenServer.quietEvent, Bool.and_eq_true, Bool.not_eq_true'] at quiet
+    (quiet : quietEvent event = true) : (Guarantee.ofSends sends carries iterates).holds pid before event := by
+  simp only [quietEvent, Bool.and_eq_true, Bool.not_eq_true'] at quiet
   refine Guarantee.ofSends_silent quiet.1 fun _ found => ?_
-  rcases found with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, -⟩ <;> simp [GenServer.carriesState] at quiet
+  rcases found with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, -⟩ <;> simp [carriesState] at quiet
 
 /-- A turn of a loop satisfies a guarantee by what processes send when the
 state it carries does. -/
@@ -1253,26 +1253,26 @@ client ends with does. -/
   rcases found with ⟨_, _, _, same⟩ | ⟨_, _, same, rfl⟩ <;> cases same
   exact holds
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Always
 
-namespace Lynx.Servers
+namespace Lynx.Concurrent.Always
 
-open Lynx Lynx.Concurrent
+open Lynx Lynx.Concurrent Lynx.Servers
 
 /-- A law's `always:` over the root of its servers and clients holds when it
 holds at every point of a run where every process kept its guarantee,
 received only messages delivered earlier, and received no message more times
-than events delivered it (`Lynx.Concurrent.Counted`). -/
-theorem always_of_traced {ok : Allowed} {g : Guarantee}
-    (neutral : ∀ history event, GenServer.sendsMessage event = false → g.holds [] history event)
+than events delivered it (`Lynx.Concurrent.Always.Counted`). -/
+theorem of_traced {ok : Allowed} {g : Guarantee}
+    (neutral : ∀ history event, sendsMessage event = false → g.holds [] history event)
     (dispatcher : Dispatcher) (servers : List Server) (roles : List Role) (turns instances : Nat) (publishes : Bool)
     (serving : ∀ index server, servers[index]? = some server → ∀ tag parent ancestors,
-      Result.Traced ok g [index + 1] none []
+      Traced ok g [index + 1] none []
         (GenServer.server dispatcher server.module
           { server.callbacks with publishes := publishes, histories := false, collector := none }
           server.argument [] tag parent ancestors))
     (clients : ∀ role ∈ roles, ∀ index, servers.length < index → index ≤ servers.length + roles.length * instances →
-      ∀ started, Result.Traced ok g [index] none [] (Client.run role.callbacks started role.argument turns false))
+      ∀ started, Traced ok g [index] none [] (Client.run role.callbacks started role.argument turns false))
     {names roleNames : List Term} {checks : List (Term → Term → Except Exception Term)}
     (holds : ∀ past, (∀ pid, g.Valid pid (ownHistory pid past)) → Causal past → Counted past →
       holdsAlways names roleNames instances checks past = true) :
@@ -1281,4 +1281,4 @@ theorem always_of_traced {ok : Allowed} {g : Guarantee}
     let ⟨valid, causal⟩ := root_run_traced neutral dispatcher servers roles turns instances publishes serving clients run
     holds _ valid causal (Run.counted run)
 
-end Lynx.Servers
+end Lynx.Concurrent.Always
