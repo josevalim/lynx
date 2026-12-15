@@ -34,5 +34,6 @@ import LynxTest.Servers
 import LynxTest.Servers.GenStatem
 import LynxTest.Unbounded
 import LynxTest.Traced
+import LynxTest.UnboundedStatem
 import LynxTest.Counterexample
 import LynxTest.Purity

@@ -395,6 +395,215 @@ defmodule Lynx.GenStatemServersTest do
       """
   end
 
+  laws "unbounded clients and turns gen_statem server_law" do
+    unbounded_server_law toggle_unbounded_clients,
+      servers: [toggle: {ToggleStatem, 0}],
+      clients: [callers: {ToggleCaller, nil}],
+      invariants: [toggle: valid_toggle_state?(state)],
+      proof: ~LEAN"""
+      intro depth turns instances
+      let Strong : Lynx.Term → Prop := fun obs =>
+        ∃ fsm n, obs = .tuple #[fsm, .integer n] ∧ (fsm = .atom "closed" ∨ fsm = .atom "open")
+      refine Lynx.Servers.invariably_statem_single _ _ _ _ _ _ Strong (fun _ _ => True) true
+        (fun state holds => ?_) ?_ ?_
+      · obtain ⟨fsm, n, rfl, hFsm⟩ := holds
+        rcases hFsm with rfl | rfl <;>
+          simp [«toggle_unbounded_clients:invariants:toggle/2», «valid_toggle_state?/1»,
+            Erlang.erlang.«is_integer/1», Lynx.Term.true]
+      · refine {
+          allowed := fun _ h => Lynx.Concurrent.Invariably.serversOk_self (index := 0) rfl h
+          replies := fun _ _ _ _ _ => trivial
+          callbackMode := fun mode found => by
+            cases found
+            exact .ok (by unfold Lynx.Servers.GenStatem.CallbackModeReturn; split <;> simp)
+          handleEvent := fun fn found eventType content state data holds _ => by
+            cases found
+            obtain ⟨fsm, n, same, hFsm⟩ := holds
+            simp only [Lynx.Term.tuple.injEq, Array.mk.injEq, List.cons.injEq, and_true] at same
+            obtain ⟨rfl, rfl⟩ := same
+            dsimp only [Elixir.Lynx.GenStatemServersTest.ToggleStatem.«handle_event/4»]
+            split
+            · exact .ok trivial
+            · simp only [Erlang.erlang.«+/2», bind, Except.bind, pure, Except.pure, Lynx.Result.ofExcept]
+              exact .ok ⟨⟨.atom "open", n + 1, rfl, .inr rfl⟩,
+                .reply (fun _ _ _ _ => trivial) .nil⟩
+            · simp only [Erlang.erlang.«+/2», bind, Except.bind, pure, Except.pure, Lynx.Result.ofExcept]
+              exact .ok ⟨⟨.atom "closed", n + 1, rfl, .inl rfl⟩,
+                .reply (fun _ _ _ _ => trivial) .nil⟩
+            · exact .ok trivial
+          stateEnter := fun _ fn found prevState prevData state data _ holds => by
+            cases found
+            exact .ok trivial
+        }
+      · exact .ok ⟨.atom "closed", 0, rfl, .inl rfl⟩
+      """
+
+    unbounded_server_law gate_unbounded_clients,
+      servers: [gate: {GateStatem, nil}],
+      clients: [workers: {GateWorker, nil}],
+      invariants: [gate: valid_gate_state?(state)],
+      proof: ~LEAN"""
+      intro depth turns instances
+      let IsFrom : Lynx.Term → Prop := fun c => ∃ pid tag, c = .tuple #[.pid pid, tag]
+      let Strong : Lynx.Term → Prop := fun obs =>
+        obs = .tuple #[.atom "ready", .atom "idle"] ∨
+        (∃ from', IsFrom from' ∧ obs = .tuple #[.atom "working", from']) ∨
+        (∃ from', IsFrom from' ∧ obs = .tuple #[.atom "draining", from'])
+      let Called : Lynx.Term → Prop := fun msg =>
+        ∀ caller req, msg = .tuple #[.atom "$gen_call", caller, req] → IsFrom caller
+      let GateEvent : Lynx.Term → Lynx.Term → Prop := fun evType _ =>
+        evType ≠ .atom "enter" ∧ ∀ caller, evType = .tuple #[.atom "call", caller] → IsFrom caller
+      refine Lynx.Servers.invariably_statem_of_receives_single _ _ _ _ _ _ Strong Called GateEvent true
+        (fun state holds => ?_) ?_ ?_ fun role inside self => ?_
+      · rcases holds with rfl | ⟨from', ⟨pid, tag, rfl⟩, rfl⟩ | ⟨from', ⟨pid, tag, rfl⟩, rfl⟩ <;>
+          simp [«gate_unbounded_clients:invariants:gate/2», «valid_gate_state?/1», Lynx.Term.true]
+      · refine {
+          allowed := fun _ h => Lynx.Concurrent.Invariably.serversOk_self (index := 0) rfl h
+          replies := Lynx.Servers.membersAllowed_replies (index := 0) rfl
+          external := fun evType content ext => by
+            constructor
+            · intro eq; subst eq; exact ext
+            · intro caller eq; subst eq
+              exact Lynx.Servers.membersAllowed_call (index := 0) rfl ext caller content rfl
+          callbackMode := fun mode found => by
+            cases found
+            exact .ok (by unfold Lynx.Servers.GenStatem.CallbackModeReturn; split <;> simp)
+          handleEvent := fun fn found evType content state data holds evOk => by
+            cases found
+            dsimp only [Elixir.Lynx.GenStatemServersTest.GateStatem.«handle_event/4»]
+            split
+            · exact absurd rfl evOk.1
+            · exact absurd rfl evOk.1
+            · exact absurd rfl evOk.1
+            · rename_i from'
+              have hFrom : IsFrom from' := evOk.2 from' rfl
+              exact .ok ⟨.inr (.inl ⟨from', hFrom, rfl⟩),
+                .nextEvent (fun _ _ => ⟨by simp, fun _ eq => by simp at eq⟩) (fun _ _ => .nil)⟩
+            · exact .ok trivial
+            · exact .ok (.postpone fun _ => .nil)
+            · exact .ok (.postpone fun _ => .nil)
+            · rcases holds with same | ⟨from', hFrom, same⟩ | ⟨from', _, same⟩
+              · simp at same
+              · simp only [Lynx.Term.tuple.injEq, Array.mk.injEq, List.cons.injEq, and_true] at same
+                obtain ⟨-, rfl⟩ := same
+                exact .ok (.inr (.inr ⟨_, hFrom, rfl⟩))
+              · simp at same
+            · exact .ok ⟨.inl rfl, .reply (fun _ _ _ _ =>
+                Lynx.Servers.membersAllowed_single fun _ _ eq => by simp at eq) .nil⟩
+            · exact .ok trivial
+          stateEnter := fun _ fn found prevState prevData state data _ holds => by
+            cases found
+            dsimp only [Elixir.Lynx.GenStatemServersTest.GateStatem.«handle_event/4»]
+            split
+            · refine .ok ⟨holds, .timeout rfl ⟨?_, ?_⟩ .nil⟩
+              · intro kind' eq
+                rw [Lynx.Servers.GenStatem.exactEq_tuple2_atom_iff] at eq
+                subst eq
+                exact ⟨by simp, fun _ h => by simp at h⟩
+              · intro _ _ _
+                exact Lynx.Servers.membersAllowed_single fun _ _ eq => by simp at eq
+            · refine .ok ⟨holds, .timeout rfl ⟨?_, ?_⟩ .nil⟩
+              · intro kind' eq
+                rw [Lynx.Servers.GenStatem.exactEq_atom_iff] at eq
+                subst eq
+                exact ⟨by simp, fun _ h => by simp at h⟩
+              · intro _ _ _
+                exact Lynx.Servers.membersAllowed_single fun _ _ eq => by simp at eq
+            · exact .ok trivial
+            all_goals first | exact .ok trivial | (exfalso; simp at *)
+        }
+      · exact .ok (.inl rfl)
+      · simp only [List.mem_singleton] at inside
+        subst inside
+        refine ⟨fun _ found _ => by cases found; exact .ofExcept _, fun _ found gate => ?_⟩
+        cases found
+        unfold Elixir.Lynx.GenStatemServersTest.GateWorker.«turn/1»
+        refine Lynx.Result.Publishes.bind' ?_ fun res => ?_
+        · exact Lynx.Servers.GenStatem.call_publishes _ _ _ _ fun _ tag _ _ =>
+            Lynx.Servers.membersAllowed_single fun caller _ eq => by
+              simp only [Lynx.Term.tuple.injEq, Array.mk.injEq, List.cons.injEq, and_true, true_and] at eq
+              exact ⟨self, tag, eq.1.symm⟩
+        · split <;> first | exact .ok | exact .error
+      """
+
+    unbounded_server_law mixed_unbounded_clients,
+      servers: [ledger: {Ledger, 0}, toggle: {ToggleStatem, 0}],
+      clients: [callers: {MixedCaller, :bump}],
+      invariants: [
+        ledger: is_integer(state) and state >= 0,
+        toggle: valid_toggle_state?(state)
+      ],
+      proof: ~LEAN"""
+      intro depth turns instances
+      let Counted : Lynx.Term → Prop := fun s => ∃ n : Int, 0 ≤ n ∧ s = .integer n
+      let Toggled : Lynx.Term → Prop := fun obs =>
+        ∃ fsm n, obs = .tuple #[fsm, .integer n] ∧ (fsm = .atom "closed" ∨ fsm = .atom "open")
+      let specs : List Lynx.Servers.MemberInvariant :=
+        [.genServer Counted, .genStatem Toggled (fun _ _ => True) true]
+      refine Lynx.Servers.invariably_statem_root _ _ _ _ _ _ specs rfl ⟨?_, ?_, trivial⟩
+        fun index member spec found found' => ?_
+      · intro state holds
+        obtain ⟨n, nonneg, rfl⟩ := holds
+        have notNeg : ¬ n < 0 := by omega
+        simp [«mixed_unbounded_clients:invariants:ledger/2», Erlang.erlang.«is_integer/1»,
+          Erlang.erlang.«>=/2», Lynx.Term.true, compare, compareOfLessAndEq, notNeg]
+        split <;> simp
+      · intro state holds
+        obtain ⟨fsm, n, rfl, hFsm⟩ := holds
+        rcases hFsm with rfl | rfl <;>
+          simp [«mixed_unbounded_clients:invariants:toggle/2», «valid_toggle_state?/1»,
+            Erlang.erlang.«is_integer/1», Lynx.Term.true]
+      · dsimp only [specs] at found'
+        match index, found, found' with
+        | 0, found, found' =>
+          simp only [List.getElem?_cons_zero, Option.some.injEq] at found found'
+          subst found found'
+          refine ⟨{
+            allowed := fun _ h => Lynx.Concurrent.Invariably.serversOk_self (index := 0) rfl h
+            replies := fun _ _ _ _ _ => trivial
+            call := fun fn found req _ state holds _ => by
+              cases found
+              dsimp only [Elixir.Lynx.GenStatemServersTest.Ledger.«handle_call/3»]
+              split
+              · obtain ⟨n, nonneg, same⟩ := holds
+                cases same
+                simp only [Erlang.erlang.«+/2», bind, Except.bind, pure, Except.pure, Lynx.Result.ofExcept]
+                exact .ok ⟨trivial, _ + 1, by omega, rfl⟩
+              · obtain ⟨_, _, same⟩ := holds; cases same
+              · obtain ⟨_, _, same⟩ := holds; cases same
+              · exact .error fun _ h => by cases h
+          }, .ok ⟨0, by omega, rfl⟩⟩
+        | 1, found, found' =>
+          simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at found found'
+          subst found found'
+          refine ⟨{
+            allowed := fun _ h => Lynx.Concurrent.Invariably.serversOk_self (index := 1) rfl h
+            replies := fun _ _ _ _ _ => trivial
+            callbackMode := fun mode found => by
+              cases found
+              exact .ok (by unfold Lynx.Servers.GenStatem.CallbackModeReturn; split <;> simp)
+            handleEvent := fun fn found eventType content state data holds _ => by
+              cases found
+              obtain ⟨fsm, n, same, hFsm⟩ := holds
+              simp only [Lynx.Term.tuple.injEq, Array.mk.injEq, List.cons.injEq, and_true] at same
+              obtain ⟨rfl, rfl⟩ := same
+              dsimp only [Elixir.Lynx.GenStatemServersTest.ToggleStatem.«handle_event/4»]
+              split
+              · exact .ok trivial
+              · simp only [Erlang.erlang.«+/2», bind, Except.bind, pure, Except.pure, Lynx.Result.ofExcept]
+                exact .ok ⟨⟨.atom "open", n + 1, rfl, .inr rfl⟩,
+                  .reply (fun _ _ _ _ => trivial) .nil⟩
+              · simp only [Erlang.erlang.«+/2», bind, Except.bind, pure, Except.pure, Lynx.Result.ofExcept]
+                exact .ok ⟨⟨.atom "closed", n + 1, rfl, .inl rfl⟩,
+                  .reply (fun _ _ _ _ => trivial) .nil⟩
+              · exact .ok trivial
+            stateEnter := fun _ fn found prevState prevData state data _ holds => by
+              cases found
+              exact .ok trivial
+          }, .ok ⟨.atom "closed", 0, rfl, .inl rfl⟩⟩
+      """
+  end
+
   test "state_functions callback mode exhausts with a clear diagnostic" do
     defmodule StateFunctionsFailure do
       use ExUnit.Case, register: false
