@@ -23,7 +23,9 @@ attribute [local instance high] Kernel.pidBEq
 /-- Whether a message has the shape of one the runtime makes: an `EXIT` or
 `DOWN` message, or the `ETS-TRANSFER` of a table, whose events are not the
 sender's, or the acknowledgement `GenServer` sends a server's starter,
-`{ack, Tag, Return}` or `{nack, Tag, Return}`, which only the root receives. -/
+`{ack, Tag, Return}` or `{nack, Tag, Return}`, which the server's own code
+does not send. A program's own messages of these shapes count as the
+runtime's too. -/
 @[expose] def RuntimeMade (message : Term) : Prop :=
   (∃ source reason, message = .tuple #[.atom "EXIT", .pid source, reason]) ∨
   (∃ reference source reason,

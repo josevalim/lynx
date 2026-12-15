@@ -888,7 +888,7 @@ unsafe def findBrokenAlways (names roles : List Term) (checks : List (Term → T
         | some reason => [s!"The search of runs stopped there, as {reason}."]
         | none => []) ++
       ["So what may remain:",
-        "  * the proof: Lynx.Concurrent.Always.of_traced, with what each process guarantees of its own \
+        "  * the proof: Lynx.Concurrent.Always.of_roles, with what each process guarantees of its own \
           events, and what they imply at a point of a run,",
         s!"  * or the law fails in a run with more clients or turns than the bounds explored, which went up \
           to {largest}."])

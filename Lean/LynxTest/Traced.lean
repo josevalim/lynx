@@ -89,6 +89,16 @@ example (pid : PID) (caller request : Term) :
         (.tuple #[.atom "system", caller, .tuple #[.atom "terminate", .atom "normal"]]) :=
   ⟨by simp [Allowed.withoutSystem], Allowed.withoutSystem_system⟩
 
+-- With one server and two roles of two clients each, `[5]` is the second
+-- client of the second role, and no process after the last client, nor the
+-- root, has a part.
+example (server : ServerPart) (first second : PID → ClientPart) :
+    Guarantee.roleParts anything [server] [first, second] 2 [5] =
+        some (.client (second [5]).invariant (second [5]).sends (second [5]).carries) ∧
+      Guarantee.roleParts anything [server] [first, second] 2 [6] = none ∧
+      Guarantee.roleParts anything [server] [first, second] 2 [] = none := by
+  simp [Guarantee.roleParts]
+
 /-! ### Points of a run -/
 
 -- An event sends one message unless the runtime makes it: an ETS table
