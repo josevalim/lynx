@@ -406,6 +406,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Servers.Client.run",
   "Lynx.Servers.Client.takeTurn",
   "Lynx.Servers.Client.turn",
+  "Lynx.Servers.Client.update",
   "Lynx.Servers.ClientsPublish",
   "Lynx.Servers.GenServer.Acks",
   "Lynx.Servers.GenServer.Action",

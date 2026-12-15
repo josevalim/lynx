@@ -232,7 +232,9 @@
   "add_get/3": {"pure": false},
   "add/3": {"pure": false}},
  "Elixir.Lynx.Client":
- {"choose/1": {"pure": false}, "__choices__/1": {"pure": false}},
+ {"update/1": {"pure": false},
+  "choose/1": {"pure": false},
+  "__choices__/1": {"pure": false}},
  "Elixir.GenServer":
  {"stop/3": {"pure": false},
   "stop/2": {"pure": false},

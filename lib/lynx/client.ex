@@ -7,7 +7,8 @@ defmodule Lynx.Client do
   reason `:normal` once they are used.
 
   `use Lynx.Client` declares the behaviour and imports `choose/1` and
-  `choices/1`, which a client uses to try every alternative in a law.
+  `choices/1`, which a client uses to try every alternative in a law, and
+  `update/1`, which records its state in the middle of a turn.
 
       defmodule Locker do
         use Lynx.Client
@@ -44,6 +45,25 @@ defmodule Lynx.Client do
   """
   @callback turn(state :: term()) ::
               {:ok, state :: term()} | {:stop, reason :: term(), state :: term()}
+
+  @doc """
+  Records the state the client is in, in the middle of a turn, and returns it.
+
+  A law that states `:always` (see `Lynx.Case.server_law/2`) reads the state
+  each turn starts with and the state each client ends with. Updating the
+  state records it before what comes next in the turn, so the law reads it
+  from then on:
+
+      def turn(%{lock: lock, holding: true} = state) do
+        state = Lynx.Client.update(%{state | holding: false})
+        GenServer.cast(lock, {:unlock, self()})
+        {:ok, state}
+      end
+
+  Outside a law, it returns the state.
+  """
+  @spec update(state) :: state when state: term()
+  def update(state), do: state
 
   @doc """
   Chooses a value of a list, or of a range of step 1 that is not empty.
@@ -150,7 +170,8 @@ defmodule Lynx.Client do
   end
 
   @doc """
-  Declares the `Lynx.Client` behaviour, and imports `choose/1` and `choices/1`.
+  Declares the `Lynx.Client` behaviour, and imports `choose/1`, `choices/1`
+  and `update/1`.
   """
   defmacro __using__(options) do
     if options != [] do
@@ -159,7 +180,7 @@ defmodule Lynx.Client do
 
     quote do
       @behaviour Lynx.Client
-      import Lynx.Client, only: [choose: 1, choices: 1]
+      import Lynx.Client, only: [choose: 1, choices: 1, update: 1]
     end
   end
 end

@@ -158,11 +158,18 @@ private inductive Searched where
 @[noinline] private unsafe def elapsedSince (started : Nat) (_level : Nat) : Nat :=
   unsafeBaseIO do return (← IO.monoMsNow) - started
 
+/-- Whether an event records a state or starts a turn of a loop, which is what
+a law states of every point of a run reads (`Lynx.Servers.always`). -/
+private def carries : Event → Bool
+  | .request _ (.record _) _ | .request _ (.iterate ..) _ => true
+  | _ => false
+
 /-- The configurations a level of a search leads to, besides those visited:
-each step of each configuration, or its first forced step alone. Events are
-kept latest first. -/
+each step of each configuration, or its first forced step alone, among those
+`forcing` accepts. Events are kept latest first. -/
 private def expand (frontier : List (Config Term × Hist × List Event)) (visited : Std.HashSet (MemoKey Term))
-    (forcing : Bool := true) : List (Config Term × Hist × List Event) × Std.HashSet (MemoKey Term) :=
+    (forcing : Event → Bool := fun _ => true) :
+    List (Config Term × Hist × List Event) × Std.HashSet (MemoKey Term) :=
   let visit := fun (acc : List (Config Term × Hist × List Event) × Std.HashSet (MemoKey Term))
       (child : Config Term) (hist : Hist) (events : List Event) =>
     match child with
@@ -175,9 +182,9 @@ private def expand (frontier : List (Config Term × Hist × List Event)) (visite
     match config with
     | .running state tasks _ _ =>
       let tagged := config.taggedSteps
-      let taken := match forcing, tagged.find? (fun (step : Key × Event × Config Term × Bool) => step.2.2.2) with
-        | true, some step => [step]
-        | _, _ => tagged
+      let taken := match tagged.find? (fun (step : Key × Event × Config Term × Bool) => step.2.2.2 && forcing step.2.1) with
+        | some step => [step]
+        | none => tagged
       taken.foldl (init := acc) fun acc (key, event, child, _) =>
         visit acc child (hist.step state tasks key event) (event :: events)
     | .start .. =>
@@ -815,8 +822,10 @@ private def alwaysFails (names roles : List Term) (instances : Nat)
     | returned => holdsExcept returned == some false
 
 /-- Explore the runs of a law's root breadth first, as `search` does, for a
-point where its `always:` does not hold. It takes every step, forced or not:
-taking a forced step alone keeps where runs end, not every point they pass. -/
+point where its `always:` does not hold. It takes a forced step alone only
+when it records no state and starts no turn: a forced step commutes with
+every other, so each point another order passes, before it, has one this
+order passes, after it, with the same states carried. -/
 private unsafe def searchAlways (fails : List Event → Bool) (limit started deadline cap : Nat)
     (frontier : List (Config Term × Hist × List Event)) (steps : Nat) (visited : Std.HashSet (MemoKey Term))
     (canceled : Bool) : SearchedAlways :=
@@ -831,7 +840,7 @@ private unsafe def searchAlways (fails : List Event → Bool) (limit started dea
     else if visited.size > cap then .stopped visited.size "it visited too many configurations"
     else if steps ≥ limit then .done visited.size canceled
     else
-      let (next, visited) := expand frontier visited (forcing := false)
+      let (next, visited) := expand frontier visited (forcing := fun event => !carries event)
       searchAlways fails limit started deadline cap next (steps + 1) visited canceled
 
 /-- Search the runs of a law's root, `law turns instances`, at growing bounds,

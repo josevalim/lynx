@@ -77,6 +77,7 @@ defmodule Lynx.Translation do
     {GenServer, :call, 2} => {:concurrent, false},
     {Lynx.Client, :choose, 1} => {:concurrent, false},
     {Lynx.Client, :__choices__, 1} => {:concurrent, false},
+    {Lynx.Client, :update, 1} => {:concurrent, false},
     {GenServer, :call, 3} => {:concurrent, false},
     {GenServer, :cast, 2} => {:concurrent, false},
     {GenServer, :reply, 2} => {:concurrent, false},

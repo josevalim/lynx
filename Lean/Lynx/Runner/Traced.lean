@@ -162,6 +162,8 @@ private meta def tryOn (goal : MVarId) (tactic : TacticM Unit) : TacticM (Option
   -- code that loops through simplification.
   let mut fuel := 10000
   let mut warned := false
+  -- Goals simplification just produced, which it would leave as they are.
+  let mut simplified : Std.HashSet MVarId := {}
   while !pending.isEmpty do
     let goal :: rest := pending | break
     pending := rest
@@ -201,9 +203,11 @@ private meta def tryOn (goal : MVarId) (tactic : TacticM Unit) : TacticM (Option
           <;> try ((rcases same with same | same) <;> subst $(mkIdent `lynx_history):ident)))
       else none
     -- Pure steps first, then the effect or match at the head.
-    if let some goals ← tryOn goal simplify then
-      pending := goals ++ pending
-      continue
+    if !simplified.contains goal then
+      if let some goals ← tryOn goal simplify then
+        simplified := goals.foldl (·.insert ·) simplified
+        pending := goals ++ pending
+        continue
     if let some step := step then
       if let some goals ← tryOn goal step then
         -- Which clause a message selects follows from the patterns it matched.

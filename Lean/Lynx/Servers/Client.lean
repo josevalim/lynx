@@ -105,6 +105,13 @@ the middle of one, records no `done` state, so its run does not settle. -/
 @[expose] def exit (state reason : Term) : Result :=
   .request (.record (done state)) fun _ => .error (.exit reason)
 
+/-- Record the state a client is in, in the middle of a turn, as
+`Lynx.Client.update/1` does, returning it: what a law states of every point
+of a run (`Lynx.Servers.always`) reads it from then on, as it reads the state
+each turn starts with. -/
+@[expose] def update (state : Term) : Result :=
+  .request (.record state) fun _ => .ok state
+
 /-- Take a turn with `turn/1`, which raises `undef` when the module does not
 define it. Each turn of the client's loop (`turn`) takes one. -/
 @[expose] def takeTurn (callbacks : Callbacks) (state : Term) : Result :=
