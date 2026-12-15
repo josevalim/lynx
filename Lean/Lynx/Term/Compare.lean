@@ -1571,6 +1571,16 @@ theorem compare_singleton_map (k v l w : Term) :
 def mapLookup (entries : List (Term × Term)) (key : Term) : Option Term :=
   (entries.find? fun entry => equalExact (fuel key entry.1) key entry.1).map Prod.snd
 
+/-- Nothing is found in an empty map. -/
+theorem mapLookup_nil (key : Term) : mapLookup [] key = none := rfl
+
+/-- A lookup in a map written out compares the key with its first entry. -/
+theorem mapLookup_cons (first value : Term) (rest : List (Term × Term)) (key : Term) :
+    mapLookup ((first, value) :: rest) key =
+      if compareExact (fuel key first) key first = .eq then some value else mapLookup rest key := by
+  simp only [mapLookup, List.find?_cons, equalExact_eq_decide]
+  split <;> simp_all
+
 /-- Lookups in a view by the exact order are the first-binding lookups. -/
 private theorem mapViewLookup_exact (xs : List (Term × Term)) (q : Term) :
     Compare.mapViewLookup exactOrder xs q =
