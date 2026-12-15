@@ -3,6 +3,7 @@ module
 public import Lynx.Servers.Unbounded
 public import Lynx.Concurrent.Closure.Progress
 import Std.Data.HashSet
+import Lynx.Servers.Always
 import all Lynx.Concurrent.Memo
 import all Lynx.Concurrent.Trace
 import all Lynx.Concurrent.Closure.Core
@@ -10,7 +11,8 @@ import all Lynx.Concurrent.Closure.Progress
 
 /-! Counterexamples to laws over any number of clients and turns, which
 `lynx_counterexample` reports when their proofs fail: runs of the law's root,
-at small bounds, in which a server records a state its invariant rejects.
+at small bounds, in which a server records a state its invariant rejects, or
+reaches a point where what the law states with `always:` does not hold.
 
 Also counterexamples to the progress of clients in laws over any number of
 turns (`reportProgress`): a run in which a client waits forever, though every
@@ -159,8 +161,8 @@ private inductive Searched where
 /-- The configurations a level of a search leads to, besides those visited:
 each step of each configuration, or its first forced step alone. Events are
 kept latest first. -/
-private def expand (frontier : List (Config Term × Hist × List Event)) (visited : Std.HashSet (MemoKey Term)) :
-    List (Config Term × Hist × List Event) × Std.HashSet (MemoKey Term) :=
+private def expand (frontier : List (Config Term × Hist × List Event)) (visited : Std.HashSet (MemoKey Term))
+    (forcing : Bool := true) : List (Config Term × Hist × List Event) × Std.HashSet (MemoKey Term) :=
   let visit := fun (acc : List (Config Term × Hist × List Event) × Std.HashSet (MemoKey Term))
       (child : Config Term) (hist : Hist) (events : List Event) =>
     match child with
@@ -173,9 +175,9 @@ private def expand (frontier : List (Config Term × Hist × List Event)) (visite
     match config with
     | .running state tasks _ _ =>
       let tagged := config.taggedSteps
-      let taken := match tagged.find? (fun (step : Key × Event × Config Term × Bool) => step.2.2.2) with
-        | some step => [step]
-        | none => tagged
+      let taken := match forcing, tagged.find? (fun (step : Key × Event × Config Term × Bool) => step.2.2.2) with
+        | true, some step => [step]
+        | _, _ => tagged
       taken.foldl (init := acc) fun acc (key, event, child, _) =>
         visit acc child (hist.step state tasks key event) (event :: events)
     | .start .. =>
@@ -789,5 +791,97 @@ def reportProgress (computation : Result Term) (accept : Config Term → Bool) (
     some (ending.getD unexplored)
 
 end Progress
+
+/-! ### What `always:` states -/
+
+/-- How a search for a point where `always:` does not hold ended: at that
+point, with the events of the run, latest first, or after visiting every
+configuration, or early, with the configurations it visited. -/
+private inductive SearchedAlways where
+  | broken (events : List Event)
+  | done (visited : Nat) (canceled : Bool)
+  | stopped (visited : Nat) (reason : String)
+
+/-- Whether the checks of a law's `always:` fail at a point of a run, of the
+states carried among its events, latest first (`Lynx.Servers.carriedStates`):
+`true` when one returns other than `true`, though not for running out of call
+depth, which tells nothing, whether the check raises it or a check that
+applies function values returns it (`Lynx.Servers.verdict`). -/
+private def alwaysFails (names roles : List Term) (instances : Nat)
+    (checks : List (Term → Term → Except Exception Term)) (events : List Event) : Bool :=
+  let (servers, clients) := carriedStates names roles instances events
+  checks.any fun check => match check servers clients with
+    | .ok (.atom "lynx_exhausted") => false
+    | returned => holdsExcept returned == some false
+
+/-- Explore the runs of a law's root breadth first, as `search` does, for a
+point where its `always:` does not hold. It takes every step, forced or not:
+taking a forced step alone keeps where runs end, not every point they pass. -/
+private unsafe def searchAlways (fails : List Event → Bool) (limit started deadline cap : Nat)
+    (frontier : List (Config Term × Hist × List Event)) (steps : Nat) (visited : Std.HashSet (MemoKey Term))
+    (canceled : Bool) : SearchedAlways :=
+  let canceled := canceled || frontier.any fun (config, _, _) => match config with
+    | .running state .. => state.timerCanceled
+    | .start .. => false
+  match frontier.find? fun (_, _, events) => fails events with
+  | some (_, _, events) => .broken events
+  | none =>
+    if frontier.isEmpty then .done visited.size canceled
+    else if elapsedSince started steps > deadline then .stopped visited.size "it ran out of time"
+    else if visited.size > cap then .stopped visited.size "it visited too many configurations"
+    else if steps ≥ limit then .done visited.size canceled
+    else
+      let (next, visited) := expand frontier visited (forcing := false)
+      searchAlways fails limit started deadline cap next (steps + 1) visited canceled
+
+/-- Search the runs of a law's root, `law turns instances`, at growing bounds,
+for a point where its `always:` does not hold: `checks` of the states its
+servers, named `names`, and its clients, of roles named `roles`, last carried.
+Each run takes at most `limit` steps, and the search stops after `budget`
+milliseconds or `cap` configurations. Describes the run it found, or else
+what was explored. -/
+unsafe def findBrokenAlways (names roles : List Term) (checks : List (Term → Term → Except Exception Term))
+    (law : Nat → Nat → Result) (limit budget cap : Nat) : String :=
+  let started := elapsedSince 0 limit
+  let rec explore : List (Nat × Nat) → Array String → Option String × Array String × Option String
+    | [], explored => (none, explored, none)
+    | (instances, turns) :: rest, explored =>
+      let fails := alwaysFails names roles instances checks
+      let rec times : List Nat → Nat → Option (List Event) × Nat × Option String
+        | [], visited => (none, visited, none)
+        | elapsed :: later, visited =>
+          let config : Config Term := .start {} (law turns instances) fun _ _ => elapsed
+          match searchAlways fails limit started budget cap [(config, [], [])] 0 {} false with
+          | .broken events => (some events, visited, none)
+          | .done count canceled => if canceled then times later (visited + count) else (none, visited + count, none)
+          | .stopped count reason => (none, visited + count, some reason)
+      match times elapsedTimes 0 with
+      | (some events, _, _) =>
+        let (servers, clients) := carriedStates names roles instances events
+        let found := s!"Found a schedule where the law's always: does not hold, with \
+          {describeBounds instances turns}:" :: numberedEvents events.reverse ++
+          [s!"The servers last carried {showTerm servers}, and the clients {showTerm clients}."]
+        (some ("\n".intercalate found), explored, none)
+      | (none, visited, stopped) =>
+        let explored := explored.push
+          s!"  * {describeBounds instances turns}: {counted visited "configuration" "configurations"}"
+        match stopped with
+        | some reason => (none, explored, some reason)
+        | none => explore rest explored
+  match explore bounds #[] with
+  | (some found, _, _) => found
+  | (none, explored, stopped) =>
+    let largest := (bounds.take explored.size).getLast?.map (fun (instances, turns) => describeBounds instances turns)
+      |>.getD "none"
+    "\n".intercalate ("lynx_counterexample found no run where the law's always: does not hold, exploring \
+      the law with:" :: explored.toList ++
+      (match stopped with
+        | some reason => [s!"The search of runs stopped there, as {reason}."]
+        | none => []) ++
+      ["So what may remain:",
+        "  * the proof: Lynx.Servers.always_of_traced, with what each process guarantees of its own \
+          events, and what they imply at a point of a run,",
+        s!"  * or the law fails in a run with more clients or turns than the bounds explored, which went up \
+          to {largest}."])
 
 end Lynx.Servers

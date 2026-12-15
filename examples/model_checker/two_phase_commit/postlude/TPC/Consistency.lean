@@ -23,45 +23,32 @@ def outcome (name : String) : Term := .tuple #[.atom "outcome", .atom name]
 the transaction manager. -/
 def IsRM (instances : Term) (pid : PID) : Prop := ∃ index, pid = [index + 2] ∧ index < count instances
 
-/-- Whether a process sent an outcome. -/
-def SentOutcome (self : PID) (history : List Event) (name : String) : Prop :=
-  ∃ event ∈ history, Sends self event (outcome name)
-
-/-- The transaction manager received a cast `prepared` naming `pid`. -/
-def ReceivedPrepared (history : List Event) (pid : Term) : Prop :=
-  ∃ sender, .receive [1] sender (prepared pid) ∈ history
-
 /-- The transaction manager received casts `prepared` naming as many distinct
 pids as `rms` counts. -/
 def Commitable (rms : Term) (history : List Event) : Prop :=
-  ∃ pids : List Term, pids.Nodup ∧ (∀ pid ∈ pids, ReceivedPrepared history pid) ∧
+  ∃ pids : List Term, pids.Nodup ∧ (∀ pid ∈ pids, ReceivedIn [1] (prepared pid) history) ∧
     Erlang.erlang.«==/2» (.integer pids.length) rms = .ok Term.true
 
 /-- What the transaction manager sends: no cast `prepared`, `commit` only once
 committable and never after `abort`, and `abort` never after `commit`. -/
 def TMSends (rms : Term) (history : List Event) (message : Term) : Prop :=
   (∀ pid, message ≠ prepared pid) ∧
-  (message = outcome "commit" → Commitable rms history ∧ ¬SentOutcome [1] history "abort") ∧
-  (message = outcome "abort" → ¬SentOutcome [1] history "commit")
+  (message = outcome "commit" → Commitable rms history ∧ ¬SentIn [1] (outcome "abort") history) ∧
+  (message = outcome "abort" → ¬SentIn [1] (outcome "commit") history)
 
 /-- A resource manager's state is `name`. -/
 def RMState (state : Term) (name : String) : Prop := Term.getMapKeys [.atom "state"] state = [.atom name]
 
-def NoNonWorking (self : PID) (history : List Event) : Prop :=
-  ∀ event ∈ history, ∀ state, Client.Carries self event state → RMState state "working"
-
-def NoPreparedSend (self : PID) (history : List Event) : Prop :=
-  ∀ event ∈ history, ¬Sends self event (prepared (.pid self))
-
-def ReceivedOutcome (self : PID) (history : List Event) (name : String) : Prop :=
-  ∃ sender, .receive self sender (outcome name) ∈ history
+/-- A resource manager carried only `working` states. -/
+abbrev NoNonWorking (self : PID) (history : List Event) : Prop :=
+  Client.CarriedOnly self (RMState · "working") history
 
 /-- What a state a resource manager carries says of its history: it
 committed once it received `commit`, and aborted once it received `abort`, or
 without preparing. -/
 def CarriedOk (self : PID) (history : List Event) (state : Term) : Prop :=
-  (RMState state "committed" → ReceivedOutcome self history "commit") ∧
-  (RMState state "aborted" → ReceivedOutcome self history "abort" ∨ NoPreparedSend self history)
+  (RMState state "committed" → ReceivedIn self (outcome "commit") history) ∧
+  (RMState state "aborted" → ReceivedIn self (outcome "abort") history ∨ ¬SentIn self (prepared (.pid self)) history)
 
 /-- The guarantee of every process of a run of two-phase commit, given what
 the transaction manager and the resource managers carry between turns: the
@@ -143,7 +130,7 @@ theorem unmonitored_outcome {name : String} : ∀ reference source reason,
 an event of its own history. -/
 theorem outcome_sent {past before : List Event} {self : PID} {name : String}
     (valid : ∀ pid, (guarantee instances tmIterates rmIterates).Valid pid (ownHistory pid past)) (causal : Causal past)
-    (occurs : Occurs (ownHistory self past) event before) (received : ReceivedOutcome self before name) :
+    (occurs : Occurs (ownHistory self past) event before) (received : ReceivedIn self (outcome name) before) :
     ∃ sent before', Occurs (ownHistory [1] past) sent before' ∧ Sends [1] sent (outcome name) ∧
       TMSends instances before' (outcome name) := by
   obtain ⟨sender, mem⟩ := received
@@ -237,7 +224,7 @@ theorem never_both {past : List Event}
     · exact noCommit ⟨commit, by simp, sendsC⟩
   · rcases occursB.order occursP with ⟨rfl, -⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩
     · exact carriesB.not_sends sendsP
-    · exact noPrepared cast (by simp) sendsP
+    · exact noPrepared ⟨cast, by simp, sendsP⟩
     · have working := noNonWorking eventB (by simp) stateB carriesB
       unfold RMState at working aborted
       rw [working] at aborted

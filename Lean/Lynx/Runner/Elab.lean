@@ -485,6 +485,42 @@ private meta def searchUnbounded : TacticM Unit := do
       `_lynx_counterexample (mkConst ``String) search (safety := .unsafe)
     throwError report
 
+/-- `lynx_counterexample` for a law over any number of clients and turns that
+states `always:`, `∀ depth turns instances, [invariably … ∧] Lynx.Servers.always
+servers roles instances checks computation`: search its runs at small bounds for
+a point where the checks do not hold of the states carried. -/
+private meta def searchAlways : TacticM Unit := do
+  let goal ← getMainGoal
+  goal.withContext do
+  let type ← instantiateMVars (← goal.getType)
+  forallTelescope type fun binders body => do
+    let body := if body.isAppOf ``And then body.getArg! 1 else body
+    let_expr Lynx.Servers.always names roles instances checks computation := body
+      | throwError "lynx_counterexample expects a goal `Lynx.Servers.always … computation`"
+    let arguments := computation.getAppArgs
+    unless computation.isAppOf ``Lynx.apply && arguments.size ≥ 6 do
+      throwError "lynx_counterexample expects the computation of a law's root{indentExpr computation}"
+    let some depth := binders[0]? | throwError "lynx_counterexample expects the law's depth, turns and instances"
+    let turns := arguments[arguments.size - 2]!
+    unless turns.isFVar && instances.isFVar do
+      throwError "lynx_counterexample expects the law's turns and instances as variables, as the runner states them"
+    let law ← withLocalDeclD `turns (mkConst ``Nat) fun turns' => withLocalDeclD `instances (mkConst ``Nat)
+        fun instances' => do
+      let integer (count : Expr) := mkApp (mkConst ``Lynx.Term.integer) (mkApp (mkConst ``Int.ofNat) count)
+      let body := computation.replaceFVars #[depth, turns, instances]
+        #[mkNatLit unboundedDepth, integer turns', instances']
+      mkLambdaFVars #[turns', instances'] body
+    let checks := checks.replaceFVars #[depth] #[mkNatLit unboundedDepth]
+    let fvars := (collectFVars (collectFVars {} law) checks).fvarIds
+    unless fvars.isEmpty do
+      let names ← fvars.mapM (·.getUserName)
+      throwError "lynx_counterexample runs closed programs, but this law depends on {names.toList}"
+    let search := mkAppN (mkConst ``Lynx.Servers.findBrokenAlways)
+      #[names, roles, checks, law, mkNatLit 1000, mkNatLit 30000, mkNatLit 1000000]
+    let report ← unsafe evaluateApart String "lynx_counterexample" "search" (← Term.getDeclName?)
+      `_lynx_counterexample (mkConst ``String) search (safety := .unsafe)
+    throwError report
+
 /-- `lynx_counterexample` for a law that its clients progress, and that its
 servers' states settle, once `introduceLaw` reduced it to
 `Lynx.Concurrent.Closure.progressChecked … = true`: fail with why the check
@@ -508,9 +544,11 @@ private meta def searchStarving : TacticM Unit := do
   let options ← checkOptions "lynx_counterexample" ["depth", "budget"] stx[1].getArgs
   -- A law over any number of clients and turns is searched at small bounds.
   let target ← instantiateMVars (← getMainTarget)
-  if ← forallTelescope target fun _ body => return body.isAppOf `Lynx.Servers.always ||
-      (body.isAppOf ``And && (body.getArg! 1).isAppOf `Lynx.Servers.always) then
-    throwError "lynx_counterexample does not search laws that state :always"
+  if ← forallTelescope target fun _ body => return body.isAppOf ``Lynx.Servers.always ||
+      (body.isAppOf ``And && (body.getArg! 1).isAppOf ``Lynx.Servers.always) then
+    unless options.isEmpty do
+      throwError "lynx_counterexample chooses the bounds of a law over any number of clients and turns"
+    return ← searchAlways
   if ← forallTelescope target fun _ body => return body.isAppOf ``Lynx.Servers.invariably then
     unless options.isEmpty do
       throwError "lynx_counterexample chooses the bounds of a law over any number of clients and turns"

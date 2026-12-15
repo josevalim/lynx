@@ -24,12 +24,18 @@ says of an event, what the code returns or raises, or a computation the
 tactic cannot step through, such as a call of a recursive function, which a
 lemma about it handles with `Lynx.Result.Returns.bind`.
 
-    lynx_traced [Elixir.MyServer.«helper/1», found]
+    lynx_traced [Elixir.MyServer.«helper/1», found] using [helper_returns]
 
+A computation it cannot step through, alone or followed by more code, is
+judged by the first lemma after `using` that applies: its continuation goes
+on from what the lemma returns, and what it raises is left as an obligation.
 Reading the environment binds the current pid to the process judged. After a
-split, what the case learned simplifies every hypothesis, and equations of
-variables are substituted, so hypotheses may change form. -/
-syntax (name := tracedTactic) "lynx_traced" (" [" Lean.Parser.Tactic.simpLemma,* "]")? : tactic
+split, the hypotheses the case adds are simplified, and equations of
+variables among them substituted, so the case's variables give way to what it
+matched. A substitution may also bring back older equations, which it may
+substitute in turn. -/
+syntax (name := tracedTactic) "lynx_traced" (" [" Lean.Parser.Tactic.simpLemma,* "]")?
+  (" using " "[" term,* "]")? : tactic
 
 /-- The computation a `Lynx.Result.Returns` goal judges, if it is one. -/
 private meta def judged? (goal : MVarId) : MetaM (Option Expr) := do
@@ -57,14 +63,29 @@ private meta def lemmas : List Name :=
     -- Sends unfold to the cases of their destination.
     `Erlang.erlang.«send/2».eq_def, `Lynx.Term.sendElsewhere.eq_def]
 
-/-- Split the conjunctions among a goal's hypotheses. -/
-private meta partial def splitAnds (goal : MVarId) : TacticM (List MVarId) := goal.withContext do
-  for decl in ← getLCtx do
-    if decl.isImplementationDetail then continue
-    if (← instantiateMVars decl.type).isAppOf ``And then
+/-- What a case's equations of constructors simplify by, besides the
+simplification procedures that tell constructors and literals apart. -/
+private meta def learned : List Name :=
+  [``List.cons.injEq, ``List.nil_eq, ``Lynx.Term.atom.injEq, ``Lynx.Term.tuple.injEq, ``Array.mk.injEq, ``and_true,
+    ``true_and, ``ite_eq_left_iff, ``ite_eq_right_iff, ``imp_false, ``Classical.not_not, ``Option.some.injEq,
+    ``Sum.inl.injEq, ``Sum.inr.injEq]
+
+/-- The hypotheses of a goal other than `before`. -/
+private meta def added (goal : MVarId) (before : FVarIdSet) : MetaM (Array LocalDecl) := goal.withContext do
+  return (← getLCtx).foldl (init := #[]) fun found decl =>
+    if decl.isImplementationDetail || before.contains decl.fvarId then found else found.push decl
+
+/-- Split the conjunctions among the hypotheses of a goal other than `before`. -/
+private meta partial def splitAnds (before : FVarIdSet) (goal : MVarId) : TacticM (List MVarId) := do
+  for decl in ← added goal before do
+    if (← goal.withContext (instantiateMVars decl.type)).isAppOf ``And then
       let cases ← goal.cases decl.fvarId
-      return ← cases.toList.flatMapM fun found => splitAnds found.mvarId
+      return ← cases.toList.flatMapM fun found => splitAnds before found.mvarId
   return [goal]
+
+/-- The hypotheses of a goal. -/
+private meta def context (goal : MVarId) : MetaM FVarIdSet := goal.withContext do
+  return (← getLCtx).foldl (init := {}) fun found decl => found.insert decl.fvarId
 
 /-- A condition of an `if` in a term, which does not depend on what the term binds. -/
 private meta def condition? (term : Expr) : Option Expr :=
@@ -91,6 +112,7 @@ private meta def tryOn (goal : MVarId) (tactic : TacticM Unit) : TacticM (Option
 
 @[tactic tracedTactic] public meta def evalTraced : Tactic := fun stx => do
   let extra : Array Syntax := if stx[1].isNone then #[] else stx[1][1].getSepArgs
+  let byLemmas : Array (TSyntax `term) := if stx[2].isNone then #[] else stx[2][2].getSepArgs.map (⟨·⟩)
   let env ← getEnv
   -- `eq_def` equations are made on demand, from the definitions they unfold.
   let known := fun (name : Name) => env.contains name || name.isStr && name.getString! == "eq_def"
@@ -98,13 +120,39 @@ private meta def tryOn (goal : MVarId) (tactic : TacticM Unit) : TacticM (Option
   let simpLemmas : Array (TSyntax ``Lean.Parser.Tactic.simpLemma) := base ++ extra.map (⟨·⟩)
   -- What a split learns of a match: equations of constructors, which it
   -- substitutes, or tells apart.
-  let learn : TacticM Unit := do
-    evalTactic (← `(tactic| try simp only [List.cons.injEq, List.nil_eq, Term.atom.injEq, Term.tuple.injEq,
-      Array.mk.injEq, and_true, true_and, reduceCtorEq, String.reduceEq, ite_eq_left_iff, ite_eq_right_iff,
-      imp_false, Classical.not_not, Option.some.injEq, Sum.inl.injEq, Sum.inr.injEq] at *))
-    let goals ← (← getGoals).flatMapM splitAnds
-    setGoals goals
-    evalTactic (← `(tactic| try subst_vars))
+  let learn (before : FVarIdSet) : TacticM Unit := do
+    let goal ← getMainGoal
+    -- The hypotheses the case added are simplified by their ids, as their
+    -- names may be inaccessible or shadowed.
+    let fresh := (← added goal before).map (·.fvarId)
+    let goal ← if fresh.isEmpty then pure (some goal) else goal.withContext do
+      let theorems ← learned.foldlM (init := ({} : SimpTheorems)) fun theorems name => theorems.addConst name
+      let context ← Simp.mkContext (simpTheorems := #[theorems]) (congrTheorems := ← getSimpCongrTheorems)
+      let (result, _) ← simpGoal goal context #[← Simp.getSimprocs] (simplifyTarget := false)
+        (fvarIdsToSimp := fresh)
+      pure (result.map (·.2))
+    let some goal := goal | setGoals []; return
+    let goals ← splitAnds before goal
+    let mut done := []
+    for goal in goals do
+      let mut goal := goal
+      -- Equations of variables the case added are substituted, one at a
+      -- time, as each substitution renews the hypotheses after it.
+      let mut tried : FVarIdSet := before
+      repeat
+        let mut progressed := false
+        for decl in ← added goal tried do
+          tried := tried.insert decl.fvarId
+          let some (_, left, right) := (← goal.withContext (instantiateMVars decl.type)).eq? | continue
+          unless left.isFVar || right.isFVar do continue
+          try
+            goal ← goal.withContext (subst goal decl.fvarId)
+            progressed := true
+            break
+          catch _ => pure ()
+        if !progressed then break
+      done := done ++ [goal]
+    setGoals done
     evalTactic (← `(tactic| all_goals try contradiction))
   let simplify : TacticM Unit := do
     evalTactic (← `(tactic| simp only [$simpLemmas,*]))
@@ -135,7 +183,7 @@ private meta def tryOn (goal : MVarId) (tactic : TacticM Unit) : TacticM (Option
       else if computation.isAppOf `Lynx.Result.get then
         -- The current pid is the process's own, which stays as it is named.
         some do evalTactic (← `(tactic| refine Lynx.Result.Returns.get fun _ same _ => ?_ <;>
-          ((try simp only [same] at *) <;> try clear same)))
+          ((try rw [same] at *) <;> try clear same)))
       else if computation.isAppOf `Lynx.Result.send then
         some do evalTactic (← `(tactic| refine Lynx.Result.Returns.send ?_ ?_ ?_))
       else if computation.isAppOf `Lynx.Result.set then
@@ -144,7 +192,7 @@ private meta def tryOn (goal : MVarId) (tactic : TacticM Unit) : TacticM (Option
         -- A message received selects a clause, and a timeout goes on with none.
         some do evalTactic (← `(tactic| refine Lynx.Result.Returns.receive ?_
           (fun _ _ _ _ same _ $(mkIdent `lynx_selected):ident => ?_) ?_ ?_ <;>
-          ((try simp only [same] at *) <;> try clear same)))
+          ((try rw [same] at *) <;> try clear same)))
       else if computation.isAppOf `Lynx.Result.request then
         -- The continuation goes on from the history before the request, or
         -- after its event.
@@ -160,7 +208,8 @@ private meta def tryOn (goal : MVarId) (tactic : TacticM Unit) : TacticM (Option
       if let some goals ← tryOn goal step then
         -- Which clause a message selects follows from the patterns it matched.
         let goals ← goals.flatMapM fun found => found.withContext do
-          let some _ := (← getLCtx).findFromUserName? `lynx_selected | return [found]
+          let some selected := (← getLCtx).findFromUserName? `lynx_selected | return [found]
+          let before := (← context found).erase selected.fvarId
           let mut cases := [found]
           if let some simplified ← tryOn found (evalTactic (← `(tactic|
               simp only [$simpLemmas,*] at $(mkIdent `lynx_selected):ident))) then cases := simplified
@@ -170,7 +219,7 @@ private meta def tryOn (goal : MVarId) (tactic : TacticM Unit) : TacticM (Option
             cases := rest
             if let some split ← tryOn case (evalTactic (← `(tactic| split at $(mkIdent `lynx_selected):ident))) then
               for found in split do
-                if let some learned ← tryOn found learn then cases := cases ++ learned
+                if let some learned ← tryOn found (learn before) then cases := cases ++ learned
                 else cases := cases ++ [found]
             else done := done ++ [case]
           return done
@@ -179,7 +228,22 @@ private meta def tryOn (goal : MVarId) (tactic : TacticM Unit) : TacticM (Option
           if (← found.withContext (judged? found)).isSome then pending := pending ++ [found]
           else residual := residual.push found
         continue
+    -- A computation it cannot step through is judged by a lemma about it.
+    let mut judged := false
+    for lemma in byLemmas do
+      let rule ← `(tactic| first
+        | refine Lynx.Result.Returns.bind (Lynx.Result.Returns.weaken $lemma (fun _ _ found => found) ?_)
+            fun _ _ $(mkIdent `lynx_returned):ident => ?_
+        | refine Lynx.Result.Returns.weaken $lemma ?_ ?_)
+      if let some goals ← tryOn goal (evalTactic rule) then
+        for found in goals do
+          if (← found.withContext (judged? found)).isSome then pending := pending ++ [found]
+          else residual := residual.push found
+        judged := true
+        break
+    if judged then continue
     -- A condition is split before the matches on what it decides.
+    let before ← context goal
     if let some condition := condition? computation then
       if let some goals ← tryOn goal do
           let name ← mkFreshUserName `condition
@@ -192,7 +256,7 @@ private meta def tryOn (goal : MVarId) (tactic : TacticM Unit) : TacticM (Option
           setGoals found then
         let mut kept := #[]
         for found in goals do
-          if let some learned ← tryOn found learn then kept := kept ++ learned.toArray
+          if let some learned ← tryOn found (learn before) then kept := kept ++ learned.toArray
           else kept := kept.push found
         pending := kept.toList ++ pending
         continue
@@ -200,7 +264,7 @@ private meta def tryOn (goal : MVarId) (tactic : TacticM Unit) : TacticM (Option
       let mut kept := #[]
       for found in goals do
         -- A case whose equations contradict each other is closed.
-        if let some learned ← tryOn found learn then kept := kept ++ learned.toArray
+        if let some learned ← tryOn found (learn before) then kept := kept ++ learned.toArray
         else kept := kept.push found
       pending := kept.toList ++ pending
       continue

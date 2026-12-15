@@ -41,4 +41,30 @@ example (dispatcher : Dispatcher) (self : PID) (count : Int) (positive : 0 < cou
     | exact .inl ⟨rfl, _, rfl⟩
     | exact .inr rfl
 
+/-- Sends `ping` to each pid of a list. -/
+private def pingAll (dispatcher : Dispatcher) : Term → Result
+  | .cons (.pid pid) rest => do
+    let _ ← Erlang.erlang.«send/2» dispatcher (.pid pid) (.atom "ping")
+    pingAll dispatcher rest
+  | _ => pure (.atom "ok")
+
+private theorem pingAll_returns (dispatcher : Dispatcher) (self : PID) (pids : Term) :
+    ∀ history, Result.Returns anything pings self history (fun _ value => value = .atom "ok") (fun _ _ => True)
+      (pingAll dispatcher pids) := by
+  induction pids with
+  | cons head rest _ ih =>
+    intro history
+    cases head <;> unfold pingAll <;> lynx_traced using [ih _]
+    all_goals first | exact Guarantee.ofSends_send.mpr rfl | trivial
+  | _ => intro history; unfold pingAll; lynx_traced
+
+-- A recursive call is judged by a lemma about it, and what follows goes on
+-- from what the lemma says it returns.
+example (dispatcher : Dispatcher) (self : PID) (pids : Term) :
+    Result.Returns anything pings self [] (fun _ value => value = Term.atom "done") (fun _ _ => True)
+      (do
+        let _ ← pingAll dispatcher pids
+        pure (Term.atom "done") : Result) := by
+  lynx_traced using [pingAll_returns dispatcher self pids _]
+
 end LynxTest.Traced
