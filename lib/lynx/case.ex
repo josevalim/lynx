@@ -1001,6 +1001,13 @@ defmodule Lynx.Case do
       only by events that deliver nothing (`Lynx.Concurrent.Always.Quietly`)
     * every event of the server that sends nothing must satisfy the guarantee
       and keep the invariant
+    * a `terminate` system message the server may receive under `ok` is
+      answered `{tag, :ok}` to its caller `{to, tag}`, whatever the tag, so
+      that reply must satisfy the guarantee and keep the invariant, and `ok`
+      must let the caller receive it (`Server.Keeps.system` and
+      `Server.Keeps.replies`). Unless the server is meant to receive them,
+      let `ok` refuse system messages, as it may refuse calls to a server
+      that defines none, which removes both obligations
 
   A client's invariant (`Lynx.Concurrent.Always.Client.Keeps`) holds at the
   start of each of its turns: `init/2` runs from an empty history, with
@@ -1021,7 +1028,22 @@ defmodule Lynx.Case do
       state `Lynx.Concurrent.Always.clientEntry_pid` and `clientEntry_state` read
     * `Lynx.Concurrent.Always.Guarantee.ofSends_received` finds, for a message
       received, the send in its sender's own history and what its guarantee
-      said there
+      said there. A proof usually starts from a process's history up to one
+      of its events (`occurs`, an `Occurs`), which received a message
+      (`ReceivedIn`). It finds the receive in that process's own history, and
+      `ofSends_received`, given the validity and causality `of_traced`
+      gives and that the runtime did not make the message (`plain`, a
+      `¬RuntimeMade`), finds its send:
+
+      ```lean
+      obtain ⟨sender, mem⟩ := received                  -- ReceivedIn self message before
+      obtain ⟨_, earlier, _⟩ := occurs.earlier mem       -- the receive occurs earlier
+      obtain ⟨source, event, before', sentAt, sent, said⟩ :=
+        Guarantee.ofSends_received valid causal earlier plain
+      ```
+
+      where `said` is what the sender's part allows it to send, as
+      `∃ part, parts source = some part ∧ part.sends before' message`
     * `Lynx.Concurrent.Always.Sends.unique` gives an event's single message,
       so that an event cannot send two messages a guarantee tells apart
     * `List.Nodup.mem_of_subset` gives that distinct members, as many as
@@ -1040,46 +1062,76 @@ defmodule Lynx.Case do
   that imports the test module, such as
   `Elixir.MyTest`, states the law about them and proves it in four parts: the
   guarantee, what each server keeps, what each client keeps, and what holds
-  at a point of a run.
+  at a point of a run. The excerpts below come from the postlude of
+  `examples/model_checker/two_phase_commit.exs`. Its guarantee gives the transaction manager, `[1]`, a server part,
+  and each resource manager a client part, whose invariant also says what
+  the states it carries mean:
 
   ```lean
-  open Lynx Lynx.Concurrent Lynx.Concurrent.Always Elixir.MyTest
-
-  def parts (n : Nat) (pid : PID) : Option Part :=
-    if pid = [1] then some (.server ok [1] ServerInvariant serverSends)
-    else if IsClient n pid then some (.client (ClientInvariant pid) (clientSends pid) (ClientInvariant pid))
+  def parts (n : Nat) (p : PID) : Option Part :=
+    if p = tm then some (.server (allowed n) tm (TMInvariant n) (sends n tm))
+    else if p ∈ voters n then some (.client (RMInvariant p) (sends n p) (RMInvariant p))
     else none
 
-  theorem server_keeps (d : Dispatcher) :
-      Server.Keeps ok (.ofParts (parts n)) [1] { «name:server:tm/0» d with publishes := true }
-        ServerInvariant where
-    neutral := Guarantee.ofParts_server_neutral parts_server
-    carries := Guarantee.ofParts_server_iterates parts_server
-    cast := by
-      intro _ found request state history sender holding received
-      cases found
-      unfold Elixir.MyServer.«handle_cast/2»
-      lynx_traced
-      ...
-
-  theorem always (d : Dispatcher) (turns : Term) (n : Nat) :
-      Lynx.Servers.always [.atom "tm"] [.atom "rms"] n
-        [fun servers clients => «name:always/2» servers clients]
-        («name:server/2» d turns (.integer n)) := by
-    unfold «name:server/2»
-    rw [show Lynx.Servers.count (.integer n) = n by simp [Lynx.Servers.count]]
-    refine of_traced (ok := ok) (g := .ofParts (parts n)) (Guarantee.ofParts_root parts_root)
-      d _ _ _ _ true ?_ ?_ ?_
-    · -- Each server, by its index.
-      ... exact Server.traced (server_keeps d) d _ _ init_returns [] acks tag parent ancestors
-    · -- Each client, by its pid.
-      ... exact Client.traced (client_keeps d member started) _
-    · -- A point of a run.
-      intro past valid causal counted
-      ...
+  abbrev guarantee (n : Nat) : Guarantee := .ofParts (parts n)
   ```
 
-  and the law's proof applies it, `exact always _ turns instances`.
+  Each server keeps its invariant, with the fields its part determines
+  proven by the `ofParts` lemmas, and each callback stepped through with
+  `lynx_traced` (in `handleCast` and `handleInfo`, not shown):
+
+  ```lean
+  theorem server_keeps (d : Dispatcher) (n : Nat) :
+      Server.Keeps (allowed n) (guarantee n) tm { «consistent_any:server:tm/0» d with publishes := true }
+        (TMInvariant n) where
+    allowed _ _ _ := trivial
+    replies := by
+      rintro _ _ _ _ (⟨_, call⟩ | ⟨_, system⟩)
+      · exact False.elim call
+      · exact False.elim system
+    neutral := Guarantee.ofParts_server_neutral parts_tm
+    stable _ _ _ inv quiet :=
+      inv.cons fun _ sent => absurd (sendsMessage_of_sends sent) (by simp [quiet])
+    carries := Guarantee.ofParts_server_iterates parts_tm
+    system _ _ _ _ _ received := False.elim received
+    cast := by
+      intro callback found request state history sender inv received
+      cases found
+      obtain ⟨p, mem, rfl⟩ := received
+      exact handleCast d p mem sender inv
+    info := by
+      intro callback found message state history inv _
+      cases found
+      exact handleInfo d message inv
+  ```
+
+  and the law follows from them, by `of_traced`, where `server_traced`
+  applies `Server.traced (server_keeps d n)` to what `init/1` returns and to
+  its acknowledgement, and `client_keeps` is each resource manager's
+  `Client.Keeps`:
+
+  ```lean
+  theorem always_consistent (d : Dispatcher) (turns : Term) (n : Nat) :
+      Servers.always [.atom "tm"] [.atom "rms"] n [fun servers clients => «consistent_any:always/2» servers clients]
+        («consistent_any:server/2» d turns (.integer n)) := by
+    have count : Servers.count (.integer n) = n := by simp [Servers.count]
+    unfold «consistent_any:server/2»
+    rw [count]
+    refine of_traced (ok := allowed n) (g := guarantee n) (Guarantee.ofParts_root parts_root) d _ _ _ n true ?_ ?_ ?_
+    · intro index srv found
+      cases index with
+      | zero =>
+        cases found
+        exact server_traced d n
+      | succ i => simp at found
+    · intro role mem i lo hi started
+      obtain rfl := List.mem_singleton.mp mem
+      have member : [i] ∈ voters n := voter lo (by simpa using hi)
+      exact Client.traced (client_keeps d member started) _
+    · exact fun _ valid causal _ => holds valid causal
+  ```
+
+  whose law's proof is `exact TwoPhaseCommit.always_consistent _ turns instances`.
 
   `Lynx.Concurrent.Always.Server.traced` proves the server's premise of
   `of_traced` from `Server.Keeps`, from what `init/1` returns
@@ -1091,8 +1143,7 @@ defmodule Lynx.Case do
   the root satisfy the guarantee, and sending `ack` keeps the invariant. `Lynx.Concurrent.Always.Client.traced` proves a
   client's premise from `Client.Keeps`, whose `takes` is each turn of
   `c:Lynx.Client.turn/1`, returning a state the invariant holds of
-  (`Lynx.Concurrent.Always.Client.TurnReturn.continue` and `.stop`). See
-  `examples/model_checker/two_phase_commit.exs` for a complete proof.
+  (`Lynx.Concurrent.Always.Client.TurnReturn.continue` and `.stop`).
 
   `lynx_traced` turns comparisons of integers, such as a guard on a list's
   length, into comparisons of Lean integers, and equalities of other terms
