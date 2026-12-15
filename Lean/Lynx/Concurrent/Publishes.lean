@@ -16,6 +16,12 @@ open Lynx
 
 attribute [local instance high] Kernel.pidBEq
 
+/-- The values a request may be answered with: one of a choice's values, or
+any. -/
+@[expose] def _root_.Lynx.Request.replies : Request → Term → Prop
+  | .choose domain, reply => reply ∈ domain
+  | _, _ => True
+
 /-- The states a request records. -/
 @[expose] def _root_.Lynx.Request.states : Request → Term → Prop
   | .record recorded, state => state = recorded
@@ -114,7 +120,7 @@ inductive _root_.Lynx.Result.Publishes (ok : Allowed) :
   | request (states : ∀ state, query.states state → ok self state)
       (messages : ∀ target message, query.messages self target message → ok.receives target message)
       (unlooped : ∀ fuel argument, query ≠ .iterate fuel argument)
-      (next : ∀ reply, Result.Publishes ok self count (continuation reply)) :
+      (next : ∀ reply, query.replies reply → Result.Publishes ok self count (continuation reply)) :
       Result.Publishes ok self count (.request query continuation)
   /-- A turn of a loop carries what `ok` allows, and the loop goes on from
   anything it allows: once the loop starts, its later turns go on with the
@@ -148,7 +154,7 @@ theorem _root_.Lynx.Result.Publishes.of_any {ok : Allowed} {self : PID}
     case iterate => exact .iterate rfl (by simpa using iterates [] _) fun _ _ => ih _ any iterates
     all_goals
       exact .request (fun state _ => by simpa using any [] state) (fun _ _ _ => receives _ _)
-        (fun _ _ same => by cases same) fun reply => ih reply any iterates
+        (fun _ _ same => by cases same) fun reply _ => ih reply any iterates
 
 /-- Binding code that publishes only what `ok` allows to continuations that do. -/
 theorem _root_.Lynx.Result.Publishes.bind {ok : Allowed} {self : PID} {β γ : Type}
@@ -167,7 +173,7 @@ theorem _root_.Lynx.Result.Publishes.bind {ok : Allowed} {self : PID} {β γ : T
   | send sent _ ih => exact .send sent (ih rest unknown)
   | receive _ ih => exact .receive fun reply received => ih reply received rest unknown
   | request states messages unlooped _ ih =>
-    exact .request states messages unlooped fun reply => ih reply rest unknown
+    exact .request states messages unlooped fun reply replies => ih reply replies rest unknown
   | iterate isNone carried _ ih =>
     exact .iterate isNone carried fun argument allowed => ih argument allowed rest rfl
 
@@ -197,7 +203,7 @@ inductive _root_.Lynx.Result.Yields (ok : Allowed) :
   | request (states : ∀ state, query.states state → ok self state)
       (messages : ∀ target message, query.messages self target message → ok.receives target message)
       (unlooped : ∀ fuel argument, query ≠ .iterate fuel argument)
-      (next : ∀ reply, Result.Yields ok self returns throwing (continuation reply)) :
+      (next : ∀ reply, query.replies reply → Result.Yields ok self returns throwing (continuation reply)) :
       Result.Yields ok self returns throwing (.request query continuation)
   | iterate (carried : ok.iterates self argument)
       (next : ∀ argument', ok.iterates self argument' →
@@ -238,7 +244,7 @@ theorem of_publishes {β : Type} {code : Result β} (publishes : Result.Publishe
     exact .schedule (fun index => child index fun _ found => by cases found) fun pid => ih pid rfl
   | send sent _ ih => exact .send sent (ih unknown)
   | receive _ ih => exact .receive fun reply received => ih reply received unknown
-  | request states messages unlooped _ ih => exact .request states messages unlooped fun reply => ih reply unknown
+  | request states messages unlooped _ ih => exact .request states messages unlooped fun reply replies => ih reply replies unknown
   | iterate _ carried _ ih => exact .iterate carried fun argument allowed => ih argument allowed rfl
 
 theorem bind {β γ : Type} {returns : β → Prop} {returns' : γ → Prop} {throwing : Term → Prop}
@@ -253,7 +259,7 @@ theorem bind {β γ : Type} {returns : β → Prop} {returns' : γ → Prop} {th
   | schedule child _ ih => exact .schedule child fun pid => ih pid rest
   | send sent _ ih => exact .send sent (ih rest)
   | receive _ ih => exact .receive fun reply received => ih reply received rest
-  | request states messages unlooped _ ih => exact .request states messages unlooped fun reply => ih reply rest
+  | request states messages unlooped _ ih => exact .request states messages unlooped fun reply replies => ih reply replies rest
   | iterate carried _ ih => exact .iterate carried fun argument allowed => ih argument allowed rest
 
 /-- Handling the exceptions of code with a handler. -/
@@ -274,7 +280,7 @@ theorem handle {β : Type} {returns : β → Prop} {throwing throwing' : Term �
   | schedule child _ ih => exact .schedule child fun pid => ih pid handled
   | send sent _ ih => exact .send sent (ih handled)
   | receive _ ih => exact .receive fun reply received => ih reply received handled
-  | request states messages unlooped _ ih => exact .request states messages unlooped fun reply => ih reply handled
+  | request states messages unlooped _ ih => exact .request states messages unlooped fun reply replies => ih reply replies handled
   | iterate carried _ ih => exact .iterate carried fun argument allowed => ih argument allowed handled
 
 theorem tryWith {β γ : Type} {returns : β → Prop} {returns' : γ → Prop} {throwing throwing' : Term → Prop}
@@ -988,13 +994,44 @@ private theorem State.Kept.stage {ok : Allowed} {base : State} {except : PID →
   unfold State.stage
   exact ⟨(good.unpark processId).withPersistent _,
     .request (fun _ states => by cases states) (fun _ _ sent => by cases sent) (fun _ _ same => by cases same)
-      fun _ => code _⟩
+      fun _ _ => code _⟩
+
+/-- A request answered at once is not one to choose. -/
+theorem _root_.Lynx.Concurrent.Kernel.State.request_replies {β : Type} {state state' : State} {processId : PID}
+    {next : Term → Result β} {query : Request} {value : Term}
+    (answered : state.request processId next query = .reply value state') : query.replies value := by
+  cases query <;> simp only [Request.replies]
+  simp [State.request] at answered
+
+/-- A request answered by continuing is not one to choose. -/
+theorem _root_.Lynx.Concurrent.Kernel.State.request_continue_replies {β : Type} {state state' : State}
+    {processId : PID} {next : Term → Result β} {query : Request} {computation : Result β} {value : Term}
+    (answered : state.request processId next query = .continue computation state') : query.replies value := by
+  cases query <;> simp only [Request.replies]
+  simp [State.request] at answered
+
+/-- A request answered by waiting allows what its wait does: a value of the
+domain when it waits to choose. -/
+theorem _root_.Lynx.Concurrent.Kernel.State.request_wait_replies {β : Type} {state state' : State}
+    {processId : PID} {next : Term → Result β} {query : Request} {wait : Wait} {value : Term}
+    (answered : state.request processId next query = .wait wait state')
+    (chosen : ∀ domain, wait = .choose domain → value ∈ domain) : query.replies value := by
+  cases query <;> simp only [Request.replies]
+  simp only [State.request] at answered
+  cases answered
+  exact chosen _ rfl
+
+/-- Handling a signal never resumes a choice. -/
+theorem _root_.Lynx.Concurrent.Kernel.State.handle_unchosen {state : State} {processId : PID}
+    {domain : List Term} {entry : Entry} : (state.handle processId (some (.choose domain)) entry).2.1 = none := by
+  unfold State.handle
+  split <;> rfl
 
 private theorem State.Kept.request {ok : Allowed} {base : State} {except : PID → Prop} {state : State} (good : state.Kept ok base except)
     {β : Type} {processId : PID} {next : Term → Result β} {query : Request}
     (allowed : ∀ state, query.states state → ok processId state)
     (sends : ∀ target message, query.messages processId target message → ok.receives target message)
-    {count : Option Nat} (code : ∀ reply, Result.Publishes ok processId count (next reply)) :
+    {count : Option Nat} (code : ∀ reply, query.replies reply → Result.Publishes ok processId count (next reply)) :
     (state.request processId next query).Kept ok base except processId count := by
   cases query with
   | record recorded =>
@@ -1032,15 +1069,15 @@ private theorem State.Kept.request {ok : Allowed} {base : State} {except : PID �
         · exact good
         · split
           · exact good
-          · exact good.stage code
-      · exact good.stage code
+          · exact good.stage fun reply => code reply trivial
+      · exact good.stage fun reply => code reply trivial
   | persistentErase key =>
     unfold State.request
     dsimp only
     split
     · trivial
     · split
-      · exact good.stage code
+      · exact good.stage fun reply => code reply trivial
       · exact good
   | persistentAwait =>
     unfold State.request
@@ -1192,7 +1229,8 @@ turns, publish only what `ok` allows, having spawned `count` children if known. 
 private def Task.Publishes {α : Type} (ok : Allowed) (processId : PID) (count : Option Nat) (task : Task α) :
     Prop :=
   Result.Publishes ok processId count task.computation ∧
-    (∀ wait next, task.wait = some (wait, next) → ∀ reply, Result.Publishes ok processId count (next reply)) ∧
+    (∀ wait next, task.wait = some (wait, next) → ∀ reply, (∀ domain, wait = .choose domain → reply ∈ domain) →
+      Result.Publishes ok processId count (next reply)) ∧
     Loop.Publishes ok processId task.loop
 
 /-- A task that publishes only what `ok` allows, with as many children as its
@@ -1344,7 +1382,7 @@ private theorem continue_unlooped {β : Type} {loop : Loop β} {query : Request}
 private theorem idle_publishes {β : Type} {ok : Allowed} {processId : PID} :
     Result.Publishes ok processId none (Loop.idle : Result β) :=
   .request (fun _ states => by cases states) (fun _ _ messages => by cases messages)
-    (fun _ _ same => by cases same) fun _ => .error
+    (fun _ _ same => by cases same) fun _ _ => .error
 
 /-- What a process continues with once a turn of its loop starts publishes only
 what `ok` allows, as do its loop's later turns. -/
@@ -1463,7 +1501,7 @@ private theorem Task.publishes_own {α : Type} {ok : Allowed} {state : State} (g
         simp only [List.mem_singleton] at mem; subst mem
         rw [continue_unlooped unlooped] at fused ⊢
         obtain ⟨-, sent, -, -⟩ := State.fusedSend_eq_some fused
-        have code := next value
+        have code := next value (State.request_replies answer)
         simp only at sent
         rw [sent] at code
         cases code with
@@ -1471,7 +1509,7 @@ private theorem Task.publishes_own {α : Type} {ok : Allowed} {state : State} (g
           exact Transition.publishes_proceed sorted counted (answered.send _ _ _ delivered) _ code _ looped
       · simp only [List.mem_singleton] at mem; subst mem
         rw [continue_unlooped unlooped]
-        exact Transition.publishes_proceed sorted counted answered _ (next value) _ looped
+        exact Transition.publishes_proceed sorted counted answered _ (next value (State.request_replies answer)) _ looped
     · rename_i computation' state' answer
       rw [answer] at answered
       simp only [List.mem_singleton] at mem; subst mem
@@ -1485,7 +1523,7 @@ private theorem Task.publishes_own {α : Type} {ok : Allowed} {state : State} (g
       refine ⟨count, ⟨.request states messages unlooped next, ?_, looped⟩, counted_of_steady sorted answered.2 id counted⟩
       simp only [Option.some.injEq, Prod.mk.injEq]
       rintro _ _ ⟨rfl, rfl⟩
-      exact next
+      exact fun reply chosen => next reply (State.request_wait_replies answer chosen)
     · simp at mem
 
 private theorem Task.publishes_handle {α : Type} {ok : Allowed} {state : State} (good : state.Publishes ok)
@@ -1514,7 +1552,12 @@ private theorem Task.publishes_handle {α : Type} {ok : Allowed} {state : State}
         refine ⟨fun _ => False, fun _ excepted => excepted.elim, handled _, ?_⟩
         simp only [List.mem_singleton]
         rintro entry rfl
-        exact ⟨count, ⟨code.2.1 _ _ rfl _, by simp, code.2.2⟩, counted_of_steady sorted (handled fun _ => False).2 id counted⟩
+        refine ⟨count, ⟨code.2.1 _ _ rfl _ fun domain same => ?_, by simp, code.2.2⟩,
+          counted_of_steady sorted (handled fun _ => False).2 id counted⟩
+        -- Handling a signal never resumes a choice.
+        subst same
+        rename_i resumed
+        simp [State.handle_unchosen] at resumed
       · simp only [List.mem_singleton] at mem; subst mem
         refine ⟨fun _ => False, fun _ excepted => excepted.elim, handled _, ?_⟩
         simp only [List.mem_singleton]
@@ -1530,8 +1573,9 @@ private theorem Task.publishes_choices {α : Type} {ok : Allowed} {state : State
   unfold Task.choices at mem
   split at mem
   · simp only [Kernel.map_eq, List.mem_map] at mem
-    obtain ⟨value, -, rfl⟩ := mem
-    exact Transition.publishes_proceed sorted counted (State.Kept.refl good _) _ (code.2.1 _ _ rfl value) _ code.2.2
+    obtain ⟨value, inside, rfl⟩ := mem
+    exact Transition.publishes_proceed sorted counted (State.Kept.refl good _) _
+      (code.2.1 _ _ rfl value fun _ same => by cases same; exact inside) _ code.2.2
   · simp at mem
 
 private theorem Task.publishes_transitions {α : Type} {ok : Allowed} {state : State}
@@ -1731,7 +1775,7 @@ theorem andThen {β γ : Type} {code : Result β} (childless : Result.Childless 
   | set recorded _ ih => exact .set recorded (ih rest)
   | send sent _ ih => exact .send sent (ih rest)
   | receive _ ih => exact .receive fun reply received => ih reply received rest
-  | request states messages unlooped _ ih => exact .request states messages unlooped fun reply => ih reply rest
+  | request states messages unlooped _ ih => exact .request states messages unlooped fun reply _ => ih reply rest
 
 theorem bind {β γ : Type} {code : Result β} (childless : Result.Childless ok self code)
     {next : β → Result γ} (rest : ∀ value, Result.Childless ok self (next value)) :

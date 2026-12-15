@@ -170,7 +170,7 @@ theorem locker_publishes {self : PID} (d : Dispatcher) (state : Term) :
           split
           · exact .error
           · exact .request (fun _ states => by cases states) (fun _ _ sent => by cases sent)
-              (fun _ _ same => by cases same) fun _ => .ok
+              (fun _ _ same => by cases same) fun _ _ => .ok
           · exact .error
         · exact .error
     · refine Result.Publishes.bind' ?_ fun _ => ?_

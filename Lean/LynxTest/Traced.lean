@@ -82,6 +82,13 @@ example (self : PID) (items : List Term) (count : Int) :
   · exact .inl ⟨rfl, trivial⟩
   · exact .inr ⟨rfl, ‹_›⟩
 
+-- A choice continues only with a value of its domain, from either history.
+example (dispatcher : Dispatcher) (self : PID) :
+    Returns anything pings self [] (fun _ value => value = .atom "x" ∨ value = .atom "y") (fun _ _ => True)
+      (Elixir.Lynx.Client.«choose/1» dispatcher (Term.list [.atom "x", .atom "y"])) := by
+  lynx_traced
+  all_goals first | exact Guarantee.ofSends_quiet rfl | simp
+
 -- Without system messages, a server may be cast to but never stopped.
 example (pid : PID) (caller request : Term) :
     (Allowed.withoutSystem fun _ _ => True).receives pid (.tuple #[.atom "$gen_cast", request]) ∧

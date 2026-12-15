@@ -107,10 +107,11 @@ private meta def processes : List Name :=
     ``Erlang.erlang.«put/2», ``Erlang.erlang.«erase/0», ``Erlang.erlang.«erase/1»,
     ``Lynx.Term.timerAbsolute, ``Lynx.Term.sendAfter, ``Lynx.Term.properList?]
 
-/-- The runtime of servers and clients: casts send, and a choice of a client
-waits for its value. -/
+/-- The runtime of servers and clients: casts send, and a choice of a client,
+with `choose/1` or `choices`, waits for its value. -/
 private meta def runtime : List Name :=
   [``Elixir.GenServer.«cast/2», ``Lynx.Servers.GenServer.cast, ``Elixir.Lynx.Client.«__choices__/1»,
+    ``Elixir.Lynx.Client.«choose/1»,
     ``Lynx.Servers.Client.choices, ``Lynx.Servers.Client.choices.available, ``Lynx.Servers.Client.choose,
     ``Lynx.Servers.Client.domainOf, ``Lynx.Servers.Client.domainOf.elements]
 
@@ -249,11 +250,16 @@ private meta def tryOn (goal : MVarId) (tactic : TacticM Unit) : TacticM (Option
       else if computation.isAppOf `Lynx.Result.request then
         -- The continuation goes on after the request's event, or from the
         -- history before it when the request may defer its reply, which a
-        -- request answered at once does not.
+        -- request answered at once does not. A choice goes on with each value
+        -- of its domain.
+        let replies := mkIdent `lynx_replies
+        let chosen := mkIdent `rfl
         some do evalTactic (← `(tactic| refine Lynx.Concurrent.Always.Returns.request ?_ ?_ ?_ ?_
-          fun _ $(mkIdent `lynx_history):ident same => ?_
-          <;> try ((rcases same with ⟨same, defers⟩ | same) <;> subst $(mkIdent `lynx_history):ident)
-          <;> try (simp only [Lynx.Request.defers, Bool.false_eq_true] at defers)))
+          fun _ $(mkIdent `lynx_history):ident $replies:ident same => ?_
+          <;> (try ((rcases same with ⟨same, defers⟩ | same) <;> subst $(mkIdent `lynx_history):ident))
+          <;> (try (simp only [Lynx.Request.defers, Bool.false_eq_true] at defers))
+          <;> (try (simp only [Lynx.Request.replies, List.mem_cons, List.not_mem_nil, or_false] at $replies:ident))
+          <;> (try (repeat' (obtain $chosen:ident | $replies:ident := $replies:ident)))))
       else none
     -- Pure steps first, then the effect or match at the head.
     if !simplified.contains goal then

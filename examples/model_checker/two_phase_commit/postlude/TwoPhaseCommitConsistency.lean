@@ -173,6 +173,6 @@ public theorem always_consistent (d : Dispatcher) (turns : Term) (n : Nat) :
       («consistent_any:server/2» d turns (.integer n)) := by
   unfold «consistent_any:server/2»
   exact of_roles d _ _ _ n (.cons (server_keeps d n) .nil)
-    (.cons (fun _ member started => client_keeps d member started) .nil) fun _ valid causal _ => holds valid causal
+    (.cons (fun _ member started => client_keeps d member started) .nil) fun _ _ valid causal _ => holds valid causal
 
 end TwoPhaseCommit
