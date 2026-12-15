@@ -436,13 +436,6 @@ defmodule Lynx.Case do
         * `:infinity` — any number of turns, instances, and call depth, proving
           `:invariants` by manual induction.
 
-    * `:always` (optional, `bound: :infinity` only) — a boolean expression
-      over `servers` and `clients` that holds at every point of every run,
-      of the states each server and client last carried: what a server's
-      callback last returned, and what a client's turn last started with,
-      what it last recorded with `Lynx.Client.update/1`, or what its last
-      turn ended with. Processes that carried no state yet are left out. See
-      "Relating processes with `:always`"
 
     * `:invariants` (optional) — a keyword list mapping server names to boolean
       expressions over that server's `state`, its `history` (when `:history` is
@@ -466,6 +459,8 @@ defmodule Lynx.Case do
           is evaluated at verification time so `argument` may pass receive law
           arguments.
 
+    * `:requires`, `:proof`, and `:trust` — as in `law/2`.
+
     * `:ensures` and `:reaches` (optional) — as in `law/2`. Additionally,
       they receive two variables, `servers` and `clients`, with the
       following types (and an additional `:history` key when `:history`
@@ -487,7 +482,13 @@ defmodule Lynx.Case do
       on its own, not necessarily at the same time. See "Unbounded turns and
       history".
 
-    * `:requires`, `:proof`, and `:trust` — as in `law/2`.
+    * `:always` (optional, `bound: :infinity` only) — a boolean expression
+      over `servers` and `clients` that holds at every point of every run,
+      of the states each server and client last carried: what a server's
+      callback last returned, and what a client's turn last started with,
+      what it last recorded with `Lynx.Client.update/1`, or what its last
+      turn ended with. Processes that carried no state yet are left out. See
+      "Relating processes with `:always`"
 
   ## Execution model
 
@@ -842,10 +843,8 @@ defmodule Lynx.Case do
   The model the runs come from, `Lynx.Concurrent.Kernel`, is what the kernel
   unfolds, and these proofs do not reason about it.
 
-  These proofs are long. To iterate on them in seconds rather than test runs,
-  check them as Lean files, as "Iterating on proofs" in `Lynx` describes.
-
-  Given canonical law arguments and `:requires` (if any), the theorem states:
+  For example, given canonical law arguments and `:requires` (if any),
+  the theorem states:
 
   ```lean
   ∀ depth : Nat, ∀ turns instances : Lynx.Term,
@@ -869,14 +868,17 @@ defmodule Lynx.Case do
   ```
 
   using `Lynx.Result.ok` when a function value in the program may require a
-  process. A server given several times in `:invariants` has the conjunction
-  of its invariants, in order, each over its own helper,
-  `«name:invariants#1:server/n»`, `«name:invariants#2:server/n»`, and so on:
+  process. A server given several times has the conjunction of its invariants,
+  in order, each over its own helper, `«name:invariants#1:server/n»`,
+  `«name:invariants#2:server/n»`, and so on:
 
   ```lean
   fun state => «name:invariants#1:server/n» args state .nil = Except.ok Lynx.Term.true ∧
     «name:invariants#2:server/n» args state .nil = Except.ok Lynx.Term.true
   ```
+
+  These proofs are long. To iterate on them in seconds rather than test runs,
+  check them as Lean files, as "Iterating on proofs" in `Lynx` describes.
 
   ### Proof strategies
 
@@ -911,8 +913,6 @@ defmodule Lynx.Case do
       process may record and receive.
 
   ### Relating processes with `:always`
-
-  What these proofs use is in `Lynx.Concurrent.Always`, which they open.
 
   A property of several processes, such as no two clients deciding
   differently, follows from what each process does and the messages between

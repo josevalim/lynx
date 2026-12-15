@@ -183,32 +183,6 @@ defmodule Lynx do
 
   Proofs must not introduce untrusted axioms or `sorry`.
 
-  ### Iterating on proofs
-
-  A test run translates the program and checks every law. To iterate on a
-  long proof, check it as a Lean file instead, which takes seconds. First run
-  the laws with `LYNX_DEBUG=olean`, which writes each group's translated
-  sources, together with the compiled modules of every module it verified,
-  postludes included, to `tmp/<test module>/<group>/`:
-
-  ```shell
-  LYNX_DEBUG=olean mix test test/my_test.exs
-  ```
-
-  Then write the proof, or a lemma of it, in a scratch file in that directory,
-  importing what it needs, such as `Elixir.MyTest` for the translated laws or a
-  postlude module, and elaborate only that file:
-
-  ```shell
-  cd tmp/MyProofsTest/laws-my-group
-  LEAN_PATH=$PWD:$LYNX/Lean/.lake/build/lib/lean ELAN_TOOLCHAIN=$(cat $LYNX/lean-toolchain) \
-    lean Scratch.lean
-  ```
-
-  where `$LYNX` is the absolute path to Lynx, such as your project's
-  `deps/lynx`. Move the proof into the laws, or a postlude, once it checks, and
-  run the tests again to verify it as Lynx does, auditing its axioms.
-
   ### Proofs and versions
 
   Proofs are tied to the implementation they verify. Lynx translates the compiled
@@ -349,7 +323,7 @@ defmodule Lynx do
       so the bound a proof chooses must cover the deepest nesting of invocations
       and receives, which may grow with the input.
 
-  ### Guidelines
+  ### General guidelines
 
   A few tools and proof patterns help when working with existing library code:
 
@@ -419,19 +393,18 @@ defmodule Lynx do
       has been reached", usually on functions with many clauses. These do not weaken
       kernel checking.
 
-      Also consider optimizing your proofs by removing repeated expansion or
-      unnecessary case splits. Measure verification with `LYNX_DEBUG=lean LYNX_CACHE=0`
-      so cached results do not hide slow proofs. See "Profiling proofs" to find
-      where time goes.
+    * `LYNX_DEBUG=lean` reports how long each translated module and law takes to
+      verify. Use with `LYNX_CACHE=0` so cached results do not hide slow proofs.
+      Set `LYNX_DEBUG=olean` to iterate on and profile proofs See "Iterating on
+      and profiling proofs" to learn more.
 
   ### Proving concurrent laws
 
-  A concurrent law must hold in every interleaving. The model of a program's
-  processes, `Lynx.Concurrent.Kernel`, describes every interleaving of them.
-  As in Erlang/OTP, a signal joins its receiver's queue when it is sent, and
-  the receiver handles its queue in order, against its state at that time. Signals that commute are only explored once.
-  All processes spawned during concurrent laws must terminate. To verify long
-  running servers, see `Lynx.Case.server_law/2`.
+  A concurrent law must hold in every interleaving. As in Erlang/OTP, a signal
+  joins its receiver's queue when it is sent, and the receiver handles its queue
+  in order, against its state at that time. Signals that commute are only explored
+  once. All processes spawned during concurrent laws must terminate. To verify
+  long running servers, see `Lynx.Case.server_law/2`.
 
   PIDs are paths from the process that runs the law, which is `[]`: a process's
   n-th child extends its PID with `n`, so `[1]` is its first child. References
@@ -601,31 +574,40 @@ defmodule Lynx do
 
   ## Taking it to the next level
 
-  ### Profiling proofs
+  ### Iterating on and profiling proofs
 
-  `LYNX_DEBUG=lean` reports how long each translated module and law takes to
-  verify. To see where the time goes inside a proof, use
-  [leanprof](https://github.com/unbalancedparentheses/leanprof). First, run your
-  laws with `LYNX_DEBUG=olean`, as for iterating on proofs, which writes each
-  group's translated sources, together with their compiled modules, to
-  `tmp/<test module>/<group>/`:
+  A test run translates the program and checks every law. To iterate on a
+  long proof, check it as a Lean file instead, which takes seconds. First run
+  the laws with `LYNX_DEBUG=olean`, which writes each group's translated
+  sources, together with the compiled modules of every module it verified,
+  postludes included, to `tmp/<test module>/<group>/`:
 
   ```shell
-  LYNX_DEBUG=olean mix test test/json_test.exs --only laws
+  LYNX_DEBUG=olean mix test test/my_test.exs
   ```
 
-  Then profile the laws module from that directory. Its imports are loaded from
-  the compiled modules, so only the given file is elaborated:
+  Then write the proof, or a lemma of it, in a scratch file in that directory,
+  importing what it needs, such as `Elixir.MyTest` for the translated laws or a
+  postlude module, and elaborate only that file:
+
+  ```shell
+  cd tmp/MyProofsTest/laws-my-group
+  LEAN_PATH=$PWD:$LYNX/Lean/.lake/build/lib/lean ELAN_TOOLCHAIN=$(cat $LYNX/lean-toolchain) \
+    lean Scratch.lean
+  ```
+
+  where `$LYNX` is the absolute path to Lynx, such as your project's
+  `deps/lynx`. Move the proof into the laws, or a postlude, once it checks, and
+  run the tests again to verify it as Lynx does, auditing its axioms.
+
+  You may also use the same files to profile, using Lean's built-in profiler or
+  tools like [leanprof](https://github.com/unbalancedparentheses/leanprof):
 
   ```shell
   cd tmp/JsonProofsTest/laws-json-round-trip
   LEAN_PATH=$PWD:$LYNX/Lean/.lake/build/lib/lean ELAN_TOOLCHAIN=$(cat $LYNX/lean-toolchain) \\
     leanprof elab --heartbeats Elixir/JsonProofsTest/_laws.lean
   ```
-
-  where `$LYNX` is the absolute path to Lynx, such as your project's `deps/lynx`. Any
-  other module in the directory, such as `Erlang/json.lean`, can be profiled
-  the same way to measure the elaboration of translated code.
 
   `--heartbeats` counts work instead of time, so results are the same on every
   run and can be compared before and after changing a proof. The report lists
