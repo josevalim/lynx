@@ -1382,4 +1382,34 @@ theorem delivers_of_delivering {p : Term → Bool} {target : PID} {event : Event
       exact ⟨_, delivering.2, delivering.1.symm, rfl⟩
   | _ => simp [Event.delivering] at delivering
 
+/-- An event sends at most one message other than one the runtime makes: the
+one it names, or a timer's or an alias's. -/
+theorem Sends.unique {self : PID} {event : Event} {message message' : Term} (first : Sends self event message)
+    (second : Sends self event message') (plain : ¬RuntimeMade message) : message = message' := by
+  rcases first with ⟨target, rfl⟩ | ⟨query, reply, target, rfl, delivers⟩
+  · rcases second with ⟨_, same⟩ | ⟨_, _, _, same, -⟩ <;> cases same
+    rfl
+  · rcases second with ⟨_, same⟩ | ⟨query', reply', target', same, delivers'⟩
+    · cases same
+    · cases same
+      rcases messages_shape delivers with ⟨alias, rfl⟩ | ⟨destination, duration, rfl⟩ | ⟨reference, giver, gift, rfl⟩
+      · exact delivers.2.trans delivers'.2.symm
+      · exact delivers.2.trans delivers'.2.symm
+      · exact (plain (.inr (.inr ⟨_, _, _, rfl⟩))).elim
+
+end Lynx.Concurrent.Always
+
+/-- A list without duplicates within another, and at least as long, holds
+every element of it, as a quorum of distinct members holds every member. -/
+theorem List.Nodup.mem_of_subset {α : Type} {l₁ l₂ : List α} (nodup : l₁.Nodup) (inside : l₁ ⊆ l₂)
+    (long : l₂.length ≤ l₁.length) {a : α} (mem : a ∈ l₂) : a ∈ l₁ := by
+  classical
+  refine Classical.byContradiction fun missing => ?_
+  have shorter := nodup.length_le_of_subset (l₂ := l₂.erase a) fun x found =>
+    (List.mem_erase_of_ne fun (same : x = a) => missing (same ▸ found)).2 (inside found)
+  rw [List.length_erase_of_mem mem] at shorter
+  have : 0 < l₂.length := List.length_pos_of_mem mem
+  omega
+
+namespace Lynx.Concurrent.Always
 end Lynx.Concurrent.Always

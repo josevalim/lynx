@@ -67,4 +67,31 @@ example (dispatcher : Dispatcher) (self : PID) (pids : Term) :
         pure (Term.atom "done") : Result) := by
   lynx_traced using [pingAll_returns dispatcher self pids _]
 
+/-! ### Points of a run -/
+
+-- An event sends one message unless the runtime makes it: an ETS table
+-- created with a heir sends either transfer, so the messages differ.
+example (self heir : PID) (data reply : Term) :
+    Sends self (.request self (.etsNew "t" .set .protected (some (heir, some data))) (some reply))
+        (Table.transfer [1] self data) ∧
+      Sends self (.request self (.etsNew "t" .set .protected (some (heir, some data))) (some reply))
+        (Table.transfer [2] self data) :=
+  ⟨.inr ⟨_, _, heir, rfl, rfl, _, _, rfl⟩, .inr ⟨_, _, heir, rfl, rfl, _, _, rfl⟩⟩
+
+example (self target : PID) (message message' : Term) (plain : ¬RuntimeMade message)
+    (second : Sends self (.send self target message) message') : message = message' :=
+  Sends.unique (.inl ⟨_, rfl⟩) second plain
+
+-- Distinct members at least as many as all of them are all of them, and
+-- fewer may miss some.
+example : (3 : Nat) ∈ [3, 1, 2] :=
+  List.Nodup.mem_of_subset (l₂ := [1, 2, 3]) (by decide) (by decide) (by decide) (by decide)
+
+example : ¬((2 : Nat) ∈ [1]) ∧ [1] ⊆ [1, 2] := by decide
+
+-- A lookup in a map written out compares keys until one matches.
+example (pid : PID) (state : Term) :
+    Term.mapLookup [(.atom "pid", .pid pid), (.atom "state", state)] (.atom "state") = some state := by
+  simp [Term.mapLookup_cons]
+
 end LynxTest.Traced

@@ -102,15 +102,9 @@ theorem prepared_sender {sender : PID} {before : List Event} {event : Event} {pi
 /-- No event sends both outcomes. -/
 theorem sends_one_outcome {self : PID} {event : Event} (commit : Sends self event (outcome "commit"))
     (abort : Sends self event (outcome "abort")) : False := by
-  rcases commit with ⟨_, rfl⟩ | ⟨query, reply, target, rfl, delivers⟩
-  · rcases abort with ⟨_, same⟩ | ⟨_, _, _, same, -⟩ <;> simp [outcome] at same
-  · rcases abort with ⟨_, same⟩ | ⟨_, _, _, same, delivers'⟩
-    · cases same
-    · cases same
-      rcases messages_shape delivers with ⟨_, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, _, same⟩
-      · simp [Request.messages, outcome] at delivers'
-      · simp [Request.messages, outcome] at delivers'
-      · simp [Table.transfer, outcome] at same
+  have same := Sends.unique commit abort fun made => by
+    rcases made with ⟨_, _, same⟩ | ⟨_, _, _, same⟩ | ⟨_, _, _, same⟩ <;> simp [outcome, Table.transfer] at same
+  simp [outcome] at same
 
 /-- What a resource manager carries at a point of a run says of its history. -/
 theorem carried_ok {past before : List Event} {self : PID} {event : Event} {state : Term}
@@ -157,18 +151,9 @@ every resource manager. -/
 theorem mem_of_count {pids : List Term} {rms : Term} {pid : PID} (nodup : pids.Nodup)
     (inside : ∀ pid ∈ pids, pid ∈ rmTerms (count rms)) (equal : Erlang.erlang.«==/2» (.integer pids.length) rms = .ok Term.true)
     (isRM : IsRM rms pid) : Term.pid pid ∈ pids := by
-  haveI : DecidableEq Term := fun first second => Classical.propDecidable (first = second)
-  refine Classical.byContradiction fun missing => ?_
   obtain ⟨index, rfl, below⟩ := isRM
-  have found : Term.pid [index + 2] ∈ rmTerms (count rms) := List.mem_map.mpr ⟨index, List.mem_range.mpr below, rfl⟩
-  -- Erasing with equality, which `Term`'s own `BEq` is not lawful for.
-  letI : BEq Term := instBEqOfDecidableEq
-  have shorter := nodup.length_le_of_subset (l₂ := (rmTerms (count rms)).erase (.pid [index + 2]))
-    fun pid mem => (List.mem_erase_of_ne fun same => missing (by rw [← same]; exact mem)).2 (inside pid mem)
-  have bounded := count_le_of_equal equal
-  rw [List.length_erase_of_mem found] at shorter
-  simp only [rmTerms, List.length_map, List.length_range] at shorter
-  omega
+  refine nodup.mem_of_subset inside ?_ (List.mem_map.mpr ⟨index, List.mem_range.mpr below, rfl⟩)
+  simpa [rmTerms] using count_le_of_equal equal
 
 /-- Once committable, the transaction manager received `prepared` from every
 resource manager, which each cast while it carried only `working` states. -/

@@ -4,6 +4,8 @@ public meta import Lean
 public import Lynx.Servers.Traced
 public import Lynx.Modules.Erlang.erlang
 public import Lynx.Modules.Erlang.maps
+public import Lynx.Modules.Elixir.GenServer
+public import Lynx.Modules.Elixir.Lynx.Client
 
 /-! `lynx_traced`, which steps through code judged by `Lynx.Concurrent.Always.Returns`.
 
@@ -65,7 +67,16 @@ private meta def lemmas : List Name :=
     ``Lynx.Concurrent.Always.ownAfter, ``Lynx.Concurrent.Event.own, ``beq_self_eq_true, ``Request.isPersistentAwait,
     ``Bool.not_false, ``Bool.and_self, ``ite_true, ``List.reverse_singleton, ``List.singleton_append,
     -- Sends unfold to the cases of their destination.
-    `Erlang.erlang.«send/2».eq_def, `Lynx.Term.sendElsewhere.eq_def]
+    `Erlang.erlang.«send/2».eq_def, `Lynx.Term.sendElsewhere.eq_def,
+    -- Lookups in maps written out compare the key with each entry.
+    ``Lynx.Term.mapLookup_cons, ``Lynx.Term.mapLookup_nil, ``ite_false, ``Option.map_some, ``Option.map_none,
+    -- Casts send, and a choice of a client waits for its value.
+    ``Elixir.GenServer.«cast/2», ``Lynx.Servers.GenServer.cast, ``Elixir.Lynx.Client.«__choices__/1»,
+    ``Lynx.Servers.Client.choices, `Lynx.Servers.Client.choices.available, ``Lynx.Servers.Client.choose,
+    ``Lynx.Servers.Client.domainOf, `Lynx.Servers.Client.domainOf.elements,
+    -- Timers start by a request, through Elixir's `Process`, translated with the program, or Erlang's.
+    `Elixir.Process.«send_after/3», `Elixir.Process.«send_after/4», ``Erlang.erlang.«send_after/3»,
+    ``Erlang.erlang.«send_after/4», ``Lynx.Term.timerAbsolute, ``Lynx.Term.sendAfter, ``Lynx.Term.properList?]
 
 /-- What a case's equations of constructors simplify by, besides the
 simplification procedures that tell constructors and literals apart. -/

@@ -183,6 +183,32 @@ defmodule Lynx do
 
   Proofs must not introduce untrusted axioms or `sorry`.
 
+  ### Iterating on proofs
+
+  A test run translates the program and checks every law. To iterate on a
+  long proof, check it as a Lean file instead, which takes seconds. First run
+  the laws with `LYNX_DEBUG=olean`, which writes each group's translated
+  sources, together with the compiled modules of every module it verified,
+  postludes included, to `tmp/<test module>/<group>/`:
+
+  ```shell
+  LYNX_DEBUG=olean mix test test/my_test.exs
+  ```
+
+  Then write the proof, or a lemma of it, in a scratch file in that directory,
+  importing what it needs, such as `Elixir.MyTest` for the translated laws or a
+  postlude module, and elaborate only that file:
+
+  ```shell
+  cd tmp/MyProofsTest/laws-my-group
+  LEAN_PATH=$PWD:$LYNX/Lean/.lake/build/lib/lean ELAN_TOOLCHAIN=$(cat $LYNX/lean-toolchain) \
+    lean Scratch.lean
+  ```
+
+  where `$LYNX` is the absolute path to Lynx, such as your project's
+  `deps/lynx`. Move the proof into the laws, or a postlude, once it checks, and
+  run the tests again to verify it as Lynx does, auditing its axioms.
+
   ### Proofs and versions
 
   Proofs are tied to the implementation they verify. Lynx translates the compiled
@@ -580,8 +606,9 @@ defmodule Lynx do
   `LYNX_DEBUG=lean` reports how long each translated module and law takes to
   verify. To see where the time goes inside a proof, use
   [leanprof](https://github.com/unbalancedparentheses/leanprof). First, run your
-  laws with `LYNX_DEBUG=olean`, which writes each group's translated sources,
-  together with their compiled modules, to `tmp/<test module>/<group>/`:
+  laws with `LYNX_DEBUG=olean`, as for iterating on proofs, which writes each
+  group's translated sources, together with their compiled modules, to
+  `tmp/<test module>/<group>/`:
 
   ```shell
   LYNX_DEBUG=olean mix test test/json_test.exs --only laws

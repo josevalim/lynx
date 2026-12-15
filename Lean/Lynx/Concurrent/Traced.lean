@@ -1403,6 +1403,15 @@ theorem weaken {β : Type} {history : List Event} {returns returns' : List Event
     exact .request states messages unlooped guarantee fun reply history' same =>
       ih reply history' same returned raised
 
+/-- Code followed by more code, whose exceptions the second's admit. -/
+theorem bindWeaken {β γ : Type} {history : List Event} {returns : List Event → β → Prop}
+    {returns' : List Event → γ → Prop} {raising raising' : List Event → Exception → Prop} {code : Result β}
+    {next : β → Result γ} (first : Returns ok g self history returns raising code)
+    (raised : ∀ history' exception, raising history' exception → raising' history' exception)
+    (rest : ∀ history' value, returns history' value → Returns ok g self history' returns' raising' (next value)) :
+    Returns ok g self history returns' raising' (Result.bind code next) :=
+  bind (weaken first (fun _ _ returned => returned) raised) rest
+
 /-- Pure code returns its value, or raises its exception, at once. -/
 theorem ofExcept {β : Type} {history : List Event} {returns : List Event → β → Prop}
     {raising : List Event → Exception → Prop} {reply : Except Exception β}

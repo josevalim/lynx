@@ -1287,4 +1287,60 @@ theorem of_traced {ok : Allowed} {g : Guarantee}
       root_run_traced neutral dispatcher servers roles turns instances publishes serving clients trace
     holds _ valid causal counted
 
+/-! ### Points of a run -/
+
+/-- A message received, other than one the runtime makes, was sent at an
+event of its sender's own history, as what `sends` allows there. -/
+theorem Guarantee.ofSends_received {sends carries iterates : PID → List Event → Term → Prop}
+    {past before : List Event} {self : PID} {sender : Sender} {message : Term}
+    (valid : ∀ pid, (Guarantee.ofSends sends carries iterates).Valid pid (ownHistory pid past))
+    (causal : Causal past) (occurs : Occurs (ownHistory self past) (.receive self sender message) before)
+    (plain : ¬RuntimeMade message) :
+    ∃ source event before', Occurs (ownHistory source past) event before' ∧ Sends source event message ∧
+      sends source before' message :=
+  let ⟨source, event, before', found, holds, sent⟩ := received_from valid causal occurs
+    (fun source reason same => plain (.inl ⟨source, reason, same⟩))
+    fun reference source reason same => plain (.inr (.inl ⟨reference, source, reason, same⟩))
+  ⟨source, event, before', found, sent, holds.1 _ sent⟩
+
+/-- A law's `always:` holds at a point of a run when each of its checks
+returns `true` on the states the servers and the clients last carried. -/
+theorem holdsAlways_iff {servers roles : List Term} {instances : Nat}
+    {checks : List (Term → Term → Except Exception Term)} {events : List Event} :
+    holdsAlways servers roles instances checks events = true ↔
+      ∀ check ∈ checks, check (carriedStates servers roles instances events).1
+        (carriedStates servers roles instances events).2 = .ok (.atom "true") := by
+  unfold holdsAlways
+  simp only [Kernel.all_eq, List.all_eq_true]
+  refine forall₂_congr fun check _ => ?_
+  split <;> simp_all
+
+/-- The states the clients last carried, role by role. -/
+theorem carriedStates_clients (servers roles : List Term) (instances : Nat) (events : List Event) :
+    (carriedStates servers roles instances events).2 =
+      .map ((clientPids servers.length roles instances).map fun (name, pids) =>
+        (name, carriedEntries clientEntry (clientCarried · events) pids)) := by
+  simp [carriedStates, Kernel.map_eq]
+
+/-- The entries of the processes that carried a state, as a list. -/
+theorem carriedEntries_eq (entry : PID → Term → Term) (stateOf : PID → Option Term) :
+    ∀ pids : List PID, carriedEntries entry stateOf pids = Term.list (pids.filterMap fun pid => (stateOf pid).map (entry pid))
+  | [] => rfl
+  | pid :: pids => by
+    unfold carriedEntries
+    rw [carriedEntries_eq entry stateOf pids]
+    cases found : stateOf pid <;> simp [found]
+
+@[simp] theorem clientEntry_pid (pid : PID) (state : Term) :
+    Term.getMapKeys [.atom "pid"] (clientEntry pid state) = [.pid pid] := rfl
+
+@[simp] theorem clientEntry_state (pid : PID) (state : Term) :
+    Term.getMapKeys [.atom "state"] (clientEntry pid state) = [state] := rfl
+
+/-- The clients of a law with one role, after `count` servers: one pid for
+each of its `instances`. -/
+theorem clientPids_single (count : Nat) (role : Term) (instances : Nat) :
+    clientPids count [role] instances = [(role, (List.range instances).map fun copy => [count + copy + 1])] := by
+  simp [clientPids]
+
 end Lynx.Concurrent.Always

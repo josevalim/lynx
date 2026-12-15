@@ -61,8 +61,7 @@ theorem turn_returns (isRM : IsRM instances self) (dispatcher : Dispatcher) (sta
   have keep := holding
   obtain ⟨entries, tm, current, rfl, tms, currents, carried, working⟩ := holding
   unfold Elixir.ResourceManager.«turn/1»
-  lynx_traced [tms, currents, Elixir.Lynx.Client.«__choices__/1», Client.choices, Client.choices.available,
-    Client.choose, Client.domainOf, Client.domainOf.elements, Elixir.GenServer.«cast/2», GenServer.cast]
+  lynx_traced [tms, currents]
   all_goals first
     | exact Guarantee.ofSends_quiet rfl
     | exact fun _ _ _ => Guarantee.ofSends_quiet rfl

@@ -2,12 +2,13 @@ module
 
 public import TPC.Consistency
 public import Elixir.TwoPhaseCommitProofsTest
+public import Lynx.Servers.Traced
 
 @[expose] public section
 
 namespace TPC
 
-open Lynx Lynx.Concurrent Lynx.Servers
+open Lynx Lynx.Concurrent Lynx.Concurrent.Always Lynx.Servers
 
 theorem atom_exact {name : String} {term : Term} (equal : Erlang.erlang.«=:=/2» (.atom name) term = .ok Term.true) :
     term = .atom name := by
@@ -66,20 +67,17 @@ theorem holds_of_consistent (instances : Term) (past : List Event)
       clientCarried b past = some stateB → RMState stateB "aborted" → False) :
     holdsAlways [.atom "tm"] [.atom "rms"] (count instances)
       [fun servers clients => Elixir.TwoPhaseCommitProofsTest.«consistent_any:always/2» servers clients] past = true := by
-  have pids : ∀ pid ∈ (List.range (count instances)).map (fun copy => [1 + 0 * count instances + copy + 1]),
-      IsRM instances pid := by
+  have pids : ∀ pid ∈ (List.range (count instances)).map (fun copy => [1 + copy + 1]), IsRM instances pid := by
     intro pid mem
     obtain ⟨index, below, rfl⟩ := List.mem_map.mp mem
     exact ⟨index, by simp only [List.cons.injEq, and_true]; omega, List.mem_range.mp below⟩
-  simp only [holdsAlways, carriedStates, clientPids, serverPids, Concurrent.Kernel.map_eq, Concurrent.Kernel.all_eq,
-    List.zipIdx_cons, List.zipIdx_nil, List.map_cons, List.map_nil, List.all_cons, List.all_nil, Bool.and_true,
-    List.length_cons, List.length_nil]
+  refine holdsAlways_iff.mpr ?_
+  simp only [List.mem_singleton, forall_eq, carriedStates_clients, clientPids_single, List.length_cons,
+    List.length_nil, List.map_cons, List.map_nil]
   unfold Elixir.TwoPhaseCommitProofsTest.«consistent_any:always/2»
   simp only [show ∀ entries, Term.getMapKeys [Term.atom "rms"] (Term.map [(Term.atom "rms", entries)]) = [entries]
     from fun _ => rfl]
-  have pids' : ∀ pid ∈ (List.range (count instances)).map (fun copy => [0 + 1 + 0 * count instances + copy + 1]),
-      IsRM instances pid := fun pid mem => pids pid (by simpa using mem)
-  generalize (List.range (count instances)).map (fun copy => [0 + 1 + 0 * count instances + copy + 1]) = rms at pids'
+  generalize (List.range (count instances)).map (fun copy => [1 + copy + 1]) = rms at pids
   unfold Elixir.TwoPhaseCommitProofsTest.«consistent?/1»
   rcases any_carried (fun pid => clientCarried pid past) "committed" rms with none | ⟨some, a, memA, stateA, carriedA,
     committedA⟩
@@ -87,6 +85,6 @@ theorem holds_of_consistent (instances : Term) (past : List Event)
   · rcases any_carried (fun pid => clientCarried pid past) "aborted" rms with none' | ⟨-, b, memB, stateB, carriedB,
       abortedB⟩
     · simp only [bind, Except.bind, pure, Except.pure, some, Term.true, none', Term.false, Erlang.erlang.«not/1»]
-    · exact (consistent a b stateA stateB (pids' a memA) (pids' b memB) carriedA committedA carriedB abortedB).elim
+    · exact (consistent a b stateA stateB (pids a memA) (pids b memB) carriedA committedA carriedB abortedB).elim
 
 end TPC

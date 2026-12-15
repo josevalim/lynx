@@ -277,8 +277,7 @@ theorem init_returns {dispatcher : Dispatcher} :
     ⟨_, [], .atom "nil", rfl, rfl, rfl, rfl, .nil, fun _ mem => absurd mem List.not_mem_nil, .inl ⟨rfl, by simp, by simp⟩⟩
   have abort : Other (.atom "abort") := ⟨fun _ same => by simp [prepared] at same, by simp [outcome], by simp [outcome]⟩
   unfold Elixir.TransactionManager.«init/1»
-  lynx_traced [Elixir.Process.«send_after/3», Elixir.Process.«send_after/4», Erlang.erlang.«send_after/4»,
-    Term.properList?, Term.timerAbsolute, Term.sendAfter]
+  lynx_traced
   all_goals first
     | exact tm_holds (.inl ⟨rfl, by simp, by simp⟩) (decision := .atom "nil") (.other timer_only abort)
     | exact initial
