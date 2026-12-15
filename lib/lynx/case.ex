@@ -931,6 +931,10 @@ defmodule Lynx.Case do
        stronger invariant must exclude, an unsent message that the proof must
        handle or forbid, or a failure that only appears at larger bounds.
 
+  For a law that states `:always`, it runs the law at the same small bounds
+  and reports a schedule that reaches a point where `:always` does not hold
+  of the states the servers and clients last carried.
+
   ## Executable definition
 
   Like `law/2`, `server_law/2` also defines a public function `name/n`, though

@@ -1061,6 +1061,25 @@ theorem Carries.not_sends {self : PID} {event : Event} {state message : Term} (c
   have := GenServer.sendsMessage_of_sends sends
   rcases carries with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, -⟩ <;> simp [GenServer.sendsMessage] at this
 
+/-- Whether every state `self` carried in a history satisfies `holds`. -/
+@[expose] def CarriedOnly (self : PID) (holds : Term → Prop) (history : List Event) : Prop :=
+  ∀ event ∈ history, ∀ state, Carries self event state → holds state
+
+@[simp] theorem carriedOnly_nil {self : PID} {holds : Term → Prop} : CarriedOnly self holds [] :=
+  fun _ mem => absurd mem List.not_mem_nil
+
+@[simp] theorem carriedOnly_cons {self : PID} {holds : Term → Prop} {event : Event} {history : List Event} :
+    CarriedOnly self holds (event :: history) ↔
+      (∀ state, Carries self event state → holds state) ∧ CarriedOnly self holds history := by
+  simp only [CarriedOnly, List.mem_cons, forall_eq_or_imp]
+
+/-- An event that carries no state keeps what the states carried before hold. -/
+theorem CarriedOnly.cons {self : PID} {holds : Term → Prop} {event : Event} {history : List Event}
+    (only : CarriedOnly self holds history) (quiet : GenServer.carriesState event = false) :
+    CarriedOnly self holds (event :: history) :=
+  carriedOnly_cons.mpr ⟨fun _ carries => by
+    rcases carries with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, -⟩ <;> simp [GenServer.carriesState] at quiet, only⟩
+
 /-- The state a client last carried at a point of a run was carried by an
 event of its own history. -/
 theorem clientCarried_occurs {self : PID} {state : Term} {past : List Event}

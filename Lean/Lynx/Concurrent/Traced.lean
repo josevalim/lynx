@@ -1621,4 +1621,70 @@ theorem received_from {g : Guarantee} {past before : List Event} {self : PID} {s
   obtain ⟨before', found⟩ := own_occurs split' own
   exact ⟨source, event, before', found, (valid source).holds found, sends⟩
 
+/-! ### What histories hold
+
+Facts of the form "some event of a history sent or received a message",
+which every later event keeps, and the messages each kind of event sends. -/
+
+variable {self : PID} {message : Term}
+
+@[simp] theorem sends_send {sender receiver : PID} {sent : Term} :
+    Sends self (.send sender receiver sent) message ↔ sender = self ∧ message = sent := by
+  constructor
+  · rintro (⟨_, same⟩ | ⟨_, _, _, same, -⟩) <;> cases same
+    exact ⟨rfl, rfl⟩
+  · rintro ⟨rfl, rfl⟩
+    exact .inl ⟨_, rfl⟩
+
+@[simp] theorem sends_request {processId : PID} {query : Request} {reply : Term} :
+    Sends self (.request processId query (some reply)) message ↔
+      processId = self ∧ ∃ target, query.messages self target message := by
+  constructor
+  · rintro (⟨_, same⟩ | ⟨_, _, target, same, delivers⟩) <;> cases same
+    exact ⟨rfl, target, delivers⟩
+  · rintro ⟨rfl, target, delivers⟩
+    exact .inr ⟨_, _, target, rfl, delivers⟩
+
+@[simp] theorem sends_waiting {processId : PID} {query : Request} : ¬Sends self (.request processId query none) message := by
+  rintro (⟨_, same⟩ | ⟨_, _, _, same, -⟩) <;> cases same
+
+@[simp] theorem sends_receive {receiver : PID} {sender : Sender} {received : Term} :
+    ¬Sends self (.receive receiver sender received) message := by
+  rintro (⟨_, same⟩ | ⟨_, _, _, same, -⟩) <;> cases same
+
+@[simp] theorem sends_timeout {processId : PID} : ¬Sends self (.timeout processId) message := by
+  rintro (⟨_, same⟩ | ⟨_, _, _, same, -⟩) <;> cases same
+
+@[simp] theorem sends_spawn {parent child : PID} : ¬Sends self (.spawn parent child) message := by
+  rintro (⟨_, same⟩ | ⟨_, _, _, same, -⟩) <;> cases same
+
+/-- Whether an event of a history, most recent first, sent `message` as
+`self` (`Sends`). -/
+@[expose] def SentIn (self : PID) (message : Term) (history : List Event) : Prop :=
+  ∃ event ∈ history, Sends self event message
+
+@[simp] theorem sentIn_nil : ¬SentIn self message [] := fun ⟨_, mem, _⟩ => absurd mem List.not_mem_nil
+
+@[simp] theorem sentIn_cons {event : Event} {history : List Event} :
+    SentIn self message (event :: history) ↔ Sends self event message ∨ SentIn self message history := by
+  simp only [SentIn, List.mem_cons, exists_eq_or_imp]
+
+/-- Whether `self` received `message`, from anyone, in a history. -/
+@[expose] def ReceivedIn (self : PID) (message : Term) (history : List Event) : Prop :=
+  ∃ sender, .receive self sender message ∈ history
+
+@[simp] theorem receivedIn_nil : ¬ReceivedIn self message [] := fun ⟨_, mem⟩ => absurd mem List.not_mem_nil
+
+@[simp] theorem receivedIn_cons {event : Event} {history : List Event} :
+    ReceivedIn self message (event :: history) ↔
+      (∃ sender, event = .receive self sender message) ∨ ReceivedIn self message history := by
+  simp only [ReceivedIn, List.mem_cons]
+  constructor
+  · rintro ⟨sender, same | mem⟩
+    · exact .inl ⟨sender, same.symm⟩
+    · exact .inr ⟨sender, mem⟩
+  · rintro (⟨sender, rfl⟩ | ⟨sender, mem⟩)
+    · exact ⟨sender, .inl rfl⟩
+    · exact ⟨sender, .inr mem⟩
+
 end Lynx.Concurrent

@@ -151,11 +151,71 @@ example : ∀ depth : Nat, ∀ turns : Term, ∀ instances : Nat,
       (Lynx.apply «countdown:server/3» [] depth (.integer 10) turns (.integer instances)) := by
   lynx_counterexample
 
-/-- error: lynx_counterexample does not search laws that state :always -/
+/-- What a law states with `always:`: the counter stays at least 9. -/
+private def atLeastNine (servers _clients : Term) : Except Exception Term :=
+  match servers with
+  | .map [(_, .cons entry .nil)] => match Term.getMapKeys [.atom "state"] entry with
+    | [.integer n] => .ok (if 9 ≤ n then Term.true else .atom "false")
+    | _ => .ok Term.true
+  | _ => .ok Term.true
+
+-- A law that states `always:` is searched for a point where its checks fail.
+/--
+error: Found a schedule where the law's always: does not hold, with 2 clients of each role, each taking up to 1 turn:
+  1. <0> reads whether <0> is alive: true
+  2. <0> spawns <0.1>
+  3. <0.1> sends {ack, #Ref<0.1>, {ok, <0.1>}} to <0>
+  4. <0> takes {ack, #Ref<0.1>, {ok, <0.1>}} from <0.1> into its mailbox
+  5. <0> receives {ack, #Ref<0.1>, {ok, <0.1>}}
+  6. <0> demonitors and flushes #Ref<0.2>, which was active
+  7. <0> spawns <0.2>
+  8. <0> spawns <0.3>
+  9. <0.3> monitors <0.1>, getting #Ref<0.3.1>
+  10. <0.3> sends {'$gen_call', {<0.3>, #Ref<0.3.1>}, count} to <0.1>
+  11. <0.2> monitors <0.1>, getting #Ref<0.2.1>
+  12. <0.2> sends {'$gen_call', {<0.2>, #Ref<0.2.1>}, count} to <0.1>
+  13. <0.1> is monitored by <0.3> with #Ref<0.3.1>
+  14. <0.1> takes {'$gen_call', {<0.3>, #Ref<0.3.1>}, count} from <0.3> into its mailbox
+  15. <0.1> receives {'$gen_call', {<0.3>, #Ref<0.3.1>}, count}
+  16. <0.1> sends {#Ref<0.3.1>, 10} to <0.3>
+  17. <0.1> is monitored by <0.2> with #Ref<0.2.1>
+  18. <0.1> takes {'$gen_call', {<0.2>, #Ref<0.2.1>}, count} from <0.2> into its mailbox
+  19. <0.1> receives {'$gen_call', {<0.2>, #Ref<0.2.1>}, count}
+The servers last carried #{counter => [#{pid => <0.1>, state => 8}]}, and the clients #{callers => [#{pid => <0.2>, state => #{counter => <0.1>}}, #{pid => <0.3>, state => #{counter => <0.1>}}]}.
+-/
 #guard_msgs in
 example : ∀ depth : Nat, ∀ turns : Term, ∀ instances : Nat,
-    Lynx.Servers.always [.atom "counter"] [.atom "callers"] instances []
+    Lynx.Servers.always [.atom "counter"] [.atom "callers"] instances [atLeastNine]
       (Lynx.apply «countdown:server/3» [] depth (.integer 10) turns (.integer instances)) := by
+  lynx_counterexample
+
+/-- Callers that never call. -/
+private def idle : Client.Callbacks :=
+  { «init/2» := some fun servers _ => pure servers
+    «turn/1» := some fun servers => pure (.tuple #[.atom "ok", servers]) }
+
+private def «idle:server/2» (dispatcher : Dispatcher) (turns instances : Term) : Result :=
+  root dispatcher [⟨.atom "counter", .atom "counter", countdown (.integer 10), .nil⟩]
+    [⟨.atom "callers", idle, .nil⟩] (count turns) (count instances) true
+
+-- Callers that never call leave the counter at 10, which the search reports
+-- with what it explored.
+/--
+error: lynx_counterexample found no run where the law's always: does not hold, exploring the law with:
+  * 1 client of each role, each taking up to 1 turn: 23 configurations
+  * 2 clients of each role, each taking up to 1 turn: 73 configurations
+  * 1 client of each role, each taking up to 2 turns: 25 configurations
+  * 2 clients of each role, each taking up to 2 turns: 97 configurations
+  * 3 clients of each role, each taking up to 1 turn: 323 configurations
+  * 3 clients of each role, each taking up to 2 turns: 529 configurations
+So what may remain:
+  * the proof: Lynx.Servers.always_of_traced, with what each process guarantees of its own events, and what they imply at a point of a run,
+  * or the law fails in a run with more clients or turns than the bounds explored, which went up to 3 clients of each role, each taking up to 2 turns.
+-/
+#guard_msgs in
+example : ∀ depth : Nat, ∀ turns : Term, ∀ instances : Nat,
+    Lynx.Servers.always [.atom "counter"] [.atom "callers"] instances [atLeastNine]
+      (Lynx.apply «idle:server/2» [] depth turns (.integer instances)) := by
   lynx_counterexample
 
 end LynxTest.Counterexample

@@ -218,8 +218,8 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
         -- for every call depth, keeps each server's states within its
         -- invariant, a pure helper given the law's variables and the state.
         -- `lynx_counterexample` reads these invariants as they are stated here
-        -- (`invariantChecks` in `Lynx/Runner/Elab.lean`): keep them in step. It
-        -- does not search laws that state `:always`.
+        -- (`invariantChecks` in `Lynx/Runner/Elab.lean`), and it reads the
+        -- statement of `:always` as stated here (`searchAlways`): keep them in step.
         fields unbounded ["server", "invariants", "always", "servers", "roles"]
         let state := fresh "state"
         let turns := fresh "turns"
