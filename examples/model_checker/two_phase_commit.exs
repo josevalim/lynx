@@ -179,7 +179,7 @@ defmodule TwoPhaseCommitProofsTest do
       always: consistent?(clients.rms),
       proof: ~LEAN"""
       intro depth turns instances
-      exact TPC.always_root _ (.integer instances)
+      exact TwoPhaseCommit.always_consistent _ turns instances
       """
   end
 end
