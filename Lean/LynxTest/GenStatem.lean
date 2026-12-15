@@ -3,6 +3,7 @@ module
 import Lynx.Modules.Erlang.erlang
 import Lynx.Modules.Erlang.gen_statem
 import Lynx.Servers.GenStatem
+import Lynx.Equivariant.Servers
 import Lynx
 import LynxTest.Decide
 meta import LynxTest.ProofAudit
@@ -86,24 +87,24 @@ private def reportTerminate (reason state data : Term) : Result :=
 /-! ### Startup (`init/1` and `callback_mode/0`) -/
 
 theorem start_non_atom_module_raises_badarg :
-    Concurrent.check (only (.error (.error (.atom "badarg"))) ·.outcome) 64 (.start {} (do
+    Concurrent.Kernel.check (only (.error (.error (.atom "badarg"))) ·.outcome) 64 (.start {} (do
       GenStatem.start dispatcher (.integer 123)
         { «callback_mode/0» := some handleEventMode
           «init/1» := some fun _ => pure (ok2 (.atom "s0") .nil) } .nil)) = true := by decide_check
 
 theorem init_ok_starts :
-    Concurrent.check (only (.ok (pair (okPid [1]) (.atom "timeout"))) ·.outcome) 64 (.start {} (do
+    Concurrent.Kernel.check (only (.ok (pair (okPid [1]) (.atom "timeout"))) ·.outcome) 64 (.start {} (do
       let started ← launch fun _ => pure (ok2 (.atom "s0") (.integer 0))
       let left ← poll
       let _ ← shutdown started
       pure (pair started left))) = true := by decide_check
 
 theorem init_ok_keeps_running :
-    Concurrent.check (only .deadlock ·.outcome) 64 (.start {} (do
+    Concurrent.Kernel.check (only .deadlock ·.outcome) 64 (.start {} (do
       launch fun _ => pure (ok2 (.atom "s0") .nil))) = true := by decide_check
 
 theorem init_ignore_and_error :
-    Concurrent.check (only (.ok (triple (.atom "ignore") (err (.atom "no")) (.atom "timeout"))) ·.outcome) 64
+    Concurrent.Kernel.check (only (.ok (triple (.atom "ignore") (err (.atom "no")) (.atom "timeout"))) ·.outcome) 64
       (.start {} (do
         let _ ← trap
         let first ← launch fun _ => pure (.atom "ignore")
@@ -112,18 +113,18 @@ theorem init_ignore_and_error :
         pure (triple first second left))) = true := by decide_check
 
 theorem init_stop_kills_starter :
-    Concurrent.check (only (.error (.exit (.atom "bye"))) ·.outcome) 64 (.start {} (do
+    Concurrent.Kernel.check (only (.error (.exit (.atom "bye"))) ·.outcome) 64 (.start {} (do
       launch fun _ => pure (pair (.atom "stop") (.atom "bye")))) = true := by decide_check
 
 theorem init_stop_trapping_returns_error :
-    Concurrent.check (only (.ok (pair (err (.atom "bye")) (.atom "timeout"))) ·.outcome) 64 (.start {} (do
+    Concurrent.Kernel.check (only (.ok (pair (err (.atom "bye")) (.atom "timeout"))) ·.outcome) 64 (.start {} (do
       let _ ← trap
       let started ← launch fun _ => pure (pair (.atom "stop") (.atom "bye"))
       let left ← poll
       pure (pair started left))) = true := by decide_check
 
 theorem init_throw_is_returned :
-    Concurrent.check (only (.ok (okPid [1])) ·.outcome) 64 (.start {} (do
+    Concurrent.Kernel.check (only (.ok (okPid [1])) ·.outcome) 64 (.start {} (do
       let started ← launch fun _ => .error (.throw (ok2 (.atom "s0") .nil))
       let _ ← shutdown started
       pure started)) = true := by decide_check
@@ -132,7 +133,7 @@ theorem init_throw_is_returned :
 `{error, Reason}`, so a trapping starter receives `{error, boom}` (not
 `{error, {boom, []}}`). -/
 theorem init_raise_trapping_returns_plain_reason :
-    Concurrent.check (only (.ok (triple (err (.atom "boom")) (err (.atom "normal")) (.atom "timeout"))) ·.outcome) 64
+    Concurrent.Kernel.check (only (.ok (triple (err (.atom "boom")) (err (.atom "normal")) (.atom "timeout"))) ·.outcome) 64
       (.start {} (do
         let _ ← trap
         let first ← launch fun _ => .error (.error (.atom "boom"))
@@ -141,7 +142,7 @@ theorem init_raise_trapping_returns_plain_reason :
         pure (triple first second left))) = true := by decide_check
 
 theorem init_bad_return_exits_bad_return_from_init :
-    Concurrent.check (only (.ok (pair (err (pair (.atom "bad_return_from_init") (.atom "nope")))
+    Concurrent.Kernel.check (only (.ok (pair (err (pair (.atom "bad_return_from_init") (.atom "nope")))
         (.atom "timeout"))) ·.outcome) 64 (.start {} (do
       let _ ← trap
       let started ← launch fun _ => pure (.atom "nope")
@@ -152,7 +153,7 @@ theorem init_bad_return_exits_bad_return_from_init :
 `{ack, self(), early}` sent from `init/1` becomes the return value of `start`
 and leaves the normal `{ack, ChildPid, {ok, ChildPid}}` in the caller's mailbox. -/
 theorem init_early_ack_matches_child_pid :
-    Concurrent.check (only (.ok (pair (.atom "early") (triple (.atom "ack") (.pid [1]) (okPid [1])))) ·.outcome)
+    Concurrent.Kernel.check (only (.ok (pair (.atom "early") (triple (.atom "ack") (.pid [1]) (okPid [1])))) ·.outcome)
       64 (.start {} (do
         let started ← launch fun _ => do
           let me ← «self/0» dispatcher
@@ -164,7 +165,7 @@ theorem init_early_ack_matches_child_pid :
         pure (pair started leftover))) = true := by decide_check
 
 theorem init_improper_actions_crashes_badarg :
-    Concurrent.check (only (.ok (pair (okPid [1])
+    Concurrent.Kernel.check (only (.ok (pair (okPid [1])
         (.tuple #[.atom "EXIT", .pid [1], pair (.atom "badarg") .nil]))) ·.outcome) 64 (.start {} (do
       let _ ← trap
       let started ← launch fun _ => pure (ok3 (.atom "s0") .nil (.cons (.atom "hibernate") (.atom "bad")))
@@ -172,7 +173,7 @@ theorem init_improper_actions_crashes_badarg :
       pure (pair started exited))) = true := by decide_check
 
 theorem init_postpone_does_not_postpone_init_state :
-    Concurrent.check (only (.ok (quad (.atom "ev") (.atom "info") (.atom "go") (.atom "s0"))) ·.outcome) 64
+    Concurrent.Kernel.check (only (.ok (quad (.atom "ev") (.atom "info") (.atom "go") (.atom "s0"))) ·.outcome) 64
       (.start {} (do
         let started ← serve {
           «callback_mode/0» := some handleEventMode
@@ -186,7 +187,7 @@ theorem init_postpone_does_not_postpone_init_state :
         pure handled)) = true := by decide_check
 
 theorem callback_mode_bad_calls_terminate :
-    Concurrent.check (only (.ok (pair
+    Concurrent.Kernel.check (only (.ok (pair
         (quad (.atom "terminate") (pair (.atom "bad_return_from_callback_mode") (.atom "bad")) (.atom "s0") (.integer 7))
         (.tuple #[.atom "EXIT", .pid [1], pair (pair (.atom "bad_return_from_callback_mode") (.atom "bad")) .nil])))
         ·.outcome) 64 (.start {} (do
@@ -201,7 +202,7 @@ theorem callback_mode_bad_calls_terminate :
       pure (pair terminated exited))) = true := by decide_check
 
 theorem callback_mode_improper_tail_exits_function_clause_without_terminate :
-    Concurrent.check (only (.ok (triple
+    Concurrent.Kernel.check (only (.ok (triple
         (.tuple #[.atom "EXIT", .pid [1], pair (.atom "function_clause") .nil])
         (quad (.atom "terminate")
           (pair (.atom "bad_return_from_callback_mode") (.cons (.atom "bad") (.atom "tail")))
@@ -226,13 +227,13 @@ theorem callback_mode_improper_tail_exits_function_clause_without_terminate :
       pure (triple firstExit secondTerm secondExit))) = true := by decide_check
 
 theorem callback_mode_state_functions_exhausts :
-    Concurrent.check (only (.error .exhausted) ·.outcome) 64 (.start {} (do
+    Concurrent.Kernel.check (only (.error .exhausted) ·.outcome) 64 (.start {} (do
       let _ ← trap
       let _ ← launch (fun _ => pure (ok2 (.atom "s0") .nil)) (pure (.atom "state_functions"))
       receiveAny)) = true := by decide_check
 
 theorem callback_mode_last_wins_and_throw :
-    Concurrent.check (only (.ok (pair (.atom "ok1") (.atom "ok2"))) ·.outcome) 64 (.start {} (do
+    Concurrent.Kernel.check (only (.ok (pair (.atom "ok1") (.atom "ok2"))) ·.outcome) 64 (.start {} (do
       let first ← serve {
         «callback_mode/0» := some (pure (tlist [.atom "state_functions", .atom "handle_event_function"]))
         «init/1» := some fun _ => pure (ok2 (.atom "s0") .nil)
@@ -254,7 +255,7 @@ theorem callback_mode_last_wins_and_throw :
 /-! ### `state_enter`, `repeat_state`, and enter restrictions -/
 
 theorem state_enter_init_change_same_and_repeat :
-    Concurrent.check (only (.ok (tlist [
+    Concurrent.Kernel.check (only (.ok (tlist [
         triple (.atom "enter") (.atom "s0") (.atom "s0"),
         triple (.atom "ev") (.atom "go") (.atom "s0"),
         triple (.atom "enter") (.atom "s0") (.atom "s1"),
@@ -288,7 +289,7 @@ theorem state_enter_init_change_same_and_repeat :
       pure (tlist [e1, e2, e3, e4, e5, e6]))) = true := by decide_check
 
 theorem state_enter_restrictions :
-    Concurrent.check (only (.ok (triple
+    Concurrent.Kernel.check (only (.ok (triple
         (pair (.atom "bad_state_enter_return_from_state_function") (triple (.atom "next_state") (.atom "s2") .nil))
         (pair (.atom "bad_state_enter_action_from_state_function") (.atom "postpone"))
         (pair (.atom "bad_action_from_state_function") (pair (.atom "postpone") (.atom "true"))))) ·.outcome) 128
@@ -324,7 +325,7 @@ theorem state_enter_restrictions :
 /-- An uncaught error during `state_enter` passes the previous `{State, Data}`
 to `terminate/3`, matching OTP's `loop_state_callback/11`. -/
 theorem state_enter_exception_terminates_with_prev_state :
-    Concurrent.check (only (.ok (pair
+    Concurrent.Kernel.check (only (.ok (pair
         (quad (.atom "terminate") (.atom "enter_boom") (.atom "s0") (.integer 1))
         (.tuple #[.atom "EXIT", .pid [1], pair (.atom "enter_boom") .nil]))) ·.outcome) 128 (.start {} (do
       let _ ← trap
@@ -348,7 +349,7 @@ theorem state_enter_exception_terminates_with_prev_state :
 /-! ### `postpone` and `next_event` ordering -/
 
 theorem postpone_and_next_event_order :
-    Concurrent.check (only (.ok (tlist [
+    Concurrent.Kernel.check (only (.ok (tlist [
         triple (.atom "internal") (.atom "n1") (.atom "s1"),
         triple (.atom "internal") (.atom "n2") (.atom "s1"),
         triple (.atom "info") (.atom "p1") (.atom "s1"),
@@ -381,7 +382,7 @@ theorem postpone_and_next_event_order :
 /-! ### Timers (`timeout`, `state_timeout`, `{timeout, Name}`, `t0q`, cancel, update, races) -/
 
 theorem t0q_order_override_and_update_missing :
-    Concurrent.check (only (.ok (tlist [
+    Concurrent.Kernel.check (only (.ok (tlist [
         pair (.atom "internal") (.atom "first"),
         pair (pair (.atom "timeout") (.atom "g1")) (.atom "g1_msg"),
         pair (.atom "state_timeout") (.atom "st_new"),
@@ -411,7 +412,7 @@ theorem t0q_order_override_and_update_missing :
 /-- `{state_timeout, 0, Msg, [{abs, true}]}` queues a zero-duration `t0q` event
 without consulting the monotonic clock (`gen_statem:loop_timeouts/16`). -/
 theorem absolute_zero_timeout_fires_as_zero_timer :
-    Concurrent.check (only (.ok (pair (.atom "state_timeout") (.atom "fired"))) ·.outcome) 128 (.start {} (do
+    Concurrent.Kernel.check (only (.ok (pair (.atom "state_timeout") (.atom "fired"))) ·.outcome) 128 (.start {} (do
       let started ← serve {
         «callback_mode/0» := some handleEventMode
         «init/1» := some fun _ => pure (ok2 (.atom "s0") .nil)
@@ -429,7 +430,7 @@ theorem absolute_zero_timeout_fires_as_zero_timer :
       pure result)) = true := by decide_check
 
 theorem positive_state_timeout_fires_and_cancels_on_state_change :
-    Concurrent.check (fun last => match last.outcome with
+    Concurrent.Kernel.check (fun last => match last.outcome with
       | .ok (.atom "fired_in_s0") | .ok (.atom "cancelled_by_s1") => true
       | _ => false) 128 (.start {} (do
       -- Two-turn budget: discarding a stale canceled timer must not spend a turn.
@@ -501,14 +502,14 @@ private def genericTimeoutUpdateProgram : Result := do
   pure result
 
 theorem generic_timeout_survives_state_change_and_updates :
-    Concurrent.check (fun last => match last.outcome with
+    Concurrent.Kernel.check (fun last => match last.outcome with
       | .ok (.tuple ⟨[.atom "timeout_s0", .atom "initial"]⟩) => true
       | .ok (.tuple ⟨[.atom "probed", .tuple ⟨[.atom "timeout_s1", .atom "updated"]⟩]⟩) => true
       | .ok (.tuple ⟨[.tuple ⟨[.atom "timeout_s1", .atom "updated"]⟩, .atom "probed"]⟩) => true
       | _ => false) 128 (.start {} genericTimeoutUpdateProgram) = true := by decide_check
 
 theorem generic_timeout_update_retains_kernel_timer :
-    Concurrent.check (fun last => match last.outcome with
+    Concurrent.Kernel.check (fun last => match last.outcome with
       | .ok (.tuple ⟨[.atom "probed", .tuple ⟨[.atom "timeout_s1", .atom "updated"]⟩]⟩) => false
       | _ => true) 128 (.start {} genericTimeoutUpdateProgram) = false := by decide_check
 
@@ -520,7 +521,7 @@ intended OTP behavior rather than OTP's `case_clause` bug in
 erlang/otp#12425). -/
 theorem timeout_action_four_tuple_invalid_time_calls_terminate :
     let badAction := quad (.atom "state_timeout") (.integer (-1)) (.atom "msg") .nil
-    Concurrent.check (only (.ok (pair
+    Concurrent.Kernel.check (only (.ok (pair
         (quad (.atom "terminate") (pair (.atom "bad_action_from_state_function") badAction) (.atom "s0") (.integer 0))
         (.tuple #[.atom "EXIT", .pid [1], pair (pair (.atom "bad_action_from_state_function") badAction) .nil])))
         ·.outcome) 128 (.start {} (do
@@ -541,7 +542,7 @@ theorem timeout_action_four_tuple_invalid_time_calls_terminate :
 (matching `erlang:start_timer/4`), while valid relative durations above
 `2^32 - 1` exhaust as unmodeled. -/
 theorem timeout_bounds_badarg_without_terminate :
-    Concurrent.check (only (.ok (tlist [
+    Concurrent.Kernel.check (only (.ok (tlist [
         .tuple #[.atom "EXIT", .pid [1], pair (.atom "badarg") .nil],
         .tuple #[.atom "EXIT", .pid [2], pair (.atom "badarg") .nil],
         .tuple #[.atom "EXIT", .pid [3], pair (.atom "badarg") .nil],
@@ -571,7 +572,7 @@ theorem timeout_bounds_badarg_without_terminate :
       pure (tlist [e1, e2, e3, e4, e5, e6, left]))) = true := by decide_check
 
 theorem relative_timeout_above_32bit_exhausts :
-    Concurrent.check (only (.error .exhausted) ·.outcome) 128 (.start {} (do
+    Concurrent.Kernel.check (only (.error .exhausted) ·.outcome) 128 (.start {} (do
       let _ ← trap
       let started ← serve {
         «callback_mode/0» := some handleEventMode
@@ -586,7 +587,7 @@ theorem relative_timeout_above_32bit_exhausts :
 /-! ### Calls, replies, `stop_and_reply`, `terminate/3`, and system messages -/
 
 theorem stop_and_reply_replies_before_terminate :
-    Concurrent.check (only (.ok (triple
+    Concurrent.Kernel.check (only (.ok (triple
         (pair (.reference [1]) (.atom "answer"))
         (quad (.atom "terminate") (.atom "normal") (.atom "s0") (.integer 9))
         (.atom "timeout"))) ·.outcome) 128 (.start {} (do
@@ -620,7 +621,7 @@ private def withFormatStatus : Dispatcher :=
       some (mod == "statem" && name == "format_status" && arity == 1)) }
 
 theorem format_status_normal_stop_ok :
-    Concurrent.check (only (.ok (.tuple #[.atom "EXIT", .pid [1], .atom "normal"])) ·.outcome) 128
+    Concurrent.Kernel.check (only (.ok (.tuple #[.atom "EXIT", .pid [1], .atom "normal"])) ·.outcome) 128
       (.start {} (do
         let _ ← trap
         let started ← GenStatem.start withFormatStatus module {
@@ -632,7 +633,7 @@ theorem format_status_normal_stop_ok :
         receiveAny)) = true := by decide_check
 
 theorem format_status_abnormal_exit_exhausts :
-    Concurrent.check (only (.error .exhausted) ·.outcome) 128
+    Concurrent.Kernel.check (only (.error .exhausted) ·.outcome) 128
       (.start {} (do
         let _ ← trap
         let started ← GenStatem.start withFormatStatus module {
@@ -642,7 +643,7 @@ theorem format_status_abnormal_exit_exhausts :
         } .nil
         let _ ← sendTo started (.atom "go")
         receiveAny)) = true ∧
-    Concurrent.check (only (.error .exhausted) ·.outcome) 128
+    Concurrent.Kernel.check (only (.error .exhausted) ·.outcome) 128
       (.start {} (do
         let _ ← trap
         let started ← GenStatem.start (Dispatcher.ofTable [] 8) module {
@@ -655,21 +656,21 @@ theorem format_status_abnormal_exit_exhausts :
   ⟨by decide_check, by decide_check⟩
 
 theorem format_status_init_failures_exhaust_when_error_info_runs :
-    Concurrent.check (only (.error .exhausted) ·.outcome) 128
+    Concurrent.Kernel.check (only (.error .exhausted) ·.outcome) 128
       (.start {} (do
         let _ ← trap
         GenStatem.start withFormatStatus module {
           «callback_mode/0» := some handleEventMode
           «init/1» := some fun _ => .error (.error (.atom "boom"))
         } .nil)) = true ∧
-    Concurrent.check (only (.error .exhausted) ·.outcome) 128
+    Concurrent.Kernel.check (only (.error .exhausted) ·.outcome) 128
       (.start {} (do
         let _ ← trap
         GenStatem.start withFormatStatus module {
           «callback_mode/0» := some handleEventMode
           «init/1» := some fun _ => pure (.atom "nope")
         } .nil)) = true ∧
-    Concurrent.check (only (.ok (err (.atom "boom"))) ·.outcome) 128
+    Concurrent.Kernel.check (only (.ok (err (.atom "boom"))) ·.outcome) 128
       (.start {} (do
         let _ ← trap
         GenStatem.start withFormatStatus module {
@@ -679,7 +680,7 @@ theorem format_status_init_failures_exhaust_when_error_info_runs :
   ⟨by decide_check, by decide_check, by decide_check⟩
 
 theorem system_terminate_replies_ok_and_calls_terminate :
-    Concurrent.check (only (.ok (triple
+    Concurrent.Kernel.check (only (.ok (triple
         (pair (.reference [1]) (.atom "ok"))
         (quad (.atom "terminate") (.atom "shutdown") (.atom "s0") (.integer 5))
         (.tuple #[.atom "EXIT", .pid [1], .atom "shutdown"]))) ·.outcome) 128 (.start {} (do
@@ -697,7 +698,7 @@ theorem system_terminate_replies_ok_and_calls_terminate :
       pure (triple first second third))) = true := by decide_check
 
 theorem invariant_violation_crashes_server :
-    Concurrent.check (only (.ok (.tuple #[.atom "EXIT", .pid [1],
+    Concurrent.Kernel.check (only (.ok (.tuple #[.atom "EXIT", .pid [1],
         pair (.atom "lynx_invariant") (.atom "false")])) ·.outcome) 128 (.start {} (do
       let _ ← trap
       let started ← serve {
@@ -713,7 +714,7 @@ theorem invariant_violation_crashes_server :
       receiveAny)) = true := by decide_check
 
 theorem stop_new_data_checks_invariant :
-    Concurrent.check (only (.ok (.tuple #[.atom "EXIT", .pid [1],
+    Concurrent.Kernel.check (only (.ok (.tuple #[.atom "EXIT", .pid [1],
         pair (.atom "lynx_invariant") (.atom "false")])) ·.outcome) 128 (.start {} (do
       let _ ← trap
       let started ← serve {
@@ -733,7 +734,7 @@ theorem stop_new_data_checks_invariant :
 /-- With `histories := true`, a `gen_statem` collects events and `{reply, From, Reply}`
 actions in order and makes them visible to invariants even on a plain dispatcher. -/
 theorem histories_collect_call_and_reply :
-    Concurrent.check (only (.ok (pair (.reference [1]) (.atom "pong"))) ·.outcome) 128 (.start {} (do
+    Concurrent.Kernel.check (only (.ok (pair (.reference [1]) (.atom "pong"))) ·.outcome) 128 (.start {} (do
       let started ← serve {
         «callback_mode/0» := some handleEventMode
         «init/1» := some fun _ => pure (ok2 (.atom "s0") (.integer 0))
@@ -761,7 +762,7 @@ theorem histories_collect_call_and_reply :
 server's history before entering the loop, rather than left buffered until a
 later event. -/
 theorem init_reply_action_flushed_into_history :
-    Concurrent.check (only (.ok (pair (.reference [1]) (.atom "init_pong"))) ·.outcome) 128 (.start {} (do
+    Concurrent.Kernel.check (only (.ok (pair (.reference [1]) (.atom "init_pong"))) ·.outcome) 128 (.start {} (do
       let started ← serve {
         «callback_mode/0» := some handleEventMode
         «init/1» := some fun _ =>
@@ -800,7 +801,7 @@ private def parentTable : Term.FunTable := [
 ]
 
 theorem parent_exit_terminates :
-    Concurrent.check (only (.ok (quad (.atom "terminate") (.atom "bye") (.atom "s0") (.integer 3))) ·.outcome) 128
+    Concurrent.Kernel.check (only (.ok (quad (.atom "terminate") (.atom "bye") (.atom "s0") (.integer 3))) ·.outcome) 128
       (.start {} (do
         let _ ← trap
         let _ ← «spawn/1» (Dispatcher.ofTable parentTable 1) (.function false "test" "parent" 0 #[])
@@ -851,7 +852,7 @@ private def echoCallbacks : GenStatem.Callbacks := {
 }
 
 theorem client_call_ok_and_timeout_wrappers :
-    Concurrent.check (only (.ok (tlist [
+    Concurrent.Kernel.check (only (.ok (tlist [
         pair (.atom "echoed") (.integer 1),
         pair (.atom "echoed") (.integer 2),
         pair (.atom "echoed") (.integer 3),
@@ -871,7 +872,7 @@ theorem client_call_ok_and_timeout_wrappers :
       pure (tlist [r1, r2, r3, r4, r5]))) = true := by decide_check
 
 theorem client_call_timeout_preserves_original_timeout :
-    Concurrent.check (only (.ok (triple
+    Concurrent.Kernel.check (only (.ok (triple
         (callExit (.atom "timeout") (.pid [1]) (.atom "hang") (.integer 0))
         (callExit (.atom "timeout") (.pid [1]) (.atom "hang") (pair (.atom "clean_timeout") (.integer 0)))
         (callExit (.atom "timeout") (.pid [1]) (.atom "hang") (pair (.atom "dirty_timeout") (.integer 0)))))
@@ -887,7 +888,7 @@ theorem client_call_timeout_preserves_original_timeout :
       pure (triple r1 r2 r3))) = true := by decide_check
 
 theorem client_call_wraps_exits :
-    Concurrent.check (only (.ok (tlist [
+    Concurrent.Kernel.check (only (.ok (tlist [
         callExit (.atom "calling_self") root (.atom "req") (.atom "infinity"),
         callExit (.atom "calling_self") root (.atom "req") (pair (.atom "clean_timeout") (.integer 50)),
         callExit (.atom "calling_self") root (.atom "req") (pair (.atom "dirty_timeout") (.atom "infinity")),
@@ -912,7 +913,7 @@ theorem client_call_wraps_exits :
       pure (tlist [s1, s2, s3, s4, s5, died, dead]))) = true := by decide_check
 
 theorem client_call_errors_propagate_unwrapped :
-    Concurrent.check (only (.ok (tlist [
+    Concurrent.Kernel.check (only (.ok (tlist [
         pair (.atom "error") (.atom "badarg"),
         pair (.atom "error") (.atom "badarg"),
         pair (.atom "error") (.atom "badarg"),
@@ -952,11 +953,11 @@ theorem client_call_names_exhaust :
       triple (.atom "via") (.atom "reg") (.atom "nobody"),
       pair (.atom "nobody") (.atom "nonode@nohost"),
       pair (.atom "nobody") (.atom "other@host")].all (fun target =>
-        Concurrent.check (only (.error .exhausted) ·.outcome) 32
+        Concurrent.Kernel.check (only (.error .exhausted) ·.outcome) 32
           (.start {} (Erlang.gen_statem.«call/2» deep target (.atom "req")))) = true := by decide_check
 
 theorem client_cast_delivers_and_validates :
-    Concurrent.check (only (.ok (tlist [
+    Concurrent.Kernel.check (only (.ok (tlist [
         pair (.atom "ok") (.atom "ok"),
         pair (.atom "cast") (.atom "hello"),
         pair (.atom "ok") (.atom "ok"),
@@ -978,11 +979,11 @@ theorem client_cast_names_exhaust :
     [.atom "nobody", pair (.atom "global") (.atom "nobody"),
       triple (.atom "via") (.atom "reg") (.atom "nobody"),
       pair (.atom "nobody") (.atom "other@host")].all (fun target =>
-        Concurrent.check (only (.error .exhausted) ·.outcome) 32
+        Concurrent.Kernel.check (only (.error .exhausted) ·.outcome) 32
           (.start {} (Erlang.gen_statem.«cast/2» deep target (.atom "x")))) = true := by decide_check
 
 theorem client_reply1_and_reply2_answer_calls :
-    Concurrent.check (only (.ok (triple (.atom "via_reply2") (.atom "via_reply1_single")
+    Concurrent.Kernel.check (only (.ok (triple (.atom "via_reply2") (.atom "via_reply1_single")
         (.atom "via_reply1_list"))) ·.outcome) 128 (.start {} (do
       let started ← serve echoCallbacks
       let server := serverOf started
@@ -993,7 +994,7 @@ theorem client_reply1_and_reply2_answer_calls :
       pure (triple r1 r2 r3))) = true := by decide_check
 
 theorem client_reply_validation_and_partial_side_effects :
-    Concurrent.check (only (.ok (tlist [
+    Concurrent.Kernel.check (only (.ok (tlist [
         pair (.atom "ok") (.atom "ok"),
         pair (.atom "ok") (.atom "ok"),
         pair (.atom "t1") (.atom "v1"),
@@ -1034,7 +1035,7 @@ theorem client_reply_validation_and_partial_side_effects :
       pure (tlist [e0, e1, m1, m2, e2, mp, e3, mi, e4, noneSent, e5, e6, e7, e8, e9]))) = true := by decide_check
 
 theorem client_stop_terminates_and_validates :
-    Concurrent.check (only (.ok (tlist [
+    Concurrent.Kernel.check (only (.ok (tlist [
         pair (.atom "ok") (.atom "ok"),
         quad (.atom "terminate") (.atom "normal") (.atom "s0") (.integer 0),
         .atom "timeout",
@@ -1084,7 +1085,7 @@ theorem client_stop_unmodeled_exhausts :
       Erlang.gen_statem.«stop/3» deep (.atom "nobody") (.atom "normal") (.integer 1000),
       Erlang.gen_statem.«stop/1» deep (pair (.atom "global") (.atom "nobody")),
       Erlang.gen_statem.«stop/1» deep (triple (.atom "via") (.atom "reg") (.atom "nobody"))].all (fun comp =>
-        Concurrent.check (only (.error .exhausted) ·.outcome) 32 (.start {} comp)) = true := by decide_check
+        Concurrent.Kernel.check (only (.error .exhausted) ·.outcome) 32 (.start {} comp)) = true := by decide_check
 
 /-- Malformed `{via, NonAtom, Name}` references raise `badarg` in `call/2,3` and
 `stop/1,3` (including wrapped in `{Ref, nonode@nohost}`, after timeout validation),
@@ -1093,7 +1094,7 @@ and return `ok` in `cast/2` (as `gen_statem:cast/2` catches the failed
 theorem client_malformed_via_matches_otp :
     let badVia := triple (.atom "via") (.integer 123) (.atom "name")
     let localBadVia := pair badVia (.atom "nonode@nohost")
-    Concurrent.check (only (.ok (tlist [
+    Concurrent.Kernel.check (only (.ok (tlist [
         pair (.atom "error") (.atom "badarg"),
         pair (.atom "error") (.atom "badarg"),
         pair (.atom "error") (.atom "function_clause"),
@@ -1120,7 +1121,7 @@ theorem client_malformed_via_matches_otp :
 a batch. -/
 theorem client_reply_invalid_from_not_recorded_in_history :
     let histDispatcher : Dispatcher := { deep with histories := true }
-    Concurrent.check (only (.ok (pair (.reference [1]) (.atom "good"))) ·.outcome) 128 (.start {} (do
+    Concurrent.Kernel.check (only (.ok (pair (.reference [1]) (.atom "good"))) ·.outcome) 128 (.start {} (do
       let started ← GenStatem.start histDispatcher module {
         «callback_mode/0» := some handleEventMode
         «init/1» := some fun _ => pure (ok2 (.atom "s0") (.integer 0))
@@ -1149,9 +1150,65 @@ theorem client_reply_invalid_from_not_recorded_in_history :
       let _ ← shutdown started
       pure reply)) = true := by decide_check
 
+/-! ### Equivariance (`Lynx.Equivariant.GenStatem` and `Runner/Equivariant.lean`) -/
+
+/-- A function starting a `gen_statem` with literal callbacks (including
+`state_enter`, `postpone`, `next_event`, timers, and `terminate/3`) and calling
+it via `Erlang.gen_statem`, proving `Runner/Equivariant.lean` walks
+`GenStatem.Callbacks.Equivariant` automatically. -/
+private def startAndCallStatem (d : Dispatcher) (arg : Term) : Result := do
+  let started ← GenStatem.start d (.atom "statem") {
+    «callback_mode/0» := some (pure (.cons (.atom "handle_event_function") (.cons (.atom "state_enter") .nil)))
+    «init/1» := some fun initArg =>
+      pure (.tuple #[.atom "ok", .atom "s0", initArg,
+        .tuple #[.atom "state_timeout", .integer 5, .atom "tick"]])
+    «handle_event/4» := some fun type content _ data =>
+      match type, content with
+      | .atom "enter", _ => pure (.atom "keep_state_and_data")
+      | .tuple ⟨[.atom "call", from']⟩, req =>
+        pure (.tuple #[.atom "next_state", .atom "s1", req,
+          .cons (.tuple #[.atom "reply", from', data])
+            (.cons (.tuple #[.atom "next_event", .atom "internal", .atom "after"]) .nil)])
+      | .atom "cast", _ => pure (.tuple #[.atom "keep_state", data, .atom "postpone"])
+      | _, _ => pure (.atom "keep_state_and_data")
+    «terminate/3» := some fun _ _ _ => pure (.atom "ok")
+  } arg
+  match started with
+  | .tuple ⟨[.atom "ok", pid]⟩ => do
+    let _ ← Erlang.gen_statem.«cast/2» d pid arg
+    let reply ← Erlang.gen_statem.«call/2» d pid arg
+    let _ ← Erlang.gen_statem.«stop/1» d pid
+    pure reply
+  | other => pure other
+
+theorem startAndCallStatem.equivariant (ρ : Concurrent.Kernel.Renaming) (owner : PID)
+    (d : Dispatcher) (dispatching : d.Equivariant ρ) (arg : Term) :
+    Concurrent.Equivariant.Rel ρ owner (startAndCallStatem d arg) (startAndCallStatem d (arg.rename ρ)) := by
+  lynx_injected_equivariant
+
+/-- Starting a `gen_statem` with omitted optional callbacks (`terminate/3 := none`)
+walks cleanly through `Runner/Equivariant.lean`. -/
+private def startMinimalStatem (d : Dispatcher) (arg : Term) : Result :=
+  GenStatem.start d (.atom "statem") {
+    «callback_mode/0» := some (pure (.atom "handle_event_function"))
+    «init/1» := some fun initArg => pure (.tuple #[.atom "ok", .atom "s0", initArg])
+    «handle_event/4» := some fun _ _ _ _ => pure (.atom "keep_state_and_data")
+  } arg
+
+theorem startMinimalStatem.equivariant (ρ : Concurrent.Kernel.Renaming) (owner : PID)
+    (d : Dispatcher) (dispatching : d.Equivariant ρ) (arg : Term) :
+    Concurrent.Equivariant.Rel ρ owner (startMinimalStatem d arg) (startMinimalStatem d (arg.rename ρ)) := by
+  lynx_injected_equivariant
+
+theorem callbacks_collected_equivariant (ρ : Concurrent.Kernel.Renaming) (callbacks : GenStatem.Callbacks)
+    (equivariant : callbacks.Equivariant ρ) :
+    ({ callbacks with publishes := true, histories := true, collector := none } : GenStatem.Callbacks).Equivariant ρ :=
+  equivariant.collected true true fun _ found => by cases found
+
 run_cmd do
   LynxTest.ProofAudit.checkModule `Lynx.Servers.GenStatem
   LynxTest.ProofAudit.checkModule `Lynx.Modules.Erlang.gen_statem
+  LynxTest.ProofAudit.checkModule `Lynx.Equivariant.GenStatem
   LynxTest.ProofAudit.checkModule `LynxTest.GenStatem
 
 end LynxTest.GenStatem

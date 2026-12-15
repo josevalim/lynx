@@ -70,6 +70,9 @@ run_cmd do
   LynxTest.ProofAudit.checkModule `Lynx.Servers.Traced
   LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Always.root_run_traced
   LynxTest.ProofAudit.checkModule `Lynx.Servers.Always
+  LynxTest.ProofAudit.checkModule `Lynx.Equivariant.GenServer.Shared
+  LynxTest.ProofAudit.checkModule `Lynx.Equivariant.GenServer
+  LynxTest.ProofAudit.checkModule `Lynx.Equivariant.GenStatem
   LynxTest.ProofAudit.checkModule `Lynx.Equivariant.Servers
   LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Kernel.Renaming.run_rename
   LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Kernel.Renaming.run_unrename

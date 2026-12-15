@@ -873,6 +873,10 @@ private theorem _root_.Lynx.Concurrent.Kernel.State.Grows.request {β : Type} (s
     unfold State.request
     simp only [Kernel.filter_eq]
     exact .reply (State.Grows.timers _ _)
+  | dropTimerStatus reference =>
+    unfold State.request; dsimp only
+    simp only [Kernel.filter_eq]
+    split <;> exact .reply (State.Grows.timers _ _)
   | persistentGet key =>
     unfold State.request
     exact .reply (State.Grows.refl _)

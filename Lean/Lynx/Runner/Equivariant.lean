@@ -374,7 +374,8 @@ private meta partial def applyLemma (g : MVarId) (lemma : Expr) (original : Expr
           if ← isDefEq decl.type type then m.assign decl.toExpr; found := true; break
       unless found do
         -- The callbacks of a server started in translated code.
-        if type.isAppOf `Lynx.Servers.GenServer.Callbacks.Equivariant then
+        if type.isAppOf `Lynx.Servers.GenServer.Callbacks.Equivariant ||
+            type.isAppOf `Lynx.Servers.GenStatem.Callbacks.Equivariant then
           callbacks m
         else walk m
   g.assign (mkAppN lemma mvars)

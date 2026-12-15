@@ -53,7 +53,7 @@ def helpers : Array Name :=
     `Lynx.Term.Bitstring.matchUtf16, `Lynx.Term.Bitstring.matchUtf32,
     `Lynx.Term.Bitstring.matchUtf8, `Lynx.Term.Bitstring.utf16Segment,
     `Lynx.Term.Bitstring.utf32Segment, `Lynx.Term.Bitstring.utf8Segment,
-    `Lynx.Servers.GenServer.start]
+    `Lynx.Servers.GenServer.start, `Lynx.Servers.GenStatem.start]
 
 /-- Whether a definition is the marked variant of a built-in, such as `«max/2_marked»`. -/
 def isMarkedVariant (name : Name) : Bool :=
