@@ -33,16 +33,18 @@ private theorem pair_plain (a b : Term) : ¬RuntimeMade (.tuple #[a, b]) := by
   simp [RuntimeMade, Table.transfer]
 
 -- Each process sends what its part allows: `sends`, at its own pid.
-private theorem parts_sends {q : PID} {h : List Event} {msg : Term}
-    (sent : ∃ part, Guarantee.roleParts (allowed n) [tmPart n] [rmPart n] n q = some part ∧ part.sends h msg) :
-    sends n q h msg := by
-  rcases Guarantee.roleParts_sends sent with ⟨index, part, rfl, found, ok⟩ | ⟨position, part, -, found, ok⟩
-  · cases index with
-    | zero => simp only [List.getElem?_cons_zero, Option.some.injEq] at found; subst found; exact ok
-    | succ => simp at found
-  · cases position with
-    | zero => simp only [List.getElem?_cons_zero, Option.some.injEq] at found; subst found; exact ok
-    | succ => simp at found
+private theorem parts_sends {q : PID} {h : List Event} {msg : Term} :
+    (∃ part, parts n q = some part ∧ part.sends h msg) → sends n q h msg := by
+  rintro ⟨part, found, ok⟩
+  unfold parts at found
+  split at found
+  · cases found
+    subst_vars
+    exact ok
+  · split at found
+    · cases found
+      exact ok
+    · cases found
 
 private theorem source (valid : Valid n past) (causal : Causal past)
     (occurs : Occurs (ownHistory p past) e h) {msg : Term}
@@ -172,7 +174,16 @@ public theorem always_consistent (d : Dispatcher) (turns : Term) (n : Nat) :
     Servers.always [.atom "tm"] [.atom "rms"] n [fun servers clients => «consistent_any:always/2» servers clients]
       («consistent_any:server/2» d turns (.integer n)) := by
   unfold «consistent_any:server/2»
-  exact of_roles d _ _ _ n (.cons (server_keeps d n) .nil)
-    (.cons (fun _ member started => client_keeps d member started) .nil) fun _ _ valid causal _ => holds valid causal
+  refine of_traced (ok := allowed n) (g := guarantee n) (Guarantee.ofParts_root parts_root) d _ _ _ n true
+    (fun index server found tag parent ancestors => ?_) (fun position role found copy below started => ?_)
+    fun _ _ valid causal _ => holds valid causal
+  · cases index with
+    | zero => cases found; exact Server.traced (server_keeps d n) d _ [] tag parent ancestors
+    | succ => simp at found
+  · cases position with
+    | zero =>
+      cases found
+      exact Client.traced (client_keeps d (voter (by simp; omega) (by simp; omega)) started) _
+    | succ => simp at found
 
 end TwoPhaseCommit
