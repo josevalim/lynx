@@ -587,8 +587,8 @@ defmodule Lynx do
   ```
 
   Then write the proof, or a lemma of it, in a scratch file in that directory,
-  importing what it needs, such as `Elixir.MyTest` for the translated laws or a
-  postlude module, and elaborate only that file:
+  importing what it needs, such as `Elixir.MyTest` for the definitions the
+  laws are about, or a postlude module, and elaborate only that file:
 
   ```shell
   cd tmp/MyProofsTest/laws-my-group
@@ -599,6 +599,18 @@ defmodule Lynx do
   where `$LYNX` is the absolute path to Lynx, such as your project's
   `deps/lynx`. Move the proof into the laws, or a postlude, once it checks, and
   run the tests again to verify it as Lynx does, auditing its axioms.
+
+  A module whose proof fails has no compiled file, so a scratch file cannot
+  import the laws module, `Elixir.MyTest._laws`, while its proof fails. What
+  its laws state things about is in `Elixir.MyTest`, which a failing proof
+  leaves verified: the laws' helpers and, for a server law, its run,
+  `«name:server/n»`, which takes the dispatcher and the law's variables, and,
+  with `bound: :infinity`, the turns and the instances, and the callbacks it
+  gives each of its servers and client roles, such as `«name:server:tm/m»`
+  and `«name:client:rms/m»`, which take the dispatcher and the law's
+  variables. State the law about them, as
+  the translated `_laws.lean` shows it, in a scratch file or a postlude, and
+  prove the law by that theorem.
 
   You may also use the same files to profile, using Lean's built-in profiler or
   tools like [leanprof](https://github.com/unbalancedparentheses/leanprof):

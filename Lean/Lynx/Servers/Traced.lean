@@ -132,6 +132,32 @@ or `timeout`. -/
   | .timeout _ => ok.receives self (.atom "timeout")
   | _ => True
 
+/-- What one process guarantees of its own events (`Guarantee.ofParts`):
+the messages it sends and, as a client, the states it carries, given its own
+history before each, and what its loop carries between its turns. -/
+structure Part where
+  sends : List Event → Term → Prop
+  carries : List Event → Term → Prop
+  iterates : List Event → Term → Prop
+
+/-- A server's part: it sends what `sends` allows, and its loop carries
+between its turns the states its invariant holds of, with the actions it may
+be given, as `Server.Keeps` requires. -/
+@[expose] def Part.server (ok : Allowed) (self : PID) (invariant : List Event → Term → Prop)
+    (sends : List Event → Term → Prop) : Part where
+  sends := sends
+  carries _ _ := True
+  iterates history argument :=
+    ∃ state action, argument = .tuple #[state, action.toTerm] ∧ invariant history state ∧ Server.Delivers ok self action
+
+/-- A client's part: it sends what `sends` allows, carries the states
+`carries` allows, and its loop carries between its turns the states its
+invariant holds of, with the turns it has left, as `Client.Keeps` requires. -/
+@[expose] def Part.client (invariant sends carries : List Event → Term → Prop) : Part where
+  sends := sends
+  carries := carries
+  iterates history argument := ∃ remaining state, argument = .tuple #[.integer remaining, state] ∧ invariant history state
+
 /-- Callbacks that keep `invariant` of a server's own history and state,
 which `ok` allows as recorded: every event the server takes that sends no
 message satisfies `g` and keeps the invariant, and so does every reply it
@@ -1257,6 +1283,77 @@ client ends with does. -/
   refine ⟨fun holds => holds.2 _ (.inr ⟨_, _, rfl, rfl⟩), fun holds => Guarantee.ofSends_silent rfl fun _ found => ?_⟩
   rcases found with ⟨_, _, _, same⟩ | ⟨_, _, same, rfl⟩ <;> cases same
   exact holds
+
+/-! ### Parts of a guarantee -/
+
+/-- The guarantee of a law's processes, each by its part: a process without
+one, such as the root, sends no message. -/
+abbrev Guarantee.ofParts (parts : PID → Option Part) : Guarantee :=
+  .ofSends (fun pid before message => ∃ part, parts pid = some part ∧ part.sends before message)
+    (fun pid before state => ∀ part, parts pid = some part → part.carries before state)
+    (fun pid before argument => ∃ part, parts pid = some part ∧ part.iterates before argument)
+
+variable {parts : PID → Option Part}
+
+/-- What a process with a part sends satisfies the guarantee as its part allows. -/
+theorem Guarantee.ofParts_sends {pid : PID} {part : Part} (found : parts pid = some part) {before : List Event}
+    {message : Term} : (∃ part, parts pid = some part ∧ part.sends before message) ↔ part.sends before message := by
+  simp [found]
+
+/-- What a client with a part carries satisfies the guarantee as its part allows. -/
+theorem Guarantee.ofParts_carries {pid : PID} {part : Part} (found : parts pid = some part) {before : List Event}
+    {state : Term} : (∀ part, parts pid = some part → part.carries before state) ↔ part.carries before state := by
+  simp [found]
+
+/-- A send satisfies the guarantee as its sender's part allows. -/
+theorem Guarantee.ofParts_send {pid target : PID} {part : Part} (found : parts pid = some part)
+    {before : List Event} {message : Term} :
+    (Guarantee.ofParts parts).holds pid before (.send pid target message) ↔ part.sends before message :=
+  Guarantee.ofSends_send.trans (Guarantee.ofParts_sends found)
+
+/-- A turn of a client's loop satisfies the guarantee as its part allows the
+state it carries. -/
+theorem Guarantee.ofParts_iterate {pid : PID} {part : Part} (found : parts pid = some part) {before : List Event}
+    {fuel : Nat} {remaining state reply : Term} :
+    (Guarantee.ofParts parts).holds pid before
+      (.request pid (.iterate fuel (.tuple #[remaining, state])) (some reply)) ↔ part.carries before state :=
+  Guarantee.ofSends_iterate.trans (Guarantee.ofParts_carries found)
+
+/-- A client's record satisfies the guarantee as its part allows the state it
+ends with. -/
+theorem Guarantee.ofParts_record {pid : PID} {part : Part} (found : parts pid = some part) {before : List Event}
+    {recorded reply : Term} :
+    (Guarantee.ofParts parts).holds pid before (.request pid (.record recorded) (some reply)) ↔
+      part.carries before (clientState recorded) :=
+  Guarantee.ofSends_record.trans (Guarantee.ofParts_carries found)
+
+/-- Events of the root, which has no part, that send nothing satisfy the
+guarantee, as `Lynx.Concurrent.Always.of_traced` requires. -/
+theorem Guarantee.ofParts_root (rootless : parts [] = none) :
+    ∀ history event, sendsMessage event = false → (Guarantee.ofParts parts).holds [] history event :=
+  fun _ _ silent => Guarantee.ofSends_silent silent fun _ _ part found => absurd (rootless.symm.trans found) (by simp)
+
+/-- Events of a server that send nothing satisfy the guarantee
+(`Server.Keeps.neutral`). -/
+theorem Guarantee.ofParts_server_neutral {ok : Allowed} {self : PID} {invariant sends : List Event → Term → Prop}
+    (found : parts self = some (.server ok self invariant sends)) :
+    ∀ history event, sendsMessage event = false → (Guarantee.ofParts parts).holds self history event :=
+  fun _ _ silent => Guarantee.ofSends_silent silent fun _ _ => (Guarantee.ofParts_carries found).mpr trivial
+
+/-- What a server's loop carries (`Server.Keeps.carries`). -/
+theorem Guarantee.ofParts_server_iterates {ok : Allowed} {self : PID} {invariant sends : List Event → Term → Prop}
+    (found : parts self = some (.server ok self invariant sends)) (history : List Event) (argument : Term) :
+    (Guarantee.ofParts parts).iterates self history argument ↔
+      ∃ state action, argument = .tuple #[state, action.toTerm] ∧ invariant history state ∧
+        Server.Delivers ok self action := by
+  simp [Guarantee.ofSends, found, Part.server]
+
+/-- What a client's loop carries (`Client.Keeps.carries`). -/
+theorem Guarantee.ofParts_client_iterates {self : PID} {invariant sends carries : List Event → Term → Prop}
+    (found : parts self = some (.client invariant sends carries)) (history : List Event) (argument : Term) :
+    (Guarantee.ofParts parts).iterates self history argument ↔
+      ∃ remaining state, argument = .tuple #[.integer remaining, state] ∧ invariant history state := by
+  simp [Guarantee.ofSends, found, Part.client]
 
 end Lynx.Concurrent.Always
 

@@ -573,6 +573,15 @@ defmodule Lynx.TranslationTest do
 
       assert [%{"dispatcher_purity" => _, "contents" => [%{"server" => %{"dispatches" => true}}]}] =
                for(%{"module" => "Erlang.laws._laws"} = file <- files, do: file)
+
+      # The module's own file defines the run, which calls the callbacks, and
+      # keeps none of what only the law's proof needs.
+      assert [%{"dispatcher_purity" => _, "contents" => contents}] =
+               for(%{"module" => "Erlang.laws"} = file <- files, do: file)
+
+      assert [%{"law" => run}] = for(%{"kind" => "server_run"} = run <- contents, do: run)
+      assert %{"server" => %{"dispatches" => true}} = run
+      refute Map.has_key?(run, "proof")
     end
 
     test "reject ensures and reaches properties that are concurrent", %{law: law} do

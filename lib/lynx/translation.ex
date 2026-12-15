@@ -1308,6 +1308,19 @@ defmodule Lynx.Translation do
             else: file
         end
 
+      # Programs asking which functions a module exports need the table to list
+      # them, even when they make no function values.
+      exports = exports(translation)
+      table? = map_size(funs) > 0 or exports != []
+
+      # Laws follow the program, so their statements may reference its table.
+      laws_contents =
+        for [name] <- names,
+            module = Map.fetch!(modules, name),
+            module.laws != [],
+            into: %{},
+            do: {name, assemble_laws(module, table?, dispatcher_purity)}
+
       files =
         cutoffs_files ++
           Enum.map(names, fn [name] ->
@@ -1329,11 +1342,18 @@ defmodule Lynx.Translation do
 
             imports = if builtin_modules[name], do: MapSet.put(imports, name), else: imports
 
+            # The runs of the module's server laws are definitions of its own
+            # file, after its functions, so that postludes can state what their
+            # laws prove about them.
+            server_laws = Enum.filter(Map.get(laws_contents, name, []), &Map.has_key?(&1, "server"))
+
             file = %{
               "module" => :lynx_core_to_leanj.module_name(name),
               "file" => module.file,
               "imports" => imports |> Enum.map(&import_name/1) |> Enum.sort(),
-              "contents" => assemble_module(module.translations, Map.get(recursive, name, []))
+              "contents" =>
+                assemble_module(module.translations, Map.get(recursive, name, [])) ++
+                  Enum.map(server_laws, &server_run/1)
             }
 
             # Code reached by laws over any number of turns is proven
@@ -1344,17 +1364,14 @@ defmodule Lynx.Translation do
                 else: file
 
             dispatches? =
-              Enum.any?(module.translations, fn {_, definition} -> definition.dispatches end)
+              Enum.any?(module.translations, fn {_, definition} -> definition.dispatches end) or
+                laws_dispatch?(server_laws)
 
             with_dispatcher_purity(file, dispatches?, dispatcher_purity)
           end)
 
-      # Programs asking which functions a module exports need the table to list
-      # them, even when they make no function values.
-      exports = exports(translation)
-
       program =
-        if map_size(funs) == 0 and exports == [] do
+        if not table? do
           []
         else
           entries = :lynx_core_to_leanj.fun_table(funs, modules, exports)
@@ -1373,20 +1390,15 @@ defmodule Lynx.Translation do
           [with_dispatcher_purity(program, dispatches?, dispatcher_purity)]
         end
 
-      # Laws follow the program, so their statements may reference its table.
       # Their namespace nests below the module's, so proofs keep resolving
       # unqualified names as before.
       laws =
         Enum.flat_map(names, fn [name] ->
           # Law helpers may be cut off, so they are found among every translation.
-          case Map.fetch!(modules, name) do
-            %{laws: []} ->
-              []
-
-            module ->
+          case laws_contents do
+            %{^name => contents} ->
+              module = Map.fetch!(modules, name)
               module_name = :lynx_core_to_leanj.module_name(name)
-
-              contents = assemble_laws(module, program != [], dispatcher_purity)
 
               file = %{
                 "module" => module_name <> "._laws",
@@ -1397,19 +1409,10 @@ defmodule Lynx.Translation do
                 "contents" => contents
               }
 
-              # Server laws also call the callbacks of their servers and clients.
-              dispatches? =
-                Enum.any?(contents, fn law ->
-                  Enum.any?(@helper_keys, &get_in(law, [&1, "dispatches"])) ||
-                    get_in(law, ["server", "dispatches"]) ||
-                    Enum.any?(get_in(law, ["server", "servers"]) || [], fn server ->
-                      Enum.any?(["invariants", "eventually_always", "infinitely_often"], fn key ->
-                        Enum.any?(server[key] || [], & &1["dispatches"])
-                      end)
-                    end)
-                end)
+              [with_dispatcher_purity(file, laws_dispatch?(contents), dispatcher_purity)]
 
-              [with_dispatcher_purity(file, dispatches?, dispatcher_purity)]
+            %{} ->
+              []
           end
         end)
 
@@ -1448,6 +1451,27 @@ defmodule Lynx.Translation do
     Enum.reduce(funs, :apply, fn {_, %{module: module, name: name}}, purity ->
       join_purity(purity, modules[module].translations[name].purity)
     end)
+  end
+
+  # Whether laws call the dispatcher: their helpers, or, for server laws, the
+  # callbacks of their servers and clients.
+  defp laws_dispatch?(laws) do
+    Enum.any?(laws, fn law ->
+      Enum.any?(@helper_keys, &get_in(law, [&1, "dispatches"])) ||
+        get_in(law, ["server", "dispatches"]) ||
+        Enum.any?(get_in(law, ["server", "servers"]) || [], fn server ->
+          Enum.any?(["invariants", "eventually_always", "infinitely_often"], fn key ->
+            Enum.any?(server[key] || [], & &1["dispatches"])
+          end)
+        end)
+    end)
+  end
+
+  # The run of a server law, with only what defines it, so that changing its
+  # proof keeps the module's file, and the postludes importing it, as they are.
+  defp server_run(law) do
+    law = Map.take(law, ["kind", "name", "params", "server", "ensures", "reaches", "always"])
+    %{"kind" => "server_run", "law" => law, "span" => []}
   end
 
   # The runner raises dispatching definitions to the program's dispatcher purity,

@@ -328,12 +328,17 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
     pure (Unhygienic.run `(theorem $name $binders:bracketedBinder* : $goal := $proof))
   | "def" => do
     fields j ["kind", "name", "params", "body", "purity", "dispatches", "span",
-      "termination_suffix", "measure", "module"]
+      "termination_suffix", "measure", "module", "result"]
     let params ← (← arr j "params").mapM (param map info)
     let name ← definitionName j params.size
     let termType := mkIdent ``Lynx.Term
     let level ← level j "purity" "dispatches"
-    let resultType ← withPurity level (resultTypeOf termType)
+    -- The callbacks of a law's server or client role are records, not terms.
+    let resultType : TSyntax `term ← match (field j "result").toOption.bind (·.getStr?.toOption) with
+      | some "server" => pure (mkIdent ``Lynx.Servers.GenServer.Callbacks)
+      | some "client" => pure (mkIdent ``Lynx.Servers.Client.Callbacks)
+      | some other => throw s!"unknown definition result {other}"
+      | none => withPurity level (resultTypeOf termType)
     let binders := params.map fun p => Unhygienic.run `(bracketedBinder| ($p : $termType))
     -- The dispatcher comes first, so recursion treats it as a fixed parameter.
     let dispatcherType := mkIdent ``Lynx.Dispatcher
@@ -367,7 +372,11 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
       pure (Unhygienic.run `(match $dispatcherId:ident with
         | $dispatcherMk _ _ _ ($someId $dispatcherId:ident) .. => $body
         | _ => $error $exhausted))
-    let declaration := Unhygienic.run `(def $name $binders:bracketedBinder* : $resultType := $body)
+    -- Callbacks records unfold where proofs and the equivariance automation
+    -- read their fields.
+    let declaration := if (field j "result").isOk then
+        Unhygienic.run `(@[reducible] def $name $binders:bracketedBinder* : $resultType := $body)
+      else Unhygienic.run `(def $name $binders:bracketedBinder* : $resultType := $body)
     -- A simple definition has a declValSimple containing :=, body, suffix, and where.
     let attach (suffix : Syntax) : TSyntax `command :=
       let definition := declaration.raw[1]
@@ -400,7 +409,7 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
 /-- A server law runs its servers and client roles: the run is a definition
 named after the law, `name:server`, whose runs the theorem states settle,
 meeting the law's `ensures` or `reaches` property at the end. -/
-private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
+private def serverLaw (j : Json) : Except String (Option (Array Json × Json)) := do
   let .ok server := field j "server" | return none
   fields server ["servers", "roles", "turns", "instances", "module", "dispatches", "publishes", "histories",
     "collector", "fairness"]
@@ -496,7 +505,23 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
       | .obj entries => .obj (entries.erase "invariants")
       | other => other
     pure (target.setObjVal! "invariants" (← predicates invariants))
-  let roles ← arr server "roles"
+  -- The callbacks of each server and client role are definitions of their
+  -- own, `name:server:tm` or `name:client:rms`, which the run calls, so that
+  -- proofs can name them.
+  let callbacksOf (kind : String) (entry : Json) : Except String (Json × Json) := do
+    let entryName ← str (← field entry "name") "value"
+    let callbacksName := s!"{name}:{kind}:{entryName}"
+    let body := Json.mkObj [("kind", toJson s!"{kind}_callbacks"), ("entry", entry), ("span", Json.arr #[])]
+    let definition := Json.mkObj [("kind", "def"), ("name", toJson callbacksName), ("params", Json.arr lawParams),
+      ("body", body), ("purity", "concurrent"), ("result", toJson kind), ("span", Json.arr #[])]
+    let reference := Json.mkObj [("kind", "callbacks_ref"), ("name", toJson callbacksName),
+      ("args", Json.arr lawParams), ("span", Json.arr #[])]
+    pure (definition, entry.setObjVal! "callbacks_ref" reference)
+  let servers ← servers.mapM (callbacksOf "server")
+  let roles ← (← arr server "roles").mapM (callbacksOf "client")
+  let callbacks := servers.map (·.1) ++ roles.map (·.1)
+  let servers := servers.map (·.2)
+  let roles := roles.map (·.2)
   let count (key : String) : Except String Json := do
     if unbounded then return var (toJson s!"lynx_{key}")
     if unlimited && key == "turns" then return toJson "depth"
@@ -547,7 +572,7 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
       | .obj fields => Json.obj (fields.erase "always")
       | other => other
     let statement := statement.setObjVal! "unbounded" unboundedJson
-    return some (definition, statement)
+    return some (callbacks.push definition, statement)
   let instances ← (← field server "instances").getNat?
   if unlimited then
     let unlimitedJson := Json.mkObj [("server", toJson s!"{name}:server"),
@@ -557,7 +582,7 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
     let unlimitedJson := if settles then unlimitedJson.setObjVal! "settles" (toJson true) else unlimitedJson
     let unlimitedJson := if recurs then unlimitedJson.setObjVal! "recurs" (toJson true) else unlimitedJson
     let statement := statement.setObjVal! "unlimited" unlimitedJson
-    return some (definition, statement)
+    return some (callbacks.push definition, statement)
   let accept := Json.mkObj [("servers", Json.arr (← names servers)),
     ("roles", Json.arr (← names roles)), ("instances", toJson instances),
     ("publishes", toJson publishes), ("checks", Json.arr #[← field j kind])]
@@ -565,7 +590,7 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
   let run := if histories then run.setObjVal! "histories" (toJson true) else run
   let statement := (((statement.setObjVal! stated run).setObjVal! "servers" (toJson servers.size)).setObjVal!
     "clients" (toJson (roles.size * instances))).setObjVal! "accept" accept
-  return some (definition, statement)
+  return some (callbacks.push definition, statement)
 
 /-- The termination suffix of a definition the decoder built. -/
 private def suffixOf (declaration : Syntax) : Syntax :=
@@ -752,11 +777,17 @@ private def boundedCommand (map : FileMap) (j : Json) : DecodeM (Option (TSyntax
   return some command
 
 private def commands (map : FileMap) (j : Json) : DecodeM (Array (TSyntax `command)) := do
-  let some (definition, statement) ← serverLaw j | declarationCommands map j
-  -- The run is a definition of the laws file, which only its law calls.
+  -- The run of a server law is a definition of its module's own file, which
+  -- postludes import, and its law, in the laws file, calls it.
+  let (law, run?) ← if (← str j "kind") == "server_run" then do
+      fields j ["kind", "law", "span"]
+      pure (← field j "law", true)
+    else pure (j, false)
+  let some (definitions, statement) ← serverLaw law | declarationCommands map j
+  let some definition := definitions.back? | throw "a server law has a run"
   let key := s!"{← str definition "name"}/{(← arr definition "params").size}"
   modify fun s => { s with purities := s.purities.insert key "concurrent" }
-  let run ← declarationCommands map definition
-  return run ++ (← declarationCommands map statement)
+  if run? then return (← definitions.mapM (declarationCommands map)).flatten
+  declarationCommands map statement
 
 end Lynx.Runner

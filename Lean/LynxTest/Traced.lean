@@ -67,6 +67,21 @@ example (dispatcher : Dispatcher) (self : PID) (pids : Term) :
         pure (Term.atom "done") : Result) := by
   lynx_traced using [pingAll_returns dispatcher self pids _]
 
+-- A guard comparing integers splits on a Lean equality, whichever way the
+-- integers are computed.
+example (self : PID) (items : List Term) (count : Int) :
+    Returns anything pings self [] (fun _ value => (value = .atom "all" ∧ (items.length : Int) = count) ∨
+        (value = .atom "some" ∧ (items.length : Int) ≠ count)) (fun _ _ => True)
+      (do
+        let length ← Result.ofExcept (Erlang.erlang.«length/1» (Term.list items))
+        let same ← Result.ofExcept (Erlang.erlang.«==/2» length (.integer count))
+        match same with
+        | .atom "true" => pure (Term.atom "all")
+        | _ => pure (Term.atom "some") : Result) := by
+  lynx_traced
+  · exact .inl ⟨rfl, trivial⟩
+  · exact .inr ⟨rfl, ‹_›⟩
+
 /-! ### Points of a run -/
 
 -- An event sends one message unless the runtime makes it: an ETS table

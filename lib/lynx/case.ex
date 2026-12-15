@@ -921,8 +921,9 @@ defmodule Lynx.Case do
   (`Lynx.Concurrent.Always.Guarantee`) of what that
   process did before (`Lynx.Concurrent.Always.ownHistory`), when its code says so
   (`Lynx.Concurrent.Always.Traced`), and that every message received was delivered earlier
-  (`Lynx.Concurrent.Always.Causal`). A guarantee is usually stated by what each process
-  sends and carries (`Lynx.Concurrent.Always.Guarantee.ofSends`).
+  (`Lynx.Concurrent.Always.Causal`). A guarantee is usually built from a part
+  for each process, what it sends and carries
+  (`Lynx.Concurrent.Always.Guarantee.ofParts`).
 
   `Lynx.Concurrent.Always.of_traced` reduces a law's `:always` to its servers,
   whose callbacks keep an invariant of their own history and state
@@ -969,10 +970,22 @@ defmodule Lynx.Case do
   order of `:servers`, and its clients come after them, role by role: the
   `copy`-th instance of the `index`-th role, both counting from zero, is
   `[servers + index * instances + copy + 1]` (`Lynx.Servers.clientPids`). The
-  root sends nothing. A guarantee is one for every process, so a guarantee
-  about a process's sends cases on its pid, and so does what it carries
-  between the turns of its loop (`Lynx.Concurrent.Always.Guarantee.iterates`),
-  which `Server.Keeps` and `Client.Keeps` relate to their invariants.
+  root sends nothing.
+
+  A guarantee is one for every process. `Lynx.Concurrent.Always.Guarantee.ofParts`
+  builds it from a function giving each pid its part, `none` for the root:
+  `Lynx.Concurrent.Always.Part.server`, from the server's invariant and what
+  it sends, and `Lynx.Concurrent.Always.Part.client`, from the client's
+  invariant, what it sends, and what the states it carries say. A part also
+  says what the process's loop carries between its turns
+  (`Lynx.Concurrent.Always.Guarantee.iterates`), from its invariant, so given
+  the part a pid has, `Guarantee.ofParts_server_iterates`,
+  `Guarantee.ofParts_client_iterates` and `Guarantee.ofParts_server_neutral`
+  prove the fields of `Server.Keeps` and `Client.Keeps` about them,
+  `Guarantee.ofParts_root` what `of_traced` requires of the root, and
+  `Guarantee.ofParts_send`, `Guarantee.ofParts_iterate` and
+  `Guarantee.ofParts_record` what the guarantee says of a send, a client's
+  turn, and the state it ends with.
 
   A server's invariant (`Lynx.Concurrent.Always.Server.Keeps`) holds of its
   own history and state:
@@ -1013,6 +1026,79 @@ defmodule Lynx.Case do
       so that an event cannot send two messages a guarantee tells apart
     * `List.Nodup.mem_of_subset` gives that distinct members, as many as
       there are, are all of them, as when a server counted every client
+
+  #### Assembling the proof
+
+  The law's run is a definition of the test module, `«name:server/2»`, which
+  takes the dispatcher, the law's variables, if any, and the turns and the
+  instances. So are the callbacks the run gives each server and client role,
+  `«name:server:tm/0»` and `«name:client:rms/0»` for a server `tm` and a role
+  `rms`, which take the dispatcher and the law's variables. The root sets
+  whether a server publishes its states, so the server's premise of
+  `of_traced` is about its callbacks `with publishes := true`, and
+  `Lynx.Servers.count` turns the instances back into a number. A postlude
+  that imports the test module, such as
+  `Elixir.MyTest`, states the law about them and proves it in four parts: the
+  guarantee, what each server keeps, what each client keeps, and what holds
+  at a point of a run.
+
+  ```lean
+  open Lynx Lynx.Concurrent Lynx.Concurrent.Always Elixir.MyTest
+
+  def parts (n : Nat) (pid : PID) : Option Part :=
+    if pid = [1] then some (.server ok [1] ServerInvariant serverSends)
+    else if IsClient n pid then some (.client (ClientInvariant pid) (clientSends pid) (ClientInvariant pid))
+    else none
+
+  theorem server_keeps (d : Dispatcher) :
+      Server.Keeps ok (.ofParts (parts n)) [1] { «name:server:tm/0» d with publishes := true }
+        ServerInvariant where
+    neutral := Guarantee.ofParts_server_neutral parts_server
+    carries := Guarantee.ofParts_server_iterates parts_server
+    cast := by
+      intro _ found request state history sender holding received
+      cases found
+      unfold Elixir.MyServer.«handle_cast/2»
+      lynx_traced
+      ...
+
+  theorem always (d : Dispatcher) (turns : Term) (n : Nat) :
+      Lynx.Servers.always [.atom "tm"] [.atom "rms"] n
+        [fun servers clients => «name:always/2» servers clients]
+        («name:server/2» d turns (.integer n)) := by
+    unfold «name:server/2»
+    rw [show Lynx.Servers.count (.integer n) = n by simp [Lynx.Servers.count]]
+    refine of_traced (ok := ok) (g := .ofParts (parts n)) (Guarantee.ofParts_root parts_root)
+      d _ _ _ _ true ?_ ?_ ?_
+    · -- Each server, by its index.
+      ... exact Server.traced (server_keeps d) d _ _ init_returns [] acks tag parent ancestors
+    · -- Each client, by its pid.
+      ... exact Client.traced (client_keeps d member started) _
+    · -- A point of a run.
+      intro past valid causal counted
+      ...
+  ```
+
+  and the law's proof applies it, `exact always _ turns instances`.
+
+  `Lynx.Concurrent.Always.Server.traced` proves the server's premise of
+  `of_traced` from `Server.Keeps`, from what `init/1` returns
+  (`Lynx.Concurrent.Always.Server.InitReturn`: `{:ok, state}` with a state
+  the invariant holds of at the history it returns at, and with an action,
+  such as a timeout, only one `ok` lets the server be given), and from its
+  acknowledgement to the root (`Lynx.Concurrent.Always.Server.Acks`): the
+  root may receive it, `{ack, tag, value}` and `{nack, tag, value}` sent to
+  the root satisfy the guarantee, and sending `ack` keeps the invariant. `Lynx.Concurrent.Always.Client.traced` proves a
+  client's premise from `Client.Keeps`, whose `takes` is each turn of
+  `c:Lynx.Client.turn/1`, returning a state the invariant holds of
+  (`Lynx.Concurrent.Always.Client.TurnReturn.continue` and `.stop`). See
+  `examples/model_checker/two_phase_commit.exs` for a complete proof.
+
+  `lynx_traced` turns comparisons of integers, such as a guard on a list's
+  length, into comparisons of Lean integers, and equalities of other terms
+  into comparisons returning `.eq` (`Lynx.Term.equal_eq_decide`). A choice of
+  `choices` may resume with or without its request in the history, so the
+  code after it is judged twice, once from each history.
 
   ## Debugging failed proofs
 
@@ -1473,7 +1559,9 @@ defmodule Lynx.Case do
   As with `prelude/1`, each `.lean` file below the directory is a Lean module
   named by its path, which begins with its own header. Unlike preludes,
   postludes may import the modules translated for the group, such as
-  `Elixir.MyTest`, and `Erlang.program` for its function table, so they can
+  `Elixir.MyTest`, which also defines the runs of its server laws and the
+  callbacks they give their servers and clients (see "Assembling the proof"),
+  and `Erlang.program` for its function table, so they can
   share lemmas about the translated code between the proofs of several laws:
 
       module
