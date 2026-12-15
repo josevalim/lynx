@@ -10,7 +10,7 @@ tasks: a step depends on a process's task and the state, and puts the tasks it
 gives where the process's was. Keys list tasks by pid, so that configurations
 that differ by the order of their tasks share one. -/
 
-namespace Lynx.Concurrent.TaskPerm
+namespace Lynx.Concurrent.Kernel.TaskPerm
 
 open Lynx
 
@@ -193,4 +193,4 @@ theorem taggedSteps_perm {α : Type} {state : State} {tasks tasks' : List (PID �
   case fire => exact PermRel.of (ListRel.map_self fun _ _ => ⟨rfl, rfl, ⟨rfl, perm, rfl, rfl⟩, rfl⟩)
   case commit => exact PermRel.of (ListRel.map_self fun _ _ => ⟨rfl, rfl, ⟨rfl, perm, rfl, rfl⟩, rfl⟩)
 
-end Lynx.Concurrent.TaskPerm
+end Lynx.Concurrent.Kernel.TaskPerm

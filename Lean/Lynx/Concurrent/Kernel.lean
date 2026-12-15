@@ -3,7 +3,7 @@ module
 public section
 
 /-! List functions written with `List.rec`, for definitions the kernel evaluates in proofs
-(`Lynx.Concurrent.check`). The kernel unfolds core's structural recursion through
+(`Lynx.Concurrent.Kernel.check`). The kernel unfolds core's structural recursion through
 `List.brecOn`, which costs much more per element. Each equals its core function:
 `@[csimp]` keeps compiled code on core's, and `simp` rewrites to it in proofs. -/
 

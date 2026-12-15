@@ -13,7 +13,7 @@ which every run already holds as events, so nothing is published for it. -/
 
 namespace Lynx.Servers
 
-open Lynx Lynx.Concurrent
+open Lynx Lynx.Concurrent Lynx.Concurrent.Kernel
 
 /-- The state a server last recorded among `events`, most recent first, if any.
 Servers that keep a history store their states with `.set` instead, which is

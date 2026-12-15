@@ -33,7 +33,7 @@ unless a forced step pending is its process's (`Micro.enables`).
 The structures and inductive propositions come first, ahead of every proof, so
 that none waits for the proofs before it. -/
 
-namespace Lynx.Concurrent.Closure
+namespace Lynx.Concurrent.Kernel.Closure
 
 open Lynx
 
@@ -93,41 +93,41 @@ def KeyDataR (elapsed : PID → Nat → Nat) (roots : List (PID × Task Term)) (
         edges = [edge] ∧ (index < edge.target ∨ unforced elapsed roots endKey = true))
 
 /-- A loop with `slack` more turns, before and after its first turn. -/
-def _root_.Lynx.Concurrent.Loop.shift {β : Type} (slack : Nat) : Loop β → Loop β
+def _root_.Lynx.Concurrent.Kernel.Loop.shift {β : Type} (slack : Nat) : Loop β → Loop β
   | .top (some turns) => .top (some (turns + slack))
   | .turns remaining body argument => .turns (remaining + slack) body argument
   | loop => loop
 
 /-- A process with its loop shifted by `slack` turns. -/
-def _root_.Lynx.Concurrent.Task.shift {α : Type} (slack : Nat) (task : Task α) : Task α :=
+def _root_.Lynx.Concurrent.Kernel.Task.shift {α : Type} (slack : Nat) (task : Task α) : Task α :=
   ⟨task.computation, task.finish, task.wait, task.loop.shift slack⟩
 
 /-- Processes with their loops shifted. -/
 def shiftTasks {α : Type} (slack : Nat) (tasks : List (PID × Task α)) : List (PID × Task α) :=
   tasks.map fun entry => (entry.1, entry.2.shift slack)
 
-def _root_.Lynx.Concurrent.Transition.shift {α : Type} (slack : Nat) (transition : Transition α) : Transition α :=
+def _root_.Lynx.Concurrent.Kernel.Transition.shift {α : Type} (slack : Nat) (transition : Transition α) : Transition α :=
   { transition with tasks := shiftTasks slack transition.tasks }
 
 /-- A configuration with every loop shifted by `slack` turns. -/
-def _root_.Lynx.Concurrent.Config.shift {α : Type} (slack : Nat) : Config α → Config α
+def _root_.Lynx.Concurrent.Kernel.Config.shift {α : Type} (slack : Nat) : Config α → Config α
   | .running state tasks finished exhausted => .running state (shiftTasks slack tasks) finished exhausted
   | config => config
 
 /-- A loop that shifts exactly: it starts from a number of turns and has turns
 left. -/
-def _root_.Lynx.Concurrent.Loop.Shiftable {β : Type} : Loop β → Prop
+def _root_.Lynx.Concurrent.Kernel.Loop.Shiftable {β : Type} : Loop β → Prop
   | .top none => False
   | .turns 0 .. => False
   | _ => True
 
 /-- A process whose loop shifts exactly, or that waits forever, which no
 loop's turns change. -/
-def _root_.Lynx.Concurrent.Task.Shiftable {α : Type} (task : Task α) : Prop :=
+def _root_.Lynx.Concurrent.Kernel.Task.Shiftable {α : Type} (task : Task α) : Prop :=
   task.loop.Shiftable ∨ task.WaitsForever
 
 /-- Every process of a configuration shifts exactly. -/
-def _root_.Lynx.Concurrent.Config.Shiftable {α : Type} (config : Config α) : Prop :=
+def _root_.Lynx.Concurrent.Kernel.Config.Shiftable {α : Type} (config : Config α) : Prop :=
   ∀ entry ∈ config.tasks, entry.2.Shiftable
 
 /-- Steps from a configuration, each from one whose loops shift exactly. -/
@@ -138,18 +138,18 @@ inductive ShiftSteps (fresh : PID → List Input → PID → Bool) : Config Term
       ShiftSteps fresh (next, histStep config hist key event fresh) last → ShiftSteps fresh (config, hist) last
 
 /-- A loop with more than `m` turns left, in whatever turn it is. -/
-def _root_.Lynx.Concurrent.Loop.Above {β : Type} (m : Nat) : Loop β → Prop
+def _root_.Lynx.Concurrent.Kernel.Loop.Above {β : Type} (m : Nat) : Loop β → Prop
   | .top (some turns) => m < turns
   | .top none => False
   | .turns remaining .. => m < remaining
   | .within _ => True
 
 /-- A process whose loop has more than `m` turns left, or that waits forever. -/
-def _root_.Lynx.Concurrent.Task.Above {α : Type} (m : Nat) (task : Task α) : Prop :=
+def _root_.Lynx.Concurrent.Kernel.Task.Above {α : Type} (m : Nat) (task : Task α) : Prop :=
   task.loop.Above m ∨ task.WaitsForever
 
 /-- A configuration whose processes all have more than `m` turns left. -/
-def _root_.Lynx.Concurrent.Config.Above {α : Type} (m : Nat) (config : Config α) : Prop :=
+def _root_.Lynx.Concurrent.Kernel.Config.Above {α : Type} (m : Nat) (config : Config α) : Prop :=
   ∀ entry ∈ config.tasks, entry.2.Above m
 
 /-- Forced steps from a configuration to another, each a process's own step,
@@ -163,9 +163,9 @@ inductive PendingChain : Config Term → List Pend → Config Term → Prop
         ∀ task, (processId, task) ∈ tasks → ¬ task.WaitsForever) →
       PendingChain next rest last → PendingChain config (pend :: rest) last
 
-end Lynx.Concurrent.Closure
+end Lynx.Concurrent.Kernel.Closure
 
-namespace Lynx.Concurrent.Closure
+namespace Lynx.Concurrent.Kernel.Closure
 
 attribute [local instance high] Kernel.pidBEq
 open Lynx
@@ -183,9 +183,9 @@ inductive Pushed (key : Key) : Bool → List Pend → List Pend → Prop
   | drop {pend : Pend} {rest rest' : List Pend} {popped : Bool} : pend.key ≠ key → Pushed key popped rest rest' →
       Pushed key popped (pend :: rest) rest'
 
-end Lynx.Concurrent.Closure
+end Lynx.Concurrent.Kernel.Closure
 
-namespace Lynx.Concurrent.Closure
+namespace Lynx.Concurrent.Kernel.Closure
 
 open Lynx
 
@@ -204,9 +204,9 @@ structure Stage (trail : Trail) (elapsed : PID → Nat → Nat) (roots : Nat →
   pending : PendingChain shadow.1 pends covered.1
   coveredAt : CoveredAt elapsed (roots turns) fixed key ρ covered.1 covered.2
 
-end Lynx.Concurrent.Closure
+end Lynx.Concurrent.Kernel.Closure
 
-namespace Lynx.Concurrent.Closure
+namespace Lynx.Concurrent.Kernel.Closure
 
 -- Keys compare and hash terms as written.
 attribute [local instance] Lynx.Term.decEqWritten Lynx.Term.hashableWritten
@@ -246,7 +246,7 @@ structure Micro where
   ρ : Renaming
   index : Nat
 
-end Lynx.Concurrent.Closure
+end Lynx.Concurrent.Kernel.Closure
 
 /-! ## Able actors
 
@@ -256,7 +256,7 @@ in a configuration it covers (`able_of_covered`), and in one below it but for
 turns (`able_below`), and forced steps of other processes keep them able
 (`able_back`). -/
 
-namespace Lynx.Concurrent.Closure
+namespace Lynx.Concurrent.Kernel.Closure
 
 -- Keys compare and hash terms as written.
 attribute [local instance] Lynx.Term.decEqWritten Lynx.Term.hashableWritten
@@ -338,9 +338,9 @@ theorem task_kept {state : State} {tasks : List (PID × Task Term)}
     obtain ⟨-, rfl, -⟩ := same
     exact .inr lookup
 
-end Lynx.Concurrent.Closure
+end Lynx.Concurrent.Kernel.Closure
 
-namespace Lynx.Concurrent.Closure
+namespace Lynx.Concurrent.Kernel.Closure
 
 attribute [local instance high] Kernel.pidBEq
 open Lynx
@@ -803,9 +803,9 @@ theorem able_below {slack : Nat} {state : State} {tasks tasks' : List (PID × Ta
   | .timer _, able => exact able
   | .commit, able => exact able
 
-end Lynx.Concurrent.Closure
+end Lynx.Concurrent.Kernel.Closure
 
-namespace Lynx.Concurrent.Closure
+namespace Lynx.Concurrent.Kernel.Closure
 
 open Lynx
 
@@ -960,12 +960,12 @@ theorem Steps.explained {elapsed : PID → Nat → Nat} {rootsR : List (PID × T
       (distinctTasks_of_pairwise ready'.1.2.1))
 
 /-- Loops of the second configuration with at least `slack` turns more. -/
-abbrev _root_.Lynx.Concurrent.Counts.plus (slack : Nat) : Counts := fun remaining remaining' =>
+abbrev _root_.Lynx.Concurrent.Kernel.Counts.plus (slack : Nat) : Counts := fun remaining remaining' =>
   remaining + slack ≤ remaining'
 
 /-- Below one configuration alike but for more turns, then another with more
 turns again, is below the last. -/
-theorem _root_.Lynx.Concurrent.TaskBelow.plus {slack more : Nat} {task task₁ task₂ : Task Term}
+theorem _root_.Lynx.Concurrent.Kernel.TaskBelow.plus {slack more : Nat} {task task₁ task₂ : Task Term}
     (below : TaskBelow (.above slack) task task₁) (plus : TaskBelow (.plus more) task₁ task₂) :
     TaskBelow (.above (slack + more)) task task₂ := by
   cases below with
@@ -991,7 +991,7 @@ theorem _root_.Lynx.Concurrent.TaskBelow.plus {slack more : Nat} {task task₁ t
     | idle waits' spent' fresh' argument' =>
       exact .idle waits (fun s => spent' (spent s)) fresh' (argument.trans argument')
 
-theorem _root_.Lynx.Concurrent.ConfigBelow.plus {slack more : Nat} {config config₁ config₂ : Config Term}
+theorem _root_.Lynx.Concurrent.Kernel.ConfigBelow.plus {slack more : Nat} {config config₁ config₂ : Config Term}
     (below : ConfigBelow (.above slack) config config₁) (plus : ConfigBelow (.plus more) config₁ config₂) :
     ConfigBelow (.above (slack + more)) config config₂ := by
   rcases config with _ | ⟨state, tasks, finished, exhausted⟩ <;>
@@ -1769,26 +1769,26 @@ abbrev eqAbove (m : Nat) : Counts := fun remaining remaining' => remaining = rem
 theorem Counts.Steps.eqAbove (m : Nat) : Counts.Steps (eqAbove (m + 1)) (eqAbove m) :=
   ⟨fun more _ => by omega, fun more => by omega, fun more => by omega⟩
 
-theorem _root_.Lynx.Concurrent.Loop.Above.mono {β : Type} {m m' : Nat} (le : m' ≤ m) {loop : Loop β} (above : loop.Above m) :
+theorem _root_.Lynx.Concurrent.Kernel.Loop.Above.mono {β : Type} {m m' : Nat} (le : m' ≤ m) {loop : Loop β} (above : loop.Above m) :
     loop.Above m' := by
   rcases loop with ⟨_ | _⟩ | _ | _ <;> simp_all [Loop.Above] <;> omega
 
-theorem _root_.Lynx.Concurrent.Config.Above.mono {α : Type} {m m' : Nat} (le : m' ≤ m) {config : Config α} (above : config.Above m) :
+theorem _root_.Lynx.Concurrent.Kernel.Config.Above.mono {α : Type} {m m' : Nat} (le : m' ≤ m) {config : Config α} (above : config.Above m) :
     config.Above m' :=
   fun entry mem => (above entry mem).imp (Loop.Above.mono le) id
 
-theorem _root_.Lynx.Concurrent.Loop.Above.shiftable {β : Type} {m : Nat} {loop : Loop β} (above : loop.Above m) : loop.Shiftable := by
+theorem _root_.Lynx.Concurrent.Kernel.Loop.Above.shiftable {β : Type} {m : Nat} {loop : Loop β} (above : loop.Above m) : loop.Shiftable := by
   rcases loop with ⟨_ | _⟩ | ⟨_ | _, _⟩ | _ <;> simp_all [Loop.Above, Loop.Shiftable]
 
-theorem _root_.Lynx.Concurrent.Config.Above.shiftable {α : Type} {m : Nat} {config : Config α} (above : config.Above m) :
+theorem _root_.Lynx.Concurrent.Kernel.Config.Above.shiftable {α : Type} {m : Nat} {config : Config α} (above : config.Above m) :
     config.Shiftable :=
   fun entry mem => (above entry mem).imp Loop.Above.shiftable id
 
-theorem _root_.Lynx.Concurrent.Loop.Above.shift {β : Type} {m : Nat} (slack : Nat) {loop : Loop β} (above : loop.Above m) :
+theorem _root_.Lynx.Concurrent.Kernel.Loop.Above.shift {β : Type} {m : Nat} (slack : Nat) {loop : Loop β} (above : loop.Above m) :
     (loop.shift slack).Above (m + slack) := by
   rcases loop with ⟨_ | _⟩ | _ | _ <;> simp_all [Loop.Above, Loop.shift]
 
-theorem _root_.Lynx.Concurrent.Config.Above.shift {α : Type} {m : Nat} (slack : Nat) {config : Config α} (above : config.Above m) :
+theorem _root_.Lynx.Concurrent.Kernel.Config.Above.shift {α : Type} {m : Nat} (slack : Nat) {config : Config α} (above : config.Above m) :
     (config.shift slack).Above (m + slack) := by
   rcases config with _ | ⟨state, tasks, finished, exhausted⟩
   · intro entry mem; simp [Config.shift, Config.tasks] at mem
@@ -1825,7 +1825,7 @@ theorem tasksBelow_eqAbove {α : Type} {m : Nat} :
     .cons ⟨rfl, taskBelow_eqAbove (above _ List.mem_cons_self)⟩
       (tasksBelow_eqAbove fun entry mem => above entry (List.mem_cons_of_mem _ mem))
 
-theorem _root_.Lynx.Concurrent.LoopBelow.above_of_eqAbove {β : Type} {m : Nat} {loop loop' : Loop β}
+theorem _root_.Lynx.Concurrent.Kernel.LoopBelow.above_of_eqAbove {β : Type} {m : Nat} {loop loop' : Loop β}
     (below : LoopBelow (eqAbove m) loop loop') : loop.Above m := by
   cases below with
   | top chosen chosen' le =>
@@ -1836,13 +1836,13 @@ theorem _root_.Lynx.Concurrent.LoopBelow.above_of_eqAbove {β : Type} {m : Nat} 
   | withinNone => trivial
   | withinSome => trivial
 
-theorem _root_.Lynx.Concurrent.TaskBelow.above_of_eqAbove {α : Type} {m : Nat} {task task' : Task α}
+theorem _root_.Lynx.Concurrent.Kernel.TaskBelow.above_of_eqAbove {α : Type} {m : Nat} {task task' : Task α}
     (below : TaskBelow (eqAbove m) task task') : task.Above m := by
   cases below with
   | same loops => exact .inl loops.above_of_eqAbove
   | idle waits => exact .inr (.mk waits)
 
-theorem _root_.Lynx.Concurrent.ConfigBelow.above_of_eqAbove {α : Type} {m : Nat} {config config' : Config α}
+theorem _root_.Lynx.Concurrent.Kernel.ConfigBelow.above_of_eqAbove {α : Type} {m : Nat} {config config' : Config α}
     (below : ConfigBelow (eqAbove m) config config') : config.Above m := by
   rcases config with _ | ⟨state, tasks, finished, exhausted⟩ <;> rcases config' with _ | ⟨state', tasks', finished', exhausted'⟩
   all_goals try exact absurd below id
@@ -1852,7 +1852,7 @@ theorem _root_.Lynx.Concurrent.ConfigBelow.above_of_eqAbove {α : Type} {m : Nat
 
 /-- A step from a configuration whose loops have more than `m + 1` turns left
 leaves them more than `m`. -/
-theorem _root_.Lynx.Concurrent.Config.Above.step {elapsed : PID → Nat → Nat} {m : Nat} {config : Config Term} (above : config.Above (m + 1))
+theorem _root_.Lynx.Concurrent.Kernel.Config.Above.step {elapsed : PID → Nat → Nat} {m : Nat} {config : Config Term} (above : config.Above (m + 1))
     (reachable : config.Reachable elapsed) {key : Key} {event : Event} {next : Config Term} {forced : Bool}
     (mem : (key, event, next, forced) ∈ config.taggedSteps) : next.Above m := by
   obtain ⟨state, tasks, finished, rfl⟩ := Config.Reachable.running mem
@@ -1943,7 +1943,7 @@ theorem PendingTo.chain {elapsed : PID → Nat → Nat} {roots : List (PID × Ta
     exact ⟨last, lastHist, .forced kind mem (fun _ => busy) chain, covered,
       .step (above.shiftable) mem steps, aboveLast⟩
 
-end Lynx.Concurrent.Closure
+end Lynx.Concurrent.Kernel.Closure
 
 /-! ## Steps pushed through forced steps pending
 
@@ -1952,7 +1952,7 @@ it: it takes one of them (`Config.forced_process_square` keeps each forced
 step forced, or absorbs it), or reaches the configuration they lead to,
 where it is a step with the same key. -/
 
-namespace Lynx.Concurrent.Closure
+namespace Lynx.Concurrent.Kernel.Closure
 
 attribute [local instance high] Kernel.pidBEq
 open Lynx
@@ -2048,7 +2048,7 @@ theorem absorbed_iterate_gone {elapsed : PID → Nat → Nat} {config next middl
   cases kept'
   exact differs rfl
 
-end Lynx.Concurrent.Closure
+end Lynx.Concurrent.Kernel.Closure
 
 /-! ## Stages
 
@@ -2056,7 +2056,7 @@ Where a trail stands against the reduced search: a shadow above the trail
 and the configuration a key covers, both reached in one run from where the
 start phase ends, the second from the first by forced steps pending. -/
 
-namespace Lynx.Concurrent.Closure
+namespace Lynx.Concurrent.Kernel.Closure
 
 open Lynx
 
@@ -2104,14 +2104,14 @@ theorem Stage.shift {trail : Trail} {elapsed : PID → Nat → Nat} {roots : Nat
       coveredErased readyCovered'.1
       (Steps.explained (ghosts _) coveredPath.steps (readyBase _) (explainedBase _))
 
-end Lynx.Concurrent.Closure
+end Lynx.Concurrent.Kernel.Closure
 
 /-! ## Steps that end a process
 
 Which steps end a process: only its own steps and its handling of a
 signal, so forced steps pending end a process only by one of these. -/
 
-namespace Lynx.Concurrent.Closure
+namespace Lynx.Concurrent.Kernel.Closure
 
 attribute [local instance high] Kernel.pidBEq
 open Lynx
@@ -2172,7 +2172,7 @@ theorem present_kept {elapsed : PID → Nat → Nat} {state : State} {tasks : Li
     exact ⟨task, lookup⟩
 
 /-- Whether a configuration runs a process. -/
-def _root_.Lynx.Concurrent.Config.Runs (config : Config Term) (processId : PID) : Prop :=
+def _root_.Lynx.Concurrent.Kernel.Config.Runs (config : Config Term) (processId : PID) : Prop :=
   ∃ task, (processId, task) ∈ config.tasks
 
 /-- Forced steps pending from a configuration running a process to one that
@@ -2216,7 +2216,7 @@ theorem PendingChain.gone {elapsed : PID → Nat → Nat} {first last : Config T
         (klookup_of_mem reachable.2.1 inside) neither.1 neither.2 rfl
       exact runsNext ⟨task', mem_of_klookup lookup'⟩
 
-end Lynx.Concurrent.Closure
+end Lynx.Concurrent.Kernel.Closure
 
 /-! ## Hops
 
@@ -2224,7 +2224,7 @@ A key that takes its forced step alone: a configuration it covers takes
 that step and the chain after it, renamed, as forced steps pending toward one
 covered at the key the edge leads to. -/
 
-namespace Lynx.Concurrent.Closure
+namespace Lynx.Concurrent.Kernel.Closure
 
 -- Keys compare and hash terms as written.
 attribute [local instance] Lynx.Term.decEqWritten Lynx.Term.hashableWritten
@@ -2515,7 +2515,7 @@ theorem CoveredAt.through {elapsed : PID → Nat → Nat} (ignores : ∀ process
     · simp only [histStep]; rw [histSame, stepped, renamedK]
       exact (erase_ofMemo_wait pids).symm
 
-end Lynx.Concurrent.Closure
+end Lynx.Concurrent.Kernel.Closure
 
 /-! ## Processes not started again
 
@@ -2523,7 +2523,7 @@ A process a step of its own ends is not started again by the step after:
 only a process's own step starts one, its next child, and a step of another
 process leaves its count of children as it was. -/
 
-namespace Lynx.Concurrent.Closure
+namespace Lynx.Concurrent.Kernel.Closure
 
 attribute [local instance high] Kernel.pidBEq
 open Lynx
@@ -3035,7 +3035,7 @@ theorem Stops.of_iterates {select : Term → Bool} {elapsed : PID → Nat → Na
         exact ⟨state, tasks, finished, same⟩)
       exact ⟨index, stops.append _⟩
 
-end Lynx.Concurrent.Closure
+end Lynx.Concurrent.Kernel.Closure
 
 /-! ## A trail's step against a stage
 
@@ -3043,7 +3043,7 @@ A trail's step against a stage: the shadow takes it alike, and it takes
 the first forced step pending with its key, or goes through them to a step
 with its key of the configuration the key covers. -/
 
-namespace Lynx.Concurrent.Closure
+namespace Lynx.Concurrent.Kernel.Closure
 
 open Lynx
 
@@ -3194,7 +3194,7 @@ theorem Stage.through {elapsed : PID → Nat → Nat} (ignores : ∀ processId p
     rwa [Nat.add_assoc, Nat.add_sub_cancel' (by omega)]
   · exact .inr ⟨idles, _, shadowPath, coveredPath', above, below, erased, chain, coveredAt⟩
 
-end Lynx.Concurrent.Closure
+end Lynx.Concurrent.Kernel.Closure
 
 /-! ## Steps through forced steps pending
 
@@ -3203,7 +3203,7 @@ steps with the task it has where they start: none of them is its own step, so
 it neither starts waiting forever nor starts its next turn unless the trail's
 step does. -/
 
-namespace Lynx.Concurrent.Closure
+namespace Lynx.Concurrent.Kernel.Closure
 
 attribute [local instance high] Kernel.pidBEq
 open Lynx
@@ -3416,7 +3416,7 @@ theorem PendingChain.task_other {elapsed : PID → Nat → Nat} {first last : Co
     · exact ih reachable' (fun pend' mem' => notOwn pend' (List.mem_cons_of_mem _ mem'))
         (mem_of_klookup kept) inside'
 
-end Lynx.Concurrent.Closure
+end Lynx.Concurrent.Kernel.Closure
 
 /-! ## Moves
 
@@ -3424,7 +3424,7 @@ A trail against the reduced search, one move at a time: each move hops
 along the forced step a key takes alone, or takes the trail's step, which
 takes a forced step pending, or goes along an edge of the key. -/
 
-namespace Lynx.Concurrent.Closure
+namespace Lynx.Concurrent.Kernel.Closure
 
 -- Keys compare and hash terms as written.
 attribute [local instance] Lynx.Term.decEqWritten Lynx.Term.hashableWritten
@@ -3973,7 +3973,7 @@ theorem Trail.busy (trail : Trail) (n : Nat) : ∀ entry ∈ (trail.config n).ta
   busy_of_unspent (trail.unspent n)
 
 /-- A process waiting forever, but not yet, has its own step, and no choice. -/
-theorem _root_.Lynx.Concurrent.Task.WaitsForever.own_ne_nil {state : State} {processId : PID} {task : Task Term}
+theorem _root_.Lynx.Concurrent.Kernel.Task.WaitsForever.own_ne_nil {state : State} {processId : PID} {task : Task Term}
     (forever : task.WaitsForever) (busy : task.idle = false) :
     task.own state processId ≠ [] ∧ task.choices state processId = [] := by
   refine ⟨?_, forever.choices⟩
@@ -4117,7 +4117,7 @@ theorem Micro.not_kept_forever (setting : Setting elapsed roots rootsR fixed com
 
 end Moves
 
-end Lynx.Concurrent.Closure
+end Lynx.Concurrent.Kernel.Closure
 
 /-! ## What forced steps pending become
 
@@ -4125,7 +4125,7 @@ What the forced steps pending eventually are: none ends a client that
 runs without starting its next turn, or starts that turn, and each was added
 after any given move. -/
 
-namespace Lynx.Concurrent.Closure
+namespace Lynx.Concurrent.Kernel.Closure
 
 open Lynx
 
@@ -4348,14 +4348,14 @@ theorem Micro.no_stops (setting : Setting elapsed roots rootsR fixed computation
 
 end Moves
 
-end Lynx.Concurrent.Closure
+end Lynx.Concurrent.Kernel.Closure
 
 /-! ## Enabled actors
 
 An actor able at a key, renamed, is enabled in the trail where a stage
 covers it, unless a forced step pending is its process's. -/
 
-namespace Lynx.Concurrent.Closure
+namespace Lynx.Concurrent.Kernel.Closure
 
 -- Keys compare and hash terms as written.
 attribute [local instance] Lynx.Term.decEqWritten Lynx.Term.hashableWritten
@@ -4392,7 +4392,7 @@ theorem PendingChain.able_back {elapsed : PID → Nat → Nat} {first last : Con
   | @forced config next last pend rest processF kind mem busy rest' ih =>
     have reachable' := reachable.step (Config.step_of_stepOf (reachable.stepOf mem))
     have able' := ih reachable' (fun pend' inside => others pend' (List.mem_cons_of_mem _ inside)) able
-    refine Lynx.Concurrent.Closure.able_back reachable mem kind able' fun processId =>
+    refine Lynx.Concurrent.Kernel.Closure.able_back reachable mem kind able' fun processId =>
       ⟨fun own same => ?_, fun handle => ?_⟩
     · subst same
       obtain ⟨notOwn, notHandle⟩ := (others pend (List.mem_cons_self ..) processId).1 own
@@ -4460,4 +4460,4 @@ theorem Micro.enables {elapsed : PID → Nat → Nat} {roots : List (PID × Task
     forever ⟨s.ρ.name processId, task, by rw [own]; rfl, by rw [same]; exact inside, forever'⟩
   exact enables_of_below stage.below readyS.1 (trail.unspent _) (stage.pending.able_back readyS.1 others able)
 
-end Lynx.Concurrent.Closure
+end Lynx.Concurrent.Kernel.Closure

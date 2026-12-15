@@ -34,7 +34,7 @@ def «tagged/2» (lynxDispatch : Lynx.Dispatcher) (vPid : Lynx.Term) (_1 : Lynx.
           (Lynx.Exception.error (Lynx.Term.tuple #[Lynx.Term.atom "case_clause", lynxUnmatched0])))
   | _7 => Lynx.Result.error (Lynx.Exception.error (Lynx.Term.atom "function_clause"))
 
-theorem «tagged/2».equivariant (ρ : Lynx.Concurrent.Renaming) (owner : Lynx.PID)
+theorem «tagged/2».equivariant (ρ : Lynx.Concurrent.Kernel.Renaming) (owner : Lynx.PID)
     (lynxDispatch : Lynx.Dispatcher) (vPid : Lynx.Term) (_1 : Lynx.Term)
     (lynxEquivariant : Lynx.Dispatcher.Equivariant ρ lynxDispatch) :
     Lynx.Concurrent.Equivariant.Rel ρ owner («tagged/2» lynxDispatch vPid _1)
@@ -50,7 +50,7 @@ def «keyed/2» (lynxDispatch : Lynx.Dispatcher) (_0 : Lynx.Term) (_1 : Lynx.Ter
   let _4 ← Lynx.Result.ofExcept (Erlang.maps.«to_list/1_marked» vMap)
   pure (Lynx.Term.tuple #[_6, _5, _4])
 
-theorem «keyed/2».equivariant (ρ : Lynx.Concurrent.Renaming) (owner : Lynx.PID)
+theorem «keyed/2».equivariant (ρ : Lynx.Concurrent.Kernel.Renaming) (owner : Lynx.PID)
     (lynxDispatch : Lynx.Dispatcher) (_0 : Lynx.Term) (_1 : Lynx.Term)
     (lynxEquivariant : Lynx.Dispatcher.Equivariant ρ lynxDispatch) :
     Lynx.Concurrent.Equivariant.Rel ρ owner («keyed/2» lynxDispatch _0 _1)
@@ -64,7 +64,8 @@ def «ordered/2» (_0 : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.Exception Lynx
   let _2 ← Erlang.erlang.«max/2_marked» _0 _1
   pure (Lynx.Term.tuple #[_5, _4, _3, _2])
 
-theorem «ordered/2».equivariant (ρ : Lynx.Concurrent.Renaming) (_0 : Lynx.Term) (_1 : Lynx.Term) :
+theorem «ordered/2».equivariant (ρ : Lynx.Concurrent.Kernel.Renaming) (_0 : Lynx.Term)
+    (_1 : Lynx.Term) :
     Lynx.Concurrent.Equivariant.XRel ρ («ordered/2» _0 _1)
       («ordered/2» (Lynx.Term.rename ρ _0) (Lynx.Term.rename ρ _1)) :=
   by lynx_injected_equivariant
@@ -88,13 +89,13 @@ mutual
 end
 
 mutual
-  theorem «alternate/1».equivariant (ρ : Lynx.Concurrent.Renaming) (owner : Lynx.PID)
+  theorem «alternate/1».equivariant (ρ : Lynx.Concurrent.Kernel.Renaming) (owner : Lynx.PID)
       (lynxDispatch : Lynx.Dispatcher) (_0 : Lynx.Term)
       (lynxEquivariant : Lynx.Dispatcher.Equivariant ρ lynxDispatch) :
       Lynx.Concurrent.Equivariant.Rel ρ owner («alternate/1» lynxDispatch _0)
         («alternate/1» lynxDispatch (Lynx.Term.rename ρ _0)) :=
     by lynx_injected_equivariant
-  theorem «tag/1».equivariant (ρ : Lynx.Concurrent.Renaming) (owner : Lynx.PID)
+  theorem «tag/1».equivariant (ρ : Lynx.Concurrent.Kernel.Renaming) (owner : Lynx.PID)
       (lynxDispatch : Lynx.Dispatcher) (_0 : Lynx.Term)
       (lynxEquivariant : Lynx.Dispatcher.Equivariant ρ lynxDispatch) :
       Lynx.Concurrent.Equivariant.Rel ρ owner («tag/1» lynxDispatch _0)
@@ -121,14 +122,14 @@ mutual
 end
 
 mutual
-  theorem «outer/2».equivariant (ρ : Lynx.Concurrent.Renaming) (_0 : Lynx.Term)
+  theorem «outer/2».equivariant (ρ : Lynx.Concurrent.Kernel.Renaming) (_0 : Lynx.Term)
       (vRefs : Lynx.Term) :
       Lynx.Concurrent.Equivariant.XRel ρ («outer/2» _0 vRefs)
         («outer/2» (Lynx.Term.rename ρ _0) (Lynx.Term.rename ρ vRefs)) :=
     by lynx_injected_equivariant
   termination_by (sizeOf _0, (0, sizeOf _0))
-  theorem «inner/4».equivariant (ρ : Lynx.Concurrent.Renaming) (_0 : Lynx.Term) (vPids : Lynx.Term)
-      (vRefs : Lynx.Term) (vPid : Lynx.Term) :
+  theorem «inner/4».equivariant (ρ : Lynx.Concurrent.Kernel.Renaming) (_0 : Lynx.Term)
+      (vPids : Lynx.Term) (vRefs : Lynx.Term) (vPid : Lynx.Term) :
       Lynx.Concurrent.Equivariant.XRel ρ («inner/4» _0 vPids vRefs vPid)
         («inner/4» (Lynx.Term.rename ρ _0) (Lynx.Term.rename ρ vPids) (Lynx.Term.rename ρ vRefs)
           (Lynx.Term.rename ρ vPid)) :=
@@ -139,7 +140,8 @@ end
 def «pairs/2» (_0 : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
   «outer/2» _0 _1
 
-theorem «pairs/2».equivariant (ρ : Lynx.Concurrent.Renaming) (_0 : Lynx.Term) (_1 : Lynx.Term) :
+theorem «pairs/2».equivariant (ρ : Lynx.Concurrent.Kernel.Renaming) (_0 : Lynx.Term)
+    (_1 : Lynx.Term) :
     Lynx.Concurrent.Equivariant.XRel ρ («pairs/2» _0 _1)
       («pairs/2» (Lynx.Term.rename ρ _0) (Lynx.Term.rename ρ _1)) :=
   by lynx_injected_equivariant

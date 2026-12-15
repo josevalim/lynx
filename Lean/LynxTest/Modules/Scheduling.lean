@@ -175,12 +175,12 @@ theorem handshake_every_run : Lynx.concurrent handshake (.ok (.atom "done")) :=
     fun result accepted => by split at accepted <;> simp_all
 
 /-- Both delivery orders are possible, and no other outcome is. -/
-theorem two_senders_every_run {events : List Concurrent.Event} {last : Concurrent.Config Term}
-    {outcome : Outcome Term} (run : Concurrent.Run (.start {} twoSenders) events last)
-    (terminal : Concurrent.Terminal last outcome) :
+theorem two_senders_every_run {events : List Concurrent.Event} {last : Concurrent.Kernel.Config Term}
+    {outcome : Outcome Term} (run : Concurrent.Kernel.Run (.start {} twoSenders) events last)
+    (terminal : Concurrent.Kernel.Terminal last outcome) :
     outcome = .ok (.tuple #[.atom "left", .atom "right"]) ∨
     outcome = .ok (.tuple #[.atom "right", .atom "left"]) := by
-  have checked := Concurrent.check_sound (accept := fun last => match last.outcome with
+  have checked := Concurrent.Kernel.check_sound (accept := fun last => match last.outcome with
       | .ok (.tuple ⟨[.atom "left", .atom "right"]⟩) => true
       | .ok (.tuple ⟨[.atom "right", .atom "left"]⟩) => true
       | _ => false) (depth := 32) (by decide_check) run terminal.successors_eq_nil
@@ -192,7 +192,7 @@ theorem two_senders_every_run {events : List Concurrent.Event} {last : Concurren
 
 /-- Exploration reaches both delivery orders, so a single order is not provable. -/
 theorem two_senders_check_rejects_one_order :
-    Concurrent.check ((fun
+    Concurrent.Kernel.check ((fun
       | .ok (.tuple ⟨[.atom "left", .atom "right"]⟩) => true
       | _ => false) ·.outcome) 32 (.start {} twoSenders) = false := by decide_check
 
@@ -209,7 +209,7 @@ private def sends : Nat → Result
   | n + 1 => .send [99] .nil (sends n)
 
 /-- Many sends complete: the runner follows steps until none remain, and
-`Lynx.Concurrent.Config.terminates` shows runs end, so there is no fixed
+`Lynx.Concurrent.Kernel.Config.terminates` shows runs end, so there is no fixed
 execution cutoff. -/
 theorem many_sends : Lynx.sequential (sends 30) = .ok .nil := by cbv
 

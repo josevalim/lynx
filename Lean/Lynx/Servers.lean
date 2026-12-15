@@ -137,7 +137,7 @@ once, unless a function value it applies needs a process, which gives
 @[expose] def verdict : Result → Term
   | .ok value => value
   | .error .exhausted => .atom "lynx_exhausted"
-  | .error exception => .tuple #[.atom "lynx_raised", Concurrent.exitReason exception]
+  | .error exception => .tuple #[.atom "lynx_raised", Concurrent.Kernel.exitReason exception]
   | _ => .atom "lynx_impure"
 
 /-- The pids of the servers the root will start, its first children, in
@@ -156,7 +156,7 @@ role, keyed by name. -/
 still running, as a server is (`GenServer.observed`, or `GenServer.holds` with
 its history), or otherwise the one it
 published as it ended, as a client does (`Client.exit`). -/
-@[expose] def finalState (state : Concurrent.State) (process : PID) : Option Term :=
+@[expose] def finalState (state : Concurrent.Kernel.State) (process : PID) : Option Term :=
   match (state.process process).recorded with
   | some recorded => some recorded
   | none => publishedOf process state.published
@@ -189,7 +189,7 @@ servers and roles, or of `[]` and `[]` for a law whose checks do not read them
 clients of each role, each taking up to `turns` turns. The root then waits
 forever while the servers and clients run. With `unlimited`, each client takes
 any number of turns, `turns` or as many as the run sets
-(`Lynx.Concurrent.Loop.top`), and may stop before any of them (`Client.turn`). It is linked to every server, so a
+(`Lynx.Concurrent.Kernel.Loop.top`), and may stop before any of them (`Client.turn`). It is linked to every server, so a
 server that crashes kills it. It is not linked to the clients: every client
 records the state it ends with as it ends without failing (`Client.exit`),
 which it publishes as it ends, so a run whose client failed does not settle,
@@ -225,13 +225,13 @@ other processes left are exactly the servers, the root's first children, and
 `accept` holds of each process's final state (`finalState`, as `meets`
 reads it), every client ended without failing, as it recorded
 (`Client.done`), no process waits forever because its loop ran out of turns
-(`Lynx.Concurrent.Task.idle`), as a server does once it handled as many
+(`Lynx.Concurrent.Kernel.Task.idle`), as a server does once it handled as many
 messages as the call depth allows, and every server waits in its loop for its
-next message (`Lynx.Concurrent.Task.inLoop`), not stuck in a callback. So every
+next message (`Lynx.Concurrent.Kernel.Task.inLoop`), not stuck in a callback. So every
 server started and is still running, whether or not it stayed linked to the
 root, no client failed, and the law's checks held at the end. -/
 @[expose] def settled (servers clients : Nat) (accept : (PID → Option Term) → Bool) :
-    Concurrent.Config Term → Bool
+    Concurrent.Kernel.Config Term → Bool
   | .running state tasks none false =>
       (state.process []).children == servers + clients && accept (finalState state) &&
       Concurrent.Kernel.foldl (fun count _ => count + 1) 0 tasks == servers + 1 &&
@@ -255,7 +255,7 @@ fresh runtime, ends settled (`Lynx.Servers.settled`), as `Lynx.concurrent`
 states it of outcomes. -/
 def concurrent (servers clients : Nat) (accept : (PID → Option Term) → Bool) (computation : Result) :
     Prop :=
-  ∀ elapsed events last, Concurrent.Run (.start {} computation elapsed) events last →
+  ∀ elapsed events last, Concurrent.Kernel.Run (.start {} computation elapsed) events last →
     last.successors = [] → settled servers clients accept last = true
 
 /-- Some run of a law over `servers` servers and `clients` clients, from a
@@ -263,14 +263,14 @@ fresh runtime, ends settled (`Lynx.Servers.settled`), for some time elapsed
 before timers are canceled, as `Lynx.reachable` states it of outcomes. -/
 def reachable (servers clients : Nat) (accept : (PID → Option Term) → Bool) (computation : Result) :
     Prop :=
-  ∃ elapsed events last, Concurrent.Run (.start {} computation elapsed) events last ∧
+  ∃ elapsed events last, Concurrent.Kernel.Run (.start {} computation elapsed) events last ∧
     last.successors = [] ∧ settled servers clients accept last = true
 
 /-- Exploring every run of a law establishes that each ends settled, as
 `Lynx.concurrent_of_check` does for outcomes. Prove `checked` by evaluation,
-with a depth bounding the steps of each run (`Concurrent.Checked`). -/
+with a depth bounding the steps of each run (`Concurrent.Kernel.Checked`). -/
 theorem concurrent_of_check (computation : Result) (servers clients depth : Nat)
-    {accept : (PID → Option Term) → Bool} (checked : Concurrent.Checked (settled servers clients accept) depth computation) :
+    {accept : (PID → Option Term) → Bool} (checked : Concurrent.Kernel.Checked (settled servers clients accept) depth computation) :
     concurrent servers clients accept computation :=
   fun _ _ _ run stuck => checked.sound (fun config => by
       cases config with
@@ -282,13 +282,13 @@ theorem concurrent_of_check (computation : Result) (servers clients depth : Nat)
 does for outcomes. Prove `found` with `lynx_concurrent_reaches`. -/
 theorem reachable_of_schedule (computation : Result) (servers clients : Nat)
     (elapsed : PID → Nat → Nat) {accept : (PID → Option Term) → Bool} {schedule : List Nat}
-    (found : (Concurrent.Config.start {} computation elapsed).reaches (settled servers clients accept)
+    (found : (Concurrent.Kernel.Config.start {} computation elapsed).reaches (settled servers clients accept)
       schedule = true) :
     reachable servers clients accept computation := by
-  unfold Concurrent.Config.reaches at found
+  unfold Concurrent.Kernel.Config.reaches at found
   split at found
   · rename_i last followed
-    obtain ⟨events, run⟩ := Concurrent.Config.run_of_follow followed
+    obtain ⟨events, run⟩ := Concurrent.Kernel.Config.run_of_follow followed
     simp only [Bool.and_eq_true, List.isEmpty_iff] at found
     exact ⟨elapsed, events, last, run, found.1, found.2⟩
   · cases found

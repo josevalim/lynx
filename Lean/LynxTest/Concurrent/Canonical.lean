@@ -18,7 +18,7 @@ configuration, renamed configurations get the same key, and keys merge
 configurations that differ only by their names. -/
 
 namespace LynxTest.Concurrent.Canonical
-open Lynx Lynx.Concurrent Lynx.Concurrent.Canonical Erlang.erlang
+open Lynx Lynx.Concurrent Lynx.Concurrent.Kernel.Canonical Erlang.erlang Lynx.Concurrent.Kernel
 
 attribute [local instance] Lynx.Term.decEqWritten Lynx.Term.hashableWritten
 
@@ -114,7 +114,7 @@ private def looping : Result := do
 /-- An increasing renaming that moves every child number but zero, except
 the root's children, which keys keep as laws name them. It keeps reference
 counts, as keys are stable only under renamings that fit every environment they
-hold (`Lynx.Concurrent.Renaming.EnvFits`), and these programs hold
+hold (`Lynx.Concurrent.Kernel.Renaming.EnvFits`), and these programs hold
 environments at every count from zero. -/
 private def spread : Renaming where
   number parent n := if parent = [] then n else if n = 0 then 0 else 2 * n + 1

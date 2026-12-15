@@ -12,7 +12,7 @@ and a forced step is taken alone as every run can take it first
 
 public section
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Kernel
 
 open Lynx
 
@@ -1508,4 +1508,4 @@ private theorem Config.Reachable.stepOf {elapsed : PID → Nat → Nat} {config 
   obtain ⟨state, tasks, finished, rfl⟩ := Config.Reachable.running mem
   exact Config.stepOf_of_tagged reachable.2.1 mem
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Kernel

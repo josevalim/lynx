@@ -23,7 +23,7 @@ in those runs. -/
 
 public section
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Kernel
 
 open Lynx
 
@@ -198,11 +198,11 @@ theorem refBefore_append : ∀ (owner owner' : List Nat) (count count' : Nat),
 
 end Renaming
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Kernel
 
 namespace Lynx.Term
 
-open Lynx.Concurrent
+open Lynx.Concurrent Lynx.Concurrent.Kernel
 
 mutual
 /-- A term with each PID and reference replaced. -/
@@ -413,7 +413,7 @@ end Lynx.Term
 
 /-! ## Renaming the model -/
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Kernel
 
 open Lynx
 
@@ -706,7 +706,7 @@ theorem sortRecords_insertRecord {β : Type} (change : PID → β → β) (proce
     (entries : List (PID × β)) :
     sortRecords (ρ.records change (insertRecord processId value entries)) =
       insertRecord (ρ.name processId) (change processId value) (sortRecords (ρ.records change entries)) := by
-  simp only [insertRecord, Kernel.insertSorted_eq]
+  simp only [insertRecord, Kernel.kernelInsertSorted_eq]
   rw [sortRecords_insertSorted, sortRecords_filter]
   intro entry inside
   rw [Kernel.filter_eq] at inside
@@ -1217,7 +1217,7 @@ private def RecordsSorted (state : State) : Prop :=
 
 private theorem recordsSorted_set {state : State} (sorted : RecordsSorted state) (processId : PID)
     (process : ProcessState) : RecordsSorted (state.set processId process) := by
-  simp only [RecordsSorted, State.set, insertRecord, Kernel.insertSorted_eq, Kernel.filter_eq, insertSorted_eq]
+  simp only [RecordsSorted, State.set, insertRecord, Kernel.kernelInsertSorted_eq, Kernel.filter_eq, insertSorted_eq]
   exact SortBy.Sorted.insert pidBefore_order _ (List.Pairwise.filter _ sorted)
 
 private theorem recordsSorted_modify {state : State} (sorted : RecordsSorted state) (processId : PID)
@@ -1232,7 +1232,7 @@ private theorem insertRecord_comm_sorted {β : Type} {records : List (PID × β)
     (differ : processId ≠ other) (process process' : β) :
     insertRecord processId process (insertRecord other process' records) =
       insertRecord other process' (insertRecord processId process records) := by
-  simp only [insertRecord, Kernel.insertSorted_eq, Kernel.filter_eq, insertSorted_eq]
+  simp only [insertRecord, Kernel.kernelInsertSorted_eq, Kernel.filter_eq, insertSorted_eq]
   rw [SortBy.filter_insert pidBefore_order _ _ (List.Pairwise.filter _ sorted),
     SortBy.filter_insert pidBefore_order _ _ (List.Pairwise.filter _ sorted)]
   have one : (other != processId) = true := by simp [Ne.symm differ]
@@ -1266,7 +1266,7 @@ private theorem modify_comm {state : State} (sorted : RecordsSorted state) {proc
 private theorem insertRecord_insertRecord {β : Type} (processId : PID) (value value' : β)
     (records : List (PID × β)) :
     insertRecord processId value' (insertRecord processId value records) = insertRecord processId value' records := by
-  simp only [insertRecord, Kernel.insertSorted_eq, Kernel.filter_eq]
+  simp only [insertRecord, Kernel.kernelInsertSorted_eq, Kernel.filter_eq]
   congr 1
   obtain ⟨first, second, same, inserted⟩ := SortBy.insert_split (key := fun entry : PID × β => entry.1)
     (before := pidBefore) (processId, value) (records.filter fun entry => entry.1 != processId)
@@ -2999,10 +2999,21 @@ def TasksRenamed (ρ : Renaming) {α : Type} (outcome : α → α → Prop) (tas
 first, when it allocates no reference (`Task.ownTagged`): reading or replacing
 its environment, receiving, resuming once its persistent term update is
 visible, recording its state, starting to choose a value, or taking a turn. -/
-@[expose] def _root_.Lynx.Concurrent.Event.ownForced : Event → Bool
+@[expose] def _root_.Lynx.Concurrent.Kernel.Event.ownForced : Event → Bool
   | .internal _ | .receive .. | .request _ .persistentAwait (some _) | .request _ (.record _) (some _)
   | .request _ (.choose _) none | .request _ (.iterate ..) (some _) => true
   | _ => false
+
+end Lynx.Concurrent.Kernel
+
+namespace Lynx.Concurrent.Event
+export Lynx.Concurrent.Kernel.Event (ownForced)
+end Lynx.Concurrent.Event
+
+namespace Lynx.Concurrent.Kernel
+open Lynx
+open Lynx
+attribute [local instance high] Kernel.pidBEq
 
 /-- Transitions to renamed states, with processes that take the same steps up
 to renaming. Their events are compared only by whether a process's own step
@@ -3458,11 +3469,11 @@ theorem map_self {f : γ → ε} {g : γ → ζ} {related' : ε → ζ → Prop}
 theorem splits {l l'} (rel : ListRel related l l') :
     ListRel (fun (split : List γ × γ × List γ) (split' : List δ × δ × List δ) =>
       ListRel related split.1 split'.1 ∧ related split.2.1 split'.2.1 ∧ ListRel related split.2.2 split'.2.2)
-      (Lynx.Concurrent.splits l) (Lynx.Concurrent.splits l') := by
+      (Lynx.Concurrent.Kernel.splits l) (Lynx.Concurrent.Kernel.splits l') := by
   induction rel with
   | nil => exact .nil
   | cons head tail ih =>
-    simp only [Lynx.Concurrent.splits, Kernel.map_eq]
+    simp only [Lynx.Concurrent.Kernel.splits, Kernel.map_eq]
     exact .cons ⟨.nil, head, tail⟩ (ih.map fun _ _ ⟨before, item, after⟩ => ⟨.cons head before, item, after⟩)
 
 theorem mem {l l'} (rel : ListRel related l l') : ∀ x ∈ l, ∃ x' ∈ l', related x x' := by
@@ -3667,7 +3678,7 @@ private def GrowsRecord (change : ProcessState → ProcessState) : Prop :=
 private theorem mem_insertRecord {β : Type} {processId other : PID} {value value' : β} {records : List (PID × β)}
     (mem : (other, value') ∈ insertRecord processId value records) :
     (other = processId ∧ value' = value) ∨ (other, value') ∈ records := by
-  simp only [insertRecord, Kernel.insertSorted_eq, Kernel.filter_eq] at mem
+  simp only [insertRecord, Kernel.kernelInsertSorted_eq, Kernel.filter_eq] at mem
   rcases mem_insertSorted mem with same | inside
   · simp only [Prod.mk.injEq] at same; exact .inl same
   · exact .inr (List.mem_filter.1 inside).1
@@ -4532,4 +4543,4 @@ variable (ρ : Renaming)
 
 end Renaming
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Kernel

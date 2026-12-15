@@ -16,7 +16,7 @@ proves when it finds so (`Lynx.Servers.progressing_of_closed`). -/
 
 namespace Lynx.Servers
 
-open Lynx Lynx.Concurrent
+open Lynx Lynx.Concurrent Lynx.Concurrent.Kernel
 
 /-- The pids of a law's clients, which the root spawns after its `servers`
 servers. -/
@@ -63,7 +63,7 @@ private theorem progressing_of_checked {computation : Result} {servers : Nat} {r
       exact ⟨client', lt', by rw [← fixed, number]⟩
 
 /-- A law's runs are safe, and its clients progress in every fair path
-(`progressing`), when the progress check (`Lynx.Concurrent.Closure.progressCheck`)
+(`progressing`), when the progress check (`Lynx.Concurrent.Kernel.Closure.progressCheck`)
 finds that they do, accepting only configurations that are safe and never read
 the time a timer yet to fire had left, and finding those without steps done,
 with the root's equivariance and ghosts as `safely_of_closed` needs them. -/

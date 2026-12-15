@@ -13,7 +13,7 @@ computed from. -/
 
 public section
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Kernel
 
 open Lynx
 
@@ -50,9 +50,29 @@ attribute [local instance high] Kernel.pidBEq
   | .reply value, .reply value' => value.identical value'
   | _, _ => false
 
+end Lynx.Concurrent.Kernel
+
+namespace Lynx.Concurrent.Signal
+export Lynx.Concurrent.Kernel.Signal (identical)
+end Lynx.Concurrent.Signal
+
+namespace Lynx.Concurrent.Kernel
+open Lynx
+attribute [local instance high] Kernel.pidBEq
+
 /-- Whether two queued signals are the same. -/
 @[expose] def Entry.identical (first second : Entry) : Bool :=
   first.source == second.source && first.signal.identical second.signal
+
+end Lynx.Concurrent.Kernel
+
+namespace Lynx.Concurrent.Entry
+export Lynx.Concurrent.Kernel.Entry (identical)
+end Lynx.Concurrent.Entry
+
+namespace Lynx.Concurrent.Kernel
+open Lynx
+attribute [local instance high] Kernel.pidBEq
 
 /-- Whether two exit phases are the same. -/
 @[expose] def Exiting.identical (first second : Exiting) : Bool :=
@@ -602,7 +622,7 @@ receiver is live, as a live receiver keeps every signal. -/
         (Kernel.append processId [(state.process processId).refCounter + 1], 0, Field.referenced)])
   | .cancelTimer reference =>
       some ([(processId, Field.cancels, Field.cancels), (reference, Field.referenced, Field.referenced)])
-  -- Not yet proven within its frames (`Lynx.Concurrent.Config.confined`), so
+  -- Not yet proven within its frames (`Lynx.Concurrent.Kernel.Config.confined`), so
   -- its steps are compared by evaluating them.
   | .dropTimer _ => none
   -- Persistent terms are fields of `clock`: lookups read the table, updates
@@ -623,7 +643,7 @@ receiver is live, as a live receiver keeps every signal. -/
       some ([(reference, Field.referenced, if op matches .lookup _ | .lookupElement .. then 0 else Field.referenced)])
   -- Giving a table away reads and writes it, reads whether its target is
   -- alive and sends it a message. It is not confined
-  -- (`Lynx.Concurrent.Config.confined`), so its steps are compared by
+  -- (`Lynx.Concurrent.Kernel.Config.confined`), so its steps are compared by
   -- evaluating them.
   | .etsGiveAway reference target gift =>
       some ((reference, Field.referenced, Field.referenced) :: (target, Field.live, 0) ::
@@ -778,6 +798,16 @@ return. -/
   match entry.signal with
   | .down reference' _ | .aliasMessage reference' _ => reference' == reference
   | _ => false
+
+end Lynx.Concurrent.Kernel
+
+namespace Lynx.Concurrent.Entry
+export Lynx.Concurrent.Kernel.Entry (carries)
+end Lynx.Concurrent.Entry
+
+namespace Lynx.Concurrent.Kernel
+open Lynx
+attribute [local instance high] Kernel.pidBEq
 
 /-- Whether a process has timers to it or owns ETS tables, which it drops as it ends. -/
 @[expose] def State.owns (state : State) (processId : PID) : Bool :=
@@ -980,4 +1010,4 @@ reaches what ending it after any choice does, as choosing changes no state. -/
                   let steps := Kernel.map (fun (key, event, next, _) => (key, event, next)) tagged
                   explore (checkSleep accept depth) (config.staysAfter steps) sleep [] steps
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Kernel

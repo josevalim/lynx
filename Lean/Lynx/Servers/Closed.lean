@@ -17,7 +17,7 @@ closure search proves when it closes over the law's runs
 
 namespace Lynx.Servers
 
-open Lynx Lynx.Concurrent
+open Lynx Lynx.Concurrent Lynx.Concurrent.Kernel
 
 /-- Whether a configuration of a law with `servers` servers and `clients`
 clients is safe: the root has not ended, as it would once a server it is
@@ -28,7 +28,7 @@ children, in order. A run that has not started them yet is safe. As in
 `settled`, a server that stops, even normally, is not safe, though OTP would
 not end the root. Nor is a process started in another's turn, such as a server
 a client starts, that takes the last turn the call depth gives it
-(`Lynx.Concurrent.Loop.spent`), as its later turns are not explored. -/
+(`Lynx.Concurrent.Kernel.Loop.spent`), as its later turns are not explored. -/
 @[expose] def safe (servers clients : Nat) : Config Term → Bool
   | .running state tasks finished false =>
       let spawned := (state.process []).children
@@ -40,12 +40,12 @@ a client starts, that takes the last turn the call depth gives it
   | .start .. => true
 
 /-- Whether a process may be left once a law's run has nothing left to do:
-the root, or a server waiting in its loop (`Lynx.Concurrent.Task.inLoop`), in
+the root, or a server waiting in its loop (`Lynx.Concurrent.Kernel.Task.inLoop`), in
 a turn it started with a state that has settled, for a law that states what
-its servers' states settle into (`Lynx.Concurrent.Loop.unsettled`), and that
+its servers' states settle into (`Lynx.Concurrent.Kernel.Loop.unsettled`), and that
 each of its law's `infinitely_often` predicates accepts, for a law that states
-what its servers' states return to (`Lynx.Concurrent.Loop.lapsing`). -/
-@[expose] def left (servers : Nat) (entry : PID × Concurrent.Task Term) : Bool :=
+what its servers' states return to (`Lynx.Concurrent.Kernel.Loop.lapsing`). -/
+@[expose] def left (servers : Nat) (entry : PID × Concurrent.Kernel.Task Term) : Bool :=
   entry.1 == [] || ((List.range servers).any (fun server => entry.1 == [server + 1]) && entry.2.inLoop &&
     !entry.2.loop.unsettled && !entry.2.loop.lapsing)
 
@@ -69,7 +69,7 @@ whose state has not settled or is not one it returns to. -/
 `roles` instances each reaches is safe. One without steps, none of whose
 processes waits forever as a loop out of turns does, is also done. This holds
 whatever number of turns the loops of its servers and clients take
-(`Lynx.Concurrent.Loop.top`), and for every time elapsed. -/
+(`Lynx.Concurrent.Kernel.Loop.top`), and for every time elapsed. -/
 def safely (servers : Nat) (roles : List Nat) (computation : Result) : Prop :=
   ∀ (turns : Nat) elapsed events last, Run (.start {} computation elapsed (some turns)) events last →
     safe servers roles.sum last = true ∧
@@ -77,13 +77,13 @@ def safely (servers : Nat) (roles : List Nat) (computation : Result) : Prop :=
       (∀ event next, ¬ Step last event next) → done servers roles.sum last = true
 
 /-- Every client of a law with `servers` servers and roles of `roles` instances
-each makes progress in every fair path (`Lynx.Concurrent.Path.Fair`) along
-which no loop runs out of turns (`Lynx.Concurrent.Path.Unspent`): from any
-point on, it ends, or starts its next turn (`Lynx.Concurrent.Event.iterates`).
+each makes progress in every fair path (`Lynx.Concurrent.Kernel.Path.Fair`) along
+which no loop runs out of turns (`Lynx.Concurrent.Kernel.Path.Unspent`): from any
+point on, it ends, or starts its next turn (`Lynx.Concurrent.Kernel.Event.iterates`).
 A client the root has not started yet has no task, so it holds of it until
 then. Paths stand for runs in which the loops of the servers and clients take
 any number of turns, as each may be given more after any step
-(`Lynx.Concurrent.Config.Refilled`). -/
+(`Lynx.Concurrent.Kernel.Config.Refilled`). -/
 def progresses (servers : Nat) (roles : List Nat) (computation : Result) : Prop :=
   ∀ (turns : Nat) elapsed (path : Path (.start {} computation elapsed (some turns))), path.Fair → path.Unspent →
     ∀ client, client < roles.sum → ∀ index, ∃ later, index ≤ later ∧
@@ -95,10 +95,10 @@ fair path (`progresses`). -/
 def progressing (servers : Nat) (roles : List Nat) (computation : Result) : Prop :=
   safely servers roles computation ∧ progresses servers roles computation
 
-/-- In every fair path (`Lynx.Concurrent.Path.Fair`) along which no loop runs
-out of turns (`Lynx.Concurrent.Path.Unspent`), from some point on, always, the
+/-- In every fair path (`Lynx.Concurrent.Kernel.Path.Fair`) along which no loop runs
+out of turns (`Lynx.Concurrent.Kernel.Path.Unspent`), from some point on, always, the
 state of every server of a law satisfies what the law states it settles into:
-every configuration is settled (`Lynx.Concurrent.Config.settled`), as no server
+every configuration is settled (`Lynx.Concurrent.Kernel.Config.settled`), as no server
 is in a turn of its loop it started with a state its law's `eventually_always`
 predicate, given the state and the server's history, does not return `true`
 of. Each server of such a law starts each turn with what the predicate
@@ -109,13 +109,13 @@ def settles (computation : Result) : Prop :=
   ∀ (turns : Nat) elapsed (path : Path (.start {} computation elapsed (some turns))), path.Fair → path.Unspent →
     ∃ index, ∀ later, index ≤ later → (path.config later).settled = true
 
-/-- In every fair path (`Lynx.Concurrent.Path.Fair`) along which no loop runs
-out of turns (`Lynx.Concurrent.Path.Unspent`), the state of every server of a
+/-- In every fair path (`Lynx.Concurrent.Kernel.Path.Fair`) along which no loop runs
+out of turns (`Lynx.Concurrent.Kernel.Path.Unspent`), the state of every server of a
 law satisfies again and again each of what the law states it returns to,
 apart: no process stays, from some point on, in turns of its loop it started
 with a state the `obligation`-th of its law's `infinitely_often` predicates for
 it, from zero, given the state and the server's history, does not return
-`true` of (`Lynx.Concurrent.Config.lapsed`). Each server of such a law starts
+`true` of (`Lynx.Concurrent.Kernel.Config.lapsed`). Each server of such a law starts
 each turn with what each of those predicates returned, in order, which its turn
 keeps (`Lynx.Servers.GenServer.turn`), and only those servers start turns with
 such verdicts. A run that ends does so with its servers' states satisfying
@@ -169,13 +169,13 @@ private theorem safe_withElapsed (servers clients : Nat) (elapsed : PID → Nat 
   · rfl
   · cases exhausted <;> rfl
 
-private theorem any_pid {tasks tasks' : List (PID × Concurrent.Task Term)} (pids : tasks.map (·.1) = tasks'.map (·.1))
+private theorem any_pid {tasks tasks' : List (PID × Concurrent.Kernel.Task Term)} (pids : tasks.map (·.1) = tasks'.map (·.1))
     (processId : PID) : tasks.any (·.1 == processId) = tasks'.any (·.1 == processId) := by
-  have mapped : ∀ l : List (PID × Concurrent.Task Term), l.any (·.1 == processId) = (l.map (·.1)).any (· == processId) := by
+  have mapped : ∀ l : List (PID × Concurrent.Kernel.Task Term), l.any (·.1 == processId) = (l.map (·.1)).any (· == processId) := by
     intro l; simp [List.any_map, Function.comp_def]
   rw [mapped, mapped, pids]
 
-private theorem spent_below {tasks tasks' : List (PID × Concurrent.Task Term)}
+private theorem spent_below {tasks tasks' : List (PID × Concurrent.Kernel.Task Term)}
     (below : TasksBelow .positive tasks tasks') (none' : tasks'.all (fun entry => !entry.2.loop.spent) = true) :
     tasks.all (fun entry => !entry.2.loop.spent) = true := by
   induction below with
@@ -191,7 +191,7 @@ private theorem loop_spent_renamed {ρ : Renaming} {owner : PID} {β β' : Type}
   | _ => rfl
 
 private theorem spent_renamed {ρ : Renaming} {outcome : Term → Term → Prop}
-    {tasks tasks' : List (PID × Concurrent.Task Term)} (renamed : TasksRenamed ρ outcome tasks tasks') :
+    {tasks tasks' : List (PID × Concurrent.Kernel.Task Term)} (renamed : TasksRenamed ρ outcome tasks tasks') :
     tasks'.all (fun entry => !entry.2.loop.spent) = tasks.all (fun entry => !entry.2.loop.spent) := by
   unfold TasksRenamed at renamed
   induction renamed with
@@ -207,8 +207,8 @@ private theorem safe_below (servers clients : Nat) {config config' : Config Term
     rcases config' with _ | ⟨state', tasks', finished', exhausted'⟩
   all_goals try exact absurd below id
   obtain ⟨rfl, tasksBelow, rfl, rfl⟩ := below
-  have pids := Closure.pids_of_rel (first := fun entry : PID × Concurrent.Task Term => entry.1)
-    (second := fun entry : PID × Concurrent.Task Term => entry.1) tasksBelow
+  have pids := Closure.pids_of_rel (first := fun entry : PID × Concurrent.Kernel.Task Term => entry.1)
+    (second := fun entry : PID × Concurrent.Kernel.Task Term => entry.1) tasksBelow
   cases exhausted'
   · simp only [safe, Bool.and_eq_true] at safe' ⊢
     obtain ⟨⟨⟨⟨finishes, rooted⟩, none'⟩, served⟩, clients'⟩ := safe'
@@ -219,16 +219,16 @@ private theorem safe_below (servers clients : Nat) {config config' : Config Term
 forced handling of a signal, which keeps the processes, the published states,
 and the root's children. -/
 private theorem safe_forced (servers clients : Nat) {elapsed : PID → Nat → Nat}
-    {state : State} {tasks : List (PID × Concurrent.Task Term)} {finished : Option (Except Exception Term)}
+    {state : State} {tasks : List (PID × Concurrent.Kernel.Task Term)} {finished : Option (Except Exception Term)}
     {key : Key} {event : Event} {next : Config Term}
     (reachable : (Config.running state tasks finished false).Reachable elapsed) (alone : key.takenAlone = true)
     (forced : (key, event, next, true) ∈ (Config.running state tasks finished false).taggedSteps)
     (accepted : safe servers clients next = true) :
     safe servers clients (.running state tasks finished false) = true := by
   obtain ⟨state', tasks', rfl, published, children, related⟩ := Closure.forced_keeps reachable alone forced
-  have pids := Closure.pids_of_rel (first := fun entry : PID × Concurrent.Task Term => entry.1)
-    (second := fun entry : PID × Concurrent.Task Term => entry.1) related
-  have spent : ∀ {l l' : List (PID × Concurrent.Task Term)},
+  have pids := Closure.pids_of_rel (first := fun entry : PID × Concurrent.Kernel.Task Term => entry.1)
+    (second := fun entry : PID × Concurrent.Kernel.Task Term => entry.1) related
+  have spent : ∀ {l l' : List (PID × Concurrent.Kernel.Task Term)},
       ListRel (fun entry entry' => entry.1 = entry'.1 ∧ (entry.2.loop.spent = true → entry'.2.loop.spent = true)) l l' →
       l'.all (fun entry => !entry.2.loop.spent) = true → l.all (fun entry => !entry.2.loop.spent) = true := by
     intro l l' rel none'
@@ -281,7 +281,7 @@ private theorem publishedOf_state (ρ : Renaming) (state : State) (processId : P
       publishedOf processId (state.published.map fun entry => (ρ.name entry.1, entry.2.rename ρ)) := by
   simp only [publishedOf, Kernel.find?_eq, Renaming.state, find?_sortRecords]
 
-private theorem anyPid_name {ρ : Renaming} {tasks tasks' : List (PID × Concurrent.Task Term)}
+private theorem anyPid_name {ρ : Renaming} {tasks tasks' : List (PID × Concurrent.Kernel.Task Term)}
     {outcome : Term → Term → Prop} (tasksRenamed : TasksRenamed ρ outcome tasks tasks') (processId : PID) :
     tasks'.any (·.1 == ρ.name processId) = tasks.any (·.1 == processId) := by
   have pids := Closure.pids_of_renamed tasksRenamed
@@ -370,8 +370,8 @@ private theorem all_of_rel_back {γ δ : Type 1} {related : γ → δ → Prop} 
 private theorem inLoop_loop {β : Type} (computation : Result β)
     (finish : Except Exception β → Option (Except Exception Term)) (wait : Option (Wait × (Term → Result β)))
     (loop loop' : Loop β) :
-    (⟨computation, finish, wait, loop'⟩ : Concurrent.Task Term).inLoop =
-      (⟨computation, finish, wait, loop⟩ : Concurrent.Task Term).inLoop := by
+    (⟨computation, finish, wait, loop'⟩ : Concurrent.Kernel.Task Term).inLoop =
+      (⟨computation, finish, wait, loop⟩ : Concurrent.Kernel.Task Term).inLoop := by
   rcases wait with _ | ⟨w, next⟩
   · cases computation with
     | receive timeout => cases timeout <;> rfl
@@ -384,13 +384,13 @@ private theorem inLoop_loop {β : Type} (computation : Result β)
     case choose domain => cases domain <;> rfl
     all_goals rfl
 
-private theorem inLoop_below {task task' : Concurrent.Task Term} (below : TaskBelow .positive task task')
+private theorem inLoop_below {task task' : Concurrent.Kernel.Task Term} (below : TaskBelow .positive task task')
     (inLoop' : task'.inLoop = true) : task.inLoop = true := by
   cases below with
   | @same β computation finish wait loop loop' _ => rw [inLoop_loop computation finish wait loop' loop]; exact inLoop'
   | idle waits _ => rcases waits with rfl | rfl <;> rfl
 
-private theorem inLoop_renamed {ρ : Renaming} {owner : PID} {task task' : Concurrent.Task Term}
+private theorem inLoop_renamed {ρ : Renaming} {owner : PID} {task task' : Concurrent.Kernel.Task Term}
     (renamed : TaskRenamed ρ owner (ResultRenamed.Same ρ) task task') (inLoop : task.inLoop = true) :
     task'.inLoop = true := by
   obtain ⟨computation, finish, wait, loop⟩ := task
@@ -399,7 +399,7 @@ private theorem inLoop_renamed {ρ : Renaming} {owner : PID} {task task' : Concu
   simp only at computes waits
   cases waits with
   | none =>
-    cases computes <;> simp_all [Concurrent.Task.inLoop, Renaming.request]
+    cases computes <;> simp_all [Concurrent.Kernel.Task.inLoop, Renaming.request]
     all_goals (split at inLoop <;> simp_all)
   | some related' =>
     rename_i waiting waiting'
@@ -412,12 +412,12 @@ private theorem inLoop_renamed {ρ : Renaming} {owner : PID} {task task' : Concu
     | choose domain =>
       cases domain with
       | nil => rfl
-      | cons => simp [Concurrent.Task.inLoop] at inLoop
-    | _ => simp [Concurrent.Task.inLoop] at inLoop
+      | cons => simp [Concurrent.Kernel.Task.inLoop] at inLoop
+    | _ => simp [Concurrent.Kernel.Task.inLoop] at inLoop
 
 private theorem left_renamed (servers : Nat) {ρ : Renaming}
     (serverFixed : ∀ server < servers, ρ.number [] (server + 1) = server + 1)
-    {entry entry' : PID × Concurrent.Task Term}
+    {entry entry' : PID × Concurrent.Kernel.Task Term}
     (renamed : entry'.1 = ρ.name entry.1 ∧ TaskRenamed ρ entry.1 (ResultRenamed.Same ρ) entry.2 entry'.2)
     (left' : left servers entry = true) : left servers entry' = true := by
   obtain ⟨pid, task⟩ := entry
@@ -442,8 +442,8 @@ private theorem done_below (servers clients : Nat) {config config' : Config Term
     rcases config' with _ | ⟨state', tasks', finished', exhausted'⟩
   all_goals try exact absurd below id
   obtain ⟨rfl, tasksBelow, rfl, rfl⟩ := below
-  have pids := Closure.pids_of_rel (first := fun entry : PID × Concurrent.Task Term => entry.1)
-    (second := fun entry : PID × Concurrent.Task Term => entry.1) tasksBelow
+  have pids := Closure.pids_of_rel (first := fun entry : PID × Concurrent.Kernel.Task Term => entry.1)
+    (second := fun entry : PID × Concurrent.Kernel.Task Term => entry.1) tasksBelow
   simp only [done, Bool.and_eq_true] at done' ⊢
   refine ⟨⟨⟨done'.1.1.1, by simpa only [any_pid pids] using done'.1.1.2⟩,
     by simpa only [any_pid pids] using done'.1.2⟩, ?_⟩
@@ -466,7 +466,7 @@ runs: it keeps the root's servers and counter of children, and every client the
 root spawned is the renaming of one it spawned. -/
 private theorem renamed_clients (servers clients : Nat) {groups : List (List Nat)}
     (grouped : ∀ group ∈ groups, ∀ n ∈ group, servers < n ∧ n ≤ servers + clients) {ρ : Renaming} {state : State}
-    {tasks : List (PID × Concurrent.Task Term)} (fits : ρ.Fits state) (swaps : Closure.RootSwaps groups ρ)
+    {tasks : List (PID × Concurrent.Kernel.Task Term)} (fits : ρ.Fits state) (swaps : Closure.RootSwaps groups ρ)
     (alive : ∀ entry ∈ tasks, state.alive entry.1 = true) (rooted : tasks.any (·.1 == []) = true) :
     ((ρ.state state).process []).children = (state.process []).children ∧
       (∀ server < servers, ρ.number [] (server + 1) = server + 1) ∧
@@ -496,7 +496,7 @@ private theorem renamed_clients (servers clients : Nat) {groups : List (List Nat
 
 private theorem done_renamed (servers clients : Nat) {groups : List (List Nat)}
     (grouped : ∀ group ∈ groups, ∀ n ∈ group, servers < n ∧ n ≤ servers + clients) {ρ : Renaming}
-    {state : State} {tasks : List (PID × Concurrent.Task Term)} {finished : Option (Except Exception Term)}
+    {state : State} {tasks : List (PID × Concurrent.Kernel.Task Term)} {finished : Option (Except Exception Term)}
     {exhausted : Bool} {config' : Config Term} (fits : ρ.Fits state) (swaps : Closure.RootSwaps groups ρ)
     (alive : ∀ entry ∈ tasks, state.alive entry.1 = true)
     (renamed : ConfigRenamed ρ (ResultRenamed.Same ρ) (.running state tasks finished exhausted) config')
@@ -518,7 +518,7 @@ private theorem done_renamed (servers clients : Nat) {groups : List (List Nat)}
 
 private theorem safe_renamed (servers clients : Nat) {groups : List (List Nat)}
     (grouped : ∀ group ∈ groups, ∀ n ∈ group, servers < n ∧ n ≤ servers + clients) {ρ : Renaming}
-    {state : State} {tasks : List (PID × Concurrent.Task Term)} {finished : Option (Except Exception Term)}
+    {state : State} {tasks : List (PID × Concurrent.Kernel.Task Term)} {finished : Option (Except Exception Term)}
     {exhausted : Bool} {config' : Config Term} (fits : ρ.Fits state) (swaps : Closure.RootSwaps groups ρ)
     (alive : ∀ entry ∈ tasks, state.alive entry.1 = true)
     (renamed : ConfigRenamed ρ (ResultRenamed.Same ρ) (.running state tasks finished exhausted) config')
@@ -573,13 +573,13 @@ from the equivariance of the functions it calls. -/
 syntax "lynx_injected_root_equivariant" : tactic
 
 /-- Prove what the closure search assumes of a law's ghosts
-(`Lynx.Concurrent.Closure.GhostsAlike`), as `Lynx.Servers.safely_of_closed`
+(`Lynx.Concurrent.Kernel.Closure.GhostsAlike`), as `Lynx.Servers.safely_of_closed`
 needs: evaluation in the kernel shows the root goes on alike whatever pid it
 spawns an instance of a role with, and that the instances of a role start
 alike. The runner implements it (`Lynx.Concurrent.evalGhostsAlike`). -/
 syntax (name := ghostsAlikeTactic) "lynx_injected_ghosts_alike" : tactic
 
-private theorem safe_perm (servers clients : Nat) {state : State} {tasks tasks' : List (PID × Concurrent.Task Term)}
+private theorem safe_perm (servers clients : Nat) {state : State} {tasks tasks' : List (PID × Concurrent.Kernel.Task Term)}
     {finished : Option (Except Exception Term)} {exhausted : Bool} (perm : tasks.Perm tasks') :
     safe servers clients (.running state tasks finished exhausted) =
       safe servers clients (.running state tasks' finished exhausted) := by
@@ -587,13 +587,13 @@ private theorem safe_perm (servers clients : Nat) {state : State} {tasks tasks' 
   · simp only [safe, perm.all_eq, perm.any_eq]
   · rfl
 
-private theorem done_perm (servers clients : Nat) {state : State} {tasks tasks' : List (PID × Concurrent.Task Term)}
+private theorem done_perm (servers clients : Nat) {state : State} {tasks tasks' : List (PID × Concurrent.Kernel.Task Term)}
     {finished : Option (Except Exception Term)} {exhausted : Bool} (perm : tasks.Perm tasks') :
     done servers clients (.running state tasks finished exhausted) =
       done servers clients (.running state tasks' finished exhausted) := by
   simp only [done, perm.all_eq, perm.any_eq]
 
-/-- What `Lynx.Concurrent.Closure.closed_sound_uncanceled` gives of a law's runs. -/
+/-- What `Lynx.Concurrent.Kernel.Closure.closed_sound_uncanceled` gives of a law's runs. -/
 private theorem accepted_of_closed_groups {computation : Result} {servers : Nat} {roles : List Nat} {budget : Nat}
     {reduce : Bool} (groups : List (List Nat))
     (closes : Closure.closed computation
@@ -642,7 +642,7 @@ renaming that keeps the root's children outside the groups of its clients, as
 (`Lynx.Concurrent.Equivariant.Rel`). The search makes one the configurations
 that differ by a permutation of the instances of each role (`roleGroups`): the
 root's history as it spawns each starts the instance fresh
-(`Lynx.Concurrent.Closure.ghostsFor`), and evaluation shows that the root goes
+(`Lynx.Concurrent.Kernel.Closure.ghostsFor`), and evaluation shows that the root goes
 on alike whatever pid it spawned, and that the instances of a role start alike
 (`lynx_injected_ghosts_alike`). -/
 theorem safely_of_closed {computation : Result} {servers : Nat} {roles : List Nat} {budget : Nat}

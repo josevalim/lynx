@@ -6,7 +6,7 @@ import all Lynx.Concurrent.Memo
 
 /-! Canonical keys of configurations, for laws over any number of turns: two
 configurations get the same key when they differ only by a renaming of the
-pids and references processes allocate (`Lynx.Concurrent.Renaming`), and by how
+pids and references processes allocate (`Lynx.Concurrent.Kernel.Renaming`), and by how
 many turns their loops have left.
 
 Each process's numbers are ranked: the counts of the references it allocated,
@@ -16,7 +16,7 @@ The ranks also give back the configuration: `expansion` is a renaming of the
 key into the configuration it came from (`rename_checked`), which shifts each number
 above a counter by one, as allocation does. -/
 
-namespace Lynx.Concurrent.Canonical
+namespace Lynx.Concurrent.Kernel.Canonical
 
 -- Memoization compares and hashes terms as written.
 attribute [local instance] Lynx.Term.decEqWritten Lynx.Term.hashableWritten
@@ -95,7 +95,7 @@ def exiting (exiting : Exiting) : m Exiting :=
   return ⟨← term names exiting.reason, ← exiting.links.mapM names.pid, ← monitors names exiting.downs⟩
 
 /-- A process's counter of children, renamed through the child it spawns
-next, once it spawned any (`Lynx.Concurrent.Renaming.renameChildren`). -/
+next, once it spawned any (`Lynx.Concurrent.Kernel.Renaming.renameChildren`). -/
 def children (owner : PID) (counter : Nat) : m Nat :=
   if counter = 0 then pure 0 else (· - 1) <$> names.number owner (counter + 1)
 
@@ -154,7 +154,7 @@ def state (state : StateKey) : m StateKey :=
 numbers after its counter are the references a process allocates next from it
 (`make_ref/0`, and `GenServer.start`'s tag and monitor), which it may hold
 without anything else showing them, so they are visited too: a renaming of the
-key then fits the environment (`Lynx.Concurrent.Renaming.EnvFits`). -/
+key then fits the environment (`Lynx.Concurrent.Kernel.Renaming.EnvFits`). -/
 def environment (env : Environment) : m Environment := do
   let _ ← names.count env.currentPid (env.refCounter + 1)
   let _ ← names.count env.currentPid (env.refCounter + 2)
@@ -174,14 +174,14 @@ def wait : Wait → m Wait
 /-- The turns a loop has left in a key, whatever it had. A configuration
 rebuilt from a key takes a successor's step and at most `chainSteps` forced
 steps before the key where they stop erases the count again, so any count above
-that works (`Lynx.Concurrent.Closure.rebuiltSlack`). Loops of processes
-spawned inside a turn (`Lynx.Concurrent.Loop.within`) keep their counts, which
+that works (`Lynx.Concurrent.Kernel.Closure.rebuiltSlack`). Loops of processes
+spawned inside a turn (`Lynx.Concurrent.Kernel.Loop.within`) keep their counts, which
 their request's fuel bounds, so programs whose turns keep spawning looping
 processes do not close. -/
 @[expose] public def turnsLeft : Nat := 2 ^ 30
 
 /-- An input of a history, renamed, with the turns a loop has left erased to
-`turnsLeft`: a turn with none left (`Lynx.Concurrent.Input.idle`) is a turn,
+`turnsLeft`: a turn with none left (`Lynx.Concurrent.Kernel.Input.idle`) is a turn,
 as it is one with turns left. -/
 def input : Input → m Input
   | .env env => return .env (← environment names env)
@@ -227,7 +227,7 @@ def Key.ofMemo (memo : MemoKey Term) : Key :=
 
 /-- A key, renamed. Histories leave out waiting for a choice from no values: a
 process waiting forever stands below one that goes on, which has not started
-waiting (`Lynx.Concurrent.TaskBelow`). -/
+waiting (`Lynx.Concurrent.Kernel.TaskBelow`). -/
 def key {m : Type → Type} [Monad m] (names : Names m) (key : Key) : m Key :=
   return {
     state := ← state names key.state
@@ -485,13 +485,13 @@ def ofRenaming (ρ : Renaming) : Names Id where
   number := ρ.number
 
 /-- A process record with the lists the model keeps sorted sorted again, as a
-renamed record has them (`Lynx.Concurrent.Renaming.process`). -/
+renamed record has them (`Lynx.Concurrent.Kernel.Renaming.process`). -/
 def sortProcess (process : ProcessState) : ProcessState :=
   { process with eagerExits := sortPids process.eagerExits
                  exiting := process.exiting.map fun exiting => { exiting with links := sortPids exiting.links } }
 
 /-- A state key with the lists the model keeps sorted sorted again, as a renamed
-state has them (`Lynx.Concurrent.Renaming.state`). -/
+state has them (`Lynx.Concurrent.Kernel.Renaming.state`). -/
 def sortStateKey (state : StateKey) : StateKey :=
   { state with processes := sortRecords (state.processes.map fun entry => (entry.1, sortProcess entry.2))
                timers := SortBy.sort (·.reference) refBefore state.timers
@@ -550,7 +550,7 @@ structure Undoes (check : Names Option) (names : Names Id) : Prop where
 /-! ### Renaming as the model does
 
 A key renamed by a renaming (`rename`) is the key of the configuration the
-model's renaming gives (`Lynx.Concurrent.Renaming`). -/
+model's renaming gives (`Lynx.Concurrent.Kernel.Renaming`). -/
 
 mutual
 theorem term_ofRenaming (ρ : Renaming) : ∀ t : Term, Id.run (term (ofRenaming ρ) t) = t.rename ρ
@@ -711,7 +711,7 @@ theorem signal_comp (first second : Names Id) (s : Signal) :
 
 /-- Names keep a process's counter of children apart from zero once it spawned
 any: they take the child it spawns next past the first. Renamings of keys
-the search relates do (`Lynx.Concurrent.Renaming.renameChildren`). -/
+the search relates do (`Lynx.Concurrent.Kernel.Renaming.renameChildren`). -/
 def CountersKept (names : Names Id) (s : StateKey) : Prop :=
   ∀ entry ∈ s.processes, entry.2.children = 0 ∨ 2 ≤ Id.run (names.number entry.1 (entry.2.children + 1))
 
@@ -826,7 +826,7 @@ theorem key_comp (first second : Names Id) (k : Key) (kept : CountersKept first 
     | some result => cases result <;> simp [exception_comp] <;> simp [Id.run]
 
 /-- Renaming by one renaming, then another. -/
-def _root_.Lynx.Concurrent.Renaming.comp (first second : Renaming) : Renaming where
+def _root_.Lynx.Concurrent.Kernel.Renaming.comp (first second : Renaming) : Renaming where
   number parent n := second.number (first.name parent) (first.number parent n)
   injective _ _ _ same := first.injective _ _ _ (second.injective _ _ _ same)
   zero parent := by simp only [first.zero, second.zero]
@@ -834,7 +834,7 @@ def _root_.Lynx.Concurrent.Renaming.comp (first second : Renaming) : Renaming wh
   countIncreasing _ _ _ lt := second.countIncreasing _ _ _ (first.countIncreasing _ _ _ lt)
   countZero owner := by simp only [first.countZero, second.countZero]
 
-theorem _root_.Lynx.Concurrent.Renaming.comp_namesFrom (first second : Renaming) :
+theorem _root_.Lynx.Concurrent.Kernel.Renaming.comp_namesFrom (first second : Renaming) :
     ∀ (parent : PID) (names : List Nat),
       (first.comp second).namesFrom parent names = second.namesFrom (first.name parent) (first.namesFrom parent names)
   | _, [] => rfl
@@ -843,11 +843,11 @@ theorem _root_.Lynx.Concurrent.Renaming.comp_namesFrom (first second : Renaming)
     rw [Renaming.comp_namesFrom first second (parent ++ [n]) rest, Renaming.name_append]
     rfl
 
-theorem _root_.Lynx.Concurrent.Renaming.comp_name (first second : Renaming) (names : List Nat) :
+theorem _root_.Lynx.Concurrent.Kernel.Renaming.comp_name (first second : Renaming) (names : List Nat) :
     (first.comp second).name names = second.name (first.name names) :=
   Renaming.comp_namesFrom first second [] names
 
-theorem _root_.Lynx.Concurrent.Renaming.comp_ref (first second : Renaming) (reference : List Nat) :
+theorem _root_.Lynx.Concurrent.Kernel.Renaming.comp_ref (first second : Renaming) (reference : List Nat) :
     (first.comp second).ref reference = second.ref (first.ref reference) := by
   unfold Renaming.ref
   cases found : reference.getLast? with
@@ -1531,4 +1531,4 @@ theorem rename_checked {k k' : Key} {fixed : List (PID × Nat)} {counts numbers 
   · cases found
 
 end Undo
-end Lynx.Concurrent.Canonical
+end Lynx.Concurrent.Kernel.Canonical

@@ -72,7 +72,7 @@ it (`Micro.no_stops`, with the selection of such states), and the process is
 in such a turn at every key the moves reach, along edges that do not start its
 turn with a state the predicate accepts (`Setting.recurs`). -/
 
-namespace Lynx.Concurrent.Closure
+namespace Lynx.Concurrent.Kernel.Closure
 
 -- Keys compare and hash terms as written.
 attribute [local instance] Lynx.Term.decEqWritten Lynx.Term.hashableWritten
@@ -600,7 +600,7 @@ theorem step_loop {select : Term → Bool}
 
 /-- Whether a process of a configuration is in a turn its loop started with an
 argument `select` picks. -/
-def _root_.Lynx.Concurrent.Config.Marked (select : Term → Bool) (config : Config Term) (processId : PID) : Prop :=
+def _root_.Lynx.Concurrent.Kernel.Config.Marked (select : Term → Bool) (config : Config Term) (processId : PID) : Prop :=
   ∃ task, (processId, task) ∈ config.tasks ∧ task.loop.marks select = true
 
 theorem settled_iff {config : Config Term} :
@@ -1176,7 +1176,7 @@ theorem Setting.progress (setting : Setting elapsed roots rootsR fixed computati
 
 /-- No fair trail keeps a process, from some step on, in turns of its loop it
 started with a state its law's `infinitely_often` predicate rejects
-(`Lynx.Concurrent.Config.lapsed`), when a certificate of the product with the
+(`Lynx.Concurrent.Kernel.Config.lapsed`), when a certificate of the product with the
 processes in such turns the search's keys verify says so. The trail never
 starts the process's next turn with a state the predicate accepts, as the
 configuration after it would not be in such a turn, so eventually no forced
@@ -1391,7 +1391,7 @@ theorem Setting.unsettled_forever (setting : Setting elapsed roots rootsR fixed 
   exact ⟨start, processId, fun k le => ⟨stays k le, (back k processId le (stays (k + 1) (by omega))).2⟩⟩
 
 /-- No fair trail is again and again where a process is in a turn it started
-with a state that has not settled (`Lynx.Concurrent.Config.settled`), when a
+with a state that has not settled (`Lynx.Concurrent.Kernel.Config.settled`), when a
 settle certificate the search's keys verify says so. Either the trail takes
 steps that start such turns again and again, each along an edge of the moves
 or a forced step pending, which an edge taken earlier added, and every forced
@@ -1875,7 +1875,7 @@ theorem progress_sound {groups : List (List Nat)} {computation : Result Term} {a
 
 /-- Every fair path of a program in which no loop runs out of turns is, from
 some point on, where every process in a turn of its loop started it with a
-state that has settled (`Lynx.Concurrent.Config.settled`), when the progress
+state that has settled (`Lynx.Concurrent.Kernel.Config.settled`), when the progress
 check, with `settle`, finds so. The runs of the program, as the closure search
 proves, never cancel a timer yet to fire, whatever the time elapsed. -/
 theorem settle_sound {groups : List (List Nat)} {computation : Result Term} {accept stuck : Config Term → Bool}
@@ -1912,7 +1912,7 @@ theorem settle_sound {groups : List (List Nat)} {computation : Result Term} {acc
 
 /-- No process of a fair path of a program in which no loop runs out of
 turns stays, from some point on, in turns of its loop it started with a state
-its law's `infinitely_often` predicate rejects (`Lynx.Concurrent.Config.lapsed`),
+its law's `infinitely_often` predicate rejects (`Lynx.Concurrent.Kernel.Config.lapsed`),
 when the progress check, with `recur`, finds so. The runs of the program, as
 the closure search proves, never cancel a timer yet to fire, whatever the time
 elapsed. -/
@@ -1943,4 +1943,4 @@ theorem recur_sound {groups : List (List Nat)} {computation : Result Term} {acce
     revert this
     rcases path.config (m + k) with _ | ⟨state, tasks, finished, exhausted⟩ <;> exact lapsed_iff.mp
 
-end Lynx.Concurrent.Closure
+end Lynx.Concurrent.Kernel.Closure

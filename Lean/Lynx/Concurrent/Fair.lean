@@ -20,10 +20,10 @@ a timer, or the persistent term update staged (`Event.actor`). A process's own
 steps and its handling of signals are separate actors, as OTP runs a process's
 code however many signals reach it, and a process taking its own steps still
 handles its signals. Fairness per process would not do for a closure search that
-takes forced steps alone (`Lynx.Concurrent.Closure.Fixed.reduce`): a process
+takes forced steps alone (`Lynx.Concurrent.Kernel.Closure.Fixed.reduce`): a process
 handling signals forever could then never take its own step, which the search
 takes alone, first, when every run can take it first
-(`Lynx.Concurrent.Config.taggedSteps`). The proof of the progress check, which
+(`Lynx.Concurrent.Kernel.Config.taggedSteps`). The proof of the progress check, which
 takes forced steps alone, needs these actors.
 
 Servers of a law that states what their states settle into start each turn
@@ -39,7 +39,7 @@ configuration shows whether a server is in a state one of them rejects
 
 public section
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Kernel
 
 open Lynx
 
@@ -79,10 +79,30 @@ instance : BEq Actor := ⟨Actor.beq⟩
   | .fire reference => .timer reference
   | .commit _ => .commit
 
+end Lynx.Concurrent.Kernel
+
+namespace Lynx.Concurrent.Event
+export Lynx.Concurrent.Kernel.Event (actor)
+end Lynx.Concurrent.Event
+
+namespace Lynx.Concurrent.Kernel
+open Lynx
+attribute [local instance high] Kernel.pidBEq
+
 /-- Whether an event is a process starting the next turn of its loop. -/
 @[expose] def Event.iterates (processId : PID) : Event → Bool
   | .request other (.iterate ..) (some _) => other == processId
   | _ => false
+
+end Lynx.Concurrent.Kernel
+
+namespace Lynx.Concurrent.Event
+export Lynx.Concurrent.Kernel.Event (iterates)
+end Lynx.Concurrent.Event
+
+namespace Lynx.Concurrent.Kernel
+open Lynx
+attribute [local instance high] Kernel.pidBEq
 
 /-- Whether a verdict a law's predicate returned rejects a state: anything
 but `true`. -/
@@ -162,15 +182,45 @@ argument that `select` picks. -/
   | .request _ (.iterate _ argument) (some _) => select argument
   | _ => false
 
+end Lynx.Concurrent.Kernel
+
+namespace Lynx.Concurrent.Event
+export Lynx.Concurrent.Kernel.Event (marks)
+end Lynx.Concurrent.Event
+
+namespace Lynx.Concurrent.Kernel
+open Lynx
+attribute [local instance high] Kernel.pidBEq
+
 /-- Whether an event is a process starting the next turn of its loop with a
 state that has not settled (`unsettledArgument`). -/
 abbrev Event.unsettled (event : Event) : Bool := event.marks unsettledArgument
+
+end Lynx.Concurrent.Kernel
+
+namespace Lynx.Concurrent.Event
+export Lynx.Concurrent.Kernel.Event (unsettled)
+end Lynx.Concurrent.Event
+
+namespace Lynx.Concurrent.Kernel
+open Lynx
+attribute [local instance high] Kernel.pidBEq
 
 /-- Whether an event is a process starting the next turn of its loop with a
 state the `obligation`-th of its law's `infinitely_often` predicates does not
 reject (`lapsedArgument`). -/
 @[expose] def Event.recurs (processId : PID) (obligation : Nat) (event : Event) : Bool :=
   event.iterates processId && !event.marks (lapsedArgument obligation)
+
+end Lynx.Concurrent.Kernel
+
+namespace Lynx.Concurrent.Event
+export Lynx.Concurrent.Kernel.Event (recurs)
+end Lynx.Concurrent.Event
+
+namespace Lynx.Concurrent.Kernel
+open Lynx
+attribute [local instance high] Kernel.pidBEq
 
 /-- A selection of loop arguments that renaming pids and references keeps. -/
 def Renaming.Keeps (select : Term → Bool) : Prop := ∀ (ρ : Renaming) (argument : Term),
@@ -310,4 +360,4 @@ def Path.Fair {first : Config α} (path : Path first) : Prop :=
   ∀ actor index, (∀ later, index ≤ later → (path.config later).Enables actor) →
     ∃ later, index ≤ later ∧ (path.event later).actor = actor
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Kernel

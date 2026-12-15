@@ -47,7 +47,7 @@ Loops' turns left are erased in keys to `turnsLeft`, so rebuilt configurations
 never run out of turns, nor do the configurations their chains reach, as each
 takes far fewer steps (`rebuiltSlack`). -/
 
-namespace Lynx.Concurrent.Closure
+namespace Lynx.Concurrent.Kernel.Closure
 
 universe u v
 
@@ -81,7 +81,7 @@ def successors (config : Config Term) (hist : Hist) (fresh : PID → List Input 
   | .start .. => []
 
 /-- An input with the turns a loop has left erased, as keys erase them. -/
-def _root_.Lynx.Concurrent.Input.eraseTurns : Input → Input
+def _root_.Lynx.Concurrent.Kernel.Input.eraseTurns : Input → Input
   | .start _ argument => .start Canonical.turnsLeft argument
   | .turn _ argument | .idle argument => .turn Canonical.turnsLeft argument
   | input => input
@@ -701,12 +701,12 @@ def atTurn (hist : Hist) : Option PID → Bool
 
 /-- Whether a key is a process's own step or its handling of a signal, the
 steps the search may take alone. -/
-def _root_.Lynx.Concurrent.Key.takenAlone : Key → Bool
+def _root_.Lynx.Concurrent.Kernel.Key.takenAlone : Key → Bool
   | .own _ | .handle _ => true
   | _ => false
 
 /-- Whether a process's computation asks to choose from no values. -/
-def _root_.Lynx.Concurrent.Task.choosesNone {α : Type} (task : Task α) : Bool :=
+def _root_.Lynx.Concurrent.Kernel.Task.choosesNone {α : Type} (task : Task α) : Bool :=
   match task.computation with
   | .request (.choose []) _ => true
   | _ => false
@@ -984,12 +984,12 @@ def ghostBound (ghosts : List (PID × List Input)) : Nat :=
   ((ghosts.mapM fun (ghost : PID × List Input) => ghost.2.mapM (Canonical.input boundNames)).run 0).2
 
 /-- Inputs keys keep as they are: no turns of a loop to erase. -/
-def _root_.Lynx.Concurrent.Input.turnless : Input → Bool
+def _root_.Lynx.Concurrent.Kernel.Input.turnless : Input → Bool
   | .start .. | .turn .. | .idle .. => false
   | _ => true
 
 /-- Whether a task is about to spawn a process. -/
-def _root_.Lynx.Concurrent.Task.spawning {α : Type} : Task α → Bool
+def _root_.Lynx.Concurrent.Kernel.Task.spawning {α : Type} : Task α → Bool
   | ⟨.schedule .., _, none, _⟩ => true
   | _ => false
 
@@ -1658,7 +1658,7 @@ def Fresh {α : Type} (task task' : Task α) : Prop :=
 
 /-- A process waiting forever below another: the other waits for nothing or
 for a choice from no values. -/
-theorem _root_.Lynx.Concurrent.TaskBelow.fresh {counts : Counts} {α : Type} {task task' : Task α}
+theorem _root_.Lynx.Concurrent.Kernel.TaskBelow.fresh {counts : Counts} {α : Type} {task task' : Task α}
     (below : TaskBelow counts task task') :
     Fresh task task' := by
   intro forever
@@ -3205,7 +3205,7 @@ the processes take in match. -/
 
 /-- What an input is to anchoring a history: a turn, a first turn, a spawned
 child's start, or anything else. -/
-def _root_.Lynx.Concurrent.Input.anchoring : Input → Nat
+def _root_.Lynx.Concurrent.Kernel.Input.anchoring : Input → Nat
   | .turn .. | .idle .. => 1
   | .start .. => 2
   | .child => 3
@@ -6303,4 +6303,4 @@ theorem HistRel.extend_wait {ρ : Renaming} {alive : PID → Prop} {hist hist' :
     cases hist'.lookup processId <;> simp [eraseHistory, pushInput, eraseStep]
   · exact related other inside
 
-end Lynx.Concurrent.Closure
+end Lynx.Concurrent.Kernel.Closure

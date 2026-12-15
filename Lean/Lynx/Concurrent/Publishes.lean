@@ -10,7 +10,7 @@ public section
 PID, along every run, when the code of every process says so
 (`Result.Publishes`). -/
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Kernel
 
 open Lynx
 
@@ -25,7 +25,7 @@ attribute [local instance high] Kernel.pidBEq
 they end, and receive messages, by PID. Every process may receive the `EXIT`
 and `DOWN` messages the runtime sends, as it does when they trap exits or
 monitor processes. -/
-structure Allowed where
+structure _root_.Lynx.Concurrent.Allowed where
   records : PID → Term → Prop
   receives : PID → Term → Prop
   exits : ∀ target source reason, receives target (.tuple #[.atom "EXIT", .pid source, reason])
@@ -38,11 +38,11 @@ structure Allowed where
 
 /-- Allowing processes to record states, to receive any message, and to carry
 what `iterates` allows between turns of their loops. -/
-@[expose] def Allowed.ofRecords (records : PID → Term → Prop) (iterates : PID → Term → Prop := fun _ _ => True) :
+@[expose] def _root_.Lynx.Concurrent.Allowed.ofRecords (records : PID → Term → Prop) (iterates : PID → Term → Prop := fun _ _ => True) :
     Allowed :=
   ⟨records, fun _ _ => True, fun _ _ _ => trivial, fun _ _ _ _ => trivial, iterates⟩
 
-instance Allowed.instCoeFun : CoeFun Allowed (fun _ => PID → Term → Prop) := ⟨Allowed.records⟩
+instance _root_.Lynx.Concurrent.Allowed.instCoeFun : CoeFun Allowed (fun _ => PID → Term → Prop) := ⟨Allowed.records⟩
 
 /-- The messages a request of a process sends, to the process that receives
 them: through an alias, to the alias's owner, as a timer, to its destination,
@@ -187,11 +187,11 @@ inductive _root_.Lynx.Result.Yields (ok : Allowed) :
         Result.Yields ok self returns throwing (continuation argument')) :
       Result.Yields ok self returns throwing (.request (.iterate fuel argument) continuation)
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Kernel
 
 namespace Lynx.Result.Yields
 
-open Lynx.Concurrent
+open Lynx.Concurrent Lynx.Concurrent.Kernel
 
 variable {ok : Allowed} {self : PID}
 
@@ -280,7 +280,7 @@ theorem tryWith {β γ : Type} {returns : β → Prop} {returns' : γ → Prop} 
 
 end Lynx.Result.Yields
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Kernel
 
 attribute [local instance high] Kernel.pidBEq
 
@@ -348,7 +348,7 @@ private theorem mem_insertRecord' {β : Type} {processId : PID} {process : β} {
     {records : List (PID × β)} (mem : record ∈ insertRecord processId process records) :
     record = (processId, process) ∨ record ∈ records := by
   unfold insertRecord at mem
-  rw [Kernel.insertSorted_eq] at mem
+  rw [Kernel.kernelInsertSorted_eq] at mem
   rcases mem_insertSorted mem with eq | mem
   · exact .inl eq
   · simp only [Kernel.filter_eq, List.mem_filter] at mem
@@ -1104,7 +1104,7 @@ private theorem mem_insertRecord_same {β : Type} {processId : PID} {process bef
     {records : List (PID × β)} (mem : (processId, before) ∈ insertRecord processId process records) :
     before = process := by
   unfold insertRecord at mem
-  rw [Kernel.insertSorted_eq] at mem
+  rw [Kernel.kernelInsertSorted_eq] at mem
   rcases mem_insertSorted mem with eq | mem
   · cases eq; rfl
   · simp [Kernel.filter_eq, List.mem_filter] at mem
@@ -1694,11 +1694,11 @@ inductive _root_.Lynx.Result.Childless (ok : Allowed) (self : PID) : {β : Type}
       (next : ∀ reply, Result.Childless ok self (continuation reply)) :
       Result.Childless ok self (.request query continuation)
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Kernel
 
 namespace Lynx.Result.Childless
 
-open Lynx.Concurrent
+open Lynx.Concurrent Lynx.Concurrent.Kernel
 
 variable {ok : Allowed} {self : PID}
 

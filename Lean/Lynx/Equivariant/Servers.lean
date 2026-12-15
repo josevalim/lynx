@@ -11,7 +11,7 @@ closure search needs it of the root (`Lynx.Servers.safely_of_closed`). -/
 
 namespace Lynx.Servers
 
-open Lynx Lynx.Concurrent Lynx.Concurrent.Equivariant
+open Lynx Lynx.Concurrent Lynx.Concurrent.Equivariant Lynx.Concurrent.Kernel
 
 namespace Client
 
@@ -1092,7 +1092,7 @@ end Lynx.Servers
 
 namespace Lynx.Equivariance.Library
 
-open Lynx Lynx.Concurrent Lynx.Concurrent.Equivariant
+open Lynx Lynx.Concurrent Lynx.Concurrent.Equivariant Lynx.Concurrent.Kernel
 
 public theorem _root_.Lynx.Servers.GenServer.elixirCall.equivariant (ρ : Renaming) (owner : PID)
     (dispatcher : Dispatcher) (dispatching : dispatcher.Equivariant ρ) (server request timeout : Term) :

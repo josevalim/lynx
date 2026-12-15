@@ -90,7 +90,7 @@ and the run's outcome is then `Exception.exhausted`. -/
 
 public section
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Kernel
 
 open Lynx
 
@@ -107,7 +107,7 @@ sent it, or a timer for a message from the clock. -/
   if keeps then (if Kernel.pidEq source clock then .timer else .process source) else .untracked
 
 /-- A signal from one process to another. -/
-inductive Signal where
+inductive _root_.Lynx.Concurrent.Signal where
   | message (message : Term)
   /-- A message to an alias, dropped unless the alias is active when it is handled. -/
   | aliasMessage (alias : List Nat) (message : Term)
@@ -130,7 +130,7 @@ inductive Signal where
 deriving Repr
 
 /-- A signal in a process's queue, with its sender. -/
-structure Entry where
+structure _root_.Lynx.Concurrent.Entry where
   source : PID
   signal : Signal
 deriving Repr
@@ -263,7 +263,7 @@ theorem Table.inherit_eq (table : Table) (processId : PID) :
 
 /-- The message giving a table away, or leaving it to an heir, sends its new
 owner, `{'ETS-TRANSFER', Tab, FromPid, GiftData}` (`send_ets_transfer_message`). -/
-@[expose] def Table.transfer (reference : List Nat) (giver : PID) (gift : Term) : Term :=
+@[expose] def _root_.Lynx.Concurrent.Table.transfer (reference : List Nat) (giver : PID) (gift : Term) : Term :=
   .tuple #[.atom "ETS-TRANSFER", .reference reference, .pid giver, gift]
 
 /-- A persistent term update waiting to become visible: the key, and the value
@@ -319,42 +319,42 @@ deriving Repr
       else (other, record) :: insertSorted processId process rest
 
 /-- `pidBefore`, by `List.rec` for the kernel. -/
-@[expose] noncomputable def Kernel.pidBefore (first : PID) : PID → Bool :=
+@[expose] noncomputable def kernelPidBefore (first : PID) : PID → Bool :=
   @List.rec Nat (fun _ => PID → Bool)
     (fun second => @List.casesOn Nat (fun _ => Bool) second false fun _ _ => true)
     (fun head _ rest second => @List.casesOn Nat (fun _ => Bool) second false
       fun head' rest' => decide (head < head') || (head == head' && rest rest')) first
 
-@[csimp] theorem Kernel.pidBefore_eq : @Kernel.pidBefore = @Lynx.Concurrent.pidBefore := by
+@[csimp] theorem kernelPidBefore_eq : @Kernel.kernelPidBefore = @Lynx.Concurrent.Kernel.pidBefore := by
   funext first second
   induction first generalizing second with
   | nil => cases second <;> rfl
-  | cons head rest ih => cases second <;> simp [Kernel.pidBefore, Lynx.Concurrent.pidBefore, ← ih]
+  | cons head rest ih => cases second <;> simp [Kernel.kernelPidBefore, Lynx.Concurrent.Kernel.pidBefore, ← ih]
 
 /-- `insertSorted`, by `List.rec` for the kernel. -/
-@[expose] noncomputable def Kernel.insertSorted {β : Type} (processId : PID) (process : β)
+@[expose] noncomputable def kernelInsertSorted {β : Type} (processId : PID) (process : β)
     (records : List (PID × β)) : List (PID × β) :=
   @List.rec (PID × β) (fun _ => List (PID × β)) [(processId, process)]
     (fun record rest inserted =>
-      cond (Kernel.pidBefore processId record.1) ((processId, process) :: record :: rest) (record :: inserted))
+      cond (Kernel.kernelPidBefore processId record.1) ((processId, process) :: record :: rest) (record :: inserted))
     records
 
-@[csimp] theorem Kernel.insertSorted_eq : @Kernel.insertSorted = @Lynx.Concurrent.insertSorted := by
+@[csimp] theorem kernelInsertSorted_eq : @Kernel.kernelInsertSorted = @Lynx.Concurrent.Kernel.insertSorted := by
   funext β processId process records
   induction records with
   | nil => rfl
   | cons record rest ih =>
     obtain ⟨other, value⟩ := record
-    show cond (Kernel.pidBefore processId other) _ (_ :: Kernel.insertSorted processId process rest) = _
-    rw [ih, Kernel.pidBefore_eq]
-    cases before : Lynx.Concurrent.pidBefore processId other <;> simp [Lynx.Concurrent.insertSorted, before]
+    show cond (Kernel.kernelPidBefore processId other) _ (_ :: Kernel.kernelInsertSorted processId process rest) = _
+    rw [ih, Kernel.kernelPidBefore_eq]
+    cases before : Lynx.Concurrent.Kernel.pidBefore processId other <;> simp [Lynx.Concurrent.Kernel.insertSorted, before]
 
 /-- Replace the entry of a process, keeping the entries in PID order, so the
 state does not depend on the order in which processes were created or
 published. -/
 @[expose] def insertRecord {β : Type} (processId : PID) (process : β)
     (records : List (PID × β)) : List (PID × β) :=
-  Kernel.insertSorted processId process (Kernel.filter (·.1 != processId) records)
+  Kernel.kernelInsertSorted processId process (Kernel.filter (·.1 != processId) records)
 
 /-- Replace the state a process published. -/
 @[expose] def State.publish (state : State) (processId : PID) (published : Term) : State :=
@@ -1249,6 +1249,16 @@ erl_bif_persistent.c). -/
   | .monitor reference' => reference' == reference
   | _ => false
 
+end Lynx.Concurrent.Kernel
+
+namespace Lynx.Concurrent.Signal
+export Lynx.Concurrent.Kernel.Signal (starts)
+end Lynx.Concurrent.Signal
+
+namespace Lynx.Concurrent.Kernel
+open Lynx
+attribute [local instance high] Kernel.pidBEq
+
 /-- A live target forgets a monitor its watcher ended: the monitor, or the
 signal that would start it, if the target has not handled it yet. In OTP, the
 demonitor signal follows the monitor signal, so the target ends without the
@@ -1663,7 +1673,7 @@ yet, so exhaustion keeps meaning that a process failed to return. -/
 /-- Whether a server waits in its loop: for its next message, in the receive
 its loop waits in between messages (`ReceiveTimeout.loop`), or, its loop out of
 turns, forever (`Loop.idle`), including as it is about to start waiting, which
-a process below one in its loop may be (`Lynx.Concurrent.TaskBelow`). A server
+a process below one in its loop may be (`Lynx.Concurrent.Kernel.TaskBelow`). A server
 waiting anywhere else, as in a callback, is stuck outside its loop. -/
 @[expose] def Task.inLoop (task : Task α) : Bool :=
   match task.wait, task.computation with
@@ -1711,7 +1721,7 @@ any number of turns reject it rather than let it wait forever. -/
   | _ => .within none
 
 /-- What a step does, as observed in a trace. -/
-inductive Event where
+inductive _root_.Lynx.Concurrent.Event where
   /-- Read or replace the environment without a process request. -/
   | internal : PID → Event
   /-- The parent spawns a child with the given PID. -/
@@ -2206,13 +2216,13 @@ theorem Terminal.outcome_eq {config : Config α} {outcome : Outcome α}
 /-- The events of some run of a computation from a fresh runtime, oldest
 first, for some time elapsed before timers are canceled. Laws over every
 point of every run (`Lynx.Servers.always`) are stated over them. -/
-@[expose] def Trace (computation : Result α) (events : List Event) : Prop :=
+@[expose] def _root_.Lynx.Concurrent.Trace (computation : Result α) (events : List Event) : Prop :=
   ∃ elapsed last, Run (.start {} computation elapsed) events last
 
 /-- An outcome some run of a computation from a fresh runtime ends with, for
 some time elapsed before timers are canceled. Concurrent laws are stated over
 them (`Lynx.concurrent`). -/
-@[expose] def Ends (computation : Result α) (outcome : Outcome α) : Prop :=
+@[expose] def _root_.Lynx.Concurrent.Ends (computation : Result α) (outcome : Outcome α) : Prop :=
   ∃ elapsed events last, Run (.start {} computation elapsed) events last ∧ Terminal last outcome
 
 /-- A property preserved by every step holds after every run. -/
@@ -2224,4 +2234,4 @@ theorem Run.invariant {invariant : Config α → Prop}
   | refl => exact initial
   | step step _ ih => exact ih (preserved _ _ _ initial step)
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Kernel

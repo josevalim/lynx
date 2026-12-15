@@ -5,16 +5,16 @@ public import Lynx.Concurrent
 public import Lynx.Concurrent.Termination
 
 /-! Execution of one run. Every step is one of
-`Lynx.Concurrent.Config.successors`: signals are handled and persistent term updates
+`Lynx.Concurrent.Kernel.Config.successors`: signals are handled and persistent term updates
 become visible as soon as they can, the scheduler choices select which process
 steps next, and when no process can
 step otherwise, a positive timeout expires or the oldest timer fires. A
 process choosing continues with the first value of its domain. So every
-execution is a `Lynx.Concurrent.Run`, and it ends because runs do. -/
+execution is a `Lynx.Concurrent.Kernel.Run`, and it ends because runs do. -/
 
 namespace Lynx.Term.Runner
 
-open Lynx Lynx.Concurrent
+open Lynx Lynx.Concurrent Lynx.Concurrent.Kernel
 
 /-- Steps are well-founded, so execution can follow them. -/
 private instance : WellFoundedRelation (Config α) :=
@@ -106,7 +106,7 @@ termination_by config
 decreasing_by all_goals exact ⟨_, ‹_›⟩
 
 /-- Local computations execute structurally; concurrent ones follow the steps
-of `Lynx.Concurrent.Config.successors`. -/
+of `Lynx.Concurrent.Kernel.Config.successors`. -/
 def run (computation : Result α) (env : Environment) (choices : List ScheduleChoice) :
     Outcome α × Environment :=
   match computation with
@@ -170,8 +170,8 @@ private theorem execute_reaches (root : PID) (config : Config α) :
 
 private theorem run_reaches (computation : Result α) (env : Environment)
     (choices : List ScheduleChoice) :
-    ∃ events last, Concurrent.Run (.start env computation) events last ∧
-      Concurrent.Terminal last (run computation env choices).1 := by
+    ∃ events last, Concurrent.Kernel.Run (.start env computation) events last ∧
+      Concurrent.Kernel.Terminal last (run computation env choices).1 := by
   induction computation generalizing env with
   | ok => exact ⟨[], _, .refl, by rw [run]; exact .stuck (by simp [Config.successors, isRequest])⟩
   | error =>
@@ -200,7 +200,7 @@ namespace Lynx
 /-- Execute a computation in an existing environment, consuming the supplied
 scheduler choices. Use `Lynx.sequential` to start from a fresh runtime. The
 implementation is hidden; the application lemmas below describe its behavior,
-and `Lynx.Result.run_reaches` relates it to `Lynx.Concurrent.Step`. Function
+and `Lynx.Result.run_reaches` relates it to `Lynx.Concurrent.Kernel.Step`. Function
 values are called through the `Dispatcher` the computation received, so running
 needs no program table. -/
 def Result.run (computation : Result α) (env : Environment)
@@ -240,8 +240,8 @@ namespace Result
 /-- Every execution, under any scheduler choices, is a run of the transition
 system ending in a terminal configuration with the same outcome. -/
 theorem run_reaches (computation : Result α) (env : Environment) (choices : List ScheduleChoice) :
-    ∃ events last, Concurrent.Run (.start env computation) events last ∧
-      Concurrent.Terminal last (computation.run env choices).1 :=
+    ∃ events last, Concurrent.Kernel.Run (.start env computation) events last ∧
+      Concurrent.Kernel.Terminal last (computation.run env choices).1 :=
   Term.Runner.run_reaches computation env choices
 
 @[simp] theorem IsPure.ok_iff (computation : Result α) (pure : IsPure computation)

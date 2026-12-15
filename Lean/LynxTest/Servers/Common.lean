@@ -58,7 +58,7 @@ to the counter on each turn. -/
   GenServer.list (entries.map fun (pid, state) => .map [(.atom "pid", .pid pid), (.atom "state", state)])
 
 /-- Accept runs whose root is still waiting with exactly these processes left. -/
-@[expose] public def leaves (expected : List PID) : Concurrent.Config Term → Bool
+@[expose] public def leaves (expected : List PID) : Concurrent.Kernel.Config Term → Bool
   | .running _ tasks none false =>
       tasks.length == expected.length && expected.all fun pid => tasks.any (·.1 == pid)
   | _ => false
@@ -74,7 +74,7 @@ to the counter on each turn. -/
     | none => .ok .nil
 
 /-- Accept the runs whose root returns one of these values. -/
-@[expose] public def oneOf (values : List Term) (last : Concurrent.Config Term) : Bool :=
+@[expose] public def oneOf (values : List Term) (last : Concurrent.Kernel.Config Term) : Bool :=
   match last.outcome with
   | .ok value => values.any fun expected => Term.equalExact (Term.fuel expected value) expected value
   | _ => false

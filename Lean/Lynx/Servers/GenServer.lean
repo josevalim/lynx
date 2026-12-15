@@ -140,7 +140,7 @@ and continue. A server that keeps its history starts it once the server's
 `init/1` returns (`initialHistory`), collects each later callback's event
 and then the replies it sent with `GenServer.reply/2` during it (`collect`),
 and records its state and history in its environment, writing what it read,
-so that reading and recording take one step (`Concurrent.State.read`). The
+so that reading and recording take one step (`Concurrent.Kernel.State.read`). The
 collector and the invariant cannot change the environment in between, as
 the translator rejects those that read or change the process. Otherwise its
 history is empty, and the state is recorded when the server `publishes`
@@ -474,10 +474,10 @@ continues with, `{State, Action}`. For a law that states what the server's
 states settle into (`Callbacks.settles`), the turn starts with what the
 predicate returns of the state and the history the server keeps, if any,
 `{State, Action, Verdict}`, which shows in the step
-(`Lynx.Concurrent.Event.unsettled`). For a law that states what they return to
+(`Lynx.Concurrent.Kernel.Event.unsettled`). For a law that states what they return to
 again and again (`Callbacks.recurs`), it starts with what each of those
 predicates returns too, in order, `{State, Action, Verdict, Recurs, ...}`, with
-`true` for `Verdict` without the first (`Lynx.Concurrent.Config.lapsed`). -/
+`true` for `Verdict` without the first (`Lynx.Concurrent.Kernel.Config.lapsed`). -/
 @[expose] def iterating (callbacks : Callbacks) (fuel : Nat) (state : Term) (action : Action)
     (next : Term → Result) : Result :=
   match callbacks.settles, callbacks.recurs with
@@ -515,7 +515,7 @@ its fuel. -/
 /-- The server loop, `gen_server:loop/4`, as turns of a loop (`turn`). Each
 callback runs with the dispatcher the loop started with, and the loop handles
 as many messages, and continues as many times, as the dispatcher's depth, as
-receives in translated code would, or as the run sets (`Lynx.Concurrent.Loop.top`),
+receives in translated code would, or as the run sets (`Lynx.Concurrent.Kernel.Loop.top`),
 and then waits forever (`Loop.idle`), which no run of a law ends in
 (`Lynx.Servers.settled`). -/
 @[expose] def serve (dispatcher : Dispatcher) (server : Server) (action : Action) : Result :=

@@ -6,13 +6,13 @@ public import Init.Data.List.Lemmas
 those whose keys do not come after its own. The model keeps its records and
 some PID lists sorted this way (`insertSorted`, `insertPid`), and its timers,
 arrays of atomics and ETS tables by reference, and a renaming that permutes
-PIDs sorts them again (`Lynx.Concurrent.Renaming.state`). The sort is stable, and inserting
+PIDs sorts them again (`Lynx.Concurrent.Kernel.Renaming.state`). The sort is stable, and inserting
 elements with different keys commutes, so it commutes with inserting,
 filtering and looking up, whatever order its input is in. -/
 
 public section
 
-namespace Lynx.Concurrent.SortBy
+namespace Lynx.Concurrent.Kernel.SortBy
 
 universe u v
 
@@ -350,4 +350,4 @@ theorem sort_map_sort (order : Order before) {β : Type u} {key' : β → K} (ch
     rw [keys _ _ equal, order.irrefl] at later
     cases later
 
-end Lynx.Concurrent.SortBy
+end Lynx.Concurrent.Kernel.SortBy

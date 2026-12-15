@@ -29,12 +29,12 @@ end Lynx.Equivariance.Builtins
 
 namespace Lynx.Equivariance.Builtins
 
-public theorem _root_.Erlang.erlang.«make_ref/0».equivariant (ρ : Lynx.Concurrent.Renaming) (owner : Lynx.PID)
+public theorem _root_.Erlang.erlang.«make_ref/0».equivariant (ρ : Lynx.Concurrent.Kernel.Renaming) (owner : Lynx.PID)
     (dispatcher : Lynx.Dispatcher) :
     Lynx.Concurrent.Equivariant.Rel ρ owner (Erlang.erlang.«make_ref/0» dispatcher) (Erlang.erlang.«make_ref/0» dispatcher) :=
-  Lynx.Concurrent.ResultRenamed.make_ref owner dispatcher dispatcher
+  Lynx.Concurrent.Kernel.ResultRenamed.make_ref owner dispatcher dispatcher
 
-public theorem _root_.Lynx.Term.sendElsewhere.equivariant (ρ : Lynx.Concurrent.Renaming) (owner : Lynx.PID)
+public theorem _root_.Lynx.Term.sendElsewhere.equivariant (ρ : Lynx.Concurrent.Kernel.Renaming) (owner : Lynx.PID)
     (destination : Lynx.Term) :
     Lynx.Concurrent.Equivariant.Rel ρ owner (Lynx.Term.sendElsewhere (α := Lynx.Term) destination)
       (Lynx.Term.sendElsewhere (destination.rename ρ)) := by
@@ -46,7 +46,7 @@ namespace Lynx.Equivariance.Builtins
 
 open Lynx in
 /-- Monitor options hold no names. -/
-@[simp] public theorem monitorAlias_rename (ρ : Lynx.Concurrent.Renaming) : ∀ options : List Lynx.Term,
+@[simp] public theorem monitorAlias_rename (ρ : Lynx.Concurrent.Kernel.Renaming) : ∀ options : List Lynx.Term,
     Lynx.Term.monitorAlias (Lynx.Term.renameList ρ options) = Lynx.Term.monitorAlias options
   | [] => rfl
   | head :: rest => by
@@ -84,13 +84,13 @@ open Lynx in
       · simp [Lynx.Term.monitorAlias, priority]
     | _ => simp [Lynx.Term.monitorAlias, Lynx.Term.rename, Lynx.Term.mapNames]
 
-public theorem _root_.Lynx.Term.monitorTarget.equivariant (ρ : Lynx.Concurrent.Renaming) (owner : Lynx.PID)
+public theorem _root_.Lynx.Term.monitorTarget.equivariant (ρ : Lynx.Concurrent.Kernel.Renaming) (owner : Lynx.PID)
     (kind target : Lynx.Term) (alias : Bool) :
     Lynx.Concurrent.Equivariant.Rel ρ owner (Lynx.Term.monitorTarget kind target alias)
       (Lynx.Term.monitorTarget (kind.rename ρ) (target.rename ρ) alias) := by
   lynx_injected_equivariant
 
-public theorem _root_.Erlang.erlang.«monitor/3».equivariant (ρ : Lynx.Concurrent.Renaming) (owner : Lynx.PID)
+public theorem _root_.Erlang.erlang.«monitor/3».equivariant (ρ : Lynx.Concurrent.Kernel.Renaming) (owner : Lynx.PID)
     (dispatcher : Lynx.Dispatcher) (kind target options : Lynx.Term) :
     Lynx.Concurrent.Equivariant.Rel ρ owner (Erlang.erlang.«monitor/3» dispatcher kind target options)
       (Erlang.erlang.«monitor/3» dispatcher (kind.rename ρ) (target.rename ρ) (options.rename ρ)) := by
@@ -112,7 +112,7 @@ end Lynx.Equivariance.Builtins
 
 namespace Lynx.Equivariance.Builtins
 
-open Lynx Lynx.Concurrent Lynx.Concurrent.Equivariant
+open Lynx Lynx.Concurrent Lynx.Concurrent.Equivariant Lynx.Concurrent.Kernel
 
 public theorem _root_.Erlang.erlang.«apply/2».equivariantResult (ρ : Renaming) (owner : PID)
     (dispatcher : Dispatcher) (function arguments : Term) (dispatching : dispatcher.Equivariant ρ) :
@@ -555,7 +555,7 @@ end Lynx.Equivariance.Builtins
 
 namespace Lynx.Equivariance.Builtins
 
-open Lynx Lynx.Concurrent Lynx.Concurrent.Equivariant
+open Lynx Lynx.Concurrent Lynx.Concurrent.Equivariant Lynx.Concurrent.Kernel
 
 /-- The elements of a proper list without pids or references have none. -/
 private theorem properList_unnamed : ∀ {term : Term} {terms : List Term},
@@ -1367,7 +1367,7 @@ end Lynx.Equivariance.Builtins
 
 namespace Lynx.Equivariance.Builtins
 
-open Lynx Lynx.Concurrent Lynx.Concurrent.Equivariant
+open Lynx Lynx.Concurrent Lynx.Concurrent.Equivariant Lynx.Concurrent.Kernel
 
 /-- Whether a term is a stack trace depends on no pid or reference. -/
 private theorem isStacktrace_rename (ρ : Renaming) : ∀ term : Term, (term.rename ρ).isStacktrace = term.isStacktrace
@@ -1846,12 +1846,12 @@ public theorem _root_.Erlang.sets.«is_subset/2».equivariant (ρ : Renaming) (l
 @[reducible] public instance : Lynx.Concurrent.Equivariant.Renames Lynx.Binary.SplitOptions :=
   ⟨fun ρ options => { options with scope := options.scope.map (Lynx.Term.rename ρ) }⟩
 
-@[simp] public theorem rename_splitOptions (ρ : Lynx.Concurrent.Renaming) (options : Lynx.Binary.SplitOptions) :
+@[simp] public theorem rename_splitOptions (ρ : Lynx.Concurrent.Kernel.Renaming) (options : Lynx.Binary.SplitOptions) :
     Lynx.Concurrent.Equivariant.Renames.rename ρ options =
       { options with scope := options.scope.map (Lynx.Term.rename ρ) } := rfl
 
 /-- A list of binaries, as `binary:split/3` returns, holds no names. -/
-@[simp] public theorem rename_binaries (ρ : Lynx.Concurrent.Renaming) :
+@[simp] public theorem rename_binaries (ρ : Lynx.Concurrent.Kernel.Renaming) :
     ∀ parts : List (List UInt8),
       (Lynx.Term.list (parts.map Lynx.Binary.binary)).rename ρ = Lynx.Term.list (parts.map Lynx.Binary.binary)
   | [] => rfl
@@ -1882,8 +1882,8 @@ public meta def unexposed : Array Lean.Name :=
     -- Lean's.
     `Min.leftLeaningOfLE, `Max.leftLeaningOfLE, `ByteArray.decidableLT,
     -- Memoization.
-    `mixHash, `Lynx.Term.hashTerm, `Lynx.Concurrent.instHashableInput.hash,
-    `Lynx.Concurrent.instHashableStateKey.hash, `Lynx.Concurrent.instHashableException.hash]
+    `mixHash, `Lynx.Term.hashTerm, `Lynx.Concurrent.Kernel.instHashableInput.hash,
+    `Lynx.Concurrent.Kernel.instHashableStateKey.hash, `Lynx.Concurrent.Kernel.instHashableException.hash]
 
 /-! The rest of the functions translated code calls, proven from their
 definitions, but for the servers' (`Lynx.Equivariant.Servers`). -/

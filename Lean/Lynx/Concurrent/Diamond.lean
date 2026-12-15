@@ -10,7 +10,7 @@ and the same timers (`Sorted.ext`). -/
 
 public section
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Kernel
 
 open Lynx
 
@@ -176,7 +176,7 @@ private theorem lookup_filter_ne {β : Type} (processId other : PID) (records : 
 private theorem lookup_insertRecord {β : Type} (processId other : PID) (process : β) (records : List (PID × β)) :
     (insertRecord processId process records).lookup other =
       if other = processId then some process else records.lookup other := by
-  simp only [insertRecord, Kernel.insertSorted_eq, Kernel.filter_eq]
+  simp only [insertRecord, Kernel.kernelInsertSorted_eq, Kernel.filter_eq]
   rw [lookup_insertSorted _ _ _ _ (by rw [lookup_filter_ne]; simp), lookup_filter_ne]
   by_cases equal : other = processId <;> simp [equal]
 
@@ -184,7 +184,7 @@ private theorem lookup_insertRecord {β : Type} (processId other : PID) (process
 private theorem State.record_set (state : State) (processId other : PID) (process : ProcessState) :
     (state.set processId process).record other =
       if other = processId then some process else state.record other := by
-  simp only [State.set, State.record, insertRecord, Kernel.insertSorted_eq, Kernel.lookup_eq, Kernel.filter_eq]
+  simp only [State.set, State.record, insertRecord, Kernel.kernelInsertSorted_eq, Kernel.lookup_eq, Kernel.filter_eq]
   rw [lookup_insertSorted _ _ _ _ (by rw [lookup_filter_ne]; simp), lookup_filter_ne]
   by_cases equal : other = processId <;> simp [equal]
 
@@ -216,12 +216,12 @@ private theorem Sorted.insertSorted {β : Type} {records : List (PID × β)} (so
     (processId : PID) (process : β) (missing : ∀ record ∈ records, record.1 ≠ processId) :
     Sorted (insertSorted processId process records) := by
   induction records with
-  | nil => simp [Sorted, Lynx.Concurrent.insertSorted]
+  | nil => simp [Sorted, Lynx.Concurrent.Kernel.insertSorted]
   | cons head rest ih =>
     obtain ⟨key, value⟩ := head
     have above := List.pairwise_cons.mp sorted
     have differ : key ≠ processId := missing (key, value) (by simp)
-    simp only [Lynx.Concurrent.insertSorted]
+    simp only [Lynx.Concurrent.Kernel.insertSorted]
     split
     · rename_i before
       refine List.pairwise_cons.mpr ⟨fun record mem => ?_, sorted⟩
@@ -242,7 +242,7 @@ private theorem Sorted.insertSorted {β : Type} {records : List (PID × β)} (so
 
 private theorem Sorted.insertRecord {β : Type} {records : List (PID × β)} (sorted : Sorted records)
     (processId : PID) (process : β) : Sorted (insertRecord processId process records) := by
-  simp only [Lynx.Concurrent.insertRecord, Kernel.insertSorted_eq, Kernel.filter_eq]
+  simp only [Lynx.Concurrent.Kernel.insertRecord, Kernel.kernelInsertSorted_eq, Kernel.filter_eq]
   exact (sorted.filter _).insertSorted _ _ fun record mem => by
     have := (List.mem_filter.mp mem).2
     simpa using this
@@ -250,8 +250,8 @@ private theorem Sorted.insertRecord {β : Type} {records : List (PID × β)} (so
 /-- Replacing the entries of two processes in sorted entries, in either order. -/
 private theorem Sorted.insertRecord_comm {β : Type} {records : List (PID × β)} (sorted : Sorted records)
     {processId other : PID} (differ : processId ≠ other) (process process' : β) :
-    Lynx.Concurrent.insertRecord processId process (Lynx.Concurrent.insertRecord other process' records) =
-      Lynx.Concurrent.insertRecord other process' (Lynx.Concurrent.insertRecord processId process records) :=
+    Lynx.Concurrent.Kernel.insertRecord processId process (Lynx.Concurrent.Kernel.insertRecord other process' records) =
+      Lynx.Concurrent.Kernel.insertRecord other process' (Lynx.Concurrent.Kernel.insertRecord processId process records) :=
   Sorted.ext (Sorted.insertRecord (Sorted.insertRecord sorted _ _) _ _)
     (Sorted.insertRecord (Sorted.insertRecord sorted _ _) _ _)
     fun key => by
@@ -271,22 +271,22 @@ private theorem Sorted.normalize {state : State} (sorted : Sorted state.processe
 /-! ### Every step keeps the records sorted and the time elapsed -/
 
 /-- A state whose records are sorted. -/
-private def State.Sorted (state : State) : Prop := Lynx.Concurrent.Sorted state.processes
+private def State.Sorted (state : State) : Prop := Lynx.Concurrent.Kernel.Sorted state.processes
 
 variable {elapsed : PID → Nat → Nat}
 
 /-- A state whose records, published states and lists keyed by reference are
 sorted, with the time elapsed when timers are canceled, which no step changes. -/
 private def State.Within (elapsed : PID → Nat → Nat) (state : State) : Prop :=
-  state.Sorted ∧ state.elapsed = elapsed ∧ Lynx.Concurrent.Sorted state.published ∧ state.RefsSorted
+  state.Sorted ∧ state.elapsed = elapsed ∧ Lynx.Concurrent.Kernel.Sorted state.published ∧ state.RefsSorted
 
 private theorem State.Within.set {state : State} (sorted : state.Within elapsed) (processId : PID) (process : ProcessState) :
     (state.set processId process).Within elapsed :=
-  ⟨Lynx.Concurrent.Sorted.insertRecord sorted.1 processId process, sorted.2⟩
+  ⟨Lynx.Concurrent.Kernel.Sorted.insertRecord sorted.1 processId process, sorted.2⟩
 
 private theorem State.Within.remove {state : State} (sorted : state.Within elapsed) (processId : PID) :
     (state.remove processId).Within elapsed := by
-  simp only [State.Within, State.remove, Kernel.filter_eq]; exact ⟨Lynx.Concurrent.Sorted.filter sorted.1 _, sorted.2⟩
+  simp only [State.Within, State.remove, Kernel.filter_eq]; exact ⟨Lynx.Concurrent.Kernel.Sorted.filter sorted.1 _, sorted.2⟩
 
 private theorem State.Within.modify {state : State} (sorted : state.Within elapsed) (processId : PID)
     (change : ProcessState → ProcessState) : (state.modify processId change).Within elapsed := by
@@ -295,7 +295,7 @@ private theorem State.Within.modify {state : State} (sorted : state.Within elaps
   · exact sorted
 
 private theorem State.Within.normalize {state : State} (sorted : state.Within elapsed) : state.normalize.Within elapsed :=
-  ⟨Lynx.Concurrent.Sorted.normalize sorted.1, sorted.2⟩
+  ⟨Lynx.Concurrent.Kernel.Sorted.normalize sorted.1, sorted.2⟩
 
 private theorem State.Within.timers {state : State} (sorted : state.Within elapsed) {timers : List Timer}
     (timersSorted : SortBy.Sorted (·.reference) refBefore timers) : ({ state with timers } : State).Within elapsed :=
@@ -326,7 +326,7 @@ private theorem State.Within.staged {state : State} (sorted : state.Within elaps
 
 private theorem State.Within.publish {state : State} (sorted : state.Within elapsed) (processId : PID)
     (published : Term) : (state.publish processId published).Within elapsed :=
-  ⟨sorted.1, sorted.2.1, Lynx.Concurrent.Sorted.insertRecord sorted.2.2.1 processId published, sorted.2.2.2⟩
+  ⟨sorted.1, sorted.2.1, Lynx.Concurrent.Kernel.Sorted.insertRecord sorted.2.2.1 processId published, sorted.2.2.2⟩
 
 private theorem State.Within.commit {state : State} (sorted : state.Within elapsed) : state.commit.Within elapsed := by
   unfold State.commit; split
@@ -691,7 +691,7 @@ private def Config.Within (elapsed : PID → Nat → Nat) : Config α → Prop
 
 private theorem State.Within.initial (env : Environment) (elapsed : PID → Nat → Nat) :
     (State.initial env elapsed).Within elapsed :=
-  ⟨by simp [State.Sorted, State.initial, Lynx.Concurrent.Sorted], rfl, by simp [State.initial, Lynx.Concurrent.Sorted],
+  ⟨by simp [State.Sorted, State.initial, Lynx.Concurrent.Kernel.Sorted], rfl, by simp [State.initial, Lynx.Concurrent.Kernel.Sorted],
     State.RefsSorted.initial env elapsed⟩
 
 /-- Every step keeps the records, the published states and the timers sorted,
@@ -753,7 +753,7 @@ private theorem Config.Within.run {config last : Config α} {events : List Event
 
 /-! ### Comparisons -/
 
-private theorem Signal.eq_of_identical {first second : Signal} (same : first.identical second = true) :
+private theorem _root_.Lynx.Concurrent.Signal.eq_of_identical {first second : Signal} (same : first.identical second = true) :
     first = second := by
   cases first <;> cases second <;>
     simp only [Signal.identical, Bool.and_eq_true, beq_iff_eq, Bool.false_eq_true] at same <;>
@@ -781,7 +781,7 @@ private theorem eq_of_optionIdentical {same : γ → γ → Bool}
   | none, none, _ => rfl
   | some _, none, equal | none, some _, equal => by simp [optionIdentical] at equal
 
-private theorem Entry.eq_of_identical {first second : Entry} (same : first.identical second = true) :
+private theorem _root_.Lynx.Concurrent.Entry.eq_of_identical {first second : Entry} (same : first.identical second = true) :
     first = second := by
   obtain ⟨source, signal⟩ := first
   obtain ⟨source', signal'⟩ := second
@@ -907,7 +907,7 @@ private theorem State.record_normalize {state : State} (sorted : state.Sorted) (
     state.normalize.record processId =
       ((state.record processId).map (state.normalizeRecord processId)).filter (!·.finished) := by
   simp only [State.normalize_eq, State.record, Kernel.map_eq, Kernel.filter_eq, Kernel.lookup_eq]
-  have mapped : Lynx.Concurrent.Sorted (state.processes.map fun record =>
+  have mapped : Lynx.Concurrent.Kernel.Sorted (state.processes.map fun record =>
       (record.1, state.normalizeRecord record.1 record.2)) := List.pairwise_map.mpr (sorted.imp id)
   rw [mapped.lookup_filter, lookup_map_snd]
 
@@ -964,10 +964,10 @@ private theorem State.normalizeRecord_normalize {state : State} (sorted : state.
       state.normalizeRecord processId process := by
   have gone := State.gone_normalize sorted
   have found : state.process processId = process := by
-    simp [State.process, State.record, Kernel.lookup_eq, Lynx.Concurrent.Sorted.lookup_of_mem sorted mem]
+    simp [State.process, State.record, Kernel.lookup_eq, Lynx.Concurrent.Kernel.Sorted.lookup_of_mem sorted mem]
   have found' : state.normalize.process processId = state.normalizeRecord processId process := by
     simp only [State.process, State.record_normalize sorted]
-    simp [State.record, Kernel.lookup_eq, Lynx.Concurrent.Sorted.lookup_of_mem sorted mem, Option.filter, kept]
+    simp [State.record, Kernel.lookup_eq, Lynx.Concurrent.Kernel.Sorted.lookup_of_mem sorted mem, Option.filter, kept]
   generalize normalized : state.normalize = next at gone found'
   unfold State.normalizeRecord
   cases exiting : process.exiting with
@@ -2450,4 +2450,4 @@ private theorem Config.commutes_of_fallback {state : State} {tasks : List (PID �
   simp only [Config.sameAfter, Bool.and_eq_true] at same
   rw [State.eq_of_identical same.2 (within₁.2.1.trans within₂.2.1.symm)]
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Kernel

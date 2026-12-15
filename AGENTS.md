@@ -42,9 +42,13 @@ names a function with its arity.
 Use Lean's `module` system. Outside the runtime, declarations are private
 unless deliberately marked `public`, and modules re-export only through
 deliberate `public import`s. `LynxTest/PublicApi.lean` snapshots those public
-declarations, so update it when they change. The concurrency model
-(`Lynx.Concurrent`) is public so the kernel can unfold it, and the snapshot
-only counts its declarations, except for those that are part of its interface.
+declarations, so update it when they change. What the kernel unfolds as it
+evaluates checks of runs, the concurrency model and its exploration, is public
+in `Lynx.Concurrent.Kernel` so the kernel can unfold it, and the snapshot only
+counts its declarations. Whatever proofs call or see stays in
+`Lynx.Concurrent`: events and what they carry, `Allowed`, traces and outcomes
+(`Trace`, `Ends`), and the proof APIs `Always` and `Invariably`. Laws are stated
+over traces and outcomes, so their statements never name a configuration.
 
 The runtime (`Lynx/Term*`) is instead public and exposed by default: each module
 opens with `@[expose] public section`, so every function translated code can call,
@@ -134,8 +138,8 @@ states it.
 ### Concurrency
 
 Processes are modeled by the labelled transition system in `Lynx/Concurrent.lean`
-(`Config`, `Step`, `State.request`). Laws over every run are proven by evaluating
-`Lynx.Concurrent.check` (`Lynx/Concurrent/Reduction.lean`), which explores with
+(`Lynx.Concurrent.Kernel`: `Config`, `Step`, `State.request`). Laws over every
+run are proven by evaluating `Kernel.check` (`Lynx/Concurrent/Reduction.lean`), which explores with
 sleep sets and forced steps (`checkSleep`, `Lynx/Concurrent/Commute.lean`),
 through variants that skip the configurations they checked already
 (`checkMemo` and `checkGuided`, `Lynx/Concurrent/Memo.lean`).

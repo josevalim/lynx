@@ -25,7 +25,7 @@ namespace Lynx.Servers
 -- Memoization compares and hashes terms as written.
 attribute [local instance] Lynx.Term.decEqWritten Lynx.Term.hashableWritten
 
-open Lynx Lynx.Concurrent
+open Lynx Lynx.Concurrent Lynx.Concurrent.Kernel
 
 /-- Whether an invariant holds of a state, as it returned `true`, or `none`
 when the search cannot tell, as it ran out of call depth. -/
@@ -112,7 +112,7 @@ private def turning (pid : PID) : List Event → Bool
 
 /-- Whether a server waits for a message in its loop, with none queued or in
 its mailbox, rather than in a receive of a callback. -/
-private def waiting (state : State) (tasks : List (PID × Concurrent.Task Term)) (events : List Event)
+private def waiting (state : State) (tasks : List (PID × Concurrent.Kernel.Task Term)) (events : List Event)
     (pid : PID) : Bool :=
   match tasks.lookup pid with
   | some ⟨.receive .., _, none, _⟩ =>
@@ -137,7 +137,7 @@ private def seeAt (config : Config Term) (events : List Event) (check : Check) (
     match events with
     | .receive receiver sender message :: earlier =>
       if receiver == pid && seen.messageCount < seenCap &&
-          !seen.messages.any (fun (known, _) => Concurrent.Same.sender known.1 sender &&
+          !seen.messages.any (fun (known, _) => Concurrent.Kernel.Same.sender known.1 sender &&
             Term.same known.2 message) then
         { seen with messages := ((sender, message), received pid earlier) :: seen.messages,
                     messageCount := seen.messageCount + 1 }
@@ -458,7 +458,7 @@ section Progress
 
 attribute [local instance high] Kernel.pidBEq
 
-open Lynx.Concurrent.Closure (Edge Fixed)
+open Lynx.Concurrent.Kernel.Closure (Edge Fixed)
 
 /-- The shortest path of a graph from `source` to `target`, of at least one
 edge: the nodes after `source`. -/
@@ -484,7 +484,7 @@ private def shortestPath {α : Type} [BEq α] [Hashable α] (successors : α →
   search {} 10000000 [source] []
 
 /-- Follow, from a configuration, one edge for each choice of `picks`: the
-first step whose edge (`Lynx.Concurrent.Closure.edgeOf`) the choice accepts,
+first step whose edge (`Lynx.Concurrent.Kernel.Closure.edgeOf`) the choice accepts,
 and the forced steps of its chain. Gives the events of the steps and where
 they end, unless a choice accepts none. -/
 private def replay (fixed : Fixed) (seen : Std.HashMap Canonical.Key Nat) :
@@ -613,7 +613,7 @@ not settled, and that state. -/
 private def unsettledServer (config : Config Term) : Option (PID × Term) := markedServer unsettledArgument config
 
 /-- The process and the state of the first step of `events` that starts a
-turn with a state that has not settled (`Lynx.Concurrent.Event.unsettled`). -/
+turn with a state that has not settled (`Lynx.Concurrent.Kernel.Event.unsettled`). -/
 private def unsettledStep (events : List Event) : Option (PID × Term) :=
   events.findSome? fun event =>
     if event.unsettled then
@@ -686,7 +686,7 @@ private def endingRun (computation : Result Term) (accept stuck : Config Term �
                   | none => lapsingServer reached)
             | _, _ => none
 
-/-- Why the progress check of a law (`Lynx.Concurrent.Closure.progressCheck`),
+/-- Why the progress check of a law (`Lynx.Concurrent.Kernel.Closure.progressCheck`),
 given the same arguments, does not find that every client progresses, and,
 with `settle`, that every fair path is, from some point on, where every
 server's state has settled, and with `recur`, that no server stays in states

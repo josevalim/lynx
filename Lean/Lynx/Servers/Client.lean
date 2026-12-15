@@ -99,7 +99,7 @@ returns `{stop, Reason, State}`, whatever the reason: record the state the
 client exits with, marked (`done`), then exit with `reason`, which the
 processes linked to it or monitoring it see. Recording is a step of the client
 alone, and a process publishes the state it recorded as it ends
-(`Concurrent.Task.returned`), so it takes no step that interleaves with
+(`Concurrent.Kernel.Task.returned`), so it takes no step that interleaves with
 others. A client that raises, returns something else from a turn, or exits in
 the middle of one, records no `done` state, so its run does not settle. -/
 @[expose] def exit (state reason : Term) : Result :=
@@ -171,14 +171,14 @@ then exit with reason `normal`. -/
   .request (.iterate turns (.tuple #[.integer turns, state])) (turn callbacks (turns + 1))
 
 /-- Take any number of turns from `state`, as many as `fuel` turns of a loop,
-or as the run sets (`Lynx.Concurrent.Loop.top`), stopping before any of them
+or as the run sets (`Lynx.Concurrent.Kernel.Loop.top`), stopping before any of them
 by choice (`turn`). -/
 @[expose] def loopForever (callbacks : Callbacks) (state : Term) (fuel : Nat) : Result :=
   .request (.iterate fuel (.tuple #[.atom "infinity", state])) (turn callbacks (fuel + 1))
 
 /-- Run a client in the calling process, from the servers' map, its argument
 and its budget of turns. With `unlimited`, it takes any number of turns,
-`turns` or as many as the run sets (`Lynx.Concurrent.Loop.top`). A module that
+`turns` or as many as the run sets (`Lynx.Concurrent.Kernel.Loop.top`). A module that
 does not define a callback raises `undef` once it is called. -/
 @[expose] def run (callbacks : Callbacks) (servers argument : Term) (turns : Nat)
     (unlimited : Bool := false) : Result := do

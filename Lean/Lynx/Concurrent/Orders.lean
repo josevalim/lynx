@@ -11,7 +11,7 @@ sorts them again (`sortRecords`, `sortPids`, `SortBy.sort`). -/
 
 public section
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Kernel
 
 open Lynx
 
@@ -277,4 +277,4 @@ theorem find?_sortRecords {β : Type} (processId : PID) (entries : List (PID × 
       entries.find? (fun entry => Kernel.pidEq entry.1 processId) :=
   SortBy.find?_sort pidBefore_order processId entries
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Kernel
