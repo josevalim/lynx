@@ -172,10 +172,9 @@ defmodule TwoPhaseCommitProofsTest do
     # `committed` while another carries `aborted`. The proof
     # (two_phase_commit/postlude) shows what each process guarantees of its own
     # events, and derives the law from the messages between them.
-    server_law consistent_any,
+    unbounded_server_law consistent_any,
       servers: [tm: {TransactionManager, instances}],
       clients: [rms: {ResourceManager, nil}],
-      bound: :infinity,
       always: consistent?(clients.rms),
       proof: ~LEAN"""
       intro depth turns instances

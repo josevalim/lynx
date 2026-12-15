@@ -426,16 +426,15 @@ defmodule Lynx.Case do
 
     * `:bound` (required) — controls how many turns and client instances are
       verified. Evaluated at compile time (so it cannot reference law
-      arguments). Accepts three forms, each detailed in its own section below:
+      arguments). Accepts two forms, each detailed in its own section below:
 
         * `[turns: k, instances: n]` — finite turns and instances, exploring
           every run to completion.
         * `[turns: :infinity, instances: n]` — any number of turns for `n`
           instances per role, checking safety, deadlock freedom, and the
           progress of every client (see "Progress and fairness" below).
-        * `:infinity` — any number of turns, instances, and call depth, proving
-          `:invariants` by manual induction.
 
+      For any number of clients, see `unbounded_server_law/2`.
 
     * `:invariants` (optional) — a keyword list mapping server names to boolean
       expressions over that server's `state`, its `history` (when `:history` is
@@ -482,14 +481,6 @@ defmodule Lynx.Case do
       on its own, not necessarily at the same time. See "Unbounded turns and
       history".
 
-    * `:always` (optional, `bound: :infinity` only) — a boolean expression
-      over `servers` and `clients` that holds at every point of every run,
-      of the states each server and client last carried: what a server's
-      callback last returned, and what a client's turn last started with,
-      what it last recorded with `Lynx.Client.update/1`, or what its last
-      turn ended with. Processes that carried no state yet are left out. See
-      "Relating processes with `:always`"
-
   ## Execution model
 
   Each server law runs under a root process that:
@@ -532,11 +523,14 @@ defmodule Lynx.Case do
 
   ## Types of server laws
 
-  Broadly speaking, there are three types of server laws:
+  Broadly speaking, there are two types of server laws:
 
     * Bounded turns and instances (`bound: [turns: k, instances: n]`)
     * Unbounded turns (`bound: [turns: :infinity, instances: n]`)
-    * Unbounded clients and turns (`bound: :infinity`)
+
+  Both check a given number of clients, and `lynx_check` proves them. A law
+  for any number of clients is an `unbounded_server_law/2`, which you prove
+  yourself.
 
   Our shop example used bounded turns and instances. That's a classical
   bounded model checker, where laws state `:invariants`, checked on every
@@ -807,13 +801,87 @@ defmodule Lynx.Case do
       than as a `GenServer` spends call `depth` on every message and fails once
       it exceeds the depth limit
 
-  ## Unbounded clients and turns
+  ## Executable definition
 
-  With `bound: :infinity`, the law quantifies over any number of client
-  instances per role, any number of turns, and any call depth, for all law
-  arguments admitted by `:requires`. It states `:invariants` over the server
-  state in every run, and `:always`, which may relate the states of several
-  servers and clients.
+  Like `law/2`, `server_law/2` also defines a public function `name/n`, though
+  it currently raises instead of emulating a run.
+  '''
+  defmacro server_law(call, opts) do
+    if Keyword.keyword?(opts) do
+      if Keyword.get(opts, :bound) == :infinity do
+        compile_error!(
+          __CALLER__,
+          "server law cannot be bound: :infinity, use unbounded_server_law/2 " <>
+            "for any number of clients and turns"
+        )
+      end
+
+      if Keyword.has_key?(opts, :always) do
+        compile_error!(
+          __CALLER__,
+          "server law does not accept :always, use unbounded_server_law/2"
+        )
+      end
+    end
+
+    {law, data, definition} = server_law_definition(__CALLER__, call, opts)
+
+    quote do
+      # A bound computed in the module body, rather than written out.
+      if unquote(Keyword.get(opts, :bound)) == :infinity do
+        raise ArgumentError,
+              "server law cannot be bound: :infinity, use unbounded_server_law/2 " <>
+                "for any number of clients and turns"
+      end
+
+      unquote(law_quote(law, data, definition))
+    end
+  end
+
+  @unbounded_law_options [:servers, :clients, :invariants, :always, :requires, :proof]
+
+  @doc ~S'''
+  Defines a law over servers (`GenServer`) and clients (`Lynx.Client`) for
+  any number of clients, each taking any number of turns.
+
+  Where `server_law/2` checks a given number of clients, exploring their
+  runs, an unbounded server law states what holds in every run however many
+  clients run, each taking any number of turns, at any call depth, for all
+  law arguments `:requires` admits, and you prove it, by induction over runs,
+  with the proof APIs below. A `server_law/2` with the same servers and clients can check it
+  first at small bounds.
+
+      unbounded_server_law consistent_any,
+        servers: [tm: {TransactionManager, instances}],
+        clients: [rms: {ResourceManager, nil}],
+        always: consistent?(clients.rms),
+        proof: ~LEAN"""
+        intro depth turns instances
+        exact TwoPhaseCommit.always_consistent _ turns instances
+        """
+
+  ## Options
+
+  Each option may be given at most once.
+
+    * `:servers` and `:clients` (required) — as in `server_law/2`, where
+      `instances` is the number of clients of each role, which the law
+      quantifies over
+
+    * `:invariants` (optional) — as in `server_law/2`, over each server's
+      `state` and the law's arguments
+
+    * `:always` (optional) — a boolean expression over `servers` and
+      `clients` that holds at every point of every run, of the states each
+      server and client last carried: what a server's callback last
+      returned, and what a client's turn last started with, what it last
+      recorded with `Lynx.Client.update/1`, or what its last turn ended
+      with. Processes that carried no state yet are left out. See "Relating
+      processes with `:always`"
+
+    * `:requires` and `:proof` — as in `law/2`
+
+  ## Proofs
 
   Rather than exploring states, servers record their states and the proof is
   written manually by induction over runs. This requires significantly more
@@ -1178,11 +1246,25 @@ defmodule Lynx.Case do
 
   ## Executable definition
 
-  Like `law/2`, `server_law/2` also defines a public function `name/n`, though
-  it currently raises instead of emulating a run.
+  Like `law/2`, `unbounded_server_law/2` also defines a public function
+  `name/n`, though it currently raises instead of emulating a run.
   '''
-  defmacro server_law(call, opts) do
-    {law, data, definition} = server_law_definition(__CALLER__, call, opts)
+  defmacro unbounded_server_law(call, opts) do
+    if not Keyword.keyword?(opts) do
+      compile_error!(__CALLER__, "law options must be a keyword list")
+    end
+
+    if Keyword.has_key?(opts, :bound) do
+      compile_error!(__CALLER__, "unbounded server law takes no :bound, as it holds for any")
+    end
+
+    for key <- Keyword.keys(opts), key not in @unbounded_law_options do
+      compile_error!(__CALLER__, "unknown unbounded server law option #{inspect(key)}")
+    end
+
+    {law, data, definition} =
+      server_law_definition(__CALLER__, call, opts ++ [bound: :infinity])
+
     law_quote(law, data, definition)
   end
 

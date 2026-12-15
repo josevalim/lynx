@@ -64,19 +64,32 @@ started or ask your coding agent to run `mix help Lynx`.
     a given outcome in a concurrent program is possible within one of its executions
     (instead of all of its executions) by using `reaches:` instead of `ensures:`
 
-  * **Servers** (aka model checking) - `server_law` checks GenServers together
-    with the clients that use them. Bounded laws define a number of clients and
-    of turns and can check invariants and final states of every run. A law with
-    any number of turns checks that every point of every run is safe and that
-    no run gets stuck. Unbounded laws states invariants of the servers' states
-    over any number of clients and turns via proofs
-
   * **Profiling** - `LYNX_DEBUG=lean` reports the time each module and law takes
     to verify, and translated sources can be profiled with Lean's built-in profiler
     or [leanprof](https://github.com/unbalancedparentheses/leanprof)
 
   * **Independent checks** - `LYNX_EXPORT` exports the elaborated proofs, so
     they can be checked again by the independent checkers bundled with Lean
+
+Lynx also supports model checking GenServers together with the clients that
+use them, under the following strategies:
+
+  * **Bounded clients and turns** (`server_law`) - explores every run of `n`
+    clients of each role, taking up to `k` turns each, checking invariants
+    at every step and the final states (`:ensures`), or that some run reaches
+    an outcome (`:reaches`). Checked automatically `lynx_check` and
+    `lynx_counterexample`
+
+  * **Bounded clients, unbounded turns** (`server_law`) - checks that every point
+    of every run is safe, however long the clients run, that no run gets stuck,
+    and that   every client progresses. It may also state liveness properties
+    (`:eventually_always` and `:infinitely_often`). Also checked automatically
+    with `lynx_check`, although evaluated in compiled code (`trust: :native`)
+
+  * **Unbounded clients and turns** (`unbounded_server_law`) - states invariants
+    of the servers, and properties relating the states of servers and clients
+    (`:always`),   for any number of clients, each taking any number of turns.
+    Proved by induction over runs
 
 ## Examples
 

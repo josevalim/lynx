@@ -519,7 +519,8 @@ defmodule Lynx.TranslationTest do
         |> Map.delete(:ensures)
         |> Map.merge(%{name: {:always, [Lynx.var(:n)]}, bound: :infinity, always: :ensures})
 
-      files = translation |> Translation.verify(:laws, [instances, always]) |> Translation.assemble()
+      files =
+        translation |> Translation.verify(:laws, [instances, always]) |> Translation.assemble()
 
       assert [
                %{
