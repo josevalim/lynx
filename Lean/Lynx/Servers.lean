@@ -1,6 +1,7 @@
 module
 
 public import Lynx.Servers.GenServer
+public import Lynx.Servers.GenStatem
 public import Lynx.Servers.Client
 public import Lynx.Concurrent.Reduction
 
@@ -24,6 +25,12 @@ structure Server where
   callbacks : GenServer.Callbacks
   argument : Term
 
+/-- A member of a law's servers: either a `GenServer` (`Server`) or a
+`gen_statem` (`GenStatem.Spec`). -/
+inductive Member where
+  | genServer (server : Server)
+  | genStatem (server : GenStatem.Spec)
+
 /-- A role of the law's clients: its name, the callbacks of its module, and the
 argument of each instance's `init/2`. -/
 structure Role where
@@ -33,6 +40,19 @@ structure Role where
 
 /-! The steps of the root are public and exposed, as are those of servers, so
 that proofs about laws can evaluate them. -/
+
+/-- The name of a server member. -/
+@[expose] def Member.name : Member → Term
+  | .genServer server => server.name
+  | .genStatem server => server.name
+
+/-- Apply a law's publishing and history settings to a member's callbacks. -/
+@[expose] def Member.configure (publishes histories : Bool)
+    (collector : Option GenServer.Collector) : Member → Member
+  | .genServer server =>
+    .genServer { server with callbacks := { server.callbacks with publishes, histories, collector } }
+  | .genStatem server =>
+    .genStatem { server with callbacks := { server.callbacks with publishes, histories, collector } }
 
 /-- Start the servers in order, linked to the root, as `GenServer.start_link/2`
 does, returning each name with its pid. A server that does not start fails the
@@ -46,6 +66,25 @@ run with `{badmatch, Return}`. -/
       let started ← startServers dispatcher servers
       .ok ((server.name, pid) :: started)
     | returned => .error (.error (.tuple #[.atom "badmatch", returned]))
+
+/-- Start the server members in order, linked to the root, returning each name
+with its pid. A member that does not start fails the run with
+`{badmatch, Return}`. -/
+@[expose] def startMembers (dispatcher : Dispatcher) : List Member →
+    Result (List (Term × Term))
+  | [] => .ok []
+  | member :: members =>
+    let starting := match member with
+      | .genServer server =>
+        GenServer.start dispatcher server.module server.callbacks server.argument
+      | .genStatem server =>
+        GenStatem.start dispatcher server.module server.callbacks server.argument
+    do
+      match ← starting with
+      | .tuple ⟨[.atom "ok", pid]⟩ => do
+        let started ← startMembers dispatcher members
+        .ok ((member.name, pid) :: started)
+      | returned => .error (.error (.tuple #[.atom "badmatch", returned]))
 
 /-- Spawn `count` instances of a role, not linked to the root, returning their
 pids. They take `unlimited` turns or not (`Client.run`). -/
@@ -210,6 +249,25 @@ them, failing with `{lynx_pids, Pids}`. -/
   let servers := Concurrent.Kernel.map (fun server =>
       { server with callbacks := { server.callbacks with publishes, histories, collector } }) servers
   let started ← startServers dispatcher servers
+  -- Clients record the state they end with.
+  let spawned ← spawnRoles (.map started) turns instances unlimited roles
+  -- The checks were given the pids the root predicted.
+  let actual := Term.tuple #[GenServer.list (Concurrent.Kernel.map (·.2) started), pidList spawned]
+  let expected := Term.tuple #[pidList serverPids, pidList clientPids]
+  if publishes && !Term.equalExact (Term.fuel actual expected) actual expected then
+    .error (.error (.tuple #[.atom "lynx_pids", actual]))
+  else idle
+
+/-- Run a law's server members (`GenServer` and/or `gen_statem`) and clients,
+mirroring `root` with `Member` entries so every bounded and unbounded law check
+applies uniformly to both behaviours. -/
+@[expose] def rootOf (dispatcher : Dispatcher) (members : List Member) (roles : List Role)
+    (turns instances : Nat) (publishes : Bool) (unlimited : Bool := false) (histories : Bool := false)
+    (collector : Option GenServer.Collector := none) : Result := do
+  let serverPids := serverPids (Concurrent.Kernel.map Member.name members)
+  let clientPids := clientPids members.length (Concurrent.Kernel.map (·.name) roles) instances
+  let members := Concurrent.Kernel.map (Member.configure publishes histories collector) members
+  let started ← startMembers dispatcher members
   -- Clients record the state they end with.
   let spawned ← spawnRoles (.map started) turns instances unlimited roles
   -- The checks were given the pids the root predicted.
