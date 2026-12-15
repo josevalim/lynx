@@ -21,7 +21,7 @@ import all Lynx.Concurrent.Closure.Core
 steps, which every other step commutes with or absorbs
 (`Lynx/Concurrent/Forced.lean`). -/
 
-namespace Lynx.Concurrent.Closure
+namespace Lynx.Concurrent.Kernel.Closure
 
 universe u v
 
@@ -1653,4 +1653,4 @@ theorem closed_sound_uncanceled {groups : List (List Nat)} {computation : Result
           simp [Config.uncanceled, this] at accepted
         · simp [Config.uncanceled] at accepted
 
-end Lynx.Concurrent.Closure
+end Lynx.Concurrent.Kernel.Closure

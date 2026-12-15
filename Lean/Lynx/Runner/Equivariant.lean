@@ -134,7 +134,7 @@ private meta partial def reduceSide (e : Expr) (top := true) : MetaM Expr := do
 private meta def renamerFor? (ρ type : Expr) : MetaM (Option Expr) := do
   let type ← whnfR type
   if type.isConstOf ``Lynx.Term then return some (← mkAppM ``Lynx.Term.rename #[ρ])
-  if type.isConstOf ``Lynx.Exception then return some (← mkAppM ``Lynx.Concurrent.Renaming.exception #[ρ])
+  if type.isConstOf ``Lynx.Exception then return some (← mkAppM ``Lynx.Concurrent.Kernel.Renaming.exception #[ρ])
   if type.isAppOfArity ``List 1 then
     let elem ← whnfR type.appArg!
     if elem.isConstOf ``Lynx.Term then return some (← mkAppM ``Lynx.Term.renameList #[ρ])
@@ -170,7 +170,7 @@ private meta def sigma (ρ : Expr) (e : Expr) (owner? : Option Expr := none) : W
     else if let some owner := owner? then
       if (← whnfR (← f.getType)).isConstOf ``Lynx.Environment then
         source := source.push (.fvar f)
-        target := target.push (mkApp3 (mkConst ``Lynx.Concurrent.Renaming.envOf) ρ owner (.fvar f))
+        target := target.push (mkApp3 (mkConst ``Lynx.Concurrent.Kernel.Renaming.envOf) ρ owner (.fvar f))
   return e.replaceFVars source target
 
 /-- Reduce the head by beta steps, stopping at the fall-through combinator, as
@@ -261,7 +261,7 @@ meta def lemmas : MetaM SimpTheorems := do
     ``Lynx.Concurrent.Equivariant.find?_renameEntries, ``Lynx.Concurrent.Equivariant.filter_renameEntries,
     ``Lynx.Concurrent.Equivariant.mapLookup_rename, ``Lynx.Concurrent.Equivariant.mapLookup_rename_atom,
     ``Lynx.Concurrent.Equivariant.request_choose, ``Lynx.Concurrent.Equivariant.envOf_currentPid,
-    ``Lynx.Concurrent.Renaming.name_pidEq, ``Lynx.Concurrent.Renaming.ref_pidEq,
+    ``Lynx.Concurrent.Kernel.Renaming.name_pidEq, ``Lynx.Concurrent.Kernel.Renaming.ref_pidEq,
     ``Lynx.Concurrent.Equivariant.mapPut_rename,
     ``Lynx.Concurrent.Equivariant.mapPutAll_rename, ``Lynx.Concurrent.Equivariant.renameEntries_reverse,
     ``Lynx.Concurrent.Equivariant.getMapKeys_rename, ``Lynx.Concurrent.Equivariant.isMember_rename,
@@ -319,7 +319,7 @@ private meta def callLemmas (e : Expr) : MetaM SimpTheorems := do
       let applied ← match result.proof? with
         | some eq => mkEqMP eq applied
         | none => mkExpectedTypeHint applied result.expr
-      let renamings ← xs.filterM fun x => return (← whnfR (← inferType x)).isConstOf ``Lynx.Concurrent.Renaming
+      let renamings ← xs.filterM fun x => return (← whnfR (← inferType x)).isConstOf ``Lynx.Concurrent.Kernel.Renaming
       let inverted := !renamings.any fun ρ => lhs.containsFVar ρ.fvarId!
       return some (← mkLambdaFVars xs applied, inverted)
   for name in e.getUsedConstants do
@@ -460,8 +460,8 @@ private meta partial def relateEq (g : MVarId) : WalkM Unit := g.withContext do
   let some g := rest | return
   -- Library terms, as the lists a server builds, by their `@[simp]` renaming
   -- lemmas, and exceptions by their renaming.
-  let thms ← (← getSimpTheorems).addDeclToUnfold ``Lynx.Concurrent.Renaming.exception
-  let thms ← thms.addDeclToUnfold ``Lynx.Concurrent.Renaming.request
+  let thms ← (← getSimpTheorems).addDeclToUnfold ``Lynx.Concurrent.Kernel.Renaming.exception
+  let thms ← thms.addDeclToUnfold ``Lynx.Concurrent.Kernel.Renaming.request
   let ctx ← Simp.mkContext (simpTheorems := #[thms, ← lemmas]) (congrTheorems := ← getSimpCongrTheorems)
   if let (none, _) ← simpTarget g ctx then return
   throwError "lynx_injected_equivariant: cannot relate{indentExpr tgt}"
@@ -523,7 +523,7 @@ private meta partial def walk (g : MVarId) : WalkM Unit := g.withContext do
       return g
     return ← walk g
   -- A side condition the context has, as the renamed environment fitting.
-  if tgt.isAppOf ``Lynx.Concurrent.Renaming.EnvFits then
+  if tgt.isAppOf ``Lynx.Concurrent.Kernel.Renaming.EnvFits then
     for decl in ← getLCtx do
       if ← isDefEq decl.type tgt then g.assign decl.toExpr; return
     throwError "lynx_injected_equivariant: no hypothesis for{indentExpr tgt}"
@@ -654,7 +654,7 @@ private meta partial def walk (g : MVarId) : WalkM Unit := g.withContext do
         -- A spawned child's PID is renamed as a name.
         if name == ``Lynx.Result.schedule && (← g.getType).isForall && some g == gs.getLast? then
           let (pid, g) ← g.intro1
-          pair pid (mkApp2 (mkConst ``Lynx.Concurrent.Renaming.name) (rhoOf tgt) (.fvar pid))
+          pair pid (mkApp2 (mkConst ``Lynx.Concurrent.Kernel.Renaming.name) (rhoOf tgt) (.fvar pid))
           walk g
         else walk g
     return
@@ -757,8 +757,8 @@ private meta partial def armStatement (tgt a a' : Expr) : WalkM Expr := do
     for x in xs do
       let ty ← inferType x
       if ← isProp ty then
-        for (ctor, renamer) in [(``Lynx.Term.pid, ``Lynx.Concurrent.Renaming.name),
-            (``Lynx.Term.reference, ``Lynx.Concurrent.Renaming.ref)] do
+        for (ctor, renamer) in [(``Lynx.Term.pid, ``Lynx.Concurrent.Kernel.Renaming.name),
+            (``Lynx.Term.reference, ``Lynx.Concurrent.Kernel.Renaming.ref)] do
           for app in appsOf ctor ty do
             let f := app.appArg!.fvarId!
             unless names.any (·.1 == f) do
@@ -849,8 +849,8 @@ private meta partial def splitMajor (g : MVarId) (L : Expr) : WalkM Unit := g.wi
       if let some (e : Expr) := sg.fields[0]? then
         if e.isFVar then
           let renamed ← sg.mvarId.withContext do
-            mkAppM (if sg.ctorName == ``Lynx.Term.pid then ``Lynx.Concurrent.Renaming.name
-              else ``Lynx.Concurrent.Renaming.ref) #[ρ, e]
+            mkAppM (if sg.ctorName == ``Lynx.Term.pid then ``Lynx.Concurrent.Kernel.Renaming.name
+              else ``Lynx.Concurrent.Kernel.Renaming.ref) #[ρ, e]
           pair e.fvarId! renamed
     walk sg.mvarId
 
@@ -1061,7 +1061,7 @@ meta def prove (g : MVarId) : MetaM Unit := do
     unless original.getAppFn.isConst && original.getAppFn == renamed.getAppFn do return g
     -- The renaming of the statement, the first variable of its type.
     let some ρ ← (← getLCtx).findDeclM? fun decl => do
-        return if (← whnfR decl.type).isConstOf ``Lynx.Concurrent.Renaming then some decl.toExpr else none
+        return if (← whnfR decl.type).isConstOf ``Lynx.Concurrent.Kernel.Renaming then some decl.toExpr else none
       | return g
     let some trel ← observing? (mkAppM ``Lynx.Concurrent.Equivariant.TRel #[ρ, original, renamed]) | return g
     unless ← isDefEq trel tgt do return g
@@ -1130,7 +1130,7 @@ type renaming applies to renamed on one side, dispatchers assumed equivariant,
 and the result related as `Rel`, `XRel`, or renamed. -/
 public meta def statement? (f : Expr) : MetaM (Option Expr) := do
   let fType ← inferType f
-  withLocalDeclD `ρ (mkConst ``Lynx.Concurrent.Renaming) fun ρ =>
+  withLocalDeclD `ρ (mkConst ``Lynx.Concurrent.Kernel.Renaming) fun ρ =>
   withLocalDeclD `owner (mkConst ``Lynx.PID) fun owner =>
   forallTelescopeReducing fType fun args result => do
     let result ← whnfR result
@@ -1324,7 +1324,7 @@ private meta def kernelGaps (roots : Array Name) : MetaM (NameSet × NameSet) :=
   return (hidden, wellFounded)
 
 /-- The checks the kernel evaluates for laws over every run. -/
-private meta def kernelChecks : Array Name := #[`Lynx.Concurrent.check, `Lynx.Concurrent.checkGuidedTerm]
+private meta def kernelChecks : Array Name := #[`Lynx.Concurrent.Kernel.check, `Lynx.Concurrent.Kernel.checkGuidedTerm]
 
 /-- State and prove `f.equivariant`, by `lynx_injected_equivariant`, for every
 function translated code calls (`builtins`) that has no equivariance lemma

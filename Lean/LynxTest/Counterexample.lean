@@ -51,7 +51,7 @@ error: Found a schedule where the program returns timeout:
   5. <0.1> exits with normal
 -/
 #guard_msgs in
-example : Concurrent.check (hello ·.outcome) 32 (.start {} race) = true := by
+example : Concurrent.Kernel.check (hello ·.outcome) 32 (.start {} race) = true := by
   lynx_counterexample
   cbv
 
@@ -65,7 +65,7 @@ error: Found a schedule where the program returns timeout:
 where elapsed = fun _ _ => 0
 -/
 #guard_msgs in
-example : Concurrent.Checked (hello ·.outcome) 32 race := by
+example : Concurrent.Kernel.Checked (hello ·.outcome) 32 race := by
   lynx_counterexample
   lynx_check
 
@@ -79,7 +79,7 @@ private def twoTurns : Result :=
 error: Found a schedule where the program leaves <0> blocked, <0> waiting forever as its loop ran out of turns (a server's loop has as many as the call depth):
 -/
 #guard_msgs in
-example : Concurrent.check (·.outcome matches .ok _) 32 (.start {} twoTurns) = true := by
+example : Concurrent.Kernel.check (·.outcome matches .ok _) 32 (.start {} twoTurns) = true := by
   lynx_counterexample
   cbv
 
@@ -95,18 +95,18 @@ example : ∃ depth : Nat, Lynx.reachable (Lynx.apply returnsFalse [] depth) (.o
   lynx_counterexample
 
 /-- Locals a tactic introduced are in the search's context. -/
-example : ∀ elapsed, Concurrent.check (answered ·.outcome) 32 (.start {} race elapsed) = true := by
+example : ∀ elapsed, Concurrent.Kernel.check (answered ·.outcome) 32 (.start {} race elapsed) = true := by
   intro elapsed
   lynx_counterexample
   lynx_concurrent_kernel
 
 /-- Without a counterexample, a `Checked` goal is left as it is. -/
-example : Concurrent.Checked (answered ·.outcome) 32 race := by
+example : Concurrent.Kernel.Checked (answered ·.outcome) 32 race := by
   lynx_counterexample
   lynx_check
 
 /-- Without a counterexample, the goal is left for the kernel to prove. -/
-example : Concurrent.check (answered ·.outcome) 32 (.start {} race) = true := by
+example : Concurrent.Kernel.check (answered ·.outcome) 32 (.start {} race) = true := by
   lynx_counterexample
   cbv
 
@@ -116,7 +116,7 @@ error: Found a schedule that takes more than 4 steps; increase the depth:
   2. <0> times out waiting for a message
 -/
 #guard_msgs in
-example : Concurrent.check (answered ·.outcome) 4 (.start {} race) = true := by
+example : Concurrent.Kernel.check (answered ·.outcome) 4 (.start {} race) = true := by
   lynx_counterexample
   cbv
 
@@ -136,20 +136,20 @@ error: Found a schedule where the program returns timeout:
 where depth = 0
 -/
 #guard_msgs in
-example (depth : Nat) : Concurrent.check (hello ·.outcome) 32 (.start {} (deep (depth + 1))) = true := by
+example (depth : Nat) : Concurrent.Kernel.check (hello ·.outcome) 32 (.start {} (deep (depth + 1))) = true := by
   lynx_counterexample
   sorry
 
 /-- Kernel evaluation proves a check, with the call depth and the time elapsed
 when timers are canceled free. -/
 example (depth : Nat) (elapsed : PID → Nat → Nat) :
-    Concurrent.check (answered ·.outcome) 32 (.start {} (deep (depth + 1)) elapsed) = true := by
+    Concurrent.Kernel.check (answered ·.outcome) 32 (.start {} (deep (depth + 1)) elapsed) = true := by
   lynx_concurrent_kernel
 
 /-- Let-bound locals are unfolded in the auxiliary theorem rather than passed to it. -/
 example (depth : Nat) (elapsed : PID → Nat → Nat) :
     let calls := depth + 1
-    Concurrent.check (answered ·.outcome) 32 (.start {} (deep calls) elapsed) = true := by
+    Concurrent.Kernel.check (answered ·.outcome) 32 (.start {} (deep calls) elapsed) = true := by
   intro calls
   lynx_concurrent_kernel
 
@@ -170,7 +170,7 @@ example : (match Erlang.erlang.«=:=/2» (.map [(.atom "b", .integer 2), (.atom 
 /-- error: lynx_counterexample runs closed programs, but this one depends on [message] -/
 #guard_msgs in
 example (message : Term) :
-    Concurrent.check (hello ·.outcome) 32 (.start {} (pure message : Result)) = true := by
+    Concurrent.Kernel.check (hello ·.outcome) 32 (.start {} (pure message : Result)) = true := by
   lynx_counterexample
   sorry
 
@@ -185,7 +185,7 @@ Runs explored did not return because:
   - the depth ran out, as each receive and each call of a function value takes one level; prove the law at a larger depth
 -/
 #guard_msgs in
-example : Concurrent.check (hello ·.outcome) 32 (.start {} shallow) = true := by
+example : Concurrent.Kernel.check (hello ·.outcome) 32 (.start {} shallow) = true := by
   lynx_counterexample
   cbv
 
@@ -196,7 +196,7 @@ Runs explored did not return because:
   - the depth ran out, as each receive and each call of a function value takes one level; prove the law at a larger depth
 -/
 #guard_msgs in
-example : Concurrent.check (hello ·.outcome) 32 (.start {} shallow) = true := by
+example : Concurrent.Kernel.check (hello ·.outcome) 32 (.start {} shallow) = true := by
   lynx_counterexample
   cbv
 
@@ -207,7 +207,7 @@ Runs explored did not return because:
   - cut off Kernel.inspect/1
 -/
 #guard_msgs in
-example : Concurrent.check (hello ·.outcome) 32
+example : Concurrent.Kernel.check (hello ·.outcome) 32
     (.start {} (.get fun _ => Result.ofExcept (Except.cutoff "Kernel.inspect/1"))) = true := by
   lynx_counterexample
   cbv

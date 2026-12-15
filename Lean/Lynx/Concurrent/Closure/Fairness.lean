@@ -33,14 +33,14 @@ closure graph that takes again and again edges along which a process starts
 its next turn with a state that has not settled, or that leave a key whose
 configuration is not settled (`SettleCertificate.walk`). -/
 
-namespace Lynx.Concurrent.Closure
+namespace Lynx.Concurrent.Kernel.Closure
 
 -- Keys compare and hash terms as written.
 attribute [local instance] Lynx.Term.decEqWritten Lynx.Term.hashableWritten
 open Lynx
 
 /-- Loops above `slack` turns, whatever the other's have. -/
-abbrev _root_.Lynx.Concurrent.Counts.above (slack : Nat) : Counts := fun _ remaining' => slack < remaining'
+abbrev _root_.Lynx.Concurrent.Kernel.Counts.above (slack : Nat) : Counts := fun _ remaining' => slack < remaining'
 
 /-- The steps of a path from a running configuration on, each with the key of
 the step the configuration takes, and what it reaches, which the path gives
@@ -343,8 +343,8 @@ theorem SettleCertificate.walk {keys : List (Config Term × List Actor × List E
 
 /-! ### Actors of steps -/
 
-/-- The actor a step's key stands for (`Lynx.Concurrent.Event.actor`). -/
-def _root_.Lynx.Concurrent.Key.actor : Key → Actor
+/-- The actor a step's key stands for (`Lynx.Concurrent.Kernel.Event.actor`). -/
+def _root_.Lynx.Concurrent.Kernel.Key.actor : Key → Actor
   | .own processId | .choose processId _ => .own processId
   | .handle processId => .handle processId
   | .link processId _ | .phase processId | .release processId _ => .ended processId
@@ -758,7 +758,7 @@ def _root_.Lynx.Request.isIterate : Request → Bool
   | _ => false
 
 /-- Whether a process is about to start its loop's next turn. -/
-def _root_.Lynx.Concurrent.Task.iterating {α : Type} (task : Task α) : Bool :=
+def _root_.Lynx.Concurrent.Kernel.Task.iterating {α : Type} (task : Task α) : Bool :=
   match task.wait, task.computation with
   | none, .request query _ => query.isIterate
   | _, _ => false
@@ -938,13 +938,13 @@ theorem tagged_own {state : State} {tasks : List (PID × Task Term)} {finished :
     | cases key
 
 /-- Whether a request starts a loop's next turn with an argument `select`
-picks, as the step that answers it shows (`Lynx.Concurrent.Event.marks`). -/
+picks, as the step that answers it shows (`Lynx.Concurrent.Kernel.Event.marks`). -/
 def _root_.Lynx.Request.starting (select : Term → Bool) (query : Request) : Bool :=
   (Event.request [] query (some .nil)).marks select
 
 /-- Whether a process is about to start its loop's next turn with an argument
 `select` picks. -/
-def _root_.Lynx.Concurrent.Task.starting {α : Type} (select : Term → Bool) (task : Task α) : Bool :=
+def _root_.Lynx.Concurrent.Kernel.Task.starting {α : Type} (select : Term → Bool) (task : Task α) : Bool :=
   match task.wait, task.computation with
   | none, .request query _ => query.starting select
   | _, _ => false
@@ -1767,4 +1767,4 @@ theorem step_retime {config next : Config Term} {event : Event} {elapsed : PID �
   rw [Config.retime_successors _ _ quiet]
   exact List.mem_map.mpr ⟨_, step, rfl⟩
 
-end Lynx.Concurrent.Closure
+end Lynx.Concurrent.Kernel.Closure

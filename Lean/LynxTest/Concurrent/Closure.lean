@@ -13,7 +13,7 @@ exactly, as each turn allocates a fresh reference, but repeat one up to
 renaming and up to their loops' turns left. -/
 
 namespace LynxTest.Concurrent.Closure
-open Lynx Lynx.Concurrent Lynx.Concurrent.Closure Erlang.erlang
+open Lynx Lynx.Concurrent Lynx.Concurrent.Kernel.Closure Erlang.erlang Lynx.Concurrent.Kernel
 
 private def receiveAny : Result :=
   .receive .infinity (fun _ _ message => some message) fun

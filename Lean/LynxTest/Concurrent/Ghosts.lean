@@ -5,10 +5,10 @@ import Lynx
 import Lynx.Runner.Elab
 
 /-! `lynx_injected_ghosts_alike`, which proves in the kernel what the closure search
-assumes of a program's ghosts (`Lynx.Concurrent.Closure.GhostsAlike`). -/
+assumes of a program's ghosts (`Lynx.Concurrent.Kernel.Closure.GhostsAlike`). -/
 
 namespace LynxTest.Concurrent.Ghosts
-open Lynx Lynx.Concurrent Erlang.erlang
+open Lynx Lynx.Concurrent Erlang.erlang Lynx.Concurrent.Kernel
 
 private def receiveAny : Result :=
   .receive .infinity (fun _ _ message => some message) fun

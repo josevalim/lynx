@@ -585,7 +585,7 @@ private def equivariantCommand (map : FileMap) (j : Json) (declaration : TSyntax
     | _ => return none
   let rho := mkIdent `ρ
   let owner := mkIdent `owner
-  let renamingType := mkIdent ``Lynx.Concurrent.Renaming
+  let renamingType := mkIdent ``Lynx.Concurrent.Kernel.Renaming
   let pidType := mkIdent ``Lynx.PID
   let termType := mkIdent ``Lynx.Term
   let dispatcherType := mkIdent ``Lynx.Dispatcher

@@ -17,6 +17,8 @@ messages between them. -/
 
 namespace Lynx.Concurrent.Always
 
+open Lynx.Concurrent.Kernel
+
 open Lynx
 
 attribute [local instance high] Kernel.pidBEq
@@ -176,6 +178,8 @@ end Lynx.Concurrent.Always
 
 namespace Lynx.Concurrent.Always
 
+open Lynx.Concurrent.Kernel
+
 open Lynx
 
 attribute [local instance high] Kernel.pidBEq
@@ -226,6 +230,8 @@ end Lynx.Concurrent.Always
 
 namespace Lynx.Concurrent.Always
 
+open Lynx.Concurrent.Kernel
+
 open Lynx
 
 attribute [local instance high] Kernel.pidBEq
@@ -235,7 +241,7 @@ attribute [local instance high] Kernel.pidBEq
 /-- Two answers to a request, the first with continuation `next`, the second
 with another: they differ only in a computation they continue with, which is
 the first's continuation after a staged update, or an exhaustion. -/
-private def _root_.Lynx.Concurrent.Answer.Alike {β : Type} (next : Term → Result β) (query : Request) : Answer β → Answer β → Prop
+private def _root_.Lynx.Concurrent.Kernel.Answer.Alike {β : Type} (next : Term → Result β) (query : Request) : Answer β → Answer β → Prop
   | .reply value state, .reply value' state' => value = value' ∧ state = state'
   | .wait waited state, .wait waited' state' => waited = waited' ∧ state = state'
   | .continue computation state, .continue _ state' => state = state' ∧
@@ -245,7 +251,7 @@ private def _root_.Lynx.Concurrent.Answer.Alike {β : Type} (next : Term → Res
   | _, _ => False
 
 /-- A request is answered alike whatever the process continues with. -/
-private theorem _root_.Lynx.Concurrent.State.request_alike {β : Type} (state : State) (processId : PID) (next : Term → Result β)
+private theorem _root_.Lynx.Concurrent.Kernel.State.request_alike {β : Type} (state : State) (processId : PID) (next : Term → Result β)
     (query : Request) :
     Answer.Alike next query (state.request processId next query)
       (state.request processId (fun _ => .error .exhausted) query) := by
@@ -255,15 +261,15 @@ theorem ownHistory_cons (self : PID) (event : Event) (past : List Event) :
     ownHistory self (event :: past) = ownAfter self event (ownHistory self past) := rfl
 
 /-- A loop whose turns are traced from any own history its invariant holds of. -/
-private def _root_.Lynx.Concurrent.Loop.Traced {β : Type} (ok : Allowed) (g : Guarantee) (processId : PID) : Loop β → Prop
+private def _root_.Lynx.Concurrent.Kernel.Loop.Traced {β : Type} (ok : Allowed) (g : Guarantee) (processId : PID) : Loop β → Prop
   | .turns _ body _ => ∀ argument history, g.iterates processId history argument →
       Always.Traced ok g processId none history (body argument)
   | _ => True
 
 /-- A task traced from its own history: its code, what it continues with
 once resumed, by a signal, or with a value it chooses, and its loop. -/
-private def _root_.Lynx.Concurrent.Task.Traced {α : Type} (ok : Allowed) (g : Guarantee) (processId : PID) (count : Option Nat)
-    (history : List Event) (task : Task α) : Prop :=
+private def _root_.Lynx.Concurrent.Kernel.Task.Traced {α : Type} (ok : Allowed) (g : Guarantee) (processId : PID) (count : Option Nat)
+    (history : List Event) (task : Kernel.Task α) : Prop :=
   Always.Traced ok g processId count history task.computation ∧
     (∀ wait next, task.wait = some (wait, next) →
       (∀ reply, Always.Traced ok g processId count history (next reply)) ∧
@@ -275,8 +281,8 @@ private def _root_.Lynx.Concurrent.Task.Traced {α : Type} (ok : Allowed) (g : G
 
 /-- A task traced from its process's own history in `past`, with as many
 children as its record says, if it counts them. -/
-private def _root_.Lynx.Concurrent.Task.TracedCounted {α : Type} (ok : Allowed) (g : Guarantee) (state : State) (past : List Event)
-    (entry : PID × Task α) : Prop :=
+private def _root_.Lynx.Concurrent.Kernel.Task.TracedCounted {α : Type} (ok : Allowed) (g : Guarantee) (state : State) (past : List Event)
+    (entry : PID × Kernel.Task α) : Prop :=
   ∃ count, Task.Traced ok g entry.1 count (ownHistory entry.1 past) entry.2 ∧
     ∀ spawned, count = some spawned → ∀ process, (entry.1, process) ∈ state.processes → process.children = spawned
 
@@ -286,7 +292,7 @@ but the process's and its next child's, and the process's own children at
 least, whose tasks are traced, whose own events satisfy `g`, which no other
 process's history takes in, and whose receive takes a message delivered
 earlier. -/
-private def _root_.Lynx.Concurrent.Transition.Traced {α : Type} (ok : Allowed) (g : Guarantee) (state : State) (past : List Event)
+private def _root_.Lynx.Concurrent.Kernel.Transition.Traced {α : Type} (ok : Allowed) (g : Guarantee) (state : State) (past : List Event)
     (processId : PID) (transition : Transition α) : Prop :=
   (∃ except : PID → Prop,
     (∀ other, except other → other = processId ∨
@@ -302,7 +308,7 @@ private def _root_.Lynx.Concurrent.Transition.Traced {α : Type} (ok : Allowed) 
     entry.1 = Kernel.append processId [(state.process processId).children + 1]
 
 /-- A step keeping the process with the same count, to a state kept with no exception. -/
-private theorem _root_.Lynx.Concurrent.Transition.traced_proceed {α β : Type} {ok : Allowed} {g : Guarantee} {state next : State}
+private theorem _root_.Lynx.Concurrent.Kernel.Transition.traced_proceed {α β : Type} {ok : Allowed} {g : Guarantee} {state next : State}
     {past : List Event} (sorted : state.Sorted) {processId : PID} {count : Option Nat}
     (counted : ∀ spawned, count = some spawned → (state.process processId).children = spawned)
     {event : Event} (kept : next.Kept (ok.sentIn (event :: past)) state fun _ => False) {code : Result β}
@@ -328,6 +334,8 @@ end Lynx.Concurrent.Always
 
 namespace Lynx.Concurrent.Always
 
+open Lynx.Concurrent.Kernel
+
 open Lynx
 
 attribute [local instance high] Kernel.pidBEq
@@ -352,7 +360,7 @@ private theorem _root_.Lynx.Concurrent.Event.own_ne {self other : PID} (differen
   · cases reply <;> simp [Event.own, this]
 
 /-- A request that sends a message is answered at once. -/
-private theorem _root_.Lynx.Concurrent.State.request_sends_reply {β : Type} {state : State} {processId target : PID}
+private theorem _root_.Lynx.Concurrent.Kernel.State.request_sends_reply {β : Type} {state : State} {processId target : PID}
     {next : Term → Result β} {query : Request} {message : Term} (sends : query.messages processId target message) :
     (∀ waited state', state.request processId next query ≠ .wait waited state') ∧
       ∀ computation state', state.request processId next query ≠ .continue computation state' := by
@@ -360,21 +368,21 @@ private theorem _root_.Lynx.Concurrent.State.request_sends_reply {β : Type} {st
     (try split) <;> (try split) <;> (try split) <;> (try split) <;> simp
 
 /-- A request that waits to choose waits for a choice request. -/
-private theorem _root_.Lynx.Concurrent.State.request_choose {β : Type} {state state' : State} {processId : PID} {next : Term → Result β}
+private theorem _root_.Lynx.Concurrent.Kernel.State.request_choose {β : Type} {state state' : State} {processId : PID} {next : Term → Result β}
     {query : Request} {domain : List Term}
     (answered : state.request processId next query = .wait (.choose domain) state') : query = .choose domain := by
   cases query <;> simp only [State.request, State.stage] at answered <;> (repeat' split at answered) <;>
     simp_all
 
 /-- A request answered by waiting or continuing is one that defers. -/
-private theorem _root_.Lynx.Concurrent.State.request_defers {β : Type} {state : State} {processId : PID} {next : Term → Result β}
+private theorem _root_.Lynx.Concurrent.Kernel.State.request_defers {β : Type} {state : State} {processId : PID} {next : Term → Result β}
     {query : Request} (unreplied : ∀ value state', state.request processId next query ≠ .reply value state') :
     query.defers := by
   cases query <;> simp only [Request.defers] <;> simp only [State.request] at unreplied <;>
     (repeat' split at unreplied) <;> simp_all
 
 /-- A request answered at once is not one to choose. -/
-private theorem _root_.Lynx.Concurrent.State.request_replies {β : Type} {state state' : State} {processId : PID} {next : Term → Result β}
+private theorem _root_.Lynx.Concurrent.Kernel.State.request_replies {β : Type} {state state' : State} {processId : PID} {next : Term → Result β}
     {query : Request} {value : Term}
     (answered : state.request processId next query = .reply value state') : query.replies value := by
   cases query <;> simp only [Request.replies]
@@ -388,13 +396,15 @@ end Lynx.Concurrent.Always
 
 namespace Lynx.Concurrent.Always
 
+open Lynx.Concurrent.Kernel
+
 open Lynx
 
 attribute [local instance high] Kernel.pidBEq
 
 /-- A state reached by a request with any continuation, kept as by one with a
 continuation that only exhausts. -/
-private theorem _root_.Lynx.Concurrent.State.Kept.requestAlike {β : Type} {ok : Allowed} {base state : State} {except : PID → Prop}
+private theorem _root_.Lynx.Concurrent.Kernel.State.Kept.requestAlike {β : Type} {ok : Allowed} {base state : State} {except : PID → Prop}
     (good : state.Kept ok base except) {processId : PID} {next : Term → Result β} {query : Request}
     (allowed : ∀ state, query.states state → ok processId state)
     (sends : ∀ target message, query.messages processId target message → ok.receives target message)
@@ -415,7 +425,7 @@ private theorem _root_.Lynx.Concurrent.State.Kept.requestAlike {β : Type} {ok :
       | trivial
 
 /-- A process's own request step, traced. -/
-private theorem _root_.Lynx.Concurrent.Task.traced_request {α β : Type} {ok : Allowed} {g : Guarantee} {state : State}
+private theorem _root_.Lynx.Concurrent.Kernel.Task.traced_request {α β : Type} {ok : Allowed} {g : Guarantee} {state : State}
     {past : List Event} (good : ∀ event : Event, state.Publishes (ok.sentIn (event :: past)))
     (sorted : state.Sorted) {processId : PID} {count : Option Nat}
     (counted : ∀ spawned, count = some spawned → (state.process processId).children = spawned)
@@ -423,7 +433,7 @@ private theorem _root_.Lynx.Concurrent.Task.traced_request {α β : Type} {ok : 
     (code : Always.Traced ok g processId count (ownHistory processId past) (.request query next))
     {finish : Except Exception β → Option (Except Exception α)} {loop : Loop β}
     (looped : Loop.Traced ok g processId loop)
-    {transition : Transition α} (mem : transition ∈ (⟨.request query next, finish, none, loop⟩ : Task α).own state processId) :
+    {transition : Transition α} (mem : transition ∈ (⟨.request query next, finish, none, loop⟩ : Kernel.Task α).own state processId) :
     transition.Traced ok g state past processId := by
   generalize history : ownHistory processId past = own at code
   cases code with
@@ -569,12 +579,14 @@ end Lynx.Concurrent.Always
 
 namespace Lynx.Concurrent.Always
 
+open Lynx.Concurrent.Kernel
+
 open Lynx
 
 attribute [local instance high] Kernel.pidBEq
 
 /-- A process that returns or raises, traced: it takes no event of its own. -/
-private theorem _root_.Lynx.Concurrent.Task.traced_returned {α γ : Type} {ok : Allowed} {g : Guarantee} {state : State}
+private theorem _root_.Lynx.Concurrent.Kernel.Task.traced_returned {α γ : Type} {ok : Allowed} {g : Guarantee} {state : State}
     {past : List Event} (good : ∀ event : Event, state.Publishes (ok.sentIn (event :: past)))
     (finish : Except Exception γ → Option (Except Exception α)) (processId : PID)
     (reason : Term) (result : Except Exception γ) :
@@ -590,10 +602,10 @@ private theorem _root_.Lynx.Concurrent.Task.traced_returned {α γ : Type} {ok :
   exact (base.stop processId reason rfl).publishRecorded (base.process processId).1
 
 /-- A process's own step, traced, when the child it may spawn has no history yet. -/
-private theorem _root_.Lynx.Concurrent.Task.traced_own {α : Type} {ok : Allowed} {g : Guarantee} {state : State} {past : List Event}
+private theorem _root_.Lynx.Concurrent.Kernel.Task.traced_own {α : Type} {ok : Allowed} {g : Guarantee} {state : State} {past : List Event}
     (good : ∀ event : Event, state.Publishes (ok.sentIn (event :: past)))
     (current : state.Publishes (ok.sentIn past))
-    (sorted : state.Sorted) {processId : PID} {task : Task α} {count : Option Nat}
+    (sorted : state.Sorted) {processId : PID} {task : Kernel.Task α} {count : Option Nat}
     (code : Task.Traced ok g processId count (ownHistory processId past) task)
     (counted : ∀ spawned, count = some spawned → (state.process processId).children = spawned)
     (unborn : ownHistory (Kernel.append processId [(state.process processId).children + 1]) past = [])
@@ -729,13 +741,15 @@ end Lynx.Concurrent.Always
 
 namespace Lynx.Concurrent.Always
 
+open Lynx.Concurrent.Kernel
+
 open Lynx
 
 attribute [local instance high] Kernel.pidBEq
 
-private theorem _root_.Lynx.Concurrent.Task.traced_handle {α : Type} {ok : Allowed} {g : Guarantee} {state : State} {past : List Event}
+private theorem _root_.Lynx.Concurrent.Kernel.Task.traced_handle {α : Type} {ok : Allowed} {g : Guarantee} {state : State} {past : List Event}
     (good : ∀ event : Event, state.Publishes (ok.sentIn (event :: past)))
-    (sorted : state.Sorted) {processId : PID} {task : Task α} {count : Option Nat}
+    (sorted : state.Sorted) {processId : PID} {task : Kernel.Task α} {count : Option Nat}
     (present : (processId, state.process processId) ∈ state.processes)
     (code : Task.Traced ok g processId count (ownHistory processId past) task)
     (counted : ∀ spawned, count = some spawned → (state.process processId).children = spawned)
@@ -794,9 +808,9 @@ private theorem _root_.Lynx.Concurrent.Task.traced_handle {α : Type} {ok : Allo
           rw [same, ← State.process_of_mem sorted mem']
           exact Nat.le_refl _
 
-private theorem _root_.Lynx.Concurrent.Task.traced_choices {α : Type} {ok : Allowed} {g : Guarantee} {state : State} {past : List Event}
+private theorem _root_.Lynx.Concurrent.Kernel.Task.traced_choices {α : Type} {ok : Allowed} {g : Guarantee} {state : State} {past : List Event}
     (good : ∀ event : Event, state.Publishes (ok.sentIn (event :: past))) (sorted : state.Sorted)
-    {processId : PID} {task : Task α} {count : Option Nat}
+    {processId : PID} {task : Kernel.Task α} {count : Option Nat}
     (code : Task.Traced ok g processId count (ownHistory processId past) task)
     (counted : ∀ spawned, count = some spawned → (state.process processId).children = spawned)
     {transition : Transition α} (mem : transition ∈ task.choices state processId) :
@@ -812,9 +826,9 @@ private theorem _root_.Lynx.Concurrent.Task.traced_choices {α : Type} {ok : All
       (fun other different => (Event.own_ne different).2.2.2.2.2.1 _ _) fun _ _ _ same => by cases same
   · simp at mem
 
-private theorem _root_.Lynx.Concurrent.Task.traced_transitions {α : Type} {ok : Allowed} {g : Guarantee} {state : State}
+private theorem _root_.Lynx.Concurrent.Kernel.Task.traced_transitions {α : Type} {ok : Allowed} {g : Guarantee} {state : State}
     {past : List Event} (good : ∀ event : Event, state.Publishes (ok.sentIn (event :: past)))
-    (current : state.Publishes (ok.sentIn past)) (sorted : state.Sorted) {processId : PID} {task : Task α}
+    (current : state.Publishes (ok.sentIn past)) (sorted : state.Sorted) {processId : PID} {task : Kernel.Task α}
     {count : Option Nat} (present : (processId, state.process processId) ∈ state.processes)
     (code : Task.Traced ok g processId count (ownHistory processId past) task)
     (counted : ∀ spawned, count = some spawned → (state.process processId).children = spawned)
@@ -831,6 +845,8 @@ end Lynx.Concurrent.Always
 
 namespace Lynx.Concurrent.Always
 
+open Lynx.Concurrent.Kernel
+
 open Lynx
 
 attribute [local instance high] Kernel.pidBEq
@@ -846,7 +862,7 @@ private theorem Guarantee.valid_append {g : Guarantee} {self : PID} :
 
 /-- No process with a history of its own extends a child some task has yet to
 spawn, so a child starts with no history. -/
-private def OwnersFresh {α : Type} (state : State) (tasks : List (PID × Task α)) (past : List Event) : Prop :=
+private def OwnersFresh {α : Type} (state : State) (tasks : List (PID × Kernel.Task α)) (past : List Event) : Prop :=
   ∀ processId, ownHistory processId past ≠ [] → ∀ entry ∈ tasks, ∀ index,
     (state.process entry.1).children < index → ¬Kernel.append entry.1 [index] <+: processId
 
@@ -854,7 +870,7 @@ private def OwnersFresh {α : Type} (state : State) (tasks : List (PID × Task �
 own events so far satisfied `g`, whose receives took messages delivered
 earlier, whose states keep what `ok` allows of messages delivered, and whose
 tasks are traced from their own histories. -/
-private def _root_.Lynx.Concurrent.Config.TracedInv {α : Type} (ok : Allowed) (g : Guarantee) (elapsed : PID → Nat → Nat)
+private def _root_.Lynx.Concurrent.Kernel.Config.TracedInv {α : Type} (ok : Allowed) (g : Guarantee) (elapsed : PID → Nat → Nat)
     (past : List Event) (config : Config α) : Prop :=
   config.Within elapsed ∧ config.Fresh ∧ (∀ processId, g.Valid processId (ownHistory processId past)) ∧
     Causal past ∧ match config with
@@ -864,8 +880,8 @@ private def _root_.Lynx.Concurrent.Config.TracedInv {α : Type} (ok : Allowed) (
   | .running state tasks _ _ => state.Publishes (ok.sentIn past) ∧
       (∀ entry ∈ tasks, Task.TracedCounted ok g state past entry) ∧ OwnersFresh state tasks past
 
-private theorem _root_.Lynx.Concurrent.Task.TracedCounted.steady {α : Type} {ok : Allowed} {g : Guarantee} {state next : State}
-    {past past' : List Event} {except : PID → Prop} {entry : PID × Task α}
+private theorem _root_.Lynx.Concurrent.Kernel.Task.TracedCounted.steady {α : Type} {ok : Allowed} {g : Guarantee} {state next : State}
+    {past past' : List Event} {except : PID → Prop} {entry : PID × Kernel.Task α}
     (counted : Task.TracedCounted ok g state past entry) (steady : State.Steady state next except)
     (kept : ¬except entry.1) (same : ownHistory entry.1 past' = ownHistory entry.1 past) :
     Task.TracedCounted ok g next past' entry := by
@@ -874,8 +890,8 @@ private theorem _root_.Lynx.Concurrent.Task.TracedCounted.steady {α : Type} {ok
   obtain ⟨before, mem', same⟩ := steady _ _ kept mem
   rw [same]; exact children _ found _ mem'
 
-private theorem _root_.Lynx.Concurrent.Task.TracedCounted.normalize {α : Type} {ok : Allowed} {g : Guarantee} {state : State}
-    {past : List Event} {entry : PID × Task α} (counted : Task.TracedCounted ok g state past entry) :
+private theorem _root_.Lynx.Concurrent.Kernel.Task.TracedCounted.normalize {α : Type} {ok : Allowed} {g : Guarantee} {state : State}
+    {past : List Event} {entry : PID × Kernel.Task α} (counted : Task.TracedCounted ok g state past entry) :
     Task.TracedCounted ok g state.normalize past entry := by
   obtain ⟨count, code, children⟩ := counted
   refine ⟨count, code, fun spawned found process mem => ?_⟩
@@ -892,8 +908,8 @@ private theorem not_extends_self (processId : PID) (index : Nat) : ¬Kernel.appe
 
 /-- A step of one task keeps every process with a history of its own from
 extending a child yet to be spawned. -/
-private theorem OwnersFresh.step {α : Type} {state : State} {before after : List (PID × Task α)} {processId : PID}
-    {task : Task α} {past : List Event} (sorted : state.Sorted)
+private theorem OwnersFresh.step {α : Type} {state : State} {before after : List (PID × Kernel.Task α)} {processId : PID}
+    {task : Kernel.Task α} {past : List Event} (sorted : state.Sorted)
     (owners : OwnersFresh state (before ++ (processId, task) :: after) past)
     (fresh : TasksFresh state (before ++ (processId, task) :: after))
     {transition : Transition α} {except : PID → Prop}
@@ -952,20 +968,22 @@ end Lynx.Concurrent.Always
 
 namespace Lynx.Concurrent.Always
 
+open Lynx.Concurrent.Kernel
+
 open Lynx
 
 attribute [local instance high] Kernel.pidBEq
 
 /-- A state that keeps what `ok` allows of messages delivered keeps it after
 any later event. -/
-private theorem _root_.Lynx.Concurrent.State.Publishes.sentLater {ok : Allowed} {state : State} {past : List Event}
+private theorem _root_.Lynx.Concurrent.Kernel.State.Publishes.sentLater {ok : Allowed} {state : State} {past : List Event}
     (good : state.Publishes (ok.sentIn past)) (event : Event) : state.Publishes (ok.sentIn (event :: past)) :=
   good.weaken (fun _ _ found => found) fun _ _ found => ⟨found.1, found.2.cons event⟩
 
 /-- A step that changes no task keeps the invariant, given what it keeps of
 the state. -/
-private theorem _root_.Lynx.Concurrent.Config.traced_steady {α : Type} {ok : Allowed} {g : Guarantee} {state next : State}
-    {tasks : List (PID × Task α)} {past : List Event} {event : Event} (sorted : state.Sorted)
+private theorem _root_.Lynx.Concurrent.Kernel.Config.traced_steady {α : Type} {ok : Allowed} {g : Guarantee} {state next : State}
+    {tasks : List (PID × Kernel.Task α)} {past : List Event} {event : Event} (sorted : state.Sorted)
     (none : ∀ processId, event.own processId = [])
     (kept : next.Kept (ok.sentIn (event :: past)) state fun _ => False)
     (codes : ∀ entry ∈ tasks, Task.TracedCounted ok g state past entry) (owners : OwnersFresh state tasks past)
@@ -982,7 +1000,7 @@ private theorem _root_.Lynx.Concurrent.Config.traced_steady {α : Type} {ok : Al
   exact owners owner nonempty entry mem index lt extended
 
 /-- Every step keeps the invariant. -/
-private theorem _root_.Lynx.Concurrent.Config.traced_step {α : Type} {ok : Allowed} {g : Guarantee} {elapsed : PID → Nat → Nat}
+private theorem _root_.Lynx.Concurrent.Kernel.Config.traced_step {α : Type} {ok : Allowed} {g : Guarantee} {elapsed : PID → Nat → Nat}
     {past : List Event} {first next : Config α} {event : Event}
     (good : first.TracedInv ok g elapsed past) (step : Step first event next) :
     next.TracedInv ok g elapsed (event :: past) := by
@@ -1142,7 +1160,7 @@ private theorem _root_.Lynx.Concurrent.Config.traced_step {α : Type} {ok : Allo
         (State.Kept.refl (current.sentLater _) _).commit (aliveOf fresh')
 
 /-- The invariant along a run, after a history of its earlier events. -/
-private theorem _root_.Lynx.Concurrent.Run.tracedInv {α : Type} {ok : Allowed} {g : Guarantee} {elapsed : PID → Nat → Nat}
+private theorem _root_.Lynx.Concurrent.Kernel.Run.tracedInv {α : Type} {ok : Allowed} {g : Guarantee} {elapsed : PID → Nat → Nat}
     {first last : Config α} {events : List Event} (run : Run first events last) :
     ∀ {past : List Event}, first.TracedInv ok g elapsed past →
       last.TracedInv ok g elapsed (events.reverse ++ past) := by
@@ -1156,7 +1174,7 @@ private theorem _root_.Lynx.Concurrent.Run.tracedInv {α : Type} {ok : Allowed} 
 /-- Every run from code traced from no history (`Always.Traced`) has every own
 event of every process satisfy `g` at the process's own history before it, and
 every message received delivered by an earlier event. -/
-theorem _root_.Lynx.Concurrent.Run.traced {α : Type} {ok : Allowed} {g : Guarantee} {env : Environment} {computation : Result α}
+theorem _root_.Lynx.Concurrent.Kernel.Run.traced {α : Type} {ok : Allowed} {g : Guarantee} {env : Environment} {computation : Result α}
     {elapsed : PID → Nat → Nat} (code : Always.Traced ok g env.currentPid (some 0) [] computation)
     (starts : StartsAs env.currentPid computation)
     (recorded : ∀ state, env.recorded = some state → ok env.currentPid state)
@@ -1171,6 +1189,8 @@ theorem _root_.Lynx.Concurrent.Run.traced {α : Type} {ok : Allowed} {g : Guaran
 end Lynx.Concurrent.Always
 
 namespace Lynx.Concurrent.Always
+
+open Lynx.Concurrent.Kernel
 
 /-- Traced code (`Always.Traced`) that spawns or loops in none of its own
 steps, returning only values `returns` holds of, and raising only exceptions
@@ -1242,7 +1262,9 @@ end Lynx.Concurrent.Always
 
 namespace Lynx.Concurrent.Always.Returns
 
-open Lynx.Concurrent
+open Lynx.Concurrent.Kernel
+
+open Lynx.Concurrent Lynx.Concurrent.Kernel
 
 variable {ok : Allowed} {g : Guarantee} {self : PID}
 
@@ -1397,6 +1419,8 @@ end Lynx.Concurrent.Always.Returns
 
 namespace Lynx.Concurrent.Always
 
+open Lynx.Concurrent.Kernel
+
 open Lynx
 
 attribute [local instance high] Kernel.pidBEq
@@ -1469,6 +1493,8 @@ theorem own_mem_ownHistory {self : PID} {event global : Event} {middle earlier :
 end Lynx.Concurrent.Always
 
 namespace Lynx.Concurrent.Always
+
+open Lynx.Concurrent.Kernel
 
 open Lynx
 
@@ -1564,6 +1590,8 @@ theorem received_delivered {past later earlier : List Event} {self : PID} {sende
 end Lynx.Concurrent.Always
 
 namespace Lynx.Concurrent.Always
+
+open Lynx.Concurrent.Kernel
 
 open Lynx
 

@@ -6,11 +6,11 @@ import Lynx.Modules
 meta import Lynx
 meta import Lynx.Modules
 
-/-! A loop that runs out of turns waits forever (`Lynx.Concurrent.Loop.idle`)
+/-! A loop that runs out of turns waits forever (`Lynx.Concurrent.Kernel.Loop.idle`)
 instead of failing, and is still killed by an exit signal, as any process is. -/
 
 namespace LynxTest.Concurrent.Idle
-open Lynx Lynx.Concurrent Erlang.erlang
+open Lynx Lynx.Concurrent Erlang.erlang Lynx.Concurrent.Kernel
 
 private def dispatcher : Dispatcher := Dispatcher.ofTable [
   { module := "test", name := "loop", arity := 0, entry := .effectful fun _ _ _ =>

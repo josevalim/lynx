@@ -29,7 +29,7 @@ Each operation is one step every process sees at once, and arrays outlive the
 process that created them. -/
 
 namespace LynxTest.Modules.Atomics
-open Lynx Lynx.Concurrent Lynx.Concurrent.Closure Erlang Erlang.erlang
+open Lynx Lynx.Concurrent Lynx.Concurrent.Kernel.Closure Erlang Erlang.erlang Lynx.Concurrent.Kernel
 
 private def receiveAny : Result :=
   .receive .infinity (fun _ _ message => some message) fun
@@ -110,7 +110,7 @@ read their 64-bit patterns, and indexes, values out of range and references
 that name no array raise `badarg`. A reference made after an array is another
 one. -/
 theorem one_process :
-    Concurrent.check (only (.tuple #[
+    Concurrent.Kernel.check (only (.tuple #[
         .integer (-9223372036854775808), .integer 3, .atom "ok", .integer 4, .integer 5,
         .tuple #[.atom "error", .atom "badarg"], .tuple #[.atom "error", .atom "badarg"],
         .tuple #[.atom "error", .atom "badarg"], .integer 18446744073709551615, .atom "false",
@@ -141,7 +141,7 @@ improper list, raise `badarg` whatever the arity, an arity of `0` raises
 `badarg`, and one whose memory does not fit in a machine word `system_limit`
 (OTP's commit 3f7a602). -/
 theorem new_errors :
-    Concurrent.check (only (.tuple #[.atom "badarg", .atom "badarg", .atom "badarg", .atom "system_limit",
+    Concurrent.Kernel.check (only (.tuple #[.atom "badarg", .atom "badarg", .atom "badarg", .atom "system_limit",
         .atom "system_limit"]) ·.outcome) 64
       (.start {} (do
         let reason := fun computation => Result.handle (computation >>= fun _ => .ok (.atom "ok"))
@@ -170,7 +170,7 @@ private def addsTwice : Result := do
   pure (.tuple #[first, second, total])
 
 theorem adds_twice :
-    Concurrent.check (oneOf [.tuple #[.integer 1, .integer 2, .integer 2], .tuple #[.integer 2, .integer 1, .integer 2]]
+    Concurrent.Kernel.check (oneOf [.tuple #[.integer 1, .integer 2, .integer 2], .tuple #[.integer 2, .integer 1, .integer 2]]
       ·.outcome) 64 (.start {} addsTwice) = true := by decide_check
 
 theorem adds_twice_in_order : Lynx.reachable addsTwice (.ok (.tuple #[.integer 1, .integer 2, .integer 2])) :=
@@ -192,7 +192,7 @@ private def readsThenWritesTwice : Result := do
   atomics.«get/2» dispatcher array one
 
 theorem reads_then_writes_twice :
-    Concurrent.check (oneOf [.integer 1, .integer 2] ·.outcome) 64 (.start {} readsThenWritesTwice) = true := by
+    Concurrent.Kernel.check (oneOf [.integer 1, .integer 2] ·.outcome) 64 (.start {} readsThenWritesTwice) = true := by
   decide_check
 
 theorem reads_then_writes_loses : Lynx.reachable readsThenWritesTwice (.ok (.integer 1)) :=
@@ -216,7 +216,7 @@ private def exchanges : Result := do
         pure (.tuple #[first, second])
 
 theorem one_exchange_wins :
-    Concurrent.check (oneOf [.tuple #[.atom "ok", .integer 1], .tuple #[.integer 2, .atom "ok"]] ·.outcome) 64
+    Concurrent.Kernel.check (oneOf [.tuple #[.atom "ok", .integer 1], .tuple #[.integer 2, .atom "ok"]] ·.outcome) 64
       (.start {} exchanges) = true := by
   decide_check
 
@@ -246,13 +246,13 @@ private def createsThree : Result := do
   pure (.tuple #[a, b, c])
 
 theorem creates_three :
-    Concurrent.check (only (.tuple #[.integer 8, .integer 7, .integer 7]) ·.outcome) 128
+    Concurrent.Kernel.check (only (.tuple #[.integer 8, .integer 7, .integer 7]) ·.outcome) 128
       (.start {} createsThree) = true := by
   decide_check
 
 /-- An array outlives the process that created it. -/
 theorem outlives_creator :
-    Concurrent.check (only (.integer 7) ·.outcome) 64
+    Concurrent.Kernel.check (only (.integer 7) ·.outcome) 64
       (.start {} (do
         let root ← «self/0» dispatcher
         let _ ← «spawn_monitor/1» dispatcher (child "creates" #[root])

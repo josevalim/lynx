@@ -38,14 +38,14 @@ private def monitoredStopper : Result :=
     (Client.run (waitingStopper (.atom "crashed")) .nil .nil 1)
     fun client => .send client (.atom "go") receiveAny
 
-private def downWith (reason : Term) (last : Concurrent.Config Term) : Bool :=
+private def downWith (reason : Term) (last : Concurrent.Kernel.Config Term) : Bool :=
   match last.outcome with
   | .ok (.tuple ⟨[.atom "DOWN", _, .atom "process", _, seen]⟩) =>
       Term.equalExact (Term.fuel reason seen) reason seen
   | _ => false
 
 theorem stop_reason_is_seen :
-    Concurrent.check (downWith (.atom "crashed")) 64 (.start {} monitoredStopper) = true := by
+    Concurrent.Kernel.check (downWith (.atom "crashed")) 64 (.start {} monitoredStopper) = true := by
   decide_check
 
 /-- A process linked to a client, which does not trap exits, ends with the
@@ -56,9 +56,9 @@ private def linkedStopper (reason : Term) : Result :=
     fun client => .send client (.atom "go") receiveAny
 
 theorem linked_sees_stop_reason :
-    Concurrent.check (·.outcome matches .error (.exit (.atom "crashed"))) 64
+    Concurrent.Kernel.check (·.outcome matches .error (.exit (.atom "crashed"))) 64
       (.start {} (linkedStopper (.atom "crashed"))) = true ∧
-    Concurrent.check (downWith (.atom "normal")) 64 (.start {} (linkedStopper (.atom "normal"))) = true := by
+    Concurrent.Kernel.check (downWith (.atom "normal")) 64 (.start {} (linkedStopper (.atom "normal"))) = true := by
   constructor <;> decide_check
 
 /-- A client that stops with `kill` sends its link a `kill` exit signal it can
@@ -74,13 +74,13 @@ private def killingStopper : Result :=
       fun _ => receiveAny
 
 theorem stop_kill_is_trapped :
-    Concurrent.check (oneOf [.tuple #[.atom "EXIT", .pid [1], .atom "kill"]]) 64 (.start {} killingStopper) = true := by
+    Concurrent.Kernel.check (oneOf [.tuple #[.atom "EXIT", .pid [1], .atom "kill"]]) 64 (.start {} killingStopper) = true := by
   decide_check
 
 /-- A client that returns something else from a turn fails the law: the run
 does not settle, though the root is left waiting with only the server. -/
 theorem bad_return_fails :
-    Concurrent.check (fun last => leaves [[], [1]] last && !settled 1 1 anything last) 64
+    Concurrent.Kernel.check (fun last => leaves [[], [1]] last && !settled 1 1 anything last) 64
       (.start {} (root counter
         { «init/2» := some fun _ _ => pure .nil
           «turn/1» := some fun _ => pure (.atom "weird") } 1 1)) = true := by
@@ -97,6 +97,6 @@ example : Lynx.Servers.reachable 1 1 anything (root counter caller 1 1) :=
 /-- Checking runs for one elapsed time in compiled code proves the law too. -/
 example : Lynx.Servers.concurrent 1 2 anything (root counter caller 1 2) :=
   Lynx.Servers.concurrent_of_check _ 1 2 128
-    (.uncanceled (Lynx.Concurrent.check_of_checkMemoTerm (by lynx_concurrent_native)))
+    (.uncanceled (Lynx.Concurrent.Kernel.check_of_checkMemoTerm (by lynx_concurrent_native)))
 
 end LynxTest.Servers

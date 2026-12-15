@@ -279,7 +279,7 @@ kernel check finish, while other proofs elaborate alongside it.
 
 Laws are elaborated after the declarations that follow them, up to a command that is not a
 declaration, such as `end`, so that `lynx_concurrent_native` compiles and evaluates their checks in the
-environment before them (`Lynx.Concurrent.nativeEnvironments`), where no law is still
+environment before them (`Lynx.Concurrent.Kernel.nativeEnvironments`), where no law is still
 elaborating, and the laws of a file check in parallel. -/
 private def elaborateFile (env : Lean.Environment) (file : String) (map : FileMap)
     (commands : Array (TSyntax `command)) (theoremNames : Array Name)
@@ -309,10 +309,10 @@ private def elaborateFile (env : Lean.Environment) (file : String) (map : FileMa
       let law := declarationName.filter theoremNames.contains
       let qualified := law.map ((← getCurrNamespace) ++ ·)
       if let (some name, some env) := (qualified, before) then
-        Lynx.Concurrent.nativeEnvironments.modify (·.insert (module, name) env)
+        Lynx.Concurrent.Kernel.nativeEnvironments.modify (·.insert (module, name) env)
       if let (some law, some name) := (law, qualified) then
         if nativeTheorems.contains law then
-          Lynx.Concurrent.nativeTrusted.modify (·.insert (module, name))
+          Lynx.Concurrent.Kernel.nativeTrusted.modify (·.insert (module, name))
       let started ← IO.monoMsNow
       let saved ← get
       Elab.Command.elabCommandTopLevel cmd
@@ -375,8 +375,8 @@ private def elaborateFile (env : Lean.Environment) (file : String) (map : FileMa
           (fun _ => IO.userError "runner elaboration failed")
     finally
       -- Every proof has finished, or failed.
-      Lynx.Concurrent.nativeEnvironments.modify (·.filter fun (module, _) _ => module != env.mainModule)
-      Lynx.Concurrent.nativeTrusted.modify (·.filter fun (module, _) => module != env.mainModule)
+      Lynx.Concurrent.Kernel.nativeEnvironments.modify (·.filter fun (module, _) _ => module != env.mainModule)
+      Lynx.Concurrent.Kernel.nativeTrusted.modify (·.filter fun (module, _) => module != env.mainModule)
   return (state, messages, theorems, bounded)
 
 /-- One input file, decoded directly to Lean commands without elaboration. -/

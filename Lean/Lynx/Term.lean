@@ -78,11 +78,11 @@ public theorem Outcome.eq_of_isTrue {outcome : Outcome Term} (accepted : outcome
 /-- An outcome of every terminal configuration satisfying an invariant is the
 outcome of every run. -/
 public theorem concurrent_of_invariant (computation : Result α)
-    (invariant : Concurrent.Config α → Prop) {outcome : Outcome α}
+    (invariant : Concurrent.Kernel.Config α → Prop) {outcome : Outcome α}
     (initial : ∀ elapsed, invariant (.start {} computation elapsed))
-    (preserved : ∀ first event next, invariant first → Concurrent.Step first event next →
+    (preserved : ∀ first event next, invariant first → Concurrent.Kernel.Step first event next →
       invariant next)
-    (terminal : ∀ config result, invariant config → Concurrent.Terminal config result →
+    (terminal : ∀ config result, invariant config → Concurrent.Kernel.Terminal config result →
       result = outcome) :
     concurrent computation outcome :=
   fun result ⟨elapsed, _, last, run, final⟩ =>
@@ -91,16 +91,16 @@ public theorem concurrent_of_invariant (computation : Result α)
 /-- Exploring every run of a closed program establishes its outcome. Prove
 `checked` by evaluation, with a depth bounding the steps of each run, and an
 `accept` that only accepts the outcome, such as `Lynx.Outcome.isTrue`: for an
-unknown time elapsed (`Concurrent.Checked.everyElapsed`), with
-`lynx_concurrent_kernel` or `cbv`, or for one (`Concurrent.Checked.uncanceled`),
+unknown time elapsed (`Concurrent.Kernel.Checked.everyElapsed`), with
+`lynx_concurrent_kernel` or `cbv`, or for one (`Concurrent.Kernel.Checked.uncanceled`),
 with `lynx_concurrent_native`. `lynx_check` proves laws with it. -/
 public theorem concurrent_of_check (computation : Result α) (accept : Outcome α → Bool)
-    (depth : Nat) (checked : Concurrent.Checked (accept ·.outcome) depth computation)
+    (depth : Nat) (checked : Concurrent.Kernel.Checked (accept ·.outcome) depth computation)
     {outcome : Outcome α} (accepted : ∀ result, accept result = true → result = outcome) :
     concurrent computation outcome :=
   fun result ⟨_, _, _, run, final⟩ => accepted result (by
     rw [← final.outcome_eq]
-    exact checked.sound (fun config => by rw [Concurrent.Config.outcome_withElapsed]) run
+    exact checked.sound (fun config => by rw [Concurrent.Kernel.Config.outcome_withElapsed]) run
       final.successors_eq_nil)
 
 /-- Some run of a computation from a fresh runtime ends with the outcome, for
@@ -115,13 +115,13 @@ public def reachable (computation : Result α) (outcome : Outcome α) : Prop :=
 kernel only follows it. `lynx_check` proves laws with it. -/
 public theorem reachable_of_schedule (computation : Result α) (accept : Outcome α → Bool)
     (elapsed : PID → Nat → Nat) {schedule : List Nat}
-    (found : (Concurrent.Config.start {} computation elapsed).reaches (accept ·.outcome) schedule = true)
+    (found : (Concurrent.Kernel.Config.start {} computation elapsed).reaches (accept ·.outcome) schedule = true)
     {outcome : Outcome α} (accepted : ∀ result, accept result = true → result = outcome) :
     reachable computation outcome := by
-  unfold Concurrent.Config.reaches at found
+  unfold Concurrent.Kernel.Config.reaches at found
   split at found
   · rename_i last followed
-    obtain ⟨events, run⟩ := Concurrent.Config.run_of_follow followed
+    obtain ⟨events, run⟩ := Concurrent.Kernel.Config.run_of_follow followed
     simp only [Bool.and_eq_true, List.isEmpty_iff] at found
     refine ⟨elapsed, events, last, run, ?_⟩
     rw [← accepted _ found.2]

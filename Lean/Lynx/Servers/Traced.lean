@@ -8,15 +8,17 @@ import all Lynx.Servers.Unbounded
 
 public section
 
-/-! The servers and clients of a law's root, traced (`Lynx.Concurrent.Result.Traced`):
+/-! The servers and clients of a law's root, traced (`Lynx.Concurrent.Always.Traced`):
 what each does, as events of its own, satisfies a guarantee of what it did
 before, when its callbacks keep an invariant of its own history and state
 (`GenServer.TracedKeeps`). Facts relating processes then follow from the
-messages between them (`Lynx.Concurrent.Run.traced`). -/
+messages between them (`Lynx.Concurrent.Kernel.Run.traced`). -/
 
 namespace Lynx.Concurrent.Always
 
-open Lynx Lynx.Concurrent Lynx.Servers.GenServer Erlang.erlang
+open Lynx.Concurrent.Kernel
+
+open Lynx Lynx.Concurrent Lynx.Servers.GenServer Erlang.erlang Lynx.Concurrent.Kernel
 
 /-- Whether an event may deliver a message (`Lynx.Concurrent.Event.Delivers`):
 a send, through an alias or not, a timer, or a request about a table, which may
@@ -850,7 +852,9 @@ end Lynx.Concurrent.Always
 
 namespace Lynx.Concurrent.Always.Client
 
-open Lynx Lynx.Concurrent Lynx.Concurrent.Always Lynx.Servers Lynx.Servers.Client
+open Lynx.Concurrent.Kernel
+
+open Lynx Lynx.Concurrent Lynx.Concurrent.Always Lynx.Servers Lynx.Servers.Client Lynx.Concurrent.Kernel
 
 variable {ok : Allowed} {g : Guarantee} {self : PID}
 
@@ -950,7 +954,7 @@ end Lynx.Concurrent.Always.Client
 
 namespace Lynx.Servers
 
-open Lynx Lynx.Concurrent Lynx.Concurrent.Always Erlang.erlang GenServer
+open Lynx Lynx.Concurrent Lynx.Concurrent.Always Erlang.erlang GenServer Lynx.Concurrent.Kernel
 
 attribute [local instance high] Concurrent.Kernel.pidBEq
 
@@ -1102,8 +1106,8 @@ theorem _root_.Lynx.Concurrent.Always.root_traced (neutral : ∀ history event, 
 
 /-- In every trace of a law's root, every own event of every process satisfies
 `g` at the process's own history before it, every message received was
-delivered by an earlier event (`Lynx.Concurrent.Run.traced`), and no message
-more times than events delivered it (`Lynx.Concurrent.Run.counted`), when the
+delivered by an earlier event (`Lynx.Concurrent.Kernel.Run.traced`), and no message
+more times than events delivered it (`Lynx.Concurrent.Kernel.Run.counted`), when the
 root sends nothing, and its servers and clients are traced. -/
 theorem _root_.Lynx.Concurrent.Always.root_run_traced (neutral : ∀ history event, sendsMessage event = false → g.holds [] history event)
     (dispatcher : Dispatcher) (servers : List Server) (roles : List Role) (turns instances : Nat) (publishes : Bool)
@@ -1126,7 +1130,9 @@ end Lynx.Servers
 
 namespace Lynx.Concurrent.Always.Client
 
-open Lynx Lynx.Concurrent Lynx.Concurrent.Always Lynx.Servers Lynx.Servers.Client
+open Lynx.Concurrent.Kernel
+
+open Lynx Lynx.Concurrent Lynx.Concurrent.Always Lynx.Servers Lynx.Servers.Client Lynx.Concurrent.Kernel
 
 attribute [local instance high] Concurrent.Kernel.pidBEq
 
@@ -1197,6 +1203,8 @@ end Lynx.Concurrent.Always.Client
 
 namespace Lynx.Concurrent.Always
 
+open Lynx.Concurrent.Kernel
+
 open Lynx Lynx.Servers
 
 attribute [local instance high] Kernel.pidBEq
@@ -1260,7 +1268,9 @@ end Lynx.Concurrent.Always
 
 namespace Lynx.Concurrent.Always
 
-open Lynx Lynx.Concurrent Lynx.Servers
+open Lynx.Concurrent.Kernel
+
+open Lynx Lynx.Concurrent Lynx.Servers Lynx.Concurrent.Kernel
 
 /-- A law's `always:` over the root of its servers and clients holds when it
 holds at every point of a run where every process kept its guarantee,

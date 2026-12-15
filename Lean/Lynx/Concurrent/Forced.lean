@@ -14,7 +14,7 @@ configuration takes one of the choices of a process choosing first
 
 public section
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Kernel
 
 open Lynx
 
@@ -571,7 +571,7 @@ private structure Unseen (related : ProcessState → ProcessState → Prop) : Pr
 private def liveRecord (record : Option ProcessState) : Bool := (record.map (·.exiting.isNone)).getD false
 
 /-- Whether a signal to a process that is gone is answered to its sender. -/
-private def Signal.fallsBack : Signal → Bool
+private def _root_.Lynx.Concurrent.Signal.fallsBack : Signal → Bool
   | .link | .monitor _ | .isAlive => true
   | _ => false
 
@@ -3199,7 +3199,7 @@ private theorem spawnSelf
   · exact started
 
 /-- Normalizing does not read the published states. -/
-private theorem _root_.Lynx.Concurrent.State.normalize_publishRecorded (state : State) (processId : PID)
+private theorem _root_.Lynx.Concurrent.Kernel.State.normalize_publishRecorded (state : State) (processId : PID)
     (recorded : Option Term) :
     (state.publishRecorded processId recorded).normalize = state.normalize.publishRecorded processId recorded := by
   cases recorded <;> rfl
@@ -3443,7 +3443,7 @@ end State.Changes
 
 /-- Whether an event is reading or replacing the environment, recording a
 state, receiving, resuming after a persistent term update, or starting to choose. -/
-private def Event.local : Event → Bool
+private def _root_.Lynx.Concurrent.Event.local : Event → Bool
   | .internal _ | .receive .. | .request _ .persistentAwait (some _) | .request _ (.record _) (some _)
   | .request _ (.choose _) none | .request _ (.iterate ..) (some _) => true
   | _ => false
@@ -7716,7 +7716,7 @@ private theorem State.normalize_push_inert {state : State} (sorted : state.Sorte
     · subst same; simp [State.gone, State.alive, State.record_set, found, live]
     · simp [State.gone, State.alive, State.record_set, same]
   have sorted' : (state.set processId { process with queue := Kernel.append process.queue [entry] }).Sorted :=
-    Lynx.Concurrent.Sorted.insertRecord sorted processId _
+    Lynx.Concurrent.Kernel.Sorted.insertRecord sorted processId _
   refine State.ext_records (Sorted.normalize sorted) (Sorted.normalize sorted') (fun other => ?_) rfl rfl rfl rfl rfl rfl rfl
   rw [State.record_normalize' sorted', State.record_normalize' sorted, gone, State.record_set]
   split
@@ -7753,7 +7753,7 @@ private theorem State.phase_drops {state : State} (sorted : state.Sorted) {proce
     simp [popDown, ended]
   rw [popped]
   have base : (state.set processId (popDown process)).Sorted :=
-    Lynx.Concurrent.Sorted.insertRecord sorted processId (popDown process)
+    Lynx.Concurrent.Kernel.Sorted.insertRecord sorted processId (popDown process)
   have parked' : ((state.set processId (popDown process)).process processId).parked = none := by
     simp [State.process, State.record_set, popDown, parked]
   have watched : (state.set processId (popDown process)).record watcher = some watcherProcess := by
@@ -7884,7 +7884,7 @@ private theorem Config.forced_phase_square {elapsed : PID → Nat → Nat} {conf
   have cleanPopped : normRecord state.gone processId (popDown process) = popDown process := by
     rw [normRecord_popDown_kept ended rfl watcherKept, clean.1]
   have sortedSet : (state.set processId (popDown process)).Sorted :=
-    Lynx.Concurrent.Sorted.insertRecord within.1 processId _
+    Lynx.Concurrent.Kernel.Sorted.insertRecord within.1 processId _
   have records₀ : ∀ other, (state.set processId (popDown process)).normalize.record other =
       if other = processId then (some (popDown process)).filter (!·.finished) else state.record other := by
     intro other
@@ -8079,7 +8079,7 @@ private theorem Config.forced_phase_square {elapsed : PID → Nat → Nat} {conf
     congr 3
     -- Popping the `DOWN` after normalizing is normalizing after popping it.
     have sortedPopped : (raw.normalize.set processId (popDown kept)).Sorted :=
-      Lynx.Concurrent.Sorted.insertRecord sortedMiddle processId _
+      Lynx.Concurrent.Kernel.Sorted.insertRecord sortedMiddle processId _
     have gonePopped : (raw.normalize.set processId (popDown kept)).gone = raw.gone := by
       funext other
       have middle := congrFun goneMiddle other
@@ -8676,4 +8676,4 @@ theorem checkSleep_sound {accept : Config α → Bool} {depth : Nat} {env : Envi
   checkSleep_reaches (elapsed := elapsed) (first := .start env computation elapsed)
     ⟨⟨⟨rfl, trivial, trivial⟩, trivial⟩, trivial, trivial⟩ checked run stuck (by simp) (by simp) (by simp)
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Kernel

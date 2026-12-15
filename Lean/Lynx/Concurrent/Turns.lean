@@ -18,7 +18,7 @@ law has left. -/
 
 public section
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Kernel
 
 /-- How the turns two loops have left compare. -/
 abbrev Counts := Nat → Nat → Prop
@@ -553,4 +553,4 @@ theorem ConfigBelow.has_step {α : Type} {config config' next' : Config α} {eve
       List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.exists, Option.mem_toList]
     exact .inr ⟨update, staged, rfl⟩
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Kernel

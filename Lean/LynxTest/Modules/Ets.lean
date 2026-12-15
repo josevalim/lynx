@@ -239,7 +239,7 @@ deleting a key removes its object, and a deleted table, a plain reference, an
 improper list or an empty tuple raise `badarg`, as do `new/2` with a name that
 is not an atom or options that are not a proper list of known options. -/
 theorem one_process :
-    Concurrent.check (only (list [
+    Concurrent.Kernel.check (only (list [
         list [object a (.integer 2)], .nil, list [object b (.integer 4)], .nil,
         .tuple #[.atom "error", .atom "badarg"], .tuple #[.atom "error", .atom "badarg"],
         .tuple #[.atom "error", .atom "badarg"], .atom "true", .tuple #[.atom "error", .atom "badarg"],
@@ -287,7 +287,7 @@ position or one beyond the object; `delete_object/2` deletes only an exactly
 equal object. Malformed performance options raise `badarg`, as do fixed locks
 for an `ordered_set`, even a private one, and the last key position and heir given decide. -/
 theorem set_operations :
-    Concurrent.check (only (list [
+    Concurrent.Kernel.check (only (list [
         .atom "true", .atom "false", .atom "false", .atom "true", .integer 3, badarg, .atom "default",
         badarg, badarg, .atom "false", .atom "true", badarg, badarg, list [object b (.atom "y")],
         .atom "true", .atom "false", .atom "true", badarg, badarg, badarg, .atom "false", .atom "true",
@@ -348,7 +348,7 @@ key. `delete_object/2` deletes only the exactly equal object, and inserting it
 again puts it after the others, and `delete/2` deletes every object with the
 key. -/
 theorem bag_operations :
-    Concurrent.check (only (list [
+    Concurrent.Kernel.check (only (list [
         list [object a (.integer 1), object a (.integer 2), object a one],
         list [object b (.integer 1), .tuple #[b, .integer 2, .atom "x"]],
         list [.integer 1, .integer 2], badarg, .atom "default", badarg,
@@ -395,7 +395,7 @@ every object, copies included. `update_element/3` raises `badarg`, even for a
 missing key. `delete_object/2` deletes every copy of the object, and
 inserting it again puts it after the others. -/
 theorem duplicate_bag_operations :
-    Concurrent.check (only (list [
+    Concurrent.Kernel.check (only (list [
         list [object a (.integer 1), object a (.integer 2), object a (.integer 1), object a one],
         list [object b (.integer 1), object b (.integer 1), .tuple #[b, .integer 2, .atom "x"]],
         list [.integer 1, .integer 1, .integer 2], badarg, badarg,
@@ -431,7 +431,7 @@ theorem duplicate_bag_operations :
 /-- A later `write_concurrency` undoes the fixed locks OTP rejects for an
 `ordered_set`, which is not modeled. -/
 theorem ordered_set_without_fixed_locks_exhausts :
-    Concurrent.check (fun config => match config.outcome with
+    Concurrent.Kernel.check (fun config => match config.outcome with
         | .error .exhausted => true
         | _ => false) 64
       (.start {} (ets.«new/2» dispatcher (.atom "t") (list [.atom "ordered_set",
@@ -441,7 +441,7 @@ theorem ordered_set_without_fixed_locks_exhausts :
 
 /-- Options OTP accepts other than the defaults, such as a name, exhaust. -/
 theorem other_options_exhaust :
-    Concurrent.check (fun config => match config.outcome with
+    Concurrent.Kernel.check (fun config => match config.outcome with
         | .error .exhausted => true
         | _ => false) 64
       (.start {} (ets.«new/2» dispatcher (.atom "t") (list [.atom "named_table"]))) = true := by
@@ -458,7 +458,7 @@ raises `badarg` even on a public table, as does a repeated option, an option
 other than `heir` and `protection` or a malformed one, an improper list, and a
 deleted table. -/
 theorem setopts_options :
-    Concurrent.check (only (list [
+    Concurrent.Kernel.check (only (list [
         .atom "true", .tuple #[list [object a (.integer 1)], .atom "true"],
         .atom "true", .tuple #[badarg, badarg],
         .atom "true", .tuple #[list [object a (.integer 1)], badarg],
@@ -504,7 +504,7 @@ theorem setopts_options :
 every write raises `badarg`, even updating a key the table does not hold or
 inserting no objects. -/
 theorem protected_from_others :
-    Concurrent.check (only (list [list [object a (.integer 1)], .tuple #[badarg, badarg, badarg, badarg, badarg,
+    Concurrent.Kernel.check (only (list [list [object a (.integer 1)], .tuple #[badarg, badarg, badarg, badarg, badarg,
       badarg, badarg], list [object a (.integer 1), object a (.integer 2)], .tuple #[badarg, badarg, badarg, badarg,
       badarg, badarg, badarg], list [object a (.integer 1), object a (.integer 1)], .tuple #[badarg, badarg,
       badarg, badarg, badarg, badarg, badarg]]) ·.outcome) 72
@@ -537,7 +537,7 @@ where the table holds no object with the key, as `db_get_table` checks access
 first. `protected` does not undo `public` or `private` given before it
 (`ets_new_2`), and the last of those decides. -/
 theorem access_from_others :
-    Concurrent.check (only (list [
+    Concurrent.Kernel.check (only (list [
         .tuple #[list [object a (.integer 1)], .atom "true", .integer 1, .nil, .atom "true", .atom "true",
           .atom "true", .atom "true", .atom "true", list [object a (.atom "x")], .atom "true"],
         badarg,
@@ -571,7 +571,7 @@ private def writersRace : Result := do
   ets.«lookup/2» dispatcher table a
 
 theorem writers_race :
-    Concurrent.check (oneOf [list [object a (.integer 1)], list [object a (.integer 2)]] ·.outcome) 64
+    Concurrent.Kernel.check (oneOf [list [object a (.integer 1)], list [object a (.integer 2)]] ·.outcome) 64
       (.start {} writersRace) = true := by
   decide_check
 
@@ -593,7 +593,7 @@ private def readsWhileWriting : Result := do
   receiveAny
 
 theorem reads_while_writing :
-    Concurrent.check (oneOf [list [object a (.integer 1)], list [object a (.integer 2)]] ·.outcome) 64
+    Concurrent.Kernel.check (oneOf [list [object a (.integer 1)], list [object a (.integer 2)]] ·.outcome) 64
       (.start {} readsWhileWriting) = true := by
   decide_check
 
@@ -617,7 +617,7 @@ private def inspectsWhileWriting : Result := do
   receiveAny
 
 theorem inspects_while_writing :
-    Concurrent.check (oneOf [.tuple #[.atom "false", .integer 1], .tuple #[.atom "false", .integer 2],
+    Concurrent.Kernel.check (oneOf [.tuple #[.atom "false", .integer 1], .tuple #[.atom "false", .integer 2],
       .tuple #[.atom "true", .integer 2]] ·.outcome) 64 (.start {} inspectsWhileWriting) = true := by
   decide_check
 
@@ -649,7 +649,7 @@ private def accessesWhileProtecting : Result := do
   receiveAny
 
 theorem accesses_while_protecting :
-    Concurrent.check (oneOf [.tuple #[list [object a (.integer 1)], badarg],
+    Concurrent.Kernel.check (oneOf [.tuple #[list [object a (.integer 1)], badarg],
       .tuple #[list [object a (.integer 1)], .atom "true"], .tuple #[badarg, badarg]] ·.outcome) 64
       (.start {} accessesWhileProtecting) = true := by
   decide_check
@@ -677,7 +677,7 @@ table, even a public one, raises `badarg`, as does giving it to the caller, to
 a process that ended, or to a term that is not a pid, or giving a deleted
 table or a plain reference. The old owner then only reads the protected table. -/
 theorem give_away_behaviors :
-    Concurrent.check (only (list [
+    Concurrent.Kernel.check (only (list [
         list [badarg, badarg, badarg, badarg, badarg], .atom "true", .atom "true", .atom "true",
         list [object a (.integer 1)], badarg, list [object a (.integer 1)], badarg, badarg,
         badarg, .atom "true", .atom "true", .atom "true", badarg]) ·.outcome) 64
@@ -750,7 +750,7 @@ private def givesToEnding : Result := do
   pure (.tuple #[given, found])
 
 theorem gives_to_ending :
-    Concurrent.check (oneOf [.tuple #[badarg, .nil], .tuple #[.atom "true", .nil],
+    Concurrent.Kernel.check (oneOf [.tuple #[badarg, .nil], .tuple #[.atom "true", .nil],
       .tuple #[.atom "true", badarg]] ·.outcome) 64 (.start {} givesToEnding) = true := by
   decide_check
 
@@ -768,7 +768,7 @@ theorem deleted_with_new_owner :
 order between those it sent before and after, even with a monitor of the
 target parked, which is sent ahead of it. -/
 theorem transfer_in_order :
-    Concurrent.check (only (list [.atom "m1", .atom "transfer", .atom "m2"]) ·.outcome) 64
+    Concurrent.Kernel.check (only (list [.atom "m1", .atom "transfer", .atom "m2"]) ·.outcome) 64
       (.start {} (do
         let root ← «self/0» dispatcher
         let table ← ets.«new/2» dispatcher (.atom "t") .nil
@@ -784,7 +784,7 @@ theorem transfer_in_order :
 (the `USING_DB` phase of `erts_continue_exit_process` precedes its monitors):
 a process that receives the `DOWN` finds no table. -/
 theorem deleted_before_down :
-    Concurrent.check (only (.tuple #[.atom "error", .atom "badarg"]) ·.outcome) 64
+    Concurrent.Kernel.check (only (.tuple #[.atom "error", .atom "badarg"]) ·.outcome) 64
       (.start {} (do
         let root ← «self/0» dispatcher
         let _ ← «spawn_monitor/1» dispatcher (child "creates" #[root])
@@ -808,7 +808,7 @@ private def seesEnding : Result := do
   pure (.tuple #[given, found])
 
 theorem sees_ending :
-    Concurrent.check (oneOf [.tuple #[.atom "true", list [object a (.integer 1)]], .tuple #[.atom "true", badarg],
+    Concurrent.Kernel.check (oneOf [.tuple #[.atom "true", list [object a (.integer 1)]], .tuple #[.atom "true", badarg],
       .tuple #[badarg, list [object a (.integer 1)]], .tuple #[badarg, badarg]] ·.outcome) 64
       (.start {} seesEnding) = true := by
   decide_check
@@ -820,7 +820,7 @@ theorem exiting_owner_keeps_tables :
 
 /-- Two owners ending independently each delete their own table. -/
 theorem owners_end_apart :
-    Concurrent.check (only (.tuple #[.tuple #[.atom "error", .atom "badarg"], .tuple #[.atom "error", .atom "badarg"]])
+    Concurrent.Kernel.check (only (.tuple #[.tuple #[.atom "error", .atom "badarg"], .tuple #[.atom "error", .atom "badarg"]])
       ·.outcome) 128
       (.start {} (do
         let root ← «self/0» dispatcher
@@ -891,7 +891,7 @@ exits, sent `{'ETS-TRANSFER', Tab, FromPid, HeirData}` if data was given and no
 message otherwise. Otherwise the table is deleted: with no heir, `{heir, none}`
 given last, the owner as heir, or an heir that ended. -/
 theorem heirs_inherit :
-    Concurrent.check (only (list [
+    Concurrent.Kernel.check (only (list [
         .tuple #[list [.tuple #[.atom "transfer", .atom "d"]], .atom "true"],
         .tuple #[list [], .atom "true"],
         .tuple #[list [], badarg],
@@ -917,7 +917,7 @@ theorem heirs_inherit :
 that exits, and an heir that took a table keeps naming itself, so the table is
 deleted as it exits in turn. -/
 theorem heir_after_owners :
-    Concurrent.check (only (list [
+    Concurrent.Kernel.check (only (list [
         .tuple #[.atom "true", .atom "true", list [object a (.integer 1)]],
         .tuple #[list [.tuple #[.atom "transfer", .atom "d"]], .atom "true"],
         .tuple #[.atom "true", .atom "true", list [object a (.integer 1)]],
@@ -965,7 +965,7 @@ and monitors are signaled (the `USING_DB` phase of `erts_continue_exit_process`
 precedes them): the heir receives `ETS-TRANSFER` before the `EXIT` of a linked
 owner, and before the `DOWN` of a monitored one. -/
 theorem transfer_before_exit :
-    Concurrent.check (only (list [list [.atom "table", .atom "transfer", .atom "EXIT"],
+    Concurrent.Kernel.check (only (list [list [.atom "table", .atom "transfer", .atom "EXIT"],
       list [.atom "table", .atom "transfer", .atom "DOWN"]]) ·.outcome) 128
       (.start {} (do
         let root ← «self/0» dispatcher
@@ -1009,7 +1009,7 @@ private def heirEndsWithOwner : Result := do
   pure (.tuple #[found, deleted])
 
 theorem heir_ends_with_owner :
-    Concurrent.check (oneOf [.tuple #[list [object a (.integer 1)], badarg], .tuple #[badarg, badarg]] ·.outcome) 128
+    Concurrent.Kernel.check (oneOf [.tuple #[list [object a (.integer 1)], badarg], .tuple #[badarg, badarg]] ·.outcome) 128
       (.start {} heirEndsWithOwner) = true := by
   decide_check
 

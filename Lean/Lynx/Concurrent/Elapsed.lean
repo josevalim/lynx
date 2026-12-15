@@ -11,7 +11,7 @@ and it marks the state (`State.timerCanceled`). So a run for one elapsed time
 that never cancels one is, step by step, a run for any other, which lets a
 check evaluated for one elapsed time hold for every one. -/
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Kernel
 
 open Lynx
 
@@ -597,11 +597,11 @@ private theorem Run.single {first next : Config α} {event : Event} (step : Step
 
 /-! ### Checking for one elapsed time -/
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Kernel
 
 public section
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Kernel
 
 theorem Config.outcome_withElapsed (config : Config α) (elapsed : PID → Nat → Nat) :
     (config.withElapsed elapsed).outcome = config.outcome := by
@@ -692,4 +692,4 @@ theorem Checked.sound {accept : Config α → Bool} {depth : Nat} {computation :
   | everyElapsed checked => exact check_sound (checked elapsed) run stuck
   | uncanceled checked => exact check_sound_uncanceled ignores checked run stuck
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Kernel

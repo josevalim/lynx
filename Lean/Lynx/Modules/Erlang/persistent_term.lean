@@ -8,7 +8,7 @@ public import Lynx.Term
 `erl_bif_persistent.c` in OTP 30: lookups read the table without waiting,
 while updates take turns holding the update permission. A process whose update
 changes the table is suspended until the change is visible to every process,
-which happens in a step of its own (`Lynx.Concurrent.State.commit`), even if
+which happens in a step of its own (`Lynx.Concurrent.Kernel.State.commit`), even if
 the process exits first. Keys and values compare exactly, as OTP's `EQ` does. -/
 
 namespace Erlang.persistent_term

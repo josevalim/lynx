@@ -14,7 +14,7 @@ of, when their callbacks keep them (`Lynx.Concurrent.Invariably.root_records`). 
 
 namespace Lynx.Servers.GenServer
 
-open Lynx Lynx.Concurrent Erlang.erlang
+open Lynx Lynx.Concurrent Erlang.erlang Lynx.Concurrent.Kernel
 
 variable {ok : Allowed} {self : PID}
 
@@ -736,7 +736,7 @@ end Lynx.Servers.GenServer
 
 namespace Lynx.Servers.Client
 
-open Lynx Lynx.Concurrent
+open Lynx Lynx.Concurrent Lynx.Concurrent.Kernel
 
 variable {ok : Allowed} {self : PID}
 
@@ -809,7 +809,7 @@ end Lynx.Servers.Client
 
 namespace Lynx.Servers
 
-open Lynx Lynx.Concurrent Erlang.erlang
+open Lynx Lynx.Concurrent Erlang.erlang Lynx.Concurrent.Kernel
 
 variable {ok : Allowed} {self : PID}
 
@@ -1162,7 +1162,7 @@ and its clients' code publishes only what `ok` allows (`Invariably.ClientsPublis
 theorem _root_.Lynx.Concurrent.Invariably.root_records (dispatcher : Dispatcher) (servers : List Server) (roles : List Role)
     (turns instances : Nat) (publishes : Bool) (ok : Allowed)
     (keeps : Invariably.ServersKeep ok servers) (acks : GenServer.Acks ok []) (clients : Invariably.ClientsPublish ok servers.length roles turns)
-    {elapsed : PID → Nat → Nat} {events : List Event} {state : State} {tasks : List (PID × Concurrent.Task Term)}
+    {elapsed : PID → Nat → Nat} {events : List Event} {state : State} {tasks : List (PID × Concurrent.Kernel.Task Term)}
     {finished : Option (Except Exception Term)} {exhausted : Bool}
     (run : Run (.start {} (root dispatcher servers roles turns instances publishes) elapsed) events
       (.running state tasks finished exhausted)) :

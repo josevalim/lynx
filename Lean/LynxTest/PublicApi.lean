@@ -156,14 +156,14 @@ example : Lynx.Result → Lynx.Environment → List Lynx.ScheduleChoice →
 -- Concurrent laws hold for every run, and checking proves them.
 example (computation : Lynx.Result) (depth : Nat)
     (checked : ∀ elapsed,
-      Lynx.Concurrent.check (Lynx.Outcome.isTrue ·.outcome) depth (.start {} computation elapsed) = true) :
+      Lynx.Concurrent.Kernel.check (Lynx.Outcome.isTrue ·.outcome) depth (.start {} computation elapsed) = true) :
     Lynx.concurrent computation (.ok Lynx.Term.true) :=
   Lynx.concurrent_of_check computation _ depth (.everyElapsed checked) fun _ => Lynx.Outcome.eq_of_isTrue
 
 -- No run goes on forever.
-example : WellFounded fun next first : Lynx.Concurrent.Config Lynx.Term =>
-    ∃ event, Lynx.Concurrent.Step first event next :=
-  Lynx.Concurrent.Config.terminates
+example : WellFounded fun next first : Lynx.Concurrent.Kernel.Config Lynx.Term =>
+    ∃ event, Lynx.Concurrent.Kernel.Step first event next :=
+  Lynx.Concurrent.Kernel.Config.terminates
 
 example : List Lynx.Term → Lynx.Term → List Lynx.Term := Lynx.Term.getMapKeys
 
@@ -262,15 +262,10 @@ namespace LynxTest.PublicApi
 open Lean Elab Command
 
 private def expectedDeclarations : Array String := #[
-  "Lynx.Concurrent.Actor",
-  "Lynx.Concurrent.Actor.commit",
-  "Lynx.Concurrent.Actor.ended",
-  "Lynx.Concurrent.Actor.handle",
-  "Lynx.Concurrent.Actor.own",
-  "Lynx.Concurrent.Actor.timer",
-  "Lynx.Concurrent.Actor.unpark",
   "Lynx.Concurrent.Allowed",
+  "Lynx.Concurrent.Allowed.instCoeFun",
   "Lynx.Concurrent.Allowed.iterates",
+  "Lynx.Concurrent.Allowed.mk",
   "Lynx.Concurrent.Allowed.ofRecords",
   "Lynx.Concurrent.Allowed.receives",
   "Lynx.Concurrent.Allowed.records",
@@ -319,52 +314,62 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Concurrent.Always.quietEvent",
   "Lynx.Concurrent.Always.receivedCount",
   "Lynx.Concurrent.Always.sendsMessage",
-  "Lynx.Concurrent.Checked",
-  "Lynx.Concurrent.Closure.GhostsAlike",
-  "Lynx.Concurrent.Closure.ProgressStats",
-  "Lynx.Concurrent.Closure.ProgressStats.components",
-  "Lynx.Concurrent.Closure.ProgressStats.edges",
-  "Lynx.Concurrent.Closure.ProgressStats.keys",
-  "Lynx.Concurrent.Closure.ProgressStats.mk",
-  "Lynx.Concurrent.Closure.ProgressStats.nodes",
-  "Lynx.Concurrent.Closure.ProgressStats.productEdges",
-  "Lynx.Concurrent.Closure.Verdict",
-  "Lynx.Concurrent.Closure.Verdict.progresses",
-  "Lynx.Concurrent.Closure.Verdict.starves",
-  "Lynx.Concurrent.Closure.Verdict.uncertified",
-  "Lynx.Concurrent.Closure.Verdict.unexplored",
-  "Lynx.Concurrent.Closure.closed",
-  "Lynx.Concurrent.Closure.progressCheck",
-  "Lynx.Concurrent.Closure.progressChecked",
-  "Lynx.Concurrent.Config",
-  "Lynx.Concurrent.Config.Enables",
-  "Lynx.Concurrent.Config.Refilled",
-  "Lynx.Concurrent.Config.lapsed",
-  "Lynx.Concurrent.Config.outcome",
-  "Lynx.Concurrent.Config.reaches",
-  "Lynx.Concurrent.Config.running",
-  "Lynx.Concurrent.Config.runs",
-  "Lynx.Concurrent.Config.settled",
-  "Lynx.Concurrent.Config.start",
-  "Lynx.Concurrent.Config.successors",
   "Lynx.Concurrent.Ends",
+  "Lynx.Concurrent.Entry",
+  "Lynx.Concurrent.Entry.mk",
+  "Lynx.Concurrent.Entry.signal",
+  "Lynx.Concurrent.Entry.source",
   "Lynx.Concurrent.Equivariant.Holds",
   "Lynx.Concurrent.Equivariant.HoldsAll",
   "Lynx.Concurrent.Equivariant.Rel",
   "Lynx.Concurrent.Equivariant.Renames",
+  "Lynx.Concurrent.Equivariant.Renames.mk",
   "Lynx.Concurrent.Equivariant.Renames.rename",
   "Lynx.Concurrent.Equivariant.TRel",
   "Lynx.Concurrent.Equivariant.XRel",
+  "Lynx.Concurrent.Equivariant.instRenamesBool",
+  "Lynx.Concurrent.Equivariant.instRenamesByteArray",
+  "Lynx.Concurrent.Equivariant.instRenamesEmpty",
+  "Lynx.Concurrent.Equivariant.instRenamesExceptException",
+  "Lynx.Concurrent.Equivariant.instRenamesException",
+  "Lynx.Concurrent.Equivariant.instRenamesFiniteFloat",
+  "Lynx.Concurrent.Equivariant.instRenamesInt",
+  "Lynx.Concurrent.Equivariant.instRenamesListProdTerm",
+  "Lynx.Concurrent.Equivariant.instRenamesListTerm",
+  "Lynx.Concurrent.Equivariant.instRenamesListUInt8",
+  "Lynx.Concurrent.Equivariant.instRenamesListUInt8_1",
+  "Lynx.Concurrent.Equivariant.instRenamesNat",
+  "Lynx.Concurrent.Equivariant.instRenamesOption",
+  "Lynx.Concurrent.Equivariant.instRenamesOptionTableAccess",
+  "Lynx.Concurrent.Equivariant.instRenamesProd",
+  "Lynx.Concurrent.Equivariant.instRenamesReceiveTimeout",
+  "Lynx.Concurrent.Equivariant.instRenamesSender",
+  "Lynx.Concurrent.Equivariant.instRenamesSum",
+  "Lynx.Concurrent.Equivariant.instRenamesTableAccess",
+  "Lynx.Concurrent.Equivariant.instRenamesTableType",
+  "Lynx.Concurrent.Equivariant.instRenamesTerm",
+  "Lynx.Concurrent.Equivariant.instRenamesUInt8",
+  "Lynx.Concurrent.Equivariant.instRenamesUnit",
   "Lynx.Concurrent.Equivariant.renameArray",
   "Lynx.Concurrent.Equivariant.rex",
   "Lynx.Concurrent.Event",
   "Lynx.Concurrent.Event.Delivers",
-  "Lynx.Concurrent.Event.actor",
+  "Lynx.Concurrent.Event.commit",
   "Lynx.Concurrent.Event.delivering",
-  "Lynx.Concurrent.Event.iterates",
+  "Lynx.Concurrent.Event.exit",
+  "Lynx.Concurrent.Event.fire",
+  "Lynx.Concurrent.Event.handle",
+  "Lynx.Concurrent.Event.internal",
+  "Lynx.Concurrent.Event.monitorSend",
   "Lynx.Concurrent.Event.own",
+  "Lynx.Concurrent.Event.phase",
+  "Lynx.Concurrent.Event.receive",
   "Lynx.Concurrent.Event.receiving",
-  "Lynx.Concurrent.Event.unsettled",
+  "Lynx.Concurrent.Event.request",
+  "Lynx.Concurrent.Event.send",
+  "Lynx.Concurrent.Event.spawn",
+  "Lynx.Concurrent.Event.timeout",
+  "Lynx.Concurrent.Event.unpark",
   "Lynx.Concurrent.Invariably.ClientsPublish",
   "Lynx.Concurrent.Invariably.Server.CallOnly",
   "Lynx.Concurrent.Invariably.Server.CallReturn",
@@ -378,42 +383,20 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Concurrent.Invariably.serversAllowed",
   "Lynx.Concurrent.Invariably.serversCarry",
   "Lynx.Concurrent.Invariably.serversOk",
-  "Lynx.Concurrent.Loop.lapsed",
-  "Lynx.Concurrent.Loop.lapsing",
-  "Lynx.Concurrent.Loop.spent",
-  "Lynx.Concurrent.Loop.unsettled",
-  "Lynx.Concurrent.MemoHint",
-  "Lynx.Concurrent.MemoHint.explore",
-  "Lynx.Concurrent.MemoHint.hit",
-  "Lynx.Concurrent.MemoHint.save",
-  "Lynx.Concurrent.Path",
-  "Lynx.Concurrent.Path.Fair",
-  "Lynx.Concurrent.Path.Unspent",
-  "Lynx.Concurrent.Path.config",
-  "Lynx.Concurrent.Path.event",
-  "Lynx.Concurrent.Path.mk",
-  "Lynx.Concurrent.Received",
-  "Lynx.Concurrent.Renaming",
-  "Lynx.Concurrent.Renaming.name",
-  "Lynx.Concurrent.Renaming.ref",
-  "Lynx.Concurrent.Run",
-  "Lynx.Concurrent.State",
-  "Lynx.Concurrent.State.Publishes",
-  "Lynx.Concurrent.State.commit",
-  "Lynx.Concurrent.Step",
-  "Lynx.Concurrent.Task",
-  "Lynx.Concurrent.Task.inLoop",
-  "Lynx.Concurrent.Task.loop",
-  "Lynx.Concurrent.Terminal",
+  "Lynx.Concurrent.Signal",
+  "Lynx.Concurrent.Signal.aliasMessage",
+  "Lynx.Concurrent.Signal.down",
+  "Lynx.Concurrent.Signal.exit",
+  "Lynx.Concurrent.Signal.flush",
+  "Lynx.Concurrent.Signal.isAlive",
+  "Lynx.Concurrent.Signal.link",
+  "Lynx.Concurrent.Signal.message",
+  "Lynx.Concurrent.Signal.monitor",
+  "Lynx.Concurrent.Signal.reply",
+  "Lynx.Concurrent.Signal.unlink",
+  "Lynx.Concurrent.Signal.unlinkAck",
+  "Lynx.Concurrent.Table.transfer",
   "Lynx.Concurrent.Trace",
-  "Lynx.Concurrent.check",
-  "Lynx.Concurrent.checkGuidedTerm",
-  "Lynx.Concurrent.checkMemo",
-  "Lynx.Concurrent.memoHintCodesTerm",
-  "Lynx.Concurrent.nativeEnvironments",
-  "Lynx.Concurrent.nativeTrusted",
-  "Lynx.Concurrent.reportWithReasons",
-  "Lynx.Concurrent.witness",
   "Lynx.Dispatcher.Equivariant",
   "Lynx.Equivariance.Builtins.instRenamesSplitOptions",
   "Lynx.Request.defers",
@@ -644,14 +627,15 @@ private def expectedDeclarations : Array String := #[
   "main"
 ]
 
-/-- The concurrency model and its exploration, public so that the kernel can
-unfold them as it evaluates checks of runs. They are snapshotted by count,
-except those listed with the other declarations: those in the statements of
-public declarations outside it, which proofs are about, and those the docs and
-the runner name. Proofs that unfold the model may still name counted ones. -/
-private def kernelNamespace : String := "Lynx.Concurrent."
+/-- What the kernel unfolds as it evaluates checks of runs: the concurrency
+model, its exploration and the runner's state for them, in
+`Lynx.Concurrent.Kernel`, public so that the kernel can unfold them. They are
+snapshotted by count. Proofs see the rest of `Lynx.Concurrent`, listed with the
+other declarations: events and what they carry, what proofs take
+(`Allowed`), traces and outcomes (`Trace`, `Ends`), and the proof APIs. -/
+private def kernelNamespace : String := "Lynx.Concurrent.Kernel."
 
-private def expectedKernelCount : Nat := 658
+private def expectedKernelCount : Nat := 675
 
 private def sorted (items : List String) : Array String :=
   (items.mergeSort (fun left right => left < right)).toArray

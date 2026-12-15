@@ -15,7 +15,7 @@ as `accept ·.outcome`, checks the outcome of every run. -/
 
 public section
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Kernel
 
 open Lynx
 
@@ -202,4 +202,4 @@ theorem Config.run_of_follow {config last : Config α} :
       exact ⟨event :: events, .step (List.mem_of_getElem? found) run⟩
     · cases followed
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Kernel

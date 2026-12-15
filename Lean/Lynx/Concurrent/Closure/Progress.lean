@@ -8,14 +8,14 @@ import all Lynx.Concurrent.Memo
 import Std.Data.HashMap
 
 /-! Progress of clients over the closure graph: whether every client, in every
-fair path (`Lynx.Concurrent.Path.Fair`), ends or starts its next turn from any
+fair path (`Lynx.Concurrent.Kernel.Path.Fair`), ends or starts its next turn from any
 point on.
 
 The closure search (`explore`) finds keys whose configurations every run
 reaches up to renaming. Each key has edges, one for each successor `visit`
 follows: the step it takes alone, or every step, each followed by the forced
 steps of its chain (`chain`). An edge records the actors of those steps
-(`Lynx.Concurrent.Event.actor`), the processes that started their next turn,
+(`Lynx.Concurrent.Kernel.Event.actor`), the processes that started their next turn,
 and how the names of the processes alive at its end are renamed in the key it
 ends at.
 
@@ -39,9 +39,9 @@ own accepts (`Certificate.verify`).
 
 The check also finds, with `settle`, whether a fair path may be, again and
 again, where a process is in a turn it started with a state that has not
-settled (`Lynx.Concurrent.Config.settled`), as at a key whose configuration is
+settled (`Lynx.Concurrent.Kernel.Config.settled`), as at a key whose configuration is
 not settled, or along an edge where a process starts such a turn
-(`Lynx.Concurrent.Event.unsettled`), which the search may take inside a chain of
+(`Lynx.Concurrent.Kernel.Event.unsettled`), which the search may take inside a chain of
 forced steps (`settleVerdict`). Such a path stays, from some point on, in one
 strongly connected component of the closure graph, with no client product
 needed, and the check reports a component with such an edge, or an edge
@@ -52,7 +52,7 @@ components a fair walk of the graph may stay in.
 
 With `recur`, it also finds whether a process may stay, from some point of a
 fair path on, in turns of its loop it started with a state one of its law's
-`infinitely_often` predicates rejects (`Lynx.Concurrent.Config.lapsed`), each
+`infinitely_often` predicates rejects (`Lynx.Concurrent.Kernel.Config.lapsed`), each
 predicate apart. Such a path follows, from some point on, a cycle of the
 product of the closure graph with the process's name, whose nodes are where it
 is in such a turn, without edges where it starts its next turn with a state the
@@ -60,8 +60,8 @@ predicate accepts (`Edge.recursAt`), as for clients, and the check reports a
 component of that product where no actor starves (`recurVerdict`).
 
 Taking forced steps alone (`Fixed.reduce`), as `progressChecked` does, the
-check is sound (`Lynx.Concurrent.Closure.progress_sound`,
-`Lynx.Concurrent.Closure.settle_sound`, `Lynx.Concurrent.Closure.recur_sound`). The closure graph
+check is sound (`Lynx.Concurrent.Kernel.Closure.progress_sound`,
+`Lynx.Concurrent.Kernel.Closure.settle_sound`, `Lynx.Concurrent.Kernel.Closure.recur_sound`). The closure graph
 then takes forced steps earlier than a run may. Those steps change only their
 own process's record and task, so the actors that only the state enables
 (timers, processes that ended, the staged update) are able in a run whenever
@@ -70,7 +70,7 @@ which reads only whether it has one, which forced steps keep. A process's own
 steps and its handling of signals stay able in a run until it takes the steps
 of its own or the handling of signals the graph took early (`takes`). -/
 
-namespace Lynx.Concurrent.Closure
+namespace Lynx.Concurrent.Kernel.Closure
 
 -- Keys compare and hash terms as written.
 attribute [local instance] Lynx.Term.decEqWritten Lynx.Term.hashableWritten
@@ -83,15 +83,15 @@ open Lynx
 /-- A step of the closure graph, from a key to the key at `target`, by
 `visit`'s numbering: the actors of its steps, in the source key's names, the
 processes alive at its end that started their next turn along it
-(`Lynx.Concurrent.Event.iterates`), for each process alive
+(`Lynx.Concurrent.Kernel.Event.iterates`), for each process alive
 at its end, its name in the source key and in the target key, and likewise
 for the actors of each timer and each process that ended at its end,
 whether a process starts its next turn along it with a state that has not
-settled (`Lynx.Concurrent.Event.unsettled`), and, for each position of its
+settled (`Lynx.Concurrent.Kernel.Event.unsettled`), and, for each position of its
 law's `infinitely_often` predicates up to the most verdicts a turn started
 along it holds, the processes alive at its end that started their next turn
 along it with a state the predicate at that position does not reject
-(`Lynx.Concurrent.Event.recurs`). Past those positions, they are the processes
+(`Lynx.Concurrent.Kernel.Event.recurs`). Past those positions, they are the processes
 that started their next turn along it (`Edge.recursAt`). -/
 structure Edge where
   target : Nat
@@ -103,7 +103,7 @@ structure Edge where
   recurs : List (List PID)
 
 /-- How many verdicts of `infinitely_often` predicates a loop argument holds
-(`Lynx.Concurrent.lapsedArgument`). -/
+(`Lynx.Concurrent.Kernel.lapsedArgument`). -/
 def verdictCount : Term → Nat
   | .tuple ⟨_ :: _ :: _ :: verdicts⟩ => verdicts.length
   | _ => 0
@@ -129,7 +129,7 @@ def Edge.recursAt (edge : Edge) (obligation : Nat) : List PID :=
   edge.recurs.getD obligation edge.iterates
 
 /-- An actor renamed. -/
-def _root_.Lynx.Concurrent.Actor.rename (ρ : Renaming) : Actor → Actor
+def _root_.Lynx.Concurrent.Kernel.Actor.rename (ρ : Renaming) : Actor → Actor
   | .own processId => .own (ρ.name processId)
   | .handle processId => .handle (ρ.name processId)
   | .ended processId => .ended (ρ.name processId)
@@ -137,7 +137,7 @@ def _root_.Lynx.Concurrent.Actor.rename (ρ : Renaming) : Actor → Actor
   | .timer reference => .timer (ρ.ref reference)
   | .commit => .commit
 
-theorem _root_.Lynx.Concurrent.Actor.rename_comp (first second : Renaming) (actor : Actor) :
+theorem _root_.Lynx.Concurrent.Kernel.Actor.rename_comp (first second : Renaming) (actor : Actor) :
     actor.rename (first.comp second) = (actor.rename first).rename second := by
   cases actor <;> simp [Actor.rename, Renaming.comp_name, Renaming.comp_ref]
 
@@ -250,7 +250,7 @@ signal, so they queue nothing it awaits. Along a path that takes neither its
 own steps nor its handling, from some node on, a fair run therefore handles
 those signals in finite time, as handling them stays able until then, and
 from then on it can time out wherever the graph can, as the proof of the check
-shows (`Lynx.Concurrent.Closure.progress_sound`). Exploring every step of every
+shows (`Lynx.Concurrent.Kernel.Closure.progress_sound`). Exploring every step of every
 key (`Fixed.reduce` off), no signal is handled early, and counting handling as
 taking a process's own steps only makes the check report more. -/
 def takes (actors : List Actor) (actor : Actor) : Bool :=
@@ -288,7 +288,7 @@ structure Certificate where
 configuration, the actors able there and its edges, for the product whose nodes
 are the processes alive at a key that `nodes` picks there: the clients, alive,
 or the processes in a turn of their loop they started with a state their law's
-`infinitely_often` predicates rejects (`Lynx.Concurrent.Config.lapsed`). Each
+`infinitely_often` predicates rejects (`Lynx.Concurrent.Kernel.Config.lapsed`). Each
 node has an entry, whose starved actors are able at its key, and along each
 edge whose end the process is a node at, unless the process is among those the
 edge `skips` (those that start their next turn along it, or start it with a
@@ -320,7 +320,7 @@ def Certificate.verify (nodes : Config Term → PID → Bool) (skips : Edge → 
 it starves: able there, taken along no edge to a key of the same rank, and
 renamed along each such edge into those its target starves. An edge to a key
 of the same rank that leaves a key whose configuration is not settled
-(`Lynx.Concurrent.Config.settled`), or along which a process starts its next
+(`Lynx.Concurrent.Kernel.Config.settled`), or along which a process starts its next
 turn with a state that has not settled (`Edge.unsettled`), leaves a key that
 starves some actor. A path that takes such edges again and again keeps, from
 some key on, to keys of one rank, and never takes the actors one of them
@@ -518,7 +518,7 @@ def productVerdict (candidates : Config Term → List PID) (isNode : Config Term
 started with a state that has not settled, given what the progress check found:
 such a path stays, from some point on, in one strongly connected component of
 the graph, taking again and again an edge inside it that leaves a key whose
-configuration is not settled (`Lynx.Concurrent.Config.settled`), or along which a
+configuration is not settled (`Lynx.Concurrent.Kernel.Config.settled`), or along which a
 process starts such a turn (`Edge.unsettled`). No fair path stays in a
 component that has an actor able at each of its keys and taken along none of
 its edges, named at each key as the edges rename it, as for the progress of
@@ -549,7 +549,7 @@ def clientNodes (clients : List PID) (_ : Config Term) (client : PID) : Bool := 
 
 /-- The nodes of the product with the names of processes in turns of their
 loop they started with a state the `obligation`-th of their law's
-`infinitely_often` predicates rejects (`Lynx.Concurrent.Config.lapsed`). -/
+`infinitely_often` predicates rejects (`Lynx.Concurrent.Kernel.Config.lapsed`). -/
 def lapsedNodes (obligation : Nat) (config : Config Term) (processId : PID) : Bool :=
   config.lapsed processId obligation
 
@@ -580,7 +580,7 @@ def obligationsOf (keys : Array (Config Term × List Actor × List Edge)) : Nat 
 
 /-- Whether no process stays, in a fair path, from some point on, in turns of
 its loop it started with a state the `obligation`-th of its law's
-`infinitely_often` predicates rejects (`Lynx.Concurrent.Config.lapsed`), given
+`infinitely_often` predicates rejects (`Lynx.Concurrent.Kernel.Config.lapsed`), given
 what the progress check found: such a path stays, from some point on, in one
 strongly connected component of the product of the closure graph with the
 process's name, whose nodes are where it is in such a turn, and whose edges do
@@ -627,7 +627,7 @@ def verdictOf (clients : List PID) (settle recur : Bool) (keys : Array (Config T
   | verdict => verdict
 
 /-- Whether every client of `clients` progresses in every fair path of a
-program (`Lynx.Concurrent.Path.Fair`), over its closure graph, as `closed`
+program (`Lynx.Concurrent.Kernel.Path.Fair`), over its closure graph, as `closed`
 explores it from where `withStart` starts it, finding at most `budget` keys:
 its verdict. It takes forced steps alone, unless `reduce` is off, when it
 explores every step of every key, as the audit of the reduction compares. Its
@@ -668,4 +668,4 @@ public def progressChecked (computation : Result Term) (accept : Config Term →
   | .progresses _ => true
   | _ => false
 
-end Lynx.Concurrent.Closure
+end Lynx.Concurrent.Kernel.Closure

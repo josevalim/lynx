@@ -12,7 +12,7 @@ no longer step cover every run. -/
 
 public section
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Kernel
 
 open Lynx
 
@@ -24,6 +24,16 @@ and a link or a monitor handled adds what a process ending signals. -/
   | .link | .monitor _ => 3
   | .isAlive | .unlink _ => 2
   | _ => 1
+
+end Lynx.Concurrent.Kernel
+
+namespace Lynx.Concurrent.Signal
+export Lynx.Concurrent.Kernel.Signal (weight)
+end Lynx.Concurrent.Signal
+
+namespace Lynx.Concurrent.Kernel
+open Lynx
+attribute [local instance high] Kernel.pidBEq
 
 /-- The phases a process ending will take once it deleted its ETS tables: its
 links and watchers to signal. -/
@@ -100,7 +110,7 @@ theorem State.weight_set (state : State) (processId : PID) (process : ProcessSta
     (state.set processId process).weight + (state.process processId).weight ≤
       state.weight + process.weight := by
   have filtered := recordsWeight_filter processId state.processes
-  simp only [State.weight, State.set, insertRecord, Kernel.insertSorted_eq, recordsWeight_insertSorted, Kernel.filter_eq]
+  simp only [State.weight, State.set, insertRecord, Kernel.kernelInsertSorted_eq, recordsWeight_insertSorted, Kernel.filter_eq]
   simp only [State.process, State.record, Kernel.lookup_eq]
   cases found : state.processes.lookup processId with
   | none => simp only [found, Option.map_none, Option.getD_none] at filtered; simp [ProcessState.weight, ProcessState.dyingWeight]; omega
@@ -632,7 +642,7 @@ private theorem State.record_modify_other (state : State) {processId other : PID
     (change : ProcessState → ProcessState) : (state.modify processId change).record other = state.record other := by
   unfold State.modify
   split
-  · simp only [State.record, State.set, insertRecord, Kernel.insertSorted_eq, Kernel.filter_eq, Kernel.lookup_eq,
+  · simp only [State.record, State.set, insertRecord, Kernel.kernelInsertSorted_eq, Kernel.filter_eq, Kernel.lookup_eq,
       lookup_insertSorted_other differ, lookup_filter_other differ]
   · rfl
 
@@ -670,7 +680,7 @@ private theorem State.weight_eagerLinks (processId : PID) (reason : Term) :
           · rename_i process found
             have set : ∀ change : ProcessState, (state.set target change).record target = some change := by
               intro change
-              simp only [State.record, State.set, insertRecord, Kernel.insertSorted_eq, Kernel.filter_eq,
+              simp only [State.record, State.set, insertRecord, Kernel.kernelInsertSorted_eq, Kernel.filter_eq,
                 Kernel.lookup_eq]
               exact lookup_insertSorted_self target change _
             simp only [State.eagerLink, State.alive, State.process, set, found, Option.isNone_map,
@@ -1328,4 +1338,4 @@ theorem Config.terminates :
       | _ =>
         simp [isRequest] at step <;> obtain ⟨-, rfl⟩ := step <;> exact running_acc _ _ _ _
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Kernel

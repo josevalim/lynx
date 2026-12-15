@@ -2,7 +2,7 @@ module
 
 public import Lynx.Concurrent.Reduction
 
-/-! Readable reports of the runs `Lynx.Concurrent.counterexample` finds.
+/-! Readable reports of the runs `Lynx.Concurrent.Kernel.counterexample` finds.
 
 Terms are shown in Erlang syntax. PIDs and references have no Erlang spelling
 in the model, so a PID shows its path in the process tree, starting at `<0>`
@@ -11,7 +11,7 @@ followed by its allocation count. -/
 
 public section
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Kernel
 
 open Lynx
 
@@ -321,4 +321,4 @@ unsafe def reportWithReasons (accept : Config Term → Bool) (depth : Nat) (conf
     let reasons ← Exception.reasonsAfter found
     pure (describe depth found reasons)
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Kernel

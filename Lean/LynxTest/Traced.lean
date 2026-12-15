@@ -8,7 +8,7 @@ leaves only the obligations of its steps. -/
 
 namespace LynxTest.Traced
 
-open Lynx Lynx.Concurrent Lynx.Concurrent.Always
+open Lynx Lynx.Concurrent Lynx.Concurrent.Always Lynx.Concurrent.Kernel
 
 private def anything : Allowed := .ofRecords fun _ _ => True
 

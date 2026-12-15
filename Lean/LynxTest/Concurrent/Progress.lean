@@ -16,7 +16,7 @@ meta import Lynx.Modules.Erlang.persistent_term
 client ends or starts its next turn from any point of every fair path. -/
 
 namespace LynxTest.Concurrent.Progress
-open Lynx Lynx.Concurrent Lynx.Servers Lynx.Concurrent.Closure Erlang.erlang
+open Lynx Lynx.Concurrent Lynx.Servers Lynx.Concurrent.Kernel.Closure Erlang.erlang Lynx.Concurrent.Kernel
 
 private def deep : Dispatcher := Dispatcher.ofTable [] 4
 
@@ -35,7 +35,7 @@ private def progress (servers : List Server) (role : Role) (instances : Nat) : V
 /-! ### The certificate -/
 
 /-- A process that ended. -/
-private def ended : Concurrent.Task Term := ⟨(.ok Term.nil : Result Term), fun _ => none, none, .top⟩
+private def ended : Concurrent.Kernel.Task Term := ⟨(.ok Term.nil : Result Term), fun _ => none, none, .top⟩
 
 /-- A key where the client `[1]` is alive and `[1]`'s own steps and handling
 are able, with an edge to the key at `target`, along which `actors` step, and
@@ -101,7 +101,7 @@ private def parked (actors : List Actor) (rename : List (PID × PID) := [([1], [
 /-! ### The settle certificate -/
 
 /-- A server in a turn it started with a state its law rejects. -/
-private def unsettledServer : Concurrent.Task Term :=
+private def unsettledServer : Concurrent.Kernel.Task Term :=
   ⟨(Result.ok Term.nil : Result Term), fun _ => none, none,
     .turns 1 (fun _ => Result.ok Term.nil) (.tuple #[.nil, .nil, .atom "false"])⟩
 
@@ -142,7 +142,7 @@ private def settling (actors : List Actor) (starts stays : Bool) (target : Nat :
 
 /-- A server in a turn it started with a state its law's `infinitely_often`
 rejects. -/
-private def lapsedServer : Concurrent.Task Term :=
+private def lapsedServer : Concurrent.Kernel.Task Term :=
   ⟨(Result.ok Term.nil : Result Term), fun _ => none, none,
     .turns 1 (fun _ => Result.ok Term.nil) (.tuple #[.nil, .nil, .atom "true", .atom "false"])⟩
 

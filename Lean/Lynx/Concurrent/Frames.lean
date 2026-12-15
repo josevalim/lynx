@@ -11,7 +11,7 @@ writes, and what its decisions and changes read. -/
 
 public section
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Kernel
 
 open Lynx
 
@@ -2003,7 +2003,7 @@ private theorem Framed.queueAt (source : PID) (signal : Signal) (base : ProcessS
   · cases part <;> rfl
   · cases part <;> simp (config := { decide := true }) at written
   · simp (config := { decide := true }) at none
-  · simp [Concurrent.queueAt, Kernel.append_eq]
+  · simp [Concurrent.Kernel.queueAt, Kernel.append_eq]
   · simp (config := { decide := true }) at read
   · simp (config := { decide := true }) at read
   · simp (config := { decide := true }) at written
@@ -4605,7 +4605,7 @@ private theorem Task.ownEffect_agree {state other : State} {tasks : List (PID ×
   | _ => simp at confined
 
 /-- The kinds of signal whose handling can be confined. -/
-private def Signal.handledConfined : Signal → Bool
+private def _root_.Lynx.Concurrent.Signal.handledConfined : Signal → Bool
   | .message _ | .aliasMessage .. | .monitor _ | .down .. => true
   | _ => false
 
@@ -5882,7 +5882,7 @@ private theorem Task.handleEffect_clean {state : State} {tasks : List (PID × Ta
     | _ => simp [Signal.handledConfined] at kind
 
 /-- The signals a process that ended still answers. -/
-private def Signal.request : Signal → Bool
+private def _root_.Lynx.Concurrent.Signal.request : Signal → Bool
   | .link | .monitor _ | .isAlive => true
   | _ => false
 
@@ -6926,7 +6926,7 @@ private theorem NoNewLinks.eagerChain (processId : PID) (eager : PID → Bool) :
     ∀ (targets : List PID) (state : State), NoNewLinks state ((eagerChain processId eager targets).apply state)
   | [], state => NoNewLinks.empty state
   | target :: rest, state => by
-    simp only [Lynx.Concurrent.eagerChain]
+    simp only [Lynx.Concurrent.Kernel.eagerChain]
     refine NoNewLinks.andThen ?_ (NoNewLinks.eagerChain processId eager rest _)
     split
     · exact NoNewLinks.andThen (NoNewLinks.modify state processId fun _ _ mem _ => mem)
@@ -7883,9 +7883,9 @@ private theorem Effect.apply_sorted (effect : Effect) {state : State} (sorted : 
       apply ih
       cases effect.record head (state.record head) with
       | none =>
-        show Lynx.Concurrent.Sorted (Kernel.filter _ start.processes)
-        rw [Kernel.filter_eq]; exact Lynx.Concurrent.Sorted.filter sorted _
-      | some process => exact Lynx.Concurrent.Sorted.insertRecord sorted head process
+        show Lynx.Concurrent.Kernel.Sorted (Kernel.filter _ start.processes)
+        rw [Kernel.filter_eq]; exact Lynx.Concurrent.Kernel.Sorted.filter sorted _
+      | some process => exact Lynx.Concurrent.Kernel.Sorted.insertRecord sorted head process
   exact step _ _ sorted
 
 /-- An effect that makes no gone process live again. -/
@@ -7920,7 +7920,7 @@ private theorem eagerChain_keepsAlive (processId : PID) (eager : PID → Bool) :
     ∀ targets, (eagerChain processId eager targets).KeepsAlive
   | [] => Effect.KeepsAlive.empty
   | _ :: rest => by
-    simp only [Lynx.Concurrent.eagerChain]
+    simp only [Lynx.Concurrent.Kernel.eagerChain]
     refine (Effect.KeepsAlive.ite _ ((Effect.KeepsAlive.modify ?_).andThen (Effect.KeepsAlive.modify ?_))
       Effect.KeepsAlive.empty).andThen (eagerChain_keepsAlive processId eager rest)
     · intro process; simp only [exitingWithout]; cases process.exiting <;> rfl
@@ -9414,7 +9414,7 @@ private theorem Config.commutes_of_apart {elapsed : PID → Nat → Nat} {state 
             intro same; subst same
             exact (apart_of_framesApart apartFrames processId).1 liveBit writes (.inr writes')
           rw [equal, equal']
-          exact (Lynx.Concurrent.Sorted.insertRecord_comm within.2.2.1 differ published published').symm
+          exact (Lynx.Concurrent.Kernel.Sorted.insertRecord_comm within.2.2.1 differ published published').symm
     · simp only [Effect.apply_atomics]
       -- Two steps apart change the arrays of different references, if any.
       exact (Config.atomicsFramed confined found).comm (Config.atomicsFramed confined' found') apartFrames
@@ -9538,4 +9538,4 @@ theorem Config.TimerCanceled.step {config next : Config α} {event : Event} (tim
       exact (Realizes.fire _ _).keepsTimerCanceled timerCanceled
     · exact (Realizes.commit _).keepsTimerCanceled timerCanceled
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Kernel

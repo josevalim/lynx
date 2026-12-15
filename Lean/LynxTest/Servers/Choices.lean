@@ -34,12 +34,12 @@ private def pairOf (first second : Int) : Term := .tuple #[.integer first, .inte
 
 /-- Exploration follows every value a process chooses. -/
 theorem choose_follows_every_value :
-    Concurrent.check (oneOf [.integer 1, .integer 2, .integer 3]) 8
+    Concurrent.Kernel.check (oneOf [.integer 1, .integer 2, .integer 3]) 8
       (.start {} (chooseFrom [.integer 1, .integer 2, .integer 3])) = true := by
   decide_check
 
 theorem choose_reaches_every_value :
-    Concurrent.check (oneOf [.integer 1, .integer 2]) 8
+    Concurrent.Kernel.check (oneOf [.integer 1, .integer 2]) 8
       (.start {} (chooseFrom [.integer 1, .integer 2, .integer 3])) = false := by
   decide_check
 
@@ -55,11 +55,11 @@ private def choosingPair : Result :=
       .ok (.tuple #[received, chosen])
 
 theorem choices_combine :
-    Concurrent.check (oneOf [pairOf 1 1, pairOf 1 2, pairOf 2 1, pairOf 2 2]) 32 (.start {} choosingPair) = true := by
+    Concurrent.Kernel.check (oneOf [pairOf 1 1, pairOf 1 2, pairOf 2 1, pairOf 2 2]) 32 (.start {} choosingPair) = true := by
   decide_check
 
 theorem choices_reach_every_pair :
-    Concurrent.check (oneOf [pairOf 1 1, pairOf 1 2, pairOf 2 1]) 32 (.start {} choosingPair) = false := by
+    Concurrent.Kernel.check (oneOf [pairOf 1 1, pairOf 1 2, pairOf 2 1]) 32 (.start {} choosingPair) = false := by
   decide_check
 
 /-- A process killed while it chooses sends nothing, and otherwise sends
@@ -73,13 +73,13 @@ private def killedChooser : Result :=
       poll
 
 theorem killed_chooser :
-    Concurrent.check (oneOf [.atom "a", .atom "b", .atom "timeout"]) 32 (.start {} killedChooser) = true := by
+    Concurrent.Kernel.check (oneOf [.atom "a", .atom "b", .atom "timeout"]) 32 (.start {} killedChooser) = true := by
   decide_check
 
 theorem killed_chooser_may_send_each :
-    (Concurrent.check (oneOf [.atom "a", .atom "timeout"]) 32 (.start {} killedChooser) ||
-      Concurrent.check (oneOf [.atom "b", .atom "timeout"]) 32 (.start {} killedChooser) ||
-      Concurrent.check (oneOf [.atom "a", .atom "b"]) 32 (.start {} killedChooser)) = false := by
+    (Concurrent.Kernel.check (oneOf [.atom "a", .atom "timeout"]) 32 (.start {} killedChooser) ||
+      Concurrent.Kernel.check (oneOf [.atom "b", .atom "timeout"]) 32 (.start {} killedChooser) ||
+      Concurrent.Kernel.check (oneOf [.atom "a", .atom "b"]) 32 (.start {} killedChooser)) = false := by
   decide_check
 
 /-- A chooser trapping exits keeps choosing when an exit signal reaches it, and
@@ -100,11 +100,11 @@ private def exitFrom (value : String) : Term :=
   .tuple #[.atom value, .tuple #[.atom "EXIT", .pid [], .atom "boom"]]
 
 theorem trapping_chooser_keeps_choosing :
-    Concurrent.check (oneOf [exitFrom "a", exitFrom "b"]) 64 (.start {} trappingChooser) = true := by
+    Concurrent.Kernel.check (oneOf [exitFrom "a", exitFrom "b"]) 64 (.start {} trappingChooser) = true := by
   decide_check
 
 theorem trapping_chooser_reaches_every_value :
-    Concurrent.check (oneOf [exitFrom "a"]) 64 (.start {} trappingChooser) = false := by
+    Concurrent.Kernel.check (oneOf [exitFrom "a"]) 64 (.start {} trappingChooser) = false := by
   decide_check
 
 /-- A message reaching a chooser is handled before or after it chooses. -/
@@ -116,14 +116,14 @@ private def messagedChooser : Result :=
     fun child => .send child (.atom "hi") receiveAny
 
 theorem messaged_chooser :
-    Concurrent.check (oneOf [.tuple #[.atom "a", .atom "hi"], .tuple #[.atom "b", .atom "hi"]]) 32
+    Concurrent.Kernel.check (oneOf [.tuple #[.atom "a", .atom "hi"], .tuple #[.atom "b", .atom "hi"]]) 32
       (.start {} messagedChooser) = true := by
   decide_check
 
 /-- Choosing from no value never continues: the run deadlocks. `Lynx.Client.choose/1`
 raises instead before choosing. -/
 theorem choose_nothing_deadlocks :
-    Concurrent.check (·.outcome matches .deadlock) 8 (.start {} (chooseFrom [])) = true := by
+    Concurrent.Kernel.check (·.outcome matches .deadlock) 8 (.start {} (chooseFrom [])) = true := by
   decide_check
 
 end LynxTest.Servers

@@ -8,7 +8,7 @@ invariant holds of, when its callbacks keep it (`Lynx.Concurrent.Invariably.root
 
 namespace LynxTest.Unbounded
 
-open Lynx Lynx.Concurrent Lynx.Servers Lynx.Concurrent.Invariably
+open Lynx Lynx.Concurrent Lynx.Servers Lynx.Concurrent.Invariably Lynx.Concurrent.Kernel
 
 private def ok (value : Term) : Term := .tuple #[.atom "ok", value]
 
@@ -52,7 +52,7 @@ private theorem counter_keeps (invariants : List (Term → Prop)) (index : Nat)
 take, the counter only records nonnegative counts. -/
 theorem counter_records_counts (dispatcher : Dispatcher) (client : Client.Callbacks) (turns instances : Nat)
     {elapsed : PID → Nat → Nat} {events : List Event} {state : State}
-    {tasks : List (PID × Concurrent.Task Term)} {finished : Option (Except Exception Term)} {exhausted : Bool}
+    {tasks : List (PID × Concurrent.Kernel.Task Term)} {finished : Option (Except Exception Term)} {exhausted : Bool}
     (run : Run (.start {} (root dispatcher [counterServer] [⟨.atom "callers", client, .nil⟩] turns instances true)
       elapsed) events (.running state tasks finished exhausted)) :
     ∀ recorded, (state.process [1]).recorded = some recorded → Counted recorded := by
@@ -110,7 +110,7 @@ only records nonnegative counts and the sink only lists of integers, each
 server keeping its own invariant. -/
 theorem relays_keep_both (dispatcher : Dispatcher) (turns instances : Nat)
     {elapsed : PID → Nat → Nat} {events : List Event} {state : State}
-    {tasks : List (PID × Concurrent.Task Term)} {finished : Option (Except Exception Term)} {exhausted : Bool}
+    {tasks : List (PID × Concurrent.Kernel.Task Term)} {finished : Option (Except Exception Term)} {exhausted : Bool}
     (run : Run (.start {} (root dispatcher [counterServer, sinkServer] [⟨.atom "relays", relay, .nil⟩]
       turns instances true) elapsed) events (.running state tasks finished exhausted)) :
     (∀ recorded, (state.process [1]).recorded = some recorded → Counted recorded) ∧
@@ -151,7 +151,7 @@ private theorem checkedCounter_keeps (invariants : List (Term → Prop)) (index 
 runs, the servers still only record states their invariants hold of. -/
 theorem checked_relays_keep_both (dispatcher : Dispatcher) (turns instances : Nat)
     {elapsed : PID → Nat → Nat} {events : List Event} {state : State}
-    {tasks : List (PID × Concurrent.Task Term)} {finished : Option (Except Exception Term)} {exhausted : Bool}
+    {tasks : List (PID × Concurrent.Kernel.Task Term)} {finished : Option (Except Exception Term)} {exhausted : Bool}
     (run : Run (.start {} (root dispatcher [⟨.atom "counter", .atom "counter", checkedCounter, .integer 0⟩,
       sinkServer] [⟨.atom "relays", relay, .nil⟩] turns instances true) elapsed)
       events (.running state tasks finished exhausted)) :
@@ -297,7 +297,7 @@ theorem lock_invariably (dispatcher : Dispatcher) (turns instances : Nat) :
 /-- In every run, the lock only records `Locked` states. -/
 theorem lock_waits_on_holders (dispatcher : Dispatcher) (turns instances : Nat)
     {elapsed : PID → Nat → Nat} {events : List Event} {state : State}
-    {tasks : List (PID × Concurrent.Task Term)} {finished : Option (Except Exception Term)} {exhausted : Bool}
+    {tasks : List (PID × Concurrent.Kernel.Task Term)} {finished : Option (Except Exception Term)} {exhausted : Bool}
     (run : Run (.start {} (root dispatcher [lockServer] [⟨.atom "lockers", locker, .nil⟩] turns instances true)
       elapsed) events (.running state tasks finished exhausted)) :
     ∀ recorded, (state.process [1]).recorded = some recorded → Locked recorded := fun _ found =>
@@ -366,7 +366,7 @@ only records nonnegative counts. This holds because every cast adds a
 nonnegative integer, which the clients' code shows. -/
 theorem adder_records_counts (dispatcher : Dispatcher) (turns instances : Nat)
     {elapsed : PID → Nat → Nat} {events : List Event} {state : State}
-    {tasks : List (PID × Concurrent.Task Term)} {finished : Option (Except Exception Term)} {exhausted : Bool}
+    {tasks : List (PID × Concurrent.Kernel.Task Term)} {finished : Option (Except Exception Term)} {exhausted : Bool}
     (run : Run (.start {} (root dispatcher [adderServer] [⟨.atom "incrementers", incrementer, .nil⟩] turns
       instances true) elapsed) events (.running state tasks finished exhausted)) :
     ∀ recorded, (state.process [1]).recorded = some recorded → Counted recorded := by

@@ -13,11 +13,11 @@ meta import Lynx
 meta import all Lynx.Concurrent.Memo
 
 /-! Checking concurrent programs in the kernel with hints, which compiled code
-computes (`Lynx.Concurrent.memoHints`): configurations it checked already are
+computes (`Lynx.Concurrent.Kernel.memoHints`): configurations it checked already are
 skipped, and wrong hints never make a check accept more. -/
 
 namespace LynxTest.Concurrent.Guided
-open Lynx Lynx.Concurrent Erlang.erlang
+open Lynx Lynx.Concurrent Erlang.erlang Lynx.Concurrent.Kernel
 
 attribute [local instance] Lynx.Term.decEqWritten Lynx.Term.hashableWritten
 

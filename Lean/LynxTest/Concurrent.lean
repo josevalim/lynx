@@ -38,15 +38,15 @@ run_cmd do
   LynxTest.ProofAudit.checkModule `Lynx.Concurrent.Forced
   LynxTest.ProofAudit.checkModule `Lynx.Concurrent.Reduction
   LynxTest.ProofAudit.checkModule `Lynx.Concurrent.Trace
-  LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.checkSleep_sound
-  LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.check_sound
+  LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Kernel.checkSleep_sound
+  LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Kernel.check_sound
   LynxTest.ProofAudit.checkModule `Lynx.Concurrent.Elapsed
-  LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.check_sound_uncanceled
-  LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.check_of_checkMemo
-  LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.check_of_checkMemoTerm
-  LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.check_of_checkGuided
-  LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.check_of_checkGuidedTerm
-  LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Checked.sound
+  LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Kernel.check_sound_uncanceled
+  LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Kernel.check_of_checkMemo
+  LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Kernel.check_of_checkMemoTerm
+  LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Kernel.check_of_checkGuided
+  LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Kernel.check_of_checkGuidedTerm
+  LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Kernel.Checked.sound
   LynxTest.ProofAudit.checkDeclaration ``Lynx.concurrent_of_check
   LynxTest.ProofAudit.checkModule `Lynx.Servers
   LynxTest.ProofAudit.checkDeclaration ``Lynx.Servers.concurrent_of_check
@@ -64,12 +64,12 @@ run_cmd do
   LynxTest.ProofAudit.checkModule `Lynx.Servers.Closed
   LynxTest.ProofAudit.checkModule `Lynx.Servers.Progress
   LynxTest.ProofAudit.checkModule `Lynx.Concurrent.Traced
-  LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Run.traced
+  LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Kernel.Run.traced
   LynxTest.ProofAudit.checkModule `Lynx.Concurrent.Delivery
-  LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Run.counted
+  LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Kernel.Run.counted
   LynxTest.ProofAudit.checkModule `Lynx.Servers.Traced
   LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Always.root_run_traced
   LynxTest.ProofAudit.checkModule `Lynx.Servers.Always
   LynxTest.ProofAudit.checkModule `Lynx.Equivariant.Servers
-  LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Renaming.run_rename
-  LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Renaming.run_unrename
+  LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Kernel.Renaming.run_rename
+  LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Kernel.Renaming.run_unrename

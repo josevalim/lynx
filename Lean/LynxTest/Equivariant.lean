@@ -10,7 +10,7 @@ and mutual recursion. -/
 
 namespace LynxTest.Equivariant
 
-open Lynx Lynx.Concurrent Lynx.Concurrent.Equivariant
+open Lynx Lynx.Concurrent Lynx.Concurrent.Equivariant Lynx.Concurrent.Kernel
 
 set_option «match».ignoreUnusedAlts true
 
@@ -313,7 +313,7 @@ end Receives
 end LynxTest.Equivariant
 
 namespace LynxTest.Equivariant.Builtins
-open Lynx Lynx.Concurrent Lynx.Concurrent.Equivariant
+open Lynx Lynx.Concurrent Lynx.Concurrent.Equivariant Lynx.Concurrent.Kernel
 
 -- Built-ins have their lemmas, which translated code's proofs use.
 example (ρ : Renaming) (x y : Term) :

@@ -890,7 +890,7 @@ defmodule Lynx.Case do
 
   A property of several processes, such as no two clients deciding
   differently, follows from what each process does and the messages between
-  them. `Lynx.Concurrent.Run.traced` proves, of every run, that every event of
+  them. `Lynx.Concurrent.Kernel.Run.traced` proves, of every run, that every event of
   every process satisfies a guarantee (`Lynx.Concurrent.Always.Guarantee`) of what that
   process did before (`Lynx.Concurrent.Always.ownHistory`), when its code says so
   (`Lynx.Concurrent.Always.Traced`), and that every message received was delivered earlier

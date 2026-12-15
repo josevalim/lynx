@@ -471,7 +471,7 @@ defmodule Lynx do
   take, as when they compare a parameter at the end, the proof evaluates the
   check itself with `cbv`, which can decide such comparisons with a lemma.
   `lynx_check` proves a law with `Lynx.concurrent_of_check`, from the check of
-  every run (`Lynx.Concurrent.check`), whose number bounds the steps along
+  every run (`Lynx.Concurrent.Kernel.check`), whose number bounds the steps along
   each run, and such a proof states it explicitly. For example, for a law
   over an integer `x` whose runs compare it:
 
@@ -514,8 +514,8 @@ defmodule Lynx do
   When the symbolic values decide the steps without bound, as when the length
   of an input list sets how many messages the processes exchange, no
   exploration covers every value. Such a law is proven with an invariant of
-  configurations (`Lynx.Concurrent.Config`) that holds at the start and that
-  every step (`Lynx.Concurrent.Step`) preserves, through
+  configurations (`Lynx.Concurrent.Kernel.Config`) that holds at the start and that
+  every step (`Lynx.Concurrent.Kernel.Step`) preserves, through
   `Lynx.concurrent_of_invariant`.
 
   ### Existential quantification of concurrent programs

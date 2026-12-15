@@ -23,7 +23,7 @@ def «count/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
     «count/1» _1
 partial_fixpoint
 
-theorem «count/1».equivariant (ρ : Lynx.Concurrent.Renaming) (_0 : Lynx.Term) :
+theorem «count/1».equivariant (ρ : Lynx.Concurrent.Kernel.Renaming) (_0 : Lynx.Term) :
     Lynx.Concurrent.Equivariant.XRel ρ («count/1» _0) («count/1» (Lynx.Term.rename ρ _0)) := by
   lynx_injected_equivariant
 
@@ -58,7 +58,7 @@ def «pow10/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
             | _3 => Except.error (Lynx.Exception.error (Lynx.Term.atom "function_clause")))
 partial_fixpoint
 
-theorem «pow10/1».equivariant (ρ : Lynx.Concurrent.Renaming) (_0 : Lynx.Term) :
+theorem «pow10/1».equivariant (ρ : Lynx.Concurrent.Kernel.Renaming) (_0 : Lynx.Term) :
     Lynx.Concurrent.Equivariant.XRel ρ («pow10/1» _0) («pow10/1» (Lynx.Term.rename ρ _0)) := by
   lynx_injected_equivariant
 
@@ -76,7 +76,7 @@ def «pair/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
         «pair/1» _1
 partial_fixpoint
 
-theorem «pair/1».equivariant (ρ : Lynx.Concurrent.Renaming) (_0 : Lynx.Term) :
+theorem «pair/1».equivariant (ρ : Lynx.Concurrent.Kernel.Renaming) (_0 : Lynx.Term) :
     Lynx.Concurrent.Equivariant.XRel ρ («pair/1» _0) («pair/1» (Lynx.Term.rename ρ _0)) := by
   lynx_injected_equivariant
 
@@ -103,7 +103,7 @@ def «shrink/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
           Except.error (Lynx.Exception.error (Lynx.Term.tuple #[Lynx.Term.atom "case_clause", _2])))
 partial_fixpoint
 
-theorem «shrink/1».equivariant (ρ : Lynx.Concurrent.Renaming) (_0 : Lynx.Term) :
+theorem «shrink/1».equivariant (ρ : Lynx.Concurrent.Kernel.Renaming) (_0 : Lynx.Term) :
     Lynx.Concurrent.Equivariant.XRel ρ («shrink/1» _0) («shrink/1» (Lynx.Term.rename ρ _0)) := by
   lynx_injected_equivariant
 
@@ -142,7 +142,7 @@ decreasing_by
   rw [Int.tdiv_eq_ediv_of_nonneg (Int.le_of_lt positive)]
   omega
 
-theorem «countdown/1».equivariant (ρ : Lynx.Concurrent.Renaming) (_0 : Lynx.Term) :
+theorem «countdown/1».equivariant (ρ : Lynx.Concurrent.Kernel.Renaming) (_0 : Lynx.Term) :
     Lynx.Concurrent.Equivariant.XRel ρ («countdown/1» _0) («countdown/1» (Lynx.Term.rename ρ _0)) :=
   by lynx_injected_equivariant
 
@@ -155,7 +155,8 @@ def «power/2» (_0 : Lynx.Term) (_1 : Lynx.Term) : Except Lynx.Exception Lynx.T
     Erlang.erlang.«*/2» vBase _3
 partial_fixpoint
 
-theorem «power/2».equivariant (ρ : Lynx.Concurrent.Renaming) (_0 : Lynx.Term) (_1 : Lynx.Term) :
+theorem «power/2».equivariant (ρ : Lynx.Concurrent.Kernel.Renaming) (_0 : Lynx.Term)
+    (_1 : Lynx.Term) :
     Lynx.Concurrent.Equivariant.XRel ρ («power/2» _0 _1)
       («power/2» (Lynx.Term.rename ρ _0) (Lynx.Term.rename ρ _1)) :=
   by lynx_injected_equivariant
@@ -168,8 +169,8 @@ def «alternate/3» (_0 : Lynx.Term) (_1 : Lynx.Term) (_2 : Lynx.Term) :
   | _5, _4, _3 => Except.error (Lynx.Exception.error (Lynx.Term.atom "function_clause"))
 termination_by sizeOf _2
 
-theorem «alternate/3».equivariant (ρ : Lynx.Concurrent.Renaming) (_0 : Lynx.Term) (_1 : Lynx.Term)
-    (_2 : Lynx.Term) :
+theorem «alternate/3».equivariant (ρ : Lynx.Concurrent.Kernel.Renaming) (_0 : Lynx.Term)
+    (_1 : Lynx.Term) (_2 : Lynx.Term) :
     Lynx.Concurrent.Equivariant.XRel ρ («alternate/3» _0 _1 _2)
       («alternate/3» (Lynx.Term.rename ρ _0) (Lynx.Term.rename ρ _1) (Lynx.Term.rename ρ _2)) :=
   by lynx_injected_equivariant
@@ -179,14 +180,14 @@ def «choose/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
   | Lynx.Term.atom "true" => pure (Lynx.Term.atom "true")
   | vValue => Erlang.cutoff_termination.«unavailable/1» vValue
 
-theorem «choose/1».equivariant (ρ : Lynx.Concurrent.Renaming) (_0 : Lynx.Term) :
+theorem «choose/1».equivariant (ρ : Lynx.Concurrent.Kernel.Renaming) (_0 : Lynx.Term) :
     Lynx.Concurrent.Equivariant.XRel ρ («choose/1» _0) («choose/1» (Lynx.Term.rename ρ _0)) := by
   lynx_injected_equivariant
 
 def «returns_requires/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
   pure _0
 
-theorem «returns_requires/1».equivariant (ρ : Lynx.Concurrent.Renaming) (_0 : Lynx.Term) :
+theorem «returns_requires/1».equivariant (ρ : Lynx.Concurrent.Kernel.Renaming) (_0 : Lynx.Term) :
     Lynx.Concurrent.Equivariant.XRel ρ («returns_requires/1» _0)
       («returns_requires/1» (Lynx.Term.rename ρ _0)) :=
   by lynx_injected_equivariant
@@ -194,7 +195,7 @@ theorem «returns_requires/1».equivariant (ρ : Lynx.Concurrent.Renaming) (_0 :
 def «returns_ensures/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
   «choose/1» _0
 
-theorem «returns_ensures/1».equivariant (ρ : Lynx.Concurrent.Renaming) (_0 : Lynx.Term) :
+theorem «returns_ensures/1».equivariant (ρ : Lynx.Concurrent.Kernel.Renaming) (_0 : Lynx.Term) :
     Lynx.Concurrent.Equivariant.XRel ρ («returns_ensures/1» _0)
       («returns_ensures/1» (Lynx.Term.rename ρ _0)) :=
   by lynx_injected_equivariant

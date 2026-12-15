@@ -5,7 +5,7 @@ public import Lynx.Term.Marked
 
 /-! Equivariance of programs: computations that, run on renamed pids and
 references, take the renamed steps. Laws over any number of turns merge
-configurations that differ by such a renaming (`Lynx.Concurrent.Renaming`), so
+configurations that differ by such a renaming (`Lynx.Concurrent.Kernel.Renaming`), so
 the programs they run must be equivariant. Translated functions are proven so
 by `lynx_injected_equivariant`, which the runner injects and which walks each one with the lemmas here:
 how binds, guards, handlers and the translation's fall-through combine related
@@ -20,6 +20,8 @@ values), pure ones by `XRel`, the renamed result. -/
 public section
 
 namespace Lynx.Concurrent.Equivariant
+
+open Lynx.Concurrent.Kernel
 
 open Lynx
 
@@ -138,7 +140,7 @@ abbrev renameArray (ρ : Renaming) (terms : Array Term) : Array Term := ⟨Term.
 @[simp] theorem renameArray_size (terms : Array Term) : (renameArray ρ terms).size = terms.size := by
   simp [renameArray, Term.renameList_eq]
 
-/-- The pure results of `Lynx.Concurrent.ResultRenamed` are those `rex` renames. -/
+/-- The pure results of `Lynx.Concurrent.Kernel.ResultRenamed` are those `rex` renames. -/
 theorem rex_term (x : Except Exception Term) : rex ρ x = ResultRenamed.renameExcept ρ x := by
   cases x <;> rfl
 

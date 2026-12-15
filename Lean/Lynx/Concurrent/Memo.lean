@@ -132,7 +132,7 @@ end Lynx.Term
 
 attribute [local instance] Lynx.Term.decEqWritten Lynx.Term.hashableWritten
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Kernel
 
 /-! ### Equality
 
@@ -3085,4 +3085,4 @@ public theorem check_of_checkGuidedTerm {accept : Config Term → Bool} {depth :
     check accept depth (.start env computation elapsed turns) = true :=
   check_of_checkGuided checked
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Kernel
