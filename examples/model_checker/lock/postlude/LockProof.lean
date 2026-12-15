@@ -182,11 +182,8 @@ theorem locker_publishes {self : PID} (d : Dispatcher) (state : Term) :
   · exact .error
 
 /-- The lock's callbacks, as a law starts them, keep it `Locked`. -/
-theorem lock_keeps (d : Dispatcher) (plain : d.histories = false) :
-    Server.Keeps lockAllowed [0 + 1]
-      { «init/1» := some fun argument => Result.ofExcept (Elixir.Lock.«init/1» argument),
-        «handle_call/3» := some fun request caller state => Elixir.Lock.«handle_call/3» d request caller state }
-      Locked where
+theorem lock_keeps (d : Dispatcher) (most : Term) (plain : d.histories = false) :
+    Server.Keeps lockAllowed [0 + 1] («queues_only_while_held:server:lock/1» d most) Locked where
   allowed _ holds := serversOk_self (index := 0) rfl holds
   replies := serversAllowed_replies (index := 0) rfl
   call _ found request caller state holds received := by

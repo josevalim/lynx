@@ -109,7 +109,7 @@ private theorem handleInfo (d : Dispatcher) (msg : Term) (inv : TMInvariant n h 
     all_goals exact TMInvariant.decided ps decision set safe
 
 private theorem server_keeps (d : Dispatcher) (n : Nat) :
-    Server.Keeps (allowed n) (guarantee n) tm { «consistent_any:server:tm/0» d with publishes := true }
+    Server.Keeps (allowed n) (guarantee n) tm («consistent_any:server:tm/0» d)
       (TMInvariant n) where
   allowed _ _ _ := trivial
   replies := by
@@ -134,7 +134,7 @@ private theorem server_keeps (d : Dispatcher) (n : Nat) :
 public theorem server_traced (d : Dispatcher) (n : Nat) (tag parent ancestors : Term) :
     Traced (allowed n) (guarantee n) tm none []
       (Servers.GenServer.server d (.atom "Elixir.TransactionManager")
-        { «consistent_any:server:tm/0» d with publishes := true } (.integer n) [] tag parent ancestors) := by
+        («consistent_any:server:tm/0» d) (.integer n) [] tag parent ancestors) := by
   refine Server.traced (server_keeps d n) d _ _ ?_ [] ?_ tag parent ancestors
   · -- The timer sends the atom :abort. It announces no outcome.
     change Returns _ _ _ _ _ _ («init/1» d (.integer n))

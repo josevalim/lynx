@@ -491,8 +491,7 @@ defmodule Lynx.TranslationTest do
     end
 
     test "reach outcomes of their runs", %{translation: translation, law: law} do
-      law =
-        law |> Map.delete(:ensures) |> Map.put(:reaches, :ensures) |> Map.put(:publishes, true)
+      law = law |> Map.delete(:ensures) |> Map.put(:reaches, :ensures)
 
       files = translation |> Translation.verify(:laws, [law]) |> Translation.assemble()
 
@@ -1022,8 +1021,6 @@ defmodule Lynx.TranslationTest do
             {Map.delete(law, :instances), "law law accepts :turns only with :instances, got: 2"},
             {Map.put(law, :trust, :compiler),
              "law law :trust must be :kernel or :native, got: :compiler"},
-            {Map.put(law, :publishes, :yes),
-             "law law :publishes must be a boolean with :servers, got: :yes"},
             {Map.put(%{law | turns: 2, instances: 3}, :fairness, false),
              "law law accepts :fairness only with turns: :infinity, got: false"},
             {Map.put(

@@ -173,9 +173,7 @@ turns and number of resource managers. -/
 public theorem always_consistent (d : Dispatcher) (turns : Term) (n : Nat) :
     Servers.always [.atom "tm"] [.atom "rms"] n [fun servers clients => «consistent_any:always/2» servers clients]
       («consistent_any:server/2» d turns (.integer n)) := by
-  have count : Servers.count (.integer n) = n := by simp [Servers.count]
   unfold «consistent_any:server/2»
-  rw [count]
   refine of_traced (ok := allowed n) (g := guarantee n) (Guarantee.ofParts_root parts_root) d _ _ _ n true ?_ ?_ ?_
   · intro index srv found
     cases index with
