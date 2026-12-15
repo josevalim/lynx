@@ -297,7 +297,7 @@ defmodule Lynx.Case do
   end
 
   @doc ~S'''
-  Defines a law over servers (`GenServer`) and clients (`Lynx.Client`).
+  Defines a law over servers (`GenServer` or `:gen_statem`) and clients (`Lynx.Client`).
 
   ## Example
 
@@ -415,9 +415,15 @@ defmodule Lynx.Case do
   Each option may be given at most once.
 
     * `:servers` (required) — a keyword list of `name: {module, argument}` with
-      unique names, mapping each server to its `GenServer` module and
-      `c:GenServer.init/1` argument. It may receive law arguments in its
-      specification (such arguments are `Lynx.Var values`)
+      unique names, mapping each server to its `GenServer` or `:gen_statem`
+      module and `init/1` argument. Each server's behaviour is detected from
+      its `@behaviour` / `-behaviour(...)` attribute (defaulting to
+      `:gen_server` when absent), and a single `server_law` may mix `GenServer`
+      and `:gen_statem` servers. For `:gen_statem` servers,
+      `handle_event_function` callback mode is supported (with or without
+      `:state_enter`), and the server's observable `state` is the `{state, data}`
+      tuple (matching `:sys.get_state/1`). `:servers` may receive law arguments
+      in its specification (such arguments are `Lynx.Var values`)
 
     * `:clients` (required) — a keyword list of `role: {module, argument}` with
       unique names, mapping each client role to its `Lynx.Client` module and
@@ -470,8 +476,9 @@ defmodule Lynx.Case do
           clients :: %{role: [%{pid: pid, state: state}, ...]}
 
       At the end, `servers` holds each server's latest callback state
-      and `clients` holds each client's final state. By definition, they
-      are only supported for bounded turns.
+      (`{state, data}` for `:gen_statem` servers) and `clients` holds each
+      client's final state. By definition, they are only supported for bounded
+      turns.
 
   Options exclusive to unbounded turns:
 
@@ -560,8 +567,9 @@ defmodule Lynx.Case do
 
   Those properties are stated over the server state and the history of
   messages seen by the server. The server state is already available (it is the
-  state returned by the GenServer callback), so we only need to collect the
-  history by specifying the `:history` option.
+  state returned by the `GenServer` callback, or `{state, data}` for
+  `:gen_statem`), so we only need to collect the history by specifying the
+  `:history` option.
 
   With `history:`, each server keeps a history of its conversation: the calls
   it answered, the casts and messages it handled, and who sent them. Server
@@ -804,8 +812,8 @@ defmodule Lynx.Case do
       exhausts, as its reply depends on elapsed time
 
     * **Custom receive loops** — a process receiving in its own loop rather
-      than as a `GenServer` spends call `depth` on every message and fails once
-      it exceeds the depth limit
+      than as a `GenServer` or `:gen_statem` spends call `depth` on every
+      message and fails once it exceeds the depth limit
 
   ## Executable definition
 

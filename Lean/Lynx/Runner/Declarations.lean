@@ -336,6 +336,7 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
     -- The callbacks of a law's server or client role are records, not terms.
     let resultType : TSyntax `term ← match (field j "result").toOption.bind (·.getStr?.toOption) with
       | some "server" => pure (mkIdent ``Lynx.Servers.GenServer.Callbacks)
+      | some "gen_statem_server" => pure (mkIdent ``Lynx.Servers.GenStatem.Callbacks)
       | some "client" => pure (mkIdent ``Lynx.Servers.Client.Callbacks)
       | some other => throw s!"unknown definition result {other}"
       | none => withPurity level (resultTypeOf termType)
@@ -518,9 +519,14 @@ private def serverLaw (j : Json) : Except String (Option (Array Json × Json)) :
     -- A server's callbacks say whether it publishes, as the root sets, so that
     -- they are the ones its process runs.
     let given := if kind == "server" then entry.setObjVal! "publishes" (toJson publishes) else entry
+    let result :=
+      if kind == "server" &&
+          (field entry "behaviour").toOption.bind (·.getStr?.toOption) == some "gen_statem"
+      then "gen_statem_server"
+      else kind
     let body := Json.mkObj [("kind", toJson s!"{kind}_callbacks"), ("entry", given), ("span", Json.arr #[])]
     let definition := Json.mkObj [("kind", "def"), ("name", toJson callbacksName), ("params", Json.arr lawParams),
-      ("body", body), ("purity", "concurrent"), ("result", toJson kind), ("span", Json.arr #[])]
+      ("body", body), ("purity", "concurrent"), ("result", toJson result), ("span", Json.arr #[])]
     let reference := Json.mkObj [("kind", "callbacks_ref"), ("name", toJson callbacksName),
       ("args", Json.arr lawParams), ("span", Json.arr #[])]
     pure (definition, entry.setObjVal! "callbacks_ref" reference)

@@ -449,6 +449,7 @@ defmodule Lynx.TranslationTest do
                for(%{"module" => "Erlang.laws"} = file <- files, do: file)
 
       assert "Erlang.erlang" in imports
+      refute "Erlang.gen_statem" in imports
 
       assert [
                %{
@@ -485,6 +486,182 @@ defmodule Lynx.TranslationTest do
              ] =
                for(
                  %{"contents" => contents} <- files,
+                 %{"kind" => "theorem"} = theorem <- contents,
+                 do: theorem
+               )
+    end
+
+    test "detect gen_statem behaviour attributes, record format_status without translating it, and import Erlang.gen_statem",
+         %{law: law} do
+      statem =
+        cerl("""
+        -module(statem_srv).
+        -behavior(gen_statem).
+        -export([callback_mode/0, init/1, handle_event/4, format_status/1]).
+        callback_mode() -> handle_event_function.
+        init(N) -> {ok, idle, N}.
+        handle_event(_, _, _, _) -> keep_state_and_data.
+        format_status(_) -> erlang:system_info(otp_release).
+        """)
+
+      laws =
+        cerl("""
+        -module(laws).
+        -export([ensures/3]).
+        ensures(_, Servers, _Clients) -> is_map(Servers).
+        """)
+
+      law = %{law | servers: [machine: {:statem_srv, Lynx.var(:n)}], clients: []}
+
+      files =
+        Translation.new()
+        |> Translation.add({"statem_srv.erl", statem})
+        |> Translation.add({"laws.erl", laws})
+        |> Translation.verify(:laws, [law])
+        |> Translation.assemble()
+
+      assert [%{"imports" => imports}] =
+               for(%{"module" => "Erlang.laws"} = file <- files, do: file)
+
+      assert "Erlang.erlang" in imports
+      assert "Erlang.gen_statem" in imports
+
+      assert [
+               %{
+                 "server" => %{
+                   "servers" => [
+                     %{
+                       "name" => %{"kind" => "atom", "value" => "machine"},
+                       "module" => %{"kind" => "atom", "value" => "statem_srv"},
+                       "behaviour" => "gen_statem",
+                       "has_format_status" => true,
+                       "callbacks" => [
+                         %{"name" => "init", "arity" => 1},
+                         %{"name" => "callback_mode", "arity" => 0},
+                         %{"name" => "handle_event", "arity" => 4}
+                       ]
+                     }
+                   ]
+                 }
+               }
+             ] =
+               for(
+                 %{"contents" => contents} <- files,
+                 %{"kind" => "theorem"} = theorem <- contents,
+                 do: theorem
+               )
+    end
+
+    test "reject server modules declaring conflicting or unsupported server behaviours", %{
+      law: law
+    } do
+      ambiguous =
+        cerl("""
+        -module(ambiguous_srv).
+        -behaviour(gen_server).
+        -behaviour(gen_statem).
+        -export([init/1]).
+        init(X) -> {ok, X}.
+        """)
+
+      unsupported =
+        cerl("""
+        -module(event_srv).
+        -behaviour(gen_event).
+        -export([init/1]).
+        init(X) -> {ok, X}.
+        """)
+
+      laws =
+        cerl("""
+        -module(laws).
+        -export([ensures/3]).
+        ensures(_, Servers, _Clients) -> is_map(Servers).
+        """)
+
+      ambiguous_law = %{law | servers: [srv: {:ambiguous_srv, Lynx.var(:n)}], clients: []}
+
+      assert_raise CompileError, ~r"declares both :gen_server and :gen_statem behaviours", fn ->
+        Translation.new()
+        |> Translation.add({"ambiguous_srv.erl", ambiguous})
+        |> Translation.add({"laws.erl", laws})
+        |> Translation.verify(:laws, [ambiguous_law])
+      end
+
+      unsupported_law = %{law | servers: [srv: {:event_srv, Lynx.var(:n)}], clients: []}
+
+      assert_raise CompileError, ~r"declares unsupported server behaviour :gen_event", fn ->
+        Translation.new()
+        |> Translation.add({"event_srv.erl", unsupported})
+        |> Translation.add({"laws.erl", laws})
+        |> Translation.verify(:laws, [unsupported_law])
+      end
+    end
+
+    test "accept server modules declaring additional behaviours alongside gen_server or gen_statem",
+         %{law: law} do
+      multi_gs =
+        cerl("""
+        -module(multi_gs).
+        -behaviour(gen_server).
+        -behaviour(gen_event).
+        -export([init/1]).
+        init(X) -> {ok, X}.
+        """)
+
+      multi_sm =
+        cerl("""
+        -module(multi_sm).
+        -behaviour(gen_statem).
+        -behaviour(gen_event).
+        -export([callback_mode/0, init/1, handle_event/4]).
+        callback_mode() -> handle_event_function.
+        init(X) -> {ok, s0, X}.
+        handle_event(_, _, _, _) -> keep_state_and_data.
+        """)
+
+      laws =
+        cerl("""
+        -module(laws).
+        -export([ensures/3]).
+        ensures(_, Servers, _Clients) -> is_map(Servers).
+        """)
+
+      gs_law = %{law | servers: [srv: {:multi_gs, Lynx.var(:n)}], clients: []}
+
+      gs_files =
+        Translation.new()
+        |> Translation.add({"multi_gs.erl", multi_gs})
+        |> Translation.add({"laws.erl", laws})
+        |> Translation.verify(:laws, [gs_law])
+        |> Translation.assemble()
+
+      assert [%{"imports" => gs_imports}] =
+               for(%{"module" => "Erlang.laws"} = file <- gs_files, do: file)
+
+      refute "Erlang.gen_statem" in gs_imports
+
+      assert [%{"server" => %{"servers" => [gs_server]}}] =
+               for(
+                 %{"contents" => contents} <- gs_files,
+                 %{"kind" => "theorem"} = theorem <- contents,
+                 do: theorem
+               )
+
+      refute Map.has_key?(gs_server, "behaviour")
+
+      sm_law = %{law | servers: [srv: {:multi_sm, Lynx.var(:n)}], clients: []}
+
+      sm_files =
+        Translation.new()
+        |> Translation.add({"multi_sm.erl", multi_sm})
+        |> Translation.add({"laws.erl", laws})
+        |> Translation.verify(:laws, [sm_law])
+        |> Translation.assemble()
+
+      assert [%{"server" => %{"servers" => [%{"behaviour" => "gen_statem"}]}}] =
+               for(
+                 %{"contents" => contents} <- sm_files,
                  %{"kind" => "theorem"} = theorem <- contents,
                  do: theorem
                )

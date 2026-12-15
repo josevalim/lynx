@@ -340,7 +340,10 @@ private def behaviourCallbacks (map : FileMap) (info : Span) (callbacksType : Na
     let name := mkIdent name
     let vars ← (← arr callback "vars").mapM (param map info)
     let call ← decode (← field callback "call")
-    let value : TSyntax `term := Unhygienic.run `($(mkIdent ``Option.some) (fun $vars* => $call))
+    let value : TSyntax `term := if vars.isEmpty then
+      Unhygienic.run `($(mkIdent ``Option.some) ($call))
+    else
+      Unhygienic.run `($(mkIdent ``Option.some) (fun $vars* => $call))
     pure (some (Unhygienic.run `(Lean.Parser.Term.structInstField| $name:ident := $value)))
   let callbacks := callbacks ++ extra
   pure (Unhygienic.run `({ $[$callbacks:structInstField],* }))
@@ -1323,8 +1326,26 @@ private partial def serverCallbacks (map : FileMap) (info : Span) (server : Json
   let publishes := match field server "publishes" with
     | .ok (.bool true) => #[Unhygienic.run `(Lean.Parser.Term.structInstField| publishes := $(mkIdent ``true))]
     | _ => #[]
-  behaviourCallbacks map info `Lynx.Servers.GenServer.Callbacks
-    (← arr server "callbacks") (term map info false) (invariant ++ settles ++ recurs ++ publishes)
+  let behaviour ← match field server "behaviour" with
+    | .ok value => do
+      match ← value.getStr? with
+      | "gen_statem" => pure "gen_statem"
+      | "gen_server" => pure "gen_server"
+      | other => throw s!"unsupported server behaviour '{other}'"
+    | .error _ => pure "gen_server"
+  if behaviour == "gen_statem" then
+    let hasFormatStatus ← match field server "has_format_status" with
+      | .ok value => value.getBool?
+      | .error _ => pure false
+    let flag := mkIdent (if hasFormatStatus then ``Bool.true else ``Bool.false)
+    let extra := invariant ++ settles ++ recurs ++ publishes ++
+      #[Unhygienic.run `(Lean.Parser.Term.structInstField|
+        hasFormatStatus := $(mkIdent ``Option.some) $flag)]
+    behaviourCallbacks map info `Lynx.Servers.GenStatem.Callbacks
+      (← arr server "callbacks") (term map info false) extra
+  else
+    behaviourCallbacks map info `Lynx.Servers.GenServer.Callbacks
+      (← arr server "callbacks") (term map info false) (invariant ++ settles ++ recurs ++ publishes)
 
 /-- Decodes a `servers_root` term, as `term` does. -/
 private partial def termServersRoot (map : FileMap) (info : Span)
@@ -1334,17 +1355,42 @@ private partial def termServersRoot (map : FileMap) (info : Span)
         "span"]
       let dispatcher ← requireDispatcher "run servers"
       if (← get).pureContext then throw "computations returning Except cannot run servers"
-      let servers ← (← arr j "servers").mapM fun server => do
-        fields server ["name", "module", "callbacks", "argument", "invariants", "eventually_always",
-          "infinitely_often", "callbacks_ref"]
+      let serversJson ← arr j "servers"
+      let serversWithBehaviour ← serversJson.mapM fun server => do
+        let behaviour ← match field server "behaviour" with
+          | .ok value => do
+            match ← value.getStr? with
+            | "gen_statem" => pure "gen_statem"
+            | "gen_server" => pure "gen_server"
+            | other => throw s!"unsupported server behaviour '{other}'"
+          | .error _ => pure "gen_server"
+        pure (server, behaviour)
+      let hasGenStatem := serversWithBehaviour.any fun (_, behaviour) => behaviour == "gen_statem"
+      let servers ← serversWithBehaviour.mapM fun (server, behaviour) => do
+        if behaviour == "gen_statem" then
+          fields server ["name", "module", "callbacks", "argument", "invariants", "eventually_always",
+            "infinitely_often", "callbacks_ref", "behaviour", "has_format_status"]
+        else
+          fields server ["name", "module", "callbacks", "argument", "invariants", "eventually_always",
+            "infinitely_often", "callbacks_ref", "behaviour"]
         let name ← term map info false (← field server "name")
         let module ← term map info false (← field server "module")
         let callbacks ← match field server "callbacks_ref" with
           | .ok reference => term map info false reference
           | .error _ => serverCallbacks map info server
         let argument ← term map info false (← field server "argument")
-        let server := mkIdent `Lynx.Servers.Server.mk
-        pure (Unhygienic.run `($server $name $module $callbacks $argument))
+        if behaviour == "gen_statem" then
+          let spec := mkIdent `Lynx.Servers.GenStatem.Spec.mk
+          let member := mkIdent `Lynx.Servers.Member.genStatem
+          pure (Unhygienic.run `($member ($spec $name $module $callbacks $argument)))
+        else
+          let serverMk := mkIdent `Lynx.Servers.Server.mk
+          let entry := Unhygienic.run `($serverMk $name $module $callbacks $argument)
+          if hasGenStatem then
+            let member := mkIdent `Lynx.Servers.Member.genServer
+            pure (Unhygienic.run `($member ($entry)))
+          else
+            pure entry
       let roles ← (← arr j "roles").mapM fun role => do
         fields role ["name", "callbacks", "argument", "callbacks_ref"]
         let name ← term map info false (← field role "name")
@@ -1372,7 +1418,7 @@ private partial def termServersRoot (map : FileMap) (info : Span)
       let instances ← count "instances"
       -- Whether the servers record their states for the law's checks.
       let publishes := mkIdent (if ← (← field j "publishes").getBool? then ``true else ``false)
-      let root := mkIdent `Lynx.Servers.root
+      let root := mkIdent (if hasGenStatem then `Lynx.Servers.rootOf else `Lynx.Servers.root)
       let unlimited := mkIdent (if (field j "unlimited").isOk then ``true else ``false)
       -- Whether the servers keep their histories, for a law with `history:`,
       -- with the law's collector, if it gives one.

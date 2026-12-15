@@ -59,4 +59,33 @@ defmodule Lynx.Runner.RequestTest do
       assert error.message =~ message
     end
   end
+
+  test "rejects unknown server behaviours regardless of position in servers_root" do
+    server = fn name, behaviour ->
+      %{
+        "name" => %{"kind" => "atom", "value" => name, "span" => []},
+        "module" => %{"kind" => "atom", "value" => name, "span" => []},
+        "callbacks" => [],
+        "argument" => %{"kind" => "nil", "span" => []},
+        "behaviour" => behaviour
+      }
+    end
+
+    body = %{
+      "kind" => "servers_root",
+      "servers" => [server.("sm", "gen_statem"), server.("bad", "gen_event")],
+      "roles" => [],
+      "turns" => 1,
+      "instances" => 1,
+      "publishes" => false,
+      "unlimited" => false,
+      "histories" => false,
+      "span" => []
+    }
+
+    files = [file(@literal_erl, "Erlang.literal", [definition("invalid", body, "concurrent")])]
+
+    error = assert_raise RuntimeError, fn -> Lynx.Commands.verify!(@lean_dir, files) end
+    assert error.message =~ "unsupported server behaviour 'gen_event'"
+  end
 end

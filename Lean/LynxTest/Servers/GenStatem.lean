@@ -48,7 +48,7 @@ private def same (expected actual : Term) : Bool :=
 private def statemDispatcher : Dispatcher := Dispatcher.ofTable [] 8
 private def statemRecording : Dispatcher := Dispatcher.ofTable [] 8 true
 
-private def rootEnds (expected : Outcome Term) : Concurrent.Config Term → Bool
+private def rootEnds (expected : Outcome Term) : Concurrent.Kernel.Config Term → Bool
   | .running _ _ (some (.ok value)) false => only expected (.ok value)
   | .running _ _ (some (.error exception)) false => only expected (.error exception)
   | _ => false
@@ -118,7 +118,7 @@ theorem bounded_reachable_gen_statem :
 /-- A `gen_statem` returning `ignore` from `init/1` fails `rootOf` with
 `{badmatch, ignore}`. -/
 theorem startMembers_ignore_fails :
-    Concurrent.check (rootEnds (.error (.error (.tuple #[.atom "badmatch", .atom "ignore"])))) 64
+    Concurrent.Kernel.check (rootEnds (.error (.error (.tuple #[.atom "badmatch", .atom "ignore"])))) 64
       (.start {} (Lynx.Servers.rootOf statemDispatcher
         [.genStatem ⟨.atom "ignored", .atom "ignored",
           { «callback_mode/0» := some (pure (.atom "handle_event_function"))
@@ -141,7 +141,7 @@ private abbrev countCollector : GenServer.Collector :=
 the `noreply_call` and the `reply` events on a `gen_statem` call, exposing
 `history` alongside `{State, Data}` in `meets`. -/
 theorem bounded_gen_statem_history_collector :
-    Concurrent.check (settled 1 1 (meets [.atom "toggle"] [.atom "callers"] 1 true
+    Concurrent.Kernel.check (settled 1 1 (meets [.atom "toggle"] [.atom "callers"] 1 true
         [fun servers _ => .ok (.atom (if
           same (.map [(.atom "toggle", GenServer.list [
             .map [(.atom "history", .integer 2), (.atom "pid", .pid [1]),
@@ -276,7 +276,7 @@ private def gateRoot (dispatcher : Dispatcher) : Result :=
 (covering `Member.genStatem`, `GenStatem.Callbacks.Equivariant`, `recurs`, and
 collector). -/
 theorem gateRoot_equivariant :
-    ∀ ρ : Concurrent.Renaming,
+    ∀ ρ : Concurrent.Kernel.Renaming,
       (∀ n, (∀ group ∈ roleGroups 1 [2], n ∉ group) → ρ.number [] n = n) →
       Concurrent.Equivariant.Rel ρ [] (Lynx.applyRecording gateRoot [] 8)
         (Lynx.applyRecording gateRoot [] 8) := by
@@ -284,7 +284,7 @@ theorem gateRoot_equivariant :
 
 /-- `lynx_injected_ghosts_alike` automatically proves `GhostsAlike` for `gateRoot`. -/
 theorem gateRoot_ghosts_alike :
-    Concurrent.Closure.GhostsAlike (Lynx.applyRecording gateRoot [] 8) (fun _ => 0) (roleGroups 1 [2]) := by
+    Concurrent.Kernel.Closure.GhostsAlike (Lynx.applyRecording gateRoot [] 8) (fun _ => 0) (roleGroups 1 [2]) := by
   lynx_injected_ghosts_alike
 
 /-! ### Unbounded-turn mixed `GenServer` + `gen_statem` system -/
@@ -344,7 +344,7 @@ private def mixedUnboundedRoot (dispatcher : Dispatcher) : Result :=
 /-- `lynx_injected_root_equivariant` handles mixed `Member.genServer` +
 `Member.genStatem` lists cleanly. -/
 theorem mixedUnboundedRoot_equivariant :
-    ∀ ρ : Concurrent.Renaming,
+    ∀ ρ : Concurrent.Kernel.Renaming,
       (∀ n, (∀ group ∈ roleGroups 2 [2], n ∉ group) → ρ.number [] n = n) →
       Concurrent.Equivariant.Rel ρ [] (Lynx.apply mixedUnboundedRoot [] 8)
         (Lynx.apply mixedUnboundedRoot [] 8) := by

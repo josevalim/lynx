@@ -629,6 +629,8 @@ defmodule Lynx.Translation do
     }
   end
 
+  @unsupported_server_behaviours [:supervisor, :supervisor_bridge, :gen_event, Supervisor]
+
   # Encodes the servers and client roles of a server law, translating the
   # callbacks of their modules, which must be other modules than the law's.
   defp server_law!(%__MODULE__{stack: stack} = translation, name, law, server) do
@@ -641,9 +643,18 @@ defmodule Lynx.Translation do
               "its servers, clients and collector in other modules"
     end
 
+    law_file = translation.modules[name].file
+
+    {servers_with_behaviour, translation} =
+      Enum.map_reduce(server.servers, translation, fn {entry, module, arg}, translation ->
+        {target, translation} = fetch_module!(translation, module, fn -> [file: law_file] end)
+        behaviour = server_behaviour!(module, target.behaviours, law, law_file)
+        {{entry, module, arg, behaviour}, translation}
+      end)
+
     case :lynx_core_to_leanj.server_law(
            name,
-           server.servers,
+           servers_with_behaviour,
            server.roles,
            collector,
            %{},
@@ -676,11 +687,29 @@ defmodule Lynx.Translation do
         translation = %{translation | stack: stack, funs: funs}
 
         # The run of the servers is in the runtime module of erlang, which is
-        # imported even when erlang has no file.
+        # imported even when erlang has no file. Laws with gen_statem servers
+        # also import the runtime module of gen_statem.
         translation =
           update_in(translation.external_calls[name], &MapSet.put(&1 || MapSet.new(), :erlang))
 
         translation = put_in(translation.builtin_modules[:erlang], true)
+
+        has_gen_statem? =
+          Enum.any?(servers_with_behaviour, fn {_, _, _, behaviour} ->
+            behaviour == :gen_statem
+          end)
+
+        translation =
+          if has_gen_statem? do
+            translation
+            |> update_in(
+              [Access.key!(:external_calls), name],
+              &MapSet.put(&1 || MapSet.new(), :gen_statem)
+            )
+            |> put_in([Access.key!(:builtin_modules), :gen_statem], true)
+          else
+            translation
+          end
 
         encoded = %{
           "servers" => servers,
@@ -709,6 +738,36 @@ defmodule Lynx.Translation do
       {:error, anno, reason} ->
         raise CompileError,
               source_location(anno, translation.modules[name].file) ++ [description: reason]
+    end
+  end
+
+  defp server_behaviour!(module, behaviours, law, file) do
+    gen_server? = :gen_server in behaviours or GenServer in behaviours
+    gen_statem? = :gen_statem in behaviours
+    unsupported = Enum.filter(@unsupported_server_behaviours, &(&1 in behaviours))
+
+    cond do
+      gen_server? and gen_statem? ->
+        raise CompileError,
+          file: file,
+          description:
+            "law #{law} server #{inspect(module)} declares both :gen_server and :gen_statem behaviours"
+
+      gen_statem? ->
+        :gen_statem
+
+      gen_server? ->
+        :gen_server
+
+      unsupported != [] ->
+        raise CompileError,
+          file: file,
+          description:
+            "law #{law} server #{inspect(module)} declares unsupported server behaviour " <>
+              Enum.map_join(unsupported, ", ", &inspect/1)
+
+      true ->
+        :gen_server
     end
   end
 
@@ -1264,11 +1323,21 @@ defmodule Lynx.Translation do
 
         exports = MapSet.new(:cerl.module_exports(core), &:cerl.var_name/1)
 
+        behaviours =
+          for {key, value} <- :cerl.module_attrs(core),
+              :cerl.is_literal(key) and :cerl.concrete(key) in [:behaviour, :behavior],
+              :cerl.is_literal(value),
+              behaviour <- List.wrap(:cerl.concrete(value)),
+              is_atom(behaviour),
+              into: MapSet.new(),
+              do: behaviour
+
         %{
           definitions: definitions,
           exports: MapSet.difference(exports, injected),
           # What the module exports on the BEAM, which programs may ask about.
           beam_exports: exports,
+          behaviours: behaviours,
           protocol: :lynx_core_to_leanj.called_protocol(core),
           translations: %{},
           literals: %{},

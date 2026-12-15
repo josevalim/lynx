@@ -770,15 +770,18 @@ computation(Core, _State) ->
     unsupported(Core).
 
 %% The servers and client roles of a server law, given as
-%% {Name, Module, Argument}, with their callbacks translated as for
-%% GenServer.start_link/2 and their arguments as values, in the translation
-%% context of the law's module, and the law's collector of the servers'
-%% histories, {Module, Argument}, if it gives one. Arguments may hold the
-%% law's variables.
--spec server_law(module(), [{atom(), module(), cerl:cerl()}], [{atom(), module(), cerl:cerl()}],
+%% {Name, Module, Argument} or {Name, Module, Argument, Behaviour}, with their
+%% callbacks translated as for GenServer.start_link/2 (or gen_statem:start_link/3
+%% when Behaviour is gen_statem) and their arguments as values, in the
+%% translation context of the law's module, and the law's collector of the
+%% servers' histories, {Module, Argument}, if it gives one. Arguments may hold
+%% the law's variables.
+-spec server_law(module(),
+                 [{atom(), module(), cerl:cerl()} | {atom(), module(), cerl:cerl(), gen_server | gen_statem}],
+                 [{atom(), module(), cerl:cerl()}],
                  none | {module(), cerl:cerl()}, #{term() => binary()}, map(),
-                 {term(), fun((term(), module(), atom(), arity(), list(), map()) ->
-                     {{purity(), boolean()}, map(), term()} | local)}) ->
+                 {term(), fun((term(), module(), atom() | {exported, atom()}, arity(), list(), map()) ->
+                     {{purity(), boolean()} | undefined | boolean(), map(), term()} | local)}) ->
     {ok, [map()], [map()], none | map(), boolean(), map(), term()} | {error, list(), binary()}.
 server_law(Module, Servers, Roles, Collector, Literals, Funs, Remote) ->
     try
@@ -794,9 +797,27 @@ server_law(Module, Servers, Roles, Collector, Literals, Funs, Remote) ->
                 {maps:with(Keys, Entry), Acc2}
             end
         end,
+        EncodeServer = fun
+            ({Name, Callee, Arg}, Acc0) ->
+                (Encode(gen_server, [~"name", ~"module", ~"callbacks", ~"argument"]))(
+                    {Name, Callee, Arg}, Acc0);
+            ({Name, Callee, Arg, gen_server}, Acc0) ->
+                (Encode(gen_server, [~"name", ~"module", ~"callbacks", ~"argument"]))(
+                    {Name, Callee, Arg}, Acc0);
+            ({Name, Callee, Arg, gen_statem}, Acc0) ->
+                {Entry0, Acc1} = (Encode(gen_statem, [~"name", ~"module", ~"callbacks", ~"argument"]))(
+                    {Name, Callee, Arg}, Acc0),
+                {HasFormatStatus1, Acc2} = exported(Callee, format_status, 1, [], Acc1),
+                {HasFormatStatus2, Acc3} = exported(Callee, format_status, 2, [], Acc2),
+                Entry1 = Entry0#{~"behaviour" => ~"gen_statem"},
+                Entry = case HasFormatStatus1 orelse HasFormatStatus2 of
+                    true -> Entry1#{~"has_format_status" => true};
+                    false -> Entry1
+                end,
+                {Entry, Acc3}
+        end,
         %% A role names its clients' module only through their callbacks.
-        {TranslatedServers, State1} = lists:mapfoldl(
-            Encode(gen_server, [~"name", ~"module", ~"callbacks", ~"argument"]), State0, Servers),
+        {TranslatedServers, State1} = lists:mapfoldl(EncodeServer, State0, Servers),
         {TranslatedRoles, State2} = lists:mapfoldl(
             Encode('Elixir.Lynx.Client', [~"name", ~"callbacks", ~"argument"]), State1, Roles),
         %% The law's collector of the servers' histories, if it gives one.

@@ -727,6 +727,94 @@ defmodule Lynx.CoreToLeanjTest do
     assert {:caller, :turn, 1, []} in calls
   end
 
+  test "server laws encode gen_statem and mixed gen_server + gen_statem servers without altering pure gen_server output" do
+    # Pure gen_server (explicit 4-tuple) emits identical JSON with no behaviour key.
+    assert {:ok, [pure_server], [], :none, false, _, _} =
+             :lynx_core_to_leanj.server_law(
+               :example,
+               [{:counter, :other, :cerl.c_var(:n), :gen_server}],
+               [],
+               :none,
+               %{},
+               %{},
+               {[], remote_callback(%{}, %{{:other, :init, 1} => :pure})}
+             )
+
+    assert %{
+             "name" => %{"kind" => "atom", "value" => "counter"},
+             "module" => %{"kind" => "atom", "value" => "other"},
+             "callbacks" => [%{"name" => "init", "arity" => 1} | _],
+             "argument" => %{"kind" => "var", "name" => "n"}
+           } = pure_server
+
+    refute Map.has_key?(pure_server, "behaviour")
+    refute Map.has_key?(pure_server, "has_format_status")
+
+    # Mixed gen_server + gen_statem (with and without format_status).
+    servers = [
+      {:ledger, :gs_mod, :cerl.c_int(0), :gen_server},
+      {:gate, :sm_mod, :cerl.c_var(:n), :gen_statem},
+      {:fmt, :fmt_mod, :cerl.c_nil(), :gen_statem}
+    ]
+
+    roles = [{:workers, :worker, :cerl.c_nil()}]
+
+    purity = %{
+      {:gs_mod, :init, 1} => :pure,
+      {:sm_mod, :init, 1} => :pure,
+      {:sm_mod, :callback_mode, 0} => :pure,
+      {:sm_mod, :handle_event, 4} => :pure,
+      {:fmt_mod, :init, 1} => :pure,
+      {:fmt_mod, {:exported, :format_status}, 1} => true
+    }
+
+    assert {:ok, [ledger, gate, fmt], [_role], :none, false, _, calls} =
+             :lynx_core_to_leanj.server_law(
+               :example,
+               servers,
+               roles,
+               :none,
+               %{},
+               %{},
+               {[], remote_callback(%{}, purity)}
+             )
+
+    assert %{
+             "name" => %{"kind" => "atom", "value" => "ledger"},
+             "module" => %{"kind" => "atom", "value" => "gs_mod"}
+           } = ledger
+
+    refute Map.has_key?(ledger, "behaviour")
+    refute Map.has_key?(ledger, "has_format_status")
+
+    assert %{
+             "name" => %{"kind" => "atom", "value" => "gate"},
+             "module" => %{"kind" => "atom", "value" => "sm_mod"},
+             "behaviour" => "gen_statem",
+             "callbacks" => [
+               %{"name" => "init", "arity" => 1, "vars" => [_]},
+               %{"name" => "callback_mode", "arity" => 0, "vars" => []},
+               %{"name" => "handle_event", "arity" => 4, "vars" => [_, _, _, _]},
+               %{"name" => "terminate", "arity" => 3, "vars" => [_, _, _]}
+             ],
+             "argument" => %{"kind" => "var", "name" => "n"}
+           } = gate
+
+    refute Map.has_key?(gate, "has_format_status")
+
+    assert %{
+             "name" => %{"kind" => "atom", "value" => "fmt"},
+             "module" => %{"kind" => "atom", "value" => "fmt_mod"},
+             "behaviour" => "gen_statem",
+             "has_format_status" => true
+           } = fmt
+
+    # format_status/1,2 bodies are never translated for gen_statem servers, only queried via {:exported, ...}.
+    refute Enum.any?(calls, fn {mod, name, _, _} ->
+             mod in [:sm_mod, :fmt_mod] and name in [:format_status, :code_change, :StateName]
+           end)
+  end
+
   test "passes captures explicitly through direct local recursion" do
     loop = :cerl.c_fname(:loop, 1)
     input = :cerl.c_var(:input)

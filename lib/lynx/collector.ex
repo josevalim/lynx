@@ -4,13 +4,15 @@ defmodule Lynx.Collector do
 
   A server law with `history: {collector, arg}` gives each of its servers a
   history that `collector` keeps: `c:init/1` starts it from `arg` once the
-  server's `c:GenServer.init/1` returns, and `c:collect/2` adds each event of
-  the server's conversation to it, as the server's later callbacks finish.
+  server's `c:GenServer.init/1` (or `:gen_statem` `init/1`) returns, and
+  `c:collect/2` adds each event of the server's conversation to it, as the
+  server's later callbacks finish.
   A `c:GenServer.handle_continue/2` that `c:GenServer.init/1` asks for is the
-  first event, `{:continue, continuation}`. Invariants read the
-  history as `history`, and `:ensures` and `:reaches` as the `history` key of
-  each server's entry. `history: true` keeps the list of events, most recent
-  first.
+  first event, `{:continue, continuation}` (for a `:gen_statem` with
+  `:state_enter`, the initial `{:enter, state}` callback is collected first).
+  Invariants read the history as `history`, and `:ensures` and `:reaches` as
+  the `history` key of each server's entry. `history: true` keeps the list of
+  events, most recent first.
 
   A collector that keeps only what a law needs, rather than every event,
   keeps the runs that reach the same server states by different
@@ -37,9 +39,11 @@ defmodule Lynx.Collector do
   ## Events
 
   At the end of each callback, the server collects the callback's event, and
-  then each reply the callback sent with `GenServer.reply/2`, in the order it
-  sent them. See `t:event/0`. Later versions may add events, so a collector
-  should accept and ignore events it does not know.
+  then each reply the callback sent with `GenServer.reply/2`,
+  `:gen_statem.reply/1,2`, `{:reply, from, reply}` actions, or
+  `{:stop_and_reply, ...}`, in the order it sent them. See `t:event/0`. Later
+  versions may add events, so a collector should accept and ignore events it
+  does not know.
   """
 
   @typedoc """
@@ -48,34 +52,56 @@ defmodule Lynx.Collector do
     * `{:call, request, reply, from}` — a call `c:GenServer.handle_call/3`
       replied to, by returning `{:reply, ...}` or `{:stop, _, reply, _}`.
 
-    * `{:noreply_call, request, from}` — a call it did not reply to. Pair it
-      with its `:reply` by `from`.
+    * `{:noreply_call, request, from}` — a call `c:GenServer.handle_call/3` did
+      not reply to, or any `{:call, from}` event handled by `:gen_statem`'s
+      `handle_event/4`. Pair it with its `:reply` by `from`.
 
     * `{:reply, from, reply}` — a reply the server sent with
-      `GenServer.reply/2`, in the callback or a later one. Replies sent in
-      `c:GenServer.init/1`, and replies of other processes, are not
-      collected.
+      `GenServer.reply/2`, `:gen_statem.reply/1,2`, a `{:reply, from, reply}`
+      action, or `{:stop_and_reply, ...}`, in the callback or a later one.
+      Replies sent with `GenServer.reply/2` or `:gen_statem.reply/1,2` inside
+      `init/1`, and replies of other processes, are not collected.
 
-    * `{:cast, request, sender}` — a cast, with the pid that sent it.
+    * `{:cast, request, sender}` — a cast, with the pid that sent it (or `[]`
+      when queued by `:gen_statem`'s `{:next_event, :cast, request}`).
 
-    * `{:info, message, sender}` — a message `c:GenServer.handle_info/2`
-      handles, with the pid that sent it, which for `:DOWN` and `:EXIT`
-      messages is the process their signal came from.
+    * `{:info, message, sender}` — a message `c:GenServer.handle_info/2` or
+      `:gen_statem`'s `handle_event/4` handles, with the pid that sent it,
+      which for `:DOWN` and `:EXIT` messages is the process their signal came
+      from (or `[]` when queued by `{:next_event, :info, message}`).
 
     * `{:timer, message}` — a message no process sent, which a timer, a
       timeout or a `{:timeout, 0, message}` action delivers, even a cast,
       as `{:timer, {:"$gen_cast", request}}`.
 
     * `{:continue, continuation}` — a `c:GenServer.handle_continue/2`.
+
+    * `{:enter, old_state}` — a `:gen_statem` `state_enter` callback.
+
+    * `{:internal, content}` — a `:gen_statem` `:internal` event queued by
+      `{:next_event, :internal, content}`.
+
+    * `{:timeout, content}` — a `:gen_statem` event timeout (`:timeout`).
+
+    * `{:state_timeout, content}` — a `:gen_statem` state timeout
+      (`:state_timeout`).
+
+    * `{{:timeout, name}, content}` — a `:gen_statem` generic named timeout
+      (`{:timeout, name}`).
   """
   @type event ::
           {:call, request :: term(), reply :: term(), from :: GenServer.from()}
           | {:noreply_call, request :: term(), from :: GenServer.from()}
           | {:reply, from :: GenServer.from(), reply :: term()}
-          | {:cast, request :: term(), sender :: pid()}
-          | {:info, message :: term(), sender :: pid()}
+          | {:cast, request :: term(), sender :: pid() | []}
+          | {:info, message :: term(), sender :: pid() | []}
           | {:timer, message :: term()}
           | {:continue, continuation :: term()}
+          | {:enter, old_state :: term()}
+          | {:internal, content :: term()}
+          | {:timeout, content :: term()}
+          | {:state_timeout, content :: term()}
+          | {{:timeout, name :: term()}, content :: term()}
 
   @doc """
   Returns the history of a server as it starts, given the collector's
