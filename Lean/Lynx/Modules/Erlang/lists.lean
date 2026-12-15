@@ -5,6 +5,103 @@ public import Lynx.Term.Marked
 
 @[expose] public section
 
+namespace Lynx.Lists
+
+/-- Pair each element of a list with its key, the element at `offset` (from 0)
+of each tuple, in order, as `keysort/2` reads them. An element that is not a
+tuple, or is shorter, raises `badarg`, and an improper tail `function_clause`,
+whichever comes first. -/
+def keyed (offset : Nat) : Term → Except Exception (List (Term × Term))
+  | .nil => .ok []
+  | .cons head tail =>
+    match head with
+    | .tuple elements =>
+      match elements[offset]? with
+      | some key =>
+        match keyed offset tail with
+        | .ok pairs => .ok ((key, head) :: pairs)
+        | .error error => .error error
+      | none => .error (.error (.atom "badarg"))
+    | _ => .error (.error (.atom "badarg"))
+  | _ => .error (.error (.atom "function_clause"))
+
+/-- `keyed` gives the elements of a proper list of tuples, each with its key. -/
+private theorem keyed_eq_ok {offset : Nat} {list : Term} {pairs : List (Term × Term)} :
+    keyed offset list = .ok pairs ↔
+      list = Term.list (pairs.map Prod.snd) ∧
+        ∀ pair ∈ pairs, ∃ elements, pair.2 = .tuple elements ∧ elements[offset]? = some pair.1 := by
+  fun_induction keyed offset list generalizing pairs with
+  | case1 => cases pairs <;> simp [Term.list]
+  | case2 tail elements key found rest restKeyed ih =>
+    simp only [Except.ok.injEq]
+    constructor
+    · rintro rfl
+      obtain ⟨listed, keys⟩ := ih.mp restKeyed
+      refine ⟨by simp [Term.list, listed], ?_⟩
+      simp only [List.mem_cons, forall_eq_or_imp]
+      exact ⟨⟨elements, rfl, found⟩, keys⟩
+    · intro ⟨listed, keys⟩
+      cases pairs with
+      | nil => simp [Term.list] at listed
+      | cons pair others =>
+        obtain ⟨key', element'⟩ := pair
+        simp only [List.map_cons, Term.list, Term.cons.injEq] at listed
+        obtain ⟨rfl, listedRest⟩ := listed
+        obtain ⟨elements', same, found'⟩ := keys _ List.mem_cons_self
+        simp only [Term.tuple.injEq] at same
+        subst same
+        simp only [found, Option.some.injEq] at found'
+        subst found'
+        have := ih.mpr ⟨listedRest, fun pair member => keys pair (List.mem_cons_of_mem _ member)⟩
+        rw [restKeyed] at this
+        cases this
+        rfl
+  | case3 tail elements key found error restKeyed ih =>
+    simp only [reduceCtorEq, false_iff, not_and]
+    intro listed keys
+    cases pairs with
+    | nil => simp [Term.list] at listed
+    | cons pair others =>
+      simp only [List.map_cons, Term.list, Term.cons.injEq] at listed
+      have := ih.mpr ⟨listed.2, fun pair member => keys pair (List.mem_cons_of_mem _ member)⟩
+      rw [restKeyed] at this
+      cases this
+  | case4 tail elements missing =>
+    simp only [reduceCtorEq, false_iff, not_and]
+    intro listed keys
+    cases pairs with
+    | nil => simp [Term.list] at listed
+    | cons pair others =>
+      simp only [List.map_cons, Term.list, Term.cons.injEq] at listed
+      obtain ⟨elements', same, found⟩ := keys pair List.mem_cons_self
+      rw [← listed.1, Term.tuple.injEq] at same
+      simp_all
+  | case5 head tail notTuple =>
+    simp only [reduceCtorEq, false_iff, not_and]
+    intro listed keys
+    cases pairs with
+    | nil => simp [Term.list] at listed
+    | cons pair others =>
+      simp only [List.map_cons, Term.list, Term.cons.injEq] at listed
+      obtain ⟨elements', same, -⟩ := keys pair List.mem_cons_self
+      exact notTuple elements' (listed.1 ▸ same)
+  | case6 term nil cons =>
+    simp only [reduceCtorEq, false_iff, not_and]
+    intro listed
+    cases pairs <;> simp_all [Term.list]
+
+/-- The keys `keysort/2` orders: those of a list of two or more tuples it sorts. -/
+def keys (position list : Term) : List Term :=
+  match position, list with
+  | .integer index, .cons _ (.cons _ _) =>
+    if index < 1 then [] else
+    match keyed (index.toNat - 1) list with
+    | .ok pairs => pairs.map Prod.fst
+    | .error _ => []
+  | _, _ => []
+
+end Lynx.Lists
+
 namespace Erlang.lists
 open Lynx
 
@@ -111,6 +208,72 @@ def «usort/1» (list : Term) : Except Exception Term :=
 /-- `usort/1`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
 def «usort/1_marked» (list : Term) : Except Exception Term :=
   Lynx.Term.Marked.unobserved [list] fun _ => «usort/1» list
+
+/-- Sort a proper list of tuples by the element at a position, a positive
+integer, stably: tuples whose keys compare equal (`==`) keep their order. A
+position that is not a positive integer raises `function_clause`. Lists of
+fewer than two elements are returned as they are, and other terms that are not
+lists of two or more elements raise `case_clause`. Otherwise the elements are read in
+order: one that is not a tuple of at least that size raises `badarg`, and an
+improper tail `function_clause`. -/
+def «keysort/2» (position list : Term) : Except Exception Term :=
+  match position with
+  | .integer index =>
+    if index < 1 then .error (.error (.atom "function_clause")) else
+    match list with
+    | .nil => .ok .nil
+    | .cons head .nil => .ok (.cons head .nil)
+    | .cons _ (.cons _ _) =>
+      match Lynx.Lists.keyed (index.toNat - 1) list with
+      | .ok pairs =>
+        .ok (Term.list ((Term.sortBy (fun first second => Term.sortLE first.1 second.1) pairs).map Prod.snd))
+      | .error error => .error error
+    | other => .error (.error (.tuple #[.atom "case_clause", other]))
+  | _ => .error (.error (.atom "function_clause"))
+
+/-- `keysort/2` merge sorts a proper list of tuples by their keys, so core's lemmas on
+`List.mergeSort` apply: it permutes them (`List.mergeSort_perm`), in ascending
+order of their keys (`List.pairwise_mergeSort`, with `Term.sortLE_trans` and
+`Term.sortLE_total`), stably (`List.sublist_mergeSort`). -/
+theorem «keysort/2_list» {index : Int} {pairs : List (Term × Term)} (positive : 1 ≤ index)
+    (keys : ∀ pair ∈ pairs, ∃ elements, pair.2 = .tuple elements ∧ elements[index.toNat - 1]? = some pair.1) :
+    «keysort/2» (.integer index) (Term.list (pairs.map Prod.snd)) =
+      .ok (Term.list ((pairs.mergeSort fun first second => Term.sortLE first.1 second.1).map Prod.snd)) := by
+  have keyed := Lynx.Lists.keyed_eq_ok.mpr ⟨rfl, keys⟩
+  have : ¬index < 1 := by omega
+  match pairs, keyed with
+  | [], _ => simp [«keysort/2», this, Term.list]
+  | [_], _ => simp [«keysort/2», this, Term.list]
+  | _ :: _ :: _, keyed =>
+    simp only [List.map_cons, Term.list] at keyed ⊢
+    simp [«keysort/2», this, keyed, Term.sortBy_eq]
+
+/-- When `keysort/2` returns, it was given a proper list, and returns a
+permutation of its elements. -/
+theorem «keysort/2_eq_ok» {position list result : Term} (sorted : «keysort/2» position list = .ok result) :
+    ∃ elements kept, list = Term.list elements ∧ result = Term.list kept ∧ kept.Perm elements := by
+  unfold «keysort/2» at sorted
+  split at sorted
+  · split at sorted
+    · cases sorted
+    · split at sorted
+      · cases sorted; exact ⟨[], [], rfl, rfl, .refl _⟩
+      · cases sorted; rename_i head; exact ⟨[head], [head], rfl, rfl, .refl _⟩
+      · split at sorted
+        · rename_i pairs keyed
+          cases sorted
+          obtain ⟨listed, -⟩ := Lynx.Lists.keyed_eq_ok.mp keyed
+          refine ⟨_, _, listed, rfl, ?_⟩
+          rw [Term.sortBy_eq]
+          exact (List.mergeSort_perm _ _).map _
+        · cases sorted
+      · cases sorted
+  · cases sorted
+
+/-- `keysort/2`, exhausting when the keys it orders hold a pid or reference
+(`Lynx.Term.Marked`). The other elements of the tuples it only moves. -/
+def «keysort/2_marked» (position list : Term) : Except Exception Term :=
+  Lynx.Term.Marked.unobserved (Lynx.Lists.keys position list) fun _ => «keysort/2» position list
 
 end Erlang.lists
 

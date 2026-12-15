@@ -2130,35 +2130,43 @@ end Lynx
 
 /-! ### Sorting by the term order -/
 
+universe u
+
 namespace Lynx.Term
 
 /-- The term order as a test, `=<`. -/
 def sortLE (a b : Term) : Bool := (compare (fuel a b) a b).isLE
 
-/-- Merge two ascending lists, taking from the first on ties, so stably.
+/-- Merge two lists ascending by `le`, taking from the first on ties, so stably.
 Structural, for the kernel: `rest` merges the tail of the first list. -/
-def mergeAscending : List Term → List Term → List Term
+def mergeBy {α : Type u} (le : α → α → Bool) : List α → List α → List α
   | [], second => second
-  | head :: tail, second => mergeInto head (mergeAscending tail) second
+  | head :: tail, second => mergeInto head (mergeBy le tail) second
 where
-  mergeInto (head : Term) (rest : List Term → List Term) : List Term → List Term
+  mergeInto (head : α) (rest : List α → List α) : List α → List α
     | [] => head :: rest []
     | other :: others =>
-      if sortLE head other then head :: rest (other :: others) else other :: mergeInto head rest others
+      if le head other then head :: rest (other :: others) else other :: mergeInto head rest others
 
-/-- Sort, splitting in two contiguous halves, in at most `fuel` levels. -/
-def sortLevels : Nat → List Term → List Term
+/-- Sort by `le`, splitting in two contiguous halves, in at most `fuel` levels. -/
+def sortLevels {α : Type u} (le : α → α → Bool) : Nat → List α → List α
   | _, [] => []
-  | _, [term] => [term]
-  | 0, terms => terms
+  | _, [item] => [item]
+  | 0, items => items
   | fuel + 1, first :: second :: rest =>
     let half := ((first :: second :: rest).length + 1) / 2
-    mergeAscending (sortLevels fuel ((first :: second :: rest).take half))
-      (sortLevels fuel ((first :: second :: rest).drop half))
+    mergeBy le (sortLevels le fuel ((first :: second :: rest).take half))
+      (sortLevels le fuel ((first :: second :: rest).drop half))
+
+/-- Sort by `le`, stably: items neither orders strictly before the other keep their order.
+A top-down merge sort, structural for the kernel, that is core's `List.mergeSort`
+(`sortBy_eq`). -/
+def sortBy {α : Type u} (le : α → α → Bool) (items : List α) : List α :=
+  sortLevels le items.length items
 
 /-- Sort by the term order, stably: terms that compare equal (`==`), such as `1`
-and `1.0`, keep their order. A top-down merge sort, structural for the kernel. -/
-def sort (terms : List Term) : List Term := sortLevels terms.length terms
+and `1.0`, keep their order. -/
+def sort (terms : List Term) : List Term := sortBy sortLE terms
 
 /-- Drop the terms that compare equal (`==`) to `previous`, or to a later kept term. -/
 def usortAfter (previous : Term) : List Term → List Term
@@ -2173,16 +2181,33 @@ def usort (terms : List Term) : List Term :=
   | [] => []
   | head :: rest => head :: usortAfter head rest
 
-theorem mergeAscending_eq : ∀ first second : List Term,
-    mergeAscending first second = List.merge first second sortLE
-  | [], second => by simp [mergeAscending]
+private theorem mergeBy_eq {α : Type u} (le : α → α → Bool) : ∀ first second : List α,
+    mergeBy le first second = List.merge first second le
+  | [], second => by simp [mergeBy]
   | head :: tail, second => by
-    simp only [mergeAscending]
+    simp only [mergeBy]
     induction second with
-    | nil => simp [mergeAscending.mergeInto, mergeAscending_eq tail]
+    | nil => simp [mergeBy.mergeInto, mergeBy_eq le tail]
     | cons other others ih =>
-      simp only [mergeAscending.mergeInto, List.cons_merge_cons, mergeAscending_eq tail]
+      simp only [mergeBy.mergeInto, List.cons_merge_cons, mergeBy_eq le tail]
       split <;> simp_all
+
+private theorem sortLevels_eq {α : Type u} (le : α → α → Bool) : ∀ (fuel : Nat) (items : List α),
+    items.length ≤ fuel → sortLevels le fuel items = items.mergeSort le
+  | _, [], _ | _, [_], _ => by simp [sortLevels]
+  | 0, _ :: _ :: _, short => by simp at short
+  | fuel + 1, first :: second :: rest, short => by
+    simp only [List.length_cons] at short
+    simp only [sortLevels, mergeBy_eq]
+    rw [sortLevels_eq le fuel _ (by simp; omega), sortLevels_eq le fuel _ (by simp; omega),
+      ← List.mergeSort_append _ _ (by simp; omega) (by simp; omega), List.take_append_drop]
+
+/-- `sortBy` is core's merge sort, so core's lemmas about it apply: it permutes
+the items (`List.mergeSort_perm`), into order when `le` is total and transitive
+(`List.pairwise_mergeSort`), stably (`List.sublist_mergeSort`). -/
+theorem sortBy_eq {α : Type u} (le : α → α → Bool) (items : List α) :
+    sortBy le items = items.mergeSort le :=
+  sortLevels_eq le _ _ (Nat.le_refl _)
 
 theorem sortLE_trans (a b c : Term) (first : sortLE a b) (second : sortLE b c) : sortLE a c :=
   compare_isLE_trans first second
@@ -2192,34 +2217,16 @@ theorem sortLE_total (a b : Term) : (sortLE a b || sortLE b a) = true := by
   rw [compare_swap b a]
   cases compare (fuel a b) a b <;> rfl
 
-theorem sortLevels_perm : ∀ (fuel : Nat) (terms : List Term), (sortLevels fuel terms).Perm terms
-  | _, [] | _, [_] | 0, _ :: _ :: _ => by simp only [sortLevels]; exact .refl _
-  | fuel + 1, first :: second :: rest => by
-    simp only [sortLevels, mergeAscending_eq]
-    refine (List.merge_perm_append sortLE).trans ?_
-    conv => rhs; rw [← List.take_append_drop (((first :: second :: rest).length + 1) / 2) (first :: second :: rest)]
-    exact (sortLevels_perm fuel _).append (sortLevels_perm fuel _)
-
 /-- Sorting permutes the terms. -/
-theorem sort_perm (terms : List Term) : (sort terms).Perm terms := sortLevels_perm _ _
+theorem sort_perm (terms : List Term) : (sort terms).Perm terms := by
+  rw [sort, sortBy_eq]; exact List.mergeSort_perm _ _
 
 /-- Terms in ascending term order (`=<`). -/
 abbrev Ascending (terms : List Term) : Prop := terms.Pairwise fun a b => sortLE a b = true
 
-theorem ascending_sortLevels : ∀ (fuel : Nat) (terms : List Term), terms.length ≤ fuel →
-    Ascending (sortLevels fuel terms)
-  | _, [], _ => by simp [sortLevels]
-  | _, [_], _ => by simp [sortLevels]
-  | 0, _ :: _ :: _, short => by simp at short
-  | fuel + 1, first :: second :: rest, short => by
-    simp only [sortLevels, mergeAscending_eq]
-    simp only [List.length_cons] at short ⊢
-    exact List.pairwise_merge sortLE_trans sortLE_total _ _
-      (ascending_sortLevels fuel _ (by simp; omega)) (ascending_sortLevels fuel _ (by simp; omega))
-
 /-- Sorting gives terms in ascending term order. -/
-theorem ascending_sort (terms : List Term) : Ascending (sort terms) :=
-  ascending_sortLevels _ _ (Nat.le_refl _)
+theorem ascending_sort (terms : List Term) : Ascending (sort terms) := by
+  rw [sort, sortBy_eq]; exact List.pairwise_mergeSort sortLE_trans sortLE_total _
 
 @[simp] theorem mem_sort {term : Term} {terms : List Term} : term ∈ sort terms ↔ term ∈ terms :=
   (sort_perm terms).mem_iff
