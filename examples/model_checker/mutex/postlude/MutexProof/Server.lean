@@ -1,19 +1,19 @@
 module
 
 public import MutexProof.Counting
-public import Elixir.Mutex
+public import Elixir.MutexProofsTest
 import Lynx.Runner.Traced
 
 @[expose] public section
 
 /-! The lock server keeps `ServerInvariant` of its own history and state:
 every caller it queued names itself by its pid and a reference, and each
-locker was granted at most as many times as the server received its unlocks,
+worker was granted at most as many times as the server received its unlocks,
 one more for the holder. -/
 
 namespace MutexProof
 
-open Lynx Lynx.Concurrent Lynx.Servers Lynx.Servers.GenServer Lynx.Concurrent.Always
+open Lynx Lynx.Concurrent Lynx.Servers Lynx.Servers.GenServer Lynx.Concurrent.Always Elixir.MutexProofsTest
 
 /-- A caller `{Pid, Tag}` of a call that waits for its reply (`call_returns`). -/
 def Caller (caller : Term) : Prop := ∃ pid reference, caller = .tuple #[.pid pid, .reference reference]
@@ -24,21 +24,24 @@ def Waiting : Term → Prop
   | .cons caller rest => Caller caller ∧ Waiting rest
   | _ => False
 
-/-- What the server receives: calls from such callers, and no system request. -/
-def Received (target : PID) (message : Term) : Prop :=
-  target = [1] → (∀ caller request, message = .tuple #[.atom "$gen_call", caller, request] → Caller caller) ∧
-    ∀ caller reason, message ≠ .tuple #[.atom "system", caller, .tuple #[.atom "terminate", reason]]
+/-- What a process receives: calls from such callers, and no system request. -/
+def Received : Term → Prop
+  | .tuple ⟨[.atom "$gen_call", caller, _]⟩ => Caller caller
+  | .tuple ⟨[.atom "system", _, _]⟩ => False
+  | _ => True
 
 /-- What every process may record and receive. -/
 def okLock : Allowed where
   records _ _ := True
-  receives := Received
-  exits _ _ _ := fun _ => ⟨fun _ _ same => by simp at same, fun _ _ same => by simp at same⟩
-  downs _ _ _ _ := fun _ => ⟨fun _ _ same => by simp at same, fun _ _ same => by simp at same⟩
+  receives _ := Received
+  exits _ _ _ := trivial
+  downs _ _ _ _ := trivial
 
-/-- A message of two elements is not one the server checks. -/
-theorem received_pair (target : PID) (first second : Term) : okLock.receives target (.tuple #[first, second]) :=
-  fun _ => ⟨fun _ _ same => by simp at same, fun _ _ same => by simp at same⟩
+/-- A message of two elements, as a reply, is no call and no system request. -/
+theorem received_pair (target : PID) (first second : Term) : okLock.receives target (.tuple #[first, second]) := by
+  change Received _
+  unfold Received
+  split <;> simp_all
 
 /-- Whether the server's holder is `pid`. -/
 def holds? (holder : Term) (pid : PID) : Bool :=
@@ -57,15 +60,15 @@ def serverIterates (history : List Event) (argument : Term) : Prop :=
   ∃ state action, argument = .tuple #[state, action.toTerm] ∧ ServerInvariant history state ∧
     Server.Delivers okLock [1] action
 
-/-- What a locker carries between its turns: any state. Its guarantee says what matters. -/
-def iterates (instances : Term) (lockerIterates : PID → List Event → Term → Prop) (pid : PID)
+/-- What a worker carries between its turns: any state. Its guarantee says what matters. -/
+def iterates (instances : Nat) (workerIterates : PID → List Event → Term → Prop) (pid : PID)
     (history : List Event) (argument : Term) : Prop :=
-  (pid = [1] → serverIterates history argument) ∧ (IsLocker instances pid → lockerIterates pid history argument)
+  (pid = [1] → serverIterates history argument) ∧ (IsWorker instances pid → workerIterates pid history argument)
 
-variable {instances : Term} {lockerIterates : PID → List Event → Term → Prop}
+variable {instances : Nat} {workerIterates : PID → List Event → Term → Prop}
 
-abbrev serverGuarantee (instances : Term) (lockerIterates : PID → List Event → Term → Prop) : Guarantee :=
-  guarantee instances (iterates instances lockerIterates)
+abbrev serverGuarantee (instances : Nat) (workerIterates : PID → List Event → Term → Prop) : Guarantee :=
+  guarantee instances (iterates instances workerIterates)
 
 /-! ### Counts -/
 
@@ -94,24 +97,24 @@ theorem invariant_silent {history : List Event} {state : Term} (holding : Server
   invariant_cons holding fun _ => by simp [silent]
 
 theorem server_holds_silent {history : List Event} {event : Event} (silent : sendsMessage event = false) :
-    (serverGuarantee instances lockerIterates).holds [1] history event :=
-  holds_silent silent fun _ _ isLocker => absurd isLocker server_not_locker
+    (serverGuarantee instances workerIterates).holds [1] history event :=
+  holds_silent silent fun _ _ isWorker => absurd isWorker server_not_worker
 
 /-- What the server sends that is no grant and no unlock satisfies the guarantee. -/
 theorem server_holds_other {history : List Event} {event : Event}
     (other : ∀ pid, event.delivering granting pid = false ∧ event.delivering (unlocking pid) [1] = false) :
-    (serverGuarantee instances lockerIterates).holds [1] history event := by
+    (serverGuarantee instances workerIterates).holds [1] history event := by
   refine ⟨fun _ => ⟨fun _ => ⟨fun target granted => by simp [(other target).1] at granted, fun pid => (other pid).2⟩,
-    fun isLocker => absurd isLocker server_not_locker, fun different => absurd rfl different⟩,
-    fun _ carries isLocker => absurd isLocker server_not_locker⟩
+    fun isWorker => absurd isWorker server_not_worker, fun different => absurd rfl different⟩,
+    fun _ carries isWorker => absurd isWorker server_not_worker⟩
 
-/-- A grant to `pid` while every other locker received as many unlocks as it was granted. -/
+/-- A grant to `pid` while every other worker received as many unlocks as it was granted. -/
 theorem server_holds_grant {history : List Event} {pid : PID} {reference : List Nat}
     (others : ∀ other, other ≠ pid → grants history other ≤ unlocks history other) :
-    (serverGuarantee instances lockerIterates).holds [1] history (.send [1] pid (.tuple #[.reference reference, .atom "ok"])) := by
+    (serverGuarantee instances workerIterates).holds [1] history (.send [1] pid (.tuple #[.reference reference, .atom "ok"])) := by
   refine ⟨fun _ => ⟨fun _ => ⟨fun target granted other different => ?_, fun named => ?_⟩,
-    fun isLocker => absurd isLocker server_not_locker, fun different => absurd rfl different⟩,
-    fun _ carries isLocker => absurd isLocker server_not_locker⟩
+    fun isWorker => absurd isWorker server_not_worker, fun different => absurd rfl different⟩,
+    fun _ carries isWorker => absurd isWorker server_not_worker⟩
   · simp only [Event.delivering, Bool.and_eq_true, decide_eq_true_eq] at granted
     exact others other (granted.1 ▸ different)
   · simp [Event.delivering, unlocking]
@@ -163,7 +166,7 @@ theorem invariant_holder {history : List Event} {entries : List (Term × Term)} 
 theorem granted_returns {history : List Event} {entries : List (Term × Term)} {pid : PID} {reference : List Nat}
     (holding : ServerInvariant history (.map entries))
     (holders : Term.mapLookup entries (.atom "holder") = some (.atom "nil")) :
-    Server.CallReturn okLock (serverGuarantee instances lockerIterates) [1] ServerInvariant
+    Server.CallReturn okLock (serverGuarantee instances workerIterates) [1] ServerInvariant
       (.tuple #[.pid pid, .reference reference]) history
       (.tuple #[.atom "reply", .atom "ok", .map (Term.mapPut (.atom "holder") (.pid pid) entries)]) := by
   obtain ⟨entries', holder, waiting, same, holders', waits, queued, counted⟩ := holding
@@ -207,12 +210,12 @@ theorem queued_returns {history : List Event} {entries : List (Term × Term)} {q
 theorem handleCall_returns (request caller state : Term) {history : List Event}
     (sender : Sender) (holding : ServerInvariant history state)
     (received : okLock.receives [1] (.tuple #[.atom "$gen_call", caller, request])) :
-    Returns okLock (serverGuarantee instances lockerIterates) [1]
+    Returns okLock (serverGuarantee instances workerIterates) [1]
       (.receive [1] sender (.tuple #[.atom "$gen_call", caller, request]) :: history)
-      (Server.CallReturn okLock (serverGuarantee instances lockerIterates) [1] ServerInvariant caller)
-      (Throwing (Server.CallReturn okLock (serverGuarantee instances lockerIterates) [1] ServerInvariant caller))
+      (Server.CallReturn okLock (serverGuarantee instances workerIterates) [1] ServerInvariant caller)
+      (Throwing (Server.CallReturn okLock (serverGuarantee instances workerIterates) [1] ServerInvariant caller))
       (Result.ofExcept (Elixir.Mutex.«handle_call/3» request caller state)) := by
-  obtain ⟨pid, reference, rfl⟩ := (received rfl).1 _ _ rfl
+  obtain ⟨pid, reference, rfl⟩ : Caller caller := received
   have keep := invariant_silent (event := .receive [1] sender (.tuple #[.atom "$gen_call", .tuple #[.pid pid,
     .reference reference], request])) holding rfl
   obtain ⟨entries, holder, waiting, rfl, holders, waits, queued, counted⟩ := holding
@@ -223,12 +226,7 @@ theorem handleCall_returns (request caller state : Term) {history : List Event}
     | exact granted_returns keep holders
     | exact ⟨queued_returns keep waits', trivial⟩
 
-/-- A term exactly equal to a pid is that pid. -/
-theorem pid_exact {pid : PID} {term : Term}
-    (equal : Term.compareExact (Term.fuel (.pid pid) term) (.pid pid) term = .eq) : term = .pid pid := by
-  cases term <;> rw [Term.compareExact_step] at equal <;> simp_all [Term.Compare.compareStep]
-
-/-- An unlock naming the holder, received: every locker was granted at most
+/-- An unlock naming the holder, received: every worker was granted at most
 as many times as the server received its unlocks. -/
 theorem released_counts {history : List Event} {holder pid : Term} (sender : Sender)
     (counted : ∀ other, grants history other ≤ unlocks history other + if holds? holder other then 1 else 0)
@@ -245,7 +243,7 @@ theorem released_counts {history : List Event} {holder pid : Term} (sender : Sen
       · simp only [decide_eq_true_eq] at holding; subst holding; rfl
       · cases holding
     subst this
-    rw [pid_exact named]
+    rw [(Term.pid_compareExact_eq _ _).mp named]
     simp only [holding, ↓reduceIte] at *
     simp [Event.receiving, unlocking]
     omega
@@ -266,7 +264,7 @@ theorem handed_holds {history : List Event} {entries : List (Term × Term)} {hol
     (waits : Term.mapLookup entries (.atom "waiting") = some (.cons (.tuple #[next, tag]) rest))
     (named : Term.compareExact (Term.fuel holder pid) holder pid = .eq) (event : Event)
     (replied : ReplyEvent [1] (.tuple #[next, tag]) (.atom "ok") event) :
-    (serverGuarantee instances lockerIterates).holds [1]
+    (serverGuarantee instances workerIterates).holds [1]
       (.receive [1] sender (.tuple #[.atom "$gen_cast", .tuple #[.atom "unlock", pid]]) :: history) event := by
   obtain ⟨entries', holder', waiting, same, holders', waits', queued, counted⟩ := holding
   cases same
@@ -312,7 +310,7 @@ theorem handed_continue {history history' : List Event} {entries : List (Term ×
 
 theorem handleCast_returns {dispatcher : Dispatcher} (request state : Term) {history : List Event} (sender : Sender)
     (holding : ServerInvariant history state) :
-    Returns okLock (serverGuarantee instances lockerIterates) [1]
+    Returns okLock (serverGuarantee instances workerIterates) [1]
       (.receive [1] sender (.tuple #[.atom "$gen_cast", request]) :: history)
       (Server.InfoReturn okLock [1] ServerInvariant) (Throwing (Server.InfoReturn okLock [1] ServerInvariant))
       (Elixir.Mutex.«handle_cast/2» dispatcher request state) := by
@@ -333,7 +331,7 @@ theorem handleCast_returns {dispatcher : Dispatcher} (request state : Term) {his
     | exact handed_continue sender whole holders waits ‹_› lynx_returned
 
 theorem init_returns (argument : Term) :
-    Returns okLock (serverGuarantee instances lockerIterates) [1] []
+    Returns okLock (serverGuarantee instances workerIterates) [1] []
       (Server.InitReturn okLock [1] ServerInvariant) (Throwing (Server.InitReturn okLock [1] ServerInvariant))
       (Result.ofExcept (Elixir.Mutex.«init/1» argument)) := by
   refine Returns.ofExcept (fun value returned => ?_) fun exception raised => ?_
@@ -341,13 +339,6 @@ theorem init_returns (argument : Term) :
     subst returned
     exact ⟨_, .atom "nil", .nil, rfl, rfl, rfl, trivial, fun _ => by simp [grants, unlocks, receivedCount]⟩
   · simp [Elixir.Mutex.«init/1», pure, Except.pure] at raised
-
-/-- The lock server's callbacks, as the law starts it. -/
-def serverCallbacks (dispatcher : Dispatcher) : Callbacks where
-  «init/1» := some fun argument => Result.ofExcept (Elixir.Mutex.«init/1» argument)
-  «handle_call/3» := some fun request caller state =>
-    Result.ofExcept (Elixir.Mutex.«handle_call/3» request caller state)
-  «handle_cast/2» := some fun request state => Elixir.Mutex.«handle_cast/2» dispatcher request state
 
 /-- The server's acknowledgement to its starter delivers no grant and no
 unlock. -/
@@ -357,10 +348,9 @@ theorem acknowledgement_other {starter : PID} {kind : String} {tag value : Term}
   ⟨by simp [Event.delivering, granting], by simp [Event.delivering, unlocking]⟩
 
 /-- The lock server's callbacks keep its invariant. -/
-theorem server_keeps {dispatcher : Dispatcher} (publishes : Bool) :
-    Server.Keeps okLock (serverGuarantee instances lockerIterates) [1]
-      { serverCallbacks dispatcher with publishes, histories := false, collector := none } (.atom "nil")
-      ServerInvariant where
+theorem server_keeps (dispatcher : Dispatcher) :
+    Server.Keeps okLock (serverGuarantee instances workerIterates) [1]
+      («exclusive_any:server:lock/0» dispatcher) (.atom "nil") ServerInvariant where
   init := init_returns (.atom "nil")
   allowed _ _ _ := trivial
   replies _ _ _ _ _ := received_pair _ _ _
@@ -373,23 +363,13 @@ theorem server_keeps {dispatcher : Dispatcher} (publishes : Bool) :
     · exact invariant_silent holding silent
     · exact invariant_cons holding fun pid => by simp [(acknowledgement_other pid).1]
   carries history argument :=
-    ⟨fun found => found.1 rfl, fun found => ⟨fun _ => found, fun isLocker => absurd isLocker server_not_locker⟩⟩
-  system _ _ caller reason _ received := ((received rfl).2 caller reason rfl).elim
+    ⟨fun found => found.1 rfl, fun found => ⟨fun _ => found, fun isWorker => absurd isWorker server_not_worker⟩⟩
+  system _ _ _ _ _ received := received.elim
   call handleCall found request caller state history sender holding received := by
     cases found
     exact handleCall_returns request caller state sender holding received
   cast handleCast found request state history sender holding _ := by
     cases found
     exact handleCast_returns request state sender holding
-
-/-- The lock server's process, as the law starts it, traced. -/
-theorem server_traced {dispatcher : Dispatcher} (publishes : Bool) (module : Term) (starter : PID)
-    (tag parent ancestors : Term) :
-    Traced okLock (serverGuarantee instances lockerIterates) [1] none []
-      (GenServer.server dispatcher module { serverCallbacks dispatcher with publishes, histories := false, collector := none }
-        (.atom "nil") starter tag parent ancestors) :=
-  Always.Server.traced (server_keeps publishes) dispatcher module starter tag parent ancestors
-    fun _ _ => ⟨fun _ => ⟨fun _ _ same => by simp at same, fun _ _ same => by simp at same⟩,
-      fun _ => ⟨fun _ _ same => by simp at same, fun _ _ same => by simp at same⟩⟩
 
 end MutexProof

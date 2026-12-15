@@ -1,12 +1,12 @@
 module
 
-public import MutexProof.Locker
+public import MutexProof.Worker
 public import Elixir.MutexProofsTest
 
 @[expose] public section
 
-/-! Mutual exclusion through the lock server for any number of lockers, each
-taking any number of turns: at every point of every run, at most one locker
+/-! Mutual exclusion through the lock server for any number of workers, each
+taking any number of turns: at every point of every run, at most one worker
 carries a state holding the lock. -/
 
 namespace MutexProof
@@ -59,12 +59,12 @@ theorem holders_carried (stateOf : PID → Option Term) :
       refine ⟨count, holders, atMost, fun notAny => none (rest notAny)⟩
 
 /-- The law's `always:` holds of a point of a run where no two distinct
-lockers carried states holding the lock. -/
-theorem holds_of_exclusive (instances : Term) (past : List Event)
-    (exclusive : ∀ first second, IsLocker instances first → IsLocker instances second → first ≠ second →
+workers carried states holding the lock. -/
+theorem holds_of_exclusive (instances : Nat) (past : List Event)
+    (exclusive : ∀ first second, IsWorker instances first → IsWorker instances second → first ≠ second →
       ∀ stateFirst stateSecond, clientCarried first past = some stateFirst → Holding stateFirst →
         clientCarried second past = some stateSecond → Holding stateSecond → False) :
-    holdsAlways [.atom "lock"] [.atom "workers"] (count instances)
+    holdsAlways [.atom "lock"] [.atom "workers"] (instances)
       [fun servers clients => Elixir.MutexProofsTest.«exclusive_any:always/2» servers clients] past = true := by
   simp only [holdsAlways, carriedStates, clientPids, serverPids, Concurrent.Kernel.map_eq, Concurrent.Kernel.all_eq,
     List.zipIdx_cons, List.zipIdx_nil, List.map_cons, List.map_nil, List.all_cons, List.all_nil, Bool.and_true,
@@ -72,44 +72,39 @@ theorem holds_of_exclusive (instances : Term) (past : List Event)
   unfold Elixir.MutexProofsTest.«exclusive_any:always/2»
   simp only [show ∀ entries, Term.getMapKeys [Term.atom "workers"] (Term.map [(Term.atom "workers", entries)]) =
     [entries] from fun _ => rfl]
-  have lockers : ∀ pid ∈ (List.range (count instances)).map (fun copy => [1 + 0 * count instances + copy + 1]),
-      IsLocker instances pid := by
+  have workers : ∀ pid ∈ (List.range (instances)).map (fun copy => [1 + 0 * instances + copy + 1]),
+      IsWorker instances pid := by
     intro pid mem
     obtain ⟨index, below, rfl⟩ := List.mem_map.mp mem
     exact ⟨index, by simp only [List.cons.injEq, and_true]; omega, List.mem_range.mp below⟩
-  have nodup : ((List.range (count instances)).map (fun copy => [1 + 0 * count instances + copy + 1])).Nodup :=
+  have nodup : ((List.range (instances)).map (fun copy => [1 + 0 * instances + copy + 1])).Nodup :=
     List.Pairwise.map _ (fun first second different same => different (by
       simp only [List.cons.injEq, and_true] at same; omega)) List.nodup_range
   obtain ⟨holding, holders, atMost, -⟩ := holders_carried (fun pid => clientCarried pid past) _ nodup
-    fun first mem second mem' different => exclusive first second (lockers first mem) (lockers second mem') different
+    fun first mem second mem' different => exclusive first second (workers first mem) (workers second mem') different
   simp only [Nat.zero_add, pure, Except.pure, bind, Except.bind, holders]
   rcases (by omega : holding = 0 ∨ holding = 1) with rfl | rfl <;> rfl
 
-/-- At every point of every run of the law's root, at most one locker
-carries a state holding the lock. -/
-theorem always_root {dispatcher : Dispatcher} (turns : Nat) (instances : Term) :
-    Lynx.Servers.always [.atom "lock"] [.atom "workers"] (count instances)
+/-- At every point of every run of the law, at most one worker carries a
+state holding the lock. -/
+theorem always_exclusive (dispatcher : Dispatcher) (turns : Term) (instances : Nat) :
+    Lynx.Servers.always [.atom "lock"] [.atom "workers"] instances
       [fun servers clients => Elixir.MutexProofsTest.«exclusive_any:always/2» servers clients]
-      (Lynx.Servers.root dispatcher
-        [Lynx.Servers.Server.mk (.atom "lock") (.atom "Elixir.Mutex") (serverCallbacks dispatcher) (.atom "nil")]
-        [Role.mk (.atom "workers") (lockerCallbacks dispatcher) (.atom "nil")] turns (count instances) true) := by
+      (Elixir.MutexProofsTest.«exclusive_any:server/2» dispatcher turns (.integer instances)) := by
+  unfold Elixir.MutexProofsTest.«exclusive_any:server/2»
   refine Always.of_traced (ok := okLock) (g := lawGuarantee instances)
-    (fun _ _ silent => holds_silent silent fun _ _ isLocker => absurd isLocker root_not_locker) dispatcher _ _ turns _
+    (fun _ _ silent => holds_silent silent fun _ _ isWorker => absurd isWorker root_not_worker) dispatcher _ _ _ _
     true (fun index server found tag parent ancestors => ?_) (fun position role found copy below started => ?_)
-    fun events _ valid _ counted => holds_of_exclusive instances events.reverse fun first second lockerFirst lockerSecond different
-      stateFirst stateSecond carriedFirst holdingFirst carriedSecond holdingSecond =>
-        exclusive valid counted lockerFirst lockerSecond different carriedFirst holdingFirst carriedSecond holdingSecond
+    fun events _ valid _ counted => holds_of_exclusive instances events.reverse
+      fun _ _ workerFirst workerSecond different _ _ carriedFirst holdingFirst carriedSecond holdingSecond =>
+        exclusive valid counted workerFirst workerSecond different carriedFirst holdingFirst carriedSecond holdingSecond
   · cases index with
-    | zero =>
-      simp only [List.getElem?_cons_zero, Option.some.injEq] at found
-      subst found
-      exact server_traced true _ [] tag parent ancestors
-    | succ index => simp at found
+    | zero => cases found; exact Always.Server.traced (server_keeps dispatcher) dispatcher _ [] tag parent ancestors
+    | succ => simp at found
   · cases position with
     | zero =>
-      simp only [List.getElem?_cons_zero, Option.some.injEq] at found
-      subst found
-      exact locker_traced ⟨copy, by simp; omega, below⟩ dispatcher started _ turns
-    | succ position => simp at found
+      cases found
+      exact Client.traced (worker_keeps ⟨copy, by simp; omega, below⟩ dispatcher started _) _
+    | succ => simp at found
 
 end MutexProof

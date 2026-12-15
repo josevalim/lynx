@@ -1637,6 +1637,13 @@ theorem Guarantee.Valid.holds {g : Guarantee} {self : PID} {history before : Lis
   obtain ⟨later, rfl⟩ := occurs
   exact (Guarantee.valid_suffix (extra := later) valid).1
 
+/-- Every event of a valid history satisfied the guarantee at some history
+before it. -/
+theorem Guarantee.Valid.mem {g : Guarantee} {self : PID} {history : List Event} {event : Event}
+    (valid : g.Valid self history) (mem : event ∈ history) : ∃ before, g.holds self before event :=
+  let ⟨later, before, split⟩ := List.append_of_mem mem
+  ⟨before, valid.holds ⟨later, split⟩⟩
+
 /-- The own events of an event of a run occur in the own history of the run. -/
 theorem own_occurs {self : PID} {past later earlier : List Event} {global event : Event}
     (split : past = later ++ global :: earlier) (mem : event ∈ global.own self) :

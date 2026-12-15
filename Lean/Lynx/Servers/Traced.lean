@@ -213,6 +213,10 @@ structure Server.Keeps (ok : Allowed) (g : Guarantee) (processId : PID) (callbac
   acknowledgement to its starter, satisfies the guarantee and keeps the
   invariant. -/
   neutral : ∀ history event, RuntimeOnly processId event → g.holds processId history event
+  /-- Every such event keeps the invariant, with the state unchanged. They
+  include receiving any message, before a callback handles it, if one does,
+  so an invariant about received messages must hold of those not yet
+  handled. -/
   stable : ∀ history state event, invariant history state → RuntimeOnly processId event →
     invariant (event :: history) state
   carries : ∀ history argument, g.iterates processId history argument ↔
@@ -759,10 +763,14 @@ end Loop
 
 /-! ### Calls -/
 
-/-- `demonitor/2`, traced: one request, which sends nothing. -/
+/-- Events that are at most a demonitor request of `self`. -/
+@[expose] def Demonitors (self : PID) (events : List Event) : Prop :=
+  ∀ event ∈ events, ∃ reference flush info reply, event = .request self (.demonitor reference flush info) (some reply)
+
+/-- `demonitor/2`, traced: at most one request, which sends nothing. -/
 private theorem demonitor_returns (neutral : ∀ history event, quietEvent event = true → g.holds self history event)
     (dispatcher : Dispatcher) (reference options : Term) (history : List Event) :
-    Returns ok g self history (fun after _ => ∃ extra, after = extra ++ history ∧ Undelivering extra)
+    Returns ok g self history (fun after _ => ∃ extra, after = extra ++ history ∧ Demonitors self extra)
       (fun after _ => after = history) («demonitor/2» dispatcher reference options) := by
   unfold «demonitor/2»
   split
@@ -771,21 +779,22 @@ private theorem demonitor_returns (neutral : ∀ history event, quietEvent event
       fun reply after _ same => .ok ?_
     rcases same with ⟨rfl, -⟩ | rfl
     · exact ⟨[], rfl, fun _ mem => absurd mem List.not_mem_nil⟩
-    · refine ⟨_, rfl, fun event mem target message delivers => ?_⟩
+    · refine ⟨_, rfl, fun event mem => ?_⟩
       simp only [Event.own, Request.isPersistentAwait, Bool.not_false, Bool.and_true, beq_self_eq_true,
         ite_true, List.reverse_singleton, List.mem_singleton] at mem
-      subst mem
-      exact delivers
+      exact ⟨_, _, _, _, mem⟩
   · exact .error rfl
 
-/-- What a call returned, `{ok, Reply}`, was received as `{Tag, Reply}`, with
-a reference `Tag`, by an event the call added to its history, whose events
-deliver only the call. -/
-@[expose] def CallReplied (self : PID) (label request : Term) (history after : List Event) (returned : Term) :
+/-- What a call to `server` returned, `{ok, Reply}`, was received as
+`{Tag, Reply}`, right after the call monitored the server and sent it
+`{Label, {Self, Tag}, Request}`, with a reference `Tag` (the monitor's, when
+monitoring returned one). At most the demonitor of the server followed. -/
+@[expose] def CallReplied (self : PID) (server label request : Term) (history after : List Event) (returned : Term) :
     Prop :=
-  ∀ reply, returned = .tuple #[.atom "ok", reply] → ∃ extra sender reference, after = extra ++ history ∧
-    .receive self sender (.tuple #[.reference reference, reply]) ∈ extra ∧
-    ∀ event ∈ extra, ∀ target message, event.Delivers target message → ∃ caller, message = .tuple #[label, caller, request]
+  ∀ reply, returned = .tuple #[.atom "ok", reply] → ∃ pid monitored reference sender extra, server = .pid pid ∧
+    after = extra ++ .receive self sender (.tuple #[.reference reference, reply]) ::
+      .send self pid (.tuple #[label, .tuple #[.pid self, .reference reference], request]) ::
+      .request self (.monitor pid false) (some monitored) :: history ∧ Demonitors self extra
 
 /-- A call that waits for its reply, as `gen:do_call/4` makes it with timeout
 `infinity`, traced: it monitors the server and sends it the call tagged with
@@ -796,14 +805,14 @@ theorem doCall_returns (neutral : ∀ history event, quietEvent event = true →
     (sent : ∀ reference, ok.receives server (.tuple #[label, .tuple #[.pid self, .reference reference], request]))
     (guarantee : ∀ reference monitored, g.holds self (.request self (.monitor server false) (some monitored) :: history)
       (.send self server (.tuple #[label, .tuple #[.pid self, .reference reference], request]))) :
-    Returns ok g self history (CallReplied self label request history) (fun _ _ => True)
+    Returns ok g self history (CallReplied self (.pid server) label request history) (fun _ _ => True)
       (doCall dispatcher server label request (.atom "infinity")) := by
   unfold doCall
   refine .get fun env pid _ => ?_
   split
   · exact .error trivial
   · rw [pid]
-    show Returns ok g self history (CallReplied self label request history) (fun _ _ => True)
+    show Returns ok g self history (CallReplied self (.pid server) label request history) (fun _ _ => True)
       (Term.monitorTarget (.atom "process") (.pid server) false >>= fun monitor => match monitor with
         | .reference reference => doCall.awaitReply dispatcher server label request (.pid self) monitor reference
         | _ => doCall.awaitReply dispatcher server label request (.pid self) monitor [])
@@ -815,10 +824,9 @@ theorem doCall_returns (neutral : ∀ history event, quietEvent event = true →
       rcases same with ⟨-, defers⟩ | rfl
       · cases defers
       · simp [ownAfter, Event.own, Request.isPersistentAwait]
-    have monitoring : ∃ first, before = first ++ history ∧ Undelivering first :=
-      ⟨[_], same', fun event mem _ _ delivers => by
-        simp only [List.mem_singleton] at mem; subst mem; exact delivers⟩
-    have awaits : ∀ reference, Returns ok g self before (CallReplied self label request history)
+    subst same'
+    have awaits : ∀ reference, Returns ok g self (.request self (.monitor server false) (some monitored) :: history)
+        (CallReplied self (.pid server) label request history)
         (fun _ _ => True) (doCall.awaitReply dispatcher server label request (.pid self) monitored reference) := by
       intro reference
       unfold doCall.awaitReply
@@ -828,19 +836,14 @@ theorem doCall_returns (neutral : ∀ history event, quietEvent event = true →
         · cases found)
         fun event sent' => ?_) (fun _ _ found => found) fun _ _ _ => trivial) fun sentAt _ sending => ?_
       · rcases sent' with ⟨_, same, rfl⟩ | ⟨_, _, found, -⟩
-        · cases same; rw [same']; exact guarantee _ _
+        · cases same; exact guarantee _ _
         · cases found
-      · have calling : ∃ second, sentAt = second ++ history ∧ ∀ event ∈ second, ∀ target message,
-            event.Delivers target message → ∃ caller, message = .tuple #[label, caller, request] := by
-          obtain ⟨first, rfl, quiet⟩ := monitoring
-          obtain ⟨event, sendEvent, rfl⟩ := sending
-          refine ⟨event :: first, rfl, fun event' mem target message delivers => ?_⟩
-          rcases List.mem_cons.mp mem with rfl | mem
-          · rcases sendEvent with ⟨_, same, rfl⟩ | ⟨_, _, found, -⟩
-            · cases same; exact ⟨_, delivers.2.symm⟩
-            · cases found
-          · exact (quiet event' mem _ _ delivers).elim
-        obtain ⟨second, rfl, calls⟩ := calling
+      · obtain ⟨event, sendEvent, rfl⟩ := sending
+        have : event = .send self server (.tuple #[label, .tuple #[.pid self, .reference reference], request]) := by
+          rcases sendEvent with ⟨_, same, rfl⟩ | ⟨_, _, found, -⟩
+          · cases same; rfl
+          · cases found
+        subst this
         refine .receive (fun _ _ _ => neutral _ _ rfl) (fun env sender message value _ _ selected => ?_)
           (neutral _ _ rfl) (.error trivial)
         unfold callAnswer at selected
@@ -855,14 +858,7 @@ theorem doCall_returns (neutral : ∀ history event, quietEvent event = true →
             rename_i tag _ _ tagged _
             simp only [Term.equalExact_eq_decide, decide_eq_true_eq, Term.compareExact_eq_reference] at tagged
             subst tagged
-            refine ⟨extra ++ .receive self sender (.tuple #[.reference reference, _]) :: second, sender, reference, ?_,
-              List.mem_append_right _ (.head _), fun event mem target message delivers => ?_⟩
-            · simp
-            · simp only [List.mem_append, List.mem_cons] at mem
-              rcases mem with mem | rfl | mem
-              · exact (quiet event mem _ _ delivers).elim
-              · exact delivers.elim
-              · exact calls event mem _ _ delivers
+            exact ⟨server, monitored, reference, sender, extra, rfl, rfl, quiet⟩
           · simp at selected
         · split at selected
           · simp only [Option.some.injEq] at selected
@@ -873,8 +869,8 @@ theorem doCall_returns (neutral : ∀ history event, quietEvent event = true →
     cases monitored <;> exact awaits _
 
 /-- `GenServer.call/3` with timeout `infinity`, traced: it returns only a
-reply it received as `{Tag, Reply}`, with a reference `Tag`, by an event it
-added, whose events deliver only the call. A server other than a pid raises. -/
+reply it received to the call it sent (`CallReplied`). A server other than a
+pid raises. -/
 theorem call_returns (neutral : ∀ history event, quietEvent event = true → g.holds self history event)
     (dispatcher : Dispatcher) (server request : Term) {history : List Event}
     (sent : ∀ pid reference, server = .pid pid →
@@ -883,7 +879,7 @@ theorem call_returns (neutral : ∀ history event, quietEvent event = true → g
       g.holds self (.request self (.monitor pid false) (some monitored) :: history)
         (.send self pid (.tuple #[.atom "$gen_call", .tuple #[.pid self, .reference reference], request]))) :
     Returns ok g self history
-      (fun after reply => CallReplied self (.atom "$gen_call") request history after (.tuple #[.atom "ok", reply]))
+      (fun after reply => CallReplied self server (.atom "$gen_call") request history after (.tuple #[.atom "ok", reply]))
       (fun _ _ => True)
       (Elixir.GenServer.«call/3» dispatcher server request (.atom "infinity")) := by
   match server with
@@ -1251,6 +1247,89 @@ theorem clientCarried_occurs {self : PID} {state : Term} {past : List Event}
   obtain ⟨before, occurs⟩ := own_occurs split (by rw [carries.own]; exact List.mem_singleton_self _)
   exact ⟨event, before, occurs, carries⟩
 
+/-- A client last carried the state its last event carries. -/
+theorem clientCarried_cons_carries {self : PID} {event : Event} {history : List Event} {state : Term}
+    (carries : Carries self event state) : clientCarried self (event :: history) = some state := by
+  rcases carries with ⟨fuel, remaining, reply, rfl⟩ | ⟨recorded, reply, rfl, rfl⟩ <;>
+    simp [clientCarried, (Concurrent.Kernel.pidEq_iff self self).2 rfl]
+
+/-- An event that carries no state of a client leaves what it last carried. -/
+theorem clientCarried_cons_other {self : PID} {event : Event} {history : List Event}
+    (other : ∀ state, ¬Carries self event state) : clientCarried self (event :: history) = clientCarried self history := by
+  rw [clientCarried.eq_def]
+  split
+  · rename_i same
+    cases same
+  · rename_i processId fuel remaining state reply events same
+    cases same
+    split
+    · rename_i equal
+      cases (Concurrent.Kernel.pidEq_iff _ _).1 equal
+      exact (other _ (.inl ⟨_, _, _, rfl⟩)).elim
+    · rfl
+  · rename_i processId recorded reply events same
+    cases same
+    split
+    · rename_i equal
+      cases (Concurrent.Kernel.pidEq_iff _ _).1 equal
+      exact (other _ (.inr ⟨_, _, rfl, rfl⟩)).elim
+    · rfl
+  · rename_i same
+    cases same
+    rfl
+
+private theorem clientCarried_append_other {self : PID} :
+    ∀ {events history : List Event}, (∀ event ∈ events, ∀ state, ¬Carries self event state) →
+      clientCarried self (events ++ history) = clientCarried self history
+  | [], _, _ => rfl
+  | event :: events, _, other => by
+    rw [List.cons_append, clientCarried_cons_other (other event (.head _)),
+      clientCarried_append_other fun found mem => other found (.tail _ mem)]
+
+/-- An own event that carries a state comes from an event that carries it. -/
+private theorem carries_own {self : PID} {event found : Event} {state : Term} (mem : found ∈ event.own self)
+    (carries : Carries self found state) : Carries self event state := by
+  cases event with
+  | request processId query reply =>
+    cases reply with
+    | none => simp [Event.own] at mem
+    | some reply =>
+      simp only [Event.own] at mem
+      split at mem
+      · simp only [List.mem_singleton] at mem
+        subst mem
+        exact carries
+      · cases mem
+  | monitorSend =>
+    simp only [Event.own] at mem
+    split at mem
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
+      rcases mem with rfl | rfl <;> rcases carries with ⟨_, _, _, same⟩ | ⟨_, _, same, -⟩ <;> cases same
+    · cases mem
+  | _ =>
+    simp only [Event.own] at mem
+    first
+      | (split at mem
+         · simp only [List.mem_singleton] at mem
+           subst mem
+           rcases carries with ⟨_, _, _, same⟩ | ⟨_, _, same, -⟩ <;> cases same
+         · cases mem)
+      | cases mem
+
+/-- What a client last carried is what it last carried in its own history. -/
+theorem clientCarried_ownHistory (self : PID) :
+    ∀ past : List Event, clientCarried self (ownHistory self past) = clientCarried self past
+  | [] => rfl
+  | event :: past => by
+    rw [ownHistory_cons, ownAfter]
+    by_cases carries : ∃ state, Carries self event state
+    · obtain ⟨state, carries⟩ := carries
+      rw [clientCarried_cons_carries carries, carries.own, List.reverse_singleton, List.singleton_append,
+        clientCarried_cons_carries carries]
+    · rw [clientCarried_cons_other fun state found => carries ⟨state, found⟩,
+        clientCarried_append_other fun found mem state carried =>
+          carries ⟨state, carries_own (List.mem_reverse.mp mem) carried⟩, clientCarried_ownHistory self past]
+
 end Lynx.Concurrent.Always.Client
 
 namespace Lynx.Concurrent.Always
@@ -1446,6 +1525,22 @@ theorem Guarantee.ofSends_received {sends carries iterates : PID → List Event 
     (fun source reason same => plain (.inl ⟨source, reason, same⟩))
     fun reference source reason same => plain (.inr (.inl ⟨reference, source, reason, same⟩))
   ⟨source, event, before', found, sent, holds.1 _ sent plain⟩
+
+/-- An event of a process's own history that delivers a message sends it,
+as no own event is a monitor taken with a send. -/
+theorem sendsMessage_of_delivering {self : PID} {past : List Event} {event : Event} {p : Term → Bool}
+    {target : PID} (mem : event ∈ ownHistory self past) (delivering : event.delivering p target = true) :
+    sendsMessage event = true := by
+  obtain ⟨_, global, _, _, own⟩ := ownHistory_mem mem
+  have unfused : ∀ sender receiver alias reference message,
+      event ≠ .monitorSend sender receiver alias reference message := by
+    rintro _ _ _ _ _ rfl
+    cases global <;> simp only [Event.own] at own <;> (try split at own) <;> simp_all
+  cases event with
+  | monitorSend => exact (unfused _ _ _ _ _ rfl).elim
+  | request processId query reply =>
+    cases query <;> cases reply <;> simp_all [Event.delivering, sendsMessage]
+  | _ => simp_all [Event.delivering, sendsMessage]
 
 /-- A law's `always:` holds at a point of a run when each of its checks
 returns `true` on the states the servers and the clients last carried. -/

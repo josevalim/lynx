@@ -277,6 +277,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Concurrent.Always.Client.Keeps",
   "Lynx.Concurrent.Always.Client.TurnReturn",
   "Lynx.Concurrent.Always.Counted",
+  "Lynx.Concurrent.Always.Demonitors",
   "Lynx.Concurrent.Always.Guarantee",
   "Lynx.Concurrent.Always.Guarantee.Holds",
   "Lynx.Concurrent.Always.Guarantee.Valid",

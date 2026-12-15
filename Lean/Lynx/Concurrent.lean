@@ -2234,4 +2234,21 @@ theorem Run.invariant {invariant : Config α → Prop}
   | refl => exact initial
   | step step _ ih => exact ih (preserved _ _ _ initial step)
 
+private theorem Run.prefix {first last : Config α} {events extra : List Event}
+    (run : Run first (events ++ extra) last) : ∃ middle, Run first events middle := by
+  induction events generalizing first with
+  | nil => exact ⟨_, .refl⟩
+  | cons _ _ ih =>
+    cases run with
+    | step step rest =>
+      obtain ⟨middle, before⟩ := ih rest
+      exact ⟨middle, .step step before⟩
+
+/-- The events of a trace up to any point are a trace too. -/
+theorem _root_.Lynx.Concurrent.Trace.prefix {computation : Result α} {events extra : List Event}
+    (trace : Trace computation (events ++ extra)) : Trace computation events :=
+  let ⟨elapsed, _, run⟩ := trace
+  let ⟨middle, before⟩ := Run.prefix run
+  ⟨elapsed, middle, before⟩
+
 end Lynx.Concurrent.Kernel

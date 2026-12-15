@@ -1302,6 +1302,24 @@ theorem _root_.Lynx.Concurrent.Kernel.Run.counted {α : Type} {env : Environment
   fun _ plain target => by
     simpa [receivedCount, deliveredCount, List.countP_reverse] using Run.received_le_delivered run plain target
 
+/-- An event delivers to one target at most. -/
+theorem _root_.Lynx.Concurrent.Event.delivering_target {p p' : Term → Bool} {target target' : PID} {event : Event}
+    (first : event.delivering p target = true) (second : event.delivering p' target' = true) : target = target' := by
+  cases event with
+  | request processId query reply =>
+    cases query <;> cases reply <;> simp_all [Event.delivering]
+  | _ => simp_all [Event.delivering]
+
+/-- The history of a trace up to any point, most recent first, is counted. -/
+theorem _root_.Lynx.Concurrent.Trace.counted {α : Type} {computation : Result α} {events : List Event}
+    (trace : Trace computation events) {past : List Event} (earlier : past <:+ events.reverse) : Counted past := by
+  obtain ⟨later, same⟩ := earlier
+  have : events = past.reverse ++ later.reverse := by
+    rw [← List.reverse_append, same, List.reverse_reverse]
+  subst this
+  obtain ⟨_, _, run⟩ := trace.prefix
+  simpa using Run.counted run
+
 private theorem own_receiving (p : Term → Bool) (self : PID) (event : Event) :
     (event.own self).countP (Event.receiving p self) = if event.receiving p self then 1 else 0 := by
   cases event with

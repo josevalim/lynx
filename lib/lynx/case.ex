@@ -1054,9 +1054,10 @@ defmodule Lynx.Case do
   By default, `lynx_traced` knows the lemmas of `GenServer.call/3` with
   timeout `:infinity` and its reply (`Lynx.Concurrent.Always.call_returns`),
   of `GenServer.reply/2` (`Lynx.Concurrent.Always.reply_returns`), and
-  reduces `GenServer.cast/2`, `choices`, and Erlang's process built-ins, down
-  to the requests they make. It also reduces patterns, with the keys they
-  read from maps, and Erlang's guard built-ins. Anything else the code calls,
+  reduces `GenServer.cast/2`, `choices`, `Lynx.Client.update/1`, and
+  Erlang's process built-ins, down to the requests they make. It also
+  reduces patterns, with the keys they read from maps, and Erlang's guard
+  built-ins. Anything else the code calls,
   such as Elixir's `Process` functions or the program's own helpers, is
   given in its list, as with `simp`.
   Code followed by more code whose exceptions differ is judged with
@@ -1107,6 +1108,9 @@ defmodule Lynx.Case do
 
     * every event of the server that sends nothing of its own must satisfy
       the guarantee and keep the invariant (`Lynx.Concurrent.Always.RuntimeOnly`).
+      Those events include receiving any message, before a callback handles
+      it, so an invariant about the messages a server received must also
+      hold while some are not yet handled.
       Messages the runtime makes, such as the acknowledgement `GenServer`
       sends the root as a server starts, are no process's own
       (`Lynx.Concurrent.Always.RuntimeMade`), and guarantees built from parts
