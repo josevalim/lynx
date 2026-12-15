@@ -1063,8 +1063,7 @@ defmodule Lynx.Case do
   A server's invariant (`Lynx.Concurrent.Always.Server.Keeps`) holds of its
   own history and state:
 
-    * `init/1` runs from an empty history, and its acknowledgement to the
-      root must satisfy the guarantee (`Lynx.Concurrent.Always.Server.Acks`)
+    * `init/1` runs from an empty history, given the server's argument
 
     * `handle_call/3` and `handle_cast/2` run at the history whose last event
       receives the call or cast, with the invariant holding just before it
@@ -1076,8 +1075,12 @@ defmodule Lynx.Case do
     * a reply goes out from the history the callback returned at, extended
       only by events that deliver nothing (`Lynx.Concurrent.Always.Quietly`)
 
-    * every event of the server that sends nothing must satisfy the guarantee
-      and keep the invariant
+    * every event of the server that sends nothing of its own must satisfy
+      the guarantee and keep the invariant (`Lynx.Concurrent.Always.RuntimeOnly`).
+      Messages the runtime makes, such as the acknowledgement `GenServer`
+      sends the root as a server starts, are no process's own
+      (`Lynx.Concurrent.Always.RuntimeMade`), and guarantees built with
+      `Guarantee.ofParts` say nothing of them
 
     * a server that receives the system message `GenServer.stop` sends
       replies `{tag, :ok}` to any caller, which the guarantee must allow
@@ -1157,16 +1160,29 @@ defmodule Lynx.Case do
 
   ```lean
   theorem server_keeps (d : Dispatcher) (n : Nat) :
-      Server.Keeps (allowed n) (guarantee n) tm («consistent_any:server:tm/0» d)
+      Server.Keeps (allowed n) (guarantee n) tm («consistent_any:server:tm/0» d) (.integer n)
         (TMInvariant n) where
+    init := by
+      -- The timer sends the atom :abort. It announces no outcome.
+      change Returns _ _ _ _ _ _ («init/1» d (.integer n))
+      unfold «init/1»
+      lynx_traced [Elixir.Process.«send_after/3», Elixir.Process.«send_after/4»]
+      · rintro _ _ ⟨_, rfl⟩
+        trivial
+      · refine ⟨fun message sent _ => (Guarantee.ofParts_sends parts_tm).mpr ?_,
+          fun _ _ => (Guarantee.ofParts_carries parts_tm).mpr trivial⟩
+        obtain ⟨_, _, _, rfl⟩ := sends_request.mp sent
+        trivial
+      · exact TMInvariant.collecting [] (by simp) (by simp) (by simp)
+          (by simp [Request.messages, outcome])
     allowed _ _ _ := trivial
     replies := by
       rintro _ _ _ _ (⟨_, call⟩ | ⟨_, system⟩)
       · exact False.elim call
       · exact False.elim system
     neutral := Guarantee.ofParts_server_neutral parts_tm
-    stable _ _ _ inv quiet :=
-      inv.cons fun _ sent => absurd (sendsMessage_of_sends sent) (by simp [quiet])
+    stable _ _ _ inv runtime :=
+      inv.cons fun _ sent => absurd (runtime _ sent) (by simp [RuntimeMade, outcome, Table.transfer])
     carries := Guarantee.ofParts_server_iterates parts_tm
     system _ _ _ _ _ received := False.elim received
     cast := by
@@ -1180,10 +1196,9 @@ defmodule Lynx.Case do
       exact handleInfo d message inv
   ```
 
-  and the law follows from them, by `of_traced`, where `server_traced`
-  applies `Server.traced (server_keeps d n)` to what `init/1` returns and to
-  its acknowledgement, and `client_keeps` is each resource manager's
-  `Client.Keeps`:
+  and the law follows from them, by `of_traced`, where `server_traced` is
+  `Server.traced (server_keeps d n)`, and `client_keeps` is each resource
+  manager's `Client.Keeps`:
 
   ```lean
   theorem always_consistent (d : Dispatcher) (turns : Term) (n : Nat) :
@@ -1206,17 +1221,9 @@ defmodule Lynx.Case do
 
   whose law's proof is `exact ExtensiveTwoPhaseCommitProof.always_consistent _ turns instances`.
 
-  `Lynx.Concurrent.Always.Server.traced` proves the server's premise of
-  `of_traced` from `Server.Keeps`, from what `init/1` returns
-  (`Lynx.Concurrent.Always.Server.InitReturn`: `{:ok, state}` with a state
-  the invariant holds of at the history it returns at, and with an action,
-  such as a timeout, only one `ok` lets the server be given), and from its
-  acknowledgement to the root (`Lynx.Concurrent.Always.Server.Acks`): the
-  root may receive it, `{ack, tag, value}` and `{nack, tag, value}` sent to
-  the root satisfy the guarantee, and sending `ack` keeps the invariant. `Lynx.Concurrent.Always.Client.traced` proves a
-  client's premise from `Client.Keeps`, whose `takes` is each turn of
-  `c:Lynx.Client.turn/1`, returning a state the invariant holds of
-  (`Lynx.Concurrent.Always.Client.TurnReturn.continue` and `.stop`).
+  `Lynx.Concurrent.Always.Server.traced` proves a server's premise of
+  `of_traced` from its `Server.Keeps`, and `Lynx.Concurrent.Always.Client.traced`
+  a client's from its `Client.Keeps`.
 
   `lynx_traced` turns comparisons of integers, such as a guard on a list's
   length, into comparisons of Lean integers, and equalities of other terms

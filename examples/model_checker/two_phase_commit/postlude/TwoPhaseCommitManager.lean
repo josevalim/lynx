@@ -109,16 +109,29 @@ private theorem handleInfo (d : Dispatcher) (msg : Term) (inv : TMInvariant n h 
     all_goals exact TMInvariant.decided ps decision set safe
 
 private theorem server_keeps (d : Dispatcher) (n : Nat) :
-    Server.Keeps (allowed n) (guarantee n) tm («consistent_any:server:tm/0» d)
+    Server.Keeps (allowed n) (guarantee n) tm («consistent_any:server:tm/0» d) (.integer n)
       (TMInvariant n) where
+  init := by
+    -- The timer sends the atom :abort. It announces no outcome.
+    change Returns _ _ _ _ _ _ («init/1» d (.integer n))
+    unfold «init/1»
+    lynx_traced [Elixir.Process.«send_after/3», Elixir.Process.«send_after/4»]
+    · rintro _ _ ⟨_, rfl⟩
+      trivial
+    · refine ⟨fun message sent _ => (Guarantee.ofParts_sends parts_tm).mpr ?_,
+        fun _ _ => (Guarantee.ofParts_carries parts_tm).mpr trivial⟩
+      obtain ⟨_, _, _, rfl⟩ := sends_request.mp sent
+      trivial
+    · exact TMInvariant.collecting [] (by simp) (by simp) (by simp)
+        (by simp [Request.messages, outcome])
   allowed _ _ _ := trivial
   replies := by
     rintro _ _ _ _ (⟨_, call⟩ | ⟨_, system⟩)
     · exact False.elim call
     · exact False.elim system
   neutral := Guarantee.ofParts_server_neutral parts_tm
-  stable _ _ _ inv quiet :=
-    inv.cons fun _ sent => absurd (sendsMessage_of_sends sent) (by simp [quiet])
+  stable _ _ _ inv runtime :=
+    inv.cons fun _ sent => absurd (runtime _ sent) (by simp [RuntimeMade, outcome, Table.transfer])
   carries := Guarantee.ofParts_server_iterates parts_tm
   system _ _ _ _ _ received := False.elim received
   cast := by
@@ -134,21 +147,7 @@ private theorem server_keeps (d : Dispatcher) (n : Nat) :
 public theorem server_traced (d : Dispatcher) (n : Nat) (tag parent ancestors : Term) :
     Traced (allowed n) (guarantee n) tm none []
       (Servers.GenServer.server d (.atom "Elixir.TransactionManager")
-        («consistent_any:server:tm/0» d) (.integer n) [] tag parent ancestors) := by
-  refine Server.traced (server_keeps d n) d _ _ ?_ [] ?_ tag parent ancestors
-  · -- The timer sends the atom :abort. It announces no outcome.
-    change Returns _ _ _ _ _ _ («init/1» d (.integer n))
-    unfold «init/1»
-    lynx_traced [Elixir.Process.«send_after/3», Elixir.Process.«send_after/4»]
-    · rintro _ _ ⟨_, rfl⟩
-      trivial
-    · refine ⟨fun message sent => (Guarantee.ofParts_sends parts_tm).mpr ?_,
-        fun _ _ => (Guarantee.ofParts_carries parts_tm).mpr trivial⟩
-      obtain ⟨_, _, _, rfl⟩ := sends_request.mp sent
-      trivial
-    · exact TMInvariant.collecting [] (by simp) (by simp) (by simp)
-        (by simp [Request.messages, outcome])
-  · refine ⟨fun _ _ => ⟨trivial, trivial⟩, fun _ _ _ => (Guarantee.ofParts_send parts_tm).mpr trivial, ?_⟩
-    exact fun _ _ _ _ inv => ⟨(Guarantee.ofParts_send parts_tm).mpr trivial, inv.cons (by simp [outcome])⟩
+        («consistent_any:server:tm/0» d) (.integer n) [] tag parent ancestors) :=
+  Server.traced (server_keeps d n) d _ [] tag parent ancestors
 
 end TwoPhaseCommit

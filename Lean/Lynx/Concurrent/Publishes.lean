@@ -40,7 +40,8 @@ structure _root_.Lynx.Concurrent.Allowed where
 what `iterates` allows between turns of their loops. -/
 @[expose] def _root_.Lynx.Concurrent.Allowed.ofRecords (records : PID → Term → Prop) (iterates : PID → Term → Prop := fun _ _ => True) :
     Allowed :=
-  ⟨records, fun _ _ => True, fun _ _ _ => trivial, fun _ _ _ _ => trivial, iterates⟩
+  { records, receives := fun _ _ => True, exits := fun _ _ _ => trivial, downs := fun _ _ _ _ => trivial,
+    iterates }
 
 /-- Allowing processes to record states, to receive any message but a system
 message, `{system, From, Request}`, which only `GenServer.stop` sends, and to
@@ -48,8 +49,9 @@ carry what `iterates` allows between turns of their loops. A server allowed
 no system message is never stopped, so it answers none. -/
 @[expose] def _root_.Lynx.Concurrent.Allowed.withoutSystem (records : PID → Term → Prop)
     (iterates : PID → Term → Prop := fun _ _ => True) : Allowed :=
-  ⟨records, fun _ message => ∀ caller request, message ≠ .tuple #[.atom "system", caller, request],
-    fun _ _ _ _ _ same => by simp at same, fun _ _ _ _ _ _ same => by simp at same, iterates⟩
+  { records, receives := fun _ message => ∀ caller request, message ≠ .tuple #[.atom "system", caller, request],
+    exits := fun _ _ _ _ _ same => by simp at same, downs := fun _ _ _ _ _ _ same => by simp at same,
+    iterates }
 
 /-- A system message is not allowed. -/
 theorem _root_.Lynx.Concurrent.Allowed.withoutSystem_system {records : PID → Term → Prop}
