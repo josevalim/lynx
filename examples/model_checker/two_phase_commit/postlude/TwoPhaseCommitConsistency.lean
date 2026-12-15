@@ -1,7 +1,7 @@
 module
 
-public import TwoPhaseCommit.Client
-public import TwoPhaseCommit.Manager
+public import TwoPhaseCommitClient
+public import TwoPhaseCommitManager
 public import Elixir.TwoPhaseCommitProofsTest
 
 open Lynx Lynx.Concurrent Lynx.Concurrent.Always Elixir.TwoPhaseCommitProofsTest
