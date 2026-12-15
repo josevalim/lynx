@@ -23,7 +23,7 @@ theorem always_root {dispatcher : Dispatcher} (turns : Nat) (instances : Term) :
   refine always_of_traced (ok := okAll) (g := lawGuarantee instances) (fun _ _ silent => Guarantee.ofSends_silent silent
     fun _ _ isRM => absurd isRM (by rintro ⟨_, same, -⟩; simp at same)) dispatcher _ _ turns _ true
     (fun index server found tag parent ancestors => ?_) (fun role mem index above below started => ?_)
-    fun past valid causal => holds_of_consistent instances past fun a b stateA stateB ra rb carriedA committed
+    fun past valid causal _ => holds_of_consistent instances past fun a b stateA stateB ra rb carriedA committed
       carriedB aborted => ?_
   · cases index with
     | zero =>

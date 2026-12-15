@@ -196,11 +196,13 @@ private meta def tryOn (goal : MVarId) (tactic : TacticM Unit) : TacticM (Option
           (fun _ _ _ _ same _ $(mkIdent `lynx_selected):ident => ?_) ?_ ?_ <;>
           ((try rw [same] at *) <;> try clear same)))
       else if computation.isAppOf `Lynx.Result.request then
-        -- The continuation goes on from the history before the request, or
-        -- after its event.
+        -- The continuation goes on after the request's event, or from the
+        -- history before it when the request may defer its reply, which a
+        -- request answered at once does not.
         some do evalTactic (← `(tactic| refine Lynx.Result.Returns.request ?_ ?_ ?_ ?_
           fun _ $(mkIdent `lynx_history):ident same => ?_
-          <;> try ((rcases same with same | same) <;> subst $(mkIdent `lynx_history):ident)))
+          <;> try ((rcases same with ⟨same, defers⟩ | same) <;> subst $(mkIdent `lynx_history):ident)
+          <;> try (simp only [Lynx.Request.defers, Bool.false_eq_true] at defers)))
       else none
     -- Pure steps first, then the effect or match at the head.
     if !simplified.contains goal then

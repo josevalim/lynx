@@ -15,6 +15,7 @@ import Lynx.Concurrent.Closure.Reduced
 import Lynx.Concurrent.Closure.Reduced.Moves
 import Lynx.Equivariant.Servers
 import Lynx.Concurrent.Traced
+import Lynx.Concurrent.Delivery
 import Lynx.Servers.Traced
 import Lynx.Servers.Always
 
@@ -64,6 +65,8 @@ run_cmd do
   LynxTest.ProofAudit.checkModule `Lynx.Servers.Progress
   LynxTest.ProofAudit.checkModule `Lynx.Concurrent.Traced
   LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Run.traced
+  LynxTest.ProofAudit.checkModule `Lynx.Concurrent.Delivery
+  LynxTest.ProofAudit.checkDeclaration ``Lynx.Concurrent.Run.counted
   LynxTest.ProofAudit.checkModule `Lynx.Servers.Traced
   LynxTest.ProofAudit.checkDeclaration ``Lynx.Servers.root_run_traced
   LynxTest.ProofAudit.checkModule `Lynx.Servers.Always
