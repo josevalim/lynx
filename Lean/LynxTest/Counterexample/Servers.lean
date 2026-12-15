@@ -213,7 +213,7 @@ error: lynx_counterexample found no run where the law's always: does not hold, e
   * 3 clients of each role, each taking up to 1 turn: 321 configurations
   * 3 clients of each role, each taking up to 2 turns: 527 configurations
 So what may remain:
-  * the proof: Lynx.Concurrent.Always.of_roles, with what each process guarantees of its own events, and what they imply at a point of a run,
+  * the proof: Lynx.Concurrent.Always.of_traced, with what each process guarantees of its own events, and what they imply at a point of a run,
   * or the law fails in a run with more clients or turns than the bounds explored, which went up to 3 clients of each role, each taking up to 2 turns.
 -/
 #guard_msgs in

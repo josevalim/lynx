@@ -10,7 +10,13 @@ namespace TwoPhaseCommit
 
 -- The root has pid [], the only server [1], then one pid per voter.
 abbrev tm : PID := [1]
-abbrev voters (n : Nat) : List PID := rolePids 1 0 n
+def voters (n : Nat) : List PID := (List.range n).map fun i => [1 + i + 1]
+
+theorem voter {n i : Nat} (lo : 1 < i) (hi : i ≤ 1 + n) : [i] ∈ voters n := by
+  apply List.mem_map.mpr
+  exact ⟨i - 2, List.mem_range.mpr (by omega), by simp; omega⟩
+
+@[simp] theorem tm_not_voter (n : Nat) : tm ∉ voters n := by simp [voters, tm]
 
 def vote (p : PID) : Term := .tuple #[.atom "prepared", .pid p]
 def preparedCast (p : PID) : Term := .tuple #[.atom "$gen_cast", vote p]
@@ -76,24 +82,26 @@ def sends (n : Nat) (p : PID) (h : List Event) : Term → Prop
       p = q ∧ Client.CarriedOnly p NotAborted h
   | _ => True
 
-/-- What the transaction manager guarantees: it keeps `TMInvariant`. -/
-def tmPart (n : Nat) : ServerPart := { invariant := TMInvariant n, sends := sends n tm }
+/-- What each process guarantees: the transaction manager keeps
+`TMInvariant`, each resource manager keeps `RMInvariant` and carries only
+states it holds of, and the root sends nothing. -/
+def parts (n : Nat) (p : PID) : Option Part :=
+  if p = tm then some (.server (allowed n) tm (TMInvariant n) (sends n tm))
+  else if p ∈ voters n then some (.client (RMInvariant p) (sends n p) (RMInvariant p))
+  else none
 
-/-- What each resource manager guarantees: it keeps `RMInvariant`, and
-carries only states it holds of. -/
-def rmPart (n : Nat) (p : PID) : ClientPart :=
-  { invariant := RMInvariant p, sends := sends n p, carries := RMInvariant p }
-
-abbrev guarantee (n : Nat) : Guarantee := .ofRoles (allowed n) [tmPart n] [rmPart n] n
+abbrev guarantee (n : Nat) : Guarantee := .ofParts (parts n)
 
 variable {n : Nat} {p : PID}
 
-theorem parts_tm : Guarantee.roleParts (allowed n) [tmPart n] [rmPart n] n tm =
-    some (.server (allowed n) tm (TMInvariant n) (sends n tm)) :=
-  Guarantee.roleParts_server (part := tmPart n) rfl
+theorem parts_tm : parts n tm = some (.server (allowed n) tm (TMInvariant n) (sends n tm)) := by
+  simp [parts]
 
-theorem parts_voter (mem : p ∈ voters n) : Guarantee.roleParts (allowed n) [tmPart n] [rmPart n] n p =
-    some (.client (RMInvariant p) (sends n p) (RMInvariant p)) :=
-  Guarantee.roleParts_client (part := rmPart n) rfl mem
+theorem parts_voter (mem : p ∈ voters n) :
+    parts n p = some (.client (RMInvariant p) (sends n p) (RMInvariant p)) := by
+  have : p ≠ tm := by rintro rfl; exact tm_not_voter n mem
+  simp [parts, this, mem]
+
+theorem parts_root : parts n [] = none := by simp [parts, tm, voters]
 
 end TwoPhaseCommit
