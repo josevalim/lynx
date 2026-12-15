@@ -118,6 +118,51 @@ theorem sort_improper :
     «sort/1» .nil = .ok .nil ∧ «usort/1» .nil = .ok .nil := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> cbv
 
+private def pair (key value : Term) : Term := .tuple #[key, value]
+
+/-- `keysort/2` orders by the key alone, stably: `1.0` and `1` compare equal
+(`==`) and keep their order, as `lists:keysort(1, [{1.0, a}, {1, b}, {0, c},
+{1.0, d}])` returns `[{0, c}, {1.0, a}, {1, b}, {1.0, d}]` on OTP 29. -/
+theorem keysort_stable :
+    «keysort/2» (.integer 1) (Term.list [pair (.float floatOne) (.atom "a"), pair (.integer 1) (.atom "b"),
+        pair (.integer 0) (.atom "c"), pair (.float floatOne) (.atom "d")]) =
+      .ok (Term.list [pair (.integer 0) (.atom "c"), pair (.float floatOne) (.atom "a"),
+        pair (.integer 1) (.atom "b"), pair (.float floatOne) (.atom "d")]) ∧
+    «keysort/2» (.integer 2) (Term.list [pair (.atom "x") (.integer 3), pair (.atom "y") (.integer 1),
+        pair (.atom "z") (.integer 2)]) =
+      .ok (Term.list [pair (.atom "y") (.integer 1), pair (.atom "z") (.integer 2),
+        pair (.atom "x") (.integer 3)]) := by
+  refine ⟨?_, ?_⟩ <;> cbv
+
+/-- Tuples whose keys are the same keep their order, whatever else they hold,
+which concrete evaluation cannot show for every term. -/
+theorem keysort_same_keys (key first second : Term) :
+    «keysort/2» (.integer 1) (Term.list [pair key first, pair key second]) =
+      .ok (Term.list [pair key first, pair key second]) := by
+  have sorted := «keysort/2_list» (index := 1) (pairs := [(key, pair key first), (key, pair key second)])
+    (by decide) (by simp [pair])
+  simpa [Term.sortLE, Term.compare_self] using sorted
+
+/-- The position is checked first, and must be a positive integer, of any size.
+Lists of fewer than two elements are returned as they are, other terms with
+fewer than two elements raise `case_clause`. Longer lists are read in order:
+an element that is not a tuple of at least that size raises `badarg`, and an
+improper tail `function_clause`, whichever comes first, as on OTP 29. -/
+theorem keysort_raises :
+    «keysort/2» (.integer 0) .nil = .error (.error (.atom "function_clause")) ∧
+    «keysort/2» (.atom "a") .nil = .error (.error (.atom "function_clause")) ∧
+    «keysort/2» (.integer (2 ^ 70)) (.cons (.atom "a") .nil) = .ok (.cons (.atom "a") .nil) ∧
+    «keysort/2» (.integer 1) (.atom "a") = .error (.error (.tuple #[.atom "case_clause", .atom "a"])) ∧
+    «keysort/2» (.integer 1) (.cons (.tuple #[.integer 1]) (.atom "b")) =
+      .error (.error (.tuple #[.atom "case_clause", .cons (.tuple #[.integer 1]) (.atom "b")])) ∧
+    «keysort/2» (.integer 1) (.cons (.tuple #[.integer 1]) (.cons (.tuple #[.integer 2]) (.atom "b"))) =
+      .error (.error (.atom "function_clause")) ∧
+    «keysort/2» (.integer 1) (.cons (.tuple #[.integer 1]) (.cons (.atom "a") (.atom "b"))) =
+      .error (.error (.atom "badarg")) ∧
+    «keysort/2» (.integer 2) (Term.list [.tuple #[.integer 1], .tuple #[.integer 2]]) =
+      .error (.error (.atom "badarg")) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> cbv
+
 run_cmd do
   LynxTest.ProofAudit.checkModule `Lynx.Modules.Erlang.lists
   LynxTest.ProofAudit.checkModule `LynxTest.Modules.Lists

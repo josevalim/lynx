@@ -612,6 +612,104 @@ public theorem _root_.Erlang.lists.«usort/1_marked».equivariant (ρ : Renaming
     (fun terms elements => ⟨_, by simp [Erlang.lists.«usort/1», elements], fun _ member => Term.mem_of_mem_usort member⟩)
     (fun elements => by simp [Erlang.lists.«usort/1», elements])
 
+/-- Reading the keys of renamed tuples reads the renamed keys. -/
+private theorem keyed_rename (ρ : Renaming) (offset : Nat) (list : Term) :
+    XRel ρ (Lynx.Lists.keyed offset list) (Lynx.Lists.keyed offset (list.rename ρ)) := by
+  have get (elements : Array Term) : (⟨Term.renameList ρ elements.toList⟩ : Array Term)[offset]? =
+      elements[offset]?.map (Term.rename ρ) := getElem?_renameArray elements _
+  fun_induction Lynx.Lists.keyed offset list with
+  | case1 => rfl
+  | case2 tail elements key found rest restKeyed ih =>
+    rw [restKeyed] at ih
+    simp only [Term.rename_cons, Term.rename_tuple, Lynx.Lists.keyed, get, found, Option.map_some, ih]
+    rfl
+  | case3 tail elements key found error restKeyed ih =>
+    rw [restKeyed] at ih
+    simp only [Term.rename_cons, Term.rename_tuple, Lynx.Lists.keyed, get, found, Option.map_some, ih]
+    rfl
+  | case4 tail elements missing =>
+    simp only [Term.rename_cons, Term.rename_tuple, Lynx.Lists.keyed, get, missing, Option.map_none]
+    rfl
+  | case5 head tail notTuple =>
+    cases head with
+    | tuple elements => exact absurd rfl (notTuple elements)
+    | _ => rfl
+  | case6 term nil cons =>
+    cases term with
+    | nil => exact absurd rfl nil
+    | cons head tail => exact absurd rfl (cons head tail)
+    | _ => rfl
+
+/-- The keys `keysort/2` orders, of renamed tuples, are the renamed keys. -/
+private theorem keys_rename (ρ : Renaming) (position list : Term) :
+    Lynx.Lists.keys (position.rename ρ) (list.rename ρ) = (Lynx.Lists.keys position list).map (Term.rename ρ) := by
+  cases position with
+  | integer index =>
+    cases list with
+    | cons head tail =>
+      cases tail with
+      | cons second rest =>
+        have keyed := keyed_rename ρ (index.toNat - 1) (.cons head (.cons second rest))
+        simp only [Term.rename_cons, Term.rename_integer] at keyed ⊢
+        simp only [Lynx.Lists.keys]
+        split
+        · rfl
+        · rw [keyed]
+          cases Lynx.Lists.keyed (index.toNat - 1) (.cons head (.cons second rest)) with
+          | error => rfl
+          | ok pairs =>
+            simp only [rex, Renames.rename, Term.renameEntries_eq, List.map_map]
+            rfl
+      | _ => rfl
+    | _ => rfl
+  | _ => rfl
+
+public theorem _root_.Erlang.lists.«keysort/2_marked».equivariant (ρ : Renaming) (position list : Term) :
+    XRel ρ (Erlang.lists.«keysort/2_marked» position list)
+      (Erlang.lists.«keysort/2_marked» (position.rename ρ) (list.rename ρ)) := by
+  unfold Erlang.lists.«keysort/2_marked»
+  refine unobserved_rel (keys_rename ρ position list) fun clean => ?_
+  cases position with
+  | integer index =>
+    simp only [Term.rename_integer]
+    by_cases negative : index < 1
+    · simp only [Erlang.lists.«keysort/2», negative, ↓reduceIte]
+      rfl
+    cases list with
+    | cons head tail =>
+      cases tail with
+      | nil => simp only [Erlang.lists.«keysort/2», negative, ↓reduceIte, Term.rename_cons, Term.rename_nil]; rfl
+      | cons second rest =>
+        have keyed := keyed_rename ρ (index.toNat - 1) (.cons head (.cons second rest))
+        simp only [Term.rename_cons] at keyed ⊢
+        simp only [Erlang.lists.«keysort/2», negative, ↓reduceIte, keyed]
+        simp only [Lynx.Lists.keys, negative, ↓reduceIte] at clean
+        cases found : Lynx.Lists.keyed (index.toNat - 1) (.cons head (.cons second rest)) with
+        | error => rfl
+        | ok pairs =>
+          simp only [found, List.any_map, List.any_eq_false, Function.comp_apply] at clean
+          have renamed : Term.renameEntries ρ pairs = pairs.map (Prod.map id (Term.rename ρ)) := by
+            rw [Term.renameEntries_eq]
+            refine List.map_congr_left fun pair member => ?_
+            simp [Prod.map, rename_of_unnamed (by simpa using clean pair member)]
+          simp only [rex, Renames.rename, renamed, Term.sortBy_eq]
+          refine x_ok ?_
+          rw [← List.map_mergeSort (f := Prod.map id (Term.rename ρ)) (fun _ _ _ _ => rfl), List.map_map]
+          show _ = (Term.list _).rename ρ
+          rw [← list_rename, Term.renameList_eq, List.map_map]
+          rfl
+      | _ =>
+        simp only [Erlang.lists.«keysort/2», negative, ↓reduceIte, Term.rename_cons, Term.rename_tuple,
+          Term.rename_map, Term.rename_function, Term.rename_pid, Term.rename_reference, Term.rename_integer,
+          Term.rename_float, Term.rename_atom, Term.rename_bitstring]
+        rfl
+    | _ =>
+      simp only [Erlang.lists.«keysort/2», negative, ↓reduceIte, Term.rename_tuple, Term.rename_map,
+        Term.rename_function, Term.rename_pid, Term.rename_reference, Term.rename_integer, Term.rename_float,
+        Term.rename_atom, Term.rename_bitstring, Term.rename_nil]
+      rfl
+  | _ => rfl
+
 public theorem _root_.Erlang.lists.«keyfind/3».equivariant (ρ : Renaming) (key position : Term) :
     ∀ list : Term, XRel ρ (Erlang.lists.«keyfind/3» key position list)
       (Erlang.lists.«keyfind/3» (key.rename ρ) (position.rename ρ) (list.rename ρ))

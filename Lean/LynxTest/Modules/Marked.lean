@@ -44,6 +44,14 @@ example : Erlang.lists.«usort/1_marked» (.cons (.tuple #[ref]) .nil) = observe
 example : Erlang.lists.«usort/1_marked» (.cons (.atom "b") (.cons (.atom "a") .nil)) =
     Erlang.lists.«usort/1» (.cons (.atom "b") (.cons (.atom "a") .nil)) := rfl
 
+-- Sorting by keys exhausts when a key holds them, but not when only the rest of a tuple does.
+example : Erlang.lists.«keysort/2_marked» (.integer 1)
+    (.cons (.tuple #[pid, .integer 1]) (.cons (.tuple #[.integer 0]) .nil)) = observes := rfl
+example : Erlang.lists.«keysort/2_marked» (.integer 2)
+    (.cons (.tuple #[pid, .integer 1]) (.cons (.tuple #[ref, .integer 0]) .nil)) =
+    .ok (.cons (.tuple #[ref, .integer 0]) (.cons (.tuple #[pid, .integer 1]) .nil)) := by
+  cbv
+
 -- So do the other enumerations, which are the built-ins on maps without them.
 private def dispatcher : Dispatcher := Dispatcher.ofTable [] 0
 private def function3 : Term := .function false "test" "f" 3 #[]
