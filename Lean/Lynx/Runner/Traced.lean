@@ -56,7 +56,13 @@ private meta def lemmas : List Name :=
     ``Lynx.Result.ofExcept_error, ``Lynx.Result.guard_eq, ``Lynx.Result.tryWith_ok,
     ``Lynx.Result.tryWith_error, ``Lynx.Term.true, ``Lynx.Term.false, ``Erlang.erlang.«self/0»,
     ``Erlang.erlang.«is_map/1», ``Erlang.erlang.«length/1_list», ``Erlang.erlang.«length/1»,
-    ``Erlang.erlang.«==/2», ``Erlang.maps.«update/3»,
+    ``Erlang.maps.«update/3»,
+    -- Comparisons of integers become comparisons of Lean integers, and other
+    -- equalities a comparison returning `.eq`.
+    ``Erlang.erlang.«==/2_integers», ``Erlang.erlang.«/=/2_integers», ``Erlang.erlang.«=:=/2_integers»,
+    ``Erlang.erlang.«=/=/2_integers», ``Erlang.erlang.«</2_integers», ``Erlang.erlang.«=</2_integers»,
+    ``Erlang.erlang.«>/2_integers», ``Erlang.erlang.«>=/2_integers», ``Erlang.erlang.«==/2»,
+    ``Lynx.Term.equal_eq_decide, ``Lynx.Term.integer_compare_integer_eq, ``Int.ofNat_inj,
     ``Lynx.Term.getMapKeys_map, ``Lynx.Term.mapLookup_mapPut, ``List.mapM_cons, ``List.mapM_nil,
     ``Option.pure_def, ``Option.bind_eq_bind, ``Option.bind_some, ``Option.getD_some, ``Option.isSome_some,
     ``String.reduceEq, ``Lynx.Term.isMember, ``Lynx.Term.equalExact_eq_decide, ``Lynx.Term.compareExact_eq_atom,
