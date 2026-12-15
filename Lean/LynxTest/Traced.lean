@@ -82,6 +82,13 @@ example (self : PID) (items : List Term) (count : Int) :
   · exact .inl ⟨rfl, trivial⟩
   · exact .inr ⟨rfl, ‹_›⟩
 
+-- Without system messages, a server may be cast to but never stopped.
+example (pid : PID) (caller request : Term) :
+    (Allowed.withoutSystem fun _ _ => True).receives pid (.tuple #[.atom "$gen_cast", request]) ∧
+      ¬(Allowed.withoutSystem fun _ _ => True).receives pid
+        (.tuple #[.atom "system", caller, .tuple #[.atom "terminate", .atom "normal"]]) :=
+  ⟨by simp [Allowed.withoutSystem], Allowed.withoutSystem_system⟩
+
 /-! ### Points of a run -/
 
 -- An event sends one message unless the runtime makes it: an ETS table

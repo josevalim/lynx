@@ -139,7 +139,7 @@ public theorem server_traced (d : Dispatcher) (n : Nat) (tag parent ancestors : 
   · -- The timer sends the atom :abort. It announces no outcome.
     change Returns _ _ _ _ _ _ («init/1» d (.integer n))
     unfold «init/1»
-    lynx_traced
+    lynx_traced [Elixir.Process.«send_after/3», Elixir.Process.«send_after/4»]
     · rintro _ _ ⟨_, rfl⟩
       trivial
     · refine ⟨fun message sent => (Guarantee.ofParts_sends parts_tm).mpr ?_,

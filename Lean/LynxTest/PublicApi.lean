@@ -269,6 +269,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Concurrent.Allowed.ofRecords",
   "Lynx.Concurrent.Allowed.receives",
   "Lynx.Concurrent.Allowed.records",
+  "Lynx.Concurrent.Allowed.withoutSystem",
   "Lynx.Concurrent.Always.CallReplied",
   "Lynx.Concurrent.Always.Causal",
   "Lynx.Concurrent.Always.Client.CarriedOnly",
