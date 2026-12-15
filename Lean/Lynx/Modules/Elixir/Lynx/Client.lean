@@ -21,6 +21,11 @@ def «__choices__/1» (_dispatcher : _root_.Lynx.Dispatcher) (available : _root_
     _root_.Lynx.Result :=
   _root_.Lynx.Servers.Client.choices available
 
+/-- Record the client's state in the middle of a turn, returning it, as
+`Lynx.Client.update/1` does in a law over servers (`Lynx.Servers.Client.update`). -/
+def «update/1» (_dispatcher : _root_.Lynx.Dispatcher) (state : _root_.Lynx.Term) : _root_.Lynx.Result :=
+  _root_.Lynx.Servers.Client.update state
+
 end Elixir.Lynx.Client
 
 end

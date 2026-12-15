@@ -25,9 +25,10 @@ why a law over any number of clients and turns accepts no `:history`. -/
   | _ :: events => serverCarried pid events
 
 /-- The state a client last carried among `events`, most recent first, if any:
-the state a turn of its loop starts with, `{Remaining, State}`, or the one it
-recorded as it ended (`Client.done`). A state a turn reaches counts only once
-the next turn starts with it, or the client ends with it. -/
+the state a turn of its loop starts with, `{Remaining, State}`, the one it
+recorded in the middle of a turn (`Client.update`), or the one it recorded as
+it ended (`Client.done`). A state a turn reaches counts only once the client
+records it, the next turn starts with it, or the client ends with it. -/
 @[expose] def clientCarried (pid : PID) : List Event → Option Term
   | [] => none
   | .request other (.iterate _ (.tuple ⟨[_, state]⟩)) (some _) :: events =>

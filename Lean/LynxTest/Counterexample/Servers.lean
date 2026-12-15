@@ -5,10 +5,12 @@ import Lynx.Runner.Elab
 import Lynx.Modules.Erlang.erlang
 import Lynx.Servers.Unbounded
 import Lynx.Modules.Erlang.gen_server
+import Lynx.Modules.Elixir.Lynx.Client
 -- The search runs the runtime in the interpreter, which needs its compiled code.
 meta import Lynx.Modules.Erlang.erlang
 meta import Lynx.Servers.Unbounded
 meta import Lynx.Modules.Erlang.gen_server
+meta import Lynx.Modules.Elixir.Lynx.Client
 meta import Lynx.Servers.Counterexample
 
 /-! Counterexample search for laws over any number of clients and turns. -/
@@ -178,9 +180,11 @@ error: Found a schedule where the law's always: does not hold, with 2 clients of
   14. <0.1> takes {'$gen_call', {<0.3>, #Ref<0.3.1>}, count} from <0.3> into its mailbox
   15. <0.1> receives {'$gen_call', {<0.3>, #Ref<0.3.1>}, count}
   16. <0.1> sends {#Ref<0.3.1>, 10} to <0.3>
-  17. <0.1> is monitored by <0.2> with #Ref<0.2.1>
-  18. <0.1> takes {'$gen_call', {<0.2>, #Ref<0.2.1>}, count} from <0.2> into its mailbox
-  19. <0.1> receives {'$gen_call', {<0.2>, #Ref<0.2.1>}, count}
+  17. <0.3> takes {#Ref<0.3.1>, 10} from <0.1> into its mailbox
+  18. <0.3> receives {#Ref<0.3.1>, 10}
+  19. <0.1> is monitored by <0.2> with #Ref<0.2.1>
+  20. <0.1> takes {'$gen_call', {<0.2>, #Ref<0.2.1>}, count} from <0.2> into its mailbox
+  21. <0.1> receives {'$gen_call', {<0.2>, #Ref<0.2.1>}, count}
 The servers last carried #{counter => [#{pid => <0.1>, state => 8}]}, and the clients #{callers => [#{pid => <0.2>, state => #{counter => <0.1>}}, #{pid => <0.3>, state => #{counter => <0.1>}}]}.
 -/
 #guard_msgs in
@@ -202,12 +206,12 @@ private def «idle:server/2» (dispatcher : Dispatcher) (turns instances : Term)
 -- with what it explored.
 /--
 error: lynx_counterexample found no run where the law's always: does not hold, exploring the law with:
-  * 1 client of each role, each taking up to 1 turn: 23 configurations
-  * 2 clients of each role, each taking up to 1 turn: 73 configurations
-  * 1 client of each role, each taking up to 2 turns: 25 configurations
-  * 2 clients of each role, each taking up to 2 turns: 97 configurations
-  * 3 clients of each role, each taking up to 1 turn: 323 configurations
-  * 3 clients of each role, each taking up to 2 turns: 529 configurations
+  * 1 client of each role, each taking up to 1 turn: 21 configurations
+  * 2 clients of each role, each taking up to 1 turn: 71 configurations
+  * 1 client of each role, each taking up to 2 turns: 23 configurations
+  * 2 clients of each role, each taking up to 2 turns: 95 configurations
+  * 3 clients of each role, each taking up to 1 turn: 321 configurations
+  * 3 clients of each role, each taking up to 2 turns: 527 configurations
 So what may remain:
   * the proof: Lynx.Servers.always_of_traced, with what each process guarantees of its own events, and what they imply at a point of a run,
   * or the law fails in a run with more clients or turns than the bounds explored, which went up to 3 clients of each role, each taking up to 2 turns.
@@ -216,6 +220,43 @@ So what may remain:
 example : ∀ depth : Nat, ∀ turns : Term, ∀ instances : Nat,
     Lynx.Servers.always [.atom "counter"] [.atom "callers"] instances [atLeastNine]
       (Lynx.apply «idle:server/2» [] depth turns (.integer instances)) := by
+  lynx_counterexample
+
+/-- Callers that record `busy` in the middle of each turn, and end it as they started. -/
+private def busy : Client.Callbacks :=
+  { «init/2» := some fun servers _ => pure servers
+    «turn/1» := some fun servers => do
+      let _ ← Elixir.Lynx.Client.«update/1» dispatcher (.atom "busy")
+      pure (.tuple #[.atom "ok", servers]) }
+
+private def «busy:server/2» (dispatcher : Dispatcher) (turns instances : Term) : Result :=
+  root dispatcher [⟨.atom "counter", .atom "counter", countdown (.integer 10), .nil⟩]
+    [⟨.atom "callers", busy, .nil⟩] (count turns) (count instances) true
+
+/-- No caller is `busy`. -/
+private def idleCallers (_servers clients : Term) : Except Exception Term :=
+  match clients with
+  | .map [(_, entries)] =>
+    .ok (if (Term.properList? entries).getD [] |>.any (fun entry =>
+      Term.getMapKeys [.atom "state"] entry == [.atom "busy"]) then .atom "false" else Term.true)
+  | _ => .ok Term.true
+
+-- A state a client records in the middle of a turn is what `always:` reads.
+/--
+error: Found a schedule where the law's always: does not hold, with 1 client of each role, each taking up to 1 turn:
+  1. <0> reads whether <0> is alive: true
+  2. <0> spawns <0.1>
+  3. <0.1> sends {ack, #Ref<0.1>, {ok, <0.1>}} to <0>
+  4. <0> takes {ack, #Ref<0.1>, {ok, <0.1>}} from <0.1> into its mailbox
+  5. <0> receives {ack, #Ref<0.1>, {ok, <0.1>}}
+  6. <0> demonitors and flushes #Ref<0.2>, which was active
+  7. <0> spawns <0.2>
+The servers last carried #{counter => [#{pid => <0.1>, state => 10}]}, and the clients #{callers => [#{pid => <0.2>, state => busy}]}.
+-/
+#guard_msgs in
+example : ∀ depth : Nat, ∀ turns : Term, ∀ instances : Nat,
+    Lynx.Servers.always [.atom "counter"] [.atom "callers"] instances [idleCallers]
+      (Lynx.apply «busy:server/2» [] depth turns (.integer instances)) := by
   lynx_counterexample
 
 end LynxTest.Counterexample

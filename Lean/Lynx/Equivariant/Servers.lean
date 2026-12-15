@@ -48,6 +48,10 @@ theorem choices.equivariant (ρ : Renaming) (owner : PID) (clauses : Term) :
     Rel ρ owner (choices clauses) (choices (clauses.rename ρ)) := by
   lynx_injected_equivariant
 
+theorem update.equivariant (ρ : Renaming) (owner : PID) (state : Term) :
+    Rel ρ owner (update state) (update (state.rename ρ)) := by
+  lynx_injected_equivariant
+
 theorem exit.equivariant (ρ : Renaming) (owner : PID) (state reason : Term) :
     Rel ρ owner (exit state reason) (exit (state.rename ρ) (reason.rename ρ)) := by
   lynx_injected_equivariant

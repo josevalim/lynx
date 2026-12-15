@@ -57,6 +57,10 @@ defmodule Lynx.ClientTest do
     end
   end
 
+  test "update/1 returns the state outside a law" do
+    assert Lynx.Client.update(%{holding: false}) == %{holding: false}
+  end
+
   test "choices/1 runs only clauses whose condition holds" do
     assert Enum.uniq(for _ <- 1..50, do: Picker.turn(false)) == [{:ok, :always}]
 
