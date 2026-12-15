@@ -90,12 +90,6 @@ event. -/
   | .persistentAwait | .choose _ => true
   | _ => false
 
-/-- The values a request may be answered with: one of a choice's values, or
-any. -/
-@[expose] def _root_.Lynx.Request.replies : Request → Term → Prop
-  | .choose domain, reply => reply ∈ domain
-  | _, _ => True
-
 /-- Code that publishes only what `ok` allows, as `Result.Publishes` does, and
 whose every event satisfies `g` at the own history before it, given that its
 own history so far is `history`, most recent first. Receives may assume the
@@ -135,7 +129,7 @@ inductive Traced (ok : Allowed) (g : Guarantee) :
       (messages : ∀ target message, query.messages self target message → ok.receives target message)
       (unlooped : ∀ fuel argument, query ≠ .iterate fuel argument)
       (guarantee : ∀ reply, query.replies reply → g.Holds self history ((Event.request self query (some reply)).own self))
-      (next : ∀ reply history', (history' = history ∧ query.defers ∨
+      (next : ∀ reply history', query.replies reply → (history' = history ∧ query.defers ∨
           history' = ownAfter self (.request self query (some reply)) history) →
         Always.Traced ok g self count history' (continuation reply)) :
       Always.Traced ok g self count history (.request query continuation)
@@ -170,7 +164,7 @@ theorem Traced.bind {ok : Allowed} {g : Guarantee} {self : PID} {β γ : Type}
     exact .receive guarantee (fun env sender message value pid allowed selected =>
       ih env sender message value pid allowed selected rest unknown) timeoutGuarantee (ihTimeout rest unknown)
   | request states messages unlooped guarantee _ ih =>
-    exact .request states messages unlooped guarantee fun reply history' same => ih reply history' same rest unknown
+    exact .request states messages unlooped guarantee fun reply history' replies same => ih reply history' replies same rest unknown
   | iterate isNone guarantee carried _ ih =>
     exact .iterate isNone guarantee carried fun argument history' allowed => ih argument history' allowed rest rfl
 
@@ -267,12 +261,13 @@ private def _root_.Lynx.Concurrent.Kernel.Loop.Traced {β : Type} (ok : Allowed)
   | _ => True
 
 /-- A task traced from its own history: its code, what it continues with
-once resumed, by a signal, or with a value it chooses, and its loop. -/
+once resumed, by a signal, which never resumes a choice, or with a value it
+chooses, and its loop. -/
 private def _root_.Lynx.Concurrent.Kernel.Task.Traced {α : Type} (ok : Allowed) (g : Guarantee) (processId : PID) (count : Option Nat)
     (history : List Event) (task : Kernel.Task α) : Prop :=
   Always.Traced ok g processId count history task.computation ∧
     (∀ wait next, task.wait = some (wait, next) →
-      (∀ reply, Always.Traced ok g processId count history (next reply)) ∧
+      ((∀ domain, wait ≠ .choose domain) → ∀ reply, Always.Traced ok g processId count history (next reply)) ∧
       ∀ domain, wait = .choose domain → ∀ value ∈ domain,
         g.holds processId history (.request processId (.choose domain) (some value)) ∧
         Always.Traced ok g processId count (.request processId (.choose domain) (some value) :: history)
@@ -381,13 +376,6 @@ private theorem _root_.Lynx.Concurrent.Kernel.State.request_defers {β : Type} {
   cases query <;> simp only [Request.defers] <;> simp only [State.request] at unreplied <;>
     (repeat' split at unreplied) <;> simp_all
 
-/-- A request answered at once is not one to choose. -/
-private theorem _root_.Lynx.Concurrent.Kernel.State.request_replies {β : Type} {state state' : State} {processId : PID} {next : Term → Result β}
-    {query : Request} {value : Term}
-    (answered : state.request processId next query = .reply value state') : query.replies value := by
-  cases query <;> simp only [Request.replies]
-  simp [State.request] at answered
-
 private theorem Guarantee.holds_single {g : Guarantee} {self : PID} {history : List Event} {event : Event} :
     g.Holds self history [event] ↔ g.holds self history event := by
   simp [Guarantee.Holds]
@@ -413,7 +401,7 @@ private theorem _root_.Lynx.Concurrent.Kernel.State.Kept.requestAlike {β : Type
     | .reply _ state' | .wait _ state' | .continue _ state' => state'.Kept ok base except
     | .suspended => True := by
   have kept := good.request (next := fun _ => (.error .exhausted : Result β)) (count := count) allowed sends
-    fun _ => .error
+    fun _ _ => .error
   have alike := State.request_alike state processId next query
   revert kept alike
   cases state.request processId next query <;>
@@ -448,7 +436,7 @@ private theorem _root_.Lynx.Concurrent.Kernel.Task.traced_request {α β : Type}
         simp only [List.mem_singleton] at mem; subst mem
         rw [continue_unlooped unlooped] at fused ⊢
         obtain ⟨rfl, sent, -, -⟩ := State.fusedSend_eq_some fused
-        have traced := code value _ (.inr rfl)
+        have traced := code value _ replies (.inr rfl)
         have sent : next value = .send target message rest := sent
         rw [sent] at traced
         cases traced with
@@ -477,7 +465,7 @@ private theorem _root_.Lynx.Concurrent.Kernel.Task.traced_request {α β : Type}
         rw [answered] at kept
         refine Transition.traced_proceed sorted counted kept ?_ _ looped ?_ ?_ (fun _ _ _ same => by cases same)
         · rw [← history] at code
-          exact code value _ (.inr rfl)
+          exact code value _ replies (.inr rfl)
         · rw [history]; exact guarantee value replies
         · intro other different
           exact (Event.own_ne different).2.2.2.2.2.1 _ _
@@ -500,13 +488,14 @@ private theorem _root_.Lynx.Concurrent.Kernel.Task.traced_request {α β : Type}
         · exact .error
         · refine .request (fun _ found => by cases found) (fun _ _ found => by cases found)
             (fun _ _ same => by cases same) (fun _ _ => by simp [Event.own, Request.isPersistentAwait, Guarantee.Holds])
-            fun _ history' same => ?_
+            fun _ history' replies same => ?_
           have : history' = own := by
             rcases same with ⟨rfl, -⟩ | rfl
             · rfl
             · simp [ownAfter, Event.own, Request.isPersistentAwait]
           subst this
-          exact code _ _ (.inl ⟨rfl, State.request_defers fun _ _ same => by rw [answered] at same; cases same⟩)
+          exact code _ _ (State.request_continue_replies answered)
+            (.inl ⟨rfl, State.request_defers fun _ _ same => by rw [answered] at same; cases same⟩)
       · simp [Event.own, Guarantee.Holds]
       · intro other different
         exact (Event.own_ne different).2.2.2.2.2.1 _ _
@@ -530,14 +519,14 @@ private theorem _root_.Lynx.Concurrent.Kernel.Task.traced_request {α β : Type}
       · simp only [Option.some.injEq, Prod.mk.injEq]
         rintro _ _ ⟨rfl, rfl⟩
         rw [ownHistory_cons, unchanged, history]
-        refine ⟨fun reply => code reply _
+        refine ⟨fun unchosen reply => code reply _ (State.request_wait_replies answered fun domain same => absurd same (unchosen domain))
           (.inl ⟨rfl, State.request_defers fun _ _ same => by rw [answered] at same; cases same⟩),
           fun domain same value mem => ?_⟩
         subst same
         have := State.request_choose answered
         subst this
         exact ⟨by simpa [Event.own, Request.isPersistentAwait, Guarantee.Holds] using guarantee value mem,
-          code value _ (.inr (by simp [ownAfter, Event.own, Request.isPersistentAwait]))⟩
+          code value _ mem (.inr (by simp [ownAfter, Event.own, Request.isPersistentAwait]))⟩
       · obtain ⟨before, mem', same⟩ := kept.2 _ _ id mem
         rw [same, ← State.process_of_mem sorted mem']
         exact Nat.le_refl _
@@ -554,7 +543,7 @@ private theorem _root_.Lynx.Concurrent.Kernel.Task.traced_request {α β : Type}
       simp [ownAfter, Event.own, Request.isPersistentAwait]
     have idle : ∀ history', Always.Traced ok g processId none history' (Loop.idle : Result β) := fun _ =>
       .request (fun _ found => by cases found) (fun _ _ found => by cases found) (fun _ _ same => by cases same)
-        (fun _ mem => by cases mem) fun _ _ _ => .error
+        (fun _ mem => by cases mem) fun _ _ _ _ => .error
     have continued : Always.Traced ok g processId none
           (ownAfter processId (.request processId (.iterate fuel argument) (some argument)) (ownHistory processId past))
           (loop.continue (.iterate fuel argument) next argument).1 ∧
@@ -789,7 +778,10 @@ private theorem _root_.Lynx.Concurrent.Kernel.Task.traced_handle {α : Type} {ok
           fun process mem _ => ?_⟩
         · show Always.Traced ok g processId count (ownHistory processId (_ :: past)) _
           rw [ownHistory_cons, unchanged]
-          exact (code.2.1 _ _ rfl).1 _
+          refine (code.2.1 _ _ rfl).1 (fun domain same => ?_) _
+          subst same
+          rename_i resumed
+          simp [State.handle_unchosen] at resumed
         · obtain ⟨before, mem', same⟩ := (handled fun _ => False).2 _ _ id mem
           rw [same, ← State.process_of_mem sorted mem']
           exact Nat.le_refl _
@@ -1229,7 +1221,7 @@ inductive Returns (ok : Allowed) (g : Guarantee) :
       (messages : ∀ target message, query.messages self target message → ok.receives target message)
       (unlooped : ∀ fuel argument, query ≠ .iterate fuel argument)
       (guarantee : ∀ reply, query.replies reply → g.Holds self history ((Event.request self query (some reply)).own self))
-      (next : ∀ reply history', (history' = history ∧ query.defers ∨
+      (next : ∀ reply history', query.replies reply → (history' = history ∧ query.defers ∨
           history' = ownAfter self (.request self query (some reply)) history) →
         Returns ok g self history' returns raising (continuation reply)) :
       Returns ok g self history returns raising (.request query continuation)
@@ -1256,7 +1248,7 @@ theorem _root_.Lynx.Result.Childless.returns {ok : Allowed} {g : Guarantee} {sel
       ih _ (fun value' same => by cases same; exact ⟨env, sender, message, pid, allowed, selected⟩) _)
       (holds _ _) (ih _ (fun _ found => by cases found) _)
   | request states messages unlooped _ ih =>
-    exact .request states messages unlooped (fun _ _ => all _ _) fun reply history' _ => ih reply _
+    exact .request states messages unlooped (fun _ _ => all _ _) fun reply history' _ _ => ih reply _
 
 end Lynx.Concurrent.Always
 
@@ -1282,7 +1274,7 @@ theorem traced {β γ : Type} {history : List Event} {returns : List Event → �
     exact .receive guarantee (fun env sender message value pid allowed selected =>
       ih env sender message value pid allowed selected rest) timeoutGuarantee (ihTimeout rest)
   | request states messages unlooped guarantee _ ih =>
-    exact .request states messages unlooped guarantee fun reply history' same => ih reply history' same rest
+    exact .request states messages unlooped guarantee fun reply history' replies same => ih reply history' replies same rest
 
 theorem bind {β γ : Type} {history : List Event} {returns : List Event → β → Prop}
     {returns' : List Event → γ → Prop} {raising : List Event → Exception → Prop} {code : Result β}
@@ -1299,7 +1291,7 @@ theorem bind {β γ : Type} {history : List Event} {returns : List Event → β 
     exact .receive guarantee (fun env sender message value pid allowed selected =>
       ih env sender message value pid allowed selected rest) timeoutGuarantee (ihTimeout rest)
   | request states messages unlooped guarantee _ ih =>
-    exact .request states messages unlooped guarantee fun reply history' same => ih reply history' same rest
+    exact .request states messages unlooped guarantee fun reply history' replies same => ih reply history' replies same rest
 
 /-- Handling the exceptions of code with a handler, which `Exception.exhausted` skips. -/
 theorem handle {β : Type} {history : List Event} {returns : List Event → β → Prop}
@@ -1324,8 +1316,8 @@ theorem handle {β : Type} {history : List Event} {returns : List Event → β �
       ih env sender message value pid allowed selected exhausted handled) timeoutGuarantee
       (ihTimeout exhausted handled)
   | request states messages unlooped guarantee _ ih =>
-    exact .request states messages unlooped guarantee fun reply history' same =>
-      ih reply history' same exhausted handled
+    exact .request states messages unlooped guarantee fun reply history' replies same =>
+      ih reply history' replies same exhausted handled
 
 theorem tryWith {β γ : Type} {history : List Event} {returns : List Event → β → Prop}
     {returns' : List Event → γ → Prop} {raising raising' : List Event → Exception → Prop}
@@ -1400,8 +1392,8 @@ theorem weaken {β : Type} {history : List Event} {returns returns' : List Event
       ih env sender message value pid allowed selected returned raised) timeoutGuarantee
       (ihTimeout returned raised)
   | request states messages unlooped guarantee _ ih =>
-    exact .request states messages unlooped guarantee fun reply history' same =>
-      ih reply history' same returned raised
+    exact .request states messages unlooped guarantee fun reply history' replies same =>
+      ih reply history' replies same returned raised
 
 /-- Code followed by more code, whose exceptions the second's admit. -/
 theorem bindWeaken {β γ : Type} {history : List Event} {returns : List Event → β → Prop}

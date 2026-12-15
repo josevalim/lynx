@@ -111,7 +111,7 @@ theorem _root_.Lynx.Concurrent.Invariably.send_yields (dispatcher : Dispatcher) 
   split
   · exact .send (allowed _) (.ok trivial)
   · exact .request (fun _ states => by cases states) (fun _ _ sent => by obtain ⟨-, rfl⟩ := sent; exact allowed _)
-      (fun _ _ same => by cases same) fun _ => .ok trivial
+      (fun _ _ same => by cases same) fun _ _ => .ok trivial
   · unfold Term.sendElsewhere
     split <;> exact .error fun _ found => by cases found
 
@@ -140,7 +140,7 @@ theorem _root_.Lynx.Concurrent.Invariably.send3_yields (dispatcher : Dispatcher)
     · exact .send (allowed _) (.ok trivial)
     · exact .request (fun _ states => by cases states)
         (fun _ _ sent => by obtain ⟨-, rfl⟩ := sent; exact allowed _) (fun _ _ same => by cases same)
-        fun _ => .ok trivial
+        fun _ _ => .ok trivial
     · unfold Term.sendElsewhere
       split <;> exact .error fun _ found => by cases found
 
@@ -188,7 +188,7 @@ private theorem processInfo_publishes (dispatcher : Dispatcher) (target item : T
     Result.Publishes ok self none («process_info/2» dispatcher target item) := by
   unfold «process_info/2»
   split
-  · exact .request (fun _ states => by cases states) (fun _ _ sent => by cases sent) (fun _ _ same => by cases same) fun _ => .ok
+  · exact .request (fun _ states => by cases states) (fun _ _ sent => by cases sent) (fun _ _ same => by cases same) fun _ _ => .ok
   · exact .error
   · exact .error
 
@@ -228,7 +228,7 @@ private theorem observed_publishes {callbacks : Callbacks} {invariant : Term →
   unfold observed
   split
   · exact .request (fun _ found => by cases found; exact Invariably.Server.Keeps.allowed keeps _ holding)
-      (fun _ _ sent => by cases sent) (fun _ _ same => by cases same) fun _ => rest
+      (fun _ _ sent => by cases sent) (fun _ _ same => by cases same) fun _ _ => rest
   · exact rest
 
 private theorem holds_publishes {callbacks : Callbacks} {invariant : Term → Prop}
@@ -613,7 +613,7 @@ local macro_rules
   | `(tactic| quiet) => `(tactic| repeat (first
     | exact .ok
     | exact .error
-    | refine .request (fun _ states => by cases states) (fun _ _ sent => by cases sent) (fun _ _ same => by cases same) fun _ => ?_
+    | refine .request (fun _ states => by cases states) (fun _ _ sent => by cases sent) (fun _ _ same => by cases same) fun _ _ => ?_
     | refine .receive fun _ _ => ?_
     | refine Result.Publishes.bind' ?_ fun _ => ?_
     | split))
@@ -742,7 +742,7 @@ variable {ok : Allowed} {self : PID}
 
 private theorem exit_publishes (state reason : Term) (records : ∀ state, ok self state) :
     Result.Publishes ok self none (exit state reason) :=
-  .request (fun _ _ => records _) (fun _ _ sent => by cases sent) (fun _ _ same => by cases same) fun _ => .error
+  .request (fun _ _ => records _) (fun _ _ sent => by cases sent) (fun _ _ same => by cases same) fun _ _ => .error
 
 private theorem takeTurn_publishes (callbacks : Callbacks)
     (takes : ∀ found, callbacks.«turn/1» = some found → ∀ state, Result.Publishes ok self none (found state))
@@ -769,7 +769,7 @@ private theorem turn_publishes (callbacks : Callbacks) (records : ∀ state, ok 
         · exact exit_publishes _ _ records
         · exact .error
     · refine .request (fun _ states => by cases states) (fun _ _ sent => by cases sent)
-        (fun _ _ same => by cases same) fun _ => ?_
+        (fun _ _ same => by cases same) fun _ _ => ?_
       split
       · exact exit_publishes _ _ records
       · refine (takeTurn_publishes callbacks takes _).bind' fun returned => ?_

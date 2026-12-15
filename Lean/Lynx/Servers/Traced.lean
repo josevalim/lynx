@@ -285,7 +285,7 @@ theorem send_returns (dispatcher : Dispatcher) (destination message : Term) {his
   · rename_i alias
     refine .request (fun _ states => by cases states)
       (fun _ _ sent => by obtain ⟨rfl, rfl⟩ := sent; exact allowed _ (.inr ⟨_, rfl, rfl⟩))
-      (fun _ _ same => by cases same) (fun reply _ => ?_) fun reply history' same => .ok ?_
+      (fun _ _ same => by cases same) (fun reply _ => ?_) fun reply history' _ same => .ok ?_
     · simpa [Event.own, Request.isPersistentAwait, Guarantee.Holds] using guarantee _ (.inr ⟨_, _, rfl, rfl⟩)
     · rcases same with ⟨-, defers⟩ | rfl
       · cases defers
@@ -400,7 +400,7 @@ private theorem request_quiet (keeps : Server.Keeps ok g self callbacks argument
       Traced ok g self count history' (next reply)) :
     Traced ok g self count history (.request query next) :=
   .request states (fun _ _ sends => absurd sends (unsent_of_quiet quiet _ _)) unlooped
-    (fun reply _ => holds_quiet (fun _ _ silent => keeps.neutral _ _ (.silent silent)) quiet _ reply) fun reply history' same => rest reply history' (by
+    (fun reply _ => holds_quiet (fun _ _ silent => keeps.neutral _ _ (.silent silent)) quiet _ reply) fun reply history' _ same => rest reply history' (by
       rcases same with ⟨rfl, -⟩ | rfl
       · exact ⟨[], rfl, fun _ mem => absurd mem List.not_mem_nil⟩
       · refine ⟨_, rfl, fun event mem target message delivers => ?_⟩
@@ -421,7 +421,7 @@ private theorem processInfo_returns (neutral : ∀ history event, sendsMessage e
   unfold «process_info/2»
   split
   · exact .request (fun _ states => by cases states) (fun _ _ sent => by cases sent) (fun _ _ same => by cases same)
-      (fun reply _ => holds_quiet neutral (fun _ => rfl) _ reply) fun _ _ _ => .ok trivial
+      (fun reply _ => holds_quiet neutral (fun _ => rfl) _ reply) fun _ _ _ _ => .ok trivial
   · exact .error trivial
   · exact .error trivial
 
@@ -768,7 +768,7 @@ private theorem demonitor_returns (neutral : ∀ history event, quietEvent event
   split
   · refine .request (fun _ states => by cases states) (fun _ _ sent => by cases sent) (fun _ _ same => by cases same)
       (fun reply _ => by simpa [Event.own, Request.isPersistentAwait, Guarantee.Holds] using neutral history _ rfl)
-      fun reply after same => .ok ?_
+      fun reply after _ same => .ok ?_
     rcases same with ⟨rfl, -⟩ | rfl
     · exact ⟨[], rfl, fun _ mem => absurd mem List.not_mem_nil⟩
     · refine ⟨_, rfl, fun event mem target message delivers => ?_⟩
@@ -810,7 +810,7 @@ theorem doCall_returns (neutral : ∀ history event, quietEvent event = true →
     unfold Term.monitorTarget
     refine .request (fun _ states => by cases states) (fun _ _ found => by cases found) (fun _ _ same => by cases same)
       (fun reply _ => by simpa [Event.own, Request.isPersistentAwait, Guarantee.Holds] using neutral history _ rfl)
-      fun monitored before same => ?_
+      fun monitored before _ same => ?_
     have same' : before = .request self (.monitor server false) (some monitored) :: history := by
       rcases same with ⟨-, defers⟩ | rfl
       · cases defers
@@ -959,7 +959,7 @@ private theorem exit_traced {callbacks : Callbacks} {servers argument : Term} {i
   exact .request (fun _ found => by cases found; exact keeps.records _) (fun _ _ sent => by cases sent)
     (fun _ _ same => by cases same)
     (fun reply _ => by simpa [Event.own, Request.isPersistentAwait, Guarantee.Holds] using keeps.ended _ _ reply holding)
-    fun _ _ _ => .error
+    fun _ _ _ _ => .error
 
 private theorem turn_traced {callbacks : Callbacks} {servers argument : Term} {invariant : List Event → Term → Prop}
     (keeps : Keeps ok g self callbacks servers argument invariant) :
@@ -1062,7 +1062,7 @@ private theorem flushExit_returns (neutral : ∀ history event, sendsMessage eve
     Returns ok g self history (fun _ _ => True) (fun _ _ => True) (flushExit dispatcher child) := by
   unfold flushExit «unlink/1»
   refine .request (fun _ states => by cases states) (fun _ _ sent => by cases sent) (fun _ _ same => by cases same)
-    (fun reply _ => holds_quiet neutral (fun _ => rfl) _ reply) fun _ _ _ => ?_
+    (fun reply _ => holds_quiet neutral (fun _ => rfl) _ reply) fun _ _ _ _ => ?_
   exact .receive (fun _ _ _ => neutral _ _ rfl) (fun _ _ _ _ _ _ _ => .ok trivial) (neutral _ _ rfl) (.ok trivial)
 
 private theorem awaitDown_returns (neutral : ∀ history event, sendsMessage event = false → g.holds self history event)
@@ -1454,7 +1454,7 @@ namespace Lynx.Concurrent.Always
 open Lynx Lynx.Concurrent Lynx.Servers Lynx.Concurrent.Kernel
 
 /-- A law's `always:` over the root of its servers and clients holds when it
-holds at every point of a run where every process kept its guarantee,
+holds at every point of a trace of the root where every process kept its guarantee,
 received only messages delivered earlier, and received no message more times
 than events delivered it (`Lynx.Concurrent.Always.Counted`). -/
 theorem of_traced {ok : Allowed} {g : Guarantee}
@@ -1469,13 +1469,14 @@ theorem of_traced {ok : Allowed} {g : Guarantee}
       Traced ok g [servers.length + position * instances + copy + 1] none []
         (Client.run role.callbacks started role.argument turns false))
     {names roleNames : List Term} {checks : List (Term → Term → Except Exception Term)}
-    (holds : ∀ past, (∀ pid, g.Valid pid (ownHistory pid past)) → Causal past → Counted past →
-      holdsAlways names roleNames instances checks past = true) :
+    (holds : ∀ events, Trace (root dispatcher servers roles turns instances publishes) events →
+      (∀ pid, g.Valid pid (ownHistory pid events.reverse)) → Causal events.reverse → Counted events.reverse →
+      holdsAlways names roleNames instances checks events.reverse = true) :
     always names roleNames instances checks (root dispatcher servers roles turns instances publishes) :=
-  fun _ trace =>
+  fun events trace =>
     let ⟨valid, causal, counted⟩ :=
       root_run_traced neutral dispatcher servers roles turns instances publishes serving clients trace
-    holds _ valid causal counted
+    holds events trace valid causal counted
 
 /-! ### Points of a run -/
 
@@ -1654,16 +1655,17 @@ theorem RolesKeep.get {g : Guarantee} {servers : Nat} {base : Nat} {roles : List
 
 /-- A law's `always:` holds when its servers and the clients of its roles
 keep the invariants of their parts (`Guarantee.ofRoles`), and its checks
-hold at every point of a run where every process kept its guarantee,
-received only messages delivered earlier, and received no message more
-times than events delivered it. -/
+hold at every point of every trace of the law's root, given that every
+process kept its guarantee there, received only messages delivered
+earlier, and received no message more times than events delivered it. -/
 theorem of_roles (dispatcher : Dispatcher) (servers : List Server) (roles : List Role) (turns instances : Nat)
     (serving : ServersKeep ok (Guarantee.ofRoles ok serverParts clientParts instances) 0 servers serverParts)
     (clients : RolesKeep ok (Guarantee.ofRoles ok serverParts clientParts instances) servers.length instances 0
       roles clientParts)
     {names roleNames : List Term} {checks : List (Term → Term → Except Exception Term)}
-    (holds : ∀ past, (∀ pid, (Guarantee.ofRoles ok serverParts clientParts instances).Valid pid (ownHistory pid past)) →
-      Causal past → Counted past → holdsAlways names roleNames instances checks past = true)
+    (holds : ∀ events, Trace (root dispatcher servers roles turns instances true) events →
+      (∀ pid, (Guarantee.ofRoles ok serverParts clientParts instances).Valid pid (ownHistory pid events.reverse)) →
+      Causal events.reverse → Counted events.reverse → holdsAlways names roleNames instances checks events.reverse = true)
     (acks : Lynx.Servers.GenServer.Acks ok [] := by
       first
         | exact fun _ _ => ⟨trivial, trivial⟩

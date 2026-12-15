@@ -902,9 +902,9 @@ defmodule Lynx.Case do
   the theorem states:
 
   ```lean
-  ∀ depth : Nat, ∀ turns instances : Lynx.Term,
+  ∀ depth : Nat, ∀ turns : Lynx.Term, ∀ instances : Nat,
     Lynx.Servers.invariably [invariant, ...]
-      (Lynx.apply «name:server/n» table depth args turns instances)
+      (Lynx.apply «name:server/n» table depth args turns (Lynx.Term.integer instances))
   ```
 
   The invariant list follows the order of `:servers`, using `fun _ => True` for
@@ -1097,9 +1097,9 @@ defmodule Lynx.Case do
   of `c:Lynx.Client.turn/1` runs from a history and state the invariant holds of.
   The state the client ends with must also satisfy the guarantee.
 
-  At a point of a run, `Lynx.Concurrent.Always.of_roles` gives every
-  process's own history as valid, the history as causal, and the messages as
-  counted. Then:
+  At a point of a run, `Lynx.Concurrent.Always.of_roles` gives the trace of
+  the law's root that reaches it, every process's own history as valid, the
+  history as causal, and the messages as counted. Then:
 
     * `Lynx.Concurrent.Always.holdsAlways_iff`,
       `Lynx.Concurrent.Always.carriedStates_clients`,
@@ -1214,16 +1214,17 @@ defmodule Lynx.Case do
         («consistent_any:server/2» d turns (.integer n)) := by
     unfold «consistent_any:server/2»
     exact of_roles d _ _ _ n (.cons (server_keeps d n) .nil)
-      (.cons (fun _ member started => client_keeps d member started) .nil) fun _ valid causal _ => holds valid causal
+      (.cons (fun _ member started => client_keeps d member started) .nil) fun _ _ valid causal _ => holds valid causal
   ```
 
   whose law's proof is `exact TwoPhaseCommit.always_consistent _ turns instances`.
 
   `lynx_traced` turns comparisons of integers, such as a guard on a list's
   length, into comparisons of Lean integers, and equalities of other terms
-  into comparisons returning `.eq` (`Lynx.Term.equal_eq_decide`). A choice of
-  `choices` may resume with or without its request in the history, so the
-  code after it is judged twice, once from each history.
+  into comparisons returning `.eq` (`Lynx.Term.equal_eq_decide`). A choice,
+  with `Lynx.Client.choose/1` or `choices`, goes on with each value of its
+  domain, which the code after it may rely on, and may resume with or without
+  its request in the history, so that code is judged once from each history.
 
   ## Debugging failed proofs
 
