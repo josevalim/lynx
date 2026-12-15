@@ -819,6 +819,29 @@ defmodule Lynx.Case do
   effort than `lynx_check`, but is fully checked by Lean's kernel without
   `trust: :native`.
 
+  A law states `:invariants` with `Lynx.Servers.invariably`, which the
+  servers' recorded states keep in every run, and `:always` with
+  `Lynx.Servers.always`, which the states the servers and clients last carried
+  meet at every point of every trace of the law's root
+  (`Lynx.Concurrent.Trace`). Each has its own proof API, in its own
+  namespace, which the proof opens:
+
+    * `Lynx.Concurrent.Invariably`, for `:invariants`: what each server keeps
+      of its state (`Lynx.Concurrent.Invariably.Server.Keeps`), and the
+      theorems that prove the law from it (see "Proof strategies")
+
+    * `Lynx.Concurrent.Always`, for `:always`: what each process guarantees of
+      its own events, and the theorems that relate processes through the
+      messages between them (see "Relating processes with `:always`")
+
+  Both describe what processes may record and receive with
+  `Lynx.Concurrent.Allowed`, and what processes do with
+  `Lynx.Concurrent.Event`. Proofs step through callbacks with `lynx_traced`,
+  from `Lynx.Runner.Traced`, and a law can be tested first at small bounds
+  with `lynx_counterexample`, which finds a run where it does not hold. The
+  model the runs come from, `Lynx.Concurrent.Kernel`, is what the kernel
+  unfolds, and these proofs do not reason about it.
+
   Given canonical law arguments and `:requires` (if any), the theorem states:
 
   ```lean
@@ -890,8 +913,9 @@ defmodule Lynx.Case do
 
   A property of several processes, such as no two clients deciding
   differently, follows from what each process does and the messages between
-  them. `Lynx.Concurrent.Kernel.Run.traced` proves, of every run, that every event of
-  every process satisfies a guarantee (`Lynx.Concurrent.Always.Guarantee`) of what that
+  them. `Lynx.Concurrent.Always.root_run_traced` proves, of every trace of a
+  law's root, that every event of every process satisfies a guarantee
+  (`Lynx.Concurrent.Always.Guarantee`) of what that
   process did before (`Lynx.Concurrent.Always.ownHistory`), when its code says so
   (`Lynx.Concurrent.Always.Traced`), and that every message received was delivered earlier
   (`Lynx.Concurrent.Always.Causal`). A guarantee is usually stated by what each process
@@ -911,7 +935,7 @@ defmodule Lynx.Case do
   it was received. When a kind of message repeats, such as an unlock a client
   sends once per turn, a proof counts them: no process received more
   messages of a kind than events delivered to it (`Lynx.Concurrent.Always.Counted`,
-  which `always_of_traced` also gives). A process's receipts are in its own
+  which `Lynx.Concurrent.Always.of_traced` also gives). A process's receipts are in its own
   history (`Lynx.Concurrent.Always.receivedCount_ownHistory`), and when the
   guarantees say only one process sends a kind of message, so are the
   deliveries (`Lynx.Concurrent.Always.deliveredCount_le_ownHistory`). A guarantee
