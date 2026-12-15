@@ -198,9 +198,8 @@ theorem sendAll_returns {dispatcher : Dispatcher} (name : String) (keeps : List 
     refine Result.Returns.bind (Result.Returns.weaken (send_returns dispatcher pid (outcome name) (fun _ _ => trivial)
       fun event sent => (step _ _ holding fun _ found => SendEvent.sends sent found).1)
       (fun history' _ found => ?_) fun history' _ raised => ?_) fun history' _ holding' => ih holding'
-    · rcases found with rfl | ⟨event, sent, rfl⟩
-      · exact holding
-      · exact (step _ _ holding fun _ found => SendEvent.sends sent found).2
+    · obtain ⟨event, sent, rfl⟩ := found
+      exact (step _ _ holding fun _ found => SendEvent.sends sent found).2
     · obtain ⟨rfl, notThrown⟩ := raised
       exact ⟨holding, notThrown⟩
   | _ => intro history holding; unfold Elixir.TransactionManager.«send_all/2»; exact .error ⟨holding, fun _ same => by cases same⟩

@@ -201,27 +201,27 @@ theorem ReplyEvent.sends {self : PID} {caller reply sent : Term} {event : Event}
 
 variable {ok : Allowed} {g : Guarantee} {self : PID}
 
-/-- `send/2`, traced: it takes one event sending the message, if any, which
-`g` must hold of, and returns at the history after it. -/
+/-- `send/2`, traced: it takes one event sending the message, which `g` must
+hold of, and returns at the history after it. -/
 theorem send_returns (dispatcher : Dispatcher) (destination message : Term) {history : List Event}
     (allowed : ∀ target, (destination = .pid target ∨ ∃ alias, destination = .reference alias ∧
       target = alias.dropLast) → ok.receives target message)
     (guarantee : ∀ event, SendEvent self destination message event → g.holds self history event) :
     Result.Returns ok g self history
-      (fun history' _ => history' = history ∨ ∃ event, SendEvent self destination message event ∧ history' = event :: history)
+      (fun history' _ => ∃ event, SendEvent self destination message event ∧ history' = event :: history)
       (fun history' exception => history' = history ∧ ∀ value, exception ≠ .throw value)
       («send/2» dispatcher destination message) := by
   unfold «send/2»
   split
-  · exact .send (allowed _ (.inl rfl)) (guarantee _ (.inl ⟨_, rfl, rfl⟩)) (.ok (.inr ⟨_, .inl ⟨_, rfl, rfl⟩, rfl⟩))
+  · exact .send (allowed _ (.inl rfl)) (guarantee _ (.inl ⟨_, rfl, rfl⟩)) (.ok ⟨_, .inl ⟨_, rfl, rfl⟩, rfl⟩)
   · rename_i alias
     refine .request (fun _ states => by cases states)
       (fun _ _ sent => by obtain ⟨rfl, rfl⟩ := sent; exact allowed _ (.inr ⟨_, rfl, rfl⟩))
       (fun _ _ same => by cases same) (fun reply _ => ?_) fun reply history' same => .ok ?_
     · simpa [Event.own, Request.isPersistentAwait, Guarantee.Holds] using guarantee _ (.inr ⟨_, _, rfl, rfl⟩)
-    · rcases same with ⟨rfl, -⟩ | rfl
-      · exact .inl rfl
-      · exact .inr ⟨_, .inr ⟨_, reply, rfl, rfl⟩, by simp [ownAfter, Event.own, Request.isPersistentAwait]⟩
+    · rcases same with ⟨-, defers⟩ | rfl
+      · cases defers
+      · exact ⟨_, .inr ⟨_, reply, rfl, rfl⟩, by simp [ownAfter, Event.own, Request.isPersistentAwait]⟩
   · unfold Term.sendElsewhere
     split <;> exact .error ⟨rfl, fun _ same => by cases same⟩
 
@@ -248,9 +248,8 @@ theorem respond_returns (dispatcher : Dispatcher) (caller reply : Term) {history
       intro to' shape allowed'
       refine (send_returns dispatcher _ _ (fun _ _ => allowed' _) fun event sent => guarantee event (shape event sent)).weaken
         (fun history' _ sent => ?_) fun _ _ same => same
-      rcases sent with rfl | ⟨event, sent, rfl⟩
-      · exact .inl rfl
-      · exact .inr ⟨event, shape event sent, rfl⟩
+      obtain ⟨event, sent, rfl⟩ := sent
+      exact .inr ⟨event, shape event sent, rfl⟩
     have aliased : ∀ alias, (tag = .cons (.atom "alias") (.reference alias) ∨
         ∃ rest, tag = .cons (.cons (.atom "alias") (.reference alias)) rest) →
         Result.Returns ok g self history
@@ -271,6 +270,24 @@ theorem respond_returns (dispatcher : Dispatcher) (caller reply : Term) {history
       obtain ⟨rfl, -⟩ := same
       exact .ok (.inl rfl)
   · exact .error ⟨rfl, fun _ same => by cases same⟩
+
+/-- `GenServer.reply/2`, traced, as `respond_returns`: a dispatcher that
+keeps histories records the reply first, which `ok` must allow. -/
+theorem reply_returns (dispatcher : Dispatcher) (caller reply : Term) {history : List Event}
+    (records : ∀ state, ok self state)
+    (allowed : ∀ to tag, caller = .tuple #[to, tag] → ∀ target, ok.receives target (.tuple #[tag, reply]))
+    (guarantee : ∀ event, ReplyEvent self caller reply event → g.holds self history event) :
+    Result.Returns ok g self history
+      (fun history' _ => history' = history ∨ ∃ event, ReplyEvent self caller reply event ∧ history' = event :: history)
+      (fun history' exception => history' = history ∧ ∀ value, exception ≠ .throw value)
+      (Elixir.GenServer.«reply/2» dispatcher caller reply) := by
+  unfold Elixir.GenServer.«reply/2» respondRecorded
+  split
+  · exact respond_returns dispatcher caller reply allowed guarantee
+  · refine .get fun env _ _ => ?_
+    split
+    · exact .set (fun _ _ => records _) (respond_returns dispatcher caller reply allowed guarantee)
+    · exact respond_returns dispatcher caller reply allowed guarantee
 
 attribute [local instance high] Concurrent.Kernel.pidBEq
 
@@ -304,21 +321,26 @@ private theorem stable_quiet (keeps : TracedKeeps ok g self callbacks invariant)
   · simpa using keeps.stable _ _ _ holding (quiet reply)
   · simpa using holding
 
-/-- A request that sends, records and loops not, traced, from a history the
+/-- A request that sends no message sends none to any target. -/
+private theorem unsent_of_quiet {query : Request} (quiet : ∀ reply, sendsMessage (.request self query (some reply)) = false)
+    (target : PID) (message : Term) : ¬query.messages self target message := by
+  intro sends
+  have := quiet .nil
+  cases query <;> simp_all [sendsMessage, Request.messages]
+
+/-- A request that neither sends nor loops, traced, from a history the
 invariant holds at. -/
 private theorem request_quiet (keeps : TracedKeeps ok g self callbacks invariant) {query : Request} {β : Type}
     {next : Term → Result β} {count : Option Nat}
     (quiet : ∀ reply, sendsMessage (.request self query (some reply)) = false)
     (states : ∀ state, query.states state → ok self state)
-    (messages : ∀ target message, query.messages self target message → ok.receives target message)
-    (unlooped : ∀ fuel argument, query ≠ .iterate fuel argument)
-    (undelivered : ∀ target message, ¬query.messages self target message) {history : List Event} {state : Term}
+    (unlooped : ∀ fuel argument, query ≠ .iterate fuel argument) {history : List Event} {state : Term}
     (holding : invariant history state)
     (rest : ∀ reply history', Quietly history history' → invariant history' state →
       Result.Traced ok g self count history' (next reply)) :
     Result.Traced ok g self count history (.request query next) :=
-  .request states messages unlooped (fun reply _ => holds_quiet keeps.neutral quiet _ reply)
-    fun reply history' same => rest reply history' (by
+  .request states (fun _ _ sends => absurd sends (unsent_of_quiet quiet _ _)) unlooped
+    (fun reply _ => holds_quiet keeps.neutral quiet _ reply) fun reply history' same => rest reply history' (by
       rcases same with ⟨rfl, -⟩ | rfl
       · exact ⟨[], rfl, fun _ mem => absurd mem List.not_mem_nil⟩
       · refine ⟨_, rfl, fun event mem target message delivers => ?_⟩
@@ -326,7 +348,7 @@ private theorem request_quiet (keeps : TracedKeeps ok g self callbacks invariant
         split at mem
         · simp only [List.reverse_singleton, List.mem_singleton] at mem
           subst mem
-          exact undelivered _ _ delivers
+          exact unsent_of_quiet quiet _ _ delivers
         · cases mem) (by
       rcases same with ⟨rfl, -⟩ | rfl
       · exact holding
@@ -388,7 +410,7 @@ private theorem holds_traced (keeps : TracedKeeps ok g self callbacks invariant)
   split
   · exact request_quiet (query := .record state) keeps (fun _ => rfl)
       (fun _ found => by cases found; exact keeps.allowed _ _ holding)
-      (fun _ _ sent => by cases sent) (fun _ _ same => by cases same) (fun _ _ sent => by cases sent) holding
+      (fun _ _ same => by cases same) holding
       fun _ history' quietly holding' => rest _ quietly holding'
   · exact rest _ ⟨[], rfl, fun _ mem => absurd mem List.not_mem_nil⟩ holding
 
@@ -718,9 +740,8 @@ once it received `{Tag, Reply}` (`CallReplied`). -/
 theorem doCall_returns (neutral : ∀ history event, quietEvent event = true → g.holds self history event)
     (dispatcher : Dispatcher) (server : PID) (label request : Term) {history : List Event}
     (sent : ∀ reference, ok.receives server (.tuple #[label, .tuple #[.pid self, .reference reference], request]))
-    (guarantee : ∀ reference monitored before, (before = history ∨
-        before = .request self (.monitor server false) (some monitored) :: history) →
-      g.holds self before (.send self server (.tuple #[label, .tuple #[.pid self, .reference reference], request]))) :
+    (guarantee : ∀ reference monitored, g.holds self (.request self (.monitor server false) (some monitored) :: history)
+      (.send self server (.tuple #[label, .tuple #[.pid self, .reference reference], request]))) :
     Result.Returns ok g self history (CallReplied self label request history) (fun _ _ => True)
       (doCall dispatcher server label request (.atom "infinity")) := by
   unfold doCall
@@ -736,16 +757,13 @@ theorem doCall_returns (neutral : ∀ history event, quietEvent event = true →
     refine .request (fun _ states => by cases states) (fun _ _ found => by cases found) (fun _ _ same => by cases same)
       (fun reply _ => by simpa [Event.own, Request.isPersistentAwait, Guarantee.Holds] using neutral history _ rfl)
       fun monitored before same => ?_
-    have same' : before = history ∨
-        before = .request self (.monitor server false) (some monitored) :: history := by
-      rcases same with ⟨rfl, -⟩ | rfl
-      · exact .inl rfl
-      · exact .inr (by simp [ownAfter, Event.own, Request.isPersistentAwait])
-    have monitoring : ∃ first, before = first ++ history ∧ Undelivering first := by
-      rcases same' with rfl | rfl
-      · exact ⟨[], rfl, fun _ mem => absurd mem List.not_mem_nil⟩
-      · exact ⟨[_], rfl, fun event mem _ _ delivers => by
-          simp only [List.mem_singleton] at mem; subst mem; exact delivers⟩
+    have same' : before = .request self (.monitor server false) (some monitored) :: history := by
+      rcases same with ⟨-, defers⟩ | rfl
+      · cases defers
+      · simp [ownAfter, Event.own, Request.isPersistentAwait]
+    have monitoring : ∃ first, before = first ++ history ∧ Undelivering first :=
+      ⟨[_], same', fun event mem _ _ delivers => by
+        simp only [List.mem_singleton] at mem; subst mem; exact delivers⟩
     have awaits : ∀ reference, Result.Returns ok g self before (CallReplied self label request history)
         (fun _ _ => True) (doCall.awaitReply dispatcher server label request (.pid self) monitored reference) := by
       intro reference
@@ -756,19 +774,18 @@ theorem doCall_returns (neutral : ∀ history event, quietEvent event = true →
         · cases found)
         fun event sent' => ?_) (fun _ _ found => found) fun _ _ _ => trivial) fun sentAt _ sending => ?_
       · rcases sent' with ⟨_, same, rfl⟩ | ⟨_, _, found, -⟩
-        · cases same; exact guarantee _ _ _ same'
+        · cases same; rw [same']; exact guarantee _ _
         · cases found
       · have calling : ∃ second, sentAt = second ++ history ∧ ∀ event ∈ second, ∀ target message,
             event.Delivers target message → ∃ caller, message = .tuple #[label, caller, request] := by
           obtain ⟨first, rfl, quiet⟩ := monitoring
-          rcases sending with rfl | ⟨event, sendEvent, rfl⟩
-          · exact ⟨first, rfl, fun event mem _ _ delivers => (quiet event mem _ _ delivers).elim⟩
-          · refine ⟨event :: first, rfl, fun event' mem target message delivers => ?_⟩
-            rcases List.mem_cons.mp mem with rfl | mem
-            · rcases sendEvent with ⟨_, same, rfl⟩ | ⟨_, _, found, -⟩
-              · cases same; exact ⟨_, delivers.2.symm⟩
-              · cases found
-            · exact (quiet event' mem _ _ delivers).elim
+          obtain ⟨event, sendEvent, rfl⟩ := sending
+          refine ⟨event :: first, rfl, fun event' mem target message delivers => ?_⟩
+          rcases List.mem_cons.mp mem with rfl | mem
+          · rcases sendEvent with ⟨_, same, rfl⟩ | ⟨_, _, found, -⟩
+            · cases same; exact ⟨_, delivers.2.symm⟩
+            · cases found
+          · exact (quiet event' mem _ _ delivers).elim
         obtain ⟨second, rfl, calls⟩ := calling
         refine .receive (fun _ _ _ => neutral _ _ rfl) (fun env sender message value _ _ selected => ?_)
           (neutral _ _ rfl) (.error trivial)
@@ -803,27 +820,31 @@ theorem doCall_returns (neutral : ∀ history event, quietEvent event = true →
 
 /-- `GenServer.call/3` with timeout `infinity`, traced: it returns only a
 reply it received as `{Tag, Reply}`, with a reference `Tag`, by an event it
-added, whose events deliver only the call. -/
+added, whose events deliver only the call. A server other than a pid raises. -/
 theorem call_returns (neutral : ∀ history event, quietEvent event = true → g.holds self history event)
-    (dispatcher : Dispatcher) (server : PID) (request : Term) {history : List Event}
-    (sent : ∀ reference, ok.receives server (.tuple #[.atom "$gen_call", .tuple #[.pid self, .reference reference],
-      request]))
-    (guarantee : ∀ reference monitored before, (before = history ∨
-        before = .request self (.monitor server false) (some monitored) :: history) →
-      g.holds self before (.send self server (.tuple #[.atom "$gen_call", .tuple #[.pid self, .reference reference],
-        request]))) :
+    (dispatcher : Dispatcher) (server request : Term) {history : List Event}
+    (sent : ∀ pid reference, server = .pid pid →
+      ok.receives pid (.tuple #[.atom "$gen_call", .tuple #[.pid self, .reference reference], request]))
+    (guarantee : ∀ pid reference monitored, server = .pid pid →
+      g.holds self (.request self (.monitor pid false) (some monitored) :: history)
+        (.send self pid (.tuple #[.atom "$gen_call", .tuple #[.pid self, .reference reference], request]))) :
     Result.Returns ok g self history
       (fun after reply => CallReplied self (.atom "$gen_call") request history after (.tuple #[.atom "ok", reply]))
       (fun _ _ => True)
-      (Elixir.GenServer.«call/3» dispatcher (.pid server) request (.atom "infinity")) := by
-  unfold Elixir.GenServer.«call/3» elixirCall
-  refine Result.Returns.tryWith (doCall_returns neutral dispatcher server _ request sent guarantee) (fun _ _ => trivial)
-    (fun after returned replied => ?_) fun _ exception _ _ => ?_
-  · split
-    · rename_i reply
-      exact .ok fun reply' same => by cases same; exact replied _ rfl
-    · exact .error trivial
-  · split <;> exact .error trivial
+      (Elixir.GenServer.«call/3» dispatcher server request (.atom "infinity")) := by
+  match server with
+  | .pid server =>
+    unfold Elixir.GenServer.«call/3» elixirCall
+    refine Result.Returns.tryWith (doCall_returns neutral dispatcher server _ request (fun _ => sent _ _ rfl)
+      fun _ _ => guarantee _ _ _ rfl) (fun _ _ => trivial) (fun after returned replied => ?_) fun _ exception _ _ => ?_
+    · split
+      · exact .ok fun reply' same => by cases same; exact replied _ rfl
+      · exact .error trivial
+    · split <;> exact .error trivial
+  | .integer _ | .float _ | .atom _ | .reference _ | .function .. | .tuple _ | .map _ | .nil | .cons ..
+  | .bitstring .. =>
+    simp only [Elixir.GenServer.«call/3», elixirCall]
+    (repeat' split) <;> first | (apply Result.Returns.error; trivial) | (exfalso; simp_all)
 
 end Lynx.Servers.GenServer
 

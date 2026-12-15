@@ -27,8 +27,12 @@ lemma about it handles with `Lynx.Result.Returns.bind`.
     lynx_traced [Elixir.MyServer.«helper/1», found] using [helper_returns]
 
 A computation it cannot step through, alone or followed by more code, is
-judged by the first lemma after `using` that applies: its continuation goes
-on from what the lemma returns, and what it raises is left as an obligation.
+judged by the first lemma after `using` that applies, or else by the lemmas
+of `GenServer.call/3` with timeout `infinity` (`Lynx.Servers.GenServer.call_returns`),
+`GenServer.reply/2` (`Lynx.Servers.GenServer.reply_returns`) and the loop's
+replies (`Lynx.Servers.GenServer.respond_returns`): its continuation goes on
+from what the lemma returns, what the lemma assumes and what it raises are
+left as obligations, and what it returns is named `lynx_returned`.
 Reading the environment binds the current pid to the process judged. After a
 split, the hypotheses the case adds are simplified, and equations of
 variables among them substituted, so the case's variables give way to what it
@@ -234,9 +238,14 @@ private meta def tryOn (goal : MVarId) (tactic : TacticM Unit) : TacticM (Option
           if (← found.withContext (judged? found)).isSome then pending := pending ++ [found]
           else residual := residual.push found
         continue
-    -- A computation it cannot step through is judged by a lemma about it.
+    -- A computation it cannot step through is judged by a lemma about it:
+    -- the proof's own, then those of calls and replies.
+    let defaults : Array (TSyntax `term) := #[
+      ← `(Lynx.Servers.GenServer.call_returns ?_ _ _ _ ?_ ?_),
+      ← `(Lynx.Servers.GenServer.reply_returns _ _ _ ?_ ?_ ?_),
+      ← `(Lynx.Servers.GenServer.respond_returns _ _ _ ?_ ?_)]
     let mut judged := false
-    for lemma in byLemmas do
+    for lemma in byLemmas ++ defaults do
       let rule ← `(tactic| first
         | refine Lynx.Result.Returns.bind (Lynx.Result.Returns.weaken $lemma (fun _ _ found => found) ?_)
             fun _ _ $(mkIdent `lynx_returned):ident => ?_

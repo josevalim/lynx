@@ -440,8 +440,9 @@ defmodule Lynx.Case do
       over `servers` and `clients` that holds at every point of every run,
       of the states each server and client last carried: what a server's
       callback last returned, and what a client's turn last started with,
-      or its last turn ended with. Processes that carried no state yet are
-      left out. See "Relating processes with `:always`"
+      what it last recorded with `Lynx.Client.update/1`, or what its last
+      turn ended with. Processes that carried no state yet are left out. See
+      "Relating processes with `:always`"
 
     * `:invariants` (optional) — a keyword list mapping server names to boolean
       expressions over that server's `state`, its `history` (when `:history` is
@@ -902,11 +903,29 @@ defmodule Lynx.Case do
   guarantee (`Lynx.Concurrent.received_from`), and of two events of one
   process, one came first (`Lynx.Concurrent.Occurs.order`).
 
+  That a message was sent before it was received does not say how many times
+  it was received. When a kind of message repeats, such as an unlock a client
+  sends once per turn, a proof counts them: no process received more
+  messages of a kind than events delivered to it (`Lynx.Concurrent.Counted`,
+  which `always_of_traced` also gives). A process's receipts are in its own
+  history (`Lynx.Concurrent.receivedCount_ownHistory`), and when the
+  guarantees say only one process sends a kind of message, so are the
+  deliveries (`Lynx.Concurrent.deliveredCount_le_ownHistory`). A guarantee
+  that depends on who receives a message is stated by what each event
+  delivers to whom (`Lynx.Concurrent.Event.delivering`).
+
+  A client whose state changes in the middle of a turn, before it sends
+  what depends on the change, records it with `Lynx.Client.update/1`, so
+  that `:always` and its guarantee see the state it now carries.
+
   The `lynx_traced` tactic, from `Lynx.Runner.Traced`, steps through a
   callback: it evaluates its pure steps, follows each effect, and splits on
   what it matches, leaving what the guarantee says of each event, what the
   invariant says of each state returned, and calls of recursive functions,
-  which lemmas about them handle. See
+  which lemmas about them handle, given after `using`. It knows the lemmas
+  of `GenServer.call/3` with timeout `:infinity`, which returns a reply
+  received by an event the call added (`Lynx.Servers.GenServer.call_returns`),
+  and of `GenServer.reply/2` (`Lynx.Servers.GenServer.reply_returns`). See
   `examples/model_checker/two_phase_commit.exs`, which proves two-phase commit
   consistent for any number of resource managers.
 
