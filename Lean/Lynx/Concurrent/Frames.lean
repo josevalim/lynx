@@ -1220,7 +1220,7 @@ private def State.requestEffect (state : State) (processId : PID) : Request → 
           (Effect.cancelTimer (Kernel.filter (·.reference != reference))).andThen
             (.modify processId fun process => { process with cancels := process.cancels + 1 })
       | none => {}
-  | .dropTimer reference => .retime (Kernel.filter (·.reference != reference))
+  | .dropTimer reference | .dropTimerStatus reference => .retime (Kernel.filter (·.reference != reference))
   | .persistentGet _ | .persistentAwait => {}
   | .persistentPut key value new =>
       if state.persistent.staged.isSome then {} else
@@ -1350,7 +1350,7 @@ private theorem Realizes.request (state : State) (processId : PID) (next : Term 
     cases found : Kernel.find? (·.reference == reference) state.timers with
     | none => exact Realizes.refl _
     | some timer => exact (Realizes.cancelTimer _ _).andThen (Realizes.modify _ _ _)
-  | dropTimer reference =>
+  | dropTimer reference | dropTimerStatus reference =>
     simp only [State.requestEffect, State.request]
     exact Realizes.retime _ _
   | persistentGet _ | persistentAwait =>
@@ -7286,7 +7286,7 @@ private def Task.requests (task : Task α) (kind : Request → Bool) : Bool :=
 or ending, which drops the timers to the process and the tables it owns, and
 publishes the state it recorded. -/
 private def Task.touches (task : Task α) : Shared → Bool
-  | .timers => task.ends || task.requests (· matches .startTimer .. | .cancelTimer _ | .dropTimer _)
+  | .timers => task.ends || task.requests (· matches .startTimer .. | .cancelTimer _ | .dropTimer _ | .dropTimerStatus _)
   | .persistent =>
       task.requests (· matches .persistentGet _ | .persistentPut .. | .persistentErase _ | .persistentAwait)
   | .atomics => task.requests (· matches .atomicsNew .. | .atomics ..)

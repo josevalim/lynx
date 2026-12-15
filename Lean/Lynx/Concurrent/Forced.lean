@@ -334,7 +334,7 @@ private theorem request (distinct : state.Distinct) (processId : PID) {β : Type
     split
     · exact allocated.timers _
     · exact allocated
-  | dropTimer reference =>
+  | dropTimer reference | dropTimerStatus reference =>
     simp only [State.request]
     exact distinct.timers _
   | atomicsNew signed size =>
@@ -1242,7 +1242,7 @@ private theorem request (changed : state.Changes processId related state') (unse
     split
     · rw [allocated.sameTimers]; exact allocated.timers _
     · exact allocated
-  | dropTimer reference =>
+  | dropTimer reference | dropTimerStatus reference =>
     simp only [State.request, changed.sameTimers]
     exact ⟨rfl, changed.timers _⟩
   | atomicsNew signed size =>
@@ -3106,7 +3106,7 @@ private theorem requestSelf
     split
     · rw [allocated.sameTimers]; exact allocated.timers _
     · exact allocated
-  | dropTimer reference =>
+  | dropTimer reference | dropTimerStatus reference =>
     simp only [State.request, changed.sameTimers]
     exact ⟨rfl, changed.timers _⟩
   | atomicsNew signed size =>
@@ -5798,7 +5798,7 @@ private theorem request (unborn : state.Unborn) (processId : PID) {β : Type} (n
     split
     · exact allocated.timers _
     · exact allocated
-  | dropTimer reference =>
+  | dropTimer reference | dropTimerStatus reference =>
     simp only [State.request]
     exact unborn.timers _
   | atomicsNew signed size =>
@@ -6514,7 +6514,7 @@ private theorem request (covers : state.Covers watcher reference count) (shape :
     split
     · exact allocated.timers _
     · exact allocated
-  | dropTimer reference =>
+  | dropTimer reference | dropTimerStatus reference =>
     simp only [State.request]
     exact covers.timers _
   | atomicsNew signed size =>

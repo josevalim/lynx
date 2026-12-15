@@ -1483,6 +1483,10 @@ theorem State.forgetMonitor_cases {holds : State → Prop} {state : State} (watc
       | none => .reply (.atom "false") state
   | .dropTimer reference =>
       .reply (.atom "ok") { state with timers := Kernel.filter (·.reference != reference) state.timers }
+  | .dropTimerStatus reference =>
+      let found := (Kernel.find? (·.reference == reference) state.timers).isSome
+      .reply (if found then .atom "true" else .atom "false")
+        { state with timers := Kernel.filter (·.reference != reference) state.timers }
   | .persistentGet key =>
       .reply (match state.persistent.lookup key with
         | some value => .cons value .nil

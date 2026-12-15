@@ -304,6 +304,12 @@ private theorem State.retime_request (processId : PID) (next : Term â†’ Result Î
     simp only [requestCancelsTimer, Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] at quiet
     simp only [State.request, State.timers_retime, quiet]
     rfl
+  case dropTimer reference =>
+    simp only [State.request, State.timers_retime]
+    rfl
+  case dropTimerStatus reference =>
+    simp only [State.request, State.timers_retime]
+    rfl
   case demonitor reference flush info =>
     simp only [State.request, State.retime_modify, State.retime_forgetMonitor, State.process_retime]
     split <;> rfl

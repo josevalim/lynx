@@ -351,6 +351,10 @@ inductive Request where
   does with `{info, false}`: a timer yet to fire is canceled, and the reply is
   `ok` either way, so it reads no time elapsed. -/
   | dropTimer (reference : List Nat)
+  /-- Cancel a timer without asking how long it had left, replying `true` if
+  it was still active and `false` if it had already fired or been canceled.
+  Reads no time elapsed. -/
+  | dropTimerStatus (reference : List Nat)
   /-- Look up a persistent term, as `persistent_term:get/1,2` do, without
   waiting for an update in progress. Replies `[Value]`, or `[]` when the key is
   not stored. -/

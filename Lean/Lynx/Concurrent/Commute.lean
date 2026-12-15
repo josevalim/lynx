@@ -624,7 +624,7 @@ receiver is live, as a live receiver keeps every signal. -/
       some ([(processId, Field.cancels, Field.cancels), (reference, Field.referenced, Field.referenced)])
   -- Not yet proven within its frames (`Lynx.Concurrent.Kernel.Config.confined`), so
   -- its steps are compared by evaluating them.
-  | .dropTimer _ => none
+  | .dropTimer _ | .dropTimerStatus _ => none
   -- Persistent terms are fields of `clock`: lookups read the table, updates
   -- read it and stage, sending a parked monitor signal, and waiting reads what is staged.
   | .persistentGet _ => some ([(clock, Field.table, 0)])

@@ -2132,6 +2132,7 @@ theorem state_forgetMonitor (state : State) (watcher : PID) (target : Option PID
   | .startTimer destination message duration => .startTimer (ρ.name destination) (message.rename ρ) duration
   | .cancelTimer reference => .cancelTimer (ρ.ref reference)
   | .dropTimer reference => .dropTimer (ρ.ref reference)
+  | .dropTimerStatus reference => .dropTimerStatus (ρ.ref reference)
   | .persistentGet key => .persistentGet (key.rename ρ)
   | .persistentPut key value new => .persistentPut (key.rename ρ) (value.rename ρ) new
   | .persistentErase key => .persistentErase (key.rename ρ)
@@ -2454,6 +2455,21 @@ theorem request_state {β β' : Type} {related : β → β' → Prop} (state : S
       exact (Renaming.sort_map_filter (fun timer : Timer => timer.reference) ρ.timer _ _ (fun timer => by simp [timer_reference, ref_bne]) _).symm
     rw [dropped]
     exact .reply (Term.atom "ok") _
+  | dropTimerStatus reference =>
+    simp only [State.request, Renaming.request]
+    have dropped : ({ ρ.state state with
+          timers := Kernel.filter (·.reference != ρ.ref reference) (ρ.state state).timers } : State) =
+        ρ.state { state with timers := Kernel.filter (·.reference != reference) state.timers } := by
+      rw [state_timers_sort]
+      simp only [Renaming.state, Kernel.filter_eq]
+      congr 1
+      exact (Renaming.sort_map_filter (fun timer : Timer => timer.reference) ρ.timer _ _ (fun timer => by simp [timer_reference, ref_bne]) _).symm
+    rw [dropped, state_timers_sort]
+    simp only [Kernel.find?_eq]
+    rw [SortBy.find?_sort refBefore_order, ρ.find?_map_ref (fun timer : Timer => timer.reference) ρ.timer (fun _ => rfl)]
+    cases List.find? (·.reference == reference) state.timers with
+    | none => exact .reply (Term.atom "false") _
+    | some _ => exact .reply (Term.atom "true") _
   | atomicsNew signed size =>
     simp only [State.request, Renaming.request]
     rw [ρ.state_allocate state processId (ρ.allocate_shift fits alive)]
@@ -3999,7 +4015,7 @@ private theorem request {β : Type} (processId : PID) (next : Term → Result β
       exact (of_processes (next := { state with timers := _, timerCanceled := _ }) rfl).trans'
         (modify (by keeps_record))
     · simp only [answerState, Option.some.injEq] at found; subst found; exact refl _ _
-  | dropTimer reference =>
+  | dropTimer reference | dropTimerStatus reference =>
     simp only [State.request, answerState, Option.some.injEq] at found; subst found
     exact of_processes (next := { state with timers := _ }) rfl
   | atomicsNew signed size =>

@@ -28,6 +28,7 @@ import LynxTest.Modules.ElixirErlPass
 import LynxTest.Modules.Marked
 import LynxTest.Concurrent.Guided
 import LynxTest.GenServer
+import LynxTest.GenStatem
 import LynxTest.Client
 import LynxTest.Servers
 import LynxTest.Unbounded
