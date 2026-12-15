@@ -138,7 +138,8 @@ defmodule TwoPhaseCommitProofsTest do
     server_law consistent,
       servers: [tm: {TransactionManager, instances}],
       clients: [rms: {ResourceManager, nil}],
-      turns: 2, instances: 2,
+      turns: 2,
+      instances: 2,
       ensures: consistent?(clients.rms),
       proof: ~LEAN"""
       first | lynx_check | lynx_counterexample
@@ -148,8 +149,10 @@ defmodule TwoPhaseCommitProofsTest do
     server_law may_commit,
       servers: [tm: {TransactionManager, instances}],
       clients: [rms: {ResourceManager, nil}],
-      turns: 2, instances: 2,
-      reaches: match?([%{state: %{state: :committed}}, %{state: %{state: :committed}}], clients.rms),
+      turns: 2,
+      instances: 2,
+      reaches:
+        match?([%{state: %{state: :committed}}, %{state: %{state: :committed}}], clients.rms),
       proof: ~LEAN"""
       lynx_check
       """
@@ -159,7 +162,8 @@ defmodule TwoPhaseCommitProofsTest do
     server_law may_abort_prepared,
       servers: [tm: {TransactionManager, instances}],
       clients: [rms: {ResourceManager, nil}],
-      turns: 2, instances: 2,
+      turns: 2,
+      instances: 2,
       reaches:
         match?([%{state: %{state: :aborted}}, %{state: %{state: :aborted}}], clients.rms) and
           match?([%{state: %{prepared: [_, _]}}], servers.tm),
