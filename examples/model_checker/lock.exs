@@ -98,7 +98,8 @@ defmodule LockProofsTest do
     server_law lockers_finish(argument),
       servers: [lock: {Lock, :ok}],
       clients: [lockers: {ChoosingLocker, argument}],
-      turns: 1, instances: 2,
+      turns: 1,
+      instances: 2,
       invariants: [lock: state.holder != nil or state.waiting == []],
       ensures: match?([%{state: %{holder: nil, waiting: []}}], servers.lock),
       proof: ~LEAN"""
@@ -110,7 +111,8 @@ defmodule LockProofsTest do
     server_law lockers_may_lock,
       servers: [lock: {Lock, :ok}],
       clients: [lockers: {ChoosingLocker, nil}],
-      turns: 1, instances: 2,
+      turns: 1,
+      instances: 2,
       reaches: match?([_, %{state: %{locks: 1}}], clients.lockers),
       proof: ~LEAN"""
       lynx_check
@@ -122,7 +124,8 @@ defmodule LockProofsTest do
       requires: most in [1, 2],
       servers: [lock: {Lock, :ok}],
       clients: [lockers: {Locker, most}],
-      turns: 1, instances: 2,
+      turns: 1,
+      instances: 2,
       reaches: true,
       proof: ~LEAN"""
       have : most = .integer 1 ∨ most = .integer 2 := by
@@ -136,7 +139,8 @@ defmodule LockProofsTest do
     server_law lockers_never_stuck,
       servers: [lock: {Lock, :ok}],
       clients: [lockers: {Locker, 2}],
-      turns: :infinity, instances: 2,
+      turns: :infinity,
+      instances: 2,
       invariants: [lock: state.holder != nil or state.waiting == []],
       trust: :native,
       proof: ~LEAN"""
