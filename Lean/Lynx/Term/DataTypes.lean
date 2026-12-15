@@ -483,6 +483,9 @@ instance : MonadStateOf Environment @Result where
     let (value, next) := update env
     .set next (.ok value)
 
+/-- Reading the environment, as `get` does in `do` notation. -/
+theorem get_eq : (MonadState.get : Result Environment) = Result.get Result.ok := rfl
+
 /-- Handle exceptions raised by the computation. `exhausted` is not an Erlang
 exception, so it propagates without reaching the handler. -/
 protected def handle (computation : Result α) (handler : Exception → Result α) : Result α :=

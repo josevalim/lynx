@@ -889,13 +889,24 @@ defmodule Lynx.Case do
   every process satisfies a guarantee (`Lynx.Concurrent.Guarantee`) of what that
   process did before (`Lynx.Concurrent.ownHistory`), when its code says so
   (`Lynx.Result.Traced`), and that every message received was delivered earlier
-  (`Lynx.Concurrent.Causal`). For a law's root, `Lynx.Servers.root_run_traced`
-  reduces it to its servers, whose callbacks keep an invariant of their own
-  history and state (`Lynx.Servers.GenServer.TracedKeeps`,
-  `Lynx.Servers.GenServer.server_traced`), and its clients
-  (`Lynx.Servers.Client.TracedKeeps`, `Lynx.Servers.Client.run_traced`). The law
-  then follows from the guarantees, tracing each message to the event that sent
-  it (`Lynx.Concurrent.delivered_by`). See
+  (`Lynx.Concurrent.Causal`). A guarantee is usually stated by what each process
+  sends and carries (`Lynx.Concurrent.Guarantee.ofSends`).
+
+  `Lynx.Servers.always_of_traced` reduces a law's `:always` to its servers,
+  whose callbacks keep an invariant of their own history and state
+  (`Lynx.Servers.GenServer.TracedKeeps`), and its clients
+  (`Lynx.Servers.Client.TracedKeeps`), and to what the guarantees imply at a
+  point of a run. There, each state a client carried is an event of its own
+  history (`Lynx.Servers.Client.clientCarried_occurs`), each message received
+  was sent by an event of the sender's own history, which satisfied its
+  guarantee (`Lynx.Concurrent.received_from`), and of two events of one
+  process, one came first (`Lynx.Concurrent.Occurs.order`).
+
+  The `lynx_traced` tactic, from `Lynx.Runner.Traced`, steps through a
+  callback: it evaluates its pure steps, follows each effect, and splits on
+  what it matches, leaving what the guarantee says of each event, what the
+  invariant says of each state returned, and calls of recursive functions,
+  which lemmas about them handle. See
   `examples/model_checker/two_phase_commit.exs`, which proves two-phase commit
   consistent for any number of resource managers.
 

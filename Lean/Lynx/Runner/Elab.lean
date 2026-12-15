@@ -10,6 +10,8 @@ public import Lynx.Runner.Equivariant
 import Lynx.Concurrent.Closure
 import Lynx.Servers.Closed
 import Lynx.Servers.Progress
+-- Built with the runner, for the proofs that import it.
+import Lynx.Runner.Traced
 
 /-! Elaborators and simplification procedures for translated programs and their proofs.
 

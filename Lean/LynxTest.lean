@@ -31,5 +31,6 @@ import LynxTest.GenServer
 import LynxTest.Client
 import LynxTest.Servers
 import LynxTest.Unbounded
+import LynxTest.Traced
 import LynxTest.Counterexample
 import LynxTest.Purity

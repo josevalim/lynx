@@ -58,24 +58,6 @@ theorem any_carried (stateOf : PID → Option Term) (name : String) :
       · obtain ⟨pid', mem, rest⟩ := found
         exact .inr ⟨same, pid', .tail _ mem, rest⟩
 
-/-- The state a client last carried was carried by an event of the run. -/
-theorem clientCarried_split {pid : PID} {state : Term} {past : List Event} (found : clientCarried pid past = some state) :
-    ∃ later event earlier, past = later ++ event :: earlier ∧ CarriesState pid event state := by
-  fun_induction clientCarried pid past
-  all_goals first
-    | (cases found; done)
-    | (rename_i ih
-       obtain ⟨later, event, earlier, rfl, carries⟩ := ih found
-       exact ⟨_ :: later, event, earlier, rfl, carries⟩)
-    | (simp only [Option.some.injEq] at found
-       subst found
-       rename_i same
-       rw [Concurrent.Kernel.pidEq_iff] at same
-       subst same
-       first
-         | exact ⟨[], _, _, rfl, .inl ⟨_, _, _, rfl⟩⟩
-         | exact ⟨[], _, _, rfl, .inr ⟨_, _, rfl, rfl⟩⟩)
-
 /-- The law's `always:` holds of a point of a run where no resource manager
 carried `committed` while another carried `aborted`. -/
 theorem holds_of_consistent (instances : Term) (past : List Event)

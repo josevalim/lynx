@@ -2,6 +2,7 @@ module
 
 public import Lynx.Servers.Unbounded
 public import Lynx.Concurrent.Traced
+public import Lynx.Servers.Always
 import all Lynx.Servers.Unbounded
 
 public section
@@ -69,10 +70,14 @@ of: its events satisfy `g`, and keep the invariant. -/
 @[expose] def IsCall (message : Term) : Prop :=
   ∃ caller request, message = .tuple #[.atom "$gen_call", caller, request]
 
+/-- Whether a message is a cast. -/
+@[expose] def IsCast (message : Term) : Prop :=
+  ∃ request, message = .tuple #[.atom "$gen_cast", request]
+
 /-- A message a server handles without receiving it, as an action of its
-loop gives it: one `ok` allows it to receive, other than a call. -/
+loop gives it: one `ok` allows it to receive, other than a call or a cast. -/
 @[expose] def Injected (ok : Allowed) (self : PID) (message : Term) : Prop :=
-  ok.receives self message ∧ ¬IsCall message
+  ok.receives self message ∧ ¬IsCall message ∧ ¬IsCast message
 
 /-- A return of `handle_cast/2`, `handle_info/2` or `handle_continue/2` that
 keeps `invariant` of any state it continues or stops with, at the history it
@@ -120,7 +125,7 @@ which `ok` allows as recorded: every event the server takes that sends no
 message satisfies `g` and keeps the invariant, and so does every reply it
 sends from a callback's return. Each callback is traced from a history and
 state the invariant holds of, given the message it handles, received last
-when it is a call, and returns or throws what keeps the invariant. The server
+when it is a call or a cast, and returns or throws what keeps the invariant. The server
 carries exactly such states and actions between the turns of its loop. -/
 structure TracedKeeps (ok : Allowed) (g : Guarantee) (processId : PID) (callbacks : Callbacks)
     (invariant : List Event → Term → Prop) : Prop where
@@ -141,9 +146,10 @@ structure TracedKeeps (ok : Allowed) (g : Guarantee) (processId : PID) (callback
       (TracedCallReturn ok g processId invariant caller) (Throwing (TracedCallReturn ok g processId invariant caller))
       (handleCall request caller state) := by
     intro _ found; cases found
-  cast : ∀ handleCast, callbacks.«handle_cast/2» = some handleCast → ∀ request state history,
+  cast : ∀ handleCast, callbacks.«handle_cast/2» = some handleCast → ∀ request state history sender,
     invariant history state → ok.receives processId (.tuple #[.atom "$gen_cast", request]) →
-    Result.Returns ok g processId history (TracedInfoReturn ok processId invariant) (Throwing (TracedInfoReturn ok processId invariant))
+    Result.Returns ok g processId (.receive processId sender (.tuple #[.atom "$gen_cast", request]) :: history)
+      (TracedInfoReturn ok processId invariant) (Throwing (TracedInfoReturn ok processId invariant))
       (handleCast request state) := by
     intro _ found; cases found
   info : ∀ handleInfo, callbacks.«handle_info/2» = some handleInfo → ∀ message state history,
@@ -165,6 +171,21 @@ structure TracedKeeps (ok : Allowed) (g : Guarantee) (processId : PID) (callback
   noHistory : callbacks.histories = false := by rfl
   unsettled : callbacks.settles = none := by rfl
   unrecurring : callbacks.recurs = [] := by rfl
+
+/-- An event of `send/2` delivers only its message. -/
+theorem SendEvent.sends {self : PID} {destination message sent : Term} {event : Event}
+    (send : SendEvent self destination message event) (sends : Sends self event sent) : sent = message := by
+  rcases send with ⟨_, -, rfl⟩ | ⟨_, _, -, rfl⟩
+  · rcases sends with ⟨_, same⟩ | ⟨_, _, _, same, -⟩ <;> cases same
+    rfl
+  · rcases sends with ⟨_, same⟩ | ⟨_, _, _, same, delivers⟩ <;> cases same
+    exact delivers.2
+
+/-- A reply delivers only `{Tag, Reply}`. -/
+theorem ReplyEvent.sends {self : PID} {caller reply sent : Term} {event : Event}
+    (replies : ReplyEvent self caller reply event) (sends : Sends self event sent) : ∃ tag, sent = .tuple #[tag, reply] := by
+  obtain ⟨to, tag, -, shape⟩ := replies
+  rcases shape with ⟨_, -, send⟩ | send <;> exact ⟨tag, SendEvent.sends send sends⟩
 
 variable {ok : Allowed} {g : Guarantee} {self : PID}
 
@@ -440,7 +461,7 @@ private theorem callback_returns {α : Type 1} {history : List Event} {returns :
   · exact .error fun _ found => by cases found
 
 /-- Handling a message the server may handle, traced, from a history the
-invariant holds at for its state, where a call was received last. -/
+invariant holds at for its state, where a call or a cast was received last. -/
 private theorem handle_traced (keeps : TracedKeeps ok g self callbacks invariant) (dispatcher : Dispatcher)
     {server : Server} (same : server.callbacks = callbacks) {next : Term → Action → Result}
     (rest : ∀ history state action, invariant history state → TracedDelivers ok self action →
@@ -450,7 +471,7 @@ private theorem handle_traced (keeps : TracedKeeps ok g self callbacks invariant
         ∀ target, ok.receives target (.tuple #[tag, reply]))
     (sender : Sender) {message : Term} {history : List Event} (holding : invariant history server.state)
     (delivered : ok.receives self message)
-    (origin : IsCall message → ∃ earlier, history = .receive self sender message :: earlier ∧
+    (origin : IsCall message ∨ IsCast message → ∃ earlier, history = .receive self sender message :: earlier ∧
       invariant earlier server.state)
     (systemReplies : ∀ caller reason to tag, message = .tuple #[.atom "system", caller,
       .tuple #[.atom "terminate", reason]] → caller = .tuple #[to, tag] → ∀ target,
@@ -476,16 +497,17 @@ private theorem handle_traced (keeps : TracedKeeps ok g self callbacks invariant
     · exact (terminate_traced keeps dispatcher same _ _ _ _).toTraced
     · exact info
   · rename_i caller request
-    obtain ⟨earlier, rfl, holding'⟩ := origin ⟨_, _, rfl⟩
+    obtain ⟨earlier, rfl, holding'⟩ := origin (.inl ⟨_, _, rfl⟩)
     refine run_traced keeps dispatcher same (callback_returns fun handleCall found => ?_)
       fun _ _ returned => called_traced keeps dispatcher same rest _
         (fun reply to tag shape => replies _ _ reply to tag delivered shape) returned
     rw [same] at found
     exact keeps.call _ found _ _ _ _ _ holding' delivered
-  · refine run_traced keeps dispatcher same (callback_returns fun handleCast found => ?_)
+  · obtain ⟨earlier, rfl, holding'⟩ := origin (.inr ⟨_, rfl⟩)
+    refine run_traced keeps dispatcher same (callback_returns fun handleCast found => ?_)
       fun _ _ returned => replied_traced keeps dispatcher same rest returned
     rw [same] at found
-    exact keeps.cast _ found _ _ _ holding delivered
+    exact keeps.cast _ found _ _ _ _ holding' delivered
   · exact info
 
 /-- An action of the server loop, traced. -/
@@ -526,9 +548,11 @@ private theorem act_traced (keeps : TracedKeeps ok g self callbacks invariant) (
     · cases selected
       exact received sender message allowed
     · exact handle_traced keeps dispatcher same rest replies _ (keeps.stable _ _ _ holding rfl) delivers
-        (fun ⟨_, _, called⟩ => by cases called) fun _ _ _ _ found => by cases found
+        (fun found => by rcases found with ⟨_, _, called⟩ | ⟨_, called⟩ <;> cases called)
+        fun _ _ _ _ found => by cases found
   | message message =>
-    exact handle_traced keeps dispatcher same rest replies _ holding delivers.1 (fun called => absurd called delivers.2)
+    exact handle_traced keeps dispatcher same rest replies _ holding delivers.1
+      (fun found => found.elim (absurd · delivers.2.1) (absurd · delivers.2.2))
       fun caller reason to tag shape => by subst shape; exact systemReplies _ _ _ _ delivers.1
   | «continue» continuation =>
     refine run_traced keeps dispatcher same (callback_returns fun handleContinue found => ?_)
@@ -750,6 +774,11 @@ continues or stops with, at the history it returns at. -/
   (∀ state, returned = .tuple #[.atom "ok", state] → invariant history state) ∧
   ∀ reason state, returned = .tuple #[.atom "stop", reason, state] → invariant history state
 
+theorem TurnReturn.continue {invariant : List Event → Term → Prop} {history : List Event} {state : Term}
+    (holding : invariant history state) : TurnReturn invariant history (.tuple #[.atom "ok", state]) :=
+  ⟨fun _ same => by simp only [Term.tuple.injEq, List.cons.injEq, Array.mk.injEq] at same; exact same.2.1 ▸ holding,
+    fun _ _ same => by simp at same⟩
+
 /-- A client that keeps `invariant` of its own history and state: it may
 record any state, carries between its turns exactly the states the invariant
 holds of with the turns it has left, each turn's start satisfies `g` and
@@ -770,6 +799,17 @@ structure TracedKeeps (ok : Allowed) (g : Guarantee) (processId : PID) (callback
   init : Result.Returns ok g processId [] invariant (fun _ _ => True) (Client.init callbacks servers argument)
   takes : ∀ found, callbacks.«turn/1» = some found → ∀ history state, invariant history state →
     Result.Returns ok g processId history (TurnReturn invariant) (fun _ _ => True) (found state)
+
+/-- A turn that returns an atom neither continues nor stops with a state. -/
+theorem TurnReturn.atom {invariant : List Event → Term → Prop} {history : List Event} {name : String} :
+    TurnReturn invariant history (.atom name) :=
+  ⟨fun _ same => (by cases same), fun _ _ same => (by cases same)⟩
+
+/-- A turn that stops with a state the invariant holds of. -/
+theorem TurnReturn.stop {invariant : List Event → Term → Prop} {history : List Event} {reason state : Term}
+    (holding : invariant history state) : TurnReturn invariant history (.tuple #[.atom "stop", reason, state]) :=
+  ⟨fun _ same => by simp at same,
+    fun _ _ same => by simp only [Term.tuple.injEq, List.cons.injEq, Array.mk.injEq] at same; exact same.2.2.1 ▸ holding⟩
 
 private theorem exit_traced {callbacks : Callbacks} {servers argument : Term} {invariant : List Event → Term → Prop}
     (keeps : TracedKeeps ok g self callbacks servers argument invariant) {history : List Event} {state : Term}
@@ -992,5 +1032,147 @@ theorem root_run_traced (neutral : ∀ history event, sendsMessage event = false
     (∀ processId, g.Valid processId (ownHistory processId events.reverse)) ∧ Causal events.reverse :=
   Run.traced (root_traced neutral dispatcher servers roles turns instances publishes serving clients)
     (root_starts dispatcher servers roles turns instances publishes) (fun _ found => by cases found) run
+
+end Lynx.Servers
+
+namespace Lynx.Servers.Client
+
+open Lynx Lynx.Concurrent
+
+attribute [local instance high] Concurrent.Kernel.pidBEq
+
+/-- An event of a client that carries a state (`Lynx.Servers.clientCarried`):
+a turn of its loop starting with it, or its record as the client ends. A turn
+of a server's loop, which starts with `{State, Action}`, has the same shape,
+so guarantees about clients' states say which processes are clients. -/
+@[expose] def Carries (self : PID) (event : Event) (state : Term) : Prop :=
+  (∃ fuel remaining reply, event = .request self (.iterate fuel (.tuple #[remaining, state])) (some reply)) ∨
+  ∃ recorded reply, event = .request self (.record recorded) (some reply) ∧ clientState recorded = state
+
+/-- The own events of an event that carries a state are that event. -/
+theorem Carries.own {self : PID} {event : Event} {state : Term} (carries : Carries self event state) :
+    event.own self = [event] := by
+  rcases carries with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, -⟩ <;> simp [Event.own, Request.isPersistentAwait]
+
+/-- An event that carries a state sends nothing. -/
+theorem Carries.not_sends {self : PID} {event : Event} {state message : Term} (carries : Carries self event state) :
+    ¬Sends self event message := by
+  intro sends
+  have := GenServer.sendsMessage_of_sends sends
+  rcases carries with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, -⟩ <;> simp [GenServer.sendsMessage] at this
+
+/-- The state a client last carried at a point of a run was carried by an
+event of its own history. -/
+theorem clientCarried_occurs {self : PID} {state : Term} {past : List Event}
+    (found : clientCarried self past = some state) :
+    ∃ event before, Occurs (ownHistory self past) event before ∧ Carries self event state := by
+  have split : ∃ later event earlier, past = later ++ event :: earlier ∧ Carries self event state := by
+    fun_induction clientCarried self past
+    all_goals first
+      | (cases found; done)
+      | (rename_i ih
+         obtain ⟨later, event, earlier, rfl, carries⟩ := ih found
+         exact ⟨_ :: later, event, earlier, rfl, carries⟩)
+      | (simp only [Option.some.injEq] at found
+         subst found
+         rename_i same
+         rw [Concurrent.Kernel.pidEq_iff] at same
+         subst same
+         first
+           | exact ⟨[], _, _, rfl, .inl ⟨_, _, _, rfl⟩⟩
+           | exact ⟨[], _, _, rfl, .inr ⟨_, _, rfl, rfl⟩⟩)
+  obtain ⟨later, event, earlier, split, carries⟩ := split
+  obtain ⟨before, occurs⟩ := own_occurs split (by rw [carries.own]; exact List.mem_singleton_self _)
+  exact ⟨event, before, occurs, carries⟩
+
+end Lynx.Servers.Client
+
+namespace Lynx.Concurrent
+
+open Lynx Lynx.Servers
+
+attribute [local instance high] Kernel.pidBEq
+
+/-- A guarantee stated by what each process sends and carries: every message
+an event of `pid` delivers satisfies `sends pid before`, and every state it
+carries as a client (`Lynx.Servers.Client.Carries`) satisfies
+`carries pid before`, at its own history `before`. Its loops carry what
+`iterates` holds of. It is stated here, with the servers and clients whose
+states it reads, though its namespace is the concurrency model's. -/
+@[expose] def Guarantee.ofSends (sends carries iterates : PID → List Event → Term → Prop) : Guarantee where
+  holds pid before event := (∀ message, Sends pid event message → sends pid before message) ∧
+    ∀ state, Client.Carries pid event state → carries pid before state
+  iterates := iterates
+
+variable {sends carries iterates : PID → List Event → Term → Prop}
+
+/-- A send satisfies a guarantee by what processes send when its message does. -/
+@[simp] theorem Guarantee.ofSends_send {pid target : PID} {before : List Event} {message : Term} :
+    (Guarantee.ofSends sends carries iterates).holds pid before (.send pid target message) ↔ sends pid before message := by
+  refine ⟨fun holds => holds.1 _ (.inl ⟨_, rfl⟩), fun holds => ⟨fun sent found => ?_, fun _ found => ?_⟩⟩
+  · rcases found with ⟨_, same⟩ | ⟨_, _, _, same, -⟩ <;> cases same
+    exact holds
+  · rcases found with ⟨_, _, _, same⟩ | ⟨_, _, same, -⟩ <;> cases same
+
+/-- An event that sends nothing satisfies a guarantee by what processes send,
+when the states it carries do. -/
+theorem Guarantee.ofSends_silent {pid : PID} {before : List Event} {event : Event}
+    (silent : GenServer.sendsMessage event = false)
+    (carried : ∀ state, Client.Carries pid event state → carries pid before state) :
+    (Guarantee.ofSends sends carries iterates).holds pid before event :=
+  ⟨fun _ found => absurd (GenServer.sendsMessage_of_sends found) (by simp [silent]), carried⟩
+
+/-- An event that neither sends nor carries a state satisfies a guarantee by
+what processes send. -/
+theorem Guarantee.ofSends_quiet {pid : PID} {before : List Event} {event : Event}
+    (quiet : GenServer.quietEvent event = true) : (Guarantee.ofSends sends carries iterates).holds pid before event := by
+  simp only [GenServer.quietEvent, Bool.and_eq_true, Bool.not_eq_true'] at quiet
+  refine Guarantee.ofSends_silent quiet.1 fun _ found => ?_
+  rcases found with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, -⟩ <;> simp [GenServer.carriesState] at quiet
+
+/-- A turn of a loop satisfies a guarantee by what processes send when the
+state it carries does. -/
+@[simp] theorem Guarantee.ofSends_iterate {pid : PID} {before : List Event} {fuel : Nat} {remaining state reply : Term} :
+    (Guarantee.ofSends sends carries iterates).holds pid before
+      (.request pid (.iterate fuel (.tuple #[remaining, state])) (some reply)) ↔ carries pid before state := by
+  refine ⟨fun holds => holds.2 _ (.inl ⟨_, _, _, rfl⟩), fun holds => Guarantee.ofSends_silent rfl fun _ found => ?_⟩
+  rcases found with ⟨_, _, _, same⟩ | ⟨_, _, same, -⟩ <;> cases same
+  exact holds
+
+/-- A record satisfies a guarantee by what processes send when the state a
+client ends with does. -/
+@[simp] theorem Guarantee.ofSends_record {pid : PID} {before : List Event} {recorded reply : Term} :
+    (Guarantee.ofSends sends carries iterates).holds pid before (.request pid (.record recorded) (some reply)) ↔
+      carries pid before (clientState recorded) := by
+  refine ⟨fun holds => holds.2 _ (.inr ⟨_, _, rfl, rfl⟩), fun holds => Guarantee.ofSends_silent rfl fun _ found => ?_⟩
+  rcases found with ⟨_, _, _, same⟩ | ⟨_, _, same, rfl⟩ <;> cases same
+  exact holds
+
+end Lynx.Concurrent
+
+namespace Lynx.Servers
+
+open Lynx Lynx.Concurrent
+
+/-- A law's `always:` over the root of its servers and clients holds when it
+holds at every point of a run where every process kept its guarantee and
+received only messages delivered earlier. -/
+theorem always_of_traced {ok : Allowed} {g : Guarantee}
+    (neutral : ∀ history event, GenServer.sendsMessage event = false → g.holds [] history event)
+    (dispatcher : Dispatcher) (servers : List Server) (roles : List Role) (turns instances : Nat) (publishes : Bool)
+    (serving : ∀ index server, servers[index]? = some server → ∀ tag parent ancestors,
+      Result.Traced ok g [index + 1] none []
+        (GenServer.server dispatcher server.module
+          { server.callbacks with publishes := publishes, histories := false, collector := none }
+          server.argument [] tag parent ancestors))
+    (clients : ∀ role ∈ roles, ∀ index, servers.length < index → index ≤ servers.length + roles.length * instances →
+      ∀ started, Result.Traced ok g [index] none [] (Client.run role.callbacks started role.argument turns false))
+    {names roleNames : List Term} {checks : List (Term → Term → Except Exception Term)}
+    (holds : ∀ past, (∀ pid, g.Valid pid (ownHistory pid past)) → Causal past →
+      holdsAlways names roleNames instances checks past = true) :
+    always names roleNames instances checks (root dispatcher servers roles turns instances publishes) :=
+  fun _ _ _ run =>
+    let ⟨valid, causal⟩ := root_run_traced neutral dispatcher servers roles turns instances publishes serving clients run
+    holds _ valid causal
 
 end Lynx.Servers
