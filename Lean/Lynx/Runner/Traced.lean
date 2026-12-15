@@ -5,7 +5,7 @@ public import Lynx.Servers.Traced
 public import Lynx.Modules.Erlang.erlang
 public import Lynx.Modules.Erlang.maps
 
-/-! `lynx_traced`, which steps through code judged by `Lynx.Result.Returns`.
+/-! `lynx_traced`, which steps through code judged by `Lynx.Concurrent.Always.Returns`.
 
 It depends on Lean's elaborator, so it lives with the runner rather than in
 `Lynx`, as `lynx_check` does. Proofs import it themselves: the runner's
@@ -16,21 +16,21 @@ namespace Lynx.Concurrent
 
 open Lean Meta Elab Tactic
 
-/-- Step through code judged by `Lynx.Result.Returns`: evaluate its pure
+/-- Step through code judged by `Lynx.Concurrent.Always.Returns`: evaluate its pure
 steps by simplification, with the given lemmas, follow each effect by its
 rule, and split on what it matches, until each goal is an obligation of a
 step: what `ok` allows a process to receive or record, what the guarantee
 says of an event, what the code returns or raises, or a computation the
 tactic cannot step through, such as a call of a recursive function, which a
-lemma about it handles with `Lynx.Result.Returns.bind`.
+lemma about it handles with `Lynx.Concurrent.Always.Returns.bind`.
 
     lynx_traced [Elixir.MyServer.«helper/1», found] using [helper_returns]
 
 A computation it cannot step through, alone or followed by more code, is
 judged by the first lemma after `using` that applies, or else by the lemmas
-of `GenServer.call/3` with timeout `infinity` (`Lynx.Servers.GenServer.call_returns`),
-`GenServer.reply/2` (`Lynx.Servers.GenServer.reply_returns`) and the loop's
-replies (`Lynx.Servers.GenServer.respond_returns`): its continuation goes on
+of `GenServer.call/3` with timeout `infinity` (`Lynx.Concurrent.Always.call_returns`),
+`GenServer.reply/2` (`Lynx.Concurrent.Always.reply_returns`) and the loop's
+replies (`Lynx.Concurrent.Always.respond_returns`): its continuation goes on
 from what the lemma returns, what the lemma assumes and what it raises are
 left as obligations, and what it returns is named `lynx_returned`.
 Reading the environment binds the current pid to the process judged. After a
@@ -41,10 +41,10 @@ substitute in turn. -/
 syntax (name := tracedTactic) "lynx_traced" (" [" Lean.Parser.Tactic.simpLemma,* "]")?
   (" using " "[" term,* "]")? : tactic
 
-/-- The computation a `Lynx.Result.Returns` goal judges, if it is one. -/
+/-- The computation a `Lynx.Concurrent.Always.Returns` goal judges, if it is one. -/
 private meta def judged? (goal : MVarId) : MetaM (Option Expr) := do
   let target ← whnfR (← instantiateMVars (← goal.getType))
-  unless target.isAppOf `Lynx.Result.Returns do return none
+  unless target.isAppOf `Lynx.Concurrent.Always.Returns do return none
   return target.getAppArgs.back?
 
 private meta def lemmas : List Name :=
@@ -62,7 +62,7 @@ private meta def lemmas : List Name :=
     ``Lynx.ReceiveTimeout.ofTerm, ``Lynx.Except.ok_bind, ``Lynx.Except.error_bind,
     ``Lynx.Except.pure_eq_ok, ``Lynx.Except.throw_eq_error, ``Lynx.Result.throw_eq,
     -- The history after a request.
-    ``Lynx.Concurrent.ownAfter, ``Lynx.Concurrent.Event.own, ``beq_self_eq_true, ``Request.isPersistentAwait,
+    ``Lynx.Concurrent.Always.ownAfter, ``Lynx.Concurrent.Event.own, ``beq_self_eq_true, ``Request.isPersistentAwait,
     ``Bool.not_false, ``Bool.and_self, ``ite_true, ``List.reverse_singleton, ``List.singleton_append,
     -- Sends unfold to the cases of their destination.
     `Erlang.erlang.«send/2».eq_def, `Lynx.Term.sendElsewhere.eq_def]
@@ -183,27 +183,27 @@ private meta def tryOn (goal : MVarId) (tactic : TacticM Unit) : TacticM (Option
     let computation ← goal.withContext (whnfR (← instantiateMVars computation))
     let step : Option (TacticM Unit) :=
       if computation.isAppOf `Lynx.Result.ok then
-        some do evalTactic (← `(tactic| apply Lynx.Result.Returns.ok))
+        some do evalTactic (← `(tactic| apply Lynx.Concurrent.Always.Returns.ok))
       else if computation.isAppOf `Lynx.Result.error then
-        some do evalTactic (← `(tactic| apply Lynx.Result.Returns.error))
+        some do evalTactic (← `(tactic| apply Lynx.Concurrent.Always.Returns.error))
       else if computation.isAppOf `Lynx.Result.get then
         -- The current pid is the process's own, which stays as it is named.
-        some do evalTactic (← `(tactic| refine Lynx.Result.Returns.get fun _ same _ => ?_ <;>
+        some do evalTactic (← `(tactic| refine Lynx.Concurrent.Always.Returns.get fun _ same _ => ?_ <;>
           ((try rw [same] at *) <;> try clear same)))
       else if computation.isAppOf `Lynx.Result.send then
-        some do evalTactic (← `(tactic| refine Lynx.Result.Returns.send ?_ ?_ ?_))
+        some do evalTactic (← `(tactic| refine Lynx.Concurrent.Always.Returns.send ?_ ?_ ?_))
       else if computation.isAppOf `Lynx.Result.set then
-        some do evalTactic (← `(tactic| refine Lynx.Result.Returns.set ?_ ?_))
+        some do evalTactic (← `(tactic| refine Lynx.Concurrent.Always.Returns.set ?_ ?_))
       else if computation.isAppOf `Lynx.Result.receive then
         -- A message received selects a clause, and a timeout goes on with none.
-        some do evalTactic (← `(tactic| refine Lynx.Result.Returns.receive ?_
+        some do evalTactic (← `(tactic| refine Lynx.Concurrent.Always.Returns.receive ?_
           (fun _ _ _ _ same _ $(mkIdent `lynx_selected):ident => ?_) ?_ ?_ <;>
           ((try rw [same] at *) <;> try clear same)))
       else if computation.isAppOf `Lynx.Result.request then
         -- The continuation goes on after the request's event, or from the
         -- history before it when the request may defer its reply, which a
         -- request answered at once does not.
-        some do evalTactic (← `(tactic| refine Lynx.Result.Returns.request ?_ ?_ ?_ ?_
+        some do evalTactic (← `(tactic| refine Lynx.Concurrent.Always.Returns.request ?_ ?_ ?_ ?_
           fun _ $(mkIdent `lynx_history):ident same => ?_
           <;> try ((rcases same with ⟨same, defers⟩ | same) <;> subst $(mkIdent `lynx_history):ident)
           <;> try (simp only [Lynx.Request.defers, Bool.false_eq_true] at defers)))
@@ -241,15 +241,15 @@ private meta def tryOn (goal : MVarId) (tactic : TacticM Unit) : TacticM (Option
     -- A computation it cannot step through is judged by a lemma about it:
     -- the proof's own, then those of calls and replies.
     let defaults : Array (TSyntax `term) := #[
-      ← `(Lynx.Servers.GenServer.call_returns ?_ _ _ _ ?_ ?_),
-      ← `(Lynx.Servers.GenServer.reply_returns _ _ _ ?_ ?_ ?_),
-      ← `(Lynx.Servers.GenServer.respond_returns _ _ _ ?_ ?_)]
+      ← `(Lynx.Concurrent.Always.call_returns ?_ _ _ _ ?_ ?_),
+      ← `(Lynx.Concurrent.Always.reply_returns _ _ _ ?_ ?_ ?_),
+      ← `(Lynx.Concurrent.Always.respond_returns _ _ _ ?_ ?_)]
     let mut judged := false
     for lemma in byLemmas ++ defaults do
       let rule ← `(tactic| first
-        | refine Lynx.Result.Returns.bind (Lynx.Result.Returns.weaken $lemma (fun _ _ found => found) ?_)
+        | refine Lynx.Concurrent.Always.Returns.bind (Lynx.Concurrent.Always.Returns.weaken $lemma (fun _ _ found => found) ?_)
             fun _ _ $(mkIdent `lynx_returned):ident => ?_
-        | refine Lynx.Result.Returns.weaken $lemma ?_ ?_)
+        | refine Lynx.Concurrent.Always.Returns.weaken $lemma ?_ ?_)
       if let some goals ← tryOn goal (evalTactic rule) then
         for found in goals do
           if (← found.withContext (judged? found)).isSome then pending := pending ++ [found]
@@ -293,16 +293,16 @@ private meta def tryOn (goal : MVarId) (tactic : TacticM Unit) : TacticM (Option
     | (intro _ _ _ found; cases found; done)
     | (intros; trivial)
     | (simp only [Lynx.Concurrent.Event.own, beq_self_eq_true, Request.isPersistentAwait, Bool.not_false,
-        Bool.and_self, ite_true, Lynx.Concurrent.Guarantee.Holds, and_true, Lynx.Concurrent.ownAfter,
+        Bool.and_self, ite_true, Lynx.Concurrent.Always.Guarantee.Holds, and_true, Lynx.Concurrent.Always.ownAfter,
         List.reverse_singleton, List.singleton_append]; done))
   -- Obligations of requests are stated as what the guarantee says of their event.
   let normalize ← `(tactic| (intros; simp only [Lynx.Concurrent.Event.own, beq_self_eq_true,
-    Request.isPersistentAwait, Bool.not_false, Bool.and_self, ite_true, Lynx.Concurrent.Guarantee.Holds, and_true]))
+    Request.isPersistentAwait, Bool.not_false, Bool.and_self, ite_true, Lynx.Concurrent.Always.Guarantee.Holds, and_true]))
   let mut left := #[]
   for goal in residual do
     if let some [] ← tryOn goal (evalTactic settled) then continue
     let target ← instantiateMVars (← goal.getType)
-    if target.isForall && (target.find? (·.isConstOf `Lynx.Concurrent.Guarantee.Holds)).isSome then
+    if target.isForall && (target.find? (·.isConstOf `Lynx.Concurrent.Always.Guarantee.Holds)).isSome then
       if let some goals ← tryOn goal (evalTactic normalize) then
         left := left ++ goals.toArray
         continue

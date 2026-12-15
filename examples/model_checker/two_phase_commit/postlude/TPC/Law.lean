@@ -11,7 +11,7 @@ carries `committed` while another carries `aborted`. -/
 
 namespace TPC
 
-open Lynx Lynx.Concurrent Lynx.Servers Lynx.Servers.GenServer
+open Lynx Lynx.Concurrent Lynx.Servers Lynx.Servers.GenServer Lynx.Concurrent.Always
 
 /-- At every point of every run of the law's root, the law's `always:` holds. -/
 theorem always_root {dispatcher : Dispatcher} (turns : Nat) (instances : Term) :
@@ -20,7 +20,7 @@ theorem always_root {dispatcher : Dispatcher} (turns : Nat) (instances : Term) :
       (Lynx.Servers.root dispatcher
         [Lynx.Servers.Server.mk (.atom "tm") (.atom "Elixir.TransactionManager") (tmCallbacks dispatcher) instances]
         [Role.mk (.atom "rms") (rmCallbacks dispatcher) (.atom "nil")] turns (count instances) true) := by
-  refine always_of_traced (ok := okAll) (g := lawGuarantee instances) (fun _ _ silent => Guarantee.ofSends_silent silent
+  refine Always.of_traced (ok := okAll) (g := lawGuarantee instances) (fun _ _ silent => Guarantee.ofSends_silent silent
     fun _ _ isRM => absurd isRM (by rintro ⟨_, same, -⟩; simp at same)) dispatcher _ _ turns _ true
     (fun index server found tag parent ancestors => ?_) (fun role mem index above below started => ?_)
     fun past valid causal _ => holds_of_consistent instances past fun a b stateA stateB ra rb carriedA committed

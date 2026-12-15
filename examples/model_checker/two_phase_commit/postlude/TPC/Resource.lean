@@ -12,7 +12,7 @@ neither prepared nor carried another state. -/
 
 namespace TPC
 
-open Lynx Lynx.Concurrent Lynx.Servers Lynx.Servers.GenServer
+open Lynx Lynx.Concurrent Lynx.Servers Lynx.Servers.GenServer Lynx.Concurrent.Always
 
 /-- A resource manager's state, given its own history. -/
 def RMInvariant (self : PID) (history : List Event) (state : Term) : Prop :=
@@ -56,7 +56,7 @@ theorem rm_moved {history : List Event} {entries : List (Term × Term)} {tm : Te
 
 theorem turn_returns (isRM : IsRM instances self) (dispatcher : Dispatcher) (state : Term) {history : List Event}
     (holding : RMInvariant self history state) :
-    Result.Returns okAll (lawGuarantee instances) self history (Client.TurnReturn (RMInvariant self)) (fun _ _ => True)
+    Returns okAll (lawGuarantee instances) self history (Client.TurnReturn (RMInvariant self)) (fun _ _ => True)
       (Elixir.ResourceManager.«turn/1» dispatcher state) := by
   have keep := holding
   obtain ⟨entries, tm, current, rfl, tms, currents, carried, working⟩ := holding
@@ -96,7 +96,7 @@ theorem carriedOk_cons {history : List Event} {event : Event} {state : Term} (ca
 
 /-- A resource manager's callbacks keep its invariant. -/
 theorem rm_keeps (isRM : IsRM instances self) (dispatcher : Dispatcher) (servers argument : Term) :
-    Client.TracedKeeps okAll (lawGuarantee instances) self (rmCallbacks dispatcher) servers argument (RMInvariant self) where
+    Client.Keeps okAll (lawGuarantee instances) self (rmCallbacks dispatcher) servers argument (RMInvariant self) where
   records _ := trivial
   carries history argument := ⟨fun found => found.2 isRM, fun found => ⟨fun same => absurd same (rm_not_tm isRM),
     fun _ => found⟩⟩
@@ -113,7 +113,7 @@ theorem rm_keeps (isRM : IsRM instances self) (dispatcher : Dispatcher) (servers
     exact Guarantee.ofSends_record.mpr fun _ => carried
   init := by
     unfold Client.init rmCallbacks
-    refine Result.Returns.ofExcept (fun value returned => ?_) fun _ _ => trivial
+    refine Returns.ofExcept (fun value returned => ?_) fun _ _ => trivial
     unfold Elixir.ResourceManager.«init/2» at returned
     dsimp only at returned
     split at returned
@@ -127,7 +127,7 @@ theorem rm_keeps (isRM : IsRM instances self) (dispatcher : Dispatcher) (servers
 
 /-- A resource manager's process, as the law starts it, traced. -/
 theorem rm_traced (isRM : IsRM instances self) (dispatcher : Dispatcher) (servers argument : Term) (turns : Nat) :
-    Result.Traced okAll (lawGuarantee instances) self none [] (Client.run (rmCallbacks dispatcher) servers argument turns) :=
-  Client.run_traced (rm_keeps isRM dispatcher servers argument) turns
+    Traced okAll (lawGuarantee instances) self none [] (Client.run (rmCallbacks dispatcher) servers argument turns) :=
+  Client.traced (rm_keeps isRM dispatcher servers argument) turns
 
 end TPC

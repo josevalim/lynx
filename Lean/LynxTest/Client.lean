@@ -18,7 +18,7 @@ import all Init.Data.Ord.String
 the budget of turns, exiting `normal` once it is used. -/
 
 namespace LynxTest.Client
-open Lynx Lynx.Servers Erlang.erlang
+open Lynx Lynx.Servers Erlang.erlang Lynx.Concurrent.Always
 
 /-- Accept exactly one outcome, for proofs over every schedule. -/
 private def only (expected : Outcome Term) (actual : Outcome Term) : Bool :=

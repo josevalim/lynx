@@ -3,12 +3,12 @@ module
 import Lynx
 import Lynx.Runner.Traced
 
-/-! `lynx_traced` steps through code judged by `Lynx.Result.Returns`, and
+/-! `lynx_traced` steps through code judged by `Lynx.Concurrent.Always.Returns`, and
 leaves only the obligations of its steps. -/
 
 namespace LynxTest.Traced
 
-open Lynx Lynx.Concurrent
+open Lynx Lynx.Concurrent Lynx.Concurrent.Always
 
 private def anything : Allowed := .ofRecords fun _ _ => True
 
@@ -28,7 +28,7 @@ private def echo (dispatcher : Dispatcher) (count : Int) : Result := do
 -- message matched, leaving what the guarantee says of each send and receive,
 -- and what each clause returns.
 example (dispatcher : Dispatcher) (self : PID) (count : Int) (positive : 0 < count) :
-    Result.Returns anything pings self []
+    Returns anything pings self []
       (fun history value => (value = .atom "pong" ∧
         ∃ sender, history = [.receive self sender (.atom "ping"), .send self self (.atom "ping")]) ∨
         value = .atom "timeout") (fun _ _ => True) (echo dispatcher count) := by
@@ -49,7 +49,7 @@ private def pingAll (dispatcher : Dispatcher) : Term → Result
   | _ => pure (.atom "ok")
 
 private theorem pingAll_returns (dispatcher : Dispatcher) (self : PID) (pids : Term) :
-    ∀ history, Result.Returns anything pings self history (fun _ value => value = .atom "ok") (fun _ _ => True)
+    ∀ history, Returns anything pings self history (fun _ value => value = .atom "ok") (fun _ _ => True)
       (pingAll dispatcher pids) := by
   induction pids with
   | cons head rest _ ih =>
@@ -61,7 +61,7 @@ private theorem pingAll_returns (dispatcher : Dispatcher) (self : PID) (pids : T
 -- A recursive call is judged by a lemma about it, and what follows goes on
 -- from what the lemma says it returns.
 example (dispatcher : Dispatcher) (self : PID) (pids : Term) :
-    Result.Returns anything pings self [] (fun _ value => value = Term.atom "done") (fun _ _ => True)
+    Returns anything pings self [] (fun _ value => value = Term.atom "done") (fun _ _ => True)
       (do
         let _ ← pingAll dispatcher pids
         pure (Term.atom "done") : Result) := by

@@ -12,7 +12,7 @@ its outcome says which outcomes it sent so far. -/
 
 namespace TPC
 
-open Lynx Lynx.Concurrent Lynx.Servers Lynx.Servers.GenServer
+open Lynx Lynx.Concurrent Lynx.Servers Lynx.Servers.GenServer Lynx.Concurrent.Always
 
 /-- What the transaction manager's outcome says of the outcomes it sent. -/
 def Decided (instances : Term) (history : List Event) (decision : Term) : Prop :=
@@ -34,7 +34,7 @@ def okAll : Allowed := .ofRecords (fun _ _ => True)
 /-- What the transaction manager carries between the turns of its loop. -/
 def tmIterates (instances : Term) (_ : PID) (history : List Event) (argument : Term) : Prop :=
   ∃ state action, argument = .tuple #[state, action.toTerm] ∧ TMInvariant instances history state ∧
-    TracedDelivers okAll [1] action
+    Server.Delivers okAll [1] action
 
 variable {instances : Term} {rmIterates : PID → List Event → Term → Prop}
 
@@ -186,7 +186,7 @@ theorem sendAll_returns {dispatcher : Dispatcher} (name : String) (keeps : List 
     (step : ∀ history event, keeps history → (∀ message, Sends [1] event message → message = outcome name) →
       (tmGuarantee instances rmIterates).holds [1] history event ∧ keeps (event :: history)) :
     ∀ (pids : Term) {history : List Event}, keeps history →
-      Result.Returns okAll (tmGuarantee instances rmIterates) [1] history (fun history' _ => keeps history')
+      Returns okAll (tmGuarantee instances rmIterates) [1] history (fun history' _ => keeps history')
         (fun history' exception => keeps history' ∧ ∀ value, exception ≠ .throw value)
         (Elixir.TransactionManager.«send_all/2» dispatcher pids (.atom name)) := by
   intro pids
@@ -195,7 +195,7 @@ theorem sendAll_returns {dispatcher : Dispatcher} (name : String) (keeps : List 
   | cons pid rest _ ih =>
     intro history holding
     unfold Elixir.TransactionManager.«send_all/2»
-    refine Result.Returns.bind (Result.Returns.weaken (send_returns dispatcher pid (outcome name) (fun _ _ => trivial)
+    refine Returns.bind (Returns.weaken (send_returns dispatcher pid (outcome name) (fun _ _ => trivial)
       fun event sent => (step _ _ holding fun _ found => SendEvent.sends sent found).1)
       (fun history' _ found => ?_) fun history' _ raised => ?_) fun history' _ holding' => ih holding'
     · obtain ⟨event, sent, rfl⟩ := found
@@ -210,12 +210,12 @@ theorem decide_returns {dispatcher : Dispatcher} {history : List Event} {entries
     {pids : List Term} (name : String) (rms : Term.mapLookup entries (.atom "rms") = some instances)
     (listed : Term.mapLookup entries (.atom "prepared") = some (Term.list pids)) (nodup : pids.Nodup)
     (received : ∀ pid ∈ pids, ReceivedIn [1] (prepared pid) history) (decided : Decided instances history (.atom name)) :
-    Result.Returns okAll (tmGuarantee instances rmIterates) [1] history
-      (TracedInfoReturn okAll [1] (TMInvariant instances)) (Throwing (TracedInfoReturn okAll [1] (TMInvariant instances)))
+    Returns okAll (tmGuarantee instances rmIterates) [1] history
+      (Server.InfoReturn okAll [1] (TMInvariant instances)) (Throwing (Server.InfoReturn okAll [1] (TMInvariant instances)))
       (do
         let _ ← Elixir.TransactionManager.«send_all/2» dispatcher (Term.list pids) (.atom name)
         Result.ok (Term.tuple #[.atom "noreply", .map (Term.mapPut (.atom "outcome") (.atom name) entries)])) :=
-  Result.Returns.bind (Result.Returns.weaken
+  Returns.bind (Returns.weaken
     (sendAll_returns name (fun history => Decided instances history (.atom name) ∧
         ∀ pid ∈ pids, ReceivedIn [1] (prepared pid) history)
       (fun _ event kept only => ⟨tm_holds kept.1 (.outcome only), decided_cons kept.1 (.outcome only),
@@ -225,8 +225,8 @@ theorem decide_returns {dispatcher : Dispatcher} {history : List Event} {entries
 
 theorem handleInfo_returns {dispatcher : Dispatcher} (message state : Term) {history : List Event}
     (holding : TMInvariant instances history state) :
-    Result.Returns okAll (tmGuarantee instances rmIterates) [1] history (TracedInfoReturn okAll [1] (TMInvariant instances))
-      (Throwing (TracedInfoReturn okAll [1] (TMInvariant instances)))
+    Returns okAll (tmGuarantee instances rmIterates) [1] history (Server.InfoReturn okAll [1] (TMInvariant instances))
+      (Throwing (Server.InfoReturn okAll [1] (TMInvariant instances)))
       (Elixir.TransactionManager.«handle_info/2» dispatcher message state) := by
   have keep := holding
   obtain ⟨entries, pids, decision, rfl, rms, listed, outcomes, nodup, received, decided⟩ := holding
@@ -239,9 +239,9 @@ theorem handleInfo_returns {dispatcher : Dispatcher} (message state : Term) {his
 
 theorem handleCast_returns {dispatcher : Dispatcher} (request state : Term) {history : List Event} (sender : Sender)
     (holding : TMInvariant instances history state) :
-    Result.Returns okAll (tmGuarantee instances rmIterates) [1]
+    Returns okAll (tmGuarantee instances rmIterates) [1]
       (.receive [1] sender (.tuple #[.atom "$gen_cast", request]) :: history)
-      (TracedInfoReturn okAll [1] (TMInvariant instances)) (Throwing (TracedInfoReturn okAll [1] (TMInvariant instances)))
+      (Server.InfoReturn okAll [1] (TMInvariant instances)) (Throwing (Server.InfoReturn okAll [1] (TMInvariant instances)))
       (Elixir.TransactionManager.«handle_cast/2» dispatcher request state) := by
   have keep := tm_cons_any (event := .receive [1] sender (.tuple #[.atom "$gen_cast", request])) holding
     fun _ => .silent rfl
@@ -269,8 +269,8 @@ theorem timer_only {destination : PID} {message reply : Term} {duration : Nat} :
   exact delivers.2
 
 theorem init_returns {dispatcher : Dispatcher} :
-    Result.Returns okAll (tmGuarantee instances rmIterates) [1] [] (TracedInitReturn okAll [1] (TMInvariant instances))
-      (Throwing (TracedInitReturn okAll [1] (TMInvariant instances)))
+    Returns okAll (tmGuarantee instances rmIterates) [1] [] (Server.InitReturn okAll [1] (TMInvariant instances))
+      (Throwing (Server.InitReturn okAll [1] (TMInvariant instances)))
       (Elixir.TransactionManager.«init/1» dispatcher instances) := by
   have initial : TMInvariant instances []
       (.map [(.atom "rms", instances), (.atom "prepared", .nil), (.atom "outcome", .atom "nil")]) :=
@@ -300,7 +300,7 @@ theorem other_tagged {tag : Term} {name : String} (notOutcome : name ≠ "commit
 
 /-- The transaction manager's callbacks keep its invariant. -/
 theorem tm_keeps {dispatcher : Dispatcher} (publishes : Bool) :
-    TracedKeeps okAll (tmGuarantee instances rmIterates) [1]
+    Server.Keeps okAll (tmGuarantee instances rmIterates) [1]
       { tmCallbacks dispatcher with publishes, histories := false, collector := none } (TMInvariant instances) where
   allowed _ _ _ := trivial
   replies _ _ _ _ _ := trivial
@@ -323,7 +323,7 @@ theorem tm_keeps {dispatcher : Dispatcher} (publishes : Bool) :
     exact handleInfo_returns message state holding
 
 /-- The transaction manager's answers to its starter satisfy its guarantee. -/
-theorem tm_acks (starter : PID) : TracedAcks okAll (tmGuarantee instances rmIterates) [1] starter (TMInvariant instances) := by
+theorem tm_acks (starter : PID) : Server.Acks okAll (tmGuarantee instances rmIterates) [1] starter (TMInvariant instances) := by
   have answer : ∀ kind tag value decision, Agrees decision (.send [1] starter (.tuple #[.atom kind, tag, value])) :=
     fun _ _ _ _ => .other (fun _ found => SendEvent.sends (.inl ⟨_, rfl, rfl⟩) found)
       ⟨fun _ same => by simp [prepared] at same, by simp [outcome], by simp [outcome]⟩
@@ -337,9 +337,9 @@ theorem tm_acks (starter : PID) : TracedAcks okAll (tmGuarantee instances rmIter
 
 /-- The transaction manager's process, as the law starts it, traced. -/
 theorem tm_traced {dispatcher : Dispatcher} (publishes : Bool) (module : Term) (starter : PID) (tag parent ancestors : Term) :
-    Result.Traced okAll (tmGuarantee instances rmIterates) [1] none []
+    Traced okAll (tmGuarantee instances rmIterates) [1] none []
       (GenServer.server dispatcher module { tmCallbacks dispatcher with publishes, histories := false, collector := none }
         instances starter tag parent ancestors) :=
-  server_traced (tm_keeps publishes) dispatcher module instances init_returns starter (tm_acks starter) tag parent ancestors
+  Server.traced (tm_keeps publishes) dispatcher module instances init_returns starter (tm_acks starter) tag parent ancestors
 
 end TPC

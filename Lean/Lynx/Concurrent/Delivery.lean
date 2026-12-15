@@ -12,7 +12,7 @@ the mailbox, so every copy received was delivered by an event of its own.
 Messages the runtime makes rather than a process sends, `EXIT`, `DOWN` and
 the `ETS-TRANSFER` of a table to its heir, are left out. -/
 
-namespace Lynx.Concurrent
+namespace Lynx.Concurrent.Always
 
 open Lynx
 
@@ -30,7 +30,7 @@ sender's. -/
 /-- Whether an event delivers to `target` a message `p` holds of: a send, a
 monitor taken with a send, or a request that sends through an alias or
 starts a timer. -/
-@[expose] def Event.delivering (p : Term → Bool) (target : PID) : Event → Bool
+@[expose] def _root_.Lynx.Concurrent.Event.delivering (p : Term → Bool) (target : PID) : Event → Bool
   | .send _ receiver message => decide (receiver = target) && p message
   | .monitorSend _ receiver _ _ message => decide (receiver = target) && p message
   | .request _ (.sendAlias alias message) (some _) => decide (alias.dropLast = target) && p message
@@ -38,7 +38,7 @@ starts a timer. -/
   | _ => false
 
 /-- Whether an event is `target` receiving a message `p` holds of. -/
-@[expose] def Event.receiving (p : Term → Bool) (target : PID) : Event → Bool
+@[expose] def _root_.Lynx.Concurrent.Event.receiving (p : Term → Bool) (target : PID) : Event → Bool
   | .receive receiver _ message => decide (receiver = target) && p message
   | _ => false
 
@@ -51,13 +51,13 @@ starts a timer. -/
   history.countP (Event.receiving p target)
 
 /-- Whether a signal carries a message `p` holds of. -/
-private def Signal.carries (p : Term → Bool) : Signal → Bool
+private def _root_.Lynx.Concurrent.Signal.carries (p : Term → Bool) : Signal → Bool
   | .message sent => p sent
   | .aliasMessage _ sent => p sent
   | _ => false
 
 /-- The copies of messages `p` holds of that a record keeps, queued or handled. -/
-private def ProcessState.held (p : Term → Bool) (process : ProcessState) : Nat :=
+private def _root_.Lynx.Concurrent.ProcessState.held (p : Term → Bool) (process : ProcessState) : Nat :=
   process.queue.countP (fun entry => entry.signal.carries p) + process.mailbox.countP (fun mail => p mail.2)
 
 /-- The copies of messages `p` holds of that the records of `target` keep. -/
@@ -66,7 +66,7 @@ private def recordsHeld (p : Term → Bool) (records : List (PID × ProcessState
 
 /-- The copies of messages `p` holds of on their way to `target`: kept by its
 records, or by timers yet to fire. -/
-private def State.pending (p : Term → Bool) (state : State) (target : PID) : Nat :=
+private def _root_.Lynx.Concurrent.State.pending (p : Term → Bool) (state : State) (target : PID) : Nat :=
   recordsHeld p state.processes target +
     state.timers.countP (fun timer => decide (timer.destination = target) && p timer.message)
 
@@ -160,34 +160,34 @@ private theorem held_le_of_sublist {process process' : ProcessState} (queue : pr
 
 /-- How many more copies of messages `p` holds of a state keeps on their way
 to each target than another: at most `extra target`. -/
-private def State.Grows (p : Term → Bool) (state next : State) (extra : PID → Nat) : Prop :=
+private def _root_.Lynx.Concurrent.State.Grows (p : Term → Bool) (state next : State) (extra : PID → Nat) : Prop :=
   ∀ target, next.pending p target ≤ state.pending p target + extra target
 
-private theorem State.Grows.refl (state : State) : state.Grows p state fun _ => 0 := fun _ => by simp
+private theorem _root_.Lynx.Concurrent.State.Grows.refl (state : State) : state.Grows p state fun _ => 0 := fun _ => by simp
 
-private theorem State.Grows.trans {state middle next : State} {first second : PID → Nat}
+private theorem _root_.Lynx.Concurrent.State.Grows.trans {state middle next : State} {first second : PID → Nat}
     (grows : state.Grows p middle first) (grows' : middle.Grows p next second) :
     state.Grows p next fun target => first target + second target := fun target => by
   have := grows target; have := grows' target; dsimp only; omega
 
-private theorem State.Grows.weaken {state next : State} {extra extra' : PID → Nat} (grows : state.Grows p next extra)
+private theorem _root_.Lynx.Concurrent.State.Grows.weaken {state next : State} {extra extra' : PID → Nat} (grows : state.Grows p next extra)
     (less : ∀ target, extra target ≤ extra' target) : state.Grows p next extra' := fun target => by
   have := grows target; have := less target; omega
 
-private theorem State.pending_set (state : State) (processId : PID) (process : ProcessState) (target : PID) :
+private theorem _root_.Lynx.Concurrent.State.pending_set (state : State) (processId : PID) (process : ProcessState) (target : PID) :
     (state.set processId process).pending p target =
       (if processId = target then process.held p else recordsHeld p state.processes target) +
         state.timers.countP (fun timer => decide (timer.destination = target) && p timer.message) := by
   simp only [State.pending, State.set, recordsHeld_insertRecord]
 
-private theorem State.held_le_pending {state : State} {processId : PID} {process : ProcessState}
+private theorem _root_.Lynx.Concurrent.State.held_le_pending {state : State} {processId : PID} {process : ProcessState}
     (found : state.record processId = some process) : process.held p ≤ recordsHeld p state.processes processId := by
   simp only [State.record, Kernel.lookup_eq] at found
   exact held_le_recordsHeld found
 
 /-- Replacing a record with one keeping at most `more` more copies than the
 one it had, or than none. -/
-private theorem State.Grows.set {state : State} {processId : PID} {process : ProcessState} {more : Nat}
+private theorem _root_.Lynx.Concurrent.State.Grows.set {state : State} {processId : PID} {process : ProcessState} {more : Nat}
     (fewer : process.held p ≤ (state.process processId).held p + more) :
     state.Grows p (state.set processId process) fun target => if processId = target then more else 0 := by
   intro target
@@ -203,7 +203,7 @@ private theorem State.Grows.set {state : State} {processId : PID} {process : Pro
   · simp [same]
 
 /-- Changing a record so that it keeps at most `more` more copies. -/
-private theorem State.Grows.modify (state : State) (processId : PID) {change : ProcessState → ProcessState} {more : Nat}
+private theorem _root_.Lynx.Concurrent.State.Grows.modify (state : State) (processId : PID) {change : ProcessState → ProcessState} {more : Nat}
     (fewer : ∀ process, (change process).held p ≤ process.held p + more) :
     state.Grows p (state.modify processId change) fun target => if processId = target then more else 0 := by
   unfold State.modify
@@ -215,27 +215,27 @@ private theorem State.Grows.modify (state : State) (processId : PID) {change : P
   · exact (State.Grows.refl state).weaken fun _ => Nat.zero_le _
 
 /-- Changing a record so that it keeps no more copies. -/
-private theorem State.Grows.modify' (state : State) (processId : PID) {change : ProcessState → ProcessState}
+private theorem _root_.Lynx.Concurrent.State.Grows.modify' (state : State) (processId : PID) {change : ProcessState → ProcessState}
     (fewer : ∀ process, (change process).held p ≤ process.held p) :
     state.Grows p (state.modify processId change) fun _ => 0 :=
   (State.Grows.modify state processId (more := 0) fun process => by have := fewer process; omega).weaken
     fun target => by split <;> simp
 
 /-- Changing a record but its queue and mailbox. -/
-private theorem State.Grows.modify_keeps (state : State) (processId : PID) {change : ProcessState → ProcessState}
+private theorem _root_.Lynx.Concurrent.State.Grows.modify_keeps (state : State) (processId : PID) {change : ProcessState → ProcessState}
     (queue : ∀ process, (change process).queue = process.queue := by intros; rfl)
     (mailbox : ∀ process, (change process).mailbox = process.mailbox := by intros; rfl) :
     state.Grows p (state.modify processId change) fun _ => 0 :=
   State.Grows.modify' state processId fun process => by unfold ProcessState.held; rw [queue, mailbox]; exact Nat.le_refl _
 
-private theorem State.Grows.remove (state : State) (processId : PID) :
+private theorem _root_.Lynx.Concurrent.State.Grows.remove (state : State) (processId : PID) :
     state.Grows p (state.remove processId) fun _ => 0 := fun target => by
   unfold State.pending State.remove
   simp only [Kernel.filter_eq]
   have := recordsHeld_filter_le (p := p) (fun record => record.1 != processId) state.processes target
   omega
 
-private theorem State.Grows.timers (state : State) (keep : Timer → Bool) :
+private theorem _root_.Lynx.Concurrent.State.Grows.timers (state : State) (keep : Timer → Bool) :
     state.Grows p { state with timers := state.timers.filter keep } fun _ => 0 := fun target => by
   have := (List.filter_sublist (p := keep) (l := state.timers)).countP_le
     (p := fun timer => decide (timer.destination = target) && p timer.message)
@@ -247,7 +247,7 @@ private theorem held_enqueue (process : ProcessState) (entry : Entry) :
   simp only [ProcessState.held, List.countP_append, List.countP_singleton]
   split <;> omega
 
-private theorem State.Grows.fallback (state : State) (source target : PID) (signal : Signal) :
+private theorem _root_.Lynx.Concurrent.State.Grows.fallback (state : State) (source target : PID) (signal : Signal) :
     state.Grows p (state.fallback source target signal) fun _ => 0 := by
   unfold State.fallback
   split
@@ -258,7 +258,7 @@ private theorem State.Grows.fallback (state : State) (source target : PID) (sign
     | exact State.Grows.modify' _ _ fun process => Nat.le_of_eq rfl
 
 /-- Queuing a signal adds at most the copy it carries to its receiver. -/
-private theorem State.Grows.enqueue (state : State) (source target : PID) (signal : Signal) :
+private theorem _root_.Lynx.Concurrent.State.Grows.enqueue (state : State) (source target : PID) (signal : Signal) :
     state.Grows p (state.enqueue source target signal)
       fun other => if target = other ∧ signal.carries p then 1 else 0 := by
   unfold State.enqueue
@@ -271,7 +271,7 @@ private theorem State.Grows.enqueue (state : State) (source target : PID) (signa
     · exact (State.Grows.fallback _ _ _ _).weaken fun _ => Nat.zero_le _
   · exact (State.Grows.fallback _ _ _ _).weaken fun _ => Nat.zero_le _
 
-private theorem State.Grows.unpark (state : State) (processId : PID) :
+private theorem _root_.Lynx.Concurrent.State.Grows.unpark (state : State) (processId : PID) :
     state.Grows p (state.unpark processId) fun _ => 0 := by
   unfold State.unpark
   split
@@ -281,7 +281,7 @@ private theorem State.Grows.unpark (state : State) (processId : PID) :
   · exact State.Grows.refl state
 
 /-- Sending a signal adds at most the copy it carries to its receiver. -/
-private theorem State.Grows.send (state : State) (source target : PID) (signal : Signal) :
+private theorem _root_.Lynx.Concurrent.State.Grows.send (state : State) (source target : PID) (signal : Signal) :
     state.Grows p (state.send source target signal)
       fun other => if target = other ∧ signal.carries p then 1 else 0 := by
   unfold State.send
@@ -295,7 +295,7 @@ private theorem State.Grows.send (state : State) (source target : PID) (signal :
   · exact this _ (State.Grows.refl _)
 
 /-- Handling a message puts it in the mailbox. -/
-private theorem State.Grows.append (state : State) (processId source : PID) (message : Term) :
+private theorem _root_.Lynx.Concurrent.State.Grows.append (state : State) (processId source : PID) (message : Term) :
     state.Grows p (state.append processId source message)
       fun other => if processId = other ∧ p message then 1 else 0 := by
   unfold State.append
@@ -306,12 +306,12 @@ private theorem State.Grows.append (state : State) (processId source : PID) (mes
   · by_cases same : processId = other <;> by_cases carried : p message <;> simp [same, carried]
 
 /-- Replacing a record with one keeping no copies. -/
-private theorem State.Grows.set_empty (state : State) (processId : PID) {process : ProcessState}
+private theorem _root_.Lynx.Concurrent.State.Grows.set_empty (state : State) (processId : PID) {process : ProcessState}
     (empty : process.held p = 0) : state.Grows p (state.set processId process) fun _ => 0 :=
   (State.Grows.set (more := 0) (by omega)).weaken fun _ => by split <;> simp
 
 /-- A state that changes neither records nor timers. -/
-private theorem State.Grows.same {state next : State} (processes : next.processes = state.processes)
+private theorem _root_.Lynx.Concurrent.State.Grows.same {state next : State} (processes : next.processes = state.processes)
     (timers : next.timers = state.timers) : state.Grows p next fun _ => 0 := fun target => by
   simp [State.pending, processes, timers]
 
@@ -394,12 +394,12 @@ private theorem held_ending (reason : Term) (process : ProcessState) : (process.
 /-! ### States -/
 
 omit plain in
-private theorem State.Grows.allocate (state : State) (processId : PID) :
+private theorem _root_.Lynx.Concurrent.State.Grows.allocate (state : State) (processId : PID) :
     state.Grows p (state.allocate processId).2 fun _ => 0 :=
   State.Grows.modify' _ _ fun _ => Nat.le_refl _
 
 omit plain in
-private theorem State.Grows.linkExit (state : State) (processId target : PID) (reason : Term) :
+private theorem _root_.Lynx.Concurrent.State.Grows.linkExit (state : State) (processId target : PID) (reason : Term) :
     state.Grows p (state.linkExit processId target reason) fun _ => 0 := by
   unfold State.linkExit
   split
@@ -407,12 +407,12 @@ private theorem State.Grows.linkExit (state : State) (processId target : PID) (r
   · exact (State.Grows.send _ _ _ _).weaken fun _ => by simp [Signal.carries]
 
 omit plain in
-private theorem State.Grows.store (state : State) (processId : PID) (env : Environment) :
+private theorem _root_.Lynx.Concurrent.State.Grows.store (state : State) (processId : PID) (env : Environment) :
     state.Grows p (state.store processId env) fun _ => 0 :=
   State.Grows.modify' _ _ fun _ => Nat.le_refl _
 
 omit plain in
-private theorem State.Grows.read {β : Type} (state : State) (processId : PID) (computation : Result β) :
+private theorem _root_.Lynx.Concurrent.State.Grows.read {β : Type} (state : State) (processId : PID) (computation : Result β) :
     state.Grows p (state.read processId computation).1 fun _ => 0 := by
   unfold State.read
   split
@@ -420,7 +420,7 @@ private theorem State.Grows.read {β : Type} (state : State) (processId : PID) (
   · exact State.Grows.refl _
 
 omit plain in
-private theorem State.Grows.foldl {γ : Type} (step : State → γ → State)
+private theorem _root_.Lynx.Concurrent.State.Grows.foldl {γ : Type} (step : State → γ → State)
     (grows : ∀ (state : State) (item : γ), state.Grows p (step state item) fun _ => 0) :
     ∀ (items : List γ) (state : State), state.Grows p (items.foldl step state) fun _ => 0
   | [], state => State.Grows.refl state
@@ -428,7 +428,7 @@ private theorem State.Grows.foldl {γ : Type} (step : State → γ → State)
 
 omit plain in
 /-- A link exit of a process ending, applied as it is sent (`State.terminate`). -/
-private theorem State.Grows.endLink (state : State) (processId target : PID) (reason : Term) :
+private theorem _root_.Lynx.Concurrent.State.Grows.endLink (state : State) (processId target : PID) (reason : Term) :
     state.Grows p ((state.modify processId fun process => { process with exiting := process.exiting.map fun exiting =>
       { exiting with links := List.filter (· != target) exiting.links } }).linkExit processId target reason)
       fun _ => 0 :=
@@ -437,7 +437,7 @@ private theorem State.Grows.endLink (state : State) (processId target : PID) (re
     (fun _ => rfl) fun _ => rfl).trans (State.Grows.linkExit _ _ _ _)).weaken fun _ => by simp
 
 omit plain in
-private theorem State.Grows.terminate (state : State) (processId : PID) (reason : Term) :
+private theorem _root_.Lynx.Concurrent.State.Grows.terminate (state : State) (processId : PID) (reason : Term) :
     state.Grows p (state.terminate processId reason) fun _ => 0 := by
   unfold State.terminate
   simp only [Kernel.foldl_eq, Kernel.filter_eq]
@@ -455,7 +455,7 @@ private theorem State.Grows.terminate (state : State) (processId : PID) (reason 
     · simp only [eager, ↓reduceIte, Bool.false_eq_true]; exact State.Grows.refl _
 
 omit plain in
-private theorem State.Grows.die (state : State) (processId : PID) (reason : Term) :
+private theorem _root_.Lynx.Concurrent.State.Grows.die (state : State) (processId : PID) (reason : Term) :
     state.Grows p (state.die processId reason) fun _ => 0 := by
   unfold State.die
   simp only [Kernel.filter_eq]
@@ -465,7 +465,7 @@ private theorem State.Grows.die (state : State) (processId : PID) (reason : Term
   exact ((State.Grows.timers state _).trans ending).weaken fun _ => by simp
 
 omit plain in
-private theorem State.Grows.stop (state : State) (processId : PID) (reason : Term) :
+private theorem _root_.Lynx.Concurrent.State.Grows.stop (state : State) (processId : PID) (reason : Term) :
     state.Grows p (state.stop processId reason) fun _ => 0 := by
   unfold State.stop
   split
@@ -473,7 +473,7 @@ private theorem State.Grows.stop (state : State) (processId : PID) (reason : Ter
   · exact State.Grows.terminate _ _ _
 
 omit plain in
-private theorem State.Grows.answer (state : State) (processId : PID) (entry : Entry) :
+private theorem _root_.Lynx.Concurrent.State.Grows.answer (state : State) (processId : PID) (entry : Entry) :
     state.Grows p (state.answer processId entry) fun _ => 0 := by
   unfold State.answer
   split
@@ -482,7 +482,7 @@ private theorem State.Grows.answer (state : State) (processId : PID) (entry : En
     | exact (State.Grows.send _ _ _ _).weaken fun _ => by simp [Signal.carries]
 
 omit plain in
-private theorem State.Grows.linkPhase {state next : State} {processId target : PID}
+private theorem _root_.Lynx.Concurrent.State.Grows.linkPhase {state next : State} {processId target : PID}
     (found : state.linkPhase processId target = some next) : state.Grows p next fun _ => 0 := by
   unfold State.linkPhase at found
   split at found
@@ -498,7 +498,7 @@ private theorem State.Grows.linkPhase {state next : State} {processId target : P
   · cases found
 
 omit plain in
-private theorem State.Grows.phase {state next : State} {processId : PID}
+private theorem _root_.Lynx.Concurrent.State.Grows.phase {state next : State} {processId : PID}
     (found : state.phase processId = some next) : state.Grows p next fun _ => 0 := by
   unfold State.phase at found
   split at found
@@ -528,11 +528,11 @@ private theorem State.Grows.phase {state next : State} {processId : PID}
   · cases found
 
 omit plain in
-private theorem State.Grows.release (state : State) (reference : List Nat) :
+private theorem _root_.Lynx.Concurrent.State.Grows.release (state : State) (reference : List Nat) :
     state.Grows p (state.release reference) fun _ => 0 :=
   State.Grows.same rfl rfl
 
-private theorem State.Grows.bequeath (state : State) (processId : PID) (reference : List Nat) :
+private theorem _root_.Lynx.Concurrent.State.Grows.bequeath (state : State) (processId : PID) (reference : List Nat) :
     state.Grows p (state.bequeath processId reference) fun _ => 0 := by
   unfold State.bequeath
   split
@@ -547,7 +547,7 @@ private theorem State.Grows.bequeath (state : State) (processId : PID) (referenc
     · exact State.Grows.release _ _
   · exact State.Grows.refl _
 
-private theorem State.Grows.releasePhase {state next : State} {processId : PID} {reference : List Nat}
+private theorem _root_.Lynx.Concurrent.State.Grows.releasePhase {state next : State} {processId : PID} {reference : List Nat}
     (found : state.releasePhase processId reference = some next) : state.Grows p next fun _ => 0 := by
   unfold State.releasePhase at found
   split at found
@@ -557,7 +557,7 @@ private theorem State.Grows.releasePhase {state next : State} {processId : PID} 
     · cases found
   · cases found
 
-private theorem State.Grows.phases {state next : State} {processId : PID} (mem : next ∈ state.phases processId) :
+private theorem _root_.Lynx.Concurrent.State.Grows.phases {state next : State} {processId : PID} (mem : next ∈ state.phases processId) :
     state.Grows p next fun _ => 0 := by
   simp only [State.phases, Kernel.append_eq, Kernel.filterMap_eq, List.mem_append, List.mem_filterMap] at mem
   rcases mem with (⟨target, -, found⟩ | mem) | ⟨reference, -, found⟩
@@ -570,12 +570,12 @@ private theorem State.Grows.phases {state next : State} {processId : PID} (mem :
     · cases mem
   · exact State.Grows.releasePhase plain found
 
-private theorem State.Grows.down (state : State) (processId source : PID) (reference : List Nat) (reason : Term) :
+private theorem _root_.Lynx.Concurrent.State.Grows.down (state : State) (processId source : PID) (reference : List Nat) (reason : Term) :
     state.Grows p (state.down processId source reference reason) fun _ => 0 :=
   State.Grows.modify' _ _ fun process => held_down plain source reference reason process
 
 omit plain in
-private theorem State.Grows.forgetMonitor (state : State) (watcher : PID) (target : Option PID) (reference : List Nat) :
+private theorem _root_.Lynx.Concurrent.State.Grows.forgetMonitor (state : State) (watcher : PID) (target : Option PID) (reference : List Nat) :
     state.Grows p (state.forgetMonitor watcher target reference) fun _ => 0 := by
   unfold State.forgetMonitor
   split
@@ -584,7 +584,7 @@ private theorem State.Grows.forgetMonitor (state : State) (watcher : PID) (targe
     · exact State.Grows.modify' _ _ fun process => held_forgetFrom _ _ _
   · exact State.Grows.refl _
 
-private theorem State.Grows.exitSignal (state : State) (target source : PID) (reason : Term) (linked normalKills : Bool) :
+private theorem _root_.Lynx.Concurrent.State.Grows.exitSignal (state : State) (target source : PID) (reason : Term) (linked normalKills : Bool) :
     state.Grows p (state.exitSignal target source reason linked normalKills).1 fun _ => 0 := by
   unfold State.exitSignal
   dsimp only
@@ -606,7 +606,7 @@ private theorem State.Grows.exitSignal (state : State) (target source : PID) (re
         · exact links _ (by split <;> simp)
 
 omit plain in
-private theorem State.Grows.publishRecorded (state : State) (processId : PID) (recorded : Option Term) :
+private theorem _root_.Lynx.Concurrent.State.Grows.publishRecorded (state : State) (processId : PID) (recorded : Option Term) :
     state.Grows p (state.publishRecorded processId recorded) fun _ => 0 := by
   unfold State.publishRecorded
   split
@@ -614,7 +614,7 @@ private theorem State.Grows.publishRecorded (state : State) (processId : PID) (r
   · exact State.Grows.refl _
 
 omit plain in
-private theorem State.Grows.commit (state : State) : state.Grows p state.commit fun _ => 0 := by
+private theorem _root_.Lynx.Concurrent.State.Grows.commit (state : State) : state.Grows p state.commit fun _ => 0 := by
   unfold State.commit
   split
   · exact State.Grows.same rfl rfl
@@ -650,7 +650,7 @@ private theorem held_normalizeRecord (state : State) (processId : PID) (process 
   · exact held_le_of_sublist (by simp only [Kernel.filter_eq]; exact List.filter_sublist) (.refl _)
 
 omit plain in
-private theorem State.Grows.normalize (state : State) : state.Grows p state.normalize fun _ => 0 := fun target => by
+private theorem _root_.Lynx.Concurrent.State.Grows.normalize (state : State) : state.Grows p state.normalize fun _ => 0 := fun target => by
   rw [State.normalize_eq]
   unfold State.pending
   simp only [Kernel.filter_eq, Kernel.map_eq]
@@ -661,7 +661,7 @@ private theorem State.Grows.normalize (state : State) : state.Grows p state.norm
   omega
 
 omit plain in
-private theorem State.Grows.twice {state middle : State} (grows : state.Grows p middle fun _ => 0) (first second : PID)
+private theorem _root_.Lynx.Concurrent.State.Grows.twice {state middle : State} (grows : state.Grows p middle fun _ => 0) (first second : PID)
     {change change' : ProcessState → ProcessState} (queue : ∀ process, (change process).queue = process.queue)
     (mailbox : ∀ process, (change process).mailbox = process.mailbox)
     (queue' : ∀ process, (change' process).queue = process.queue)
@@ -671,7 +671,7 @@ private theorem State.Grows.twice {state middle : State} (grows : state.Grows p 
     (State.Grows.modify_keeps _ _ queue' mailbox'))).weaken fun _ => by simp
 
 omit plain in
-private theorem State.Grows.spawnWith (state : State) (processId : PID) (options : SpawnOptions) :
+private theorem _root_.Lynx.Concurrent.State.Grows.spawnWith (state : State) (processId : PID) (options : SpawnOptions) :
     state.Grows p (state.spawnWith processId options).2 fun _ => 0 := by
   unfold State.spawnWith
   dsimp only
@@ -693,7 +693,7 @@ private theorem State.Grows.spawnWith (state : State) (processId : PID) (options
 
 omit plain in
 /-- Firing a timer moves its copy from the timers to the queue of its destination. -/
-private theorem State.Grows.fire {state : State} {timer : Timer} (mem : timer ∈ state.timers) :
+private theorem _root_.Lynx.Concurrent.State.Grows.fire {state : State} {timer : Timer} (mem : timer ∈ state.timers) :
     state.Grows p (state.fire timer) fun _ => 0 := fun target => by
   unfold State.fire
   have enqueued := State.Grows.enqueue (p := p)
@@ -724,7 +724,7 @@ private theorem State.Grows.fire {state : State} {timer : Timer} (mem : timer �
     omega
 
 omit plain in
-private theorem State.Grows.unparked {state next : State} {processId : PID} {key : Term} {value : Option Term}
+private theorem _root_.Lynx.Concurrent.State.Grows.unparked {state next : State} {processId : PID} {key : Term} {value : Option Term}
     (same : next = { state.unpark processId with persistent.staged := some { owner := processId, key, value } }) :
     state.Grows p next fun _ => 0 := by
   subst same
@@ -732,7 +732,7 @@ private theorem State.Grows.unparked {state next : State} {processId : PID} {key
 
 omit plain in
 /-- Canceling timers, as `cancel_timer` does. -/
-private theorem State.Grows.canceled (state : State) (keep : Timer → Bool) (processId : PID)
+private theorem _root_.Lynx.Concurrent.State.Grows.canceled (state : State) (keep : Timer → Bool) (processId : PID)
     (change : ProcessState → ProcessState) (queue : ∀ process, (change process).queue = process.queue)
     (mailbox : ∀ process, (change process).mailbox = process.mailbox) :
     state.Grows p ({ state with timers := state.timers.filter keep, timerCanceled := true }.modify processId change)
@@ -753,7 +753,7 @@ private theorem perm_sortInsert {α κ : Type} (key : α → κ) (before : κ �
 
 /-- What an answer to a request keeps on its way to each target: at most the
 copies its event delivers, when it replies. -/
-private def Answer.Grows {β : Type} (p : Term → Bool) (state : State) (processId : PID) (query : Request) :
+private def _root_.Lynx.Concurrent.Answer.Grows {β : Type} (p : Term → Bool) (state : State) (processId : PID) (query : Request) :
     Answer β → Prop
   | .reply value next => state.Grows p next fun target =>
       if (Event.request processId query (some value)).delivering p target then 1 else 0
@@ -762,11 +762,11 @@ private def Answer.Grows {β : Type} (p : Term → Bool) (state : State) (proces
   | .suspended => True
 
 omit plain in
-private theorem Answer.Grows.reply {β : Type} {state next : State} {processId : PID} {query : Request} {value : Term}
+private theorem _root_.Lynx.Concurrent.Answer.Grows.reply {β : Type} {state next : State} {processId : PID} {query : Request} {value : Term}
     (grows : state.Grows p next fun _ => 0) : Answer.Grows (β := β) p state processId query (.reply value next) :=
   grows.weaken fun _ => Nat.zero_le _
 
-private theorem State.Grows.request {β : Type} (state : State) (processId : PID) (next : Term → Result β)
+private theorem _root_.Lynx.Concurrent.State.Grows.request {β : Type} (state : State) (processId : PID) (next : Term → Result β)
     (query : Request) : Answer.Grows p state processId query (state.request processId next query) := by
   cases query with
   | monitor target alias =>
@@ -941,18 +941,18 @@ private theorem State.Grows.request {β : Type} (state : State) (processId : PID
 /-- A step to `next` with its event: what it keeps on the way to each target,
 and the copy it receives, if any, are at most what `state` kept and the copy
 the event delivers, if any. -/
-private def State.Moves (p : Term → Bool) (state next : State) (event : Event) : Prop :=
+private def _root_.Lynx.Concurrent.State.Moves (p : Term → Bool) (state next : State) (event : Event) : Prop :=
   ∀ target, next.pending p target + (if event.receiving p target then 1 else 0) ≤
     state.pending p target + (if event.delivering p target then 1 else 0)
 
 omit plain in
-private theorem State.Moves.of_grows {state next : State} {event : Event} (grows : state.Grows p next fun _ => 0)
+private theorem _root_.Lynx.Concurrent.State.Moves.of_grows {state next : State} {event : Event} (grows : state.Grows p next fun _ => 0)
     (quiet : ∀ target, event.receiving p target = false) : state.Moves p next event := fun target => by
   have := grows target; rw [quiet target]; simp only [Bool.false_eq_true, ↓reduceIte, Nat.add_zero] at this ⊢
   omega
 
 omit plain in
-private theorem State.Moves.of_delivers {state next : State} {event : Event}
+private theorem _root_.Lynx.Concurrent.State.Moves.of_delivers {state next : State} {event : Event}
     (grows : state.Grows p next fun target => if event.delivering p target then 1 else 0)
     (quiet : ∀ target, event.receiving p target = false) : state.Moves p next event := fun target => by
   have := grows target; rw [quiet target]
@@ -983,7 +983,7 @@ private theorem selectMessage_countP {β : Type} {select : Sender → Term → O
 
 omit plain in
 /-- Receiving a message takes its copy from the mailbox. -/
-private theorem State.Moves.receive {β : Type} {state : State} {processId : PID} {select : Sender → Term → Option β}
+private theorem _root_.Lynx.Concurrent.State.Moves.receive {β : Type} {state : State} {processId : PID} {select : Sender → Term → Option β}
     {message : Mail} {value : β} {remaining : List Mail}
     (selected : selectMessage select (state.process processId).mailbox = some (message, value, remaining)) :
     state.Moves p (state.modify processId fun process => { process with mailbox := remaining })
@@ -1008,7 +1008,7 @@ private theorem State.Moves.receive {β : Type} {state : State} {processId : PID
     simp [State.process, found, selectMessage] at selected
 
 /-- Handling a signal puts the copy it carries, if any, in the mailbox. -/
-private theorem State.Grows.handle (state : State) (processId : PID) (waiting : Option Wait) (entry : Entry) :
+private theorem _root_.Lynx.Concurrent.State.Grows.handle (state : State) (processId : PID) (waiting : Option Wait) (entry : Entry) :
     state.Grows p (state.handle processId waiting entry).1
       fun target => if processId = target ∧ entry.signal.carries p then 1 else 0 := by
   unfold State.handle
@@ -1035,7 +1035,7 @@ private theorem State.Grows.handle (state : State) (processId : PID) (waiting : 
   · split <;> exact none' _ (State.Grows.refl _)
 
 omit plain in
-private theorem State.Grows.popped {state : State} {processId : PID} {entry : Entry} {rest : List Entry}
+private theorem _root_.Lynx.Concurrent.State.Grows.popped {state : State} {processId : PID} {entry : Entry} {rest : List Entry}
     (queue : (state.process processId).queue = entry :: rest) (target : PID) :
     (state.set processId { state.process processId with queue := rest }).pending p target +
       (if processId = target ∧ entry.signal.carries p then 1 else 0) ≤ state.pending p target := by
@@ -1054,7 +1054,7 @@ private theorem State.Grows.popped {state : State} {processId : PID} {entry : En
     split <;> simp_all <;> omega
   · simp [same]
 
-private theorem Task.moves_handle {α : Type} {state : State} {processId : PID} {task : Task α}
+private theorem _root_.Lynx.Concurrent.Task.moves_handle {α : Type} {state : State} {processId : PID} {task : Task α}
     {transition : Transition α} (mem : transition ∈ task.handle state processId) :
     state.Moves p transition.state transition.event := by
   unfold Task.handle at mem
@@ -1086,7 +1086,7 @@ private theorem Task.moves_handle {α : Type} {state : State} {processId : PID} 
     · split at mem <;> (simp only [List.mem_singleton] at mem; subst mem; exact moved)
 
 omit plain in
-private theorem Task.moves_choices {α : Type} {state : State} {processId : PID} {task : Task α}
+private theorem _root_.Lynx.Concurrent.Task.moves_choices {α : Type} {state : State} {processId : PID} {task : Task α}
     {transition : Transition α} (mem : transition ∈ task.choices state processId) :
     state.Moves p transition.state transition.event := by
   unfold Task.choices at mem
@@ -1098,7 +1098,7 @@ private theorem Task.moves_choices {α : Type} {state : State} {processId : PID}
 
 omit plain in
 /-- A message sent to `destination` delivers what its send adds. -/
-private theorem State.Grows.sent {state next : State} {destination : PID} {message : Term} {event : Event}
+private theorem _root_.Lynx.Concurrent.State.Grows.sent {state next : State} {destination : PID} {message : Term} {event : Event}
     (grows : state.Grows p next fun other => if destination = other ∧ Signal.carries p (.message message) then 1 else 0)
     (delivering : ∀ target, event.delivering p target = (decide (destination = target) && p message)) :
     state.Grows p next fun target => if event.delivering p target then 1 else 0 :=
@@ -1107,18 +1107,18 @@ private theorem State.Grows.sent {state next : State} {destination : PID} {messa
     by_cases same : destination = target <;> by_cases carried : p message <;> simp [same, carried, Signal.carries]
 
 omit plain in
-private theorem State.Moves.quiet_of {state next : State} {event : Event}
+private theorem _root_.Lynx.Concurrent.State.Moves.quiet_of {state next : State} {event : Event}
     (grows : state.Grows p next fun target => if event.delivering p target then 1 else 0)
     (quiet : ∀ target, event.receiving p target = false) : state.Moves p next event :=
   State.Moves.of_delivers grows quiet
 
 omit plain in
-private theorem State.Grows.returned {γ α : Type} (finish : Except Exception γ → Option (Except Exception α))
+private theorem _root_.Lynx.Concurrent.State.Grows.returned {γ α : Type} (finish : Except Exception γ → Option (Except Exception α))
     (event : Event) (state : State) (processId : PID) (reason : Term) (result : Except Exception γ) :
     state.Grows p (Task.returned finish event state processId reason result).state fun _ => 0 :=
   ((State.Grows.stop _ _ _).trans (State.Grows.publishRecorded _ _ _)).weaken fun _ => by simp
 
-private theorem Task.moves_own {α : Type} {state : State} {processId : PID} {task : Task α}
+private theorem _root_.Lynx.Concurrent.Task.moves_own {α : Type} {state : State} {processId : PID} {task : Task α}
     {transition : Transition α} (mem : transition ∈ task.own state processId) :
     state.Moves p transition.state transition.event := by
   obtain ⟨computation, finish, wait, loop⟩ := task
@@ -1190,22 +1190,22 @@ private theorem Task.moves_own {α : Type} {state : State} {processId : PID} {ta
 /-- A step of a configuration with its event: the copies on their way to
 `target` after it, and the one it receives, if any, are at most those before
 it and the one it delivers, if any. -/
-private def Config.pending {α : Type} (p : Term → Bool) (target : PID) : Config α → Nat
+private def _root_.Lynx.Concurrent.Config.pending {α : Type} (p : Term → Bool) (target : PID) : Config α → Nat
   | .start .. => 0
   | .running state .. => state.pending p target
 
 omit plain in
-private theorem State.pending_fresh (elapsed : PID → Nat → Nat) (target : PID) :
+private theorem _root_.Lynx.Concurrent.State.pending_fresh (elapsed : PID → Nat → Nat) (target : PID) :
     ({ elapsed } : State).pending p target = 0 := by
   simp [State.pending, recordsHeld]
 
 omit plain in
-private theorem State.pending_initial (env : Environment) (elapsed : PID → Nat → Nat) (target : PID) :
+private theorem _root_.Lynx.Concurrent.State.pending_initial (env : Environment) (elapsed : PID → Nat → Nat) (target : PID) :
     (State.initial env elapsed).pending p target = 0 := by
   simp only [State.initial, State.pending, recordsHeld, List.countP_nil, Nat.add_zero]
   by_cases same : env.currentPid = target <;> simp [same, ProcessState.held]
 
-private theorem Task.moves {α : Type} {state : State} {processId : PID} {task : Task α}
+private theorem _root_.Lynx.Concurrent.Task.moves {α : Type} {state : State} {processId : PID} {task : Task α}
     {transition : Transition α} (mem : transition ∈ task.transitions state processId) :
     state.Moves p transition.state transition.event := by
   simp only [Task.transitions, Kernel.append_eq, List.mem_append] at mem
@@ -1214,7 +1214,7 @@ private theorem Task.moves {α : Type} {state : State} {processId : PID} {task :
   · exact Task.moves_handle plain mem
   · exact Task.moves_choices mem
 
-private theorem Config.moves {α : Type} {first next : Config α} {event : Event} (step : Step first event next)
+private theorem _root_.Lynx.Concurrent.Config.moves {α : Type} {first next : Config α} {event : Event} (step : Step first event next)
     (target : PID) : next.pending p target + (if event.receiving p target then 1 else 0) ≤
       first.pending p target + (if event.delivering p target then 1 else 0) := by
   have normal : ∀ {state next : State}, state.Grows p next (fun _ => 0) →
@@ -1258,7 +1258,7 @@ private theorem Config.moves {α : Type} {first next : Config α} {event : Event
     · have := normal (State.Grows.commit (p := p) state)
       simp [Config.pending, Event.receiving, Event.delivering, this]
 
-private theorem Run.moves {α : Type} {first last : Config α} {events : List Event} (run : Run first events last)
+private theorem _root_.Lynx.Concurrent.Run.moves {α : Type} {first last : Config α} {events : List Event} (run : Run first events last)
     (target : PID) : last.pending p target + receivedCount p target events ≤
       first.pending p target + deliveredCount p target events := by
   induction run with
@@ -1269,7 +1269,7 @@ private theorem Run.moves {α : Type} {first last : Config α} {events : List Ev
     split <;> split <;> simp_all <;> omega
 
 omit plain in
-private theorem Run.received_le_delivered {α : Type} {env : Environment} {computation : Result α}
+private theorem _root_.Lynx.Concurrent.Run.received_le_delivered {α : Type} {env : Environment} {computation : Result α}
     {elapsed : PID → Nat → Nat} {turns : Option Nat} {events : List Event} {last : Config α}
     (run : Run (.start env computation elapsed turns) events last) (plain : ∀ message, p message = true → ¬RuntimeMade message)
     (target : PID) : receivedCount p target events ≤ deliveredCount p target events := by
@@ -1286,9 +1286,9 @@ kind as events delivered to it, for messages the runtime does not make. -/
     ∀ target, receivedCount p target history ≤ deliveredCount p target history
 
 /-- Counting causality: every run from a start is counted. That no message is
-received before it was sent (`Lynx.Concurrent.Causal`) does not give this
+received before it was sent (`Lynx.Concurrent.Always.Causal`) does not give this
 alone, which also rules out receiving a message sent once twice. -/
-theorem Run.counted {α : Type} {env : Environment} {computation : Result α}
+theorem _root_.Lynx.Concurrent.Run.counted {α : Type} {env : Environment} {computation : Result α}
     {elapsed : PID → Nat → Nat} {turns : Option Nat} {events : List Event} {last : Config α}
     (run : Run (.start env computation elapsed turns) events last) : Counted events.reverse :=
   fun _ plain target => by
@@ -1378,4 +1378,4 @@ theorem delivers_of_delivering {p : Term → Bool} {target : PID} {event : Event
       exact ⟨_, delivering.2, delivering.1.symm, rfl⟩
   | _ => simp [Event.delivering] at delivering
 
-end Lynx.Concurrent
+end Lynx.Concurrent.Always

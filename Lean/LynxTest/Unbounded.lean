@@ -4,11 +4,11 @@ import Lynx.Modules.Erlang.gen_server
 
 /-! Laws over any number of clients, each taking any number of turns, and any
 call depth: every server of a law's root records only states its own
-invariant holds of, when its callbacks keep it (`Lynx.Servers.root_records`). -/
+invariant holds of, when its callbacks keep it (`Lynx.Concurrent.Invariably.root_records`). -/
 
 namespace LynxTest.Unbounded
 
-open Lynx Lynx.Concurrent Lynx.Servers
+open Lynx Lynx.Concurrent Lynx.Servers Lynx.Concurrent.Invariably
 
 private def ok (value : Term) : Term := .tuple #[.atom "ok", value]
 
@@ -34,7 +34,7 @@ private def counterServer : Server := ⟨.atom "counter", .atom "counter", count
 
 private theorem counter_keeps (invariants : List (Term → Prop)) (index : Nat)
     (found : invariants[index]? = some Counted) :
-    GenServer.Keeps (.ofRecords (serversOk invariants) (serversCarry invariants)) [index + 1] counter Counted where
+    Server.Keeps (.ofRecords (serversOk invariants) (serversCarry invariants)) [index + 1] counter Counted where
   allowed _ holds := serversOk_self found holds
   replies _ _ _ _ _ := trivial
   call handleCall found request caller state holds received := by
@@ -56,7 +56,7 @@ theorem counter_records_counts (dispatcher : Dispatcher) (client : Client.Callba
     (run : Run (.start {} (root dispatcher [counterServer] [⟨.atom "callers", client, .nil⟩] turns instances true)
       elapsed) events (.running state tasks finished exhausted)) :
     ∀ recorded, (state.process [1]).recorded = some recorded → Counted recorded := by
-  have good := invariably_root dispatcher _ _ turns instances [Counted] [Counted] rfl
+  have good := Invariably.root dispatcher _ _ turns instances [Counted] [Counted] rfl
     (fun _ invariant found => ⟨invariant, found, fun _ holds => holds⟩)
     (fun index server invariant found found' => by
       cases index with
@@ -81,7 +81,7 @@ private def sinkServer : Server := ⟨.atom "sink", .atom "sink", sink, .nil⟩
 
 private theorem sink_keeps (invariants : List (Term → Prop)) (index : Nat)
     (found : invariants[index]? = some Integers) :
-    GenServer.Keeps (.ofRecords (serversOk invariants) (serversCarry invariants)) [index + 1] sink Integers where
+    Server.Keeps (.ofRecords (serversOk invariants) (serversCarry invariants)) [index + 1] sink Integers where
   allowed _ holds := serversOk_self found holds
   replies _ _ _ _ _ := trivial
   call handleCall found request caller state holds received := by
@@ -115,7 +115,7 @@ theorem relays_keep_both (dispatcher : Dispatcher) (turns instances : Nat)
       turns instances true) elapsed) events (.running state tasks finished exhausted)) :
     (∀ recorded, (state.process [1]).recorded = some recorded → Counted recorded) ∧
     ∀ recorded, (state.process [2]).recorded = some recorded → Integers recorded := by
-  have good := invariably_root dispatcher _ _ turns instances [Counted, Integers] [Counted, Integers] rfl
+  have good := Invariably.root dispatcher _ _ turns instances [Counted, Integers] [Counted, Integers] rfl
     (fun _ invariant found => ⟨invariant, found, fun _ holds => holds⟩)
     (fun index server invariant found found' => by
       match index with
@@ -139,7 +139,7 @@ private def checkedCounter : GenServer.Callbacks :=
 
 private theorem checkedCounter_keeps (invariants : List (Term → Prop)) (index : Nat)
     (found : invariants[index]? = some Counted) :
-    GenServer.Keeps (.ofRecords (serversOk invariants) (serversCarry invariants)) [index + 1] checkedCounter Counted :=
+    Server.Keeps (.ofRecords (serversOk invariants) (serversCarry invariants)) [index + 1] checkedCounter Counted :=
   match counter_keeps invariants index found with
   | ⟨allowed, replies, _, call, cast, info, continued, terminate, noHistory, unsettled, unrecurring⟩ =>
     ⟨allowed, replies, fun check found state => by
@@ -157,7 +157,7 @@ theorem checked_relays_keep_both (dispatcher : Dispatcher) (turns instances : Na
       events (.running state tasks finished exhausted)) :
     (∀ recorded, (state.process [1]).recorded = some recorded → Counted recorded) ∧
     ∀ recorded, (state.process [2]).recorded = some recorded → Integers recorded := by
-  have good := invariably_root dispatcher _ _ turns instances [Counted, Integers] [Counted, Integers] rfl
+  have good := Invariably.root dispatcher _ _ turns instances [Counted, Integers] [Counted, Integers] rfl
     (fun _ invariant found => ⟨invariant, found, fun _ holds => holds⟩)
     (fun index server invariant found found' => by
       match index with
@@ -224,7 +224,7 @@ private def Called (message : Term) : Prop :=
 and is called only by callers `{Pid, Tag}` (`serversAllowed`). -/
 private abbrev lockAllowed : Allowed := serversAllowed [Locked] [Called]
 
-private theorem lock_keeps : GenServer.Keeps lockAllowed [0 + 1] lock Locked where
+private theorem lock_keeps : Server.Keeps lockAllowed [0 + 1] lock Locked where
   allowed _ holds := serversOk_self (index := 0) rfl holds
   replies := serversAllowed_replies (index := 0) rfl
   call handleCall found request caller state holds received := by
@@ -248,7 +248,7 @@ private theorem lock_keeps : GenServer.Keeps lockAllowed [0 + 1] lock Locked whe
       simp only [Term.tuple.injEq, Array.mk.injEq, List.cons.injEq, and_true] at same
       obtain ⟨rfl, rfl⟩ := same
       obtain ⟨first, others⟩ := froms
-      refine (GenServer.respond_yields (ok := lockAllowed) _ _ _
+      refine (respond_yields (ok := lockAllowed) _ _ _
         fun _ _ _ _ => serversAllowed_single fun _ _ same => by simp at same).bind fun _ _ => ?_
       exact .ok ⟨trivial, next, rest, rfl, fun same => absurd same (notNil first), .inr first, others⟩
     · exact .ok ⟨trivial, .atom "nil", .nil, rfl, fun _ => rfl, .inl rfl, trivial⟩
@@ -281,7 +281,7 @@ nobody waits for the lock unless someone holds it: the lock only records
 lockers' code shows: an invariant of the server that depends on its clients. -/
 theorem lock_invariably (dispatcher : Dispatcher) (turns instances : Nat) :
     invariably [Locked] (root dispatcher [lockServer] [⟨.atom "lockers", locker, .nil⟩] turns instances true) :=
-  invariably_of_receives_single dispatcher _ _ turns instances Locked Locked Called (fun _ holds => holds)
+  Invariably.of_receives_single dispatcher _ _ turns instances Locked Locked Called (fun _ holds => holds)
     lock_keeps (.ok ⟨.atom "nil", .nil, rfl, fun _ => rfl, .inl rfl, trivial⟩) fun role inside _ => by
       simp only [List.mem_singleton] at inside
       subst inside
@@ -290,8 +290,8 @@ theorem lock_invariably (dispatcher : Dispatcher) (turns instances : Nat) :
       dsimp only
       split
       · refine Result.Publishes.bind' ?_ fun _ => Result.Publishes.bind' ?_ fun _ => .ok
-        · exact GenServer.call_publishes _ _ _ _ _ fun _ _ _ _ => call_called
-        · exact GenServer.call_publishes _ _ _ _ _ fun _ _ _ _ => call_called
+        · exact call_publishes _ _ _ _ _ fun _ _ _ _ => call_called
+        · exact call_publishes _ _ _ _ _ fun _ _ _ _ => call_called
       · exact .ok
 
 /-- In every run, the lock only records `Locked` states. -/
@@ -336,7 +336,7 @@ private theorem adder_unasked {caller : Term} (asked : GenServer.Asked adderAllo
   rcases asked with ⟨_, adds⟩ | ⟨_, adds⟩ <;>
     rcases adds rfl with ⟨_, _, same⟩ | ⟨_, _, same⟩ | ⟨_, _, _, same⟩ <;> simp at same
 
-private theorem adder_keeps : GenServer.Keeps adderAllowed [0 + 1] adder Counted where
+private theorem adder_keeps : Server.Keeps adderAllowed [0 + 1] adder Counted where
   allowed _ holds := serversOk_self (index := 0) rfl holds
   replies _ _ _ _ asked := absurd asked adder_unasked
   cast handleCast found request state holds received := by
@@ -380,7 +380,7 @@ theorem adder_records_counts (dispatcher : Dispatcher) (turns instances : Nat)
       cases found
       dsimp only
       split
-      · exact Result.Publishes.bind' (GenServer.cast_publishes _ _ _ fun _ _ _ => .inl ⟨1, by omega, rfl⟩)
+      · exact Result.Publishes.bind' (cast_publishes _ _ _ fun _ _ _ => .inl ⟨1, by omega, rfl⟩)
           fun _ => .ok
       · exact .ok) run
   intro recorded found
@@ -407,7 +407,7 @@ private theorem casts_received {request : Term}
       rcases calls with ⟨_, _, _, same⟩ | ⟨_, _, _, same⟩ <;> simp at same
   · exact each 0 Casts rfl rfl
 
-private theorem adder_keeps_casts : GenServer.Keeps (serversAllowed [Counted] [Casts]) [0 + 1] adder Counted where
+private theorem adder_keeps_casts : Server.Keeps (serversAllowed [Counted] [Casts]) [0 + 1] adder Counted where
   allowed _ holds := serversOk_self (index := 0) rfl holds
   replies := serversAllowed_replies (index := 0) rfl
   cast handleCast found request state holds received := by
@@ -425,7 +425,7 @@ and turns, and proven from the casts it receives. -/
 theorem adder_invariably (dispatcher : Dispatcher) (turns instances : Nat) :
     invariably [Counted]
       (root dispatcher [adderServer] [⟨.atom "incrementers", incrementer, .nil⟩] turns instances true) :=
-  invariably_of_receives_single dispatcher _ _ turns instances Counted Counted Casts (fun _ holds => holds)
+  Invariably.of_receives_single dispatcher _ _ turns instances Counted Counted Casts (fun _ holds => holds)
     adder_keeps_casts (.ok ⟨0, by omega, rfl⟩) fun role inside _ => by
       simp only [List.mem_singleton] at inside
       subst inside
@@ -433,7 +433,7 @@ theorem adder_invariably (dispatcher : Dispatcher) (turns instances : Nat) :
       cases found
       dsimp only
       split
-      · exact Result.Publishes.bind' (GenServer.cast_publishes _ _ _ fun _ _ =>
+      · exact Result.Publishes.bind' (cast_publishes _ _ _ fun _ _ =>
           serversAllowed_single ⟨1, by omega, rfl⟩) fun _ => .ok
       · exact .ok
 
@@ -482,7 +482,7 @@ private theorem tallied_cast {request : Term}
       exact ⟨added, nonnegative, same⟩
     · simp at same
 
-private theorem tally_keeps : GenServer.Keeps (serversAllowed [Counted] [Tallied]) [0 + 1] tally Counted where
+private theorem tally_keeps : Server.Keeps (serversAllowed [Counted] [Tallied]) [0 + 1] tally Counted where
   allowed _ holds := serversOk_self (index := 0) rfl holds
   replies := serversAllowed_replies (index := 0) rfl
   call handleCall found request caller state holds received := by
@@ -515,7 +515,7 @@ is cast, though it is also called. -/
 theorem tally_invariably (dispatcher : Dispatcher) (turns instances : Nat) :
     invariably [Counted]
       (root dispatcher [tallyServer] [⟨.atom "talliers", tallier, .nil⟩] turns instances true) :=
-  invariably_of_receives_single dispatcher _ _ turns instances Counted Counted Tallied (fun _ holds => holds)
+  Invariably.of_receives_single dispatcher _ _ turns instances Counted Counted Tallied (fun _ holds => holds)
     tally_keeps (.ok ⟨0, by omega, rfl⟩) fun role inside self => by
       simp only [List.mem_singleton] at inside
       subst inside
@@ -524,9 +524,9 @@ theorem tally_invariably (dispatcher : Dispatcher) (turns instances : Nat) :
       dsimp only
       split
       · refine Result.Publishes.bind' ?_ fun _ => Result.Publishes.bind' ?_ fun _ => .ok
-        · exact GenServer.call_publishes _ _ _ _ _ fun _ tag _ called =>
+        · exact call_publishes _ _ _ _ _ fun _ tag _ called =>
             serversAllowed_single (.inr ⟨self, tag, _, called, rfl⟩)
-        · exact GenServer.cast_publishes _ _ _ fun _ _ => serversAllowed_single (.inl ⟨1, by omega, rfl⟩)
+        · exact cast_publishes _ _ _ fun _ _ => serversAllowed_single (.inl ⟨1, by omega, rfl⟩)
       · exact .ok
 
 end LynxTest.Unbounded
