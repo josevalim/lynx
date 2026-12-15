@@ -5,10 +5,17 @@
 # Checked against Decimal 3.2.0, Elixir 1.21.0-dev, Erlang/OTP 29.1.2.
 # These proofs depend on implementation details; rerun after Decimal upgrades.
 
-Mix.install([
-  {:lynx, path: Path.expand("../..", __DIR__)},
-  {:decimal, "3.2.0"}
-])
+Mix.install(
+  [
+    {:lynx, path: Path.expand("../..", __DIR__)},
+    {:decimal, "3.2.0"}
+  ],
+  # Mix builds dependencies outside this directory, so Elan needs Lynx's
+  # toolchain given explicitly.
+  system_env: [
+    {"ELAN_TOOLCHAIN", String.trim(File.read!(Path.expand("../../lean-toolchain", __DIR__)))}
+  ]
+)
 
 ExUnit.start()
 
