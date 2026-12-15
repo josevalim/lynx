@@ -11,12 +11,10 @@ public section
 /-! The servers and clients of a law's root, traced (`Lynx.Concurrent.Always.Traced`):
 what each does, as events of its own, satisfies a guarantee of what it did
 before, when its callbacks keep an invariant of its own history and state
-(`GenServer.TracedKeeps`). Facts relating processes then follow from the
-messages between them (`Lynx.Concurrent.Kernel.Run.traced`). -/
+(`Lynx.Concurrent.Always.Server.Keeps`). Facts relating processes then follow
+from the messages between them (`Lynx.Concurrent.Always.root_run_traced`). -/
 
 namespace Lynx.Concurrent.Always
-
-open Lynx.Concurrent.Kernel
 
 open Lynx Lynx.Concurrent Lynx.Servers.GenServer Erlang.erlang Lynx.Concurrent.Kernel
 
@@ -852,8 +850,6 @@ end Lynx.Concurrent.Always
 
 namespace Lynx.Concurrent.Always.Client
 
-open Lynx.Concurrent.Kernel
-
 open Lynx Lynx.Concurrent Lynx.Concurrent.Always Lynx.Servers Lynx.Servers.Client Lynx.Concurrent.Kernel
 
 variable {ok : Allowed} {g : Guarantee} {self : PID}
@@ -1130,8 +1126,6 @@ end Lynx.Servers
 
 namespace Lynx.Concurrent.Always.Client
 
-open Lynx.Concurrent.Kernel
-
 open Lynx Lynx.Concurrent Lynx.Concurrent.Always Lynx.Servers Lynx.Servers.Client Lynx.Concurrent.Kernel
 
 attribute [local instance high] Concurrent.Kernel.pidBEq
@@ -1267,8 +1261,6 @@ client ends with does. -/
 end Lynx.Concurrent.Always
 
 namespace Lynx.Concurrent.Always
-
-open Lynx.Concurrent.Kernel
 
 open Lynx Lynx.Concurrent Lynx.Servers Lynx.Concurrent.Kernel
 

@@ -3012,8 +3012,9 @@ end Lynx.Concurrent.Event
 
 namespace Lynx.Concurrent.Kernel
 open Lynx
-open Lynx
 attribute [local instance high] Kernel.pidBEq
+
+universe u v w x
 
 /-- Transitions to renamed states, with processes that take the same steps up
 to renaming. Their events are compared only by whether a process's own step

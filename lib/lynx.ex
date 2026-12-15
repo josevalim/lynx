@@ -401,10 +401,9 @@ defmodule Lynx do
   ### Proving concurrent laws
 
   A concurrent law must hold in every interleaving. The model of a program's
-  processes, `Lynx.Concurrent.Kernel`, describes every interleaving of them. As
-  in Erlang/OTP, a signal joins
-  its receiver's queue when it is sent, and the receiver handles its queue in order,
-  against its state at that time. Signals that commute are only explored once.
+  processes, `Lynx.Concurrent.Kernel`, describes every interleaving of them.
+  As in Erlang/OTP, a signal joins its receiver's queue when it is sent, and
+  the receiver handles its queue in order, against its state at that time. Signals that commute are only explored once.
   All processes spawned during concurrent laws must terminate. To verify long
   running servers, see `Lynx.Case.server_law/2`.
 
@@ -415,9 +414,9 @@ defmodule Lynx do
   Traces show the first process as `<0>` and its first child as `<0.1>`, and
   references as their allocating process followed by a count, as in `#Ref<0.1>`.
 
-  A law with `ensures:` states that every run of the program from a fresh
-  runtime ends with the outcome `{:ok, true}`, `Lynx.concurrent`, over the
-  outcomes a computation ends with (`Lynx.Concurrent.Ends`). A law with
+  A law with `ensures:` states, with `Lynx.concurrent`, that every run of the
+  program from a fresh runtime ends with the outcome `{:ok, true}`. It reads
+  the outcomes a computation ends with (`Lynx.Concurrent.Ends`). A law with
   `reaches:` states that some run does, `Lynx.reachable`. Laws are stated over
   what runs show, outcomes, and the events of runs (`Lynx.Concurrent.Trace`,
   `Lynx.Concurrent.Event`), never over the model's configurations. Proofs use:
@@ -431,8 +430,10 @@ defmodule Lynx do
       invariant of the model's configurations
 
   Everything the kernel unfolds as it checks runs, the model and its
-  exploration, is in `Lynx.Concurrent.Kernel`. Only a proof by the model's
-  steps, through `Lynx.concurrent_of_invariant`, reasons about it.
+  exploration, is in `Lynx.Concurrent.Kernel`. A proof that checks the runs
+  itself names the check (`Lynx.Concurrent.Kernel.check`), and only a proof by
+  the model's steps, through `Lynx.concurrent_of_invariant`, reasons about the
+  model.
 
   Concurrent programs have two sources of symbolic values:
 

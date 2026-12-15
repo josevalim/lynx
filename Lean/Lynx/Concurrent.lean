@@ -10,8 +10,8 @@ public import Lynx.Concurrent.SortBy
 `Lynx.Result.run` executes one interleaving chosen by its scheduler choices.
 This module describes every interleaving instead: `Config.successors` lists the
 steps of a configuration, a `Step` is one of them, and a `Run` collects the
-`Event`s of consecutive steps as a trace. Concurrent laws are stated over these
-runs (`Lynx.concurrent`).
+`Event`s of consecutive steps as a trace. Concurrent laws are stated over the
+outcomes and traces of these runs (`Lynx.Concurrent.Ends`, `Lynx.Concurrent.Trace`).
 
 Parity with OTP's behaviour is fundamental: every run OTP can take must be a
 run here, and every reply must be one OTP can give, as modeled from OTP's
