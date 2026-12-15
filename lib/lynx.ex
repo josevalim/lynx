@@ -400,8 +400,9 @@ defmodule Lynx do
 
   ### Proving concurrent laws
 
-  A concurrent law must hold in every interleaving. `Lynx.Concurrent` describes
-  every interleaving of a program's processes. As in Erlang/OTP, a signal joins
+  A concurrent law must hold in every interleaving. The model of a program's
+  processes, `Lynx.Concurrent.Kernel`, describes every interleaving of them. As
+  in Erlang/OTP, a signal joins
   its receiver's queue when it is sent, and the receiver handles its queue in order,
   against its state at that time. Signals that commute are only explored once.
   All processes spawned during concurrent laws must terminate. To verify long
@@ -413,6 +414,25 @@ defmodule Lynx do
   does not depend on the schedule, while both remain opaque to the program.
   Traces show the first process as `<0>` and its first child as `<0.1>`, and
   references as their allocating process followed by a count, as in `#Ref<0.1>`.
+
+  A law with `ensures:` states that every run of the program from a fresh
+  runtime ends with the outcome `{:ok, true}`, `Lynx.concurrent`, over the
+  outcomes a computation ends with (`Lynx.Concurrent.Ends`). A law with
+  `reaches:` states that some run does, `Lynx.reachable`. Laws are stated over
+  what runs show, outcomes, and the events of runs (`Lynx.Concurrent.Trace`,
+  `Lynx.Concurrent.Event`), never over the model's configurations. Proofs use:
+
+    * `lynx_check`, which proves most laws by checking every run, and
+      `lynx_counterexample`, which explains why a check fails
+    * `Lynx.concurrent_of_check`, which `lynx_check` applies, for a proof that
+      checks the runs itself, with an `accept` such as `Lynx.Outcome.isTrue`
+    * `Lynx.reachable_of_schedule`, for `reaches:`, from a schedule of the run
+    * `Lynx.concurrent_of_invariant`, for a law no exploration covers, from an
+      invariant of the model's configurations
+
+  Everything the kernel unfolds as it checks runs, the model and its
+  exploration, is in `Lynx.Concurrent.Kernel`. Only a proof by the model's
+  steps, through `Lynx.concurrent_of_invariant`, reasons about it.
 
   Concurrent programs have two sources of symbolic values:
 
@@ -514,9 +534,11 @@ defmodule Lynx do
   When the symbolic values decide the steps without bound, as when the length
   of an input list sets how many messages the processes exchange, no
   exploration covers every value. Such a law is proven with an invariant of
-  configurations (`Lynx.Concurrent.Kernel.Config`) that holds at the start and that
-  every step (`Lynx.Concurrent.Kernel.Step`) preserves, through
-  `Lynx.concurrent_of_invariant`.
+  the model's configurations (`Lynx.Concurrent.Kernel.Config`) that holds at
+  the start and that every step (`Lynx.Concurrent.Kernel.Step`) preserves,
+  through `Lynx.concurrent_of_invariant`. Such a proof reasons about the steps
+  of the model in `Lynx.Concurrent.Kernel`, such as how a process handles a
+  request (`Lynx.Concurrent.Kernel.State.request`).
 
   ### Existential quantification of concurrent programs
 
