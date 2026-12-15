@@ -51,7 +51,7 @@ to the counter on each turn. -/
     [⟨.atom "callers", client, .nil⟩] turns instances false
 
 /-- Accept any published states. -/
-@[expose] public def anything : Concurrent.State → Bool := fun _ => true
+@[expose] public def anything : (PID → Option Term) → Bool := fun _ => true
 
 /-- A list of `#{pid => Pid, state => State}`. -/
 @[expose] public def entries (entries : List (PID × Term)) : Term :=

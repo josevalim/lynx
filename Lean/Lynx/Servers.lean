@@ -161,14 +161,14 @@ published as it ended, as a client does (`Client.exit`). -/
   | some recorded => some recorded
   | none => publishedOf process state.published
 
-/-- Whether a run that settled meets a law's checks, each of the states of the
+/-- Whether a run that settled meets a law's checks, of the states of the
 servers and of the clients at its end (`finalState`), given the names of its
 servers and roles, or of `[]` and `[]` for a law whose checks do not read them
 (`publishes`). A check is met when it returns `true`. -/
 @[expose] def meets (servers roles : List Term) (instances : Nat) (publishes : Bool)
-    (checks : List (Term → Term → Except Exception Term)) (state : Concurrent.State) : Bool :=
+    (checks : List (Term → Term → Except Exception Term)) (stateOf : PID → Option Term) : Bool :=
   let states := if publishes then
-      statesOf (finalState state) (serverPids servers) (clientPids servers.length roles instances)
+      statesOf stateOf (serverPids servers) (clientPids servers.length roles instances)
     else some (.nil, .nil)
   match states with
   | some (serverStates, clientStates) =>
@@ -222,18 +222,18 @@ them, failing with `{lynx_pids, Pids}`. -/
 /-- Whether a run of a law with `servers` servers and `clients` clients ended
 as the law states: its root spawned them all and is still waiting, and the
 other processes left are exactly the servers, the root's first children, and
-`accept` holds of the final state (`meets`), whose time elapsed it does
-not read, every client ended without failing, as it recorded
+`accept` holds of each process's final state (`finalState`, as `meets`
+reads it), every client ended without failing, as it recorded
 (`Client.done`), no process waits forever because its loop ran out of turns
 (`Lynx.Concurrent.Task.idle`), as a server does once it handled as many
 messages as the call depth allows, and every server waits in its loop for its
 next message (`Lynx.Concurrent.Task.inLoop`), not stuck in a callback. So every
 server started and is still running, whether or not it stayed linked to the
 root, no client failed, and the law's checks held at the end. -/
-@[expose] def settled (servers clients : Nat) (accept : Concurrent.State → Bool) :
+@[expose] def settled (servers clients : Nat) (accept : (PID → Option Term) → Bool) :
     Concurrent.Config Term → Bool
   | .running state tasks none false =>
-      (state.process []).children == servers + clients && accept { state with elapsed := fun _ _ => 0 } &&
+      (state.process []).children == servers + clients && accept (finalState state) &&
       Concurrent.Kernel.foldl (fun count _ => count + 1) 0 tasks == servers + 1 &&
       Concurrent.Kernel.all tasks (fun
         | ([], _) => true
@@ -253,7 +253,7 @@ root, no client failed, and the law's checks held at the end. -/
 /-- Every run of a law over `servers` servers and `clients` clients, from a
 fresh runtime, ends settled (`Lynx.Servers.settled`), as `Lynx.concurrent`
 states it of outcomes. -/
-def concurrent (servers clients : Nat) (accept : Concurrent.State → Bool) (computation : Result) :
+def concurrent (servers clients : Nat) (accept : (PID → Option Term) → Bool) (computation : Result) :
     Prop :=
   ∀ elapsed events last, Concurrent.Run (.start {} computation elapsed) events last →
     last.successors = [] → settled servers clients accept last = true
@@ -261,7 +261,7 @@ def concurrent (servers clients : Nat) (accept : Concurrent.State → Bool) (com
 /-- Some run of a law over `servers` servers and `clients` clients, from a
 fresh runtime, ends settled (`Lynx.Servers.settled`), for some time elapsed
 before timers are canceled, as `Lynx.reachable` states it of outcomes. -/
-def reachable (servers clients : Nat) (accept : Concurrent.State → Bool) (computation : Result) :
+def reachable (servers clients : Nat) (accept : (PID → Option Term) → Bool) (computation : Result) :
     Prop :=
   ∃ elapsed events last, Concurrent.Run (.start {} computation elapsed) events last ∧
     last.successors = [] ∧ settled servers clients accept last = true
@@ -270,7 +270,7 @@ def reachable (servers clients : Nat) (accept : Concurrent.State → Bool) (comp
 `Lynx.concurrent_of_check` does for outcomes. Prove `checked` by evaluation,
 with a depth bounding the steps of each run (`Concurrent.Checked`). -/
 theorem concurrent_of_check (computation : Result) (servers clients depth : Nat)
-    {accept : Concurrent.State → Bool} (checked : Concurrent.Checked (settled servers clients accept) depth computation) :
+    {accept : (PID → Option Term) → Bool} (checked : Concurrent.Checked (settled servers clients accept) depth computation) :
     concurrent servers clients accept computation :=
   fun _ _ _ run stuck => checked.sound (fun config => by
       cases config with
@@ -281,7 +281,7 @@ theorem concurrent_of_check (computation : Result) (servers clients depth : Nat)
 /-- A run that follows a schedule ends settled, as `Lynx.reachable_of_schedule`
 does for outcomes. Prove `found` with `lynx_concurrent_reaches`. -/
 theorem reachable_of_schedule (computation : Result) (servers clients : Nat)
-    (elapsed : PID → Nat → Nat) {accept : Concurrent.State → Bool} {schedule : List Nat}
+    (elapsed : PID → Nat → Nat) {accept : (PID → Option Term) → Bool} {schedule : List Nat}
     (found : (Concurrent.Config.start {} computation elapsed).reaches (settled servers clients accept)
       schedule = true) :
     reachable servers clients accept computation := by

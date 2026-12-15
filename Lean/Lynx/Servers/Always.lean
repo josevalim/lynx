@@ -74,7 +74,6 @@ each role, as a law over any number of clients and turns states its
 `:always`. -/
 @[expose] def always (servers roles : List Term) (instances : Nat)
     (checks : List (Term → Term → Except Exception Term)) (computation : Result) : Prop :=
-  ∀ elapsed events last, Run (.start {} computation elapsed) events last →
-    holdsAlways servers roles instances checks events.reverse = true
+  ∀ events, Trace computation events → holdsAlways servers roles instances checks events.reverse = true
 
 end Lynx.Servers

@@ -2203,6 +2203,18 @@ theorem Terminal.outcome_eq {config : Config α} {outcome : Outcome α}
     (terminal : Terminal config outcome) : config.outcome = outcome := by
   cases terminal; rfl
 
+/-- The events of some run of a computation from a fresh runtime, oldest
+first, for some time elapsed before timers are canceled. Laws over every
+point of every run (`Lynx.Servers.always`) are stated over them. -/
+@[expose] def Trace (computation : Result α) (events : List Event) : Prop :=
+  ∃ elapsed last, Run (.start {} computation elapsed) events last
+
+/-- An outcome some run of a computation from a fresh runtime ends with, for
+some time elapsed before timers are canceled. Concurrent laws are stated over
+them (`Lynx.concurrent`). -/
+@[expose] def Ends (computation : Result α) (outcome : Outcome α) : Prop :=
+  ∃ elapsed events last, Run (.start {} computation elapsed) events last ∧ Terminal last outcome
+
 /-- A property preserved by every step holds after every run. -/
 theorem Run.invariant {invariant : Config α → Prop}
     (preserved : ∀ first event next, invariant first → Step first event next → invariant next)

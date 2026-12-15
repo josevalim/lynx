@@ -23,7 +23,7 @@ namespace LynxTest.Servers
 open Lynx Lynx.Servers Erlang.erlang
 
 /-- Accept the states of a counter and of its callers when `check` holds of them. -/
-private def counterStates (instances : Nat) (check : Term → Term → Bool) : Concurrent.State → Bool :=
+private def counterStates (instances : Nat) (check : Term → Term → Bool) : (PID → Option Term) → Bool :=
   meets [.atom "counter"] [.atom "callers"] instances true
     [fun servers clients => .ok (.atom (if check servers clients then "true" else "false"))]
 

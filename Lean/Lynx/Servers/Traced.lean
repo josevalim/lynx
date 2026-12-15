@@ -1100,10 +1100,11 @@ theorem _root_.Lynx.Concurrent.Always.root_traced (neutral : ∀ history event, 
     · exact .error
     · exact .receive (fun _ _ _ => neutral _ _ rfl) (fun _ _ _ _ _ _ found => by cases found) (neutral _ _ rfl) .ok
 
-/-- In every run of a law's root, every own event of every process satisfies
-`g` at the process's own history before it, and every message received was
-delivered by an earlier event (`Lynx.Concurrent.Run.traced`), when the root
-sends nothing, and its servers and clients are traced. -/
+/-- In every trace of a law's root, every own event of every process satisfies
+`g` at the process's own history before it, every message received was
+delivered by an earlier event (`Lynx.Concurrent.Run.traced`), and no message
+more times than events delivered it (`Lynx.Concurrent.Run.counted`), when the
+root sends nothing, and its servers and clients are traced. -/
 theorem _root_.Lynx.Concurrent.Always.root_run_traced (neutral : ∀ history event, sendsMessage event = false → g.holds [] history event)
     (dispatcher : Dispatcher) (servers : List Server) (roles : List Role) (turns instances : Nat) (publishes : Bool)
     (serving : ∀ index server, servers[index]? = some server → ∀ tag parent ancestors,
@@ -1113,11 +1114,13 @@ theorem _root_.Lynx.Concurrent.Always.root_run_traced (neutral : ∀ history eve
           server.argument [] tag parent ancestors))
     (clients : ∀ role ∈ roles, ∀ index, servers.length < index → index ≤ servers.length + roles.length * instances →
       ∀ started, Traced ok g [index] none [] (Client.run role.callbacks started role.argument turns false))
-    {elapsed : PID → Nat → Nat} {events : List Event} {last : Config Term}
-    (run : Run (.start {} (root dispatcher servers roles turns instances publishes) elapsed) events last) :
-    (∀ processId, g.Valid processId (ownHistory processId events.reverse)) ∧ Causal events.reverse :=
-  Run.traced (root_traced neutral dispatcher servers roles turns instances publishes serving clients)
+    {events : List Event} (trace : Trace (root dispatcher servers roles turns instances publishes) events) :
+    (∀ processId, g.Valid processId (ownHistory processId events.reverse)) ∧ Causal events.reverse ∧
+      Counted events.reverse :=
+  let ⟨_, _, run⟩ := trace
+  let ⟨valid, causal⟩ := Run.traced (root_traced neutral dispatcher servers roles turns instances publishes serving clients)
     (root_starts dispatcher servers roles turns instances publishes) (fun _ found => by cases found) run
+  ⟨valid, causal, Run.counted run⟩
 
 end Lynx.Servers
 
@@ -1277,8 +1280,9 @@ theorem of_traced {ok : Allowed} {g : Guarantee}
     (holds : ∀ past, (∀ pid, g.Valid pid (ownHistory pid past)) → Causal past → Counted past →
       holdsAlways names roleNames instances checks past = true) :
     always names roleNames instances checks (root dispatcher servers roles turns instances publishes) :=
-  fun _ _ _ run =>
-    let ⟨valid, causal⟩ := root_run_traced neutral dispatcher servers roles turns instances publishes serving clients run
-    holds _ valid causal (Run.counted run)
+  fun _ trace =>
+    let ⟨valid, causal, counted⟩ :=
+      root_run_traced neutral dispatcher servers roles turns instances publishes serving clients trace
+    holds _ valid causal counted
 
 end Lynx.Concurrent.Always

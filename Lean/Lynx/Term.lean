@@ -56,14 +56,12 @@ end Lynx.Term
 namespace Lynx
 
 /-- Every run of a computation from a fresh runtime ends with the outcome,
-whatever time elapses before timers are canceled. Runs end once no step
-remains, and no run goes on forever (`Lynx.Concurrent.Config.terminates`).
-Concurrent laws are stated this way: over every interleaving of the processes
-and every step of their timers. -/
+whatever time elapses before timers are canceled (`Lynx.Concurrent.Ends`).
+Runs end once no step remains, and no run goes on forever. Concurrent laws are
+stated this way: over every interleaving of the processes and every step of
+their timers. -/
 public def concurrent (computation : Result α) (outcome : Outcome α) : Prop :=
-  ∀ elapsed events last result,
-    Concurrent.Run (.start {} computation elapsed) events last →
-      Concurrent.Terminal last result → result = outcome
+  ∀ result, Concurrent.Ends computation result → result = outcome
 
 /-- Whether an outcome is `ok true`, the outcome laws expect. -/
 public def Outcome.isTrue : Outcome Term → Bool
@@ -87,7 +85,7 @@ public theorem concurrent_of_invariant (computation : Result α)
     (terminal : ∀ config result, invariant config → Concurrent.Terminal config result →
       result = outcome) :
     concurrent computation outcome :=
-  fun elapsed _ last result run final =>
+  fun result ⟨elapsed, _, last, run, final⟩ =>
     terminal last result (run.invariant preserved (initial elapsed)) final
 
 /-- Exploring every run of a closed program establishes its outcome. Prove
@@ -100,7 +98,7 @@ public theorem concurrent_of_check (computation : Result α) (accept : Outcome �
     (depth : Nat) (checked : Concurrent.Checked (accept ·.outcome) depth computation)
     {outcome : Outcome α} (accepted : ∀ result, accept result = true → result = outcome) :
     concurrent computation outcome :=
-  fun _ _ _ result run final => accepted result (by
+  fun result ⟨_, _, _, run, final⟩ => accepted result (by
     rw [← final.outcome_eq]
     exact checked.sound (fun config => by rw [Concurrent.Config.outcome_withElapsed]) run
       final.successors_eq_nil)
@@ -110,8 +108,7 @@ some time elapsed before timers are canceled. Laws with `reaches:` are stated
 this way, so that a law can show an outcome is possible, such as each branch of
 a race. -/
 public def reachable (computation : Result α) (outcome : Outcome α) : Prop :=
-  ∃ elapsed events last, Concurrent.Run (.start {} computation elapsed) events last ∧
-    Concurrent.Terminal last outcome
+  Concurrent.Ends computation outcome
 
 /-- A run that follows a schedule reaches its outcome. Prove `found` with
 `lynx_concurrent_reaches`, which finds the schedule in compiled code, so that the
