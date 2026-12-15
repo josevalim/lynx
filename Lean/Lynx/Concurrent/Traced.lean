@@ -1541,3 +1541,84 @@ theorem received_delivered {past later earlier : List Event} {self : PID} {sende
     exact ⟨later', delivering, earlier', rfl, delivers⟩
 
 end Lynx.Concurrent
+
+namespace Lynx.Concurrent
+
+open Lynx
+
+attribute [local instance high] Kernel.pidBEq
+
+/-! ### Positions
+
+Where an event is in a process's own history, and what holds there. A law
+over several processes compares events of one process at a time, each found
+in the own history of that process at the same point of a run, and follows
+each message received to the event that sent it (`received_from`). -/
+
+/-- An event of a history, most recent first, with the history before it. -/
+@[expose] def Occurs (history : List Event) (event : Event) (before : List Event) : Prop :=
+  ∃ later, history = later ++ event :: before
+
+/-- An event before another occurs before it, in the same history. -/
+theorem Occurs.earlier {history before : List Event} {event found : Event} (occurs : Occurs history event before)
+    (mem : found ∈ before) : ∃ before', Occurs history found before' ∧ Occurs before found before' := by
+  obtain ⟨later, rfl⟩ := occurs
+  obtain ⟨middle, before', rfl⟩ := List.append_of_mem mem
+  exact ⟨before', ⟨later ++ event :: middle, by simp⟩, middle, rfl⟩
+
+/-- Of two events of a history, one is the other, or occurs before it. -/
+theorem Occurs.order {history before before' : List Event} {event event' : Event}
+    (occurs : Occurs history event before) (occurs' : Occurs history event' before') :
+    (event = event' ∧ before = before') ∨ Occurs before event' before' ∨ Occurs before' event before := by
+  obtain ⟨later, rfl⟩ := occurs
+  obtain ⟨later', same⟩ := occurs'
+  rcases List.append_eq_append_iff.mp same with ⟨_ | ⟨_, middle⟩, rfl, shape⟩ | ⟨_ | ⟨_, middle⟩, rfl, shape⟩
+  · simp only [List.nil_append, List.cons.injEq] at shape
+    exact .inl shape
+  · simp only [List.cons_append, List.cons.injEq] at shape
+    exact .inr (.inl ⟨middle, shape.2⟩)
+  · simp only [List.nil_append, List.cons.injEq] at shape
+    exact .inl ⟨shape.1.symm, shape.2.symm⟩
+  · simp only [List.cons_append, List.cons.injEq] at shape
+    exact .inr (.inr ⟨middle, shape.2⟩)
+
+/-- What a valid history guarantees of each of its events, at the history
+before it. -/
+theorem Guarantee.Valid.holds {g : Guarantee} {self : PID} {history before : List Event} {event : Event}
+    (valid : g.Valid self history) (occurs : Occurs history event before) : g.holds self before event := by
+  obtain ⟨later, rfl⟩ := occurs
+  exact (Guarantee.valid_suffix (extra := later) valid).1
+
+/-- The own events of an event of a run occur in the own history of the run. -/
+theorem own_occurs {self : PID} {past later earlier : List Event} {global event : Event}
+    (split : past = later ++ global :: earlier) (mem : event ∈ global.own self) :
+    ∃ before, Occurs (ownHistory self past) event before := by
+  subst split
+  obtain ⟨extra, same⟩ := ownHistory_append self later (global :: earlier)
+  obtain ⟨pre, post, shape⟩ := List.append_of_mem (List.mem_reverse.mpr mem)
+  refine ⟨post ++ ownHistory self earlier, extra ++ pre, ?_⟩
+  rw [same, ownHistory_cons, ownAfter, shape]
+  simp
+
+/-- A message a process received, other than an exit or monitor message, was
+sent by an event of some process, which occurs in its own history at the same
+point of the run and satisfies its guarantee there. -/
+theorem received_from {g : Guarantee} {past before : List Event} {self : PID} {sender : Sender} {message : Term}
+    (valid : ∀ pid, g.Valid pid (ownHistory pid past)) (causal : Causal past)
+    (occurs : Occurs (ownHistory self past) (.receive self sender message) before)
+    (plain : ∀ source reason, message ≠ .tuple #[.atom "EXIT", .pid source, reason])
+    (unmonitored : ∀ reference source reason,
+      message ≠ .tuple #[.atom "DOWN", .reference reference, .atom "process", .pid source, reason]) :
+    ∃ source event before', Occurs (ownHistory source past) event before' ∧ g.holds source before' event ∧
+      Sends source event message := by
+  obtain ⟨front, same⟩ := occurs
+  obtain ⟨later, earlier, split⟩ := receive_split (same ▸ List.mem_append_right front (.head _) :
+    .receive self sender message ∈ ownHistory self past)
+  obtain ⟨later', delivering, earlier', rfl, delivers⟩ := received_delivered causal split plain unmonitored
+  have split' : past = (later ++ .receive self sender message :: later') ++ delivering :: earlier' := by
+    rw [split]; simp
+  obtain ⟨source, event, -, -, sends, own, -⟩ := delivered_by valid split' delivers
+  obtain ⟨before', found⟩ := own_occurs split' own
+  exact ⟨source, event, before', found, (valid source).holds found, sends⟩
+
+end Lynx.Concurrent

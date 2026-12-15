@@ -1,83 +1,95 @@
 # LYNX_DEBUG=lean LYNX_CACHE=0 mix run examples/model_checker/two_phase_commit.exs
 #
-# Two-phase commit, after TwoPhase.tla in the TLA+ examples (Gray and
-# Lamport, "Consensus on Transaction Commit"), as translated in TLAPS-Bench.
-# Each resource manager either prepares, asking the transaction manager for
-# the outcome, or aborts on its own. The transaction manager commits once
-# every resource manager has prepared, and may abort at any time before
-# that, when its timer fires. Over every interleaving of two resource
-# managers, whatever each one chooses and whenever the timer fires, no
-# resource manager commits while another aborts. Two more laws find a
-# run where everyone commits, and one where the timer aborts a transaction
-# a resource manager prepared.
+# Two-phase commit, as TwoPhase.tla in the TLA+ examples (Gray and Lamport,
+# "Consensus on Transaction Commit") and TLAPS-Bench specify it. Each
+# resource manager, while working, prepares, casting `prepared` to the
+# transaction manager (RMPrepare), or aborts on its own (RMChooseToAbort).
+# The transaction manager records who prepared (TMRcvPrepared), commits once
+# all have (TMCommit), as a message to itself, so that its timer may abort
+# first (TMAbort), and sends the outcome to every resource manager that
+# prepared, as soon as it decides or later, as they prepare. A prepared
+# resource manager learns the outcome (RMRcvCommitMsg, RMRcvAbortMsg).
 #
-# The protocol is one-shot, so one turn per resource manager covers every
-# run for that many resource managers. The last law holds for any number of
-# them, each taking any number of turns: no resource manager carries
-# `committed` while another carries `aborted`, at every point of every run,
-# TwoPhase's TCConsistent. Its proof (two_phase_commit/postlude) shows what
-# each process guarantees of its own events, the transaction manager that it
-# commits only once every resource manager prepared and never after aborting,
-# and each resource manager that it carries an outcome only once it received
-# it, or aborts only without preparing, and derives the law from the messages
-# between them.
+# The spec lets any resource manager receive an outcome. Here only those that
+# prepared do: a working resource manager receiving `abort` moves to
+# `aborted`, as RMChooseToAbort already lets it, and none receives `commit`
+# while working, which needs every one of them prepared. So each change of a
+# resource manager's state the spec allows, this model allows too.
 #
-# The model allows fewer behaviors than TwoPhase: the transaction manager
-# commits as the last resource manager prepares, so it never aborts once all
-# have prepared, and only the resource managers that prepared learn the
-# outcome, as the reply to their call. The modules use Lynx.Recorder, as
-# modules defined in a script have no BEAM file to translate.
+# The first three laws check two resource managers, two turns each: no
+# resource manager commits while another aborts, all may commit, and the
+# timer may abort a transaction all of them prepared. The last law states
+# TCConsistent for any number of resource managers, each taking any number of
+# turns: at every point of every run, no resource manager carries
+# `committed` while another carries `aborted`. Its proof
+# (two_phase_commit/postlude) shows what each process guarantees of its own
+# events, the transaction manager that it commits only once every resource
+# manager prepared and never after aborting, and each resource manager that
+# it carries an outcome only once it received it, or aborts only without
+# preparing, and derives the law from the messages between them. The modules
+# use Lynx.Recorder, as modules defined in a script have no BEAM file to
+# translate.
 ExUnit.start()
 
 defmodule TransactionManager do
-  # Commits once all `rms` resource managers have prepared, replying the
-  # outcome to each caller waiting for it, and aborts if its timer fires
-  # first. It keeps the resource managers that prepared as a set of pids, as
-  # the spec's tmPrepared.
+  # Records the resource managers that prepared, as a set of pids, the spec's
+  # tmPrepared, and commits once all `rms` of them have, unless its timer
+  # aborts first. It sends the outcome, the spec's msgCommit or msgAbort, to
+  # every resource manager that prepared, whenever it prepared.
   use Lynx.Recorder
   use GenServer
 
   def init(rms) do
-    Process.send_after(self(), :timeout, 1000)
-    {:ok, %{rms: rms, prepared: [], waiting: [], outcome: nil}}
+    Process.send_after(self(), :abort, 1000)
+    {:ok, %{rms: rms, prepared: [], outcome: nil}}
   end
 
-  def handle_call(:prepared, {pid, _tag} = from, %{outcome: nil} = state) do
-    %{rms: rms, prepared: prepared, waiting: waiting} = state
-    prepared = if member?(prepared, pid), do: prepared, else: [pid | prepared]
-    waiting = [from | waiting]
-
-    if length(prepared) == rms do
-      reply_all(waiting, :commit)
-      {:noreply, %{state | prepared: prepared, waiting: [], outcome: :commit}}
+  # TMRcvPrepared, which sends TMCommit to itself once every resource manager
+  # prepared, so that TMAbort may still come first.
+  def handle_cast({:prepared, pid}, %{outcome: nil, rms: rms, prepared: prepared} = state) do
+    if member?(prepared, pid) do
+      {:noreply, state}
     else
-      {:noreply, %{state | prepared: prepared, waiting: waiting}}
+      prepared = [pid | prepared]
+      if length(prepared) == rms, do: send(self(), :commit)
+      {:noreply, %{state | prepared: prepared}}
     end
   end
 
-  def handle_call(:prepared, _from, %{outcome: outcome} = state), do: {:reply, outcome, state}
-
-  def handle_info(:timeout, %{outcome: nil, waiting: waiting} = state) do
-    reply_all(waiting, :abort)
-    {:noreply, %{state | waiting: [], outcome: :abort}}
+  def handle_cast({:prepared, pid}, %{outcome: outcome} = state) do
+    send(pid, {:outcome, outcome})
+    {:noreply, state}
   end
 
-  def handle_info(:timeout, state), do: {:noreply, state}
+  # TMCommit, once every resource manager prepared, and TMAbort.
+  def handle_info(:commit, %{outcome: nil, rms: rms, prepared: prepared} = state)
+      when length(prepared) == rms do
+    decide(state, :commit)
+  end
+
+  def handle_info(:abort, %{outcome: nil} = state), do: decide(state, :abort)
+
+  def handle_info(_decided, state), do: {:noreply, state}
+
+  defp decide(%{prepared: prepared} = state, outcome) do
+    send_all(prepared, outcome)
+    {:noreply, %{state | outcome: outcome}}
+  end
 
   defp member?([], _pid), do: false
   defp member?([pid | _], pid), do: true
   defp member?([_ | pids], pid), do: member?(pids, pid)
 
-  defp reply_all([], _outcome), do: :ok
+  defp send_all([], _outcome), do: :ok
 
-  defp reply_all([from | rest], outcome) do
-    GenServer.reply(from, outcome)
-    reply_all(rest, outcome)
+  defp send_all([pid | pids], outcome) do
+    send(pid, {:outcome, outcome})
+    send_all(pids, outcome)
   end
 end
 
 defmodule ResourceManager do
-  # Prepares and waits for the outcome, or aborts without telling anyone.
+  # Prepares or aborts while working, and once prepared, waits for the outcome.
   use Lynx.Recorder
   use Lynx.Client
 
@@ -85,24 +97,33 @@ defmodule ResourceManager do
 
   def turn(%{tm: tm, state: :working} = rm) do
     choices do
+      # RMPrepare
       :prepare ->
-        case GenServer.call(tm, :prepared, :infinity) do
-          :commit -> {:ok, %{rm | state: :committed}}
-          :abort -> {:ok, %{rm | state: :aborted}}
-        end
+        GenServer.cast(tm, {:prepared, self()})
+        {:ok, %{rm | state: :prepared}}
 
+      # RMChooseToAbort
       :abort ->
         {:ok, %{rm | state: :aborted}}
     end
   end
 
-  # Once it knows the outcome, it is done.
+  # RMRcvCommitMsg and RMRcvAbortMsg
+  def turn(%{state: :prepared} = rm) do
+    receive do
+      {:outcome, :commit} -> {:ok, %{rm | state: :committed}}
+      {:outcome, :abort} -> {:ok, %{rm | state: :aborted}}
+    end
+  end
+
   def turn(rm), do: {:stop, :normal, rm}
 end
 
 defmodule TwoPhaseCommitProofsTest do
   use ExUnit.Case, async: true
   use Lynx.Case
+
+  @moduletag timeout: :infinity
 
   laws "two_phase_commit" do
     postlude "two_phase_commit/postlude"
@@ -117,7 +138,7 @@ defmodule TwoPhaseCommitProofsTest do
     server_law consistent,
       servers: [tm: {TransactionManager, instances}],
       clients: [rms: {ResourceManager, nil}],
-      bound: [turns: 1, instances: 2],
+      bound: [turns: 2, instances: 2],
       ensures: consistent?(clients.rms),
       proof: ~LEAN"""
       first | lynx_check | lynx_counterexample
@@ -127,22 +148,21 @@ defmodule TwoPhaseCommitProofsTest do
     server_law may_commit,
       servers: [tm: {TransactionManager, instances}],
       clients: [rms: {ResourceManager, nil}],
-      bound: [turns: 1, instances: 2],
+      bound: [turns: 2, instances: 2],
       reaches: match?([%{state: %{state: :committed}}, %{state: %{state: :committed}}], clients.rms),
       proof: ~LEAN"""
       lynx_check
       """
 
-    # The timer may abort a transaction a resource manager prepared: the
-    # transaction manager commits on the last prepare it receives, so the
-    # timer fires while it waits for the other.
+    # The timer may abort a transaction every resource manager prepared,
+    # before the transaction manager commits it.
     server_law may_abort_prepared,
       servers: [tm: {TransactionManager, instances}],
       clients: [rms: {ResourceManager, nil}],
-      bound: [turns: 1, instances: 2],
+      bound: [turns: 2, instances: 2],
       reaches:
         match?([%{state: %{state: :aborted}}, %{state: %{state: :aborted}}], clients.rms) and
-          match?([%{state: %{prepared: [_]}}], servers.tm),
+          match?([%{state: %{prepared: [_, _]}}], servers.tm),
       proof: ~LEAN"""
       lynx_check
       """
@@ -159,7 +179,7 @@ defmodule TwoPhaseCommitProofsTest do
       always: consistent?(clients.rms),
       proof: ~LEAN"""
       intro depth turns instances
-      exact TPC.always_root (by simp) _ (.integer instances)
+      exact TPC.always_root _ (.integer instances)
       """
   end
 end
