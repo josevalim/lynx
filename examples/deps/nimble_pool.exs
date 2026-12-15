@@ -18,10 +18,17 @@
 # in a minute or two each: the consistency laws enumerate maps, whose order
 # the kernel cannot evaluate, so they are always checked in compiled code.
 
-Mix.install([
-  {:lynx, path: Path.expand("../..", __DIR__)},
-  {:nimble_pool, System.get_env("NIMBLE_POOL_VERSION", "1.2.0")}
-])
+Mix.install(
+  [
+    {:lynx, path: Path.expand("../..", __DIR__)},
+    {:nimble_pool, System.get_env("NIMBLE_POOL_VERSION", "1.2.0")}
+  ],
+  # Mix builds dependencies outside this directory, so Elan needs Lynx's
+  # toolchain given explicitly.
+  system_env: [
+    {"ELAN_TOOLCHAIN", String.trim(File.read!(Path.expand("../../lean-toolchain", __DIR__)))}
+  ]
+)
 
 ExUnit.start()
 
