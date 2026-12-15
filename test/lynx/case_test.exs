@@ -781,7 +781,7 @@ defmodule Lynx.CaseTest do
                    end
 
       assert_raise ArgumentError,
-                   "law unbounded with bound :infinity states only its :invariants, " <>
+                   "law unbounded with bound :infinity states only its :invariants and :always, " <>
                      "so it accepts no :ensures",
                    fn -> AttributeOptions."laws bound"(%{}) end
     end

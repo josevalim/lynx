@@ -510,6 +510,43 @@ defmodule Lynx.TranslationTest do
       refute Map.has_key?(theorem, "ensures")
     end
 
+    test "state what holds at every point, given the instances of each role",
+         %{translation: translation, law: law} do
+      instances = %{law | servers: [counter: {:server, Lynx.var(:lynx_instances)}]}
+
+      always =
+        instances
+        |> Map.delete(:ensures)
+        |> Map.merge(%{name: {:always, [Lynx.var(:n)]}, bound: :infinity, always: :ensures})
+
+      files = translation |> Translation.verify(:laws, [instances, always]) |> Translation.assemble()
+
+      assert [
+               %{
+                 "name" => "law",
+                 "server" => %{
+                   "servers" => [%{"argument" => %{"kind" => "integer", "value" => 3}}],
+                   "instances" => 3
+                 }
+               },
+               %{
+                 "name" => "always",
+                 "always" => %{"name" => "ensures", "purity" => "pure"},
+                 "server" => %{
+                   "servers" => [%{"argument" => %{"kind" => "var", "name" => "lynx_instances"}}],
+                   "instances" => "infinity"
+                 }
+               } = theorem
+             ] =
+               for(
+                 %{"contents" => contents} <- files,
+                 %{"kind" => "theorem"} = law <- contents,
+                 do: law
+               )
+
+      refute Map.has_key?(theorem, "ensures")
+    end
+
     test "declare callbacks that call function values", %{law: law} do
       server =
         cerl("""
@@ -838,8 +875,9 @@ defmodule Lynx.TranslationTest do
       end
     end
 
-    test "reject variables named state, servers or clients", %{translation: translation, law: law} do
-      for var <- [:state, :servers, :clients] do
+    test "reject variables named state, servers, clients or instances",
+         %{translation: translation, law: law} do
+      for var <- [:state, :servers, :clients, :instances] do
         law = %{law | name: {:law, [Lynx.var(var)]}}
 
         assert_raise ArgumentError,
@@ -911,7 +949,11 @@ defmodule Lynx.TranslationTest do
                "[turns: :infinity, instances: n] with an optional boolean :fairness, " <>
                "or :infinity, got: [1]"},
             {%{law | bound: :infinity},
-             "law law with bound :infinity states only its :invariants, so it accepts no :ensures"},
+             "law law with bound :infinity states only its :invariants and :always, " <>
+               "so it accepts no :ensures"},
+            {Map.put(law, :always, :ensures), "law law :always requires bound :infinity"},
+            {law |> Map.delete(:ensures) |> Map.merge(%{bound: :infinity, always: "ensures"}),
+             "law law :always must be a function name, got: \"ensures\""},
             {Map.put(
                Map.delete(%{law | bound: [turns: :infinity, instances: 2]}, :ensures),
                :history,
@@ -938,7 +980,7 @@ defmodule Lynx.TranslationTest do
              "law law :history collector must be a module, got: true"},
             {Map.delete(law, :ensures), "law law requires an :ensures or :reaches function name"},
             {Map.delete(%{law | bound: :infinity}, :ensures),
-             "law law with bound :infinity requires :invariants"},
+             "law law with bound :infinity requires :invariants or :always"},
             {%{law | servers: [counter: {:server, Lynx.var(:m)}]},
              "law law :servers uses an unknown variable: %Lynx.Var{name: :m}"},
             {%{law | clients: [callers: {:client, self()}]},

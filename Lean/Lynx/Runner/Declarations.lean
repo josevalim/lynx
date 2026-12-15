@@ -218,8 +218,9 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
         -- for every call depth, keeps each server's states within its
         -- invariant, a pure helper given the law's variables and the state.
         -- `lynx_counterexample` reads these invariants as they are stated here
-        -- (`invariantChecks` in `Lynx/Runner/Elab.lean`): keep them in step.
-        fields unbounded ["server", "invariants"]
+        -- (`invariantChecks` in `Lynx/Runner/Elab.lean`): keep them in step. It
+        -- does not search laws that state `:always`.
+        fields unbounded ["server", "invariants", "always", "servers", "roles"]
         let state := fresh "state"
         let turns := fresh "turns"
         let instances := fresh "instances"
@@ -248,9 +249,44 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
           let body := parts[1:].foldl (init := first) fun body part => Unhygienic.run `(($body) ∧ ($part))
           pure (Unhygienic.run `(fun $state:ident => $body))
         let server := functionName (← str unbounded "server") (arity + 2)
+        -- Its servers and clients read the instances of each role, any count.
+        let root : TSyntax `term := Unhygienic.run
+          `($apply $server $table $depth $args* $turns ($(mkIdent ``Lynx.Term.integer) $instances))
         let invariably := mkIdent `Lynx.Servers.invariably
-        pure (Unhygienic.run `(∀ $depth:ident : $natType, ∀ $turns:ident $instances:ident : $termType,
-          $invariably [$invariants,*] ($apply $server $table $depth $args* $turns $instances)))
+        let invariantsStated := ((← arr unbounded "invariants").any fun invariants =>
+          match invariants.getArr? with
+          | .ok parts => !parts.isEmpty
+          | .error _ => false)
+        -- What the law states at every point of every run, over the states
+        -- the servers and clients last carried (`Lynx.Servers.always`), read
+        -- as the checks of a bounded law read the states at the end.
+        let always ← match field unbounded "always" with
+          | .ok always => do
+            fields always ["name", "purity", "dispatches"]
+            let level ← level always "purity" "dispatches"
+            let callee := functionName (← str always "name") (arity + 2)
+            let serverStates := mkIdent `servers
+            let clientStates := mkIdent `clients
+            let call : TSyntax `term :=
+              if level == "pure" then Unhygienic.run `($callee $args* $serverStates $clientStates)
+              else Unhygienic.run `($apply $callee $table $depth $args* $serverStates $clientStates)
+            let call : TSyntax `term := if returnsExcept level then call
+              else Unhygienic.run `(Except.ok ($(mkIdent `Lynx.Servers.verdict) $call))
+            let names (key : String) : DecodeM (TSyntax `term) := do
+              let names ← (← arr unbounded key).mapM (term map info false)
+              pure (Unhygienic.run `([$names,*]))
+            pure (some (Unhygienic.run `($(mkIdent `Lynx.Servers.always) $(← names "servers")
+              $(← names "roles") $instances
+              [fun $serverStates:ident $clientStates:ident => $call] $root)))
+          | .error _ => pure none
+        let stated : TSyntax `term ← match always with
+          | some always =>
+            if invariantsStated then
+              pure (Unhygienic.run `($invariably [$invariants,*] $root ∧ $always))
+            else pure always
+          | none => pure (Unhygienic.run `($invariably [$invariants,*] $root))
+        pure (Unhygienic.run `(∀ $depth:ident : $natType, ∀ $turns:ident : $termType,
+          ∀ $instances:ident : $natType, $stated))
       | _, .ok count => do
         let servers := Syntax.mkNumLit (toString (← count.getNat?))
         let clients := Syntax.mkNumLit (toString (← (← field j "clients").getNat?))
@@ -492,11 +528,25 @@ private def serverLaw (j : Json) : Except String (Option (Json × Json)) := do
   let stated := if kind == "reaches" then "reaches" else "ensures"
   let names (entries : Array Json) : Except String (Array Json) :=
     entries.mapM (field · "name")
+  let always := (field j "always").toOption
+  if always.isSome && !unbounded then
+    throw "only a law over any number of clients and turns states :always"
   if unbounded then
-    -- The statement names the server's run, and each server's invariant.
+    -- The statement names the server's run, each server's invariant, and
+    -- what holds at every point of every run, with the names of the servers
+    -- and roles its states are read by.
     let invariants := invariants.map fun invariants => invariants.getD (Json.arr #[])
-    let statement := statement.setObjVal! "unbounded" (Json.mkObj [("server", toJson s!"{name}:server"),
-      ("invariants", Json.arr invariants)])
+    let unboundedJson := Json.mkObj [("server", toJson s!"{name}:server"),
+      ("invariants", Json.arr invariants)]
+    let unboundedJson ← match always with
+      | some always => do
+        pure (((unboundedJson.setObjVal! "always" always).setObjVal! "servers"
+          (Json.arr (← names servers))).setObjVal! "roles" (Json.arr (← names roles)))
+      | none => pure unboundedJson
+    let statement := match statement with
+      | .obj fields => Json.obj (fields.erase "always")
+      | other => other
+    let statement := statement.setObjVal! "unbounded" unboundedJson
     return some (definition, statement)
   let instances ← (← field server "instances").getNat?
   if unlimited then

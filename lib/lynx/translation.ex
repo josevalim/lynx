@@ -18,7 +18,7 @@ defmodule Lynx.Translation do
   # function values or read their information, are otherwise pure.
   # The helpers a theorem calls, each as `%{"name" => name}`, to which
   # assembling adds its purity and whether it dispatches.
-  @helper_keys ["requires", "ensures", "reaches"]
+  @helper_keys ["requires", "ensures", "reaches", "always"]
 
   @runtime_purity %{
     {:erlang, :spawn, 1} => {:concurrent, false},
@@ -229,7 +229,7 @@ defmodule Lynx.Translation do
 
   defp law!(%{name: {name, params}} = law) when is_atom(name) and is_list(params) do
     for key <- Map.keys(law),
-        key not in ~w(name requires ensures reaches invariants eventually_always infinitely_often publishes history proof servers clients bound trust)a do
+        key not in ~w(name requires ensures reaches always invariants eventually_always infinitely_often publishes history proof servers clients bound trust)a do
       raise ArgumentError, "unknown law key #{inspect(key)} in #{inspect(law)}"
     end
 
@@ -389,7 +389,10 @@ defmodule Lynx.Translation do
                 "law #{name} :history collector must be a module, got: #{inspect(collector)}"
 
         %{history: {collector, arg}} when server != nil ->
-          vars = Map.new(names, fn var -> {var, :cerl.c_var(var)} end)
+          vars =
+            names
+            |> Map.new(fn var -> {var, :cerl.c_var(var)} end)
+            |> Map.put(:lynx_instances, :cerl.abstract(server.instances))
 
           server
           |> Map.put(:histories, true)
@@ -406,7 +409,7 @@ defmodule Lynx.Translation do
 
     if kind != nil and law[:bound] == :infinity do
       raise ArgumentError,
-            "law #{name} with bound :infinity states only its :invariants, " <>
+            "law #{name} with bound :infinity states only its :invariants and :always, " <>
               "so it accepts no :#{kind}"
     end
 
@@ -416,8 +419,25 @@ defmodule Lynx.Translation do
               "every point of every run is safe, and accepts no :#{kind}"
     end
 
-    if law[:bound] == :infinity and map_size(server.invariants) == 0 do
-      raise ArgumentError, "law #{name} with bound :infinity requires :invariants"
+    # What a law over any number of clients and turns states at every point
+    # of every run, over the states its servers and clients last carried.
+    always =
+      case law do
+        %{always: always} when is_atom(always) and server != nil and unbounded? ->
+          %{"always" => %{"name" => Atom.to_string(always)}}
+
+        %{always: always} when is_atom(always) ->
+          raise ArgumentError, "law #{name} :always requires bound :infinity"
+
+        %{always: other} ->
+          raise ArgumentError, "law #{name} :always must be a function name, got: #{inspect(other)}"
+
+        %{} ->
+          %{}
+      end
+
+    if law[:bound] == :infinity and map_size(server.invariants) == 0 and always == %{} do
+      raise ArgumentError, "law #{name} with bound :infinity requires :invariants or :always"
     end
 
     trust =
@@ -437,7 +457,9 @@ defmodule Lynx.Translation do
       end
 
     theorem =
-      Map.merge(requires, trust)
+      requires
+      |> Map.merge(trust)
+      |> Map.merge(always)
       |> Map.merge(%{
         "kind" => "theorem",
         "name" => Atom.to_string(name),
@@ -493,7 +515,7 @@ defmodule Lynx.Translation do
     # servers and clients to the ensures or reaches property as `servers`
     # and `clients`. A law over any number of clients and turns takes them as
     # `lynx_turns` and `lynx_instances`.
-    for var <- [:state, :history, :servers, :clients, :lynx_turns, :lynx_instances],
+    for var <- [:state, :history, :servers, :clients, :instances, :lynx_turns, :lynx_instances],
         var in names do
       raise ArgumentError, "law #{name} runs servers, so no variable may be named #{var}"
     end
@@ -526,7 +548,17 @@ defmodule Lynx.Translation do
                   ":fairness, or :infinity, got: #{inspect(bound)}"
       end
 
-    vars = Map.new(names, fn var -> {var, :cerl.c_var(var)} end)
+    # The servers and clients read the instances of each role as
+    # `lynx_instances`: the count the law quantifies, or its bound's.
+    instances_core =
+      if instances == "infinity",
+        do: :cerl.c_var(:lynx_instances),
+        else: :cerl.abstract(instances)
+
+    vars =
+      names
+      |> Map.new(fn var -> {var, :cerl.c_var(var)} end)
+      |> Map.put(:lynx_instances, instances_core)
 
     entries = fn entries, kind ->
       if not (is_list(entries) and Keyword.keyword?(entries) and
@@ -1555,12 +1587,14 @@ defmodule Lynx.Translation do
 
       # A server law checks its ensures or reaches property of the states at
       # the end of a run.
-      for key <- ["ensures", "reaches"],
+      for key <- ["ensures", "reaches", "always"],
           purity = get_in(law, [key, "purity"]),
           law["server"] && purity in ["sequential", "concurrent"] do
+        property = if key == "always", do: "always", else: "ensures or reaches"
+
         raise CompileError,
           description:
-            "law #{law["name"]} runs servers, so its ensures or reaches property " <>
+            "law #{law["name"]} runs servers, so its #{property} property " <>
               "may only depend on " <>
               "the servers, the clients, and the law's arguments, but it is #{purity}"
       end

@@ -8,6 +8,8 @@ public import Lynx.Modules.Erlang.erlang.Hashing
 public import Lynx.Servers.GenServer
 public import Lynx.Servers
 public import Lynx.Servers.Unbounded
+public import Lynx.Servers.Always
+public import Lynx.Servers.Traced
 public import Lynx.Servers.Closed
 public import Lynx.Servers.Progress
 

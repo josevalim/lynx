@@ -74,24 +74,24 @@ error: Found a schedule where counter records a state that breaks its invariant,
   21. <0.1> receives {'$gen_call', {<0.2>, #Ref<0.2.1>}, count}
 -/
 #guard_msgs in
-example : ∀ depth : Nat, ∀ turns instances : Term,
+example : ∀ depth : Nat, ∀ turns : Term, ∀ instances : Nat,
     invariably [fun state => «countdown:invariants:counter/2» (.integer 1) state = Except.ok Term.true]
-      (Lynx.apply «countdown:server/3» [] depth (.integer 1) turns instances) := by
+      (Lynx.apply «countdown:server/3» [] depth (.integer 1) turns (.integer instances)) := by
   lynx_counterexample
 
 /-- error: counter's init/1 returns a state that breaks its invariant, -1. -/
 #guard_msgs in
-example : ∀ depth : Nat, ∀ turns instances : Term,
+example : ∀ depth : Nat, ∀ turns : Term, ∀ instances : Nat,
     invariably [fun state => «countdown:invariants:counter/2» (.integer (-1)) state = Except.ok Term.true]
-      (Lynx.apply «countdown:server/3» [] depth (.integer (-1)) turns instances) := by
+      (Lynx.apply «countdown:server/3» [] depth (.integer (-1)) turns (.integer instances)) := by
   intro depth turns instances
   lynx_counterexample
 
 /-- error: lynx_counterexample runs closed programs, but this law depends on [start] -/
 #guard_msgs in
-example (start : Term) : ∀ depth : Nat, ∀ turns instances : Term,
+example (start : Term) : ∀ depth : Nat, ∀ turns : Term, ∀ instances : Nat,
     invariably [fun state => «countdown:invariants:counter/2» start state = Except.ok Term.true]
-      (Lynx.apply «countdown:server/3» [] depth start turns instances) := by
+      (Lynx.apply «countdown:server/3» [] depth start turns (.integer instances)) := by
   lynx_counterexample
 
 /-- A server that keeps any state, besides the counter. -/
@@ -121,11 +121,11 @@ private def «pair:invariants:counter/2» (_dispatcher : Dispatcher) (_start sta
 error: counter's init/1 returns a state that breaks its invariant, -1.
 -/
 #guard_msgs in
-example : ∀ depth : Nat, ∀ turns instances : Term,
+example : ∀ depth : Nat, ∀ turns : Term, ∀ instances : Nat,
     invariably [fun _ => True,
       fun state => ∃ invariantDepth : Nat,
         Lynx.apply «pair:invariants:counter/2» [] invariantDepth (.integer (-1)) state = Result.ok Term.true]
-      (Lynx.apply «pair:server/3» [] depth (.integer (-1)) turns instances) := by
+      (Lynx.apply «pair:server/3» [] depth (.integer (-1)) turns (.integer instances)) := by
   lynx_counterexample
 
 -- A counter that starts high enough for every run keeps its invariant.
@@ -146,9 +146,16 @@ So the invariants look inductive over the messages the clients send. What may re
   * or the law fails in a run with more clients or turns than the bounds explored, which went up to 3 clients of each role, each taking up to 2 turns.
 -/
 #guard_msgs in
-example : ∀ depth : Nat, ∀ turns instances : Term,
+example : ∀ depth : Nat, ∀ turns : Term, ∀ instances : Nat,
     invariably [fun state => «countdown:invariants:counter/2» (.integer 10) state = Except.ok Term.true]
-      (Lynx.apply «countdown:server/3» [] depth (.integer 10) turns instances) := by
+      (Lynx.apply «countdown:server/3» [] depth (.integer 10) turns (.integer instances)) := by
+  lynx_counterexample
+
+/-- error: lynx_counterexample does not search laws that state :always -/
+#guard_msgs in
+example : ∀ depth : Nat, ∀ turns : Term, ∀ instances : Nat,
+    Lynx.Servers.always [.atom "counter"] [.atom "callers"] instances []
+      (Lynx.apply «countdown:server/3» [] depth (.integer 10) turns (.integer instances)) := by
   lynx_counterexample
 
 end LynxTest.Counterexample

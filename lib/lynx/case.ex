@@ -436,10 +436,16 @@ defmodule Lynx.Case do
         * `:infinity` — any number of turns, instances, and call depth, proving
           `:invariants` by manual induction.
 
-    * `:invariants` (required for `bound: :infinity`) — a keyword
-      list mapping server names to boolean expressions over that server's
-      `state`, its `history` (when `:history` is enabled), and the law's
-      arguments:
+    * `:always` (optional, `bound: :infinity` only) — a boolean expression
+      over `servers` and `clients` that holds at every point of every run,
+      of the states each server and client last carried: what a server's
+      callback last returned, and what a client's turn last started with,
+      or its last turn ended with. Processes that carried no state yet are
+      left out. See "Relating processes with `:always`"
+
+    * `:invariants` (optional) — a keyword list mapping server names to boolean
+      expressions over that server's `state`, its `history` (when `:history` is
+      enabled), and the law's arguments:
 
           invariants: [lock: state.holder != nil or state.waiting == []]
 
@@ -803,9 +809,9 @@ defmodule Lynx.Case do
 
   With `bound: :infinity`, the law quantifies over any number of client
   instances per role, any number of turns, and any call depth, for all law
-  arguments admitted by `:requires`. It states only `:invariants` (which must
-  be provided): in every run, every state each server holds satisfies its
-  invariant.
+  arguments admitted by `:requires`. It states `:invariants` over the server
+  state in every run, and `:always`, which may relate the states of several
+  servers and clients.
 
   Rather than exploring states, servers record their states and the proof is
   written manually by induction over runs. This requires significantly more
@@ -875,7 +881,25 @@ defmodule Lynx.Case do
       the law from any `Lynx.Concurrent.Allowed` specification of what each
       process may record and receive.
 
-  ### Debugging failed proofs
+  ### Relating processes with `:always`
+
+  A property of several processes, such as no two clients deciding
+  differently, follows from what each process does and the messages between
+  them. `Lynx.Concurrent.Run.traced` proves, of every run, that every event of
+  every process satisfies a guarantee (`Lynx.Concurrent.Guarantee`) of what that
+  process did before (`Lynx.Concurrent.ownHistory`), when its code says so
+  (`Lynx.Result.Traced`), and that every message received was delivered earlier
+  (`Lynx.Concurrent.Causal`). For a law's root, `Lynx.Servers.root_run_traced`
+  reduces it to its servers, whose callbacks keep an invariant of their own
+  history and state (`Lynx.Servers.GenServer.TracedKeeps`,
+  `Lynx.Servers.GenServer.server_traced`), and its clients
+  (`Lynx.Servers.Client.TracedKeeps`, `Lynx.Servers.Client.run_traced`). The law
+  then follows from the guarantees, tracing each message to the event that sent
+  it (`Lynx.Concurrent.delivered_by`). See
+  `examples/model_checker/two_phase_commit.exs`, which proves two-phase commit
+  consistent for any number of resource managers.
+
+  ## Debugging failed proofs
 
   For laws without arguments, `first | (proof) | lynx_counterexample` helps
   diagnose why a proof fails:
@@ -911,6 +935,7 @@ defmodule Lynx.Case do
     :clients,
     :bound,
     :invariants,
+    :always,
     :eventually_always,
     :infinitely_often,
     :history
@@ -927,7 +952,7 @@ defmodule Lynx.Case do
     # in the module body, so the translator checks it.
     {expected, reaches?, proof} = law_options(env, opts, @law_options, false)
 
-    for param <- [:state, :history, :servers, :clients, :lynx_turns, :lynx_instances],
+    for param <- [:state, :history, :servers, :clients, :instances, :lynx_turns, :lynx_instances],
         param in params do
       compile_error!(env, "server law arguments cannot be named #{param}")
     end
@@ -1033,6 +1058,11 @@ defmodule Lynx.Case do
 
     law = if Keyword.get(opts, :history) == true, do: Map.put(law, :history, true), else: law
 
+    # What the law states holds at every point of every run, over the states
+    # the servers and clients last carried, as `:ensures` reads them.
+    always_name = :"#{name}:always"
+    law = if Keyword.has_key?(opts, :always), do: Map.put(law, :always, always_name), else: law
+
     # Servers record their states only for a property that reads them.
     law_publishes? = reads_states?(expected)
     law = Map.put(law, :publishes, law_publishes?)
@@ -1113,17 +1143,36 @@ defmodule Lynx.Case do
         end
       end
 
+    always =
+      if Keyword.has_key?(opts, :always) do
+        quote generated: true do
+          @doc false
+          def unquote(always_name)(
+                unquote_splicing(helper_args),
+                unquote({:servers, [generated: true], nil}),
+                unquote({:clients, [generated: true], nil})
+              ),
+              do: unquote(Keyword.fetch!(opts, :always))
+        end
+      end
+
+    # The servers, clients and collector also read the instances of each
+    # role, as `instances`.
+    instances = {:instances, [generated: true], nil}
+
     definition =
       quote generated: true do
         unquote(requires)
         unquote_splicing(predicate_helpers)
         unquote(ensures)
+        unquote(always)
 
         unquote_splicing(
           for {_, helper, expression} <- entries do
             quote generated: true do
               @doc false
-              def unquote(helper)(unquote_splicing(helper_args)), do: unquote(expression)
+              def unquote(helper)(unquote_splicing(helper_args), unquote(instances)),
+                do: unquote(expression)
             end
           end
         )
@@ -1639,6 +1688,8 @@ defmodule Lynx.Case do
   # Server laws evaluate their servers and clients with their variables.
   defp server_entries(module, %{servers: servers, clients: clients, name: {_, vars}} = law)
        when is_atom(servers) and is_atom(clients) do
+    # They read the instances of each role as a variable of their own.
+    vars = vars ++ [Lynx.var(:lynx_instances)]
     law = %{law | servers: apply(module, servers, vars), clients: apply(module, clients, vars)}
 
     case law do
