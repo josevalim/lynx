@@ -131,7 +131,7 @@ public theorem server_keeps (d : Dispatcher) (n : Nat) :
     · exact False.elim system
   neutral := Guarantee.ofParts_server_neutral parts_tm
   stable _ _ _ inv runtime :=
-    inv.cons fun _ sent => absurd (runtime _ sent) (by simp [RuntimeMade, outcome, Table.transfer])
+    inv.cons fun _ sent => absurd (runtime.runtimeMade sent) (by simp [RuntimeMade, outcome, Table.transfer])
   carries := Guarantee.ofParts_server_iterates parts_tm
   system _ _ _ _ _ received := False.elim received
   cast := by
