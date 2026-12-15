@@ -649,59 +649,7 @@ defmodule Lynx.CaseTest do
              end) == "server law requires the :instances option to be given"
     end
 
-    test "separates laws for any number of clients" do
-      assert description(fn ->
-               defmodule InfiniteBound do
-                 use ExUnit.Case, register: false
-                 use Lynx.Case
-
-                 laws "invalid" do
-                   server_law checked,
-                     servers: [],
-                     clients: [],
-                     turns: :infinity,
-                     instances: :infinity,
-                     invariants: []
-                 end
-               end
-             end) ==
-               "server law cannot have instances: :infinity, use unbounded_server_law/2 " <>
-                 "for any number of clients and turns"
-
-      assert description(fn ->
-               defmodule BoundedAlways do
-                 use ExUnit.Case, register: false
-                 use Lynx.Case
-
-                 laws "invalid" do
-                   server_law checked,
-                     servers: [],
-                     clients: [],
-                     turns: 1,
-                     instances: 1,
-                     always: true
-                 end
-               end
-             end) == "server law does not accept :always, use unbounded_server_law/2"
-
-      assert_raise ArgumentError, ~r/server law cannot have instances: :infinity/, fn ->
-        defmodule ComputedInstances do
-          use ExUnit.Case, register: false
-          use Lynx.Case
-
-          @instances :infinity
-
-          laws "invalid" do
-            server_law checked,
-              servers: [],
-              clients: [],
-              turns: :infinity,
-              instances: @instances,
-              invariants: []
-          end
-        end
-      end
-
+    test "rejects the turns and instances of laws for any number of clients" do
       assert description(fn ->
                defmodule UnboundedTurns do
                  use ExUnit.Case, register: false
@@ -711,9 +659,7 @@ defmodule Lynx.CaseTest do
                    unbounded_server_law checked, servers: [], clients: [], turns: 1, instances: 1
                  end
                end
-             end) ==
-               "unbounded server law takes no :turns, as it holds for any number of " <>
-                 "clients and turns"
+             end) == "unknown unbounded server law option :turns"
 
       assert description(fn ->
                defmodule UnboundedEnsures do

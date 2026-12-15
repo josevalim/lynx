@@ -432,13 +432,6 @@ defmodule Lynx.Case do
       for any number of turns, checking safety, deadlock freedom, and the
       progress of every client (see "Unbounded turns and history")
 
-    * `:fairness` (optional, `turns: :infinity` only) — whether the law
-      also states that its clients progress, `true` by default (see
-      "Progress and fairness")
-
-  `:instances`, `:turns` and `:fairness` are evaluated in the module body, so
-  they cannot reference law arguments.
-
     * `:invariants` (optional) — a keyword list mapping server names to boolean
       expressions over that server's `state`, its `history` (when `:history` is
       enabled), and the law's arguments:
@@ -463,6 +456,11 @@ defmodule Lynx.Case do
 
     * `:requires`, `:proof`, and `:trust` — as in `law/2`.
 
+  `:instances`, `:turns` and `:fairness` are evaluated in the module body, so
+  they cannot reference law arguments.
+
+  Options exclusive to bounded turns:
+
     * `:ensures` and `:reaches` (optional) — as in `law/2`. Additionally,
       they receive two variables, `servers` and `clients`, with the
       following types (and an additional `:history` key when `:history`
@@ -474,6 +472,12 @@ defmodule Lynx.Case do
       At the end, `servers` holds each server's latest callback state
       and `clients` holds each client's final state. By definition, they
       are only supported for bounded turns.
+
+  Options exclusive to unbounded turns:
+
+    * `:fairness` (optional, `turns: :infinity` only) — whether the law
+      also states that its clients progress, `true` by default (see
+      "Progress and fairness")
 
     * `:infinitely_often` and `:eventually_always` (optional) — supported for
       laws with bounded clients and unbounded turns. A keyword list mapping
@@ -809,35 +813,16 @@ defmodule Lynx.Case do
   it currently raises instead of emulating a run.
   '''
   defmacro server_law(call, opts) do
-    if Keyword.keyword?(opts) do
-      if Keyword.get(opts, :instances) == :infinity do
-        compile_error!(
-          __CALLER__,
-          "server law cannot have instances: :infinity, use unbounded_server_law/2 " <>
-            "for any number of clients and turns"
-        )
-      end
+    if not Keyword.keyword?(opts) do
+      compile_error!(__CALLER__, "law options must be a keyword list")
+    end
 
-      if Keyword.has_key?(opts, :always) do
-        compile_error!(
-          __CALLER__,
-          "server law does not accept :always, use unbounded_server_law/2"
-        )
-      end
+    for key <- [:turns, :instances], not Keyword.has_key?(opts, key) do
+      compile_error!(__CALLER__, "server law requires the #{inspect(key)} option to be given")
     end
 
     {law, data, definition} = server_law_definition(__CALLER__, call, opts)
-
-    quote do
-      # Instances computed in the module body, rather than written out.
-      if unquote(Keyword.get(opts, :instances)) == :infinity do
-        raise ArgumentError,
-              "server law cannot have instances: :infinity, use unbounded_server_law/2 " <>
-                "for any number of clients and turns"
-      end
-
-      unquote(law_quote(law, data, definition))
-    end
+    law_quote(law, data, definition)
   end
 
   @unbounded_law_options [:servers, :clients, :invariants, :always, :requires, :proof]
@@ -1256,20 +1241,11 @@ defmodule Lynx.Case do
       compile_error!(__CALLER__, "law options must be a keyword list")
     end
 
-    for key <- [:turns, :instances, :fairness], Keyword.has_key?(opts, key) do
-      compile_error!(
-        __CALLER__,
-        "unbounded server law takes no #{inspect(key)}, as it holds for any number of " <>
-          "clients and turns"
-      )
-    end
-
     for key <- Keyword.keys(opts), key not in @unbounded_law_options do
       compile_error!(__CALLER__, "unknown unbounded server law option #{inspect(key)}")
     end
 
-    {law, data, definition} =
-      server_law_definition(__CALLER__, call, opts ++ [turns: :infinity, instances: :infinity])
+    {law, data, definition} = server_law_definition(__CALLER__, call, opts)
 
     law_quote(law, data, definition)
   end
@@ -1289,10 +1265,6 @@ defmodule Lynx.Case do
 
   defp server_law_definition(env, call, opts) do
     {name, args, params} = law_call(env, call)
-
-    if not Keyword.keyword?(opts) do
-      compile_error!(env, "law options must be a keyword list")
-    end
 
     # Whether a law states a property depends on its turns, which are evaluated
     # in the module body, so the translator checks it.
@@ -1354,12 +1326,6 @@ defmodule Lynx.Case do
               Macro.to_string(other)
           )
       end
-
-    # The turns and instances are validated with the servers and clients, as
-    # the law is encoded.
-    for key <- [:turns, :instances], not Keyword.has_key?(opts, key) do
-      compile_error!(env, "server law requires the #{inspect(key)} option to be given")
-    end
 
     requires_name = :"#{name}:requires"
     # The helper of the property: `name:ensures`, or `name:reaches` for a law
@@ -2078,17 +2044,6 @@ defmodule Lynx.Case do
 
     {directories, translation} = Keyword.split(translation, [:prelude, :postlude])
     directories = for {kind, dirs} <- directories, dirs, do: {kind, dirs}
-
-    # Laws whose clients take any number of turns are proven by exploring
-    # configurations up to renaming pids and references, which needs every
-    # function they reach proven equivariant, through marked built-ins.
-    translation =
-      if Enum.any?(
-           laws,
-           &(&1[:turns] == :infinity and &1[:instances] != :infinity)
-         ),
-         do: Keyword.put(translation, :marked, true),
-         else: translation
 
     files =
       Lynx.Translation.new(translation)

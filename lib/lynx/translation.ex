@@ -128,10 +128,6 @@ defmodule Lynx.Translation do
 
   defp lean_bif(_, _, _), do: :error
 
-  # Cutoffs are functions, as {module, function, arity}, or whole modules,
-  # whose functions built into Lean stay built in. With `marked: true`, every
-  # built-in of `marked_builtins/0` is called through its marked variant, as
-  # code reached by laws over any number of turns must.
   def new(opts \\ []) do
     cutoffs = MapSet.new(Keyword.get(opts, :cutoffs, []))
 
@@ -179,6 +175,11 @@ defmodule Lynx.Translation do
   end
 
   def verify(%__MODULE__{} = translation, name, laws) when is_atom(name) and is_list(laws) do
+    translation =
+      if Enum.any?(laws, &(is_map(&1) and &1[:turns] == :infinity and &1[:instances] != nil)),
+        do: %{translation | marked: marked_builtins()},
+        else: translation
+
     laws = Enum.map(laws, &law!/1)
 
     Enum.reduce(laws, MapSet.new(), fn {{law, arity} = key, _, _}, seen ->
@@ -243,7 +244,8 @@ defmodule Lynx.Translation do
 
     # What the law states, as the name of its helper under its kind. A law over
     # servers whose clients take any number of turns states none.
-    unbounded? = law[:instances] == :infinity
+    # A server law for any number of clients gives no instances.
+    unbounded? = Map.has_key?(law, :servers) and not Map.has_key?(law, :instances)
     unlimited? = law[:turns] == :infinity and not unbounded?
 
     {kind, helper} =
@@ -413,8 +415,8 @@ defmodule Lynx.Translation do
 
     if kind != nil and unbounded? do
       raise ArgumentError,
-            "law #{name} over any number of instances states only its :invariants and " <>
-              ":always, so it accepts no :#{kind}"
+            "law #{name} without :instances, for any number of clients, states only its " <>
+              ":invariants and :always, so it accepts no :#{kind}"
     end
 
     if kind != nil and unlimited? do
@@ -431,7 +433,8 @@ defmodule Lynx.Translation do
           %{"always" => %{"name" => Atom.to_string(always)}}
 
         %{always: always} when is_atom(always) ->
-          raise ArgumentError, "law #{name} :always requires any number of instances"
+          raise ArgumentError,
+                "law #{name} accepts :always only without :instances, for any number of clients"
 
         %{always: other} ->
           raise ArgumentError,
@@ -443,7 +446,8 @@ defmodule Lynx.Translation do
 
     if unbounded? and map_size(server.invariants) == 0 and always == %{} do
       raise ArgumentError,
-            "law #{name} over any number of instances requires :invariants or :always"
+            "law #{name} without :instances, for any number of clients, requires " <>
+              ":invariants or :always"
     end
 
     trust =
@@ -527,44 +531,56 @@ defmodule Lynx.Translation do
     end
 
     # Clients take a positive number of turns, or any number, and each role
-    # has a positive number of instances, or any number, when its clients
-    # take any number of turns. A law whose clients take any number of turns,
-    # for a given number of instances, also states that they progress in every
-    # fair run, unless it gives `fairness: false`.
-    turns = law[:turns]
-    instances = law[:instances]
-
-    if not ((is_integer(turns) and turns > 0) or turns == :infinity) do
-      raise ArgumentError,
-            "law #{name} :turns must be a positive integer or :infinity, got: #{inspect(turns)}"
-    end
-
-    if not ((is_integer(instances) and instances > 0) or
-              (instances == :infinity and turns == :infinity)) do
-      raise ArgumentError,
-            "law #{name} :instances must be a positive integer, or :infinity when :turns is, " <>
-              "got: #{inspect(instances)}"
-    end
-
-    fairness =
+    # has a positive number of instances. A law whose clients take any number
+    # of turns, for a given number of instances, also states that they
+    # progress in every fair run, unless it gives `fairness: false`. A law
+    # without instances is for any number of clients and turns.
+    {turns, instances, fairness} =
       case law do
-        %{fairness: fairness} when turns != :infinity or instances == :infinity ->
-          raise ArgumentError,
-                "law #{name} accepts :fairness only for a given number of instances taking " <>
-                  "any number of turns, got: #{inspect(fairness)}"
+        %{instances: instances} ->
+          turns = law[:turns]
 
-        %{fairness: fairness} when is_boolean(fairness) ->
-          fairness
+          if not ((is_integer(turns) and turns > 0) or turns == :infinity) do
+            raise ArgumentError,
+                  "law #{name} :turns must be a positive integer or :infinity, " <>
+                    "got: #{inspect(turns)}"
+          end
 
-        %{fairness: other} ->
-          raise ArgumentError, "law #{name} :fairness must be a boolean, got: #{inspect(other)}"
+          if not (is_integer(instances) and instances > 0) do
+            raise ArgumentError,
+                  "law #{name} :instances must be a positive integer, got: #{inspect(instances)}"
+          end
 
+          fairness =
+            case law do
+              %{fairness: fairness} when turns != :infinity ->
+                raise ArgumentError,
+                      "law #{name} accepts :fairness only with turns: :infinity, " <>
+                        "got: #{inspect(fairness)}"
+
+              %{fairness: fairness} when is_boolean(fairness) ->
+                fairness
+
+              %{fairness: other} ->
+                raise ArgumentError,
+                      "law #{name} :fairness must be a boolean, got: #{inspect(other)}"
+
+              %{} ->
+                true
+            end
+
+          {if(turns == :infinity, do: "infinity", else: turns), instances, fairness}
+
+        # Any number of clients, each taking any number of turns.
         %{} ->
-          true
-      end
+          for key <- [:turns, :fairness], Map.has_key?(law, key) do
+            raise ArgumentError,
+                  "law #{name} accepts #{inspect(key)} only with :instances, got: " <>
+                    inspect(law[key])
+          end
 
-    turns = if turns == :infinity, do: "infinity", else: turns
-    instances = if instances == :infinity, do: "infinity", else: instances
+          {"infinity", "infinity", true}
+      end
 
     # The servers and clients read the instances of each role as
     # `lynx_instances`: the count the law quantifies, or its own.
