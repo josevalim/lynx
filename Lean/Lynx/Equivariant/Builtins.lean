@@ -1986,6 +1986,6 @@ public meta def unexposed : Array Lean.Name :=
 /-! The rest of the functions translated code calls, proven from their
 definitions, but for the servers' (`Lynx.Equivariant.Servers`). -/
 
-lynx_internal_equivariant_remaining later Elixir.GenServer Erlang.gen_server Elixir.Lynx.Client
+lynx_internal_equivariant_remaining later Elixir.GenServer Erlang.gen_server Erlang.gen_statem Elixir.Lynx.Client
 
 end Lynx.Equivariance.Builtins

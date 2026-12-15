@@ -1011,4 +1011,56 @@ where
           pure (.tuple #[.atom "error", reason])
         | none => .error .exhausted
 
+/-! ### Client helpers (`Erlang.gen_statem`) -/
+
+/-- Resolve a `gen_statem` server reference as `gen:do_for_proc/2` does,
+raising `badarg` when a `{via, Module, Name}` reference has a non-atom
+`Module` (as `Module:whereis_name(Name)` fails with `badarg` in OTP). -/
+@[expose] def doForProc : Term → Except Exception Term
+  | .pid pid => .ok (.pid pid)
+  | .atom _ => .error (Exception.exhaustedBy "processes registered by name are not modeled")
+  | .tuple ⟨[.atom "global", _]⟩ => .error
+    (Exception.exhaustedBy "processes registered by name are not modeled")
+  | .tuple ⟨[.atom "via", .atom _, _]⟩ => .error
+    (Exception.exhaustedBy "processes registered by name are not modeled")
+  | .tuple ⟨[.atom "via", _, _]⟩ => .error (.error (.atom "badarg"))
+  | .tuple ⟨[name, .atom "nonode@nohost"]⟩ => doForProc name
+  | .tuple ⟨[_, .atom _]⟩ => .error
+    (Exception.exhaustedBy "processes registered by name are not modeled")
+  | _ => .error (.error (.atom "function_clause"))
+
+/-- Unwrap a `gen_statem:call/3` timeout (`infinity`, `{clean_timeout, T}`,
+`{dirty_timeout, T}`, or plain `Timeout`), returning `none` for any other
+2-tuple (which raises `badarg` before calling `gen:call/4`). -/
+@[expose] def callTimeout : Term → Option Term
+  | .atom "infinity" => some (.atom "infinity")
+  | .tuple ⟨[.atom "dirty_timeout", inner]⟩ => some inner
+  | .tuple ⟨[.atom "clean_timeout", inner]⟩ => some inner
+  | .tuple ⟨[_, _]⟩ => none
+  | timeout => some timeout
+
+/-- `try gen:call(...) of {ok, Reply} -> Reply catch exit:Reason -> exit({Reason, {gen_statem, call, Args}})`,
+as `gen_statem:call/4` does: only `exit` exceptions are wrapped; `error`
+exceptions (such as `function_clause` or `timeout_value`) propagate unchanged. -/
+@[expose] def statemCallCaught (call : Result) (arguments : List Term) : Result :=
+  Result.tryWith call
+    (fun
+      | .tuple ⟨[.atom "ok", reply]⟩ => .ok reply
+      | returned => .error (.error (.tuple #[.atom "try_clause", returned])))
+    fun
+      | .exit reason => .error (.exit (.tuple #[reason,
+          .tuple #[.atom "gen_statem", .atom "call", GenServer.list arguments]]))
+      | exception => .error exception
+
+/-- Send a list of `{reply, From, Reply}` actions in order, as
+`gen_statem:replies/1` does, returning `ok`. Any non-reply element, invalid `From`
+caller, or improper list tail raises `function_clause` after preceding replies
+have been sent and without recording the failing reply. -/
+@[expose] def replyActions (dispatcher : Dispatcher) : Term → Result
+  | .nil => pure (.atom "ok")
+  | .cons (.tuple ⟨[.atom "reply", .tuple ⟨[to, tag]⟩, reply]⟩) rest => do
+    let _ ← GenServer.respondRecorded dispatcher (.tuple #[to, tag]) reply
+    replyActions dispatcher rest
+  | _ => .error (.error (.atom "function_clause"))
+
 end Lynx.Servers.GenStatem

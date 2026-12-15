@@ -14,6 +14,7 @@ public import Lynx.Modules.Erlang.erlang.Process
 public import Lynx.Modules.Erlang.erts_internal
 public import Lynx.Modules.Erlang.ets
 public import Lynx.Modules.Erlang.gen_server
+public import Lynx.Modules.Erlang.gen_statem
 public import Lynx.Modules.Erlang.lists
 public import Lynx.Modules.Erlang.maps
 public import Lynx.Modules.Erlang.math

@@ -1,6 +1,7 @@
 module
 
 import Lynx.Modules.Erlang.erlang
+import Lynx.Modules.Erlang.gen_statem
 import Lynx.Servers.GenStatem
 import Lynx
 import LynxTest.Decide
@@ -805,8 +806,352 @@ theorem parent_exit_terminates :
         let _ ← «spawn/1» (Dispatcher.ofTable parentTable 1) (.function false "test" "parent" 0 #[])
         receiveAny)) = true := by decide_check
 
+/-! ### Client BIFs (`Erlang.gen_statem`) -/
+
+private def serverOf (started : Term) : Term :=
+  match started with
+  | .tuple ⟨[_, server]⟩ => server
+  | _ => .nil
+
+private def capture (computation : Result) : Result :=
+  Result.tryWith computation (fun value => pure (pair (.atom "ok") value)) fun
+    | .error reason => pure (pair (.atom "error") reason)
+    | .exit reason => pure (pair (.atom "exit") reason)
+    | .throw value => pure (pair (.atom "throw") value)
+    | .exhausted => .error .exhausted
+
+private def callExit (reason server request timeout : Term) : Term :=
+  pair (.atom "exit") (pair reason (triple (.atom "gen_statem") (.atom "call")
+    (tlist [server, request, timeout])))
+
+private def echoCallbacks : GenStatem.Callbacks := {
+  «callback_mode/0» := some handleEventMode
+  «init/1» := some fun _ => pure (ok2 (.atom "s0") (.integer 0))
+  «handle_event/4» := some fun type content _ _ =>
+    match type, content with
+    | .tuple ⟨[.atom "call", from']⟩, .tuple ⟨[.atom "echo", value]⟩ =>
+      pure (pair (.atom "keep_state_and_data") (triple (.atom "reply") from' (pair (.atom "echoed") value)))
+    | .tuple ⟨[.atom "call", from']⟩, .atom "reply2" => do
+      let _ ← Erlang.gen_statem.«reply/2» deep from' (.atom "via_reply2")
+      pure (.atom "keep_state_and_data")
+    | .tuple ⟨[.atom "call", from']⟩, .atom "reply1_single" => do
+      let _ ← Erlang.gen_statem.«reply/1» deep (triple (.atom "reply") from' (.atom "via_reply1_single"))
+      pure (.atom "keep_state_and_data")
+    | .tuple ⟨[.atom "call", from']⟩, .atom "reply1_list" => do
+      let _ ← Erlang.gen_statem.«reply/1» deep (tlist [triple (.atom "reply") from' (.atom "via_reply1_list")])
+      pure (.atom "keep_state_and_data")
+    | .tuple ⟨[.atom "call", _]⟩, .atom "hang" =>
+      pure (.atom "keep_state_and_data")
+    | .tuple ⟨[.atom "call", _]⟩, .tuple ⟨[.atom "die", reason]⟩ =>
+      pure (pair (.atom "stop") reason)
+    | .atom "cast", message =>
+      tell (pair (.atom "cast") message) (.atom "keep_state_and_data")
+    | _, _ => pure (.atom "keep_state_and_data")
+  «terminate/3» := some reportTerminate
+}
+
+theorem client_call_ok_and_timeout_wrappers :
+    Concurrent.check (only (.ok (tlist [
+        pair (.atom "echoed") (.integer 1),
+        pair (.atom "echoed") (.integer 2),
+        pair (.atom "echoed") (.integer 3),
+        pair (.atom "echoed") (.integer 4),
+        pair (.atom "echoed") (.integer 5)])) ·.outcome) 128 (.start {} (do
+      let started ← serve echoCallbacks
+      let server := serverOf started
+      let r1 ← Erlang.gen_statem.«call/2» deep server (pair (.atom "echo") (.integer 1))
+      let r2 ← Erlang.gen_statem.«call/3» deep server (pair (.atom "echo") (.integer 2)) (.atom "infinity")
+      let r3 ← Erlang.gen_statem.«call/3» deep server (pair (.atom "echo") (.integer 3))
+        (pair (.atom "clean_timeout") (.atom "infinity"))
+      let r4 ← Erlang.gen_statem.«call/3» deep server (pair (.atom "echo") (.integer 4))
+        (pair (.atom "dirty_timeout") (.atom "infinity"))
+      let r5 ← Erlang.gen_statem.«call/2» deep (pair server (.atom "nonode@nohost"))
+        (pair (.atom "echo") (.integer 5))
+      let _ ← shutdown started
+      pure (tlist [r1, r2, r3, r4, r5]))) = true := by decide_check
+
+theorem client_call_timeout_preserves_original_timeout :
+    Concurrent.check (only (.ok (triple
+        (callExit (.atom "timeout") (.pid [1]) (.atom "hang") (.integer 0))
+        (callExit (.atom "timeout") (.pid [1]) (.atom "hang") (pair (.atom "clean_timeout") (.integer 0)))
+        (callExit (.atom "timeout") (.pid [1]) (.atom "hang") (pair (.atom "dirty_timeout") (.integer 0)))))
+        ·.outcome) 128 (.start {} (do
+      let started ← serve echoCallbacks
+      let server := serverOf started
+      let r1 ← capture (Erlang.gen_statem.«call/3» deep server (.atom "hang") (.integer 0))
+      let r2 ← capture (Erlang.gen_statem.«call/3» deep server (.atom "hang")
+        (pair (.atom "clean_timeout") (.integer 0)))
+      let r3 ← capture (Erlang.gen_statem.«call/3» deep server (.atom "hang")
+        (pair (.atom "dirty_timeout") (.integer 0)))
+      let _ ← shutdown started
+      pure (triple r1 r2 r3))) = true := by decide_check
+
+theorem client_call_wraps_exits :
+    Concurrent.check (only (.ok (tlist [
+        callExit (.atom "calling_self") root (.atom "req") (.atom "infinity"),
+        callExit (.atom "calling_self") root (.atom "req") (pair (.atom "clean_timeout") (.integer 50)),
+        callExit (.atom "calling_self") root (.atom "req") (pair (.atom "dirty_timeout") (.atom "infinity")),
+        callExit (.atom "calling_self") root (.atom "req") (.integer 4294967296),
+        callExit (.atom "calling_self") (pair root (.atom "nonode@nohost")) (.atom "req") (.atom "infinity"),
+        callExit (.atom "bye") (.pid [1]) (pair (.atom "die") (.atom "bye")) (.atom "infinity"),
+        callExit (.atom "noproc") (.pid [1]) (.atom "req") (.atom "infinity")])) ·.outcome) 128 (.start {} (do
+      let _ ← trap
+      let s1 ← capture (Erlang.gen_statem.«call/2» deep root (.atom "req"))
+      let s2 ← capture (Erlang.gen_statem.«call/3» deep root (.atom "req")
+        (pair (.atom "clean_timeout") (.integer 50)))
+      let s3 ← capture (Erlang.gen_statem.«call/3» deep root (.atom "req")
+        (pair (.atom "dirty_timeout") (.atom "infinity")))
+      let s4 ← capture (Erlang.gen_statem.«call/3» deep root (.atom "req") (.integer 4294967296))
+      let s5 ← capture (Erlang.gen_statem.«call/2» deep (pair root (.atom "nonode@nohost")) (.atom "req"))
+      let started ← serve echoCallbacks
+      let server := serverOf started
+      let died ← capture (Erlang.gen_statem.«call/2» deep server (pair (.atom "die") (.atom "bye")))
+      let _ ← receiveAny
+      let _ ← receiveAny
+      let dead ← capture (Erlang.gen_statem.«call/2» deep server (.atom "req"))
+      pure (tlist [s1, s2, s3, s4, s5, died, dead]))) = true := by decide_check
+
+theorem client_call_errors_propagate_unwrapped :
+    Concurrent.check (only (.ok (tlist [
+        pair (.atom "error") (.atom "badarg"),
+        pair (.atom "error") (.atom "badarg"),
+        pair (.atom "error") (.atom "badarg"),
+        pair (.atom "error") (.atom "function_clause"),
+        pair (.atom "error") (.atom "function_clause"),
+        pair (.atom "error") (.atom "function_clause"),
+        pair (.atom "error") (.atom "function_clause"),
+        pair (.atom "error") (.atom "function_clause"),
+        pair (.atom "error") (.atom "function_clause"),
+        pair (.atom "error") (.atom "timeout_value"),
+        pair (.atom "error") (.atom "timeout_value")])) ·.outcome) 128 (.start {} (do
+      let started ← serve echoCallbacks
+      let server := serverOf started
+      let e1 ← capture (Erlang.gen_statem.«call/3» deep server (.atom "req") (pair (.atom "other") (.integer 10)))
+      let e2 ← capture (Erlang.gen_statem.«call/3» deep (.integer 123) (.atom "req")
+        (pair (.atom "other") (.integer 10)))
+      let e3 ← capture (Erlang.gen_statem.«call/3» deep (.atom "nobody") (.atom "req")
+        (pair (.atom "other") (.integer 10)))
+      let e4 ← capture (Erlang.gen_statem.«call/3» deep (.atom "nobody") (.atom "req") (.integer (-1)))
+      let e5 ← capture (Erlang.gen_statem.«call/3» deep server (.atom "req")
+        (pair (.atom "clean_timeout") (.integer (-1))))
+      let e6 ← capture (Erlang.gen_statem.«call/3» deep server (.atom "req")
+        (pair (.atom "dirty_timeout") (.atom "foo")))
+      let e7 ← capture (Erlang.gen_statem.«call/3» deep server (.atom "req")
+        (pair (.atom "clean_timeout") (pair (.atom "clean_timeout") (.integer 10))))
+      let e8 ← capture (Erlang.gen_statem.«call/3» deep server (.atom "req")
+        (triple (.atom "clean_timeout") (.integer 10) (.atom "extra")))
+      let e9 ← capture (Erlang.gen_statem.«call/2» deep (.integer 123) (.atom "req"))
+      let e10 ← capture (Erlang.gen_statem.«call/3» deep server (.atom "hang") (.integer 4294967296))
+      let e11 ← capture (Erlang.gen_statem.«call/3» deep server (.atom "hang")
+        (pair (.atom "clean_timeout") (.integer 4294967296)))
+      let _ ← shutdown started
+      pure (tlist [e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11]))) = true := by decide_check
+
+theorem client_call_names_exhaust :
+    [.atom "nobody", pair (.atom "global") (.atom "nobody"),
+      triple (.atom "via") (.atom "reg") (.atom "nobody"),
+      pair (.atom "nobody") (.atom "nonode@nohost"),
+      pair (.atom "nobody") (.atom "other@host")].all (fun target =>
+        Concurrent.check (only (.error .exhausted) ·.outcome) 32
+          (.start {} (Erlang.gen_statem.«call/2» deep target (.atom "req")))) = true := by decide_check
+
+theorem client_cast_delivers_and_validates :
+    Concurrent.check (only (.ok (tlist [
+        pair (.atom "ok") (.atom "ok"),
+        pair (.atom "cast") (.atom "hello"),
+        pair (.atom "ok") (.atom "ok"),
+        pair (.atom "error") (.atom "function_clause"),
+        pair (.atom "error") (.atom "function_clause"),
+        pair (.atom "error") (.atom "function_clause")])) ·.outcome) 128 (.start {} (do
+      let started ← serve echoCallbacks
+      let server := serverOf started
+      let c1 ← capture (Erlang.gen_statem.«cast/2» deep server (.atom "hello"))
+      let delivered ← receiveAny
+      let _ ← shutdown started
+      let c2 ← capture (Erlang.gen_statem.«cast/2» deep server (.atom "dead"))
+      let c3 ← capture (Erlang.gen_statem.«cast/2» deep (.integer 123) (.atom "x"))
+      let c4 ← capture (Erlang.gen_statem.«cast/2» deep (pair (.integer 123) (.atom "nonode@nohost")) (.atom "x"))
+      let c5 ← capture (Erlang.gen_statem.«cast/2» deep (pair (.atom "foo") (.integer 123)) (.atom "x"))
+      pure (tlist [c1, delivered, c2, c3, c4, c5]))) = true := by decide_check
+
+theorem client_cast_names_exhaust :
+    [.atom "nobody", pair (.atom "global") (.atom "nobody"),
+      triple (.atom "via") (.atom "reg") (.atom "nobody"),
+      pair (.atom "nobody") (.atom "other@host")].all (fun target =>
+        Concurrent.check (only (.error .exhausted) ·.outcome) 32
+          (.start {} (Erlang.gen_statem.«cast/2» deep target (.atom "x")))) = true := by decide_check
+
+theorem client_reply1_and_reply2_answer_calls :
+    Concurrent.check (only (.ok (triple (.atom "via_reply2") (.atom "via_reply1_single")
+        (.atom "via_reply1_list"))) ·.outcome) 128 (.start {} (do
+      let started ← serve echoCallbacks
+      let server := serverOf started
+      let r1 ← Erlang.gen_statem.«call/2» deep server (.atom "reply2")
+      let r2 ← Erlang.gen_statem.«call/2» deep server (.atom "reply1_single")
+      let r3 ← Erlang.gen_statem.«call/2» deep server (.atom "reply1_list")
+      let _ ← shutdown started
+      pure (triple r1 r2 r3))) = true := by decide_check
+
+theorem client_reply_validation_and_partial_side_effects :
+    Concurrent.check (only (.ok (tlist [
+        pair (.atom "ok") (.atom "ok"),
+        pair (.atom "ok") (.atom "ok"),
+        pair (.atom "t1") (.atom "v1"),
+        pair (.atom "t2") (.atom "v2"),
+        pair (.atom "error") (.atom "function_clause"),
+        pair (.atom "p1") (.atom "vp1"),
+        pair (.atom "error") (.atom "function_clause"),
+        pair (.atom "i1") (.atom "vi1"),
+        pair (.atom "error") (.atom "function_clause"),
+        .atom "timeout",
+        pair (.atom "ok") (.atom "ok"),
+        pair (.atom "error") (.atom "function_clause"),
+        pair (.atom "error") (.atom "function_clause"),
+        pair (.atom "ok") (.atom "ok"),
+        pair (.atom "error") (.atom "function_clause")])) ·.outcome) 128 (.start {} (do
+      let e0 ← capture (Erlang.gen_statem.«reply/1» deep .nil)
+      let e1 ← capture (Erlang.gen_statem.«reply/1» deep (tlist [
+        triple (.atom "reply") (pair root (.atom "t1")) (.atom "v1"),
+        triple (.atom "reply") (pair root (.atom "t2")) (.atom "v2")]))
+      let m1 ← receiveAny
+      let m2 ← receiveAny
+      let e2 ← capture (Erlang.gen_statem.«reply/1» deep (tlist [
+        triple (.atom "reply") (pair root (.atom "p1")) (.atom "vp1"),
+        .atom "bad_entry"]))
+      let mp ← receiveAny
+      let e3 ← capture (Erlang.gen_statem.«reply/1» deep
+        (.cons (triple (.atom "reply") (pair root (.atom "i1")) (.atom "vi1")) (.atom "bad_tail")))
+      let mi ← receiveAny
+      let e4 ← capture (Erlang.gen_statem.«reply/1» deep (tlist [
+        triple (.atom "reply") (.atom "bad_from") (.atom "v1"),
+        triple (.atom "reply") (pair root (.atom "never")) (.atom "v2")]))
+      let noneSent ← poll
+      let e5 ← capture (Erlang.gen_statem.«reply/1» deep (triple (.atom "reply") (pair (.integer 123) (.atom "t")) (.atom "v")))
+      let e6 ← capture (Erlang.gen_statem.«reply/1» deep (triple (.atom "reply") (.atom "bad") (.atom "v")))
+      let e7 ← capture (Erlang.gen_statem.«reply/1» deep (.atom "ok"))
+      let e8 ← capture (Erlang.gen_statem.«reply/2» deep (pair (.integer 123) (.atom "t")) (.atom "v"))
+      let e9 ← capture (Erlang.gen_statem.«reply/2» deep (.atom "bad") (.atom "v"))
+      pure (tlist [e0, e1, m1, m2, e2, mp, e3, mi, e4, noneSent, e5, e6, e7, e8, e9]))) = true := by decide_check
+
+theorem client_stop_terminates_and_validates :
+    Concurrent.check (only (.ok (tlist [
+        pair (.atom "ok") (.atom "ok"),
+        quad (.atom "terminate") (.atom "normal") (.atom "s0") (.integer 0),
+        .atom "timeout",
+        pair (.atom "ok") (.atom "ok"),
+        quad (.atom "terminate") (pair (.atom "shutdown") (.atom "bye")) (.atom "s0") (.integer 0),
+        .tuple #[.atom "EXIT", .pid [2], pair (.atom "shutdown") (.atom "bye")],
+        pair (.atom "exit") (.atom "other"),
+        pair (.atom "exit") (.atom "noproc"),
+        pair (.atom "exit") (pair (.atom "calling_self")
+          (triple (.atom "sys") (.atom "terminate") (tlist [root, .atom "normal", .atom "infinity"]))),
+        pair (.atom "error") (.atom "function_clause"),
+        pair (.atom "error") (.atom "function_clause"),
+        pair (.atom "error") (.atom "function_clause"),
+        pair (.atom "error") (.atom "function_clause")])) ·.outcome) 128 (.start {} (do
+      -- stop/1 normal leaves non-trapping linked caller alone
+      let s1 ← serve echoCallbacks
+      let r1 ← capture (Erlang.gen_statem.«stop/1» deep (serverOf s1))
+      let t1 ← receiveAny
+      let left1 ← poll
+      -- stop/3 custom shutdown reason reaches trapping linked caller
+      let _ ← trap
+      let s2 ← serve echoCallbacks
+      let r2 ← capture (Erlang.gen_statem.«stop/3» deep (serverOf s2)
+        (pair (.atom "shutdown") (.atom "bye")) (.atom "infinity"))
+      let t2 ← receiveAny
+      let exit2 ← receiveAny
+      -- stop/3 exits with terminate/3's differing exit reason
+      let s3 ← serve { echoCallbacks with
+        «terminate/3» := some fun _ _ _ => .error (.exit (.atom "other")) }
+      let r3 ← capture (Erlang.gen_statem.«stop/1» deep (serverOf s3))
+      let _ ← receiveAny
+      -- dead pid, self, invalid timeouts and server refs
+      let dead ← capture (Erlang.gen_statem.«stop/1» deep (serverOf s1))
+      let selfStop ← capture (Erlang.gen_statem.«stop/1» deep root)
+      let badT1 ← capture (Erlang.gen_statem.«stop/3» deep (serverOf s1) (.atom "normal") (.integer (-1)))
+      let badT2 ← capture (Erlang.gen_statem.«stop/3» deep (.atom "nobody") (.atom "normal")
+        (pair (.atom "clean_timeout") (.integer 10)))
+      let badRef1 ← capture (Erlang.gen_statem.«stop/3» deep (.integer 123) (.atom "normal") (.atom "infinity"))
+      let badRef2 ← capture (Erlang.gen_statem.«stop/3» deep (.integer 123) (.atom "normal") (.integer 1000))
+      pure (tlist [r1, t1, left1, r2, t2, exit2, r3, dead, selfStop, badT1, badT2, badRef1, badRef2]))) = true := by
+  decide_check
+
+theorem client_stop_unmodeled_exhausts :
+    [Erlang.gen_statem.«stop/3» deep (.pid [99]) (.atom "normal") (.integer 0),
+      Erlang.gen_statem.«stop/3» deep (.pid [99]) (.atom "normal") (.integer 1000),
+      Erlang.gen_statem.«stop/1» deep (.atom "nobody"),
+      Erlang.gen_statem.«stop/3» deep (.atom "nobody") (.atom "normal") (.integer 1000),
+      Erlang.gen_statem.«stop/1» deep (pair (.atom "global") (.atom "nobody")),
+      Erlang.gen_statem.«stop/1» deep (triple (.atom "via") (.atom "reg") (.atom "nobody"))].all (fun comp =>
+        Concurrent.check (only (.error .exhausted) ·.outcome) 32 (.start {} comp)) = true := by decide_check
+
+/-- Malformed `{via, NonAtom, Name}` references raise `badarg` in `call/2,3` and
+`stop/1,3` (including wrapped in `{Ref, nonode@nohost}`, after timeout validation),
+and return `ok` in `cast/2` (as `gen_statem:cast/2` catches the failed
+`Module:send/2` call). -/
+theorem client_malformed_via_matches_otp :
+    let badVia := triple (.atom "via") (.integer 123) (.atom "name")
+    let localBadVia := pair badVia (.atom "nonode@nohost")
+    Concurrent.check (only (.ok (tlist [
+        pair (.atom "error") (.atom "badarg"),
+        pair (.atom "error") (.atom "badarg"),
+        pair (.atom "error") (.atom "function_clause"),
+        pair (.atom "error") (.atom "badarg"),
+        pair (.atom "error") (.atom "badarg"),
+        pair (.atom "error") (.atom "badarg"),
+        pair (.atom "error") (.atom "function_clause"),
+        pair (.atom "ok") (.atom "ok"),
+        pair (.atom "error") (.atom "function_clause")])) ·.outcome) 128 (.start {} (do
+      let c1 ← capture (Erlang.gen_statem.«call/2» deep badVia (.atom "req"))
+      let c2 ← capture (Erlang.gen_statem.«call/2» deep localBadVia (.atom "req"))
+      let c3 ← capture (Erlang.gen_statem.«call/3» deep badVia (.atom "req") (.integer (-1)))
+      let s1 ← capture (Erlang.gen_statem.«stop/1» deep badVia)
+      let s2 ← capture (Erlang.gen_statem.«stop/3» deep badVia (.atom "normal") (.integer 1000))
+      let s3 ← capture (Erlang.gen_statem.«stop/1» deep localBadVia)
+      let s4 ← capture (Erlang.gen_statem.«stop/3» deep badVia (.atom "normal") (.integer (-1)))
+      let k1 ← capture (Erlang.gen_statem.«cast/2» deep badVia (.atom "req"))
+      let k2 ← capture (Erlang.gen_statem.«cast/2» deep localBadVia (.atom "req"))
+      pure (tlist [c1, c2, c3, s1, s2, s3, s4, k1, k2]))) = true := by decide_check
+
+/-- Catching `function_clause` from `gen_statem:reply/2` or `gen_statem:reply/1`
+(single or batch) on an invalid `From` does not record the failed reply in a
+`histories := true` server's history, while preserving earlier valid replies in
+a batch. -/
+theorem client_reply_invalid_from_not_recorded_in_history :
+    let histDispatcher : Dispatcher := { deep with histories := true }
+    Concurrent.check (only (.ok (pair (.reference [1]) (.atom "good"))) ·.outcome) 128 (.start {} (do
+      let started ← GenStatem.start histDispatcher module {
+        «callback_mode/0» := some handleEventMode
+        «init/1» := some fun _ => pure (ok2 (.atom "s0") (.integer 0))
+        «handle_event/4» := some fun type content _ _ =>
+          match type, content with
+          | .tuple ⟨[.atom "call", from']⟩, .atom "test" => do
+            let _ ← capture (Erlang.gen_statem.«reply/2» histDispatcher (.atom "bad_from") (.atom "nope2"))
+            let _ ← capture (Erlang.gen_statem.«reply/1» histDispatcher
+              (triple (.atom "reply") (.atom "bad_from") (.atom "nope1")))
+            let _ ← capture (Erlang.gen_statem.«reply/1» histDispatcher
+              (tlist [triple (.atom "reply") from' (.atom "good"),
+                      triple (.atom "reply") (.atom "bad_from") (.atom "nope_batch")]))
+            pure (triple (.atom "next_state") (.atom "s1") (.integer 1))
+          | _, _ => pure (.atom "keep_state_and_data")
+        histories := true
+        invariant := some fun state history =>
+          match state, history with
+          | .tuple ⟨[.atom "s0", .integer 0]⟩, .nil => pure Term.true
+          | .tuple ⟨[.atom "s1", .integer 1]⟩,
+              .cons (.tuple ⟨[.atom "reply", _, .atom "good"]⟩)
+                (.cons (.tuple ⟨[.atom "noreply_call", .atom "test", _]⟩) .nil) => pure Term.true
+          | _, _ => pure Term.false
+      } .nil
+      let _ ← sendTo started (triple (.atom "$gen_call") (pair root (.reference [1])) (.atom "test"))
+      let reply ← receiveAny
+      let _ ← shutdown started
+      pure reply)) = true := by decide_check
+
 run_cmd do
   LynxTest.ProofAudit.checkModule `Lynx.Servers.GenStatem
+  LynxTest.ProofAudit.checkModule `Lynx.Modules.Erlang.gen_statem
   LynxTest.ProofAudit.checkModule `LynxTest.GenStatem
 
 end LynxTest.GenStatem

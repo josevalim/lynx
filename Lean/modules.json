@@ -51,6 +51,14 @@
   "keysort/2": {"pure": true, "marked": true},
   "keymember/3": {"pure": true},
   "keyfind/3": {"pure": true}},
+ "gen_statem":
+ {"stop/3": {"pure": false},
+  "stop/1": {"pure": false},
+  "reply/2": {"pure": false},
+  "reply/1": {"pure": false},
+  "cast/2": {"pure": false},
+  "call/3": {"pure": false},
+  "call/2": {"pure": false}},
  "gen_server":
  {"stop/3": {"pure": false},
   "stop/1": {"pure": false},

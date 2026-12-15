@@ -1100,6 +1100,28 @@ public theorem _root_.Lynx.Servers.GenServer.elixirCall.equivariant (ρ : Renami
       (Lynx.Servers.GenServer.elixirCall dispatcher (server.rename ρ) (request.rename ρ) (timeout.rename ρ)) := by
   lynx_injected_equivariant
 
+public theorem _root_.Lynx.Servers.GenStatem.doForProc.equivariant (ρ : Renaming) (process : Term) :
+    XRel ρ (Lynx.Servers.GenStatem.doForProc process)
+      (Lynx.Servers.GenStatem.doForProc (process.rename ρ)) := by
+  lynx_injected_equivariant
+
+public theorem _root_.Lynx.Servers.GenStatem.callTimeout.equivariant (ρ : Renaming) (timeout : Term) :
+    TRel ρ (Lynx.Servers.GenStatem.callTimeout timeout)
+      (Lynx.Servers.GenStatem.callTimeout (timeout.rename ρ)) := by
+  lynx_injected_equivariant
+
+public theorem _root_.Lynx.Servers.GenStatem.statemCallCaught.equivariant (ρ : Renaming) (owner : PID)
+    {call call' : Result} (arguments : List Term) (calls : Rel ρ owner call call') :
+    Rel ρ owner (Lynx.Servers.GenStatem.statemCallCaught call arguments)
+      (Lynx.Servers.GenStatem.statemCallCaught call' (Term.renameList ρ arguments)) := by
+  lynx_injected_equivariant
+
+public theorem _root_.Lynx.Servers.GenStatem.replyActions.equivariant (ρ : Renaming) (owner : PID)
+    (dispatcher : Dispatcher) (dispatching : dispatcher.Equivariant ρ) (replies : Term) :
+    Rel ρ owner (Lynx.Servers.GenStatem.replyActions dispatcher replies)
+      (Lynx.Servers.GenStatem.replyActions dispatcher (replies.rename ρ)) := by
+  lynx_injected_equivariant
+
 /-! The servers' functions translated code calls, proven from their
 definitions. After this, every function translated code calls has a lemma,
 and the kernel can evaluate them but where
