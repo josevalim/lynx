@@ -230,7 +230,7 @@ defmodule Lynx.Translation do
 
   defp law!(%{name: {name, params}} = law) when is_atom(name) and is_list(params) do
     for key <- Map.keys(law),
-        key not in ~w(name requires ensures reaches always invariants eventually_always infinitely_often publishes history proof servers clients bound trust)a do
+        key not in ~w(name requires ensures reaches always invariants eventually_always infinitely_often publishes history proof servers clients turns instances fairness trust)a do
       raise ArgumentError, "unknown law key #{inspect(key)} in #{inspect(law)}"
     end
 
@@ -243,11 +243,8 @@ defmodule Lynx.Translation do
 
     # What the law states, as the name of its helper under its kind. A law over
     # servers whose clients take any number of turns states none.
-    unbounded? = law[:bound] == :infinity
-
-    unlimited? =
-      is_list(law[:bound]) and Keyword.keyword?(law[:bound]) and
-        Keyword.get(law[:bound], :turns) == :infinity
+    unbounded? = law[:instances] == :infinity
+    unlimited? = law[:turns] == :infinity and not unbounded?
 
     {kind, helper} =
       case Map.to_list(Map.take(law, [:ensures, :reaches])) do
@@ -305,7 +302,7 @@ defmodule Lynx.Translation do
     server =
       case law do
         %{servers: servers, clients: clients} ->
-          server_entries!(name, names, servers, clients, law[:bound])
+          server_entries!(name, names, servers, clients, law)
 
         %{servers: _} ->
           raise ArgumentError, "law #{name} runs servers, so it requires :clients"
@@ -313,8 +310,14 @@ defmodule Lynx.Translation do
         %{clients: _} ->
           raise ArgumentError, "law #{name} runs clients, so it requires :servers"
 
-        %{bound: _} ->
-          raise ArgumentError, "law #{name} accepts :bound only with :servers and :clients"
+        %{turns: _} ->
+          raise ArgumentError, "law #{name} accepts :turns only with :servers and :clients"
+
+        %{instances: _} ->
+          raise ArgumentError, "law #{name} accepts :instances only with :servers and :clients"
+
+        %{fairness: _} ->
+          raise ArgumentError, "law #{name} accepts :fairness only with :servers and :clients"
 
         %{} ->
           nil
@@ -340,8 +343,8 @@ defmodule Lynx.Translation do
           case law do
             %{^option => _} when server != nil and not (unlimited? and server.fairness) ->
               raise ArgumentError,
-                    "law #{name} #{inspect(option)} requires bound " <>
-                      "[turns: :infinity, instances: n], without fairness: false"
+                    "law #{name} #{inspect(option)} requires turns: :infinity for a given " <>
+                      "number of instances, without fairness: false"
 
             %{^option => predicates} ->
               Map.put(server, option, server_predicates!(name, option, predicates, server))
@@ -408,10 +411,10 @@ defmodule Lynx.Translation do
           server
       end
 
-    if kind != nil and law[:bound] == :infinity do
+    if kind != nil and unbounded? do
       raise ArgumentError,
-            "law #{name} with bound :infinity states only its :invariants and :always, " <>
-              "so it accepts no :#{kind}"
+            "law #{name} over any number of instances states only its :invariants and " <>
+              ":always, so it accepts no :#{kind}"
     end
 
     if kind != nil and unlimited? do
@@ -428,7 +431,7 @@ defmodule Lynx.Translation do
           %{"always" => %{"name" => Atom.to_string(always)}}
 
         %{always: always} when is_atom(always) ->
-          raise ArgumentError, "law #{name} :always requires bound :infinity"
+          raise ArgumentError, "law #{name} :always requires any number of instances"
 
         %{always: other} ->
           raise ArgumentError,
@@ -438,8 +441,9 @@ defmodule Lynx.Translation do
           %{}
       end
 
-    if law[:bound] == :infinity and map_size(server.invariants) == 0 and always == %{} do
-      raise ArgumentError, "law #{name} with bound :infinity requires :invariants or :always"
+    if unbounded? and map_size(server.invariants) == 0 and always == %{} do
+      raise ArgumentError,
+            "law #{name} over any number of instances requires :invariants or :always"
     end
 
     trust =
@@ -512,7 +516,7 @@ defmodule Lynx.Translation do
   # The servers and client roles of a server law as {name, module, argument} in
   # the order given, with arguments as Core whose law variables are its
   # parameters.
-  defp server_entries!(name, names, servers, roles, bound) do
+  defp server_entries!(name, names, servers, roles, law) do
     # A server's state is passed to its invariant as `state`, and the
     # servers and clients to the ensures or reaches property as `servers`
     # and `clients`. A law over any number of clients and turns takes them as
@@ -522,36 +526,48 @@ defmodule Lynx.Translation do
       raise ArgumentError, "law #{name} runs servers, so no variable may be named #{var}"
     end
 
-    # Either order of the bound's options is accepted.
-    sorted = if is_list(bound) and Keyword.keyword?(bound), do: Enum.sort(bound), else: bound
+    # Clients take a positive number of turns, or any number, and each role
+    # has a positive number of instances, or any number, when its clients
+    # take any number of turns. A law whose clients take any number of turns,
+    # for a given number of instances, also states that they progress in every
+    # fair run, unless it gives `fairness: false`.
+    turns = law[:turns]
+    instances = law[:instances]
 
-    # A law whose clients take any number of turns also states that they
-    # progress in every fair run, unless it gives `fairness: false`.
-    {turns, instances, fairness} =
-      case sorted do
-        :infinity ->
-          {"infinity", "infinity", true}
+    if not ((is_integer(turns) and turns > 0) or turns == :infinity) do
+      raise ArgumentError,
+            "law #{name} :turns must be a positive integer or :infinity, got: #{inspect(turns)}"
+    end
 
-        [fairness: fairness, instances: instances, turns: :infinity]
-        when is_boolean(fairness) and is_integer(instances) and instances >= 0 ->
-          {"infinity", instances, fairness}
+    if not ((is_integer(instances) and instances > 0) or
+              (instances == :infinity and turns == :infinity)) do
+      raise ArgumentError,
+            "law #{name} :instances must be a positive integer, or :infinity when :turns is, " <>
+              "got: #{inspect(instances)}"
+    end
 
-        [instances: instances, turns: :infinity] when is_integer(instances) and instances >= 0 ->
-          {"infinity", instances, true}
-
-        [instances: instances, turns: turns]
-        when is_integer(turns) and turns >= 0 and is_integer(instances) and instances >= 0 ->
-          {turns, instances, true}
-
-        _ ->
+    fairness =
+      case law do
+        %{fairness: fairness} when turns != :infinity or instances == :infinity ->
           raise ArgumentError,
-                "law #{name} :bound must be [turns: k, instances: n] with non-negative " <>
-                  "integers, [turns: :infinity, instances: n] with an optional boolean " <>
-                  ":fairness, or :infinity, got: #{inspect(bound)}"
+                "law #{name} accepts :fairness only for a given number of instances taking " <>
+                  "any number of turns, got: #{inspect(fairness)}"
+
+        %{fairness: fairness} when is_boolean(fairness) ->
+          fairness
+
+        %{fairness: other} ->
+          raise ArgumentError, "law #{name} :fairness must be a boolean, got: #{inspect(other)}"
+
+        %{} ->
+          true
       end
 
+    turns = if turns == :infinity, do: "infinity", else: turns
+    instances = if instances == :infinity, do: "infinity", else: instances
+
     # The servers and clients read the instances of each role as
-    # `lynx_instances`: the count the law quantifies, or its bound's.
+    # `lynx_instances`: the count the law quantifies, or its own.
     instances_core =
       if instances == "infinity",
         do: :cerl.c_var(:lynx_instances),

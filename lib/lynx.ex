@@ -676,7 +676,9 @@ defmodule Lynx do
           optional(:reaches) => atom(),
           optional(:servers) => [{atom(), {module(), term()}}],
           optional(:clients) => [{atom(), {module(), term()}}],
-          optional(:bound) => keyword() | :infinity,
+          optional(:turns) => pos_integer() | :infinity,
+          optional(:instances) => pos_integer() | :infinity,
+          optional(:fairness) => boolean(),
           optional(:invariants) => [{atom(), atom()}],
           optional(:publishes) => boolean(),
           optional(:history) => true | {module(), term()},
@@ -859,11 +861,13 @@ defmodule Lynx do
     * `:requires` (optional) — the name of the precondition function of
       `module`. Omit it for an unconditional law.
 
-    * `:servers`, `:clients`, `:bound`, `:invariants`, `:history`,
-      `:publishes`, `:eventually_always`, `:infinitely_often` and `:always`
-      (optional) — set these fields for server laws, which check runs between
-      clients and servers. See `Lynx.Case.server_law/2` and
-      `Lynx.Case.unbounded_server_law/2` for more information.
+    * `:servers`, `:clients`, `:turns`, `:instances`, `:fairness`,
+      `:invariants`, `:history`, `:publishes`, `:eventually_always`,
+      `:infinitely_often` and `:always` (optional) — set these fields for
+      server laws, which check runs between clients and servers. A law for any
+      number of clients sets both `:turns` and `:instances` to `:infinity`.
+      See `Lynx.Case.server_law/2` and `Lynx.Case.unbounded_server_law/2` for
+      more information.
 
     * `:proof` (required) — the Lean tactic proof, as a binary or as a
       `Lynx.Lean` value, usually built with `~LEAN`. Diagnostics point to the

@@ -378,7 +378,7 @@ defmodule Lynx.Case do
             # Specifies how clients are started
             clients: [buyers: {Buyer, nil}],
             # How many clients taking how many turns
-            bound: [turns: 2, instances: 2],
+            turns: 2, instances: 2,
             # Invariant: the stock never goes negative
             invariants: [shop: state >= 0],
             # At the end of the run, every item is either on the shelf or with a buyer
@@ -424,17 +424,20 @@ defmodule Lynx.Case do
       `c:Lynx.Client.init/2` argument. It may receive law arguments in its
       specification (such arguments are `Lynx.Var values`)
 
-    * `:bound` (required) — controls how many turns and client instances are
-      verified. Evaluated at compile time (so it cannot reference law
-      arguments). Accepts two forms, each detailed in its own section below:
+    * `:instances` (required) — the number of clients of each role, a
+      positive integer. For any number of clients, see `unbounded_server_law/2`
 
-        * `[turns: k, instances: n]` — finite turns and instances, exploring
-          every run to completion.
-        * `[turns: :infinity, instances: n]` — any number of turns for `n`
-          instances per role, checking safety, deadlock freedom, and the
-          progress of every client (see "Progress and fairness" below).
+    * `:turns` (required) — how many turns each client takes at most, a
+      positive integer, exploring every run to completion, or `:infinity`,
+      for any number of turns, checking safety, deadlock freedom, and the
+      progress of every client (see "Unbounded turns and history")
 
-      For any number of clients, see `unbounded_server_law/2`.
+    * `:fairness` (optional, `turns: :infinity` only) — whether the law
+      also states that its clients progress, `true` by default (see
+      "Progress and fairness")
+
+  `:instances`, `:turns` and `:fairness` are evaluated in the module body, so
+  they cannot reference law arguments.
 
     * `:invariants` (optional) — a keyword list mapping server names to boolean
       expressions over that server's `state`, its `history` (when `:history` is
@@ -525,8 +528,8 @@ defmodule Lynx.Case do
 
   Broadly speaking, there are two types of server laws:
 
-    * Bounded turns and instances (`bound: [turns: k, instances: n]`)
-    * Unbounded turns (`bound: [turns: :infinity, instances: n]`)
+    * Bounded turns and instances (`turns: k, instances: n`)
+    * Unbounded turns (`turns: :infinity, instances: n`)
 
   Both check a given number of clients, and `lynx_check` proves them. A law
   for any number of clients is an `unbounded_server_law/2`, which you prove
@@ -546,7 +549,7 @@ defmodule Lynx.Case do
 
   ## Unbounded turns and history
 
-  We can specify `bound: [turns: :infinity, instances: n]` to provide laws
+  We can specify `turns: :infinity, instances: n` to provide laws
   of N clients over any number of turns. These laws are useful because they
   can state both *safety* (nothing bad happens at any point) and *liveness*
   (something good eventually happens) properties.
@@ -587,7 +590,7 @@ defmodule Lynx.Case do
       server_law every_item_tracked,
         servers: [shop: {Shop, 2}],
         clients: [buyers: {Buyer, nil}],
-        bound: [turns: :infinity, instances: 2],
+        turns: :infinity, instances: 2,
         history: {Sales, nil},
         invariants: [shop: state + history.confirmed + length(history.reserved) == 2],
         trust: :native,
@@ -689,7 +692,7 @@ defmodule Lynx.Case do
 
   ### Progress and fairness
 
-  By default, a law with `bound: [turns: :infinity, instances: n]` also
+  By default, a law with `turns: :infinity` also
   states that its clients make progress: no client waits forever while the
   others keep going. Every client either ends or keeps completing turns,
   as with Erlang/OTP's preemptive scheduler.
@@ -737,7 +740,7 @@ defmodule Lynx.Case do
       server_law lockers_take_turns,
         servers: [lock: {StackLock, :ok}],
         clients: [lockers: {Locker, nil}],
-        bound: [turns: :infinity, instances: 3],
+        turns: :infinity, instances: 3,
         trust: :native,
         proof: ~LEAN"""
         first | lynx_check | lynx_counterexample
@@ -768,8 +771,7 @@ defmodule Lynx.Case do
       at every message without finding one it matches, so a receive that starts
       with messages queued and keeps receiving more may never time out
 
-  To check safety alone, give `fairness: false` in the bound:
-  `bound: [turns: :infinity, instances: n, fairness: false]`.
+  To check safety alone, give `fairness: false`.
   Doing so gives up the guarantees above, so a law with `:eventually_always`
   or `:infinitely_often` cannot set it. Note a stuck client will still
   fail the law though.
@@ -808,10 +810,10 @@ defmodule Lynx.Case do
   '''
   defmacro server_law(call, opts) do
     if Keyword.keyword?(opts) do
-      if Keyword.get(opts, :bound) == :infinity do
+      if Keyword.get(opts, :instances) == :infinity do
         compile_error!(
           __CALLER__,
-          "server law cannot be bound: :infinity, use unbounded_server_law/2 " <>
+          "server law cannot have instances: :infinity, use unbounded_server_law/2 " <>
             "for any number of clients and turns"
         )
       end
@@ -827,10 +829,10 @@ defmodule Lynx.Case do
     {law, data, definition} = server_law_definition(__CALLER__, call, opts)
 
     quote do
-      # A bound computed in the module body, rather than written out.
-      if unquote(Keyword.get(opts, :bound)) == :infinity do
+      # Instances computed in the module body, rather than written out.
+      if unquote(Keyword.get(opts, :instances)) == :infinity do
         raise ArgumentError,
-              "server law cannot be bound: :infinity, use unbounded_server_law/2 " <>
+              "server law cannot have instances: :infinity, use unbounded_server_law/2 " <>
                 "for any number of clients and turns"
       end
 
@@ -841,8 +843,8 @@ defmodule Lynx.Case do
   @unbounded_law_options [:servers, :clients, :invariants, :always, :requires, :proof]
 
   @doc ~S'''
-  Defines a law over servers (`GenServer`) and clients (`Lynx.Client`) for
-  any number of clients, each taking any number of turns.
+  Defines a law over servers (`GenServer`) and an unbounded number of clients
+  (`Lynx.Client`), each taking any number of turns.
 
   Where `server_law/2` checks a given number of clients, exploring their
   runs, an unbounded server law states what holds in every run however many
@@ -1254,8 +1256,12 @@ defmodule Lynx.Case do
       compile_error!(__CALLER__, "law options must be a keyword list")
     end
 
-    if Keyword.has_key?(opts, :bound) do
-      compile_error!(__CALLER__, "unbounded server law takes no :bound, as it holds for any")
+    for key <- [:turns, :instances, :fairness], Keyword.has_key?(opts, key) do
+      compile_error!(
+        __CALLER__,
+        "unbounded server law takes no #{inspect(key)}, as it holds for any number of " <>
+          "clients and turns"
+      )
     end
 
     for key <- Keyword.keys(opts), key not in @unbounded_law_options do
@@ -1263,7 +1269,7 @@ defmodule Lynx.Case do
     end
 
     {law, data, definition} =
-      server_law_definition(__CALLER__, call, opts ++ [bound: :infinity])
+      server_law_definition(__CALLER__, call, opts ++ [turns: :infinity, instances: :infinity])
 
     law_quote(law, data, definition)
   end
@@ -1271,7 +1277,9 @@ defmodule Lynx.Case do
   @law_options [
     :servers,
     :clients,
-    :bound,
+    :turns,
+    :instances,
+    :fairness,
     :invariants,
     :always,
     :eventually_always,
@@ -1286,7 +1294,7 @@ defmodule Lynx.Case do
       compile_error!(env, "law options must be a keyword list")
     end
 
-    # Whether a law states a property depends on its bound, which is evaluated
+    # Whether a law states a property depends on its turns, which are evaluated
     # in the module body, so the translator checks it.
     {expected, reaches?, proof} = law_options(env, opts, @law_options, false)
 
@@ -1347,9 +1355,10 @@ defmodule Lynx.Case do
           )
       end
 
-    # The bound is validated with the servers and clients, as the law is encoded.
-    if not Keyword.has_key?(opts, :bound) do
-      compile_error!(env, "server law requires the :bound option to be given")
+    # The turns and instances are validated with the servers and clients, as
+    # the law is encoded.
+    for key <- [:turns, :instances], not Keyword.has_key?(opts, key) do
+      compile_error!(env, "server law requires the #{inspect(key)} option to be given")
     end
 
     requires_name = :"#{name}:requires"
@@ -1520,7 +1529,7 @@ defmodule Lynx.Case do
         end
       end
 
-    {law, Keyword.take(opts, [:trust, :bound]), definition}
+    {law, Keyword.take(opts, [:trust, :turns, :instances, :fairness]), definition}
   end
 
   # Whether an expression reads the `servers` or `clients` variable.
@@ -2076,7 +2085,7 @@ defmodule Lynx.Case do
     translation =
       if Enum.any?(
            laws,
-           &(Keyword.keyword?(&1[:bound]) and Keyword.get(&1[:bound], :turns) == :infinity)
+           &(&1[:turns] == :infinity and &1[:instances] != :infinity)
          ),
          do: Keyword.put(translation, :marked, true),
          else: translation
