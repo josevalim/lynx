@@ -677,7 +677,7 @@ defmodule Lynx do
           optional(:servers) => [{atom(), {module(), term()}}],
           optional(:clients) => [{atom(), {module(), term()}}],
           optional(:turns) => pos_integer() | :infinity,
-          optional(:instances) => pos_integer() | :infinity,
+          optional(:instances) => pos_integer(),
           optional(:fairness) => boolean(),
           optional(:invariants) => [{atom(), atom()}],
           optional(:publishes) => boolean(),
@@ -864,8 +864,7 @@ defmodule Lynx do
     * `:servers`, `:clients`, `:turns`, `:instances`, `:fairness`,
       `:invariants`, `:history`, `:publishes`, `:eventually_always`,
       `:infinitely_often` and `:always` (optional) — set these fields for
-      server laws, which check runs between clients and servers. A law for any
-      number of clients sets both `:turns` and `:instances` to `:infinity`.
+      server laws, which check runs between clients and servers.
       See `Lynx.Case.server_law/2` and `Lynx.Case.unbounded_server_law/2` for
       more information.
 

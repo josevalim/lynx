@@ -517,11 +517,9 @@ defmodule Lynx.TranslationTest do
 
       always =
         instances
-        |> Map.delete(:ensures)
+        |> Map.drop([:ensures, :turns, :instances])
         |> Map.merge(%{
           name: {:always, [Lynx.var(:n)]},
-          turns: :infinity,
-          instances: :infinity,
           always: :ensures
         })
 
@@ -869,7 +867,7 @@ defmodule Lynx.TranslationTest do
             {Map.put(law, :eventually_always, counter: :invariant),
              "law law :eventually_always requires turns: :infinity for a given number of " <>
                "instances, without fairness: false"},
-            {%{settling(law, counter: :invariant) | turns: :infinity, instances: :infinity},
+            {Map.drop(settling(law, counter: :invariant), [:turns, :instances]),
              "law law :eventually_always requires turns: :infinity for a given number of " <>
                "instances, without fairness: false"},
             {Map.merge(settling(law, counter: :invariant), %{
@@ -919,6 +917,19 @@ defmodule Lynx.TranslationTest do
       end
     end
 
+    test "mark built-ins for laws whose clients take any number of turns",
+         %{translation: translation, law: law} do
+      equivariant? = fn law ->
+        translation
+        |> Translation.verify(:laws, [law])
+        |> Translation.assemble()
+        |> Enum.any?(& &1["equivariant"])
+      end
+
+      assert equivariant?.(%{Map.delete(law, :ensures) | turns: :infinity})
+      refute equivariant?.(law)
+    end
+
     test "encode fairness only when opting out", %{translation: translation, law: law} do
       law = law |> Map.delete(:ensures) |> Map.merge(%{turns: :infinity, instances: 2})
 
@@ -951,21 +962,21 @@ defmodule Lynx.TranslationTest do
              "law law :clients must be a keyword list of unique names, " <>
                "got: [callers: {:client, nil}, callers: {:client, nil}]"},
             {%{law | turns: 0}, "law law :turns must be a positive integer or :infinity, got: 0"},
-            {%{law | instances: 0},
-             "law law :instances must be a positive integer, or :infinity when :turns is, got: 0"},
+            {%{law | instances: 0}, "law law :instances must be a positive integer, got: 0"},
             {%{law | instances: :infinity},
-             "law law :instances must be a positive integer, or :infinity when :turns is, " <>
-               "got: :infinity"},
+             "law law :instances must be a positive integer, got: :infinity"},
             {%{law | turns: :infinity, instances: 2},
              "law law runs its clients for any number of turns, so it states that " <>
                "every point of every run is safe, and accepts no :ensures"},
-            {%{law | turns: :infinity, instances: :infinity},
-             "law law over any number of instances states only its :invariants and " <>
-               ":always, so it accepts no :ensures"},
-            {Map.put(law, :always, :ensures), "law law :always requires any number of instances"},
+            {Map.drop(law, [:turns, :instances]),
+             "law law without :instances, for any number of clients, states only its " <>
+               ":invariants and :always, so it accepts no :ensures"},
+            {Map.put(law, :always, :ensures),
+             "law law accepts :always only without :instances, for any number of clients"},
             {law
              |> Map.delete(:ensures)
-             |> Map.merge(%{turns: :infinity, instances: :infinity, always: "ensures"}),
+             |> Map.drop([:turns, :instances])
+             |> Map.put(:always, "ensures"),
              "law law :always must be a function name, got: \"ensures\""},
             {Map.put(
                Map.delete(%{law | turns: :infinity, instances: 2}, :ensures),
@@ -975,7 +986,7 @@ defmodule Lynx.TranslationTest do
              "law law runs its clients for any number of turns, so its :history must be " <>
                "{collector, argument}, as a list of events grows with every turn"},
             {Map.put(
-               Map.delete(%{law | turns: :infinity, instances: :infinity}, :ensures),
+               Map.drop(law, [:ensures, :turns, :instances]),
                :history,
                {:collector, nil}
              ),
@@ -992,8 +1003,9 @@ defmodule Lynx.TranslationTest do
             {Map.put(law, :history, {true, nil}),
              "law law :history collector must be a module, got: true"},
             {Map.delete(law, :ensures), "law law requires an :ensures or :reaches function name"},
-            {Map.delete(%{law | turns: :infinity, instances: :infinity}, :ensures),
-             "law law over any number of instances requires :invariants or :always"},
+            {Map.drop(law, [:ensures, :turns, :instances]),
+             "law law without :instances, for any number of clients, requires " <>
+               ":invariants or :always"},
             {%{law | servers: [counter: {:server, Lynx.var(:m)}]},
              "law law :servers uses an unknown variable: %Lynx.Var{name: :m}"},
             {%{law | clients: [callers: {:client, self()}]},
@@ -1007,13 +1019,13 @@ defmodule Lynx.TranslationTest do
              "law law accepts :turns only with :servers and :clients"},
             {Map.delete(law, :turns),
              "law law :turns must be a positive integer or :infinity, got: nil"},
+            {Map.delete(law, :instances), "law law accepts :turns only with :instances, got: 2"},
             {Map.put(law, :trust, :compiler),
              "law law :trust must be :kernel or :native, got: :compiler"},
             {Map.put(law, :publishes, :yes),
              "law law :publishes must be a boolean with :servers, got: :yes"},
             {Map.put(%{law | turns: 2, instances: 3}, :fairness, false),
-             "law law accepts :fairness only for a given number of instances taking " <>
-               "any number of turns, got: false"},
+             "law law accepts :fairness only with turns: :infinity, got: false"},
             {Map.put(
                Map.delete(%{law | turns: :infinity, instances: 2}, :ensures),
                :fairness,
