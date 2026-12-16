@@ -263,7 +263,7 @@ defmodule Lynx do
       `&mod.bar/1`, `mod.bar(x)`, and `apply(mod, fun, args)`, only reach the
       functions the program captures by name and those declared with
       `Lynx.Case.dynamic/1`. Dynamic references are also used to answer
-      `:erlang.module_loaded/1` and `:erlang.function_exported?/3`.
+      `:erlang.module_loaded/1` and `:erlang.function_exported/3`.
 
     * Laws cannot quantify over arbitrary functions, only over the functions
       the program defines. See "Anonymous functions" below.
