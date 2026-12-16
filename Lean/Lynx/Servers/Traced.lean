@@ -379,9 +379,10 @@ theorem respond_returns (dispatcher : Dispatcher) (caller reply : Term) {history
   · exact .error ⟨rfl, fun _ same => by cases same⟩
 
 /-- `GenServer.reply/2`, traced, as `respond_returns`: a dispatcher that
-keeps histories records the reply first, which `ok` must allow. -/
+keeps histories records the reply first, which `ok` must then allow. A law's
+run keeps none (`Dispatcher.ofTable_histories`). -/
 theorem reply_returns (dispatcher : Dispatcher) (caller reply : Term) {history : List Event}
-    (records : ∀ state, ok self state)
+    (records : dispatcher.histories = true → ∀ state, ok self state)
     (allowed : ∀ to tag, caller = .tuple #[to, tag] → ∀ target, ok.receives target (.tuple #[tag, reply]))
     (guarantee : ∀ event, ReplyEvent self caller reply event → g.holds self history event) :
     Returns ok g self history
@@ -391,9 +392,10 @@ theorem reply_returns (dispatcher : Dispatcher) (caller reply : Term) {history :
   unfold Elixir.GenServer.«reply/2» respondRecorded
   split
   · exact respond_returns dispatcher caller reply allowed guarantee
-  · refine .get fun env _ _ => ?_
+  · rename_i keeps
+    refine .get fun env _ _ => ?_
     split
-    · exact .set (fun _ _ => records _) (respond_returns dispatcher caller reply allowed guarantee)
+    · exact .set (fun _ _ => records (by simpa using keeps) _) (respond_returns dispatcher caller reply allowed guarantee)
     · exact respond_returns dispatcher caller reply allowed guarantee
 
 attribute [local instance high] Concurrent.Kernel.pidBEq
