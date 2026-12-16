@@ -3809,6 +3809,22 @@ private theorem State.sendEffect_agree {state other : State} {source target : PI
   rw [parkedSame] at parked; rw [liveSame] at alive
   exact State.sendEffect_congr _ parked alive
 
+/-- A receive's frame reads the environment and the mailbox, so a state
+agreeing on it has the same view and mailbox. -/
+private theorem Agree.view_mailbox {state other : State} {frames : List Frame} {processId : PID} {reads : Nat}
+    (agree : Agree frames state other) (equal : frames = [(processId, reads, 0)])
+    (pdict : reads.testBit 3 = true) (refCounter : reads.testBit 4 = true) (mailbox : reads.testBit 2 = true) :
+    other.view processId = state.view processId ∧
+      (other.process processId).mailbox = (state.process processId).mailbox := by
+  have inside : (processId, reads, 0) ∈ frames := by rw [equal]; exact List.mem_cons_self
+  have samePdict := agree.get inside .pdict pdict
+  have sameCounter := agree.get inside .refCounter refCounter
+  have sameMailbox := agree.get inside .mailbox mailbox
+  simp only [ProcessState.get] at samePdict sameCounter sameMailbox
+  obtain ⟨samePdict, sameRecorded⟩ := Prod.ext_iff.mp samePdict
+  exact ⟨by simp [State.view, sameCounter]; exact ⟨samePdict, sameRecorded⟩,
+    congrArg (fun pair : List Mail × Bool => pair.1) sameMailbox⟩
+
 /-- A confined own step reads the same view at a state agreeing on what its
 frames read, with queued signals none of which are inert in either. -/
 private theorem Task.ownView_agree {state other : State} {tasks : List (PID × Task α)}
@@ -3836,31 +3852,17 @@ private theorem Task.ownView_agree {state other : State} {tasks : List (PID × T
     | some => simp [selected] at confined
     | none =>
       simp only [selected] at found
-      -- Every frame of the receive reads the environment and the mailbox.
-      have facts : ∀ {reads : Nat}, frames = [(processId, reads, 0)] → reads.testBit 3 = true →
-          reads.testBit 4 = true → reads.testBit 2 = true →
-          other.view processId = state.view processId ∧
-            (other.process processId).mailbox = (state.process processId).mailbox := by
-        intro reads equal pdict refCounter mailbox
-        have inside : (processId, reads, 0) ∈ frames := by rw [equal]; exact List.mem_cons_self
-        have samePdict := agree.get inside .pdict pdict
-        have sameCounter := agree.get inside .refCounter refCounter
-        have sameMailbox := agree.get inside .mailbox mailbox
-        simp only [ProcessState.get] at samePdict sameCounter sameMailbox
-        obtain ⟨samePdict, sameRecorded⟩ := Prod.ext_iff.mp samePdict
-        exact ⟨by simp [State.view, sameCounter]; exact ⟨samePdict, sameRecorded⟩,
-          congrArg (fun pair : List Mail × Bool => pair.1) sameMailbox⟩
       have parkedNone : timeout = .finite → (state.process processId).parked = none := by
         rintro rfl; simp [selected] at confined; simp_all
       cases timeout with
       | infinity | loop =>
         simp only [Option.some.injEq] at found
-        obtain ⟨view, mailbox⟩ := facts found.symm (by decide) (by decide) (by decide)
+        obtain ⟨view, mailbox⟩ := agree.view_mailbox found.symm (by decide) (by decide) (by decide)
         simp only [Task.ownView, view, mailbox]
       | _ =>
         (try simp only [parkedNone rfl] at found)
         simp only [Option.some.injEq] at found
-        obtain ⟨view, mailbox⟩ := facts found.symm (by decide) (by decide) (by decide)
+        obtain ⟨view, mailbox⟩ := agree.view_mailbox found.symm (by decide) (by decide) (by decide)
         have tail : readsOf frames processId tailBit := by
           rw [← found]; simp [readsOf]; decide
         have live : readsOf frames processId liveBit := by
@@ -3946,25 +3948,7 @@ private theorem Task.ownView_agree {state other : State} {tasks : List (PID × T
           (show Field.referenced.testBit referencedBit = true by decide))
       simp only [entryOf] at timer
       simp only [Task.ownView, same, timer]
-    | alive target =>
-      simp only [Task.ownFrames, State.fusedSend, State.requestFrames] at found
-      simp only [Task.ownView, State.request]
-      by_cases self : target = processId
-      · subst self; simp [Answer.shape]
-      · have differ : (target == processId) = false := by simpa using self
-        simp only [differ, self, Bool.false_eq_true, ↓reduceIte] at found ⊢
-        have alive : other.alive target = state.alive target := by
-          split at found
-          · rename_i targetAlive
-            simp only [State.enqueueFrames, targetAlive, ↓reduceIte, State.appendFrames, Option.some.injEq] at found
-            exact agree.alive (entry := (target, Field.live, Field.queueTail))
-              (by rw [← found]; exact List.mem_cons_self) (by dsimp only; decide)
-          · simp only [Option.some.injEq] at found
-            exact agree.alive (entry := (target, Field.live, 0)) (by rw [← found]; exact List.mem_cons_self)
-              (by dsimp only; decide)
-        rw [alive]
-        split <;> simp [Answer.shape]
-    | processInfo target =>
+    | alive target | processInfo target =>
       simp only [Task.ownFrames, State.fusedSend, State.requestFrames] at found
       simp only [Task.ownView, State.request]
       by_cases self : target = processId
@@ -4353,25 +4337,12 @@ private theorem Task.ownEffect_agree {state other : State} {tasks : List (PID ×
     | some => simp [selected] at confined
     | none =>
       simp only [selected] at found
-      have facts : ∀ {reads : Nat}, frames = [(processId, reads, 0)] → reads.testBit 3 = true →
-          reads.testBit 4 = true → reads.testBit 2 = true →
-          other.view processId = state.view processId ∧
-            (other.process processId).mailbox = (state.process processId).mailbox := by
-        intro reads equal pdict refCounter mailbox
-        have inside : (processId, reads, 0) ∈ frames := by rw [equal]; exact List.mem_cons_self
-        have samePdict := agree.get inside .pdict pdict
-        have sameCounter := agree.get inside .refCounter refCounter
-        have sameMailbox := agree.get inside .mailbox mailbox
-        simp only [ProcessState.get] at samePdict sameCounter sameMailbox
-        obtain ⟨samePdict, sameRecorded⟩ := Prod.ext_iff.mp samePdict
-        exact ⟨by simp [State.view, sameCounter]; exact ⟨samePdict, sameRecorded⟩,
-          congrArg (fun pair : List Mail × Bool => pair.1) sameMailbox⟩
       have parkedNone : timeout = .finite → (state.process processId).parked = none := by
         rintro rfl; simp [selected] at confined; simp_all
       have same : other.view processId = state.view processId ∧
           (other.process processId).mailbox = (state.process processId).mailbox := by
         cases timeout <;> (try simp only [parkedNone rfl] at found) <;> simp only [Option.some.injEq] at found <;>
-          exact facts found.symm (by decide) (by decide) (by decide)
+          exact agree.view_mailbox found.symm (by decide) (by decide) (by decide)
       simp only [Task.ownEffect, same.1, same.2, selected]
       cases timeout with
       | finite =>
@@ -4528,7 +4499,7 @@ private theorem Task.ownEffect_agree {state other : State} {tasks : List (PID ×
           (show Field.referenced.testBit referencedBit = true by decide))
       simp only [entryOf] at timer
       simp only [Task.ownEffect, State.fusedSend, State.requestEffect, timer]
-    | alive target =>
+    | alive target | processInfo target =>
       simp only [Task.ownFrames, State.fusedSend, State.requestFrames] at found
       simp only [Task.ownEffect, State.fusedSend, State.requestEffect]
       by_cases same : target = processId
@@ -4551,33 +4522,11 @@ private theorem Task.ownEffect_agree {state other : State} {tasks : List (PID ×
               (by dsimp only; decide)
           simp only [Bool.not_eq_true] at targetDead
           rw [alive, targetDead]
-          have self : other.alive processId = state.alive processId :=
-            agree.alive (entry := (processId, Field.live, Field.queueTail))
-              (by rw [← found]; simp) (by dsimp only; decide)
-          exact State.enqueueEffect_congr _ self
-    | processInfo target =>
-      simp only [Task.ownFrames, State.fusedSend, State.requestFrames] at found
-      simp only [Task.ownEffect, State.fusedSend, State.requestEffect]
-      by_cases same : target = processId
-      · simp [same]
-      · have differ : (target == processId) = false := by simpa using same
-        simp only [differ, same, Bool.false_eq_true, ↓reduceIte] at found ⊢
-        split at found
-        · rename_i targetAlive
-          simp only [Option.some.injEq] at found
-          simp only [State.enqueueFrames, targetAlive, ↓reduceIte, State.appendFrames] at found
-          have alive : other.alive target = state.alive target :=
-            agree.alive (entry := (target, Field.live, Field.queueTail)) (by rw [← found]; exact List.mem_cons_self)
-              (by dsimp only; decide)
-          rw [alive, targetAlive]
-          exact State.enqueueEffect_congr _ alive
-        · rename_i targetDead
-          simp only [Option.some.injEq] at found
-          have alive : other.alive target = state.alive target :=
-            agree.alive (entry := (target, Field.live, 0)) (by rw [← found]; exact List.mem_cons_self)
-              (by dsimp only; decide)
-          rw [alive]
-          simp [targetDead]
+          -- Of a dead process, `alive` answers through the process's own queue.
+          first
+            | simp; done
+            | exact State.enqueueEffect_congr _ (agree.alive (entry := (processId, Field.live, Field.queueTail))
+                (by rw [← found]; simp) (by dsimp only; decide))
     | sendAlias alias message =>
       simp only [Task.ownFrames, State.fusedSend, State.requestFrames, Option.some.injEq] at found
       exact State.sendEffect_agree agree fun entry mem => found ▸ mem

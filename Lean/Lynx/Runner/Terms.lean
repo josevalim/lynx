@@ -1640,45 +1640,12 @@ private partial def locateProof (map proofMap : FileMap) (start : Position)
   modify fun s => { s with spans := s.spans.push ⟨info, location, anchor.fileName⟩ }
   return stx.setInfo info
 
-private def leanProof (map : FileMap) (parent : Span) (name : Name) (j : Json) : DecodeM (TSyntax `term × Span) := do
-  fields j ["source", "file", "indentation", "span"]
-  -- Proofs given apart from their module name the file they were written in.
-  let info ← span map j parent
-  let info ← match field j "file" with
-    | .ok _ => pure { info with fileName := some (← str j "file") }
-    | .error _ => pure info
-  let indentation ← (← field j "indentation").getNat?
-  let input := "by\n" ++ (← str j "source")
-  let ctx := Parser.mkInputContext input "<proof>" (normalizeLineEndings := false)
-  let parser := Parser.andthenFn Parser.whitespace (Parser.categoryParserFnImpl `term)
-  let env ← read
-  let parsed := parser.run ctx { env, options := {} } (Parser.getTokenTable env) (Parser.mkParserState input)
-  let parsed := if parsed.allErrors.isEmpty && !ctx.atEnd parsed.pos then
-    parsed.mkError "end of input" else parsed
-  let start := match info.location with
-    | .column p => p
-    | .line line => ⟨line, 0⟩
-    | .unknown => ⟨1, 0⟩
-  for (pos, _, error) in parsed.allErrors do
-    let p := proofPosition ctx.fileMap start indentation pos
-    let location := match info.location with
-      | .unknown => Location.unknown
-      | .line _ => .line p.line
-      | .column _ => .column p
-    modify fun s => { s with diagnostics := s.diagnostics.push ⟨name, toString error, location, info.fileName⟩ }
-  if !parsed.allErrors.isEmpty then return (⟨.missing⟩, info)
-  return (⟨← locateProof map ctx.fileMap start indentation info parsed.stxStack.back⟩, info)
-
-/-- Parse a termination suffix and retain the source location of every syntax node. -/
-private def leanSuffix (map : FileMap) (parent : Span) (name : Name) (j : Json) : DecodeM Syntax := do
-  fields j ["source", "file", "indentation", "span", "chunk_clauses"]
-  let info := { (← span map j parent) with fileName := some (← str j "file") }
-  let indentation ← (← field j "indentation").getNat?
-  let source ← str j "source"
-  if source.trimAscii.toString.isEmpty then throw "termination suffix cannot be empty"
-  let input := "\n" ++ source
-  let ctx := Parser.mkInputContext input "<termination suffix>" (normalizeLineEndings := false)
-  let parser := Parser.andthenFn Parser.whitespace Parser.Termination.suffix.fn
+/-- Parse a proof's source, record each error at its place in the file, and
+retain the source location of every syntax node. -/
+private def parseLocated (map : FileMap) (info : Span) (name : Name) (indentation : Nat) (input label : String)
+    (fn : Parser.ParserFn) : DecodeM Syntax := do
+  let ctx := Parser.mkInputContext input label (normalizeLineEndings := false)
+  let parser := Parser.andthenFn Parser.whitespace fn
   let env ← read
   let parsed := parser.run ctx { env, options := {} } (Parser.getTokenTable env) (Parser.mkParserState input)
   let parsed := if parsed.allErrors.isEmpty && !ctx.atEnd parsed.pos then
@@ -1695,7 +1662,27 @@ private def leanSuffix (map : FileMap) (parent : Span) (name : Name) (j : Json) 
       | .column _ => .column p
     modify fun s => { s with diagnostics := s.diagnostics.push ⟨name, toString error, location, info.fileName⟩ }
   if !parsed.allErrors.isEmpty then return .missing
-  return ← locateProof map ctx.fileMap start indentation info parsed.stxStack.back
+  locateProof map ctx.fileMap start indentation info parsed.stxStack.back
+
+private def leanProof (map : FileMap) (parent : Span) (name : Name) (j : Json) : DecodeM (TSyntax `term × Span) := do
+  fields j ["source", "file", "indentation", "span"]
+  -- Proofs given apart from their module name the file they were written in.
+  let info ← span map j parent
+  let info ← match field j "file" with
+    | .ok _ => pure { info with fileName := some (← str j "file") }
+    | .error _ => pure info
+  let indentation ← (← field j "indentation").getNat?
+  let input := "by\n" ++ (← str j "source")
+  return (⟨← parseLocated map info name indentation input "<proof>" (Parser.categoryParserFnImpl `term)⟩, info)
+
+/-- Parse a termination suffix and retain the source location of every syntax node. -/
+private def leanSuffix (map : FileMap) (parent : Span) (name : Name) (j : Json) : DecodeM Syntax := do
+  fields j ["source", "file", "indentation", "span", "chunk_clauses"]
+  let info := { (← span map j parent) with fileName := some (← str j "file") }
+  let indentation ← (← field j "indentation").getNat?
+  let source ← str j "source"
+  if source.trimAscii.toString.isEmpty then throw "termination suffix cannot be empty"
+  parseLocated map info name indentation ("\n" ++ source) "<termination suffix>" Parser.Termination.suffix.fn
 
 private structure TableEntry where
   captures : Array (TSyntax `ident)

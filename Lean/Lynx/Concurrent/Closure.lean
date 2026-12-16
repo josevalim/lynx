@@ -80,10 +80,7 @@ theorem Tracks.step {elapsed : PID → Nat → Nat} {rootsR : List (PID × Task 
   have explained' := Explained.step tracks.explained within ghosts.templates distinct mem distinctNext
   have pidsX := pids_of_rel (first := fun entry : PID × Task Term => entry.1)
     (second := fun entry : PID × Task Term => entry.1) tracks.below
-  have distinctX : tasksX.Pairwise fun entry entry' => entry.1 ≠ entry'.1 := by
-    have mapped := List.pairwise_map.mpr distinct
-    rw [pidsX] at mapped
-    exact List.pairwise_map.mp mapped
+  have distinctX := distinct_of_pids pidsX distinct
   have distinctD := distinct_of_renamed tracks.renamed distinctX
   rcases taggedStep_below tracks.below (Counts.Steps.slack slack) reachable.1.2.1 mem with
     ⟨nextX, forcedX, memX, belowNext, ownsX⟩ | ⟨processId, task, rfl, inside, forever, rfl, belowNext⟩
@@ -113,12 +110,8 @@ theorem Tracks.step {elapsed : PID → Nat → Nat} {rootsR : List (PID × Task 
       · exact .inr ⟨owner, task, keyed, lookup_of_mem distinctD member, spawned⟩
     have pidsX' := pids_of_rel (first := fun entry : PID × Task Term => entry.1)
       (second := fun entry : PID × Task Term => entry.1) tasksBelowN
-    have aliveX' : ∀ entry ∈ tasksX', (ρ.state stateD').alive entry.1 := by
-      intro entry inside
-      have : entry.1 ∈ tasks'.map (·.1) := by rw [pidsX']; exact List.mem_map_of_mem inside
-      obtain ⟨entry', inside', same⟩ := List.mem_map.mp this
-      rw [← stateX'_eq, ← same]
-      exact reachable'.2.2.1 entry' inside'
+    have aliveX' : ∀ entry ∈ tasksX', (ρ.state stateD').alive entry.1 :=
+      alive_of_pids pidsX' (by rw [← stateX'_eq]; exact reachable'.2.2.1)
     have histFits' := histFits_step tracks.fitsD tracks.aliveD tracks.histFits keyD eventD fixed.fresh
     have histFitsN : HistFits ρ (fun processId => processId ∈ tasksD'.map (·.1))
         (histD.step stateD tasksD keyD eventD fixed.fresh) :=
@@ -757,17 +750,10 @@ theorem Covered.stuck {elapsed : PID → Nat → Nat} (ignores : ∀ processId p
   have timersD : stateD.RefsSorted := stateD_eq ▸ fitsK.refs
   have pidsX := pids_of_rel (first := fun entry : PID × Task Term => entry.1)
     (second := fun entry : PID × Task Term => entry.1) rebuiltTasks
-  have aliveX : ∀ entry ∈ tasksX, (ρ.state stateD).alive entry.1 := by
-    intro entry inside
-    have : entry.1 ∈ tasks.map (·.1) := by rw [pidsX]; exact List.mem_map_of_mem inside
-    obtain ⟨entry', inside', same⟩ := List.mem_map.mp this
-    rw [← stateRenamed, ← same]
-    exact reachable.2.2.1 entry' inside'
+  have aliveX : ∀ entry ∈ tasksX, (ρ.state stateD).alive entry.1 :=
+    alive_of_pids pidsX (by rw [← stateRenamed]; exact reachable.2.2.1)
   have aliveD := ρ.alive_of_renamed tasksRenamed aliveX
-  have distinctX : tasksX.Pairwise fun entry entry' => entry.1 ≠ entry'.1 := by
-    have mapped := List.pairwise_map.mpr distinct
-    rw [pidsX] at mapped
-    exact List.pairwise_map.mp mapped
+  have distinctX := distinct_of_pids pidsX distinct
   have related := taggedSteps_rename ρ stateD fitsD timersD aliveD tasksRenamed finishes
   rw [← stateRenamed] at related
   have none : (Config.running stateD (entries.map (·.1)) finishedD false).taggedSteps = [] := by

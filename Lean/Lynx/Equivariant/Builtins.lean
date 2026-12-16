@@ -1212,6 +1212,66 @@ public theorem _root_.Erlang.maps.«intersect_with/3_marked».equivariantExcept 
       · split <;> split <;> first | exact x_error rfl | (exfalso; simp_all)
     | _ => exact x_error rfl
 
+/-- Calling a filter's predicate on a binding without names. -/
+private theorem filter_call_rel (ρ : Renaming) (owner : PID) {dispatcher : Dispatcher}
+    (dispatching : dispatcher.Equivariant ρ) (external : Bool) (module name : String) (captures : Array Term)
+    {entry : Term × Term}
+    (both : Term.Marked.hasPidOrRef entry.1 = false ∧ Term.Marked.hasPidOrRef entry.2 = false) :
+    Rel ρ owner
+      (do
+        match ← dispatcher.call (.function external module name 2 captures) #[entry.1, entry.2] with
+        | .atom "true" => pure (some entry)
+        | .atom "false" => pure none
+        | other => throw (.error (.tuple #[.atom "case_clause", other])))
+      (do
+        match ← dispatcher.call (.function external module name 2 ⟨Term.renameList ρ captures.toList⟩)
+            #[entry.1, entry.2] with
+        | .atom "true" => pure (some entry)
+        | .atom "false" => pure none
+        | other => throw (.error (.tuple #[.atom "case_clause", other]))) := by
+  have called := Dispatcher.call.equivariant dispatching owner (.function external module name 2 captures)
+    #[entry.1, entry.2]
+  rw [renameArray_unnamed_two ρ both.1 both.2, Term.rename_function] at called
+  refine rel_bind called fun result => ?_
+  cases result with
+  | atom text =>
+    try simp only [rename_term, Term.rename_atom]
+    split <;> first
+      | exact rel_pure (by simp [rename_of_unnamed both.1, rename_of_unnamed both.2])
+      | exact rel_error (by simp [Renaming.exception])
+      | (exfalso; simp_all [Term.rename_atom])
+  | _ => exact rel_error (by simp [Renaming.exception])
+
+/-- Calling a filter's predicate on a binding without names, purely. -/
+private theorem filter_pure_rel (ρ : Renaming) {dispatcher : Dispatcher}
+    (dispatching : dispatcher.Equivariant ρ) (external : Bool) (module name : String) (captures : Array Term)
+    {entry : Term × Term}
+    (both : Term.Marked.hasPidOrRef entry.1 = false ∧ Term.Marked.hasPidOrRef entry.2 = false) :
+    XRel ρ
+      (do
+        match ← dispatcher.pure (.function external module name 2 captures) #[entry.1, entry.2] with
+        | .atom "true" => pure (some entry)
+        | .atom "false" => pure none
+        | other => throw (.error (.tuple #[.atom "case_clause", other])))
+      (do
+        match ← dispatcher.pure (.function external module name 2 ⟨Term.renameList ρ captures.toList⟩)
+            #[entry.1, entry.2] with
+        | .atom "true" => pure (some entry)
+        | .atom "false" => pure none
+        | other => throw (.error (.tuple #[.atom "case_clause", other]))) := by
+  have called := Dispatcher.pure.equivariant dispatching (.function external module name 2 captures)
+    #[entry.1, entry.2]
+  rw [renameArray_unnamed_two ρ both.1 both.2, Term.rename_function] at called
+  refine x_bind called fun result => ?_
+  cases result with
+  | atom text =>
+    try simp only [rename_term, Term.rename_atom]
+    split <;> first
+      | exact x_pure (by simp [rename_of_unnamed both.1, rename_of_unnamed both.2])
+      | exact x_error (by simp [Renaming.exception])
+      | (exfalso; simp_all [Term.rename_atom])
+  | _ => exact x_error (by simp [Renaming.exception])
+
 public theorem _root_.Erlang.maps.«filter/2_marked».equivariantResult (ρ : Renaming) (owner : PID)
     (dispatcher : Dispatcher) (predicate input : Term) (dispatching : dispatcher.Equivariant ρ) :
     Rel ρ owner (Erlang.maps.«filter/2_marked» (m := @Result) dispatcher predicate input)
@@ -1237,19 +1297,7 @@ public theorem _root_.Erlang.maps.«filter/2_marked».equivariantResult (ρ : Re
               Term.Marked.hasPidOrRef pair.1 = false ∧ Term.Marked.hasPidOrRef pair.2 = false :=
             fun pair member => entries_unnamed clean pair (Term.mem_of_mem_mapEntries member)
           refine ResultRenamed.bind (rel_mapM _ fun entry member => ?_) fun ys ys' same => .ok ?_
-          · have both := pairs entry member
-            have called := Dispatcher.call.equivariant dispatching owner (.function external module name 2 captures)
-              #[entry.1, entry.2]
-            rw [renameArray_unnamed_two ρ both.1 both.2, Term.rename_function] at called
-            refine rel_bind called fun result => ?_
-            cases result with
-            | atom text =>
-              try simp only [rename_term, Term.rename_atom]
-              split <;> first
-                | exact rel_pure (by simp [rename_of_unnamed both.1, rename_of_unnamed both.2])
-                | exact rel_error (by simp [Renaming.exception])
-                | (exfalso; simp_all [Term.rename_atom])
-            | _ => exact rel_error (by simp [Renaming.exception])
+          · exact filter_call_rel ρ owner dispatching external module name captures (pairs entry member)
           · subst same
             show Term.map _ = Term.rename ρ _
             rw [Term.rename_map, reduceOption_rename]
@@ -1268,19 +1316,7 @@ public theorem _root_.Erlang.maps.«filter/2_marked».equivariantResult (ρ : Re
                 · exact ⟨clean.1, clean.2.1⟩
                 · exact pairList_unnamed clean.2.2 listed pair member
             refine ResultRenamed.bind (rel_mapM _ fun entry member => ?_) fun ys ys' same => .ok ?_
-            · have both := pairs entry member
-              have called := Dispatcher.call.equivariant dispatching owner (.function external module name 2 captures)
-                #[entry.1, entry.2]
-              rw [renameArray_unnamed_two ρ both.1 both.2, Term.rename_function] at called
-              refine rel_bind called fun result => ?_
-              cases result with
-              | atom text =>
-                try simp only [rename_term, Term.rename_atom]
-                split <;> first
-                  | exact rel_pure (by simp [rename_of_unnamed both.1, rename_of_unnamed both.2])
-                  | exact rel_error (by simp [Renaming.exception])
-                  | (exfalso; simp_all [Term.rename_atom])
-              | _ => exact rel_error (by simp [Renaming.exception])
+            · exact filter_call_rel ρ owner dispatching external module name captures (pairs entry member)
             · subst same
               show Term.map _ = Term.rename ρ _
               rw [Term.rename_map, reduceOption_rename, ← mapPutAll_rename]
@@ -1290,19 +1326,7 @@ public theorem _root_.Erlang.maps.«filter/2_marked».equivariantResult (ρ : Re
           | some found =>
             have pairs := pairList_unnamed clean listed
             refine ResultRenamed.bind (rel_mapM _ fun entry member => ?_) fun ys ys' same => .ok ?_
-            · have both := pairs entry member
-              have called := Dispatcher.call.equivariant dispatching owner (.function external module name 2 captures)
-                #[entry.1, entry.2]
-              rw [renameArray_unnamed_two ρ both.1 both.2, Term.rename_function] at called
-              refine rel_bind called fun result => ?_
-              cases result with
-              | atom text =>
-                try simp only [rename_term, Term.rename_atom]
-                split <;> first
-                  | exact rel_pure (by simp [rename_of_unnamed both.1, rename_of_unnamed both.2])
-                  | exact rel_error (by simp [Renaming.exception])
-                  | (exfalso; simp_all [Term.rename_atom])
-              | _ => exact rel_error (by simp [Renaming.exception])
+            · exact filter_call_rel ρ owner dispatching external module name captures (pairs entry member)
             · subst same
               show Term.map _ = Term.rename ρ _
               rw [Term.rename_map, reduceOption_rename, ← mapPutAll_rename]
@@ -1335,19 +1359,7 @@ public theorem _root_.Erlang.maps.«filter/2_marked».equivariantExcept (ρ : Re
               Term.Marked.hasPidOrRef pair.1 = false ∧ Term.Marked.hasPidOrRef pair.2 = false :=
             fun pair member => entries_unnamed clean pair (Term.mem_of_mem_mapEntries member)
           refine x_bind_related (x_mapM _ fun entry member => ?_) fun ys ys' same => x_pure ?_
-          · have both := pairs entry member
-            have called := Dispatcher.pure.equivariant dispatching (.function external module name 2 captures)
-              #[entry.1, entry.2]
-            rw [renameArray_unnamed_two ρ both.1 both.2, Term.rename_function] at called
-            refine x_bind called fun result => ?_
-            cases result with
-            | atom text =>
-              try simp only [rename_term, Term.rename_atom]
-              split <;> first
-                | exact x_pure (by simp [rename_of_unnamed both.1, rename_of_unnamed both.2])
-                | exact x_error (by simp [Renaming.exception])
-                | (exfalso; simp_all [Term.rename_atom])
-            | _ => exact x_error (by simp [Renaming.exception])
+          · exact filter_pure_rel ρ dispatching external module name captures (pairs entry member)
           · subst same
             show Term.map _ = Term.rename ρ _
             rw [Term.rename_map, reduceOption_rename]
@@ -1366,19 +1378,7 @@ public theorem _root_.Erlang.maps.«filter/2_marked».equivariantExcept (ρ : Re
                 · exact ⟨clean.1, clean.2.1⟩
                 · exact pairList_unnamed clean.2.2 listed pair member
             refine x_bind_related (x_mapM _ fun entry member => ?_) fun ys ys' same => x_pure ?_
-            · have both := pairs entry member
-              have called := Dispatcher.pure.equivariant dispatching (.function external module name 2 captures)
-                #[entry.1, entry.2]
-              rw [renameArray_unnamed_two ρ both.1 both.2, Term.rename_function] at called
-              refine x_bind called fun result => ?_
-              cases result with
-              | atom text =>
-                try simp only [rename_term, Term.rename_atom]
-                split <;> first
-                  | exact x_pure (by simp [rename_of_unnamed both.1, rename_of_unnamed both.2])
-                  | exact x_error (by simp [Renaming.exception])
-                  | (exfalso; simp_all [Term.rename_atom])
-              | _ => exact x_error (by simp [Renaming.exception])
+            · exact filter_pure_rel ρ dispatching external module name captures (pairs entry member)
             · subst same
               show Term.map _ = Term.rename ρ _
               rw [Term.rename_map, reduceOption_rename, ← mapPutAll_rename]
@@ -1388,19 +1388,7 @@ public theorem _root_.Erlang.maps.«filter/2_marked».equivariantExcept (ρ : Re
           | some found =>
             have pairs := pairList_unnamed clean listed
             refine x_bind_related (x_mapM _ fun entry member => ?_) fun ys ys' same => x_pure ?_
-            · have both := pairs entry member
-              have called := Dispatcher.pure.equivariant dispatching (.function external module name 2 captures)
-                #[entry.1, entry.2]
-              rw [renameArray_unnamed_two ρ both.1 both.2, Term.rename_function] at called
-              refine x_bind called fun result => ?_
-              cases result with
-              | atom text =>
-                try simp only [rename_term, Term.rename_atom]
-                split <;> first
-                  | exact x_pure (by simp [rename_of_unnamed both.1, rename_of_unnamed both.2])
-                  | exact x_error (by simp [Renaming.exception])
-                  | (exfalso; simp_all [Term.rename_atom])
-              | _ => exact x_error (by simp [Renaming.exception])
+            · exact filter_pure_rel ρ dispatching external module name captures (pairs entry member)
             · subst same
               show Term.map _ = Term.rename ρ _
               rw [Term.rename_map, reduceOption_rename, ← mapPutAll_rename]
