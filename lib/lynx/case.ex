@@ -1910,7 +1910,7 @@ defmodule Lynx.Case do
   the program.
 
   The modules given to this function are also used to answer `:erlang.module_loaded/1`
-  or `function_exported?/3`. If the arguments to the function are statically known,
+  or `:erlang.function_exported/3`. If the arguments to the function are statically known,
   they are resolved during translation, against the modules available to the system
   translating the law, otherwise Lynx will look into the dynamic modules. A listed
   module that does not export the function answers `false`. If the module is not
