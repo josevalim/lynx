@@ -1259,7 +1259,7 @@ private theorem process_step {state : State} {tasks before after : List (PID × 
 
 private theorem exhausted_acc (state : State) (tasks : List (PID × Task α)) (finished : Option (Except Exception α)) :
     Acc (fun next first => ∃ event, Step first event next) (Config.running state tasks finished true) :=
-  ⟨_, fun _ ⟨_, step⟩ => by simp [Step, Config.successors] at step⟩
+  ⟨_, fun _ ⟨_, step⟩ => (Step.not_exhausted step).elim⟩
 
 private theorem running_acc :
     ∀ (state : State) (tasks : List (PID × Task α)) (finished : Option (Except Exception α)) (exhausted : Bool),
@@ -1276,40 +1276,24 @@ private theorem running_acc :
   induction accessible generalizing state tasks finished with
   | intro current _ ih =>
     refine ⟨_, fun next ⟨event, step⟩ => ?_⟩
-    simp only [Step, Config.successors, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
-      List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.exists] at step
-    rcases step with (((⟨before, processId, task, after, split, transition, possible, same⟩ |
-      ⟨processId, process, mem, phased⟩) | ⟨processId, process, mem, unparked⟩) | ⟨timer, mem, fired⟩) |
-      ⟨update, staged, committed⟩
-    · simp only [Prod.mk.injEq] at same
-      obtain ⟨-, rfl⟩ := same
-      unfold Transition.apply
+    rcases Step.running_cases step with ⟨_, _, _, _, transition, split, possible, -, rfl⟩ |
+      ⟨_, -, next', -, phase, -, rfl⟩ | ⟨processId, -, _, -, parked, -, rfl⟩ | ⟨timer, mem, -, rfl⟩ |
+      ⟨_, staged, -, rfl⟩
+    · unfold Transition.apply
       split
       · exact exhausted_acc _ _ _
       · exact ih _ (equal ▸ process_step (eq_of_mem_splits split) possible) _ _ _ rfl
-    · obtain ⟨next', phase, same⟩ := phased
-      simp only [Prod.mk.injEq] at same
-      obtain ⟨-, rfl⟩ := same
-      have := state.weight_phases phase
+    · have := state.weight_phases phase
       have := next'.weight_normalize
       exact ih _ (equal ▸ .right _ (by omega)) _ _ _ rfl
-    · cases parked : (state.process processId).parked with
-      | none => simp [parked] at unparked
-      | some _ =>
-        simp only [parked, Option.map_some, Option.some.injEq, Prod.mk.injEq] at unparked
-        obtain ⟨-, rfl⟩ := unparked
-        have unparks := state.weight_unpark processId
-        have := (state.unpark processId).weight_normalize
-        simp only [parked, Option.isSome_some, ↓reduceIte] at unparks
-        exact ih _ (equal ▸ .right _ (by omega)) _ _ _ rfl
-    · simp only [Prod.mk.injEq] at fired
-      obtain ⟨-, rfl⟩ := fired
-      have := State.weight_fire (mem_firstOfEach mem)
+    · have unparks := state.weight_unpark processId
+      have := (state.unpark processId).weight_normalize
+      simp only [parked, Option.isSome_some, ↓reduceIte] at unparks
+      exact ih _ (equal ▸ .right _ (by omega)) _ _ _ rfl
+    · have := State.weight_fire (mem_firstOfEach mem)
       have := (state.fire timer).weight_normalize
       exact ih _ (equal ▸ .right _ (by omega)) _ _ _ rfl
-    · simp only [Prod.mk.injEq] at committed
-      obtain ⟨-, rfl⟩ := committed
-      have := State.weight_commit (Option.mem_toList.mp staged)
+    · have := State.weight_commit (Option.mem_toList.mp staged)
       have := state.commit.weight_normalize
       exact ih _ (equal ▸ .right _ (by omega)) _ _ _ rfl
 

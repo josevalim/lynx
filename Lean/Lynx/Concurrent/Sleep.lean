@@ -175,13 +175,11 @@ private theorem Config.tagged_of_step {state : State} {tasks : List (PID × Task
     {finished : Option (Except Exception α)} {event : Event} {next : Config α}
     (step : Step (.running state tasks finished false) event next) :
     ∃ key forced, (key, event, next, forced) ∈ (Config.running state tasks finished false).taggedSteps := by
-  simp only [Step, Config.successors, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
-    List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.mk.injEq] at step
   simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
     Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.mk.injEq]
-  rcases step with ((((⟨⟨before, ⟨processId, task⟩, after⟩, split, transition, mem, rfl, rfl⟩ |
-    ⟨⟨processId, record⟩, mem, phased, phases, rfl, rfl⟩) | ⟨⟨processId, task⟩, mem, unpark⟩) |
-    ⟨timer, firing, rfl, rfl⟩) | ⟨update, staged, rfl, rfl⟩)
+  rcases Step.running_cases step with ⟨before, processId, task, after, transition, split, mem, rfl, rfl⟩ |
+    ⟨processId, record, phased, mem, phases, rfl, rfl⟩ | ⟨processId, task, parked, mem, found, rfl, rfl⟩ |
+    ⟨timer, firing, rfl, rfl⟩ | ⟨update, staged, rfl, rfl⟩
   · simp only [Task.transitions, Kernel.append_eq, List.mem_append] at mem
     rcases mem with (own | handle) | choose
     · exact ⟨_, _, .inl (.inl (.inl (.inl ⟨_, split, .inl (.inl ⟨transition, own, rfl, rfl, rfl, rfl⟩)⟩)))⟩
@@ -201,9 +199,7 @@ private theorem Config.tagged_of_step {state : State} {tasks : List (PID × Task
       · simp at found
     · exact ⟨.release processId reference, false,
         .inl (.inl (.inl (.inr ⟨_, mem, .inr ⟨reference, owned, by simp [found]⟩⟩)))⟩
-  · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
-    obtain ⟨parked, found, rfl, rfl⟩ := unpark
-    exact ⟨.unpark processId, false, .inl (.inl (.inr ⟨_, mem, by simp [found]⟩))⟩
+  · exact ⟨.unpark processId, false, .inl (.inl (.inr ⟨_, mem, by simp [found]⟩))⟩
   · exact ⟨_, _, .inl (.inr ⟨timer, firing, rfl, rfl, rfl, rfl⟩)⟩
   · exact ⟨_, _, .inr ⟨update, staged, rfl, rfl, rfl, rfl⟩⟩
 
@@ -1386,7 +1382,7 @@ private theorem Config.Fresh.step {elapsed : PID → Nat → Nat} {config next :
         · simp only [List.mem_singleton] at mem; subst mem
           simp [State.process, State.initial, State.record, Kernel.lookup_eq]
       · simp at step
-  | .running _ _ _ true => simp [Step, Config.successors] at step
+  | .running _ _ _ true => exact (Step.not_exhausted step).elim
   | .running state tasks finished false =>
     have within : state.Within elapsed := within
     have fresh : TasksFresh state tasks := fresh

@@ -1000,9 +1000,9 @@ private theorem _root_.Lynx.Concurrent.Kernel.Config.traced_step {α : Type} {ok
   have within' := Config.Within.step within step
   have fresh' := Config.Fresh.step within fresh step
   refine ⟨within', fresh', ?_⟩
-  unfold Step Config.successors at step
   cases first with
   | start env computation elapsed' turns =>
+    unfold Step Config.successors at step
     obtain ⟨code, starts, recorded, empty⟩ := good
     have internal : ∀ processId, ownHistory processId (.internal env.currentPid :: past) = [] := fun processId => by
       rw [ownHistory_of_nil (fun _ => rfl)]; exact empty processId
@@ -1049,13 +1049,11 @@ private theorem _root_.Lynx.Concurrent.Kernel.Config.traced_step {α : Type} {ok
             cases found; rfl
   | running state tasks finished exhausted =>
     cases exhausted with
-    | true => simp at step
+    | true => exact (Step.not_exhausted step).elim
     | false =>
     obtain ⟨current, codes, owners⟩ := good
     have sorted : state.Sorted := within.1
     have tasksFresh : TasksFresh state tasks := fresh
-    simp only [Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq, List.mem_append,
-      List.mem_flatMap, List.mem_map, List.mem_filterMap] at step
     have untouched : ∀ processId, ∀ event : Event, (∀ other, event.own other = []) →
         g.Valid processId (ownHistory processId (event :: past)) := fun processId event none => by
       rw [ownHistory_of_nil none]; exact valid processId
@@ -1074,11 +1072,10 @@ private theorem _root_.Lynx.Concurrent.Kernel.Config.traced_step {α : Type} {ok
     have aliveOf : ∀ {state' : State} {finished' : Option (Except Exception α)},
         Config.Fresh (.running state' tasks finished' false) → ∀ entry ∈ tasks, state'.alive entry.1 = true :=
       fun fresh' entry mem => fresh'.2.1 entry mem
-    rcases step with (((⟨⟨before, ⟨processId, task⟩, after⟩, split, transition, mem, eq⟩ |
-      ⟨⟨processId, _⟩, -, next', phase, eq⟩) | ⟨⟨processId, task⟩, -, unparked⟩) |
-      ⟨timer, firing, eq⟩) | ⟨update, -, eq⟩
-    · cases eq
-      have whole := eq_of_mem_splits split
+    rcases Step.running_cases step with ⟨before, processId, task, after, transition, split, mem, rfl, rfl⟩ |
+      ⟨processId, -, next', -, phase, rfl, rfl⟩ | ⟨processId, -, -, -, -, rfl, rfl⟩ |
+      ⟨timer, firing, rfl, rfl⟩ | ⟨update, -, rfl, rfl⟩
+    · have whole := eq_of_mem_splits split
       subst whole
       obtain ⟨count, code, children⟩ := codes (processId, task) (by simp)
       have present := State.mem_of_alive (tasksFresh.2.1 (processId, task) (by simp))
@@ -1135,20 +1132,14 @@ private theorem _root_.Lynx.Concurrent.Kernel.Config.traced_step {α : Type} {ok
         · exact (entries entry mem').1.normalize
         · exact ((codes entry (by simp [mem'])).steady kept.2 (outside entry (by simp [mem']))
             (same entry (by simp [mem']))).normalize
-    · cases eq
-      exact steadyTasks _ (.phase processId) (fun _ => rfl) (fun _ _ _ same => by cases same)
+    · exact steadyTasks _ (.phase processId) (fun _ => rfl) (fun _ _ _ same => by cases same)
         ((State.Kept.refl (current.sentLater _) _).phases processId phase) (aliveOf fresh')
-    · simp only [Option.map_eq_some_iff] at unparked
-      obtain ⟨-, -, eq⟩ := unparked
-      cases eq
-      exact steadyTasks _ (.unpark processId) (fun _ => rfl) (fun _ _ _ same => by cases same)
+    · exact steadyTasks _ (.unpark processId) (fun _ => rfl) (fun _ _ _ same => by cases same)
         ((State.Kept.refl (current.sentLater _) _).unpark processId) (aliveOf fresh')
-    · cases eq
-      exact steadyTasks _ (.fire timer.reference) (fun _ => rfl) (fun _ _ _ same => by cases same)
+    · exact steadyTasks _ (.fire timer.reference) (fun _ => rfl) (fun _ _ _ same => by cases same)
         ((State.Kept.refl (current.sentLater _) _).fire timer
           ((current.sentLater (.fire timer.reference)).2.2.1 _ (firstOfEach_mem firing))) (aliveOf fresh')
-    · cases eq
-      exact steadyTasks _ (.commit update.owner) (fun _ => rfl) (fun _ _ _ same => by cases same)
+    · exact steadyTasks _ (.commit update.owner) (fun _ => rfl) (fun _ _ _ same => by cases same)
         (State.Kept.refl (current.sentLater _) _).commit (aliveOf fresh')
 
 /-- The invariant along a run, after a history of its earlier events. -/

@@ -1602,13 +1602,13 @@ theorem trail_of_path {first : Config Term} (path : Path first) (unspent : path.
           · rw [show start + n + 1 = start + (n + 1) from rfl, current] at refilled
             exact absurd refilled (by simp [Config.Refilled])
           · exact ⟨s, t, f, e, rfl⟩
-        · simp [Step, Config.successors] at step
+        · exact (Step.not_exhausted step).elim
     obtain ⟨state, tasks, finished, exhausted, same⟩ := runsAny
     obtain ⟨nextN, step, -⟩ := stepping (start + n)
     rw [same] at step
     cases exhausted
     · exact ⟨_, _, _, same⟩
-    · simp [Step, Config.successors] at step
+    · exact (Step.not_exhausted step).elim
   obtain ⟨trail, configs, events, nexts⟩ := Trail.ofSteps (fun n => path.config (start + n))
     (fun n => path.event (start + n)) next (fun n => (spec n).1) (fun n => (spec n).2) (fun n => unspent _) runs
   exact ⟨trail, next, fun n => by rw [configs], fun n => by rw [events], fun n => by rw [nexts], fun n => (spec n).1⟩

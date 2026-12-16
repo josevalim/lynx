@@ -2234,6 +2234,43 @@ theorem Run.invariant {invariant : Config α → Prop}
   | refl => exact initial
   | step step _ ih => exact ih (preserved _ _ _ initial step)
 
+/-- A configuration that ran out has no step. -/
+theorem Step.not_exhausted {state : State} {tasks : List (PID × Task α)} {finished : Option (Except Exception α)}
+    {event : Event} {next : Config α} : ¬Step (.running state tasks finished true) event next := by
+  simp [Step, Config.successors]
+
+/-- A step of a running configuration: a transition of one of its tasks, a
+phase of a process that ended, a parked signal sent, a timer firing, or a
+staged update made visible, with its event and the configuration it reaches. -/
+theorem Step.running_cases {state : State} {tasks : List (PID × Task α)} {finished : Option (Except Exception α)}
+    {event : Event} {next : Config α} (step : Step (.running state tasks finished false) event next) :
+    (∃ before processId task after transition, (before, (processId, task), after) ∈ splits tasks ∧
+      transition ∈ task.transitions state processId ∧ event = transition.event ∧
+      next = transition.apply before after finished false) ∨
+    (∃ processId process next', (processId, process) ∈ state.processes ∧ next' ∈ state.phases processId ∧
+      event = .phase processId ∧ next = .running next'.normalize tasks finished false) ∨
+    (∃ processId task parked, (processId, task) ∈ tasks ∧ (state.process processId).parked = some parked ∧
+      event = .unpark processId ∧ next = .running (state.unpark processId).normalize tasks finished false) ∨
+    (∃ timer, timer ∈ state.firing ∧ event = .fire timer.reference ∧
+      next = .running (state.fire timer).normalize tasks finished false) ∨
+    ∃ update, update ∈ state.persistent.staged.toList ∧ event = .commit update.owner ∧
+      next = .running state.commit.normalize tasks finished false := by
+  simp only [Step, Config.successors, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
+    List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.mk.injEq] at step
+  rcases step with (((⟨⟨before, ⟨processId, task⟩, after⟩, inside, transition, mine, rfl, rfl⟩ |
+    ⟨⟨processId, process⟩, found, next', phased, rfl, rfl⟩) | ⟨⟨processId, task⟩, found, unparked⟩) |
+    ⟨timer, firing, rfl, rfl⟩) | ⟨update, staged, rfl, rfl⟩
+  · exact .inl ⟨before, processId, task, after, transition, inside, mine, rfl, rfl⟩
+  · exact .inr (.inl ⟨processId, process, next', found, phased, rfl, rfl⟩)
+  · cases parked : (state.process processId).parked with
+    | none => simp [parked] at unparked
+    | some parked' =>
+      simp only [parked, Option.map_some, Option.some.injEq, Prod.mk.injEq] at unparked
+      obtain ⟨rfl, rfl⟩ := unparked
+      exact .inr (.inr (.inl ⟨processId, task, parked', found, parked, rfl, rfl⟩))
+  · exact .inr (.inr (.inr (.inl ⟨timer, firing, rfl, rfl⟩)))
+  · exact .inr (.inr (.inr (.inr ⟨update, staged, rfl, rfl⟩)))
+
 private theorem Run.prefix {first last : Config α} {events extra : List Event}
     (run : Run first (events ++ extra) last) : ∃ middle, Run first events middle := by
   induction events generalizing first with

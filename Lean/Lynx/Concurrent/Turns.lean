@@ -424,16 +424,14 @@ theorem ConfigBelow.step {α : Type} {config config' next : Config α} {event : 
   obtain ⟨h₁, tasksBelow, h₂, h₃⟩ := below
   subst state' finished' exhausted'
   cases exhausted
-  case true => simp [Step, Config.successors] at step
+  case true => exact (Step.not_exhausted step).elim
   have normal := normalized state tasks finished rfl
   simp only [Step, Config.successors, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
-    List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.exists, Option.mem_toList] at step ⊢
-  rcases step with (((⟨before, processId, task, after, inside, transition, possible, same⟩ |
-    ⟨processId, process, recorded, phased⟩) | ⟨processId, task, inside, unparked⟩) | ⟨timer, fires, fired⟩) |
-    ⟨update, staged, same⟩
-  · simp only [Prod.mk.injEq] at same
-    obtain ⟨rfl, rfl⟩ := same
-    obtain ⟨⟨before', ⟨processId', task'⟩, after'⟩, inside', befores, ⟨same, tasked⟩, afters⟩ :=
+    List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.exists]
+  rcases Step.running_cases step with ⟨before, processId, task, after, transition, inside, possible, rfl, rfl⟩ |
+    ⟨processId, process, phase, recorded, phases, rfl, rfl⟩ | ⟨processId, task, parked, inside, isParked, rfl, rfl⟩ |
+    ⟨timer, fires, rfl, rfl⟩ | ⟨update, staged, rfl, rfl⟩
+  · obtain ⟨⟨before', ⟨processId', task'⟩, after'⟩, inside', befores, ⟨same, tasked⟩, afters⟩ :=
       ListRel.mem (ListRel.splits tasksBelow) _ inside
     simp only at same tasked befores afters inside'
     subst same
@@ -447,25 +445,15 @@ theorem ConfigBelow.step {α : Type} {config config' next : Config α} {event : 
         Bool.false_eq_true, ↓reduceIte]
       rw [show before' ++ (processId, task') :: after' = before' ++ [(processId, task')] ++ after' by simp]
       exact ⟨rfl, ((TasksBelow.any befores).append stayed.any).append (TasksBelow.any afters), rfl, rfl⟩
-  · obtain ⟨phase, phases, same⟩ := phased
-    simp only [Prod.mk.injEq] at same
-    obtain ⟨rfl, rfl⟩ := same
-    exact .inl ⟨_, .inl (.inl (.inl (.inr ⟨processId, process, recorded, phase, phases, rfl⟩))),
+  · exact .inl ⟨_, .inl (.inl (.inl (.inr ⟨processId, process, recorded, phase, phases, rfl⟩))),
       .running (TasksBelow.any tasksBelow)⟩
-  · obtain ⟨parked, isParked, same⟩ := Option.map_eq_some_iff.mp unparked
-    simp only [Prod.mk.injEq] at same
-    obtain ⟨rfl, rfl⟩ := same
-    obtain ⟨⟨processId', task'⟩, inside', same, -⟩ := ListRel.mem tasksBelow _ inside
+  · obtain ⟨⟨processId', task'⟩, inside', same, -⟩ := ListRel.mem tasksBelow _ inside
     simp only at same
     subst same
     refine .inl ⟨_, .inl (.inl (.inr ⟨processId, task', inside', ?_⟩)), .running (TasksBelow.any tasksBelow)⟩
     simp only [isParked, Option.map_some]
-  · simp only [Prod.mk.injEq] at fired
-    obtain ⟨rfl, rfl⟩ := fired
-    exact .inl ⟨_, .inl (.inr ⟨timer, fires, rfl⟩), .running (TasksBelow.any tasksBelow)⟩
-  · simp only [Prod.mk.injEq] at same
-    obtain ⟨rfl, rfl⟩ := same
-    exact .inl ⟨_, .inr ⟨update, staged, rfl⟩, .running (TasksBelow.any tasksBelow)⟩
+  · exact .inl ⟨_, .inl (.inr ⟨timer, fires, rfl⟩), .running (TasksBelow.any tasksBelow)⟩
+  · exact .inl ⟨_, .inr ⟨update, staged, rfl⟩, .running (TasksBelow.any tasksBelow)⟩
 
 /-! ### Steps of the configuration above -/
 
@@ -508,7 +496,7 @@ theorem ConfigBelow.has_step {α : Type} {config config' next' : Config α} {eve
   obtain ⟨h₁, tasksBelow, h₂, h₃⟩ := below
   subst state' finished' exhausted'
   cases exhausted
-  case true => simp [Step, Config.successors] at step
+  case true => exact (Step.not_exhausted step).elim
   have busy := busy state tasks finished rfl
   -- A step of one of its own processes, which the first has.
   have own : ∀ before processId task after, (before, (processId, task), after) ∈ splits tasks →
@@ -519,24 +507,20 @@ theorem ConfigBelow.has_step {α : Type} {config config' next' : Config α} {eve
     simp only [Step, Config.successors, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, List.mem_append,
       List.mem_flatMap, List.mem_map, Prod.exists]
     exact .inl (.inl (.inl (.inl ⟨before, processId, task, after, inside, transition, possible, rfl⟩)))
-  simp only [Step, Config.successors, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
-    List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.exists, Option.mem_toList] at step
-  rcases step with (((⟨before', processId, task', after', inside', transition', possible', -⟩ |
-    ⟨processId, process, recorded, phased⟩) | ⟨processId, task', inside', unparked⟩) | ⟨timer, fires, fired⟩) |
-    ⟨update, staged, -⟩
+  rcases Step.running_cases step with ⟨before', processId, task', after', transition', inside', possible', -⟩ |
+    ⟨processId, process, phase, recorded, phases, -⟩ | ⟨processId, task', parked, inside', isParked, -⟩ |
+    ⟨timer, fires, -⟩ | ⟨update, staged, -⟩
   · obtain ⟨⟨before, ⟨processId₀, task⟩, after⟩, inside, -, ⟨same, tasked⟩, -⟩ :=
       ListRel.mem' (ListRel.splits tasksBelow) _ inside'
     simp only at same tasked inside
     subst same
     have idle := busy (processId₀, task) (by rw [eq_of_mem_splits inside]; simp)
     exact own before processId₀ task after inside (tasked.back idle state processId₀ ⟨transition', possible'⟩)
-  · obtain ⟨phase, phases, -⟩ := phased
-    refine ⟨.phase processId, .running phase.normalize tasks finished false, ?_⟩
+  · refine ⟨.phase processId, .running phase.normalize tasks finished false, ?_⟩
     simp only [Step, Config.successors, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
       List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.exists]
     exact .inl (.inl (.inl (.inr ⟨processId, process, recorded, phase, phases, rfl⟩)))
-  · obtain ⟨parked, isParked, -⟩ := Option.map_eq_some_iff.mp unparked
-    obtain ⟨⟨processId₀, task⟩, inside, same, -⟩ := ListRel.mem' tasksBelow _ inside'
+  · obtain ⟨⟨processId₀, task⟩, inside, same, -⟩ := ListRel.mem' tasksBelow _ inside'
     simp only at same
     subst same
     refine ⟨.unpark processId₀, .running (state.unpark processId₀).normalize tasks finished false, ?_⟩
@@ -550,7 +534,7 @@ theorem ConfigBelow.has_step {α : Type} {config config' next' : Config α} {eve
     exact .inl (.inr ⟨timer, fires, rfl⟩)
   · refine ⟨.commit update.owner, .running state.commit.normalize tasks finished false, ?_⟩
     simp only [Step, Config.successors, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
-      List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.exists, Option.mem_toList]
+      List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.exists]
     exact .inr ⟨update, staged, rfl⟩
 
 end Lynx.Concurrent.Kernel
