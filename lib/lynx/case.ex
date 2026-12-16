@@ -1139,7 +1139,7 @@ defmodule Lynx.Case do
       (`Event.monitorSend`), which delivers a message but sends none of the
       server's own, so an invariant that counts what a server delivered
       counts only events that send, as `sendsMessage event &&
-      event.delivering p target`, the way the mutex's `grants` does
+      event.delivering p target`, the way the mutex's `sends` does
 
     * a server that publishes records its state after `init/1` and each
       callback, and a record of a state the invariant holds of must satisfy
