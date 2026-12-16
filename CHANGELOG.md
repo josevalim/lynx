@@ -1,29 +1,27 @@
 # CHANGELOG
 
-## v0.4.0-dev
+## v0.4.0
 
 ### Enhancements
 
 * A `server_law` may give the same server several times in `:invariants`, `:eventually_always`, and `:infinitely_often`. Each `:infinitely_often` predicate holds on its own, and `law/2` and `server_law` raise when an option is given more than once
 * Model `ets:insert_new/2`, `ets:lookup_element/3,4`, `ets:member/2`, `ets:update_element/3`, `ets:delete_object/2`, `ets:setopts/2`, and `ets:give_away/3`
-* Model ETS tables of type `bag` and `duplicate_bag`, `public` and `private` tables, and heirs (`{heir, Pid}` and `{heir, Pid, Data}`). `ets:new/2` accepts and ignores options that only tune performance, such as `read_concurrency` and `write_concurrency`
+* Model ETS tables of type `bag` and `duplicate_bag`, `public` and `private` tables, and heirs (`{heir, Pid}` and `{heir, Pid, Data}`)
+* `ets:new/2` accepts and ignores options that only tune performance, such as `read_concurrency` and `write_concurrency`
 * Model `lists:keysort/2`, so that `Enum.sort_by/2,3` and `List.keysort/2` translate, and state that it sorts a proper list of tuples stably by key, as core's `List.mergeSort`. `lists:sort/1` is that merge sort too, so core's lemmas on permutation, order and stability apply to both
 * Add `unbounded_server_law/2` for laws over any number of clients, each taking any number of turns. Besides `:invariants`, it states `:always`, an expression over servers and clients that holds at every point of every run, proven from what each process guarantees of its own events with `Lynx.Concurrent.Always.of_traced`
 * Add `Lynx.Client.update/1`, which records a client's state in the middle of a turn, so that `:always` reads it from then on
 * Add the `lynx_traced` tactic, which steps through the code of servers and clients in `:always` proofs: it evaluates pure steps, follows each effect, splits on what the code matches, and judges `GenServer` calls and replies by their lemmas. A call it cannot step through is left as a goal naming it, for a lemma given with `using`
-* Proofs of `:always` rely on what each run gives them: every message received was delivered earlier, no message is received more times than it was delivered, at any earlier point of the run as well, and the states servers record and clients carry are those their invariants allow
 * `lynx_counterexample` searches laws that state `:always` at small bounds for a run that breaks it
 * Add examples proving two-phase commit consistent and a lock server exclusive for any number of clients
 
 ### Bug fixes
 
 * A process ending while it owns ETS tables releases them after it is no longer alive, as in Erlang/OTP, so other processes may still use its public tables after seeing it exit
-* The examples in `examples/deps` build with Lynx's own Lean toolchain
 
 ### Potentially breaking changes
 
 * `server_law` takes `turns:` (a positive integer or `:infinity`), `instances:` and `fairness:` instead of `bound:`. Laws over any number of clients are written with `unbounded_server_law/2`
-* Servers record their states whenever a law states `:ensures`, `:reaches` or `:always`, and laws given to `Lynx.verify/3` no longer take `:publishes`
 * What proofs of server invariants use moved from `Lynx.Servers` to `Lynx.Concurrent.Invariably`, such as `Lynx.Servers.invariably_root`, now `Lynx.Concurrent.Invariably.root`
 * The concurrency model and its exploration moved to `Lynx.Concurrent.Kernel`, and laws are stated over the traces and outcomes of runs (`Lynx.Concurrent.Trace` and `Lynx.Concurrent.Ends`) instead of configurations
 
