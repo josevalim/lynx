@@ -840,7 +840,7 @@ defmodule Lynx.Case do
   See `examples/model_checker/two_phase_commit.exs` for an extensive example
   which proves two-phase commit consistent for any number of resource managers:
 
-      unbounded_server_law two_phase_commit_always_consistent(),
+      unbounded_server_law consistent_any,
         servers: [tm: {TransactionManager, instances}],
         clients: [rms: {ResourceManager, nil}],
         always: consistent?(clients.rms),
@@ -1120,15 +1120,28 @@ defmodule Lynx.Case do
       `ok` allows the server to receive, which is not necessarily received last,
       as a timeout or an action may give it
 
-    * a reply goes out from the history the callback returned at, extended
-      only by events that deliver nothing (`Lynx.Concurrent.Always.Quietly`)
+    * `handle_call/3` returns what `Lynx.Concurrent.Always.Server.CallReturn`
+      holds of. For `{:reply, reply, state}`, the invariant holds of `state`
+      at the history the callback returned at, and the reply is one the
+      server may send (`Lynx.Concurrent.Always.ReplyOk`): from that history,
+      extended only by events that deliver nothing
+      (`Lynx.Concurrent.Always.Quietly`), such as the record of its state,
+      the reply's event satisfies the guarantee and keeps the invariant. So
+      the invariant must hold of the state the callback returns before the
+      reply goes out. An invariant that counts the grants a server sent,
+      for example, allows one more for the caller it is about to grant, as
+      the mutex's `ServerInvariant` does for the holder
 
     * every event of the server that sends nothing of its own must keep the
       invariant (`Lynx.Concurrent.Always.RuntimeOnly`), and satisfy the
       guarantee unless it records the server's state. Those events include
       receiving any message, before a callback handles it, so an invariant
       about the messages a server received must also hold while some are
-      not yet handled
+      not yet handled. They also include a monitor taken with a send
+      (`Event.monitorSend`), which delivers a message but sends none of the
+      server's own, so an invariant that counts what a server delivered
+      counts only events that send, as `sendsMessage event &&
+      event.delivering p target`, the way the mutex's `grants` does
 
     * a server that publishes records its state after `init/1` and each
       callback, and a record of a state the invariant holds of must satisfy
@@ -1145,6 +1158,29 @@ defmodule Lynx.Case do
   start of each of its turns: `init/2` runs from an empty history and each turn
   of `c:Lynx.Client.turn/1` runs from a history and state the invariant holds of.
   The state the client ends with must also satisfy the guarantee.
+
+  After a client's call, `GenServer.call/3` with timeout `:infinity`, the
+  code goes on with the reply, and `lynx_traced` names what the call left in
+  the client's history `lynx_returned`
+  (`Lynx.Concurrent.Always.CallReplied`): the reply was received as
+  `{tag, reply}` right after the client monitored the server and sent it
+  the call tagged `tag`, and at most the demonitor followed. The mutex's
+  workers count the grants they received from it
+  (`examples/model_checker/mutex/postlude/MutexProof/Worker.lean`):
+
+  ```lean
+  theorem granted_call {server : Term} {history after : List Event}
+      (replied : CallReplied pid server (.atom "$gen_call") (.atom "lock") history after (.tuple #[.atom "ok", .atom "ok"])) :
+      released after pid = released history pid ∧ granted history pid < granted after pid := by
+    obtain ⟨_, _, _, _, extra, -, rfl, quiet⟩ := replied _ rfl
+    have none : extra.countP (Event.delivering (unlocking pid) [1]) = 0 :=
+      List.countP_eq_zero.mpr fun event mem delivering => by
+        obtain ⟨_, _, _, _, rfl⟩ := quiet event mem
+        simp [Event.delivering] at delivering
+    simp [released, granted, deliveredCount, receivedCount, List.countP_append, none,
+      Event.delivering, Event.receiving, unlocking, granting]
+    omega
+  ```
 
   From what `Lynx.Concurrent.Always.of_traced` gives at a point of a run:
 
