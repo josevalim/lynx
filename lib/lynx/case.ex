@@ -1000,11 +1000,12 @@ defmodule Lynx.Case do
       and no process received a message more times than events delivered it
       (`Lynx.Concurrent.Always.Counted`)
 
-  There, each state a client carried is an event of its own
-  history (`Lynx.Concurrent.Always.Client.clientCarried_occurs`), each message
-  received was sent by an event of the sender's own history, which satisfied
-  its guarantee (`Lynx.Concurrent.Always.received_from`), and of two events of
-  one process, one came first (`Lynx.Concurrent.Always.Occurs.order`).
+  There, each state a client carried is an event of its own history
+  (`Lynx.Concurrent.Always.Client.clientCarried_occurs`), each message
+  received was sent to it by an event of the sender's own history, which
+  satisfied its guarantee (`Lynx.Concurrent.Always.received_from`), and of
+  two events of one process, one came first
+  (`Lynx.Concurrent.Always.Occurs.order`).
 
   How to state the guarantee depends on what processes rely on of the
   messages they receive:
@@ -1053,8 +1054,8 @@ defmodule Lynx.Case do
   `DOWN` was received, `Lynx.Concurrent.Always.received_delivered` finds,
   given causality, the earlier event that delivered it, and
   `Lynx.Concurrent.Always.delivered_by` the event of the sender's own
-  history that sent it, what its guarantee said there, and the sender's own
-  history before it.
+  history that sent it to that process, what its guarantee said there, and
+  the sender's own history before it.
 
   A client whose state changes in the middle of a turn, before it sends
   what depends on the change, records it with `Lynx.Client.update/1`, so
@@ -1160,7 +1161,9 @@ defmodule Lynx.Case do
       and, for guarantees built from parts,
       `Lynx.Concurrent.Always.Guarantee.ofParts_clientCarried` and
       `Lynx.Concurrent.Always.Guarantee.ofParts_serverCarried` give what its
-      part says of that state there
+      part says of that state there.
+      `Lynx.Concurrent.Always.Client.clientCarried_last` also gives that no
+      later event of the client's own history carried a state
 
     * `Lynx.Concurrent.Always.Guarantee.ofSends_received` finds, for a message
       received, the send in its sender's own history and what its guarantee
