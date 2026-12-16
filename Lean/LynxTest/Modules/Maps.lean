@@ -198,6 +198,143 @@ theorem combine_inputs :
   refine ⟨?_, ?_, rfl, rfl, rfl⟩ <;> simp [mergeWith, intersectWith, Erlang.maps.«merge_with/3»,
     Erlang.maps.«intersect_with/3», combiner, List.reduceOption, Term.mapLookup, Term.mapPutAll]
 
+/-- Merging reads a key from the right map first, by exact key: a right binding
+for `1.0` leaves the left binding for `1`, whatever else the left map binds. -/
+theorem merge_lookup (left : List (Term × Term)) (v : Term) :
+    (Erlang.maps.«merge/2» (.map left) (.map [(a, v)]) >>= Erlang.maps.«get/2» a) = .ok v ∧
+    (Erlang.maps.«merge/2» (.map ((one, a) :: left)) (.map [(.float floatOne, b)]) >>=
+      Erlang.maps.«get/2» one) = .ok a := by
+  rw [Erlang.maps.get_merge, Erlang.maps.get_merge]
+  simp [Erlang.maps.«get/2», a, one, floatOne]
+
+/-- Maps whose lookups agree are equal, whatever the order of their bindings
+or the bindings they shadow. -/
+theorem equal_by_lookup (v w : Term) :
+    Term.compare (Term.fuel (.map [(a, v), (b, w)]) (.map [(b, w), (a, v), (a, w)]))
+      (.map [(a, v), (b, w)]) (.map [(b, w), (a, v), (a, w)]) = .eq := by
+  apply Erlang.maps.compare_eq_of_get
+  intro key
+  have apart : Term.compareExact (Term.fuel a b) a b ≠ .eq := by simp [a, b]
+  by_cases ka : Term.compareExact (Term.fuel key a) key a = .eq
+  · have kb : Term.compareExact (Term.fuel key b) key b ≠ .eq := fun kb =>
+      apart (Term.compareExact_eq_trans (Term.compareExact_eq_symm ka) kb)
+    simp [Erlang.maps.«get/2», ka, kb]
+  · by_cases kb : Term.compareExact (Term.fuel key b) key b = .eq <;>
+      simp [Erlang.maps.«get/2», ka, kb]
+
+private def combiners : Term.FunTable := [
+  { module := "test", name := "pair", arity := 3, entry := .pure fun _ arguments =>
+      match arguments.toList with
+      | [_, x, y] => .ok (.tuple #[x, y])
+      | _ => .error (.error (.atom "badarg")) },
+  { module := "test", name := "fail", arity := 3, entry := .pure fun _ _ => .error (.throw (.atom "called")) },
+  { module := "test", name := "positive", arity := 2, entry := .pure fun _ arguments =>
+      match arguments.toList with
+      | [_, .integer n] => .ok (if 0 < n then Term.true else Term.false)
+      | _ => .ok Term.false }]
+
+private def combine (name : String) (arity : Nat) : Term := .function false "test" name arity #[]
+
+private def tableMergeWith : Term → Term → Term → Except Exception Term :=
+  Erlang.maps.«merge_with/3» (Dispatcher.ofTable combiners 0)
+
+private def tableIntersectWith : Term → Term → Term → Except Exception Term :=
+  Erlang.maps.«intersect_with/3» (Dispatcher.ofTable combiners 0)
+
+private theorem find_entries {entries : List (Term × Term)} {q : Term} {e : Term × Term}
+    (hit : (Term.mapEntries entries).find?
+      (fun e => decide (Term.compareExact (Term.fuel q e.1) q e.1 = .eq)) = some e) :
+    Term.compareExact (Term.fuel e.1 q) e.1 q = .eq ∧ Term.mapLookup entries q = some e.2 := by
+  refine ⟨Term.compareExact_eq_symm (by simpa using List.find?_some hit), ?_⟩
+  rw [← Term.mapLookup_mapEntries]
+  simp [Term.mapLookup, hit]
+
+private theorem find_entries_none {entries : List (Term × Term)} {q : Term}
+    (hit : (Term.mapEntries entries).find?
+      (fun e => decide (Term.compareExact (Term.fuel q e.1) q e.1 = .eq)) = none) :
+    Term.mapLookup entries q = none := by
+  rw [← Term.mapLookup_mapEntries]
+  simp [Term.mapLookup, hit]
+
+/-- `merge_with/3` combines the values of keys in both maps, through
+enumerations whose order is unspecified, and keeps every other binding. -/
+theorem merge_with_pairs (l r : List (Term × Term)) :
+    ∃ out, tableMergeWith (combine "pair" 3) (.map l) (.map r) = .ok (.map out) ∧
+      ∀ q, Term.mapLookup out q =
+        match Term.mapLookup l q, Term.mapLookup r q with
+        | some x, some y => some (.tuple #[x, y])
+        | none, some y => some y
+        | found, none => found := by
+  obtain ⟨out, eq, lookup⟩ := Erlang.maps.merge_with_lookup (Dispatcher.ofTable combiners 0) false
+    "test" "pair" #[] l r (fun _ x y => .tuple #[x, y]) (fun _ _ _ _ => rfl)
+  refine ⟨out, eq, fun q => ?_⟩
+  rw [lookup q]
+  cases hit : (Term.mapEntries r).find? (fun e => decide (Term.compareExact (Term.fuel q e.1) q e.1 = .eq)) with
+  | none => rw [find_entries_none hit]; cases Term.mapLookup l q <;> rfl
+  | some e =>
+    obtain ⟨same, found⟩ := find_entries hit
+    simp only [found, Term.mapLookup_congr same l]
+    cases Term.mapLookup l q <;> rfl
+
+/-- `intersect_with/3` combines the values of keys in both maps and drops the others. -/
+theorem intersect_with_pairs (l r : List (Term × Term)) :
+    ∃ out, tableIntersectWith (combine "pair" 3) (.map l) (.map r) = .ok (.map out) ∧
+      ∀ q, Term.mapLookup out q =
+        (Term.mapLookup l q).bind fun x => (Term.mapLookup r q).map fun y => .tuple #[x, y] := by
+  obtain ⟨out, eq, lookup⟩ := Erlang.maps.intersect_with_lookup (Dispatcher.ofTable combiners 0) false
+    "test" "pair" #[] l r (fun _ x y => .tuple #[x, y]) (fun _ _ _ _ => rfl)
+  refine ⟨out, eq, fun q => ?_⟩
+  rw [lookup q]
+  cases hit : (Term.mapEntries l).find? (fun e => decide (Term.compareExact (Term.fuel q e.1) q e.1 = .eq)) with
+  | none => rw [find_entries_none hit]; rfl
+  | some e =>
+    obtain ⟨same, found⟩ := find_entries hit
+    simp only [found, Term.mapLookup_congr same r]
+    rfl
+
+/-- A combiner is called only for keys in both maps, by exact key: one that
+raises leaves `1` and `1.0` apart, and raises on a key in both. -/
+theorem combiner_exact_keys (x y : Term) :
+    (∃ out, tableMergeWith (combine "fail" 3) (.map [(one, x)]) (.map [(.float floatOne, y)]) =
+      .ok (.map out) ∧ Term.mapLookup out one = some x ∧ Term.mapLookup out (.float floatOne) = some y) ∧
+    tableMergeWith (combine "fail" 3) (.map [(one, x)]) (.map [(one, y)]) =
+      .error (.throw (.atom "called")) := by
+  refine ⟨?_, ?_⟩
+  · obtain ⟨out, eq, lookup⟩ := Erlang.maps.merge_with_lookup (Dispatcher.ofTable combiners 0) false
+      "test" "fail" #[] [(one, x)] [(.float floatOne, y)] (fun _ x _ => x) (fun entry member value found => by
+        simp only [Term.mapEntries_singleton, List.mem_singleton] at member
+        subst member
+        simp [Term.mapLookup, one] at found)
+    refine ⟨out, eq, ?_, ?_⟩ <;> rw [lookup] <;> simp [Term.mapLookup, one]
+  · simp [tableMergeWith, Erlang.maps.«merge_with/3», combine, combiners, Term.mapLookup,
+      Dispatch.dispatch, Dispatcher.ofTable, Dispatcher.step, Dispatcher.lookup, Dispatcher.find]
+
+/-- `filter/2` keeps the bindings its predicate accepts, through an enumeration
+whose order is unspecified. -/
+theorem filter_positive (entries : List (Term × Term)) :
+    ∃ out, (Erlang.maps.«filter/2» (Dispatcher.ofTable combiners 0) (combine "positive" 2) (.map entries) :
+        Except Exception Term) = .ok (.map out) ∧
+      ∀ q, Term.mapLookup out q = (Term.mapLookup entries q).filter fun
+        | .integer n => decide (0 < n)
+        | _ => false := by
+  let keep : Term × Term → Bool := fun e => match e.2 with
+    | .integer n => decide (0 < n)
+    | _ => false
+  obtain ⟨out, eq, lookup⟩ := Erlang.maps.filter_lookup (Dispatcher.ofTable combiners 0) false
+    "test" "positive" #[] entries keep (fun ⟨key, value⟩ _ => by
+      cases value with
+      | integer n =>
+        by_cases positive : 0 < n <;> simp [keep, positive, Term.true, Term.false, combiners,
+          Dispatcher.ofTable, Dispatcher.step, Dispatcher.lookup, Dispatcher.find]
+      | _ => rfl)
+  refine ⟨out, eq, fun q => ?_⟩
+  rw [lookup q]
+  cases hit : (Term.mapEntries entries).find? (fun e => decide (Term.compareExact (Term.fuel q e.1) q e.1 = .eq)) with
+  | none => rw [find_entries_none hit]; rfl
+  | some e =>
+    rw [(find_entries hit).2]
+    simp only [keep, Option.filter]
+
 end LynxTest.Modules.Maps
 
 run_cmd do

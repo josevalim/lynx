@@ -87,6 +87,25 @@ theorem lookup_reversed_exact :
   rw [Term.mapLookup_reverse _ distinct, Term.mapLookup_reverse _ distinct]
   exact ⟨rfl, rfl⟩
 
+/-- Removing a key's bindings removes those of exactly equal keys only:
+removing `1` leaves the lookup of `1.0`, whatever else the map binds. -/
+theorem lookup_after_removal (entries : List (Term × Term)) :
+    Term.mapLookup (entries.filter fun entry =>
+        !decide (Term.compareExact (Term.fuel one entry.1) one entry.1 = .eq)) one = none ∧
+    Term.mapLookup (entries.filter fun entry =>
+        !decide (Term.compareExact (Term.fuel one entry.1) one entry.1 = .eq)) (.float floatOne) =
+      Term.mapLookup entries (.float floatOne) := by
+  rw [Term.mapLookup_filter, Term.mapLookup_filter]
+  simp [one]
+
+/-- Putting pairs in turn keeps keys distinct, even when the pairs repeat a
+key, which a list of pairs does not. -/
+theorem put_keeps_keys_distinct (pairs : List (Term × Term)) :
+    Term.keysDistinct (Term.mapPutAll [] pairs) = true ∧
+    Term.keysDistinct (Term.mapPutAll [] [(one, a), (one, b)]) = true ∧
+    Term.keysDistinct [(one, a), (one, b)] = false :=
+  ⟨Term.keysDistinct_mapPutAll [] pairs rfl, Term.keysDistinct_mapPutAll [] _ rfl, rfl⟩
+
 end LynxTest.Term.Maps
 
 run_cmd do

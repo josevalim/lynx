@@ -190,6 +190,28 @@ theorem sqrt_square (value root : Term.FiniteFloat) (h : value.sqrt = some root)
     Erlang.math.«sqrt/1» (.float value) = .ok (.float root) ∧ root.toRat = other.toRat := by
   refine ⟨by simp [Erlang.math.sqrt_float, h], Term.FiniteFloat.sqrt_exact h other nonneg square⟩
 
+/-- Roots through the public lemmas rather than evaluation: values below zero
+raise `badarith`, but not negative zero, whose root is itself; other roots
+keep the sign of the value and are zero only for zero; and a root lies within
+a relative `2 ^ -53` of the square root, which rules out `1.0` for `2.0`. -/
+theorem sqrt_lemmas (negative : Bool) (value root : Term.FiniteFloat) :
+    (value.toRat < 0 → Erlang.math.«sqrt/1» (.float value) = .error (.error (.atom "badarith"))) ∧
+    Erlang.math.«sqrt/1» (.float ⟨negative, 0, 0⟩) = .ok (.float ⟨negative, 0, 0⟩) ∧
+    (value.sqrt = some root → value.toRat ≠ 0 → root.negative = value.negative ∧ root.toRat ≠ 0) ∧
+    Erlang.math.«sqrt/1» (.float ⟨false, 1024, 0⟩) ≠ .ok (.float ⟨false, 1023, 0⟩) := by
+  refine ⟨fun below => ?_, ?_, fun h nonzero => ?_, fun rooted => ?_⟩
+  · rw [Erlang.math.sqrt_float, (Term.FiniteFloat.sqrt_eq_none value).mpr below]
+  · rw [Erlang.math.sqrt_float, Term.FiniteFloat.sqrt_zero]
+  · obtain ⟨sign, zero⟩ := Term.FiniteFloat.sqrt_sign h
+    exact ⟨sign, fun rootZero => nonzero (zero.mp rootZero)⟩
+  · rw [Erlang.math.sqrt_float] at rooted
+    cases h : (⟨false, 1024, 0⟩ : Term.FiniteFloat).sqrt with
+    | none => simp [h] at rooted
+    | some r =>
+      simp only [h, Except.ok.injEq, Term.float.injEq] at rooted
+      subst rooted
+      exact absurd (Term.FiniteFloat.sqrt_bounds h).1 (by decide +kernel)
+
 end LynxTest.Modules.Math
 
 run_cmd do

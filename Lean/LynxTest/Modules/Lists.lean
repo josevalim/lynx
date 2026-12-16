@@ -167,4 +167,14 @@ run_cmd do
   LynxTest.ProofAudit.checkModule `Lynx.Modules.Erlang.lists
   LynxTest.ProofAudit.checkModule `LynxTest.Modules.Lists
 
+/-- `sort/1` returns any proper list in ascending order, and `usort/1` keeps,
+for every term, one that compares equal to it, not necessarily the same term
+(`usort_keeps_first`). -/
+theorem sorted_lists (terms : List Term) :
+    (∃ sorted, «sort/1» (Term.list terms) = .ok (Term.list sorted) ∧ Term.Ascending sorted) ∧
+    ∃ kept, «usort/1» (Term.list terms) = .ok (Term.list kept) ∧
+      ∀ term ∈ terms, ∃ other ∈ kept, Term.compare (Term.fuel other term) other term = .eq :=
+  ⟨⟨_, by simp [«sort/1»], Term.ascending_sort terms⟩,
+    ⟨_, by simp [«usort/1»], fun _ member => Term.usort_covers member⟩⟩
+
 end LynxTest.Modules.Lists

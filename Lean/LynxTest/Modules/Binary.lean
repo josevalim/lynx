@@ -112,6 +112,82 @@ private meta def copyCases : List ((Term × Term) × Except Exception Term) := [
 #guard same (Erlang.binary.«copy/1» (bin "")) (.ok (bin ""))
 #guard same (Erlang.binary.«copy/1» (.atom "a")) badarg
 
+/-- `split/2` cuts at the first separator, whatever follows it, so a later
+separator stays in the second part. A subject without the separator is left
+whole, and one with the separator earlier is cut there instead. -/
+theorem split_first_separator (after : List UInt8) (n : Nat) :
+    Erlang.binary.«split/2» (Binary.binary (107 :: 61 :: after)) (Binary.binary [61]) =
+      .ok (Term.list [Binary.binary [107], Binary.binary after]) ∧
+    Erlang.binary.«split/2» (Binary.binary (List.replicate n 107)) (Binary.binary [61]) =
+      .ok (Term.list [Binary.binary (List.replicate n 107)]) ∧
+    Erlang.binary.«split/2» (Binary.binary [107, 61, 118, 61, 119]) (Binary.binary [61]) ≠
+      .ok (Term.list [Binary.binary [107, 61, 118], Binary.binary [119]]) := by
+  refine ⟨Erlang.binary.split_first 61 [107] after (by decide),
+    Erlang.binary.split_absent 61 _ (by simp), fun split => ?_⟩
+  have first := Erlang.binary.split_first 61 [107] [118, 61, 119] (by decide)
+  simp only [List.cons_append, List.nil_append] at first
+  have := first.symm.trans split
+  simp [Term.list, Binary.binary] at this
+
+/-- `match/2` finds the first occurrence of a byte, whatever follows it, and
+`nomatch` in a subject without it. -/
+theorem match_first_occurrence (after : List UInt8) (n : Nat) :
+    Erlang.binary.«match/2» (Binary.binary (107 :: 118 :: 61 :: after)) (Binary.binary [61]) =
+      .ok (.tuple #[.integer 2, .integer 1]) ∧
+    Erlang.binary.«match/2» (Binary.binary (List.replicate n 107)) (Binary.binary [61]) =
+      .ok (.atom "nomatch") ∧
+    Erlang.binary.«match/2» (Binary.binary [61, 118, 61]) (Binary.binary [61]) =
+      .ok (.tuple #[.integer 0, .integer 1]) :=
+  ⟨Erlang.binary.match_first 61 [107, 118] after (by decide),
+    Erlang.binary.match_absent 61 _ (by simp), rfl⟩
+
+/-- A global split by one byte always returns, with no part longer than the
+subject, so the empty binary splits into empty parts only. -/
+theorem split_global_empty_parts :
+    ∃ parts : List (List UInt8),
+      Erlang.binary.«split/3» (Binary.binary []) (Binary.binary [38]) (Term.list [.atom "global"]) =
+        .ok (Term.list (parts.map Binary.binary)) ∧ ∀ part ∈ parts, part = [] := by
+  obtain ⟨parts, split, short⟩ := Erlang.binary.split_global_parts 38 []
+  exact ⟨parts, split, fun part member => List.eq_nil_of_length_eq_zero (Nat.le_zero.mp (short part member))⟩
+
+/-- `last/1` and `at/2` read a byte whatever the bytes around it, and an index
+at the size is out of range. -/
+theorem last_and_at (before after : List UInt8) :
+    Erlang.binary.«last/1» (Binary.binary (before ++ [93])) = .ok (.integer 93) ∧
+    Erlang.binary.«at/2» (Binary.binary (97 :: 98 :: after)) (.integer 1) = .ok (.integer 98) ∧
+    Erlang.binary.«at/2» (Binary.binary [97, 98]) (.integer 2) = .error (.error (.atom "badarg")) := by
+  refine ⟨?_, ?_, rfl⟩
+  · unfold Binary.binary
+    rw [Erlang.binary.last_binary (before ++ [93]) (by simp)]
+    simp
+  · exact Erlang.binary.at_binary (97 :: 98 :: after) 1 (by simp)
+
+/-- `copy/1` returns a binary unchanged, so copying twice does too, while a
+bitstring with trailing bits is not copied. -/
+theorem copy_binary_twice (bytes : List UInt8) :
+    (Erlang.binary.«copy/1» (Binary.binary bytes) >>= Erlang.binary.«copy/1») =
+      .ok (Binary.binary bytes) ∧
+    Erlang.binary.«copy/1» (.bitstring ⟨#[32]⟩ 3 (by decide)) = .error (.error (.atom "badarg")) := by
+  refine ⟨?_, rfl⟩
+  simp only [Binary.binary, Erlang.binary.copy_binary, Except.ok_bind]
+
+/-- `copy/2` repeats a binary while the result fits: zero copies of anything,
+any count of the empty binary, and one copy of a byte short of the limit,
+which `system_limit` stops. -/
+theorem copy_fits (bytes : List UInt8) (n : Nat) (word : n < 2 ^ 64) :
+    Erlang.binary.«copy/2» (Binary.binary bytes) (.integer 0) = .ok (Binary.binary []) ∧
+    Erlang.binary.«copy/2» (Binary.binary []) (.integer n) = .ok (Binary.binary []) ∧
+    Erlang.binary.«copy/2» (Binary.binary [1]) (.integer ((2 ^ 64 - 1) / 8 - 1 : Nat)) =
+      .ok (Binary.binary (List.replicate ((2 ^ 64 - 1) / 8 - 1) 1)) ∧
+    Erlang.binary.«copy/2» (Binary.binary [1]) (.integer ((2 ^ 64 - 1) / 8)) =
+      .error (.error (.atom "system_limit")) := by
+  unfold Binary.binary
+  refine ⟨?_, ?_, ?_, rfl⟩
+  · simpa using Erlang.binary.copy_count bytes 0 (by decide) (.inl rfl)
+  · simpa using Erlang.binary.copy_count [] n word (.inr (.inl rfl))
+  · have := Erlang.binary.copy_count [1] ((2 ^ 64 - 1) / 8 - 1) (by decide) (.inr (.inr (by decide)))
+    rw [this, List.flatten_replicate_singleton]
+
 end LynxTest.Modules.Binary
 
 run_cmd do

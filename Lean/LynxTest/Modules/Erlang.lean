@@ -491,6 +491,163 @@ theorem reflexive_operators (a : Term) :
     «>=/2» a a = .ok (.atom "true") := by
   simp [«</2», «>/2», «=</2», «>=/2»]
 
+/-- `==` chains through `=:=`, in either order of the operands, so `/=` and
+`=/=` follow. The converse fails: `1 == 1.0` while `1 =/= 1.0`
+(`float_equality_guards`). -/
+theorem equality_laws (a b c d : Term) (ab : «==/2» a b = .ok Term.true)
+    (cb : «=:=/2» c b = .ok Term.true) (bd : «=:=/2» b d = .ok Term.true) :
+    «==/2» c a = .ok Term.true ∧ «/=/2» a c ≠ .ok Term.true ∧ «=/=/2» c c ≠ .ok Term.true ∧
+    «=:=/2» d c = .ok Term.true := by
+  have ba : «==/2» b a = .ok Term.true := «==/2_comm» a b ▸ ab
+  have ca := «==/2_trans» («==/2_of_=:=/2» cb) ba
+  refine ⟨ca, ?_, ?_, «=:=/2_comm» c d ▸ «=:=/2_trans» cb bd⟩
+  · rw [Ne, «/=/2_iff», «==/2_comm»]
+    exact fun ne => ne ca
+  · rw [Ne, «=/=/2_iff»]
+    simp
+
+/-- `<` chains through `=<` on either side, and `>` and `>=` are `<` and `=<`
+swapped. `=<` alone does not chain into `<`: `1 =< 1.0 =< 1` (`=</2_iff`, by
+`==`) and `1 < 1` is false. -/
+theorem order_laws (a b c d : Term) (ab : «=</2» a b = .ok Term.true) (cb : «>/2» c b = .ok Term.true)
+    (cd : «=</2» c d = .ok Term.true) :
+    «</2» a d = .ok Term.true ∧ «</2» c a ≠ .ok Term.true ∧ «>=/2» c a = .ok Term.true ∧
+    («</2» d a = .ok Term.true ∨ «==/2» d a = .ok Term.true ∨ «</2» a d = .ok Term.true) ∧
+    «=</2» (.integer 1) (.float floatOne) = .ok Term.true ∧
+    «=</2» (.float floatOne) (.integer 1) = .ok Term.true ∧
+    «</2» (.integer 1) (.integer 1) = .ok Term.false := by
+  have bc : «</2» b c = .ok Term.true := «>/2_eq» c b ▸ cb
+  have ac := «</2_of_=</2_of_</2» ab bc
+  have equal : «==/2» (.integer 1) (.float floatOne) = .ok Term.true := by
+    simp [«==/2», floatOne_toRat]
+  refine ⟨«</2_of_</2_of_=</2» ac cd, fun ca => ?_, ?_, «</2_trichotomy» d a,
+    («=</2_iff» _ _).mpr (.inr equal), («=</2_iff» _ _).mpr (.inr («==/2_comm» _ _ ▸ equal)),
+    «</2_irrefl» _⟩
+  · have := («</2_irrefl» a).symm.trans («</2_trans» ac ca)
+    simp [Term.true, Term.false] at this
+  · rw [«>=/2_eq», «=</2_iff»]
+    exact .inl ac
+
+/-- Remainders and quotients of nonnegative dividends are Euclidean, so
+`omega` bounds them. Negative dividends truncate instead
+(`remainder_signs_and_zero`, `«div/2_signs»`). -/
+theorem nonneg_division (x q r : Int) (nonnegative : 0 ≤ x)
+    (quotient : «div/2» (.integer x) (.integer 3) = .ok (.integer q))
+    (remainder : «rem/2» (.integer x) (.integer 3) = .ok (.integer r)) :
+    0 ≤ r ∧ r < 3 ∧ 3 * q + r = x := by
+  simp [nonnegative] at quotient remainder
+  omega
+
+/-- A sum with a float operand is never an integer, and an integer beyond the
+float range does not convert, so adding it to any float is `badarith`, while
+smaller ones round (`addition_rounding`). -/
+theorem mixed_sums (value : Term.FiniteFloat) (other : Term) (n : Int) :
+    «+/2» (.float value) other ≠ .ok (.integer n) ∧
+    «+/2» other (.float value) ≠ .ok (.integer n) ∧
+    «+/2» (.integer (2 ^ 1024)) (.float value) = .error (.error (.atom "badarith")) ∧
+    «+/2» (.float value) (.integer (2 ^ 1024)) = .error (.error (.atom "badarith")) := by
+  have beyond : Term.FiniteFloat.ofInt (2 ^ 1024) = none := by
+    cases converted : Term.FiniteFloat.ofInt (2 ^ 1024) with
+    | none => rfl
+    | some _ =>
+      have := Term.FiniteFloat.ofInt_lt converted
+      exact absurd this (by decide +kernel)
+  refine ⟨by simp, by simp, ?_, ?_⟩
+  · rw [«+/2_integer_float», beyond]
+    rfl
+  · rw [«+/2_float_integer», beyond]
+    rfl
+
+private def tenth : Term.FiniteFloat := ⟨false, 1019, 0x999999999999A⟩
+private def three : Term.FiniteFloat := ⟨false, 1024, 2 ^ 51⟩
+private def largest : Term.FiniteFloat := ⟨false, 2046, 2 ^ 52 - 1⟩
+
+/-- Integers convert to floats exactly up to `2^53` and keep their sign beyond.
+`2^53 + 1` lies halfway between `2^53` and `2^53 + 2`, and the tie goes to the
+even significand, so it does not convert to `2^53 + 2`. -/
+theorem integer_conversion :
+    (∀ n : Int, n.natAbs ≤ 2 ^ 53 → ∃ c, «float/1» (.integer n) = .ok (.float c) ∧ c.toRat = n) ∧
+    (∀ n : Int, 0 < n → n < 2 ^ 60 → ∃ c, «float/1» (.integer n) = .ok (.float c) ∧ c.negative = false) ∧
+    «float/1» (.integer (2 ^ 53 + 1)) ≠ .ok (.float ⟨false, 1076, 1⟩) := by
+  refine ⟨fun n small => ?_, fun n positive below => ?_, fun converted => ?_⟩
+  · obtain ⟨c, h, value⟩ := Term.FiniteFloat.ofInt_exact n small
+    exact ⟨c, by simp [«float/1», h], value⟩
+  · have bound : (n.natAbs : Rat) < 2 ^ 1024 - 2 ^ 970 :=
+      Std.lt_of_lt_of_le (Rat.natCast_lt_natCast.mpr (show n.natAbs < 2 ^ 60 by omega)) (by decide +kernel)
+    obtain ⟨c, h⟩ := Option.isSome_iff_exists.mp (Term.FiniteFloat.ofInt_isSome n bound)
+    refine ⟨c, by simp [«float/1», h], ?_⟩
+    rw [(Term.FiniteFloat.ofInt_bounds h).2.2]
+    simp [Int.not_lt.mpr (Int.le_of_lt positive)]
+  · cases h : Term.FiniteFloat.ofInt (2 ^ 53 + 1) with
+    | none =>
+      simp only [«float/1»] at converted
+      rw [h] at converted
+      cases converted
+    | some c =>
+      simp only [«float/1», h, Except.ok.injEq, Term.float.injEq] at converted
+      subst converted
+      have := (Term.FiniteFloat.ofInt_nearest h ⟨false, 1076, 0⟩).2 (by decide +kernel) (by decide +kernel)
+      exact absurd this (by decide)
+
+/-- Products round the exact product to nearest: `0.1 * 3.0` lies halfway
+between two floats and takes the even one, `0.30000000000000004`, not the
+float nearest `0.3`. A product keeps the sign of its operands, the largest
+float times `1.0` is itself, and times `2.0` overflows. -/
+theorem float_products :
+    «*/2» (.float tenth) (.float three) ≠ .ok (.float ⟨false, 1021, 0x3333333333333⟩) ∧
+    (∃ p, «*/2» (.float { tenth with negative := true }) (.float three) = .ok (.float p) ∧
+      p.negative = true) ∧
+    (∃ p, «*/2» (.float largest) (.float floatOne) = .ok (.float p) ∧ p.toRat = largest.toRat) ∧
+    «*/2» (.float largest) (.float ⟨false, 1024, 0⟩) = .error (.error (.atom "badarith")) := by
+  refine ⟨fun product => ?_, ?_, ?_, ?_⟩
+  · cases h : tenth.mul three with
+    | none => simp [«*/2», h] at product
+    | some p =>
+      simp only [«*/2», h, Option.elim, Except.ok.injEq, Term.float.injEq] at product
+      subst product
+      have := (Term.FiniteFloat.mul_nearest h ⟨false, 1021, 0x3333333333334⟩).2 (by decide +kernel)
+        (by decide +kernel)
+      exact absurd this (by decide)
+  · obtain ⟨p, h⟩ := Option.isSome_iff_exists.mp
+      (Term.FiniteFloat.mul_isSome_of_lt { tenth with negative := true } three (by decide +kernel))
+    refine ⟨p, by simp [«*/2», h], ?_⟩
+    rw [(Term.FiniteFloat.mul_bounds h (by decide +kernel)).2.2]
+    rfl
+  · obtain ⟨p, h⟩ := Option.isSome_iff_exists.mp
+      (Term.FiniteFloat.mul_isSome_of_lt largest floatOne (by decide +kernel))
+    exact ⟨p, by simp [«*/2», h], Term.FiniteFloat.mul_exact h largest (by decide +kernel)⟩
+  · cases h : largest.mul ⟨false, 1024, 0⟩ with
+    | none => simp [«*/2», h]
+    | some _ => exact absurd (Term.FiniteFloat.mul_lt h) (by decide +kernel)
+
+/-- Quotients round the exact quotient to nearest: `1.0 / 3.0` is the float
+below one third, which is nearer than the one above. The largest float divided
+by `2.0` returns, and divided by `0.5` overflows. -/
+theorem float_quotients :
+    «//2» (.float floatOne) (.float three) ≠ .ok (.float ⟨false, 1021, 0x5555555555556⟩) ∧
+    (∃ q, «//2» (.float largest) (.float ⟨false, 1024, 0⟩) = .ok (.float q)) ∧
+    «//2» (.float largest) (.float ⟨false, 1022, 0⟩) = .error (.error (.atom "badarith")) := by
+  refine ⟨fun quotient => ?_, ?_, ?_⟩
+  · cases h : floatOne.div three with
+    | none => simp [«//2», h] at quotient
+    | some q =>
+      simp only [«//2», h, Option.elim, Except.ok.injEq, Term.float.injEq] at quotient
+      subst quotient
+      exact absurd (Term.FiniteFloat.div_nearest h ⟨false, 1021, 0x5555555555555⟩).1 (by decide +kernel)
+  · obtain ⟨q, h⟩ := Option.isSome_iff_exists.mp
+      (Term.FiniteFloat.div_isSome_of_lt largest ⟨false, 1024, 0⟩ (by decide +kernel) (by decide +kernel))
+    exact ⟨q, by simp [«//2», h]⟩
+  · cases h : largest.div ⟨false, 1022, 0⟩ with
+    | none => simp [«//2», h]
+    | some _ => exact absurd (Term.FiniteFloat.div_lt h) (by decide +kernel)
+
+/-- The literal `0.1` is the float nearest one tenth, above it, not the float
+below. -/
+theorem decimal_literal :
+    Term.FiniteFloat.ofScientific false 1 (-1) ≠ some ⟨false, 1019, 0x9999999999999⟩ := by
+  intro h
+  exact absurd (Term.FiniteFloat.ofScientific_nearest h tenth).1 (by decide +kernel)
+
 /-- Callers remain in direct style even when the helper they invoke spawns. -/
 private def spawnFromHelper (dispatcher : Dispatcher) : Result :=
   «spawn/1» dispatcher (fn "remember" 0)
