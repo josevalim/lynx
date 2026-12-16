@@ -19,9 +19,8 @@ variable {n : Nat} {p : PID} {past h : List Event} {e : Event} {s : Term}
 private theorem carried (valid : Valid n past) (mem : p ∈ voters n)
     (found : Servers.clientCarried p past = some s) :
     ∃ event before, Occurs (ownHistory p past) event before ∧ Client.Carries p event s ∧
-      RMInvariant p before s := by
-  obtain ⟨event, before, occurs, carries⟩ := Client.clientCarried_occurs found
-  exact ⟨event, before, occurs, carries, ((valid p).holds occurs).2 s carries _ (parts_voter mem)⟩
+      RMInvariant p before s :=
+  Guarantee.ofParts_clientCarried valid (parts_voter mem) found
 
 private theorem occurs_mem {history : List Event} (atEvent : Occurs history e h) : e ∈ history := by
   obtain ⟨_, rfl⟩ := atEvent

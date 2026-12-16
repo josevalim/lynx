@@ -354,10 +354,11 @@ theorem server_keeps (dispatcher : Dispatcher) :
   init := init_returns (.atom "nil")
   allowed _ _ _ := trivial
   replies _ _ _ _ _ := received_pair _ _ _
-  neutral _ _ runtime := by
+  neutral _ _ runtime _ := by
     rcases runtime with silent | ⟨_, _, _, _, -, rfl⟩
     · exact server_holds_silent silent
     · exact server_holds_other fun pid => acknowledgement_other pid
+  recorded _ _ _ _ := server_holds_silent rfl
   stable _ _ _ holding runtime := by
     rcases runtime with silent | ⟨_, _, _, _, -, rfl⟩
     · exact invariant_silent holding silent
