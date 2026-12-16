@@ -82,6 +82,44 @@ example (self : PID) (items : List Term) (count : Int) :
   · exact .inl ⟨rfl, trivial⟩
   · exact .inr ⟨rfl, ‹_›⟩
 
+-- A map pattern matched against a map of unknown entries leaves the
+-- lookups of its keys, a map written out is updated, and appending one
+-- element to a proper list gives the list it ends.
+example (self : PID) (entries : List (Term × Term)) (items : List Term) :
+    Returns anything pings self [] (fun _ value =>
+        (∃ count, Term.mapLookup entries (.atom "held") = some (.atom "true") ∧
+          Term.mapLookup entries (.atom "count") = some count ∧
+          value = .tuple #[count, .map [(.atom "a", .integer 1), (.atom "b", .integer 2)],
+            Term.list (items ++ [.atom "c"])]) ∨ value = .atom "none") (fun _ _ => True)
+      (match Term.getMapKeys [.atom "held", .atom "count"] (.map entries) with
+       | [.atom "true", count] => do
+         let appended ← Result.ofExcept (Erlang.erlang.«++/2» (Term.list items) (.cons (.atom "c") .nil))
+         pure (Term.tuple #[count, .map (Term.mapPut (.atom "b") (.integer 2)
+           [(.atom "a", .integer 1), (.atom "b", .integer 0)]), appended])
+       | _ => pure (Term.atom "none") : Result) := by
+  lynx_traced
+  · exact .inl ⟨_, ‹_›, ‹_›, rfl⟩
+  · exact .inr rfl
+
+-- Exact comparisons of integers become comparisons of Lean integers. Binding
+-- a key equal to a map's first entry replaces it, and binding one that differs
+-- goes on past it, to entries that stay unknown.
+example (self : PID) (x y : Int) (key : Term) (entries : List (Term × Term)) :
+    Returns anything pings self [] (fun _ value =>
+        (y = x ∧ value = .map ((.atom "a", .integer 3) :: Term.mapPut key (.integer 2) entries)) ∨
+        (y ≠ x ∧ value = .map ((.atom "a", .integer 1) ::
+          Term.mapPut (.atom "b") (.integer 0) (Term.mapPut key (.integer 2) entries))))
+      (fun _ _ => True)
+      (do
+        let same ← Result.ofExcept (Erlang.erlang.«=:=/2» (.integer x) (.integer y))
+        match same with
+        | .atom "true" => pure (Term.map (Term.mapPut (.atom "a") (.integer 3)
+            ((.atom "a", .integer 1) :: Term.mapPut key (.integer 2) entries)))
+        | _ => pure (Term.map (Term.mapPut (.atom "b") (.integer 0)
+            ((.atom "a", .integer 1) :: Term.mapPut key (.integer 2) entries))) : Result) := by
+  lynx_traced
+  all_goals first | trivial | exact .inl ⟨trivial, rfl⟩ | exact .inr ⟨by simp_all, rfl⟩
+
 -- A choice continues only with a value of its domain, from either history.
 example (dispatcher : Dispatcher) (self : PID) :
     Returns anything pings self [] (fun _ value => value = .atom "x" ∨ value = .atom "y") (fun _ _ => True)

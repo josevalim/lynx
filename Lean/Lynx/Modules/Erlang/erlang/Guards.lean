@@ -537,6 +537,12 @@ theorem «++/2_list» (elements : List Term) (right : Term) :
   rw [«++/2_list»]
   induction left <;> simp_all
 
+/-- Appending one element to a proper list, as `list ++ [element]` does,
+whose right operand is written out rather than a `Term.list`. -/
+@[simp] theorem «++/2_list_singleton» (elements : List Term) (element : Term) :
+    «++/2» (Term.list elements) (.cons element .nil) = .ok (Term.list (elements ++ [element])) :=
+  «++/2_lists» elements [element]
+
 @[simp] theorem «++/2_list_nil» (elements : List Term) :
     «++/2» (Term.list elements) .nil = .ok (Term.list elements) := by
   simpa using «++/2_lists» elements []

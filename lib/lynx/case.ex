@@ -1067,16 +1067,14 @@ defmodule Lynx.Case do
   returned, and calls of recursive functions, which lemmas about them handle,
   given after `using`.
 
-  By default, `lynx_traced` knows the lemmas of `GenServer.call/3` with
-  timeout `:infinity` and its reply (`Lynx.Concurrent.Always.call_returns`),
-  of `GenServer.reply/2` (`Lynx.Concurrent.Always.reply_returns`), and
-  reduces `GenServer.cast/2`, `choices`, `Lynx.Client.update/1`, and
-  Erlang's process built-ins, down to the requests they make. It also
-  reduces patterns, with the keys they read from maps, and Erlang's guard
-  built-ins. Anything else the code calls,
-  such as Elixir's `Process` functions or the program's own helpers, is
-  given in its list, as with `simp`.
-  Code followed by more code whose exceptions differ is judged with
+  By default, `lynx_traced` knows the lemmas of both `GenServer` and `Lynx.Client`
+  operations. After a call, it names what the call added to the client's history
+  `lynx_returned` (`Lynx.Concurrent.Always.CallReplied`): the reply was received
+  right after the call was sent, and at most a demonitor followed.
+
+  `lynx_traced` also reduces common idioms used by Erlang/Elixir. Anything else
+  the code calls, such as the program's own helpers, is given in its list, as
+  with `simp`. Code followed by more code whose exceptions differ is judged with
   `Lynx.Concurrent.Always.Returns.bindWeaken`.
 
   ### What each process may assume
@@ -1121,16 +1119,16 @@ defmodule Lynx.Case do
       as a timeout or an action may give it
 
     * `handle_call/3` returns what `Lynx.Concurrent.Always.Server.CallReturn`
-      holds of. For `{:reply, reply, state}`, the invariant holds of `state`
-      at the history the callback returned at, and the reply is one the
-      server may send (`Lynx.Concurrent.Always.ReplyOk`): from that history,
-      extended only by events that deliver nothing
-      (`Lynx.Concurrent.Always.Quietly`), such as the record of its state,
-      the reply's event satisfies the guarantee and keeps the invariant. So
-      the invariant must hold of the state the callback returns before the
-      reply goes out. An invariant that counts the grants a server sent,
-      for example, allows one more for the caller it is about to grant, as
-      the mutex's `ServerInvariant` does for the holder
+      requires. For `{:reply, reply, state}`, the invariant must hold of
+      `state` when the callback returns, before the reply is sent. The reply
+      must then satisfy the guarantee and keep the invariant
+      (`Lynx.Concurrent.Always.ReplyOk`). Events that deliver nothing, such
+      as the record of the state, may come between the two
+      (`Lynx.Concurrent.Always.Quietly`)
+
+    * as the invariant holds before the reply goes out, it must allow for
+      what the reply does. The mutex counts the grants its server sent, and
+      its invariant allows the holder one grant more than it unlocked
 
     * every event of the server that sends nothing of its own must keep the
       invariant (`Lynx.Concurrent.Always.RuntimeOnly`), and satisfy the
@@ -1158,29 +1156,6 @@ defmodule Lynx.Case do
   start of each of its turns: `init/2` runs from an empty history and each turn
   of `c:Lynx.Client.turn/1` runs from a history and state the invariant holds of.
   The state the client ends with must also satisfy the guarantee.
-
-  After a client's call, `GenServer.call/3` with timeout `:infinity`, the
-  code goes on with the reply, and `lynx_traced` names what the call left in
-  the client's history `lynx_returned`
-  (`Lynx.Concurrent.Always.CallReplied`): the reply was received as
-  `{tag, reply}` right after the client monitored the server and sent it
-  the call tagged `tag`, and at most the demonitor followed. The mutex's
-  workers count the grants they received from it
-  (`examples/model_checker/mutex/postlude/MutexProof/Worker.lean`):
-
-  ```lean
-  theorem granted_call {server : Term} {history after : List Event}
-      (replied : CallReplied pid server (.atom "$gen_call") (.atom "lock") history after (.tuple #[.atom "ok", .atom "ok"])) :
-      released after pid = released history pid ∧ granted history pid < granted after pid := by
-    obtain ⟨_, _, _, _, extra, -, rfl, quiet⟩ := replied _ rfl
-    have none : extra.countP (Event.delivering (unlocking pid) [1]) = 0 :=
-      List.countP_eq_zero.mpr fun event mem delivering => by
-        obtain ⟨_, _, _, _, rfl⟩ := quiet event mem
-        simp [Event.delivering] at delivering
-    simp [released, granted, deliveredCount, receivedCount, List.countP_append, none,
-      Event.delivering, Event.receiving, unlocking, granting]
-    omega
-  ```
 
   From what `Lynx.Concurrent.Always.of_traced` gives at a point of a run:
 
@@ -1296,9 +1271,8 @@ defmodule Lynx.Case do
 
   and the law follows from them by `of_traced`, given the arguments of the
   law's run, which publishes the states its processes carry (`true`), where
-  `client_keeps` is
-  each resource manager's `Client.Keeps`, and `voter` shows that the pid of
-  the `copy`-th client is a voter's:
+  `client_keeps` is each resource manager's `Client.Keeps`, and `voter` shows
+  that the pid of the `copy`-th client is a voter's:
 
   ```lean
   theorem always_consistent (d : Dispatcher) (turns : Term) (n : Nat) :

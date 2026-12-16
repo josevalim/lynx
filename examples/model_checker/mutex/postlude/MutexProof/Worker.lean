@@ -76,19 +76,10 @@ theorem lock_holds (isWorker : IsWorker instances pid) {history : List Event} {s
     fun state carries => by rcases carries with ⟨_, _, _, same⟩ | ⟨_, _, same, -⟩ <;> cases same
 
 /-- A state matched as holding the lock holds it. -/
-theorem holding_of_keys {entries : List (Term × Term)} {lock : Term}
-    (keys : ((Term.mapLookup entries (.atom "holding")).bind fun first =>
-      ((Term.mapLookup entries (.atom "lock")).bind fun second => some [second]).bind fun rest =>
-        some (first :: rest)).getD [] = [.atom "true", lock]) :
-    Holding (.map entries) := by
-  cases found : Term.mapLookup entries (.atom "holding") <;> simp only [found] at keys
-  · simp at keys
-  · cases found' : Term.mapLookup entries (.atom "lock") <;>
-      simp only [found', Option.bind_some, Option.bind_none, Option.getD_some, Option.getD_none,
-        List.cons.injEq] at keys
-    · simp at keys
-    · simp only [Holding, Term.getMapKeys_single, found, keys.1]
-      rfl
+theorem holding_of_lookup {entries : List (Term × Term)}
+    (found : Term.mapLookup entries (.atom "holding") = some (.atom "true")) : Holding (.map entries) := by
+  simp only [Holding, Term.getMapKeys_single, found]
+  rfl
 
 theorem released_holding_false (entries : List (Term × Term)) :
     ¬Holding (.map (Term.mapPut (.atom "holding") (.atom "false") entries)) := by
@@ -152,10 +143,10 @@ theorem turn_returns (isWorker : IsWorker instances pid) (dispatcher : Dispatche
     | exact fun _ _ _ => trivial
     | exact record_holds _ _
     | exact received_pair _ _ _
-    | exact unlock_holds isWorker (fewer (holding_of_keys ‹_›)) _
+    | exact unlock_holds isWorker (fewer (holding_of_lookup ‹_›)) _
     | exact Client.TurnReturn.continue ⟨_, rfl, by have := granted_call lynx_returned; omega,
         fun _ => by have := granted_call lynx_returned; omega⟩
-    | exact Client.TurnReturn.continue (unlocked_invariant (fewer (holding_of_keys ‹_›)))
+    | exact Client.TurnReturn.continue (unlocked_invariant (fewer (holding_of_lookup ‹_›)))
     | exact Client.TurnReturn.atom
 
 /-- A state the worker carries satisfies the guarantee when its invariant holds. -/
