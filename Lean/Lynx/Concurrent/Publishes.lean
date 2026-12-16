@@ -1624,9 +1624,9 @@ private theorem Config.publishes_step {α : Type} {ok : Allowed} {elapsed : PID 
     (good : first.Publishes ok elapsed) (step : Step first event next) : next.Publishes ok elapsed := by
   obtain ⟨within, fresh, good⟩ := good
   refine ⟨Config.Within.step within step, Config.Fresh.step within fresh step, ?_⟩
-  unfold Step Config.successors at step
   cases first with
   | start env computation elapsed' turns =>
+    unfold Step Config.successors at step
     obtain ⟨code, starts, recorded⟩ := good
     cases starts with
     | get next' =>
@@ -1665,21 +1665,18 @@ private theorem Config.publishes_step {α : Type} {ok : Allowed} {elapsed : PID 
           cases found; rfl
   | running state tasks finished exhausted =>
     cases exhausted with
-    | true => simp at step
+    | true => exact (Step.not_exhausted step).elim
     | false =>
     obtain ⟨good, codes⟩ := good
     have sorted : state.Sorted := within.1
     have fresh : TasksFresh state tasks := fresh
-    simp only [Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq, List.mem_append,
-      List.mem_flatMap, List.mem_map, List.mem_filterMap] at step
     have steadyTasks : ∀ next : State, next.Kept ok state (fun _ => False) →
         next.normalize.Publishes ok ∧ ∀ entry ∈ tasks, Task.Counted ok next.normalize entry :=
       fun next kept => ⟨kept.normalize.1, fun entry mem => ((codes entry mem).steady kept.2 id).normalize⟩
-    rcases step with (((⟨⟨before, ⟨processId, task⟩, after⟩, split, transition, mem, eq⟩ |
-      ⟨⟨processId, _⟩, -, next', phase, eq⟩) | ⟨⟨processId, task⟩, -, unparked⟩) |
-      ⟨timer, firing, eq⟩) | ⟨update, -, eq⟩
-    · cases eq
-      have whole := eq_of_mem_splits split
+    rcases Step.running_cases step with ⟨before, processId, task, after, transition, split, mem, rfl, rfl⟩ |
+      ⟨processId, -, _, -, phase, rfl, rfl⟩ | ⟨processId, -, -, -, -, rfl, rfl⟩ |
+      ⟨timer, firing, rfl, rfl⟩ | ⟨update, -, rfl, rfl⟩
+    · have whole := eq_of_mem_splits split
       subst whole
       obtain ⟨count, code, children⟩ := codes (processId, task) (by simp)
       have present := State.mem_of_alive (fresh.2.1 (processId, task) (by simp))
@@ -1708,16 +1705,10 @@ private theorem Config.publishes_step {α : Type} {ok : Allowed} {elapsed : PID 
         · exact ((codes entry (by simp [mem'])).steady kept.2 (others entry (by simp [mem']))).normalize
         · exact (entries entry mem').normalize
         · exact ((codes entry (by simp [mem'])).steady kept.2 (others entry (by simp [mem']))).normalize
-    · cases eq
-      exact steadyTasks _ ((State.Kept.refl good _).phases processId phase)
-    · simp only [Option.map_eq_some_iff] at unparked
-      obtain ⟨-, -, eq⟩ := unparked
-      cases eq
-      exact steadyTasks _ ((State.Kept.refl good _).unpark processId)
-    · cases eq
-      exact steadyTasks _ ((State.Kept.refl good _).fire timer (good.2.2.1 _ (firstOfEach_mem firing)))
-    · cases eq
-      exact steadyTasks _ (State.Kept.refl good _).commit
+    · exact steadyTasks _ ((State.Kept.refl good _).phases processId phase)
+    · exact steadyTasks _ ((State.Kept.refl good _).unpark processId)
+    · exact steadyTasks _ ((State.Kept.refl good _).fire timer (good.2.2.1 _ (firstOfEach_mem firing)))
+    · exact steadyTasks _ (State.Kept.refl good _).commit
 
 /-- Every run from code that publishes only what `ok` allows keeps every
 recorded and published state `ok`, and every message queued, handled or

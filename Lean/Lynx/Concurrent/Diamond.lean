@@ -713,15 +713,10 @@ private theorem Config.Within.step {config next : Config α} {event : Event} (so
   | running state tasks finished exhausted =>
     have sorted : state.Within elapsed := sorted
     cases exhausted
-    case true => simp [Step, Config.successors] at step
-    simp only [Step, Config.successors, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
-      List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.exists, Option.mem_toList] at step
-    rcases step with (((⟨before, processId, task, after, -, transition, possible, same⟩ |
-      ⟨processId, process, -, phased⟩) | ⟨processId, process, -, unparked⟩) | ⟨timer, -, fired⟩) |
-      ⟨update, -, -, rfl⟩
-    · simp only [Prod.mk.injEq] at same
-      obtain ⟨-, rfl⟩ := same
-      have : transition.state.Within elapsed := by
+    case true => exact (Step.not_exhausted step).elim
+    rcases Step.running_cases step with ⟨_, _, _, _, transition, -, possible, -, rfl⟩ |
+      ⟨_, -, _, -, phase, -, rfl⟩ | ⟨-, -, -, -, -, -, rfl⟩ | ⟨-, -, -, rfl⟩ | ⟨-, -, -, rfl⟩
+    · have : transition.state.Within elapsed := by
         simp only [Task.transitions, Kernel.append_eq, List.mem_append] at possible
         rcases possible with (possible | possible) | possible
         · exact sorted.own possible
@@ -731,19 +726,9 @@ private theorem Config.Within.step {config next : Config α} {event : Event} (so
       split
       · exact ⟨.nil, this.2.1, .nil, List.Pairwise.nil, .nil, .nil⟩
       · exact this.normalize
-    · obtain ⟨next', phase, same⟩ := phased
-      simp only [Prod.mk.injEq] at same
-      obtain ⟨-, rfl⟩ := same
-      exact (sorted.phases phase).normalize
-    · cases parked : (state.process processId).parked with
-      | none => simp [parked] at unparked
-      | some _ =>
-        simp only [parked, Option.map_some, Option.some.injEq, Prod.mk.injEq] at unparked
-        obtain ⟨-, rfl⟩ := unparked
-        exact (sorted.unpark _).normalize
-    · simp only [Prod.mk.injEq] at fired
-      obtain ⟨-, rfl⟩ := fired
-      exact (sorted.fire _).normalize
+    · exact (sorted.phases phase).normalize
+    · exact (sorted.unpark _).normalize
+    · exact (sorted.fire _).normalize
     · exact sorted.commit.normalize
 
 /-- Every configuration a run reaches has sorted records. -/
@@ -1032,15 +1017,10 @@ private theorem Config.Normalized.step {config next : Config α} {event : Event}
   | running state tasks finished exhausted =>
     have sorted : state.Within elapsed := sorted
     cases exhausted
-    case true => simp [Step, Config.successors] at step
-    simp only [Step, Config.successors, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
-      List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.exists, Option.mem_toList] at step
-    rcases step with (((⟨before, processId, task, after, -, transition, possible, same⟩ |
-      ⟨processId, process, -, phased⟩) | ⟨processId, process, -, unparked⟩) | ⟨timer, -, fired⟩) |
-      ⟨update, -, -, rfl⟩
-    · simp only [Prod.mk.injEq] at same
-      obtain ⟨-, rfl⟩ := same
-      have : transition.state.Within elapsed := by
+    case true => exact (Step.not_exhausted step).elim
+    rcases Step.running_cases step with ⟨_, _, _, _, transition, -, possible, -, rfl⟩ |
+      ⟨_, -, _, -, phase, -, rfl⟩ | ⟨-, -, -, -, -, -, rfl⟩ | ⟨-, -, -, rfl⟩ | ⟨-, -, -, rfl⟩
+    · have : transition.state.Within elapsed := by
         simp only [Task.transitions, Kernel.append_eq, List.mem_append] at possible
         rcases possible with (possible | possible) | possible
         · exact sorted.own possible
@@ -1050,19 +1030,9 @@ private theorem Config.Normalized.step {config next : Config α} {event : Event}
       split
       · trivial
       · exact State.normalize_normalize this.1
-    · obtain ⟨next', phase, same⟩ := phased
-      simp only [Prod.mk.injEq] at same
-      obtain ⟨-, rfl⟩ := same
-      exact State.normalize_normalize (sorted.phases phase).1
-    · cases parked : (state.process processId).parked with
-      | none => simp [parked] at unparked
-      | some _ =>
-        simp only [parked, Option.map_some, Option.some.injEq, Prod.mk.injEq] at unparked
-        obtain ⟨-, rfl⟩ := unparked
-        exact State.normalize_normalize (sorted.unpark _).1
-    · simp only [Prod.mk.injEq] at fired
-      obtain ⟨-, rfl⟩ := fired
-      exact State.normalize_normalize (sorted.fire _).1
+    · exact State.normalize_normalize (sorted.phases phase).1
+    · exact State.normalize_normalize (sorted.unpark _).1
+    · exact State.normalize_normalize (sorted.fire _).1
     · exact State.normalize_normalize sorted.commit.1
 
 /-! ### What a step continues with -/
@@ -1532,15 +1502,10 @@ private theorem Config.FinishesOnce.step {config next : Config α} {event : Even
       · simp at step
   | running state tasks finished exhausted =>
     cases exhausted
-    case true => simp [Step, Config.successors] at step
-    simp only [Step, Config.successors, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
-      List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.exists, Option.mem_toList] at step
-    rcases step with (((⟨before, processId, task, after, split, transition, possible, same⟩ |
-      ⟨processId, process, -, phased⟩) | ⟨processId, process, -, unparked⟩) | ⟨timer, -, fired⟩) |
-      ⟨update, -, -, rfl⟩
-    · simp only [Prod.mk.injEq] at same
-      obtain ⟨-, rfl⟩ := same
-      have keeps : transition.Keeps processId task := by
+    case true => exact (Step.not_exhausted step).elim
+    rcases Step.running_cases step with ⟨before, processId, task, after, transition, split, possible, -, rfl⟩ |
+      ⟨-, -, -, -, -, -, rfl⟩ | ⟨-, -, -, -, -, -, rfl⟩ | ⟨-, -, -, rfl⟩ | ⟨-, -, -, rfl⟩
+    · have keeps : transition.Keeps processId task := by
         simp only [Task.transitions, Kernel.append_eq, List.mem_append] at possible
         rcases possible with (possible | possible) | possible
         · exact Task.own_keeps possible
@@ -1565,20 +1530,7 @@ private theorem Config.FinishesOnce.step {config next : Config α} {event : Even
         obtain ⟨old', mem', same', finishes'⟩ := origin entry' inside' finishes'
         rw [← same, ← same']
         exact once old mem old' mem' finishes finishes'
-    · obtain ⟨_, _, same⟩ := phased
-      simp only [Prod.mk.injEq] at same
-      obtain ⟨-, rfl⟩ := same
-      exact once
-    · cases parked : (state.process processId).parked with
-      | none => simp [parked] at unparked
-      | some _ =>
-        simp only [parked, Option.map_some, Option.some.injEq, Prod.mk.injEq] at unparked
-        obtain ⟨-, rfl⟩ := unparked
-        exact once
-    · simp only [Prod.mk.injEq] at fired
-      obtain ⟨-, rfl⟩ := fired
-      exact once
-    · exact once
+    all_goals exact once
 
 /-! ### What a step by key does to the processes -/
 

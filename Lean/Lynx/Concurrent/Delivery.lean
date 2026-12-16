@@ -1228,9 +1228,10 @@ private theorem _root_.Lynx.Concurrent.Kernel.Config.moves {α : Type} {first ne
   have normal : ∀ {state next : State}, state.Grows p next (fun _ => 0) →
       next.normalize.pending p target ≤ state.pending p target := fun grows => by
     have := (grows.trans (State.Grows.normalize _)) target; simpa using this
-  unfold Step Config.successors at step
-  split at step
-  · split at step
+  cases first with
+  | start =>
+    simp only [Step, Config.successors] at step
+    split at step
     · simp only [List.mem_singleton, Prod.mk.injEq] at step
       obtain ⟨rfl, rfl⟩ := step; simp [Config.pending, Event.receiving, Event.delivering]
     · simp only [List.mem_singleton, Prod.mk.injEq] at step
@@ -1240,12 +1241,12 @@ private theorem _root_.Lynx.Concurrent.Kernel.Config.moves {α : Type} {first ne
         obtain ⟨rfl, rfl⟩ := step
         simp [Config.pending, Event.receiving, Event.delivering, State.pending_initial]
       · cases step
-  · cases step
-  · rename_i state tasks finished
-    simp only [Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq, List.mem_append,
-      List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.mk.injEq, Prod.exists] at step
-    rcases step with (((⟨before, processId, task, after, -, transition, mem, rfl, rfl⟩ | ⟨processId, _, -, next, mem,
-      rfl, rfl⟩) | ⟨processId, task, -, unparked⟩) | ⟨timer, firing, rfl, rfl⟩) | ⟨update, -, rfl, rfl⟩
+  | running state tasks finished exhausted =>
+    cases exhausted
+    case true => exact (Step.not_exhausted step).elim
+    rcases Step.running_cases step with ⟨_, _, _, _, transition, -, mem, rfl, rfl⟩ |
+      ⟨processId, -, _, -, mem, rfl, rfl⟩ | ⟨processId, -, -, -, -, rfl, rfl⟩ | ⟨timer, firing, rfl, rfl⟩ |
+      ⟨-, -, rfl, rfl⟩
     · have moved := Task.moves plain mem target
       unfold Transition.apply
       split
@@ -1254,13 +1255,8 @@ private theorem _root_.Lynx.Concurrent.Kernel.Config.moves {α : Type} {first ne
         simp only [Config.pending] at this ⊢; omega
     · have := normal (State.Grows.phases plain mem)
       simp [Config.pending, Event.receiving, Event.delivering, this]
-    · cases parked : (state.process processId).parked with
-      | none => simp [parked] at unparked
-      | some _ =>
-        simp only [parked, Option.map_some, Option.some.injEq, Prod.mk.injEq] at unparked
-        obtain ⟨rfl, rfl⟩ := unparked
-        have := normal (State.Grows.unpark (p := p) state processId)
-        simp [Config.pending, Event.receiving, Event.delivering, this]
+    · have := normal (State.Grows.unpark (p := p) state processId)
+      simp [Config.pending, Event.receiving, Event.delivering, this]
     · have := normal (State.Grows.fire (p := p) (firstOfEach_mem firing))
       simp [Config.pending, Event.receiving, Event.delivering, this]
     · have := normal (State.Grows.commit (p := p) state)

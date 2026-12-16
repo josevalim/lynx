@@ -5855,15 +5855,10 @@ private theorem Config.Distinct.step {elapsed : PID → Nat → Nat} {config nex
     have within : state.Within elapsed := within
     have distinct : state.Distinct := distinct
     cases exhausted
-    case true => simp [Step, Config.successors] at step
-    simp only [Step, Config.successors, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
-      List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.exists] at step
-    rcases step with (((⟨before, processId, task, after, -, transition, possible, same⟩ |
-      ⟨processId, process, -, phased⟩) | ⟨processId, process, -, unparked⟩) | ⟨timer, -, fired⟩) |
-      ⟨update, -, committed⟩
-    · simp only [Prod.mk.injEq] at same
-      obtain ⟨-, rfl⟩ := same
-      simp only [Task.transitions, Kernel.append_eq, List.mem_append] at possible
+    case true => exact (Step.not_exhausted step).elim
+    rcases Step.running_cases step with ⟨_, _, _, _, transition, -, possible, -, rfl⟩ |
+      ⟨_, -, next', -, phase, -, rfl⟩ | ⟨-, -, -, -, -, -, rfl⟩ | ⟨-, -, -, rfl⟩ | ⟨-, -, -, rfl⟩
+    · simp only [Task.transitions, Kernel.append_eq, List.mem_append] at possible
       have kept : transition.state.Distinct ∧ transition.state.Within elapsed := by
         rcases possible with (possible | possible) | possible
         · exact ⟨Task.own_distinct distinct possible, within.own possible⟩
@@ -5874,10 +5869,7 @@ private theorem Config.Distinct.step {elapsed : PID → Nat → Nat} {config nex
       · intro processId process found
         simp [State.record, Kernel.lookup_eq] at found
       · exact kept.1.normalize kept.2.1
-    · obtain ⟨next', phase, same⟩ := phased
-      simp only [Prod.mk.injEq] at same
-      obtain ⟨-, rfl⟩ := same
-      simp only [State.phases, Kernel.append_eq, Kernel.filterMap_eq, List.mem_append, List.mem_filterMap] at phase
+    · simp only [State.phases, Kernel.append_eq, Kernel.filterMap_eq, List.mem_append, List.mem_filterMap] at phase
       show next'.normalize.Distinct
       rcases phase with (⟨target, -, linked⟩ | phase) | ⟨reference, -, released⟩
       · exact (distinct.linkPhase linked).normalize (within.linkPhase linked).1
@@ -5887,18 +5879,9 @@ private theorem Config.Distinct.step {elapsed : PID → Nat → Nat} {config nex
           exact (distinct.phase found).normalize (within.phase found).1
         · simp at phase
       · exact (distinct.releasePhase released).normalize (within.releasePhase released).1
-    · cases parked : (state.process processId).parked with
-      | none => simp [parked] at unparked
-      | some _ =>
-        simp only [parked, Option.map_some, Option.some.injEq, Prod.mk.injEq] at unparked
-        obtain ⟨-, rfl⟩ := unparked
-        exact (distinct.unpark _).normalize (within.unpark _).1
-    · simp only [Prod.mk.injEq] at fired
-      obtain ⟨-, rfl⟩ := fired
-      exact (distinct.fire _).normalize (within.fire _).1
-    · simp only [Prod.mk.injEq] at committed
-      obtain ⟨-, rfl⟩ := committed
-      exact distinct.commit.normalize within.commit.1
+    · exact (distinct.unpark _).normalize (within.unpark _).1
+    · exact (distinct.fire _).normalize (within.fire _).1
+    · exact distinct.commit.normalize within.commit.1
 
 namespace State.Unborn
 
@@ -6182,15 +6165,10 @@ private theorem Config.Unborn.step {elapsed : PID → Nat → Nat} {config next 
     have within : state.Within elapsed := reachable.1.1
     have unborn : state.Unborn := unborn
     cases exhausted
-    case true => simp [Step, Config.successors] at step
-    simp only [Step, Config.successors, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
-      List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.exists] at step
-    rcases step with (((⟨before, processId, task, after, split, transition, possible, same⟩ |
-      ⟨processId, process, -, phased⟩) | ⟨processId, process, -, unparked⟩) | ⟨timer, -, fired⟩) |
-      ⟨update, -, committed⟩
-    · simp only [Prod.mk.injEq] at same
-      obtain ⟨-, rfl⟩ := same
-      have alive : state.alive processId = true :=
+    case true => exact (Step.not_exhausted step).elim
+    rcases Step.running_cases step with ⟨_, processId, task, _, transition, split, possible, -, rfl⟩ |
+      ⟨_, -, next', -, phase, -, rfl⟩ | ⟨-, -, -, -, -, -, rfl⟩ | ⟨-, -, -, rfl⟩ | ⟨-, -, -, rfl⟩
+    · have alive : state.alive processId = true :=
         reachable.2.2.1 (processId, task) (by rw [eq_of_mem_splits split]; simp)
       simp only [Task.transitions, Kernel.append_eq, List.mem_append] at possible
       have kept : transition.state.Unborn ∧ transition.state.Within elapsed := by
@@ -6203,10 +6181,7 @@ private theorem Config.Unborn.step {elapsed : PID → Nat → Nat} {config next 
       · intro parent process found
         simp [State.record, Kernel.lookup_eq] at found
       · exact kept.1.normalize kept.2.1
-    · obtain ⟨next', phase, same⟩ := phased
-      simp only [Prod.mk.injEq] at same
-      obtain ⟨-, rfl⟩ := same
-      simp only [State.phases, Kernel.append_eq, Kernel.filterMap_eq, List.mem_append, List.mem_filterMap] at phase
+    · simp only [State.phases, Kernel.append_eq, Kernel.filterMap_eq, List.mem_append, List.mem_filterMap] at phase
       show next'.normalize.Unborn
       rcases phase with (⟨target, -, linked⟩ | phase) | ⟨reference, -, released⟩
       · exact (unborn.linkPhase linked).normalize (within.linkPhase linked).1
@@ -6216,18 +6191,9 @@ private theorem Config.Unborn.step {elapsed : PID → Nat → Nat} {config next 
           exact (unborn.phase found).normalize (within.phase found).1
         · simp at phase
       · exact (unborn.releasePhase released).normalize (within.releasePhase released).1
-    · cases parked : (state.process processId).parked with
-      | none => simp [parked] at unparked
-      | some _ =>
-        simp only [parked, Option.map_some, Option.some.injEq, Prod.mk.injEq] at unparked
-        obtain ⟨-, rfl⟩ := unparked
-        exact (unborn.unpark _).normalize (within.unpark _).1
-    · simp only [Prod.mk.injEq] at fired
-      obtain ⟨-, rfl⟩ := fired
-      exact (unborn.fire _).normalize (within.fire _).1
-    · simp only [Prod.mk.injEq] at committed
-      obtain ⟨-, rfl⟩ := committed
-      exact unborn.commit.normalize within.commit.1
+    · exact (unborn.unpark _).normalize (within.unpark _).1
+    · exact (unborn.fire _).normalize (within.fire _).1
+    · exact unborn.commit.normalize within.commit.1
 
 /-! ### Dropped `DOWN`s stay dropped
 

@@ -9477,16 +9477,11 @@ theorem Config.TimerCanceled.step {config next : Config α} {event : Event} (tim
   | start => exact timerCanceled.elim
   | running state tasks finished exhausted =>
     cases exhausted
-    case true => simp [Step, Config.successors] at step
+    case true => exact (Step.not_exhausted step).elim
     have timerCanceled : state.timerCanceled = true := timerCanceled
-    simp only [Step, Config.successors, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
-      List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap, Prod.exists, Option.mem_toList] at step
-    rcases step with (((⟨before, processId, task, after, -, transition, possible, same⟩ |
-      ⟨processId, process, -, phased⟩) | ⟨processId, process, -, unparked⟩) | ⟨timer, -, fired⟩) |
-      ⟨update, -, -, rfl⟩
-    · simp only [Prod.mk.injEq] at same
-      obtain ⟨-, rfl⟩ := same
-      have : transition.state.timerCanceled = true := by
+    rcases Step.running_cases step with ⟨_, _, _, _, transition, -, possible, -, rfl⟩ |
+      ⟨_, -, next', -, phase, -, rfl⟩ | ⟨-, -, -, -, -, -, rfl⟩ | ⟨-, -, -, rfl⟩ | ⟨-, -, -, rfl⟩
+    · have : transition.state.timerCanceled = true := by
         simp only [Task.transitions, Kernel.append_eq, List.mem_append] at possible
         rcases possible with (possible | possible) | possible
         · exact (Realizes.own possible).keepsTimerCanceled timerCanceled
@@ -9496,10 +9491,7 @@ theorem Config.TimerCanceled.step {config next : Config α} {event : Event} (tim
       split
       · trivial
       · exact this
-    · obtain ⟨next', phase, same⟩ := phased
-      simp only [Prod.mk.injEq] at same
-      obtain ⟨-, rfl⟩ := same
-      show next'.normalize.timerCanceled = true
+    · show next'.normalize.timerCanceled = true
       simp only [State.phases, Kernel.append_eq, Kernel.filterMap_eq, List.mem_append, List.mem_filterMap] at phase
       rcases phase with (⟨target, -, linked⟩ | phased) | ⟨reference, -, released⟩
       · unfold State.linkPhase at linked
@@ -9527,15 +9519,8 @@ theorem Config.TimerCanceled.step {config next : Config α} {event : Event} (tim
                | exact timerCanceled
                | exact (Realizes.send _ _ _ _).keepsTimerCanceled timerCanceled)
           | simp at released
-    · cases parked : (state.process processId).parked with
-      | none => simp [parked] at unparked
-      | some _ =>
-        simp only [parked, Option.map_some, Option.some.injEq, Prod.mk.injEq] at unparked
-        obtain ⟨-, rfl⟩ := unparked
-        exact (Realizes.unpark _ _).keepsTimerCanceled timerCanceled
-    · simp only [Prod.mk.injEq] at fired
-      obtain ⟨-, rfl⟩ := fired
-      exact (Realizes.fire _ _).keepsTimerCanceled timerCanceled
+    · exact (Realizes.unpark _ _).keepsTimerCanceled timerCanceled
+    · exact (Realizes.fire _ _).keepsTimerCanceled timerCanceled
     · exact (Realizes.commit _).keepsTimerCanceled timerCanceled
 
 end Lynx.Concurrent.Kernel

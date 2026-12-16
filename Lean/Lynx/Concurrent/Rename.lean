@@ -4256,12 +4256,10 @@ private theorem successors {α : Type} (state : State) {tasks : List (PID × Tas
     (alive : ∀ entry ∈ tasks, state.alive entry.1) :
     ∀ step ∈ (Config.running state tasks finished false).successors, ∀ next tasks' finished' exhausted',
       step.2 = .running next tasks' finished' exhausted' → Grows state next (Spawnable state) := by
-  intro step mem next tasks' finished' exhausted' same
-  simp only [Config.successors, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
-    List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap] at mem
-  rcases mem with (((⟨⟨before, ⟨processId, task⟩, after⟩, inside, transition, mine, rfl⟩ |
-    ⟨⟨processId, record⟩, -, next', phased, rfl⟩) | ⟨⟨processId, task⟩, -, unparked⟩) |
-    ⟨timer, -, rfl⟩) | ⟨update, -, rfl⟩
+  rintro ⟨_, config⟩ mem next tasks' finished' exhausted' same
+  rcases Step.running_cases (mem : Step (.running state tasks finished false) _ config) with
+    ⟨_, processId, task, _, transition, inside, mine, -, rfl⟩ | ⟨_, -, _, -, phased, -, rfl⟩ |
+    ⟨_, -, -, -, -, -, rfl⟩ | ⟨_, -, -, rfl⟩ | ⟨-, -, -, rfl⟩
   · have living : state.alive processId := alive (processId, task) (by rw [eq_of_mem_splits inside]; simp)
     have grows : Grows state transition.state (Spawnable state) := by
       simp only [Task.transitions, Kernel.append_eq, List.mem_append] at mine
@@ -4275,12 +4273,7 @@ private theorem successors {α : Type} (state : State) {tasks : List (PID × Tas
       intro _ _ mem _; simp at mem
     · cases same; exact grows.trans' (normalize _)
   · cases same; exact (phases phased).trans' (normalize _)
-  · cases hparked : (state.process processId).parked with
-    | none => simp [hparked] at unparked
-    | some _ =>
-      simp only [hparked, Option.map_some, Option.some.injEq] at unparked
-      subst unparked; cases same
-      exact (unpark _).trans' (normalize _)
+  · cases same; exact (unpark _).trans' (normalize _)
   · cases same; exact (fire _).trans' (normalize _)
   · cases same; exact (commit _).trans' (normalize _)
 
@@ -4345,21 +4338,13 @@ theorem Config.successors_running {α : Type} {state : State} {tasks : List (PID
     {finished : Option (Except Exception α)} :
     ∀ step ∈ (Config.running state tasks finished false).successors,
       ∃ state' tasks' finished' exhausted', step.2 = .running state' tasks' finished' exhausted' := by
-  intro step mem
-  simp only [Config.successors, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
-    List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap] at mem
-  rcases mem with (((⟨_, _, transition, _, rfl⟩ | ⟨_, _, _, _, rfl⟩) | ⟨⟨processId, task⟩, -, unparked⟩) |
-    ⟨_, _, rfl⟩) | ⟨_, _, rfl⟩
+  rintro ⟨_, config⟩ mem
+  rcases Step.running_cases (mem : Step (.running state tasks finished false) _ config) with
+    ⟨-, -, -, -, transition, -, -, -, rfl⟩ | ⟨-, -, -, -, -, -, rfl⟩ | ⟨-, -, -, -, -, -, rfl⟩ | ⟨-, -, -, rfl⟩ |
+    ⟨-, -, -, rfl⟩
   · simp only [Transition.apply]
     split <;> exact ⟨_, _, _, _, rfl⟩
-  · exact ⟨_, _, _, _, rfl⟩
-  · cases hparked : (state.process processId).parked with
-    | none => simp [hparked] at unparked
-    | some _ =>
-      simp only [hparked, Option.map_some, Option.some.injEq] at unparked
-      subst unparked; exact ⟨_, _, _, _, rfl⟩
-  · exact ⟨_, _, _, _, rfl⟩
-  · exact ⟨_, _, _, _, rfl⟩
+  all_goals exact ⟨_, _, _, _, rfl⟩
 
 private theorem Config.Reachable.run' {α : Type} {elapsed : PID → Nat → Nat} {first last : Config α}
     {events : List Event} (reachable : first.Reachable elapsed) (run : Run first events last) :
@@ -4412,7 +4397,7 @@ theorem step_fits {α : Type} {outcome : α → α → Prop} {config config' nex
     subst sameState
     obtain rfl := sameExhausted
     cases exhausted' with
-    | true => simp [Step, Config.successors] at step
+    | true => exact (Step.not_exhausted step).elim
     | false =>
       have alive := ρ.tasksAlive tasked reached
       have grows := Grows.successors state (finished := finished) alive (event, next) step
@@ -4438,8 +4423,7 @@ theorem step_rename {α : Type} {outcome : α → α → Prop} {config config' :
     subst sameState
     obtain rfl := sameExhausted
     cases exhausted' with
-    | true => exact ⟨fun _ _ step => by simp [Step, Config.successors] at step,
-        fun _ _ step => by simp [Step, Config.successors] at step⟩
+    | true => exact ⟨fun _ _ step => (Step.not_exhausted step).elim, fun _ _ step => (Step.not_exhausted step).elim⟩
     | false =>
       have alive := ρ.tasksAlive tasked reached
       obtain ⟨elapsed, within⟩ := fits.2
