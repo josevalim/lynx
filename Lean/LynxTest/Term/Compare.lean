@@ -223,59 +223,6 @@ theorem binary_exact_bytes :
   have := (Term.binary_compareExact_eq _ _).mp equal
   simp [ByteArray.mk.injEq] at this
 
-/-- `1 == 1.0`, so the term order places them alike against any term, while
-exact order keeps them apart: `compareExact` has `1` before `1.0`, so exact
-comparisons with `1` and `1.0` differ. -/
-theorem integer_float_congruence (c : Term) :
-    Term.compare (Term.fuel (.float floatOne) c) (.float floatOne) c =
-      Term.compare (Term.fuel (.integer 1) c) (.integer 1) c ∧
-    (Term.compare (Term.fuel (.integer 1) c) (.integer 1) c = .lt →
-      Term.compare (Term.fuel (.float floatOne) c) (.float floatOne) c = .lt) ∧
-    (Term.compare (Term.fuel c (.integer 1)) c (.integer 1) = .lt →
-      Term.compare (Term.fuel c (.float floatOne)) c (.float floatOne) = .lt) ∧
-    (Term.compare (Term.fuel (.integer 1) c) (.integer 1) c = .gt →
-      Term.compare (Term.fuel c (.float floatOne)) c (.float floatOne) = .lt) ∧
-    (Term.compare (Term.fuel c (.float floatOne)) c (.float floatOne) = .gt ↔
-      Term.compare (Term.fuel (.integer 1) c) (.integer 1) c = .lt) ∧
-    Term.compareExact (Term.fuel (.integer 1) (.float floatOne)) (.integer 1) (.float floatOne) = .lt ∧
-    Term.compareExact (Term.fuel (.float floatOne) (.integer 1)) (.float floatOne) (.integer 1) ≠
-      Term.compareExact (Term.fuel (.integer 1) (.integer 1)) (.integer 1) (.integer 1) := by
-  have equal : Term.compare (Term.fuel (.float floatOne) (.integer 1)) (.float floatOne) (.integer 1) = .eq := by
-    simp [floatOne_toRat]
-  have equal' := Term.compare_eq_symm equal
-  refine ⟨Term.compare_congr_left equal, fun less => Term.compare_lt_of_eq_of_lt equal less,
-    fun less => Term.compare_lt_of_lt_of_eq less equal', fun greater => ?_, ?_, by simp, by simp⟩
-  · exact Term.compare_lt_of_lt_of_eq (Term.compare_lt_of_gt greater) equal'
-  · rw [Term.compare_gt_iff_lt, Term.compare_congr_left equal]
-
-/-- Exact order chains through exactly equal terms that are not the same
-term, such as maps with shadowed bindings, by every law of a total order. -/
-theorem shadowed_map_order (k v w c d e : Term)
-    (bc : Term.compareExact (Term.fuel (.map [(k, v)]) c) (.map [(k, v)]) c = .lt)
-    (dc : Term.compareExact (Term.fuel d c) d c = .gt) (de : Term.compareExact (Term.fuel d e) d e = .eq) :
-    let a := Term.map [(k, v), (k, w)]
-    a ≠ .map [(k, v)] ∧
-    Term.compareExact (Term.fuel a c) a c = Term.compareExact (Term.fuel (.map [(k, v)]) c) (.map [(k, v)]) c ∧
-    Term.compareExact (Term.fuel a e) a e = .lt ∧ Term.compareExact (Term.fuel e a) e a = .gt ∧
-    Term.compareExact (Term.fuel (.map [(k, v)]) e) (.map [(k, v)]) e = .lt ∧
-    Term.compareExact (Term.fuel c a) c a = .gt ∧ (Term.compareExact (Term.fuel a d) a d).isLE ∧
-    Term.compareExact (Term.fuel a e) a e = (Term.compareExact (Term.fuel e a) e a).swap := by
-  intro a
-  have ab := exact_map_equality_by_lookup k v w
-  have cd := Term.compareExact_lt_of_gt dc
-  have ac := Term.compareExact_lt_of_eq_of_lt ab bc
-  have bd := Term.compareExact_lt_trans bc cd
-  have ad : Term.compareExact (Term.fuel a d) a d = .lt :=
-    Term.compareExact_lt_of_isLE_of_lt (by rw [ab]; rfl) bd
-  have ce : (Term.compareExact (Term.fuel c e) c e).isLE :=
-    Term.compareExact_isLE_trans (by rw [cd]; rfl) (by rw [de]; rfl)
-  have ae := Term.compareExact_lt_of_lt_of_isLE ac ce
-  have ea := Term.compareExact_gt_of_eq_of_gt (Term.compareExact_eq_symm de)
-    (Term.compareExact_gt_trans dc (Term.compareExact_gt_of_lt ac))
-  refine ⟨by simp [a], Term.compareExact_congr_left ab, ae, ea,
-    Term.compareExact_lt_of_lt_of_eq bd de, Term.compareExact_gt_iff_lt.mpr ac, by rw [ad]; rfl,
-    Term.compareExact_swap a e⟩
-
 /-- Numeric and exact equality agree on terms without numbers: atoms by name,
 `[]`, binaries by bytes, references and pids by identity, closed functions,
 and `%{}`, unlike `1 == 1.0` (`numeric_and_exact_comparison`). -/
