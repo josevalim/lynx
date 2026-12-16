@@ -140,10 +140,6 @@ abbrev renameArray (ρ : Renaming) (terms : Array Term) : Array Term := ⟨Term.
 @[simp] theorem renameArray_size (terms : Array Term) : (renameArray ρ terms).size = terms.size := by
   simp [renameArray, Term.renameList_eq]
 
-/-- The pure results of `Lynx.Concurrent.Kernel.ResultRenamed` are those `rex` renames. -/
-theorem rex_term (x : Except Exception Term) : rex ρ x = ResultRenamed.renameExcept ρ x := by
-  cases x <;> rfl
-
 /-! ### Choices on related conditions -/
 
 /-- Branches related under conditions renaming keeps, for any relation of
@@ -527,14 +523,6 @@ theorem hasPidOrRefEntries_rename : ∀ entries : List (Term × Term),
   | (key, value) :: rest => by
     simp [hasPidOrRefEntries, hasPidOrRef_rename key, hasPidOrRef_rename value, hasPidOrRefEntries_rename rest]
 end
-
-/-- A pure result without names is its own renaming. -/
-theorem rex_of_unnamed {x : Except Exception Term}
-    (unnamed : ∀ v, x = .ok v → Term.Marked.hasPidOrRef v = false)
-    (raises : ∀ e, x = .error e → ρ.exception e = e) : rex ρ x = x := by
-  cases x with
-  | ok v => simp [rex, Renames.rename, rename_of_unnamed (unnamed v rfl)]
-  | error e => simp [rex, raises e rfl]
 
 /-- Built-ins on terms without names: when the arguments hold none, they are
 their own renamings, and the result too when the built-in creates no names. -/

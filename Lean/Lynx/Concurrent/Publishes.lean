@@ -377,11 +377,6 @@ private theorem mem_insertRecord' {β : Type} {processId : PID} {process : β} {
   · simp only [Kernel.filter_eq, List.mem_filter] at mem
     exact .inr mem.1
 
-private theorem State.mem_of_record {state : State} {processId : PID} {process : ProcessState}
-    (found : state.record processId = some process) : (processId, process) ∈ state.processes := by
-  unfold State.record at found
-  exact mem_of_lookup found
-
 /-- The empty record keeps nothing `ok` could disallow. -/
 private theorem RecordOk.empty (ok : Allowed) (processId : PID) (senders : Bool := false) :
     RecordOk ok processId { senders } :=
@@ -1607,16 +1602,6 @@ private theorem Task.Counted.normalize {α : Type} {ok : Allowed} {state : State
   obtain ⟨before, mem', same⟩ := State.normalize_source mem
   rw [same]; exact children _ found _ mem'
 
-private theorem pairwise_before {γ : Type _} {R : γ → γ → Prop} {before after : List γ} {item entry : γ}
-    (pairwise : (before ++ item :: after).Pairwise R) (mem : entry ∈ before) : R entry item := by
-  rw [List.pairwise_append] at pairwise
-  exact pairwise.2.2 _ mem _ (.head _)
-
-private theorem pairwise_after {γ : Type _} {R : γ → γ → Prop} {before after : List γ} {item entry : γ}
-    (pairwise : (before ++ item :: after).Pairwise R) (mem : entry ∈ after) : R item entry := by
-  rw [List.pairwise_append, List.pairwise_cons] at pairwise
-  exact pairwise.2.1.1 _ mem
-
 /-- Every step keeps every recorded and published state `ok`, when the code of
 every process says so. -/
 private theorem Config.publishes_step {α : Type} {ok : Allowed} {elapsed : PID → Nat → Nat}
@@ -1689,8 +1674,8 @@ private theorem Config.publishes_step {α : Type} {ok : Allowed} {elapsed : PID 
           rcases List.mem_append.mp mem' with mem' | mem' <;> simp [mem']
         rcases excepted _ exceptedEntry with same | same
         · rcases List.mem_append.mp mem' with mem' | mem'
-          · exact pairwise_before fresh.1 mem' same
-          · exact pairwise_after fresh.1 mem' same.symm
+          · exact fresh.1.rel_of_mem_append mem' (.head _) same
+          · exact List.rel_of_pairwise_cons (List.pairwise_append.mp fresh.1).2.1 mem' same.symm
         · exact fresh.2.2.1 (processId, task) (by simp) entry inside _ (Nat.lt_succ_self _)
             (same ▸ List.prefix_refl _)
       unfold Transition.apply

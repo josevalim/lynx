@@ -48,9 +48,6 @@ variable (state : State) (elapsed : PID → Nat → Nat)
 private theorem State.retime_set (processId : PID) (process : ProcessState) :
     (state.retime elapsed).set processId process = (state.set processId process).retime elapsed := rfl
 
-private theorem State.retime_remove (processId : PID) :
-    (state.retime elapsed).remove processId = (state.remove processId).retime elapsed := rfl
-
 private theorem State.retime_modify (processId : PID) (change : ProcessState → ProcessState) :
     (state.retime elapsed).modify processId change = (state.modify processId change).retime elapsed := by
   unfold State.modify

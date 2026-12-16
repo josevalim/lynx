@@ -115,40 +115,6 @@ theorem _root_.Lynx.Concurrent.Invariably.send_yields (dispatcher : Dispatcher) 
   · unfold Term.sendElsewhere
     split <;> exact .error fun _ found => by cases found
 
-/-- Checking `send/3` options never throws. -/
-private theorem sendOptions_not_throw (options : List Term) (value : Term) :
-    Term.sendOptions options ≠ .error (.throw value) := by
-  fun_induction Term.sendOptions options with
-  | case4 rest ih =>
-    cases h : Term.sendOptions rest <;> simp_all [Except.bind]
-  | _ => simp_all
-
-/-- `send/3` publishes, sends, and throws as `send/2` does. -/
-theorem _root_.Lynx.Concurrent.Invariably.send3_yields (dispatcher : Dispatcher) (destination message options : Term)
-    {throwing : Term → Prop} (allowed : ∀ target, ok.receives target message) :
-    Result.Yields ok self (fun _ => True) throwing («send/3» dispatcher destination message options) := by
-  unfold «send/3»
-  split
-  · exact .error fun _ found => by cases found
-  · rename_i checked
-    exact .error fun value found => by
-      cases found
-      simp only [Option.map_eq_some_iff] at checked
-      obtain ⟨_, _, thrown⟩ := checked
-      exact absurd thrown (sendOptions_not_throw _ value)
-  · split
-    · exact .send (allowed _) (.ok trivial)
-    · exact .request (fun _ states => by cases states)
-        (fun _ _ sent => by obtain ⟨-, rfl⟩ := sent; exact allowed _) (fun _ _ same => by cases same)
-        fun _ _ => .ok trivial
-    · unfold Term.sendElsewhere
-      split <;> exact .error fun _ found => by cases found
-
-private theorem send_publishes (dispatcher : Dispatcher) (destination message : Term)
-    (allowed : ∀ target, ok.receives target message) :
-    Result.Publishes ok self none («send/2» dispatcher destination message) :=
-  (Invariably.send_yields (throwing := fun _ => True) dispatcher destination message allowed).publishes
-
 /-- Replying to a caller, as a server's loop and `GenServer.reply/2` do,
 publishes only what `ok` allows, and throws nothing, when `ok` allows any
 process to receive the reply `{Tag, Reply}` to a caller `{To, Tag}`. -/
@@ -597,14 +563,6 @@ theorem _root_.Lynx.Concurrent.Invariably.Server.publishes {callbacks : Callback
   · exact Result.Yields.of_publishes (initialized_publishes keeps carries _ _ _ _ _ acks (thrown _ rfl))
   · exact .error fun _ _ => trivial
   · exact .error fun _ _ => trivial
-
-private theorem publishes_ite {β : Type} {condition : Prop} [Decidable condition] {count : Option Nat}
-    {first second : Result β} (yes : Result.Publishes ok self count first)
-    (no : Result.Publishes ok self count second) :
-    Result.Publishes ok self count (if condition then first else second) := by
-  split
-  · exact yes
-  · exact no
 
 /-- Code that neither publishes nor sends, which any `ok` allows. -/
 local syntax "quiet" : tactic

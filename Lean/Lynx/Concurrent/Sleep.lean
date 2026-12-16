@@ -82,18 +82,6 @@ private theorem lookup_of_pairwise_mem {processId : PID} :
       simp only [Kernel.lookup_eq] at rest' ⊢
       simp only [List.lookup_cons, ne, rest']
 
-private theorem mem_of_lookup {β : Type _} {processId : PID} {value : β} :
-    ∀ {entries : List (PID × β)}, Kernel.lookup processId entries = some value → (processId, value) ∈ entries
-  | [], found => by simp [Kernel.lookup_eq] at found
-  | (key, value') :: rest, found => by
-      by_cases same : processId = key
-      · subst same
-        simp only [Kernel.lookup_eq, List.lookup_cons, beq_self_eq_true, Option.some.injEq] at found
-        subst found; simp
-      · have differ : (processId == key) = false := by simp [same]
-        simp only [Kernel.lookup_eq, List.lookup_cons, differ] at found
-        exact List.mem_cons_of_mem _ (mem_of_lookup (by simpa [Kernel.lookup_eq] using found))
-
 private theorem firstOfEach_unseen :
     ∀ {seen : List (List Nat)} {timers : List Timer} {timer : Timer}, timer ∈ firstOfEach seen timers →
       timer.reference ∉ seen

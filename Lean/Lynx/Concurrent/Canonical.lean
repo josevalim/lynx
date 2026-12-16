@@ -689,10 +689,6 @@ theorem pairs_comp (first second : Names Id) : ∀ ps : List (Term × Term),
     rw [term_comp first second k, term_comp first second v, pairs_comp first second rest]
 end
 
-private theorem option_run_mapM {α β : Type} {f : α → Id β} : ∀ {o : Option α}, (o.mapM f).run = o.map (f · |>.run)
-  | none => rfl
-  | some _ => rfl
-
 private theorem Names.comp_pid (first second : Names Id) (p : PID) :
     (first.comp second).pid p = second.pid (first.pid p) := rfl
 private theorem Names.comp_ref (first second : Names Id) (r : List Nat) :
@@ -702,7 +698,7 @@ private theorem Names.comp_count (first second : Names Id) (o : PID) (n : Nat) :
 private theorem Names.comp_number (first second : Names Id) (o : PID) (n : Nat) :
     (first.comp second).number o n = second.number (first.pid o) (first.number o n) := rfl
 
-attribute [local simp] term_comp terms_comp pairs_comp option_run_mapM List.idRun_mapM Id.run_bind Id.run_pure
+attribute [local simp] term_comp terms_comp pairs_comp option_idRun_mapM List.idRun_mapM Id.run_bind Id.run_pure
   Id.run_map Names.comp_pid Names.comp_ref Names.comp_count Names.comp_number List.map_map Option.map_map Function.comp_def
 
 theorem signal_comp (first second : Names Id) (s : Signal) :
@@ -802,7 +798,7 @@ private theorem filter_map_input (names : Names Id) (inputs : List Input) :
 
 theorem key_comp (first second : Names Id) (k : Key) (kept : CountersKept first k.state) :
     Id.run (key second (Id.run (key first k))) = Id.run (key (first.comp second) k) := by
-  simp only [key, Id.run_bind, Id.run_pure, List.idRun_mapM, option_run_mapM, List.map_map, Option.map_map,
+  simp only [key, Id.run_bind, Id.run_pure, List.idRun_mapM, option_idRun_mapM, List.map_map, Option.map_map,
     Function.comp_def]
   congr 1
   · exact state_comp first second k.state kept
@@ -941,11 +937,7 @@ theorem pairs_pure : ∀ ps : List (Term × Term), Id.run (pairs Names.unchanged
     rw [term_pure k, term_pure v, pairs_pure rest]
 end
 
-private theorem option_run_mapM' {α β : Type} {f : α → Id β} : ∀ {o : Option α}, (o.mapM f).run = o.map (f · |>.run)
-  | none => rfl
-  | some _ => rfl
-
-attribute [local simp] term_pure terms_pure pairs_pure option_run_mapM' List.idRun_mapM Id.run_bind Id.run_pure
+attribute [local simp] term_pure terms_pure pairs_pure option_idRun_mapM List.idRun_mapM Id.run_bind Id.run_pure
   Id.run_map
 
 theorem signal_pure (s : Signal) : Id.run (signal Names.unchanged s) = s := by
@@ -988,7 +980,7 @@ theorem erase_eq (k : Key) : erase k = ⟨k.state, k.tasks.map fun (processId, h
       (origin, (inputs.filter (· != .wait (.choose []))).map fun input => Id.run (Canonical.input Names.unchanged input))),
     k.finished, k.exhausted⟩ := by
   show Id.run (key Names.unchanged k) = _
-  simp only [key, Id.run_bind, Id.run_pure, List.idRun_mapM, option_run_mapM', state_pure]
+  simp only [key, Id.run_bind, Id.run_pure, List.idRun_mapM, option_idRun_mapM, state_pure]
   congr 1
   cases k.finished with
   | none => rfl
