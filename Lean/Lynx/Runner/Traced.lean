@@ -93,7 +93,14 @@ private meta def guards : List Name :=
     ``Erlang.erlang.«is_float/1», ``Erlang.erlang.«is_function/1», ``Erlang.erlang.«hd/1»,
     ``Erlang.erlang.«tl/1», ``Erlang.erlang.«map_size/1», ``Erlang.erlang.«tuple_size/1»,
     ``Erlang.erlang.«is_map_key/2», ``Erlang.erlang.«map_get/2», ``Erlang.erlang.«and/2»,
-    ``Erlang.erlang.«or/2», ``Erlang.erlang.«not/1», ``Erlang.erlang.«xor/2»]
+    ``Erlang.erlang.«or/2», ``Erlang.erlang.«not/1», ``Erlang.erlang.«xor/2»,
+    ``Erlang.erlang.«abs/1», ``Erlang.erlang.«element/2», ``Erlang.erlang.«bit_size/1»,
+    ``Erlang.erlang.«byte_size/1», ``Erlang.erlang.«size/1», ``Erlang.erlang.«is_bitstring/1»,
+    ``Erlang.erlang.«is_function/2», ``Erlang.erlang.«is_port/1», ``Erlang.erlang.«is_record/3»,
+    ``Erlang.erlang.«float/1», ``Erlang.erlang.«round/1», ``Erlang.erlang.«trunc/1», ``Erlang.erlang.«ceil/1»,
+    ``Erlang.erlang.«floor/1», ``Erlang.erlang.«node/0», ``Erlang.erlang.«node/1», ``Erlang.erlang.«band/2»,
+    ``Erlang.erlang.«bor/2», ``Erlang.erlang.«bxor/2», ``Erlang.erlang.«bnot/1», ``Erlang.erlang.«bsl/2»,
+    ``Erlang.erlang.«bsr/2», ``Erlang.erlang.«binary_part/2», ``Erlang.erlang.«binary_part/3»]
 
 /-- Erlang's process built-ins, by their definitions, down to the requests
 they make, which the tactic then follows. Sends unfold to the cases of their

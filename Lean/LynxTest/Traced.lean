@@ -120,6 +120,15 @@ example (self : PID) (x y : Int) (key : Term) (entries : List (Term × Term)) :
   lynx_traced
   all_goals first | trivial | exact .inl ⟨trivial, rfl⟩ | exact .inr ⟨by simp_all, rfl⟩
 
+-- Guard built-ins on terms written out reduce, as `element/2` and `abs/1` do.
+example (self : PID) :
+    Returns anything pings self [] (fun _ value => value = .tuple #[.atom "b", .integer 3]) (fun _ _ => True)
+      (do
+        let second ← Result.ofExcept (Erlang.erlang.«element/2» (.integer 2) (.tuple #[.atom "a", .atom "b"]))
+        let size ← Result.ofExcept (Erlang.erlang.«abs/1» (.integer (-3)))
+        pure (Term.tuple #[second, size]) : Result) := by
+  lynx_traced
+
 -- A choice continues only with a value of its domain, from either history.
 example (dispatcher : Dispatcher) (self : PID) :
     Returns anything pings self [] (fun _ value => value = .atom "x" ∨ value = .atom "y") (fun _ _ => True)
