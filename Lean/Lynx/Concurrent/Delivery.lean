@@ -1364,27 +1364,56 @@ private theorem own_delivering (p : Term → Bool) (target : PID) {event : Event
       exact ⟨processId, by simpa [Event.own, awaits] using delivering⟩
   | _ => simp [Event.delivering] at delivering
 
+private theorem sum_map_add {α : Type} (f g : α → Nat) :
+    ∀ items : List α, (items.map fun item => f item + g item).sum = (items.map f).sum + (items.map g).sum
+  | [] => rfl
+  | item :: items => by simp only [List.map_cons, List.sum_cons, sum_map_add f g items]; omega
+
+private theorem le_sum_map {α : Type} (f : α → Nat) {item : α} :
+    ∀ {items : List α}, item ∈ items → f item ≤ (items.map f).sum
+  | _ :: items, .head _ => by simp only [List.map_cons, List.sum_cons]; omega
+  | _ :: items, .tail _ mem => by have := le_sum_map f mem; simp only [List.map_cons, List.sum_cons]; omega
+
+/-- When only `senders` deliver messages `p` holds of to `target`, those
+they deliver in their own histories, summed, are all. -/
+theorem deliveredCount_le_ownHistories {p : Term → Bool} {target : PID} {senders : List PID} :
+    ∀ {past : List Event}, (∀ other, ∀ event ∈ ownHistory other past, event.delivering p target = true → other ∈ senders) →
+      deliveredCount p target past ≤ (senders.map fun sender => deliveredCount p target (ownHistory sender past)).sum
+  | [], _ => Nat.zero_le _
+  | event :: past, only => by
+    have rest := deliveredCount_le_ownHistories (past := past) fun other found mem delivering =>
+      only other found (by simp only [ownHistory, ownAfter, List.mem_append]; exact .inr mem) delivering
+    have step : ∀ sender, deliveredCount p target (ownHistory sender (event :: past)) =
+        (event.own sender).countP (Event.delivering p target) + deliveredCount p target (ownHistory sender past) := by
+      intro sender
+      simp only [deliveredCount, ownHistory, ownAfter, List.countP_append, List.countP_reverse]
+    simp only [step, sum_map_add]
+    have now : deliveredCount p target [event] ≤
+        (senders.map fun sender => (event.own sender).countP (Event.delivering p target)).sum := by
+      simp only [deliveredCount, List.countP_cons, List.countP_nil, Nat.zero_add]
+      split
+      · rename_i delivering
+        obtain ⟨actor, once⟩ := own_delivering p target delivering
+        have member : actor ∈ senders := by
+          obtain ⟨found, mem, holds⟩ :=
+            List.countP_pos_iff.mp (by rw [once]; decide : 0 < (event.own actor).countP (Event.delivering p target))
+          exact only actor found (by simp only [ownHistory, ownAfter, List.mem_append, List.mem_reverse]; exact .inl mem)
+            holds
+        rw [← once]
+        exact le_sum_map (fun sender => (event.own sender).countP (Event.delivering p target)) member
+      · exact Nat.zero_le _
+    have split : deliveredCount p target (event :: past) = deliveredCount p target [event] + deliveredCount p target past := by
+      simp only [deliveredCount, List.countP_cons, List.countP_nil]
+      omega
+    omega
+
 /-- When only `sender` delivers messages `p` holds of to `target`, as the
 guarantees of processes' own events can say, those it delivers are all. -/
-theorem deliveredCount_le_ownHistory {p : Term → Bool} {target sender : PID} :
-    ∀ {past : List Event}, (∀ other, ∀ event ∈ ownHistory other past, event.delivering p target = true → other = sender) →
-      deliveredCount p target past ≤ deliveredCount p target (ownHistory sender past)
-  | [], _ => Nat.le_refl _
-  | event :: past, only => by
-    have rest := deliveredCount_le_ownHistory (past := past) fun other found mem delivering =>
-      only other found (by simp only [ownHistory, ownAfter, List.mem_append]; exact .inr mem) delivering
-    simp only [deliveredCount, ownHistory, ownAfter, List.countP_append, List.countP_reverse, List.countP_cons]
-      at rest ⊢
-    split
-    · rename_i delivering
-      obtain ⟨actor, once⟩ := own_delivering p target delivering
-      have : actor = sender := by
-        obtain ⟨found, mem, holds⟩ := List.countP_pos_iff.mp (by rw [once]; decide : 0 < (event.own actor).countP (Event.delivering p target))
-        exact only actor found (by simp only [ownHistory, ownAfter, List.mem_append, List.mem_reverse]; exact .inl mem)
-          holds
-      subst this
-      omega
-    · omega
+theorem deliveredCount_le_ownHistory {p : Term → Bool} {target sender : PID} {past : List Event}
+    (only : ∀ other, ∀ event ∈ ownHistory other past, event.delivering p target = true → other = sender) :
+    deliveredCount p target past ≤ deliveredCount p target (ownHistory sender past) := by
+  simpa using deliveredCount_le_ownHistories (senders := [sender]) fun other event mem delivering =>
+    List.mem_singleton.mpr (only other event mem delivering)
 
 /-- An event that delivers to `target` a message `p` holds of delivers one
 (`Event.Delivers`). -/
