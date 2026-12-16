@@ -1127,19 +1127,12 @@ defmodule Lynx.Case do
       guarantee unless it records the server's state. Those events include
       receiving any message, before a callback handles it, so an invariant
       about the messages a server received must also hold while some are
-      not yet handled.
-      Messages the runtime makes, such as the acknowledgement `GenServer`
-      sends the root as a server starts, are no process's own
-      (`Lynx.Concurrent.Always.RuntimeMade`), and guarantees built from parts
-      say nothing of them. That includes a program's own 3-tuples tagged
-      `ack` or `nack`, so a protocol should not use such messages for what
-      its proof reasons about
+      not yet handled
 
     * a server that publishes records its state after `init/1` and each
-      callback, and
-      a record of a state the invariant holds of must satisfy the guarantee
-      (`Server.Keeps.recorded`), so the guarantee may say what the states
-      a server records are, as the law's `:always` reads them
+      callback, and a record of a state the invariant holds of must satisfy
+      the guarantee (`Server.Keeps.recorded`), so the guarantee may say
+      what the states a server records are, as the law's `:always` reads them
 
     * a server that receives the system message `GenServer.stop` sends
       replies `{tag, :ok}` to any caller, which the guarantee must allow
