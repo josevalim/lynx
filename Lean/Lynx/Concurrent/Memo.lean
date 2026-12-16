@@ -1789,32 +1789,12 @@ private theorem Task.own_spawn {state : State} {processId parent child : PID} {t
     {transition : Transition α} (mem : transition ∈ task.own state processId)
     (spawned : transition.event = .spawn parent child) :
     child ≠ processId ∧ ∃ childTask, (child, childTask) ∈ transition.tasks := by
-  rcases task with ⟨computation, finish, wait, loop⟩
-  cases wait with
-  | some w => simp [Task.own] at mem
-  | none =>
-  cases computation with
-  | schedule options body next =>
+  cases Task.own_spawning mem spawned with
+  | @mk _ _ body _ _ loop =>
     simp [Task.own] at mem; subst mem
     simp only [Event.spawn.injEq] at spawned
     obtain ⟨-, rfl⟩ := spawned
     exact ⟨by simp [State.spawnWith], Task.child body loop.child, by simp⟩
-  | receive timeout select next =>
-    simp only [Task.own] at mem
-    split at mem
-    · simp at mem; subst mem; simp at spawned
-    · repeat' split at mem
-      all_goals first
-        | simp at mem; done
-        | (simp at mem; subst mem; simp at spawned)
-  | request query next =>
-    simp only [Task.own] at mem
-    repeat' split at mem
-    all_goals first
-      | (simp at mem; done)
-      | (simp at mem; subst mem; simp at spawned)
-  | error e => cases e <;> simp [Task.own, Task.returned, Task.ended] at mem <;> subst mem <;> simp at spawned
-  | _ => simp [Task.own, Task.returned, Task.ended] at mem <;> subst mem <;> simp at spawned
 
 /-- Children whose histories start from themselves (`Hist.step`) start as the
 roots that stand for them: replaying any history of a process about to spawn

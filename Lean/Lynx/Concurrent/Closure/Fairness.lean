@@ -891,15 +891,13 @@ theorem tagged_iterates {state : State} {tasks : List (PID × Task Term)} {finis
   · simp [Event.iterates] at iterates
   · simp [Event.iterates] at iterates
 
-/-- A process's own step, of a process about to start its next turn, starts
-it, and of one waiting forever, starts waiting. -/
-theorem tagged_own {state : State} {tasks : List (PID × Task Term)} {finished : Option (Except Exception Term)}
-    {processId : PID} {event : Event} {next : Config Term} {forced : Bool} {task : Task Term}
-    (distinct : tasks.Pairwise fun entry entry' => entry.1 ≠ entry'.1)
-    (mem : (.own processId, event, next, forced) ∈ (Config.running state tasks finished false).taggedSteps)
-    (inside : (processId, task) ∈ tasks) :
-    (task.iterating = true → event.iterates processId = true) ∧
-      (task.WaitsForever → event = .request processId (.choose []) none) := by
+/-- A process's own step is a transition of its task. -/
+private theorem tagged_own_transition {state : State} {tasks : List (PID × Task Term)}
+    {finished : Option (Except Exception Term)} {processId : PID} {event : Event} {next : Config Term}
+    {forced : Bool}
+    (mem : (.own processId, event, next, forced) ∈ (Config.running state tasks finished false).taggedSteps) :
+    ∃ task transition, (processId, task) ∈ tasks ∧ transition ∈ task.own state processId ∧
+      transition.event = event := by
   simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
     Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap,
     Prod.mk.injEq] at mem
@@ -908,14 +906,8 @@ theorem tagged_own {state : State} {tasks : List (PID × Task Term)} {finished :
   · obtain ⟨transition, possible, keyed, rfl, -, -⟩ := own
     simp only [Key.own.injEq] at keyed
     subst keyed
-    have same : task' = task := by
-      have here : (processId', task') ∈ tasks := by
-        rw [eq_of_mem_splits split]; exact List.mem_append_right _ List.mem_cons_self
-      have := (lookup_of_mem distinct here).symm.trans (lookup_of_mem distinct inside)
-      simpa using this
-    subst same
-    exact ⟨fun iterating => (own_iterates possible).mpr ⟨rfl, iterating⟩,
-      fun forever => (Task.WaitsForever.own forever possible).1⟩
+    exact ⟨task', transition, by rw [eq_of_mem_splits split]; exact List.mem_append_right _ List.mem_cons_self,
+      possible, rfl⟩
   all_goals first
     | (obtain ⟨_, -, key, -⟩ := choose; cases key)
     | (obtain ⟨_, -, key, -⟩ := handle; cases key)
@@ -936,6 +928,23 @@ theorem tagged_own {state : State} {tasks : List (PID × Task Term)} {finished :
        obtain ⟨_, -, key, -⟩ := unpark
        cases key)
     | cases key
+
+/-- A process's own step, of a process about to start its next turn, starts
+it, and of one waiting forever, starts waiting. -/
+theorem tagged_own {state : State} {tasks : List (PID × Task Term)} {finished : Option (Except Exception Term)}
+    {processId : PID} {event : Event} {next : Config Term} {forced : Bool} {task : Task Term}
+    (distinct : tasks.Pairwise fun entry entry' => entry.1 ≠ entry'.1)
+    (mem : (.own processId, event, next, forced) ∈ (Config.running state tasks finished false).taggedSteps)
+    (inside : (processId, task) ∈ tasks) :
+    (task.iterating = true → event.iterates processId = true) ∧
+      (task.WaitsForever → event = .request processId (.choose []) none) := by
+  obtain ⟨task', transition, here, possible, rfl⟩ := tagged_own_transition mem
+  have same : task' = task := by
+    have := (lookup_of_mem distinct here).symm.trans (lookup_of_mem distinct inside)
+    simpa using this
+  subst same
+  exact ⟨fun iterating => (own_iterates possible).mpr ⟨rfl, iterating⟩,
+    fun forever => (Task.WaitsForever.own forever possible).1⟩
 
 /-- Whether a request starts a loop's next turn with an argument `select`
 picks, as the step that answers it shows (`Lynx.Concurrent.Kernel.Event.marks`). -/
@@ -1084,36 +1093,8 @@ theorem tagged_own_task {select : Term → Bool} {state : State} {tasks : List (
     {forced : Bool}
     (mem : (.own processId, event, next, forced) ∈ (Config.running state tasks finished false).taggedSteps) :
     ∃ task, (processId, task) ∈ tasks ∧ event.marks select = task.starting select := by
-  simp only [Config.taggedSteps, Kernel.append_eq, Kernel.flatMap_eq, Kernel.map_eq, Kernel.filterMap_eq,
-    Kernel.zipIdx_eq, Task.ownTagged_eq, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filterMap,
-    Prod.mk.injEq] at mem
-  rcases mem with ((((⟨⟨before, ⟨processId', task'⟩, after⟩, split, (own | choose) | handle⟩ |
-    ⟨⟨_, _⟩, -, (link | phase) | release⟩) | ⟨⟨_, _⟩, -, unpark⟩) | ⟨_, -, key, -⟩) | ⟨_, -, key, -⟩)
-  · obtain ⟨transition, possible, keyed, rfl, -, -⟩ := own
-    simp only [Key.own.injEq] at keyed
-    subst keyed
-    exact ⟨task', by rw [eq_of_mem_splits split]; exact List.mem_append_right _ List.mem_cons_self,
-      own_marks possible⟩
-  all_goals first
-    | (obtain ⟨_, -, key, -⟩ := choose; cases key)
-    | (obtain ⟨_, -, key, -⟩ := handle; cases key)
-    | (obtain ⟨_, -, found⟩ := link
-       simp only [Option.map_eq_some_iff, Prod.mk.injEq] at found
-       obtain ⟨_, -, key, -⟩ := found
-       cases key)
-    | (split at phase
-       · simp only [List.mem_singleton, Prod.mk.injEq] at phase
-         obtain ⟨key, -⟩ := phase
-         cases key
-       · cases phase)
-    | (obtain ⟨_, -, found⟩ := release
-       simp only [Option.map_eq_some_iff, Prod.mk.injEq] at found
-       obtain ⟨_, -, key, -⟩ := found
-       cases key)
-    | (simp only [Option.map_eq_some_iff, Prod.mk.injEq] at unpark
-       obtain ⟨_, -, key, -⟩ := unpark
-       cases key)
-    | cases key
+  obtain ⟨task', transition, here, possible, rfl⟩ := tagged_own_transition mem
+  exact ⟨task', here, own_marks possible⟩
 
 /-- A process's own step starts its next turn with an argument `select`
 picks exactly when the process is about to. -/
@@ -1191,10 +1172,7 @@ theorem Shadow.step {trail : Trail} {fixed : Fixed} {computation : Result Term} 
   have distinctR : tasksR.Pairwise fun entry entry' => entry.1 ≠ entry'.1 := reachable.2.1
   have pids := pids_of_rel (first := fun entry : PID × Task Term => entry.1)
     (second := fun entry : PID × Task Term => entry.1) tasksBelow
-  have distinct : tasks.Pairwise fun entry entry' => entry.1 ≠ entry'.1 := by
-    have mapped := List.pairwise_map.mpr distinctR
-    rw [← pids] at mapped
-    exact List.pairwise_map.mp mapped
+  have distinct := distinct_of_pids pids.symm distinctR
   rcases taggedStep_below tasksBelow (Counts.Steps.above slack) normal memPath with
     ⟨next', forced', memR, belowNext, owns⟩ | ⟨processId, task, keyed, inside, forever, eventEq, -⟩
   · refine ⟨forced', next', memR, ?_⟩

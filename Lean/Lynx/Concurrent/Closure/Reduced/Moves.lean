@@ -263,16 +263,16 @@ attribute [local instance] Lynx.Term.decEqWritten Lynx.Term.hashableWritten
 attribute [local instance high] Kernel.pidBEq
 open Lynx
 
-/-- A step of another key leaves a process that does not wait as it is, or
-ends it. -/
-theorem task_kept {state : State} {tasks : List (PID × Task Term)}
+/-- A step of a key not of a process leaves it as it is, or ends every process. -/
+private theorem task_kept_apart {state : State} {tasks : List (PID × Task Term)}
     {finished : Option (Except Exception Term)} {key : Key} {event : Event} {next : Config Term}
     (fresh : (Config.running state tasks finished false).Fresh)
     (found : (Config.running state tasks finished false).stepOf key = some (event, next))
     {processId : PID} {task : Task Term} (lookup : Kernel.lookup processId tasks = some task)
-    (notWaiting : task.wait = none) (notOwn : key ≠ .own processId) :
+    (notOwn : key ≠ .own processId) (notHandle : key ≠ .handle processId)
+    (notChoose : ∀ index, key ≠ .choose processId index) :
     ∀ state' tasks' finished' exhausted', next = .running state' tasks' finished' exhausted' →
-      Kernel.lookup processId tasks' = none ∨ Kernel.lookup processId tasks' = some task := by
+      exhausted' = true ∧ tasks' = [] ∨ Kernel.lookup processId tasks' = some task := by
   intro state' tasks' finished' exhausted' same
   -- Rewriting another process's task by entries that are not the process keeps it.
   have other : ∀ {other : PID} {entries : List (PID × Task Term)}, other ≠ processId →
@@ -287,8 +287,8 @@ theorem task_kept {state : State} {tasks : List (PID × Task Term)}
     obtain ⟨task', transition, lookup', head, rfl⟩ := Config.stepOf_own found
     split at same
     · simp only [Config.running.injEq] at same
-      obtain ⟨-, rfl, -⟩ := same
-      exact .inl (by simp [Kernel.lookup_eq])
+      obtain ⟨-, rfl, -, rfl⟩ := same
+      exact .inl ⟨rfl, rfl⟩
     · simp only [Config.running.injEq] at same
       obtain ⟨-, rfl, -⟩ := same
       refine .inr (other differ fun entry mem equal => ?_)
@@ -296,47 +296,71 @@ theorem task_kept {state : State} {tasks : List (PID × Task Term)}
       · exact differ (own.symm.trans equal)
       · exact fresh.child lookup' lookup (child.symm.trans equal)
   | handle other' =>
+    have differ : other' ≠ processId := fun equal => notHandle (by rw [equal])
     obtain ⟨task', transition, lookup', head, rfl⟩ := Config.stepOf_handle found
     have pids := (Task.handle_pids (List.mem_of_head? head)).1
+    split at same
+    · simp only [Config.running.injEq] at same
+      obtain ⟨-, rfl, -, rfl⟩ := same
+      exact .inl ⟨rfl, rfl⟩
+    simp only [Config.running.injEq] at same
+    obtain ⟨-, rfl, -⟩ := same
+    exact .inr (other differ fun entry mem equal => differ ((pids entry mem).symm.trans equal))
+  | choose other' index =>
+    have differ : other' ≠ processId := fun equal => notChoose index (by rw [equal])
+    obtain ⟨task', domain, resume, value, lookup', waiting, -, -, rfl⟩ := Config.stepOf_choose found
+    simp only [Config.running.injEq] at same
+    obtain ⟨-, rfl, -⟩ := same
+    exact .inr (other differ fun entry mem equal => by
+      simp only [List.mem_singleton] at mem; subst mem; exact differ equal)
+  | _ =>
+    obtain ⟨state'', rfl⟩ := Config.stepOf_keeps rfl found
+    simp only [Config.running.injEq] at same
+    obtain ⟨-, rfl, -⟩ := same
+    exact .inr lookup
+
+/-- A step of another key leaves a process that does not wait as it is, or
+ends it. -/
+theorem task_kept {state : State} {tasks : List (PID × Task Term)}
+    {finished : Option (Except Exception Term)} {key : Key} {event : Event} {next : Config Term}
+    (fresh : (Config.running state tasks finished false).Fresh)
+    (found : (Config.running state tasks finished false).stepOf key = some (event, next))
+    {processId : PID} {task : Task Term} (lookup : Kernel.lookup processId tasks = some task)
+    (notWaiting : task.wait = none) (notOwn : key ≠ .own processId) :
+    ∀ state' tasks' finished' exhausted', next = .running state' tasks' finished' exhausted' →
+      Kernel.lookup processId tasks' = none ∨ Kernel.lookup processId tasks' = some task := by
+  intro state' tasks' finished' exhausted' same
+  by_cases handled : key = .handle processId
+  · subst handled
+    obtain ⟨task', transition, lookup', head, rfl⟩ := Config.stepOf_handle found
     split at same
     · simp only [Config.running.injEq] at same
       obtain ⟨-, rfl, -⟩ := same
       exact .inl (by simp [Kernel.lookup_eq])
     simp only [Config.running.injEq] at same
     obtain ⟨-, rfl, -⟩ := same
-    by_cases differ : other' = processId
-    · subst differ
-      rw [lookup] at lookup'
-      cases lookup'
-      obtain ⟨view, -, changed, -⟩ := Task.handle_change (List.mem_of_head? head)
-      rw [changed]
-      unfold handleChange
+    rw [lookup] at lookup'
+    cases lookup'
+    obtain ⟨view, -, changed, -⟩ := Task.handle_change (List.mem_of_head? head)
+    rw [changed]
+    unfold handleChange
+    split
+    · exact .inl (lookup_rewriteTask_remove fresh.1)
+    · obtain ⟨computation, finish, wait, loop⟩ := task
+      simp only at notWaiting
+      subst notWaiting
       split
-      · exact .inl (lookup_rewriteTask_remove fresh.1)
-      · obtain ⟨computation, finish, wait, loop⟩ := task
-        simp only at notWaiting
-        subst notWaiting
-        split
-        · rename_i h; cases h
-        · exact .inr (lookup_rewriteTask_self lookup)
-    · exact .inr (other differ fun entry mem equal => differ ((pids entry mem).symm.trans equal))
-  | choose other' index =>
+      · rename_i h; cases h
+      · exact .inr (lookup_rewriteTask_self lookup)
+  by_cases chosen : ∃ index, key = .choose processId index
+  · obtain ⟨index, rfl⟩ := chosen
     obtain ⟨task', domain, resume, value, lookup', waiting, -, -, rfl⟩ := Config.stepOf_choose found
-    simp only [Config.running.injEq] at same
-    obtain ⟨-, rfl, -⟩ := same
-    by_cases differ : other' = processId
-    · subst differ
-      rw [lookup] at lookup'
-      cases lookup'
-      rw [notWaiting] at waiting
-      cases waiting
-    · exact .inr (other differ fun entry mem equal => by
-        simp only [List.mem_singleton] at mem; subst mem; exact differ equal)
-  | _ =>
-    obtain ⟨state'', rfl⟩ := Config.stepOf_keeps rfl found
-    simp only [Config.running.injEq] at same
-    obtain ⟨-, rfl, -⟩ := same
-    exact .inr lookup
+    rw [lookup] at lookup'
+    cases lookup'
+    rw [notWaiting] at waiting
+    cases waiting
+  exact (task_kept_apart fresh found lookup notOwn handled (fun index same => chosen ⟨index, same⟩) _ _ _ _
+    same).imp (fun ⟨_, empty⟩ => by simp [empty, Kernel.lookup_eq]) id
 
 end Lynx.Concurrent.Kernel.Closure
 
@@ -2050,50 +2074,16 @@ theorem present_kept {elapsed : PID → Nat → Nat} {state : State} {tasks : Li
     (notOwn : key ≠ .own processId) (notHandle : key ≠ .handle processId)
     {state' : State} {tasks' : List (PID × Task Term)} {finished' : Option (Except Exception Term)}
     (same : next = .running state' tasks' finished' false) : ∃ task', Kernel.lookup processId tasks' = some task' := by
-  have fresh := reachable.2
-  have other : ∀ {other : PID} {entries : List (PID × Task Term)}, other ≠ processId →
-      (∀ entry ∈ entries, entry.1 ≠ processId) →
-      Kernel.lookup processId (rewriteTask other (fun _ => entries) tasks) = some task := by
-    intro other entries differ missing
-    rw [lookup_rewriteTask (Ne.symm differ) (fun _ entry mem => missing entry mem)]
-    exact lookup
-  cases key with
-  | own other' =>
-    have differ : other' ≠ processId := fun equal => notOwn (by rw [equal])
-    obtain ⟨task', transition, lookup', head, rfl⟩ := Config.stepOf_own found
-    split at same
-    · simp only [Config.running.injEq] at same
-      exact absurd same.2.2.2 (by simp)
-    · simp only [Config.running.injEq] at same
-      obtain ⟨-, rfl, -⟩ := same
-      refine ⟨task, other differ fun entry mem equal => ?_⟩
-      rcases Task.own_pids (List.mem_of_head? head) entry mem with own | ⟨child, -⟩
-      · exact differ (own.symm.trans equal)
-      · exact fresh.child lookup' lookup (child.symm.trans equal)
-  | handle other' =>
-    have differ : other' ≠ processId := fun equal => notHandle (by rw [equal])
-    obtain ⟨task', transition, lookup', head, rfl⟩ := Config.stepOf_handle found
-    have pids := (Task.handle_pids (List.mem_of_head? head)).1
-    split at same
-    · simp only [Config.running.injEq] at same
-      exact absurd same.2.2.2 (by simp)
-    simp only [Config.running.injEq] at same
-    obtain ⟨-, rfl, -⟩ := same
-    exact ⟨task, other differ fun entry mem equal => differ ((pids entry mem).symm.trans equal)⟩
-  | choose other' index =>
+  by_cases chosen : ∃ index, key = .choose processId index
+  · obtain ⟨index, rfl⟩ := chosen
     obtain ⟨task', domain, resume, value, lookup', waiting, -, -, rfl⟩ := Config.stepOf_choose found
     simp only [Config.running.injEq] at same
     obtain ⟨-, rfl, -⟩ := same
-    by_cases differ : other' = processId
-    · subst differ
-      exact ⟨_, lookup_rewriteTask_self lookup'⟩
-    · exact ⟨task, other differ fun entry mem equal => by
-        simp only [List.mem_singleton] at mem; subst mem; exact differ equal⟩
-  | _ =>
-    obtain ⟨state'', rfl⟩ := Config.stepOf_keeps rfl found
-    simp only [Config.running.injEq] at same
-    obtain ⟨-, rfl, -⟩ := same
-    exact ⟨task, lookup⟩
+    exact ⟨_, lookup_rewriteTask_self lookup'⟩
+  rcases task_kept_apart reachable.2 found lookup notOwn notHandle (fun index same => chosen ⟨index, same⟩) _ _ _ _
+    same with ⟨exhausted, -⟩ | kept
+  · cases exhausted
+  · exact ⟨task, kept⟩
 
 /-- Whether a configuration runs a process. -/
 def _root_.Lynx.Concurrent.Kernel.Config.Runs (config : Config Term) (processId : PID) : Prop :=
@@ -3161,53 +3151,8 @@ theorem task_kept_other {elapsed : PID → Nat → Nat} {state : State} {tasks :
     ∀ state' tasks' finished' exhausted', next = .running state' tasks' finished' exhausted' →
       Kernel.lookup processId tasks' = none ∨ Kernel.lookup processId tasks' = some task := by
   intro state' tasks' finished' exhausted' same
-  have fresh := reachable.2
-  -- Rewriting another process's task by entries that are not the process keeps it.
-  have other : ∀ {other : PID} {entries : List (PID × Task Term)}, other ≠ processId →
-      (∀ entry ∈ entries, entry.1 ≠ processId) →
-      Kernel.lookup processId (rewriteTask other (fun _ => entries) tasks) = some task := by
-    intro other entries differ missing
-    rw [lookup_rewriteTask (Ne.symm differ) (fun _ entry mem => missing entry mem)]
-    exact lookup
-  cases key with
-  | own other' =>
-    have differ : other' ≠ processId := fun equal => notOwn (by rw [equal])
-    obtain ⟨task', transition, lookup', head, rfl⟩ := Config.stepOf_own found
-    split at same
-    · simp only [Config.running.injEq] at same
-      obtain ⟨-, rfl, -⟩ := same
-      exact .inl (by simp [Kernel.lookup_eq])
-    · simp only [Config.running.injEq] at same
-      obtain ⟨-, rfl, -⟩ := same
-      refine .inr (other differ fun entry mem equal => ?_)
-      rcases Task.own_pids (List.mem_of_head? head) entry mem with own | ⟨child, -⟩
-      · exact differ (own.symm.trans equal)
-      · exact fresh.child lookup' lookup (child.symm.trans equal)
-  | handle other' =>
-    obtain ⟨task', transition, lookup', head, rfl⟩ := Config.stepOf_handle found
-    have pids := (Task.handle_pids (List.mem_of_head? head)).1
-    split at same
-    · simp only [Config.running.injEq] at same
-      obtain ⟨-, rfl, -⟩ := same
-      exact .inl (by simp [Kernel.lookup_eq])
-    simp only [Config.running.injEq] at same
-    obtain ⟨-, rfl, -⟩ := same
-    by_cases differ : other' = processId
-    · exact absurd (by rw [differ]) notHandle
-    · exact .inr (other differ fun entry mem equal => differ ((pids entry mem).symm.trans equal))
-  | choose other' index =>
-    obtain ⟨task', domain, resume, value, lookup', waiting, -, -, rfl⟩ := Config.stepOf_choose found
-    simp only [Config.running.injEq] at same
-    obtain ⟨-, rfl, -⟩ := same
-    by_cases differ : other' = processId
-    · exact absurd (by rw [differ]) (notChoose index)
-    · exact .inr (other differ fun entry mem equal => by
-        simp only [List.mem_singleton] at mem; subst mem; exact differ equal)
-  | _ =>
-    obtain ⟨state'', rfl⟩ := Config.stepOf_keeps rfl found
-    simp only [Config.running.injEq] at same
-    obtain ⟨-, rfl, -⟩ := same
-    exact .inr lookup
+  exact (task_kept_apart reachable.2 found lookup notOwn notHandle notChoose _ _ _ _ same).imp
+    (fun ⟨_, empty⟩ => by simp [empty, Kernel.lookup_eq]) id
 
 /-- A process that does not wait keeps its task through forced steps pending,
 none of them its own step. -/
