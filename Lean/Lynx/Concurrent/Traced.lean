@@ -1523,26 +1523,26 @@ theorem messages_shape {query : Request} {self target : PID} {message : Term}
     exact .inr (.inr ⟨_, _, _, same⟩)
   · cases sends
 
-/-- A message an event delivers was sent by an own event of some process,
-whose guarantee held at its own history before it, which takes in every own
-event of that process before the delivering one. -/
+/-- A message an event delivers to a process was sent to it by an own event
+of some process, whose guarantee held at its own history before it, which
+takes in every own event of that process before the delivering one. -/
 theorem delivered_by {g : Guarantee} {past later earlier : List Event} {delivering : Event}
     (valid : ∀ pid, g.Valid pid (ownHistory pid past)) (split : past = later ++ delivering :: earlier)
     {target : PID} {message : Term} (delivers : delivering.Delivers target message) :
     ∃ sender event before, g.holds sender before event ∧ Sends sender event message ∧
-      event ∈ delivering.own sender ∧ (before = ownHistory sender earlier ∨
+      event.Delivers target message ∧ event ∈ delivering.own sender ∧ (before = ownHistory sender earlier ∨
         ∃ query reply, before = .request sender query reply :: ownHistory sender earlier) := by
   cases delivering with
   | send sender receiver sent =>
-    obtain ⟨-, rfl⟩ := delivers
+    obtain ⟨same, rfl⟩ := delivers
     have holds := Guarantee.at_split (valid sender) split
     simp only [Event.own, beq_self_eq_true, ite_true, Guarantee.Holds] at holds
-    exact ⟨sender, _, _, holds.1, .inl ⟨_, rfl⟩, by simp [Event.own], .inl rfl⟩
+    exact ⟨sender, _, _, holds.1, .inl ⟨_, rfl⟩, ⟨same, rfl⟩, by simp [Event.own], .inl rfl⟩
   | monitorSend sender receiver alias reference sent =>
-    obtain ⟨-, rfl⟩ := delivers
+    obtain ⟨same, rfl⟩ := delivers
     have holds := Guarantee.at_split (valid sender) split
     simp only [Event.own, beq_self_eq_true, ite_true, Guarantee.Holds] at holds
-    exact ⟨sender, _, _, holds.2.1, .inl ⟨_, rfl⟩, by simp [Event.own], .inr ⟨_, _, rfl⟩⟩
+    exact ⟨sender, _, _, holds.2.1, .inl ⟨_, rfl⟩, ⟨same, rfl⟩, by simp [Event.own], .inr ⟨_, _, rfl⟩⟩
   | request sender query reply =>
     cases reply with
     | none => cases delivers
@@ -1551,7 +1551,7 @@ theorem delivered_by {g : Guarantee} {past later earlier : List Event} {deliveri
       have holds := Guarantee.at_split (valid sender) split
       simp only [Event.own, beq_self_eq_true, awaits, Bool.not_false, Bool.and_self, ite_true,
         Guarantee.Holds] at holds
-      exact ⟨sender, _, _, holds.1, .inr ⟨_, _, _, rfl, delivers⟩, by simp [Event.own, awaits], .inl rfl⟩
+      exact ⟨sender, _, _, holds.1, .inr ⟨_, _, _, rfl, delivers⟩, delivers, by simp [Event.own, awaits], .inl rfl⟩
   | _ => cases delivers
 
 /-- A receive in a process's own history is an event of the run. -/
@@ -1656,8 +1656,8 @@ theorem own_occurs {self : PID} {past later earlier : List Event} {global event 
   simp
 
 /-- A message a process received, other than an exit or monitor message, was
-sent by an event of some process, which occurs in its own history at the same
-point of the run and satisfies its guarantee there. -/
+sent to it by an event of some process, which occurs in its own history at
+the same point of the run and satisfies its guarantee there. -/
 theorem received_from {g : Guarantee} {past before : List Event} {self : PID} {sender : Sender} {message : Term}
     (valid : ∀ pid, g.Valid pid (ownHistory pid past)) (causal : Causal past)
     (occurs : Occurs (ownHistory self past) (.receive self sender message) before)
@@ -1665,16 +1665,16 @@ theorem received_from {g : Guarantee} {past before : List Event} {self : PID} {s
     (unmonitored : ∀ reference source reason,
       message ≠ .tuple #[.atom "DOWN", .reference reference, .atom "process", .pid source, reason]) :
     ∃ source event before', Occurs (ownHistory source past) event before' ∧ g.holds source before' event ∧
-      Sends source event message := by
+      Sends source event message ∧ event.Delivers self message := by
   obtain ⟨front, same⟩ := occurs
   obtain ⟨later, earlier, split⟩ := receive_split (same ▸ List.mem_append_right front (.head _) :
     .receive self sender message ∈ ownHistory self past)
   obtain ⟨later', delivering, earlier', rfl, delivers⟩ := received_delivered causal split plain unmonitored
   have split' : past = (later ++ .receive self sender message :: later') ++ delivering :: earlier' := by
     rw [split]; simp
-  obtain ⟨source, event, -, -, sends, own, -⟩ := delivered_by valid split' delivers
+  obtain ⟨source, event, -, -, sends, delivered, own, -⟩ := delivered_by valid split' delivers
   obtain ⟨before', found⟩ := own_occurs split' own
-  exact ⟨source, event, before', found, (valid source).holds found, sends⟩
+  exact ⟨source, event, before', found, (valid source).holds found, sends, delivered⟩
 
 /-! ### What histories hold
 

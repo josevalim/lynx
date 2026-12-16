@@ -1266,30 +1266,6 @@ theorem CarriedOnly.cons {self : PID} {holds : Term → Prop} {event : Event} {h
   carriedOnly_cons.mpr ⟨fun _ carries => by
     rcases carries with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, -⟩ <;> simp [carriesState] at quiet, only⟩
 
-/-- The state a client last carried at a point of a run was carried by an
-event of its own history. -/
-theorem clientCarried_occurs {self : PID} {state : Term} {past : List Event}
-    (found : clientCarried self past = some state) :
-    ∃ event before, Occurs (ownHistory self past) event before ∧ Carries self event state := by
-  have split : ∃ later event earlier, past = later ++ event :: earlier ∧ Carries self event state := by
-    fun_induction clientCarried self past
-    all_goals first
-      | (cases found; done)
-      | (rename_i ih
-         obtain ⟨later, event, earlier, rfl, carries⟩ := ih found
-         exact ⟨_ :: later, event, earlier, rfl, carries⟩)
-      | (simp only [Option.some.injEq] at found
-         subst found
-         rename_i same
-         rw [Concurrent.Kernel.pidEq_iff] at same
-         subst same
-         first
-           | exact ⟨[], _, _, rfl, .inl ⟨_, _, _, rfl⟩⟩
-           | exact ⟨[], _, _, rfl, .inr ⟨_, _, rfl, rfl⟩⟩)
-  obtain ⟨later, event, earlier, split, carries⟩ := split
-  obtain ⟨before, occurs⟩ := own_occurs split (by rw [carries.own]; exact List.mem_singleton_self _)
-  exact ⟨event, before, occurs, carries⟩
-
 /-- A client last carried the state its last event carries. -/
 theorem clientCarried_cons_carries {self : PID} {event : Event} {history : List Event} {state : Term}
     (carries : Carries self event state) : clientCarried self (event :: history) = some state := by
@@ -1372,6 +1348,37 @@ theorem clientCarried_ownHistory (self : PID) :
     · rw [clientCarried_cons_other fun state found => carries ⟨state, found⟩,
         clientCarried_append_other fun found mem state carried =>
           carries ⟨state, carries_own (List.mem_reverse.mp mem) carried⟩, clientCarried_ownHistory self past]
+
+/-- The state a client last carried was carried by an event of its own
+history after which none carried a state. -/
+theorem clientCarried_last {self : PID} {state : Term} {past : List Event}
+    (found : clientCarried self past = some state) :
+    ∃ later event before, ownHistory self past = later ++ event :: before ∧ Carries self event state ∧
+      ∀ other ∈ later, ∀ state', ¬Carries self other state' := by
+  rw [← clientCarried_ownHistory] at found
+  generalize ownHistory self past = history at found ⊢
+  induction history with
+  | nil => cases found
+  | cons event history ih =>
+    by_cases carries : ∃ state', Carries self event state'
+    · obtain ⟨state', carries⟩ := carries
+      rw [clientCarried_cons_carries carries] at found
+      cases found
+      exact ⟨[], event, history, rfl, carries, fun _ mem => absurd mem List.not_mem_nil⟩
+    · rw [clientCarried_cons_other fun state' found => carries ⟨state', found⟩] at found
+      obtain ⟨later, event', before, rfl, carried, uncarried⟩ := ih found
+      refine ⟨event :: later, event', before, rfl, carried, fun other mem state' found' => ?_⟩
+      rcases List.mem_cons.mp mem with rfl | mem
+      · exact carries ⟨state', found'⟩
+      · exact uncarried other mem state' found'
+
+/-- The state a client last carried at a point of a run was carried by an
+event of its own history. -/
+theorem clientCarried_occurs {self : PID} {state : Term} {past : List Event}
+    (found : clientCarried self past = some state) :
+    ∃ event before, Occurs (ownHistory self past) event before ∧ Carries self event state :=
+  let ⟨later, event, before, split, carries, _⟩ := clientCarried_last found
+  ⟨event, before, ⟨later, split⟩, carries⟩
 
 end Lynx.Concurrent.Always.Client
 
@@ -1602,7 +1609,7 @@ theorem Guarantee.ofSends_received {sends carries iterates : PID → List Event 
     (plain : ¬RuntimeMade message) :
     ∃ source event before', Occurs (ownHistory source past) event before' ∧ Sends source event message ∧
       sends source before' message :=
-  let ⟨source, event, before', found, holds, sent⟩ := received_from valid causal occurs
+  let ⟨source, event, before', found, holds, sent, _⟩ := received_from valid causal occurs
     (fun source reason same => plain (.inl ⟨source, reason, same⟩))
     fun reference source reason same => plain (.inr (.inl ⟨reference, source, reason, same⟩))
   ⟨source, event, before', found, sent, holds.1 _ sent plain⟩
