@@ -1215,9 +1215,14 @@ private def serveWorker : IO UInt32 := do
   Lean.initSearchPath (← Lean.findSysroot)
   let stdin ← IO.getStdin
   let request ← stdin.getLine
-  let _ ← IO.asTask (prio := .dedicated) do
-    let _ ← stdin.getLine
-    (IO.Process.forceExit 1 : IO Unit)
+  -- No stdin watchdog: a blocking `getLine` on the standard stream holds glibc's
+  -- stdin FILE lock for as long as it waits, and the exit-time `_IO_flush_all`
+  -- waits on that very lock. When the watchdog's `getLine` wins the race against
+  -- the response path — it did on every GitHub-hosted runner we tried — a worker
+  -- that finishes its request blocks in `exit()` forever (the watcher in `read`
+  -- holds `_IO_stdfile_0_lock`, `_IO_cleanup` waits on it), the runner waits on
+  -- the worker, and every law hangs. A parent that dies mid-request now leaves
+  -- an orphan worker for process cleanup to collect instead.
   let response ← try
       let result ← work (← IO.ofExcept (Json.parse request))
       pure (Json.mkObj [("status", toJson "ok"), ("result", result)])
