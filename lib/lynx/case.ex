@@ -1039,7 +1039,22 @@ defmodule Lynx.Case do
   sends once per turn, a proof counts them with `Counted`. A process's
   receipts are in its own history (`Lynx.Concurrent.Always.receivedCount_ownHistory`),
   and when the guarantees say only one process sends a kind of message, so
-  are the deliveries (`Lynx.Concurrent.Always.deliveredCount_le_ownHistory`).
+  are the deliveries (`Lynx.Concurrent.Always.deliveredCount_le_ownHistory`),
+  or, summed, when only some processes do
+  (`Lynx.Concurrent.Always.deliveredCount_le_ownHistories`).
+
+  Counting at the last point of a run is not always enough. When a message
+  names neither its sender nor what it answers, such as a release any
+  client may send, a proof argues over the points of the run, by induction
+  on the length of each point's history. Every earlier point is the end of
+  a trace too (`Lynx.Concurrent.Trace.prefix`), and is counted
+  (`Lynx.Concurrent.Trace.counted`), given the trace `of_traced` passes to
+  the law's checks. At a point where a message other than an `EXIT` or
+  `DOWN` was received, `Lynx.Concurrent.Always.received_delivered` finds,
+  given causality, the earlier event that delivered it, and
+  `Lynx.Concurrent.Always.delivered_by` the event of the sender's own
+  history that sent it, what its guarantee said there, and the sender's own
+  history before it.
 
   A client whose state changes in the middle of a turn, before it sends
   what depends on the change, records it with `Lynx.Client.update/1`, so
