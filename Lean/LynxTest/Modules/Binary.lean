@@ -141,14 +141,13 @@ theorem match_first_occurrence (after : List UInt8) (n : Nat) :
   ⟨Erlang.binary.match_first 61 [107, 118] after (by decide),
     Erlang.binary.match_absent 61 _ (by simp), rfl⟩
 
-/-- A global split by one byte always returns, with no part longer than the
-subject, so the empty binary splits into empty parts only. -/
-theorem split_global_empty_parts :
-    ∃ parts : List (List UInt8),
-      Erlang.binary.«split/3» (Binary.binary []) (Binary.binary [38]) (Term.list [.atom "global"]) =
-        .ok (Term.list (parts.map Binary.binary)) ∧ ∀ part ∈ parts, part = [] := by
-  obtain ⟨parts, split, short⟩ := Erlang.binary.split_global_parts 38 []
-  exact ⟨parts, split, fun part member => List.eq_nil_of_length_eq_zero (Nat.le_zero.mp (short part member))⟩
+/-- A global split gives back the parts between the separators when no part
+holds the separator, whatever the parts are. -/
+theorem split_global_between (before after : List UInt8) (clean : 38 ∉ before) (clean' : 38 ∉ after) :
+    Erlang.binary.«split/3» (Binary.binary (before ++ 38 :: after)) (Binary.binary [38])
+        (Term.list [.atom "global"]) = .ok (Term.list [Binary.binary before, Binary.binary after]) := by
+  have := Erlang.binary.split_global_intercalate 38 [before, after] (by simp) (by simp [clean, clean'])
+  simpa [List.intercalate, Binary.binary] using this
 
 /-- `last/1` and `at/2` read a byte whatever the bytes around it, and an index
 at the size is out of range. -/

@@ -712,12 +712,6 @@ variable {a b c : Term}
 theorem compare_eq_symm (equal : compare (fuel a b) a b = .eq) : compare (fuel b a) b a = .eq :=
   Std.OrientedCmp.eq_symm (cmp := fun a b => compare (fuel a b) a b) equal
 
-theorem compare_gt_iff_lt : compare (fuel a b) a b = .gt ↔ compare (fuel b a) b a = .lt :=
-  Std.OrientedCmp.gt_iff_lt (cmp := fun a b => compare (fuel a b) a b)
-
-theorem compare_lt_of_gt (greater : compare (fuel a b) a b = .gt) : compare (fuel b a) b a = .lt :=
-  Std.OrientedCmp.lt_of_gt (cmp := fun a b => compare (fuel a b) a b) greater
-
 theorem compare_gt_of_lt (less : compare (fuel a b) a b = .lt) : compare (fuel b a) b a = .gt :=
   Std.OrientedCmp.gt_of_lt (cmp := fun a b => compare (fuel a b) a b) less
 
@@ -737,14 +731,6 @@ theorem compare_isLE_trans (first : (compare (fuel a b) a b).isLE) (second : (co
     (compare (fuel a c) a c).isLE :=
   Std.TransCmp.isLE_trans (cmp := fun a b => compare (fuel a b) a b) first second
 
-theorem compare_lt_of_eq_of_lt (first : compare (fuel a b) a b = .eq) (second : compare (fuel b c) b c = .lt) :
-    compare (fuel a c) a c = .lt :=
-  Std.TransCmp.lt_of_eq_of_lt (cmp := fun a b => compare (fuel a b) a b) first second
-
-theorem compare_lt_of_lt_of_eq (first : compare (fuel a b) a b = .lt) (second : compare (fuel b c) b c = .eq) :
-    compare (fuel a c) a c = .lt :=
-  Std.TransCmp.lt_of_lt_of_eq (cmp := fun a b => compare (fuel a b) a b) first second
-
 theorem compare_lt_of_isLE_of_lt (first : (compare (fuel a b) a b).isLE) (second : compare (fuel b c) b c = .lt) :
     compare (fuel a c) a c = .lt :=
   Std.TransCmp.lt_of_isLE_of_lt (cmp := fun a b => compare (fuel a b) a b) first second
@@ -757,61 +743,12 @@ theorem compare_gt_of_eq_of_gt (first : compare (fuel a b) a b = .eq) (second : 
     compare (fuel a c) a c = .gt :=
   Std.TransCmp.gt_of_eq_of_gt (cmp := fun a b => compare (fuel a b) a b) first second
 
-theorem compare_congr_left (equal : compare (fuel a b) a b = .eq) :
-    compare (fuel a c) a c = compare (fuel b c) b c :=
-  Std.TransCmp.congr_left (cmp := fun a b => compare (fuel a b) a b) equal
-
 theorem compareExact_eq_symm (equal : compareExact (fuel a b) a b = .eq) : compareExact (fuel b a) b a = .eq :=
   Std.OrientedCmp.eq_symm (cmp := fun a b => compareExact (fuel a b) a b) equal
-
-theorem compareExact_gt_iff_lt : compareExact (fuel a b) a b = .gt ↔ compareExact (fuel b a) b a = .lt :=
-  Std.OrientedCmp.gt_iff_lt (cmp := fun a b => compareExact (fuel a b) a b)
-
-theorem compareExact_lt_of_gt (greater : compareExact (fuel a b) a b = .gt) : compareExact (fuel b a) b a = .lt :=
-  Std.OrientedCmp.lt_of_gt (cmp := fun a b => compareExact (fuel a b) a b) greater
-
-theorem compareExact_gt_of_lt (less : compareExact (fuel a b) a b = .lt) : compareExact (fuel b a) b a = .gt :=
-  Std.OrientedCmp.gt_of_lt (cmp := fun a b => compareExact (fuel a b) a b) less
 
 theorem compareExact_eq_trans (first : compareExact (fuel a b) a b = .eq) (second : compareExact (fuel b c) b c = .eq) :
     compareExact (fuel a c) a c = .eq :=
   Std.TransCmp.eq_trans (cmp := fun a b => compareExact (fuel a b) a b) first second
-
-theorem compareExact_lt_trans (first : compareExact (fuel a b) a b = .lt) (second : compareExact (fuel b c) b c = .lt) :
-    compareExact (fuel a c) a c = .lt :=
-  Std.TransCmp.lt_trans (cmp := fun a b => compareExact (fuel a b) a b) first second
-
-theorem compareExact_gt_trans (first : compareExact (fuel a b) a b = .gt) (second : compareExact (fuel b c) b c = .gt) :
-    compareExact (fuel a c) a c = .gt :=
-  Std.TransCmp.gt_trans (cmp := fun a b => compareExact (fuel a b) a b) first second
-
-theorem compareExact_isLE_trans (first : (compareExact (fuel a b) a b).isLE) (second : (compareExact (fuel b c) b c).isLE) :
-    (compareExact (fuel a c) a c).isLE :=
-  Std.TransCmp.isLE_trans (cmp := fun a b => compareExact (fuel a b) a b) first second
-
-theorem compareExact_lt_of_eq_of_lt (first : compareExact (fuel a b) a b = .eq) (second : compareExact (fuel b c) b c = .lt) :
-    compareExact (fuel a c) a c = .lt :=
-  Std.TransCmp.lt_of_eq_of_lt (cmp := fun a b => compareExact (fuel a b) a b) first second
-
-theorem compareExact_lt_of_lt_of_eq (first : compareExact (fuel a b) a b = .lt) (second : compareExact (fuel b c) b c = .eq) :
-    compareExact (fuel a c) a c = .lt :=
-  Std.TransCmp.lt_of_lt_of_eq (cmp := fun a b => compareExact (fuel a b) a b) first second
-
-theorem compareExact_lt_of_isLE_of_lt (first : (compareExact (fuel a b) a b).isLE) (second : compareExact (fuel b c) b c = .lt) :
-    compareExact (fuel a c) a c = .lt :=
-  Std.TransCmp.lt_of_isLE_of_lt (cmp := fun a b => compareExact (fuel a b) a b) first second
-
-theorem compareExact_lt_of_lt_of_isLE (first : compareExact (fuel a b) a b = .lt) (second : (compareExact (fuel b c) b c).isLE) :
-    compareExact (fuel a c) a c = .lt :=
-  Std.TransCmp.lt_of_lt_of_isLE (cmp := fun a b => compareExact (fuel a b) a b) first second
-
-theorem compareExact_gt_of_eq_of_gt (first : compareExact (fuel a b) a b = .eq) (second : compareExact (fuel b c) b c = .gt) :
-    compareExact (fuel a c) a c = .gt :=
-  Std.TransCmp.gt_of_eq_of_gt (cmp := fun a b => compareExact (fuel a b) a b) first second
-
-theorem compareExact_congr_left (equal : compareExact (fuel a b) a b = .eq) :
-    compareExact (fuel a c) a c = compareExact (fuel b c) b c :=
-  Std.TransCmp.congr_left (cmp := fun a b => compareExact (fuel a b) a b) equal
 
 end
 
@@ -820,10 +757,6 @@ end
 
 @[simp] theorem compare_self (a : Term) : compare (fuel a a) a a = .eq :=
   Std.ReflCmp.compare_self (cmp := fun a b => compare (fuel a b) a b)
-
-theorem compareExact_swap (a b : Term) :
-    compareExact (fuel a b) a b = (compareExact (fuel b a) b a).swap :=
-  Std.OrientedCmp.eq_swap (cmp := fun a b => compareExact (fuel a b) a b)
 
 theorem compare_swap (a b : Term) : compare (fuel a b) a b = (compare (fuel b a) b a).swap :=
   Std.OrientedCmp.eq_swap (cmp := fun a b => compare (fuel a b) a b)
