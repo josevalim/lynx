@@ -1115,12 +1115,6 @@ private theorem _root_.Lynx.Concurrent.Kernel.State.Grows.sent {state next : Sta
     by_cases same : destination = target <;> by_cases carried : p message <;> simp [same, carried, Signal.carries]
 
 omit plain in
-private theorem _root_.Lynx.Concurrent.Kernel.State.Moves.quiet_of {state next : State} {event : Event}
-    (grows : state.Grows p next fun target => if event.delivering p target then 1 else 0)
-    (quiet : ∀ target, event.receiving p target = false) : state.Moves p next event :=
-  State.Moves.of_delivers grows quiet
-
-omit plain in
 private theorem _root_.Lynx.Concurrent.Kernel.State.Grows.returned {γ α : Type} (finish : Except Exception γ → Option (Except Exception α))
     (event : Event) (state : State) (processId : PID) (reason : Term) (result : Except Exception γ) :
     state.Grows p (Task.returned finish event state processId reason result).state fun _ => 0 :=

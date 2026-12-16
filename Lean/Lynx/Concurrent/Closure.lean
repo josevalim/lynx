@@ -1341,10 +1341,6 @@ theorem ghosts_sound {elapsed : PID → Nat → Nat} (ignores : ∀ processId pr
       simp only [Task.replay, Task.child] at chooses ⊢
       rwa [choosesNone_loop] at chooses
 
-/-- Without groups there are no ghosts, which are alike. -/
-public theorem ghostsAlike_nil (computation : Result Term) (time : Nat → Nat) : GhostsAlike computation time [] := by
-  simp [GhostsAlike, ghostsFor]
-
 /-- A closed program accepts every configuration its runs reach, whatever
 turns its loops take, when its first processes are their own renamings for any
 renaming that fixes what they allocated before starting to run and permutes

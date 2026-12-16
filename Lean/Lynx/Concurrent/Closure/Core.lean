@@ -2242,16 +2242,11 @@ theorem replayAll_rename (elapsed : PID → Nat → Nat) (ignores : ∀ processI
         (fun input mem => erased input (List.mem_cons_of_mem _ mem)) spawnedRest
       exact replay_rename elapsed ignores ρ previous input child (erased input List.mem_cons_self) fits'.1
 
-/-- Mapping an option in `Id`. -/
-theorem option_idRun_mapM {α β : Type} {f : α → Id β} : ∀ {o : Option α}, (o.mapM f).run = o.map (f · |>.run)
-  | none => rfl
-  | some _ => rfl
-
 /-- The processes of a key renamed. -/
 theorem rename_tasks (ρ : Renaming) (key : Canonical.Key) : (Canonical.rename ρ key).tasks =
     key.tasks.map fun (processId, history?) => (ρ.name processId, history?.map fun (origin, inputs) =>
       (ρ.name origin, (inputs.filter (· != .wait (.choose []))).map (renameInput ρ))) := by
-  simp only [Canonical.rename, Canonical.key, Id.run_bind, Id.run_pure, List.idRun_mapM, option_idRun_mapM]
+  simp only [Canonical.rename, Canonical.key, Id.run_bind, Id.run_pure, List.idRun_mapM, Canonical.option_idRun_mapM]
   rfl
 
 /-- The state of a key renamed, sorted again. -/
@@ -2325,7 +2320,7 @@ theorem rename_finished (ρ : Renaming) (key : Canonical.Key) :
   have same : (Canonical.rename ρ key).finished = key.finished.map fun
       | .ok value => .ok (value.rename ρ)
       | .error raised => .error (ρ.exception raised) := by
-    simp only [Canonical.rename, Canonical.key, Id.run_bind, Id.run_pure, option_idRun_mapM]
+    simp only [Canonical.rename, Canonical.key, Id.run_bind, Id.run_pure, Canonical.option_idRun_mapM]
     congr 1
     funext result
     cases result <;> simp [Canonical.term_ofRenaming, Canonical.exception_ofRenaming]
@@ -3502,7 +3497,7 @@ theorem rename_ofMemo {ρ : Renaming} {state state' : State} {tasks tasks' : Lis
       simp [renameHistory, eraseHistory, eraseInputs_filterMap, renameHistory_filterMap]
   have finishedEq : (Canonical.rename ρ (Canonical.Key.ofMemo (MemoKey.of state tasks hist finished exhausted))).finished =
       finished' := by
-    simp only [Canonical.rename, Canonical.key, Id.run_bind, Id.run_pure, option_idRun_mapM, Canonical.Key.ofMemo,
+    simp only [Canonical.rename, Canonical.key, Id.run_bind, Id.run_pure, Canonical.option_idRun_mapM, Canonical.Key.ofMemo,
       MemoKey.of]
     cases finishes with
     | none => rfl
@@ -4174,18 +4169,10 @@ theorem eraseTurns_renameInput (ρ : Renaming) (input : Input) :
     (renameInput ρ input).eraseTurns = renameInput ρ input := by
   cases input <;> rfl
 
-theorem mem_of_lookup {β : Type u} : ∀ {l : List (PID × β)} {processId : PID} {value : β},
-    l.lookup processId = some value → (processId, value) ∈ l
-  | [], _, _, found => by simp at found
-  | (p, x) :: rest, processId, value, found => by
-    simp only [List.lookup_cons] at found
-    split at found
-    · rename_i same
-      simp only [beq_iff_eq] at same
-      subst same
-      cases found
-      exact List.mem_cons_self
-    · exact List.mem_cons_of_mem _ (mem_of_lookup found)
+theorem mem_of_lookup {β : Type u} {l : List (PID × β)} {processId : PID} {value : β}
+    (found : l.lookup processId = some value) : (processId, value) ∈ l := by
+  obtain ⟨_, _, rfl, -⟩ := List.lookup_eq_some_iff.mp found
+  simp
 
 theorem HistRel.mono {ρ : Renaming} {alive alive' : PID → Prop} {hist hist' : Hist}
     (related : HistRel ρ alive hist hist') (sub : ∀ processId, alive' processId → alive processId) :
@@ -5125,7 +5112,7 @@ theorem rename_withTasks (ρ : Renaming) (key : Canonical.Key) (tasks : List (PI
     Canonical.rename ρ { key with tasks := tasks } = { Canonical.rename ρ key with tasks := (tasks.map
       fun (processId, history?) => (ρ.name processId, history?.map fun (origin, inputs) =>
         (ρ.name origin, (inputs.filter (· != .wait (.choose []))).map (renameInput ρ)))) } := by
-  simp only [Canonical.rename, Canonical.key, Id.run_bind, Id.run_pure, List.idRun_mapM, option_idRun_mapM]
+  simp only [Canonical.rename, Canonical.key, Id.run_bind, Id.run_pure, List.idRun_mapM, Canonical.option_idRun_mapM]
   rfl
 
 /-- The key of a configuration, its tasks in pid order, renames back to the
@@ -5451,19 +5438,6 @@ theorem entryOf_task (elapsed : PID → Nat → Nat) (roots : List (PID × Task 
             exact ⟨_, rooted, by simp⟩
           · obtain ⟨root, foundRoot, member⟩ := entryOf_task elapsed roots rested inside
             exact ⟨root, foundRoot, by simp only [List.map_cons, List.mem_cons]; exact .inr member⟩
-
-attribute [local instance high] Kernel.pidBEq in
-theorem mem_of_kernelLookup {β : Type _} {processId : PID} {value : β} :
-    ∀ {entries : List (PID × β)}, Kernel.lookup processId entries = some value → (processId, value) ∈ entries
-  | [], found => by simp [Kernel.lookup_eq] at found
-  | (key, value') :: rest, found => by
-      by_cases same : processId = key
-      · subst same
-        simp only [Kernel.lookup_eq, List.lookup_cons, beq_self_eq_true, Option.some.injEq] at found
-        subst found; simp
-      · have differ : (processId == key) = false := by simp [same]
-        simp only [Kernel.lookup_eq, List.lookup_cons, differ] at found
-        exact List.mem_cons_of_mem _ (mem_of_kernelLookup (by simpa [Kernel.lookup_eq] using found))
 
 /-- A configuration's process asking to choose from no values is seen as such. -/
 theorem choosesNoneAt_of_mem {state : State} {tasks : List (PID × Task Term)}
@@ -5926,9 +5900,9 @@ theorem Tracks.forced {elapsed : PID → Nat → Nat} {rootsR : List (PID × Tas
   obtain ⟨taskD, insideD⟩ : ∃ taskD, (processD, taskD) ∈ tasksD := by
     rcases kindD with rfl | rfl
     · obtain ⟨task, transition, lookup, -, -⟩ := Config.stepOf_own (Config.stepOf_of_tagged distinctD memD)
-      exact ⟨task, mem_of_kernelLookup lookup⟩
+      exact ⟨task, Kernel.mem_of_lookup lookup⟩
     · obtain ⟨task, transition, lookup, -, -⟩ := Config.stepOf_handle (Config.stepOf_of_tagged distinctD memD)
-      exact ⟨task, mem_of_kernelLookup lookup⟩
+      exact ⟨task, Kernel.mem_of_lookup lookup⟩
   have notForever : ∀ task, (ρ.name processD, task) ∈ tasks → ¬ task.WaitsForever := by
     intro task inside forever
     obtain ⟨⟨processX, taskX⟩, insideX, sameX, -⟩ := ListRel.mem tracks.below _ inside

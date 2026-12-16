@@ -382,20 +382,6 @@ theorem own_ne_nil_congr {state state' : State} {processId : PID} {task : Task T
   | error exception => cases exception <;> simp [Task.own]
   | _ => simp [Task.own]
 
-theorem mem_of_klookup {β : Type _} {processId : PID} {value : β} :
-    ∀ {entries : List (PID × β)}, Kernel.lookup processId entries = some value → (processId, value) ∈ entries
-  | [], found => by simp [Kernel.lookup_eq] at found
-  | (key, value') :: rest, found => by
-      simp only [Kernel.lookup_eq, List.lookup_cons] at found
-      split at found
-      · rename_i same
-        simp only [Option.some.injEq] at found
-        subst found
-        have same' : processId = key := (Kernel.pidEq_iff _ _).mp same
-        subst same'
-        exact List.mem_cons_self
-      · exact List.mem_cons_of_mem _ (mem_of_klookup (by simpa [Kernel.lookup_eq] using found))
-
 theorem klookup_of_mem {β : Type _} {tasks : List (PID × β)} {processId : PID} {value : β}
     (distinct : tasks.Pairwise fun entry entry' => entry.1 ≠ entry'.1) (mem : (processId, value) ∈ tasks) :
     Kernel.lookup processId tasks = some value := by
@@ -588,7 +574,7 @@ theorem Able.enables {config : Config Term} {actor : Actor} (able : Able config 
     rcases able with ⟨process, exiting, found, exits, left⟩ | ⟨process, found, live, dying⟩
     rotate_left
     · -- A process ending owning tables deletes one, or ends once it owns none.
-      have recorded : (processId, process) ∈ state.processes := mem_of_klookup found
+      have recorded : (processId, process) ∈ state.processes := Kernel.mem_of_lookup found
       obtain ⟨reason, dying⟩ := Option.isSome_iff_exists.mp dying
       cases owns : state.ownsTables processId with
       | false =>
@@ -616,7 +602,7 @@ theorem Able.enables {config : Config Term} {actor : Actor} (able : Able config 
             exact ⟨table, inside, rfl, owner⟩
           simp only [State.releasePhase, found, live, dying, Option.isNone_none, Option.isSome_some, Bool.true_and,
             owned, ↓reduceIte]
-    have recorded : (processId, process) ∈ state.processes := mem_of_klookup found
+    have recorded : (processId, process) ∈ state.processes := Kernel.mem_of_lookup found
     have processed : state.process processId = process := by simp [State.process, found]
     by_cases linked : exiting.links = []
     · have next : ∃ next, state.phase processId = some next := by
@@ -687,7 +673,7 @@ theorem able_back {elapsed : PID → Nat → Nat} {config next : Config Term} (r
   have distinct : tasks.Pairwise fun entry entry' => entry.1 ≠ entry'.1 := reachable.2.1
   have reachable' := reachable.step (Config.step_of_stepOf (reachable.stepOf forced))
   have distinct' := reachable'.2.1
-  have aliveF : state.alive processF = true := reachable.2.2.1 _ (mem_of_klookup lookup)
+  have aliveF : state.alive processF = true := reachable.2.2.1 _ (Kernel.mem_of_lookup lookup)
   have gone : (state.set processF process').gone = state.gone := by
     funext other
     simp only [State.gone, State.alive, State.record_set]
@@ -706,7 +692,7 @@ theorem able_back {elapsed : PID → Nat → Nat} {config next : Config Term} (r
     have found' := klookup_of_mem distinct' inside
     rw [lookup_rewriteTask differ (fun _ entry mem => by
       simp only [List.mem_singleton] at mem; subst mem; exact Ne.symm differ)] at found'
-    exact mem_of_klookup found'
+    exact Kernel.mem_of_lookup found'
   match actor, able with
   | .own processId, ⟨otherTask, inside, steps⟩ =>
     have differ' := (differ processId).1 rfl
@@ -717,7 +703,7 @@ theorem able_back {elapsed : PID → Nat → Nat} {config next : Config Term} (r
   | .handle processId, ⟨otherTask, inside, queued⟩ =>
     by_cases same : processId = processF
     · subst same
-      refine ⟨task, mem_of_klookup lookup, ?_⟩
+      refine ⟨task, Kernel.mem_of_lookup lookup, ?_⟩
       have own : keyF = .own processId := by
         rcases kind with own | handle
         · exact own
@@ -732,7 +718,7 @@ theorem able_back {elapsed : PID → Nat → Nat} {config next : Config Term} (r
   | .unpark processId, ⟨otherTask, inside, parked⟩ =>
     by_cases same : processId = processF
     · subst same
-      refine ⟨task, mem_of_klookup lookup, ?_⟩
+      refine ⟨task, Kernel.mem_of_lookup lookup, ?_⟩
       have record : (state.set processId process').process processId = process' := by
         simp [State.process, State.record_set]
       have record₀ : state.process processId = process := by simp [State.process, found]
@@ -755,7 +741,7 @@ theorem able_back {elapsed : PID → Nat → Nat} {config next : Config Term} (r
       simp only [State.record_set, ↓reduceIte, Option.some.injEq] at found₀
       subst found₀
       -- The forced process keeps a task, so it is not ending.
-      have dead := reachable'.2.2.2.2 (processId, _) (lookup_rewriteTask_self lookup |> mem_of_klookup)
+      have dead := reachable'.2.2.2.2 (processId, _) (lookup_rewriteTask_self lookup |> Kernel.mem_of_lookup)
       simp [State.process, State.record_set] at dead
       rw [dead] at dying₀
       cases dying₀
@@ -930,8 +916,7 @@ end Covered
 /-! ## Paths of steps
 
 Paths of steps from a configuration with the histories of its processes
-(`Steps`), and configurations alike but for more turns (`Counts.plus`), whose
-forced steps are alike (`forced_below`). -/
+(`Steps`), and configurations alike but for more turns (`Counts.plus`). -/
 
 /-- What a configuration a path reaches from a ready one satisfies. -/
 theorem Steps.ready {elapsed : PID → Nat → Nat} {fresh : PID → List Input → PID → Bool}
@@ -1007,67 +992,6 @@ theorem _root_.Lynx.Concurrent.Kernel.ConfigBelow.plus {slack more : Nat} {confi
   | cons head _ ih =>
     cases tasksPlus with
     | cons head' rest' => exact .cons ⟨head.1.trans head'.1, head.2.plus head'.2⟩ (ih _ rest')
-
-theorem ListRel.head? {γ δ : Type _} {related : γ → δ → Prop} {l : List γ} {l' : List δ} (rel : ListRel related l l')
-    {x : γ} (head : l.head? = some x) : ∃ x', l'.head? = some x' ∧ related x x' := by
-  cases rel with
-  | nil => cases head
-  | cons first _ => simp only [List.head?_cons, Option.some.injEq] at head ⊢; subst head; exact ⟨_, rfl, first⟩
-
-attribute [local instance high] Kernel.pidBEq in
-/-- A process's own forced step, or forced handling of a signal, of a process
-that does not wait forever, is forced in a configuration alike but for turns. -/
-theorem forced_below {counts counts' : Counts} (steps : Counts.Steps counts counts') {state : State}
-    {tasks tasks' : List (PID × Task Term)}
-    {finished : Option (Except Exception Term)} (below : TasksBelow counts tasks tasks')
-    (distinct : tasks.Pairwise fun entry entry' => entry.1 ≠ entry'.1) {key : Key} {processId : PID}
-    (kind : key = .own processId ∨ key = .handle processId)
-    (busy : ∀ task, (processId, task) ∈ tasks → ¬ task.WaitsForever)
-    {event : Event} {next next' : Config Term} {forced' : Bool}
-    (mem : (key, event, next, true) ∈ (Config.running state tasks finished false).taggedSteps)
-    (mem' : (key, event, next', forced') ∈ (Config.running state tasks' finished false).taggedSteps) :
-    forced' = true := by
-  have pids := pids_of_rel (first := fun entry : PID × Task Term => entry.1)
-    (second := fun entry : PID × Task Term => entry.1) below
-  have distinct' : tasks'.Pairwise fun entry entry' => entry.1 ≠ entry'.1 := by
-    have mapped := List.pairwise_map.mpr distinct
-    rw [pids] at mapped
-    exact List.pairwise_map.mp mapped
-  -- The process, and its task below.
-  obtain ⟨task, task', inside, inside', tasked⟩ : ∃ task task', (processId, task) ∈ tasks ∧
-      (processId, task') ∈ tasks' ∧ TaskBelow counts task task' := by
-    obtain ⟨owns, -, handles⟩ := tagged_task mem
-    obtain ⟨task, inside, -⟩ : ∃ task, (processId, task) ∈ tasks ∧ True := by
-      rcases kind with rfl | rfl
-      · obtain ⟨task, inside, -⟩ := owns _ rfl; exact ⟨task, inside, trivial⟩
-      · obtain ⟨task, inside, -⟩ := handles _ rfl; exact ⟨task, inside, trivial⟩
-    obtain ⟨⟨processId', task'⟩, inside', same, tasked⟩ := ListRel.mem below _ inside
-    simp only at same tasked
-    subst same
-    exact ⟨task, task', inside, inside', tasked⟩
-  have lookup := klookup_of_mem distinct inside
-  have lookup' := klookup_of_mem distinct' inside'
-  obtain ⟨computation, finish, wait, loop⟩ := task
-  cases tasked with
-  | idle waits => exact absurd (.mk waits) (busy _ inside)
-  | @same β computation finish wait loop loop' loops =>
-  rcases kind with rfl | rfl
-  · obtain ⟨transition, head⟩ : ∃ transition, (Task.own state processId
-        ⟨computation, finish, wait, loop⟩).head? = some transition := by
-      obtain ⟨owns, -, -⟩ := tagged_task mem
-      obtain ⟨task₀, inside₀, own⟩ := owns _ rfl
-      rw [klookup_of_mem distinct inside₀] at lookup
-      cases lookup
-      obtain ⟨transition, _⟩ := List.exists_mem_of_ne_nil _ own
-      exact ⟨_, List.head?_eq_some_head own⟩
-    obtain ⟨transition', head', related⟩ := ListRel.head?
-      (own_same state processId loops steps) head
-    rw [Config.forced_own distinct lookup head mem, Config.forced_own distinct' lookup' head' mem', related.1,
-      related.2.1]
-  · refine (Config.forced_handle distinct' lookup' mem').trans (Eq.trans ?_ (Config.forced_handle distinct lookup mem).symm)
-    cases (state.process processId).queue with
-    | nil => rfl
-    | cons entry rest => exact forcedHead_loop state processId computation finish wait loop' loop entry
 
 /-! ## Forced steps pending along edges
 
@@ -1978,7 +1902,7 @@ theorem own_task_kept {elapsed : PID → Nat → Nat} {config middle next last :
   rcases task_kept reachable.2 step' (klookup_of_mem reachable.2.1 inside) notWaiting
       (fun same => differ same) _ _ _ _ rfl with gone | kept
   · rw [klookup_of_mem reachable'.2.1 inside'] at gone; cases gone
-  · exact ⟨task, inside, mem_of_klookup kept⟩
+  · exact ⟨task, inside, Kernel.mem_of_lookup kept⟩
 
 /-- A process about to start its next turn takes it as its own step, to a task
 of its own that differs: its loop or its computation changes. -/
@@ -2214,7 +2138,7 @@ theorem PendingChain.gone {elapsed : PID → Nat → Nat} {first last : Config T
       subst notExhausted
       obtain ⟨task', lookup'⟩ := present_kept reachable (reachable.stepOf mem)
         (klookup_of_mem reachable.2.1 inside) neither.1 neither.2 rfl
-      exact runsNext ⟨task', mem_of_klookup lookup'⟩
+      exact runsNext ⟨task', Kernel.mem_of_lookup lookup'⟩
 
 end Lynx.Concurrent.Kernel.Closure
 
@@ -2567,7 +2491,7 @@ theorem children_kept {elapsed : PID → Nat → Nat} {state : State} {tasks : L
     (state'.process other).children = (state.process other).children := by
   have fresh := reachable.2
   have within : state.Within elapsed := reachable.1.1
-  obtain ⟨process, atOther, live⟩ := State.alive_iff.mp (fresh.2.1 _ (mem_of_klookup lookup))
+  obtain ⟨process, atOther, live⟩ := State.alive_iff.mp (fresh.2.1 _ (Kernel.mem_of_lookup lookup))
   rcases kind with rfl | rfl
   · obtain ⟨task', transition, lookup', head, rfl⟩ := Config.stepOf_own found
     have mem := List.mem_of_head? head
@@ -2670,7 +2594,7 @@ theorem not_respawned {elapsed : PID → Nat → Nat} {config middle next : Conf
     obtain ⟨task, inside⟩ := runs
     obtain ⟨task'', lookup''⟩ := present_kept reachable step (klookup_of_mem reachable.2.1 inside)
       neither.1 neither.2 rfl
-    exact gone ⟨task'', mem_of_klookup lookup''⟩
+    exact gone ⟨task'', Kernel.mem_of_lookup lookup''⟩
   have reachableM := reachable.step (Config.step_of_stepOf step)
   obtain ⟨stateN, tasksN, finishedN, exhaustedN, rfl⟩ :=
     Config.successors_running _ (Config.step_of_stepOf step')
@@ -2683,7 +2607,7 @@ theorem not_respawned {elapsed : PID → Nat → Nat} {config middle next : Conf
   have missing : Kernel.lookup processId tasksM = none := by
     cases found : Kernel.lookup processId tasksM with
     | none => rfl
-    | some task => exact absurd ⟨task, mem_of_klookup found⟩ gone
+    | some task => exact absurd ⟨task, Kernel.mem_of_lookup found⟩ gone
   obtain ⟨parent, taskP, -, lookupPM, child⟩ := added_child step' missing rfl
     (klookup_of_mem reachableN.2.1 inside')
   have differ : parent ≠ processId := fun equal => by rw [equal, missing] at lookupPM; cases lookupPM
@@ -3330,7 +3254,7 @@ theorem PendingChain.task_same {elapsed : PID → Nat → Nat} {first last : Con
           rw [found] at gone
           cases gone
     · exact ih reachable' (fun pend' mem' => notOwn pend' (List.mem_cons_of_mem _ mem'))
-        (mem_of_klookup kept) inside'
+        (Kernel.mem_of_lookup kept) inside'
 
 /-- A step that goes through the forced steps pending, and does not start
 waiting forever, meets at their end a process that does not start waiting
@@ -3414,7 +3338,7 @@ theorem PendingChain.task_other {elapsed : PID → Nat → Nat} {first last : Co
         rw [found] at gone
         cases gone
     · exact ih reachable' (fun pend' mem' => notOwn pend' (List.mem_cons_of_mem _ mem'))
-        (mem_of_klookup kept) inside'
+        (Kernel.mem_of_lookup kept) inside'
 
 end Lynx.Concurrent.Kernel.Closure
 
@@ -4375,11 +4299,11 @@ theorem PendingChain.runs_back {elapsed : PID → Nat → Nat} {first last : Con
     obtain ⟨_, _, task, _, -, -, lookup, -, rfl, -⟩ := Config.alone_forced_next reachable mem kind
     by_cases differ : processId = processF
     · subst differ
-      exact ⟨task, mem_of_klookup lookup⟩
+      exact ⟨task, Kernel.mem_of_lookup lookup⟩
     · have found := klookup_of_mem reachable'.2.1 inside'
       rw [lookup_rewriteTask differ (fun _ entry mem => by
         simp only [List.mem_singleton] at mem; subst mem; exact Ne.symm differ)] at found
-      exact ⟨task', mem_of_klookup found⟩
+      exact ⟨task', Kernel.mem_of_lookup found⟩
 
 /-- An actor able after forced steps pending, none of them its, is able before them. -/
 theorem PendingChain.able_back {elapsed : PID → Nat → Nat} {first last : Config Term} {pends : List Pend}

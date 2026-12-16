@@ -362,23 +362,12 @@ private theorem _root_.Lynx.Concurrent.Kernel.State.request_sends_reply {β : Ty
   cases query <;> simp only [Request.messages] at sends <;> simp only [State.request] <;>
     (try split) <;> (try split) <;> (try split) <;> (try split) <;> simp
 
-/-- A request that waits to choose waits for a choice request. -/
-private theorem _root_.Lynx.Concurrent.Kernel.State.request_choose {β : Type} {state state' : State} {processId : PID} {next : Term → Result β}
-    {query : Request} {domain : List Term}
-    (answered : state.request processId next query = .wait (.choose domain) state') : query = .choose domain := by
-  cases query <;> simp only [State.request, State.stage] at answered <;> (repeat' split at answered) <;>
-    simp_all
-
 /-- A request answered by waiting or continuing is one that defers. -/
 private theorem _root_.Lynx.Concurrent.Kernel.State.request_defers {β : Type} {state : State} {processId : PID} {next : Term → Result β}
     {query : Request} (unreplied : ∀ value state', state.request processId next query ≠ .reply value state') :
     query.defers := by
   cases query <;> simp only [Request.defers] <;> simp only [State.request] at unreplied <;>
     (repeat' split at unreplied) <;> simp_all
-
-private theorem Guarantee.holds_single {g : Guarantee} {self : PID} {history : List Event} {event : Event} :
-    g.Holds self history [event] ↔ g.holds self history event := by
-  simp [Guarantee.Holds]
 
 end Lynx.Concurrent.Always
 
@@ -1092,8 +1081,8 @@ private theorem _root_.Lynx.Concurrent.Kernel.Config.traced_step {α : Type} {ok
           rcases List.mem_append.mp mem' with mem' | mem' <;> simp [mem']
         rcases excepted _ exceptedEntry with same | same
         · rcases List.mem_append.mp mem' with mem' | mem'
-          · exact pairwise_before tasksFresh.1 mem' same
-          · exact pairwise_after tasksFresh.1 mem' same.symm
+          · exact tasksFresh.1.rel_of_mem_append mem' (.head _) same
+          · exact List.rel_of_pairwise_cons (List.pairwise_append.mp tasksFresh.1).2.1 mem' same.symm
         · exact tasksFresh.2.2.1 (processId, task) (by simp) entry inside _ (Nat.lt_succ_self _)
             (same ▸ List.prefix_refl _)
       have valid' : ∀ other, g.Valid other (ownHistory other (transition.event :: past)) := fun other => by
@@ -1123,8 +1112,8 @@ private theorem _root_.Lynx.Concurrent.Kernel.Config.traced_step {α : Type} {ok
           have different : entry.1 ≠ processId := by
             intro same
             rcases List.mem_append.mp mem with mem | mem
-            · exact pairwise_before tasksFresh.1 mem same
-            · exact pairwise_after tasksFresh.1 mem same.symm
+            · exact tasksFresh.1.rel_of_mem_append mem (.head _) same
+            · exact List.rel_of_pairwise_cons (List.pairwise_append.mp tasksFresh.1).2.1 mem same.symm
           rw [ownHistory_cons, ownAfter, others _ different]; rfl
         rcases mem' with (mem' | mem') | mem'
         · exact ((codes entry (by simp [mem'])).steady kept.2 (outside entry (by simp [mem']))
@@ -1471,14 +1460,6 @@ theorem ownHistory_mem {self : PID} {event : Event} :
     · exact ⟨[], global, past, rfl, mem⟩
     · obtain ⟨later, found, earlier, rfl, inside⟩ := ownHistory_mem mem
       exact ⟨global :: later, found, earlier, rfl, inside⟩
-
-/-- The own events of an event of a run are in the own history from any
-point after it. -/
-theorem own_mem_ownHistory {self : PID} {event global : Event} {middle earlier : List Event}
-    (mem : event ∈ global.own self) : event ∈ ownHistory self (middle ++ global :: earlier) := by
-  obtain ⟨extra, same⟩ := ownHistory_append self middle (global :: earlier)
-  rw [same, ownHistory_cons, ownAfter]
-  exact List.mem_append_right _ (List.mem_append_left _ (List.mem_reverse.mpr mem))
 
 end Lynx.Concurrent.Always
 

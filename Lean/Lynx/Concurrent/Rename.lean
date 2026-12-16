@@ -168,12 +168,6 @@ theorem ref_injective : Function.Injective ρ.ref := fun _ _ same => (ρ.ref_inj
     (ρ.ref reference).getLast? = reference.getLast?.map (ρ.count reference.dropLast) := by
   rcases List.eq_nil_or_concat reference with same | ⟨init, last, same⟩ <;> subst same <;> simp
 
-theorem refBefore_nil_concat (owner : List Nat) (count : Nat) : refBefore [] (owner ++ [count]) = true := by
-  cases owner <;> simp 
-
-theorem refBefore_concat_nil (owner : List Nat) (count : Nat) : refBefore (owner ++ [count]) [] = false := by
-  cases owner <;> simp 
-
 theorem refBefore_append : ∀ (owner owner' : List Nat) (count count' : Nat),
     refBefore (owner ++ [count]) (owner' ++ [count']) =
       (pidBefore owner owner' || (owner == owner' && decide (count < count')))
@@ -953,28 +947,10 @@ theorem state_send (state : State) (source target : PID) (signal : Signal) :
     Kernel.contains (names.map ρ.name) (ρ.name name) = Kernel.contains names name := by
   simp only [Kernel.contains_eq, List.contains_eq_any_beq, List.any_map, Function.comp_def, name_beq']
 
-theorem filter_map_name (names : List (List Nat)) (name : List Nat) :
-    Kernel.filter (· != ρ.name name) (names.map ρ.name) = (Kernel.filter (· != name) names).map ρ.name := by
-  rw [kfilter_map]; simp only [name_bne]
-
-@[simp] theorem list_filter_map_name (names : List (List Nat)) (name : List Nat) :
-    List.filter (· != ρ.name name) (names.map ρ.name) = (List.filter (· != name) names).map ρ.name := by
-  rw [List.filter_map]; simp only [Function.comp_def, name_bne]
-
-@[simp] theorem list_filter_map_fst {β : Type} (entries : List (PID × β)) (processId : PID) (change : β → β) :
-    List.filter (fun x => x.1 != ρ.name processId) (entries.map fun x => (ρ.name x.1, change x.2)) =
-      (List.filter (fun x => x.1 != processId) entries).map fun x => (ρ.name x.1, change x.2) := by
-  rw [List.filter_map]; simp only [Function.comp_def, name_bne]
-
 @[simp] theorem list_filter_map_link (links : List (PID × Option Nat)) (processId : PID) :
     List.filter (fun x => x.1 != ρ.name processId) (links.map fun x => (ρ.name x.1, x.2)) =
       (List.filter (fun x => x.1 != processId) links).map fun x => (ρ.name x.1, x.2) := by
   rw [List.filter_map]; simp only [Function.comp_def, name_bne]
-
-@[simp] theorem list_filter_map_monitor (entries : List (List Nat × PID)) (reference : List Nat) :
-    List.filter (fun x => x.1 != ρ.ref reference) (entries.map fun x => (ρ.ref x.1, ρ.name x.2)) =
-      (List.filter (fun x => x.1 != reference) entries).map fun x => (ρ.ref x.1, ρ.name x.2) := by
-  rw [List.filter_map]; simp only [Function.comp_def, ref_bne]
 
 theorem erase_map_ref (aliases : List (List Nat)) (reference : List Nat) :
     Kernel.erase (aliases.map ρ.ref) (ρ.ref reference) = (Kernel.erase aliases reference).map ρ.ref := by
@@ -988,10 +964,6 @@ theorem erase_map_ref (aliases : List (List Nat)) (reference : List Nat) :
 @[simp] theorem contains_map_ref (names : List (List Nat)) (reference : List Nat) :
     Kernel.contains (names.map ρ.ref) (ρ.ref reference) = Kernel.contains names reference := by
   simp only [Kernel.contains_eq, List.contains_eq_any_beq, List.any_map, Function.comp_def, ref_beq']
-
-@[simp] theorem list_filter_map_ref (names : List (List Nat)) (reference : List Nat) :
-    List.filter (· != ρ.ref reference) (names.map ρ.ref) = (List.filter (· != reference) names).map ρ.ref := by
-  rw [List.filter_map]; simp only [Function.comp_def, ref_bne]
 
 /-- Renaming PIDs inserted in order and sorting them again inserts the renamed
 PID in the renamed PIDs sorted again. -/
@@ -1293,13 +1265,6 @@ private theorem modify_swap {state : State} (sorted : RecordsSorted state) {proc
     modify_comm (recordsSorted_modify sorted _ _) differ₂.symm, modify_modify, comm,
     modify_comm (recordsSorted_modify sorted _ _) same]
 
-private theorem record_modify_ne (state : State) {processId other : PID} (differ : other ≠ processId)
-    (change : ProcessState → ProcessState) : (state.modify processId change).record other = state.record other := by
-  unfold State.modify
-  split
-  · simp [State.record_set, differ]
-  · rfl
-
 private theorem eagerLink_of_record {state state' : State} {target : PID} (same : state'.record target = state.record target)
     (processId : PID) (reason : Term) : state'.eagerLink processId target reason = state.eagerLink processId target reason := by
   simp only [State.eagerLink, State.alive, State.process, same]
@@ -1321,7 +1286,7 @@ private theorem terminateStep_eager {state : State} {processId target : PID} {re
   have differ : target ≠ processId := by
     intro same; subst same; rw [eagerLink_self ended] at eager; cases eager
   unfold terminateStep State.linkExit
-  simp only [eager, eagerLink_of_record (record_modify_ne _ differ _), ↓reduceIte]
+  simp only [eager, eagerLink_of_record ((State.record_modify _ _ _ _).trans (ite_eq_right differ)), ↓reduceIte]
 
 private theorem terminateStep_not {state : State} {processId target : PID} {reason : Term}
     (lazy : state.eagerLink processId target reason = false) : terminateStep processId reason state target = state := by
@@ -1347,7 +1312,7 @@ private theorem terminateStep_keeps {state : State} {processId : PID} {reason : 
       intro same; subst same; rw [eagerLink_self ended] at eager; cases eager
     rw [terminateStep_eager ended eager]
     refine ⟨recordsSorted_modify (recordsSorted_modify sorted _ _) _ _, ?_⟩
-    rw [State.alive, record_modify_ne _ (Ne.symm differ), ← State.alive,
+    rw [State.alive, State.record_modify, ite_eq_right (Ne.symm differ), ← State.alive,
       alive_modify_exiting _ _ _ fun exiting => by cases exiting <;> rfl, ended]
 
 /-- Eager link exits to different targets commute. -/
@@ -1369,7 +1334,7 @@ private theorem terminateStep_comm {state : State} {processId : PID} {reason : T
         rw [eagerLink_self ended, eagerLink_self (terminateStep_keeps sorted ended one).2]
       · rw [terminateStep_eager ended eager]
         apply eagerLink_of_record
-        rw [record_modify_ne _ (Ne.symm differ), record_modify_ne _ self]
+        rw [State.record_modify, ite_eq_right (Ne.symm differ), State.record_modify, ite_eq_right self]
   have keeps₁ := terminateStep_keeps (reason := reason) sorted ended first
   have keeps₂ := terminateStep_keeps (reason := reason) sorted ended second
   cases e₁ : state.eagerLink processId first reason <;> cases e₂ : state.eagerLink processId second reason
@@ -1795,13 +1760,6 @@ theorem normalizeRecord_state (state : State) (processId : PID) (process : Proce
         | nil => exact absurd ((sortPids_eq_nil _).mp sorted) (by simp)
         | cons head tail => exact ⟨head, tail, rfl⟩
       cases downs <;> simp [Renaming.exiting, monitors, same]
-
-theorem keepsRecord_state (state : State) (processId : PID) (process : ProcessState) :
-    (ρ.state state).keepsRecord (ρ.name processId) (ρ.process processId process) =
-      state.keepsRecord processId process := by
-  unfold State.keepsRecord
-  simp only [process_exiting, Option.isNone_map, process_queue, process_links, process_monitors, monitors,
-    Kernel.all_eq, List.all_map, Function.comp_def, keepEntry_state, gone_state]
 
 theorem state_normalize (state : State) : ρ.state state.normalize = (ρ.state state).normalize := by
   have : ∀ record : PID × ProcessState,
@@ -2236,24 +2194,6 @@ variable (ρ : Renaming)
 
 @[simp] theorem name_eq_iff {a b : List Nat} : (ρ.name a = ρ.name b) = (a = b) := propext ρ.name_inj
 
-theorem mem_of_record {state : State} {processId : PID} {process : ProcessState}
-    (found : state.record processId = some process) : (processId, process) ∈ state.processes := by
-  unfold State.record at found
-  rw [Kernel.lookup_eq] at found
-  revert found
-  generalize state.processes = entries
-  intro found
-  induction entries with
-  | nil => cases found
-  | cons entry rest ih =>
-    obtain ⟨other, record⟩ := entry
-    rw [List.lookup_cons] at found
-    split at found
-    · rename_i same
-      have := beq_iff_eq.1 same
-      subst this; cases found; exact List.mem_cons_self
-    · exact List.mem_cons_of_mem _ (ih found)
-
 /-- A live process of a state the renaming fits allocates the renamed reference. -/
 theorem allocate_shift {state : State} (fits : ρ.Fits state) {processId : PID} (alive : state.alive processId) :
     ρ.count processId ((state.process processId).refCounter + 1) =
@@ -2263,7 +2203,7 @@ theorem allocate_shift {state : State} (fits : ρ.Fits state) {processId : PID} 
   · rename_i process found
     have : state.process processId = process := by simp [State.process, found]
     rw [this]
-    exact (fits processId process (mem_of_record found) (by simpa using alive)).1 _ (Nat.le_refl _)
+    exact (fits processId process (State.mem_of_record found) (by simpa using alive)).1 _ (Nat.le_refl _)
   · cases alive
 
 /-- A live process of a state the renaming fits spawns the renamed child, and
@@ -2276,7 +2216,7 @@ theorem spawn_shift {state : State} (fits : ρ.Fits state) {processId : PID} (al
   · rename_i process found
     have : state.process processId = process := by simp [State.process, found]
     rw [this]
-    refine (fits processId process (mem_of_record found) (by simpa using alive)).2.1 _ ?_
+    refine (fits processId process (State.mem_of_record found) (by simpa using alive)).2.1 _ ?_
     unfold nextFree; split <;> omega
   · cases alive
 
@@ -2706,7 +2646,7 @@ theorem number_shift_of_alive {state : State} (fits : ρ.Fits state) {processId 
   · rename_i process found
     have : state.process processId = process := by simp [State.process, found]
     rw [this]
-    exact (fits processId process (mem_of_record found) (by simpa using alive)).2.1
+    exact (fits processId process (State.mem_of_record found) (by simpa using alive)).2.1
   · cases alive
 
 /-- A live process of a state the renaming fits spawns, renamed, the child its
@@ -2719,7 +2659,7 @@ theorem spawn_next {state : State} (fits : ρ.Fits state) {processId : PID} (ali
   · rename_i process found
     have : state.process processId = process := by simp [State.process, found]
     rw [this]
-    have shift := (fits processId process (mem_of_record found) (by simpa using alive)).2.1
+    have shift := (fits processId process (State.mem_of_record found) (by simpa using alive)).2.1
     unfold renameChildren
     split
     · rename_i none
@@ -3151,7 +3091,7 @@ theorem view_fits {state : State} (fits : ρ.Fits state) {processId : PID} (aliv
   · rename_i process found
     have : state.process processId = process := by simp [State.process, found]
     simp only [State.view, this]
-    have shift := (fits processId process (mem_of_record found) (by simpa using alive)).1
+    have shift := (fits processId process (State.mem_of_record found) (by simpa using alive)).1
     exact ⟨shift _ (Nat.le_refl _), by rw [shift _ (Nat.le_succ _), shift _ (Nat.le_refl _)]⟩
   · cases alive
 
@@ -3373,24 +3313,6 @@ theorem choices_rename {α : Type} {outcome : α → α → Prop} (state : State
           exact .cons ⟨rfl, .cons ⟨rfl, related, nexts value, finishes, .none, loops⟩ .nil, .none, rfl, kind value⟩ ih
       exact general domain _ _ fun _ => rfl
     | _ => exact .nil
-
-theorem waits_rename {α : Type} {outcome : α → α → Prop} {owner : PID} {task task' : Task α}
-    (renamed : TaskRenamed ρ owner outcome task task') : task'.waits = task.waits := by
-  rcases task with @⟨β, computation, finish, wait, loop⟩
-  rcases task' with @⟨β', computation', finish', wait', loop'⟩
-  obtain ⟨related, -, -, waits, -⟩ := renamed
-  simp only at waits
-  simp only [Task.waits]
-  cases waits with
-  | none => rfl
-  | some waiting =>
-    rename_i w w'
-    obtain ⟨w, next⟩ := w
-    obtain ⟨w', next'⟩ := w'
-    obtain ⟨same, -⟩ := waiting
-    simp only at same
-    subst same
-    cases w <;> rfl
 
 end Renaming
 
@@ -3732,7 +3654,7 @@ private theorem modify {processId : PID} {change : ProcessState → ProcessState
   · rename_i process found
     refine set_record fun live => ?_
     obtain ⟨wasLive, ref, children⟩ := grows process live
-    exact ⟨process, Renaming.mem_of_record found, wasLive, ref, children⟩
+    exact ⟨process, State.mem_of_record found, wasLive, ref, children⟩
   · exact refl _ _
 
 private theorem remove (processId : PID) : Grows state (state.remove processId) spawned := by
@@ -3771,7 +3693,7 @@ private theorem enqueue (source target : PID) (signal : Signal) : Grows state (s
   split
   · rename_i process found
     split
-    · exact set_record fun live => ⟨process, Renaming.mem_of_record found, live, Nat.le_refl _, Nat.le_refl _⟩
+    · exact set_record fun live => ⟨process, State.mem_of_record found, live, Nat.le_refl _, Nat.le_refl _⟩
     · exact fallback _ _ _
   · exact fallback _ _ _
 
@@ -4068,7 +3990,7 @@ private theorem spawnWith (processId : PID) (alive : state.alive processId) (opt
       have parent : Grows state (state.set processId { state.process processId with
           children := (state.process processId).children + 1 })
           fun other => other = Kernel.append processId [(state.process processId).children + 1] :=
-        set_record fun _ => ⟨process, Renaming.mem_of_record found, by simpa using alive,
+        set_record fun _ => ⟨process, State.mem_of_record found, by simpa using alive,
           by rw [same]; exact Nat.le_refl _, by rw [same]; exact Nat.le_succ _⟩
       refine parent.trans' ?_
       · intro other process' mem live
@@ -4154,7 +4076,7 @@ private theorem own {α : Type} (processId : PID) (alive : state.alive processId
     · rename_i process found
       have : state.process processId = process := by simp [State.process, found]
       rw [this] at same
-      exact ⟨processId, process, Renaming.mem_of_record found, by simpa using alive, _, Nat.lt_succ_self _, same⟩
+      exact ⟨processId, process, State.mem_of_record found, by simpa using alive, _, Nat.lt_succ_self _, same⟩
     · cases alive
   intro transition mem
   rcases task with ⟨computation, finish, wait, loop⟩
@@ -4228,7 +4150,7 @@ private theorem handleTask {α : Type} (processId : PID) (task : Task α) :
       | some process =>
         have same : state.process processId = process := by simp [State.process, found]
         rw [same] at live ⊢
-        exact ⟨process, Renaming.mem_of_record found, live, Nat.le_refl _, Nat.le_refl _⟩
+        exact ⟨process, State.mem_of_record found, live, Nat.le_refl _, Nat.le_refl _⟩
     have handled := start.trans' (handle (state := state.set processId { state.process processId with queue := rest })
       (spawned := Spawnable state) processId (task.wait.map (·.1)) entry)
     generalize (state.set processId { state.process processId with queue := rest }).handle processId

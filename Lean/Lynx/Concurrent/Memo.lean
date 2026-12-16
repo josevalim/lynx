@@ -876,19 +876,6 @@ theorem State.request_continue {β : Type} {state state' : State} {processId : P
     | ⟨_, finish, _, .turns _ body _⟩ => ⟨Loop.idle, finish, none, .turns 0 body argument⟩
     | task => task
 
-theorem selectMessage_select {select : Sender → Term → Option β} :
-    ∀ {mailbox : List Mail} {message : Mail} {value : β} {rest : List Mail},
-      selectMessage select mailbox = some (message, value, rest) → select message.1 message.2 = some value
-  | [], _, _, _, h => by simp [selectMessage] at h
-  | m :: ms, message, value, rest, h => by
-    simp only [selectMessage] at h
-    split at h
-    · rename_i v found; simp at h; obtain ⟨rfl, rfl, -⟩ := h; exact found
-    · simp only [Option.map_eq_some_iff] at h
-      obtain ⟨⟨m', v', r'⟩, inner, eq⟩ := h
-      simp at eq; obtain ⟨rfl, rfl, -⟩ := eq
-      exact selectMessage_select inner
-
 /-- What a process takes in as its request returns a value: a turn of its loop,
 when the request starts one, or the value. -/
 @[expose] public def Loop.input (loop : Loop β) (query : Request) (value : Term) : Input :=
@@ -969,7 +956,7 @@ theorem Task.own_replay {state : State} {processId : PID} {task : Task α} {tran
     · rename_i message value rest found
       simp at mem; subst mem; simp at member; subst member
       left; refine ⟨rfl, ?_⟩
-      simp [Task.ownInput, found, Task.replay, selectMessage_select found]
+      simp [Task.ownInput, found, Task.replay, selectMessage_value found]
     · rename_i none
       repeat' split at mem
       all_goals first
@@ -1075,21 +1062,6 @@ theorem Task.handle_replay {state : State} {processId : PID} {task : Task α} {t
           obtain ⟨w, next⟩ := w
           simp at mem; subst mem; simp at member; subst member
           simp [Task.replay]
-
-/-- Choosing a value leaves the process as its task replays the value. -/
-theorem Task.choices_replay {state : State} {processId : PID} {task : Task α} {transition : Transition α}
-    (mem : transition ∈ task.choices state processId) :
-    ∃ domain value, transition.event = .request processId (.choose domain) (some value) ∧
-      transition.tasks = [(processId, task.replay state.elapsed (.reply value))] := by
-  rcases task with ⟨computation, finish, wait, loop⟩
-  rcases wait with _ | ⟨wait, next⟩
-  · simp [Task.choices] at mem
-  · cases wait with
-    | choose domain =>
-      simp only [Task.choices, Kernel.map_eq, List.mem_map] at mem
-      obtain ⟨value, -, rfl⟩ := mem
-      exact ⟨domain, value, rfl, by simp [Task.replay]⟩
-    | _ => simp [Task.choices] at mem
 
 /-- Exploring with more steps asleep visits fewer steps, each with more asleep. -/
 private theorem explore_mono {visit visit' : List Key → Config α → Bool}
@@ -1539,13 +1511,6 @@ private theorem replay_idle_looping (elapsed : PID → Nat → Nat) {task : Task
   | top => obtain ⟨_, _, _, same⟩ := looping; cases same
   | within => obtain ⟨_, _, _, same⟩ := looping; cases same
 
-/-- Only a choice is answered by waiting for one. -/
-private theorem State.request_wait_choose {β : Type} {state state' : State} {processId : PID}
-    {next : Term → Result β} {query : Request} {domain : List Term}
-    (answered : state.request processId next query = .wait (.choose domain) state') : query = .choose domain := by
-  cases query <;> unfold State.request at answered <;> (repeat' split at answered) <;>
-    (try simp_all [State.stage]) <;> (split at answered <;> (try simp_all)) <;> (split at answered <;> simp_all)
-
 /-- A process takes in waiting for a choice from no values at its own step only
 when it waits forever. -/
 private theorem Task.waitsForever_of_ownInput {state : State} {processId : PID} {task : Task α}
@@ -1559,7 +1524,7 @@ private theorem Task.waitsForever_of_ownInput {state : State} {processId : PID} 
     · split at same <;> (try split at same) <;> simp [Loop.input] at same <;> split at same <;> cases same
     · rename_i answered
       cases same
-      cases State.request_wait_choose answered
+      cases State.request_choose answered
       exact .mk (.inl rfl)
     · cases same
     · cases same
@@ -3062,11 +3027,7 @@ public theorem check_of_checkMemoTerm {accept : Config Term → Bool} {depth : N
     check accept depth (.start env computation elapsed turns) = true :=
   check_of_checkMemo checked
 
-/-- `memoHints` for programs returning terms, compiled with Lynx. -/
-public def memoHintsTerm (accept : Config Term → Bool) (depth : Nat) (config : Config Term) : MemoHint :=
-  memoHints accept depth config
-
-/-- Whether `checkMemoTerm` accepts, and `memoHintsTerm` as numbers
+/-- Whether `checkMemoTerm` accepts, and `memoHints` as numbers
 (`MemoHint.codes`), from one run. -/
 public def memoHintCodesTerm (accept : Config Term → Bool) (depth : Nat) (config : Config Term) :
     Bool × List Nat :=

@@ -6,9 +6,8 @@ public import Lynx.Concurrent.Commute
 public import Lynx.Concurrent.Diamond
 public import Lynx.Concurrent.Frames
 
-/-! Checking every run of a closed program. `checkFrom` follows every step of
-every configuration, up to a depth. `check` follows one run of those that
-differ only in the order of steps that commute (`checkSleep`), and
+/-! Checking every run of a closed program. `check` follows one run of those
+that differ only in the order of steps that commute (`checkSleep`), and
 `check_sound` (in `Lynx.Concurrent.Elapsed`) shows that every run of a program
 it accepts ends in an accepted configuration, one without steps. Accepting a configuration by its outcome,
 as `accept ·.outcome`, checks the outcome of every run. -/
@@ -18,15 +17,6 @@ public section
 namespace Lynx.Concurrent.Kernel
 
 open Lynx
-
-/-- Whether every run ends in an accepted outcome, following at most `depth`
-steps along each run. -/
-@[expose] def checkFrom (accept : Outcome α → Bool) : Nat → Config α → Bool
-  | 0, _ => false
-  | depth + 1, config =>
-      match config.successors with
-      | [] => accept config.outcome
-      | successors => Kernel.all successors fun (_, next) => checkFrom accept depth next
 
 /-- Whether every run of a program ends in an accepted configuration, one
 without steps. Of the runs that differ only in the order of steps that commute
@@ -41,17 +31,6 @@ inductive Failure (α : Type) where
   | rejected : Config α → Failure α
   /-- The run takes more steps than the depth allows. -/
   | unfinished : Failure α
-
-/-- The first run that `checkFrom` rejects. It mirrors `checkFrom` step by
-step, following every run; keep them in sync. -/
-@[expose] def counterexampleFrom (accept : Outcome α → Bool) :
-    Nat → Config α → Option (List Event × Failure α)
-  | 0, _ => some ([], .unfinished)
-  | depth + 1, config =>
-      match config.successors with
-      | [] => if accept config.outcome then none else some ([], .rejected config)
-      | successors => successors.findSome? fun (event, next) =>
-          (counterexampleFrom accept depth next).map fun (events, failure) => (event :: events, failure)
 
 /-- The first failure that a visit of the steps not asleep finds, as `explore`
 follows them, with the event of the step that leads to it. -/
@@ -99,26 +78,6 @@ fails. Evaluating it is a fast way to find why a check fails. -/
 @[expose] def counterexample (accept : Config α → Bool) (depth : Nat) (config : Config α) :
     Option (List Event × Failure α) :=
   counterexampleSleep accept depth [] config
-
-theorem checkFrom_sound {accept : Outcome α → Bool} {depth : Nat} {config last : Config α}
-    {events : List Event} {outcome : Outcome α} (checked : checkFrom accept depth config = true)
-    (run : Run config events last) (terminal : Terminal last outcome) : accept outcome = true := by
-  induction run generalizing depth with
-  | refl =>
-    cases depth with
-    | zero => simp [checkFrom] at checked
-    | succ depth =>
-      simp only [checkFrom, terminal.successors_eq_nil] at checked
-      rw [← terminal.outcome_eq]; exact checked
-  | step step _ ih =>
-    cases depth with
-    | zero => simp [checkFrom] at checked
-    | succ depth =>
-      simp only [checkFrom] at checked
-      split at checked
-      · rename_i none; simp [Step, none] at step
-      · simp only [Kernel.all_eq, List.all_eq_true] at checked
-        exact ih (checked _ step) terminal
 
 /-- The configuration a schedule reaches, taking for each index the successor
 at that position. -/

@@ -557,7 +557,7 @@ theorem step_loop {select : Term → Bool}
       by_cases same : processId = other
       · subst same
         obtain ⟨iterates, unsettled, settles, forth⟩ := own rfl
-        exact .inl ⟨task, mem_of_klookup lookup, iterates, unsettled, fun _ => settles, fun _ => forth⟩
+        exact .inl ⟨task, Kernel.mem_of_lookup lookup, iterates, unsettled, fun _ => settles, fun _ => forth⟩
       · refine .inr ⟨child same, fun task₀ inside₀ => ?_⟩
         rcases Task.own_pids mem _ here with equal | ⟨equal, -⟩
         · exact same equal
@@ -578,7 +578,7 @@ theorem step_loop {select : Term → Bool}
     · obtain ⟨same, unsettled⟩ := handle_loop mem _ here
       simp only at same
       subst same
-      exact .inl ⟨task, mem_of_klookup (lookup_of_splitAt split), fun _ => unsettled, fun unsettled' =>
+      exact .inl ⟨task, Kernel.mem_of_lookup (lookup_of_splitAt split), fun _ => unsettled, fun unsettled' =>
         .inl (unsettled ▸ unsettled'), nofun, nofun⟩
   | choose other index =>
     obtain ⟨task, domain, resume, value, lookup, -, -, -, applied⟩ := Config.stepOf_choose found
@@ -591,7 +591,7 @@ theorem step_loop {select : Term → Bool}
       have := klookup_of_mem fresh.1 inside₀
       rw [lookup] at this
       cases this
-      exact .inl ⟨task, mem_of_klookup lookup, fun _ => rfl, .inl, nofun, nofun⟩
+      exact .inl ⟨task, Kernel.mem_of_lookup lookup, fun _ => rfl, .inl, nofun, nofun⟩
   | _ =>
     obtain ⟨state'', same⟩ := Config.stepOf_keeps rfl found
     simp only [Config.running.injEq] at same

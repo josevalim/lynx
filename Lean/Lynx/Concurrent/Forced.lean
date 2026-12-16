@@ -679,21 +679,6 @@ private abbrev State.Changed (processId : PID) (related : ProcessState → Proce
     (state state' : State) : Prop :=
   State.Changes processId (Option.Rel related) state state'
 
-private theorem State.record_modify (state : State) (processId other : PID) (change : ProcessState → ProcessState) :
-    (state.modify processId change).record other =
-      if other = processId then (state.record processId).map change else state.record other := by
-  unfold State.modify
-  split
-  · rename_i process found
-    rw [State.record_set]
-    by_cases same : other = processId
-    · simp [same, found]
-    · simp [same]
-  · rename_i missing
-    by_cases same : other = processId
-    · subst same; simp [missing]
-    · simp [same]
-
 private theorem State.alive_eq (state : State) (processId : PID) :
     state.alive processId = liveRecord (state.record processId) := by
   unfold State.alive liveRecord
@@ -1543,30 +1528,6 @@ private theorem handleTask (changed : state.Changes processId related state') (u
 
 end State.Changes
 
-/-- A process's own step leaves tasks of itself and of the child it spawns. -/
-private theorem Task.own_pids {state : State} {processId : PID} {task : Task α} {transition : Transition α}
-    (mem : transition ∈ task.own state processId) :
-    ∀ entry ∈ transition.tasks, entry.1 = processId ∨
-      entry.1 = Kernel.append processId [(state.process processId).children + 1] := by
-  obtain ⟨computation, finish, wait, loop⟩ := task
-  cases wait with
-  | some => simp [Task.own] at mem
-  | none =>
-    cases computation with
-    | schedule options child next =>
-      simp only [Task.own, List.mem_singleton] at mem; subst mem
-      simp [State.spawnWith]
-    | receive =>
-      simp only [Task.own] at mem
-      repeat' split at mem
-      all_goals (simp only [List.mem_singleton, List.not_mem_nil] at mem; try (subst mem; simp))
-    | request =>
-      simp only [Task.own] at mem
-      (repeat' split at mem) <;> simp only [List.mem_singleton, List.not_mem_nil] at mem <;> subst mem <;> simp
-    | error exception =>
-      cases exception <;> simp only [Task.own, List.mem_singleton] at mem <;> subst mem <;> simp [Task.returned, Task.ended]
-    | _ => simp only [Task.own, List.mem_singleton] at mem; subst mem; simp [Task.returned, Task.ended]
-
 /-- A process's own step, by its task. -/
 private theorem Config.stepOf_own_of {state : State} {tasks : List (PID × Task α)}
     {finished : Option (Except Exception α)} {processId : PID} {task : Task α} {transition : Transition α}
@@ -1717,7 +1678,7 @@ private theorem Config.step_changed {state state' : State} {tasks : List (PID ×
     obtain ⟨rfl, rfl⟩ := step
     obtain ⟨second, head', event', result⟩ := Config.transition_changed (finished := finished) (task' := task') differ
       (fun entry inside => by
-        rcases Task.own_pids (List.mem_of_head? head) entry inside with same | child
+        rcases Task.own_pids (List.mem_of_head? head) entry inside with same | ⟨child, -⟩
         · rw [same]; exact differ
         · rw [child]; exact spawns found differ)
       (changed.own unseen differ other' (spawns found differ) (forgets rfl found)) head
@@ -1806,21 +1767,6 @@ private theorem normRecord_live {gone : PID → Bool} {processId : PID} {process
       links := Kernel.filter (fun link => !(link.2.isSome && gone link.1)) process.links
       monitors := Kernel.filter (fun monitor => !gone monitor.2) process.monitors } := by
   unfold normRecord; rw [live]
-
-private theorem lookup_filter_congr {β : Type} {key : PID} {keep keep' : PID × β → Bool} :
-    ∀ (entries : List (PID × β)), (∀ entry ∈ entries, entry.1 = key → keep entry = keep' entry) →
-      (entries.filter keep).lookup key = (entries.filter keep').lookup key
-  | [], _ => rfl
-  | (other, value) :: rest, same => by
-      have ih := lookup_filter_congr rest fun entry mem => same entry (List.mem_cons_of_mem _ mem)
-      by_cases equal : other = key
-      · subst equal
-        have keeps := same (other, value) List.mem_cons_self rfl
-        cases first : keep (other, value) <;> rw [first] at keeps <;>
-          simp [first, ← keeps, ih]
-      · have differ : (key == other) = false := by simp [Ne.symm equal]
-        cases first : keep (other, value) <;> cases second : keep' (other, value) <;>
-          simp [first, second, List.lookup_cons, differ, ih]
 
 private theorem lookup_filter_of_keep {β : Type} {key : PID} {keep : PID × β → Bool} :
     ∀ {entries : List (PID × β)}, (∀ entry ∈ entries, entry.1 = key → keep entry = true) →
@@ -8223,11 +8169,6 @@ private theorem State.Changes.eq_self {state state' : State} {processId : PID} (
     changed.sameTimers changed.sameElapsed changed.samePersistent changed.sameTimerCanceled changed.samePublished
       changed.sameAtomics changed.sameTables
 
-private theorem State.handle_resumes_none (state : State) (processId : PID) (entry : Entry) :
-    (state.handle processId none entry).2.1 = none := by
-  obtain ⟨source, signal⟩ := entry
-  cases signal <;> simp only [State.handle] <;> (repeat' split) <;> rfl
-
 /-- Handling a signal of a process waiting for a value to choose reads only that
 it does not wait for a signal, and keeps it waiting or ends it. -/
 private theorem Task.handle_choosing (state : State) (processId : PID) (task : Task α) {domain : List Term}
@@ -8242,7 +8183,7 @@ private theorem Task.handle_choosing (state : State) (processId : PID) (task : T
   · rfl
   · rename_i entry rest _
     rw [State.handle_choosing]
-    have resumed := State.handle_resumes_none (state.set processId { state.process processId with queue := rest })
+    have resumed := State.handle_not_waiting (state.set processId { state.process processId with queue := rest })
       processId entry
     generalize (State.set _ _ _).handle _ none _ = result at resumed ⊢
     obtain ⟨handled, resumed', exits⟩ := result
@@ -8261,7 +8202,7 @@ private theorem Task.handle_unwaiting {state : State} {processId : PID} {task : 
   · simp at mem
   · rename_i entry rest _
     rw [State.handle_choosing] at mem
-    have resumed := State.handle_resumes_none (state.set processId { state.process processId with queue := rest })
+    have resumed := State.handle_not_waiting (state.set processId { state.process processId with queue := rest })
       processId entry
     generalize (State.set _ _ _).handle _ none _ = result at resumed mem
     obtain ⟨handled, resumed', exits⟩ := result

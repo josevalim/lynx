@@ -647,7 +647,7 @@ other declarations: events and what they carry, what proofs take
 (`Allowed`), traces and outcomes (`Trace`, `Ends`), and the proof APIs. -/
 private def kernelNamespace : String := "Lynx.Concurrent.Kernel."
 
-private def expectedKernelCount : Nat := 675
+private def expectedKernelCount : Nat := 672
 
 private def sorted (items : List String) : Array String :=
   (items.mergeSort (fun left right => left < right)).toArray

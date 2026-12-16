@@ -7180,17 +7180,9 @@ private theorem Effect.Leaves.ite {component : Shared} {first second : Effect} (
   · exact one
   · exact two
 
-private theorem Effect.Leaves.timers_getD {effect : Effect} (leaves : effect.Leaves .timers) :
-    effect.timers.getD id = id := by
-  rw [show effect.timers = none from leaves]; rfl
-
 private theorem Effect.Leaves.persistent_getD {effect : Effect} (leaves : effect.Leaves .persistent) :
     effect.persistent.getD id = id := by
   rw [show effect.persistent = none from leaves]; rfl
-
-private theorem Effect.Leaves.atomics_getD {effect : Effect} (leaves : effect.Leaves .atomics) :
-    effect.atomics.getD id = id := by
-  rw [show effect.atomics = none from leaves]; rfl
 
 private theorem Effect.Leaves.tables_getD {effect : Effect} (leaves : effect.Leaves .tables) :
     effect.tables.getD id = id := by

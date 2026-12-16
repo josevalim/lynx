@@ -16,42 +16,6 @@ open Lynx
 
 attribute [local instance high] Kernel.pidBEq
 
-/-! ### PID order -/
-
-private theorem pidBefore_irrefl : ∀ processId : PID, pidBefore processId processId = false
-  | [] => rfl
-  | head :: rest => by simp [pidBefore, pidBefore_irrefl rest]
-
-private theorem pidBefore_trans : ∀ {first second third : PID}, pidBefore first second = true →
-    pidBefore second third = true → pidBefore first third = true
-  | [], _ :: _, _ :: _, _, _ => rfl
-  | _ :: _, _ :: _, _ :: _, one, two => by
-      simp only [pidBefore, Bool.or_eq_true, decide_eq_true_eq, Bool.and_eq_true, beq_iff_eq] at one two ⊢
-      rcases one with lt | ⟨rfl, one⟩ <;> rcases two with lt' | ⟨rfl, two⟩
-      · exact .inl (Nat.lt_trans lt lt')
-      · exact .inl lt
-      · exact .inl lt'
-      · exact .inr ⟨rfl, pidBefore_trans one two⟩
-  | [], [], _, one, _ => by simp [pidBefore] at one
-  | _ :: _, [], _, one, _ => by simp [pidBefore] at one
-  | _, _ :: _, [], _, two => by simp [pidBefore] at two
-
-
-private theorem pidBefore_total : ∀ {first second : PID}, first ≠ second →
-    pidBefore first second = true ∨ pidBefore second first = true
-  | [], [], differ => absurd rfl differ
-  | [], _ :: _, _ => .inl rfl
-  | _ :: _, [], _ => .inr rfl
-  | head :: rest, head' :: rest', differ => by
-      simp only [pidBefore, Bool.or_eq_true, decide_eq_true_eq, Bool.and_eq_true, beq_iff_eq]
-      rcases Nat.lt_trichotomy head head' with lt | rfl | gt
-      · exact .inl (.inl lt)
-      · have : rest ≠ rest' := fun same => differ (by rw [same])
-        rcases pidBefore_total this with before | before
-        · exact .inl (.inr ⟨rfl, before⟩)
-        · exact .inr (.inr ⟨rfl, before⟩)
-      · exact .inr (.inl gt)
-
 /-! ### Sorted records -/
 
 /-- Entries in strictly increasing PID order, hence with distinct PIDs. -/
@@ -69,7 +33,7 @@ private theorem lookup_eq_none_of_before {β : Type} {processId : PID} {records 
       have := before (key, value) (by simp)
       cases equal : processId == key
       · rfl
-      · rw [eq_of_beq equal, pidBefore_irrefl] at this; exact absurd this (by simp)
+      · rw [eq_of_beq equal, pidBefore_order.irrefl] at this; exact absurd this (by simp)
     simp only [List.lookup_cons, differ]
     exact ih (List.Pairwise.of_cons sorted) fun record mem => before record (by simp [mem])
 
@@ -93,13 +57,13 @@ private theorem Sorted.ext {β : Type} {first second : List (PID × β)} (sorted
       -- The first keys are the least of each list, so they are the same.
       have keys : key = key' := by
         refine Classical.byContradiction fun differ => ?_
-        rcases pidBefore_total differ with before | before
+        rcases pidBefore_order.total differ with before | before
         · have missing : ((key', value') :: rest').lookup key = none :=
             lookup_eq_none_of_before sorted' fun record mem => by
               simp only [List.mem_cons] at mem
               rcases mem with rfl | mem
               · exact before
-              · exact pidBefore_trans before (above'.1 record mem)
+              · exact pidBefore_order.trans before (above'.1 record mem)
           have := same key
           simp [missing] at this
         · have missing : ((key, value) :: rest).lookup key' = none :=
@@ -107,7 +71,7 @@ private theorem Sorted.ext {β : Type} {first second : List (PID × β)} (sorted
               simp only [List.mem_cons] at mem
               rcases mem with rfl | mem
               · exact before
-              · exact pidBefore_trans before (above.1 record mem)
+              · exact pidBefore_order.trans before (above.1 record mem)
           have := same key'
           simp [missing] at this
       subst keys
@@ -188,6 +152,22 @@ private theorem State.record_set (state : State) (processId other : PID) (proces
   rw [lookup_insertSorted _ _ _ _ (by rw [lookup_filter_ne]; simp), lookup_filter_ne]
   by_cases equal : other = processId <;> simp [equal]
 
+/-- The record of a process after one's is changed. -/
+private theorem State.record_modify (state : State) (processId other : PID) (change : ProcessState → ProcessState) :
+    (state.modify processId change).record other =
+      if other = processId then (state.record processId).map change else state.record other := by
+  unfold State.modify
+  split
+  · rename_i process found
+    rw [State.record_set]
+    by_cases same : other = processId
+    · simp [same, found]
+    · simp [same]
+  · rename_i missing
+    by_cases same : other = processId
+    · subst same; simp [missing]
+    · simp [same]
+
 /-- The record of a process after another's is removed. -/
 private theorem State.record_remove (state : State) (processId other : PID) :
     (state.remove processId).record other = if other = processId then none else state.record other := by
@@ -228,10 +208,10 @@ private theorem Sorted.insertSorted {β : Type} {records : List (PID × β)} (so
       simp only [List.mem_cons] at mem
       rcases mem with rfl | mem
       · exact before
-      · exact pidBefore_trans before (above.1 record mem)
+      · exact pidBefore_order.trans before (above.1 record mem)
     · rename_i after
       have before : pidBefore key processId = true := by
-        rcases pidBefore_total differ with before | before
+        rcases pidBefore_order.total differ with before | before
         · exact before
         · simp [before] at after
       refine List.pairwise_cons.mpr ⟨fun record mem => ?_, ih above.2 fun record mem => missing record (by simp [mem])⟩
@@ -883,7 +863,7 @@ private theorem Sorted.lookup_of_mem {records : List (PID × ProcessState)} (sor
     · have differ : processId ≠ key := by
         intro same; subst same
         have := above.1 _ mem
-        rw [pidBefore_irrefl] at this; exact absurd this (by simp)
+        rw [pidBefore_order.irrefl] at this; exact absurd this (by simp)
       have differ' : (processId == key) = false := by simp [differ]
       simp [List.lookup_cons, differ', ih above.2 mem]
 
@@ -922,20 +902,6 @@ private theorem State.alive_normalize {state : State} (sorted : state.Sorted) (p
 private theorem State.gone_normalize {state : State} (sorted : state.Sorted) (processId : PID) :
     state.normalize.gone processId = state.gone processId := by
   simp [State.gone, State.alive_normalize sorted]
-
-private theorem lookup_filter_of_key {β : Type} {key : PID} {keep : PID × β → Bool} :
-    ∀ {entries : List (PID × β)}, (∀ value, (key, value) ∈ entries → keep (key, value) = true) →
-      (entries.filter keep).lookup key = entries.lookup key
-  | [], _ => rfl
-  | (key', value) :: rest, kept => by
-      have rest' := lookup_filter_of_key (keep := keep) (entries := rest) fun value mem => kept value (by simp [mem])
-      by_cases equal : key = key'
-      · subst equal
-        have := kept value (by simp)
-        simp [this]
-      · have differ : (key == key') = false := by simp [equal]
-        simp only [List.filter_cons]
-        split <;> simp [List.lookup_cons, differ, rest']
 
 private theorem State.answersEntry_congr {state other : State} (gone : ∀ processId, other.gone processId = state.gone processId) :
     other.answersEntry = state.answersEntry := by
@@ -1318,17 +1284,14 @@ private theorem State.record_of_phase {state next : State} {processId : PID}
 
 
 
-private theorem mem_of_lookup {β : Type _} {processId : PID} {value : β} :
-    ∀ {entries : List (PID × β)}, Kernel.lookup processId entries = some value → (processId, value) ∈ entries
-  | [], found => by simp [Kernel.lookup_eq] at found
-  | (key, value') :: rest, found => by
-      by_cases same : processId = key
-      · subst same
-        simp only [Kernel.lookup_eq, List.lookup_cons, beq_self_eq_true, Option.some.injEq] at found
-        subst found; simp
-      · have differ : (processId == key) = false := by simp [same]
-        simp only [Kernel.lookup_eq, List.lookup_cons, differ] at found
-        exact List.mem_cons_of_mem _ (mem_of_lookup (by simpa [Kernel.lookup_eq] using found))
+private theorem mem_of_lookup {β : Type _} {processId : PID} {value : β} {entries : List (PID × β)}
+    (found : Kernel.lookup processId entries = some value) : (processId, value) ∈ entries := by
+  obtain ⟨_, _, rfl, -⟩ := List.lookup_eq_some_iff.mp (Kernel.lookup_eq ▸ found)
+  simp
+
+private theorem State.mem_of_record {state : State} {processId : PID} {process : ProcessState}
+    (found : state.record processId = some process) : (processId, process) ∈ state.processes :=
+  mem_of_lookup found
 
 /-- The step with a key is a step. -/
 private theorem Config.step_of_stepOf {config next : Config α} {key : Key} {event : Event}
@@ -1986,6 +1949,13 @@ private theorem State.handle_not_waiting (state : State) (processId : PID) (entr
     (state.handle processId none entry).2.1 = none := by
   obtain ⟨source, signal⟩ := entry
   cases signal <;> simp only [State.handle] <;> (try split) <;> rfl
+
+/-- A request answered by waiting for a choice is a choice. -/
+private theorem State.request_choose {β : Type} {state state' : State} {processId : PID} {next : Term → Result β}
+    {query : Request} {domain : List Term}
+    (answered : state.request processId next query = .wait (.choose domain) state') : query = .choose domain := by
+  cases query <;> simp only [State.request, State.stage] at answered <;> (repeat' split at answered) <;>
+    simp_all
 
 private theorem Task.handleView_not_waiting {state : State} {processId : PID} {task : Task α}
     {view : Option Term × Option Term} (waiting : task.wait = none)
