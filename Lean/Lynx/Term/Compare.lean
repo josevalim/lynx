@@ -1015,7 +1015,7 @@ namespace Lynx.Term
   rw [compare_step]
   simp [Compare.compareStep]
 
-/-- Binaries compare (fuel equal when) equal when they have the same bytes. -/
+/-- Binaries compare equal when they have the same bytes. -/
 theorem binary_compare_eq (a b : ByteArray) :
     compare (fuel (.bitstring a 0 (Bitstring.valid_aligned a)) (.bitstring b 0 (Bitstring.valid_aligned b))) (.bitstring a 0 (Bitstring.valid_aligned a)) (.bitstring b 0 (Bitstring.valid_aligned b)) =
       .eq ↔ a = b := by
@@ -1535,7 +1535,7 @@ namespace Lynx.Term
   rw [compareExact_step]
   rfl
 
-/-- Tuples compareExact (fuel arity before) arity before their elements. -/
+/-- Tuples compare exactly by arity before their elements. -/
 theorem compareExact_tuple (a b : Array Term) :
     compareExact (fuel (.tuple a) (.tuple b)) (.tuple a) (.tuple b) =
       (Ord.compare a.size b.size).then (List.compareLex exactOrder a.toList b.toList) := by
@@ -1548,20 +1548,20 @@ theorem compare_integer_map (n : Int) (entries : List (Term × Term)) :
   rw [compare_step]
   rfl
 
-/-- Tuples compare (fuel arity before) arity before their elements. -/
+/-- Tuples compare by arity before their elements. -/
 theorem compare_tuple (a b : Array Term) :
     compare (fuel (.tuple a) (.tuple b)) (.tuple a) (.tuple b) =
       (Ord.compare a.size b.size).then (List.compareLex numericOrder a.toList b.toList) := by
   rw [compare_step]
   rfl
 
-/-- Lists compareExact (fuel their heads) their heads before their tails. -/
+/-- Lists compare exactly by their heads before their tails. -/
 theorem compareExact_cons (a as b bs : Term) :
     compareExact (fuel (.cons a as) (.cons b bs)) (.cons a as) (.cons b bs) = (compareExact (fuel a b) a b).then (compareExact (fuel as bs) as bs) := by
   rw [compareExact_step]
   rfl
 
-/-- Lists compare (fuel their heads) their heads before their tails. -/
+/-- Lists compare by their heads before their tails. -/
 theorem compare_cons (a as b bs : Term) :
     compare (fuel (.cons a as) (.cons b bs)) (.cons a as) (.cons b bs) = (compare (fuel a b) a b).then (compare (fuel as bs) as bs) := by
   rw [compare_step]
@@ -1573,7 +1573,7 @@ theorem compare_singleton_map_empty (k v : Term) :
   rw [compare_step]
   rfl
 
-/-- Singleton maps compare (fuel exact keys) exact keys before ordinarily compared values. -/
+/-- Singleton maps compare by exact keys before ordinarily compared values. -/
 theorem compare_singleton_map (k v l w : Term) :
     compare (fuel (.map [(k,v)]) (.map [(l,w)])) (.map [(k,v)]) (.map [(l,w)]) =
       (compareExact (fuel k l) k l).then (compare (fuel v w) v w) := by
