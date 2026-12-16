@@ -3659,76 +3659,17 @@ private theorem State.normalize_heads {raw : State} {processId : PID} {process :
   exact ⟨List.filter (fun other => !inert raw.gone processId process other) rest,
     by simp [queue, kept, Kernel.filter_eq]⟩
 
-/-- Handling a message at the head of a live process's queue. -/
-private theorem Task.handle_message {state : State} {processId : PID} {task : Task α} {process : ProcessState}
-    {source : PID} {message : Term} {rest : List Entry} (sorted : state.Sorted)
-    (found : state.record processId = some process)
-    (queue : process.queue = ⟨source, .message message⟩ :: rest) :
-    task.handle state processId = [Transition.mk (.handle processId ⟨source, .message message⟩)
-      (state.set processId (messageChange source message process)) [(processId, task)] none false] := by
-  have processOf : state.process processId = process := by simp [State.process, found]
-  simp only [Task.handle, processOf, queue, State.handle, State.append_set sorted]
-  simp [messageChange, queue]
-
 /-- The value a reply or marker resumes a waiting process with. -/
 private def resumedBy (task : Task α) (entry : Entry) : Option Term :=
-  match task.wait, entry.signal with
-  | some (.reply expected, _), .reply value => if expected == entry.source then some value else none
-  | some (.flush value, _), .flush => some value
+  match entry.signal, task.wait with
+  | .reply value, some (.reply expected, _) => if expected == entry.source then some value else none
+  | .flush, some (.flush value, _) => some value
   | _, _ => none
 
 /-- A task, resumed with a value if it waits. -/
 private def resumeTask : Option Term → Task α → Task α
   | some value, ⟨_, finish, some (_, next), loop⟩ => ⟨next value, finish, none, loop⟩
   | _, task => task
-
-/-- Handling a reply or marker at the head of a live process's queue. -/
-private theorem Task.handle_quiet {state : State} {processId : PID} {task : Task α} {process : ProcessState}
-    {entry : Entry} {rest : List Entry} (found : state.record processId = some process)
-    (queue : process.queue = entry :: rest) (quiet : (entry.signal matches .reply _ | .flush) = true) :
-    task.handle state processId = [Transition.mk (.handle processId entry) (state.set processId (popChange process))
-      [(processId, resumeTask (resumedBy task entry) task)] none false] := by
-  have processOf : state.process processId = process := by simp [State.process, found]
-  have popped : ({ process with queue := rest } : ProcessState) = popChange process := by simp [popChange, queue]
-  obtain ⟨source, signal⟩ := entry
-  obtain ⟨computation, finish, wait, loop⟩ := task
-  cases signal <;> simp only [reduceCtorEq] at quiet
-  all_goals
-    cases wait with
-    | none => simp [Task.handle, processOf, queue, State.handle, popped, resumedBy, resumeTask]
-    | some waiting =>
-      obtain ⟨wait, next⟩ := waiting
-      cases wait with
-      | reply expected =>
-        by_cases same : expected = source <;>
-          simp [Task.handle, processOf, queue, State.handle, popped, resumedBy, resumeTask, same]
-      | _ => simp [Task.handle, processOf, queue, State.handle, popped, resumedBy, resumeTask]
-
-/-- Handling an acknowledgement of an unlink at the head of a live process's queue. -/
-private theorem Task.handle_ack {state : State} {processId : PID} {task : Task α} {process : ProcessState}
-    {source : PID} {id : Nat} {rest : List Entry} (sorted : state.Sorted)
-    (found : state.record processId = some process)
-    (queue : process.queue = ⟨source, .unlinkAck id⟩ :: rest) :
-    task.handle state processId = [Transition.mk (.handle processId ⟨source, .unlinkAck id⟩)
-      (state.set processId (ackChange source id process)) [(processId, task)] none false] := by
-  have processOf : state.process processId = process := by simp [State.process, found]
-  have modified : ∀ change : ProcessState → ProcessState,
-      (state.set processId { process with queue := rest }).modify processId change =
-        state.set processId (change { process with queue := rest }) := fun change => by
-    rw [State.modify_found (by rw [State.record_set, ite_eq_left rfl]), State.set_set sorted]
-  have processSet : (state.set processId { process with queue := rest }).process processId =
-      { process with queue := rest } := by simp [State.process, State.record_set]
-  by_cases linked : (Kernel.lookup source process.links == some (some id)) = true
-  · have linked' : List.lookup source process.links = some (some id) := by
-      simpa [Kernel.lookup_eq] using linked
-    simp only [Task.handle, processOf, queue, State.handle, processSet, linked, ↓reduceIte, modified]
-    have unacked' : unacked source id = fun link => !link.1 == source || !link.2 == some id := by
-      funext link; simp [unacked, Bool.not_and]
-    simp [ackChange, ackedChange, unacked', linked', queue, Bool.not_and]
-  · have linked' : ¬List.lookup source process.links = some (some id) := by
-      simpa [Kernel.lookup_eq] using linked
-    simp only [Task.handle, processOf, queue, State.handle, processSet, linked, ↓reduceIte, Bool.false_eq_true]
-    simp [ackChange, popChange, linked', queue]
 
 private theorem ackChange_fields (source : PID) (id : Nat) (process : ProcessState) :
     (ackChange source id process).exiting = process.exiting ∧
@@ -3821,20 +3762,6 @@ private theorem normRecord_ack_kept {gone : PID → Bool} {processId source : PI
 /-- Handling the oldest signal, a message to an alias: delivered while the alias is active. -/
 private def aliasChange (source : PID) (alias : List Nat) (message : Term) (process : ProcessState) : ProcessState :=
   if Kernel.contains process.aliases alias then messageChange source message process else popChange process
-
-private theorem Task.handle_alias {state : State} {processId : PID} {task : Task α} {process : ProcessState}
-    {source : PID} {alias : List Nat} {message : Term} {rest : List Entry} (sorted : state.Sorted)
-    (found : state.record processId = some process)
-    (queue : process.queue = ⟨source, .aliasMessage alias message⟩ :: rest) :
-    task.handle state processId = [Transition.mk (.handle processId ⟨source, .aliasMessage alias message⟩)
-      (state.set processId (aliasChange source alias message process)) [(processId, task)] none false] := by
-  have processOf : state.process processId = process := by simp [State.process, found]
-  simp only [Task.handle, processOf, queue, State.handle]
-  simp only [State.process, State.record_set, ↓reduceIte, Option.getD_some, aliasChange]
-  split
-  · simp only [State.append_set sorted]
-    simp [messageChange, queue]
-  · simp [popChange, queue]
 
 private theorem normRecord_alias {gone : PID → Bool} {processId : PID} {process : ProcessState} {entry : Entry}
     (live : process.exiting = none) (heads : Heads entry process) (kept : inert gone processId process entry = false)
@@ -3946,17 +3873,68 @@ private theorem monitorChange_forget_other {process : ProcessState} {source : PI
     simp [ProcessState.forget_eq, monitorChange, queue, Kernel.filter_eq, Kernel.append_eq, Signal.starts,
       List.filter_append, exiting, kept, bne]
 
-private theorem Task.handle_monitor {state : State} {processId : PID} {task : Task α} {process : ProcessState}
-    {source : PID} {reference : List Nat} {rest : List Entry} (sorted : state.Sorted)
-    (found : state.record processId = some process)
-    (queue : process.queue = ⟨source, .monitor reference⟩ :: rest) :
-    task.handle state processId = [Transition.mk (.handle processId ⟨source, .monitor reference⟩)
-      (state.set processId (monitorChange reference source process)) [(processId, task)] none false] := by
+/-- Handling the oldest signal, one whose handling may be forced. -/
+private def handleChange (entry : Entry) : ProcessState → ProcessState :=
+  match entry.signal with
+  | .message message => messageChange entry.source message
+  | .aliasMessage alias message => aliasChange entry.source alias message
+  | .monitor reference => monitorChange reference entry.source
+  | .unlinkAck id => ackChange entry.source id
+  | _ => popChange
+
+/-- Handling a signal whose handling may be forced, at the head of a live process's queue. -/
+private theorem Task.handle_change {state : State} {processId : PID} {task : Task α} {process : ProcessState}
+    {entry : Entry} {rest : List Entry} (sorted : state.Sorted) (found : state.record processId = some process)
+    (queue : process.queue = entry :: rest)
+    (forcible : (entry.signal matches .message _ | .aliasMessage .. | .monitor _ | .unlinkAck _ | .reply _ | .flush) = true) :
+    task.handle state processId = [Transition.mk (.handle processId entry) (state.set processId (handleChange entry process))
+      [(processId, resumeTask (resumedBy task entry) task)] none false] := by
   have processOf : state.process processId = process := by simp [State.process, found]
-  simp only [Task.handle, processOf, queue, State.handle]
-  rw [State.modify_found (process := { process with queue := rest }) (by simp [State.record_set]),
-    State.set_set sorted]
-  simp [monitorChange, queue]
+  have processSet : (state.set processId { process with queue := rest }).process processId =
+      { process with queue := rest } := by simp [State.process, State.record_set]
+  have modified : ∀ change : ProcessState → ProcessState,
+      (state.set processId { process with queue := rest }).modify processId change =
+        state.set processId (change { process with queue := rest }) := fun change => by
+    rw [State.modify_found (by rw [State.record_set, ite_eq_left rfl]), State.set_set sorted]
+  obtain ⟨source, signal⟩ := entry
+  cases signal <;> simp only [reduceCtorEq] at forcible
+  case message message =>
+    simp only [Task.handle, processOf, queue, State.handle, State.append_set sorted]
+    simp [handleChange, messageChange, queue, resumedBy, resumeTask]
+  case aliasMessage alias message =>
+    simp only [Task.handle, processOf, queue, State.handle, processSet, handleChange, aliasChange, resumedBy, resumeTask]
+    split
+    · simp only [State.append_set sorted]
+      simp [messageChange, queue]
+    · simp [popChange, queue]
+  case monitor reference =>
+    simp only [Task.handle, processOf, queue, State.handle, modified]
+    simp [handleChange, monitorChange, queue, resumedBy, resumeTask]
+  case unlinkAck id =>
+    simp only [Task.handle, processOf, queue, State.handle, processSet, handleChange, resumedBy, resumeTask]
+    by_cases linked : (Kernel.lookup source process.links == some (some id)) = true
+    · have linked' : List.lookup source process.links = some (some id) := by
+        simpa [Kernel.lookup_eq] using linked
+      have unacked' : unacked source id = fun link => !link.1 == source || !link.2 == some id := by
+        funext link; simp [unacked, Bool.not_and]
+      simp only [linked, ↓reduceIte, modified]
+      simp [ackChange, ackedChange, unacked', linked', queue, Bool.not_and]
+    · have linked' : ¬List.lookup source process.links = some (some id) := by
+        simpa [Kernel.lookup_eq] using linked
+      simp only [linked, ↓reduceIte, Bool.false_eq_true]
+      simp [ackChange, popChange, linked', queue]
+  all_goals
+    have popped : ({ process with queue := rest } : ProcessState) = popChange process := by simp [popChange, queue]
+    obtain ⟨computation, finish, wait, loop⟩ := task
+    cases wait with
+    | none => simp [Task.handle, processOf, queue, State.handle, popped, handleChange, resumedBy, resumeTask]
+    | some waiting =>
+      obtain ⟨wait, next⟩ := waiting
+      cases wait with
+      | reply expected =>
+        by_cases same : expected = source <;>
+          simp [Task.handle, processOf, queue, State.handle, popped, handleChange, resumedBy, resumeTask, same]
+      | _ => simp [Task.handle, processOf, queue, State.handle, popped, handleChange, resumedBy, resumeTask]
 
 private theorem hidden_monitor {entry : Entry} (notLink : entry.signal ≠ .link) (reference : List Nat) (source : PID) :
     Hidden (Heads entry) (monitorChange reference source) where
@@ -4094,32 +4072,207 @@ private theorem Task.own_of_blocked {state : State} {processId : PID} {task : Ta
     | _ => simp [Task.blocked] at blocked
   · rfl
 
-/-- Whether a signal other than an acknowledgement that does nothing yet is forced does not
-depend on the state. -/
-private theorem Task.forcedHead_transfer {state state' : State} {processId : PID} {task : Task α} {entry : Entry}
-    (blocked : task.blocked state' processId = task.blocked state processId)
-    (notAck : ∀ id, entry.signal ≠ .unlinkAck id)
-    (notInert : state.inertEntry processId entry = false) (flagged : task.forcedHead state processId entry = true) :
-    task.forcedHead state' processId entry = true := by
-  obtain ⟨source, signal⟩ := entry
-  cases signal <;> simp_all [Task.forcedHead]
-
-private theorem hidden_ack_queued (source : PID) (id : Nat) :
-    Hidden (Queued ⟨source, .unlinkAck id⟩) (ackChange source id) where
-  exiting ok := (hidden_ack (by simp) source id).exiting ok.1
-  trapExit ok := (hidden_ack (by simp) source id).trapExit ok.1
-  parked ok := (hidden_ack (by simp) source id).parked ok.1
-  links ok := (hidden_ack (by simp) source id).links ok.1
-  dying ok := (hidden_ack (by simp) source id).dying ok.1
+/-- What a process's change keeps of a record whose oldest signal is the one
+being handled also keeps it queued. -/
+private theorem Hidden.queued {entry : Entry} {change : ProcessState → ProcessState}
+    (hidden : Hidden (Heads entry) change) : Hidden (Queued entry) change where
+  exiting ok := hidden.exiting ok.1
+  trapExit ok := hidden.trapExit ok.1
+  parked ok := hidden.parked ok.1
+  links ok := hidden.links ok.1
+  dying ok := hidden.dying ok.1
   push other ok := by
-    obtain ⟨heads, pushed⟩ := (hidden_ack (by simp) source id).push other ok.1
+    obtain ⟨heads, pushed⟩ := hidden.push other ok.1
     exact ⟨⟨heads, ok.2⟩, pushed⟩
   eagerExit exited ok := by
-    obtain ⟨heads, exited'⟩ := (hidden_ack (by simp) source id).eagerExit exited ok.1
+    obtain ⟨heads, exited'⟩ := hidden.eagerExit exited ok.1
     exact ⟨⟨heads, ok.2⟩, exited'⟩
   unpark ok := by
-    obtain ⟨heads, unparked⟩ := (hidden_ack (by simp) source id).unpark ok.1
+    obtain ⟨heads, unparked⟩ := hidden.unpark ok.1
     exact ⟨⟨heads, ok.2⟩, unparked⟩
+
+private theorem handleChange_keeps (entry : Entry) (process : ProcessState) :
+    (handleChange entry process).exiting = process.exiting ∧ (handleChange entry process).children = process.children ∧
+      (handleChange entry process).parked = process.parked := by
+  obtain ⟨source, signal⟩ := entry
+  cases signal <;> simp only [handleChange, aliasChange, ackChange, ackedChange] <;> (try split) <;> exact ⟨rfl, rfl, rfl⟩
+
+private theorem hidden_handle {entry : Entry} (notLink : entry.signal ≠ .link) : Hidden (Heads entry) (handleChange entry) := by
+  obtain ⟨source, signal⟩ := entry
+  cases signal
+  case message message => exact hidden_message notLink message
+  case aliasMessage alias message => exact hidden_alias notLink alias message
+  case monitor reference => exact hidden_monitor notLink reference source
+  case unlinkAck id => exact hidden_ack notLink source id
+  all_goals exact hidden_pop notLink
+
+private theorem handleChange_forget {entry : Entry} {process : ProcessState} (heads : Heads entry process)
+    {reference : List Nat} (kept : entry.signal.starts reference = false) :
+    handleChange entry (process.forget reference) = (handleChange entry process).forget reference := by
+  obtain ⟨source, signal⟩ := entry
+  cases signal
+  case message message => exact messageChange_forget heads kept message
+  case aliasMessage alias message => exact aliasChange_forget heads kept alias message
+  case monitor other => exact monitorChange_forget_other heads.choose_spec (by simpa [Signal.starts] using kept)
+  case unlinkAck id => exact ackChange_forget heads kept source id
+  all_goals exact (heads.forget kept).2
+
+/-- Normalizing before handling a kept oldest signal reaches what handling it reaches. -/
+private theorem normRecord_handle {gone : PID → Bool} {processId : PID} {process : ProcessState} {entry : Entry}
+    (live : process.exiting = none) (heads : Heads entry process) (kept : inert gone processId process entry = false) :
+    normRecord gone processId (handleChange entry (normRecord gone processId process)) =
+      normRecord gone processId (handleChange entry process) := by
+  obtain ⟨source, signal⟩ := entry
+  cases signal
+  case message message => exact normRecord_message live heads kept message
+  case aliasMessage alias message => exact normRecord_alias live heads kept alias message
+  case monitor reference => exact normRecord_monitor live heads kept reference source
+  case unlinkAck id => exact normRecord_ack_kept live heads
+  all_goals exact normRecord_pop live heads kept
+
+/-- A task waiting for no reply or marker resumes with nothing. -/
+private theorem resumeTask_idle {task : Task α} (waits : task.waits = false) (entry : Entry) :
+    resumeTask (resumedBy task entry) task = task := by
+  obtain ⟨computation, finish, wait, loop⟩ := task
+  obtain ⟨source, signal⟩ := entry
+  rcases wait with _ | ⟨_ | _ | _ | _, next⟩ <;> cases signal <;> simp_all [Task.waits, resumedBy, resumeTask]
+
+/-- A process's forced handling of its oldest signal, `entry`, changes its
+record as `handleChange` does, keeping it clean, and resumes its task if it
+waits for the signal. It is the same step at a later configuration where the
+process holds the same oldest signal, with the same task seeing the same if it
+is blocked or waits, unless the signal is a monitor from a process gone since. -/
+private theorem Config.handle_forced_shape {elapsed : PID → Nat → Nat} {state : State} {tasks : List (PID × Task α)}
+    {finished : Option (Except Exception α)} {processId : PID} {event : Event} {next : Config α}
+    (reachable : (Config.running state tasks finished false).Reachable elapsed)
+    (forced : (Key.handle processId, event, next, true) ∈ (Config.running state tasks finished false).taggedSteps) :
+    ∃ (task : Task α) (process : ProcessState) (entry : Entry) (rest : List Entry),
+      Kernel.lookup processId tasks = some task ∧ state.record processId = some process ∧ process.exiting = none ∧
+      process.queue = entry :: rest ∧ entry.signal ≠ .link ∧ (∀ id, entry.signal = .unlinkAck id → id ≤ process.unlinks) ∧
+      state.inertEntry processId entry = false ∧ task.forcedHead state processId entry = true ∧
+      normRecord state.gone processId (handleChange entry process) = handleChange entry process ∧
+      next = .running (state.set processId (handleChange entry process))
+        (rewriteTask processId (fun _ => [(processId, resumeTask (resumedBy task entry) task)]) tasks) finished false ∧
+      ∀ (raw : State) (tasks₁ : List (PID × Task α)) (finished₁ : Option (Except Exception α)) (task₁ : Task α)
+        (process₁ : ProcessState), raw.Sorted → tasks₁.Pairwise (fun entry entry' => entry.1 ≠ entry'.1) →
+        Kernel.lookup processId tasks₁ = some task₁ → raw.record processId = some process₁ → Queued entry process₁ →
+        process₁.exiting = none →
+        ((task.blocked state processId || task.waits) = true → task₁ = task ∧ Viewed process process₁) →
+        (∃ reference, entry.signal = .monitor reference ∧ raw.gone entry.source = true) ∨
+          inert raw.gone processId process₁ entry = false ∧
+          (Key.handle processId, Event.handle processId entry, .running (raw.normalize.set processId
+            (handleChange entry (normRecord raw.gone processId process₁))).normalize
+            (rewriteTask processId (fun _ => [(processId, resumeTask (resumedBy task₁ entry) task₁)]) tasks₁)
+            finished₁ false, true) ∈ (Config.running raw.normalize tasks₁ finished₁ false).taggedSteps := by
+  have step := reachable.stepOf forced
+  obtain ⟨task, transition, lookup, head, -⟩ := Config.stepOf_handle step
+  have flagged := Config.forced_handle reachable.2.1 lookup forced
+  rw [Config.stepOf_handle_of (finished := finished) lookup head] at step
+  simp only [Option.some.injEq, Prod.mk.injEq] at step
+  obtain ⟨rfl, rfl⟩ := step
+  have sorted := reachable.1.1.1
+  have normalized : state.normalize = state := reachable.1.2.1
+  obtain ⟨process, found, live⟩ := State.alive_iff.mp (reachable.2.2.1 _ (mem_of_lookup lookup))
+  have clean := (Clean.of_normalized sorted normalized found).1
+  have processOf : state.process processId = process := by simp [State.process, found]
+  rw [processOf] at flagged
+  cases queue : process.queue with
+  | nil => simp [queue] at flagged
+  | cons entry rest =>
+  simp only [queue] at flagged
+  have notInert : state.inertEntry processId entry = false := by
+    rw [State.inertEntry_eq, processOf]
+    exact (clean_live clean live).1 entry (by simp [queue])
+  -- A blocked or waiting task, the same later and seeing the same, stays so.
+  have blockedLater : ∀ {raw : State} {task₁ : Task α} {process₁ : ProcessState}, raw.process processId = process₁ →
+      ((task.blocked state processId || task.waits) = true → task₁ = task ∧ Viewed process process₁) →
+      task.blocked state processId = true → task₁.blocked raw processId = true := fun processOf₁ same blocked => by
+    obtain ⟨rfl, viewed⟩ := same (by simp [blocked])
+    rw [Task.blocked_of_viewed processOf processOf₁ viewed]; exact blocked
+  -- Which signals are forced, that handling one keeps the record clean, and that it stays forced later.
+  obtain ⟨forcible, bound, cleanChange, keptLater, flagLater⟩ :
+      (entry.signal matches .message _ | .aliasMessage .. | .monitor _ | .unlinkAck _ | .reply _ | .flush) = true ∧
+      (∀ id, entry.signal = .unlinkAck id → id ≤ process.unlinks) ∧
+      normRecord state.gone processId (handleChange entry process) = handleChange entry process ∧
+      (∀ (gone : PID → Bool) (process₁ : ProcessState),
+        ((task.blocked state processId || task.waits) = true → Viewed process process₁) →
+        (∃ reference, entry.signal = .monitor reference ∧ gone entry.source = true) ∨
+          inert gone processId process₁ entry = false) ∧
+      ∀ (raw : State) (task₁ : Task α) (process₁ : ProcessState), raw.process processId = process₁ →
+        Queued entry process₁ → ((task.blocked state processId || task.waits) = true → task₁ = task ∧ Viewed process process₁) →
+        task₁.forcedHead raw processId entry = true := by
+    have popped : ∀ {change : ProcessState → ProcessState}, (change process).queue = process.queue.tail →
+        (∀ entry, inert state.gone processId (change process) entry = inert state.gone processId process entry) →
+        (change process).links = process.links → (change process).monitors = process.monitors →
+        (change process).exiting = none → normRecord state.gone processId (change process) = change process :=
+      fun queue same links monitors live' => normRecord_popped clean live queue same links
+        (fun monitor mem => clean_monitors clean live monitor (monitors ▸ mem)) live'
+    obtain ⟨source, signal⟩ := entry
+    cases signal
+    case message message =>
+      have fromProcess : (source != clock || task.blocked state processId) = true := by
+        simpa [Task.forcedHead, notInert] using flagged
+      refine ⟨rfl, nofun, popped rfl (fun _ => rfl) rfl rfl live, fun _ _ _ => .inr (by simp [inert]),
+        fun raw task₁ process₁ processOf₁ _ same => ?_⟩
+      rcases Bool.or_eq_true_iff.mp fromProcess with fromProcess | blocked
+      · simp [Task.forcedHead, fromProcess]
+      · simp [Task.forcedHead, blockedLater processOf₁ same blocked]
+    case aliasMessage alias message =>
+      have blocked : task.blocked state processId = true := by simpa [Task.forcedHead, notInert] using flagged
+      have notInert' : inert state.gone processId process ⟨source, .aliasMessage alias message⟩ = false := by
+        rw [State.inertEntry_eq, processOf] at notInert; exact notInert
+      refine ⟨rfl, nofun, ?_, fun _ process₁ same => .inr ?_,
+        fun raw task₁ process₁ processOf₁ _ same => by simp [Task.forcedHead, blockedLater processOf₁ same blocked]⟩
+      · simp only [handleChange, aliasChange]
+        split <;> exact popped rfl (fun _ => rfl) rfl rfl live
+      · obtain ⟨-, -, refCounter, monitoring, aliases, -⟩ := same (by simp [blocked])
+        rw [inert_congr refCounter monitoring aliases]
+        simpa [inert] using notInert'
+    case monitor reference =>
+      have blocked : task.blocked state processId = true := by simpa [Task.forcedHead, notInert] using flagged
+      have notGone : state.gone source = false := by
+        have := notInert; rw [State.inertEntry_eq, processOf] at this; simpa [inert] using this
+      refine ⟨rfl, nofun, ?_, fun gone _ _ => ?_,
+        fun raw task₁ process₁ processOf₁ _ same => by simp [Task.forcedHead, blockedLater processOf₁ same blocked]⟩
+      · refine normRecord_popped clean live rfl (fun _ => rfl) rfl (fun monitor mem => ?_) live
+        simp only [handleChange, monitorChange, Kernel.append_eq, List.mem_append, List.mem_singleton] at mem
+        rcases mem with old | rfl
+        · exact clean_monitors clean live monitor old
+        · exact notGone
+      · by_cases goneSource : gone source = true
+        · exact .inl ⟨reference, rfl, goneSource⟩
+        · exact .inr (by simpa [inert] using goneSource)
+    case unlinkAck id =>
+      have bound : id ≤ process.unlinks := by simpa [Task.forcedHead, notInert, processOf] using flagged
+      exact ⟨rfl, fun _ same => by cases same; exact bound, ackChange_clean clean live, fun _ _ _ => .inr (by simp [inert]),
+        fun raw task₁ process₁ processOf₁ queued _ => by simp [Task.forcedHead, processOf₁, queued.2 id rfl]⟩
+    case reply | flush =>
+      have waits : task.waits = true := by simpa [Task.forcedHead, notInert] using flagged
+      refine ⟨rfl, nofun, popped rfl (fun _ => rfl) rfl rfl live, fun _ _ _ => .inr (by simp [inert]),
+        fun raw task₁ process₁ _ _ same => ?_⟩
+      obtain ⟨rfl, -⟩ := same (by simp [waits])
+      simp [Task.forcedHead, waits]
+    all_goals simp [Task.forcedHead, notInert] at flagged
+  have notLink : entry.signal ≠ .link := fun link => by rw [link] at forcible; cases forcible
+  refine ⟨task, process, entry, rest, lookup, found, live, queue, notLink, bound, notInert, flagged.symm, cleanChange, ?_, ?_⟩
+  · rw [Task.handle_change sorted found queue forcible] at head
+    simp only [List.head?_cons, Option.some.injEq] at head
+    subst head
+    simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
+    rw [State.normalize_set_clean sorted normalized found live ((handleChange_keeps entry process).1.trans live)
+      cleanChange]
+  · intro raw tasks₁ finished₁ task₁ process₁ sorted₁ pairwise₁ lookup₁ found₁ ⟨heads₁, bound₁⟩ live₁ same
+    rcases keptLater raw.gone process₁ (fun waits => (same waits).2) with gone | kept
+    · exact .inl gone
+    obtain ⟨record, rest₁, queue₁⟩ := State.normalize_heads sorted₁ found₁ live₁ heads₁ kept
+    have processOf₁ : raw.normalize.process processId = normRecord raw.gone processId process₁ := by
+      simp [State.process, record]
+    have tagged := Config.tagged_handle_forced (finished := finished₁) pairwise₁ lookup₁ (by rw [processOf₁, queue₁])
+      (by rw [Task.handle_change (Sorted.normalize sorted₁) record queue₁ forcible]; rfl)
+      (flagLater _ _ _ processOf₁ ⟨⟨rest₁, queue₁⟩, by rw [normRecord_live live₁]; exact bound₁⟩
+        fun waits => ⟨(same waits).1, (same waits).2.normRecord live₁⟩)
+    simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none] at tagged
+    exact .inr ⟨kept, tagged⟩
 
 /-- A forced handling of the oldest signal against a step of another key. -/
 private theorem Config.forced_handle_other {elapsed : PID → Nat → Nat} {config : Config α} {processId : PID}
@@ -4130,256 +4283,91 @@ private theorem Config.forced_handle_other {elapsed : PID → Nat → Nat} {conf
       ∃ event'' last other, (.handle processId, event'', last, true) ∈ middle.taggedSteps ∧
         next.stepOf key' = some (other, last) := by
   obtain ⟨state, tasks, finished, rfl⟩ := Config.Reachable.running forced
-  have step := reachable.stepOf forced
-  obtain ⟨task, transition, lookup, head, -⟩ := Config.stepOf_handle step
-  have flagged := Config.forced_handle reachable.2.1 lookup forced
-  rw [Config.stepOf_handle_of (finished := finished) lookup head] at step
-  simp only [Option.some.injEq, Prod.mk.injEq] at step
-  obtain ⟨rfl, rfl⟩ := step
+  obtain ⟨task, process, entry, rest, lookup, found, live, queue, notLink, bound, -, -, clean, rfl, later⟩ :=
+    Config.handle_forced_shape reachable forced
   have sorted := reachable.1.1.1
-  have alive := reachable.2.2.1 _ (mem_of_lookup lookup)
-  obtain ⟨process, found, live⟩ := State.alive_iff.mp alive
-  have clean := (Clean.of_normalized sorted reachable.1.2.1 found).1
-  have cleaned := clean_live clean live
-  have processOf : state.process processId = process := by simp [State.process, found]
-  rw [processOf] at flagged
-  cases queue : process.queue with
-  | nil => simp [queue] at flagged
-  | cons entry rest =>
-  simp only [queue] at flagged
-  have notInert : state.inertEntry processId entry = false := by
-    rw [State.inertEntry_eq, processOf]
-    exact cleaned.1 entry (by simp [queue])
-  have heads : Heads entry process := ⟨rest, queue⟩
-  -- A reply or marker only leaves the queue, resuming the process if it waits for it.
-  have quietCase : (entry.signal matches .reply _ | .flush) = true → ((∃ absorbed,
-      (if transition.exhausted then
-          Config.running { elapsed := transition.state.elapsed } [] none true
-        else Config.running transition.state.normalize (rewriteTask processId (fun _ => transition.tasks) tasks)
-          (transition.finished.orElse fun _ => finished) false).stepOf key' = some (absorbed, middle)) ∨
-      ∃ event'' last other, (.handle processId, event'', last, true) ∈ middle.taggedSteps ∧
-        (if transition.exhausted then
-            Config.running { elapsed := transition.state.elapsed } [] none true
-          else Config.running transition.state.normalize (rewriteTask processId (fun _ => transition.tasks) tasks)
-            (transition.finished.orElse fun _ => finished) false).stepOf key' = some (other, last)) := by
-    intro quiet
-    have notLink : entry.signal ≠ .link := fun link => by rw [link] at quiet; cases quiet
-    have kept : ∀ gone process', inert gone processId process' entry = false := fun _ _ => by
-      obtain ⟨source, signal⟩ := entry; cases signal <;> simp_all [inert]
-    have popKept : ∀ reference, entry.signal.starts reference = false := fun _ => by
-      obtain ⟨_, signal⟩ := entry; cases signal <;> simp_all [Signal.starts]
-    have handled := Task.handle_quiet (task := task) found queue quiet
-    rw [handled] at head
-    simp only [List.head?_cons, Option.some.injEq] at head
-    subst head
-    simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
-    refine Config.forced_other (key := .handle processId) (task' := resumeTask (resumedBy task entry) task) reachable
-      lookup found live ⟨heads, rfl, rfl, rfl, rfl, rfl, rfl⟩ ((hidden_pop notLink).viewed process)
-      (renormalize_of_clean (normRecord_popped clean live (by simp [popChange]) (fun _ => rfl) rfl (fun monitor mem => clean_monitors clean live monitor mem) live)) owner step' (fun _ _ reference _ _ _ _ _ _ ok => ⟨⟨(ok.1.forget (popKept reference)).1, ok.2.forget reference⟩, (ok.1.forget (popKept reference)).2⟩) ?_
-    intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ ⟨heads₁, viewed₁⟩ live₁ _
-    obtain ⟨record, rest₁, queue₁⟩ := State.normalize_heads within.1 found₁ live₁ heads₁ (kept _ _)
-    have processOf₁ : raw.normalize.process processId = normRecord raw.gone processId process₁ := by
-      simp [State.process, record]
-    have tagged := Config.tagged_handle_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1 lookup₁
-      (by rw [processOf₁, queue₁])
-      (by rw [Task.handle_quiet record queue₁ quiet]; rfl)
-      (Task.forcedHead_transfer (Task.blocked_of_viewed processOf processOf₁ (viewed₁.normRecord live₁))
-        (fun _ ack => by rw [ack] at quiet; cases quiet) notInert flagged.symm)
-    simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none] at tagged
-    exact .inl ⟨_, tagged, by rw [popChange, normRecord_live live₁]; exact live₁, normRecord_pop live₁ heads₁ (kept _ _)⟩
-  obtain ⟨source, signal⟩ := entry
-  cases signal with
-  | message message =>
-    have fromProcess : (source != clock || task.blocked state processId) = true := by
-      simpa [Task.forcedHead, notInert] using flagged
-    rw [Task.handle_message sorted found queue] at head
-    simp only [List.head?_cons, Option.some.injEq] at head
-    subst head
-    simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
-    refine Config.forced_other (key := .handle processId) (task' := task) reachable lookup found live
-      ⟨heads, rfl, rfl, rfl, rfl, rfl, rfl⟩ ((hidden_message (by simp) message).viewed process)
-      (renormalize_of_clean (normRecord_popped clean live (by simp [messageChange]) (fun _ => rfl) rfl (fun monitor mem => clean_monitors clean live monitor mem) live))
-      owner step' (fun _ _ reference _ _ _ _ _ _ ok => ⟨⟨(ok.1.forget (reference := reference) rfl).1, ok.2.forget reference⟩, messageChange_forget ok.1 rfl _⟩) ?_
-    intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ ⟨heads₁, viewed₁⟩ live₁ _
-    obtain ⟨record, rest₁, queue₁⟩ := State.normalize_heads within.1 found₁ live₁ heads₁ (by simp [inert])
-    have processOf₁ : raw.normalize.process processId = normRecord raw.gone processId process₁ := by
-      simp [State.process, record]
-    have blocked := Task.blocked_of_viewed (task := task) processOf processOf₁ (viewed₁.normRecord live₁)
-    have tagged := Config.tagged_handle_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1 lookup₁
-      (by rw [processOf₁, queue₁])
-      (transition := Transition.mk (.handle processId ⟨source, .message message⟩)
-        (raw.normalize.set processId (messageChange source message (normRecord raw.gone processId process₁)))
-        [(processId, task)] none false)
-      (by rw [Task.handle_message (Sorted.normalize within.1) record queue₁]; rfl)
-      (by simp only [Task.forcedHead, blocked, fromProcess, Bool.or_true])
-    simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none] at tagged
-    exact .inl ⟨_, tagged, by rw [messageChange, normRecord_live live₁]; exact live₁,
-      normRecord_message live₁ heads₁ (by simp [inert]) message⟩
-  | aliasMessage alias message =>
-    have blockedNow : task.blocked state processId = true := by
-      simpa [Task.forcedHead, notInert] using flagged
-    have notInert' : inert state.gone processId process ⟨source, .aliasMessage alias message⟩ = false := by
-      rw [State.inertEntry_eq, processOf] at notInert; exact notInert
-    rw [Task.handle_alias sorted found queue] at head
-    simp only [List.head?_cons, Option.some.injEq] at head
-    subst head
-    simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
-    have liveChange : ∀ other : ProcessState, other.exiting = none → (aliasChange source alias message other).exiting = none :=
-      fun _ live' => by unfold aliasChange; split <;> exact live'
-    refine Config.forced_other (key := .handle processId) (task' := task) reachable lookup found live
-      ⟨heads, rfl, rfl, rfl, rfl, rfl, rfl⟩ ((hidden_alias (by simp) alias message).viewed process)
-      (renormalize_of_clean (normRecord_popped clean live (by unfold aliasChange; split <;> rfl)
-        (fun _ => by unfold aliasChange; split <;> rfl) (by unfold aliasChange; split <;> rfl)
-        (fun monitor mem => clean_monitors clean live monitor (by unfold aliasChange at mem; split at mem <;> exact mem))
-        (liveChange _ live))) owner step' (fun _ _ reference _ _ _ _ _ _ ok => ⟨⟨(ok.1.forget (reference := reference) rfl).1, ok.2.forget reference⟩, aliasChange_forget ok.1 rfl _ _⟩) ?_
-    intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ ⟨heads₁, viewed₁⟩ live₁ _
-    have kept : inert raw.gone processId process₁ ⟨source, .aliasMessage alias message⟩ = false := by
-      obtain ⟨-, -, refCounter, monitoring, aliases, -⟩ := viewed₁
-      rw [inert_congr refCounter monitoring aliases]
-      simpa [inert] using notInert'
-    obtain ⟨record, rest₁, queue₁⟩ := State.normalize_heads within.1 found₁ live₁ heads₁ kept
-    have processOf₁ : raw.normalize.process processId = normRecord raw.gone processId process₁ := by
-      simp [State.process, record]
-    have blocked := Task.blocked_of_viewed (task := task) processOf processOf₁ (viewed₁.normRecord live₁)
-    have tagged := Config.tagged_handle_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1 lookup₁
-      (by rw [processOf₁, queue₁])
-      (transition := Transition.mk (.handle processId ⟨source, .aliasMessage alias message⟩)
-        (raw.normalize.set processId (aliasChange source alias message (normRecord raw.gone processId process₁)))
-        [(processId, task)] none false)
-      (by rw [Task.handle_alias (Sorted.normalize within.1) record queue₁]; rfl)
-      (by simp only [Task.forcedHead, blocked, blockedNow, Bool.or_true])
-    simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none] at tagged
-    exact .inl ⟨_, tagged, liveChange _ (by rw [normRecord_live live₁]; exact live₁),
-      normRecord_alias live₁ heads₁ kept alias message⟩
-  | monitor reference =>
-    have blockedNow : task.blocked state processId = true := by
-      simpa [Task.forcedHead, notInert] using flagged
-    have notGone : state.gone source = false := by
-      have := notInert; rw [State.inertEntry_eq, processOf] at this; simpa [inert] using this
-    rw [Task.handle_monitor sorted found queue] at head
-    simp only [List.head?_cons, Option.some.injEq] at head
-    subst head
-    simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
-    have cleanChange : normRecord state.gone processId (monitorChange reference source process) =
-        monitorChange reference source process := by
-      refine normRecord_popped clean live rfl (fun _ => rfl) rfl (fun monitor mem => ?_) live
-      simp only [monitorChange, Kernel.append_eq, List.mem_append, List.mem_singleton] at mem
-      rcases mem with old | rfl
-      · exact clean_monitors clean live monitor old
-      · exact notGone
-    -- The watcher's demonitor drops the monitor signal, or the monitor once handled, alike.
-    by_cases absorbs : ∃ (other : PID) (task₀ : Task α) (flush info : Bool) (next₀ : Term → Result task₀.β),
-        key' = .own other ∧ Kernel.lookup other tasks = some task₀ ∧
-        task₀.computation = .request (.demonitor reference flush info) next₀ ∧
-        (state.process other).monitorTarget reference = some processId
-    · obtain ⟨other, task₀, flush, info, next₀, rfl, lookup₀, computation, target⟩ := absorbs
-      left
-      have differ : other ≠ processId := fun same => owner (by simp [Key.owner, same])
-      obtain ⟨task₁, transition, lookup₁, head₀, rfl⟩ := Config.stepOf_own step'
-      rw [lookup₀] at lookup₁; cases lookup₁
-      have running : task₀.wait = none := by
-        obtain ⟨computation₀, finish₀, wait₀, loop₀⟩ := task₀
-        cases wait₀ with
-        | none => rfl
-        | some => simp [Task.own] at head₀
-      rw [Task.own_demonitor computation running] at head₀
-      simp only [List.head?_cons, Option.some.injEq] at head₀
-      subst head₀
-      have live' : (monitorChange reference source process).exiting = none := live
-      have normalized : state.normalize = state := reachable.1.2.1
-      rw [rewriteTask_same lookup, State.normalize_set_clean sorted normalized found live live' cleanChange]
-      have processOf' : (state.set processId (monitorChange reference source process)).process other =
-          state.process other := by
-        simp [State.process, State.record_set, differ]
-      rw [Config.stepOf_own_of (state := state.set processId _) (finished := finished) lookup₀
-        (by rw [Task.own_demonitor computation running]; rfl)]
-      simp only [processOf', target]
-      -- Either way, the target ends without the signal and without the monitor.
-      have otherFound : ∃ watcher, state.record other = some watcher := by
-        cases found' : state.record other with
-        | some watcher => exact ⟨watcher, rfl⟩
-        | none => simp [State.process, found', ProcessState.monitorTarget, Kernel.find?] at target
-      obtain ⟨watcher, foundWatcher⟩ := otherFound
-      have equal : ((state.set processId (monitorChange reference source process)).modify other
-            (·.demonitor reference flush info)).forgetMonitor other (some processId) reference =
-          (state.modify other (·.demonitor reference flush info)).forgetMonitor other (some processId) reference := by
-        have notSelf : (processId == other) = false := by simp [Ne.symm differ]
-        simp only [State.forgetMonitor, notSelf, Bool.false_eq_true, ↓reduceIte]
-        rw [State.modify_found (state := state.set processId _) (process := watcher)
-            (by simp [State.record_set, differ, foundWatcher]),
-          State.modify_found (state := (state.set processId _).set other _)
-            (process := monitorChange reference source process) (by simp [State.record_set, Ne.symm differ]),
-          State.modify_found foundWatcher,
-          State.modify_found (state := state.set other _) (process := process)
-            (by simp [State.record_set, Ne.symm differ, found])]
-        refine (State.ext_records (Sorted.insertRecord (Sorted.insertRecord sorted _ _) _ _)
-          (Sorted.insertRecord (Sorted.insertRecord (Sorted.insertRecord sorted _ _) _ _) _ _) (fun third => ?_)
-          rfl rfl rfl rfl rfl rfl rfl)
-        simp only [State.record_set]
-        by_cases atTarget : third = processId
-        · subst atTarget
-          have live' : (monitorChange reference source process).exiting = none := live
-          simp [ProcessState.forgetFrom_live live, ProcessState.forgetFrom_live live',
-            monitorChange_forget queue live]
-        · simp only [atTarget, ↓reduceIte]
-      rw [equal]
-      exact ⟨_, rfl⟩
-    refine Config.forced_other (key := .handle processId) (task' := task) reachable lookup found live
-      ⟨heads, rfl, rfl, rfl, rfl, rfl, rfl⟩ ((hidden_monitor (by simp) reference source).viewed process)
-      (renormalize_of_clean cleanChange)
-      owner step'
-      (fun same found' other flush info next computation target process ok => by
-        by_cases sameReference : other = reference
-        · subst sameReference
-          exact absurd ⟨_, _, flush, info, next, same, found', computation, target⟩ absorbs
-        · obtain ⟨⟨rest', queue'⟩, viewed'⟩ := ok
-          have kept : (Signal.monitor reference).starts other = false := by
-            simp [Signal.starts, Ne.symm sameReference]
-          exact ⟨⟨(Heads.forget ⟨rest', queue'⟩ kept).1, viewed'.forget other⟩,
-            monitorChange_forget_other queue' (Ne.symm sameReference)⟩) ?_
-    intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ ⟨heads₁, viewed₁⟩ live₁ _
-    cases goneSource : raw.gone source
-    · have kept : inert raw.gone processId process₁ ⟨source, .monitor reference⟩ = false := by
-        simp [inert, goneSource]
-      obtain ⟨record, rest₁, queue₁⟩ := State.normalize_heads within.1 found₁ live₁ heads₁ kept
-      have processOf₁ : raw.normalize.process processId = normRecord raw.gone processId process₁ := by
-        simp [State.process, record]
-      have blocked := Task.blocked_of_viewed (task := task) processOf processOf₁ (viewed₁.normRecord live₁)
-      have tagged := Config.tagged_handle_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1
-        lookup₁ (by rw [processOf₁, queue₁])
-        (transition := Transition.mk (.handle processId ⟨source, .monitor reference⟩)
-          (raw.normalize.set processId (monitorChange reference source (normRecord raw.gone processId process₁)))
-          [(processId, task)] none false)
-        (by rw [Task.handle_monitor (Sorted.normalize within.1) record queue₁]; rfl)
-        (by simp only [Task.forcedHead, blocked, blockedNow, Bool.or_true])
-      simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none] at tagged
-      exact .inl ⟨_, tagged, by rw [monitorChange, normRecord_live live₁]; exact live₁,
-        normRecord_monitor live₁ heads₁ kept reference source⟩
-    · exact .inr ⟨rfl, normRecord_monitor_gone live₁ heads₁ goneSource⟩
-  | reply value => exact quietCase rfl
-  | flush => exact quietCase rfl
-  | unlinkAck id =>
-    have bound : id ≤ process.unlinks := by simpa [Task.forcedHead, notInert, processOf] using flagged
-    rw [Task.handle_ack sorted found queue] at head
-    simp only [List.head?_cons, Option.some.injEq] at head
-    subst head
-    simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
-    refine Config.forced_other (key := .handle processId) (task' := task) (ok := Queued ⟨source, .unlinkAck id⟩)
-      reachable lookup found live ⟨heads, fun _ signal => by cases signal; exact bound⟩
-      (hidden_ack_queued source id) (renormalize_of_clean (ackChange_clean clean live)) owner step' (fun _ _ reference _ _ _ _ _ _ ok => ⟨⟨(ok.1.forget (reference := reference) rfl).1, by rw [ProcessState.forget_eq]; exact ok.2⟩, ackChange_forget ok.1 rfl _ _⟩) ?_
-    intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ ⟨heads₁, bound₁⟩ live₁ _
-    have kept : inert raw.gone processId process₁ ⟨source, .unlinkAck id⟩ = false := by simp [inert]
-    obtain ⟨record, rest₁, queue₁⟩ := State.normalize_heads within.1 found₁ live₁ heads₁ kept
-    have processOf₁ : raw.normalize.process processId = normRecord raw.gone processId process₁ := by
-      simp [State.process, record]
-    have tagged := Config.tagged_handle_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1
-      lookup₁ (by rw [processOf₁, queue₁])
-      (by rw [Task.handle_ack (Sorted.normalize within.1) record queue₁]; rfl)
-      (by simp [Task.forcedHead, processOf₁, normRecord_live live₁, bound₁ id rfl])
-    simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none] at tagged
-    exact .inl ⟨_, tagged, by rw [(ackChange_fields source id _).1, normRecord_live live₁]; exact live₁,
-      normRecord_ack_kept live₁ heads₁⟩
-  | _ => simp [Task.forcedHead, notInert] at flagged
+  -- The watcher's demonitor drops the monitor signal, or the monitor once handled, alike.
+  by_cases absorbs : ∃ (reference : List Nat) (other : PID) (task₀ : Task α) (flush info : Bool)
+      (next₀ : Term → Result task₀.β), entry.signal = .monitor reference ∧ key' = .own other ∧
+      Kernel.lookup other tasks = some task₀ ∧ task₀.computation = .request (.demonitor reference flush info) next₀ ∧
+      (state.process other).monitorTarget reference = some processId
+  · obtain ⟨reference, other, task₀, flush, info, next₀, monitor, rfl, lookup₀, computation, target⟩ := absorbs
+    obtain ⟨source, signal⟩ := entry
+    simp only at monitor
+    subst monitor
+    left
+    have differ : other ≠ processId := fun same => owner (by simp [Key.owner, same])
+    obtain ⟨task₁, transition, lookup₁, head₀, rfl⟩ := Config.stepOf_own step'
+    rw [lookup₀] at lookup₁; cases lookup₁
+    have running : task₀.wait = none := by
+      obtain ⟨computation₀, finish₀, wait₀, loop₀⟩ := task₀
+      cases wait₀ with
+      | none => rfl
+      | some => simp [Task.own] at head₀
+    rw [Task.own_demonitor computation running] at head₀
+    simp only [List.head?_cons, Option.some.injEq] at head₀
+    subst head₀
+    rw [show resumeTask (resumedBy task ⟨source, .monitor reference⟩) task = task from rfl, rewriteTask_same lookup]
+    have processOf' : (state.set processId (monitorChange reference source process)).process other =
+        state.process other := by
+      simp [State.process, State.record_set, differ]
+    rw [Config.stepOf_own_of (state := state.set processId _) (finished := finished) lookup₀
+      (by rw [Task.own_demonitor computation running]; rfl)]
+    simp only [handleChange, processOf', target]
+    -- Either way, the target ends without the signal and without the monitor.
+    have otherFound : ∃ watcher, state.record other = some watcher := by
+      cases found' : state.record other with
+      | some watcher => exact ⟨watcher, rfl⟩
+      | none => simp [State.process, found', ProcessState.monitorTarget, Kernel.find?] at target
+    obtain ⟨watcher, foundWatcher⟩ := otherFound
+    have equal : ((state.set processId (monitorChange reference source process)).modify other
+          (·.demonitor reference flush info)).forgetMonitor other (some processId) reference =
+        (state.modify other (·.demonitor reference flush info)).forgetMonitor other (some processId) reference := by
+      have notSelf : (processId == other) = false := by simp [Ne.symm differ]
+      simp only [State.forgetMonitor, notSelf, Bool.false_eq_true, ↓reduceIte]
+      rw [State.modify_found (state := state.set processId _) (process := watcher)
+          (by simp [State.record_set, differ, foundWatcher]),
+        State.modify_found (state := (state.set processId _).set other _)
+          (process := monitorChange reference source process) (by simp [State.record_set, Ne.symm differ]),
+        State.modify_found foundWatcher,
+        State.modify_found (state := state.set other _) (process := process)
+          (by simp [State.record_set, Ne.symm differ, found])]
+      refine (State.ext_records (Sorted.insertRecord (Sorted.insertRecord sorted _ _) _ _)
+        (Sorted.insertRecord (Sorted.insertRecord (Sorted.insertRecord sorted _ _) _ _) _ _) (fun third => ?_)
+        rfl rfl rfl rfl rfl rfl rfl)
+      simp only [State.record_set]
+      by_cases atTarget : third = processId
+      · subst atTarget
+        have live' : (monitorChange reference source process).exiting = none := live
+        simp [ProcessState.forgetFrom_live live, ProcessState.forgetFrom_live live',
+          monitorChange_forget queue live]
+      · simp only [atTarget, ↓reduceIte]
+    rw [equal]
+    exact ⟨_, rfl⟩
+  rw [← State.normalize_set_clean sorted reachable.1.2.1 found live ((handleChange_keeps entry process).1.trans live)
+    clean]
+  refine Config.forced_other (key := .handle processId) reachable lookup found live (ok := fun process₁ =>
+      Queued entry process₁ ∧ Viewed process process₁) ⟨⟨⟨rest, queue⟩, bound⟩, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    ((hidden_handle notLink).queued.viewed process) (renormalize_of_clean clean) owner step' ?_ ?_
+  · intro other task'' same found' reference flush info next computation target process₁ ⟨⟨heads₁, bound₁⟩, viewed₁⟩
+    have kept : entry.signal.starts reference = false := by
+      cases starts : entry.signal.starts reference
+      · rfl
+      · obtain ⟨source, signal⟩ := entry
+        cases signal <;> simp only [Signal.starts, Bool.false_eq_true, beq_iff_eq] at starts
+        subst starts
+        exact absurd ⟨_, _, _, flush, info, next, rfl, same, found', computation, target⟩ absorbs
+    exact ⟨⟨⟨(heads₁.forget kept).1, by rw [ProcessState.forget_eq]; exact bound₁⟩, viewed₁.forget reference⟩,
+      handleChange_forget heads₁ kept⟩
+  · intro raw tasks₁ finished₁ process₁ within reachable₁ lookup₁ found₁ ⟨queued₁, viewed₁⟩ live₁ _
+    rcases later raw tasks₁ finished₁ task process₁ within.1 reachable₁.2.1 lookup₁ found₁ queued₁ live₁
+      (fun _ => ⟨rfl, viewed₁⟩) with ⟨reference, monitor, goneSource⟩ | ⟨kept, tagged⟩
+    · obtain ⟨source, signal⟩ := entry
+      simp only at monitor
+      subst monitor
+      exact .inr ⟨rfl, normRecord_monitor_gone live₁ queued₁.1 goneSource⟩
+    · exact .inl ⟨_, tagged, (handleChange_keeps _ _).1.trans (by rw [normRecord_live live₁]; exact live₁),
+        normRecord_handle live₁ queued₁.1 kept⟩
 
 private theorem normRecord_ownChange {gone : PID → Bool} {processId : PID} {process : ProcessState}
     (live : process.exiting = none) (pdict : List (Term × Term) × Option Term → List (Term × Term) × Option Term) (mailbox : List Mail → List Mail) :
@@ -6507,27 +6495,10 @@ private theorem Config.forced_handle_own {elapsed : PID → Nat → Nat} {config
       ∃ event'' last other, (.handle processId, event'', last, true) ∈ middle.taggedSteps ∧
         next.stepOf (.own processId) = some (other, last) := by
   obtain ⟨state, tasks, finished, rfl⟩ := Config.Reachable.running forced
-  have step := reachable.stepOf forced
-  obtain ⟨task, transition, lookup, head, -⟩ := Config.stepOf_handle step
-  have flagged := Config.forced_handle reachable.2.1 lookup forced
-  rw [Config.stepOf_handle_of (finished := finished) lookup head] at step
-  simp only [Option.some.injEq, Prod.mk.injEq] at step
-  obtain ⟨rfl, rfl⟩ := step
+  obtain ⟨task, process, entry, rest, lookup, found, live, queue, -, bounded, notInert, flagged, -, rfl, later⟩ :=
+    Config.handle_forced_shape reachable forced
   have sorted := reachable.1.1.1
-  have normalized := reachable.1.2.1
-  have alive := reachable.2.2.1 _ (mem_of_lookup lookup)
-  obtain ⟨process, found, live⟩ := State.alive_iff.mp alive
-  have clean := (Clean.of_normalized sorted normalized found).1
-  have cleaned := clean_live clean live
   have processOf : state.process processId = process := by simp [State.process, found]
-  rw [processOf] at flagged
-  cases queue : process.queue with
-  | nil => simp [queue] at flagged
-  | cons entry rest =>
-  simp only [queue] at flagged
-  have notInert : state.inertEntry processId entry = false := by
-    rw [State.inertEntry_eq, processOf]
-    exact cleaned.1 entry (by simp [queue])
   -- A process waiting for a reply or marker takes no own step.
   have running : task.wait = none := by
     obtain ⟨task₀, own, lookup₀, head₀, -⟩ := Config.stepOf_own step'
@@ -6542,20 +6513,15 @@ private theorem Config.forced_handle_own {elapsed : PID → Nat → Nat} {config
     cases blocked : task.blocked state processId
     · rfl
     · simp [Task.own_of_blocked blocked] at head₀
+  have idle : (task.blocked state processId || task.waits) = false := by simp [notBlocked, Task.waits, running]
   obtain ⟨source, signal⟩ := entry
   cases signal with
   | message message =>
     have fromProcess : (source != clock) = true := by simpa [Task.forcedHead, notInert, notBlocked] using flagged
     have notClock : source ≠ clock := by simpa using fromProcess
-    rw [Task.handle_message sorted found queue] at head
-    simp only [List.head?_cons, Option.some.injEq] at head
-    subst head
-    simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
-    have changed : messageChange source message process =
-        queueChange List.tail (messageMailbox source message) id process := rfl
-    rw [rewriteTask_same lookup, State.normalize_set_clean (process' := messageChange source message process) sorted
-      normalized found live live (normRecord_popped clean live (by simp [messageChange]) (fun _ => rfl) rfl (fun monitor mem => clean_monitors clean live monitor mem) live),
-      changed]
+    rw [show handleChange ⟨source, .message message⟩ process =
+      queueChange List.tail (messageMailbox source message) id process from rfl]
+    simp only [resumedBy, resumeTask, rewriteTask_same lookup]
     -- A flush that finds nothing handled takes the message, whether handled or queued.
     by_cases absorbing : ∃ (reference : List Nat) (info : Bool) (next' : Term → Result task.β),
         task.computation = .request (.demonitor reference true info) next' ∧
@@ -6582,7 +6548,6 @@ private theorem Config.forced_handle_own {elapsed : PID → Nat → Nat} {config
           Kernel.append_eq, State.Changes.removeMonitorMessage_append, removeMonitorEntry, isMonitorEntry, matching]
         simp only [Kernel.any_eq] at empty
         simp [empty, matching]
-      have processOf : state.process processId = process := by simp [State.process, found]
       have recordChanged : (state.set processId
           (queueChange List.tail (messageMailbox source message) id process)).record processId =
           some (queueChange List.tail (messageMailbox source message) id process) := by
@@ -6624,28 +6589,14 @@ private theorem Config.forced_handle_own {elapsed : PID → Nat → Nat} {config
       simp only [Kernel.any_eq, List.any_eq_false] at quiet
       exact absurd (quiet ⟨source, .message message⟩ (by simp [queue]))
         (by simp [State.awaitedEntry, notInert, notClock])
-    · intro raw tasks₁ finished₁ process₁ within reachable₁ ⟨task₁, lookup₁⟩ found₁ heads₁ live₁
-      obtain ⟨record, rest₁, queue₁⟩ := State.normalize_heads within.1 found₁ live₁ heads₁.1 (by simp [inert])
-      have processOf₁ : raw.normalize.process processId = normRecord raw.gone processId process₁ := by
-        simp [State.process, record]
-      have tagged := Config.tagged_handle_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1
-        lookup₁ (by rw [processOf₁, queue₁])
-        (transition := Transition.mk (.handle processId ⟨source, .message message⟩)
-          (raw.normalize.set processId (messageChange source message (normRecord raw.gone processId process₁)))
-          [(processId, task₁)] none false)
-        (by rw [Task.handle_message (Sorted.normalize within.1) record queue₁]; rfl)
-        (by simp only [Task.forcedHead, fromProcess, Bool.true_or, Bool.or_true])
-      simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none, rewriteTask_same lookup₁] at tagged
-      exact ⟨_, tagged, normRecord_message live₁ heads₁.1 (by simp [inert]) message⟩
+    · intro raw tasks₁ finished₁ process₁ within reachable₁ ⟨task₁, lookup₁⟩ found₁ queued₁ live₁
+      rcases later raw tasks₁ finished₁ task₁ process₁ within.1 reachable₁.2.1 lookup₁ found₁ queued₁ live₁
+        (by simp [idle]) with ⟨_, ⟨⟩, -⟩ | ⟨kept, tagged⟩
+      simp only [resumedBy, resumeTask, rewriteTask_same lookup₁] at tagged
+      exact ⟨_, tagged, normRecord_message live₁ queued₁.1 kept message⟩
   | unlinkAck id =>
-    have bound : id ≤ process.unlinks := by simpa [Task.forcedHead, notInert, processOf] using flagged
-    rw [Task.handle_ack sorted found queue] at head
-    simp only [List.head?_cons, Option.some.injEq] at head
-    subst head
-    simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
-    rw [rewriteTask_same lookup, State.normalize_set_clean (process' := ackChange source id process) sorted
-      normalized found live ((ackChange_fields source id process).1.trans live) (ackChange_clean clean live),
-      ackChange_eq]
+    have bound := bounded id rfl
+    simp only [handleChange, resumedBy, resumeTask, rewriteTask_same lookup, ackChange_eq]
     have nodup : (process.links.map (·.1)).Nodup := distinct _ _ found
     refine Config.handle_own_square reachable lookup found queue (fun _ signal => by cases signal; exact bound)
       (ackLinks_queue source id) ?_ ?_ ?_ ?_ ?_ ?_ ?_ (fun _ selected _ => selected) step'
@@ -6727,23 +6678,13 @@ private theorem Config.forced_handle_own {elapsed : PID → Nat → Nat} {config
       simp only [State.awaitedEntry, State.inertEntry_eq, gone, processSet] at awaited' ⊢
       rw [processOf]
       exact awaited'
-    · intro raw tasks₁ finished₁ process₁ within reachable₁ ⟨task₁, lookup₁⟩ found₁ ⟨heads₁, bound₁⟩ live₁
-      have kept : inert raw.gone processId process₁ ⟨source, .unlinkAck id⟩ = false := by simp [inert]
-      obtain ⟨record, rest₁, queue₁⟩ := State.normalize_heads within.1 found₁ live₁ heads₁ kept
-      have processOf₁ : raw.normalize.process processId = normRecord raw.gone processId process₁ := by
-        simp [State.process, record]
-      have tagged := Config.tagged_handle_forced (state := raw.normalize) (finished := finished₁) reachable₁.2.1
-        lookup₁ (by rw [processOf₁, queue₁])
-        (transition := Transition.mk (.handle processId ⟨source, .unlinkAck id⟩)
-          (raw.normalize.set processId (ackChange source id (normRecord raw.gone processId process₁)))
-          [(processId, task₁)] none false)
-        (by rw [Task.handle_ack (Sorted.normalize within.1) record queue₁]; rfl)
-        (by simp [Task.forcedHead, processOf₁, normRecord_live live₁, bound₁ id rfl])
-      simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none, rewriteTask_same lookup₁, ackChange_eq]
-        at tagged
+    · intro raw tasks₁ finished₁ process₁ within reachable₁ ⟨task₁, lookup₁⟩ found₁ queued₁ live₁
+      rcases later raw tasks₁ finished₁ task₁ process₁ within.1 reachable₁.2.1 lookup₁ found₁ queued₁ live₁
+        (by simp [idle]) with ⟨_, ⟨⟩, -⟩ | ⟨-, tagged⟩
+      simp only [handleChange, resumedBy, resumeTask, rewriteTask_same lookup₁, ackChange_eq] at tagged
       refine ⟨_, tagged, ?_⟩
       rw [← ackChange_eq, ← ackChange_eq]
-      exact normRecord_ack_kept live₁ heads₁
+      exact normRecord_ack_kept live₁ queued₁.1
   | reply value =>
     simp [Task.forcedHead, notInert, Task.waits, running] at flagged
   | flush =>
@@ -6776,82 +6717,24 @@ private theorem Config.forced_handle_choose {elapsed : PID → Nat → Nat} {con
     ∃ event'' last other, (.handle processId, event'', last, true) ∈ middle.taggedSteps ∧
       next.stepOf (.choose processId index) = some (other, last) := by
   obtain ⟨state, tasks, finished, rfl⟩ := Config.Reachable.running forced
-  have step := reachable.stepOf forced
-  obtain ⟨task, transition, lookup, head, -⟩ := Config.stepOf_handle step
-  have flagged := Config.forced_handle reachable.2.1 lookup forced
-  rw [Config.stepOf_handle_of (finished := finished) lookup head] at step
-  simp only [Option.some.injEq, Prod.mk.injEq] at step
-  obtain ⟨rfl, rfl⟩ := step
+  obtain ⟨task, process, entry, rest, lookup, found, live, queue, -, bounded, notInert, flagged, -, rfl, later⟩ :=
+    Config.handle_forced_shape reachable forced
   have reachable' := reachable.step (Config.step_of_stepOf step')
   obtain ⟨task₀, domain, resume, value, lookup₀, waiting, chosen, rfl, rfl⟩ := Config.stepOf_choose step'
   rw [lookup] at lookup₀; cases lookup₀
-  have sorted := reachable.1.1.1
   have normalized : state.normalize = state := reachable.1.2.1
-  have alive := reachable.2.2.1 _ (mem_of_lookup lookup)
-  obtain ⟨process, found, live⟩ := State.alive_iff.mp alive
-  have clean := (Clean.of_normalized sorted normalized found).1
-  have cleaned := clean_live clean live
-  have processOf : state.process processId = process := by simp [State.process, found]
-  rw [processOf] at flagged
   let chose : Task α := ⟨resume value, task.finish, none, task.loop⟩
-  have lookup' : Kernel.lookup processId (rewriteTask processId (fun _ => [(processId, chose)]) tasks) = some chose :=
-    lookup_rewriteTask_self lookup
   have pairwise' : (rewriteTask processId (fun _ => [(processId, chose)]) tasks).Pairwise
       fun entry entry' => entry.1 ≠ entry'.1 := by
     have fresh := reachable'.2; rw [normalized] at fresh; exact fresh.1
-  rw [normalized] at reachable' ⊢
-  cases queue : process.queue with
-  | nil => simp [queue] at flagged
-  | cons entry rest =>
-  simp only [queue] at flagged
-  have notInert : state.inertEntry processId entry = false := by
-    rw [State.inertEntry_eq, processOf]
-    exact cleaned.1 entry (by simp [queue])
-  have notBlocked : task.blocked state processId = false := by
-    simp [Task.blocked, waiting]
-  have queue' : (state.process processId).queue = entry :: rest := by rw [processOf, queue]
-  -- Handling the signal, then choosing, reaches what choosing, then handling it, does.
-  have square : ∀ handled : State, handled.Sorted →
-      (∀ task' : Task α, task'.handle state processId = [Transition.mk (.handle processId entry) handled
-        [(processId, task')] none false]) →
-      chose.forcedHead state processId entry = true →
-      ∃ event'' last other, (.handle processId, event'', last, true) ∈
-          (Config.running state (rewriteTask processId (fun _ => [(processId, chose)]) tasks) finished false).taggedSteps ∧
-        (if (Transition.mk (.handle processId entry) handled [(processId, task)] none false : Transition α).exhausted then
-            Config.running { elapsed := handled.elapsed } [] none true
-          else .running handled.normalize (rewriteTask processId (fun _ => [(processId, task)]) tasks)
-            (none.orElse fun _ => finished) false).stepOf (.choose processId index) = some (other, last) := by
-    intro handled handledSorted handles flag
-    have tagged := Config.tagged_handle_forced (finished := finished) pairwise' lookup' queue'
-      (transition := Transition.mk (.handle processId entry) handled [(processId, chose)] none false)
-      (by rw [handles]; rfl) flag
-    simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none, rewriteTask_again] at tagged ⊢
-    refine ⟨_, _, .request processId (.choose domain) (some value), tagged, ?_⟩
-    rw [rewriteTask_same lookup, Config.stepOf_choose_of lookup waiting chosen,
-      State.normalize_normalize handledSorted]
-  obtain ⟨source, signal⟩ := entry
-  cases signal with
-  | message message =>
-    have fromProcess : (source != clock) = true := by simpa [Task.forcedHead, notInert, notBlocked] using flagged
-    rw [Task.handle_message sorted found queue] at head
-    simp only [List.head?_cons, Option.some.injEq] at head
-    subst head
-    exact square _ (((show state.Within elapsed from reachable.1.1).set _ _).1)
-      (fun _ => Task.handle_message sorted found queue)
-      (by simp [Task.forcedHead, fromProcess])
-  | unlinkAck id =>
-    have bound : id ≤ process.unlinks := by simpa [Task.forcedHead, notInert, processOf] using flagged
-    rw [Task.handle_ack sorted found queue] at head
-    simp only [List.head?_cons, Option.some.injEq] at head
-    subst head
-    exact square _ (((show state.Within elapsed from reachable.1.1).set _ _).1)
-      (fun _ => Task.handle_ack sorted found queue)
-      (by simp [Task.forcedHead, processOf, bound])
-  | reply value =>
-    simp [Task.forcedHead, notInert, Task.waits, waiting] at flagged
-  | flush =>
-    simp [Task.forcedHead, notInert, Task.waits, waiting] at flagged
-  | _ => simp [Task.forcedHead, notInert, notBlocked] at flagged
+  have idle : (task.blocked state processId || task.waits) = false := by simp [Task.blocked, Task.waits, waiting]
+  rcases later state _ finished chose process reachable.1.1.1 pairwise' (lookup_rewriteTask_self lookup) found
+      ⟨⟨rest, queue⟩, bounded⟩ live (by simp [idle]) with ⟨reference, monitor, -⟩ | ⟨-, tagged⟩
+  · simp [Task.forcedHead, monitor, notInert, Task.blocked, waiting] at flagged
+  rw [resumeTask_idle rfl, normalized, (Clean.of_normalized reachable.1.1.1 normalized found).1, rewriteTask_again]
+    at tagged
+  rw [normalized, resumeTask_idle (by simp [Task.waits, waiting]), rewriteTask_same lookup]
+  exact ⟨_, _, _, tagged, Config.stepOf_choose_of lookup waiting chosen⟩
 
 private theorem resumeTask_spent : ∀ (value : Option Term) (task : Task α),
     (resumeTask value task).loop.spent = task.loop.spent
@@ -6870,107 +6753,11 @@ private theorem Config.handle_forced_next {elapsed : PID → Nat → Nat} {state
       Kernel.lookup processId tasks = some task ∧ (task.loop.spent = true → task'.loop.spent = true) ∧
       next = .running (state.set processId process') (rewriteTask processId (fun _ => [(processId, task')]) tasks)
         finished false ∧ process'.exiting = none := by
-  have step := reachable.stepOf forced
-  obtain ⟨task, transition, lookup, head, -⟩ := Config.stepOf_handle step
-  have flagged := Config.forced_handle reachable.2.1 lookup forced
-  rw [Config.stepOf_handle_of (finished := finished) lookup head] at step
-  simp only [Option.some.injEq, Prod.mk.injEq] at step
-  obtain ⟨rfl, rfl⟩ := step
-  have sorted := reachable.1.1.1
-  have normalized : state.normalize = state := reachable.1.2.1
-  have alive := reachable.2.2.1 _ (mem_of_lookup lookup)
-  obtain ⟨process, found, live⟩ := State.alive_iff.mp alive
-  have clean := (Clean.of_normalized sorted normalized found).1
-  have cleaned := clean_live clean live
-  have processOf : state.process processId = process := by simp [State.process, found]
-  rw [processOf] at flagged
-  cases queue : process.queue with
-  | nil => simp [queue] at flagged
-  | cons entry rest =>
-  simp only [queue] at flagged
-  have notInert : state.inertEntry processId entry = false := by
-    rw [State.inertEntry_eq, processOf]
-    exact cleaned.1 entry (by simp [queue])
-  have popped : normRecord state.gone processId (popChange process) = popChange process :=
-    normRecord_popped clean live (by simp [popChange]) (fun _ => rfl) rfl
-      (fun monitor mem => clean_monitors clean live monitor mem) live
-  have messaged : ∀ source message, normRecord state.gone processId (messageChange source message process) =
-      messageChange source message process := fun source message =>
-    normRecord_popped clean live (by simp [messageChange]) (fun _ => rfl) rfl
-      (fun monitor mem => clean_monitors clean live monitor mem) live
-  obtain ⟨source, signal⟩ := entry
-  cases signal with
-  | message message =>
-    rw [Task.handle_message sorted found queue] at head
-    simp only [List.head?_cons, Option.some.injEq] at head
-    subst head
-    simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
-    rw [State.normalize_set_clean (process' := messageChange source message process) sorted normalized found live live
-      (messaged source message)]
-    refine ⟨_, _, _, _, found, ?_, lookup, fun spent => spent, rfl, live⟩
-    rfl
-  | aliasMessage alias message =>
-    rw [Task.handle_alias sorted found queue] at head
-    simp only [List.head?_cons, Option.some.injEq] at head
-    subst head
-    simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
-    have live' : (aliasChange source alias message process).exiting = none := by
-      unfold aliasChange; split <;> exact live
-    have clean' : normRecord state.gone processId (aliasChange source alias message process) =
-        aliasChange source alias message process := by
-      unfold aliasChange; split
-      · exact messaged source message
-      · exact popped
-    rw [State.normalize_set_clean (process' := aliasChange source alias message process) sorted normalized found live
-      live' clean']
-    refine ⟨_, _, _, _, found, ?_, lookup, fun spent => spent, rfl, live'⟩
-    unfold aliasChange; split <;> rfl
-  | monitor reference =>
-    have notGone : state.gone source = false := by
-      have := notInert; rw [State.inertEntry_eq, processOf] at this; simpa [inert] using this
-    rw [Task.handle_monitor sorted found queue] at head
-    simp only [List.head?_cons, Option.some.injEq] at head
-    subst head
-    simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
-    have cleanChange : normRecord state.gone processId (monitorChange reference source process) =
-        monitorChange reference source process := by
-      refine normRecord_popped clean live rfl (fun _ => rfl) rfl (fun monitor mem => ?_) live
-      simp only [monitorChange, Kernel.append_eq, List.mem_append, List.mem_singleton] at mem
-      rcases mem with old | rfl
-      · exact clean_monitors clean live monitor old
-      · exact notGone
-    rw [State.normalize_set_clean (process' := monitorChange reference source process) sorted normalized found live
-      live cleanChange]
-    refine ⟨_, _, _, _, found, ?_, lookup, fun spent => spent, rfl, live⟩
-    rfl
-  | unlinkAck id =>
-    rw [Task.handle_ack sorted found queue] at head
-    simp only [List.head?_cons, Option.some.injEq] at head
-    subst head
-    simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
-    rw [State.normalize_set_clean (process' := ackChange source id process) sorted normalized found live
-      ((ackChange_fields source id process).1.trans live) (ackChange_clean clean live)]
-    refine ⟨_, _, _, _, found, ?_, lookup, fun spent => spent, rfl, (ackChange_fields source id process).1.trans live⟩
-    unfold ackChange ackedChange popChange; split <;> rfl
-  | reply value =>
-    rw [Task.handle_quiet (task := task) found queue rfl] at head
-    simp only [List.head?_cons, Option.some.injEq] at head
-    subst head
-    simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
-    rw [State.normalize_set_clean (process' := popChange process) sorted normalized found live live popped]
-    refine ⟨_, _, _, _, found, ?_, lookup, ?_, rfl, live⟩
-    · rfl
-    · exact fun spent => by rw [resumeTask_spent]; exact spent
-  | flush =>
-    rw [Task.handle_quiet (task := task) found queue rfl] at head
-    simp only [List.head?_cons, Option.some.injEq] at head
-    subst head
-    simp only [Bool.false_eq_true, ↓reduceIte, Option.orElse_none]
-    rw [State.normalize_set_clean (process' := popChange process) sorted normalized found live live popped]
-    refine ⟨_, _, _, _, found, ?_, lookup, ?_, rfl, live⟩
-    · rfl
-    · exact fun spent => by rw [resumeTask_spent]; exact spent
-  | _ => simp [Task.forcedHead, notInert] at flagged
+  obtain ⟨task, process, entry, -, lookup, found, live, -, -, -, -, -, -, rfl, -⟩ :=
+    Config.handle_forced_shape reachable forced
+  obtain ⟨exiting, children, parked⟩ := handleChange_keeps entry process
+  exact ⟨_, _, _, _, found, by rw [children, parked], lookup, fun spent => by rw [resumeTask_spent]; exact spent, rfl,
+    exiting.trans live⟩
 
 /-- A process's own forced step or forced handling of a signal, the steps the
 closure search takes alone, changes only its own record, other than its
