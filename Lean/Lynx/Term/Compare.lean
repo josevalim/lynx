@@ -871,6 +871,11 @@ theorem compare_atoms (a b : String) :
     compareExact (fuel a (.atom name)) a (.atom name) = .eq ↔ a = .atom name := by
   cases a <;> rw [compareExact_step] <;> simp [Compare.compareStep]
 
+@[simp] theorem atom_compareExact_eq (name : String) (a : Term) :
+    compareExact (fuel (.atom name) a) (.atom name) a = .eq ↔ a = .atom name := by
+  rw [Std.OrientedCmp.eq_swap (cmp := exactOrder), Ordering.swap_eq_eq]
+  exact compareExact_eq_atom a name
+
 /-- Only bitstrings are exactly equal to a bitstring. -/
 theorem bitstring_compareExact_eq (bytes : ByteArray) (lastBits : Fin 8)
     (valid : Bitstring.Valid bytes lastBits) (a : Term)
@@ -1822,6 +1827,19 @@ def mapPut (key value : Term) : List (Term × Term) → List (Term × Term)
   | entry :: rest =>
     if equalExact (fuel key entry.1) key entry.1 then (entry.1, value) :: rest
     else entry :: mapPut key value rest
+
+/-- Binding a key in a map written out replaces the entry of the key, when
+it is the first one, -/
+theorem mapPut_cons_same {key value : Term} {entry : Term × Term} {rest : List (Term × Term)}
+    (same : compareExact (fuel key entry.1) key entry.1 = .eq) :
+    mapPut key value (entry :: rest) = (entry.1, value) :: rest := by
+  simp [mapPut, equalExact_eq_decide, same]
+
+/-- and otherwise binds it among the entries after the first. -/
+theorem mapPut_cons_other {key value : Term} {entry : Term × Term} {rest : List (Term × Term)}
+    (other : compareExact (fuel key entry.1) key entry.1 ≠ .eq) :
+    mapPut key value (entry :: rest) = entry :: mapPut key value rest := by
+  simp [mapPut, equalExact_eq_decide, other]
 
 /-- Binding a key changes the lookup of that key alone. -/
 @[simp] theorem mapLookup_mapPut (entries : List (Term × Term)) (key value query : Term) :

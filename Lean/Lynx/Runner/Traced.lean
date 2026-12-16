@@ -56,7 +56,8 @@ private meta def stepping : List Name :=
     ``Lynx.Result.schedule_bind, ``Lynx.Result.pure_eq_ok, ``Lynx.Result.ofExcept_ok,
     ``Lynx.Result.ofExcept_error, ``Lynx.Result.guard_eq, ``Lynx.Result.tryWith_ok,
     ``Lynx.Result.tryWith_error, ``Lynx.Result.get_eq, ``Lynx.Result.receiveWith, ``Lynx.Result.throw_eq,
-    ``Lynx.ReceiveTimeout.ofTerm, ``Lynx.Except.ok_bind, ``Lynx.Except.error_bind,
+    ``Lynx.ReceiveTimeout.ofTerm, ``Lynx.Except.ok_bind, ``Lynx.Except.error_bind, ``Lynx.Except.guard_eq,
+    ``Lynx.Except.tryWith_ok, ``Lynx.Except.tryWith_error, ``Lynx.Term.list_nil, ``Lynx.Term.list_cons,
     ``Lynx.Except.pure_eq_ok, ``Lynx.Except.throw_eq_error, ``Lynx.Term.true, ``Lynx.Term.false,
     ``List.mapM_cons, ``List.mapM_nil, ``Option.pure_def, ``Option.bind_eq_bind, ``Option.bind_some,
     ``Option.getD_some, ``Option.isSome_some, ``String.reduceEq, ``decide_eq_true_eq, ``Lynx.Term.atom.injEq,
@@ -64,10 +65,11 @@ private meta def stepping : List Name :=
     ``Bool.not_false, ``Bool.and_self, ``ite_true, ``ite_false, ``List.reverse_singleton, ``List.singleton_append]
 
 /-- How patterns read maps: the keys a pattern names, looked up in a map
-written out or updated. -/
+written out or updated, and how maps written out are updated. -/
 private meta def mapPatterns : List Name :=
   [``Lynx.Term.getMapKeys_map, ``Lynx.Term.mapLookup_mapPut, ``Lynx.Term.mapLookup_cons, ``Lynx.Term.mapLookup_nil,
-    ``Lynx.Term.isMember, ``Lynx.Term.equalExact_eq_decide, ``Lynx.Term.compareExact_eq_atom,
+    ``Lynx.Term.mapPut_cons_same, ``Lynx.Term.mapPut_cons_other, ``Lynx.Term.isMember, ``Lynx.Term.equalExact_eq_decide, ``Lynx.Term.compareExact_eq_atom,
+    ``Lynx.Term.atom_compareExact_eq, ``Lynx.Term.compareExact_eq_pid, ``Lynx.Term.pid_compareExact_eq,
     ``Option.map_some, ``Option.map_none, ``Erlang.maps.«update/3»]
 
 /-- Erlang's guard built-ins, by their lemmas, or else by their definitions:
@@ -77,7 +79,10 @@ private meta def guards : List Name :=
   [``Erlang.erlang.«==/2_integers», ``Erlang.erlang.«/=/2_integers», ``Erlang.erlang.«=:=/2_integers»,
     ``Erlang.erlang.«=/=/2_integers», ``Erlang.erlang.«</2_integers», ``Erlang.erlang.«=</2_integers»,
     ``Erlang.erlang.«>/2_integers», ``Erlang.erlang.«>=/2_integers», ``Erlang.erlang.«==/2»,
-    ``Lynx.Term.equal_eq_decide, ``Lynx.Term.integer_compare_integer_eq, ``Int.ofNat_inj,
+    ``Erlang.erlang.«/=/2», ``Erlang.erlang.«=:=/2», ``Erlang.erlang.«=/=/2», ``Erlang.erlang.«++/2_lists»,
+    ``Erlang.erlang.«++/2_list_singleton»,
+    ``Lynx.Term.equal_eq_decide, ``Lynx.Term.integer_compare_integer_eq, ``Lynx.Term.integer_compareExact_eq,
+    ``Lynx.Term.integer.injEq, ``Int.ofNat_inj,
     ``Erlang.erlang.«+/2_integers», ``Erlang.erlang.«-/2_integers», ``Erlang.erlang.«*/2_integers»,
     ``Erlang.erlang.«-/1_integer», ``Erlang.erlang.«div/2_integers», ``Erlang.erlang.«rem/2_integers»,
     ``Erlang.erlang.«max/2_integers», ``Erlang.erlang.«min/2_integers»,
@@ -125,20 +130,100 @@ simplification procedures that tell constructors and literals apart. -/
 private meta def learned : List Name :=
   [``List.cons.injEq, ``List.nil_eq, ``Lynx.Term.atom.injEq, ``Lynx.Term.tuple.injEq, ``Array.mk.injEq, ``and_true,
     ``true_and, ``ite_eq_left_iff, ``ite_eq_right_iff, ``imp_false, ``Classical.not_not, ``Option.some.injEq,
-    ``Sum.inl.injEq, ``Sum.inr.injEq, ``Except.ok.injEq, ``Lynx.Term.cons.injEq]
+    ``Sum.inl.injEq, ``Sum.inr.injEq, ``Except.ok.injEq, ``Lynx.Term.cons.injEq, ``Option.getD_eq_iff,
+    ``Option.bind_eq_some_iff, ``and_false, ``false_and, ``or_false, ``false_or]
 
 /-- The hypotheses of a goal other than `before`. -/
 private meta def added (goal : MVarId) (before : FVarIdSet) : MetaM (Array LocalDecl) := goal.withContext do
   return (← getLCtx).foldl (init := #[]) fun found decl =>
     if decl.isImplementationDetail || before.contains decl.fvarId then found else found.push decl
 
-/-- Split the conjunctions among the hypotheses of a goal other than `before`. -/
-private meta partial def splitAnds (before : FVarIdSet) (goal : MVarId) : TacticM (List MVarId) := do
+/-- Split the conjunctions and existentials among the hypotheses of a goal
+other than `before`, as a map pattern matched gives its keys' lookups. -/
+private meta partial def splitFacts (before : FVarIdSet) (goal : MVarId) : TacticM (List MVarId) := do
   for decl in ← added goal before do
-    if (← goal.withContext (instantiateMVars decl.type)).isAppOf ``And then
+    let type ← goal.withContext (instantiateMVars decl.type)
+    if type.isAppOf ``And || type.isAppOf ``Exists then
       let cases ← goal.cases decl.fvarId
-      return ← cases.toList.flatMapM fun found => splitAnds before found.mvarId
+      return ← cases.toList.flatMapM fun found => splitFacts before found.mvarId
   return [goal]
+
+/-- Simplify the hypotheses of a goal other than `before` by what a case's
+equations simplify by (`learned`), and split their conjunctions and
+existentials, again while splitting adds hypotheses, at most `rounds` times.
+The hypotheses are simplified by their ids, as their names may be
+inaccessible or shadowed. -/
+private meta partial def settle (theorems : SimpTheorems) (before : FVarIdSet) (goal : MVarId) :
+    Nat → TacticM (List MVarId)
+  | 0 => return [goal]
+  | rounds + 1 => do
+    let fresh := (← added goal before).map (·.fvarId)
+    let goal ← if fresh.isEmpty then pure (some goal) else goal.withContext do
+      let context ← Simp.mkContext (simpTheorems := #[theorems]) (congrTheorems := ← getSimpCongrTheorems)
+      try
+        let (result, _) ← simpGoal goal context #[← Simp.getSimprocs] (simplifyTarget := false)
+          (fvarIdsToSimp := fresh)
+        pure (result.map (·.2))
+      catch _ => pure (some goal)
+    let some goal := goal | return []
+    let goals ← splitFacts before goal
+    if goals == [goal] then return goals
+    goals.flatMapM fun goal => settle theorems before goal rounds
+
+/-- Substitute the equations of variables among the hypotheses of a goal
+other than `before`, one at a time, as each substitution renews the
+hypotheses after it, and whether any was: a variable the case added, or one
+of the context it splits in that the case equates with a constructor. -/
+private meta def substAdded (before : FVarIdSet) (goal : MVarId) :
+    TacticM (MVarId × FVarIdSet × Bool) := do
+  let environment ← getEnv
+  let constructed := fun (term : Expr) => term.isLit || match term.getAppFn with
+    | .const name _ => environment.isConstructor name
+    | _ => false
+  let mut goal := goal
+  let mut before := before
+  let mut tried : FVarIdSet := before
+  let mut any := false
+  repeat
+    let mut progressed := false
+    for decl in ← added goal tried do
+      tried := tried.insert decl.fvarId
+      let some (_, left, right) := (← goal.withContext (instantiateMVars decl.type)).eq? | continue
+      let substitutable := fun (side other : Expr) =>
+        side.isFVar && (!before.contains side.fvarId! || constructed other)
+      -- `substCore` substitutes the left side away, or the right one with `symm`.
+      let symm ← if substitutable right left then pure true
+        else if substitutable left right then pure false
+        else continue
+      try
+        let (renamed, goal') ← goal.withContext (substCore goal decl.fvarId (symm := symm) (tryToSkip := true))
+        -- The hypotheses it reintroduces keep whether the case added them.
+        let rename := fun (ids : FVarIdSet) => ids.foldl (init := ({} : FVarIdSet)) fun ids id =>
+          match renamed.get id with
+          | .fvar id' => ids.insert id'
+          | _ => ids
+        before := rename before
+        tried := rename tried
+        goal := goal'
+        progressed := true
+        any := true
+        break
+      catch _ => pure ()
+    if !progressed then break
+  return (goal, before, any)
+
+/-- What a split learns of a match, from the hypotheses of a goal other than
+`before`: they are simplified and split (`settle`), and their equations of
+variables substituted, again while substituting renews them, at most
+`rounds` times. -/
+private meta partial def learnRounds (theorems : SimpTheorems) (before : FVarIdSet) (goal : MVarId) :
+    Nat → TacticM (List MVarId)
+  | 0 => return [goal]
+  | rounds + 1 => do
+    let goals ← settle theorems before goal 3
+    goals.flatMapM fun goal => do
+      let (goal, before, substituted) ← substAdded before goal
+      if substituted then learnRounds theorems before goal rounds else return [goal]
 
 /-- The hypotheses of a goal. -/
 private meta def context (goal : MVarId) : MetaM FVarIdSet := goal.withContext do
@@ -174,38 +259,9 @@ private meta def tryOn (goal : MVarId) (tactic : TacticM Unit) : TacticM (Option
   let simpLemmas : Array (TSyntax ``Lean.Parser.Tactic.simpLemma) := base ++ extra.map (⟨·⟩)
   -- What a split learns of a match: equations of constructors, which it
   -- substitutes, or tells apart.
+  let theorems ← learned.foldlM (init := ({} : SimpTheorems)) fun theorems name => theorems.addConst name
   let learn (before : FVarIdSet) : TacticM Unit := do
-    let goal ← getMainGoal
-    -- The hypotheses the case added are simplified by their ids, as their
-    -- names may be inaccessible or shadowed.
-    let fresh := (← added goal before).map (·.fvarId)
-    let goal ← if fresh.isEmpty then pure (some goal) else goal.withContext do
-      let theorems ← learned.foldlM (init := ({} : SimpTheorems)) fun theorems name => theorems.addConst name
-      let context ← Simp.mkContext (simpTheorems := #[theorems]) (congrTheorems := ← getSimpCongrTheorems)
-      let (result, _) ← simpGoal goal context #[← Simp.getSimprocs] (simplifyTarget := false)
-        (fvarIdsToSimp := fresh)
-      pure (result.map (·.2))
-    let some goal := goal | setGoals []; return
-    let goals ← splitAnds before goal
-    let mut done := []
-    for goal in goals do
-      let mut goal := goal
-      -- Equations of variables the case added are substituted, one at a
-      -- time, as each substitution renews the hypotheses after it.
-      let mut tried : FVarIdSet := before
-      repeat
-        let mut progressed := false
-        for decl in ← added goal tried do
-          tried := tried.insert decl.fvarId
-          let some (_, left, right) := (← goal.withContext (instantiateMVars decl.type)).eq? | continue
-          unless left.isFVar || right.isFVar do continue
-          try
-            goal ← goal.withContext (subst goal decl.fvarId)
-            progressed := true
-            break
-          catch _ => pure ()
-        if !progressed then break
-      done := done ++ [goal]
+    let done ← learnRounds theorems before (← getMainGoal) 3
     setGoals done
     evalTactic (← `(tactic| all_goals try contradiction))
   let simplify : TacticM Unit := do

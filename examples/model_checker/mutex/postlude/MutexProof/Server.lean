@@ -221,7 +221,7 @@ theorem handleCall_returns (request caller state : Term) {history : List Event}
   obtain ⟨entries, holder, waiting, rfl, holders, waits, queued, counted⟩ := holding
   obtain ⟨queued', appended, waits'⟩ := waiting_append ⟨pid, reference, rfl⟩ queued
   unfold Elixir.Mutex.«handle_call/3»
-  lynx_traced [holders, waits, appended, Lynx.Except.guard, Except.bind, bind, pure, Except.pure]
+  lynx_traced [holders, waits, appended]
   all_goals first
     | exact granted_returns keep holders
     | exact ⟨queued_returns keep waits', trivial⟩
@@ -318,7 +318,7 @@ theorem handleCast_returns {dispatcher : Dispatcher} (request state : Term) {his
   have whole := holding
   obtain ⟨entries, holder, waiting, rfl, holders, waits, queued, counted⟩ := holding
   unfold Elixir.Mutex.«handle_cast/2»
-  lynx_traced [holders, waits, Erlang.erlang.«=:=/2», Result.ofExcept_ok, Result.tryWith_ok]
+  lynx_traced [holders, waits]
   all_goals first
     | exact keep
     | exact invariant_holder waits queued fun other => by
