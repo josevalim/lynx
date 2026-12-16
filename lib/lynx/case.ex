@@ -1074,16 +1074,17 @@ defmodule Lynx.Case do
   `Lynx.Concurrent.Always.Guarantee.ofParts` builds a guarantee from a
   function giving each pid its part, `none` for the root:
   `Lynx.Concurrent.Always.Part.server`, from the server's invariant and what
-  it sends, and `Lynx.Concurrent.Always.Part.client`, from the client's
-  invariant, what it sends, and what the states it carries say.
+  it sends, and which records only states its invariant holds of, and
+  `Lynx.Concurrent.Always.Part.client`, from the client's invariant, what it
+  sends, and what the states it carries say.
 
   A part also says what the process's loop carries between its turns
   (`Lynx.Concurrent.Always.Guarantee.iterates`), from its invariant, so given
   the part a pid has:
 
-    * `Guarantee.ofParts_server_iterates`, `Guarantee.ofParts_client_iterates`
-      and `Guarantee.ofParts_server_neutral` prove the fields of `Server.Keeps`
-      and `Client.Keeps` about them
+    * `Guarantee.ofParts_server_iterates`, `Guarantee.ofParts_client_iterates`,
+      `Guarantee.ofParts_server_neutral` and `Guarantee.ofParts_server_recorded`
+      prove the fields of `Server.Keeps` and `Client.Keeps` about them
 
     * `Guarantee.ofParts_root` proves what `of_traced` requires of the root
 
@@ -1106,17 +1107,24 @@ defmodule Lynx.Case do
     * a reply goes out from the history the callback returned at, extended
       only by events that deliver nothing (`Lynx.Concurrent.Always.Quietly`)
 
-    * every event of the server that sends nothing of its own must satisfy
-      the guarantee and keep the invariant (`Lynx.Concurrent.Always.RuntimeOnly`).
-      Those events include receiving any message, before a callback handles
-      it, so an invariant about the messages a server received must also
-      hold while some are not yet handled.
+    * every event of the server that sends nothing of its own must keep the
+      invariant (`Lynx.Concurrent.Always.RuntimeOnly`), and satisfy the
+      guarantee unless it records the server's state. Those events include
+      receiving any message, before a callback handles it, so an invariant
+      about the messages a server received must also hold while some are
+      not yet handled.
       Messages the runtime makes, such as the acknowledgement `GenServer`
       sends the root as a server starts, are no process's own
       (`Lynx.Concurrent.Always.RuntimeMade`), and guarantees built from parts
       say nothing of them. That includes a program's own 3-tuples tagged
       `ack` or `nack`, so a protocol should not use such messages for what
       its proof reasons about
+
+    * a server that publishes records its state after `init/1` and each
+      callback, and
+      a record of a state the invariant holds of must satisfy the guarantee
+      (`Server.Keeps.recorded`), so the guarantee may say what the states
+      a server records are, as the law's `:always` reads them
 
     * a server that receives the system message `GenServer.stop` sends
       replies `{tag, :ok}` to any caller, which the guarantee must allow
@@ -1137,6 +1145,14 @@ defmodule Lynx.Case do
       `Lynx.Concurrent.Always.clientPids_single` turn the law's check into
       one on the list of the states the clients last carried, whose pid and
       state `Lynx.Concurrent.Always.clientEntry_pid` and `clientEntry_state` read
+
+    * `Lynx.Concurrent.Always.Client.clientCarried_occurs` and
+      `Lynx.Concurrent.Always.Server.serverCarried_occurs` find the event of a
+      process's own history that carried or recorded the state it last did,
+      and, for guarantees built from parts,
+      `Lynx.Concurrent.Always.Guarantee.ofParts_clientCarried` and
+      `Lynx.Concurrent.Always.Guarantee.ofParts_serverCarried` give what its
+      part says of that state there
 
     * `Lynx.Concurrent.Always.Guarantee.ofSends_received` finds, for a message
       received, the send in its sender's own history and what its guarantee
@@ -1204,8 +1220,7 @@ defmodule Lynx.Case do
       lynx_traced [Elixir.Process.«send_after/3», Elixir.Process.«send_after/4»]
       · rintro _ _ ⟨_, rfl⟩
         trivial
-      · refine ⟨fun message sent _ => (Guarantee.ofParts_sends parts_tm).mpr ?_,
-          fun _ _ => (Guarantee.ofParts_carries parts_tm).mpr trivial⟩
+      · refine (Guarantee.ofSends_uncarried rfl).mpr fun message sent _ => (Guarantee.ofParts_sends parts_tm).mpr ?_
         obtain ⟨_, _, _, rfl⟩ := sends_request.mp sent
         trivial
       · exact TMInvariant.collecting [] (by simp) (by simp) (by simp)
@@ -1216,6 +1231,7 @@ defmodule Lynx.Case do
       · exact False.elim call
       · exact False.elim system
     neutral := Guarantee.ofParts_server_neutral parts_tm
+    recorded := Guarantee.ofParts_server_recorded parts_tm
     stable _ _ _ inv runtime :=
       inv.cons fun _ sent => absurd (runtime.runtimeMade sent) (by simp [RuntimeMade, outcome, Table.transfer])
     carries := Guarantee.ofParts_server_iterates parts_tm

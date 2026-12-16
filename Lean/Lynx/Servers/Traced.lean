@@ -39,6 +39,19 @@ theorem sendsMessage_of_quiet {event : Event} (quiet : quietEvent event = true) 
   simp only [quietEvent, Bool.and_eq_true, Bool.not_eq_true'] at quiet
   exact quiet.1
 
+/-- Whether an event of a process records `state`, as a server that
+publishes does after `init/1` and each callback (`Lynx.Servers.serverCarried`).
+A client's records, of the states it ends with or updates to, have the same
+shape. -/
+@[expose] def Server.Records (self : PID) (event : Event) (state : Term) : Prop :=
+  ∃ reply, event = .request self (.record state) (some reply)
+
+/-- An event that carries no state records none. -/
+theorem Server.unrecorded {self : PID} {event : Event} (uncarried : carriesState event = false) :
+    ∀ state, ¬Server.Records self event state := by
+  rintro _ ⟨_, rfl⟩
+  cases uncarried
+
 /-- An event that delivers a message sends. -/
 theorem sendsMessage_of_sends {self : PID} {event : Event} {message : Term} (sends : Sends self event message) :
     sendsMessage event = true := by
@@ -168,22 +181,26 @@ or `timeout`. -/
   | _ => True
 
 /-- What one process guarantees of its own events (`Guarantee.ofParts`):
-the messages it sends and, as a client, the states it carries, given its own
-history before each, and what its loop carries between its turns. -/
+the messages it sends, the states it carries as a client and records as a
+server, given its own history before each, and what its loop carries between
+its turns. -/
 structure Part where
   sends : List Event → Term → Prop
   carries : List Event → Term → Prop
   iterates : List Event → Term → Prop
+  records : List Event → Term → Prop := fun _ _ => True
 
-/-- A server's part: it sends what `sends` allows, and its loop carries
-between its turns the states its invariant holds of, with the actions it may
-be given, as `Server.Keeps` requires. -/
+/-- A server's part: it sends what `sends` allows, records only states its
+invariant holds of, and its loop carries between its turns the states its
+invariant holds of, with the actions it may be given, as `Server.Keeps`
+requires. -/
 @[expose] def Part.server (ok : Allowed) (self : PID) (invariant : List Event → Term → Prop)
     (sends : List Event → Term → Prop) : Part where
   sends := sends
   carries _ _ := True
   iterates history argument :=
     ∃ state action, argument = .tuple #[state, action.toTerm] ∧ invariant history state ∧ Server.Delivers ok self action
+  records := invariant
 
 /-- A client's part: it sends what `sends` allows, carries the states
 `carries` allows, and its loop carries between its turns the states its
@@ -195,8 +212,9 @@ invariant holds of, with the turns it has left, as `Client.Keeps` requires. -/
 
 /-- Callbacks that keep `invariant` of a server's own history and state,
 which `ok` allows as recorded: every event the server takes that sends no
-message of its own (`RuntimeOnly`) satisfies `g` and keeps the invariant, and so does every reply it
-sends from a callback's return. Each callback is traced from a history and
+message of its own (`RuntimeOnly`) keeps the invariant and, unless it records
+the state, satisfies `g`. A record of a state the invariant holds of
+satisfies `g`, and so does every reply it sends from a callback's return. Each callback is traced from a history and
 state the invariant holds of, given the message it handles, received last
 when it is a call or a cast, and returns or throws what keeps the invariant. The server
 carries exactly such states and actions between the turns of its loop. -/
@@ -210,9 +228,14 @@ structure Server.Keeps (ok : Allowed) (g : Guarantee) (processId : PID) (callbac
   /-- The server replies `{Tag, Reply}` to the callers `{To, Tag}` it was asked by. -/
   replies : ∀ to tag reply target, Asked ok processId (.tuple #[to, tag]) → ok.receives target (.tuple #[tag, reply])
   /-- Every event of the server that sends nothing of its own, such as its
-  acknowledgement to its starter, satisfies the guarantee and keeps the
-  invariant. -/
-  neutral : ∀ history event, RuntimeOnly processId event → g.holds processId history event
+  acknowledgement to its starter, satisfies the guarantee, unless it records
+  the server's state. -/
+  neutral : ∀ history event, RuntimeOnly processId event → (∀ state, ¬Server.Records processId event state) →
+    g.holds processId history event
+  /-- A record of a state the invariant holds of, as the server records after
+  `init/1` and each callback when it publishes, satisfies the guarantee. -/
+  recorded : ∀ history state reply, invariant history state →
+    g.holds processId history (.request processId (.record state) (some reply))
   /-- Every such event keeps the invariant, with the state unchanged. They
   include receiving any message, before a callback handles it, if one does,
   so an invariant about received messages must hold of those not yet
@@ -270,6 +293,18 @@ theorem ReplyEvent.sends {self : PID} {caller reply sent : Term} {event : Event}
     (replies : ReplyEvent self caller reply event) (sends : Sends self event sent) : ∃ tag, sent = .tuple #[tag, reply] := by
   obtain ⟨to, tag, -, shape⟩ := replies
   rcases shape with ⟨_, -, send⟩ | send <;> exact ⟨tag, SendEvent.sends send sends⟩
+
+/-- An event of `send/2` records no state. -/
+theorem SendEvent.unrecorded {self : PID} {destination message : Term} {event : Event}
+    (send : SendEvent self destination message event) : ∀ state, ¬Server.Records self event state := by
+  rintro _ ⟨_, rfl⟩
+  rcases send with ⟨_, -, same⟩ | ⟨_, _, -, same⟩ <;> cases same
+
+/-- A reply records no state. -/
+theorem ReplyEvent.unrecorded {self : PID} {caller reply : Term} {event : Event}
+    (replies : ReplyEvent self caller reply event) : ∀ state, ¬Server.Records self event state := by
+  obtain ⟨to, tag, -, shape⟩ := replies
+  rcases shape with ⟨_, -, send⟩ | send <;> exact send.unrecorded
 
 variable {ok : Allowed} {g : Guarantee} {self : PID}
 
@@ -367,13 +402,19 @@ section Loop
 
 variable {callbacks : Callbacks} {argument : Term} {invariant : List Event → Term → Prop}
 
-/-- A request that sends nothing satisfies `g`, which holds of every event
-sending nothing. -/
-private theorem holds_quiet {query : Request} (neutral : ∀ history event, sendsMessage event = false → g.holds self history event)
-    (quiet : ∀ reply, sendsMessage (.request self query (some reply)) = false) (history : List Event) (reply : Term) :
+/-- A request of `self` satisfies `g` as its own events when its event does. -/
+private theorem holds_own {query : Request} {history : List Event} {reply : Term}
+    (holds : g.holds self history (.request self query (some reply))) :
     g.Holds self history ((Event.request self query (some reply)).own self) := by
   simp only [Event.own, beq_self_eq_true, Bool.true_and]
-  split <;> simp [Guarantee.Holds, neutral _ _ (quiet reply)]
+  split <;> simp [Guarantee.Holds, holds]
+
+/-- A request that neither sends nor carries a state satisfies `g`, which
+holds of every such event. -/
+private theorem holds_quiet {query : Request} (neutral : ∀ history event, quietEvent event = true → g.holds self history event)
+    (quiet : ∀ reply, quietEvent (.request self query (some reply)) = true) (history : List Event) (reply : Term) :
+    g.Holds self history ((Event.request self query (some reply)).own self) :=
+  holds_own (neutral _ _ (quiet reply))
 
 /-- A request that sends nothing keeps the invariant. -/
 private theorem stable_quiet (keeps : Server.Keeps ok g self callbacks argument invariant) {query : Request}
@@ -393,18 +434,18 @@ private theorem unsent_of_quiet {query : Request} (quiet : ∀ reply, sendsMessa
   cases query <;> simp_all [sendsMessage, Request.messages]
 
 /-- A request that neither sends nor loops, traced, from a history the
-invariant holds at. -/
+invariant holds at, when its event satisfies `g`. -/
 private theorem request_quiet (keeps : Server.Keeps ok g self callbacks argument invariant) {query : Request} {β : Type}
     {next : Term → Result β} {count : Option Nat}
     (quiet : ∀ reply, sendsMessage (.request self query (some reply)) = false)
     (states : ∀ state, query.states state → ok self state)
     (unlooped : ∀ fuel argument, query ≠ .iterate fuel argument) {history : List Event} {state : Term}
-    (holding : invariant history state)
+    (holding : invariant history state) (holds : ∀ reply, g.holds self history (.request self query (some reply)))
     (rest : ∀ reply history', Quietly history history' → invariant history' state →
       Traced ok g self count history' (next reply)) :
     Traced ok g self count history (.request query next) :=
   .request states (fun _ _ sends => absurd sends (unsent_of_quiet quiet _ _)) unlooped
-    (fun reply _ => holds_quiet (fun _ _ silent => keeps.neutral _ _ (.silent silent)) quiet _ reply) fun reply history' _ same => rest reply history' (by
+    (fun reply _ => holds_own (holds reply)) fun reply history' _ same => rest reply history' (by
       rcases same with ⟨rfl, -⟩ | rfl
       · exact ⟨[], rfl, fun _ mem => absurd mem List.not_mem_nil⟩
       · refine ⟨_, rfl, fun event mem target message delivers => ?_⟩
@@ -419,7 +460,7 @@ private theorem request_quiet (keeps : Server.Keeps ok g self callbacks argument
       · exact stable_quiet keeps quiet holding reply)
 
 /-- `process_info/2`, traced: one request, which sends nothing. -/
-private theorem processInfo_returns (neutral : ∀ history event, sendsMessage event = false → g.holds self history event)
+private theorem processInfo_returns (neutral : ∀ history event, quietEvent event = true → g.holds self history event)
     (dispatcher : Dispatcher) (target item : Term) (history : List Event) :
     Returns ok g self history (fun _ _ => True) (fun _ _ => True) («process_info/2» dispatcher target item) := by
   unfold «process_info/2»
@@ -449,7 +490,8 @@ private theorem terminate_traced (keeps : Server.Keeps ok g self callbacks argum
   unfold terminate
   dsimp only
   split
-  · exact (processInfo_returns (fun _ _ silent => keeps.neutral _ _ (.silent silent)) _ _ _ history).bind fun _ _ _ => calls _
+  · exact (processInfo_returns (fun _ _ quiet => keeps.neutral _ _ (.silent (sendsMessage_of_quiet quiet))
+      (Server.unrecorded (by simp_all [quietEvent]))) _ _ _ history).bind fun _ _ _ => calls _
   · exact calls _
 
 private theorem delivers_of_actionT {action' : Term} {started : Action}
@@ -474,7 +516,7 @@ private theorem holds_traced (keeps : Server.Keeps ok g self callbacks argument 
   split
   · exact request_quiet (query := .record state) keeps (fun _ => rfl)
       (fun _ found => by cases found; exact keeps.allowed _ _ holding)
-      (fun _ _ same => by cases same) holding
+      (fun _ _ same => by cases same) holding (fun _ => keeps.recorded _ _ _ holding)
       fun _ history' quietly holding' => rest _ quietly holding'
   · exact rest _ ⟨[], rfl, fun _ mem => absurd mem List.not_mem_nil⟩ holding
 
@@ -642,8 +684,8 @@ private theorem act_traced (keeps : Server.Keeps ok g self callbacks argument in
       (fun _ => ⟨_, rfl, holding⟩) fun caller reason to tag shape => by subst shape; exact systemReplies _ _ _ _ allowed
   cases action with
   | infinity =>
-    refine .receive (fun _ _ _ => keeps.neutral _ _ (.silent rfl)) (fun env sender message value _ allowed selected => ?_)
-      (keeps.neutral _ _ (.silent rfl)) .error
+    refine .receive (fun _ _ _ => keeps.neutral _ _ (.silent rfl) (Server.unrecorded rfl)) (fun env sender message value _ allowed selected => ?_)
+      (keeps.neutral _ _ (.silent rfl) (Server.unrecorded rfl)) .error
     cases selected
     exact received sender message allowed
   | timeout duration =>
@@ -654,8 +696,8 @@ private theorem act_traced (keeps : Server.Keeps ok g self callbacks argument in
       repeat (first | exact .ok rfl | exact .error trivial | split)
     refine timeouts.traced fun history' _ same' => ?_
     subst same'
-    refine .receive (fun _ _ _ => keeps.neutral _ _ (.silent rfl)) (fun env sender message value _ allowed selected => ?_)
-      (keeps.neutral _ _ (.silent rfl)) ?_
+    refine .receive (fun _ _ _ => keeps.neutral _ _ (.silent rfl) (Server.unrecorded rfl)) (fun env sender message value _ allowed selected => ?_)
+      (keeps.neutral _ _ (.silent rfl) (Server.unrecorded rfl)) ?_
     · cases selected
       exact received sender message allowed
     · exact handle_traced keeps dispatcher same rest replies _ (keeps.stable _ _ _ holding (.silent rfl)) delivers
@@ -692,7 +734,7 @@ private theorem turn_traced (keeps : Server.Keeps ok g self callbacks argument i
       (fun caller reason to tag allowed shape target => keeps.replies to tag _ _ (by
         subst shape; exact .inr ⟨_, allowed⟩))
       holding delivers
-    exact .iterate rfl (keeps.neutral _ _ (.silent rfl)) ((keeps.carries _ _).2 ⟨_, _, rfl, keeps.stable _ _ _ holding' (.silent rfl), delivers'⟩)
+    exact .iterate rfl (keeps.neutral _ _ (.silent rfl) (fun _ ⟨_, same⟩ => by cases same)) ((keeps.carries _ _).2 ⟨_, _, rfl, keeps.stable _ _ _ holding' (.silent rfl), delivers'⟩)
       fun argument history'' allowed' => turn_traced keeps dispatcher bound server argument history'' same allowed'
 
 /-- The server loop, traced, from a history and state the invariant holds of. -/
@@ -705,7 +747,7 @@ theorem Server.serve_traced (keeps : Server.Keeps ok g self callbacks argument i
   · have plain : server.callbacks.settles = none := same ▸ keeps.unsettled
     have plain' : server.callbacks.recurs = [] := same ▸ keeps.unrecurring
     simp only [iterating, plain, plain']
-    exact .iterate rfl (keeps.neutral _ _ (.silent rfl)) ((keeps.carries _ _).2 ⟨_, _, rfl, keeps.stable _ _ _ holding (.silent rfl), delivers⟩)
+    exact .iterate rfl (keeps.neutral _ _ (.silent rfl) (fun _ ⟨_, same⟩ => by cases same)) ((keeps.carries _ _).2 ⟨_, _, rfl, keeps.stable _ _ _ holding (.silent rfl), delivers⟩)
       fun argument history' allowed => turn_traced keeps dispatcher _ server argument history' same allowed
   · exact .error
 
@@ -718,7 +760,7 @@ private theorem initialized_traced (keeps : Server.Keeps ok g self callbacks arg
       Traced ok g self none history (reply dispatcher starter tag "ack" value >>= next) := by
     intro history state value next holding rest
     unfold reply «send/2»
-    exact .send (acks _ _).1 (keeps.neutral _ _ (.acknowledges (.inl rfl)))
+    exact .send (acks _ _).1 (keeps.neutral _ _ (.acknowledges (.inl rfl)) (Server.unrecorded rfl))
       (rest _ _ (keeps.stable _ _ _ holding (.acknowledges (.inl rfl))))
   unfold initialized
   split
@@ -735,7 +777,7 @@ private theorem initialized_traced (keeps : Server.Keeps ok g self callbacks arg
   all_goals first
     | exact .error
     | (unfold reply «send/2»
-       exact .send (acks _ _).2 (keeps.neutral _ _ (.acknowledges (.inr rfl))) .error)
+       exact .send (acks _ _).2 (keeps.neutral _ _ (.acknowledges (.inr rfl)) (Server.unrecorded rfl)) .error)
 
 /-- A server process, traced, when its callbacks keep an invariant of its own
 history and state that `init/1` establishes, and `ok` lets its starter
@@ -1011,7 +1053,8 @@ private theorem flushExit_returns (neutral : ∀ history event, sendsMessage eve
     Returns ok g self history (fun _ _ => True) (fun _ _ => True) (flushExit dispatcher child) := by
   unfold flushExit «unlink/1»
   refine .request (fun _ states => by cases states) (fun _ _ sent => by cases sent) (fun _ _ same => by cases same)
-    (fun reply _ => holds_quiet neutral (fun _ => rfl) _ reply) fun _ _ _ _ => ?_
+    (fun reply _ => holds_quiet (fun _ _ quiet => neutral _ _ (sendsMessage_of_quiet quiet)) (fun _ => rfl) _ reply)
+    fun _ _ _ _ => ?_
   exact .receive (fun _ _ _ => neutral _ _ rfl) (fun _ _ _ _ _ _ _ => .ok trivial) (neutral _ _ rfl) (.ok trivial)
 
 private theorem awaitDown_returns (neutral : ∀ history event, sendsMessage event = false → g.holds self history event)
@@ -1034,7 +1077,7 @@ private theorem start_traced (neutral : ∀ history event, sendsMessage event = 
   refine .set recorded ?_
   unfold start.spawning
   simp only [result_bind_eq, bind_assoc]
-  refine (processInfo_returns neutral _ _ _ _).traced fun history' name _ => ?_
+  refine (processInfo_returns (fun _ _ quiet => neutral _ _ (sendsMessage_of_quiet quiet)) _ _ _ _).traced fun history' name _ => ?_
   split <;> unfold start.spawned
   all_goals refine .schedule (fun index found => ?_) (fun _ => neutral _ _ rfl) fun child =>
     .receive (fun _ _ _ => neutral _ _ rfl) (fun env sender message reply _ _ selected => ?_) (neutral _ _ rfl) .error
@@ -1340,72 +1383,97 @@ open Lynx Lynx.Servers
 
 attribute [local instance high] Kernel.pidBEq
 
-/-- A guarantee stated by what each process sends and carries: every message
+/-- A guarantee stated by what each process sends, carries and records: every message
 an event of `pid` delivers, other than one the runtime makes (`RuntimeMade`),
-satisfies `sends pid before`, and every state it
+satisfies `sends pid before`, every state it
 carries as a client (`Lynx.Concurrent.Always.Client.Carries`) satisfies
-`carries pid before`, at its own history `before`. Its loops carry what
-`iterates` holds of. It is stated here, with the servers and clients whose
-states it reads, though its namespace is the concurrency model's. -/
-@[expose] def Guarantee.ofSends (sends carries iterates : PID → List Event → Term → Prop) : Guarantee where
+`carries pid before`, and every state it records as a server
+(`Server.Records`) satisfies `records pid before`, at its own history
+`before`. Its loops carry what `iterates` holds of. It is stated here, with
+the servers and clients whose states it reads, though its namespace is the
+concurrency model's. -/
+@[expose] def Guarantee.ofSends (sends carries iterates : PID → List Event → Term → Prop)
+    (records : PID → List Event → Term → Prop := fun _ _ _ => True) : Guarantee where
   holds pid before event := (∀ message, Sends pid event message → ¬RuntimeMade message → sends pid before message) ∧
-    ∀ state, Client.Carries pid event state → carries pid before state
+    (∀ state, Client.Carries pid event state → carries pid before state) ∧
+    ∀ state, Server.Records pid event state → records pid before state
   iterates := iterates
 
-variable {sends carries iterates : PID → List Event → Term → Prop}
+variable {sends carries iterates records : PID → List Event → Term → Prop}
 
 /-- A send of a message the runtime does not make satisfies a guarantee by
 what processes send when its message does. -/
 @[simp] theorem Guarantee.ofSends_send {pid target : PID} {before : List Event} {message : Term}
     (plain : ¬RuntimeMade message := by simp [RuntimeMade, Table.transfer]) :
-    (Guarantee.ofSends sends carries iterates).holds pid before (.send pid target message) ↔ sends pid before message := by
-  refine ⟨fun holds => holds.1 _ (.inl ⟨_, rfl⟩) plain, fun holds => ⟨fun sent found _ => ?_, fun _ found => ?_⟩⟩
+    (Guarantee.ofSends sends carries iterates records).holds pid before (.send pid target message) ↔ sends pid before message := by
+  refine ⟨fun holds => holds.1 _ (.inl ⟨_, rfl⟩) plain,
+    fun holds => ⟨fun sent found _ => ?_, fun _ found => ?_, fun _ ⟨_, same⟩ => by cases same⟩⟩
   · rcases found with ⟨_, same⟩ | ⟨_, _, _, same, -⟩ <;> cases same
     exact holds
   · rcases found with ⟨_, _, _, same⟩ | ⟨_, _, same, -⟩ <;> cases same
 
+/-- An event that carries no state, as one that sends does, satisfies a
+guarantee by what processes send when the messages it sends do. -/
+theorem Guarantee.ofSends_uncarried {pid : PID} {before : List Event} {event : Event}
+    (uncarried : carriesState event = false) :
+    (Guarantee.ofSends sends carries iterates records).holds pid before event ↔
+      ∀ message, Sends pid event message → ¬RuntimeMade message → sends pid before message := by
+  refine ⟨fun holds => holds.1, fun sent => ⟨sent, fun _ found => ?_, fun _ found => absurd found (Server.unrecorded uncarried _)⟩⟩
+  rcases found with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, -⟩ <;> cases uncarried
+
 /-- An event that sends nothing satisfies a guarantee by what processes send,
-when the states it carries do. -/
+when the states it carries and records do. -/
 theorem Guarantee.ofSends_silent {pid : PID} {before : List Event} {event : Event}
     (silent : sendsMessage event = false)
-    (carried : ∀ state, Client.Carries pid event state → carries pid before state) :
-    (Guarantee.ofSends sends carries iterates).holds pid before event :=
-  ⟨fun _ found _ => absurd (sendsMessage_of_sends found) (by simp [silent]), carried⟩
+    (carried : ∀ state, Client.Carries pid event state → carries pid before state)
+    (recorded : ∀ state, Server.Records pid event state → records pid before state := by
+      first
+        | exact fun _ _ => trivial
+        | exact fun _ ⟨_, same⟩ => by cases same) :
+    (Guarantee.ofSends sends carries iterates records).holds pid before event :=
+  ⟨fun _ found _ => absurd (sendsMessage_of_sends found) (by simp [silent]), carried, recorded⟩
 
 /-- An event that sends only messages the runtime makes, such as a server's
 acknowledgement to its starter, satisfies a guarantee by what processes
-send, when the states it carries do. -/
+send, when the states it carries and records do. -/
 theorem Guarantee.ofSends_runtime {pid : PID} {before : List Event} {event : Event}
     (runtime : RuntimeOnly pid event)
-    (carried : ∀ state, Client.Carries pid event state → carries pid before state) :
-    (Guarantee.ofSends sends carries iterates).holds pid before event :=
-  ⟨fun _ found plain => absurd (runtime.runtimeMade found) plain, carried⟩
+    (carried : ∀ state, Client.Carries pid event state → carries pid before state)
+    (recorded : ∀ state, Server.Records pid event state → records pid before state := by
+      first
+        | exact fun _ _ => trivial
+        | exact fun _ ⟨_, same⟩ => by cases same) :
+    (Guarantee.ofSends sends carries iterates records).holds pid before event :=
+  ⟨fun _ found plain => absurd (runtime.runtimeMade found) plain, carried, recorded⟩
 
 /-- An event that neither sends nor carries a state satisfies a guarantee by
 what processes send. -/
 theorem Guarantee.ofSends_quiet {pid : PID} {before : List Event} {event : Event}
-    (quiet : quietEvent event = true) : (Guarantee.ofSends sends carries iterates).holds pid before event := by
+    (quiet : quietEvent event = true) : (Guarantee.ofSends sends carries iterates records).holds pid before event := by
   simp only [quietEvent, Bool.and_eq_true, Bool.not_eq_true'] at quiet
-  refine Guarantee.ofSends_silent quiet.1 fun _ found => ?_
+  refine Guarantee.ofSends_silent quiet.1 (fun _ found => ?_) fun _ found => absurd found (Server.unrecorded quiet.2 _)
   rcases found with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, -⟩ <;> simp [carriesState] at quiet
 
 /-- A turn of a loop satisfies a guarantee by what processes send when the
 state it carries does. -/
 @[simp] theorem Guarantee.ofSends_iterate {pid : PID} {before : List Event} {fuel : Nat} {remaining state reply : Term} :
-    (Guarantee.ofSends sends carries iterates).holds pid before
+    (Guarantee.ofSends sends carries iterates records).holds pid before
       (.request pid (.iterate fuel (.tuple #[remaining, state])) (some reply)) ↔ carries pid before state := by
-  refine ⟨fun holds => holds.2 _ (.inl ⟨_, _, _, rfl⟩), fun holds => Guarantee.ofSends_silent rfl fun _ found => ?_⟩
+  refine ⟨fun holds => holds.2.1 _ (.inl ⟨_, _, _, rfl⟩), fun holds => Guarantee.ofSends_silent rfl fun _ found => ?_⟩
   rcases found with ⟨_, _, _, same⟩ | ⟨_, _, same, -⟩ <;> cases same
   exact holds
 
 /-- A record satisfies a guarantee by what processes send when the state a
-client ends with does. -/
+client ends with, and the state a server records, do. -/
 @[simp] theorem Guarantee.ofSends_record {pid : PID} {before : List Event} {recorded reply : Term} :
-    (Guarantee.ofSends sends carries iterates).holds pid before (.request pid (.record recorded) (some reply)) ↔
-      carries pid before (clientState recorded) := by
-  refine ⟨fun holds => holds.2 _ (.inr ⟨_, _, rfl, rfl⟩), fun holds => Guarantee.ofSends_silent rfl fun _ found => ?_⟩
-  rcases found with ⟨_, _, _, same⟩ | ⟨_, _, same, rfl⟩ <;> cases same
-  exact holds
+    (Guarantee.ofSends sends carries iterates records).holds pid before (.request pid (.record recorded) (some reply)) ↔
+      carries pid before (clientState recorded) ∧ records pid before recorded := by
+  refine ⟨fun holds => ⟨holds.2.1 _ (.inr ⟨_, _, rfl, rfl⟩), holds.2.2 _ ⟨_, rfl⟩⟩,
+    fun ⟨carried, recorded'⟩ => Guarantee.ofSends_silent rfl (fun _ found => ?_) fun _ ⟨_, same⟩ => ?_⟩
+  · rcases found with ⟨_, _, _, same⟩ | ⟨_, _, same, rfl⟩ <;> cases same
+    exact carried
+  · cases same
+    exact recorded'
 
 /-! ### Parts of a guarantee -/
 
@@ -1415,6 +1483,7 @@ abbrev Guarantee.ofParts (parts : PID → Option Part) : Guarantee :=
   .ofSends (fun pid before message => ∃ part, parts pid = some part ∧ part.sends before message)
     (fun pid before state => ∀ part, parts pid = some part → part.carries before state)
     (fun pid before argument => ∃ part, parts pid = some part ∧ part.iterates before argument)
+    (fun pid before state => ∀ part, parts pid = some part → part.records before state)
 
 variable {parts : PID → Option Part}
 
@@ -1445,24 +1514,36 @@ theorem Guarantee.ofParts_iterate {pid : PID} {part : Part} (found : parts pid =
 
 /-- A client's record satisfies the guarantee as its part allows the state it
 ends with. -/
-theorem Guarantee.ofParts_record {pid : PID} {part : Part} (found : parts pid = some part) {before : List Event}
-    {recorded reply : Term} :
+theorem Guarantee.ofParts_record {pid : PID} {invariant sends carries : List Event → Term → Prop}
+    (found : parts pid = some (.client invariant sends carries)) {before : List Event} {recorded reply : Term} :
     (Guarantee.ofParts parts).holds pid before (.request pid (.record recorded) (some reply)) ↔
-      part.carries before (clientState recorded) :=
-  Guarantee.ofSends_record.trans (Guarantee.ofParts_carries found)
+      carries before (clientState recorded) := by
+  simp [found, Part.client]
 
 /-- Events of the root, which has no part, that send nothing satisfy the
 guarantee, as `Lynx.Concurrent.Always.of_traced` requires. -/
 theorem Guarantee.ofParts_root (rootless : parts [] = none) :
     ∀ history event, sendsMessage event = false → (Guarantee.ofParts parts).holds [] history event :=
-  fun _ _ silent => Guarantee.ofSends_silent silent fun _ _ part found => absurd (rootless.symm.trans found) (by simp)
+  fun _ _ silent => Guarantee.ofSends_silent silent (fun _ _ part found => absurd (rootless.symm.trans found) (by simp))
+    fun _ _ part found => absurd (rootless.symm.trans found) (by simp)
 
-/-- Events of a server that send nothing satisfy the guarantee
-(`Server.Keeps.neutral`). -/
+/-- Events of a server that send nothing and record no state satisfy the
+guarantee (`Server.Keeps.neutral`). -/
 theorem Guarantee.ofParts_server_neutral {ok : Allowed} {self : PID} {invariant sends : List Event → Term → Prop}
     (found : parts self = some (.server ok self invariant sends)) :
-    ∀ history event, RuntimeOnly self event → (Guarantee.ofParts parts).holds self history event :=
-  fun _ _ runtime => Guarantee.ofSends_runtime runtime fun _ _ => (Guarantee.ofParts_carries found).mpr trivial
+    ∀ history event, RuntimeOnly self event → (∀ state, ¬Server.Records self event state) →
+      (Guarantee.ofParts parts).holds self history event :=
+  fun _ _ runtime unrecorded => Guarantee.ofSends_runtime runtime (fun _ _ => (Guarantee.ofParts_carries found).mpr trivial)
+    fun _ records => absurd records (unrecorded _)
+
+/-- A server's record of a state its invariant holds of satisfies the
+guarantee (`Server.Keeps.recorded`). -/
+theorem Guarantee.ofParts_server_recorded {ok : Allowed} {self : PID} {invariant sends : List Event → Term → Prop}
+    (found : parts self = some (.server ok self invariant sends)) :
+    ∀ history state reply, invariant history state →
+      (Guarantee.ofParts parts).holds self history (.request self (.record state) (some reply)) := by
+  intro _ _ _ holding
+  simpa [found, Part.server] using holding
 
 /-- What a server's loop carries (`Server.Keeps.carries`). -/
 theorem Guarantee.ofParts_server_iterates {ok : Allowed} {self : PID} {invariant sends : List Event → Term → Prop}
@@ -1516,7 +1597,7 @@ theorem of_traced {ok : Allowed} {g : Guarantee}
 event of its sender's own history, as what `sends` allows there. -/
 theorem Guarantee.ofSends_received {sends carries iterates : PID → List Event → Term → Prop}
     {past before : List Event} {self : PID} {sender : Sender} {message : Term}
-    (valid : ∀ pid, (Guarantee.ofSends sends carries iterates).Valid pid (ownHistory pid past))
+    (valid : ∀ pid, (Guarantee.ofSends sends carries iterates records).Valid pid (ownHistory pid past))
     (causal : Causal past) (occurs : Occurs (ownHistory self past) (.receive self sender message) before)
     (plain : ¬RuntimeMade message) :
     ∃ source event before', Occurs (ownHistory source past) event before' ∧ Sends source event message ∧
@@ -1541,6 +1622,53 @@ theorem sendsMessage_of_delivering {self : PID} {past : List Event} {event : Eve
   | request processId query reply =>
     cases query <;> cases reply <;> simp_all [Event.delivering, sendsMessage]
   | _ => simp_all [Event.delivering, sendsMessage]
+
+/-- The state a server last recorded at a point of a run was recorded by an
+event of its own history. -/
+theorem Server.serverCarried_occurs {self : PID} {state : Term} {past : List Event}
+    (found : serverCarried self past = some state) :
+    ∃ event before, Occurs (ownHistory self past) event before ∧ Server.Records self event state := by
+  have split : ∃ later event earlier, past = later ++ event :: earlier ∧ Server.Records self event state := by
+    fun_induction serverCarried self past
+    all_goals first
+      | (cases found; done)
+      | (rename_i ih
+         obtain ⟨later, event, earlier, rfl, records⟩ := ih found
+         exact ⟨_ :: later, event, earlier, rfl, records⟩)
+      | (simp only [Option.some.injEq] at found
+         subst found
+         rename_i same
+         rw [Concurrent.Kernel.pidEq_iff] at same
+         subst same
+         exact ⟨[], _, _, rfl, _, rfl⟩)
+  obtain ⟨later, event, earlier, split, ⟨reply, rfl⟩⟩ := split
+  obtain ⟨before, occurs⟩ := own_occurs (self := self) (global := .request self (.record state) (some reply))
+    (event := .request self (.record state) (some reply)) split (by simp [Event.own, Request.isPersistentAwait])
+  exact ⟨_, before, occurs, reply, rfl⟩
+
+variable {parts : PID → Option Part} {past : List Event}
+
+/-- The state a server last recorded at a point of a run, when every process
+kept a guarantee of parts, is one its invariant held of. -/
+theorem Guarantee.ofParts_serverCarried (valid : ∀ pid, (Guarantee.ofParts parts).Valid pid (ownHistory pid past))
+    {ok : Allowed} {self : PID} {invariant sends : List Event → Term → Prop}
+    (found : parts self = some (.server ok self invariant sends)) {state : Term}
+    (carried : serverCarried self past = some state) :
+    ∃ event before, Occurs (ownHistory self past) event before ∧ Server.Records self event state ∧
+      invariant before state := by
+  obtain ⟨event, before, occurs, records⟩ := Server.serverCarried_occurs carried
+  exact ⟨event, before, occurs, records, ((valid self).holds occurs).2.2 state records _ found⟩
+
+/-- The state a client last carried at a point of a run, when every process
+kept a guarantee of parts, is one its part allows it to carry. -/
+theorem Guarantee.ofParts_clientCarried (valid : ∀ pid, (Guarantee.ofParts parts).Valid pid (ownHistory pid past))
+    {self : PID} {invariant sends carries : List Event → Term → Prop}
+    (found : parts self = some (.client invariant sends carries)) {state : Term}
+    (carried : clientCarried self past = some state) :
+    ∃ event before, Occurs (ownHistory self past) event before ∧ Client.Carries self event state ∧
+      carries before state := by
+  obtain ⟨event, before, occurs, carriesState⟩ := Client.clientCarried_occurs carried
+  exact ⟨event, before, occurs, carriesState, ((valid self).holds occurs).2.1 state carriesState _ found⟩
 
 /-- A law's `always:` holds at a point of a run when each of its checks
 returns `true` on the states the servers and the clients last carried. -/

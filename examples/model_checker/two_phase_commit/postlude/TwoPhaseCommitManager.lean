@@ -118,8 +118,7 @@ public theorem server_keeps (d : Dispatcher) (n : Nat) :
     lynx_traced [Elixir.Process.«send_after/3», Elixir.Process.«send_after/4»]
     · rintro _ _ ⟨_, rfl⟩
       trivial
-    · refine ⟨fun message sent _ => (Guarantee.ofParts_sends parts_tm).mpr ?_,
-        fun _ _ => (Guarantee.ofParts_carries parts_tm).mpr trivial⟩
+    · refine (Guarantee.ofSends_uncarried rfl).mpr fun message sent _ => (Guarantee.ofParts_sends parts_tm).mpr ?_
       obtain ⟨_, _, _, rfl⟩ := sends_request.mp sent
       trivial
     · exact TMInvariant.collecting [] (by simp) (by simp) (by simp)
@@ -130,6 +129,7 @@ public theorem server_keeps (d : Dispatcher) (n : Nat) :
     · exact False.elim call
     · exact False.elim system
   neutral := Guarantee.ofParts_server_neutral parts_tm
+  recorded := Guarantee.ofParts_server_recorded parts_tm
   stable _ _ _ inv runtime :=
     inv.cons fun _ sent => absurd (runtime.runtimeMade sent) (by simp [RuntimeMade, outcome, Table.transfer])
   carries := Guarantee.ofParts_server_iterates parts_tm
