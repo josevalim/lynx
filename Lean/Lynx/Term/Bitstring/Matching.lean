@@ -283,6 +283,19 @@ public theorem matchTail_bits (bits : List Bool) :
     matchTail (ofBits bits) (.atom "all") 1 = Bool.true := by
   simp [matchTail, ofBits, pack_bitSize, Nat.mod_one]
 
+/-- A trailing binary pattern accepts the remainder exactly when it has no partial
+byte, including when it is empty. -/
+public theorem matchTail_binary (bytes : ByteArray) (lastBits : Fin 8) (valid : Valid bytes lastBits) :
+    matchTail (.bitstring bytes lastBits valid) (.atom "all") 8 = (lastBits == 0) := by
+  have remainder : bitSize bytes lastBits % 8 = lastBits.val := by
+    unfold bitSize
+    split
+    · simp [valid.1 ‹_›]
+    · split <;> simp_all [Nat.add_mod]
+  simp only [matchTail, remainder]
+  cases lastBits
+  rfl
+
 public theorem matchEnd_bits (bits : List Bool) :
     matchEnd (ofBits bits) = (bits.length == 0) := by
   simp [matchEnd, ofBits, pack_bitSize]
