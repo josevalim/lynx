@@ -48,7 +48,14 @@ private meta def splitCases : List ((Term × Term × Term) × Except Exception T
   ((bin "abc", bin "b", Term.list [.atom "bad"]), badarg),
   ((bin "ababa", bin "a", Term.list [scope 0 2, scope 5 (-3)]), .ok (bins ["ab", "ba"])),
   ((bin "ababa", bin "a", Term.list [scope 5 (-3), scope 0 2]), .ok (bins ["", "baba"])),
-  ((bin "ababab", bin "a", Term.list [scope 0 3, scope 4 2, .atom "global"]), .ok (bins ["abab", "b"]))]
+  ((bin "ababab", bin "a", Term.list [scope 0 3, scope 4 2, .atom "global"]), .ok (bins ["abab", "b"])),
+  ((bin "a,b,c", bin ",", .cons (.atom "global") (.atom "x")), .ok (bins ["a", "b", "c"])),
+  ((bin "a,b,c", bin ",", .cons (scope 2 3) (.integer 1)), .ok (bins ["a,b", "c"])),
+  ((bin "a,b,c", bin ",", .cons (.atom "trim") (scope 0 1)), .ok (bins ["a", "b,c"])),
+  ((bin "a,b,c", bin ",", .atom "global"), badarg),
+  ((bin "a,b,c", bin ",", .cons (.atom "bad") (.atom "x")), badarg),
+  ((bin "a,b,c", bin ",", .cons .nil (.atom "x")), badarg),
+  ((bin "a,b,c", bin "", .cons (.atom "global") (.atom "x")), badarg)]
 
 #guard splitCases.all fun ((subject, pattern, options), expected) =>
   same (Erlang.binary.«split/3» subject pattern options) expected
@@ -71,7 +78,11 @@ private meta def matchCases : List ((Term × Term × Term) × Except Exception T
   ((bin "ab", bin "[", .nil), .ok (.atom "nomatch")),
   ((bin "abcab", bins ["a", "ab"], .nil), .ok (.tuple #[.integer 0, .integer 2])),
   ((bin "abcab", bin "ab", Term.list [scope 1 4]), .ok (.tuple #[.integer 3, .integer 2])),
-  ((bin "abcab", bin "ab", Term.list [scope 1 3]), .ok (.atom "nomatch"))]
+  ((bin "abcab", bin "ab", Term.list [scope 1 3]), .ok (.atom "nomatch")),
+  ((bin "a,b,c", bin ",", .cons (scope 2 3) (.atom "x")), .ok (.tuple #[.integer 3, .integer 1])),
+  ((bin "a,b,c", bin ",", .cons (scope 0 1) (scope 2 3)), .ok (.atom "nomatch")),
+  ((bin "a,b,c", bin ",", .atom "x"), badarg),
+  ((bin "a,b,c", bin ",", .cons (.atom "global") (.atom "x")), badarg)]
 
 #guard matchCases.all fun ((subject, pattern, options), expected) =>
   same (Erlang.binary.«match/3» subject pattern options) expected
