@@ -140,6 +140,23 @@ attribute [simp]
   «is_binary/1».eq_1 «is_binary/1».eq_2
   «is_list/1».eq_1 «is_list/1».eq_2 «is_list/1».eq_3
 
+/-- A bitstring is a binary when it has no partial byte, so `simp` evaluates the
+test after a case split, which leaves the partial byte unknown. -/
+@[simp] theorem «is_binary/1_bitstring» (bytes : ByteArray) (lastBits : Fin 8)
+    (valid : Term.Bitstring.Valid bytes lastBits) :
+    «is_binary/1» (.bitstring bytes lastBits valid) =
+      .ok (if lastBits = 0 then Term.true else Term.false) := by
+  unfold «is_binary/1»
+  split <;> simp_all
+
+/-- An atom is a boolean when it is `true` or `false`, so `simp` evaluates the
+test after a case split, which leaves the atom unknown. -/
+@[simp] theorem «is_boolean/1_atom» (name : String) :
+    «is_boolean/1» (.atom name) =
+      .ok (if name = "true" ∨ name = "false" then Term.true else Term.false) := by
+  unfold «is_boolean/1»
+  split <;> simp_all
+
 /-- A proper list is a list, empty or not, so `simp` evaluates the test without
 knowing its first constructor. -/
 @[simp] theorem «is_list/1_list» (elements : List Term) :

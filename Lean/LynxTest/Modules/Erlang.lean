@@ -307,12 +307,25 @@ theorem bitstring_guards :
        .ok (.integer 1), .ok (.integer 2)] := by
   exact ⟨rfl, rfl, rfl, rfl⟩
 
-theorem binary_guard_alignment (bytes : ByteArray) (bits : Fin 8)
-    (valid : Term.Bitstring.Valid bytes bits) :
-    «is_binary/1» (.bitstring bytes bits valid) =
-      .ok (if bits = 0 then Term.true else Term.false) := by
-  unfold «is_binary/1»
-  split <;> simp_all
+-- After a case split, `simp` decides the type tests that also look inside
+-- their argument: a binary has no partial byte, and a boolean is one of two atoms.
+theorem binary_guard_hypothesis (input : Term) (binary : «is_binary/1» input = .ok Term.true) :
+    ∃ bytes valid, input = .bitstring bytes 0 valid := by
+  cases input <;> simp at binary
+  subst binary
+  exact ⟨_, _, rfl⟩
+
+theorem boolean_guard_hypothesis (input : Term) (boolean : «is_boolean/1» input = .ok Term.true) :
+    input = Term.true ∨ input = Term.false := by
+  cases input <;> simp [Term.true, Term.false] at boolean ⊢
+  exact Classical.or_iff_not_imp_left.mpr boolean
+
+theorem guards_on_literals :
+    «is_binary/1» (.bitstring ⟨#[128]⟩ 1 (by decide)) = .ok Term.false ∧
+    «is_binary/1» (.bitstring ⟨#[]⟩ 0 (by decide)) = .ok Term.true ∧
+    «is_boolean/1» (.atom "ok") = .ok Term.false ∧
+    «is_boolean/1» (.atom "false") = .ok Term.true := by
+  simp
 
 theorem all_partial_byte_sizes :
     ([0, 1, 2, 3, 4, 5, 6, 7] : List (Fin 8)).map

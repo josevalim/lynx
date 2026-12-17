@@ -3,7 +3,7 @@
 
 -law #{name => {sum_singleton, [x]}, requires => sum_singleton_requires, ensures => sum_singleton_ensures,
        proof => ~"""
-cases x <;> simp [«sum_singleton_requires/1», «sum_singleton_ensures/1», Erlang.erlang.«is_integer/1», «sum/1», Erlang.lists.«sum/1», Erlang.lists.«sum/2», Erlang.erlang.«==/2»] at requires ⊢
+cases x <;> simp [«sum_singleton_requires/1», «sum_singleton_ensures/1», «sum/1», Erlang.lists.«sum/1», Erlang.lists.«sum/2»] at requires ⊢
 """}.
 
 -law #{name => {sum_singleton_again, [y]}, requires => sum_singleton_requires,

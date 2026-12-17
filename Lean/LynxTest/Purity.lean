@@ -43,22 +43,19 @@ theorem mixed_addition_reversed (integer : Int) (converted left result : Term.Fi
 theorem binary_is_bitstring (input : Term)
     (accepted : Erlang.erlang.«is_binary/1» input = .ok Term.true) :
     Erlang.erlang.«is_bitstring/1» input = .ok Term.true := by
-  cases input <;> simp_all [Erlang.erlang.«is_binary/1»,
-    Erlang.erlang.«is_bitstring/1», Term.true, Term.false]
+  cases input <;> simp_all [Term.true, Term.false]
 
 theorem bitstring_size_is_integer (input : Term)
     (accepted : Erlang.erlang.«is_bitstring/1» input = .ok Term.true) :
     (do let size ← Erlang.erlang.«bit_size/1» input
         Erlang.erlang.«is_integer/1» size) = .ok Term.true := by
-  cases input <;> simp_all [Erlang.erlang.«is_bitstring/1»,
-    Erlang.erlang.«bit_size/1», Erlang.erlang.«is_integer/1», Term.true, Term.false]
+  cases input <;> simp_all [Erlang.erlang.«bit_size/1», Term.true, Term.false]
 
 theorem bitstring_byte_size_is_integer (input : Term)
     (accepted : Erlang.erlang.«is_bitstring/1» input = .ok Term.true) :
     (do let size ← Erlang.erlang.«byte_size/1» input
         Erlang.erlang.«is_integer/1» size) = .ok Term.true := by
-  cases input <;> simp_all [Erlang.erlang.«is_bitstring/1»,
-    Erlang.erlang.«byte_size/1», Erlang.erlang.«is_integer/1», Term.true, Term.false]
+  cases input <;> simp_all [Erlang.erlang.«byte_size/1», Term.true, Term.false]
 
 -- Pure functions return `Except`, so they need no purity proof. A guard
 -- continuation contains one flat recursive suffix, whose functional induction
@@ -150,7 +147,7 @@ theorem walk_diverges (n : Int) : «walk/1» (.integer n) = .error .exhausted :=
       (fun (_ : Term) (computation : Except Exception Term) => computation = .error .exhausted)
       (.integer n) (Except.admissible_of_bottom _ rfl)
   · intro walk diverges n
-    simp [Erlang.erlang.«is_integer/1», diverges]
+    simp [diverges]
 
 theorem walk_returns : «walk/1» .nil = .ok .nil := by
   rw [«walk/1»]; rfl

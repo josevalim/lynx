@@ -33,7 +33,7 @@ theorem «size_struct/2» (x : Lynx.Term) (y : Lynx.Term) (canonical_x : Lynx.Te
 theorem «size_undefined/1» (value : Lynx.Term) (canonical_value : Lynx.Term.Canonical value)
     (requires : «size_undefined_requires/1» value = Except.ok Lynx.Term.true) :
     «size_undefined_ensures/1» value = Except.ok Lynx.Term.true := by
-  cases value <;> simp [«size_undefined_requires/1», Erlang.erlang.«is_float/1»] at requires
+  cases value <;> simp [«size_undefined_requires/1»] at requires
   simp [«size_undefined_ensures/1», «size/1», Elixir.Lynx.Support.Size.«size/1»,
     Elixir.Lynx.Support.Size.«impl_for!/1», Elixir.Lynx.Support.Size.«impl_for/1»,
     Lynx.Exception.classTerm, Lynx.Exception.reason, Lynx.Term.getMapKeys,
@@ -42,7 +42,7 @@ theorem «size_undefined/1» (value : Lynx.Term) (canonical_value : Lynx.Term.Ca
 theorem «describe_fallback/1» (value : Lynx.Term) (canonical_value : Lynx.Term.Canonical value)
     (requires : «describe_fallback_requires/1» value = Except.ok Lynx.Term.true) :
     «describe_fallback_ensures/1» value = Except.ok Lynx.Term.true := by
-  cases value <;> simp [«describe_fallback_requires/1», Erlang.erlang.«is_integer/1»] at requires
+  cases value <;> simp [«describe_fallback_requires/1»] at requires
   simp [«describe_fallback_ensures/1», «describe/2», Elixir.Lynx.Support.Describe.«describe/2»,
     Elixir.Lynx.Support.Describe.«impl_for!/1», Elixir.Lynx.Support.Describe.«impl_for/1»,
     Elixir.Lynx.Support.Describe.Any.«describe/2», Erlang.erlang.«=:=/2»]
@@ -50,7 +50,7 @@ theorem «describe_fallback/1» (value : Lynx.Term) (canonical_value : Lynx.Term
 theorem «depth_nested/1» (value : Lynx.Term) (canonical_value : Lynx.Term.Canonical value)
     (requires : «depth_nested_requires/1» value = Except.ok Lynx.Term.true) :
     «depth_nested_ensures/1» value = Except.ok Lynx.Term.true := by
-  cases value <;> simp [«depth_nested_requires/1», Erlang.erlang.«is_integer/1»] at requires
+  cases value <;> simp [«depth_nested_requires/1»] at requires
   simp [«depth_nested_ensures/1», «depth/1», Elixir.Lynx.Support.Depth.«depth/1»,
     Elixir.Lynx.Support.Depth.«impl_for!/1», Elixir.Lynx.Support.Depth.«impl_for/1»,
     Elixir.Lynx.Support.Depth.List.«depth/1»,

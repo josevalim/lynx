@@ -35,7 +35,7 @@ simp [«size_struct_ensures/2», «size/1», Elixir.Lynx.Support.Size.«size/1»
 %% Values without an implementation raise Protocol.UndefinedError.
 -law #{name => {size_undefined, [value]}, requires => size_undefined_requires, ensures => size_undefined_ensures,
        proof => ~"""
-cases value <;> simp [«size_undefined_requires/1», Erlang.erlang.«is_float/1»] at requires
+cases value <;> simp [«size_undefined_requires/1»] at requires
 simp [«size_undefined_ensures/1», «size/1», Elixir.Lynx.Support.Size.«size/1»,
   Elixir.Lynx.Support.Size.«impl_for!/1», Elixir.Lynx.Support.Size.«impl_for/1»,
   Lynx.Exception.classTerm, Lynx.Exception.reason, Lynx.Term.getMapKeys,
@@ -45,7 +45,7 @@ simp [«size_undefined_ensures/1», «size/1», Elixir.Lynx.Support.Size.«size/
 %% Protocols falling back to Any dispatch values without an implementation there.
 -law #{name => {describe_fallback, [value]}, requires => describe_fallback_requires, ensures => describe_fallback_ensures,
        proof => ~"""
-cases value <;> simp [«describe_fallback_requires/1», Erlang.erlang.«is_integer/1»] at requires
+cases value <;> simp [«describe_fallback_requires/1»] at requires
 simp [«describe_fallback_ensures/1», «describe/2», Elixir.Lynx.Support.Describe.«describe/2»,
   Elixir.Lynx.Support.Describe.«impl_for!/1», Elixir.Lynx.Support.Describe.«impl_for/1»,
   Elixir.Lynx.Support.Describe.Any.«describe/2», Erlang.erlang.«=:=/2»]
@@ -56,7 +56,7 @@ simp [«describe_fallback_ensures/1», «describe/2», Elixir.Lynx.Support.Descr
 %% back into the protocol module.
 -law #{name => {depth_nested, [value]}, requires => depth_nested_requires, ensures => depth_nested_ensures,
        proof => ~"""
-cases value <;> simp [«depth_nested_requires/1», Erlang.erlang.«is_integer/1»] at requires
+cases value <;> simp [«depth_nested_requires/1»] at requires
 simp [«depth_nested_ensures/1», «depth/1», Elixir.Lynx.Support.Depth.«depth/1»,
   Elixir.Lynx.Support.Depth.«impl_for!/1», Elixir.Lynx.Support.Depth.«impl_for/1»,
   Elixir.Lynx.Support.Depth.List.«depth/1»,
