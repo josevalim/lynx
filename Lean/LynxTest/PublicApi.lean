@@ -46,6 +46,21 @@ private theorem matchBinaryBitwise (input size : Lynx.Term) (unit : Nat) :
       | _, _ => none :=
   Lynx.Term.Bitstring.matchBinary_eq_bitwise input size unit
 
+-- The binary guard and an unsized binary pattern agree, including on a
+-- partial final byte. Only the ordinary public imports above are needed.
+private theorem binaryTail (input : Lynx.Term) :
+    Lynx.Term.Bitstring.matchTail input (.atom "all") 8 = true ↔
+      Erlang.erlang.«is_binary/1» input = .ok Lynx.Term.true := by
+  constructor
+  · intro matched
+    cases input <;> try contradiction
+    rw [Lynx.Term.Bitstring.matchTail_binary, beq_iff_eq] at matched
+    subst_vars
+    rfl
+  · intro accepted
+    obtain ⟨_, rfl⟩ := Erlang.erlang.«is_binary/1_eq_true».mp accepted
+    exact Lynx.Term.Bitstring.matchTail_binary _ _ _
+
 private theorem alignedBitView (bytes : ByteArray) :
     Lynx.Term.Bitstring.ofBits (Lynx.Term.Bitstring.toBits bytes 0) =
       .bitstring bytes 0 (Lynx.Term.Bitstring.valid_aligned bytes) :=

@@ -4,7 +4,7 @@ meta import LynxTest.ProofAudit
 -- Import implementation modules here to audit their private declarations as well.
 import all Lynx.Modules.Erlang.erlang
 import Lynx.Modules.Erlang.maps
-import Lynx.Term.Bitstring.Construction
+import Lynx.Term.Bitstring.Matching
 import LynxTest.Term.Compare
 import all Lynx.Term
 import all Lynx.Term.DataTypes
@@ -313,6 +313,22 @@ theorem binary_guard_alignment (bytes : ByteArray) (bits : Fin 8)
       .ok (if bits = 0 then Term.true else Term.false) := by
   unfold «is_binary/1»
   split <;> simp_all
+
+-- Reading one byte from a binary always leaves another binary, even
+-- when the input held just that byte.
+theorem binary_after_byte (input value rest : Term)
+    (accepted : «is_binary/1» input = .ok Term.true)
+    (read : Term.Bitstring.matchInteger input (.integer 8) 1 false false = some (value, rest)) :
+    Term.Bitstring.matchTail rest (.atom "all") 8 = true ∧
+      «is_binary/1» rest = .ok Term.true := by
+  obtain ⟨bytes, rfl⟩ := «is_binary/1_eq_true».mp accepted
+  cases bytes with
+  | nil =>
+    simp [Term.Bitstring.matchInteger_byte_nil] at read
+  | cons b bs =>
+    rw [Term.Bitstring.matchInteger_byte] at read
+    cases read
+    exact ⟨Term.Bitstring.matchTail_binary _ _ _, rfl⟩
 
 theorem all_partial_byte_sizes :
     ([0, 1, 2, 3, 4, 5, 6, 7] : List (Fin 8)).map

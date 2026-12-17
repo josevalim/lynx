@@ -140,6 +140,21 @@ attribute [simp]
   «is_binary/1».eq_1 «is_binary/1».eq_2
   «is_list/1».eq_1 «is_list/1».eq_2 «is_list/1».eq_3
 
+/-- A successful binary guard presents the input as a list of whole bytes
+for induction using the byte-pattern lemmas. -/
+theorem «is_binary/1_eq_true» {input : Term} :
+    «is_binary/1» input = .ok Term.true ↔
+      ∃ bytes : List UInt8, input = .bitstring ⟨bytes.toArray⟩ 0 (Term.Bitstring.valid_aligned _) := by
+  constructor
+  · intro accepted
+    fun_cases «is_binary/1» input
+    · rename_i bytes valid
+      obtain ⟨⟨bs⟩⟩ := bytes
+      exact ⟨bs, rfl⟩
+    · simp [«is_binary/1»] at accepted
+  · rintro ⟨_, rfl⟩
+    rfl
+
 /-- A proper list is a list, empty or not, so `simp` evaluates the test without
 knowing its first constructor. -/
 @[simp] theorem «is_list/1_list» (elements : List Term) :
