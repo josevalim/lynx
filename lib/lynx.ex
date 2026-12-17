@@ -365,8 +365,9 @@ defmodule Lynx do
       Prefer the lemmas their modules state, such as `Erlang.erlang.«==/2_integers»`,
       over unfolding them: their definitions change as Lynx models Erlang/OTP more
       closely, and proofs that unfold them change with them. Unfold your own
-      translated functions. `simp` evaluates type tests such as `is_integer/1`
-      by default when their argument's constructor is known, and leaves them
+      translated functions. Type tests such as `is_integer/1` need no
+      unfolding either: `simp` evaluates them once their argument's
+      constructor is known, such as after `cases` on it, and leaves them
       folded otherwise, so hypotheses such as `is_list/1 xs = .ok true` still
       rewrite.
 
@@ -498,7 +499,7 @@ defmodule Lynx do
 
   ```lean
   obtain ⟨n, rfl⟩ : ∃ n, x = .integer n := by
-    cases x <;> simp [«law:requires/1», Erlang.erlang.«is_integer/1»] at requires ⊢
+    cases x <;> simp [«law:requires/1»] at requires ⊢
   refine ⟨1, ?_⟩
   exact Lynx.concurrent_of_check
     (Lynx.apply «law:ensures/1» Erlang.program.fun_table 1 (.integer n))
@@ -903,7 +904,7 @@ defmodule Lynx do
           ensures: :sum_singleton_ensures,
           proof: ~LEAN\"""
           cases x <;> simp [«sum_singleton_requires/1», «sum_singleton_ensures/1»,
-            Erlang.erlang.«is_integer/1», «sum/1», Erlang.erlang.«==/2»] at requires ⊢
+            «sum/1»] at requires ⊢
           \"""
         }
       ])

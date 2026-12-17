@@ -36,31 +36,28 @@ defmodule StringProofsTest do
           simpa [scalar.1, scalar.2.1, low, high, Erlang.erlang.«>/2»,
             Ordering.isGT_iff_eq_gt, Int.compare_eq_gt] using requires
       cases tail <;> simp at tailBinary
-      rename_i storage last valid
-      rcases last with ⟨last, lastLt⟩
-      cases last with
-      | succ last => simp at tailBinary
-      | zero =>
-        change «next_codepoint_recovers_prefix:ensures/2» (.integer n)
-          (.bitstring storage 0 valid) = .ok Lynx.Term.true
-        open Lynx.Term.Bitstring in
-          have original : ofBits (toBits storage 0) = .bitstring storage 0 valid :=
-            ofBits_toBits_aligned storage
-          obtain ⟨encoded, constructed, aligned, matched⟩ := matchUtf8_construct n
-            (toBits storage 0) (by omega) (by omega)
-          have tailAligned : (toBits storage 0).length % 8 = 0 := by
-            rw [toBits_length_aligned]; omega
-          have tailMatch : matchTail (ofBits (toBits storage 0)) (.atom "all") 8 = true := by
-            simp only [matchTail, ofBits, pack_bitSize]
-            simp [tailAligned]
-          have copied : binarySegment (ofBits (toBits storage 0)) (.atom "all") 8 =
-              .ok (ofBits (toBits storage 0)) := by
-            simp only [binarySegment, ofBits, pack_bitSize]
-            simp [tailAligned]
-          rw [←original]
-          simp [«next_codepoint_recovers_prefix:ensures/2», «prepend/2», constructed,
-            copied, append_bits, Elixir.String.«next_codepoint/1», matched, tailMatch,
-            Erlang.erlang.«=:=/2», Except.bind]
+      subst tailBinary
+      rename_i storage valid
+      change «next_codepoint_recovers_prefix:ensures/2» (.integer n)
+        (.bitstring storage 0 valid) = .ok Lynx.Term.true
+      open Lynx.Term.Bitstring in
+        have original : ofBits (toBits storage 0) = .bitstring storage 0 valid :=
+          ofBits_toBits_aligned storage
+        obtain ⟨encoded, constructed, aligned, matched⟩ := matchUtf8_construct n
+          (toBits storage 0) (by omega) (by omega)
+        have tailAligned : (toBits storage 0).length % 8 = 0 := by
+          rw [toBits_length_aligned]; omega
+        have tailMatch : matchTail (ofBits (toBits storage 0)) (.atom "all") 8 = true := by
+          simp only [matchTail, ofBits, pack_bitSize]
+          simp [tailAligned]
+        have copied : binarySegment (ofBits (toBits storage 0)) (.atom "all") 8 =
+            .ok (ofBits (toBits storage 0)) := by
+          simp only [binarySegment, ofBits, pack_bitSize]
+          simp [tailAligned]
+        rw [←original]
+        simp [«next_codepoint_recovers_prefix:ensures/2», «prepend/2», constructed,
+          copied, append_bits, Elixir.String.«next_codepoint/1», matched, tailMatch,
+          Erlang.erlang.«=:=/2», Except.bind]
       """
   end
 end

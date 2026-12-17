@@ -609,8 +609,7 @@ defmodule Lynx.ServersTest do
         intro state
         cases state <;> simp [«counter_counts:invariants:counter/3», Lynx.Except.andAlso, Lynx.Term.true]
       have started : ∃ count : Int, 0 ≤ count ∧ start = .integer count := by
-        cases start <;> simp_all [«counter_counts:requires/1», Erlang.erlang.«is_integer/1»,
-          Lynx.Except.andAlso, Lynx.Term.true]
+        cases start <;> simp_all [«counter_counts:requires/1», Lynx.Except.andAlso, Lynx.Term.true]
       refine Lynx.Concurrent.Invariably.of_allowed _ _ _ _ _ _
         (.ofRecords (Lynx.Concurrent.Invariably.serversOk _) (Lynx.Concurrent.Invariably.serversCarry _))
         (fun _ _ => id) (.single (invariant := fun state => «counter_counts:invariants:counter/3» start state .nil = _)
@@ -653,7 +652,7 @@ defmodule Lynx.ServersTest do
             | exact absurd rfl (notInteger _)
             | simp [«counter_stays_integer:invariants:counter/2», Erlang.lists.«all/2»,
                 «-counter_stays_integer:invariants:counter/2-fun-0-/1», «erlang:is_integer/1»,
-                Erlang.erlang.«is_function/2», Erlang.erlang.«is_integer/1», Lynx.Result.ofExcept,
+                Erlang.erlang.«is_function/2», Lynx.Result.ofExcept,
                 Lynx.Result.tryWith, Lynx.Result.handle, Lynx.Result.bind]
       have integers : ∀ state, (∃ d : Nat, Lynx.apply «counter_stays_integer:invariants:counter/2»
           Erlang.program.fun_table d state .nil = Lynx.Result.ok Lynx.Term.true) ↔

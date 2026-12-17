@@ -112,39 +112,30 @@ defmodule SumProofsTest do
     law sum_empty,
       ensures: sum([]) == 0,
       proof: ~LEAN"""
-      simp [«sum_empty:ensures/0», «sum/1», Erlang.erlang.«==/2»]
+      simp [«sum_empty:ensures/0», «sum/1»]
       """
 
     law sum_append(l, r),
       requires: is_integer_list(l) and is_integer_list(r),
       ensures: sum(l) + sum(r) == sum(l ++ r),
       proof: ~LEAN"""
-      have sums (input : Lynx.Term)
+      have integers (input : Lynx.Term)
           (valid : «is_integer_list/1» input = .ok Lynx.Term.true) :
-          ∃ value, «sum/1» input = .ok (.integer value) ∧
-            ∀ right total, «sum/1» right = .ok (.integer total) →
-              ∃ joined, Erlang.erlang.«++/2» input right = .ok joined ∧
-                «sum/1» joined = .ok (.integer (value + total)) := by
+          ∃ values : List Int, input = .list (values.map .integer) := by
         induction input using «sum/1».induct with
-        | case1 => exact ⟨0, rfl, fun right total returned => ⟨right, rfl, by simpa using returned⟩⟩
+        | case1 => exact ⟨[], rfl⟩
         | case2 head tail ih =>
-          cases head <;> simp [«is_integer_list/1», Erlang.erlang.«is_integer/1»] at valid
-          rename_i value
-          obtain ⟨subtotal, returned, append⟩ := ih valid
-          refine ⟨value + subtotal, by simp [«sum/1», returned], ?_⟩
-          intro right total rightReturned
-          obtain ⟨joined, appended, combined⟩ := append right total rightReturned
-          exact ⟨.cons (.integer value) joined, by simp [Erlang.erlang.«++/2», appended],
-            by simp [«sum/1», combined, Int.add_assoc]⟩
-        | case3 input notNil notCons => simp_all [«is_integer_list/1»]
-      have validity : «is_integer_list/1» l = .ok Lynx.Term.true ∧
-          «is_integer_list/1» r = .ok Lynx.Term.true := by
-        simpa [«sum_append:requires/2»] using requires
-      obtain ⟨leftSum, leftReturned, append⟩ := sums l validity.1
-      obtain ⟨rightSum, rightReturned, _⟩ := sums r validity.2
-      obtain ⟨joined, appended, combined⟩ := append r rightSum rightReturned
-      simp [«sum_append:ensures/2», leftReturned, rightReturned, appended, combined,
-        Erlang.erlang.«==/2»]
+          cases head <;> simp [«is_integer_list/1»] at valid
+          obtain ⟨values, rfl⟩ := ih valid
+          exact ⟨_ :: values, rfl⟩
+        | case3 => simp_all [«is_integer_list/1»]
+      have sums (values : List Int) :
+          «sum/1» (.list (values.map .integer)) = .ok (.integer values.sum) := by
+        induction values <;> simp_all [«sum/1»]
+      simp [«sum_append:requires/2»] at requires
+      obtain ⟨left, rfl⟩ := integers l requires.1
+      obtain ⟨right, rfl⟩ := integers r requires.2
+      simp [«sum_append:ensures/2», ← List.map_append, sums]
       """
   end
 

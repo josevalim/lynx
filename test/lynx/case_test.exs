@@ -47,7 +47,6 @@ defmodule Lynx.CaseTest do
           exact ⟨0, fun _ _ => by
             simp [«unique_lists:ensures/1», «unique/1», Elixir.Enum.«uniq/1»,
               Elixir.Enum.«uniq_by/2», Elixir.Enum.«uniq_list/3»,
-              Erlang.erlang.«is_list/1»,
               Erlang.erlang.«==/2»]⟩
           """
       end
@@ -152,7 +151,7 @@ defmodule Lynx.CaseTest do
           requires: is_atom(value),
           ensures: increment(value),
           proof: ~LEAN"""
-          cases value <;> simp [«stops:requires/1», Erlang.erlang.«is_atom/1»] at requires
+          cases value <;> simp [«stops:requires/1»] at requires
           simp [«stops:ensures/1», «increment/1».eq_def]
           """
 
@@ -160,7 +159,7 @@ defmodule Lynx.CaseTest do
           requires: is_atom(value),
           ensures: pong(value),
           proof: ~LEAN"""
-          cases value <;> simp [«pongs:requires/1», Erlang.erlang.«is_atom/1»] at requires
+          cases value <;> simp [«pongs:requires/1»] at requires
           simp [«pongs:ensures/1», «pong/1».eq_def, «ping/1».eq_def]
           """
 
@@ -233,7 +232,7 @@ defmodule Lynx.CaseTest do
           requires: is_atom(value),
           ensures: increment(value),
           proof: ~LEAN"""
-          cases value <;> simp [«stops:requires/1», Erlang.erlang.«is_atom/1»] at requires
+          cases value <;> simp [«stops:requires/1»] at requires
           simp [«stops:ensures/1», «increment/1».eq_def]
           """
 
