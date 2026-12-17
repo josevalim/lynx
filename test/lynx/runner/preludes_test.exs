@@ -147,10 +147,31 @@ defmodule Lynx.Runner.PreludesTest do
     assert [
              %{module: "Elixir.Alone", status: :ok},
              %{module: "Fine", status: :ok},
-             %{module: "Missing", status: :error, diagnostics: [%{message: message}]},
+             %{
+               module: "Missing",
+               status: :error,
+               diagnostics: [
+                 %{
+                   message:
+                     "import 'Not.A.Module' is not a module of the listed prelude and postlude directories, nor of Lynx or Lean"
+                 }
+               ]
+             },
              %{module: "Dependent", status: :skipped}
            ] = Lynx.Commands.verify!(@lean_dir, files, postlude: [postlude, dependent])
 
-    assert message =~ "unknown module prefix 'Not'"
+    # Without the directory of the module it imports, a module fails alone too.
+    assert [
+             %{
+               module: "Dependent",
+               status: :error,
+               diagnostics: [
+                 %{
+                   message:
+                     "import 'Missing' is not a module of the listed prelude and postlude directories, nor of Lynx or Lean"
+                 }
+               ]
+             }
+           ] = Lynx.Commands.verify!(@lean_dir, [], postlude: dependent)
   end
 end

@@ -969,6 +969,22 @@ private def unimportable (entry : Json) (error : IO.Error) : Verified :=
       ("theorems", .arr #[]), ("diagnostics", .arr #[diagnostic file module "error" error.toString])]
     source? := none, module? := none, artifacts := {} }
 
+/-- A module a prelude or postlude file imports that is neither a module of the request nor
+on the search path, such as a module of a directory the request does not list. Only looked
+up once importing the file failed. -/
+private def unlistedImport (files : Array Json) (entry : Json) (runtime : Runtime) :
+    IO (Option Name) := do
+  let searchPath ← searchPathRef.get
+  -- Names that do not parse fail their own files, so they are skipped here.
+  let modules := files.filterMap fun file => do
+    let name ← (str file "module").toOption
+    return (← ((identifier name).run runtime.env |>.run' {}).toOption).getId
+  for declared in ← sourceImports entry do
+    unless modules.contains declared.module ||
+        (← searchPath.findModuleWithExt "olean" declared.module).isSome do
+      return some declared.module
+  return none
+
 /-- Whether an axiom is one `native_decide` or `lynx_concurrent_native` adds for the
 closed `lhs = true` it evaluated in compiled code, which a law that trusts
 native evaluation accepts. -/
@@ -1066,7 +1082,12 @@ private def verifyFile (files : Array Json) (entry : Json) (options : Array (TSy
   let importStarted ← IO.monoMsNow
   unless missingImport do
     try env ← importFile runtime imports (importArtifacts artifacts)
-    catch error => return unimportable entry error
+    catch error =>
+      -- Lean reports a missing module against its search path, which never holds the
+      -- request's directories, so the runner names the import that is in neither.
+      let some module ← unlistedImport files entry runtime | return unimportable entry error
+      return unimportable entry (IO.userError
+        s!"import '{module}' is not a module of the listed prelude and postlude directories, nor of Lynx or Lean")
   let importElapsed := (← IO.monoMsNow) - importStarted
   let mut file ← decodeFile files entry env options
   let mut source ← renderFile file env
