@@ -295,6 +295,14 @@ inductive EtsOp where
   `badarg` and change nothing. In a `bag` or `duplicate_bag`, it raises
   `badarg`. -/
   | updateElement (key : Term) (updates : Option (List (Term × Term)))
+  /-- Add increments to the integers of the object with a key in a `set`, in
+  order, each at a position from `2`, with the threshold past which it takes
+  another value instead, if any, replying the list of their new values. When
+  no object has the key, the default, if given, an object with the key, is
+  inserted first. A missing key without a default, a position beyond the
+  object or one that holds no integer raise `badarg` and change nothing, the
+  default included. In a `bag` or `duplicate_bag`, it raises `badarg`. -/
+  | updateCounter (key : Term) (counters : List (Nat × Int × Option (Int × Int))) (default : Option Term)
   /-- Delete the objects with a key, replying `true`. -/
   | delete (key : Term)
   /-- Delete the objects exactly equal to an object, replying `true`. -/

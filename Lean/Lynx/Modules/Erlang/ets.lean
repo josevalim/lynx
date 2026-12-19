@@ -147,6 +147,47 @@ def updates : Term → Option (List (Term × Term))
   | .tuple elements => updateList (.cons (.tuple elements) .nil)
   | other => updateList other
 
+/-- An update `{Pos, Incr}` or `{Pos, Incr, Threshold, SetValue}` of
+`update_counter`, of integers, its position past the key's: the position, the
+increment and the threshold with its value, if any. -/
+def counter : Term → Option (Nat × Int × Option (Int × Int))
+  | .tuple ⟨[.integer position, .integer increment]⟩ =>
+      if 2 ≤ position then some (position.toNat, increment, none) else none
+  | .tuple ⟨[.integer position, .integer increment, .integer threshold, .integer value]⟩ =>
+      if 2 ≤ position then some (position.toNat, increment, some (threshold, value)) else none
+  | _ => none
+
+/-- A proper list of updates of `update_counter`. -/
+def counterList : Term → Option (List (Nat × Int × Option (Int × Int)))
+  | .nil => some []
+  | .cons update rest =>
+      match counter update, counterList rest with
+      | some update, some rest => some (update :: rest)
+      | _, _ => none
+  | _ => none
+
+/-- The updates of `update_counter` (`do_update_counter`): an increment of the
+second element, one update or a list of them, each rejected whatever the table
+holds when it is not one OTP accepts or its position is not past the key's,
+and whether the reply is a list. -/
+def counters : Term → Option (List (Nat × Int × Option (Int × Int)) × Bool)
+  | .integer increment => some ([(2, increment, none)], false)
+  | .tuple elements =>
+      match counter (.tuple elements) with
+      | some update => some ([update], false)
+      | none => none
+  | other =>
+      match counterList other with
+      | some updates => some (updates, true)
+      | none => none
+
+/-- The reply of `update_counter`: the new values, as a list, or the only one. -/
+def counterReply (listed : Bool) (reply : Term) : Result :=
+  match listed, reply with
+  | true, .cons values _ => .ok values
+  | false, .cons (.cons value _) _ => .ok value
+  | _, _ => .error (.error (.atom "badarg"))
+
 end Lynx.Ets
 
 namespace Erlang.ets
@@ -219,6 +260,29 @@ def «update_element/3» (_ : Dispatcher) (tab key updates : Term) : Result :=
       | some updates => .request (.ets reference (.updateElement key (some updates))) answer
       | none => .request (.ets reference (.updateElement key none)) answer
   | _ => .error (.error (.atom "badarg"))
+
+/-- Add increments to the integers of the object with a key in a `set`, given
+as an increment of its second element, one `{Pos, Incr}` or `{Pos, Incr,
+Threshold, SetValue}`, or a list of them, applied in order, returning the new
+value, or a list of them for a list. Past its threshold, below it for a
+negative increment and above it otherwise, a value becomes `SetValue`. A
+missing key, a `bag` or `duplicate_bag`, or updates OTP rejects raise `badarg`
+and change nothing. -/
+def «update_counter/3» (_ : Dispatcher) (tab key updates : Term) : Result :=
+  match tab, Lynx.Ets.counters updates with
+  | .reference reference, some (counters, listed) =>
+      .request (.ets reference (.updateCounter key counters none)) (counterReply listed)
+  | _, _ => .error (.error (.atom "badarg"))
+
+/-- Update counters as `update_counter/3`, first inserting the default, a
+tuple whose first element is replaced by the key, when there is no object with
+the key, unless updating it raises `badarg`. A default that is not a tuple
+with an element raises `badarg`, even when there is an object with the key. -/
+def «update_counter/4» (_ : Dispatcher) (tab key updates default : Term) : Result :=
+  match tab, Lynx.Ets.counters updates, default with
+  | .reference reference, some (counters, listed), .tuple ⟨_ :: rest⟩ =>
+      .request (.ets reference (.updateCounter key counters (some (.tuple ⟨key :: rest⟩)))) (counterReply listed)
+  | _, _, _ => .error (.error (.atom "badarg"))
 
 /-- Delete the objects with a key, returning `true`. -/
 def «delete/2» (_ : Dispatcher) (tab key : Term) : Result :=

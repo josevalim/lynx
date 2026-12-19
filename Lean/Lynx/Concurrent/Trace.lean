@@ -176,6 +176,7 @@ private def showRequest (processId : PID) (reply : Option Term) : Request → St
         | .lookupElement key position => s!"looks up element {position} of {showTerm key} in {table}"
         | .insertNew objects => s!"inserts {objects.length} new objects in {table}"
         | .updateElement key _ => s!"updates elements of {showTerm key} in {table}"
+        | .updateCounter key _ _ => s!"updates counters of {showTerm key} in {table}"
         | .delete key => s!"deletes {showTerm key} from {table}"
         | .deleteObject object => s!"deletes {showTerm object} from {table}"
         | .protect access heir =>

@@ -346,6 +346,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Concurrent.Equivariant.instRenamesException",
   "Lynx.Concurrent.Equivariant.instRenamesFiniteFloat",
   "Lynx.Concurrent.Equivariant.instRenamesInt",
+  "Lynx.Concurrent.Equivariant.instRenamesListProdNatIntOption",
   "Lynx.Concurrent.Equivariant.instRenamesListProdTerm",
   "Lynx.Concurrent.Equivariant.instRenamesListTerm",
   "Lynx.Concurrent.Equivariant.instRenamesListUInt8",
@@ -354,6 +355,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Concurrent.Equivariant.instRenamesOption",
   "Lynx.Concurrent.Equivariant.instRenamesOptionTableAccess",
   "Lynx.Concurrent.Equivariant.instRenamesProd",
+  "Lynx.Concurrent.Equivariant.instRenamesProdNatIntOption",
   "Lynx.Concurrent.Equivariant.instRenamesReceiveTimeout",
   "Lynx.Concurrent.Equivariant.instRenamesSender",
   "Lynx.Concurrent.Equivariant.instRenamesSum",
@@ -647,7 +649,7 @@ other declarations: events and what they carry, what proofs take
 (`Allowed`), traces and outcomes (`Trace`, `Ends`), and the proof APIs. -/
 private def kernelNamespace : String := "Lynx.Concurrent.Kernel."
 
-private def expectedKernelCount : Nat := 672
+private def expectedKernelCount : Nat := 674
 
 private def sorted (items : List String) : Array String :=
   (items.mergeSort (fun left right => left < right)).toArray

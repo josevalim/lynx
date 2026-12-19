@@ -1131,6 +1131,29 @@ in a `duplicate_bag`, after every object. -/
   | .tuple elements => .tuple ⟨Kernel.foldl change elements.toList updates⟩
   | object => object
 
+/-- The value a counter takes (`do_update_counter`): its old value plus an
+increment, or the value given with a threshold when it is past it, below it
+for a negative increment and above it otherwise. -/
+@[expose] def counted (old increment : Int) : Option (Int × Int) → Int
+  | none => old + increment
+  | some (threshold, value) =>
+      if (if increment < 0 then old + increment < threshold else threshold < old + increment) then value
+      else old + increment
+
+/-- Update the integers of an object's elements, in order, each at a position
+from `2` (`do_update_counter`): their new values and the elements, or `none`
+when a position is the key's or beyond the elements, or holds no integer. -/
+@[expose] def count (elements : List Term) : List (Nat × Int × Option (Int × Int)) → Option (List Term × List Term)
+  | [] => some ([], elements)
+  | (position, increment, threshold) :: rest =>
+      match elements[position - 1]? with
+      | some (.integer old) =>
+          if 2 ≤ position then
+            let value := Term.integer (counted old increment threshold)
+            (count (elements.set (position - 1) value) rest).map fun (values, elements) => (value :: values, elements)
+          else none
+      | _ => none
+
 /-- Whether a process reads a table (`DB_READ` in `db_get_table`): its owner
 does, and so does any other unless the table is private. -/
 @[expose] def reads (table : Table) (requester : PID) : Bool :=
@@ -1148,9 +1171,10 @@ does, and so does any other when the table is public. -/
 /-- Do an operation (`erl_db.c`): `none` when the table's access does not let
 the requester read or write it as the operation does, which `db_get_table`
 checks first, or the operation reads a position beyond an object, updates
-elements OTP rejects, or changes the access of a table the requester does not
-own, which raises `badarg`, and otherwise the reply and the objects it writes,
-if any, which deleting the table or changing its access does not. -/
+elements or counters OTP rejects, or changes the access of a table the
+requester does not own, which raises `badarg`, and otherwise the reply and the
+objects it writes, if any, which deleting the table or changing its access does
+not. -/
 @[expose] def apply (table : Table) (requester : PID) : EtsOp → Option (Term × Option (List Term))
   | .lookup key =>
       if table.reads requester then some (Term.list (Kernel.filter (keyed key) table.objects), none) else none
@@ -1177,6 +1201,14 @@ if any, which deleting the table or changing its access does not. -/
         | .set, some object, some updates =>
             if Kernel.all updates (fun change => within (size object) change.1) then some (.atom "true", some (put (update updates object) table.objects))
             else none
+        | _, _, _ => none
+      else none
+  | .updateCounter key counters default =>
+      if table.writes requester then
+        match table.type, Kernel.find? (keyed key) table.objects, default with
+        | .set, some (.tuple elements), _ | .set, none, some (.tuple elements) =>
+            (count elements.toList counters).map fun (values, elements) =>
+              (Term.list values, some (put (.tuple ⟨elements⟩) table.objects))
         | _, _, _ => none
       else none
   | .delete key =>

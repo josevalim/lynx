@@ -280,4 +280,4 @@ measure verification without cached results, except those in `examples/deps/`,
 which install their dependencies with `Mix.install/2` and must run with `elixir`
 instead of `mix run`.
 
-**DO NOT ADD CO-AUTHORED TO ANY OF THE COMMITS. Use ASSISTED-BY attribution instead.**
+**DO NOT ADD CO-AUTHORED OR ASSISTED-BY TO ANY OF THE COMMITS**

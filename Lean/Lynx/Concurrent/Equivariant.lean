@@ -55,6 +55,8 @@ class Renames (α : Type) where
 @[reducible] instance : Renames TableType := ⟨fun _ value => value⟩
 @[reducible] instance : Renames TableAccess := ⟨fun _ value => value⟩
 @[reducible] instance : Renames (Option TableAccess) := ⟨fun _ value => value⟩
+@[reducible] instance : Renames (Nat × Int × Option (Int × Int)) := ⟨fun _ value => value⟩
+@[reducible] instance : Renames (List (Nat × Int × Option (Int × Int))) := ⟨fun _ value => value⟩
 
 variable {ρ : Renaming} {owner : PID} {α β : Type} [Renames α] [Renames β]
 
