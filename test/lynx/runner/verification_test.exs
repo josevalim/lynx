@@ -107,7 +107,7 @@ defmodule Lynx.Runner.VerificationTest do
              %{
                status: :error,
                diagnostics: [
-                 %{message: "lynx_concurrent_kernel: the kernel did not evaluate" <> _}
+                 %{message: "lynx_check: the kernel did not evaluate" <> _}
                ]
              },
              %{status: :ok},

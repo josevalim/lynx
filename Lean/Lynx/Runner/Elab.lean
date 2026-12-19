@@ -620,36 +620,67 @@ private meta def closeByTheorem (goal : MVarId) (auxName : Name) (value : Expr) 
 
 /-- A common reason a check is false, which the checks name as they fail. -/
 private meta def depthHint : String :=
-  "A run also fails when a loop runs out of the turns the call depth gives it, as a server's does after \
-    as many callbacks as the depth: a larger depth lets it go on."
+  "A run also fails when a loop runs out of the turns the call depth gives it. Increase the depth or use \
+    `lynx_counterexample` to get a failing run."
 
-/-- Whether the definitions `terms` use reach map enumeration
-(`Lynx.Term.mapEnumeration`, opaque, or `Lynx.Term.mapEntries`, which other
-modules see as an axiom), whose order only compiled code computes, so the
-kernel cannot evaluate it. The search gives up, answering no, after `limit`
-definitions. -/
-private meta def reachesMapEnumeration (terms : Array Expr) (limit : Nat := 200000) : MetaM Bool := do
+/-- What the definitions `terms` use reach that only compiled code computes:
+whether they reach map enumeration (`Lynx.Term.mapEnumeration`, opaque, or
+`Lynx.Term.mapEntries`, which other modules see as an axiom), whose order the
+kernel cannot evaluate, and the definitions `partial_fixpoint` defines, by
+`Lean.Order.fix`, which the kernel cannot unfold. Those are named as written,
+rather than the definition `Lean.Order.fix` defines for a mutual block or a
+function whose fixed parameters do not come first. The search gives up after
+`limit` definitions. -/
+private meta def compiledOnly (terms : Array Expr) (limit : Nat := 200000) : MetaM (Bool × Array Name) := do
   let env ← getEnv
   let mut seen : NameHashSet := {}
   let mut pending := terms.toList.flatMap fun term => term.getUsedConstants.toList
   let mut visited := 0
+  let mut enumerates := false
+  let mut fixpoints := #[]
   while visited < limit do
     let name :: rest := pending | break
     pending := rest
-    if name == ``Lynx.Term.mapEnumeration || name == ``Lynx.Term.mapEntries then return true
+    if name == ``Lynx.Term.mapEnumeration || name == ``Lynx.Term.mapEntries then enumerates := true
     if seen.contains name then continue
     seen := seen.insert name
     visited := visited + 1
     if let some (.defnInfo definition) := env.find? name then
-      pending := definition.value.getUsedConstants.toList ++ pending
-  return false
+      let used := definition.value.getUsedConstants
+      if (Elab.PartialFixpoint.eqnInfoExt.find? env name).isSome ||
+          used.contains ``Lean.Order.fix && !(name matches .str _ "mutual") then
+        fixpoints := fixpoints.push name
+      pending := used.toList ++ pending
+  return (enumerates, fixpoints)
 
-/-- Prove a goal `lhs = true` by kernel evaluation, as `lynx_concurrent_kernel` does. -/
+/-- What only compiled code computes among the definitions `terms` use, as the
+clause that follows "may" in a message, and the sentence saying what to do if
+so. Checking the law in compiled code is one remedy when `native`. -/
+private meta def compiledOnlyCause (terms : Array Expr) (native : Bool) : MetaM (Option (String × String)) := do
+  let (enumerates, fixpoints) ← compiledOnly terms
+  if !enumerates && fixpoints.isEmpty then return none
+  let names := fixpoints.toList.map fun name => s!"`{privateToUserName name}`"
+  let named := match names.reverse with
+    | [] => ""
+    | [one] => one
+    | last :: rest => s!"{", ".intercalate rest.reverse} and {last}"
+  let causes := (if enumerates then ["enumerate a map, as `maps:keys/1`, `maps:to_list/1` or `maps:fold/3` \
+      do, whose order only compiled code computes"] else []) ++
+    (if fixpoints.isEmpty then [] else
+      [s!"call {named} which {if fixpoints.size == 1 then "is" else "are"} defined by `partial_fixpoint`"])
+  let target := if enumerates then named else if fixpoints.size == 1 then "it" else "them"
+  let remedies := (if native then ["check the law in compiled code with `trust: :native`"] else []) ++
+    (if fixpoints.isEmpty then [] else [s!"give {target} a `termination_suffix` with structural recursion"])
+  let remedy := if remedies.isEmpty then "" else s!" If so, {", or ".intercalate remedies}."
+  return some (", or ".intercalate causes, remedy)
+
+/-- Prove a goal `lhs = true` by kernel evaluation, as `lynx_concurrent_kernel`
+and `lynx_concurrent_reaches` do. Failures name `lynx_check`, which users call.
+When compiled code finds the check true for every time elapsed (`checked`), or
+followed the schedule already (`schedule`), the kernel failed because it could
+not evaluate something, rather than because the check is false. -/
 private meta def closeByKernel (goal : MVarId) (tactic : String := "lynx_concurrent_kernel")
-    (unproven : String := s!"It is false, or the kernel cannot evaluate it, as when it needs the value of a \
-      variable, such as a law's input or the time elapsed when a timer yet to fire is canceled, or calls a \
-      function only compiled code runs. {depthHint} `lynx_counterexample` shows a failing run, when there is \
-      one.") :
+    (checked : Option (MetaM Bool) := none) (schedule : Bool := false) :
     MetaM Unit :=
   goal.withContext do
     let type ← instantiateMVars (← goal.getType)
@@ -667,20 +698,39 @@ private meta def closeByKernel (goal : MVarId) (tactic : String := "lynx_concurr
       -- of time or memory.
       unless (← error.toMessageData.toString).startsWith "(kernel) declaration type mismatch" do throw error
       let some (_, lhs, _) := type.eq? | throw error
-      -- A check of every run, of the program and what it accepts. Compiled code
-      -- found the schedules a law over some run follows, whatever it trusts.
-      if tactic == "lynx_concurrent_kernel" then
-        let lhs ← zetaReduce lhs
-        let arguments := lhs.getAppArgs
-        let info ← getFunInfoNArgs lhs.getAppFn arguments.size
-        let explicit := (arguments.zip info.paramInfo).filterMap fun (argument, param) =>
-          if param.isInstImplicit then none else some argument
-        if ← reachesMapEnumeration explicit then
-          throwError "{tactic}: the kernel did not evaluate the check to `true`. Its program may enumerate \
-            a map, as `maps:keys/1`, `maps:to_list/1` or `maps:fold/3` do, whose order only compiled code \
-            computes: if so, check the law in compiled code with `trust: :native`. Otherwise, \
-            {unproven.decapitalize}"
-      throwError "{tactic}: the kernel did not evaluate the check to `true`. {unproven}"
+      -- The program and what the check accepts, or the schedule it follows.
+      let lhs ← zetaReduce lhs
+      let arguments := lhs.getAppArgs
+      let info ← getFunInfoNArgs lhs.getAppFn arguments.size
+      let explicit := (arguments.zip info.paramInfo).filterMap fun (argument, param) =>
+        if param.isInstImplicit then none else some argument
+      let cause ← compiledOnlyCause explicit (native := !schedule)
+      let compiledOnly := "as the program calls a function only compiled code computes"
+      if schedule then
+        match cause with
+        | some (causes, remedy) =>
+          throwError "lynx_check: the kernel cannot follow the schedule compiled code found, {compiledOnly}. \
+            It may {causes}.{remedy}"
+        | none =>
+          throwError "lynx_check: the kernel cannot follow the schedule compiled code found, as when it calls a \
+            function only compiled code runs."
+      if ← checked.getD (pure false) then
+        match cause with
+        | some (causes, remedy) =>
+          throwError "lynx_check: compiled code finds the check true, but the kernel did not evaluate it, \
+            {compiledOnly}. It may {causes}.{remedy}"
+        | none =>
+          throwError "lynx_check: compiled code finds the check true, but the kernel did not evaluate it, \
+            {compiledOnly}, such as one replaced by `implemented_by` or `extern`. If so, check the law in \
+            compiled code with `trust: :native`."
+      let unproven := s!"It is false, or the kernel cannot evaluate it, as when it needs the value of a \
+        variable, such as a law's input or the time elapsed when a timer yet to fire is canceled, or calls a \
+        function only compiled code runs. {depthHint}"
+      match cause with
+      | some (causes, remedy) =>
+        throwError "lynx_check: the kernel did not evaluate the check to `true`. Its program may {causes}.\
+          {remedy} Otherwise, {unproven.decapitalize}"
+      | none => throwError "lynx_check: the kernel did not evaluate the check to `true`. {unproven}"
 
 /-- Close a closed goal `lhs = true` as `native_decide` does, evaluating `lhs`
 in compiled code (`evaluateApart`) and asserting the result with an axiom, or
@@ -725,6 +775,30 @@ private meta partial def decodeHints (codes : Array Nat) (index : Nat) : Expr ×
   | some 2 => (mkApp (mkConst ``Lynx.Concurrent.Kernel.MemoHint.hit) (mkNatLit (codes.getD (index + 1) 0)), index + 2)
   | _ => (mkApp (mkConst ``Lynx.Concurrent.Kernel.MemoHint.explore) (hintList #[]), index)
 
+/-- An expression with no time elapsed when timers are canceled, in place of
+the locals that say how long they ran, and whether it had such locals. -/
+private meta def withoutElapsed (expr : Expr) : MetaM (Expr × Bool) := do
+  let elapsedType ← mkArrow (mkConst ``Lynx.PID) (← mkArrow (mkConst ``Nat) (mkConst ``Nat))
+  let elapsed ← (collectFVars {} expr).fvarIds.filterM fun fvar => do
+    isDefEq (← fvar.getType) elapsedType
+  let none := mkLambda `_ .default (mkConst ``Lynx.PID) (mkLambda `_ .default (mkConst ``Nat) (mkNatLit 0))
+  return (expr.replaceFVars (elapsed.map mkFVar) (elapsed.map fun _ => none), !elapsed.isEmpty)
+
+/-- Whether compiled code finds every run of a check, with no time elapsed,
+accepted and canceling no timer yet to fire, the only step that reads the time
+elapsed, so that it finds the check true for every time elapsed. -/
+private meta def acceptsUncanceled (law? : Option Name) (accept depth config : Expr) : MetaM Bool := do
+  try
+    let configType := mkApp (mkConst ``Lynx.Concurrent.Kernel.Config) (mkConst ``Lynx.Term)
+    let uncanceled := mkLambda `last .default configType (mkApp2 (mkConst ``and) (mkApp accept (.bvar 0))
+      (mkApp2 (mkConst ``Lynx.Concurrent.Kernel.Config.uncanceled) (mkConst ``Lynx.Term) (.bvar 0)))
+    let (closed, _) ← withoutElapsed
+      (← zetaReduce (mkApp3 (mkConst ``Lynx.Concurrent.Kernel.checkMemoTerm) uncanceled depth config))
+    if closed.hasFVar || closed.hasMVar then return false
+    unsafe evaluateApart Bool "lynx_concurrent_kernel" "check" law? `_lynx_concurrent_kernel_uncanceled
+      (mkConst ``Bool) closed (safety := .unsafe)
+  catch _ => return false
+
 /-- Hints for the kernel to skip the configurations of a check it already
 checked, as `Lynx.Concurrent.Kernel.checkMemo` skips them, and whether the check
 accepts: computed in compiled code (`Lynx.Concurrent.Kernel.memoHintCodesTerm`) for
@@ -738,45 +812,51 @@ private meta def kernelHints (accept depth config : Expr) : TacticM (Expr × Opt
   let fallback := (mkApp (mkConst ``Lynx.Concurrent.Kernel.MemoHint.explore) (hintList #[]), none)
   try
     -- Let-bound locals are what they are bound to.
-    let closed ← zetaReduce (mkApp3 (mkConst ``Lynx.Concurrent.Kernel.memoHintCodesTerm) accept depth config)
-    let elapsedType ← mkArrow (mkConst ``Lynx.PID) (← mkArrow (mkConst ``Nat) (mkConst ``Nat))
-    let elapsed ← (collectFVars {} closed).fvarIds.filterM fun fvar => do
-      isDefEq (← fvar.getType) elapsedType
-    let none := mkLambda `_ .default (mkConst ``Lynx.PID) (mkLambda `_ .default (mkConst ``Nat) (mkNatLit 0))
-    let closed := closed.replaceFVars (elapsed.map mkFVar) (elapsed.map fun _ => none)
+    let (closed, timed) ← withoutElapsed
+      (← zetaReduce (mkApp3 (mkConst ``Lynx.Concurrent.Kernel.memoHintCodesTerm) accept depth config))
     if closed.hasFVar || closed.hasMVar then return fallback
     let (checked, codes) ← unsafe evaluateApart (Bool × List Nat) "lynx_concurrent_kernel" "hints" (← Term.getDeclName?)
       `_lynx_concurrent_kernel_hints (← mkAppM ``Prod #[mkConst ``Bool, ← mkAppM ``List #[mkConst ``Nat]]) closed
       (safety := .unsafe)
-    return ((decodeHints codes.toArray 0).1, some (checked, !elapsed.isEmpty))
+    return ((decodeHints codes.toArray 0).1, some (checked, timed))
   catch error =>
-    logWarning m!"lynx_concurrent_kernel checks every configuration, as it could not compute which to skip: \
+    logWarning m!"lynx_check checks every configuration, as it could not compute which to skip: \
       {error.toMessageData}"
     return fallback
 
 /-- Check a goal `Lynx.Concurrent.Kernel.check accept depth (.start env computation elapsed turns) = true`
 for programs returning terms as `checkGuidedTerm` checks it, with hints, which
 the kernel evaluates, failing at once when compiled code finds the check false.
-Other goals are left as they are. -/
-private meta def guideCheck : TacticM Unit := withMainContext do
+Other goals are left as they are. Returns, when compiled code finds the check
+true, whether it holds for every time elapsed, which `closeByKernel` asks only
+when the kernel fails. -/
+private meta def guideCheck : TacticM (Option (MetaM Bool)) := withMainContext do
   let goal ← getMainGoal
   let type ← instantiateMVars (← goal.getType)
-  let some (_, check, _) := type.eq? | return
-  let_expr Lynx.Concurrent.Kernel.check result accept depth config := check | return
-  unless ← isDefEq result (mkConst ``Lynx.Term) do return
-  let_expr Lynx.Concurrent.Kernel.Config.start _ env computation elapsed turns := config | return
+  let some (_, check, _) := type.eq? | return none
+  let_expr Lynx.Concurrent.Kernel.check result accept depth config := check | return none
+  unless ← isDefEq result (mkConst ``Lynx.Term) do return none
+  let_expr Lynx.Concurrent.Kernel.Config.start _ env computation elapsed turns := config | return none
   let (hints, checked) ← kernelHints accept depth config
   -- The kernel evaluates as compiled code does, so it would reject the check
   -- too, after evaluating it for longer.
   if let some (false, timed) := checked then
     let elapsed := if timed then ", with no time elapsed when timers are canceled" else ""
-    throwError "lynx_concurrent_kernel: compiled code finds the check{indentExpr check}\nfalse{elapsed}, so the \
-      kernel cannot prove it. {depthHint} `lynx_counterexample` shows a failing run."
+    throwError "lynx_check: compiled code finds the check{indentExpr check}\nfalse{elapsed}, so the \
+      kernel cannot prove it. {depthHint}"
+  -- Whether compiled code finds the check true for every time elapsed, which
+  -- only runs canceling a timer yet to fire read, asked only when the kernel fails.
+  let law ← Term.getDeclName?
+  let verdict : Option (MetaM Bool) := match checked with
+    | some (true, false) => some (pure true)
+    | some (true, true) => some (acceptsUncanceled law accept depth config)
+    | _ => none
   let guided := mkApp4 (mkConst ``Lynx.Concurrent.Kernel.checkGuidedTerm) accept depth hints config
   let checked ← mkFreshExprSyntheticOpaqueMVar (← mkEq guided (mkConst ``Bool.true))
   goal.assign (mkAppN (mkConst ``Lynx.Concurrent.Kernel.check_of_checkGuidedTerm)
     #[accept, depth, hints, env, computation, elapsed, turns, checked])
   replaceMainGoal [checked.mvarId!]
+  return verdict
 
 /-- Prove a goal `lhs = true` by kernel evaluation, such as
 `Lynx.Concurrent.Kernel.check accept depth config = true`. The goal's locals are
@@ -792,8 +872,8 @@ trust native evaluation. -/
 syntax (name := kernelTactic) "lynx_concurrent_kernel" : tactic
 
 @[tactic kernelTactic] public meta def evalKernel : Tactic := fun _ => do
-  guideCheck
-  closeByKernel (← getMainGoal)
+  let checked ← guideCheck
+  closeByKernel (← getMainGoal) (checked := checked)
   replaceMainGoal []
 
 /-- Prove what the closure search assumes of a law's ghosts
@@ -853,8 +933,7 @@ kernel, which finds them alike much faster than the elaborator unifies them. -/
         a role names a pid or reference renamings may change, or the root does not spawn every \
         instance before waiting for another process."
     else s!"A check of runs for one elapsed time fails when a run cancels a timer yet to fire, whose reply \
-      reads the time elapsed: check it in the kernel instead, without `trust: :native`. {depthHint} `lynx_counterexample` \
-      shows a failing run."
+      reads the time elapsed: check it in the kernel instead, without `trust: :native`. {depthHint}"
   closeByNative (← getMainGoal) (← Term.getDeclName?) explanation
 
 
@@ -872,7 +951,7 @@ kernel, which finds them alike much faster than the elaborator unifies them. -/
     let search ← instantiateMVars <| ← if ← isDefEq result (mkConst ``Lynx.Term) then
         pure (mkApp3 (mkConst ``Lynx.Concurrent.Kernel.witnessTerm) accept (mkNatLit budget) config)
       else try mkAppM ``Lynx.Concurrent.Kernel.witness #[accept, mkNatLit budget, config]
-        catch _ => throwError "lynx_concurrent_reaches compares results of type {result}, which needs \
+        catch _ => throwError "lynx_check compares results of type {result}, which needs \
           `DecidableEq` and `Hashable` instances"
     let fvars := (collectFVars {} search).fvarIds
     unless fvars.isEmpty do
@@ -886,16 +965,15 @@ kernel, which finds them alike much faster than the elaborator unifies them. -/
         ← mkAppM ``Prod #[← mkAppM ``Option #[← mkAppM ``List #[mkConst ``Nat]], mkConst ``Nat]]) search
     let (found, left) ← match searched with
       | .ok searched => pure searched
-      | .error message => throwError "lynx_concurrent_reaches failed, which is a bug in Lynx: {message}"
+      | .error message => throwError "lynx_check failed, which is a bug in Lynx: {message}"
     let some found := found
       | if left == 0 then
-          throwError "lynx_concurrent_reaches found no run ending in an accepted outcome within {budget} \
+          throwError "lynx_check found no run ending in an accepted outcome within {budget} \
             visits to configurations: give it a larger budget"
-        else throwError "lynx_concurrent_reaches found that no run ends in an accepted outcome"
+        else throwError "lynx_check found that no run ends in an accepted outcome"
     unless ← isDefEq schedule (toExpr found) do
-      throwError "lynx_concurrent_reaches could not assign the schedule"
-    closeByKernel goal "lynx_concurrent_reaches" "The kernel cannot follow the schedule compiled code found, \
-      as when it calls a function only compiled code runs."
+      throwError "lynx_check could not assign the schedule"
+    closeByKernel goal "lynx_concurrent_reaches" (schedule := true)
   replaceMainGoal []
 
 /-- Prove a check of every run (`Lynx.Concurrent.Kernel.Checked`) in compiled code

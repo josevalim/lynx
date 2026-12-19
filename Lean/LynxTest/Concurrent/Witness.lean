@@ -80,11 +80,24 @@ theorem lease_acquires : Lynx.reachable lease (.ok (.atom "acquired")) :=
 
 -- Once it has followed every run, the search tells that none ends with an outcome.
 /--
-error: lynx_concurrent_reaches found that no run ends in an accepted outcome
+error: lynx_check found that no run ends in an accepted outcome
 -/
 #guard_msgs in
 example : Lynx.reachable lease (.ok (.atom "released")) :=
   Lynx.reachable_of_schedule lease (exactly (.atom "released")) (fun _ _ => 0)
+    (by lynx_concurrent_reaches (budget := 1000)) fun _ => eq_of_exactly
+
+/-- Counts down to zero, a `partial_fixpoint` that only compiled code computes. -/
+private def countdown (n : Nat) : Option Term := if n = 0 then some (.atom "done") else countdown (n - 1)
+partial_fixpoint
+
+-- The kernel cannot follow a schedule through a `partial_fixpoint`, and says which one.
+/--
+error: lynx_check: the kernel cannot follow the schedule compiled code found, as the program calls a function only compiled code computes. It may call `LynxTest.Concurrent.Witness.countdown` which is defined by `partial_fixpoint`. If so, give it a `termination_suffix` with structural recursion.
+-/
+#guard_msgs in
+example : Lynx.reachable (.ok ((countdown 2).getD .nil)) (.ok (.atom "done")) :=
+  Lynx.reachable_of_schedule _ (exactly (.atom "done")) (fun _ _ => 0)
     (by lynx_concurrent_reaches (budget := 1000)) fun _ => eq_of_exactly
 
 end LynxTest.Concurrent.Witness

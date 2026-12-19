@@ -157,16 +157,16 @@ theorem two_return_native : check accept 60 (.start {} two fun _ _ => 0) = true 
 
 -- Compiled code finds a check false before the kernel evaluates it.
 /--
-error: lynx_concurrent_kernel: compiled code finds the check
+error: lynx_check: compiled code finds the check
   check never 60 (Config.start { } three)
-false, so the kernel cannot prove it. A run also fails when a loop runs out of the turns the call depth gives it, as a server's does after as many callbacks as the depth: a larger depth lets it go on. `lynx_counterexample` shows a failing run.
+false, so the kernel cannot prove it. A run also fails when a loop runs out of the turns the call depth gives it. Increase the depth or use `lynx_counterexample` to get a failing run.
 -/
 #guard_msgs in
 example : check never 60 (.start {} three fun _ _ => 0) = true := by lynx_concurrent_kernel
 
 -- The kernel cannot evaluate a check at a call depth it does not know.
 /--
-error: lynx_concurrent_kernel: the kernel did not evaluate the check to `true`. It is false, or the kernel cannot evaluate it, as when it needs the value of a variable, such as a law's input or the time elapsed when a timer yet to fire is canceled, or calls a function only compiled code runs. A run also fails when a loop runs out of the turns the call depth gives it, as a server's does after as many callbacks as the depth: a larger depth lets it go on. `lynx_counterexample` shows a failing run, when there is one.
+error: lynx_check: the kernel did not evaluate the check to `true`. It is false, or the kernel cannot evaluate it, as when it needs the value of a variable, such as a law's input or the time elapsed when a timer yet to fire is canceled, or calls a function only compiled code runs. A run also fails when a loop runs out of the turns the call depth gives it. Increase the depth or use `lynx_counterexample` to get a failing run.
 -/
 #guard_msgs in
 example (depth : Nat) : check accept depth (.start {} two fun _ _ => 0) = true := by lynx_concurrent_kernel
@@ -174,13 +174,62 @@ example (depth : Nat) : check accept depth (.start {} two fun _ _ => 0) = true :
 /-- A program that lists a map's keys, whose order only compiled code computes. -/
 private def listsKeys : Result := Result.ofExcept (Erlang.maps.«keys/1» (.map [(.atom "a", .nil)]))
 
--- The kernel cannot enumerate a map, and says so.
+-- The kernel cannot enumerate a map that compiled code enumerates, and says so.
 /--
-error: lynx_concurrent_kernel: the kernel did not evaluate the check to `true`. Its program may enumerate a map, as `maps:keys/1`, `maps:to_list/1` or `maps:fold/3` do, whose order only compiled code computes: if so, check the law in compiled code with `trust: :native`. Otherwise, it is false, or the kernel cannot evaluate it, as when it needs the value of a variable, such as a law's input or the time elapsed when a timer yet to fire is canceled, or calls a function only compiled code runs. A run also fails when a loop runs out of the turns the call depth gives it, as a server's does after as many callbacks as the depth: a larger depth lets it go on. `lynx_counterexample` shows a failing run, when there is one.
+error: lynx_check: compiled code finds the check true, but the kernel did not evaluate it, as the program calls a function only compiled code computes. It may enumerate a map, as `maps:keys/1`, `maps:to_list/1` or `maps:fold/3` do, whose order only compiled code computes. If so, check the law in compiled code with `trust: :native`.
 -/
 #guard_msgs in
 example : check (fun last => match last.outcome with | .ok (.cons (.atom "a") .nil) => true | _ => false) 60
     (.start {} listsKeys fun _ _ => 0) = true := by
+  lynx_concurrent_kernel
+
+/-- Walks down to zero, returning `x`, a `partial_fixpoint` whose fixed
+parameter `x` does not come first, which Lean defines through `walk.mutual`. -/
+private def walk (n : Nat) (x : Term) : Option Term := if n = 0 then some x else walk (n - 1) x
+partial_fixpoint
+
+mutual
+/-- `ping` and `pong` take turns down to zero, a mutual `partial_fixpoint`. -/
+private def ping (n : Nat) : Option Term := if n = 0 then some (.atom "ping") else pong (n - 1)
+partial_fixpoint
+private def pong (n : Nat) : Option Term := if n = 0 then some (.atom "pong") else ping (n - 1)
+partial_fixpoint
+end
+
+/-- A program that lists a map's keys and calls `walk` and `ping`. -/
+private def computesOnly : Result := do
+  let keys ← Result.ofExcept (Erlang.maps.«keys/1» (.map [(.atom "a", .nil)]))
+  .ok (.tuple #[keys, (walk 2 .nil).getD .nil, (ping 3).getD .nil])
+
+private def computedOnly (last : Config Term) : Bool :=
+  last.outcome matches .ok (.tuple #[.cons (.atom "a") .nil, .nil, .atom "pong"])
+
+-- The kernel cannot evaluate what compiled code finds true for every time
+-- elapsed, as no run cancels a timer yet to fire, and says what it may call.
+/--
+error: lynx_check: compiled code finds the check true, but the kernel did not evaluate it, as the program calls a function only compiled code computes. It may enumerate a map, as `maps:keys/1`, `maps:to_list/1` or `maps:fold/3` do, whose order only compiled code computes, or call `LynxTest.Concurrent.Guided.walk` and `LynxTest.Concurrent.Guided.ping` which are defined by `partial_fixpoint`. If so, check the law in compiled code with `trust: :native`, or give `LynxTest.Concurrent.Guided.walk` and `LynxTest.Concurrent.Guided.ping` a `termination_suffix` with structural recursion.
+-/
+#guard_msgs in
+example : ∀ elapsed, check computedOnly 60 (.start {} computesOnly elapsed) = true := by
+  intro elapsed
+  lynx_concurrent_kernel
+
+-- Compiled code cannot check at a call depth it does not know.
+/--
+error: lynx_check: the kernel did not evaluate the check to `true`. Its program may enumerate a map, as `maps:keys/1`, `maps:to_list/1` or `maps:fold/3` do, whose order only compiled code computes, or call `LynxTest.Concurrent.Guided.walk` and `LynxTest.Concurrent.Guided.ping` which are defined by `partial_fixpoint`. If so, check the law in compiled code with `trust: :native`, or give `LynxTest.Concurrent.Guided.walk` and `LynxTest.Concurrent.Guided.ping` a `termination_suffix` with structural recursion. Otherwise, it is false, or the kernel cannot evaluate it, as when it needs the value of a variable, such as a law's input or the time elapsed when a timer yet to fire is canceled, or calls a function only compiled code runs. A run also fails when a loop runs out of the turns the call depth gives it. Increase the depth or use `lynx_counterexample` to get a failing run.
+-/
+#guard_msgs in
+example (depth : Nat) : check computedOnly depth (.start {} computesOnly fun _ _ => 0) = true := by
+  lynx_concurrent_kernel
+
+-- A run canceling a timer yet to fire reads the time elapsed, so what compiled
+-- code finds with none elapsed may not hold for every time elapsed.
+/--
+error: lynx_check: the kernel did not evaluate the check to `true`. Its program may call `LynxTest.Concurrent.Guided.walk` which is defined by `partial_fixpoint`. If so, check the law in compiled code with `trust: :native`, or give it a `termination_suffix` with structural recursion. Otherwise, it is false, or the kernel cannot evaluate it, as when it needs the value of a variable, such as a law's input or the time elapsed when a timer yet to fire is canceled, or calls a function only compiled code runs. A run also fails when a loop runs out of the turns the call depth gives it. Increase the depth or use `lynx_counterexample` to get a failing run.
+-/
+#guard_msgs in
+example : ∀ elapsed, check (fun last => accept last && (walk 2 .nil).isSome) 60 (.start {} canceling elapsed) = true := by
+  intro elapsed
   lynx_concurrent_kernel
 
 -- Compiled code checks for one elapsed time, so it rejects runs canceling a

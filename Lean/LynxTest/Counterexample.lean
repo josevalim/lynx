@@ -88,7 +88,7 @@ private def returnsFalse (_ : Dispatcher) : Result := .ok (.atom "false")
 
 -- A law over some run fails with the search `lynx_check` proves it with.
 /--
-error: lynx_concurrent_reaches found that no run ends in an accepted outcome
+error: lynx_check found that no run ends in an accepted outcome
 -/
 #guard_msgs in
 example : ∃ depth : Nat, Lynx.reachable (Lynx.apply returnsFalse [] depth) (.ok Term.true) := by
