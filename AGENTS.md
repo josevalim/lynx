@@ -115,16 +115,16 @@ equivariance lemma, on its marked variant when it has one: `f.equivariant`, or
 
 ### Lemmas
 
-State public lemmas on the Erlang functions proofs call, so that proofs never
-unfold them, and on the `Lynx.Term` definitions translated code and those lemmas
-mention: an equation on structured inputs (`«length/1_list»`), what a result
-reveals about the inputs (`«length/1_eq_ok»`), or a law that relates operations
-(`«+/2_integer_float»`, `Term.mapLookup_mapPut`). Before adding one, check that
-no existing lemma states it.
+State public lemmas beside the definitions translated code calls: Erlang
+functions, `Lynx.Term` and `Lynx.Term.Bitstring`. Proofs use those lemmas and
+never unfold the definitions.
 
-- State a fact once, at the most general definition it holds for. A fact about
-  lists that does not depend on terms belongs to `List`, or follows from a core
-  lemma.
+- A lemma states an equation on structured inputs (`«length/1_list»`), what a
+  result reveals about the inputs (`«length/1_eq_ok»`), or a law that relates
+  operations (`«+/2_integer_float»`).
+- Check that no existing lemma states a fact before adding it. State a fact
+  that holds for any list on `List α`, not `List Term`, unless a core lemma
+  already gives it.
 - Prove facts about a recursive definition with `fun_induction`, so that its
   fallback arm is a single case. Do not list every `Term` constructor.
 - Mark `@[simp]` only equations whose right side is simpler than their left,
