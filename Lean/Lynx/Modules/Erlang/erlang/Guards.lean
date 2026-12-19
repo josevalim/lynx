@@ -163,10 +163,14 @@ knowing its first constructor. -/
     «is_list/1» (Term.list elements) = .ok Term.true := by
   cases elements <;> rfl
 
+-- The result of a float operation: the float it holds, or `badarith` when it
+-- holds none.
+private abbrev floatResult (value : Option Term.FiniteFloat) : Except Exception Term :=
+  value.elim (.error (.error (.atom "badarith"))) fun value => .ok (.float value)
+
 -- A float operation never yields an integer, without unfolding the operation.
 private theorem float_elim_ne_integer (value : Option Term.FiniteFloat) (result : Int) :
-    value.elim (.error (.error (.atom "badarith"))) (fun value => .ok (.float value)) ≠
-      (.ok (.integer result) : Except Exception Term) := by
+    floatResult value ≠ (.ok (.integer result) : Except Exception Term) := by
   cases value <;> nofun
 
 def «+/2» : Term → Term → Except Exception Term
@@ -688,37 +692,73 @@ def «float/1» : Term → Except Exception Term
     | none => throw (.error (.atom "badarg"))
   | _ => throw (.error (.atom "badarg"))
 
+-- The lemmas below state how the arithmetic operators convert integer operands
+-- with `float/1`. These helpers take the float operation as a variable, so that
+-- checking them never unfolds the float model.
+private theorem integer_float_of {op : Term.FiniteFloat → Term.FiniteFloat → Option Term.FiniteFloat}
+    {f : Term → Term → Except Exception Term} {left : Int} {right : Term.FiniteFloat}
+    (mixed : f (.integer left) (.float right) =
+      floatResult (Term.FiniteFloat.ofInt left >>= fun x => op x right))
+    (floats : ∀ x, f (.float x) (.float right) = floatResult (op x right)) :
+    f (.integer left) (.float right) =
+      match «float/1» (.integer left) with
+      | .ok converted => f converted (.float right)
+      | .error _ => .error (.error (.atom "badarith")) := by
+  rw [mixed, «float/1».eq_2]
+  cases Term.FiniteFloat.ofInt left with
+  | none => rfl
+  | some x => exact (floats x).symm
+
+private theorem float_integer_of {op : Term.FiniteFloat → Term.FiniteFloat → Option Term.FiniteFloat}
+    {f : Term → Term → Except Exception Term} {left : Term.FiniteFloat} {right : Int}
+    (mixed : f (.float left) (.integer right) =
+      floatResult (Term.FiniteFloat.ofInt right >>= op left))
+    (floats : ∀ x, f (.float left) (.float x) = floatResult (op left x)) :
+    f (.float left) (.integer right) =
+      match «float/1» (.integer right) with
+      | .ok converted => f (.float left) converted
+      | .error _ => .error (.error (.atom "badarith")) := by
+  rw [mixed, «float/1».eq_2]
+  cases Term.FiniteFloat.ofInt right with
+  | none => rfl
+  | some x => exact (floats x).symm
+
+private theorem integers_of {op : Term.FiniteFloat → Term.FiniteFloat → Option Term.FiniteFloat}
+    {f : Term → Term → Except Exception Term} {left right : Int}
+    (integers : f (.integer left) (.integer right) =
+      floatResult (Term.FiniteFloat.ofInt left >>= fun x => Term.FiniteFloat.ofInt right >>= op x))
+    (floats : ∀ x y, f (.float x) (.float y) = floatResult (op x y)) :
+    f (.integer left) (.integer right) =
+      match «float/1» (.integer left), «float/1» (.integer right) with
+      | .ok left, .ok right => f left right
+      | _, _ => .error (.error (.atom "badarith")) := by
+  rw [integers, «float/1».eq_2, «float/1».eq_2]
+  cases Term.FiniteFloat.ofInt left with
+  | none => rfl
+  | some x =>
+    cases Term.FiniteFloat.ofInt right with
+    | none => rfl
+    | some y => exact (floats x y).symm
+
 /-- An integer sum operand converts as `float/1` converts it, but raises `badarith`
 where `float/1` raises `badarg`. -/
 theorem «+/2_integer_float» (left : Int) (right : Term.FiniteFloat) :
     «+/2» (.integer left) (.float right) =
       match «float/1» (.integer left) with
       | .ok converted => «+/2» converted (.float right)
-      | .error _ => .error (.error (.atom "badarith")) := by
-  -- Splitting on the result, rather than reducing it, keeps the kernel from
-  -- unfolding the float operation.
-  cases converted : Term.FiniteFloat.ofInt left with
-  | none =>
-    simp only [«+/2», «float/1», converted, Option.bind_eq_bind, Option.bind_none]
-    rfl
-  | some c =>
-    cases result : c.add right <;>
-      simp only [«+/2», «float/1», converted, result, Option.bind_eq_bind, Option.bind_some]
+      | .error _ => .error (.error (.atom "badarith")) :=
+  integer_float_of (op := Term.FiniteFloat.add) («+/2».eq_3 left right)
+    fun x => «+/2».eq_2 x right
 
+/-- An integer sum operand on the right converts as `float/1` converts it, but
+raises `badarith` where `float/1` raises `badarg`. -/
 theorem «+/2_float_integer» (left : Term.FiniteFloat) (right : Int) :
     «+/2» (.float left) (.integer right) =
       match «float/1» (.integer right) with
       | .ok converted => «+/2» (.float left) converted
-      | .error _ => .error (.error (.atom "badarith")) := by
-  -- Splitting on the result, rather than reducing it, keeps the kernel from
-  -- unfolding the float operation.
-  cases converted : Term.FiniteFloat.ofInt right with
-  | none =>
-    simp only [«+/2», «float/1», converted, Option.bind_eq_bind, Option.bind_none]
-    rfl
-  | some c =>
-    cases result : left.add c <;>
-      simp only [«+/2», «float/1», converted, result, Option.bind_eq_bind, Option.bind_some]
+      | .error _ => .error (.error (.atom "badarith")) :=
+  float_integer_of (op := Term.FiniteFloat.add) («+/2».eq_4 left right)
+    fun x => «+/2».eq_2 left x
 
 /-- An integer difference operand converts as `float/1` converts it, but raises `badarith`
 where `float/1` raises `badarg`. -/
@@ -726,31 +766,19 @@ theorem «-/2_integer_float» (left : Int) (right : Term.FiniteFloat) :
     «-/2» (.integer left) (.float right) =
       match «float/1» (.integer left) with
       | .ok converted => «-/2» converted (.float right)
-      | .error _ => .error (.error (.atom "badarith")) := by
-  -- Splitting on the result, rather than reducing it, keeps the kernel from
-  -- unfolding the float operation.
-  cases converted : Term.FiniteFloat.ofInt left with
-  | none =>
-    simp only [«-/2», «float/1», converted, Option.bind_eq_bind, Option.bind_none]
-    rfl
-  | some c =>
-    cases result : c.sub right <;>
-      simp only [«-/2», «float/1», converted, result, Option.bind_eq_bind, Option.bind_some]
+      | .error _ => .error (.error (.atom "badarith")) :=
+  integer_float_of (op := Term.FiniteFloat.sub) («-/2».eq_3 left right)
+    fun x => «-/2».eq_2 x right
 
+/-- An integer difference operand on the right converts as `float/1` converts it, but
+raises `badarith` where `float/1` raises `badarg`. -/
 theorem «-/2_float_integer» (left : Term.FiniteFloat) (right : Int) :
     «-/2» (.float left) (.integer right) =
       match «float/1» (.integer right) with
       | .ok converted => «-/2» (.float left) converted
-      | .error _ => .error (.error (.atom "badarith")) := by
-  -- Splitting on the result, rather than reducing it, keeps the kernel from
-  -- unfolding the float operation.
-  cases converted : Term.FiniteFloat.ofInt right with
-  | none =>
-    simp only [«-/2», «float/1», converted, Option.bind_eq_bind, Option.bind_none]
-    rfl
-  | some c =>
-    cases result : left.sub c <;>
-      simp only [«-/2», «float/1», converted, result, Option.bind_eq_bind, Option.bind_some]
+      | .error _ => .error (.error (.atom "badarith")) :=
+  float_integer_of (op := Term.FiniteFloat.sub) («-/2».eq_4 left right)
+    fun x => «-/2».eq_2 left x
 
 /-- An integer product operand converts as `float/1` converts it, but raises `badarith`
 where `float/1` raises `badarg`. -/
@@ -758,31 +786,19 @@ theorem «*/2_integer_float» (left : Int) (right : Term.FiniteFloat) :
     «*/2» (.integer left) (.float right) =
       match «float/1» (.integer left) with
       | .ok converted => «*/2» converted (.float right)
-      | .error _ => .error (.error (.atom "badarith")) := by
-  -- Splitting on the result, rather than reducing it, keeps the kernel from
-  -- unfolding the float operation.
-  cases converted : Term.FiniteFloat.ofInt left with
-  | none =>
-    simp only [«*/2», «float/1», converted, Option.bind_eq_bind, Option.bind_none]
-    rfl
-  | some c =>
-    cases result : c.mul right <;>
-      simp only [«*/2», «float/1», converted, result, Option.bind_eq_bind, Option.bind_some]
+      | .error _ => .error (.error (.atom "badarith")) :=
+  integer_float_of (op := Term.FiniteFloat.mul) («*/2».eq_3 left right)
+    fun x => «*/2».eq_2 x right
 
+/-- An integer product operand on the right converts as `float/1` converts it, but
+raises `badarith` where `float/1` raises `badarg`. -/
 theorem «*/2_float_integer» (left : Term.FiniteFloat) (right : Int) :
     «*/2» (.float left) (.integer right) =
       match «float/1» (.integer right) with
       | .ok converted => «*/2» (.float left) converted
-      | .error _ => .error (.error (.atom "badarith")) := by
-  -- Splitting on the result, rather than reducing it, keeps the kernel from
-  -- unfolding the float operation.
-  cases converted : Term.FiniteFloat.ofInt right with
-  | none =>
-    simp only [«*/2», «float/1», converted, Option.bind_eq_bind, Option.bind_none]
-    rfl
-  | some c =>
-    cases result : left.mul c <;>
-      simp only [«*/2», «float/1», converted, result, Option.bind_eq_bind, Option.bind_some]
+      | .error _ => .error (.error (.atom "badarith")) :=
+  float_integer_of (op := Term.FiniteFloat.mul) («*/2».eq_4 left right)
+    fun x => «*/2».eq_2 left x
 
 /-- An integer quotient operand converts as `float/1` converts it, but raises `badarith`
 where `float/1` raises `badarg`. -/
@@ -790,31 +806,19 @@ theorem «//2_integer_float» (left : Int) (right : Term.FiniteFloat) :
     «//2» (.integer left) (.float right) =
       match «float/1» (.integer left) with
       | .ok converted => «//2» converted (.float right)
-      | .error _ => .error (.error (.atom "badarith")) := by
-  -- Splitting on the result, rather than reducing it, keeps the kernel from
-  -- unfolding the float operation.
-  cases converted : Term.FiniteFloat.ofInt left with
-  | none =>
-    simp only [«//2», «float/1», converted, Option.bind_eq_bind, Option.bind_none]
-    rfl
-  | some c =>
-    cases result : c.div right <;>
-      simp only [«//2», «float/1», converted, result, Option.bind_eq_bind, Option.bind_some]
+      | .error _ => .error (.error (.atom "badarith")) :=
+  integer_float_of (op := Term.FiniteFloat.div) («//2».eq_2 left right)
+    fun x => «//2».eq_1 x right
 
+/-- An integer quotient operand on the right converts as `float/1` converts it, but
+raises `badarith` where `float/1` raises `badarg`. -/
 theorem «//2_float_integer» (left : Term.FiniteFloat) (right : Int) :
     «//2» (.float left) (.integer right) =
       match «float/1» (.integer right) with
       | .ok converted => «//2» (.float left) converted
-      | .error _ => .error (.error (.atom "badarith")) := by
-  -- Splitting on the result, rather than reducing it, keeps the kernel from
-  -- unfolding the float operation.
-  cases converted : Term.FiniteFloat.ofInt right with
-  | none =>
-    simp only [«//2», «float/1», converted, Option.bind_eq_bind, Option.bind_none]
-    rfl
-  | some c =>
-    cases result : left.div c <;>
-      simp only [«//2», «float/1», converted, result, Option.bind_eq_bind, Option.bind_some]
+      | .error _ => .error (.error (.atom "badarith")) :=
+  float_integer_of (op := Term.FiniteFloat.div) («//2».eq_3 left right)
+    fun x => «//2».eq_1 left x
 
 /-- Two integers convert as `float/1` converts them, but raise `badarith` where
 `float/1` raises `badarg`. -/
@@ -822,40 +826,24 @@ theorem «//2_integers» (left right : Int) :
     «//2» (.integer left) (.integer right) =
       match «float/1» (.integer left), «float/1» (.integer right) with
       | .ok left, .ok right => «//2» left right
-      | _, _ => .error (.error (.atom "badarith")) := by
-  cases l : Term.FiniteFloat.ofInt left with
-  | none =>
-    simp only [«//2», «float/1», l, Option.bind_eq_bind, Option.bind_none]
-    rfl
-  | some a =>
-    cases r : Term.FiniteFloat.ofInt right with
-    | none =>
-      simp only [«//2», «float/1», l, r, Option.bind_eq_bind, Option.bind_some, Option.bind_none]
-      rfl
-    | some b =>
-      cases quotient : a.div b <;>
-        simp only [«//2», «float/1», l, r, quotient, Option.bind_eq_bind, Option.bind_some]
+      | _, _ => .error (.error (.atom "badarith")) :=
+  integers_of (op := Term.FiniteFloat.div) («//2».eq_4 left right) «//2».eq_1
 
--- A float operation that `elim` turns into a float or `badarith`, by what its
--- `Option` holds.
 private theorem float_elim_ok {value : Option Term.FiniteFloat} {result : Term.FiniteFloat} :
-    value.elim (throw (.error (.atom "badarith"))) (fun value => .ok (.float value)) =
-      (.ok (.float result) : Except Exception Term) ↔ value = some result := by
-  cases value <;> simp [Option.elim, throw, throwThe, MonadExceptOf.throw]
+    floatResult value = (.ok (.float result) : Except Exception Term) ↔ value = some result := by
+  cases value <;> simp
 
 private theorem float_elim_ok_iff {value : Option Term.FiniteFloat} {P : Prop}
     (returns : value.isSome ↔ P) :
-    (∃ result, value.elim (throw (.error (.atom "badarith"))) (fun value => .ok (.float value)) =
-      (.ok (.float result) : Except Exception Term)) ↔ P := by
+    (∃ result, floatResult value = (.ok (.float result) : Except Exception Term)) ↔ P := by
   simp only [float_elim_ok]
   rw [← returns, Option.isSome_iff_exists]
 
 private theorem float_elim_error_iff {value : Option Term.FiniteFloat} {P : Prop}
     (returns : value.isSome ↔ P) :
-    value.elim (throw (.error (.atom "badarith"))) (fun value => .ok (.float value)) =
-      (.error (.error (.atom "badarith")) : Except Exception Term) ↔ ¬P := by
+    floatResult value = (.error (.error (.atom "badarith")) : Except Exception Term) ↔ ¬P := by
   rw [← returns]
-  cases value <;> simp [Option.elim, throw, throwThe, MonadExceptOf.throw]
+  cases value <;> simp
 
 private theorem add_returns (left right : Term.FiniteFloat) :
     (left.add right).isSome ↔ (left.toRat + right.toRat).abs < 2 ^ 1024 - 2 ^ 970 :=

@@ -180,15 +180,12 @@ public theorem «sqrt/1_integer» (value : Int) :
       match Erlang.erlang.«float/1» (.integer value) with
       | .ok converted => «sqrt/1» converted
       | .error _ => .error (.error (.atom "badarith")) := by
-  -- Splitting on the root, rather than reducing it, keeps the kernel and external
-  -- checkers from evaluating it.
-  cases converted : Term.FiniteFloat.ofInt value with
-  | none =>
-    simp only [«sqrt/1», Term.sqrtNumber, Erlang.erlang.«float/1», converted]
-    rfl
-  | some c =>
-    cases root : c.sqrt <;>
-      simp only [«sqrt/1», Term.sqrtNumber, Term.sqrtFloat, Erlang.erlang.«float/1», converted, root]
+  -- Rewriting with equation lemmas, rather than reducing, keeps `FiniteFloat.sqrt`
+  -- folded, so checking the proof never unfolds it.
+  rw [«sqrt/1», Term.sqrtNumber.eq_2, Erlang.erlang.«float/1».eq_2]
+  cases Term.FiniteFloat.ofInt value with
+  | none => rfl
+  | some converted => exact (Term.sqrtNumber.eq_1 converted).symm
 
 -- A float's root that returns, by what `FiniteFloat.sqrt` holds. Splitting on the
 -- root, rather than reducing it, keeps the kernel and external checkers from
