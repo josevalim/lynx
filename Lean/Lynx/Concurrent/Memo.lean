@@ -607,7 +607,7 @@ the records of processes that did not step. -/
         withPtrEq xs ys (fun _ => (recordsEq xs ys).1) (fun same => by rw [(recordsEq xs ys).2]; simp [same]),
       by simp only [withPtrEq, (recordsEq xs ys).2, List.cons.injEq, Bool.decide_and]⟩
 
-instance : Hashable (MemoKey α) := ⟨MemoKey.digest⟩
+public instance : Hashable (MemoKey α) := ⟨MemoKey.digest⟩
 
 /-- What a key says of its configuration (`MemoKey.content`). -/
 abbrev MemoContent (α : Type) :=
@@ -638,7 +638,7 @@ can compare them. -/
 /-- Keys compared by their hash first, which tells most apart, then by what
 they say of their configurations: equivalent keys are those of the same
 configuration (`Config.eq_of_content`). -/
-instance [DecidableEq α] : BEq (MemoKey α) := ⟨fun a b => a.digest == b.digest && a.sameContent b⟩
+public instance [DecidableEq α] : BEq (MemoKey α) := ⟨fun a b => a.digest == b.digest && a.sameContent b⟩
 
 /-- What a check in the kernel does with a configuration it reaches, as a
 check in compiled code found: check it, check it and save it at `id` for

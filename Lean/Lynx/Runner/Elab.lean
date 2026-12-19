@@ -868,17 +868,25 @@ kernel, which finds them alike much faster than the elaborator unifies them. -/
     let_expr Lynx.Concurrent.Kernel.Config.reaches result accept schedule config := reaches
       | throwError expected
     unless schedule.isMVar do throwError "lynx_concurrent_reaches expects a schedule left to find"
-    let search ← instantiateMVars (mkApp4 (mkConst ``Lynx.Concurrent.Kernel.witness) result accept (mkNatLit budget)
-      (← zetaReduce config))
+    let config ← zetaReduce config
+    let search ← instantiateMVars <| ← if ← isDefEq result (mkConst ``Lynx.Term) then
+        pure (mkApp3 (mkConst ``Lynx.Concurrent.Kernel.witnessTerm) accept (mkNatLit budget) config)
+      else try mkAppM ``Lynx.Concurrent.Kernel.witness #[accept, mkNatLit budget, config]
+        catch _ => throwError "lynx_concurrent_reaches compares results of type {result}, which needs \
+          `DecidableEq` and `Hashable` instances"
     let fvars := (collectFVars {} search).fvarIds
     unless fvars.isEmpty do
       let names ← fvars.mapM (·.getUserName)
       throwError "lynx_concurrent_reaches runs closed programs, but this one depends on {names.toList}"
     if search.hasMVar then
       throwError "lynx_concurrent_reaches runs closed programs, but this one has metavariables"
-    let (found, left) ← unsafe evaluateApart (Option (List Nat) × Nat) "lynx_concurrent_reaches" "program"
+    let searched ← unsafe evaluateApart (Except String (Option (List Nat) × Nat)) "lynx_concurrent_reaches" "program"
       (← Term.getDeclName?) `_lynx_concurrent_reaches
-      (← mkAppM ``Prod #[← mkAppM ``Option #[← mkAppM ``List #[mkConst ``Nat]], mkConst ``Nat]) search
+      (← mkAppM ``Except #[mkConst ``String,
+        ← mkAppM ``Prod #[← mkAppM ``Option #[← mkAppM ``List #[mkConst ``Nat]], mkConst ``Nat]]) search
+    let (found, left) ← match searched with
+      | .ok searched => pure searched
+      | .error message => throwError "lynx_concurrent_reaches failed, which is a bug in Lynx: {message}"
     let some found := found
       | if left == 0 then
           throwError "lynx_concurrent_reaches found no run ending in an accepted outcome within {budget} \

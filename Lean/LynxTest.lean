@@ -27,6 +27,7 @@ import LynxTest.Modules.PersistentTerm
 import LynxTest.Modules.ElixirErlPass
 import LynxTest.Modules.Marked
 import LynxTest.Concurrent.Guided
+import LynxTest.Concurrent.Witness
 import LynxTest.GenServer
 import LynxTest.Client
 import LynxTest.Servers
