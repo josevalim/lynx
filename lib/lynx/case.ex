@@ -4,7 +4,7 @@ defmodule Lynx.Case do
 
   Add `use Lynx.Case` after `use ExUnit.Case`, then group laws to verify together:
 
-      use ExUnit.Case, async: true
+      use ExUnit.Case
       use Lynx.Case
 
       laws "identity" do

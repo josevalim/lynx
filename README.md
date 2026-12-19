@@ -102,7 +102,7 @@ results equals summing their concatenation:
 
 ```elixir
 defmodule SumProofsTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case
   use Lynx.Case
 
   def sum([]), do: 0
