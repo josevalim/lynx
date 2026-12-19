@@ -96,57 +96,6 @@ configuration. -/
   | some last => last.successors.isEmpty && accept last
   | none => false
 
-/-- The position among a configuration's successors of the first own or
-handle step that every run can take first (`Config.taggedSteps`): successors
-list each process's own steps, then its handle steps, then its choices. -/
-@[expose] def forcedIndex (state : State) (finished : Option (Except Exception α)) :
-    Nat → List (List (PID × Task α) × (PID × Task α) × List (PID × Task α)) → Option Nat
-  | _, [] => none
-  | offset, (before, (processId, task), after) :: rest =>
-    match (Task.ownTagged state processId before after finished task).findIdx? (·.2.2.2) with
-    | some index => some (offset + index)
-    | none =>
-      let forcedHandle := match (state.process processId).queue with
-        | entry :: _ => task.forcedHead state processId entry
-        | [] => false
-      if forcedHandle && !(task.handle state processId).isEmpty then
-        some (offset + (task.own state processId).length)
-      else forcedIndex state finished (offset + (task.transitions state processId).length) rest
-
-/-- A schedule of a run that ends in an accepted configuration, searching
-runs until it has made `budget` visits to configurations, and taking alone a
-step every run can take first, with the visits left. The search is not
-trusted: `Config.reaches` checks what it finds (`reachable_of_schedule`). -/
-@[expose] def witness (accept : Config α → Bool) (budget : Nat) (config : Config α) : Option (List Nat) × Nat :=
-  search budget config |>.run budget
-where
-  /-- The search from a configuration, with the configurations it may still
-  visit as its state. Runs are no longer than the budget, which bounds the
-  recursion. -/
-  search : Nat → Config α → StateM Nat (Option (List Nat))
-    | 0, _ => pure none
-    | depth + 1, config => do
-      let left ← get
-      if left = 0 then return none
-      set (left - 1)
-      match config.successors with
-      | [] => return if accept config then some [] else none
-      | successors =>
-        let forced := match config with
-          | .running state tasks finished false => forcedIndex state finished 0 (splits tasks)
-          | _ => none
-        match forced.bind fun index => successors[index]?.map (index, ·.2) with
-        | some (index, next) => return (← search depth next).map (index :: ·)
-        | none => searchFrom (search depth) 0 successors
-  /-- The first successor, by position, from which `search` finds a schedule. -/
-  searchFrom (search : Config α → StateM Nat (Option (List Nat))) :
-      Nat → List (Event × Config α) → StateM Nat (Option (List Nat))
-    | _, [] => pure none
-    | index, (_, next) :: rest => do
-        match ← search next with
-        | some schedule => return some (index :: schedule)
-        | none => searchFrom search (index + 1) rest
-
 /-- Following a schedule is a run. -/
 theorem Config.run_of_follow {config last : Config α} :
     ∀ {schedule : List Nat}, config.follow schedule = some last → ∃ events, Run config events last

@@ -14,6 +14,7 @@ public import Lynx.Concurrent.Termination
 public import Lynx.Concurrent.Reduction
 public import Lynx.Concurrent.Elapsed
 public import Lynx.Concurrent.Memo
+public import Lynx.Concurrent.Witness
 
 @[expose] public section
 
