@@ -1,6 +1,7 @@
 module
 
 public import Lynx.Term
+public import Lynx.Modules.Erlang.erlang.Guards
 
 @[expose] public section
 
@@ -126,50 +127,127 @@ Values below zero, but `-0.0`, raise `badarith`. -/
 public def «sqrt/1» (value : Term) : Except Exception Term :=
   Term.sqrtNumber value
 
-/-- How `floor/1` rounds a float. Proofs use this rather than unfold `floor/1`. -/
-public theorem floor_float (value : Term.FiniteFloat) :
+/-- How `floor/1` rounds a float: a float with no fractional bits is its own
+`floor`, an integral value of zero keeps the float's sign, and others convert as
+`float/1` converts them. -/
+public theorem «floor/1_float» (value : Term.FiniteFloat) :
     «floor/1» (.float value) =
+      if 1075 ≤ value.exponent.val then .ok (.float value)
+      else if value.toRat.floor = 0 then .ok (.float ⟨value.negative, 0, 0⟩)
+      else match Erlang.erlang.«float/1» (.integer value.toRat.floor) with
+        | .ok rounded => .ok rounded
+        | .error _ => .error (.error (.atom "badarith")) := by
+  have unfolded : «floor/1» (.float value) =
       if 1075 ≤ value.exponent.val then .ok (.float value)
       else if value.toRat.floor = 0 then .ok (.float ⟨value.negative, 0, 0⟩)
       else match Term.FiniteFloat.ofInt value.toRat.floor with
         | some rounded => .ok (.float rounded)
-        | none => .error (.error (.atom "badarith")) := by rfl
+        | none => .error (.error (.atom "badarith")) := rfl
+  rw [unfolded]
+  cases converted : Term.FiniteFloat.ofInt value.toRat.floor <;>
+    simp only [Erlang.erlang.«float/1», converted] <;> rfl
 
-/-- How `ceil/1` rounds a float. Proofs use this rather than unfold `ceil/1`. -/
-public theorem ceil_float (value : Term.FiniteFloat) :
+public theorem «floor/1_large» (value : Term.FiniteFloat) (large : 1075 ≤ value.exponent.val) :
+    «floor/1» (.float value) = .ok (.float value) := by simp [«floor/1_float», large]
+
+/-- How `ceil/1` rounds a float: a float with no fractional bits is its own
+`ceil`, an integral value of zero keeps the float's sign, and others convert as
+`float/1` converts them. -/
+public theorem «ceil/1_float» (value : Term.FiniteFloat) :
     «ceil/1» (.float value) =
+      if 1075 ≤ value.exponent.val then .ok (.float value)
+      else if value.toRat.ceil = 0 then .ok (.float ⟨value.negative, 0, 0⟩)
+      else match Erlang.erlang.«float/1» (.integer value.toRat.ceil) with
+        | .ok rounded => .ok rounded
+        | .error _ => .error (.error (.atom "badarith")) := by
+  have unfolded : «ceil/1» (.float value) =
       if 1075 ≤ value.exponent.val then .ok (.float value)
       else if value.toRat.ceil = 0 then .ok (.float ⟨value.negative, 0, 0⟩)
       else match Term.FiniteFloat.ofInt value.toRat.ceil with
         | some rounded => .ok (.float rounded)
-        | none => .error (.error (.atom "badarith")) := by rfl
+        | none => .error (.error (.atom "badarith")) := rfl
+  rw [unfolded]
+  cases converted : Term.FiniteFloat.ofInt value.toRat.ceil <;>
+    simp only [Erlang.erlang.«float/1», converted] <;> rfl
 
-public theorem floor_large (value : Term.FiniteFloat) (large : 1075 ≤ value.exponent.val) :
-    «floor/1» (.float value) = .ok (.float value) := by simp [floor_float, large]
+public theorem «ceil/1_large» (value : Term.FiniteFloat) (large : 1075 ≤ value.exponent.val) :
+    «ceil/1» (.float value) = .ok (.float value) := by simp [«ceil/1_float», large]
 
-public theorem ceil_large (value : Term.FiniteFloat) (large : 1075 ≤ value.exponent.val) :
-    «ceil/1» (.float value) = .ok (.float value) := by simp [ceil_float, large]
-
-/-- How `sqrt/1` takes the root of a float. Proofs use this, and the lemmas of
-`Lynx.Term.FiniteFloat.sqrt`, rather than unfold `sqrt/1`. -/
-public theorem sqrt_float (value : Term.FiniteFloat) :
-    «sqrt/1» (.float value) =
-      match value.sqrt with
-      | some root => .ok (.float root)
-      | none => .error (.error (.atom "badarith")) := by
-  -- Splitting on the root, rather than reducing it, keeps external checkers
-  -- from evaluating `value.sqrt`, which exhausts their fuel.
-  rw [«sqrt/1», Term.sqrtNumber, Term.sqrtFloat]
-  cases value.sqrt <;> rfl
-
-/-- How `sqrt/1` converts an integer before taking its root. -/
-public theorem sqrt_integer (value : Int) :
+/-- An integer converts as `float/1` converts it before its root is taken, but raises
+`badarith` where `float/1` raises `badarg`. -/
+public theorem «sqrt/1_integer» (value : Int) :
     «sqrt/1» (.integer value) =
-      match Term.FiniteFloat.ofInt value with
-      | some converted => «sqrt/1» (.float converted)
-      | none => .error (.error (.atom "badarith")) := by
-  rw [«sqrt/1», Term.sqrtNumber]
-  cases Term.FiniteFloat.ofInt value <;> rfl
+      match Erlang.erlang.«float/1» (.integer value) with
+      | .ok converted => «sqrt/1» converted
+      | .error _ => .error (.error (.atom "badarith")) := by
+  -- Splitting on the root, rather than reducing it, keeps the kernel and external
+  -- checkers from evaluating it.
+  cases converted : Term.FiniteFloat.ofInt value with
+  | none =>
+    simp only [«sqrt/1», Term.sqrtNumber, Erlang.erlang.«float/1», converted]
+    rfl
+  | some c =>
+    cases root : c.sqrt <;>
+      simp only [«sqrt/1», Term.sqrtNumber, Term.sqrtFloat, Erlang.erlang.«float/1», converted, root]
+
+-- A float's root that returns, by what `FiniteFloat.sqrt` holds. Splitting on the
+-- root, rather than reducing it, keeps the kernel and external checkers from
+-- evaluating it.
+private theorem sqrt_ok {value root : Term.FiniteFloat} :
+    «sqrt/1» (.float value) = .ok (.float root) ↔ value.sqrt = some root := by
+  rw [«sqrt/1», Term.sqrtNumber, Term.sqrtFloat]
+  cases value.sqrt <;> simp [Option.elim]
+
+/-- Both zeros are their own roots. -/
+public theorem «sqrt/1_float_zero» (negative : Bool) :
+    «sqrt/1» (.float ⟨negative, 0, 0⟩) = .ok (.float ⟨negative, 0, 0⟩) :=
+  sqrt_ok.mpr (Term.FiniteFloat.sqrt_zero negative)
+
+/-- A float has a root exactly when it is not below zero. -/
+public theorem «sqrt/1_float_ok_iff» (value : Term.FiniteFloat) :
+    (∃ root, «sqrt/1» (.float value) = .ok (.float root)) ↔ 0 ≤ value.toRat := by
+  simp only [sqrt_ok]
+  rw [← Option.isSome_iff_exists, ← Rat.not_lt, ← Term.FiniteFloat.sqrt_eq_none]
+  cases value.sqrt <;> simp
+
+/-- Floats below zero raise `badarith`. -/
+public theorem «sqrt/1_float_error_iff» (value : Term.FiniteFloat) :
+    «sqrt/1» (.float value) = .error (.error (.atom "badarith")) ↔ value.toRat < 0 := by
+  rw [← Term.FiniteFloat.sqrt_eq_none, «sqrt/1», Term.sqrtNumber, Term.sqrtFloat]
+  cases value.sqrt <;> simp [Option.elim]
+
+/-- A root has the sign of its operand, and is zero only for a zero. -/
+public theorem «sqrt/1_float_sign» {value root : Term.FiniteFloat}
+    (h : «sqrt/1» (.float value) = .ok (.float root)) :
+    root.negative = value.negative ∧ (root.toRat = 0 ↔ value.toRat = 0) :=
+  Term.FiniteFloat.sqrt_sign (sqrt_ok.mp h)
+
+/-- The root is the float nearest the square root of `value`, stated without the
+square root: the midpoint of the root and any other nonnegative value is at most the
+square root when that value is below the root, and at least the square root when it
+is above. -/
+public theorem «sqrt/1_float_nearest» {value root : Term.FiniteFloat}
+    (h : «sqrt/1» (.float value) = .ok (.float root))
+    (other : Term.FiniteFloat) (nonneg : 0 ≤ other.toRat) :
+    (other.toRat < root.toRat →
+      (other.toRat + root.toRat) * (other.toRat + root.toRat) ≤ 4 * value.toRat) ∧
+    (root.toRat < other.toRat →
+      4 * value.toRat ≤ (other.toRat + root.toRat) * (other.toRat + root.toRat)) :=
+  Term.FiniteFloat.sqrt_nearest (sqrt_ok.mp h) other nonneg
+
+/-- The root is within a relative `2 ^ -53` of the square root of `value`. -/
+public theorem «sqrt/1_float_bounds» {value root : Term.FiniteFloat}
+    (h : «sqrt/1» (.float value) = .ok (.float root)) :
+    (2 ^ 53 - 1) * (2 ^ 53 - 1) * value.toRat ≤ 2 ^ 106 * (root.toRat * root.toRat) ∧
+    2 ^ 106 * (root.toRat * root.toRat) ≤ (2 ^ 53 + 1) * (2 ^ 53 + 1) * value.toRat :=
+  Term.FiniteFloat.sqrt_bounds (sqrt_ok.mp h)
+
+/-- The root of the square of a float is that float. -/
+public theorem «sqrt/1_float_exact» {value root : Term.FiniteFloat}
+    (h : «sqrt/1» (.float value) = .ok (.float root))
+    (other : Term.FiniteFloat) (nonneg : 0 ≤ other.toRat)
+    (square : value.toRat = other.toRat * other.toRat) : root.toRat = other.toRat :=
+  Term.FiniteFloat.sqrt_exact (sqrt_ok.mp h) other nonneg square
 
 end Erlang.math
 

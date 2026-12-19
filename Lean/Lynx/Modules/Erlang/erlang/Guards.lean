@@ -163,23 +163,11 @@ knowing its first constructor. -/
     «is_list/1» (Term.list elements) = .ok Term.true := by
   cases elements <;> rfl
 
--- Convert a successful binary64 operation or raise badarith.
-private def floatResult (value : Option Term.FiniteFloat) : Except Exception Term :=
-  value.elim (throw (.error (.atom "badarith"))) fun value => .ok (.float value)
-
 -- A float operation never yields an integer, without unfolding the operation.
-private theorem float_elim_ne_integer (value : Option Term.FiniteFloat) (sum : Int) :
+private theorem float_elim_ne_integer (value : Option Term.FiniteFloat) (result : Int) :
     value.elim (.error (.error (.atom "badarith"))) (fun value => .ok (.float value)) ≠
-      (.ok (.integer sum) : Except Exception Term) := by
+      (.ok (.integer result) : Except Exception Term) := by
   cases value <;> nofun
-
--- A float operation that returns yields a float, without unfolding the operation.
-private theorem float_elim_ok {value : Option Term.FiniteFloat} {result : Term}
-    (returned : value.elim (throw (.error (.atom "badarith"))) (fun value => .ok (.float value)) =
-      (.ok result : Except Exception Term)) : ∃ float, result = .float float := by
-  cases value with
-  | none => cases returned
-  | some value => cases returned; exact ⟨value, rfl⟩
 
 def «+/2» : Term → Term → Except Exception Term
   | .integer x, .integer y => .ok (.integer (x + y))
@@ -194,45 +182,11 @@ def «+/2» : Term → Term → Except Exception Term
 @[simp↓, cbv_eval] theorem «+/2_integers» (left right : Int) :
     «+/2» (.integer left) (.integer right) = .ok (.integer (left + right)) := by rfl
 
-/-- A sum that returns is the integer sum of two integers, or a float. -/
-theorem «+/2_ok_cases» {left right result : Term} (returned : «+/2» left right = .ok result) :
-    (∃ x y, left = .integer x ∧ right = .integer y ∧ result = .integer (x + y)) ∨
-      ∃ float, result = .float float := by
-  unfold «+/2» at returned
-  split at returned
-  · cases returned
-    exact .inl ⟨_, _, rfl, rfl, rfl⟩
-  all_goals first | exact .inr (float_elim_ok returned) | cases returned
-
 /-- An integer sum can only come from two integer operands. -/
 @[simp↓] theorem «+/2_integer_ok_iff» (left right : Term) (sum : Int) :
     «+/2» left right = .ok (.integer sum) ↔
       ∃ x y, left = .integer x ∧ right = .integer y ∧ x + y = sum := by
   cases left <;> cases right <;> simp [«+/2», float_elim_ne_integer]
-
-@[simp] theorem «+/2_floats» (left right : Term.FiniteFloat) :
-    «+/2» (.float left) (.float right) =
-      (match left.add right with
-      | some result => .ok (.float result)
-      | none => .error (.error (.atom "badarith"))) := by
-  simp only [«+/2»]
-  cases left.add right <;> rfl
-
-@[simp] theorem «+/2_integer_float» (left : Int) (right : Term.FiniteFloat) :
-    «+/2» (.integer left) (.float right) =
-      (match Term.FiniteFloat.ofInt left >>= (·.add right) with
-      | some result => .ok (.float result)
-      | none => .error (.error (.atom "badarith"))) := by
-  simp only [«+/2»]
-  cases Term.FiniteFloat.ofInt left >>= (·.add right) <;> rfl
-
-@[simp] theorem «+/2_float_integer» (left : Term.FiniteFloat) (right : Int) :
-    «+/2» (.float left) (.integer right) =
-      (match Term.FiniteFloat.ofInt right >>= left.add with
-      | some result => .ok (.float result)
-      | none => .error (.error (.atom "badarith"))) := by
-  simp only [«+/2»]
-  cases Term.FiniteFloat.ofInt right >>= left.add <;> rfl
 
 def «-/2» : Term → Term → Except Exception Term
   | .integer x, .integer y => .ok (.integer (x - y))
@@ -247,21 +201,11 @@ def «-/2» : Term → Term → Except Exception Term
 @[simp↓, cbv_eval] theorem «-/2_integers» (left right : Int) :
     «-/2» (.integer left) (.integer right) = .ok (.integer (left - right)) := by rfl
 
-/-- A difference that returns is the integer difference of two integers, or a float. -/
-theorem «-/2_ok_cases» {left right result : Term} (returned : «-/2» left right = .ok result) :
-    (∃ x y, left = .integer x ∧ right = .integer y ∧ result = .integer (x - y)) ∨
-      ∃ float, result = .float float := by
-  unfold «-/2» at returned
-  split at returned
-  · cases returned
-    exact .inl ⟨_, _, rfl, rfl, rfl⟩
-  all_goals first | exact .inr (float_elim_ok returned) | cases returned
-
-/-- Integer subtraction results cannot originate from a float or another term kind. -/
-@[simp] theorem «-/2_integer_result» (left : Term) (right value : Int) :
-    «-/2» left (.integer right) = .ok (.integer value) ↔ left = .integer (value + right) := by
-  cases left <;> simp [«-/2», float_elim_ne_integer]
-  omega
+/-- An integer difference can only come from two integer operands. -/
+@[simp↓] theorem «-/2_integer_ok_iff» (left right : Term) (difference : Int) :
+    «-/2» left right = .ok (.integer difference) ↔
+      ∃ x y, left = .integer x ∧ right = .integer y ∧ x - y = difference := by
+  cases left <;> cases right <;> simp [«-/2», float_elim_ne_integer]
 
 def «//2» : Term → Term → Except Exception Term
   | .float x, .float y => (x.div y).elim
@@ -274,12 +218,6 @@ def «//2» : Term → Term → Except Exception Term
     (Term.FiniteFloat.ofInt x >>= fun a => Term.FiniteFloat.ofInt y >>= a.div).elim
     (throw (.error (.atom "badarith"))) fun value => .ok (.float value)
   | _, _ => throw (.error (.atom "badarith"))
-
-/-- A quotient that returns is a float, whatever the kinds of its operands. -/
-theorem «//2_float_ok» {left right result : Term} (returned : «//2» left right = .ok result) :
-    ∃ float, result = .float float := by
-  unfold «//2» at returned
-  split at returned <;> first | exact float_elim_ok returned | cases returned
 
 def «*/2» : Term → Term → Except Exception Term
   | .integer x, .integer y => .ok (.integer (x * y))
@@ -294,35 +232,11 @@ def «*/2» : Term → Term → Except Exception Term
 @[simp↓, cbv_eval] theorem «*/2_integers» (left right : Int) :
     «*/2» (.integer left) (.integer right) = .ok (.integer (left * right)) := by rfl
 
-/-- A product that returns is the integer product of two integers, or a float. -/
-theorem «*/2_ok_cases» {left right result : Term} (returned : «*/2» left right = .ok result) :
-    (∃ x y, left = .integer x ∧ right = .integer y ∧ result = .integer (x * y)) ∨
-      ∃ float, result = .float float := by
-  unfold «*/2» at returned
-  split at returned
-  · cases returned
-    exact .inl ⟨_, _, rfl, rfl, rfl⟩
-  all_goals first | exact .inr (float_elim_ok returned) | cases returned
-
-private theorem «*/2_integer_float_eq» (n : Int) (value : Term.FiniteFloat) :
-    «*/2» (.integer n) (.float value) = floatResult (Term.FiniteFloat.ofInt n >>= (·.mul value)) := by
-  simp only [«*/2»]
-  rfl
-
-/-- An integer that converts to a float times a float below one in magnitude, that
-is, with a biased exponent below 1023, is a float. -/
-theorem «*/2_integer_float» (n : Int) (converted value : Term.FiniteFloat)
-    (exact : Term.FiniteFloat.ofInt n = some converted) (small : value.exponent.val < 1023) :
-    ∃ product, «*/2» (.integer n) (.float value) = .ok (.float product) := by
-  have finite := Term.FiniteFloat.mul_isSome converted value small
-  cases multiplied : converted.mul value with
-  | none => rw [multiplied] at finite; cases finite
-  | some product =>
-    -- Rewriting, rather than reducing the bind, keeps external checkers from
-    -- unfolding the float multiplication.
-    refine ⟨product, ?_⟩
-    rw [«*/2_integer_float_eq», exact, Option.bind_eq_bind, Option.bind_some, multiplied]
-    rfl
+/-- An integer product can only come from two integer operands. -/
+@[simp↓] theorem «*/2_integer_ok_iff» (left right : Term) (product : Int) :
+    «*/2» left right = .ok (.integer product) ↔
+      ∃ x y, left = .integer x ∧ right = .integer y ∧ x * y = product := by
+  cases left <;> cases right <;> simp [«*/2», float_elim_ne_integer]
 
 /-- Erlang remainder uses division truncated toward zero, including negative operands. -/
 def «rem/2» : Term → Term → Except Exception Term
@@ -773,6 +687,347 @@ def «float/1» : Term → Except Exception Term
     | some f => .ok (.float f)
     | none => throw (.error (.atom "badarg"))
   | _ => throw (.error (.atom "badarg"))
+
+/-- An integer sum operand converts as `float/1` converts it, but raises `badarith`
+where `float/1` raises `badarg`. -/
+theorem «+/2_integer_float» (left : Int) (right : Term.FiniteFloat) :
+    «+/2» (.integer left) (.float right) =
+      match «float/1» (.integer left) with
+      | .ok converted => «+/2» converted (.float right)
+      | .error _ => .error (.error (.atom "badarith")) := by
+  -- Splitting on the result, rather than reducing it, keeps the kernel from
+  -- unfolding the float operation.
+  cases converted : Term.FiniteFloat.ofInt left with
+  | none =>
+    simp only [«+/2», «float/1», converted, Option.bind_eq_bind, Option.bind_none]
+    rfl
+  | some c =>
+    cases result : c.add right <;>
+      simp only [«+/2», «float/1», converted, result, Option.bind_eq_bind, Option.bind_some]
+
+theorem «+/2_float_integer» (left : Term.FiniteFloat) (right : Int) :
+    «+/2» (.float left) (.integer right) =
+      match «float/1» (.integer right) with
+      | .ok converted => «+/2» (.float left) converted
+      | .error _ => .error (.error (.atom "badarith")) := by
+  -- Splitting on the result, rather than reducing it, keeps the kernel from
+  -- unfolding the float operation.
+  cases converted : Term.FiniteFloat.ofInt right with
+  | none =>
+    simp only [«+/2», «float/1», converted, Option.bind_eq_bind, Option.bind_none]
+    rfl
+  | some c =>
+    cases result : left.add c <;>
+      simp only [«+/2», «float/1», converted, result, Option.bind_eq_bind, Option.bind_some]
+
+/-- An integer difference operand converts as `float/1` converts it, but raises `badarith`
+where `float/1` raises `badarg`. -/
+theorem «-/2_integer_float» (left : Int) (right : Term.FiniteFloat) :
+    «-/2» (.integer left) (.float right) =
+      match «float/1» (.integer left) with
+      | .ok converted => «-/2» converted (.float right)
+      | .error _ => .error (.error (.atom "badarith")) := by
+  -- Splitting on the result, rather than reducing it, keeps the kernel from
+  -- unfolding the float operation.
+  cases converted : Term.FiniteFloat.ofInt left with
+  | none =>
+    simp only [«-/2», «float/1», converted, Option.bind_eq_bind, Option.bind_none]
+    rfl
+  | some c =>
+    cases result : c.sub right <;>
+      simp only [«-/2», «float/1», converted, result, Option.bind_eq_bind, Option.bind_some]
+
+theorem «-/2_float_integer» (left : Term.FiniteFloat) (right : Int) :
+    «-/2» (.float left) (.integer right) =
+      match «float/1» (.integer right) with
+      | .ok converted => «-/2» (.float left) converted
+      | .error _ => .error (.error (.atom "badarith")) := by
+  -- Splitting on the result, rather than reducing it, keeps the kernel from
+  -- unfolding the float operation.
+  cases converted : Term.FiniteFloat.ofInt right with
+  | none =>
+    simp only [«-/2», «float/1», converted, Option.bind_eq_bind, Option.bind_none]
+    rfl
+  | some c =>
+    cases result : left.sub c <;>
+      simp only [«-/2», «float/1», converted, result, Option.bind_eq_bind, Option.bind_some]
+
+/-- An integer product operand converts as `float/1` converts it, but raises `badarith`
+where `float/1` raises `badarg`. -/
+theorem «*/2_integer_float» (left : Int) (right : Term.FiniteFloat) :
+    «*/2» (.integer left) (.float right) =
+      match «float/1» (.integer left) with
+      | .ok converted => «*/2» converted (.float right)
+      | .error _ => .error (.error (.atom "badarith")) := by
+  -- Splitting on the result, rather than reducing it, keeps the kernel from
+  -- unfolding the float operation.
+  cases converted : Term.FiniteFloat.ofInt left with
+  | none =>
+    simp only [«*/2», «float/1», converted, Option.bind_eq_bind, Option.bind_none]
+    rfl
+  | some c =>
+    cases result : c.mul right <;>
+      simp only [«*/2», «float/1», converted, result, Option.bind_eq_bind, Option.bind_some]
+
+theorem «*/2_float_integer» (left : Term.FiniteFloat) (right : Int) :
+    «*/2» (.float left) (.integer right) =
+      match «float/1» (.integer right) with
+      | .ok converted => «*/2» (.float left) converted
+      | .error _ => .error (.error (.atom "badarith")) := by
+  -- Splitting on the result, rather than reducing it, keeps the kernel from
+  -- unfolding the float operation.
+  cases converted : Term.FiniteFloat.ofInt right with
+  | none =>
+    simp only [«*/2», «float/1», converted, Option.bind_eq_bind, Option.bind_none]
+    rfl
+  | some c =>
+    cases result : left.mul c <;>
+      simp only [«*/2», «float/1», converted, result, Option.bind_eq_bind, Option.bind_some]
+
+/-- An integer quotient operand converts as `float/1` converts it, but raises `badarith`
+where `float/1` raises `badarg`. -/
+theorem «//2_integer_float» (left : Int) (right : Term.FiniteFloat) :
+    «//2» (.integer left) (.float right) =
+      match «float/1» (.integer left) with
+      | .ok converted => «//2» converted (.float right)
+      | .error _ => .error (.error (.atom "badarith")) := by
+  -- Splitting on the result, rather than reducing it, keeps the kernel from
+  -- unfolding the float operation.
+  cases converted : Term.FiniteFloat.ofInt left with
+  | none =>
+    simp only [«//2», «float/1», converted, Option.bind_eq_bind, Option.bind_none]
+    rfl
+  | some c =>
+    cases result : c.div right <;>
+      simp only [«//2», «float/1», converted, result, Option.bind_eq_bind, Option.bind_some]
+
+theorem «//2_float_integer» (left : Term.FiniteFloat) (right : Int) :
+    «//2» (.float left) (.integer right) =
+      match «float/1» (.integer right) with
+      | .ok converted => «//2» (.float left) converted
+      | .error _ => .error (.error (.atom "badarith")) := by
+  -- Splitting on the result, rather than reducing it, keeps the kernel from
+  -- unfolding the float operation.
+  cases converted : Term.FiniteFloat.ofInt right with
+  | none =>
+    simp only [«//2», «float/1», converted, Option.bind_eq_bind, Option.bind_none]
+    rfl
+  | some c =>
+    cases result : left.div c <;>
+      simp only [«//2», «float/1», converted, result, Option.bind_eq_bind, Option.bind_some]
+
+/-- Two integers convert as `float/1` converts them, but raise `badarith` where
+`float/1` raises `badarg`. -/
+theorem «//2_integers» (left right : Int) :
+    «//2» (.integer left) (.integer right) =
+      match «float/1» (.integer left), «float/1» (.integer right) with
+      | .ok left, .ok right => «//2» left right
+      | _, _ => .error (.error (.atom "badarith")) := by
+  cases l : Term.FiniteFloat.ofInt left with
+  | none =>
+    simp only [«//2», «float/1», l, Option.bind_eq_bind, Option.bind_none]
+    rfl
+  | some a =>
+    cases r : Term.FiniteFloat.ofInt right with
+    | none =>
+      simp only [«//2», «float/1», l, r, Option.bind_eq_bind, Option.bind_some, Option.bind_none]
+      rfl
+    | some b =>
+      cases quotient : a.div b <;>
+        simp only [«//2», «float/1», l, r, quotient, Option.bind_eq_bind, Option.bind_some]
+
+-- A float operation that `elim` turns into a float or `badarith`, by what its
+-- `Option` holds.
+private theorem float_elim_ok {value : Option Term.FiniteFloat} {result : Term.FiniteFloat} :
+    value.elim (throw (.error (.atom "badarith"))) (fun value => .ok (.float value)) =
+      (.ok (.float result) : Except Exception Term) ↔ value = some result := by
+  cases value <;> simp [Option.elim, throw, throwThe, MonadExceptOf.throw]
+
+private theorem float_elim_ok_iff {value : Option Term.FiniteFloat} {P : Prop}
+    (returns : value.isSome ↔ P) :
+    (∃ result, value.elim (throw (.error (.atom "badarith"))) (fun value => .ok (.float value)) =
+      (.ok (.float result) : Except Exception Term)) ↔ P := by
+  simp only [float_elim_ok]
+  rw [← returns, Option.isSome_iff_exists]
+
+private theorem float_elim_error_iff {value : Option Term.FiniteFloat} {P : Prop}
+    (returns : value.isSome ↔ P) :
+    value.elim (throw (.error (.atom "badarith"))) (fun value => .ok (.float value)) =
+      (.error (.error (.atom "badarith")) : Except Exception Term) ↔ ¬P := by
+  rw [← returns]
+  cases value <;> simp [Option.elim, throw, throwThe, MonadExceptOf.throw]
+
+private theorem add_returns (left right : Term.FiniteFloat) :
+    (left.add right).isSome ↔ (left.toRat + right.toRat).abs < 2 ^ 1024 - 2 ^ 970 :=
+  ⟨fun h => let ⟨_, s⟩ := Option.isSome_iff_exists.mp h; Term.FiniteFloat.add_lt s,
+    Term.FiniteFloat.add_isSome_of_lt left right⟩
+
+/-- A sum of floats that returns is the float nearest the exact sum, ties to even. -/
+theorem «+/2_floats_nearest» {left right sum : Term.FiniteFloat}
+    (h : «+/2» (.float left) (.float right) = .ok (.float sum)) :
+    Term.FiniteFloat.Nearest (left.toRat + right.toRat) sum :=
+  Term.FiniteFloat.add_nearest (float_elim_ok.mp h)
+
+/-- A sum of floats returns exactly when the exact sum is below `2 ^ 1024 - 2 ^ 970` in
+magnitude, halfway between the largest finite float and `2 ^ 1024`. -/
+theorem «+/2_floats_ok_iff» (left right : Term.FiniteFloat) :
+    (∃ sum, «+/2» (.float left) (.float right) = .ok (.float sum)) ↔
+      (left.toRat + right.toRat).abs < 2 ^ 1024 - 2 ^ 970 :=
+  float_elim_ok_iff (add_returns left right)
+
+/-- A sum of floats from `2 ^ 1024 - 2 ^ 970` in magnitude up, ties included, overflows. -/
+theorem «+/2_floats_error_iff» (left right : Term.FiniteFloat) :
+    «+/2» (.float left) (.float right) = .error (.error (.atom "badarith")) ↔
+      2 ^ 1024 - 2 ^ 970 ≤ (left.toRat + right.toRat).abs :=
+  (float_elim_error_iff (add_returns left right)).trans Rat.not_lt
+
+private theorem sub_returns (left right : Term.FiniteFloat) :
+    (left.sub right).isSome ↔ (left.toRat - right.toRat).abs < 2 ^ 1024 - 2 ^ 970 :=
+  ⟨fun h => let ⟨_, s⟩ := Option.isSome_iff_exists.mp h; Term.FiniteFloat.sub_lt s,
+    Term.FiniteFloat.sub_isSome_of_lt left right⟩
+
+/-- A difference of floats that returns is the float nearest the exact difference, ties to even. -/
+theorem «-/2_floats_nearest» {left right difference : Term.FiniteFloat}
+    (h : «-/2» (.float left) (.float right) = .ok (.float difference)) :
+    Term.FiniteFloat.Nearest (left.toRat - right.toRat) difference :=
+  Term.FiniteFloat.sub_nearest (float_elim_ok.mp h)
+
+/-- A difference of floats returns exactly when the exact difference is below `2 ^ 1024 - 2 ^ 970` in
+magnitude, halfway between the largest finite float and `2 ^ 1024`. -/
+theorem «-/2_floats_ok_iff» (left right : Term.FiniteFloat) :
+    (∃ difference, «-/2» (.float left) (.float right) = .ok (.float difference)) ↔
+      (left.toRat - right.toRat).abs < 2 ^ 1024 - 2 ^ 970 :=
+  float_elim_ok_iff (sub_returns left right)
+
+/-- A difference of floats from `2 ^ 1024 - 2 ^ 970` in magnitude up, ties included, overflows. -/
+theorem «-/2_floats_error_iff» (left right : Term.FiniteFloat) :
+    «-/2» (.float left) (.float right) = .error (.error (.atom "badarith")) ↔
+      2 ^ 1024 - 2 ^ 970 ≤ (left.toRat - right.toRat).abs :=
+  (float_elim_error_iff (sub_returns left right)).trans Rat.not_lt
+
+/-- A float minus itself is positive zero, negative zero included. -/
+theorem «-/2_floats_self» (value : Term.FiniteFloat) :
+    «-/2» (.float value) (.float value) = .ok (.float ⟨false, 0, 0⟩) :=
+  float_elim_ok.mpr (Term.FiniteFloat.sub_self value)
+
+private theorem div_returns (left right : Term.FiniteFloat) :
+    (left.div right).isSome ↔
+      right.toRat ≠ 0 ∧ (left.toRat / right.toRat).abs < 2 ^ 1024 - 2 ^ 970 :=
+  ⟨fun h => let ⟨_, q⟩ := Option.isSome_iff_exists.mp h; Term.FiniteFloat.div_lt q,
+    fun ⟨nonzero, small⟩ => Term.FiniteFloat.div_isSome_of_lt left right nonzero small⟩
+
+/-- A quotient of floats that returns is the float nearest the exact quotient, ties to even. -/
+theorem «//2_floats_nearest» {left right quotient : Term.FiniteFloat}
+    (h : «//2» (.float left) (.float right) = .ok (.float quotient)) :
+    Term.FiniteFloat.Nearest (left.toRat / right.toRat) quotient :=
+  Term.FiniteFloat.div_nearest (float_elim_ok.mp h)
+
+/-- A quotient of floats returns exactly when the divisor is not zero and the exact
+quotient is below `2 ^ 1024 - 2 ^ 970` in magnitude, halfway between the largest finite float and
+`2 ^ 1024`. -/
+theorem «//2_floats_ok_iff» (left right : Term.FiniteFloat) :
+    (∃ quotient, «//2» (.float left) (.float right) = .ok (.float quotient)) ↔
+      right.toRat ≠ 0 ∧ (left.toRat / right.toRat).abs < 2 ^ 1024 - 2 ^ 970 :=
+  float_elim_ok_iff (div_returns left right)
+
+/-- A quotient of floats by zero, or from `2 ^ 1024 - 2 ^ 970` in magnitude up, ties included,
+raises `badarith`. -/
+theorem «//2_floats_error_iff» (left right : Term.FiniteFloat) :
+    «//2» (.float left) (.float right) = .error (.error (.atom "badarith")) ↔
+      right.toRat = 0 ∨ 2 ^ 1024 - 2 ^ 970 ≤ (left.toRat / right.toRat).abs := by
+  refine (float_elim_error_iff (div_returns left right)).trans ?_
+  by_cases zero : right.toRat = 0
+  · exact iff_of_true (fun h => h.1 zero) (.inl zero)
+  · exact ⟨fun h => .inr (Rat.not_lt.mp fun small => h ⟨zero, small⟩),
+      fun h ⟨_, small⟩ => h.elim zero fun big => Rat.not_lt.mpr big small⟩
+
+private theorem mul_returns (left right : Term.FiniteFloat) :
+    (left.mul right).isSome ↔ (left.toRat * right.toRat).abs < 2 ^ 1024 - 2 ^ 970 :=
+  ⟨fun h => let ⟨_, s⟩ := Option.isSome_iff_exists.mp h; Term.FiniteFloat.mul_lt s,
+    Term.FiniteFloat.mul_isSome_of_lt left right⟩
+
+/-- A product of floats that returns is the float nearest the exact product, ties to even. -/
+theorem «*/2_floats_nearest» {left right product : Term.FiniteFloat}
+    (h : «*/2» (.float left) (.float right) = .ok (.float product)) :
+    Term.FiniteFloat.Nearest (left.toRat * right.toRat) product :=
+  Term.FiniteFloat.mul_nearest (float_elim_ok.mp h)
+
+/-- A product of floats returns exactly when the exact product is below `2 ^ 1024 - 2 ^ 970` in
+magnitude, halfway between the largest finite float and `2 ^ 1024`. -/
+theorem «*/2_floats_ok_iff» (left right : Term.FiniteFloat) :
+    (∃ product, «*/2» (.float left) (.float right) = .ok (.float product)) ↔
+      (left.toRat * right.toRat).abs < 2 ^ 1024 - 2 ^ 970 :=
+  float_elim_ok_iff (mul_returns left right)
+
+/-- A product of floats from `2 ^ 1024 - 2 ^ 970` in magnitude up, ties included, overflows. -/
+theorem «*/2_floats_error_iff» (left right : Term.FiniteFloat) :
+    «*/2» (.float left) (.float right) = .error (.error (.atom "badarith")) ↔
+      2 ^ 1024 - 2 ^ 970 ≤ (left.toRat * right.toRat).abs :=
+  (float_elim_error_iff (mul_returns left right)).trans Rat.not_lt
+
+/-- A product of floats from the smallest normal magnitude up is within a relative
+`2 ^ -53` of the exact product, and its sign is the exclusive or of the operands' signs. -/
+theorem «*/2_floats_bounds» {left right product : Term.FiniteFloat}
+    (h : «*/2» (.float left) (.float right) = .ok (.float product))
+    (normal : 2 ^ (-1022 : Int) ≤ left.magnitude * right.magnitude) :
+    (2 ^ 53 - 1) * (left.magnitude * right.magnitude) ≤ 2 ^ 53 * product.magnitude ∧
+    2 ^ 53 * product.magnitude ≤ (2 ^ 53 + 1) * (left.magnitude * right.magnitude) ∧
+    product.negative = (left.negative ^^ right.negative) :=
+  Term.FiniteFloat.mul_bounds (float_elim_ok.mp h) normal
+
+/-- A product of floats that a float represents is that float's value. -/
+theorem «*/2_floats_exact» {left right product : Term.FiniteFloat}
+    (h : «*/2» (.float left) (.float right) = .ok (.float product)) (exact : Term.FiniteFloat)
+    (value : left.toRat * right.toRat = exact.toRat) : product.toRat = exact.toRat :=
+  Term.FiniteFloat.mul_exact (float_elim_ok.mp h) exact value
+
+private theorem float_integer_ok {value : Int} {converted : Term.FiniteFloat} :
+    «float/1» (.integer value) = .ok (.float converted) ↔
+      Term.FiniteFloat.ofInt value = some converted := by
+  simp only [«float/1»]
+  cases Term.FiniteFloat.ofInt value <;> simp [throw, throwThe, MonadExceptOf.throw]
+
+private theorem ofInt_returns (value : Int) :
+    (Term.FiniteFloat.ofInt value).isSome ↔ (value : Rat).abs < 2 ^ 1024 - 2 ^ 970 :=
+  ⟨fun h => let ⟨_, c⟩ := Option.isSome_iff_exists.mp h; Term.FiniteFloat.ofInt_lt c,
+    Term.FiniteFloat.ofInt_isSome value⟩
+
+/-- An integer converts to the float nearest it, ties to even. -/
+theorem «float/1_integer_nearest» {value : Int} {converted : Term.FiniteFloat}
+    (h : «float/1» (.integer value) = .ok (.float converted)) :
+    Term.FiniteFloat.Nearest value converted :=
+  Term.FiniteFloat.ofInt_nearest (float_integer_ok.mp h)
+
+/-- An integer converts exactly when it is below `2 ^ 1024 - 2 ^ 970` in magnitude, halfway between
+the largest finite float and `2 ^ 1024`. -/
+theorem «float/1_integer_ok_iff» (value : Int) :
+    (∃ converted, «float/1» (.integer value) = .ok (.float converted)) ↔
+      (value : Rat).abs < 2 ^ 1024 - 2 ^ 970 := by
+  simp only [float_integer_ok]
+  rw [← ofInt_returns, Option.isSome_iff_exists]
+
+/-- An integer from `2 ^ 1024 - 2 ^ 970` in magnitude up, ties included, raises `badarg`. -/
+theorem «float/1_integer_error_iff» (value : Int) :
+    «float/1» (.integer value) = .error (.error (.atom "badarg")) ↔
+      2 ^ 1024 - 2 ^ 970 ≤ (value : Rat).abs := by
+  rw [← Rat.not_lt, ← ofInt_returns]
+  simp only [«float/1»]
+  cases Term.FiniteFloat.ofInt value <;> simp [throw, throwThe, MonadExceptOf.throw]
+
+/-- An integer converts to a float with its sign, within a relative `2 ^ -53` of it. -/
+theorem «float/1_integer_bounds» {value : Int} {converted : Term.FiniteFloat}
+    (h : «float/1» (.integer value) = .ok (.float converted)) :
+    (2 ^ 53 - 1) * (value : Rat).abs ≤ 2 ^ 53 * converted.magnitude ∧
+    2 ^ 53 * converted.magnitude ≤ (2 ^ 53 + 1) * (value : Rat).abs ∧
+    converted.negative = decide (value < 0) :=
+  Term.FiniteFloat.ofInt_bounds (float_integer_ok.mp h)
+
+/-- Integers up to `2 ^ 53` in magnitude convert exactly. -/
+theorem «float/1_integer_exact» (value : Int) (small : value.natAbs ≤ 2 ^ 53) :
+    ∃ converted, «float/1» (.integer value) = .ok (.float converted) ∧
+      converted.toRat = value :=
+  let ⟨converted, h, exact⟩ := Term.FiniteFloat.ofInt_exact value small
+  ⟨converted, float_integer_ok.mpr h, exact⟩
 
 def «floor/1» : Term → Except Exception Term
   | .integer n => .ok (.integer n)

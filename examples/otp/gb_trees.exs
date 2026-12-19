@@ -43,8 +43,10 @@ defmodule GbTreesProofsTest do
           rename_i value
           exact ⟨value, rfl, returned.symm⟩
         obtain ⟨sm, smaller, half⟩ := divisionShape vSm vS2 (by assumption)
-        have source : vS = .integer (sm+1) :=
-          (Erlang.erlang.«-/2_integer_result» vS 1 sm).mp (by rw [← smaller]; assumption)
+        have source : vS = .integer (sm+1) := by
+          obtain ⟨_, _, rfl, ⟨⟩, rfl⟩ := (Erlang.erlang.«-/2_integer_ok_iff» vS (.integer 1) sm).mp
+            (by rw [← smaller]; assumption)
+          simp
         have positive : 0 < sm := by
           simp [source, Erlang.erlang.«>/2», Ordering.isGT_iff_eq_gt,
             Int.compare_eq_gt] at passed

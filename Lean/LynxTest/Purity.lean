@@ -21,25 +21,6 @@ theorem one_bit_size :
 theorem float_zero_value :
     Term.FiniteFloat.toRat ⟨false, 0, 0⟩ = 0 := rfl
 
--- The integer shortcut must retain symbolic float and mixed-addition proofs.
-theorem float_addition (left right result : Term.FiniteFloat)
-    (sum : left.add right = some result) :
-    Erlang.erlang.«+/2» (.float left) (.float right) = .ok (.float result) := by
-  simp [Erlang.erlang.«+/2_floats», sum]
-
-theorem mixed_addition (integer : Int) (converted right result : Term.FiniteFloat)
-    (conversion : Term.FiniteFloat.ofInt integer = some converted)
-    (sum : converted.add right = some result) :
-    Erlang.erlang.«+/2» (.integer integer) (.float right) = .ok (.float result) := by
-  simp [conversion, sum]
-
-theorem mixed_addition_reversed (integer : Int) (converted left result : Term.FiniteFloat)
-    (conversion : Term.FiniteFloat.ofInt integer = some converted)
-    (sum : left.add converted = some result) :
-    Erlang.erlang.«+/2» (.float left) (.integer integer) = .ok (.float result) := by
-  simp [conversion, sum]
-
-
 theorem binary_is_bitstring (input : Term)
     (accepted : Erlang.erlang.«is_binary/1» input = .ok Term.true) :
     Erlang.erlang.«is_bitstring/1» input = .ok Term.true := by
@@ -96,8 +77,9 @@ decreasing_by
   cases smaller <;> simp [Erlang.erlang.«div/2»] at halfEq
   rename_i sm
   subst half
-  have shape := (Erlang.erlang.«-/2_integer_result» input 1 sm).mp smallerEq
-  subst input
+  obtain ⟨n, _, rfl, ⟨⟩, difference⟩ :=
+    (Erlang.erlang.«-/2_integer_ok_iff» input (.integer 1) sm).mp smallerEq
+  obtain rfl : n = sm + 1 := by omega
   simp [Except.guardPassed, Erlang.erlang.«>/2»,
     Ordering.isGT_iff_eq_gt, Int.compare_eq_gt] at passed
   have positive : 0 < sm := by

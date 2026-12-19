@@ -2,8 +2,8 @@ module
 
 import all Lynx.Term.FiniteFloat.Rounding
 
-/-! Facts about rounding in integer conversion, multiplication, division and decimal
-conversion in Lean's `Float.Model`. -/
+/-! Facts about rounding in integer conversion, multiplication, addition, subtraction,
+division and decimal conversion in Lean's `Float.Model`. -/
 
 namespace Lynx.Term.Rounding
 
@@ -637,6 +637,194 @@ public theorem toNat_ofInt (value : Int) :
       show value.toNat = value.natAbs by omega]
     rw [magnitude]
     exact pack_round false (round_input (by omega) 0)
+
+/-! ### Sums -/
+
+theorem apply_sign (s : Bool) (n : Int) :
+    (if s then Sign.negative else .positive).apply n = if s then -n else n := by
+  cases s <;> rfl
+
+/-- A mantissa shifted left to a smaller exponent keeps its value. -/
+theorem shift_value (m : Nat) {e t : Int} (le : t ≤ e) :
+    ((m * 2 ^ (e - t).toNat : Nat) : Rat) * 2 ^ t = m * 2 ^ e := by
+  rw [Rat.natCast_mul, natCast_two_pow, Rat.mul_assoc, ← two_zpow_add]
+  congr 2
+  omega
+
+/-- The sum of two operands that `operand_cases` describes, with values `v₁` and `v₂`: the
+fields have the guarantees of rounding the magnitude `X` of the exact sum, the sign bit is
+its sign, and an exact zero is negative only when both operands are. -/
+theorem sum_cases {s₁ s₂ : Bool} {v₁ v₂ : Rat} {u₁ u₂ : UnpackedFloat}
+    (o₁ : (v₁ = 0 ∧ u₁ = .zero (if s₁ then .negative else .positive)) ∨
+      ∃ m e h, u₁ = .finite (if s₁ then .negative else .positive) m e h ∧ v₁ = m * 2 ^ e ∧
+        ((2 ^ 52 ≤ m ∧ m < 2 ^ 53 ∧ -1074 ≤ e) ∨ (0 < m ∧ m < 2 ^ 52 ∧ e = -1074)))
+    (o₂ : (v₂ = 0 ∧ u₂ = .zero (if s₂ then .negative else .positive)) ∨
+      ∃ m e h, u₂ = .finite (if s₂ then .negative else .positive) m e h ∧ v₂ = m * 2 ^ e ∧
+        ((2 ^ 52 ≤ m ∧ m < 2 ^ 53 ∧ -1074 ≤ e) ∨ (0 < m ∧ m < 2 ^ 52 ∧ e = -1074))) :
+    ∃ S : Bool, ∃ E R : Nat, ∃ X : Rat,
+      (UnpackedFloat.pack .binary64 (UnpackedFloat.add .binary64 u₁ u₂)).toNat =
+        (if S then 2 ^ 63 else 0) + E * 2 ^ 52 + R ∧ E < 2048 ∧ R < 2 ^ 52 ∧
+      0 ≤ X ∧ Outcome X E R ∧
+      (if s₁ then -v₁ else v₁) + (if s₂ then -v₂ else v₂) = (if S then -X else X) ∧
+      (X = 0 → S = (s₁ && s₂)) := by
+  have finite (s : Bool) {m : Nat} {e : Int} (h : 0 < m)
+      (canon : (2 ^ 52 ≤ m ∧ m < 2 ^ 53 ∧ -1074 ≤ e) ∨ (0 < m ∧ m < 2 ^ 52 ∧ e = -1074)) :
+      ∃ E R : Nat, (UnpackedFloat.pack .binary64
+          (.finite (if s then .negative else .positive) m e h)).toNat =
+        (if s then 2 ^ 63 else 0) + E * 2 ^ 52 + R ∧ E < 2048 ∧ R < 2 ^ 52 ∧
+        Outcome ((m : Rat) * 2 ^ e) E R := by
+    rw [← round_exact _ h canon]
+    exact pack_round s (exact_input canon)
+  have positive (m : Nat) (e : Int) (h : 0 < m) : (0 : Rat) < m * 2 ^ e :=
+    Rat.mul_pos (by exact_mod_cast h) (two_zpow_pos e)
+  rcases o₁ with ⟨rfl, rfl⟩ | ⟨m₁, e₁, h₁, rfl, rfl, c₁⟩ <;>
+  rcases o₂ with ⟨rfl, rfl⟩ | ⟨m₂, e₂, h₂, rfl, rfl, c₂⟩
+  · have zero : UnpackedFloat.add .binary64 (.zero (if s₁ then .negative else .positive))
+        (.zero (if s₂ then .negative else .positive)) =
+        .zero (if s₁ && s₂ then .negative else .positive) := by
+      cases s₁ <;> cases s₂ <;> rfl
+    rw [zero]
+    exact ⟨s₁ && s₂, 0, 0, 0, pack_zero _, by decide, by decide, Rat.le_refl, outcome_zero,
+      by cases s₁ <;> cases s₂ <;> simp [Rat.neg_zero, Rat.add_zero], fun _ => rfl⟩
+  · obtain ⟨E, R, bits, he, hr, outcome⟩ := finite s₂ h₂ c₂
+    exact ⟨s₂, E, R, _, bits, he, hr, Rat.le_of_lt (positive m₂ e₂ h₂), outcome,
+      by cases s₁ <;> cases s₂ <;> simp [Rat.neg_zero, Rat.zero_add], fun z => absurd z (Rat.ne_of_gt (positive m₂ e₂ h₂))⟩
+  · obtain ⟨E, R, bits, he, hr, outcome⟩ := finite s₁ h₁ c₁
+    exact ⟨s₁, E, R, _, bits, he, hr, Rat.le_of_lt (positive m₁ e₁ h₁), outcome,
+      by cases s₁ <;> cases s₂ <;> simp [Rat.neg_zero, Rat.add_zero], fun z => absurd z (Rat.ne_of_gt (positive m₁ e₁ h₁))⟩
+  · simp only [UnpackedFloat.add, decreaseExponent, apply_sign, Nat.shiftLeft_eq, normalize]
+    have v₁ := shift_value m₁ (Int.min_le_left e₁ e₂)
+    have v₂ := shift_value m₂ (Int.min_le_right e₁ e₂)
+    generalize min e₁ e₂ = t at v₁ v₂ ⊢
+    generalize m₁ * 2 ^ (e₁ - t).toNat = a at v₁ ⊢
+    generalize m₂ * 2 ^ (e₂ - t).toNat = b at v₂ ⊢
+    have pa := positive m₁ e₁ h₁
+    have pb := positive m₂ e₂ h₂
+    have pt := two_zpow_pos t
+    have value : (if s₁ then -((m₁ : Rat) * 2 ^ e₁) else (m₁ : Rat) * 2 ^ e₁) +
+        (if s₂ then -((m₂ : Rat) * 2 ^ e₂) else (m₂ : Rat) * 2 ^ e₂) =
+        (((if s₁ then -(a : Int) else a) + (if s₂ then -(b : Int) else b) : Int) : Rat) * 2 ^ t := by
+      rw [← v₁, ← v₂]
+      cases s₁ <;> cases s₂ <;>
+        simp only [Bool.false_eq_true, ite_true, ite_false, Rat.intCast_add, Rat.intCast_neg,
+          Rat.intCast_natCast, Rat.add_mul, Rat.neg_mul]
+    have nat_pos (n : Nat) (h : 0 < (n : Rat) * 2 ^ t) : 0 < n :=
+      Rat.natCast_pos.mp ((Rat.mul_pos_iff_of_pos_right pt).mp h)
+    have a0 := nat_pos a (v₁ ▸ pa)
+    have b0 := nat_pos b (v₂ ▸ pb)
+    generalize hM : (if s₁ then -(a : Int) else a) + (if s₂ then -(b : Int) else b) = M at value ⊢
+    have scaled (n : Nat) (h : 0 < n) : (0 : Rat) < n * 2 ^ t := positive n t h
+    rcases Int.lt_trichotomy M 0 with neg | zero | pos
+    · rw [Int.compare_eq_lt.mpr neg]
+      obtain ⟨E, R, bits, he, hr, outcome⟩ := pack_round true (round_input (m := (-M).toNat) (by omega) t)
+      have cast : ((-M).toNat : Rat) = -(M : Rat) := by
+        rw [← Rat.intCast_natCast, Int.toNat_of_nonneg (by omega), Rat.intCast_neg]
+      refine ⟨true, E, R, _, bits, he, hr, Rat.le_of_lt (scaled _ (by omega)), outcome, ?_,
+        fun z => absurd z (Rat.ne_of_gt (scaled _ (by omega)))⟩
+      rw [value, cast, ite_eq_left rfl, Rat.neg_mul, Rat.neg_neg]
+    · subst zero
+      refine ⟨false, 0, 0, 0, pack_zero false, by decide, by decide, Rat.le_refl, outcome_zero,
+        by rw [value]; simp, fun _ => ?_⟩
+      cases s₁ <;> cases s₂ <;> simp at hM ⊢ <;> omega
+    · rw [Int.compare_eq_gt.mpr pos]
+      obtain ⟨E, R, bits, he, hr, outcome⟩ := pack_round false (round_input (m := M.toNat) (by omega) t)
+      have cast : (M.toNat : Rat) = (M : Rat) := by
+        rw [← Rat.intCast_natCast, Int.toNat_of_nonneg (by omega)]
+      refine ⟨false, E, R, _, bits, he, hr, Rat.le_of_lt (scaled _ (by omega)), outcome, ?_,
+        fun z => absurd z (Rat.ne_of_gt (scaled _ (by omega)))⟩
+      rw [value, cast, ite_eq_right Bool.false_ne_true]
+
+/-- The sum of finite values comes from `pack` and `unpack` of their bits. -/
+theorem add_ofBits (u v : UInt64) (fu : u.toNat / 2 ^ 52 % 2048 < 2047)
+    (fv : v.toNat / 2 ^ 52 % 2048 < 2047) :
+    (Float.Model.ofBits u + Float.Model.ofBits v).toBits.toNat =
+      (UnpackedFloat.pack .binary64 (UnpackedFloat.add .binary64
+        (UnpackedFloat.unpack .binary64 u.toBitVec) (UnpackedFloat.unpack .binary64 v.toBitVec))).toNat := by
+  have ru := pack_unpack u.toBitVec fu
+  have rv := pack_unpack v.toBitVec fv
+  show (UInt64.ofBitVec (UnpackedFloat.pack .binary64 (UnpackedFloat.add .binary64
+    (UnpackedFloat.unpack .binary64 (UInt64.ofBitVec (UnpackedFloat.pack .binary64
+      (UnpackedFloat.unpack .binary64 u.toBitVec))).toBitVec)
+    (UnpackedFloat.unpack .binary64 (UInt64.ofBitVec (UnpackedFloat.pack .binary64
+      (UnpackedFloat.unpack .binary64 v.toBitVec))).toBitVec)))).toNat = _
+  simp only [ru, rv, UInt64.toNat_ofBitVec]
+
+/-- The difference of finite values comes from `pack` and `unpack` of their bits. -/
+theorem sub_ofBits (u v : UInt64) (fu : u.toNat / 2 ^ 52 % 2048 < 2047)
+    (fv : v.toNat / 2 ^ 52 % 2048 < 2047) :
+    (Float.Model.ofBits u - Float.Model.ofBits v).toBits.toNat =
+      (UnpackedFloat.pack .binary64 (UnpackedFloat.sub .binary64
+        (UnpackedFloat.unpack .binary64 u.toBitVec) (UnpackedFloat.unpack .binary64 v.toBitVec))).toNat := by
+  have ru := pack_unpack u.toBitVec fu
+  have rv := pack_unpack v.toBitVec fv
+  show (UInt64.ofBitVec (UnpackedFloat.pack .binary64 (UnpackedFloat.sub .binary64
+    (UnpackedFloat.unpack .binary64 (UInt64.ofBitVec (UnpackedFloat.pack .binary64
+      (UnpackedFloat.unpack .binary64 u.toBitVec))).toBitVec)
+    (UnpackedFloat.unpack .binary64 (UInt64.ofBitVec (UnpackedFloat.pack .binary64
+      (UnpackedFloat.unpack .binary64 v.toBitVec))).toBitVec)))).toNat = _
+  simp only [ru, rv, UInt64.toNat_ofBitVec]
+
+/-- Subtraction adds the negated operand. -/
+theorem sub_eq_add_neg (a b : UnpackedFloat) :
+    UnpackedFloat.sub .binary64 a b = UnpackedFloat.add .binary64 a b.neg := by
+  have neg_apply (s : Sign) (n : Int) : (-s).apply n = -(s.apply n) := by
+    cases s
+    · exact (Int.neg_neg n).symm
+    · rfl
+  cases a <;> cases b <;>
+    simp only [UnpackedFloat.sub, UnpackedFloat.add, UnpackedFloat.neg, neg_apply, Int.sub_eq_add_neg]
+
+/-- The bits of the sum of two finite values: fields with the guarantees of rounding the
+magnitude `X` of the exact sum, with its sign. An exact zero is negative only when both
+operands are. -/
+public theorem toNat_add {n₁ n₂ E₁ R₁ E₂ R₂ : Nat} {s₁ s₂ : Bool}
+    (bits₁ : n₁ = (if s₁ then 2 ^ 63 else 0) + E₁ * 2 ^ 52 + R₁) (he₁ : E₁ < 2047)
+    (hr₁ : R₁ < 2 ^ 52)
+    (bits₂ : n₂ = (if s₂ then 2 ^ 63 else 0) + E₂ * 2 ^ 52 + R₂) (he₂ : E₂ < 2047)
+    (hr₂ : R₂ < 2 ^ 52) :
+    ∃ S : Bool, ∃ E R : Nat, ∃ X : Rat,
+      (Float.Model.ofBits (UInt64.ofNat n₁) + Float.Model.ofBits (UInt64.ofNat n₂)).toBits.toNat =
+        (if S then 2 ^ 63 else 0) + E * 2 ^ 52 + R ∧ E < 2048 ∧ R < 2 ^ 52 ∧
+      0 ≤ X ∧ Outcome X E R ∧
+      (if s₁ then -fieldsValue E₁ R₁ else fieldsValue E₁ R₁) +
+        (if s₂ then -fieldsValue E₂ R₂ else fieldsValue E₂ R₂) = (if S then -X else X) ∧
+      (X = 0 → S = (s₁ && s₂)) := by
+  obtain ⟨-, f₁⟩ := toNat_fields bits₁ he₁ hr₁
+  obtain ⟨-, f₂⟩ := toNat_fields bits₂ he₂ hr₂
+  rw [add_ofBits _ _ f₁ f₂]
+  exact sum_cases (operand_cases bits₁ he₁ hr₁) (operand_cases bits₂ he₂ hr₂)
+
+/-- The bits of the difference of two finite values: fields with the guarantees of rounding
+the magnitude `X` of the exact difference, with its sign. An exact zero is negative only
+when the first operand is and the second is not. -/
+public theorem toNat_sub {n₁ n₂ E₁ R₁ E₂ R₂ : Nat} {s₁ s₂ : Bool}
+    (bits₁ : n₁ = (if s₁ then 2 ^ 63 else 0) + E₁ * 2 ^ 52 + R₁) (he₁ : E₁ < 2047)
+    (hr₁ : R₁ < 2 ^ 52)
+    (bits₂ : n₂ = (if s₂ then 2 ^ 63 else 0) + E₂ * 2 ^ 52 + R₂) (he₂ : E₂ < 2047)
+    (hr₂ : R₂ < 2 ^ 52) :
+    ∃ S : Bool, ∃ E R : Nat, ∃ X : Rat,
+      (Float.Model.ofBits (UInt64.ofNat n₁) - Float.Model.ofBits (UInt64.ofNat n₂)).toBits.toNat =
+        (if S then 2 ^ 63 else 0) + E * 2 ^ 52 + R ∧ E < 2048 ∧ R < 2 ^ 52 ∧
+      0 ≤ X ∧ Outcome X E R ∧
+      (if s₁ then -fieldsValue E₁ R₁ else fieldsValue E₁ R₁) -
+        (if s₂ then -fieldsValue E₂ R₂ else fieldsValue E₂ R₂) = (if S then -X else X) ∧
+      (X = 0 → S = (s₁ && !s₂)) := by
+  obtain ⟨-, f₁⟩ := toNat_fields bits₁ he₁ hr₁
+  obtain ⟨-, f₂⟩ := toNat_fields bits₂ he₂ hr₂
+  rw [sub_ofBits _ _ f₁ f₂, sub_eq_add_neg]
+  have negated : (fieldsValue E₂ R₂ = 0 ∧ (unpack .binary64 (UInt64.ofNat n₂).toBitVec).neg =
+        .zero (if !s₂ then .negative else .positive)) ∨
+      ∃ m e h, (unpack .binary64 (UInt64.ofNat n₂).toBitVec).neg =
+          .finite (if !s₂ then .negative else .positive) m e h ∧ fieldsValue E₂ R₂ = m * 2 ^ e ∧
+        ((2 ^ 52 ≤ m ∧ m < 2 ^ 53 ∧ -1074 ≤ e) ∨ (0 < m ∧ m < 2 ^ 52 ∧ e = -1074)) := by
+    rcases operand_cases bits₂ he₂ hr₂ with ⟨z, u⟩ | ⟨m, e, h, u, v, c⟩
+    · exact .inl ⟨z, by rw [u]; cases s₂ <;> rfl⟩
+    · exact .inr ⟨m, e, h, by rw [u]; cases s₂ <;> rfl, v, c⟩
+  obtain ⟨S, E, R, X, bits, he, hr, nonneg, outcome, value, zero⟩ :=
+    sum_cases (operand_cases bits₁ he₁ hr₁) negated
+  refine ⟨S, E, R, X, bits, he, hr, nonneg, outcome, ?_, zero⟩
+  rw [← value]
+  cases s₂ <;> simp [Rat.sub_eq_add_neg]
 
 /-! ### Quotients -/
 

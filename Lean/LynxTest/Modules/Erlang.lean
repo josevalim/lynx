@@ -106,24 +106,6 @@ theorem addition_numeric_types :
       .ok (.float ⟨true, 1022, 0⟩) := by
   repeat' first | apply And.intro | rfl
 
--- A float operand leaves only the float case of a result that returns, and a quotient is
--- always a float, even of two integers.
-theorem arithmetic_float_results (value : Term.FiniteFloat) (other result : Term) :
-    («+/2» (.float value) other = .ok result → ∃ float, result = .float float) ∧
-    («-/2» other (.float value) = .ok result → ∃ float, result = .float float) ∧
-    («*/2» (.float value) other = .ok result → ∃ float, result = .float float) ∧
-    («//2» (.integer 1) (.integer 2) = .ok result → ∃ float, result = .float float) := by
-  refine ⟨fun returned => ?_, fun returned => ?_, fun returned => ?_, «//2_float_ok»⟩
-  · rcases «+/2_ok_cases» returned with ⟨_, _, operand, _⟩ | float
-    · cases operand
-    · exact float
-  · rcases «-/2_ok_cases» returned with ⟨_, _, _, operand, _⟩ | float
-    · cases operand
-    · exact float
-  · rcases «*/2_ok_cases» returned with ⟨_, _, operand, _⟩ | float
-    · cases operand
-    · exact float
-
 -- Halfway sums choose the even significand; rounding may carry into the exponent.
 theorem addition_rounding :
     «+/2» (.float ⟨false, 1023, 0⟩) (.float ⟨false, 970, 0⟩) =
@@ -559,17 +541,31 @@ theorem mixed_sums (value : Term.FiniteFloat) (other : Term) (n : Int) :
     «+/2» other (.float value) ≠ .ok (.integer n) ∧
     «+/2» (.integer (2 ^ 1024)) (.float value) = .error (.error (.atom "badarith")) ∧
     «+/2» (.float value) (.integer (2 ^ 1024)) = .error (.error (.atom "badarith")) := by
-  have beyond : Term.FiniteFloat.ofInt (2 ^ 1024) = none := by
-    cases converted : Term.FiniteFloat.ofInt (2 ^ 1024) with
-    | none => rfl
-    | some _ =>
-      have := Term.FiniteFloat.ofInt_lt converted
-      exact absurd this (by decide +kernel)
+  have beyond : «float/1» (.integer (2 ^ 1024)) = .error (.error (.atom "badarg")) :=
+    («float/1_integer_error_iff» _).mpr (by decide +kernel)
   refine ⟨by simp, by simp, ?_, ?_⟩
-  · rw [«+/2_integer_float», beyond]
-    rfl
-  · rw [«+/2_float_integer», beyond]
-    rfl
+  · simp only [«+/2_integer_float», beyond]
+  · simp only [«+/2_float_integer», beyond]
+
+/-- The other operators convert an integer operand as `float/1` does, and raise
+`badarith` for an integer beyond the float range, even when both operands of a
+quotient are integers. -/
+theorem mixed_operands (value : Term.FiniteFloat) :
+    «*/2» (.integer 3) (.float value) = «*/2» (.float ⟨false, 1024, 2 ^ 51⟩) (.float value) ∧
+    «-/2» (.integer (2 ^ 1024)) (.float value) = .error (.error (.atom "badarith")) ∧
+    «-/2» (.float value) (.integer (2 ^ 1024)) = .error (.error (.atom "badarith")) ∧
+    «*/2» (.float value) (.integer (2 ^ 1024)) = .error (.error (.atom "badarith")) ∧
+    «//2» (.integer (2 ^ 1024)) (.float value) = .error (.error (.atom "badarith")) ∧
+    «//2» (.float value) (.integer (2 ^ 1024)) = .error (.error (.atom "badarith")) ∧
+    «//2» (.integer 1) (.integer (2 ^ 1024)) = .error (.error (.atom "badarith")) := by
+  have three : «float/1» (.integer 3) = .ok (.float ⟨false, 1024, 2 ^ 51⟩) := by rfl
+  have beyond : «float/1» (.integer (2 ^ 1024)) = .error (.error (.atom "badarg")) :=
+    («float/1_integer_error_iff» _).mpr (by decide +kernel)
+  have one : «float/1» (.integer 1) = .ok (.float ⟨false, 1023, 0⟩) := by rfl
+  refine ⟨by simp only [«*/2_integer_float», three], by simp only [«-/2_integer_float», beyond],
+    by simp only [«-/2_float_integer», beyond], by simp only [«*/2_float_integer», beyond],
+    by simp only [«//2_integer_float», beyond], by simp only [«//2_float_integer», beyond],
+    by simp only [«//2_integers», one, beyond]⟩
 
 private def tenth : Term.FiniteFloat := ⟨false, 1019, 0x999999999999A⟩
 private def three : Term.FiniteFloat := ⟨false, 1024, 2 ^ 51⟩
@@ -582,25 +578,55 @@ theorem integer_conversion :
     (∀ n : Int, n.natAbs ≤ 2 ^ 53 → ∃ c, «float/1» (.integer n) = .ok (.float c) ∧ c.toRat = n) ∧
     (∀ n : Int, 0 < n → n < 2 ^ 60 → ∃ c, «float/1» (.integer n) = .ok (.float c) ∧ c.negative = false) ∧
     «float/1» (.integer (2 ^ 53 + 1)) ≠ .ok (.float ⟨false, 1076, 1⟩) := by
-  refine ⟨fun n small => ?_, fun n positive below => ?_, fun converted => ?_⟩
-  · obtain ⟨c, h, value⟩ := Term.FiniteFloat.ofInt_exact n small
-    exact ⟨c, by simp [«float/1», h], value⟩
-  · have bound : (n.natAbs : Rat) < 2 ^ 1024 - 2 ^ 970 :=
-      Std.lt_of_lt_of_le (Rat.natCast_lt_natCast.mpr (show n.natAbs < 2 ^ 60 by omega)) (by decide +kernel)
-    obtain ⟨c, h⟩ := Option.isSome_iff_exists.mp (Term.FiniteFloat.ofInt_isSome n bound)
-    refine ⟨c, by simp [«float/1», h], ?_⟩
-    rw [(Term.FiniteFloat.ofInt_bounds h).2.2]
+  refine ⟨fun n small => «float/1_integer_exact» n small, fun n positive below => ?_,
+    fun converted => ?_⟩
+  · have bound : (n : Rat).abs < 2 ^ 1024 - 2 ^ 970 := by
+      rw [Rat.abs_of_nonneg (Rat.intCast_nonneg.mpr (Int.le_of_lt positive))]
+      exact Std.lt_of_lt_of_le (Rat.intCast_lt_intCast.mpr below) (by decide +kernel)
+    obtain ⟨c, h⟩ := («float/1_integer_ok_iff» n).mpr bound
+    refine ⟨c, h, ?_⟩
+    rw [(«float/1_integer_bounds» h).2.2]
     simp [Int.not_lt.mpr (Int.le_of_lt positive)]
-  · cases h : Term.FiniteFloat.ofInt (2 ^ 53 + 1) with
-    | none =>
-      simp only [«float/1»] at converted
-      rw [h] at converted
-      cases converted
-    | some c =>
-      simp only [«float/1», h, Except.ok.injEq, Term.float.injEq] at converted
-      subst converted
-      have := (Term.FiniteFloat.ofInt_nearest h ⟨false, 1076, 0⟩).2 (by decide +kernel) (by decide +kernel)
-      exact absurd this (by decide)
+  · have := («float/1_integer_nearest» converted ⟨false, 1076, 0⟩).2 (by decide +kernel)
+      (by decide +kernel)
+    exact absurd this (by decide)
+
+private def fifth : Term.FiniteFloat := ⟨false, 1020, 0x999999999999A⟩
+private def threeTenths : Term.FiniteFloat := ⟨false, 1021, 0x3333333333333⟩
+
+/-- Sums and differences round the exact result to nearest: `0.1 + 0.2` lies
+halfway between two floats and takes the even one, `0.30000000000000004`, not
+the float nearest `0.3`, and `0.3 - 0.1` is not the float nearest `0.2`, as a
+float represents the exact difference. The largest float plus or minus
+`2 ^ 970`, the tie with `2 ^ 1024`, overflows, and plus or minus `2 ^ 969`
+returns. A float minus itself is positive zero, even when it is negative. -/
+theorem float_sums :
+    «+/2» (.float tenth) (.float fifth) ≠ .ok (.float threeTenths) ∧
+    «-/2» (.float threeTenths) (.float tenth) ≠ .ok (.float fifth) ∧
+    «+/2» (.float largest) (.float ⟨false, 1993, 0⟩) = .error (.error (.atom "badarith")) ∧
+    (∃ s, «+/2» (.float largest) (.float ⟨false, 1992, 0⟩) = .ok (.float s)) ∧
+    «-/2» (.float largest) (.float ⟨true, 1993, 0⟩) = .error (.error (.atom "badarith")) ∧
+    (∃ d, «-/2» (.float largest) (.float ⟨true, 1992, 0⟩) = .ok (.float d)) ∧
+    «-/2» (.float ⟨true, 0, 0⟩) (.float ⟨true, 0, 0⟩) = .ok (.float ⟨false, 0, 0⟩) ∧
+    «-/2» (.float { floatOneAndHalf with negative := true })
+      (.float { floatOneAndHalf with negative := true }) = .ok (.float ⟨false, 0, 0⟩) := by
+  refine ⟨fun sum => ?_, fun difference => ?_,
+    («+/2_floats_error_iff» _ _).mpr (by decide +kernel), («+/2_floats_ok_iff» _ _).mpr (by decide +kernel),
+    («-/2_floats_error_iff» _ _).mpr (by decide +kernel), («-/2_floats_ok_iff» _ _).mpr (by decide +kernel),
+    «-/2_floats_self» _, «-/2_floats_self» _⟩
+  · have := («+/2_floats_nearest» sum ⟨false, 1021, 0x3333333333334⟩).2 (by decide +kernel)
+      (by decide +kernel)
+    exact absurd this (by decide)
+  · exact absurd («-/2_floats_nearest» difference ⟨false, 1020, 0x9999999999999⟩).1 (by decide +kernel)
+
+/-- An integer result needs integer operands: a float or another term gives a
+float or `badarith`. -/
+theorem integer_results (value : Term.FiniteFloat) (other : Term) (n : Int) :
+    «-/2» (.float value) other ≠ .ok (.integer n) ∧
+    «-/2» other (.float value) ≠ .ok (.integer n) ∧
+    «*/2» (.float value) other ≠ .ok (.integer n) ∧
+    «*/2» other (.atom "one") ≠ .ok (.integer n) := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> simp
 
 /-- Products round the exact product to nearest: `0.1 * 3.0` lies halfway
 between two floats and takes the even one, `0.30000000000000004`, not the
@@ -612,47 +638,28 @@ theorem float_products :
       p.negative = true) ∧
     (∃ p, «*/2» (.float largest) (.float floatOne) = .ok (.float p) ∧ p.toRat = largest.toRat) ∧
     «*/2» (.float largest) (.float ⟨false, 1024, 0⟩) = .error (.error (.atom "badarith")) := by
-  refine ⟨fun product => ?_, ?_, ?_, ?_⟩
-  · cases h : tenth.mul three with
-    | none => simp [«*/2», h] at product
-    | some p =>
-      simp only [«*/2», h, Option.elim, Except.ok.injEq, Term.float.injEq] at product
-      subst product
-      have := (Term.FiniteFloat.mul_nearest h ⟨false, 1021, 0x3333333333334⟩).2 (by decide +kernel)
-        (by decide +kernel)
-      exact absurd this (by decide)
-  · obtain ⟨p, h⟩ := Option.isSome_iff_exists.mp
-      (Term.FiniteFloat.mul_isSome_of_lt { tenth with negative := true } three (by decide +kernel))
-    refine ⟨p, by simp [«*/2», h], ?_⟩
-    rw [(Term.FiniteFloat.mul_bounds h (by decide +kernel)).2.2]
-    rfl
-  · obtain ⟨p, h⟩ := Option.isSome_iff_exists.mp
-      (Term.FiniteFloat.mul_isSome_of_lt largest floatOne (by decide +kernel))
-    exact ⟨p, by simp [«*/2», h], Term.FiniteFloat.mul_exact h largest (by decide +kernel)⟩
-  · cases h : largest.mul ⟨false, 1024, 0⟩ with
-    | none => simp [«*/2», h]
-    | some _ => exact absurd (Term.FiniteFloat.mul_lt h) (by decide +kernel)
+  refine ⟨fun product => ?_, ?_, ?_, («*/2_floats_error_iff» _ _).mpr (by decide +kernel)⟩
+  · have := («*/2_floats_nearest» product ⟨false, 1021, 0x3333333333334⟩).2 (by decide +kernel)
+      (by decide +kernel)
+    exact absurd this (by decide)
+  · obtain ⟨p, h⟩ := («*/2_floats_ok_iff» { tenth with negative := true } three).mpr (by decide +kernel)
+    exact ⟨p, h, by rw [(«*/2_floats_bounds» h (by decide +kernel)).2.2]; rfl⟩
+  · obtain ⟨p, h⟩ := («*/2_floats_ok_iff» largest floatOne).mpr (by decide +kernel)
+    exact ⟨p, h, «*/2_floats_exact» h largest (by decide +kernel)⟩
 
 /-- Quotients round the exact quotient to nearest: `1.0 / 3.0` is the float
 below one third, which is nearer than the one above. The largest float divided
-by `2.0` returns, and divided by `0.5` overflows. -/
+by `2.0` returns, divided by `0.5` overflows, and divided by `-0.0` raises
+`badarith`. -/
 theorem float_quotients :
     «//2» (.float floatOne) (.float three) ≠ .ok (.float ⟨false, 1021, 0x5555555555556⟩) ∧
     (∃ q, «//2» (.float largest) (.float ⟨false, 1024, 0⟩) = .ok (.float q)) ∧
-    «//2» (.float largest) (.float ⟨false, 1022, 0⟩) = .error (.error (.atom "badarith")) := by
-  refine ⟨fun quotient => ?_, ?_, ?_⟩
-  · cases h : floatOne.div three with
-    | none => simp [«//2», h] at quotient
-    | some q =>
-      simp only [«//2», h, Option.elim, Except.ok.injEq, Term.float.injEq] at quotient
-      subst quotient
-      exact absurd (Term.FiniteFloat.div_nearest h ⟨false, 1021, 0x5555555555555⟩).1 (by decide +kernel)
-  · obtain ⟨q, h⟩ := Option.isSome_iff_exists.mp
-      (Term.FiniteFloat.div_isSome_of_lt largest ⟨false, 1024, 0⟩ (by decide +kernel) (by decide +kernel))
-    exact ⟨q, by simp [«//2», h]⟩
-  · cases h : largest.div ⟨false, 1022, 0⟩ with
-    | none => simp [«//2», h]
-    | some _ => exact absurd (Term.FiniteFloat.div_lt h) (by decide +kernel)
+    «//2» (.float largest) (.float ⟨false, 1022, 0⟩) = .error (.error (.atom "badarith")) ∧
+    «//2» (.float largest) (.float ⟨true, 0, 0⟩) = .error (.error (.atom "badarith")) := by
+  refine ⟨fun quotient => ?_, («//2_floats_ok_iff» _ _).mpr ⟨by decide +kernel, by decide +kernel⟩,
+    («//2_floats_error_iff» _ _).mpr (.inr (by decide +kernel)),
+    («//2_floats_error_iff» _ _).mpr (.inl (by decide +kernel))⟩
+  exact absurd («//2_floats_nearest» quotient ⟨false, 1021, 0x5555555555555⟩).1 (by decide +kernel)
 
 /-- The literal `0.1` is the float nearest one tenth, above it, not the float
 below. -/
@@ -991,7 +998,9 @@ theorem arithmetic_boundaries :
     «//2» (.integer 1) (.float ⟨true, 0, 0⟩) = .error (.error (.atom "badarith")) ∧
     «//2» (.integer 0) (.integer 0) = .error (.error (.atom "badarith")) ∧
     «-/2» (.float ⟨false, 2046, 2 ^ 52 - 1⟩) (.float ⟨true, 2046, 2 ^ 52 - 1⟩) =
-      .error (.error (.atom "badarith")) := by
+      .error (.error (.atom "badarith")) ∧
+    -- Negative zero minus positive zero is negative zero (`float_sums` for `x - x`).
+    «-/2» (.float ⟨true, 0, 0⟩) (.float ⟨false, 0, 0⟩) = .ok (.float ⟨true, 0, 0⟩) := by
   repeat' first | apply And.intro | (with_unfolding_all rfl)
 
 theorem «div/2_signs» :
@@ -1083,13 +1092,6 @@ theorem «size/1_complete_bytes» :
 
 
 end
-
-/-- Integers that convert to floats times floats below one are floats, such as the
-thresholds `sets:intersection/2` computes from set sizes. -/
-theorem integer_float_product :
-    ∃ product, Erlang.erlang.«*/2» (.integer 3) (.float ⟨false, 1022, 2251799813685248⟩) =
-      .ok (.float product) :=
-  Erlang.erlang.«*/2_integer_float» 3 ⟨false, 1024, 2251799813685248⟩ _ (by decide +kernel) (by decide)
 
 end LynxTest.Modules.Erlang
 
